@@ -1,15 +1,17 @@
 # Pertanyaan untuk konsultan pajak
 
-Disiapkan 5 Desember 2026 (diperbarui 6 Desember) oleh pembuat aplikasi kasir baru Toko Indo HPL, atas permintaan pemilik toko. Halaman ini berdiri sendiri dan boleh diteruskan apa adanya. "Saya" di halaman ini berarti pembuat aplikasi; "kami" berarti pemilik toko dan pembuat aplikasi.
+Disiapkan 5 Desember 2026 (diperbarui 7 Desember 2026) oleh pembuat aplikasi kasir baru Toko Indo HPL, atas permintaan pemilik toko. Halaman ini berdiri sendiri dan boleh diteruskan apa adanya. "Saya" di halaman ini berarti pembuat aplikasi; "kami" berarti pemilik toko dan pembuat aplikasi.
+
+**Perubahan sejak versi 6 Desember:** Nomor 1-25 tetap memakai nomor yang sama. Kalau versi 6 Desember sudah dijawab, jawaban itu tetap dipakai, kecuali nomor 1 dan 6: mohon dilihat lagi. Nomor 1 punya pertanyaan baru, dan anggapan sementaranya berubah dari "sejak 1 Januari 2027" menjadi "mulai tanggal pengukuhan PKP CV". Nomor 6: tulisan "Harga sudah termasuk PPN" di buku nota kertas. Nomor 25: bagian tentang database di luar Indonesia dihapus dan tidak perlu dijawab. Karena status PKP CV, latar belakang, pengantar kelompok B, D dan E, dan permintaan di kelompok C juga berubah. Pertanyaan baru: nomor 26 di kelompok B, nomor 27 dan 28 di kelompok C, nomor 29 di kelompok E.
 
 **Cara menjawab:** cukup jawaban singkat di bawah tiap nomor (ya/tidak, tanggal, atau satu-dua kalimat), dikirim kembali ke pemilik toko. Boleh dijawab bertahap sesuai tanggal tiap kelompok.
 
 ## Latar belakang singkat
 
-- Mulai Januari 2027 toko pindah ke badan baru, **CV Indo HPL Kencana Pura**, yang berstatus PKP dan memungut PPN.
+- Mulai Januari 2027 toko pindah ke badan baru, **CV Indo HPL Kencana Pura**. Akta, NPWP dan pengukuhan PKP CV masih dalam proses. Setelah dikukuhkan sebagai PKP, CV memungut PPN (lihat pertanyaan 1).
 - Ada toko kedua atas NPWP pribadi pemilik. Toko ini hanya menjual barang dari supplier non-PKP (wall panel dan plafon PVC). Rencananya non-PKP, nota tanpa PPN.
 - Aplikasi kasir baru menggantikan Toqoo (aplikasi kasir yang dipakai sekarang). Satu aplikasi, dua pembukuan terpisah.
-- Semua harga di rak dan di nota CV **sudah termasuk PPN**. PPN dihitung 12% x 11/12 x Harga Jual, yaitu harga sebelum PPN (PMK 131/2024).
+- Setelah CV menjadi PKP, semua harga di rak dan di nota CV **sudah termasuk PPN**. PPN dihitung 12% x 11/12 x Harga Jual, yaitu harga sebelum PPN (PMK 131/2024).
 - Ada dua jenis nota di aplikasi. **Nota eceran**: untuk konsumen akhir, tanpa identitas pembeli, berfungsi sebagai faktur pajak eceran dan dilaporkan digunggung. **Nota Faktur pajak**: untuk pembeli yang perlu faktur pajak; toko tetap mencetak nota, dan faktur pajaknya dibuat di Coretax dengan identitas pembeli.
 - **Koreksi** berarti nota yang salah diganti dengan nota baru (nota lama tetap tersimpan dengan status "diganti"). **Pembatalan** berarti penjualan batal seluruhnya.
 - Nota yang sudah disimpan **tidak bisa diubah atau dihapus**. Karena itu aturan hitung harus sudah benar sejak nota pertama.
@@ -21,7 +23,9 @@ Disiapkan 5 Desember 2026 (diperbarui 6 Desember) oleh pembuat aplikasi kasir ba
 Jawaban kelompok ini menentukan apa yang tercetak di nota pada hari pertama jualan.
 
 **1. Mulai tanggal berapa CV memungut PPN?**
-Anggapan sementara: sejak 1 Januari 2027.
+Akta, NPWP dan pengukuhan PKP CV masih dalam proses. Hari pertama jualan CV adalah Minggu, 3 Januari 2027. Apakah CV bisa dikukuhkan sebagai PKP dan memungut PPN mulai 1 Januari 2027?
+Harga yang dibayar pembeli sama, baik sebelum maupun sesudah CV menjadi PKP. Kalau tanggal pengukuhan PKP CV (tanggal mulai berlaku yang tertulis di SPPKP) sudah diketahui, mohon ditulis di jawaban. Kalau baru diketahui kemudian, mohon segera dikabarkan ke pemilik toko; aplikasi perlu tanggal itu, atau kabar "belum", paling lambat Rabu, 30 Desember 2026.
+Anggapan sementara: mulai tanggal pengukuhan PKP CV. Sebelum tanggal itu nota CV tanpa PPN dan tanpa tulisan "Harga sudah termasuk PPN", CV belum membuat nota Faktur pajak, dan PPN pembelian menjadi biaya.
 
 **2. Omzet usaha pribadi pemilik melewati Rp 4,8 miliar pada 2026 (sekitar pertengahan September). Apakah NPWP pribadi wajib dikukuhkan sebagai PKP mulai 2027, walaupun toko utama pindah ke CV dan yang tersisa hanya toko kedua (kira-kira 11% dari omzet sekarang)?**
 Kalau ya, toko kedua juga memungut PPN.
@@ -55,7 +59,7 @@ Anggapan sementara: nota Faktur pajak dihitung per baris, lalu dijumlah. Nota ec
 **6. Nomor dan isi nota eceran.**
 Usulan pola nomor: awalan per toko, lalu tahun-bulan-tanggal, lalu nomor urut harian, misalnya `INV-270102-014`. Nomor urut mulai lagi dari 001 setiap hari.
 Nota pengganti memakai nomor lama ditambah `-K`, tetapi bertanggal hari koreksi dibuat, yang bisa jatuh di bulan berikutnya. Apakah itu boleh, atau nota pengganti harus memakai nomor baru dari tanggalnya sendiri?
-Buku nota kertas (dipakai saat internet mati) punya seri nomor cetak sendiri. Buku itu dicetak, atau dicap, dengan nama, alamat dan NPWP CV serta tulisan "Harga sudah termasuk PPN". Apakah itu cukup sebagai faktur pajak eceran, dan bolehkah memakai cap?
+Buku nota kertas (dipakai saat internet mati) punya seri nomor cetak sendiri. Buku itu dicetak, atau dicap, dengan nama, alamat dan NPWP CV. Tulisan "Harga sudah termasuk PPN" hanya ikut dicetak kalau saat buku dipesan (Selasa, 15 Desember 2026) sudah pasti CV menjadi PKP sejak hari pertama jualan. Kalau tidak, tulisan itu dicap pada lembar yang dipakai mulai tanggal pengukuhan PKP CV. Apakah itu cukup sebagai faktur pajak eceran, dan bolehkah memakai cap?
 Apakah pola nomor ini, dan isi nota (nama, alamat, NPWP penjual, barang, harga, potongan, PPN, kode, nomor seri, tanggal), sudah memenuhi PER-11/PJ/2025 beserta perubahannya?
 Anggapan sementara: dipakai seperti usulan.
 
@@ -70,7 +74,7 @@ Anggapan sementara: nota eceran dengan harga yang disetujui pemilik.
 
 ## B. Paling lambat Senin, 28 Desember 2026
 
-Jawaban kelompok ini menentukan apa yang dimuat ke aplikasi pada 1 Januari 2027 dan aturan hitung yang terkunci di setiap nota mulai 3 Januari 2027.
+Jawaban kelompok ini menentukan apa yang dimuat ke aplikasi pada 1 Januari 2027 dan aturan hitung yang terkunci di setiap nota mulai 3 Januari 2027. Nomor 26 dibutuhkan sebelum nota pertama CV, karena tanggal pengukuhan PKP CV mungkin baru diketahui sesudahnya.
 
 **10. Stok yang ada sekarang: masuk ke CV dengan cara apa (setoran modal berupa barang atau penjualan), dengan nilai berapa, dan dengan dokumen apa?**
 Stok ini dibeli tanpa faktur pajak. Harga Modal di Toqoo sudah termasuk ongkos angkut.
@@ -90,6 +94,12 @@ Pada pertengahan Desember pemilik toko akan meneruskan satu file Excel contoh (f
 Hasil ini menentukan aturan pembulatan sebelum nota pertama, karena nota yang sudah disimpan tidak bisa diubah.
 Anggapan sementara: kalau belum diuji, Cara B pada pertanyaan 4 tetap dipakai.
 
+**26. Kalau SPPKP CV baru diterima setelah tanggal mulai berlaku pengukuhan PKP-nya: bagaimana nota dan pembelian CV di antara kedua tanggal itu?**
+Contoh: SPPKP diterima 15 Januari 2027, tetapi PKP berlaku mulai 4 Januari 2027. Nota CV di antara kedua tanggal itu sudah tersimpan tanpa PPN, dengan harga rupiah yang sama. Nota yang sudah disimpan tidak bisa diubah.
+(a) Apakah penjualan CV di antara kedua tanggal itu terutang PPN? Kalau ya, bagaimana menghitung dan melaporkannya, dan apa yang harus dilakukan untuk nota-nota itu?
+(b) Bolehkah PPN masukan atas pembelian di antara kedua tanggal itu dikreditkan?
+Anggapan sementara: nota itu tetap seperti yang tersimpan. PPN masukan atas pembelian di antara kedua tanggal itu tetap menjadi biaya sampai ada jawaban; kalau boleh dikreditkan, aplikasi mencatat keputusan itu pada tanggal keputusan dibuat.
+
 **Pemberitahuan.** Pada 1 Januari 2027 dibuat satu nota uji atas nama CV: dicetak, dikoreksi, lalu dibatalkan, sehingga nilai akhirnya nol. Nota ini tetap tersimpan di pembukuan CV bertanggal 1 Januari 2027. Mohon kabari sebelum 28 Desember kalau itu tidak boleh.
 
 ## C. Paling lambat Sabtu, 9 Januari 2027
@@ -108,11 +118,19 @@ Anggapan sementara: aplikasi hanya membuat tugas pengingat dan menyimpan nomor s
 **17. Uang muka dari pembeli sebelum barang dikirim: bagaimana PPN-nya, terutama untuk nota Faktur pajak?**
 Anggapan sementara: fitur uang muka menunggu jawaban ini.
 
-**Permintaan untuk minggu pertama Januari 2027.** Saya akan menyiapkan file XML untuk satu faktur pajak asli dari penjualan minggu pertama. Mohon diimpor ke Coretax CV sebagai konsep (draft) dan kabari apakah diterima. Untuk itu saya perlu kode satuan dan kode barang DJP untuk barang di faktur itu (lihat pertanyaan 19).
+**27. Tagihan supplier atau tagihan ongkos angkut atas nama satu pihak yang memuat barang CV dan barang toko kedua sekaligus: boleh dibagi ke dua pembukuan, atau harus diterbitkan ulang per pihak?**
+Contohnya: tagihan atas nama CV yang juga memuat barang toko kedua (NPWP pribadi pemilik), atau satu tagihan ekspedisi untuk barang CV dan barang toko kedua.
+Anggapan sementara: supplier atau ekspedisi menerbitkan ulang satu tagihan per pihak. Sampai tagihan itu ada, tagihan yang tercampur tidak dicatat di aplikasi.
+
+**28. Faktur masukan bertanggal sebelum tanggal pengukuhan PKP CV, untuk barang yang tagihannya bertanggal sesudah tanggal itu (atau sebaliknya): PPN masukannya dapat dikreditkan atau tidak?**
+Aplikasi menentukan apakah PPN suatu pembelian dikreditkan atau menjadi biaya menurut status PKP CV pada tanggal tagihan supplier.
+Anggapan sementara: pembelian seperti itu ditandai "perlu keputusan" dan diputuskan konsultan satu per satu.
+
+**Permintaan untuk minggu pertama setelah CV menjadi PKP.** Saya akan menyiapkan file XML untuk satu faktur pajak asli dari penjualan minggu pertama setelah CV menjadi PKP (minggu pertama Januari 2027, kalau CV sudah PKP saat itu). Mohon diimpor ke Coretax CV sebagai konsep (draft) dan kabari apakah diterima. Untuk itu saya perlu kode satuan dan kode barang DJP untuk barang di faktur itu (lihat pertanyaan 19).
 
 ## D. Paling lambat Sabtu, 30 Januari 2027
 
-Dibutuhkan untuk ekspor faktur pertama. Faktur Januari harus diunggah paling lambat sekitar 19-20 Februari 2027.
+Dibutuhkan untuk ekspor faktur pertama. Kalau CV sudah PKP pada bulan Januari, faktur Januari harus diunggah paling lambat sekitar 19-20 Februari 2027.
 
 **18. Penjualan eceran (digunggung) di SPT Masa PPN: satu baris per nota, atau satu baris untuk sebulan?**
 Anggapan sementara: aplikasi bisa membuat keduanya.
@@ -128,7 +146,7 @@ Anggapan sementara: dianggap Jumat, 19 Februari 2027.
 
 ## E. Paling lambat Senin, 8 Februari 2027
 
-Dibutuhkan untuk PPh 21 masa Januari (setor 15 Februari, lapor 22 Februari 2027).
+Dibutuhkan untuk PPh 21 masa Januari (setor 15 Februari, lapor 22 Februari 2027). Nomor 29 dibutuhkan sebelum pembelian pertama ditandai "perlu keputusan" (sekitar awal Maret 2027).
 
 **22. Komisi ke pelanggan dan tukang: PPh 21 terutang di bulan penjualan atau di bulan komisi dibayar? Bagaimana kalau penerimanya badan usaha?**
 Anggapan sementara: bulan pembayaran. Komisi ke badan usaha ditahan dulu sampai ada jawaban.
@@ -141,5 +159,9 @@ Anggapan sementara: penerima komisi wajib punya NIK atau NPWP.
 Anggapan sementara: dicatat di nota, belum dibukukan dan belum dibayar.
 
 **25. Arsip 10 tahun: apakah CV dan NPWP pribadi masing-masing perlu arsip sendiri, dan di mana database aplikasi boleh berada?**
-Database aplikasi rencananya berada di pusat data Google di Jakarta. Setiap bulan, mulai bulan Januari 2027, salinan lengkap pembukuan tiap toko (nota, baris nota, pembayaran, mutasi stok dan uang, file pajak yang sudah diunggah atau dilaporkan, dan cadangan database) akan disimpan di alamat toko itu dan bisa langsung dibuka atau diserahkan saat pemeriksaan. Apakah itu sudah memenuhi Pasal 28 ayat (4) dan ayat (11) UU KUP serta PMK 81/2024? Apakah database di luar Indonesia (misalnya Singapura), dengan salinan bulanan yang sama, juga memenuhi, atau database itu sendiri harus berada di Indonesia? Bagian tentang database di luar Indonesia mohon dijawab paling lambat Senin, 14 Desember 2026, kalau memungkinkan.
+Database aplikasi rencananya berada di pusat data Google di Jakarta. Setiap bulan, mulai bulan Januari 2027, salinan lengkap pembukuan tiap toko (nota, baris nota, pembayaran, mutasi stok dan uang, file pajak yang sudah diunggah atau dilaporkan, dan cadangan database) akan disimpan di alamat toko itu dan bisa langsung dibuka atau diserahkan saat pemeriksaan. Apakah itu sudah memenuhi Pasal 28 ayat (4) dan ayat (11) UU KUP serta PMK 81/2024?
 Anggapan sementara: satu arsip per toko, disimpan di toko itu; database tetap di Jakarta.
+
+**29. Faktur masukan yang tidak pernah diterima: bagaimana PPN-nya dicatat, dan mulai kapan?**
+Setelah CV menjadi PKP, harga modal pembelian dari supplier PKP di aplikasi adalah harga sebelum PPN, dan PPN-nya menunggu faktur masukan. Selama faktur belum diterima, pembelian itu ditandai "menunggu faktur"; setelah 60 hari ditandai "perlu keputusan". Apakah 60 hari cocok sebagai batas untuk menandai?
+Anggapan sementara: konsultan memutuskan per pembelian; aplikasi menandai pembelian itu setelah 60 hari. Kalau PPN-nya diputuskan tidak dapat dikreditkan, PPN itu menjadi biaya pada tanggal keputusan dicatat.

@@ -381,7 +381,7 @@ def area_jangkar(peta, teks):
             return "q%02d" % int(m.group(1))
         if t.startswith("Pemberitahuan."):
             return "uji01jan"
-        if t.startswith("Permintaan untuk minggu pertama Januari 2027."):
+        if t.startswith("Permintaan untuk minggu pertama"):
             return "minggu1"
     return None
 
@@ -562,13 +562,17 @@ def kata_ke_angka(s):
     return re.sub(r"\b" + _SATUAN + r"\b", lambda m: str(ANGKA_KATA[m.group(1)]), s)
 
 
-def baca_kecuali(teks, rentang=None):
+def baca_kecuali(teks, rentang=None, catatan=None):
     """Isi kotak "kecuali nomor" -> (daftar nomor, daftar masalah).
 
     Dikenali: angka, rentang ("2-4", "2 s/d 4", "2 sampai dengan 4", "2 hingga 4"), angka dengan kata
     ("dua dan empat"), pemisah (koma, titik koma, "dan", "serta", "nomor", "no."), dan "tidak ada" / "-".
     Kalau ada kata lain, nomor di luar kelompok, atau rentang terbalik, masalahnya dilaporkan; pemanggil
-    lalu tidak memakai pintasan kelompok untuk nomor mana pun."""
+    lalu tidak memakai pintasan kelompok untuk nomor mana pun.
+    Nomor kelompok bisa melompat (misalnya E: 22-25 dan 29). Rentang yang kedua ujungnya nomor kelompok
+    ini, misalnya "25-29" di E, hanya mengambil nomor kelompok ini di dalamnya (25 dan 29); kalau
+    `catatan` (list) diberikan, cara baca itu dicatat di sana. Rentang dengan ujung di luar kelompok
+    (misalnya "26-28" di C) tetap dilaporkan sebagai masalah."""
     s = kata_ke_angka(tanpa_vs(teks or "").lower())
     s = re.sub(r"\btidak\s+ada(\s+pengecualian)?\b|\bnihil\b|\bkosong\b", " ", s)
     s = re.sub(r"s\s*/\s*d\.?|\bs\s*\.\s*d\b\.?|\bsd\b|\bsampai\s+dengan\b|\bsampai\b|\bhingga\b|[\u2013\u2014]", "-", s)
@@ -583,7 +587,12 @@ def baca_kecuali(teks, rentang=None):
             a, b = int(m.group(1)), int(m.group(2))
             if a > b:
                 masalah.append("rentang terbalik: %d-%d" % (a, b))
-            nomor.update(range(a, b + 1))
+            isi = set(range(a, b + 1))
+            if rentang is not None and a in rentang and b in rentang and not isi <= set(rentang):
+                isi &= set(rentang)
+                if catatan is not None:
+                    catatan.append("rentang %d-%d dibaca sebagai %s" % (a, b, daftar(sorted(isi))))
+            nomor.update(isi)
     sisa = re.sub(r"[\s.:()\-\u00a0]+", "", pola.sub(" ", s))
     if sisa:
         masalah.append("ada kata atau tanda yang tidak dikenal")
@@ -879,8 +888,10 @@ def analisis(path, peta, kosong_paras):
                     sebagai_teks = True
                     area_teks.add("grp" + hk)
                     break
-        kecuali, masalah = baca_kecuali(kec_teks, set(kinfo["nomor"]))
+        cat_rentang = []
+        kecuali, masalah = baca_kecuali(kec_teks, set(kinfo["nomor"]), cat_rentang)
         grp[hk] = {"dipakai": dipakai, "kecuali_teks": kec_teks, "kecuali": kecuali, "kecuali_masalah": masalah,
+                   "kecuali_rentang": cat_rentang,
                    "ragu": bool(dipakai and masalah), "terbaca": c is not None, "dibaca_sebagai_teks": sebagai_teks,
                    "tenggat": kinfo["tenggat"]}
         if not dipakai and kec_teks:
@@ -1096,7 +1107,7 @@ def analisis(path, peta, kosong_paras):
                                           if r["status"] != "belum disentuh" and "tidak ada perubahan" not in r["status"]
                                           and not r["tanpa_tanggapan"] and not r["status"].startswith("PERIKSA"))
                                       | set(hk for hk, g in grp.items() if g["dipakai"]))
-    # bagian yang tenggatnya ikut kelompok lain (mis. 25 (c) bersama kelompok A)
+    # bagian yang tenggatnya ikut kelompok lain (butir dengan "tenggat_kelompok"; saat ini tidak ada)
     peringatan = []
     for area, info in peta.blok.items():
         for b in info["jawaban"]["butir"]:
@@ -1107,6 +1118,20 @@ def analisis(path, peta, kosong_paras):
                 peringatan.append("%s%s diminta paling lambat %s (bersama kelompok %s), tetapi belum dijawab."
                                   % (info["nomor"], " (%s)" % b["sub"] if b.get("sub") else "",
                                      peta.kelompok[hk]["tenggat"], hk))
+    # versi formulir: formulir lama (mis. 6 Desember, 25 pertanyaan) harus dibaca dengan data dan formulir
+    # kosong versi itu, karena nomor 25 (c) dihapus dan nomor 26-29 ditambah pada 7 Desember
+    versi_data = ((peta.data or {}).get("formulir") or {}).get("diperbarui")
+    versi_file = None
+    for p in paras[:12]:
+        m = re.search(r"diperbarui (\d{1,2} \w+ \d{4})", p.teks())
+        if m:
+            versi_file = m.group(1)
+            break
+    hasil["versi_formulir"] = versi_file
+    if versi_data and versi_file and versi_file != versi_data:
+        peringatan.append("Formulir ini versi %s, tetapi pembaca memakai data versi %s. Baca ulang dengan --data dan "
+                          "--kosong dari versi %s (lihat riwayat git questions.json dan docs/formulir-konsultan-pajak.docx)."
+                          % (versi_file, versi_data, versi_file))
     for hk, g in grp.items():
         if g["ragu"]:
             peringatan.append("Kotak 'kecuali nomor' kelompok %s tidak terbaca pasti (\"%s\"): pintasan kelompok %s "
@@ -1167,7 +1192,8 @@ def md(hasil, peta):
         if g["dipakai"] and g.get("ragu"):
             pint.append("%s (TIDAK dipakai: kotak kecuali berisi \"%s\")" % (hk, g["kecuali_teks"]))
         elif g["dipakai"]:
-            pint.append("%s (kecuali nomor: %s)" % (hk, daftar(g["kecuali"])))
+            pint.append("%s (kecuali nomor: %s%s)" % (hk, daftar(g["kecuali"]), "".join(
+                "; %s" % x for x in g.get("kecuali_rentang", []))))
     L.append("- Pintasan kelompok dipakai: %s" % ("; ".join(pint) or "tidak ada"))
     L.append("- Setuju lewat pintasan kelompok: %s" % daftar(hasil["lewat_pintasan"]))
     L.append("- Belum disentuh: %s" % daftar(hasil["belum_disentuh"]))

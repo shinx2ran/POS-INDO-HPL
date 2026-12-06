@@ -17,11 +17,11 @@ Langkah:
     dan versi sebagian (control nomor 13 saja yang dibuang). Pembaca harus tetap jalan dan
     melaporkan teks mentah.
  5. Kasus dari pemeriksa, dibuat ulang pada formulir kosong (hasil di uji/kasus/): jalur tercepat
-    A+B (peringatan 25 (c), bagian yang tidak tercakup anggapan), isi kotak "kecuali nomor"
+    A+B (tanpa peringatan, bagian yang tidak tercakup anggapan), isi kotak "kecuali nomor"
     ("2 s/d 4", "nomor dua dan empat", teks yang tidak terbaca pasti), centang yang bertentangan
     dengan anggapan sementara, pilihan dicoret/dihapus/disorot, tanda ✅/✔️ dari ponsel, control
     dibuang dengan tab menjadi spasi, jawaban sebagai komentar Word, X/☒ di dalam kotak tanpa
-    diklik, w14:checkbox hilang (Word 2007), serta file .odt dan .doc.
+    diklik, w14:checkbox hilang (Word 2007), formulir versi lain, serta file .odt dan .doc.
  6. PDF versi cetak: tanpa "Ketik di sini", petunjuk untuk tulisan tangan.
 Butuh: lxml (sudah terpasang bersama python-docx), LibreOffice (soffice).
 """
@@ -227,8 +227,8 @@ def main():
     centang(doc, "q15a_boleh")                                   # C
     centang(doc, "q15b_tidak_boleh")
     ketik_sesudah_control(doc, "q15b_dokumen", "Nota retur")     # di kotak abu-abu, di luar control
-    centang(doc, "q25c_harus_indonesia")                         # E: 25 (c) saja
-    ketik(doc, "q25_catatan", "Bagian (a) dan (b) menyusul.")
+    centang(doc, "q25b_memenuhi")                                # E: 25 (b) saja
+    ketik(doc, "q25_catatan", "Bagian (a) menyusul.")
     terisi = os.path.join(OUT, "formulir-konsultan-pajak-AB.docx")
     simpan(files, doc, terisi)
     print("   ditulis:", terisi)
@@ -244,14 +244,16 @@ def main():
     cek("pintasan kelompok B dipakai", h["kelompok"]["B"]["dipakai"], True)
     cek("pintasan B kecuali", h["kelompok"]["B"]["kecuali"], [11, 13])
     cek("pintasan kelompok lain tidak dipakai", [k for k, g in h["kelompok"].items() if g["dipakai"]], ["B"])
-    cek("setuju lewat pintasan", h["lewat_pintasan"], ["10", "12"])
+    cek("setuju lewat pintasan", h["lewat_pintasan"], ["10", "12", "26"])
     cek("belum disentuh", h["belum_disentuh"],
-        ["6", "8", "14", "16", "17", "Permintaan untuk minggu pertama Januari 2027", "18", "19", "20", "21", "22", "23", "24"])
+        ["6", "8", "14", "16", "17", "27", "28", "Permintaan untuk minggu pertama setelah CV menjadi PKP", "18", "19", "20", "21",
+         "22", "23", "24", "29"])
     cek("perlu dibahas", h["perlu_dibahas"], ["3", "5"])
     cek("konflik hanya di nomor 5", list(h["konflik"]), ["5"])
     cek("isi konflik nomor 5", h["konflik"]["5"],
         ["Setuju / Perlu dibahas: Setuju dengan anggapan sementara + Perlu dibahas dulu (telepon atau bertemu)"])
-    cek("status 1", b["q01"]["status"], "setuju dengan anggapan sementara")
+    cek("status 1 (setuju; baris 1 Januari 2027 tidak tercakup anggapan)", b["q01"]["status"],
+        "setuju dengan anggapan sementara; belum dijawab: PKP mulai 1 Januari 2027")
     cek("status 2 (bagian d kosong dan tidak tercakup anggapan)", b["q02"]["status"],
         "dijawab; belum dijawab: (d) Pajang terpisah")
     cek("2 dicentang", b["q02"]["dicentang"], ["q02a_ya", "q02b_tidak_boleh", "q02c_boleh_syarat"])
@@ -272,12 +274,17 @@ def main():
     cek("status 11 (dikecualikan, dijawab)", (b["q11"]["status"], b["q11"]["dicentang"]),
         ("dijawab; belum dijawab: Utang ke supplier", ["q11_piutang_pribadi", "q11_lunas_pribadi"]))
     cek("ringkasan: bagian yang masih terbuka", dict(h["masih_terbuka"]),
-        {"2": ["(d) Pajang terpisah"], "10": ["Cara masuk"], "11": ["Utang ke supplier"], "12": ["Pembukuan"]})
-    cek("tidak ada peringatan (25 (c) sudah dijawab)", h["peringatan"], [])
+        {"1": ["PKP mulai 1 Januari 2027"], "2": ["(d) Pajang terpisah"], "10": ["Cara masuk"],
+         "11": ["Utang ke supplier"], "12": ["Pembukuan"],
+         "26": ["(a) PPN penjualan di antara tanggal", "(b) PPN masukan dikreditkan"]})
+    cek("status 26 (pintasan B; bagian (a) dan (b) tidak tercakup anggapan)", b["q26"]["status"],
+        "setuju dengan anggapan sementara (lewat pintasan kelompok B); belum dijawab: "
+        "(a) PPN penjualan di antara tanggal, (b) PPN masukan dikreditkan")
+    cek("tidak ada peringatan", h["peringatan"], [])
     cek("13 isian", dict(b["q13"]["isian"]), {"q13a_rincian": "Konverter menolak baris PPN 495."})
     cek("pemberitahuan nota uji", b["uji01jan"]["dicentang"], ["uji01jan_boleh"])
     cek("15: teks di kotak abu-abu di luar control tetap terbaca", b["q15"]["isian"].get("q15b_dokumen"), "Nota retur")
-    cek("25 (c)", b["q25"]["dicentang"], ["q25c_harus_indonesia"])
+    cek("25 (b)", b["q25"]["dicentang"], ["q25b_memenuhi"])
     cek("kelompok berisi jawaban", h["kelompok_berisi"], ["A", "B", "C", "E"])
     cek("tidak ada blok teks biasa", h["teks_biasa"], [])
 
@@ -344,6 +351,13 @@ def main():
         t = subprocess.run(["pdftotext", pdf_cetak, "-"], capture_output=True, text=True).stdout
         cek("PDF cetak: tidak ada tulisan 'Ketik di sini'", t.count("Ketik di sini"), 0)
         cek("PDF cetak: petunjuk untuk tulisan tangan", "Beri tanda X" in t and "Klik kotak" not in t, True)
+        cek("PDF cetak: nomor tiap kelompok (pertanyaan baru 26-29)",
+            [x in t for x in ("A (nomor 1–9)", "B (nomor 10–13 dan 26)", "C (nomor 14–17, 27 dan 28)",
+                              "D (nomor 18–21)", "E (nomor 22–25 dan 29)")], [True] * 5)
+        cek("PDF cetak: catatan perubahan di halaman pertama",
+            "Perubahan sejak versi 6 Desember:" in subprocess.run(
+                ["pdftotext", "-l", "1", pdf_cetak, "-"], capture_output=True, text=True).stdout, True)
+        cek("PDF cetak: tidak ada lagi pertanyaan database di luar Indonesia", "Singapura" in t, False)
 
     print()
     print("Hasil: %d lulus, %d gagal" % (cek.lulus, len(cek.gagal)))
@@ -434,13 +448,12 @@ def kasus_pemeriksa(cek, terisi):
     for t in ("id_kirim_A", "id_kirim_B", "grpA_setuju_semua", "grpB_setuju_semua"):
         centang(d.doc, t)
     h, _ = baca(d.simpan("S1-cepat-AB.docx"))
-    cek("S1: 1-13 setuju lewat pintasan", h["lewat_pintasan"], [str(n) for n in range(1, 14)])
-    cek("S1: peringatan 25 (c) belum dijawab padahal A dikirim", h["peringatan"],
-        ["25 (c) diminta paling lambat Senin, 14 Desember 2026 (bersama kelompok A), tetapi belum dijawab."])
+    cek("S1: 1-13 dan 26 setuju lewat pintasan", h["lewat_pintasan"], [str(n) for n in range(1, 14)] + ["26"])
+    cek("S1: tidak ada peringatan", h["peringatan"], [])
     cek("S1: nota uji tanpa tanggapan = tidak ada keberatan", (h["blok"]["uji01jan"]["status"].startswith(
         "belum ditanggapi; kalau sampai 28 Desember 2026"), h["tanpa_tanggapan"]),
         (True, ["Pemberitahuan"]))
-    cek("S1: bagian tidak tercakup anggapan dilaporkan", list(h["masih_terbuka"]), ["2", "10", "11", "12"])
+    cek("S1: bagian tidak tercakup anggapan dilaporkan", list(h["masih_terbuka"]), ["1", "2", "10", "11", "12", "26"])
     cek("S1: nomor 2 (b) dan (d) masih terbuka", h["masih_terbuka"]["2"],
         ["(b) Toqoo selama Januari", "(d) Pajang terpisah"])
     # S2: isi kotak "kecuali nomor"
@@ -470,12 +483,31 @@ def kasus_pemeriksa(cek, terisi):
     centang(d.doc, "grpA_setuju_semua")
     centang(d.doc, "q04_cara_a")
     centang(d.doc, "q04_nota_tidak_boleh")
+    centang(d.doc, "q27_setuju")
+    centang(d.doc, "q27b_dibagi")
     h, _ = baca(d.simpan("S3-kontradiksi.docx"))
-    cek("S3: Setuju + pilihan lain di nomor 2, 7; pintasan + pilihan lain di nomor 4", list(h["konflik"]), ["2", "4", "7"])
+    cek("S3: Setuju + pilihan lain di nomor 2, 7, 27; pintasan + pilihan lain di nomor 4", list(h["konflik"]),
+        ["2", "4", "7", "27"])
+    cek("S3: isi konflik 27", h["konflik"]["27"], [
+        "'Setuju dengan anggapan sementara' dicentang, tetapi pada \"(b) Tagihan ongkos angkut\" dipilih "
+        "\"Boleh dibagi ke dua pembukuan\"; anggapan sementara: \"Harus diterbitkan ulang per pihak\""])
     cek("S3: status 7", h["blok"]["q07"]["status"], "KONFLIK")
     cek("S3: isi konflik 7", h["konflik"]["7"], [
         "'Setuju dengan anggapan sementara' dicentang, tetapi pada \"Ongkos kirim\" dipilih \"Tidak\"; "
         "anggapan sementara: \"Ya\""])
+    # S3b: rentang di kotak "kecuali nomor" untuk kelompok yang nomornya melompat
+    d = Salinan()
+    centang(d.doc, "grpE_setuju_semua")
+    ketik(d.doc, "grpE_kecuali", "25-29")
+    centang(d.doc, "grpC_setuju_semua")
+    ketik(d.doc, "grpC_kecuali", "26 s/d 28")
+    h, teks = baca(d.simpan("S3b-rentang-melompat.docx"))
+    cek("S3b: E \"25-29\" dibaca 25 dan 29, pintasan tetap dipakai",
+        (h["kelompok"]["E"]["kecuali"], h["kelompok"]["E"]["ragu"]), ([25, 29], False))
+    cek("S3b: cara baca rentang E ada di ringkasan", "rentang 25-29 dibaca sebagai 25, 29" in teks, True)
+    cek("S3b: E setuju lewat pintasan", [n for n in h["lewat_pintasan"] if n in ("22", "23", "24", "25", "29")],
+        ["22", "23", "24"])
+    cek("S3b: C \"26 s/d 28\" (26 di kelompok B) tetap tidak dipakai", h["kelompok"]["C"]["ragu"], True)
     # S4: coret yang tidak perlu / sorot
     d = Salinan()
     d.hapus_label("q02a_tidak")
@@ -545,6 +577,15 @@ def kasus_pemeriksa(cek, terisi):
     cek("S13: nomor 1 belum disentuh (☐ bukan jawaban)", h["blok"]["q01"]["status"], "belum disentuh")
     cek("S13: nomor 2 (a) Ya terbaca", (h["blok"]["q02"]["dicentang"], dict(h["blok"]["q02"]["isian"])),
         (["q02a_ya"], {"q02a_tanggal": "1 Januari 2027"}))
+    # S14: formulir versi lain (mis. 6 Desember, sebelum nomor 26-29) dibaca dengan data versi ini
+    d = Salinan()
+    for t in d.doc.iter(W + "t"):
+        if t.text and "diperbarui 7 Desember 2026" in t.text:
+            t.text = t.text.replace("diperbarui 7 Desember 2026", "diperbarui 6 Desember 2026")
+    h, _ = baca(d.simpan("S14-versi-lain.docx"))
+    cek("S14: versi formulir terbaca", h["versi_formulir"], "6 Desember 2026")
+    cek("S14: peringatan versi berbeda", [x.split(".")[0] for x in h["peringatan"]],
+        ["Formulir ini versi 6 Desember 2026, tetapi pembaca memakai data versi 7 Desember 2026"])
     # .odt dan .doc: diubah dulu ke .docx dengan LibreOffice
     h0, _ = baca(terisi)
     for ext, filt in (("odt", "odt"), ("doc", "doc:MS Word 97")):

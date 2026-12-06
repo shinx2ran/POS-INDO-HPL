@@ -24,6 +24,7 @@ CATATAN_TEBAL = re.compile(r"^\*\*([^*]+)\*\*")
 ID_CATATAN = {
     "Pemberitahuan.": "uji01jan",
     "Permintaan untuk minggu pertama Januari 2027.": "minggu1",
+    "Permintaan untuk minggu pertama setelah CV menjadi PKP.": "minggu1",
 }
 
 

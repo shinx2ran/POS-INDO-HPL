@@ -365,9 +365,19 @@ function blokCatatan(bl) {
 }
 
 // ---------------------------------------------------------------- bagian awal
+// Nomor pertanyaan satu kelompok: rentang berurutan digabung, misalnya "10–13 dan 26" atau
+// "14–17, 27 dan 28" (pertanyaan baru diberi nomor sesudah 25 supaya nomor lama tidak bergeser).
 function nomorKelompok(k) {
-  const n = k.blok.filter((b) => b.jenis === 'pertanyaan').map((b) => b.nomor);
-  return n.length > 1 ? `${n[0]}–${n[n.length - 1]}` : String(n[0]);
+  const n = k.blok.filter((b) => b.jenis === 'pertanyaan').map((b) => b.nomor).sort((a, b) => a - b);
+  const bagian = [];
+  for (let i = 0; i < n.length;) {
+    let j = i;
+    while (j + 1 < n.length && n[j + 1] === n[j] + 1) j++;
+    if (j - i >= 2) bagian.push(`${n[i]}–${n[j]}`);
+    else for (let x = i; x <= j; x++) bagian.push(String(n[x]));
+    i = j + 1;
+  }
+  return bagian.length > 1 ? `${bagian.slice(0, -1).join(', ')} dan ${bagian[bagian.length - 1]}` : bagian[0];
 }
 function bagianAwal() {
   const out = [];
@@ -378,6 +388,16 @@ function bagianAwal() {
   out.push(p(`Formulir ini memuat pertanyaan yang sama dengan halaman “${DATA.judul}”, berdiri sendiri, `
     + 'dan boleh diteruskan apa adanya. Dalam pertanyaan dan pemberitahuan di bawah, “saya” berarti '
     + 'pembuat aplikasi; “kami” berarti pemilik toko dan pembuat aplikasi.', { spacing: { after: 200 } }));
+  // catatan perubahan dari halaman sumber ("**Perubahan sejak versi ...:** ..."), untuk konsultan
+  // yang sudah memegang versi sebelumnya
+  for (const para of DATA.pembuka.filter((x) => x.startsWith('**Perubahan sejak'))) {
+    out.push(p(para, {
+      spacing: { after: 200 }, keepLines: true,
+      shading: { type: ShadingType.CLEAR, color: 'auto', fill: C.cara },
+      border: { left: { style: BorderStyle.SINGLE, size: 24, color: C.garisCara, space: 6 } },
+      indent: { left: 140 },
+    }));
+  }
 
   // identitas
   const rows = [];
@@ -448,7 +468,7 @@ function bagianKelompok(k) {
   const out = [];
   out.push(new Paragraph({ heading: HeadingLevel.HEADING_1, pageBreakBefore: true, children: [new TextRun(k.judul)] }));
   if (k.tujuan) for (const ln of k.tujuan.split('\n')) out.push(p(ln, { keepNext: true, run: { italics: true } }));
-  // pengingat bagian lain yang tenggatnya jatuh di kelompok ini (mis. 25 (c))
+  // pengingat bagian lain yang tenggatnya jatuh di kelompok ini (butir dengan "tenggat"; saat ini tidak ada)
   for (const k2 of DATA.kelompok) {
     if (k2 === k) continue;
     for (const bl of k2.blok) {
