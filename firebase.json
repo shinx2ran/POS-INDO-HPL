@@ -1,0 +1,13 @@
+{
+  "dataconnect": { "source": "dataconnect" },
+  "functions": [{ "source": "functions", "codebase": "pos", "runtime": "nodejs24" }],
+  "emulators": {
+    "dataconnect": { "host": "127.0.0.1", "port": 9399 },
+    "auth":        { "host": "127.0.0.1", "port": 9099 },
+    "functions":   { "host": "127.0.0.1", "port": 5001 },
+    "hub":         { "host": "127.0.0.1", "port": 4400 },
+    "logging":     { "host": "127.0.0.1", "port": 4500 },
+    "ui": { "enabled": false },
+    "singleProjectMode": true
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "name": "pos-indo-hpl",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "functions"
+  ],
+  "engines": {
+    "node": ">=22.23.5"
+  },
+  "scripts": {
+    "test": "npm run test:hitung && npm run test:db && npm run test:emu",
+    "test:hitung": "vitest run --project hitung",
+    "test:db": "node tools/pg-lokal.mjs pastikan && vitest run --project db --project fungsi",
+    "test:emu": "node tools/emu.mjs uji",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "tipe": "tsc -p tsconfig.json --noEmit",
+    "pg:mulai": "node tools/pg-lokal.mjs mulai",
+    "pg:henti": "node tools/pg-lokal.mjs henti",
+    "emu:mulai": "node tools/emu.mjs mulai",
+    "emu:henti": "node tools/emu.mjs henti",
+    "db:terapkan": "node tools/terapkan-sql.mjs",
+    "db:skema": "node tools/emu.mjs skema",
+    "dc:bangun": "node tools/emu.mjs bangun",
+    "periksa": "node tools/periksa.mjs"
+  },
+  "devDependencies": {
+    "@google-cloud/cloud-sql-connector": "1.13.1",
+    "@types/node": "24.19.4",
+    "@types/pg": "8.23.1",
+    "firebase": "12.19.0",
+    "firebase-admin": "14.5.1",
+    "firebase-tools": "15.38.1",
+    "graphql": "16.15.0",
+    "pg": "8.23.1",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

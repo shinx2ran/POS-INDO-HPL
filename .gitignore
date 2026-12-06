@@ -1,0 +1,35 @@
+# Dependencies (installed by `npm ci`; package-lock.json IS committed)
+node_modules/
+
+# Local state: throwaway PostgreSQL 16 cluster (.lokal/pg16), emulator pid and log (.lokal/emu)
+.lokal/
+
+# Firebase CLI and emulator output
+.firebase/
+.dataconnect/
+dataconnect/.dataconnect/
+firebase-debug.log
+firebase-debug.*.log
+dataconnect-debug.log
+ui-debug.log
+emulator-data/
+*.log
+
+# Build output (functions are compiled to lib/ by tsc; web/ builds to dist/ later)
+functions/lib/
+dist/
+*.tsbuildinfo
+
+# Test output
+coverage/
+
+# Generated SQL Connect SDK (only once web/ exists; the generate: path in connector.yaml points into web/)
+web/src/dataconnect-generated/
+
+# Secrets and editor/OS noise
+.env
+.env.*
+*.pem
+service-account*.json
+.DS_Store
+__pycache__/

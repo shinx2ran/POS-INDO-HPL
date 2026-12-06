@@ -1,0 +1,13 @@
+{
+  "name": "@pos/kontrak",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Action names, role matrix, codes and messages, zod payload schemas and answer types shared by web, functions and tests",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}

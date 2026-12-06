@@ -1,0 +1,2 @@
+# Action operations (spec 7.1, 7.2): AksiLangsung and AksiLangsungDml (route A), AjukanAksi (route B),
+# JawabanAksi. The caller uid only ever comes from auth.uid; no operation has a uid variable.

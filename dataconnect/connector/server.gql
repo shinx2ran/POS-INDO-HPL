@@ -1,0 +1,2 @@
+# Server operations for the PIN function (jalur S, spec 7.4). Every operation is @auth(level: NO_ACCESS)
+# and is called only through the Admin SDK as admin, without impersonate.

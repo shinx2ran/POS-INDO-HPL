@@ -1,0 +1,10 @@
+{
+  "name": "@pos/hitung",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure money and tax arithmetic (BigInt inside); mirrored by db/migrations/0100_hitung.sql",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

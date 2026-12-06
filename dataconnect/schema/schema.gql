@@ -1,0 +1,4 @@
+# SQL Connect schema: every @table type (spec section 2, 28 tables) and every @view type (spec 8.3).
+# Uniqueness only through @unique; row rules are triggers in db/migrations (the reconcile drops
+# hand-written CHECK and UNIQUE constraints). Regenerate db/skema/skema.sql after any change:
+#   npm run db:skema

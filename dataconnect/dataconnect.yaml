@@ -1,0 +1,14 @@
+specVersion: "v1"
+serviceId: "pos"
+location: "asia-southeast2"
+schema:
+  source: "./schema"
+  datasource:
+    postgresql:
+      database: "posdb"
+      cloudSql:
+        instanceId: "pos-instance"
+      # Must sit directly under postgresql (not under cloudSql) and must be COMPATIBLE:
+      # misplaced or STRICT, the reconcile drops every hand-written table and column (spike Q1).
+      schemaValidation: "COMPATIBLE"
+connectorDirs: ["./connector"]
