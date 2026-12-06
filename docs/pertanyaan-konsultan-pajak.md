@@ -69,7 +69,7 @@ Anggapan sementara: nota eceran dengan harga yang disetujui pemilik.
 
 ## B. Paling lambat Senin, 28 Desember 2026
 
-Jawaban kelompok ini menentukan apa yang dimuat ke aplikasi pada 1 Januari 2027 dan aturan hitung yang terkunci di setiap nota mulai 2 Januari 2027.
+Jawaban kelompok ini menentukan apa yang dimuat ke aplikasi pada 1 Januari 2027 dan aturan hitung yang terkunci di setiap nota mulai 3 Januari 2027.
 
 **10. Stok yang ada sekarang: masuk ke CV dengan cara apa (setoran modal berupa barang atau penjualan), dengan nilai berapa, dan dengan dokumen apa?**
 Stok ini dibeli tanpa faktur pajak. Harga Modal di Toqoo sudah termasuk ongkos angkut.
