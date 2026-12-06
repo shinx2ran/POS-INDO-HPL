@@ -22,13 +22,6 @@ export function bagiBulat(a: bigint, b: bigint): bigint {
   return s * ((2n * x + b) / (2n * b));
 }
 
-/** Floor division for bigint (BigInt `/` truncates toward zero). b > 0. */
-export function bagiBawah(a: bigint, b: bigint): bigint {
-  if (b <= 0n) throw new RangeError("bagiBawah: pembagi harus > 0");
-  const q = a / b;
-  return a % b !== 0n && a < 0n ? q - 1n : q;
-}
-
 /** A public money argument: a safe integer within [min, MAKS_UANG], else GalatHitung(kode). */
 export function keUang(n: unknown, kode: string, min: bigint = 0n): bigint {
   if (typeof n !== "number" || !Number.isSafeInteger(n)) throw new GalatHitung(kode);
