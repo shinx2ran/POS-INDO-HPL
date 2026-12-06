@@ -1,6 +1,6 @@
 # Pertanyaan untuk konsultan pajak
 
-Disiapkan 5 Desember 2026 oleh pembuat aplikasi kasir baru Toko Indo HPL, atas permintaan pemilik toko. Halaman ini berdiri sendiri dan boleh diteruskan apa adanya. "Saya" di halaman ini berarti pembuat aplikasi; "kami" berarti pemilik toko dan pembuat aplikasi.
+Disiapkan 5 Desember 2026 (diperbarui 6 Desember) oleh pembuat aplikasi kasir baru Toko Indo HPL, atas permintaan pemilik toko. Halaman ini berdiri sendiri dan boleh diteruskan apa adanya. "Saya" di halaman ini berarti pembuat aplikasi; "kami" berarti pemilik toko dan pembuat aplikasi.
 
 **Cara menjawab:** cukup jawaban singkat di bawah tiap nomor (ya/tidak, tanggal, atau satu-dua kalimat), dikirim kembali ke pemilik toko. Boleh dijawab bertahap sesuai tanggal tiap kelompok.
 
@@ -139,6 +139,6 @@ Anggapan sementara: penerima komisi wajib punya NIK atau NPWP.
 **24. Komisi atas barang yang dijual toko kedua (NPWP pribadi): siapa yang membayar dan memotong pajaknya?**
 Anggapan sementara: dicatat di nota, belum dibukukan dan belum dibayar.
 
-**25. Arsip 10 tahun: apakah CV dan NPWP pribadi masing-masing perlu arsip sendiri? Dan di mana database-nya boleh berada?**
-Database aplikasi direncanakan di pusat data Google di Jakarta. Setiap bulan salinan lengkap (nota, baris nota, pembayaran, mutasi stok dan kas, berkas pajak yang dikirim, dan cadangan database) disimpan di alamat masing-masing toko dan bisa langsung dibuka saat pemeriksaan. Apakah itu sudah memenuhi Pasal 28 ayat (4) dan ayat (11) UU KUP serta PMK 81/2024? Apakah database di luar Indonesia (misalnya Singapura) dengan salinan bulanan yang sama juga memenuhi, atau database-nya sendiri harus di Indonesia?
+**25. Arsip 10 tahun: apakah CV dan NPWP pribadi masing-masing perlu arsip sendiri, dan di mana database aplikasi boleh berada?**
+Database aplikasi rencananya berada di pusat data Google di Jakarta. Setiap bulan, mulai bulan Januari 2027, salinan lengkap pembukuan tiap toko (nota, baris nota, pembayaran, mutasi stok dan uang, file pajak yang sudah diunggah atau dilaporkan, dan cadangan database) akan disimpan di alamat toko itu dan bisa langsung dibuka atau diserahkan saat pemeriksaan. Apakah itu sudah memenuhi Pasal 28 ayat (4) dan ayat (11) UU KUP serta PMK 81/2024? Apakah database di luar Indonesia (misalnya Singapura), dengan salinan bulanan yang sama, juga memenuhi, atau database itu sendiri harus berada di Indonesia? Bagian tentang database di luar Indonesia mohon dijawab paling lambat Senin, 14 Desember 2026, kalau memungkinkan.
 Anggapan sementara: satu arsip per toko, disimpan di toko itu; database tetap di Jakarta.
