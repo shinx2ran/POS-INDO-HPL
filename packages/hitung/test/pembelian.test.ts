@@ -124,8 +124,8 @@ describe("bagiOngkir by volume, value and quantity (3.7)", () => {
     const vol = (qty_dasar: string, volume_m3: string) => () => bagiOngkir({ nilai_dibagi: 1000, metode: "volume", baris: [{ qty_dasar, volume_m3 }, { qty_dasar: "1", volume_m3: "0.03423" }] });
     expect(kodeGalat(vol("12.3", "0.04465"))).toBe("QTY_HARUS_BULAT"); // 0.549195 (6 decimals)
     expect(kodeGalat(vol("0.001", "0.00001"))).toBe("QTY_HARUS_BULAT");
+    expect(kodeGalat(vol("2.5", "0.04465"))).toBe("QTY_HARUS_BULAT"); // 0.111625 (6 decimals)
     // fractional, but still within 5 decimals: accepted, and equal to bagiProporsional on 5-decimal text
-    expect(kodeGalat(vol("2.5", "0.04465"))).toBe("QTY_HARUS_BULAT"); // 0.111625
     expect(vol("2.5", "0.04460")().baris.map((b) => b.bagian)).toEqual(bagiProporsional(1000, ["0.11150", "0.03423"])); // 0.1115
   });
   it("bagiOngkir's own bobot text (numeric(22,8)) is accepted by bagiProporsional and gives the same shares", () => {
