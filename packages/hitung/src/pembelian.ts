@@ -74,7 +74,7 @@ export function pecahBarisPembelian(
  * bb(qty_milli_dasar·biaya_satuan, 1000); header = sums. total <= 0 -> TOTAL_TIDAK_VALID.
  */
 export function hitungPembelian(m: MasukanHitungPembelian): HasilHitungPembelian {
-  if (typeof m !== "object" || m === null) throw new GalatHitung("MUATAN_TIDAK_VALID");
+  if (typeof m !== "object" || m === null || Array.isArray(m)) throw new GalatHitung("MUATAN_TIDAK_VALID");
   const pajak = periksaPajak(m.pajak);
   if (typeof m.supplier_pkp !== "boolean" || typeof m.harga_termasuk_ppn !== "boolean") {
     throw new GalatHitung("MUATAN_TIDAK_VALID");
@@ -87,7 +87,7 @@ export function hitungPembelian(m: MasukanHitungPembelian): HasilHitungPembelian
   const baris: HasilBarisPembelian[] = [];
   let hj = 0n, dpp = 0n, ppn = 0n, pb = 0n, total = 0n, dasar = 0n, stok = 0n;
   m.baris.forEach((b, i) => {
-    const o = (typeof b === "object" && b !== null ? b : {}) as Record<string, unknown>;
+    const o = (typeof b === "object" && b !== null && !Array.isArray(b) ? b : {}) as Record<string, unknown>;
     const rincian = { baris: i + 1 };
     const q = qtyMilli(o.qty, "QTY_TIDAK_VALID", rincian);
     const isi = qtyMilli(o.isi, "SATUAN_TIDAK_VALID", rincian);

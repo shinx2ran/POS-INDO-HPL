@@ -113,7 +113,7 @@ export function pecahPadaTotal(
 
 /** hitungNota (spec 3.6 algorithm, steps 1–7). Throws GalatHitung(kode) on a refusal. */
 export function hitungNota(m: MasukanHitungNota): HasilHitungNota {
-  if (typeof m !== "object" || m === null) throw new GalatHitung("MUATAN_TIDAK_VALID");
+  if (typeof m !== "object" || m === null || Array.isArray(m)) throw new GalatHitung("MUATAN_TIDAK_VALID");
   // Settings first (they come from the database, not from the cashier).
   const pajak = periksaPajak(m.pajak);
   const p = m.pajak as unknown as Record<string, unknown>;
@@ -128,7 +128,7 @@ export function hitungNota(m: MasukanHitungNota): HasilHitungNota {
   const qty: bigint[] = [];
   const harga: bigint[] = [];
   m.baris.forEach((b, i) => {
-    const o = (typeof b === "object" && b !== null ? b : {}) as Record<string, unknown>;
+    const o = (typeof b === "object" && b !== null && !Array.isArray(b) ? b : {}) as Record<string, unknown>;
     qty.push(qtyMilli(o.qty, "QTY_TIDAK_VALID", { baris: i + 1 }));
     harga.push(uangMasukan(o.harga_satuan, "HARGA_TIDAK_VALID", { baris: i + 1 }));
   });

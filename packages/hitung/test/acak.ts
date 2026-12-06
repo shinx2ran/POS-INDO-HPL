@@ -107,3 +107,94 @@ export function bobotAcak(rng: () => number): string[] {
   if (w.every((x) => /^0(\.0*)?$/.test(x))) w[0] = "1";
   return w;
 }
+
+/** Refusal cases shared by pengaturan.test.ts (TS) and hitung-silang.test.ts (SQL): [name, input, code]. */
+export function kasusGalatNota(): [string, unknown, string][] {
+  const ok = {
+    pajak: pajakNota("urutan_coretax"),
+    jenis_nota: "eceran",
+    baris: [{ qty: "2", harga_satuan: 150_000 }, { qty: "1", harga_satuan: 5_000 }],
+    diskon: 0,
+    ongkir: 0,
+  };
+  const ganti = (lain: Record<string, unknown>) => ({ ...ok, ...lain });
+  const pajak = (lain: Record<string, unknown>) => ganti({ pajak: { ...ok.pajak, ...lain } });
+  const baris1 = (b: unknown) => ganti({ baris: [ok.baris[0], b] });
+  return [
+    ["bukan objek", [], "MUATAN_TIDAK_VALID"],
+    ["pajak hilang", ganti({ pajak: null }), "PENGATURAN_PAJAK_TIDAK_DIDUKUNG"],
+    ["pkp bukan boolean", pajak({ pkp: "ya" }), "PENGATURAN_PAJAK_TIDAK_DIDUKUNG"],
+    ["aturan tak dikenal", pajak({ aturan_pembulatan: "urutan_lain" }), "PENGATURAN_PAJAK_TIDAK_DIDUKUNG"],
+    ["tarif 10001", pajak({ tarif_ppn_bp: 10001 }), "PENGATURAN_PAJAK_TIDAK_DIDUKUNG"],
+    ["tarif pecahan", pajak({ tarif_ppn_bp: 1200.5 }), "PENGATURAN_PAJAK_TIDAK_DIDUKUNG"],
+    ["tarif teks", pajak({ tarif_ppn_bp: "1200" }), "PENGATURAN_PAJAK_TIDAK_DIDUKUNG"],
+    ["pembilang 0", pajak({ dpp_pembilang: 0 }), "PENGATURAN_PAJAK_TIDAK_DIDUKUNG"],
+    ["penyebut < pembilang", pajak({ dpp_penyebut: 10 }), "PENGATURAN_PAJAK_TIDAK_DIDUKUNG"],
+    ["penyebut 1001", pajak({ dpp_penyebut: 1001 }), "PENGATURAN_PAJAK_TIDAK_DIDUKUNG"],
+    ["dasar faktur salah", pajak({ dasar_ppn_faktur: "nota" }), "PENGATURAN_PAJAK_TIDAK_DIDUKUNG"],
+    ["dasar eceran hilang", pajak({ dasar_ppn_eceran: undefined }), "PENGATURAN_PAJAK_TIDAK_DIDUKUNG"],
+    ["jenis nota salah", ganti({ jenis_nota: "faktur" }), "MUATAN_TIDAK_VALID"],
+    ["baris bukan array", ganti({ baris: {} }), "MUATAN_TIDAK_VALID"],
+    ["baris kosong", ganti({ baris: [] }), "BARIS_KOSONG"],
+    ["151 baris", ganti({ baris: Array.from({ length: 151 }, () => ok.baris[1]) }), "BARIS_TERLALU_BANYAK"],
+    ["150 baris boleh", ganti({ baris: Array.from({ length: 150 }, () => ok.baris[1]) }), ""],
+    ["qty angka", baris1({ qty: 1, harga_satuan: 1 }), "QTY_TIDAK_VALID"],
+    ["qty 0", baris1({ qty: "0", harga_satuan: 1 }), "QTY_TIDAK_VALID"],
+    ["qty 4 desimal", baris1({ qty: "1.0005", harga_satuan: 1 }), "QTY_TIDAK_VALID"],
+    ["qty 1e3", baris1({ qty: "1e3", harga_satuan: 1 }), "QTY_TIDAK_VALID"],
+    ["qty spasi", baris1({ qty: " 1", harga_satuan: 1 }), "QTY_TIDAK_VALID"],
+    ["qty negatif", baris1({ qty: "-1", harga_satuan: 1 }), "QTY_TIDAK_VALID"],
+    ["qty hilang", baris1({ harga_satuan: 1 }), "QTY_TIDAK_VALID"],
+    ["baris bukan objek", baris1("x"), "QTY_TIDAK_VALID"],
+    ["harga negatif", baris1({ qty: "1", harga_satuan: -1 }), "HARGA_TIDAK_VALID"],
+    ["harga pecahan", baris1({ qty: "1", harga_satuan: 1.5 }), "HARGA_TIDAK_VALID"],
+    ["harga teks", baris1({ qty: "1", harga_satuan: "1000" }), "HARGA_TIDAK_VALID"],
+    ["harga di atas 9e12", baris1({ qty: "1", harga_satuan: 9_000_000_000_001 }), "HARGA_TIDAK_VALID"],
+    ["harga hilang", baris1({ qty: "1" }), "HARGA_TIDAK_VALID"],
+    ["diskon negatif", ganti({ diskon: -1 }), "DISKON_TIDAK_VALID"],
+    ["diskon pecahan", ganti({ diskon: 0.5 }), "DISKON_TIDAK_VALID"],
+    ["diskon hilang", ganti({ diskon: undefined }), "DISKON_TIDAK_VALID"],
+    ["diskon > subtotal", ganti({ diskon: 305_001 }), "DISKON_TIDAK_VALID"],
+    ["ongkir negatif", ganti({ ongkir: -5 }), "ONGKIR_TIDAK_VALID"],
+    ["ongkir null", ganti({ ongkir: null }), "ONGKIR_TIDAK_VALID"],
+    ["total nol (diskon penuh)", ganti({ diskon: 305_000 }), "TOTAL_TIDAK_VALID"],
+    ["total nol (harga 0)", ganti({ baris: [{ qty: "1", harga_satuan: 0 }] }), "TOTAL_TIDAK_VALID"],
+    ["diskon penuh + ongkir boleh", ganti({ diskon: 305_000, ongkir: 10_000 }), ""],
+    ["baris di atas 9e12", ganti({ baris: [{ qty: "2", harga_satuan: 9_000_000_000_000 }] }), "TOTAL_TIDAK_VALID"],
+    ["subtotal di atas 9e12", ganti({ baris: [{ qty: "1", harga_satuan: 9_000_000_000_000 }, { qty: "1", harga_satuan: 1 }] }), "TOTAL_TIDAK_VALID"],
+    ["total di atas 9e12", ganti({ baris: [{ qty: "1", harga_satuan: 9_000_000_000_000 }], ongkir: 1 }), "TOTAL_TIDAK_VALID"],
+    ["7 x 16 brief", { ...ok, pajak: pajakNota("urutan_brief"), baris: Array.from({ length: 7 }, () => ({ qty: "1", harga_satuan: 16 })) }, "PECAHAN_NEGATIF"],
+    ["40 x 16 coretax", { ...ok, baris: Array.from({ length: 40 }, () => ({ qty: "1", harga_satuan: 16 })) }, "PECAHAN_NEGATIF"],
+    ["40 x 16 faktur per baris boleh", { ...ok, jenis_nota: "faktur_pajak", baris: Array.from({ length: 40 }, () => ({ qty: "1", harga_satuan: 16 })) }, ""],
+  ];
+}
+
+/** Refusal cases for hitung_pembelian / hitungPembelian: [name, input, code] ("" = accepted). */
+export function kasusGalatPembelian(): [string, unknown, string][] {
+  const ok = {
+    pajak: pajakDasar("urutan_coretax"),
+    supplier_pkp: true,
+    harga_termasuk_ppn: true,
+    baris: [{ qty: "80", isi: "1", harga_satuan: 209_000 }],
+  };
+  const ganti = (lain: Record<string, unknown>) => ({ ...ok, ...lain });
+  const baris = (b: unknown) => ganti({ baris: [b] });
+  return [
+    ["bukan objek", "x", "MUATAN_TIDAK_VALID"],
+    ["pajak salah", ganti({ pajak: { ...ok.pajak, aturan_pembulatan: "x" } }), "PENGATURAN_PAJAK_TIDAK_DIDUKUNG"],
+    ["supplier_pkp null", ganti({ supplier_pkp: null }), "MUATAN_TIDAK_VALID"],
+    ["harga_termasuk_ppn hilang", ganti({ harga_termasuk_ppn: undefined }), "MUATAN_TIDAK_VALID"],
+    ["baris kosong", ganti({ baris: [] }), "BARIS_KOSONG"],
+    ["151 baris", ganti({ baris: Array.from({ length: 151 }, () => ok.baris[0]) }), "BARIS_TERLALU_BANYAK"],
+    ["qty salah", baris({ qty: "1.2345", isi: "1", harga_satuan: 1 }), "QTY_TIDAK_VALID"],
+    ["isi 0", baris({ qty: "1", isi: "0", harga_satuan: 1 }), "SATUAN_TIDAK_VALID"],
+    ["isi angka", baris({ qty: "1", isi: 1, harga_satuan: 1 }), "SATUAN_TIDAK_VALID"],
+    ["harga salah", baris({ qty: "1", isi: "1", harga_satuan: -1 }), "HARGA_TIDAK_VALID"],
+    ["qty dasar 4 desimal", baris({ qty: "0.001", isi: "0.5", harga_satuan: 1 }), "QTY_TIDAK_VALID"],
+    ["qty dasar terlalu besar", baris({ qty: "99999999999", isi: "10", harga_satuan: 1 }), "QTY_TIDAK_VALID"],
+    ["jumlah di atas 9e12", baris({ qty: "2", isi: "1", harga_satuan: 9_000_000_000_000 }), "TOTAL_TIDAK_VALID"],
+    ["total 0", baris({ qty: "1", isi: "1", harga_satuan: 0 }), "TOTAL_TIDAK_VALID"],
+    ["total di atas 9e12 (excl PPN)", ganti({ harga_termasuk_ppn: false, baris: [{ qty: "1", isi: "1", harga_satuan: 9_000_000_000_000 }] }), "TOTAL_TIDAK_VALID"],
+    ["pecahan qty boleh", baris({ qty: "1.5", isi: "2", harga_satuan: 1000 }), ""],
+  ];
+}
