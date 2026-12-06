@@ -1,0 +1,8 @@
+{
+  "name": "formulir-konsultan",
+  "private": true,
+  "description": "Generator for docs/formulir-konsultan-pajak.docx and .pdf; run: npm install, then bash buat_semua.sh ../../docs/pertanyaan-konsultan-pajak.md",
+  "dependencies": {
+    "docx": "9.7.1"
+  }
+}

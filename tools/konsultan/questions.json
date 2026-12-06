@@ -1,0 +1,1614 @@
+{
+  "sumber": "docs/pertanyaan-konsultan-pajak.md",
+  "formulir": {
+    "judul": "Formulir jawaban konsultan pajak",
+    "disiapkan": "5 Desember 2026",
+    "diperbarui": "6 Desember 2026",
+    "nama_file": "formulir-konsultan-pajak"
+  },
+  "judul": "Pertanyaan untuk konsultan pajak",
+  "pembuka": [
+    "Disiapkan 5 Desember 2026 (diperbarui 6 Desember) oleh pembuat aplikasi kasir baru Toko Indo HPL, atas permintaan pemilik toko. Halaman ini berdiri sendiri dan boleh diteruskan apa adanya. \"Saya\" di halaman ini berarti pembuat aplikasi; \"kami\" berarti pemilik toko dan pembuat aplikasi.",
+    "**Cara menjawab:** cukup jawaban singkat di bawah tiap nomor (ya/tidak, tanggal, atau satu-dua kalimat), dikirim kembali ke pemilik toko. Boleh dijawab bertahap sesuai tanggal tiap kelompok."
+  ],
+  "latar_belakang": {
+    "judul": "Latar belakang singkat",
+    "butir": [
+      "Mulai Januari 2027 toko pindah ke badan baru, **CV Indo HPL Kencana Pura**, yang berstatus PKP dan memungut PPN.",
+      "Ada toko kedua atas NPWP pribadi pemilik. Toko ini hanya menjual barang dari supplier non-PKP (wall panel dan plafon PVC). Rencananya non-PKP, nota tanpa PPN.",
+      "Aplikasi kasir baru menggantikan Toqoo (aplikasi kasir yang dipakai sekarang). Satu aplikasi, dua pembukuan terpisah.",
+      "Semua harga di rak dan di nota CV **sudah termasuk PPN**. PPN dihitung 12% x 11/12 x Harga Jual, yaitu harga sebelum PPN (PMK 131/2024).",
+      "Ada dua jenis nota di aplikasi. **Nota eceran**: untuk konsumen akhir, tanpa identitas pembeli, berfungsi sebagai faktur pajak eceran dan dilaporkan digunggung. **Nota Faktur pajak**: untuk pembeli yang perlu faktur pajak; toko tetap mencetak nota, dan faktur pajaknya dibuat di Coretax dengan identitas pembeli.",
+      "**Koreksi** berarti nota yang salah diganti dengan nota baru (nota lama tetap tersimpan dengan status \"diganti\"). **Pembatalan** berarti penjualan batal seluruhnya.",
+      "Nota yang sudah disimpan **tidak bisa diubah atau dihapus**. Karena itu aturan hitung harus sudah benar sejak nota pertama.",
+      "Setiap pertanyaan punya tanggal. Kalau sampai tanggal itu belum ada jawaban, aplikasi memakai \"anggapan sementara\" yang tertulis di bawahnya. Anggapan itu bisa diubah lewat pengaturan, tetapi nota yang sudah tercetak tidak ikut berubah.",
+      "Sumber pembuat aplikasi untuk format Coretax adalah sumber sekunder, bukan halaman DJP langsung. Mohon dikoreksi kalau ada yang keliru."
+    ]
+  },
+  "kelompok": [
+    {
+      "huruf": "A",
+      "judul": "A. Paling lambat Senin, 14 Desember 2026",
+      "tenggat": "Senin, 14 Desember 2026",
+      "tujuan": "Jawaban kelompok ini menentukan apa yang tercetak di nota pada hari pertama jualan.",
+      "blok": [
+        {
+          "jenis": "pertanyaan",
+          "nomor": 1,
+          "judul": "Mulai tanggal berapa CV memungut PPN?",
+          "isi": [],
+          "anggapan": "sejak 1 Januari 2027.",
+          "jawaban": {
+            "prefix": "q01",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "isian",
+                "tag": "q01_tanggal",
+                "label": "Tanggal CV mulai memungut PPN",
+                "ukuran": "pendek",
+                "singkat": "Tanggal CV mulai memungut PPN"
+              }
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 2,
+          "judul": "Omzet usaha pribadi pemilik melewati Rp 4,8 miliar pada 2026 (sekitar pertengahan September). Apakah NPWP pribadi wajib dikukuhkan sebagai PKP mulai 2027, walaupun toko utama pindah ke CV dan yang tersisa hanya toko kedua (kira-kira 11% dari omzet sekarang)?",
+          "isi": [
+            "Kalau ya, toko kedua juga memungut PPN.",
+            "Salah satu pilihan kami: selama Januari 2027 toko kedua masih berjualan lewat Toqoo dengan nota lama (atas nama toko lama, tanpa PPN), lalu pindah ke aplikasi baru pada 1 Februari 2027. Apakah itu boleh?",
+            "Mulai 1 Februari 2027 barang toko kedua dijual di kasir yang sama dengan barang CV. Setiap barang hanya milik satu pihak; tidak ada barang yang dijual oleh keduanya. Kalau satu pembeli membeli barang CV dan barang toko kedua sekaligus, aplikasi membuat dua nota: nota CV dengan PPN dan nota toko kedua tanpa PPN, masing-masing dengan nama penjual, nomor dan pembayaran sendiri (tunai ke laci masing-masing, transfer ke rekening masing-masing). Laporan dan file pajak CV hanya berisi nota CV. Apakah cara ini boleh? Apakah barang toko kedua perlu dipajang terpisah di dalam toko?"
+          ],
+          "anggapan": "toko kedua non-PKP, nota tanpa PPN; satu keranjang belanja menjadi dua nota.",
+          "jawaban": {
+            "prefix": "q02",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "panjang",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Apakah NPWP pribadi wajib dikukuhkan sebagai PKP mulai 2027?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q02a_ya",
+                    "label": "Ya"
+                  },
+                  {
+                    "tag": "q02a_tidak",
+                    "label": "Tidak"
+                  }
+                ],
+                "sub": "a",
+                "singkat": "PKP mulai 2027"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q02a_tanggal",
+                "label": "Kalau ya, mulai tanggal",
+                "ukuran": "pendek",
+                "sub": "a",
+                "singkat": "Mulai tanggal",
+                "bersyarat": true
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Selama Januari 2027 toko kedua masih berjualan lewat Toqoo dengan nota lama, lalu pindah ke aplikasi baru pada 1 Februari 2027",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q02b_boleh",
+                    "label": "Boleh"
+                  },
+                  {
+                    "tag": "q02b_tidak_boleh",
+                    "label": "Tidak boleh"
+                  }
+                ],
+                "sub": "b",
+                "singkat": "Toqoo selama Januari",
+                "terbuka": true
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Satu keranjang belanja menjadi dua nota (nama penjual, nomor dan pembayaran masing-masing); laporan dan file pajak CV hanya berisi nota CV",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q02c_boleh",
+                    "label": "Boleh"
+                  },
+                  {
+                    "tag": "q02c_boleh_syarat",
+                    "label": "Boleh, dengan syarat"
+                  },
+                  {
+                    "tag": "q02c_tidak_boleh",
+                    "label": "Tidak boleh"
+                  }
+                ],
+                "sub": "c",
+                "singkat": "Dua nota"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q02c_catatan",
+                "label": "Syarat atau catatan",
+                "ukuran": "sedang",
+                "sub": "c",
+                "singkat": "Syarat atau catatan",
+                "bersyarat": true
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Apakah barang toko kedua perlu dipajang terpisah di dalam toko?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q02d_ya",
+                    "label": "Ya, perlu"
+                  },
+                  {
+                    "tag": "q02d_tidak",
+                    "label": "Tidak perlu"
+                  }
+                ],
+                "sub": "d",
+                "singkat": "Pajang terpisah",
+                "terbuka": true
+              }
+            ],
+            "anggapan_opsi": [
+              "q02a_tidak",
+              "q02c_boleh"
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 3,
+          "judul": "Tukang dan kontraktor yang membeli untuk pekerjaannya: perlu faktur pajak dengan NIK atau NPWP, atau cukup nota eceran?",
+          "isi": [],
+          "anggapan": "nota eceran, kecuali pembeli meminta faktur pajak.",
+          "jawaban": {
+            "prefix": "q03",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Untuk tukang dan kontraktor",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q03_nota_eceran",
+                    "label": "Cukup nota eceran"
+                  },
+                  {
+                    "tag": "q03_faktur",
+                    "label": "Perlu faktur pajak dengan NIK atau NPWP",
+                    "singkat": "Perlu faktur pajak"
+                  }
+                ],
+                "singkat": "Tukang dan kontraktor"
+              }
+            ],
+            "anggapan_opsi": [
+              "q03_nota_eceran"
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 4,
+          "judul": "Aturan pembulatan untuk harga yang sudah termasuk PPN.",
+          "isi": [
+            "Kira-kira 1 dari 10 nilai rupiah tidak bisa memenuhi semua rumus sekaligus dalam rupiah bulat. Contoh nilai Rp 5.000:",
+            "",
+            "| | Cara A: dihitung dari total | Cara B: urutan Coretax |",
+            "|---|---|---|",
+            "| Harga jual | 5.000 - 495 = 4.505 | 5.000 x 100/111 = 4.505 |",
+            "| DPP nilai lain (11/12) | 4.130 | 4.130 |",
+            "| PPN | 5.000 x 11/111 = **495** | 12% x 4.130 = **496** |",
+            "| Harga jual + PPN | 5.000 | 5.001 |",
+            "| Catatan | PPN tidak sama dengan 12% x DPP nilai lain | Selisih Rp 1 dicatat sebagai \"pembulatan\"; pembeli tetap membayar Rp 5.000 |",
+            "",
+            "Untuk sekitar 90% nilai, kedua cara memberi angka yang sama. Contoh: Rp 4.820.000 memberi harga jual 4.342.342, DPP nilai lain 3.980.480 dan PPN 477.658 dengan cara mana pun.",
+            "",
+            "Pertanyaannya: angka mana yang harus mengalah, dan bolehkah selisih itu ditampilkan sebagai pembulatan di nota dan di faktur? Selisihnya Rp 1 per baris, bisa plus atau minus. Pada nota Faktur pajak dengan beberapa baris, jumlahnya bisa Rp 2 atau lebih."
+          ],
+          "anggapan": "Cara B, dengan baris pembulatan.",
+          "jawaban": {
+            "prefix": "q04",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "panjang",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Cara yang dipakai",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q04_cara_a",
+                    "label": "Cara A: dihitung dari total"
+                  },
+                  {
+                    "tag": "q04_cara_b",
+                    "label": "Cara B: urutan Coretax"
+                  },
+                  {
+                    "tag": "q04_cara_lain",
+                    "label": "Cara lain (mohon dijelaskan di kotak catatan)"
+                  }
+                ],
+                "singkat": "Cara"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Bolehkah selisih ditampilkan sebagai pembulatan di nota?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q04_nota_boleh",
+                    "label": "Boleh"
+                  },
+                  {
+                    "tag": "q04_nota_tidak_boleh",
+                    "label": "Tidak boleh"
+                  },
+                  {
+                    "tag": "q04_nota_tidak_perlu",
+                    "label": "Tidak perlu (memakai Cara A)"
+                  }
+                ],
+                "singkat": "Pembulatan di nota"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Bolehkah selisih ditampilkan sebagai pembulatan di faktur pajak?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q04_faktur_boleh",
+                    "label": "Boleh"
+                  },
+                  {
+                    "tag": "q04_faktur_tidak_boleh",
+                    "label": "Tidak boleh"
+                  },
+                  {
+                    "tag": "q04_faktur_tidak_perlu",
+                    "label": "Tidak perlu (memakai Cara A)"
+                  }
+                ],
+                "singkat": "Pembulatan di faktur"
+              }
+            ],
+            "anggapan_opsi": [
+              "q04_cara_b",
+              "q04_nota_boleh",
+              "q04_faktur_boleh"
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 5,
+          "judul": "PPN dihitung per baris barang atau dari total nota?",
+          "isi": [
+            "Hasilnya bisa berbeda Rp 1 atau lebih. Contoh nota tiga baris (2.980.000 + 770.000 + 1.070.000 = 4.820.000): dijumlah per baris PPN-nya 477.657, dihitung dari total 477.658."
+          ],
+          "anggapan": "nota Faktur pajak dihitung per baris, lalu dijumlah. Nota eceran dihitung dari total nota.",
+          "jawaban": {
+            "prefix": "q05",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Nota Faktur pajak",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q05_faktur_per_baris",
+                    "label": "Per baris barang, lalu dijumlah"
+                  },
+                  {
+                    "tag": "q05_faktur_total",
+                    "label": "Dari total nota"
+                  }
+                ],
+                "singkat": "Nota Faktur pajak"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Nota eceran",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q05_eceran_per_baris",
+                    "label": "Per baris barang, lalu dijumlah"
+                  },
+                  {
+                    "tag": "q05_eceran_total",
+                    "label": "Dari total nota"
+                  }
+                ],
+                "singkat": "Nota eceran"
+              }
+            ],
+            "anggapan_opsi": [
+              "q05_faktur_per_baris",
+              "q05_eceran_total"
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 6,
+          "judul": "Nomor dan isi nota eceran.",
+          "isi": [
+            "Usulan pola nomor: awalan per toko, lalu tahun-bulan-tanggal, lalu nomor urut harian, misalnya `INV-270102-014`. Nomor urut mulai lagi dari 001 setiap hari.",
+            "Nota pengganti memakai nomor lama ditambah `-K`, tetapi bertanggal hari koreksi dibuat, yang bisa jatuh di bulan berikutnya. Apakah itu boleh, atau nota pengganti harus memakai nomor baru dari tanggalnya sendiri?",
+            "Buku nota kertas (dipakai saat internet mati) punya seri nomor cetak sendiri. Buku itu dicetak, atau dicap, dengan nama, alamat dan NPWP CV serta tulisan \"Harga sudah termasuk PPN\". Apakah itu cukup sebagai faktur pajak eceran, dan bolehkah memakai cap?",
+            "Apakah pola nomor ini, dan isi nota (nama, alamat, NPWP penjual, barang, harga, potongan, PPN, kode, nomor seri, tanggal), sudah memenuhi PER-11/PJ/2025 beserta perubahannya?"
+          ],
+          "anggapan": "dipakai seperti usulan.",
+          "jawaban": {
+            "prefix": "q06",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "panjang",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Pola nomor (awalan per toko, tahun-bulan-tanggal, nomor urut harian; misalnya `INV-270102-014`)",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q06a_boleh",
+                    "label": "Boleh dipakai"
+                  },
+                  {
+                    "tag": "q06a_ubah",
+                    "label": "Perlu diubah (mohon dijelaskan di kotak catatan)"
+                  }
+                ],
+                "sub": "a",
+                "singkat": "Pola nomor"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Nota pengganti memakai nomor lama ditambah `-K`, bertanggal hari koreksi dibuat",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q06b_boleh",
+                    "label": "Boleh"
+                  },
+                  {
+                    "tag": "q06b_nomor_baru",
+                    "label": "Harus memakai nomor baru dari tanggalnya sendiri",
+                    "singkat": "Harus nomor baru"
+                  }
+                ],
+                "sub": "b",
+                "singkat": "Nomor nota pengganti"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Apakah buku nota kertas cukup sebagai faktur pajak eceran?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q06c_cukup",
+                    "label": "Cukup"
+                  },
+                  {
+                    "tag": "q06c_tidak_cukup",
+                    "label": "Tidak cukup"
+                  }
+                ],
+                "sub": "c",
+                "singkat": "Buku nota kertas"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Bolehkah memakai cap?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q06c_cap_boleh",
+                    "label": "Boleh"
+                  },
+                  {
+                    "tag": "q06c_cap_tidak_boleh",
+                    "label": "Tidak boleh"
+                  }
+                ],
+                "sub": "c",
+                "singkat": "Cap"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Apakah pola nomor dan isi nota sudah memenuhi PER-11/PJ/2025 beserta perubahannya?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q06d_sudah",
+                    "label": "Sudah"
+                  },
+                  {
+                    "tag": "q06d_belum",
+                    "label": "Belum"
+                  }
+                ],
+                "sub": "d",
+                "singkat": "PER-11/PJ/2025"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q06d_kurang",
+                "label": "Kalau belum: apa yang kurang atau perlu diubah",
+                "ukuran": "sedang",
+                "sub": "d",
+                "singkat": "Yang kurang",
+                "bersyarat": true
+              }
+            ],
+            "anggapan_opsi": [
+              "q06a_boleh",
+              "q06b_boleh",
+              "q06c_cukup",
+              "q06c_cap_boleh",
+              "q06d_sudah"
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 7,
+          "judul": "Ongkos kirim yang ditagih toko ke pembeli: kena PPN sebagai baris tersendiri?",
+          "isi": [],
+          "anggapan": "ya.",
+          "jawaban": {
+            "prefix": "q07",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Apakah ongkos kirim kena PPN sebagai baris tersendiri?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q07_ya",
+                    "label": "Ya"
+                  },
+                  {
+                    "tag": "q07_tidak",
+                    "label": "Tidak"
+                  }
+                ],
+                "singkat": "Ongkos kirim"
+              }
+            ],
+            "anggapan_opsi": [
+              "q07_ya"
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 8,
+          "judul": "Penjualan ke instansi pemerintah, sekolah, pemerintah desa atau BUMN, kalau ada: bagaimana notanya dibuat?",
+          "isi": [],
+          "anggapan": "tidak ada penjualan seperti itu.",
+          "jawaban": {
+            "prefix": "q08",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "panjang",
+            "butir": []
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 9,
+          "judul": "Penjualan ke proyek interior milik pemilik sendiri dengan harga modal: dasar PPN-nya harga yang ditagih atau harga pasar? Perlu faktur pajak?",
+          "isi": [],
+          "anggapan": "nota eceran dengan harga yang disetujui pemilik.",
+          "jawaban": {
+            "prefix": "q09",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Dasar PPN",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q09_dasar_tagih",
+                    "label": "Harga yang ditagih"
+                  },
+                  {
+                    "tag": "q09_dasar_pasar",
+                    "label": "Harga pasar"
+                  }
+                ],
+                "singkat": "Dasar PPN"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Apakah perlu faktur pajak?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q09_faktur_ya",
+                    "label": "Ya"
+                  },
+                  {
+                    "tag": "q09_faktur_tidak",
+                    "label": "Tidak"
+                  }
+                ],
+                "singkat": "Faktur pajak"
+              }
+            ],
+            "anggapan_opsi": [
+              "q09_dasar_tagih",
+              "q09_faktur_tidak"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "huruf": "B",
+      "judul": "B. Paling lambat Senin, 28 Desember 2026",
+      "tenggat": "Senin, 28 Desember 2026",
+      "tujuan": "Jawaban kelompok ini menentukan apa yang dimuat ke aplikasi pada 1 Januari 2027 dan aturan hitung yang terkunci di setiap nota mulai 3 Januari 2027.",
+      "blok": [
+        {
+          "jenis": "pertanyaan",
+          "nomor": 10,
+          "judul": "Stok yang ada sekarang: masuk ke CV dengan cara apa (setoran modal berupa barang atau penjualan), dengan nilai berapa, dan dengan dokumen apa?",
+          "isi": [
+            "Stok ini dibeli tanpa faktur pajak. Harga Modal di Toqoo sudah termasuk ongkos angkut."
+          ],
+          "anggapan": "dihitung fisik 31 Desember 2026 dengan Harga Modal dari Toqoo. Aplikasi mencetak daftar stok awal per toko (jumlah x harga modal, total) untuk ditandatangani.",
+          "jawaban": {
+            "prefix": "q10",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Cara stok masuk ke CV",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q10_cara_modal",
+                    "label": "Setoran modal berupa barang"
+                  },
+                  {
+                    "tag": "q10_cara_jual",
+                    "label": "Penjualan"
+                  },
+                  {
+                    "tag": "q10_cara_lain",
+                    "label": "Cara lain (mohon dijelaskan di kotak catatan)"
+                  }
+                ],
+                "singkat": "Cara masuk",
+                "terbuka": true
+              },
+              {
+                "jenis": "isian",
+                "tag": "q10_nilai",
+                "label": "Dengan nilai berapa",
+                "ukuran": "sedang",
+                "singkat": "Nilai"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q10_dokumen",
+                "label": "Dengan dokumen apa",
+                "ukuran": "sedang",
+                "singkat": "Dokumen"
+              }
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 11,
+          "judul": "Nota tempo 2026 yang belum lunas dan utang ke supplier dari toko lama (NPWP pribadi): tetap milik pribadi atau pindah ke CV?",
+          "isi": [
+            "Uang pelunasannya masuk laci dan rekening siapa?"
+          ],
+          "anggapan": "dimuat di pembukuan CV sebagai \"piutang awal\" tanpa PPN, di luar penjualan 2027, dilaporkan terpisah; uang pelunasannya masuk laci atau rekening CV. Utang ke supplier belum dimuat.",
+          "jawaban": {
+            "prefix": "q11",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Nota tempo 2026 yang belum lunas",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q11_piutang_pribadi",
+                    "label": "Tetap milik pribadi"
+                  },
+                  {
+                    "tag": "q11_piutang_cv",
+                    "label": "Pindah ke CV"
+                  }
+                ],
+                "singkat": "Nota tempo"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Utang ke supplier dari toko lama",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q11_utang_pribadi",
+                    "label": "Tetap milik pribadi"
+                  },
+                  {
+                    "tag": "q11_utang_cv",
+                    "label": "Pindah ke CV"
+                  }
+                ],
+                "singkat": "Utang ke supplier",
+                "terbuka": true
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Uang pelunasan nota tempo masuk ke",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q11_lunas_pribadi",
+                    "label": "Laci dan rekening pribadi"
+                  },
+                  {
+                    "tag": "q11_lunas_cv",
+                    "label": "Laci dan rekening CV"
+                  }
+                ],
+                "singkat": "Uang pelunasan"
+              }
+            ],
+            "anggapan_opsi": [
+              "q11_piutang_cv",
+              "q11_lunas_cv"
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 12,
+          "judul": "Barang yang dijual Desember 2026 lalu diretur Januari 2027: dicatat di pembukuan siapa?",
+          "isi": [],
+          "anggapan": "pengembalian uang dicatat sebagai kas keluar, barang masuk lewat penyesuaian stok, keduanya diberi tanda.",
+          "jawaban": {
+            "prefix": "q12",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Dicatat di pembukuan",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q12_pribadi",
+                    "label": "NPWP pribadi (toko lama)"
+                  },
+                  {
+                    "tag": "q12_cv",
+                    "label": "CV"
+                  }
+                ],
+                "singkat": "Pembukuan",
+                "terbuka": true
+              }
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 13,
+          "judul": "Uji konverter DJP.",
+          "isi": [
+            "Pada pertengahan Desember pemilik toko akan meneruskan satu file Excel contoh (format template Faktur Keluaran DJP) berisi dua baris senilai Rp 5.000: satu dengan PPN 495 (Cara A), satu dengan PPN 496 (Cara B). Mohon:",
+            "(a) jalankan file itu di konverter Excel-ke-XML milik DJP (program Windows) dan kabari apakah konverter menolak atau mengubah salah satu baris;",
+            "(b) kalau akun Coretax CV sudah aktif, impor file XML-nya sebagai konsep (draft), kabari baris mana yang diterima dan angka PPN yang ditampilkan Coretax, lalu hapus konsepnya.",
+            "Hasil ini menentukan aturan pembulatan sebelum nota pertama, karena nota yang sudah disimpan tidak bisa diubah."
+          ],
+          "anggapan": "kalau belum diuji, Cara B pada pertanyaan 4 tetap dipakai.",
+          "jawaban": {
+            "prefix": "q13",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "judul",
+                "kiri": "(a) Konverter Excel-ke-XML DJP"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Hasil konverter",
+                "tunggal": false,
+                "opsi": [
+                  {
+                    "tag": "q13a_diterima",
+                    "label": "Kedua baris diterima tanpa perubahan",
+                    "singkat": "Kedua baris diterima"
+                  },
+                  {
+                    "tag": "q13a_ditolak",
+                    "label": "Ada baris yang ditolak"
+                  },
+                  {
+                    "tag": "q13a_diubah",
+                    "label": "Ada baris yang diubah"
+                  },
+                  {
+                    "tag": "q13a_belum",
+                    "label": "Belum dijalankan"
+                  }
+                ],
+                "sub": "a",
+                "singkat": "Hasil konverter"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q13a_rincian",
+                "label": "Baris yang ditolak atau diubah, dan perubahannya",
+                "ukuran": "sedang",
+                "sub": "a",
+                "singkat": "Rincian",
+                "bersyarat": true
+              },
+              {
+                "jenis": "judul",
+                "kiri": "(b) Impor ke Coretax CV sebagai konsep (draft)"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Impor ke Coretax",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q13b_diuji",
+                    "label": "Sudah dicoba"
+                  },
+                  {
+                    "tag": "q13b_belum",
+                    "label": "Belum dicoba (akun belum aktif atau belum sempat)"
+                  }
+                ],
+                "sub": "b",
+                "singkat": "Impor ke Coretax"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Baris yang diterima Coretax",
+                "tunggal": false,
+                "opsi": [
+                  {
+                    "tag": "q13b_terima_495",
+                    "label": "Baris PPN 495 (Cara A)"
+                  },
+                  {
+                    "tag": "q13b_terima_496",
+                    "label": "Baris PPN 496 (Cara B)"
+                  },
+                  {
+                    "tag": "q13b_terima_tidak_ada",
+                    "label": "Tidak ada yang diterima"
+                  }
+                ],
+                "sub": "b",
+                "singkat": "Diterima Coretax",
+                "bersyarat": true
+              },
+              {
+                "jenis": "isian",
+                "tag": "q13b_ppn",
+                "label": "Angka PPN yang ditampilkan Coretax",
+                "ukuran": "pendek",
+                "sub": "b",
+                "singkat": "PPN di Coretax",
+                "bersyarat": true
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Konsep (draft) di Coretax",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q13b_konsep_dihapus",
+                    "label": "Sudah dihapus"
+                  }
+                ],
+                "sub": "b",
+                "singkat": "Konsep",
+                "bersyarat": true
+              }
+            ]
+          }
+        },
+        {
+          "jenis": "catatan",
+          "id": "uji01jan",
+          "pembuka": "Pemberitahuan.",
+          "teks": "**Pemberitahuan.** Pada 1 Januari 2027 dibuat satu nota uji atas nama CV: dicetak, dikoreksi, lalu dibatalkan, sehingga nilai akhirnya nol. Nota ini tetap tersimpan di pembukuan CV bertanggal 1 Januari 2027. Mohon kabari sebelum 28 Desember kalau itu tidak boleh.",
+          "jawaban": {
+            "prefix": "uji01jan",
+            "judul": "Tanggapan atas pemberitahuan nota uji 1 Januari 2027",
+            "setuju": false,
+            "bahas": true,
+            "catatan_label": "Kalau tidak boleh: alasannya / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Nota uji 1 Januari 2027 (dicetak, dikoreksi, lalu dibatalkan; tetap tersimpan di pembukuan CV)",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "uji01jan_boleh",
+                    "label": "Boleh"
+                  },
+                  {
+                    "tag": "uji01jan_tidak_boleh",
+                    "label": "Tidak boleh"
+                  }
+                ],
+                "singkat": "Nota uji"
+              }
+            ],
+            "singkat": "Nota uji 1 Januari",
+            "diam": {
+              "status": "belum ditanggapi; kalau sampai 28 Desember 2026 tidak ada tanggapan, berarti tidak ada keberatan (boleh)",
+              "kelompok": "B"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "huruf": "C",
+      "judul": "C. Paling lambat Sabtu, 9 Januari 2027",
+      "tenggat": "Sabtu, 9 Januari 2027",
+      "tujuan": null,
+      "blok": [
+        {
+          "jenis": "pertanyaan",
+          "nomor": 14,
+          "judul": "Tagihan ongkos angkut SPIL (ekspedisi laut Jakarta-Ketapang): ada PPN yang bisa dikreditkan?",
+          "isi": [],
+          "anggapan": "dicatat sesuai tagihan, belum dikreditkan sampai ada jawaban.",
+          "jawaban": {
+            "prefix": "q14",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Apakah ada PPN yang bisa dikreditkan?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q14_ada",
+                    "label": "Ada"
+                  },
+                  {
+                    "tag": "q14_tidak_ada",
+                    "label": "Tidak ada"
+                  }
+                ],
+                "singkat": "PPN dikreditkan",
+                "terbuka": true
+              }
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 15,
+          "judul": "Retur, koreksi atau pembatalan nota eceran.",
+          "isi": [
+            "(a) Di bulan yang sama: bolehkah penjualan dan PPN bulan itu langsung dikurangi?",
+            "(b) Dari bulan sebelumnya: bolehkah PPN dikurangi, dan dengan dokumen apa?"
+          ],
+          "anggapan": "(a) ya, dikurangi; (b) PPN tidak dikurangi.",
+          "jawaban": {
+            "prefix": "q15",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Di bulan yang sama: bolehkah penjualan dan PPN bulan itu langsung dikurangi?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q15a_boleh",
+                    "label": "Boleh"
+                  },
+                  {
+                    "tag": "q15a_tidak_boleh",
+                    "label": "Tidak boleh"
+                  }
+                ],
+                "sub": "a",
+                "singkat": "Bulan yang sama"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Dari bulan sebelumnya: bolehkah PPN dikurangi?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q15b_boleh",
+                    "label": "Boleh"
+                  },
+                  {
+                    "tag": "q15b_tidak_boleh",
+                    "label": "Tidak boleh"
+                  }
+                ],
+                "sub": "b",
+                "singkat": "Bulan sebelumnya"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q15b_dokumen",
+                "label": "Dengan dokumen apa",
+                "ukuran": "sedang",
+                "sub": "b",
+                "singkat": "Dokumen",
+                "bersyarat": true
+              }
+            ],
+            "anggapan_opsi": [
+              "q15a_boleh",
+              "q15b_tidak_boleh"
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 16,
+          "judul": "Koreksi atau pembatalan nota yang sudah dibuatkan faktur pajak: faktur pajak pengganti atau pembatalan? Siapa yang mengerjakannya di Coretax?",
+          "isi": [],
+          "anggapan": "aplikasi hanya membuat tugas pengingat dan menyimpan nomor serta tanggalnya. Aplikasi tidak mengirim apa pun ke Coretax.",
+          "jawaban": {
+            "prefix": "q16",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Untuk koreksi nota",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q16_koreksi_pengganti",
+                    "label": "Faktur pajak pengganti"
+                  },
+                  {
+                    "tag": "q16_koreksi_pembatalan",
+                    "label": "Pembatalan faktur pajak"
+                  }
+                ],
+                "singkat": "Koreksi nota",
+                "terbuka": true
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Untuk pembatalan nota",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q16_batal_pengganti",
+                    "label": "Faktur pajak pengganti"
+                  },
+                  {
+                    "tag": "q16_batal_pembatalan",
+                    "label": "Pembatalan faktur pajak"
+                  }
+                ],
+                "singkat": "Pembatalan nota",
+                "terbuka": true
+              },
+              {
+                "jenis": "isian",
+                "tag": "q16_siapa",
+                "label": "Siapa yang mengerjakannya di Coretax",
+                "ukuran": "pendek",
+                "singkat": "Yang mengerjakan",
+                "terbuka": true
+              }
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 17,
+          "judul": "Uang muka dari pembeli sebelum barang dikirim: bagaimana PPN-nya, terutama untuk nota Faktur pajak?",
+          "isi": [],
+          "anggapan": "fitur uang muka menunggu jawaban ini.",
+          "jawaban": {
+            "prefix": "q17",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "panjang",
+            "butir": [],
+            "catatan_terbuka": true
+          }
+        },
+        {
+          "jenis": "catatan",
+          "id": "minggu1",
+          "pembuka": "Permintaan untuk minggu pertama Januari 2027.",
+          "teks": "**Permintaan untuk minggu pertama Januari 2027.** Saya akan menyiapkan file XML untuk satu faktur pajak asli dari penjualan minggu pertama. Mohon diimpor ke Coretax CV sebagai konsep (draft) dan kabari apakah diterima. Untuk itu saya perlu kode satuan dan kode barang DJP untuk barang di faktur itu (lihat pertanyaan 19).",
+          "jawaban": {
+            "prefix": "minggu1",
+            "judul": "Tanggapan atas permintaan minggu pertama Januari 2027",
+            "setuju": false,
+            "bahas": true,
+            "catatan_label": "Alasan (kalau tidak bisa) / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Impor satu faktur pajak asli ke Coretax CV sebagai konsep (draft)",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "minggu1_bersedia",
+                    "label": "Bersedia"
+                  },
+                  {
+                    "tag": "minggu1_tidak_bisa",
+                    "label": "Tidak bisa"
+                  }
+                ],
+                "singkat": "Impor faktur asli"
+              }
+            ],
+            "singkat": "Permintaan minggu pertama"
+          }
+        }
+      ]
+    },
+    {
+      "huruf": "D",
+      "judul": "D. Paling lambat Sabtu, 30 Januari 2027",
+      "tenggat": "Sabtu, 30 Januari 2027",
+      "tujuan": "Dibutuhkan untuk ekspor faktur pertama. Faktur Januari harus diunggah paling lambat sekitar 19-20 Februari 2027.",
+      "blok": [
+        {
+          "jenis": "pertanyaan",
+          "nomor": 18,
+          "judul": "Penjualan eceran (digunggung) di SPT Masa PPN: satu baris per nota, atau satu baris untuk sebulan?",
+          "isi": [],
+          "anggapan": "aplikasi bisa membuat keduanya.",
+          "jawaban": {
+            "prefix": "q18",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Di SPT Masa PPN",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q18_per_nota",
+                    "label": "Satu baris per nota"
+                  },
+                  {
+                    "tag": "q18_sebulan",
+                    "label": "Satu baris untuk sebulan"
+                  }
+                ],
+                "singkat": "SPT Masa PPN",
+                "terbuka": true
+              }
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 19,
+          "judul": "Kode satuan DJP untuk batang, keping, kaleng dan dus, serta kode barang untuk kategori utama (HPL, plywood, PVC board, lem, hardware).",
+          "isi": [],
+          "anggapan": "dikosongkan dulu.",
+          "jawaban": {
+            "prefix": "q19",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "judul",
+                "kiri": "Satuan",
+                "kanan": "Kode satuan DJP",
+                "terbuka": true
+              },
+              {
+                "jenis": "isian",
+                "tag": "q19_satuan_batang",
+                "label": "Batang",
+                "ukuran": "pendek",
+                "terbuka": true,
+                "singkat": "Kode satuan Batang"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q19_satuan_keping",
+                "label": "Keping",
+                "ukuran": "pendek",
+                "terbuka": true,
+                "singkat": "Kode satuan Keping"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q19_satuan_kaleng",
+                "label": "Kaleng",
+                "ukuran": "pendek",
+                "terbuka": true,
+                "singkat": "Kode satuan Kaleng"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q19_satuan_dus",
+                "label": "Dus",
+                "ukuran": "pendek",
+                "terbuka": true,
+                "singkat": "Kode satuan Dus"
+              },
+              {
+                "jenis": "judul",
+                "kiri": "Kategori barang",
+                "kanan": "Kode barang DJP",
+                "terbuka": true
+              },
+              {
+                "jenis": "isian",
+                "tag": "q19_barang_hpl",
+                "label": "HPL",
+                "ukuran": "pendek",
+                "terbuka": true,
+                "singkat": "Kode barang HPL"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q19_barang_plywood",
+                "label": "Plywood",
+                "ukuran": "pendek",
+                "terbuka": true,
+                "singkat": "Kode barang Plywood"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q19_barang_pvc_board",
+                "label": "PVC board",
+                "ukuran": "pendek",
+                "terbuka": true,
+                "singkat": "Kode barang PVC board"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q19_barang_lem",
+                "label": "Lem",
+                "ukuran": "pendek",
+                "terbuka": true,
+                "singkat": "Kode barang Lem"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q19_barang_hardware",
+                "label": "Hardware",
+                "ukuran": "pendek",
+                "terbuka": true,
+                "singkat": "Kode barang Hardware"
+              }
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 20,
+          "judul": "Pembeli yang fakturnya memakai NIK kabarnya tidak bisa membuat nota retur di Coretax. Apakah sebaiknya pelanggan faktur didaftarkan dengan NPWP 16 digit kalau punya?",
+          "isi": [],
+          "anggapan": "ya.",
+          "jawaban": {
+            "prefix": "q20",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Apakah pelanggan faktur sebaiknya didaftarkan dengan NPWP 16 digit kalau punya?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q20_ya",
+                    "label": "Ya, sebaiknya"
+                  },
+                  {
+                    "tag": "q20_tidak",
+                    "label": "Tidak perlu"
+                  }
+                ],
+                "singkat": "NPWP 16 digit"
+              }
+            ],
+            "anggapan_opsi": [
+              "q20_ya"
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 21,
+          "judul": "Batas unggah faktur pajak: tanggal 20 bulan berikutnya? Kalau tanggal 20 jatuh pada hari Sabtu (20 Februari 2027), apakah tetap tanggal 20?",
+          "isi": [],
+          "anggapan": "dianggap Jumat, 19 Februari 2027.",
+          "jawaban": {
+            "prefix": "q21",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "isian",
+                "tag": "q21_batas",
+                "label": "Batas unggah faktur pajak (tanggal berapa bulan berikutnya)",
+                "ukuran": "pendek",
+                "singkat": "Batas unggah"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Kalau tanggal 20 jatuh pada hari Sabtu (20 Februari 2027)",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q21_tetap_20",
+                    "label": "Tetap tanggal 20"
+                  },
+                  {
+                    "tag": "q21_bergeser",
+                    "label": "Bergeser ke tanggal lain"
+                  }
+                ],
+                "singkat": "Sabtu 20 Februari 2027"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q21_tanggal_lain",
+                "label": "Kalau bergeser: ke tanggal berapa",
+                "ukuran": "pendek",
+                "singkat": "Tanggal lain",
+                "bersyarat": true
+              }
+            ],
+            "anggapan_opsi": [
+              "q21_bergeser"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "huruf": "E",
+      "judul": "E. Paling lambat Senin, 8 Februari 2027",
+      "tenggat": "Senin, 8 Februari 2027",
+      "tujuan": "Dibutuhkan untuk PPh 21 masa Januari (setor 15 Februari, lapor 22 Februari 2027).",
+      "blok": [
+        {
+          "jenis": "pertanyaan",
+          "nomor": 22,
+          "judul": "Komisi ke pelanggan dan tukang: PPh 21 terutang di bulan penjualan atau di bulan komisi dibayar? Bagaimana kalau penerimanya badan usaha?",
+          "isi": [],
+          "anggapan": "bulan pembayaran. Komisi ke badan usaha ditahan dulu sampai ada jawaban.",
+          "jawaban": {
+            "prefix": "q22",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "PPh 21 atas komisi terutang di",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q22_bulan_jual",
+                    "label": "Bulan penjualan"
+                  },
+                  {
+                    "tag": "q22_bulan_bayar",
+                    "label": "Bulan komisi dibayar"
+                  }
+                ],
+                "singkat": "Bulan terutang"
+              },
+              {
+                "jenis": "isian",
+                "tag": "q22_badan",
+                "label": "Kalau penerimanya badan usaha",
+                "ukuran": "sedang",
+                "singkat": "Penerima badan usaha",
+                "terbuka": true
+              }
+            ],
+            "anggapan_opsi": [
+              "q22_bulan_bayar"
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 23,
+          "judul": "Bukti potong komisi (BP21): apakah kode objek pajak 21-100-23 sudah tepat?",
+          "isi": [
+            "NIK kelihatannya wajib diisi. Apakah tarif 20% lebih tinggi untuk penerima tanpa NIK atau NPWP masih mungkin terjadi dalam praktik?"
+          ],
+          "anggapan": "penerima komisi wajib punya NIK atau NPWP.",
+          "jawaban": {
+            "prefix": "q23",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Kode objek pajak 21-100-23",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q23_kode_tepat",
+                    "label": "Sudah tepat"
+                  },
+                  {
+                    "tag": "q23_kode_salah",
+                    "label": "Belum tepat"
+                  }
+                ],
+                "singkat": "Kode 21-100-23",
+                "terbuka": true
+              },
+              {
+                "jenis": "isian",
+                "tag": "q23_kode_benar",
+                "label": "Kalau belum tepat: kode yang benar",
+                "ukuran": "pendek",
+                "singkat": "Kode yang benar",
+                "bersyarat": true
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Apakah NIK wajib diisi?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q23_nik_wajib",
+                    "label": "Ya, wajib"
+                  },
+                  {
+                    "tag": "q23_nik_tidak_wajib",
+                    "label": "Tidak wajib"
+                  }
+                ],
+                "singkat": "NIK"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Apakah tarif 20% lebih tinggi untuk penerima tanpa NIK atau NPWP masih mungkin terjadi dalam praktik?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q23_tarif_mungkin",
+                    "label": "Masih mungkin"
+                  },
+                  {
+                    "tag": "q23_tarif_tidak",
+                    "label": "Tidak mungkin lagi"
+                  }
+                ],
+                "singkat": "Tarif 20% lebih tinggi",
+                "terbuka": true
+              }
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 24,
+          "judul": "Komisi atas barang yang dijual toko kedua (NPWP pribadi): siapa yang membayar dan memotong pajaknya?",
+          "isi": [],
+          "anggapan": "dicatat di nota, belum dibukukan dan belum dibayar.",
+          "jawaban": {
+            "prefix": "q24",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "sedang+",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Yang membayar komisi",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q24_bayar_pribadi",
+                    "label": "Pemilik (NPWP pribadi)"
+                  },
+                  {
+                    "tag": "q24_bayar_cv",
+                    "label": "CV"
+                  }
+                ],
+                "singkat": "Yang membayar",
+                "terbuka": true
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Yang memotong pajaknya",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q24_potong_pribadi",
+                    "label": "Pemilik (NPWP pribadi)"
+                  },
+                  {
+                    "tag": "q24_potong_cv",
+                    "label": "CV"
+                  }
+                ],
+                "singkat": "Yang memotong",
+                "terbuka": true
+              }
+            ]
+          }
+        },
+        {
+          "jenis": "pertanyaan",
+          "nomor": 25,
+          "judul": "Arsip 10 tahun: apakah CV dan NPWP pribadi masing-masing perlu arsip sendiri, dan di mana database aplikasi boleh berada?",
+          "isi": [
+            "Database aplikasi rencananya berada di pusat data Google di Jakarta. Setiap bulan, mulai bulan Januari 2027, salinan lengkap pembukuan tiap toko (nota, baris nota, pembayaran, mutasi stok dan uang, file pajak yang sudah diunggah atau dilaporkan, dan cadangan database) akan disimpan di alamat toko itu dan bisa langsung dibuka atau diserahkan saat pemeriksaan. Apakah itu sudah memenuhi Pasal 28 ayat (4) dan ayat (11) UU KUP serta PMK 81/2024? Apakah database di luar Indonesia (misalnya Singapura), dengan salinan bulanan yang sama, juga memenuhi, atau database itu sendiri harus berada di Indonesia? Bagian tentang database di luar Indonesia mohon dijawab paling lambat Senin, 14 Desember 2026, kalau memungkinkan."
+          ],
+          "anggapan": "satu arsip per toko, disimpan di toko itu; database tetap di Jakarta.",
+          "jawaban": {
+            "prefix": "q25",
+            "setuju": true,
+            "bahas": true,
+            "catatan_label": "Jawaban / dasar hukum / catatan",
+            "catatan_ukuran": "panjang",
+            "butir": [
+              {
+                "jenis": "pilihan",
+                "label": "Apakah CV dan NPWP pribadi masing-masing perlu arsip sendiri?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q25a_ya",
+                    "label": "Ya, masing-masing"
+                  },
+                  {
+                    "tag": "q25a_tidak",
+                    "label": "Tidak perlu"
+                  }
+                ],
+                "sub": "a",
+                "singkat": "Arsip sendiri"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Apakah database di pusat data Google di Jakarta, dengan salinan bulanan di alamat tiap toko, sudah memenuhi Pasal 28 ayat (4) dan ayat (11) UU KUP serta PMK 81/2024?",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q25b_memenuhi",
+                    "label": "Sudah memenuhi"
+                  },
+                  {
+                    "tag": "q25b_belum",
+                    "label": "Belum memenuhi"
+                  }
+                ],
+                "sub": "b",
+                "singkat": "Database di Jakarta"
+              },
+              {
+                "jenis": "pilihan",
+                "label": "Database di luar Indonesia (misalnya Singapura), dengan salinan bulanan yang sama",
+                "tunggal": true,
+                "opsi": [
+                  {
+                    "tag": "q25c_memenuhi",
+                    "label": "Juga memenuhi"
+                  },
+                  {
+                    "tag": "q25c_harus_indonesia",
+                    "label": "Database itu sendiri harus berada di Indonesia",
+                    "singkat": "Harus di Indonesia"
+                  },
+                  {
+                    "tag": "q25c_dibahas",
+                    "label": "Perlu dibahas"
+                  }
+                ],
+                "sub": "c",
+                "tenggat": "Mohon dijawab paling lambat Senin, 14 Desember 2026, kalau memungkinkan.",
+                "singkat": "Database di luar Indonesia",
+                "terbuka": true,
+                "ringkas": "tentang database di luar Indonesia",
+                "tenggat_kelompok": "A"
+              }
+            ],
+            "anggapan_opsi": [
+              "q25a_ya",
+              "q25b_memenuhi"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
