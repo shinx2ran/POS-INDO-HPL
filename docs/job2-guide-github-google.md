@@ -101,6 +101,96 @@ At the top right of the page, click the small **Activate Cloud Shell** button (a
 *How to paste into Cloud Shell:* click inside the black panel, then press **Ctrl+V** (on a Mac **Cmd+V**), or right-click and choose **Paste**. After pasting, press **Enter** if the command has not started by itself. If Chrome asks whether to allow pasting, allow it.
 *Rule for the whole job:* paste the next block only when the last line ends with `$` again and nothing is moving.
 
+**B2a. Check the organization's rules (read-only).**
+Your two projects sit under a Google Cloud "organization", which can have its own safety rules. This block only reads those rules. It changes nothing and shows no password or e-mail address. Paste it and wait about one minute, until the line `===== END` appears.
+
+```bash
+( P_LIST="indo-hpl-pos-latihan kasir-toko-ih"
+export CLOUDSDK_CORE_DISABLE_PROMPTS=1
+RULES="iam.allowedPolicyMemberDomains iam.managed.allowedPolicyMembers
+ iam.disableServiceAccountKeyCreation iam.managed.disableServiceAccountKeyCreation
+ iam.automaticIamGrantsForDefaultServiceAccounts iam.workloadIdentityPoolProviders
+ sql.restrictPublicIp gcp.resourceLocations gcp.restrictServiceUsage gcp.restrictNonCmekServices
+ run.allowedIngress cloudfunctions.allowedIngressSettings run.requireInvokerIam run.managed.requireInvokerIam"
+PYP='import json,sys
+s=(json.load(sys.stdin).get("spec") or {}); out=["reset to default"] if s.get("reset") else []
+for r in s.get("rules") or []:
+    t=[]; v=r.get("values") or {}
+    if "enforce" in r: t.append("ON" if r["enforce"] else "off")
+    if r.get("allowAll"): t.append("allow all")
+    if r.get("denyAll"): t.append("DENY ALL")
+    if v.get("allowedValues"): t.append("only: "+", ".join(v["allowedValues"]))
+    if v.get("deniedValues"): t.append("denied: "+", ".join(v["deniedValues"]))
+    if r.get("parameters"): t.append("params: "+json.dumps(r["parameters"],separators=(",",":")))
+    if r.get("condition"): t.append("(with condition)")
+    out.append(" ".join(t) or "?")
+print("; ".join(out) or "not set")'
+PYR='import json,os,sys
+me="user:"+os.environ.get("ACCT","").lower()
+r=[b.get("role","").replace("roles/","") for b in json.load(sys.stdin).get("bindings",[]) if me in [m.lower() for m in b.get("members",[])]]
+print(", ".join(r) or "none")'
+PYT='import json,sys
+d=json.load(sys.stdin)
+print("cannot read ("+str(d["error"].get("status",""))+")" if "error" in d else ("yes" if sys.argv[1] in d.get("permissions",[]) else "no"))'
+E="$(mktemp)"; ORGS=""; QP=""
+ACCT="$(gcloud config get-value account 2>/dev/null </dev/null)"
+TOKEN="$(gcloud auth print-access-token 2>/dev/null </dev/null)"
+g() { CLOUDSDK_BILLING_QUOTA_PROJECT=LEGACY gcloud "$@" </dev/null 2>"$E" && return 0
+  grep -qE 'SERVICE_DISABLED|has not been used|is disabled' "$E" || return 1
+  CLOUDSDK_BILLING_QUOTA_PROJECT="$QP" gcloud "$@" </dev/null 2>"$E"; }
+why() { W="$(grep -oE 'PERMISSION_DENIED|INVALID_ARGUMENT|NOT_FOUND|SERVICE_DISABLED|FAILED_PRECONDITION|UNAUTHENTICATED' "$E" | head -1)"; echo "cannot read${W:+ ($W)}"; }
+tip() { [ -n "$TOKEN" ] || { echo "cannot read"; return; }
+  curl -s -m 20 -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+    -d "{\"permissions\":[\"$2\"]}" "https://cloudresourcemanager.googleapis.com/v1/$1:testIamPermissions" 2>/dev/null \
+  | python3 -c "$PYT" "$2" 2>/dev/null || echo "cannot read"; }
+echo "===== ORGANIZATION CHECK (read-only, changes nothing) ====="
+OKP=""
+for P in $P_LIST; do
+  QP="$P"; echo "--- Project $P"
+  if ! X="$(g projects describe "$P" --format='value[separator=" / number "](name,projectNumber)')"; then
+    echo "  $(why)"; continue; fi
+  OKP="$OKP $P"; echo "  Name:   $X"
+  if A="$(g projects get-ancestors "$P" --format='value[separator=" "](type,id)')"; then
+    ORG="$(echo "$A" | awk '$1=="organization"{print $2}')"
+    [ -n "$ORG" ] && case " $ORGS " in *" $ORG "*) ;; *) ORGS="$ORGS $ORG";; esac
+    PA="$(echo "$A" | tail -n +2 | paste -sd'>' - | sed 's/>/ > /g')"; echo "  Parent: ${PA:-none}"
+  else echo "  Parent: $(why)"; fi
+  L="$(g org-policies list --project="$P" --format='value(constraint)')" && L="$(echo $L)" || L="$(why)"
+  echo "  Rules set on the project itself: ${L:-none}"
+  echo "  You may change rules on this project: $(tip "projects/$P" orgpolicy.policy.set)"
+done
+echo "--- Effective rules on:$(echo "$OKP" | sed 's/ / | /2g')"
+for C in $RULES; do
+  LINE=""; PREV=""
+  for P in $OKP; do
+    QP="$P"
+    if J="$(g org-policies describe "$C" --project="$P" --effective --format=json)"; then
+      V="$(printf '%s' "$J" | python3 -c "$PYP" 2>/dev/null)" || V="cannot read"
+    else V="$(why)"; fi
+    if [ -z "$LINE" ]; then LINE="$V"; elif [ "$V" = "$PREV" ]; then LINE="$LINE | same"; else LINE="$LINE | $V"; fi
+    PREV="$V"
+  done
+  printf '  %-48s %s\n' "$C" "${LINE:-cannot read}"
+done
+for ORG in $ORGS; do
+  echo "--- Organization $ORG"
+  C="$(g organizations describe "$ORG" --format='value(owner.directoryCustomerId)')" && C="${C:-none}" || C="$(why)"
+  echo "  Workspace / Cloud Identity customer: $C"
+  R="$(g organizations get-iam-policy "$ORG" --format=json)" \
+    && R="$(printf '%s' "$R" | ACCT="$ACCT" python3 -c "$PYR" 2>/dev/null || echo "cannot read")" || R="$(why)"
+  echo "  Your roles on the organization: $R"
+  echo "  You may change rules (orgpolicy.policy.set): $(tip "organizations/$ORG" orgpolicy.policy.set)"
+  echo "  You may give roles (organizations.setIamPolicy): $(tip "organizations/$ORG" resourcemanager.organizations.setIamPolicy)"
+  L="$(g org-policies list --organization="$ORG" --format='value(constraint)')" && L="$(echo $L | sed 's/ /, /g')" || L="$(why)"
+  echo "  Rules set on the organization: ${L:-none}"
+done
+[ -z "$ORGS" ] && echo "--- No organization found above the projects."
+rm -f "$E"; echo "===== END. Take a screenshot of everything from ORGANIZATION CHECK to END. =====" )
+```
+
+*You should see:* lines from `===== ORGANIZATION CHECK` down to `===== END`. Some lines may say `cannot read`; that is fine.
+**Send me a screenshot of the output**, from `ORGANIZATION CHECK` to `END`. If it does not fit, open Cloud Shell in the bigger window (tip in B2) or take two screenshots. **Then wait for my answer before B3.** I may send you one more short block to paste first.
+
 **B3. Save the values.**
 Copy the whole **values block** from "Before you start" above and paste it into Cloud Shell.
 *You should see:* `Values saved.`
@@ -140,9 +230,9 @@ fi
 ```
 
 The first time, a window **Authorize Cloud Shell** may appear: click **Authorize**.
-*You should see:* a small table with NAME `Indo HPL POS Latihan`, your practice project ID, a long project number, and two empty columns PARENT_TYPE and PARENT_ID. Then a line `Project number:` followed by the same long number.
+*You should see:* a small table with NAME `Indo HPL POS Latihan`, your practice project ID, a long project number, PARENT_TYPE `organization` and PARENT_ID (the organization number from B2a). Then a line `Project number:` followed by the same long number.
 *If the name is "Indo HPL POS" (production):* you typed the wrong ID. Go back to B4.
-*If PARENT_TYPE says `organization` (or `folder`):* stop and tell me before going on.
+*If you have not yet had my answer to your B2a screenshot, or PARENT_TYPE says `folder`:* stop and tell me before going on.
 *If a line starts with `STOP:`:* nothing was saved. Do what the line says.
 
 **B6. Switch on the Google services the pipeline uses.**
@@ -329,9 +419,9 @@ else
 fi
 ```
 
-*You should see:* a small table with NAME `Indo HPL POS` (without "Latihan"), your production project ID, a long project number, and two empty columns PARENT_TYPE and PARENT_ID. Then a line `Project number:` followed by the same long number.
+*You should see:* a small table with NAME `Indo HPL POS` (without "Latihan"), your production project ID, a long project number, PARENT_TYPE `organization` and PARENT_ID (the same organization number as in B2a). Then a line `Project number:` followed by the same long number.
 *If it says "Latihan":* go back to C2.
-*If PARENT_TYPE says `organization` (or `folder`):* stop and tell me before going on.
+*If PARENT_TYPE says `folder`, or PARENT_ID differs from B2a:* stop and tell me before going on.
 *If a line starts with `STOP:`:* nothing was saved. Do what the line says.
 
 **C4. Switch on the Google services (same as B6).** It can take one to three minutes.
@@ -483,7 +573,7 @@ Job 9 will include a 5-minute Cloud Shell step like this one, for the nightly co
 
 > Skip this part unless I write "please do Part E for practice" (or "for production"). If I do, I name the project, and you do it for that project only. If I ask for this for production, I will first explain in writing what it changes about your approval click, and you decide.
 
-A password file (Google calls it a service account key) works like a password for the deploy account, and it does not expire by itself. It goes into exactly one place: a **Secret** on GitHub's settings page. It must never be e-mailed, sent in chat, photographed, printed, or saved on your computer, Google Drive or a USB stick. Google normally allows such files for projects that do not belong to a company "organization", as yours should not. If Google refuses in E3, tell me.
+A password file (Google calls it a service account key) works like a password for the deploy account, and it does not expire by itself. It goes into exactly one place: a **Secret** on GitHub's settings page. It must never be e-mailed, sent in chat, photographed, printed, or saved on your computer, Google Drive or a USB stick. Your projects belong to a Google Cloud organization (see B2a), and its rules usually block these files. Then E3 is refused. That is expected: tell me, and I will not ask you to change that rule without explaining it in writing first.
 
 **E1.** Open Cloud Shell (B1 and B2).
 
@@ -505,7 +595,7 @@ gcloud iam service-accounts keys create ~/deploy-key-full.json --iam-account="$S
 ```
 
 *You should see:* `created key [...] of type [json]`, then `File ready...`.
-*If you see `constraints/iam.disableServiceAccountKeyCreation`:* stop and tell me. Do nothing else.
+*If you see `disableServiceAccountKeyCreation` (in any form, for example `iam.managed.disableServiceAccountKeyCreation`) or `FAILED_PRECONDITION`:* the organization blocks password files. Stop and tell me. Do nothing else.
 
 **E4. Open the file and copy it.**
 

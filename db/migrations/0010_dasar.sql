@@ -12,11 +12,19 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$ SELECT (p_waktu AT TIME ZONE '
 -- Half-up division of integers, symmetric for negatives (3.2):
 --   bagi_bulat(a, b) = sign(a) * floor((2|a| + b) / (2b)), b > 0.
 -- Raises PT422 when b <= 0 or an argument is not an integer value. TS twin: bagiBulat (packages/hitung).
+-- NaN and ±Infinity are not integer values: numeric NaN = NaN is true and trunc(Infinity) = Infinity,
+-- so `a <> trunc(a)` alone lets them through; they are tested explicitly (NaN sorts above every number,
+-- so `b <= 0` does not catch it either).
+-- NULL: the function is STRICT, so a NULL argument gives NULL, not PT422 [Builder decision: standard SQL
+-- NULL propagation, which a LEFT JOIN in a view relies on; the routines read every money value through
+-- their own NOT NULL checks before calling it. TS has no NULL: bagiBulat takes bigint only].
 -- Products are formed in numeric by the callers, never bigint (3.6).
+-- IMMUTABLE and raising: see the CASE-guard rule in the header of 0100_hitung.sql.
 CREATE OR REPLACE FUNCTION bagi_bulat(a numeric, b numeric) RETURNS numeric
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
 BEGIN
-  IF b <= 0 OR a <> trunc(a) OR b <> trunc(b) THEN
+  IF a = 'NaN' OR b = 'NaN' OR a = 'Infinity' OR a = '-Infinity' OR b = 'Infinity'
+     OR b <= 0 OR a <> trunc(a) OR b <> trunc(b) THEN
     RAISE EXCEPTION 'BAGI_BULAT_TIDAK_VALID: a = %, b = %', a, b USING ERRCODE = 'PT422';
   END IF;
   RETURN sign(a) * div(2 * abs(a) + b, 2 * b);

@@ -2,7 +2,7 @@
 // SQL twin of hitungPembelian: hitung_pembelian(p_masukan jsonb) RETURNS jsonb (0100_hitung.sql).
 // The freight split (bagiOngkir) is computed in SQL by simpan_pembagian_ongkir with
 // bagi_proporsional and bagi_bulat (4.6); its TS form here is for the fixtures and the tests.
-import { MAKS_UANG, bagiBulat, bagiProporsional, bagiProporsionalBig, keAngka, keUang, qtyMilli, teksMilli } from "./bagi.ts";
+import { MAKS_UANG, bagiBulat, bagiProporsional, bagiProporsionalBig, hasilUang, keAngka, keUang, qtyMilli, teksMilli } from "./bagi.ts";
 import { GalatHitung } from "./galat.ts";
 import { MAKS_BARIS_NOTA } from "./nota.ts";
 import { type PajakNota, type PecahanPpnBig, pecahPpnBig, periksaPajak } from "./pajak.ts";
@@ -72,6 +72,11 @@ export function pecahBarisPembelian(
  * split per line, dasar_biaya (HJ when ppn_dapat_dikreditkan, else the payable amount),
  * biaya_satuan = bb(dasar_biaya·1000, qty_milli_dasar), pembulatan_nilai = dasar_biaya −
  * bb(qty_milli_dasar·biaya_satuan, 1000); header = sums. total <= 0 -> TOTAL_TIDAK_VALID.
+ * Order as in SQL: every line is computed in bigint, the total is checked, and only then are the
+ * values turned into numbers. (A refused total above 9e12 can carry a biaya_satuan above 2^53, e.g.
+ * isi 0.001 with prices excluding PPN; it must be TOTAL_TIDAK_VALID, as in SQL, not a RangeError.
+ * Within the cap every line's payable is <= the total <= 9e12, so biaya_satuan <= 9e12·1000 / 1
+ * = 9e15 < 2^53.)
  */
 export function hitungPembelian(m: MasukanHitungPembelian): HasilHitungPembelian {
   if (typeof m !== "object" || m === null || Array.isArray(m)) throw new GalatHitung("MUATAN_TIDAK_VALID");
@@ -84,7 +89,7 @@ export function hitungPembelian(m: MasukanHitungPembelian): HasilHitungPembelian
   if (m.baris.length > MAKS_BARIS_NOTA) throw new GalatHitung("BARIS_TERLALU_BANYAK");
   const kredit = m.supplier_pkp && pajak.pkp;
 
-  const baris: HasilBarisPembelian[] = [];
+  const baris: (() => HasilBarisPembelian)[] = [];
   let hj = 0n, dpp = 0n, ppn = 0n, pb = 0n, total = 0n, dasar = 0n, stok = 0n;
   m.baris.forEach((b, i) => {
     const o = (typeof b === "object" && b !== null && !Array.isArray(b) ? b : {}) as Record<string, unknown>;
@@ -115,7 +120,7 @@ export function hitungPembelian(m: MasukanHitungPembelian): HasilHitungPembelian
     total += bayar;
     dasar += dasarBiaya;
     stok += nilai;
-    baris.push({
+    baris.push(() => ({
       no_baris: i + 1,
       qty: teksMilli(q),
       isi: teksMilli(isi),
@@ -129,7 +134,7 @@ export function hitungPembelian(m: MasukanHitungPembelian): HasilHitungPembelian
       dasar_biaya: keAngka(dasarBiaya),
       biaya_satuan: keAngka(biayaSatuan),
       pembulatan_nilai: keAngka(dasarBiaya - nilai),
-    });
+    }));
   });
   if (total <= 0n || total > MAKS_UANG) throw new GalatHitung("TOTAL_TIDAK_VALID");
   return {
@@ -142,7 +147,7 @@ export function hitungPembelian(m: MasukanHitungPembelian): HasilHitungPembelian
     dasar_biaya: keAngka(dasar),
     nilai_stok: keAngka(stok),
     pembulatan_nilai: keAngka(dasar - stok),
-    baris,
+    baris: baris.map((b) => b()),
   };
 }
 
@@ -198,8 +203,11 @@ function teksE8(x: bigint): string {
  * nilai = dasar_biaya, qty = qty_dasar), shares by bagi_proporsional (floor, leftover to the largest
  * weight, ties to the lowest line), per line ongkir_satuan = bb(bagian·1000, qty_milli_dasar) and
  * pembulatan_nilai = bagian − bb(qty_milli_dasar·ongkir_satuan, 1000).
- * The weights are kept exact as integers ×10^8 (3 decimals of qty × 5 of volume), so fractional
- * quantities (12.3 #19) need no other scale; the split is invariant under a common scale.
+ * The weights are kept as integers ×10^8 (3 decimals of qty × 5 of volume) and bobot is their
+ * numeric(22,8) text (2.3.35). The split itself must equal SQL's bagi_proporsional, which takes at
+ * most 5 decimals (3.6): a 'volume' weight with digits past the 5th decimal (a fractional qty_dasar,
+ * 12.3 #19, unreachable in Phase 1) is refused QTY_HARUS_BULAT {baris}. When 12.3 #19 is taken up,
+ * bagi_proporsional and bagiProporsional get a scale parameter together and this refusal goes.
  */
 export function bagiOngkir(m: MasukanBagiOngkir): HasilBagiOngkir {
   if (typeof m !== "object" || m === null || !Array.isArray(m.baris)) throw new GalatHitung("MUATAN_TIDAK_VALID");
@@ -211,7 +219,11 @@ export function bagiOngkir(m: MasukanBagiOngkir): HasilBagiOngkir {
     const rincian = { baris: i + 1 };
     const q = qtyMilli(b?.qty_dasar, "QTY_TIDAK_VALID", rincian);
     qDasar.push(q);
-    if (m.metode === "volume") return q * volumeE5(b.volume_m3, rincian); // 10^3 · 10^5
+    if (m.metode === "volume") {
+      const w = q * volumeE5(b.volume_m3, rincian); // 10^3 · 10^5
+      if (w % 1000n !== 0n) throw new GalatHitung("QTY_HARUS_BULAT", rincian); // > 5 decimals
+      return w;
+    }
     if (m.metode === "qty") return q * 100_000n;
     return keUang(b.dasar_biaya, "MUATAN_TIDAK_VALID") * 100_000_000n;
   });
@@ -236,12 +248,15 @@ export function bagiOngkir(m: MasukanBagiOngkir): HasilBagiOngkir {
 
 // ---------------------------------------------------------------- fixture helpers (TS only, 3.6)
 
-/** ongkosAngkut(volume_milli, tarif_per_m3, biaya_tetap) = bb(volume_milli·tarif, 1000) + biaya_tetap (fixture 4). */
+/**
+ * ongkosAngkut(volume_milli, tarif_per_m3, biaya_tetap) = bb(volume_milli·tarif, 1000) + biaya_tetap
+ * (fixture 4). A result above 9e12 is refused MUATAN_TIDAK_VALID.
+ */
 export function ongkosAngkut(volumeMilli: number, tarifPerM3: number, biayaTetap: number): number {
   const v = keUang(volumeMilli, "MUATAN_TIDAK_VALID");
   const t = keUang(tarifPerM3, "MUATAN_TIDAK_VALID");
   const b = keUang(biayaTetap, "MUATAN_TIDAK_VALID");
-  return keAngka(bagiBulat(v * t, 1000n) + b);
+  return hasilUang(bagiBulat(v * t, 1000n) + b, "MUATAN_TIDAK_VALID");
 }
 
 /** bagiOngkosAngkut(ongkos, volumes[]) = bagiProporsional (fixture 4). */

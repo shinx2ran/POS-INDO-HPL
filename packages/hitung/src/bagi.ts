@@ -30,11 +30,21 @@ export function keUang(n: unknown, kode: string, min: bigint = 0n): bigint {
   return b;
 }
 
-/** Back to number at the boundary. Every result of this package is a safe integer by the caps. */
+/**
+ * Back to number at the boundary. Every result of this package is a safe integer by the caps; a
+ * RangeError here is a bug (an input cap missing), never a refusal. Results that an input can push
+ * past the cap go through hasilUang first.
+ */
 export function keAngka(b: bigint): number {
   const n = Number(b);
   if (!Number.isSafeInteger(n)) throw new RangeError(`hasil di luar bilangan bulat aman: ${b}`);
   return n;
+}
+
+/** A money result: within ±MAKS_UANG, else GalatHitung(kode) (the helper's own refusal code). */
+export function hasilUang(b: bigint, kode: string): number {
+  if (b > MAKS_UANG || b < -MAKS_UANG) throw new GalatHitung(kode);
+  return keAngka(b);
 }
 
 const POLA_QTY = /^[0-9]{1,11}(\.[0-9]{1,3})?$/;
@@ -58,13 +68,18 @@ export function teksMilli(m: bigint): string {
   return `${neg ? "-" : ""}${x / 1000n}.${(x % 1000n).toString().padStart(3, "0")}`;
 }
 
-const POLA_BOBOT = /^[0-9]{1,17}(\.[0-9]{1,5})?$/;
+// At most 5 significant decimals; trailing zeros after them are accepted ("3.57200000", the
+// numeric(22,8) text of baris_pembagian_ongkir.bobot), because the SQL twin checks the value
+// (v·10^5 = trunc(v·10^5)), not the text. Parity contract (0100_hitung.sql header): canonical
+// decimal text as JS String(n) and numeric::text produce it; '.5', '1.', '1e2', ' 1' are outside it
+// (refused here, read as numbers by PostgreSQL).
+const POLA_BOBOT = /^[0-9]{1,17}(\.[0-9]{1,5}0*)?$/;
 
-/** Weight decimal string (>= 0, at most 5 decimals) -> integer x 10^5 (spec 3.6). */
+/** Weight decimal string (>= 0, at most 5 significant decimals) -> integer x 10^5 (spec 3.6). */
 export function bobotSkala(bobot: unknown): bigint {
   if (typeof bobot !== "string" || !POLA_BOBOT.test(bobot)) throw new GalatHitung("MUATAN_TIDAK_VALID");
   const [utuh, pecahan = ""] = bobot.split(".");
-  return BigInt(utuh!) * 100_000n + BigInt(pecahan.padEnd(5, "0") || "0");
+  return BigInt(utuh!) * 100_000n + BigInt(pecahan.padEnd(5, "0").slice(0, 5) || "0");
 }
 
 /**

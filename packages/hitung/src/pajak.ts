@@ -1,6 +1,6 @@
 // PPN split of an amount including PPN (spec 3.2), and the small tax helpers of 3.6.
 // SQL twin of pecahPpn: pecah_ppn(p_jumlah bigint, p_pajak jsonb) RETURNS jsonb (0100_hitung.sql).
-import { MAKS_UANG, bagiBulat, keAngka, keUang } from "./bagi.ts";
+import { MAKS_UANG, bagiBulat, hasilUang, keAngka, keUang } from "./bagi.ts";
 import { GalatHitung } from "./galat.ts";
 
 export type AturanPembulatan = "urutan_coretax" | "urutan_brief";
@@ -115,11 +115,14 @@ export interface HasilPpnBulanan {
   kurang_bayar: number; // keluaran − masukan; negative = lebih bayar
 }
 
-/** ppnBulanan(keluaran[], masukan) (fixture 8). TS only (3.6). */
+/**
+ * ppnBulanan(keluaran[], masukan) (fixture 8). TS only (3.6). Each amount and the sum of the
+ * keluaran are within ±9e12, else MUATAN_TIDAK_VALID (kurang_bayar is then within ±1.8e13, safe).
+ */
 export function ppnBulanan(keluaran: number[], masukan: number): HasilPpnBulanan {
   if (!Array.isArray(keluaran)) throw new GalatHitung("MUATAN_TIDAK_VALID");
   let k = 0n;
   for (const x of keluaran) k += keUang(x, "MUATAN_TIDAK_VALID", -MAKS_UANG);
   const m = keUang(masukan, "MUATAN_TIDAK_VALID", -MAKS_UANG);
-  return { keluaran: keAngka(k), masukan: keAngka(m), kurang_bayar: keAngka(k - m) };
+  return { keluaran: hasilUang(k, "MUATAN_TIDAK_VALID"), masukan: keAngka(m), kurang_bayar: keAngka(k - m) };
 }

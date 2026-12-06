@@ -3,7 +3,7 @@
 import { bagiBulat } from "../src/bagi.ts";
 import type { MasukanHitungNota, PajakHitungNota } from "../src/nota.ts";
 import type { AturanPembulatan, DasarPpn, PajakNota } from "../src/pajak.ts";
-import type { MasukanHitungPembelian } from "../src/pembelian.ts";
+import type { MasukanBagiOngkir, MasukanHitungPembelian } from "../src/pembelian.ts";
 
 /** mulberry32 PRNG (spec 10.1: seed 20261206). Returns floats in [0, 1). */
 export function mulberry32(benih: number): () => number {
@@ -95,6 +95,27 @@ export function pembelianAcak(rng: () => number): MasukanHitungPembelian {
   };
 }
 
+/** One random freight split for bagiOngkir (all three metode; whole and fractional qty_dasar). */
+export function ongkirAcak(rng: () => number): MasukanBagiOngkir {
+  const metode = pilih(rng, ["volume", "volume", "nilai", "qty"] as const);
+  const n = acakInt(rng, 1, 12);
+  return {
+    nilai_dibagi: rng() < 0.1 ? acakInt(rng, 0, 50) : acakInt(rng, 0, 50_000_000),
+    metode,
+    baris: Array.from({ length: n }, () => {
+      const r = rng();
+      // whole; 1–3 decimals that keep a 5-decimal volume weight within 5 decimals (x.5, x.25);
+      // any 3 decimals (refused QTY_HARUS_BULAT for 'volume' when the weight needs > 5 decimals)
+      const qty_dasar = r < 0.7 ? String(acakInt(rng, 1, 500)) : r < 0.85 ? `${acakInt(rng, 0, 40)}.${pilih(rng, ["5", "25", "75"])}` : `${acakInt(rng, 0, 40)}.${String(acakInt(rng, 1, 999)).padStart(3, "0")}`;
+      return {
+        qty_dasar,
+        volume_m3: `0.${String(acakInt(rng, 1, 99_999)).padStart(5, "0")}`,
+        dasar_biaya: acakInt(rng, 0, 50_000_000),
+      };
+    }),
+  };
+}
+
 /** Weights as decimal strings with 0..5 decimals (some zero), for bagiProporsional. */
 export function bobotAcak(rng: () => number): string[] {
   const n = acakInt(rng, 1, 12);
@@ -155,6 +176,11 @@ export function kasusGalatNota(): [string, unknown, string][] {
     ["diskon pecahan", ganti({ diskon: 0.5 }), "DISKON_TIDAK_VALID"],
     ["diskon hilang", ganti({ diskon: undefined }), "DISKON_TIDAK_VALID"],
     ["diskon > subtotal", ganti({ diskon: 305_001 }), "DISKON_TIDAK_VALID"],
+    // 3.4 as written: the leftover D − Σ floor all goes to the largest line and can exceed it
+    // although D <= ΣG (review finding; SPEC-QUESTION in nota.ts).
+    ["diskon 2 atas [1,1,1]: sisa melebihi baris terbesar", ganti({ baris: [1, 1, 1].map((h) => ({ qty: "1", harga_satuan: h })), diskon: 2, ongkir: 10 }), "DISKON_TIDAK_VALID"],
+    ["diskon 10003 atas [10000,1,1,1,1]", ganti({ baris: [10_000, 1, 1, 1, 1].map((h) => ({ qty: "1", harga_satuan: h })), diskon: 10_003, ongkir: 10 }), "DISKON_TIDAK_VALID"],
+    ["diskon 1 atas [1,1,1] boleh", ganti({ baris: [1, 1, 1].map((h) => ({ qty: "1", harga_satuan: h })), diskon: 1, ongkir: 10 }), ""],
     ["ongkir negatif", ganti({ ongkir: -5 }), "ONGKIR_TIDAK_VALID"],
     ["ongkir null", ganti({ ongkir: null }), "ONGKIR_TIDAK_VALID"],
     ["total nol (diskon penuh)", ganti({ diskon: 305_000 }), "TOTAL_TIDAK_VALID"],
@@ -195,6 +221,12 @@ export function kasusGalatPembelian(): [string, unknown, string][] {
     ["jumlah di atas 9e12", baris({ qty: "2", isi: "1", harga_satuan: 9_000_000_000_000 }), "TOTAL_TIDAK_VALID"],
     ["total 0", baris({ qty: "1", isi: "1", harga_satuan: 0 }), "TOTAL_TIDAK_VALID"],
     ["total di atas 9e12 (excl PPN)", ganti({ harga_termasuk_ppn: false, baris: [{ qty: "1", isi: "1", harga_satuan: 9_000_000_000_000 }] }), "TOTAL_TIDAK_VALID"],
+    // Review finding: a refused total whose biaya_satuan is past 2^53 (isi 0.001) gave a RangeError in
+    // TS and TOTAL_TIDAK_VALID in SQL.
+    ["total di atas 9e12, isi 0.001 (biaya_satuan > 2^53)", { ...ok, pajak: pajakDasar("urutan_coretax", false), harga_termasuk_ppn: false, baris: [{ qty: "1", isi: "0.001", harga_satuan: 9_000_000_000_000 }] }, "TOTAL_TIDAK_VALID"],
+    ["total di atas 9e12, isi 0.001, harga 8.5e12", { ...ok, pajak: pajakDasar("urutan_coretax", false), harga_termasuk_ppn: false, baris: [{ qty: "1", isi: "0.001", harga_satuan: 8_500_000_000_000 }] }, "TOTAL_TIDAK_VALID"],
+    ["total di atas 9e12, tarif 10000 N/D 1/1, isi 0.001", { ...ok, pajak: { pkp: true, aturan_pembulatan: "urutan_coretax", tarif_ppn_bp: 10000, dpp_pembilang: 1, dpp_penyebut: 1 }, harga_termasuk_ppn: false, baris: [{ qty: "1", isi: "0.001", harga_satuan: 5_000_000_000_000 }] }, "TOTAL_TIDAK_VALID"],
+    ["total tepat 9e12, isi 0.001 boleh (biaya_satuan 9e15)", { ...ok, supplier_pkp: false, baris: [{ qty: "1", isi: "0.001", harga_satuan: 9_000_000_000_000 }] }, ""],
     ["pecahan qty boleh", baris({ qty: "1.5", isi: "2", harga_satuan: 1000 }), ""],
   ];
 }

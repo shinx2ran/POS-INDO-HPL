@@ -150,7 +150,15 @@ export function hitungNota(m: MasukanHitungNota): HasilHitungNota {
   if (diskon > subtotal) throw new GalatHitung("DISKON_TIDAK_VALID");
   const bagianDiskon = bagiProporsionalBig(diskon, bruto);
   const jumlah = bruto.map((b, i) => b - bagianDiskon[i]!);
-  if (jumlah.some((j) => j < 0n)) throw new GalatHitung("DISKON_TIDAK_VALID"); // cannot happen: share <= G_i
+  // This CAN fire with 0 <= D <= ΣG: the leftover D − Σ floor is up to n − 1 rupiah and all of it
+  // goes to the largest line, which may hold less than its floor share plus the leftover.
+  // G = [1, 1, 1], D = 2: shares 0, 0, 0, leftover 2 -> line 1 jumlah −1; G = [10000, 1, 1, 1, 1],
+  // D = 10003: line 1 share 9996 + 7 > 10000. Unreachable when G_max·(1 − D/ΣG) >= n − 1 (e.g. a
+  // discount up to 90 % of the subtotal with a largest line of at least 10·(n − 1) rupiah).
+  // SPEC-QUESTION (3.4, for the owner): spread the leftover one rupiah per line by largest
+  // remainder, or cap each share at G_i, so that every D <= ΣG is accepted? Until answered, the
+  // rule as written stands: refuse DISKON_TIDAK_VALID (same in hitung_nota).
+  if (jumlah.some((j) => j < 0n)) throw new GalatHitung("DISKON_TIDAK_VALID");
 
   // 5. total = subtotal − diskon + ongkir > 0.
   const total = subtotal - diskon + ongkir;

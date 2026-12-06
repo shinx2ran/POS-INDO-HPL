@@ -1,5 +1,8 @@
 // Exhaustive check over every T = 1..5,000,000 for both orders (spec 3.2, 10.1 menyeluruh.test.ts).
-// Emits test/checksum.json, which db/tests/hitung-silang.test.ts compares with the same run in SQL.
+// The checksums are asserted as literals here and in db/tests/hitung-silang.test.ts, so the two sides
+// cannot drift together (review finding). They were also recomputed independently by the reviewer:
+// Coretax 94069088753756, brief 94069088933940. The test still emits test/checksum.json (spec 10.1) as a
+// report; nothing reads it.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +11,8 @@ import { pecahPpn } from "../src/index.ts";
 import { pajakDasar } from "./acak.ts";
 
 export const BATAS = 5_000_000;
+/** Σ (3·HJ + 5·DPP + 7·PPN + 11·P) over T = 1..5,000,000 (tarif 1200, 11/12). */
+export const CHECKSUM = { urutan_coretax: "94069088753756", urutan_brief: "94069088933940" } as const;
 const BERKAS = path.join(path.dirname(fileURLToPath(import.meta.url)), "checksum.json");
 
 describe("menyeluruh T = 1..5,000,000", () => {
@@ -50,12 +55,16 @@ describe("menyeluruh T = 1..5,000,000", () => {
     expect(briefTakKonsisten).toBe(495_496);
     expect(briefPBukanNol).toBe(0);
     expect(nonPkpGagal).toBe(0);
+    expect({ urutan_coretax: sumC.toString(), urutan_brief: sumB.toString() }).toEqual(CHECKSUM);
     const hasil = {
       batas: BATAS,
       rumus: "sum(3*harga_jual + 5*dpp_nilai_lain + 7*ppn + 11*pembulatan) over T = 1..batas",
       urutan_coretax: { checksum: sumC.toString(), ppn_beda: ppnBeda, p_plus: pPlus, p_minus: pMinus },
       urutan_brief: { checksum: sumB.toString(), tidak_konsisten: briefTakKonsisten },
     };
-    fs.writeFileSync(BERKAS, JSON.stringify(hasil, null, 2) + "\n");
+    // Atomic: write a private temp file, then rename (two concurrent runs never see a partial file).
+    const sementara = `${BERKAS}.${process.pid}.tmp`;
+    fs.writeFileSync(sementara, JSON.stringify(hasil, null, 2) + "\n");
+    fs.renameSync(sementara, BERKAS);
   });
 });

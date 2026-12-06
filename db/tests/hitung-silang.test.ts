@@ -1,18 +1,15 @@
 // TypeScript (packages/hitung) vs PL/pgSQL (0010_dasar.sql, 0100_hitung.sql): the same inputs must
 // give the same outputs and the same refusal codes (spec 3.6, 10.2 hitung-silang.test.ts).
 // Every generated input is seeded (mulberry32), so a failure is reproducible.
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   GalatHitung,
   bagiBulat,
+  bagiOngkir,
   bagiProporsional,
   hitungNota,
   hitungPembelian,
   pecahPpn,
-  type HasilHitungNota,
   type MasukanHitungNota,
   type MasukanHitungPembelian,
   type PajakNota,
@@ -24,12 +21,17 @@ import {
   kasusGalatNota,
   kasusGalatPembelian,
   mulberry32,
+  ongkirAcak,
   pajakDasar,
   pembelianAcak,
 } from "../../packages/hitung/test/acak.ts";
-import { type DbUji, jalankan, siapkanDbUji } from "./hitung-bantu.ts";
 
-const UJI_HITUNG = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "packages", "hitung", "test");
+// Written out here and, separately, in packages/hitung/test/menyeluruh.test.ts (not imported, not read
+// from the generated checksum.json): test:db needs no earlier test:hitung run, and the two sides cannot
+// drift together (review finding). Σ (3·HJ + 5·DPP + 7·PPN + 11·P) over T = 1..5,000,000.
+const BATAS = 5_000_000;
+const CHECKSUM = { urutan_coretax: "94069088753756", urutan_brief: "94069088933940" } as const;
+import { type DbUji, jalankan, siapkanDbUji } from "./hitung-bantu.ts";
 
 let db: DbUji;
 beforeAll(async () => {
@@ -113,12 +115,9 @@ describe("pecah_ppn ≡ pecahPpn", () => {
   });
 });
 
-describe("exhaustive T = 1..5,000,000 in SQL equals checksum.json (10.2)", () => {
+describe("exhaustive T = 1..5,000,000 in SQL equals the literal checksums (10.2)", () => {
   it("counts and checksum per order, through pecah_ppn, on 4 connections", { timeout: 900_000 }, async () => {
-    const berkas = path.join(UJI_HITUNG, "checksum.json");
-    expect(fs.existsSync(berkas), "run `npm run test:hitung` first: menyeluruh.test.ts writes checksum.json").toBe(true);
-    const harap = JSON.parse(fs.readFileSync(berkas, "utf8"));
-    const batas: number = harap.batas;
+    const batas = BATAS;
     const potong = 4;
     const klien = [db.klien, ...(await Promise.all(Array.from({ length: potong - 1 }, () => db.bukaLagi())))];
     const sql = `
@@ -159,20 +158,17 @@ describe("exhaustive T = 1..5,000,000 in SQL equals checksum.json (10.2)", () =>
     }).toEqual({
       ppn_beda: 495_496n, hj_beda: 0n, dpp_beda: 0n, p_plus: 225_225n, p_minus: 270_271n, p_luar: 0n, identitas: 0n,
       coretax_tak: 0n, brief_tak: 495_496n, brief_p: 0n, non_pkp: 0n,
-      sum_c: harap.urutan_coretax.checksum, sum_b: harap.urutan_brief.checksum,
+      sum_c: CHECKSUM.urutan_coretax, sum_b: CHECKSUM.urutan_brief,
     });
   });
 });
 
 describe("hitung_nota ≡ hitungNota", () => {
-  it("all 5,000 nota-acak cases deep-equal (nota-acak.json when present, else regenerated)", { timeout: 300_000 }, async () => {
-    const berkas = path.join(UJI_HITUNG, "nota-acak.json");
-    const kasus: { masukan: MasukanHitungNota; hasil: HasilHitungNota }[] = fs.existsSync(berkas)
-      ? JSON.parse(fs.readFileSync(berkas, "utf8")).kasus
-      : daftarNotaAcak(5000).map((m) => ({ masukan: m, hasil: hitungNota(m) }));
+  it("all 5,000 nota-acak cases deep-equal (regenerated from mulberry32(20261206), as nota-acak.test.ts)", { timeout: 300_000 }, async () => {
+    // Regenerated, not read from nota-acak.json: no dependency on test:hitung, no partial read of a
+    // file another run is writing (review finding).
+    const kasus = daftarNotaAcak(5000).map((m) => ({ masukan: m, hasil: hitungNota(m) }));
     expect(kasus).toHaveLength(5000);
-    // The file must still be what the TS code computes today.
-    for (const k of kasus) expect(hitungNota(k.masukan)).toEqual(k.hasil);
     for (let i = 0; i < kasus.length; i += 1000) {
       const potong = kasus.slice(i, i + 1000);
       const r = await db.klien.query(

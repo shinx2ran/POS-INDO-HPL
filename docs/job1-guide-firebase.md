@@ -102,6 +102,7 @@ Why: if you lose your phone and account, a second owner can still reach the syst
 1. The second person needs a Google account with **2-Step Verification on**.
 2. In each project: gear → **Project settings** → **Users and permissions** → **Add member** → their e-mail → role **Owner** → **Add member**.
 3. They must open Google's invitation e-mail and **accept** it while signed in with that account.
+   Your projects belong to a Google Cloud organization, and its rules may refuse an outside address such as a `@gmail.com` one: an error when you click **Add member**, or when they accept. If that happens, stop, send me a screenshot of the message, and wait for my answer.
 4. Optional: on the billing account (console.cloud.google.com/billing → **Account management**), add them as **Billing Account Administrator**, so they can see the bills.
 
 ## Step 9. Check and send

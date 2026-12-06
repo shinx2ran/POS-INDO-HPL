@@ -1,5 +1,6 @@
-// 5,000 seeded random notas (spec 10.1 nota-acak.test.ts). Writes test/nota-acak.json for the SQL
-// cross-check (db/tests/hitung-silang.test.ts).
+// 5,000 seeded random notas (spec 10.1 nota-acak.test.ts). Writes test/nota-acak.json (spec 10.1) as a
+// report; db/tests/hitung-silang.test.ts regenerates the same 5,000 cases from the seed and does not
+// read the file, so test:db never depends on test:hitung having run.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,6 +58,8 @@ describe("nota acak (mulberry32(20261206), 5,000 notas)", () => {
       }
       return { masukan: m, hasil: h };
     });
-    fs.writeFileSync(BERKAS, JSON.stringify({ benih: 20261206, jumlah: keluaran.length, kasus: keluaran }) + "\n");
+    const sementara = `${BERKAS}.${process.pid}.tmp`; // atomic: temp file, then rename
+    fs.writeFileSync(sementara, JSON.stringify({ benih: 20261206, jumlah: keluaran.length, kasus: keluaran }) + "\n");
+    fs.renameSync(sementara, BERKAS);
   });
 });

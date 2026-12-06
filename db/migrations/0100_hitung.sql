@@ -6,6 +6,25 @@
 -- 9 000 000 000 000; refusals use _tolak with the same codes and rincian as GalatHitung in TS.
 -- Every input and output is the same snake_case JSON as in TS; db/tests/hitung.test.ts compares them.
 -- Re-runnable: CREATE OR REPLACE only.
+--
+-- Parity contract (TS ≡ SQL "for every input"): the inputs are the JSON values a JS client can produce
+-- (JSON.stringify of JS numbers, strings, booleans), not arbitrary JSON text. TS sees a JSON number only
+-- after JSON.parse has rounded it to a double; SQL reads the exact numeric. So text that no JS number
+-- serialises to differs: 1.0000000000000001 is integer 1 in TS and HARGA_TIDAK_VALID here,
+-- 0.99999999999999999 is diskon 1 in TS and DISKON_TIDAK_VALID here. Money from a JS client is a safe
+-- integer and serialises as plain digits, which both sides read the same. Weights (bagi_proporsional):
+-- canonical decimal text (JS String(n) of a finite number, numeric::text, trailing zeros allowed) is read
+-- the same on both sides; '.5', '1.', '1e2', ' 1', '+1' are outside the contract (TS refuses them,
+-- PostgreSQL's numeric input reads them).
+--
+-- IMMUTABLE functions that raise (bagi_bulat, pecah_ppn, bagi_proporsional, hitung_nota,
+-- hitung_pembelian): PostgreSQL may run an IMMUTABLE call whose arguments are all constants while it
+-- plans the query, also inside a CASE branch that is never taken. `SELECT CASE WHEN x > 0 THEN
+-- bagi_bulat(1, 0) END FROM t` raises PT422 although x > 0 is false on every row. Rule for later
+-- routines and @view SQL: never guard a refusing pure function with constant arguments by CASE, COALESCE
+-- or AND/OR; use IF in PL/pgSQL or a separate statement. (The functions call _tolak, which is VOLATILE
+-- and PARALLEL UNSAFE, from IMMUTABLE PARALLEL SAFE bodies; PostgreSQL allows it, and the labels are kept
+-- as Appendix B asks: the result depends only on the arguments, and a refusal writes nothing.)
 
 -- pecah_ppn(T, pajak) (3.2): {harga_jual, dpp_nilai_lain, ppn, pembulatan}.
 --   pajak = {pkp, aturan_pembulatan, tarif_ppn_bp, dpp_pembilang, dpp_penyebut} (other keys ignored).
@@ -68,6 +87,9 @@ END $$;
 -- ×10^5 first so the floor is exact; share_i = floor(jumlah·w_i / Σw) (product in numeric); the
 -- leftover jumlah − Σ share goes to the largest weight (ties: lowest index). Σ result = jumlah.
 -- jumlah 0..9e12; all weights 0 only with jumlah 0. Anything else -> MUATAN_TIDAK_VALID (as TS).
+-- The check is on the value, so trailing zeros pass ('3.57200000', the numeric(22,8) bobot text); TS
+-- accepts the same text. Weights with real digits past the 5th decimal (a fractional qty_dasar times a
+-- 5-decimal volume, 12.3 #19) are refused; bagiOngkir refuses them first with QTY_HARUS_BULAT.
 CREATE OR REPLACE FUNCTION bagi_proporsional(p_jumlah bigint, p_bobot numeric[]) RETURNS bigint[]
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
 DECLARE
@@ -211,7 +233,9 @@ BEGIN
   END LOOP;
   IF v_subtotal > 9000000000000 THEN PERFORM _tolak('TOTAL_TIDAK_VALID'); END IF;
 
-  -- 3. Discount shares (3.4).
+  -- 3. Discount shares (3.4). The jumlah_i < 0 refusal below is reachable with 0 <= D <= ΣG: the
+  -- leftover (up to n − 1) all goes to the largest line (G = [1,1,1], D = 2 -> line 1 jumlah −1).
+  -- SPEC-QUESTION (3.4): spread the leftover by largest remainder, or cap each share at G_i? Same as TS.
   IF v_diskon > v_subtotal THEN PERFORM _tolak('DISKON_TIDAK_VALID'); END IF;
   v_bagian := bagi_proporsional(v_diskon::bigint, v_bruto);
   FOR i IN 1..v_n LOOP
