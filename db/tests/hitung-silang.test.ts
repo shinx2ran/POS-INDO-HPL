@@ -122,7 +122,7 @@ describe("exhaustive T = 1..5,000,000 in SQL equals checksum.json (10.2)", () =>
     const potong = 4;
     const klien = [db.klien, ...(await Promise.all(Array.from({ length: potong - 1 }, () => db.bukaLagi())))];
     const sql = `
-      WITH s AS (
+      WITH s AS MATERIALIZED (   -- MATERIALIZED: else each c->>… below re-evaluates pecah_ppn
         SELECT t, pecah_ppn(t, $3::jsonb) AS c, pecah_ppn(t, $4::jsonb) AS b, pecah_ppn(t, $5::jsonb) AS n
         FROM generate_series($1::bigint, $2::bigint) t),
       v AS (
