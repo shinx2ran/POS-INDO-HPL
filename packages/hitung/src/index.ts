@@ -1,5 +1,10 @@
-// @pos/hitung: pure money and tax arithmetic (spec section 3.6).
-// Integers only (BigInt inside); mirrored one-to-one by db/migrations/0100_hitung.sql.
-// Planned modules: bagi.ts, pajak.ts, nota.ts, pembelian.ts, komisi.ts, pph.ts.
-// Relative imports use the .ts extension (for example `export * from "./bagi.ts";`).
-export {};
+// @pos/hitung: pure money and tax arithmetic (spec section 3.6, 3.7).
+// Integers only (BigInt inside); mirrored by db/migrations/0010_dasar.sql (bagi_bulat) and
+// db/migrations/0100_hitung.sql (pecah_ppn, bagi_proporsional, hitung_nota, hitung_pembelian).
+export * from "./galat.ts";
+export * from "./bagi.ts";
+export * from "./pajak.ts";
+export * from "./nota.ts";
+export * from "./pembelian.ts";
+export * from "./komisi.ts";
+export * from "./pph.ts";
