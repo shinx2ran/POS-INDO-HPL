@@ -2,6 +2,7 @@
 // 0100_hitung.sql. Fixtures 7–9 have no SQL twin yet (spec 12.2 #13: TS only); they are checked here
 // through bagi_bulat with the same formulas, so the integer rule is proven on both sides.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { KASUS_NOTA_TETAP, KASUS_PEMBELIAN_TETAP } from "../../packages/hitung/test/kasus-tetap.ts";
 import { type DbUji, jalankan, siapkanDbUji } from "./hitung-bantu.ts";
 
 const CORETAX = { pkp: true, aturan_pembulatan: "urutan_coretax", tarif_ppn_bp: 1200, dpp_pembilang: 11, dpp_penyebut: 12 };
@@ -28,10 +29,16 @@ describe("SQL: fixtures 1, 2, 3, 6 and Rp 5,000 through pecah_ppn", () => {
   it.each(URUTAN)("fixture 1 (%s): 4,820,000 -> 4,342,342 / 3,980,480 / 477,658 / 0", async (_n, p) => {
     expect(await pecah(4_820_000, p)).toEqual({ harga_jual: 4_342_342, dpp_nilai_lain: 3_980_480, ppn: 477_658, pembulatan: 0 });
   });
-  it.each(URUTAN)("fixture 2 (%s): 295,811 − 246,261 = 49,550", async (_n, p) => {
+  it.each(URUTAN)("fixture 2 (%s): 295,811 − 246,261 = 49,550; refund 500,000 from the two notas' totals", async (_n, p) => {
     const a = await pecah(2_985_000, p);
     const b = await pecah(2_485_000, p);
     expect([a.ppn, b.ppn, a.ppn - b.ppn]).toEqual([295_811, 246_261, 49_550]);
+    const nota = async (harga: number) => (await satu("SELECT hitung_nota($1::jsonb) AS h", [JSON.stringify({
+      pajak: { ...p, dasar_ppn_faktur: "per_baris", dasar_ppn_eceran: "total" }, jenis_nota: "eceran",
+      baris: [{ qty: "1", harga_satuan: harga }], diskon: 0, ongkir: 0 })])) as { total: number; ppn: number };
+    const lama = await nota(2_985_000);
+    const baru = await nota(2_485_000);
+    expect([lama.ppn - baru.ppn, lama.total - baru.total]).toEqual([49_550, 500_000]);
   });
   it.each(URUTAN)("fixture 3 (%s): 596,000 -> PPN 59,063, HJ 536,937", async (_n, p) => {
     expect(await pecah(596_000, p)).toMatchObject({ ppn: 59_063, harga_jual: 536_937 });
@@ -48,26 +55,52 @@ describe("SQL: fixtures 1, 2, 3, 6 and Rp 5,000 through pecah_ppn", () => {
 });
 
 describe("SQL: fixtures 4 and 5 through hitung_pembelian, bagi_proporsional, bagi_bulat", () => {
-  it("fixture 4: purchase lines, totals, freight shares, per sheet, modal", async () => {
-    const p = (await satu("SELECT hitung_pembelian($1::jsonb) AS h", [JSON.stringify({
-      pajak: CORETAX, supplier_pkp: true, harga_termasuk_ppn: true,
-      baris: [{ qty: "80", isi: "1", harga_satuan: 209_000 }, { qty: "100", isi: "1", harga_satuan: 181_000 }],
-    })])) as { harga_jual: number; ppn: number; pembulatan_nilai: number; baris: { biaya_satuan: number }[] };
-    expect([p.harga_jual, p.ppn, p.pembulatan_nilai]).toEqual([31_369_369, 3_450_631, 29]);
-    expect(Number(await satu("SELECT bagi_bulat(34820000::numeric * 100, 111) AS h"))).toBe(31_369_369);
-    expect(Number(await satu("SELECT bagi_bulat(6995::numeric * 700000, 1000) + 25000 AS h"))).toBe(4_921_500);
-    const bagian = ((await satu("SELECT bagi_proporsional(4921500, ARRAY[80 * 0.04465, 100 * 0.03423]) AS h")) as string[]).map(Number);
-    expect(bagian).toEqual([2_513_167, 2_408_333]);
-    const lembar = (await db.klien.query("SELECT bagi_bulat(2513167, 80) AS a, bagi_bulat(2408333, 100) AS b")).rows[0];
-    expect([Number(lembar.a), Number(lembar.b)]).toEqual([31_415, 24_083]);
-    expect(p.baris.map((b) => b.biaya_satuan)).toEqual([188_288, 163_063]);
-    expect([188_288 + 31_415, 163_063 + 24_083]).toEqual([219_703, 187_146]);
+  // The modal is derived from what the functions return (review finding): biaya_satuan from
+  // hitung_pembelian, shares from bagi_proporsional over qty_dasar × volume_m3, ongkir_satuan =
+  // bagi_bulat(bagian·1000, qty_milli_dasar); modal = biaya_satuan + ongkir_satuan; fixture 5 from it.
+  const SQL_MODAL = `
+    WITH p AS (SELECT hitung_pembelian($1::jsonb) AS h),
+    l AS (SELECT i, (x->>'biaya_satuan')::numeric AS biaya, (x->>'qty_dasar')::numeric AS qd, v
+          FROM p, jsonb_array_elements(p.h->'baris') WITH ORDINALITY e(x, i)
+          JOIN unnest($2::numeric[]) WITH ORDINALITY u(v, j) ON j = i),
+    o AS (SELECT bagi_proporsional(bagi_bulat(6995::numeric * 700000, 1000)::bigint + 25000,
+                                   array_agg(qd * v ORDER BY i)) AS g FROM l)
+    SELECT jsonb_build_object(
+      'pembelian', (SELECT h FROM p),
+      'ongkos', bagi_bulat(6995::numeric * 700000, 1000) + 25000,
+      'bagian', (SELECT g FROM o),
+      'ongkir_satuan', (SELECT jsonb_agg(bagi_bulat(o.g[i]::numeric * 1000, qd * 1000) ORDER BY i) FROM l, o),
+      'modal', (SELECT jsonb_agg(biaya + bagi_bulat(o.g[i]::numeric * 1000, qd * 1000) ORDER BY i) FROM l, o)) AS h`;
+  type Modal = { pembelian: { harga_jual: number; ppn: number; pembulatan_nilai: number; baris: { biaya_satuan: number }[] }; ongkos: number; bagian: number[]; ongkir_satuan: number[]; modal: number[] };
+  const fikstur4 = (pajak: object) => JSON.stringify({
+    pajak, supplier_pkp: true, harga_termasuk_ppn: true,
+    baris: [{ qty: "80", isi: "1", harga_satuan: 209_000 }, { qty: "100", isi: "1", harga_satuan: 181_000 }],
   });
-  it("fixture 5: 753,153 / 82,847; freight part 125,659", async () => {
-    const r = (await db.klien.query("SELECT bagi_bulat(836000::numeric * 100, 111) AS h")).rows[0];
-    expect(Number(r.h)).toBe(753_153);
-    expect(836_000 - Number(r.h)).toBe(82_847);
-    expect(4 * 219_703 - Number(r.h)).toBe(125_659);
+  it.each(URUTAN)("fixture 4 (%s): purchase lines, totals, freight shares, per sheet, modal", async (_n, pajak) => {
+    const r = (await satu(SQL_MODAL, [fikstur4(pajak), [0.04465, 0.03423]])) as Modal;
+    expect([r.pembelian.harga_jual, r.pembelian.ppn, r.pembelian.pembulatan_nilai]).toEqual([31_369_369, 3_450_631, 29]);
+    expect(Number(await satu("SELECT bagi_bulat(34820000::numeric * 100, 111) AS h"))).toBe(r.pembelian.harga_jual);
+    expect(r.pembelian.baris.map((b) => b.biaya_satuan)).toEqual([188_288, 163_063]);
+    expect(r.ongkos).toBe(4_921_500);
+    expect(r.bagian).toEqual([2_513_167, 2_408_333]);
+    expect(r.ongkir_satuan).toEqual([31_415, 24_083]);
+    expect(r.modal).toEqual([219_703, 187_146]);
+  });
+  it("fixture 5: 753,153 / 82,847; stock out 4 × modal = 878,812; freight part 125,659", async () => {
+    const r = (await satu(SQL_MODAL, [fikstur4(CORETAX), [0.04465, 0.03423]])) as Modal;
+    const sebelumPpn = Number(await satu("SELECT bagi_bulat(836000::numeric * 100, 111) AS h"));
+    expect([sebelumPpn, 836_000 - sebelumPpn]).toEqual([753_153, 82_847]);
+    const keluar = Number(await satu("SELECT 4 * $1::numeric AS h", [r.modal[0]]));
+    expect([keluar, keluar - sebelumPpn]).toEqual([878_812, 125_659]);
+  });
+});
+
+describe("SQL: fixed expected values (independent model; same table as the TS tests)", () => {
+  it.each(KASUS_NOTA_TETAP)("hitung_nota: %s", async (_n, masukan, hasil) => {
+    expect(await satu("SELECT hitung_nota($1::jsonb) AS h", [JSON.stringify(masukan)])).toEqual(hasil);
+  });
+  it.each(KASUS_PEMBELIAN_TETAP)("hitung_pembelian: %s", async (_n, masukan, hasil) => {
+    expect(await satu("SELECT hitung_pembelian($1::jsonb) AS h", [JSON.stringify(masukan)])).toEqual(hasil);
   });
 });
 
@@ -103,6 +136,18 @@ describe("SQL: bagi_bulat (3.2, 10.1 bulat)", () => {
       expect(h.ok).toBe(false);
       expect(h.kode).toMatch(/^PT422:BAGI_BULAT_TIDAK_VALID/);
     }
+  });
+  it("NaN and ±Infinity raise PT422 (review finding: they passed `a <> trunc(a)`); NULL gives NULL (STRICT, documented)", async () => {
+    for (const [a, b] of [["NaN", "5"], ["5", "NaN"], ["Infinity", "5"], ["-Infinity", "5"], ["5", "Infinity"], ["5", "-Infinity"], ["NaN", "NaN"]]) {
+      const h = await jalankan(db.klien, "SELECT bagi_bulat($1::numeric, $2::numeric) AS h", [a, b]);
+      expect(h.ok, `${a}, ${b}`).toBe(false);
+      expect(h.kode).toMatch(/^PT422:BAGI_BULAT_TIDAK_VALID/);
+    }
+    // A NaN in a numeric column (the @view case) raises instead of spreading.
+    const kolom = await jalankan(db.klien, "SELECT bagi_bulat(x, 1000) AS h FROM (VALUES (1500::numeric), ('NaN'::numeric)) v(x)", []);
+    expect(kolom.kode).toMatch(/^PT422:BAGI_BULAT_TIDAK_VALID/);
+    expect((await jalankan(db.klien, "SELECT bagi_bulat(NULL::numeric, 5) AS h", [])).nilai).toBeNull();
+    expect((await jalankan(db.klien, "SELECT bagi_bulat(5, NULL::numeric) AS h", [])).nilai).toBeNull();
   });
   it("functions are IMMUTABLE (Appendix B pure) and _tolak raises PT400 with the Appendix A message", async () => {
     const r = await db.klien.query(`SELECT proname, provolatile FROM pg_proc WHERE proname IN

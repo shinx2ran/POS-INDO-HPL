@@ -221,13 +221,64 @@ describe("bagi_proporsional ≡ bagiProporsional", () => {
       expect((r.rows[0].h as string[]).map(Number), JSON.stringify([jumlah, bobot])).toEqual(bagiProporsional(jumlah, bobot));
     }
   });
+  it("canonical text with trailing zeros past the 5th decimal is read the same (review finding)", async () => {
+    for (const [jumlah, bobot] of [[3, ["1.000000"]], [4_921_500, ["3.57200000", "3.42300000"]], [7, ["0.00001000", "2"]]] as [number, string[]][]) {
+      const r = await db.klien.query("SELECT bagi_proporsional($1, $2::numeric[]) AS h", [jumlah, bobot]);
+      expect((r.rows[0].h as string[]).map(Number), JSON.stringify(bobot)).toEqual(bagiProporsional(jumlah, bobot));
+    }
+  });
   it("refusals agree", async () => {
-    const kasus: [number, string[]][] = [[1, []], [1, ["-1"]], [1, ["0.000001"]], [1, ["0", "0"]], [-1, ["1"]], [9_000_000_000_001, ["1"]]];
+    const kasus: [number, string[]][] = [[1, []], [1, ["-1"]], [1, ["0.000001"]], [1, ["0.00000100"]], [1, ["0", "0"]], [-1, ["1"]], [9_000_000_000_001, ["1"]]];
     for (const [jumlah, bobot] of kasus) {
       const s = await jalankan(db.klien, "SELECT bagi_proporsional($1, $2::numeric[]) AS h", [jumlah, bobot]);
       const t = ts(() => bagiProporsional(jumlah, bobot));
       expect({ ok: s.ok, kode: s.kode }, JSON.stringify([jumlah, bobot])).toEqual({ ok: t.ok, kode: t.kode });
     }
+  });
+});
+
+describe("bagiOngkir ≡ bagi_proporsional + bagi_bulat (the arithmetic simpan_pembagian_ongkir will use, 3.7)", () => {
+  // Until simpan_pembagian_ongkir exists, its arithmetic is compared here: weights as exact numerics
+  // (qty_dasar × volume_m3, qty_dasar, dasar_biaya), shares by bagi_proporsional, per line
+  // ongkir_satuan = bb(bagian·1000, qty_milli_dasar) and pembulatan_nilai = bagian − bb(qty_milli·satuan, 1000).
+  // A TS QTY_HARUS_BULAT (a volume weight past 5 decimals, 12.3 #19) must be a refusal in SQL too.
+  const SQL = `
+    WITH w AS (
+      SELECT i, q::numeric * 1000 AS qm,
+             CASE $2 WHEN 'volume' THEN q::numeric * v::numeric WHEN 'qty' THEN q::numeric ELSE d::numeric END AS bobot
+      FROM unnest($3::text[], $4::text[], $5::bigint[]) WITH ORDINALITY u(q, v, d, i)),
+    b AS (SELECT bagi_proporsional($1, array_agg(bobot ORDER BY i)) AS g, array_agg(qm ORDER BY i) AS qm FROM w),
+    s AS (SELECT i, g[i]::numeric AS g, qm[i] AS qm, bagi_bulat(g[i]::numeric * 1000, qm[i]) AS st FROM b, generate_subscripts(g, 1) i)
+    SELECT jsonb_agg(jsonb_build_object('bagian', g::bigint, 'ongkir_satuan', st::bigint,
+                                        'pembulatan_nilai', (g - bagi_bulat(qm * st, 1000))::bigint) ORDER BY i) AS h FROM s`;
+  it("2,000 seeded splits (volume, nilai, qty; whole and fractional qty_dasar)", { timeout: 120_000 }, async () => {
+    const rng = mulberry32(36);
+    let diterima = 0, harusBulat = 0;
+    for (let i = 0; i < 2000; i++) {
+      const m = ongkirAcak(rng);
+      const t = ts(() => bagiOngkir(m));
+      const s = await jalankan(db.klien, SQL, [m.nilai_dibagi, m.metode, m.baris.map((b) => b.qty_dasar), m.baris.map((b) => b.volume_m3), m.baris.map((b) => b.dasar_biaya)]);
+      if (t.ok) {
+        diterima++;
+        expect(s, JSON.stringify(m)).toEqual({ ok: true, nilai: t.nilai!.baris.map((b) => ({ bagian: b.bagian, ongkir_satuan: b.ongkir_satuan, pembulatan_nilai: b.pembulatan_nilai })) });
+      } else if (t.kode === "QTY_HARUS_BULAT") {
+        harusBulat++;
+        expect({ ok: s.ok, kode: s.kode }, JSON.stringify(m)).toEqual({ ok: false, kode: "MUATAN_TIDAK_VALID" });
+      } else {
+        expect({ ok: s.ok, kode: s.kode }, JSON.stringify(m)).toEqual({ ok: false, kode: t.kode });
+      }
+    }
+    expect(diterima).toBeGreaterThan(1500);
+    expect(harusBulat).toBeGreaterThan(0);
+  });
+  it("fixture 4 by volume, and the review's 12.3 #19 case (qty 12.3 × 0.04465) refused on both sides", async () => {
+    const f4 = { nilai_dibagi: 4_921_500, metode: "volume" as const, baris: [{ qty_dasar: "80", volume_m3: "0.04465" }, { qty_dasar: "100", volume_m3: "0.03423" }] };
+    const s4 = await jalankan(db.klien, SQL, [f4.nilai_dibagi, f4.metode, ["80", "100"], ["0.04465", "0.03423"], [0, 0]]);
+    expect(s4.nilai).toEqual([{ bagian: 2_513_167, ongkir_satuan: 31_415, pembulatan_nilai: -33 }, { bagian: 2_408_333, ongkir_satuan: 24_083, pembulatan_nilai: 33 }]);
+    expect(s4.nilai).toEqual(bagiOngkir(f4).baris.map((b) => ({ bagian: b.bagian, ongkir_satuan: b.ongkir_satuan, pembulatan_nilai: b.pembulatan_nilai })));
+    const f19 = { nilai_dibagi: 1000, metode: "volume" as const, baris: [{ qty_dasar: "12.3", volume_m3: "0.04465" }, { qty_dasar: "1", volume_m3: "0.03423" }] };
+    expect(ts(() => bagiOngkir(f19))).toEqual({ ok: false, kode: "QTY_HARUS_BULAT", rincian: { baris: 1 } });
+    expect((await jalankan(db.klien, "SELECT bagi_proporsional(1000, ARRAY[12.3 * 0.04465, 1 * 0.03423]) AS h", [])).kode).toBe("MUATAN_TIDAK_VALID");
   });
 });
 
