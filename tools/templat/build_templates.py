@@ -1,0 +1,1051 @@
+#!/usr/bin/env python3
+"""Build the two Excel templates for setup job 7 (item list and customer list).
+
+Usage: python3 build_templates.py [output_dir]
+Writes templat-barang.xlsx and templat-pelanggan.xlsx.
+Column definitions here are the single source for headers, comments,
+validation prompts and the Petunjuk tables.
+
+Version 2 (6 Dec 2026): Kode pelanggan and Nama di Toqoo, Toko (otomatis), more Cek tests,
+example rows counted as to fix, 'Langganan empty (job 10)', list ranges ending at the last
+filled cell, Protected View line, decimal-comma and paste-values wording, shorter paragraphs.
+Re-check (6 Dec 2026): a note marks an example row only with the full marker 'CONTOH - hapus' ('contoh' is
+everyday Indonesian for 'for example' and 'sample'); 'secret code' wording; Nama di Toqoo shared by two
+Toqoo customers; withheld identity numbers also imported on the real system; Daftar note on middle gaps.
+"""
+import math
+import os
+import sys
+
+from openpyxl import Workbook
+from openpyxl.comments import Comment
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Protection, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.workbook.defined_name import DefinedName
+from openpyxl.workbook.properties import CalcProperties
+from openpyxl.worksheet.datavalidation import DataValidation
+
+OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
+
+# Prepared rows (data rows start at row 2)
+LAST_BARANG = 3001      # 3,000 items
+LAST_SATUAN = 4001      # 4,000 selling units
+LAST_PELANGGAN = 1001   # 1,000 customers
+
+# ---------------------------------------------------------------- styles
+THIN = Side(style="thin", color="808080")
+BORDER = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
+FILL_REQ = PatternFill("solid", fgColor="1F4E78")
+FONT_REQ = Font(bold=True, color="FFFFFF")
+FILL_OPT = PatternFill("solid", fgColor="BDD7EE")
+FONT_OPT = Font(bold=True, color="1F1F1F")
+FILL_AUTO = PatternFill("solid", fgColor="D9D9D9")
+FONT_AUTO = Font(bold=True, italic=True, color="404040")
+FILL_AUTOCELL = PatternFill("solid", fgColor="F2F2F2")
+FONT_AUTOCELL = Font(italic=True, color="595959")
+FILL_EXAMPLE = PatternFill("solid", fgColor="FCE4D6")
+FONT_EXAMPLE = Font(italic=True, color="833C0B")
+FILL_EDIT = PatternFill("solid", fgColor="FFF2CC")
+FILL_RED = PatternFill("solid", fgColor="FFC7CE", bgColor="FFC7CE")
+FONT_RED = Font(color="9C0006", bold=True)
+FILL_YELLOW = PatternFill("solid", fgColor="FFEB9C", bgColor="FFEB9C")
+FONT_YELLOW = Font(color="9C5700")
+FONT_GREEN = Font(color="006100")
+FILL_FIRST = PatternFill("solid", fgColor="FFF2CC")
+FONT_FIRST = Font(bold=True, color="9C0006")
+HEAD_ALIGN = Alignment(wrap_text=True, vertical="center", horizontal="center")
+WRAP_TOP = Alignment(wrap_text=True, vertical="top")
+
+EXAMPLE_NOTE = "CONTOH - hapus"
+VERSION = "Template version 2, 6 Dec 2026."
+
+# First line of both Petunjuk sheets (files from a chat open in Protected View, which does not calculate)
+PROTECTED_VIEW_LINE = (
+    "If Excel shows a yellow PROTECTED VIEW bar, click Enable Editing (Aktifkan Pengeditan). The Cek column "
+    "and the status block fill in only after that, and only in Excel or LibreOffice on a computer, not in a "
+    "phone preview.")
+
+LEGEND = ("Header colours: dark blue = required (wajib); light blue = optional, or required only in some cases: "
+          "the header note says when; grey '(otomatis)' = fills itself, do not type there. Point at a header, or "
+          "click a cell, to see a short explanation.")
+
+PASTE_VALUES = (
+    "Copying from Toqoo or another file: paste values only: Home > Paste > Paste Values, or press Ctrl+Alt+V, "
+    "then V, then Enter. If Toqoo's own file already shows a code, ID or phone without its leading 0, or as "
+    "3.2E+15, it is already damaged there: retype it, or tell me and I take it from the export file.")
+
+EXAMPLE_ROWS_LINE = ("Orange rows marked 'CONTOH - hapus' are examples (contoh). Delete those whole rows before you "
+                     "send the file. Until you delete them, they are counted as to fix. Do not start a real code or "
+                     "name with the word CONTOH: Cek would count that row as an example.")
+
+NO_SECRETS_LINE = ("This file holds no passwords. Never write a password, PIN, key or secret code (such as a login "
+                   "code) into this file or into our chat.")
+
+EXAMPLE_MSG = "Example row (CONTOH): delete the whole row"
+LANGGANAN_MSG = "Langganan empty (job 10)"
+
+
+def add_name(wb, name, ref):
+    wb.defined_names[name] = DefinedName(name, attr_text=ref)
+
+
+def make_dv(spec, col_letter, last_row):
+    """Build a DataValidation from a column spec's 'dv' dict."""
+    d = spec["dv"]
+    dv = DataValidation(
+        type=d["type"],
+        operator=d.get("operator"),
+        formula1=d.get("formula1"),
+        formula2=d.get("formula2"),
+        allow_blank=True,
+        showErrorMessage=True,
+        showInputMessage=True,
+        errorStyle=d.get("style", "stop"),
+        promptTitle=d.get("prompt_title", spec["h"])[:32],
+        prompt=d.get("prompt", "")[:255],
+        errorTitle=d.get("error_title", spec["h"])[:32],
+        error=d.get("error", "")[:225],
+    )
+    dv.add(f"{col_letter}2:{col_letter}{last_row}")
+    return dv
+
+
+def build_data_sheet(ws, cols, last_row, freeze, examples):
+    """Headers, widths, formats, formulas, validations and example rows."""
+    for i, spec in enumerate(cols, start=1):
+        col = get_column_letter(i)
+        c = ws.cell(row=1, column=i, value=spec["h"])
+        kind = spec["kind"]  # req / opt / auto
+        c.fill = {"req": FILL_REQ, "opt": FILL_OPT, "auto": FILL_AUTO}[kind]
+        c.font = {"req": FONT_REQ, "opt": FONT_OPT, "auto": FONT_AUTO}[kind]
+        c.alignment = HEAD_ALIGN
+        c.border = BORDER
+        label = {"req": "REQUIRED (wajib)", "opt": "Optional (boleh kosong)",
+                 "auto": "Automatic (otomatis) - do not type here"}[kind]
+        if spec.get("req_text"):
+            label = spec["req_text"]
+        text = f"{spec['h']}\n{label}\n\n{spec['meaning']}"
+        if spec.get("example"):
+            text += f"\n\nExample: {spec['example']}"
+        cm = Comment(text, "Template")
+        cm.width = 320
+        cm.height = 40 + 15 * math.ceil(len(text) / 45)
+        c.comment = cm
+        ws.column_dimensions[col].width = spec["w"]
+        fmt = spec.get("fmt")
+        formula = spec.get("formula")
+        if fmt or formula:
+            for r in range(2, last_row + 1):
+                cell = ws.cell(row=r, column=i)
+                if fmt:
+                    cell.number_format = fmt
+                if formula:
+                    cell.value = "=" + formula.replace("{r}", str(r))
+                    cell.fill = FILL_AUTOCELL
+                    cell.font = FONT_AUTOCELL
+        if spec.get("dv"):
+            ws.add_data_validation(make_dv(spec, col, last_row))
+    ws.row_dimensions[1].height = 48
+    ws.print_title_rows = "1:1"
+    ws.page_setup.orientation = "landscape"
+    ws.freeze_panes = freeze
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{last_row}"
+    # example rows
+    for r_off, row in enumerate(examples):
+        r = 2 + r_off
+        for i, spec in enumerate(cols, start=1):
+            if spec["kind"] == "auto":
+                continue
+            cell = ws.cell(row=r, column=i)
+            v = row.get(spec["h"])
+            if v is not None:
+                cell.value = v
+            cell.fill = FILL_EXAMPLE
+            cell.font = FONT_EXAMPLE
+
+
+def add_cek_formatting(ws, cek_col, last_row):
+    rng = f"{cek_col}2:{cek_col}{last_row}"
+    ref = f"${cek_col}2"
+    ws.conditional_formatting.add(rng, FormulaRule(
+        formula=[f'AND({ref}<>"",{ref}<>"OK",LEFT({ref},5)<>"Check",LEFT({ref},9)<>"Langganan")'],
+        fill=FILL_RED, font=FONT_RED, stopIfTrue=True))
+    ws.conditional_formatting.add(rng, FormulaRule(
+        formula=[f'LEFT({ref},5)="Check"'], fill=FILL_YELLOW, font=FONT_YELLOW, stopIfTrue=True))
+    ws.conditional_formatting.add(rng, FormulaRule(
+        formula=[f'{ref}="OK"'], font=FONT_GREEN, stopIfTrue=True))
+
+
+def est_lines(text, width_chars):
+    lines = 0
+    for part in str(text).split("\n"):
+        lines += max(1, math.ceil(len(part) / max(1.0, width_chars * 1.05)))
+    return lines
+
+
+def build_petunjuk(ws, title, subtitle, status_rows, sections, col_table, widths):
+    """Instruction sheet: Protected View line, title, status block, paragraphs, column table."""
+    for i, w in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    total_w = sum(widths)
+    ncols = len(widths)
+    last_col = get_column_letter(ncols)
+    r = 1
+    c = ws.cell(row=r, column=1, value=PROTECTED_VIEW_LINE)
+    c.font = FONT_FIRST
+    c.fill = FILL_FIRST
+    c.alignment = WRAP_TOP
+    ws.merge_cells(f"A{r}:{last_col}{r}")
+    ws.row_dimensions[r].height = 15 * est_lines(PROTECTED_VIEW_LINE, total_w * 0.9) + 4
+    r += 1
+    ws.cell(row=r, column=1, value=title).font = Font(bold=True, size=16, color="1F4E78")
+    ws.merge_cells(f"A{r}:{last_col}{r}")
+    ws.row_dimensions[r].height = 26
+    r += 1
+    c = ws.cell(row=r, column=1, value=subtitle)
+    c.alignment = WRAP_TOP
+    ws.merge_cells(f"A{r}:{last_col}{r}")
+    ws.row_dimensions[r].height = 15 * est_lines(subtitle, total_w) + 4
+    r += 2
+    # status block
+    ws.cell(row=r, column=1, value="Status (fills itself)").font = Font(bold=True, size=12, color="1F4E78")
+    r += 1
+    for label, formula in status_rows:
+        a = ws.cell(row=r, column=1, value=label)
+        a.font = Font(bold=True)
+        ws.merge_cells(f"A{r}:B{r}")
+        b = ws.cell(row=r, column=3, value="=" + formula)
+        b.number_format = "#,##0"
+        b.font = Font(bold=True)
+        b.alignment = Alignment(horizontal="left")
+        r += 1
+    r += 1
+    for heading, paras in sections:
+        ws.cell(row=r, column=1, value=heading).font = Font(bold=True, size=12, color="1F4E78")
+        r += 1
+        for p in paras:
+            c = ws.cell(row=r, column=1, value=p)
+            c.alignment = WRAP_TOP
+            ws.merge_cells(f"A{r}:{last_col}{r}")
+            ws.row_dimensions[r].height = 15 * est_lines(p, total_w) + 3
+            r += 1
+        r += 1
+    # column table
+    ws.cell(row=r, column=1, value="Columns (kolom)").font = Font(bold=True, size=12, color="1F4E78")
+    r += 1
+    heads = ["Sheet", "Column (kolom)", "Required? (wajib?)", "What to write (isi)", "Example (contoh)"]
+    for i, h in enumerate(heads, start=1):
+        c = ws.cell(row=r, column=i, value=h)
+        c.fill = FILL_REQ
+        c.font = FONT_REQ
+        c.alignment = HEAD_ALIGN
+        c.border = BORDER
+    ws.freeze_panes = None
+    r += 1
+    for sheet, spec in col_table:
+        req = {"req": "Yes (wajib)", "opt": "No (boleh kosong)",
+               "auto": "Automatic (otomatis)"}[spec["kind"]]
+        if spec.get("req_text"):
+            req = spec["req_text"]
+        vals = [sheet, spec["h"], req, spec["meaning"], spec.get("example", "")]
+        n = 1
+        for i, v in enumerate(vals):
+            c = ws.cell(row=r, column=i + 1, value=v)
+            c.alignment = WRAP_TOP
+            c.border = BORDER
+            n = max(n, est_lines(v, widths[i]))
+        ws.cell(row=r, column=2).font = Font(bold=True)
+        ws.row_dimensions[r].height = 15 * n + 3
+        r += 1
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+
+def style_daftar_header(cell):
+    cell.fill = FILL_REQ
+    cell.font = FONT_REQ
+    cell.alignment = HEAD_ALIGN
+    cell.border = BORDER
+
+
+def finish_workbook(wb, title):
+    wb.calculation = CalcProperties(fullCalcOnLoad=True)
+    wb.properties.title = title
+    wb.properties.creator = "POS setup, job 7"
+    wb.properties.lastModifiedBy = "POS setup, job 7"
+    wb.active = 0
+
+
+# =================================================================== BARANG
+def barang_columns():
+    L = LAST_BARANG
+    return [
+        dict(h="Kode barang", kind="req", w=16, fmt="@",
+             meaning="Your own short code for the item (kode barang). Unique: never the same code for two items, "
+                     "also not across the two stores. Max 20 characters, no spaces; letters, digits and '-' are safest. "
+                     "It is printed on the nota, so do not change it after the first real nota.",
+             example="PLY-18", feeds="Barang: code (unique; printed on the nota line)",
+             dv=dict(type="custom",
+                     formula1=f'AND(LEN(A2)<=20,ISERROR(FIND(" ",A2)),COUNTIF(ListKodeBarang,A2)=1)',
+                     prompt_title="Kode barang (wajib)",
+                     prompt="Unique code, max 20 characters, no spaces. Example: PLY-18",
+                     error_title="Kode barang",
+                     error="This code is already used in this sheet, is longer than 20 characters or has a space. "
+                           "Each item needs its own code.")),
+        dict(h="Nama barang", kind="req", w=40, fmt="@",
+             meaning="Item name as cashiers search for it and as it is printed on the nota (nama barang). "
+                     "Thickness and size in the name help, e.g. 'Plywood 18 mm 122 x 244'.",
+             example="Plywood 18 mm 122 x 244", feeds="Barang: name (copied onto each nota line as printed)",
+             dv=dict(type="textLength", operator="between", formula1="1", formula2="100",
+                     prompt_title="Nama barang (wajib)", prompt="Item name, max 100 characters.",
+                     error="Max 100 characters.")),
+        dict(h="ID/Kode SKU Toqoo", kind="req", w=22, fmt="@", req_text="Yes, for every item that is in Toqoo",
+             meaning="Toqoo's ID/Kode SKU, copied exactly from Toqoo's stock report. Where two Toqoo items become one "
+                     "item here, list all their IDs in this one cell, separated by commas. Each Toqoo ID may appear "
+                     "only once in the whole file. Leave empty only for an item that is not in Toqoo (Cek then "
+                     "shows a yellow 'Check').",
+             example="<ID 1>, <ID 2>",
+             feeds="Import link to Toqoo (opening load, Harga Modal, sales replay). Not a field in section 5: see notes",
+             dv=dict(type="textLength", operator="lessThanOrEqual", formula1="250",
+                     prompt_title="ID/Kode SKU Toqoo",
+                     prompt="Copy from Toqoo's stock report. Two Toqoo items that become one item: list both, "
+                            "separated by commas.",
+                     error="Max 250 characters.")),
+        dict(h="Kategori", kind="req", w=16,
+             meaning="Category (kategori), chosen from the list. New categories can be added in sheet 'Daftar', "
+                     "directly below the last one.",
+             example="Plywood", feeds="Barang: category",
+             dv=dict(type="list", formula1="DaftarKategori", prompt_title="Kategori (wajib)",
+                     prompt="Choose from the list. To add a category, type it in sheet 'Daftar', directly below "
+                            "the last one.",
+                     error="Choose a category from the list (sheet 'Daftar').")),
+        dict(h="Toko pemilik", kind="req", w=14,
+             meaning="The store that owns and sells the item (toko pemilik). CV = the CV, PKP; its prices include "
+                     "PPN; its sales and reports are the CV's alone. Toko kedua = your own store under your personal "
+                     "NPWP, not PKP for now (consultant question 2): wall panels and plafon PVC from non-PKP "
+                     "suppliers. Every item belongs to exactly one of the two; no product is sold by both.",
+             example="CV", feeds="Barang: owning store (link to the Toko record; set once)",
+             dv=dict(type="list", formula1="DaftarToko", prompt_title="Toko pemilik (wajib)",
+                     prompt="CV, or Toko kedua (your own store under your personal NPWP: wall panels and plafon "
+                            "PVC from non-PKP suppliers). Every item belongs to exactly one store.",
+                     error="Choose CV or Toko kedua.")),
+        dict(h="Satuan dasar", kind="req", w=13,
+             meaning="Base unit (satuan dasar): the smallest unit the item is counted and sold in. Stock is counted in "
+                     "it. Plafon PVC: batang (1 dus = 15 batang). Wall panel: batang (Toqoo's 'KPG' label is wrong).",
+             example="lembar", feeds="Barang: base unit",
+             dv=dict(type="list", formula1="DaftarSatuan", prompt_title="Satuan dasar (wajib)",
+                     prompt="The smallest unit you count and sell. Stock is counted in this unit.",
+                     error="Choose a unit from the list (sheet 'Daftar').")),
+        dict(h="Tebal (mm)", kind="opt", w=10,
+             meaning="Thickness in millimetres (tebal), for sheets and boards. Decimals allowed, e.g. 18, or 0,8 "
+                     "for HPL on Indonesian settings (0.8 on English settings).",
+             example="18", feeds="Barang: thickness",
+             dv=dict(type="decimal", operator="between", formula1="0", formula2="200",
+                     prompt_title="Tebal (mm)",
+                     prompt="Thickness in mm, e.g. 18, or 0,8 on Indonesian settings (0.8 on English settings). "
+                            "Leave empty if not a sheet.",
+                     error="A number of millimetres between 0 and 200. Decimals: 0,8 on Indonesian settings, "
+                           "0.8 on English settings.")),
+        dict(h="Ukuran lembar", kind="opt", w=18, fmt="@",
+             meaning="Sheet size (ukuran lembar): width x length, with the unit.",
+             example="122 x 244 cm", feeds="Barang: sheet size",
+             dv=dict(type="textLength", operator="lessThanOrEqual", formula1="40",
+                     prompt_title="Ukuran lembar", prompt="e.g. 122 x 244 cm",
+                     error="Max 40 characters.")),
+        dict(h="Volume per satuan dasar (m3)", kind="opt", w=16, fmt="0.00000",
+             req_text="Optional now (needed from about 10 Jan)",
+             meaning="Volume of one base unit in cubic metres, up to 5 decimals (volume per satuan dasar). Used to "
+                     "split freight over a purchase. 122 x 244 cm x 18 mm = 1,22 x 2,44 x 0,018 = 0,05358. "
+                     "Type the decimal mark your Excel uses: a comma on Indonesian settings (0,05358), a dot on "
+                     "English settings (0.05358).",
+             example="0,05358 (0.05358 on English settings)", feeds="Barang: volume per unit (5 decimals)",
+             dv=dict(type="custom", formula1="AND(ISNUMBER(I2),I2>0,I2<10,ROUND(I2,5)=I2)",
+                     prompt_title="Volume (m3), optional now",
+                     prompt="m3 of one base unit, max 5 decimals. Example: 0,05358 on Indonesian settings "
+                            "(0.05358 on English settings).",
+                     error="Enter cubic metres above 0 and below 10, with at most 5 decimals: 0,05358 on "
+                           "Indonesian settings, 0.05358 on English settings.")),
+        dict(h="Stok minimum", kind="opt", w=11, fmt="#,##0",
+             meaning="Low-stock level in base units, whole number (stok minimum). Empty means no low-stock warning.",
+             example="10", feeds="Barang: minimum stock",
+             dv=dict(type="whole", operator="greaterThanOrEqual", formula1="0",
+                     prompt_title="Stok minimum", prompt="Whole number of base units, 0 or more.",
+                     error="A whole number, 0 or more.")),
+        dict(h="Supplier utama", kind="opt", w=22, fmt="@",
+             meaning="Main supplier's name (supplier utama), typed as a name for now.",
+             example="PT Contoh Kayu", feeds="Barang: main supplier (text in Phase 1)",
+             dv=dict(type="textLength", operator="lessThanOrEqual", formula1="100",
+                     prompt_title="Supplier utama", prompt="Supplier name, optional.", error="Max 100 characters.")),
+        dict(h="Catatan", kind="opt", w=30, fmt="@",
+             meaning="A note for me (catatan): a question, or which Toqoo items were merged. Not printed and not "
+                     "imported. Example rows say 'CONTOH - hapus'.",
+             example="Toqoo had two names for this item", feeds="Not imported (read by the developer)"),
+        dict(h="Cek (otomatis)", kind="auto", w=42,
+             meaning="Fills itself: OK, or what is missing. Red: must be fixed before import (example rows too, "
+                     "until deleted). Yellow ('Check: ...'): please look, it may be correct.",
+             feeds="Not imported",
+             formula=(
+                 'IF(COUNTA($A{r}:$L{r})=0,"",'
+                 'IF(OR(LEFT($A{r},6)="CONTOH",LEFT($B{r},6)="CONTOH",ISNUMBER(SEARCH("' + EXAMPLE_NOTE + '",$L{r}))),'
+                 '"' + EXAMPLE_MSG + '",'
+                 'IF($A{r}="","Kode barang missing (wajib)",'
+                 'IF(COUNTIF(ListKodeBarang,$A{r})>1,"Kode barang used twice (dobel)",'
+                 'IF(ISNUMBER(FIND(" ",$A{r})),"Kode barang has a space",'
+                 'IF(LEN($A{r})>20,"Kode barang longer than 20 characters",'
+                 'IF($B{r}="","Nama barang missing",'
+                 'IF($D{r}="","Kategori missing",'
+                 'IF(COUNTIF(DaftarKategori,$D{r})=0,"Kategori not in list (Daftar)",'
+                 'IF(COUNTIF(DaftarToko,$E{r})=0,"Toko pemilik must be CV or Toko kedua",'
+                 'IF($F{r}="","Satuan dasar missing",'
+                 'IF(COUNTIF(DaftarSatuan,$F{r})=0,"Satuan dasar not in list (Daftar)",'
+                 'IF(AND($G{r}<>"",OR(NOT(ISNUMBER($G{r})),N($G{r})<0,N($G{r})>200)),"Tebal must be a number of mm",'
+                 'IF(AND($I{r}<>"",NOT(ISNUMBER($I{r}))),"Volume must be a number",'
+                 'IF(AND($J{r}<>"",OR(NOT(ISNUMBER($J{r})),N($J{r})<0,MOD(N($J{r}),1)<>0)),'
+                 '"Stok minimum must be a whole number",'
+                 'IF(AND($C{r}<>"",SUMPRODUCT(--(ListToqoo=$C{r}))>1),"Toqoo ID used on two rows",'
+                 'IF(COUNTIF(ListKodeSH,$A{r})=0,"No row in Satuan & Harga yet",'
+                 'IF(OR(ISNUMBER($A{r}),ISNUMBER($C{r})),"Check: code or Toqoo ID stored as a number (leading 0 lost?)",'
+                 'IF($C{r}="","Check: no Toqoo ID (new item?)","OK"' + ")" * 19
+             )),
+    ]
+
+
+def satuan_columns():
+    return [
+        dict(h="Kode barang", kind="req", w=16, fmt="@",
+             meaning="The item's code from sheet 'Barang' (kode barang). One row per selling unit: an item sold per dus "
+                     "and per batang has two rows with the same code.",
+             example="PLF-PTH", feeds="Satuan jual: item; Harga: item",
+             dv=dict(type="custom", formula1="COUNTIF(ListKodeBarang,A2)>0",
+                     prompt_title="Kode barang (wajib)",
+                     prompt="A code that exists in sheet 'Barang'. One row per selling unit.",
+                     error="This code is not in sheet 'Barang'. Add the item there first.")),
+        dict(h="Satuan jual", kind="req", w=13,
+             meaning="The unit this row sells in (satuan jual), from the list.",
+             example="dus", feeds="Satuan jual: unit",
+             dv=dict(type="list", formula1="DaftarSatuan", prompt_title="Satuan jual (wajib)",
+                     prompt="The unit this row sells in. Each unit only once per item.",
+                     error="Choose a unit from the list (sheet 'Daftar').")),
+        dict(h="Isi (berapa satuan dasar)", kind="req", w=13,
+             meaning="How many base units one selling unit holds (isi). The base unit's own row: 1. "
+                     "1 dus of 15 batang: 15.",
+             example="15", feeds="Satuan jual: base units per selling unit",
+             dv=dict(type="whole", operator="greaterThanOrEqual", formula1="1", style="warning",
+                     prompt_title="Isi (wajib)",
+                     prompt="How many base units in one of this unit. Base unit row: 1. 1 dus = 15 batang: 15.",
+                     error="Isi is normally a whole number, 1 or more. Choose the smallest unit as Satuan dasar. "
+                           "Continue only if you are sure.")),
+        dict(h="Harga Standar", kind="req", w=15, fmt="#,##0",
+             meaning="Normal price for one selling unit, whole rupiah (harga standar). Type digits only, no 'Rp', dots "
+                     "or commas. From Toqoo 'Harga Jual Standar'. CV items: the price the customer pays, PPN included.",
+             example="350000", feeds="Harga: price, tier Standar",
+             dv=dict(type="whole", operator="greaterThanOrEqual", formula1="0",
+                     prompt_title="Harga Standar (wajib)",
+                     prompt="Whole rupiah, digits only (350000). CV items: PPN included.",
+                     error="Whole rupiah, digits only, 0 or more. No dots, commas or 'Rp'.")),
+        dict(h="Harga Tukang", kind="opt", w=15, fmt="#,##0", req_text="Fill where Toqoo has it",
+             meaning="Tukang price, whole rupiah (harga tukang). From Toqoo 'Harga Jual Minimum'. Empty: the app uses "
+                     "Harga Standar.",
+             example="340000", feeds="Harga: price, tier Tukang",
+             dv=dict(type="whole", operator="greaterThanOrEqual", formula1="0",
+                     prompt_title="Harga Tukang",
+                     prompt="Whole rupiah, digits only. From Toqoo 'Harga Jual Minimum'.",
+                     error="Whole rupiah, digits only, 0 or more. No dots, commas or 'Rp'.")),
+        dict(h="Harga Langganan", kind="opt", w=15, fmt="#,##0", req_text="Optional now (job 10, by Sat 26 Dec)",
+             meaning="Regular-customer price, whole rupiah (harga langganan). Toqoo does not have it. Fill it if ready, "
+                     "or leave it empty now and complete it with job 10. Empty: Cek shows 'Langganan empty (job 10)' "
+                     "without colour, and the app uses Harga Standar and shows that it did.",
+             example="330000", feeds="Harga: price, tier Langganan",
+             dv=dict(type="whole", operator="greaterThanOrEqual", formula1="0",
+                     prompt_title="Harga Langganan",
+                     prompt="Whole rupiah, digits only. Not in Toqoo; may stay empty until job 10.",
+                     error="Whole rupiah, digits only, 0 or more. No dots, commas or 'Rp'.")),
+        dict(h="Catatan", kind="opt", w=22, fmt="@",
+             meaning="A note for me (catatan). Not imported. Example rows say 'CONTOH - hapus'.",
+             example="", feeds="Not imported (read by the developer)"),
+        dict(h="Nama barang (otomatis)", kind="auto", w=34,
+             meaning="Shows the item name for the code, so you can see you have the right item. '?' means the code "
+                     "is not in sheet 'Barang'.",
+             feeds="Not imported",
+             formula='IF($A{r}="","",IFERROR(INDEX(ListNamaBarang,MATCH($A{r},ListKodeBarang,0)),"?"))'),
+        dict(h="Satuan dasar (otomatis)", kind="auto", w=13,
+             meaning="Shows the item's base unit, to help with 'Isi'.",
+             feeds="Not imported",
+             formula='IF($A{r}="","",IFERROR(INDEX(ListSatuanDasar,MATCH($A{r},ListKodeBarang,0)),"?"))'),
+        dict(h="Toko (otomatis)", kind="auto", w=12,
+             meaning="Shows the item's store (Toko pemilik in sheet 'Barang'): CV or Toko kedua, so you see the "
+                     "split while you enter prices; job 10 is done per store. '?' means the code is not in sheet "
+                     "'Barang'.",
+             feeds="Not imported",
+             formula='IF($A{r}="","",IFERROR(INDEX(ListTokoBarang,MATCH($A{r},ListKodeBarang,0))&"","?"))'),
+        dict(h="Cek (otomatis)", kind="auto", w=44,
+             meaning="Fills itself: OK, or what is missing. Red: must be fixed before import (example rows too, "
+                     "until deleted). Yellow ('Check: ...'): please look, it may be correct. 'Langganan empty "
+                     "(job 10)', without colour: only a reminder for job 10.",
+             feeds="Not imported",
+             formula=(
+                 'IF(COUNTA($A{r}:$G{r})=0,"",'
+                 'IF(OR(LEFT($A{r},6)="CONTOH",ISNUMBER(SEARCH("' + EXAMPLE_NOTE + '",$G{r}))),"' + EXAMPLE_MSG + '",'
+                 'IF($A{r}="","Kode barang missing",'
+                 'IF(COUNTIF(ListKodeBarang,$A{r})=0,"Kode barang not in sheet Barang",'
+                 'IF($B{r}="","Satuan jual missing",'
+                 'IF(COUNTIF(DaftarSatuan,$B{r})=0,"Satuan jual not in list (Daftar)",'
+                 'IF(COUNTIFS(ListKodeSH,$A{r},ListSatuanSH,$B{r})>1,"Same unit twice for this item",'
+                 'IF($C{r}="","Isi missing",'
+                 'IF(NOT(ISNUMBER($C{r})),"Isi must be a number",'
+                 'IF($C{r}<=0,"Isi must be above 0",'
+                 'IF(AND($B{r}=$I{r},$C{r}<>1),"Base unit row must have Isi 1",'
+                 'IF($D{r}="","Harga Standar missing",'
+                 'IF(OR(NOT(ISNUMBER($D{r})),AND($E{r}<>"",NOT(ISNUMBER($E{r}))),AND($F{r}<>"",NOT(ISNUMBER($F{r})))),'
+                 '"Price must be a number (digits only)",'
+                 'IF(OR(MOD($D{r},1)<>0,MOD(N($E{r}),1)<>0,MOD(N($F{r}),1)<>0,MIN($D{r},N($E{r}),N($F{r}))<0),'
+                 '"Price must be whole rupiah, 0 or more",'
+                 'IF(OR(N($E{r})>$D{r},N($F{r})>$D{r}),"Check: Tukang or Langganan above Standar",'
+                 'IF(OR($D{r}<1000,AND($E{r}<>"",N($E{r})<1000),AND($F{r}<>"",N($F{r})<1000)),'
+                 '"Check: a price below Rp 1,000",'
+                 'IF(AND($C{r}<>1,$B{r}<>$I{r},COUNTIF(DaftarSatuan,$I{r})>0,$C{r}<>INT($C{r})),'
+                 '"Check: Isi is not a whole number",'
+                 'IF(AND($C{r}=1,$B{r}<>$I{r},COUNTIF(DaftarSatuan,$I{r})>0),'
+                 '"Check: Isi 1, but this is not the base unit",'
+                 'IF($F{r}="","' + LANGGANAN_MSG + '","OK"' + ")" * 19
+             )),
+    ]
+
+
+BARANG_EXAMPLES = [
+    {"Kode barang": "CONTOH-PLY18", "Nama barang": "CONTOH Plywood 18 mm 122 x 244",
+     "ID/Kode SKU Toqoo": "TQ-CONTOH-1, TQ-CONTOH-2", "Kategori": "Plywood", "Toko pemilik": "CV",
+     "Satuan dasar": "lembar", "Tebal (mm)": 18, "Ukuran lembar": "122 x 244 cm",
+     "Volume per satuan dasar (m3)": 0.05358, "Stok minimum": 10, "Supplier utama": "PT Contoh Kayu",
+     "Catatan": EXAMPLE_NOTE + " (two Toqoo items became one item)"},
+    {"Kode barang": "CONTOH-PLF-PTH", "Nama barang": "CONTOH Plafon PVC putih 20 cm x 4 m",
+     "ID/Kode SKU Toqoo": "TQ-CONTOH-3", "Kategori": "Plafon PVC", "Toko pemilik": "Toko kedua",
+     "Satuan dasar": "batang", "Tebal (mm)": 8, "Ukuran lembar": "20 x 400 cm",
+     "Stok minimum": 30, "Catatan": EXAMPLE_NOTE + " (volume left empty: optional now)"},
+    {"Kode barang": "CONTOH-LEM-1KG", "Nama barang": "CONTOH Lem HPL kaleng 1 kg",
+     "ID/Kode SKU Toqoo": "TQ-CONTOH-4", "Kategori": "Lem", "Toko pemilik": "CV",
+     "Satuan dasar": "kaleng", "Stok minimum": 24, "Supplier utama": "PT Contoh Lem",
+     "Catatan": EXAMPLE_NOTE + " (sold per kaleng and per dus of 12)"},
+]
+
+SATUAN_EXAMPLES = [
+    {"Kode barang": "CONTOH-PLY18", "Satuan jual": "lembar", "Isi (berapa satuan dasar)": 1,
+     "Harga Standar": 350000, "Harga Tukang": 340000, "Harga Langganan": 330000, "Catatan": EXAMPLE_NOTE},
+    {"Kode barang": "CONTOH-PLF-PTH", "Satuan jual": "batang", "Isi (berapa satuan dasar)": 1,
+     "Harga Standar": 25000, "Harga Tukang": 24000, "Catatan": EXAMPLE_NOTE + " (no Langganan yet)"},
+    {"Kode barang": "CONTOH-PLF-PTH", "Satuan jual": "dus", "Isi (berapa satuan dasar)": 15,
+     "Harga Standar": 360000, "Harga Tukang": 345000, "Catatan": EXAMPLE_NOTE + " (no Langganan yet)"},
+    {"Kode barang": "CONTOH-LEM-1KG", "Satuan jual": "kaleng", "Isi (berapa satuan dasar)": 1,
+     "Harga Standar": 85000, "Harga Tukang": 80000, "Harga Langganan": 78000, "Catatan": EXAMPLE_NOTE},
+    {"Kode barang": "CONTOH-LEM-1KG", "Satuan jual": "dus", "Isi (berapa satuan dasar)": 12,
+     "Harga Standar": 990000, "Harga Tukang": 940000, "Harga Langganan": 920000, "Catatan": EXAMPLE_NOTE},
+]
+
+KATEGORI = ["HPL", "Plywood", "PVC board", "Plafon PVC", "Wall panel", "Lem", "Hardware",
+            "Edging & list", "Lain-lain"]
+SATUAN = ["lembar", "keping", "batang", "dus", "kotak", "kaleng", "set", "pcs", "meter", "roll", "sak", "kg"]
+TOKO = ["CV", "Toko kedua"]
+DAFTAR_ROWS = 40  # rows 2..41 for categories and units
+
+
+def build_barang(path):
+    wb = Workbook()
+    ws_p = wb.active
+    ws_p.title = "Petunjuk"
+    ws_b = wb.create_sheet("Barang")
+    ws_s = wb.create_sheet("Satuan & Harga")
+    ws_d = wb.create_sheet("Daftar")
+
+    # defined names
+    add_name(wb, "DaftarToko", "Daftar!$A$2:$A$3")
+    # list sources end at the last filled cell, so the dropdowns have no blank entries
+    for name, col in (("DaftarKategori", "B"), ("DaftarSatuan", "C")):
+        full = f"Daftar!${col}$2:${col}${1 + DAFTAR_ROWS}"
+        add_name(wb, name, f"Daftar!${col}$2:INDEX({full},COUNTA({full}))")
+    add_name(wb, "ListKodeBarang", f"Barang!$A$2:$A${LAST_BARANG}")
+    add_name(wb, "ListNamaBarang", f"Barang!$B$2:$B${LAST_BARANG}")
+    add_name(wb, "ListToqoo", f"Barang!$C$2:$C${LAST_BARANG}")
+    add_name(wb, "ListTokoBarang", f"Barang!$E$2:$E${LAST_BARANG}")
+    add_name(wb, "ListSatuanDasar", f"Barang!$F$2:$F${LAST_BARANG}")
+    add_name(wb, "ListKodeSH", f"'Satuan & Harga'!$A$2:$A${LAST_SATUAN}")
+    add_name(wb, "ListSatuanSH", f"'Satuan & Harga'!$B$2:$B${LAST_SATUAN}")
+
+    bcols = barang_columns()
+    scols = satuan_columns()
+    build_data_sheet(ws_b, bcols, LAST_BARANG, "C2", BARANG_EXAMPLES)
+    build_data_sheet(ws_s, scols, LAST_SATUAN, "B2", SATUAN_EXAMPLES)
+    add_cek_formatting(ws_b, "M", LAST_BARANG)
+    add_cek_formatting(ws_s, "K", LAST_SATUAN)
+    # red on duplicate codes and Toqoo IDs in Barang, unknown codes in Satuan & Harga
+    ws_b.conditional_formatting.add(f"A2:A{LAST_BARANG}", FormulaRule(
+        formula=['AND($A2<>"",COUNTIF(ListKodeBarang,$A2)>1)'], fill=FILL_RED, font=FONT_RED))
+    ws_b.conditional_formatting.add(f"C2:C{LAST_BARANG}", FormulaRule(
+        formula=['AND($C2<>"",SUMPRODUCT(--(ListToqoo=$C2))>1)'], fill=FILL_RED, font=FONT_RED))
+    ws_s.conditional_formatting.add(f"A2:A{LAST_SATUAN}", FormulaRule(
+        formula=['AND($A2<>"",COUNTIF(ListKodeBarang,$A2)=0)'], fill=FILL_RED, font=FONT_RED))
+
+    # Daftar
+    heads = ["Toko pemilik", "Kategori", "Satuan"]
+    for i, h in enumerate(heads, start=1):
+        style_daftar_header(ws_d.cell(row=1, column=i, value=h))
+    for i, v in enumerate(TOKO, start=2):
+        ws_d.cell(row=i, column=1, value=v)
+    for r in range(2, 2 + DAFTAR_ROWS):
+        for col, values in ((2, KATEGORI), (3, SATUAN)):
+            c = ws_d.cell(row=r, column=col)
+            idx = r - 2
+            if idx < len(values):
+                c.value = values[idx]
+            c.fill = FILL_EDIT
+            c.number_format = "@"
+            c.protection = Protection(locked=False)
+    ws_d.column_dimensions["A"].width = 16
+    ws_d.column_dimensions["B"].width = 20
+    ws_d.column_dimensions["C"].width = 14
+    ws_d.column_dimensions["D"].width = 3
+    ws_d.column_dimensions["E"].width = 80
+    notes = [
+        "Lists behind the dropdowns (daftar pilihan).",
+        "Kategori and Satuan (yellow cells): add new entries directly below the last one, with no empty cell in "
+        "between, and do not empty a cell in the middle of a list. An entry after an empty cell does not appear "
+        "in the dropdown.",
+        "Renaming an entry does not change rows already filled; those rows then show 'not in list' in Cek.",
+        "Toko pemilik: do not change. The app links 'CV' and 'Toko kedua' to the two stores; the second "
+        "store's real name comes with job 8.",
+        "This sheet is protected without a password only to prevent accidental edits of the store list.",
+    ]
+    for i, t in enumerate(notes, start=1):
+        c = ws_d.cell(row=i, column=5, value=t)
+        c.alignment = WRAP_TOP
+        if i == 1:
+            c.font = Font(bold=True)
+    ws_d.freeze_panes = "A2"
+    ws_d.protection.sheet = True
+    ws_d.protection.formatCells = False
+    ws_d.protection.formatColumns = False
+
+    # Petunjuk
+    bm = f"Barang!$M$2:$M${LAST_BARANG}"
+    be = f"Barang!$E$2:$E${LAST_BARANG}"
+    sk = f"'Satuan & Harga'!$K$2:$K${LAST_SATUAN}"
+    sj = f"'Satuan & Harga'!$J$2:$J${LAST_SATUAN}"
+    status = [
+        ("Items filled in 'Barang' (rows)", f'COUNTIF({bm},"?*")'),
+        ("  ... owned by the CV", f'COUNTIF({be},"CV")'),
+        ("  ... owned by Toko kedua", f'COUNTIF({be},"Toko kedua")'),
+        ("  ... to fix (red)", f'COUNTIF({bm},"?*")-COUNTIF({bm},"OK")-COUNTIF({bm},"Check*")'),
+        ("  ... to check (yellow)", f'COUNTIF({bm},"Check*")'),
+        ("Selling units filled in 'Satuan & Harga' (rows)", f'COUNTIF({sk},"?*")'),
+        ("  ... of CV items", f'COUNTIF({sj},"CV")'),
+        ("  ... of Toko kedua items", f'COUNTIF({sj},"Toko kedua")'),
+        ("  ... to fix (red)", f'COUNTIF({sk},"?*")-COUNTIF({sk},"OK")-COUNTIF({sk},"Check*")'
+                               f'-COUNTIF({sk},"Langganan empty*")'),
+        ("  ... to check (yellow)", f'COUNTIF({sk},"Check*")'),
+        ("  ... without Harga Langganan (job 10)", f'COUNTIF({sk},"Langganan empty*")'),
+    ]
+    sections = [
+        ("How this file works (cara pakai)", [
+            "1. Sheet 'Barang': one row is one item (satu baris = satu barang).",
+            "2. Sheet 'Satuan & Harga': one row is one selling unit of an item (satu baris = satu satuan jual). "
+            "An item sold per dus and per batang has two rows there, both with the same Kode barang. Every item "
+            "needs at least one row.",
+            "3. Sheet 'Daftar': the lists behind the dropdowns (daftar). You may add categories (kategori) and units "
+            "(satuan) in its yellow cells: directly below the last entry, with no empty cell in between.",
+            "4. " + LEGEND,
+            "5. The last column, 'Cek (otomatis)', says OK or what is wrong. Red = must be fixed before the import. "
+            "Yellow ('Check: ...') = please look; it may be correct. 'Langganan empty (job 10)' has no colour: it "
+            "only reminds you of job 10. The status block above counts them.",
+            "6. " + EXAMPLE_ROWS_LINE,
+            "7. Rows may already be pre-filled from your Toqoo export. Then check them, merge duplicates, and fill "
+            "what is missing. Due: Sun 13 Dec 2026 (setup job 7). Send the file back in our chat.",
+        ]),
+        ("Rules (aturan)", [
+            "Kode barang (item code) must be unique (tidak boleh dobel): one code, one item, across both stores. "
+            "Max 20 characters, no spaces. Codes are compared without upper/lower case. Do not change a code after "
+            "the first real nota, because it is printed on notas.",
+            "Toko pemilik (owning store): CV = the CV, PKP; its prices include PPN; its sales and reports are the "
+            "CV's alone. Toko kedua = your own store under your personal NPWP, not PKP for now (consultant question "
+            "2): wall panels and plafon PVC from non-PKP suppliers. Every item belongs to exactly one of the two; no "
+            "product is sold by both.",
+            "If the same product is sold by both stores today, choose one store for it and tell me.",
+            "With 'CV first', Toko kedua's items are listed now but sold in the app from Mon 1 Feb 2027. The status "
+            "block counts the items of each store, and sheet 'Satuan & Harga' shows each row's store in "
+            "'Toko (otomatis)', so you can check the split at a glance.",
+            "ID/Kode SKU Toqoo: copy it exactly from Toqoo's stock report. Where two Toqoo items become one item here "
+            "(the same product under two names, or one Toqoo item per dus and one per batang), make one row in "
+            "'Barang' and list all their Toqoo IDs in that one cell, separated by commas. Each Toqoo ID only once in "
+            "the whole file.",
+            "Prices (harga): whole rupiah per selling unit, digits only: no 'Rp', no dots, no commas (type 350000; "
+            "Excel shows 350,000 or 350.000 by itself).",
+            "January prices are the same rupiah as today, so copy today's Toqoo prices: 'Harga Jual Standar' → "
+            "Harga Standar; 'Harga Jual Minimum' → Harga Tukang; in the row of the unit Toqoo sells it in.",
+            "Harga Langganan is not in Toqoo: fill it if you can, or leave it empty and complete it with job 10 "
+            "(first version Sun 20 Dec, final Sat 26 Dec). While it is empty, the app uses the Standar price and "
+            "shows that it did.",
+            "CV items: the price is what the customer pays, PPN included (harga sudah termasuk PPN). Toko kedua items: "
+            "the price the customer pays; the second store adds no PPN while it is not PKP (consultant question 2).",
+            "Satuan dasar (base unit) is the smallest unit the item is counted and sold in; stock is counted in it. "
+            "Isi says how many base units one selling unit holds: the base unit's own row has Isi 1; a dus of 15 "
+            "batang has Isi 15.",
+            "Decimals (Tebal, Volume): type the decimal mark your Excel uses: 0,8 and 0,05358 on Indonesian "
+            "settings; 0.8 and 0.05358 on English settings.",
+            PASTE_VALUES,
+            "A small green triangle ('number stored as text') in code and ID cells is expected.",
+            "Do not rename the sheets, and do not rename, move or insert columns or merge cells: the app reads the "
+            f"columns by their header names. Rows prepared: {LAST_BARANG - 1:,} items and {LAST_SATUAN - 1:,} "
+            "selling units; tell me if you need more.",
+            "Not in this file: stock quantities (counted on Thu 31 Dec), cost (Harga Modal, from Toqoo's stock report "
+            "on 31 Dec), DJP goods and unit codes (job 12, with the consultant). All imported items start as active.",
+            NO_SECRETS_LINE,
+        ]),
+    ]
+    table = [("Barang", c) for c in bcols] + [("Satuan & Harga", c) for c in scols]
+    build_petunjuk(ws_p, "Item list template (templat daftar barang)",
+                   "Setup job 7: the item list with each selling unit and today's prices. Fill it and send it back "
+                   "by Sun 13 Dec 2026. " + VERSION,
+                   status, sections, table, widths=[18, 26, 20, 70, 26])
+    finish_workbook(wb, "Templat daftar barang (job 7)")
+    wb.save(path)
+
+
+# ================================================================ PELANGGAN
+def pelanggan_columns():
+    id16 = 'AND(ISTEXT($G{r}),LEN($G{r})=16,SUMPRODUCT(--ISNUMBER(-MID($G{r},DigitPos,1)))=16)'
+    cols = [
+        dict(h="Nama", kind="req", w=30, fmt="@",
+             meaning="The customer's name as printed on the nota (nama). A company: its legal name. You may tidy it; "
+                     "Toqoo's spelling goes in 'Nama di Toqoo'.",
+             example="Budi Santoso", feeds="Pelanggan: name (printed on the nota and the faktur)",
+             dv=dict(type="textLength", operator="between", formula1="1", formula2="100",
+                     prompt_title="Nama (wajib)",
+                     prompt="Name printed on the nota. A company: its legal name. Max 100 characters.",
+                     error="Max 100 characters.")),
+        dict(h="Telepon", kind="opt", w=18, fmt="@",
+             meaning="Phone (telepon) as you dial it, with the leading 0. Two numbers: separate with '/'.",
+             example="081234567890", feeds="Pelanggan: phone (text)",
+             dv=dict(type="textLength", operator="lessThanOrEqual", formula1="40",
+                     prompt_title="Telepon", prompt="With the leading 0, e.g. 081234567890.",
+                     error="Max 40 characters.")),
+        dict(h="Alamat", kind="opt", w=40, fmt="@", req_text="Yes for Faktur pajak customers",
+             meaning="Address (alamat). Needed for a Faktur pajak customer, as on their NPWP or KTP.",
+             example="Jl. Contoh No. 1", feeds="Pelanggan: address",
+             dv=dict(type="textLength", operator="lessThanOrEqual", formula1="250",
+                     prompt_title="Alamat", prompt="Needed for Faktur pajak customers.",
+                     error="Max 250 characters.")),
+        dict(h="Jenis", kind="req", w=13,
+             meaning="Customer type (jenis): Langganan, Tukang, Kontraktor or Internal (your own interior projects).",
+             example="Tukang", feeds="Pelanggan: type",
+             dv=dict(type="list", formula1="DaftarJenis", prompt_title="Jenis (wajib)",
+                     prompt="Langganan, Tukang, Kontraktor or Internal (own projects).",
+                     error="Choose from the list.")),
+        dict(h="Orang/Badan", kind="req", w=15,
+             meaning="A person (orang pribadi) or a company or other body (badan).",
+             example="Orang pribadi", feeds="Pelanggan: person or company",
+             dv=dict(type="list", formula1="DaftarOrangBadan", prompt_title="Orang/Badan (wajib)",
+                     prompt="Orang pribadi or Badan.", error="Choose from the list.")),
+        dict(h="Jenis identitas", kind="opt", w=15, req_text="Yes for Faktur pajak or komisi",
+             meaning="Identity type (jenis identitas): NPWP, NIK, Paspor or Lainnya. Needed for a Faktur pajak customer "
+                     "and for a commission recipient (NPWP or NIK).",
+             example="NIK", feeds="Pelanggan: identity type",
+             dv=dict(type="list", formula1="DaftarJenisIdentitas", prompt_title="Jenis identitas",
+                     prompt="NPWP, NIK, Paspor or Lainnya.", error="Choose from the list.")),
+        dict(h="Nomor identitas", kind="opt", w=20, fmt="@", req_text="Yes for Faktur pajak or komisi",
+             meaning="Identity number (nomor identitas), kept as text. NIK and NPWP: 16 digits, no dots, dashes or "
+                     "spaces. A company's old 15-digit NPWP becomes 16 digits with a 0 in front; for a resident person "
+                     "the NIK is the NPWP. Ask the consultant if unsure.",
+             example="3200000000000001", feeds="Pelanggan: identity number (text)",
+             dv=dict(type="custom",
+                     formula1='OR(AND($F2<>"NIK",$F2<>"NPWP"),AND(ISTEXT(G2),LEN(G2)=16,SUMPRODUCT(--ISNUMBER(-MID(G2,DigitPos,1)))=16))',
+                     prompt_title="Nomor identitas",
+                     prompt="NIK or NPWP: 16 digits, no dots, dashes or spaces. Old 15-digit company NPWP: put 0 in front.",
+                     error="For NIK or NPWP type exactly 16 digits, with no dots, dashes or spaces.")),
+        dict(h="Jenis nota biasa", kind="opt", w=16, req_text="No (empty = Eceran)",
+             meaning="The customer's usual nota type (jenis nota biasa): Eceran (retail nota) or Faktur pajak. The cashier "
+                     "starts from it. Faktur pajak needs NIK or NPWP and an address. Faktur pajak applies to CV notas "
+                     "only. Toko kedua notas carry no PPN while it is not PKP (consultant question 2), so they are "
+                     "always Eceran.",
+             example="Eceran", feeds="Pelanggan: usual nota type",
+             dv=dict(type="list", formula1="DaftarJenisNota", prompt_title="Jenis nota biasa",
+                     prompt="Eceran or Faktur pajak. Empty = Eceran. Faktur pajak: CV notas only; Toko kedua "
+                            "notas are always Eceran.",
+                     error="Choose from the list.")),
+        dict(h="Terima komisi", kind="opt", w=13, req_text="No (empty = Tidak)",
+             meaning="Does this customer receive commission (terima komisi)? Ya needs a 16-digit NIK or NPWP, for the "
+                     "PPh 21 slip.",
+             example="Tidak", feeds="Pelanggan: receives commission",
+             dv=dict(type="list", formula1="DaftarYaTidak", prompt_title="Terima komisi",
+                     prompt="Ya or Tidak. Ya needs a 16-digit NIK or NPWP.", error="Choose Ya or Tidak.")),
+    ]
+    for store, letters in (("CV", "JKLM"), ("Toko kedua", "NOPQ")):
+        when = "" if store == "CV" else " Used from Mon 1 Feb 2027."
+        t, tb, lim, days = letters
+        cols += [
+            dict(h=f"{store} - Tingkat harga", kind="opt", w=15, req_text="No (empty = Standar)",
+                 meaning=f"Price tier at the {store} (tingkat harga): Standar, Tukang or Langganan. Empty = Standar.{when}",
+                 example="Tukang", feeds=f"Syarat pelanggan per toko ({store}): price tier",
+                 dv=dict(type="list", formula1="DaftarTingkatHarga", prompt_title=f"{store} - Tingkat harga"[:32],
+                         prompt="Standar, Tukang or Langganan. Empty = Standar.", error="Choose from the list.")),
+            dict(h=f"{store} - Tempo boleh", kind="opt", w=13, req_text="No (empty = Tidak)",
+                 meaning=f"May this customer buy on credit at the {store} (tempo boleh)? Ya needs a limit and days.{when}",
+                 example="Ya", feeds=f"Syarat pelanggan per toko ({store}): tempo allowed",
+                 dv=dict(type="list", formula1="DaftarYaTidak", prompt_title=f"{store} - Tempo boleh"[:32],
+                         prompt="Ya or Tidak. Ya needs Limit and Lama tempo.", error="Choose Ya or Tidak.")),
+            dict(h=f"{store} - Limit (Rp)", kind="opt", w=16, fmt="#,##0", req_text="Yes if Tempo boleh = Ya",
+                 meaning=f"Highest amount this customer may owe the {store}, whole rupiah, digits only (limit). "
+                         f"Empty = no tempo until you fill it in.{when}",
+                 example="20000000", feeds=f"Syarat pelanggan per toko ({store}): limit",
+                 dv=dict(type="whole", operator="greaterThanOrEqual", formula1="0",
+                         prompt_title=f"{store} - Limit (Rp)"[:32],
+                         prompt="Whole rupiah, digits only. Empty = no tempo yet.",
+                         error="Whole rupiah, digits only, 0 or more.")),
+            dict(h=f"{store} - Lama tempo (hari)", kind="opt", w=14, req_text="Yes if Tempo boleh = Ya",
+                 meaning=f"Days until a tempo nota at the {store} is due (lama tempo). Empty = no tempo until you fill "
+                         f"it in.{when}",
+                 example="30", feeds=f"Syarat pelanggan per toko ({store}): days",
+                 dv=dict(type="whole", operator="between", formula1="1", formula2="365",
+                         prompt_title=f"{store} - Lama tempo"[:32],
+                         prompt="Days, 1 to 365. Empty = no tempo yet.",
+                         error="A whole number of days from 1 to 365.")),
+        ]
+    cols += [
+        dict(h="Catatan kasir", kind="opt", w=34, fmt="@",
+             meaning="A short note the cashier sees when choosing this customer (catatan kasir). Example rows say "
+                     "'CONTOH - hapus'.",
+             example="Goods collected only by Pak Andi", feeds="Pelanggan: note shown on Kasir",
+             dv=dict(type="textLength", operator="lessThanOrEqual", formula1="200",
+                     prompt_title="Catatan kasir", prompt="Short note shown to the cashier. Max 200 characters.",
+                     error="Max 200 characters.")),
+        dict(h="Kode pelanggan", kind="req", w=17, fmt="@",
+             meaning="The customer's code (kode pelanggan). Unique: never the same code for two customers. Max 20 "
+                     "characters, no spaces. Rows pre-filled from your Toqoo export carry Toqoo's customer code if the "
+                     "export has one; otherwise P0001, P0002 and so on, and a new customer gets the next free number. "
+                     "Never change a code: it lets this file be imported again without making a second customer.",
+             example="P0001", feeds="Pelanggan: code (key for re-running the import). Not a field in section 5: see notes",
+             dv=dict(type="custom",
+                     formula1='AND(LEN(S2)<=20,ISERROR(FIND(" ",S2)),COUNTIF(ListKodePelanggan,S2)=1)',
+                     prompt_title="Kode pelanggan (wajib)",
+                     prompt="Unique code, max 20 characters, no spaces: Toqoo's customer code, or P0001, P0002 and "
+                            "so on. Never change it.",
+                     error_title="Kode pelanggan",
+                     error="This code is already used in this sheet, is longer than 20 characters or has a space. "
+                           "Each customer needs its own code.")),
+        dict(h="Nama di Toqoo", kind="opt", w=30, fmt="@", req_text="Yes if the customer is in Toqoo",
+             meaning="The customer's name exactly as Toqoo has it (nama di Toqoo), copied, not retyped. Used only to "
+                     "match Toqoo's unpaid notas (Piutang awal) to this customer; never printed. The same Nama di "
+                     "Toqoo on two rows is an error. Leave it empty for a customer who is not in Toqoo, and on both "
+                     "rows if Toqoo has one name for two customers (then tell me).",
+             example="BUDI TKG", feeds="Import only: match key for Toqoo's unpaid notas. Not a field in section 5: see notes",
+             dv=dict(type="custom", formula1="AND(LEN(T2)<=100,SUMPRODUCT(--(ListNamaToqoo=T2))=1)",
+                     prompt_title="Nama di Toqoo",
+                     prompt="Copy the name exactly from Toqoo. Used only to match unpaid Toqoo notas. Each Toqoo "
+                            "name only once.",
+                     error_title="Nama di Toqoo",
+                     error="This Toqoo name is already on another row, or is longer than 100 characters. Each Toqoo "
+                           "name may appear only once.")),
+        dict(h="Cek (otomatis)", kind="auto", w=56,
+             meaning="Fills itself: OK, or what is missing. Red: must be fixed before import (example rows too, "
+                     "until deleted). Yellow ('Check: ...'): please look, it may be correct.",
+             feeds="Not imported",
+             formula=(
+                 'IF(COUNTA($A{r}:$T{r})=0,"",'
+                 'IF(OR(LEFT($A{r},6)="CONTOH",LEFT($S{r},6)="CONTOH",LEFT($T{r},6)="CONTOH",'
+                 'ISNUMBER(SEARCH("' + EXAMPLE_NOTE + '",$R{r}))),"' + EXAMPLE_MSG + '",'
+                 'IF($A{r}="","Nama missing",'
+                 'IF($S{r}="","Kode pelanggan missing (wajib)",'
+                 'IF(COUNTIF(ListKodePelanggan,$S{r})>1,"Kode pelanggan used twice (dobel)",'
+                 'IF(ISNUMBER(FIND(" ",$S{r})),"Kode pelanggan has a space",'
+                 'IF(LEN($S{r})>20,"Kode pelanggan longer than 20 characters",'
+                 'IF(AND($T{r}<>"",SUMPRODUCT(--(ListNamaToqoo=$T{r}))>1),"Nama di Toqoo used twice (dobel)",'
+                 'IF(ISNUMBER($B{r}),"Telepon stored as a number: retype it with the leading 0",'
+                 'IF($D{r}="","Jenis missing",'
+                 'IF(COUNTIF(DaftarJenis,$D{r})=0,"Jenis not in list",'
+                 'IF($E{r}="","Orang/Badan missing",'
+                 'IF(COUNTIF(DaftarOrangBadan,$E{r})=0,"Orang/Badan not in list",'
+                 'IF(AND($F{r}<>"",COUNTIF(DaftarJenisIdentitas,$F{r})=0),"Jenis identitas not in list",'
+                 'IF(AND($H{r}<>"",COUNTIF(DaftarJenisNota,$H{r})=0),"Jenis nota biasa not in list",'
+                 'IF(AND($I{r}<>"",COUNTIF(DaftarYaTidak,$I{r})=0),"Terima komisi must be Ya or Tidak",'
+                 'IF(OR(AND($J{r}<>"",COUNTIF(DaftarTingkatHarga,$J{r})=0),'
+                 'AND($N{r}<>"",COUNTIF(DaftarTingkatHarga,$N{r})=0)),"Tingkat harga not in list",'
+                 'IF(OR(AND($K{r}<>"",COUNTIF(DaftarYaTidak,$K{r})=0),'
+                 'AND($O{r}<>"",COUNTIF(DaftarYaTidak,$O{r})=0)),"Tempo boleh must be Ya or Tidak",'
+                 'IF(OR(AND($L{r}<>"",OR(NOT(ISNUMBER($L{r})),N($L{r})<0,MOD(N($L{r}),1)<>0)),'
+                 'AND($P{r}<>"",OR(NOT(ISNUMBER($P{r})),N($P{r})<0,MOD(N($P{r}),1)<>0))),'
+                 '"Limit must be whole rupiah, digits only",'
+                 'IF(OR(AND($M{r}<>"",OR(NOT(ISNUMBER($M{r})),N($M{r})<1,N($M{r})>365,MOD(N($M{r}),1)<>0)),'
+                 'AND($Q{r}<>"",OR(NOT(ISNUMBER($Q{r})),N($Q{r})<1,N($Q{r})>365,MOD(N($Q{r}),1)<>0))),'
+                 '"Lama tempo must be 1 to 365 days",'
+                 'IF(AND($G{r}<>"",$F{r}=""),"Choose Jenis identitas",'
+                 'IF(ISNUMBER($G{r}),"Nomor identitas stored as a number: retype it as text",'
+                 'IF(AND(OR($F{r}="NIK",$F{r}="NPWP"),NOT(' + id16 + ')),"NIK/NPWP must be 16 digits",'
+                 'IF(AND($H{r}="Faktur pajak",OR(AND($F{r}<>"NIK",$F{r}<>"NPWP"),$C{r}="")),'
+                 '"Faktur pajak needs NIK/NPWP and Alamat",'
+                 'IF(AND($I{r}="Ya",$F{r}<>"NIK",$F{r}<>"NPWP"),"Komisi needs a 16-digit NIK or NPWP",'
+                 'IF(ISNUMBER($S{r}),"Check: Kode pelanggan stored as a number (leading 0 lost?)",'
+                 'IF(AND($K{r}="Ya",OR($L{r}="",$M{r}="")),"Check: CV tempo has no limit or days yet",'
+                 'IF(AND($O{r}="Ya",OR($P{r}="",$Q{r}="")),"Check: Toko kedua tempo has no limit or days yet",'
+                 'IF(AND($K{r}<>"Ya",OR($L{r}<>"",$M{r}<>"")),"Check: CV limit or days filled, Tempo boleh not Ya",'
+                 'IF(AND($O{r}<>"Ya",OR($P{r}<>"",$Q{r}<>"")),'
+                 '"Check: Toko kedua limit or days filled, Tempo boleh not Ya",'
+                 'IF(AND($E{r}="Badan",$F{r}="NIK"),"Check: a Badan usually has an NPWP",'
+                 'IF(COUNTIF($A$2:$A$' + str(LAST_PELANGGAN) + ',$A{r})>1,"Check: same name twice",'
+                 '"OK"' + ")" * 32
+             )),
+    ]
+    return cols
+
+
+PELANGGAN_EXAMPLES = [
+    {"Nama": "CONTOH Budi Santoso", "Telepon": "081234567890", "Alamat": "Jl. Contoh No. 1",
+     "Jenis": "Tukang", "Orang/Badan": "Orang pribadi", "Jenis identitas": "NIK",
+     "Nomor identitas": "3200000000000001", "Jenis nota biasa": "Eceran", "Terima komisi": "Ya",
+     "CV - Tingkat harga": "Tukang", "CV - Tempo boleh": "Tidak",
+     "Toko kedua - Tingkat harga": "Tukang", "Toko kedua - Tempo boleh": "Tidak",
+     "Catatan kasir": EXAMPLE_NOTE, "Kode pelanggan": "CONTOH-P0001", "Nama di Toqoo": "CONTOH BUDI TKG"},
+    {"Nama": "CONTOH CV Maju Bangun", "Telepon": "081300000000 / 081300000001",
+     "Alamat": "Jl. Contoh Raya No. 2", "Jenis": "Kontraktor", "Orang/Badan": "Badan",
+     "Jenis identitas": "NPWP", "Nomor identitas": "0012345678901000", "Jenis nota biasa": "Faktur pajak",
+     "Terima komisi": "Tidak",
+     "CV - Tingkat harga": "Langganan", "CV - Tempo boleh": "Ya", "CV - Limit (Rp)": 20000000,
+     "CV - Lama tempo (hari)": 30,
+     "Toko kedua - Tingkat harga": "Standar", "Toko kedua - Tempo boleh": "Ya", "Toko kedua - Limit (Rp)": 5000000,
+     "Toko kedua - Lama tempo (hari)": 14,
+     "Catatan kasir": EXAMPLE_NOTE + " (company: legal name in Nama)", "Kode pelanggan": "CONTOH-P0002",
+     "Nama di Toqoo": "CONTOH MAJU BANGUN KONTRAKTOR"},
+]
+
+PELANGGAN_LISTS = [
+    ("Jenis", "DaftarJenis", ["Langganan", "Tukang", "Kontraktor", "Internal"]),
+    ("Orang/Badan", "DaftarOrangBadan", ["Orang pribadi", "Badan"]),
+    ("Jenis identitas", "DaftarJenisIdentitas", ["NPWP", "NIK", "Paspor", "Lainnya"]),
+    ("Jenis nota biasa", "DaftarJenisNota", ["Eceran", "Faktur pajak"]),
+    ("Ya/Tidak", "DaftarYaTidak", ["Ya", "Tidak"]),
+    ("Tingkat harga", "DaftarTingkatHarga", ["Standar", "Tukang", "Langganan"]),
+]
+
+
+def build_pelanggan(path):
+    wb = Workbook()
+    ws_p = wb.active
+    ws_p.title = "Petunjuk"
+    ws_c = wb.create_sheet("Pelanggan")
+    ws_d = wb.create_sheet("Daftar")
+
+    for i, (head, name, values) in enumerate(PELANGGAN_LISTS, start=1):
+        col = get_column_letter(i)
+        style_daftar_header(ws_d.cell(row=1, column=i, value=head))
+        for j, v in enumerate(values, start=2):
+            ws_d.cell(row=j, column=i, value=v)
+        ws_d.column_dimensions[col].width = 17
+        add_name(wb, name, f"Daftar!${col}$2:${col}${1 + len(values)}")
+    # digit positions for the 16-digit check (hidden helper column H)
+    style_daftar_header(ws_d.cell(row=1, column=8, value="Posisi digit (cek)"))
+    for k in range(1, 17):
+        ws_d.cell(row=1 + k, column=8, value=k)
+    ws_d.column_dimensions["H"].hidden = True
+    add_name(wb, "DigitPos", "Daftar!$H$2:$H$17")
+    add_name(wb, "ListKodePelanggan", f"Pelanggan!$S$2:$S${LAST_PELANGGAN}")
+    add_name(wb, "ListNamaToqoo", f"Pelanggan!$T$2:$T${LAST_PELANGGAN}")
+    ws_d.column_dimensions["G"].width = 3
+    ws_d.column_dimensions["J"].width = 80
+    notes = [
+        "Lists behind the dropdowns (daftar pilihan). Do not change them: the app reads these exact words.",
+        "This sheet is protected without a password only to prevent accidental edits.",
+    ]
+    for i, t in enumerate(notes, start=1):
+        c = ws_d.cell(row=i, column=10, value=t)
+        c.alignment = WRAP_TOP
+    ws_d.freeze_panes = "A2"
+    ws_d.protection.sheet = True
+
+    pcols = pelanggan_columns()
+    build_data_sheet(ws_c, pcols, LAST_PELANGGAN, "B2", PELANGGAN_EXAMPLES)
+    add_cek_formatting(ws_c, "U", LAST_PELANGGAN)
+    # red on duplicate Kode pelanggan and duplicate Nama di Toqoo
+    ws_c.conditional_formatting.add(f"S2:S{LAST_PELANGGAN}", FormulaRule(
+        formula=['AND($S2<>"",COUNTIF(ListKodePelanggan,$S2)>1)'], fill=FILL_RED, font=FONT_RED))
+    ws_c.conditional_formatting.add(f"T2:T{LAST_PELANGGAN}", FormulaRule(
+        formula=['AND($T2<>"",SUMPRODUCT(--(ListNamaToqoo=$T2))>1)'], fill=FILL_RED, font=FONT_RED))
+    ws_c.conditional_formatting.add(f"G2:G{LAST_PELANGGAN}", FormulaRule(
+        formula=['AND(OR($F2="NIK",$F2="NPWP"),'
+                 'NOT(AND(ISTEXT($G2),LEN($G2)=16,SUMPRODUCT(--ISNUMBER(-MID($G2,DigitPos,1)))=16)))'],
+        fill=FILL_RED, font=FONT_RED))
+
+    rng = f"Pelanggan!$U$2:$U${LAST_PELANGGAN}"
+    status = [
+        ("Customers filled in 'Pelanggan' (rows)", f'COUNTIF({rng},"?*")'),
+        ("  ... to fix (red)", f'COUNTIF({rng},"?*")-COUNTIF({rng},"OK")-COUNTIF({rng},"Check*")'),
+        ("  ... to check (yellow)", f'COUNTIF({rng},"Check*")'),
+    ]
+    sections = [
+        ("How this file works (cara pakai)", [
+            "1. Sheet 'Pelanggan': one row is one customer (satu baris = satu pelanggan). A customer is entered once "
+            "and can buy from both stores.",
+            "2. " + LEGEND,
+            "3. The last column, 'Cek (otomatis)', says OK or what is wrong. Red = must be fixed before the import. "
+            "Yellow ('Check: ...') = please look; it may be correct. The status block above counts them.",
+            "4. " + EXAMPLE_ROWS_LINE,
+            "5. Due: Sun 13 Dec 2026 (setup job 7). Send the file back in our chat.",
+        ]),
+        ("Who to include (siapa)", [
+            "At least: every customer with an unpaid tempo nota, every commission recipient (penerima komisi), and "
+            "your own interior-project customers (Jenis: Internal). Add any regular customer who gets a Tukang or "
+            "Langganan price or may buy on tempo. Walk-in buyers use the app's built-in customer 'Umum'; do not add it.",
+        ]),
+        ("Rules (aturan)", [
+            "Kode pelanggan: one code per customer, never the same code twice; max 20 characters, no spaces. Rows "
+            "pre-filled from your Toqoo export carry Toqoo's customer code if the export has one; otherwise use "
+            "P0001, P0002 and so on, and give a new customer the next free number. Never change a code: it lets "
+            "this file be imported again without making a second customer.",
+            "Nama: the name to print on the nota (a company: its legal name). You may tidy it.",
+            "Nama di Toqoo: copy it exactly from Toqoo, so unpaid Toqoo notas (Piutang awal) can be matched to the "
+            "customer. It is never printed. The same Nama di Toqoo on two rows is an error. Leave it empty for a "
+            "customer who is not in Toqoo.",
+            "If Toqoo has the same name for two different customers, leave Nama di Toqoo empty on both rows and "
+            "tell me.",
+            "Telepon and Nomor identitas are text: type them as they are, with the leading 0. A small green triangle "
+            "('number stored as text') is expected.",
+            PASTE_VALUES,
+            "NIK and NPWP: exactly 16 digits, no dots, dashes or spaces. A company's old 15-digit NPWP becomes 16 digits "
+            "with a 0 in front; for a resident person the NIK is the NPWP. Register Faktur pajak customers with a "
+            "16-digit NPWP where they have one (consultant question 20).",
+            "Jenis nota biasa = Faktur pajak needs NIK or NPWP and an address. Faktur pajak applies to CV notas only. "
+            "Toko kedua notas carry no PPN while it is not PKP (consultant question 2), so they are always Eceran.",
+            "Terima komisi = Ya needs a 16-digit NIK or NPWP.",
+            "Price tier and tempo are set per store (per toko), because the two stores are separate legal entities: "
+            "fill the 'CV - ...' columns for customers of the CV, and the 'Toko kedua - ...' columns for customers of "
+            "the second store (used from Mon 1 Feb 2027).",
+            "Tingkat harga empty = Standar. Tempo boleh = Ya needs Limit (Rp) and Lama tempo (hari); an empty limit "
+            "or empty days means no tempo until you fill them in.",
+            "Only you set price tier, tempo and commission (terima komisi). If someone helps you fill this file, check "
+            "those columns yourself.",
+            "Limit: whole rupiah, digits only (type 20000000). Lama tempo: days, 1 to 365.",
+            "Do not rename the sheets, and do not rename, move or insert columns or merge cells: the app reads the "
+            f"columns by their header names. Rows prepared: {LAST_PELANGGAN - 1:,} customers; tell me if you need more.",
+            "Not in this file yet: commission bank account and PTKP status (needed for the commission sheet in "
+            "February), and unpaid tempo notas (they come from Toqoo's list, job 4 and job 11).",
+            "Personal data: this file holds customers' NIK, NPWP, phones and addresses. Send it only in our chat, not in "
+            "group chats, and delete extra copies once the import is confirmed.",
+            "This chat is most likely stored outside Indonesia. If you prefer, leave Jenis identitas and Nomor "
+            "identitas empty in the copy you send me, and add them yourself in the app's Pelanggan import on the "
+            "practice copy (ready by Sun 13 Dec), and later on the real system when I tell you. Keep your full copy. "
+            "In the copy you send, Cek then shows red for Faktur pajak and komisi customers; that is expected.",
+            NO_SECRETS_LINE,
+        ]),
+    ]
+    table = [("Pelanggan", c) for c in pcols]
+    build_petunjuk(ws_p, "Customer list template (templat daftar pelanggan)",
+                   "Setup job 7: one customer list for both stores, with price tier and tempo per store. Fill it and "
+                   "send it back by Sun 13 Dec 2026. " + VERSION,
+                   status, sections, table, widths=[14, 28, 22, 70, 24])
+    finish_workbook(wb, "Templat daftar pelanggan (job 7)")
+    wb.save(path)
+
+
+if __name__ == "__main__":
+    os.makedirs(OUT, exist_ok=True)
+    build_barang(os.path.join(OUT, "templat-barang.xlsx"))
+    build_pelanggan(os.path.join(OUT, "templat-pelanggan.xlsx"))
+    print("written:", os.path.join(OUT, "templat-barang.xlsx"), os.path.join(OUT, "templat-pelanggan.xlsx"))

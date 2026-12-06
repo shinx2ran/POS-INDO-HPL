@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Make test copies with good and bad rows; LibreOffice recalculates them and we compare the Cek column.
+
+Version 2 (6 Dec 2026): new columns (Toko (otomatis), Kode pelanggan, Nama di Toqoo), new Cek tests,
+example rows counted as to fix, 'Langganan empty (job 10)', list ranges that end at the last filled cell.
+Re-check (6 Dec 2026): three rows with the word "contoh" in a real note (expected OK, not an example row).
+Usage: python3 test_checks.py [folder with the two templates, default: docs/templat]
+       (writes test copies and CSVs to tools/templat/test/checks-v2/, which git ignores)
+"""
+import csv
+import os
+import subprocess
+import sys
+
+from openpyxl import load_workbook
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join(BASE, "..", "..", "docs", "templat")
+TEST = os.path.join(BASE, "test", "checks-v2")
+os.makedirs(TEST, exist_ok=True)
+PROFILE = "file://" + os.path.join(BASE, "test", "lo-profile")
+
+# ---------------------------------------------------------------- barang (rows from 5; examples are rows 2-4)
+B_ROWS = [  # (values A..L, expected Cek)
+    (dict(A="T-DUP", B="Dup one", C="X1", D="HPL", E="CV", F="lembar"), "Kode barang used twice (dobel)"),
+    (dict(A="t-dup", B="Dup two", C="X2", D="HPL", E="CV", F="lembar"), "Kode barang used twice (dobel)"),
+    (dict(A="T 1", B="Space", C="X3", D="HPL", E="CV", F="lembar"), "Kode barang has a space"),
+    (dict(A="T-ABCDEFGHIJKLMNOPQRS", B="Long", C="X4", D="HPL", E="CV", F="lembar"),
+     "Kode barang longer than 20 characters"),
+    (dict(A="T-NONAME", C="X5", D="HPL", E="CV", F="lembar"), "Nama barang missing"),
+    (dict(A="T-NOKAT", B="No kategori", C="X6", E="CV", F="lembar"), "Kategori missing"),
+    (dict(A="T-BADKAT", B="Bad kategori", C="X7", D="Foo", E="CV", F="lembar"), "Kategori not in list (Daftar)"),
+    (dict(A="T-NOTOKO", B="No toko", C="X8", D="HPL", F="lembar"), "Toko pemilik must be CV or Toko kedua"),
+    (dict(A="T-BADTOKO", B="Bad toko", C="X9", D="HPL", E="Toko 3", F="lembar"),
+     "Toko pemilik must be CV or Toko kedua"),
+    (dict(A="T-NOSAT", B="No satuan", C="X10", D="HPL", E="CV"), "Satuan dasar missing"),
+    (dict(A="T-BADSAT", B="Bad satuan", C="X11", D="HPL", E="CV", F="ton"), "Satuan dasar not in list (Daftar)"),
+    (dict(A="T-VOL", B="Bad volume", C="X12", D="HPL", E="CV", F="lembar", I="abc"), "Volume must be a number"),
+    (dict(A="T-NOUNIT", B="No unit row", C="X13", D="HPL", E="CV", F="lembar"), "No row in Satuan & Harga yet"),
+    (dict(A="T-NOTQ", B="No Toqoo", D="HPL", E="Toko kedua", F="lembar"), "Check: no Toqoo ID (new item?)"),
+    (dict(L="only a note"), "Kode barang missing (wajib)"),
+    (dict(A="T-OK", B="Good item", C="X14", D="Plafon PVC", E="Toko kedua", F="batang", I=0.0064, J=5), "OK"),
+    (dict(A="T-BASE", B="Base unit test", C="X15", D="HPL", E="CV", F="lembar"), "OK"),
+    (dict(A=1001, B="Numeric code", C="X16", D="HPL", E="CV", F="lembar"),
+     "Check: code or Toqoo ID stored as a number (leading 0 lost?)"),
+    # new in version 2
+    (dict(A="T-TEBAL", B="Tebal teks", C="X17", D="HPL", E="CV", F="lembar", G="18mm"), "Tebal must be a number of mm"),
+    (dict(A="T-TEBAL2", B="Tebal 300", C="X18", D="HPL", E="CV", F="lembar", G=300), "Tebal must be a number of mm"),
+    (dict(A="T-STOK", B="Stok teks", C="X19", D="HPL", E="CV", F="lembar", J="10 lbr"),
+     "Stok minimum must be a whole number"),
+    (dict(A="T-STOK2", B="Stok negatif", C="X20", D="HPL", E="CV", F="lembar", J=-5),
+     "Stok minimum must be a whole number"),
+    (dict(A="T-STOK3", B="Stok pecahan", C="X21", D="HPL", E="CV", F="lembar", J=2.5),
+     "Stok minimum must be a whole number"),
+    (dict(A="T-TQDUP1", B="Toqoo dobel 1", C="TQ-9", D="HPL", E="CV", F="lembar"), "Toqoo ID used on two rows"),
+    (dict(A="T-TQDUP2", B="Toqoo dobel 2", C="tq-9", D="HPL", E="CV", F="lembar"), "Toqoo ID used on two rows"),
+    (dict(A="T-TQLONG1", B="Long numeric ID 1", C="8991234567890123", D="HPL", E="CV", F="lembar"), "OK"),
+    (dict(A="T-TQLONG2", B="Long numeric ID 2", C="8991234567890124", D="HPL", E="CV", F="lembar"), "OK"),
+    (dict(A="T-TQNUM", B="Toqoo ID as number", C=12345, D="HPL", E="CV", F="lembar"),
+     "Check: code or Toqoo ID stored as a number (leading 0 lost?)"),
+    (dict(A="CONTOH-X", B="Typed over an example", C="X22", D="HPL", E="CV", F="lembar"),
+     "Example row (CONTOH): delete the whole row"),
+    (dict(A="T-NOTE", B="Example note left", C="X23", D="HPL", E="CV", F="lembar", L="CONTOH - hapus"),
+     "Example row (CONTOH): delete the whole row"),
+    (dict(A="T-NEWKAT", B="New category below the list", C="X24", D="Kayu solid", E="CV", F="lembar"), "OK"),
+    (dict(A="T-GAPKAT", B="Category after a gap", C="X25", D="Setelah celah", E="CV", F="lembar"),
+     "Kategori not in list (Daftar)"),
+    (dict(A="T-NEWSAT", B="New unit below the list", C="X26", D="HPL", E="CV", F="ikat"), "OK"),
+    (dict(A="T-DEC", B="Decimal tebal", C="X27", D="HPL", E="CV", F="lembar", G=0.8, I=0.05358, J=0), "OK"),
+    # re-check: 'contoh' in a real note ('for example' / 'sample') is not the example marker
+    (dict(A="T-NOTECONTOH", B="Note with contoh", C="X28", D="HPL", E="CV", F="lembar",
+          L="Toqoo punya dua nama, contoh: PLY 9 dan PLYWOOD 9"), "OK"),
+]
+# Daftar additions: 'Kayu solid' directly below the last category (B11), 'Setelah celah' after a gap (B13),
+# 'ikat' directly below the last unit (C14)
+DAFTAR_ADD = {"B11": "Kayu solid", "B13": "Setelah celah", "C14": "ikat"}
+
+S_ROWS = [  # (values A..G, expected Cek, expected Toko (otomatis) or None)
+    (dict(A="T-DUP", B="lembar", C=1, D=1000, F=1000), "Same unit twice for this item", "CV"),
+    (dict(A="t-dup", B="lembar", C=1, D=1000, F=1000), "Same unit twice for this item", "CV"),
+    (dict(A="T-OK", B="batang", C=1, D=25000, E=24000, F=23000), "OK", "Toko kedua"),
+    (dict(A="T-OK", B="dus", C=15, D=360000, E=345000, F=330000), "OK", "Toko kedua"),
+    (dict(A="NOPE", B="dus", C=1, D=1000), "Kode barang not in sheet Barang", "?"),
+    (dict(A="T-OK", C=1, D=1000), "Satuan jual missing", "Toko kedua"),
+    (dict(A="T-OK", B="ton", C=1, D=1000), "Satuan jual not in list (Daftar)", None),
+    (dict(A="T-OK", B="kotak", C=10, D=1000), "Same unit twice for this item", None),
+    (dict(A="T-OK", B="kotak", C=10, D=1000), "Same unit twice for this item", None),
+    (dict(A="T-NOTQ", B="set", D=1000), "Isi missing", "Toko kedua"),
+    (dict(A="T-VOL", B="set", C="dua", D=1000), "Isi must be a number", None),
+    (dict(A="T-OK", B="roll", C=0, D=1000), "Isi must be above 0", None),
+    (dict(A="T-BASE", B="lembar", C=2, D=1000, F=1000), "Base unit row must have Isi 1", "CV"),
+    (dict(A="T-OK", B="pcs", C=1, F=1000), "Harga Standar missing", None),
+    (dict(A="T-OK", B="meter", C=1, D="350.000", F=1000), "Price must be a number (digits only)", None),
+    (dict(A="T-OK", B="sak", C=1, D=350000.5, F=1000), "Price must be whole rupiah, 0 or more", None),
+    (dict(A="T-OK", B="kg", C=1, D=5000, E=-1, F=1000), "Price must be whole rupiah, 0 or more", None),
+    (dict(A="T-OK", B="keping", C=1, D=5000, E=6000, F=4000), "Check: Tukang or Langganan above Standar", None),
+    (dict(A="T-OK", B="kaleng", C=1, D=350, E=300, F=300), "Check: a price below Rp 1,000", None),
+    (dict(A="T-OK", B="lembar", C=2.5, D=5000, E=4000, F=4000), "Check: Isi is not a whole number", None),
+    (dict(A="T-NOTQ", B="dus", C=10, D=5000), "Langganan empty (job 10)", "Toko kedua"),
+    (dict(A=1001, B="lembar", C=1, D=1000, F=1000), "OK", "CV"),
+    # new in version 2
+    (dict(A="T-NOTQ", B="lembar", C=1, D=5000, G="CONTOH - hapus"), "Example row (CONTOH): delete the whole row", None),
+    (dict(A="CONTOH-PLY18", B="pcs", C=1, D=5000), "Example row (CONTOH): delete the whole row", "CV"),
+    (dict(A="T-NOTOKO", B="lembar", C=1, D=1000, F=1000), "OK", ""),
+    (dict(A="T-OK", B="set", C=1, D=50000, F=40000), "Check: Isi 1, but this is not the base unit", "Toko kedua"),
+    # re-check: 'contoh' in a real note is not the example marker
+    (dict(A="T-NOTECONTOH", B="dus", C=10, D=50000, F=40000, G="harga lama, contoh dari Toqoo"), "OK", "CV"),
+]
+# every Barang test item that should not show 'No row in Satuan & Harga yet' needs one unit row
+NEED_UNIT = [v["A"] for v, _ in B_ROWS if v.get("A") not in (None, "T-NOUNIT", "T-DUP", "t-dup", "T-OK", "T-BASE",
+                                                                 1001, "T-NOTQ", "T-VOL", "T-NOTOKO")]
+for code in NEED_UNIT:
+    S_ROWS.append((dict(A=code, B="lembar", C=1, D=1000, F=1000), None, None))
+for code in ("T 1", "T-ABCDEFGHIJKLMNOPQRS", "T-NONAME", "T-NOKAT", "T-BADKAT", "T-BADTOKO", "T-NOSAT", "T-BADSAT"):
+    assert code in NEED_UNIT
+
+# ---------------------------------------------------------------- pelanggan (rows from 4; examples are rows 2-3)
+P_ROWS = [  # (values A..T, expected Cek)
+    (dict(B="0812", S="P0101"), "Nama missing"),
+    (dict(A="T Jenis", E="Badan", S="P0102"), "Jenis missing"),
+    (dict(A="T Jenis2", D="Pembeli", E="Badan", S="P0103"), "Jenis not in list"),
+    (dict(A="T OB", D="Tukang", S="P0104"), "Orang/Badan missing"),
+    (dict(A="T OB2", D="Tukang", E="Perusahaan", S="P0105"), "Orang/Badan not in list"),
+    (dict(A="T noidtype", D="Tukang", E="Orang pribadi", G="3200000000000001", S="P0106"), "Choose Jenis identitas"),
+    (dict(A="T nik15", D="Tukang", E="Orang pribadi", F="NIK", G="320000000000001", S="P0107"),
+     "NIK/NPWP must be 16 digits"),
+    (dict(A="T nikdot", D="Tukang", E="Orang pribadi", F="NIK", G="3200.00000000001", S="P0108"),
+     "NIK/NPWP must be 16 digits"),
+    (dict(A="T nikspace", D="Tukang", E="Orang pribadi", F="NIK", G="3200 0000000001 ", S="P0109"),
+     "NIK/NPWP must be 16 digits"),
+    (dict(A="T niknum", D="Tukang", E="Orang pribadi", F="NIK", G=3200000000000001, S="P0110"),
+     "Nomor identitas stored as a number: retype it as text"),
+    (dict(A="T phonenum", B=81234567890, D="Tukang", E="Orang pribadi", S="P0111"),
+     "Telepon stored as a number: retype it with the leading 0"),
+    (dict(A="T nikempty", D="Tukang", E="Orang pribadi", F="NPWP", S="P0112"), "NIK/NPWP must be 16 digits"),
+    (dict(A="T fp paspor", C="Jl. X", D="Kontraktor", E="Orang pribadi", F="Paspor", G="A1234567",
+          H="Faktur pajak", S="P0113"), "Faktur pajak needs NIK/NPWP and Alamat"),
+    (dict(A="T fp noaddr", D="Kontraktor", E="Badan", F="NPWP", G="0012345678901000", H="Faktur pajak", S="P0114"),
+     "Faktur pajak needs NIK/NPWP and Alamat"),
+    (dict(A="T komisi", D="Tukang", E="Orang pribadi", F="Lainnya", G="SIM 123", I="Ya", S="P0115"),
+     "Komisi needs a 16-digit NIK or NPWP"),
+    (dict(A="T komisi2", D="Tukang", E="Orang pribadi", I="Ya", S="P0116"), "Komisi needs a 16-digit NIK or NPWP"),
+    (dict(A="T cvtempo", D="Langganan", E="Badan", K="Ya", L=1000000, S="P0117"),
+     "Check: CV tempo has no limit or days yet"),
+    (dict(A="T tk2tempo", D="Langganan", E="Badan", O="Ya", Q=30, S="P0118"),
+     "Check: Toko kedua tempo has no limit or days yet"),
+    (dict(A="T cvlimit", D="Langganan", E="Badan", K="Tidak", L=1000000, S="P0119"),
+     "Check: CV limit or days filled, Tempo boleh not Ya"),
+    (dict(A="T tk2limit", D="Langganan", E="Badan", Q=14, S="P0120"),
+     "Check: Toko kedua limit or days filled, Tempo boleh not Ya"),
+    (dict(A="T same", D="Tukang", E="Orang pribadi", S="P0121"), "Check: same name twice"),
+    (dict(A="t SAME", D="Tukang", E="Orang pribadi", S="P0122"), "Check: same name twice"),
+    (dict(A="T ok paspor", D="Langganan", E="Orang pribadi", F="Paspor", G="A1234567", H="Eceran",
+          J="Langganan", K="Ya", L=5000000, M=30, S="P0123", T="OK PASPOR"), "OK"),
+    (dict(A="T ok npwp", C="Jl. Y", D="Kontraktor", E="Badan", F="NPWP", G="0012345678901000", H="Faktur pajak",
+          I="Tidak", N="Tukang", O="Ya", P=1000000, Q=7, S="P0124", T="OK NPWP"), "OK"),
+    # new in version 2: key columns
+    (dict(A="T nokode", D="Tukang", E="Orang pribadi"), "Kode pelanggan missing (wajib)"),
+    (dict(A="T kodedup1", D="Tukang", E="Orang pribadi", S="P0200"), "Kode pelanggan used twice (dobel)"),
+    (dict(A="T kodedup2", D="Tukang", E="Orang pribadi", S="p0200"), "Kode pelanggan used twice (dobel)"),
+    (dict(A="T kodespace", D="Tukang", E="Orang pribadi", S="P 0201"), "Kode pelanggan has a space"),
+    (dict(A="T kodelong", D="Tukang", E="Orang pribadi", S="P-ABCDEFGHIJKLMNOPQRS"),
+     "Kode pelanggan longer than 20 characters"),
+    (dict(A="T kodenum", D="Tukang", E="Orang pribadi", S=202),
+     "Check: Kode pelanggan stored as a number (leading 0 lost?)"),
+    (dict(A="T toqoodup1", D="Tukang", E="Orang pribadi", S="P0203", T="BUDI"), "Nama di Toqoo used twice (dobel)"),
+    (dict(A="T toqoodup2", D="Tukang", E="Orang pribadi", S="P0204", T="budi"), "Nama di Toqoo used twice (dobel)"),
+    (dict(A="T toqoowild", D="Tukang", E="Orang pribadi", S="P0205", T="BUD*"), "OK"),
+    (dict(A="T contoh kode", D="Tukang", E="Orang pribadi", S="CONTOH-P0009"),
+     "Example row (CONTOH): delete the whole row"),
+    (dict(A="T contoh toqoo", D="Tukang", E="Orang pribadi", S="P0206", T="CONTOH BUDI"),
+     "Example row (CONTOH): delete the whole row"),
+    (dict(A="T contoh note", D="Tukang", E="Orang pribadi", R="contoh - hapus", S="P0207"),
+     "Example row (CONTOH): delete the whole row"),
+    # new in version 2: values pasted past the dropdowns
+    (dict(A="T KTP", C="Jl A", D="Tukang", E="Orang pribadi", F="KTP", G="3200000000000002", S="P0300"),
+     "Jenis identitas not in list"),
+    (dict(A="T Faktur typo", D="Tukang", E="Orang pribadi", H="Faktur", S="P0301"), "Jenis nota biasa not in list"),
+    (dict(A="T Yes", D="Tukang", E="Orang pribadi", I="Yes", S="P0302"), "Terima komisi must be Ya or Tidak"),
+    (dict(A="T Grosir", D="Tukang", E="Orang pribadi", J="Grosir", S="P0303"), "Tingkat harga not in list"),
+    (dict(A="T Grosir2", D="Tukang", E="Orang pribadi", N="Grosir", S="P0304"), "Tingkat harga not in list"),
+    (dict(A="T tempo Y", D="Tukang", E="Orang pribadi", K="Y", S="P0305"), "Tempo boleh must be Ya or Tidak"),
+    (dict(A="T tempo Y2", D="Tukang", E="Orang pribadi", O="Iya", S="P0306"), "Tempo boleh must be Ya or Tidak"),
+    (dict(A="T limit text", D="Tukang", E="Orang pribadi", K="Ya", L="20 juta", M=30, S="P0307"),
+     "Limit must be whole rupiah, digits only"),
+    (dict(A="T limit neg", D="Tukang", E="Orang pribadi", O="Ya", P=-5, Q=30, S="P0308"),
+     "Limit must be whole rupiah, digits only"),
+    (dict(A="T limit dec", D="Tukang", E="Orang pribadi", K="Ya", L=1000.5, M=30, S="P0309"),
+     "Limit must be whole rupiah, digits only"),
+    (dict(A="T days 0", D="Tukang", E="Orang pribadi", K="Ya", L=1000000, M=0, S="P0310"),
+     "Lama tempo must be 1 to 365 days"),
+    (dict(A="T days 400", D="Tukang", E="Orang pribadi", O="Ya", P=1000000, Q=400, S="P0311"),
+     "Lama tempo must be 1 to 365 days"),
+    (dict(A="T days text", D="Tukang", E="Orang pribadi", K="Ya", L=1000000, M="30 hari", S="P0312"),
+     "Lama tempo must be 1 to 365 days"),
+    (dict(A="T Badan NIK", C="Jl B", D="Kontraktor", E="Badan", F="NIK", G="3200000000000003", S="P0313"),
+     "Check: a Badan usually has an NPWP"),
+    (dict(A="T lower ok", D="tukang", E="orang pribadi", F="nik", G="3200000000000004", J="langganan", S="P0314"),
+     "OK"),
+    # re-check: 'contoh' in a real cashier note ('sample') is not the example marker
+    (dict(A="T note contoh", D="Tukang", E="Orang pribadi", R="Minta contoh warna dulu", S="P0315"), "OK"),
+]
+
+
+def fill(ws, start_row, rows):
+    for k, row in enumerate(rows):
+        for col, v in row[0].items():
+            ws[f"{col}{start_row + k}"] = v
+
+
+def run_lo(path):
+    subprocess.run(["soffice", f"-env:UserInstallation={PROFILE}", "--headless", "--convert-to",
+                    "csv:Text - txt - csv (StarCalc):44,34,76,1,,0,false,true,false,false,false,-1",
+                    "--outdir", TEST, path], check=True, capture_output=True, timeout=600)
+
+
+def read_csv(path):
+    with open(path, newline="", encoding="utf-8") as f:
+        return list(csv.reader(f))
+
+
+def check(data, header, start_row, rows, label, pos=1):
+    idx = data[0].index(header)
+    bad = 0
+    for k, row in enumerate(rows):
+        exp = row[pos]
+        if exp is None:
+            continue
+        got = data[start_row - 1 + k][idx]
+        ok = got == exp
+        bad += not ok
+        print(f"  {'ok ' if ok else 'BAD'} {label} row {start_row + k}: expected {exp!r} got {got!r}")
+    return bad
+
+
+def show_status(path):
+    for row in read_csv(path)[:20]:
+        if len(row) > 2 and row[2] != "":
+            print(f"  status: {row[0]} = {row[2]}")
+
+
+def show_examples(data, header, rows, label):
+    idx = data[0].index(header)
+    for r in rows:
+        print(f"  example {label} row {r}: {data[r - 1][0]!r} -> {data[r - 1][idx]!r}")
+
+
+bad = 0
+wb = load_workbook(os.path.join(SRC, "templat-barang.xlsx"))
+fill(wb["Barang"], 5, B_ROWS)
+fill(wb["Satuan & Harga"], 7, S_ROWS)
+for ref, v in DAFTAR_ADD.items():
+    wb["Daftar"][ref] = v
+p = os.path.join(TEST, "test-barang.xlsx")
+wb.save(p)
+run_lo(p)
+bdata = read_csv(os.path.join(TEST, "test-barang-Barang.csv"))
+sdata = read_csv(os.path.join(TEST, "test-barang-Satuan & Harga.csv"))
+show_examples(bdata, "Cek (otomatis)", range(2, 5), "Barang")
+show_examples(sdata, "Cek (otomatis)", range(2, 7), "Satuan")
+bad += check(bdata, "Cek (otomatis)", 5, B_ROWS, "Barang")
+bad += check(sdata, "Cek (otomatis)", 7, S_ROWS, "Satuan")
+print("  Toko (otomatis):")
+bad += check(sdata, "Toko (otomatis)", 7, S_ROWS, "Satuan Toko", pos=2)
+show_status(os.path.join(TEST, "test-barang-Petunjuk.csv"))
+
+wb = load_workbook(os.path.join(SRC, "templat-pelanggan.xlsx"))
+fill(wb["Pelanggan"], 4, P_ROWS)
+p = os.path.join(TEST, "test-pelanggan.xlsx")
+wb.save(p)
+run_lo(p)
+pdata = read_csv(os.path.join(TEST, "test-pelanggan-Pelanggan.csv"))
+show_examples(pdata, "Cek (otomatis)", range(2, 4), "Pelanggan")
+bad += check(pdata, "Cek (otomatis)", 4, P_ROWS, "Pelanggan")
+show_status(os.path.join(TEST, "test-pelanggan-Petunjuk.csv"))
+n = sum(1 for _, e in B_ROWS) + sum(1 for r in S_ROWS if r[1] is not None) + sum(1 for r in S_ROWS if r[2] is not None) \
+    + len(P_ROWS)
+print("CHECKED:", n, "FAILURES:", bad)
+sys.exit(1 if bad else 0)
