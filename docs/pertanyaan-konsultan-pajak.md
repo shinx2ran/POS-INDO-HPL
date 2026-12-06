@@ -21,6 +21,7 @@ Anggapan sementara: sejak hari pertama jualan di Januari 2027.
 
 **2. Omzet pribadi pemilik melewati Rp 4,8 miliar pada 2026. Apakah NPWP pribadi wajib dikukuhkan PKP mulai 2027, walaupun toko utama pindah ke CV?**
 Kalau ya, toko kedua juga memungut PPN.
+Rencana kami: selama Januari 2027 toko kedua masih berjualan lewat Toqoo dengan nota lama tanpa PPN, lalu pindah ke aplikasi baru pada 1 Februari 2027. Apakah itu boleh?
 Anggapan sementara: toko kedua non-PKP, nota tanpa PPN.
 
 **3. Tukang dan kontraktor yang membeli untuk pekerjaannya: perlu faktur pajak dengan NIK atau NPWP, atau cukup nota eceran?**
@@ -39,7 +40,7 @@ Kira-kira 1 dari 10 nilai rupiah tidak bisa memenuhi semua rumus sekaligus dalam
 
 Untuk sekitar 90% nilai, kedua cara memberi angka yang sama. Contoh: Rp 4.820.000 memberi harga jual 4.342.342, DPP nilai lain 3.980.480 dan PPN 477.658 dengan cara mana pun.
 
-Pertanyaannya: angka mana yang harus mengalah, dan bolehkah selisih Rp 1 ditampilkan sebagai pembulatan di nota dan di faktur?
+Pertanyaannya: angka mana yang harus mengalah, dan bolehkah selisih itu ditampilkan sebagai pembulatan di nota dan di faktur? Selisihnya Rp 1 per baris, bisa plus atau minus. Pada nota Faktur pajak dengan beberapa baris, jumlahnya bisa Rp 2 atau lebih.
 Anggapan sementara: Cara B, dengan baris pembulatan.
 
 **5. PPN dihitung per baris barang atau dari total nota?**
@@ -47,7 +48,8 @@ Hasilnya bisa berbeda Rp 1 atau lebih. Contoh nota tiga baris (2.980.000 + 770.0
 Anggapan sementara: nota Faktur pajak dihitung per baris, lalu dijumlah. Nota eceran dihitung dari total nota.
 
 **6. Nomor dan isi nota eceran.**
-Usulan pola nomor: awalan per toko, lalu tahun-bulan-tanggal, lalu nomor urut harian, misalnya `INV-270102-014`. Nomor urut mulai lagi dari 001 setiap hari. Nota pengganti memakai nomor lama ditambah `-K`. Buku nota kertas (dipakai saat internet mati) punya seri nomor cetak sendiri.
+Usulan pola nomor: awalan per toko, lalu tahun-bulan-tanggal, lalu nomor urut harian, misalnya `INV-270102-014`. Nomor urut mulai lagi dari 001 setiap hari. Buku nota kertas (dipakai saat internet mati) punya seri nomor cetak sendiri.
+Nota pengganti memakai nomor lama ditambah `-K`, tetapi bertanggal hari koreksi dibuat, yang bisa jatuh di bulan berikutnya. Apakah itu boleh, atau nota pengganti harus memakai nomor baru dari tanggalnya sendiri?
 Apakah pola ini, dan isi nota (nama, alamat, NPWP penjual, barang, harga, potongan, PPN, kode, nomor seri, tanggal), sudah memenuhi PER-11/PJ/2025 beserta perubahannya?
 Anggapan sementara: dipakai seperti usulan.
 
@@ -57,66 +59,72 @@ Anggapan sementara: ya.
 **8. Penjualan ke instansi pemerintah, sekolah, pemerintah desa atau BUMN, kalau ada: bagaimana notanya dibuat?**
 Anggapan sementara: tidak ada penjualan seperti itu.
 
+**9. Penjualan ke proyek interior milik pemilik sendiri dengan harga modal: dasar PPN-nya harga yang ditagih atau harga pasar? Perlu faktur pajak?**
+Anggapan sementara: nota eceran dengan harga yang disetujui pemilik.
+
 ## B. Paling lambat Senin, 28 Desember 2026
 
-Jawaban kelompok ini menentukan apa yang dimuat ke aplikasi pada 1 Januari 2027.
+Jawaban kelompok ini menentukan apa yang dimuat ke aplikasi pada 1 Januari 2027 dan aturan hitung yang terkunci di setiap nota mulai 2 Januari 2027.
 
-**9. Stok yang ada sekarang: masuk ke CV dengan cara apa (setoran modal atau penjualan), dengan nilai berapa, dan dengan dokumen apa?**
+**10. Stok yang ada sekarang: masuk ke CV dengan cara apa (setoran modal atau penjualan), dengan nilai berapa, dan dengan dokumen apa?**
 Anggapan sementara: dihitung fisik 31 Desember 2026 dengan Harga Modal dari Toqoo. Aplikasi mencetak daftar stok awal per toko (jumlah x harga modal, total) untuk ditandatangani.
 
-**10. Nota tempo 2026 yang belum lunas dan utang ke supplier dari toko lama (NPWP pribadi): tetap milik pribadi atau pindah ke CV?**
+**11. Nota tempo 2026 yang belum lunas dan utang ke supplier dari toko lama (NPWP pribadi): tetap milik pribadi atau pindah ke CV?**
 Uang pelunasannya masuk laci dan rekening siapa?
 Anggapan sementara: dimuat sebagai "piutang awal" tanpa PPN, di luar penjualan 2027, dilaporkan terpisah.
 
-**11. Barang yang dijual Desember 2026 lalu diretur Januari 2027: dicatat di pembukuan siapa?**
+**12. Barang yang dijual Desember 2026 lalu diretur Januari 2027: dicatat di pembukuan siapa?**
 Anggapan sementara: pengembalian uang dicatat sebagai kas keluar, barang masuk lewat penyesuaian stok, keduanya diberi tanda.
+
+**13. Uji konverter DJP.**
+Saya akan mengirim satu file contoh pada pertengahan Desember. Mohon dijalankan di konverter XML milik DJP (program Windows) dan kabari hasilnya sebelum 28 Desember, terutama untuk baris bernilai Rp 5.000 pada pertanyaan 4. Hasil ini menentukan aturan pembulatan sebelum nota pertama, karena nota yang sudah disimpan tidak bisa diubah.
+Anggapan sementara: kalau belum diuji, Cara B pada pertanyaan 4 tetap dipakai.
 
 ## C. Paling lambat Sabtu, 9 Januari 2027
 
-**12. Tagihan ongkos angkut SPIL: ada PPN yang bisa dikreditkan?**
+**14. Tagihan ongkos angkut SPIL: ada PPN yang bisa dikreditkan?**
 Anggapan sementara: dicatat sesuai tagihan, belum dikreditkan sampai ada jawaban.
 
-**13. Retur, koreksi atau pembatalan nota eceran dari bulan sebelumnya: bolehkah PPN dikurangi, dan dengan dokumen apa?**
-Anggapan sementara: PPN tidak dikurangi.
+**15. Retur, koreksi atau pembatalan nota eceran.**
+(a) Di bulan yang sama: bolehkah penjualan dan PPN bulan itu langsung dikurangi?
+(b) Dari bulan sebelumnya: bolehkah PPN dikurangi, dan dengan dokumen apa?
+Anggapan sementara: (a) ya, dikurangi; (b) PPN tidak dikurangi.
 
-**14. Koreksi atau pembatalan nota yang sudah dibuatkan faktur pajak: faktur pajak pengganti atau pembatalan? Siapa yang mengerjakannya di Coretax?**
+**16. Koreksi atau pembatalan nota yang sudah dibuatkan faktur pajak: faktur pajak pengganti atau pembatalan? Siapa yang mengerjakannya di Coretax?**
 Anggapan sementara: aplikasi hanya membuat tugas pengingat dan menyimpan nomor serta tanggalnya. Aplikasi tidak mengirim apa pun ke Coretax.
 
-**15. Uang muka dari pembeli sebelum barang dikirim: bagaimana PPN-nya, terutama untuk nota Faktur pajak?**
+**17. Uang muka dari pembeli sebelum barang dikirim: bagaimana PPN-nya, terutama untuk nota Faktur pajak?**
 Anggapan sementara: fitur uang muka menunggu jawaban ini.
 
 ## D. Paling lambat Sabtu, 30 Januari 2027
 
 Dibutuhkan untuk ekspor faktur pertama. Faktur Januari harus diunggah paling lambat sekitar 19-20 Februari 2027.
 
-**16. Penjualan eceran di SPT Masa PPN: satu baris per nota, atau satu baris untuk sebulan?**
+**18. Penjualan eceran di SPT Masa PPN: satu baris per nota, atau satu baris untuk sebulan?**
 Anggapan sementara: aplikasi bisa membuat keduanya.
 
-**17. Kode satuan DJP untuk batang, keping, kaleng dan dus, serta kode barang untuk kategori utama (HPL, plywood, PVC board, lem, hardware).**
+**19. Kode satuan DJP untuk batang, keping, kaleng dan dus, serta kode barang untuk kategori utama (HPL, plywood, PVC board, lem, hardware).**
 Anggapan sementara: dikosongkan dulu.
 
-**18. Pembeli yang fakturnya memakai NIK kabarnya tidak bisa membuat nota retur di Coretax. Apakah sebaiknya pelanggan faktur didaftarkan dengan NPWP 16 digit kalau punya?**
+**20. Pembeli yang fakturnya memakai NIK kabarnya tidak bisa membuat nota retur di Coretax. Apakah sebaiknya pelanggan faktur didaftarkan dengan NPWP 16 digit kalau punya?**
 Anggapan sementara: ya.
 
-**19. Batas unggah faktur pajak: tanggal 20 bulan berikutnya? Kalau tanggal 20 jatuh pada hari Sabtu (20 Februari 2027), apakah tetap tanggal 20?**
+**21. Batas unggah faktur pajak: tanggal 20 bulan berikutnya? Kalau tanggal 20 jatuh pada hari Sabtu (20 Februari 2027), apakah tetap tanggal 20?**
 Anggapan sementara: dianggap Jumat, 19 Februari 2027.
-
-**20. Uji konverter DJP.**
-Saya akan mengirim satu file contoh. Mohon dijalankan di konverter XML milik DJP (program Windows) dan kabari hasilnya, terutama untuk baris bernilai Rp 5.000 pada pertanyaan 4. Lebih cepat lebih baik.
 
 ## E. Paling lambat Senin, 8 Februari 2027
 
 Dibutuhkan untuk PPh 21 masa Januari (setor 15 Februari, lapor 22 Februari 2027).
 
-**21. Komisi ke pelanggan dan tukang: PPh 21 terutang di bulan penjualan atau di bulan komisi dibayar? Bagaimana kalau penerimanya badan usaha?**
+**22. Komisi ke pelanggan dan tukang: PPh 21 terutang di bulan penjualan atau di bulan komisi dibayar? Bagaimana kalau penerimanya badan usaha?**
 Anggapan sementara: bulan pembayaran. Komisi ke badan usaha ditahan dulu sampai ada jawaban.
 
-**22. Bukti potong komisi (BP21): apakah kode objek pajak 21-100-23 sudah tepat?**
+**23. Bukti potong komisi (BP21): apakah kode objek pajak 21-100-23 sudah tepat?**
 NIK kelihatannya wajib diisi. Apakah tarif 20% lebih tinggi untuk penerima tanpa NIK atau NPWP masih mungkin terjadi dalam praktik?
 Anggapan sementara: penerima komisi wajib punya NIK atau NPWP.
 
-**23. Komisi atas barang yang dijual toko kedua (NPWP pribadi): siapa yang membayar dan memotong pajaknya?**
+**24. Komisi atas barang yang dijual toko kedua (NPWP pribadi): siapa yang membayar dan memotong pajaknya?**
 Anggapan sementara: dicatat di nota, belum dibukukan dan belum dibayar.
 
-**24. Arsip 10 tahun: apakah CV dan NPWP pribadi masing-masing perlu arsip sendiri?**
+**25. Arsip 10 tahun: apakah CV dan NPWP pribadi masing-masing perlu arsip sendiri?**
 Anggapan sementara: satu arsip per toko.
