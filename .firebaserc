@@ -1,7 +1,7 @@
 {
   "projects": {
     "default": "demo-pos",
-    "latihan": "ISI-ID-PROYEK-LATIHAN-PADA-JOB-1",
-    "produksi": "ISI-ID-PROYEK-PRODUKSI-PADA-JOB-1"
+    "latihan": "indo-hpl-pos-latihan",
+    "produksi": "kasir-toko-ih"
   }
 }
