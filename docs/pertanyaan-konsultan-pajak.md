@@ -26,7 +26,8 @@ Anggapan sementara: sejak 1 Januari 2027.
 **2. Omzet usaha pribadi pemilik melewati Rp 4,8 miliar pada 2026 (sekitar pertengahan September). Apakah NPWP pribadi wajib dikukuhkan sebagai PKP mulai 2027, walaupun toko utama pindah ke CV dan yang tersisa hanya toko kedua (kira-kira 11% dari omzet sekarang)?**
 Kalau ya, toko kedua juga memungut PPN.
 Salah satu pilihan kami: selama Januari 2027 toko kedua masih berjualan lewat Toqoo dengan nota lama (atas nama toko lama, tanpa PPN), lalu pindah ke aplikasi baru pada 1 Februari 2027. Apakah itu boleh?
-Anggapan sementara: toko kedua non-PKP, nota tanpa PPN.
+Mulai 1 Februari 2027 barang toko kedua dijual di kasir yang sama dengan barang CV. Setiap barang hanya milik satu pihak; tidak ada barang yang dijual oleh keduanya. Kalau satu pembeli membeli barang CV dan barang toko kedua sekaligus, aplikasi membuat dua nota: nota CV dengan PPN dan nota toko kedua tanpa PPN, masing-masing dengan nama penjual, nomor dan pembayaran sendiri (tunai ke laci masing-masing, transfer ke rekening masing-masing). Laporan dan file pajak CV hanya berisi nota CV. Apakah cara ini boleh? Apakah barang toko kedua perlu dipajang terpisah di dalam toko?
+Anggapan sementara: toko kedua non-PKP, nota tanpa PPN; satu keranjang belanja menjadi dua nota.
 
 **3. Tukang dan kontraktor yang membeli untuk pekerjaannya: perlu faktur pajak dengan NIK atau NPWP, atau cukup nota eceran?**
 Anggapan sementara: nota eceran, kecuali pembeli meminta faktur pajak.
