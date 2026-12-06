@@ -1,6 +1,6 @@
 // Exhaustive check over every T = 1..5,000,000 for both orders (spec 3.2, 10.1 menyeluruh.test.ts).
-// The checksums are asserted as literals here and in db/tests/hitung-silang.test.ts, so the two sides
-// cannot drift together (review finding). They were also recomputed independently by the reviewer:
+// The checksums are written out as literals here and, separately, in db/tests/hitung-silang.test.ts,
+// so the two sides cannot drift together (review finding). They were also recomputed independently by the reviewer:
 // Coretax 94069088753756, brief 94069088933940. The test still emits test/checksum.json (spec 10.1) as a
 // report; nothing reads it.
 import fs from "node:fs";
@@ -10,9 +10,9 @@ import { describe, expect, it } from "vitest";
 import { pecahPpn } from "../src/index.ts";
 import { pajakDasar } from "./acak.ts";
 
-export const BATAS = 5_000_000;
+const BATAS = 5_000_000;
 /** Σ (3·HJ + 5·DPP + 7·PPN + 11·P) over T = 1..5,000,000 (tarif 1200, 11/12). */
-export const CHECKSUM = { urutan_coretax: "94069088753756", urutan_brief: "94069088933940" } as const;
+const CHECKSUM = { urutan_coretax: "94069088753756", urutan_brief: "94069088933940" } as const;
 const BERKAS = path.join(path.dirname(fileURLToPath(import.meta.url)), "checksum.json");
 
 describe("menyeluruh T = 1..5,000,000", () => {

@@ -25,13 +25,13 @@ import {
   pajakDasar,
   pembelianAcak,
 } from "../../packages/hitung/test/acak.ts";
+import { type DbUji, jalankan, siapkanDbUji } from "./hitung-bantu.ts";
 
 // Written out here and, separately, in packages/hitung/test/menyeluruh.test.ts (not imported, not read
 // from the generated checksum.json): test:db needs no earlier test:hitung run, and the two sides cannot
 // drift together (review finding). Σ (3·HJ + 5·DPP + 7·PPN + 11·P) over T = 1..5,000,000.
 const BATAS = 5_000_000;
 const CHECKSUM = { urutan_coretax: "94069088753756", urutan_brief: "94069088933940" } as const;
-import { type DbUji, jalankan, siapkanDbUji } from "./hitung-bantu.ts";
 
 let db: DbUji;
 beforeAll(async () => {
