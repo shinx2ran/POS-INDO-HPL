@@ -139,5 +139,6 @@ Anggapan sementara: penerima komisi wajib punya NIK atau NPWP.
 **24. Komisi atas barang yang dijual toko kedua (NPWP pribadi): siapa yang membayar dan memotong pajaknya?**
 Anggapan sementara: dicatat di nota, belum dibukukan dan belum dibayar.
 
-**25. Arsip 10 tahun: apakah CV dan NPWP pribadi masing-masing perlu arsip sendiri?**
-Anggapan sementara: satu arsip per toko.
+**25. Arsip 10 tahun: apakah CV dan NPWP pribadi masing-masing perlu arsip sendiri? Dan di mana database-nya boleh berada?**
+Database aplikasi direncanakan di pusat data Google di Jakarta. Setiap bulan salinan lengkap (nota, baris nota, pembayaran, mutasi stok dan kas, berkas pajak yang dikirim, dan cadangan database) disimpan di alamat masing-masing toko dan bisa langsung dibuka saat pemeriksaan. Apakah itu sudah memenuhi Pasal 28 ayat (4) dan ayat (11) UU KUP serta PMK 81/2024? Apakah database di luar Indonesia (misalnya Singapura) dengan salinan bulanan yang sama juga memenuhi, atau database-nya sendiri harus di Indonesia?
+Anggapan sementara: satu arsip per toko, disimpan di toko itu; database tetap di Jakarta.
