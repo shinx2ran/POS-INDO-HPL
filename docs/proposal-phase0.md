@@ -7,9 +7,9 @@ Prepared 5 Dec 2026 from the build brief (`docs/pos-app-build-brief-2026-12.md`)
 | Area | First draft | Now |
 |---|---|---|
 | Closing the day | Kas harian could not record cash leaving the drawer for expenses, cash purchases or prive, so the day could not close | Cash in and cash out, each with a kind, are in Phase 1 |
-| Proof before go-live | The side-by-side run started before the features it needs were built | Re-ordered, with a decision point on Wed 30 Dec |
+| Proof before go-live | The side-by-side run started before the features it needs were built | Re-ordered. Two past weeks of Toqoo sales are replayed through the app, a checkpoint on Sun 20 Dec, and a decision point on Wed 30 Dec |
 | PPN rounding | Keep the brief's rule, test it in February | A rule chosen before 2 Jan, because saved notas can never be edited |
-| Saving path | Two routes | Three routes tested in a trial week; the one that uses no Preview feature is preferred |
+| Saving path | Two routes | Three routes tested in a trial week; the one that needs neither a Preview feature nor a server function is preferred |
 | Monthly cost | About Rp 246,000 | About Rp 250,000 for production. Budget about Rp 500,000 in the first quarter. If the load test fails: about Rp 720,000 for production, about Rp 960,000 with the practice copy |
 | Second store | Starts the same day | My recommendation: the CV first, the second store on 1 Feb, if the consultant's answer allows it. Your call, section 9 |
 | Records | The nota pointed to the item and the customer | The nota keeps the words it printed. Unpaid 2026 notas are kept apart as "Piutang awal" |
@@ -19,7 +19,7 @@ How sure each statement is:
 
 - **[Decided]** your answer or instruction
 - **[Checked]** read in a current source and confirmed by a second, independent pass
-- **[Ran]** tried on the local Firebase emulator on 5 Dec 2026, with small test routines on PostgreSQL 16. Not yet on a real Google project, where the database will be PostgreSQL 18
+- **[Ran]** tried on the Firebase emulator (Google's test copy of the service, running on my build machine and not on Google's servers) on 5 Dec 2026, with small test routines on PostgreSQL 16. Not yet on a real Google project, where the database will be PostgreSQL 18
 - **[Read]** read in a current source, but a second pass could not confirm it first-hand, or it can only be settled on a real Google project
 - **[Proposed]** my recommendation, waiting for your yes or no
 - **[Open]** needs an answer from you or the tax consultant
@@ -30,10 +30,10 @@ Two words used throughout: **production** is the real shop's app and data. The *
 
 ## 1. What I need from you
 
-1. **Approve or change** the four proposals: how the app is put together (section 3), the data model (section 5), the calculation rules (section 6) and the Phase 1 plan (section 8).
+1. **Approve or change** the proposals: how the app is put together (section 3), the database set-up and its monthly cost (section 4), the data model (section 5), the calculation rules (section 6), the answers to the mockup's gaps (section 7) and the Phase 1 plan (section 8).
 2. **Answer the seven questions in section 9A.** They have no safe silent default. The questions in 9B have defaults; if you say nothing, I use them.
 3. **Do the setup jobs in section 10.** Each has a date. Job 1 can start today.
-4. **Forward the consultant page** (`docs/pertanyaan-konsultan-pajak.md`, in Indonesian; summary in section 11). Nine of its questions change what is printed on 2 Jan.
+4. **Forward the consultant page today, or on Mon 7 Dec at the latest** (`docs/pertanyaan-konsultan-pajak.md`, in Indonesian; summary in section 11). Its first nine answers are due Mon 14 Dec and change what is printed on 2 Jan, so the consultant needs the whole week.
 
 ## 2. Your Phase 0 answers
 
@@ -110,12 +110,12 @@ The server function is needed in every case for one job: a PIN must be checked o
 
 **Sign-in, roles and PIN.** Each person gets an own account that you create, with a password. Every user also has a 6-digit PIN, stored only as a scrambled value in a separate record that no screen can read. Each cashier signs in on the counter PC once with the password; after that, a cashier taps their name and types the PIN to unlock the screen or to take over from a colleague, so every nota and every closing carry the right person. Tapping a name works only for Kasir and Kasir Senior; you and the consultant always sign in with the password. For you and the senior cashier the PIN also approves a request. A PIN never signs anyone in on a new device; that needs the password. The idle lock time is a setting (default 5 minutes). Wrong PIN tries on an approval are counted against the person at the till who is asking: 5 wrong tries lock that person's requests for 15 minutes. So a cashier cannot lock your PIN by guessing. Wrong tries at the lock screen are counted per device: 5 wrong tries stop PIN take-over on that device for 15 minutes, and the password still works. Every try is logged. An approval request expires after 30 minutes. Four roles: Pemilik, Kasir Senior, Kasir, Konsultan (lihat saja). [Proposed]
 
-**Two stores.** One app, a switch in the top bar. Every nota, stock record and cash record belongs to one store. Customers are entered once and can be used by both stores, but tempo terms, limits and balances are kept per store, because the stores are two legal entities. This is the one place I depart from the brief's "every record belongs to one store"; say so if you would rather keep two separate customer lists. Whether a store charges PPN is a setting with a start date, so the consultant's answer on your personal NPWP can change it without rebuilding anything. [Proposed]
+**Two stores.** One app, a switch in the top bar. Every nota, stock record and cash record belongs to one store. Customers are entered once and can be used by both stores, but tempo terms, limits and balances are kept per store, because the stores are two legal entities. This is the one place I depart from the brief's "every record belongs to one store"; question 9B-22 asks whether you would rather keep two separate customer lists. Whether a store charges PPN is a setting with a start date, so the consultant's answer on your personal NPWP can change it without rebuilding anything. [Proposed]
 
 **The trial week: what must be proven on a real Google project before screens are built.** Tue 8 to Fri 11 Dec, beside the calculation-rule work, which needs no Google project. It cannot start until setup jobs 1 and 2 are done.
 
 - By Wed 9 Dec: which of the three saving routes the real service accepts; a 60-line nota sent as one piece; how a refused save appears in the app; two saves at the same instant with the real numbering routine.
-- By Fri 11 Dec: the store-membership checks on the real service; the server function's wake-up time; live updates, including a screen left open for over an hour; a schema change with the hand-written rules in place; the deploy pipeline end to end; backups switched on and one restore; a load test that fixes the database size; and, with your help at the counter PC (job 3), save time over the shop's connection and a test nota printed on your printer through the normal print window. Printing without the window follows with job 9.
+- By Fri 11 Dec: the store-membership checks on the real service; the server function's wake-up time; live updates, including a screen left open for over an hour; a schema change (adding a column to a table) with the hand-written rules in place; the deploy pipeline (the automatic route by which my changes reach Google, section 4) end to end; backups switched on and one restore; a load test that fixes the database size; and, with your help at the counter PC (job 3), save time over the shop's connection and a test nota printed on your printer through the normal print window. Printing without the window follows with job 9.
 
 ## 4. The database on SQL Connect
 
@@ -189,7 +189,7 @@ Ground rules: [Proposed]
 | | Pengguna and keanggotaan toko | Account, name, role per store, active or not |
 | | Rahasia pengguna | PIN (scrambled), wrong-try counter, locked until. No screen can read it. |
 | | Penghitung nota | The last number used, per store and day |
-| Barang | Barang | Code, name, category, base unit, thickness, sheet size, volume per unit (5 decimals), main supplier, minimum stock, DJP goods code, active or not |
+| Barang | Barang | Code, name, category, base unit, thickness, sheet size, volume per unit (5 decimals), main supplier (typed as a name in Phase 1, linked to the Supplier record in Phase 2), minimum stock, DJP goods code, active or not |
 | | Satuan jual | The units an item is sold in and how many base units each holds, for example 1 dus = 15 batang, with the DJP unit code |
 | | Harga | Price including PPN per item, unit and tier (Standar, Tukang, Langganan), with who changed it and when. The newest row is the current price. |
 | Relasi | Pelanggan | Name, phone, address, type (Langganan, Tukang, Kontraktor, Internal), person or company, identity type (NPWP, NIK, passport, other) and number, usual nota type (Eceran or Faktur pajak), a note shown on Kasir, receives commission (needs a 16-digit NIK or NPWP), commission account, PTKP status (may stay empty until Phase 3). A built-in "Umum" customer. |
@@ -203,7 +203,7 @@ Ground rules: [Proposed]
 | Stok | Lapisan stok | One layer per receipt of goods: quantity in, quantity left, cost per unit, date. Phase 1 fills these from the opening stock list. |
 | | Mutasi stok | Every movement in or out, with the layer it used, its cost, and its cause: sale, Koreksi, Batalkan, opening load, adjustment. A sale below zero is marked open. |
 | Uang | Sesi kas | Per store drawer: opened by and when, float, closed by and when, expected, counted, difference, note |
-| | Mutasi uang | Every movement of money in the drawer or the bank account, with its kind (penjualan tunai, pelunasan tempo, pelunasan piutang awal, kas masuk lain, pengembalian, biaya, pembelian tunai, prive, komisi dibayar, kas keluar lain, setoran bank) and what caused it. Tempo balances are worked out from notas and payments, never typed. |
+| | Mutasi uang | Every movement of money, each marked laci (drawer) or rekening (bank account), with its kind (penjualan, pelunasan tempo, pelunasan piutang awal, kas masuk lain, pengembalian, biaya, pembelian tunai, prive, komisi dibayar, kas keluar lain, setoran bank) and what caused it. Tempo balances are worked out from notas and payments, never typed. |
 | Kontrol | Permintaan aksi | Every request a device sent, with its key and the answer it got. This is what stops a double save. |
 | | Permintaan persetujuan | One added row when someone asks (who, what for, the reason, the money difference) and one added row for the decision (who approved or refused, when, at the counter or from a phone). Neither is edited. |
 | | Log audit | Who did what, when, to which record, with the before and after |
@@ -223,7 +223,7 @@ Ground rules: [Proposed]
 | Manual price on a line | asks | approves with PIN | approves |
 | Nota discount above the free limit you set | asks | approves with PIN | approves |
 | A cheaper price tier than the customer's own | asks | approves with PIN | approves |
-| Tempo above the limit, or to an overdue customer, for one nota | blocked, asks | approves with a reason | approves |
+| Tempo above the limit, or to an overdue customer, for one nota | blocked, asks | approves with PIN and a reason | approves |
 | Cash out of the drawer above a limit you set | asks | approves with PIN | approves |
 | Entering a paper nota afterwards | asks | approves with PIN | approves |
 | Stock adjustment | no | asks | approves |
@@ -231,7 +231,7 @@ Ground rules: [Proposed]
 | Price list, users, settings | no | no | yes |
 | Seeing cost and margin | no | no | yes |
 
-The amount compared with the Rp 3,000,000 limit: for Koreksi the larger of the old and the new nota total, for Batalkan the nota total. Every approval, every nota discount and every cash-out entry appears in that day's cash closing.
+The amount compared with the Rp 3,000,000 limit: for Koreksi the larger of the old and the new nota total; for Batalkan, a manual price, a discount, a cheaper tier, a tempo override and a paper nota, the nota total; for cash out, the amount of the entry. Every approval, every nota discount and every cash-out entry appears in that day's cash closing.
 
 ## 6. Calculation rules
 
@@ -241,7 +241,7 @@ All nine fixtures in the brief were recomputed and come out as written. Six thin
 
    This has to be chosen before 2 Jan, not at the first export, because a saved nota can never be edited. **Proposed default ("Coretax order"):** harga jual = amount x 100/111; DPP nilai lain = harga jual x 11/12; PPN = 12% x DPP nilai lain; each rounded to whole rupiah, half up. Where harga jual + PPN then differs from the amount paid, which is never by more than Rp 1 per amount, that rupiah is stored and printed as "pembulatan". The customer's total never changes. Reason: the second check on the Coretax research advises not to count on Coretax accepting a PPN that is not 12% of the DPP nilai lain. The rule is a setting, so the consultant's answer can still change it up to 1 Jan. [Open, consultant]
 
-   Two tests come early, not in February. As soon as DJP's templates arrive (section 10), a Rp 5,000 row goes through DJP's own converter; that is a Windows program I cannot run, so you or the consultant run it with a file I supply, by Mon 28 Dec, so the result is known at the decision on Wed 30 Dec. And in the first week of January one real faktur is imported into the CV's Coretax as a draft.
+   Two tests come early, not in February. As soon as DJP's templates arrive (section 10), I prepare a file with two Rp 5,000 rows, one worked out by each rule. DJP's converter is a Windows program I cannot run, so you or the consultant run it and, if the CV's Coretax account is already active, import the result as a draft and delete it again, by Mon 28 Dec, so the result is known at the decision on Wed 30 Dec. What it can show: if the converter or Coretax refuses the brief's row, the Coretax order is confirmed. If both rows pass the converter and no draft import was possible, nothing is proven and the default stands untested. The second test: in the first week of January the consultant imports one real faktur into the CV's Coretax as a draft (job 13).
 
 2. **Per line or on the nota total.** The Coretax faktur file is per line; the retail file is per nota. Adding up per line gives a different PPN than working on the total. In a test with made-up notas of 1 to 8 lines, a bit over a third differed, nearly always by Rp 1, occasionally by Rp 2 or 3, and the gap can grow with the number of lines: six lines of Rp 5,000 give 2,970 added up per line against 2,973 on the total under the brief's rule. The mockup's sample nota shows it: its three lines add up to PPN 477,657, its total gives 477,658. Proposed: a Faktur pajak nota is worked out per line and its totals are the sums. An Eceran nota is worked out on its total, and the difference is put on the largest line so the lines add up to the nota. On a Faktur pajak nota every line has the 1-in-10 chance of a Rp 1 pembulatan, so about 1 in 4 three-line fakturs (27%) and 2 in 5 five-line fakturs (41%) will have one. These rupiahs add up over the lines and can be plus or minus, so a Faktur pajak nota can show a pembulatan of Rp 2 or more (about 1 in 25 five-line fakturs). [Open, consultant]
 
@@ -321,41 +321,44 @@ The mockup was read screen by screen. These points affect Phase 1; each has a pr
 - If the export has nota lines: I replay each day's export through the same saving routine for the arithmetic proof, and the cashiers key about 10 notas a day for training.
 - If it does not: someone keys the day's 30 to 50 notas after closing, about an hour a day. Question 9A-6 asks who.
 
-**Timeline.** It assumes approval by Mon 7 Dec. The first selling day does not move; a late job shortens the side-by-side run or means starting on paper notas.
+**Proof on past days.** If the export has nota lines, I do not wait for 24 Dec. From the day saving works (about Sun 20 Dec) I replay two full past weeks of Toqoo sales, Mon 30 Nov to Sat 12 Dec, through the same saving routine, at the prices Toqoo sold at, and compare each day's sales per payment method with Toqoo's own report. That gives the brief's two weeks of correct days for the arithmetic. The counted days then only have to prove the drawer and your staff's handling.
+
+**Timeline.** It assumes approval by Mon 7 Dec. The first selling day does not move; a late job shortens the side-by-side run or means starting on paper notas. Your dated jobs are in section 10. The right-hand column below shows only what you see or do together with me on those days.
 
 | When | I build | You see or do |
 |---|---|---|
-| Sat 5 to Mon 7 Dec | Guide for job 2 and the Excel templates sent on the day you approve | Approve; answer 9A; start job 1 (steps in section 10) |
+| Sat 5 to Mon 7 Dec | Guide for job 2 and the Excel templates sent on the day you approve | Approve; answer 9A; forward the consultant page; do job 1 (steps in section 10) |
 | Tue 8 to Fri 11 Dec | Trial week on the practice copy (section 3). Beside it: calculation rules with the fixtures as tests | On Thu 10 or Fri 11 Dec: open the test page I send on the counter PC and print it once (about 15 minutes). Then a short result note from me: saving route and database size are fixed |
 | By Sun 13 Dec | Tables and rules, sign-in and PIN, Pengaturan, Barang with import, Pelanggan with import | Your item list from the Toqoo export, in the practice copy |
-| By Sun 20 Dec | Kasir, saving, the printed nota, Riwayat, Kas harian with cash in and out, tempo payment, held notas | A nota printed on your printer; a day closed |
-| Mon 21 to Wed 23 Dec | Koreksi, Batalkan, approvals at the counter and from the phone, print list. Practice days: cashiers try the app, nothing is counted | Approving a correction from your phone |
-| Thu 24 to Wed 30 Dec | Counted days: Thu 24, Sat 26, Mon 28, Tue 29, Wed 30, and Fri 25 or Sun 27 if the shop is open. At most 5 to 7 days. Beside it: stock adjustment, paper nota entry, opening-load import, and a full rehearsal load into the practice copy from Toqoo's stock report and its list of unpaid tempo notas, timed and reconciled | Daily totals compared with Toqoo to the rupiah |
+| By Sun 20 Dec | Kasir, saving, the printed nota, Riwayat, Kas harian with cash in and out, tempo payment with kwitansi, held notas, error list, "Tidak ada koneksi" state. The options that need an approval (discount, manual price, cheaper tier, tempo over the limit, cash out above the limit) switch on with the approvals on 21 to 23 Dec | On Mon 14 or Tue 15 Dec you approve the drawing of the printed nota (it needs job 8). By Sun 20 Dec: a nota printed on your printer; a day closed |
+| Sun 20 Dec, evening | One line from me: has a nota been saved and printed, and a day closed, on the practice copy? From here the replay of two past weeks starts | If not, we decide that evening, not on 30 Dec: the cut list applies and Sat 2 Jan is planned on paper notas |
+| Mon 21 to Wed 23 Dec | Koreksi, Batalkan, approvals at the counter and from the phone, print list, printable price list, "sold below zero" list, audit list. The timed restore of the nightly outside copy (go-live check 3). Practice days: cashiers try the app, nothing is counted | Approving a correction from your phone |
+| Thu 24 to Wed 30 Dec | Counted days: Thu 24, Sat 26, Mon 28, Tue 29, Wed 30, and Fri 25 or Sun 27 if the shop is open. At most 5 to 7 days. Beside it: stock adjustment, paper nota entry, opening-load import, and a full rehearsal load into the practice copy from Toqoo's stock report and its list of unpaid tempo notas, timed and reconciled; and one shelf of about 50 items counted on the real count sheets, keyed into the real Excel and loaded, so the path from count sheet to load is rehearsed too | Daily totals compared with Toqoo to the rupiah |
 | By Mon 28 Dec | Production complete except quantities: items, January prices, customers, users and PINs, settings, printer, backups on and one nightly copy seen. Count sheets printed per store. The item list is frozen from here | You sign the sample prints |
-| Mon 28 to Wed 30 Dec | Dress rehearsal on production: real users and PINs, a nota from each device, printing from the PC and from a phone, a Koreksi with approval, closing the day. Then production is emptied and rebuilt by the pipeline | You approve a correction on the real system |
-| Wed 30 Dec, evening | I send the status of every go-live check | **You decide: start Sat 2 Jan, or paper notas on Sat and start Mon 4 Jan** |
-| Thu 31 Dec | | Stock count. One person keys counts into the prepared Excel as the sheets come in. After closing: Toqoo exports (job 11) |
-| Fri 1 Jan | Load stock, Piutang awal and float. Reconcile three totals: number of items, stock value against the count sheets, Piutang awal against Toqoo. One test nota saved, printed, corrected and cancelled. This test nota and its cancellation stay in the CV's books, dated 1 Jan, with no effect on sales or PPN; the consultant is told beforehand | You sign the opening-stock list |
+| Mon 28 to Wed 30 Dec | Dress rehearsal on production: real users and PINs, a nota from each device, printing from the PC and from a phone, a Koreksi with approval, closing the day. Then the rehearsal notas are removed: production is emptied and the same item, price, customer, user and settings files are loaded again by the pipeline. I tell you beforehand whether PINs survive this or must be set once more on Wed 30 Dec | You approve a correction on the real system |
+| Wed 30 Dec, evening | I send the status of go-live checks 1 to 7 and 9, with my recommendation | **You decide: (a) start Sat 2 Jan; (b) paper notas on Sat 2 Jan and start Mon 4 Jan; (c) paper notas until the failed checks pass, with a new date from me every two days** |
+| Thu 31 Dec | | Stock count, with the shop closed or open as you answered in 9A-6. One person keys counts into the prepared Excel as the sheets come in. After closing: Toqoo exports (job 11) |
+| Fri 1 Jan | Load stock, Piutang awal and float. Reconcile three totals: number of items, stock value against the count sheets, Piutang awal against Toqoo. One test nota saved, printed, corrected and cancelled. This test nota and its cancellation stay in the CV's books, dated 1 Jan, with no effect on sales or PPN; the consultant page tells the consultant beforehand. Go-live check 8 is reported by 18:00 | You sign the opening-stock list. **If the three totals do not reconcile by 18:00, Saturday is sold on paper notas and the load is finished on Sat and Sun for a Mon 4 Jan start** |
 | Sat 2 Jan | First selling day | |
-| Sat 2 to Sat 9 Jan | First-week watch (below). One real faktur imported into Coretax as a draft | |
+| Sat 2 to Sat 9 Jan | First-week watch (below). I prepare by hand the file for one real faktur | The consultant imports that file into the CV's Coretax as a draft and tells us the result (job 13) |
 | By about Sun 10 Jan | Pembelian and Supplier, settlement of sales below zero, entering the Coretax number on a nota | |
 | By about Sun 17 Jan | Stok opname, Retur, Utang & piutang, deposits | |
-| Sat 30 Jan to Mon 1 Feb | If you chose "CV first": the second store's nota drawing is signed and its paper book is at the counter by Mon 25 Jan. On Sun 31 Jan I load its stock, its float and its unpaid tempo notas from Toqoo, and reconcile the same three totals. First second-store nota on Mon 1 Feb | Count of panels and plafon PVC after the last closing of January; Toqoo exports; you sign the second store's opening-stock list |
+| Sat 30 Jan to Mon 1 Feb | If you chose "CV first": the second store's nota drawing is signed and its paper book is at the counter by Mon 25 Jan. On Sun 31 Jan I load its stock, its float and its unpaid tempo notas dated January 2027 from Toqoo (the 2026 notas were loaded on 1 Jan and are not loaded again), and reconcile the same three totals. First second-store nota on Mon 1 Feb | Count of panels and plafon PVC after the last closing of January; Toqoo exports; you sign the second store's opening-stock list |
 | By Sat 6 Feb | Faktur pajak export for Coretax | January fakturs must be uploaded and approved by the 20th; tax news sites report the date does not move for a weekend, so treat Fri 19 Feb as the deadline [Read, consultant to confirm] |
 | By Mon 8 Feb | Komisi sheet and the PPh 21 figure | PPh 21 for January: pay by Mon 15 Feb, file by Mon 22 Feb |
 | By Mon 22 Feb | Biaya, reports, PPN recap, month lock | PPN for January: by Mon 1 Mar |
 
-**Go-live checks.** I report on each on Wed 30 Dec.
+**Go-live checks.** I report on checks 1 to 7 and 9 on Wed 30 Dec, and on check 8 on Fri 1 Jan by 18:00. I will not recommend starting if check 2, 3 or 4 has failed.
 
 1. Fixtures 1, 2, 3 and 6, the ones Phase 1 uses, pass as automatic tests. The others exist as tests and wait for their phase.
 2. Two cashiers saving at once on the practice copy, with the real numbering and FIFO routine: no shared number, no lost stock.
 3. The nightly outside copy has been restored into a new database, the practice app pointed at it, one nota saved and printed, the routines and rules counted and found present, and the time written down.
-4. On at least 3 counted days, including the last two, sales per payment method and the expected drawer equal Toqoo's to the rupiah. For every other counted day the difference has a written cause that is not an app fault.
+4. The two replayed past weeks match Toqoo's sales per payment method to the rupiah, if Toqoo's export allows the replay. And on at least 3 counted days, including the last one, sales per payment method and the expected drawer equal Toqoo's to the rupiah. For every other counted day the difference has a written cause that is not an app fault.
 5. You have signed a printed sample of each: Eceran nota, Faktur pajak nota, replacement nota, a 30-line nota, kwitansi, closing summary, in the agreed number of copies. A phone has sent a nota to print.
 6. Each cashier has made, corrected and cancelled practice notas, received a tempo payment, recorded cash out, closed a day, and done the paper-nota drill.
 7. Pre-numbered paper nota books and a printed price list are at the counter.
 8. Production: backups on, settings checked, every device signed in, the counter PC prints, and after the load on 1 Jan the three opening totals reconcile.
-9. The consultant has answered the questions due 14 Dec and returned the converter result, or you have accepted the defaults, including the untested rounding rule, in writing.
+9. The consultant has answered the questions due 14 Dec and 28 Dec and returned the converter result, or you have accepted the defaults for the unanswered ones, including the untested rounding rule, in writing.
 
 **The first week, and when something breaks.** I cannot look into the live database from my build environment, so this is arranged beforehand:
 
@@ -364,12 +367,12 @@ The mockup was read screen by screen. These points affect Phase 1; each has a pr
 - The counter rule: if saving fails for 10 minutes, switch to paper notas and call you. A one-page counter card in Indonesian covers hotspot, restart and paper.
 - Google's alert emails go to you, with one line each from me on what to do.
 - An update never interrupts an open cart.
-- Keep a session open with me from Sat 2 to Sat 9 Jan.
+- From Sat 2 to Sat 9 Jan keep this chat open and write to me as soon as a code appears. I receive no alerts and cannot see the shop's system unless you write or I run the health check.
 - Keep the Toqoo login alive through January, for looking things up.
 
 **Paper notas are the fallback**, for an outage and for a late start. One pre-numbered book per store, with the content the consultant approves: the CV's with name, address, NPWP and "harga sudah termasuk PPN"; the second store's with its own name and no PPN wording. A paper nota is entered into the app before that day's closing where possible, otherwise into the next open cash session with its paper date and a flag. A price list printed from the app each week sits at the counter, because the app shows nothing without a connection.
 
-**Risk note, said plainly.** Four weeks with no fallback to Toqoo is tight. The brief asks for two weeks of correct daily closings before switching. This plan gives at most 5 counted days (7 if the shop opens on Christmas Day and on Sunday 27 Dec), and Phase 1 grew in this revision. Four things would make it late: setup jobs 1 and 2 slipping past Tue 8 Dec; the trial week showing that none of the cheap saving routes works on the real service; the item list or the January prices arriving late; or a counted day that does not match for a reason I cannot find quickly. The decision on Wed 30 Dec exists so that a late start is your choice with the facts in front of you, not a surprise on Saturday morning.
+**Risk note, said plainly.** Four weeks with no fallback to Toqoo is tight. The brief asks for two weeks of correct daily closings before switching. This plan gives at most 5 counted days (7 if the shop opens on Christmas Day and on Sunday 27 Dec), and Phase 1 grew in this revision. Every late job is paid for out of those days, and check 4 needs 3 of them, so the plan has about two days to spare. The cuts listed above save days, not a week. The replay of two past weeks is what keeps the arithmetic proof from depending on that one week. Four things would make it late: setup jobs 1 and 2 slipping past Tue 8 Dec; the trial week showing that none of the cheap saving routes works on the real service; the item list or the January prices arriving late; or a counted day that does not match for a reason I cannot find quickly. The decision on Wed 30 Dec exists so that a late start is your choice with the facts in front of you, not a surprise on Saturday morning.
 
 ## 9. Open points for you
 
@@ -378,12 +381,12 @@ The mockup was read screen by screen. These points affect Phase 1; each has a pr
 | # | Question | What hangs on it | My recommendation |
 |---|---|---|---|
 | 1 | First selling day: Sat 2 Jan or Mon 4 Jan? | Sat 2 Jan leaves no spare day after the load on 1 Jan. Mon 4 Jan leaves two, but Saturday is sold on paper notas or the shop is closed. | Aim for Sat 2 Jan; decide finally on Wed 30 Dec |
-| 2 | Both stores on day one, or the CV first? | With "CV first", the second store keeps selling panels and plafon PVC through Toqoo, as today, and moves on Mon 1 Feb. Day one then has one nota layout, one drawer closing and no store switch to train. The count and the stock load shrink only a little, because the second store is about 11% of sales, and a second, smaller count and load follow on the last weekend of January. It works only if Toqoo stays usable in January, and only if the consultant's answer 2 (due Mon 14 Dec) is that your personal NPWP need not charge PPN in January. If it must, the second store starts in the new app on 2 Jan after all. So this choice becomes final when that answer arrives. | CV first, if the consultant's answer allows it |
+| 2 | Both stores on day one, or the CV first? | With "CV first", the second store keeps selling panels and plafon PVC through Toqoo, as today, and moves on Mon 1 Feb. Day one then has one nota layout, one drawer closing and no store switch to train. The count and the stock load shrink only a little, because the second store is about 11% of sales, and a second, smaller count and load follow on the last weekend of January. It works only if all three hold: your Toqoo subscription runs to at least Sun 31 Jan (tell me its end date); the second store may keep printing Toqoo's present nota, under the present name, during January; and the consultant's answer 2 (due Mon 14 Dec) is that your personal NPWP need not charge PPN in January. If any of the three fails, the second store starts in the new app on 2 Jan after all. If the consultant has not answered by Mon 14 Dec, I build for "CV first" and you confirm it with the consultant by phone before Mon 21 Dec. | CV first, if the consultant's answer allows it |
 | 3 | How many physical cash drawers are at the counter, and is the second store's cash kept apart from the CV's? | The two sets of books must each close their own cash. If both stores share one drawer today, a second box is needed from Sat 2 Jan whichever way you answer question 2: with "CV first" the second store's cash is still closed in Toqoo during January, and the new app's expected drawer counts the CV's cash only. | One drawer or box per store, each with its own float and closing |
-| 4 | May the senior cashier approve their own Koreksi and Batalkan within the limit? | Cancelling a cash nota is the way cash can leave the books unseen. | Own Koreksi yes. Own Batalkan of a cash nota no; that goes to you. Every self-approval is listed in the daily closing. |
+| 4 | May the senior cashier approve their own requests within the limit: their own Koreksi and Batalkan and, when they are the one at the till, their own manual price, nota discount, cheaper tier, tempo over the limit, cash out above the limit and paper-nota entry? | With two cashiers, one of them senior, this decides whether an approval means a second person looked. Cancelling a cash nota and a cash-out entry are the two ways cash can leave the books unseen. | Own Koreksi, manual price, discount, cheaper tier, tempo and paper nota: yes, within Rp 3,000,000. Own Batalkan of a cash nota and own cash out above the limit: no; those go to you. Every self-approval is listed in the daily closing. |
 | 5 | How many notas a week are paid part cash, part transfer? | Phase 1 has one payment method per nota. A split payment would be saved as Tempo with two payments (registered customer) or as two notas (walk-in). If it happens daily, split payment moves into Phase 1 and something else moves out. | One method per nota |
-| 6 | Which days is the shop open from Thu 24 Dec to Sun 3 Jan? And who keys notas into the practice copy, when, if Toqoo's export cannot be replayed? | It sets the real number of counted days and whether the side-by-side run is workable for your staff at year end. | — |
-| 7 | From 2 Jan every price in the app includes PPN. Are the January shelf prices the same rupiah as today's, or raised? When is the list ready? | Every nota price comes from this list. Toqoo's export has today's prices from a store that does not charge PPN, and only two of the three tiers. | First version by Sun 20 Dec, final by Mon 28 Dec |
+| 6 | Which days is the shop open from Thu 24 Dec to Sun 3 Jan? Is it closed to customers on Thu 31 Dec for the stock count, and who counts? And who keys notas into the practice copy, when, if Toqoo's export cannot be replayed? | It sets the real number of counted days, whether the side-by-side run is workable for your staff at year end, and whether about 1,200 items can be counted in one day. If the shop sells during the count, every sale made after a shelf was counted has to be taken off again. | Closed for the count on 31 Dec. If it must stay open: the time is written on each count sheet, and I take later sales off using Toqoo's export of that day, which works only if the export has nota lines. |
+| 7 | From 2 Jan every CV price in the app includes PPN; the second store's prices carry none while it is non-PKP. Are the January shelf prices the same rupiah as today's, or raised? When is the list ready? | Every nota price comes from this list. Toqoo's export has today's prices from a store that does not charge PPN, and only two of the three tiers. | First version by Sun 20 Dec, final by Sat 26 Dec |
 
 ### 9B. These have defaults. If you do not answer, the default is used.
 
@@ -410,32 +413,37 @@ The mockup was read screen by screen. These points affect Phase 1; each has a pr
 | 19 | Do you sell to government offices, schools, village governments or state companies? | No. If yes, tell me before 2 Jan; those notas use a different Coretax code. |
 | 20 | Keep the practice copy running after go-live (about Rp 245,000 a month), or delete it between releases and rebuild it before each one (close to nothing in between; only switching it off still costs about Rp 235,000)? | Running through March, then deleted between releases |
 | 21 | Does a driver ever collect payment on delivery from a customer who has no tempo account? How is it recorded in Toqoo today? | No. If yes, tell me before Sun 20 Dec; in Phase 1 such a nota is saved as Tempo for a registered customer and paid off when the driver returns. |
+| 22 | One shared customer list for both stores, with tempo terms and balances kept per store, or two separate lists? | One shared list |
+| 23 | If the December load test shows the smallest database is too small, may I move production one size up (about Rp 720,000 a month instead of about Rp 250,000) without asking again? | Yes |
 
 ## 10. Setup jobs only you can do
 
-A late job shortens the side-by-side run or means starting on paper notas. Your time from 8 to 31 Dec, as an estimate: about half an hour on most days for checking and answering, and most of the day on 28, 30 and 31 Dec and 1 Jan.
+A late job shortens the side-by-side run or means starting on paper notas. Your time from 8 to 31 Dec, as an estimate: about half an hour on most days for checking and answering; most of the day on 28, 30 and 31 Dec and 1 Jan; and on top of that two Excel jobs that only you can do and that are the most likely to run late: the item list (job 7, about 1,200 items, due Sun 13 Dec) and the January price list (job 10, three prices for every item and unit, first version Sun 20 Dec). Plan one or two full days for each, or name someone who helps you.
 
 | # | Job | Needed by | What waits if it is late |
 |---|---|---|---|
 | 1 | A Google account that owns the project, with 2-step login, a second owner you trust, a payment card, a second card as a backup payment method, and a second billing contact. Two Firebase projects on the Blaze plan: practice copy and production. **Can start today**, with the steps below this table. | Mon 7 Dec | The trial week |
-| 2 | Connect this GitHub repository to those projects, following the guide I send on the day you approve. I try a keyless login first and fall back to a stored key file. | Tue 8 Dec, morning | The trial week |
+| 2 | Connect this GitHub repository to those projects, following the guide I send on the day you approve. Allow about an hour; you copy and paste, nothing to program. The guide first tries a connection that needs no password file. If Google refuses that, the fallback is a password file that you paste into one settings page of GitHub and keep nowhere else. Before you start, switch on 2-step login on your GitHub account, and give nobody else write access to the repository. | Tue 8 Dec, morning | The trial week |
 | 3 | The printer's brand and model. Then, on Thu 10 or Fri 11 Dec, open the test page I send on the counter PC, over the shop's connection, print it once through the normal print window, and send me a photo. | Tue 8 Dec and Fri 11 Dec | The printing test and the speed test |
-| 4 | Raw Toqoo exports: the stock report, the customer list, and one week of sales with nota lines if Toqoo can export them. They supply names and codes, not January prices. By Wed 23 Dec also Toqoo's list of unpaid tempo notas as of that day (number, date, customer, amount owed, due date), for the rehearsal load. | Tue 8 Dec and Wed 23 Dec | The imports and the side-by-side method |
+| 4 | Raw Toqoo exports: the stock report, the customer list, and one week of sales with nota lines if Toqoo can export them. They supply names and codes, not January prices. By Wed 23 Dec also Toqoo's list of unpaid tempo notas as of that day (number, date, customer, amount owed, due date), for the rehearsal load. And by Mon 14 Dec, if Toqoo can export sales with nota lines: the sales export for Mon 30 Nov to Sat 12 Dec, for the replay. | Tue 8 Dec, Mon 14 Dec and Wed 23 Dec | The imports and the side-by-side method |
 | 5 | The staff list with roles, and who is the senior cashier | Tue 8 Dec | Sign-in |
 | 6 | DJP's three Coretax template packages (faktur keluaran, retail digunggung, BP21): download the zip files from pajak.go.id and send them to me in this chat. My environment cannot open that site. | Sat 12 Dec | The rounding test of section 6 |
-| 7 | The item list in my Excel template: code, name, category, store, base unit, each selling unit and how many base units it holds, today's prices per selling unit as in Toqoo (the January prices come with job 10), thickness, sheet size, minimum stock. And one customer list: at least every customer with an unpaid tempo nota, every commission recipient and your own project customers, with NPWP or NIK and address, and with tier and tempo terms for each store the customer buys from. | Sun 13 Dec | The practice copy runs on raw Toqoo names |
+| 7 | The item list in my Excel template: code, name, Toqoo's ID/Kode SKU (all of them where two Toqoo items become one), category, store, base unit, each selling unit and how many base units it holds, today's prices per selling unit as in Toqoo (the January prices come with job 10), thickness, sheet size, minimum stock. And one customer list: at least every customer with an unpaid tempo nota, every commission recipient and your own project customers, with NPWP or NIK and address, and with tier and tempo terms for each store the customer buys from. | Sun 13 Dec | The practice copy runs on raw Toqoo names |
 | 8 | Store details: the CV's NPWP, address and bank account; the second store's name, NPWP, address and account; which items belong to which store. And the consultant's answers due 14 Dec. | Mon 14 Dec | The printed nota and the paper books |
-| 9 | Counter PC print setup with my one-page guide. An account for the backup storage outside Google, which I name in the guide, and a safe place for its key. Order the pre-numbered paper nota books. | Fri 18 Dec | Go-live checks 3, 5 and 7 |
-| 10 | The January price list: Standar, Tukang, Langganan, including PPN, per item and selling unit | First version Sun 20 Dec, final Mon 28 Dec | Production cannot be completed |
+| 9 | Counter PC print setup with my one-page guide. An account for the backup storage outside Google, which I name in the guide, and a safe place for its key (a long code that works like a password: written on paper, kept with the shop's legal papers, with a second copy held by the second owner). Order the pre-numbered paper nota books on Tue 15 Dec, the day after the consultant's answers, for delivery by Wed 23 Dec. If the print shop cannot deliver by then: plain pre-numbered nota books and a rubber stamp with the CV's name, address, NPWP and "Harga sudah termasuk PPN", if the consultant accepts a stamp. | Fri 18 Dec | Go-live checks 3, 5 and 7 |
+| 10 | The January price list: Standar, Tukang, Langganan, including PPN, per item and selling unit | First version Sun 20 Dec, final Sat 26 Dec | Production cannot be completed |
 | 11 | On Thu 31 Dec after closing: the stock count, Toqoo's list of unpaid tempo notas (number, date, customer, amount owed, due date) and Toqoo's stock report for Harga Modal. Before the Toqoo login ends: a full export of 2026 sales, stock and customers. | Thu 31 Dec | The opening load |
 | 12 | DJP goods codes for the main categories and unit codes, with the consultant | Sat 30 Jan | The faktur export |
+| 13 | Ask the consultant to import one faktur file from me into the CV's Coretax as a draft, and to give the DJP codes for the items on it | Sat 9 Jan | Proof of the rounding rule |
+| 14 | On every counted day, Thu 24 to Wed 30 Dec, after closing: a photo of Toqoo's daily closing and that day's Toqoo sales export. If the export cannot be replayed, the person named in 9A-6 keys the day's notas. | Each evening | Go-live check 4 |
+| 15 | If "CV first": sign the second store's nota drawing and have its paper book at the counter by Mon 25 Jan; count panels and plafon PVC after the last closing of January; send Toqoo's exports | Mon 25 Jan and Sat 30 Jan | The second store's start on Mon 1 Feb |
 
 **Job 1, step by step.** About 30 minutes. Menu names on Google's pages may differ a little from what I write here, because I could not open those pages from my environment; if a screen looks different, send me a screenshot before clicking.
 
 1. Choose the Google account that will own the shop's system. It should be yours alone, not a mailbox the staff share. At myaccount.google.com, under Security, switch on 2-Step Verification.
 2. Go to console.firebase.google.com and create a project named "Indo HPL POS Latihan". This is the practice copy. Google Analytics is not needed; switch it off when asked.
 3. Create a second project named "Indo HPL POS". This is production.
-4. In each project, choose "Upgrade" (bottom left), pick the Blaze plan and add your payment card. Use the same billing account for both projects.
+4. In each project, choose "Upgrade" (bottom left), pick the Blaze plan and add your payment card. Use the same billing account for both projects. If Google asks for an account type or tax details, stop and ask the consultant whether the bill should be in the CV's name with the CV's NPWP; that choice may be hard to change later.
 5. In Google Cloud's billing page (console.cloud.google.com/billing), add a second card as a backup payment method and a second billing contact.
 6. In each project, open Project settings (the gear icon), then Users and permissions, and add the second owner you trust with the role Owner. That person needs 2-Step Verification too.
 7. If any screen asks for a location or region, stop and ask me. The database must be in Jakarta, and I set that up through the pipeline.
@@ -447,7 +455,7 @@ The page to forward is `docs/pertanyaan-konsultan-pajak.md`. It is in Indonesian
 
 | # | Question | Needed by | Default without an answer |
 |---|---|---|---|
-| 1 | From which date does the CV charge PPN? (brief) | Mon 14 Dec | From the first selling day of January |
+| 1 | From which date does the CV charge PPN? (brief) | Mon 14 Dec | From 1 Jan 2027 |
 | 2 | Personal turnover passed Rp 4.8 billion in 2026: is the personal NPWP PKP from 2027, so the second store also charges PPN? And may the second store keep selling through Toqoo on its current nota during January? (brief) | Mon 14 Dec | Second store non-PKP, no PPN on its notas; a setting with a start date |
 | 3 | Tukang and contractors who buy for their work: faktur pajak with NIK or NPWP, or a retail nota? (brief) | Mon 14 Dec | Retail nota unless the buyer asks for a faktur pajak |
 | 4 | The rounding rule of section 6 point 1: which figure gives way, and may the difference be shown as pembulatan? | Mon 14 Dec | "Coretax order" with pembulatan |
@@ -459,7 +467,7 @@ The page to forward is `docs/pertanyaan-konsultan-pajak.md`. It is in Indonesian
 | 10 | Existing stock: how does it enter the CV, at what value, with which document? (brief) | Mon 28 Dec | Counted on 31 Dec at Toqoo's Harga Modal; a signed opening-stock list per store |
 | 11 | Unpaid 2026 tempo notas and supplier debts of the old store: do they stay personal or move into the CV, and whose drawer and bank account receive the payments? | Mon 28 Dec | Loaded as Piutang awal, no PPN, reported apart |
 | 12 | Goods sold in December and returned in January: in whose books? | Mon 28 Dec | Refund as a cash-out entry, goods through a stock adjustment, both flagged |
-| 13 | Run the file I supply through DJP's converter and tell me the result. I send the file within a few days of receiving DJP's templates (job 6). | Mon 28 Dec | The default of question 4 stands; the first real evidence is then the draft import in the first week of January |
+| 13 | Run the two-row file I supply through DJP's converter and, if the CV's Coretax account is active, import it as a draft; tell me what happened to each row. I send the file within a few days of receiving DJP's templates (job 6). | Mon 28 Dec | The default of question 4 stands, untested; the first real evidence is then the draft import in the first week of January |
 | 14 | Do SPIL freight invoices carry PPN that can be credited? (brief) | Sat 9 Jan | Recorded as on the invoice; not credited until confirmed |
 | 15 | Return, Koreksi or Batalkan on a retail nota: (a) in the same month, may that month's sales and PPN simply be reduced? (b) from an earlier month, may PPN be reduced, and with which document? (brief) | Sat 9 Jan | (a) Yes, reduced. (b) PPN not reduced |
 | 16 | Koreksi or Batalkan of a nota that already has a faktur pajak: faktur pengganti or pembatalan, and who does it in Coretax? | Sat 9 Jan | The app opens a task; nothing is sent to Coretax by the app |

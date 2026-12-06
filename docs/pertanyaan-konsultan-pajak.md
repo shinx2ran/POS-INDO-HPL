@@ -1,27 +1,31 @@
 # Pertanyaan untuk konsultan pajak
 
-Disiapkan 5 Desember 2026 untuk aplikasi kasir baru Toko Indo HPL. Halaman ini berdiri sendiri dan boleh diteruskan apa adanya.
+Disiapkan 5 Desember 2026 oleh pembuat aplikasi kasir baru Toko Indo HPL, atas permintaan pemilik toko. Halaman ini berdiri sendiri dan boleh diteruskan apa adanya. "Saya" di halaman ini berarti pembuat aplikasi; "kami" berarti pemilik toko dan pembuat aplikasi.
+
+**Cara menjawab:** cukup jawaban singkat di bawah tiap nomor (ya/tidak, tanggal, atau satu-dua kalimat), dikirim kembali ke pemilik toko. Boleh dijawab bertahap sesuai tanggal tiap kelompok.
 
 ## Latar belakang singkat
 
 - Mulai Januari 2027 toko pindah ke badan baru, **CV Indo HPL Kencana Pura**, yang berstatus PKP dan memungut PPN.
 - Ada toko kedua atas NPWP pribadi pemilik. Toko ini hanya menjual barang dari supplier non-PKP (wall panel dan plafon PVC). Rencananya non-PKP, nota tanpa PPN.
-- Aplikasi kasir baru menggantikan Toqoo. Satu aplikasi, dua pembukuan terpisah.
-- Semua harga jual di rak **sudah termasuk PPN**. Tarif yang dipakai: 12% x 11/12 harga jual (PMK 131/2024).
-- Nota yang sudah disimpan **tidak bisa diubah atau dihapus**. Nota yang salah diganti dengan nota baru. Karena itu aturan hitung harus sudah benar sejak nota pertama.
+- Aplikasi kasir baru menggantikan Toqoo (aplikasi kasir yang dipakai sekarang). Satu aplikasi, dua pembukuan terpisah.
+- Semua harga di rak dan di nota CV **sudah termasuk PPN**. PPN dihitung 12% x 11/12 x Harga Jual, yaitu harga sebelum PPN (PMK 131/2024).
+- Ada dua jenis nota di aplikasi. **Nota eceran**: untuk konsumen akhir, tanpa identitas pembeli, berfungsi sebagai faktur pajak eceran dan dilaporkan digunggung. **Nota Faktur pajak**: untuk pembeli yang perlu faktur pajak; toko tetap mencetak nota, dan faktur pajaknya dibuat di Coretax dengan identitas pembeli.
+- **Koreksi** berarti nota yang salah diganti dengan nota baru (nota lama tetap tersimpan dengan status "diganti"). **Pembatalan** berarti penjualan batal seluruhnya.
+- Nota yang sudah disimpan **tidak bisa diubah atau dihapus**. Karena itu aturan hitung harus sudah benar sejak nota pertama.
 - Setiap pertanyaan punya tanggal. Kalau sampai tanggal itu belum ada jawaban, aplikasi memakai "anggapan sementara" yang tertulis di bawahnya. Anggapan itu bisa diubah lewat pengaturan, tetapi nota yang sudah tercetak tidak ikut berubah.
-- Sumber saya untuk format Coretax adalah sumber sekunder, bukan halaman DJP langsung. Mohon dikoreksi kalau ada yang keliru.
+- Sumber pembuat aplikasi untuk format Coretax adalah sumber sekunder, bukan halaman DJP langsung. Mohon dikoreksi kalau ada yang keliru.
 
 ## A. Paling lambat Senin, 14 Desember 2026
 
 Jawaban kelompok ini menentukan apa yang tercetak di nota pada hari pertama jualan.
 
 **1. Mulai tanggal berapa CV memungut PPN?**
-Anggapan sementara: sejak hari pertama jualan di Januari 2027.
+Anggapan sementara: sejak 1 Januari 2027.
 
-**2. Omzet pribadi pemilik melewati Rp 4,8 miliar pada 2026. Apakah NPWP pribadi wajib dikukuhkan PKP mulai 2027, walaupun toko utama pindah ke CV?**
+**2. Omzet usaha pribadi pemilik melewati Rp 4,8 miliar pada 2026 (sekitar pertengahan September). Apakah NPWP pribadi wajib dikukuhkan sebagai PKP mulai 2027, walaupun toko utama pindah ke CV dan yang tersisa hanya toko kedua (kira-kira 11% dari omzet sekarang)?**
 Kalau ya, toko kedua juga memungut PPN.
-Rencana kami: selama Januari 2027 toko kedua masih berjualan lewat Toqoo dengan nota lama tanpa PPN, lalu pindah ke aplikasi baru pada 1 Februari 2027. Apakah itu boleh?
+Salah satu pilihan kami: selama Januari 2027 toko kedua masih berjualan lewat Toqoo dengan nota lama (atas nama toko lama, tanpa PPN), lalu pindah ke aplikasi baru pada 1 Februari 2027. Apakah itu boleh?
 Anggapan sementara: toko kedua non-PKP, nota tanpa PPN.
 
 **3. Tukang dan kontraktor yang membeli untuk pekerjaannya: perlu faktur pajak dengan NIK atau NPWP, atau cukup nota eceran?**
@@ -48,9 +52,10 @@ Hasilnya bisa berbeda Rp 1 atau lebih. Contoh nota tiga baris (2.980.000 + 770.0
 Anggapan sementara: nota Faktur pajak dihitung per baris, lalu dijumlah. Nota eceran dihitung dari total nota.
 
 **6. Nomor dan isi nota eceran.**
-Usulan pola nomor: awalan per toko, lalu tahun-bulan-tanggal, lalu nomor urut harian, misalnya `INV-270102-014`. Nomor urut mulai lagi dari 001 setiap hari. Buku nota kertas (dipakai saat internet mati) punya seri nomor cetak sendiri.
+Usulan pola nomor: awalan per toko, lalu tahun-bulan-tanggal, lalu nomor urut harian, misalnya `INV-270102-014`. Nomor urut mulai lagi dari 001 setiap hari.
 Nota pengganti memakai nomor lama ditambah `-K`, tetapi bertanggal hari koreksi dibuat, yang bisa jatuh di bulan berikutnya. Apakah itu boleh, atau nota pengganti harus memakai nomor baru dari tanggalnya sendiri?
-Apakah pola ini, dan isi nota (nama, alamat, NPWP penjual, barang, harga, potongan, PPN, kode, nomor seri, tanggal), sudah memenuhi PER-11/PJ/2025 beserta perubahannya?
+Buku nota kertas (dipakai saat internet mati) punya seri nomor cetak sendiri. Buku itu dicetak, atau dicap, dengan nama, alamat dan NPWP CV serta tulisan "Harga sudah termasuk PPN". Apakah itu cukup sebagai faktur pajak eceran, dan bolehkah memakai cap?
+Apakah pola nomor ini, dan isi nota (nama, alamat, NPWP penjual, barang, harga, potongan, PPN, kode, nomor seri, tanggal), sudah memenuhi PER-11/PJ/2025 beserta perubahannya?
 Anggapan sementara: dipakai seperti usulan.
 
 **7. Ongkos kirim yang ditagih toko ke pembeli: kena PPN sebagai baris tersendiri?**
@@ -66,23 +71,29 @@ Anggapan sementara: nota eceran dengan harga yang disetujui pemilik.
 
 Jawaban kelompok ini menentukan apa yang dimuat ke aplikasi pada 1 Januari 2027 dan aturan hitung yang terkunci di setiap nota mulai 2 Januari 2027.
 
-**10. Stok yang ada sekarang: masuk ke CV dengan cara apa (setoran modal atau penjualan), dengan nilai berapa, dan dengan dokumen apa?**
+**10. Stok yang ada sekarang: masuk ke CV dengan cara apa (setoran modal berupa barang atau penjualan), dengan nilai berapa, dan dengan dokumen apa?**
+Stok ini dibeli tanpa faktur pajak. Harga Modal di Toqoo sudah termasuk ongkos angkut.
 Anggapan sementara: dihitung fisik 31 Desember 2026 dengan Harga Modal dari Toqoo. Aplikasi mencetak daftar stok awal per toko (jumlah x harga modal, total) untuk ditandatangani.
 
 **11. Nota tempo 2026 yang belum lunas dan utang ke supplier dari toko lama (NPWP pribadi): tetap milik pribadi atau pindah ke CV?**
 Uang pelunasannya masuk laci dan rekening siapa?
-Anggapan sementara: dimuat sebagai "piutang awal" tanpa PPN, di luar penjualan 2027, dilaporkan terpisah.
+Anggapan sementara: dimuat di pembukuan CV sebagai "piutang awal" tanpa PPN, di luar penjualan 2027, dilaporkan terpisah; uang pelunasannya masuk laci atau rekening CV. Utang ke supplier belum dimuat.
 
 **12. Barang yang dijual Desember 2026 lalu diretur Januari 2027: dicatat di pembukuan siapa?**
 Anggapan sementara: pengembalian uang dicatat sebagai kas keluar, barang masuk lewat penyesuaian stok, keduanya diberi tanda.
 
 **13. Uji konverter DJP.**
-Saya akan mengirim satu file contoh pada pertengahan Desember. Mohon dijalankan di konverter XML milik DJP (program Windows) dan kabari hasilnya sebelum 28 Desember, terutama untuk baris bernilai Rp 5.000 pada pertanyaan 4. Hasil ini menentukan aturan pembulatan sebelum nota pertama, karena nota yang sudah disimpan tidak bisa diubah.
+Pada pertengahan Desember pemilik toko akan meneruskan satu file Excel contoh (format template Faktur Keluaran DJP) berisi dua baris senilai Rp 5.000: satu dengan PPN 495 (Cara A), satu dengan PPN 496 (Cara B). Mohon:
+(a) jalankan file itu di konverter Excel-ke-XML milik DJP (program Windows) dan kabari apakah konverter menolak atau mengubah salah satu baris;
+(b) kalau akun Coretax CV sudah aktif, impor file XML-nya sebagai konsep (draft), kabari baris mana yang diterima dan angka PPN yang ditampilkan Coretax, lalu hapus konsepnya.
+Hasil ini menentukan aturan pembulatan sebelum nota pertama, karena nota yang sudah disimpan tidak bisa diubah.
 Anggapan sementara: kalau belum diuji, Cara B pada pertanyaan 4 tetap dipakai.
+
+**Pemberitahuan.** Pada 1 Januari 2027 dibuat satu nota uji atas nama CV: dicetak, dikoreksi, lalu dibatalkan, sehingga nilai akhirnya nol. Nota ini tetap tersimpan di pembukuan CV bertanggal 1 Januari 2027. Mohon kabari sebelum 28 Desember kalau itu tidak boleh.
 
 ## C. Paling lambat Sabtu, 9 Januari 2027
 
-**14. Tagihan ongkos angkut SPIL: ada PPN yang bisa dikreditkan?**
+**14. Tagihan ongkos angkut SPIL (ekspedisi laut Jakarta-Ketapang): ada PPN yang bisa dikreditkan?**
 Anggapan sementara: dicatat sesuai tagihan, belum dikreditkan sampai ada jawaban.
 
 **15. Retur, koreksi atau pembatalan nota eceran.**
@@ -96,11 +107,13 @@ Anggapan sementara: aplikasi hanya membuat tugas pengingat dan menyimpan nomor s
 **17. Uang muka dari pembeli sebelum barang dikirim: bagaimana PPN-nya, terutama untuk nota Faktur pajak?**
 Anggapan sementara: fitur uang muka menunggu jawaban ini.
 
+**Permintaan untuk minggu pertama Januari 2027.** Saya akan menyiapkan file XML untuk satu faktur pajak asli dari penjualan minggu pertama. Mohon diimpor ke Coretax CV sebagai konsep (draft) dan kabari apakah diterima. Untuk itu saya perlu kode satuan dan kode barang DJP untuk barang di faktur itu (lihat pertanyaan 19).
+
 ## D. Paling lambat Sabtu, 30 Januari 2027
 
 Dibutuhkan untuk ekspor faktur pertama. Faktur Januari harus diunggah paling lambat sekitar 19-20 Februari 2027.
 
-**18. Penjualan eceran di SPT Masa PPN: satu baris per nota, atau satu baris untuk sebulan?**
+**18. Penjualan eceran (digunggung) di SPT Masa PPN: satu baris per nota, atau satu baris untuk sebulan?**
 Anggapan sementara: aplikasi bisa membuat keduanya.
 
 **19. Kode satuan DJP untuk batang, keping, kaleng dan dus, serta kode barang untuk kategori utama (HPL, plywood, PVC board, lem, hardware).**
