@@ -1,6 +1,6 @@
 # Job 2: connect GitHub to your two Google projects
 
-Written Sun 6 Dec 2026. Do it on **Sat 19 or Sun 20 Dec**, after job 1 (earlier only helps). Allow about an hour.
+Written Sun 6 Dec 2026. Do it right after job 1 (`docs/job1-guide-firebase.md`), any day; at the latest Sun 20 Dec. Allow about an hour.
 
 **What this job does.** My changes reach Google only through GitHub (the "pipeline", section 4 of the proposal). In this job you tell each of your two Google projects: "trust this one GitHub repository, and let it deploy, but nothing else". You also register the app and switch on e-mail sign-in in each project, because the pipeline is not allowed to do those two things. You copy and paste; there is nothing to program and nothing to install on your computer. The commands run in **Cloud Shell**, a black command window inside Google's own website.
 
@@ -74,13 +74,13 @@ The pipeline is not allowed to register the app or to switch on sign-in, so you 
 In Chrome, go to **console.firebase.google.com** and click the project **Indo HPL POS Latihan**.
 
 **A5. Register the web app.**
-On the project's start page, click **Add app**, then choose **Web** (the `</>` icon). App nickname: `kasir`. Leave the box **Also set up Firebase Hosting for this app** unticked. Click **Register app**.
+On the project's start page, click the **Web** icon (`</>`) in the middle of the page. (If you see an **Add app** button instead, click it, then the `</>` icon.) App nickname: `kasir`. Leave the box **Also set up Firebase Hosting for this app** unticked. Click **Register app**.
 Google then shows a block of code. Do not copy it, do not take a picture of it, and do not send it to anyone: the pipeline reads it by itself. Click **Continue to console**.
 *You should see:* under the gear icon, **Project settings**, in "Your apps": a Web app named `kasir`.
 *If `kasir` is already there:* do not add a second one. Go to A6.
 
 **A6. Switch on e-mail sign-in.**
-In the left menu, click **Authentication**. (It may sit under **Build** or **Security**. You can also type "Authentication" in the search box at the top.) If a **Get started** button shows, click it. Open the **Sign-in method** tab and click **Email/Password**. Switch on the first switch, **Email/Password**. Leave the second switch, **Email link (passwordless sign-in)**, off. Click **Save**.
+In the left menu, click **Authentication**. (It sits under **Security**; on older screens under **Build**. You can also type "Authentication" in the search box at the top.) If a **Get started** button shows, click it. Open the **Sign-in method** tab and click **Email/Password**. Switch on the first switch, **Email/Password**. Leave the second switch, **Email link (passwordless sign-in)**, off. Click **Save**.
 *You should see:* Email/Password in the list, marked **Enabled**.
 
 **A7. Do the same in production.**
