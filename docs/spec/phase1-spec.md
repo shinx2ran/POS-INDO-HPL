@@ -1,6 +1,6 @@
 # Phase 1 build spec: POS on SQL Connect (Data Connect) + PostgreSQL
 
-Version 3.1, 6 Dec 2026: version 3 revised against two independent reviews of its revision 3 parts (fidelity R-F1–R-F14, engineering R-E1–R-E20); every issue and what was done with it is in "Revision 3 reviews" at the end of the review log. Version 3, 6 Dec 2026: revision 3 of the proposal added. Every module the proposal now builds before the first selling day is designed here to the same depth (Supplier, Pembelian, settlement of sales below zero, Utang and Pembayaran supplier, Stok opname with one-time count links, Pengeluaran, the six reports), and every date follows revision 3 (0.1). Rev 3 text is marked **[rev 3]**; what changed is in "Revision 3" at the end of the review log. Version 2, also 6 Dec: version 1 revised against the spike report and two independent reviews (fidelity and engineering). Every review issue and what was done with it is in the "Review log" at the end. For the builders of Phase 1. Written in English. Domain names (tables, columns, routines, codes, screen text) are Indonesian and must be used exactly as written here.
+Version 3.2, 7 Dec 2026: the cashier's item search added as section 8.5, at the owner's request of 7 Dec ("like Toqoo: type and the list comes instantly"), with the pure package `packages/cari` and its test project; rev 3.2 text is marked **[rev 3.2]** and what changed is in "Revision 3.2" at the end of the review log. Version 3.1, 6 Dec 2026: version 3 revised against two independent reviews of its revision 3 parts (fidelity R-F1–R-F14, engineering R-E1–R-E20); every issue and what was done with it is in "Revision 3 reviews" at the end of the review log. Version 3, 6 Dec 2026: revision 3 of the proposal added. Every module the proposal now builds before the first selling day is designed here to the same depth (Supplier, Pembelian, settlement of sales below zero, Utang and Pembayaran supplier, Stok opname with one-time count links, Pengeluaran, the six reports), and every date follows revision 3 (0.1). Rev 3 text is marked **[rev 3]**; what changed is in "Revision 3" at the end of the review log. Version 2, also 6 Dec: version 1 revised against the spike report and two independent reviews (fidelity and engineering). Every review issue and what was done with it is in the "Review log" at the end. For the builders of Phase 1. Written in English. Domain names (tables, columns, routines, codes, screen text) are Indonesian and must be used exactly as written here.
 
 Sources, in order of authority:
 1. `docs/proposal-phase0.md` (approved), including the owner's 9A answers and the 9B defaults.
@@ -69,7 +69,7 @@ All tables of every module are designed in this spec now (section 2: 46 tables).
 | By | Built | Spec sections |
 |---|---|---|
 | Sun 13 Dec | Tables and rules (all 46, with guards and `_cek_` triggers), sign-in and PIN, Pengaturan, Barang with import, Pelanggan with import | 2, 3.1–3.6, 4.1–4.4, 7.4 |
-| Sun 20 Dec, first | **Cashier core:** Kasir, `simpan_nota`, the printed nota, Riwayat, Kas harian with cash in and out, tempo payment with kwitansi, held notas, error list, "Tidak ada koneksi"; then Koreksi, Batalkan, the approvals at the counter and from the phone, the print list, and the options that need an approval | 4.5 rows "by Sun 20 Dec", 5, 6 |
+| Sun 20 Dec, first | **Cashier core:** Kasir with the item search (8.5) [rev 3.2], `simpan_nota`, the printed nota, Riwayat, Kas harian with cash in and out, tempo payment with kwitansi, held notas, error list, "Tidak ada koneksi"; then Koreksi, Batalkan, the approvals at the counter and from the phone, the print list, and the options that need an approval | 4.5 rows "by Sun 20 Dec", 5, 6 |
 | Sun 20 Dec, then | **Supplier and Pembelian:** suppliers and their import, purchases with PPN and the freight split, the faktur receipt, purchase reversal, supplier debt and payments, the settlement of sales below zero. If the fortnight runs late, this slips first, not the core | 3.7, 4.6–4.8, 8.4 (no reports yet) |
 | Fri 18 Dec | Deploy pipeline and `terapkan-sql` tested against the emulator | 1.5, 11.1 |
 | Mon 21 – Wed 23 Dec | Trial on Google (practice project) | 11.1, 12.3 |
@@ -97,7 +97,7 @@ All tables of every module are designed in this spec now (section 2: 46 tables).
 ├─ package-lock.json                committed
 ├─ .nvmrc                           24
 ├─ tsconfig.base.json               TS 6.0, strict, module/moduleResolution "nodenext", target ES2023
-├─ vitest.config.ts                 test.projects: hitung, db, fungsi, emu
+├─ vitest.config.ts                 test.projects: hitung, cari, db, fungsi, emu
 ├─ firebase.json                    (1.3)
 ├─ .firebaserc                      aliases: latihan (practice copy), produksi (production); project IDs filled at job 1
 ├─ dataconnect/
@@ -117,6 +117,9 @@ All tables of every module are designed in this spec now (section 2: 46 tables).
 │  ├─ hitung/                       pure money and tax arithmetic, BigInt inside (3.6)
 │  │  ├─ src/{bagi.ts,pajak.ts,nota.ts,pembelian.ts,komisi.ts,pph.ts,index.ts}
 │  │  └─ test/{fikstur.test.ts,menyeluruh.test.ts,nota-acak.test.ts}
+│  ├─ cari/                         [rev 3.2] the cashier's item search: normalising, matching, ranking, recents and favourites; pure, no DOM (8.5)
+│  │  ├─ src/{normalisasi.ts,jarak.ts,sinonim.ts,indeks.ts,riwayat.ts,qty.ts,index.ts}
+│  │  └─ test/{normalisasi,jarak,cocok,riwayat,emas,acak,kinerja,murni}.test.ts, katalog-sintetis.ts (10.5)
 │  └─ kontrak/                      [Builder decision] shared between web, functions and tests (1.6)
 │     └─ src/{aksi.ts,kode.ts,muatan.ts,jawaban.ts,uuid.ts,cetak.ts,index.ts}
 ├─ functions/                       Cloud Functions (Node 24): route C and the count-link function; PIN, user admin and approvals with the PIN phase (by Sun 13 Dec)
@@ -193,8 +196,9 @@ The emulator project id is always `demo-pos`.
   "workspaces": ["packages/*", "functions"],
   "engines": { "node": ">=22.23.5" },
   "scripts": {
-    "test": "npm run test:hitung && npm run test:db && npm run test:emu",
+    "test": "npm run test:hitung && npm run test:cari && npm run test:db && npm run test:emu",
     "test:hitung": "vitest run --project hitung",
+    "test:cari": "vitest run --project cari",
     "test:db": "node tools/pg-lokal.mjs pastikan && vitest run --project db --project fungsi",
     "test:emu": "node tools/emu.mjs uji",
     "pg:mulai": "node tools/pg-lokal.mjs mulai",
@@ -220,7 +224,7 @@ The emulator project id is always `demo-pos`.
   }
 }
 ```
-- `packages/kontrak` depends on `zod` `^4.0.0`.
+- `packages/kontrak` depends on `zod` `^4.0.0`. `packages/cari` [rev 3.2] has no dependencies.
 - `functions` depends on `firebase-functions` 7.4.0, `firebase-admin` 14.5.1, `pg` `^8.23.1`, `@google-cloud/cloud-sql-connector`, `zod` `^4.0.0` and `@pos/kontrak`. Its `engines.node` is `"24"`.
 - `read-excel-file` and `write-excel-file` arrive with web/. The import routines take already-parsed rows (4.5).
 - **Node:** CI and Functions run Node 24. Every tool and test must also run on Node 22.23.5. So: no APIs that are new in Node 24, ESM only, and `node:` imports.
@@ -543,13 +547,15 @@ Reason: the templates propose a mapping "Kode Toqoo → Barang, many to one" for
 type BarangToqoo @table(name: "barang_toqoo", key: "kodeKunci") {
   kodeKunci: String!                         # kode_kunci = lower(trim(kode_toqoo)) PK
   kodeToqoo: String!                         # kode_toqoo as typed, 1..100
+  namaToqoo: String                          # nama_toqoo <=100: the item's name in Toqoo, from Toqoo's product export (job 4); NULL until loaded [rev 3.2]
   barang: Barang!                            # barang_id
   dibuatPada: Timestamp!
   diubahPada: Timestamp!
   diubahOleh: String!
 }
 ```
-Mutable: `kode_toqoo, barang_id, diubah_pada, diubah_oleh`. An import re-run may move an ID to another item, and the import report shows that.
+Mutable: `kode_toqoo, nama_toqoo, barang_id, diubah_pada, diubah_oleh`. An import re-run may move an ID to another item, and the import report shows that.
+- [rev 3.2] `nama_toqoo` is the "old Toqoo name" the cashier's search also looks in (8.5.1); it is never printed. Moving an ID to another item (`impor_barang`, `simpan_barang`) also sets `diubah_pada` and `diubah_oleh` on **both** items, so the catalogue's change marker carries the move to every device (8.5.2).
 
 #### 2.3.9 `satuan_jual` — mutable (template Satuan & Harga, columns A–C)
 ```graphql
@@ -1569,6 +1575,8 @@ CREATE INDEX IF NOT EXISTS mutasi_stok_lapisan_idx ON mutasi_stok (lapisan_stok_
 CREATE INDEX IF NOT EXISTS penyelesaian_stok_lapisan_idx ON penyelesaian_stok (lapisan_stok_id, mutasi_stok_id);   -- _balik_pembelian step 5a
 CREATE INDEX IF NOT EXISTS keputusan_ppn_masukan_pembelian_idx ON keputusan_ppn_masukan (pembelian_id, dibuat_pada) WHERE pembelian_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS keputusan_ppn_masukan_ongkir_idx ON keputusan_ppn_masukan (pembagian_ongkir_id, dibuat_pada) WHERE pembagian_ongkir_id IS NOT NULL;
+-- rev 3.2
+CREATE INDEX IF NOT EXISTS mutasi_stok_barang_dibuat_idx ON mutasi_stok (barang_id, dibuat_pada);   -- VKatalog.diubah_terakhir (8.3, 8.5.2)
 ```
 (The price lookup "newest row at or before a time" uses the unique index `harga_satuan_tingkat_dibuat_uidx`, so it needs no extra index.)
 
@@ -2199,7 +2207,7 @@ Route sets: **D** = `A, B, C, T` (device routes plus tests). **SV** = `S, T` (se
 | `tambah_pengaturan_pajak` | P | D | `{<pengaturan_pajak fields of 2.3.2>}`; rev 3.1: `berlaku_surut` (default false), with `persetujuan_id` and `alasan` when true (3.1 "Back-dated row") | `{pengaturan_pajak}`; with `berlaku_surut`: `perlu_keputusan: [{pembelian_id \| pembagian_ongkir_id, nomor, tanggal_nota}]` | `TANGGAL_BERLAKU_LAMPAU`, `PENGATURAN_PAJAK_TIDAK_DIDUKUNG`, `PENGATURAN_SURUT_TIDAK_BOLEH`, `PERSETUJUAN_*` | by 13 Dec (back-dated rows by Sun 20 Dec) |
 | `simpan_barang` | P | D | `{barang: {id \| null, kode, nama, …}, satuan: [{id \| null, satuan, isi, kode_satuan_djp, urutan, aktif}], kode_toqoo: [..]}` | `{barang, satuan}` | `KODE_SUDAH_DIPAKAI`, `SATUAN_DASAR_WAJIB_ISI_1`, `SATUAN_DASAR_TERKUNCI` | by 13 Dec |
 | `ubah_harga` | P | D | `{harga: [{satuan_jual_id, tingkat, harga \| null}]}` | `{harga: [{id}]}` | `SATUAN_TIDAK_VALID`, `HARGA_STANDAR_WAJIB` | by 13 Dec |
-| `impor_barang` | P | D | `{batch_impor, barang: [sheet Barang rows, keys a..l by column letter, plus baris (sheet row number)], satuan_harga: [sheet Satuan & Harga rows, keys a..g, plus baris]}` (parsed by the web app; the formula columns are not sent; rules below) | `{laporan: {barang_baru, barang_diubah, satuan_baru, harga_baru, kode_toqoo_dipindah, peringatan: [{baris, pesan}]}}` | `IMPOR_ADA_GALAT` (rincian: every row error; nothing is saved) | by 13 Dec |
+| `impor_barang` | P | D | `{batch_impor, barang: [sheet Barang rows, keys a..l by column letter, plus baris (sheet row number)], satuan_harga: [sheet Satuan & Harga rows, keys a..g, plus baris], toqoo: [{baris, kode_toqoo, nama_toqoo}] (rev 3.2, optional: rows of Toqoo's product export, job 4)}` (parsed by the web app; the formula columns are not sent; rules below) | `{laporan: {barang_baru, barang_diubah, satuan_baru, harga_baru, kode_toqoo_dipindah, peringatan: [{baris, pesan}]}}` | `IMPOR_ADA_GALAT` (rincian: every row error; nothing is saved) | by 13 Dec |
 | `simpan_pelanggan` | J | D | `{pelanggan: {id \| null, kode, nama, …}}`. Only `pemilik` may set `terima_komisi` | `{pelanggan}` | `KODE_SUDAH_DIPAKAI`, `IDENTITAS_TIDAK_VALID`, `UBAH_KHUSUS_PEMILIK` | by 13 Dec |
 | `simpan_syarat_pelanggan` | P | D | `{pelanggan_id, tingkat_harga, tempo_boleh, limit_tempo, lama_tempo_hari}` | `{syarat}` | `PELANGGAN_TIDAK_DITEMUKAN` | by 13 Dec |
 | `impor_pelanggan` | P | D | `{batch_impor, pelanggan: [sheet Pelanggan rows, keys a..t, plus baris]}` (rules below) | `{laporan: {pelanggan_baru, pelanggan_diubah, syarat_baru, syarat_diubah, diturunkan: [{baris, kode, dari, ke}], peringatan: [{baris, pesan}]}}` | `IMPOR_ADA_GALAT` | by 13 Dec |
@@ -2238,7 +2246,7 @@ Notes on the signature-only actions:
   4. calls `_simpan_satu_nota(ctx, bagian.toko_id, bagian, {keranjang_id})` per part in ascending `toko_id`. Each part gets its own number from its own store's counter and prefix (`penghitung_nota (toko_id, tanggal)`; prefixes differ by `AWALAN_SUDAH_DIPAKAI`, so a number is never shared between stores), its own tax settings, its own customer terms and its own drawer;
   5. any refusal in either part refuses the whole cart (the inner subtransaction, 4.2): both notas or none. `nota_toko_kunci_uidx` is per store, so both notas carry the same `kunci_perangkat`; `nota_toko_keranjang_uidx` stops a second nota of the same cart in one store.
 
-  The Kasir screen therefore loads `KatalogKasir` for **every** store the user is a member of (one call per store) and splits the cart by `barang.toko_id`; nothing in the cart decides an item's store but the item itself (hard rule). Until 1 Feb 2027 (CV first, 9A-2) the screen sends `simpan_nota` only.
+  The Kasir screen therefore loads `KatalogKasir` for **every** store the user is a member of (one call per store whose selling has started; the device copy and its freshness are 8.5) and splits the cart by `barang.toko_id`; nothing in the cart decides an item's store but the item itself (hard rule). Until 1 Feb 2027 (CV first, 9A-2) the screen sends `simpan_nota` only.
 - **Numbering per store** (checked 6 Dec): `_nomor_nota_berikut(toko, ctx.tanggal, toko.awalan_nota, …)` keys the counter by store and WIB date, inside the store lock, after every check; a Koreksi replacement takes `<old>-K…` of its own store; a paper nota keeps the paper number, unique per store (`nota_toko_nomor_uidx`). No other routine in rev 3 uses the nota counter: purchases keep the supplier's own number (`pembelian.nomor_nota`, unique per store and supplier while not reversed), and counts, links and payments have ids only.
 - **Approval kinds (rev 3):** `permintaan_persetujuan.jenis_aksi` adds `koreksi_pembelian`, `batalkan_pembelian`, `batalkan_pembagian_ongkir`, `batalkan_pembayaran_supplier`; `minta_persetujuan` takes `rujukan_id` (the purchase, freight bill or payment) instead of `nota_id` for these kinds, and `nilai_banding` is computed from that record (4.6, 4.8). Rev 3.1 adds `pembelian`, `pembagian_ongkir` and `bayar_supplier` (a senior's entry when `pembelian_oleh_senior`, 4.6 Roles; `rincian` carries the whole payload the senior will send, `nilai_banding` its total, computed by the database) and `pajak_surut` (3.1). Only `pemilik` may decide any of them (`PERSETUJUAN_SENDIRI_DILARANG` / `BATAS_PERSETUJUAN_LEWAT` never apply because a senior cannot decide them at all: `PERAN_TIDAK_BOLEH`).
 - **Route sets (rev 3):** **H** = `H, T`: the count-link server function (7.6) and tests. `_jalur_boleh` for the two H actions is `{H, T}` (H from the function; T only for tests and tools, `_cek_tautan` step 1); `_peran_boleh` is not consulted for them (`_cek_tautan` replaces `_cek_pemanggil`, 4.9).
@@ -2283,6 +2291,7 @@ Notes on the signature-only actions:
   - List values (Kategori, Satuan, Toko pemilik, Jenis, Orang/Badan, Jenis identitas, Jenis nota biasa, Ya/Tidak, Tingkat harga) are compared without case and stored in the database's own spelling.
   - Keys: Kode barang; Kode barang + Satuan jual; Kode pelanggan. Trimmed, compared without case. A key used twice in one file is a row error.
   - Each Toqoo ID (Barang C, split on commas and trimmed) appears once per file (`KODE_TOQOO_GANDA`); one that belongs to another item in the database is moved and reported in `kode_toqoo_dipindah`.
+  - [rev 3.2] **Toqoo names** (`toqoo`, optional): each row sets `barang_toqoo.nama_toqoo` (trimmed, 1..100) on the row whose `kode_kunci` = `lower(trim(kode_toqoo))`, after the Barang rows are applied; a code that matches no row is listed in `peringatan` and creates nothing; an empty name leaves the stored one. The web app reads the export's ID and name columns; nothing else of it is sent.
   - **Prices:** an empty price cell keeps the current price. A filled cell adds a `harga` row (`sumber 'impor'`, `batch_impor`) only where it differs from the current price.
   - **Units:** a unit row missing from the file is reported in `peringatan`, never deleted or deactivated.
   - **Items:** `toko` (Barang E) is set on insert; a re-run that names another store for an existing item is a row error (`TOKO_TIDAK_BOLEH_BERUBAH`).
@@ -3061,6 +3070,7 @@ Proposal 3: "A count link is the one door without a sign-in; the server function
     ```
     Utang supplier (`VUtangSupplier`, `VSaldoSupplier`, Laporan hutang) is in this class too, because a senior who pays suppliers must see what is owed; stock value, margin and every `…Nilai` view stay pemilik.
   - **pajak** (review R-F12): `VPpnMasukan` (8.4), the input-PPN list without stock value, modal or freight: `pemilik` or `konsultan` (`this.peran == 'pemilik' || (this.peran == 'konsultan' && !this.toko.laporanPemilikSaja)`). [Builder decision] Reason: the consultant files the PPN return and needs the faktur figures; it already sees every sale's tax figures through the laporan class; 12.4 #21 asks the owner.
+- [rev 3.2] **No cost in an operasional read.** A query of class operasional selects no field whose name starts with `biaya`, `nilai`, `modal`, `margin` or `hpp`, and reads none of the `…Nilai` views (`VStokNilai`, `VLaporanPengeluaranNilai`, …). `operasi.test.ts` (10.4) fails on any such field, and `baca.test.ts` scans the answers of `KatalogKasir` and `KatalogKasirSejak` for a kasir, a kasir_senior and a konsultan for those keys. The cashier's device copy of the catalogue (8.5.1) is built from these two queries only, so a cashier's device never holds harga modal or nilai stok.
 - Every data field then filters on the same store: `where: { tokoId: { eq: $toko } … }`.
 - Every list sets `limit` explicitly (the default is 100 [Spike: Q2]). Long lists page with `$batas` / `$lewati`.
 - All queries use the claim `@auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true")` of 7.1. No query takes a uid variable.
@@ -3071,7 +3081,8 @@ Proposal 3: "A count link is the one door without a sign-in; the server function
 | Query | Variables | Class / check | Returns |
 |---|---|---|---|
 | `SiapaSaya` | — | own uid | `pengguna(key: {uid_expr: "auth.uid"}) { uid nama aktif keanggotaanTokos_on_pengguna(where: {aktif: {eq: true}}, limit: 10) { peran toko { id kode nama namaNota mulaiJual salinanCetak kunciLayarMenit stokMinus transferAktif tempoAktif laporanPemilikSaja aktif } } }` |
-| `KatalogKasir` (Barang list with prices and stock) | `$toko, $batas, $lewati` | operasional | `vKatalogs(where: {tokoId: {eq: $toko}, aktif: {eq: true}}, orderBy: [{kode: ASC}, {urutan: ASC}], limit: $batas, offset: $lewati)`: one row per selling unit. No cost columns |
+| `KatalogKasir` (Barang list with prices and stock; the device copy of 8.5.1) | `$toko, $batas, $lewati` | operasional | `vKatalogs(where: {tokoId: {eq: $toko}, aktif: {eq: true}}, orderBy: [{kode: ASC}, {urutan: ASC}], limit: $batas, offset: $lewati) { barangId satuanJualId kode nama kategori satuanDasar tebalMm ukuranLembar satuan isi urutan aktif hargaStandar hargaTukang hargaLangganan stokDasar stokMinimum kodeToqoo namaToqoo diubahTerakhir }`: one row per selling unit, paged by 1,000 [rev 3.2: the last three fields]. No cost columns (8.1) |
+| `KatalogKasirSejak` (what changed since the device's copy) [rev 3.2] | `$toko, $sejak: Timestamp!, $batas` | operasional | `vKatalogs(where: {tokoId: {eq: $toko}, diubahTerakhir: {gt: $sejak}}, orderBy: [{diubahTerakhir: ASC}, {kode: ASC}, {urutan: ASC}], limit: $batas)` with the same fields. **No `aktif` filter**, so a deactivated item or unit reaches the device as a row with `aktif false` and is removed there (8.5.2). `$batas` 1,000; a full answer means "too much changed" and the device reloads with `KatalogKasir` |
 | `KatalogPemilik` | `$toko, $batas, $lewati` | pemilik | `vStokNilais(...)`: stock, last cost, stock value, open quantity (cost and margin are pemilik only) |
 | `DaftarPelanggan` | `$toko, $cari, $batas, $lewati` | operasional | `vPelangganTokos(where: {tokoId: {eq: $toko}, aktif: {eq: true}, _or: [{nama: {contains: $cari}}, {kode: {contains: $cari}}]}, orderBy: [{nama: ASC}], limit: $batas, offset: $lewati)` |
 | `NotaByKunci` (nota by key, for "Periksa nota ini") | `$toko, $kunci` | operasional | `notas(where: {tokoId: {eq: $toko}, kunciPerangkat: {eq: $kunci}}, limit: 2) { <NotaLengkap> }` |
@@ -3127,15 +3138,25 @@ type VKatalog @view(sql: """
          (SELECT h.harga FROM harga h WHERE h.satuan_jual_id = sj.id AND h.tingkat = 'langganan'
            ORDER BY h.dibuat_pada DESC LIMIT 1) AS harga_langganan,
          coalesce((SELECT sum(m.qty) FROM mutasi_stok m WHERE m.barang_id = b.id), 0)::text AS stok_dasar,
-         b.stok_minimum::text AS stok_minimum
+         b.stok_minimum::text AS stok_minimum,
+         -- rev 3.2 (8.5.1): old Toqoo codes and names, one per line, for the search
+         (SELECT string_agg(bt.kode_toqoo, E'\n' ORDER BY bt.kode_kunci) FROM barang_toqoo bt WHERE bt.barang_id = b.id) AS kode_toqoo,
+         (SELECT string_agg(bt.nama_toqoo, E'\n' ORDER BY bt.kode_kunci) FROM barang_toqoo bt WHERE bt.barang_id = b.id) AS nama_toqoo,
+         -- rev 3.2 (8.5.2): the change marker; GREATEST ignores NULLs
+         GREATEST(b.diubah_pada, sj.diubah_pada,
+           (SELECT max(h.dibuat_pada) FROM harga h WHERE h.satuan_jual_id = sj.id),
+           (SELECT max(m.dibuat_pada) FROM mutasi_stok m WHERE m.barang_id = b.id),
+           (SELECT max(bt.diubah_pada) FROM barang_toqoo bt WHERE bt.barang_id = b.id)) AS diubah_terakhir
     FROM barang b JOIN satuan_jual sj ON sj.barang_id = b.id
 """) {
   tokoId: UUID  barangId: UUID  satuanJualId: UUID  kode: String  nama: String  kategori: String
   satuanDasar: String  tebalMm: String  ukuranLembar: String  satuan: String  isi: String  urutan: Int
   aktif: Boolean  hargaStandar: Int64  hargaTukang: Int64  hargaLangganan: Int64
   stokDasar: String  stokMinimum: String
+  kodeToqoo: String  namaToqoo: String  diubahTerakhir: Timestamp   # rev 3.2
 }
 ```
+[rev 3.2] `diubah_terakhir` is the newest of: the item's and the unit's `diubah_pada`, the unit's newest price row, the item's newest stock movement (`mutasi_stok_barang_dibuat_idx`, 2.4) and its newest `barang_toqoo` change. Each of these is written by a routine with `ctx.waktu` (12.1 #5), so the marker is the database's clock, never a device's.
 A NULL tier price means "not set or withdrawn": the screen shows the Standar price and marks it, the same rule as `_harga_berlaku`.
 
 The other views, with their columns:
@@ -3152,7 +3173,7 @@ The other views, with their columns:
 - Fallback 1: the same SQL as persisted views created in `0060_pandangan.sql` (`CREATE OR REPLACE VIEW`) with `@view(name:)`. `periksa_aturan` then checks that they exist.
 - Fallback 2: a native `_select` with the same SQL plus `JOIN keanggotaan_toko k ON k.toko_id = <x>.toko_id AND k.pengguna_uid = $1 AND k.aktif`, params `[{_expr: "auth.uid"}, $toko]` [Spike: Q5 pattern 3]. That depends on Preview native SQL.
 
-**Cost as data grows.** `VKatalog` sums `mutasi_stok.qty` per item; `mutasi_stok_barang_qty_idx ON mutasi_stok (barang_id) INCLUDE (qty)` (2.4) lets that be an index-only scan. `VPelangganToko` calls `_saldo_tempo` once per customer row left after the store and name filters. [Builder decision] No running-balance table (`saldo_stok`). Reason: a second copy of stock that routines must keep in step is a new way to be wrong, and one year is about 30,000 movements. The trial runs `EXPLAIN (ANALYZE, BUFFERS)` for `KatalogKasir`, `DaftarHarga` and `DaftarPelanggan` on a synthetic year (`tools/uji-coba/beban.mjs`) [Open 12.3 #14]; a running balance is added only if a plan misses its budget (300 ms).
+**Cost as data grows.** `VKatalog` sums `mutasi_stok.qty` per item; `mutasi_stok_barang_qty_idx ON mutasi_stok (barang_id) INCLUDE (qty)` (2.4) lets that be an index-only scan. `VPelangganToko` calls `_saldo_tempo` once per customer row left after the store and name filters. [Builder decision] No running-balance table (`saldo_stok`). Reason: a second copy of stock that routines must keep in step is a new way to be wrong, and one year is about 30,000 movements. The trial runs `EXPLAIN (ANALYZE, BUFFERS)` for `KatalogKasir`, `DaftarHarga` and `DaftarPelanggan` on a synthetic year (`tools/uji-coba/beban.mjs`) [Open 12.3 #14]; a running balance is added only if a plan misses its budget (300 ms). [rev 3.2] `KatalogKasirSejak` computes the change marker of every row of the store before it filters (about 2,200 rows, five index lookups each), so `beban.mjs` times it too, with a budget of 100 ms: it runs about once a minute per device and store (8.5.2).
 
 ### 8.4 The six reports [rev 3]
 
@@ -3240,6 +3261,124 @@ The mirrored rows follow `koreksi_bulan_lalu_kurangi_ppn` for display: when the 
 | `VTautanHitung` | `toko_id, stok_opname_id, tautan_hitung_id, nama_penghitung, area, hitung_ulang, ikat_ponsel, dibuat_pada, dibuka_pada, dipakai_pada, ditarik_pada, kedaluwarsa_pada, jumlah_baris`; rev 3.1: `berlaku` (the `_cek_tautan` step 3 conditions evaluated on the row and `_status_opname` at `now()`, no lock; `_cek_tautan` itself locks and is not on the writer allowlist), `dikirim_dari_ponsel_lain` (`perangkat_kirim_hash <> perangkat_hash`, as a boolean only) | `tautan_hitung`; **no** `kode_hash`, `perangkat_hash` or `perangkat_kirim_hash` column |
 
 **Cost.** Each view reads ledgers with the 2.4 indexes (`mutasi_stok_barang_tanggal_idx`, `penyelesaian_stok_barang_tanggal_idx`, `mutasi_uang_toko_tanggal_idx`). `beban.mjs` (11.1) adds `EXPLAIN (ANALYZE, BUFFERS)` of each report over a synthetic year; the budget for a report query is 2 s (a report is not on the till's path) [Open 12.3 #21].
+
+### 8.5 The cashier's item search [rev 3.2]
+
+The owner's request (7 Dec): "like Toqoo: each cashier types items, it automatically and instantly gives lists of items based on what is typed, realtime". His answers: no barcode scanner; cashiers type item **names** and similar items should show up; recent items and favourites are fine. The defaults already told to him, built here: results on every keystroke, best match first; words in any order ("putih hpl" finds "HPL Putih Doff"); parts of words ("ply 9" finds "Plywood 9 mm"); search by name, by item code and by the old Toqoo name; keyboard only; each result shows unit, price for the customer's tier and stock; the device keeps a copy of the catalogue, downloaded at sign-in and kept fresh in the background; cashiers never receive harga modal or nilai stok.
+
+The search runs **on the device**, over its copy of the catalogue, with the pure package `packages/cari` (1.1; API in 8.5.3). The database is not asked per keystroke: a round trip to Jakarta per character would be slower than typing, and "devices ask, the database decides" already says the copy is for display only. Prices and stock are decided again by `simpan_nota` (5.3), whatever the copy showed.
+
+#### 8.5.1 The device copy
+
+- **Source.** `KatalogKasir` (8.2), class operasional (8.1), one call per member store whose selling has started (`toko.aktif` and `mulai_jual <= today`), paged by 1,000 rows (`$batas` 1,000, `$lewati` 0, 1,000, …) because the largest `limit` SQL Connect accepts is not known yet [Open 12.3 #6]. One row per active selling unit, from `VKatalog` (8.3): `barangId, satuanJualId, kode, nama, kategori, satuanDasar, tebalMm, ukuranLembar, satuan, isi, urutan, aktif, hargaStandar, hargaTukang, hargaLangganan, stokDasar, stokMinimum, kodeToqoo, namaToqoo, diubahTerakhir`. The store is the query's `$toko` (every row of a call belongs to it; an item belongs to one store, 2.3.7), so "stock per store" is the row's `stokDasar` in that store. Changes since the copy come from `KatalogKasirSejak` (8.5.2).
+- **No cost.** `VKatalog` has no cost column, and 8.1 forbids one in any operasional read (lint and answer scan, 10.4). Harga modal, biaya, nilai stok and margin stay in `VStokNilai` and the reports (pemilik class). The copy therefore holds nothing a cashier may not see on the screen.
+- **Old Toqoo name.** `barang` has no such column (2.3.7); `barang_toqoo` (2.3.8) holds the Toqoo IDs. [Builder decision, 12.2 #107] One nullable column `barang_toqoo.nama_toqoo` (≤ 100) is added rather than a column on `barang`, because one item may merge several Toqoo items, each with its own old name; it is filled by `impor_barang` from Toqoo's product export (4.5, optional `toqoo` rows), and stays NULL until then (the search then uses name, code and Toqoo ID). The view returns all codes and all names of an item, one per line (`kodeToqoo`, `namaToqoo`); the search splits them.
+- **Kept on the device** in IndexedDB, per user and store: the rows, the newest `diubahTerakhir` seen, and the device time of the last successful full load and of the last successful refresh. A reload of the page or a short loss of the connection starts from it. Recents and favourites are separate (8.5.4).
+- **Size** [measured on the synthetic catalogue, `kinerja.test.ts`]: 1,200 items with 1 to 2 selling units each give 2,223 rows; as JSON with the field names above, about **1,050 KB raw** (≈ 480 bytes per row) and **125 KB gzip**. For 5,000 items about 4 times that. Whether SQL Connect compresses responses is [Not checked] (12.3 #27); either way it is three requests at sign-in and once a day, and the refreshes of 8.5.2 carry only changed rows.
+- **What the search indexes per item** (rows grouped by `barangId`): `id` = barangId, `kode`, `nama`, `tokoId` = the call's `$toko`, `namaLain` = the lines of `namaToqoo`, `kodeLain` = the lines of `kodeToqoo`, `teksTambahan` = `kategori`, `ukuranLembar` and `tebalMm` + " mm", `aktif` = whether any unit of the item is active. The **default unit** is the active unit with the lowest `urutan` (normally the base unit, `isi` 1).
+
+#### 8.5.2 Freshness
+
+- **Decision** [Builder decision, 12.2 #108]: **polling** `KatalogKasirSejak` while the Kasir screen is open, not SQL Connect realtime.
+  - SQL Connect does have realtime: `subscribe()` on a query reference, with refresh signals implicit for single-row lookups by key and explicit through `@refresh(every: …)` or `@refresh(onMutationExecuted: {operation, condition})` for lists, joins, aggregates and native SQL [Checked: Context7, firebase.google.com/docs/sql-connect/realtime and the `@refresh` directive reference; the installed `@firebase/data-connect` 0.7.4 of `firebase` 12.19.0 exports `subscribe` and has a stream transport]. It is not used for the catalogue in Phase 1 because: (1) a refresh re-runs the subscribed query and the subscriber receives its new result, so a subscription on `KatalogKasir` would resend the whole catalogue page (about 480 KB) per change per device, and on `KatalogKasirSejak` the subscribed `$sejak` is fixed, so its result only grows; (2) `onMutationExecuted` names SQL Connect mutations, but stock and prices change through the generic action operations of routes A and B (any action of the store would trigger it) and through route C and the pipeline tools, which do not pass through a SQL Connect mutation at all; (3) the feature is recent (the Android SDK reference dates realtime to May 2026) and unproven on the emulator here. Realtime for a tiny "something changed" signal is tried in the trial [Open 12.3 #26]; polling stays the fallback either way.
+  - Cost: SQL Connect bills per operation, not per row; on Blaze the first 250,000 client operations a month are free, then $0.90 per million [Checked: Context7, firebase.google.com/docs/sql-connect/pricing].
+- **When the device asks.** `$sejak` = the newest `diubahTerakhir` in the copy **minus 5 minutes**. The overlap covers a transaction whose `ctx.waktu` (its start) is older than a row already seen but which committed later; rows that come again simply replace themselves. Asked:
+  - every **60 s** while the Kasir screen is visible (`document.visibilityState === "visible"`) and online;
+  - at once when the screen becomes visible or the window gets focus, if the last ask was more than 15 s ago;
+  - at once after every answer of the device's own actions that move stock or prices (`simpan_nota`, `koreksi_nota`, `batalkan_nota`, `sesuaikan_stok`, `ubah_harga`, `simpan_barang`, `impor_barang`), and after the refusals below.
+  - a **full reload** (`KatalogKasir`) instead: at sign-in, when the copy's last full load is older than 12 hours or is from an earlier app version, when a `KatalogKasirSejak` answer is full (1,000 rows, for example after an import), and from the "Muat ulang katalog" button.
+- **Applying an answer.** Each row replaces the copy's row with the same `satuanJualId`; a row with `aktif false` removes that unit, and an item with no active unit left leaves the search. The search index (8.5.3) is rebuilt only when a searchable field changed (`nama`, `kode`, `kategori`, `ukuranLembar`, `tebalMm`, `kodeToqoo`, `namaToqoo`, `aktif`); prices and stock are read from the copy when a row is drawn, so the usual answer (a few stock changes) costs no rebuild. A rebuild of 1,200 items took 15–22 ms here (8.5.6), off the keystroke path.
+- **Requests per day** (12-hour day, about 100 saves per device, a few dozen focus changes): about 720 timed asks + 100 after saves + 50 on focus ≈ **870 per device and store**. Until 31 Jan (CV only) 3 devices make about **2,600 a day (78,000 a month)**; from 1 Feb (two stores, each device asks for both) about **5,200 a day (157,000 a month)**. That leaves about 90,000 operations a month of the free 250,000 for the app's other operations (saves, prints, lists); beyond the free amount the price is $0.90 per million, a few cents a month at this volume. On the database, each ask computes the store's view once (budget 100 ms, `beban.mjs`, 8.3).
+- **What the cashier sees.** By the search box, the age of the copy (device clock since the last successful ask): up to 3 minutes nothing; over **3 minutes** a small grey badge `Data 4 mnt lalu`; over **15 minutes** an amber badge `Data lama (35 mnt) – harga & stok bisa berubah`, next to "Tidak ada koneksi" when offline. Searching and filling the cart still work; saving decides.
+- **When saving finds a difference** (the database re-reads prices and stock, 5.3):
+  - `HARGA_BERUBAH` (Appendix A, "Harga berubah, muat ulang"; `rincian.baris` gives each line's price): the device asks `KatalogKasirSejak` at once, puts the database's prices on the cart lines, marks the changed lines and the new total, and the cashier presses Simpan again with the **same key** (5.3 step 12).
+  - `STOK_TIDAK_CUKUP` (only on a store with `stok_minus 'blokir'`): ask at once, show that line's stock in red; the cashier lowers the quantity or removes the line. With the default `stok_minus 'peringatan'` the nota is saved and `STOK_MINUS` is shown as a warning.
+  - `BARANG_NONAKTIF`, `SATUAN_TIDAK_VALID`, `HARGA_TIDAK_ADA`: ask at once; the line is marked and the item may have left the search; the cashier removes or changes the line.
+  - The total the device shows and sends as `total_tampil` is computed with `packages/hitung` from the copy's prices, so any price difference surfaces as `HARGA_BERUBAH` (5.3 step 12), never as a silently different total.
+
+#### 8.5.3 Matching and ranking (`packages/cari`)
+
+API (TypeScript, no DOM, no dependencies; `packages/cari/src/index.ts`):
+```ts
+buatIndeks<T extends ItemCari>(items: readonly T[], opsi?: { sinonim?: string[][] }): IndeksCari<T>
+cari<T>(indeks, teks: string, opsi?: { terbaru?: string[]; favorit?: string[]; frekuensi?: Record<string, number>;
+        batas?: number /* 30 */; toko?: string[] }): { hasil: { item: T; tingkat: "kode"|"persis"|"awalan"|"sebagian"|"mirip"|"favorit"|"terbaru";
+        favorit: boolean; terbaru: boolean; sorot: { bidang, ke, mulai, akhir }[] }[]; jumlahCocok: number; kata: string[] }
+normalisasi(s), tokenkan(s), kompak(s), kataKueri(teks), pisahQty(teks)
+riwayatKosong(), bacaRiwayat(json), catatPakai(r, barangId), ubahFavorit(r, barangId)
+ItemCari = { id, kode, nama, tokoId?, namaLain?: string[], kodeLain?: string[], teksTambahan?, aktif? }
+```
+`sorot` gives the parts of `nama`, `kode`, an old name (`ke` = which one) or a code to highlight, as `[mulai, akhir)` positions in the original text.
+
+**Normalisation** (the same for item fields and for what is typed; `normalisasi("Ｐｌｙ 9MM") = "ply 9 mm"`):
+1. Each character is folded: Unicode NFKD, combining marks removed, lower case ("Kréém" → "kreem").
+2. Tokens are: sizes, numbers, letter runs; everything else (punctuation, dashes, brackets, any number of spaces) only separates.
+3. A number is digits with one optional decimal part; a decimal comma becomes a point ("0,8" → "0.8").
+4. A **size** is numbers joined by `x`, `X`, `×` or `*`, with or without spaces: "1220x2440", "122 X 244", "122 × 244" → one token "1220x2440" / "122x244".
+5. A number and the letters touching it are separate tokens: "9mm" → "9" "mm"; "PLY009" → "ply" "009".
+6. Index aliases (item side only): a size's parts ("1220x2440" also indexes "1220", "2440"); a sheet size in the other unit when every part has 3 digits (cm, "122x244" → "1220x2440") or 4 digits ending in 0 (mm, "1220x2440" → "122x244"), because this trade writes sheet sizes both ways ("4x8" in feet is left alone); and a size written with units ("20cm x 4m", "20 cm x 4 m") also indexes "20x4".
+7. Query side: a lone "x" right after a number joins it ("1220 x" → "1220x"), so a size being typed keeps matching; at most 8 query words are used.
+
+**Every query word must match a word of the item** (in `nama`, `kode`, an old name, a Toqoo code or `teksTambahan`). The one exception is a **soft** word: a unit (`mm, cm, m, meter, ml, l, lt, liter, kg, g, gr, gram, ons, inch, in, inci`) right after a number, so "plywood 9mm" also finds "Plywood 9 Meranti"; when it does match it still adds to the score. A query word's match with an item word, best first:
+
+| Tier | Rule | Applies to |
+|---|---|---|
+| `PERSIS` (4) | equal | all |
+| `AWALAN` (3) | the item word starts with it | all |
+| `SEBAGIAN` (2) | the item word contains it | letter words of 3 or more characters, against letter item words |
+| `MIRIP` (1) | optimal-string-alignment distance (insert, delete, change, swap of two neighbours; each 1) to the item word's best prefix within **1 edit for 4–7 letters, 2 edits for 8 or more**, none below 4 | letter words, against letter item words |
+
+Numbers and sizes match only `PERSIS` or `AWALAN`: "9" finds "9" and "90", never "19" or "2490"; "6x1" finds "6x1" and "6x1,5". Reasons for the typo limits: product words here are short ("hpl", "lem", "pvc", "doff", "lis"); one edit on a 3-letter word would make "lem" find "hem" and "lim", while from 4 letters it catches "ptih", "plywod", "kunig", and from 8 letters "mutliplek"/"multipelk"-style double slips. The prefix form matters because the cashier is usually mid-word ("plyw" with a slip still finds Plywood).
+- A word matched **only in a code** (`kode` or a Toqoo ID) counts at most as `SEBAGIAN`: shop codes start with category letters ("PLY-0009"), and "ply 9" must rank "Plywood 9 mm" above every PLY-coded blockboard. Typing a **whole code** (compared without separators: "HPL-0001" = "hpl0001" = "hpl 0001", or a whole Toqoo ID) puts that item first (tier `kode`).
+- **Synonyms** [Builder decision, 12.2 #113]: yes in Phase 1, as data. `SINONIM_BAWAAN` (`sinonim.ts`): `triplek, tripleks, plywood, multiplek, multipleks`; `plafon, plafond, plavon`; `gypsum, gipsum`; `lis, list`; `sekrup, skrup, sekerup`; `engsel, hinge`. A query word of 3+ letters that equals a member finds the others as `PERSIS`; one that starts a member ("ply") finds the others as `AWALAN`. A synonym match never counts as a direct name match (below). Reason: cashiers and customers say triplek, multiplek and plywood for the same sheets, and Toqoo's names mix them; the list is a parameter of `buatIndeks`, so the owner's own list (a store setting) can replace it in Phase 2 without a code change.
+
+**Ranking**, compared in this order (`IndeksCari.cari` packs it into one exact 49-bit number per item):
+1. whole code typed (tier `kode`) first;
+2. the **weakest** query word's tier (soft words left out): an item where every word matched exactly beats one with a single typo;
+3. the sum of the query words' tiers;
+4. how many query words matched directly in `nama` or `kode` (not only in an old name, a Toqoo code, `teksTambahan`, nor through a synonym);
+5. **favourite** (2) > **recent** (1) > neither;
+6. use count on this device (`frekuensi`, capped at 4,095);
+7. fewer words of `nama` left unmatched (a closer name: "putih hpl" puts "HPL Putih Doff" before "HPL Arsa Marmer Putih Doff");
+8. name order (normalised `nama`, then `kode`).
+- **Result limit:** 30 shown (`batas`), with "30 dari 214" when more matched (`jumlahCocok`).
+- **Empty query** (or only spaces or a quantity prefix): the favourites in the order they were starred, then the recents newest first, without repeats, up to 30.
+- **Stores:** `toko` limits the search to the stores the device sells for now (member stores whose selling has started). Before 1 Feb only the CV's items are searched; from 1 Feb both, with a badge (8.5.5).
+
+#### 8.5.4 Recents and favourites
+
+[Builder decision, 12.2 #114] **Per user on each device, in `localStorage`** (key `pos:cari:v1:<uid>`, JSON `{versi: 1, terbaru, favorit, frekuensi}`, read with `bacaRiwayat`, which turns anything malformed into an empty or trimmed value). No table and no action in Phase 1. Reason: favourites are a typing convenience, not a record; a table would add an action, a write path and a test set for something the counter PC alone uses most of the time, and nothing in it needs to be decided by the database. The cost: a cashier who moves to a phone starts with empty favourites there (12.5 #6). Item ids are global, so one list covers both stores.
+- **Recents:** the last **30** items added to a cart (`catatPakai`, called when a line is added), newest first.
+- **Use counts:** per item, at most **500** items (the smallest counts are dropped, never the item just used); when one count reaches 4,096 every count is halved, so old habits fade.
+- **Favourites:** at most **60**, in the order starred. A star (☆/★) at the start of every row: a click or tap, or **F2** on the highlighted row, stars or unstars it (`ubahFavorit`); the 61st shows "Favorit penuh (60)". Starred rows show ★ in every list.
+
+#### 8.5.5 Keyboard and screen
+
+- **Focus** is in the search box when the Kasir screen opens, after every add, after a dialog closes, and when Escape is pressed anywhere on the Kasir screen outside a dialog.
+- **Search on every keystroke**, no debounce: the `input` handler calls `cari()` synchronously (p95 well under 2 ms, 8.5.6) and renders at most 30 rows. Composition-safe: input during an IME composition is searched too (Android keyboards compose every word), but while `event.isComposing` (or `keyCode` 229) no key acts as a command, so the Enter that confirms a composition never adds an item.
+- **Keys:** ↓/↑ move the highlight (the first row is highlighted after every search; no wrap-around; PageDown/PageUp by 10). **Enter** adds the highlighted row with its **default unit** and quantity 1, clears the box and returns to the favourites/recents list; **Shift+Enter** adds and keeps the text (several similar items in a row). **Escape** clears the text, or closes the list when the text is already empty. **F2** stars. Mouse and touch: a row adds its default unit; a unit chip on the row adds that unit.
+- **Quantity prefix** (trivial, so in): `5*hpl putih` then Enter adds 5 (`pisahQty`: 1–4 digits with up to 3 decimals, then `*`, at the very start; "5*122" stays a size). A decimal quantity is still checked by the cart and `simpan_nota` (`QTY_TIDAK_VALID` unless the store allows fractions).
+- Adding an item and unit that is already in the cart adds the quantity to that line (12.5 #8).
+- **A row shows:** the star; the name with the matched parts in bold (`sorot`), and below it in grey the code and, when the match came from it, the old Toqoo name; the default unit; the price of that unit for the cart's customer tier in the item's store (`hargaTukang` or `hargaLangganan`, or `hargaStandar` with a small "std" mark when that tier has no price, the 8.3 rule); the stock in the base unit ("Stok 12 lembar"; red at or below 0, amber at or below `stokMinimum`); chips for the other units with their prices. **Two stores** (from 1 Feb): a store badge per row (the store's `kode`, `CV` or `TOKO2`, each in its own colour), shown only when the device sells for more than one store.
+- "Tidak ada barang yang cocok" when nothing matches, with the text kept so a typo can be fixed.
+
+#### 8.5.6 Performance budget
+
+- **Budget:** per keystroke, `cari()` p95 **≤ 8 ms** on the counter PC at 1,200 items (half a 60 Hz frame, leaving the rest for drawing 30 rows); CI asserts p95 **< 15 ms** at 1,200 and at 5,000 items.
+- **Method** (`kinerja.test.ts`): 44 realistic queries ("hpl putih doff", "ply 9", "hpl ptih", "1220x2440", "lem kun", codes, typos, single characters) are typed one character at a time, each prefix being one search, with 10 favourites, 30 recents and 100 use counts. Each pass builds a fresh index (not timed), so the per-word cache starts empty; one warm-up pass, then 3 measured passes (1,536 keystrokes); `performance.now()` around each `cari()` call.
+- **Measured** on the build container (4 vCPU Intel Xeon 2.1 GHz, Node 22.23.5, other tests running alongside), over three runs:
+
+  | Items | Index words | p50 | p95 | max | `buatIndeks` | p95 × 4 (slow device estimate) |
+  |---|---|---|---|---|---|---|
+  | 1,200 | 1,893 | 0.21–0.29 ms | 0.44–0.56 ms | 3.1–4.1 ms | 15–22 ms | ≈ 2.2 ms |
+  | 5,000 | 7,223 | 0.57–0.66 ms | 1.71–1.94 ms | 6.7–8.8 ms | 60–76 ms | ≈ 7.8 ms |
+
+  The × 4 column follows the usual 4× CPU slowdown used for low-end machines; the real counter PC and phones are measured in the browser at the trial (11.1), together with the drawing of 30 rows, which these numbers do not include [Not measured yet].
+- **Why it is fast:** words are matched once per distinct index word (about 1,900 for 1,200 items), not per item; each query word's result is cached per index, so typing "hpl putih" re-uses "hpl"; items are then scored with integer look-ups and the best 30 kept without sorting the rest.
+
+#### 8.5.7 Tests
+
+`test:cari` (Vitest project `cari`, 10.5) covers the package; `baca.test.ts`, `operasi.test.ts` and `katalog.test.ts` (10.4) cover the queries.
 
 ---
 
@@ -3375,15 +3514,32 @@ The mirrored rows follow `koreksi_bulan_lalu_kurangi_ppn` for display: when the 
 |---|---|
 | `rute-b.test.ts` | **Run first** (settles 12.3 #3 locally). `AjukanAksi`: one saved nota (answer in the same request, `ok: true`, number format); one refused save (`HARGA_BERUBAH`) with `ok: false`, `ref_galat` and a `daftar_galat` row; a duplicate with the same key gives `hasil 'ulangan'` with the same `nomor`, no error and no second nota; `JawabanAksi` as another user gives `[]` |
 | `rute-a.test.ts` | `AksiLangsung` and `AksiLangsungDml`: one saved, one refused, a duplicate, the same assertions |
-| `operasi.test.ts` | The allowlist lint of 7.2 and 7.4 over every `.gql` file, plus: every list field has `limit`; every non-`NO_ACCESS` operation has the claim `@auth`. A deliberately bad fixture operation (a `$pemanggil` variable feeding `uidPemanggil`, a `jalur` variable) makes it fail |
+| `operasi.test.ts` | The allowlist lint of 7.2 and 7.4 over every `.gql` file, plus: every list field has `limit`; every non-`NO_ACCESS` operation has the claim `@auth`. A deliberately bad fixture operation (a `$pemanggil` variable feeding `uidPemanggil`, a `jalur` variable) makes it fail. [rev 3.2] No operasional query selects a field starting with `biaya`, `nilai`, `modal`, `margin` or `hpp`, or reads a `…Nilai` view (8.1); a bad fixture selecting `biayaTerakhir` in an operasional query makes it fail |
 | `klaim.test.ts` | A signed-in user without the `pos_anggota` claim is refused by every action and read operation; with the claim and no membership, the action answers `BUKAN_ANGGOTA` |
 | `cetak_ulang.test.ts` | 5.4: `notaDariBaca(NotaById)` deep-equals the saving answer's `data.nota` for fixtures 1–3 and a Koreksi replacement |
 | `rute-c.test.ts` | `httpsCallable('aksiPos')` against the Functions emulator (local `POS_PG_URL`): one saved, one refused |
-| `baca.test.ts` | Each 8.2 query against the read matrix of 8.1: a member gets data; `luar` gets `PERMISSION_DENIED "BUKAN_ANGGOTA"`; a kasir on a pemilik query gets `"PERAN_TIDAK_BOLEH"`; a kasir and a konsultan who are TOKO2 members get `"PERAN_TIDAK_BOLEH"` on `Riwayat` for TOKO2 and data on CV, and get data from every operasional query on TOKO2; views return text quantities; `VTagihanTerbuka` equals `_saldo_tempo` per customer; `limit` is respected. The `@view(sql:)` assumption (12.3 #6) is settled here. [rev 3] The 8.4 report views and their `…Nilai` twins against the same matrix: a kasir gets `PERAN_TIDAK_BOLEH` on every `…Nilai` query, on Laporan pembelian and on `VUtangSupplier`, on both stores. [rev 3.1] The `pembelian` class: a kasir_senior gets `PERAN_TIDAK_BOLEH` while `pembelian_oleh_senior` is false and data once it is true, and never gets a `…Nilai` view; the `pajak` class: a konsultan reads `VPpnMasukan` on the CV and not on TOKO2, a kasir never; `VLaporanPengeluaran` read by a CV kasir holds no `rekening`, `bayar_supplier` or `prive` row |
+| `baca.test.ts` | Each 8.2 query against the read matrix of 8.1: a member gets data; `luar` gets `PERMISSION_DENIED "BUKAN_ANGGOTA"`; a kasir on a pemilik query gets `"PERAN_TIDAK_BOLEH"`; a kasir and a konsultan who are TOKO2 members get `"PERAN_TIDAK_BOLEH"` on `Riwayat` for TOKO2 and data on CV, and get data from every operasional query on TOKO2; views return text quantities; `VTagihanTerbuka` equals `_saldo_tempo` per customer; `limit` is respected. The `@view(sql:)` assumption (12.3 #6) is settled here. [rev 3] The 8.4 report views and their `…Nilai` twins against the same matrix: a kasir gets `PERAN_TIDAK_BOLEH` on every `…Nilai` query, on Laporan pembelian and on `VUtangSupplier`, on both stores. [rev 3.1] The `pembelian` class: a kasir_senior gets `PERAN_TIDAK_BOLEH` while `pembelian_oleh_senior` is false and data once it is true, and never gets a `…Nilai` view; the `pajak` class: a konsultan reads `VPpnMasukan` on the CV and not on TOKO2, a kasir never; `VLaporanPengeluaran` read by a CV kasir holds no `rekening`, `bayar_supplier` or `prive` row. [rev 3.2] The answers of `KatalogKasir` and `KatalogKasirSejak` for a kasir, a kasir_senior and a konsultan on both stores, scanned recursively, hold no key starting with `biaya`, `nilai`, `modal`, `margin` or `hpp` |
+| `katalog.test.ts` [rev 3.2] | 8.5.1–8.5.2 on seeded data: `KatalogKasir` pages of 1,000 cover every active unit once; `kodeToqoo`/`namaToqoo` list every Toqoo ID and name of the item; after a saved nota, a price change (`ubah_harga`), a deactivated unit, an item renamed and a Toqoo ID moved by `impor_barang`, `KatalogKasirSejak` with `$sejak` = the previous newest `diubahTerakhir` minus 5 minutes returns exactly the changed rows (the stock row, the price row, the unit with `aktif false`, both items of the moved ID) and nothing older; a row written by a transaction that started before an already-returned row and committed after it is returned by the next ask (the overlap); `impor_barang` with `toqoo` rows sets `nama_toqoo` and lists unmatched codes in `peringatan` |
 | `laporan.test.ts` [final pass] | The 8.4 report views on seeded data through their named queries (content; the class matrix is `baca.test.ts`): `VLaporanPenjualan` gives `+` rows on the nota date and mirrored `−` rows on the Koreksi/Batalkan date, and a past day's sum is unchanged after a later Koreksi; `VPenjualanHarian` per method equals the payments taken; `VPenjualanMargin` HPP per line plus the day's `penyesuaian_hpp` equals the 4.7 HPP formula; `VLaporanStokNilai` `nilai_stok = nilai_lapisan − nilai_terbuka_sementara` (whole units); `VStokAkhirBulan` across a month end; `VLaporanPembelian` fixture 4 columns, `kredit_efektif`, `status_ppn_masukan` and `perlu_keputusan` for the 2.3.33 cases; `VLaporanOngkir` fixture 4 weights and shares; `VUtangSupplier.sisa` = `_sisa_utang`; `VLaporanOpname*` equal `hasil_opname`; `VPpnMasukan` has no cost column |
 | `skema.test.ts` | [rev 3.1, review R-E18; run with `rute-b.test.ts` as the first emulator tests] The type-level `@unique(indexName: "baris_pembelian_lapisan_uidx", fields: ["lapisanStok"])` on a reference field deploys, the index has that name in `pg_indexes` (`periksa_aturan` checks it), and the reverse field's shape (`barisPembelians_on_lapisanStok` list or single object) is recorded for 8.2 (12.3 #24). `db/skema/skema.sql` equals a fresh `db:skema` output. After an emulator reload: `periksa_aturan` reports what the reconcile removed (expected: nothing, since nothing removable exists); after `terapkan-sql` it is ok |
 
 The emulator runs operations one at a time on one backend [Spike: Q6], so concurrency is proven only in 10.2 and in the trial on Google (Mon 21 – Wed 23 Dec). The emulator accepts unsigned tokens [Spike: Q5], so token security is proven only on the real service.
+
+### 10.5 `test:cari` (Vitest project `cari`, `packages/cari/test`) [rev 3.2]
+
+No database, no DOM. 141 tests in 8 files on 7 Dec; `npm run test:cari`.
+
+| File | Proves |
+|---|---|
+| `normalisasi.test.ts` | Case, accents (precomposed and combining), full-width characters, punctuation and repeated spaces; sizes `1220x2440`, `1220X2440`, `122 x 244`, `122 × 244`, `122*244`, `6x1,5`; `9mm` = `9 mm` = `9 MM`; `0,8mm` → `0.8 mm`; codes `PLY-009` = `ply009`; token positions map back to the original text (accents, a split size, characters outside the BMP); `aliasUkuran` (mm ↔ cm for 3- and 4-digit sheet sizes, parts, "4x8" left alone); `kataIndeks` (a size written with units, "20cm x 4m" → "20x4"; a word around an x is not a size) |
+| `jarak.test.ts` | Edit limits (0 below 4 letters, 1 from 4, 2 from 8); `jarakAwalan` on known pairs (ptih/putih 1, plywod/plywood 1, swaps, mltplek/multiplek 2), early exit, long words; agreement with a plain full-matrix OSA on 2,000 seeded random pairs |
+| `cocok.test.ts` | Each tier on a small catalogue (PERSIS > AWALAN > SEBAGIAN; SEBAGIAN needs 3 letters; MIRIP 1 edit from 4 letters, 2 from 8, none below 4); every word must match; any order; numbers only exact or prefix ("9" finds 9 and 90, not 19); mm/cm sizes find each other with or without spaces; size parts; a size typed so far ("1220x", "1220 x", "6x1"); soft unit words; whole code typed any way and a Toqoo ID first; a code-only word ranks below a name match ("ply 9"); old names, `teksTambahan`, synonyms (direct ranks above synonym; "ply" finds triplek and multiplek; no synonyms with an empty list); tie-breaks (unmatched name words, favourite > recent, use count, a favourite never beats a better tier); limit and `jumlahCocok`; empty query (favourites in starred order, then recents, no repeats, unknown and inactive ids skipped); the store filter; inactive items not indexed; highlights (exact, prefix, substring, typo, accented text, a size matched through its other unit, code and old-name entries) |
+| `riwayat.test.ts` | `catatPakai` (front of recents, counts, 30 / 500 limits, never dropping the item just used, halving at 4,096, input unchanged); `ubahFavorit` (star, unstar, refused at 60 with `penuh`); `bacaRiwayat` (round trip; garbage gives a usable value; bad entries, duplicates and bad counts dropped); `pisahQty` (`5*hpl`, `5 * hpl`, `12*`, `2,5*lem`; not a prefix: `hpl 5*`, `5*122x244`, `0*lem`, 5 digits) |
+| `katalog-sintetis.ts` | Not a test: the seeded generator of Indonesian building-material items (HPL with brand-like words, colours, finishes and thicknesses; plywood, triplek, multiplek, blockboard, MDF; PVC board; wall panels; plafon PVC; edging; lem; hardware), with codes per category, Toqoo IDs on 85 % of items, upper-case Toqoo-style old names on some, six fixed items first (`HPL-0001` HPL Putih Doff 0,8 mm …), and `barisKatalog` giving the `KatalogKasir` rows for the size estimate. The brand-like words are ordinary Indonesian words, not trademarks |
+| `emas.test.ts` | Golden queries on 1,200 items: `putih hpl` (HPL-0001 and HPL-0002 first; every result has both words), `hpl putih doff`, `ply 9` (Plywood 9 mm first, never a 19 mm item in 100 results), `hpl ptih` = `hpl putih` (first five, tier `mirip`), `plywod 9`, `1220x2440` = `122 x 244` (the same set), `9mm` = `9 mm`, `lem kun` (every Lem Kuning item before Kunci Lemari), codes (`HPL-0001`, `hpl0001`, `hpl 0001`), a Toqoo ID, an old Toqoo name (`hpl pth dof`), `triplek 9` through the synonym, the empty query (favourites, then recents), the store filter, 30 results by default, HPL-0001 kept in the list on every keystroke of `hpl putih doff` from the second word |
+| `acak.test.ts` | 400 seeded random queries (vocabulary words cut short, with a letter dropped, swapped, changed or taken from inside) give exactly the matched set of a brute-force reference matcher written without the index, with results ordered by code match then weakest tier; 300 queries made of an item's own name words, shuffled and with the last cut short, always find that item |
+| `kinerja.test.ts` | 8.5.6: p95 per keystroke < 15 ms at 1,200 and 5,000 items, `buatIndeks` < 2 s; prints p50, p95, max and the size of the `KatalogKasir` answer (8.5.1) |
+| `murni.test.ts` | Every file of `packages/cari/src` uses no DOM, storage, clock or random, and imports only its own files |
 
 ---
 
@@ -3406,6 +3562,7 @@ All scripts target the **practice project** unless named otherwise. Each writes 
 | `tools/uji-coba/pulihkan.mjs` | Backups on; one timed restore of the empty production database into a new instance; then `periksa_aturan` and one nota |
 | `tools/uji-coba/beban.mjs` | Load test: two stations at 5× the normal pace plus a month-end report query; records CPU and connections to fix the database size. Then loads a synthetic year (about 15,000 notas, 30,000 stock movements, 1,200 items, 500 customers) and records `EXPLAIN (ANALYZE, BUFFERS)` for `KatalogKasir`, `DaftarHarga`, `DaftarPelanggan` and `TagihanPelanggan` (8.3, 12.3 #14). [rev 3.1, review R-E12] Times `setujui_opname` of 1,000 and 3,000 items and a 1,500-row `kirim_hitung` while 2 tills run `simpan_nota`, and counts `SIBUK` answers (budget 3 s for 1,000 items, 12.3 #25) |
 | `web/public/uji-loket.html` | The counter-PC page: save time over the shop's connection (route B, practice copy, test user) and one test nota through the normal print window |
+| `tools/uji-coba/katalog.mjs` and `web/public/uji-cari.html` [rev 3.2] | 8.5 on the real service: the `KatalogKasir` pages (time, bytes on the wire, whether the answer is compressed, 12.3 #27) and `KatalogKasirSejak` (time, rows) on the synthetic year; a `subscribe()` on a one-row "newest change" query with `@refresh(onMutationExecuted:)` on the action operations, and whether it fires for route A and route B saves (12.3 #26); on the counter PC and both phones, `cari()` per keystroke and the drawing of 30 rows, typed from the 8.5.6 query list |
 | `tools/uji-coba/siapkan-latihan.mjs` | Writes practice-copy versions of the import files with every Toko pemilik set to "CV", because the practice copy has one store, marked LATIHAN. The production importer has **no** override. [Builder decision] Reason: production code must have no way to move an item to the other store |
 | `tools/uji-coba/putar-ulang.mjs` | Replay of the past Toqoo weeks into the practice copy (11.3). Practice project only |
 | `tools/kosongkan-produksi.mjs` | Empties production before the first real nota (proposal 5: "Until the first real nota, production may be emptied and reloaded"), 11.2 |
@@ -3579,6 +3736,18 @@ The replay is the arithmetic proof from about Sun 20 Dec and part of go-live che
 | 104 | Reversing a payment whose bill was corrected or credited away needs `tarik` [R-E5] | A reversed bill must never show as owed |
 | 105 | `bobot numeric(22,8)`; type-level `@unique` on `baris_pembelian.lapisanStok` [R-E18] | Exact weights for fractions; the proven `@unique` form |
 | 106 | The consultant reads a cost-free input-PPN view (class `pajak`) [R-F12] | The consultant files the PPN return; 12.4 #21 |
+| 107 | `barang_toqoo.nama_toqoo` (nullable, ≤ 100), filled by `impor_barang` from Toqoo's product export (optional `toqoo` rows) [rev 3.2] | The search looks in the old Toqoo name; one item can merge several Toqoo items, each with its own name, so the name sits on the existing per-ID row, not on `barang`; no new table |
+| 108 | The device copy stays fresh by polling `KatalogKasirSejak` every 60 s while the Kasir screen is visible, at once on focus and after own saves, with a 5-minute overlap; SQL Connect realtime not used for it in Phase 1 [rev 3.2] | A realtime refresh resends the whole query result and does not see route C or tool writes; polling is about 157,000 operations a month for 3 devices and 2 stores, inside the free 250,000 |
+| 109 | `VKatalog.diubah_terakhir` (newest of item, unit, price, stock movement, Toqoo row) with index `mutasi_stok (barang_id, dibuat_pada)`; moving a Toqoo ID touches both items [rev 3.2] | A change marker without a new table or trigger; every source is written with the database's `ctx.waktu` |
+| 110 | The search runs on the device over its copy (`packages/cari`), never as a database query per keystroke [rev 3.2] | A round trip per character is slower than typing; prices and stock are decided at saving anyway |
+| 111 | Every query word must match; PERSIS > AWALAN > SEBAGIAN (3+ letters) > MIRIP (1 edit from 4 letters, 2 from 8); numbers and sizes only PERSIS or AWALAN; a code-only word counts at most as SEBAGIAN [rev 3.2] | 8.5.3: short product words; "9" must not find "19"; category-letter codes must not outrank names |
+| 112 | Ranking: whole code, weakest tier, tier sum, direct name matches, favourite, recent, use count, unmatched name words, name order [rev 3.2] | 8.5.3; the owner's "best match first", then the cashier's own habits |
+| 113 | A small synonym list (triplek/plywood/multiplek, plafon/plafond, …) in Phase 1, as data the owner can extend [rev 3.2] | The same sheets are called by all three names at the counter and in Toqoo |
+| 114 | Recents (30), favourites (60) and use counts (500) per user per device in `localStorage`; no table or action [rev 3.2] | A typing convenience, not a record; nothing in it needs the database; 12.5 #6 |
+| 115 | Search on every keystroke without debounce; 30 rows; Enter adds the default unit, qty 1 or the `5*` prefix; F2 stars [rev 3.2] | Measured p95 below 2 ms at 5,000 items (8.5.6); keyboard only, as the owner asked |
+| 116 | The device copy is kept in IndexedDB; the search index is rebuilt only when a searchable field changes [rev 3.2] | A reload or a short outage starts from the copy; stock and price changes cost no rebuild |
+| 117 | No operasional read selects a cost field or a `…Nilai` view, checked by lint and by scanning the catalogue answers [rev 3.2] | The cashier's device copy must never hold harga modal or nilai stok (owner's rule, proposal 5) |
+| 118 | Sheet sizes are indexed in mm and cm; a size written with units also as a plain size; a unit word after a number is soft [rev 3.2] | "1220x2440", "122 x 244" and "20cm x 4m" are all written for the same goods; "9mm" must find "Plywood 9 Meranti" |
 
 ### 12.3 Open unknowns (not settled by the spike or a local check)
 
@@ -3617,6 +3786,8 @@ Each item: the working assumption, where it is settled, and the fallback. Items 
 23. **Freight PPN** (consultant Q14): `ppn_ongkir_dikreditkan` stays false until answered; a later answer applies to bills dated from the new row's `berlaku_mulai`.
 24. **`@unique` on a reference field** [rev 3.1, R-E18]: the spike proved type-level `@unique(fields: [...])` on scalars and references and field-level `@unique` on scalars, not a type-level `@unique` whose only field is a reference (`baris_pembelian.lapisanStok`). Assumed: it deploys with the given index name and leaves the reverse field `barisPembelians_on_lapisanStok` a list. Settled by `skema.test.ts`, the first emulator test. Fallback: a scalar `lapisanStokId: UUID! @unique(indexName: …)` beside the reference, kept equal by `_cek_baris_pembelian`.
 25. **Lock time of the long actions** [rev 3.1, R-E12]: `setujui_opname` of 1,000 items within 3 s while tills sell. Settled by `beban.mjs` in the trial. Fallback: approval in item batches (4.9 "Lock time"); until measured, full counts are approved after closing.
+26. **Realtime for the catalogue** [rev 3.2]. Not used in Phase 1 (8.5.2, decision 108). The trial (`katalog.mjs`, 11.1) records whether a `subscribe()` on a one-row "newest change in this store" query with `@refresh(onMutationExecuted:)` on `AksiLangsung` / `AjukanAksi` (condition: the same `toko`) fires for route A and route B saves, how fast, and whether it counts as operations. If it works, it is added in January as a trigger for the same `KatalogKasirSejak` ask (route C and the tools are still covered by the 60 s poll). Fallback: polling alone, as designed.
+27. **Size and time of the catalogue download** [rev 3.2]: whether SQL Connect compresses query answers, the largest accepted `limit` (with #6), and the time of three 1,000-row `KatalogKasir` pages on the shop's connection. Assumed: under 5 s at sign-in. Settled by `katalog.mjs`. Fallback: fewer fields in the full load (`kategori`, `tebalMm`, `ukuranLembar` only on the item's first unit row) or smaller pages.
 
 ### 12.4 Questions for the owner from the module design [rev 3]
 
@@ -3652,6 +3823,10 @@ Asked with the rev 3 table review (proposal section 1 item 5: "say yes or change
 3. Merged Toqoo items load at the qty-weighted average Harga Modal (decision 47); the load report lists each merge.
 4. Store 2's 31 Jan load cannot be emptied and reloaded, because CV notas exist by then (11.2 step 6).
 5. If the 1 Jan load does not reconcile by 18:00, the test nota is made on Sat 2 Jan and is dated 2 Jan (11.2 step 5.4).
+6. [rev 3.2] **Favourites and recents are kept per cashier on each device** (8.5.4): starred items on the counter PC do not appear on a phone. Say if they must follow the cashier everywhere (that needs a small table, from January).
+7. [rev 3.2] **Words that mean the same item** (8.5.3): the search already treats triplek / tripleks / plywood / multiplek, plafon / plafond, gypsum / gipsum, lis / list, sekrup / skrup and engsel / hinge as the same word. Send other pairs your cashiers use.
+8. [rev 3.2] **Adding an item that is already in the cart** adds to that line's quantity instead of making a second line (8.5.5).
+9. [rev 3.2] **Searching by the old Toqoo name** needs Toqoo's product export with each product's ID and name (job 4); until it is loaded, the search uses the new name, the code and the Toqoo ID.
 
 ### 12.6 Questions to add to the consultant page [rev 3.1]
 
@@ -4006,3 +4181,19 @@ Two independent reviews of the revision 3 parts: FIDELITY (R-F1–R-F14: 3 must-
 | R-E20 | minor | ACCEPT (with R-F11) | As R-F11 |
 
 Counts after this revision: 46 tables (27 append-only), 53 actions, decisions to 106, Open 12.3 to #25, owner questions 12.4 #1–#22, consultant questions 12.6 #1–#4.
+
+### Revision 3.2 (7 Dec 2026): the cashier's item search [rev 3.2]
+
+The owner asked on 7 Dec for Toqoo-style search: type, and the list of items comes at once. His answers: no barcode scanner, item names typed, similar items shown, recents and favourites welcome. Every SQL Connect fact used was checked with Context7 (Firebase docs) or in the installed SDK and is marked in 8.5.2.
+
+| Item | Result |
+|---|---|
+| New section | 8.5 The cashier's item search: the device copy (8.5.1), freshness (8.5.2), matching and ranking (8.5.3), recents and favourites (8.5.4), keyboard and screen (8.5.5), performance budget with measured numbers (8.5.6), tests (8.5.7, 10.5) |
+| New package and test project | `packages/cari` (pure TypeScript, no dependencies) and the Vitest project `cari` with `npm run test:cari` (1.1, 1.4, 10.5): 141 tests in 8 files, green on 7 Dec; `npm run lint` green |
+| Schema | `barang_toqoo.nama_toqoo` (2.3.8; one nullable column on a mutable table, no new table); `VKatalog` adds `kode_toqoo`, `nama_toqoo`, `diubah_terakhir` (8.3); index `mutasi_stok_barang_dibuat_idx` (2.4) |
+| Reads | `KatalogKasir` lists its fields; new `KatalogKasirSejak` (8.2), both operasional; new 8.1 rule: no cost field in any operasional read, checked by `operasi.test.ts` and `baca.test.ts` (10.4); new `katalog.test.ts` (10.4) |
+| Actions | `impor_barang` takes optional `toqoo` rows for `nama_toqoo`; moving a Toqoo ID touches both items (2.3.8, 4.5). No new action |
+| Realtime | SQL Connect realtime exists (`subscribe()`, `@refresh`) [Checked: Context7]; not used for the catalogue in Phase 1, for the reasons in 8.5.2; tried in the trial (12.3 #26, `katalog.mjs` in 11.1) |
+| Owner points | 12.5 #6–#9: favourites per device, the synonym list, a repeated item adds to its line, Toqoo names need the job 4 export |
+
+Counts after this revision: 46 tables (27 append-only), 53 actions, decisions to 118, Open 12.3 to #27, owner questions 12.4 #1–#22, cashier-core points 12.5 #1–#9, consultant questions 12.6 #1–#4, five Vitest projects.

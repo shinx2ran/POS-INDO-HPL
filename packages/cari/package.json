@@ -1,0 +1,10 @@
+{
+  "name": "@pos/cari",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The cashier's item search (spec 8.5): normalisation, matching and ranking over the device copy of the catalogue. Pure, no DOM",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}
