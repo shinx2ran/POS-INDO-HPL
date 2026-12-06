@@ -4,7 +4,7 @@ Written Sun 6 Dec 2026. Do it right after job 1 (`docs/job1-guide-firebase.md`),
 
 **What this job does.** My changes reach Google only through GitHub (the "pipeline", section 4 of the proposal). In this job you tell each of your two Google projects: "trust this one GitHub repository, and let it deploy, but nothing else". You also register the app and switch on e-mail sign-in in each project, because the pipeline is not allowed to do those two things. You copy and paste; there is nothing to program and nothing to install on your computer. The commands run in **Cloud Shell**, a black command window inside Google's own website.
 
-**The connection needs no password file.** Google checks a short-lived pass that GitHub issues for each run. If Google refuses that, I will ask you for the fallback in Part E. Do Part E **only if I ask you**.
+**The connection needs no password file.** Google checks a short-lived pass that GitHub issues for each run. The old fallback, a password file (Part E), is probably blocked by your Google Cloud organization's rules; using it would need an exception to those rules, which I would explain to you in writing first. Do Part E **only if I ask you**.
 
 > **Never send me (or anyone) a password, a key, a code or a recovery code.** Not in this chat, not by e-mail, not as a screenshot. Nothing in Parts A to D asks you to. What you send me: the word "done", the two project IDs and the two project numbers (none of these is secret). Only when a step or Part F asks for it: a screenshot of a list of names or of a screen that looks different, or a text from Cloud Shell. Never a screenshot in Part E, and never of the code block in A5.
 
@@ -23,8 +23,8 @@ You need:
 - Your GitHub account, `shinx2ran`, with its password.
 - Your phone, for the 2-step login codes.
 - The two project IDs from job 1 (Firebase console, gear icon, **Project settings**, "Project ID"). Below they are called:
-  - `<PRACTICE_PROJECT_ID>`: the project named "Indo HPL POS Latihan"
-  - `<PRODUCTION_PROJECT_ID>`: the project named "Indo HPL POS"
+  - `<PRACTICE_PROJECT_ID>`: `indo-hpl-pos-latihan`, the project named "INDO HPL POS LATIHAN"
+  - `<PRODUCTION_PROJECT_ID>`: `kasir-toko-ih`, the project named "Kasir Toko IH"
 
 Nothing in this job costs money. Google does not charge for the connection itself.
 
@@ -71,7 +71,7 @@ Still in **Settings**, in the left menu under "Security", click **Deploy keys**.
 The pipeline is not allowed to register the app or to switch on sign-in, so you do these two things by hand: first in the practice project, then in production.
 
 **A4. Open the practice project.**
-In Chrome, go to **console.firebase.google.com** and click the project **Indo HPL POS Latihan**.
+In Chrome, go to **console.firebase.google.com** and click the project **INDO HPL POS LATIHAN**.
 
 **A5. Register the web app.**
 On the project's start page, click the **Web** icon (`</>`) in the middle of the page. (If you see an **Add app** button instead, click it, then the `</>` icon.) App nickname: `kasir`. Leave the box **Also set up Firebase Hosting for this app** unticked. Click **Register app**.
@@ -84,7 +84,7 @@ In the left menu, click **Authentication**. (It sits under **Security**; on olde
 *You should see:* Email/Password in the list, marked **Enabled**.
 
 **A7. Do the same in production.**
-Go back to the list of projects (click the Firebase logo at the top left). Open **Indo HPL POS** (without "Latihan") and do A5 and A6 again there, with the same nickname `kasir`.
+Go back to the list of projects (click the Firebase logo at the top left). Open **Kasir Toko IH** and do A5 and A6 again there, with the same nickname `kasir`.
 *You should see:* in both projects, the Web app `kasir` and Email/Password **Enabled**.
 
 ---
@@ -102,7 +102,8 @@ At the top right of the page, click the small **Activate Cloud Shell** button (a
 *Rule for the whole job:* paste the next block only when the last line ends with `$` again and nothing is moving.
 
 **B2a. Check the organization's rules (read-only).**
-Your two projects sit under a Google Cloud "organization", which can have its own safety rules. This block only reads those rules. It changes nothing and shows no password or e-mail address. Paste it and wait about one minute, until the line `===== END` appears.
+Your two projects sit under a Google Cloud "organization", which can have its own safety rules. This block only reads those rules. It changes nothing and shows no password; any e-mail address in the rules is shortened to `...@` and its domain. Paste it and wait one to three minutes, until the line `===== END` appears.
+The first time, a window **Authorize Cloud Shell** may appear: click **Authorize**.
 
 ```bash
 ( P_LIST="indo-hpl-pos-latihan kasir-toko-ih"
@@ -111,20 +112,32 @@ RULES="iam.allowedPolicyMemberDomains iam.managed.allowedPolicyMembers
  iam.disableServiceAccountKeyCreation iam.managed.disableServiceAccountKeyCreation
  iam.automaticIamGrantsForDefaultServiceAccounts iam.workloadIdentityPoolProviders
  sql.restrictPublicIp gcp.resourceLocations gcp.restrictServiceUsage gcp.restrictNonCmekServices
+ serviceuser.services cloudbuild.allowedWorkerPools cloudfunctions.restrictAllowedGenerations
  run.allowedIngress cloudfunctions.allowedIngressSettings run.requireInvokerIam run.managed.requireInvokerIam"
-PYP='import json,sys
-s=(json.load(sys.stdin).get("spec") or {}); out=["reset to default"] if s.get("reset") else []
-for r in s.get("rules") or []:
-    t=[]; v=r.get("values") or {}
-    if "enforce" in r: t.append("ON" if r["enforce"] else "off")
-    if r.get("allowAll"): t.append("allow all")
-    if r.get("denyAll"): t.append("DENY ALL")
-    if v.get("allowedValues"): t.append("only: "+", ".join(v["allowedValues"]))
-    if v.get("deniedValues"): t.append("denied: "+", ".join(v["deniedValues"]))
-    if r.get("parameters"): t.append("params: "+json.dumps(r["parameters"],separators=(",",":")))
-    if r.get("condition"): t.append("(with condition)")
-    out.append(" ".join(t) or "?")
-print("; ".join(out) or "not set")'
+PYP='import json,re,sys
+d=json.load(sys.stdin); out=[]
+if sys.argv[1]=="v1":
+    t=["reset to default"] if "restoreDefault" in d else []
+    b=d.get("booleanPolicy"); l=d.get("listPolicy") or {}
+    if b is not None: t.append("ON" if b.get("enforced") else "off")
+    if l.get("allValues")=="ALLOW": t.append("allow all")
+    if l.get("allValues")=="DENY": t.append("DENY ALL")
+    if l.get("allowedValues"): t.append("only: "+", ".join(l["allowedValues"]))
+    if l.get("deniedValues"): t.append("denied: "+", ".join(l["deniedValues"]))
+    out=[(" ".join(t) or "not set")+" (v1)"]
+else:
+    s=d.get("spec") or {}; out=["reset to default"] if s.get("reset") else []
+    for r in s.get("rules") or []:
+        t=[]; v=r.get("values") or {}
+        if "enforce" in r: t.append("ON" if r["enforce"] else "off")
+        if r.get("allowAll"): t.append("allow all")
+        if r.get("denyAll"): t.append("DENY ALL")
+        if v.get("allowedValues"): t.append("only: "+", ".join(v["allowedValues"]))
+        if v.get("deniedValues"): t.append("denied: "+", ".join(v["deniedValues"]))
+        if r.get("parameters"): t.append("params: "+json.dumps(r["parameters"],separators=(",",":")))
+        if r.get("condition"): t.append("(with condition)")
+        out.append(" ".join(t) or "?")
+print(re.sub(r"[\w.+-]+@","...@","; ".join(out) or "not set"))'
 PYR='import json,os,sys
 me="user:"+os.environ.get("ACCT","").lower()
 r=[b.get("role","").replace("roles/","") for b in json.load(sys.stdin).get("bindings",[]) if me in [m.lower() for m in b.get("members",[])]]
@@ -132,17 +145,34 @@ print(", ".join(r) or "none")'
 PYT='import json,sys
 d=json.load(sys.stdin)
 print("cannot read ("+str(d["error"].get("status",""))+")" if "error" in d else ("yes" if sys.argv[1] in d.get("permissions",[]) else "no"))'
-E="$(mktemp)"; ORGS=""; QP=""
+E="$(mktemp)"; ORGS=""; QP=""; NOV2=""; ANC=""
+DIS='SERVICE_DISABLED|has not been used in project'
 ACCT="$(gcloud config get-value account 2>/dev/null </dev/null)"
 TOKEN="$(gcloud auth print-access-token 2>/dev/null </dev/null)"
 g() { CLOUDSDK_BILLING_QUOTA_PROJECT=LEGACY gcloud "$@" </dev/null 2>"$E" && return 0
-  grep -qE 'SERVICE_DISABLED|has not been used|is disabled' "$E" || return 1
+  grep -qE "$DIS" "$E" || return 1
   CLOUDSDK_BILLING_QUOTA_PROJECT="$QP" gcloud "$@" </dev/null 2>"$E"; }
-why() { W="$(grep -oE 'PERMISSION_DENIED|INVALID_ARGUMENT|NOT_FOUND|SERVICE_DISABLED|FAILED_PRECONDITION|UNAUTHENTICATED' "$E" | head -1)"; echo "cannot read${W:+ ($W)}"; }
+why() { if grep -qE "$DIS" "$E"; then W=SERVICE_DISABLED; else
+  W="$(grep -oE 'PERMISSION_DENIED|INVALID_ARGUMENT|NOT_FOUND|FAILED_PRECONDITION|UNAUTHENTICATED' "$E" | head -1)"; fi
+  echo "cannot read${W:+ ($W)}"; }
 tip() { [ -n "$TOKEN" ] || { echo "cannot read"; return; }
   curl -s -m 20 -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
     -d "{\"permissions\":[\"$2\"]}" "https://cloudresourcemanager.googleapis.com/v1/$1:testIamPermissions" 2>/dev/null \
   | python3 -c "$PYT" "$2" 2>/dev/null || echo "cannot read"; }
+lst() { S=""
+  if L="$(g org-policies list "$1" --format='value(constraint)')"; then :
+  elif grep -qE "$DIS" "$E" && L="$(g resource-manager org-policies list "$1" --format='value(constraint)')"; then S=" (v1)"
+  else L="$(why)"; return; fi
+  L="$(echo $L | sed 's#constraints/##g; s/ /, /g')"; L="${L:-none}$S"; }
+rd() { case " $NOV2 " in *" $2 "*) ;; *)
+    if J="$(g org-policies describe "$1" --project="$2" --effective --format=json)"; then
+      V="$(printf '%s' "$J" | python3 -c "$PYP" v2 2>/dev/null)" || V="cannot read"; return; fi
+    grep -qE "$DIS" "$E" || { V="$(why)"; return; }
+    NOV2="$NOV2 $2";; esac
+  case "$1" in *.managed.*) V="cannot read (SERVICE_DISABLED)"; return;; esac
+  if J="$(g resource-manager org-policies describe "$1" --project="$2" --effective --format=json)"; then
+    V="$(printf '%s' "$J" | python3 -c "$PYP" v1 2>/dev/null)" || V="cannot read"
+  else V="$(why)"; fi; }
 echo "===== ORGANIZATION CHECK (read-only, changes nothing) ====="
 OKP=""
 for P in $P_LIST; do
@@ -151,22 +181,18 @@ for P in $P_LIST; do
     echo "  $(why)"; continue; fi
   OKP="$OKP $P"; echo "  Name:   $X"
   if A="$(g projects get-ancestors "$P" --format='value[separator=" "](type,id)')"; then
-    ORG="$(echo "$A" | awk '$1=="organization"{print $2}')"
+    ANC=yes; ORG="$(echo "$A" | awk '$1=="organization"{print $2}')"
     [ -n "$ORG" ] && case " $ORGS " in *" $ORG "*) ;; *) ORGS="$ORGS $ORG";; esac
     PA="$(echo "$A" | tail -n +2 | paste -sd'>' - | sed 's/>/ > /g')"; echo "  Parent: ${PA:-none}"
   else echo "  Parent: $(why)"; fi
-  L="$(g org-policies list --project="$P" --format='value(constraint)')" && L="$(echo $L)" || L="$(why)"
-  echo "  Rules set on the project itself: ${L:-none}"
+  lst --project="$P"; echo "  Rules set on the project itself: $L"
   echo "  You may change rules on this project: $(tip "projects/$P" orgpolicy.policy.set)"
 done
 echo "--- Effective rules on:$(echo "$OKP" | sed 's/ / | /2g')"
 for C in $RULES; do
   LINE=""; PREV=""
   for P in $OKP; do
-    QP="$P"
-    if J="$(g org-policies describe "$C" --project="$P" --effective --format=json)"; then
-      V="$(printf '%s' "$J" | python3 -c "$PYP" 2>/dev/null)" || V="cannot read"
-    else V="$(why)"; fi
+    QP="$P"; rd "$C" "$P"
     if [ -z "$LINE" ]; then LINE="$V"; elif [ "$V" = "$PREV" ]; then LINE="$LINE | same"; else LINE="$LINE | $V"; fi
     PREV="$V"
   done
@@ -181,14 +207,14 @@ for ORG in $ORGS; do
   echo "  Your roles on the organization: $R"
   echo "  You may change rules (orgpolicy.policy.set): $(tip "organizations/$ORG" orgpolicy.policy.set)"
   echo "  You may give roles (organizations.setIamPolicy): $(tip "organizations/$ORG" resourcemanager.organizations.setIamPolicy)"
-  L="$(g org-policies list --organization="$ORG" --format='value(constraint)')" && L="$(echo $L | sed 's/ /, /g')" || L="$(why)"
-  echo "  Rules set on the organization: ${L:-none}"
+  lst --organization="$ORG"; echo "  Rules set on the organization: $L"
 done
-[ -z "$ORGS" ] && echo "--- No organization found above the projects."
+if [ -n "$ORGS" ]; then :; elif [ -n "$ANC" ]; then echo "--- No organization found above the projects."
+else echo "--- Organization: cannot read"; fi
 rm -f "$E"; echo "===== END. Take a screenshot of everything from ORGANIZATION CHECK to END. =====" )
 ```
 
-*You should see:* lines from `===== ORGANIZATION CHECK` down to `===== END`. Some lines may say `cannot read`; that is fine.
+*You should see:* lines from `===== ORGANIZATION CHECK` down to `===== END`. Some lines may say `cannot read` or end in `(v1)`; that is fine.
 **Send me a screenshot of the output**, from `ORGANIZATION CHECK` to `END`. If it does not fit, open Cloud Shell in the bigger window (tip in B2) or take two screenshots. **Then wait for my answer before B3.** I may send you one more short block to paste first.
 
 **B3. Save the values.**
@@ -230,8 +256,8 @@ fi
 ```
 
 The first time, a window **Authorize Cloud Shell** may appear: click **Authorize**.
-*You should see:* a small table with NAME `Indo HPL POS Latihan`, your practice project ID, a long project number, PARENT_TYPE `organization` and PARENT_ID (the organization number from B2a). Then a line `Project number:` followed by the same long number.
-*If the name is "Indo HPL POS" (production):* you typed the wrong ID. Go back to B4.
+*You should see:* a small table with NAME `INDO HPL POS LATIHAN`, your practice project ID, a long project number, PARENT_TYPE `organization` and PARENT_ID (the organization number from B2a). Then a line `Project number:` followed by the same long number.
+*If the name is "Kasir Toko IH" (production):* you typed the wrong ID. Go back to B4.
 *If you have not yet had my answer to your B2a screenshot, or PARENT_TYPE says `folder`:* stop and tell me before going on.
 *If a line starts with `STOP:`:* nothing was saved. Do what the line says.
 
@@ -419,8 +445,8 @@ else
 fi
 ```
 
-*You should see:* a small table with NAME `Indo HPL POS` (without "Latihan"), your production project ID, a long project number, PARENT_TYPE `organization` and PARENT_ID (the same organization number as in B2a). Then a line `Project number:` followed by the same long number.
-*If it says "Latihan":* go back to C2.
+*You should see:* a small table with NAME `Kasir Toko IH`, your production project ID, a long project number, PARENT_TYPE `organization` and PARENT_ID (the same organization number as in B2a). Then a line `Project number:` followed by the same long number.
+*If it says "LATIHAN":* you typed the practice ID. Go back to C2.
 *If PARENT_TYPE says `folder`, or PARENT_ID differs from B2a:* stop and tell me before going on.
 *If a line starts with `STOP:`:* nothing was saved. Do what the line says.
 

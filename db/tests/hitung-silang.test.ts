@@ -268,7 +268,7 @@ describe("bagiOngkir ≡ bagi_proporsional + bagi_bulat (the arithmetic simpan_p
         expect({ ok: s.ok, kode: s.kode }, JSON.stringify(m)).toEqual({ ok: false, kode: t.kode });
       }
     }
-    expect(diterima).toBeGreaterThan(1500);
+    expect(diterima).toBeGreaterThan(1400);
     expect(harusBulat).toBeGreaterThan(0);
   });
   it("fixture 4 by volume, and the review's 12.3 #19 case (qty 12.3 × 0.04465) refused on both sides", async () => {

@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { GalatHitung, hitungNota, pecahPpn, type MasukanHitungNota } from "../src/index.ts";
 import { kasusGalatNota, pajakNota } from "./acak.ts";
+import { KASUS_NOTA_TETAP } from "./kasus-tetap.ts";
 
 function kodeGalat(f: () => unknown): string {
   try {
@@ -60,6 +61,19 @@ describe("every setting combination (pkp × order × jenis_nota × dasar_ppn_fak
   });
 });
 
+describe("fixed expected values (independent model, kasus-tetap.ts; the same table runs in SQL)", () => {
+  it.each(KASUS_NOTA_TETAP)("%s", (_n, masukan, hasil) => {
+    expect(hitungNota(masukan)).toEqual(hasil);
+  });
+  it("the discount leftover moves the largest line: the 3.3 carry goes to line 2 (largest jumlah), not line 1 (largest bruto)", () => {
+    const [, masukan, hasil] = KASUS_NOTA_TETAP.find(([n]) => n === "diskon memindah baris terbesar")!;
+    expect(hasil.baris.map((b) => [b.bruto, b.jumlah])).toEqual([[100_001, 99_998], [100_000, 99_999]]);
+    const perBaris = hitungNota({ ...masukan, pajak: { ...masukan.pajak, dasar_ppn_eceran: "per_baris" } });
+    expect(hasil.baris[0]).toMatchObject({ harga_jual: perBaris.baris[0]!.harga_jual, ppn: perBaris.baris[0]!.ppn, pembulatan: perBaris.baris[0]!.pembulatan });
+    expect(hasil.baris[1]!.ppn).not.toBe(perBaris.baris[1]!.ppn); // the carry landed on line 2
+  });
+});
+
 describe("nota discount (3.4) and delivery fee (3.5)", () => {
   const pajak = pajakNota("urutan_coretax");
   it("floor shares, leftover to the largest bruto; the ongkir line is not discounted", () => {
@@ -90,10 +104,21 @@ describe("refusal codes (3.6)", () => {
     expect(kodeGalat(() => hitungNota(masukan as MasukanHitungNota))).toBe(kode);
   });
   it("line refusals name the line", () => {
+    expect.assertions(2); // fails if nothing is thrown (review finding)
     try {
       hitungNota({ pajak: pajakNota("urutan_coretax"), jenis_nota: "eceran", baris: [{ qty: "1", harga_satuan: 1 }, { qty: "x", harga_satuan: 1 }], diskon: 0, ongkir: 0 });
     } catch (e) {
+      expect(e).toBeInstanceOf(GalatHitung);
       expect((e as GalatHitung).rincian).toEqual({ baris: 2 });
     }
+  });
+  it("3.4 as written refuses some D <= ΣG: the leftover goes whole to the largest line (SPEC-QUESTION)", () => {
+    const pajak = pajakNota("urutan_coretax");
+    const nota = (g: number[], diskon: number) => () =>
+      hitungNota({ pajak, jenis_nota: "faktur_pajak", baris: g.map((h) => ({ qty: "1", harga_satuan: h })), diskon, ongkir: 10 });
+    expect(kodeGalat(nota([1, 1, 1], 2))).toBe("DISKON_TIDAK_VALID"); // floor shares 0,0,0; leftover 2 -> line 1 jumlah −1
+    expect(kodeGalat(nota([10_000, 1, 1, 1, 1], 10_003))).toBe("DISKON_TIDAK_VALID"); // 9,996 + 7 > 10,000
+    expect(nota([1, 1, 1], 1)().baris.map((b) => b.jumlah)).toEqual([0, 1, 1, 10]);
+    expect(nota([10_000, 1, 1, 1, 1], 10_000)().baris.map((b) => b.diskon_bagian)).toEqual([10_000, 0, 0, 0, 0, 0]);
   });
 });

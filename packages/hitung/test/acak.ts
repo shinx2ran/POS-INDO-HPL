@@ -104,14 +104,12 @@ export function ongkirAcak(rng: () => number): MasukanBagiOngkir {
     metode,
     baris: Array.from({ length: n }, () => {
       const r = rng();
-      // whole; 1–3 decimals that keep a 5-decimal volume weight within 5 decimals (x.5, x.25);
-      // any 3 decimals (refused QTY_HARUS_BULAT for 'volume' when the weight needs > 5 decimals)
-      const qty_dasar = r < 0.7 ? String(acakInt(rng, 1, 500)) : r < 0.85 ? `${acakInt(rng, 0, 40)}.${pilih(rng, ["5", "25", "75"])}` : `${acakInt(rng, 0, 40)}.${String(acakInt(rng, 1, 999)).padStart(3, "0")}`;
-      return {
-        qty_dasar,
-        volume_m3: `0.${String(acakInt(rng, 1, 99_999)).padStart(5, "0")}`,
-        dasar_biaya: acakInt(rng, 0, 50_000_000),
-      };
+      // 85 % whole qty with any 5-decimal volume; 10 % qty x.25 / x.5 / x.75 with a 3-decimal volume
+      // (the weight stays within 5 decimals); 5 % any 3-decimal qty with any volume (for 'volume' the
+      // weight usually needs > 5 decimals: refused QTY_HARUS_BULAT, as SQL's bagi_proporsional refuses it)
+      if (r < 0.85) return { qty_dasar: String(acakInt(rng, 1, 500)), volume_m3: `0.${String(acakInt(rng, 1, 99_999)).padStart(5, "0")}`, dasar_biaya: acakInt(rng, 0, 50_000_000) };
+      if (r < 0.95) return { qty_dasar: `${acakInt(rng, 0, 40)}.${pilih(rng, ["5", "25", "75"])}`, volume_m3: `0.${String(acakInt(rng, 1, 999)).padStart(3, "0")}00`, dasar_biaya: acakInt(rng, 0, 50_000_000) };
+      return { qty_dasar: `${acakInt(rng, 0, 40)}.${String(acakInt(rng, 1, 999)).padStart(3, "0")}`, volume_m3: `0.${String(acakInt(rng, 1, 99_999)).padStart(5, "0")}`, dasar_biaya: acakInt(rng, 0, 50_000_000) };
     }),
   };
 }
@@ -225,7 +223,7 @@ export function kasusGalatPembelian(): [string, unknown, string][] {
     // TS and TOTAL_TIDAK_VALID in SQL.
     ["total di atas 9e12, isi 0.001 (biaya_satuan > 2^53)", { ...ok, pajak: pajakDasar("urutan_coretax", false), harga_termasuk_ppn: false, baris: [{ qty: "1", isi: "0.001", harga_satuan: 9_000_000_000_000 }] }, "TOTAL_TIDAK_VALID"],
     ["total di atas 9e12, isi 0.001, harga 8.5e12", { ...ok, pajak: pajakDasar("urutan_coretax", false), harga_termasuk_ppn: false, baris: [{ qty: "1", isi: "0.001", harga_satuan: 8_500_000_000_000 }] }, "TOTAL_TIDAK_VALID"],
-    ["total di atas 9e12, tarif 10000 N/D 1/1, isi 0.001", { ...ok, pajak: { pkp: true, aturan_pembulatan: "urutan_coretax", tarif_ppn_bp: 10000, dpp_pembilang: 1, dpp_penyebut: 1 }, harga_termasuk_ppn: false, baris: [{ qty: "1", isi: "0.001", harga_satuan: 5_000_000_000_000 }] }, "TOTAL_TIDAK_VALID"],
+    ["total di atas 9e12, tarif 10000 N/D 1/1, pembeli non-PKP, isi 0.001", { ...ok, pajak: { pkp: false, aturan_pembulatan: "urutan_coretax", tarif_ppn_bp: 10000, dpp_pembilang: 1, dpp_penyebut: 1 }, harga_termasuk_ppn: false, baris: [{ qty: "1", isi: "0.001", harga_satuan: 5_000_000_000_000 }] }, "TOTAL_TIDAK_VALID"],
     ["total tepat 9e12, isi 0.001 boleh (biaya_satuan 9e15)", { ...ok, supplier_pkp: false, baris: [{ qty: "1", isi: "0.001", harga_satuan: 9_000_000_000_000 }] }, ""],
     ["pecahan qty boleh", baris({ qty: "1.5", isi: "2", harga_satuan: 1000 }), ""],
   ];

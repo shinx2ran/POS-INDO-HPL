@@ -7,8 +7,8 @@ Written Sun 6 Dec 2026. About 45 minutes. Do it before job 2 (`docs/job2-guide-g
 ```
  Your Google account (2-Step Verification on)
    └─ Billing account: Individual, your name, your NIK   ← pays
-        ├─ Project "Indo HPL POS Latihan"  (practice copy)   Blaze
-        └─ Project "Indo HPL POS"          (production)      Blaze
+        ├─ Project "INDO HPL POS LATIHAN"  (practice copy)   Blaze
+        └─ Project "Kasir Toko IH"         (production)      Blaze
              (the database in Jakarta comes later, created by the pipeline)
 ```
 
@@ -35,6 +35,8 @@ Google has required 2-Step Verification for the Firebase and Google Cloud consol
 
 ## Step 2. Create the practice project (5 minutes)
 
+**Done.** You created it as "INDO HPL POS LATIHAN", ID `indo-hpl-pos-latihan`, number 438077257381. Steps 2 to 4 are kept here only as a record.
+
 1. Open **console.firebase.google.com**. Check the round picture at the top right is your owner account.
 2. Click the button to create a new project (it may say **Create a project**, **Create a Firebase project** or **Get started**).
 3. Project name: `Indo HPL POS Latihan`. Google makes a **Project ID** from it (for example `indo-hpl-pos-latihan`, maybe with extra letters or numbers). **Accept the ID it suggests; do not edit it.** The ID can never be changed later; the name can.
@@ -45,7 +47,9 @@ Google has required 2-Step Verification for the Firebase and Google Cloud consol
 
 ## Step 3. Create the production project (5 minutes)
 
-Click the Firebase logo (top left) to go back to the project list and repeat Step 2 with the name `Indo HPL POS` (without "Latihan"). Analytics off again.
+**Done.** You created it as "Kasir Toko IH", ID `kasir-toko-ih`, number 41718680462.
+
+Click the Firebase logo (top left) to go back to the project list and repeat Step 2 with the production name. Analytics off again.
 
 ## Step 4. Write down the IDs and numbers (3 minutes)
 
@@ -53,8 +57,8 @@ In each project: gear icon (or **Settings**) → **Project settings** → **Gene
 
 | | Project ID | Project number |
 |---|---|---|
-| Practice: Indo HPL POS Latihan | | |
-| Production: Indo HPL POS | | |
+| Practice: INDO HPL POS LATIHAN | `indo-hpl-pos-latihan` | 438077257381 |
+| Production: Kasir Toko IH | `kasir-toko-ih` | 41718680462 |
 
 The project number is a long number (about 12 digits). Neither is secret.
 
@@ -74,7 +78,7 @@ Start in the **practice** project.
 8. Google offers a **budget alert** during the upgrade: set it now (amount **Rp 500,000**), or do Step 7. It only warns you by e-mail; it never stops anything.
 9. Finish. The left menu now shows **Blaze**.
 
-**Production project:** open **Indo HPL POS**, click **Upgrade** → Blaze, and this time **choose the existing billing account** you just made. Do not create a second one.
+**Production project:** open **Kasir Toko IH**, click **Upgrade** → Blaze, and this time **choose the existing billing account** you just made. Do not create a second one.
 
 ## Step 6. Make sure the billing account is "Paid", not "Free trial" (3 minutes)
 
@@ -97,12 +101,14 @@ Note: the Firebase "spend caps" (only for Functions and a few services) are **no
 
 ## Step 8. A second owner you trust (5 minutes; may be done later)
 
+**Wait: do this step only after I have answered your organization check (job 2, step B2a).** Your projects belong to a Google Cloud organization whose rules may refuse an outside address such as a `@gmail.com` one. I will tell you when this step can work, or what to do instead.
+
 Why: if you lose your phone and account, a second owner can still reach the system. Without one, recovery goes through Firebase support.
 
 1. The second person needs a Google account with **2-Step Verification on**.
 2. In each project: gear → **Project settings** → **Users and permissions** → **Add member** → their e-mail → role **Owner** → **Add member**.
 3. They must open Google's invitation e-mail and **accept** it while signed in with that account.
-   Your projects belong to a Google Cloud organization, and its rules may refuse an outside address such as a `@gmail.com` one: an error when you click **Add member**, or when they accept. If that happens, stop, send me a screenshot of the message, and wait for my answer.
+   If an error appears when you click **Add member**, or when they accept, stop, send me a screenshot of the message, and wait for my answer.
 4. Optional: on the billing account (console.cloud.google.com/billing → **Account management**), add them as **Billing Account Administrator**, so they can see the bills.
 
 ## Step 9. Check and send
@@ -110,20 +116,20 @@ Why: if you lose your phone and account, a second owner can still reach the syst
 Check:
 
 - [ ] 2-Step Verification on; backup codes on paper
-- [ ] Two projects: "Indo HPL POS Latihan" and "Indo HPL POS", Analytics off
+- [ ] Two projects: "INDO HPL POS LATIHAN" and "Kasir Toko IH", Analytics off
 - [ ] Both on **Blaze**, both on the **same** billing account
 - [ ] Billing account type **Individual**, name as on KTP, NIK entered if asked
 - [ ] Billing account says **Paid account**, not Free trial
 - [ ] Budget alert Rp 500,000 with e-mails
 - [ ] Nothing else created (no database, no SQL Connect, no Hosting, no Storage)
-- [ ] Second owner invited and accepted (or planned)
+- [ ] Second owner: waiting for my answer to the organization check (job 2, B2a)
 
 Then send me:
 
 > Job 1 done. Blaze on both, Individual billing account, Paid, budget alert on.
 > Practice: <ID>, number <N>
 > Production: <ID>, number <N>
-> Second owner: done / later
+> Second owner: waiting for the organization check
 
 Then continue with job 2 (`docs/job2-guide-github-google.md`).
 

@@ -61,6 +61,11 @@ describe("bagiBulat (3.2)", () => {
     expect(() => bagiBulat(1n, 0n)).toThrow(RangeError);
     expect(() => bagiBulat(1n, -3n)).toThrow(RangeError);
   });
+  it("NaN, Infinity or any non-bigint is refused (TS side of the bagi_bulat NaN/Infinity finding)", () => {
+    for (const [a, b] of [[Number.NaN, 5n], [5n, Number.NaN], [Number.POSITIVE_INFINITY, 5n], [5n, Number.POSITIVE_INFINITY], [null, 5n], [5n, undefined], [1.5, 2n]]) {
+      expect(() => bagiBulat(a as bigint, b as bigint)).toThrow(TypeError);
+    }
+  });
 });
 
 describe("quantities as exact thousandths (3.6)", () => {
@@ -136,6 +141,13 @@ describe("bagiProporsional (3.6) properties", () => {
     expect(kodeGalat(() => bagiProporsional(-1, ["1"]))).toBe("MUATAN_TIDAK_VALID");
     expect(kodeGalat(() => bagiProporsional(9_000_000_000_001, ["1"]))).toBe("MUATAN_TIDAK_VALID");
     expect(kodeGalat(() => bagiProporsional(1, ["1e3"]))).toBe("MUATAN_TIDAK_VALID");
+    expect(kodeGalat(() => bagiProporsional(1, ["0.00000100"]))).toBe("MUATAN_TIDAK_VALID"); // a 6th real decimal
+    for (const w of [".5", "1.", " 1", "+1", "-0"]) expect(kodeGalat(() => bagiProporsional(1, [w]))).toBe("MUATAN_TIDAK_VALID"); // outside the text contract
+  });
+  it("trailing zeros past the 5th decimal are accepted, as SQL reads the value (review finding)", () => {
+    expect(bagiProporsional(3, ["1.000000"])).toEqual([3]);
+    expect(bagiProporsional(4_921_500, ["3.57200000", "3.42300000"])).toEqual([2_513_167, 2_408_333]);
+    expect(bagiProporsional(7, ["0.00001000", "2"])).toEqual(bagiProporsional(7, ["0.00001", "2"]));
   });
   it("20,000 seeded splits: Σ exact; each share within 1 of the exact proportion; the leftover line within n", () => {
     const rng = mulberry32(20261209);

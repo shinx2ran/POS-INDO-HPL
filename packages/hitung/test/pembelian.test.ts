@@ -1,7 +1,8 @@
 // Purchases and the freight split (spec 3.7, 10.1 pembelian.test.ts).
 import { describe, expect, it } from "vitest";
-import { GalatHitung, bagiOngkir, hargaSebelumPpn, hitungPembelian, pecahPpn } from "../src/index.ts";
-import { acakInt, mulberry32, pajakDasar, pembelianAcak } from "./acak.ts";
+import { GalatHitung, bagiOngkir, bagiProporsional, hargaSebelumPpn, hitungPembelian, pecahPpn } from "../src/index.ts";
+import { acakInt, kasusGalatPembelian, mulberry32, ongkirAcak, pajakDasar, pembelianAcak } from "./acak.ts";
+import { KASUS_PEMBELIAN_TETAP } from "./kasus-tetap.ts";
 
 function kodeGalat(f: () => unknown): string | undefined {
   try {
@@ -36,14 +37,16 @@ describe("hitungPembelian, fixture 4 as run (3.7)", () => {
       { no_baris: 2, bobot: "3.42300000", bagian: 2_408_333, qty_dasar: "100.000", ongkir_satuan: 24_083, pembulatan_nilai: 33 },
     ]);
     expect(o.pembulatan_nilai).toBe(0);
-    const modal = [188_288 + 31_415, 163_063 + 24_083];
+    const modal = p.baris.map((b, i) => b.biaya_satuan + o.baris[i]!.ongkir_satuan); // derived, not constants
     expect(modal).toEqual([219_703, 187_146]);
     const nilaiLapisan = 80 * modal[0]! + 100 * modal[1]!;
     expect(nilaiLapisan).toBe(36_290_840);
     expect(p.dasar_biaya + 4_921_500).toBe(nilaiLapisan + p.pembulatan_nilai + o.pembulatan_nilai);
   });
   it("fixture 5 from the same layer: freight part 125,659", () => {
-    expect(4 * 219_703 - hargaSebelumPpn(836_000)).toBe(125_659);
+    const o = bagiOngkir({ nilai_dibagi: 4_921_500, metode: "volume", baris: [{ qty_dasar: "80", volume_m3: "0.04465" }, { qty_dasar: "100", volume_m3: "0.03423" }] });
+    const modal = p.baris[0]!.biaya_satuan + o.baris[0]!.ongkir_satuan;
+    expect(4 * modal - hargaSebelumPpn(836_000)).toBe(125_659);
   });
   it("PKP supplier, non-PKP buyer (the CV before its PKP date): PPN is split but stays in cost", () => {
     const q = hitungPembelian({ pajak: pajakDasar("urutan_coretax", false), supplier_pkp: true, harga_termasuk_ppn: true, baris: FIKSTUR4 });
@@ -82,6 +85,16 @@ describe("hitungPembelian, fixture 4 as run (3.7)", () => {
     expect(beli(FIKSTUR4, { supplier_pkp: null })).toBe("MUATAN_TIDAK_VALID");
     expect(beli(FIKSTUR4, { pajak: { ...CORETAX, dpp_penyebut: 10 } })).toBe("PENGATURAN_PAJAK_TIDAK_DIDUKUNG");
   });
+  it.each(kasusGalatPembelian())("shared refusal case (also run in SQL): %s -> %j", (_n, masukan, kode) => {
+    // A RangeError (not a GalatHitung) propagates out of kodeGalat and fails the test.
+    expect(kodeGalat(() => hitungPembelian(masukan as never)) ?? "").toBe(kode);
+  });
+});
+
+describe("fixed expected values (independent model, kasus-tetap.ts; the same table runs in SQL)", () => {
+  it.each(KASUS_PEMBELIAN_TETAP)("%s", (_n, masukan, hasil) => {
+    expect(hitungPembelian(masukan)).toEqual(hasil);
+  });
 });
 
 describe("bagiOngkir by volume, value and quantity (3.7)", () => {
@@ -106,6 +119,31 @@ describe("bagiOngkir by volume, value and quantity (3.7)", () => {
     expect(kodeGalat(() => bagiOngkir({ nilai_dibagi: 1000, metode: "volume", baris: [{ qty_dasar: "1", volume_m3: null }] }))).toBe("VOLUME_BARANG_KOSONG");
     expect(kodeGalat(() => bagiOngkir({ nilai_dibagi: 1000, metode: "volume", baris: [{ qty_dasar: "1", volume_m3: "0.00000" }] }))).toBe("VOLUME_BARANG_KOSONG");
     expect(bagiOngkir({ nilai_dibagi: 0, metode: "qty", baris }).baris.map((b) => b.bagian)).toEqual([0, 0]);
+  });
+  it("a volume weight past 5 decimals (fractional qty_dasar, 12.3 #19) is refused QTY_HARUS_BULAT, as SQL's bagi_proporsional refuses it", () => {
+    const vol = (qty_dasar: string, volume_m3: string) => () => bagiOngkir({ nilai_dibagi: 1000, metode: "volume", baris: [{ qty_dasar, volume_m3 }, { qty_dasar: "1", volume_m3: "0.03423" }] });
+    expect(kodeGalat(vol("12.3", "0.04465"))).toBe("QTY_HARUS_BULAT"); // 0.549195 (6 decimals)
+    expect(kodeGalat(vol("0.001", "0.00001"))).toBe("QTY_HARUS_BULAT");
+    // fractional, but still within 5 decimals: accepted, and equal to bagiProporsional on 5-decimal text
+    expect(kodeGalat(vol("2.5", "0.04465"))).toBe("QTY_HARUS_BULAT"); // 0.111625
+    expect(vol("2.5", "0.04460")().baris.map((b) => b.bagian)).toEqual(bagiProporsional(1000, ["0.11150", "0.03423"])); // 0.1115
+  });
+  it("bagiOngkir's own bobot text (numeric(22,8)) is accepted by bagiProporsional and gives the same shares", () => {
+    const rng = mulberry32(20261211);
+    let n = 0;
+    for (let k = 0; k < 2000; k++) {
+      const m = ongkirAcak(rng);
+      let o;
+      try {
+        o = bagiOngkir(m);
+      } catch (e) {
+        if (e instanceof GalatHitung && (e.kode === "QTY_HARUS_BULAT" || e.kode === "MUATAN_TIDAK_VALID")) continue;
+        throw e;
+      }
+      expect(bagiProporsional(m.nilai_dibagi, o.baris.map((b) => b.bobot))).toEqual(o.baris.map((b) => b.bagian));
+      n++;
+    }
+    expect(n).toBeGreaterThan(1400);
   });
 });
 
