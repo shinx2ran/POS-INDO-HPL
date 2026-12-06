@@ -22,9 +22,11 @@ dist/
 
 # Test output
 coverage/
-# Written by test:hitung (menyeluruh, nota-acak), read by test:db hitung-silang (spec 10.1/10.2)
+# Reports written by test:hitung (menyeluruh, nota-acak; spec 10.1). Nothing reads them: the checksums are
+# literals in the tests and hitung-silang regenerates the 5,000 notas from the seed.
 packages/hitung/test/checksum.json
 packages/hitung/test/nota-acak.json
+packages/hitung/test/*.json.*.tmp
 
 # Generated SQL Connect SDK (only once web/ exists; the generate: path in connector.yaml points into web/)
 web/src/dataconnect-generated/
