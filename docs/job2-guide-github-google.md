@@ -1,6 +1,6 @@
 # Job 2: connect GitHub to your two Google projects
 
-Written Sun 6 Dec 2026. Needed by **Tue 8 Dec, morning**. Allow about an hour.
+Written Sun 6 Dec 2026. Do it on **Sat 19 or Sun 20 Dec**, after job 1 (earlier only helps). Allow about an hour.
 
 **What this job does.** My changes reach Google only through GitHub (the "pipeline", section 4 of the proposal). In this job you tell each of your two Google projects: "trust this one GitHub repository, and let it deploy, but nothing else". You also register the app and switch on e-mail sign-in in each project, because the pipeline is not allowed to do those two things. You copy and paste; there is nothing to program and nothing to install on your computer. The commands run in **Cloud Shell**, a black command window inside Google's own website.
 

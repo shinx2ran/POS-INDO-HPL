@@ -51,7 +51,7 @@ The imports are meant to be re-run (section 8, "Excel import that can be re-run"
 | H | Ukuran lembar | no | text, max 40 (e.g. `122 x 244 cm`) | **Barang**: sheet size | Free text |
 | I | Volume per satuan dasar (m3) | no for now (needed for Pembelian, about 10 Jan) | format `0.00000`; custom: number >0 and <10, `ROUND(x,5)=x` | **Barang**: volume per unit (5 decimals) | Store as numeric(…,5). Prompt: 0,05358 on Indonesian settings, 0.05358 on English settings |
 | J | Stok minimum | no | `#,##0`; whole >= 0 | **Barang**: minimum stock | Empty means no low-stock warning |
-| K | Supplier utama | no | text, max 100 | **Barang**: main supplier (typed name in Phase 1, linked to Supplier in Phase 2) | |
+| K | Supplier utama | no | text, max 100 | **Barang**: main supplier (typed name; the importer links it to the Supplier record, designed now, matching the supplier list due Sun 20 Dec) | |
 | L | Catatan | no | text | Not imported. Notes for the developer (merges, questions) | Refuse rows whose note contains `CONTOH - hapus` |
 | M | Cek (otomatis) | auto | formula | Not imported | |
 
