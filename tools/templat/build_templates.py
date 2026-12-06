@@ -12,6 +12,12 @@ filled cell, Protected View line, decimal-comma and paste-values wording, shorte
 Re-check (6 Dec 2026): a note marks an example row only with the full marker 'CONTOH - hapus' ('contoh' is
 everyday Indonesian for 'for example' and 'sample'); 'secret code' wording; Nama di Toqoo shared by two
 Toqoo customers; withheld identity numbers also imported on the real system; Daftar note on middle gaps.
+Version 3 of templat-barang (Sun 6 Dec 2026): sheet 'Supplier' (one row = one supplier, both stores; due Sun 20 Dec),
+Barang warning 'Supplier utama not in sheet Supplier', Daftar gets the Ya/Tidak list and two hidden check helpers
+(DigitChars, JumlahSupplier). templat-pelanggan is unchanged and stays version 2.
+Version 3 review (Sun 6 Dec 2026): an error value in sheet Supplier no longer turns Barang Cek into #N/A (IFERROR);
+Supplier Cek: any NPWP number red, Telepon-only yellow, trimmed CONTOH test, Tempo as text, error values, header-name
+messages; Volume date, example note, two-file and two-send wording on Petunjuk.
 """
 import math
 import os
@@ -32,6 +38,7 @@ OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__fi
 LAST_BARANG = 3001      # 3,000 items
 LAST_SATUAN = 4001      # 4,000 selling units
 LAST_PELANGGAN = 1001   # 1,000 customers
+LAST_SUPPLIER = 301     # 300 suppliers
 
 # ---------------------------------------------------------------- styles
 THIN = Side(style="thin", color="808080")
@@ -58,7 +65,8 @@ HEAD_ALIGN = Alignment(wrap_text=True, vertical="center", horizontal="center")
 WRAP_TOP = Alignment(wrap_text=True, vertical="top")
 
 EXAMPLE_NOTE = "CONTOH - hapus"
-VERSION = "Template version 2, 6 Dec 2026."
+VERSION_BARANG = "Template version 3, Sun 6 Dec 2026."
+VERSION_PELANGGAN = "Template version 2, 6 Dec 2026."  # customer file unchanged since version 2
 
 # First line of both Petunjuk sheets (files from a chat open in Protected View, which does not calculate)
 PROTECTED_VIEW_LINE = (
@@ -84,6 +92,10 @@ NO_SECRETS_LINE = ("This file holds no passwords. Never write a password, PIN, k
 
 EXAMPLE_MSG = "Example row (CONTOH): delete the whole row"
 LANGGANAN_MSG = "Langganan empty (job 10)"
+SUPPLIER_UTAMA_MSG = "Check: Supplier utama not in sheet Supplier"
+NPWP_NUMBER_MSG = "NPWP stored as a number: retype it as text"
+TEMPO_TEXT_MSG = "Tempo must be a number: retype it"
+SUPPLIER_ERROR_MSG = "Error value (#N/A ...) in this row or in column A: retype it"
 
 
 def add_name(wb, name, ref):
@@ -356,7 +368,7 @@ def barang_columns():
                      prompt_title="Ukuran lembar", prompt="e.g. 122 x 244 cm",
                      error="Max 40 characters.")),
         dict(h="Volume per satuan dasar (m3)", kind="opt", w=16, fmt="0.00000",
-             req_text="Optional now (needed from about 10 Jan)",
+             req_text="Optional now (needed for purchases from Sun 3 Jan)",
              meaning="Volume of one base unit in cubic metres, up to 5 decimals (volume per satuan dasar). Used to "
                      "split freight over a purchase. 122 x 244 cm x 18 mm = 1,22 x 2,44 x 0,018 = 0,05358. "
                      "Type the decimal mark your Excel uses: a comma on Indonesian settings (0,05358), a dot on "
@@ -375,10 +387,16 @@ def barang_columns():
                      prompt_title="Stok minimum", prompt="Whole number of base units, 0 or more.",
                      error="A whole number, 0 or more.")),
         dict(h="Supplier utama", kind="opt", w=22, fmt="@",
-             meaning="Main supplier's name (supplier utama), typed as a name for now.",
-             example="PT Contoh Kayu", feeds="Barang: main supplier (text in Phase 1)",
+             meaning="Main supplier's name (supplier utama). Write the same name as in sheet 'Supplier', column "
+                     "'Nama supplier'; upper or lower case and extra spaces do not matter. You may fill items before "
+                     "suppliers. Once sheet 'Supplier' has suppliers, Cek shows a yellow 'Check' for a name that is "
+                     "not there.",
+             example="CONTOH PT Bahan Interior",
+             feeds="Barang: main supplier (link to the Supplier record, matched by name to sheet Supplier)",
              dv=dict(type="textLength", operator="lessThanOrEqual", formula1="100",
-                     prompt_title="Supplier utama", prompt="Supplier name, optional.", error="Max 100 characters.")),
+                     prompt_title="Supplier utama",
+                     prompt="Optional. The same name as in sheet 'Supplier' (column 'Nama supplier').",
+                     error="Max 100 characters.")),
         dict(h="Catatan", kind="opt", w=30, fmt="@",
              meaning="A note for me (catatan): a question, or which Toqoo items were merged. Not printed and not "
                      "imported. Example rows say 'CONTOH - hapus'.",
@@ -408,7 +426,13 @@ def barang_columns():
                  'IF(AND($C{r}<>"",SUMPRODUCT(--(ListToqoo=$C{r}))>1),"Toqoo ID used on two rows",'
                  'IF(COUNTIF(ListKodeSH,$A{r})=0,"No row in Satuan & Harga yet",'
                  'IF(OR(ISNUMBER($A{r}),ISNUMBER($C{r})),"Check: code or Toqoo ID stored as a number (leading 0 lost?)",'
-                 'IF($C{r}="","Check: no Toqoo ID (new item?)","OK"' + ")" * 19
+                 # only once sheet Supplier holds a real (non-example) name; example supplier rows do not count.
+                 # IFERROR: an error value in sheet Supplier (or a deleted sheet) must not turn every Barang row
+                 # into #N/A; AND() evaluates all its arguments, so the error would reach rows with K empty too.
+                 'IF(IFERROR(AND(TRIM($K{r})<>"",JumlahSupplier>0,'
+                 'SUMPRODUCT((TRIM(ListNamaSupplier)=TRIM($K{r}))*(ListCekSupplier<>"' + EXAMPLE_MSG + '"))=0),FALSE),'
+                 '"' + SUPPLIER_UTAMA_MSG + '",'
+                 'IF($C{r}="","Check: no Toqoo ID (new item?)","OK"' + ")" * 20
              )),
     ]
 
@@ -515,19 +539,145 @@ def satuan_columns():
     ]
 
 
+def supplier_columns():
+    # NPWP digits check, shared by the validation (cell B2) and Cek (row {r}): after removing dots, dashes and
+    # spaces, 15 or 16 characters, all digits. Digits are counted with SUBSTITUTE over DigitChars ("0".."9"),
+    # which gives the same result in Excel and LibreOffice.
+    def npwp_parts(cell):
+        n = f'LEN(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE({cell},".",""),"-","")," ",""))'
+        d = f'SUMPRODUCT(LEN({cell})-LEN(SUBSTITUTE({cell},DigitChars,"")))'
+        return n, d
+    n2, d2 = npwp_parts("B2")
+    npwp_dv = f"AND(OR({d2}=15,{d2}=16),{d2}={n2})"
+    assert len(npwp_dv) <= 255, len(npwp_dv)
+    # In Cek any number is caught first: a 15- or 16-digit NPWP as a number has lost its leading 0 (old NPWPs and a
+    # company's 16-digit NPWP start with 0) or, from 16 digits, its last digit (Excel keeps only 15).
+    nr, dr = npwp_parts("$B{r}")
+
+    def yt_bad(col):  # filled, but not Ya or Tidak (compared without case and surrounding spaces)
+        return f'AND(TRIM(${col}{{r}})<>"",SUMPRODUCT(--(DaftarYaTidak=TRIM(${col}{{r}})))=0)'
+
+    return [
+        dict(h="Nama supplier", kind="req", w=34, fmt="@",
+             meaning="The supplier's name (nama supplier), as you want to see it in the app. Each supplier only once: "
+                     "the same name twice is an error, also with other upper or lower case or extra spaces. In sheet "
+                     "'Barang', column 'Supplier utama', write the same name.",
+             example="CONTOH PT Bahan Interior", feeds="Supplier: name (key for re-running the import)",
+             dv=dict(type="custom",
+                     formula1='AND(LEN(TRIM(A2))<=100,SUMPRODUCT(--(TRIM(ListNamaSupplier)=TRIM(A2)))=1)',
+                     prompt_title="Nama supplier (wajib)",
+                     prompt="Supplier or freight company. Each name only once. Max 100 characters.",
+                     error_title="Nama supplier",
+                     error="This name is already in this sheet (upper or lower case and extra spaces do not count), "
+                           "or it is longer than 100 characters. Each supplier only once.")),
+        dict(h="NPWP", kind="opt", w=22, fmt="@", req_text="No (empty if none or not known)",
+             meaning="The supplier's tax number (NPWP), kept as text: 15 or 16 digits. Copy it as printed on its "
+                     "nota or faktur pajak: dots, dashes and spaces are fine. Empty if it has none or you do not "
+                     "know it.",
+             example="01.234.567.8-901.000", feeds="Supplier: NPWP (stored as digits only)",
+             dv=dict(type="custom", formula1=npwp_dv,
+                     prompt_title="NPWP",
+                     prompt="15 or 16 digits. Dots, dashes and spaces are fine. Empty if none or not known.",
+                     error="An NPWP has 15 or 16 digits. Only dots, dashes and spaces may be added.")),
+        dict(h="PKP", kind="opt", w=9, req_text="No (empty = not known yet)",
+             meaning="Is the supplier PKP (registered for PPN; it gives you a faktur pajak)? Ya or Tidak. Empty = "
+                     "not known yet; fill it in when you know.",
+             example="Ya", feeds="Supplier: PKP yes or no (empty = unknown)",
+             dv=dict(type="list", formula1="DaftarYaTidak", prompt_title="PKP",
+                     prompt="Ya or Tidak. Empty = not known yet.", error="Choose Ya or Tidak.")),
+        dict(h="Alamat", kind="opt", w=36, fmt="@",
+             meaning="The supplier's address (alamat).",
+             example="Jl. Contoh Industri No. 5", feeds="Supplier: address",
+             dv=dict(type="textLength", operator="lessThanOrEqual", formula1="200",
+                     prompt_title="Alamat", prompt="Optional. Max 200 characters.", error="Max 200 characters.")),
+        dict(h="Telepon", kind="opt", w=18, fmt="@",
+             meaning="Phone (telepon) as you dial it, with the leading 0. Two numbers: separate with '/'.",
+             example="081234567890", feeds="Supplier: phone (text)",
+             dv=dict(type="textLength", operator="lessThanOrEqual", formula1="40",
+                     prompt_title="Telepon", prompt="With the leading 0, e.g. 081234567890.",
+                     error="Max 40 characters.")),
+        dict(h="Tempo (hari)", kind="opt", w=11, req_text="No (empty or 0 = pays at once)",
+             meaning="Days until a purchase from this supplier must be paid (tempo), whole number 0 to 365. "
+                     "Empty or 0 = you pay at once (tunai).",
+             example="30", feeds="Supplier: tempo days (empty = 0)",
+             dv=dict(type="whole", operator="between", formula1="0", formula2="365",
+                     prompt_title="Tempo (hari)",
+                     prompt="Days, 0 to 365. Empty or 0 = you pay at once (tunai).",
+                     error="A whole number of days from 0 to 365.")),
+        dict(h="Harga sudah termasuk PPN", kind="opt", w=14, req_text="No (empty = not known yet)",
+             meaning="Do this supplier's prices already include PPN (harga sudah termasuk PPN)? Ya or Tidak. A "
+                     "supplier that is not PKP adds no PPN: Tidak. Empty = not known yet; fill it in when you know.",
+             example="Tidak", feeds="Supplier: price list includes PPN (empty = unknown)",
+             dv=dict(type="list", formula1="DaftarYaTidak", prompt_title="Harga sudah termasuk PPN",
+                     prompt="Ya or Tidak. A supplier that is not PKP: Tidak.", error="Choose Ya or Tidak.")),
+        dict(h="Ekspedisi", kind="opt", w=11, req_text="No (empty = Tidak)",
+             meaning="Ya for a freight company (ekspedisi) that carries your goods and bills you for freight, such "
+                     "as your sea-freight company. Empty = Tidak.",
+             example="Tidak", feeds="Supplier: freight company or not (empty = no)",
+             dv=dict(type="list", formula1="DaftarYaTidak", prompt_title="Ekspedisi",
+                     prompt="Ya for a freight company. Empty = Tidak.", error="Choose Ya or Tidak.")),
+        dict(h="Catatan", kind="opt", w=30, fmt="@",
+             meaning="A note for me (catatan). Not imported. Example rows say 'CONTOH - hapus'.",
+             example="", feeds="Not imported (read by the developer)"),
+        dict(h="Cek (otomatis)", kind="auto", w=44,
+             meaning="Fills itself: OK, or what is missing. Red: must be fixed before import (example rows too, "
+                     "until deleted). Yellow ('Check: ...'): please look, it may be correct.",
+             feeds="Not imported",
+             formula=(
+                 # IFERROR: an error value (#N/A ...) in this row, or in column A of any row, gives a red message
+                 # instead of the error itself, which Excel's COUNTIF in the status block would skip
+                 'IFERROR('
+                 'IF(COUNTA($A{r}:$I{r})=0,"",'
+                 # an error value in a column that no later step reads (Alamat, Telepon, Catatan) would give OK
+                 'IF(SUMPRODUCT(--ISERROR($A{r}:$I{r}))>0,"' + SUPPLIER_ERROR_MSG + '",'
+                 'IF(OR(LEFT(TRIM($A{r}),6)="CONTOH",ISNUMBER(SEARCH("' + EXAMPLE_NOTE + '",$I{r}))),"' + EXAMPLE_MSG + '",'
+                 'IF(TRIM($A{r})="","Nama supplier missing (wajib)",'
+                 'IF(SUMPRODUCT(--(TRIM(ListNamaSupplier)=TRIM($A{r})))>1,"Nama supplier used twice (dobel)",'
+                 'IF(LEN(TRIM($A{r}))>100,"Nama supplier longer than 100 characters",'
+                 'IF(ISNUMBER($B{r}),"' + NPWP_NUMBER_MSG + '",'
+                 'IF(AND(TRIM($B{r})<>"",OR(AND(' + nr + '<>15,' + nr + '<>16),' + dr + '<>' + nr + ')),'
+                 '"NPWP must be 15 or 16 digits",'
+                 'IF(' + yt_bad("C") + ',"PKP must be Ya or Tidak",'
+                 'IF(' + yt_bad("G") + ',"Harga sudah termasuk PPN must be Ya or Tidak",'
+                 'IF(' + yt_bad("H") + ',"Ekspedisi must be Ya or Tidak",'
+                 'IF(AND($F{r}<>"",NOT(ISNUMBER($F{r}))),"' + TEMPO_TEXT_MSG + '",'
+                 'IF(AND($F{r}<>"",OR(N($F{r})<0,N($F{r})>365,MOD(N($F{r}),1)<>0)),'
+                 '"Tempo must be whole days from 0 to 365",'
+                 'IF(ISNUMBER($E{r}),"Check: Telepon stored as a number (leading 0 lost?)",'
+                 'IF(AND(TRIM($C{r})="Ya",TRIM($B{r})=""),"Check: PKP is Ya but NPWP is empty",'
+                 'IF(AND(TRIM($G{r})="Ya",TRIM($C{r})="Tidak"),"Check: Harga sudah termasuk PPN is Ya but PKP is Tidak",'
+                 '"OK"' + ")" * 16 + ',"' + SUPPLIER_ERROR_MSG + '")'
+             )),
+    ]
+
+
+SUPPLIER_EXAMPLES = [
+    {"Nama supplier": "CONTOH PT Bahan Interior", "NPWP": "01.234.567.8-901.000", "PKP": "Ya",
+     "Alamat": "Jl. Contoh Industri No. 5", "Telepon": "081200000001", "Tempo (hari)": 30,
+     "Harga sudah termasuk PPN": "Tidak", "Ekspedisi": "Tidak",
+     "Catatan": EXAMPLE_NOTE + " (PKP supplier; NPWP with dots and dashes is fine)"},
+    {"Nama supplier": "CONTOH UD Plafon PVC", "PKP": "Tidak", "Alamat": "Jl. Contoh Pasar No. 7",
+     "Telepon": "081200000002", "Tempo (hari)": 0, "Harga sudah termasuk PPN": "Tidak", "Ekspedisi": "Tidak",
+     "Catatan": EXAMPLE_NOTE + " (not PKP: no PPN; NPWP not known, so left empty; Tempo 0 = pays at once)"},
+    {"Nama supplier": "CONTOH Ekspedisi Laut", "Alamat": "Jl. Contoh Pelabuhan No. 9", "Telepon": "081200000003",
+     "Tempo (hari)": 14, "Ekspedisi": "Ya",
+     "Catatan": EXAMPLE_NOTE + " (freight company: Ekspedisi Ya; PKP empty = not known yet)"},
+]
+
 BARANG_EXAMPLES = [
     {"Kode barang": "CONTOH-PLY18", "Nama barang": "CONTOH Plywood 18 mm 122 x 244",
      "ID/Kode SKU Toqoo": "TQ-CONTOH-1, TQ-CONTOH-2", "Kategori": "Plywood", "Toko pemilik": "CV",
      "Satuan dasar": "lembar", "Tebal (mm)": 18, "Ukuran lembar": "122 x 244 cm",
-     "Volume per satuan dasar (m3)": 0.05358, "Stok minimum": 10, "Supplier utama": "PT Contoh Kayu",
+     "Volume per satuan dasar (m3)": 0.05358, "Stok minimum": 10, "Supplier utama": "CONTOH PT Bahan Interior",
      "Catatan": EXAMPLE_NOTE + " (two Toqoo items became one item)"},
     {"Kode barang": "CONTOH-PLF-PTH", "Nama barang": "CONTOH Plafon PVC putih 20 cm x 4 m",
      "ID/Kode SKU Toqoo": "TQ-CONTOH-3", "Kategori": "Plafon PVC", "Toko pemilik": "Toko kedua",
      "Satuan dasar": "batang", "Tebal (mm)": 8, "Ukuran lembar": "20 x 400 cm",
-     "Stok minimum": 30, "Catatan": EXAMPLE_NOTE + " (volume left empty: optional now)"},
+     "Stok minimum": 30, "Supplier utama": "CONTOH UD Plafon PVC",
+     "Catatan": EXAMPLE_NOTE + " (volume left empty: optional now)"},
     {"Kode barang": "CONTOH-LEM-1KG", "Nama barang": "CONTOH Lem HPL kaleng 1 kg",
      "ID/Kode SKU Toqoo": "TQ-CONTOH-4", "Kategori": "Lem", "Toko pemilik": "CV",
-     "Satuan dasar": "kaleng", "Stok minimum": 24, "Supplier utama": "PT Contoh Lem",
+     "Satuan dasar": "kaleng", "Stok minimum": 24, "Supplier utama": "CONTOH PT Bahan Interior",
      "Catatan": EXAMPLE_NOTE + " (sold per kaleng and per dus of 12)"},
 ]
 
@@ -548,6 +698,7 @@ KATEGORI = ["HPL", "Plywood", "PVC board", "Plafon PVC", "Wall panel", "Lem", "H
             "Edging & list", "Lain-lain"]
 SATUAN = ["lembar", "keping", "batang", "dus", "kotak", "kaleng", "set", "pcs", "meter", "roll", "sak", "kg"]
 TOKO = ["CV", "Toko kedua"]
+YA_TIDAK = ["Ya", "Tidak"]
 DAFTAR_ROWS = 40  # rows 2..41 for categories and units
 
 
@@ -557,10 +708,12 @@ def build_barang(path):
     ws_p.title = "Petunjuk"
     ws_b = wb.create_sheet("Barang")
     ws_s = wb.create_sheet("Satuan & Harga")
+    ws_u = wb.create_sheet("Supplier")
     ws_d = wb.create_sheet("Daftar")
 
     # defined names
     add_name(wb, "DaftarToko", "Daftar!$A$2:$A$3")
+    add_name(wb, "DaftarYaTidak", "Daftar!$D$2:$D$3")
     # list sources end at the last filled cell, so the dropdowns have no blank entries
     for name, col in (("DaftarKategori", "B"), ("DaftarSatuan", "C")):
         full = f"Daftar!${col}$2:${col}${1 + DAFTAR_ROWS}"
@@ -572,13 +725,26 @@ def build_barang(path):
     add_name(wb, "ListSatuanDasar", f"Barang!$F$2:$F${LAST_BARANG}")
     add_name(wb, "ListKodeSH", f"'Satuan & Harga'!$A$2:$A${LAST_SATUAN}")
     add_name(wb, "ListSatuanSH", f"'Satuan & Harga'!$B$2:$B${LAST_SATUAN}")
+    add_name(wb, "ListNamaSupplier", f"Supplier!$A$2:$A${LAST_SUPPLIER}")
+    add_name(wb, "ListCekSupplier", f"Supplier!$J$2:$J${LAST_SUPPLIER}")
+    # hidden helpers on Daftar: the digits "0".."9" for the NPWP check, and the number of real (non-example)
+    # supplier names, so Barang warns about Supplier utama only once sheet Supplier holds suppliers
+    add_name(wb, "DigitChars", "Daftar!$G$2:$G$11")
+    add_name(wb, "JumlahSupplier", "Daftar!$H$2")
 
     bcols = barang_columns()
     scols = satuan_columns()
+    ucols = supplier_columns()
     build_data_sheet(ws_b, bcols, LAST_BARANG, "C2", BARANG_EXAMPLES)
     build_data_sheet(ws_s, scols, LAST_SATUAN, "B2", SATUAN_EXAMPLES)
+    build_data_sheet(ws_u, ucols, LAST_SUPPLIER, "B2", SUPPLIER_EXAMPLES)
     add_cek_formatting(ws_b, "M", LAST_BARANG)
     add_cek_formatting(ws_s, "K", LAST_SATUAN)
+    add_cek_formatting(ws_u, "J", LAST_SUPPLIER)
+    # red on a supplier name that repeats another row (trimmed, without case)
+    ws_u.conditional_formatting.add(f"A2:A{LAST_SUPPLIER}", FormulaRule(
+        formula=['AND(TRIM($A2)<>"",SUMPRODUCT(--(TRIM(ListNamaSupplier)=TRIM($A2)))>1)'],
+        fill=FILL_RED, font=FONT_RED))
     # red on duplicate codes and Toqoo IDs in Barang, unknown codes in Satuan & Harga
     ws_b.conditional_formatting.add(f"A2:A{LAST_BARANG}", FormulaRule(
         formula=['AND($A2<>"",COUNTIF(ListKodeBarang,$A2)>1)'], fill=FILL_RED, font=FONT_RED))
@@ -588,11 +754,13 @@ def build_barang(path):
         formula=['AND($A2<>"",COUNTIF(ListKodeBarang,$A2)=0)'], fill=FILL_RED, font=FONT_RED))
 
     # Daftar
-    heads = ["Toko pemilik", "Kategori", "Satuan"]
+    heads = ["Toko pemilik", "Kategori", "Satuan", "Ya/Tidak"]
     for i, h in enumerate(heads, start=1):
         style_daftar_header(ws_d.cell(row=1, column=i, value=h))
     for i, v in enumerate(TOKO, start=2):
         ws_d.cell(row=i, column=1, value=v)
+    for i, v in enumerate(YA_TIDAK, start=2):
+        ws_d.cell(row=i, column=4, value=v)
     for r in range(2, 2 + DAFTAR_ROWS):
         for col, values in ((2, KATEGORI), (3, SATUAN)):
             c = ws_d.cell(row=r, column=col)
@@ -605,8 +773,19 @@ def build_barang(path):
     ws_d.column_dimensions["A"].width = 16
     ws_d.column_dimensions["B"].width = 20
     ws_d.column_dimensions["C"].width = 14
-    ws_d.column_dimensions["D"].width = 3
-    ws_d.column_dimensions["E"].width = 80
+    ws_d.column_dimensions["D"].width = 10
+    ws_d.column_dimensions["E"].width = 3
+    ws_d.column_dimensions["F"].width = 80
+    # hidden check helpers (column G: digits for the NPWP check; H2: real supplier names in sheet Supplier)
+    style_daftar_header(ws_d.cell(row=1, column=7, value="Angka (cek)"))
+    for k in range(10):
+        c = ws_d.cell(row=2 + k, column=7, value=str(k))
+        c.number_format = "@"
+    style_daftar_header(ws_d.cell(row=1, column=8, value="Supplier (cek)"))
+    ws_d.cell(row=2, column=8,
+              value='=IFERROR(SUMPRODUCT((TRIM(ListNamaSupplier)<>"")*(ListCekSupplier<>"' + EXAMPLE_MSG + '")),0)')
+    ws_d.column_dimensions["G"].hidden = True
+    ws_d.column_dimensions["H"].hidden = True
     notes = [
         "Lists behind the dropdowns (daftar pilihan).",
         "Kategori and Satuan (yellow cells): add new entries directly below the last one, with no empty cell in "
@@ -615,10 +794,12 @@ def build_barang(path):
         "Renaming an entry does not change rows already filled; those rows then show 'not in list' in Cek.",
         "Toko pemilik: do not change. The app links 'CV' and 'Toko kedua' to the two stores; the second "
         "store's real name comes with job 8.",
-        "This sheet is protected without a password only to prevent accidental edits of the store list.",
+        "Ya/Tidak (for sheet 'Supplier'): do not change; the app reads these exact words.",
+        "This sheet is protected without a password only to prevent accidental edits of the store list and "
+        "Ya/Tidak.",
     ]
     for i, t in enumerate(notes, start=1):
-        c = ws_d.cell(row=i, column=5, value=t)
+        c = ws_d.cell(row=i, column=6, value=t)
         c.alignment = WRAP_TOP
         if i == 1:
             c.font = Font(bold=True)
@@ -632,6 +813,7 @@ def build_barang(path):
     be = f"Barang!$E$2:$E${LAST_BARANG}"
     sk = f"'Satuan & Harga'!$K$2:$K${LAST_SATUAN}"
     sj = f"'Satuan & Harga'!$J$2:$J${LAST_SATUAN}"
+    uj = f"Supplier!$J$2:$J${LAST_SUPPLIER}"
     status = [
         ("Items filled in 'Barang' (rows)", f'COUNTIF({bm},"?*")'),
         ("  ... owned by the CV", f'COUNTIF({be},"CV")'),
@@ -645,6 +827,9 @@ def build_barang(path):
                                f'-COUNTIF({sk},"Langganan empty*")'),
         ("  ... to check (yellow)", f'COUNTIF({sk},"Check*")'),
         ("  ... without Harga Langganan (job 10)", f'COUNTIF({sk},"Langganan empty*")'),
+        ("Suppliers filled in 'Supplier' (rows)", f'COUNTIF({uj},"?*")'),
+        ("  ... to fix (red)", f'COUNTIF({uj},"?*")-COUNTIF({uj},"OK")-COUNTIF({uj},"Check*")'),
+        ("  ... to check (yellow)", f'COUNTIF({uj},"Check*")'),
     ]
     sections = [
         ("How this file works (cara pakai)", [
@@ -652,15 +837,26 @@ def build_barang(path):
             "2. Sheet 'Satuan & Harga': one row is one selling unit of an item (satu baris = satu satuan jual). "
             "An item sold per dus and per batang has two rows there, both with the same Kode barang. Every item "
             "needs at least one row.",
-            "3. Sheet 'Daftar': the lists behind the dropdowns (daftar). You may add categories (kategori) and units "
+            "3. Sheet 'Supplier': one row is one supplier (satu baris = satu supplier). One list for both stores. "
+            "A freight company (ekspedisi) is a supplier too. This sheet is due later than the items: Sun 20 Dec "
+            "2026. Earlier is better: Sat 19 and Sun 20 Dec are for setup jobs 1 and 2. A supplier that is not in "
+            "the list can also be typed in the app when its first purchase arrives.",
+            "4. Sheet 'Daftar': the lists behind the dropdowns (daftar). You may add categories (kategori) and units "
             "(satuan) in its yellow cells: directly below the last entry, with no empty cell in between.",
-            "4. " + LEGEND,
-            "5. The last column, 'Cek (otomatis)', says OK or what is wrong. Red = must be fixed before the import. "
+            "5. " + LEGEND,
+            "6. The last column, 'Cek (otomatis)', says OK or what is wrong. Red = must be fixed before the import. "
             "Yellow ('Check: ...') = please look; it may be correct. 'Langganan empty (job 10)' has no colour: it "
             "only reminds you of job 10. The status block above counts them.",
-            "6. " + EXAMPLE_ROWS_LINE,
-            "7. Rows may already be pre-filled from your Toqoo export. Then check them, merge duplicates, and fill "
-            "what is missing. Due: Sun 13 Dec 2026 (setup job 7). Send the file back in our chat.",
+            "7. " + EXAMPLE_ROWS_LINE,
+            "8. Rows may already be pre-filled from your Toqoo export. Then check them, merge duplicates, and fill "
+            "what is missing. Due (setup job 7): send this file in our chat by Sun 13 Dec 2026 with the items "
+            "(sheets 'Barang' and 'Satuan & Harga'); sheet 'Supplier' may still be empty or half done. Send it "
+            "again with the suppliers by Sun 20 Dec 2026 at the latest. You may change items in between; I load "
+            "the whole file again.",
+            "9. Already started the earlier file (version 2: it has no sheet 'Supplier')? Keep filling it and send "
+            "it by Sun 13 Dec. Put the suppliers in sheet 'Supplier' of this new file, leave its other sheets as "
+            "they are, and send it by Sun 20 Dec. In the earlier file, write 'Supplier utama' with the same names "
+            "as in sheet 'Supplier'.",
         ]),
         ("Rules (aturan)", [
             "Kode barang (item code) must be unique (tidak boleh dobel): one code, one item, across both stores. "
@@ -692,20 +888,32 @@ def build_barang(path):
             "batang has Isi 15.",
             "Decimals (Tebal, Volume): type the decimal mark your Excel uses: 0,8 and 0,05358 on Indonesian "
             "settings; 0.8 and 0.05358 on English settings.",
+            "Suppliers (sheet 'Supplier'): one list for both stores; the app keeps what each store owes. Each "
+            "supplier only once; upper or lower case and extra spaces do not make a name different. In sheet "
+            "'Barang', write 'Supplier utama' with the same name as in sheet 'Supplier'.",
+            "While sheet 'Supplier' is not complete, an item whose supplier is not there yet shows a yellow 'Check: "
+            "Supplier utama not in sheet Supplier'. That is fine on Sun 13 Dec; it goes when you add the supplier.",
+            "NPWP: 15 or 16 digits; dots, dashes and spaces are fine. Here, unlike the customer file, copy the NPWP "
+            "as printed on the supplier's nota or faktur; I tidy it. PKP, Harga sudah termasuk PPN and Ekspedisi: "
+            "Ya or Tidak. Empty PKP or Harga sudah termasuk PPN = not known yet; empty Ekspedisi = Tidak. Tempo "
+            "(hari): days to pay; empty or 0 = you pay at once (tunai).",
             PASTE_VALUES,
-            "A small green triangle ('number stored as text') in code and ID cells is expected.",
+            "A small green triangle ('number stored as text') in code, ID, NPWP and phone cells is expected.",
             "Do not rename the sheets, and do not rename, move or insert columns or merge cells: the app reads the "
-            f"columns by their header names. Rows prepared: {LAST_BARANG - 1:,} items and {LAST_SATUAN - 1:,} "
-            "selling units; tell me if you need more.",
+            f"columns by their header names. Rows prepared: {LAST_BARANG - 1:,} items, {LAST_SATUAN - 1:,} "
+            f"selling units and {LAST_SUPPLIER - 1:,} suppliers; tell me if you need more.",
             "Not in this file: stock quantities (counted on Thu 31 Dec), cost (Harga Modal, from Toqoo's stock report "
-            "on 31 Dec), DJP goods and unit codes (job 12, with the consultant). All imported items start as active.",
+            "on 31 Dec), DJP goods and unit codes (job 12, with the consultant). What you owe suppliers today is not "
+            "loaded either (consultant question 11); keep those bills and pay them as usual. All imported items and "
+            "suppliers start as active.",
             NO_SECRETS_LINE,
         ]),
     ]
-    table = [("Barang", c) for c in bcols] + [("Satuan & Harga", c) for c in scols]
+    table = ([("Barang", c) for c in bcols] + [("Satuan & Harga", c) for c in scols]
+             + [("Supplier", c) for c in ucols])
     build_petunjuk(ws_p, "Item list template (templat daftar barang)",
-                   "Setup job 7: the item list with each selling unit and today's prices. Fill it and send it back "
-                   "by Sun 13 Dec 2026. " + VERSION,
+                   "Setup job 7: the item list with each selling unit and today's prices, and the supplier list. "
+                   "Send the items back by Sun 13 Dec 2026 and the suppliers by Sun 20 Dec 2026. " + VERSION_BARANG,
                    status, sections, table, widths=[18, 26, 20, 70, 26])
     finish_workbook(wb, "Templat daftar barang (job 7)")
     wb.save(path)
@@ -1038,7 +1246,7 @@ def build_pelanggan(path):
     table = [("Pelanggan", c) for c in pcols]
     build_petunjuk(ws_p, "Customer list template (templat daftar pelanggan)",
                    "Setup job 7: one customer list for both stores, with price tier and tempo per store. Fill it and "
-                   "send it back by Sun 13 Dec 2026. " + VERSION,
+                   "send it back by Sun 13 Dec 2026. " + VERSION_PELANGGAN,
                    status, sections, table, widths=[14, 28, 22, 70, 24])
     finish_workbook(wb, "Templat daftar pelanggan (job 7)")
     wb.save(path)

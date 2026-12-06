@@ -4,6 +4,13 @@
 Version 2 (6 Dec 2026): new columns (Toko (otomatis), Kode pelanggan, Nama di Toqoo), new Cek tests,
 example rows counted as to fix, 'Langganan empty (job 10)', list ranges that end at the last filled cell.
 Re-check (6 Dec 2026): three rows with the word "contoh" in a real note (expected OK, not an example row).
+Version 3 of templat-barang (Sun 6 Dec 2026): sheet Supplier (every Cek message, names with * and ?, names that
+differ only in case and spaces, NPWP with dots and dashes or as a number, phone as a number, Tempo limits), the
+Barang warning 'Supplier utama not in sheet Supplier' (also in two extra copies whose Supplier sheet holds only
+the example rows, or nothing), and the Supplier lines of the Petunjuk status block.
+Version 3 review (Sun 6 Dec 2026): every NPWP number red, Telepon number yellow, '  CONTOH' trimmed, Tempo as text,
+renamed PPN messages, and three extra copies with an error value in sheet Supplier (in column C, A or E),
+where the Barang rows keep their normal messages instead of #N/A.
 Usage: python3 test_checks.py [folder with the two templates, default: docs/templat]
        (writes test copies and CSVs to tools/templat/test/checks-v2/, which git ignores)
 """
@@ -70,6 +77,21 @@ B_ROWS = [  # (values A..L, expected Cek)
     # re-check: 'contoh' in a real note ('for example' / 'sample') is not the example marker
     (dict(A="T-NOTECONTOH", B="Note with contoh", C="X28", D="HPL", E="CV", F="lembar",
           L="Toqoo punya dua nama, contoh: PLY 9 dan PLYWOOD 9"), "OK"),
+    # version 3: Supplier utama compared with sheet Supplier (trimmed, without case, no wildcards, examples excluded)
+    (dict(A="T-SUP1", B="Supplier present", C="X29", D="HPL", E="CV", F="lembar", K="T Sup OK"), "OK"),
+    (dict(A="T-SUP2", B="Supplier other case and spaces", C="X30", D="HPL", E="CV", F="lembar", K="  t SUP ok "),
+     "OK"),
+    (dict(A="T-SUP3", B="Supplier absent", C="X31", D="HPL", E="CV", F="lembar", K="PT Tidak Ada"),
+     "Check: Supplier utama not in sheet Supplier"),
+    (dict(A="T-SUP4", B="Supplier only as an example row", C="X32", D="HPL", E="CV", F="lembar",
+          K="CONTOH PT Bahan Interior"), "Check: Supplier utama not in sheet Supplier"),
+    (dict(A="T-SUP5", B="Supplier absent and no Toqoo ID", D="HPL", E="CV", F="lembar", K="PT Tidak Ada"),
+     "Check: Supplier utama not in sheet Supplier"),
+    (dict(A="T-SUP6", B="Supplier with a star", C="X33", D="HPL", E="CV", F="lembar", K="T Sup O*"),
+     "Check: Supplier utama not in sheet Supplier"),
+    (dict(A="T-SUP7", B="Supplier with a star, present", C="X34", D="HPL", E="CV", F="lembar", K="T Sup*"), "OK"),
+    (dict(A="T-SUP8", B="Supplier only as an example with spaces", C="X35", D="HPL", E="CV", F="lembar",
+          K="  CONTOH PT Spaces"), "Check: Supplier utama not in sheet Supplier"),
 ]
 # Daftar additions: 'Kayu solid' directly below the last category (B11), 'Setelah celah' after a gap (B13),
 # 'ikat' directly below the last unit (C14)
@@ -113,6 +135,80 @@ for code in NEED_UNIT:
     S_ROWS.append((dict(A=code, B="lembar", C=1, D=1000, F=1000), None, None))
 for code in ("T 1", "T-ABCDEFGHIJKLMNOPQRS", "T-NONAME", "T-NOKAT", "T-BADKAT", "T-BADTOKO", "T-NOSAT", "T-BADSAT"):
     assert code in NEED_UNIT
+
+# ---------------------------------------------------------------- supplier (rows from 5; examples are rows 2-4)
+EXAMPLE = "Example row (CONTOH): delete the whole row"
+NUMBER = "Check: Telepon stored as a number (leading 0 lost?)"
+NPWP_NUM = "NPWP stored as a number: retype it as text"
+NPWP_BAD = "NPWP must be 15 or 16 digits"
+TEMPO_BAD = "Tempo must be whole days from 0 to 365"
+TEMPO_TEXT = "Tempo must be a number: retype it"
+ERROR_MSG = "Error value (#N/A ...) in this row or in column A: retype it"
+SUP_MSG = "Check: Supplier utama not in sheet Supplier"
+U_ROWS = [  # (values A..I, expected Cek)
+    (dict(A="T Sup OK", B="01.234.567.8-901.000", C="Ya", D="Jl. Uji 1", E="081200001111", F=30, G="Tidak",
+          H="Tidak"), "OK"),
+    (dict(A="T Sup Dup", C="Tidak"), "Nama supplier used twice (dobel)"),
+    (dict(A="  t sup DUP ", C="Tidak"), "Nama supplier used twice (dobel)"),
+    (dict(I="only a note"), "Nama supplier missing (wajib)"),
+    (dict(A="   ", B="0012345678901000", C="Ya"), "Nama supplier missing (wajib)"),
+    (dict(A="T " + "x" * 99), "Nama supplier longer than 100 characters"),
+    (dict(A="T " + "y" * 98), "OK"),
+    (dict(A="T npwp 14", B="12.345.678.9-012.34", C="Ya"), NPWP_BAD),
+    (dict(A="T npwp 17", B="00123456789010001", C="Ya"), NPWP_BAD),
+    (dict(A="T npwp letter", B="01.234.567.8-901.00A", C="Ya"), NPWP_BAD),
+    (dict(A="T npwp slash", B="01/234/567/8/901/000", C="Ya"), NPWP_BAD),
+    (dict(A="T npwp num16", B=3201234567890123, C="Ya"), NPWP_NUM),
+    (dict(A="T npwp num15", B=212345678901000, C="Ya"), NPWP_NUM),
+    (dict(A="T npwp num14", B=12345678901000, C="Ya"), NPWP_NUM),  # 01.234.567.8-901.000 pasted as a number
+    (dict(A="T npwp decimal", B=1234567890.12345, C="Ya"), NPWP_NUM),
+    (dict(A="T phone num", E=81234567890), NUMBER),
+    (dict(A="T PKP Y", C="Y"), "PKP must be Ya or Tidak"),
+    (dict(A="T PPN yes", G="Yes"), "Harga sudah termasuk PPN must be Ya or Tidak"),
+    (dict(A="T eksp iya", H="iya"), "Ekspedisi must be Ya or Tidak"),
+    (dict(A="T eksp star", H="*"), "Ekspedisi must be Ya or Tidak"),
+    (dict(A="T tempo 366", F=366), TEMPO_BAD),
+    (dict(A="T tempo 2.5", F=2.5), TEMPO_BAD),
+    (dict(A="T tempo text", F="30 hari"), TEMPO_TEXT),
+    (dict(A="T tempo text 30", F="30"), TEMPO_TEXT),  # pasted as text: the cell shows 30
+    (dict(A="T tempo neg", F=-1), TEMPO_BAD),
+    (dict(A="T tempo 0", F=0), "OK"),
+    (dict(A="T tempo 365", F=365), "OK"),
+    (dict(A="T PKP no NPWP", C="Ya"), "Check: PKP is Ya but NPWP is empty"),
+    (dict(A="T PPN not PKP", C="Tidak", G="Ya"), "Check: Harga sudah termasuk PPN is Ya but PKP is Tidak"),
+    (dict(A="T Sup*", C="Tidak"), "OK"),
+    (dict(A="T Sup?", C="Tidak"), "OK"),
+    (dict(A="T Supa", C="Tidak"), "OK"),  # COUNTIF would match 'T Sup*' and 'T Sup?' to this name
+    (dict(A="T npwp 16 text", B="0012345678901000", C="Ya", G="Ya"), "OK"),
+    (dict(A="T npwp spaces", B="0012 3456 7890 1000", C="ya", G="tidak", H=" Tidak "), "OK"),
+    (dict(A="T ekspedisi", F=14, H="Ya"), "OK"),
+    (dict(A="T note contoh", I="contoh harga dari sales"), "OK"),
+    (dict(A="CONTOH Typed over", C="Ya", B="0012345678901000"), EXAMPLE),
+    (dict(A="T note marker", I="contoh - hapus"), EXAMPLE),
+    (dict(A="  CONTOH PT Spaces"), EXAMPLE),  # the example test trims, as the importer does
+]
+
+# Barang rows checked again in copies whose sheet Supplier holds only the example rows, or nothing:
+# no 'Supplier utama' warning while there is no real supplier yet
+V_ROWS = [
+    (dict(A="T-SUPX", B="Supplier list not sent yet", C="X40", D="HPL", E="CV", F="lembar", K="PT Belum Ada"), "OK"),
+    (dict(A="T-SUPY", B="Example supplier named", C="X41", D="HPL", E="CV", F="lembar",
+          K="CONTOH PT Bahan Interior"), "OK"),
+]
+V_UNITS = [(dict(A=v["A"], B="lembar", C=1, D=1000, F=1000), None) for v, _ in V_ROWS]
+
+# Copies with an error value in sheet Supplier (#N/A typed into a General cell, or =NA() pasted from a lookup).
+# The Barang rows must keep their normal messages, not #N/A, also with Supplier utama empty.
+E_SUP = [dict(A="T Err Real", C="Ya", B="0012345678901000")]
+E_ROWS = [  # (values A..L, expected with the error in Supplier C6, expected with =NA() in Supplier A6)
+    (dict(A="T-ERR1", B="K empty", C="X50", D="HPL", E="CV", F="lembar"), "OK", "OK"),
+    (dict(A="T-ERR2", B="K empty, no Toqoo ID", D="HPL", E="CV", F="lembar"), "Check: no Toqoo ID (new item?)",
+     "Check: no Toqoo ID (new item?)"),
+    (dict(A="T-ERR3", B="K present", C="X51", D="HPL", E="CV", F="lembar", K="t err real"), "OK", "OK"),
+    # with column A broken the names cannot be compared, so no Supplier utama warning (sheet Supplier shows red)
+    (dict(A="T-ERR4", B="K absent", C="X52", D="HPL", E="CV", F="lembar", K="PT Tidak Ada"), SUP_MSG, "OK"),
+]
+E_UNITS = [(dict(A=v["A"], B="lembar", C=1, D=1000, F=1000), None) for v, *_ in E_ROWS]
 
 # ---------------------------------------------------------------- pelanggan (rows from 4; examples are rows 2-3)
 P_ROWS = [  # (values A..T, expected Cek)
@@ -245,10 +341,63 @@ def show_examples(data, header, rows, label):
         print(f"  example {label} row {r}: {data[r - 1][0]!r} -> {data[r - 1][idx]!r}")
 
 
+def check_supplier_status(path):
+    """The three Supplier lines of the status block against the expected messages (3 example rows included)."""
+    rows = read_csv(path)
+    i = next(k for k, row in enumerate(rows) if row and row[0] == "Suppliers filled in 'Supplier' (rows)")
+    total = 3 + len(U_ROWS)
+    yellow = sum(1 for _, e in U_ROWS if e.startswith("Check"))
+    red = total - yellow - sum(1 for _, e in U_ROWS if e == "OK")
+    bad = 0
+    for k, exp in enumerate((total, red, yellow)):
+        got = rows[i + k][2]
+        ok = got == str(exp)
+        bad += not ok
+        print(f"  {'ok ' if ok else 'BAD'} status {rows[i + k][0].strip()!r}: expected {exp} got {got!r}")
+    return bad
+
+
+def error_variant(name, cell, value, pos):
+    """A fresh copy with one error value in sheet Supplier: Barang rows keep their messages; Supplier rows say so."""
+    wb = load_workbook(os.path.join(SRC, "templat-barang.xlsx"))
+    fill(wb["Barang"], 5, E_ROWS)
+    fill(wb["Satuan & Harga"], 7, E_UNITS)
+    fill(wb["Supplier"], 5, [(r, None) for r in E_SUP])
+    wb["Supplier"]["A6"] = "T Err Row"
+    wb["Supplier"][cell] = value
+    p = os.path.join(TEST, f"test-barang-{name}.xlsx")
+    wb.save(p)
+    run_lo(p)
+    data = read_csv(os.path.join(TEST, f"test-barang-{name}-Barang.csv"))
+    udata = read_csv(os.path.join(TEST, f"test-barang-{name}-Supplier.csv"))
+    exp_u = [("OK" if pos == 1 else ERROR_MSG), ERROR_MSG]
+    bad = check(udata, "Cek (otomatis)", 5, [(None, e) for e in exp_u], f"Supplier ({name})")
+    return bad + check(data, "Cek (otomatis)", 5, E_ROWS, f"Barang ({name})", pos=pos)
+
+
+def barang_variant(name, clear_examples):
+    """A fresh copy whose sheet Supplier keeps only its example rows (or nothing): no Supplier utama warning."""
+    wb = load_workbook(os.path.join(SRC, "templat-barang.xlsx"))
+    fill(wb["Barang"], 5, V_ROWS)
+    fill(wb["Satuan & Harga"], 7, V_UNITS)
+    if clear_examples:
+        for r in range(2, 5):
+            for col in "ABCDEFGHI":
+                wb["Supplier"][f"{col}{r}"] = None
+    p = os.path.join(TEST, f"test-barang-{name}.xlsx")
+    wb.save(p)
+    run_lo(p)
+    data = read_csv(os.path.join(TEST, f"test-barang-{name}-Barang.csv"))
+    udata = read_csv(os.path.join(TEST, f"test-barang-{name}-Supplier.csv"))
+    print(f"  ({name}) Supplier Cek rows 2-4: {[udata[r - 1][-1] for r in range(2, 5)]}")
+    return check(data, "Cek (otomatis)", 5, V_ROWS, f"Barang ({name})")
+
+
 bad = 0
 wb = load_workbook(os.path.join(SRC, "templat-barang.xlsx"))
 fill(wb["Barang"], 5, B_ROWS)
 fill(wb["Satuan & Harga"], 7, S_ROWS)
+fill(wb["Supplier"], 5, U_ROWS)
 for ref, v in DAFTAR_ADD.items():
     wb["Daftar"][ref] = v
 p = os.path.join(TEST, "test-barang.xlsx")
@@ -256,13 +405,22 @@ wb.save(p)
 run_lo(p)
 bdata = read_csv(os.path.join(TEST, "test-barang-Barang.csv"))
 sdata = read_csv(os.path.join(TEST, "test-barang-Satuan & Harga.csv"))
+udata = read_csv(os.path.join(TEST, "test-barang-Supplier.csv"))
 show_examples(bdata, "Cek (otomatis)", range(2, 5), "Barang")
 show_examples(sdata, "Cek (otomatis)", range(2, 7), "Satuan")
+show_examples(udata, "Cek (otomatis)", range(2, 5), "Supplier")
 bad += check(bdata, "Cek (otomatis)", 5, B_ROWS, "Barang")
 bad += check(sdata, "Cek (otomatis)", 7, S_ROWS, "Satuan")
 print("  Toko (otomatis):")
 bad += check(sdata, "Toko (otomatis)", 7, S_ROWS, "Satuan Toko", pos=2)
+bad += check(udata, "Cek (otomatis)", 5, U_ROWS, "Supplier")
 show_status(os.path.join(TEST, "test-barang-Petunjuk.csv"))
+bad += check_supplier_status(os.path.join(TEST, "test-barang-Petunjuk.csv"))
+bad += barang_variant("sup-examples-only", clear_examples=False)
+bad += barang_variant("sup-empty", clear_examples=True)
+bad += error_variant("sup-error-c", "C6", "#N/A", pos=1)  # openpyxl stores "#N/A" as an error value
+bad += error_variant("sup-error-a", "A6", "=NA()", pos=2)
+bad += error_variant("sup-error-e", "E6", "#N/A", pos=1)  # Telepon: no other step reads it as text
 
 wb = load_workbook(os.path.join(SRC, "templat-pelanggan.xlsx"))
 fill(wb["Pelanggan"], 4, P_ROWS)
@@ -274,6 +432,6 @@ show_examples(pdata, "Cek (otomatis)", range(2, 4), "Pelanggan")
 bad += check(pdata, "Cek (otomatis)", 4, P_ROWS, "Pelanggan")
 show_status(os.path.join(TEST, "test-pelanggan-Petunjuk.csv"))
 n = sum(1 for _, e in B_ROWS) + sum(1 for r in S_ROWS if r[1] is not None) + sum(1 for r in S_ROWS if r[2] is not None) \
-    + len(P_ROWS)
+    + len(P_ROWS) + len(U_ROWS) + 3 + 2 * len(V_ROWS) + 3 * (len(E_ROWS) + 2)
 print("CHECKED:", n, "FAILURES:", bad)
 sys.exit(1 if bad else 0)
