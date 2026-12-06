@@ -1,13 +1,13 @@
 # Phase 1 build spec: POS on SQL Connect (Data Connect) + PostgreSQL
 
-Version 2, 6 Dec 2026: version 1 revised against the spike report and two independent reviews (fidelity and engineering). Every review issue and what was done with it is in the "Review log" at the end. For the builders of Phase 1. Written in English. Domain names (tables, columns, routines, codes, screen text) are Indonesian and must be used exactly as written here.
+Version 3.1, 6 Dec 2026: version 3 revised against two independent reviews of its revision 3 parts (fidelity R-F1–R-F14, engineering R-E1–R-E20); every issue and what was done with it is in "Revision 3 reviews" at the end of the review log. Version 3, 6 Dec 2026: revision 3 of the proposal added. Every module the proposal now builds before the first selling day is designed here to the same depth (Supplier, Pembelian, settlement of sales below zero, Utang and Pembayaran supplier, Stok opname with one-time count links, Pengeluaran, the six reports), and every date follows revision 3 (0.1). Rev 3 text is marked **[rev 3]**; what changed is in "Revision 3" at the end of the review log. Version 2, also 6 Dec: version 1 revised against the spike report and two independent reviews (fidelity and engineering). Every review issue and what was done with it is in the "Review log" at the end. For the builders of Phase 1. Written in English. Domain names (tables, columns, routines, codes, screen text) are Indonesian and must be used exactly as written here.
 
 Sources, in order of authority:
 1. `docs/proposal-phase0.md` (approved), including the owner's 9A answers and the 9B defaults.
 2. `docs/pos-app-build-brief-2026-12.md`, where the proposal is silent.
 3. `docs/pertanyaan-konsultan-pajak.md`, for the tax defaults that apply until the consultant answers.
-4. The import templates: `scratchpad/job2/templates-notes.md` (version 2).
-5. The emulator spike: `scratchpad/p1/spike-report.md` and `scratchpad/p1/spike/logs/*`. It ran SQL Connect emulator 3.4.29 against PostgreSQL 16.15, with firebase-tools 15.38.1 and Node 22.23.5.
+4. The import templates: `docs/notes/templates-notes.md` (version 3, with sheet Supplier) and `docs/templat/`.
+5. The emulator spike: `docs/spec/spike-report.md` (logs in `scratchpad/p1/spike/logs/*`). It ran SQL Connect emulator 3.4.29 against PostgreSQL 16.15, with firebase-tools 15.38.1 and Node 22.23.5.
 
 Markers used below:
 - **[Builder decision]** marks a choice the sources leave open. Each one has a one-line reason and is listed again in section 12.
@@ -18,6 +18,8 @@ Markers used below:
 Hard rules that apply everywhere:
 - **Devices ask, the database decides.** A device never sends a total, tax, cost, nota number, date or time for the database to use. The only money a device sends is money a person typed: discount, delivery fee, cash received, commission amount, and a manual price that has been approved. The device also sends `total_tampil`, but only as a check.
 - **The caller uid never comes from the device.** In route A and route B it comes from `auth.uid` inside the SQL Connect operation, through `{_expr: "auth.uid"}` or `uidPemanggil_expr`. In route C it comes from `request.auth.uid` in the function. In jalur S (the server function, after a PIN check) it comes from the verified approver. No connector operation has a uid variable that a device can fill.
+- **Every purchase, freight bill, supplier payment and stock count is recorded on one store, the store that owns the goods or pays the money** [rev 3]. `BARANG_TOKO_LAIN` refuses another store's item on a purchase line or a count row, `ONGKIR_TOKO_LAIN` refuses a freight bill over both stores' lines, and a payment can only reduce its own store's bills. One supplier document is entered in one store only: the same supplier's invoice or freight-bill number already entered in the other store is refused (`DOKUMEN_ADA_DI_TOKO_LAIN`, 4.6), and a document addressed to one store that lists the other store's goods is not entered at all until the supplier reissues it per store (12.4 #17). There is no purchase, sale or stock movement without its record: goods received before their purchase is entered sell below zero with a warning and are settled when it is entered (4.7).
+- **PKP is a dated setting, never a store code** [rev 3]. Whether a store charges PPN on a sale or may credit PPN on a purchase is read from `pengaturan_pajak` for the document's date. The CV's akta, NPWP and PKP were still in progress on 6 Dec (owner's note), so no routine, view or test fixture assumes "the CV is PKP": the test seed gives the CV a `pkp true` settings row as test data, and `pembelian.test.ts` switches PKP on later through a dated row. Whether a purchase's PPN is cost or creditable is decided once, from the buying store's row on the invoice date, and the faktur receipt follows that same decision (3.7, 4.6); a later disagreement is recorded as a dated decision row, never by changing a saved row (`keputusan_ppn_masukan`, 2.3.46).
 - **Every sale is recorded on the store that owns the item.** No routine, payload field or setting lets an item of one store appear on another store's nota. `BARANG_TOKO_LAIN` refuses that. A cart with items of both stores is saved by `simpan_keranjang` as two notas, one per owning store (from 1 Feb 2027). No path saves a sale without a nota, a number and its ledger rows.
 - **Only the owner opens the second store's reports and stock value** (proposal section 3, decided 6 Dec). Cashiers still sell its items, print and reprint its notas, take its tempo payments and close its drawer. The rule is a store setting, `toko.laporan_pemilik_saja` (true for `TOKO2`), and every read is classified in the per-store read matrix (8.1). A `konsultan` membership in a store is granted only by the owner (`ubah_keanggotaan` is role P), and on a `laporan_pemilik_saja` store it still sees no reports.
 - **Every typed money figure is limited by role or needs approval** (proposal section 3): nota discount (`batas_diskon_bebas`), delivery fee (`batas_ongkir_bebas`), cash out (`batas_kas_keluar_bebas`), manual price (always), commission amount (at most the nota total, recorded only).
@@ -59,6 +61,30 @@ Hard rules that apply everywhere:
 | Isolation level on Cloud SQL through SQL Connect | Unknown. The emulator uses READ COMMITTED [Spike: Q6] | [Open 12.3 #4]: read in the trial; the design is safe under both levels (4.2) |
 | Production reconcile, Preview native SQL, Functions, live updates | Not testable locally | Trial on Google (section 11) |
 
+
+### 0.1 Revision 3: what is built when (proposal section 8, decided 6 Dec) [rev 3]
+
+All tables of every module are designed in this spec now (section 2: 46 tables). They are built in this order. "Built" means built and tested on the developer's machine until the trial; the trial on the real Google service is **Mon 21 to Wed 23 Dec** (practice app aim Mon 21 Dec evening).
+
+| By | Built | Spec sections |
+|---|---|---|
+| Sun 13 Dec | Tables and rules (all 46, with guards and `_cek_` triggers), sign-in and PIN, Pengaturan, Barang with import, Pelanggan with import | 2, 3.1–3.6, 4.1–4.4, 7.4 |
+| Sun 20 Dec, first | **Cashier core:** Kasir, `simpan_nota`, the printed nota, Riwayat, Kas harian with cash in and out, tempo payment with kwitansi, held notas, error list, "Tidak ada koneksi"; then Koreksi, Batalkan, the approvals at the counter and from the phone, the print list, and the options that need an approval | 4.5 rows "by Sun 20 Dec", 5, 6 |
+| Sun 20 Dec, then | **Supplier and Pembelian:** suppliers and their import, purchases with PPN and the freight split, the faktur receipt, purchase reversal, supplier debt and payments, the settlement of sales below zero. If the fortnight runs late, this slips first, not the core | 3.7, 4.6–4.8, 8.4 (no reports yet) |
+| Fri 18 Dec | Deploy pipeline and `terapkan-sql` tested against the emulator | 1.5, 11.1 |
+| Mon 21 – Wed 23 Dec | Trial on Google (practice project) | 11.1, 12.3 |
+| Sat 26 Dec | The rest of the cashier core: `sesuaikan_stok`, `simpan_nota_kertas`, `muat_saldo_awal` and its tool; a full rehearsal load into the practice copy | 4.5 rows "by Sat 26 Dec", 11.2 |
+| Sun 27 Dec | **Stok opname with count links, and the six reports** | 4.9, 7.6, 8.4 |
+| Mon 28 – Wed 30 Dec | Dress rehearsal on production; the count links proven on one shelf: as a stock count on the practice copy, and as an opening count on **production on Mon 28 Dec before the first rehearsal nota**, loaded as the rehearsal stock (11.1, 11.2 step 1a). By Wed 30 Dec: the CV's PKP start date, or "not yet", is a go-live input (3.1, 12.3 #22) | 11.1, 11.2 |
+| Thu 31 Dec – Sun 3 Jan | Opening count (paper sheets, or count links if the owner chooses on Wed 30 Dec), load on Fri 1 Jan, first selling day Sun 3 Jan | 11.2 |
+| about Sun 10 Jan | `catat_coretax` | 4.5 |
+| about Sun 17 Jan (Phase 2) | Retur penjualan, Retur ke supplier, Deposit pelanggan | hooks named in 2.3.31, 4.6, 12.2 |
+| Feb (Phase 3) | Coretax faktur export, PPh 21 komisi sheet, PPN recap, month lock (`_cek_masa_terbuka`), monthly archive, the Biaya screen (`simpan_kategori_biaya`, `tandai_kategori_biaya`) | 4.10, 12.2 |
+
+**Cut list, in this order, if a week runs late** (proposal 8): (1) the reports beyond the daily closing (8.4 views stay in the schema; the screens wait); (2) the one-time count links (7.6, `buat_tautan_hitung` … `kirim_hitung`; the paper count sheets and the Excel load remain, and `sesuaikan_stok` for a single item); (3) Pembelian and Supplier (goods received sell below zero with a provisional cost, 4.3, and are settled when the purchase is entered, 4.7); (4) hold nota; (5) selling from phones and tablets. Whatever is cut follows in early January. Nothing on this list changes a table: every table is created by Sun 13 Dec, so a cut module is switched on later by deploying its routines only (`_jalankan_badan` answers `AKSI_BELUM_TERSEDIA` until then).
+
+**Not in Phase 1, with the hooks already in this spec:** Retur penjualan (Phase 2: its own tables, reversing movements with `membalik_mutasi_id` into the original layers, `mutasi_stok.jenis 'retur_jual'` reserved); Retur ke supplier (Phase 2: `retur_supplier` on `baris_pembelian`, `mutasi_stok.jenis 'retur_beli'` and `alokasi_utang_supplier.sumber 'retur'` reserved, fixture 5 in 3.7); Deposit pelanggan (Phase 2, waits for consultant Q17: `mutasi_uang.jenis 'deposit'` reserved); the tax paperwork (Phase 3: `faktur_masukan.ppn` is the figure the PPN recap credits; `_cek_masa_terbuka(toko, tanggal)` is called by every dated write and is a no-op until the month lock exists; `kategori_mutasi_uang` is the Biaya screen's table).
+
 ---
 
 ## 1. Repository layout
@@ -93,11 +119,11 @@ Hard rules that apply everywhere:
 │  │  └─ test/{fikstur.test.ts,menyeluruh.test.ts,nota-acak.test.ts}
 │  └─ kontrak/                      [Builder decision] shared between web, functions and tests (1.6)
 │     └─ src/{aksi.ts,kode.ts,muatan.ts,jawaban.ts,uuid.ts,cetak.ts,index.ts}
-├─ functions/                       Cloud Functions (Node 24): route C now; PIN, user admin and approvals later
+├─ functions/                       Cloud Functions (Node 24): route C and the count-link function; PIN, user admin and approvals with the PIN phase (by Sun 13 Dec)
 │  ├─ package.json
-│  ├─ src/{index.ts,aksi-pos.ts,db.ts}
-│  └─ test/aksi-pos.test.ts
-├─ web/                             later (React 19.3, Vite 8.4, Tailwind 4.3, vite-plugin-pwa 2.0, React Router 8.5)
+│  ├─ src/{index.ts,aksi-pos.ts,db.ts,tautan-hitung.ts,tautan-buat.ts}   tautan-hitung.ts: the public count-link function; tautan-buat.ts: the signed-in owner's link maker (7.6) [rev 3]
+│  └─ test/{aksi-pos.test.ts,tautan-hitung.test.ts}
+├─ web/                             with the screens, from the cashier core (React 19.3, Vite 8.4, Tailwind 4.3, vite-plugin-pwa 2.0, React Router 8.5)
 ├─ tests/emu/                       end-to-end tests against the emulators (10.4)
 └─ tools/
    ├─ pg-lokal.mjs                  local PG16: mulai | henti | status | pastikan | psql
@@ -108,10 +134,10 @@ Hard rules that apply everywhere:
    ├─ pengguna.mjs                  owner's user tool (Admin SDK): creates Auth accounts with the pos_anggota claim (7.1)
    ├─ kosongkan-produksi.mjs        empties production before the first real nota; deleted after 3 Jan (11.2)
    ├─ lib/{koneksi.mjs,migrasi.mjs} shared by the tools and by db/tests
-   └─ uji-coba/                     trial kit (section 11; built in the next run)
+   └─ uji-coba/                     trial kit (section 11; for the trial Mon 21 – Wed 23 Dec)
 ```
 
-`web/` is created later. Until then the root `workspaces` lists only `packages/*` and `functions`.
+`web/` is created with the cashier-core screens. Until then the root `workspaces` lists only `packages/*` and `functions`.
 
 ### 1.2 `dataconnect/dataconnect.yaml`
 
@@ -252,19 +278,22 @@ The emulator project id is always `demo-pos`.
 
 | File | Contents |
 |---|---|
-| `0010_dasar.sql` | `tanggal_wib`, `bagi_bulat`, `pesan_kode`, `_tolak`, `_kode_dari_sqlstate`, payload readers `_m_*` |
+| `0010_dasar.sql` | `tanggal_wib`, `bagi_bulat`, `pesan_kode`, `_tolak`, `_kode_dari_sqlstate`, payload readers `_m_*`, `_nama_kunci` [rev 3] |
 | `0020_tabel_tangan.sql` | `rahasia_pengguna` (CREATE TABLE IF NOT EXISTS) |
-| `0030_penjaga.sql` | `_penjaga()`, `_tanpa_truncate()`, and attaching both to all 28 tables (2.3) |
+| `0030_penjaga.sql` | `_penjaga()`, `_tanpa_truncate()`, and attaching both to all 46 tables (2.3) |
 | `0040_cek.sql` | the `_cek_<tabel>()` row-rule functions and their `<tabel>_cek` triggers (section 2) |
 | `0050_indeks.sql` | hand-written non-unique indexes (2.4) |
-| `0100_hitung.sql` | `pecah_ppn`, `bagi_proporsional`, `hitung_nota` (3.6) |
-| `0200_bantuan.sql` | `_peran_boleh`, `_cek_pemanggil`, `_kunci_toko`, `_nomor_nota_berikut`, `_pengaturan_pajak_berlaku`, `_harga_berlaku`, `_saldo_tempo`, `_ambil_stok_fifo`, `_audit`, `_catat_galat` |
+| `0100_hitung.sql` | `pecah_ppn`, `bagi_proporsional`, `hitung_nota` (3.6), `hitung_pembelian` (3.7) [rev 3] |
+| `0200_bantuan.sql` | `_peran_boleh`, `_cek_pemanggil`, `_kunci_toko`, `_nomor_nota_berikut`, `_pengaturan_pajak_berlaku`, `_harga_berlaku`, `_saldo_tempo`, `_ambil_stok_fifo`, `_audit`, `_catat_galat`; rev 3: the 4.7 layer and settlement helpers, `_sisa_utang`, `_stok_pada`, `_cek_tautan`, `_cek_masa_terbuka` |
 | `0300_amplop.sql` | `_proses_aksi`, `jalankan_aksi`, `jalankan_aksi_server`, `jalankan_aksi_pipa`, the `permintaan_aksi` trigger, the public per-action functions |
 | `0400_aksi_nota.sql` | `_aksi_simpan_nota` (later: koreksi, batalkan, kertas, tahan, keranjang) |
 | `0410_aksi_kas.sql` | `_aksi_buka_sesi_kas` (later: tutup, kas, setor, tempo) |
 | `0420_aksi_master.sql` | master-data actions |
 | `0430_aksi_stok.sql` | `sesuaikan_stok`, `muat_saldo_awal` |
 | `0440_aksi_persetujuan_cetak.sql` | approvals and printing |
+| `0450_aksi_pembelian.sql` [rev 3] | supplier, purchase, faktur, freight, cash link, supplier payment actions (4.6, 4.8) |
+| `0460_aksi_opname.sql` [rev 3] | count and count-link actions (4.9) |
+| `0470_aksi_biaya.sql` [rev 3] | `simpan_kategori_biaya`, `tandai_kategori_biaya` (4.10; Phase 3) |
 | `0900_isi_awal.sql` | the built-in customer Umum (inside `pos.rutin = 'isi_awal'`) |
 | `0980_hak.sql` | REVOKE and GRANT of every function's EXECUTE right (4.1 "Privileges"); runs after all function files |
 | `0990_periksa.sql` | `periksa_aturan(p_lingkungan text)` |
@@ -293,7 +322,7 @@ It holds the action names, the role matrix, the code → message table, the zod 
 
 ---
 
-## 2. Tables (28)
+## 2. Tables (46)
 
 ### 2.1 Conventions
 
@@ -336,9 +365,9 @@ It holds the action names, the role matrix, the code → message table, the zod 
 
 | Policy | Tables | INSERT | UPDATE | DELETE |
 |---|---|---|---|---|
-| `tambah` (append-only) | pengaturan_pajak, harga, piutang_awal, nota, baris_nota, pembayaran, kejadian_nota, mutasi_stok, mutasi_uang, permintaan_persetujuan, log_audit, daftar_galat, batch_saldo_awal | only inside a routine (`pos.rutin` set) | refused `HANYA_TAMBAH` | refused |
+| `tambah` (append-only) | pengaturan_pajak, harga, piutang_awal, nota, baris_nota, pembayaran, kejadian_nota, mutasi_stok, mutasi_uang, permintaan_persetujuan, log_audit, daftar_galat, batch_saldo_awal; rev 3: pembelian, baris_pembelian, faktur_masukan, pembagian_ongkir, baris_pembagian_ongkir, penyelesaian_stok, pembayaran_supplier, alokasi_utang_supplier, stok_opname, kejadian_opname, baris_hitung, hasil_opname, kategori_mutasi_uang; rev 3.1: keputusan_ppn_masukan (27 in all) | only inside a routine (`pos.rutin` set) | refused `HANYA_TAMBAH` | refused |
 | `bebas_tambah` | permintaan_aksi | allowed (route B inserts through SQL Connect) | refused | refused |
-| `ubah` + column list | toko, pengguna, keanggotaan_toko, rahasia_pengguna, penghitung_nota, barang, barang_toqoo, satuan_jual, pelanggan, syarat_pelanggan_toko, lapisan_stok, sesi_kas, nota_ditahan, antrian_cetak | only inside a routine | only inside a routine, and only the listed columns, else `KOLOM_TIDAK_BOLEH_DIUBAH` | refused |
+| `ubah` + column list | toko, pengguna, keanggotaan_toko, rahasia_pengguna, penghitung_nota, barang, barang_toqoo, satuan_jual, pelanggan, syarat_pelanggan_toko, lapisan_stok, sesi_kas, nota_ditahan, antrian_cetak; rev 3: supplier, syarat_supplier_toko, tautan_hitung, kategori_biaya (18 in all) | only inside a routine | only inside a routine, and only the listed columns, else `KOLOM_TIDAK_BOLEH_DIUBAH` | refused |
 
 `pos.rutin` is a transaction-local setting. `_proses_aksi` sets it to the action name and clears it at the end (4.2).
 - It **is not a security boundary**: SQL that sets it by hand could write rows. It stops accidental direct writes, for example a generated `_insert` operation.
@@ -374,15 +403,16 @@ type Toko @table(name: "toko") {
   transferAktif: Boolean!                    # transfer_aktif (true): payment method Transfer offered in this store
   tempoAktif: Boolean!                       # tempo_aktif (true): payment method Tempo offered in this store
   laporanPemilikSaja: Boolean!               # laporan_pemilik_saja: only pemilik opens this store's reports and stock value (CV false, TOKO2 true)
+  pembelianOlehSenior: Boolean!              # pembelian_oleh_senior (false): 9B-24 "if you name the senior cashier, they enter and you approve" (4.6 Roles, 8.1 class pembelian) [rev 3.1]
   aktif: Boolean!
   dibuatPada: Timestamp!
   diubahPada: Timestamp!
   diubahOleh: String!
 }
 ```
-- Mutable: `nama, nama_nota, npwp, alamat, telepon, rekening_bank, awalan_nota, mulai_jual, modal_awal_default, batas_persetujuan_senior, batas_kas_keluar_bebas, batas_diskon_bebas, batas_ongkir_bebas, stok_minus, salinan_cetak, kunci_layar_menit, qty_pecahan_boleh, bayar_campur_boleh, transfer_aktif, tempo_aktif, laporan_pemilik_saja, aktif, diubah_pada, diubah_oleh`.
+- Mutable: `nama, nama_nota, npwp, alamat, telepon, rekening_bank, awalan_nota, mulai_jual, modal_awal_default, batas_persetujuan_senior, batas_kas_keluar_bebas, batas_diskon_bebas, batas_ongkir_bebas, stok_minus, salinan_cetak, kunci_layar_menit, qty_pecahan_boleh, bayar_campur_boleh, transfer_aktif, tempo_aktif, laporan_pemilik_saja, pembelian_oleh_senior, aktif, diubah_pada, diubah_oleh`.
 - **Payment methods (Pengaturan, proposal 8).** [Builder decision] The Phase 1 payment-method setting is: Tunai always on; Transfer and Tempo switchable per store (`transfer_aktif`, `tempo_aktif`); the transfer account(s) printed on the nota are the free text `rekening_bank`. Reason: the proposal lists "payment methods" under Pengaturan, and the brief's screen 15 names them, but neither asks for methods beyond Tunai, Transfer and Tempo.
-- `laporan_pemilik_saja` is set to `true` for `TOKO2` by `pasang_awal`, and changing it is role P only.
+- `laporan_pemilik_saja` is set to `true` for `TOKO2` by `pasang_awal`, and changing it is role P only. `pembelian_oleh_senior` is false on both stores until the owner answers 9B-24 otherwise; changing it is role P only [rev 3.1].
 - `_cek_toko` enforces:
   - the formats above;
   - `awalan_nota` unchanged if any `nota` row exists for the store;
@@ -395,8 +425,10 @@ type PengaturanPajak @table(name: "pengaturan_pajak")
   @unique(indexName: "pengaturan_pajak_toko_berlaku_dibuat_uidx", fields: ["toko", "berlakuMulai", "dibuatPada"]) {
   id: UUID! @default(expr: "uuidV4()")
   toko: Toko!                                # toko_id
-  berlakuMulai: Date!                        # berlaku_mulai; on insert must be >= tanggal_wib(ctx.waktu)
-  pkp: Boolean!                              # false = no PPN (store 2 for now)
+  berlakuMulai: Date!                        # berlaku_mulai; on insert must be >= tanggal_wib(ctx.waktu), except an approved back-dated row (3.1 "Back-dated row") [rev 3.1]
+  berlakuSurut: Boolean!                     # berlaku_surut: true on an approved back-dated row (3.1); false otherwise [rev 3.1]
+  persetujuanId: UUID                        # the 'pajak_surut' approval of a back-dated row [rev 3.1]
+  pkp: Boolean!                              # false = no PPN (store 2 for now; the CV until its PKP date, 3.1) [rev 3]
   tarifPpnBp: Int!                           # tarif_ppn_bp 0..10000 (1200 = 12.00%)
   dppPembilang: Int!                         # dpp_pembilang 1..1000 (11)
   dppPenyebut: Int!                          # dpp_penyebut 1..1000, >= pembilang (12)
@@ -409,12 +441,13 @@ type PengaturanPajak @table(name: "pengaturan_pajak")
   komisiTarifBp: Int!                        # komisi_tarif_bp 0..10000 (500)
   komisiKodeObjek: String                    # komisi_kode_objek <=20
   kodeTransaksiDefault: String!              # kode_transaksi_default ^[0-9]{2}$ ('04')
+  ppnOngkirDikreditkan: Boolean!             # ppn_ongkir_dikreditkan: may PPN on a freight bill be credited (false until consultant Q14) [rev 3]
   catatan: String
   dibuatPada: Timestamp!
   dibuatOleh: String!
 }
 ```
-The effective row for (toko, date): the row with the largest `berlaku_mulai <= date`; on a tie, the latest `dibuat_pada`. See `_pengaturan_pajak_berlaku` (4.3).
+The effective row for (toko, date): the row with the largest `berlaku_mulai <= date`; on a tie, the latest `dibuat_pada`. See `_pengaturan_pajak_berlaku` (4.3). [rev 3] The same rule decides purchases: `pkp` on the invoice date says whether the buying store may credit input PPN (3.7), so a store becoming PKP is one new row, read by sales and purchases alike.
 
 #### 2.3.3 `pengguna` — mutable
 ```graphql
@@ -487,7 +520,8 @@ type Barang @table(name: "barang") {
   ukuranLembar: String                       # ukuran_lembar <=40 (template H)
   volumeM3: Float @col(dataType: "numeric(12,5)")    # volume_m3 >0 and <10, 5 decimals (template I)
   stokMinimum: Float @col(dataType: "numeric(14,3)") # stok_minimum >=0, whole (template J); NULL = no warning
-  supplierUtama: String                      # supplier_utama <=100 (template K; typed name in Phase 1)
+  supplierUtama: Supplier                    # supplier_utama_id: template K matched by _nama_kunci to supplier.nama_kunci (4.6) [rev 3]
+  supplierUtamaTertunda: String              # supplier_utama_tertunda <=100: the typed K name while no supplier matches; NULL once linked [rev 3]
   kodeBarangDjp: String                      # kode_barang_djp <=20 (job 12)
   aktif: Boolean!
   dibuatPada: Timestamp!
@@ -496,7 +530,8 @@ type Barang @table(name: "barang") {
   diubahOleh: String!
 }
 ```
-- Mutable: `nama, kategori, satuan_dasar, tebal_mm, ukuran_lembar, volume_m3, stok_minimum, supplier_utama, kode_barang_djp, aktif, diubah_pada, diubah_oleh`.
+- Mutable: `nama, kategori, satuan_dasar, tebal_mm, ukuran_lembar, volume_m3, stok_minimum, supplier_utama_id, supplier_utama_tertunda, kode_barang_djp, aktif, diubah_pada, diubah_oleh`.
+- [rev 3] Template K is free text, so the owner may fill items before suppliers (templates notes, sheet Barang K): an unmatched name is kept in `supplier_utama_tertunda`, listed in the import report, and linked when the supplier import runs or a supplier of that name is saved (`simpan_supplier` step 5). `_cek_barang`: at most one of the two is set. The main supplier is a hint for the Pembelian screen only; it never limits who an item may be bought from.
 - `kode` and `kode_kunci` are unique across **both** stores, as the template requires.
 - Template column C (Toqoo IDs) goes to `barang_toqoo`. Template column L (Catatan) is not imported.
 
@@ -806,13 +841,14 @@ type LapisanStok @table(name: "lapisan_stok") {
   tanggalMasuk: Date!
   qtyMasuk: Float! @col(dataType: "numeric(14,3)")   # > 0 (base units)
   qtySisa: Float! @col(dataType: "numeric(14,3)")    # 0 <= qty_sisa <= qty_masuk
-  biayaSatuan: Int64!                        # biaya_satuan: cost per base unit, whole rupiah, >= 0
-  sumber: String!                            # 'saldo_awal'|'penyesuaian'|'pembelian' (Phase 2)
+  biayaSatuan: Int64!                        # biaya_satuan: cost per base unit, whole rupiah, >= 0 (goods only, 3.7)
+  biayaTambahan: Int64!                      # biaya_tambahan >= 0: freight added after the layer was made (Σ ongkir_satuan of its active freight rows); 0 on insert [rev 3]
+  sumber: String!                            # 'saldo_awal'|'penyesuaian'|'pembelian'|'opname' [rev 3]; 'retur_jual' reserved (Phase 2)
   batchSaldoAwal: BatchSaldoAwal
   dibuatPada: Timestamp!
 }
 ```
-Mutable: `qty_sisa`. A sale lowers it. A cancellation that returns stock to its original layer raises it again, never above `qty_masuk`.
+Mutable: `qty_sisa`, `biaya_tambahan` [rev 3]. A sale, a settlement (4.7) or a purchase reversal lowers `qty_sisa`; a cancellation that returns stock to its original layer, or the undoing of a settlement, raises it again, never above `qty_masuk`. `biaya_tambahan` changes only through `simpan_pembagian_ongkir` and `batalkan_pembagian_ongkir`, never below 0. The **effective cost** of a layer is `biaya_satuan + biaya_tambahan` (3.7). A purchase line points to its layer (`baris_pembelian.lapisan_stok_id`, unique), and a count movement to its `hasil_opname`.
 
 #### 2.3.20 `mutasi_stok` — append-only
 ```graphql
@@ -823,16 +859,18 @@ type MutasiStok @table(name: "mutasi_stok") {
   lapisanStok: LapisanStok                   # lapisan_stok_id; NULL for an open movement
   tanggal: Date!                             # WIB
   waktu: Timestamp!
-  jenis: String!                             # 'penjualan'|'koreksi'|'pembatalan'|'saldo_awal'|'penyesuaian'
+  jenis: String!                             # 'penjualan'|'koreksi'|'pembatalan'|'saldo_awal'|'penyesuaian'; rev 3: 'pembelian'|'balik_pembelian'|'opname'|'pindah_lapisan' (rev 3.1, 4.6 `_balik_pembelian`); reserved 'retur_jual'|'retur_beli' (Phase 2)
   qty: Float! @col(dataType: "numeric(14,3)")  # signed base units, <> 0 (sale negative)
-  biayaSatuan: Int64!                        # layer cost, or the provisional cost when terbuka
+  biayaSatuan: Int64!                        # the layer's effective cost at that moment (rev 3), or the provisional cost when terbuka
   nilai: Int64!                              # signed; = sign(qty) * bagi_bulat(|qty|*1000 * biaya_satuan, 1000)
-  terbuka: Boolean!                          # true = sold below zero, no layer (settled in Phase 2)
+  terbuka: Boolean!                          # true = out below zero, no layer; settled by penyelesaian_stok rows (4.7) [rev 3]
   biayaSementara: Boolean!                   # true when biaya_satuan is provisional
   nota: Nota
   barisNota: BarisNota
   membalikMutasiId: UUID @unique(indexName: "mutasi_stok_membalik_uidx")  # membalik_mutasi_id: the movement this one reverses (once)
   batchSaldoAwal: BatchSaldoAwal
+  barisPembelian: BarisPembelian             # 'pembelian', 'balik_pembelian' and 'pindah_lapisan' [rev 3]
+  hasilOpname: HasilOpname                   # 'opname' [rev 3]
   persetujuanId: UUID
   alasan: String
   returToqoo: Boolean!                       # retur_toqoo: goods sold through Toqoo before the first selling day, returned (consultant Q12: flagged); 'penyesuaian' only
@@ -843,8 +881,8 @@ type MutasiStok @table(name: "mutasi_stok") {
 ```
 Identities, checked by tests:
 - Stock of an item = `Σ mutasi_stok.qty` (it can be negative).
-- `Σ lapisan_stok.qty_sisa` = `Σ mutasi_stok.qty` over the movements that have a `lapisan_stok_id`, because every layer is created together with its incoming movement.
-- So stock = `Σ qty_sisa + Σ qty` of the open movements (`terbuka`).
+- `Σ lapisan_stok.qty_sisa` = stock + `Σ _sisa_terbuka` over the open outgoing movements: what was sold below zero and not yet covered (4.7) [rev 3]. (Version 2's "`Σ qty_sisa` = Σ layer movements" held only while nothing was ever settled: a settlement lowers `qty_sisa` without a movement.)
+- Stock value = `Σ mutasi_stok.nilai + Σ penyelesaian_stok.nilai_stok` (4.7).
 
 #### 2.3.21 `sesi_kas` — mutable (closing fields once)
 ```graphql
@@ -882,8 +920,10 @@ type MutasiUang @table(name: "mutasi_uang") {
   nota: Nota
   pembayaran: Pembayaran
   piutangAwal: PiutangAwal
+  pembayaranSupplier: PembayaranSupplier     # jenis 'bayar_supplier' [rev 3]
   persetujuanId: UUID
   catatan: String                            # <=200
+  utangSupplierLama: Boolean!                # utang_supplier_lama: a 2026 supplier bill paid from January (proposal 5), jenis 'kas_keluar_lain' only [rev 3]
   returToqoo: Boolean!                       # retur_toqoo: refund for a Toqoo-era sale (consultant Q12: flagged); jenis 'pengembalian' only
   dibuatOleh: String!
   permintaanAksiId: UUID
@@ -894,10 +934,12 @@ Rows with `retur_toqoo = true` (here and in `mutasi_stok`) are listed apart in t
 
 Sign rule (checked):
 - Positive: `penjualan, pelunasan_tempo, pelunasan_piutang_awal, kas_masuk_lain`.
-- Negative: `pengembalian, biaya, pembelian_tunai, prive, komisi_dibayar, kas_keluar_lain`.
+- Negative: `pengembalian, biaya, pembelian_tunai, prive, komisi_dibayar, kas_keluar_lain`, and `bayar_supplier` [rev 3].
+- `bayar_supplier` is positive only on the row of a reversed supplier payment (`pembayaran_supplier.jenis 'pembalikan'`, 4.8); it requires `pembayaran_supplier_id` and is written only by the 4.6/4.8 actions.
+- `tempat 'rekening'` rows without a nota or payment are written only by `pemilik` (4.10). Reserved for Phase 2: `deposit`.
 - `setor_bank`: negative on `laci`, positive on `rekening` (two rows per deposit).
 
-Expected drawer = `sesi_kas.modal_awal + Σ jumlah WHERE sesi_kas_id = s AND tempat = 'laci'`. That covers every term of the proposal's section 7 item 3 formula.
+Expected drawer = `sesi_kas.modal_awal + Σ jumlah WHERE sesi_kas_id = s AND tempat = 'laci'`. That covers every term of the proposal's section 7 item 3 formula, including a supplier paid from the drawer [rev 3] (4.8).
 
 #### 2.3.23 `permintaan_aksi` — `bebas_tambah` (the request slip and the idempotency record)
 ```graphql
@@ -909,7 +951,7 @@ type PermintaanAksi @table(name: "permintaan_aksi") {
   aksi: String!
   muatan: Any!
   uidPemanggil: String!                      # uid_pemanggil: from auth.uid, never a variable
-  jalur: String!                             # 'A'|'B'|'C'|'S'|'T'
+  jalur: String!                             # 'A'|'B'|'C'|'S'|'T'|'H' (H = a count link through the server function, 7.6) [rev 3]
   hasil: String                              # set by the routine: 'ok'|'ditolak'|'galat'|'ulangan'|'kunci_bentrok'
   kode: String
   jawaban: Any                               # the answer envelope (4.2)
@@ -933,8 +975,9 @@ type PermintaanPersetujuan @table(name: "permintaan_persetujuan") {
   permintaanId: UUID                         # for 'putusan'/'dipakai': the 'minta' row
   kunciPutusan: UUID @unique(indexName: "permintaan_persetujuan_putusan_uidx")  # = permintaan_id on 'putusan' rows: one decision per request
   kunciPakai: UUID @unique(indexName: "permintaan_persetujuan_pakai_uidx")      # = permintaan_id on 'dipakai' rows: one use per approval
-  jenisAksi: String!                         # 'koreksi'|'batalkan'|'harga_manual'|'diskon'|'ongkir'|'tingkat_murah'|'tempo_lewat'|'kas_keluar'|'nota_kertas'|'penyesuaian_stok'
+  jenisAksi: String!                         # 'koreksi'|'batalkan'|'harga_manual'|'diskon'|'ongkir'|'tingkat_murah'|'tempo_lewat'|'kas_keluar'|'nota_kertas'|'penyesuaian_stok'; rev 3: 'koreksi_pembelian'|'batalkan_pembelian'|'batalkan_pembagian_ongkir'|'batalkan_pembayaran_supplier'; rev 3.1: 'pembelian'|'pembagian_ongkir'|'bayar_supplier' (a senior's entry, 4.6 Roles)|'pajak_surut' (3.1)
   nota: Nota                                 # the nota concerned, if any
+  rujukanId: UUID                            # rujukan_id: the purchase, freight bill or supplier payment concerned (rev 3 kinds) [rev 3]
   nilaiBanding: Int64                        # nilai_banding: the amount compared with the senior limit (5: larger of old/new total for koreksi)
   nilaiSelisih: Int64                        # nilai_selisih: the money difference shown to the approver
   alasan: String                             # required on 'minta' <=200
@@ -1030,6 +1073,462 @@ type BatchSaldoAwal @table(name: "batch_saldo_awal")
 ```
 Loading the same batch twice is refused by the unique index (`BATCH_SUDAH_DIMUAT`, checked in the routine before the insert).
 
+#### 2.3.29 `supplier` — mutable (template Barang, sheet Supplier, columns A–H) [rev 3]
+
+One list for both stores (proposal 3 and 5). What each store owes a supplier is never stored: it is worked out from `pembelian`, `pembagian_ongkir` and `alokasi_utang_supplier` (2.3.38, 4.8). A freight company (ekspedisi) is a supplier with `ekspedisi = true`.
+```graphql
+type Supplier @table(name: "supplier") {
+  id: UUID! @default(expr: "uuidV4()")
+  nama: String!                              # nama 1..100 (A): btrim of U+0020, inner runs of U+0020 collapsed to one, otherwise as typed
+  namaKunci: String! @unique(indexName: "supplier_nama_kunci_uidx")  # nama_kunci = _nama_kunci(nama): the import key and the Barang K match key
+  npwp: String                               # npwp (B): digits only, ^[0-9]{15,16}$; NEVER padded from 15 to 16
+  pkp: Boolean                               # pkp (C): NULL = not known yet; never defaulted to false
+  alamat: String                             # alamat <=200 (D)
+  telepon: String                            # telepon <=40 (E), kept as text
+  tempoHari: Int!                            # tempo_hari 0..365 (F; empty on create = 0 = pays at once): default terms for both stores
+  hargaTermasukPpn: Boolean                  # harga_termasuk_ppn (G): NULL = not known yet; the Pembelian screen's default for the price basis
+  ekspedisi: Boolean!                        # ekspedisi (H; empty on create = false): may carry freight bills (pembagian_ongkir)
+  catatan: String                            # catatan <=200; typed in the app only (template I is not imported)
+  aktif: Boolean!                            # switched off, never deleted; set true on create, never changed by an import
+  dibuatPada: Timestamp!
+  dibuatOleh: String!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+```
+- Mutable: `nama, nama_kunci, npwp, pkp, alamat, telepon, tempo_hari, harga_termasuk_ppn, ekspedisi, catatan, aktif, diubah_pada, diubah_oleh`. A rename in the app changes `nama_kunci` too; the templates note says to rename only in the app after the first import, because the name is the import key.
+- `_nama_kunci(p text) RETURNS text` (IMMUTABLE, `0010_dasar.sql`): `lower(regexp_replace(btrim(p, ' '), ' {2,}', ' ', 'g'))`. Only the ordinary space U+0020 is folded, as Excel's and LibreOffice's TRIM do, so the importer agrees with the sheet's Cek (templates notes, sheet Supplier A). A name that differs from another only by U+00A0 or other whitespace is a second supplier; the import reports it as `mirip` (4.6).
+- `_cek_supplier`: the formats above; `nama_kunci = _nama_kunci(nama)`; `npwp` digits only, 15 or 16.
+- `pkp` and `harga_termasuk_ppn` stay NULL until known (templates notes departure 16). `simpan_pembelian` refuses a purchase from a supplier whose `pkp` is NULL unless the payload answers it, and stores the answer on the supplier (4.6 step 5).
+
+#### 2.3.30 `syarat_supplier_toko` — mutable [rev 3]
+
+Per-store terms, as for customers (2.3.12): the two stores are two legal entities and a supplier may give them different terms.
+```graphql
+type SyaratSupplierToko @table(name: "syarat_supplier_toko", key: ["supplier", "toko"]) {
+  supplier: Supplier!                        # supplier_id (PK part)
+  toko: Toko!                                # toko_id (PK part)
+  tempoHari: Int!                            # tempo_hari 0..365: overrides supplier.tempo_hari in this store
+  catatan: String                            # <=200
+  dibuatPada: Timestamp!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+```
+- Mutable: `tempo_hari, catatan, diubah_pada, diubah_oleh`. No row = `supplier.tempo_hari`. [Builder decision] Reason: the task's "shared list with per-store terms"; the sheet has one Tempo column, so the row is typed in the app only.
+
+#### 2.3.31 `pembelian` — append-only [rev 3]
+
+One supplier invoice received by one store, or the reversal of one (`jenis 'pembalikan'`). A wrong purchase is never changed: `koreksi_pembelian` reverses it and saves the replacement in one action; `batalkan_pembelian` only reverses it (4.6). The old row, its reversal and its replacement point to each other through `membalik_pembelian_id` and `mengganti_pembelian_id`.
+```graphql
+type Pembelian @table(name: "pembelian")
+  @unique(indexName: "pembelian_toko_kunci_uidx", fields: ["toko", "kunciPerangkat"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # the buying store (the legal entity on the invoice)
+  supplier: Supplier!
+  jenis: String!                             # 'pembelian' | 'pembalikan'
+  nomorNota: String!                         # nomor_nota: the supplier's invoice number 1..60 (as printed)
+  nomorNotaKunci: String!                    # lower(btrim(nomor_nota)); the duplicate check (4.6 step 6)
+  tanggalNota: Date!                         # tanggal_nota: the invoice date (a document fact, typed)
+  tanggalTerima: Date!                       # tanggal_terima: the day the goods arrived (typed, <= tanggal)
+  tanggal: Date!                             # WIB posting date = ctx.tanggal: layers, movements and reports use this
+  waktu: Timestamp!
+  caraBayar: String!                         # cara_bayar 'tunai'|'tempo' (what the invoice says)
+  jatuhTempo: Date!                          # jatuh_tempo: tunai = tanggal_nota; tempo = typed or tanggal_nota + terms (4.6 step 10)
+  hargaTermasukPpn: Boolean!                 # harga_termasuk_ppn: how the line prices were typed
+  supplierPkp: Boolean!                      # supplier_pkp: snapshot of the supplier's PKP status used for this invoice
+  pkpPembeli: Boolean!                       # pkp_pembeli: the buying store's pkp in pengaturan_pajak on tanggal_nota
+  ppnDapatDikreditkan: Boolean!              # ppn_dapat_dikreditkan = supplier_pkp AND pkp_pembeli: decides the cost basis (3.7)
+  pengaturanPajak: PengaturanPajak           # pengaturan_pajak_id in force on tanggal_nota (NULL before the store's first row: then pkp_pembeli = false)
+  hargaJual: Int64!                          # harga_jual = sum of line harga_jual (price before PPN)     } signed on
+  dppNilaiLain: Int64!                       # dpp_nilai_lain = sum of lines                              } 'pembalikan'
+  ppn: Int64!                                # ppn = sum of lines (computed; the faktur's own figure is in faktur_masukan)
+  pembulatanPajak: Int64!                    # pembulatan_pajak = sum of line pembulatan
+  total: Int64!                              # total payable = harga_jual + ppn + pembulatan_pajak (> 0; < 0 on 'pembalikan')
+  dasarBiaya: Int64!                         # dasar_biaya = harga_jual if ppn_dapat_dikreditkan else total: the money that becomes stock
+  nilaiStok: Int64!                          # nilai_stok = sum over lines of bagi_bulat(qty_dasar*1000*biaya_satuan, 1000)
+  pembulatanNilai: Int64!                    # pembulatan_nilai = dasar_biaya - nilai_stok (signed; proposal 6 point 5: "stock value plus rounding = what was paid")
+  membalikPembelianId: UUID @unique(indexName: "pembelian_membalik_uidx")    # 'pembalikan' only: the purchase it reverses (once)
+  menggantiPembelianId: UUID @unique(indexName: "pembelian_mengganti_uidx")  # the purchase this one replaces (koreksi_pembelian), once
+  alasan: String                             # required on 'pembalikan' <=200
+  catatan: String                            # <=200
+  kunciPerangkat: UUID!                      # kunci_perangkat (ctx.kunci); a reversal row uses ctx.kunci too, so it gets its own permintaan
+  permintaanAksiId: UUID!
+  dibuatOleh: String!
+  dibuatPada: Timestamp!
+}
+```
+- `_cek_pembelian`: the money identities above; `jenis 'pembalikan'` ⇔ `membalik_pembelian_id` set, every amount the negation of the reversed row's, same `toko_id` and `supplier_id`, `alasan` set; `mengganti_pembelian_id` points to a reversed purchase of the same store and supplier; `ppn_dapat_dikreditkan = supplier_pkp AND pkp_pembeli`; `ppn = 0` and `dpp_nilai_lain = 0` when `NOT supplier_pkp`; `tanggal_terima <= tanggal`; `jatuh_tempo >= tanggal_nota`.
+- `toko_id` and `kunci_perangkat` are unique together, as on `nota`, so a resend can never make a second purchase even outside the envelope. In `koreksi_pembelian` and `batalkan_pembelian` the `pembalikan` row stores `md5(ctx.kunci::text || ':pembalikan')::uuid` and the replacement stores `ctx.kunci`. [Builder decision] Reason: both rows come from one request; the derived key is deterministic and needs no extension.
+- **Status** (derived, never stored): `aktif`; `dibalik` when a `pembalikan` row points to it; `pengganti` when `mengganti_pembelian_id` is set (and it is itself `aktif` or `dibalik`).
+- **Hooks (later, not built now):** Retur ke supplier (Phase 2) gets its own table `retur_supplier` pointing to `baris_pembelian`; it reads the line's `biaya_satuan` and its freight shares (2.3.35) for fixture 5 and reduces the debt through `alokasi_utang_supplier.sumber 'retur'` (reserved value). [rev 3.1, review R-E17] The split of a return's stock value is fixed now: stock value out = q × the layer's effective cost (fixture 5: 4 × 219,703 = 878,812); the goods part = the return document's amount before PPN (`bb(836,000·100, 111)` = 753,153); the **freight part = stock value out − goods part** (125,659). The goods part differs from q × `biaya_satuan` (4 × 188,288 = 753,152) by the per-unit rounding; that 1 rupiah is posted as the return's own `pembulatan_nilai`, so fixture 5 keeps asserting 125,659 and money = stock + HPP + rounding still holds. The Phase 3 month lock calls `_cek_masa_terbuka(toko, tanggal)` (a no-op until then) from every action that writes a dated row here.
+
+#### 2.3.32 `baris_pembelian` — append-only [rev 3]
+
+Each line of a `jenis 'pembelian'` row makes exactly one new stock layer (proposal 5). A `pembalikan` row has no lines: its stock movements point to the reversed lines.
+```graphql
+type BarisPembelian @table(name: "baris_pembelian")
+  @unique(indexName: "baris_pembelian_pembelian_no_uidx", fields: ["pembelian", "noBaris"])
+  @unique(indexName: "baris_pembelian_lapisan_uidx", fields: ["lapisanStok"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  pembelian: Pembelian!
+  toko: Toko!                                # = pembelian.toko_id = barang.toko_id
+  noBaris: Int!                              # 1..n in the order typed
+  barang: Barang!
+  satuanJual: SatuanJual!                    # the unit bought; its isi converts to base units [Builder decision: a purchase unit must be a satuan_jual of the item, so isi is known]
+  kodeBarang: String!                        # snapshot
+  namaBarang: String!                        # snapshot
+  satuan: String!                            # snapshot
+  isi: Float! @col(dataType: "numeric(14,3)")        # snapshot
+  qty: Float! @col(dataType: "numeric(14,3)")        # > 0, in the unit bought
+  qtyDasar: Float! @col(dataType: "numeric(14,3)")   # = qty * isi, exact to 3 decimals
+  hargaSatuan: Int64!                        # harga_satuan typed per unit bought, incl. or excl. PPN per pembelian.harga_termasuk_ppn; 0 allowed (bonus goods)
+  jumlah: Int64!                             # = bagi_bulat(qty_milli * harga_satuan, 1000): the typed basis of the line
+  hargaJual: Int64!                          # price before PPN of the line   } 3.7; harga_jual + ppn + pembulatan
+  dppNilaiLain: Int64!                       #                                } = the payable line amount
+  ppn: Int64!                                #                                }
+  pembulatan: Int64!                         # signed, |p| <= 1
+  dasarBiaya: Int64!                         # dasar_biaya: harga_jual, or harga_jual + ppn + pembulatan when PPN is not creditable
+  biayaSatuan: Int64!                        # biaya_satuan per base unit = bagi_bulat(dasar_biaya * 1000, qty_milli_dasar) (3.7)
+  pembulatanNilai: Int64!                    # = dasar_biaya - bagi_bulat(qty_dasar*1000*biaya_satuan, 1000)
+  lapisanStok: LapisanStok!                  # the layer this line made; one line per layer through the type-level @unique above [rev 3.1: type-level, the form the spike proved; Open 12.3 #24]
+  dibuatPada: Timestamp!
+}
+```
+- `_cek_baris_pembelian`: the identities; `barang.toko_id = toko_id`; the layer is of the same item and store with `sumber 'pembelian'`, `qty_masuk = qty_dasar` and `biaya_satuan = biaya_satuan`.
+- The freight share and the cost with freight (modal) are not stored here; they are read from `baris_pembagian_ongkir` (Laporan pembelian, 8.4): modal per base unit = `biaya_satuan + Σ ongkir_satuan` of the line's freight rows (fixture 4: 188,288 + 31,415 = 219,703).
+
+#### 2.3.33 `faktur_masukan` — append-only [rev 3]
+
+"Whether the faktur pajak has been received" (proposal 5) as an added record, because the purchase row never changes. Input PPN counts only from the receipt, and only for a document whose PPN was kept out of cost at entry (`ppn_dapat_dikreditkan`, decided by the buying store's PKP status on the invoice date) [rev 3.1: one decision, not two]. When the store's PKP status on the faktur date differs, the receipt is still recorded, with the warning `PKP_TANGGAL_BEDA`, and the case goes to the consultant; the outcome is a dated `keputusan_ppn_masukan` row (2.3.46), never a silent credit.
+```graphql
+type FakturMasukan @table(name: "faktur_masukan") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  pembelian: Pembelian                       # exactly one of pembelian_id / pembagian_ongkir_id
+  pembagianOngkir: PembagianOngkir           #   (a freight bill's faktur, when consultant question 14 allows it)
+  jenis: String!                             # 'diterima' | 'dibatalkan' (a wrong receipt is cancelled by a later row; the newest row per document counts)
+  nomorFaktur: String                        # nomor_faktur as printed, digits only, 13..20 [Read: Coretax numbers; the consultant confirms the length]; required on 'diterima'
+  tanggalFaktur: Date                        # tanggal_faktur (document fact, typed); required on 'diterima'; <= tanggal
+  dpp: Int64                                 # dpp as printed on the faktur (typed), >= 0
+  ppn: Int64                                 # ppn as printed on the faktur (typed), >= 0: the figure the Phase 3 PPN recap credits
+  pkpPembeliPadaFaktur: Boolean              # pkp of the buying store in pengaturan_pajak on tanggal_faktur (computed; recorded to flag PKP_TANGGAL_BEDA)
+  dapatDikreditkan: Boolean!                 # = jenis 'diterima' AND the document's ppn_dapat_dikreditkan (pembelian) / ppn_dikreditkan (pembagian_ongkir) (computed) [rev 3.1: the same decision as the cost basis]
+  tanggal: Date!                             # WIB date of the receipt = ctx.tanggal: "input PPN counts only from then"
+  alasan: String                             # required on 'dibatalkan'
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+```
+- The effective receipt of a document is its newest row by `dibuat_pada`; a document whose newest row is `dibatalkan`, or that has none, has no faktur received.
+- `_cek_faktur_masukan`: exactly one document; `nomor_faktur ~ '^[0-9]{13,20}$'` on `diterima`; the computed columns.
+- One decision per document [rev 3.1, review R-E2/R-F5]: the cost basis fixed at entry and the credit follow the same flag, so a document's PPN is either in stock cost or credited (once its faktur is received), never both and never neither. The two dates can still disagree around a store's PKP start (still at the notary for the CV, owner's note of 6 Dec): invoice before the `pkp true` row and faktur after it (PPN is in cost; the faktur says it may be credited), or the reverse. Then `catat_faktur_masukan` warns `PKP_TANGGAL_BEDA`, the document is listed "perlu keputusan" in Laporan pembelian, and the consultant's answer is entered as a `keputusan_ppn_masukan` row on its own day (2.3.46). The **effective** credit of a document = its newest active decision row if any (`dikreditkan` true, `dibebankan` false), else its own flag; it counts for the PPN recap only while the newest `faktur_masukan` row is `diterima`.
+
+#### 2.3.34 `pembagian_ongkir` — append-only [rev 3]
+
+One freight bill (for example the sea-freight company's) split over lines of one or more purchases of **the same store** (proposal 5, 6 points 4 and 5). It is also a bill the store owes the ekspedisi, so it enters Utang supplier like a purchase.
+```graphql
+type PembagianOngkir @table(name: "pembagian_ongkir")
+  @unique(indexName: "pembagian_ongkir_toko_kunci_uidx", fields: ["toko", "kunciPerangkat"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # every line split here belongs to this store (ONGKIR_TOKO_LAIN)
+  supplier: Supplier!                        # the ekspedisi; supplier.ekspedisi must be true
+  jenis: String!                             # 'ongkir' | 'pembalikan'
+  nomorTagihan: String!                      # the bill's number 1..60
+  tanggalTagihan: Date!                      # typed document date
+  tanggal: Date!                             # WIB posting date = ctx.tanggal
+  waktu: Timestamp!
+  jumlah: Int64!                             # the bill's amount payable (signed on 'pembalikan')
+  ppnTertera: Int64!                         # ppn_tertera: PPN as printed on the bill, 0..jumlah (proposal 5: recorded, not credited until consultant Q14)
+  ppnDikreditkan: Boolean!                   # = supplier pkp AND the store's pkp on tanggal_tagihan AND pengaturan_pajak.ppn_ongkir_dikreditkan
+  nilaiDibagi: Int64!                        # nilai_dibagi = jumlah - (ppn_tertera if ppn_dikreditkan else 0): what becomes stock cost
+  metode: String!                            # 'volume' (default, 9B-17) | 'nilai' | 'qty'
+  pembulatanNilai: Int64!                    # = Σ line pembulatan_nilai (signed; fixture 4: -33 + 33 = 0)
+  caraBayar: String!                         # 'tunai'|'tempo'
+  jatuhTempo: Date!
+  membalikPembagianId: UUID @unique(indexName: "pembagian_ongkir_membalik_uidx")
+  alasan: String
+  catatan: String
+  kunciPerangkat: UUID!
+  permintaanAksiId: UUID!
+  dibuatOleh: String!
+  dibuatPada: Timestamp!
+}
+```
+- `_cek_pembagian_ongkir`: `0 <= ppn_tertera <= jumlah` (sign-adjusted on `pembalikan`), `nilai_dibagi` identity, a `pembalikan` row is the negation of its target, `jatuh_tempo >= tanggal_tagihan`.
+- [Builder decision] A freight bill is a separate action, also when it arrives with the goods. Reason: one bill can cover several purchases, and it often arrives later; one path (late or not) means one set of tests.
+
+#### 2.3.35 `baris_pembagian_ongkir` — append-only [rev 3]
+```graphql
+type BarisPembagianOngkir @table(name: "baris_pembagian_ongkir")
+  @unique(indexName: "baris_pembagian_ongkir_uidx", fields: ["pembagianOngkir", "barisPembelian"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  pembagianOngkir: PembagianOngkir!
+  toko: Toko!
+  barisPembelian: BarisPembelian!            # its pembelian must be aktif when the split is made
+  lapisanStok: LapisanStok!                  # = baris_pembelian.lapisan_stok_id
+  bobot: Float! @col(dataType: "numeric(22,8)")      # weight (8 decimals so fractional quantities keep exact weights, 12.3 #19) [rev 3.1]: qty_dasar * barang.volume_m3 ('volume'), dasar_biaya ('nilai') or qty_dasar ('qty')
+  bagian: Int64!                             # the line's share of nilai_dibagi (bagi_proporsional: floor, leftover to the largest weight)
+  qtyDasar: Float! @col(dataType: "numeric(14,3)")
+  ongkirSatuan: Int64!                       # ongkir_satuan per base unit = bagi_bulat(bagian*1000, qty_milli_dasar) (half up)
+  pembulatanNilai: Int64!                    # = bagian - bagi_bulat(qty_dasar*1000*ongkir_satuan, 1000)
+  dibuatPada: Timestamp!
+}
+```
+A `pembalikan` row of a freight bill has no lines; its settlement rows (2.3.36) point to the reversed lines.
+
+#### 2.3.36 `penyelesaian_stok` — append-only [rev 3]
+
+The settlement record of proposal 5 ("ties an open sale-below-zero movement to the stock layer that covered it … the nota line is never touched"), and its three relatives. Each row moves value between stock and cost of goods sold (HPP); none moves quantity on the ledger.
+```graphql
+type PenyelesaianStok @table(name: "penyelesaian_stok") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  barang: Barang!
+  jenis: String!                             # 'stok_minus' | 'balik_stok_minus' | 'ongkir_susulan' | 'balik_ongkir_susulan'
+  mutasiStok: MutasiStok                     # stok_minus / balik_stok_minus: the open movement (terbuka) being settled or unsettled
+  lapisanStok: LapisanStok!                  # the layer that covered it (stok_minus kinds) or that received the freight (ongkir kinds)
+  qty: Float! @col(dataType: "numeric(14,3)")        # stok_minus: base units covered (> 0); balik_stok_minus: < 0; ongkir kinds: units already consumed from the layer (>= 0)
+  biayaSementara: Int64                      # stok_minus kinds: the open movement's provisional cost
+  biayaSebenarnya: Int64                     # stok_minus kinds: the covering layer's effective cost at this moment (2.3.19)
+  ongkirSatuan: Int64                        # ongkir kinds: freight per base unit added (+) or removed (-)
+  nilaiHpp: Int64!                           # signed effect on cost of goods sold
+  nilaiStok: Int64!                          # signed effect on stock value
+  tanggal: Date!                             # WIB posting date = ctx.tanggal (never the nota's date: a closed month does not move)
+  waktu: Timestamp!
+  barisPembagianOngkir: BarisPembagianOngkir # ongkir kinds
+  membalikPenyelesaianId: UUID @unique(indexName: "penyelesaian_stok_membalik_uidx")  # balik_stok_minus: the stok_minus row it undoes (once)
+  dibuatOleh: String!
+  permintaanAksiId: UUID
+  dibuatPada: Timestamp!
+}
+```
+Value rules (checked by `_cek_penyelesaian_stok`; proved on PG 16, 3.7):
+- `stok_minus`: `nilai_hpp = bagi_bulat(qty*1000*(biaya_sebenarnya − biaya_sementara), 1000)`, `nilai_stok = −nilai_hpp`. The covering layer's `qty_sisa` falls by `qty` in the same action.
+- `balik_stok_minus` (the open movement's sale is reversed after it was settled): `qty` = −(the settled qty), `biaya_sebenarnya` = the layer's effective cost **now**; `nilai_hpp = −bagi_bulat(|qty|*1000*(biaya_sebenarnya − biaya_sementara), 1000)`, `nilai_stok = −nilai_hpp`; the layer's `qty_sisa` rises by `|qty|`.
+- `ongkir_susulan`: `qty` = `qty_masuk − qty_sisa` of the layer at that moment, `nilai_hpp = bagi_bulat(qty*1000*ongkir_satuan, 1000)`, `nilai_stok = bagi_bulat(qty_sisa*1000*ongkir_satuan, 1000)`; `lapisan_stok.biaya_tambahan` rises by `ongkir_satuan` in the same action. `nilai_hpp + nilai_stok = qty_masuk × ongkir_satuan` (whole units): the freight paid for that layer.
+- `balik_ongkir_susulan`: the same with the sign reversed and the quantities of the moment of reversal.
+
+Every row is dated the day it is made, so the provisional cost of a past day stays in that day's figures and the correction appears on the settlement day ("HPP per tanggal posting", 8.4). [Builder decision] Freight that arrives late is settled per layer, not per consuming nota line. Reason: one row per layer is enough for stock value and HPP per period; the per-nota margin view (8.4) then shows late freight only in the period totals, which the report labels.
+
+#### 2.3.37 `pembayaran_supplier` — append-only [rev 3]
+```graphql
+type PembayaranSupplier @table(name: "pembayaran_supplier") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # the paying store (never the other store's money)
+  supplier: Supplier!
+  jenis: String!                             # 'bayar' | 'pembalikan' (a wrong payment entry, reversed)
+  tempat: String!                            # 'laci' | 'rekening'
+  sesiKas: SesiKas                           # required iff tempat = 'laci': the session open today
+  jumlah: Int64!                             # > 0 on 'bayar', < 0 on 'pembalikan'
+  referensi: String                          # transfer reference or the supplier's receipt number <=100
+  catatan: String                            # <=200
+  tanggal: Date!                             # ctx.tanggal
+  waktu: Timestamp!
+  membalikPembayaranId: UUID @unique(indexName: "pembayaran_supplier_membalik_uidx")
+  alasan: String
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+```
+- Each row has exactly one `mutasi_uang` row of kind `bayar_supplier` (2.3.22), on the same `tempat` and session, `jumlah` = −this `jumlah`. The kind `bayar_supplier` is written only by `bayar_supplier`, `simpan_pembelian` / `simpan_pembagian_ongkir` (their optional immediate payment) and `batalkan_pembayaran_supplier` (proposal 5: "the kind comes only from this screen").
+
+#### 2.3.38 `alokasi_utang_supplier` — append-only [rev 3]
+
+What reduces a bill. Utang supplier is never typed: per bill, `sisa = total − Σ alokasi` (4.8).
+```graphql
+type AlokasiUtangSupplier @table(name: "alokasi_utang_supplier") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  supplier: Supplier!
+  pembelian: Pembelian                       # exactly one of pembelian_id / pembagian_ongkir_id (the bill reduced)
+  pembagianOngkir: PembagianOngkir
+  sumber: String!                            # 'pembayaran' | 'kas_tunai' | 'pindahan'  (reserved: 'retur', Phase 2)
+  pembayaranSupplier: PembayaranSupplier     # sumber 'pembayaran'
+  mutasiUang: MutasiUang                     # sumber 'kas_tunai': a 'pembelian_tunai' cash-out made at the counter (proposal 5)
+  dariPembelianId: UUID                      # sumber 'pindahan': the purchase whose money is moved (a reversed purchase carried to its replacement, or a `kredit` entry from a purchase)
+  dariPembagianOngkirId: UUID                # sumber 'pindahan': the freight bill whose money is moved (a `kredit` entry from a reversed freight bill) [rev 3.1]
+  jumlah: Int64!                             # signed; negative only to undo (a reversed payment)
+  tanggal: Date!
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+```
+- `_cek_alokasi_utang_supplier`: exactly one bill; the source column that matches `sumber` (for `pindahan` exactly one of `dari_pembelian_id` / `dari_pembagian_ongkir_id`) [rev 3.1]; the bill, the payment and the cash-out are of the same store; the bill's supplier = `supplier_id`; a `kas_tunai` cash-out has `jenis 'pembelian_tunai'`.
+- Over-allocation is refused in the routines under the store lock (`BAYAR_LEBIH_DARI_SISA`, `KAS_SUDAH_DIKAITKAN`), not by trigger, because the sums need the lock.
+
+#### 2.3.39 `stok_opname` — append-only [rev 3]
+```graphql
+type StokOpname @table(name: "stok_opname") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  jenis: String!                             # 'stok' (compared with system stock; approval adjusts stock) | 'awal' (opening count: no comparison, no movements)
+  lengkap: Boolean!                          # full count (uncounted items with stock must be decided) or partial
+  area: Any!                                 # jsonb array of 1..50 distinct area names (text 1..40), e.g. ["Rak A", "Gudang belakang"]
+  judul: String!                             # 1..60, e.g. "Opname akhir Januari"
+  tanggal: Date!                             # ctx.tanggal at start
+  dimulaiOleh: String!
+  dimulaiPada: Timestamp!
+  catatan: String
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+```
+
+#### 2.3.40 `kejadian_opname` — append-only [rev 3]
+```graphql
+type KejadianOpname @table(name: "kejadian_opname") {
+  id: UUID! @default(expr: "uuidV4()")
+  stokOpname: StokOpname!
+  toko: Toko!
+  jenis: String!                             # 'ditutup' (counting closed) | 'dibuka_lagi' | 'disetujui' | 'dibatalkan'
+  opnameAkhir: UUID @unique(indexName: "kejadian_opname_akhir_uidx")   # = stok_opname_id on 'disetujui'/'dibatalkan': a count ends once
+  alasan: String                             # required on 'dibatalkan'
+  catatan: String
+  tanggal: Date!
+  waktu: Timestamp!
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+```
+Status (derived): `disetujui` or `dibatalkan` if an ending row exists; otherwise `ditutup` if the newest of `ditutup`/`dibuka_lagi` is `ditutup`; otherwise `dibuka`. Links work only while `dibuka`.
+
+#### 2.3.41 `tautan_hitung` — mutable (set-once columns) [rev 3]
+
+One one-time count link (proposal 3, decided 6 Dec). The code itself is never stored, and never passes through SQL Connect (7.6).
+```graphql
+type TautanHitung @table(name: "tautan_hitung") {
+  id: UUID! @default(expr: "uuidV4()")
+  stokOpname: StokOpname!
+  toko: Toko!
+  namaPenghitung: String!                    # nama_penghitung 1..40: "who counted is the name you gave the link"
+  area: Any!                                 # jsonb array: a non-empty subset of stok_opname.area
+  hitungUlang: Boolean!                      # hitung_ulang: made as a recount; its rows replace earlier rows of the areas it sent rows for (4.9)
+  ikatPonsel: Boolean!                       # ikat_ponsel (false): when true the link works only on the phone that opened it first [rev 3.1; Proposed until 12.4 #6]
+  kodeHash: String! @unique(indexName: "tautan_hitung_kode_hash_uidx")  # hex HMAC-SHA256(pepper_tautan, code), 64 chars
+  perangkatHash: String                      # set once at the first open: hex HMAC-SHA256(pepper_tautan, device secret)
+  perangkatKirimHash: String                 # set once with dipakai_pada: the device that sent the count (shown as "dikirim dari ponsel lain" when it differs) [rev 3.1]
+  dibukaPada: Timestamp                      # set once at the first open
+  kedaluwarsaPada: Timestamp!                # <= the end of the WIB day it was made (default exactly that)
+  dipakaiPada: Timestamp                     # set once when its count is saved: single use
+  ditarikPada: Timestamp                     # set once when the owner withdraws it
+  ditarikOleh: String
+  dibuatOleh: String!
+  dibuatPada: Timestamp!
+  permintaanAksiId: UUID!
+}
+```
+- Mutable: `perangkat_hash, dibuka_pada, dipakai_pada, perangkat_kirim_hash, ditarik_pada, ditarik_oleh`. `_cek_tautan_hitung` allows each of them to change only from NULL to a value, never back (set once), `dibuka_pada` and `perangkat_hash` together, `dipakai_pada` and `perangkat_kirim_hash` together, `ditarik_pada` and `ditarik_oleh` together.
+- A link **opens nothing** unless all hold at `ctx.waktu`: `dipakai_pada IS NULL`, `ditarik_pada IS NULL`, `ctx.waktu < kedaluwarsa_pada`, its count's status is `dibuka`, and its count has no `ditutup` event made at or after the link (closing a count kills its unused links for good; after `dibuka_lagi` only new links work) [rev 3.1] (4.9 `_cek_tautan`).
+
+#### 2.3.42 `baris_hitung` — append-only [rev 3]
+```graphql
+type BarisHitung @table(name: "baris_hitung")
+  @unique(indexName: "baris_hitung_tautan_no_uidx", fields: ["tautanHitung", "noBaris"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  tautanHitung: TautanHitung!
+  stokOpname: StokOpname!
+  toko: Toko!
+  noBaris: Int!                              # 1..n as sent
+  barang: Barang!                            # barang.toko_id = toko_id
+  satuanJual: SatuanJual!
+  satuan: String!                            # snapshot
+  isi: Float! @col(dataType: "numeric(14,3)")        # snapshot
+  qty: Float! @col(dataType: "numeric(14,3)")        # >= 0 (0 = looked, found none)
+  qtyDasar: Float! @col(dataType: "numeric(14,3)")
+  area: String!                              # one of the link's areas
+  diketikPada: Timestamp!                    # the phone's time of typing, clamped (4.9 step 7)
+  waktuDisesuaikan: Boolean!                 # true when the phone's time was outside the allowed window and was clamped
+  diterimaPada: Timestamp!                   # ctx.waktu
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+```
+Rows are drafts: they never change stock. "An item found in two areas is added up"; a recount link's rows replace the earlier rows of its areas (4.9).
+
+#### 2.3.43 `hasil_opname` — append-only [rev 3]
+
+The approved result per item, written once by `setujui_opname`, so Laporan stok opname never has to recompute a past approval.
+```graphql
+type HasilOpname @table(name: "hasil_opname")
+  @unique(indexName: "hasil_opname_opname_barang_uidx", fields: ["stokOpname", "barang"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  stokOpname: StokOpname!
+  toko: Toko!
+  barang: Barang!
+  sumber: String!                            # 'dihitung' | 'tidak_dihitung_nol' (full count, owner chose "set to zero")
+  qtyHitung: Float! @col(dataType: "numeric(14,3)")  # counted base units (0 for tidak_dihitung_nol)
+  waktuAcuan: Timestamp!                     # the time the system stock is taken at (4.9 step 5)
+  qtySistem: Float @col(dataType: "numeric(14,3)")   # system stock at waktu_acuan; NULL for jenis 'awal'
+  selisih: Float @col(dataType: "numeric(14,3)")     # qty_hitung - qty_sistem; NULL for 'awal'
+  nilaiSelisih: Int64                        # value of the adjustment movements (pemilik only in reads); NULL for 'awal'
+  penghitung: String!                        # names of the links whose rows were used, comma list
+  dibuatPada: Timestamp!
+}
+```
+
+#### 2.3.44 `kategori_biaya` — mutable [rev 3; screen in Phase 3]
+```graphql
+type KategoriBiaya @table(name: "kategori_biaya")
+  @unique(indexName: "kategori_biaya_toko_nama_uidx", fields: ["toko", "namaKunci"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # per store: two sets of books [Builder decision]
+  nama: String!                              # 1..60
+  namaKunci: String!                         # _nama_kunci(nama)
+  urutan: Int!
+  aktif: Boolean!
+  dibuatPada: Timestamp!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+```
+Mutable: `nama, nama_kunci, urutan, aktif, diubah_pada, diubah_oleh`.
+
+#### 2.3.45 `kategori_mutasi_uang` — append-only [rev 3; screen in Phase 3]
+
+"One added row per money movement that gives it a category" (proposal 5): the Phase 3 Biaya screen attaches a category to an entry already made, so nothing is typed twice.
+```graphql
+type KategoriMutasiUang @table(name: "kategori_mutasi_uang") {
+  id: UUID! @default(expr: "uuidV4()")
+  mutasiUang: MutasiUang!                    # jenis 'biaya' (or 'kas_keluar_lain'), same store
+  toko: Toko!
+  kategoriBiaya: KategoriBiaya               # NULL = category removed
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+```
+The category of a money movement is the newest row's. `_cek_kategori_mutasi_uang`: same store; the category active.
+
+#### 2.3.46 `keputusan_ppn_masukan` — append-only [rev 3.1]
+
+A decision, entered by the owner on the consultant's answer, that changes whether one purchase's or freight bill's input PPN is credited after the document was saved (review R-E2, R-F3, R-F5). The document never changes; the decision is dated the day it is made, so a past month's figures stay as filed.
+```graphql
+type KeputusanPpnMasukan @table(name: "keputusan_ppn_masukan") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  pembelian: Pembelian                       # exactly one of pembelian_id / pembagian_ongkir_id
+  pembagianOngkir: PembagianOngkir
+  jenis: String!                             # 'dibebankan' | 'dikreditkan' | 'pembalikan'
+  jumlah: Int64!                             # the PPN concerned, > 0: the faktur's ppn when one is received, else the document's computed ppn (ppn_tertera for a freight bill)
+  alasan: String!                            # 1..200: the consultant's answer in a line, e.g. "faktur tidak pernah diterima" or "PKP berlaku surut sejak 4 Jan"
+  membalikKeputusanId: UUID @unique(indexName: "keputusan_ppn_masukan_membalik_uidx")  # 'pembalikan' only: the decision it undoes (once)
+  tanggal: Date!                             # ctx.tanggal: the day the effect is posted
+  waktu: Timestamp!
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+```
+- `dibebankan` (only on a document whose own flag is creditable): its input PPN is **not** credited, and `jumlah` is a cost of the period on `tanggal` ("PPN masukan tidak dapat dikreditkan"), for example a faktur that never arrived (12.4 #2) or a faktur dated before the store's PKP start.
+- `dikreditkan` (only on a document whose own flag is not creditable and whose supplier is PKP): its input PPN **is** credited once a faktur is received, and `jumlah` reduces the cost of the period on `tanggal` ("PPN masukan dikreditkan kemudian"), for example purchases made between a PKP start that became known late and the day it was entered (3.1). The stock layers keep their cost: the units still in stock carry that PPN until sold, so over time the cost is the price before PPN; Laporan pembelian shows the row on its day.
+- `pembalikan` undoes a wrong decision (`membalik_keputusan_id`); the document's own flag applies again from that day, with the opposite cost row.
+- At most one active (not undone) decision per document (`KEPUTUSAN_PPN_SUDAH_ADA`, checked under the store lock); `_cek_keputusan_ppn_masukan`: exactly one document, of this store; the rules above; `jumlah > 0`.
+
 ### 2.4 Hand-written non-unique indexes (`0050_indeks.sql`)
 
 These survive the reconcile [Spike: Q1]. The automatic FK indexes are not repeated here.
@@ -1048,6 +1547,27 @@ CREATE INDEX IF NOT EXISTS piutang_awal_pelanggan_idx ON piutang_awal (pelanggan
 CREATE INDEX IF NOT EXISTS pembayaran_nota_jenis_idx ON pembayaran (nota_id, jenis);
 CREATE INDEX IF NOT EXISTS pembayaran_piutang_awal_idx ON pembayaran (piutang_awal_id) WHERE piutang_awal_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS mutasi_stok_barang_qty_idx ON mutasi_stok (barang_id) INCLUDE (qty);   -- index-only stock sums for VKatalog
+-- rev 3
+CREATE INDEX IF NOT EXISTS mutasi_stok_terbuka_waktu_idx ON mutasi_stok (barang_id, waktu, id) WHERE terbuka AND qty < 0;   -- _selesaikan_stok_minus
+CREATE INDEX IF NOT EXISTS mutasi_stok_barang_waktu_idx ON mutasi_stok (barang_id, waktu) INCLUDE (qty);       -- _stok_pada (4.9)
+CREATE INDEX IF NOT EXISTS mutasi_stok_barang_tanggal_idx ON mutasi_stok (barang_id, tanggal) INCLUDE (qty, nilai);   -- 8.4
+CREATE INDEX IF NOT EXISTS mutasi_stok_membalik_idx ON mutasi_stok (membalik_mutasi_id) WHERE membalik_mutasi_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS penyelesaian_stok_mutasi_idx ON penyelesaian_stok (mutasi_stok_id) WHERE mutasi_stok_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS penyelesaian_stok_barang_tanggal_idx ON penyelesaian_stok (barang_id, tanggal);
+CREATE INDEX IF NOT EXISTS pembelian_toko_supplier_nomor_idx ON pembelian (toko_id, supplier_id, nomor_nota_kunci);
+CREATE INDEX IF NOT EXISTS alokasi_utang_pembelian_idx ON alokasi_utang_supplier (pembelian_id) WHERE pembelian_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS alokasi_utang_ongkir_idx ON alokasi_utang_supplier (pembagian_ongkir_id) WHERE pembagian_ongkir_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS alokasi_utang_kas_idx ON alokasi_utang_supplier (mutasi_uang_id) WHERE mutasi_uang_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS mutasi_uang_toko_tanggal_idx ON mutasi_uang (toko_id, tanggal);
+CREATE INDEX IF NOT EXISTS baris_hitung_opname_barang_idx ON baris_hitung (stok_opname_id, barang_id);
+CREATE INDEX IF NOT EXISTS kategori_mutasi_uang_mutasi_idx ON kategori_mutasi_uang (mutasi_uang_id, dibuat_pada);
+-- rev 3.1
+CREATE INDEX IF NOT EXISTS pembelian_supplier_nomor_idx ON pembelian (supplier_id, nomor_nota_kunci);   -- DOKUMEN_ADA_DI_TOKO_LAIN (4.6 step 6)
+CREATE INDEX IF NOT EXISTS pembagian_ongkir_supplier_nomor_idx ON pembagian_ongkir (supplier_id, nomor_tagihan);
+CREATE INDEX IF NOT EXISTS mutasi_stok_lapisan_idx ON mutasi_stok (lapisan_stok_id) WHERE lapisan_stok_id IS NOT NULL AND qty < 0;   -- _balik_pembelian step 5b
+CREATE INDEX IF NOT EXISTS penyelesaian_stok_lapisan_idx ON penyelesaian_stok (lapisan_stok_id, mutasi_stok_id);   -- _balik_pembelian step 5a
+CREATE INDEX IF NOT EXISTS keputusan_ppn_masukan_pembelian_idx ON keputusan_ppn_masukan (pembelian_id, dibuat_pada) WHERE pembelian_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS keputusan_ppn_masukan_ongkir_idx ON keputusan_ppn_masukan (pembagian_ongkir_id, dibuat_pada) WHERE pembagian_ongkir_id IS NOT NULL;
 ```
 (The price lookup "newest row at or before a time" uses the unique index `harga_satuan_tingkat_dibuat_uidx`, so it needs no extra index.)
 
@@ -1100,7 +1620,7 @@ EXECUTE format('CREATE TRIGGER %I BEFORE TRUNCATE ON %I FOR EACH STATEMENT EXECU
 Trigger order on one table is alphabetical by name. For `permintaan_aksi` this gives `permintaan_aksi_a_proses` (route B processing, 7.2), then `permintaan_aksi_cek`, then `permintaan_aksi_penjaga`. Every other table has `<t>_cek`, then `<t>_penjaga`.
 
 `periksa_aturan(p_lingkungan text)` (`0990_periksa.sql`; `p_lingkungan` is `'lokal'`, `'latihan'` or `'produksi'`) returns `jsonb {ok boolean, hilang text[]}`. It checks that:
-- all 28 tables exist;
+- all 46 tables exist;
 - each table has `<t>_penjaga` and `<t>_tanpa_truncate`, enabled (`tgenabled = 'O'`);
 - each `<t>_cek` exists where 2.3 defines rules, and `permintaan_aksi_a_proses` exists;
 - every function named in sections 3–4 exists;
@@ -1118,9 +1638,11 @@ The expected names are literal arrays in the function. `tests/emu` asserts that 
 ### 3.1 Settings
 
 - Each store has `pengaturan_pajak` rows (2.3.2). The routine uses the row effective on the nota's WIB date and records its id on the nota (`pengaturan_pajak_id`), plus copies of `pkp`, `aturan_pembulatan` and `tarif_ppn_bp`.
-- A new row must have `berlaku_mulai >= tanggal_wib(ctx.waktu)`, which means no back-dating (`TANGGAL_BERLAKU_LAMPAU`).
+- A new row must have `berlaku_mulai >= tanggal_wib(ctx.waktu)`, which means no back-dating (`TANGGAL_BERLAKU_LAMPAU`), with one exception:
+- **Back-dated row** [rev 3.1, review R-F3]. `tambah_pengaturan_pajak` with `berlaku_surut true`, role P, with a `pajak_surut` approval decided by `pemilik` (self-approval after the PIN, decision 22; `nilai_banding` 0), and `alasan` (the document, e.g. "SPPKP tgl …"). It is accepted only when all hold, else `PENGATURAN_SURUT_TIDAK_BOLEH {sebab}`: `berlaku_mulai >= toko.mulai_jual − 31`; no `nota` of the store has `tanggal >= berlaku_mulai` (a saved nota is never re-read: its PPN cannot change); no other row of the store has `berlaku_mulai > ` the new one. Saved purchases keep their snapshot (`pkp_pembeli`, `ppn_dapat_dikreditkan`); the answer lists every purchase and freight bill dated on or after `berlaku_mulai` whose snapshot now differs from the row in force (`perlu_keputusan`), and each is settled by `koreksi_pembelian` (which re-reads the settings) or a `keputusan_ppn_masukan` row (2.3.46). Audit row with the whole new row.
+- **If the CV's PKP start becomes known only after notas were saved on or after it** (the SPPKP arrives late, or a registration takes effect retroactively), the back-dated row is refused. Then: a normal row from today (`pkp true`); the notas saved in between stay as saved (no PPN); their treatment, and the treatment of the purchases in between, is the consultant's (12.6 #2); purchases are then settled with `keputusan_ppn_masukan` rows as the consultant answers. The app never rewrites a nota.
 - Seed rows, entered by `tambah_pengaturan_pajak` at setup:
-  - **CV, from 2027-01-01:** `pkp true`, `tarif_ppn_bp 1200`, `11/12`, `harga_termasuk_ppn true`, `urutan_coretax`, `per_baris` for Faktur, `total` for Eceran, `koreksi_bulan_lalu_kurangi_ppn false`, `komisi 50 % / 500 bp`, `kode_transaksi_default '04'`.
+  - **CV, from 2027-01-01** [rev 3: `pkp` per the CV's PKP status, never assumed]: `pkp true` only if the CV's PKP confirmation is dated on or before 2027-01-01; otherwise this row has `pkp false` and a second row with `pkp true` starts on the confirmation date (owner's note of 6 Dec: akta, NPWP and PKP still in progress; 12.3 #22, 12.4 #16). **This departs from the approved consultant default** (question 1: "from 1 Jan 2027"), which assumed the CV would be PKP by then; the default is now "not PKP until the confirmation date is known", because charging PPN without being PKP is not allowed. What changes while `pkp false`: the CV's nota prints no PPN lines and no "harga sudah termasuk PPN" wording (the same rupiah is charged, 9A-7); Faktur pajak notas are refused (`FAKTUR_TOKO_NON_PKP`), so customers who want one wait for the PKP date; purchases keep the supplier's PPN in cost; the paper nota book ordered on Tue 15 Dec (job 9) must not carry "Harga sudah termasuk PPN" unless the PKP date is known by then (the stamp of job 9 is added once it is). **Go-live input by Wed 30 Dec:** the PKP date or "not yet" (0.1, 11.2 step 3). Other fields: `tarif_ppn_bp 1200`, `11/12`, `harga_termasuk_ppn true`, `urutan_coretax`, `per_baris` for Faktur, `total` for Eceran, `koreksi_bulan_lalu_kurangi_ppn false`, `komisi 50 % / 500 bp`, `kode_transaksi_default '04'`, `ppn_ongkir_dikreditkan false` (consultant Q14).
   - **Store 2, from 2027-02-01:** `pkp false`, other fields the same.
 - The practice copy uses the same values with `berlaku_mulai` set to its first practice day (for the replay of past Toqoo weeks: 2026-11-30, entered through the time-shifted entry, 11.3).
 - **The production dress rehearsal (28–30 Dec) uses rehearsal settings**, not these: the CV's `mulai_jual` and a `pengaturan_pajak` row from the first rehearsal day, and `nama_nota` "GLADI - BUKAN NOTA ASLI". After the rehearsal, production is emptied and the real settings above are loaded (11.2). Without this, every rehearsal nota would be refused `BELUM_MULAI_JUAL`.
@@ -1238,6 +1760,61 @@ TS-only now, SQL in their phase [Builder decision; reason: Phase 1 does not use 
 - `ppnBulanan(keluaran[], masukan)`;
 - `pphBadanFasilitas(peredaran, pkp)`: share `bb(pkp·4_800_000_000, peredaran)` at 11 %, the rest at 22 %.
 
+### 3.7 Purchases, freight split, settlement and stock value [rev 3]
+
+All in whole rupiah, with `bagi_bulat` (bb) and `bagi_proporsional` of 3.2 and 3.6. Quantities in thousandths (`qty_milli`). The numbers below were run on local PostgreSQL 16 [Checked 6 Dec: `scratchpad/modul/02_fikstur4.sql`, `03_fifo.sql`, `04_jalankan.sql`, `05_balik_beli.sql`; outputs in `04_hasil.txt`, `05_hasil.txt`].
+
+**Purchase line split (per line, like a Faktur pajak).** The supplier's faktur is per line, so each purchase line is split on its own and the purchase totals are the sums. [Builder decision] Reason: the input PPN that is credited is the faktur's, which Coretax computes per line. The parameters (`tarif_ppn_bp`, `dpp_pembilang`/`dpp_penyebut`, `aturan_pembulatan`) are the buying store's `pengaturan_pajak` row in force on `tanggal_nota` (or its earliest row), also when that row has `pkp = false`: a non-PKP buyer still pays the supplier's PPN. Let `L = jumlah` of the line:
+
+| Supplier PKP | Prices typed | `harga_jual` (HJ) | `dpp_nilai_lain` | `ppn` | `pembulatan` | payable |
+|---|---|---|---|---|---|---|
+| yes | incl. PPN | `pecah_ppn(L)` with `pkp = true` (3.2) | from `pecah_ppn` | from `pecah_ppn` | from `pecah_ppn` | `L` |
+| yes | excl. PPN | `L` | `bb(L·N, D)` | `bb(DPP·bp, 10000)` | 0 | `L + ppn` |
+| no | either | `L` | 0 | 0 | 0 | `L` |
+
+**Cost basis.** `ppn_dapat_dikreditkan = supplier_pkp AND pkp_pembeli` (the buying store's `pkp` on `tanggal_nota`). The line's `dasar_biaya` is HJ when it is true, otherwise the whole payable amount (PPN that cannot be credited is part of the cost). [rev 3.1] The same flag decides the credit when the faktur is received (2.3.33), so a document's PPN is either cost or credit, never both and never neither; a disagreement between the invoice date and the faktur date (around a PKP start) is flagged `PKP_TANGGAL_BEDA` and resolved by a dated `keputusan_ppn_masukan` row (2.3.46). Example: fixture 4 dated 28 Jan 2027 with the CV's `pkp true` row from 1 Feb and the faktur dated 2 Feb: `dasar_biaya` 34,820,000 (PPN 3,450,631 in cost), `faktur_masukan.dapat_dikreditkan` false with `PKP_TANGGAL_BEDA`; if the consultant allows the credit, a `dikreditkan` row of 3,450,631 lowers that day's cost and the recap credits it. `biaya_satuan = bb(dasar_biaya·1000, qty_milli_dasar)` per base unit, half up. `pembulatan_nilai = dasar_biaya − bb(qty_dasar·1000·biaya_satuan, 1000)`.
+
+**Freight split** (proposal 6 point 4; `simpan_pembagian_ongkir`, 4.6). `nilai_dibagi` is split with `bagi_proporsional` over the weights (floor, leftover rupiah to the largest weight, ties to the lowest line). Weight by `metode`: `volume` = `qty_dasar × barang.volume_m3` (5 decimals; refused if the volume is missing); `nilai` = `dasar_biaya`; `qty` = `qty_dasar`. Per line `ongkir_satuan = bb(bagian·1000, qty_milli_dasar)` and `pembulatan_nilai = bagian − bb(qty_dasar·1000·ongkir_satuan, 1000)`. The weights stay exact: with whole quantities a product of `qty_dasar` and a 5-decimal volume has 5 decimals, the scale `bagi_proporsional` uses. (With fractional quantities, a later setting, the product has 8 decimals; `bagi_proporsional` then scales by 10^8. Noted in 12.3 #19.)
+
+**Modal** (cost per base unit with freight) = `biaya_satuan + Σ ongkir_satuan` of the line's freight rows. The layer holds it as `biaya_satuan + biaya_tambahan` (2.3.19). [Builder decision] Goods and freight are each rounded once per base unit, then added, exactly as fixture 4 writes "188,288 + 31,415 = 219,703". Rounding the sum once gives the same modal on fixture 4 (219,703 and 187,146) but would hide the two remainders that proposal 6 point 5 wants posted.
+
+**Fixture 4, as run** (Coretax order; CV PKP; supplier PKP; prices incl. PPN):
+
+| Line | Qty | Amount | HJ | DPP nilai lain | PPN | P | `biaya_satuan` | goods remainder |
+|---|---|---|---|---|---|---|---|---|
+| 1 (15 mm) | 80 | 16,720,000 | 15,063,063 | 13,807,808 | 1,656,937 | 0 | 188,288 | +23 |
+| 2 (11.5 mm) | 100 | 18,100,000 | 16,306,306 | 14,947,447 | 1,793,694 | 0 | 163,063 | +6 |
+| Total | | 34,820,000 | **31,369,369** | 28,755,255 | **3,450,631** | 0 | | **+29** |
+
+The per-line sums equal the fixture's figures on the total (`bb(34,820,000·100, 111)` = 31,369,369; PPN 3,450,631).
+
+| Freight 6.995 × 700,000 + 25,000 = 4,921,500, by volume | Weight (m3) | Share | `ongkir_satuan` | Modal | Layer value | freight remainder |
+|---|---|---|---|---|---|---|
+| Line 1 | 80 × 0.04465 = 3.57200 | 2,513,167 (floor 2,513,166 + leftover 1) | 31,415 | **219,703** | 17,576,240 | −33 |
+| Line 2 | 100 × 0.03423 = 3.42300 | 2,408,333 | 24,083 | **187,146** | 18,714,600 | +33 |
+| Total | 6.99500 | 4,921,500 | | | **36,290,840** | **0** |
+
+Money paid before PPN 31,369,369 + 4,921,500 = 36,290,869 = stock value 36,290,840 + rounding 29 (`pembelian.pembulatan_nilai` 29 + `pembagian_ongkir.pembulatan_nilai` 0). With the exact sheet volumes (1.22 × 2.44 × 0.015 and × 0.0115, not stored to 5 decimals) the per-sheet freight would be 31,414 and 24,084 instead, which is why `barang.volume_m3` is stored to 5 decimals (proposal 6 point 4). Fixture 5 (Retur ke supplier, Phase 2) from the same layer: 4 × 219,703 = 878,812; document before PPN `bb(836,000·100, 111)` = 753,153; freight part 878,812 − 753,153 = **125,659** (not 4 × 31,415 = 125,660).
+
+**Effective cost of a layer** = `biaya_satuan + biaya_tambahan`. Every outflow (sale, adjustment, count, purchase reversal) is valued at the effective cost at that moment, and every return into a layer (Koreksi, Batalkan, the unsettling of a settlement) is valued at the layer's effective cost **now**, not at the original movement's cost. That one rule keeps `money paid = stock value + HPP + rounding` when freight arrives between a sale and its reversal.
+
+**Settlement of sales below zero** (`_selesaikan_stok_minus`, 4.7). Whenever a layer gains quantity (purchase, adjustment or count plus, a reversal into a layer, an opening load), the open movements of that item with quantity still uncovered are settled oldest first (`waktu`, then `id`) against the layers with `qty_sisa > 0` in FIFO order: a `penyelesaian_stok` row `stok_minus` with `nilai_hpp = q·(true − provisional)`, and the layer's `qty_sisa` falls by `q`. The nota line is never touched. So the k-th unit sold always costs the k-th unit received (FIFO), whatever the order in which sales and purchases were entered.
+
+**Late freight** (`ongkir_susulan`): the layer's consumed part `s = qty_masuk − qty_sisa` gets `s·f` as HPP, the part in stock gets `qty_sisa·f` as stock value, and `biaya_tambahan` rises by `f`.
+
+**Reversal of a wrong purchase** (`_balik_pembelian`, 4.6) [rev 3.1, review R-E4]: before a line's layer L is emptied, everything that still uses L is taken off it: (a) every settlement L made for an open movement is undone (`balik_stok_minus`), so that movement is open again; (b) every outgoing movement that took units straight from L (a sale, an adjustment, a count) is moved off L by a `pindah_lapisan` pair: `+q` back into L reversing it, and a new **open** movement `−q` that carries the same nota line (or adjustment) at L's effective cost. L then holds all it received and is emptied in full (`balik_pembelian`). Nothing points to L afterwards, so a later Koreksi or Batalkan of those sales can never put units back into a reversed purchase's layer; the reopened and moved quantities are settled oldest first by the next layers, as any sale below zero.
+
+**What the runs showed** (one item, whole units, integer costs; the mini model in `03_fifo.sql` follows 4.7 exactly):
+- 1,500 random sequences of 40 events (purchases, sales above and below zero, late freight on a random past layer), each closed with a final purchase so nothing stays open: HPP and stock value equal the FIFO oracle ("k-th unit sold takes the k-th unit received at its final cost") in **1,500 of 1,500**; money paid = stock value + HPP in 1,500; Σ ledger quantity = Σ `qty_sisa` and `0 <= qty_sisa <= qty_masuk` in 1,500.
+- 1,500 sequences that also reverse random earlier sales (Batalkan): money paid = stock value + HPP, and ledger value (Σ `mutasi_stok.nilai` + Σ `penyelesaian_stok.nilai_stok`) = layer value, in **1,500 of 1,500**.
+- Worked example: layer 10 @ 100,000; one sale of 15 (10 from the layer, 5 open at provisional 100,000); purchase 20 @ 120,000 → settlement 5 units, `nilai_hpp` +100,000; HPP 1,600,000 = FIFO 10 × 100,000 + 5 × 120,000; stock 15 × 120,000 = 1,800,000. Then late freight 3,000 per unit on the 120,000 layer → `ongkir_susulan` qty 5, HPP +15,000, stock +45,000 (money 3,460,000 = 1,845,000 + 1,615,000). Then Batalkan of the sale → the 10 units return to layer 1 at 100,000, the settlement is undone at the layer's effective cost now (`balik_stok_minus` −5, HPP −115,000), the open part is reversed at its provisional cost → HPP 0, stock 30 units worth 3,460,000 = money paid.
+- Wrong purchase 10 @ 100,000 (true price 120,000), 4 sold, purchase reversed [rev 3.1, re-run with the revised reversal, `scratchpad/modul/06_balik_beli_v2.sql`, `07_jalankan_v2.sql`, output `07_hasil_bersih.txt`]: the sale's 4 units move off the layer (`pindah_lapisan` +4 and open −4 at 100,000), the layer goes out whole (−10); stock −4 with HPP 400,000 provisional; re-entered 10 @ 120,000 → settlement of the 4 open units +80,000 → HPP 480,000 = 4 × 120,000, stock 6 × 120,000 = 720,000, money 1,200,000.
+- The review's case (R-E4): buy 2 @ 90; sell 6 (4 open); buy 10 @ 100 (wrong; settles the 4); reverse it; re-enter 10 @ 120; Batalkan of the sale → the reversed layer holds 0, HPP 0, stock 2 × 90 + 10 × 120 = 1,380 = money (version 3 gave 4 units left in the reversed layer at 100, HPP 80, stock 1,300). The direct path (buy 10 @ 100, sell 2 from it, reverse, re-enter 10 @ 120, Batalkan) → HPP 0, stock 1,200 = money.
+- 1,500 random sequences with purchase reversals (with and without re-entry) and no sale cancellations: after **every** step money = stock value + HPP, ledger value = layer value, Σ ledger quantity = Σ `qty_sisa` − Σ open, no reversed layer holds stock and nothing live points to one, in **1,500 of 1,500**; after a closing purchase HPP and stock value equal the FIFO oracle over the layers of purchases not reversed in **1,500 of 1,500**.
+- 1,500 random sequences with purchase reversals interleaved with sale cancellations: the same checks after every step in **1,500 of 1,500**; then every remaining sale is cancelled: HPP = 0 and stock value = Σ received × effective cost of the live layers = money, in **1,500 of 1,500**.
+
+**Stock count arithmetic** (4.9): difference = counted − system stock at the time of counting; it is posted at approval. Example: counted 47 at 10:00 when the system had 50; 3 sold at 11:00; approved at 16:00 with system 47 → movement −3 → 44 = what is on the shelf (47 − 3).
+
 ---
 
 ## 4. Routines
@@ -1258,7 +1835,7 @@ TS-only now, SQL in their phase [Builder decision; reason: Phase 1 does not use 
 - `jalankan_aksi`, `jalankan_aksi_server`, `jalankan_aksi_pipa`, `_permintaan_aksi_proses` (the route B trigger) and the public entries are `SECURITY DEFINER SET search_path = public, pg_temp`, owned by `firebaseowner_posdb_public`. Reason: callers hold EXECUTE on the entry only, never on the bodies or the tables' write paths.
 - **Privileges** (`0980_hak.sql`, re-applied on every run, after every function file) [Checked 6 Dec: PostgreSQL grants EXECUTE to PUBLIC by default, and the Firebase CLI grants the writer role EXECUTE on all functions]:
   1. `REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, firebasewriter_posdb_public, firebasereader_posdb_public;` and `ALTER DEFAULT PRIVILEGES FOR ROLE firebaseowner_posdb_public IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;`.
-  2. Writer-role allowlist (the role SQL Connect runs as): `jalankan_aksi`, `jalankan_aksi_server`, and the functions used inside `@view` SQL: `tanggal_wib`, `bagi_bulat`, `_saldo_tempo`, `_iso`. Nothing else: route B's trigger is SECURITY DEFINER, and a trigger fires without EXECUTE on its function [Checked 6 Dec].
+  2. Writer-role allowlist (the role SQL Connect runs as): `jalankan_aksi`, `jalankan_aksi_server`, and the functions used inside `@view` SQL: `tanggal_wib`, `bagi_bulat`, `_saldo_tempo`, `_iso`; rev 3.1 (review R-E3), the read-only helpers the 8.4 views call: `_sisa_utang`, `_sisa_terbuka`, `_stok_pada`, `_biaya_terakhir`, `_baris_hitung_berlaku`, `_nilai_fifo_pratinjau`, `_status_opname`, `_kredit_ppn_efektif`. Each of these is `STABLE`, SECURITY INVOKER, takes no lock (no `FOR UPDATE`), writes nothing and reads only tables the writer can already read, so granting it opens nothing new. Nothing else: route B's trigger is SECURITY DEFINER, and a trigger fires without EXECUTE on its function [Checked 6 Dec]. **Lint** (`lint.test.ts`): every function called inside any `@view(sql:)` of `schema.gql` is on this list, every function on this list is `STABLE` or `IMMUTABLE` and contains no `FOR UPDATE`, `INSERT`, `UPDATE` or `DELETE`; `periksa_aturan` and `acl.test.ts` check the same list.
   3. `pos_peran_fungsi` (a NOLOGIN group role created by the pipeline's setup step; route C's IAM user is made a member): `USAGE ON SCHEMA public` and `EXECUTE ON FUNCTION jalankan_aksi(text, text, uuid, uuid, jsonb)` only. No table rights.
   4. The reader role, PUBLIC and any other login: nothing.
   5. `pasang_awal`, `jalankan_aksi_pipa`, `_jalankan_aksi_pada`, `periksa_aturan` and every body, helper and per-action entry: owner role only (the per-action entries exist for tools and tests).
@@ -1483,7 +2060,7 @@ v_nomor := p_awalan || '-' || to_char(p_tanggal, 'YYMMDD') || '-'
 
 **Paid amount** `_dibayar(p_nota uuid) RETURNS bigint`: the 2.3.16 formula (Σ `pada_nota` tunai/transfer + Σ `pindahan` + Σ `pelunasan` − Σ `pengembalian` on that nota). Used by `koreksi_nota` and `batalkan_nota` under the store lock.
 
-**FIFO with a below-zero open movement and provisional cost** `_ambil_stok_fifo(ctx jsonb, p_barang uuid, p_qty numeric, p_jenis text, p_nota uuid, p_baris uuid) RETURNS jsonb {nilai, peringatan}`:
+**FIFO with a below-zero open movement and provisional cost** `_ambil_stok_fifo(ctx jsonb, p_barang uuid, p_qty numeric, p_jenis text, p_nota uuid, p_baris uuid, p_rujukan jsonb DEFAULT '{}') RETURNS jsonb {nilai, peringatan}` (rev 3: `p_rujukan` carries `hasil_opname_id`, `persetujuan_id`, `alasan` for non-sale outflows; every cost below is the layer's **effective** cost `biaya_satuan + biaya_tambahan`, 3.7):
 ```sql
 v_sisa := p_qty;                                    -- base units, > 0
 FOR v_l IN SELECT * FROM lapisan_stok
@@ -1492,15 +2069,16 @@ FOR v_l IN SELECT * FROM lapisan_stok
   EXIT WHEN v_sisa = 0;
   v_ambil := least(v_sisa, v_l.qty_sisa);
   UPDATE lapisan_stok SET qty_sisa = qty_sisa - v_ambil WHERE id = v_l.id;
-  v_nilai := bagi_bulat(v_ambil * 1000 * v_l.biaya_satuan, 1000);
+  v_e := v_l.biaya_satuan + v_l.biaya_tambahan;      -- effective cost now [rev 3]
+  v_nilai := bagi_bulat(v_ambil * 1000 * v_e, 1000);
   INSERT INTO mutasi_stok (id, toko_id, barang_id, lapisan_stok_id, tanggal, waktu, jenis, qty,
       biaya_satuan, nilai, terbuka, biaya_sementara, nota_id, baris_nota_id, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
   VALUES (gen_random_uuid(), v_toko, p_barang, v_l.id, v_tanggal, v_waktu, p_jenis, -v_ambil,
-      v_l.biaya_satuan, -v_nilai, false, false, p_nota, p_baris, v_uid, v_pid, v_waktu);
+      v_e, -v_nilai, false, false, p_nota, p_baris, v_uid, v_pid, v_waktu);
   v_total := v_total + v_nilai; v_sisa := v_sisa - v_ambil;
 END LOOP;
 IF v_sisa > 0 THEN                                  -- sold below zero
-  SELECT biaya_satuan INTO v_biaya FROM lapisan_stok WHERE barang_id = p_barang
+  SELECT biaya_satuan + biaya_tambahan INTO v_biaya FROM lapisan_stok WHERE barang_id = p_barang
    ORDER BY tanggal_masuk DESC, dibuat_pada DESC, id DESC LIMIT 1;   -- last known cost (used-up layers count)
   IF NOT FOUND THEN v_biaya := 0; v_peringatan := v_peringatan || <BIAYA_TIDAK_DIKETAHUI {barang_id}>; END IF;
   v_nilai := bagi_bulat(v_sisa * 1000 * v_biaya, 1000);
@@ -1512,7 +2090,7 @@ END IF;
 RETURN jsonb_build_object('nilai', v_total, 'peringatan', v_peringatan);
 ```
 - In `blokir` mode, `simpan_nota` has already refused a shortage before any write (5.3 step 15). So the open-movement branch only runs in `peringatan` mode.
-- Settlement of open movements against a later purchase is Phase 2.
+- [rev 3] An open movement is settled later by `_selesaikan_stok_minus` (4.7) when a layer arrives or stock returns: settlement rows tie it to the covering layer and post the difference between true and provisional cost; the movement and its nota line never change.
 
 **Idempotency**: see 4.2. The rules are:
 - `kunci_tetap` is unique and set only on `ok`.
@@ -1593,31 +2171,31 @@ Common to all entries:
 - Every payload starts with `"versi": 1`.
 
 Role sets: **J** = `kasir, kasir_senior, pemilik`. **S** = `kasir_senior, pemilik`. **P** = `pemilik`. `konsultan` runs no actions.
-Route sets: **D** = `A, B, C, T` (device routes plus tests). **SV** = `S, T` (server function after a PIN or phone check). **TL** = `T` only (tools run from the pipeline).
+Route sets: **D** = `A, B, C, T` (device routes plus tests). **SV** = `S, T` (server function after a PIN or phone check, or, for `buat_tautan_hitung`, after verifying the owner's ID token, 7.6). **TL** = `T` only (tools run from the pipeline). **H** = `H, T` (a count link through the server function, 7.6) [rev 3].
 
-| Action | Roles | Jalur | Payload (besides `versi`) | `data` | Extra codes | Phase 1 slot |
+| Action | Roles | Jalur | Payload (besides `versi`) | `data` | Extra codes | Built by (revision 3, 0.1) |
 |---|---|---|---|---|---|---|
 | `simpan_nota` | J | D | section 5 | `{nota, antrian_cetak_id}` | section 5 | **full now** |
 | `buka_sesi_kas` | J | D | `{modal_awal, catatan}` | `{sesi_kas}` | `SESI_SUDAH_DIBUKA` | **full now** (4.4) |
-| `tutup_sesi_kas` | J | D | `{sesi_kas_id, uang_dihitung, catatan, minta_cetak, perangkat}` | `{sesi_kas: {…, uang_seharusnya, uang_dihitung, selisih}, ringkasan: {per_jenis: {<jenis>: jumlah}, jumlah_nota, total_penjualan, diskon: [{nomor, jumlah, persetujuan_id}], ongkir_disetujui: [{nomor, ongkir, persetujuan_id}], persetujuan: [{id, jenis_aksi, nomor, nilai_banding, diminta_oleh, diputuskan_oleh, cara, catatan, sendiri}], kas_keluar: [{jenis, jumlah, catatan, dibuat_oleh, persetujuan_id}], koreksi_batal: [{nomor, jenis, nota_pengganti, alasan}], tempo_hari_ini: [{nomor, pembeli_nama, jumlah, jatuh_tempo}], retur_toqoo: [{tabel, id, jumlah_atau_qty, catatan}]}, antrian_cetak_id}`. The lists cover the store's business date of the session | `SESI_TIDAK_DITEMUKAN`, `SESI_SUDAH_DITUTUP` | by 20 Dec |
-| `catat_kas_masuk` | J | D | `{jenis: 'kas_masuk_lain', jumlah, catatan}` (catatan required) | `{mutasi_uang: {id, jumlah}}` | `SESI_KAS_BELUM_DIBUKA`, `SESI_KAS_HARI_LALU` | by 20 Dec |
-| `catat_kas_keluar` | J | D | `{jenis: 'biaya'\|'pembelian_tunai'\|'prive'\|'komisi_dibayar'\|'pengembalian'\|'kas_keluar_lain', jumlah, catatan (required), persetujuan_id, retur_toqoo: bool (default false; true only with jenis 'pengembalian', for a refund of a sale made in Toqoo before the first selling day; the catatan names the Toqoo nota)}` | `{mutasi_uang}` | `KAS_KELUAR_PERLU_PERSETUJUAN` (jumlah > `batas_kas_keluar_bebas` without an approval), `PERSETUJUAN_*`, session codes | by 20 Dec (approval 21–23 Dec) |
-| `setor_bank` | J | D | `{jumlah, referensi, catatan}` | `{mutasi_uang: [laci, rekening]}` | session codes | by 20 Dec |
-| `terima_pembayaran_tempo` | J | D | `{nota_id \| piutang_awal_id (exactly one), metode: 'tunai'\|'transfer', jumlah, uang_diterima, referensi, minta_cetak, perangkat}` | `{pembayaran: {id, sisa_sesudah}, antrian_cetak_id}` (kwitansi) | `TAGIHAN_TIDAK_DITEMUKAN`, `TAGIHAN_SUDAH_LUNAS`, `BAYAR_LEBIH_DARI_SISA`, `NOTA_SUDAH_BERAKHIR`, `UANG_KURANG`, session codes | by 20 Dec |
-| `tahan_nota` | J | D | `{nama_tahan, keranjang: <simpan_nota payload>}` | `{nota_ditahan: {id}}` | — | by 20 Dec (cut first if late) |
-| `lanjutkan_nota_ditahan` | J | D | `{nota_ditahan_id, status: 'dilanjutkan'\|'dibuang'}` | `{nota_ditahan: {id, status, keranjang}}` | `NOTA_DITAHAN_TIDAK_DITEMUKAN`, `NOTA_DITAHAN_SUDAH_SELESAI` | by 20 Dec |
-| `minta_cetak` | J | D | `{jenis_dokumen, nota_id \| pembayaran_id \| sesi_kas_id, salinan, perangkat}` | `{antrian_cetak: {id, cetak_ulang}}` | `DOKUMEN_TIDAK_DITEMUKAN` | 21–23 Dec |
-| `tandai_cetak` | J | D | `{antrian_cetak_id, status: 'dicetak'\|'dibatalkan'}` | `{antrian_cetak}` | `ANTRIAN_TIDAK_DITEMUKAN`, `ANTRIAN_SUDAH_SELESAI` | 21–23 Dec |
-| `minta_persetujuan` | J | D | `{jenis_aksi, nota_id, alasan, rincian}`. The database computes `nilai_banding` and `nilai_selisih` from `rincian` (for example the new cart for `koreksi`); the device never sends them | `{permintaan_persetujuan: {id, kedaluwarsa_pada, nilai_banding}}` | `NOTA_TIDAK_DITEMUKAN`, `ALASAN_WAJIB` | 21–23 Dec |
-| `putuskan_persetujuan` | S | SV | `{permintaan_id, keputusan: 'disetujui'\|'ditolak', cara: 'pin_di_kasir'\|'ponsel', catatan}`. The approver is `ctx.uid`, verified by the server function. `catatan` is required to approve a `tempo_lewat` request (proposal 5) | `{putusan: {id, sendiri}}` | `ALASAN_WAJIB` (tempo_lewat approved without catatan), `PERSETUJUAN_TIDAK_DITEMUKAN`, `PERSETUJUAN_KEDALUWARSA`, `PERSETUJUAN_SUDAH_DIPUTUSKAN`, `BATAS_PERSETUJUAN_LEWAT` (senior and `nilai_banding > batas_persetujuan_senior`), `PERSETUJUAN_SENDIRI_DILARANG` (senior's own Batalkan of a nota with a tunai payment, or own `kas_keluar` above the limit; any `penyesuaian_stok` not decided by `pemilik`) | 21–23 Dec |
-| `koreksi_nota` | J | D | `{nota_id, alasan, persetujuan_id, pengganti: <simpan_nota payload without versi and pembayaran>, selisih: {metode: 'tunai'\|'transfer'\|'tempo', uang_diterima, referensi} \| null}`. The database computes the difference; the device only chooses how it is settled | `{nota_lama: {id, nomor}, nota_baru: <as simpan_nota>, pindahan, selisih: {arah: 'tambah'\|'kembali'\|'nol', jumlah, pembayaran_id}, tugas_coretax}` | `NOTA_TIDAK_DITEMUKAN`, `NOTA_SUDAH_BERAKHIR`, `KOREKSI_SELISIH_TIDAK_VALID`, `PERSETUJUAN_*`, every `simpan_nota` code | 21–23 Dec |
-| `batalkan_nota` | J | D | `{nota_id, alasan, persetujuan_id, pengembalian: {metode: 'tunai'\|'transfer', referensi} \| null}` | `{nota: {id, nomor, status: 'dibatalkan'}, pengembalian: {jumlah, pembayaran_id} \| null, tugas_coretax}` | `NOTA_TIDAK_DITEMUKAN`, `NOTA_SUDAH_BERAKHIR`, `PENGEMBALIAN_WAJIB` (paid amount > 0 and `pengembalian` null), `PERSETUJUAN_*`, session codes | 21–23 Dec |
-| `simpan_nota_kertas` | J | D | `{nomor_kertas, tanggal_kertas, persetujuan_id, nota: <simpan_nota payload without versi>}` | `{nota}` | `NOMOR_KERTAS_SUDAH_ADA`, `TANGGAL_KERTAS_TIDAK_VALID` (in the future, or before `mulai_jual`), `PERSETUJUAN_*`, every `simpan_nota` code | 24–30 Dec |
-| `sesuaikan_stok` | S | D | `{barang_id, arah: 'tambah'\|'kurang', qty, alasan, biaya_satuan \| null, retur_toqoo: bool (default false; tambah only: goods sold in Toqoo before the first selling day and brought back), persetujuan_id}` (the approval must be decided by `pemilik`). `biaya_satuan` may be sent by `pemilik` only, and only with tambah; otherwise the cost is the newest layer's cost (`BIAYA_TIDAK_DIKETAHUI` warning if none). Reason: only the owner sees cost (proposal 5) | `{mutasi_stok: [{id, qty, terbuka}]}`; `biaya_satuan` and `nilai` are added only when the caller is `pemilik` | `BARANG_TIDAK_DITEMUKAN`, `QTY_TIDAK_VALID`, `ALASAN_WAJIB`, `PERAN_TIDAK_BOLEH {kolom: 'biaya_satuan'}`, `PERSETUJUAN_*` | 24–30 Dec |
-| `muat_saldo_awal` | P | TL | `{jenis: 'stok'\|'piutang_awal'\|'modal_awal', nomor_batch, berkas_sha256, tanggal, jumlah_baris, total_nilai, baris: [...]}`. stok rows: `{no, kode_barang, qty, biaya_satuan, tanggal_masuk}` (qty and cost per base unit); piutang rows: `{no, kode_pelanggan, nomor_asal, tanggal_asal, jatuh_tempo, jumlah}`; modal_awal: `baris: [{no: 1, jumlah}]`, which opens the store's first `sesi_kas`. Called only through `jalankan_aksi_pipa` by `tools/muat-saldo-awal.mjs` (below) | `{batch: {id, jumlah_baris, total_qty, total_nilai}}` | `BATCH_SUDAH_DIMUAT`, `TOTAL_KONTROL_BEDA`, `BARIS_TIDAK_VALID` (rincian: row numbers), `BARANG_TOKO_LAIN`, `PELANGGAN_TIDAK_DITEMUKAN`, `SESI_SUDAH_PERNAH_ADA` | 24–30 Dec |
+| `tutup_sesi_kas` | J | D | `{sesi_kas_id, uang_dihitung, catatan, minta_cetak, perangkat}` | `{sesi_kas: {…, uang_seharusnya, uang_dihitung, selisih}, ringkasan: {per_jenis: {<jenis>: jumlah}, jumlah_nota, total_penjualan, diskon: [{nomor, jumlah, persetujuan_id}], ongkir_disetujui: [{nomor, ongkir, persetujuan_id}], persetujuan: [{id, jenis_aksi, nomor, nilai_banding, diminta_oleh, diputuskan_oleh, cara, catatan, sendiri}], kas_keluar: [{jenis, jumlah, catatan, dibuat_oleh, persetujuan_id}], koreksi_batal: [{nomor, jenis, nota_pengganti, alasan}], tempo_hari_ini: [{nomor, pembeli_nama, jumlah, jatuh_tempo}], retur_toqoo: [{tabel, id, jumlah_atau_qty, catatan}]}, antrian_cetak_id}`. The lists cover the store's business date of the session | `SESI_TIDAK_DITEMUKAN`, `SESI_SUDAH_DITUTUP` | by Sun 20 Dec |
+| `catat_kas_masuk` | J | D | `{jenis: 'kas_masuk_lain', jumlah, catatan}` (catatan required) | `{mutasi_uang: {id, jumlah}}` | `SESI_KAS_BELUM_DIBUKA`, `SESI_KAS_HARI_LALU` | by Sun 20 Dec |
+| `catat_kas_keluar` | J | D | `{jenis: 'biaya'\|'pembelian_tunai'\|'prive'\|'komisi_dibayar'\|'pengembalian'\|'kas_keluar_lain', tempat: 'laci'\|'rekening' (rev 3; default 'laci'; 'rekening' P only, 4.10), utang_supplier_lama: bool (rev 3; kas_keluar_lain only, 4.8), jumlah, catatan (required), persetujuan_id, retur_toqoo: bool (default false; true only with jenis 'pengembalian', for a refund of a sale made in Toqoo before the first selling day; the catatan names the Toqoo nota)}` | `{mutasi_uang}` | `KAS_KELUAR_PERLU_PERSETUJUAN` (jumlah > `batas_kas_keluar_bebas` without an approval), `PERSETUJUAN_*`, session codes | by Sun 20 Dec (with its approval) |
+| `setor_bank` | J | D | `{jumlah, referensi, catatan}` | `{mutasi_uang: [laci, rekening]}` | session codes | by Sun 20 Dec |
+| `terima_pembayaran_tempo` | J | D | `{nota_id \| piutang_awal_id (exactly one), metode: 'tunai'\|'transfer', jumlah, uang_diterima, referensi, minta_cetak, perangkat}` | `{pembayaran: {id, sisa_sesudah}, antrian_cetak_id}` (kwitansi) | `TAGIHAN_TIDAK_DITEMUKAN`, `TAGIHAN_SUDAH_LUNAS`, `BAYAR_LEBIH_DARI_SISA`, `NOTA_SUDAH_BERAKHIR`, `UANG_KURANG`, session codes | by Sun 20 Dec |
+| `tahan_nota` | J | D | `{nama_tahan, keranjang: <simpan_nota payload>}` | `{nota_ditahan: {id}}` | — | by Sun 20 Dec (4th on the cut list) |
+| `lanjutkan_nota_ditahan` | J | D | `{nota_ditahan_id, status: 'dilanjutkan'\|'dibuang'}` | `{nota_ditahan: {id, status, keranjang}}` | `NOTA_DITAHAN_TIDAK_DITEMUKAN`, `NOTA_DITAHAN_SUDAH_SELESAI` | by Sun 20 Dec |
+| `minta_cetak` | J | D | `{jenis_dokumen, nota_id \| pembayaran_id \| sesi_kas_id, salinan, perangkat}` | `{antrian_cetak: {id, cetak_ulang}}` | `DOKUMEN_TIDAK_DITEMUKAN` | by Sun 20 Dec |
+| `tandai_cetak` | J | D | `{antrian_cetak_id, status: 'dicetak'\|'dibatalkan'}` | `{antrian_cetak}` | `ANTRIAN_TIDAK_DITEMUKAN`, `ANTRIAN_SUDAH_SELESAI` | by Sun 20 Dec |
+| `minta_persetujuan` | J | D | `{jenis_aksi, nota_id, alasan, rincian}`. The database computes `nilai_banding` and `nilai_selisih` from `rincian` (for example the new cart for `koreksi`); the device never sends them | `{permintaan_persetujuan: {id, kedaluwarsa_pada, nilai_banding}}` | `NOTA_TIDAK_DITEMUKAN`, `ALASAN_WAJIB` | by Sun 20 Dec |
+| `putuskan_persetujuan` | S | SV | `{permintaan_id, keputusan: 'disetujui'\|'ditolak', cara: 'pin_di_kasir'\|'ponsel', catatan}`. The approver is `ctx.uid`, verified by the server function. `catatan` is required to approve a `tempo_lewat` request (proposal 5) | `{putusan: {id, sendiri}}` | `ALASAN_WAJIB` (tempo_lewat approved without catatan), `PERSETUJUAN_TIDAK_DITEMUKAN`, `PERSETUJUAN_KEDALUWARSA`, `PERSETUJUAN_SUDAH_DIPUTUSKAN`, `BATAS_PERSETUJUAN_LEWAT` (senior and `nilai_banding > batas_persetujuan_senior`), `PERSETUJUAN_SENDIRI_DILARANG` (senior's own Batalkan of a nota with a tunai payment, or own `kas_keluar` above the limit; any `penyesuaian_stok` not decided by `pemilik`) | by Sun 20 Dec |
+| `koreksi_nota` | J | D | `{nota_id, alasan, persetujuan_id, pengganti: <simpan_nota payload without versi and pembayaran>, selisih: {metode: 'tunai'\|'transfer'\|'tempo', uang_diterima, referensi} \| null}`. The database computes the difference; the device only chooses how it is settled | `{nota_lama: {id, nomor}, nota_baru: <as simpan_nota>, pindahan, selisih: {arah: 'tambah'\|'kembali'\|'nol', jumlah, pembayaran_id}, tugas_coretax}` | `NOTA_TIDAK_DITEMUKAN`, `NOTA_SUDAH_BERAKHIR`, `KOREKSI_SELISIH_TIDAK_VALID`, `PERSETUJUAN_*`, every `simpan_nota` code | by Sun 20 Dec |
+| `batalkan_nota` | J | D | `{nota_id, alasan, persetujuan_id, pengembalian: {metode: 'tunai'\|'transfer', referensi} \| null}` | `{nota: {id, nomor, status: 'dibatalkan'}, pengembalian: {jumlah, pembayaran_id} \| null, tugas_coretax}` | `NOTA_TIDAK_DITEMUKAN`, `NOTA_SUDAH_BERAKHIR`, `PENGEMBALIAN_WAJIB` (paid amount > 0 and `pengembalian` null), `PERSETUJUAN_*`, session codes | by Sun 20 Dec |
+| `simpan_nota_kertas` | J | D | `{nomor_kertas, tanggal_kertas, persetujuan_id, nota: <simpan_nota payload without versi>}` | `{nota}` | `NOMOR_KERTAS_SUDAH_ADA`, `TANGGAL_KERTAS_TIDAK_VALID` (in the future, or before `mulai_jual`), `PERSETUJUAN_*`, every `simpan_nota` code | by Sat 26 Dec |
+| `sesuaikan_stok` | S | D | [rev 3.1: refused `STOK_AWAL_BELUM_DIMUAT` before the store's first stock batch, 4.6 step 4a] `{barang_id, arah: 'tambah'\|'kurang', qty, alasan, biaya_satuan \| null, retur_toqoo: bool (default false; tambah only: goods sold in Toqoo before the first selling day and brought back), persetujuan_id}` (the approval must be decided by `pemilik`). `biaya_satuan` may be sent by `pemilik` only, and only with tambah; otherwise the cost is the newest layer's cost (`BIAYA_TIDAK_DIKETAHUI` warning if none). Reason: only the owner sees cost (proposal 5) | `{mutasi_stok: [{id, qty, terbuka}]}`; `biaya_satuan` and `nilai` are added only when the caller is `pemilik` | `BARANG_TIDAK_DITEMUKAN`, `QTY_TIDAK_VALID`, `ALASAN_WAJIB`, `PERAN_TIDAK_BOLEH {kolom: 'biaya_satuan'}`, `PERSETUJUAN_*` | by Sat 26 Dec |
+| `muat_saldo_awal` | P | TL | `{jenis: 'stok'\|'piutang_awal'\|'modal_awal', nomor_batch, berkas_sha256, tanggal, jumlah_baris, total_nilai, baris: [...]}`. stok rows: `{no, kode_barang, qty, biaya_satuan, tanggal_masuk}` (qty and cost per base unit); piutang rows: `{no, kode_pelanggan, nomor_asal, tanggal_asal, jatuh_tempo, jumlah}`; modal_awal: `baris: [{no: 1, jumlah}]`, which opens the store's first `sesi_kas`. Called only through `jalankan_aksi_pipa` by `tools/muat-saldo-awal.mjs` (below) | `{batch: {id, jumlah_baris, total_qty, total_nilai}}` | `BATCH_SUDAH_DIMUAT`, `TOTAL_KONTROL_BEDA`, `BARIS_TIDAK_VALID` (rincian: row numbers), `BARANG_TOKO_LAIN`, `PELANGGAN_TIDAK_DITEMUKAN`, `SESI_SUDAH_PERNAH_ADA` | by Sat 26 Dec |
 | `simpan_toko` | P | D | `{<toko fields of 2.3.1 except kode>}`, including `batas_ongkir_bebas`, `transfer_aktif`, `tempo_aktif`, `laporan_pemilik_saja` | `{toko}` | `AWALAN_SUDAH_DIPAKAI` | by 13 Dec |
 | `catat_coretax` | P | D | `{nota_id, coretax_nomor, coretax_tanggal, coretax_status}` (typed from Coretax after the owner's or consultant's upload) | `{kejadian_nota: {id}}` | `NOTA_TIDAK_DITEMUKAN`, `NOTA_BUKAN_FAKTUR` (an eceran nota) | about 10 Jan 2027 (before the first monthly Coretax upload) |
-| `tambah_pengaturan_pajak` | P | D | `{<pengaturan_pajak fields of 2.3.2>}` | `{pengaturan_pajak}` | `TANGGAL_BERLAKU_LAMPAU`, `PENGATURAN_PAJAK_TIDAK_DIDUKUNG` | by 13 Dec |
+| `tambah_pengaturan_pajak` | P | D | `{<pengaturan_pajak fields of 2.3.2>}`; rev 3.1: `berlaku_surut` (default false), with `persetujuan_id` and `alasan` when true (3.1 "Back-dated row") | `{pengaturan_pajak}`; with `berlaku_surut`: `perlu_keputusan: [{pembelian_id \| pembagian_ongkir_id, nomor, tanggal_nota}]` | `TANGGAL_BERLAKU_LAMPAU`, `PENGATURAN_PAJAK_TIDAK_DIDUKUNG`, `PENGATURAN_SURUT_TIDAK_BOLEH`, `PERSETUJUAN_*` | by 13 Dec (back-dated rows by Sun 20 Dec) |
 | `simpan_barang` | P | D | `{barang: {id \| null, kode, nama, …}, satuan: [{id \| null, satuan, isi, kode_satuan_djp, urutan, aktif}], kode_toqoo: [..]}` | `{barang, satuan}` | `KODE_SUDAH_DIPAKAI`, `SATUAN_DASAR_WAJIB_ISI_1`, `SATUAN_DASAR_TERKUNCI` | by 13 Dec |
 | `ubah_harga` | P | D | `{harga: [{satuan_jual_id, tingkat, harga \| null}]}` | `{harga: [{id}]}` | `SATUAN_TIDAK_VALID`, `HARGA_STANDAR_WAJIB` | by 13 Dec |
 | `impor_barang` | P | D | `{batch_impor, barang: [sheet Barang rows, keys a..l by column letter, plus baris (sheet row number)], satuan_harga: [sheet Satuan & Harga rows, keys a..g, plus baris]}` (parsed by the web app; the formula columns are not sent; rules below) | `{laporan: {barang_baru, barang_diubah, satuan_baru, harga_baru, kode_toqoo_dipindah, peringatan: [{baris, pesan}]}}` | `IMPOR_ADA_GALAT` (rincian: every row error; nothing is saved) | by 13 Dec |
@@ -1627,9 +2205,43 @@ Route sets: **D** = `A, B, C, T` (device routes plus tests). **SV** = `S, T` (se
 | `ubah_keanggotaan` | P | D | `{pengguna_uid, peran, aktif}` (on `p_toko`) | `{keanggotaan}` | `PEMILIK_TERAKHIR` | by 13 Dec |
 | `simpan_pengguna` | P | SV | `{uid, nama, aktif}` (after the server function created the Auth account) | `{pengguna}` | — | by 13 Dec (PIN phase) |
 | `simpan_keranjang` | J in **each** store | D | `{keranjang_id, bagian: [{toko_id, <simpan_nota payload without versi>}] (exactly 2, different stores)}` | `{nota: [<nota>, <nota>]}` | `KERANJANG_TIDAK_VALID`, every `simpan_nota` code with `rincian.toko_id` | from 1 Feb 2027 |
+| `simpan_supplier` [rev 3] | P | D | `{supplier: {id \| null, nama, npwp, pkp, alamat, telepon, tempo_hari, harga_termasuk_ppn, ekspedisi, catatan, aktif}}` | `{supplier, barang_ditautkan}` | `NAMA_SUPPLIER_SUDAH_ADA`, `NPWP_TIDAK_VALID`, `SUPPLIER_TIDAK_DITEMUKAN` | by Sun 20 Dec (4.6) |
+| `simpan_syarat_supplier` [rev 3] | P | D | `{supplier_id, tempo_hari, catatan}` | `{syarat}` | `SUPPLIER_TIDAK_DITEMUKAN` | by Sun 20 Dec |
+| `impor_supplier` [rev 3] | P | D | `{batch_impor, supplier: [sheet Supplier rows, keys a..i, plus baris]}` (rev 3.1: column I is sent for the example-row rule only, never stored) | `{laporan: {supplier_baru, supplier_diubah, barang_ditautkan, mirip, npwp_15, telepon_angka, tidak_ada_di_berkas, barang_belum_cocok, peringatan}}` | `IMPOR_ADA_GALAT` (row codes `BARIS_CONTOH`, `NAMA_SUPPLIER_GANDA`, `NPWP_TIDAK_VALID`, `NPWP_SEBAGAI_ANGKA`) | by Sun 20 Dec |
+| `simpan_pembelian` [rev 3] | P (S with an owner's approval when `pembelian_oleh_senior`, 4.6 Roles) | D | 4.6 | `{pembelian, penyelesaian, faktur_masukan_id, pembayaran_supplier_id}` | 4.6 | by Sun 20 Dec (**full**, 4.6) |
+| `catat_faktur_masukan` [rev 3] | P (S when `pembelian_oleh_senior`) | D | `{pembelian_id \| pembagian_ongkir_id, jenis, nomor_faktur, tanggal_faktur, dpp, ppn, npwp_penjual \| null, alasan}` | `{faktur_masukan: {id, dapat_dikreditkan}}`; warnings `PKP_TANGGAL_BEDA`, `PPN_FAKTUR_BEDA`, `NPWP_SUPPLIER_DIPERBARUI`, `NPWP_FAKTUR_BEDA` | `FAKTUR_SUDAH_DITERIMA`, `FAKTUR_BELUM_DITERIMA`, `FAKTUR_SUPPLIER_NON_PKP`, `PEMBELIAN_SUDAH_DIBALIK`, `ALASAN_WAJIB` | by Sun 20 Dec |
+| `koreksi_pembelian` [rev 3] | P | D | `{pembelian_id, alasan, persetujuan_id, pengganti}` | `{pembelian_lama, pembelian_baru, pindahan, kredit_supplier}` | `PEMBELIAN_SUDAH_DIBALIK`, `PEMBELIAN_ADA_ONGKIR`, `KOREKSI_SUPPLIER_BEDA`, `PERSETUJUAN_*`, every `simpan_pembelian` code | by Sun 20 Dec |
+| `batalkan_pembelian` [rev 3] | P | D | `{pembelian_id, alasan, persetujuan_id}` | `{pembelian, pembalikan_id, kredit_supplier}` | `PEMBELIAN_TIDAK_DITEMUKAN`, `PEMBELIAN_SUDAH_DIBALIK`, `PEMBELIAN_ADA_ONGKIR`, `PERSETUJUAN_*` | by Sun 20 Dec |
+| `simpan_pembagian_ongkir` [rev 3] | P (S with an owner's approval when `pembelian_oleh_senior`) | D | 4.6 | `{pembagian_ongkir}` | `SUPPLIER_BUKAN_EKSPEDISI`, `TAGIHAN_ONGKIR_GANDA`, `DOKUMEN_ADA_DI_TOKO_LAIN`, `STOK_AWAL_BELUM_DIMUAT`, `ONGKIR_TOKO_LAIN`, `VOLUME_BARANG_KOSONG`, `PEMBELIAN_SUDAH_DIBALIK`, payment codes | by Sun 20 Dec |
+| `batalkan_pembagian_ongkir` [rev 3] | P | D | `{pembagian_ongkir_id, alasan, persetujuan_id}` | `{pembagian_ongkir: {id, status: 'dibalik'}, kredit_supplier}` | `PEMBAGIAN_ONGKIR_TIDAK_DITEMUKAN`, `PEMBAGIAN_ONGKIR_SUDAH_DIBALIK`, `PERSETUJUAN_*` | by Sun 20 Dec |
+| `kaitkan_kas_pembelian` [rev 3] | P | D | `{mutasi_uang_id, pembelian_id \| pembagian_ongkir_id, jumlah}` | `{alokasi: {id, sisa_sesudah}}` | `KAS_BUKAN_PEMBELIAN_TUNAI`, `KAS_SUDAH_DIKAITKAN`, `BAYAR_LEBIH_DARI_SISA`, `TAGIHAN_TIDAK_DITEMUKAN` | by Sun 20 Dec |
+| `bayar_supplier` [rev 3] | P (S with an owner's approval when `pembelian_oleh_senior`) | D | 4.8 | `{pembayaran_supplier, mutasi_uang_id, tagihan}` | `BAYAR_ALOKASI_TIDAK_SAMA`, `BAYAR_LEBIH_DARI_SISA`, `KREDIT_TIDAK_CUKUP`, `TAGIHAN_TIDAK_DITEMUKAN`, session codes | by Sun 20 Dec |
+| `batalkan_pembayaran_supplier` [rev 3] | P | D | `{pembayaran_supplier_id, alasan, persetujuan_id, tarik: [{pembelian_id \| pembagian_ongkir_id, jumlah}] \| null}` (rev 3.1, 4.8) | `{pembayaran_supplier: {id, status: 'dibalik'}, tagihan: [{id, sisa_sesudah}]}` | `PEMBAYARAN_SUPPLIER_TIDAK_DITEMUKAN`, `PEMBAYARAN_SUPPLIER_SUDAH_DIBALIK`, `PEMBAYARAN_SUDAH_DIPINDAH`, `TARIK_TIDAK_SAMA`, `TARIK_LEBIH_DARI_KREDIT`, `TAGIHAN_TIDAK_DITEMUKAN`, `PERSETUJUAN_*`, session codes | by Sun 20 Dec |
+| `mulai_opname` [rev 3] | P | D | `{jenis, lengkap, area, judul, catatan}` | `{stok_opname}` | `OPNAME_MASIH_TERBUKA`, `OPNAME_AWAL_ADA_STOK`, `AREA_TIDAK_VALID` | by Sun 27 Dec (4.9) |
+| `buat_tautan_hitung` [rev 3] | P | SV | `{stok_opname_id, nama_penghitung, area, hitung_ulang, ikat_ponsel, kode_hash, berlaku_sampai}` (filled by the signed-in `buatTautanHitung` function through `BuatTautanServer`, 7.6) | `{tautan_hitung}` (no code) | `OPNAME_TIDAK_TERBUKA`, `TAUTAN_AREA_BENTROK`, `TAUTAN_TERLALU_BANYAK`, `AREA_TIDAK_VALID` | by Sun 27 Dec |
+| `tarik_tautan_hitung` [rev 3] | P | D | `{tautan_hitung_id}` | `{tautan_hitung: {id, ditarik_pada}}` | `TAUTAN_TIDAK_DITEMUKAN`, `TAUTAN_SUDAH_DITARIK` | by Sun 27 Dec |
+| `buka_tautan_hitung` [rev 3] | the link (no role) | H | `{tautan_hitung_id, perangkat_hash}` (filled by the function; a fresh request key on every open, 7.6) | `{tautan}` | `TAUTAN_TIDAK_BERLAKU`, `TAUTAN_KEDALUWARSA`, `TAUTAN_SUDAH_DIPAKAI`, `TAUTAN_PERANGKAT_LAIN` (only when `ikat_ponsel`) | by Sun 27 Dec |
+| `kirim_hitung` [rev 3] | the link (no role) | H | `{tautan_hitung_id, perangkat_hash, waktu_kirim_ponsel, baris}` | `{tautan_hitung_id, jumlah_baris, diterima_pada}` | the four link codes, `BARIS_HITUNG_TERLALU_BANYAK`, `BARIS_HITUNG_AREA_LAIN`, `BARANG_TOKO_LAIN`, `SATUAN_TIDAK_VALID`, `QTY_HARUS_BULAT` | by Sun 27 Dec |
+| `tutup_hitung_opname` [rev 3] | P | D | `{stok_opname_id, buka_lagi}` | `{stok_opname: {id, status}}` | `OPNAME_TIDAK_DITEMUKAN`, `OPNAME_TIDAK_TERBUKA`, `OPNAME_SUDAH_SELESAI` | by Sun 27 Dec |
+| `setujui_opname` [rev 3] | P | D | `{stok_opname_id, tidak_dihitung, catatan}` | `{stok_opname, ringkasan, hasil}` | `OPNAME_BELUM_DITUTUP`, `OPNAME_SUDAH_SELESAI`, `OPNAME_KOSONG`, `OPNAME_BELUM_LENGKAP` | by Sun 27 Dec |
+| `batalkan_opname` [rev 3] | P | D | `{stok_opname_id, alasan}` | `{stok_opname: {id, status: 'dibatalkan'}}` | `OPNAME_SUDAH_SELESAI`, `ALASAN_WAJIB` | by Sun 27 Dec |
+| `simpan_kategori_biaya` [rev 3] | P | D | `{kategori: {id \| null, nama, urutan, aktif}}` | `{kategori_biaya}` | `KATEGORI_SUDAH_ADA`, `KATEGORI_TIDAK_DITEMUKAN` | Phase 3 (Biaya screen, about Mon 22 Feb) |
+| `tandai_kategori_biaya` [rev 3] | P | D | `{mutasi_uang_id, kategori_biaya_id \| null}` | `{kategori_mutasi_uang: {id}}` | `MUTASI_BUKAN_BIAYA`, `KATEGORI_TIDAK_DITEMUKAN` | Phase 3 |
+| `putuskan_ppn_masukan` [rev 3.1] | P | D | `{pembelian_id \| pembagian_ongkir_id, jenis: 'dibebankan'\|'dikreditkan'\|'pembalikan', keputusan_id (pembalikan only), alasan}` (4.6) | `{keputusan_ppn_masukan: {id, jumlah, kredit_efektif}}` | `PEMBELIAN_TIDAK_DITEMUKAN`, `PEMBAGIAN_ONGKIR_TIDAK_DITEMUKAN`, `KEPUTUSAN_PPN_SUDAH_ADA`, `KEPUTUSAN_PPN_TIDAK_SESUAI`, `KEPUTUSAN_TIDAK_DITEMUKAN`, `ALASAN_WAJIB` | by Sun 20 Dec |
 
 Notes on the signature-only actions:
-- **Approval use (21–23 Dec).** Each approval-dependent option takes an approval id. The helper `_pakai_persetujuan(ctx, p_id, p_jenis_aksi, p_nilai_banding)` checks:
+- **`simpan_keranjang` and the envelope store** (checked 6 Dec, rev 3). The envelope's `p_toko` must be one of the two `bagian` stores (else `KERANJANG_TIDAK_VALID`); it is only the store under which `permintaan_aksi` and `JawabanAksi` find the request. The body:
+  1. reads both parts; exactly two, different stores, each a store the caller belongs to;
+  2. runs `_cek_pemanggil(ctx, bagian.toko_id)` for **each** part (roles J in each store; `BUKAN_ANGGOTA` / `PERAN_TIDAK_BOLEH` carry `rincian.toko_id`);
+  3. takes both store locks in ascending `toko_id` (4.3);
+  4. calls `_simpan_satu_nota(ctx, bagian.toko_id, bagian, {keranjang_id})` per part in ascending `toko_id`. Each part gets its own number from its own store's counter and prefix (`penghitung_nota (toko_id, tanggal)`; prefixes differ by `AWALAN_SUDAH_DIPAKAI`, so a number is never shared between stores), its own tax settings, its own customer terms and its own drawer;
+  5. any refusal in either part refuses the whole cart (the inner subtransaction, 4.2): both notas or none. `nota_toko_kunci_uidx` is per store, so both notas carry the same `kunci_perangkat`; `nota_toko_keranjang_uidx` stops a second nota of the same cart in one store.
+
+  The Kasir screen therefore loads `KatalogKasir` for **every** store the user is a member of (one call per store) and splits the cart by `barang.toko_id`; nothing in the cart decides an item's store but the item itself (hard rule). Until 1 Feb 2027 (CV first, 9A-2) the screen sends `simpan_nota` only.
+- **Numbering per store** (checked 6 Dec): `_nomor_nota_berikut(toko, ctx.tanggal, toko.awalan_nota, …)` keys the counter by store and WIB date, inside the store lock, after every check; a Koreksi replacement takes `<old>-K…` of its own store; a paper nota keeps the paper number, unique per store (`nota_toko_nomor_uidx`). No other routine in rev 3 uses the nota counter: purchases keep the supplier's own number (`pembelian.nomor_nota`, unique per store and supplier while not reversed), and counts, links and payments have ids only.
+- **Approval kinds (rev 3):** `permintaan_persetujuan.jenis_aksi` adds `koreksi_pembelian`, `batalkan_pembelian`, `batalkan_pembagian_ongkir`, `batalkan_pembayaran_supplier`; `minta_persetujuan` takes `rujukan_id` (the purchase, freight bill or payment) instead of `nota_id` for these kinds, and `nilai_banding` is computed from that record (4.6, 4.8). Rev 3.1 adds `pembelian`, `pembagian_ongkir` and `bayar_supplier` (a senior's entry when `pembelian_oleh_senior`, 4.6 Roles; `rincian` carries the whole payload the senior will send, `nilai_banding` its total, computed by the database) and `pajak_surut` (3.1). Only `pemilik` may decide any of them (`PERSETUJUAN_SENDIRI_DILARANG` / `BATAS_PERSETUJUAN_LEWAT` never apply because a senior cannot decide them at all: `PERAN_TIDAK_BOLEH`).
+- **Route sets (rev 3):** **H** = `H, T`: the count-link server function (7.6) and tests. `_jalur_boleh` for the two H actions is H only; `_peran_boleh` is not consulted for them (`_cek_tautan` replaces `_cek_pemanggil`, 4.9).
+- **Approval use (by Sun 20 Dec).** Each approval-dependent option takes an approval id. The helper `_pakai_persetujuan(ctx, p_id, p_jenis_aksi, p_nilai_banding)` checks:
   - the `minta` row exists in this store, with this `jenis_aksi`;
   - a `putusan` row says `disetujui`;
   - not expired;
@@ -1642,7 +2254,7 @@ Notes on the signature-only actions:
   - Dated the day they are made (`ctx.tanggal`). Cash moves only through the session open that day (`SESI_KAS_BELUM_DIBUKA`, `SESI_KAS_HARI_LALU`).
   - The store lock is taken first (4.3 order). A second Koreksi or Batalkan of the same nota waits on it, then reads the first one's `kejadian_nota` row and gets `NOTA_SUDAH_BERAKHIR` (under REPEATABLE READ it fails with 40001 instead and the resend gets that code, 4.2). `kejadian_nota_nota_akhir_uidx` is the last guard.
   - The old nota gets `kejadian_nota` (`diganti` or `dibatalkan`, `nota_akhir` = old id, `alasan`, `persetujuan_id`).
-  - Its stock comes back through reversing movements (`membalik_mutasi_id`), back into the original layers. An open movement is reversed as an open movement.
+  - Its stock comes back through reversing movements (`membalik_mutasi_id`), back into the original layers, at each layer's **effective cost now** (`_kembali_ke_lapisan`, 4.7) [rev 3]. An open movement is reversed as an open movement, after its settlements are undone (`_balik_terbuka`, 4.7). Then `_selesaikan_stok_minus` runs for each item, because the returned stock may cover another sale's open quantity.
   - **Coretax task.** If the old nota has a `coretax` row (its faktur was already uploaded), a `tugas_coretax` row is added on the old nota with `coretax_status` `'perlu_pengganti'` (Koreksi) or `'perlu_pembatalan'` (Batalkan); `data.tugas_coretax` is then true and the owner's Coretax list shows it until done (2.3.17). A nota without a `coretax` row needs no task: an ended nota is left out of the monthly Coretax list.
   - The senior limit and self-approval rules of `putuskan_persetujuan` apply through the approval.
 - **Koreksi money** (`koreksi_nota`). `pengganti` carries no `pembayaran`; the database settles the money:
@@ -1685,6 +2297,314 @@ Notes on the signature-only actions:
   - computes `jumlah_baris`, `total_nilai` and `berkas_sha256`, then calls the action once per batch. The three control totals are compared with the count sheets and with Toqoo's report before the store's first nota (11.2).
 - **The senior limit.** It is compared with `nilai_banding`: for Koreksi, the larger of the old and new totals (9B default); for Batalkan, manual price, discount, cheaper tier, tempo override and paper nota, the nota total; for cash out, the amount.
 - **`pasang_awal(p_uid text, p_nama text, p_toko jsonb) RETURNS jsonb`** is a bootstrap function, not an action. The pipeline tool runs it once, as the migration role. It refuses if any `pengguna` row exists. Inside `pos.rutin = 'pasang_awal'` it creates the store rows (`laporan_pemilik_saja` true for `TOKO2`, false for `CV`), the owner's `pengguna`, and a `pemilik` membership in each store. No connector operation may reference it (lint, 10.2).
+
+### 4.6 Supplier and Pembelian [rev 3]
+
+Roles: every action in 4.6–4.9 is role **P** (`pemilik`): "Entering a purchase, reversing one, paying a supplier" and "Starting a stock count, making its links, approving its result" are owner only (proposal 5, 9B-24). The count-link actions of jalur H have no role: the link is the permission (4.9).
+
+**The senior path (9B-24: "If you name the senior cashier, they enter and you approve")** [rev 3.1, review R-F4]. It is the store setting `toko.pembelian_oleh_senior` (false until the owner says otherwise), not a code change:
+- With it on, `_peran_boleh` accepts `kasir_senior` for `simpan_pembelian`, `simpan_pembagian_ongkir`, `bayar_supplier` and `catat_faktur_masukan`. The first three then require `persetujuan_id` of kind `pembelian` / `pembagian_ongkir` / `bayar_supplier`, decided by `pemilik` (at the counter with the PIN or from the phone), whose `rincian` equals the payload being sent (`_pakai_persetujuan` compares them; `PERSETUJUAN_TIDAK_COCOK` otherwise) and whose `nilai_banding` is the total the database computed. So nothing a senior enters moves stock, debt or money until the owner has approved exactly that entry. `catat_faktur_masukan` needs no approval: it records a document received, and it changes no cost. `pemilik` itself never needs these approvals.
+- Reversals, `kaitkan_kas_pembelian`, `putuskan_ppn_masukan`, `simpan_supplier`, `impor_supplier` and every count action stay **P**.
+- Reads: with the setting on, the `pembelian` read class (8.1) admits the senior on that store: Supplier, Pembelian, freight, `KasPembelianTunai`, `TagihanSupplier`, Laporan pembelian and Laporan hutang. **The senior then sees purchase cost** (prices before PPN, freight shares and modal); the owner is told so when switching it on (12.4 #20). Stock value, margin and every other `…Nilai` view stay pemilik only.
+
+Every action here takes the store lock right after its payload checks and follows the 4.3 lock order; every dated row it writes is dated `ctx.tanggal` (the posting date), while the supplier's own dates are stored as typed document facts and never decide a posting date (section 9). Each calls `_cek_masa_terbuka(toko, ctx.tanggal)` after the lock: a no-op returning nothing until the Phase 3 month lock exists.
+
+**`simpan_supplier`** — payload `{supplier: {id | null, nama, npwp, pkp, alamat, telepon, tempo_hari, harga_termasuk_ppn, ekspedisi, catatan, aktif}}`. Global record, so the envelope store `p_toko` only decides the caller check (the caller must be `pemilik` in that store) and the audit store.
+1. `_cek_pemanggil(ctx)`; payload readers: `nama` 1..100 after the U+0020 fold of 2.3.29; `npwp` digits after removing `.`, `-`, U+0020 and U+00A0, `^[0-9]{15,16}$` else `NPWP_TIDAK_VALID`; `pkp`, `harga_termasuk_ppn` true/false/null; `tempo_hari` 0..365 (null on insert = 0); `ekspedisi` (null on insert = false); `aktif` (insert: true).
+2. Locks [rev 3.1, review R-E13]: both store locks in ascending `toko.id` (step 5 writes `barang` rows of both stores, which the 4.3 rule puts under their store locks), then the global supplier lock `pg_advisory_xact_lock(7103, 0)` (supplier names are global; one writer at a time) [Builder decision] Reason: `nama_kunci` uniqueness must be checked before the insert to give a readable refusal; `supplier_nama_kunci_uidx` is the backstop. The order (stores ascending, then 7103) is the one every action that takes 7103 follows (4.7 lock order).
+3. Another row with the same `nama_kunci` → `NAMA_SUPPLIER_SUDAH_ADA {supplier_id}`. A name equal to another only after folding every Unicode space (U+00A0, U+2007, U+202F, tabs) → warning `NAMA_SUPPLIER_MIRIP {supplier_id, nama}`.
+4. Insert or update (`diubah_*`). A 15-digit `npwp` gives the warning `NPWP_15_DIGIT` (never padded).
+5. **Barang K link:** every `barang` with `supplier_utama_id IS NULL AND _nama_kunci(supplier_utama_tertunda) = nama_kunci` gets `supplier_utama_id` set and `supplier_utama_tertunda` NULL (both stores; it is a reference, not a sale or a purchase). `data.barang_ditautkan` = how many.
+6. `_audit` with the full row (store `p_toko`). Answer `{supplier, barang_ditautkan}`.
+- Switched off, never deleted: `aktif false` keeps every purchase and debt; an inactive supplier cannot get new purchases or freight bills (`SUPPLIER_NONAKTIF`) but can still be paid (old debt).
+
+**`simpan_syarat_supplier`** — `{supplier_id, tempo_hari, catatan}` on `p_toko`; upsert of `syarat_supplier_toko (supplier, p_toko)`. Codes `SUPPLIER_TIDAK_DITEMUKAN`. `tempo_hari = null` is refused; to fall back to the shared terms the owner types the shared value [Builder decision] Reason: no deletes, and the row is mutable.
+
+**`impor_supplier`** — `{batch_impor, supplier: [sheet Supplier rows, keys a..i, plus baris]}`; column I (Catatan) is sent only for the example-row rule and is never stored (the app's `catatan` is typed in the app), column J (Cek) is not sent [rev 3.1, reviews R-F6/R-E16]. Locks as `simpan_supplier` step 2 (both stores, then 7103), held for the whole import. Rules (templates notes, sheet Supplier), all or nothing like 4.5 "Imports" (`IMPOR_ADA_GALAT`, `rincian.baris: [{lembar, baris, kolom, kode, pesan}]`):
+- blank rows skipped (columns A–H all blank; I alone does not make a row); example rows refused (`BARIS_CONTOH`): Nama starting with `CONTOH` (case-insensitive after trim), **or** Catatan (I) containing the exact text `CONTOH - hapus`, the same exact-marker rule as 4.5 "Imports" (a note that merely contains "contoh" is not an example row);
+- A: the U+0020 fold, 1..100; the key is `nama_kunci`; a key twice in the file is a row error (`NAMA_SUPPLIER_GANDA`); two names equal only after folding other whitespace are both loaded and listed in `laporan.mirip`;
+- B: a JSON number is refused (`NPWP_SEBAGAI_ANGKA`: "retype it as text"); otherwise digits only, 15 or 16, never padded; 15-digit numbers listed in `laporan.npwp_15`;
+- C, G: Ya/Tidak (any case, after trimming U+0020 **and U+00A0** at both ends, templates notes) → true/false; empty → NULL ("not known yet", never turned into false);
+- D ≤ 200; E ≤ 40, a number stored as its digits and listed in `laporan.telepon_angka`;
+- F whole 0..365; H Ya/Tidak (trimmed as C), empty = false;
+- on a re-run an **empty cell keeps the stored value**; `aktif` is set true on insert only and never changed; a stored supplier missing from the file is listed in `laporan.tidak_ada_di_berkas`, never switched off;
+- after the upsert, step 5 of `simpan_supplier` links pending Barang K names; `laporan.barang_belum_cocok` lists the `supplier_utama_tertunda` names still unmatched.
+- Answer `{laporan: {supplier_baru, supplier_diubah, barang_ditautkan, mirip, npwp_15, telepon_angka, tidak_ada_di_berkas, barang_belum_cocok, peringatan}}`.
+- `impor_barang` (4.5) column K: under its store lock it also takes the supplier lock `(7103, 0)` before matching [rev 3.1, review R-E13: a supplier created at the same moment is then either seen or waits], then `_nama_kunci(K)` matched to `supplier.nama_kunci`; a match sets `supplier_utama_id` (and clears `supplier_utama_tertunda`); no match keeps the item, stores the typed name in `supplier_utama_tertunda` and lists it in `laporan.supplier_belum_cocok`; an empty K keeps the stored link (templates notes, sheet Barang K).
+
+**`simpan_pembelian`** (full). Payload (versi 1):
+```json
+{ "versi": 1, "supplier_id": "…", "supplier_pkp": null,
+  "nomor_nota": "INV/BT/2701/0042", "tanggal_nota": "2027-01-04", "tanggal_terima": "2027-01-05",
+  "cara_bayar": "tempo", "jatuh_tempo": null, "harga_termasuk_ppn": true,
+  "baris": [ { "barang_id": "…", "satuan_jual_id": "…", "qty": "80", "harga_satuan": 209000 } ],
+  "total_tampil": 34820000,
+  "faktur": null, "kas_tunai": [], "bayar": null, "catatan": null }
+```
+| Field | Rule |
+|---|---|
+| `supplier_id` | uuid, required |
+| `supplier_pkp` | bool or null; required when `supplier.pkp IS NULL` (the screen asks), ignored otherwise |
+| `nomor_nota` | 1..60 as printed |
+| `tanggal_nota`, `tanggal_terima` | `YYYY-MM-DD`; document facts |
+| `cara_bayar` | `'tunai'\|'tempo'` |
+| `jatuh_tempo` | date or null (tempo only; null = `tanggal_nota` + terms) |
+| `harga_termasuk_ppn` | bool, required (the screen pre-fills `supplier.harga_termasuk_ppn`) |
+| `baris` | 1..150; `qty` as `_m_qty`; `harga_satuan` int 0..9e12 per unit bought |
+| `total_tampil` | int: the payable total the screen showed |
+| `faktur` | null or `{nomor_faktur, tanggal_faktur, dpp, ppn}` (as `catat_faktur_masukan`) |
+| `kas_tunai` | array of `{mutasi_uang_id, jumlah}`: counter cash already paid for these goods (as `kaitkan_kas_pembelian`) |
+| `bayar` | null or `{tempat, jumlah, referensi}`: paid now (as `bayar_supplier`, allocated to this purchase) |
+| `dokumen_lain_dikonfirmasi` | bool, default false [rev 3.1]: `pemilik` only; confirms that a document with the same number in the other store is a different document (step 6) |
+| `persetujuan_id` | uuid or null [rev 3.1]: required when the caller is `kasir_senior` (4.6 Roles) |
+
+Steps (fixed order):
+1. `_cek_pemanggil(ctx)` (P, or S when `pembelian_oleh_senior`). 2. `_m_versi`, readers (labels `baris[3].qty`). 3. `_kunci_toko(toko)`. 4. `_cek_masa_terbuka(toko, ctx.tanggal)`.
+4a. **Store started** [rev 3.1, review R-F8]: the store has a `batch_saldo_awal` of `jenis 'stok'` → else `STOK_AWAL_BELUM_DIMUAT`. Goods bought before a store's opening load are in Toqoo's stock and arrive in the app through that load (the CV's on 1 Jan, store 2's on Sun 31 Jan, 11.2); entering them as a purchase too would count them twice, and its movements would make store 2's end-of-January opening count impossible (`OPNAME_AWAL_ADA_STOK`). The same check guards `simpan_pembagian_ongkir` and `sesuaikan_stok`.
+5. **Supplier:** exists (`SUPPLIER_TIDAK_DITEMUKAN`), `aktif` (`SUPPLIER_NONAKTIF`). `v_pkp_sup := coalesce(supplier.pkp, m.supplier_pkp)`; NULL → `SUPPLIER_PKP_BELUM_DIKETAHUI`. When `supplier.pkp` was NULL the answer is written to the supplier (`diubah_*`, audit) in step 13 [Builder decision] Reason: the templates allow "not known yet"; the first purchase is where the owner learns it. [rev 3.1, review R-E13] The write is `UPDATE supplier SET pkp = $x … WHERE id = $id AND pkp IS NULL`; if it changes no row, the row is re-read, and a stored value different from the answer refuses the whole purchase with `SUPPLIER_PKP_BERUBAH {pkp}` (the other store answered first; the screen reloads the supplier).
+5a. **Senior entry:** caller `kasir_senior` → `_pakai_persetujuan(ctx, m.persetujuan_id, 'pembelian', total)` after step 10, comparing the approval's `rincian` with this payload (4.6 Roles).
+6. **Duplicate:** a purchase of this store and supplier with `jenis 'pembelian'`, the same `nomor_nota_kunci` and no reversal → `PEMBELIAN_GANDA {pembelian_id, tanggal}`. A reversed purchase does not count, so a wrongly entered invoice can be entered again. [rev 3.1, review R-F1] **The other store:** an active purchase of the **other** store from the same supplier with the same `nomor_nota_kunci` → `DOKUMEN_ADA_DI_TOKO_LAIN {toko_kode, tanggal}` (no amounts: the caller may not read the other store). One supplier document is one store's document; an invoice addressed to the CV that lists store 2's goods is not entered in either store until the supplier reissues it per store (12.4 #17). Only when the two really are different documents that share a number may `pemilik` send `dokumen_lain_dikonfirmasi true`: the purchase is saved with the warning `DOKUMEN_ADA_DI_TOKO_LAIN` and the audit row records the confirmation; a senior's entry cannot carry it.
+7. **Dates:** `tanggal_nota <= ctx.tanggal`, `tanggal_terima <= ctx.tanggal`, `tanggal_terima >= tanggal_nota − 31`, `tanggal_nota >= ctx.tanggal − 366` → else `TANGGAL_DOKUMEN_TIDAK_VALID {kolom}`.
+8. **Tax parameters** (3.7): `v_aturan := _pengaturan_pajak_berlaku(toko, tanggal_nota)`, or the store's earliest row when the invoice predates every row; none at all → `PENGATURAN_PAJAK_TIDAK_ADA`. `pkp_pembeli := coalesce(_pengaturan_pajak_berlaku(toko, tanggal_nota).pkp, false)`. Never a store code: the CV is PKP only from the `berlaku_mulai` of a `pkp true` row (owner's note of 6 Dec: akta, NPWP and PKP still in progress; 3.1).
+9. **Lines**, `i` = 1..n: `barang` exists, `barang.toko_id = toko` → else `BARANG_TOKO_LAIN {baris: i, kode, toko_pemilik}` (a purchase is never booked on the other store's goods, hard rule); `satuan_jual` belongs to the item → else `SATUAN_TIDAK_VALID`; whole quantities while `qty_pecahan_boleh = false` (`QTY_HARUS_BULAT`); `qty_dasar = qty × isi` exact to 3 decimals. An inactive item may be bought (it may be switched on again) and gives the warning `BARANG_NONAKTIF`.
+10. **Compute** with `hitung_pembelian(...)` (`0100_hitung.sql` ≡ `packages/hitung/src/pembelian.ts`, 3.7): per line `jumlah`, `harga_jual`, `dpp_nilai_lain`, `ppn`, `pembulatan`, `dasar_biaya`, `biaya_satuan`, `pembulatan_nilai`; header sums. `total <= 0` → `TOTAL_TIDAK_VALID`. `total_tampil <> total` → `TOTAL_BEDA {total, total_tampil, baris: [{no_baris, jumlah, ppn}]}`.
+11. **Due date:** tunai → `tanggal_nota`; tempo → `coalesce(m.jatuh_tempo, tanggal_nota + coalesce(syarat_supplier_toko.tempo_hari, supplier.tempo_hari))`; `< tanggal_nota` → `TANGGAL_DOKUMEN_TIDAK_VALID {kolom: 'jatuh_tempo'}`.
+12. **Attachments checked before any write:** `faktur` as `catat_faktur_masukan` steps 4–5; each `kas_tunai` entry as `kaitkan_kas_pembelian` steps 3–5, with the bill's remaining amount = `total` minus the entries before it; `bayar` as `bayar_supplier` step 4 (session for `laci`), its amount ≤ what is left. Over → `BAYAR_LEBIH_DARI_SISA`.
+13. **Write:** `pembelian` row (`jenis 'pembelian'`, `tanggal = ctx.tanggal`, `kunci_perangkat = ctx.kunci`, snapshots `supplier_pkp`, `pkp_pembeli`, `ppn_dapat_dikreditkan`, `pengaturan_pajak_id`); the supplier's PKP answer (step 5).
+14. **Lines and layers**, in line order: `v_l := _buat_lapisan(ctx, barang, qty_dasar, biaya_satuan, 'pembelian')`, then the `baris_pembelian` row with `lapisan_stok_id = v_l`, then `_mutasi_masuk(ctx, v_l, 'pembelian', {"baris_pembelian_id": <line id>})` (4.7). The order follows the references: the line points to its layer, the movement to both.
+15. **Settle sales below zero:** `_selesaikan_stok_minus(ctx, barang_id)` for each distinct item, in ascending `barang_id` (lock order 4.3 step 4). Collect `{barang_id, qty, nilai_hpp}`; warning `STOK_MINUS_DISELESAIKAN` when any.
+16. **Attachments written:** `faktur_masukan`; `alokasi_utang_supplier` rows `sumber 'kas_tunai'`; for `bayar`, one `pembayaran_supplier` + its `mutasi_uang 'bayar_supplier'` + one allocation.
+17. `cara_bayar 'tunai'` and nothing paid or attached → warning `PEMBELIAN_TUNAI_BELUM_DIBAYAR` (the debt stays open until a cash-out is attached or a payment made: nothing is assumed paid).
+18. `_audit(ctx, toko, 'pembelian', id, NULL, {supplier_id, nomor_nota, total, ppn, dasar_biaya, jumlah_baris})`.
+19. Answer `{pembelian: {id, nomor_nota, tanggal, jatuh_tempo, harga_jual, ppn, pembulatan_pajak, total, dasar_biaya, nilai_stok, pembulatan_nilai, ppn_dapat_dikreditkan, sisa_utang, baris: [{id, no_baris, lapisan_stok_id, qty_dasar, biaya_satuan}]}, penyelesaian: [...], faktur_masukan_id, pembayaran_supplier_id}`.
+
+Refusal codes: `SUPPLIER_TIDAK_DITEMUKAN`, `SUPPLIER_NONAKTIF`, `SUPPLIER_PKP_BELUM_DIKETAHUI`, `PEMBELIAN_GANDA`, `TANGGAL_DOKUMEN_TIDAK_VALID`, `PENGATURAN_PAJAK_TIDAK_ADA`, `BARANG_TIDAK_DITEMUKAN`, `BARANG_TOKO_LAIN`, `SATUAN_TIDAK_VALID`, `QTY_HARUS_BULAT`, `QTY_TIDAK_VALID`, `TOTAL_TIDAK_VALID`, `TOTAL_BEDA`, `BAYAR_LEBIH_DARI_SISA`, the faktur, cash-link and payment codes below, and the session codes for `bayar.tempat 'laci'`.
+
+**`catat_faktur_masukan`** — `{pembelian_id | pembagian_ongkir_id (exactly one), jenis: 'diterima' | 'dibatalkan', nomor_faktur, tanggal_faktur, dpp, ppn, alasan}`.
+1. Caller P (or S when `pembelian_oleh_senior`); readers (`nomor_faktur` digits after removing `.`, `-`, spaces: `^[0-9]{13,20}$`; `npwp_penjual` null or digits as `simpan_supplier`). 2. Store lock. 3. The document exists in this store (`PEMBELIAN_TIDAK_DITEMUKAN`, `PEMBAGIAN_ONGKIR_TIDAK_DITEMUKAN`) and is not reversed (`PEMBELIAN_SUDAH_DIBALIK`).
+4. `diterima`: the supplier must be PKP on the document (`FAKTUR_SUPPLIER_NON_PKP`); the newest row of the document must not already be `diterima` (`FAKTUR_SUDAH_DITERIMA {nomor_faktur}`; a wrong one is first cancelled with `dibatalkan`); `tanggal_faktur <= ctx.tanggal`.
+5. `dibatalkan`: the newest row must be `diterima` (`FAKTUR_BELUM_DITERIMA`); `alasan` required (`ALASAN_WAJIB`).
+6. Insert with `pkp_pembeli_pada_faktur := coalesce(_pengaturan_pajak_berlaku(toko, tanggal_faktur).pkp, false)` and [rev 3.1, review R-E2] `dapat_dikreditkan := jenis = 'diterima' AND pembelian.ppn_dapat_dikreditkan` (for a freight bill `AND pembagian_ongkir.ppn_dikreditkan`): the decision made at entry, never a second one, `tanggal = ctx.tanggal`. When `jenis 'diterima'` and `pkp_pembeli_pada_faktur <> pembelian.pkp_pembeli` (or, for a freight bill, the store's `pkp` on `tanggal_faktur` differs from its `pkp` on `tanggal_tagihan`) → warning `PKP_TANGGAL_BEDA {pkp_nota, pkp_faktur}`; the document is listed `perlu_keputusan` (8.4) until a `keputusan_ppn_masukan` row settles it.
+6a. **Supplier NPWP** [rev 3.1, templates notes sheet Supplier B: "the Pembelian screen can update it from a 16-digit faktur"]: with `npwp_penjual` of 16 digits and `supplier.npwp` of 15 digits equal to `npwp_penjual` without its leading `0`, the supplier's `npwp` becomes the 16 digits (`UPDATE … WHERE npwp = <old>`, `diubah_*`, audit; warning `NPWP_SUPPLIER_DIPERBARUI`). Any other difference → warning `NPWP_FAKTUR_BEDA {npwp_supplier, npwp_faktur}`, nothing changed. An empty `supplier.npwp` is filled the same way.
+7. `ppn` typed differs from the purchase's computed `ppn` by more than Rp 1 per line → warning `PPN_FAKTUR_BEDA {dihitung, tertera}` (the faktur's figure is what Phase 3 credits; the purchase row never changes).
+- **Cost does not change** with the receipt. The cost basis was fixed at entry by `ppn_dapat_dikreditkan` (supplier PKP and buyer PKP on the invoice date), and the receipt follows it. [Builder decision] Reason: stock already sold cannot be revalued, and "input PPN counts only from the receipt" is a tax-period rule that the Phase 3 PPN recap reads from `faktur_masukan.tanggal` and the document's effective credit (2.3.33). [rev 3.1] A creditable purchase whose faktur never arrives, or a `PKP_TANGGAL_BEDA` case, is settled by `putuskan_ppn_masukan` (below), never by changing the purchase.
+
+**`putuskan_ppn_masukan`** [rev 3.1, reviews R-E2, R-F3, R-F5] — `{pembelian_id | pembagian_ongkir_id, jenis, keputusan_id, alasan}` (P): 1. Caller P; `alasan` 1..200 (`ALASAN_WAJIB`). 2. Store lock; `_cek_masa_terbuka`. 3. The document exists in this store with `jenis 'pembelian'` / `'ongkir'` and is not reversed. 4. `dibebankan`: the document's own flag is creditable and it has no active decision (`KEPUTUSAN_PPN_SUDAH_ADA`; else `KEPUTUSAN_PPN_TIDAK_SESUAI`); `dikreditkan`: its own flag is not creditable, its supplier is PKP and it has no active decision; `pembalikan`: `keputusan_id` is the active decision of this document (`KEPUTUSAN_TIDAK_DITEMUKAN`). 5. `jumlah` := the newest `diterima` faktur's `ppn` if any, else the document's computed `ppn` (`ppn_tertera` for a freight bill); for `pembalikan` the undone row's `jumlah`. 6. Insert `keputusan_ppn_masukan` (`tanggal = ctx.tanggal`); audit. Answer `{keputusan_ppn_masukan: {id, jumlah, kredit_efektif}}` with `kredit_efektif = _kredit_ppn_efektif(document)`. No stock, debt or money row changes.
+- `_kredit_ppn_efektif(p_pembelian uuid, p_pembagian_ongkir uuid) RETURNS boolean` (STABLE, no lock; on the view allowlist, 4.1): the newest active `keputusan_ppn_masukan` row's answer (`dikreditkan` true, `dibebankan` false) if any, else the document's own flag (`ppn_dapat_dikreditkan` / `ppn_dikreditkan`). Input PPN counts in the Phase 3 recap when this is true **and** the newest `faktur_masukan` row is `diterima`.
+
+**Reversal with approval** (`koreksi_pembelian`, `batalkan_pembelian`). Proposal 5: "a wrong purchase is reversed and entered again with your approval, both pointing to the old one". Both need `persetujuan_id` of kind `koreksi_pembelian` / `batalkan_pembelian`, `rujukan_id` = the purchase, `nilai_banding` = the old total (for Koreksi the larger of the old and new totals), decided by `pemilik` (self-approval after the PIN, as decision 22). Shared steps `_balik_pembelian(ctx, p_lama, p_alasan, p_persetujuan) RETURNS jsonb`:
+1. Load the purchase with `FOR UPDATE`-free reads under the store lock: exists in this store with `jenis 'pembelian'` (`PEMBELIAN_TIDAK_DITEMUKAN`); no reversal row points to it (`PEMBELIAN_SUDAH_DIBALIK`; `pembelian_membalik_uidx` is the backstop).
+2. An active freight split on any of its lines (a `baris_pembagian_ongkir` whose `pembagian_ongkir` has no reversal) → `PEMBELIAN_ADA_ONGKIR {pembagian_ongkir_id: [...]}`. [Builder decision] Reason: one freight bill spans several purchases; the owner reverses the bill first and splits it again over the corrected lines, so every freight rupiah stays on a visible line.
+3. `_pakai_persetujuan(ctx, p_persetujuan, '<kind>', nilai_banding)`.
+4. Insert the `pembalikan` row: every amount negated, same store and supplier, `membalik_pembelian_id` = old, `alasan`, `kunci_perangkat = md5(ctx.kunci::text || ':pembalikan')::uuid`.
+5. Per line, in ascending `barang_id` then `no_baris`, its layer `L` `FOR UPDATE`; `e := L.biaya_satuan + L.biaya_tambahan` (effective cost now; `biaya_tambahan` is 0 here, because step 2 requires every freight split reversed first). [rev 3.1, review R-E4: version 3 emptied only `qty_sisa` and turned the consumed part into an open movement, which left earlier settlements and sales pointing at L, so a later Batalkan put units back into the reversed layer at the wrong price.] Everything that still uses L is taken off it first:
+   - **5a. Undo L's settlements.** For each open movement `m` with `Σ penyelesaian_stok.qty > 0` on (`m`, L) (ascending `m.waktu, m.id`): `L.qty_sisa += q`; a `balik_stok_minus` row with `qty = −q`, `biaya_sementara = m.biaya_satuan`, `biaya_sebenarnya = e`, `nilai_hpp = −bb(q·1000·(e − m.biaya_satuan), 1000)`, `nilai_stok = −nilai_hpp`, `membalik_penyelesaian_id` = the newest unreversed `stok_minus` row of the pair (as `_balik_terbuka` step 1). `m` is open again by `q`.
+   - **5b. Move direct consumption off L.** For each outgoing movement `m` with `lapisan_stok_id = L`, `qty < 0` and no reversal (ascending `waktu, id`): a `mutasi_stok` `jenis 'pindah_lapisan'`, `lapisan_stok_id = L`, `qty = +|m.qty|`, `biaya_satuan = e`, `nilai = bb(|m.qty|·1000·e, 1000)`, `membalik_mutasi_id = m.id`, `baris_pembelian_id`; `L.qty_sisa += |m.qty|`; and a new **open** movement `jenis 'pindah_lapisan'`, `lapisan_stok_id NULL`, `qty = −|m.qty|`, `terbuka true`, `biaya_sementara true`, `biaya_satuan = e`, `nilai = −` the same, carrying `m`'s references (`nota_id`, `baris_nota_id`, `hasil_opname_id`, `persetujuan_id`, `alasan`, `retur_toqoo`) and `baris_pembelian_id`. The pair moves the units, not their value: a sale's HPP keeps its provisional cost until settled.
+   - **5c. Empty L.** Now `L.qty_sisa = L.qty_masuk` (`ATURAN_DILANGGAR` otherwise: a bug). One movement `jenis 'balik_pembelian'`, `lapisan_stok_id = L`, `qty = −qty_masuk`, `biaya_satuan = e`, `nilai = −bb(qty_masuk·1000·e, 1000)`, `baris_pembelian_id`; `L.qty_sisa := 0`. No open `balik_pembelian` movement exists any more.
+   - **5d.** After every line: `_selesaikan_stok_minus` for each item, ascending `barang_id`: the reopened and moved quantities are covered by the item's other layers that hold stock, oldest open first, as any sale below zero; in `koreksi_pembelian` the replacement is saved next, and its own step 15 settles what is still open.
+   - Afterwards nothing live points to L: no unreversed outgoing movement and no settlement with a positive balance. So no Koreksi or Batalkan of a sale can return units into a reversed purchase's layer (`_kembali_ke_lapisan` and `_balik_terbuka` only ever see the moved open movement), and as a last guard `_kembali_ke_lapisan`, `_balik_terbuka` and `_selesaikan_stok_minus` refuse with `ATURAN_DILANGGAR` to raise or take from the layer of a reversed purchase line (step 5 itself is the only writer that raises such a layer, before emptying it in the same action), and `stok-nilai.test.ts` asserts after every action that no such layer holds stock. [Checked 6 Dec, 3.7: the review's case and 3,000 random runs.]
+6. Faktur: if the newest `faktur_masukan` of the old purchase is `diterima`, a `dibatalkan` row is added on it (`alasan` "pembelian dibalik"); Koreksi copies it to the replacement unless the payload brings a new `faktur`.
+7. Payments already allocated stay on the old bill, whose remaining amount becomes `−Σ alokasi` (a credit; 4.8).
+8. `_audit`. Returns `{pembalikan_id, dibayar: Σ alokasi of the old bill}`.
+
+**`batalkan_pembelian`** — `{pembelian_id, alasan, persetujuan_id}` → `_balik_pembelian`; answer `{pembelian: {id, status: 'dibalik'}, pembalikan_id, kredit_supplier}` where `kredit_supplier` = what was already paid (warning `LEBIH_BAYAR_SUPPLIER` when > 0).
+
+**`koreksi_pembelian`** — `{pembelian_id, alasan, persetujuan_id, pengganti: <simpan_pembelian payload without versi and bayar>}`:
+1. Caller, readers, store lock. 2. `pengganti.supplier_id` must equal the old supplier (`KOREKSI_SUPPLIER_BEDA`; a purchase from the wrong supplier is cancelled and entered anew). 3. `_balik_pembelian`. 4. The replacement through `_simpan_satu_pembelian(ctx, toko, pengganti, {mengganti_pembelian_id: old})` (steps 5–19 of `simpan_pembelian`; step 6 skips the old purchase). 5. **Carry the payments:** `P := Σ alokasi(old)`, `B := least(P, new.total)`; if `B > 0`: `alokasi_utang_supplier` `sumber 'pindahan'` `+B` on the new bill and `−B` on the old bill, both with `dari_pembelian_id = old`. 6. `P > B` → warning `LEBIH_BAYAR_SUPPLIER {jumlah: P − B}`; the credit stays on the old bill (4.8). 7. Answer `{pembelian_lama: {id, status: 'dibalik'}, pembelian_baru: <as simpan_pembelian>, pindahan: B, kredit_supplier: P − B}`.
+
+**`simpan_pembagian_ongkir`** — `{supplier_id, nomor_tagihan, tanggal_tagihan, jumlah, ppn_tertera, metode: 'volume' | 'nilai' | 'qty', baris_pembelian_id: [...] | pembelian_id: [...], cara_bayar, jatuh_tempo, kas_tunai, bayar, catatan}`. `pembelian_id` means every line of those purchases.
+1. Caller P (or S with a `pembagian_ongkir` approval when `pembelian_oleh_senior`, 4.6 Roles); readers (`jumlah` 1..9e12, `ppn_tertera` 0..jumlah, `metode` default `'volume'` (9B-17)). 2. Store lock; `_cek_masa_terbuka`; `STOK_AWAL_BELUM_DIMUAT` as `simpan_pembelian` step 4a.
+3. Supplier exists, active, `ekspedisi` (`SUPPLIER_BUKAN_EKSPEDISI`); duplicate `nomor_tagihan` of this store and supplier not reversed → `TAGIHAN_ONGKIR_GANDA`; the same supplier's `nomor_tagihan` active in the **other** store → `DOKUMEN_ADA_DI_TOKO_LAIN`, with the same owner-only confirmation as `simpan_pembelian` step 6 [rev 3.1, review R-F1]; `tanggal_tagihan <= ctx.tanggal` (`TANGGAL_DOKUMEN_TIDAK_VALID`).
+4. Lines: 1..300, distinct; each `baris_pembelian` exists and `toko_id = toko` → else `ONGKIR_TOKO_LAIN {baris_pembelian_id}` (a bill that covers both stores' goods is refused and is not entered at all until the ekspedisi bills each store separately, 12.4 #1; it is never split on paper by the owner [rev 3.1, review R-F1]); its purchase not reversed (`PEMBELIAN_SUDAH_DIBALIK`); `metode 'volume'` and `barang.volume_m3 IS NULL` → `VOLUME_BARANG_KOSONG {kode: [...]}`.
+5. `ppn_dikreditkan := v_pkp_sup AND coalesce(_pengaturan_pajak_berlaku(toko, tanggal_tagihan).pkp, false) AND that row's ppn_ongkir_dikreditkan` (false until consultant Q14); `nilai_dibagi := jumlah − (ppn_tertera if ppn_dikreditkan else 0)`.
+6. Weights and shares with `bagi_proporsional` (3.7); per line `ongkir_satuan = bb(bagian·1000, qty_milli_dasar)`, `pembulatan_nilai`. All shares 0 is impossible (`nilai_dibagi >= 1`); a line whose `ongkir_satuan` is 0 gets warning `ONGKIR_NOL {baris_pembelian_id}`.
+7. Due date as `simpan_pembelian` step 11 from `tanggal_tagihan`.
+8. Write the header and lines. Then per line, layers in ascending `barang_id` `FOR UPDATE`: `s := qty_masuk − qty_sisa`; `penyelesaian_stok` `jenis 'ongkir_susulan'`, `qty = s`, `ongkir_satuan = f`, `nilai_hpp = bb(s·1000·f, 1000)`, `nilai_stok = bb(qty_sisa·1000·f, 1000)`, `baris_pembagian_ongkir_id`; `L.biaya_tambahan += f`. One row per line, also when `s = 0`, so stock value = Σ ledger (3.7).
+9. Attachments (`kas_tunai`, `bayar`) as in `simpan_pembelian`. 10. Audit. Answer `{pembagian_ongkir: {id, jumlah, nilai_dibagi, pembulatan_nilai, baris: [{baris_pembelian_id, bobot, bagian, ongkir_satuan, modal}]}}` with `modal = biaya_satuan + Σ ongkir_satuan`.
+
+**`batalkan_pembagian_ongkir`** — `{pembagian_ongkir_id, alasan, persetujuan_id}` (approval kind `batalkan_pembagian_ongkir`): exists, not reversed (`PEMBAGIAN_ONGKIR_SUDAH_DIBALIK`); the `pembalikan` header (negated amounts); per line, layer `FOR UPDATE`: `penyelesaian_stok 'balik_ongkir_susulan'` with the quantities of this moment (`s`, `qty_sisa`) and `−f`; `biaya_tambahan −= f` (never below 0: `ATURAN_DILANGGAR` would mean a bug). Payments stay on the bill as a credit, as for purchases. Its received faktur gets a `dibatalkan` row.
+
+**`kaitkan_kas_pembelian`** — `{mutasi_uang_id, pembelian_id | pembagian_ongkir_id, jumlah}`: "cash handed to a supplier at the counter when goods arrive is a pembelian tunai cash-out in Kas harian, which you attach to the purchase when you enter it" (proposal 5).
+1. Caller P; store lock. 2. The bill exists in this store, not reversed. 3. The money row exists in this store with `jenis 'pembelian_tunai'` (`KAS_BUKAN_PEMBELIAN_TUNAI`) and `jumlah < 0`. 4. `Σ` of its earlier `kas_tunai` allocations + `jumlah` ≤ `|mutasi_uang.jumlah|` → else `KAS_SUDAH_DIKAITKAN {sisa}`. 5. `jumlah` ≤ the bill's remaining amount (`BAYAR_LEBIH_DARI_SISA`). 6. `alokasi_utang_supplier` `sumber 'kas_tunai'`. The drawer is not touched again: the cash left it when the cashier recorded the cash-out.
+
+### 4.7 Stock layers in and back, and the settlement of sales below zero [rev 3]
+
+Helpers (`0200_bantuan.sql`), called only from action bodies, always under the store lock, always with layers locked in the 4.3 order (per item ascending `barang_id`, each in FIFO order). They are the only writers of `lapisan_stok` and `penyelesaian_stok`.
+
+- `_biaya_lapisan(p_l lapisan_stok) RETURNS bigint` = `p_l.biaya_satuan + p_l.biaya_tambahan`: the **effective cost** used for every outflow and every return (3.7).
+- `_biaya_terakhir(p_barang uuid) RETURNS bigint` (STABLE, no lock): the effective cost of the item's newest layer (used-up layers count) **that is not the layer of a reversed purchase line** [rev 3.1, review R-E19: a wrong price that was reversed must not become the next provisional or found-goods cost], NULL if none. Used for the provisional cost of an open movement (`_ambil_stok_fifo`) and for found goods in a count (4.9).
+- `_nilai_fifo_pratinjau(p_barang uuid, p_qty numeric) RETURNS bigint` (STABLE, no lock, writes nothing) [rev 3.1, review R-E3/R-E10]: the value `_ambil_stok_fifo` would post for taking `p_qty` now: layers with `qty_sisa > 0` in FIFO order at their effective cost, and any rest at `coalesce(_biaya_terakhir, 0)`, each part rounded as `_ambil_stok_fifo` rounds it. Used by `VTinjauOpname` and by `setujui_opname` (4.9 step 5).
+- `_buat_lapisan(ctx, p_barang, p_qty, p_biaya, p_sumber) RETURNS uuid`: inserts a layer `qty_masuk = qty_sisa = p_qty`, `biaya_tambahan = 0`, `tanggal_masuk = ctx.tanggal`.
+- `_mutasi_masuk(ctx, p_lapisan, p_jenis, p_rujukan jsonb) RETURNS uuid`: the incoming movement of a new layer: `qty = qty_masuk`, `biaya_satuan`, `nilai = bb(qty·1000·biaya, 1000)`, refs from `p_rujukan` (`baris_pembelian_id`, `hasil_opname_id`, `batch_saldo_awal_id`, `persetujuan_id`, `alasan`).
+- `_masuk_lapisan(ctx, p_barang, p_qty, p_biaya, p_jenis, p_rujukan) RETURNS uuid` = `_buat_lapisan` + `_mutasi_masuk` (adjustment plus, count plus, opening load). Every caller then runs `_selesaikan_stok_minus` for the item.
+- `_kembali_ke_lapisan(ctx, p_mutasi mutasi_stok, p_jenis) RETURNS uuid`: the reversal of an outgoing layer movement (Koreksi, Batalkan): layer `FOR UPDATE`; `qty_sisa += |qty|` (never above `qty_masuk`: `_cek_lapisan_stok`); movement `qty = +|qty|`, `biaya_satuan = _biaya_lapisan(L)` **now**, `nilai = bb(|qty|·1000·that, 1000)`, `membalik_mutasi_id = p_mutasi.id`.
+- `_balik_terbuka(ctx, p_mutasi, p_jenis) RETURNS uuid`: the reversal of an open outgoing movement `m` (a sale below zero being corrected or cancelled):
+  1. for each covering layer with `Σ penyelesaian_stok.qty > 0` over `mutasi_stok_id = m.id` (grouped by `lapisan_stok_id`, ascending `barang_id`, layer order): layer `FOR UPDATE`, `qty_sisa += q`, row `balik_stok_minus` with `qty = −q`, `biaya_sementara = m.biaya_satuan`, `biaya_sebenarnya = _biaya_lapisan(L)` now, `nilai_hpp = −bb(q·1000·(sebenarnya − sementara), 1000)`, `nilai_stok = −nilai_hpp`, `membalik_penyelesaian_id` = the newest unreversed `stok_minus` row of that pair;
+  2. the reversing open movement: `qty = +|m.qty|`, `terbuka true`, `biaya_sementara true`, `biaya_satuan = m.biaya_satuan`, `nilai = +|m.nilai|`, `membalik_mutasi_id = m.id`.
+  Run 4 of 3.7 ("Batalkan") is exactly this.
+- `_sisa_terbuka(p_mutasi uuid) RETURNS numeric`: for an open outgoing movement `m`: `−m.qty − Σ penyelesaian_stok.qty (mutasi_stok_id = m.id)`, and 0 once a movement reverses `m`. "Open" in every report means `_sisa_terbuka > 0`.
+
+**`_selesaikan_stok_minus(ctx jsonb, p_barang uuid) RETURNS jsonb`** (the settlement record of proposal 5):
+```sql
+FOR v_m IN SELECT m.* FROM mutasi_stok m
+            WHERE m.barang_id = p_barang AND m.terbuka AND m.qty < 0
+              AND NOT EXISTS (SELECT 1 FROM mutasi_stok r WHERE r.membalik_mutasi_id = m.id)
+            ORDER BY m.waktu, m.id LOOP                          -- oldest open first
+  v_sisa := -v_m.qty - coalesce((SELECT sum(p.qty) FROM penyelesaian_stok p WHERE p.mutasi_stok_id = v_m.id), 0);
+  CONTINUE WHEN v_sisa = 0;
+  FOR v_l IN SELECT * FROM lapisan_stok WHERE barang_id = p_barang AND qty_sisa > 0
+              ORDER BY tanggal_masuk, dibuat_pada, id FOR UPDATE LOOP   -- FIFO, the 4.3 lock order
+    EXIT WHEN v_sisa = 0;
+    v_q := least(v_sisa, v_l.qty_sisa);
+    v_e := v_l.biaya_satuan + v_l.biaya_tambahan;
+    v_hpp := bagi_bulat(v_q * 1000 * (v_e - v_m.biaya_satuan), 1000);
+    UPDATE lapisan_stok SET qty_sisa = qty_sisa - v_q WHERE id = v_l.id;
+    INSERT INTO penyelesaian_stok (id, toko_id, barang_id, jenis, mutasi_stok_id, lapisan_stok_id, qty,
+        biaya_sementara, biaya_sebenarnya, nilai_hpp, nilai_stok, tanggal, waktu, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
+    VALUES (gen_random_uuid(), v_m.toko_id, p_barang, 'stok_minus', v_m.id, v_l.id, v_q,
+        v_m.biaya_satuan, v_e, v_hpp, -v_hpp, ctx_tanggal, ctx_waktu, ctx_uid, ctx_pid, ctx_waktu);
+    v_sisa := v_sisa - v_q;
+    v_hasil := v_hasil || jsonb_build_object('mutasi_stok_id', v_m.id, 'qty', v_q::text, 'nilai_hpp', v_hpp);
+  END LOOP;
+  EXIT WHEN NOT EXISTS (SELECT 1 FROM lapisan_stok WHERE barang_id = p_barang AND qty_sisa > 0);
+END LOOP;
+RETURN v_hasil;
+```
+- Called after **every** action that raises a layer's `qty_sisa` or creates a layer: `simpan_pembelian`, `koreksi_pembelian`, `sesuaikan_stok` (tambah), `setujui_opname` (plus), `muat_saldo_awal` (stok), and `koreksi_nota` / `batalkan_nota` (stock returned into a layer can cover another sale's open quantity).
+- It never touches the nota line or the open movement (proposal 5): it adds rows, and the layer's `qty_sisa` falls by what it covered. `mutasi_stok_terbuka_waktu_idx` (2.4) serves the outer loop.
+- **Result** (3.7, run on PG 16 with 1,500 random sequences): the k-th unit sold costs the k-th unit received at that unit's final cost, whatever the order of entry; HPP and stock value equal the FIFO oracle; money paid = stock value + HPP.
+
+**Identities** (checked by `stok-nilai.test.ts`, 10.2, after every action of a random sequence):
+- Stock of an item = `Σ mutasi_stok.qty` (unchanged).
+- `Σ lapisan_stok.qty_sisa` = stock + `Σ _sisa_terbuka` over its open movements (replaces the 2.3.20 identity, which held while nothing was ever settled).
+- Stock value (ledger) = `Σ mutasi_stok.nilai + Σ penyelesaian_stok.nilai_stok` = `Σ bb(qty_sisa·1000·effective cost, 1000)` − `Σ bb(_sisa_terbuka·1000·biaya_satuan, 1000)` over open movements, with whole units exactly (rounding of fractional quantities may differ by the posted rounding rows).
+- HPP of a period = `−Σ mutasi_stok.nilai` of the movements that carry a nota line (`baris_nota_id IS NOT NULL`: `penjualan`, `koreksi`, `pembatalan`, and the `pindah_lapisan` pairs of sale movements) dated in the period + `Σ penyelesaian_stok.nilai_hpp` dated in the period. [rev 3.1, review R-E1] `balik_pembelian` is never in HPP: it only takes the reversed layer's value off stock, and the units sold from that layer stay in HPP through their own sale movements (moved off the layer by `pindah_lapisan`, 4.6 step 5b) and their settlement rows. On the wrong-purchase run (3.7) this gives 480,000, the true HPP; version 3's formula, which also counted the open `balik_pembelian` part, gave 880,000.
+- With purchases and freight only (no adjustment, count or opening load): money for goods (`Σ pembelian.dasar_biaya + Σ pembagian_ongkir.nilai_dibagi`) = stock value + HPP + the posted rounding (`Σ pembulatan_nilai` of purchases and freight bills). Adjustments, counts and the opening load add their own movements' value on the stock side, and each is listed in its own report.
+
+**Lock order, extended:** 1 key; 2 store (an action that needs both stores takes them in ascending `toko.id`); 2a the global supplier lock `(7103, 0)` (only `simpan_supplier`, `impor_supplier` and `impor_barang`, always after their store locks) [rev 3.1, review R-E13]; 3 counter (notas only); 4 layers `FOR UPDATE` per item ascending `barang_id` (sales, purchases, reversals, freight, settlement and counts all take their layers here; within one action an item's layers are locked once by the first helper and re-locking in the same transaction does not wait); 5 other rows (`sesi_kas`, `antrian_cetak`, `tautan_hitung`, the `supplier` PKP answer as a conditional update, 4.6 step 5). Version 3 let `simpan_supplier` write both stores' `barang` rows without their store locks, so it could deadlock with `impor_barang` (40P01, resent) and `impor_barang` could miss a supplier made at the same moment.
+
+### 4.8 Utang supplier and Pembayaran supplier [rev 3]
+
+**Bills** are the `pembelian` rows of `jenis 'pembelian'` and the `pembagian_ongkir` rows of `jenis 'ongkir'`. Utang supplier is never typed (proposal 5). Per bill:
+
+`sisa(bill) = bill.total + Σ total of its pembalikan row (0 or −bill.total) − Σ alokasi_utang_supplier.jumlah (on that bill)`
+
+(for a freight bill read `jumlah` for `total`). `_sisa_utang(p_pembelian uuid, p_pembagian_ongkir uuid) RETURNS bigint` computes it; `VUtangSupplier` (8.4) is the same sum per row, and a test compares them bill by bill.
+- `sisa > 0`: owed, `lewat` when `jatuh_tempo < today`.
+- `sisa < 0`: **credit** (lebih bayar): a reversed bill that had been paid, or a corrected one whose replacement is smaller. It is shown per supplier in `VSaldoSupplier` and can be carried to another open bill of the same store and supplier with a `kredit` entry of `bayar_supplier`. Getting the money back from the supplier is 12.4 #5.
+- Per store and supplier: `utang = Σ sisa`, never mixing stores (each store buys in its own name).
+- The old store's 2026 supplier debts are not loaded (consultant Q11). Paying one from January is `catat_kas_keluar` `jenis 'kas_keluar_lain'`, `utang_supplier_lama true`, the supplier's invoice number in `catatan` (required), from the drawer or (owner only) the bank account. These rows are listed apart in Laporan pengeluaran and are **not** in Laporan piutang dan hutang until Q11 is answered.
+
+**`bayar_supplier`** — payload `{supplier_id, tempat: 'laci' | 'rekening', jumlah, referensi, catatan, alokasi: [{pembelian_id | pembagian_ongkir_id, jumlah}], kredit: [{dari: {pembelian_id | pembagian_ongkir_id}, ke: {pembelian_id | pembagian_ongkir_id}, jumlah}]}`.
+1. Caller P (or S with a `bayar_supplier` approval when `pembelian_oleh_senior`, 4.6 Roles; a senior's payment carries no `kredit` entries); readers (`jumlah` 0..9e12; `alokasi` 0..200 entries, each `jumlah > 0`; `kredit` 0..50). `jumlah = Σ alokasi.jumlah` → else `BAYAR_ALOKASI_TIDAK_SAMA {jumlah, dialokasikan}`. [Builder decision] Every payment is allocated in full to named bills. Reason: proposal 5 "the purchases it pays"; an unallocated advance would be a debt nobody can see. `jumlah` 0 with no `alokasi` and at least one `kredit` entry is allowed: then only the `kredit` rows of step 7 are written (no `pembayaran_supplier` and no money row).
+2. Store lock; `_cek_masa_terbuka`.
+3. Supplier exists (it may be inactive: old debt can still be paid).
+4. `tempat 'laci'`: the open session, opened today (`SESI_KAS_BELUM_DIBUKA`, `SESI_KAS_HARI_LALU`). `tempat 'rekening'`: no session.
+5. Each bill: exists in **this** store, of this supplier (`TAGIHAN_TIDAK_DITEMUKAN {indeks}`), not reversed (`PEMBELIAN_SUDAH_DIBALIK`); `jumlah <= sisa` (`BAYAR_LEBIH_DARI_SISA {indeks, sisa}`). A bill named twice is a payload error.
+6. Each `kredit`: `dari` has `sisa < 0`, `jumlah <= −sisa(dari)` and `<= sisa(ke)` after step 5's allocations (`KREDIT_TIDAK_CUKUP`); same store and supplier.
+7. Write `pembayaran_supplier` (`jenis 'bayar'`), one `mutasi_uang` (`tempat`, `sesi_kas_id`, `jenis 'bayar_supplier'`, `jumlah = −jumlah`, `pembayaran_supplier_id`, `catatan` = supplier name + reference), one `alokasi_utang_supplier` `sumber 'pembayaran'` per entry, and per `kredit` two rows `sumber 'pindahan'` (`−jumlah` on `dari`, `+jumlah` on `ke`, with `dari_pembelian_id` = the `dari` bill when it is a purchase, or `dari_pembagian_ongkir_id` when it is a freight bill [rev 3.1, review R-E14: version 3 had no source column for a freight bill's credit, so the trigger refused it]).
+8. Audit. Answer `{pembayaran_supplier: {id, jumlah, tempat}, mutasi_uang_id, tagihan: [{id, sisa_sesudah}]}`.
+
+**`batalkan_pembayaran_supplier`** — `{pembayaran_supplier_id, alasan, persetujuan_id}` (approval kind `batalkan_pembayaran_supplier`, `nilai_banding` = the amount; a wrongly typed payment is reversed, never edited):
+1. Caller P; store lock. 2. Exists in this store, `jenis 'bayar'`, no reversal (`PEMBAYARAN_SUPPLIER_SUDAH_DIBALIK`). 3. `_pakai_persetujuan`. 4. `tempat 'laci'`: today's open session (the money comes back into today's drawer, whatever day it left). 5. Reversal row `jenis 'pembalikan'`, `jumlah = −old`, `membalik_pembayaran_id`; `mutasi_uang 'bayar_supplier'` with `+old` (the one positive `bayar_supplier` case, 2.3.22).
+6. **Where the money is taken back from** [rev 3.1, review R-E5]. Without `tarik`: one allocation `−a` (`sumber 'pembayaran'`, `pembayaran_supplier_id` = the reversal row) per original allocation, **only if** none of those bills is reversed and none has a `pindahan` row out of it (`−`) made after the payment; otherwise → `PEMBAYARAN_SUDAH_DIPINDAH {tagihan: [{id, nomor, dipindah_ke}]}`, because the money now sits on another bill (a reversed bill's payments were carried to its replacement, or moved by a `kredit` entry), and writing `−a` on the old bill would show a reversed bill as owed while the replacement still looks paid. The owner then sends `tarik: [{pembelian_id | pembagian_ongkir_id, jumlah}]`, which the screen proposes by following the `pindahan` rows from each original bill (newest first, up to each moved amount; the rest stays on the original bill): bills of this store and supplier (`TAGIHAN_TIDAK_DITEMUKAN {indeks}`), `Σ jumlah = old` (`TARIK_TIDAK_SAMA`), each `jumlah > 0`, and on a reversed bill at most its credit `−sisa`, so it ends at 0 at most (`TARIK_LEBIH_DARI_KREDIT`); one `−jumlah` allocation per entry. Example: bill A 100 paid 100; `koreksi_pembelian` moves 100 to A′; reversing the payment with `tarik [{A′, 100}]` leaves A at 0 and A′ owing 100 (version 3 left A′ paid and a reversed A owing 100). A bill may then be owed again; a reversed bill never is.
+
+**Drawer.** Unchanged formula (2.3.22): expected = `modal_awal + Σ mutasi_uang.jumlah (tempat 'laci', this session)`. With rev 3 its terms are: + penjualan tunai + pelunasan tempo and piutang awal tunai + kas masuk lain − pengembalian tunai − biaya − pembelian tunai − **bayar supplier from the drawer** − prive − komisi dibayar − kas keluar lain − setor bank (proposal 7 item 3). `tutup_sesi_kas.ringkasan.per_jenis` gains `bayar_supplier`, and `ringkasan.bayar_supplier: [{supplier_nama, jumlah, referensi, dibuat_oleh}]` lists each one, as cash-out entries are listed. A counter cash-out for goods (`pembelian_tunai`) stays a cashier entry with its own limit and approval (4.5); the owner attaches it to the purchase later (`kaitkan_kas_pembelian`), so the drawer is never touched twice.
+
+### 4.9 Stok opname and the one-time count links [rev 3]
+
+A count belongs to one store (proposal 5). It is started, closed, approved or cancelled by `pemilik`; its links are made and withdrawn by `pemilik` through the server function (7.6); a link's phone opens it and sends its count through the server function as jalur **H**. Counts are drafts: nothing but `setujui_opname` changes stock.
+
+**Status** of a count (derived from `kejadian_opname`, 2.3.40): `dibuka` → `ditutup` (counting closed, for review) ⇄ `dibuka` (`dibuka_lagi`, for a recount) → `disetujui` | `dibatalkan` (final, once: `kejadian_opname_akhir_uidx`).
+
+**`mulai_opname`** — `{jenis: 'stok' | 'awal', lengkap, area: [text 1..40, 1..50 distinct after trim], judul, catatan}`.
+1. Caller P; readers (`AREA_TIDAK_VALID {indeks}` for an empty, too long or repeated area). 2. Store lock.
+3. A count of this store that is not `disetujui`/`dibatalkan` → `OPNAME_MASIH_TERBUKA {stok_opname_id, judul}`. [Builder decision] One open count per store. Reason: two counts at once would compare the same shelf twice and approve two adjustments for one difference (12.4 #8).
+4. `jenis 'awal'`: any `mutasi_stok` of this store → `OPNAME_AWAL_ADA_STOK`. The opening count is only for a store with no stock yet in this database (the CV on 31 Dec after the reload; store 2 at the end of January).
+5. Insert `stok_opname`; answer `{stok_opname: {id, jenis, lengkap, area, judul, tanggal}}`.
+
+**`buat_tautan_hitung`** — jalur **SV** only, through the signed-in function `buatTautanHitung` (7.6), which generates the code and sends only its hash. Payload `{stok_opname_id, nama_penghitung, area: [...], hitung_ulang, ikat_ponsel (default false), kode_hash, berlaku_sampai | null}`.
+1. `_cek_pemanggil(ctx)` (P: the function passes the signed-in owner's uid from the verified ID token). 2. Readers: `kode_hash ~ '^[0-9a-f]{64}$'`; `nama_penghitung` 1..40; `area` a non-empty subset of the count's areas (`AREA_TIDAK_VALID`). 3. Store lock.
+4. The count exists in this store (`OPNAME_TIDAK_DITEMUKAN`) and is `dibuka` (`OPNAME_TIDAK_TERBUKA`).
+5. `hitung_ulang false`: an area already on another regular link of this count that is not withdrawn and is either used or still able to be used (not expired, made after the count's last `ditutup`) → `TAUTAN_AREA_BENTROK {area, nama_penghitung}`. Regular links split the areas between counters; a recount link (`hitung_ulang true`) may cover any area at any time while the count is open. [rev 3.1, review R-E9] A used regular link must be withdrawn before another regular link may take its areas; its rows then stop counting (below).
+6. `kedaluwarsa_pada := (ctx.tanggal + 1)::timestamp AT TIME ZONE 'Asia/Jakarta'` (the end of the WIB day the link was made) [Checked 6 Dec: made 2026-12-31 01:00Z or 16:30Z → 2026-12-31 17:00Z; made 17:30Z → 2027-01-01 17:00Z]; `berlaku_sampai` may only shorten it and must be > `ctx.waktu + 15 minutes`.
+7. Insert `tautan_hitung`; at most 30 links per count (`TAUTAN_TERLALU_BANYAK`). Answer `{tautan_hitung: {id, nama_penghitung, area, kedaluwarsa_pada}}`. The answer holds **no code**: the function adds the code to its own reply to the owner's browser only (7.6), so a replayed answer (`ulangan`) never reveals it; a lost code means withdrawing the link and making a new one.
+
+**`tarik_tautan_hitung`** — `{tautan_hitung_id}` (P, jalur D): sets `ditarik_pada`, `ditarik_oleh` once (`TAUTAN_SUDAH_DITARIK`). Rows already sent stay stored, but [rev 3.1, review R-E9] **the rows of a withdrawn link never count**: withdrawing a used link is how the owner rejects its rows; the review screen still shows them, marked `ditarik`, and the areas are recounted on a new link.
+
+**`_cek_tautan(ctx jsonb, p_tautan uuid, p_perangkat_hash text) RETURNS tautan_hitung`** (the first statement of both jalur H bodies, in place of `_cek_pemanggil`):
+1. `ctx.jalur IN ('H', 'T')` and `ctx.uid = 'tautan:' || p_tautan` → else `JALUR_TIDAK_BOLEH`. (`_cek_pemanggil` refuses any uid beginning `tautan:` with `PENGGUNA_TIDAK_DIKENAL`, and `simpan_pengguna` refuses a uid containing `:`, so a link can never act as a user, nor a user as a link.)
+2. Store lock; the link `FOR UPDATE` (4.3 step 5) exists in `ctx.toko_id` → else `TAUTAN_TIDAK_BERLAKU`.
+3. `ditarik_pada IS NOT NULL`, or its count is not `dibuka`, or its count has a `ditutup` event with `waktu >= dibuat_pada` of the link [rev 3.1, review R-F7: closing a count kills its unused links for good; after `dibuka_lagi` only links made afterwards work, normally recount links] → `TAUTAN_TIDAK_BERLAKU`; `ctx.waktu >= kedaluwarsa_pada` → `TAUTAN_KEDALUWARSA`; `dipakai_pada IS NOT NULL` → `TAUTAN_SUDAH_DIPAKAI`.
+4. `ikat_ponsel AND perangkat_hash IS NOT NULL AND perangkat_hash <> p_perangkat_hash` → `TAUTAN_PERANGKAT_LAIN`. [rev 3.1, review R-F9] Without `ikat_ponsel` (the default until 12.4 #6 is answered) another phone or browser may open and send, as proposal 5 says ("whoever holds it can send one count"); the first device is still recorded, and a count sent from a different one is shown "dikirim dari ponsel lain" in the review.
+The refusals carry no detail about the count or the store.
+
+**`buka_tautan_hitung`** — jalur H; `{tautan_hitung_id, perangkat_hash}` (both filled by the function, 7.6). `_cek_tautan` runs on **every** open (the function sends a fresh request key each time, 7.6), so a dead link never answers `ok` again; on the first open it sets `perangkat_hash` and `dibuka_pada` (set once; a binding only when `ikat_ponsel`). Answer `{tautan: {id, nama_penghitung, area, kedaluwarsa_pada, toko_nama, judul}}`. The item list is **not** in the answer (answers are kept in `permintaan_aksi` forever): the function reads it separately with `DaftarBarangTautan` (7.6).
+
+**`kirim_hitung`** — jalur H; `{tautan_hitung_id, perangkat_hash, waktu_kirim_ponsel, baris: [{barang_id, satuan_jual_id, qty, area, diketik_pada}]}`.
+1. `_cek_tautan` (an unopened link is opened by this call: `perangkat_hash` and `dibuka_pada` are set here if NULL).
+2. Readers: `baris` 1..1,500 (`BARIS_HITUNG_TERLALU_BANYAK`; about 120 bytes a row keeps a full list under the 256 KiB envelope cap); `qty` as `_m_qty` but ≥ 0 (`"0"` = looked, found none); instants as ISO text.
+3. Per row: `barang` of this store (`BARANG_TOKO_LAIN`), active or not; `satuan_jual` of that item (`SATUAN_TIDAK_VALID`); `area` one of the link's areas (`BARIS_HITUNG_AREA_LAIN {indeks}`); whole quantities while `qty_pecahan_boleh = false`. Any bad row refuses the whole count with every bad row in `rincian` (nothing saved; the phone keeps its list and fixes it).
+4. **Phone time** [Builder decision] Reason: a phone clock can be wrong by minutes or hours, and the time decides which sales are taken off. `geser := ctx.waktu − waktu_kirim_ponsel`; when `|geser| <= 2 minutes` it is treated as 0. `diketik_pada := row time + geser`, then clamped into `[coalesce(dibuka_pada, dibuat_pada) − 5 minutes, ctx.waktu]`; a clamped row has `waktu_disesuaikan true` and the answer the warning `WAKTU_PONSEL_DISESUAIKAN {jumlah_baris}`.
+5. Insert the `baris_hitung` rows (`qty_dasar = qty × isi`, `diterima_pada = ctx.waktu`); set `dipakai_pada = ctx.waktu` and `perangkat_kirim_hash = p_perangkat_hash` (single use). Answer `{tautan_hitung_id, jumlah_baris, diterima_pada}`.
+- A resend with the same request key after a lost answer is an ordinary replay (4.2): the phone gets the stored answer, and nothing is saved twice. A different key after use → `TAUTAN_SUDAH_DIPAKAI`.
+
+**Effective count rows** (`_baris_hitung_berlaku(p_opname)`, STABLE, no lock; used by the review screen and by the approval) [rev 3.1, review R-E9]:
+- Only used links that are **not withdrawn** count.
+- Per area: the rows of that area from the most recently used link (`dipakai_pada`) that **sent at least one row for that area**, recount links before regular ones; "a recount of an area comes on a new link and replaces that area's earlier rows" (proposal 5). A recount link that sent no row for one of its areas replaces nothing there: that area keeps its earlier rows and is flagged `tidak_dihitung_ulang` in the review (a counter who looked and found nothing sends `"0"` rows, which do count).
+- Per item: `qty_hitung = Σ qty_dasar` of its effective rows over all areas ("an item found in two areas is added up"); `waktu_acuan = max(diketik_pada)` of those rows (12.4 #9).
+- **Sales between the area times** [rev 3.1, reviews R-E20/R-F11]: when an item's effective rows span a time window in which its stock moved (`_stok_pada(item, min diketik_pada) <> _stok_pada(item, max diketik_pada)`), the review flags it `terjual_di_antara` with the quantity, because no single comparison time is then right (a unit sold from the area counted first is counted once too often). The approval answer lists these items and the screen offers a recount link for them; the comparison itself stays at `max`.
+- `_status_opname(p_opname) RETURNS text` (STABLE): the status of 2.3.40, used by `_cek_tautan`, the views and the actions.
+
+**`tutup_hitung_opname`** — `{stok_opname_id, buka_lagi: false | true}`: `buka_lagi false` writes `ditutup` (status must be `dibuka`); `true` writes `dibuka_lagi` (status must be `ditutup`). Links work only while `dibuka`, and [rev 3.1, review R-F7] closing kills every unused link of the count for good (`_cek_tautan` step 3): reopening revives none, so an old QR code or WhatsApp link cannot count again once the owner has started reviewing; a doubtful area is recounted on a new link.
+
+**`setujui_opname`** — `{stok_opname_id, tidak_dihitung: [{barang_id, pilihan: 'nol'}], catatan}`.
+1. Caller P; readers. 2. Store lock; `_cek_masa_terbuka`. 3. The count exists; status `ditutup` (`OPNAME_BELUM_DITUTUP`; `OPNAME_SUDAH_SELESAI` when ended). [Builder decision] Approval needs counting closed first. Reason: no link can add rows while the owner reviews.
+4. Effective rows; none at all → `OPNAME_KOSONG`.
+5. `jenis 'stok'`, per counted item, in ascending `barang_id`:
+   - `qty_sistem := _stok_pada(barang, waktu_acuan)` = `Σ mutasi_stok.qty WHERE barang_id = … AND waktu <= waktu_acuan` ("the stock at the time it was counted", proposal 5); `selisih := qty_hitung − qty_sistem`.
+   - The adjustment posted now is `selisih`. Sales between the count and the approval stay where they are, so the stock after approval = what is on the shelf now. [Checked 6 Dec, 3.7: counted 47 at 10:00 with system 50, 3 sold at 11:00, approved at 16:00 → movement −3 → stock 44 = 47 − 3.]
+   - [rev 3.1, review R-E10: `hasil_opname` is append-only and the movements point to it, so its value must be known before the movements exist] **Value first:** `v_nilai := −_nilai_fifo_pratinjau(barang, |selisih|)` for `selisih < 0`; `v_nilai := bb(selisih·1000·coalesce(_biaya_terakhir(barang), 0), 1000)` for `selisih > 0`; 0 for no difference. The layers are already locked (4.3 step 4, taken for every counted item in ascending `barang_id` before this loop), so nothing can change them between the preview and the posting.
+   - **Then** the `hasil_opname` row (`sumber 'dihitung'`, `nilai_selisih = v_nilai`).
+   - **Then** the movements pointing to it: `selisih < 0`: `_ambil_stok_fifo(ctx, barang, |selisih|, 'opname', NULL, NULL, {hasil_opname_id})` at FIFO cost (an open movement if the layers run out); `selisih > 0`: `_masuk_lapisan(ctx, barang, selisih, coalesce(_biaya_terakhir(barang), 0), 'opname', {hasil_opname_id})` (found goods at the latest effective cost, 12.4 #10; warning `BIAYA_TIDAK_DIKETAHUI` when there is none), then `_selesaikan_stok_minus`.
+   - **Assert** `Σ nilai` of the movements just made `= v_nilai`, else `ATURAN_DILANGGAR` (a bug: the preview and the posting disagree; the whole approval is rolled back).
+6. `lengkap true`: every active or inactive item of the store with no effective row and `stok <> 0` now must be in `tidak_dihitung` with `pilihan 'nol'` → else `OPNAME_BELUM_LENGKAP {barang: [{barang_id, kode, nama, stok}]}`; the owner either reopens for a recount on a new link or answers `nol`. Each `nol`: `waktu_acuan = ctx.waktu`, `qty_hitung 0`, `selisih = −stok`, movements as in step 5, `sumber 'tidak_dihitung_nol'`. `lengkap false`: uncounted items are untouched, and `tidak_dihitung` must be empty.
+7. `jenis 'awal'`: `hasil_opname` rows with `qty_sistem`, `selisih`, `nilai_selisih` NULL; **no movements** (proposal 3: approving an opening count writes none). Uncounted items in a full opening count: listed in the answer, left at zero (proposal 3 "listed for a recount or left at zero"); `tidak_dihitung` is not required.
+8. `kejadian_opname 'disetujui'` (`opname_akhir = id`). Every unused, unwithdrawn link of the count is dead from now on (status). Audit `{jumlah_barang, jumlah_selisih, nilai_selisih}`.
+9. Answer `{stok_opname: {id, status: 'disetujui'}, ringkasan: {barang_dihitung, barang_selisih, qty_plus, qty_minus}, hasil: [{barang_id, qty_hitung, qty_sistem, selisih}]}`; `nilai_*` only for `pemilik` (always, since the role is P).
+
+- **Lock time** [rev 3.1, review R-E12; Open 12.3 #25]. The approval holds the store lock for its whole run, and every till of that store waits behind it with `lock_timeout` 5 s (then `SIBUK` and a resend). Budget: a 1,000-item approval within 3 s on the trial database; measured by `beban.mjs` (11.1) for 1,000 and 3,000 items and a 1,500-row `kirim_hitung` while 2 tills run `simpan_nota`. Until it is measured, the approval screen tells the owner to approve a full count after closing time (an opening count writes no movements and is quick). Fallback if the budget is missed: the approval runs in item batches of 300 under one count (`setujui_opname` with `bagian: {dari_barang_id, jumlah}`, each batch its own action and transaction; the `disetujui` event is written by the last batch, and links stay dead throughout because the count is `ditutup`).
+
+**`batalkan_opname`** — `{stok_opname_id, alasan}`: status not ended; `alasan` required; `kejadian_opname 'dibatalkan'`. Rows stay as a record; nothing changes stock.
+
+**Opening count through the opening-load Excel** (proposal 3; `jenis 'awal'`): after approval, the owner-only read `HasilHitungAwal` (8.2) lists per item `kode, nama, satuan_dasar, qty_hitung, waktu_acuan, penghitung`. `tools/muat-saldo-awal.mjs --dari-opname <stok_opname_id>` writes the same stock sheet the paper path uses, subtracts Toqoo sales of each item made after its `waktu_acuan` (from Toqoo's sales export with times, job 11), fills Harga Modal from Toqoo's stock report, and stops on any item without a Harga Modal. The load then runs as in 11.2 (`muat_saldo_awal`, batch-number rule), and the reconciliation compares the load with the approved count. The approved count is kept: it is not loaded twice, and the batch's `catatan` names the `stok_opname_id`.
+
+**Threats** are in 7.6.
+
+### 4.10 Pengeluaran: money-out kinds and Kategori biaya [rev 3]
+
+Every rupiah that leaves a store is one `mutasi_uang` row with a kind and a place (2.3.22). Laporan pengeluaran (8.4) reads only these rows.
+
+| `jenis` | Sign | Place | Written by | Notes |
+|---|---|---|---|---|
+| `pengembalian` | − | laci or rekening | `koreksi_nota`, `batalkan_nota`, `catat_kas_keluar` (`retur_toqoo`) | refunds |
+| `biaya` | − | laci; rekening (P) | `catat_kas_keluar` | categorised later by the Phase 3 Biaya screen |
+| `pembelian_tunai` | − | laci | `catat_kas_keluar` | counter cash for goods; attached to the purchase by `kaitkan_kas_pembelian` (4.6) |
+| `bayar_supplier` | − (+ only on a reversed payment) | laci or rekening | `bayar_supplier`, `simpan_pembelian` / `simpan_pembagian_ongkir` (`bayar`), `batalkan_pembayaran_supplier` | "comes only from this screen" (proposal 5) |
+| `prive` | − | laci; rekening (P) | `catat_kas_keluar` | owner's drawings |
+| `komisi_dibayar` | − | laci; rekening (P) | `catat_kas_keluar` | posted in Phase 3 with the komisi sheet |
+| `kas_keluar_lain` | − | laci; rekening (P) | `catat_kas_keluar` | with `utang_supplier_lama` for a 2026 supplier bill (4.8) |
+| `setor_bank` | − laci / + rekening | both | `setor_bank` | a transfer between places, not an expense |
+| reserved: `deposit` | | | Phase 2 | not accepted by `_cek_mutasi_uang` yet |
+
+**`catat_kas_keluar` (changed, rev 3).** Payload adds `tempat: 'laci' | 'rekening'` (default `'laci'`) and `utang_supplier_lama: bool` (default false).
+- `tempat 'rekening'`: only `pemilik` (`PERAN_TIDAK_BOLEH {kolom: 'tempat'}`), only for `biaya, prive, komisi_dibayar, kas_keluar_lain` (`JENIS_TIDAK_BOLEH_DI_REKENING`), no session; the approval limit `batas_kas_keluar_bebas` applies to the drawer only. [Builder decision] Reason: a bank-out entry is recorded by the account holder; the cashiers do not see the bank account (12.4 #12).
+- `utang_supplier_lama true`: only with `jenis 'kas_keluar_lain'` (`MUATAN_TIDAK_VALID {kolom}`), `catatan` must name the supplier and its invoice number (required, ≥ 5 characters).
+- `jenis 'bayar_supplier'` is not accepted here (`JENIS_KAS_TIDAK_BOLEH`): it comes only from Pembayaran supplier.
+
+**Kategori biaya** (designed now; the screen is the Phase 3 Biaya screen, about Mon 22 Feb):
+- **`simpan_kategori_biaya`** — `{kategori: {id | null, nama, urutan, aktif}}` on `p_toko` (P). `nama_kunci` unique per store (`KATEGORI_SUDAH_ADA`). Switched off, never deleted.
+- **`tandai_kategori_biaya`** — `{mutasi_uang_id, kategori_biaya_id | null}` (P): the money row exists in this store with `jenis IN ('biaya', 'kas_keluar_lain')` (`MUTASI_BUKAN_BIAYA`), the category is of this store and active (`KATEGORI_TIDAK_DITEMUKAN`); inserts one `kategori_mutasi_uang` row. The newest row is the category; `null` removes it. The money row itself never changes, and nothing is typed twice (proposal 5).
 
 ---
 
@@ -1770,7 +2690,7 @@ The device never sends: a price (except an approved manual price), a total other
    - the customer is Umum → `FAKTUR_PERLU_PELANGGAN`;
    - not (`jenis_identitas IN ('npwp','nik')` and `nomor_identitas ~ '^[0-9]{16}$'`) → `FAKTUR_IDENTITAS_KURANG`;
    - `alamat` blank → `FAKTUR_ALAMAT_KURANG`.
-7. **Approval references (Phase 1 now):** if any of `persetujuan_tingkat_id`, `baris[].harga_manual.persetujuan_id`, `diskon_nota.persetujuan_id`, `persetujuan_ongkir_id` or `persetujuan_tempo_id` is not null → `PERSETUJUAN_BELUM_DIDUKUNG {kolom}`. From 21–23 Dec this step calls `_pakai_persetujuan` for each reference instead, after step 13.
+7. **Approval references (Phase 1 now):** if any of `persetujuan_tingkat_id`, `baris[].harga_manual.persetujuan_id`, `diskon_nota.persetujuan_id`, `persetujuan_ongkir_id` or `persetujuan_tempo_id` is not null → `PERSETUJUAN_BELUM_DIDUKUNG {kolom}`. From the approval build (by Sun 20 Dec) this step calls `_pakai_persetujuan` for each reference instead, after step 13.
 8. **Lines**, in cart order (`i` = 1..n):
    - `barang` exists → else `BARANG_TIDAK_DITEMUKAN {baris: i}`;
    - `barang.toko_id = toko` → else `BARANG_TOKO_LAIN {baris: i, kode, toko_pemilik}` (never re-routed to another store);
@@ -1986,8 +2906,8 @@ CREATE TRIGGER permintaan_aksi_a_proses BEFORE INSERT ON permintaan_aksi
   FOR EACH ROW EXECUTE FUNCTION _permintaan_aksi_proses();
 ```
 - `id` is generated by SQL Connect, the uid comes from `auth.uid`, and `jalur` is a literal. A device controls only `aksi`, `toko`, `kunci` and `muatan`.
-- The trigger accepts `'B'` (AjukanAksi and AksiLangsungDml) and `'S'` (AjukanAksiServer, 7.4). It trusts `uid_pemanggil` and `jalur` from the row, so **which operations may write a slip is enforced by the allowlist lint** (`tests/emu/operasi.test.ts`, 10.4), which parses every `.gql` operation and fails unless:
-  - the only operations that insert into `permintaan_aksi` (generated `permintaanAksi_insert` or native `INSERT INTO permintaan_aksi`) are `AjukanAksi` and `AksiLangsungDml` with the literal jalur `"B"` and the uid from `auth.uid` (`uidPemanggil_expr: "auth.uid"` or a `{_expr: "auth.uid"}` param), and `AjukanAksiServer` in `server.gql` under `NO_ACCESS` with the literal `"S"`;
+- The trigger accepts `'B'` (AjukanAksi and AksiLangsungDml), `'S'` (AjukanAksiServer and, rev 3.1, BuatTautanServer, 7.4, 7.6) and `'H'` (AjukanAksiTautan, 7.6) [rev 3.1, review R-E7: version 3 named H only in prose]. It trusts `uid_pemanggil` and `jalur` from the row, so **which operations may write a slip is enforced by the allowlist lint** (`tests/emu/operasi.test.ts`, 10.4), which parses every `.gql` operation and fails unless:
+  - the only operations that insert into `permintaan_aksi` (generated `permintaanAksi_insert` or native `INSERT INTO permintaan_aksi`) are `AjukanAksi` and `AksiLangsungDml` with the literal jalur `"B"` and the uid from `auth.uid` (`uidPemanggil_expr: "auth.uid"` or a `{_expr: "auth.uid"}` param), and `AjukanAksiServer` in `server.gql` under `NO_ACCESS` with the literal `"S"`; and [rev 3.1] `BuatTautanServer` in `server.gql` under `NO_ACCESS` with the literal jalur `"S"` **and the literal aksi `"buat_tautan_hitung"`**, and `AjukanAksiTautan` in `server.gql` under `NO_ACCESS` with the literal jalur `"H"`;
   - the only operations that mention `jalankan_aksi` are `AksiLangsung` (its uid param is `{_expr: "auth.uid"}`) and, for `jalankan_aksi_server`, `AksiLangsungServer` under `NO_ACCESS`;
   - no other operation uses `_execute`, `_executeReturning`, `_executeReturningFirst`, `_select`, `_insert`, `_upsert`, `_update` or `_delete`, except the reads listed in 8.2 and the `server.gql` operations under `NO_ACCESS`;
   - every non-`NO_ACCESS` operation uses the claim `@auth` of 7.1;
@@ -2038,6 +2958,7 @@ export const aksiPos = onCall({ region: "asia-southeast2", timeoutSeconds: 30, m
 - `SimpanHashPin($uid, $hash)` and `AmbilHashPin($uid)` are native SQL on `rahasia_pengguna`. The PIN itself never enters SQL Connect; only the peppered hash does (2.3.5), and a logged hash is useless without the pepper in Secret Manager.
 - [Builder decision] The PIN function uses these operations, not its own `pg` line to the database. Reason: proposal 3 says the function "does not keep its own line to the database in normal use"; the pepper already makes a leaked hash worthless.
 - Lint (part of the allowlist lint, 7.2): a uid-carrying variable (`$uid`, or any variable that feeds `uidPemanggil`, a uid param, or a `pengguna`/`keanggotaan` key) is allowed **only** in `server.gql` and only under `NO_ACCESS`. `putuskan_persetujuan`, `simpan_pengguna`, `jalankan_aksi_server`, `rahasia_pengguna`, `_proses_aksi` and `pasang_awal` appear in no operation whose `@auth` is not `NO_ACCESS`; `_jalankan_aksi_pada` and `jalankan_aksi_pipa` appear in no operation at all.
+- [rev 3; rev 3.1, review R-E7] The public count-link function `tautanHitung` holds only `CariTautan`, `AjukanAksiTautan` (jalur `H`) and `DaftarBarangTautan`; it never calls `AjukanAksiServer`, so a parsing bug in its unauthenticated code cannot post a jalur S slip (which `putuskan_persetujuan` and `simpan_pengguna` trust as PIN-checked). Links are made by a separate, signed-in function `buatTautanHitung` (`functions/src/tautan-buat.ts`) through its own operation `BuatTautanServer`, whose aksi is the literal `"buat_tautan_hitung"`, and looked up after a lost answer through `TautanDariKunci` (7.6). Lint (`functions/test`): `tautan-hitung.ts` references no operation but its three; `tautan-buat.ts` none but `BuatTautanServer` and `TautanDariKunci`; `AjukanAksiServer` appears only in the PIN function.
 - Before the PIN phase starts, an emulator test runs `AjukanAksiServer` through the Admin SDK without impersonation, and checks that a signed-in device token calling it is refused [Open 12.3 #13].
 
 ### 7.5 Route switch in the client
@@ -2048,6 +2969,52 @@ export const aksiPos = onCall({ region: "asia-southeast2", timeoutSeconds: 30, m
 - A calls `AksiLangsung`, and A_DML calls `AksiLangsungDml`; both return `data.hasil.jawaban`.
 - C calls `httpsCallable(functions, 'aksiPos')`.
 - The routine and the answer are identical on all three, so switching routes changes no screen.
+
+### 7.6 The count-link server function (jalur H) [rev 3]
+
+Proposal 3: "A count link is the one door without a sign-in; the server function checks it too", and "a secret should not pass through SQL Connect, where it could end up in a log". So the link's code reaches only the function; SQL Connect, the database, `permintaan_aksi` and every log see at most its keyed hash.
+
+**The link.** `https://<app host>/hitung#k=<code>`. `<code>` = 32 random bytes from `crypto.randomBytes(32)` in base64url, **43 characters** (256 bits) [Checked 6 Dec: 32 bytes give 43 base64url characters]. It travels in the **fragment** (`#k=`), which browsers never send in an HTTP request, so it is in no hosting or proxy log and no `Referer`; the page reads it with `location.hash`, then removes it with `history.replaceState` so a screenshot of the address bar or a later share of the page URL does not carry it. The QR code and the WhatsApp text carry the full link. [Builder decision] Reason: a query string (`?k=`) would be written to the hosting logs on every open.
+
+**Stored:** `tautan_hitung.kode_hash = hex(HMAC-SHA256(PEPPER_TAUTAN, code))`. `PEPPER_TAUTAN` is a Secret Manager secret of its own (`defineSecret("PEPPER_TAUTAN")`, `secrets: [PEPPER_TAUTAN]`), separate from the PIN pepper, so rotating one does not touch the other. The device secret is stored the same way (`perangkat_hash`).
+
+**`functions/src/tautan-hitung.ts`** (public, no sign-in), `export const tautanHitung = onCall({region: "asia-southeast2", timeoutSeconds: 30, maxInstances: 2, secrets: [PEPPER_TAUTAN], cors: [<app origins>]}, tangani)`, with the methods `buka` and `kirim`. **`functions/src/tautan-buat.ts`** (signed-in owner) [rev 3.1, review R-E7], `export const buatTautanHitung = onCall({region: "asia-southeast2", timeoutSeconds: 30, maxInstances: 2, secrets: [PEPPER_TAUTAN], cors: [<app origins>]}, buat)`. `req.data` is parsed with zod (1.6 rules); a parse failure gives `invalid-argument`. Neither function logs `req.data`, the code or the device secret; each logs `{metode, kode: <answer code>, ms}` only.
+
+| Function / `metode` | Caller | Steps |
+|---|---|---|
+| `buatTautanHitung` | signed-in owner (`req.auth` present, `pos_anggota` claim; else `unauthenticated` / `permission-denied`) | 1. zod `{toko, kunci, stok_opname_id, nama_penghitung, area, hitung_ulang, ikat_ponsel, berlaku_sampai}`. 2. `code := randomBytes(32).toString('base64url')`; `kode_hash := HMAC(pepper, code)`. 3. `BuatTautanServer(uid = req.auth.uid, toko, kunci, {…, kode_hash})` as admin (7.4); the routine checks the role (P) itself. 4. On `ok` and not `ulangan`: return `{jawaban, tautan: "https://<host>/hitung#k=" + code}`. 5. **Lost answer** [rev 3.1, review R-E15]: a resend with the same `kunci` carries a new random code, so its payload differs and the envelope answers `KUNCI_SUDAH_DIPAKAI`; the function then calls `TautanDariKunci(uid, toko, kunci)` and, if that request made a link, returns `{tautan_hitung_id, kode_hilang: true}`. The owner's screen offers "Tarik & buat ulang" in one tap (`tarik_tautan_hitung`, then a new `buat` with a new key), so a link whose code nobody holds never blocks its areas. The code exists only in the first reply and in the owner's browser memory, from which the app draws the QR code and the WhatsApp text |
+| `tautanHitung` `buka` | anyone holding the link | 1. zod `{kode: 43 chars base64url, perangkat: 43 chars base64url}` (the page makes `perangkat` once with `crypto.getRandomValues` and keeps it in `localStorage`). 2. Throttle (below). 3. `CariTautan(kode_hash)` → `{id, toko_id}` or nothing → `TAUTAN_TIDAK_BERLAKU`. 4. `AjukanAksiTautan('buka_tautan_hitung', uid = 'tautan:' + id, toko_id, kunci = crypto.randomUUID(), {tautan_hitung_id: id, perangkat_hash})` [rev 3.1, review R-E6: a **fresh key on every open**, so `_cek_tautan` decides every time; version 3's fixed key per (link, device) replayed a stored `ok` for a link that had since been used, withdrawn, closed or expired]. 5. Only on `ok` with `ulangan false`: `DaftarBarangTautan(toko_id)` and return `{tautan, barang: [{barang_id, kode, nama, kategori, satuan: [{satuan_jual_id, satuan, isi}]}]}`: **no price, no cost, no stock** (proposal 3: the count is not steered); on any refusal only `jawaban` |
+| `tautanHitung` `kirim` | the holder of the link (the first phone only when `ikat_ponsel`) | 1. zod `{kode, perangkat, kunci, waktu_kirim_ponsel, baris}`. 2. Throttle. 3. `CariTautan`. 4. `AjukanAksiTautan('kirim_hitung', 'tautan:' + id, toko_id, kunci, {tautan_hitung_id, perangkat_hash, waktu_kirim_ponsel, baris})`. 5. Return `jawaban`. `kunci` is made by the phone once per finished list and kept until an `ok` answer, so a resend replays (4.2) |
+
+- Each open writes one `permintaan_aksi` row (and a `daftar_galat` row when refused); the throttle bounds them.
+- **Device binding** [rev 3.1, review R-F9; Proposed until 12.4 #6]: off by default (`ikat_ponsel false`), because proposal 5 says "whoever holds it can send one count", and a counter whose browser loses its `localStorage`, or who opens the QR code in the camera app and then the WhatsApp link, would otherwise be locked out during a count made while the shop is open. The first device and the sending device are both recorded (`perangkat_hash`, `perangkat_kirim_hash`), and the review shows "dikirim dari ponsel lain" when they differ. The owner may tick "hanya ponsel pertama" (`ikat_ponsel true`) per link; then another device gets `TAUTAN_PERANGKAT_LAIN`.
+- **Throttle** [Builder decision; rev 3.1, review R-E8] Reason: with a 256-bit code guessing is hopeless anyway, so the throttle only limits load and log growth. Per instance, in memory: (a) per client IP: after 20 **non-ok answers** of any kind (lookup misses and link refusals alike) in 10 minutes, every call from that IP gets `resource-exhausted` for 15 minutes; (b) per link id: after 10 non-ok answers in 10 minutes, or more than 5 distinct `perangkat` values seen for it, calls for that link get `resource-exhausted` for 15 minutes. Lookup misses are not written to the database; a refusal of a found link is (one `permintaan_aksi` and one `daftar_galat` row), so (b) caps what one leaked link can write at about 2 instances × 10 rows per 10 minutes. Which address `req.rawRequest.ip` carries behind Google's front end (the client, or a proxy; `X-Forwarded-For` is not trusted) is checked on the trial project (12.3 #17); if it is not the client's, (a) falls back to (b) alone. The callable is included in the App Check monitor run (`app-check.mjs`, 12.3 #9).
+- The page `web/src/halaman/Hitung.tsx` is the only route served without sign-in. It keeps the typed list in `localStorage` (per link id) until an `ok`; with a dead link it keeps the list and shows "Minta tautan baru ke pemilik"; a **new link opened in the same browser** offers to send the kept rows whose areas are on the new link (each row keeps its area and typed time).
+
+**New `server.gql` operations** (all `@auth(level: NO_ACCESS)`, called by the function as admin without `impersonate`, 7.4):
+- `CariTautan($kodeHash: String!)`: `tautanHitungs(where: {kodeHash: {eq: $kodeHash}}, limit: 1) { id toko { id } }`. Only the hash travels.
+- `AjukanAksiTautan($aksi, $uid, $toko, $kunci, $muatan)`: inserts a slip with `uidPemanggil: $uid, jalur: "H"` (as `AjukanAksiServer`, with the fixed jalur `H`). The lint of 7.4 allows `$uid` here; it additionally requires that `AjukanAksiTautan` is called only from `tautan-hitung.ts` (`functions/test` greps the call sites) and that its `$aksi` is one of the two H actions (the routine also refuses others: `_jalur_boleh`).
+- `BuatTautanServer($uid, $toko, $kunci, $muatan)` [rev 3.1]: inserts a slip with `aksi: "buat_tautan_hitung"`, `uidPemanggil: $uid`, `jalur: "S"`, all but the uid, store, key and payload literal; used only by `tautan-buat.ts`.
+- `TautanDariKunci($uid: String!, $toko: UUID!, $kunci: UUID!)` [rev 3.1]: native read `SELECT t.id FROM tautan_hitung t JOIN permintaan_aksi p ON p.id = t.permintaan_aksi_id WHERE p.kunci = $kunci AND p.toko_id = $toko AND p.uid_pemanggil = $uid AND p.aksi = 'buat_tautan_hitung'`; no hash column.
+- `DaftarBarangTautan($toko: UUID!)`: `barangs(where: {tokoId: {eq: $toko}, aktif: {eq: true}}, orderBy: [{kategori: ASC}, {kode: ASC}], limit: 5000) { id kode nama kategori satuanJuals_on_barang(where: {aktif: {eq: true}}, limit: 20) { id satuan isi } }`.
+- Allowlist lint (`operasi.test.ts`, 10.4): no operation outside `server.gql` selects `kodeHash` or `perangkatHash`; `VTautanHitung` (8.2) does not have them.
+
+**Threats** (proposal 3, "How it is meant to work"; each row is a test in 10.2/10.3 or a trial check in 11.1):
+
+| Threat | What stops it | Where |
+|---|---|---|
+| **Guessing** a code | 256-bit random code; only an exact HMAC match finds a link; per-IP throttle against load; no endpoint lists links without a sign-in | 7.6, `tautan.test.ts` |
+| **Replay** of a sent count (same request resent, or a captured request sent again) | Same key → stored answer, no new rows (4.2); a new key → `TAUTAN_SUDAH_DIPAKAI` (single use: `dipakai_pada` set once, `_cek_tautan_hitung`) | 4.9, `tautan.test.ts` |
+| **Forwarding** the link or a screenshot of the QR code | Single use: whoever sends first uses it up, and the owner sees who it was meant for, when it was opened and whether it was **sent from a different device than the one that opened it** ("dikirim dari ponsel lain"); a doubtful count is rejected by withdrawing the link (its rows stop counting) and recounted on a new link. Binding to the first phone (`ikat_ponsel`, `TAUTAN_PERANGKAT_LAIN`) is a per-link option, off by default until 12.4 #6 is answered [rev 3.1, review R-F9] | 4.9, 7.6 |
+| **Counting after expiry**, or after the count was closed, approved or cancelled, or the link withdrawn | `_cek_tautan` at every open (fresh key, rev 3.1) and at send time under the store lock; closing a count kills its unused links for good (rev 3.1): `TAUTAN_KEDALUWARSA` (end of the WIB day, or earlier if the owner chose) / `TAUTAN_TIDAK_BERLAKU`; rows are never accepted afterwards ("the server refuses rows for a count that is no longer open") | 4.9 |
+| The code leaking into logs | Fragment, not query; POST body of a callable, which the function never logs; only the HMAC enters SQL Connect and `permintaan_aksi`; the code is never stored | 7.6 |
+| A leaked database copy | Holds `kode_hash` only; without `PEPPER_TAUTAN` (Secret Manager) the hash cannot be tested against guesses; links expire within the day | 2.3.41 |
+| Steering the count | The phone sees names, codes and units only; no system stock, price or cost (`DaftarBarangTautan`) | 7.6 |
+| Counting another store or another count | The link names one count of one store; `kirim_hitung` refuses items of another store (`BARANG_TOKO_LAIN`) and areas not on the link (`BARIS_HITUNG_AREA_LAIN`) | 4.9 |
+| A wrong phone clock moving the "sold while counting" time | Offset from `waktu_kirim_ponsel`, then clamped into the link's open window; clamped rows flagged `waktu_disesuaikan` | 4.9 step 4 |
+| A flood of rows | 1,500 rows per link, 256 KiB envelope cap, 30 links per count, one open count per store | 4.2, 4.9 |
+| A link used as a user, or a user as a link | `tautan:` uids are refused by `_cek_pemanggil`; H actions refuse any other jalur; no role is granted to a link | 4.9 `_cek_tautan` |
+| Approving before all counts are in | Approval needs counting closed (`ditutup`); a full count lists every uncounted item with stock | 4.9 |
 
 ---
 
@@ -2079,8 +3046,20 @@ export const aksiPos = onCall({ region: "asia-southeast2", timeoutSeconds: 30, m
   | **operasional**: what a till needs to sell, print, reprint, take a tempo payment and close the drawer | anggota | every member | every member |
   | **laporan**: sales over a date range | anggota + laporan | every member | pemilik only |
   | **pemilik**: cost, stock value, margin, error and audit logs, opening-stock list | anggota + wewenang | pemilik only | pemilik only |
+  | **pembelian** [rev 3.1]: suppliers, purchases, freight, Laporan pembelian | anggota + pembeli | pemilik; kasir_senior when `pembelian_oleh_senior` | the same rule on store 2 |
+  | **pajak** [rev 3.1]: the input-PPN list | anggota + pajak | pemilik, konsultan | pemilik only |
 
   [Builder decision] The current drawer session, a customer's open bills and balance, today's notas, and a nota looked up by number or id stay **operasional** on store 2. Reason: the owner's rule names reports and stock value, and cashiers must still close store 2's drawer, take its tempo payments and reprint or correct its notas (proposal 3, decided 6 Dec).
+- [rev 3] Classes of the new reads: Supplier, Pembelian, freight, Utang supplier, Pembayaran supplier, Stok opname review and links are **pemilik** (owner-only actions, 9B-24 and proposal 5); the six reports are classified in 8.4. A count link reads nothing through `baca.gql`: its phone has no sign-in and gets its list only from the function (7.6).
+- [rev 3.1] Two more classes:
+  - **pembelian** (review R-F4): the Supplier, Pembelian, freight, `KasPembelianTunai`, `TagihanSupplier` reads and Laporan pembelian. `pemilik`, plus `kasir_senior` on a store whose `pembelian_oleh_senior` is true (4.6 Roles):
+    ```graphql
+    pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+      @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+      @redact { peran toko { pembelianOlehSenior } }
+    ```
+    Utang supplier (`VUtangSupplier`, `VSaldoSupplier`, Laporan hutang) is in this class too, because a senior who pays suppliers must see what is owed; stock value, margin and every `…Nilai` view stay pemilik.
+  - **pajak** (review R-F12): `VPpnMasukan` (8.4), the input-PPN list without stock value, modal or freight: `pemilik` or `konsultan` (`this.peran == 'pemilik' || (this.peran == 'konsultan' && !this.toko.laporanPemilikSaja)`). [Builder decision] Reason: the consultant files the PPN return and needs the faktur figures; it already sees every sale's tax figures through the laporan class; 12.4 #21 asks the owner.
 - Every data field then filters on the same store: `where: { tokoId: { eq: $toko } … }`.
 - Every list sets `limit` explicitly (the default is 100 [Spike: Q2]). Long lists page with `$batas` / `$lewati`.
 - All queries use the claim `@auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true")` of 7.1. No query takes a uid variable.
@@ -2109,7 +3088,19 @@ export const aksiPos = onCall({ region: "asia-southeast2", timeoutSeconds: 30, m
 | `LogAudit` | same | pemilik | `logAudits(...)` |
 | `StokMinus` | `$toko` | pemilik | `mutasiStoks(where: {tokoId: {eq: $toko}, terbuka: {eq: true}}, orderBy: [{waktu: DESC}], limit: 500) { barang { kode nama } qty biayaSatuan nota { nomor tanggal } }` |
 | `DaftarHarga` (printable price list) | `$toko` | operasional | `vKatalogs(where: {tokoId: {eq: $toko}, aktif: {eq: true}}, orderBy: [{kategori: ASC}, {kode: ASC}], limit: 5000)` |
-| `PersetujuanMenunggu` | `$toko` | operasional | open `minta` rows of `permintaan_persetujuan` with no `putusan` and not expired (added 21–23 Dec with the approval actions) |
+| `PersetujuanMenunggu` | `$toko` | operasional | open `minta` rows of `permintaan_persetujuan` with no `putusan` and not expired (added by Sun 20 Dec with the approval actions) |
+| `DaftarSupplier` [rev 3] | `$toko, $cari, $batas, $lewati` | pembelian | `suppliers(where: {_or: [{nama: {contains: $cari}}]}, orderBy: [{nama: ASC}], limit: $batas, offset: $lewati) { id nama npwp pkp alamat telepon tempoHari hargaTermasukPpn ekspedisi catatan aktif syaratSupplierTokos_on_supplier(where: {tokoId: {eq: $toko}}, limit: 1) { tempoHari catatan } }` (the store check only decides who may read; the list is shared) |
+| `PembelianById` [rev 3] | `$toko, $id` | pembelian | `pembelians(where: {tokoId: {eq: $toko}, id: {eq: $id}}, limit: 1) { all columns, supplier { nama }, barisPembelians_on_pembelian(orderBy: [{noBaris: ASC}], limit: 200) { all, barisPembagianOngkirs_on_barisPembelian(limit: 20) { bagian ongkirSatuan pembagianOngkir { nomorTagihan jenis } } }, fakturMasukans_on_pembelian(orderBy: [{dibuatPada: DESC}], limit: 10) { all } }` |
+| `PembelianByNomor` [rev 3] | `$toko, $supplier, $nomor` | pembelian | duplicate check on the screen before saving (`nomorNotaKunci`) |
+| `KasPembelianTunai` [rev 3] | `$toko, $dari: Date!` | pembelian | `vKasPembelianTunais(where: {tokoId: {eq: $toko}, tanggal: {ge: $dari}, sisa: {gt: 0}}, limit: 200)`: counter cash-outs for goods not yet fully attached |
+| `TagihanSupplier` [rev 3] | `$toko, $supplier` | pembelian | `vUtangSuppliers(where: {tokoId: {eq: $toko}, supplierId: {eq: $supplier}, sisa: {ne: 0}}, orderBy: [{jatuhTempo: ASC}], limit: 500)`: the bills a payment can be allocated to, and credits |
+| `DaftarOpname` [rev 3] | `$toko, $batas, $lewati` | pemilik | `vStokOpnames(where: {tokoId: {eq: $toko}}, orderBy: [{dimulaiPada: DESC}], limit: $batas, offset: $lewati)` with `status` derived as in 2.3.40 |
+| `TinjauOpname` (review before approval) [rev 3] | `$toko, $opname` | pemilik | `vTinjauOpnames(where: {tokoId: {eq: $toko}, stokOpnameId: {eq: $opname}}, limit: 5000)`: per item `qty_hitung, waktu_acuan, qty_sistem_saat_itu, selisih, stok_sekarang, nilai_perkiraan, area, penghitung, waktu_disesuaikan`, plus the uncounted items with stock when `lengkap` |
+| `TautanOpname` [rev 3] | `$toko, $opname` | pemilik | `vTautanHitungs(where: {tokoId: {eq: $toko}, stokOpnameId: {eq: $opname}}, limit: 50)`: name, areas, recount flag, made, opened (time only), used, withdrawn, expiry, `jumlah_baris`. No hash columns |
+| `HasilHitungAwal` [rev 3] | `$toko, $opname` | pemilik | `hasilOpnames(where: {tokoId: {eq: $toko}, stokOpname: {id: {eq: $opname}, jenis: {eq: "awal"}}}, limit: 5000) { barang { kode nama satuanDasar } qtyHitung waktuAcuan penghitung }` (4.9, the opening-load Excel) |
+| `PerluKeputusanPpn` [rev 3.1] | `$toko` | pemilik | `vLaporanPembelians(where: {tokoId: {eq: $toko}, perluKeputusan: {eq: true}}, limit: 500)`: documents with `PKP_TANGGAL_BEDA`, a snapshot that differs from a back-dated settings row, or a creditable PPN whose faktur is not received after 60 days; each is settled by `putuskan_ppn_masukan` (4.6) |
+| `PpnMasukan` [rev 3.1] | `$toko, $dari, $sampai` | pajak | `vPpnMasukans(...)` (8.4) |
+| Laporan queries [rev 3] | 8.4 | 8.4 | one query per report view, each `$toko, $dari, $sampai` (and the report's own filters), `limit` 5000 with paging |
 
 `<NotaLengkap>` is a fixed selection:
 - every `nota` column, `barisNotas_on_nota(orderBy: [{noBaris: ASC}], limit: 200) { all columns }`;
@@ -2162,6 +3153,93 @@ The other views, with their columns:
 
 **Cost as data grows.** `VKatalog` sums `mutasi_stok.qty` per item; `mutasi_stok_barang_qty_idx ON mutasi_stok (barang_id) INCLUDE (qty)` (2.4) lets that be an index-only scan. `VPelangganToko` calls `_saldo_tempo` once per customer row left after the store and name filters. [Builder decision] No running-balance table (`saldo_stok`). Reason: a second copy of stock that routines must keep in step is a new way to be wrong, and one year is about 30,000 movements. The trial runs `EXPLAIN (ANALYZE, BUFFERS)` for `KatalogKasir`, `DaftarHarga` and `DaftarPelanggan` on a synthetic year (`tools/uji-coba/beban.mjs`) [Open 12.3 #14]; a running balance is added only if a plan misses its budget (300 ms).
 
+### 8.4 The six reports [rev 3]
+
+"The six reports are database views over these records, not records of their own, so they cannot drift from the notas and movements they read. Each is limited to one store" (proposal 5). They are `@view(sql:)` types like 8.3 (scalar fields, quantities as text, every field nullable; the same [Open 12.3 #6] and fallbacks), each read by named queries that start with the 8.1 checks. Screens open them, and download them as Excel or PDF for an A4 printer (9B-25).
+
+**Who reads what** (8.1 classes; the second store's reports are owner only through `laporan_pemilik_saja`; cost and margin are owner only everywhere):
+
+| Report | View(s) | Class | Columns that are owner only (in a separate `…Nilai` view, class pemilik) |
+|---|---|---|---|
+| Laporan stok | `VLaporanStok`, `VStokAkhirBulan` | laporan | `VLaporanStokNilai`, `VStokAkhirBulanNilai`: stock value, last cost, open provisional value |
+| Laporan penjualan | `VLaporanPenjualan` (lines), `VPenjualanHarian` (per day and method) | laporan | `VPenjualanMargin`: HPP, margin, the settlement corrections per day |
+| Laporan pembelian | `VLaporanPembelian`, `VLaporanPembelianBaris`, `VLaporanOngkir` | pembelian (rev 3.1: pemilik, and the senior only when `pembelian_oleh_senior`; purchases show cost, 9B-24) | — |
+| (input PPN, for the consultant) [rev 3.1] | `VPpnMasukan` | pajak (pemilik, konsultan) | no cost, stock value, modal or freight in it |
+| Laporan piutang dan hutang | `VPiutangUmur` (customers) ; `VUtangSupplier`, `VSaldoSupplier` (suppliers) | piutang: laporan; hutang: pembelian | hutang is owner only (or the named senior, rev 3.1), because a bill shows cost |
+| Laporan pengeluaran | `VLaporanPengeluaran` (drawer cash-outs only) | laporan | `VLaporanPengeluaranNilai` (class pemilik): every money-out row, bank-account rows, supplier payments, prive and the totals by kind and category [rev 3.1, review R-E11; 12.4 #11] |
+| Laporan stok opname | `VLaporanOpname`, `VLaporanOpnameBaris` | laporan | `VLaporanOpnameNilai`: value of each difference |
+
+[Builder decision] Owner-only columns live in separate `…Nilai` views, not as nullable columns of the shared view. Reason: a column cannot be hidden per role inside one `@view`, and the `wewenang` check works per query (8.1).
+
+**Why append-only ledgers keep the reports right.** Every row is dated the day it was written (`tanggal` = `ctx.tanggal`, WIB) and never changes: a Koreksi, a reversal, a settlement or a late freight bill is a new row on its own day. A report for a past period therefore sums the rows dated in it and gives the same answer every time it is run, before and after later corrections; the correction shows in the period it was made, as Rule 6 and the proposal's tax note require ("PPN not reduced" for an earlier month unless the setting says so). No view reads a mutable column for a past figure: `lapisan_stok.qty_sisa` and `biaya_tambahan` appear only in "now" columns, and every past stock figure comes from `mutasi_stok` and `penyelesaian_stok` sums. Statuses (diganti, dibatalkan, dibalik, lunas) are derived at read time from the added event rows, so they are always current, while the amounts stay on their own dates.
+
+**Laporan stok** (`VLaporanStok`, now):
+```sql
+SELECT b.toko_id, b.id AS barang_id, b.kode, b.nama, b.kategori, b.satuan_dasar, b.aktif,
+       coalesce(s.stok, 0)::text AS stok, b.stok_minimum::text AS stok_minimum,
+       (b.stok_minimum IS NOT NULL AND coalesce(s.stok, 0) < b.stok_minimum) AS di_bawah_minimum,
+       coalesce(t.terbuka, 0)::text AS qty_terbuka,                       -- sold below zero, not yet settled
+       (coalesce(t.terbuka, 0) > 0) AS ada_stok_minus,
+       sup.nama AS supplier_utama, b.supplier_utama_tertunda
+  FROM barang b
+  LEFT JOIN (SELECT barang_id, sum(qty) AS stok FROM mutasi_stok GROUP BY barang_id) s ON s.barang_id = b.id
+  LEFT JOIN (SELECT m.barang_id, sum(-m.qty - coalesce(p.q, 0)) AS terbuka
+               FROM mutasi_stok m
+               LEFT JOIN (SELECT mutasi_stok_id, sum(qty) AS q FROM penyelesaian_stok GROUP BY 1) p ON p.mutasi_stok_id = m.id
+              WHERE m.terbuka AND m.qty < 0
+                AND NOT EXISTS (SELECT 1 FROM mutasi_stok r WHERE r.membalik_mutasi_id = m.id)
+              GROUP BY m.barang_id) t ON t.barang_id = b.id
+  LEFT JOIN supplier sup ON sup.id = b.supplier_utama_id
+```
+Filters: kategori, supplier utama, `di_bawah_minimum`, `ada_stok_minus`, `aktif`. `VLaporanStokNilai` adds per item `nilai_stok` = `Σ mutasi_stok.nilai + Σ penyelesaian_stok.nilai_stok` (the ledger value, 4.7), `nilai_lapisan` = `Σ bb(qty_sisa·1000·(biaya_satuan + biaya_tambahan), 1000)`, `nilai_terbuka_sementara`, `biaya_terakhir`; a test asserts `nilai_stok = nilai_lapisan − nilai_terbuka_sementara` for whole units.
+
+**Stock at a past month end** (`VStokAkhirBulan`; month ends only, 12.4 #13): per item and month from its first movement to the current month, `stok_akhir` (and `nilai_akhir` in the `…Nilai` view):
+```sql
+WITH baris AS (SELECT barang_id, toko_id, tanggal, qty, nilai, 0::bigint AS nilai_sel FROM mutasi_stok
+               UNION ALL
+               SELECT barang_id, toko_id, tanggal, 0, 0, nilai_stok FROM penyelesaian_stok),
+     bulanan AS (SELECT toko_id, barang_id, date_trunc('month', tanggal)::date AS bulan,
+                        sum(qty) AS q, sum(nilai + nilai_sel) AS n FROM baris GROUP BY 1, 2, 3),
+     kalender AS (SELECT b.toko_id, b.id AS barang_id, g::date AS bulan
+                    FROM barang b, generate_series(date '2026-11-01', date_trunc('month', tanggal_wib(now())), interval '1 month') g)
+SELECT k.toko_id, k.barang_id, k.bulan, (k.bulan + interval '1 month' - interval '1 day')::date AS akhir_bulan,
+       (sum(coalesce(bl.q, 0)) OVER w)::text AS stok_akhir, sum(coalesce(bl.n, 0)) OVER w AS nilai_akhir
+  FROM kalender k LEFT JOIN bulanan bl USING (toko_id, barang_id, bulan)
+WINDOW w AS (PARTITION BY k.barang_id ORDER BY k.bulan)
+```
+(The practice copy's first data is 2026-11-30; production's first movement is the 1 Jan load, so the leading months are zero.)
+
+**Laporan penjualan** (`VLaporanPenjualan`): one row per nota line **event**: `+` on the nota's date, and for a nota that was replaced or cancelled a mirrored `−` row on the date of its `kejadian_nota` (`diganti`/`dibatalkan`). So a day's sales stay as they were on that day, and a later Koreksi shows on the day it was made (Rule 6). Columns: `toko_id, tanggal, arah ('jual'|'balik'), nota_id, nomor, tanggal_nota, asal, jenis_nota, status, kasir_uid, kasir_nama, pelanggan_id, pembeli_nama, metode, barang_id, kode_barang, nama_barang, kategori, satuan, qty (signed text), jumlah, harga_jual, dpp_nilai_lain, ppn, pembulatan (all signed), retur_toqoo`.
+```sql
+SELECT n.toko_id, n.tanggal, 'jual' AS arah, n.id, …, bn.qty::text, bn.jumlah, bn.harga_jual, bn.dpp_nilai_lain, bn.ppn, bn.pembulatan
+  FROM nota n JOIN baris_nota bn ON bn.nota_id = n.id
+UNION ALL
+SELECT n.toko_id, k.tanggal, 'balik', n.id, …, (-bn.qty)::text, -bn.jumlah, -bn.harga_jual, -bn.dpp_nilai_lain, -bn.ppn, -bn.pembulatan
+  FROM nota n JOIN kejadian_nota k ON k.nota_akhir = n.id JOIN baris_nota bn ON bn.nota_id = n.id
+```
+The mirrored rows follow `koreksi_bulan_lalu_kurangi_ppn` for display: when the end event is in a later month and the setting is false, the `balik` row's `ppn` column is shown as 0 and its `ppn_tidak_dikurangi` column holds the PPN (consultant Q15 default). Filters: date range, kasir, pelanggan, barang, kategori, metode, jenis_nota; group by day, kasir, customer, item or method on the screen. `VPenjualanHarian`: per `toko_id, tanggal, metode` the money actually taken (`pembayaran` `pada_nota` + `pindahan` − `pengembalian` by `tanggal`), which is the figure compared with Toqoo (go-live check 4). `VPenjualanMargin` (pemilik): per line `hpp = −Σ mutasi_stok.nilai` of the line's movements (with their reversals) and `margin = harga_jual − hpp`, plus one row per day `penyesuaian_hpp = Σ penyelesaian_stok.nilai_hpp` dated that day, labelled "koreksi biaya stok minus / ongkir susulan" (2.3.36).
+
+**Laporan pembelian** (class pembelian). `VLaporanPembelian`: per purchase row (both `jenis`) `toko_id, pembelian_id, jenis, status (aktif|dibalik|pengganti), supplier_id, supplier_nama, nomor_nota, tanggal_nota, tanggal_terima, tanggal, cara_bayar, jatuh_tempo, harga_jual, dpp_nilai_lain, ppn, pembulatan_pajak, total, dasar_biaya, ongkir (Σ active freight shares on its lines), pembulatan_nilai, ppn_dapat_dikreditkan, faktur_diterima, nomor_faktur, tanggal_faktur, faktur_dapat_dikreditkan, sisa_utang, membalik_pembelian_id, mengganti_pembelian_id` and [rev 3.1, reviews R-E2/R-F5] `kredit_efektif` (`_kredit_ppn_efektif`), `status_ppn_masukan` (`dikreditkan` = creditable and faktur received; `menunggu_faktur` = creditable, no faktur yet, with `umur_hari`; `dibebankan` = a decision wrote it off; `biaya` = not creditable, part of cost), `keputusan_ppn` (the active decision's `jenis`, `jumlah`, `tanggal`, `alasan`) and `perlu_keputusan` (`PKP_TANGGAL_BEDA`, a snapshot that differs from the settings row now in force on `tanggal_nota`, or `menunggu_faktur` for more than 60 days). The screen shows the totals **"PPN masukan dikreditkan"**, **"PPN masukan belum dapat dikreditkan (menunggu faktur)"** and **"PPN masukan tidak dapat dikreditkan (dibebankan)"** for the period, and, from `keputusan_ppn_masukan` rows dated in it, the cost rows "PPN masukan dibebankan" (+) and "PPN masukan dikreditkan kemudian" (−). The same columns are given per freight bill in `VLaporanOngkir`. `VLaporanPembelianBaris`: per line `qty, satuan, qty_dasar, harga_satuan, harga_jual, ppn, biaya_satuan, ongkir_satuan (Σ active), modal = biaya_satuan + ongkir_satuan, lapisan_stok_id, qty_sisa (now)`. `VLaporanOngkir`: per freight bill and line `bobot, bagian, ongkir_satuan, pembulatan_nilai`, so fixture 4 reads straight off the screen. Filters: date range on `tanggal` (posting) or `tanggal_nota`, supplier, item, `faktur_diterima`, status.
+
+**Laporan piutang dan hutang.** Customers: `VPiutangUmur` = `VTagihanTerbuka` (8.3) with `umur_hari = today − jatuh_tempo` and the bucket `belum`, `1-30`, `31-60`, `61-90`, `>90`; Piutang awal rows marked and reported apart (proposal 5). Suppliers (pemilik): `VUtangSupplier` one row per bill: `toko_id, supplier_id, supplier_nama, jenis ('pembelian'|'ongkir'), tagihan_id, nomor, tanggal_dokumen, jatuh_tempo, total, dibalik (bool), dibayar (Σ alokasi), sisa, lewat, umur_hari`, with `sisa` exactly `_sisa_utang` (4.8); `VSaldoSupplier` per store and supplier: `utang (Σ sisa > 0), kredit (Σ sisa < 0), lewat`. The old store's 2026 supplier debts are not in it (consultant Q11).
+
+**Laporan pengeluaran** [rev 3.1, review R-E11: version 3 put bank-out rows, prive and supplier payments, which reveal purchase cost, in a view every CV member could read]. `VLaporanPengeluaranNilai` (pemilik): every `mutasi_uang` row with `jumlah < 0` except `setor_bank`, plus the positive `bayar_supplier` reversals as negatives of negatives: `toko_id, tanggal, waktu, tempat, sesi_kas_id, jenis, jumlah (as a positive amount out), catatan, dibuat_oleh, persetujuan_id, retur_toqoo, utang_supplier_lama, kategori_biaya (newest kategori_mutasi_uang row, Phase 3), supplier_nama (bayar_supplier only)`. Filters: date range, jenis, tempat, kategori. Totals per jenis and per category; `utang_supplier_lama` and `retur_toqoo` rows totalled apart. `VLaporanPengeluaran` (laporan): the same columns, limited to `tempat 'laci'` and to the kinds a cashier enters or sees in the closing anyway (`biaya, pembelian_tunai, pengembalian, komisi_dibayar, kas_keluar_lain`), so neither `bayar_supplier`, `prive` nor any bank-account row; no `supplier_nama`.
+
+**Input PPN for the consultant** (`VPpnMasukan`, class pajak) [rev 3.1, review R-F12]: per purchase and freight bill of the store: `toko_id, jenis_dokumen, dokumen_id, supplier_nama, supplier_npwp, nomor_nota, tanggal_nota, nomor_faktur, tanggal_faktur, dpp_faktur, ppn_faktur, ppn_dihitung, faktur_diterima, status_ppn_masukan, keputusan_ppn, perlu_keputusan`. No `dasar_biaya`, `biaya_satuan`, freight share, modal or stock value. Filters: date range on `tanggal_faktur` or `tanggal_nota`, status.
+
+**Laporan stok opname.** `VLaporanOpname`: per count `toko_id, stok_opname_id, judul, jenis, lengkap, area, status, dimulai_oleh, dimulai_pada, ditutup_pada, disetujui_oleh, disetujui_pada, jumlah_barang, jumlah_selisih`; `VLaporanOpnameBaris`: per approved item (from `hasil_opname`: what was approved, never recomputed) `kode, nama, qty_hitung, waktu_acuan, qty_sistem, selisih, sumber`, and per area `penghitung, diterima_pada` from the effective `baris_hitung` rows; `VLaporanOpnameNilai` (pemilik) adds `nilai_selisih` and the totals plus and minus. The printed report carries the approver and a signature line (9B-25).
+
+**Supporting views for the rev 3 screens** (class pemilik, 8.2; `VKasPembelianTunai` class pembelian, rev 3.1):
+
+| View | Columns | Source |
+|---|---|---|
+| `VKasPembelianTunai` | `toko_id, mutasi_uang_id, tanggal, jumlah (positive), catatan, dibuat_oleh, dikaitkan, sisa` | `mutasi_uang` `jenis 'pembelian_tunai'` minus Σ `alokasi_utang_supplier` `sumber 'kas_tunai'` |
+| `VStokOpname` | `toko_id, stok_opname_id, jenis, lengkap, area (text), judul, tanggal, dimulai_pada, status, jumlah_tautan, jumlah_baris` | `stok_opname` + newest `kejadian_opname` (2.3.40) |
+| `VTinjauOpname` | `toko_id, stok_opname_id, barang_id, kode, nama, qty_hitung, waktu_acuan, qty_sistem_saat_itu, selisih, stok_sekarang, nilai_perkiraan, area, penghitung, waktu_disesuaikan, tidak_dihitung`; rev 3.1: `terjual_di_antara` (qty), `tidak_dihitung_ulang` (areas a recount link did not resend), `dari_tautan_ditarik` (rows of withdrawn links, shown, not counted), `dikirim_dari_ponsel_lain` | `_baris_hitung_berlaku` (4.9), `_stok_pada`, and for `lengkap` counts the items with stock and no row; `nilai_perkiraan` = `_nilai_fifo_pratinjau` for minus and `_biaya_terakhir` for plus, the same functions the approval uses (4.9 step 5). Every function it calls is on the writer allowlist (4.1) |
+| `VTautanHitung` | `toko_id, stok_opname_id, tautan_hitung_id, nama_penghitung, area, hitung_ulang, ikat_ponsel, dibuat_pada, dibuka_pada, dipakai_pada, ditarik_pada, kedaluwarsa_pada, jumlah_baris`; rev 3.1: `berlaku` (would `_cek_tautan` accept it now), `dikirim_dari_ponsel_lain` (`perangkat_kirim_hash <> perangkat_hash`, as a boolean only) | `tautan_hitung`; **no** `kode_hash`, `perangkat_hash` or `perangkat_kirim_hash` column |
+
+**Cost.** Each view reads ledgers with the 2.4 indexes (`mutasi_stok_barang_tanggal_idx`, `penyelesaian_stok_barang_tanggal_idx`, `mutasi_uang_toko_tanggal_idx`). `beban.mjs` (11.1) adds `EXPLAIN (ANALYZE, BUFFERS)` of each report over a synthetic year; the budget for a report query is 2 s (a report is not on the till's path) [Open 12.3 #21].
+
 ---
 
 ## 9. Time
@@ -2174,7 +3252,7 @@ The other views, with their columns:
 - The one exception is a paper nota: `simpan_nota_kertas` uses the approved `tanggal_kertas` as the business date (tax settings, `mulai_jual`, `nota.tanggal`, due date and prices of that day, 4.5), and `tanggal_dimasukkan` records the entry date. Its cash goes into today's session.
 - Koreksi and Batalkan are dated the day they are made.
 - **No production path lets a device set the time:**
-  1. No payload field is read as a date or time, except `tanggal_kertas` (approval-gated, checked to be ≤ today and ≥ `mulai_jual`) and `muat_saldo_awal.tanggal` (jalur T only). Unknown keys such as `tanggal`, `waktu` or `nomor` are ignored, and a test sends them and proves they change nothing.
+  1. No payload field is read as a date or time, except `tanggal_kertas` (approval-gated, checked to be ≤ today and ≥ `mulai_jual`) and `muat_saldo_awal.tanggal` (jalur T only). [rev 3] The supplier's document dates (`tanggal_nota`, `tanggal_terima`, `tanggal_tagihan`, `tanggal_faktur`, a typed `jatuh_tempo`) are stored as facts, checked to be ≤ today, and never become a posting date: purchases, freight, settlements, payments and counts are dated `ctx.tanggal`. A count link's `diketik_pada` is shifted and clamped (4.9 step 4) and only chooses which past sales a count is compared against. Unknown keys such as `tanggal`, `waktu` or `nomor` are ignored, and a test sends them and proves they change nothing.
   2. The public entries take no time argument.
   3. The time-shifted entry `_jalankan_aksi_pada(p_waktu, …)` exists only in `db/latihan/9000_waktu_uji.sql`, which `terapkan-sql --lingkungan produksi` never applies, and `periksa_aturan('produksi')` fails if the function exists (2.5). Where it exists (local, tests, practice copy) only the owner role may execute it (4.1). No session setting gates it: a GUC is not a security boundary.
   4. The lint test fails if any file under `dataconnect/`, `functions/src/` or `web/src/` mentions `_jalankan_aksi_pada`, `jalankan_aksi_pipa`, `_proses_aksi` or `pos.rutin`, or if any file under `db/migrations/` defines `_jalankan_aksi_pada`.
@@ -2227,6 +3305,7 @@ The other views, with their columns:
 - Property tests for `bagiProporsional`: the sum is exact, and each share is within 1 of the exact proportion (the leftover-line share within n).
 - `eceran.test.ts` (3.3): one line of Rp 5,000 saves with `P = −1` and no refusal; 7 lines of Rp 16 (brief order) and 40 lines of Rp 16 (Coretax order) give `PECAHAN_NEGATIF`; 200,000 seeded carts with `n ≤ 150` and a largest line ≥ Rp 1,000 never do; the HJ, PPN and P differences sum to 0 on every cart.
 - `bulat.test.ts` (3.6 integer rules): `bagiBulat` on negative halves (−5/10 → −1, −15/10 → −2, −25/10 → −3) equals the SQL results; quantities `"0.001"`, `"1.005"`, `"99999999999.999"` parse to exact thousandths and `"1.0005"`, `"1e3"`, `" 1"` are refused; a total above 9e12 is refused before any product; no `Math.round` or float division appears in `packages/hitung/src` (lint).
+- `pembelian.test.ts` (`packages/hitung`) [rev 3]: `hitungPembelian` on fixture 4 (per line and totals as 3.7), prices excluding PPN, a non-PKP supplier, a non-PKP buyer; `bagiOngkir` by volume, value and quantity; per line `ongkirSatuan`/`pembulatanNilai`; fixture 5 (125,659); 20,000 seeded purchases checking `harga_jual + ppn + pembulatan = jumlah` per line, `|pembulatan| <= 1`, Σ shares = `nilai_dibagi`, and that per-line sums equal `pecahPpn(Σ jumlah)` within the number of lines (the per-line rule is chosen, not the total, 3.7). The SQL twin `hitung_pembelian` is compared in `hitung-silang.test.ts`.
 
 ### 10.2 `test:db` (Vitest project `db`, `db/tests`, PG16 on port 54329)
 
@@ -2236,7 +3315,8 @@ The other views, with their columns:
 - Roles mirror production: migrations run as `pos_pemilik_uji` (NOSUPERUSER, owner of every table and function, standing in for `firebaseowner_posdb_public`); actions run as `pos_penulis_uji`, standing in for `firebasewriter_posdb_public`, with SELECT, INSERT, UPDATE, DELETE on all tables and **only** the EXECUTE rights `0980_hak.sql` grants the writer; route C runs as a login in `pos_peran_fungsi`. The superuser only creates the roles and databases.
 - CI runs the whole db project twice, on `postgres:16` and `postgres:18` service containers (`.github/workflows/periksa.yml`); locally PG16 on port 54329.
 - `db/tests/isi-uji.ts` seeds through `pasang_awal` and actions:
-  - two stores, `CV` (`mulai_jual 2026-12-01`, PKP, `laporan_pemilik_saja` false) and `TOKO2` (`2027-02-01`, non-PKP, `laporan_pemilik_saja` true);
+  - two stores, `CV` (`mulai_jual 2026-12-01`, `laporan_pemilik_saja` false) and `TOKO2` (`2027-02-01`, `laporan_pemilik_saja` true). Tax settings are seeded as **test data** through `tambah_pengaturan_pajak`, never assumed by code: the CV gets a `pkp true` row from 2026-12-01 for the sales tests, TOKO2 a `pkp false` row; `pembelian.test.ts` uses its own store setup in which the CV starts `pkp false` and a later dated row switches PKP on (rev 3.1, review R-F10);
+  - an opening stock batch for each store (so purchases are accepted, 4.6 step 4a), except in the tests of `STOK_AWAL_BELUM_DIMUAT`;
   - users `pemilik`, `senior`, `kasir`, `konsultan`, plus `luar` with no membership;
   - items with 2 units and three prices; layers;
   - a customer with tempo; Umum.
@@ -2246,12 +3326,12 @@ The other views, with their columns:
 | File | Proves |
 |---|---|
 | `hitung-silang.test.ts` | TS vs PL/pgSQL. In SQL, the same exhaustive counts and checksum over `generate_series(1, 5000000)` for both orders equal `checksum.json`. `hitung_nota` on all 5,000 `nota-acak.json` cases deep-equals TS. `bagi_proporsional` on 2,000 seeded cases. Refusal codes are equal |
-| `penjaga.test.ts` | As `pos_penulis_uji` **and** as the owner: UPDATE, DELETE and TRUNCATE are refused on all 13 append-only tables and `permintaan_aksi`. INSERT without `pos.rutin` is refused on every non-`bebas_tambah` table. An unlisted column change is refused on every mutable table. A cascaded `DELETE FROM toko` and `DELETE FROM pengguna` are refused. Each `_cek_` rule refuses one bad row |
+| `penjaga.test.ts` | As `pos_penulis_uji` **and** as the owner: UPDATE, DELETE and TRUNCATE are refused on all 27 append-only tables and `permintaan_aksi`. INSERT without `pos.rutin` is refused on every non-`bebas_tambah` table. An unlisted column change is refused on every mutable table. A cascaded `DELETE FROM toko` and `DELETE FROM pengguna` are refused. Each `_cek_` rule refuses one bad row |
 | `simpan-nota.test.ts` | Happy paths: Eceran tunai with change; transfer; tempo with due date; Faktur pajak per line; discount spread; ongkir line; Standar fallback warning; below zero with the provisional cost; a 60-line nota. **Every refusal code of 5.3**, one case each, including `METODE_TIDAK_AKTIF`, `ONGKIR_PERLU_PERSETUJUAN` and `TEMPO_TIDAK_DIIZINKAN` for a registered customer without terms. Numbers stay gap-free across refusals. `HARGA_BERUBAH`, then a resend with the same key and the new `total_tampil`, gives ok. `BARANG_TOKO_LAIN` for a TOKO2 item on a CV nota. Snapshots (cashier name, store phone and bank account, buyer, item) unchanged after the user, store, customer and item are edited |
-| `koreksi.test.ts` (21–23 Dec) | Brief fixture 2: a Rp 2,985,000 cash nota corrected to Rp 2,485,000 gives a `pindahan` of 2,485,000 on the new nota, a `pengembalian` of 500,000 on the old one, PPN difference −49,550, and `_dibayar(new) = 2,485,000`. A partly paid tempo nota corrected upward: `pindahan` = paid, the rest as tempo, `_saldo_tempo` counts the old nota once. An unpaid tempo nota corrected: no refund, the amount owed changes. `KOREKSI_SELISIH_TIDAK_VALID` for each mismatch. Brief fixture 3: Batalkan of a Rp 596,000 cash nota gives a refund of 596,000 and reverses PPN 59,063 / HJ 536,937; `PENGEMBALIAN_WAJIB` without a method. A nota with a `coretax` row gets a `tugas_coretax` row on Koreksi and on Batalkan |
+| `koreksi.test.ts` (by Sun 20 Dec) | Brief fixture 2: a Rp 2,985,000 cash nota corrected to Rp 2,485,000 gives a `pindahan` of 2,485,000 on the new nota, a `pengembalian` of 500,000 on the old one, PPN difference −49,550, and `_dibayar(new) = 2,485,000`. A partly paid tempo nota corrected upward: `pindahan` = paid, the rest as tempo, `_saldo_tempo` counts the old nota once. An unpaid tempo nota corrected: no refund, the amount owed changes. `KOREKSI_SELISIH_TIDAK_VALID` for each mismatch. Brief fixture 3: Batalkan of a Rp 596,000 cash nota gives a refund of 596,000 and reverses PPN 59,063 / HJ 536,937; `PENGEMBALIAN_WAJIB` without a method. A nota with a `coretax` row gets a `tugas_coretax` row on Koreksi and on Batalkan |
 | `impor.test.ts` | Template rules (4.5 "Imports"): blank rows skipped; each CONTOH form refused (code, name, Nama di Toqoo, the exact note marker) and a note "minta contoh warna" accepted; list values in any case; a Toqoo ID twice; an empty price keeps the price and an unchanged price adds no row; a missing unit row is reported, not deleted; a faktur or komisi customer without a 16-digit ID is downgraded and listed, then restored by a full-copy re-run; syarat rows only for filled stores; a duplicate Nama di Toqoo refused; `aktif` untouched on re-run; a second identical run changes nothing |
-| `acl.test.ts` | As `pos_penulis_uji`: every function except the writer allowlist (4.1) gives 42501 `permission denied`; `jalankan_aksi_pipa`, every `_aksi_*`, every per-action entry and `pasang_awal` included. As a login in `pos_peran_fungsi`: only `jalankan_aksi`, and its jalur is `'C'`. As a fresh login with no grants: nothing is executable. `has_function_privilege('public', oid, 'EXECUTE')` is false for every function in the schema. `periksa_aturan('produksi')` fails on a database where `db/latihan/` was applied |
-| `samaan.test.ts` | Two or more separate `pg` clients, started together: the same key in flight gives 1 nota and 1 `ulangan` (route A entry and route B slip insert); different carts in the same store both save; Koreksi vs a tempo payment on the same nota, Batalkan vs Koreksi of one nota, and `simpan_keranjang` vs a single-store save on each store finish with no deadlock and one winner where only one may win. Repeated with `SET default_transaction_isolation = 'repeatable read'`: the waiting call fails with 40001, nothing is logged, and a resend with the same key saves or replays (pins down 4.2) |
+| `acl.test.ts` | As `pos_penulis_uji`: every function except the writer allowlist (4.1, including the rev 3.1 read-only view helpers) gives 42501 `permission denied`; each allowlisted view helper runs as the writer and writes nothing (row counts of every table unchanged); `jalankan_aksi_pipa`, every `_aksi_*`, every per-action entry and `pasang_awal` included. As a login in `pos_peran_fungsi`: only `jalankan_aksi`, and its jalur is `'C'`. As a fresh login with no grants: nothing is executable. `has_function_privilege('public', oid, 'EXECUTE')` is false for every function in the schema. `periksa_aturan('produksi')` fails on a database where `db/latihan/` was applied |
+| `samaan.test.ts` | Two or more separate `pg` clients, started together: the same key in flight gives 1 nota and 1 `ulangan` (route A entry and route B slip insert); different carts in the same store both save; Koreksi vs a tempo payment on the same nota, Batalkan vs Koreksi of one nota, and `simpan_keranjang` vs a single-store save on each store finish with no deadlock and one winner where only one may win. [rev 3.1, review R-E12/R-E13] Also: `simpan_pembelian` vs `simpan_nota` on the same item; `bayar_supplier` vs `batalkan_pembelian` on the same bill; `simpan_supplier` vs `impor_barang` with overlapping Barang K names (no 40P01, the name linked once); two stores answering a NULL `supplier.pkp` at once (one wins, the other gets `SUPPLIER_PKP_BERUBAH` or agrees); `setujui_opname` of 1,000 items and a 1,500-row `kirim_hitung` while 2 clients run `simpan_nota` (no `SIBUK` locally; the timing on the trial database is `beban.mjs`). Repeated with `SET default_transaction_isolation = 'repeatable read'`: the waiting call fails with 40001, nothing is logged, and a resend with the same key saves or replays (pins down 4.2) |
 | `terapkan.test.ts` | `terapkan-sql` runs twice in a row on a fresh database with no error and no change in `periksa_aturan`; a seed row already present does not fail the second run; a changed index definition without a new name is refused by `periksa_aturan` |
 | `idempotensi.test.ts` | A replay returns a byte-identical `jawaban` with `ulangan: true` and no new ledger rows. The same key with a changed payload, store, action or user gives `KUNCI_SUDAH_DIPAKAI`, logged. A refusal, then the same key with a fixed payload, gives ok. A direct slip insert (route B simulation, `jalur 'B'`) and its duplicate give `hasil 'ok'` then `'ulangan'` with the same `nomor` |
 | `keanggotaan.test.ts` | For every action in `AKSI`: `luar` gives `BUKAN_ANGGOTA` with a stub `muatan` (2.3.26); inactive membership gives `BUKAN_ANGGOTA`; inactive user gives `PENGGUNA_TIDAK_DIKENAL`; a CV member on TOKO2 gives `BUKAN_ANGGOTA`; each role outside `_peran_boleh` gives `PERAN_TIDAK_BOLEH`. `putuskan_persetujuan` / `simpan_pengguna` through jalur A or B, and `muat_saldo_awal` through A, B or C, give `JALUR_TIDAK_BOLEH`. A payload over 262,144 bytes gives `MUATAN_TERLALU_BESAR` with no copy kept |
@@ -2259,8 +3339,15 @@ The other views, with their columns:
 | `serentak.test.ts` | **Concurrency:** 30 separate `pg` connections × 10 rounds, all calls at once (`Promise.all`); each call is `simpan_nota` with 1–4 random lines over 5 items (3 layers of 40 each). Assertions: no thrown error and no 40P01; `nomor` distinct and contiguous from 001; in SQL numeric, per item `awal − terjual = Σ qty_sisa = −Σ qty of layer movements`; no FIFO violation; `daftar_galat` rows = refusals. A second run in `blokir` mode with mixed `buka_sesi_kas` and `catat_kas_*`. A third run in `peringatan` mode with stock exhausted, checking open movements |
 | `fifo.test.ts` | Layer order, partial layers, provisional cost = newest layer, `BIAYA_TIDAK_DIKETAHUI`, the `blokir` refusal |
 | `kontrak.test.ts` | `PESAN_KODE` ≡ `pesan_kode()`; `PERAN_AKSI` ≡ `_peran_boleh`; `JALUR_AKSI` ≡ `_jalur_boleh`; the zod schemas accept every payload used in the SQL tests, including the seeded Umum id |
-| `lint.test.ts` | No clock calls outside the allowed functions (4.1). No `ADD CONSTRAINT`, `CHECK (`, `UNIQUE` or `DROP TABLE` aimed at a managed table in `db/migrations`. Every `_tolak('<KODE>'` literal in `db/` has a row in Appendix A and in `PESAN_KODE`. No `_jalankan_aksi_pada` under `db/migrations/`. The forbidden names of section 9 rule 4. (The connector rules are the allowlist lint, `operasi.test.ts`, 10.4) |
+| `lint.test.ts` | No clock calls outside the allowed functions (4.1). Every function called inside a `@view(sql:)` of `schema.gql` is on the writer allowlist, and every allowlisted function is STABLE or IMMUTABLE with no `FOR UPDATE`, `INSERT`, `UPDATE` or `DELETE` (rev 3.1, review R-E3). No `ADD CONSTRAINT`, `CHECK (`, `UNIQUE` or `DROP TABLE` aimed at a managed table in `db/migrations`. Every `_tolak('<KODE>'` literal in `db/` has a row in Appendix A and in `PESAN_KODE`. No `_jalankan_aksi_pada` under `db/migrations/`. The forbidden names of section 9 rule 4. (The connector rules are the allowlist lint, `operasi.test.ts`, 10.4) |
 | `periksa.test.ts` | `periksa_aturan()` is ok after apply. Dropping one trigger and one index gives `ok: false` with both names |
+| `pembelian.test.ts` [rev 3] | Fixture 4 through `simpan_pembelian` + `simpan_pembagian_ongkir` (volume): line HJ 15,063,063 / 16,306,306, PPN 1,656,937 / 1,793,694, totals 31,369,369 / 3,450,631; `biaya_satuan` 188,288 / 163,063; shares 2,513,167 / 2,408,333; modal 219,703 / 187,146; `pembulatan_nilai` 29 and 0; `dasar_biaya + nilai_dibagi` = stock value + 29. A non-PKP supplier: no PPN, cost = amount. A PKP supplier and a store whose `pengaturan_pajak` row is `pkp false` on `tanggal_nota` (the CV before its PKP date): `ppn_dapat_dikreditkan false`, cost includes PPN; the same invoice dated after a `pkp true` row: cost excludes it (no store code decides it). Prices typed excluding PPN. `PEMBELIAN_GANDA`; the same number after a reversal saves. `BARANG_TOKO_LAIN` for a TOKO2 item on a CV purchase and `ONGKIR_TOKO_LAIN` for a freight bill over both stores. `SUPPLIER_PKP_BELUM_DIKETAHUI`, then the answer stored on the supplier. `TOTAL_BEDA`. Every refusal leaves no layer, movement, debt or money row. [rev 3.1] `DOKUMEN_ADA_DI_TOKO_LAIN` for the same supplier and number in the other store (purchase and freight bill), saved with the owner's `dokumen_lain_dikonfirmasi` and refused with it from a senior; `STOK_AWAL_BELUM_DIMUAT` before the store's stock batch (purchase, freight bill, `sesuaikan_stok`). **PKP dates** (review R-E2): fixture 4 dated 28 Jan with the CV's `pkp true` row from 1 Feb and the faktur dated 2 Feb → PPN in cost, `faktur_masukan.dapat_dikreditkan` false, warning `PKP_TANGGAL_BEDA`, `perlu_keputusan`; then `putuskan_ppn_masukan dikreditkan` → `kredit_efektif` true and a cost row −3,450,631 dated that day; the reverse pair (invoice after, faktur before) → credited flag kept, warning, `dibebankan` decision → cost row +3,450,631; a decision twice → `KEPUTUSAN_PPN_SUDAH_ADA`; `pembalikan` restores the own flag. **Back-dated row** (review R-F3): accepted with a `pajak_surut` approval while no nota is dated on or after it, its answer lists the purchases whose snapshot differs, `koreksi_pembelian` of one re-reads the settings (cost now excludes PPN); refused `PENGATURAN_SURUT_TIDAK_BOLEH` once a nota exists on or after the date. **Senior path** (review R-F4): with `pembelian_oleh_senior` false a senior gets `PERAN_TIDAK_BOLEH`; with it true a senior's purchase without an approval gets `PERSETUJUAN_*`, with an approval whose `rincian` differs `PERSETUJUAN_TIDAK_COCOK`, with the owner's matching approval it saves; a senior's approval decision on these kinds gets `PERAN_TIDAK_BOLEH`. `catat_faktur_masukan` with a 16-digit `npwp_penjual` upgrades a 15-digit supplier NPWP (`NPWP_SUPPLIER_DIPERBARUI`) and only warns on any other difference |
+| `penyelesaian.test.ts` [rev 3] | The 3.7 runs as SQL tests on the real routines: the worked example (settlement 5 units +100,000; HPP 1,600,000; stock 1,800,000; late freight +15,000 / +45,000; Batalkan → HPP 0, stock 3,460,000); the wrong purchase (rev 3.1: the sale's 4 units move off the layer by `pindah_lapisan` and stay open; the re-entry settles +80,000; HPP 480,000, which the 4.7 HPP formula must also give; stock 720,000); the review's case R-E4 (2 @ 90, sell 6, 10 @ 100 settles 4, reverse, 10 @ 120, Batalkan → reversed layer 0, HPP 0, stock 1,380) and its direct-path twin (stock 1,200); a Koreksi that returns stock into a layer settles another sale's open quantity; `_sisa_terbuka` is 0 for a reversed open movement |
+| `stok-nilai.test.ts` [rev 3] | Seeded random sequences (`mulberry32(20261207)`, 300 sequences × 40 actions over 3 items, through the real actions with `_jalankan_aksi_pada`): sales above and below zero, purchases, freight bills on random earlier lines, Koreksi and Batalkan of random notas, purchase reversals and re-entries, adjustments. After **every** action the 4.7 identities hold, **no layer of a reversed purchase line holds stock, and no unreversed outgoing movement or positive settlement balance points to one** (rev 3.1); after a closing purchase per item, HPP and stock value equal the FIFO oracle of 3.7 over the layers of purchases not reversed (sequences without sale cancellations) and money = stock value + HPP + rounding (all sequences). Sequences interleave purchase reversals and sale cancellations (review R-E4), and each ends by cancelling every remaining nota: HPP must then be 0 and stock value = Σ received × effective cost of the live layers |
+| `utang.test.ts` [rev 3] | `_sisa_utang` = `VUtangSupplier.sisa` bill by bill; tunai purchase with `kas_tunai` attached → sisa 0, the drawer unchanged by the attachment; `KAS_SUDAH_DIKAITKAN` on the second attachment; `bayar_supplier` from `laci` lowers the expected drawer by the amount and appears in `tutup_sesi_kas.ringkasan.bayar_supplier`; from `rekening` touches no drawer; `BAYAR_ALOKASI_TIDAK_SAMA`, `BAYAR_LEBIH_DARI_SISA`; reversal of a payment restores the debt and puts the money back into today's drawer; `koreksi_pembelian` carries `min(paid, new total)` and leaves the rest as a credit; a credit moved by `kredit`; a CV payment can never allocate to a TOKO2 bill (`TAGIHAN_TIDAK_DITEMUKAN`); `catat_kas_keluar` refuses `bayar_supplier`, and `utang_supplier_lama` rows stay out of `VUtangSupplier`. [rev 3.1] Review R-E5: bill A 100 paid 100, `koreksi_pembelian` to A′, reversing the payment without `tarik` → `PEMBAYARAN_SUDAH_DIPINDAH`; with `tarik [{A′, 100}]` → A 0, A′ owes 100, no reversed bill owes anything; `TARIK_TIDAK_SAMA`, `TARIK_LEBIH_DARI_KREDIT`. Review R-E14: a paid freight bill reversed, its credit moved by `kredit` to a purchase (`dari_pembagian_ongkir_id`) |
+| `opname.test.ts` [rev 3] | The 3.7 example (counted 47 at 10:00, system 50, 3 sold at 11:00, approved at 16:00 → movement −3, stock 44). Two areas of one item added up, compared at the later time. A recount link replaces only its areas' rows. Full count: `OPNAME_BELUM_LENGKAP` lists an uncounted item with stock; `nol` zeroes it; a partial count leaves it. Plus difference at the latest effective cost, minus at FIFO cost; a plus settles an open sale. `jenis 'awal'`: `OPNAME_AWAL_ADA_STOK` on a store with movements; approval writes no movement; `HasilHitungAwal` lists the quantities. `OPNAME_MASIH_TERBUKA`; `OPNAME_BELUM_DITUTUP`; nothing changes stock before approval; `hasil_opname` keeps the approved figures after later sales. [rev 3.1] Review R-E9: a recount link for areas A and B that sends rows for A only replaces A and leaves B (flagged `tidak_dihitung_ulang`); a used regular link withdrawn and replaced by a new regular link → only the new rows count, the old ones are shown `ditarik`; `TAUTAN_AREA_BENTROK` while the used link is not withdrawn. Review R-E10: `hasil_opname.nilai_selisih` equals the movements' value for minus with partial layers and an open part, and for plus. Review R-F7: a link made before `ditutup` and unused → `TAUTAN_TIDAK_BERLAKU` after `dibuka_lagi`; a link made after it works. Review R-E20: 10 counted in A at 10:00, 2 sold at 10:30, 5 in B at 11:00 → `terjual_di_antara` 2 on the review and in the approval answer |
+| `tautan.test.ts` [rev 3] | Through a direct slip insert with `jalur 'H'` (the route B trigger path the function uses) and, for times, `_jalankan_aksi_pada` (jalur T) [rev 3.1, review R-E7: `jalankan_aksi` can only produce A or C]: `TAUTAN_TIDAK_BERLAKU` for an unknown hash, a withdrawn link, a closed, approved or cancelled count; `TAUTAN_KEDALUWARSA` at exactly `kedaluwarsa_pada` (the WIB end-of-day cases of 4.9 step 6, including 31 Dec 23:30 and 1 Jan 00:30); `TAUTAN_SUDAH_DIPAKAI` with a new key after use, a replay with the same key; `TAUTAN_PERANGKAT_LAIN` only with `ikat_ponsel`, and without it a send from a second device succeeds and sets `dikirim_dari_ponsel_lain`; a second `buka` of a link that has since been used, withdrawn, expired or closed is refused (fresh key, review R-E6); a `tautan:` uid on any other action gives `PENGGUNA_TIDAK_DIKENAL`; H actions on jalur A/B/C give `JALUR_TIDAK_BOLEH`; `TAUTAN_AREA_BENTROK`; 1,501 rows refused; phone time offset and clamping with `waktu_disesuaikan`; the answers of `buka_tautan_hitung` hold no item list, no price and no stock; no table, answer or log row holds a code (the test greps every text column of the database for the 43-character code it used) |
+| `supplier.test.ts` [rev 3] | `impor_supplier` on the templates' rules: CONTOH rows refused; NBSP near-duplicates both loaded and listed; a 15-digit NPWP kept as 15 digits; an NPWP sent as a number refused; empty PKP stays NULL; empty cells keep stored values on a re-run; `aktif` untouched; a missing supplier reported, not switched off; Barang K names linked when the supplier arrives (import or `simpan_supplier`), unmatched names listed; a second identical run changes nothing. [rev 3.1] A row whose Catatan (I) contains `CONTOH - hapus` refused `BARIS_CONTOH` although its name is real, and a note "contoh warna" accepted (reviews R-F6/R-E16); `Ya`/`Tidak` with U+00A0 around them accepted (review R-F13); column I is never stored |
 
 ### 10.3 `fungsi` (Vitest project `fungsi`, `functions/test`, PG16)
 
@@ -2274,6 +3361,8 @@ The other views, with their columns:
 - a refusal returns `ok: false`;
 - an action outside `AKSI_RUTE_C` → `invalid-argument`;
 - a date column comes back as text.
+
+**`tautan-hitung.test.ts`** (rev 3; `tautanHitung` and `buatTautanHitung` with fake requests against a test database): `buatTautanHitung` without `req.auth` → `unauthenticated`; by a kasir → the routine's `PERAN_TIDAK_BOLEH`; by the owner returns a 43-character base64url code once, and a resend with the same key returns `{tautan_hitung_id, kode_hilang: true}` and no code (rev 3.1, review R-E15); `tautanHitung` has no `buat` method and `tautan-hitung.ts` references no operation but `CariTautan`, `AjukanAksiTautan` and `DaftarBarangTautan` (review R-E7); 11 refusals for one link id → `resource-exhausted` for that link, 6 distinct `perangkat` on one link → `resource-exhausted` (review R-E8); `buka` with a wrong code → `TAUTAN_TIDAK_BERLAKU` and no database row; 21 failures from one IP in 10 minutes → `resource-exhausted`; `buka` returns items of the link's store only, without price, cost or stock; `kirim` twice with the same key → one set of rows; the function's log lines (captured) never contain the code, the device secret or `req.data`; `AjukanAksiTautan` is called from no other file.
 
 ### 10.4 `test:emu` (Vitest project `emu`, `tests/emu`)
 
@@ -2289,14 +3378,14 @@ The other views, with their columns:
 | `klaim.test.ts` | A signed-in user without the `pos_anggota` claim is refused by every action and read operation; with the claim and no membership, the action answers `BUKAN_ANGGOTA` |
 | `cetak_ulang.test.ts` | 5.4: `notaDariBaca(NotaById)` deep-equals the saving answer's `data.nota` for fixtures 1–3 and a Koreksi replacement |
 | `rute-c.test.ts` | `httpsCallable('aksiPos')` against the Functions emulator (local `POS_PG_URL`): one saved, one refused |
-| `baca.test.ts` | Each 8.2 query against the read matrix of 8.1: a member gets data; `luar` gets `PERMISSION_DENIED "BUKAN_ANGGOTA"`; a kasir on a pemilik query gets `"PERAN_TIDAK_BOLEH"`; a kasir and a konsultan who are TOKO2 members get `"PERAN_TIDAK_BOLEH"` on `Riwayat` for TOKO2 and data on CV, and get data from every operasional query on TOKO2; views return text quantities; `VTagihanTerbuka` equals `_saldo_tempo` per customer; `limit` is respected. The `@view(sql:)` assumption (12.3 #6) is settled here |
-| `skema.test.ts` | `db/skema/skema.sql` equals a fresh `db:skema` output. After an emulator reload: `periksa_aturan` reports what the reconcile removed (expected: nothing, since nothing removable exists); after `terapkan-sql` it is ok |
+| `baca.test.ts` | Each 8.2 query against the read matrix of 8.1: a member gets data; `luar` gets `PERMISSION_DENIED "BUKAN_ANGGOTA"`; a kasir on a pemilik query gets `"PERAN_TIDAK_BOLEH"`; a kasir and a konsultan who are TOKO2 members get `"PERAN_TIDAK_BOLEH"` on `Riwayat` for TOKO2 and data on CV, and get data from every operasional query on TOKO2; views return text quantities; `VTagihanTerbuka` equals `_saldo_tempo` per customer; `limit` is respected. The `@view(sql:)` assumption (12.3 #6) is settled here. [rev 3] The 8.4 report views and their `…Nilai` twins against the same matrix: a kasir gets `PERAN_TIDAK_BOLEH` on every `…Nilai` query, on Laporan pembelian and on `VUtangSupplier`, on both stores. [rev 3.1] The `pembelian` class: a kasir_senior gets `PERAN_TIDAK_BOLEH` while `pembelian_oleh_senior` is false and data once it is true, and never gets a `…Nilai` view; the `pajak` class: a konsultan reads `VPpnMasukan` on the CV and not on TOKO2, a kasir never; `VLaporanPengeluaran` read by a CV kasir holds no `rekening`, `bayar_supplier` or `prive` row |
+| `skema.test.ts` | [rev 3.1, review R-E18; run with `rute-b.test.ts` as the first emulator tests] The type-level `@unique(indexName: "baris_pembelian_lapisan_uidx", fields: ["lapisanStok"])` on a reference field deploys, the index has that name in `pg_indexes` (`periksa_aturan` checks it), and the reverse field's shape (`barisPembelians_on_lapisanStok` list or single object) is recorded for 8.2 (12.3 #24). `db/skema/skema.sql` equals a fresh `db:skema` output. After an emulator reload: `periksa_aturan` reports what the reconcile removed (expected: nothing, since nothing removable exists); after `terapkan-sql` it is ok |
 
-The emulator runs operations one at a time on one backend [Spike: Q6], so concurrency is proven only in 10.2 and in the trial week. The emulator accepts unsigned tokens [Spike: Q5], so token security is proven only on the real service.
+The emulator runs operations one at a time on one backend [Spike: Q6], so concurrency is proven only in 10.2 and in the trial on Google (Mon 21 – Wed 23 Dec). The emulator accepts unsigned tokens [Spike: Q5], so token security is proven only on the real service.
 
 ---
 
-## 11. Trial-week kit and the go-live procedures (described only; built in the next run)
+## 11. Trial kit (trial on Google Mon 21 – Wed 23 Dec) and the go-live procedures
 
 ### 11.1 Trial scripts
 
@@ -2313,30 +3402,33 @@ All scripts target the **practice project** unless named otherwise. Each writes 
 | `tools/uji-coba/ubah-skema.sh` | Adds one field to schema.gql with the hand-written rules in place; runs `dataconnect:sql:diff` and `sql:migrate`; takes catalog snapshots before and after (as the spike's `snapshot3.sql`); answers whether the production reconcile drops anything |
 | `.github/workflows/rilis.yml` and `periksa.yml` | The pipeline in the 1.5 order, with a manual run for produksi; the read-only health check started by the owner |
 | `tools/uji-coba/pulihkan.mjs` | Backups on; one timed restore of the empty production database into a new instance; then `periksa_aturan` and one nota |
-| `tools/uji-coba/beban.mjs` | Load test: two stations at 5× the normal pace plus a month-end report query; records CPU and connections to fix the database size. Then loads a synthetic year (about 15,000 notas, 30,000 stock movements, 1,200 items, 500 customers) and records `EXPLAIN (ANALYZE, BUFFERS)` for `KatalogKasir`, `DaftarHarga`, `DaftarPelanggan` and `TagihanPelanggan` (8.3, 12.3 #14) |
+| `tools/uji-coba/beban.mjs` | Load test: two stations at 5× the normal pace plus a month-end report query; records CPU and connections to fix the database size. Then loads a synthetic year (about 15,000 notas, 30,000 stock movements, 1,200 items, 500 customers) and records `EXPLAIN (ANALYZE, BUFFERS)` for `KatalogKasir`, `DaftarHarga`, `DaftarPelanggan` and `TagihanPelanggan` (8.3, 12.3 #14). [rev 3.1, review R-E12] Times `setujui_opname` of 1,000 and 3,000 items and a 1,500-row `kirim_hitung` while 2 tills run `simpan_nota`, and counts `SIBUK` answers (budget 3 s for 1,000 items, 12.3 #25) |
 | `web/public/uji-loket.html` | The counter-PC page: save time over the shop's connection (route B, practice copy, test user) and one test nota through the normal print window |
 | `tools/uji-coba/siapkan-latihan.mjs` | Writes practice-copy versions of the import files with every Toko pemilik set to "CV", because the practice copy has one store, marked LATIHAN. The production importer has **no** override. [Builder decision] Reason: production code must have no way to move an item to the other store |
 | `tools/uji-coba/putar-ulang.mjs` | Replay of the past Toqoo weeks into the practice copy (11.3). Practice project only |
 | `tools/kosongkan-produksi.mjs` | Empties production before the first real nota (proposal 5: "Until the first real nota, production may be emptied and reloaded"), 11.2 |
+| `tools/uji-coba/tautan.mjs` [rev 3] | The count-link function on the real service: a call without sign-in reaches it (public invoker, CORS), a wrong code is refused with no database row, one link opened and sent from a phone; the hosting log and the function log are searched for the code; which address `req.rawRequest.ip` carries (the client's or a proxy's) for the throttle (12.3 #17); `buatTautanHitung` refuses a call without sign-in |
+| Shelf test, Mon 28 – Wed 30 Dec [rev 3; rev 3.1 names the databases, review R-F2] | About 50 items of one shelf counted through count links on two phones, each opened once from the phone camera's QR scan and once from the WhatsApp text (12.3 #18), including a link opened in one browser and sent from the other, and approved: **(1) as an opening count on production, Mon 28 Dec morning, before the first rehearsal nota** (11.2 step 1a): production then holds no stock movement, so `mulai_opname jenis 'awal'` is accepted (`OPNAME_AWAL_ADA_STOK` is refused only once a movement exists); the approved count goes through `HasilHitungAwal` and `muat-saldo-awal.mjs --dari-opname` into a rehearsal stock load (batch `GLADI-STOK-1`), which the rehearsal notas then sell from, and which `kosongkan-produksi` removes on Wed 30 Dec. This also proves the link function on the very project used on Thu 31 Dec. **(2) as a stock count on the practice copy** (its one store holds all stock and sales). Fallback for (1) if production is not ready on Mon 28 Dec morning: a second, empty practice store `UJIAWAL` on the practice copy, with copies of the shelf's items under codes prefixed `UJI-` (`siapkan-latihan.mjs --toko-uji-awal`; codes are unique across stores, 2.3.7), counted the same way. The result decides, on Wed 30 Dec, whether links are used on Thu 31 Dec (proposal 8) |
 
 ### 11.2 Production dress rehearsal (28–30 Dec) and the opening load (1 Jan)
 
-1. **By Mon 28 Dec**, through the pipeline: `pasang_awal`, settings, users (Auth accounts with the `pos_anggota` claim; `pengguna`; PINs), items, January prices and customers. The CV gets **rehearsal settings**: `mulai_jual` 2026-12-28, a `pengaturan_pajak` row from 2026-12-28 with the real values, and `nama_nota` "GLADI - BUKAN NOTA ASLI". A rehearsal float is loaded with `muat_saldo_awal` `modal_awal` (batch `GLADI-1`).
+1. **By Mon 28 Dec**, through the pipeline: `pasang_awal`, settings, users (Auth accounts with the `pos_anggota` claim; `pengguna`; PINs), suppliers (`impor_supplier`, before items so Barang K links at once) [rev 3], items, January prices and customers. The CV gets **rehearsal settings**: `mulai_jual` 2026-12-28, a `pengaturan_pajak` row from 2026-12-28 with the real values, and `nama_nota` "GLADI - BUKAN NOTA ASLI". A rehearsal float is loaded with `muat_saldo_awal` `modal_awal` (batch `GLADI-1`).
+   1a. **Mon 28 Dec morning, before the first rehearsal nota** [rev 3.1]: the opening-count half of the shelf test (11.1): `mulai_opname jenis 'awal'` with the shelf as its only area, two phones, close, approve, `HasilHitungAwal`, then `muat-saldo-awal.mjs --dari-opname <id> --coba` and the real load as batch `GLADI-STOK-1` (with that day's Toqoo export if the shelf's items sold meanwhile). Purchases and stock adjustments in the rehearsal are possible only after this batch (`STOK_AWAL_BELUM_DIMUAT`, 4.6 step 4a).
 2. **28–30 Dec, rehearsal:** real users and PINs, a nota from each device, printing from the PC and from a phone, a Koreksi with approval, closing the day.
-3. **Wed 30 Dec, after the rehearsal:** `kosongkan-produksi`, then the pipeline loads the same files again, now with the real settings (3.1: `mulai_jual` 2027-01-01 for the CV, 2027-02-01 for store 2; tax rows from those dates; the real `nama_nota`). `kosongkan-produksi` leaves Firebase Auth and `rahasia_pengguna` untouched, so **users and PINs survive** and the owner is told so beforehand (proposal 8). Then `periksa_aturan('produksi')`.
-4. **Thu 31 Dec:** count on `LembarHitung` sheets (8.2) with the time on each sheet; Toqoo exports after closing (job 11).
+3. **Wed 30 Dec, after the rehearsal:** `kosongkan-produksi`, then the pipeline loads the same files again, now with the real settings (3.1: `mulai_jual` 2027-01-01 for the CV, 2027-02-01 for store 2; tax rows from those dates, the CV's `pkp` from the PKP date the owner has sent, or `false` with "not yet" [rev 3.1, a go-live input, 12.3 #22]; the real `nama_nota`). `kosongkan-produksi` leaves Firebase Auth and `rahasia_pengguna` untouched, so **users and PINs survive** and the owner is told so beforehand (proposal 8). Then `periksa_aturan('produksi')`.
+4. **Thu 31 Dec:** count on `LembarHitung` sheets (8.2) with the time on each sheet; or, if the owner chose the links on Wed 30 Dec, a `jenis 'awal'` count with links and the sheets as backup (4.9) [rev 3]; Toqoo exports after closing (job 11). An approved opening count is exported (`HasilHitungAwal`) to the opening-load Excel **before** any emptying of production, because `kosongkan-produksi` removes it too.
 5. **Fri 1 Jan:**
-   1. `tools/muat-saldo-awal.mjs --coba` for stock, Piutang awal and float: the action runs inside a transaction that is rolled back, and the tool prints the totals and every unmatched row (4.5 "Opening load").
+   1. `tools/muat-saldo-awal.mjs --coba` (with `--dari-opname <id>` when the count was made with links, 4.9) for stock, Piutang awal and float: the action runs inside a transaction that is rolled back, and the tool prints the totals and every unmatched row (4.5 "Opening load").
    2. The real load, batch by batch.
    3. **Reconcile three totals:** number of items, stock value (`DaftarStokAwal`) against the count sheets, Piutang awal against Toqoo's list. If they do not reconcile, the load is fixed by emptying and reloading (steps 3 and 5.1–5.2), which is allowed only because no real nota exists yet; it may run into Sat 2 Jan, the spare day.
    4. **Only after the three totals reconcile:** one test nota is saved, printed, corrected and cancelled, through today's session opened by the float batch. It stays in the CV's books with no effect on sales or PPN (proposal 8). This first nota dated in 2027 **closes the emptying window**: `kosongkan-produksi` refuses from then on.
    5. The owner signs `DaftarStokAwal`; the drawer session is closed. On Sun 3 Jan the cashier opens the day as usual.
-6. **Sun 31 Jan, store 2:** the same load for store 2 (stock, float, its January 2027 tempo notas). Production can no longer be emptied, so the load runs `--coba` first and is checked against the count before the real run; a wrong stock row is then fixed only by `sesuaikan_stok` with the owner's approval, and a wrong Piutang awal row cannot be corrected (2.3.13).
+6. **Sun 31 Jan, store 2:** the same load for store 2 (stock, float, its January 2027 tempo notas). [rev 3.1, review R-F8] Store 2's purchases before this load are refused (`STOK_AWAL_BELUM_DIMUAT`): goods bought for store 2 in January are received in Toqoo, where store 2 still sells (9A-2, CV first), and reach the app through this count and load; from the load on, store 2's purchases are entered in the app. Production can no longer be emptied, so the load runs `--coba` first and is checked against the count before the real run; a wrong stock row is then fixed only by `sesuaikan_stok` with the owner's approval, and a wrong Piutang awal row cannot be corrected (2.3.13).
 
 **`kosongkan-produksi` guards** [Builder decision: the owner's rule allows emptying until the first real nota, so a loaded opening batch does not block it]:
 - It refuses if any `nota` has `tanggal >= '2027-01-01'` (the 1 Jan test nota included).
 - It refuses unless run from the manual `rilis.yml` job with `--lingkungan produksi` and the operator types the project id and the word `KOSONGKAN`.
-- As the owner role, in one transaction: `ALTER TABLE … DISABLE TRIGGER USER` on the 28 tables of schema.gql, delete their rows, re-enable the triggers, then `periksa_aturan('produksi')`. `rahasia_pengguna` and `_migrasi_sql` are not touched.
+- As the owner role, in one transaction: `ALTER TABLE … DISABLE TRIGGER USER` on the 45 tables of schema.gql (all of 2.3 except the hand-written `rahasia_pengguna`), delete their rows, re-enable the triggers, then `periksa_aturan('produksi')`. `rahasia_pengguna` and `_migrasi_sql` are not touched.
 - The job and the tool are deleted from the repository after the first selling day (Sun 3 Jan), so the pipeline can no longer run them.
 
 ### 11.3 Replay of past Toqoo weeks (practice copy only)
@@ -2429,10 +3521,66 @@ The replay is the arithmetic proof from about Sun 20 Dec and part of go-live che
 | 48 | Route A keeps the SELECT form; the DML slip form is deployed beside it in the trial | SELECT is proven end to end; DML is the documented statement kind |
 | 49 | Paper notas use the paper date for settings, prices and due date; cash goes to today's drawer | Proposal 4: the paper nota keeps its date; the cash is in today's drawer |
 | 50 | The PIN hash is peppered (HMAC with a Secret Manager key) and still travels through `server.gql`; the function has no own database line | Proposal 3: no own line in normal use; a leaked hash is useless without the pepper |
+| 51 | One supplier list for both stores; terms and debts per store (`syarat_supplier_toko`, `_sisa_utang` per store) [rev 3] | Proposal 5: "entered once … what each store owes it is kept per store" |
+| 52 | Supplier names are keyed by `_nama_kunci` (U+0020 folded only) | The sheet's Cek uses TRIM; NBSP names are loaded and reported, not merged |
+| 53 | `supplier.pkp` may stay NULL; the first purchase asks and stores the answer | The templates allow "not known yet" and forbid defaulting it to false |
+| 54 | Purchase PPN is split per line with the buying store's settings row on `tanggal_nota` | The supplier's faktur is per line; per-line sums equal fixture 4's total figures |
+| 55 | Cost basis = price before PPN only when the supplier and the buying store are PKP on the invoice date; never by store code | Owner's note of 6 Dec: the CV's PKP is still in progress |
+| 56 | The faktur receipt does not change cost; it decides the PPN period only | Sold stock cannot be revalued; Phase 3 reads `faktur_masukan` |
+| 57 | Goods and freight are each rounded once per base unit and added; both remainders are posted | Fixture 4's "188,288 + 31,415"; proposal 6 point 5 |
+| 58 | Effective layer cost = `biaya_satuan + biaya_tambahan`; every outflow and return uses it at that moment | Keeps money = stock + HPP with late freight (3.7, 1,500 runs) |
+| 59 | Late freight is settled per layer, not per nota line | Stock value and period HPP need no more; the margin view labels it |
+| 60 | `_selesaikan_stok_minus` runs after every rise of a layer, oldest open movement first, FIFO layers | The k-th unit sold costs the k-th unit received (oracle, 3.7) |
+| 61 | A purchase reversal first undoes the layer's settlements and moves every sale taken from it to an open movement (`pindah_lapisan`), then empties the whole layer; the replacement or the next layers settle them [rev 3.1, R-E4] | Nothing can return into a reversed layer; 3,000 random runs (3.7) |
+| 62 | A purchase with an active freight split cannot be reversed until the split is reversed | Every freight rupiah stays on a visible line |
+| 63 | Purchase, freight and supplier-payment reversals carry an approval decided by `pemilik` | Proposal 5 "with your approval"; the Koreksi path of decision 22 |
+| 64 | The reversal row's key is `md5(kunci || ':pembalikan')` | One request, two rows, deterministic, no extension |
+| 65 | A freight bill covers one store's lines only (`ONGKIR_TOKO_LAIN`) | Two legal entities; never one store's costs on the other's goods |
+| 66 | A freight bill is always its own action, also when it comes with the goods | One path for late and early bills |
+| 67 | Every supplier payment is allocated in full to named bills | "The purchases it pays"; no invisible advances |
+| 68 | An overpayment stays as a credit on the bill and can be carried to another bill (`kredit`) | No refund path until the owner answers (12.4 #5) |
+| 69 | Bank-out entries (`tempat 'rekening'`) are owner only | The account holder records the account |
+| 70 | Counter cash for goods stays a cashier's `pembelian_tunai` entry, attached to the purchase later | Proposal 5; the drawer is moved once |
+| 71 | One open stock count per store | Two counts would adjust one difference twice |
+| 72 | A count is approved only after counting is closed | No rows arrive during review |
+| 73 | Link code in the URL fragment; HMAC with its own pepper; never stored | No code in logs or in a leaked copy |
+| 74 | [rev 3.1, R-F9] A link is single use and records the opening and the sending device; binding to the first phone is a per-link option, off by default (12.4 #6) | Proposal 5 "whoever holds it can send one count"; a counter must not be locked out mid-count |
+| 75 | Phone times are shifted by the send-time offset, then clamped and flagged | A wrong phone clock must not move the sold-while-counting time |
+| 76 | The link's item list is a separate NO_ACCESS read, never in an answer | Answers are stored forever in `permintaan_aksi` |
+| 77 | Throttle in memory only, per IP and per link, counting every non-ok answer [rev 3.1, R-E8] | 256-bit codes; failures must not fill the database |
+| 78 | Regular links split areas; a recount link replaces its areas' rows | Proposal 5; no double count |
+| 79 | An item counted in several areas is compared at its latest typed time | One comparison per item (12.4 #9) |
+| 80 | Found goods enter at the latest effective cost; missing goods leave at FIFO | No cost on a phone; proposal 5 "at FIFO cost" |
+| 81 | Owner-only report columns are separate `…Nilai` views | A column cannot be hidden per role in one view |
+| 82 | Past stock is reported at month ends (`VStokAkhirBulan`) | A per-day view is items × days rows (12.4 #13) |
+| 83 | Sales report rows by event date: + on the nota date, − on the end date | Rule 6; past periods never change |
+| 84 | Expense categories per store | Two sets of books |
+| 85 | Purchases keep the supplier's own invoice number; no app number | The invoice is the supplier's document |
+| 86 | A purchase unit must be a `satuan_jual` of the item | Its `isi` is then known |
+| 87 | Supplier writes take both store locks, then the global lock `(7103, 0)`; `impor_barang` takes 7103 after its store lock [rev 3.1, R-E13] | Readable name refusals; no deadlock with `impor_barang` |
+| 88 | Link callers are `tautan:<id>`; user uids may not contain `:` | A link can never act as a user |
+| 89 | `pengaturan_pajak.ppn_ongkir_dikreditkan` (false) | Consultant Q14 changes a setting, not code |
+| 90 | A 2026 supplier bill paid from January is `kas_keluar_lain` with `utang_supplier_lama` | Proposal 5; consultant Q11 |
+| 91 | The faktur credit follows the purchase's own cost decision; a date disagreement is a warning and a dated `keputusan_ppn_masukan` row [R-E2, R-F5] | One decision per document: PPN is cost or credit, never both, never neither |
+| 92 | A back-dated `pengaturan_pajak` row only with an owner's approval and only while no nota is dated on or after it [R-F3] | A saved nota never changes; purchases are settled by Koreksi or a decision |
+| 93 | The CV's default is "not PKP until the date is known", departing from consultant Q1 [R-F3] | Charging PPN without being PKP is not allowed |
+| 94 | One supplier document in one store: the other store's same supplier and number refused, owner-confirmed exception [R-F1] | Never one legal entity's invoice in the other's books |
+| 95 | No purchase, freight bill or adjustment before the store's opening stock batch (`STOK_AWAL_BELUM_DIMUAT`) [R-F8] | Goods bought before it are in Toqoo and arrive through the load |
+| 96 | The senior path is the setting `pembelian_oleh_senior` with an owner's approval per entry, and a `pembelian` read class [R-F4] | 9B-24 "they enter and you approve" |
+| 97 | The writer allowlist includes the read-only helpers the views call; a lint keeps them STABLE and lock-free [R-E3] | Views run as the writer role |
+| 98 | `buka` uses a fresh key on every open [R-E6] | A dead link must never answer `ok` again |
+| 99 | Links are made by a separate signed-in function with a literal-aksi operation; the public function holds no jalur S operation [R-E7] | A bug in unauthenticated code must not reach PIN-trusted actions |
+| 100 | Effective count rows: newest used, not withdrawn link that sent rows for the area; withdrawn links never count [R-E9] | No area wiped by a recount that skipped it; one rule for every case |
+| 101 | Closing a count kills its unused links for good [R-F7] | Proposal 5; no old QR code counts during review |
+| 102 | `setujui_opname` previews each value, writes `hasil_opname`, posts, then asserts equality [R-E10] | `hasil_opname` is append-only and is pointed to |
+| 103 | Laporan pengeluaran split: drawer cash-outs in the laporan class, everything else owner only [R-E11] | Bank rows and supplier payments reveal cost |
+| 104 | Reversing a payment whose bill was corrected or credited away needs `tarik` [R-E5] | A reversed bill must never show as owed |
+| 105 | `bobot numeric(22,8)`; type-level `@unique` on `baris_pembelian.lapisanStok` [R-E18] | Exact weights for fractions; the proven `@unique` form |
+| 106 | The consultant reads a cost-free input-PPN view (class `pajak`) [R-F12] | The consultant files the PPN return; 12.4 #21 |
 
 ### 12.3 Open unknowns (not settled by the spike or a local check)
 
-Each item: the working assumption, where it is settled, and the fallback. Items 3 and 6 are settled by the first local emulator tests (10.4); the rest in the trial week on Google or later as stated.
+Each item: the working assumption, where it is settled, and the fallback. Items 3, 6 and 24 are settled by the first local emulator tests (10.4); the rest in the trial on Google (Mon 21 – Wed 23 Dec), on the shelf test (Mon 28 – Wed 30 Dec) or later as stated.
 
 1. **Production reconcile.** Assumed: `dataconnect:sql:migrate` and `deploy` on Cloud SQL drop only what the emulator drops (CHECK, UNIQUE, FK actions). Settled by `ubah-skema.sh` (11.1). Fallback: `periksa_aturan` after every deploy and `terapkan-sql` re-applies (1.5).
 2. **Route A on the real service** (Preview native SQL): the call form, the `Any` binding, `@transaction`, and whether the `SELECT` form in `_executeReturningFirst` deploys without warning. Settled by `rute.mjs`. Fallback: `AksiLangsungDml` (7.1), then route B.
@@ -2456,15 +3604,60 @@ Each item: the working assumption, where it is settled, and the fallback. Items 
     - store 2's PKP status;
     - the DJP goods and unit codes;
     - a Koreksi in an earlier month;
-    - Q12: which books the flagged Toqoo-era returns belong to.
+    - Q12: which books the flagged Toqoo-era returns belong to;
+    - Q14: whether freight PPN may be credited (`ppn_ongkir_dikreditkan`) [rev 3].
+17. **A callable without sign-in** (`tautanHitung` `buka`/`kirim`) on the real project: public invoker, CORS from the app origin, no App Check. Settled by `tautan.mjs` in the trial. Fallback: the same handler as an `onRequest` function with explicit CORS. [rev 3] Also settled there [rev 3.1, R-E8]: which address `req.rawRequest.ip` carries behind Google's front end. Fallback if it is a proxy's: the per-link throttle alone.
+18. **QR scanners and WhatsApp keep the `#k=` fragment** on the shop's phones (Android camera, Google Lens, WhatsApp in-app browser). Settled on the shelf test (11.1, Mon 28 – Wed 30 Dec), with both phones and both paths (camera QR and WhatsApp), including a link opened in one browser and sent from the other [rev 3.1, R-F9], which works while `ikat_ponsel` is off (the default) and is the evidence for 12.4 #6. Fallback: the link page also accepts the code pasted into a field.
+19. **Fractional quantities** (a later setting): `qty_dasar × volume_m3` then has 8 decimals; `bagi_proporsional` must scale by 10^8. Not reachable in Phase 1 (`QTY_HARUS_BULAT`).
+20. **Report views on SQL Connect** (`generate_series` and window functions inside `@view(sql:)`, `VStokAkhirBulan`). Part of #6; fallback 1 of 8.3 (persisted views) applies.
+21. **Report cost** over a synthetic year (budget 2 s per report query). Settled by `beban.mjs`. Fallback: a month-end snapshot table written by the Phase 3 month lock.
+22. **The CV's PKP start date** (akta, NPWP and PKP still in progress, owner's note of 6 Dec). Assumed: known before Mon 28 Dec; the CV's settings rows are entered from it (3.1). **Go-live input by Wed 30 Dec** [rev 3.1, R-F3]: the date, or "not yet". If the CV is not PKP on 3 Jan, its first row is `pkp false` (a departure from consultant Q1's default, 3.1), its notas carry no PPN, its purchases' PPN is cost, and a `pkp true` row from the confirmation date switches both. **Fallback when the date becomes known after it has passed:** a back-dated row with the owner's approval while no nota is dated on or after it (3.1), with the affected purchases listed and settled by `koreksi_pembelian` or `putuskan_ppn_masukan`; once notas exist in the gap, a row from today, the notas stay as saved, and the consultant's procedure for the gap (12.6 #2) is entered as `keputusan_ppn_masukan` rows for the purchases. Nothing in the app rewrites a saved nota or purchase.
+23. **Freight PPN** (consultant Q14): `ppn_ongkir_dikreditkan` stays false until answered; a later answer applies to bills dated from the new row's `berlaku_mulai`.
+24. **`@unique` on a reference field** [rev 3.1, R-E18]: the spike proved type-level `@unique(fields: [...])` on scalars and references and field-level `@unique` on scalars, not a type-level `@unique` whose only field is a reference (`baris_pembelian.lapisanStok`). Assumed: it deploys with the given index name and leaves the reverse field `barisPembelians_on_lapisanStok` a list. Settled by `skema.test.ts`, the first emulator test. Fallback: a scalar `lapisanStokId: UUID! @unique(indexName: …)` beside the reference, kept equal by `_cek_baris_pembelian`.
+25. **Lock time of the long actions** [rev 3.1, R-E12]: `setujui_opname` of 1,000 items within 3 s while tills sell. Settled by `beban.mjs` in the trial. Fallback: approval in item batches (4.9 "Lock time"); until measured, full counts are approved after closing.
 
-### 12.4 Points for the owner (the default is used until answered)
+### 12.4 Questions for the owner from the module design [rev 3]
+
+Asked with the rev 3 table review (proposal section 1 item 5: "say yes or change … by Sat 12 Dec"). The default in **bold** is built until answered.
+
+1. **A freight bill that covers goods of both stores** is refused, because the stores are two legal entities. **Default: the ekspedisi bills each store separately; until it does, the bill is not entered** (the goods are already in stock at their purchase cost; the freight is added to their cost when the separate bills come, as late freight). The owner never splits one bill on paper [rev 3.1, review R-F1: splitting one entity's bill would book part of it, and its PPN, in the other store]. If the ekspedisi refuses, tell me; the consultant is asked (12.6 #1).
+2. **A faktur masukan that never arrives** for a creditable purchase: **default: the cost stays the price before PPN, the purchase is listed "menunggu faktur" in Laporan pembelian (and "perlu keputusan" after 60 days), and when the consultant decides the PPN cannot be credited, you record that decision ("PPN dibebankan") and the PPN becomes a cost on that day** [rev 3.1: the decision now has its own record, `keputusan_ppn_masukan`].
+3. **A purchase is posted on the day it is entered**, not the day the goods arrived (the arrival date is kept). **Default: yes**; goods sold before entry go below zero with a warning and are settled at entry.
+4. **Supplier terms per store**: the sheet has one Tempo column for both stores. **Default: the sheet's days for both; a different number for one store is typed in the app.**
+5. **An overpayment** (a paid purchase reversed, or corrected to a smaller amount) stays as a **credit with that supplier, used against its next bill**. Should the app also record money paid back by the supplier? **Default: not until you say how it happens (cash or transfer).**
+6. **Should a count link work only on the first phone that opens it?** With that, a forwarded link is useless, but a counter whose phone browser is cleared, or who opens the QR code in the camera and then the WhatsApp link, is locked out and needs a new link in the middle of the count. **Default (changed in rev 3.1): no.** Anyone holding the link can send its one count, as the proposal says; the screen shows when a count was sent from a different phone than the one that opened it, and you can reject it by withdrawing the link. You can still tick "hanya ponsel pertama" on any link. The shelf test (28–30 Dec) tries both ways.
+7. **A link expires at the end of the day it was made** (WIB), unless you choose earlier. **Default: end of day.**
+8. **One open count per store at a time.** **Default: yes.**
+9. **An item counted in two areas at different times while the shop sells.** The two counts are added up and compared with the system stock at the later time. If some of it was sold from the area counted first, between the two times, the count is too high by what was sold. Example: 10 counted in rack A at 10:00, 2 sold from rack A at 10:30, 5 counted in the store room at 11:00: the shelves hold 13, the counts add up to 15, the system has 13 at 11:00, so the app would post +2 that are not there. (Comparing at the earlier time is wrong the other way when the sale came from the store room.) **Default: compare at the later time, and the review screen marks every such item "terjual di antara" with the quantity, and offers a recount link for it before you approve.** Counting one item's areas close together avoids it.
+10. **Goods found in a count** (more than the system) enter at the item's latest cost. **Default: yes.**
+11. **Laporan pengeluaran for cashiers:** **default (changed in rev 3.1): the CV's cashiers see only the drawer's cash-out entries they already see in the daily closing (biaya, pembelian tunai, pengembalian, komisi, kas keluar lain); supplier payments, prive and everything from the bank account are yours only**; store 2's report is yours only. Say if the cashiers should see none of it.
+12. **Cash-out and bank-out from the bank account** are entered by you only. **Default: yes.**
+13. **Laporan stok for a past date** is given at month ends only (today's is always there). **Default: yes.**
+14. **A late freight bill** changes stock value and HPP on the day it is entered; earlier months are not changed. **Default: yes.**
+15. **Purchase prices are typed per line, net of any supplier discount;** there is no discount field on the whole invoice. **Default: yes**; an invoice discount is spread over the lines by hand.
+16. **The CV's PKP start date.** The akta, NPWP and PKP are still in progress. **Default: the CV's settings say "not PKP" until you send the date on its PKP confirmation**; from that date its notas carry PPN and its purchases' PPN is no longer cost. This changes the consultant's earlier default ("PPN from 1 Jan 2027"): while the CV is not PKP its notas show no PPN and no "harga sudah termasuk PPN", it cannot give a Faktur pajak nota, and the paper nota book you order on Tue 15 Dec must not carry "Harga sudah termasuk PPN" (the stamp is added once PKP is confirmed). Please send the date as soon as you have it, and **by Wed 30 Dec at the latest, or tell me "not yet"**. If the date arrives later and lies in the past, the app can apply it to purchases only while no nota has been made since that date; otherwise the consultant tells us what to do about the notas in between (12.6 #2).
+17. **One supplier invoice per store.** An invoice addressed to the CV with goods that belong to store 2 cannot be entered, neither as one purchase nor split into two (one legal entity's invoice, and its PPN, would be booked partly in the other's books) [rev 3.1, review R-F1]. **Default: the supplier reissues it as one invoice per store; until then it is not entered, and the goods sell below zero with a provisional cost and are settled when the right invoice is entered.** The app refuses the same supplier's invoice number in the second store; if two different invoices really share a number, you confirm it once. The consultant is asked how such a mixed invoice is handled (12.6 #1).
+18. **A supplier whose PKP status is unknown** is asked once, at its first purchase, and the answer is saved on the supplier. **Default: yes.**
+19. **Reversing a purchase that has a freight bill** needs the freight bill reversed first and split again. **Default: yes.**
+20. **The senior cashier and purchases (9B-24).** **Default: only you enter purchases and pay suppliers.** If you name the senior cashier (a setting per store), they enter purchases, freight bills and payments and you approve each one with your PIN or from your phone before it is saved; the senior then **sees purchase prices, freight and what each store owes suppliers**, but never stock value or margin [rev 3.1, review R-F4].
+21. **The consultant and input PPN.** **Default: the consultant's read-only account sees the list of supplier tax invoices (faktur masukan: number, date, DPP, PPN, received or not), but not cost, freight or stock value** [rev 3.1, review R-F12]. Say if the consultant should not see it.
+22. **Purchases before a store's opening load are not entered in the app.** Goods bought for store 2 in January go into Toqoo, where store 2 still sells, and arrive in the app with its stock count and load on Sun 31 Jan; the same for the CV before 1 Jan. **Default: yes** [rev 3.1, review R-F8].
+
+### 12.5 Points for the owner from the cashier core (the default is used until answered)
 
 1. `batas_ongkir_bebas` default **Rp 500,000** (decision 42); any delivery fee above it needs approval.
 2. A registered customer without tempo terms can still pay part now and part later only through a tempo approval due the same day (decision 41); this is how 9A-5 "Tempo with two payments" works for customers the owner has not given terms.
 3. Merged Toqoo items load at the qty-weighted average Harga Modal (decision 47); the load report lists each merge.
 4. Store 2's 31 Jan load cannot be emptied and reloaded, because CV notas exist by then (11.2 step 6).
 5. If the 1 Jan load does not reconcile by 18:00, the test nota is made on Sat 2 Jan and is dated 2 Jan (11.2 step 5.4).
+
+### 12.6 Questions to add to the consultant page [rev 3.1]
+
+These are not in `docs/pertanyaan-konsultan-pajak.md` yet; the default holds until answered.
+1. **A supplier invoice or freight bill addressed to one entity that lists goods of both stores** (CV and the owner's personal store). May it be split between the two books, or must the supplier reissue it per entity? Default: reissued per entity; not entered until then (12.4 #1, #17).
+2. **The CV's PKP takes effect on a date that is already past when the confirmation arrives.** What happens to notas made in between without PPN (same rupiah, 9A-7), and may the input PPN of purchases in between be credited? Default: the notas stay as saved; the purchases' PPN stays cost until the consultant says otherwise, then a dated decision row credits it (3.1, 2.3.46).
+3. **A faktur masukan dated before the CV's PKP date, for goods invoiced after it (or the reverse).** Creditable or not? Default: flagged "perlu keputusan", decided case by case (2.3.33).
+4. **A faktur masukan that never arrives.** From when may its PPN be treated as cost? Default: the consultant decides per invoice; flagged after 60 days (12.4 #2).
 
 ---
 
@@ -2584,6 +3777,80 @@ Each item: the working assumption, where it is settled, and the fallback. Items 
 | `UBAH_KHUSUS_PEMILIK` | Perubahan ini khusus Pemilik |
 | `PEMILIK_TERAKHIR` | Tidak bisa mencabut Pemilik terakhir |
 | `KERANJANG_TIDAK_VALID` | Keranjang dua toko tidak valid |
+| `SUPPLIER_TIDAK_DITEMUKAN` | Supplier tidak ditemukan |
+| `SUPPLIER_NONAKTIF` | Supplier tidak aktif |
+| `NAMA_SUPPLIER_SUDAH_ADA` | Nama supplier sudah dipakai |
+| `NAMA_SUPPLIER_GANDA` | Nama supplier dua kali di berkas |
+| `NAMA_SUPPLIER_MIRIP` | Ada supplier dengan nama yang hampir sama, periksa lagi |
+| `NPWP_TIDAK_VALID` | NPWP harus 15 atau 16 digit angka |
+| `NPWP_SEBAGAI_ANGKA` | NPWP tersimpan sebagai angka, ketik ulang sebagai teks |
+| `NPWP_15_DIGIT` | NPWP 15 digit disimpan apa adanya |
+| `SUPPLIER_PKP_BELUM_DIKETAHUI` | Status PKP supplier belum diisi |
+| `SUPPLIER_BUKAN_EKSPEDISI` | Supplier ini bukan ekspedisi |
+| `PEMBELIAN_GANDA` | Nota supplier ini sudah pernah dimasukkan |
+| `PEMBELIAN_TIDAK_DITEMUKAN` | Pembelian tidak ditemukan |
+| `PEMBELIAN_SUDAH_DIBALIK` | Pembelian ini sudah dibatalkan atau dikoreksi |
+| `PEMBELIAN_ADA_ONGKIR` | Batalkan dulu pembagian ongkir pada pembelian ini |
+| `PEMBELIAN_TUNAI_BELUM_DIBAYAR` | Pembelian tunai belum dikaitkan dengan pembayaran |
+| `KOREKSI_SUPPLIER_BEDA` | Pembelian pengganti harus dari supplier yang sama |
+| `TANGGAL_DOKUMEN_TIDAK_VALID` | Tanggal dokumen tidak valid |
+| `TOTAL_BEDA` | Total berbeda dengan layar, periksa lagi |
+| `FAKTUR_SUDAH_DITERIMA` | Faktur pajak untuk dokumen ini sudah dicatat |
+| `FAKTUR_BELUM_DITERIMA` | Belum ada faktur pajak yang dicatat |
+| `FAKTUR_SUPPLIER_NON_PKP` | Supplier bukan PKP, tidak ada faktur pajak |
+| `PPN_FAKTUR_BEDA` | PPN di faktur berbeda dengan hitungan pembelian |
+| `ONGKIR_TOKO_LAIN` | Ongkir hanya boleh dibagi ke barang toko yang sama |
+| `ONGKIR_NOL` | Bagian ongkir baris ini nol |
+| `TAGIHAN_ONGKIR_GANDA` | Tagihan ongkir ini sudah pernah dimasukkan |
+| `VOLUME_BARANG_KOSONG` | Volume barang belum diisi |
+| `PEMBAGIAN_ONGKIR_TIDAK_DITEMUKAN` | Pembagian ongkir tidak ditemukan |
+| `PEMBAGIAN_ONGKIR_SUDAH_DIBALIK` | Pembagian ongkir ini sudah dibatalkan |
+| `STOK_MINUS_DISELESAIKAN` | Stok minus diselesaikan dengan harga beli ini |
+| `KAS_BUKAN_PEMBELIAN_TUNAI` | Kas keluar ini bukan pembelian tunai |
+| `KAS_SUDAH_DIKAITKAN` | Kas keluar ini sudah dikaitkan |
+| `BAYAR_ALOKASI_TIDAK_SAMA` | Jumlah bayar tidak sama dengan pembagiannya |
+| `KREDIT_TIDAK_CUKUP` | Saldo lebih bayar tidak cukup |
+| `LEBIH_BAYAR_SUPPLIER` | Pembayaran lebih dari tagihan; sisanya menjadi saldo supplier |
+| `PEMBAYARAN_SUPPLIER_TIDAK_DITEMUKAN` | Pembayaran supplier tidak ditemukan |
+| `PEMBAYARAN_SUPPLIER_SUDAH_DIBALIK` | Pembayaran supplier ini sudah dibatalkan |
+| `JENIS_KAS_TIDAK_BOLEH` | Jenis kas ini tidak boleh dicatat di sini |
+| `JENIS_TIDAK_BOLEH_DI_REKENING` | Jenis ini tidak boleh dicatat dari rekening |
+| `OPNAME_MASIH_TERBUKA` | Masih ada stok opname yang terbuka di toko ini |
+| `OPNAME_TIDAK_DITEMUKAN` | Stok opname tidak ditemukan |
+| `OPNAME_TIDAK_TERBUKA` | Stok opname ini tidak sedang dibuka |
+| `OPNAME_BELUM_DITUTUP` | Tutup penghitungan dulu sebelum disetujui |
+| `OPNAME_SUDAH_SELESAI` | Stok opname ini sudah disetujui atau dibatalkan |
+| `OPNAME_BELUM_LENGKAP` | Ada barang berstok yang belum dihitung |
+| `OPNAME_AWAL_ADA_STOK` | Hitung awal hanya untuk toko yang belum punya stok |
+| `OPNAME_KOSONG` | Belum ada hitungan yang masuk |
+| `AREA_TIDAK_VALID` | Area tidak valid |
+| `TAUTAN_AREA_BENTROK` | Area ini sudah ada di tautan hitung lain |
+| `TAUTAN_TERLALU_BANYAK` | Tautan hitung terlalu banyak |
+| `TAUTAN_TIDAK_DITEMUKAN` | Tautan hitung tidak ditemukan |
+| `TAUTAN_SUDAH_DITARIK` | Tautan hitung sudah ditarik |
+| `TAUTAN_TIDAK_BERLAKU` | Tautan hitung tidak berlaku |
+| `TAUTAN_KEDALUWARSA` | Tautan hitung sudah kedaluwarsa, minta tautan baru |
+| `TAUTAN_SUDAH_DIPAKAI` | Hitungan dari tautan ini sudah terkirim |
+| `TAUTAN_PERANGKAT_LAIN` | Tautan ini sudah dibuka di ponsel lain |
+| `BARIS_HITUNG_TERLALU_BANYAK` | Terlalu banyak baris dalam satu kiriman |
+| `BARIS_HITUNG_AREA_LAIN` | Area baris tidak ada di tautan ini |
+| `WAKTU_PONSEL_DISESUAIKAN` | Jam ponsel tidak cocok, waktu disesuaikan |
+| `KATEGORI_SUDAH_ADA` | Nama kategori sudah dipakai |
+| `KATEGORI_TIDAK_DITEMUKAN` | Kategori tidak ditemukan atau tidak aktif |
+| `MUTASI_BUKAN_BIAYA` | Hanya biaya atau kas keluar lain yang diberi kategori |
+| `DOKUMEN_ADA_DI_TOKO_LAIN` [rev 3.1] | Nomor dokumen ini sudah dicatat di toko lain. Satu dokumen hanya untuk satu toko; kalau benar ini dokumen lain, centang konfirmasi |
+| `STOK_AWAL_BELUM_DIMUAT` [rev 3.1] | Stok awal toko ini belum dimuat. Muat hitungan stok awal dulu |
+| `SUPPLIER_PKP_BERUBAH` (warning) [rev 3.1] | Status PKP supplier diperbarui dari dokumen ini |
+| `PKP_TANGGAL_BEDA` (warning) [rev 3.1] | Status PKP toko pada tanggal faktur berbeda dengan tanggal pembelian; pemilik perlu memutuskan PPN masukan |
+| `NPWP_SUPPLIER_DIPERBARUI` (warning) [rev 3.1] | NPWP supplier diisi dari faktur pajak ini |
+| `NPWP_FAKTUR_BEDA` [rev 3.1] | NPWP di faktur pajak berbeda dengan NPWP supplier |
+| `PENGATURAN_SURUT_TIDAK_BOLEH` [rev 3.1] | Pengaturan pajak berlaku surut tidak boleh: sudah ada nota pada atau setelah tanggal itu, atau belum ada persetujuan pemilik |
+| `KEPUTUSAN_PPN_SUDAH_ADA` [rev 3.1] | Dokumen ini sudah punya keputusan PPN masukan. Batalkan dulu keputusan lama |
+| `KEPUTUSAN_PPN_TIDAK_SESUAI` [rev 3.1] | Keputusan PPN ini tidak sesuai dengan status dokumen |
+| `KEPUTUSAN_TIDAK_DITEMUKAN` [rev 3.1] | Keputusan PPN tidak ditemukan atau sudah dibatalkan |
+| `PEMBAYARAN_SUDAH_DIPINDAH` [rev 3.1] | Saldo dari pembayaran ini sudah dipakai untuk tagihan lain. Tentukan tagihan yang ditarik |
+| `TARIK_TIDAK_SAMA` [rev 3.1] | Jumlah yang ditarik tidak sama dengan saldo yang sudah dipakai |
+| `TARIK_LEBIH_DARI_KREDIT` [rev 3.1] | Jumlah yang ditarik lebih dari pemakaian saldo pada tagihan itu |
 
 Guard codes (PT422, raised by triggers; the device sees `ATURAN_DILANGGAR`; the original message is in `daftar_galat.rincian.message`):
 
@@ -2603,12 +3870,15 @@ Device-only texts (not database codes): `MASUK_DULU` "Silakan masuk dulu", `Peri
 - Pure: `tanggal_wib`, `bagi_bulat`, `pecah_ppn`, `bagi_proporsional`, `hitung_nota`, `pesan_kode`.
 - Envelope: `_proses_aksi`, `jalankan_aksi`, `jalankan_aksi_server`, `jalankan_aksi_pipa`, `_jalankan_badan`, `_permintaan_aksi_proses`, `_aksi_dikenal`, `_peran_boleh`, `_jalur_boleh`, `_kode_dari_sqlstate`, `_tolak`, `_catat_galat`, `_audit`, `_jsonb_aman`, `_muatan_stub`, `_iso`.
 - Outside production only (`db/latihan/`): `_jalankan_aksi_pada`. `periksa_aturan('produksi')` requires it to be **absent**.
-- Helpers: `_cek_pemanggil`, `_kunci_toko`, `_nomor_nota_berikut`, `_pengaturan_pajak_berlaku`, `_harga_berlaku`, `_saldo_tempo`, `_dibayar`, `_ambil_stok_fifo`, `_simpan_satu_nota`, `_nota_json`, `_pakai_persetujuan` (21–23 Dec), and the readers `_m_uuid`, `_m_uuid_aman`, `_m_uang`, `_m_int`, `_m_qty`, `_m_teks`, `_m_pilihan`, `_m_bool`, `_m_versi`.
+- Helpers: `_cek_pemanggil`, `_kunci_toko`, `_nomor_nota_berikut`, `_pengaturan_pajak_berlaku`, `_harga_berlaku`, `_saldo_tempo`, `_dibayar`, `_ambil_stok_fifo`, `_simpan_satu_nota`, `_nota_json`, `_pakai_persetujuan` (by Sun 20 Dec), and the readers `_m_uuid`, `_m_uuid_aman`, `_m_uang`, `_m_int`, `_m_qty`, `_m_teks`, `_m_pilihan`, `_m_bool`, `_m_versi`.
 - Guards: `_penjaga`, `_tanpa_truncate`, and one `_cek_<tabel>` per table that has rules.
 - Bodies now: `_aksi_simpan_nota`, `_aksi_buka_sesi_kas`.
 - Public entries now: `simpan_nota`, `buka_sesi_kas`. The others are added with their bodies, one per row of 4.5.
 - Health and setup: `periksa_aturan`, `pasang_awal`.
 - Privileges (`0980_hak.sql`, 4.1): the writer may execute only `jalankan_aksi`, `jalankan_aksi_server`, `tanggal_wib`, `bagi_bulat`, `_saldo_tempo`, `_iso`; `pos_peran_fungsi` only `jalankan_aksi`; PUBLIC nothing. `periksa_aturan` checks all three.
+- Rev 3 pure: `hitung_pembelian`, `_nama_kunci`.
+- Rev 3 helpers: `_cek_tautan`, `_cek_masa_terbuka` (no-op until Phase 3), `_biaya_lapisan`, `_biaya_terakhir`, `_buat_lapisan`, `_mutasi_masuk`, `_masuk_lapisan`, `_kembali_ke_lapisan`, `_balik_terbuka`, `_sisa_terbuka`, `_selesaikan_stok_minus`, `_balik_pembelian`, `_simpan_satu_pembelian`, `_sisa_utang`, `_stok_pada`, `_baris_hitung_berlaku`; [rev 3.1] `_nilai_fifo_pratinjau`, `_status_opname`, `_kredit_ppn_efektif`, the guard `_cek_keputusan_ppn_masukan`; bodies `_aksi_<aksi>` for the 23 rev 3 / 3.1 actions of 4.5 (rev 3.1 adds `_aksi_putuskan_ppn_masukan`), added with each slot.
+- Rev 3 privileges [rev 3.1, review R-E3]: the writer's allowlist gains exactly the functions used inside the 8.4 view SQL: `_sisa_utang`, `_sisa_terbuka`, `_stok_pada`, `_biaya_terakhir`, `_baris_hitung_berlaku`, `_nilai_fifo_pratinjau`, `_status_opname`, `_kredit_ppn_efektif` (4.1); `0980_hak.sql` and `periksa_aturan` list them, and the lint of 10.2 fails a view that calls a function not on the list.
 
 ---
 
@@ -2624,7 +3894,7 @@ Two independent reviews of version 1: FIDELITY (F1–F20: 6 major, 14 minor) and
 | F2 | major | ACCEPT | Templates notes require refusing CONTOH rows; payload now carries Barang a..l and Satuan & Harga a..g; `BARIS_CONTOH` with the exact-marker rule (4.5 "Imports") |
 | F3 | major | ACCEPT | Templates notes' identity-less copy rule: merge with stored values, then downgrade faktur/komisi without a 16-digit ID and report it; empty cell keeps; syarat rows only when filled; duplicate Nama di Toqoo refused; `aktif` on insert only (4.5, `impor.test.ts`) |
 | F4 | major | ACCEPT | No read listed open bills or `piutang_awal`. Added `VTagihanTerbuka` and `TagihanPelanggan` (operasional) (8.2, 8.3) |
-| F5 | major | ACCEPT, modified | Proposal 9A-5 promises "Tempo with two payments (registered customer)". A customer without terms now has limit 0, so tempo works with one `tempo_lewat` approval, due the same day; the three tempo refusals are approvable. Not by enabling `bayar_campur`: the owner answered "one method per nota" (2.3.12, 5.3 step 13, 12.4 #2) |
+| F5 | major | ACCEPT, modified | Proposal 9A-5 promises "Tempo with two payments (registered customer)". A customer without terms now has limit 0, so tempo works with one `tempo_lewat` approval, due the same day; the three tempo refusals are approvable. Not by enabling `bayar_campur`: the owner answered "one method per nota" (2.3.12, 5.3 step 13, 12.5 #2) |
 | F6 | major | ACCEPT, modified | Confirmed: real seeds refuse December notas. Rehearsal settings (`mulai_jual` and tax row from 28 Dec, "GLADI" name), then `kosongkan-produksi` and a reload with the real settings (proposal 8). 1 Jan order: dry run, load, reconcile three totals, **then** the test nota, which closes the emptying window (3.1, 11.2) |
 | F7 | minor | ACCEPT | `LembarHitung` (count sheets, with a time column per 9A-6) and `DaftarStokAwal` (signed opening-stock list) (8.2) |
 | F8 | minor | ACCEPT | Hard rule and `toko.laporan_pemilik_saja`; per-store read matrix (8.1); `_audit(ctx, p_toko, …)` and `_catat_galat` on the store in `rincian.toko_id`, so a store-2 row of a two-store cart is logged on store 2 (4.2, 4.3) |
@@ -2637,7 +3907,7 @@ Two independent reviews of version 1: FIDELITY (F1–F20: 6 major, 14 minor) and
 | F15 | minor | ACCEPT | Proposal 4: a paper nota keeps its date. `tanggal_usaha` option: settings, `mulai_jual`, `nota.tanggal`, due date and prices from the paper date; cash to today's drawer (4.5, 5.2, 5.3, 9) |
 | F16 | minor | ACCEPT | Proposal rule 6 and timeline ("entering the Coretax number", about 10 Jan): `catat_coretax` action and `kejadian_nota` jenis `tugas_coretax` written by Koreksi and Batalkan of a nota that has a `coretax` row (2.3.17, 4.5) |
 | F17 | minor | ACCEPT | Proposal 8 Pengaturan lists payment methods: `transfer_aktif`, `tempo_aktif` (Tunai always on), `METODE_TIDAK_AKTIF`; the bank-account text stays a store setting, snapshotted (2.3.1, 5.3) |
-| F18 | minor | ACCEPT | Proposal 3: every typed money figure is limited or approved. `batas_ongkir_bebas` (default Rp 500,000, owner to confirm), `persetujuan_ongkir_id`, `ONGKIR_PERLU_PERSETUJUAN`, approval kind `ongkir` (2.3.1, 5.1, 5.3, 12.4 #1) |
+| F18 | minor | ACCEPT | Proposal 3: every typed money figure is limited or approved. `batas_ongkir_bebas` (default Rp 500,000, owner to confirm), `persetujuan_ongkir_id`, `ONGKIR_PERLU_PERSETUJUAN`, approval kind `ongkir` (2.3.1, 5.1, 5.3, 12.5 #1) |
 | F19 | minor | ACCEPT | `tools/muat-saldo-awal.mjs`: Toqoo ID → item via `barang_toqoo`, customer name via `nama_toqoo_kunci`, Harga Modal → base-unit cost via `isi`, weighted average for merged items, unmatched rows stop the run, dry run (4.5, 11.2) |
 | F20 | minor | ACCEPT | Replay mechanism settled: practice copy only, `_jalankan_aksi_pada` with each Toqoo instant, past price rows via `ubah_harga` just before each nota, time-bounded `_harga_berlaku` (4.3, 11.3). Only the export's contents stay open (12.3 #15) |
 
@@ -2674,3 +3944,63 @@ Two independent reviews of version 1: FIDELITY (F1–F20: 6 major, 14 minor) and
 Every version 1 mark that waited on an unrun spike step is gone:
 - settled from the spike report or a local check: repeated object `@unique` (E23), Admin SDK and NO_ACCESS (E5), seed vs guard (E9), timeouts (E14), JSON null casts (E13), function privileges (E1), the replay mechanism (F20);
 - moved to 12.3 with an assumption and a fallback: route B as a whole (#3), the route A statement kind (#2), the isolation level (#4), `@view(sql:)` (#6).
+
+### Revision 3 (6 Dec 2026): modules designed, dates moved, checks [rev 3]
+
+| Item | Result |
+|---|---|
+| New modules | Supplier, Pembelian (lines as FIFO layers, PPN masukan, faktur receipt, tunai/tempo, freight split, reversal with approval, counter cash link), Penyelesaian stok minus, Utang and Pembayaran supplier, Stok opname with one-time count links, Pengeluaran kinds and Kategori biaya, the six reports. Tables 28 → **45** (17 new: 13 append-only, 4 mutable; 2.3.29–2.3.45); actions 30 → **52** (22 new, 4.5); new sections 0.1, 3.7, 4.6–4.10, 7.6, 8.4, 12.4 |
+| Dates | Section 0.1, the 4.5 slot column, 5.3 step 7, 10.2, 11, 12.3 moved to revision 3: cashier core then Supplier and Pembelian by Sun 20 Dec, trial on Google Mon 21 – Wed 23 Dec, the rest of the cashier core by Sat 26 Dec, Stok opname and reports by Sun 27 Dec; "Phase 2" for settlement and purchases replaced; Retur, deposits and tax paperwork stay later with named hooks |
+| `simpan_keranjang` | Gap found and closed: `_cek_pemanggil` read the envelope store only. The body now checks the caller in **each** part's store, `p_toko` must be one of the two, and the Kasir screen loads the catalogue of every member store (4.5 notes) |
+| Per-store numbering | Checked: counter keyed by store and WIB date under the store lock; prefixes unique; no rev 3 routine uses the counter (4.5 notes) |
+| 9A answers | Checked against the spec: 9A-1 (closed 1–2 Jan, 11.2), 9A-2 (CV first; `simpan_keranjang` from 1 Feb), 9A-3 (a drawer per store), 9A-4 (self-approval rules), 9A-5 (one method per nota), 9A-6 (count while selling, time per sheet; links keep each typed time, 4.9), 9A-7 (same rupiah). No change needed |
+| Barang and Pelanggan columns vs the templates | Pelanggan A–T matches 2.3.11/2.3.12. Barang K changed: `supplier_utama` is now a reference matched by `_nama_kunci`, with `supplier_utama_tertunda` for an unmatched name (templates notes, sheet Barang K); the Supplier sheet A–H maps to 2.3.29 |
+| Spike finding | Every new table follows it: row rules as `_cek_` triggers, uniqueness only through `@unique` (single-use columns `membalik_pembelian_id`, `mengganti_pembelian_id`, `membalik_pembagian_id`, `membalik_penyelesaian_id`, `membalik_pembayaran_id`, `opname_akhir`, `kode_hash`, `baris_pembelian.lapisan_stok_id`), only non-unique hand-written indexes, all 45 tables guarded and checked by `periksa_aturan` |
+| 6 Dec decisions | Tax basics now and paperwork later (3.7: purchase PPN stored per line now; the recap in Phase 3); count links (4.9, 7.6); all tables designed now and built in order (0.1); Google after the code is tested (0.1, 11); store 2's reports and stock value owner only (8.4 classes) |
+| Owner's new fact | The CV's akta, NPWP and PKP are in progress: no routine or view reads a store code for PKP; purchases read `pengaturan_pajak` on the invoice date (3.1, 3.7, 4.6), and 3.1's seed rows no longer assume the CV is PKP on 1 Jan |
+| Arithmetic proofs | Run on local PostgreSQL 16 in a throwaway database (`scratchpad/modul/`): fixture 4 and 5 (3.7); 1,500 + 1,500 random FIFO sequences; the worked examples; WIB link expiry; 43-character codes |
+| Paths | Sources now point to `docs/notes/templates-notes.md` and `docs/spec/spike-report.md` |
+| Fixes found in passing | `mutasi_uang` sign table lacked `bayar_supplier`; `catat_kas_keluar` had no place (`tempat`); 2.3.20's stock identity held only while nothing was settled; `kosongkan-produksi` counted "28 tables of schema.gql" although `rahasia_pengguna` is not in schema.gql |
+
+### Revision 3 reviews (6 Dec 2026) [rev 3.1]
+
+Two independent reviews of the revision 3 parts: FIDELITY (R-F1–R-F14: 3 must-fix, 6 should-fix, 5 minor) and ENGINEERING (R-E1–R-E20: 4 must-fix, 8 should-fix, 8 minor). Each was checked against the proposal (revision 3), the brief, the consultant page and the templates notes, or recomputed on local PostgreSQL 16 in a throwaway database (`scratchpad/modul/06_balik_beli_v2.sql`, `07_jalankan_v2.sql`). Result: **34 accepted, 0 rejected**; R-F14 was about the architect's report, not the spec, and needed no change.
+
+| # | Sev. | Decision | What changed |
+|---|---|---|---|
+| R-F1 | must | ACCEPT | One legal entity's document is never booked in the other store, and is never split. 12.4 #1 and #17 now default to "the supplier reissues one invoice per store"; `simpan_pembelian` / `simpan_pembagian_ongkir` refuse a supplier number already used in the other store (`DOKUMEN_ADA_DI_TOKO_LAIN`, overridable only by the owner's confirmation that it is a different document); hard rule; consultant question 12.6 #1 (4.6, 12.4, 12.6) |
+| R-F2 | must | ACCEPT | The shelf test is now an opening count (`jenis 'awal'`, batch `GLADI-STOK-1`) on production Mon 28 morning before the first rehearsal nota, so `mulai_opname` does not meet a movement; fallback store `UJIAWAL` with `UJI-` codes (0.1, 11.1, 11.2) |
+| R-F3 | must | ACCEPT | A back-dated `pengaturan_pajak` row (`berlaku_surut`, `pajak_surut` approval, `PENGATURAN_SURUT_TIDAK_BOLEH` once a nota exists on or after the date); procedure when PKP becomes known late; explicit departure from consultant Q1 (no PPN charged before the PKP date); go-live input by Wed 30 Dec (2.3.2, 3.1, 4.5, 12.4 #16) |
+| R-F4 | should | ACCEPT | `toko.pembelian_oleh_senior` (default false): the senior enters purchases, freight, supplier payments and faktur receipts; the owner approves (`pembelian`, `pembagian_ongkir`, `bayar_supplier` approval kinds); read class `pembelian` (2.3.1, 2.3.24, 4.6, 8.1, 8.2, 12.4 #20) |
+| R-F5 | should | ACCEPT (with R-E2) | One source decides cost vs credit: the document's own flag; the faktur only confirms it; a disagreement is flagged `PKP_TANGGAL_BEDA` and settled by a dated `keputusan_ppn_masukan` row (new table, action `putuskan_ppn_masukan`); report columns `kredit_efektif`, `status_ppn_masukan`, `perlu_keputusan` (2.3.33, 2.3.46, 3.7, 4.5, 4.6, 8.4) |
+| R-F6 | should | ACCEPT (with R-E16) | Column I is sent for the example-row rule (`CONTOH - hapus` → `BARIS_CONTOH`) and never stored (4.6, 10.2) |
+| R-F7 | should | ACCEPT | Closing a count kills its unused links for good; reopening revives none (2.3.41, 4.9) |
+| R-F8 | should | ACCEPT | Purchases and freight bills are refused before the store's opening stock load (`STOK_AWAL_BELUM_DIMUAT`); 12.4 #22 (4.5, 4.6) |
+| R-F9 | should | ACCEPT | Device binding is a per-link option `ikat_ponsel`, off by default and Proposed until 12.4 #6; the sending device is recorded and a different one is shown "dikirim dari ponsel lain" (2.3.41, 4.9, 7.6) |
+| R-F10 | minor | ACCEPT | The test seed starts the CV `pkp false` with a later dated row, so no fixture assumes it is PKP (10.2, hard rules) |
+| R-F11 | minor | ACCEPT (with R-E20) | Each area's count keeps its own time; an item whose rows span a window with sales gets `terjual_di_antara` and the review shows it; 12.4 #9 with a numeric example (4.9, 8.4) |
+| R-F12 | minor | ACCEPT | Class `pajak` (owner, or consultant on a store not `laporan_pemilik_saja`) reads `VPpnMasukan` and `PpnMasukan`: no cost, freight or stock value; 12.4 #21 (8.1, 8.2, 8.4) |
+| R-F13 | minor | ACCEPT | `Ya`/`Tidak` trimmed of U+00A0; the faktur's 16-digit NPWP updates a 15-digit supplier NPWP (`NPWP_SUPPLIER_DIPERBARUI`), any other difference warns `NPWP_FAKTUR_BEDA` (4.6) |
+| R-F14 | minor | ACCEPT (report only) | Correct: 125,659 is the brief's own value and the spec matched it; the report's "1 rupiah below" was wrong. No spec change |
+| R-E1 | must | ACCEPT | HPP = movements with `baris_nota_id` (sales and their cancellations) plus settlement `nilai_hpp`; `balik_pembelian` is never HPP. E-1 example: HPP 480,000 (was 880,000 by the old formula), stock 720,000, money 1,200,000 (4.7) |
+| R-E2 | must | ACCEPT (with R-F5) | As R-F5 (2.3.33, 2.3.46, 3.7, 4.6) |
+| R-E3 | must | ACCEPT | The writer's allowlist names every function the 8.4 views call (`_stok_pada`, `_biaya_terakhir`, `_baris_hitung_berlaku`, `_nilai_fifo_pratinjau`, `_status_opname`, `_kredit_ppn_efektif` added); a lint fails a view that calls anything else (4.1, 10.2, Appendix B) |
+| R-E4 | must | ACCEPT | `_balik_pembelian` first undoes the settlements that point at the layer, moves other sales' units to a live layer (`pindah_lapisan`), then empties the whole layer; nothing can return into a reversed layer. Proven: E-4 case HPP 0 and value = money after cancelling; 1,500 + 1,500 random runs ok at every step (2.3.20, 3.7, 4.6) |
+| R-E5 | should | ACCEPT | `batalkan_pembayaran_supplier` takes `tarik` when money has moved (`PEMBAYARAN_SUDAH_DIPINDAH`, `TARIK_TIDAK_SAMA`, `TARIK_LEBIH_DARI_KREDIT`); a reversed bill never shows owed (4.5, 4.8) |
+| R-E6 | should | ACCEPT | `buka` uses a fresh key on every open, so `_cek_tautan` decides each time (4.9, 7.6) |
+| R-E7 | should | ACCEPT | The public function holds only `CariTautan`, `AjukanAksiTautan`, `DaftarBarangTautan`; `buatTautanHitung` is a separate signed-in function (`tautan-buat.ts`, `BuatTautanServer`, `TautanDariKunci`); trigger accepts H only from its op; lint (1.1, 7.2, 7.4, 7.6, 10.3) |
+| R-E8 | should | ACCEPT | Throttle per IP and per link, counting every non-ok answer; refusals in memory, not in the database (7.6) |
+| R-E9 | should | ACCEPT | Effective rows per area: the newest used, non-withdrawn link that sent rows for that area; withdrawn links never count; an area no link sent is `tidak_dihitung_ulang` (4.9, 8.4) |
+| R-E10 | should | ACCEPT | `setujui_opname` computes the value first (preview), inserts `hasil_opname`, then the movements, and asserts they agree (4.9) |
+| R-E11 | should | ACCEPT | Pengeluaran split: `VLaporanPengeluaran` (laci rows only, class laporan) and `VLaporanPengeluaranNilai` (all rows, pemilik) (8.4) |
+| R-E12 | should | ACCEPT | Lock-time budget 3 s per 1,000 items, batch fallback, `beban.mjs` timing, Open 12.3 #25 (4.9, 10.2, 11.1, 12.3) |
+| R-E13 | minor | ACCEPT | `simpan_supplier` / `impor_supplier` take both store locks in ascending order then 7103; `impor_barang` takes 7103; the PKP update is conditional (`SUPPLIER_PKP_BERUBAH`) (4.6, 4.7) |
+| R-E14 | minor | ACCEPT | `alokasi_utang_supplier.dari_pembagian_ongkir_id` for a freight bill's credit (2.3.38, 4.8) |
+| R-E15 | minor | ACCEPT | A resend of `buatTautanHitung` after a lost answer returns `kode_hilang: true` and no code; the owner withdraws and makes a new link (7.6, 10.3) |
+| R-E16 | minor | ACCEPT (with R-F6) | As R-F6 |
+| R-E17 | minor | ACCEPT | Fixture 5 split rule fixed now: freight part = stock out − goods part; the 1 rupiah per-unit rounding is the return's own `pembulatan_nilai` (2.3.31) |
+| R-E18 | minor | ACCEPT | Type-level `@unique(indexName: "baris_pembelian_lapisan_uidx", fields: ["lapisanStok"])` (the proven form); `bobot numeric(22,8)`; `skema.test.ts` first emulator test; Open 12.3 #24 (2.3.32, 2.3.35, 10.4) |
+| R-E19 | minor | ACCEPT | `_biaya_terakhir` skips the layers of reversed purchase lines (4.7) |
+| R-E20 | minor | ACCEPT (with R-F11) | As R-F11 |
+
+Counts after this revision: 46 tables (27 append-only), 53 actions, decisions to 106, Open 12.3 to #25, owner questions 12.4 #1–#22, consultant questions 12.6 #1–#4.
