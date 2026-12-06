@@ -22,6 +22,9 @@ dist/
 
 # Test output
 coverage/
+# Written by test:hitung (menyeluruh, nota-acak), read by test:db hitung-silang (spec 10.1/10.2)
+packages/hitung/test/checksum.json
+packages/hitung/test/nota-acak.json
 
 # Generated SQL Connect SDK (only once web/ exists; the generate: path in connector.yaml points into web/)
 web/src/dataconnect-generated/
