@@ -106,7 +106,11 @@ BEGIN
 
   -- 1. envelope checks (no lock needed; a refusal here is logged like any other)
   v_kode := CASE
-    WHEN p_muatan IS NOT NULL AND octet_length(p_muatan::text) > 262144 THEN 'MUATAN_TERLALU_BESAR'
+    -- [rev 3.10] (decision 237) kirim_hitung may carry 393,216 bytes (1,500 count rows of about 190 bytes
+    -- each as jsonb text); every other action 262,144
+    WHEN p_muatan IS NOT NULL
+         AND octet_length(p_muatan::text) > CASE WHEN p_aksi = 'kirim_hitung' THEN 393216 ELSE 262144 END
+      THEN 'MUATAN_TERLALU_BESAR'
     WHEN p_kunci IS NULL OR p_toko IS NULL OR p_aksi IS NULL
          OR p_muatan IS NULL OR jsonb_typeof(p_muatan) <> 'object' THEN 'MUATAN_TIDAK_VALID'
     WHEN coalesce(p_uid, '') = ''                    THEN 'PENGGUNA_TIDAK_DIKENAL'

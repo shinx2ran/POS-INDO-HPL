@@ -89,10 +89,40 @@ export function bacaPepperTautan(teks: string): Buffer {
 /** hex(HMAC-SHA256(pepper, s)): the stored form of a link code or a device secret (7.6). */
 export const hashTautan = (pepper: Buffer, s: string): string => createHmac("sha256", pepper).update(s).digest("hex");
 
-/** The app's own origins (7.6 cors): the project's Hosting sites, and the local web server under the emulator. */
-export function asalApp(proyek = process.env.GCLOUD_PROJECT, emulator = process.env.FUNCTIONS_EMULATOR === "true"): string[] {
-  const asal = proyek ? [`https://${proyek}.web.app`, `https://${proyek}.firebaseapp.com`] : [];
-  return emulator ? [...asal, "http://localhost:5173", "http://127.0.0.1:5173"] : asal;
+/** The process environment the runtime gives (a stand-in in tests). */
+export type Lingkungan = Record<string, string | undefined>;
+
+/** [rev 3.10] (decision 240) The app's own origins, read at request time from the project the runtime names
+ *  (GCLOUD_PROJECT, else FIREBASE_CONFIG's projectId): its two Hosting sites, plus the local web server under
+ *  the emulator. null when the project cannot be determined: the caller then refuses the request. */
+export function asalApp(env: Lingkungan = process.env): string[] | null {
+  let proyek = env.GCLOUD_PROJECT;
+  if (!proyek && env.FIREBASE_CONFIG) {
+    try {
+      proyek = (JSON.parse(env.FIREBASE_CONFIG) as { projectId?: string }).projectId;
+    } catch {
+      proyek = undefined;
+    }
+  }
+  if (!proyek || !/^[a-z][a-z0-9-]{4,29}$/.test(proyek)) return null;
+  const asal = [`https://${proyek}.web.app`, `https://${proyek}.firebaseapp.com`];
+  return env.FUNCTIONS_EMULATOR === "true" ? [...asal, "http://localhost:5173", "http://127.0.0.1:5173"] : asal;
+}
+
+/** The origin check of both count-link functions (fail closed): no project -> failed-precondition; a browser
+ *  Origin header that is not one of the app's origins -> permission-denied. A call without an Origin header (not
+ *  a browser) passes. Returns the origins. */
+export function cekAsal(origin: unknown, env: Lingkungan, metode: string | null): string[] {
+  const asal = asalApp(env);
+  if (!asal) {
+    logger.error("tautan: no project, so no app origin", { metode });
+    throw new HttpsError("failed-precondition", "GALAT_SISTEM");
+  }
+  if (origin !== undefined && (typeof origin !== "string" || !asal.includes(origin))) {
+    logger.warn("tautan: origin refused", { metode });
+    throw new HttpsError("permission-denied", "ASAL_TIDAK_BOLEH");
+  }
+  return asal;
 }
 
 /** A link code or a device secret: 32 random bytes in base64url, 43 characters. */
@@ -103,7 +133,7 @@ const PERMINTAAN = z.discriminatedUnion("metode", [
     baris: z.array(BarisHitungMuatan).min(1).max(1500) }),
 ]);
 
-export type PermintaanTautan = Pick<CallableRequest<unknown>, "data"> & { rawRequest?: { ip?: string } };
+export type PermintaanTautan = Pick<CallableRequest<unknown>, "data"> & { rawRequest?: { ip?: string; headers?: Record<string, unknown> } };
 export interface HasilTautan {
   jawaban: Jawaban;
   barang?: BarangTautan[];
@@ -182,6 +212,8 @@ export interface OpsiTautan {
   pembatas?: PembatasTautan;
   /** the function's clock (ms), for the throttle only */
   sekarang?: () => number;
+  /** the environment the app's origins are read from at request time (default process.env) */
+  env?: Lingkungan;
 }
 
 const AKSI_METODE = { buka: "buka_tautan_hitung", kirim: "kirim_hitung" } as const;
@@ -198,6 +230,7 @@ export async function tanganiTautan(req: PermintaanTautan, portal: PortalTautan,
   const sekarang = (opsi.sekarang ?? Date.now)();
   const pembatas = opsi.pembatas ?? PEMBATAS;
   const ip = req.rawRequest?.ip ?? "?";
+  cekAsal(req.rawRequest?.headers?.origin, opsi.env ?? process.env, null);
   const p = PERMINTAAN.safeParse(req.data);
   if (!p.success) {
     pembatas.gagalIp(ip, sekarang);

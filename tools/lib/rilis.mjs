@@ -24,11 +24,19 @@ export const GRUP_FUNGSI = "pos_peran_fungsi";
 /** Cloud SQL's admin role: it holds CREATEROLE; firebase-tools grants it to the owner role (permissions.js). */
 export const PERAN_ADMIN_CLOUDSQL = "cloudsqlsuperuser";
 
-/** The function secrets `firebase deploy` checks before deploying (functions/src/index.ts defineSecret). */
-export const RAHASIA_FUNGSI = /** @type {const} */ (["PEPPER_PIN"]);
+/** The function secrets `firebase deploy` checks before deploying (functions/src/index.ts defineSecret):
+ *  the PIN pepper (7.4) and [rev 3.10] the count-link pepper (7.6). */
+export const RAHASIA_FUNGSI = /** @type {const} */ (["PEPPER_PIN", "PEPPER_TAUTAN"]);
 
 /** The deployed callable functions the smoke test knocks on without a sign-in (functions/src/index.ts). */
-export const FUNGSI_CALLABLE = /** @type {const} */ (["aksiPos", "pinPos"]);
+export const FUNGSI_CALLABLE = /** @type {const} */ (["aksiPos", "pinPos", "buatTautanHitung", "tautanHitung"]);
+
+/** [rev 3.10] What a callable answers the smoke test's empty call, when not the signed-in functions'
+ *  UNAUTHENTICATED: the public count-link function needs no sign-in, so an empty body is its zod refusal
+ *  (MUATAN_TIDAK_VALID), which it gives only after reading its secret and the project (7.6). */
+export const ASAP_HARAP = /** @type {Record<string, { http: number, status: string, pesan?: string }>} */ ({
+  tautanHitung: { http: 400, status: "INVALID_ARGUMENT", pesan: "MUATAN_TIDAK_VALID" },
+});
 
 /** What `firebase deploy` deploys in step 3 (spec 1.5, rev 3.8 adds hosting for the cashier app). */
 export const DEPLOY_HANYA = "dataconnect,functions,hosting";
@@ -267,11 +275,13 @@ export async function asapDb(klien, o) {
 /**
  * The HTTP half of the smoke test: a callable function called WITHOUT a sign-in must answer the
  * callable protocol's UNAUTHENTICATED (our handler's MASUK_DULU), which proves it is deployed, public to
- * call (as a callable must be) and running our code. Returns null on pass, else the reason.
+ * call (as a callable must be) and running our code. A function named in ASAP_HARAP (by the URL's last part)
+ * must give that answer instead. Returns null on pass, else the reason.
  * @param {string} url
  * @param {typeof fetch} [ambil]
  */
 export async function asapCallable(url, ambil = fetch) {
+  const harap = ASAP_HARAP[url.split("/").pop() ?? ""] ?? { http: 401, status: "UNAUTHENTICATED" };
   let r;
   try {
     r = await ambil(url, {
@@ -291,9 +301,9 @@ export async function asapCallable(url, ambil = fetch) {
     /* not JSON */
   }
   const status = j?.error?.status;
-  if (r.status === 401 && status === "UNAUTHENTICATED") return null;
+  if (r.status === harap.http && status === harap.status && (harap.pesan === undefined || j?.error?.message === harap.pesan)) return null;
   if (r.status === 403 && !j) return `${url}: HTTP 403 from Google before our code ran (the function is not public to call; organization rule iam.allowedPolicyMemberDomains?)`;
-  return `${url}: expected HTTP 401 UNAUTHENTICATED, got HTTP ${r.status} ${status ?? teks.slice(0, 120).replace(/\s+/g, " ")}`;
+  return `${url}: expected HTTP ${harap.http} ${harap.status}${harap.pesan ? ` ${harap.pesan}` : ""}, got HTTP ${r.status} ${status ?? teks.slice(0, 120).replace(/\s+/g, " ")}`;
 }
 
 /**

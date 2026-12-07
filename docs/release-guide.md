@@ -63,21 +63,24 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${
 
 *You should see:* `github-deploy may list secrets`.
 
-**Block 4. The PIN secret.** Google makes a random secret, keeps it in Jakarta, and lets only `pos-fungsi` read it. Nobody sees it; it is not printed.
+**Block 4. The two function secrets: the PIN secret and the count-link secret.** [rev 3.10] For each, Google makes a random secret, keeps it in Jakarta, and lets only `pos-fungsi` read it. Nobody sees them; they are not printed. Running the block again keeps a secret that already exists.
 
 ```bash
-if gcloud secrets describe PEPPER_PIN --project="$PROJECT_ID" >/dev/null 2>&1; then
-  echo "PEPPER_PIN already exists: kept as it is"
-else
-  openssl rand -hex 32 | tr -d '\n' | gcloud secrets create PEPPER_PIN --project="$PROJECT_ID" \
-    --replication-policy=user-managed --locations=asia-southeast2 --data-file=- && echo "PEPPER_PIN created"
-fi
-gcloud secrets add-iam-policy-binding PEPPER_PIN --project="$PROJECT_ID" --member="serviceAccount:${FUNGSI}" \
-  --role=roles/secretmanager.secretAccessor --condition=None --format=none && echo "pos-fungsi may read PEPPER_PIN"
+for SECRET in PEPPER_PIN PEPPER_TAUTAN; do
+  if gcloud secrets describe "$SECRET" --project="$PROJECT_ID" >/dev/null 2>&1; then
+    echo "$SECRET already exists: kept as it is"
+  else
+    openssl rand -hex 32 | tr -d '\n' | gcloud secrets create "$SECRET" --project="$PROJECT_ID" \
+      --replication-policy=user-managed --locations=asia-southeast2 --data-file=- && echo "$SECRET created"
+  fi
+  gcloud secrets add-iam-policy-binding "$SECRET" --project="$PROJECT_ID" --member="serviceAccount:${FUNGSI}" \
+    --role=roles/secretmanager.secretAccessor --condition=None --format=none && echo "pos-fungsi may read $SECRET"
+done
 ```
 
-*You should see:* `PEPPER_PIN created` (or `already exists`), then `pos-fungsi may read PEPPER_PIN`.
-**Never delete or replace PEPPER_PIN** once people have set their PINs: every PIN would stop working and everyone would have to set a new one.
+*You should see:* for each of `PEPPER_PIN` and `PEPPER_TAUTAN`, `created` (or `already exists`), then `pos-fungsi may read` it.
+If you ran Block 4 before (with `PEPPER_PIN` only), run it once more: it adds `PEPPER_TAUTAN` and keeps `PEPPER_PIN`.
+**Never delete or replace PEPPER_PIN** once people have set their PINs: every PIN would stop working and everyone would have to set a new one. Replacing `PEPPER_TAUTAN` only kills the count links made before (each lives one day at most).
 
 5. Send me one line: `Release setup done: <PROJECT_ID>`. Then do Part 1 again for the other project.
 
@@ -87,9 +90,9 @@ What these blocks give, and why (for the record):
 |---|---|---|
 | `pos-fungsi` (new) | `roles/cloudsql.client`, `roles/cloudsql.instanceUser` | The route C function logs in to the database with its Google identity, no password |
 | `pos-fungsi` | `roles/firebasedataconnect.dataAdmin` | The PIN function calls the app's database service |
-| `pos-fungsi` | `roles/secretmanager.secretAccessor` on `PEPPER_PIN` only | The PIN function reads the PIN secret; nobody else can |
+| `pos-fungsi` | `roles/secretmanager.secretAccessor` on `PEPPER_PIN` and `PEPPER_TAUTAN` only | The PIN function reads the PIN secret, the count-link functions the count-link secret; nobody else can |
 | build account `<number>-compute@developer.gserviceaccount.com` | `roles/cloudbuild.builds.builder` | Google builds the functions with it; your organization's rules no longer give it this role automatically |
-| `github-deploy` | `roles/secretmanager.viewer` | The deploy checks that the PIN secret exists before it deploys; this role cannot read a secret's value |
+| `github-deploy` | `roles/secretmanager.viewer` | The deploy checks that both secrets exist before it deploys; this role cannot read a secret's value |
 
 The release checks all of this in its first step ("prasyarat") and stops with a list if anything is missing.
 

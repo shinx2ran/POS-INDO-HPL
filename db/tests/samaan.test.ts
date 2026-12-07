@@ -500,11 +500,9 @@ describe("stock counts with separate connections (4.9; 10.2 samaan.test.ts)", ()
     expect(r.rows).toHaveLength(N);
     const op = await mulaiOk(k, CV, { judul: "Opname samaan besar", area: ["Toko"] }, pada("14:10", T));
     const t = await linkOk(op, { area: ["Toko"] }, "14:10");
-    // the compact form (dashless ids, a time without milliseconds, a 4-letter area): the envelope measures
-    // jsonb::text, about 173 bytes a row here, so 1,500 rows with dashed ids, milliseconds or a 6-letter area
-    // exceed the 262,144-byte cap (reported as a spec gap: 4.9 assumes about 120 bytes a row)
-    const kirimBaris = [...r.rows, ...r.rows.slice(0, 500)].map((x) => ({ ...baris(x, "1", "14:20", "Toko"),
-      barang_id: x.id.replaceAll("-", ""), satuan_jual_id: x.sj.replaceAll("-", ""), diketik_pada: `${T}T07:20:00Z` }));
+    // realistic rows (dashed ids, milliseconds): about 190 bytes each as jsonb text, under kirim_hitung's
+    // 393,216-byte cap ([rev 3.10] decision 237)
+    const kirimBaris = [...r.rows, ...r.rows.slice(0, 500)].map((x) => baris(x, "1", "14:20", "Toko"));
     expect(kirimBaris).toHaveLength(1500);
     const tills = (jam: string) => [jual(b, Z, "1", jam), jual(c, Z, "1", jam)];
     const [k1, ...n1] = await Promise.all([kirim(a, CV, t, kirimBaris, pada("14:30", T)), ...tills("14:30")]);

@@ -39,6 +39,7 @@ import {
   urlDb,
 } from "./lib/koneksi.mjs";
 import { terapkanSql } from "./lib/migrasi.mjs";
+import { RAHASIA_FUNGSI } from "./lib/rilis.mjs";
 import { pastikan as pastikanPg } from "./pg-lokal.mjs";
 
 const FOLDER_EMU = path.join(FOLDER_LOKAL, "emu");
@@ -119,14 +120,24 @@ function bangunFungsi() {
 }
 
 /**
- * [Builder decision] The Functions emulator reads the PIN function's secret PEPPER_PIN (7.4) from
- * functions/.secret.local (git-ignored); without it every pinPos call fails. A random emulator-only
- * pepper is written once; it never leaves this machine and is not the production secret.
+ * [Builder decision] The Functions emulator reads the functions' secrets (PEPPER_PIN, 7.4; [rev 3.10] PEPPER_TAUTAN,
+ * 7.6) from functions/.secret.local (git-ignored); without one, every call of its function fails. A random
+ * emulator-only value is written for each secret the file does not name yet (an existing value is kept, and no
+ * value is ever printed); it never leaves this machine and is not the production secret.
+ * @param {string} folderProyek
+ * @param {readonly string[]} [nama] the secret names (default RAHASIA_FUNGSI)
+ * @returns {string[]} the names added
  */
-function pastikanPepperEmu(folderProyek) {
+export function pastikanPepperEmu(folderProyek, nama = RAHASIA_FUNGSI) {
   const berkas = path.join(folderProyek, "functions", ".secret.local");
-  if (fs.existsSync(berkas)) return;
-  fs.writeFileSync(berkas, `PEPPER_PIN=${crypto.randomBytes(32).toString("hex")}\n`, { mode: 0o600 });
+  const ada = fs.existsSync(berkas) ? fs.readFileSync(berkas, "utf8") : "";
+  const kurang = nama.filter((n) => !new RegExp(`^${n}=`, "m").test(ada));
+  if (kurang.length === 0) return [];
+  const baris = kurang.map((n) => `${n}=${crypto.randomBytes(32).toString("hex")}\n`).join("");
+  const awal = ada === "" || ada.endsWith("\n") ? "" : "\n";
+  if (ada === "") fs.writeFileSync(berkas, baris, { mode: 0o600 });
+  else fs.appendFileSync(berkas, awal + baris, { mode: 0o600 });
+  return kurang;
 }
 
 /**

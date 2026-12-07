@@ -171,6 +171,11 @@ BEGIN
   IF v_jenis = 'awal' AND EXISTS (SELECT 1 FROM mutasi_stok ms WHERE ms.toko_id = v_toko) THEN   -- 4
     PERFORM _tolak('OPNAME_AWAL_ADA_STOK', jsonb_build_object('toko_id', v_toko));
   END IF;
+  -- [rev 3.10] (decision 239) a stock count compares with the system stock, which starts at the opening load
+  -- (4.6 step 4a, as the other stock actions)
+  IF v_jenis = 'stok' AND NOT EXISTS (SELECT 1 FROM batch_saldo_awal b WHERE b.toko_id = v_toko AND b.jenis = 'stok') THEN
+    PERFORM _tolak('STOK_AWAL_BELUM_DIMUAT', jsonb_build_object('toko_id', v_toko));
+  END IF;
   INSERT INTO stok_opname (id, toko_id, area, catatan, dibuat_pada, dimulai_oleh, dimulai_pada, jenis, judul, lengkap,   -- 5
                            permintaan_aksi_id, tanggal)
   VALUES (v_id, v_toko, to_jsonb(v_area), v_catatan, v_waktu, ctx ->> 'uid', v_waktu, v_jenis, v_judul, v_lengkap,
@@ -407,8 +412,8 @@ END $$;
 -- tutup_hitung_opname (4.9): {stok_opname_id, buka_lagi (default false)}, P, jalur D. false writes 'ditutup'
 -- (status must be 'dibuka', else OPNAME_TIDAK_TERBUKA {status}); true writes 'dibuka_lagi' (status must be
 -- 'ditutup'). An ended count is OPNAME_SUDAH_SELESAI.
--- [Builder decision] buka_lagi on a count that is open is OPNAME_BELUM_DITUTUP {status} (Appendix A has no
--- code of its own for it; "Tutup penghitungan dulu" is what the owner has to do first).
+-- [rev 3.10] (decision 238) buka_lagi on a count that is open is OPNAME_MASIH_TERBUKA {stok_opname_id, judul,
+-- status}: "Masih ada stok opname yang terbuka di toko ini" fits (it is that count).
 CREATE OR REPLACE FUNCTION _aksi_tutup_hitung_opname(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -431,7 +436,8 @@ BEGIN
     PERFORM _tolak('OPNAME_TIDAK_TERBUKA', jsonb_build_object('stok_opname_id', v_id, 'status', v_status));
   END IF;
   IF v_buka AND v_status <> 'ditutup' THEN
-    PERFORM _tolak('OPNAME_BELUM_DITUTUP', jsonb_build_object('stok_opname_id', v_id, 'status', v_status));
+    PERFORM _tolak('OPNAME_MASIH_TERBUKA', jsonb_build_object('stok_opname_id', v_id, 'status', v_status,
+      'judul', (SELECT o.judul FROM stok_opname o WHERE o.id = v_id)));
   END IF;
   v_jenis := CASE WHEN v_buka THEN 'dibuka_lagi' ELSE 'ditutup' END;
   INSERT INTO kejadian_opname (id, stok_opname_id, toko_id, alasan, catatan, dibuat_oleh, dibuat_pada, jenis, opname_akhir,
@@ -500,6 +506,11 @@ BEGIN
   END IF;
   IF v_status <> 'ditutup' THEN
     PERFORM _tolak('OPNAME_BELUM_DITUTUP', jsonb_build_object('stok_opname_id', v_id, 'status', v_status));
+  END IF;
+  -- [rev 3.10] (decision 239) an opening count is approved only while the store still has no stock movement
+  -- (the same check as at its start): a load made meanwhile would be counted twice
+  IF v_op.jenis = 'awal' AND EXISTS (SELECT 1 FROM mutasi_stok ms WHERE ms.toko_id = v_toko) THEN
+    PERFORM _tolak('OPNAME_AWAL_ADA_STOK', jsonb_build_object('toko_id', v_toko));
   END IF;
   -- 4. the effective rows per item
   SELECT coalesce(jsonb_agg(jsonb_build_object('barang_id', x.barang_id, 'qty_hitung', x.qty, 'awal', x.awal, 'acuan', x.acuan,

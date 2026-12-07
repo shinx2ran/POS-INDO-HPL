@@ -258,7 +258,9 @@ describe("count 2: recount links, withdrawn links, links made before a close (D2
     expect(await tutup(k, CV, op, o("10:30"))).toMatchObject({ ok: true });
     expect(await buka(k, CV, l6, o("10:40"))).toMatchObject({ ok: false, kode: "TAUTAN_TIDAK_BERLAKU", rincian: null });
     expect(await tutup(k, CV, op, o("10:44"), true)).toMatchObject({ ok: true, data: { stok_opname: { status: "dibuka" } } });
-    expect(await tutup(k, CV, op, o("10:44"), true)).toMatchObject({ ok: false, kode: "OPNAME_BELUM_DITUTUP", rincian: { status: "dibuka" } });
+    // [rev 3.10] (decision 238) reopening a count that is open: OPNAME_MASIH_TERBUKA ("Masih ada stok opname yang terbuka")
+    expect(await tutup(k, CV, op, o("10:44"), true)).toMatchObject({ ok: false, kode: "OPNAME_MASIH_TERBUKA",
+      rincian: { stok_opname_id: op, judul: expect.any(String), status: "dibuka" } });
     expect(await buka(k, CV, l6, o("10:50"))).toMatchObject({ ok: false, kode: "TAUTAN_TIDAK_BERLAKU" });
     l7 = await buatTautanOk(k, CV, op, { area: ["Toko"], nama_penghitung: "Gita Uji", hitung_ulang: true }, o("10:55"));
     expect(await buka(k, CV, l7, o("11:00"))).toMatchObject({ ok: true });
@@ -384,5 +386,40 @@ describe("contracts", () => {
     expect(r.ditolak).toEqual([]);
     expect(r.aksi).toEqual(["batalkan_opname", "buat_tautan_hitung", "buka_tautan_hitung", "kirim_hitung", "mulai_opname", "setujui_opname",
       "tarik_tautan_hitung", "tutup_hitung_opname"]);
+  });
+});
+
+describe("[rev 3.10] the opening load and counts (decision 239), on a world of its own", () => {
+  let db2: DbUji;
+  let k2: pg.Client;
+  const o = (jam: string) => pada(jam, "2027-01-06");
+  beforeAll(async () => {
+    db2 = await isiUji("opname_awal");
+    k2 = db2.klien;
+  });
+  afterAll(async () => {
+    await db2?.tutup();
+  });
+  it("a 'stok' count before the store's opening load is STOK_AWAL_BELUM_DIMUAT; after it, accepted", async () => {
+    const j0 = await jejakOpname(k2);
+    expect(await mulai(k2, TOKO2, { jenis: "stok" }, o("08:00"))).toMatchObject({ ok: false, kode: "STOK_AWAL_BELUM_DIMUAT",
+      rincian: { toko_id: TOKO2 } });
+    expect(await jejakOpname(k2)).toMatchObject({ stok_opname: j0.stok_opname });
+  });
+  it("an 'awal' count whose store got a stock movement before approval: OPNAME_AWAL_ADA_STOK, nothing written; it can be cancelled", async () => {
+    const op = await mulaiOk(k2, TOKO2, { jenis: "awal", area: ["Rak"], judul: "Hitung awal terlambat" }, o("09:00"));
+    const l = await buatTautanOk(k2, TOKO2, op, { area: ["Rak"], nama_penghitung: "Lina Uji" }, o("09:05"));
+    await kirimOk(k2, TOKO2, l, [{ barang_id: BRG.cat, satuan_jual_id: SJ.cat_kaleng, qty: "4", area: "Rak", diketik_pada: WIB("09:10", "2027-01-06") }],
+      o("09:10"));
+    expect(await tutup(k2, TOKO2, op, o("09:20"))).toMatchObject({ ok: true });
+    // the paper path loaded the store meanwhile
+    await muatOk(k2, TOKO2, muatanStok([{ kode: "UJI-CAT", qty: "5", biaya: 200000 }]));
+    const j0 = await jejakOpname(k2);
+    expect(await setujui(k2, TOKO2, op, o("09:30"))).toMatchObject({ ok: false, kode: "OPNAME_AWAL_ADA_STOK", rincian: { toko_id: TOKO2 } });
+    const j1 = await jejakOpname(k2);
+    expect({ ...j1, log_audit: 0 }).toEqual({ ...j0, log_audit: 0 });
+    expect((await batalkan(k2, TOKO2, op, o("09:40"), "Dimuat dari kertas")).ok).toBe(true);
+    // the store is loaded now: a stock count is accepted
+    expect((await mulai(k2, TOKO2, { jenis: "stok" }, o("10:00"))).ok).toBe(true);
   });
 });

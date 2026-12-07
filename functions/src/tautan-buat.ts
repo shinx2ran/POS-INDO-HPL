@@ -11,8 +11,8 @@
 //     anything else           -> {jawaban}
 //
 // Builder decisions:
-//   * the link's origin is the caller's Origin header when it is one of the app's origins (the cors list),
-//     else the project's Hosting site, so the QR code points at the app the owner is using;
+//   * the link's origin is the caller's Origin header (checked against the app's origins, read at request time,
+//     [rev 3.10] decision 240), else the project's Hosting site, so the QR code points at the app the owner uses;
 //   * the role (P) is the routine's check (_cek_pemanggil on jalur S); this function checks only the sign-in
 //     and the pos_anggota claim, as pinPos does.
 // The function never logs req.data or the code; it logs {metode, kode, ms} only.
@@ -22,7 +22,7 @@ import { getApps, initializeApp } from "firebase-admin/app";
 import { getDataConnect } from "firebase-admin/data-connect";
 import { type CallableRequest, HttpsError } from "firebase-functions/https";
 import { logger } from "firebase-functions/logger";
-import { asalApp, hashTautan } from "./tautan-hitung.ts";
+import { type Lingkungan, cekAsal, hashTautan } from "./tautan-hitung.ts";
 
 /** The two server operations of the link maker (7.6). */
 export interface PortalBuatTautan {
@@ -60,8 +60,8 @@ export interface HasilBuatTautan {
 }
 
 export interface OpsiBuatTautan {
-  /** the app's origins (default asalApp()) */
-  asal?: string[];
+  /** the environment the app's origins are read from at request time (default process.env) */
+  env?: Lingkungan;
 }
 
 export async function tanganiBuatTautan(req: PermintaanBuatTautan, portal: PortalBuatTautan, pepper: Buffer,
@@ -73,13 +73,9 @@ export async function tanganiBuatTautan(req: PermintaanBuatTautan, portal: Porta
   const p = PERMINTAAN.safeParse(req.data);
   if (!p.success) throw new HttpsError("invalid-argument", "MUATAN_TIDAK_VALID");
   const { toko, kunci, ...isi } = p.data;
-  const asal = opsi.asal ?? asalApp();
   const origin = req.rawRequest?.headers?.origin;
-  const dasar = typeof origin === "string" && asal.includes(origin) ? origin : asal[0];
-  if (!dasar) {
-    logger.error("tautan: no app origin", { metode: "buat" });
-    throw new HttpsError("failed-precondition", "GALAT_SISTEM");
-  }
+  const asal = cekAsal(origin, opsi.env ?? process.env, "buat");
+  const dasar = typeof origin === "string" ? origin : asal[0]!;
   const kode = randomBytes(32).toString("base64url");
   try {
     const j = await portal.buatTautanServer(uid, toko, kunci, { versi: 1, ...isi, kode_hash: hashTautan(pepper, kode) });

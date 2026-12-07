@@ -12,6 +12,7 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type DbUji, PERAN_PENULIS_UJI } from "../../db/tests/hitung-bantu.ts";
 import { BRG, CV, KASIR, PEMILIK, SJ, aksiOk, isiUji, kunciBaru } from "../../db/tests/isi-uji.ts";
+import { muatOk, muatanStok } from "../../db/tests/saldo-bantu.ts";
 import { type PermintaanBuatTautan, type PortalBuatTautan, tanganiBuatTautan } from "../src/tautan-buat.ts";
 import { type BarangTautan, PembatasTautan, type PermintaanTautan, type PortalTautan, hashTautan, tanganiTautan } from "../src/tautan-hitung.ts";
 
@@ -20,6 +21,9 @@ let db: DbUji;
 let k: pg.Client;
 let penulis: pg.Client;
 const PEPPER = randomBytes(32);
+/** The project as the runtime gives it at request time ([rev 3.10] decision 240): its origins are
+ *  https://pos-uji.web.app and https://pos-uji.firebaseapp.com. */
+const ENV = { GCLOUD_PROJECT: "pos-uji" };
 const ASAL = ["https://pos-uji.web.app", "https://pos-uji.firebaseapp.com"];
 const panggilan: string[] = [];
 let portal: PortalTautan;
@@ -66,6 +70,7 @@ beforeAll(async () => {
       return r.rows[0]?.id ?? null;
     },
   };
+  await muatOk(k, CV, muatanStok([{ kode: "UJI-TRP9", qty: "20", biaya: 150000 }])); // a stock count needs the opening load
   op = (await aksiOk(k, PEMILIK, CV, "mulai_opname", { versi: 1, jenis: "stok", area: ["Gudang", "Toko"], judul: "Opname fungsi uji" },
     { jalur: "T" })).data.stok_opname.id;
 });
@@ -77,7 +82,7 @@ const ANGGOTA = (uid: string) => ({ uid, token: { pos_anggota: true } }) as unkn
 const rahasia = () => randomBytes(32).toString("base64url");
 const buat = (uid: string, data: Record<string, unknown> = {}, kunci = kunciBaru()) =>
   tanganiBuatTautan({ auth: ANGGOTA(uid), data: { toko: CV, kunci, stok_opname_id: op, nama_penghitung: "Penghitung Fungsi",
-    area: ["Gudang"], hitung_ulang: true, ...data } }, portalBuat, PEPPER, { asal: ASAL });
+    area: ["Gudang"], hitung_ulang: true, ...data } }, portalBuat, PEPPER, { env: ENV });
 /** A new link through the function: its code, read back from the link. */
 const tautanBaru = async () => {
   const h = await buat(PEMILIK);
@@ -86,7 +91,8 @@ const tautanBaru = async () => {
 };
 const longgar = () => new PembatasTautan(1e9, 1e9, 1e9);
 const minta = (data: Record<string, unknown>, opsi: { pembatas?: PembatasTautan; ip?: string } = {}) =>
-  tanganiTautan({ data, rawRequest: { ip: opsi.ip ?? "203.0.113.1" } } as PermintaanTautan, portal, PEPPER, { pembatas: opsi.pembatas ?? longgar() });
+  tanganiTautan({ data, rawRequest: { ip: opsi.ip ?? "203.0.113.1" } } as PermintaanTautan, portal, PEPPER,
+    { pembatas: opsi.pembatas ?? longgar(), env: ENV });
 const baris = (qty = "3", area = "Gudang") => ({ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty, area, diketik_pada: new Date().toISOString() });
 const jejak = async () => (await k.query(`SELECT (SELECT count(*) FROM permintaan_aksi)::int AS p, (SELECT count(*) FROM daftar_galat)::int AS g,
   (SELECT count(*) FROM baris_hitung)::int AS b`)).rows[0];
@@ -94,9 +100,9 @@ const jejak = async () => (await k.query(`SELECT (SELECT count(*) FROM permintaa
 describe("buatTautanHitung (tautan-buat.ts)", () => {
   it("without req.auth -> unauthenticated; without the claim -> permission-denied; a bad body -> invalid-argument", async () => {
     const data = { toko: CV, kunci: kunciBaru(), stok_opname_id: op, nama_penghitung: "X", area: ["Gudang"] };
-    await expect(tanganiBuatTautan({ auth: undefined, data }, portalBuat, PEPPER, { asal: ASAL })).rejects.toMatchObject({ code: "unauthenticated" });
+    await expect(tanganiBuatTautan({ auth: undefined, data }, portalBuat, PEPPER, { env: ENV })).rejects.toMatchObject({ code: "unauthenticated" });
     await expect(tanganiBuatTautan({ auth: { uid: PEMILIK, token: {} } as unknown as PermintaanBuatTautan["auth"], data }, portalBuat, PEPPER,
-      { asal: ASAL })).rejects.toMatchObject({ code: "permission-denied" });
+      { env: ENV })).rejects.toMatchObject({ code: "permission-denied" });
     await expect(buat(PEMILIK, { kode_hash: "a".repeat(64), area: [] })).rejects.toMatchObject({ code: "invalid-argument" });
   });
   it("by a kasir -> the routine's PERAN_TIDAK_BOLEH, and no code", async () => {
@@ -106,7 +112,7 @@ describe("buatTautanHitung (tautan-buat.ts)", () => {
   it("by the owner: a 43-character base64url code once, in the link on the app's origin; only its hash is stored", async () => {
     const h = await tanganiBuatTautan({ auth: ANGGOTA(PEMILIK), data: { toko: CV, kunci: kunciBaru(), stok_opname_id: op,
       nama_penghitung: "Penghitung Asal", area: ["Toko"], hitung_ulang: true }, rawRequest: { headers: { origin: ASAL[1] } } },
-    portalBuat, PEPPER, { asal: ASAL });
+    portalBuat, PEPPER, { env: ENV });
     expect(h.tautan).toMatch(/^https:\/\/pos-uji\.firebaseapp\.com\/hitung#k=[A-Za-z0-9_-]{43}$/);
     const kode = h.tautan!.split("#k=")[1]!;
     const id = (h.jawaban.data as { tautan_hitung: { id: string } }).tautan_hitung.id;
@@ -115,11 +121,10 @@ describe("buatTautanHitung (tautan-buat.ts)", () => {
     const semua = await k.query(`SELECT (SELECT string_agg(muatan::text || coalesce(jawaban::text, ''), ' ') FROM permintaan_aksi) AS p,
       (SELECT string_agg(coalesce(sebelum::text, '') || coalesce(sesudah::text, ''), ' ') FROM log_audit) AS a`);
     expect(JSON.stringify(semua.rows[0])).not.toContain(kode);
-    // an Origin that is not the app's: the project's first origin
-    const lain = await tanganiBuatTautan({ auth: ANGGOTA(PEMILIK), data: { toko: CV, kunci: kunciBaru(), stok_opname_id: op,
-      nama_penghitung: "Penghitung Lain", area: ["Toko"], hitung_ulang: true }, rawRequest: { headers: { origin: "https://jahat.example" } } },
-    portalBuat, PEPPER, { asal: ASAL });
-    expect(lain.tautan).toMatch(/^https:\/\/pos-uji\.web\.app\/hitung#k=/);
+    // no Origin header (not a browser): the project's Hosting site
+    const tanpa = await tanganiBuatTautan({ auth: ANGGOTA(PEMILIK), data: { toko: CV, kunci: kunciBaru(), stok_opname_id: op,
+      nama_penghitung: "Penghitung Lain", area: ["Toko"], hitung_ulang: true } }, portalBuat, PEPPER, { env: ENV });
+    expect(tanpa.tautan).toMatch(/^https:\/\/pos-uji\.web\.app\/hitung#k=/);
   });
   it("a resend with the same key (lost answer) -> {tautan_hitung_id, kode_hilang: true} and no code (R-E15)", async () => {
     const kunci = kunciBaru();
@@ -210,7 +215,7 @@ describe("tautanHitung (tautan-hitung.ts)", () => {
     // 15 minutes later the IP answers again
     const jam = Date.now() + 16 * 60_000;
     expect((await tanganiTautan({ data: { metode: "buka", kode: rahasia(), perangkat: rahasia() }, rawRequest: { ip: "198.51.100.7" } } as PermintaanTautan,
-      portal, PEPPER, { pembatas, sekarang: () => jam })).jawaban.kode).toBe("TAUTAN_TIDAK_BERLAKU");
+      portal, PEPPER, { pembatas, sekarang: () => jam, env: ENV })).jawaban.kode).toBe("TAUTAN_TIDAK_BERLAKU");
   });
   it("a withdrawn link is found by its hash and refused by the database (one slip, rincian null), with no items", async () => {
     const t = await tautanBaru();
@@ -219,6 +224,37 @@ describe("tautanHitung (tautan-hitung.ts)", () => {
     expect(await minta({ metode: "buka", kode: t.kode, perangkat: rahasia() }))
       .toEqual({ jawaban: expect.objectContaining({ ok: false, kode: "TAUTAN_TIDAK_BERLAKU", rincian: null }) });
     expect(await jejak()).toMatchObject({ p: j0.p + 1, g: j0.g + 1 });
+  });
+});
+
+describe("[rev 3.10] (decision 240) the app's origins, read at request time; fail closed", () => {
+  const dataBuat = () => ({ toko: CV, kunci: kunciBaru(), stok_opname_id: op, nama_penghitung: "Penghitung Asal", area: ["Toko"],
+    hitung_ulang: true });
+  it("without a project (no GCLOUD_PROJECT, no FIREBASE_CONFIG) both functions refuse: failed-precondition, no server operation", async () => {
+    const n = panggilan.length;
+    await expect(tanganiBuatTautan({ auth: ANGGOTA(PEMILIK), data: dataBuat() }, portalBuat, PEPPER, { env: {} }))
+      .rejects.toMatchObject({ code: "failed-precondition" });
+    await expect(tanganiTautan({ data: { metode: "buka", kode: rahasia(), perangkat: rahasia() } } as PermintaanTautan, portal, PEPPER,
+      { pembatas: longgar(), env: { FIREBASE_CONFIG: "{}" } })).rejects.toMatchObject({ code: "failed-precondition" });
+    expect(panggilan.length).toBe(n);
+  });
+  it("FIREBASE_CONFIG's projectId stands in for GCLOUD_PROJECT", async () => {
+    const h = await tanganiBuatTautan({ auth: ANGGOTA(PEMILIK), data: dataBuat(), rawRequest: { headers: { origin: "https://pos-lain.web.app" } } },
+      portalBuat, PEPPER, { env: { FIREBASE_CONFIG: JSON.stringify({ projectId: "pos-lain" }) } });
+    expect(h.tautan).toMatch(/^https:\/\/pos-lain\.web\.app\/hitung#k=[A-Za-z0-9_-]{43}$/);
+  });
+  it("a browser Origin that is not the app's is refused by both: permission-denied, no server operation", async () => {
+    const n = panggilan.length;
+    const jahat = { headers: { origin: "https://jahat.example" } };
+    await expect(tanganiBuatTautan({ auth: ANGGOTA(PEMILIK), data: dataBuat(), rawRequest: jahat }, portalBuat, PEPPER, { env: ENV }))
+      .rejects.toMatchObject({ code: "permission-denied" });
+    await expect(tanganiTautan({ data: { metode: "buka", kode: rahasia(), perangkat: rahasia() }, rawRequest: { ip: "203.0.113.9", ...jahat } } as
+      PermintaanTautan, portal, PEPPER, { pembatas: longgar(), env: ENV })).rejects.toMatchObject({ code: "permission-denied" });
+    expect(panggilan.length).toBe(n);
+    // the app's own origin passes
+    expect((await tanganiTautan({ data: { metode: "buka", kode: rahasia(), perangkat: rahasia() },
+      rawRequest: { ip: "203.0.113.9", headers: { origin: ASAL[0] } } } as PermintaanTautan, portal, PEPPER, { pembatas: longgar(), env: ENV }))
+      .jawaban.kode).toBe("TAUTAN_TIDAK_BERLAKU");
   });
 });
 

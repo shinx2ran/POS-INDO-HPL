@@ -6,7 +6,7 @@ import { tanganiAksiPos } from "./aksi-pos.ts";
 import { ambilPool } from "./db.ts";
 import { bacaPepper, portalDataConnect, tanganiPin } from "./pin.ts";
 import { portalDataConnectBuatTautan, tanganiBuatTautan } from "./tautan-buat.ts";
-import { asalApp, bacaPepperTautan, portalDataConnectTautan, tanganiTautan } from "./tautan-hitung.ts";
+import { bacaPepperTautan, portalDataConnectTautan, tanganiTautan } from "./tautan-hitung.ts";
 
 // Every callable runs as the service account pos-fungsi (7.3 [rev 3.8], decision 224): "pos-fungsi@" is completed
 // with the project by firebase-tools at deploy; the emulator ignores it. functions/test/opsi.test.ts checks it.
@@ -26,11 +26,13 @@ export const pinPos = onCall({ region: "asia-southeast2", serviceAccount: AKUN, 
 
 // The count links (4.9, 7.6): the public function (no sign-in, jalur H) and the signed-in owner's link maker
 // (jalur S). Their pepper is a secret of its own, so rotating it does not touch the PIN pepper. The pepper is
-// read inside the handler, as pinPos does. cors: the app's own origins (asalApp).
+// read inside the handler, as pinPos does. [rev 3.10] (decision 240) The app's origins are not computed at module
+// load: each handler reads the project at request time and refuses the call when it cannot (cekAsal, fail closed)
+// or when a browser Origin is not the app's; the framework's cors answers the preflight.
 const PEPPER_TAUTAN = defineSecret("PEPPER_TAUTAN");
 export const tautanHitung = onCall({ region: "asia-southeast2", serviceAccount: AKUN, timeoutSeconds: 30, maxInstances: 2,
-  secrets: [PEPPER_TAUTAN], cors: asalApp() },
+  secrets: [PEPPER_TAUTAN], cors: true },
   (req) => tanganiTautan(req, portalDataConnectTautan(), bacaPepperTautan(PEPPER_TAUTAN.value())));
 export const buatTautanHitung = onCall({ region: "asia-southeast2", serviceAccount: AKUN, timeoutSeconds: 30, maxInstances: 2,
-  secrets: [PEPPER_TAUTAN], cors: asalApp() },
+  secrets: [PEPPER_TAUTAN], cors: true },
   (req) => tanganiBuatTautan(req, portalDataConnectBuatTautan(), bacaPepperTautan(PEPPER_TAUTAN.value())));

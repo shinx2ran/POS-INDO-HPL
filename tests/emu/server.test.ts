@@ -1,11 +1,13 @@
 // Jalur S through the Admin SDK as admin, without impersonate (spec 7.4; 12.3 #13 settled locally):
 // AjukanAksiServer and AksiLangsungServer run with the uid the function passes; with impersonate the
 // NO_ACCESS @auth is evaluated and the call is refused. AmbilHashPin reads rahasia_pengguna.
+import { randomBytes, randomUUID } from "node:crypto";
 import { getDataConnect } from "firebase-admin/data-connect";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CV, KASIR, PEMILIK, kunciBaru } from "../../db/tests/isi-uji.ts";
-import { KONEKTOR, adminApp, galat, klienPosdb, pastikanAkun, pastikanDunia } from "./bantu.ts";
+import { BRG, CV, KASIR, PEMILIK, SJ, kunciBaru } from "../../db/tests/isi-uji.ts";
+import { EMU } from "../../tools/lib/koneksi.mjs";
+import { KONEKTOR, PROYEK, adminApp, galat, klienPosdb, pastikanAkun, pastikanDunia } from "./bantu.ts";
 
 let k: pg.Client;
 beforeAll(async () => {
@@ -54,5 +56,34 @@ describe("with impersonate the NO_ACCESS @auth is evaluated", () => {
     const e = await galat(dc().executeMutation("AksiLangsungServer", { aksi: "catat_coba_pin", uid: KASIR, toko: CV, kunci: kunciBaru(),
       muatan: { versi: 1, berhasil: true } }, { impersonate: { authClaims: { sub: KASIR, pos_anggota: true } } }));
     expect(e.code + e.message).toMatch(/permission|unauthor/i);
+  });
+});
+
+// [rev 3.10] (decision 237) kirim_hitung may carry 393,216 bytes; nothing in front of the envelope caps lower:
+// SQL Connect's AjukanAksiTautan (as the function calls it) and the Functions emulator's HTTP body (32 MB).
+describe("a 1,500-row count reaches the envelope", () => {
+  const baris = () => Array.from({ length: 1500 }, () => ({ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "1", area: "Gudang",
+    diketik_pada: new Date().toISOString() }));
+  const muatan = (tautan: string, lain: Record<string, unknown> = {}) => ({ versi: 1, tautan_hitung_id: tautan, perangkat_hash: "a".repeat(64),
+    waktu_kirim_ponsel: new Date().toISOString(), baris: baris(), ...lain });
+  const ajukan = (tautan: string, m: unknown) => dc().executeMutation<any, object>("AjukanAksiTautan", // eslint-disable-line @typescript-eslint/no-explicit-any
+    { aksi: "kirim_hitung", uid: `tautan:${tautan}`, toko: CV, kunci: kunciBaru(), muatan: m }).then((r) => r.data.query.permintaanAksi.jawaban);
+  it("AjukanAksiTautan carries a realistic 1,500-row payload (over 262,144 bytes) to the routine; 393,217 bytes is MUATAN_TERLALU_BESAR", async () => {
+    const tautan = randomUUID();
+    const m = muatan(tautan);
+    expect(Buffer.byteLength(JSON.stringify(m))).toBeGreaterThan(262144);
+    // an unknown link: the envelope let it through and _cek_tautan answered
+    expect(await ajukan(tautan, m)).toMatchObject({ ok: false, kode: "TAUTAN_TIDAK_BERLAKU" });
+    const n = (await k.query("SELECT octet_length($1::jsonb::text) AS n", [JSON.stringify(m)])).rows[0].n as number;
+    expect(await ajukan(tautan, muatan(tautan, { zz: "x".repeat(393217 - n - 10) })))
+      .toMatchObject({ ok: false, kode: "MUATAN_TERLALU_BESAR" });
+  });
+  it("tautanHitung (Functions emulator) takes a 1,500-row kirim body and answers from its handler", async () => {
+    const r = await fetch(`http://${EMU.functions}/${PROYEK}/asia-southeast2/tautanHitung`, { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ data: { metode: "kirim", kode: randomBytes(32).toString("base64url"),
+        perangkat: randomBytes(32).toString("base64url"), kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString(), baris: baris() } }) });
+    const j = (await r.json()) as { result: { jawaban: unknown } };
+    expect(r.status, JSON.stringify(j).slice(0, 300)).toBe(200);
+    expect(j.result.jawaban).toMatchObject({ ok: false, kode: "TAUTAN_TIDAK_BERLAKU" });
   });
 });

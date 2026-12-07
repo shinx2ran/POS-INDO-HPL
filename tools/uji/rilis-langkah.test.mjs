@@ -19,6 +19,7 @@ import {
   varWeb,
 } from "../lib/rilis.mjs";
 import { periksaBuildWeb, tolakMulaiRilis } from "../rilis.mjs";
+import { pastikanPepperEmu } from "../emu.mjs";
 import { AKAR, folderSementara, jalankanAlat, siapkanServer } from "./bantu.mjs";
 
 const PALSU = path.join(AKAR, "tools", "uji", "palsu");
@@ -135,6 +136,8 @@ describe("prasyarat: the owner's one-time grants", () => {
       g("^iam service-accounts describe pos-fungsi@indo-hpl-pos-latihan", { keluar: `${N.emailFungsi}\n` }),
       g("^secrets describe PEPPER_PIN", { keluar: "projects/1/secrets/PEPPER_PIN\n" }),
       g("^secrets get-iam-policy PEPPER_PIN", { keluar: rahasiaBoleh }),
+      g("^secrets describe PEPPER_TAUTAN", { keluar: "projects/1/secrets/PEPPER_TAUTAN\n" }),
+      g("^secrets get-iam-policy PEPPER_TAUTAN", { keluar: rahasiaBoleh }),
       g("^projects get-iam-policy indo-hpl-pos-latihan", { keluar: kebijakanLengkap }),
     ]);
     assert.equal(h.status, 0, h.semua);
@@ -146,11 +149,13 @@ describe("prasyarat: the owner's one-time grants", () => {
       NOMOR,
       g("^iam service-accounts describe", { status: 1, galat: "NOT_FOUND" }),
       g("^secrets describe PEPPER_PIN", { status: 1, galat: "PERMISSION_DENIED" }),
+      g("^secrets describe PEPPER_TAUTAN", { status: 1, galat: "NOT_FOUND" }),
       g("^projects get-iam-policy", { keluar: JSON.stringify({ bindings: [] }) }),
     ]);
     assert.equal(h.status, 1);
     assert.match(h.galat, /pos-fungsi@indo-hpl-pos-latihan\.iam\.gserviceaccount\.com does not exist .*block 1/);
     assert.match(h.galat, /secret PEPPER_PIN does not exist, or github-deploy cannot see it/);
+    assert.match(h.galat, /secret PEPPER_TAUTAN does not exist, or github-deploy cannot see it/);
     assert.match(h.galat, /lacks roles\/cloudsql\.client/);
     assert.match(h.galat, /lacks roles\/cloudbuild\.builds\.builder .*block 2/);
   });
@@ -161,10 +166,13 @@ describe("prasyarat: the owner's one-time grants", () => {
       g("^iam service-accounts describe", { keluar: "x\n" }),
       g("^secrets describe PEPPER_PIN", { keluar: "x\n" }),
       g("^secrets get-iam-policy PEPPER_PIN", { keluar: "{}" }),
+      g("^secrets describe PEPPER_TAUTAN", { keluar: "x\n" }),
+      g("^secrets get-iam-policy PEPPER_TAUTAN", { keluar: rahasiaBoleh }),
       g("^projects get-iam-policy", { keluar: kebijakanLengkap }),
     ]);
     assert.equal(h.status, 1);
     assert.match(h.galat, /may not read secret PEPPER_PIN .*block 4/);
+    assert.doesNotMatch(h.galat, /PEPPER_TAUTAN/);
   });
 });
 
@@ -292,6 +300,13 @@ describe("smoke test, HTTP halves (fake fetch)", () => {
     assert.match(await asapCallable("https://x/aksiPos", jawab(403, "<html>Forbidden</html>")), /not public to call/);
     assert.match(await asapCallable("https://x/aksiPos", jawab(200, { result: {} })), /got HTTP 200/);
     assert.match(await asapCallable("https://x/aksiPos", async () => { throw new Error("ECONNREFUSED"); }), /no answer/);
+    // [rev 3.10] the public count-link function answers an empty call with its zod refusal, not UNAUTHENTICATED
+    const tolak = jawab(400, { error: { message: "MUATAN_TIDAK_VALID", status: "INVALID_ARGUMENT" } });
+    assert.equal(await asapCallable("https://x/tautanHitung", tolak), null);
+    assert.match(await asapCallable("https://x/tautanHitung", jawab(401, { error: { message: "MASUK_DULU", status: "UNAUTHENTICATED" } })),
+      /expected HTTP 400 INVALID_ARGUMENT MUATAN_TIDAK_VALID/);
+    assert.match(await asapCallable("https://x/tautanHitung", jawab(500, { error: { message: "INTERNAL", status: "INTERNAL" } })), /got HTTP 500/);
+    assert.match(await asapCallable("https://x/buatTautanHitung", tolak), /expected HTTP 401 UNAUTHENTICATED/);
   });
 
   it("hosting: the app page, its manifest and a deep link are served", async () => {
@@ -399,5 +414,33 @@ describe("the SQL steps' --cloud path, against the local server with cloud-named
     const h = langkah(["terapkan", "--lingkungan", "produksi"], [], siang);
     assert.equal(h.status, 1);
     assert.match(h.galat, /store hours/);
+  });
+});
+
+describe("[rev 3.10] the emulator's function secrets (functions/.secret.local)", () => {
+  // The values are never printed: the test compares names and lengths only.
+  const nama = (teks) => teks.split("\n").filter(Boolean).map((b) => b.split("=")[0]);
+  it("a new file gets PEPPER_PIN and PEPPER_TAUTAN, 64 hex each, mode 600", () => {
+    const f = folderSementara("pepper");
+    fs.mkdirSync(path.join(f, "functions"));
+    assert.deepEqual(pastikanPepperEmu(f), ["PEPPER_PIN", "PEPPER_TAUTAN"]);
+    const berkas = path.join(f, "functions", ".secret.local");
+    const teks = fs.readFileSync(berkas, "utf8");
+    assert.deepEqual(nama(teks), ["PEPPER_PIN", "PEPPER_TAUTAN"]);
+    for (const b of teks.split("\n").filter(Boolean)) assert.match(b, /^[A-Z_]+=[0-9a-f]{64}$/);
+    assert.equal(fs.statSync(berkas).mode & 0o777, 0o600);
+    assert.deepEqual(pastikanPepperEmu(f), [], "a second run adds nothing");
+    fs.rmSync(f, { recursive: true, force: true });
+  });
+  it("an older file with PEPPER_PIN only keeps it and gains PEPPER_TAUTAN", () => {
+    const f = folderSementara("pepper");
+    fs.mkdirSync(path.join(f, "functions"));
+    const berkas = path.join(f, "functions", ".secret.local");
+    fs.writeFileSync(berkas, `PEPPER_PIN=${"a".repeat(64)}`, { mode: 0o600 });
+    assert.deepEqual(pastikanPepperEmu(f), ["PEPPER_TAUTAN"]);
+    const teks = fs.readFileSync(berkas, "utf8");
+    assert.deepEqual(nama(teks), ["PEPPER_PIN", "PEPPER_TAUTAN"]);
+    assert.ok(teks.startsWith(`PEPPER_PIN=${"a".repeat(64)}\n`), "the old value is kept");
+    fs.rmSync(f, { recursive: true, force: true });
   });
 });

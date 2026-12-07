@@ -66,4 +66,18 @@ describe("server.gql (NO_ACCESS) refuses a device token, claim or not", () => {
     const e = await galat(kueri(kasir.dc, "AmbilHashPin", { uid: KASIR }));
     expect(`${e.code} ${e.message}`).toMatch(DITOLAK);
   });
+  // [rev 3] the count-link operations (7.6)
+  it.each([["AjukanAksiTautan", { aksi: "buka_tautan_hitung", uid: "tautan:x" }], ["BuatTautanServer", { uid: KASIR }]])("%s",
+    async (op, lain) => {
+      const sebelum = await hitung();
+      const { aksi: _a, ...tanpaAksi } = AKSI;
+      const e = await galat(mutasi(kasir.dc, op, { ...(op === "BuatTautanServer" ? tanpaAksi : AKSI), ...lain, kunci: kunciBaru() }));
+      expect(`${e.code} ${e.message}`).toMatch(DITOLAK);
+      expect(await hitung()).toEqual(sebelum);
+    });
+  it.each([["CariTautan", { kodeHash: "a".repeat(64) }], ["TautanDariKunci", { uid: KASIR, toko: CV, kunci: kunciBaru() }],
+    ["DaftarBarangTautan", { toko: CV }]])("%s", async (op, vars) => {
+    const e = await galat(kueri(kasir.dc, op, vars));
+    expect(`${e.code} ${e.message}`).toMatch(DITOLAK);
+  });
 });

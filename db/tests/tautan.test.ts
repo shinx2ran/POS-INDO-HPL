@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DbUji, PERAN_PENULIS_UJI } from "./hitung-bantu.ts";
 import { BRG, CV, KASIR, PEMILIK, SJ, TOKO2, aksi, isiUji, kunciBaru } from "./isi-uji.ts";
 import { barangBaru } from "./beli-bantu.ts";
-import { bacaView, zodTerima } from "./saldo-bantu.ts";
+import { bacaView, muatOk, muatanStok, zodTerima } from "./saldo-bantu.ts";
 import {
   type BarisKirim, PONSEL1, PONSEL2, WIB, buatTautan, buatTautanOk, buka, hmac, jejakOpname, kirim, kirimOk, mulai, mulaiOk, pada,
   setujui, slipH, tarik, tutup,
@@ -28,6 +28,9 @@ beforeAll(async () => {
   k = db.klien;
   penulis = await db.bukaSebagai(PERAN_PENULIS_UJI);
   meter = await barangBaru(k, CV, { satuan: "meter", pecahan: true });
+  // [rev 3.10] (decision 239) a stock count needs the store's opening load
+  await muatOk(k, CV, muatanStok([{ kode: "UJI-TRP9", qty: "20", biaya: 150000 }]));
+  await muatOk(k, TOKO2, muatanStok([{ kode: "UJI-CAT", qty: "5", biaya: 200000 }]));
 });
 afterAll(async () => {
   await db?.tutup();
@@ -198,8 +201,8 @@ describe("jalur H at the database clock (the function's route)", () => {
 
   it("1,501 rows are BARIS_HITUNG_TERLALU_BANYAK; 1,500 are saved", async () => {
     const { id } = await buatSekarang(op, { area: ["Toko"] });
-    // The smallest honest row (dashless ids, a short area, a time without milliseconds): the envelope measures
-    // jsonb::text, which adds a space after every ':' and ',', so a row costs about 170 bytes there, not 120.
+    // Compact rows (dashless ids, a short area, a time without milliseconds), so 1,501 rows stay under the cap
+    // and reach the reader (the envelope measures jsonb::text, a space after every ':' and ',').
     const satu = { barang_id: BRG.trip.replaceAll("-", ""), satuan_jual_id: SJ.trip_lembar.replaceAll("-", ""), qty: "1",
       area: "Toko", diketik_pada: sekarang().replace(/\.\d{3}Z$/, "Z") };
     const banyak = Array.from({ length: 1501 }, () => satu);
@@ -209,6 +212,33 @@ describe("jalur H at the database clock (the function's route)", () => {
     expect(await kirimH(id, banyak)).toMatchObject({ ok: false, kode: "BARIS_HITUNG_TERLALU_BANYAK", rincian: { jumlah: 1501, batas: 1500 } });
     const j = await kirimH(id, banyak.slice(1));
     expect(j, `${j.kode} ${JSON.stringify(j.rincian)?.slice(0, 300)}`).toMatchObject({ ok: true, data: { jumlah_baris: 1500 } });
+  });
+
+  it("[rev 3.10] (decision 237) a realistic 1,500-row send (dashed ids, milliseconds, a 6-letter area) is saved", async () => {
+    const { id } = await buatSekarang(op);
+    const banyak = Array.from({ length: 1500 }, () => barisSekarang(BRG.trip, SJ.trip_lembar, "1", "Gudang"));
+    const { rows: [u] } = await k.query<{ n: number }>("SELECT octet_length(jsonb_build_object('baris', $1::jsonb)::text) AS n",
+      [JSON.stringify(banyak)]);
+    expect(u.n).toBeGreaterThan(262144);
+    const j = await kirimH(id, banyak);
+    expect(j, `${j.kode}`).toMatchObject({ ok: true, data: { jumlah_baris: 1500 } });
+  });
+
+  it("[rev 3.10] (decision 237) kirim_hitung's cap is 393,216 bytes: one byte more is MUATAN_TERLALU_BESAR; other actions keep 262,144", async () => {
+    const { id } = await buatSekarang(op);
+    // an unknown key pads the payload (4.3: ignored by the reader) to an exact jsonb::text size
+    const muatan = (pad: number) => ({ versi: 1, tautan_hitung_id: id, perangkat_hash: PONSEL1, waktu_kirim_ponsel: sekarang(),
+      baris: [barisSekarang()], zz: "x".repeat(pad) });
+    const ukuran = async (m: unknown) => (await k.query<{ n: number }>("SELECT octet_length($1::jsonb::text) AS n", [JSON.stringify(m)])).rows[0].n;
+    const dasar = await ukuran(muatan(0));
+    const pas = muatan(393216 - dasar);
+    expect(await ukuran(pas)).toBe(393216);
+    const lebih = muatan(393217 - dasar);
+    expect(await slipH(penulis, "kirim_hitung", `tautan:${id}`, CV, lebih)).toMatchObject({ ok: false, kode: "MUATAN_TERLALU_BESAR" });
+    expect(await slipH(penulis, "kirim_hitung", `tautan:${id}`, CV, pas)).toMatchObject({ ok: true, data: { jumlah_baris: 1 } });
+    // buka_tautan_hitung (the other jalur H action) keeps 262,144
+    const b = { versi: 1, tautan_hitung_id: id, perangkat_hash: PONSEL1, zz: "x".repeat(262145) };
+    expect(await slipH(penulis, "buka_tautan_hitung", `tautan:${id}`, CV, b)).toMatchObject({ kode: "MUATAN_TERLALU_BESAR" });
   });
 
   it("closing kills unused links; approval and the review's berlaku agree", async () => {
