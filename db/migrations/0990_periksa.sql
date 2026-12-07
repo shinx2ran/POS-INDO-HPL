@@ -143,7 +143,10 @@ DECLARE
     'koreksi_pembelian(text,uuid,uuid,jsonb)', 'batalkan_pembelian(text,uuid,uuid,jsonb)',
     'simpan_pembagian_ongkir(text,uuid,uuid,jsonb)', 'batalkan_pembagian_ongkir(text,uuid,uuid,jsonb)',
     'kaitkan_kas_pembelian(text,uuid,uuid,jsonb)', 'bayar_supplier(text,uuid,uuid,jsonb)',
-    'batalkan_pembayaran_supplier(text,uuid,uuid,jsonb)', 'putuskan_ppn_masukan(text,uuid,uuid,jsonb)'];
+    'batalkan_pembayaran_supplier(text,uuid,uuid,jsonb)', 'putuskan_ppn_masukan(text,uuid,uuid,jsonb)',
+    -- the rest of the cashier core: the paper nota (0400), the stock adjustment and the opening load (0430)
+    '_aksi_simpan_nota_kertas(jsonb,jsonb)', '_aksi_sesuaikan_stok(jsonb,jsonb)', '_aksi_muat_saldo_awal(jsonb,jsonb)',
+    'simpan_nota_kertas(text,uuid,uuid,jsonb)', 'sesuaikan_stok(text,uuid,uuid,jsonb)', 'muat_saldo_awal(text,uuid,uuid,jsonb)'];
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[
     ['permintaan_aksi', 'permintaan_aksi_a_proses',

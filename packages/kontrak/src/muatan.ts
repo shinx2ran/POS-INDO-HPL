@@ -249,8 +249,11 @@ export const JENIS_PERSETUJUAN_KASIR = ["koreksi", "batalkan", "harga_manual", "
 /** The purchase kinds (4.6, 4.8): the senior's own documents, then the reversals (pemilik only, rujukan_id required). */
 export const JENIS_PERSETUJUAN_PEMBELIAN = ["pembelian", "pembagian_ongkir", "bayar_supplier", "koreksi_pembelian",
   "batalkan_pembelian", "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier"] as const;
-/** The kinds minta_persetujuan takes now (their using actions exist); nota_kertas, penyesuaian_stok and pajak_surut wait. */
-export const JENIS_PERSETUJUAN_DIDUKUNG = [...JENIS_PERSETUJUAN_KASIR, ...JENIS_PERSETUJUAN_PEMBELIAN] as const;
+/** [rev 3.9] The paper nota and the stock adjustment (simpan_nota_kertas, sesuaikan_stok; decisions 228, 229). */
+export const JENIS_PERSETUJUAN_KERTAS_STOK = ["nota_kertas", "penyesuaian_stok"] as const;
+/** The kinds minta_persetujuan takes now (their using actions exist); pajak_surut waits. */
+export const JENIS_PERSETUJUAN_DIDUKUNG = [...JENIS_PERSETUJUAN_KASIR, ...JENIS_PERSETUJUAN_KERTAS_STOK,
+  ...JENIS_PERSETUJUAN_PEMBELIAN] as const;
 
 /** A Koreksi replacement: a simpan_nota payload without versi and pembayaran (the database settles the money). */
 export const PenggantiNota = MuatanSimpanNota.omit({ versi: true, pembayaran: true }).extend({ pembayaran: z.never().optional() });
@@ -279,10 +282,24 @@ export const MuatanMintaPersetujuan = z.object({
     return;
   }
   if ((m.jenis_aksi === "koreksi" || m.jenis_aksi === "batalkan") && m.nota_id == null) salah(["nota_id"]);
-  if (m.jenis_aksi === "kas_keluar" && m.nota_id != null) salah(["nota_id"]);
+  if (["kas_keluar", "nota_kertas", "penyesuaian_stok"].includes(m.jenis_aksi) && m.nota_id != null) salah(["nota_id"]);
   if (m.jenis_aksi === "koreksi" && !TotalTampil.safeParse(r.pengganti).success) salah(["rincian", "pengganti"]);
   if (m.jenis_aksi === "kas_keluar" && !Uang.min(1).safeParse(r.jumlah).success) salah(["rincian", "jumlah"]);
-  if (!["koreksi", "batalkan", "kas_keluar"].includes(m.jenis_aksi) && !TotalTampil.safeParse(r).success) salah(["rincian", "total_tampil"]);
+  if (!["koreksi", "batalkan", "kas_keluar", "penyesuaian_stok"].includes(m.jenis_aksi) && !TotalTampil.safeParse(r).success) {
+    salah(["rincian", "total_tampil"]);
+  }
+  // [rev 3.9] the paper nota (number and paper date) and the stock adjustment (item, direction, base quantity)
+  if (m.jenis_aksi === "nota_kertas") {
+    if (!z.string().refine((x) => { const t = x.trim(); return t.length > 0 && t.length <= 40; }).safeParse(r.nomor_kertas).success) {
+      salah(["rincian", "nomor_kertas"]);
+    }
+    if (!Tanggal.safeParse(r.tanggal_kertas).success) salah(["rincian", "tanggal_kertas"]);
+  }
+  if (m.jenis_aksi === "penyesuaian_stok") {
+    if (!Id.safeParse(r.barang_id).success) salah(["rincian", "barang_id"]);
+    if (!z.enum(["tambah", "kurang"]).safeParse(r.arah).success) salah(["rincian", "arah"]);
+    if (!Qty.safeParse(r.qty).success) salah(["rincian", "qty"]);
+  }
   // [rev 3.6] the figure each cart kind approves (compared when the approval is used)
   if (m.jenis_aksi === "diskon" && !Uang.min(1).safeParse(r.jumlah).success) salah(["rincian", "jumlah"]);
   if (m.jenis_aksi === "ongkir" && !Uang.max(100_000_000).safeParse(r.ongkir).success) salah(["rincian", "ongkir"]);
@@ -293,7 +310,7 @@ export const MuatanMintaPersetujuan = z.object({
   }
   if (m.jenis_aksi === "tempo_lewat" && !Id.safeParse(r.pelanggan_id).success) salah(["rincian", "pelanggan_id"]);
   // [rev 3.7] the cart it is asked for: the key the cart will be saved under, and its customer (null = Pelanggan umum)
-  if (["harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat"].includes(m.jenis_aksi)) {
+  if (["harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat", "nota_kertas"].includes(m.jenis_aksi)) {
     if (!Id.safeParse(r.kunci_perangkat).success) salah(["rincian", "kunci_perangkat"]);
     if (r.pelanggan_id != null && !Id.safeParse(r.pelanggan_id).success) salah(["rincian", "pelanggan_id"]);
   }
@@ -435,6 +452,40 @@ export const MuatanPutuskanPpnMasukan = z.object({
 }).refine((m) => (m.pembelian_id == null) !== (m.pembagian_ongkir_id == null), { path: ["pembelian_id"] })
   .refine((m) => m.jenis !== "pembalikan" || m.keputusan_id != null, { path: ["keputusan_id"] });
 
+// ---- the rest of the cashier core (4.5 rows "by Sat 26 Dec"): paper nota, stock adjustment, opening load ----
+
+/** simpan_nota_kertas: the paper's number and date, the nota_kertas approval, and a simpan_nota payload without versi. */
+export const MuatanSimpanNotaKertas = z.object({
+  versi: Versi, nomor_kertas: TeksIsi(40), tanggal_kertas: Tanggal, persetujuan_id: Id,
+  nota: MuatanSimpanNota.omit({ versi: true }),
+});
+
+/** sesuaikan_stok: base units; biaya_satuan (pemilik only) and retur_toqoo with tambah only. */
+export const MuatanSesuaikanStok = z.object({
+  versi: Versi, barang_id: Id, arah: z.enum(["tambah", "kurang"]), qty: Qty, alasan: Alasan,
+  biaya_satuan: z.union([Uang, z.null()]).optional(), retur_toqoo: z.boolean().optional(), persetujuan_id: Id,
+}).refine((m) => m.biaya_satuan == null || m.arah === "tambah", { path: ["biaya_satuan"] })
+  .refine((m) => !m.retur_toqoo || m.arah === "tambah", { path: ["retur_toqoo"] });
+
+/** The batch fields of muat_saldo_awal; the rows by jenis. The row rules (dates, duplicates, lengths, the
+ * quantity rule) are the database's (BARIS_TIDAK_VALID); these are the readers' shapes. */
+const BatchSaldoAwal = {
+  versi: Versi, nomor_batch: TeksIsi(40), berkas_sha256: z.string().refine((x) => /^[0-9a-fA-F]{64}$/.test(x.trim())),
+  tanggal: Tanggal, jumlah_baris: z.number().int().min(0).max(1_000_000), total_nilai: Uang,
+};
+const NoBaris = z.number().int().min(1).max(1_000_000);
+const nomorUnik = (baris: { no: number }[]) => new Set(baris.map((b) => b.no)).size === baris.length;
+export const MuatanMuatSaldoAwal = z.discriminatedUnion("jenis", [
+  z.object({ ...BatchSaldoAwal, jenis: z.literal("stok"), baris: z.array(z.object({
+    no: NoBaris, kode_barang: TeksIsi(200), qty: Qty, biaya_satuan: Uang, tanggal_masuk: z.union([Tanggal, z.null()]).optional(),
+  })) }),
+  z.object({ ...BatchSaldoAwal, jenis: z.literal("piutang_awal"), baris: z.array(z.object({
+    no: NoBaris, kode_pelanggan: TeksIsi(200), nomor_asal: TeksIsi(1000), tanggal_asal: Tanggal, jatuh_tempo: Tanggal, jumlah: Uang,
+    catatan: TeksNull(10000).optional(),
+  })) }),
+  z.object({ ...BatchSaldoAwal, jenis: z.literal("modal_awal"), baris: z.array(z.object({ no: NoBaris, jumlah: Uang })).length(1) }),
+]).refine((m) => nomorUnik(m.baris), { path: ["baris"] });
+
 /** The schema of each action whose body exists; the others are added with their bodies. */
 export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   buka_sesi_kas: MuatanBukaSesiKas,
@@ -477,6 +528,9 @@ export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   bayar_supplier: MuatanBayarSupplier,
   batalkan_pembayaran_supplier: MuatanBatalkanPembayaranSupplier,
   putuskan_ppn_masukan: MuatanPutuskanPpnMasukan,
+  simpan_nota_kertas: MuatanSimpanNotaKertas,
+  sesuaikan_stok: MuatanSesuaikanStok,
+  muat_saldo_awal: MuatanMuatSaldoAwal,
 };
 
 /** The envelope route C receives (7.3 step 3), for the actions in `aksi`. */

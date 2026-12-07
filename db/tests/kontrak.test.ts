@@ -382,6 +382,70 @@ describe("the Supplier and Pembelian schemas refuse what the database refuses (4
   });
 });
 
+describe("the paper nota, stock adjustment and opening load schemas refuse what the database refuses (4.5)", () => {
+  const bentuk = ["MUATAN_TIDAK_VALID", "ALASAN_WAJIB", "VERSI_MUATAN_TIDAK_DIDUKUNG", "BARIS_KOSONG"];
+  const isi = (m: unknown) => JSON.parse(JSON.stringify(m).replaceAll('"BRG"', `"${BRG.trip}"`).replaceAll('"SJ"', `"${SJ.trip_lembar}"`));
+  const N = { jenis_nota: "eceran", baris: [{ barang_id: "BRG", satuan_jual_id: "SJ", qty: "1" }], pembayaran: [{ metode: "tunai", jumlah: 1000 }],
+    total_tampil: 1000 };
+  const K = { versi: 1, nomor_kertas: "0457", tanggal_kertas: "2026-12-02", persetujuan_id: UMUM, nota: N };
+  const S = { versi: 1, barang_id: "BRG", arah: "tambah", qty: "2", alasan: "Rusak", persetujuan_id: UMUM };
+  const H = "a".repeat(64);
+  const M = { versi: 1, jenis: "stok", nomor_batch: "K-1", berkas_sha256: H, tanggal: "2026-11-25", jumlah_baris: 1, total_nilai: 2,
+    baris: [{ no: 1, kode_barang: "UJI-TRP9", qty: "2", biaya_satuan: 1 }] };
+  const P = { ...M, jenis: "piutang_awal", baris: [{ no: 1, kode_pelanggan: "PLG-UJI1", nomor_asal: "K-1", tanggal_asal: "2026-11-01",
+    jatuh_tempo: "2026-12-01", jumlah: 2, catatan: null }] };
+  it.each([
+    ["simpan_nota_kertas", K, true],
+    ["simpan_nota_kertas", { ...K, nota: { ...N, versi: 1 } }, true],
+    ["simpan_nota_kertas", { ...K, nomor_kertas: " " }, false],
+    ["simpan_nota_kertas", { ...K, nomor_kertas: "x".repeat(41) }, false],
+    ["simpan_nota_kertas", { ...K, tanggal_kertas: "2026-12-2" }, false],
+    ["simpan_nota_kertas", { ...K, persetujuan_id: null }, false],
+    ["simpan_nota_kertas", { ...K, nota: null }, false],
+    ["simpan_nota_kertas", { ...K, nota: { ...N, baris: [] } }, false],
+    ["sesuaikan_stok", S, true],
+    ["sesuaikan_stok", { ...S, biaya_satuan: 5000, retur_toqoo: true }, true],
+    ["sesuaikan_stok", { ...S, arah: "kurang", biaya_satuan: 5000 }, false],
+    ["sesuaikan_stok", { ...S, arah: "kurang", retur_toqoo: true }, false],
+    ["sesuaikan_stok", { ...S, arah: "naik" }, false],
+    ["sesuaikan_stok", { ...S, qty: 2 }, false],
+    ["sesuaikan_stok", { ...S, alasan: "  " }, false],
+    ["sesuaikan_stok", { ...S, persetujuan_id: undefined }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "nota_kertas", alasan: "x", rincian: { total_tampil: 5, nomor_kertas: "1", tanggal_kertas: "2026-12-02",
+      kunci_perangkat: UMUM } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "nota_kertas", alasan: "x", rincian: { total_tampil: 5, nomor_kertas: "1", kunci_perangkat: UMUM } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "nota_kertas", alasan: "x", rincian: { total_tampil: 5, tanggal_kertas: "2026-12-02",
+      kunci_perangkat: UMUM } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "penyesuaian_stok", alasan: "x", rincian: { barang_id: UMUM, arah: "kurang", qty: "1.5" } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "penyesuaian_stok", alasan: "x", rincian: { barang_id: UMUM, arah: "kurang", qty: 1 } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "penyesuaian_stok", alasan: "x", nota_id: UMUM, rincian: { barang_id: UMUM, arah: "kurang", qty: "1" } }, false],
+  ] as const)("%s %j: zod and the database agree", async (aksiNama, m0, boleh) => {
+    const m = isi(m0);
+    const sql = await aksi(k, PEMILIK, CV, aksiNama, m);
+    expect([MUATAN[aksiNama]!.safeParse(m).success, !bentuk.includes(sql.kode)], `${sql.kode} ${JSON.stringify(sql.rincian)}`).toEqual([boleh, boleh]);
+  });
+  it.each([
+    [M, true],
+    [P, true],
+    [{ ...M, jenis: "modal_awal", total_nilai: 5, baris: [{ no: 1, jumlah: 5 }] }, true],
+    [{ ...M, jenis: "modal_awal", jumlah_baris: 2, baris: [{ no: 1, jumlah: 5 }, { no: 2, jumlah: 5 }] }, false],
+    [{ ...M, baris: [] }, true],
+    [{ ...M, berkas_sha256: "x".repeat(64) }, false],
+    [{ ...M, berkas_sha256: H.toUpperCase() }, true],
+    [{ ...M, jenis: "utang_awal" }, false],
+    [{ ...M, jumlah_baris: -1 }, false],
+    [{ ...M, baris: [{ no: 1, kode_barang: "UJI-TRP9", qty: 2, biaya_satuan: 1 }] }, false],
+    [{ ...M, baris: [{ no: 1, kode_barang: "UJI-TRP9", qty: "2", biaya_satuan: 1 }, { no: 1, kode_barang: "UJI-KBL", qty: "2", biaya_satuan: 1 }] }, false],
+    [{ ...M, baris: [{ no: 1, kode_barang: "UJI-TRP9", qty: "2", biaya_satuan: 1, tanggal_masuk: "25-11-2026" }] }, false],
+    [{ ...P, baris: [{ no: 1, kode_pelanggan: "PLG-UJI1", tanggal_asal: "2026-11-01", jatuh_tempo: "2026-12-01", jumlah: 2 }] }, false],
+    [{ ...P, baris: [{ ...P.baris[0], catatan: "c".repeat(251) }] }, true],
+  ] as const)("muat_saldo_awal %j (jalur T): zod and the database agree", async (m, boleh) => {
+    const sql = await aksi(k, PEMILIK, CV, "muat_saldo_awal", m, { jalur: "T" });
+    expect([MUATAN.muat_saldo_awal!.safeParse(m).success, !bentuk.includes(sql.kode)], `${sql.kode} ${JSON.stringify(sql.rincian)}`)
+      .toEqual([boleh, boleh]);
+  });
+});
+
 describe("cetak.ts: the printed layout", () => {
   it("formats money and quantities the Indonesian way", () => {
     expect([rupiah(0), rupiah(1500), rupiah(1234567), rupiah(-20000)]).toEqual(["0", "1.500", "1.234.567", "-20.000"]);

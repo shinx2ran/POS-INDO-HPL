@@ -428,3 +428,26 @@ export interface DataBatalkanPembayaranSupplier {
 export interface DataPutuskanPpnMasukan {
   keputusan_ppn_masukan: { id: string; jenis: "dibebankan" | "dikreditkan" | "pembalikan"; jumlah: number; kredit_efektif: boolean };
 }
+
+// ---- the rest of the cashier core (4.5): paper nota, stock adjustment, opening load ----
+
+/** data of simpan_nota_kertas: the saved nota (asal 'kertas'), as simpan_nota answers it. */
+export type DataSimpanNotaKertas = DataSimpanNota;
+
+/** data of sesuaikan_stok: the movements written; biaya_satuan and nilai only when the caller is pemilik. */
+export interface DataSesuaikanStok {
+  mutasi_stok: { id: string; qty: string; terbuka: boolean; biaya_satuan?: number; nilai?: number }[];
+}
+
+/** data of muat_saldo_awal: the batch row (total_qty for a stok batch only; sesi_kas_id for modal_awal only). */
+export interface DataMuatSaldoAwal {
+  batch: {
+    id: string;
+    jenis: "stok" | "piutang_awal" | "modal_awal";
+    nomor_batch: string;
+    jumlah_baris: number;
+    total_qty: string | null;
+    total_nilai: number;
+    sesi_kas_id: string | null;
+  };
+}

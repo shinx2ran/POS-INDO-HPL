@@ -356,7 +356,9 @@ BEGIN
 END $$;
 
 -- The incoming movement of a new layer (4.7): qty = qty_masuk at the layer's cost; references from p_rujukan
--- (baris_pembelian_id, hasil_opname_id, batch_saldo_awal_id, persetujuan_id, alasan). Returns its id.
+-- (baris_pembelian_id, hasil_opname_id, batch_saldo_awal_id, persetujuan_id, alasan, and retur_toqoo, a JSON
+-- boolean that only sesuaikan_stok 'tambah' sets: goods sold in Toqoo before the first selling day and
+-- brought back, 4.5; false when absent). Returns its id.
 CREATE OR REPLACE FUNCTION _mutasi_masuk(ctx jsonb, p_lapisan uuid, p_jenis text, p_rujukan jsonb) RETURNS uuid
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -372,7 +374,8 @@ BEGIN
       v_l.biaya_satuan, bagi_bulat(v_l.qty_masuk * 1000 * v_l.biaya_satuan, 1000), false, false, NULL, NULL,
       _m_uuid_aman(v_r, 'baris_pembelian_id'),
       _m_uuid_aman(v_r, 'batch_saldo_awal_id'), _m_uuid_aman(v_r, 'hasil_opname_id'), NULL,
-      _m_uuid_aman(v_r, 'persetujuan_id'), v_r ->> 'alasan', false,
+      _m_uuid_aman(v_r, 'persetujuan_id'), v_r ->> 'alasan',
+      CASE WHEN jsonb_typeof(v_r -> 'retur_toqoo') = 'boolean' THEN (v_r ->> 'retur_toqoo')::boolean ELSE false END,
       ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu);
   RETURN v_id;
 END $$;

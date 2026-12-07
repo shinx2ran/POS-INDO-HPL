@@ -1,6 +1,7 @@
 -- 0400_aksi_nota.sql: saving a nota (spec 5): _aksi_simpan_nota, _baca_muatan_nota (step 2),
 -- _simpan_satu_nota (steps 4-23) and _nota_json (5.4); then (part 2) held notas, Koreksi and Batalkan
--- (4.5), which reuse _simpan_satu_nota through p_opsi (5.2). Paper notas and the two-store cart come later.
+-- (4.5), which reuse _simpan_satu_nota through p_opsi (5.2); then (part 3) the paper nota, simpan_nota_kertas.
+-- The two-store cart comes later.
 -- Re-runnable: CREATE OR REPLACE FUNCTION only. No body reads the clock: every instant comes from ctx.
 --
 -- [Builder decision] Step 2 is its own function, _baca_muatan_nota(m, p_opsi): it reads every field of 5.1
@@ -836,4 +837,53 @@ BEGIN
   PERFORM _audit(ctx, v_toko, 'nota_ditahan', v_id::text, jsonb_build_object('status', 'ditahan'), jsonb_build_object('status', v_status));
   RETURN jsonb_build_object('data', jsonb_build_object('nota_ditahan',
     jsonb_build_object('id', v_id, 'status', v_status, 'nama_tahan', v_d.nama_tahan, 'keranjang', v_d.muatan)), 'peringatan', '[]'::jsonb);
+END $$;
+
+-- ---------------------------------------------------------------------------------------------------------
+-- The paper nota (4.5 row simpan_nota_kertas, 4.5 "Paper nota", section 9 exception).
+
+-- simpan_nota_kertas: {nomor_kertas, tanggal_kertas, persetujuan_id, nota: <simpan_nota payload without
+-- versi>}. The nota part is read by _baca_muatan_nota (as a Koreksi replacement is) and saved by
+-- _simpan_satu_nota with asal 'kertas', nomor = nomor_kertas (no counter, nomor_urut NULL), the business date
+-- tanggal_kertas (tax settings, mulai_jual, nota.tanggal, due date) and the prices in force at the end of that
+-- WIB day, never after ctx.waktu; tanggal_dimasukkan, the payments, the drawer and the overdue and limit checks
+-- are of today (ctx.tanggal). Checks under the store lock, in order: TANGGAL_KERTAS_TIDAK_VALID
+-- {tanggal_kertas, mulai_jual, hari_ini} (after today or before mulai_jual); NOMOR_KERTAS_SUDAH_ADA
+-- {nomor_kertas, nota_id} (any nota of the store with that number; nota_toko_nomor_uidx is the last guard);
+-- then every simpan_nota code; then the approval (kind nota_kertas, nilai_banding the nota total), bound to
+-- this entry (decision 228): no nota_id, this save key and customer, this nomor_kertas and tanggal_kertas.
+-- [Builder decision] The number is compared exactly as stored (trimmed by the reader), as the unique index
+-- compares it; a paper number equal to a machine number of the store is refused too. A nota object that
+-- carries versi is read with versi 1 whatever it says (the outer payload's versi is the one checked).
+CREATE OR REPLACE FUNCTION _aksi_simpan_nota_kertas(ctx jsonb, m jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_toko uuid := (ctx ->> 'toko_id')::uuid; v_hari_ini date := (ctx ->> 'tanggal')::date;
+  v_nomor text; v_tanggal date; v_setuju uuid; v_n jsonb; v_t toko; v_ada uuid; v_hasil jsonb; v_nota nota;
+BEGIN
+  PERFORM _cek_pemanggil(ctx);                                                             -- 1
+  PERFORM _m_versi(m, 1);                                                                  -- 2
+  v_nomor := _m_teks(m, 'nomor_kertas', true, 'nomor_kertas', 40);
+  v_tanggal := _m_tanggal(m, 'tanggal_kertas', true, 'tanggal_kertas');
+  v_setuju := _m_uuid(m, 'persetujuan_id', true, 'persetujuan_id');
+  IF _m_jenis(m, 'nota') IS DISTINCT FROM 'object' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'nota')); END IF;
+  v_n := _baca_muatan_nota((m -> 'nota') || '{"versi": 1}'::jsonb, '{}');
+  PERFORM _kunci_toko(v_toko);                                                             -- 3
+  SELECT * INTO v_t FROM toko WHERE id = v_toko;
+  IF v_tanggal > v_hari_ini OR v_tanggal < v_t.mulai_jual THEN
+    PERFORM _tolak('TANGGAL_KERTAS_TIDAK_VALID', jsonb_build_object('tanggal_kertas', v_tanggal, 'mulai_jual', v_t.mulai_jual,
+      'hari_ini', v_hari_ini));
+  END IF;
+  SELECT n.id INTO v_ada FROM nota n WHERE n.toko_id = v_toko AND n.nomor = v_nomor;
+  IF FOUND THEN PERFORM _tolak('NOMOR_KERTAS_SUDAH_ADA', jsonb_build_object('nomor_kertas', v_nomor, 'nota_id', v_ada)); END IF;
+  v_hasil := _simpan_satu_nota(ctx, v_toko, v_n, jsonb_build_object('asal', 'kertas', 'nomor', v_nomor,
+    'tanggal_usaha', v_tanggal,
+    -- a timestamptz in jsonb keeps its microseconds and offset, so the cast back in _simpan_satu_nota is exact
+    'waktu_harga', least((ctx ->> 'waktu')::timestamptz,
+                         ((v_tanggal + 1)::timestamp AT TIME ZONE 'Asia/Jakarta') - interval '1 microsecond')));
+  SELECT * INTO v_nota FROM nota WHERE id = (v_hasil -> 'data' -> 'nota' ->> 'id')::uuid;
+  PERFORM _pakai_persetujuan(ctx, v_setuju, 'nota_kertas', v_nota.total, jsonb_build_object('nota_id', NULL,
+    'kunci_perangkat', (ctx ->> 'kunci')::uuid, 'pelanggan_id', v_nota.pelanggan_id,
+    'nomor_kertas', v_nomor, 'tanggal_kertas', v_tanggal));
+  RETURN v_hasil;
 END $$;

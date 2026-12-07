@@ -55,6 +55,13 @@
 --                  the caller using it, not pemilik of this store now, is PERSETUJUAN_SENDIRI_DILARANG {jenis_aksi,
 --                  jumlah}: the "own kas_keluar above the limit" rule judged again at use, so a senior never takes
 --                  out cash on an approval only they decided.
+-- [rev 3.9] Keys of the two kinds built last (decisions 228, 229):
+--   nomor_kertas, tanggal_kertas  (nota_kertas) equal to the request's rincian.nomor_kertas / tanggal_kertas
+--                  {kolom, nilai, disetujui}: an approval of one paper nota never enters another number or date;
+--   barang_id, arah, qty  (penyesuaian_stok) equal to the request's rincian (qty compared as numbers);
+--   oleh_pemilik   (penyesuaian_stok) the decider must be pemilik of this store at use, else
+--                  PERSETUJUAN_SENDIRI_DILARANG {jenis_aksi, diputuskan_oleh} (4.5: "the approval must be
+--                  decided by pemilik"; putuskan_persetujuan refuses any other approver, this is the last guard).
 CREATE OR REPLACE FUNCTION _pakai_persetujuan(ctx jsonb, p_id uuid, p_jenis_aksi text, p_nilai_banding bigint, p_cocok jsonb)
 RETURNS uuid LANGUAGE plpgsql AS $$
 DECLARE
@@ -144,6 +151,34 @@ BEGIN
   END IF;
   IF v_c ? 'pengganti' AND (v_c -> 'pengganti') IS DISTINCT FROM (v_m.rincian -> 'pengganti') THEN
     PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'pengganti'));
+  END IF;
+  -- [rev 3.9] (decision 228) the paper nota approved: its number and the date written on the paper
+  IF v_c ? 'nomor_kertas' AND (v_c ->> 'nomor_kertas') IS DISTINCT FROM (v_m.rincian ->> 'nomor_kertas') THEN
+    PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'nomor_kertas', 'nilai', v_c -> 'nomor_kertas',
+      'disetujui', v_m.rincian -> 'nomor_kertas'));
+  END IF;
+  IF v_c ? 'tanggal_kertas' AND (v_c ->> 'tanggal_kertas') IS DISTINCT FROM (v_m.rincian ->> 'tanggal_kertas') THEN
+    PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'tanggal_kertas', 'nilai', v_c -> 'tanggal_kertas',
+      'disetujui', v_m.rincian -> 'tanggal_kertas'));
+  END IF;
+  -- [rev 3.9] (decision 229) the stock adjustment approved: its item, direction and quantity (compared as numbers),
+  -- decided by pemilik of this store now
+  IF v_c ? 'barang_id' AND (v_c ->> 'barang_id') IS DISTINCT FROM (v_m.rincian ->> 'barang_id') THEN
+    PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'barang_id', 'nilai', v_c -> 'barang_id',
+      'disetujui', v_m.rincian -> 'barang_id'));
+  END IF;
+  IF v_c ? 'arah' AND (v_c ->> 'arah') IS DISTINCT FROM (v_m.rincian ->> 'arah') THEN
+    PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'arah', 'nilai', v_c -> 'arah',
+      'disetujui', v_m.rincian -> 'arah'));
+  END IF;
+  IF v_c ? 'qty' AND NOT coalesce((v_c ->> 'qty')::numeric = CASE WHEN coalesce(v_m.rincian ->> 'qty', '') ~ '^[0-9]{1,11}(\.[0-9]{1,3})?$'
+                                                                  THEN (v_m.rincian ->> 'qty')::numeric END, false) THEN
+    PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'qty', 'nilai', v_c -> 'qty',
+      'disetujui', v_m.rincian -> 'qty'));
+  END IF;
+  IF coalesce((v_c ->> 'oleh_pemilik')::boolean, false) AND _peran_di(v_p.diputuskan_oleh, v_toko) IS DISTINCT FROM 'pemilik' THEN
+    PERFORM _tolak('PERSETUJUAN_SENDIRI_DILARANG', v_r || jsonb_build_object('jenis_aksi', v_m.jenis_aksi,
+      'diputuskan_oleh', v_p.diputuskan_oleh));
   END IF;
   INSERT INTO permintaan_persetujuan (id, toko_id, jenis_baris, permintaan_id, kunci_putusan, kunci_pakai, jenis_aksi, nota_id,
       rujukan_id, nilai_banding, nilai_selisih, alasan, rincian, diminta_oleh, kedaluwarsa_pada, keputusan, diputuskan_oleh,
@@ -265,9 +300,15 @@ END $$;
 --             not reversed (the *_TIDAK_DITEMUKAN / *_SUDAH_DIBALIK codes of its action); nilai_banding = its
 --             total (Koreksi: greatest(old total, rincian.pengganti.total_tampil), rincian.pengganti required
 --             and compared whole at use), the freight bill's jumlah, the payment's jumlah.
--- [Builder decision] The kinds whose using action is not built yet (nota_kertas, penyesuaian_stok,
--- pajak_surut) are refused PERSETUJUAN_BELUM_DIDUKUNG {jenis_aksi}, so no approval is decided that nothing
--- can use.
+-- [Builder decision] The kind whose using action is not built yet (pajak_surut) is refused
+-- PERSETUJUAN_BELUM_DIDUKUNG {jenis_aksi}, so no approval is decided that nothing can use.
+-- [rev 3.9] (decisions 228, 229) The two kinds of the last cashier-core actions:
+--   nota_kertas       no nota_id (MUATAN_TIDAK_VALID); rincian total_tampil (nilai_banding: the paper nota's
+--                     total, the senior limit of 4.5), nomor_kertas (1..40, trimmed), tanggal_kertas (a date),
+--                     kunci_perangkat (the simpan_nota_kertas key) and pelanggan_id (null = Pelanggan umum),
+--                     all compared at use;
+--   penyesuaian_stok  no nota_id; rincian barang_id, arah ('tambah'|'kurang'), qty (base units, as _m_qty);
+--                     nilai_banding 0 (only pemilik decides it; cost stays with the owner); compared at use.
 -- [Builder decision] A Koreksi or Batalkan of a nota that has already ended is refused NOTA_SUDAH_BERAKHIR
 -- here too (the use would refuse it anyway). A blank alasan is ALASAN_WAJIB. No store lock: the row is new
 -- and nothing it reads is changed by it.
@@ -285,7 +326,7 @@ BEGIN
   v_jenis := _m_pilihan(m, 'jenis_aksi', true, 'jenis_aksi', ARRAY['koreksi', 'batalkan', 'harga_manual', 'diskon', 'ongkir',
     'tingkat_murah', 'tempo_lewat', 'kas_keluar', 'nota_kertas', 'penyesuaian_stok', 'koreksi_pembelian', 'batalkan_pembelian',
     'batalkan_pembagian_ongkir', 'batalkan_pembayaran_supplier', 'pembelian', 'pembagian_ongkir', 'bayar_supplier', 'pajak_surut']);
-  IF v_jenis IN ('nota_kertas', 'penyesuaian_stok', 'pajak_surut') THEN
+  IF v_jenis = 'pajak_surut' THEN
     PERFORM _tolak('PERSETUJUAN_BELUM_DIDUKUNG', jsonb_build_object('jenis_aksi', v_jenis));
   END IF;
   IF v_jenis IN ('pembelian', 'pembagian_ongkir', 'bayar_supplier', 'koreksi_pembelian', 'batalkan_pembelian',
@@ -293,7 +334,9 @@ BEGIN
     RETURN _minta_persetujuan_pembelian(ctx, m, v_peran, v_jenis);
   END IF;
   v_nota_id := _m_uuid(m, 'nota_id', v_jenis IN ('koreksi', 'batalkan'), 'nota_id');
-  IF v_jenis = 'kas_keluar' AND v_nota_id IS NOT NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'nota_id')); END IF;
+  IF v_jenis IN ('kas_keluar', 'nota_kertas', 'penyesuaian_stok') AND v_nota_id IS NOT NULL THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'nota_id'));
+  END IF;
   v_alasan := _m_teks(m, 'alasan', false, 'alasan', 200);
   IF v_alasan IS NULL THEN PERFORM _tolak('ALASAN_WAJIB', jsonb_build_object('kolom', 'alasan')); END IF;
   v_r := coalesce(m -> 'rincian', '{}'::jsonb);
@@ -306,7 +349,7 @@ BEGIN
     v_tampil := _m_uang(v_r -> 'pengganti', 'total_tampil', true, 'rincian.pengganti.total_tampil', 1, 9000000000000);
   ELSIF v_jenis = 'kas_keluar' THEN
     v_tampil := _m_uang(v_r, 'jumlah', true, 'rincian.jumlah', 1, 9000000000000);
-  ELSIF v_jenis <> 'batalkan' THEN
+  ELSIF v_jenis NOT IN ('batalkan', 'penyesuaian_stok') THEN
     v_tampil := _m_uang(v_r, 'total_tampil', true, 'rincian.total_tampil', 1, 9000000000000);
   END IF;
   IF v_nota_id IS NOT NULL THEN
@@ -323,6 +366,7 @@ BEGIN
     WHEN 'batalkan' THEN v_banding := v_n.total; v_selisih := -_dibayar(v_n.id);
     WHEN 'diskon' THEN v_banding := v_tampil;
       v_selisih := _m_uang(v_r, 'jumlah', true, 'rincian.jumlah', 1, 9000000000000);
+    WHEN 'penyesuaian_stok' THEN v_banding := 0; v_selisih := NULL;
     ELSE v_banding := v_tampil; v_selisih := NULL;
   END CASE;
   -- [rev 3.6] the figure each cart kind approves, compared when it is used (_pakai_persetujuan)
@@ -333,10 +377,19 @@ BEGIN
       PERFORM _m_uang(v_r, 'harga', true, 'rincian.harga', 0, 9000000000000);
     WHEN 'tingkat_murah' THEN PERFORM _m_pilihan(v_r, 'tingkat_harga', true, 'rincian.tingkat_harga', ARRAY['standar', 'tukang', 'langganan']);
     WHEN 'tempo_lewat' THEN PERFORM _m_uuid(v_r, 'pelanggan_id', true, 'rincian.pelanggan_id');
+    -- [rev 3.9] (decision 228) the paper nota: its number and paper date, stored in canonical form
+    WHEN 'nota_kertas' THEN
+      v_r := v_r || jsonb_build_object('nomor_kertas', _m_teks(v_r, 'nomor_kertas', true, 'rincian.nomor_kertas', 40),
+        'tanggal_kertas', _m_tanggal(v_r, 'tanggal_kertas', true, 'rincian.tanggal_kertas'));
+    -- [rev 3.9] (decision 229) the stock adjustment: item, direction and quantity in base units
+    WHEN 'penyesuaian_stok' THEN
+      v_r := v_r || jsonb_build_object('barang_id', _m_uuid(v_r, 'barang_id', true, 'rincian.barang_id'),
+        'arah', _m_pilihan(v_r, 'arah', true, 'rincian.arah', ARRAY['tambah', 'kurang']),
+        'qty', _m_qty(v_r, 'qty', 'rincian.qty')::text);
     ELSE NULL;
   END CASE;
   -- [rev 3.7] the cart it is asked for: its save key and its customer, stored in canonical form (decision 182)
-  IF v_jenis IN ('harga_manual', 'diskon', 'ongkir', 'tingkat_murah', 'tempo_lewat') THEN
+  IF v_jenis IN ('harga_manual', 'diskon', 'ongkir', 'tingkat_murah', 'tempo_lewat', 'nota_kertas') THEN
     v_r := v_r || jsonb_build_object('kunci_perangkat', _m_uuid(v_r, 'kunci_perangkat', true, 'rincian.kunci_perangkat'),
       'pelanggan_id', coalesce(_m_uuid(v_r, 'pelanggan_id', false, 'rincian.pelanggan_id'), c_umum));
   END IF;

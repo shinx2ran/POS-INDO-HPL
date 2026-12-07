@@ -78,7 +78,7 @@ describe("minta_persetujuan", () => {
     expect(await minta(KASIR, { jenis_aksi: "batalkan", nota_id: NOTA_TOKO2 }))
       .toMatchObject({ kode: "NOTA_TIDAK_DITEMUKAN", rincian: { nota_id: NOTA_TOKO2 } });
     expect(await minta(KASIR, { jenis_aksi: "batalkan", nota_id: kunciBaru() })).toMatchObject({ kode: "NOTA_TIDAK_DITEMUKAN" });
-    for (const jenis of ["penyesuaian_stok", "nota_kertas", "pajak_surut"]) {
+    for (const jenis of ["pajak_surut"]) {
       expect(await minta(PEMILIK, { jenis_aksi: jenis, rincian: { total_tampil: 1 } }))
         .toMatchObject({ kode: "PERSETUJUAN_BELUM_DIDUKUNG", rincian: { jenis_aksi: jenis } });
     }

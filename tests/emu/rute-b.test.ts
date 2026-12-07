@@ -62,7 +62,7 @@ describe("AjukanAksi", () => {
     expect(lain.permintaanAksis).toEqual([]);
   });
   it("an action of a later milestone answers AKSI_BELUM_TERSEDIA", async () => {
-    const s = await ajukan(kasir, kunciBaru(), { versi: 1 }, "simpan_nota_kertas");
+    const s = await ajukan(kasir, kunciBaru(), { versi: 1 }, "simpan_keranjang");
     expect(s.jawaban).toMatchObject({ ok: false, kode: "AKSI_BELUM_TERSEDIA" });
   });
 });

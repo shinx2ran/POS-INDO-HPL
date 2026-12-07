@@ -55,8 +55,8 @@ describe("the answer (4.2)", () => {
   });
 
   it("an action of a later milestone answers AKSI_BELUM_TERSEDIA after the caller check", async () => {
-    const j = await aksi(penulis, KASIR, CV, "simpan_nota_kertas", { versi: 1 });
-    expect(j).toMatchObject({ ok: false, kode: "AKSI_BELUM_TERSEDIA", rincian: { aksi: "simpan_nota_kertas" } });
+    const j = await aksi(penulis, KASIR, CV, "simpan_keranjang", { versi: 1 });
+    expect(j).toMatchObject({ ok: false, kode: "AKSI_BELUM_TERSEDIA", rincian: { aksi: "simpan_keranjang" } });
     // the caller check comes first
     expect((await aksi(penulis, KASIR, CV, "mulai_opname", { versi: 1 })).kode).toBe("PERAN_TIDAK_BOLEH");
     expect((await aksi(penulis, PEMILIK, CV, "mulai_opname", { versi: 1 })).kode).toBe("AKSI_BELUM_TERSEDIA");

@@ -61,6 +61,9 @@ BEGIN
     WHEN 'bayar_supplier'               THEN RETURN _aksi_bayar_supplier(ctx, m);
     WHEN 'batalkan_pembayaran_supplier' THEN RETURN _aksi_batalkan_pembayaran_supplier(ctx, m);
     WHEN 'putuskan_ppn_masukan'         THEN RETURN _aksi_putuskan_ppn_masukan(ctx, m);
+    WHEN 'simpan_nota_kertas'           THEN RETURN _aksi_simpan_nota_kertas(ctx, m);
+    WHEN 'sesuaikan_stok'               THEN RETURN _aksi_sesuaikan_stok(ctx, m);
+    WHEN 'muat_saldo_awal'              THEN RETURN _aksi_muat_saldo_awal(ctx, m);
     WHEN 'buka_tautan_hitung', 'kirim_hitung' THEN
       PERFORM _tolak('AKSI_BELUM_TERSEDIA', jsonb_build_object('aksi', ctx ->> 'aksi'));
     ELSE
@@ -399,3 +402,11 @@ CREATE OR REPLACE FUNCTION batalkan_pembayaran_supplier(p_uid text, p_toko uuid,
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('batalkan_pembayaran_supplier', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION putuskan_ppn_masukan(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('putuskan_ppn_masukan', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION simpan_nota_kertas(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('simpan_nota_kertas', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION sesuaikan_stok(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('sesuaikan_stok', p_uid, p_toko, p_kunci, p_muatan) $$;
+-- muat_saldo_awal is jalur T only: through this entry (route A) it answers JALUR_TIDAK_BOLEH; the tool calls
+-- jalankan_aksi_pipa.
+CREATE OR REPLACE FUNCTION muat_saldo_awal(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('muat_saldo_awal', p_uid, p_toko, p_kunci, p_muatan) $$;
