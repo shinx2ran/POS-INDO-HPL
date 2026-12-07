@@ -265,8 +265,8 @@ export const MuatanMintaPersetujuan = z.object({
   const r = (m.rincian ?? {}) as Record<string, unknown>;
   const salah = (path: (string | number)[]) => c.addIssue({ code: "custom", path, message: "MUATAN_TIDAK_VALID" });
   if ((JENIS_PERSETUJUAN_PEMBELIAN as readonly string[]).includes(m.jenis_aksi)) {
-    // [rev 3.8] a purchase kind: no nota_id key at all, rincian an object, rujukan_id for the reversals only
-    if (m.nota_id !== undefined) salah(["nota_id"]);
+    // [rev 3.8] a purchase kind: no nota_id, rincian an object, rujukan_id for the reversals only
+    if (m.nota_id != null) salah(["nota_id"]);
     if (m.rincian == null) salah(["rincian"]);
     if (PEMBELIAN_SENDIRI.includes(m.jenis_aksi) ? m.rujukan_id != null : m.rujukan_id == null) salah(["rujukan_id"]);
     if (m.jenis_aksi === "pembelian" && !TotalTampil.safeParse(r).success) salah(["rincian", "total_tampil"]);
@@ -380,7 +380,7 @@ export const MuatanSimpanPembelian = z.object({
 
 /** A Koreksi replacement: a simpan_pembelian payload without versi and bayar. */
 export const PenggantiPembelian = MuatanSimpanPembelian.omit({ versi: true, bayar: true })
-  .extend({ versi: z.never().optional(), bayar: z.never().optional() });
+  .extend({ versi: z.null().optional(), bayar: z.null().optional() });
 
 export const MuatanCatatFakturMasukan = z.discriminatedUnion("jenis", [
   FakturMasukan.extend({ jenis: z.literal("diterima") }),
@@ -411,8 +411,8 @@ export const MuatanSimpanPembagianOngkir = z.object({
 export const MuatanBatalkanPembagianOngkir = z.object({ versi: Versi, pembagian_ongkir_id: Id, alasan: Alasan, persetujuan_id: Id });
 
 export const MuatanKaitkanKasPembelian = z.object({
-  versi: Versi, mutasi_uang_id: Id, tagihan: Tagihan, jumlah: Uang.min(1),
-});
+  versi: Versi, mutasi_uang_id: Id, pembelian_id: IdAtauNull.optional(), pembagian_ongkir_id: IdAtauNull.optional(), jumlah: Uang.min(1),
+}).refine((m) => (m.pembelian_id == null) !== (m.pembagian_ongkir_id == null), { path: ["pembelian_id"] });
 
 export const MuatanBayarSupplier = z.object({
   versi: Versi, supplier_id: Id, tempat: z.enum(["laci", "rekening"]), jumlah: Uang, referensi: TeksNull(100).optional(),

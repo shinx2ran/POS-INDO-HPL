@@ -297,6 +297,91 @@ describe("the hold, approval, Koreksi and Batalkan schemas refuse what the datab
   });
 });
 
+describe("the Supplier and Pembelian schemas refuse what the database refuses (4.5, 4.6, 4.8)", () => {
+  const bentuk = ["MUATAN_TIDAK_VALID", "ALASAN_WAJIB", "NPWP_TIDAK_VALID", "BARIS_KOSONG", "BARIS_TERLALU_BANYAK",
+    "BAYAR_ALOKASI_TIDAK_SAMA", "VERSI_MUATAN_TIDAK_DIDUKUNG"];
+  const B = { barang_id: "BRG", satuan_jual_id: "SJ", qty: "2", harga_satuan: 1000 };
+  const P = { versi: 1, supplier_id: UMUM, nomor_nota: "INV-K-1", tanggal_nota: "2026-12-05", tanggal_terima: "2026-12-05",
+    cara_bayar: "tempo", harga_termasuk_ppn: false, total_tampil: 2220, baris: [B] };
+  const F = { nomor_faktur: "010.000-27.00000001", tanggal_faktur: "2026-12-05", dpp: 2000, ppn: 220 };
+  const isi = (m: unknown) => JSON.parse(JSON.stringify(m).replaceAll('"BRG"', `"${BRG.trip}"`).replaceAll('"SJ"', `"${SJ.trip_lembar}"`));
+  const pengganti = (({ versi: _v, ...r }) => r)(P);
+  it.each([
+    ["simpan_supplier", { versi: 1, supplier: { id: null, nama: "PT Kontrak Uji", npwp: "01.234.567.8-901.234", pkp: true } }, true],
+    ["simpan_supplier", { versi: 1, supplier: { id: null, nama: " " } }, false],
+    ["simpan_supplier", { versi: 1, supplier: { id: null } }, false],
+    ["simpan_supplier", { versi: 1, supplier: { id: null, nama: "PT X Uji", npwp: "12345" } }, false],
+    ["simpan_supplier", { versi: 1, supplier: { id: null, nama: "PT Y Uji", pkp: "ya" } }, false],
+    ["simpan_supplier", { versi: 1, supplier: { id: null, nama: "PT Z Uji", tempo_hari: 366 } }, false],
+    ["simpan_supplier", { versi: 1, supplier: { id: UMUM, aktif: false } }, true],
+    ["simpan_syarat_supplier", { versi: 1, supplier_id: UMUM, tempo_hari: 7 }, true],
+    ["simpan_syarat_supplier", { versi: 1, supplier_id: UMUM }, false],
+    ["impor_supplier", { versi: 1, batch_impor: "s", supplier: [{ baris: 2, a: "PT Impor Kontrak", c: "Ya", f: 30 }] }, true],
+    ["impor_supplier", { versi: 1, batch_impor: "s", supplier: [{ baris: 2, a: "PT J", j: "x" }] }, false],
+    ["impor_supplier", { versi: 1, batch_impor: "s", supplier: [{ baris: 0, a: "PT J" }] }, false],
+    ["simpan_pembelian", P, true],
+    ["simpan_pembelian", { ...P, faktur: F, supplier_pkp: null, kas_tunai: [], bayar: null }, true],
+    ["simpan_pembelian", { ...P, baris: [] }, false],
+    ["simpan_pembelian", { ...P, baris: [{ ...B, qty: 2 }] }, false],
+    ["simpan_pembelian", { ...P, harga_termasuk_ppn: null }, false],
+    ["simpan_pembelian", { ...P, cara_bayar: "transfer" }, false],
+    ["simpan_pembelian", { ...P, faktur: { ...F, nomor_faktur: "12" } }, false],
+    ["simpan_pembelian", { ...P, faktur: { ...F, dpp: undefined } }, false],
+    ["simpan_pembelian", { ...P, bayar: { tempat: "laci", jumlah: 0 } }, false],
+    ["simpan_pembelian", { ...P, kas_tunai: [{ mutasi_uang_id: UMUM }] }, false],
+    ["catat_faktur_masukan", { versi: 1, pembelian_id: UMUM, jenis: "diterima", ...F }, true],
+    ["catat_faktur_masukan", { versi: 1, pembelian_id: UMUM, jenis: "dibatalkan", alasan: "Faktur salah" }, true],
+    ["catat_faktur_masukan", { versi: 1, pembelian_id: UMUM, pembagian_ongkir_id: UMUM, jenis: "dibatalkan" }, false],
+    ["catat_faktur_masukan", { versi: 1, pembelian_id: UMUM, jenis: "diterima" }, false],
+    ["catat_faktur_masukan", { versi: 1, pembelian_id: UMUM, jenis: "diterima", ...F, npwp_penjual: "1" }, false],
+    ["koreksi_pembelian", { versi: 1, pembelian_id: UMUM, alasan: "Qty salah", persetujuan_id: UMUM, pengganti }, true],
+    ["koreksi_pembelian", { versi: 1, pembelian_id: UMUM, alasan: "Qty salah", persetujuan_id: UMUM, pengganti: { ...pengganti, bayar: { tempat: "laci", jumlah: 5 } } }, false],
+    ["koreksi_pembelian", { versi: 1, pembelian_id: UMUM, alasan: " ", persetujuan_id: UMUM, pengganti }, false],
+    ["batalkan_pembelian", { versi: 1, pembelian_id: UMUM, alasan: "Salah", persetujuan_id: UMUM }, true],
+    ["batalkan_pembelian", { versi: 1, pembelian_id: UMUM, alasan: "Salah" }, false],
+    ["simpan_pembagian_ongkir", { versi: 1, supplier_id: UMUM, nomor_tagihan: "E-1", tanggal_tagihan: "2026-12-05", jumlah: 50000,
+      cara_bayar: "tempo", pembelian_id: [UMUM] }, true],
+    ["simpan_pembagian_ongkir", { versi: 1, supplier_id: UMUM, nomor_tagihan: "E-1", tanggal_tagihan: "2026-12-05", jumlah: 50000,
+      cara_bayar: "tempo" }, false],
+    ["simpan_pembagian_ongkir", { versi: 1, supplier_id: UMUM, nomor_tagihan: "E-1", tanggal_tagihan: "2026-12-05", jumlah: 50000,
+      cara_bayar: "tempo", pembelian_id: [UMUM], baris_pembelian_id: [UMUM] }, false],
+    ["simpan_pembagian_ongkir", { versi: 1, supplier_id: UMUM, nomor_tagihan: "E-1", tanggal_tagihan: "2026-12-05", jumlah: 50000,
+      ppn_tertera: 60000, cara_bayar: "tempo", pembelian_id: [UMUM] }, false],
+    ["simpan_pembagian_ongkir", { versi: 1, supplier_id: UMUM, nomor_tagihan: "E-1", tanggal_tagihan: "2026-12-05", jumlah: 50000,
+      metode: "berat", cara_bayar: "tempo", pembelian_id: [UMUM] }, false],
+    ["batalkan_pembagian_ongkir", { versi: 1, pembagian_ongkir_id: UMUM, alasan: "Salah", persetujuan_id: UMUM }, true],
+    ["kaitkan_kas_pembelian", { versi: 1, mutasi_uang_id: UMUM, pembelian_id: UMUM, jumlah: 5000 }, true],
+    ["kaitkan_kas_pembelian", { versi: 1, mutasi_uang_id: UMUM, jumlah: 5000 }, false],
+    ["kaitkan_kas_pembelian", { versi: 1, mutasi_uang_id: UMUM, pembelian_id: UMUM, pembagian_ongkir_id: UMUM, jumlah: 5000 }, false],
+    ["bayar_supplier", { versi: 1, supplier_id: UMUM, tempat: "rekening", jumlah: 5000, alokasi: [{ pembelian_id: UMUM, jumlah: 5000 }] }, true],
+    ["bayar_supplier", { versi: 1, supplier_id: UMUM, tempat: "rekening", jumlah: 5000, alokasi: [{ pembelian_id: UMUM, jumlah: 4000 }] }, false],
+    ["bayar_supplier", { versi: 1, supplier_id: UMUM, tempat: "rekening", jumlah: 0 }, false],
+    ["bayar_supplier", { versi: 1, supplier_id: UMUM, tempat: "laci", jumlah: 0,
+      kredit: [{ dari: { pembelian_id: UMUM }, ke: { pembagian_ongkir_id: UMUM }, jumlah: 5 }] }, true],
+    ["bayar_supplier", { versi: 1, supplier_id: UMUM, tempat: "rekening", jumlah: 10,
+      alokasi: [{ pembelian_id: UMUM, jumlah: 5 }, { pembelian_id: UMUM, jumlah: 5 }] }, false],
+    ["batalkan_pembayaran_supplier", { versi: 1, pembayaran_supplier_id: UMUM, alasan: "Salah", persetujuan_id: UMUM }, true],
+    ["batalkan_pembayaran_supplier", { versi: 1, pembayaran_supplier_id: UMUM, alasan: "Salah", persetujuan_id: UMUM, tarik: [] }, false],
+    ["putuskan_ppn_masukan", { versi: 1, pembelian_id: UMUM, jenis: "dikreditkan", alasan: "Konsultan" }, true],
+    ["putuskan_ppn_masukan", { versi: 1, pembelian_id: UMUM, jenis: "pembalikan", alasan: "Konsultan" }, false],
+    ["putuskan_ppn_masukan", { versi: 1, pembelian_id: UMUM, jenis: "dikreditkan" }, false],
+    // [rev 3.8] the purchase approval kinds
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "batalkan_pembelian", alasan: "x", rujukan_id: UMUM, rincian: {} }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "batalkan_pembelian", alasan: "x", rincian: {} }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "batalkan_pembelian", alasan: "x", rujukan_id: UMUM, nota_id: UMUM, rincian: {} }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "koreksi_pembelian", alasan: "x", rujukan_id: UMUM, rincian: { pengganti: { total_tampil: 5 } } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "pembelian", alasan: "x", rincian: { total_tampil: 5 } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "pembelian", alasan: "x", rujukan_id: UMUM, rincian: { total_tampil: 5 } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "bayar_supplier", alasan: "x", rincian: { total_tampil: 5 } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "pembagian_ongkir", alasan: "x", rincian: { jumlah: 5 } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "pembagian_ongkir", alasan: "x", rincian: null }, false],
+  ] as const)("%s %j: zod and the database agree", async (aksiNama, m0, boleh) => {
+    const m = isi(m0);
+    const sql = await aksi(k, PEMILIK, CV, aksiNama, m);
+    expect([MUATAN[aksiNama]!.safeParse(m).success, !bentuk.includes(sql.kode)], `${sql.kode} ${JSON.stringify(sql.rincian)}`).toEqual([boleh, boleh]);
+  });
+});
+
 describe("cetak.ts: the printed layout", () => {
   it("formats money and quantities the Indonesian way", () => {
     expect([rupiah(0), rupiah(1500), rupiah(1234567), rupiah(-20000)]).toEqual(["0", "1.500", "1.234.567", "-20.000"]);
