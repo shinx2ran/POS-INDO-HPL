@@ -12,6 +12,7 @@ Disiapkan 5 Desember 2026 (diperbarui 7 Desember 2026) oleh pembuat aplikasi kas
 - Ada toko kedua atas NPWP pribadi pemilik. Toko ini hanya menjual barang dari supplier non-PKP (wall panel dan plafon PVC). Rencananya non-PKP, nota tanpa PPN.
 - Toko sekarang memakai aplikasi kasir lain (selanjutnya disebut "aplikasi kasir lama"). Aplikasi kasir baru menggantikannya mulai Januari 2027: satu aplikasi untuk kedua toko, dengan dua pembukuan terpisah (CV dan NPWP pribadi pemilik).
 - Setelah CV menjadi PKP, semua harga di rak dan di nota CV **sudah termasuk PPN**. PPN dihitung 12% x 11/12 x Harga Jual, yaitu harga sebelum PPN (PMK 131/2024).
+- Sebagian barang dibeli dalam kemasan besar lalu dikemas ulang di toko dan dijual eceran dalam kemasan kecil, misalnya sekrup yang dibeli per dus dan dijual per bungkus. Anggapan pembuat aplikasi: PPN-nya diperlakukan sama seperti barang lain, yaitu PPN masukan atas pembelian per dus dan PPN keluaran atas penjualan per bungkus, dengan harga per bungkus yang sudah termasuk PPN. Mohon dikoreksi kalau keliru.
 - Ada dua jenis nota di aplikasi. **Nota eceran**: untuk konsumen akhir, tanpa identitas pembeli, berfungsi sebagai faktur pajak eceran dan dilaporkan digunggung. **Nota Faktur pajak**: untuk pembeli yang perlu faktur pajak; toko tetap mencetak nota, dan faktur pajaknya dibuat di Coretax dengan identitas pembeli.
 - **Koreksi** berarti nota yang salah diganti dengan nota baru, disebut **nota pengganti** (nota yang salah tetap tersimpan dengan status "diganti"). **Pembatalan** berarti penjualan batal seluruhnya.
 - Nota yang sudah disimpan **tidak bisa diubah atau dihapus**. Karena itu aturan hitung harus sudah benar sejak nota pertama.
@@ -135,7 +136,7 @@ Jawaban kelompok ini menentukan isi file faktur yang dibuat aplikasi untuk diimp
 **18. Penjualan eceran (digunggung) di SPT Masa PPN: satu baris per nota, atau satu baris untuk sebulan?**
 Anggapan sementara: aplikasi bisa membuat keduanya.
 
-**19. Kode satuan DJP untuk batang, keping, kaleng dan dus, serta kode barang untuk kategori utama (HPL, plywood, PVC board, lem, hardware).**
+**19. Kode satuan DJP untuk batang, keping, kaleng, dus dan bungkus, serta kode barang untuk kategori utama (HPL, plywood, PVC board, lem, hardware).**
 Anggapan sementara: dikosongkan dulu.
 
 **20. Pembeli yang fakturnya memakai NIK kabarnya tidak bisa membuat nota retur di Coretax. Apakah sebaiknya pelanggan faktur didaftarkan dengan NPWP 16 digit kalau punya?**
