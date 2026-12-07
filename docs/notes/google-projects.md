@@ -32,3 +32,7 @@ Rules set on the organization (v1 list): compute.restrictProtocolForwardingCreat
 ### Follow-up check (H), 7 Dec 2026
 
 orgpolicy.googleapis.com switched on in the practice project (read-only use). Effective on both projects: iam.managed.allowedPolicyMembers, iam.managed.disableServiceAccountKeyCreation and run.managed.requireInvokerIam all `enforce: false`. Rules set on the organization (v2 list, all kinds) are the same six as the v1 list. Outcome: no rule to reset; Part B/C go ahead unchanged; a @gmail.com second owner is not blocked; public invoker for the count-link function is not blocked. Still to handle in the pipeline: iam.automaticIamGrantsForDefaultServiceAccounts (grant the compute default service account what the functions build needs).
+
+## Job 2 finished, 7 Dec 2026
+
+Part A (web app `kasir`, Email/Password) done in both projects. Part B (practice) B3–B12 done. Part C (production) C2–C10 done; C10 showed: For production, kasir-toko-ih, 41718680462, Deploy account found, Provider ACTIVE, Rule containing repository_owner_id '6465917', repository_id '1484585802', event_name 'workflow_dispatch' and ending in run_attempt == '1'. Part E not done (blocked by iam.disableServiceAccountKeyCreation, and not needed).
