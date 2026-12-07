@@ -1,0 +1,269 @@
+-- 0990_periksa.sql: periksa_aturan(p_lingkungan) (spec 2.5, 1.5, 4.1, Appendix B). Applied last; terapkan-sql
+-- runs it at the end of every run and rolls the whole run back when ok is false. tools/periksa.mjs prints it.
+-- Returns jsonb {ok boolean, hilang text[]}; each entry of hilang names one missing or wrong thing:
+--   tabel:<t>                 a table of 2.3 is missing
+--   pemicu:<name>             a guard / row-rule trigger is missing, disabled, or not the expected definition
+--   daftar_penjaga:<t>        _daftar_penjaga() (0030) and the literal table list below disagree
+--   fungsi:<signature>        a function of Appendix B is missing
+--   indeks:<name>             a unique index (indexName of 2.3) or a 2.4 index is missing
+--   indeks_beda:<name>        a 2.4 index exists with another definition (pg_get_indexdef differs)
+--   baris:pelanggan_umum      the built-in customer Umum (0900) is missing
+--   hak:<role>:<signature>    a function is executable by PUBLIC or by a role beyond 4.1's allowlist
+--   hak_kurang:<role>:<sig>   an allowlisted function is not executable by the writer role
+--   lingkungan:<...>          an unknown p_lingkungan, or _jalankan_aksi_pada present on produksi
+-- The expected names are literal arrays here (2.5), so a reconcile that removes something cannot also
+-- remove the expectation.
+--
+-- Scope of this build (tables-and-rules milestone). Checked now: the 46 tables, every guard and row-rule
+-- trigger, the functions that exist after this milestone, the 39 unique indexes, the 33 indexes of 2.4
+-- with their exact text, the Umum row, the privileges of every function, and the produksi rule for
+-- _jalankan_aksi_pada. Added by the milestones that create them (each adds its names here):
+--   * the trigger permintaan_aksi_a_proses (route B, 0300_amplop.sql);
+--   * the envelope and helper functions of Appendix B (_proses_aksi, jalankan_aksi*, _m_uuid, _m_uang,
+--     _m_int, _m_qty, _m_teks, _m_pilihan, _m_bool, _m_versi, _catat_galat, _audit, the 0200 helpers,
+--     the bodies and public entries, pasang_awal);
+--   * on lokal / latihan, "_jalankan_aksi_pada exists" (db/latihan/9000_waktu_uji.sql). Its owner-only
+--     right is already covered by the privilege check below, which refuses any grant beyond 4.1.
+--
+-- [Builder decision] Privileges are checked for every role of 4.1 that exists on the server: the writer
+-- firebasewriter_posdb_public or its local stand-in pos_penulis_uji (10.2), the reader
+-- firebasereader_posdb_public, and pos_peran_fungsi. Extension functions (uuid-ossp) are outside the
+-- check, as in 0980_hak.sql (the reason is there).
+-- Re-runnable: CREATE OR REPLACE FUNCTION; its own EXECUTE right is revoked at the end of this file,
+-- because 0980 runs before this file creates or replaces it.
+
+CREATE OR REPLACE FUNCTION periksa_aturan(p_lingkungan text) RETURNS jsonb
+LANGUAGE plpgsql STABLE SET search_path = public, pg_temp AS $$
+DECLARE
+  -- the 46 tables of 2.3 (45 managed + rahasia_pengguna)
+  c_tabel CONSTANT text[] := ARRAY[
+    'toko', 'pengaturan_pajak', 'pengguna', 'keanggotaan_toko', 'rahasia_pengguna', 'penghitung_nota',
+    'barang', 'barang_toqoo', 'satuan_jual', 'harga', 'pelanggan', 'syarat_pelanggan_toko',
+    'piutang_awal', 'nota', 'baris_nota', 'pembayaran', 'kejadian_nota', 'nota_ditahan',
+    'lapisan_stok', 'mutasi_stok', 'sesi_kas', 'mutasi_uang', 'permintaan_aksi', 'permintaan_persetujuan',
+    'log_audit', 'daftar_galat', 'antrian_cetak', 'batch_saldo_awal', 'supplier', 'syarat_supplier_toko',
+    'pembelian', 'baris_pembelian', 'faktur_masukan', 'pembagian_ongkir', 'baris_pembagian_ongkir', 'penyelesaian_stok',
+    'pembayaran_supplier', 'alokasi_utang_supplier', 'stok_opname', 'kejadian_opname', 'tautan_hitung', 'baris_hitung',
+    'hasil_opname', 'kategori_biaya', 'kategori_mutasi_uang', 'keputusan_ppn_masukan'];
+  -- tables without row rules (no <t>_cek trigger): rahasia_pengguna has its own CHECK (2.3.5)
+  c_tanpa_cek CONSTANT text[] := ARRAY['rahasia_pengguna'];
+  -- Appendix B functions that exist after this milestone (later milestones add theirs)
+  c_fungsi CONSTANT text[] := ARRAY[
+    'tanggal_wib(timestamp with time zone)', 'bagi_bulat(numeric,numeric)', 'pesan_kode(text)',
+    '_tolak(text,jsonb,text)', '_kode_dari_sqlstate(text)', '_jsonb_aman(text)',
+    '_muatan_stub(jsonb)', '_m_uuid_aman(jsonb,text)', '_iso(timestamp with time zone)',
+    '_nama_kunci(text)', 'pecah_ppn(bigint,jsonb)', 'bagi_proporsional(bigint,numeric[])',
+    'hitung_nota(jsonb)', 'hitung_pembelian(jsonb)', '_daftar_penjaga()',
+    '_penjaga()', '_tanpa_truncate()', 'periksa_aturan(text)'];
+  -- every indexName of 2.3 (the @unique indexes of schema.gql, created by SQL Connect)
+  c_uidx CONSTANT text[] := ARRAY[
+    'barang_kode_kunci_uidx', 'baris_hitung_tautan_no_uidx', 'baris_nota_nota_no_uidx',
+    'baris_pembagian_ongkir_uidx', 'baris_pembelian_lapisan_uidx', 'baris_pembelian_pembelian_no_uidx',
+    'batch_saldo_awal_toko_jenis_nomor_uidx', 'harga_satuan_tingkat_dibuat_uidx', 'hasil_opname_opname_barang_uidx',
+    'kategori_biaya_toko_nama_uidx', 'kejadian_nota_nota_akhir_uidx', 'kejadian_opname_akhir_uidx',
+    'keputusan_ppn_masukan_membalik_uidx', 'mutasi_stok_membalik_uidx', 'nota_mengganti_nota_uidx',
+    'nota_toko_keranjang_uidx', 'nota_toko_kunci_uidx', 'nota_toko_nomor_uidx',
+    'nota_toko_tanggal_urut_uidx', 'pelanggan_kode_kunci_uidx', 'pelanggan_nama_toqoo_kunci_uidx',
+    'pembagian_ongkir_membalik_uidx', 'pembagian_ongkir_toko_kunci_uidx', 'pembayaran_supplier_membalik_uidx',
+    'pembelian_membalik_uidx', 'pembelian_mengganti_uidx', 'pembelian_toko_kunci_uidx',
+    'pengaturan_pajak_toko_berlaku_dibuat_uidx', 'penyelesaian_stok_membalik_uidx', 'permintaan_aksi_kunci_tetap_uidx',
+    'permintaan_persetujuan_pakai_uidx', 'permintaan_persetujuan_putusan_uidx', 'piutang_awal_toko_nomor_asal_uidx',
+    'satuan_jual_barang_satuan_uidx', 'sesi_kas_toko_terbuka_uidx', 'supplier_nama_kunci_uidx',
+    'tautan_hitung_kode_hash_uidx', 'toko_awalan_nota_uidx', 'toko_kode_uidx'];
+  -- every index of 2.4 (0050_indeks.sql) and its pg_get_indexdef() text
+  c_indeks CONSTANT text[] := ARRAY[
+    ['alokasi_utang_kas_idx', 'CREATE INDEX alokasi_utang_kas_idx ON public.alokasi_utang_supplier USING btree (mutasi_uang_id) WHERE (mutasi_uang_id IS NOT NULL)'],
+    ['alokasi_utang_ongkir_idx', 'CREATE INDEX alokasi_utang_ongkir_idx ON public.alokasi_utang_supplier USING btree (pembagian_ongkir_id) WHERE (pembagian_ongkir_id IS NOT NULL)'],
+    ['alokasi_utang_pembelian_idx', 'CREATE INDEX alokasi_utang_pembelian_idx ON public.alokasi_utang_supplier USING btree (pembelian_id) WHERE (pembelian_id IS NOT NULL)'],
+    ['antrian_cetak_menunggu_idx', 'CREATE INDEX antrian_cetak_menunggu_idx ON public.antrian_cetak USING btree (toko_id, diminta_pada) WHERE (status = ''menunggu''::text)'],
+    ['baris_hitung_opname_barang_idx', 'CREATE INDEX baris_hitung_opname_barang_idx ON public.baris_hitung USING btree (stok_opname_id, barang_id)'],
+    ['daftar_galat_toko_waktu_idx', 'CREATE INDEX daftar_galat_toko_waktu_idx ON public.daftar_galat USING btree (toko_id, waktu)'],
+    ['kategori_mutasi_uang_mutasi_idx', 'CREATE INDEX kategori_mutasi_uang_mutasi_idx ON public.kategori_mutasi_uang USING btree (mutasi_uang_id, dibuat_pada)'],
+    ['keputusan_ppn_masukan_ongkir_idx', 'CREATE INDEX keputusan_ppn_masukan_ongkir_idx ON public.keputusan_ppn_masukan USING btree (pembagian_ongkir_id, dibuat_pada) WHERE (pembagian_ongkir_id IS NOT NULL)'],
+    ['keputusan_ppn_masukan_pembelian_idx', 'CREATE INDEX keputusan_ppn_masukan_pembelian_idx ON public.keputusan_ppn_masukan USING btree (pembelian_id, dibuat_pada) WHERE (pembelian_id IS NOT NULL)'],
+    ['lapisan_stok_fifo_idx', 'CREATE INDEX lapisan_stok_fifo_idx ON public.lapisan_stok USING btree (barang_id, tanggal_masuk, dibuat_pada, id) WHERE (qty_sisa > (0)::numeric)'],
+    ['log_audit_toko_waktu_idx', 'CREATE INDEX log_audit_toko_waktu_idx ON public.log_audit USING btree (toko_id, waktu)'],
+    ['mutasi_stok_barang_dibuat_idx', 'CREATE INDEX mutasi_stok_barang_dibuat_idx ON public.mutasi_stok USING btree (barang_id, dibuat_pada)'],
+    ['mutasi_stok_barang_qty_idx', 'CREATE INDEX mutasi_stok_barang_qty_idx ON public.mutasi_stok USING btree (barang_id) INCLUDE (qty)'],
+    ['mutasi_stok_barang_tanggal_idx', 'CREATE INDEX mutasi_stok_barang_tanggal_idx ON public.mutasi_stok USING btree (barang_id, tanggal) INCLUDE (qty, nilai)'],
+    ['mutasi_stok_barang_waktu_idx', 'CREATE INDEX mutasi_stok_barang_waktu_idx ON public.mutasi_stok USING btree (barang_id, waktu) INCLUDE (qty)'],
+    ['mutasi_stok_lapisan_idx', 'CREATE INDEX mutasi_stok_lapisan_idx ON public.mutasi_stok USING btree (lapisan_stok_id) WHERE ((lapisan_stok_id IS NOT NULL) AND (qty < (0)::numeric))'],
+    ['mutasi_stok_membalik_idx', 'CREATE INDEX mutasi_stok_membalik_idx ON public.mutasi_stok USING btree (membalik_mutasi_id) WHERE (membalik_mutasi_id IS NOT NULL)'],
+    ['mutasi_stok_terbuka_idx', 'CREATE INDEX mutasi_stok_terbuka_idx ON public.mutasi_stok USING btree (toko_id, barang_id) WHERE terbuka'],
+    ['mutasi_stok_terbuka_waktu_idx', 'CREATE INDEX mutasi_stok_terbuka_waktu_idx ON public.mutasi_stok USING btree (barang_id, waktu, id) WHERE (terbuka AND (qty < (0)::numeric))'],
+    ['mutasi_uang_toko_tanggal_idx', 'CREATE INDEX mutasi_uang_toko_tanggal_idx ON public.mutasi_uang USING btree (toko_id, tanggal)'],
+    ['nota_pelanggan_toko_idx', 'CREATE INDEX nota_pelanggan_toko_idx ON public.nota USING btree (pelanggan_id, toko_id)'],
+    ['nota_toko_tanggal_idx', 'CREATE INDEX nota_toko_tanggal_idx ON public.nota USING btree (toko_id, tanggal)'],
+    ['pembagian_ongkir_supplier_nomor_idx', 'CREATE INDEX pembagian_ongkir_supplier_nomor_idx ON public.pembagian_ongkir USING btree (supplier_id, nomor_tagihan)'],
+    ['pembayaran_nota_jenis_idx', 'CREATE INDEX pembayaran_nota_jenis_idx ON public.pembayaran USING btree (nota_id, jenis)'],
+    ['pembayaran_piutang_awal_idx', 'CREATE INDEX pembayaran_piutang_awal_idx ON public.pembayaran USING btree (piutang_awal_id) WHERE (piutang_awal_id IS NOT NULL)'],
+    ['pembelian_supplier_nomor_idx', 'CREATE INDEX pembelian_supplier_nomor_idx ON public.pembelian USING btree (supplier_id, nomor_nota_kunci)'],
+    ['pembelian_toko_supplier_nomor_idx', 'CREATE INDEX pembelian_toko_supplier_nomor_idx ON public.pembelian USING btree (toko_id, supplier_id, nomor_nota_kunci)'],
+    ['penyelesaian_stok_barang_tanggal_idx', 'CREATE INDEX penyelesaian_stok_barang_tanggal_idx ON public.penyelesaian_stok USING btree (barang_id, tanggal)'],
+    ['penyelesaian_stok_lapisan_idx', 'CREATE INDEX penyelesaian_stok_lapisan_idx ON public.penyelesaian_stok USING btree (lapisan_stok_id, mutasi_stok_id)'],
+    ['penyelesaian_stok_mutasi_idx', 'CREATE INDEX penyelesaian_stok_mutasi_idx ON public.penyelesaian_stok USING btree (mutasi_stok_id) WHERE (mutasi_stok_id IS NOT NULL)'],
+    ['permintaan_aksi_kunci_idx', 'CREATE INDEX permintaan_aksi_kunci_idx ON public.permintaan_aksi USING btree (kunci)'],
+    ['permintaan_aksi_toko_waktu_idx', 'CREATE INDEX permintaan_aksi_toko_waktu_idx ON public.permintaan_aksi USING btree (toko_id, dibuat_pada)'],
+    ['piutang_awal_pelanggan_idx', 'CREATE INDEX piutang_awal_pelanggan_idx ON public.piutang_awal USING btree (pelanggan_id, toko_id)']];
+  -- 4.1 "Privileges" item 2: the writer's allowlist (by name)
+  c_izin_penulis CONSTANT text[] := ARRAY[
+    'jalankan_aksi', 'jalankan_aksi_server', 'tanggal_wib', 'bagi_bulat', '_saldo_tempo', '_iso',
+    '_sisa_utang', '_sisa_terbuka', '_stok_pada', '_biaya_terakhir', '_baris_hitung_berlaku',
+    '_nilai_fifo_pratinjau', '_status_opname', '_kredit_ppn_efektif'];
+  c_penulis CONSTANT text[] := ARRAY['firebasewriter_posdb_public', 'pos_penulis_uji'];
+  c_pembaca CONSTANT text[] := ARRAY['firebasereader_posdb_public'];
+  c_umum    CONSTANT uuid := '00000000-0000-0000-0000-000000000001';
+
+  v_hilang  text[] := '{}';
+  v_t       text;
+  v_rel     regclass;
+  v_nama    text;
+  v_def     text;
+  v_peran   text;
+  v_ada     boolean;
+  v_penjaga oid := to_regprocedure('_penjaga()');
+  v_trunc   oid := to_regprocedure('_tanpa_truncate()');
+  v_daftar  boolean := to_regprocedure('_daftar_penjaga()') IS NOT NULL;
+  v_harap   record;
+  v_arg     text[];
+  v_pasang  text[];
+  f         record;
+BEGIN
+  IF p_lingkungan IS NULL OR p_lingkungan NOT IN ('lokal', 'latihan', 'produksi') THEN
+    RETURN jsonb_build_object('ok', false, 'hilang', to_jsonb(ARRAY['lingkungan:' || coalesce(p_lingkungan, 'NULL')]));
+  END IF;
+
+  -- tables and their triggers (2.5): <t>_penjaga BEFORE INSERT OR UPDATE OR DELETE FOR EACH ROW (tgtype
+  -- 31) with the arguments of _daftar_penjaga(); <t>_tanpa_truncate BEFORE TRUNCATE FOR EACH STATEMENT
+  -- (34); <t>_cek BEFORE INSERT OR UPDATE FOR EACH ROW (23) running _cek_<t>(); all enabled ('O').
+  FOREACH v_t IN ARRAY c_tabel LOOP
+    v_rel := to_regclass(format('public.%I', v_t));
+    IF v_rel IS NULL THEN
+      v_hilang := v_hilang || ('tabel:' || v_t);
+      CONTINUE;
+    END IF;
+
+    v_harap := NULL;
+    IF v_daftar THEN
+      SELECT d.kebijakan, coalesce(d.kolom, '') AS kolom INTO v_harap FROM _daftar_penjaga() d WHERE d.tabel = v_t;
+      IF NOT FOUND THEN v_hilang := v_hilang || ('daftar_penjaga:' || v_t); END IF;
+    END IF;
+    SELECT string_to_array(encode(g.tgargs, 'escape'), '\000') INTO v_arg
+      FROM pg_trigger g
+     WHERE g.tgrelid = v_rel AND g.tgname = v_t || '_penjaga' AND g.tgenabled = 'O'
+       AND g.tgtype = 31 AND g.tgfoid = v_penjaga AND g.tgnargs = 2;
+    IF NOT FOUND OR (v_harap.kebijakan IS NOT NULL
+                     AND (v_arg[1] IS DISTINCT FROM v_harap.kebijakan OR v_arg[2] IS DISTINCT FROM v_harap.kolom)) THEN
+      v_hilang := v_hilang || ('pemicu:' || v_t || '_penjaga');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger g
+                    WHERE g.tgrelid = v_rel AND g.tgname = v_t || '_tanpa_truncate' AND g.tgenabled = 'O'
+                      AND g.tgtype = 34 AND g.tgfoid = v_trunc) THEN
+      v_hilang := v_hilang || ('pemicu:' || v_t || '_tanpa_truncate');
+    END IF;
+    IF NOT (v_t = ANY (c_tanpa_cek)) AND NOT EXISTS (
+         SELECT 1 FROM pg_trigger g
+          WHERE g.tgrelid = v_rel AND g.tgname = v_t || '_cek' AND g.tgenabled = 'O' AND g.tgtype = 23
+            AND g.tgfoid = to_regprocedure(format('%I()', '_cek_' || v_t))) THEN
+      v_hilang := v_hilang || ('pemicu:' || v_t || '_cek');
+    END IF;
+  END LOOP;
+
+  -- _daftar_penjaga() names no table outside the literal list
+  IF v_daftar THEN
+    FOR v_t IN SELECT d.tabel FROM _daftar_penjaga() d WHERE NOT (d.tabel = ANY (c_tabel)) ORDER BY 1 LOOP
+      v_hilang := v_hilang || ('daftar_penjaga:' || v_t);
+    END LOOP;
+  END IF;
+
+  -- functions (Appendix B, this milestone's part), and one _cek_<t>() per table with rules
+  FOREACH v_nama IN ARRAY c_fungsi LOOP
+    IF to_regprocedure(v_nama) IS NULL THEN v_hilang := v_hilang || ('fungsi:' || v_nama); END IF;
+  END LOOP;
+  FOREACH v_t IN ARRAY c_tabel LOOP
+    IF NOT (v_t = ANY (c_tanpa_cek)) AND to_regprocedure(format('%I()', '_cek_' || v_t)) IS NULL THEN
+      v_hilang := v_hilang || ('fungsi:_cek_' || v_t || '()');
+    END IF;
+  END LOOP;
+
+  -- unique indexes (2.3 indexName)
+  FOREACH v_nama IN ARRAY c_uidx LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+                    WHERE c.relname = v_nama AND c.relnamespace = 'public'::regnamespace AND i.indisunique) THEN
+      v_hilang := v_hilang || ('indeks:' || v_nama);
+    END IF;
+  END LOOP;
+
+  -- 2.4 indexes, with their exact definition
+  FOREACH v_pasang SLICE 1 IN ARRAY c_indeks LOOP
+    SELECT pg_get_indexdef(c.oid) INTO v_def
+      FROM pg_class c WHERE c.relname = v_pasang[1] AND c.relnamespace = 'public'::regnamespace AND c.relkind = 'i';
+    IF NOT FOUND THEN
+      v_hilang := v_hilang || ('indeks:' || v_pasang[1]);
+    ELSIF v_def IS DISTINCT FROM v_pasang[2] THEN
+      v_hilang := v_hilang || ('indeks_beda:' || v_pasang[1]);
+    END IF;
+  END LOOP;
+
+  -- the built-in customer Umum (0900_isi_awal.sql)
+  IF to_regclass('public.pelanggan') IS NOT NULL THEN
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM pelanggan WHERE id = $1 AND kode = ''UMUM'' AND jenis = ''umum'')'
+       INTO v_ada USING c_umum;
+    IF NOT v_ada THEN v_hilang := v_hilang || 'baris:pelanggan_umum'::text; END IF;
+  END IF;
+
+  -- privileges (4.1): PUBLIC nothing; the writer exactly the allowlist; the reader nothing;
+  -- pos_peran_fungsi only jalankan_aksi
+  FOR f IN
+    SELECT p.oid, p.oid::regprocedure::text AS sig, p.proname
+      FROM pg_proc p
+     WHERE p.pronamespace = 'public'::regnamespace
+       AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                        WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+     ORDER BY 2
+  LOOP
+    IF has_function_privilege('public', f.oid, 'EXECUTE') THEN
+      v_hilang := v_hilang || ('hak:PUBLIC:' || f.sig);
+    END IF;
+    FOREACH v_peran IN ARRAY c_penulis LOOP
+      CONTINUE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_peran);
+      v_ada := has_function_privilege(v_peran, f.oid, 'EXECUTE');
+      IF v_ada AND NOT (f.proname = ANY (c_izin_penulis)) THEN
+        v_hilang := v_hilang || ('hak:' || v_peran || ':' || f.sig);
+      ELSIF NOT v_ada AND f.proname = ANY (c_izin_penulis) THEN
+        v_hilang := v_hilang || ('hak_kurang:' || v_peran || ':' || f.sig);
+      END IF;
+    END LOOP;
+    FOREACH v_peran IN ARRAY c_pembaca LOOP
+      CONTINUE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_peran);
+      IF has_function_privilege(v_peran, f.oid, 'EXECUTE') THEN
+        v_hilang := v_hilang || ('hak:' || v_peran || ':' || f.sig);
+      END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pos_peran_fungsi')
+       AND has_function_privilege('pos_peran_fungsi', f.oid, 'EXECUTE')
+       AND f.sig <> 'jalankan_aksi(text,text,uuid,uuid,jsonb)' THEN
+      v_hilang := v_hilang || ('hak:pos_peran_fungsi:' || f.sig);
+    END IF;
+  END LOOP;
+
+  -- environment (1.5, 9): the time-shifted entry never exists on produksi
+  IF p_lingkungan = 'produksi'
+     AND EXISTS (SELECT 1 FROM pg_proc p WHERE p.proname = '_jalankan_aksi_pada' AND p.pronamespace = 'public'::regnamespace) THEN
+    v_hilang := v_hilang || 'lingkungan:produksi:_jalankan_aksi_pada'::text;
+  END IF;
+
+  RETURN jsonb_build_object('ok', cardinality(v_hilang) = 0, 'hilang', to_jsonb(v_hilang));
+END $$;
+
+-- Owner only (4.1 item 5). 0980 ran before this file, so the right is set here.
+DO $$
+DECLARE v_peran text;
+BEGIN
+  REVOKE ALL ON FUNCTION periksa_aturan(text) FROM PUBLIC;
+  FOREACH v_peran IN ARRAY ARRAY['firebasewriter_posdb_public', 'pos_penulis_uji', 'firebasereader_posdb_public', 'pos_peran_fungsi'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_peran) THEN
+      EXECUTE format('REVOKE ALL ON FUNCTION periksa_aturan(text) FROM %I', v_peran);
+    END IF;
+  END LOOP;
+END $$;
