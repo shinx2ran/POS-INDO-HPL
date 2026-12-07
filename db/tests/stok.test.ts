@@ -1,6 +1,6 @@
 // sesuaikan_stok (spec 4.5 row, 4.7; 10.2 opname.test.ts "sesuaikan_stok (in base units)"): tambah at the
-// newest layer's cost or the owner's cost, kurang by FIFO with an open part below zero, the settlement of sales
-// below zero after a tambah, the retur_toqoo flag, cost shown to pemilik only, every refusal code with nothing
+// newest layer's cost or the owner's cost, kurang by FIFO and never beyond the stock on hand (decision 231), the
+// settlement of sales below zero after a tambah, the retur_toqoo flag, cost shown to pemilik only, every refusal code with nothing
 // written, the penyesuaian_stok approval (asked, decided by pemilik, bound to item, direction and quantity),
 // replay, two connections at once and the two stores apart. Every name and figure here is invented.
 import type pg from "pg";
@@ -9,7 +9,7 @@ import type { DbUji } from "./hitung-bantu.ts";
 import { BRG, CV, KASIR, KONSULTAN, PEMILIK, SENIOR, SJ, TOKO2, W1, aksi, aksiOk, isiUji, kunciBaru } from "./isi-uji.ts";
 import { buatPersetujuan, simpanNota } from "./jual-bantu.ts";
 import { barangBaru } from "./beli-bantu.ts";
-import { identitas, jejakStok, mintaSetuju, muatOk, muatanStok, zodTerima } from "./saldo-bantu.ts";
+import { denganMasaTerkunci, identitas, jejakStok, mintaSetuju, muatOk, muatanStok, zodTerima } from "./saldo-bantu.ts";
 
 let db: DbUji;
 let k: pg.Client;
@@ -32,8 +32,8 @@ afterAll(async () => {
 });
 
 /** The penyesuaian_stok approval for this item, direction and quantity, asked by `uid`, decided by the owner. */
-const setujuStok = (uid: string, barang: string, arah: string, qty: string, opsi = o1, toko = CV) =>
-  mintaSetuju(k, uid, toko, "penyesuaian_stok", { barang_id: barang, arah, qty }, opsi);
+const setujuStok = (uid: string, barang: string, arah: string, qty: string, opsi = o1, toko = CV, lain: Record<string, unknown> = {}) =>
+  mintaSetuju(k, uid, toko, "penyesuaian_stok", { barang_id: barang, arah, qty, ...lain }, opsi);
 const sesuaikan = (uid: string, m: Record<string, unknown>, opsi: { waktu?: string; kunci?: string } = o1, toko = CV) =>
   aksi(k, uid, toko, "sesuaikan_stok", { versi: 1, alasan: "Barang rusak terkena air", ...m }, opsi);
 
@@ -71,7 +71,7 @@ describe("tambah and kurang (4.7)", () => {
   });
 
   it("the owner's tambah at its own cost, flagged retur_toqoo; the answer carries biaya_satuan and nilai", async () => {
-    const s = await setujuStok(PEMILIK, BRG.trip, "tambah", "2", om(2));
+    const s = await setujuStok(PEMILIK, BRG.trip, "tambah", "2", om(2), CV, { retur_toqoo: true });
     const j = await sesuaikan(PEMILIK, { barang_id: BRG.trip, arah: "tambah", qty: "2", biaya_satuan: 120000, retur_toqoo: true,
       persetujuan_id: s }, om(2));
     expect(j.ok, JSON.stringify(j)).toBe(true);
@@ -92,29 +92,37 @@ describe("tambah and kurang (4.7)", () => {
     expect(await identitas(k, BRG.trip)).toMatchObject({ lapis: "5.000", buku_qty: "5.000", terbuka: "0.000", nilai_lapis: 690_000, buku: 690_000 });
   });
 
-  it("kurang below zero: the layers' 5 at their costs, the rest open at the newest layer's cost (STOK_MINUS)", async () => {
+  it("[rev 3.9] kurang beyond the stock on hand is STOK_TIDAK_CUKUP {barang_id, kode, butuh, tersedia}; nothing written (decision 231)", async () => {
+    // the reviewers' case: 5 on hand (3 @150,000 + 2 @120,000), kurang 8 used to leave 3 open, and a later tambah
+    // wrote a settlement (nilai_hpp) with no sale behind it
     const s = await setujuStok(PEMILIK, BRG.trip, "kurang", "8", om(4));
+    const a = await jejakStok(k);
     const j = await sesuaikan(PEMILIK, { barang_id: BRG.trip, arah: "kurang", qty: "8", persetujuan_id: s }, om(4));
+    expect(j).toMatchObject({ ok: false, kode: "STOK_TIDAK_CUKUP",
+      rincian: { barang_id: BRG.trip, kode: "UJI-TRP9", butuh: "8.000", tersedia: "5.000" } });
+    expect(await jejakStok(k)).toEqual(a);
+    expect(await identitas(k, BRG.trip)).toMatchObject({ lapis: "5.000", buku_qty: "5.000", terbuka: "0.000", nilai_lapis: 690_000, buku: 690_000 });
+  });
+
+  it("kurang of exactly the stock on hand empties the layers by FIFO; no open movement, no warning", async () => {
+    const s = await setujuStok(PEMILIK, BRG.trip, "kurang", "5", om(4));
+    const j = await sesuaikan(PEMILIK, { barang_id: BRG.trip, arah: "kurang", qty: "5", persetujuan_id: s }, om(4));
     expect(j.ok, JSON.stringify(j)).toBe(true);
     expect(j.data.mutasi_stok).toEqual([
       { id: expect.any(String), qty: "-3.000", terbuka: false, biaya_satuan: 150000, nilai: -450000 },
       { id: expect.any(String), qty: "-2.000", terbuka: false, biaya_satuan: 120000, nilai: -240000 },
-      { id: expect.any(String), qty: "-3.000", terbuka: true, biaya_satuan: 120000, nilai: -360000 },
     ]);
-    expect(j.peringatan).toEqual([expect.objectContaining({ kode: "STOK_MINUS", rincian: expect.objectContaining({ kurang: "3.000" }) })]);
-    expect(await identitas(k, BRG.trip)).toMatchObject({ lapis: "0.000", buku_qty: "-3.000", terbuka: "3.000", buku: -360_000, nilai_terbuka: 360_000 });
+    expect(j.peringatan).toEqual([]);
+    expect(await identitas(k, BRG.trip)).toMatchObject({ lapis: "0.000", buku_qty: "0.000", terbuka: "0.000", nilai_lapis: 0, buku: 0 });
   });
 
-  it("a tambah settles the open part (4.7): 4 @130,000 covers 3 at +10,000 each; ledger = layers' value after", async () => {
+  it("a tambah with nothing open writes no settlement: 4 @130,000 is a layer worth 520,000", async () => {
     const s = await setujuStok(PEMILIK, BRG.trip, "tambah", "4", om(5));
     const j = await sesuaikan(PEMILIK, { barang_id: BRG.trip, arah: "tambah", qty: "4", biaya_satuan: 130000, persetujuan_id: s }, om(5));
     expect(j.ok, JSON.stringify(j)).toBe(true);
-    expect(j.peringatan).toEqual([expect.objectContaining({ kode: "STOK_MINUS_DISELESAIKAN",
-      rincian: { barang: [{ barang_id: BRG.trip, qty: "3.000", nilai_hpp: 30000 }] } })]);
-    const p = await k.query("SELECT qty::text, biaya_sementara::int, biaya_sebenarnya::int, nilai_hpp::int, nilai_stok::int FROM penyelesaian_stok WHERE barang_id = $1",
-      [BRG.trip]);
-    expect(p.rows).toEqual([{ qty: "3.000", biaya_sementara: 120000, biaya_sebenarnya: 130000, nilai_hpp: 30000, nilai_stok: -30000 }]);
-    expect(await identitas(k, BRG.trip)).toMatchObject({ lapis: "1.000", buku_qty: "1.000", terbuka: "0.000", nilai_lapis: 130_000, buku: 130_000 });
+    expect(j.peringatan).toEqual([]);
+    expect((await k.query("SELECT count(*)::int AS n FROM penyelesaian_stok WHERE barang_id = $1", [BRG.trip])).rows[0].n).toBe(0);
+    expect(await identitas(k, BRG.trip)).toMatchObject({ lapis: "4.000", buku_qty: "4.000", terbuka: "0.000", nilai_lapis: 520_000, buku: 520_000 });
   });
 
   it("a senior's tambah settling a sale below zero: the warning carries no nilai_hpp", async () => {
@@ -123,6 +131,10 @@ describe("tambah and kurang (4.7)", () => {
     const n = await simpanNota(k, KASIR, CV, { baris: [{ barang_id: BRG.kabel, satuan_jual_id: SJ.kabel_meter, qty: "60" }] }, om(6));
     expect(n.ok, JSON.stringify(n)).toBe(true);
     expect(await identitas(k, BRG.kabel)).toMatchObject({ lapis: "0.000", terbuka: "10.000", buku: -70_000 });
+    // [rev 3.9] (decision 231) below zero there is nothing on hand to take: tersedia 0
+    const kr = await setujuStok(SENIOR, BRG.kabel, "kurang", "1", om(7));
+    expect(await sesuaikan(SENIOR, { barang_id: BRG.kabel, arah: "kurang", qty: "1", persetujuan_id: kr }, om(7)))
+      .toMatchObject({ ok: false, kode: "STOK_TIDAK_CUKUP", rincian: { barang_id: BRG.kabel, kode: "UJI-KBL", butuh: "1.000", tersedia: "0.000" } });
     const s = await setujuStok(SENIOR, BRG.kabel, "tambah", "12.5", om(7));
     const j = await sesuaikan(SENIOR, { barang_id: BRG.kabel, arah: "tambah", qty: "12.5", persetujuan_id: s }, om(7));
     expect(j.ok, JSON.stringify(j)).toBe(true);
@@ -197,6 +209,9 @@ describe("refusals: every code, nothing written", () => {
     // decided by a senior (written directly: putuskan_persetujuan refuses it, next test): the use refuses it too
     const olehSenior = await buatPersetujuan(k, "penyesuaian_stok", { diminta: SENIOR, diputuskan: SENIOR, nilai: 0,
       waktu: "2027-01-05T02:50:00.000Z", rincian: m });
+    // [rev 3.9] (decision 229) the retur_toqoo flag is approved too (false when not asked)
+    const tanpaRetur = await setujuStok(SENIOR, BRG.trip, "tambah", "1");
+    const denganRetur = await setujuStok(SENIOR, BRG.trip, "tambah", "1", o1, CV, { retur_toqoo: true });
     // the quantity is compared as a number: "1.0" approves "1"
     const satu = await setujuStok(SENIOR, BRG.trip, "tambah", "1.0");
     const a = await jejakStok(k);
@@ -208,6 +223,10 @@ describe("refusals: every code, nothing written", () => {
     await cek(kabel, { kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "barang_id" } });
     await cek(kurang, { kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "arah" } });
     await cek(dua, { kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "qty" } });
+    expect(await sesuaikan(SENIOR, { ...m, retur_toqoo: true, persetujuan_id: tanpaRetur }))
+      .toMatchObject({ kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "retur_toqoo", nilai: true, disetujui: false } });
+    expect(await sesuaikan(SENIOR, { ...m, persetujuan_id: denganRetur }))
+      .toMatchObject({ kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "retur_toqoo", nilai: false, disetujui: true } });
     await cek(belum, { kode: "PERSETUJUAN_BELUM_DIPUTUSKAN" });
     await cek(tolak, { kode: "PERSETUJUAN_DITOLAK" });
     await cek(basi, { kode: "PERSETUJUAN_KEDALUWARSA" }, { waktu: W1_LEWAT });
@@ -226,12 +245,27 @@ describe("refusals: every code, nothing written", () => {
     expect(await minta({ arah: "tambah", qty: "1" })).toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "rincian.barang_id" } });
     expect(await minta({ barang_id: BRG.trip, arah: "x", qty: "1" })).toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "rincian.arah" } });
     expect(await minta({ barang_id: BRG.trip, arah: "tambah", qty: 1 })).toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "rincian.qty" } });
+    expect(await minta({ barang_id: BRG.trip, arah: "tambah", qty: "1", retur_toqoo: "ya" }))
+      .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "rincian.retur_toqoo" } });
+    expect(await minta({ barang_id: BRG.trip, arah: "kurang", qty: "1", retur_toqoo: true }))
+      .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "rincian.retur_toqoo" } });
     expect(await minta({ barang_id: BRG.trip, arah: "tambah", qty: "1" }, { nota_id: kunciBaru() }))
       .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "nota_id" } });
     const j = await minta({ barang_id: BRG.trip, arah: "tambah", qty: "1" });
     expect(j.data.permintaan_persetujuan).toMatchObject({ jenis_aksi: "penyesuaian_stok", nilai_banding: 0, nilai_selisih: null });
+    // the flag is stored in canonical form: false when not asked
+    const r = await k.query("SELECT rincian FROM permintaan_persetujuan WHERE id = $1", [j.data.permintaan_persetujuan.id]);
+    expect(r.rows[0].rincian).toEqual({ barang_id: BRG.trip, arah: "tambah", qty: "1", retur_toqoo: false });
     expect(await aksi(k, SENIOR, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: j.data.permintaan_persetujuan.id,
       keputusan: "disetujui", cara: "pin_di_kasir" }, o1)).toMatchObject({ kode: "PERSETUJUAN_SENDIRI_DILARANG", rincian: { jenis_aksi: "penyesuaian_stok" } });
+  });
+});
+
+describe("[rev 3.9] the month lock hook (4.6)", () => {
+  it("sesuaikan_stok calls _cek_masa_terbuka(toko, ctx.tanggal) after the store lock", async () => {
+    const s = await setujuStok(SENIOR, BRG.trip, "tambah", "1");
+    const j = await denganMasaTerkunci(k, () => sesuaikan(SENIOR, { barang_id: BRG.trip, arah: "tambah", qty: "1", persetujuan_id: s }));
+    expect(j).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "masa_uji", toko_id: CV, tanggal: "2027-01-05" } });
   });
 });
 

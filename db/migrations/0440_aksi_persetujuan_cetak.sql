@@ -59,6 +59,8 @@
 --   nomor_kertas, tanggal_kertas  (nota_kertas) equal to the request's rincian.nomor_kertas / tanggal_kertas
 --                  {kolom, nilai, disetujui}: an approval of one paper nota never enters another number or date;
 --   barang_id, arah, qty  (penyesuaian_stok) equal to the request's rincian (qty compared as numbers);
+--   retur_toqoo    [rev 3.9] (penyesuaian_stok) equal to the request's rincian.retur_toqoo (false when the request
+--                  has none): an approval of a plain tambah never posts a Toqoo return, nor the other way round;
 --   oleh_pemilik   (penyesuaian_stok) the decider must be pemilik of this store at use, else
 --                  PERSETUJUAN_SENDIRI_DILARANG {jenis_aksi, diputuskan_oleh} (4.5: "the approval must be
 --                  decided by pemilik"; putuskan_persetujuan refuses any other approver, this is the last guard).
@@ -175,6 +177,10 @@ BEGIN
                                                                   THEN (v_m.rincian ->> 'qty')::numeric END, false) THEN
     PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'qty', 'nilai', v_c -> 'qty',
       'disetujui', v_m.rincian -> 'qty'));
+  END IF;
+  IF v_c ? 'retur_toqoo' AND (v_c -> 'retur_toqoo') IS DISTINCT FROM coalesce(v_m.rincian -> 'retur_toqoo', 'false'::jsonb) THEN
+    PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'retur_toqoo', 'nilai', v_c -> 'retur_toqoo',
+      'disetujui', coalesce(v_m.rincian -> 'retur_toqoo', 'false'::jsonb)));
   END IF;
   IF coalesce((v_c ->> 'oleh_pemilik')::boolean, false) AND _peran_di(v_p.diputuskan_oleh, v_toko) IS DISTINCT FROM 'pemilik' THEN
     PERFORM _tolak('PERSETUJUAN_SENDIRI_DILARANG', v_r || jsonb_build_object('jenis_aksi', v_m.jenis_aksi,
@@ -307,7 +313,8 @@ END $$;
 --                     total, the senior limit of 4.5), nomor_kertas (1..40, trimmed), tanggal_kertas (a date),
 --                     kunci_perangkat (the simpan_nota_kertas key) and pelanggan_id (null = Pelanggan umum),
 --                     all compared at use;
---   penyesuaian_stok  no nota_id; rincian barang_id, arah ('tambah'|'kurang'), qty (base units, as _m_qty);
+--   penyesuaian_stok  no nota_id; rincian barang_id, arah ('tambah'|'kurang'), qty (base units, as _m_qty),
+--                     [rev 3.9] retur_toqoo (a boolean, stored false when absent; true only with tambah);
 --                     nilai_banding 0 (only pemilik decides it; cost stays with the owner); compared at use.
 -- [Builder decision] A Koreksi or Batalkan of a nota that has already ended is refused NOTA_SUDAH_BERAKHIR
 -- here too (the use would refuse it anyway). A blank alasan is ALASAN_WAJIB. No store lock: the row is new
@@ -385,7 +392,11 @@ BEGIN
     WHEN 'penyesuaian_stok' THEN
       v_r := v_r || jsonb_build_object('barang_id', _m_uuid(v_r, 'barang_id', true, 'rincian.barang_id'),
         'arah', _m_pilihan(v_r, 'arah', true, 'rincian.arah', ARRAY['tambah', 'kurang']),
-        'qty', _m_qty(v_r, 'qty', 'rincian.qty')::text);
+        'qty', _m_qty(v_r, 'qty', 'rincian.qty')::text,
+        'retur_toqoo', _m_bool(v_r, 'retur_toqoo', 'rincian.retur_toqoo', false));
+      IF (v_r ->> 'retur_toqoo')::boolean AND v_r ->> 'arah' <> 'tambah' THEN
+        PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'rincian.retur_toqoo'));
+      END IF;
     ELSE NULL;
   END CASE;
   -- [rev 3.7] the cart it is asked for: its save key and its customer, stored in canonical form (decision 182)

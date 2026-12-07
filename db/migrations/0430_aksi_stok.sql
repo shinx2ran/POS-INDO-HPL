@@ -21,16 +21,18 @@
 -- retur_toqoo (default false), persetujuan_id}, qty in base units.
 -- [Builder decision] persetujuan_id is required of every caller, pemilik included (as Koreksi and Batalkan:
 -- every adjustment carries an approval row and shows in the closing). The approval is of kind
--- penyesuaian_stok; its rincian {barang_id, arah, qty} is compared with the payload at use
--- (_pakai_persetujuan keys barang_id, arah, qty) and its decider must be pemilik of the store at use (key
--- oleh_pemilik); nilai_banding is 0 (the senior limit never applies: only pemilik decides this kind, and the
+-- penyesuaian_stok; its rincian {barang_id, arah, qty, retur_toqoo} is compared with the payload at use
+-- (_pakai_persetujuan keys barang_id, arah, qty, retur_toqoo [rev 3.9]) and its decider must be pemilik of the
+-- store at use (key oleh_pemilik); nilai_banding is 0 (the senior limit never applies: only pemilik decides this kind, and the
 -- value is cost, which a senior does not see).
 -- [Builder decision] biaya_satuan sent by a kasir_senior is PERAN_TIDAK_BOLEH {kolom: 'biaya_satuan'} (also
 -- with kurang); sent by pemilik with kurang it is MUATAN_TIDAK_VALID {kolom: 'biaya_satuan'}; retur_toqoo
 -- true with kurang is MUATAN_TIDAK_VALID {kolom: 'retur_toqoo'}. A blank alasan is ALASAN_WAJIB.
--- [Builder decision] kurang below the stock takes what the layers hold and leaves the rest as an open
--- movement at the provisional cost (_ambil_stok_fifo, STOK_MINUS warning), as every other outflow does; the
--- store's stok_minus 'blokir' setting is about sales (5.3 step 15) and is not read here.
+-- [rev 3.9] (decision 231) An adjustment never goes below zero: a kurang above the stock on hand (Σ of the
+-- item's layers' qty_sisa; 0 when it is already below zero) is STOK_TIDAK_CUKUP {barang_id, kode, butuh,
+-- tersedia}, whatever the store's stok_minus setting, so an adjustment never writes an open movement (an open
+-- part settled later would book HPP with no sale behind it). Missing goods beyond the stock are a stock count.
+-- [rev 3.9] (decision 236) _cek_masa_terbuka(toko, ctx.tanggal) after the store lock (4.6; a no-op until Phase 3).
 -- [Builder decision] The answer's movements carry biaya_satuan and nilai, and the STOK_MINUS_DISELESAIKAN
 -- warning its nilai_hpp, only when the caller is pemilik (only the owner sees cost, proposal 5).
 CREATE OR REPLACE FUNCTION _aksi_sesuaikan_stok(ctx jsonb, m jsonb) RETURNS jsonb
@@ -39,7 +41,7 @@ DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_pid uuid := (ctx ->> 'permintaan_id')::uuid;
   v_peran text; v_id uuid; v_arah text; v_qty numeric; v_alasan text; v_biaya bigint; v_retur boolean; v_setuju uuid;
   v_b barang; v_x jsonb; v_peringatan jsonb := '[]'; v_r jsonb; v_q numeric; v_hpp bigint; v_mutasi jsonb;
-  v_pemilik boolean;
+  v_pemilik boolean; v_ada numeric;
 BEGIN
   v_peran := _cek_pemanggil(ctx);                                                          -- 1
   v_pemilik := v_peran = 'pemilik';
@@ -58,6 +60,7 @@ BEGIN
   IF v_biaya IS NOT NULL AND v_arah <> 'tambah' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'biaya_satuan')); END IF;
   IF v_retur AND v_arah <> 'tambah' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'retur_toqoo')); END IF;
   PERFORM _kunci_toko(v_toko);                                                             -- 3
+  PERFORM _cek_masa_terbuka(v_toko, (ctx ->> 'tanggal')::date);
   -- 4. the store has started (4.6 step 4a)
   IF NOT EXISTS (SELECT 1 FROM batch_saldo_awal WHERE toko_id = v_toko AND jenis = 'stok') THEN
     PERFORM _tolak('STOK_AWAL_BELUM_DIMUAT', jsonb_build_object('toko_id', v_toko));
@@ -93,13 +96,19 @@ BEGIN
           || CASE WHEN v_pemilik THEN jsonb_build_object('nilai_hpp', v_hpp) ELSE '{}'::jsonb END))));
     END IF;
   ELSE
+    -- [rev 3.9] (decision 231) never below zero: the stock on hand under the store lock
+    SELECT coalesce(sum(l.qty_sisa), 0)::numeric(14,3) INTO v_ada FROM lapisan_stok l WHERE l.barang_id = v_id AND l.qty_sisa > 0;
+    IF v_qty > v_ada THEN
+      PERFORM _tolak('STOK_TIDAK_CUKUP', jsonb_build_object('barang_id', v_id, 'kode', v_b.kode, 'butuh', v_qty::numeric(14,3)::text,
+        'tersedia', v_ada::text));
+    END IF;
     v_x := _ambil_stok_fifo(ctx, v_id, v_qty, 'penyesuaian', NULL, NULL,
       jsonb_build_object('persetujuan_id', v_setuju, 'alasan', v_alasan));
     v_peringatan := v_peringatan || (v_x -> 'peringatan');
   END IF;
-  -- 8. the approval, bound to this item, direction and quantity
+  -- 8. the approval, bound to this item, direction, quantity and [rev 3.9] the retur_toqoo flag
   PERFORM _pakai_persetujuan(ctx, v_setuju, 'penyesuaian_stok', 0, jsonb_build_object('nota_id', NULL,
-    'barang_id', v_id, 'arah', v_arah, 'qty', v_qty::text, 'oleh_pemilik', true));
+    'barang_id', v_id, 'arah', v_arah, 'qty', v_qty::text, 'retur_toqoo', v_retur, 'oleh_pemilik', true));
   -- 9. audit and answer
   SELECT coalesce(jsonb_agg(jsonb_build_object('id', ms.id, 'qty', ms.qty::numeric(14,3)::text, 'terbuka', ms.terbuka)
            || CASE WHEN v_pemilik THEN jsonb_build_object('biaya_satuan', ms.biaya_satuan, 'nilai', ms.nilai) ELSE '{}'::jsonb END
@@ -136,6 +145,13 @@ END $$;
 -- (both rows): the tool sums several counted rows of one item into one row (4.5 "Opening load"), so a
 -- repeated code means the file and the batch disagree. An item counted 0 is not sent (qty must be > 0).
 -- An empty stok or piutang_awal batch is accepted (jumlah_baris 0); a modal_awal batch has exactly one row.
+-- [rev 3.9] (decision 234) The modal_awal float is 0..100,000,000, the cap of buka_sesi_kas, with its refusal:
+-- MUATAN_TIDAK_VALID {kolom: 'baris[1].jumlah'} (a payload check, as buka_sesi_kas's {kolom: 'modal_awal'}).
+-- [rev 3.9] (decision 235) One file loads once: a batch whose berkas_sha256 is already loaded in this store for
+-- this jenis is BATCH_SUDAH_DIMUAT {jenis, nomor_batch: the earlier batch's, batch_saldo_awal_id, sebab:
+-- 'berkas_sama'} (checked under the store lock, after the batch number).
+-- [rev 3.9] (decision 236) _cek_masa_terbuka(toko, the batch tanggal) after the date check (4.6; a no-op until
+-- Phase 3). The rows it writes are dated ctx.tanggal, never before the batch tanggal.
 -- [Builder decision] Every row's `no` is a whole number ≥ 1, unique in the payload (MUATAN_TIDAK_VALID
 -- {kolom: 'baris[i].no'}): the row numbers are what the refusals report.
 -- [Builder decision] A Kode pelanggan of the Umum customer is BARIS_TIDAK_VALID {kolom: 'kode_pelanggan'}
@@ -155,6 +171,7 @@ DECLARE
   v_t toko; v_b barang; v_p pelanggan; v_x jsonb; v_q numeric; v_hpp bigint; v_r jsonb;
   v_hitung_nilai numeric := 0; v_hitung_qty numeric := 0; v_batch uuid := gen_random_uuid(); v_sesi uuid := NULL;
   v_lain jsonb; v_peringatan jsonb := '[]'; v_selesai jsonb := '[]'; v_barang uuid; v_s sesi_kas;
+  v_lama_id uuid; v_lama_nomor text;
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                                             -- 1
   -- 2. payload
@@ -193,7 +210,7 @@ BEGIN
           'catatan', _m_teks(v_o, 'catatan', false, v_l || '.catatan', 10000)));
       ELSE
         v_baris := v_baris || jsonb_build_array(jsonb_build_object('no', v_no,
-          'jumlah', _m_uang(v_o, 'jumlah', true, v_l || '.jumlah', 0, 9000000000000)));
+          'jumlah', _m_uang(v_o, 'jumlah', true, v_l || '.jumlah', 0, 100000000)));         -- the cap of buka_sesi_kas
     END CASE;
   END LOOP;
   PERFORM _kunci_toko(v_toko);                                                             -- 3
@@ -202,6 +219,12 @@ BEGIN
   IF EXISTS (SELECT 1 FROM batch_saldo_awal WHERE toko_id = v_toko AND jenis = v_jenis AND nomor_batch = v_nomor) THEN
     PERFORM _tolak('BATCH_SUDAH_DIMUAT', jsonb_build_object('jenis', v_jenis, 'nomor_batch', v_nomor,
       'batch_saldo_awal_id', (SELECT b.id FROM batch_saldo_awal b WHERE b.toko_id = v_toko AND b.jenis = v_jenis AND b.nomor_batch = v_nomor)));
+  END IF;
+  SELECT b.id, b.nomor_batch INTO v_lama_id, v_lama_nomor FROM batch_saldo_awal b
+   WHERE b.toko_id = v_toko AND b.jenis = v_jenis AND lower(b.berkas_sha256) = v_sha ORDER BY b.dibuat_pada, b.id LIMIT 1;
+  IF FOUND THEN
+    PERFORM _tolak('BATCH_SUDAH_DIMUAT', jsonb_build_object('jenis', v_jenis, 'nomor_batch', v_lama_nomor, 'batch_saldo_awal_id', v_lama_id,
+      'sebab', 'berkas_sama'));
   END IF;
   IF v_jenis = 'modal_awal' THEN
     SELECT * INTO v_s FROM sesi_kas WHERE toko_id = v_toko ORDER BY dibuka_pada, id LIMIT 1;
@@ -212,6 +235,7 @@ BEGIN
     PERFORM _tolak('BARIS_TIDAK_VALID', jsonb_build_object('kolom', 'tanggal', 'baris', '[]'::jsonb, 'tanggal', v_tanggal,
       'hari_ini', v_hari_ini));
   END IF;
+  PERFORM _cek_masa_terbuka(v_toko, v_tanggal);
   IF v_jenis = 'stok' THEN
     v_lain := '[]';
     FOR v_x IN SELECT value FROM jsonb_array_elements(v_baris) LOOP

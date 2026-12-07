@@ -10,7 +10,7 @@ import {
   BRG, CV, type Jawaban, KASIR, KONSULTAN, type OpsiAksi, PEMILIK, PLG1, SENIOR, SJ, TOKO2, W0, W1, aksi, aksiOk, isiUji, kunciBaru,
 } from "./isi-uji.ts";
 import { type NotaUji, muatanNota, simpanNota } from "./jual-bantu.ts";
-import { jejakStok, mintaSetuju, muatOk, muatanPiutang, muatanStok, zodTerima } from "./saldo-bantu.ts";
+import { denganMasaTerkunci, jejakStok, mintaSetuju, muatOk, muatanPiutang, muatanStok, zodTerima } from "./saldo-bantu.ts";
 
 let db: DbUji;
 let k: pg.Client;
@@ -119,7 +119,7 @@ describe("a paper nota", () => {
 });
 
 describe("refusals: every code of the paper nota, nothing written", () => {
-  it("TANGGAL_KERTAS_TIDAK_VALID (after today, before mulai_jual) and NOMOR_KERTAS_SUDAH_ADA (a paper number, a machine number)", async () => {
+  it("TANGGAL_KERTAS_TIDAK_VALID (after today, before mulai_jual), NOMOR_KERTAS_SUDAH_ADA, a machine number (pola_mesin)", async () => {
     const mesin = (await k.query("SELECT nomor FROM nota WHERE toko_id = $1 AND asal = 'kasir' LIMIT 1", [CV])).rows[0].nomor as string;
     const a = await jejakStok(k);
     const kirim = (x: Kertas) => aksi(k, KASIR, CV, "simpan_nota_kertas", muatanKertas(x, 120000, kunciBaru()), om(20));
@@ -127,7 +127,9 @@ describe("refusals: every code of the paper nota, nothing written", () => {
       .toMatchObject({ kode: "TANGGAL_KERTAS_TIDAK_VALID", rincian: { tanggal_kertas: "2027-01-06", mulai_jual: "2026-12-01", hari_ini: "2027-01-05" } });
     expect((await kirim({ nomor: "B-1", tanggal: "2026-11-30" })).kode).toBe("TANGGAL_KERTAS_TIDAK_VALID");
     expect(await kirim({ nomor: "0457", tanggal: "2027-01-04" })).toMatchObject({ kode: "NOMOR_KERTAS_SUDAH_ADA", rincian: { nomor_kertas: "0457" } });
-    expect(await kirim({ nomor: mesin, tanggal: "2027-01-04" })).toMatchObject({ kode: "NOMOR_KERTAS_SUDAH_ADA", rincian: { nomor_kertas: mesin } });
+    // [rev 3.9] (decision 232) a number in the till's own pattern is refused before it is looked up
+    expect(await kirim({ nomor: mesin, tanggal: "2027-01-04" }))
+      .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "nomor_kertas", sebab: "pola_mesin" } });
     expect(await jejakStok(k)).toEqual(a);
   });
 
@@ -209,6 +211,64 @@ describe("refusals: every code of the paper nota, nothing written", () => {
     const besar = await minta({ ...r, total_tampil: 999_000_000 });
     expect((await aksi(k, SENIOR, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: besar.data.permintaan_persetujuan.id,
       keputusan: "disetujui", cara: "pin_di_kasir" }, om(20))).kode).toBe("BATAS_PERSETUJUAN_LEWAT");
+  });
+});
+
+describe("[rev 3.9] paper numbers and the till's numbers (decisions 232, 233)", () => {
+  const kirim = (x: Kertas) => aksi(k, KASIR, CV, "simpan_nota_kertas", muatanKertas(x, 125000, kunciBaru()), om(40));
+  /** The till's next number today (2027-01-05) in the CV, and the one after. */
+  const nomorBerikut = async (lompat = 1) => {
+    const r = await k.query("SELECT nomor_terakhir FROM penghitung_nota WHERE toko_id = $1 AND tanggal = '2027-01-05'", [CV]);
+    return `CV-270105-${String(Number(r.rows[0]?.nomor_terakhir ?? 0) + lompat).padStart(3, "0")}`;
+  };
+
+  it("a paper number in the till's pattern (the next number, another day, without case, a -K replacement) is MUATAN_TIDAK_VALID pola_mesin", async () => {
+    const a = await jejakStok(k);
+    for (const nomor of [await nomorBerikut(), "cv-270106-001", " Cv-270105-1 ", "CV-270105-001-K2", "CV-270105-0001-k"]) {
+      expect(await kirim({ nomor, tanggal: "2027-01-04" }), nomor)
+        .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "nomor_kertas", sebab: "pola_mesin" } });
+    }
+    expect(await jejakStok(k)).toEqual(a);
+    // only this store's prefix is the till's: TOKO2's pattern and near misses are ordinary paper numbers
+    for (const nomor of ["TD-270105-001", "CV-2701-001", "CV-270105-", "XCV-270105-001"]) {
+      // past the number checks and the nota's own checks, refused only for the made-up approval
+      expect((await kirim({ nomor, tanggal: "2027-01-04" })).kode, nomor).toBe("PERSETUJUAN_TIDAK_DITEMUKAN");
+    }
+  });
+
+  it("the till's counter skips a number already taken in the store, so the next sale still saves", async () => {
+    const j = await simpanKertas({ nomor: "G-1", tanggal: "2027-01-04", opsi: om(41) });
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    // a nota holding the till's next number (no action writes one any more: set here as the superuser, guards off)
+    const dipakai = await nomorBerikut();
+    const berikut = await nomorBerikut(2);
+    const su = await db.bukaSebagai("postgres");
+    await su.query("BEGIN");
+    await su.query("SET LOCAL session_replication_role = replica");
+    await su.query("UPDATE nota SET nomor = $1, nomor_kertas = $1 WHERE id = $2", [dipakai, j.data.nota.id]);
+    await su.query("COMMIT");
+    await su.end();
+    const s = await simpanNota(k, KASIR, CV, satuTrip, om(42));
+    expect(s.ok, JSON.stringify(s)).toBe(true);
+    expect(s.data.nota.nomor).toBe(berikut);
+    const r = await k.query("SELECT nomor, nomor_urut FROM nota WHERE id = $1", [s.data.nota.id]);
+    expect(r.rows[0]).toEqual({ nomor: berikut, nomor_urut: Number(berikut.slice(-3)) });
+  });
+
+  it("paper numbers are one per store without case or outer spaces: PK-77 then pk-77 is NOMOR_KERTAS_SUDAH_ADA", async () => {
+    const j = await simpanKertas({ nomor: "PK-77", tanggal: "2027-01-04", opsi: om(43) });
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    const a = await jejakStok(k);
+    for (const nomor of ["pk-77", " Pk-77 "]) {
+      expect(await kirim({ nomor, tanggal: "2027-01-04" }), nomor)
+        .toMatchObject({ ok: false, kode: "NOMOR_KERTAS_SUDAH_ADA", rincian: { nomor_kertas: nomor.trim(), nota_id: j.data.nota.id } });
+    }
+    expect(await jejakStok(k)).toEqual(a);
+  });
+
+  it("the month lock hook (4.6): _cek_masa_terbuka(toko, tanggal_kertas) after the store lock", async () => {
+    const j = await denganMasaTerkunci(k, () => kirim({ nomor: "H-1", tanggal: "2027-01-04" }));
+    expect(j).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "masa_uji", toko_id: CV, tanggal: "2027-01-04" } });
   });
 });
 

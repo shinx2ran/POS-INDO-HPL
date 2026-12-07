@@ -419,6 +419,11 @@ describe("the paper nota, stock adjustment and opening load schemas refuse what 
     ["minta_persetujuan", { versi: 1, jenis_aksi: "penyesuaian_stok", alasan: "x", rincian: { barang_id: UMUM, arah: "kurang", qty: "1.5" } }, true],
     ["minta_persetujuan", { versi: 1, jenis_aksi: "penyesuaian_stok", alasan: "x", rincian: { barang_id: UMUM, arah: "kurang", qty: 1 } }, false],
     ["minta_persetujuan", { versi: 1, jenis_aksi: "penyesuaian_stok", alasan: "x", nota_id: UMUM, rincian: { barang_id: UMUM, arah: "kurang", qty: "1" } }, false],
+    // [rev 3.9] (decision 229) the retur_toqoo flag in the approval
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "penyesuaian_stok", alasan: "x", rincian: { barang_id: UMUM, arah: "tambah", qty: "1", retur_toqoo: true } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "penyesuaian_stok", alasan: "x", rincian: { barang_id: UMUM, arah: "tambah", qty: "1", retur_toqoo: null } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "penyesuaian_stok", alasan: "x", rincian: { barang_id: UMUM, arah: "kurang", qty: "1", retur_toqoo: true } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "penyesuaian_stok", alasan: "x", rincian: { barang_id: UMUM, arah: "tambah", qty: "1", retur_toqoo: "ya" } }, false],
   ] as const)("%s %j: zod and the database agree", async (aksiNama, m0, boleh) => {
     const m = isi(m0);
     const sql = await aksi(k, PEMILIK, CV, aksiNama, m);
@@ -429,6 +434,9 @@ describe("the paper nota, stock adjustment and opening load schemas refuse what 
     [P, true],
     [{ ...M, jenis: "modal_awal", total_nilai: 5, baris: [{ no: 1, jumlah: 5 }] }, true],
     [{ ...M, jenis: "modal_awal", jumlah_baris: 2, baris: [{ no: 1, jumlah: 5 }, { no: 2, jumlah: 5 }] }, false],
+    // [rev 3.9] (decision 234) the float's cap, as buka_sesi_kas
+    [{ ...M, jenis: "modal_awal", total_nilai: 100_000_000, baris: [{ no: 1, jumlah: 100_000_000 }] }, true],
+    [{ ...M, jenis: "modal_awal", total_nilai: 100_000_001, baris: [{ no: 1, jumlah: 100_000_001 }] }, false],
     [{ ...M, baris: [] }, true],
     [{ ...M, berkas_sha256: "x".repeat(64) }, false],
     [{ ...M, berkas_sha256: H.toUpperCase() }, true],

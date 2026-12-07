@@ -847,13 +847,16 @@ END $$;
 -- _simpan_satu_nota with asal 'kertas', nomor = nomor_kertas (no counter, nomor_urut NULL), the business date
 -- tanggal_kertas (tax settings, mulai_jual, nota.tanggal, due date) and the prices in force at the end of that
 -- WIB day, never after ctx.waktu; tanggal_dimasukkan, the payments, the drawer and the overdue and limit checks
--- are of today (ctx.tanggal). Checks under the store lock, in order: TANGGAL_KERTAS_TIDAK_VALID
--- {tanggal_kertas, mulai_jual, hari_ini} (after today or before mulai_jual); NOMOR_KERTAS_SUDAH_ADA
--- {nomor_kertas, nota_id} (any nota of the store with that number; nota_toko_nomor_uidx is the last guard);
--- then every simpan_nota code; then the approval (kind nota_kertas, nilai_banding the nota total), bound to
--- this entry (decision 228): no nota_id, this save key and customer, this nomor_kertas and tanggal_kertas.
--- [Builder decision] The number is compared exactly as stored (trimmed by the reader), as the unique index
--- compares it; a paper number equal to a machine number of the store is refused too. A nota object that
+-- are of today (ctx.tanggal). Checks under the store lock, in order: [rev 3.9] (decision 232) a number of the
+-- till's own pattern, ^<awalan_nota>-[0-9]{6}-[0-9]+(-K[0-9]*)?$ without case, is MUATAN_TIDAK_VALID {kolom:
+-- 'nomor_kertas', sebab: 'pola_mesin'} (it would take a number the counter hands out later);
+-- TANGGAL_KERTAS_TIDAK_VALID {tanggal_kertas, mulai_jual, hari_ini} (after today or before mulai_jual);
+-- [rev 3.9] (decision 236) _cek_masa_terbuka(toko, tanggal_kertas); NOMOR_KERTAS_SUDAH_ADA {nomor_kertas,
+-- nota_id} (any nota of the store whose number equals it [rev 3.9] (decision 233) without case or outer spaces;
+-- nota_toko_nomor_uidx is the last guard of the exact number); then every simpan_nota code; then the approval
+-- (kind nota_kertas, nilai_banding the nota total), bound to this entry (decision 228): no nota_id, this save
+-- key and customer, this nomor_kertas and tanggal_kertas.
+-- [Builder decision] The number is stored as typed (trimmed by the reader). A nota object that
 -- carries versi is read with versi 1 whatever it says (the outer payload's versi is the one checked).
 CREATE OR REPLACE FUNCTION _aksi_simpan_nota_kertas(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
@@ -870,11 +873,18 @@ BEGIN
   v_n := _baca_muatan_nota((m -> 'nota') || '{"versi": 1}'::jsonb, '{}');
   PERFORM _kunci_toko(v_toko);                                                             -- 3
   SELECT * INTO v_t FROM toko WHERE id = v_toko;
+  -- [rev 3.9] (decision 232) never a number of the till's own pattern (<awalan>-YYMMDD-n, a replacement's -K/-Kn)
+  IF v_nomor ~* ('^' || v_t.awalan_nota || '-[0-9]{6}-[0-9]+(-K[0-9]*)?$') THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'nomor_kertas', 'sebab', 'pola_mesin'));
+  END IF;
   IF v_tanggal > v_hari_ini OR v_tanggal < v_t.mulai_jual THEN
     PERFORM _tolak('TANGGAL_KERTAS_TIDAK_VALID', jsonb_build_object('tanggal_kertas', v_tanggal, 'mulai_jual', v_t.mulai_jual,
       'hari_ini', v_hari_ini));
   END IF;
-  SELECT n.id INTO v_ada FROM nota n WHERE n.toko_id = v_toko AND n.nomor = v_nomor;
+  PERFORM _cek_masa_terbuka(v_toko, v_tanggal);                                            -- [rev 3.9] (decision 236)
+  -- [rev 3.9] (decision 233) one paper number per store without case or outer spaces
+  SELECT n.id INTO v_ada FROM nota n WHERE n.toko_id = v_toko AND lower(btrim(n.nomor)) = lower(v_nomor)
+   ORDER BY n.dibuat_pada, n.id LIMIT 1;
   IF FOUND THEN PERFORM _tolak('NOMOR_KERTAS_SUDAH_ADA', jsonb_build_object('nomor_kertas', v_nomor, 'nota_id', v_ada)); END IF;
   v_hasil := _simpan_satu_nota(ctx, v_toko, v_n, jsonb_build_object('asal', 'kertas', 'nomor', v_nomor,
     'tanggal_usaha', v_tanggal,

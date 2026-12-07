@@ -10,7 +10,7 @@ import type { DbUji } from "./hitung-bantu.ts";
 import { BRG, CV, KASIR, PEMILIK, PLG1, SJ, TOKO2, W1, aksi, aksiOk, isiUji, kunciBaru } from "./isi-uji.ts";
 import { simpanNota } from "./jual-bantu.ts";
 import {
-  TGL_MUAT, W_MUAT, bacaView, identitas, jejakStok, muat, muatOk, muatanModal, muatanPiutang, muatanStok, zodTerima,
+  TGL_MUAT, W_MUAT, bacaView, denganMasaTerkunci, identitas, jejakStok, muat, muatOk, muatanModal, muatanPiutang, muatanStok, zodTerima,
 } from "./saldo-bantu.ts";
 
 let db: DbUji;
@@ -229,6 +229,9 @@ describe("modal_awal (decision 30)", () => {
       .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "baris" } });
     expect(await muat(k, CV, muatanModal(500_000, { total_nilai: 400_000 })))
       .toMatchObject({ kode: "TOTAL_KONTROL_BEDA", rincian: { total_nilai: 400_000, total_nilai_dihitung: 500_000 } });
+    // [rev 3.9] (decision 234) the float is capped as buka_sesi_kas caps it: 100,000,000, the same refusal code
+    expect(await muat(k, CV, muatanModal(100_000_001)))
+      .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "baris[1].jumlah" } });
     expect(await jejakStok(k)).toEqual(a);
     const m = muatanModal(500_000);
     const j = await muatOk(k, CV, m);
@@ -240,8 +243,32 @@ describe("modal_awal (decision 30)", () => {
       dibuka_oleh: PEMILIK });
     const b = await jejakStok(k);
     expect(await muat(k, CV, muatanModal(100_000))).toMatchObject({ kode: "SESI_SUDAH_PERNAH_ADA", rincian: { sesi_kas_id: j.data.batch.sesi_kas_id } });
+    // the cap itself is allowed: past the payload check, refused only for the session
+    expect((await muat(k, CV, muatanModal(100_000_000))).kode).toBe("SESI_SUDAH_PERNAH_ADA");
     expect((await muat(k, CV, m)).kode).toBe("BATCH_SUDAH_DIMUAT");
     expect(await jejakStok(k)).toEqual(b);
+  });
+});
+
+describe("[rev 3.9] one file loads once; the month lock hook", () => {
+  it("the same file (berkas_sha256) under a new batch number is BATCH_SUDAH_DIMUAT {sebab: 'berkas_sama', nomor_batch} (decision 235)", async () => {
+    const m = muatanStok([]);
+    const j = await muatOk(k, CV, m);
+    const a = await jejakStok(k);
+    const lagi = { ...m, nomor_batch: `${m.nomor_batch}-LAGI` };
+    expect(await muat(k, CV, lagi)).toMatchObject({ ok: false, kode: "BATCH_SUDAH_DIMUAT",
+      rincian: { jenis: "stok", sebab: "berkas_sama", nomor_batch: m.nomor_batch, batch_saldo_awal_id: j.data.batch.id } });
+    // the hash compared without case, as it is stored
+    expect(await muat(k, CV, { ...lagi, berkas_sha256: (m.berkas_sha256 as string).toUpperCase() }))
+      .toMatchObject({ kode: "BATCH_SUDAH_DIMUAT", rincian: { sebab: "berkas_sama" } });
+    expect(await jejakStok(k)).toEqual(a);
+    // another jenis or another store may carry the same hash (a different file kind, a different store's load)
+    expect((await muatOk(k, CV, muatanPiutang([], { berkas_sha256: m.berkas_sha256 }))).ok).toBe(true);
+  });
+
+  it("muat_saldo_awal calls _cek_masa_terbuka(toko, the batch tanggal) after the store lock", async () => {
+    const j = await denganMasaTerkunci(k, () => muat(k, CV, muatanStok([], { tanggal: "2026-11-24" })));
+    expect(j).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "masa_uji", toko_id: CV, tanggal: "2026-11-24" } });
   });
 });
 
@@ -301,6 +328,12 @@ describe("two connections at once", () => {
     const r = { kode: "PLG-UJI2", nomor: "Balap 1", tanggal_asal: "2026-11-01", jatuh_tempo: "2026-12-01", jumlah: 7000 };
     const [x, y] = await balapan(muatanPiutang([r]), muatanPiutang([{ ...r, nomor: "BALAP 1" }]));
     expect([x.ok, y.kode, y.rincian]).toEqual([true, "BARIS_TIDAK_VALID", { baris: [{ no: 1, kolom: "nomor_asal" }] }]);
+  });
+  it("[rev 3.9] one file under two batch numbers at once: one loads, the other is BATCH_SUDAH_DIMUAT berkas_sama", async () => {
+    const m = muatanStok([{ kode: "UJI-KBL", qty: "1", biaya: 7000 }]);
+    const [x, y] = await balapan(m, { ...m, nomor_batch: `${m.nomor_batch}-B` });
+    expect([x.ok, y.kode, y.rincian?.sebab, y.rincian?.nomor_batch]).toEqual([true, "BATCH_SUDAH_DIMUAT", "berkas_sama", m.nomor_batch]);
+    expect((await k.query("SELECT count(*)::int AS n FROM batch_saldo_awal WHERE berkas_sha256 = $1", [m.berkas_sha256])).rows[0].n).toBe(1);
   });
   it("two floats for TOKO2 at once: one opens the session, the other is SESI_SUDAH_PERNAH_ADA", async () => {
     const [x, y] = await balapan(muatanModal(200_000), muatanModal(300_000), TOKO2);

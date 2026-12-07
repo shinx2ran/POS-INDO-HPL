@@ -164,16 +164,22 @@ BEGIN
 END $$;
 
 -- Next nota number (4.3): {nomor, nomor_urut}. Called after every check, under the store lock.
+-- [rev 3.9] (decision 232) A number already held by a nota of the store (exactly, as nota_toko_nomor_uidx
+-- compares) is passed over and the counter moves on, as _nomor_pengganti does: a number taken by any other
+-- path never blocks the till (BENTROK_DATA on every later sale of the day).
 CREATE OR REPLACE FUNCTION _nomor_nota_berikut(p_toko uuid, p_tanggal date, p_awalan text, p_waktu timestamptz)
 RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE v_n int; v_nomor text;
 BEGIN
-  INSERT INTO penghitung_nota AS c (toko_id, tanggal, nomor_terakhir, diubah_pada)
-  VALUES (p_toko, p_tanggal, 1, p_waktu)
-  ON CONFLICT (toko_id, tanggal) DO UPDATE SET nomor_terakhir = c.nomor_terakhir + 1, diubah_pada = EXCLUDED.diubah_pada
-  RETURNING nomor_terakhir INTO v_n;
-  v_nomor := p_awalan || '-' || to_char(p_tanggal, 'YYMMDD') || '-'
-          || CASE WHEN v_n < 1000 THEN lpad(v_n::text, 3, '0') ELSE v_n::text END;   -- lpad would truncate 4 digits
+  LOOP
+    INSERT INTO penghitung_nota AS c (toko_id, tanggal, nomor_terakhir, diubah_pada)
+    VALUES (p_toko, p_tanggal, 1, p_waktu)
+    ON CONFLICT (toko_id, tanggal) DO UPDATE SET nomor_terakhir = c.nomor_terakhir + 1, diubah_pada = EXCLUDED.diubah_pada
+    RETURNING nomor_terakhir INTO v_n;
+    v_nomor := p_awalan || '-' || to_char(p_tanggal, 'YYMMDD') || '-'
+            || CASE WHEN v_n < 1000 THEN lpad(v_n::text, 3, '0') ELSE v_n::text END;   -- lpad would truncate 4 digits
+    EXIT WHEN NOT EXISTS (SELECT 1 FROM nota WHERE toko_id = p_toko AND nomor = v_nomor);
+  END LOOP;
   RETURN jsonb_build_object('nomor', v_nomor, 'nomor_urut', v_n);
 END $$;
 

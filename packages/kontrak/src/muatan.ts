@@ -299,6 +299,10 @@ export const MuatanMintaPersetujuan = z.object({
     if (!Id.safeParse(r.barang_id).success) salah(["rincian", "barang_id"]);
     if (!z.enum(["tambah", "kurang"]).safeParse(r.arah).success) salah(["rincian", "arah"]);
     if (!Qty.safeParse(r.qty).success) salah(["rincian", "qty"]);
+    // [rev 3.9] (decision 229) the retur_toqoo flag is approved too: a boolean (null or absent = false), true with tambah only
+    if (!z.boolean().nullish().safeParse(r.retur_toqoo).success || (r.retur_toqoo === true && r.arah !== "tambah")) {
+      salah(["rincian", "retur_toqoo"]);
+    }
   }
   // [rev 3.6] the figure each cart kind approves (compared when the approval is used)
   if (m.jenis_aksi === "diskon" && !Uang.min(1).safeParse(r.jumlah).success) salah(["rincian", "jumlah"]);
@@ -483,7 +487,9 @@ export const MuatanMuatSaldoAwal = z.discriminatedUnion("jenis", [
     no: NoBaris, kode_pelanggan: TeksIsi(200), nomor_asal: TeksIsi(1000), tanggal_asal: Tanggal, jatuh_tempo: Tanggal, jumlah: Uang,
     catatan: TeksNull(10000).optional(),
   })) }),
-  z.object({ ...BatchSaldoAwal, jenis: z.literal("modal_awal"), baris: z.array(z.object({ no: NoBaris, jumlah: Uang })).length(1) }),
+  // [rev 3.9] (decision 234) the float is capped as buka_sesi_kas caps it
+  z.object({ ...BatchSaldoAwal, jenis: z.literal("modal_awal"),
+    baris: z.array(z.object({ no: NoBaris, jumlah: Uang.max(100_000_000) })).length(1) }),
 ]).refine((m) => nomorUnik(m.baris), { path: ["baris"] });
 
 /** The schema of each action whose body exists; the others are added with their bodies. */

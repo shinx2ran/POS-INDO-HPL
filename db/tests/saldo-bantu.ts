@@ -119,6 +119,20 @@ export async function identitas(k: pg.Client, barang: string): Promise<{ lapis: 
     nilai_terbuka: Number(x.nilai_terbuka) };
 }
 
+/** Runs `fn` with the Phase 3 month lock standing in as a refusal (MUATAN_TIDAK_VALID {kolom: 'masa_uji', toko_id,
+ *  tanggal}), in one transaction on `k` that is rolled back after: proves an action calls _cek_masa_terbuka and with
+ *  which date. `k` must own the schema (db.klien). */
+export async function denganMasaTerkunci<T>(k: pg.Client, fn: () => Promise<T>): Promise<T> {
+  await k.query("BEGIN");
+  try {
+    await k.query(`CREATE OR REPLACE FUNCTION _cek_masa_terbuka(p_toko uuid, p_tanggal date) RETURNS void LANGUAGE plpgsql AS $f$
+      BEGIN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'masa_uji', 'toko_id', p_toko, 'tanggal', p_tanggal)); END $f$`);
+    return await fn();
+  } finally {
+    await k.query("ROLLBACK");
+  }
+}
+
 const SKEMA = readFileSync(new URL("../../dataconnect/schema/schema.gql", import.meta.url), "utf8");
 /** The rows of a @view of schema.gql, its SQL read from the file (as utang.test.ts does). */
 export async function bacaView(k: pg.Client, nama: string, where = "true", args: unknown[] = []): Promise<Record<string, unknown>[]> {
