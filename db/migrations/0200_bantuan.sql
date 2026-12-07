@@ -1,0 +1,332 @@
+-- 0200_bantuan.sql: the action matrix and the shared helpers of 4.3 (spec 4.1, 4.3, 4.5, Appendix B).
+--   _matriks_aksi, _aksi_dikenal, _peran_boleh, _jalur_boleh, _aksi_rahasia   the 4.5 matrix
+--   _cek_pemanggil, _peran_di                                                  membership and role
+--   _kunci_toko                                                                the store lock
+--   _nomor_nota_berikut, _pengaturan_pajak_berlaku, _harga_berlaku,
+--   _saldo_tempo, _dibayar, _ambil_stok_fifo                                   the 4.3 algorithms
+--   _audit, _catat_galat                                                       the two logs
+-- None reads the clock: every time comes from ctx (4.1). Every function here is owner-only (0980), except
+-- _saldo_tempo, which is on the writer's allowlist for the view SQL (STABLE, read-only, no lock).
+-- Re-runnable: CREATE OR REPLACE FUNCTION only.
+
+-- The 4.5 catalogue in one list: action, roles (_peran_boleh), routes (_jalur_boleh).
+-- Role sets: J = kasir, kasir_senior, pemilik; S = kasir_senior, pemilik; P = pemilik.
+-- Route sets: D = A, B, C, T; SV = S, T; TL = T; H = H, T.
+-- [Builder decision] One VALUES list read by the three IMMUTABLE functions, instead of three CASE
+-- expressions that could drift apart; packages/kontrak/src/aksi.ts holds the same list (kontrak.test.ts).
+-- [Builder decision] The four purchase actions that a kasir_senior may enter when the store's
+-- pembelian_oleh_senior is set (4.6 Roles) list {pemilik, kasir_senior}: _cek_pemanggil lets a senior
+-- through and the body refuses PERAN_TIDAK_BOLEH while the switch is off (their bodies come with 4.6).
+-- [Builder decision] The two jalur-H actions list no role: _cek_tautan replaces _cek_pemanggil (4.9).
+-- [Builder decision, PIN phase 7.4] simpan_pin and catat_coba_pin (J, SV) are the PIN function's two writes
+-- to rahasia_pengguna. They replace the native SimpanHashPin operation of 7.4: rahasia_pengguna's guard
+-- refuses a write outside a routine (pos.rutin), and no connector operation may set pos.rutin (lint, 9),
+-- so the hash and the wrong-try counter are written by actions sent through AjukanAksiServer (jalur S).
+CREATE OR REPLACE FUNCTION _matriks_aksi()
+RETURNS TABLE (aksi text, peran text[], jalur text[])
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT m.aksi, m.peran, m.jalur FROM (VALUES
+    ('simpan_nota',                  '{kasir,kasir_senior,pemilik}'::text[], '{A,B,C,T}'::text[]),
+    ('buka_sesi_kas',                '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('tutup_sesi_kas',               '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('catat_kas_masuk',              '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('catat_kas_keluar',             '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('setor_bank',                   '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('terima_pembayaran_tempo',      '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('tahan_nota',                   '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('lanjutkan_nota_ditahan',       '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('minta_cetak',                  '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('tandai_cetak',                 '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('minta_persetujuan',            '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('putuskan_persetujuan',         '{kasir_senior,pemilik}',       '{S,T}'),
+    ('koreksi_nota',                 '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('batalkan_nota',                '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('simpan_nota_kertas',           '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('sesuaikan_stok',               '{kasir_senior,pemilik}',       '{A,B,C,T}'),
+    ('muat_saldo_awal',              '{pemilik}',                    '{T}'),
+    ('simpan_toko',                  '{pemilik}',                    '{A,B,C,T}'),
+    ('catat_coretax',                '{pemilik}',                    '{A,B,C,T}'),
+    ('tambah_pengaturan_pajak',      '{pemilik}',                    '{A,B,C,T}'),
+    ('simpan_barang',                '{pemilik}',                    '{A,B,C,T}'),
+    ('ubah_harga',                   '{pemilik}',                    '{A,B,C,T}'),
+    ('impor_barang',                 '{pemilik}',                    '{A,B,C,T}'),
+    ('simpan_pelanggan',             '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('simpan_syarat_pelanggan',      '{pemilik}',                    '{A,B,C,T}'),
+    ('impor_pelanggan',              '{pemilik}',                    '{A,B,C,T}'),
+    ('ubah_keanggotaan',             '{pemilik}',                    '{A,B,C,T}'),
+    ('simpan_pengguna',              '{pemilik}',                    '{S,T}'),
+    ('simpan_keranjang',             '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('simpan_supplier',              '{pemilik}',                    '{A,B,C,T}'),
+    ('simpan_syarat_supplier',       '{pemilik}',                    '{A,B,C,T}'),
+    ('impor_supplier',               '{pemilik}',                    '{A,B,C,T}'),
+    ('simpan_pembelian',             '{kasir_senior,pemilik}',       '{A,B,C,T}'),
+    ('catat_faktur_masukan',         '{kasir_senior,pemilik}',       '{A,B,C,T}'),
+    ('koreksi_pembelian',            '{pemilik}',                    '{A,B,C,T}'),
+    ('batalkan_pembelian',           '{pemilik}',                    '{A,B,C,T}'),
+    ('simpan_pembagian_ongkir',      '{kasir_senior,pemilik}',       '{A,B,C,T}'),
+    ('batalkan_pembagian_ongkir',    '{pemilik}',                    '{A,B,C,T}'),
+    ('kaitkan_kas_pembelian',        '{pemilik}',                    '{A,B,C,T}'),
+    ('bayar_supplier',               '{kasir_senior,pemilik}',       '{A,B,C,T}'),
+    ('batalkan_pembayaran_supplier', '{pemilik}',                    '{A,B,C,T}'),
+    ('mulai_opname',                 '{pemilik}',                    '{A,B,C,T}'),
+    ('buat_tautan_hitung',           '{pemilik}',                    '{S,T}'),
+    ('tarik_tautan_hitung',          '{pemilik}',                    '{A,B,C,T}'),
+    ('buka_tautan_hitung',           '{}',                           '{H,T}'),
+    ('kirim_hitung',                 '{}',                           '{H,T}'),
+    ('tutup_hitung_opname',          '{pemilik}',                    '{A,B,C,T}'),
+    ('setujui_opname',               '{pemilik}',                    '{A,B,C,T}'),
+    ('batalkan_opname',              '{pemilik}',                    '{A,B,C,T}'),
+    ('simpan_kategori_biaya',        '{pemilik}',                    '{A,B,C,T}'),
+    ('tandai_kategori_biaya',        '{pemilik}',                    '{A,B,C,T}'),
+    ('putuskan_ppn_masukan',         '{pemilik}',                    '{A,B,C,T}'),
+    ('simpan_pin',                   '{kasir,kasir_senior,pemilik}', '{S,T}'),
+    ('catat_coba_pin',               '{kasir,kasir_senior,pemilik}', '{S,T}')
+  ) AS m(aksi, peran, jalur)
+$$;
+
+CREATE OR REPLACE FUNCTION _aksi_dikenal(p_aksi text) RETURNS boolean
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT coalesce(EXISTS (SELECT 1 FROM _matriks_aksi() m WHERE m.aksi = p_aksi), false)
+$$;
+
+CREATE OR REPLACE FUNCTION _peran_boleh(p_aksi text) RETURNS text[]
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT coalesce((SELECT m.peran FROM _matriks_aksi() m WHERE m.aksi = p_aksi), '{}'::text[])
+$$;
+
+CREATE OR REPLACE FUNCTION _jalur_boleh(p_aksi text) RETURNS text[]
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT coalesce((SELECT m.jalur FROM _matriks_aksi() m WHERE m.aksi = p_aksi), '{}'::text[])
+$$;
+
+-- Actions whose payload is never stored (permintaan_aksi.muatan and daftar_galat.muatan keep the 2.3.26
+-- stub): simpan_pin carries the peppered PIN hash, which belongs in rahasia_pengguna only (2.3.5).
+-- A replay compares the stubs (equal payloads give equal sha256).
+CREATE OR REPLACE FUNCTION _aksi_rahasia(p_aksi text) RETURNS boolean
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT coalesce(p_aksi = 'simpan_pin', false)
+$$;
+
+-- The active role of an active user in an active store; NULL when any of the three is missing or off.
+CREATE OR REPLACE FUNCTION _peran_di(p_uid text, p_toko uuid) RETURNS text
+LANGUAGE sql STABLE AS $$
+  SELECT k.peran
+    FROM keanggotaan_toko k
+    JOIN pengguna p ON p.uid = k.pengguna_uid AND p.aktif
+    JOIN toko t ON t.id = k.toko_id AND t.aktif
+   WHERE k.pengguna_uid = p_uid AND k.toko_id = p_toko AND k.aktif
+$$;
+
+-- Caller check (4.3), the first statement of every action body; returns the caller's role.
+-- [Builder decision] Every refusal carries rincian.toko_id (the store checked), so the error log of a
+-- two-store cart lands on the store that refused (4.2 step 4). A uid starting 'tautan:' (a count link,
+-- 7.6) is never a user: PENGGUNA_TIDAK_DIKENAL.
+CREATE OR REPLACE FUNCTION _cek_pemanggil(ctx jsonb, p_toko uuid DEFAULT NULL) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_toko uuid := coalesce(p_toko, (ctx ->> 'toko_id')::uuid);
+  v_uid text := ctx ->> 'uid';
+  v_aksi text := ctx ->> 'aksi';
+  v_aktif boolean;
+  v_peran text;
+  v_r jsonb := jsonb_build_object('toko_id', v_toko);
+BEGIN
+  SELECT t.aktif INTO v_aktif FROM toko t WHERE t.id = v_toko;                       -- 1
+  IF NOT FOUND THEN PERFORM _tolak('TOKO_TIDAK_DIKENAL', v_r); END IF;
+  IF NOT v_aktif THEN PERFORM _tolak('TOKO_NONAKTIF', v_r); END IF;
+  IF v_uid IS NULL OR v_uid LIKE 'tautan:%'                                           -- 2
+     OR NOT EXISTS (SELECT 1 FROM pengguna p WHERE p.uid = v_uid AND p.aktif) THEN
+    PERFORM _tolak('PENGGUNA_TIDAK_DIKENAL', v_r);
+  END IF;
+  SELECT k.peran INTO v_peran FROM keanggotaan_toko k                                 -- 3
+   WHERE k.pengguna_uid = v_uid AND k.toko_id = v_toko AND k.aktif;
+  IF NOT FOUND THEN PERFORM _tolak('BUKAN_ANGGOTA', v_r); END IF;
+  IF NOT (v_peran = ANY (_peran_boleh(v_aksi))) THEN                                  -- 4
+    PERFORM _tolak('PERAN_TIDAK_BOLEH', v_r || jsonb_build_object('peran', v_peran, 'aksi', v_aksi));
+  END IF;
+  RETURN v_peran;                                                                     -- 5
+END $$;
+
+-- Store lock (4.3), step 2 of the fixed lock order.
+CREATE OR REPLACE FUNCTION _kunci_toko(p_toko uuid) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(7102, hashtext(p_toko::text));
+END $$;
+
+-- Next nota number (4.3): {nomor, nomor_urut}. Called after every check, under the store lock.
+CREATE OR REPLACE FUNCTION _nomor_nota_berikut(p_toko uuid, p_tanggal date, p_awalan text, p_waktu timestamptz)
+RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v_n int; v_nomor text;
+BEGIN
+  INSERT INTO penghitung_nota AS c (toko_id, tanggal, nomor_terakhir, diubah_pada)
+  VALUES (p_toko, p_tanggal, 1, p_waktu)
+  ON CONFLICT (toko_id, tanggal) DO UPDATE SET nomor_terakhir = c.nomor_terakhir + 1, diubah_pada = EXCLUDED.diubah_pada
+  RETURNING nomor_terakhir INTO v_n;
+  v_nomor := p_awalan || '-' || to_char(p_tanggal, 'YYMMDD') || '-'
+          || CASE WHEN v_n < 1000 THEN lpad(v_n::text, 3, '0') ELSE v_n::text END;   -- lpad would truncate 4 digits
+  RETURN jsonb_build_object('nomor', v_nomor, 'nomor_urut', v_n);
+END $$;
+
+-- Effective tax settings (4.3): NULL when none (the caller refuses PENGATURAN_PAJAK_TIDAK_ADA).
+CREATE OR REPLACE FUNCTION _pengaturan_pajak_berlaku(p_toko uuid, p_tanggal date) RETURNS pengaturan_pajak
+LANGUAGE sql STABLE AS $$
+  SELECT * FROM pengaturan_pajak
+   WHERE toko_id = p_toko AND berlaku_mulai <= p_tanggal
+   ORDER BY berlaku_mulai DESC, dibuat_pada DESC
+   LIMIT 1
+$$;
+
+-- Price lookup with Standar fallback (4.3): {harga, tingkat_dipakai, pakai_standar, harga_id}.
+CREATE OR REPLACE FUNCTION _harga_berlaku(p_satuan_jual uuid, p_tingkat text, p_waktu timestamptz) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE v_h harga;
+BEGIN
+  SELECT * INTO v_h FROM harga
+   WHERE satuan_jual_id = p_satuan_jual AND tingkat = p_tingkat AND dibuat_pada <= p_waktu
+   ORDER BY dibuat_pada DESC LIMIT 1;                                                 -- 1
+  IF FOUND AND v_h.harga IS NOT NULL THEN
+    RETURN jsonb_build_object('harga', v_h.harga, 'tingkat_dipakai', p_tingkat, 'pakai_standar', false, 'harga_id', v_h.id);
+  END IF;
+  IF p_tingkat <> 'standar' THEN                                                      -- 2
+    SELECT * INTO v_h FROM harga
+     WHERE satuan_jual_id = p_satuan_jual AND tingkat = 'standar' AND dibuat_pada <= p_waktu
+     ORDER BY dibuat_pada DESC LIMIT 1;
+    IF FOUND AND v_h.harga IS NOT NULL THEN
+      RETURN jsonb_build_object('harga', v_h.harga, 'tingkat_dipakai', 'standar', 'pakai_standar', true, 'harga_id', v_h.id);
+    END IF;
+  END IF;
+  PERFORM _tolak('HARGA_TIDAK_ADA', jsonb_build_object('satuan_jual_id', p_satuan_jual));   -- 3
+  RETURN NULL;
+END $$;
+
+-- Tempo balances (4.3). On the writer's allowlist (view SQL): STABLE, SECURITY INVOKER, read-only, no lock.
+-- Nota of the customer in the store that has not ended (no kejadian_nota with nota_akhir = nota.id), other
+-- than p_kecuali: sisa = Σ pada_nota tempo − Σ pelunasan; each piutang_awal: jumlah − Σ pelunasan.
+-- saldo = Σ sisa; saldo_lewat = Σ sisa where jatuh_tempo < p_tanggal and sisa > 0.
+CREATE OR REPLACE FUNCTION _saldo_tempo(p_toko uuid, p_pelanggan uuid, p_tanggal date, p_kecuali uuid DEFAULT NULL)
+RETURNS TABLE (saldo bigint, saldo_lewat bigint)
+LANGUAGE sql STABLE AS $$
+  WITH sisa AS (
+    SELECT n.jatuh_tempo,
+           coalesce((SELECT sum(b.jumlah) FROM pembayaran b
+                      WHERE b.nota_id = n.id AND b.jenis = 'pada_nota' AND b.metode = 'tempo'), 0)
+         - coalesce((SELECT sum(b.jumlah) FROM pembayaran b
+                      WHERE b.nota_id = n.id AND b.jenis = 'pelunasan'), 0) AS sisa
+      FROM nota n
+     WHERE n.toko_id = p_toko AND n.pelanggan_id = p_pelanggan
+       AND n.id IS DISTINCT FROM p_kecuali
+       AND NOT EXISTS (SELECT 1 FROM kejadian_nota k WHERE k.nota_akhir = n.id)
+    UNION ALL
+    SELECT a.jatuh_tempo,
+           a.jumlah - coalesce((SELECT sum(b.jumlah) FROM pembayaran b
+                                 WHERE b.piutang_awal_id = a.id AND b.jenis = 'pelunasan'), 0)
+      FROM piutang_awal a
+     WHERE a.toko_id = p_toko AND a.pelanggan_id = p_pelanggan
+  )
+  SELECT coalesce(sum(s.sisa), 0)::bigint,
+         coalesce(sum(s.sisa) FILTER (WHERE s.jatuh_tempo < p_tanggal AND s.sisa > 0), 0)::bigint
+    FROM sisa s
+$$;
+
+-- Paid amount of a nota (2.3.16): pada_nota tunai/transfer + pindahan + pelunasan − pengembalian.
+CREATE OR REPLACE FUNCTION _dibayar(p_nota uuid) RETURNS bigint
+LANGUAGE sql STABLE AS $$
+  SELECT coalesce(sum(CASE
+           WHEN b.jenis = 'pada_nota' AND b.metode IN ('tunai', 'transfer') THEN b.jumlah
+           WHEN b.jenis IN ('pindahan', 'pelunasan') THEN b.jumlah
+           WHEN b.jenis = 'pengembalian' THEN -b.jumlah
+           ELSE 0 END), 0)::bigint
+    FROM pembayaran b WHERE b.nota_id = p_nota
+$$;
+
+-- FIFO out of the item's layers with a below-zero open movement at the provisional cost (4.3).
+-- Returns {nilai, peringatan}. p_qty in base units, > 0. Every cost is the layer's effective cost
+-- biaya_satuan + biaya_tambahan (3.7). p_rujukan: {hasil_opname_id, persetujuan_id, alasan} for
+-- outflows that are not sales. The caller holds the store lock (4.3 lock order step 4: layers FOR UPDATE).
+-- [Builder decision] toko_id of each movement is the item's own store (barang.toko_id), so a two-store
+-- cart's store-2 lines post on store 2 whatever ctx.toko_id is.
+CREATE OR REPLACE FUNCTION _ambil_stok_fifo(ctx jsonb, p_barang uuid, p_qty numeric, p_jenis text,
+                                            p_nota uuid, p_baris uuid, p_rujukan jsonb DEFAULT '{}')
+RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE
+  v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
+  v_tanggal date := (ctx ->> 'tanggal')::date;
+  v_uid text := ctx ->> 'uid';
+  v_pid uuid := (ctx ->> 'permintaan_id')::uuid;
+  v_toko uuid; v_kode text;
+  v_sisa numeric := p_qty; v_ambil numeric; v_e bigint; v_nilai bigint; v_total bigint := 0; v_biaya bigint;
+  v_peringatan jsonb := '[]'::jsonb;
+  v_opname uuid := _m_uuid_aman(p_rujukan, 'hasil_opname_id');
+  v_setuju uuid := _m_uuid_aman(p_rujukan, 'persetujuan_id');
+  v_alasan text := p_rujukan ->> 'alasan';
+  v_l lapisan_stok;
+BEGIN
+  SELECT b.toko_id, b.kode INTO v_toko, v_kode FROM barang b WHERE b.id = p_barang;
+  FOR v_l IN SELECT * FROM lapisan_stok
+              WHERE barang_id = p_barang AND qty_sisa > 0
+              ORDER BY tanggal_masuk, dibuat_pada, id FOR UPDATE LOOP
+    EXIT WHEN v_sisa = 0;
+    v_ambil := least(v_sisa, v_l.qty_sisa);
+    UPDATE lapisan_stok SET qty_sisa = qty_sisa - v_ambil WHERE id = v_l.id;
+    v_e := v_l.biaya_satuan + v_l.biaya_tambahan;                                   -- effective cost now
+    v_nilai := bagi_bulat(v_ambil * 1000 * v_e, 1000);
+    INSERT INTO mutasi_stok (id, toko_id, barang_id, lapisan_stok_id, tanggal, waktu, jenis, qty,
+        biaya_satuan, nilai, terbuka, biaya_sementara, nota_id, baris_nota_id, baris_pembelian_id,
+        batch_saldo_awal_id, hasil_opname_id, membalik_mutasi_id, persetujuan_id, alasan, retur_toqoo,
+        dibuat_oleh, permintaan_aksi_id, dibuat_pada)
+    VALUES (gen_random_uuid(), v_toko, p_barang, v_l.id, v_tanggal, v_waktu, p_jenis, -v_ambil,
+        v_e, -v_nilai, false, false, p_nota, p_baris, NULL,
+        NULL, v_opname, NULL, v_setuju, v_alasan, false,
+        v_uid, v_pid, v_waktu);
+    v_total := v_total + v_nilai; v_sisa := v_sisa - v_ambil;
+  END LOOP;
+  IF v_sisa > 0 THEN                                                                -- sold below zero
+    SELECT l.biaya_satuan + l.biaya_tambahan INTO v_biaya FROM lapisan_stok l WHERE l.barang_id = p_barang
+     ORDER BY l.tanggal_masuk DESC, l.dibuat_pada DESC, l.id DESC LIMIT 1;           -- last known cost
+    IF NOT FOUND THEN
+      v_biaya := 0;
+      v_peringatan := v_peringatan || jsonb_build_array(jsonb_build_object('kode', 'BIAYA_TIDAK_DIKETAHUI',
+        'pesan', pesan_kode('BIAYA_TIDAK_DIKETAHUI'), 'rincian', jsonb_build_object('barang_id', p_barang, 'kode', v_kode)));
+    END IF;
+    v_nilai := bagi_bulat(v_sisa * 1000 * v_biaya, 1000);
+    INSERT INTO mutasi_stok (id, toko_id, barang_id, lapisan_stok_id, tanggal, waktu, jenis, qty,
+        biaya_satuan, nilai, terbuka, biaya_sementara, nota_id, baris_nota_id, baris_pembelian_id,
+        batch_saldo_awal_id, hasil_opname_id, membalik_mutasi_id, persetujuan_id, alasan, retur_toqoo,
+        dibuat_oleh, permintaan_aksi_id, dibuat_pada)
+    VALUES (gen_random_uuid(), v_toko, p_barang, NULL, v_tanggal, v_waktu, p_jenis, -v_sisa,
+        v_biaya, -v_nilai, true, true, p_nota, p_baris, NULL,
+        NULL, v_opname, NULL, v_setuju, v_alasan, false,
+        v_uid, v_pid, v_waktu);
+    v_total := v_total + v_nilai;
+    v_peringatan := v_peringatan || jsonb_build_array(jsonb_build_object('kode', 'STOK_MINUS',
+      'pesan', pesan_kode('STOK_MINUS'), 'rincian', jsonb_build_object('barang_id', p_barang, 'kode', v_kode,
+      'kurang', v_sisa::text)));
+  END IF;
+  RETURN jsonb_build_object('nilai', v_total, 'peringatan', v_peringatan);
+END $$;
+
+-- Audit entry (4.3): one log_audit row; uid, aksi, jalur, kunci, permintaan_aksi_id and waktu from ctx.
+CREATE OR REPLACE FUNCTION _audit(ctx jsonb, p_toko uuid, p_tabel text, p_rekaman text,
+                                  p_sebelum jsonb, p_sesudah jsonb) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO log_audit (id, toko_id, uid, aksi, tabel, rekaman_id, sebelum, sesudah, jalur, kunci,
+                         permintaan_aksi_id, waktu)
+  VALUES (gen_random_uuid(), p_toko, ctx ->> 'uid', ctx ->> 'aksi', p_tabel, p_rekaman, p_sebelum, p_sesudah,
+          ctx ->> 'jalur', (ctx ->> 'kunci')::uuid, (ctx ->> 'permintaan_id')::uuid, (ctx ->> 'waktu')::timestamptz);
+END $$;
+
+-- Error log that survives a refusal (4.3): called only at the outer level of _proses_aksi.
+CREATE OR REPLACE FUNCTION _catat_galat(p_toko uuid, p_uid text, p_aksi text, p_kunci uuid, p_jalur text,
+    p_jenis text, p_kode text, p_pesan text, p_rincian jsonb, p_sqlstate text, p_muatan jsonb,
+    p_permintaan uuid, p_waktu timestamptz) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE v_id uuid := gen_random_uuid();
+BEGIN
+  INSERT INTO daftar_galat (id, toko_id, uid, aksi, kunci, jalur, jenis, kode, pesan, rincian, sqlstate,
+                            muatan, permintaan_aksi_id, waktu)
+  VALUES (v_id, p_toko, p_uid, p_aksi, p_kunci, p_jalur, p_jenis, p_kode, p_pesan, p_rincian, p_sqlstate,
+          p_muatan, p_permintaan, p_waktu);
+  RETURN v_id;
+END $$;
