@@ -1,6 +1,6 @@
 // Normalisation and tokenising (spec 8.5.3, 10.5).
 import { describe, expect, it } from "vitest";
-import { aliasUkuran, kataIndeks, kompak, kompakBertanda, normalisasi, tanpaNolDepan, tokenkan } from "../src/index.ts";
+import { aliasUkuran, kataIndeks, kompak, kompakBertanda, normalisasi, tanpaNolDepan, tokenTanpaNol, tokenkan } from "../src/index.ts";
 
 describe("normalisasi", () => {
   it.each([
@@ -112,8 +112,8 @@ describe("kataIndeks", () => {
 
 describe("rev 3.4: a field read without spaces, and numbers without leading zeros", () => {
   it("kompakBertanda marks every token start and the end", () => {
-    const { teks, tanda } = kompakBertanda(tokenkan("TS P02 Solid"));
-    expect(teks).toBe("tsp02solid");
+    const { teks, tanda } = kompakBertanda(tokenkan("TR K05 Polos"));
+    expect(teks).toBe("trk05polos");
     expect([...tanda.keys()].filter((p) => tanda[p] === 1)).toEqual([0, 2, 3, 5, 10]);
     expect(kompakBertanda([]).teks).toBe("");
   });
@@ -121,5 +121,14 @@ describe("rev 3.4: a field read without spaces, and numbers without leading zero
     expect(["048", "0702", "001", "02", "00", "0", "48", "0.8", "08x2", "1/2"].map(tanpaNolDepan)).toEqual([
       "48", "702", "1", "2", null, null, null, null, null, null,
     ]);
+  });
+  it("tokenTanpaNol: the zero-dropped tokens keep their place in the original text (rev 3.4 review)", () => {
+    const asal = "S-KR 0703 Batu";
+    const t = tokenTanpaNol(tokenkan(asal))!;
+    expect(t.map((x) => x.teks)).toEqual(["s", "kr", "703", "batu"]);
+    const n = t[2]!;
+    expect(asal.slice(n.asal[0], n.asal[n.asal.length - 1]! + 1)).toBe("703");
+    expect(kompakBertanda(t).teks).toBe("skr703batu");
+    expect(tokenTanpaNol(tokenkan("TR K5 Polos 0,8"))).toBeNull(); // nothing to drop: "0.8" is not whole
   });
 });

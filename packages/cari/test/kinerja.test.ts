@@ -80,8 +80,9 @@ describe("performance budget (spec 8.5.6)", () => {
 // rev 3.4: when nothing matches a text of letters and digits, every item's name, code and old
 // names are tried for one letter slip (the code fallback, 8.5.3). These texts match nothing in the
 // synthetic catalogue, so each one pays for the whole fallback; digits common in the catalogue
-// ("1", "12", "0001") make it try the most token starts.
-const KOSONG = ["th001as", "qq1q", "zx12zz", "hpq0001x", "kq08q", "jhh123wl", "ghd127ss", "fw36", "xz9mmq", "plq122x244q"];
+// ("1", "12", "0001", and a lone "0" in every zero-padded code: rev 3.4 review) make it try the
+// most token starts.
+const KOSONG = ["tk001as", "qq0q", "zz0zz", "qqq0", "wq0w0", "qq1q", "zx12zz", "hpq0001x", "kq08q", "khh123wp", "gkd127ss", "fw38", "xz9mmq", "plq122x244q"];
 
 describe("zero-result fallback (spec 8.5.3, 8.5.6)", () => {
   it("5000 items: a text that matches nothing, fallback included, p95 < 15 ms", () => {

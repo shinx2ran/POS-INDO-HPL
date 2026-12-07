@@ -1,5 +1,5 @@
 // A hand-written catalogue shaped like a real building-material shop's names (spec 8.5.7, 10.5):
-// vendor codes in HPL names ("HPL TH 001 AA Putih Glossy 0,8mm"), accessories and mouldings named
+// vendor codes in HPL names ("HPL TK 001 AB Putih Glossy 0,8mm"), accessories and mouldings named
 // after what they fit ("List Plafon PVC Putih 4m", "Cutter HPL Pisau Kait"), inch sizes and
 // fractions, Toqoo-era old names, a kategori in teksTambahan that groups MDF and blockboard under
 // "Plywood", two store-2 copies and one inactive item. About 300 items. Written for the 7 Dec review
@@ -41,32 +41,32 @@ function tambah(pref: string, nama: string, kategori: string, extra: { ukuran?: 
 
 // ---------- HPL (44 + one store-2 copy) ----------
 const hpl: [string, string, string][] = [
-  ["TH 001 AA", "Putih", "Glossy"],
-  ["TH 001 S", "Putih", "Doff"],
-  ["TH 002 AA", "Hitam", "Glossy"],
-  ["TH 002 S", "Hitam", "Doff"],
-  ["TH 003 S", "Abu-abu", "Doff"],
-  ["TH 004 AA", "Cream", "Glossy"],
-  ["TH 005 S", "Merah Maroon", "Doff"],
-  ["TH 006 AA", "Biru Navy", "Glossy"],
-  ["TH 007 S", "Kuning", "Doff"],
-  ["TH 008 S", "Hijau Army", "Doff"],
-  ["TH 101 W", "Walnut", "Serat"],
-  ["TH 102 W", "Jati Emas", "Serat"],
-  ["TH 103 W", "Oak Natural", "Serat"],
-  ["TH 104 W", "Sonokeling", "Serat"],
-  ["TH 105 W", "Mahoni", "Doff"],
-  ["TH 106 W", "Maple", "Doff"],
-  ["TH 107 W", "Ash Grey", "Serat"],
-  ["TH 108 W", "Pinus", "Doff"],
-  ["TH 109 W", "Cherry", "Glossy"],
-  ["TH 110 W", "Walnut Gelap", "Doff"],
-  ["TH 201 M", "Marmer Putih", "Super Glossy"],
-  ["TH 202 M", "Marmer Hitam", "Super Glossy"],
-  ["TH 203 M", "Marmer Cream", "Glossy"],
-  ["TH 204 M", "Granit Abu", "Doff"],
-  ["TH 205 C", "Beton Semen", "Doff"],
-  ["TH 206 C", "Terrazzo", "Doff"],
+  ["TK 001 AB", "Putih", "Glossy"],
+  ["TK 001 S", "Putih", "Doff"],
+  ["TK 002 AB", "Hitam", "Glossy"],
+  ["TK 002 S", "Hitam", "Doff"],
+  ["TK 003 S", "Abu-abu", "Doff"],
+  ["TK 004 AB", "Cream", "Glossy"],
+  ["TK 005 S", "Merah Maroon", "Doff"],
+  ["TK 006 AB", "Biru Navy", "Glossy"],
+  ["TK 007 S", "Kuning", "Doff"],
+  ["TK 008 S", "Hijau Army", "Doff"],
+  ["TK 101 W", "Walnut", "Serat"],
+  ["TK 102 W", "Jati Emas", "Serat"],
+  ["TK 103 W", "Oak Natural", "Serat"],
+  ["TK 104 W", "Sonokeling", "Serat"],
+  ["TK 105 W", "Mahoni", "Doff"],
+  ["TK 106 W", "Maple", "Doff"],
+  ["TK 107 W", "Ash Grey", "Serat"],
+  ["TK 108 W", "Pinus", "Doff"],
+  ["TK 109 W", "Cherry", "Glossy"],
+  ["TK 110 W", "Walnut Gelap", "Doff"],
+  ["TK 201 M", "Marmer Putih", "Super Glossy"],
+  ["TK 202 M", "Marmer Hitam", "Super Glossy"],
+  ["TK 203 M", "Marmer Cream", "Glossy"],
+  ["TK 204 M", "Granit Abu", "Doff"],
+  ["TK 205 C", "Beton Semen", "Doff"],
+  ["TK 206 C", "Terrazzo", "Doff"],
   ["8801 HG", "Putih Susu", "High Gloss"],
   ["8802 HG", "Hitam Pekat", "High Gloss"],
   ["8803 HG", "Merah Cabe", "High Gloss"],
@@ -376,7 +376,7 @@ for (const [n, tq] of [
 
 // A few store-2 copies (same names, other store) to test the badge / duplicates.
 tambah("PLY", "Plywood 9mm Meranti", "Plywood", { ukuran: "1220x2440", tebal: "9", toko: T2 });
-tambah("HPL", "HPL TH 001 S Putih Doff 0,8mm", "HPL", { ukuran: "1220x2440", tebal: "0,8", toko: T2 });
+tambah("HPL", "HPL TK 001 S Putih Doff 0,8mm", "HPL", { ukuran: "1220x2440", tebal: "0,8", toko: T2 });
 // One inactive item.
 const nonaktif = tambah("LEM", "Lem Kuning Lama (Tidak Dijual)", "Lem");
 items.find((x) => x.kode === nonaktif)!.aktif = false;

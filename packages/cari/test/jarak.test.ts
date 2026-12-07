@@ -1,6 +1,6 @@
 // Typo distance (spec 8.5.3, 10.5).
 import { describe, expect, it } from "vitest";
-import { batasSuntingan, jarakAwalan } from "../src/index.ts";
+import { batasSuntingan, jarakAwalan, jarakAwalanUjung } from "../src/index.ts";
 
 describe("batasSuntingan", () => {
   it("0 below 4 letters, 1 from 4 to 7, 2 from 8", () => {
@@ -50,20 +50,29 @@ describe("jarakAwalan (OSA against the best prefix)", () => {
 
 describe("jarakAwalan with a start offset and letter-only edits (rev 3.4, the code fallback)", () => {
   it("reads w from mulai, as a slice would", () => {
-    expect(jarakAwalan("p02", "tsp02solid", 0, 2)).toBe(0);
-    expect(jarakAwalan("pO2", "tsp02solid", 1, 2)).toBe(1);
+    expect(jarakAwalan("k05", "trk05polos", 0, 2)).toBe(0);
+    expect(jarakAwalan("kO5", "trk05polos", 1, 2)).toBe(1);
     expect(jarakAwalan("abc", "xx", 1, 5)).toBe(2); // start past the end
   });
   it("letters may be edited, digits never", () => {
-    expect(jarakAwalan("th001as", "th001aa", 1, 0, true)).toBe(1);
-    expect(jarakAwalan("fw36", "relfe36", 1, 3, true)).toBe(1);
-    expect(jarakAwalan("ghd127ss", "fhd127ss", 1, 0, true)).toBe(1);
-    expect(jarakAwalan("jhh123wl", "jh123wl", 1, 0, true)).toBe(1);
-    expect(jarakAwalan("th002aa", "th001aa", 1, 0, true)).toBe(2); // a changed digit
-    expect(jarakAwalan("th01aa", "th001aa", 1, 0, true)).toBe(2); // a dropped digit
-    expect(jarakAwalan("th0001aa", "th001aa", 1, 0, true)).toBe(2); // an added digit
-    expect(jarakAwalan("th010aa", "th001aa", 1, 0, true)).toBe(2); // swapped digits
-    expect(jarakAwalan("th001aa", "th002aa", 1)).toBe(1); // without the option a digit is a character like any other
+    expect(jarakAwalan("tk001as", "tk001ab", 1, 0, true)).toBe(1);
+    expect(jarakAwalan("fw38", "relfr38", 1, 3, true)).toBe(1);
+    expect(jarakAwalan("gkd127ss", "fkd127ss", 1, 0, true)).toBe(1);
+    expect(jarakAwalan("khh123wp", "kh123wp", 1, 0, true)).toBe(1);
+    expect(jarakAwalan("tk002ab", "tk001ab", 1, 0, true)).toBe(2); // a changed digit
+    expect(jarakAwalan("tk01ab", "tk001ab", 1, 0, true)).toBe(2); // a dropped digit
+    expect(jarakAwalan("tk0001ab", "tk001ab", 1, 0, true)).toBe(2); // an added digit
+    expect(jarakAwalan("tk010ab", "tk001ab", 1, 0, true)).toBe(2); // swapped digits
+    expect(jarakAwalan("tk001ab", "tk002ab", 1)).toBe(1); // without the option a digit is a character like any other
+  });
+  it("jarakAwalanUjung: where the best prefix ends, a token end first (rev 3.4 review)", () => {
+    const ujung = (j: number): boolean => [2, 3, 5, 10].includes(j); // token ends of "trk05polos"
+    expect(jarakAwalanUjung("ttrk05", "trk05polos", 1, 0, true, ujung)).toEqual({ jarak: 1, ujung: 5 }); // a letter added
+    expect(jarakAwalanUjung("trk05p", "trk05polos", 1, 0, true, ujung)).toEqual({ jarak: 0, ujung: 6 });
+    expect(jarakAwalanUjung("kh123p", "kh123wp", 1, 0, true, (j) => j === 7)).toEqual({ jarak: 1, ujung: 7 }); // a letter dropped
+    expect(jarakAwalanUjung("tk001as", "tk001ab", 1, 0, true, (j) => j === 7)).toEqual({ jarak: 1, ujung: 7 }); // changed
+    expect(jarakAwalanUjung("kO5", "trk05polos", 1, 2).jarak).toBe(1);
+    expect(jarakAwalanUjung("ab", "xyz", 1).jarak).toBe(2);
   });
   it("agrees with slicing on random words, with and without the option", () => {
     let s = 777;

@@ -33,8 +33,9 @@ store 2's January 2027 Toqoo bills) carries 'Toko kedua' in Catatan and is paid 
 and a status total for those rows. Both: 'Sisa' error title, rows prepared in the Rules line.
 Version 5 of templat-barang and version 4 of templat-pelanggan (Mon 7 Dec 2026), for the fresh start (spec rev 3.4):
 from Toqoo only item names, units and today's selling prices are reused. Barang gets column M 'Boleh dijual pecahan'
-(Ya/Tidak; empty = Ya for base unit meter; Cek moves to N: red if not Ya/Tidak, yellow for meter with Tidak or Ya on
-another unit) and a fourth example row (a meter item); Satuan & Harga gets column G 'Harga modal' (from the suppliers'
+(Ya/Tidak; empty on the first load = Ya for base unit meter, on a later load empty keeps the loaded value; Cek moves
+to N: red if not Ya/Tidak, yellow for meter with Tidak or empty (rev 3.4 review) or Ya on another unit; Satuan & Harga's
+'Isi is not a whole number' says it needs Ya) and a fourth example row (a meter item); Satuan & Harga gets column G 'Harga modal' (from the suppliers'
 price lists, one row per item; Catatan moves to H, the automatic columns to I-L), checked in Satuan & Harga (whole
 rupiah, one row per item, yellow above Harga Standar) and reminded in Barang ('Harga modal empty (by Thu 31 Dec)',
 no colour, with its own status line). Column C ID/Kode SKU Toqoo only links the item to its old Toqoo name.
@@ -124,6 +125,8 @@ MODAL_HIGH_MSG = "Check: Harga modal above Harga Standar"
 PECAHAN_BAD_MSG = "Boleh dijual pecahan must be Ya or Tidak"
 PECAHAN_METER_MSG = "Check: meter item not sold in fractions (Tidak)"
 PECAHAN_YA_MSG = "Check: sold in fractions, but the base unit is not meter"
+PECAHAN_KOSONG_MSG = "Check: meter item, Boleh dijual pecahan empty (type Ya)"
+ISI_PECAHAN_MSG = "Check: Isi is not a whole number (needs Boleh dijual pecahan Ya)"
 SUPPLIER_UTAMA_MSG = "Check: Supplier utama not in sheet Supplier"
 NPWP_NUMBER_MSG = "NPWP stored as a number: retype it as text"
 TEMPO_TEXT_MSG = "Tempo must be a number: retype it"
@@ -443,14 +446,15 @@ def barang_columns():
              meaning="A note for me (catatan): a question, or which Toqoo items were merged. Not printed and not "
                      "imported. Example rows say 'CONTOH - hapus'.",
              example="Toqoo had two names for this item", feeds="Not imported (read by the developer)"),
-        dict(h="Boleh dijual pecahan", kind="opt", w=13, req_text="Optional (empty: Ya for meter, else Tidak)",
+        dict(h="Boleh dijual pecahan", kind="opt", w=13, req_text="Optional (empty on the first load: Ya for meter, else Tidak)",
              meaning="Ya: the cashier may sell this item in tenths of a unit, e.g. 2,5 meter (boleh dijual pecahan). "
-                     "Tidak: whole units only. Empty: Ya when the base unit is meter, Tidak for every other unit. "
-                     "Rows pre-filled from your Toqoo export already say Ya for meter items.",
+                     "Tidak: whole units only. Empty on the first load: Ya when the base unit is meter, Tidak for every "
+                     "other unit; empty on a later load keeps what was loaded before, so type Ya or Tidak to change "
+                     "it. Rows pre-filled from your Toqoo export already say Ya for meter items.",
              example="Ya", feeds="Barang: may be sold in fractions (one decimal of the selling unit)",
              dv=dict(type="list", formula1="DaftarYaTidak", prompt_title="Boleh dijual pecahan",
                      prompt="Ya: sold in tenths (2,5 meter). Tidak: whole units only. Empty: Ya for meter, "
-                            "Tidak otherwise.",
+                            "Tidak otherwise, on the first load; later it keeps the loaded value.",
                      error="Choose Ya or Tidak.")),
         dict(h="Cek (otomatis)", kind="auto", w=42,
              meaning="Fills itself: OK, or what is missing. Red: must be fixed before import (example rows too, "
@@ -487,8 +491,9 @@ def barang_columns():
                  '"' + SUPPLIER_UTAMA_MSG + '",'
                  'IF(AND(TRIM($F{r})="meter",TRIM($M{r})="Tidak"),"' + PECAHAN_METER_MSG + '",'
                  'IF(AND(TRIM($F{r})<>"meter",TRIM($M{r})="Ya"),"' + PECAHAN_YA_MSG + '",'
+                 'IF(AND(TRIM($F{r})="meter",TRIM($M{r})=""),"' + PECAHAN_KOSONG_MSG + '",'
                  'IF($C{r}="","Check: no Toqoo ID (new item?)",'
-                 'IF(COUNTIFS(ListKodeSH,$A{r},ListModalSH,"<>")=0,"' + MODAL_MSG + '","OK"' + ")" * 24
+                 'IF(COUNTIFS(ListKodeSH,$A{r},ListModalSH,"<>")=0,"' + MODAL_MSG + '","OK"' + ")" * 25
              )),
     ]
 
@@ -601,7 +606,7 @@ def satuan_columns():
                  'IF(OR($D{r}<1000,AND($E{r}<>"",N($E{r})<1000),AND($F{r}<>"",N($F{r})<1000)),'
                  '"Check: a price below Rp 1,000",'
                  'IF(AND($C{r}<>1,$B{r}<>$J{r},COUNTIF(DaftarSatuan,$J{r})>0,$C{r}<>INT($C{r})),'
-                 '"Check: Isi is not a whole number",'
+                 '"' + ISI_PECAHAN_MSG + '",'
                  'IF(AND($C{r}=1,$B{r}<>$J{r},COUNTIF(DaftarSatuan,$J{r})>0),'
                  '"Check: Isi 1, but this is not the base unit",'
                  'IF($F{r}="","' + LANGGANAN_MSG + '","OK"' + ")" * 22
@@ -1270,8 +1275,10 @@ def build_barang(path):
             "Type 0 only for an item that really cost nothing.",
             "Boleh dijual pecahan (sold in fractions): Ya lets the cashier sell the item in tenths of its selling "
             "unit, e.g. 2,5 meter or 0,5 meter, never 2,25. Tidak: whole units only. Empty: Ya for items whose base "
-            "unit is meter, Tidak for all others. Cek shows a yellow 'Check' for a meter item with Tidak and for "
-            "Ya on any other unit; both may be right.",
+            "unit is meter, Tidak for all others, on the first load; on a later load an empty cell keeps the value "
+            "loaded before, so type Ya or Tidak to change it. Cek shows a yellow 'Check' for a meter item with Tidak "
+            "or empty and for Ya on any other unit; Tidak and Ya may be right. In 'Satuan & Harga', an Isi that is "
+            "not a whole number (a unit of 2,5 meter) needs Ya: with Tidak the app sells only whole base units.",
             "CV items: the price is what the customer pays, PPN included (harga sudah termasuk PPN). Toko kedua items: "
             "the price the customer pays; the second store adds no PPN while it is not PKP (consultant question 2).",
             "Satuan dasar (base unit) is the smallest unit the item is counted and sold in; stock is counted in it. "

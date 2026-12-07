@@ -20,10 +20,14 @@ function digit(c: number): boolean {
  * The smallest OSA distance between `q` and any prefix of `w` read from `mulai` (the rest of `w`
  * included), or `batas + 1` as soon as it is certain to exceed `batas`. With `hurufSaja`, an edit
  * may only touch letters: a digit is never changed, dropped, added or swapped, so digits must match
- * one for one (the code fallback of spec 8.5.3: th001as is one edit away from th001aa, while
- * th002aa is out of reach). `mulai` saves the caller a slice per token start.
+ * one for one (the code fallback of spec 8.5.3: tk001as is one edit away from tk001ab, while
+ * tk002ab is out of reach). `mulai` saves the caller a slice per token start.
  */
 export function jarakAwalan(q: string, w: string, batas: number, mulai = 0, hurufSaja = false): number {
+  return hitung(q, w, batas, mulai, hurufSaja, undefined);
+}
+
+function hitung(q: string, w: string, batas: number, mulai: number, hurufSaja: boolean, ujungBaik: ((panjang: number) => boolean) | undefined): number {
   const m = q.length;
   // A prefix longer than m + batas is more than batas edits away, so no column past it is needed.
   const n = Math.min(w.length - mulai, m + batas);
@@ -72,5 +76,40 @@ export function jarakAwalan(q: string, w: string, batas: number, mulai = 0, huru
   }
   let terbaik = lalu[0]!;
   for (let j = 1; j <= n; j++) if (lalu[j]! < terbaik) terbaik = lalu[j]!;
+  if (ujungBaik !== undefined && terbaik <= batas) {
+    // Where the best prefix ends: among the columns at the smallest distance, one where `ujungBaik`
+    // holds (a token end) first, then the length closest to q's, then the longer.
+    let skor = -1;
+    for (let j = 0; j <= n; j++) {
+      if (lalu[j]! !== terbaik) continue;
+      const s = (ujungBaik(j) ? 4 * (m + batas + 2) : 0) + 2 * (m + batas + 1 - Math.abs(j - m)) + (j >= m ? 1 : 0);
+      if (s > skor) {
+        skor = s;
+        ujungTerakhir = j;
+      }
+    }
+  }
   return terbaik > batas ? batas + 1 : terbaik;
+}
+
+let ujungTerakhir = 0;
+
+/**
+ * `jarakAwalan`, and where the best prefix of `w` (from `mulai`) ends, so a caller can highlight
+ * exactly the matched part when the edit added or dropped a letter ("ttrk05" ends after "trk05",
+ * "tk001b" after "tk001ab"). Among prefixes at the same distance, one whose length `ujungBaik`
+ * accepts (the caller passes "ends at a token end") wins, then the length closest to q's. `ujung`
+ * is meaningful only when `jarak <= batas`.
+ */
+export function jarakAwalanUjung(
+  q: string,
+  w: string,
+  batas: number,
+  mulai = 0,
+  hurufSaja = false,
+  ujungBaik: (panjang: number) => boolean = () => false,
+): { jarak: number; ujung: number } {
+  ujungTerakhir = 0;
+  const jarak = hitung(q, w, batas, mulai, hurufSaja, ujungBaik);
+  return { jarak, ujung: ujungTerakhir };
 }

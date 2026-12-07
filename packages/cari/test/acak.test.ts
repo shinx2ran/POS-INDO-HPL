@@ -21,10 +21,19 @@ function kerangkaRef(w: string): string {
   return w.replace(/[aiueo]/g, "").replace(/(.)\1+/g, "$1");
 }
 
+/** A whole number with leading zeros, not all zeros. */
+const NOL = /^0+[1-9]\d*$/;
+
 function tierRef(t: string, angka: boolean, w: string): number {
   if (w === t) return !angka && t.length === 1 ? TINGKAT.AWALAN : TINGKAT.PERSIS;
   if (w.startsWith(t)) return TINGKAT.AWALAN;
   if (angka && /^0\d$/.test(t) && w.startsWith(`0.${t[1]}`)) return w === `0.${t[1]}` ? TINGKAT.PERSIS : TINGKAT.AWALAN;
+  // A typed number with leading zeros and a name number with leading zeros, both without them.
+  if (angka && NOL.test(t) && NOL.test(w)) {
+    const a = t.replace(/^0+/, "");
+    const b = w.replace(/^0+/, "");
+    if (b === a) return TINGKAT.PERSIS_NOL;
+  }
   if (angka || /^\d/.test(w)) return 0;
   if (t.length >= 3 && w.includes(t)) return TINGKAT.SEBAGIAN;
   const k = batasSuntingan(t.length);
@@ -36,17 +45,22 @@ function tierRef(t: string, angka: boolean, w: string): number {
   return 0;
 }
 
-/** A field read without spaces, and the set of token starts in it (its end included). */
-const simpanRapat = new Map<string, { teks: string; batas: Set<number> }>();
-function rapat(s: string): { teks: string; batas: Set<number> } {
-  const ada = simpanRapat.get(s);
+/**
+ * A field read without spaces, and the set of token starts in it (its end included); with `nol`,
+ * every number's leading zeros dropped first (null when no number has them).
+ */
+const simpanRapat = new Map<string, { teks: string; batas: Set<number> } | null>();
+function rapat(s: string, nol = false): { teks: string; batas: Set<number> } | null {
+  const kunci = (nol ? "0" : "1") + s;
+  const ada = simpanRapat.get(kunci);
   if (ada !== undefined) return ada;
-  const t = tokenkan(s).map((x) => x.teks);
+  const tok = tokenkan(s);
+  const t = tok.map((x) => (nol && x.jenis === "angka" && NOL.test(x.teks) ? x.teks.replace(/^0+/, "") : x.teks));
   const batas = new Set<number>([0]);
   let p = 0;
   for (const w of t) batas.add((p += w.length));
-  const hasil = { teks: t.join(""), batas };
-  simpanRapat.set(s, hasil);
+  const hasil = nol && t.every((w, i) => w === tok[i]!.teks) ? null : { teks: t.join(""), batas };
+  simpanRapat.set(kunci, hasil);
   return hasil;
 }
 
@@ -71,10 +85,12 @@ function osaHuruf(q: string, w: string): number {
 
 /**
  * The ids that match, with each one's weakest tier, by brute force (no synonyms), and whether the
- * list is the letter-slip fallback. Encodes rev 3.4: a name number without its leading zeros
- * (PERSIS_NOL, AWALAN_NOL), a code typed joined (PERSIS / AWALAN from a token start of the name or
- * an old name read without spaces), and the fallback (one letter edit, never a digit, from a token
- * start of the name, code or an old name) when nothing else matched.
+ * list is a guess. Encodes rev 3.4: a name number without its leading zeros (PERSIS_NOL,
+ * AWALAN_NOL, measurement aliases included; a typed "01" against a name's "001"), a code typed
+ * joined (PERSIS / AWALAN from a token start of the name or an old name read without spaces, the
+ * _NOL tiers against the zero-dropped form, a run from one number into the next only to a token
+ * end), and the guesses when nothing else matched: such runs that stop inside the next number, else
+ * one letter edit (never a digit) from a token start of the name, code or an old name.
  */
 function rujukan(items: readonly ItemCari[], q: string): { tier: Map<string, number>; perkiraan: boolean } {
   const kata = kataKueri(q).map((k) => ({ t: k.teks, angka: k.angka, lunak: k.lunak }));
@@ -83,17 +99,24 @@ function rujukan(items: readonly ItemCari[], q: string): { tier: Map<string, num
   const tq = tokenkan(q);
   const kodeKetik = tq.some((t) => t.jenis === "angka") && tq.some((t) => t.jenis === "kata" && t.teks !== "x");
   const kq = tq.map((t) => t.teks).join("");
+  let kqNol = "";
+  const nolUjung: number[] = [];
+  for (const t of tq) {
+    const z = t.jenis === "angka" && NOL.test(t.teks);
+    kqNol += z ? t.teks.replace(/^0+/, "") : t.teks;
+    if (z) nolUjung.push(kqNol.length);
+  }
+  const tebakan = new Set<string>();
   for (const x of items) {
     const kataItem: { w: string; kode: boolean; nol: boolean }[] = [];
     const tambah = (s: string, kode: boolean): void => {
       const tok = tokenkan(s);
       kataIndeks(tok, kode).forEach((kata, i) => {
-        for (const w of kata) kataItem.push({ w, kode, nol: false });
         const t = tok[i]!.teks;
-        if (!kode && tok[i]!.jenis === "angka" && /^0+[1-9]\d*$/.test(t)) {
-          const n = t.replace(/^0+/, "");
-          if (!kata.includes(n)) kataItem.push({ w: n, kode, nol: true });
-        }
+        // Every zero-dropped form of a name number is _NOL, a measurement alias ("09 mm" -> "9") too.
+        const n = !kode && tok[i]!.jenis === "angka" && NOL.test(t) ? t.replace(/^0+/, "") : null;
+        for (const w of kata) kataItem.push({ w, kode, nol: w === n });
+        if (n !== null && !kata.includes(n)) kataItem.push({ w: n, kode, nol: true });
       });
     };
     tambah(x.nama, false);
@@ -114,14 +137,30 @@ function rujukan(items: readonly ItemCari[], q: string): { tier: Map<string, num
       if (!k.lunak && best > 0) min = Math.min(min, best);
     }
     let tier = !gagal && min < 9 ? min : 0;
-    if (kodeKetik && kq.length >= 3 && tier < TINGKAT.PERSIS)
-      for (const s of [x.nama, ...(x.namaLain ?? [])]) {
-        const { teks, batas } = rapat(s);
-        for (const p of batas)
-          if (teks.startsWith(kq, p)) tier = Math.max(tier, batas.has(p + kq.length) ? TINGKAT.PERSIS : TINGKAT.AWALAN);
-      }
+    if (kodeKetik && kq.length >= 3 && tier < TINGKAT.PERSIS) {
+      // Joined: from a token start; running from one number into the next only to a token end
+      // (then PERSIS_NOL), else a guess; the zero-dropped form gives the _NOL tiers.
+      let gabung = 0;
+      let tebak = false;
+      for (const s of [x.nama, ...(x.namaLain ?? [])])
+        for (const nol of [false, true]) {
+          const r = rapat(s, nol);
+          if (r === null) continue;
+          const q2 = nol ? kqNol : kq;
+          for (const p of r.batas) {
+            if (!r.teks.startsWith(q2, p) || (nol && nolUjung.some((u) => !r.batas.has(p + u)))) continue;
+            const ujung = r.batas.has(p + q2.length);
+            const silang = [...r.batas].some((b) => b > p && b < p + q2.length && /\d/.test(r.teks[b - 1]!) && /\d/.test(r.teks[b]!));
+            if (silang && !ujung) tebak = true;
+            else gabung = Math.max(gabung, silang || nol ? (ujung ? TINGKAT.PERSIS_NOL : TINGKAT.AWALAN_NOL) : ujung ? TINGKAT.PERSIS : TINGKAT.AWALAN);
+          }
+        }
+      if (tier === 0 && gabung === 0 && tebak) tebakan.add(x.id);
+      tier = Math.max(tier, gabung);
+    }
     if (tier > 0) hasil.set(x.id, tier);
   }
+  if (hasil.size === 0 && tebakan.size > 0) return { tier: new Map([...tebakan].map((id) => [id, TINGKAT.MIRIP])), perkiraan: true };
   if (hasil.size > 0 || !kodeKetik || kq.length < 4) return { tier: hasil, perkiraan: false };
   // Digits are never edited, so a prefix within reach has exactly the typed digits, in order; a
   // slice whose digits do not start with them is skipped before the full matrix.
@@ -129,7 +168,7 @@ function rujukan(items: readonly ItemCari[], q: string): { tier: Map<string, num
   const aq = angka(kq);
   for (const x of items)
     for (const s of [x.nama, x.kode, ...(x.namaLain ?? [])]) {
-      const { teks, batas } = rapat(s);
+      const { teks, batas } = rapat(s)!;
       // A prefix longer than the text plus one is more than one edit away.
       const cocok = (p: number): boolean => {
         const potong = teks.slice(p, p + kq.length + 1);

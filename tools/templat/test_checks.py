@@ -22,7 +22,8 @@ CV; CV rows dated 1 Jan 2027 are red; a 2026 row under Toko kedua is red; Utang 
 Catatan (the 2027 check and their own status total).
 Version 5 of templat-barang and version 4 of templat-pelanggan (Mon 7 Dec 2026, spec rev 3.4): four Barang and six
 Satuan & Harga example rows (test rows from 6 and 8); Barang column M 'Boleh dijual pecahan' (empty, Ya/Tidak with
-case and spaces, meter with Tidak, Ya on lembar, '0,5', '*' and a number); Satuan & Harga column G 'Harga modal'
+case and spaces, meter with Tidak, meter left empty (yellow since the rev 3.4 review), Ya on lembar, '0,5', '*' and a
+number); Isi not whole names Boleh dijual pecahan Ya; Satuan & Harga column G 'Harga modal'
 (text, negative, decimal, above Standar, 0, on two rows of one item, on the dus row only) and the Barang reminder
 'Harga modal empty (by Thu 31 Dec)' with its status lines; Pelanggan without 'Nama di Toqoo'.
 Usage: python3 test_checks.py [folder with the two templates, default: docs/templat]
@@ -52,6 +53,7 @@ MODAL_HIGH = "Check: Harga modal above Harga Standar"
 PECAHAN_BAD = "Boleh dijual pecahan must be Ya or Tidak"
 PECAHAN_METER = "Check: meter item not sold in fractions (Tidak)"
 PECAHAN_YA = "Check: sold in fractions, but the base unit is not meter"
+PECAHAN_KOSONG = "Check: meter item, Boleh dijual pecahan empty (type Ya)"
 B_ROWS = [  # (values A..M, expected Cek)
     (dict(A="T-DUP", B="Dup one", C="X1", D="HPL", E="CV", F="lembar"), "Kode barang used twice (dobel)"),
     (dict(A="t-dup", B="Dup two", C="X2", D="HPL", E="CV", F="lembar"), "Kode barang used twice (dobel)"),
@@ -117,7 +119,7 @@ B_ROWS = [  # (values A..M, expected Cek)
     (dict(A="T-SUP8", B="Supplier only as an example with spaces", C="X35", D="HPL", E="CV", F="lembar",
           K="  CONTOH PT Spaces"), "Check: Supplier utama not in sheet Supplier"),
     # version 5: Boleh dijual pecahan (column M) and the Harga modal reminder
-    (dict(A="T-MTR1", B="Meter, pecahan empty", C="X60", D="Edging & list", E="CV", F="meter"), "OK"),
+    (dict(A="T-MTR1", B="Meter, pecahan empty", C="X60", D="Edging & list", E="CV", F="meter"), PECAHAN_KOSONG),
     (dict(A="T-MTR2", B="Meter, pecahan Tidak", C="X61", D="Edging & list", E="CV", F="meter", M="Tidak"),
      PECAHAN_METER),
     (dict(A="T-MTR3", B="Meter, pecahan ya with spaces", C="X62", D="Edging & list", E="CV", F="meter", M=" ya "),
@@ -162,7 +164,7 @@ S_ROWS = [  # (values A..H, expected Cek, expected Toko (otomatis) or None); G =
     (dict(A="T-OK", B="kg", C=1, D=5000, E=-1, F=1000), "Price must be whole rupiah, 0 or more", None),
     (dict(A="T-OK", B="keping", C=1, D=5000, E=6000, F=4000), "Check: Tukang or Langganan above Standar", None),
     (dict(A="T-OK", B="kaleng", C=1, D=350, E=300, F=300), "Check: a price below Rp 1,000", None),
-    (dict(A="T-OK", B="lembar", C=2.5, D=5000, E=4000, F=4000), "Check: Isi is not a whole number", None),
+    (dict(A="T-OK", B="lembar", C=2.5, D=5000, E=4000, F=4000), "Check: Isi is not a whole number (needs Boleh dijual pecahan Ya)", None),
     (dict(A="T-NOTQ", B="dus", C=10, D=5000), "Langganan empty (job 10)", "Toko kedua"),
     (dict(A=1001, B="lembar", C=1, D=1000, F=1000), "OK", "CV"),
     # new in version 2

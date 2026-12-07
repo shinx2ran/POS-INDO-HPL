@@ -91,7 +91,7 @@ export function kompak(s: string): string {
 
 /**
  * A field's tokens joined without separators, with a mark at every token boundary: `tanda[p]` is 1
- * when a token starts at `p` of `teks`, and at `teks.length`. "TS P02 Solid" -> "tsp02solid" with
+ * when a token starts at `p` of `teks`, and at `teks.length`. "TR K05 Polos" -> "trk05polos" with
  * marks at 0, 2, 3, 5, 10 (spec 8.5.3, a code typed joined).
  */
 export function kompakBertanda(tokens: readonly Token[]): { teks: string; tanda: Uint8Array } {
@@ -114,6 +114,23 @@ export function kompakBertanda(tokens: readonly Token[]): { teks: string; tanda:
  */
 export function tanpaNolDepan(t: string): string | null {
   return /^0+[1-9]\d*$/.test(t) ? t.replace(/^0+/, "") : null;
+}
+
+/**
+ * The tokens with every whole number's leading zeros dropped (`tanpaNolDepan`; "TK 001 AB" ->
+ * "tk" "1" "ab"), each keeping the original positions of the digits it kept; `null` when no token
+ * changes. Used for the zero-dropped joined form of names (spec 8.5.3, `PERSIS_NOL`/`AWALAN_NOL`).
+ */
+export function tokenTanpaNol(tokens: readonly Token[]): Token[] | null {
+  let ubah = false;
+  const hasil = tokens.map((t) => {
+    const n = t.jenis === "angka" ? tanpaNolDepan(t.teks) : null;
+    if (n === null) return t;
+    ubah = true;
+    const asal = t.asal.slice(t.teks.length - n.length);
+    return { ...t, teks: n, asal };
+  });
+  return ubah ? hasil : null;
 }
 
 /** Whether a token is a size (numbers joined by x). */
@@ -143,8 +160,10 @@ export function buangNolDesimal(t: string): string {
 
 /**
  * Index aliases of a plain number token (item side): `bentukAngka`, and, for a measurement (a number
- * followed by a unit word, `nolDepan`), the number without leading zeros ("09 mm" -> "9"). Codes and
- * vendor codes keep their zeros, or "1" would find every "0001" and "HPL TH 001".
+ * followed by a unit word, `nolDepan`), the number without leading zeros ("09 mm" -> "9"). Codes
+ * keep their zeros. The index ranks every zero-dropped form of a name number, this one included,
+ * as `PERSIS_NOL`/`AWALAN_NOL` (rev 3.4 review): in "TK 014 G" the "G" reads as grams, and "14"
+ * must not rank TK 014 G above TK 014 AB.
  */
 export function aliasAngka(t: string, nolDepan = false): string[] {
   if (adalahUkuran(t) || t.includes("/")) return [];
