@@ -28,3 +28,7 @@ Both projects: parent organization 280013845632, no rules set on the projects th
 
 Organization: no Workspace/Cloud Identity customer. The owner holds resourcemanager.organizationAdmin (may grant roles: yes; may set org policies: no).
 Rules set on the organization (v1 list): compute.restrictProtocolForwardingCreationForTypes, compute.setNewProjectDefaultToZonalDNSOnly, iam.automaticIamGrantsForDefaultServiceAccounts, iam.disableServiceAccountKeyCreation, iam.disableServiceAccountKeyUpload, storage.uniformBucketLevelAccess.
+
+### Follow-up check (H), 7 Dec 2026
+
+orgpolicy.googleapis.com switched on in the practice project (read-only use). Effective on both projects: iam.managed.allowedPolicyMembers, iam.managed.disableServiceAccountKeyCreation and run.managed.requireInvokerIam all `enforce: false`. Rules set on the organization (v2 list, all kinds) are the same six as the v1 list. Outcome: no rule to reset; Part B/C go ahead unchanged; a @gmail.com second owner is not blocked; public invoker for the count-link function is not blocked. Still to handle in the pipeline: iam.automaticIamGrantsForDefaultServiceAccounts (grant the compute default service account what the functions build needs).

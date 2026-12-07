@@ -3552,7 +3552,7 @@ The emulator runs operations one at a time on one backend [Spike: Q6], so concur
 
 ### 10.5 `test:cari` (Vitest project `cari`, `packages/cari/test`) [rev 3.2]
 
-No database, no DOM. 188 tests in 9 files on 7 Dec after the review fixes (141 in 8 files before them); `npm run test:cari`.
+No database, no DOM. 189 tests in 9 files on 7 Dec after the review fixes and the recheck (141 in 8 files before them); `npm run test:cari`.
 
 | File | Proves |
 |---|---|
