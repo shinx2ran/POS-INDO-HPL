@@ -24,7 +24,7 @@ export function Kertas({ c }: { c: NotaCetak }) {
       <header className="text-center">
         {c.kepala.map((k, i) => <div key={i} className={i === 0 ? "font-bold" : ""}>{k}</div>)}
         <div className="garis" />
-        <div className="font-bold">{c.judul}</div>
+        <div className="font-bold" data-testid="judul-nota">{c.judul}</div>
       </header>
       <Tabel isi={c.info} />
       {c.pembeli.length ? <div>{c.pembeli.map((p, i) => <div key={i}>{i === 0 ? `Pembeli: ${p}` : p}</div>)}</div> : null}
@@ -48,11 +48,11 @@ export function Kertas({ c }: { c: NotaCetak }) {
 /** The kwitansi of a tempo payment on the same page. */
 export function KertasKwitansi({ c }: { c: KwitansiCetak }) {
   return (
-    <article className="kertas-nota" data-testid="kertas-nota">
+    <article className="kertas-nota" data-testid="kertas-kwitansi">
       <header className="text-center">
         {c.kepala.map((k, i) => <div key={i} className={i === 0 ? "font-bold" : ""}>{k}</div>)}
         <div className="garis" />
-        <div className="font-bold">{c.judul}</div>
+        <div className="font-bold" data-testid="judul-kwitansi">{c.judul}</div>
       </header>
       <Tabel isi={c.info} />
       <div className="garis" />

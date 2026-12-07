@@ -64,7 +64,7 @@ describe("catat_kas_keluar (4.10)", () => {
     const kecil = await buatPersetujuan(k, "kas_keluar", { nilai: 600000 });
     expect(await aksi(k, KASIR, CV, "catat_kas_keluar", { versi: 1, jenis: "biaya", jumlah: 700000, catatan: "Uji", persetujuan_id: kecil }, o1))
       .toMatchObject({ kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { nilai_banding: 700000, disetujui: 600000 } });
-    const id = await buatPersetujuan(k, "kas_keluar", { nilai: 700000, diminta: SENIOR, diputuskan: SENIOR });
+    const id = await buatPersetujuan(k, "kas_keluar", { nilai: 700000, diminta: SENIOR, diputuskan: PEMILIK });  // [rev 3.7] not the senior's own (decision 190)
     const ok = await aksiOk(k, SENIOR, CV, "catat_kas_keluar", { versi: 1, jenis: "pembelian_tunai", jumlah: 700000, catatan: "Paku uji", persetujuan_id: id }, o1);
     expect(ok.data.mutasi_uang).toMatchObject({ persetujuan_id: id, jumlah: -700000 });
   });
@@ -178,9 +178,11 @@ describe("tutup_sesi_kas", () => {
     expect(s.tempo_hari_ini.map((x: { nomor: string }) => x.nomor)).toEqual(["CV-270105-001"]);
     expect(s.kas_keluar).toHaveLength(4);
     expect(s.kas_keluar.find((x: { jenis: string }) => x.jenis === "pembelian_tunai")).toMatchObject({ jumlah: 700000, dibuat_oleh: SENIOR });
-    // (rows of one decision time come in id order, so look for the senior's own approval by content)
+    // (rows of one decision time come in id order, so look for each approval by content)
     expect(s.persetujuan).toContainEqual(expect.objectContaining({ jenis_aksi: "kas_keluar", sendiri: true,
-      diminta_oleh: SENIOR, diputuskan_oleh: SENIOR, cara: "pin_di_kasir" }));
+      diminta_oleh: PEMILIK, diputuskan_oleh: PEMILIK, cara: "pin_di_kasir" }));
+    expect(s.persetujuan).toContainEqual(expect.objectContaining({ jenis_aksi: "kas_keluar", sendiri: false,
+      diminta_oleh: SENIOR, diputuskan_oleh: PEMILIK, nilai_banding: 700000 }));
     expect(s.retur_toqoo).toEqual([{ tabel: "mutasi_uang", id: expect.any(String), jumlah_atau_qty: 20000, catatan: "Retur nota Toqoo uji 77" }]);
     expect(s.koreksi_batal).toEqual([{ nomor: "CV-270105-003", jenis: "dibatalkan", nota_pengganti: null, alasan: "Uji batal" }]);
     const a = await k.query("SELECT jenis_dokumen, sesi_kas_id FROM antrian_cetak WHERE id = $1", [j.data.antrian_cetak_id]);

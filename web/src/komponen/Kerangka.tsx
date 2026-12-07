@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { NavLink, Outlet } from "react-router";
 import { useApp } from "../konteks.tsx";
+import { KunciLayar } from "./KunciLayar.tsx";
 import { BannerKoneksi } from "./umum.tsx";
 
 /** 8.5.2: "Data N mnt lalu" after 3 minutes, "Data lama (N mnt) – harga & stok bisa berubah" after 15. */
@@ -61,6 +62,7 @@ export function Kerangka() {
         </span>
       </header>
       <main className="flex-1 p-3"><Outlet /></main>
+      <KunciLayar key={saya?.uid ?? ""} />
     </div>
   );
 }

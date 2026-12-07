@@ -8,14 +8,16 @@
 // each read is taken from its data field named in 8.2 (e.g. `vKatalogs`), or else the first list field
 // that is not one of the membership checks (`anggota`, `wewenang`, `laporan`).
 import type { Jawaban } from "@pos/kontrak";
-import { normalUuid } from "@pos/kontrak";
+import { kwitansiDariBaca, normalUuid, type PembayaranKwitansiBaca } from "@pos/kontrak";
 import { type FirebaseApp, initializeApp } from "firebase/app";
 import {
   type Auth,
   connectAuthEmulator,
+  EmailAuthProvider,
   getAuth,
   onAuthStateChanged,
   sendPasswordResetEmail,
+  reauthenticateWithCredential,
   signInWithEmailAndPassword,
   signOut,
 } from "firebase/auth";
@@ -130,6 +132,17 @@ const keSesi = (r: R, toko: string): SesiKas => ({
   ditutupOleh: s(r.ditutupOleh), uangDihitung: nN(r.uangDihitung), selisih: nN(r.selisih),
 });
 
+/** A refused Firebase Auth sign-in as the device's text (7.1). */
+function galatMasuk(e: unknown): GalatMasuk {
+  const kode = String((e as { code?: string }).code ?? "");
+  if (kode === "auth/network-request-failed") return new GalatMasuk("TIDAK_ADA_KONEKSI", "Tidak ada koneksi");
+  if (kode === "auth/too-many-requests") return new GalatMasuk("TERLALU_SERING", "Terlalu sering mencoba, tunggu sebentar");
+  if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found", "auth/invalid-email", "auth/user-disabled", "auth/user-mismatch"].includes(kode)) {
+    return new GalatMasuk("SANDI_SALAH", "Email atau sandi salah");
+  }
+  return new GalatMasuk("LAIN", "Gagal masuk, coba lagi");
+}
+
 export class AdapterFirebase implements Adapter {
   readonly jenis = "firebase" as const;
   private readonly app: FirebaseApp;
@@ -170,13 +183,17 @@ export class AdapterFirebase implements Adapter {
     try {
       await signInWithEmailAndPassword(this.auth, email.trim(), sandi);
     } catch (e) {
-      const kode = String((e as { code?: string }).code ?? "");
-      if (kode === "auth/network-request-failed") throw new GalatMasuk("TIDAK_ADA_KONEKSI", "Tidak ada koneksi");
-      if (kode === "auth/too-many-requests") throw new GalatMasuk("TERLALU_SERING", "Terlalu sering mencoba, tunggu sebentar");
-      if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found", "auth/invalid-email", "auth/user-disabled"].includes(kode)) {
-        throw new GalatMasuk("SANDI_SALAH", "Email atau sandi salah");
-      }
-      throw new GalatMasuk("LAIN", "Gagal masuk, coba lagi");
+      throw galatMasuk(e);
+    }
+  }
+  /** [rev 3.7] The lock screen: the same user's password, checked by Firebase Auth without a new session. */
+  async bukaKunci(sandi: string): Promise<void> {
+    const u = this.auth.currentUser;
+    if (!u?.email) throw new GalatMasuk("LAIN", "Silakan masuk dulu");
+    try {
+      await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, sandi));
+    } catch (e) {
+      throw galatMasuk(e);
     }
   }
   async lupaSandi(email: string): Promise<void> {
@@ -223,6 +240,10 @@ export class AdapterFirebase implements Adapter {
   async daftarPelanggan(toko: string, cari: string, batas: number, lewati: number) {
     return ambilDaftar(await this.baca("DaftarPelanggan", { toko, cari, batas, lewati }), "vPelangganTokos").map((r) => kePelanggan(r, toko));
   }
+  async pelangganById(toko: string, id: string) {
+    const r = ambilDaftar(await this.baca("PelangganById", { toko, id }), "vPelangganTokos")[0];
+    return r ? kePelanggan(r, toko) : null;
+  }
   async notaById(toko: string, id: string) {
     const r = ambilDaftar(await this.baca("NotaById", { toko, id }), "notas")[0];
     return r ? notaDariBaca(r) : null;
@@ -263,13 +284,8 @@ export class AdapterFirebase implements Adapter {
       return {
         id: u(r.id), jenisDokumen: r.jenisDokumen as AntrianCetak["jenisDokumen"], salinan: n(r.salinan) || 1, cetakUlang: r.cetakUlang === true,
         perangkat: s(r.perangkat), dimintaPada: String(r.dimintaPada), nota: r.nota ? notaDariBaca(r.nota as R) : null,
-        pembayaran: p ? {
-          id: u(p.id), jenis: String(p.jenis), metode: String(p.metode), jumlah: n(p.jumlah), uangDiterima: nN(p.uangDiterima),
-          kembalian: nN(p.kembalian), referensi: s(p.referensi), tanggal: String(p.tanggal), waktu: String(p.waktu), kasirNama: String(p.kasirNama ?? ""),
-          notaNomor: s((p.nota as R | null)?.nomor), piutangNomor: s((p.piutangAwal as R | null)?.nomorAsal),
-          pelangganNama: s(((p.nota as R | null)?.pembeliNama) ?? ((p.piutangAwal as R | null)?.pelanggan as R | null)?.nama),
-          sisaSesudah: null, tokoNamaNota: String((p.toko as R | null)?.namaNota ?? ""),
-        } : null,
+        // [rev 3.7] kontrak's kwitansiDariBaca: the same Kwitansi as the answer of terima_pembayaran_tempo
+        kwitansi: p ? kwitansiDariBaca(p as unknown as PembayaranKwitansiBaca) : null,
         sesiKasId: uN(r.sesiKasId ?? (r.sesiKas as R | null)?.id),
       };
     });

@@ -5,7 +5,7 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DbUji } from "./hitung-bantu.ts";
-import { BRG, CV, KASIR, PEMILIK, PLG1, SENIOR, SJ, W1, aksi, aksiOk, isiUji } from "./isi-uji.ts";
+import { BRG, CV, KASIR, PEMILIK, PLG1, SENIOR, SJ, UMUM, W1, aksi, aksiOk, isiUji, kunciBaru } from "./isi-uji.ts";
 import { type NotaUji, isiStok, muatanNota, simpanNota } from "./jual-bantu.ts";
 
 let db: DbUji;
@@ -135,43 +135,50 @@ describe("a cart approval limits the figure it names", () => {
   });
 
   it("diskon: a larger discount than approved is refused, the approved one saves", async () => {
-    const id = await setujui("diskon", null, { total_tampil: 1050000, jumlah: 150000 }, KASIR, SENIOR);
+    const kunci = kunciBaru();
+    const id = await setujui("diskon", null, { total_tampil: 1050000, jumlah: 150000, kunci_perangkat: kunci }, KASIR, SENIOR);
     const n: NotaUji = { baris: [trip("10")], diskon_nota: { jumlah: 600000, persetujuan_id: id } };
-    expect(await simpanNota(k, KASIR, CV, n, o1))
+    expect(await simpanNota(k, KASIR, CV, n, { ...o1, kunci }))
       .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "diskon", nilai: 600000, disetujui: 150000 } });
-    expect(await simpanNota(k, KASIR, CV, { ...n, diskon_nota: { jumlah: 150000, persetujuan_id: id } }, o1))
+    expect(await simpanNota(k, KASIR, CV, { ...n, diskon_nota: { jumlah: 150000, persetujuan_id: id } }, { ...o1, kunci }))
       .toMatchObject({ ok: true, data: { nota: { diskon: 150000, total: 1050000 } } });
   });
 
   it("harga_manual: a lower price or another unit than approved is refused", async () => {
-    const id = await setujui("harga_manual", null, { total_tampil: 100000, satuan_jual_id: SJ.trip_lembar, harga: 100000 });
-    expect(await simpanNota(k, KASIR, CV, { baris: [trip("1", { harga: 1, persetujuan_id: id })] }, o1))
+    const kunci = kunciBaru();
+    const ok = { ...o1, kunci };
+    const id = await setujui("harga_manual", null, { total_tampil: 100000, satuan_jual_id: SJ.trip_lembar, harga: 100000, kunci_perangkat: kunci });
+    expect(await simpanNota(k, KASIR, CV, { baris: [trip("1", { harga: 1, persetujuan_id: id })] }, ok))
       .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "harga" } });
-    expect(await simpanNota(k, KASIR, CV, { baris: [{ ...kabel("1"), harga_manual: { harga: 100000, persetujuan_id: id } }] }, o1))
+    expect(await simpanNota(k, KASIR, CV, { baris: [{ ...kabel("1"), harga_manual: { harga: 100000, persetujuan_id: id } }] }, ok))
       .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "harga" } });
-    expect(await simpanNota(k, KASIR, CV, { baris: [trip("1", { harga: 100000, persetujuan_id: id })] }, o1))
+    expect(await simpanNota(k, KASIR, CV, { baris: [trip("1", { harga: 100000, persetujuan_id: id })] }, ok))
       .toMatchObject({ ok: true, data: { nota: { total: 100000 } } });
   });
 
   it("tingkat_murah: only the approved tier; ongkir: not above the approved fee", async () => {
-    const t = await setujui("tingkat_murah", null, { total_tampil: 115000, tingkat_harga: "tukang" });
-    expect(await simpanNota(k, KASIR, CV, { tingkat_harga: "langganan", persetujuan_tingkat_id: t, baris: [trip("1")] }, o1))
+    const k1 = kunciBaru();
+    const t = await setujui("tingkat_murah", null, { total_tampil: 115000, tingkat_harga: "tukang", kunci_perangkat: k1 });
+    expect(await simpanNota(k, KASIR, CV, { tingkat_harga: "langganan", persetujuan_tingkat_id: t, baris: [trip("1")] }, { ...o1, kunci: k1 }))
       .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "tingkat_harga", nilai: "langganan", disetujui: "tukang" } });
-    expect((await simpanNota(k, KASIR, CV, { tingkat_harga: "tukang", persetujuan_tingkat_id: t, baris: [trip("1")] }, o1)).ok).toBe(true);
-    const f = await setujui("ongkir", null, { total_tampil: 1100000, ongkir: 600000 });
-    expect(await simpanNota(k, KASIR, CV, { baris: [trip("1")], ongkir: 900000, persetujuan_ongkir_id: f }, o1))
+    expect((await simpanNota(k, KASIR, CV, { tingkat_harga: "tukang", persetujuan_tingkat_id: t, baris: [trip("1")] }, { ...o1, kunci: k1 })).ok).toBe(true);
+    const k2 = kunciBaru();
+    const f = await setujui("ongkir", null, { total_tampil: 1100000, ongkir: 600000, kunci_perangkat: k2 });
+    expect(await simpanNota(k, KASIR, CV, { baris: [trip("1")], ongkir: 900000, persetujuan_ongkir_id: f }, { ...o1, kunci: k2 }))
       .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "ongkir", nilai: 900000, disetujui: 600000 } });
-    expect((await simpanNota(k, KASIR, CV, { baris: [trip("1")], ongkir: 600000, persetujuan_ongkir_id: f }, o1)).ok).toBe(true);
+    expect((await simpanNota(k, KASIR, CV, { baris: [trip("1")], ongkir: 600000, persetujuan_ongkir_id: f }, { ...o1, kunci: k2 })).ok).toBe(true);
   });
 
   it("tempo_lewat: only for the approved customer; a cart approval asked for a Koreksi is not used on a new sale", async () => {
-    const t = await setujui("tempo_lewat", null, { total_tampil: 120000, pelanggan_id: PLG2 });
-    expect(await simpanNota(k, KASIR, CV, { pelanggan_id: PLG1, baris: [trip("1")], bayar: "tempo", persetujuan_tempo_id: t }, o1))
+    const k1 = kunciBaru();
+    const t = await setujui("tempo_lewat", null, { total_tampil: 120000, pelanggan_id: PLG2, kunci_perangkat: k1 });
+    expect(await simpanNota(k, KASIR, CV, { pelanggan_id: PLG1, baris: [trip("1")], bayar: "tempo", persetujuan_tempo_id: t }, { ...o1, kunci: k1 }))
       .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "pelanggan_id" } });
-    expect((await simpanNota(k, KASIR, CV, { pelanggan_id: PLG2, baris: [trip("1")], bayar: "tempo", persetujuan_tempo_id: t }, o1)).ok).toBe(true);
+    expect((await simpanNota(k, KASIR, CV, { pelanggan_id: PLG2, baris: [trip("1")], bayar: "tempo", persetujuan_tempo_id: t }, { ...o1, kunci: k1 })).ok).toBe(true);
     const a = await jual({ baris: [trip("1")] });
-    const d = await setujui("diskon", a.id, { total_tampil: 200000, jumlah: 50000 });
-    expect(await simpanNota(k, KASIR, CV, { baris: [trip("1")], diskon_nota: { jumlah: 50000, persetujuan_id: d } }, o1))
+    const k2 = kunciBaru();
+    const d = await setujui("diskon", a.id, { total_tampil: 200000, jumlah: 50000, kunci_perangkat: k2 });
+    expect(await simpanNota(k, KASIR, CV, { baris: [trip("1")], diskon_nota: { jumlah: 50000, persetujuan_id: d } }, { ...o1, kunci: k2 }))
       .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { nota_id: null, diharapkan: a.id } });
   });
 });
@@ -187,8 +194,174 @@ describe("a Koreksi never makes an overdue tempo debt current", () => {
     expect(await koreksiNota(KASIR, lama.id, id, n, total, { metode: "tempo" }))
       .toMatchObject({ ok: false, kode: "TEMPO_JATUH_TEMPO", rincian: { saldo_lewat: 85000 } });
     expect(await berakhir(lama.id)).toBe(0);
-    const t = await setujui("tempo_lewat", lama.id, { total_tampil: total, pelanggan_id: PLG1 });
-    const j = await koreksiNota(KASIR, lama.id, id, { ...n, persetujuan_tempo_id: t }, total, { metode: "tempo" });
+    const kunci = kunciBaru(); // [rev 3.7] the replacement cart is saved under koreksi_nota's key
+    const t = await setujui("tempo_lewat", lama.id, { total_tampil: total, pelanggan_id: PLG1, kunci_perangkat: kunci });
+    const j = await koreksiNota(KASIR, lama.id, id, { ...n, persetujuan_tempo_id: t }, total, { metode: "tempo" }, { ...o1, kunci });
     expect(j, JSON.stringify([j.kode, j.rincian])).toMatchObject({ ok: true, data: { nota_baru: { jatuh_tempo: "2027-02-04" } } });
+  });
+});
+
+// [rev 3.7] (decision 182) A cart approval is bound to the cart it was asked for: the envelope key the cart is
+// saved under (rincian.kunci_perangkat) and its customer; a harga_manual approval covers one line.
+describe("a cart approval is used only on the cart it was asked for", () => {
+  it("minta_persetujuan requires the cart's save key for every cart kind", async () => {
+    for (const [jenis, r] of [["diskon", { total_tampil: 1, jumlah: 1 }], ["ongkir", { total_tampil: 1, ongkir: 1 }],
+      ["harga_manual", { total_tampil: 1, satuan_jual_id: SJ.trip_lembar, harga: 1 }], ["tingkat_murah", { total_tampil: 1, tingkat_harga: "tukang" }],
+      ["tempo_lewat", { total_tampil: 1, pelanggan_id: PLG1 }]] as const) {
+      expect(await minta(KASIR, jenis, null, r)).toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "rincian.kunci_perangkat" } });
+      expect(await minta(KASIR, jenis, null, { ...r, kunci_perangkat: "bukan-uuid" }))
+        .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "rincian.kunci_perangkat" } });
+    }
+    expect(await minta(KASIR, "diskon", null, { total_tampil: 1, jumlah: 1, kunci_perangkat: kunciBaru(), pelanggan_id: "x" }))
+      .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "rincian.pelanggan_id" } });
+  });
+
+  it("an approval asked for one cart is not used on another sale (another key), even with the same figures", async () => {
+    const k1 = kunciBaru();
+    const k2 = kunciBaru();
+    const id = await setujui("diskon", null, { total_tampil: 1050000, jumlah: 150000, kunci_perangkat: k1 }, KASIR, SENIOR);
+    const n: NotaUji = { baris: [trip("10")], diskon_nota: { jumlah: 150000, persetujuan_id: id } };
+    expect(await simpanNota(k, KASIR, CV, n, { ...o1, kunci: k2 }))
+      .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "kunci_perangkat", nilai: k2, disetujui: k1 } });
+    expect(await simpanNota(k, KASIR, CV, n, { ...o1, kunci: k1 })).toMatchObject({ ok: true, data: { nota: { diskon: 150000 } } });
+    const d = await k.query("SELECT rincian FROM permintaan_persetujuan WHERE kunci_pakai = $1", [id]);
+    expect(d.rows[0].rincian).toMatchObject({ kunci_perangkat: k1, pelanggan_id: UMUM, diskon: 150000 });
+  });
+
+  it("an approval asked for a walk-in cart is not used for a named customer, nor one for a customer on Umum", async () => {
+    const k1 = kunciBaru();
+    const umum = await setujui("ongkir", null, { total_tampil: 720000, ongkir: 600000, kunci_perangkat: k1 });
+    expect(await simpanNota(k, KASIR, CV, { pelanggan_id: PLG1, baris: [trip("1")], ongkir: 600000, persetujuan_ongkir_id: umum }, { ...o1, kunci: k1 }))
+      .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "pelanggan_id", nilai: PLG1, disetujui: UMUM } });
+    const k2 = kunciBaru();
+    const plg = await setujui("ongkir", null, { total_tampil: 720000, ongkir: 600000, kunci_perangkat: k2, pelanggan_id: PLG2 });
+    expect(await simpanNota(k, KASIR, CV, { baris: [trip("1")], ongkir: 600000, persetujuan_ongkir_id: plg }, { ...o1, kunci: k2 }))
+      .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "pelanggan_id", nilai: UMUM, disetujui: PLG2 } });
+    expect((await simpanNota(k, KASIR, CV, { pelanggan_id: PLG2, baris: [trip("1")], ongkir: 600000, persetujuan_ongkir_id: plg }, { ...o1, kunci: k2 })).ok)
+      .toBe(true);
+  });
+
+  it("a harga_manual approval covers one line: two lines using it are refused", async () => {
+    const kunci = kunciBaru();
+    const id = await setujui("harga_manual", null, { total_tampil: 220000, satuan_jual_id: SJ.trip_lembar, harga: 100000, kunci_perangkat: kunci });
+    expect(await simpanNota(k, KASIR, CV, { baris: [trip("1", { harga: 100000, persetujuan_id: id }), trip("1", { harga: 100000, persetujuan_id: id })] },
+      { ...o1, kunci })).toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "baris" } });
+    expect((await simpanNota(k, KASIR, CV, { baris: [trip("1", { harga: 100000, persetujuan_id: id }), trip("1")] }, { ...o1, kunci })).ok).toBe(true);
+  });
+});
+
+// [rev 3.7] (decision 183) The self-approval rules are judged again when the approval is used: money paid
+// after the decision is never refunded on a senior's own approval, nor on one the senior using it decided.
+describe("a senior's own Batalkan or Koreksi approval is checked again at use", () => {
+  it("own Batalkan of an unpaid tempo nota, then a transfer pelunasan: the Batalkan with a refund is refused", async () => {
+    const t = await jual({ pelanggan_id: PLG1, baris: [trip("1")], bayar: "tempo" }, SENIOR);
+    const id = await setujui("batalkan", t.id, {}, SENIOR, SENIOR);
+    expect((await aksi(k, SENIOR, CV, "terima_pembayaran_tempo", { versi: 1, nota_id: t.id, metode: "transfer", jumlah: t.total,
+      referensi: "TRF-UJI-1" }, o1)).ok).toBe(true);
+    expect(await batalkan(SENIOR, t.id, id, { metode: "tunai" }))
+      .toMatchObject({ ok: false, kode: "PERSETUJUAN_SENDIRI_DILARANG", rincian: { jenis_aksi: "batalkan", uang_kembali: t.total } });
+    expect(await berakhir(t.id)).toBe(0);
+    // the same approval used by a cashier is still the senior's own (asked and decided by the senior)
+    expect((await batalkan(KASIR, t.id, id, { metode: "tunai" })).kode).toBe("PERSETUJUAN_SENDIRI_DILARANG");
+    // the owner's approval lets it through
+    const p = await setujui("batalkan", t.id, {}, SENIOR, PEMILIK);
+    expect(await batalkan(SENIOR, t.id, p, { metode: "transfer", referensi: "TRF-UJI-2" }))
+      .toMatchObject({ ok: true, data: { pengembalian: { jumlah: t.total, metode: "transfer" } } });
+  });
+
+  it("a senior using the Batalkan approval they decided for a cashier's request: refused when money goes back", async () => {
+    const x = await jual({ baris: [trip("1")] });
+    const id = await setujui("batalkan", x.id, {}, KASIR, SENIOR);
+    expect(await batalkan(SENIOR, x.id, id, { metode: "tunai" }))
+      .toMatchObject({ ok: false, kode: "PERSETUJUAN_SENDIRI_DILARANG", rincian: { uang_kembali: 120000 } });
+    expect((await batalkan(KASIR, x.id, id, { metode: "tunai" })).ok).toBe(true);
+  });
+
+  it("own Koreksi approved with nothing to give back, then a payment: the Koreksi that now gives money back is refused", async () => {
+    const t = await jual({ pelanggan_id: PLG1, baris: [trip("2")], bayar: "tempo" }, SENIOR);
+    const id = await setujui("koreksi", t.id, { pengganti: { total_tampil: 115000 } }, SENIOR, SENIOR);
+    expect((await aksi(k, SENIOR, CV, "terima_pembayaran_tempo", { versi: 1, nota_id: t.id, metode: "transfer", jumlah: t.total,
+      referensi: "TRF-UJI-3" }, o1)).ok).toBe(true);
+    expect(await koreksiNota(SENIOR, t.id, id, { pelanggan_id: PLG1, baris: [trip("1")] }, 115000, { metode: "tunai" }))
+      .toMatchObject({ ok: false, kode: "PERSETUJUAN_SENDIRI_DILARANG", rincian: { jenis_aksi: "koreksi", uang_kembali: t.total - 115000 } });
+    expect(await berakhir(t.id)).toBe(0);
+  });
+
+  it("own Batalkan of a nota still unpaid at use goes through", async () => {
+    const t = await jual({ pelanggan_id: PLG1, baris: [trip("1")], bayar: "tempo" }, SENIOR);
+    const id = await setujui("batalkan", t.id, {}, SENIOR, SENIOR);
+    expect(await batalkan(SENIOR, t.id, id, null)).toMatchObject({ ok: true, data: { pengembalian: null } });
+  });
+});
+
+// [rev 3.7] (decision 189) The money a Batalkan or Koreksi gives back at use is never more than the approver
+// saw (the request's nilai_selisih), whoever decided it: a payment taken after the decision needs a new approval.
+describe("no more money goes back than the approver saw", () => {
+  it("a cashier's Batalkan of an unpaid tempo nota approved by a senior, then a transfer pelunasan: the tunai refund is refused", async () => {
+    const t = await jual({ pelanggan_id: PLG1, baris: [trip("1")], bayar: "tempo" });
+    const m = await minta(KASIR, "batalkan", t.id, {});
+    expect(m.data.permintaan_persetujuan.nilai_selisih).toBe(0);
+    expect((await putuskan(SENIOR, m.data.permintaan_persetujuan.id)).ok).toBe(true);
+    const id = m.data.permintaan_persetujuan.id as string;
+    expect((await aksi(k, KASIR, CV, "terima_pembayaran_tempo", { versi: 1, nota_id: t.id, metode: "transfer", jumlah: t.total,
+      referensi: "TRF-UJI-R1" }, o1)).ok).toBe(true);
+    expect(await batalkan(KASIR, t.id, id, { metode: "tunai" })).toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK",
+      rincian: { persetujuan_id: id, kolom: "uang_kembali", nilai: t.total, disetujui: 0 } });
+    expect(await berakhir(t.id)).toBe(0);
+    // a new approval, asked after the payment, shows the refund and is used
+    const baru = await setujui("batalkan", t.id, {}, KASIR, SENIOR);
+    expect(await batalkan(KASIR, t.id, baru, { metode: "transfer", referensi: "TRF-UJI-R2" }))
+      .toMatchObject({ ok: true, data: { pengembalian: { jumlah: t.total, metode: "transfer" } } });
+  });
+
+  it("the owner's Batalkan approval decided before a payment does not refund it either", async () => {
+    const t = await jual({ pelanggan_id: PLG1, baris: [trip("1")], bayar: "tempo" });
+    const id = await setujui("batalkan", t.id, {}, KASIR, PEMILIK);
+    expect((await aksi(k, KASIR, CV, "terima_pembayaran_tempo", { versi: 1, nota_id: t.id, metode: "transfer", jumlah: 50000,
+      referensi: "TRF-UJI-R3" }, o1)).ok).toBe(true);
+    expect(await batalkan(KASIR, t.id, id, { metode: "tunai" }))
+      .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "uang_kembali", nilai: 50000, disetujui: 0 } });
+    expect(await berakhir(t.id)).toBe(0);
+  });
+
+  it("a cashier's Koreksi approved as 'more to pay', then a pelunasan: the Koreksi that now gives money back is refused", async () => {
+    const t = await jual({ pelanggan_id: PLG1, baris: [trip("2")], bayar: "tempo" });
+    const m = await minta(KASIR, "koreksi", t.id, { pengganti: { total_tampil: 115000 } });
+    expect(m.data.permintaan_persetujuan.nilai_selisih).toBe(115000);
+    const id = m.data.permintaan_persetujuan.id as string;
+    expect((await putuskan(SENIOR, id)).ok).toBe(true);
+    expect((await aksi(k, KASIR, CV, "terima_pembayaran_tempo", { versi: 1, nota_id: t.id, metode: "transfer", jumlah: t.total,
+      referensi: "TRF-UJI-R4" }, o1)).ok).toBe(true);
+    expect(await koreksiNota(KASIR, t.id, id, { pelanggan_id: PLG1, baris: [trip("1")] }, 115000, { metode: "tunai" }))
+      .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "uang_kembali", nilai: t.total - 115000, disetujui: 0 } });
+    expect(await berakhir(t.id)).toBe(0);
+  });
+
+  it("a Koreksi approved with money back uses it up to the approved refund", async () => {
+    const x = await jual({ baris: [trip("2")] });
+    const id = await setujui("koreksi", x.id, { pengganti: { total_tampil: 120000 } }, KASIR, SENIOR);
+    const j = await koreksiNota(KASIR, x.id, id, { baris: [trip("1")] }, 120000, { metode: "tunai" });
+    expect(j, JSON.stringify(j)).toMatchObject({ ok: true, data: { selisih: { arah: "kembali", jumlah: x.total - 120000 } } });
+  });
+});
+
+// [rev 3.7] (decision 190) "own kas_keluar above the limit" is judged again at use, as decision 183 does for
+// Batalkan and Koreksi: a senior never takes cash out above the free limit on an approval only they decided.
+describe("a senior's own kas_keluar approval is checked again at use", () => {
+  const keluar = (uid: string, id: string, jumlah: number) => aksi(k, uid, CV, "catat_kas_keluar",
+    { versi: 1, jenis: "kas_keluar_lain", jumlah, catatan: "Keluar uji", persetujuan_id: id }, o1);
+  it("a senior decides a cashier's kas_keluar above the limit and takes the cash: PERSETUJUAN_SENDIRI_DILARANG; the cashier may", async () => {
+    const sendiri = await minta(SENIOR, "kas_keluar", null, { jumlah: 1500000 });
+    expect((await putuskan(SENIOR, sendiri.data.permintaan_persetujuan.id)).kode).toBe("PERSETUJUAN_SENDIRI_DILARANG");
+    const id = await setujui("kas_keluar", null, { jumlah: 1500000 }, KASIR, SENIOR);
+    expect(await keluar(SENIOR, id, 1500000)).toMatchObject({ ok: false, kode: "PERSETUJUAN_SENDIRI_DILARANG",
+      rincian: { persetujuan_id: id, jenis_aksi: "kas_keluar", jumlah: 1500000 } });
+    expect((await k.query("SELECT count(*)::int AS n FROM mutasi_uang WHERE persetujuan_id = $1", [id])).rows[0].n).toBe(0);
+    expect(await keluar(KASIR, id, 1500000)).toMatchObject({ ok: true, data: { mutasi_uang: { jumlah: -1500000, persetujuan_id: id } } });
+  });
+
+  it("an approval the owner decided may be used by the owner", async () => {
+    const id = await setujui("kas_keluar", null, { jumlah: 900000 }, KASIR, PEMILIK);
+    expect((await keluar(PEMILIK, id, 900000)).ok).toBe(true);
   });
 });

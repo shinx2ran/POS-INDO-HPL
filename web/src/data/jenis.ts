@@ -1,7 +1,7 @@
 // The shapes the screens use, as the data adapter returns them. Reads of SQL Connect come back in
 // camelCase with UUIDs as 32 hex characters; the adapter passes every id through normalUuid (1.6) so
 // screens compare ids in one spelling. Field names follow 8.2 / 8.3 exactly.
-import type { Peran } from "@pos/kontrak";
+import type { Kwitansi, Peran } from "@pos/kontrak";
 
 /** A store as SiapaSaya returns it (8.2). */
 export interface Toko {
@@ -229,25 +229,6 @@ export interface KeadaanLaci {
   mutasi: MutasiLaci[];
 }
 
-/** A payment as the print list and the kwitansi need it. */
-export interface PembayaranKwitansi {
-  id: string;
-  jenis: string;
-  metode: string;
-  jumlah: number;
-  uangDiterima: number | null;
-  kembalian: number | null;
-  referensi: string | null;
-  tanggal: string;
-  waktu: string;
-  kasirNama: string;
-  notaNomor: string | null;
-  piutangNomor: string | null;
-  pelangganNama: string | null;
-  sisaSesudah: number | null;
-  tokoNamaNota: string;
-}
-
 /** AntrianCetak (8.2): one waiting print job. */
 export interface AntrianCetak {
   id: string;
@@ -257,7 +238,8 @@ export interface AntrianCetak {
   perangkat: string | null;
   dimintaPada: string;
   nota: NotaLengkap | null;
-  pembayaran: PembayaranKwitansi | null;
+  /** [rev 3.7] a kwitansi: kontrak's Kwitansi from the payment read (kwitansiDariBaca), as the answer gives it */
+  kwitansi: Kwitansi | null;
   sesiKasId: string | null;
 }
 

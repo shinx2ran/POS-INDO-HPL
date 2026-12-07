@@ -24,7 +24,7 @@ describe("the connector's operations", () => {
     expect(ops).toEqual(["aksi.gql:AjukanAksi", "aksi.gql:AksiLangsung", "aksi.gql:AksiLangsungDml", "aksi.gql:JawabanAksi",
       "baca.gql:AntrianCetak", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarPelanggan",
       "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak", "baca.gql:NotaById", "baca.gql:NotaByKunci", "baca.gql:NotaByNomor",
-      "baca.gql:NotaDitahan", "baca.gql:PenyetujuToko", "baca.gql:PersetujuanMenunggu", "baca.gql:PersetujuanMenungguPemilik", "baca.gql:Riwayat", "baca.gql:RiwayatHariIni", "baca.gql:SesiKasAktif", "baca.gql:SiapaSaya", "baca.gql:TagihanPelanggan",
+      "baca.gql:NotaDitahan", "baca.gql:PelangganById", "baca.gql:PenyetujuToko", "baca.gql:PersetujuanMenunggu", "baca.gql:PersetujuanMenungguPemilik", "baca.gql:Riwayat", "baca.gql:RiwayatHariIni", "baca.gql:SesiKasAktif", "baca.gql:SiapaSaya", "baca.gql:TagihanPelanggan",
       "server.gql:AjukanAksiServer", "server.gql:AksiLangsungServer", "server.gql:AmbilHashPin"]);
   });
 });
@@ -38,7 +38,7 @@ const BIAYA_TERLARANG = ["biayaSatuan", "biayaTambahan", "biayaSementara", "biay
   "nilaiHpp", "nilaiDibagi", "pembulatanNilai", "dasarBiaya", "ongkirSatuan", "bagian", "qtyTerbuka"];
 const KELAS: Record<string, string[]> = {
   operasional: ["KatalogKasir", "KatalogKasirSejak", "DaftarPelanggan", "NotaByKunci", "NotaById", "NotaByNomor", "RiwayatHariIni",
-    "TagihanPelanggan", "AntrianCetak", "SesiKasAktif", "DaftarHarga", "PersetujuanMenunggu", "NotaDitahan", "PenyetujuToko"],
+    "TagihanPelanggan", "AntrianCetak", "SesiKasAktif", "DaftarHarga", "PersetujuanMenunggu", "NotaDitahan", "PenyetujuToko", "PelangganById"],
   laporan: ["Riwayat"],
   pemilik: ["DaftarGalat", "PersetujuanMenungguPemilik"],
 };

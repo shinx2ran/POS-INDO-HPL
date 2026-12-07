@@ -2,14 +2,13 @@
 // NotaByKunci / NotaByNomor / AntrianCetak read into the 5.4 shape, so a reprint is the same nota; the
 // printed layout is kontrak's `notaUntukCetak` (the only mapper, 1.6), re-exported here, so the web prints
 // exactly what kontrak's tests check (review of the cashier core: the web's own twin is gone).
-// A kwitansi from the answer of terima_pembayaran_tempo is kontrak's `kwitansiUntukCetak`;
-// `kwitansiDariBaca` lays out one from a payment read (a reprint from the print list, or the fake backend,
-// which carry no bill snapshot) in the same KwitansiCetak shape.
-import { type KwitansiCetak, type NotaBaca, type NotaLengkap as NotaKontrak, notaDariBaris, notaUntukCetak as notaKontrak,
-  kwitansiUntukCetak, rupiah, tanggalTampil, jamWib } from "@pos/kontrak";
-import type { NotaLengkap, PembayaranKwitansi } from "./jenis.ts";
+// [rev 3.7] A kwitansi is printed only through kontrak's `kwitansiUntukCetak`: from the answer of
+// terima_pembayaran_tempo (its `kwitansi`), and from a payment read of the print list through kontrak's
+// `kwitansiDariBaca`, which gives the same Kwitansi object (1.6). The web keeps no kwitansi layout.
+import { type NotaBaca, type NotaLengkap as NotaKontrak, notaDariBaris, notaUntukCetak as notaKontrak } from "@pos/kontrak";
+import type { NotaLengkap } from "./jenis.ts";
 export type { KwitansiCetak, NotaCetak } from "@pos/kontrak";
-export { kwitansiUntukCetak };
+export { kwitansiDariBaca, kwitansiUntukCetak } from "@pos/kontrak";
 
 type R = Record<string, unknown>;
 /** A NotaLengkap selection of a read (camelCase, 8.2) -> the 5.4 object. Delegates to kontrak's
@@ -39,19 +38,3 @@ export function notaDariBaca(r: R): NotaLengkap {
 
 /** The only mapper from a nota to its printed layout (1.6): kontrak's. */
 export const notaUntukCetak = (nota: NotaLengkap) => notaKontrak(nota as unknown as NotaKontrak);
-
-const METODE: Record<string, string> = { tunai: "Tunai", transfer: "Transfer", tempo: "Tempo" };
-
-/** A kwitansi laid out from a payment read (no bill snapshot): the same KwitansiCetak shape as kontrak's. */
-export function kwitansiDariBaca(p: PembayaranKwitansi): KwitansiCetak {
-  const info = [{ label: "Tanggal", nilai: `${tanggalTampil(p.tanggal)} ${jamWib(p.waktu)}` }, { label: "Kasir", nilai: p.kasirNama }];
-  if (p.pelangganNama) info.push({ label: "Diterima dari", nilai: p.pelangganNama });
-  info.push(p.notaNomor ? { label: "Untuk nota", nilai: p.notaNomor } : { label: "Untuk piutang", nilai: p.piutangNomor ?? "" });
-  const rincian = [{ label: `Dibayar (${METODE[p.metode] ?? p.metode})`, nilai: rupiah(p.jumlah) }];
-  if (p.metode === "tunai" && p.uangDiterima !== null) {
-    rincian.push({ label: "Diterima", nilai: rupiah(p.uangDiterima) }, { label: "Kembali", nilai: rupiah(p.kembalian ?? 0) });
-  }
-  if (p.referensi) rincian.push({ label: "Ref.", nilai: p.referensi });
-  if (p.sisaSesudah !== null) rincian.push({ label: "Sisa", nilai: rupiah(p.sisaSesudah) });
-  return { kepala: [p.tokoNamaNota], judul: "KWITANSI", info, rincian, kaki: [p.sisaSesudah === 0 ? "LUNAS" : "Terima kasih"] };
-}

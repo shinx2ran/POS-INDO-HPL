@@ -195,7 +195,7 @@ export interface NotaCetak {
   kaki: string[];
 }
 
-const METODE: Record<string, string> = { tunai: "Tunai", transfer: "Transfer", tempo: "Tempo" };
+const METODE: Record<string, string> = { tunai: "Tunai", transfer: "Transfer", tempo: "Tempo", pindahan: "Pindahan" };
 
 /**
  * The only mapper from a nota to its printed layout (1.6, 5.4): the first print takes data.nota of
@@ -297,4 +297,86 @@ export function kwitansiUntukCetak(k: Kwitansi): KwitansiCetak {
   if (k.referensi) rincian.push({ label: "Ref.", nilai: k.referensi });
   rincian.push({ label: "Sisa", nilai: rupiah(k.sisa_sesudah) });
   return { kepala, judul: "KWITANSI", info, rincian, kaki: [k.sisa_sesudah === 0 ? "LUNAS" : "Terima kasih"] };
+}
+
+// ---- [rev 3.7] A kwitansi from a payment read (the print list), the same Kwitansi as the answer's.
+
+/** One payment row of a pelunasan's bill, as the read returns it. */
+export interface PelunasanBaca {
+  id: string;
+  jenis: string;
+  metode?: string;
+  jumlah: Int64;
+  waktu: string;
+}
+/** The `pembayaran { … }` selection of AntrianCetak (8.2) for a kwitansi: the payment, its bill and the store. */
+export interface PembayaranKwitansiBaca {
+  id: string;
+  tokoId?: string | null;
+  tanggal: string;
+  waktu: string;
+  kasirUid: string;
+  kasirNama: string;
+  metode: string;
+  jumlah: Int64;
+  uangDiterima: Int64 | null;
+  kembalian: Int64 | null;
+  referensi: string | null;
+  notaId: string | null;
+  piutangAwalId: string | null;
+  nota?: {
+    nomor: string; tanggal: string; jatuhTempo: string | null; pelangganId: string; pembeliNama: string;
+    tokoNamaNota: string; tokoAlamat: string | null; tokoNpwp: string | null; tokoTelepon: string | null; tokoRekeningBank: string | null;
+    pembayarans_on_nota: PelunasanBaca[];
+  } | null;
+  piutangAwal?: {
+    nomorAsal: string; tanggalAsal: string; jatuhTempo: string; jumlah: Int64; pelangganId: string; pelanggan?: { nama: string } | null;
+    pembayarans_on_piutangAwal: PelunasanBaca[];
+  } | null;
+  toko?: { id?: string; namaNota: string; alamat: string | null; npwp: string | null; telepon: string | null; rekeningBank: string | null } | null;
+  [lain: string]: unknown;
+}
+
+/** (waktu, id) order of the payment rows, as _kwitansi_json compares them. */
+function sebelum(a: { waktu: string; id: string }, b: { waktu: string; id: string }): boolean {
+  const ta = new Date(a.waktu).getTime();
+  const tb = new Date(b.waktu).getTime();
+  if (ta !== tb) return ta < tb;
+  // the same millisecond: the text keeps the microseconds when the read gives them
+  const wa = a.waktu.replace(/Z$/, "").padEnd(26, "0");
+  const wb = b.waktu.replace(/Z$/, "").padEnd(26, "0");
+  if (wa !== wb) return wa < wb;
+  return id(a.id) < id(b.id);
+}
+
+/**
+ * [rev 3.7] The kwitansi of a pelunasan from a payment read (the print list, AntrianCetak), in the same
+ * Kwitansi shape as the answer of terima_pembayaran_tempo (_kwitansi_json): the bill is the nota's tempo
+ * part or the Piutang awal amount, and sisa counts the pelunasan rows up to and including this one in
+ * (waktu, id) order, so a reprint prints exactly what the first print did through kwitansiUntukCetak.
+ */
+export function kwitansiDariBaca(p: PembayaranKwitansiBaca): Kwitansi {
+  const n = p.nota ?? null;
+  const a = p.piutangAwal ?? null;
+  if (!n && !a) throw new Error("kwitansiDariBaca: the payment has no nota and no Piutang awal");
+  const baris = (n ? n.pembayarans_on_nota : a!.pembayarans_on_piutangAwal) ?? [];
+  const tagihan = n
+    ? baris.filter((x) => x.jenis === "pada_nota" && x.metode === "tempo").reduce((s, x) => s + uang(x.jumlah), 0)
+    : uang(a!.jumlah);
+  const ini = { waktu: p.waktu, id: p.id };
+  const dibayarSebelum = baris.filter((x) => x.jenis === "pelunasan" && sebelum(x, ini)).reduce((s, x) => s + uang(x.jumlah), 0);
+  const jumlah = uang(p.jumlah);
+  const t = p.toko ?? null;
+  return {
+    pembayaran_id: id(p.id), toko_id: id(p.tokoId ?? t?.id ?? ""), tanggal: p.tanggal, waktu: iso(p.waktu),
+    kasir_uid: p.kasirUid, kasir_nama: p.kasirNama,
+    metode: p.metode, jumlah, uang_diterima: uangNull(p.uangDiterima), kembalian: uangNull(p.kembalian), referensi: p.referensi,
+    nota_id: idNull(p.notaId), piutang_awal_id: idNull(p.piutangAwalId),
+    nomor: n ? n.nomor : a!.nomorAsal, tanggal_dokumen: n ? n.tanggal : a!.tanggalAsal, jatuh_tempo: n ? n.jatuhTempo : a!.jatuhTempo,
+    pelanggan_id: id(n ? n.pelangganId : a!.pelangganId), pembeli_nama: n ? n.pembeliNama : (a!.pelanggan?.nama ?? ""),
+    toko: n
+      ? { nama_nota: n.tokoNamaNota, alamat: n.tokoAlamat, npwp: n.tokoNpwp, telepon: n.tokoTelepon, rekening_bank: n.tokoRekeningBank }
+      : { nama_nota: t?.namaNota ?? "", alamat: t?.alamat ?? null, npwp: t?.npwp ?? null, telepon: t?.telepon ?? null, rekening_bank: t?.rekeningBank ?? null },
+    tagihan, sisa_sebelum: tagihan - dibayarSebelum, sisa_sesudah: tagihan - dibayarSebelum - jumlah,
+  };
 }

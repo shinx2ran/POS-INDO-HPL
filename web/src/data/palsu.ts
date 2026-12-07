@@ -4,7 +4,7 @@
 // of 5.3 that a cashier meets), but it is NOT the authority: the real rules live in the database.
 // All data here is invented (no real item, customer or user).
 import { hitungNota, type PajakHitungNota } from "@pos/hitung";
-import { type Jawaban, PESAN_KODE, type Peran } from "@pos/kontrak";
+import { type Jawaban, type Kwitansi, PESAN_KODE, type Peran } from "@pos/kontrak";
 import { type Adapter, GalatMasuk, GalatTransport, type MasukanPutusan, type PenggunaAuth } from "./adapter.ts";
 import {
   type AntrianCetak,
@@ -16,7 +16,6 @@ import {
   type NotaLengkap,
   PELANGGAN_UMUM_ID,
   type PelangganToko,
-  type PembayaranKwitansi,
   type PembayaranNota,
   type Persetujuan,
   type SesiKas,
@@ -77,12 +76,23 @@ interface PelangganPalsu {
   syarat: Record<string, { tingkat: TingkatHarga; tempoBoleh: boolean; limit: number; hari: number }>;
 }
 
+type NotaPalsu = NotaLengkap & { kunci: string; status: BarisRiwayat["status"]; penggantiId?: string | null };
+
+/** What koreksi_nota hands to the replacement's save (4.5 "Koreksi money"). */
+interface KoreksiPalsu {
+  lama: NotaPalsu;
+  dibayar: number;
+  selisih: { metode: string; uang_diterima: number | null; referensi: string | null } | null;
+}
+
 interface MintaPalsu {
   id: string;
   tokoId: string;
   jenisAksi: string;
   notaId: string | null;
   nilaiBanding: number | null;
+  /** As the database: Koreksi total_tampil − _dibayar(old), Batalkan −_dibayar(old), else null. */
+  nilaiSelisih: number | null;
   alasan: string;
   rincian: M;
   dimintaOleh: string;
@@ -112,9 +122,19 @@ interface MutasiPalsu extends MutasiLaci {
   sesiId: string | null;
 }
 
-interface PelunasanPalsu extends PembayaranKwitansi {
+interface PelunasanPalsu {
+  id: string;
   tokoId: string;
-  notaId: string | null;
+  notaId: string;
+  metode: string;
+  jumlah: number;
+  uangDiterima: number | null;
+  kembalian: number | null;
+  referensi: string | null;
+  tanggal: string;
+  waktu: string;
+  kasirUid: string;
+  kasirNama: string;
 }
 
 interface AntrianPalsu {
@@ -174,6 +194,11 @@ export interface OpsiPalsu {
   /** keep the signed-in uid in sessionStorage across page loads (the built app) */
   simpanSesi?: boolean;
 }
+
+/** The stores' approval limits in this fake (pengaturan toko: batas_persetujuan_senior, batas_kas_keluar_bebas). */
+const BATAS_PERSETUJUAN_SENIOR = 3_000_000;
+const BATAS_KAS_KELUAR_BEBAS = 200_000;
+const UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 
 /** Invented store data (two legal entities that never mix: the CV and the owner's second store). */
 function tokoAwal(): Toko[] {
@@ -254,7 +279,7 @@ export class AdapterPalsu implements Adapter {
   private readonly pengguna = penggunaAwal();
   private readonly barang: BarangPalsu[];
   private readonly pelanggan = pelangganAwal();
-  private readonly nota: (NotaLengkap & { kunci: string; status: BarisRiwayat["status"] })[] = [];
+  private readonly nota: NotaPalsu[] = [];
   private readonly penghitung = new Map<string, number>();
   private readonly sesi: SesiPalsu[] = [];
   private readonly mutasi: MutasiPalsu[] = [];
@@ -328,6 +353,12 @@ export class AdapterPalsu implements Adapter {
   async lupaSandi(email: string): Promise<void> {
     if (this.putus) throw new GalatMasuk("TIDAK_ADA_KONEKSI", "Tidak ada koneksi");
     this.emailReset.push(email.trim());
+  }
+  async bukaKunci(sandi: string): Promise<void> {
+    if (this.putus) throw new GalatMasuk("TIDAK_ADA_KONEKSI", "Tidak ada koneksi");
+    const p = this.pengguna.find((u) => u.uid === this.uid);
+    if (!p) throw new GalatMasuk("LAIN", "Silakan masuk dulu");
+    if (p.sandi !== sandi) throw new GalatMasuk("SANDI_SALAH", "Email atau sandi salah");
   }
   async keluar(): Promise<void> {
     this.uid = null;
@@ -409,8 +440,14 @@ export class AdapterPalsu implements Adapter {
     return this.pelanggan.filter((p) => !c || p.nama.toLowerCase().includes(c) || p.kode.toLowerCase().includes(c))
       .sort((a, b) => a.nama.localeCompare(b.nama)).slice(lewati, lewati + batas).map((p) => this.pelangganToko(p, toko));
   }
+  async pelangganById(toko: string, id: string) {
+    this.jaringan();
+    this.anggota(toko);
+    const p = this.pelanggan.find((x) => x.id === id);
+    return p ? this.pelangganToko(p, toko) : null;
+  }
   private salinNota(n: NotaLengkap): NotaLengkap {
-    const { kunci: _k, status: _s, ...rest } = n as NotaLengkap & { kunci?: string; status?: string };
+    const { kunci: _k, status: _s, penggantiId: _g, ...rest } = n as NotaPalsu;
     return structuredClone(rest);
   }
   async notaById(toko: string, idNota: string) {
@@ -430,12 +467,12 @@ export class AdapterPalsu implements Adapter {
     const n = this.nota.find((x) => x.toko_id === toko && x.nomor === nomor.trim());
     return n ? this.salinNota(n) : null;
   }
-  private riwayatBaris(n: NotaLengkap & { kunci: string; status: BarisRiwayat["status"] }): BarisRiwayat {
+  private riwayatBaris(n: NotaPalsu): BarisRiwayat {
     return {
       tokoId: n.toko_id, notaId: n.id, nomor: n.nomor, tanggal: n.tanggal, hariIni: n.tanggal === this.tanggal(), waktu: n.waktu,
       asal: n.asal, jenisNota: n.jenis_nota, pelangganId: n.pelanggan_id, pembeliNama: n.pembeli.nama, kasirUid: n.kasir_uid,
       kasirNama: n.kasir_nama, total: n.total, ppn: n.ppn, metode: [...new Set(n.pembayaran.map((p) => p.metode))].join(","),
-      status: n.status, notaPenggantiId: null, sisaTempo: this.sisaTempo(n), kunciPerangkat: n.kunci,
+      status: n.status, notaPenggantiId: n.penggantiId ?? null, sisaTempo: this.sisaTempo(n), kunciPerangkat: n.kunci,
     };
   }
   async riwayat(toko: string, dari: string, sampai: string, batas: number, lewati: number) {
@@ -491,7 +528,7 @@ export class AdapterPalsu implements Adapter {
     return this.antrian.filter((a) => a.tokoId === toko && a.status === "menunggu").map((a) => ({
       id: a.id, jenisDokumen: a.jenisDokumen, salinan: a.salinan, cetakUlang: a.cetakUlang, perangkat: a.perangkat, dimintaPada: a.dimintaPada,
       nota: a.notaId ? this.salinNota(this.nota.find((n) => n.id === a.notaId)!) : null,
-      pembayaran: a.pembayaranId ? structuredClone(this.pelunasan.find((p) => p.id === a.pembayaranId) ?? null) : null,
+      kwitansi: a.pembayaranId ? this.kwitansi(a.pembayaranId) : null,
       sesiKasId: a.sesiKasId,
     }));
   }
@@ -552,8 +589,15 @@ export class AdapterPalsu implements Adapter {
       if (peran === "konsultan") throw new Tolak("PERAN_TIDAK_BOLEH");
       if (muatan.versi !== 1) throw new Tolak("VERSI_MUATAN_TIDAK_DIDUKUNG");
       const ctx = { uid: p.uid, nama: p.nama, peran, toko, kunci, waktu: this.waktu(), tanggal: this.tanggal() };
-      const { data, peringatan } = this.badan(aksi, ctx, muatan);
-      j = amplop(true, "OK", data, null, peringatan, null);
+      // As the database: a refused action writes nothing (its subtransaction is rolled back, 4.2)
+      const pulihkan = this.cadangkan();
+      try {
+        const { data, peringatan } = this.badan(aksi, ctx, muatan);
+        j = amplop(true, "OK", data, null, peringatan, null);
+      } catch (e) {
+        pulihkan();
+        throw e;
+      }
     } catch (e) {
       if (!(e instanceof Tolak)) throw e;
       const ref = this.idBaru("e");
@@ -565,6 +609,18 @@ export class AdapterPalsu implements Adapter {
     }
     this.slip.set(`${toko}|${kunci}`, { sidik, jawaban: structuredClone(j), uid: p.uid, dibuat: this.waktu(), tokoId: toko });
     return j;
+  }
+
+  /** A copy of the mutable state; the function puts it back (a refused action leaves no trace). */
+  private cadangkan(): () => void {
+    const daftar = [this.barang, this.nota, this.sesi, this.mutasi, this.pelunasan, this.antrian, this.minta, this.ditahan] as unknown[][];
+    const salinan = daftar.map((d) => structuredClone(d));
+    const hitung = new Map(this.penghitung);
+    return () => {
+      daftar.forEach((d, i) => d.splice(0, d.length, ...salinan[i]!));
+      this.penghitung.clear();
+      for (const [k, v] of hitung) this.penghitung.set(k, v);
+    };
   }
 
   private badan(aksi: string, c: Ctx, m: M): { data: unknown; peringatan: Jawaban["peringatan"] } {
@@ -619,9 +675,10 @@ export class AdapterPalsu implements Adapter {
         if (!s) throw new Tolak("SESI_KAS_BELUM_DIBUKA");
         if (s.tanggal < c.tanggal) throw new Tolak("SESI_KAS_HARI_LALU", { tanggal: s.tanggal });
         const jumlah = Number(m.jumlah);
-        if (aksi === "catat_kas_keluar" && jumlah > 200_000) {
-          if (!m.persetujuan_id) throw new Tolak("KAS_KELUAR_PERLU_PERSETUJUAN", { batas: 200_000 });
-          this.pakai(c, String(m.persetujuan_id), "kas_keluar", jumlah);
+        if (aksi === "catat_kas_keluar" && jumlah > BATAS_KAS_KELUAR_BEBAS) {
+          if (!m.persetujuan_id) throw new Tolak("KAS_KELUAR_PERLU_PERSETUJUAN", { batas: BATAS_KAS_KELUAR_BEBAS });
+          // [rev 3.7] own kas_keluar above the limit, judged again at use (decision 190)
+          this.pakai(c, String(m.persetujuan_id), "kas_keluar", jumlah, { kas_keluar: jumlah, batas_bebas: BATAS_KAS_KELUAR_BEBAS });
         }
         const tambah = (jenis: string, j: number, tempat: "laci" | "rekening") => {
           const x: MutasiPalsu = { tokoId: c.toko, tempat, sesiId: tempat === "laci" ? s.id : null, jenis, jumlah: j, catatan: (m.catatan as string) ?? null, waktu: c.waktu, dibuatOleh: c.nama };
@@ -635,7 +692,7 @@ export class AdapterPalsu implements Adapter {
       case "terima_pembayaran_tempo":
         return { data: this.terimaTempo(c, m), peringatan };
       case "tahan_nota": {
-        const d = { id: this.idBaru("h"), tokoId: c.toko, kasirUid: c.uid, namaTahan: String(m.nama_tahan), muatan: structuredClone(m.keranjang as M), status: "ditahan" as const, dibuatPada: c.waktu };
+        const d = { id: this.idBaru("ad"), tokoId: c.toko, kasirUid: c.uid, namaTahan: String(m.nama_tahan), muatan: structuredClone(m.keranjang as M), status: "ditahan" as const, dibuatPada: c.waktu };
         this.ditahan.push(d);
         return { data: { nota_ditahan: { id: d.id } }, peringatan };
       }
@@ -664,46 +721,66 @@ export class AdapterPalsu implements Adapter {
         if (!String(m.alasan ?? "").trim()) throw new Tolak("ALASAN_WAJIB");
         const nota = m.nota_id ? this.nota.find((n) => n.id === m.nota_id && n.toko_id === c.toko) : null;
         if (m.nota_id && !nota) throw new Tolak("NOTA_TIDAK_DITEMUKAN");
-        const r = (m.rincian ?? {}) as M;
+        const r = { ...((m.rincian ?? {}) as M) };
         // [rev 3.6] As the database: each cart kind names the figure it approves
         const wajib: Record<string, string[]> = { diskon: ["jumlah"], ongkir: ["ongkir"], harga_manual: ["satuan_jual_id", "harga"],
           tingkat_murah: ["tingkat_harga"], tempo_lewat: ["pelanggan_id"] };
+        if (String(m.jenis_aksi) in wajib && !(typeof r.total_tampil === "number" && r.total_tampil >= 1)) {
+          throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "rincian.total_tampil" });
+        }
         for (const f of wajib[String(m.jenis_aksi)] ?? []) if (r[f] === undefined || r[f] === null) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `rincian.${f}` });
-        // As the database (4.5 minta_persetujuan): the nota total for koreksi/batalkan, the amount for kas_keluar,
-        // the cart's total_tampil for the cart kinds (spec 4.5 "The senior limit": the nota total).
-        const nilai = nota ? nota.total : m.jenis_aksi === "kas_keluar" ? (typeof r.jumlah === "number" ? r.jumlah : null)
-          : typeof r.total_tampil === "number" ? r.total_tampil : null;
+        // [rev 3.7] As the database: a cart kind names the cart it is for (its save key) and its customer
+        if (String(m.jenis_aksi) in wajib) {
+          if (!UUID.test(String(r.kunci_perangkat ?? ""))) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "rincian.kunci_perangkat" });
+          if (r.pelanggan_id != null && typeof r.pelanggan_id !== "string") throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "rincian.pelanggan_id" });
+          r.kunci_perangkat = String(r.kunci_perangkat).toLowerCase();
+          r.pelanggan_id = r.pelanggan_id ?? PELANGGAN_UMUM_ID;
+        }
+        if ((m.jenis_aksi === "koreksi" || m.jenis_aksi === "batalkan") && !nota) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "nota_id" });
+        if (nota && nota.status !== "aktif") throw new Tolak("NOTA_SUDAH_BERAKHIR", { nota_id: nota.id, nomor: nota.nomor });
+        const tampilKoreksi = Number(((r.pengganti ?? null) as M | null)?.total_tampil ?? 0);
+        if (m.jenis_aksi === "koreksi" && !(tampilKoreksi >= 1)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "rincian.pengganti.total_tampil" });
+        // As the database (4.5 minta_persetujuan): Koreksi the larger of the old and new totals, Batalkan the nota
+        // total, kas_keluar the amount, the cart kinds the cart's total_tampil (4.5 "The senior limit").
+        const nilai = m.jenis_aksi === "koreksi" ? Math.max(nota!.total, tampilKoreksi) : m.jenis_aksi === "batalkan" ? nota!.total
+          : m.jenis_aksi === "kas_keluar" ? (typeof r.jumlah === "number" ? r.jumlah : null)
+            : typeof r.total_tampil === "number" ? r.total_tampil : null;
+        const selisih = m.jenis_aksi === "koreksi" ? tampilKoreksi - this.dibayar(nota!) : m.jenis_aksi === "batalkan" ? 0 - this.dibayar(nota!)
+          : m.jenis_aksi === "diskon" ? Number(r.jumlah) : null;
         const x: MintaPalsu = {
-          id: this.idBaru("9"), tokoId: c.toko, jenisAksi: String(m.jenis_aksi), notaId: nota?.id ?? null, nilaiBanding: nilai, alasan: String(m.alasan),
+          id: this.idBaru("9"), tokoId: c.toko, jenisAksi: String(m.jenis_aksi), notaId: nota?.id ?? null, nilaiBanding: nilai, nilaiSelisih: selisih, alasan: String(m.alasan),
           rincian: r, dimintaOleh: c.uid, kedaluwarsa: this.sekarang().getTime() + 30 * 60_000, dibuat: c.waktu, putusan: null, dipakai: false,
         };
         this.minta.push(x);
-        return { data: { permintaan_persetujuan: { id: x.id, kedaluwarsa_pada: new Date(x.kedaluwarsa).toISOString(), nilai_banding: nilai } }, peringatan };
+        return { data: { permintaan_persetujuan: { id: x.id, kedaluwarsa_pada: new Date(x.kedaluwarsa).toISOString(), nilai_banding: nilai, nilai_selisih: selisih } }, peringatan };
       }
+      case "koreksi_nota":
+        return { data: this.koreksiNota(c, m, per), peringatan };
       case "batalkan_nota": {
         const n = this.nota.find((x) => x.id === m.nota_id && x.toko_id === c.toko);
         if (!n) throw new Tolak("NOTA_TIDAK_DITEMUKAN");
         if (n.status !== "aktif") throw new Tolak("NOTA_SUDAH_BERAKHIR");
         if (!String(m.alasan ?? "").trim()) throw new Tolak("ALASAN_WAJIB");
-        this.pakai(c, String(m.persetujuan_id), "batalkan", n.total, { nota_id: n.id });
-        const dibayar = n.pembayaran.filter((p) => p.metode !== "tempo").reduce((a, p) => a + p.jumlah, 0)
-          + this.pelunasan.filter((p) => p.notaId === n.id).reduce((a, p) => a + p.jumlah, 0);
+        const dibayar = this.dibayar(n);
         const kembali = m.pengembalian as { metode: string } | null;
         if (dibayar > 0 && !kembali) throw new Tolak("PENGEMBALIAN_WAJIB", { jumlah: dibayar });
+        if (dibayar === 0 && kembali) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "pengembalian" });
+        // [rev 3.6] this nota; [rev 3.7] the self-approval rules again, with the money that goes back now
+        this.pakai(c, String(m.persetujuan_id), "batalkan", n.total, { nota_id: n.id, uang_kembali: dibayar });
         if (dibayar > 0 && kembali?.metode === "tunai") {
           const s = this.sesiTerbuka(c.toko);
           if (!s) throw new Tolak("SESI_KAS_BELUM_DIBUKA");
           this.mutasi.push({ tokoId: c.toko, tempat: "laci", sesiId: s.id, jenis: "pengembalian", jumlah: -dibayar, catatan: n.nomor, waktu: c.waktu, dibuatOleh: c.nama });
         }
-        n.status = "dibatalkan";
-        for (const b of n.baris) {
-          const br = this.barang.find((x) => x.id === b.barang_id);
-          if (br) {
-            br.stokMilli += milli(b.qty) * milli(b.isi ?? "1") / 1000n;
-            br.diubah = c.waktu;
-          }
+        const idKembali = dibayar > 0 ? this.idBaru("bb") : null;
+        if (idKembali) {
+          n.pembayaran.push({ id: idKembali, jenis: "pengembalian", metode: kembali!.metode as PembayaranNota["metode"], jumlah: dibayar,
+            uang_diterima: null, kembalian: null, referensi: kembali!.metode === "transfer" ? ((kembali as { referensi?: string | null }).referensi ?? null) : null, nota_asal_id: null });
+          if (kembali!.metode === "transfer") this.mutasi.push({ tokoId: c.toko, tempat: "rekening", sesiId: null, jenis: "pengembalian", jumlah: -dibayar, catatan: n.nomor, waktu: c.waktu, dibuatOleh: c.nama });
         }
-        return { data: { nota: { id: n.id, nomor: n.nomor, status: "dibatalkan" }, pengembalian: dibayar > 0 ? { jumlah: dibayar, pembayaran_id: this.idBaru("p") } : null, tugas_coretax: false }, peringatan };
+        n.status = "dibatalkan";
+        this.stokKembali(c, n);
+        return { data: { nota: { id: n.id, nomor: n.nomor, status: "dibatalkan" }, pengembalian: idKembali ? { jumlah: dibayar, pembayaran_id: idKembali } : null, tugas_coretax: false }, peringatan };
       }
       default:
         throw new Tolak("AKSI_BELUM_TERSEDIA");
@@ -725,24 +802,117 @@ export class AdapterPalsu implements Adapter {
    * [rev 3.6] it is for this nota and the figure used is within the one approved (`cocok`, as the database).
    */
   private pakai(c: Ctx, idP: string, jenis: string, nilai: number | null, cocok: M = {}): void {
+    const ada = { persetujuan_id: idP };
     const x = this.minta.find((m) => m.id === idP && m.tokoId === c.toko);
-    if (!x || x.jenisAksi !== jenis) throw new Tolak("PERSETUJUAN_TIDAK_DITEMUKAN", { jenis_aksi: jenis });
-    if (!x.putusan) throw new Tolak("PERSETUJUAN_BELUM_DIPUTUSKAN");
-    if (x.putusan.keputusan === "ditolak") throw new Tolak("PERSETUJUAN_DITOLAK");
-    if (x.kedaluwarsa < this.sekarang().getTime()) throw new Tolak("PERSETUJUAN_KEDALUWARSA");
-    if (x.dipakai) throw new Tolak("PERSETUJUAN_SUDAH_DIPAKAI");
-    if (nilai !== null && x.nilaiBanding !== null && nilai > x.nilaiBanding) throw new Tolak("PERSETUJUAN_TIDAK_COCOK");
+    if (!x) throw new Tolak("PERSETUJUAN_TIDAK_DITEMUKAN", ada);
+    if (x.jenisAksi !== jenis) throw new Tolak("PERSETUJUAN_TIDAK_COCOK", { ...ada, jenis_aksi: x.jenisAksi, diharapkan: jenis });
+    if (!x.putusan) throw new Tolak("PERSETUJUAN_BELUM_DIPUTUSKAN", ada);
+    if (x.putusan.keputusan === "ditolak") throw new Tolak("PERSETUJUAN_DITOLAK", ada);
+    if (x.dipakai) throw new Tolak("PERSETUJUAN_SUDAH_DIPAKAI", ada);
+    if (x.kedaluwarsa < this.sekarang().getTime()) throw new Tolak("PERSETUJUAN_KEDALUWARSA", ada);
+    if (nilai !== null && nilai > (x.nilaiBanding ?? 0)) throw new Tolak("PERSETUJUAN_TIDAK_COCOK", { ...ada, nilai_banding: nilai, disetujui: x.nilaiBanding });
     const r = x.rincian as M;
-    const tidak = (kolom: string) => new Tolak("PERSETUJUAN_TIDAK_COCOK", { persetujuan_id: idP, kolom });
-    if ("nota_id" in cocok && (cocok.nota_id ?? null) !== x.notaId) throw new Tolak("PERSETUJUAN_TIDAK_COCOK", { nota_id: cocok.nota_id, diharapkan: x.notaId });
-    if ("diskon" in cocok && !(Number(cocok.diskon) <= Number(r.jumlah))) throw tidak("diskon");
-    if ("ongkir" in cocok && !(Number(cocok.ongkir) <= Number(r.ongkir))) throw tidak("ongkir");
-    if ("tingkat_harga" in cocok && cocok.tingkat_harga !== r.tingkat_harga) throw tidak("tingkat_harga");
-    if ("pelanggan_id" in cocok && cocok.pelanggan_id !== r.pelanggan_id) throw tidak("pelanggan_id");
-    for (const b of (cocok.baris ?? []) as { satuan_jual_id: string; harga: number }[]) {
-      if (b.satuan_jual_id !== r.satuan_jual_id || !(b.harga >= Number(r.harga))) throw tidak("harga");
+    const tidak = (kolom: string, nilaiC: unknown = null, disetujui: unknown = null) =>
+      new Tolak("PERSETUJUAN_TIDAK_COCOK", { ...ada, kolom, nilai: nilaiC, disetujui });
+    if ("nota_id" in cocok && (cocok.nota_id ?? null) !== x.notaId) throw new Tolak("PERSETUJUAN_TIDAK_COCOK", { ...ada, nota_id: cocok.nota_id, diharapkan: x.notaId });
+    if ("diskon" in cocok && !(Number(cocok.diskon) <= Number(r.jumlah))) throw tidak("diskon", cocok.diskon, r.jumlah);
+    if ("ongkir" in cocok && !(Number(cocok.ongkir) <= Number(r.ongkir))) throw tidak("ongkir", cocok.ongkir, r.ongkir);
+    // [rev 3.6] a Koreksi: the replacement total not below the one the approver saw
+    if ("total_baru" in cocok && !(Number(cocok.total_baru) >= Number(((r.pengganti ?? {}) as M).total_tampil ?? 0))) {
+      throw tidak("total_baru", cocok.total_baru, ((r.pengganti ?? {}) as M).total_tampil ?? null);
     }
+    if ("tingkat_harga" in cocok && cocok.tingkat_harga !== r.tingkat_harga) throw tidak("tingkat_harga", cocok.tingkat_harga, r.tingkat_harga);
+    // [rev 3.7] the cart it was asked for (its save key), its customer, one line per manual price
+    if ("kunci_perangkat" in cocok && cocok.kunci_perangkat !== r.kunci_perangkat) throw tidak("kunci_perangkat", cocok.kunci_perangkat, r.kunci_perangkat ?? null);
+    if ("pelanggan_id" in cocok && cocok.pelanggan_id !== (r.pelanggan_id ?? PELANGGAN_UMUM_ID)) {
+      throw tidak("pelanggan_id", cocok.pelanggan_id, r.pelanggan_id ?? PELANGGAN_UMUM_ID);
+    }
+    const baris = (cocok.baris ?? []) as { satuan_jual_id: string; harga: number }[];
+    if (baris.length > 1) throw tidak("baris", baris);
+    for (const b of baris) {
+      if (b.satuan_jual_id !== r.satuan_jual_id || !(b.harga >= Number(r.harga))) throw tidak("harga", b, { satuan_jual_id: r.satuan_jual_id, harga: r.harga });
+    }
+    // [rev 3.7] the self-approval rules again, at use: no money back on an approval its requester, or the
+    // person using it, decided, unless that approver is the owner
+    const kembali = Number(cocok.uang_kembali ?? 0);
+    const oleh = x.putusan.oleh;
+    if (kembali > 0 && (oleh === x.dimintaOleh || oleh === c.uid) && this.pengguna.find((u) => u.uid === oleh)?.peran[c.toko] !== "pemilik") {
+      throw new Tolak("PERSETUJUAN_SENDIRI_DILARANG", { ...ada, jenis_aksi: x.jenisAksi, uang_kembali: kembali });
+    }
+    // [rev 3.7] (decision 190) own kas_keluar above the free limit, again at use
+    const keluar = Number(cocok.kas_keluar ?? 0);
+    if ("kas_keluar" in cocok && keluar > Number(cocok.batas_bebas ?? 0) && (oleh === x.dimintaOleh || oleh === c.uid)
+      && this.pengguna.find((u) => u.uid === oleh)?.peran[c.toko] !== "pemilik") {
+      throw new Tolak("PERSETUJUAN_SENDIRI_DILARANG", { ...ada, jenis_aksi: x.jenisAksi, jumlah: keluar });
+    }
+    // [rev 3.7] (decision 189) no more money back than the approver saw, whoever decided it
+    const disetujuiKembali = Math.max(0, -(x.nilaiSelisih ?? 0));
+    if ("uang_kembali" in cocok && kembali > disetujuiKembali) throw tidak("uang_kembali", kembali, disetujuiKembali);
     x.dipakai = true;
+  }
+
+  /** _dibayar (2.3.16): what was paid on the nota (not tempo), with the tempo payments made later. */
+  private dibayar(n: NotaLengkap): number {
+    return n.pembayaran.reduce((a, p) => a + (p.jenis === "pengembalian" ? -p.jumlah : p.metode === "tempo" ? 0 : p.jumlah), 0)
+      + this.pelunasan.filter((p) => p.notaId === n.id).reduce((a, p) => a + p.jumlah, 0);
+  }
+
+  /** The stock of an ended nota comes back. */
+  private stokKembali(c: Ctx, n: NotaLengkap): void {
+    for (const b of n.baris) {
+      const br = this.barang.find((x) => x.id === b.barang_id);
+      if (br) {
+        br.stokMilli += milli(b.qty) * milli(b.isi ?? "1") / 1000n;
+        br.diubah = c.waktu;
+      }
+    }
+  }
+
+  /**
+   * koreksi_nota (4.5 "Koreksi and Batalkan", "Koreksi money"): the old stock back, the replacement saved as
+   * <old>-K.. with the carried money (pindahan) and the difference (selisih), the koreksi approval used, money
+   * back on the old nota when the new total is lower, the old nota ended 'diganti'.
+   */
+  private koreksiNota(c: Ctx, m: M, per: (k: string, r?: unknown) => void) {
+    if (typeof m.nota_id !== "string" || !UUID.test(m.nota_id)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "nota_id" });
+    if (!String(m.alasan ?? "").trim()) throw new Tolak("ALASAN_WAJIB", { kolom: "alasan" });
+    if (typeof m.persetujuan_id !== "string") throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "persetujuan_id" });
+    const pg = m.pengganti as M | null | undefined;
+    if (!pg || typeof pg !== "object" || Array.isArray(pg)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "pengganti" });
+    const s = (m.selisih ?? null) as KoreksiPalsu["selisih"];
+    const lama = this.nota.find((x) => x.id === m.nota_id && x.toko_id === c.toko);
+    if (!lama) throw new Tolak("NOTA_TIDAK_DITEMUKAN", { nota_id: m.nota_id });
+    if (lama.status !== "aktif") throw new Tolak("NOTA_SUDAH_BERAKHIR", { nota_id: lama.id, nomor: lama.nomor, jenis: lama.status, nota_pengganti_id: lama.penggantiId ?? null });
+    const p = this.dibayar(lama);
+    this.stokKembali(c, lama);
+    const hasil = this.simpanNota(c, { ...pg, versi: 1 }, per, { lama, dibayar: p, selisih: s });
+    const baru = hasil.nota;
+    const t = baru.total;
+    this.pakai(c, String(m.persetujuan_id), "koreksi", Math.max(lama.total, t), { nota_id: lama.id, total_baru: t, uang_kembali: Math.max(0, p - t) });
+    let selisih: { arah: string; jumlah: number; pembayaran_id: string | null };
+    if (p > t) {
+      const idK = this.idBaru("bb");
+      if (s!.metode === "tunai") {
+        const sesi = this.sesiTerbuka(c.toko);
+        if (!sesi) throw new Tolak("SESI_KAS_BELUM_DIBUKA");
+        if (sesi.tanggal < c.tanggal) throw new Tolak("SESI_KAS_HARI_LALU", { tanggal: sesi.tanggal });
+        this.mutasi.push({ tokoId: c.toko, tempat: "laci", sesiId: sesi.id, jenis: "pengembalian", jumlah: -(p - t), catatan: lama.nomor, waktu: c.waktu, dibuatOleh: c.nama });
+      } else {
+        this.mutasi.push({ tokoId: c.toko, tempat: "rekening", sesiId: null, jenis: "pengembalian", jumlah: -(p - t), catatan: lama.nomor, waktu: c.waktu, dibuatOleh: c.nama });
+      }
+      lama.pembayaran.push({ id: idK, jenis: "pengembalian", metode: s!.metode as PembayaranNota["metode"], jumlah: p - t, uang_diterima: null,
+        kembalian: null, referensi: s!.metode === "transfer" ? s!.referensi : null, nota_asal_id: null });
+      selisih = { arah: "kembali", jumlah: p - t, pembayaran_id: idK };
+    } else if (t > p) {
+      selisih = { arah: "tambah", jumlah: t - p, pembayaran_id: baru.pembayaran.find((x) => x.jenis === "pada_nota")?.id ?? null };
+    } else selisih = { arah: "nol", jumlah: 0, pembayaran_id: null };
+    lama.status = "diganti";
+    lama.penggantiId = baru.id;
+    const pindah = baru.pembayaran.find((x) => x.jenis === "pindahan");
+    return {
+      nota_lama: { id: lama.id, nomor: lama.nomor }, nota_baru: baru, antrian_cetak_id: hasil.antrian_cetak_id,
+      pindahan: pindah ? { jumlah: pindah.jumlah, pembayaran_id: pindah.id } : null, selisih, tugas_coretax: false,
+    };
   }
 
   private harga(s: SatuanPalsu, t: TingkatHarga): { harga: number; standar: boolean } {
@@ -752,7 +922,7 @@ export class AdapterPalsu implements Adapter {
     return { harga: s.harga.standar, standar: t !== "standar" };
   }
 
-  private simpanNota(c: Ctx, m: M, per: (k: string, r?: unknown) => void) {
+  private simpanNota(c: Ctx, m: M, per: (k: string, r?: unknown) => void, kor: KoreksiPalsu | null = null) {
     const toko = this.tokoDari(c.toko);
     if (c.tanggal < toko.mulaiJual) throw new Tolak("BELUM_MULAI_JUAL", { mulai_jual: toko.mulaiJual });
     const pel = this.pelanggan.find((p) => p.id === ((m.pelanggan_id as string | null) ?? PELANGGAN_UMUM_ID));
@@ -807,23 +977,50 @@ export class AdapterPalsu implements Adapter {
     if (m.total_tampil !== h.total) {
       throw new Tolak("HARGA_BERUBAH", { total_tampil: m.total_tampil, total: h.total, baris: h.baris.filter((x) => x.jenis_baris === "barang").map((x) => ({ no_baris: x.no_baris, harga_satuan: x.harga_satuan })) });
     }
-    const bayar = m.pembayaran as { metode: string; jumlah: number; uang_diterima?: number | null; referensi?: string | null }[];
-    if (bayar.length > 1) throw new Tolak("BAYAR_CAMPUR_BELUM");
-    const p0 = bayar[0]!;
-    if ((p0.metode === "transfer" && !toko.transferAktif) || (p0.metode === "tempo" && !toko.tempoAktif)) throw new Tolak("METODE_TIDAK_AKTIF", { metode: p0.metode });
-    if (p0.jumlah !== h.total) throw new Tolak("BAYAR_TIDAK_SAMA_TOTAL", { total: h.total, dibayar: p0.jumlah });
+    type Bayar = { metode: string; jumlah: number; uang_diterima?: number | null; referensi?: string | null };
+    let pindahan = 0;
+    let p0: Bayar | null;
+    if (kor) {
+      // 4.5 "Koreksi money": the carried part least(P, T), the difference T - P on the new nota; money back
+      // (P > T) is booked on the old nota by koreksi_nota. The selisih must match the direction.
+      if (m.pembayaran !== undefined) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "pembayaran" });
+      const t = h.total;
+      const pd = kor.dibayar;
+      pindahan = Math.min(pd, t);
+      if (t > pd) {
+        if (!kor.selisih) throw new Tolak("KOREKSI_SELISIH_TIDAK_VALID", { arah: "tambah", jumlah: t - pd });
+        p0 = { metode: kor.selisih.metode, jumlah: t - pd, uang_diterima: kor.selisih.uang_diterima, referensi: kor.selisih.referensi };
+      } else if (pd > t) {
+        if (!kor.selisih || !["tunai", "transfer"].includes(kor.selisih.metode)) throw new Tolak("KOREKSI_SELISIH_TIDAK_VALID", { arah: "kembali", jumlah: pd - t });
+        p0 = null;
+      } else {
+        if (kor.selisih) throw new Tolak("KOREKSI_SELISIH_TIDAK_VALID", { arah: "nol", jumlah: 0 });
+        p0 = null;
+      }
+    } else {
+      const bayar = m.pembayaran as Bayar[];
+      if (bayar.length > 1) throw new Tolak("BAYAR_CAMPUR_BELUM");
+      p0 = bayar[0]!;
+      if (p0.jumlah !== h.total) throw new Tolak("BAYAR_TIDAK_SAMA_TOTAL", { total: h.total, dibayar: p0.jumlah });
+    }
+    if (p0 && ((p0.metode === "transfer" && !toko.transferAktif) || (p0.metode === "tempo" && !toko.tempoAktif))) throw new Tolak("METODE_TIDAK_AKTIF", { metode: p0.metode });
     let sesi: SesiPalsu | undefined;
     let jatuhTempo: string | null = null;
-    if (p0.metode === "tunai") {
+    if (p0?.metode === "tunai") {
       const terima = p0.uang_diterima ?? p0.jumlah;
       if (terima < p0.jumlah) throw new Tolak("UANG_KURANG");
       sesi = this.sesiTerbuka(c.toko);
       if (!sesi) throw new Tolak("SESI_KAS_BELUM_DIBUKA");
       if (sesi.tanggal < c.tanggal) throw new Tolak("SESI_KAS_HARI_LALU", { tanggal: sesi.tanggal });
     }
-    if (p0.metode === "tempo") {
+    if (p0?.metode === "tempo") {
       if (pel.id === PELANGGAN_UMUM_ID) throw new Tolak("TEMPO_PERLU_PELANGGAN");
-      const { saldo, lewat } = this.saldoTempo(c.toko, pel.id);
+      // a Koreksi: the old nota's own tempo is not counted twice (_saldo_tempo p_kecuali)
+      const sendiriLama = kor && kor.lama.pelanggan_id === pel.id ? this.sisaTempo(kor.lama) : 0;
+      const st = this.saldoTempo(c.toko, pel.id);
+      const saldo = st.saldo - sendiriLama;
+      // [rev 3.6] the old nota's overdue balance still counts (decision 179)
+      const lewat = st.lewat;
       if (!m.persetujuan_tempo_id) {
         if (!syarat?.tempoBoleh) throw new Tolak("TEMPO_TIDAK_DIIZINKAN");
         if (lewat > 0) throw new Tolak("TEMPO_JATUH_TEMPO", { saldo_lewat: lewat });
@@ -834,7 +1031,8 @@ export class AdapterPalsu implements Adapter {
       jatuhTempo = d.toISOString().slice(0, 10);
     }
     // approvals are used only after every check passed (5.3 step 7 from the approval build)
-    const baru = { nota_id: null };
+    // [rev 3.6] a new sale; [rev 3.7] this cart (its save key) and this customer
+    const baru = { nota_id: kor ? kor.lama.id : null, kunci_perangkat: c.kunci.toLowerCase(), pelanggan_id: pel.id };
     if (m.persetujuan_tingkat_id) this.pakai(c, String(m.persetujuan_tingkat_id), "tingkat_murah", h.total, { ...baru, tingkat_harga: tingkat });
     const hmIds = [...new Set(baris.flatMap((b) => (b.hm?.persetujuan_id ? [b.hm.persetujuan_id] : [])))];
     for (const id of hmIds) {
@@ -842,34 +1040,48 @@ export class AdapterPalsu implements Adapter {
     }
     if (dn?.persetujuan_id) this.pakai(c, dn.persetujuan_id, "diskon", h.total, { ...baru, diskon });
     if (m.persetujuan_ongkir_id) this.pakai(c, String(m.persetujuan_ongkir_id), "ongkir", h.total, { ...baru, ongkir });
-    if (m.persetujuan_tempo_id) this.pakai(c, String(m.persetujuan_tempo_id), "tempo_lewat", h.total, { ...baru, pelanggan_id: pel.id });
+    if (m.persetujuan_tempo_id) this.pakai(c, String(m.persetujuan_tempo_id), "tempo_lewat", h.total, baru);
     // number
-    const yymmdd = c.tanggal.slice(2).replaceAll("-", "");
-    const kunciHit = `${c.toko}|${c.tanggal}`;
-    const urut = (this.penghitung.get(kunciHit) ?? 0) + 1;
-    this.penghitung.set(kunciHit, urut);
-    const nomor = `${c.toko === CV ? "INV" : "TK2"}-${yymmdd}-${String(urut).padStart(3, "0")}`;
+    let nomor: string;
+    if (kor) {
+      // <old base>-K, then -K2, -K3 (a replacement of a replacement continues the chain)
+      const dasar = kor.lama.nomor.replace(/-K[0-9]*$/, "");
+      let i = 1;
+      do nomor = `${dasar}-K${i === 1 ? "" : i}`; while (this.nota.some((x) => x.toko_id === c.toko && x.nomor === nomor) && ++i);
+    } else {
+      const yymmdd = c.tanggal.slice(2).replaceAll("-", "");
+      const kunciHit = `${c.toko}|${c.tanggal}`;
+      const urut = (this.penghitung.get(kunciHit) ?? 0) + 1;
+      this.penghitung.set(kunciHit, urut);
+      nomor = `${c.toko === CV ? "INV" : "TK2"}-${yymmdd}-${String(urut).padStart(3, "0")}`;
+    }
     for (const b of baris) {
       b.br.stokMilli -= b.dasar / 1000n;
       b.br.diubah = c.waktu;
       if (b.br.stokMilli < 0n) per("STOK_MINUS", { barang_id: b.br.id, kode: b.br.kode });
     }
     const idNota = this.idBaru("a");
-    const terima = p0.metode === "tunai" ? (p0.uang_diterima ?? p0.jumlah) : null;
-    const pb: PembayaranNota = {
-      id: this.idBaru("p"), jenis: "pada_nota", metode: p0.metode as PembayaranNota["metode"], jumlah: p0.jumlah,
-      uang_diterima: terima, kembalian: terima === null ? null : terima - p0.jumlah, referensi: p0.metode === "transfer" ? (p0.referensi ?? null) : null, nota_asal_id: null,
-    };
-    if (sesi) this.mutasi.push({ tokoId: c.toko, tempat: "laci", sesiId: sesi.id, jenis: "penjualan", jumlah: p0.jumlah, catatan: nomor, waktu: c.waktu, dibuatOleh: c.nama });
-    if (p0.metode === "transfer") this.mutasi.push({ tokoId: c.toko, tempat: "rekening", sesiId: null, jenis: "penjualan", jumlah: p0.jumlah, catatan: nomor, waktu: c.waktu, dibuatOleh: c.nama });
+    const pbs: PembayaranNota[] = [];
+    if (pindahan > 0) {
+      pbs.push({ id: this.idBaru("bb"), jenis: "pindahan", metode: "pindahan", jumlah: pindahan, uang_diterima: null, kembalian: null, referensi: null, nota_asal_id: kor!.lama.id });
+    }
+    if (p0) {
+      const terima = p0.metode === "tunai" ? (p0.uang_diterima ?? p0.jumlah) : null;
+      pbs.push({
+        id: this.idBaru("bb"), jenis: "pada_nota", metode: p0.metode as PembayaranNota["metode"], jumlah: p0.jumlah,
+        uang_diterima: terima, kembalian: terima === null ? null : terima - p0.jumlah, referensi: p0.metode === "transfer" ? (p0.referensi ?? null) : null, nota_asal_id: null,
+      });
+    }
+    if (sesi && p0) this.mutasi.push({ tokoId: c.toko, tempat: "laci", sesiId: sesi.id, jenis: "penjualan", jumlah: p0.jumlah, catatan: nomor, waktu: c.waktu, dibuatOleh: c.nama });
+    if (p0?.metode === "transfer") this.mutasi.push({ tokoId: c.toko, tempat: "rekening", sesiId: null, jenis: "penjualan", jumlah: p0.jumlah, catatan: nomor, waktu: c.waktu, dibuatOleh: c.nama });
     const nota: NotaLengkap = {
-      id: idNota, nomor, tanggal: c.tanggal, waktu: c.waktu, toko_id: c.toko, asal: "kasir", jenis_nota: m.jenis_nota as NotaLengkap["jenis_nota"],
-      kode_transaksi: pajak.pkp ? "04" : null, nomor_kertas: null, tanggal_dimasukkan: null, mengganti_nota_id: null, kasir_uid: c.uid, kasir_nama: c.nama,
+      id: idNota, nomor, tanggal: c.tanggal, waktu: c.waktu, toko_id: c.toko, asal: kor ? "pengganti" : "kasir", jenis_nota: m.jenis_nota as NotaLengkap["jenis_nota"],
+      kode_transaksi: pajak.pkp ? "04" : null, nomor_kertas: null, tanggal_dimasukkan: null, mengganti_nota_id: kor ? kor.lama.id : null, kasir_uid: c.uid, kasir_nama: c.nama,
       toko: { nama_nota: toko.namaNota, alamat: "Jl. Contoh Raya No. 10, Kota Contoh", npwp: pajak.pkp ? "0000000000000000" : null, telepon: "0800-0000-000", rekening_bank: "Bank Contoh 000-000-0000 a.n. " + toko.nama, pkp: pajak.pkp },
       pelanggan_id: pel.id,
       pembeli: pel.id === PELANGGAN_UMUM_ID ? { nama: "Umum", alamat: null, jenis_identitas: null, nomor_identitas: null } : { nama: pel.nama, alamat: pel.alamat, jenis_identitas: pel.jenisIdentitas, nomor_identitas: pel.nomorIdentitas },
       tingkat_harga: tingkat, subtotal: h.subtotal, diskon: h.diskon, ongkir: h.ongkir, total: h.total, harga_jual: h.harga_jual,
-      dpp_nilai_lain: h.dpp_nilai_lain, ppn: h.ppn, pembulatan: h.pembulatan, jatuh_tempo: jatuhTempo, pembayaran: [pb],
+      dpp_nilai_lain: h.dpp_nilai_lain, ppn: h.ppn, pembulatan: h.pembulatan, jatuh_tempo: jatuhTempo, pembayaran: pbs,
       komisi: (m.komisi as NotaLengkap["komisi"]) ?? null,
       baris: h.baris.map((x) => {
         const b = x.jenis_baris === "barang" ? baris[x.no_baris - 1]! : null;
@@ -903,22 +1115,38 @@ export class AdapterPalsu implements Adapter {
       if (sesi.tanggal < c.tanggal) throw new Tolak("SESI_KAS_HARI_LALU", { tanggal: sesi.tanggal });
     }
     const p: PelunasanPalsu = {
-      id: this.idBaru("p"), tokoId: c.toko, notaId: n.id, jenis: "pelunasan", metode: String(m.metode), jumlah, uangDiterima: terima,
-      kembalian: terima === null ? null : terima - jumlah, referensi: (m.referensi as string) ?? null, tanggal: c.tanggal, waktu: c.waktu,
-      kasirNama: c.nama, notaNomor: n.nomor, piutangNomor: null, pelangganNama: n.pembeli.nama, sisaSesudah: sisa - jumlah,
-      tokoNamaNota: this.tokoDari(c.toko).namaNota,
+      id: this.idBaru("bb"), tokoId: c.toko, notaId: n.id, metode: String(m.metode), jumlah, uangDiterima: terima,
+      kembalian: terima === null ? null : terima - jumlah, referensi: m.metode === "transfer" ? ((m.referensi as string) ?? null) : null,
+      tanggal: c.tanggal, waktu: c.waktu, kasirUid: c.uid, kasirNama: c.nama,
     };
     this.pelunasan.push(p);
     this.mutasi.push({ tokoId: c.toko, tempat: sesi ? "laci" : "rekening", sesiId: sesi?.id ?? null, jenis: "pelunasan_tempo", jumlah, catatan: n.nomor, waktu: c.waktu, dibuatOleh: c.nama });
     const ac = m.minta_cetak ? this.antre(c, "kwitansi", { pembayaranId: p.id }, m) : null;
-    return { pembayaran: { id: p.id, sisa_sesudah: sisa - jumlah }, antrian_cetak_id: ac };
+    return { pembayaran: { id: p.id, sisa_sesudah: sisa - jumlah }, kwitansi: this.kwitansi(p.id), antrian_cetak_id: ac };
+  }
+
+  /** _kwitansi_json: the receipt of a pelunasan from stored rows (the nota's snapshot and the payments up to it). */
+  private kwitansi(idBayar: string): Kwitansi | null {
+    const p = this.pelunasan.find((x) => x.id === idBayar);
+    const n = p ? this.nota.find((x) => x.id === p.notaId) : undefined;
+    if (!p || !n) return null;
+    const tagihan = n.pembayaran.filter((x) => x.jenis === "pada_nota" && x.metode === "tempo").reduce((a, x) => a + x.jumlah, 0);
+    const sebelum = this.pelunasan.slice(0, this.pelunasan.indexOf(p)).filter((x) => x.notaId === n.id).reduce((a, x) => a + x.jumlah, 0);
+    const { nama_nota, alamat, npwp, telepon, rekening_bank } = n.toko;
+    return {
+      pembayaran_id: p.id, toko_id: p.tokoId, tanggal: p.tanggal, waktu: p.waktu, kasir_uid: p.kasirUid, kasir_nama: p.kasirNama,
+      metode: p.metode, jumlah: p.jumlah, uang_diterima: p.uangDiterima, kembalian: p.kembalian, referensi: p.referensi,
+      nota_id: n.id, piutang_awal_id: null, nomor: n.nomor, tanggal_dokumen: n.tanggal, jatuh_tempo: n.jatuh_tempo,
+      pelanggan_id: n.pelanggan_id, pembeli_nama: n.pembeli.nama, toko: { nama_nota, alamat, npwp, telepon, rekening_bank },
+      tagihan, sisa_sebelum: tagihan - sebelum, sisa_sesudah: tagihan - sebelum - p.jumlah,
+    };
   }
 
   async putuskanPersetujuan(x: MasukanPutusan) {
     this.jaringan();
     const asker = this.saya();
-    const amplop = (ok: boolean, kode: string, data: unknown): Jawaban<never> => ({
-      ok, kode, pesan: PESAN_KODE[kode] ?? kode, aksi: "putuskan_persetujuan", kunci: x.kunci, ulangan: false, ref_galat: null, data: data as never, rincian: null, peringatan: [],
+    const amplop = (ok: boolean, kode: string, data: unknown, rincian: M | null = null): Jawaban<never> => ({
+      ok, kode, pesan: PESAN_KODE[kode] ?? kode, aksi: "putuskan_persetujuan", kunci: x.kunci, ulangan: false, ref_galat: null, data: data as never, rincian, peringatan: [],
     });
     let penyetuju: PenggunaPalsu | undefined;
     if (x.cara === "ponsel") penyetuju = asker;
@@ -933,9 +1161,25 @@ export class AdapterPalsu implements Adapter {
     if (!r) return amplop(false, "PERSETUJUAN_TIDAK_DITEMUKAN", null);
     if (r.putusan) return amplop(false, "PERSETUJUAN_SUDAH_DIPUTUSKAN", null);
     if (r.kedaluwarsa < this.sekarang().getTime()) return amplop(false, "PERSETUJUAN_KEDALUWARSA", null);
-    if (r.jenisAksi === "tempo_lewat" && x.keputusan === "disetujui" && !x.catatan?.trim()) return amplop(false, "ALASAN_WAJIB", null);
+    const sendiri = penyetuju.uid === r.dimintaOleh;
+    if (x.keputusan === "disetujui") {
+      if (r.jenisAksi === "tempo_lewat" && !x.catatan?.trim()) return amplop(false, "ALASAN_WAJIB", null, { kolom: "catatan" });
+      // As the database (4.5 putuskan_persetujuan): the senior limit, then the self-approval rules
+      if (peran === "kasir_senior" && (r.nilaiBanding ?? 0) > BATAS_PERSETUJUAN_SENIOR) {
+        return amplop(false, "BATAS_PERSETUJUAN_LEWAT", null, { nilai_banding: r.nilaiBanding, batas: BATAS_PERSETUJUAN_SENIOR });
+      }
+      const nota = r.notaId ? this.nota.find((n) => n.id === r.notaId) : undefined;
+      const tampil = Number(((r.rincian as M).pengganti as M | undefined)?.total_tampil ?? 0);
+      if (sendiri && peran === "kasir_senior" && (
+        (r.jenisAksi === "batalkan" && nota && this.dibayar(nota) > 0)
+        || (r.jenisAksi === "koreksi" && nota && tampil - this.dibayar(nota) < 0)
+        || (r.jenisAksi === "kas_keluar" && (r.nilaiBanding ?? 0) > BATAS_KAS_KELUAR_BEBAS))) {
+        return amplop(false, "PERSETUJUAN_SENDIRI_DILARANG", null, { jenis_aksi: r.jenisAksi });
+      }
+      if (sendiri && x.cara === "ponsel") return amplop(false, "PERSETUJUAN_SENDIRI_DILARANG", null, { jenis_aksi: r.jenisAksi, cara: x.cara });
+    }
     r.putusan = { keputusan: x.keputusan, oleh: penyetuju.uid, cara: x.cara };
-    return amplop(true, "OK", { cocok: x.cara === "pin_di_kasir" ? true : undefined, putusan: { id: this.idBaru("9"), sendiri: penyetuju.uid === r.dimintaOleh } });
+    return amplop(true, "OK", { cocok: x.cara === "pin_di_kasir" ? true : undefined, putusan: { id: this.idBaru("9"), sendiri } });
   }
 }
 

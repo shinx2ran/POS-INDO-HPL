@@ -4,7 +4,7 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AKSI, AKSI_RUTE_C, type DataSimpanNota, type DataTerimaPembayaranTempo, Id, JALUR_AKSI, KODE_POLA, MUATAN, PERAN_AKSI, PESAN_KODE,
-  kwitansiUntukCetak, normalUuid, notaUntukCetak, permintaanRuteC, qtyTampil, rupiah } from "../../packages/kontrak/src/index.ts";
+  kwitansiDariBaca, kwitansiUntukCetak, normalUuid, notaUntukCetak, permintaanRuteC, qtyTampil, rupiah } from "../../packages/kontrak/src/index.ts";
 import { simpanNota } from "./jual-bantu.ts";
 import type { DbUji } from "./hitung-bantu.ts";
 import { BRG, CV, KASIR, PEMILIK, PLG1, SJ, UMUM, aksi, aksiOk, isiUji } from "./isi-uji.ts";
@@ -256,18 +256,22 @@ describe("the hold, approval, Koreksi and Batalkan schemas refuse what the datab
     ["minta_persetujuan", { versi: 1, jenis_aksi: "kas_keluar", alasan: "x", rincian: { jumlah: 0 } }, false],
     ["minta_persetujuan", { versi: 1, jenis_aksi: "kas_keluar", alasan: "x", rincian: { jumlah: 5000 } }, true],
     ["minta_persetujuan", { versi: 1, jenis_aksi: "diskon", alasan: "x", rincian: { jumlah: 5000 } }, false],
-    ["minta_persetujuan", { versi: 1, jenis_aksi: "diskon", alasan: "x", rincian: { total_tampil: 50000, jumlah: 5000 } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "diskon", alasan: "x", rincian: { total_tampil: 50000, jumlah: 5000, kunci_perangkat: UMUM } }, true],
     // [rev 3.6] the figure each cart kind approves
     ["minta_persetujuan", { versi: 1, jenis_aksi: "diskon", alasan: "x", rincian: { total_tampil: 50000 } }, false],
     ["minta_persetujuan", { versi: 1, jenis_aksi: "ongkir", alasan: "x", rincian: { total_tampil: 50000 } }, false],
-    ["minta_persetujuan", { versi: 1, jenis_aksi: "ongkir", alasan: "x", rincian: { total_tampil: 50000, ongkir: 600000 } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "ongkir", alasan: "x", rincian: { total_tampil: 50000, ongkir: 600000, kunci_perangkat: UMUM } }, true],
     ["minta_persetujuan", { versi: 1, jenis_aksi: "harga_manual", alasan: "x", rincian: { total_tampil: 50000, harga: 5 } }, false],
     ["minta_persetujuan", { versi: 1, jenis_aksi: "harga_manual", alasan: "x", rincian: { total_tampil: 50000, satuan_jual_id: UMUM } }, false],
-    ["minta_persetujuan", { versi: 1, jenis_aksi: "harga_manual", alasan: "x", rincian: { total_tampil: 50000, satuan_jual_id: UMUM, harga: 5 } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "harga_manual", alasan: "x", rincian: { total_tampil: 50000, satuan_jual_id: UMUM, harga: 5, kunci_perangkat: UMUM } }, true],
     ["minta_persetujuan", { versi: 1, jenis_aksi: "tingkat_murah", alasan: "x", rincian: { total_tampil: 50000, tingkat_harga: "grosir" } }, false],
-    ["minta_persetujuan", { versi: 1, jenis_aksi: "tingkat_murah", alasan: "x", rincian: { total_tampil: 50000, tingkat_harga: "tukang" } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "tingkat_murah", alasan: "x", rincian: { total_tampil: 50000, tingkat_harga: "tukang", kunci_perangkat: UMUM } }, true],
     ["minta_persetujuan", { versi: 1, jenis_aksi: "tempo_lewat", alasan: "x", rincian: { total_tampil: 50000 } }, false],
-    ["minta_persetujuan", { versi: 1, jenis_aksi: "tempo_lewat", alasan: "x", rincian: { total_tampil: 50000, pelanggan_id: UMUM } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "tempo_lewat", alasan: "x", rincian: { total_tampil: 50000, pelanggan_id: UMUM, kunci_perangkat: UMUM } }, true],
+    // [rev 3.7] the cart it is asked for: its save key (required), its customer (optional, a uuid)
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "diskon", alasan: "x", rincian: { total_tampil: 50000, jumlah: 5000, kunci_perangkat: "x" } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "tingkat_murah", alasan: "x", rincian: { total_tampil: 50000, tingkat_harga: "tukang", kunci_perangkat: UMUM, pelanggan_id: 5 } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "ongkir", alasan: "x", rincian: { total_tampil: 50000, ongkir: 1, kunci_perangkat: UMUM, pelanggan_id: null } }, true],
     ["koreksi_nota", { versi: 1, nota_id: UMUM, alasan: "x", persetujuan_id: UMUM, pengganti: P, selisih: null }, true],
     ["koreksi_nota", { versi: 1, nota_id: UMUM, alasan: "x", persetujuan_id: UMUM, pengganti: { ...P, pembayaran: [] } }, false],
     ["koreksi_nota", { versi: 1, nota_id: UMUM, alasan: "x", pengganti: P }, false],
@@ -330,5 +334,27 @@ describe("cetak.ts: the printed layout", () => {
       { label: "Dibayar (Tunai)", nilai: "50.000" }, { label: "Diterima", nilai: "100.000" }, { label: "Kembali", nilai: "50.000" },
       { label: "Sisa", nilai: "70.000" }]);
     expect(c.kaki).toEqual(["Terima kasih"]);
+  });
+  it("[rev 3.7] kwitansiDariBaca: the print list's payment read gives the answer's Kwitansi again (one mapper, 1.6)", async () => {
+    // the AntrianCetak selection `pembayaran { … }` (8.2) as SQL Connect returns it: camelCase, ids without dashes,
+    // Int64 as text, waktu with microseconds
+    const tanpa = (x: string) => x.replaceAll("-", "");
+    const w = (col: string) => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+    const b = (await k.query(`SELECT b.id::text, b.toko_id::text, b.tanggal::text, ${w("b.waktu")} AS waktu, b.kasir_uid, b.kasir_nama, b.metode,
+        b.jumlah::text, b.uang_diterima::text, b.kembalian::text, b.referensi, b.nota_id::text, n.nomor, n.tanggal::text AS n_tanggal,
+        n.jatuh_tempo::text, n.pelanggan_id::text, n.pembeli_nama, n.toko_nama_nota, n.toko_alamat, n.toko_npwp, n.toko_telepon, n.toko_rekening_bank
+      FROM pembayaran b JOIN nota n ON n.id = b.nota_id WHERE b.id = $1`, [bayarTempo.pembayaran.id])).rows[0];
+    const rows = (await k.query(`SELECT id::text, jenis, metode, jumlah::text, ${w("waktu")} AS waktu FROM pembayaran WHERE nota_id = $1`,
+      [b.nota_id])).rows.map((r) => ({ ...r, id: tanpa(r.id) }));
+    const kw = kwitansiDariBaca({
+      id: tanpa(b.id), tokoId: tanpa(b.toko_id), tanggal: b.tanggal, waktu: b.waktu, kasirUid: b.kasir_uid, kasirNama: b.kasir_nama, metode: b.metode,
+      jumlah: b.jumlah, uangDiterima: b.uang_diterima, kembalian: b.kembalian, referensi: b.referensi, notaId: tanpa(b.nota_id), piutangAwalId: null,
+      nota: { nomor: b.nomor, tanggal: b.n_tanggal, jatuhTempo: b.jatuh_tempo, pelangganId: tanpa(b.pelanggan_id), pembeliNama: b.pembeli_nama,
+        tokoNamaNota: b.toko_nama_nota, tokoAlamat: b.toko_alamat, tokoNpwp: b.toko_npwp, tokoTelepon: b.toko_telepon,
+        tokoRekeningBank: b.toko_rekening_bank, pembayarans_on_nota: rows },
+      piutangAwal: null,
+    });
+    expect(kw).toEqual(bayarTempo.kwitansi);
+    expect(kwitansiUntukCetak(kw)).toEqual(kwitansiUntukCetak(bayarTempo.kwitansi));
   });
 });

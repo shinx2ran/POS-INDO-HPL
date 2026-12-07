@@ -226,7 +226,10 @@ BEGIN
       PERFORM _tolak('KAS_KELUAR_PERLU_PERSETUJUAN', jsonb_build_object('batas', v_t.batas_kas_keluar_bebas, 'jumlah', v_jumlah));
     END IF;
   END IF;
-  IF v_setuju IS NOT NULL THEN PERFORM _pakai_persetujuan(ctx, v_setuju, 'kas_keluar', v_jumlah); END IF;
+  IF v_setuju IS NOT NULL THEN                              -- [rev 3.7] own kas_keluar above the limit, again at use (decision 190)
+    PERFORM _pakai_persetujuan(ctx, v_setuju, 'kas_keluar', v_jumlah,
+      jsonb_build_object('kas_keluar', v_jumlah, 'batas_bebas', v_t.batas_kas_keluar_bebas));
+  END IF;
   INSERT INTO mutasi_uang (id, toko_id, tempat, sesi_kas_id, jenis, jumlah, tanggal, waktu, nota_id, pembayaran_id,
       piutang_awal_id, pembayaran_supplier_id, persetujuan_id, catatan, utang_supplier_lama, retur_toqoo,
       dibuat_oleh, permintaan_aksi_id, dibuat_pada)

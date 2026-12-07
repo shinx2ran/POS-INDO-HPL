@@ -90,14 +90,17 @@ describe("AdapterPalsu", () => {
     const s = await satuanDari(a, CV, "HPL-0001");
     const m = muatanTunai(s, "1", 150_000, { diskon_nota: { jumlah: 35_000, persetujuan_id: null } });
     expect((await a.aksiSekali("simpan_nota", CV, kunciBaru(), m)).kode).toBe("DISKON_PERLU_PERSETUJUAN");
-    const r = await a.aksiSekali("minta_persetujuan", CV, kunciBaru(), { versi: 1, jenis_aksi: "diskon", nota_id: null, alasan: "Pelanggan lama", rincian: { jumlah: 35_000 } });
+    const keranjang = kunciBaru(); // [rev 3.7] the approval is asked for this cart: the key it is saved under
+    const r = await a.aksiSekali("minta_persetujuan", CV, kunciBaru(), { versi: 1, jenis_aksi: "diskon", nota_id: null, alasan: "Pelanggan lama",
+      rincian: { total_tampil: 150_000, jumlah: 35_000, kunci_perangkat: keranjang } });
     const pid = (r.data as { permintaan_persetujuan: { id: string } }).permintaan_persetujuan.id;
     const salah = await a.putuskanPersetujuan({ toko: CV, kunci: kunciBaru(), permintaan_id: pid, keputusan: "disetujui", cara: "pin_di_kasir", catatan: null, penyetuju_uid: "uid-senior-1", pin: "000000" });
     expect((salah.data as { cocok?: boolean } | null)?.cocok).toBe(false);
     const benar = await a.putuskanPersetujuan({ toko: CV, kunci: kunciBaru(), permintaan_id: pid, keputusan: "disetujui", cara: "pin_di_kasir", catatan: null, penyetuju_uid: "uid-senior-1", pin: "111111" });
     expect(benar.ok).toBe(true);
     const m2 = { ...m, diskon_nota: { jumlah: 35_000, persetujuan_id: pid } };
-    expect((await a.aksiSekali("simpan_nota", CV, kunciBaru(), m2)).ok).toBe(true);
+    expect(await a.aksiSekali("simpan_nota", CV, kunciBaru(), m2)).toMatchObject({ kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "kunci_perangkat" } });
+    expect((await a.aksiSekali("simpan_nota", CV, keranjang, m2)).ok).toBe(true);
     expect((await a.aksiSekali("simpan_nota", CV, kunciBaru(), m2)).kode).toBe("PERSETUJUAN_SUDAH_DIPAKAI");
   });
 
@@ -132,5 +135,90 @@ describe("AdapterPalsu", () => {
     expect(kode.size).toBeGreaterThan(20);
     const kurang = [...kode].filter((k) => !(k in PESAN_KODE));
     expect(kurang).toEqual([]);
+  });
+});
+
+// [rev 3.6, rev 3.7] The approval rules of the database (4.5), mirrored so the screens can show the refusals.
+describe("AdapterPalsu: approvals as the database", () => {
+  const pin = (a: AdapterPalsu, id: string, uid: string, p: string, cara: "pin_di_kasir" | "ponsel" = "pin_di_kasir") =>
+    a.putuskanPersetujuan({ toko: CV, kunci: kunciBaru(), permintaan_id: id, keputusan: "disetujui", cara, catatan: null, penyetuju_uid: uid, pin: p });
+  const minta = async (a: AdapterPalsu, jenis: string, rincian: Record<string, unknown>) => {
+    const r = await a.aksiSekali("minta_persetujuan", CV, kunciBaru(), { versi: 1, jenis_aksi: jenis, nota_id: null, alasan: "Uji", rincian });
+    expect(r.ok, JSON.stringify([r.kode, r.rincian])).toBe(true);
+    return (r.data as { permintaan_persetujuan: { id: string } }).permintaan_persetujuan.id;
+  };
+
+  it("a cart approval names its cart; it is refused for another kind, a larger figure, another customer or two lines", async () => {
+    const a = await palsuMasuk();
+    await buka(a);
+    const s = await satuanDari(a, CV, "HPL-0001");
+    const andi = (await a.daftarPelanggan(CV, "andi", 10, 0))[0]!;
+    expect(await a.aksiSekali("minta_persetujuan", CV, kunciBaru(), { versi: 1, jenis_aksi: "diskon", nota_id: null, alasan: "Uji",
+      rincian: { total_tampil: 150_000, jumlah: 35_000 } })).toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "rincian.kunci_perangkat" } });
+    const k1 = kunciBaru();
+    const d = await minta(a, "diskon", { total_tampil: 150_000, jumlah: 35_000, kunci_perangkat: k1 });
+    expect((await pin(a, d, "uid-senior-1", "111111")).ok).toBe(true);
+    expect(await a.aksiSekali("simpan_nota", CV, k1, muatanTunai(s, "1", 185_000, { persetujuan_ongkir_id: d })))
+      .toMatchObject({ kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { jenis_aksi: "diskon", diharapkan: "ongkir" } });
+    expect(await a.aksiSekali("simpan_nota", CV, k1, muatanTunai(s, "1", 145_000, { diskon_nota: { jumlah: 40_000, persetujuan_id: d } })))
+      .toMatchObject({ kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "diskon", nilai: 40_000, disetujui: 35_000 } });
+    const k2 = kunciBaru();
+    const dAndi = await minta(a, "diskon", { total_tampil: 150_000, jumlah: 35_000, kunci_perangkat: k2, pelanggan_id: andi.pelangganId });
+    expect((await pin(a, dAndi, "uid-senior-1", "111111")).ok).toBe(true);
+    expect(await a.aksiSekali("simpan_nota", CV, k2, muatanTunai(s, "1", 150_000, { diskon_nota: { jumlah: 35_000, persetujuan_id: dAndi } })))
+      .toMatchObject({ kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "pelanggan_id", disetujui: andi.pelangganId } });
+    const k3 = kunciBaru();
+    const hm = await minta(a, "harga_manual", { total_tampil: 300_000, satuan_jual_id: s.satuanJualId, harga: 150_000, kunci_perangkat: k3 });
+    expect((await pin(a, hm, "uid-senior-1", "111111")).ok).toBe(true);
+    const baris = { barang_id: s.barangId, satuan_jual_id: s.satuanJualId, qty: "1", harga_manual: { harga: 150_000, persetujuan_id: hm } };
+    expect(await a.aksiSekali("simpan_nota", CV, k3, muatanTunai(s, "1", 300_000, { baris: [baris, baris] })))
+      .toMatchObject({ kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "baris" } });
+    expect((await a.aksiSekali("simpan_nota", CV, k1, muatanTunai(s, "1", 150_000, { diskon_nota: { jumlah: 35_000, persetujuan_id: d } }))).ok).toBe(true);
+  });
+
+  it("the senior limit and the senior's own approvals: above the limit, own kas keluar above the free limit, own from the phone", async () => {
+    const a = await palsuMasuk();
+    const besar = await minta(a, "kas_keluar", { jumlah: 3_000_001 });
+    expect(await pin(a, besar, "uid-senior-1", "111111")).toMatchObject({ kode: "BATAS_PERSETUJUAN_LEWAT", rincian: { batas: 3_000_000 } });
+    expect((await pin(a, besar, "uid-pemilik-1", "222222")).ok).toBe(true);
+    const sr = await palsuMasuk("senior@contoh.test");
+    const sendiri = await minta(sr, "kas_keluar", { jumlah: 250_000 });
+    expect(await pin(sr, sendiri, "uid-senior-1", "111111")).toMatchObject({ kode: "PERSETUJUAN_SENDIRI_DILARANG", rincian: { jenis_aksi: "kas_keluar" } });
+    const kecil = await minta(sr, "diskon", { total_tampil: 100_000, jumlah: 5_000, kunci_perangkat: kunciBaru() });
+    expect(await pin(sr, kecil, "uid-senior-1", "", "ponsel")).toMatchObject({ kode: "PERSETUJUAN_SENDIRI_DILARANG", rincian: { cara: "ponsel" } });
+    expect((await pin(sr, kecil, "uid-senior-1", "111111")).ok).toBe(true);
+  });
+
+  it("[rev 3.7] a senior never takes out cash above the free limit on an approval they decided for a cashier (decision 190)", async () => {
+    const a = await palsuMasuk();
+    await buka(a);
+    const id = await minta(a, "kas_keluar", { jumlah: 250_000 });
+    expect((await pin(a, id, "uid-senior-1", "111111")).ok).toBe(true);
+    const keluar = () => a.aksiSekali("catat_kas_keluar", CV, kunciBaru(), { versi: 1, jenis: "biaya", jumlah: 250_000, catatan: "Uji", persetujuan_id: id });
+    await a.keluar();
+    await a.masuk("senior@contoh.test", "sandi123");
+    expect(await keluar()).toMatchObject({ ok: false, kode: "PERSETUJUAN_SENDIRI_DILARANG", rincian: { jenis_aksi: "kas_keluar", jumlah: 250_000 } });
+    await a.keluar();
+    await a.masuk("kasir@contoh.test", "sandi123");
+    expect((await keluar()).ok).toBe(true);
+  });
+
+  it("[rev 3.7] no more money goes back than the approver saw: a payment after the decision needs a new approval (decision 189)", async () => {
+    const a = await palsuMasuk();
+    await buka(a);
+    const s = await satuanDari(a, CV, "HPL-0001");
+    const andi = (await a.daftarPelanggan(CV, "andi", 10, 0))[0]!;
+    const j = await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "1", 178_000, { pelanggan_id: andi.pelangganId,
+      pembayaran: [{ metode: "tempo", jumlah: 178_000, uang_diterima: null, referensi: null }] }));
+    expect(j.ok).toBe(true);
+    const notaId = (j.data as { nota: { id: string } }).nota.id;
+    const m = await a.aksiSekali("minta_persetujuan", CV, kunciBaru(), { versi: 1, jenis_aksi: "batalkan", nota_id: notaId, alasan: "Uji", rincian: {} });
+    expect(m).toMatchObject({ ok: true, data: { permintaan_persetujuan: { nilai_selisih: 0 } } });
+    const id = (m.data as { permintaan_persetujuan: { id: string } }).permintaan_persetujuan.id;
+    expect((await pin(a, id, "uid-senior-1", "111111")).ok).toBe(true);
+    expect((await a.aksiSekali("terima_pembayaran_tempo", CV, kunciBaru(), { versi: 1, nota_id: notaId, metode: "transfer", jumlah: 178_000,
+      uang_diterima: null, referensi: "TRF-UJI-1", minta_cetak: false, perangkat: null })).ok).toBe(true);
+    expect(await a.aksiSekali("batalkan_nota", CV, kunciBaru(), { versi: 1, nota_id: notaId, alasan: "Uji", persetujuan_id: id, pengembalian: { metode: "tunai" } }))
+      .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "uang_kembali", nilai: 178_000, disetujui: 0 } });
   });
 });

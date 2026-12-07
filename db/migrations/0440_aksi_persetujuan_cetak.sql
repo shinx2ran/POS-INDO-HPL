@@ -31,9 +31,34 @@
 -- [Builder decision] Reason: each of these options lowers the total, so nilai_banding alone never limits the
 -- concession itself (review of the cashier core, decision 177). A request without the field (made before
 -- this check) is not usable for that option.
+-- [rev 3.7] Two more keys of p_cocok (decisions 182, 183):
+--   kunci_perangkat (every cart kind) the envelope key the cart is saved under (ctx.kunci of simpan_nota, or of
+--                  koreksi_nota for a replacement): it must equal the request's rincian.kunci_perangkat
+--                  {kolom 'kunci_perangkat', ...}, so a cart approval is used only on the cart it was asked
+--                  for; pelanggan_id is then compared for every cart kind (rincian.pelanggan_id, the Pelanggan
+--                  umum when the request named none). A harga_manual approval covers one line only
+--                  {kolom 'baris', nilai: the lines using it}.
+--   uang_kembali   (koreksi, batalkan) the money that goes back at this use: batalkan _dibayar(old), koreksi
+--                  greatest(0, _dibayar(old) - new total). When it is above 0 and the approval was decided by
+--                  the requester or by the caller using it, and that approver is not pemilik of this store now,
+--                  the use is PERSETUJUAN_SENDIRI_DILARANG {jenis_aksi, uang_kembali}: the self-approval rules
+--                  of putuskan_persetujuan (decision 178) are judged again at use, because a payment taken
+--                  after the decision (a tempo pelunasan) would otherwise be refunded from the drawer on the
+--                  senior's own approval.
+--                  [rev 3.7] (decision 189) Whoever decided it, uang_kembali is also never above the money back
+--                  the approver saw, greatest(0, -nilai_selisih) of the request (Batalkan: _dibayar(old) at the
+--                  request; Koreksi: _dibayar(old) - total_tampil): PERSETUJUAN_TIDAK_COCOK {kolom 'uang_kembali',
+--                  nilai, disetujui}. A payment taken after the decision is not refunded on that approval; a new
+--                  approval is asked. Checked after the self-approval rule above.
+--   kas_keluar, batas_bebas  [rev 3.7] (catat_kas_keluar; decision 190) the amount and the store's
+--                  batas_kas_keluar_bebas: an amount above the limit on an approval decided by its requester or by
+--                  the caller using it, not pemilik of this store now, is PERSETUJUAN_SENDIRI_DILARANG {jenis_aksi,
+--                  jumlah}: the "own kas_keluar above the limit" rule judged again at use, so a senior never takes
+--                  out cash on an approval only they decided.
 CREATE OR REPLACE FUNCTION _pakai_persetujuan(ctx jsonb, p_id uuid, p_jenis_aksi text, p_nilai_banding bigint, p_cocok jsonb)
 RETURNS uuid LANGUAGE plpgsql AS $$
 DECLARE
+  c_umum CONSTANT uuid := '00000000-0000-0000-0000-000000000001';
   v_toko uuid := (ctx ->> 'toko_id')::uuid;
   v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_m permintaan_persetujuan; v_p permintaan_persetujuan; v_id uuid := gen_random_uuid();
@@ -70,9 +95,17 @@ BEGIN
     PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'tingkat_harga', 'nilai', v_c -> 'tingkat_harga',
       'disetujui', v_m.rincian -> 'tingkat_harga'));
   END IF;
-  IF v_c ? 'pelanggan_id' AND (v_c ->> 'pelanggan_id') IS DISTINCT FROM (v_m.rincian ->> 'pelanggan_id') THEN
+  -- [rev 3.7] the cart it was asked for (its save key), then its customer
+  IF v_c ? 'kunci_perangkat' AND (v_c ->> 'kunci_perangkat') IS DISTINCT FROM (v_m.rincian ->> 'kunci_perangkat') THEN
+    PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'kunci_perangkat', 'nilai', v_c -> 'kunci_perangkat',
+      'disetujui', v_m.rincian -> 'kunci_perangkat'));
+  END IF;
+  IF v_c ? 'pelanggan_id' AND (v_c ->> 'pelanggan_id') IS DISTINCT FROM coalesce(v_m.rincian ->> 'pelanggan_id', c_umum::text) THEN
     PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'pelanggan_id', 'nilai', v_c -> 'pelanggan_id',
-      'disetujui', v_m.rincian -> 'pelanggan_id'));
+      'disetujui', coalesce(v_m.rincian -> 'pelanggan_id', to_jsonb(c_umum::text))));
+  END IF;
+  IF jsonb_array_length(coalesce(v_c -> 'baris', '[]'::jsonb)) > 1 THEN       -- [rev 3.7] one line per harga_manual approval
+    PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'baris', 'nilai', v_c -> 'baris'));
   END IF;
   FOR v_x IN SELECT value FROM jsonb_array_elements(coalesce(v_c -> 'baris', '[]'::jsonb)) LOOP
     IF (v_x ->> 'satuan_jual_id') IS DISTINCT FROM (v_m.rincian ->> 'satuan_jual_id')
@@ -85,6 +118,22 @@ BEGIN
     PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'total_baru', 'nilai', (v_c ->> 'total_baru')::bigint,
       'disetujui', v_m.rincian -> 'pengganti' -> 'total_tampil'));
   END IF;
+  -- [rev 3.7] the self-approval rules again, at use (see the header)
+  IF coalesce((v_c ->> 'uang_kembali')::bigint, 0) > 0 AND v_p.diputuskan_oleh IN (v_m.diminta_oleh, ctx ->> 'uid')
+     AND _peran_di(v_p.diputuskan_oleh, v_toko) IS DISTINCT FROM 'pemilik' THEN
+    PERFORM _tolak('PERSETUJUAN_SENDIRI_DILARANG', v_r || jsonb_build_object('jenis_aksi', v_m.jenis_aksi,
+      'uang_kembali', (v_c ->> 'uang_kembali')::bigint));
+  END IF;
+  IF v_c ? 'kas_keluar' AND (v_c ->> 'kas_keluar')::bigint > coalesce((v_c ->> 'batas_bebas')::bigint, 0)
+     AND v_p.diputuskan_oleh IN (v_m.diminta_oleh, ctx ->> 'uid') AND _peran_di(v_p.diputuskan_oleh, v_toko) IS DISTINCT FROM 'pemilik' THEN
+    PERFORM _tolak('PERSETUJUAN_SENDIRI_DILARANG', v_r || jsonb_build_object('jenis_aksi', v_m.jenis_aksi,
+      'jumlah', (v_c ->> 'kas_keluar')::bigint));
+  END IF;
+  -- [rev 3.7] (decision 189) no more money back than the approver saw, whoever decided it
+  IF v_c ? 'uang_kembali' AND (v_c ->> 'uang_kembali')::bigint > greatest(0, -coalesce(v_m.nilai_selisih, 0)) THEN
+    PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'uang_kembali', 'nilai', (v_c ->> 'uang_kembali')::bigint,
+      'disetujui', greatest(0, -coalesce(v_m.nilai_selisih, 0))));
+  END IF;
   INSERT INTO permintaan_persetujuan (id, toko_id, jenis_baris, permintaan_id, kunci_putusan, kunci_pakai, jenis_aksi, nota_id,
       rujukan_id, nilai_banding, nilai_selisih, alasan, rincian, diminta_oleh, kedaluwarsa_pada, keputusan, diputuskan_oleh,
       cara, catatan, permintaan_aksi_id, dibuat_pada)
@@ -94,7 +143,8 @@ BEGIN
   RETURN v_id;
 END $$;
 
--- The 4-argument form (spec 4.5): no entry binding (kas_keluar, whose amount is the compared value itself).
+-- The 4-argument form (spec 4.5): no entry binding. [rev 3.7] Nothing built uses it any more (catat_kas_keluar
+-- passes kas_keluar and batas_bebas, decision 190); kept for the actions still to come and for Appendix B.
 CREATE OR REPLACE FUNCTION _pakai_persetujuan(ctx jsonb, p_id uuid, p_jenis_aksi text, p_nilai_banding bigint)
 RETURNS uuid LANGUAGE plpgsql AS $$
 BEGIN
@@ -186,6 +236,9 @@ END $$;
 --             diskon rincian.jumlah (>= 1), ongkir rincian.ongkir, harga_manual rincian.satuan_jual_id and
 --             rincian.harga, tingkat_murah rincian.tingkat_harga, tempo_lewat rincian.pelanggan_id
 --             (MUATAN_TIDAK_VALID {kolom: 'rincian.<field>'}); the use compares them (_pakai_persetujuan);
+--             [rev 3.7] and the cart it is for: rincian.kunci_perangkat (required: the envelope key the cart
+--             will be saved under) and rincian.pelanggan_id (optional, NULL or absent = Pelanggan umum; required
+--             for tempo_lewat), both stored canonical;
 --   kas_keluar  rincian.jumlah; nilai_banding = it; no nota_id.
 --   Taking the cart's total from the cart is safe for the senior limit: a total sent too high only puts the
 --   request before a higher approver. [rev 3.6] It does not bound the concession (each lowers the total);
@@ -199,6 +252,7 @@ END $$;
 CREATE OR REPLACE FUNCTION _aksi_minta_persetujuan(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
+  c_umum CONSTANT uuid := '00000000-0000-0000-0000-000000000001';
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_jenis text; v_nota_id uuid; v_alasan text; v_r jsonb; v_n nota; v_k kejadian_nota;
   v_banding bigint; v_selisih bigint; v_tampil bigint; v_id uuid := gen_random_uuid(); v_sampai timestamptz;
@@ -254,6 +308,11 @@ BEGIN
     WHEN 'tempo_lewat' THEN PERFORM _m_uuid(v_r, 'pelanggan_id', true, 'rincian.pelanggan_id');
     ELSE NULL;
   END CASE;
+  -- [rev 3.7] the cart it is asked for: its save key and its customer, stored in canonical form (decision 182)
+  IF v_jenis IN ('harga_manual', 'diskon', 'ongkir', 'tingkat_murah', 'tempo_lewat') THEN
+    v_r := v_r || jsonb_build_object('kunci_perangkat', _m_uuid(v_r, 'kunci_perangkat', true, 'rincian.kunci_perangkat'),
+      'pelanggan_id', coalesce(_m_uuid(v_r, 'pelanggan_id', false, 'rincian.pelanggan_id'), c_umum));
+  END IF;
   v_sampai := v_waktu + interval '30 minutes';
   INSERT INTO permintaan_persetujuan (id, toko_id, jenis_baris, permintaan_id, kunci_putusan, kunci_pakai, jenis_aksi, nota_id,
       rujukan_id, nilai_banding, nilai_selisih, alasan, rincian, diminta_oleh, kedaluwarsa_pada, keputusan, diputuskan_oleh,

@@ -88,6 +88,11 @@ describe("AdapterFirebase reads and route B", () => {
     expect(r.find((x) => x.pelangganId === PLG1)).toMatchObject({ tokoId: CV, tingkatHarga: "tukang" });
   });
 
+  it("[rev 3.7] PelangganById: one customer of the store by id with its terms; an unknown id is null (decision 191)", async () => {
+    expect(await a.pelangganById(CV, PLG1)).toMatchObject({ tokoId: CV, pelangganId: PLG1, tingkatHarga: "tukang" });
+    expect(await a.pelangganById(CV, randomUUID())).toBeNull();
+  });
+
   it("NotaById, NotaByKunci, NotaByNomor give back the saved nota (5.4)", async () => {
     expect(await a.notaById(CV, nota.id)).toEqual(nota);
     expect(await a.notaByKunci(CV, kunci)).toEqual([nota]);
@@ -127,6 +132,28 @@ describe("AdapterFirebase reads and route B", () => {
     for (const t of r) expect(t).toMatchObject({ tokoId: CV, pelangganId: PLG1 });
   });
 
+  it("[rev 3.7] AntrianCetak: a kwitansi on the print list is the answer's Kwitansi again (kontrak's kwitansiDariBaca)", async () => {
+    await sebagai(KASIR);
+    const kn = randomUUID();
+    const tempo = (t: number) => muatanNota(t, { pelanggan_id: PLG1, minta_cetak: false, pembayaran: [{ metode: "tempo", jumlah: t, uang_diterima: null, referensi: null }] });
+    const pertama = await a.aksiSekali("simpan_nota", CV, kn, tempo(1));
+    expect(pertama.kode).toBe("HARGA_BERUBAH");
+    const total = (pertama.rincian as J).total as number;
+    const j = await a.aksiSekali("simpan_nota", CV, kn, tempo(total));
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    const n = (j.data as { nota: NotaLengkap }).nota;
+    // paid in full at once, so the customer's tempo balance stays as it was between runs
+    const b = await a.aksiSekali("terima_pembayaran_tempo", CV, randomUUID(), { versi: 1, nota_id: n.id, metode: "tunai", jumlah: total,
+      uang_diterima: total, referensi: null, minta_cetak: true, perangkat: "uji-adapter" });
+    expect(b.ok, JSON.stringify(b)).toBe(true);
+    const d = b.data as J;
+    const baris = (await a.antrianCetak(CV)).find((x) => x.id === d.antrian_cetak_id);
+    expect(baris).toMatchObject({ jenisDokumen: "kwitansi", nota: null });
+    expect(baris!.kwitansi).toEqual(d.kwitansi);
+    expect(baris!.kwitansi).toMatchObject({ tagihan: total, sisa_sebelum: total, sisa_sesudah: 0, nomor: n.nomor });
+    expect((await a.aksiSekali("tandai_cetak", CV, randomUUID(), { versi: 1, antrian_cetak_id: baris!.id, status: "dicetak" })).ok).toBe(true);
+  });
+
   it("NotaDitahan: a held cart is listed, then discarded", async () => {
     const t = await a.aksiSekali("tahan_nota", CV, randomUUID(), { versi: 1, nama_tahan: "Pak Uji", keranjang: { baris: [{ kode: "UJI-TRP9" }] } });
     expect(t.ok).toBe(true);
@@ -138,7 +165,7 @@ describe("AdapterFirebase reads and route B", () => {
   });
 
   it("an approval: requested by the cashier, listed with the approvers, decided from the senior's phone (pinPos)", async () => {
-    const m = await a.aksiSekali("minta_persetujuan", CV, randomUUID(), { versi: 1, jenis_aksi: "diskon", alasan: "Pelanggan lama", rincian: { total_tampil: 100_000, jumlah: 5_000 } });
+    const m = await a.aksiSekali("minta_persetujuan", CV, randomUUID(), { versi: 1, jenis_aksi: "diskon", alasan: "Pelanggan lama", rincian: { total_tampil: 100_000, jumlah: 5_000, kunci_perangkat: randomUUID() } });
     expect(m.ok).toBe(true);
     const pid = (m.data as J).permintaan_persetujuan.id as string;
     expect((await a.persetujuanMenunggu(CV)).find((x) => x.id === pid)).toMatchObject({ jenisAksi: "diskon", dimintaOleh: KASIR, nilaiBanding: 100_000 });

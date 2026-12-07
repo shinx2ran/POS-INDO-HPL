@@ -132,8 +132,9 @@ describe("simpan_nota: prices, tiers, discount, fee, approvals", () => {
   it("a cheaper tier than the customer's own needs an approval (TINGKAT_PERLU_PERSETUJUAN), and takes one", async () => {
     const j = await simpanNota(k, KASIR, CV, { tingkat_harga: "tukang", baris: [trip("1")] }, o1);
     expect(j).toMatchObject({ ok: false, kode: "TINGKAT_PERLU_PERSETUJUAN", rincian: { baris: 1, harga_tingkat: 115000, harga_sendiri: 120000 } });
-    const id = await buatPersetujuan(k, "tingkat_murah", { diminta: KASIR, diputuskan: SENIOR, rincian: { tingkat_harga: "tukang" } });
-    const ok = await simpanNota(k, KASIR, CV, { tingkat_harga: "tukang", persetujuan_tingkat_id: id, baris: [trip("1")] }, o1);
+    const kunci = kunciBaru(); // [rev 3.7] a cart approval names the cart's save key
+    const id = await buatPersetujuan(k, "tingkat_murah", { diminta: KASIR, diputuskan: SENIOR, rincian: { tingkat_harga: "tukang", kunci_perangkat: kunci } });
+    const ok = await simpanNota(k, KASIR, CV, { tingkat_harga: "tukang", persetujuan_tingkat_id: id, baris: [trip("1")] }, { ...o1, kunci });
     expect(ok.ok, JSON.stringify(ok)).toBe(true);
     expect(ok.data.nota.total).toBe(115000);
     const d = await k.query("SELECT jenis_aksi, nilai_banding::int, permintaan_aksi_id FROM permintaan_persetujuan WHERE kunci_pakai = $1", [id]);
@@ -152,8 +153,9 @@ describe("simpan_nota: prices, tiers, discount, fee, approvals", () => {
   it("a manual price always needs an approval, and is saved as 'manual'", async () => {
     const j = await simpanNota(k, KASIR, CV, { baris: [{ ...trip("1"), harga_manual: { harga: 100000, persetujuan_id: null } }] }, o1);
     expect(j).toMatchObject({ ok: false, kode: "HARGA_MANUAL_PERLU_PERSETUJUAN", rincian: { baris: 1 } });
-    const id = await buatPersetujuan(k, "harga_manual", { rincian: { satuan_jual_id: SJ.trip_lembar, harga: 100000 } });
-    const ok = await simpanNota(k, KASIR, CV, { baris: [{ ...trip("1"), harga_manual: { harga: 100000, persetujuan_id: id } }, trip("1")] }, o1);
+    const kunci = kunciBaru();
+    const id = await buatPersetujuan(k, "harga_manual", { rincian: { satuan_jual_id: SJ.trip_lembar, harga: 100000, kunci_perangkat: kunci } });
+    const ok = await simpanNota(k, KASIR, CV, { baris: [{ ...trip("1"), harga_manual: { harga: 100000, persetujuan_id: id } }, trip("1")] }, { ...o1, kunci });
     expect(ok.ok, JSON.stringify(ok)).toBe(true);
     expect(ok.data.nota.baris[0]).toMatchObject({ harga_satuan: 100000, sumber_harga: "manual", tingkat_dipakai: null });
     expect(ok.data.nota.baris[1]).toMatchObject({ harga_satuan: 120000, sumber_harga: "tingkat" });
@@ -189,8 +191,9 @@ describe("simpan_nota: prices, tiers, discount, fee, approvals", () => {
     expect(free.data.nota.baris.map((b: { diskon_bagian: number }) => b.diskon_bagian)).toEqual(h.baris.map((b) => b.diskon_bagian));
     const lebih = await simpanNota(k, KASIR, CV, { baris: [trip("2"), kabel("4")], diskon_nota: { jumlah: 27601, persetujuan_id: null } }, o1);
     expect(lebih).toMatchObject({ ok: false, kode: "DISKON_PERLU_PERSETUJUAN", rincian: { batas: 0, batas_persen: 10, subtotal: 276000 } });
-    const id = await buatPersetujuan(k, "diskon", { rincian: { jumlah: 50000 } });
-    const ok = await simpanNota(k, KASIR, CV, { baris: [trip("2"), kabel("4")], diskon_nota: { jumlah: 50000, persetujuan_id: id } }, o1);
+    const kunci = kunciBaru();
+    const id = await buatPersetujuan(k, "diskon", { rincian: { jumlah: 50000, kunci_perangkat: kunci } });
+    const ok = await simpanNota(k, KASIR, CV, { baris: [trip("2"), kabel("4")], diskon_nota: { jumlah: 50000, persetujuan_id: id } }, { ...o1, kunci });
     expect(ok.ok, JSON.stringify(ok)).toBe(true);
     const n = await k.query("SELECT diskon_persetujuan_id FROM nota WHERE id = $1", [ok.data.nota.id]);
     expect(n.rows[0].diskon_persetujuan_id).toBe(id);
@@ -210,8 +213,9 @@ describe("simpan_nota: prices, tiers, discount, fee, approvals", () => {
     expect((await simpanNota(k, KASIR, CV, { baris: [trip("1")], ongkir: 100000001, persetujuan_ongkir_id: kunciBaru() }, o1)).kode)
       .toBe("ONGKIR_TIDAK_VALID");
     expect((await simpanNota(k, KASIR, CV, { baris: [trip("1")], ongkir: -1 }, o1)).kode).toBe("ONGKIR_TIDAK_VALID");
-    const id = await buatPersetujuan(k, "ongkir", { rincian: { ongkir: 600000 } });
-    const ok = await simpanNota(k, KASIR, CV, { baris: [trip("1")], ongkir: 600000, persetujuan_ongkir_id: id }, o1);
+    const kunci = kunciBaru();
+    const id = await buatPersetujuan(k, "ongkir", { rincian: { ongkir: 600000, kunci_perangkat: kunci } });
+    const ok = await simpanNota(k, KASIR, CV, { baris: [trip("1")], ongkir: 600000, persetujuan_ongkir_id: id }, { ...o1, kunci });
     expect(ok.ok, JSON.stringify(ok)).toBe(true);
   });
 
@@ -291,8 +295,9 @@ describe("simpan_nota: payments (step 13)", () => {
     expect((await simpanNota(k, KASIR, CV, { baris: [trip("1")], bayar: "tempo" }, o1)).kode).toBe("TEMPO_PERLU_PELANGGAN");
     expect((await simpanNota(k, KASIR, CV, { pelanggan_id: PLG_TANPA, baris: [trip("1")], bayar: "tempo" }, o1)).kode).toBe("TEMPO_TIDAK_DIIZINKAN");
     // a tempo_lewat approval lets it through; with no terms the nota is due the same day
-    const id = await buatPersetujuan(k, "tempo_lewat", { rincian: { pelanggan_id: PLG_TANPA } });
-    const ok = await simpanNota(k, KASIR, CV, { pelanggan_id: PLG_TANPA, baris: [trip("1")], bayar: "tempo", persetujuan_tempo_id: id }, o1);
+    const kunci = kunciBaru();
+    const id = await buatPersetujuan(k, "tempo_lewat", { rincian: { pelanggan_id: PLG_TANPA, kunci_perangkat: kunci } });
+    const ok = await simpanNota(k, KASIR, CV, { pelanggan_id: PLG_TANPA, baris: [trip("1")], bayar: "tempo", persetujuan_tempo_id: id }, { ...o1, kunci });
     expect(ok.ok, JSON.stringify(ok)).toBe(true);
     expect(ok.data.nota.jatuh_tempo).toBe("2027-01-05");
   });

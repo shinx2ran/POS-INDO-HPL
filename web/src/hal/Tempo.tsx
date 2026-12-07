@@ -3,15 +3,15 @@
 import type { Jawaban, Kwitansi } from "@pos/kontrak";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import type { PelangganToko, PembayaranKwitansi, Tagihan } from "../data/jenis.ts";
+import type { PelangganToko, Tagihan } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
-import { rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
+import { rupiah, tanggalTampil } from "../data/waktu.ts";
 import { useBaca, useKirim } from "../komponen/kirim.ts";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
 export function Tempo() {
-  const { adapter, tokoAktif, saya, perangkat, aturCetakan } = useApp();
+  const { adapter, tokoAktif, perangkat, aturCetakan } = useApp();
   const baca = useBaca();
   const kirim = useKirim();
   const navigate = useNavigate();
@@ -59,23 +59,12 @@ export function Tempo() {
       minta_cetak: perangkat !== "PC kasir", perangkat,
     });
     if (h.jenis === "jawaban" && h.jawaban.ok && h.jawaban.data) {
-      const d = h.jawaban.data.pembayaran;
+      // [rev 3.7] the kwitansi is the answer's own (the database's snapshot, time and number), printed through
+      // kontrak's kwitansiUntukCetak like every reprint from the print list (1.6)
       const kw = h.jawaban.data.kwitansi;
-      const terima = metode === "tunai" ? diterima || jumlah : null;
-      // The kwitansi comes from the answer's `kwitansi` (the database's own snapshot, time and number).
-      // [Builder decision] Without it (the fake backend), it is laid out from the bill on screen.
-      const k: PembayaranKwitansi = kw ? {
-        id: kw.pembayaran_id, jenis: "pelunasan", metode: kw.metode, jumlah: kw.jumlah, uangDiterima: kw.uang_diterima, kembalian: kw.kembalian,
-        referensi: kw.referensi, tanggal: kw.tanggal, waktu: kw.waktu, kasirNama: kw.kasir_nama, notaNomor: kw.nota_id ? kw.nomor : null,
-        piutangNomor: kw.piutang_awal_id ? kw.nomor : null, pelangganNama: kw.pembeli_nama, sisaSesudah: kw.sisa_sesudah, tokoNamaNota: kw.toko.nama_nota,
-      } : {
-        id: d.id, jenis: "pelunasan", metode, jumlah, uangDiterima: terima, kembalian: terima === null ? null : terima - jumlah,
-        referensi: metode === "transfer" ? referensi.trim() : null, tanggal: tanggalWib(new Date()), waktu: new Date().toISOString(),
-        kasirNama: saya?.nama ?? "", notaNomor: pilih.notaId ? pilih.nomor : null, piutangNomor: pilih.piutangAwalId ? pilih.nomor : null,
-        pelangganNama: pelanggan?.nama ?? null, sisaSesudah: d.sisa_sesudah, tokoNamaNota: toko.namaNota,
-      };
       setKunci(kunciBaru());
-      aturCetakan({ jenis: "kwitansi", pembayaran: k, kwitansi: kw ?? null, salinan: 1, kembaliKe: "/tempo" });
+      if (!kw) return setPesan(`Pembayaran tersimpan, sisa ${rupiah(h.jawaban.data.pembayaran.sisa_sesudah)}`);
+      aturCetakan({ jenis: "kwitansi", kwitansi: kw, salinan: 1, kembaliKe: "/tempo" });
       navigate("/cetak");
     } else if (h.jenis === "jawaban") setTolak(h.jawaban);
     else setPesan(h.jenis === "masuk_ulang" ? "Masuk ulang" : "Periksa nota ini: hasil belum diketahui, tekan Bayar lagi (kunci yang sama).");

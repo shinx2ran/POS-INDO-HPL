@@ -2,6 +2,7 @@
 // the address typed, and the answer is the same whether or not the address has an account (rev 3.5).
 import { useState } from "react";
 import { GalatMasuk } from "../data/adapter.ts";
+import { tandaiBaruMasuk } from "../data/kunciLayar.ts";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
@@ -20,8 +21,10 @@ export function Masuk() {
     if (!email.trim() || !sandi) return setPesan({ teks: "Isi email dan sandi", warna: "kuning" });
     setSibuk(true);
     try {
+      tandaiBaruMasuk(true);              // [rev 3.7] the password typed here opens this user's screen lock (decision 192)
       await adapter.masuk(email, sandi);
     } catch (g) {
+      tandaiBaruMasuk(false);
       setPesan({ teks: g instanceof GalatMasuk ? g.message : "Gagal masuk, coba lagi", warna: "kuning" });
     } finally {
       setSibuk(false);

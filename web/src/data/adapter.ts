@@ -71,11 +71,16 @@ export interface Adapter {
   /** Firebase's password-reset e-mail; the same answer whether or not the address has an account. */
   lupaSandi(email: string): Promise<void>;
   keluar(): Promise<void>;
+  /** [rev 3.7] The lock screen: the signed-in user's own password again (re-authentication, no new session).
+   *  Throws GalatMasuk as masuk does. */
+  bukaKunci(sandi: string): Promise<void>;
   // Reads (8.2)
   siapaSaya(): Promise<Saya | null>;
   katalogKasir(toko: string, batas: number, lewati: number): Promise<BarisKatalog[]>;
   katalogKasirSejak(toko: string, sejak: string, batas: number): Promise<BarisKatalog[]>;
   daftarPelanggan(toko: string, cari: string, batas: number, lewati: number): Promise<PelangganToko[]>;
+  /** [rev 3.7] One customer of the store by id, active or not (PelangganById); null when the store has none. */
+  pelangganById(toko: string, id: string): Promise<PelangganToko | null>;
   notaById(toko: string, id: string): Promise<NotaLengkap | null>;
   notaByKunci(toko: string, kunci: string): Promise<NotaLengkap[]>;
   notaByNomor(toko: string, nomor: string): Promise<NotaLengkap | null>;

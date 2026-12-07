@@ -271,6 +271,11 @@ export const MuatanMintaPersetujuan = z.object({
     salah(["rincian", "tingkat_harga"]);
   }
   if (m.jenis_aksi === "tempo_lewat" && !Id.safeParse(r.pelanggan_id).success) salah(["rincian", "pelanggan_id"]);
+  // [rev 3.7] the cart it is asked for: the key the cart will be saved under, and its customer (null = Pelanggan umum)
+  if (["harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat"].includes(m.jenis_aksi)) {
+    if (!Id.safeParse(r.kunci_perangkat).success) salah(["rincian", "kunci_perangkat"]);
+    if (r.pelanggan_id != null && !Id.safeParse(r.pelanggan_id).success) salah(["rincian", "pelanggan_id"]);
+  }
 });
 
 /** putuskan_persetujuan (jalur S: built by the PIN function, never sent by a device). */

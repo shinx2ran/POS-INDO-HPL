@@ -3,7 +3,7 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Kwitansi } from "@pos/kontrak";
 import type { Adapter, PenggunaAuth } from "./data/adapter.ts";
-import type { Keanggotaan, NotaLengkap, PembayaranKwitansi, Saya } from "./data/jenis.ts";
+import type { Keanggotaan, NotaLengkap, Saya } from "./data/jenis.ts";
 import { Katalog, type PenyimpanKatalog } from "./data/katalog.ts";
 import { tanggalWib } from "./data/waktu.ts";
 
@@ -41,8 +41,8 @@ class Koneksi {
 /** Something to print right now (the print view), kept in memory only. */
 export type Cetakan =
   | { jenis: "nota"; nota: NotaLengkap; salinan: number; kembaliKe: string }
-  /** kwitansi: the answer's own snapshot (kontrak's Kwitansi) when there is one, else laid out from the payment */
-  | { jenis: "kwitansi"; pembayaran: PembayaranKwitansi; kwitansi?: Kwitansi | null; salinan: number; kembaliKe: string }
+  /** kwitansi: kontrak's Kwitansi (the answer's, or kwitansiDariBaca of a payment read), printed by kwitansiUntukCetak */
+  | { jenis: "kwitansi"; kwitansi: Kwitansi; salinan: number; kembaliKe: string }
   | { jenis: "ringkasan_kas"; ringkasan: Record<string, unknown>; salinan: number; kembaliKe: string; judul: string };
 
 interface NilaiApp {

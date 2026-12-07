@@ -1,0 +1,122 @@
+// [rev 3.7] The screen lock (proposal 3; toko.kunci_layar_menit, 2.3.1): after the store's idle minutes
+// (default 5) without a key, a tap or a click, every signed-in screen is covered. The cart, a dialog or a
+// print view underneath stays as it was. It opens with the signed-in user's own password (Firebase Auth
+// re-authentication, no new session) or ends with Keluar, after which another cashier signs in with their
+// own password. [rev 3.7] The lock and the last activity are kept in localStorage (data/kunciLayar.ts;
+// decision 192), shared by every tab and window and outliving them, as the signed-in session does: a reload, a
+// new tab or reopening the app opens locked when the screen was locked or idle too long, and every tab locks
+// and unlocks together (the storage event).
+// Unlocking or taking over with a PIN waits for the PIN phase's lock-screen design (12.3 #13).
+import { useCallback, useEffect, useRef, useState } from "react";
+import { GalatMasuk } from "../data/adapter.ts";
+import { aktifTersimpan, KUNCI_LAYAR, pakaiBaruMasuk, simpanAktif, simpanTerkunci, terkunciTersimpan } from "../data/kunciLayar.ts";
+import { useApp } from "../konteks.tsx";
+import { PesanInfo, Tombol } from "./umum.tsx";
+
+const PERISTIWA = ["pointerdown", "keydown", "touchstart", "wheel"] as const;
+
+export const TEKS_TERKUNCI = "Layar terkunci";
+export const TEKS_BUKA_KUNCI = "Ketik sandi Anda untuk membuka";
+
+export function KunciLayar() {
+  const { adapter, saya, tokoAktif } = useApp();
+  const menit = Math.min(60, Math.max(1, tokoAktif?.toko.kunciLayarMenit ?? 5));
+  const uid = saya?.uid ?? null;
+  const [terkunci, setTerkunci] = useState(() => {
+    if (!uid || pakaiBaruMasuk(uid, Date.now())) return false;
+    const aktif = aktifTersimpan(uid);
+    return terkunciTersimpan(uid) || (aktif !== null && Date.now() - aktif >= menit * 60_000);
+  });
+  const [sandi, setSandi] = useState("");
+  const [pesan, setPesan] = useState<string | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+  const terakhir = useRef(Date.now());
+  const form = useRef<HTMLFormElement>(null);
+
+  const kunci = useCallback(() => {
+    setTerkunci(true);
+    if (uid) simpanTerkunci(uid);
+  }, [uid]);
+
+  useEffect(() => {
+    if (terkunci) return;
+    terakhir.current = Date.now();
+    let ditulis = 0;
+    const catat = () => {               // the activity every tab sees, written at most every 5 s
+      if (uid && terakhir.current - ditulis >= 5_000) { ditulis = terakhir.current; simpanAktif(uid, ditulis); }
+    };
+    catat();
+    const gerak = () => { terakhir.current = Date.now(); catat(); };
+    for (const e of PERISTIWA) window.addEventListener(e, gerak, { capture: true, passive: true });
+    const t = setInterval(() => {
+      const akhir = Math.max(terakhir.current, (uid && aktifTersimpan(uid)) || 0);   // another tab's activity counts too
+      if (Date.now() - akhir >= menit * 60_000) kunci();
+    }, 5_000);
+    return () => {
+      for (const e of PERISTIWA) window.removeEventListener(e, gerak, { capture: true });
+      clearInterval(t);
+    };
+  }, [terkunci, menit, kunci, uid]);
+
+  // Another tab locked or opened the screen: this one follows.
+  useEffect(() => {
+    if (!uid) return;
+    const ikut = (e: StorageEvent) => {
+      if (e.key === KUNCI_LAYAR) setTerkunci(e.newValue === uid);
+    };
+    window.addEventListener("storage", ikut);
+    return () => window.removeEventListener("storage", ikut);
+  }, [uid]);
+
+  // While locked, no key reaches the screen underneath (F9 would save the cart, F8 hold it).
+  useEffect(() => {
+    if (!terkunci) return;
+    // typing in the lock's own field keeps its default action (the text, Enter submits the form)
+    const tahan = (e: KeyboardEvent) => {
+      e.stopPropagation();
+      if (!(e.target instanceof Node && form.current?.contains(e.target))) e.preventDefault();
+    };
+    window.addEventListener("keydown", tahan, { capture: true });
+    return () => window.removeEventListener("keydown", tahan, { capture: true });
+  }, [terkunci]);
+
+  if (!terkunci) return null;
+
+  const buka = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPesan(null);
+    if (!sandi) return setPesan("Isi sandi");
+    setSibuk(true);
+    try {
+      await adapter.bukaKunci(sandi);
+      simpanTerkunci(null);
+      if (uid) simpanAktif(uid, Date.now());
+      setSandi("");
+      setTerkunci(false);
+    } catch (g) {
+      setPesan(g instanceof GalatMasuk ? g.message : "Gagal membuka, coba lagi");
+    } finally {
+      setSibuk(false);
+    }
+  };
+
+  const keluar = async () => {
+    await adapter.keluar();           // the lock stays for the next sign-in with the password (decision 192)
+  };
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label={TEKS_TERKUNCI} className="jangan-cetak fixed inset-0 z-50 flex items-center justify-center bg-blue-950/95 p-4">
+      <form ref={form} onSubmit={buka} className="flex w-full max-w-sm flex-col gap-3 rounded bg-white p-6 shadow">
+        <h1 className="text-center text-xl font-bold text-blue-900">{TEKS_TERKUNCI}</h1>
+        <p className="text-center text-sm text-slate-600">{saya?.nama} · {tokoAktif?.toko.nama}</p>
+        <label className="flex flex-col text-sm">{TEKS_BUKA_KUNCI}
+          <input aria-label="Sandi" type="password" autoComplete="current-password" autoFocus className="rounded border border-slate-300 px-2 py-2"
+            value={sandi} onChange={(e) => setSandi(e.target.value)} />
+        </label>
+        {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
+        <button type="submit" disabled={sibuk} className="rounded bg-blue-800 px-3 py-2 font-semibold text-white disabled:bg-slate-400">Buka</button>
+        <Tombol varian="kedua" disabled={sibuk} onClick={() => void keluar()}>Keluar</Tombol>
+      </form>
+    </div>
+  );
+}

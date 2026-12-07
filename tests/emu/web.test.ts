@@ -13,7 +13,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CV, KASIR, PEMILIK } from "../../db/tests/isi-uji.ts";
+import { httpsCallable } from "firebase/functions";
+import { CV, KASIR, PEMILIK, SENIOR } from "../../db/tests/isi-uji.ts";
 import { klienPosdb, masuk, mutasi, pastikanAkun, pastikanDunia } from "./bantu.ts";
 
 const AKAR = path.resolve(import.meta.dirname, "..", "..");
@@ -144,6 +145,47 @@ describe("the cashier PWA against the emulators", () => {
     await page.getByTestId("kertas-nota").first().waitFor();
     expect(String(await page.getByTestId("nomor-nota").textContent()).trim()).toBe(nomor);
     expect(String(await page.getByTestId("kertas-nota").first().textContent())).toContain("Harga sudah termasuk PPN");
+  });
+
+  it("[rev 3.7] a discount above the free limit is approved at the counter with the senior's PIN (pinPos), then saved", async () => {
+    // the senior sets an invented PIN through pinPos 'atur' (simpan_pin keeps only the server's hash)
+    const sen = await masuk(SENIOR);
+    try {
+      const atur = await httpsCallable<Record<string, unknown>, { ok: boolean; kode: string }>(sen.fungsi, "pinPos")(
+        { metode: "atur", toko: CV, kunci: randomUUID(), pin: "482913" });
+      expect(atur.data.ok, atur.data.kode).toBe(true);
+    } finally {
+      await sen.tutup();
+    }
+    await page.getByRole("button", { name: "Kembali" }).click();
+    await page.getByRole("link", { name: "Kasir" }).click();
+    const cari = page.getByRole("textbox", { name: "Cari barang" });
+    await cari.fill("triplek uji");
+    await page.getByRole("listbox", { name: "Hasil cari" }).getByRole("option").first().waitFor();
+    await cari.press("Enter");
+    await page.getByTestId("baris-keranjang").first().waitFor();
+    // 20.000 off 120.000 is above 10 % (batas_diskon_bebas_persen): the save waits for an approval
+    await page.getByLabel("Diskon nota").fill("20000");
+    await page.getByRole("button", { name: "Diskon: perlu persetujuan" }).click();
+    const d = page.getByRole("dialog", { name: "Persetujuan" });
+    await d.getByLabel("Alasan").fill("Pelanggan lama");
+    await d.getByRole("button", { name: "Minta persetujuan" }).click();
+    await d.getByRole("combobox", { name: "Penyetuju" }).selectOption(SENIOR);
+    // a wrong PIN first: refused at the counter, nothing decided
+    await d.getByLabel("PIN penyetuju").fill("111111");
+    await d.getByRole("button", { name: "Setujui", exact: true }).click();
+    await d.getByText("PIN salah").waitFor();
+    await d.getByLabel("PIN penyetuju").fill("482913");
+    await d.getByRole("button", { name: "Setujui", exact: true }).click();
+    await page.getByText("Diskon disetujui").waitFor();
+    await page.getByLabel("Uang diterima").fill("200000");
+    await page.getByRole("button", { name: /Simpan/ }).click();
+    await page.getByTestId("kertas-nota").first().waitFor();
+    const nomorDiskon = String(await page.getByTestId("nomor-nota").textContent()).trim();
+    const n = await k.query(`SELECT n.diskon, n.total, p.keputusan, p.diputuskan_oleh, p.cara,
+        (SELECT count(*)::int FROM permintaan_persetujuan d WHERE d.kunci_pakai = n.diskon_persetujuan_id) AS dipakai
+      FROM nota n JOIN permintaan_persetujuan p ON p.kunci_putusan = n.diskon_persetujuan_id WHERE n.nomor = $1`, [nomorDiskon]);
+    expect(n.rows[0]).toMatchObject({ diskon: "20000", total: "100000", keputusan: "disetujui", diputuskan_oleh: SENIOR, cara: "pin_di_kasir", dipakai: 1 });
   });
 
   it("closes the drawer with the counted cash and prints the closing summary", async () => {

@@ -63,6 +63,19 @@ query DaftarPelanggan($toko: UUID!, $cari: String!, $batas: Int!, $lewati: Int!)
   }
 }
 
+# operasional. [rev 3.7] One customer of the store by id, active or not (the Koreksi screen and a held cart carry the
+# old nota's customer, 4.5 "The Koreksi screen"; decision 191): a page of DaftarPelanggan may not hold it.
+query PelangganById($toko: UUID!, $id: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  vPelangganTokos(where: { tokoId: { eq: $toko }, pelangganId: { eq: $id } }, limit: 1) {
+    pelangganId kode nama telepon alamat jenis orangBadan jenisIdentitas identitasAkhir identitasLengkap jenisNotaBiasa
+    terimaKomisi catatanKasir aktif tingkatHarga tempoAktif limitTempo lamaTempoHari saldoTempo saldoLewat
+  }
+}
+
 # operasional. A nota by the device key ("Periksa nota ini").
 query NotaByKunci($toko: UUID!, $kunci: UUID!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
@@ -220,7 +233,20 @@ query AntrianCetak($toko: UUID!)
       }
       pelanggan { kode }
     }
-    pembayaran { id jenis metode jumlah uangDiterima kembalian referensi notaId piutangAwalId tanggal waktu kasirUid kasirNama }
+    # [rev 3.7] a kwitansi: the payment, its bill (the nota's tempo part or the Piutang awal) and the pelunasan
+    # rows before it, so kontrak's kwitansiDariBaca gives the answer's Kwitansi (_kwitansi_json) again
+    pembayaran {
+      id jenis metode jumlah uangDiterima kembalian referensi notaId piutangAwalId tanggal waktu kasirUid kasirNama tokoId
+      nota {
+        nomor tanggal jatuhTempo pelangganId pembeliNama tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank
+        pembayarans_on_nota(limit: 500) { id jenis metode jumlah waktu }
+      }
+      piutangAwal {
+        nomorAsal tanggalAsal jatuhTempo jumlah pelangganId pelanggan { nama }
+        pembayarans_on_piutangAwal(limit: 500) { id jenis metode jumlah waktu }
+      }
+      toko { id namaNota alamat npwp telepon rekeningBank }
+    }
     sesiKasId
   }
 }

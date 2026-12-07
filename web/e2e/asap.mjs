@@ -1,5 +1,8 @@
 // Playwright smoke test of the built app with the fake adapter (dist-palsu/, `vite build --mode palsu`):
-// sign in -> open the drawer -> search -> sell for cash -> print view -> Riwayat. Invented data only.
+// sign in -> open the drawer -> search -> sell for cash -> print view -> Riwayat -> [rev 3.7] Koreksi of that
+// nota (senior PIN at the counter, NOTA PENGGANTI) -> a faktur tempo sale (NOTA (FAKTUR PAJAK)) -> Bayar tempo
+// (KWITANSI) -> Daftar cetak (a tablet's kwitansi request, printed through kontrak's mapper) -> Ditahan
+// (Tahan, Lanjutkan) -> Persetujuan (a waiting request decided with a PIN). Invented data only.
 // Run with `npm run uji:web` (builds first). Chromium comes from the global Playwright install.
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -35,8 +38,9 @@ const ok = (teks) => console.log(`ok ${++langkah} - ${teks}`);
 
 const browser = await (async () => { await tunggu(); return chromium.launch(); })();
 let gagal = false;
+let page;
 try {
-  const page = await browser.newPage();
+  page = await browser.newPage();
   const galatHalaman = [];
   page.on("pageerror", (e) => galatHalaman.push(String(e)));
   await page.goto(URL);
@@ -74,10 +78,118 @@ try {
   await page.getByRole("link", { name: "Riwayat" }).click();
   await page.getByRole("table", { name: "Daftar nota" }).getByText(nomor).waitFor();
   ok("Riwayat lists the nota");
+
+  /** The approver's name and PIN at the counter (the fake's invented senior). */
+  const pinSenior = async (wadah) => {
+    await wadah.getByRole("combobox", { name: "Penyetuju" }).selectOption("uid-senior-1");
+    await wadah.getByLabel("PIN penyetuju").fill("111111");
+    await wadah.getByRole("button", { name: "Setujui", exact: true }).click();
+  };
+  const judul = async (id, harus) => {
+    const t = (await page.getByTestId(id).first().textContent())?.trim();
+    if (t !== harus) throw new Error(`${id}: ${t} (expected ${harus})`);
+  };
+
+  // [rev 3.7] Koreksi from Riwayat: one more sheet, the senior approves at the counter, NOTA PENGGANTI <old>-K
+  await page.getByRole("table", { name: "Daftar nota" }).getByText(nomor).click();
+  await page.getByRole("dialog", { name: "Detail nota" }).getByRole("button", { name: "Koreksi nota" }).click();
+  await page.getByRole("region", { name: "Koreksi nota" }).waitFor();
+  await page.getByTestId("baris-keranjang").first().waitFor();
+  await page.getByLabel("Qty baris 1").fill("2");
+  await page.getByLabel("Qty baris 1").press("Enter");
+  await page.getByTestId("selisih-koreksi").getByText(/Kurang bayar/).waitFor();
+  await page.getByLabel("Alasan koreksi").fill("salah qty");
+  await page.getByRole("button", { name: /Simpan koreksi/ }).click();
+  const dk = page.getByRole("dialog", { name: "Persetujuan" });
+  await dk.getByRole("button", { name: "Minta persetujuan" }).click();
+  await pinSenior(dk);
+  await page.getByTestId("kertas-nota").first().waitFor();
+  await judul("judul-nota", "NOTA PENGGANTI");
+  await judul("nomor-nota", `${nomor}-K`);
+  ok(`Koreksi prints NOTA PENGGANTI ${nomor}-K`);
+
+  // a faktur customer on tempo: the print says NOTA (FAKTUR PAJAK)
+  await page.getByRole("button", { name: "Kembali" }).click();
+  await page.getByRole("link", { name: "Kasir" }).click();
+  await cari.fill("hpl putih");
+  await page.getByRole("listbox", { name: "Hasil cari" }).getByRole("option").first().waitFor();
+  await cari.press("Enter");
+  await page.getByTestId("baris-keranjang").first().waitFor();
+  await page.getByRole("button", { name: "Ganti" }).click();
+  await page.getByLabel("Cari pelanggan").fill("Interior");
+  await page.getByRole("button", { name: /CV Contoh Interior/ }).click();
+  const faktur = page.getByRole("checkbox", { name: "Faktur pajak" });
+  if (!(await faktur.isChecked())) await faktur.check();
+  await page.getByRole("button", { name: "Tempo", exact: true }).click();
+  await page.getByRole("button", { name: /Simpan/ }).click();
+  await page.getByTestId("kertas-nota").first().waitFor();
+  await judul("judul-nota", "NOTA (FAKTUR PAJAK)");
+  const nomorTempo = (await page.getByTestId("nomor-nota").textContent())?.trim();
+  ok(`a faktur tempo sale prints NOTA (FAKTUR PAJAK) ${nomorTempo}`);
+
+  // Bayar tempo: the whole bill in cash, the answer's kwitansi printed
+  await page.getByRole("button", { name: "Kembali" }).click();
+  await page.getByRole("link", { name: "Bayar tempo" }).click();
+  await page.getByLabel("Cari pelanggan").fill("Interior");
+  await page.getByRole("button", { name: /CV Contoh Interior/ }).click();
+  await page.getByRole("list", { name: "Tagihan" }).getByRole("button", { name: new RegExp(nomorTempo) }).click();
+  await page.getByRole("button", { name: "Bayar", exact: true }).click();
+  await page.getByTestId("kertas-kwitansi").first().waitFor();
+  await judul("judul-kwitansi", "KWITANSI");
+  if (!(await page.getByTestId("kertas-kwitansi").first().textContent())?.includes(nomorTempo)) throw new Error("kwitansi without the nota number");
+  ok("Bayar tempo prints the KWITANSI");
+
+  // Daftar cetak: a tablet asks the PC to print that kwitansi again (the fake's own minta_cetak), the PC prints it
+  await page.evaluate(async () => {
+    const a = window.__palsu;
+    const p = a.pelunasan.at(-1);
+    const j = await a.aksiSekali("minta_cetak", p.tokoId, crypto.randomUUID(), { versi: 1, jenis_dokumen: "kwitansi", pembayaran_id: p.id, salinan: 1, perangkat: "Tablet gudang" });
+    if (!j.ok) throw new Error(j.kode);
+  });
+  await page.getByRole("button", { name: "Kembali" }).click();
+  await page.getByRole("link", { name: "Daftar cetak" }).click();
+  await page.getByText(/Tablet gudang/).waitFor();
+  await page.getByRole("button", { name: "Cetak", exact: true }).click();
+  await page.getByTestId("kertas-kwitansi").first().waitFor();
+  await judul("judul-kwitansi", "KWITANSI");
+  await page.getByRole("button", { name: "Sudah tercetak" }).click();
+  await page.getByText("Daftar cetak kosong").waitFor();
+  ok("Daftar cetak prints a tablet's kwitansi and marks it done");
+
+  // Ditahan: a cart held under a name, then continued on the Kasir screen
+  await page.getByRole("link", { name: "Kasir" }).click();
+  await cari.fill("hpl putih");
+  await page.getByRole("listbox", { name: "Hasil cari" }).getByRole("option").first().waitFor();
+  await cari.press("Enter");
+  await page.getByTestId("baris-keranjang").first().waitFor();
+  page.once("dialog", (d) => d.accept("Pak Uji Tahan"));
+  await page.getByRole("button", { name: "Tahan" }).click();
+  await page.getByRole("link", { name: "Ditahan" }).click();
+  await page.getByText("Pak Uji Tahan").waitFor();
+  await page.getByRole("button", { name: "Lanjutkan" }).click();
+  await page.getByTestId("baris-keranjang").first().waitFor();
+  ok("Ditahan: held and continued");
+
+  // Persetujuan: a discount request left waiting, decided on the Persetujuan screen with the senior's PIN
+  await page.getByLabel("Diskon nota").fill("50000");
+  await page.getByRole("button", { name: "Diskon: perlu persetujuan" }).click();
+  const dd = page.getByRole("dialog", { name: "Persetujuan" });
+  await dd.getByLabel("Alasan").fill("Pelanggan lama");
+  await dd.getByRole("button", { name: "Minta persetujuan" }).click();
+  await dd.getByRole("button", { name: "Tutup" }).click();
+  await page.getByRole("link", { name: "Persetujuan" }).click();
+  const daftarP = page.getByRole("list", { name: "Permintaan persetujuan" });
+  await daftarP.getByText("Diskon nota").waitFor();
+  await daftarP.getByRole("button", { name: "Putuskan dengan PIN" }).click();
+  await pinSenior(daftarP);
+  await page.getByText("Tidak ada permintaan").waitFor();
+  ok("Persetujuan: a waiting request decided with a PIN");
   if (galatHalaman.length) throw new Error(`page errors: ${galatHalaman.join("; ")}`);
 } catch (e) {
   gagal = true;
   console.error(`not ok ${++langkah} -`, e);
+  // where it stopped: the address and the visible text, for the log
+  if (page) console.error(`# at ${page.url()}\n# ${(await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 1500)}`);
 } finally {
   await browser.close();
   server.kill();

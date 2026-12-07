@@ -2,7 +2,7 @@
 // (Windows driver of the thermal printer). `salinan` copies are laid out one per page.
 import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
-import { kwitansiDariBaca, kwitansiUntukCetak, notaUntukCetak } from "../data/cetak.ts";
+import { kwitansiUntukCetak, notaUntukCetak } from "../data/cetak.ts";
 import { Kertas, KertasKwitansi, KertasRingkasan } from "../komponen/Kertas.tsx";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -26,7 +26,7 @@ export function Cetak() {
   const n = Math.max(1, Math.min(5, cetakan.salinan));
   const halaman = Array.from({ length: n }, (_, i) =>
     cetakan.jenis === "nota" ? <Kertas key={i} c={notaUntukCetak(cetakan.nota)} />
-      : cetakan.jenis === "kwitansi" ? <KertasKwitansi key={i} c={cetakan.kwitansi ? kwitansiUntukCetak(cetakan.kwitansi) : kwitansiDariBaca(cetakan.pembayaran)} />
+      : cetakan.jenis === "kwitansi" ? <KertasKwitansi key={i} c={kwitansiUntukCetak(cetakan.kwitansi)} />
         : <KertasRingkasan key={i} judul={cetakan.judul} r={cetakan.ringkasan} />);
   return (
     <div className="flex flex-col items-center gap-3">

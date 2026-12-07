@@ -87,12 +87,14 @@ export function FormPin({ toko, permintaanId, jenisAksi, onSelesai }: {
 }
 
 /** The whole counter flow: reason -> request -> PIN (or phone) -> approved id back to the caller. */
-export function DialogPersetujuan({ toko, jenisAksi, notaId = null, rincian, keterangan, onDisetujui, onTutup }: {
+export function DialogPersetujuan({ toko, jenisAksi, notaId = null, rincian, keterangan, alasanAwal = "", onDisetujui, onTutup }: {
   toko: string; jenisAksi: string; notaId?: string | null; rincian: Record<string, unknown>; keterangan?: string;
+  /** the reason already typed on the screen (Koreksi, Batalkan), offered again here */
+  alasanAwal?: string;
   onDisetujui: (persetujuanId: string) => void; onTutup: () => void;
 }) {
   const kirim = useKirim();
-  const [alasan, setAlasan] = useState("");
+  const [alasan, setAlasan] = useState(alasanAwal);
   // 6.3 rule 1: one key per request, kept only until its ok answer; a new request after a rejection gets a new key
   const [kunci, setKunci] = useState(kunciBaru);
   const [permintaan, setPermintaan] = useState<{ id: string; nilai: number | null } | null>(null);

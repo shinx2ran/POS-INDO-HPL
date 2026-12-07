@@ -2,7 +2,7 @@
 // tablet asked to print. Polled every 10 s while visible; after printing the PC marks the item done.
 import type { Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useState } from "react";
-import { kwitansiDariBaca, notaUntukCetak } from "../data/cetak.ts";
+import { kwitansiUntukCetak, notaUntukCetak } from "../data/cetak.ts";
 import type { AntrianCetak as A } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { waktuTampil } from "../data/waktu.ts";
@@ -43,7 +43,7 @@ export function AntrianCetak() {
 
   if (!toko) return null;
   const isi = (a: A) => a.nota ? Array.from({ length: a.salinan }, (_, i) => <Kertas key={i} c={notaUntukCetak(a.nota!)} />)
-    : a.pembayaran ? <KertasKwitansi c={kwitansiDariBaca(a.pembayaran)} /> : <p>Ringkasan kas: buka Kas harian untuk cetak.</p>;
+    : a.kwitansi ? <KertasKwitansi c={kwitansiUntukCetak(a.kwitansi)} /> : <p>Ringkasan kas: buka Kas harian untuk cetak.</p>;
   return (
     <div>
       <div className="jangan-cetak">
@@ -55,7 +55,7 @@ export function AntrianCetak() {
           {daftar?.map((a) => (
             <li key={a.id} className="flex items-center gap-2 rounded bg-white p-2">
               <div className="flex-1">
-                <b>{a.jenisDokumen}</b> {a.nota?.nomor ?? a.pembayaran?.notaNomor ?? ""} {a.cetakUlang ? "(cetak ulang)" : ""}
+                <b>{a.jenisDokumen}</b> {a.nota?.nomor ?? a.kwitansi?.nomor ?? ""} {a.cetakUlang ? "(cetak ulang)" : ""}
                 <div className="text-xs text-slate-500">{a.perangkat ?? ""} · {waktuTampil(a.dimintaPada)} · {a.salinan} salinan</div>
               </div>
               <Tombol onClick={() => { setCetak(a); setTimeout(() => window.print(), 200); }}>Cetak</Tombol>

@@ -1,7 +1,7 @@
 // The cart: pure functions the Kasir screen uses. The total shown (and sent as total_tampil) is computed
 // with packages/hitung from the device copy's prices (8.5.2); the database decides again on saving.
 import { GalatHitung, hitungNota, qtyMilli } from "@pos/hitung";
-import type { BarisKatalog, PelangganToko, TingkatHarga, Toko } from "./jenis.ts";
+import type { BarisKatalog, NotaLengkap, PelangganToko, TingkatHarga, Toko } from "./jenis.ts";
 import type { IsiNotaT } from "./muatan.ts";
 
 export interface BarisKeranjang {
@@ -189,4 +189,44 @@ export function dariMuatan(m: Record<string, unknown>, kunci: string, toko: stri
   k.metode = p?.metode ?? "tunai";
   k.catatan = typeof m.catatan === "string" ? m.catatan : "";
   return k;
+}
+
+/**
+ * [rev 3.7] A Koreksi starts from the old nota: its item lines (the units, quantities and a manual price,
+ * which needs a new approval), customer tier, discount and delivery fee; prices are re-read from the copy.
+ */
+export function keranjangDariNota(n: NotaLengkap, kunci: string): Keranjang {
+  const k = keranjangKosong(kunci);
+  k.baris = n.baris.filter((b) => b.jenis_baris === "barang" && b.barang_id && b.satuan_jual_id).map((b) => ({
+    barangId: b.barang_id!, satuanJualId: b.satuan_jual_id!, tokoId: n.toko_id, qty: qtyPendek(b.qty),
+    hargaManual: b.sumber_harga === "manual" ? { harga: b.harga_satuan, persetujuanId: null } : null,
+  }));
+  k.jenisNota = n.jenis_nota;
+  k.tingkat = (n.tingkat_harga as TingkatHarga | null) ?? null;
+  k.diskon = n.diskon;
+  k.ongkir = n.ongkir;
+  return k;
+}
+
+/** "2.000" -> "2", "1.500" -> "1.5" (the payload form). */
+function qtyPendek(q: string): string {
+  const [u, p = ""] = q.split(".");
+  const f = p.replace(/0+$/, "");
+  return f ? `${u}.${f}` : u!;
+}
+
+/**
+ * [rev 3.7] What was paid on a nota, as the database's _dibayar counts it (2.3.16): cash and transfer on the
+ * nota, money carried from a replaced nota, less refunds, plus the tempo part already paid later
+ * (the tempo rows minus the open balance VRiwayatNota shows). The database decides again at koreksi_nota.
+ */
+export function dibayarNota(n: Pick<NotaLengkap, "pembayaran">, sisaTempo: number): number {
+  let d = 0;
+  let tempo = 0;
+  for (const p of n.pembayaran) {
+    if (p.jenis === "pengembalian") d -= p.jumlah;
+    else if (p.metode === "tempo") tempo += p.jumlah;
+    else if (p.jenis === "pada_nota" || p.jenis === "pindahan") d += p.jumlah;
+  }
+  return d + Math.max(0, tempo - sisaTempo);
 }

@@ -1,7 +1,7 @@
 // The printed nota: PKP wording only on the CV's nota, faktur wording, kwitansi; a read maps back to 5.4.
 import { describe, expect, it } from "vitest";
 import { kunciBaru } from "../src/data/kirim.ts";
-import { kwitansiDariBaca, notaDariBaca, notaUntukCetak } from "../src/data/cetak.ts";
+import { kwitansiDariBaca, kwitansiUntukCetak, notaDariBaca, notaUntukCetak } from "../src/data/cetak.ts";
 import { notaUntukCetak as notaKontrak } from "@pos/kontrak";
 import type { NotaLengkap } from "../src/data/jenis.ts";
 import { CV, muatanTunai, palsuMasuk, satuanDari } from "./bantu.ts";
@@ -65,13 +65,27 @@ describe("cetak", () => {
     expect(n.pembayaran[0]!.metode).toBe("tunai");
   });
 
-  it("kwitansi of a tempo payment", () => {
-    const c = kwitansiDariBaca({
-      id: "x", jenis: "pelunasan", metode: "tunai", jumlah: 100_000, uangDiterima: 100_000, kembalian: 0, referensi: null, tanggal: "2026-12-07",
-      waktu: "2026-12-07T03:00:00Z", kasirNama: "Sari", notaNomor: "INV-261201-004", piutangNomor: null, pelangganNama: "Pak Andi Tukang", sisaSesudah: 78_000, tokoNamaNota: "CV CONTOH JAYA",
+  it("kwitansi of a tempo payment: a payment read through kontrak's kwitansiDariBaca prints through kwitansiUntukCetak", () => {
+    const nota = {
+      nomor: "INV-261201-004", tanggal: "2026-12-01", jatuhTempo: "2026-12-31", pelangganId: "0C0F0000-0000-4000-8000-000000000777",
+      pembeliNama: "Pak Andi Tukang", tokoNamaNota: "CV CONTOH JAYA", tokoAlamat: "Jl. Contoh", tokoNpwp: null, tokoTelepon: null, tokoRekeningBank: null,
+      pembayarans_on_nota: [
+        { id: "B0000000-0000-4000-8000-000000000001", jenis: "pada_nota", metode: "tempo", jumlah: "178000", waktu: "2026-12-01T03:00:00Z" },
+        { id: "B0000000-0000-4000-8000-000000000002", jenis: "pelunasan", metode: "tunai", jumlah: "100000", waktu: "2026-12-07T03:00:00Z" },
+        { id: "B0000000-0000-4000-8000-000000000003", jenis: "pelunasan", metode: "transfer", jumlah: "50000", waktu: "2026-12-08T03:00:00Z" },
+      ],
+    };
+    const k = kwitansiDariBaca({
+      id: "B0000000-0000-4000-8000-000000000002", tokoId: CV, metode: "tunai", jumlah: "100000", uangDiterima: "100000", kembalian: "0", referensi: null,
+      tanggal: "2026-12-07", waktu: "2026-12-07T03:00:00Z", kasirUid: "uid-kasir-1", kasirNama: "Sari", notaId: "A0000000-0000-4000-8000-000000000001",
+      piutangAwalId: null, nota,
     });
+    // a later payment does not count; the bill is the nota's tempo part
+    expect(k).toMatchObject({ pembayaran_id: "b0000000-0000-4000-8000-000000000002", tagihan: 178_000, sisa_sebelum: 178_000, sisa_sesudah: 78_000,
+      nomor: "INV-261201-004", pembeli_nama: "Pak Andi Tukang", waktu: "2026-12-07T03:00:00.000Z" });
+    const c = kwitansiUntukCetak(k);
     expect(c.judul).toBe("KWITANSI");
-    expect(c.info).toContainEqual({ label: "Untuk nota", nilai: "INV-261201-004" });
+    expect(c.info).toContainEqual({ label: "Untuk nota", nilai: "INV-261201-004 (01-12-2026)" });
     expect(c.rincian).toContainEqual({ label: "Sisa", nilai: "78.000" });
   });
 });

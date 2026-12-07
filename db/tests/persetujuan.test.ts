@@ -57,9 +57,9 @@ describe("minta_persetujuan", () => {
   it("batalkan: the nota total, minus what was paid; the cart kinds: the cart total; kas_keluar: the amount", async () => {
     expect((await minta(KASIR, { jenis_aksi: "batalkan", nota_id: NOTA_TUNAI })).data.permintaan_persetujuan)
       .toMatchObject({ nilai_banding: 240000, nilai_selisih: -240000 });
-    expect((await minta(KASIR, { jenis_aksi: "diskon", rincian: { total_tampil: 500000, jumlah: 25000 } })).data.permintaan_persetujuan)
+    expect((await minta(KASIR, { jenis_aksi: "diskon", rincian: { total_tampil: 500000, jumlah: 25000, kunci_perangkat: kunciBaru() } })).data.permintaan_persetujuan)
       .toMatchObject({ nilai_banding: 500000, nilai_selisih: 25000 });
-    expect((await minta(KASIR, { jenis_aksi: "tempo_lewat", rincian: { total_tampil: 700000, pelanggan_id: kunciBaru() } })).data.permintaan_persetujuan)
+    expect((await minta(KASIR, { jenis_aksi: "tempo_lewat", rincian: { total_tampil: 700000, pelanggan_id: kunciBaru(), kunci_perangkat: kunciBaru() } })).data.permintaan_persetujuan)
       .toMatchObject({ nilai_banding: 700000, nilai_selisih: null });
     expect((await minta(KASIR, { jenis_aksi: "kas_keluar", rincian: { jumlah: 800000 } })).data.permintaan_persetujuan)
       .toMatchObject({ nilai_banding: 800000 });
@@ -135,20 +135,20 @@ describe("putuskan_persetujuan", () => {
   });
 
   it("the senior limit: a senior approves up to batas_persetujuan_senior, the owner above it; a refusal is not bound", async () => {
-    const atas = (await minta(KASIR, { jenis_aksi: "diskon", rincian: { total_tampil: 3000001, jumlah: 1 } })).data.permintaan_persetujuan.id;
+    const atas = (await minta(KASIR, { jenis_aksi: "diskon", rincian: { total_tampil: 3000001, jumlah: 1, kunci_perangkat: kunciBaru() } })).data.permintaan_persetujuan.id;
     expect(await putuskan(SENIOR, atas)).toMatchObject({ kode: "BATAS_PERSETUJUAN_LEWAT", rincian: { nilai_banding: 3000001, batas: 3000000 } });
     expect((await putuskan(PEMILIK, atas)).ok).toBe(true);
-    const pas = (await minta(KASIR, { jenis_aksi: "diskon", rincian: { total_tampil: 3000000, jumlah: 1 } })).data.permintaan_persetujuan.id;
+    const pas = (await minta(KASIR, { jenis_aksi: "diskon", rincian: { total_tampil: 3000000, jumlah: 1, kunci_perangkat: kunciBaru() } })).data.permintaan_persetujuan.id;
     expect((await putuskan(SENIOR, pas)).ok).toBe(true);
-    const tolak = (await minta(KASIR, { jenis_aksi: "diskon", rincian: { total_tampil: 9000000, jumlah: 1 } })).data.permintaan_persetujuan.id;
+    const tolak = (await minta(KASIR, { jenis_aksi: "diskon", rincian: { total_tampil: 9000000, jumlah: 1, kunci_perangkat: kunciBaru() } })).data.permintaan_persetujuan.id;
     expect((await putuskan(SENIOR, tolak, { keputusan: "ditolak" })).ok).toBe(true);
   });
 
   it("tempo_lewat is approved only with a catatan (ALASAN_WAJIB); refused without one", async () => {
-    const id = (await minta(KASIR, { jenis_aksi: "tempo_lewat", rincian: { total_tampil: 100000, pelanggan_id: kunciBaru() } })).data.permintaan_persetujuan.id;
+    const id = (await minta(KASIR, { jenis_aksi: "tempo_lewat", rincian: { total_tampil: 100000, pelanggan_id: kunciBaru(), kunci_perangkat: kunciBaru() } })).data.permintaan_persetujuan.id;
     expect(await putuskan(SENIOR, id, { catatan: "  " })).toMatchObject({ kode: "ALASAN_WAJIB", rincian: { kolom: "catatan" } });
     expect((await putuskan(SENIOR, id, { catatan: "Pelanggan lama, bayar Jumat" })).ok).toBe(true);
-    const lain = (await minta(KASIR, { jenis_aksi: "tempo_lewat", rincian: { total_tampil: 100000, pelanggan_id: kunciBaru() } })).data.permintaan_persetujuan.id;
+    const lain = (await minta(KASIR, { jenis_aksi: "tempo_lewat", rincian: { total_tampil: 100000, pelanggan_id: kunciBaru(), kunci_perangkat: kunciBaru() } })).data.permintaan_persetujuan.id;
     expect((await putuskan(SENIOR, lain, { keputusan: "ditolak" })).ok).toBe(true);
   });
 

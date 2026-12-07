@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { notaUntukCetak } from "../data/cetak.ts";
 import type { BarisRiwayat, NotaLengkap } from "../data/jenis.ts";
+import { dibayarNota } from "../data/keranjang.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { rupiah, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { Kertas } from "../komponen/Kertas.tsx";
@@ -12,10 +13,12 @@ import { useBaca, useKirim } from "../komponen/kirim.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
+import type { ModeKoreksi } from "./Kasir.tsx";
 
 const STATUS: Record<string, string> = { aktif: "", diganti: "diganti", dibatalkan: "dibatalkan" };
 
-function DetailNota({ toko, notaId, tutup, muatUlang }: { toko: string; notaId: string; tutup: () => void; muatUlang: () => void }) {
+function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: BarisRiwayat; tutup: () => void; muatUlang: () => void }) {
+  const notaId = baris.notaId;
   const { adapter, aturCetakan, perangkat, tokoAktif } = useApp();
   const baca = useBaca();
   const kirim = useKirim();
@@ -83,7 +86,15 @@ function DetailNota({ toko, notaId, tutup, muatUlang }: { toko: string; notaId: 
         {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
         <PesanTolak jawaban={tolak} />
         {nota ? <div className="self-center border"><Kertas c={notaUntukCetak(nota)} /></div> : null}
-        {nota && tokoAktif && tokoAktif.peran !== "kasir" ? (
+        {nota && baris.status === "aktif" && tokoAktif && tokoAktif.peran !== "konsultan" ? (
+          // [rev 3.7] Koreksi: the replacement is built on the Kasir screen from this nota (4.5 koreksi_nota)
+          <div className="flex flex-col gap-1 border-t pt-2">
+            <Tombol varian="kedua" onClick={() => navigate("/kasir", { state: { koreksi: {
+              nota, dibayar: dibayarNota(nota, baris.sisaTempo), sisaTempo: baris.sisaTempo } satisfies ModeKoreksi } })}>Koreksi nota</Tombol>
+          </div>
+        ) : null}
+        {nota && baris.status !== "aktif" ? <PesanInfo>Nota ini sudah {baris.status}.</PesanInfo> : null}
+        {nota && baris.status === "aktif" && tokoAktif && tokoAktif.peran !== "konsultan" ? (
           <div className="flex flex-col gap-1 border-t pt-2">
             <label className="text-sm">Alasan batal <input aria-label="Alasan batal" maxLength={200} className="w-full rounded border border-slate-300 px-2 py-1" value={alasan} onChange={(e) => setAlasan(e.target.value)} /></label>
             <label className="text-sm">Uang dikembalikan lewat (bila sudah dibayar)
@@ -99,7 +110,7 @@ function DetailNota({ toko, notaId, tutup, muatUlang }: { toko: string; notaId: 
           </div>
         ) : null}
         {minta && nota ? (
-          <DialogPersetujuan toko={toko} jenisAksi="batalkan" notaId={nota.id} rincian={{ total: nota.total }} keterangan={`Batalkan ${nota.nomor} (${rupiah(nota.total)}): ${alasan}`}
+          <DialogPersetujuan toko={toko} jenisAksi="batalkan" notaId={nota.id} rincian={{ total: nota.total }} keterangan={`Batalkan ${nota.nomor} (${rupiah(nota.total)}): ${alasan}`} alasanAwal={alasan.trim()}
             onDisetujui={batalkan} onTutup={() => setMinta(false)} />
         ) : null}
       </div>
@@ -129,6 +140,7 @@ export function Riwayat() {
 
   if (!toko) return null;
   const aktif = daftar?.filter((r) => r.status === "aktif") ?? [];
+  const bukaBaris = daftar?.find((r) => r.notaId === buka) ?? null;
   return (
     <div>
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Riwayat</Judul>
@@ -151,7 +163,7 @@ export function Riwayat() {
         </tbody>
       </table>
       {daftar && !daftar.length ? <p className="p-4 text-center text-slate-400">Belum ada nota</p> : null}
-      {buka ? <DetailNota toko={toko} notaId={buka} tutup={() => setBuka(null)} muatUlang={() => void muat()} /> : null}
+      {bukaBaris ? <DetailNota key={bukaBaris.notaId} toko={toko} baris={bukaBaris} tutup={() => setBuka(null)} muatUlang={() => void muat()} /> : null}
     </div>
   );
 }

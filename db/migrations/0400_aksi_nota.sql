@@ -355,11 +355,12 @@ BEGIN
                FROM jsonb_array_elements(v_pakai) WITH ORDINALITY AS a(x, ord)
               ORDER BY x ->> 'id', x ->> 'jenis', ord LOOP
     -- [rev 3.6] bound to this entry: the nota it replaces (NULL for a new sale) and the figure approved
-    PERFORM _pakai_persetujuan(v_ctx, v_r.id, v_r.jenis, v_total, jsonb_build_object('nota_id', v_mengganti) || CASE v_r.jenis
+    -- [rev 3.7] and to this cart: its save key and its customer (decision 182)
+    PERFORM _pakai_persetujuan(v_ctx, v_r.id, v_r.jenis, v_total, jsonb_build_object('nota_id', v_mengganti,
+      'kunci_perangkat', (ctx ->> 'kunci')::uuid, 'pelanggan_id', v_plg.id) || CASE v_r.jenis
       WHEN 'diskon' THEN jsonb_build_object('diskon', v_diskon)
       WHEN 'ongkir' THEN jsonb_build_object('ongkir', v_ongkir)
       WHEN 'tingkat_murah' THEN jsonb_build_object('tingkat_harga', v_tingkat)
-      WHEN 'tempo_lewat' THEN jsonb_build_object('pelanggan_id', v_plg.id)
       WHEN 'harga_manual' THEN jsonb_build_object('baris', (SELECT jsonb_agg(jsonb_build_object('satuan_jual_id', x ->> 'satuan_jual_id',
           'harga', (x ->> 'harga')::bigint) ORDER BY (x ->> 'no_baris')::int) FROM jsonb_array_elements(v_baris) x
          WHERE x ->> 'harga_persetujuan_id' = v_r.id::text))
@@ -714,7 +715,8 @@ BEGIN
   SELECT * INTO v_baru FROM nota WHERE id = (v_hasil -> 'data' -> 'nota' ->> 'id')::uuid;
   v_t := v_baru.total;
   PERFORM _pakai_persetujuan(ctx, v_setuju, 'koreksi', greatest(v_lama.total, v_t),
-    jsonb_build_object('nota_id', v_lama.id, 'total_baru', v_t));                     -- [rev 3.6] this nota, this total
+    jsonb_build_object('nota_id', v_lama.id, 'total_baru', v_t,                       -- [rev 3.6] this nota, this total
+      'uang_kembali', greatest(0, v_p - v_t)));                                       -- [rev 3.7] 183, 189
   -- the carried part and the difference, as booked
   SELECT jsonb_build_object('jumlah', b.jumlah, 'pembayaran_id', b.id) INTO v_pindahan
     FROM pembayaran b WHERE b.nota_id = v_baru.id AND b.jenis = 'pindahan';
@@ -776,7 +778,8 @@ BEGIN
   v_r := _dibayar(v_lama.id);
   IF v_r > 0 AND v_metode IS NULL THEN PERFORM _tolak('PENGEMBALIAN_WAJIB', jsonb_build_object('jumlah', v_r)); END IF;
   IF v_r = 0 AND v_metode IS NOT NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'pengembalian')); END IF;
-  PERFORM _pakai_persetujuan(ctx, v_setuju, 'batalkan', v_lama.total, jsonb_build_object('nota_id', v_lama.id));  -- [rev 3.6]
+  PERFORM _pakai_persetujuan(ctx, v_setuju, 'batalkan', v_lama.total, jsonb_build_object('nota_id', v_lama.id,  -- [rev 3.6]
+    'uang_kembali', v_r));                                                            -- [rev 3.7] 183, 189
   v_barang := _balik_stok_nota(ctx, v_lama.id, 'pembatalan');
   IF v_r > 0 THEN
     v_pid := _kembalikan_uang(ctx, v_lama, v_r, v_metode, v_ref);
