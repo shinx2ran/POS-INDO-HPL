@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Fake curl for tools/cek-kesehatan/uji/uji.sh. Logs every call to $FAKE_LOG and answers from fixture
+# files: $FAKE_DIR/<key>.json (+ optional <key>.code), falling back to $FAKE_BASE/<key>.json.
+set -u
+method=GET out="" hdr="" data="" url=""
+argv="$*"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -X) method="$2"; shift 2 ;;
+    -o) out="$2"; shift 2 ;;
+    -w|-m) shift 2 ;;
+    -H) case "$2" in @*) hdr="${2#@}" ;; esac; shift 2 ;;
+    --data-binary) data="${2#@}"; shift 2 ;;
+    -sS) shift ;;
+    https://*|http://*) url="$1"; shift ;;
+    *) printf 'UNEXPECTED\t%s\n' "$1" >>"$FAKE_LOG"; shift ;;
+  esac
+done
+printf 'CURL\t%s\t%s\n' "$method" "$url" >>"$FAKE_LOG"
+printf 'ARGV\t%s\n' "$argv" >>"$FAKE_LOG"
+if [ -n "$hdr" ] && grep -qx "Authorization: Bearer ${FAKE_TOKEN}" "$hdr"; then printf 'AUTH\tok\n' >>"$FAKE_LOG"
+else printf 'AUTH\tmissing\n' >>"$FAKE_LOG"; fi
+
+case "$url" in
+  *:testIamPermissions) key=testiam ;;
+  *:getIamPolicy) key=getiampolicy ;;
+  https://cloudresourcemanager.googleapis.com/v1/projects/*) key=project ;;
+  https://cloudbilling.googleapis.com/*) key=billing ;;
+  *serviceusage.googleapis.com/*pageToken=p2*) key=services_p2 ;;
+  https://serviceusage.googleapis.com/*) key=services ;;
+  https://firebase.googleapis.com/v1beta1/projects/*/webApps*) key=webapps ;;
+  https://firebase.googleapis.com/v1beta1/projects/*) key=firebaseproject ;;
+  https://identitytoolkit.googleapis.com/*) key=authconfig ;;
+  https://firebasedataconnect.googleapis.com/*) key=dataconnect ;;
+  https://sqladmin.googleapis.com/*) key=sql ;;
+  *) key=unknown ;;
+esac
+
+pick() { if [ -f "$FAKE_DIR/$1" ]; then echo "$FAKE_DIR/$1"; elif [ -f "$FAKE_BASE/$1" ]; then echo "$FAKE_BASE/$1"; fi; }
+
+code=200
+if [ "$key" = testiam ]; then
+  held="$(pick held.txt)"; invalid="$(pick invalid.txt)"
+  mapfile -t asked < <(jq -r '.permissions[]' "$data")
+  bad=""
+  if [ -n "$invalid" ]; then for p in "${asked[@]}"; do grep -qxF "$p" "$invalid" && bad="$p"; done; fi
+  if [ -n "$bad" ]; then
+    code=400
+    printf '{"error":{"code":400,"message":"Permission %s is not valid for this resource.","status":"INVALID_ARGUMENT"}}' "$bad" >"$out"
+  else
+    for p in "${asked[@]}"; do grep -qxF "$p" "${held:-/dev/null}" && echo "$p"; done | jq -R . | jq -cs '{permissions: .}' >"$out"
+  fi
+else
+  f="$(pick "$key.json")"
+  if [ -n "$f" ]; then cp "$f" "$out"; c="$(pick "$key.code")"; [ -n "$c" ] && code="$(cat "$c")"
+  else echo '{}' >"$out"; fi
+fi
+printf '%s' "$code"

@@ -25,7 +25,8 @@
     "db:terapkan": "node tools/terapkan-sql.mjs",
     "db:skema": "node tools/emu.mjs skema",
     "dc:bangun": "node tools/emu.mjs bangun",
-    "periksa": "node tools/periksa.mjs"
+    "periksa": "node tools/periksa.mjs",
+    "uji:cek-kesehatan": "bash tools/cek-kesehatan/uji/uji.sh"
   },
   "devDependencies": {
     "@google-cloud/cloud-sql-connector": "1.13.1",

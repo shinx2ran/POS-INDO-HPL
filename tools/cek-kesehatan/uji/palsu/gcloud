@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Fake gcloud for tools/cek-kesehatan/uji/uji.sh. Answers only the three read-only commands the check uses.
+printf 'GCLOUD\t%s\n' "$*" >>"$FAKE_LOG"
+case "$*" in
+  "config get-value account") echo "${FAKE_ACCOUNT-}" ;;
+  "auth list --filter=status:ACTIVE --format=value(account)") echo "${FAKE_ACCOUNT-}" ;;
+  "auth print-access-token") [ "${FAKE_NO_TOKEN:-0}" = 1 ] && exit 1; echo "$FAKE_TOKEN" ;;
+  *) echo "fake gcloud: command not allowed in the test: $*" >&2; exit 1 ;;
+esac

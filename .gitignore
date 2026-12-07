@@ -38,3 +38,6 @@ web/src/dataconnect-generated/
 service-account*.json
 .DS_Store
 __pycache__/
+
+# google-github-actions/auth writes its short-lived credentials file into the workspace during a run
+gha-creds-*.json

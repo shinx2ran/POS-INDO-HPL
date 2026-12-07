@@ -1,0 +1,115 @@
+# Cek kesehatan (health check): READS the practice and/or production Google project and writes a
+# PASS / FAIL / CANNOT-READ / NOTE table into the run's summary. It changes nothing.
+# Started only by hand: Actions tab -> Cek kesehatan -> Run workflow (docs/start-checklist.md stage 4).
+# How to read the result: docs/notes/cek-kesehatan.md. The checks: tools/cek-kesehatan/cek-kesehatan.sh.
+# Sign-in: workload identity pool "github-actions", provider "pos-indo-hpl", deploy account
+# github-deploy@<project> (docs/job2-guide-github-google.md, B9 to B11 and C7 to C9).
+# Production accepts only a first attempt (no Re-run) started by the owner's GitHub account (C3).
+name: Cek kesehatan
+run-name: "Cek kesehatan: ${{ inputs.proyek }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      proyek:
+        description: "Which project to check (read-only)"
+        type: choice
+        options:
+          - keduanya
+          - latihan
+          - produksi
+        default: keduanya
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  latihan:
+    name: "latihan (indo-hpl-pos-latihan)"
+    if: inputs.proyek == 'keduanya' || inputs.proyek == 'latihan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT_ID: indo-hpl-pos-latihan
+      PROJECT_NUMBER: "438077257381"
+    steps:
+      - name: Get the check script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Sign in to Google
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: indo-hpl-pos-latihan
+          workload_identity_provider: projects/438077257381/locations/global/workloadIdentityPools/github-actions/providers/pos-indo-hpl
+          service_account: github-deploy@indo-hpl-pos-latihan.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          version: ">= 363.0.0"
+
+      - name: Read the project (changes nothing)
+        run: bash tools/cek-kesehatan/cek-kesehatan.sh --label latihan --project-id "$PROJECT_ID" --project-number "$PROJECT_NUMBER"
+
+      - name: Explain a refused sign-in
+        if: failure() && steps.auth.outcome == 'failure'
+        run: bash tools/cek-kesehatan/cek-kesehatan.sh --auth-refused latihan
+
+  produksi:
+    name: "produksi (kasir-toko-ih)"
+    if: inputs.proyek == 'keduanya' || inputs.proyek == 'produksi'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT_ID: kasir-toko-ih
+      PROJECT_NUMBER: "41718680462"
+    steps:
+      - name: Get the check script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check this run may sign in to production
+        id: precheck
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ACTOR_ID: ${{ github.actor_id }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ] || [ "$ACTOR_ID" != "6465917" ] || [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "::error title=Production refuses this run::Run attempt $RUN_ATTEMPT, started by GitHub account id $ACTOR_ID ($EVENT_NAME). Production accepts only a first attempt started by the owner with Run workflow. Do not press Re-run: press Run workflow again."
+            exit 1
+          fi
+          echo "First attempt, started by the owner with Run workflow: production will accept the sign-in."
+
+      - name: Sign in to Google
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: kasir-toko-ih
+          workload_identity_provider: projects/41718680462/locations/global/workloadIdentityPools/github-actions/providers/pos-indo-hpl
+          service_account: github-deploy@kasir-toko-ih.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          version: ">= 363.0.0"
+
+      - name: Read the project (changes nothing)
+        run: bash tools/cek-kesehatan/cek-kesehatan.sh --label produksi --project-id "$PROJECT_ID" --project-number "$PROJECT_NUMBER"
+
+      - name: Explain a refused sign-in
+        if: failure() && (steps.precheck.outcome == 'failure' || steps.auth.outcome == 'failure')
+        run: bash tools/cek-kesehatan/cek-kesehatan.sh --auth-refused produksi

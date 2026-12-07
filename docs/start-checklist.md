@@ -54,11 +54,23 @@ In the Firebase console, in **each** project (practice first, then production):
 - [ ] **Part D**, send me: "Job 2 done", with the IDs and numbers (already known to me).
 - Never send a password, key or code. Never screenshot Part E or the code block in A5.
 
-## Stage 4. ⏸️ Health check (after stage 3)
+## Stage 4. Health check: one click in GitHub (after stage 3)
 
-1. I write a small GitHub workflow that only **reads** both projects (proves the connection works; changes nothing).
-2. GitHub shows the **Run workflow** button only for workflows on the repository's main branch. My work sits on a side branch, so I will ask your OK to open a **pull request**; you open it on GitHub and click **Merge pull request** (I explain each screen then).
-3. Then: github.com/shinx2ran/POS-INDO-HPL → **Actions** tab → "Cek kesehatan" (health check) → **Run workflow** → **Run workflow**. Takes about 2 minutes; I read the result.
+The workflow **Cek kesehatan** (health check) only **reads** your two projects. It changes nothing. It shows whether the connection from job 2 works and whether everything from Parts A to C is in place.
+
+- [ ] ⏸️ Wait for my message "Cek kesehatan is ready". (The button appears once I have put the workflow on the repository's main branch; on this repository that is the branch GitHub shows as default, so no pull request is needed.)
+- [ ] Open **github.com/shinx2ran/POS-INDO-HPL**, signed in as `shinx2ran`.
+- [ ] Click the **Actions** tab (above the files, next to "Pull requests").
+- [ ] In the left list, click **Cek kesehatan**.
+- [ ] On the right, click the grey **Run workflow** button. A small panel opens.
+- [ ] Leave "Use workflow from" as it is. Under "Which project to check (read-only)" pick **keduanya** (both; it is already selected).
+- [ ] Click the green **Run workflow** button in that panel.
+- [ ] After a few seconds a new line "Cek kesehatan: keduanya" appears (reload the page if not). Wait about 2 minutes until it shows a green tick or a red cross.
+- [ ] Click that line. Scroll down to the two tables, **latihan** and **produksi**. Send me a screenshot of both tables (they hold no password or key).
+
+If production says **Google refused the sign-in**: did you press **Re-run**? Google refuses re-runs on production. Press **Run workflow** again instead (the steps above). Never press Re-run on a production run.
+If the Actions tab asks you to enable workflows, or shows no "Cek kesehatan": stop and send me a screenshot.
+How to read the tables: `docs/notes/cek-kesehatan.md`.
 
 ## Stage 5. ⏸️ The database in Jakarta (when the code is ready, about mid-December)
 
