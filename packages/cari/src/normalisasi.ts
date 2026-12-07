@@ -115,13 +115,14 @@ export function buangNolDesimal(t: string): string {
 }
 
 /**
- * Index aliases of a plain number token (item side): `bentukAngka`, and outside codes the number
- * without leading zeros ("09" -> "9"; codes keep theirs, or "1" would find every "0001").
+ * Index aliases of a plain number token (item side): `bentukAngka`, and, for a measurement (a number
+ * followed by a unit word, `nolDepan`), the number without leading zeros ("09 mm" -> "9"). Codes and
+ * vendor codes keep their zeros, or "1" would find every "0001" and "HPL TH 001".
  */
-export function aliasAngka(t: string, kode = false): string[] {
+export function aliasAngka(t: string, nolDepan = false): string[] {
   if (adalahUkuran(t) || t.includes("/")) return [];
   const hasil = bentukAngka(t);
-  if (!kode && /^0\d/.test(t)) {
+  if (nolDepan && /^0\d/.test(t)) {
     const n = t.replace(/^0+(?=\d)/, "");
     if (!hasil.includes(n)) hasil.push(n);
   }
@@ -179,13 +180,17 @@ export function ukuranBersatuan(tokens: readonly Token[], i: number): { x: numbe
 
 /**
  * The index words of each token of a field: the token itself first, then its aliases
- * (`aliasUkuran`, `aliasAngka`; `kode` for the kode and Toqoo-code fields). A size written with
+ * (`aliasUkuran`, `aliasAngka`; `kode` for the kode and Toqoo-code fields, which never drop zeros). A size written with
  * units, "20cm x 4m" or "20 cm x 4 m", also gives the first number the alias "20x4" (and that size's
  * other-unit aliases), so a cashier typing "20x4" finds it; the lone "x" of such a size gives no
  * index word (an empty list), so typing "x" alone does not find every such item.
  */
 export function kataIndeks(tokens: readonly Token[], kode = false): string[][] {
-  const hasil = tokens.map((t) => [t.teks, ...(t.jenis === "angka" ? (adalahUkuran(t.teks) ? aliasUkuran(t.teks) : aliasAngka(t.teks, kode)) : [])]);
+  const satuanSesudah = (i: number): boolean => tokens[i + 1]?.jenis === "kata" && SATUAN_UKUR.has(tokens[i + 1]!.teks);
+  const hasil = tokens.map((t, i) => [
+    t.teks,
+    ...(t.jenis === "angka" ? (adalahUkuran(t.teks) ? aliasUkuran(t.teks) : aliasAngka(t.teks, !kode && satuanSesudah(i))) : []),
+  ]);
   for (let i = 0; i < tokens.length; i++) {
     const u = ukuranBersatuan(tokens, i);
     if (u === null) continue;

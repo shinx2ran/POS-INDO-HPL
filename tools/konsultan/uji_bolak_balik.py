@@ -21,7 +21,8 @@ Langkah:
     ("2 s/d 4", "nomor dua dan empat", teks yang tidak terbaca pasti), centang yang bertentangan
     dengan anggapan sementara, pilihan dicoret/dihapus/disorot, tanda ✅/✔️ dari ponsel, control
     dibuang dengan tab menjadi spasi, jawaban sebagai komentar Word, X/☒ di dalam kotak tanpa
-    diklik, w14:checkbox hilang (Word 2007), formulir versi lain, serta file .odt dan .doc.
+    diklik, w14:checkbox hilang (Word 2007), formulir versi lain (6 Desember, dan 7 Desember awal
+    yang masih punya tanggal per kelompok), serta file .odt dan .doc.
  6. PDF versi cetak: tanpa "Ketik di sini", petunjuk untuk tulisan tangan.
 Butuh: lxml (sudah terpasang bersama python-docx), LibreOffice (soffice).
 """
@@ -68,6 +69,10 @@ def sdt(doc, tag):
     r = doc.xpath("//w:sdt[w:sdtPr/w:tag/@w:val=$t]", namespaces=NS, t=tag)
     assert len(r) == 1, "tag %s ditemukan %d kali" % (tag, len(r))
     return r[0]
+
+
+def sdt_ada(doc, tag):
+    return any(x.get(W + "val") == tag for x in doc.iter(W + "tag"))
 
 
 def centang(doc, tag):
@@ -168,11 +173,22 @@ class Cek:
             print("  GAGAL  %s\n         harap: %r\n         nyata: %r" % (nama, harap, nyata))
 
 
-def baca(path, kosong=KOSONG):
+def baca(path, kosong=KOSONG, ambil_kosong_lama=baca_jawaban.kosong_7des_awal):
     data = json.load(open(os.path.join(DIR, "questions.json"), encoding="utf-8"))
     peta = baca_jawaban.Peta(data)
-    hasil = baca_jawaban.analisis(path, peta, baca_jawaban.baca_docx(kosong))
+    hasil = baca_jawaban.analisis_lengkap(path, peta, baca_jawaban.baca_docx(kosong), ambil_kosong_lama)
     return hasil, baca_jawaban.md(hasil, peta)
+
+
+def dari_git(ref, nama):
+    """Formulir kosong versi lama dari riwayat git (None kalau tidak tersedia)."""
+    r = subprocess.run(["git", "-C", DIR, "show", ref], capture_output=True)
+    if r.returncode != 0 or not r.stdout.startswith(b"PK"):
+        return None
+    os.makedirs(KASUS, exist_ok=True)
+    path = os.path.join(KASUS, nama)
+    open(path, "wb").write(r.stdout)
+    return path
 
 
 def soffice(args, cwd):
@@ -196,8 +212,6 @@ def main():
     doc = etree.fromstring(files["word/document.xml"])
     ketik(doc, "id_nama", "Kantor Konsultan Pajak Contoh")
     ketik(doc, "id_tanggal", "10 Desember 2026")
-    centang(doc, "id_kirim_A")
-    centang(doc, "id_kirim_B")
     centang(doc, "q01_setuju")                                   # 1: setuju
     centang(doc, "q02a_ya")                                      # 2: dijawab rinci
     ketik(doc, "q02a_tanggal", "1 Januari 2027")
@@ -240,7 +254,11 @@ def main():
     cek("mode baca", h["mode"], "kotak isian utuh")
     cek("nama konsultan", h["identitas"]["nama"], "Kantor Konsultan Pajak Contoh")
     cek("tanggal diisi", h["identitas"]["tanggal"], "10 Desember 2026")
-    cek("kelompok dicentang dikirim", h["identitas"]["kelompok_dikirim"], ["A", "B"])
+    cek("tidak ada lagi kotak 'kelompok yang dijawab' (seluruh formulir dijawab sekaligus)",
+        (h["identitas"]["kelompok_dikirim"], [t for t in baca_jawaban.Peta(json.load(open(os.path.join(DIR, "questions.json"),
+         encoding="utf-8"))).tag if t.startswith("id_kirim_") and sdt_ada(doc, t)]), ([], []))
+    cek("ringkasan tanpa baris 'kelompok yang dicentang'", "Kelompok yang dicentang" in teks, False)
+    cek("judul kelompok di ringkasan memakai topik", "## B. Peralihan ke CV" in teks and "paling lambat" not in teks, True)
     cek("pintasan kelompok B dipakai", h["kelompok"]["B"]["dipakai"], True)
     cek("pintasan B kecuali", h["kelompok"]["B"]["kecuali"], [11, 13])
     cek("pintasan kelompok lain tidak dipakai", [k for k, g in h["kelompok"].items() if g["dipakai"]], ["B"])
@@ -322,7 +340,7 @@ def main():
     cek("teks biasa: tebakan X nomor 7", b2(h2, "q07")["tebakan_centang"], ["q07_ya"])
     cek("teks biasa: jawaban nomor 15 ada di baris berubah", any("Nota retur" in x for x in b2(h2, "q15")["baris_berubah"]), True)
     cek("teks biasa: identitas dibaca dari tabel", (h2["identitas"]["nama"], h2["identitas"]["tanggal"], h2["identitas"]["kelompok_dikirim"]),
-        ("Kantor Konsultan Pajak Contoh", "10 Desember 2026", ["A", "B"]))
+        ("Kantor Konsultan Pajak Contoh", "10 Desember 2026", []))
     cek("teks biasa: pintasan kelompok B terbaca", (h2["kelompok"]["B"]["dipakai"], h2["kelompok"]["B"]["kecuali"]), (True, [11, 13]))
     cek("teks biasa: isian nomor 2 dibaca dari tabel", dict(b2(h2, "q02")["tebakan_isian"]), {
         "q02a_tanggal": "1 Januari 2027",
@@ -351,9 +369,14 @@ def main():
         t = subprocess.run(["pdftotext", pdf_cetak, "-"], capture_output=True, text=True).stdout
         cek("PDF cetak: tidak ada tulisan 'Ketik di sini'", t.count("Ketik di sini"), 0)
         cek("PDF cetak: petunjuk untuk tulisan tangan", "Beri tanda X" in t and "Klik kotak" not in t, True)
+        t1 = " ".join(t.split())
         cek("PDF cetak: nomor tiap kelompok (pertanyaan baru 26-29)",
-            [x in t for x in ("A (nomor 1–9)", "B (nomor 10–13 dan 26)", "C (nomor 14–17, 27 dan 28)",
-                              "D (nomor 18–21)", "E (nomor 22–25 dan 29)")], [True] * 5)
+            [("kelompok ini (nomor %s), kecuali nomor" % x) in t1 for x in (
+                "1–9", "10–13 dan 26", "14–17, 27 dan 28", "18–21", "22–25 dan 29")], [True] * 5)
+        cek("PDF cetak: tanpa tanggal per kelompok, minta seluruh formulir dijawab",
+            ("paling lambat" in t1.lower(), "Kelompok yang dijawab" in t1, "sesuai tanggalnya" in t1,
+             "Mohon semua nomor (1–29) dijawab, lalu formulir dikirim kembali sekaligus." in t1), (False, False, False, True))
+        cek("PDF cetak: nama aplikasi kasir lama tidak disebut", ("toqoo" in t1.lower(), "aplikasi kasir lama" in t1), (False, True))
         cek("PDF cetak: catatan perubahan di halaman pertama",
             "Perubahan sejak versi 6 Desember:" in subprocess.run(
                 ["pdftotext", "-l", "1", pdf_cetak, "-"], capture_output=True, text=True).stdout, True)
@@ -445,17 +468,17 @@ class Salinan:
 def kasus_pemeriksa(cek, terisi):
     # S1: jalur tercepat A dan B: hanya pintasan kelompok
     d = Salinan()
-    for t in ("id_kirim_A", "id_kirim_B", "grpA_setuju_semua", "grpB_setuju_semua"):
+    for t in ("grpA_setuju_semua", "grpB_setuju_semua"):
         centang(d.doc, t)
     h, _ = baca(d.simpan("S1-cepat-AB.docx"))
     cek("S1: 1-13 dan 26 setuju lewat pintasan", h["lewat_pintasan"], [str(n) for n in range(1, 14)] + ["26"])
     cek("S1: tidak ada peringatan", h["peringatan"], [])
     cek("S1: nota uji tanpa tanggapan = tidak ada keberatan", (h["blok"]["uji01jan"]["status"].startswith(
-        "belum ditanggapi; kalau sampai 28 Desember 2026"), h["tanpa_tanggapan"]),
+        "belum ditanggapi; tanpa tanggapan berarti tidak ada keberatan"), h["tanpa_tanggapan"]),
         (True, ["Pemberitahuan"]))
     cek("S1: bagian tidak tercakup anggapan dilaporkan", list(h["masih_terbuka"]), ["1", "2", "10", "11", "12", "26"])
     cek("S1: nomor 2 (b) dan (d) masih terbuka", h["masih_terbuka"]["2"],
-        ["(b) Toqoo selama Januari", "(d) Pajang terpisah"])
+        ["(b) Kasir lama selama Januari", "(d) Pajang terpisah"])
     # S2: isi kotak "kecuali nomor"
     for i, (isi, harap_kec, harap_ragu) in enumerate([
             ("2 s/d 4", [2, 3, 4], False), ("nomor dua dan empat", [2, 4], False),
@@ -564,7 +587,7 @@ def kasus_pemeriksa(cek, terisi):
     cek("S12: kotak itu ditandai untuk diperiksa", h["periksa_kotak"], ["3", "7", "9"])
     # S13: w14:checkbox hilang (Word 2007 membuang bagian w14 saat menyimpan)
     d = Salinan()
-    centang(d.doc, "id_kirim_A")
+    centang(d.doc, "grpC_setuju_semua")
     centang(d.doc, "q02a_ya")
     ketik(d.doc, "q02a_tanggal", "1 Januari 2027")
     n = 0
@@ -573,7 +596,7 @@ def kasus_pemeriksa(cek, terisi):
         n += 1
     h, _ = baca(d.simpan("S13-tanpa-w14.docx"))
     cek("S13: %d kotak tanpa w14 tetap dibaca sebagai kotak centang" % n, h["kotak_tanpa_w14"], n)
-    cek("S13: kelompok A terbaca dari simbol ☒", h["identitas"]["kelompok_dikirim"], ["A"])
+    cek("S13: pintasan kelompok C terbaca dari simbol ☒", h["kelompok"]["C"]["dipakai"], True)
     cek("S13: nomor 1 belum disentuh (☐ bukan jawaban)", h["blok"]["q01"]["status"], "belum disentuh")
     cek("S13: nomor 2 (a) Ya terbaca", (h["blok"]["q02"]["dicentang"], dict(h["blok"]["q02"]["isian"])),
         (["q02a_ya"], {"q02a_tanggal": "1 Januari 2027"}))
@@ -586,6 +609,58 @@ def kasus_pemeriksa(cek, terisi):
     cek("S14: versi formulir terbaca", h["versi_formulir"], "6 Desember 2026")
     cek("S14: peringatan versi berbeda", [x.split(".")[0] for x in h["peringatan"]],
         ["Formulir ini versi 6 Desember 2026, tetapi pembaca memakai data versi 7 Desember 2026"])
+    # S14b: formulir 6 Desember yang asli (dari riwayat git): hanya peringatan versi, tidak ada peringatan lain
+    lama6 = dari_git("07c00a9:docs/formulir-konsultan-pajak.docx", "kosong-6des.docx")
+    if lama6:
+        d = Salinan(lama6)
+        centang(d.doc, "id_kirim_A")
+        centang(d.doc, "q02a_ya")
+        h, teks = baca(d.simpan("S14b-6des-asli.docx"))
+        cek("S14b: 6 Desember asli: versi dan peringatan versi saja",
+            (h["versi_formulir"], [x.split(".")[0] for x in h["peringatan"]]),
+            ("6 Desember 2026", ["Formulir ini versi 6 Desember 2026, tetapi pembaca memakai data versi 7 Desember 2026"]))
+        cek("S14b: 6 Desember asli: kelompok A dan nomor 2 (a) terbaca",
+            (h["identitas"]["kelompok_dikirim"], h["blok"]["q02"]["dicentang"]), (["A"], ["q02a_ya"]))
+    else:
+        print("  info: formulir 6 Desember tidak ada di riwayat git; S14b dilewati")
+    # S15: formulir 7 Desember awal (tanggal per kelompok, nama aplikasi kasir lama), tag sama dengan versi ini
+    lama7 = dari_git(baca_jawaban.KOSONG_7DES_AWAL, "kosong-7des-awal.docx")
+    if lama7:
+        d = Salinan(lama7)
+        for t in ("id_kirim_A", "id_kirim_B", "grpB_setuju_semua", "q02a_ya", "q13b_konsep_dihapus"):
+            centang(d.doc, t)
+        ketik(d.doc, "grpB_kecuali", "13")
+        ketik(d.doc, "q02_catatan", "Dasar hukum menyusul.")
+        f7 = d.simpan("S15-7des-awal.docx")
+        h, teks = baca(f7)
+        cek("S15: 7 Desember awal: dibandingkan dengan formulir kosong versi itu, tanpa peringatan",
+            (bool(h.get("pembanding_kosong_versi")), h["peringatan"]), (True, []))
+        cek("S15: kelompok yang dicentang dikirim terbaca", h["identitas"]["kelompok_dikirim"], ["A", "B"])
+        cek("S15: tidak ada tulisan di luar kotak", (h["luar_kotak"], h["luar_kotak_lain"], h["tag_tak_dikenal"]), ([], [], []))
+        cek("S15: jawaban terbaca", (h["blok"]["q02"]["dicentang"], dict(h["blok"]["q02"]["isian"]),
+                                     h["blok"]["q13"]["dicentang"], h["kelompok"]["B"]["kecuali"]),
+            (["q02a_ya"], {"q02_catatan": "Dasar hukum menyusul."}, ["q13b_konsep_dihapus"], [13]))
+        cek("S15: setuju lewat pintasan B", h["lewat_pintasan"], ["10", "11", "12", "26"])
+        cek("S15: ringkasan menyebut kelompok yang dicentang", "Kelompok yang dicentang sebagai dijawab (formulir lama): A, B" in teks, True)
+        # tanpa riwayat git: jawaban tetap terbaca, dengan peringatan
+        h2, _ = baca(f7, ambil_kosong_lama=None)
+        cek("S15: tanpa formulir kosong lama: peringatan 7 Desember awal",
+            [x.split(".")[0] for x in h2["peringatan"]],
+            ["Formulir ini versi 7 Desember 2026 yang lebih awal (masih dengan tanggal per kelompok)"])
+        cek("S15: tanpa formulir kosong lama: centang dan isian sama",
+            all(h2["blok"][k]["dicentang"] == h["blok"][k]["dicentang"] and
+                dict(h2["blok"][k]["isian"]) == dict(h["blok"][k]["isian"]) for k in h["blok"]), True)
+        # teks biasa (control dibuang): judul "A. Paling lambat ..." tetap dikenali sebagai kelompok
+        d2 = etree.fromstring(open_bytes(f7))
+        buang_control(d2)
+        polos7 = os.path.join(KASUS, "S15-7des-awal-teks-biasa.docx")
+        simpan(buka(f7), d2, polos7)
+        h3, _ = baca(polos7)
+        cek("S15: teks biasa: pintasan B dan kelompok dikirim terbaca",
+            ((h3["kelompok"]["B"]["dipakai"], h3["kelompok"]["B"]["kecuali"]), h3["identitas"]["kelompok_dikirim"]),
+            ((True, [13]), ["A", "B"]))
+    else:
+        print("  info: formulir 7 Desember awal tidak ada di riwayat git; S15 dilewati")
     # .odt dan .doc: diubah dulu ke .docx dengan LibreOffice
     h0, _ = baca(terisi)
     for ext, filt in (("odt", "odt"), ("doc", "doc:MS Word 97")):

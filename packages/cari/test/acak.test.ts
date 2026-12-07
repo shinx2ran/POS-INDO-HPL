@@ -17,13 +17,22 @@ function osa(q: string, w: string): number {
   return Math.min(...d[m]!);
 }
 
+function kerangkaRef(w: string): string {
+  return w.replace(/[aiueo]/g, "").replace(/(.)\1+/g, "$1");
+}
+
 function tierRef(t: string, angka: boolean, w: string): number {
-  if (w === t) return TINGKAT.PERSIS;
+  if (w === t) return !angka && t.length === 1 ? TINGKAT.AWALAN : TINGKAT.PERSIS;
   if (w.startsWith(t)) return TINGKAT.AWALAN;
+  if (angka && /^0\d$/.test(t) && w.startsWith(`0.${t[1]}`)) return w === `0.${t[1]}` ? TINGKAT.PERSIS : TINGKAT.AWALAN;
   if (angka || /^\d/.test(w)) return 0;
   if (t.length >= 3 && w.includes(t)) return TINGKAT.SEBAGIAN;
   const k = batasSuntingan(t.length);
-  if (k > 0 && osa(t, w) <= k) return TINGKAT.MIRIP;
+  // A typo keeps the first letter, or swaps the first two (which uses one edit).
+  if (k > 0 && w[0] === t[0] && osa(t, w) <= k) return TINGKAT.MIRIP;
+  if (k > 0 && t[0] !== t[1] && w[0] === t[1] && osa(t[1]! + t[0]! + t.slice(2), w) <= k - 1) return TINGKAT.MIRIP;
+  // A word without vowels starts the consonant skeleton of a word with the same first letter.
+  if (t.length >= 2 && !/[aiueo]/.test(t) && w[0] === t[0] && kerangkaRef(w).startsWith(t)) return TINGKAT.MIRIP;
   return 0;
 }
 
@@ -35,7 +44,7 @@ function rujukan(items: readonly ItemCari[], q: string): Map<string, number> {
   for (const x of items) {
     const kataItem: { w: string; kode: boolean }[] = [];
     const tambah = (s: string, kode: boolean): void => {
-      for (const kata of kataIndeks(tokenkan(s))) for (const w of kata) kataItem.push({ w, kode });
+      for (const kata of kataIndeks(tokenkan(s), kode)) for (const w of kata) kataItem.push({ w, kode });
     };
     tambah(x.nama, false);
     tambah(x.kode, true);

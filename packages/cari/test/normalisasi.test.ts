@@ -98,11 +98,11 @@ describe("aliasUkuran", () => {
 });
 
 describe("kataIndeks", () => {
-  it("a size written with units gives the plain size as an alias of its first number", () => {
+  it("a size written with units gives the plain size as an alias of its first number; its lone x is not indexed", () => {
     const k = kataIndeks(tokenkan("Plafon 20cm x 4m"));
-    expect(k).toEqual([["plafon"], ["20", "20x4", "4"], ["cm"], ["x"], ["4"], ["m"]]);
+    expect(k).toEqual([["plafon"], ["20", "20x4"], ["cm"], [], ["4"], ["m"]]);
     expect(kataIndeks(tokenkan("Panel 20 x 290 cm"))[1]).toEqual(["20x290", "20", "290"]);
-    expect(kataIndeks(tokenkan("Panel 250 cm x 600 cm"))[1]).toEqual(["250", "250x600", "600", "2500x6000"]);
+    expect(kataIndeks(tokenkan("Panel 250 cm x 600 cm"))[1]).toEqual(["250", "250x600", "2500x6000"]);
   });
   it("words around an x are not a size", () => {
     expect(kataIndeks(tokenkan("Lem x Kuning")).flat()).toEqual(["lem", "x", "kuning"]);

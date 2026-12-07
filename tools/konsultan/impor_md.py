@@ -61,15 +61,18 @@ def urai(teks):
             kini["baris"].append(b)
     data["pembuka"] = paragraf(data["pembuka"])
     for bg in bagian:
-        m = re.match(r"^([A-Z])\. Paling lambat (.*)$", bg["judul"])
+        # judul kelompok: "A. <topik>" (versi lama: "A. Paling lambat <tanggal>")
+        m = re.match(r"^([A-Z])\. (.*)$", bg["judul"])
         if not m:
             butir = [b[2:] for b in bg["baris"] if b.startswith("- ")]
             lain = [b for b in bg["baris"] if b.strip() and not b.startswith("- ")]
             assert not lain, "bagian non-kelompok hanya boleh berisi butir: %r" % lain
             data["latar_belakang"] = {"judul": bg["judul"], "butir": butir}
             continue
-        kel = {"huruf": m.group(1), "judul": bg["judul"], "tenggat": m.group(2),
-               "tujuan": None, "blok": []}
+        kel = {"huruf": m.group(1), "judul": bg["judul"], "tujuan": None, "blok": []}
+        mt = re.match(r"^Paling lambat (.*)$", m.group(2))
+        if mt:   # halaman versi lama dengan tanggal per kelompok
+            kel = {"huruf": m.group(1), "judul": bg["judul"], "tenggat": mt.group(1), "tujuan": None, "blok": []}
         bs = bg["baris"]
         i = 0
         while i < len(bs):

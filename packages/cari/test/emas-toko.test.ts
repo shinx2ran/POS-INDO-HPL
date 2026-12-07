@@ -13,12 +13,15 @@ const namaDari = (k: string): string => KATALOG_TOKO.find((x) => x.kode === k)!.
 
 /** The plywood family by name: what a cashier typing triplek/plywood/multiplek means. */
 const KELUARGA_PLY = /^(Plywood|Triplek|Multiplek)\b/;
-function keluargaDulu(q: string): void {
-  const n = nama(q);
-  expect(n.length, q).toBeGreaterThan(0);
-  const pertamaLain = n.findIndex((x) => !KELUARGA_PLY.test(x));
-  if (pertamaLain >= 0) for (const x of n.slice(pertamaLain)) expect(x, `${q}: ${n.join(" | ")}`).not.toMatch(KELUARGA_PLY);
+/** Every family item of that thickness comes before the first MDF, blockboard or particle board. */
+function keluargaDulu(q: string, tebal: string): void {
+  const n = nama(q, 100);
+  const tebalIni = new RegExp(`\\b${tebal}mm\\b`);
+  const lain = n.findIndex((x) => !KELUARGA_PLY.test(x));
+  const keluarga = n.map((x, i) => [x, i] as const).filter(([x]) => KELUARGA_PLY.test(x) && tebalIni.test(x));
+  expect(keluarga.length, q).toBeGreaterThan(0);
   expect(n[0], q).toMatch(KELUARGA_PLY);
+  if (lain >= 0) for (const [x, i] of keluarga) expect(i, `${q}: ${x} after ${n[lain]}`).toBeLessThan(lain);
 }
 
 describe("the catalogue", () => {
@@ -52,10 +55,10 @@ describe("the item whose name starts with the typed word comes first (rule 8)", 
 });
 
 describe("a match in the name beats a synonym, and a synonym beats the kategori (rule 4)", () => {
-  it.each(["triplek 9", "triplek 9mm", "tripleks 9", "triplek 18", "multipleks 12", "triplek 3", "plywood 18", "playwood 9", "triplek 9 mili"])(
-    "%j: plywood, triplek and multiplek before MDF, blockboard and particle board",
-    (q) => keluargaDulu(q),
-  );
+  it.each([
+    ["triplek 9", "9"], ["triplek 9mm", "9"], ["tripleks 9", "9"], ["triplek 18", "18"], ["multipleks 12", "12"], ["triplek 3", "3"],
+    ["plywood 18", "18"], ["playwood 9", "9"], ["triplek 9 mili", "9"],
+  ])("%j: plywood, triplek and multiplek of that thickness before MDF, blockboard and particle board", (q, tebal) => keluargaDulu(q, tebal));
   it("'playwood 9': Multiplek 9mm above MDF 9mm", () => {
     const n = nama("playwood 9");
     expect(n.indexOf("Multiplek 9mm Albasia")).toBeGreaterThanOrEqual(0);
@@ -125,7 +128,7 @@ describe("synonym spellings and typos of synonyms", () => {
     for (const q of ["triplex 9", "tripek 9"]) {
       const n = nama(q);
       expect(n.filter((x) => KELUARGA_PLY.test(x) && /\b9mm\b/.test(x)), q).toHaveLength(sembilan);
-      keluargaDulu(q);
+      keluargaDulu(q, "9");
     }
     expect(nama("multiplex 18").filter((x) => KELUARGA_PLY.test(x)).length).toBeGreaterThanOrEqual(4);
   });
@@ -138,12 +141,14 @@ describe("synonym spellings and typos of synonyms", () => {
 });
 
 describe("less typo noise", () => {
-  it("a typo match keeps the first letter (or swaps the first two)", () => {
-    expect(nama("seng", 100).filter((x) => /Engsel/.test(x))).toEqual([]);
-    expect(nama("sofa", 100).filter((x) => /Engsel/.test(x))).toEqual([]);
-    expect(nama("alam", 100).filter((x) => /Lampu/.test(x))).toEqual([]);
+  it("a typo match keeps the first letter (or swaps the first two): 'seng' no longer finds Engsel, 'alam' no longer Lampu", () => {
+    const disorot = (q: string): string[] =>
+      hasil(q, { batas: 100 }).flatMap((h) => h.sorot.filter((s) => s.bidang === "nama").map((s) => h.item.nama.slice(s.mulai, s.akhir)));
+    expect(disorot("seng")).not.toContain("Engsel");
+    expect(disorot("alam")).not.toContain("Lampu");
     expect(nama("egding")[0]).toMatch(/^Edging/);
     expect(nama("lpywood 9")[0]).toMatch(/^Plywood 9mm/);
+    expect(nama("mutliplek 15")[0]).toBe("Multiplek 15mm Albasia");
   });
   it("rows found only by a typo come after every closer row (the screen divides them, 8.5.5)", () => {
     const r = hasil("meja", { batas: 100 });

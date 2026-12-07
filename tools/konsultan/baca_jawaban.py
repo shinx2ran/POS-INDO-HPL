@@ -24,7 +24,11 @@ Yang dibaca:
 - kotak "kecuali nomor" pada pintasan kelompok ("2 s/d 4", "nomor dua dan empat"); kalau isinya tidak
   bisa dibaca dengan pasti, pintasan tidak dipakai dan ditandai untuk diperiksa;
 - bagian yang tidak tercakup anggapan sementara dan belum dijawab, dan centang yang bertentangan
-  dengan anggapan sementara padahal "Setuju" atau pintasan kelompok dicentang.
+  dengan anggapan sementara padahal "Setuju" atau pintasan kelompok dicentang;
+- formulir versi lama: versi 6 Desember (diberi peringatan) dan versi 7 Desember yang lebih awal, yang
+  masih punya tanggal per kelompok dan kotak "Kelompok yang dijawab dalam pengiriman ini". Untuk
+  versi 7 Desember awal, formulir kosong versi itu diambil dari riwayat git (commit KOSONG_7DES_AWAL)
+  sebagai pembanding, karena nomor dan kotaknya sama tetapi beberapa kalimatnya sudah diubah.
 
 File .odt, .doc dan .rtf diubah dulu ke .docx dengan LibreOffice (soffice), kalau terpasang.
 
@@ -51,6 +55,10 @@ LABEL_BAHAS = "Perlu dibahas dulu (telepon atau bertemu)"
 TANDA_RE = re.compile("^[\\(\\[]?\\s*([xXvV\u2713\u2714\u221a\u2611\u2612\u25a0\u2717\u2718\u2705\u274e\U0001f5f9])\\s*[\\)\\]]?$")
 GLYPH_CENTANG = "\u2612\u2611\u2714\u2713\u25a0\u2717\u2718\u2705\u274e\U0001f5f9"   # ☒☑✔✓■✗✘✅❎🗹
 DIR = os.path.dirname(os.path.abspath(__file__))
+# Formulir kosong versi 7 Desember 2026 yang lebih awal (masih dengan tanggal per kelompok dan nama
+# aplikasi kasir lama), di riwayat git: pembanding untuk formulir terisi versi itu.
+KOSONG_7DES_AWAL = "c3354b5:docs/formulir-konsultan-pajak.docx"
+JUDUL_BERTENGGAT = re.compile(r"^([A-E])\. Paling lambat ")
 
 
 def bersih_md(s):
@@ -301,10 +309,11 @@ class Peta:
         for k in data["kelompok"]:
             hk = k["huruf"]
             nomor = [b["nomor"] for b in k["blok"] if b["jenis"] == "pertanyaan"]
-            self.kelompok[hk] = {"judul": k["judul"], "tenggat": k["tenggat"], "nomor": nomor}
+            self.kelompok[hk] = {"judul": k["judul"], "tenggat": k.get("tenggat"), "nomor": nomor}
             self.jangkar.append((k["judul"], "grp" + hk, True))
             self.tag["grp%s_setuju_semua" % hk] = ("grp" + hk, "cb", "Setuju dengan semua anggapan sementara di kelompok ini", None)
             self.tag["grp%s_kecuali" % hk] = ("grp" + hk, "tx", "Kecuali nomor", None)
+            # "Kelompok yang dijawab dalam pengiriman ini": hanya ada di formulir lama (tanggal per kelompok)
             self.tag["id_kirim_" + hk] = ("identitas", "cb", "Kelompok " + hk, None)
             for bl in k["blok"]:
                 j = bl["jawaban"]
@@ -372,10 +381,11 @@ def area_jangkar(peta, teks):
     for awal, area, persis in peta.jangkar:
         if (t == spasi(awal)) if persis else t.startswith(spasi(awal)):
             return area
+    # judul kelompok formulir lama ("A. Paling lambat ..."), juga saat dibaca dengan data versi baru
+    m = JUDUL_BERTENGGAT.match(t)
+    if m:
+        return "grp" + m.group(1)
     if not peta.data:
-        m = re.match(r"^([A-E])\. Paling lambat ", t)
-        if m:
-            return "grp" + m.group(1)
         m = re.match(r"^Jawaban nomor (\d{1,2})$", t)
         if m:
             return "q%02d" % int(m.group(1))
@@ -725,6 +735,45 @@ def kunci_butir(b):
     return b["tag"] if b["jenis"] == "isian" else b["opsi"][0]["tag"]
 
 
+def bertenggat(paras, ctl=None):
+    """Formulir versi lama dengan tanggal per kelompok: ada kotak id_kirim_* atau judul "A. Paling lambat ..."."""
+    if ctl is None:
+        ctl = [tk[1]["tag"] for p in paras for tk in p.token if tk[0] == "sdt" and tk[1]["tag"]]
+    if any((t or "").startswith("id_kirim_") for t in ctl):
+        return True
+    return any(JUDUL_BERTENGGAT.match(spasi(p.teks())) for p in paras)
+
+
+def kosong_7des_awal():
+    """Formulir kosong versi 7 Desember awal dari riwayat git; None kalau tidak tersedia."""
+    try:
+        r = subprocess.run(["git", "-C", DIR, "show", KOSONG_7DES_AWAL], capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0 or not r.stdout.startswith(b"PK"):
+        return None
+    fd, tmp = tempfile.mkstemp(suffix=".docx", prefix="kosong_7des_awal_")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(r.stdout)
+        return baca_docx(tmp)
+    except Exception:
+        return None
+    finally:
+        os.remove(tmp)
+
+
+def analisis_lengkap(path, peta, kosong_paras, ambil_kosong_lama=kosong_7des_awal):
+    """analisis(), lalu untuk formulir 7 Desember awal: baca ulang dengan formulir kosong versi itu."""
+    hasil = analisis(path, peta, kosong_paras)
+    if hasil.get("perlu_kosong_lama"):
+        lama = ambil_kosong_lama() if ambil_kosong_lama else None
+        if lama is not None:
+            hasil = analisis(path, peta, lama)
+            hasil["pembanding_kosong_versi"] = "7 Desember 2026 awal, dengan tanggal per kelompok (git %s)" % KOSONG_7DES_AWAL
+    return hasil
+
+
 def analisis(path, peta, kosong_paras):
     paras = beri_area(baca_docx(path), peta)
     hasil = OrderedDict()
@@ -893,7 +942,7 @@ def analisis(path, peta, kosong_paras):
         grp[hk] = {"dipakai": dipakai, "kecuali_teks": kec_teks, "kecuali": kecuali, "kecuali_masalah": masalah,
                    "kecuali_rentang": cat_rentang,
                    "ragu": bool(dipakai and masalah), "terbaca": c is not None, "dibaca_sebagai_teks": sebagai_teks,
-                   "tenggat": kinfo["tenggat"]}
+                   "judul": kinfo["judul"], "tenggat": kinfo["tenggat"]}
         if not dipakai and kec_teks:
             grp[hk]["catatan"] = "kotak 'kecuali nomor' diisi, tetapi kotak setuju-semua tidak dicentang"
         if dipakai and masalah:
@@ -1117,7 +1166,7 @@ def analisis(path, peta, kosong_paras):
             if hk in idn["kelompok_dikirim"] or hk in hasil["kelompok_berisi"]:
                 peringatan.append("%s%s diminta paling lambat %s (bersama kelompok %s), tetapi belum dijawab."
                                   % (info["nomor"], " (%s)" % b["sub"] if b.get("sub") else "",
-                                     peta.kelompok[hk]["tenggat"], hk))
+                                     peta.kelompok[hk]["tenggat"] or "-", hk))
     # versi formulir: formulir lama (mis. 6 Desember, 25 pertanyaan) harus dibaca dengan data dan formulir
     # kosong versi itu, karena nomor 25 (c) dihapus dan nomor 26-29 ditambah pada 7 Desember
     versi_data = ((peta.data or {}).get("formulir") or {}).get("diperbarui")
@@ -1128,6 +1177,17 @@ def analisis(path, peta, kosong_paras):
             versi_file = m.group(1)
             break
     hasil["versi_formulir"] = versi_file
+    # formulir 7 Desember awal: tanggal per kelompok, kotak "Kelompok yang dijawab dalam pengiriman ini"
+    data_bertenggat = any(k.get("tenggat") for k in (peta.data or {}).get("kelompok", []))
+    hasil["formulir_bertenggat"] = bertenggat(paras, ctl)
+    hasil["perlu_kosong_lama"] = bool(
+        hasil["formulir_bertenggat"] and not data_bertenggat and kosong_paras is not None
+        and not bertenggat(kosong_paras) and (versi_file is None or versi_file == versi_data))
+    if hasil["perlu_kosong_lama"]:
+        peringatan.append("Formulir ini versi %s yang lebih awal (masih dengan tanggal per kelompok). Nomor dan kotaknya "
+                          "sama, jadi jawabannya terbaca; tetapi beberapa kalimat formulir sudah diubah sesudahnya, "
+                          "sehingga kalimat lama bisa terbaca sebagai tulisan di luar kotak. Baca ulang dengan --kosong "
+                          "formulir kosong versi itu (git show %s)." % (versi_data or "7 Desember 2026", KOSONG_7DES_AWAL))
     if versi_data and versi_file and versi_file != versi_data:
         peringatan.append("Formulir ini versi %s, tetapi pembaca memakai data versi %s. Baca ulang dengan --data dan "
                           "--kosong dari versi %s (lihat riwayat git questions.json dan docs/formulir-konsultan-pajak.docx)."
@@ -1169,6 +1229,8 @@ def md(hasil, peta):
     if hasil.get("kotak_tanpa_w14"):
         L.append("- %d kotak centang kehilangan status Word (w14), mungkin disimpan dengan Word 2007 atau aplikasi "
                  "lain; centangnya dibaca dari simbol di dalam kotak." % hasil["kotak_tanpa_w14"])
+    if hasil.get("pembanding_kosong_versi"):
+        L.append("- Dibandingkan dengan formulir kosong versi %s." % hasil["pembanding_kosong_versi"])
     if not hasil["pembanding_kosong"]:
         L.append("- Formulir kosong tidak ditemukan: tulisan di luar kotak tidak bisa diperiksa (pakai `--kosong`).")
     idn = hasil["identitas"]
@@ -1176,7 +1238,10 @@ def md(hasil, peta):
         L.append("- Identitas dibaca dari tabel (kotak isian hilang); periksa ulang.")
     L.append("- Nama konsultan / kantor: %s" % (idn["nama"] or "(kosong)"))
     L.append("- Tanggal diisi: %s" % (idn["tanggal"] or "(kosong)"))
-    L.append("- Kelompok yang dicentang sebagai dijawab: %s" % (", ".join(idn["kelompok_dikirim"]) or "(tidak ada)"))
+    if hasil.get("formulir_bertenggat") or idn["kelompok_dikirim"]:
+        # hanya formulir lama punya kotak "Kelompok yang dijawab dalam pengiriman ini"
+        L.append("- Kelompok yang dicentang sebagai dijawab (formulir lama): %s"
+                 % (", ".join(idn["kelompok_dikirim"]) or "(tidak ada)"))
     L.append("- Kelompok yang berisi jawaban: %s" % (", ".join(hasil["kelompok_berisi"]) or "(tidak ada)"))
     L.append("")
     if hasil.get("peringatan"):
@@ -1245,7 +1310,7 @@ def md(hasil, peta):
         if r["kelompok"] != kini:
             kini = r["kelompok"]
             g = hasil["kelompok"].get(kini, {})
-            L.append("## Kelompok %s (paling lambat %s)" % (kini, g.get("tenggat", "?")))
+            L.append("## %s" % (g.get("judul") or "Kelompok %s" % kini))
             L.append("")
             if g.get("dipakai") and g.get("ragu"):
                 L.append("Pintasan kelompok: dicentang, tetapi **TIDAK dipakai** karena isi kotak kecuali tidak terbaca "
@@ -1408,7 +1473,7 @@ def main():
             except Exception as e:  # formulir kosong rusak: lanjut tanpa pembanding
                 print("Peringatan: formulir kosong tidak bisa dibaca: %s" % e, file=sys.stderr)
         try:
-            hasil = analisis(path, peta, kosong)
+            hasil = analisis_lengkap(path, peta, kosong)
         except Exception as e:  # jangan gagal total: cetak teks mentah dokumen, keluar dengan kode 1
             print("# Ringkasan jawaban konsultan pajak\n\nStruktur formulir tidak bisa dibaca (%s: %s). "
                   "Teks mentah dokumen:\n\n```text\n%s\n```" % (type(e).__name__, e, teks_mentah_darurat(path)))

@@ -256,12 +256,88 @@ describe("query words (kataKueri)", () => {
 });
 
 describe("a size written with units", () => {
-  it("'20x4' finds 'Plafon 20cm x 4m' and highlights the first number", () => {
+  it("'20x4' finds 'Plafon 20cm x 4m' and highlights the whole written size", () => {
     const x = it_("a", "Plafon 20cm x 4m", "A");
     const ix = buatIndeks([x, it_("b", "Plafon 20cm x 6m", "B")], { sinonim: [] });
     const r = cari(ix, "plafon 20x4");
     expect(nama(r)).toEqual(["Plafon 20cm x 4m"]);
-    expect(r.hasil[0]!.sorot.map((h) => x.nama.slice(h.mulai, h.akhir))).toEqual(["Plafon", "20"]);
+    expect(r.hasil[0]!.sorot.map((h) => x.nama.slice(h.mulai, h.akhir))).toEqual(["Plafon", "20cm x 4m"]);
+    // A number typed alone still highlights just that number.
+    expect(cari(ix, "plafon 20").hasil[0]!.sorot.map((h) => x.nama.slice(h.mulai, h.akhir))).toEqual(["Plafon", "20"]);
     expect(nama(cari(ix, "plafon 20 x 4 m"))).toEqual(["Plafon 20cm x 4m"]);
+  });
+});
+
+describe("numbers written differently (value-equal spellings, 8.5.3 normalisation 6)", () => {
+  const ix = buatIndeks(
+    [
+      it_("t", "Triplek 9 mm 1.220 x 2.440", "T"),
+      it_("l", "Lem 1.000 gr", "L"),
+      it_("h", "HPL Putih 1 mm", "H"),
+      it_("p", "Plywood 09 mm", "P"),
+      it_("e", "Edging 1,5 mm", "E"),
+      it_("f", "Paku Kayu 1/2 inch", "F"),
+    ],
+    { sinonim: [] },
+  );
+  it("a thousands point: '1.220 x 2.440' is found by 1220x2440, 122x244 and 1220; 'Lem 1.000 gr' by 1000", () => {
+    for (const q of ["1220x2440", "122x244", "122 x 244", "triplek 1220", "1.220"]) expect(nama(cari(ix, q)), q).toEqual(["Triplek 9 mm 1.220 x 2.440"]);
+    expect(nama(cari(ix, "lem 1000"))).toEqual(["Lem 1.000 gr"]);
+  });
+  it("trailing decimal zeros and leading zeros do not matter", () => {
+    for (const q of ["hpl 1,0", "hpl 1,00", "hpl 1.0", "hpl 1"]) expect(nama(cari(ix, q)), q).toEqual(["HPL Putih 1 mm"]);
+    expect(nama(cari(ix, "plywood 9"))).toEqual(["Plywood 09 mm"]);
+    for (const q of ["edging 1,50", "edging 1.5", "edging 1,5"]) expect(nama(cari(ix, q)), q).toEqual(["Edging 1,5 mm"]);
+    expect(kataKueri("1,50 6x1,0").map((k) => k.teks)).toEqual(["1.5", "6x1"]);
+  });
+  it("a fraction is one number: '1/2' finds 1/2 and '1' is its prefix", () => {
+    expect(nama(cari(ix, "paku 1/2"))).toEqual(["Paku Kayu 1/2 inch"]);
+    expect(nama(cari(ix, "paku 2"))).toEqual([]);
+    expect(nama(cari(ix, "paku 1"))).toEqual(["Paku Kayu 1/2 inch"]);
+  });
+  it("leading zeros of a code are kept: '1' does not find code 0001", () => {
+    const ix2 = buatIndeks([it_("a", "Lem Kuning", "LEM-0001"), it_("b", "Lem Kuning 1 kg", "LEM-0002")], { sinonim: [] });
+    expect(nama(cari(ix2, "lem 1"))).toEqual(["Lem Kuning 1 kg"]);
+  });
+});
+
+describe("options and input the caller may get wrong", () => {
+  const ix = buatIndeks([it_("a", "Lem Kuning", "L1"), it_("b", "Lem Putih", "L2"), it_("constructor", "Lem Kayu", "L3")], { sinonim: [] });
+  it("batas NaN or not a number falls back to 30; Infinity means every match", () => {
+    expect(cari(ix, "lem", { batas: Number.NaN }).hasil).toHaveLength(3);
+    expect(cari(ix, "lem", { batas: "2" as unknown as number }).hasil).toHaveLength(3);
+    expect(cari(ix, "lem", { batas: Number.POSITIVE_INFINITY }).hasil).toHaveLength(3);
+    expect(cari(ix, "lem", { batas: -4 }).hasil).toHaveLength(0);
+  });
+  it("a use count that is NaN, a string or inherited counts as 0, and the item stays in the list", () => {
+    const frek = { a: Number.NaN, b: "7" as unknown as number };
+    expect(nama(cari(ix, "lem", { frekuensi: frek }))).toEqual(["Lem Kayu", "Lem Kuning", "Lem Putih"]);
+    expect(nama(cari(ix, "lem", { frekuensi: {} }))).toEqual(["Lem Kayu", "Lem Kuning", "Lem Putih"]);
+    expect(nama(cari(ix, "lem", { frekuensi: { b: 3 } }))[0]).toBe("Lem Putih");
+  });
+  it("a repeated item id is refused (one ItemCari per barangId, 8.5.1)", () => {
+    expect(() => buatIndeks([it_("a", "Lem", "L1"), it_("a", "Lem 2", "L2")])).toThrow(RangeError);
+  });
+  it("the last tie-break is the id, so the order never depends on the input order", () => {
+    const dua = [it_("z", "HPL Putih", "HPL-01"), it_("y", "HPL Putih", "HPL01"), it_("x", "HPL Putih", "hpl 01")];
+    const urutan = new Set<string>();
+    for (const susun of [dua, [...dua].reverse(), [dua[1]!, dua[2]!, dua[0]!]]) urutan.add(cari(buatIndeks(susun), "hpl putih").hasil.map((h) => h.item.id).join());
+    expect([...urutan]).toEqual(["x,y,z"]);
+  });
+  it("text with no letter or digit counts as empty", () => {
+    for (const q of ["😀", "(", "*", "?", " - "]) expect(cari(ix, q, { favorit: ["b"] }).hasil.map((h) => h.item.id), q).toEqual(["b"]);
+  });
+});
+
+describe("large limits", () => {
+  const items = Array.from({ length: 300 }, (_, i) => it_(`i${i}`, `Lem Nomor ${i % 37} Jenis ${i}`, `K${i}`));
+  const ix = buatIndeks(items, { sinonim: [] });
+  it("a limit above 64 (full sort) gives the head of the unlimited list, and highlights agree", () => {
+    const semua = cari(ix, "lem 1", { batas: Number.POSITIVE_INFINITY }).hasil;
+    for (const batas of [10, 64, 65, 100]) {
+      const r = cari(ix, "lem 1", { batas }).hasil;
+      expect(r.map((h) => h.item.id), String(batas)).toEqual(semua.slice(0, batas).map((h) => h.item.id));
+      expect(r.map((h) => h.sorot)).toEqual(semua.slice(0, batas).map((h) => h.sorot));
+    }
   });
 });

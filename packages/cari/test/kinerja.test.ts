@@ -1,7 +1,7 @@
 // Performance budget and the size of the device copy (spec 8.5.6, 8.5.1, 10.5).
 //
 // Method: every query below is "typed" one character at a time, and every prefix is one search,
-// as on the counter (no debounce). Each pass builds a fresh index (not timed), so the per-word
+// as on the counter (no debounce); the highlights of every returned row are read inside the timing. Each pass builds a fresh index (not timed), so the per-word
 // cache starts empty, then types all queries with 10 favourites, 30 recents and 100 use counts.
 // One warm-up pass, then 3 measured passes; per-keystroke times from performance.now().
 // The budget asserted here is generous for CI (p95 < 15 ms); the numbers are printed.
@@ -46,8 +46,11 @@ function ukur(jumlah: number): { cari: Ukur; indeksMs: number; kosakata: number 
         const teks = q.slice(0, n);
         const a = performance.now();
         const r = cari(ix, teks, { favorit, terbaru, frekuensi, batas: 30 });
+        // The screen draws every returned row with its highlights (computed on first read).
+        let bagian = 0;
+        for (const h of r.hasil) bagian += h.sorot.length;
         const b = performance.now();
-        if (r.hasil.length < 0) throw new Error("unreachable");
+        if (bagian < 0) throw new Error("unreachable");
         if (lintas > 0) waktu.push(b - a);
       }
     }

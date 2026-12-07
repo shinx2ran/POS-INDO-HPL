@@ -270,7 +270,6 @@ function tabelJawaban(bl) {
     const lab = (kn) => {
       const a = [p(labelSub(b), { keepNext: kn, spacing: { after: 0 } })];
       if (b.terbuka && !dalamJudulTerbuka) a.push(tandaTerbuka(kn));
-      if (b.tenggat) a.push(p(b.tenggat, { keepNext: kn, spacing: { before: 40, after: 0 }, run: { bold: true, color: C.merah } }));
       return a;
     };
     if (b.jenis === 'pilihan') {
@@ -379,6 +378,9 @@ function nomorKelompok(k) {
   }
   return bagian.length > 1 ? `${bagian.slice(0, -1).join(', ')} dan ${bagian[bagian.length - 1]}` : bagian[0];
 }
+function nomorTerakhir() {
+  return Math.max(...DATA.kelompok.flatMap((k) => k.blok.filter((b) => b.jenis === 'pertanyaan').map((b) => b.nomor)));
+}
 function bagianAwal() {
   const out = [];
   out.push(new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun(FORM.judul)] }));
@@ -409,18 +411,16 @@ function bagianAwal() {
     kotakAbu('id_nama', 'Identitas: nama konsultan / kantor', IR, true)], { min: 640 }));
   rows.push(row([cell([p('Tanggal diisi', { keepNext: true, spacing: { after: 0 } })], { width: IL }),
     kotakAbu('id_tanggal', 'Identitas: tanggal diisi', IR, true)], { min: 640 }));
-  const opsi = DATA.kelompok.map((k) => ({
-    tag: 'id_kirim_' + k.huruf,
-    label: `${k.huruf} (nomor ${nomorKelompok(k)}): paling lambat ${k.tenggat}`,
-  }));
-  rows.push(row([cell([p('Kelompok yang dijawab dalam pengiriman ini', { keepNext: true, spacing: { after: 0 } })], { width: IL }),
-    cell(opsi.map((o, i) => new Paragraph({ spacing: { after: i === opsi.length - 1 ? 0 : 30 },
-      children: [kotakCentang(o.tag, 'Dikirim: kelompok ' + o.tag.slice(-1)), new TextRun(' ' + o.label)] })), { width: IR })]));
+  // Formulir ini dijawab seluruhnya sekaligus: tidak ada lagi daftar "kelompok yang dijawab" dengan
+  // tanggal per kelompok (formulir lama memakai tag id_kirim_A..E; pembaca tetap mengenalinya).
   out.push(table(rows, [IL, IR]));
   out.push(new Paragraph({ spacing: { after: 160 }, children: [] }));
 
   // cara mengisi
   const singkat = 'Cukup jawaban singkat: ya/tidak, tanggal, atau satu-dua kalimat, beserta dasar hukumnya bila ada.';
+  const semua = `Mohon semua nomor (1–${nomorTerakhir()}) dijawab, lalu formulir dikirim kembali sekaligus. `
+    + 'Kalau ada nomor yang perlu dibicarakan dulu, centang “Perlu dibahas dulu (telepon atau bertemu)” di nomor itu, '
+    + 'lalu lanjutkan ke nomor berikutnya.';
   const setuju = 'Kalau Bapak/Ibu setuju dengan anggapan sementara, cukup centang “Setuju dengan anggapan sementara”. '
     + 'Di bawah judul setiap kelompok juga ada kotak untuk menyetujui semua anggapan di kelompok itu sekaligus. '
     + `Centang itu hanya menyetujui isi anggapan sementara; baris bertanda “${TANDA_TERBUKA.split(';')[0]}” mohon tetap dijawab.`;
@@ -430,7 +430,7 @@ function bagianAwal() {
     'Tulis jawaban di kotak abu-abu. Kalau tempatnya kurang, lanjutkan di kertas lain dengan menyebut nomor pertanyaannya.',
     singkat,
     setuju,
-    'Kelompok boleh dijawab dan dikirim terpisah, sesuai tanggalnya. Mohon tandai kelompok yang dijawab pada kotak di atas.',
+    semua,
     'Foto atau pindai semua halaman yang sudah diisi, lalu kirim kembali ke pemilik toko lewat WhatsApp atau surel (e-mail).',
   ] : [
     'Kalau file ini dibuka dari WhatsApp atau surel (e-mail) dan muncul pita kuning “Tampilan Terproteksi” (Protected View), '
@@ -441,10 +441,8 @@ function bagianAwal() {
       + 'dengan sendirinya mengikuti panjang tulisan.',
     singkat,
     setuju,
-    'Kelompok boleh dijawab dan dikirim terpisah, sesuai tanggalnya. Mohon centang kelompok yang dijawab pada kotak di atas. '
-      + 'Untuk kiriman berikutnya, lanjutkan di file yang sama.',
-    `Kirim kembali file ini ke pemilik toko lewat WhatsApp atau surel (e-mail), dengan nama file yang sama ditambah huruf `
-      + `semua kelompok yang sudah dijawab, misalnya ${FORM.nama_file}-A.docx, lalu ${FORM.nama_file}-AB.docx.`,
+    semua,
+    'Simpan file ini, lalu kirim kembali ke pemilik toko lewat WhatsApp atau surel (e-mail).',
     'Formulir ini juga boleh dicetak, diisi dengan tulisan tangan, lalu difoto atau dipindai dan dikirim kembali ke pemilik toko.',
   ];
   const caraIsi = [new Paragraph({ keepNext: true, spacing: { after: 80 }, children: [new TextRun({ text: 'Cara mengisi', bold: true, color: C.biru, size: 24 })] })];
@@ -468,18 +466,6 @@ function bagianKelompok(k) {
   const out = [];
   out.push(new Paragraph({ heading: HeadingLevel.HEADING_1, pageBreakBefore: true, children: [new TextRun(k.judul)] }));
   if (k.tujuan) for (const ln of k.tujuan.split('\n')) out.push(p(ln, { keepNext: true, run: { italics: true } }));
-  // pengingat bagian lain yang tenggatnya jatuh di kelompok ini (butir dengan "tenggat"; saat ini tidak ada)
-  for (const k2 of DATA.kelompok) {
-    if (k2 === k) continue;
-    for (const bl of k2.blok) {
-      for (const b of (bl.jawaban && bl.jawaban.butir) || []) {
-        if (b.tenggat && b.tenggat.includes(k.tenggat)) {
-          out.push(p(`Catatan: bagian (${b.sub}) pertanyaan ${bl.nomor} (kelompok ${k2.huruf}), ${b.ringkas}, `
-            + `mohon dijawab paling lambat ${k.tenggat}, kalau memungkinkan.`, { keepNext: true, run: { color: C.merah } }));
-        }
-      }
-    }
-  }
   const kiri = [new Paragraph({ keepNext: true, spacing: { after: 0 }, children: [
     kotakCentang(`grp${k.huruf}_setuju_semua`, `Kelompok ${k.huruf}: setuju dengan semua anggapan sementara`),
     new TextRun({ text: ` Saya setuju dengan semua anggapan sementara di kelompok ini (nomor ${nomorKelompok(k)}), kecuali nomor:`, bold: true }),
