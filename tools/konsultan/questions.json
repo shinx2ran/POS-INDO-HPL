@@ -9,27 +9,27 @@
   "judul": "Pertanyaan untuk konsultan pajak",
   "pembuka": [
     "Disiapkan 5 Desember 2026 (diperbarui 7 Desember 2026) oleh pembuat aplikasi kasir baru Toko Indo HPL, atas permintaan pemilik toko. Halaman ini berdiri sendiri dan boleh diteruskan apa adanya. \"Saya\" di halaman ini berarti pembuat aplikasi; \"kami\" berarti pemilik toko dan pembuat aplikasi.",
-    "**Perubahan sejak versi 6 Desember:** Nomor 1-25 tetap memakai nomor yang sama. Kalau versi 6 Desember sudah dijawab, jawaban itu tetap dipakai, kecuali nomor 1 dan 6: mohon dilihat lagi. Nomor 1 punya pertanyaan baru, dan anggapan sementaranya sekarang \"mulai tanggal pengukuhan PKP CV\". Nomor 6: tulisan \"Harga sudah termasuk PPN\" di buku nota kertas. Nomor 25: bagian tentang penyimpanan data di luar Indonesia dihapus. Pertanyaan baru: nomor 26 (kelompok B), 27 dan 28 (kelompok C), dan 29 (kelompok E). Tidak ada lagi tanggal per kelompok: mohon seluruh formulir dijawab sekaligus. Aplikasi kasir yang dipakai toko sekarang disebut \"aplikasi kasir lama\".",
+    "**Perubahan sejak versi 6 Desember:** Nomor 1–25 tetap memakai nomor yang sama. Kalau versi 6 Desember sudah dijawab, jawaban itu tetap dipakai; cukup jawab lagi nomor 1 dan 6, serta nomor baru 26–29. Nomor 1 punya pertanyaan baru, dan anggapan sementaranya sekarang \"mulai tanggal pengukuhan PKP CV\". Nomor 6: tulisan \"Harga sudah termasuk PPN\" di buku nota kertas. Nomor 25: bagian tentang penyimpanan data di luar Indonesia dihapus. Pertanyaan baru: nomor 26 (kelompok B), 27 dan 28 (kelompok C), dan 29 (kelompok E). Tidak ada lagi tanggal per kelompok: mohon seluruh formulir dijawab sekaligus. Aplikasi kasir yang dipakai toko sekarang di formulir ini disebut \"aplikasi kasir lama\". Kalau sudah menerima formulir 7 Desember yang masih memuat tanggal per kelompok, mohon pakai formulir ini saja; nomor dan pertanyaannya sama.",
     "**Cara menjawab:** mohon semua nomor dijawab, lalu dikirim kembali ke pemilik toko sekaligus. Cukup jawaban singkat di bawah tiap nomor (ya/tidak, tanggal, atau satu-dua kalimat). Kalau setuju dengan anggapan sementara, cukup tulis \"setuju\"."
   ],
   "latar_belakang": {
     "judul": "Latar belakang singkat",
     "butir": [
-      "Mulai Januari 2027 toko pindah ke badan baru, **CV Indo HPL Kencana Pura**. Akta, NPWP dan pengukuhan PKP CV masih dalam proses. Setelah dikukuhkan sebagai PKP, CV memungut PPN (lihat pertanyaan 1).",
+      "Sampai 31 Desember 2026 toko utama masih berjualan atas NPWP pribadi pemilik; di formulir ini disebut \"toko lama\". Mulai Januari 2027 toko pindah ke badan baru, **CV Indo HPL Kencana Pura**. Akta, NPWP dan pengukuhan PKP CV masih dalam proses. Setelah dikukuhkan sebagai PKP, CV memungut PPN (lihat pertanyaan 1).",
       "Ada toko kedua atas NPWP pribadi pemilik. Toko ini hanya menjual barang dari supplier non-PKP (wall panel dan plafon PVC). Rencananya non-PKP, nota tanpa PPN.",
       "Toko sekarang memakai aplikasi kasir lain (selanjutnya disebut \"aplikasi kasir lama\"). Aplikasi kasir baru menggantikannya mulai Januari 2027: satu aplikasi untuk kedua toko, dengan dua pembukuan terpisah (CV dan NPWP pribadi pemilik).",
       "Setelah CV menjadi PKP, semua harga di rak dan di nota CV **sudah termasuk PPN**. PPN dihitung 12% x 11/12 x Harga Jual, yaitu harga sebelum PPN (PMK 131/2024).",
       "Ada dua jenis nota di aplikasi. **Nota eceran**: untuk konsumen akhir, tanpa identitas pembeli, berfungsi sebagai faktur pajak eceran dan dilaporkan digunggung. **Nota Faktur pajak**: untuk pembeli yang perlu faktur pajak; toko tetap mencetak nota, dan faktur pajaknya dibuat di Coretax dengan identitas pembeli.",
-      "**Koreksi** berarti nota yang salah diganti dengan nota baru, disebut **nota pengganti** (nota lama tetap tersimpan dengan status \"diganti\"). **Pembatalan** berarti penjualan batal seluruhnya.",
+      "**Koreksi** berarti nota yang salah diganti dengan nota baru, disebut **nota pengganti** (nota yang salah tetap tersimpan dengan status \"diganti\"). **Pembatalan** berarti penjualan batal seluruhnya.",
       "Nota yang sudah disimpan **tidak bisa diubah atau dihapus**. Karena itu aturan hitung harus sudah benar sejak nota pertama.",
-      "Selama belum ada jawaban, aplikasi memakai \"anggapan sementara\" yang tertulis di bawah tiap pertanyaan. Anggapan itu bisa diubah lewat pengaturan aplikasi, tetapi nota yang sudah tercetak tidak ikut berubah.",
+      "Selama belum ada jawaban, aplikasi memakai \"anggapan sementara\" yang tertulis di bawah tiap pertanyaan. Anggapan itu bisa diubah lewat pengaturan aplikasi, tetapi nota yang sudah tercetak tidak ikut berubah; karena itu mohon semua nomor tetap dijawab.",
       "Keterangan pembuat aplikasi tentang Coretax (format file impor faktur dan urutan hitungnya) berasal dari sumber sekunder, bukan langsung dari DJP. Mohon dikoreksi kalau ada yang keliru."
     ]
   },
   "kelompok": [
     {
       "huruf": "A",
-      "judul": "A. Nota dan PPN penjualan sejak hari pertama",
+      "judul": "A. Status PKP dan nota penjualan sejak hari pertama",
       "tujuan": "Jawaban kelompok ini menentukan apa yang tercetak di nota pada hari pertama jualan.",
       "blok": [
         {
@@ -85,10 +85,10 @@
           "judul": "Omzet usaha pribadi pemilik melewati Rp 4,8 miliar pada 2026 (sekitar pertengahan September). Apakah NPWP pribadi wajib dikukuhkan sebagai PKP mulai 2027, walaupun toko utama pindah ke CV dan yang tersisa hanya toko kedua (kira-kira 11% dari omzet sekarang)?",
           "isi": [
             "Kalau ya, toko kedua juga memungut PPN.",
-            "Salah satu pilihan kami: selama Januari 2027 toko kedua masih berjualan dengan aplikasi kasir lama dan nota lama (atas nama toko lama, tanpa PPN), lalu pindah ke aplikasi baru pada 1 Februari 2027. Apakah itu boleh?",
+            "Salah satu pilihan kami: selama Januari 2027 toko kedua masih berjualan dengan aplikasi kasir lama dan nota atas nama toko lama (tanpa PPN), lalu pindah ke aplikasi baru pada 1 Februari 2027. Apakah itu boleh?",
             "Mulai 1 Februari 2027 barang toko kedua dijual di kasir yang sama dengan barang CV. Setiap barang hanya milik satu pihak; tidak ada barang yang dijual oleh keduanya. Kalau satu pembeli membeli barang CV dan barang toko kedua sekaligus, aplikasi membuat dua nota: nota CV dengan PPN dan nota toko kedua tanpa PPN, masing-masing dengan nama penjual, nomor dan pembayaran sendiri (tunai ke laci masing-masing, transfer ke rekening masing-masing). Laporan dan file pajak CV hanya berisi nota CV. Apakah cara ini boleh? Apakah barang toko kedua perlu dipajang terpisah di dalam toko?"
           ],
-          "anggapan": "toko kedua non-PKP, nota tanpa PPN; satu keranjang belanja menjadi dua nota.",
+          "anggapan": "toko kedua non-PKP, nota tanpa PPN; satu pembelian yang berisi barang CV dan barang toko kedua dibuat menjadi dua nota.",
           "jawaban": {
             "prefix": "q02",
             "setuju": true,
@@ -124,7 +124,7 @@
               },
               {
                 "jenis": "pilihan",
-                "label": "Selama Januari 2027 toko kedua masih berjualan dengan aplikasi kasir lama dan nota lama, lalu pindah ke aplikasi baru pada 1 Februari 2027",
+                "label": "Selama Januari 2027 toko kedua masih berjualan dengan aplikasi kasir lama dan nota atas nama toko lama, lalu pindah ke aplikasi baru pada 1 Februari 2027",
                 "tunggal": true,
                 "opsi": [
                   {
@@ -142,7 +142,7 @@
               },
               {
                 "jenis": "pilihan",
-                "label": "Satu keranjang belanja menjadi dua nota (nama penjual, nomor dan pembayaran masing-masing); laporan dan file pajak CV hanya berisi nota CV",
+                "label": "Satu pembelian berisi barang CV dan barang toko kedua dibuat menjadi dua nota (nama penjual, nomor dan pembayaran masing-masing); laporan dan file pajak CV hanya berisi nota CV",
                 "tunggal": true,
                 "opsi": [
                   {
@@ -238,7 +238,7 @@
           "isi": [
             "Kira-kira 1 dari 10 nilai rupiah tidak bisa memenuhi semua rumus sekaligus dalam rupiah bulat. Contoh nilai Rp 5.000:",
             "",
-            "| | Cara A: dihitung dari total | Cara B: urutan Coretax |",
+            "| | Cara A: dihitung dari total | Cara B: urutan hitung Coretax |",
             "|---|---|---|",
             "| Harga jual | 5.000 - 495 = 4.505 | 5.000 x 100/111 = 4.505 |",
             "| DPP nilai lain (11/12) | 4.130 | 4.130 |",
@@ -269,7 +269,7 @@
                   },
                   {
                     "tag": "q04_cara_b",
-                    "label": "Cara B: urutan Coretax"
+                    "label": "Cara B: urutan hitung Coretax"
                   },
                   {
                     "tag": "q04_cara_lain",
@@ -387,7 +387,7 @@
           "isi": [
             "Usulan pola nomor: awalan per toko, lalu tahun-bulan-tanggal, lalu nomor urut harian, misalnya `INV-270102-014`. Nomor urut mulai lagi dari 001 setiap hari.",
             "Nota pengganti (nota baru hasil koreksi) memakai nomor lama ditambah `-K`, tetapi bertanggal hari koreksi dibuat, yang bisa jatuh di bulan berikutnya. Apakah itu boleh, atau nota pengganti harus memakai nomor baru dari tanggalnya sendiri?",
-            "Buku nota kertas (dipakai saat internet mati) punya seri nomor cetak sendiri. Buku itu dicetak, atau dicap, dengan nama, alamat dan NPWP CV. Tulisan \"Harga sudah termasuk PPN\" hanya ikut dicetak kalau, saat buku dipesan, sudah pasti CV menjadi PKP sejak hari pertama jualan. Kalau tidak, tulisan itu dicap pada lembar yang dipakai mulai tanggal pengukuhan PKP CV. Apakah itu cukup sebagai faktur pajak eceran, dan bolehkah memakai cap?",
+            "Buku nota kertas (dipakai saat internet mati) punya seri nomor cetak sendiri. Buku itu dicetak, atau dicap, dengan nama, alamat dan NPWP CV. Kalau pada waktu buku nota dipesan sudah pasti CV menjadi PKP sejak hari pertama jualan, tulisan \"Harga sudah termasuk PPN\" ikut dicetak. Kalau belum pasti, tulisan itu dicap pada lembar yang dipakai mulai tanggal pengukuhan PKP CV. Apakah itu cukup sebagai faktur pajak eceran, dan bolehkah memakai cap?",
             "Apakah pola nomor ini, dan isi nota (nama, alamat, NPWP penjual, barang, harga, potongan, PPN, kode, nomor seri, tanggal), sudah memenuhi PER-11/PJ/2025 beserta perubahannya?"
           ],
           "anggapan": "dipakai seperti usulan.",
@@ -609,7 +609,7 @@
     },
     {
       "huruf": "B",
-      "judul": "B. Peralihan ke CV, uji impor ke Coretax, dan awal masa PKP",
+      "judul": "B. Peralihan ke CV, uji konverter DJP, dan tanggal mulai PKP",
       "tujuan": "Jawaban kelompok ini menentukan data awal yang dimasukkan ke aplikasi pada 1 Januari 2027 (stok, piutang) dan aturan hitung yang dipakai untuk nota mulai 3 Januari 2027; aturan hitung itu tersimpan bersama setiap nota dan tidak berubah lagi. Nomor 26 penting karena tanggal pengukuhan PKP CV mungkin baru diketahui setelah CV mulai berjualan.",
       "blok": [
         {
@@ -617,9 +617,9 @@
           "nomor": 10,
           "judul": "Stok yang ada sekarang: masuk ke CV dengan cara apa (setoran modal berupa barang atau penjualan), dengan nilai berapa, dan dengan dokumen apa?",
           "isi": [
-            "Stok ini dibeli tanpa faktur pajak. Harga Modal yang tercatat di aplikasi kasir lama sudah termasuk ongkos angkut."
+            "Stok ini dibeli tanpa faktur pajak. Harga modal yang tercatat di aplikasi kasir lama sudah termasuk ongkos angkut."
           ],
-          "anggapan": "dihitung fisik 31 Desember 2026 dengan Harga Modal dari aplikasi kasir lama. Aplikasi baru mencetak daftar stok awal per toko (jumlah x harga modal, total) untuk ditandatangani.",
+          "anggapan": "dihitung fisik 31 Desember 2026 dengan harga modal dari aplikasi kasir lama. Aplikasi baru mencetak daftar stok awal per toko (jumlah x harga modal, total) untuk ditandatangani.",
           "jawaban": {
             "prefix": "q10",
             "setuju": true,
@@ -774,7 +774,7 @@
           "nomor": 13,
           "judul": "Uji konverter DJP.",
           "isi": [
-            "Pemilik toko akan meneruskan satu file Excel contoh (format template Faktur Keluaran DJP untuk impor ke Coretax) berisi dua baris senilai Rp 5.000: satu dengan PPN 495 (Cara A), satu dengan PPN 496 (Cara B). Mohon:",
+            "Pemilik toko mengirim satu file Excel contoh (format template Faktur Keluaran DJP untuk impor ke Coretax) berisi dua baris senilai Rp 5.000: satu dengan PPN 495 (Cara A), satu dengan PPN 496 (Cara B). Kalau file itu belum diterima saat mengisi formulir ini, mohon diminta ke pemilik toko. Mohon:",
             "(a) jalankan file itu di konverter Excel-ke-XML milik DJP (program Windows) dan kabari apakah konverter menolak atau mengubah salah satu baris;",
             "(b) kalau akun Coretax CV sudah aktif, impor file XML hasil konverter ke Coretax CV dan simpan sebagai draft (tidak ditandatangani dan tidak diunggah), kabari baris mana yang diterima dan angka PPN yang ditampilkan Coretax, lalu hapus draft itu.",
             "Hasil ini dipakai untuk menetapkan aturan pembulatan (pertanyaan 4) sebelum nota pertama dibuat, karena nota yang sudah disimpan tidak bisa diubah."
@@ -841,7 +841,7 @@
                   },
                   {
                     "tag": "q13b_belum",
-                    "label": "Belum dicoba (akun belum aktif atau belum sempat)"
+                    "label": "Belum dicoba (akun Coretax CV belum aktif)"
                   }
                 ],
                 "sub": "b",
@@ -964,7 +964,7 @@
           "jenis": "catatan",
           "id": "uji01jan",
           "pembuka": "Pemberitahuan.",
-          "teks": "**Pemberitahuan.** Pada 1 Januari 2027 dibuat satu nota uji (percobaan) atas nama CV: dicetak, dikoreksi, lalu dibatalkan, sehingga nilai akhirnya nol. Nota ini tetap tersimpan di pembukuan CV bertanggal 1 Januari 2027. Mohon dikabari kalau itu tidak boleh.",
+          "teks": "**Pemberitahuan.** Pada 1 Januari 2027 dibuat satu nota uji (percobaan) atas nama CV: dicetak, dikoreksi, lalu dibatalkan, sehingga nilai akhirnya nol. Nota ini tetap tersimpan di pembukuan CV bertanggal 1 Januari 2027. Mohon kabari pemilik toko kalau itu tidak boleh.",
           "jawaban": {
             "prefix": "uji01jan",
             "judul": "Tanggapan atas pemberitahuan nota uji 1 Januari 2027",
@@ -1166,7 +1166,7 @@
           "nomor": 17,
           "judul": "Uang muka dari pembeli sebelum barang dikirim: bagaimana PPN-nya, terutama untuk nota Faktur pajak?",
           "isi": [],
-          "anggapan": "aplikasi belum mencatat uang muka sampai ada jawaban ini.",
+          "anggapan": "aplikasi belum punya cara khusus untuk mencatat uang muka sebelum barang dikirim; cara itu baru dibuat setelah ada jawaban ini.",
           "jawaban": {
             "prefix": "q17",
             "setuju": true,
@@ -1317,7 +1317,7 @@
           "jenis": "catatan",
           "id": "minggu1",
           "pembuka": "Permintaan untuk minggu pertama setelah CV menjadi PKP.",
-          "teks": "**Permintaan untuk minggu pertama setelah CV menjadi PKP.** Saya akan menyiapkan file impor faktur (file XML untuk Coretax) untuk satu faktur pajak asli dari penjualan minggu pertama setelah CV menjadi PKP (minggu pertama Januari 2027, kalau CV sudah PKP saat itu). Mohon file itu diimpor ke Coretax CV dan disimpan sebagai draft, lalu kabari apakah diterima. Untuk itu saya perlu kode satuan dan kode barang DJP untuk barang di faktur itu (lihat pertanyaan 19).",
+          "teks": "**Permintaan untuk minggu pertama setelah CV menjadi PKP.** Saya akan menyiapkan file impor faktur (file XML untuk Coretax) untuk satu faktur pajak asli dari penjualan minggu pertama setelah CV menjadi PKP (minggu pertama Januari 2027, kalau CV sudah PKP saat itu). Mohon file itu diimpor ke Coretax CV dan disimpan sebagai draft, lalu kabari apakah diterima. Karena faktur itu berasal dari penjualan sebenarnya, kelanjutannya (draft itu ditandatangani dan diunggah, atau faktur dibuat dengan cara lain) mohon diputuskan konsultan. Untuk itu saya perlu kode satuan dan kode barang DJP untuk barang di faktur itu (lihat pertanyaan 19).",
           "jawaban": {
             "prefix": "minggu1",
             "judul": "Tanggapan atas permintaan minggu pertama setelah CV menjadi PKP",
@@ -1351,7 +1351,7 @@
     {
       "huruf": "D",
       "judul": "D. Faktur pajak dan SPT Masa PPN di Coretax",
-      "tujuan": "Jawaban kelompok ini menentukan isi file faktur yang dibuat aplikasi untuk diimpor ke Coretax, dan isi laporan PPN bulanan.",
+      "tujuan": "Jawaban kelompok ini menentukan isi file faktur yang dibuat aplikasi untuk diimpor ke Coretax, data untuk SPT Masa PPN, dan batas unggah faktur pajak.",
       "blok": [
         {
           "jenis": "pertanyaan",
@@ -1575,8 +1575,8 @@
     },
     {
       "huruf": "E",
-      "judul": "E. PPh 21 atas komisi, arsip, dan faktur masukan yang tidak diterima",
-      "tujuan": "Nomor 22-24 menentukan cara aplikasi mencatat komisi dan menyiapkan bukti potong PPh 21, mulai masa Januari 2027.",
+      "judul": "E. PPh 21 atas komisi, arsip, dan faktur masukan yang tidak pernah diterima",
+      "tujuan": "Nomor 22–24 menentukan cara aplikasi mencatat komisi dan menyiapkan bukti potong PPh 21, mulai masa pajak Januari 2027. Nomor 25 tentang penyimpanan arsip, dan nomor 29 tentang pembelian yang faktur masukannya tidak pernah diterima.",
       "blok": [
         {
           "jenis": "pertanyaan",
@@ -1808,7 +1808,7 @@
           "nomor": 29,
           "judul": "Faktur masukan yang tidak pernah diterima: bagaimana PPN-nya dicatat, dan mulai kapan?",
           "isi": [
-            "Setelah CV menjadi PKP, harga modal pembelian dari supplier PKP di aplikasi adalah harga sebelum PPN, dan PPN-nya menunggu faktur masukan. Selama faktur belum diterima, pembelian itu berstatus \"menunggu faktur\" di aplikasi; setelah 60 hari statusnya menjadi \"perlu keputusan\" dan pembelian itu masuk daftar yang diputuskan konsultan. Apakah 60 hari cocok sebagai batas itu?"
+            "Setelah CV menjadi PKP, harga modal pembelian dari supplier PKP di aplikasi adalah harga sebelum PPN, dan PPN-nya menunggu faktur masukan. Selama faktur belum diterima, pembelian itu berstatus \"menunggu faktur\" di aplikasi; setelah 60 hari statusnya menjadi \"perlu keputusan\" dan pembelian itu masuk daftar pembelian yang menunggu keputusan konsultan. Apakah 60 hari cocok sebagai batas itu?"
           ],
           "anggapan": "konsultan memutuskan per pembelian; aplikasi memasukkan pembelian itu ke daftar \"perlu keputusan\" setelah 60 hari. Kalau PPN-nya diputuskan tidak dapat dikreditkan, PPN itu menjadi biaya pada tanggal keputusan dicatat.",
           "jawaban": {

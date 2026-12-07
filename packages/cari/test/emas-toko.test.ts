@@ -1,6 +1,6 @@
 // Golden queries on the hand-written shop-shaped catalogue (spec 8.5.3, 8.5.7, 10.5). Each block
 // holds queries that the 7 Dec review found ranked wrongly or not found at all; they were added
-// here, failing, before the rules changed (12.2 #119-#123).
+// here, failing, before the rules changed (12.2 #119-#121).
 import { describe, expect, it } from "vitest";
 import { buatIndeks, cari, type OpsiCari } from "../src/index.ts";
 import { KATALOG_TOKO } from "./katalog-toko.ts";

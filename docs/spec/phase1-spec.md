@@ -3567,7 +3567,7 @@ No database, no DOM. 188 tests in 9 files on 7 Dec after the review fixes (141 i
 | `kinerja.test.ts` | 8.5.6: p95 per keystroke < 15 ms at 1,200 and 5,000 items (highlights of every returned row read inside the timing), `buatIndeks` < 2 s; prints p50, p95, max and the size of the `KatalogKasir` answer (8.5.1) |
 | `murni.test.ts` | Every file of `packages/cari/src` uses no DOM, storage, clock or random, and imports only its own files |
 
-Measured on the review's own 145 queries over its catalogue (`katalog-toko.ts` with the original vendor words): the right item first in 129 before the fixes and 145 after; all of the first three right in 123 before and 142 after. The three left are ties no name rule can settle ("putih hpl" and "hpl ptih": plain white HPL first, "HPL Postforming Putih" third; "lem 3kg": "Lem Kayu Tahan Air D3" second because its grade code "D3" holds a 3), which is what store-wide popularity would fix (8.5.3, 12.5 #10). On the review's 33 hold-out queries: 32 first; the one miss, "pc board", is a 2-letter typo, below the typo limit.
+Measured on the review's own 145 queries over its catalogue (the one `katalog-toko.ts` was made from, with its original vendor and brand words): the right item first in 129 before the fixes and 145 after; all of the first three right in 123 before and 142 after. The three left are ties no name rule can settle ("putih hpl" and "hpl ptih": plain white HPL first, "HPL Postforming Putih" third; "lem 3kg": "Lem Kayu Tahan Air D3" second because its grade code "D3" holds a 3), which is what store-wide popularity would fix (8.5.3, 12.5 #10). On the review's 33 hold-out queries: 32 first; the one miss, "pc board", is a 2-letter typo, below the typo limit.
 
 ---
 
@@ -4234,3 +4234,22 @@ The owner asked on 7 Dec for Toqoo-style search: type, and the list of items com
 | Owner points | 12.5 #6–#9: favourites per device, the synonym list, a repeated item adds to its line, Toqoo names need the job 4 export |
 
 Counts after this revision: 46 tables (27 append-only), 53 actions, decisions to 118, Open 12.3 to #27, owner questions 12.4 #1–#22, cashier-core points 12.5 #1–#9, consultant questions 12.6 #1–#4, five Vitest projects.
+
+#### Revision 3.2 review fixes (7 Dec 2026) [rev 3.2]
+
+Three reviews of revision 3.2 (spec and security, search quality, performance and edge cases). Each quality finding's failing queries were first added as golden tests (`emas-toko.test.ts` on the new hand-written catalogue `katalog-toko.ts`, 10.5), then the rules were changed; every earlier golden query still passes. SQL Connect facts used here were checked with Context7 (marked where used).
+
+| Finding | Result |
+|---|---|
+| The cost rule by field-name prefix clashed with `modalAwal` and `nilaiBanding`/`nilaiSelisih` and missed `pembulatanNilai`, `dasarBiaya`, `ongkirSatuan`, `bagian` and `Any` fields | Fixed: exact 20-field list for the catalogue queries, named deny-list for every operasional query, answer check by exact keys (8.1, 10.4, decision 117) |
+| `PersetujuanMenunggu` (operasional) could carry purchase prices and supplier names in `rincian` | Fixed: limited to the counter's kinds; `PersetujuanMenungguPemilik` (pemilik) for the rest (8.1 (c), 8.2, 10.4, decision 123) |
+| Offset paging with the `aktif` filter could skip a row | Fixed: no filter, pages ordered by `satuanJualId` (also closes the same fault for a `kode` changed between pages) (8.2, 8.5.1, `katalog.test.ts`, decision 122) |
+| `impor_barang` over the 256 KiB payload cap; one long Toqoo name blocking the import | Fixed: parts of at most 200 KiB, Toqoo names as their own calls, long names cut and warned (4.5, 12.3 #27, decision 126) |
+| Realtime needs `clientCache`; web cache is memory only; route C and tools give no signal to the print list either | Fixed: 1.2, 8.5.2, 12.3 #11, #26, 11.1 [Checked: Context7] |
+| The device copy per user meant a full download at every cashier change | Fixed: per project and store, refreshed at sign-in (8.5.1, 8.5.2, decision 122) |
+| 8.5.5 named `QTY_TIDAK_VALID` for a fraction | Fixed: `QTY_HARUS_BULAT`; `SiapaSaya` returns `qtyPecahanBoleh` (8.2, 8.5.5) |
+| Nits: list of own actions that refresh, "any price difference", the CEL condition and the unsupported May 2026 date, egress, `simpan_barang` moving a Toqoo ID, `diubah_pada` on a name change, transaction length and shifted-time rows, the 0.1 cell | Fixed: 8.5.2, 2.3.8, 4.5, 8.3, 0.1, decisions 108, 124, 125 |
+| Search quality (14 findings: name start, match source, quantity prefix, unit words, fractions, "abu2", no-vowel abbreviations, synonym spellings and typos, first-letter typos, one letter, vendor codes, natural order, highlights and `bidangLain`, number edge cases) | Fixed in `packages/cari` (8.5.3, 8.5.5, decisions 119–121); "0" alone still matches zero-padded codes (as a code-only word) and "5*122x244" still reads as a size, documented. On the review's 145 queries: first result right 129 → 145, first three right 123 → 142 (10.5) |
+| Performance and edges: value-equal numbers, rebuild while typing, CPU contention, large limits, bad options, repeated ids, input-order ties, empty-looking text | Fixed: 8.5.2 (swap, idle, Worker), 8.5.3, 8.5.5 (one frame per newest text), 8.5.6 (computation-only budget, new measurements), decisions 121 |
+
+Counts after the review fixes: decisions to 126, cashier-core points 12.5 #1–#10, `test:cari` 188 tests in 9 files; the rest unchanged.

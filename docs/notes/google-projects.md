@@ -10,3 +10,21 @@ Not secret. From the owner's Project settings screenshots.
 Both projects sit under a Google Cloud **organization** (Parent org/folder in GCP), not "No organization".
 Organization policies may therefore apply (for example domain-restricted sharing, no service-account keys,
 restrictions on Cloud SQL public IP or on Workload Identity providers). To be checked before job 2 Part B.
+
+## Organization check (B2a), result of 7 Dec 2026
+
+Both projects: parent organization 280013845632, no rules set on the projects themselves, same effective rules on both.
+
+| Rule | Effective | Consequence |
+|---|---|---|
+| iam.allowedPolicyMemberDomains | allow all | gmail second owner and allUsers invoker not blocked by this rule |
+| iam.workloadIdentityPoolProviders | allow all | GitHub WIF possible |
+| gcp.resourceLocations | allow all | Jakarta allowed |
+| sql.restrictPublicIp | off | Data Connect's public-IP instance allowed |
+| serviceuser/restrictServiceUsage, cloudbuild, cloudfunctions, run ingress | allow all | no blocks |
+| iam.disableServiceAccountKeyCreation | ON | no key files; Part E stays blocked (WIF only) |
+| iam.automaticIamGrantsForDefaultServiceAccounts | ON | pipeline must grant the compute default SA what the functions build needs |
+| iam.managed.* and run.managed.requireInvokerIam | not readable (orgpolicy API off) | follow-up check (H) enables orgpolicy.googleapis.com in practice and reads them |
+
+Organization: no Workspace/Cloud Identity customer. The owner holds resourcemanager.organizationAdmin (may grant roles: yes; may set org policies: no).
+Rules set on the organization (v1 list): compute.restrictProtocolForwardingCreationForTypes, compute.setNewProjectDefaultToZonalDNSOnly, iam.automaticIamGrantsForDefaultServiceAccounts, iam.disableServiceAccountKeyCreation, iam.disableServiceAccountKeyUpload, storage.uniformBucketLevelAccess.

@@ -173,10 +173,12 @@ class Cek:
             print("  GAGAL  %s\n         harap: %r\n         nyata: %r" % (nama, harap, nyata))
 
 
-def baca(path, kosong=KOSONG, ambil_kosong_lama=baca_jawaban.kosong_7des_awal):
+def baca(path, kosong=KOSONG, ambil_kosong_lama=baca_jawaban.kosong_7des_awal,
+         ambil_versi_lama=baca_jawaban.versi_dari_git):
     data = json.load(open(os.path.join(DIR, "questions.json"), encoding="utf-8"))
     peta = baca_jawaban.Peta(data)
-    hasil = baca_jawaban.analisis_lengkap(path, peta, baca_jawaban.baca_docx(kosong), ambil_kosong_lama)
+    hasil = baca_jawaban.analisis_lengkap(path, peta, baca_jawaban.baca_docx(kosong), ambil_kosong_lama,
+                                          ambil_versi_lama)
     return hasil, baca_jawaban.md(hasil, peta)
 
 
@@ -600,27 +602,45 @@ def kasus_pemeriksa(cek, terisi):
     cek("S13: nomor 1 belum disentuh (☐ bukan jawaban)", h["blok"]["q01"]["status"], "belum disentuh")
     cek("S13: nomor 2 (a) Ya terbaca", (h["blok"]["q02"]["dicentang"], dict(h["blok"]["q02"]["isian"])),
         (["q02a_ya"], {"q02a_tanggal": "1 Januari 2027"}))
-    # S14: formulir versi lain (mis. 6 Desember, sebelum nomor 26-29) dibaca dengan data versi ini
+    # S14: formulir versi lain (mis. 6 Desember, sebelum nomor 26-29) tanpa riwayat git: dibaca dengan data
+    # versi ini, dengan peringatan bahwa status di bawahnya tidak bisa dipercaya
     d = Salinan()
     for t in d.doc.iter(W + "t"):
         if t.text and "diperbarui 7 Desember 2026" in t.text:
             t.text = t.text.replace("diperbarui 7 Desember 2026", "diperbarui 6 Desember 2026")
-    h, _ = baca(d.simpan("S14-versi-lain.docx"))
+    h, _ = baca(d.simpan("S14-versi-lain.docx"), ambil_versi_lama=None)
     cek("S14: versi formulir terbaca", h["versi_formulir"], "6 Desember 2026")
     cek("S14: peringatan versi berbeda", [x.split(".")[0] for x in h["peringatan"]],
         ["Formulir ini versi 6 Desember 2026, tetapi pembaca memakai data versi 7 Desember 2026"])
-    # S14b: formulir 6 Desember yang asli (dari riwayat git): hanya peringatan versi, tidak ada peringatan lain
+    cek("S14: peringatan menyebut status tidak bisa dipercaya", "tidak bisa dipercaya" in h["peringatan"][0], True)
+    # S14b: formulir 6 Desember yang asli (dari riwayat git): dibaca dengan data dan formulir kosong versi itu
+    # (juga dari git), jadi status tiap nomor benar; hanya peringatan versi, tidak ada peringatan lain
     lama6 = dari_git("07c00a9:docs/formulir-konsultan-pajak.docx", "kosong-6des.docx")
     if lama6:
         d = Salinan(lama6)
-        centang(d.doc, "id_kirim_A")
-        centang(d.doc, "q02a_ya")
-        h, teks = baca(d.simpan("S14b-6des-asli.docx"))
+        for t in ("id_kirim_A", "id_kirim_B", "grpA_setuju_semua", "grpB_setuju_semua", "q02a_ya"):
+            centang(d.doc, t)
+        f6 = d.simpan("S14b-6des-asli.docx")
+        h, teks = baca(f6)
         cek("S14b: 6 Desember asli: versi dan peringatan versi saja",
             (h["versi_formulir"], [x.split(".")[0] for x in h["peringatan"]]),
             ("6 Desember 2026", ["Formulir ini versi 6 Desember 2026, tetapi pembaca memakai data versi 7 Desember 2026"]))
+        cek("S14b: peringatan menyebut nomor yang belum ada di formulir 6 Desember",
+            "Nomor 26, 27, 28, 29 belum ada di formulir ini" in h["peringatan"][0], True)
         cek("S14b: 6 Desember asli: kelompok A dan nomor 2 (a) terbaca",
-            (h["identitas"]["kelompok_dikirim"], h["blok"]["q02"]["dicentang"]), (["A"], ["q02a_ya"]))
+            (h["identitas"]["kelompok_dikirim"], h["blok"]["q02"]["dicentang"]), (["A", "B"], ["q02a_ya"]))
+        cek("S14b: tidak ada tulisan di luar kotak", (h["luar_kotak"], h["luar_kotak_lain"], h["tag_tak_dikenal"]),
+            ([], [], []))
+        cek("S14b: pintasan A dan B tanpa nomor 26 (belum ada di formulir 6 Desember)", h["lewat_pintasan"],
+            ["1", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"])
+        cek("S14b: nomor 14-25 belum disentuh", [x for x in h["belum_disentuh"] if x.isdigit()],
+            [str(n) for n in range(14, 26)])
+        cek("S14b: ringkasan memakai judul kelompok versi 6 Desember", "## A. Paling lambat" in teks, True)
+        # tanpa riwayat git: peringatan bahwa status tidak bisa dipercaya
+        h2, _ = baca(f6, ambil_versi_lama=None)
+        cek("S14b: tanpa riwayat git: peringatan versi dan status tidak bisa dipercaya",
+            ([x.split(".")[0] for x in h2["peringatan"]], "tidak bisa dipercaya" in h2["peringatan"][0]),
+            (["Formulir ini versi 6 Desember 2026, tetapi pembaca memakai data versi 7 Desember 2026"], True))
     else:
         print("  info: formulir 6 Desember tidak ada di riwayat git; S14b dilewati")
     # S15: formulir 7 Desember awal (tanggal per kelompok, nama aplikasi kasir lama), tag sama dengan versi ini
@@ -647,6 +667,8 @@ def kasus_pemeriksa(cek, terisi):
         cek("S15: tanpa formulir kosong lama: peringatan 7 Desember awal",
             [x.split(".")[0] for x in h2["peringatan"]],
             ["Formulir ini versi 7 Desember 2026 yang lebih awal (masih dengan tanggal per kelompok)"])
+        cek("S15: tanpa formulir kosong lama: peringatan menyebut status bisa keliru",
+            "status beberapa nomor" in h2["peringatan"][0], True)
         cek("S15: tanpa formulir kosong lama: centang dan isian sama",
             all(h2["blok"][k]["dicentang"] == h["blok"][k]["dicentang"] and
                 dict(h2["blok"][k]["isian"]) == dict(h["blok"][k]["isian"]) for k in h["blok"]), True)

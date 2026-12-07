@@ -27,7 +27,9 @@ Yang dibaca:
   dengan anggapan sementara padahal "Setuju" atau pintasan kelompok dicentang;
 - formulir versi lama: versi 6 Desember (diberi peringatan) dan versi 7 Desember yang lebih awal, yang
   masih punya tanggal per kelompok dan kotak "Kelompok yang dijawab dalam pengiriman ini". Untuk
-  versi 7 Desember awal, formulir kosong versi itu diambil dari riwayat git (commit KOSONG_7DES_AWAL)
+  versi 6 Desember, data (questions.json) dan formulir kosong versi itu diambil dari riwayat git
+  (VERSI_LAMA), karena nomor 26-29 belum ada dan beberapa kalimatnya sudah diubah. Untuk versi
+  7 Desember awal, formulir kosong versi itu diambil dari riwayat git (commit KOSONG_7DES_AWAL)
   sebagai pembanding, karena nomor dan kotaknya sama tetapi beberapa kalimatnya sudah diubah.
 
 File .odt, .doc dan .rtf diubah dulu ke .docx dengan LibreOffice (soffice), kalau terpasang.
@@ -58,6 +60,9 @@ DIR = os.path.dirname(os.path.abspath(__file__))
 # Formulir kosong versi 7 Desember 2026 yang lebih awal (masih dengan tanggal per kelompok dan nama
 # aplikasi kasir lama), di riwayat git: pembanding untuk formulir terisi versi itu.
 KOSONG_7DES_AWAL = "c3354b5:docs/formulir-konsultan-pajak.docx"
+# Formulir versi lain (tanggal "diperbarui" berbeda dengan questions.json): commit git tempat data dan
+# formulir kosong versi itu tersimpan. Formulir seperti itu dibaca dengan data dan formulir kosong versinya.
+VERSI_LAMA = {"6 Desember 2026": "07c00a9"}
 JUDUL_BERTENGGAT = re.compile(r"^([A-E])\. Paling lambat ")
 
 
@@ -744,18 +749,24 @@ def bertenggat(paras, ctl=None):
     return any(JUDUL_BERTENGGAT.match(spasi(p.teks())) for p in paras)
 
 
-def kosong_7des_awal():
-    """Formulir kosong versi 7 Desember awal dari riwayat git; None kalau tidak tersedia."""
+def git_show(ref):
+    """Isi file dari riwayat git (bytes); None kalau git atau commit-nya tidak tersedia."""
     try:
-        r = subprocess.run(["git", "-C", DIR, "show", KOSONG_7DES_AWAL], capture_output=True, timeout=60)
+        r = subprocess.run(["git", "-C", DIR, "show", ref], capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
-    if r.returncode != 0 or not r.stdout.startswith(b"PK"):
+    return r.stdout if r.returncode == 0 else None
+
+
+def docx_dari_git(ref):
+    """Formulir .docx dari riwayat git, sudah dibaca (baca_docx); None kalau tidak tersedia."""
+    isi = git_show(ref)
+    if not isi or not isi.startswith(b"PK"):
         return None
-    fd, tmp = tempfile.mkstemp(suffix=".docx", prefix="kosong_7des_awal_")
+    fd, tmp = tempfile.mkstemp(suffix=".docx", prefix="kosong_lama_")
     try:
         with os.fdopen(fd, "wb") as f:
-            f.write(r.stdout)
+            f.write(isi)
         return baca_docx(tmp)
     except Exception:
         return None
@@ -763,9 +774,57 @@ def kosong_7des_awal():
         os.remove(tmp)
 
 
-def analisis_lengkap(path, peta, kosong_paras, ambil_kosong_lama=kosong_7des_awal):
-    """analisis(), lalu untuk formulir 7 Desember awal: baca ulang dengan formulir kosong versi itu."""
+def kosong_7des_awal():
+    """Formulir kosong versi 7 Desember awal dari riwayat git; None kalau tidak tersedia."""
+    return docx_dari_git(KOSONG_7DES_AWAL)
+
+
+def versi_dari_git(versi):
+    """(commit, data, formulir kosong) untuk formulir versi lain (VERSI_LAMA); None kalau tidak tersedia."""
+    ref = VERSI_LAMA.get(versi)
+    if not ref:
+        return None
+    isi = git_show(ref + ":tools/konsultan/questions.json")
+    kosong = docx_dari_git(ref + ":docs/formulir-konsultan-pajak.docx")
+    if not isi or kosong is None:
+        return None
+    try:
+        data = json.loads(isi.decode("utf-8"))
+    except ValueError:
+        return None
+    if ((data.get("formulir") or {}).get("diperbarui")) != versi:
+        return None
+    return ref, data, kosong
+
+
+def analisis_lengkap(path, peta, kosong_paras, ambil_kosong_lama=kosong_7des_awal, ambil_versi_lama=versi_dari_git):
+    """analisis(), lalu baca ulang formulir versi lama dengan pembanding versi itu:
+    - versi lain (mis. 6 Desember): dengan data dan formulir kosong versi itu dari riwayat git; peta versi itu
+      disimpan di hasil["_peta"] untuk md();
+    - 7 Desember awal (tanggal per kelompok): dengan formulir kosong versi itu."""
     hasil = analisis(path, peta, kosong_paras)
+    versi_data = ((peta.data or {}).get("formulir") or {}).get("diperbarui")
+    versi_file = hasil.get("versi_formulir")
+    if versi_data and versi_file and versi_file != versi_data and ambil_versi_lama:
+        lama = ambil_versi_lama(versi_file)
+        if lama is not None:
+            ref, data_lama, kosong_lama = lama
+            peta_lama = Peta(data_lama)
+            hasil = analisis(path, peta_lama, kosong_lama)
+            nomor_baru = sorted(set(b["nomor"] for b in peta.blok.values() if b.get("nomor"))
+                                - set(b["nomor"] for b in peta_lama.blok.values() if b.get("nomor")),
+                                key=lambda n: int(n) if str(n).isdigit() else 999)
+            hasil["peringatan"].insert(0, (
+                "Formulir ini versi %s, tetapi pembaca memakai data versi %s. Karena itu formulir ini dibaca dengan "
+                "data dan formulir kosong versi %s dari riwayat git (%s), sehingga status tiap nomor di bawah ini "
+                "sesuai formulir yang diisi. %sPertanyaan yang diubah sesudahnya (lihat catatan perubahan di halaman "
+                "pertanyaan) mungkin perlu ditanyakan ulang.")
+                % (versi_file, versi_data, versi_file, ref,
+                   ("Nomor %s belum ada di formulir ini dan belum dijawab. " % ", ".join(map(str, nomor_baru)))
+                   if nomor_baru else ""))
+            hasil["pembanding_kosong_versi"] = "%s (data dan formulir kosong dari git %s)" % (versi_file, ref)
+            hasil["_peta"] = peta_lama
+            return hasil
     if hasil.get("perlu_kosong_lama"):
         lama = ambil_kosong_lama() if ambil_kosong_lama else None
         if lama is not None:
@@ -1156,17 +1215,9 @@ def analisis(path, peta, kosong_paras):
                                           if r["status"] != "belum disentuh" and "tidak ada perubahan" not in r["status"]
                                           and not r["tanpa_tanggapan"] and not r["status"].startswith("PERIKSA"))
                                       | set(hk for hk, g in grp.items() if g["dipakai"]))
-    # bagian yang tenggatnya ikut kelompok lain (butir dengan "tenggat_kelompok"; saat ini tidak ada)
+    # (versi lama punya butir dengan "tenggat_kelompok" dan peringatan "diminta paling lambat ..."; tanggal
+    # per kelompok sudah dihapus, jadi butir itu tidak lagi diberi peringatan tenggat)
     peringatan = []
-    for area, info in peta.blok.items():
-        for b in info["jawaban"]["butir"]:
-            hk = b.get("tenggat_kelompok")
-            if not hk or terjawab_butir.get(kunci_butir(b)):
-                continue
-            if hk in idn["kelompok_dikirim"] or hk in hasil["kelompok_berisi"]:
-                peringatan.append("%s%s diminta paling lambat %s (bersama kelompok %s), tetapi belum dijawab."
-                                  % (info["nomor"], " (%s)" % b["sub"] if b.get("sub") else "",
-                                     peta.kelompok[hk]["tenggat"] or "-", hk))
     # versi formulir: formulir lama (mis. 6 Desember, 25 pertanyaan) harus dibaca dengan data dan formulir
     # kosong versi itu, karena nomor 25 (c) dihapus dan nomor 26-29 ditambah pada 7 Desember
     versi_data = ((peta.data or {}).get("formulir") or {}).get("diperbarui")
@@ -1186,11 +1237,15 @@ def analisis(path, peta, kosong_paras):
     if hasil["perlu_kosong_lama"]:
         peringatan.append("Formulir ini versi %s yang lebih awal (masih dengan tanggal per kelompok). Nomor dan kotaknya "
                           "sama, jadi jawabannya terbaca; tetapi beberapa kalimat formulir sudah diubah sesudahnya, "
-                          "sehingga kalimat lama bisa terbaca sebagai tulisan di luar kotak. Baca ulang dengan --kosong "
-                          "formulir kosong versi itu (git show %s)." % (versi_data or "7 Desember 2026", KOSONG_7DES_AWAL))
+                          "sehingga kalimat lama bisa terbaca sebagai tulisan di luar kotak, dan status beberapa nomor (mis. "
+                          "\"dijawab, hanya dengan tulisan di luar kotak\", atau bagian yang belum dijawab) bisa keliru. "
+                          "Centang dan isian kotak tetap terbaca benar. Baca ulang dengan --kosong formulir kosong versi "
+                          "itu (git show %s)." % (versi_data or "7 Desember 2026", KOSONG_7DES_AWAL))
     if versi_data and versi_file and versi_file != versi_data:
-        peringatan.append("Formulir ini versi %s, tetapi pembaca memakai data versi %s. Baca ulang dengan --data dan "
-                          "--kosong dari versi %s (lihat riwayat git questions.json dan docs/formulir-konsultan-pajak.docx)."
+        peringatan.append("Formulir ini versi %s, tetapi pembaca memakai data versi %s. Status tiap nomor, pintasan "
+                          "kelompok dan tulisan di luar kotak di bawah ini tidak bisa dipercaya (kalimat dan nomor "
+                          "formulir berbeda). Baca ulang dengan --data dan --kosong dari versi %s (lihat riwayat git "
+                          "questions.json dan docs/formulir-konsultan-pajak.docx)."
                           % (versi_file, versi_data, versi_file))
     for hk, g in grp.items():
         if g["ragu"]:
@@ -1219,6 +1274,7 @@ def daftar(x):
 
 
 def md(hasil, peta):
+    peta = hasil.get("_peta") or peta   # formulir versi lain: dibaca dengan data versi itu
     L = []
     lab = hasil["_label"]
     nama = lambda t: lab.get(t) or t
@@ -1483,6 +1539,7 @@ def main():
         if a.json:
             out = dict(hasil)
             out.pop("_label", None)
+            out.pop("_peta", None)
             print(json.dumps(out, ensure_ascii=False, indent=2))
         else:
             sys.stdout.write(md(hasil, peta))
