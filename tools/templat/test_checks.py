@@ -17,6 +17,9 @@ names matched to sheet Supplier without case and spaces, duplicates per supplier
 and the totals per store); copies whose Cek formulas have TODAY() replaced by 1 Mar 2027, for the checks that only
 fire after a load date; copies with 'CONTOH' taken out of the example rows, which must then pass; and the Utang lama
 row in the three copies with an error value in sheet Supplier.
+Review (Mon 7 Dec 2026): Kode pelanggan with * or ? is not a wildcard (Cek and Nama); a ' CV ' row counts in Total Sisa
+CV; CV rows dated 1 Jan 2027 are red; a 2026 row under Toko kedua is red; Utang lama rows marked 'Toko kedua' in
+Catatan (the 2027 check and their own status total).
 Usage: python3 test_checks.py [folder with the two templates, default: docs/templat]
        (writes test copies and CSVs to tools/templat/test/checks-v2/, which git ignores)
 """
@@ -251,17 +254,24 @@ L_ROWS = [  # (values A..F, expected Cek); supplier names come from U_ROWS (shee
     (dict(A="T Sup OK", B=12345, C=D(2026, 11, 1), E=5000), "Check: Nomor nota stored as a number (leading 0 lost?)"),
     (dict(A="T Sup OK", B="N-SMALL", C=D(2026, 11, 1), E=500), "Check: Sisa below Rp 1,000"),
     (dict(A="T Sup OK", B="N-NOTE", C=D(2026, 11, 1), E=5000, F="contoh: sudah dicicil"), "OK"),
+    (dict(A="T Sup OK", B="TK-1", C=D(2026, 12, 5), E=7000, F="Toko kedua"), "OK"),  # store 2's goods
+    (dict(A="T Sup OK", B="TK-2", C=D(2026, 12, 6), E=3000, F="plafon, toko KEDUA"), "OK"),  # any case, inside text
 ]
 # checks that only fire in 2027, run in a copy whose Cek formulas read 1 Mar 2027 instead of TODAY()
+U2027 = ("Check: Tanggal in 2027 (CV purchases from 2027 are entered in the app; Toko kedua until 31 Jan: "
+         "write Toko kedua in Catatan)")
 L_LATER = [
-    (dict(A="T Sup OK", B="L-2027", C=D(2027, 1, 10), E=5000),
-     "Check: Tanggal in 2027 (purchases from 2027 are entered in the app)"),
+    (dict(A="T Sup OK", B="L-2027", C=D(2027, 1, 10), E=5000), U2027),
     (dict(A="T Sup OK", B="L-2026", C=D(2026, 12, 31), E=5000), "OK"),
+    # store 2's January 2027 bills received in Toqoo: listed with 'Toko kedua' in Catatan, up to its load on 31 Jan
+    (dict(A="T Sup OK", B="L-TK1", C=D(2027, 1, 10), E=5000, F="Toko kedua"), "OK"),
+    (dict(A="T Sup OK", B="L-TK2", C=D(2027, 1, 31), E=5000, F="toko kedua"), "OK"),
+    (dict(A="T Sup OK", B="L-TK3", C=D(2027, 2, 1), E=5000, F="Toko kedua"), U2027),
 ]
 
 # ---------------------------------------------------------------- piutang awal (rows from 5; examples are rows 2-4)
 BELUM = "Belum dicek dengan pelanggan"
-TK2026 = "Check: a 2026 debt under Toko kedua (2026 debts go to the CV for now, consultant question 11)"
+TK2026 = "Toko kedua: a 2026 debt cannot be loaded until consultant question 11 is answered; write it under CV"
 A_ROWS = [  # (values A..I, expected Cek, expected Nama pelanggan (otomatis) or None); codes come from P_ROWS
     (dict(A="P0123", C="CV", D="Nota 0457", E=D(2026, 11, 14), F=D(2026, 12, 14), G=2500000, H="Ya"), "OK",
      "T ok paspor"),
@@ -307,10 +317,17 @@ A_ROWS = [  # (values A..I, expected Cek, expected Nama pelanggan (otomatis) or 
     (dict(A="P0124", C="CV", E=D(2026, 11, 4), G=5000, H=" Ya ", I="contoh: sudah dicicil 2 kali"), "OK", None),
     (dict(A=" P0123 ", C="CV", E=D(2026, 11, 5), G=1000, H="Ya"), "OK", "T ok paspor"),  # code with spaces
     (dict(A="P0124", C="Toko kedua", E=D(2026, 11, 6), G=3000), TK2026, None),
+    # review: * and ? in a code are plain characters, not wildcards (COUNTIF/MATCH would find P0123 / P0124)
+    (dict(A="P*", C="CV", E=D(2026, 11, 1), G=1000), "Kode pelanggan not in sheet Pelanggan", "?"),
+    (dict(A="P012?", C="CV", E=D(2026, 11, 1), G=1000), "Kode pelanggan not in sheet Pelanggan", "?"),
+    # review: a Toko pasted with spaces passes Cek and counts in Total Sisa CV (the load tool trims too)
+    (dict(A="P0124", C=" CV ", E=D(2026, 11, 7), G=100000, H="Ya"), "OK", "T ok npwp"),
 ]
+CV2027 = "CV: Tanggal jual in 2027 (CV sales from 1 Jan 2027 are notas in the app)"
 A_LATER = [  # in a copy whose Cek formulas read 1 Mar 2027 instead of TODAY()
-    (dict(A="P0123", C="CV", E=D(2027, 1, 2), G=5000, H="Ya"), "CV: Tanggal jual after its load date (1 Jan 2027)", None),
-    (dict(A="P0123", C="CV", E=D(2027, 1, 1), G=5000, H="Ya"), "OK", None),
+    (dict(A="P0123", C="CV", E=D(2027, 1, 2), G=5000, H="Ya"), CV2027, None),
+    (dict(A="P0123", C="CV", E=D(2027, 1, 1), G=5000, H="Ya"), CV2027, None),  # 1 Jan is the CV's mulai_jual
+    (dict(A="P0123", C="CV", E=D(2026, 12, 31), G=5000, H="Ya"), "OK", None),
     (dict(A="P0123", C="Toko kedua", E=D(2027, 1, 15), G=5000, H="Ya"), "OK", None),
     (dict(A="P0123", C="Toko kedua", E=D(2027, 1, 31), G=5000, H="Ya"), "OK", None),
     (dict(A="P0123", C="Toko kedua", E=D(2027, 2, 1), G=5000, H="Ya"),
@@ -570,8 +587,10 @@ bad += check(ldata, "Cek (otomatis)", 4, L_ROWS, "Utang lama")
 l_total, l_red, l_yellow, _ = counts(L_ROWS, 2)
 l_sum = sum(v.get("E") for v, e in L_ROWS
             if e != EXAMPLE and isinstance(v.get("E"), (int, float)))
+l_tk = sum(v.get("E") for v, e in L_ROWS if e != EXAMPLE and isinstance(v.get("E"), (int, float))
+           and "toko kedua" in str(v.get("F", "")).lower())
 bad += check_status_lines(os.path.join(TEST, "test-barang-Petunjuk.csv"), "Old supplier notas in 'Utang lama' (rows)",
-                          [l_total, l_red, l_yellow, num(l_sum)])
+                          [l_total, l_red, l_yellow, num(l_sum), num(l_tk)])
 
 
 def barang_later():
@@ -630,7 +649,7 @@ a_belum = sum(1 for v, e, _ in A_ROWS if e != EXAMPLE and str(v.get("H", "")).st
 
 
 def total_for(store):
-    return sum(v["G"] for v, e, _ in A_ROWS if e != EXAMPLE and str(v.get("C", "")).lower() == store.lower()
+    return sum(v["G"] for v, e, _ in A_ROWS if e != EXAMPLE and str(v.get("C", "")).strip().lower() == store.lower()
                and isinstance(v.get("G"), (int, float)))
 
 
@@ -676,7 +695,7 @@ bad += pelanggan_later()
 bad += pelanggan_uncontoh()
 n = sum(1 for _, e in B_ROWS) + sum(1 for r in S_ROWS if r[1] is not None) + sum(1 for r in S_ROWS if r[2] is not None) \
     + len(P_ROWS) + len(U_ROWS) + 3 + 2 * len(V_ROWS) + 3 * (len(E_ROWS) + 3) \
-    + len(L_ROWS) + 4 + len(L_LATER) + 2 \
+    + len(L_ROWS) + 5 + len(L_LATER) + 2 \
     + len(A_ROWS) + sum(1 for r in A_ROWS if r[2] is not None) + 6 + len(A_LATER) + 6
 print("CHECKED:", n, "FAILURES:", bad)
 sys.exit(1 if bad else 0)
