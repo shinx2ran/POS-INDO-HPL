@@ -1150,3 +1150,106 @@ type VKasPembelianTunai @view(sql: """
   tokoId: UUID  mutasiUangId: UUID  tanggal: Date  waktu: Timestamp  jumlah: Int64  catatan: String  dibuatOleh: String
   sesiKasId: UUID  persetujuanId: UUID  dikaitkan: Int64  sisa: Int64
 }
+
+# ---------------------------------------------------------------------------------------------------------
+# The stock count (spec 0.1 "Sun 27 Dec"; 4.9, 8.2, 8.4 "Supporting views for the rev 3 screens"): class pemilik,
+# read only through the baca.gql queries with the `wewenang` check. No view has a hash column (7.6).
+
+# VStokOpname: one row per count, its status (_status_opname, 2.3.40) and how many links and rows it has.
+# [Builder decision] area is the JSON text of the area list (a view field is a scalar); selesai_pada is the
+# instant of the ending event, if any.
+type VStokOpname @view(sql: """
+  SELECT o.toko_id, o.id AS stok_opname_id, o.jenis, o.lengkap, o.area::text AS area, o.judul, o.catatan, o.tanggal,
+         o.dimulai_pada, o.dimulai_oleh, _status_opname(o.id) AS status,
+         (SELECT max(k.waktu) FROM kejadian_opname k WHERE k.stok_opname_id = o.id AND k.jenis IN ('disetujui', 'dibatalkan')) AS selesai_pada,
+         (SELECT count(*) FROM tautan_hitung t WHERE t.stok_opname_id = o.id)::int AS jumlah_tautan,
+         (SELECT count(*) FROM baris_hitung r WHERE r.stok_opname_id = o.id)::int AS jumlah_baris
+    FROM stok_opname o
+""") {
+  tokoId: UUID  stokOpnameId: UUID  jenis: String  lengkap: Boolean  area: String  judul: String  catatan: String
+  tanggal: Date  dimulaiPada: Timestamp  dimulaiOleh: String  status: String  selesaiPada: Timestamp  jumlahTautan: Int
+  jumlahBaris: Int
+}
+
+# VTinjauOpname: the review before approval (4.9 "Effective count rows"), one row per item of the count: the items
+# with effective rows (_baris_hitung_berlaku), the items with rows of withdrawn links only (shown, not counted:
+# dari_tautan_ditarik), and for a full stock count the items with stock and no row (tidak_dihitung).
+# qty_sistem_saat_itu = _stok_pada(item, waktu_acuan); nilai_perkiraan = −_nilai_fifo_pratinjau for minus and
+# bagi_bulat(selisih × 1000 × _biaya_terakhir, 1000) for plus, the functions setujui_opname uses (step 5), so the
+# figure shown is the figure posted while nothing moves in between. terjual_di_antara = the stock at the first
+# effective row's time − the stock at waktu_acuan, NULL when equal (reviews R-E20/R-F11). An opening count
+# ('awal') has no comparison: those columns are NULL. tidak_dihitung_ulang is per count (the areas of used,
+# unwithdrawn recount links that sent no row for them), repeated on each row.
+# [Builder decision] Every function it calls is on the writer allowlist (4.1); the per-count part sits in a
+# LATERAL over stok_opname, so a read filtered on stokOpnameId computes one count only.
+type VTinjauOpname @view(sql: """
+  SELECT o.toko_id, o.id AS stok_opname_id, x.barang_id, b.kode, b.nama,
+         x.qty_hitung::numeric(14,3)::text AS qty_hitung, x.acuan AS waktu_acuan,
+         s.qs::numeric(14,3)::text AS qty_sistem_saat_itu, (x.qty_hitung - s.qs)::numeric(14,3)::text AS selisih,
+         (SELECT coalesce(sum(m.qty), 0) FROM mutasi_stok m WHERE m.barang_id = x.barang_id)::numeric(14,3)::text AS stok_sekarang,
+         (CASE WHEN x.qty_hitung - s.qs < 0 THEN -_nilai_fifo_pratinjau(x.barang_id, s.qs - x.qty_hitung)
+               WHEN x.qty_hitung - s.qs > 0 THEN bagi_bulat((x.qty_hitung - s.qs) * 1000 * coalesce(_biaya_terakhir(x.barang_id), 0), 1000)
+               WHEN x.qty_hitung - s.qs = 0 THEN 0 END)::bigint AS nilai_perkiraan,
+         x.area, x.penghitung, coalesce(x.waktu_disesuaikan, false) AS waktu_disesuaikan, (x.qty_hitung IS NULL) AS tidak_dihitung,
+         (CASE WHEN o.jenis = 'stok' AND x.qty_hitung IS NOT NULL AND _stok_pada(x.barang_id, x.awal) <> s.qs
+               THEN (_stok_pada(x.barang_id, x.awal) - s.qs)::numeric(14,3)::text END) AS terjual_di_antara,
+         (SELECT string_agg(DISTINCT a.area, ', ' ORDER BY a.area)
+            FROM tautan_hitung t CROSS JOIN LATERAL jsonb_array_elements_text(t.area) a(area)
+           WHERE t.stok_opname_id = o.id AND t.hitung_ulang AND t.dipakai_pada IS NOT NULL AND t.ditarik_pada IS NULL
+             AND NOT EXISTS (SELECT 1 FROM baris_hitung r WHERE r.tautan_hitung_id = t.id AND r.area = a.area)) AS tidak_dihitung_ulang,
+         x.qty_ditarik::numeric(14,3)::text AS dari_tautan_ditarik, coalesce(x.ponsel_lain, false) AS dikirim_dari_ponsel_lain
+    FROM stok_opname o
+    CROSS JOIN LATERAL (
+      SELECT k.barang_id,
+             sum(k.qty) FILTER (WHERE k.jenis = 'berlaku') AS qty_hitung,
+             min(k.diketik_pada) FILTER (WHERE k.jenis = 'berlaku') AS awal,
+             max(k.diketik_pada) FILTER (WHERE k.jenis = 'berlaku') AS acuan,
+             string_agg(DISTINCT k.area, ', ' ORDER BY k.area) FILTER (WHERE k.jenis = 'berlaku') AS area,
+             string_agg(DISTINCT k.penghitung, ', ' ORDER BY k.penghitung) FILTER (WHERE k.jenis = 'berlaku') AS penghitung,
+             bool_or(k.waktu_disesuaikan) FILTER (WHERE k.jenis = 'berlaku') AS waktu_disesuaikan,
+             bool_or(k.ponsel_lain) FILTER (WHERE k.jenis = 'berlaku') AS ponsel_lain,
+             sum(k.qty) FILTER (WHERE k.jenis = 'ditarik') AS qty_ditarik
+        FROM (
+          SELECT 'berlaku' AS jenis, r.barang_id, r.qty_dasar AS qty, r.diketik_pada, r.area, r.waktu_disesuaikan,
+                 t.nama_penghitung AS penghitung, (t.perangkat_kirim_hash IS DISTINCT FROM t.perangkat_hash) AS ponsel_lain
+            FROM _baris_hitung_berlaku(o.id) r JOIN tautan_hitung t ON t.id = r.tautan_hitung_id
+          UNION ALL
+          SELECT 'ditarik', r.barang_id, r.qty_dasar, r.diketik_pada, r.area, r.waktu_disesuaikan, t.nama_penghitung, false
+            FROM baris_hitung r JOIN tautan_hitung t ON t.id = r.tautan_hitung_id
+           WHERE r.stok_opname_id = o.id AND t.ditarik_pada IS NOT NULL
+          UNION ALL
+          SELECT 'barang', b2.id, NULL, NULL, NULL, NULL, NULL, NULL
+            FROM barang b2 WHERE o.lengkap AND o.jenis = 'stok' AND b2.toko_id = o.toko_id
+        ) k
+       GROUP BY k.barang_id
+      HAVING bool_or(k.jenis <> 'barang')
+          OR (SELECT coalesce(sum(m.qty), 0) FROM mutasi_stok m WHERE m.barang_id = k.barang_id) <> 0
+    ) x
+    JOIN barang b ON b.id = x.barang_id
+    CROSS JOIN LATERAL (SELECT CASE WHEN o.jenis = 'stok' AND x.qty_hitung IS NOT NULL THEN _stok_pada(x.barang_id, x.acuan) END AS qs) s
+""") {
+  tokoId: UUID  stokOpnameId: UUID  barangId: UUID  kode: String  nama: String  qtyHitung: String  waktuAcuan: Timestamp
+  qtySistemSaatItu: String  selisih: String  stokSekarang: String  nilaiPerkiraan: Int64  area: String  penghitung: String
+  waktuDisesuaikan: Boolean  tidakDihitung: Boolean  terjualDiAntara: String  tidakDihitungUlang: String  dariTautanDitarik: String
+  dikirimDariPonselLain: Boolean
+}
+
+# VTautanHitung: the links of a count (8.2 TautanOpname). No kode_hash, perangkat_hash or perangkat_kirim_hash
+# column (7.6): dikirim_dari_ponsel_lain is their comparison as a boolean only. berlaku = the _cek_tautan step 3
+# conditions on the row and _status_opname at now(), without a lock (_cek_tautan itself locks and is not on the
+# writer allowlist). area is the JSON text of the link's areas.
+type VTautanHitung @view(sql: """
+  SELECT t.toko_id, t.stok_opname_id, t.id AS tautan_hitung_id, t.nama_penghitung, t.area::text AS area, t.hitung_ulang,
+         t.ikat_ponsel, t.dibuat_pada, t.dibuka_pada, t.dipakai_pada, t.ditarik_pada, t.kedaluwarsa_pada,
+         (SELECT count(*) FROM baris_hitung r WHERE r.tautan_hitung_id = t.id)::int AS jumlah_baris,
+         (t.ditarik_pada IS NULL AND t.dipakai_pada IS NULL AND now() < t.kedaluwarsa_pada
+          AND _status_opname(t.stok_opname_id) = 'dibuka'
+          AND NOT EXISTS (SELECT 1 FROM kejadian_opname k WHERE k.stok_opname_id = t.stok_opname_id AND k.jenis = 'ditutup'
+                             AND k.waktu >= t.dibuat_pada)) AS berlaku,
+         (t.perangkat_kirim_hash IS NOT NULL AND t.perangkat_kirim_hash IS DISTINCT FROM t.perangkat_hash) AS dikirim_dari_ponsel_lain
+    FROM tautan_hitung t
+""") {
+  tokoId: UUID  stokOpnameId: UUID  tautanHitungId: UUID  namaPenghitung: String  area: String  hitungUlang: Boolean
+  ikatPonsel: Boolean  dibuatPada: Timestamp  dibukaPada: Timestamp  dipakaiPada: Timestamp  ditarikPada: Timestamp
+  kedaluwarsaPada: Timestamp  jumlahBaris: Int  berlaku: Boolean  dikirimDariPonselLain: Boolean
+}
