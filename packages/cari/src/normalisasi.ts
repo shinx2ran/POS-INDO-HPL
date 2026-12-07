@@ -3,7 +3,7 @@
 //
 //   1. Each character is folded: NFKD, combining marks dropped, lower case ("Kréém" -> "kreem").
 //   2. Words are runs of letters; numbers are runs of digits with one optional decimal part, where a
-//      decimal comma becomes a point ("0,8" -> "0.8").
+//      decimal comma becomes a point ("0,8" -> "0.8"), or a fraction ("1/2").
 //   3. A size is numbers joined by x, X, the multiplication sign or *, with or without spaces:
 //      "1220x2440", "122 X 244", "122 × 244" all become one token "1220x2440" / "122x244".
 //   4. A number and a letter run are separate tokens: "9mm" -> "9" "mm", "PLY009" -> "ply" "009".
@@ -23,8 +23,9 @@ export interface Token {
   readonly jenis: "angka" | "kata";
 }
 
-// Sizes first, then numbers, then letter runs (any script after folding).
-const POLA_TOKEN = /\d+(?:[.,]\d+)?(?:\s*[x×*]\s*\d+(?:[.,]\d+)?)+|\d+(?:[.,]\d+)?|\p{L}+/gu;
+// Sizes first, then fractions ("1/2", hardware sizes in inches), then numbers, then letter runs (any
+// script after folding).
+const POLA_TOKEN = /\d+(?:[.,]\d+)?(?:\s*[x×*]\s*\d+(?:[.,]\d+)?)+|\d+\/\d+|\d+(?:[.,]\d+)?|\p{L}+/gu;
 const TANDA = /\p{M}/gu;
 
 function lipatHuruf(ch: string): string {
@@ -94,10 +95,46 @@ export function adalahUkuran(t: string): boolean {
 }
 
 /**
+ * The value-equal spelling of a number written with a point (spec 8.5.3 normalisation 6): an
+ * Indonesian thousands point is read as thousands ("1.220" -> "1220", "1.000" -> "1000": 1-3 digits
+ * not starting with 0, a point, exactly 3 digits), and trailing decimal zeros are dropped
+ * ("1.50" -> "1.5", "1.0" -> "1"). Returns the forms that differ from `t`, thousands first.
+ */
+export function bentukAngka(t: string): string[] {
+  const hasil: string[] = [];
+  if (/^[1-9]\d{0,2}\.\d{3}$/.test(t)) hasil.push(t.replace(".", ""));
+  const tanpaNol = buangNolDesimal(t);
+  if (tanpaNol !== t && !hasil.includes(tanpaNol)) hasil.push(tanpaNol);
+  return hasil;
+}
+
+/** "1.50" -> "1.5", "1.0" -> "1", "1.00" -> "1"; anything else unchanged. */
+export function buangNolDesimal(t: string): string {
+  if (!/^\d+\.\d+$/.test(t)) return t;
+  return t.replace(/0+$/, "").replace(/\.$/, "");
+}
+
+/**
+ * Index aliases of a plain number token (item side): `bentukAngka`, and outside codes the number
+ * without leading zeros ("09" -> "9"; codes keep theirs, or "1" would find every "0001").
+ */
+export function aliasAngka(t: string, kode = false): string[] {
+  if (adalahUkuran(t) || t.includes("/")) return [];
+  const hasil = bentukAngka(t);
+  if (!kode && /^0\d/.test(t)) {
+    const n = t.replace(/^0+(?=\d)/, "");
+    if (!hasil.includes(n)) hasil.push(n);
+  }
+  return hasil;
+}
+
+/**
  * Extra index words for a size token: each of its parts ("1220x2440" -> "1220", "2440"), and the
  * same size in the other unit when every part is a whole 3-digit number (cm, "122x244" ->
  * "1220x2440") or a whole 4-digit number ending in 0 (mm, "1220x2440" -> "122x244").
  * Sheet sizes are written both ways in this trade; "4x8" (feet) has 1-digit parts and is left alone.
+ * A size whose parts have another spelling (`bentukAngka`: "1.220x2.440", "6x1.50") also indexes
+ * the size made of the value-equal parts ("1220x2440", "6x1.5") and that size's own aliases.
  */
 export function aliasUkuran(t: string): string[] {
   if (!adalahUkuran(t)) return [];
@@ -107,32 +144,54 @@ export function aliasUkuran(t: string): string[] {
   const bulat = bagian.every((b) => /^\d+$/.test(b));
   if (bulat && bagian.every((b) => b.length === 3)) alias.add(bagian.map((b) => b + "0").join("x"));
   if (bulat && bagian.every((b) => b.length === 4 && b.endsWith("0"))) alias.add(bagian.map((b) => b.slice(0, 3)).join("x"));
+  const kanonik = bagian.map((b) => bentukAngka(b)[0] ?? b).join("x");
+  if (kanonik !== t) for (const a of [kanonik, ...aliasUkuran(kanonik)]) alias.add(a);
   alias.delete(t);
   return [...alias];
 }
 
-/** Measurement units that may follow a number; such a query word is "soft" (spec 8.5.3). */
+/**
+ * Measurement units that may follow a number; such a query word is "soft" (spec 8.5.3). Includes the
+ * counter's spoken forms: "mili" (mm), "senti" (cm), "dim" (inch, trade slang).
+ */
 export const SATUAN_UKUR: ReadonlySet<string> = new Set([
-  "mm", "cm", "m", "meter", "mtr", "ml", "l", "lt", "ltr", "liter", "kg", "g", "gr", "gram", "ons", "inch", "in", "inci",
+  "mm", "mili", "milli", "cm", "senti", "m", "meter", "mtr", "ml", "l", "lt", "ltr", "liter", "kg", "g", "gr", "gram", "ons",
+  "inch", "in", "inc", "inci", "inchi", "dim",
 ]);
 
 /**
- * The index words of each token of a field: the token itself first, then its aliases. Besides
- * `aliasUkuran`, a size written with units, "20cm x 4m" or "20 cm x 4 m", also gives the first
- * number the alias "20x4" (and that size's own aliases), so a cashier typing "20x4" finds it.
+ * A size written with units, "20cm x 4m" or "20 cm x 4 m": for the number token at `i`, the index
+ * of its "x" token, of the second number and of the last token of the size (the second number's
+ * unit, if any). `null` when the tokens at `i` are not such a size.
  */
-export function kataIndeks(tokens: readonly Token[]): string[][] {
-  const hasil = tokens.map((t) => [t.teks, ...aliasUkuran(t.teks)]);
+export function ukuranBersatuan(tokens: readonly Token[], i: number): { x: number; b: number; akhir: number } | null {
+  const a = tokens[i];
+  if (a === undefined || a.jenis !== "angka" || adalahUkuran(a.teks)) return null;
+  let j = i + 1;
+  if (tokens[j]?.jenis === "kata" && SATUAN_UKUR.has(tokens[j]!.teks)) j++;
+  if (tokens[j]?.teks !== "x") return null;
+  const b = tokens[j + 1];
+  if (b === undefined || b.jenis !== "angka" || adalahUkuran(b.teks)) return null;
+  const sesudah = tokens[j + 2];
+  const akhir = sesudah !== undefined && sesudah.jenis === "kata" && SATUAN_UKUR.has(sesudah.teks) ? j + 2 : j + 1;
+  return { x: j, b: j + 1, akhir };
+}
+
+/**
+ * The index words of each token of a field: the token itself first, then its aliases
+ * (`aliasUkuran`, `aliasAngka`; `kode` for the kode and Toqoo-code fields). A size written with
+ * units, "20cm x 4m" or "20 cm x 4 m", also gives the first number the alias "20x4" (and that size's
+ * other-unit aliases), so a cashier typing "20x4" finds it; the lone "x" of such a size gives no
+ * index word (an empty list), so typing "x" alone does not find every such item.
+ */
+export function kataIndeks(tokens: readonly Token[], kode = false): string[][] {
+  const hasil = tokens.map((t) => [t.teks, ...(t.jenis === "angka" ? (adalahUkuran(t.teks) ? aliasUkuran(t.teks) : aliasAngka(t.teks, kode)) : [])]);
   for (let i = 0; i < tokens.length; i++) {
-    const a = tokens[i]!;
-    if (a.jenis !== "angka" || adalahUkuran(a.teks)) continue;
-    let j = i + 1;
-    if (tokens[j]?.jenis === "kata" && SATUAN_UKUR.has(tokens[j]!.teks)) j++;
-    if (tokens[j]?.teks !== "x") continue;
-    const b = tokens[j + 1];
-    if (b === undefined || b.jenis !== "angka" || adalahUkuran(b.teks)) continue;
-    const ukuran = `${a.teks}x${b.teks}`;
-    for (const w of [ukuran, ...aliasUkuran(ukuran)]) if (!hasil[i]!.includes(w)) hasil[i]!.push(w);
+    const u = ukuranBersatuan(tokens, i);
+    if (u === null) continue;
+    hasil[u.x] = [];
+    const ukuran = `${tokens[i]!.teks}x${tokens[u.b]!.teks}`;
+    for (const w of [ukuran, ...aliasUkuran(ukuran)]) if (adalahUkuran(w) && !hasil[i]!.includes(w)) hasil[i]!.push(w);
   }
   return hasil;
 }
