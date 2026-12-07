@@ -48,7 +48,39 @@ describe("jarakAwalan (OSA against the best prefix)", () => {
   });
 });
 
-function osaAwalan(q: string, w: string): number {
+describe("jarakAwalan with a start offset and letter-only edits (rev 3.4, the code fallback)", () => {
+  it("reads w from mulai, as a slice would", () => {
+    expect(jarakAwalan("p02", "tsp02solid", 0, 2)).toBe(0);
+    expect(jarakAwalan("pO2", "tsp02solid", 1, 2)).toBe(1);
+    expect(jarakAwalan("abc", "xx", 1, 5)).toBe(2); // start past the end
+  });
+  it("letters may be edited, digits never", () => {
+    expect(jarakAwalan("th001as", "th001aa", 1, 0, true)).toBe(1);
+    expect(jarakAwalan("fw36", "relfe36", 1, 3, true)).toBe(1);
+    expect(jarakAwalan("ghd127ss", "fhd127ss", 1, 0, true)).toBe(1);
+    expect(jarakAwalan("jhh123wl", "jh123wl", 1, 0, true)).toBe(1);
+    expect(jarakAwalan("th002aa", "th001aa", 1, 0, true)).toBe(2); // a changed digit
+    expect(jarakAwalan("th01aa", "th001aa", 1, 0, true)).toBe(2); // a dropped digit
+    expect(jarakAwalan("th0001aa", "th001aa", 1, 0, true)).toBe(2); // an added digit
+    expect(jarakAwalan("th010aa", "th001aa", 1, 0, true)).toBe(2); // swapped digits
+    expect(jarakAwalan("th001aa", "th002aa", 1)).toBe(1); // without the option a digit is a character like any other
+  });
+  it("agrees with slicing on random words, with and without the option", () => {
+    let s = 777;
+    const rnd = (): number => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const kata = (): string => Array.from({ length: 1 + Math.floor(rnd() * 9) }, () => "ab01"[Math.floor(rnd() * 4)]).join("");
+    for (let n = 0; n < 2000; n++) {
+      const q = kata();
+      const w = kata();
+      const p = Math.floor(rnd() * w.length);
+      expect(jarakAwalan(q, w, 1, p)).toBe(jarakAwalan(q, w.slice(p), 1));
+      expect(jarakAwalan(q, w, 1, p, true)).toBe(Math.min(2, osaAwalan(q, w.slice(p), true)));
+    }
+  });
+});
+
+function osaAwalan(q: string, w: string, hurufSaja = false): number {
+  if (hurufSaja) return osaHuruf(q, w);
   const m = q.length;
   const n = w.length;
   const d: number[][] = Array.from({ length: m + 1 }, (_, i) => Array.from({ length: n + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
@@ -58,4 +90,23 @@ function osaAwalan(q: string, w: string): number {
       if (i > 1 && j > 1 && q[i - 1] === w[j - 2] && q[i - 2] === w[j - 1]) d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
     }
   return Math.min(...d[m]!);
+}
+
+/** Full-matrix OSA against the best prefix where an edit may not touch a digit. */
+function osaHuruf(q: string, w: string): number {
+  const D = (c: string): boolean => c >= "0" && c <= "9";
+  const INF = 99;
+  const d: number[][] = Array.from({ length: q.length + 1 }, () => Array<number>(w.length + 1).fill(INF));
+  d[0]![0] = 0;
+  for (let i = 0; i <= q.length; i++)
+    for (let j = 0; j <= w.length; j++) {
+      if (i === 0 && j === 0) continue;
+      let v = INF;
+      if (i > 0 && !D(q[i - 1]!)) v = Math.min(v, d[i - 1]![j]! + 1);
+      if (j > 0 && !D(w[j - 1]!)) v = Math.min(v, d[i]![j - 1]! + 1);
+      if (i > 0 && j > 0) v = Math.min(v, d[i - 1]![j - 1]! + (q[i - 1] === w[j - 1] ? 0 : D(q[i - 1]!) || D(w[j - 1]!) ? INF : 1));
+      if (i > 1 && j > 1 && q[i - 1] === w[j - 2] && q[i - 2] === w[j - 1] && !D(q[i - 1]!) && !D(q[i - 2]!)) v = Math.min(v, d[i - 2]![j - 2]! + 1);
+      d[i]![j] = v;
+    }
+  return Math.min(...d[q.length]!);
 }

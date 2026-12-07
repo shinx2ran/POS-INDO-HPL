@@ -1,5 +1,6 @@
-# SQL Connect schema: every @table type of spec section 2.3 (docs/spec/phase1-spec.md rev 3.2), copied
-# exactly as specified, in spec order. The spec counts 46 tables; 45 are here. The 46th, rahasia_pengguna
+# SQL Connect schema: every @table type of spec section 2.3 (docs/spec/phase1-spec.md rev 3.3, the committed
+# revision), copied exactly as specified, in spec order, plus barang.qtyPecahanBoleh (owner data of 7 Dec,
+# marked [pending spec rev: per-item fractions]). The spec counts 46 tables; 45 are here. The 46th, rahasia_pengguna
 # (2.3.5), is hand-written in db/migrations/0020_tabel_tangan.sql and is deliberately NOT in this file,
 # so no generated operation can ever read it.
 # Uniqueness only through @unique; row rules are BEFORE triggers in db/migrations (the reconcile drops
@@ -10,6 +11,10 @@
 # CASCADE + index; x: T = x_id NULL FK ON DELETE SET NULL + index.
 # Regenerate db/skema/skema.sql after any change:
 #   npm run dc:bangun && npm run db:skema
+# Index names: SQL Connect names the FK index of a required reference "<table>_<field>Id_idx"; for the one
+# reference to a text-keyed table (keanggotaan_toko.pengguna -> Pengguna, key uid) it is
+# "keanggotaan_toko_penggunaUid_idx" (the key's field name), not ..._penggunaId_idx. No 2.3/2.4 rule names
+# that index; recorded here for the next spec revision (2.1) and for any check of FK index names.
 #
 # @view types (spec 8.3, 8.4): TODO, not in this file yet. They belong to the read side (cashier core,
 # by Sun 20 Dec; reports Sun 27 Dec, spec 0.1), not to milestone 1a (tables and rules), and only VKatalog
@@ -124,7 +129,10 @@ type Barang @table(name: "barang") {
   kodeBarangDjp: String                      # kode_barang_djp <=20 (job 12)
   # [pending spec rev: per-item fractions] Owner data of 7 Dec: meter items (base unit meter) are sold in
   # half meters and tenths (0.5, 0.6 ... m). The sale-side rule is not built yet; toko.qty_pecahan_boleh
-  # stays as specified. Mutable (to be added to barang's 0030_penjaga column list with the spec revision).
+  # stays as specified (rev 3.3). Mutable: already in barang's column list in 0030_penjaga.sql.
+  # [Builder decision] @default(value: false) as the task asked; routines still supply the column on
+  # every INSERT (rule 3). The working-tree spec draft (rev 3.4, not committed) writes this field without
+  # @default; follow it when rev 3.4 is final (then npm run dc:bangun && npm run db:skema).
   qtyPecahanBoleh: Boolean! @default(value: false)  # qty_pecahan_boleh (false): this item may be sold in fractions of its base unit
   aktif: Boolean!
   dibuatPada: Timestamp!
@@ -192,7 +200,7 @@ type Pelanggan @table(name: "pelanggan") {
   rekeningKomisi: String                     # rekening_komisi (Phase 3)
   statusPtkp: String                         # status_ptkp (Phase 3)
   catatanKasir: String                       # catatan_kasir <=200 (R)
-  namaToqoo: String                          # nama_toqoo <=100 (T); never printed
+  namaToqoo: String                          # nama_toqoo <=100 (T); never printed; [rev 3.3] used only by the replay of past Toqoo sales (11.3), not by Piutang awal
   namaToqooKunci: String @unique(indexName: "pelanggan_nama_toqoo_kunci_uidx")  # lower(trim(nama_toqoo)); NULLs allowed
   aktif: Boolean!
   dibuatPada: Timestamp!
@@ -220,12 +228,12 @@ type PiutangAwal @table(name: "piutang_awal")
   id: UUID! @default(expr: "uuidV4()")
   toko: Toko!
   pelanggan: Pelanggan!                      # never Umum
-  nomorAsal: String!                         # nomor_asal: Toqoo nota number 1..40
-  tanggalAsal: Date!
+  nomorAsal: String!                         # nomor_asal 1..40: the owner's reference (paper nota number, notebook page) or AWAL-<kode>-<n> made by the load tool [rev 3.3]
+  tanggalAsal: Date!                         # the customer's own sale date, kept as given (may be approximate) [rev 3.3]
   jatuhTempo: Date!                          # >= tanggal_asal
   jumlah: Int64!                             # amount still owed at load, > 0
   batchSaldoAwal: BatchSaldoAwal!            # batch_saldo_awal_id
-  catatan: String
+  catatan: String                            # <=250 [rev 3.3]: sheet column I (<=200); on rows not checked with the customer prefixed 'Belum dicek dengan pelanggan saat dimuat; '
   dibuatPada: Timestamp!
   dibuatOleh: String!
 }
@@ -451,7 +459,7 @@ type MutasiUang @table(name: "mutasi_uang") {
   pembayaranSupplier: PembayaranSupplier     # jenis 'bayar_supplier' [rev 3]
   persetujuanId: UUID
   catatan: String                            # <=200
-  utangSupplierLama: Boolean!                # utang_supplier_lama: a 2026 supplier bill paid from January (proposal 5), jenis 'kas_keluar_lain' only [rev 3]
+  utangSupplierLama: Boolean!                # utang_supplier_lama: a 2026 supplier bill paid from January (proposal 5), jenis 'kas_keluar_lain' only [rev 3]; [rev 3.3] also store 2's January 2027 bills received in Toqoo and unpaid at its load (4.8)
   returToqoo: Boolean!                       # retur_toqoo: refund for a Toqoo-era sale (consultant Q12: flagged); jenis 'pengembalian' only
   dibuatOleh: String!
   permintaanAksiId: UUID

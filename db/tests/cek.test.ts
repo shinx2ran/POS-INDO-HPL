@@ -1,0 +1,724 @@
+// Row rules (spec 2.1 rules 2 and 8, 2.3, 0040_cek.sql): every _cek_<t> accepts the valid rows of the
+// world (dunia.ts) and refuses each invalid case with PT422 'ATURAN:<tabel>:<aturan>'. One case per rule
+// at least; a meta-test reads 0040_cek.sql and fails if any ATURAN literal has no case here.
+// Each case runs inside pos.rutin (as a routine would), in a transaction that is rolled back.
+import fs from "node:fs";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { AKAR } from "../../tools/lib/koneksi.mjs";
+import {
+  B1, B2, B3, BARIS, BN2, BP, BP2, BS, type Baris, C1, HEX, HO2, KB2, KP3, L1, L3, MS1, MS2, MS3, MU1, MU2, N1, N3, P2, PA1,
+  PANJANG, PBL1, PBL2, PBL4, PBL5, PBLR, PO2, POR, PPM, PPM2, PSU1, S1, S2, SJ3, SJ4, SK3, SO2, T2, U1, UMUM, W, W2,
+  bangunDunia, dalamCoba, galat, id, perbarui, sisip,
+} from "./dunia.ts";
+import { type DbUji, PERAN_PENULIS_UJI, siapkanDbUji } from "./hitung-bantu.ts";
+
+interface Kasus {
+  dari: string; // a named world row
+  aturan: string;
+  ubah: Baris; // columns changed from that row (an INSERT of the changed row, or an UPDATE of the row)
+  update?: boolean;
+}
+const k = (dari: string, aturan: string, ubah: Baris, update = false): Kasus => ({ dari, aturan, ubah, update });
+const ACAK = id(990); // an id no row has
+
+export const KASUS: Kasus[] = [
+  // toko
+  k("T1", "kode", { kode: "cv" }),
+  k("T1", "nama", { nama: "" }),
+  k("T1", "nama_nota", { nama_nota: PANJANG(101) }),
+  k("T1", "npwp", { npwp: "12345" }),
+  k("T1", "alamat", { alamat: PANJANG(251) }),
+  k("T1", "telepon", { telepon: PANJANG(41) }),
+  k("T1", "rekening_bank", { rekening_bank: PANJANG(201) }),
+  k("T1", "awalan_nota", { awalan_nota: "C" }),
+  k("T1", "modal_awal_default", { modal_awal_default: 100000001 }),
+  k("T1", "batas_persetujuan_senior", { batas_persetujuan_senior: -1 }),
+  k("T1", "batas_kas_keluar_bebas", { batas_kas_keluar_bebas: -1 }),
+  k("T1", "batas_diskon_bebas", { batas_diskon_bebas: 9000000000001 }),
+  k("T1", "batas_ongkir_bebas", { batas_ongkir_bebas: 100000001 }),
+  k("T1", "stok_minus", { stok_minus: "bebas" }),
+  k("T1", "salinan_cetak", { salinan_cetak: 0 }),
+  k("T1", "kunci_layar_menit", { kunci_layar_menit: 61 }),
+  k("T1", "awalan_terkunci", { awalan_nota: "CX" }, true),
+  k("T1", "mulai_jual_terkunci", { mulai_jual: "2027-01-06" }, true),
+  // pengaturan_pajak
+  k("P1", "tarif_ppn_bp", { tarif_ppn_bp: 10001 }),
+  k("P1", "dpp_pembilang", { dpp_pembilang: 0 }),
+  k("P1", "dpp_penyebut", { dpp_penyebut: 10 }), // < dpp_pembilang
+  k("P1", "dpp_penyebut", { dpp_penyebut: 1001 }), // out of 1..1000
+  k("P1", "aturan_pembulatan", { aturan_pembulatan: "bebas" }),
+  k("P1", "dasar_ppn_faktur", { dasar_ppn_faktur: "x" }),
+  k("P1", "dasar_ppn_eceran", { dasar_ppn_eceran: "x" }),
+  k("P1", "komisi_dasar_persen", { komisi_dasar_persen: 101 }),
+  k("P1", "komisi_tarif_bp", { komisi_tarif_bp: -1 }),
+  k("P1", "komisi_kode_objek", { komisi_kode_objek: PANJANG(21) }),
+  k("P1", "kode_transaksi_default", { kode_transaksi_default: "4" }),
+  k("P3", "surut_persetujuan", { persetujuan_id: null }),
+  k("P3", "surut_alasan", { catatan: "   " }),
+  k("P1", "persetujuan_tanpa_surut", { persetujuan_id: ACAK }),
+  k("P1", "berlaku_lampau", { berlaku_mulai: "2026-12-30" }),
+  // pengguna, keanggotaan_toko, penghitung_nota
+  k("U1", "uid", { uid: "" }),
+  k("U1", "nama", { nama: PANJANG(61) }),
+  k("KT1", "peran", { peran: "bos" }),
+  k("PN1", "nomor_awal", { nomor_terakhir: 2 }),
+  k("PN1", "nomor_berikut", { nomor_terakhir: 3 }, true),
+  // barang
+  k("B1", "kode", { kode: "BRG 1" }),
+  k("B1", "kode_kunci", { kode_kunci: "BRG-1" }),
+  k("B1", "nama", { nama: "" }),
+  k("B1", "kategori", { kategori: PANJANG(41) }),
+  k("B1", "satuan_dasar", { satuan_dasar: "" }),
+  k("B1", "tebal_mm", { tebal_mm: 201 }),
+  k("B1", "ukuran_lembar", { ukuran_lembar: PANJANG(41) }),
+  k("B1", "volume_m3", { volume_m3: 0 }),
+  k("B1", "stok_minimum", { stok_minimum: 1.5 }),
+  k("B1", "supplier_utama_dua", { supplier_utama_tertunda: "Pemasok Lain" }),
+  k("B3", "supplier_utama_tertunda", { supplier_utama_tertunda: PANJANG(101) }),
+  k("B1", "kode_barang_djp", { kode_barang_djp: PANJANG(21) }),
+  k("B1", "satuan_dasar_terkunci", { satuan_dasar: "pcs" }, true),
+  k("B3", "satuan_dasar_isi", { satuan_dasar: "roll" }, true), // SJ5 'roll' has isi 25
+  // barang_toqoo
+  k("BT1", "kode_toqoo", { kode_toqoo: "   " }),
+  k("BT1", "kode_kunci", { kode_kunci: "TQ-001" }),
+  k("BT1", "nama_toqoo", { nama_toqoo: PANJANG(101) }),
+  // satuan_jual
+  k("SJ2", "toko_barang", { toko_id: T2 }),
+  k("SJ2", "satuan", { satuan: "Dus" }),
+  k("SJ2", "isi", { isi: 0 }),
+  k("SJ2", "isi_satuan_dasar", { satuan: "lembar", isi: 2 }),
+  k("SJ2", "kode_satuan_djp", { kode_satuan_djp: PANJANG(21) }),
+  k("SJ2", "urutan", { urutan: 0 }),
+  // harga
+  k("H1", "barang_satuan", { satuan_jual_id: SJ3 }),
+  k("H1", "toko_barang", { toko_id: T2 }),
+  k("H1", "tingkat", { tingkat: "grosir" }),
+  k("H1", "harga", { harga: -1 }),
+  k("H1", "standar_wajib", { harga: null }),
+  k("H1", "sumber", { sumber: "toqoo" }),
+  // pelanggan
+  k("C1", "umum_tetap", { nama: "Umum Baru" }, true), // dari C1 only for the column list; the key is the Umum row
+  k("C2", "umum", { jenis: "umum" }),
+  k("C2", "kode", { kode: "PLG 2" }),
+  k("C2", "kode_kunci", { kode_kunci: "PLG-2" }),
+  k("C2", "nama", { nama: "" }),
+  k("C2", "telepon", { telepon: PANJANG(41) }),
+  k("C2", "alamat", { alamat: PANJANG(251) }),
+  k("C2", "jenis", { jenis: "grosir" }),
+  k("C2", "orang_badan", { orang_badan: "lainnya" }),
+  k("C2", "jenis_identitas", { jenis_identitas: "sim" }),
+  k("C2", "identitas_tanpa_jenis", { nomor_identitas: "123" }),
+  k("C2", "nomor_identitas", { jenis_identitas: "nik", nomor_identitas: "123" }),
+  k("C2", "jenis_nota_biasa", { jenis_nota_biasa: "kwitansi" }),
+  k("C1", "faktur_identitas", { alamat: " " }),
+  k("C2", "komisi_identitas", { terima_komisi: true }),
+  k("C2", "catatan_kasir", { catatan_kasir: PANJANG(201) }),
+  k("C2", "nama_toqoo", { nama_toqoo: PANJANG(101), nama_toqoo_kunci: PANJANG(101) }),
+  k("C1", "nama_toqoo_kunci", { nama_toqoo_kunci: "Pelanggan di Toqoo" }),
+  // syarat_pelanggan_toko
+  k("SP1", "umum", { pelanggan_id: UMUM }),
+  k("SP1", "tingkat_harga", { tingkat_harga: "grosir" }),
+  k("SP1", "limit_tempo", { limit_tempo: -1 }),
+  k("SP1", "lama_tempo_hari", { lama_tempo_hari: 0 }),
+  // piutang_awal
+  k("PA1", "umum", { pelanggan_id: UMUM }),
+  k("PA1", "nomor_asal", { nomor_asal: "" }),
+  k("PA1", "jatuh_tempo", { jatuh_tempo: "2026-10-31" }),
+  k("PA1", "jumlah", { jumlah: 0 }),
+  k("PA1", "catatan", { catatan: PANJANG(251) }),
+  k("PA1", "batch", { batch_saldo_awal_id: BS }),
+  // nota
+  k("N1", "asal", { asal: "impor" }),
+  k("N1", "asal_kasir", { nomor_urut: null }),
+  k("N2", "asal_pengganti", { mengganti_nota_id: null }),
+  k("N4", "asal_kertas", { nomor_kertas: null }),
+  k("N1", "tanggal", { tanggal: "2027-01-04" }),
+  k("N4", "tanggal_kertas", { tanggal: "2027-01-06" }),
+  k("N1", "nomor", { nomor: "" }),
+  k("N1", "sesi_toko", { sesi_kas_id: SK3 }), // store 2's drawer on a CV nota
+  k("N2", "mengganti", { mengganti_nota_id: N3 }),
+  k("N1", "kasir_nama", { kasir_nama: " " }),
+  k("N1", "jenis_nota", { jenis_nota: "kwitansi" }),
+  k("N3", "faktur_non_pkp", { jenis_nota: "faktur_pajak" }),
+  k("N1", "kode_transaksi", { kode_transaksi: "AB" }),
+  k("N1", "tingkat_harga", { tingkat_harga: "grosir" }),
+  k("N1", "pengaturan_toko", { pengaturan_pajak_id: P2 }),
+  k("N1", "pengaturan_salinan", { tarif_ppn_bp: 1100 }),
+  k("N1", "subtotal", { subtotal: -1 }),
+  k("N1", "diskon", { diskon: 20000 }),
+  k("N1", "ongkir", { ongkir: -1 }),
+  k("N1", "total", { total: 11000 }),
+  k("N1", "total_positif", { subtotal: 0, total: 0, harga_jual: 0, ppn: 0, dpp_nilai_lain: 0 }),
+  k("N1", "pajak", { ppn: 1000 }),
+  k("N1", "pajak_negatif", { harga_jual: 11200, ppn: -100 }),
+  k("N3", "non_pkp", { harga_jual: 10000, ppn: 1100 }),
+  k("N1", "komisi_pasangan", { komisi_jumlah: 500 }),
+  k("N1", "komisi_jumlah", { komisi_penerima_id: C1, komisi_jumlah: 0 }),
+  k("N1", "jatuh_tempo", { jatuh_tempo: "2027-01-04" }),
+  k("N1", "pembeli", { pembeli_nama: "" }),
+  k("N1", "catatan", { catatan: PANJANG(201) }),
+  // baris_nota
+  k("BN1", "toko_nota", { toko_id: T2 }),
+  k("BN1", "no_baris", { no_baris: 0 }),
+  k("BN1", "jenis_baris", { jenis_baris: "jasa" }),
+  k("BN1", "baris_barang", { isi: null }),
+  k("BN1", "barang_toko", { barang_id: B2, satuan_jual_id: SJ3 }),
+  k("BN1", "satuan_barang", { satuan_jual_id: SJ4 }),
+  k("BN1", "sumber_harga", { sumber_harga: "ongkir" }),
+  k("BN1", "isi", { isi: 0 }),
+  k("BN1", "qty_dasar", { qty_dasar: 2 }),
+  k("BN2", "baris_ongkir", { qty_dasar: 1 }),
+  k("BN1", "qty", { qty: 0, qty_dasar: 0 }),
+  k("BN1", "nama_barang", { nama_barang: " " }),
+  k("BN1", "harga_satuan", { harga_satuan: -1 }),
+  k("BN1", "bruto", { bruto: 11000 }),
+  k("BN1", "diskon_bagian", { diskon_bagian: -1 }),
+  k("BN1", "jumlah", { jumlah: 11000 }),
+  k("BN1", "pajak", { ppn: 1000 }),
+  k("BN1", "tingkat_dipakai", { tingkat_dipakai: "grosir" }),
+  // pembayaran
+  k("PB1", "jenis", { jenis: "titipan" }),
+  k("PB1", "metode", { metode: "qris" }),
+  k("PB2", "tempo", { metode: "tempo" }),
+  k("PB1", "pindahan_metode", { metode: "pindahan", sesi_kas_id: null }),
+  k("PB1", "jumlah", { jumlah: 0 }),
+  k("PB1", "tanggal", { tanggal: "2027-01-04" }),
+  k("PB1", "tanggal", { waktu: "2027-01-05T17:00:00.000Z" }), // 00:00 WIB of 6 Jan
+  k("PB1", "dokumen", { piutang_awal_id: PA1 }),
+  k("PB2", "dokumen_nota", { jenis: "pengembalian" }),
+  k("PB1", "toko_dokumen", { toko_id: T2 }),
+  k("PB1", "sesi_tunai", { sesi_kas_id: null }),
+  k("PB1", "sesi_toko", { sesi_kas_id: SK3 }),
+  k("PB2", "uang_tunai", { uang_diterima: 20000 }),
+  k("PB1", "kembalian", { kembalian: 100 }),
+  k("PB2", "referensi", { referensi: PANJANG(101) }),
+  k("PB1", "nota_asal", { nota_asal_id: N1 }),
+  k("PB3", "pindahan", { referensi: "TRF" }),
+  k("PB1", "kasir_nama", { kasir_nama: "" }),
+  // kejadian_nota
+  k("KN1", "jenis", { jenis: "dihapus" }),
+  k("KN1", "toko_nota", { toko_id: T2 }),
+  k("KN2", "nota_akhir", { nota_akhir: id(212) }),
+  k("KN1", "nota_pengganti", { nota_pengganti_id: null }),
+  k("KN1", "alasan", { alasan: " " }),
+  k("KN2", "coretax", { coretax_tanggal: null }),
+  k("KN3", "tugas_coretax", { coretax_status: "selesai" }),
+  k("KN1", "coretax_kolom", { coretax_status: "x" }),
+  k("KN1", "tanggal", { tanggal: "2027-01-06" }),
+  // nota_ditahan
+  k("NT2", "sudah_selesai", { status: "dibuang" }, true),
+  k("NT1", "nama_tahan", { nama_tahan: "" }),
+  k("NT1", "muatan", { muatan: [] }),
+  k("NT1", "status", { status: "hilang" }),
+  k("NT1", "status_awal", { status: "dibuang", selesai_pada: W2, selesai_oleh: U1 }),
+  k("NT1", "selesai", { selesai_oleh: U1 }),
+  // lapisan_stok
+  k("L1", "toko_barang", { toko_id: T2 }),
+  k("L1", "qty_masuk", { qty_masuk: 0, qty_sisa: 0 }),
+  k("L1", "qty_sisa", { qty_sisa: 11 }),
+  k("L1", "qty_sisa_awal", { qty_sisa: 5 }),
+  k("L1", "biaya_satuan", { biaya_satuan: -1 }),
+  k("L1", "biaya_tambahan", { biaya_tambahan: -1 }),
+  k("L1", "biaya_tambahan_awal", { biaya_tambahan: 100 }),
+  k("L1", "sumber", { sumber: "retur_jual" }),
+  k("L2", "batch", { batch_saldo_awal_id: BS }),
+  // mutasi_stok
+  k("MS1", "jenis", { jenis: "retur_jual" }),
+  k("MS1", "toko_barang", { toko_id: T2 }),
+  k("MS1", "qty", { qty: 0, nilai: 0 }),
+  k("MS1", "tanggal", { tanggal: "2027-01-04" }),
+  k("MS1", "tanggal", { waktu: "2027-01-05T17:00:00.000Z" }),
+  k("MS1", "biaya_satuan", { biaya_satuan: -1 }),
+  k("MS1", "nilai", { nilai: 80001 }),
+  k("MS1", "lapisan_terbuka", { terbuka: true }),
+  k("MS1", "lapisan_barang", { barang_id: B3 }),
+  k("MS1", "biaya_sementara", { biaya_sementara: true }),
+  k("MS1", "retur_toqoo", { retur_toqoo: true }),
+  k("MS2", "penjualan", { qty: 1, nilai: 8000 }),
+  k("MS1", "saldo_awal", { batch_saldo_awal_id: null }),
+  k("MS5", "pembelian", { baris_pembelian_id: null }),
+  k("MS5", "balik_pembelian", { jenis: "balik_pembelian" }),
+  k("MS6", "opname", { hasil_opname_id: null }),
+  k("MS8", "pindah_lapisan", { baris_pembelian_id: null }),
+  k("MS6", "hasil_opname", { hasil_opname_id: HO2 }), // a count result of another item
+  k("MS5", "baris_pembelian", { baris_pembelian_id: ACAK }),
+  k("MS1", "batch", { batch_saldo_awal_id: BP }), // a piutang_awal batch
+  k("MS2", "batch", { batch_saldo_awal_id: BS }), // a stock batch on a sale
+  k("MS2", "toko_nota", { nota_id: N3 }),
+  k("MS2", "baris_nota", { baris_nota_id: BN2 }),
+  k("MS4", "membalik", { membalik_mutasi_id: MS1 }),
+  k("MS1", "alasan", { alasan: PANJANG(201) }),
+  // sesi_kas
+  k("SK2", "sudah_ditutup", { catatan_tutup: "ubah" }, true),
+  k("SK1", "modal_awal", { modal_awal: -1 }),
+  k("SK1", "tanggal", { tanggal: "2027-01-06" }),
+  k("SK1", "batch", { batch_saldo_awal_id: BS }),
+  k("SK1", "terbuka", { toko_terbuka: null }),
+  k("SK2", "tutup", { selisih: 0 }),
+  // mutasi_uang
+  k("MU1", "tempat", { tempat: "brankas" }),
+  k("MU1", "sesi_laci", { sesi_kas_id: null }),
+  k("MU1", "sesi_toko", { sesi_kas_id: SK3 }),
+  k("MU2", "jenis", { jenis: "deposit" }),
+  k("MU1", "jumlah", { jumlah: 0 }),
+  k("MU1", "tanggal", { tanggal: "2027-01-04" }),
+  k("MU2", "tanda", { jumlah: 5000 }),
+  k("MU4", "bayar_supplier", { jumlah: -40000 }),
+  k("MU2", "pembayaran_supplier", { pembayaran_supplier_id: PSU1 }),
+  k("MU3", "pembelian_tunai_laci", { tempat: "rekening", sesi_kas_id: null }),
+  k("MU2", "utang_supplier_lama", { utang_supplier_lama: true }),
+  k("MU2", "retur_toqoo", { retur_toqoo: true }),
+  k("MU1", "toko_dokumen", { nota_id: N3 }),
+  k("MU2", "catatan", { catatan: PANJANG(201) }),
+  // permintaan_aksi
+  k("PQ1", "belum_diproses", { hasil: null }),
+  k("PQ1", "hasil", { hasil: "aneh" }),
+  k("PQ1", "kunci_tetap", { kunci_tetap: null }),
+  k("PQ1", "jalur", { jalur: "Z" }),
+  // permintaan_persetujuan
+  k("PPM", "jenis_baris", { jenis_baris: "tanya" }),
+  k("PPM", "jenis_aksi", { jenis_aksi: "hapus" }),
+  k("PPM", "toko_nota", { nota_id: N3 }),
+  k("PPM", "minta", { keputusan: "disetujui" }),
+  k("PPP", "rujukan_minta", { permintaan_id: PPM2, kunci_putusan: PPM2 }),
+  k("PPP", "putusan", { cara: "telepon" }),
+  k("PPD", "dipakai", { kunci_putusan: PPM }),
+  k("PPM", "alasan", { alasan: PANJANG(201) }),
+  k("PPM", "catatan", { catatan: PANJANG(201) }),
+  k("PPP2", "catatan_tempo_lewat", { catatan: null }),
+  // log_audit, daftar_galat
+  k("LA1", "kosong", { uid: "" }),
+  k("LA1", "jalur", { jalur: "Z" }),
+  k("DG1", "jenis", { jenis: "info" }),
+  k("DG1", "kosong", { pesan: "" }),
+  k("DG1", "jalur", { jalur: "Z" }),
+  // antrian_cetak
+  k("AC2", "sudah_selesai", { status: "dibatalkan" }, true),
+  k("AC1", "jenis_dokumen", { jenis_dokumen: "surat" }),
+  k("AC1", "dokumen", { nota_id: null }),
+  k("AC1", "toko_dokumen", { toko_id: T2 }),
+  k("AC1", "salinan", { salinan: 6 }),
+  k("AC1", "perangkat", { perangkat: PANJANG(41) }),
+  k("AC1", "status", { status: "hilang" }),
+  k("AC1", "status_awal", { status: "dibatalkan" }),
+  k("AC1", "dicetak", { dicetak_oleh: U1 }),
+  // batch_saldo_awal
+  k("BS", "jenis", { jenis: "utang_awal" }),
+  k("BS", "nomor_batch", { nomor_batch: "" }),
+  k("BS", "jumlah_baris", { jumlah_baris: -1 }),
+  k("BS", "total_qty", { total_qty: null }),
+  k("BS", "total_nilai", { total_nilai: -1 }),
+  k("BS", "berkas_sha256", { berkas_sha256: "ABC" }),
+  // supplier, syarat_supplier_toko
+  k("S1", "nama", { nama: " Supplier Uji" }),
+  k("S1", "nama_kunci", { nama_kunci: "Supplier Uji" }),
+  k("S1", "npwp", { npwp: "123" }),
+  k("S1", "alamat", { alamat: PANJANG(201) }),
+  k("S1", "telepon", { telepon: PANJANG(41) }),
+  k("S1", "tempo_hari", { tempo_hari: 366 }),
+  k("S1", "catatan", { catatan: PANJANG(201) }),
+  k("SS1", "tempo_hari", { tempo_hari: -1 }),
+  k("SS1", "catatan", { catatan: PANJANG(201) }),
+  // pembelian
+  k("PBL1", "jenis", { jenis: "retur" }),
+  k("PBL1", "nomor_nota", { nomor_nota: "", nomor_nota_kunci: "" }),
+  k("PBL1", "nomor_nota_kunci", { nomor_nota_kunci: "INV-001" }),
+  k("PBL1", "cara_bayar", { cara_bayar: "kredit" }),
+  k("PBL1", "tanggal", { tanggal: "2027-01-04" }),
+  k("PBL1", "tanggal_terima", { tanggal_terima: "2027-01-06" }),
+  k("PBL1", "jatuh_tempo", { jatuh_tempo: "2027-01-03" }),
+  k("PBL2", "jatuh_tempo_tunai", { jatuh_tempo: "2027-01-10" }),
+  k("PBL1", "ppn_dapat_dikreditkan", { ppn_dapat_dikreditkan: false }),
+  k("PBL1", "non_pkp", { supplier_pkp: false, ppn_dapat_dikreditkan: false }),
+  k("PBL1", "total", { total: 110000 }),
+  k("PBL1", "dasar_biaya", { dasar_biaya: 111000 }),
+  k("PBL1", "pembulatan_nilai", { nilai_stok: 99999 }),
+  k("PBL1", "pengaturan_toko", { pengaturan_pajak_id: P2 }),
+  k("PBL1", "alasan", { alasan: PANJANG(201) }),
+  k("PBL1", "catatan", { catatan: PANJANG(201) }),
+  k("PBL1", "membalik", { membalik_pembelian_id: PBL2 }),
+  k("PBL1", "jumlah", { harga_jual: 0, ppn: 0, dpp_nilai_lain: 0, total: 0, dasar_biaya: 0, nilai_stok: 0 }),
+  k("PBL1", "mengganti", { mengganti_pembelian_id: PBL1 }),
+  k("PBLR", "pembalikan", { supplier_id: S2 }),
+  k("PBLR", "alasan_wajib", { alasan: " " }),
+  k("PBLR", "mengganti", { mengganti_pembelian_id: PBL2 }),
+  // baris_pembelian
+  k("BP1", "pembelian", { pembelian_id: PBLR }),
+  k("BP1", "barang_toko", { barang_id: B2 }),
+  k("BP1", "satuan_barang", { satuan_jual_id: SJ4 }),
+  k("BP1", "no_baris", { no_baris: 0 }),
+  k("BP1", "salinan", { kode_barang: "" }),
+  k("BP1", "qty", { qty: 0 }),
+  k("BP1", "qty_dasar", { qty_dasar: 11 }),
+  k("BP1", "harga_satuan", { harga_satuan: -1 }),
+  k("BP1", "jumlah", { jumlah: 110000 }),
+  k("BP1", "non_pkp", { pembelian_id: PBL4 }),
+  k("BP1", "pajak", { ppn: 10000 }),
+  k("BP1", "pajak", { pembelian_id: PBL5 }), // excluding PPN: harga_jual must equal jumlah
+  k("BP1", "pembulatan", { harga_jual: 99998, pembulatan: 2 }),
+  k("BP1", "pajak_negatif", { harga_jual: 111100, ppn: -100 }),
+  k("BP1", "dasar_biaya", { dasar_biaya: 99999 }),
+  k("BP1", "biaya_satuan", { biaya_satuan: 9999 }),
+  k("BP1", "pembulatan_nilai", { pembulatan_nilai: 1 }),
+  k("BP1", "lapisan", { lapisan_stok_id: L1 }),
+  // faktur_masukan
+  k("FM1", "dokumen", { pembelian_id: null }),
+  k("FM1", "dokumen_toko", { toko_id: T2 }),
+  k("FM1", "dokumen_toko", { pembelian_id: PBLR }), // a reversal is not a document of its own
+  k("FM1", "jenis", { jenis: "hilang" }),
+  k("FM1", "tanggal", { tanggal: "2027-01-04" }),
+  k("FM1", "dpp_ppn", { dpp: -1 }),
+  k("FM1", "alasan", { alasan: PANJANG(201) }),
+  k("FM1", "nomor_faktur", { nomor_faktur: "04-001" }),
+  k("FM1", "tanggal_faktur", { tanggal_faktur: "2027-01-06" }),
+  k("FM1", "pkp_pembeli_pada_faktur", { pkp_pembeli_pada_faktur: false }),
+  k("FM2", "alasan_wajib", { alasan: "" }),
+  k("FM1", "dapat_dikreditkan", { dapat_dikreditkan: false }),
+  // pembagian_ongkir
+  k("PO1", "jenis", { jenis: "retur" }),
+  k("PO1", "nomor_tagihan", { nomor_tagihan: "" }),
+  k("PO1", "metode", { metode: "berat" }),
+  k("PO1", "cara_bayar", { cara_bayar: "kredit" }),
+  k("PO1", "tanggal", { tanggal: "2027-01-04" }),
+  k("PO1", "jatuh_tempo", { jatuh_tempo: "2027-01-03" }),
+  k("PO1", "nilai_dibagi", { nilai_dibagi: 9000 }),
+  k("PO1", "alasan", { alasan: PANJANG(201) }),
+  k("PO1", "catatan", { catatan: PANJANG(201) }),
+  k("PO1", "ekspedisi", { supplier_id: S1 }),
+  k("PO1", "membalik", { membalik_pembagian_id: PO2 }),
+  k("PO1", "jumlah", { jumlah: 0, nilai_dibagi: 0 }),
+  k("PO1", "ppn_tertera", { ppn_tertera: 20000 }),
+  k("PO1", "ppn_dikreditkan", { ppn_dikreditkan: true }),
+  k("POR", "pembalikan", { supplier_id: S1 }),
+  k("POR", "alasan_wajib", { alasan: "" }),
+  // baris_pembagian_ongkir
+  k("BO1", "pembagian", { pembagian_ongkir_id: POR }),
+  k("BO1", "toko_baris", { baris_pembelian_id: id(991) }),
+  k("BO1", "lapisan", { lapisan_stok_id: L3 }),
+  k("BO1", "qty_dasar", { qty_dasar: 9 }),
+  k("BO1", "pembelian_aktif", { baris_pembelian_id: BP2, lapisan_stok_id: L3 }),
+  k("BO1", "bobot", { bobot: 9 }),
+  k("BO1", "bagian", { bagian: -1 }),
+  k("BO1", "ongkir_satuan", { ongkir_satuan: 999 }),
+  k("BO1", "pembulatan_nilai", { pembulatan_nilai: 1 }),
+  // penyelesaian_stok
+  k("PS1", "jenis", { jenis: "susulan" }),
+  k("PS1", "toko_barang", { barang_id: B2 }),
+  k("PS1", "lapisan_barang", { barang_id: B3 }),
+  k("PS1", "tanggal", { tanggal: "2027-01-04" }),
+  k("PS1", "kolom_ongkir", { ongkir_satuan: 1000 }),
+  k("PS1", "mutasi", { mutasi_stok_id: MS2 }),
+  k("PS1", "biaya", { biaya_sementara: 6000 }),
+  k("PS1", "qty", { qty: 0 }),
+  k("PS1", "nilai", { nilai_hpp: 999 }),
+  k("PS1", "nilai", { nilai_stok: 1000 }),
+  k("PS2", "qty", { qty: 1 }),
+  k("PS2", "membalik", { membalik_penyelesaian_id: null }),
+  k("PS2", "qty_balik", { qty: -0.5, nilai_hpp: -500, nilai_stok: 500 }), // half of PS1's 1 unit
+  k("PS2", "nilai", { nilai_hpp: -999 }),
+  k("PS3", "kolom_stok", { mutasi_stok_id: MS3 }),
+  k("PS3", "baris_pembagian_ongkir", { lapisan_stok_id: L1 }),
+  k("PS3", "ongkir_satuan", { ongkir_satuan: 0 }),
+  k("PS4", "ongkir_satuan", { ongkir_satuan: 1000 }),
+  k("PS3", "qty", { qty: 2 }),
+  k("PS3", "nilai", { nilai_stok: 7001 }),
+  // pembayaran_supplier
+  k("PSU1", "jenis", { jenis: "titip" }),
+  k("PSU1", "tempat", { tempat: "brankas" }),
+  k("PSU1", "sesi_laci", { sesi_kas_id: null }),
+  k("PSU1", "sesi_toko", { sesi_kas_id: SK3 }),
+  k("PSU1", "tanggal", { tanggal: "2027-01-04" }),
+  k("PSU2", "referensi", { referensi: PANJANG(101) }),
+  k("PSU1", "catatan", { alasan: PANJANG(201) }),
+  k("PSU1", "bayar", { jumlah: 0 }),
+  k("PSUR", "pembalikan", { jumlah: -20000 }),
+  k("PSUR", "alasan_wajib", { alasan: "" }),
+  // alokasi_utang_supplier
+  k("AU1", "tagihan", { pembelian_id: null }),
+  k("AU1", "tagihan_toko", { supplier_id: S2 }),
+  k("AU1", "sumber", { sumber: "hibah" }),
+  k("AU1", "sumber_pembayaran", { pembayaran_supplier_id: null }),
+  k("AU2", "sumber_kas_tunai", { mutasi_uang_id: MU2 }),
+  k("AU3", "sumber_pindahan", { dari_pembagian_ongkir_id: PO2 }),
+  k("AU1", "jumlah", { jumlah: 0 }),
+  k("AU1", "tanggal", { tanggal: "2027-01-04" }),
+  // stok_opname
+  k("SO1", "jenis", { jenis: "bulanan" }),
+  k("SO1", "judul", { judul: "" }),
+  k("SO1", "tanggal", { tanggal: "2027-01-04" }),
+  k("SO1", "area", { area: { gudang: true } }),
+  k("SO1", "area", { area: [] }),
+  k("SO1", "area", { area: ["Gudang", "Gudang"] }),
+  k("SO1", "area", { area: [1] }),
+  // kejadian_opname
+  k("KO1", "jenis", { jenis: "dihapus" }),
+  k("KO1", "toko_opname", { toko_id: T2 }),
+  k("KO1", "opname_akhir", { opname_akhir: id(311) }),
+  k("KO1", "alasan", { jenis: "dibatalkan", opname_akhir: id(311) }),
+  k("KO1", "tanggal", { tanggal: "2027-01-04" }),
+  // tautan_hitung
+  k("TH1", "toko_opname", { toko_id: T2 }),
+  k("TH1", "nama_penghitung", { nama_penghitung: "" }),
+  k("TH1", "area", { area: ["Kantor"] }),
+  k("TH1", "area", { area: "Gudang" }),
+  k("TH1", "hash", { kode_hash: "abc" }),
+  k("TH1", "hash", { perangkat_hash: "abc" }),
+  k("TH1", "hash", { perangkat_kirim_hash: HEX("A") }), // upper-case hex
+  k("TH1", "kedaluwarsa", { kedaluwarsa_pada: "2027-01-05T17:00:01.000Z" }),
+  k("TH1", "buka_berpasangan", { dibuka_pada: W2 }),
+  k("TH1", "pakai_berpasangan", { dipakai_pada: W2 }),
+  k("TH1", "tarik_berpasangan", { ditarik_pada: W2 }),
+  k("TH1", "awal", { dibuka_pada: W2, perangkat_hash: HEX("d") }),
+  k("TH2", "sekali", { perangkat_hash: HEX("e") }, true),
+  // baris_hitung
+  k("BH1", "tautan", { stok_opname_id: SO2 }),
+  k("BH1", "barang_toko", { barang_id: B2 }),
+  k("BH1", "satuan_barang", { satuan_jual_id: SJ3 }),
+  k("BH1", "no_baris", { no_baris: 0 }),
+  k("BH1", "qty", { qty: -1 }),
+  k("BH1", "qty_dasar", { qty_dasar: 6 }),
+  k("BH1", "area", { area: "Depan" }),
+  // hasil_opname
+  k("HO1", "toko_opname", { toko_id: T2 }),
+  k("HO1", "barang_toko", { barang_id: B2 }),
+  k("HO1", "sumber", { sumber: "tebakan" }),
+  k("HO2", "qty_hitung", { qty_hitung: 1 }),
+  k("HO2", "awal", { qty_sistem: 0 }),
+  k("HO1", "selisih", { selisih: -3 }),
+  // kategori_biaya, kategori_mutasi_uang
+  k("KB1", "nama", { nama: "", nama_kunci: "" }),
+  k("KB1", "nama_kunci", { nama_kunci: "listrik  air" }),
+  k("KM1", "mutasi_uang", { mutasi_uang_id: MU1 }),
+  k("KM1", "kategori", { kategori_biaya_id: KB2 }),
+  // keputusan_ppn_masukan
+  k("KP1", "dokumen", { pembelian_id: null }),
+  k("KP1", "dokumen_toko", { toko_id: T2 }),
+  k("KP1", "jenis", { jenis: "ditunda" }),
+  k("KP1", "jumlah", { jumlah: 0 }),
+  k("KP1", "alasan", { alasan: "  " }),
+  k("KP1", "tanggal", { tanggal: "2027-01-04" }),
+  k("KP2", "pembalikan", { membalik_keputusan_id: KP3 }),
+  k("KP1", "pembalikan", { membalik_keputusan_id: KP3 }),
+  k("KP2", "pembalikan_jumlah", { jumlah: 10000 }), // KP1 was 11000
+  k("KP3", "dibebankan", { jenis: "dibebankan" }),
+  k("KP1", "dikreditkan", { jenis: "dikreditkan" }),
+];
+
+let db: DbUji;
+beforeAll(async () => {
+  db = await siapkanDbUji("cek");
+  await bangunDunia(db.klien);
+});
+afterAll(async () => {
+  await db?.tutup();
+});
+
+/** Runs one case and returns "<sqlstate>:<message>". */
+async function coba(c: Kasus): Promise<string> {
+  const { tabel, baris } = BARIS[c.dari];
+  return dalamCoba(db.klien, () =>
+    galat(async () => {
+      if (!c.update) return sisip(db.klien, tabel, { ...baris, ...c.ubah });
+      // pelanggan umum_tetap: the row updated is the built-in Umum
+      const dari = c.aturan === "umum_tetap" ? { id: UMUM } : baris;
+      return perbarui(db.klien, tabel, dari, c.ubah);
+    }),
+  );
+}
+
+describe("the world (one valid row or more in every table) is accepted", () => {
+  it("every one of the 46 tables has a row, inserted inside a routine", async () => {
+    const r = await db.klien.query(`SELECT c.relname, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I', c.relname), false, true, '')))[1]::text::int AS n
+      FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> '_migrasi_sql' ORDER BY 1`);
+    expect(r.rows).toHaveLength(46);
+    expect(r.rows.filter((x) => x.n < 1).map((x) => x.relname)).toEqual([]);
+  });
+  it("fractional quantities round half up in the row rules (bruto 1.5 x 1001 = 1502, nilai 0.5 x 8001 = 4001)", async () => {
+    const r = await db.klien.query("SELECT (SELECT bruto FROM baris_nota WHERE no_baris = 3) AS bruto, (SELECT nilai FROM mutasi_stok WHERE jenis = 'penyesuaian') AS nilai");
+    expect(r.rows[0]).toEqual({ bruto: "1502", nilai: "4001" });
+  });
+});
+
+describe("each rule refuses its invalid case with ATURAN:<tabel>:<aturan>", () => {
+  it.each(KASUS.map((c) => [`${BARIS[c.dari].tabel}:${c.aturan}${c.update ? " (UPDATE)" : ""} from ${c.dari}`, c] as const))(
+    "%s",
+    async (_n, c) => {
+      expect(await coba(c)).toBe(`PT422:ATURAN:${BARIS[c.dari].tabel}:${c.aturan}`);
+    },
+  );
+});
+
+describe("valid changes are accepted (UPDATE rules)", () => {
+  const sah: [string, Baris][] = [
+    ["T1", { nama: "Toko Uji Baru", diubah_pada: W2 }],
+    ["B3", { satuan_dasar: "lonjor" }], // no stock movement yet, and no 'lonjor' unit with isi <> 1
+    ["B1", { qty_pecahan_boleh: true }], // [pending spec rev: per-item fractions] the editor may switch it
+    ["PN1", { nomor_terakhir: 2 }],
+    ["NT1", { status: "dibuang", selesai_pada: W2, selesai_oleh: U1 }],
+    ["AC1", { status: "dicetak", dicetak_pada: W2, dicetak_oleh: U1 }],
+    ["SK1", { toko_terbuka: null, ditutup_oleh: U1, ditutup_pada: W2, uang_seharusnya: 511100, uang_dihitung: 511100, selisih: 0 }],
+    ["TH1", { dibuka_pada: W2, perangkat_hash: HEX("f") }],
+    ["TH2", { dipakai_pada: W2, perangkat_kirim_hash: HEX("f") }],
+    ["L1", { qty_sisa: 3, biaya_tambahan: 50 }],
+  ];
+  it.each(sah)("%s", async (nama, set) => {
+    const { tabel, baris } = BARIS[nama];
+    expect(await dalamCoba(db.klien, () => galat(() => perbarui(db.klien, tabel, baris, set)))).toBe("OK");
+  });
+  it("the store's awalan_nota is locked once it has a nota (store 2 has N3)", async () => {
+    const { tabel, baris } = BARIS.T2;
+    expect(await dalamCoba(db.klien, () => galat(() => perbarui(db.klien, tabel, baris, { awalan_nota: "TX" }))))
+      .toBe("PT422:ATURAN:toko:awalan_terkunci");
+  });
+  it("mulai_jual may move later while no nota is dated before it (the paper nota N4 is dated 3 Jan), and earlier at any time", async () => {
+    const { tabel, baris } = BARIS.T1;
+    expect(await dalamCoba(db.klien, () => galat(() => perbarui(db.klien, tabel, baris, { mulai_jual: "2027-01-03" })))).toBe("OK");
+    expect(await dalamCoba(db.klien, () => galat(() => perbarui(db.klien, tabel, baris, { mulai_jual: "2027-01-04" }))))
+      .toBe("PT422:ATURAN:toko:mulai_jual_terkunci");
+    expect(await dalamCoba(db.klien, () => galat(() => perbarui(db.klien, tabel, baris, { mulai_jual: "2026-12-01" })))).toBe("OK");
+  });
+});
+
+describe("coverage", () => {
+  it("every ATURAN literal of 0040_cek.sql has at least one case", () => {
+    const teks = fs.readFileSync(path.join(AKAR, "db", "migrations", "0040_cek.sql"), "utf8");
+    const semua = new Set([...teks.matchAll(/'ATURAN:([a-z0-9_]+):([a-z0-9_]+)'/g)].map((m) => `${m[1]}:${m[2]}`));
+    const diuji = new Set(KASUS.map((c) => `${BARIS[c.dari].tabel}:${c.aturan}`));
+    expect([...semua].filter((x) => !diuji.has(x)).sort()).toEqual([]);
+    expect([...diuji].filter((x) => !semua.has(x)).sort()).toEqual([]);
+    expect(semua.size).toBeGreaterThan(400);
+  });
+  it("names used by the cases exist in the world", () => {
+    expect(KASUS.filter((c) => !BARIS[c.dari]).map((c) => c.dari)).toEqual([]);
+  });
+});
+
+// Accept-at-limit: each length and range rule accepts its own limit (the refusal cases above are one step
+// past it), so a rule written too strictly fails here. [row, change, UPDATE?]
+describe("each limit itself is accepted", () => {
+  const P = PANJANG;
+  const batas: [string, Baris, boolean?][] = [
+    ["T1", { nama: P(100), nama_nota: P(100), alamat: P(250), telepon: P(40), rekening_bank: P(200), npwp: "0123456789012345",
+      modal_awal_default: 100000000, batas_persetujuan_senior: 9000000000000, batas_kas_keluar_bebas: 9000000000000,
+      batas_diskon_bebas: 9000000000000, batas_ongkir_bebas: 100000000, salinan_cetak: 5, kunci_layar_menit: 60 }, true],
+    ["T1", { nama: "x", nama_nota: "x", modal_awal_default: 0, batas_persetujuan_senior: 0, batas_kas_keluar_bebas: 0,
+      batas_diskon_bebas: 0, batas_ongkir_bebas: 0, salinan_cetak: 1, kunci_layar_menit: 1 }, true],
+    ["T1", { id: id(601), kode: "ABCDEFGHIJ", awalan_nota: "ABCDE" }],
+    ["T1", { id: id(602), kode: "AB", awalan_nota: "AB" }],
+    ["P1", { id: id(603), dibuat_pada: "2026-12-31T03:00:01.000Z", tarif_ppn_bp: 10000, dpp_pembilang: 1000, dpp_penyebut: 1000,
+      komisi_dasar_persen: 100, komisi_tarif_bp: 10000, komisi_kode_objek: P(20) }],
+    ["P1", { id: id(604), dibuat_pada: "2026-12-31T03:00:02.000Z", tarif_ppn_bp: 0, dpp_pembilang: 1, dpp_penyebut: 1,
+      komisi_dasar_persen: 0, komisi_tarif_bp: 0 }],
+    ["P1", { id: id(605), dibuat_pada: "2026-12-31T16:59:59.000Z", berlaku_mulai: "2026-12-31" }], // berlaku_mulai = its WIB day
+    ["U1", { nama: P(60) }, true],
+    ["U1", { uid: P(128), nama: "x" }],
+    ["B3", { nama: P(100), kategori: P(40), satuan_dasar: P(20), tebal_mm: 200, ukuran_lembar: P(40), volume_m3: 9.99999,
+      kode_barang_djp: P(20), supplier_utama_tertunda: P(100) }, true],
+    ["B3", { tebal_mm: 0, volume_m3: 0.00001, stok_minimum: 0 }, true],
+    ["B1", { id: id(606), kode: P(20), kode_kunci: P(20) }],
+    ["SJ2", { kode_satuan_djp: P(20), urutan: 1 }, true],
+    ["C2", { nama: P(100), telepon: P(40), alamat: P(250), catatan_kasir: P(200), nama_toqoo: P(100), nama_toqoo_kunci: P(100) }, true],
+    ["SP1", { lama_tempo_hari: 365, limit_tempo: 9000000000000 }, true],
+    ["SP1", { lama_tempo_hari: 1, limit_tempo: 0 }, true],
+    ["PA1", { id: id(607), nomor_asal: P(40), catatan: P(250) }], // 2.3.13 rev 3.3: 250 accepted
+    ["N1", { id: id(608), nomor: P(40), nomor_urut: 2, kunci_perangkat: id(609), catatan: P(200) }],
+    ["S1", { nama: P(100), nama_kunci: P(100), alamat: P(200), telepon: P(40), tempo_hari: 365, catatan: P(200) }, true],
+    ["S1", { tempo_hari: 0 }, true],
+    ["SS1", { tempo_hari: 365, catatan: P(200) }, true],
+    ["MU2", { id: id(610), catatan: P(200) }],
+    ["MS7", { id: id(611), alasan: P(200) }],
+    ["PB2", { id: id(612), referensi: P(100) }],
+    ["PSU2", { id: id(613), referensi: P(100), catatan: P(200), alasan: P(200) }],
+    ["BS", { id: id(614), nomor_batch: P(40) }],
+    ["AC1", { id: id(615), salinan: 5, perangkat: P(40) }],
+    ["NT1", { id: id(616), nama_tahan: P(40) }],
+    ["KB1", { nama: P(60), nama_kunci: P(60) }, true],
+    ["SO1", { id: id(617), judul: P(60) }],
+    ["PPM", { id: id(618), alasan: P(200), catatan: P(200) }],
+    // a link may expire exactly at the end of the WIB day it was made (17:00Z), not a second later
+    ["TH1", { id: id(619), kode_hash: HEX("9"), kedaluwarsa_pada: "2027-01-05T17:00:00.000Z", nama_penghitung: P(40) }],
+    ["KP1", { id: id(620), alasan: P(200), membalik_keputusan_id: null }],
+  ];
+  it.each(batas.map(([n, ubah, update]) => [`${n} ${update ? "UPDATE" : "INSERT"} ${Object.keys(ubah).join(",")}`, n, ubah, update] as const))(
+    "%s",
+    async (_t, n, ubah, update) => {
+      const { tabel, baris } = BARIS[n];
+      // jsonb_populate_record drops unknown keys, so a misspelt column would make the case pass vacuously
+      const kolom = (await db.klien.query("SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1",
+        [tabel])).rows.map((r) => r.column_name as string);
+      expect(Object.keys(ubah).filter((x) => !kolom.includes(x))).toEqual([]);
+      const hasil = await dalamCoba(db.klien, () =>
+        galat(() => (update ? perbarui(db.klien, tabel, baris, ubah) : sisip(db.klien, tabel, { ...baris, ...ubah }))));
+      expect(hasil).toBe("OK");
+    },
+  );
+});
+
+describe("rules with several branches: each branch refuses on its own", () => {
+  it("tautan_hitung sekali: each of the six set-once columns, once set, may not change", async () => {
+    const { tabel, baris } = BARIS.TH2; // opened in the world: dibuka_pada, perangkat_hash set
+    const hasil = await dalamCoba(db.klien, async () => {
+      await perbarui(db.klien, tabel, baris, { dipakai_pada: W2, perangkat_kirim_hash: HEX("e"), ditarik_pada: W2, ditarik_oleh: U1 });
+      const r: Record<string, string> = {};
+      for (const [kolom, nilai] of [["perangkat_hash", HEX("1")], ["dibuka_pada", W], ["dipakai_pada", W],
+        ["perangkat_kirim_hash", HEX("2")], ["ditarik_pada", W], ["ditarik_oleh", "uid-lain"]] as const) {
+        await db.klien.query("SAVEPOINT s");
+        r[kolom] = await galat(() => perbarui(db.klien, tabel, baris, { [kolom]: nilai }));
+        await db.klien.query("ROLLBACK TO SAVEPOINT s");
+      }
+      return r;
+    });
+    expect(Object.values(hasil)).toEqual(Array(6).fill("PT422:ATURAN:tautan_hitung:sekali"));
+  });
+});
+
+describe("_nama_kunci (0010) and the expression inlined in the row rules (0040) are the same", () => {
+  it("the inlined text in _cek_supplier and _cek_kategori_biaya is _nama_kunci's body with p = NEW.nama", () => {
+    const dasar = fs.readFileSync(path.join(AKAR, "db", "migrations", "0010_dasar.sql"), "utf8");
+    const badan = dasar.match(/FUNCTION _nama_kunci\(p text\)[\s\S]*?\$\$\s*SELECT ([^\n]+)\n\$\$/)?.[1].trim();
+    expect(badan).toBe("lower(regexp_replace(btrim(p, ' '), ' {2,}', ' ', 'g'))");
+    const cek = fs.readFileSync(path.join(AKAR, "db", "migrations", "0040_cek.sql"), "utf8");
+    const sebaris = [...cek.matchAll(/NEW\.nama_kunci IS DISTINCT FROM (.+?) THEN/g)].map((m) => m[1]);
+    expect(sebaris).toHaveLength(2);
+    for (const x of sebaris) expect(x).toBe(badan!.replace("(p,", "(NEW.nama,"));
+  });
+  // ordinary spaces folded; U+00A0, tabs and other whitespace kept; case folded
+  const NAMA = ["Listrik  Air", "  PT  Maju   Jaya ", "a  b", "\tTab", "ÉKSPEDISI", "PT\u00a0Maju", "PT \u00a0 Maju",
+    "\u00a0Toko\u00a0", "Toko\tKayu", "x  ", "  ", ""];
+  const normal = (n: string) => n.replace(/^ +| +$/g, "").replace(/ {2,}/g, " ");
+  it.each(NAMA.map((n) => [JSON.stringify(n), n]))("%s through kategori_biaya and supplier", async (_n, nama) => {
+    const kunci = (await db.klien.query("SELECT _nama_kunci($1) AS k", [nama])).rows[0].k as string;
+    const coba = (tabel: string, dari: Baris, nk: string) => dalamCoba(db.klien, () =>
+      galat(() => sisip(db.klien, tabel, { ...dari, id: id(621), nama, nama_kunci: nk })));
+    // kategori_biaya (in store 2, clear of KB1 'Listrik  Air'): any name of 1..60 characters
+    const kategoriSah = nama.length >= 1 && nama.length <= 60;
+    expect(await coba("kategori_biaya", { ...BARIS.KB1.baris, toko_id: T2 }, kunci)).toBe(kategoriSah ? "OK" : "PT422:ATURAN:kategori_biaya:nama");
+    if (kategoriSah) expect(await coba("kategori_biaya", { ...BARIS.KB1.baris, toko_id: T2 }, `${kunci}x`)).toBe("PT422:ATURAN:kategori_biaya:nama_kunci");
+    // supplier: the name must already be in its normal form (trimmed, inner runs of U+0020 single)
+    const supplierSah = nama.length >= 1 && nama.length <= 100 && nama === normal(nama);
+    expect(await coba("supplier", BARIS.S1.baris, kunci)).toBe(supplierSah ? "OK" : "PT422:ATURAN:supplier:nama");
+    if (supplierSah) expect(await coba("supplier", BARIS.S1.baris, `${kunci}x`)).toBe("PT422:ATURAN:supplier:nama_kunci");
+  });
+});
+
+describe("search_path: a session's temporary table cannot stand in for one of ours", () => {
+  it("a pg_temp.barang shadow row does not let a harga row of store 2 point at a CV item", async () => {
+    const penulis = await db.bukaSebagai(PERAN_PENULIS_UJI);
+    const harga = { ...BARIS.H1.baris, id: id(622), toko_id: T2 };
+    const hasil = await dalamCoba(penulis, async () => {
+      await penulis.query("CREATE TEMP TABLE barang (id uuid, toko_id uuid)");
+      await penulis.query("INSERT INTO pg_temp.barang VALUES ($1, $2)", [B1, T2]);
+      return galat(() => sisip(penulis, "harga", harga));
+    });
+    expect(hasil).toBe("PT422:ATURAN:harga:toko_barang");
+  });
+  it("every _cek_<t>() and the guard run with search_path = public, pg_temp", async () => {
+    const r = await db.klien.query(`SELECT p.proname FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+      AND (p.proname LIKE '\\_cek\\_%' OR p.proname IN ('_penjaga', '_tanpa_truncate'))
+      AND p.proconfig IS DISTINCT FROM ARRAY['search_path=public, pg_temp']`);
+    expect(r.rows).toEqual([]);
+    const n = await db.klien.query("SELECT count(*)::int AS n FROM pg_proc WHERE proname LIKE '\\_cek\\_%'");
+    expect(n.rows[0].n).toBe(45);
+  });
+});

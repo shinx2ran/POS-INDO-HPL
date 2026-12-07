@@ -16,7 +16,7 @@ const KUERI = [
   "1220x2440", "122 x 244", "pvc board 5 mm putih", "pvc 3mm", "wall panel jati 20", "panel pvc marmer", "plafon pvc putih 20x4",
   "plafon 25 cm", "edging 22 putih", "edging hitam 1 mm", "lis jati", "lem kun", "lem kuning 1 kg", "lem kontak", "lem silikon",
   "engsel sendok", "rel laci 45", "handle 128 hitam", "sekrup gypsum 6x1", "paku tembak f30", "siku l 3", "HPL-0001", "ply-0009",
-  "tq1001", "plywod", "multipelk", "sengon 9", "hpl arsa krem", "x", "9",
+  "hpl0001x", "plywod", "multipelk", "sengon 9", "hpl arsa krem", "x", "9",
 ];
 
 interface Ukur {
@@ -75,6 +75,32 @@ describe("performance budget (spec 8.5.6)", () => {
       expect(u.indeksMs).toBeLessThan(2000);
     });
   }
+});
+
+// rev 3.4: when nothing matches a text of letters and digits, every item's name, code and old
+// names are tried for one letter slip (the code fallback, 8.5.3). These texts match nothing in the
+// synthetic catalogue, so each one pays for the whole fallback; digits common in the catalogue
+// ("1", "12", "0001") make it try the most token starts.
+const KOSONG = ["th001as", "qq1q", "zx12zz", "hpq0001x", "kq08q", "jhh123wl", "ghd127ss", "fw36", "xz9mmq", "plq122x244q"];
+
+describe("zero-result fallback (spec 8.5.3, 8.5.6)", () => {
+  it("5000 items: a text that matches nothing, fallback included, p95 < 15 ms", () => {
+    const ix = buatIndeks(katalogSintetis(5000));
+    const waktu: number[] = [];
+    for (let lintas = 0; lintas < 21; lintas++)
+      for (const q of KOSONG) {
+        const a = performance.now();
+        const r = cari(ix, q);
+        for (const h of r.hasil) void h.sorot;
+        const b = performance.now();
+        if (lintas > 0) waktu.push(b - a);
+        if (r.hasil.length > 0) expect(r.perkiraan, q).toBe(true);
+      }
+    waktu.sort((x, y) => x - y);
+    const p = (f: number): number => waktu[Math.min(waktu.length - 1, Math.floor(f * waktu.length))]!;
+    console.log(`[cari] zero-result fallback, 5000 items: p50 ${f(p(0.5))} ms, p95 ${f(p(0.95))} ms, max ${f(waktu[waktu.length - 1]!)} ms (${waktu.length} searches)`);
+    expect(p(0.95)).toBeLessThan(15);
+  });
 });
 
 describe("size of the device copy (spec 8.5.1)", () => {

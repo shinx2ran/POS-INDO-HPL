@@ -88,7 +88,8 @@ describe("numbers and sizes", () => {
 describe("codes", () => {
   const ix = buatIndeks(
     [
-      it_("a", "HPL Putih Doff", "HPL-0001", { kodeLain: ["TQ1001"] }),
+      // A row may carry its Toqoo IDs (the web passes its own row type); they are not searched.
+      { ...it_("a", "HPL Putih Doff", "HPL-0001"), kodeToqoo: ["TQ1001"] } as ItemCari,
       it_("b", "HPL Putih Glossy", "HPL-0002"),
       it_("c", "Plywood 9 mm", "PLY-0009"),
       it_("d", "Blockboard 9 mm", "PLY-0109"),
@@ -102,8 +103,10 @@ describe("codes", () => {
       expect(r.hasil[0]!.tingkat).toBe("kode");
     }
   });
-  it("a Toqoo ID finds its item", () => {
-    expect(cari(ix, "tq1001").hasil[0]!.item.id).toBe("a");
+  it("a Toqoo ID is not a search key (rev 3.4, decision 140)", () => {
+    const r = cari(ix, "tq1001");
+    expect(r.hasil).toEqual([]);
+    expect(r.perkiraan).toBe(false);
   });
   it("a word matched only in a code ranks below a name match", () => {
     // "ply" is a code word of both plywood items but a name prefix only of "Plywood".

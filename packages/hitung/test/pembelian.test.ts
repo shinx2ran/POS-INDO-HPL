@@ -120,13 +120,17 @@ describe("bagiOngkir by volume, value and quantity (3.7)", () => {
     expect(kodeGalat(() => bagiOngkir({ nilai_dibagi: 1000, metode: "volume", baris: [{ qty_dasar: "1", volume_m3: "0.00000" }] }))).toBe("VOLUME_BARANG_KOSONG");
     expect(bagiOngkir({ nilai_dibagi: 0, metode: "qty", baris }).baris.map((b) => b.bagian)).toEqual([0, 0]);
   });
-  it("a volume weight past 5 decimals (fractional qty_dasar, 12.3 #19) is refused QTY_HARUS_BULAT, as SQL's bagi_proporsional refuses it", () => {
-    const vol = (qty_dasar: string, volume_m3: string) => () => bagiOngkir({ nilai_dibagi: 1000, metode: "volume", baris: [{ qty_dasar, volume_m3 }, { qty_dasar: "1", volume_m3: "0.03423" }] });
-    expect(kodeGalat(vol("12.3", "0.04465"))).toBe("QTY_HARUS_BULAT"); // 0.549195 (6 decimals)
-    expect(kodeGalat(vol("0.001", "0.00001"))).toBe("QTY_HARUS_BULAT");
-    expect(kodeGalat(vol("2.5", "0.04465"))).toBe("QTY_HARUS_BULAT"); // 0.111625 (6 decimals)
-    // fractional, but still within 5 decimals: accepted, and equal to bagiProporsional on 5-decimal text
-    expect(vol("2.5", "0.04460")().baris.map((b) => b.bagian)).toEqual(bagiProporsional(1000, ["0.11150", "0.03423"])); // 0.1115
+  it("fractional qty_dasar by volume (12.3 #19, closed in rev 3.4): the exact weight (up to 8 decimals) is split, as SQL's bagi_proporsional splits it", () => {
+    const vol = (qty_dasar: string, volume_m3: string) => bagiOngkir({ nilai_dibagi: 1000, metode: "volume", baris: [{ qty_dasar, volume_m3 }, { qty_dasar: "1", volume_m3: "0.03423" }] });
+    // 12.3 × 0.04465 = 0.549195 (6 decimals): shares, ongkir_satuan and pembulatan_nilai from an independent integer model
+    const o = vol("12.3", "0.04465");
+    expect(o.baris.map((b) => b.bagian)).toEqual([942, 58]);
+    expect(o.baris.map((b) => b.ongkir_satuan)).toEqual([77, 58]);
+    expect(o.baris.map((b) => b.pembulatan_nilai)).toEqual([-5, 0]);
+    expect(o.baris.map((b) => b.bagian)).toEqual(bagiProporsional(1000, ["0.549195", "0.03423"]));
+    expect(vol("2.5", "0.04465").baris.map((b) => b.bagian)).toEqual([766, 234]); // 0.111625
+    expect(vol("0.001", "0.00001").baris.map((b) => b.bagian)).toEqual(bagiProporsional(1000, ["0.00000001", "0.03423"])); // 8 decimals, the smallest weight
+    expect(vol("2.5", "0.04460").baris.map((b) => b.bagian)).toEqual(bagiProporsional(1000, ["0.11150", "0.03423"]));
   });
   it("bagiOngkir's own bobot text (numeric(22,8)) is accepted by bagiProporsional and gives the same shares", () => {
     const rng = mulberry32(20261211);
@@ -137,13 +141,13 @@ describe("bagiOngkir by volume, value and quantity (3.7)", () => {
       try {
         o = bagiOngkir(m);
       } catch (e) {
-        if (e instanceof GalatHitung && (e.kode === "QTY_HARUS_BULAT" || e.kode === "MUATAN_TIDAK_VALID")) continue;
+        if (e instanceof GalatHitung && e.kode === "MUATAN_TIDAK_VALID") continue;
         throw e;
       }
       expect(bagiProporsional(m.nilai_dibagi, o.baris.map((b) => b.bobot))).toEqual(o.baris.map((b) => b.bagian));
       n++;
     }
-    expect(n).toBeGreaterThan(1400);
+    expect(n).toBeGreaterThan(1900);
   });
 });
 

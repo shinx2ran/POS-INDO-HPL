@@ -59,7 +59,10 @@ $$;
 -- "does not depend on" pos.rutin and that UPDATE is "refused HANYA_TAMBAH". With this order an
 -- append-only UPDATE answers HANYA_TAMBAH for every caller, inside or outside a routine. Every write the
 -- 2.5 sketch refuses is still refused; only the code of that one case differs.
-CREATE OR REPLACE FUNCTION _penjaga() RETURNS trigger LANGUAGE plpgsql AS $$
+-- SET search_path = public, pg_temp on the guard and on every _cek_<t>() (0040): unqualified names never
+-- resolve to a session's temporary objects (pg_temp is otherwise searched first for relations). _penjaga
+-- reads no table today; the setting keeps it so if it ever does. periksa_aturan (0990) checks the setting.
+CREATE OR REPLACE FUNCTION _penjaga() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE
   v_kebijakan text   := TG_ARGV[0];                                  -- 'tambah' | 'bebas_tambah' | 'ubah'
   v_boleh     text[] := CASE WHEN TG_NARGS > 1 AND TG_ARGV[1] <> '' THEN string_to_array(TG_ARGV[1], ',') ELSE '{}'::text[] END;
@@ -88,7 +91,7 @@ BEGIN
   RETURN NEW;
 END $$;
 
-CREATE OR REPLACE FUNCTION _tanpa_truncate() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION _tanpa_truncate() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   RAISE EXCEPTION 'TRUNCATE_DITOLAK: %', TG_TABLE_NAME USING ERRCODE = 'PT422';
 END $$;

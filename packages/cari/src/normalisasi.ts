@@ -89,6 +89,33 @@ export function kompak(s: string): string {
     .join("");
 }
 
+/**
+ * A field's tokens joined without separators, with a mark at every token boundary: `tanda[p]` is 1
+ * when a token starts at `p` of `teks`, and at `teks.length`. "TS P02 Solid" -> "tsp02solid" with
+ * marks at 0, 2, 3, 5, 10 (spec 8.5.3, a code typed joined).
+ */
+export function kompakBertanda(tokens: readonly Token[]): { teks: string; tanda: Uint8Array } {
+  const teks = tokens.map((t) => t.teks).join("");
+  const tanda = new Uint8Array(teks.length + 1);
+  let p = 0;
+  for (const t of tokens) {
+    tanda[p] = 1;
+    p += t.teks.length;
+  }
+  tanda[p] = 1;
+  return { teks, tanda };
+}
+
+/**
+ * The number without its leading zeros, for a whole number that has them and is not all zeros
+ * ("048" -> "48", "0702" -> "702", "001" -> "1"); otherwise null. Indexed for names, not for codes,
+ * and ranked below the same number written without zeros (spec 8.5.3, tiers `PERSIS_NOL` and
+ * `AWALAN_NOL`).
+ */
+export function tanpaNolDepan(t: string): string | null {
+  return /^0+[1-9]\d*$/.test(t) ? t.replace(/^0+/, "") : null;
+}
+
 /** Whether a token is a size (numbers joined by x). */
 export function adalahUkuran(t: string): boolean {
   return t.includes("x");
@@ -180,7 +207,7 @@ export function ukuranBersatuan(tokens: readonly Token[], i: number): { x: numbe
 
 /**
  * The index words of each token of a field: the token itself first, then its aliases
- * (`aliasUkuran`, `aliasAngka`; `kode` for the kode and Toqoo-code fields, which never drop zeros). A size written with
+ * (`aliasUkuran`, `aliasAngka`; `kode` for the kode field, which never drops zeros). A size written with
  * units, "20cm x 4m" or "20 cm x 4 m", also gives the first number the alias "20x4" (and that size's
  * other-unit aliases), so a cashier typing "20x4" finds it; the lone "x" of such a size gives no
  * index word (an empty list), so typing "x" alone does not find every such item.

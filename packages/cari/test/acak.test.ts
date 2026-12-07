@@ -36,36 +36,108 @@ function tierRef(t: string, angka: boolean, w: string): number {
   return 0;
 }
 
-/** The ids that match, with each one's weakest tier, by brute force (no synonyms). */
-function rujukan(items: readonly ItemCari[], q: string): Map<string, number> {
+/** A field read without spaces, and the set of token starts in it (its end included). */
+const simpanRapat = new Map<string, { teks: string; batas: Set<number> }>();
+function rapat(s: string): { teks: string; batas: Set<number> } {
+  const ada = simpanRapat.get(s);
+  if (ada !== undefined) return ada;
+  const t = tokenkan(s).map((x) => x.teks);
+  const batas = new Set<number>([0]);
+  let p = 0;
+  for (const w of t) batas.add((p += w.length));
+  const hasil = { teks: t.join(""), batas };
+  simpanRapat.set(s, hasil);
+  return hasil;
+}
+
+/** OSA of q against every prefix of w where an edit may not touch a digit, full matrix. */
+function osaHuruf(q: string, w: string): number {
+  const D = (c: string): boolean => /\d/.test(c);
+  const INF = 99;
+  const d: number[][] = Array.from({ length: q.length + 1 }, () => Array<number>(w.length + 1).fill(INF));
+  d[0]![0] = 0;
+  for (let i = 0; i <= q.length; i++)
+    for (let j = 0; j <= w.length; j++) {
+      if (i === 0 && j === 0) continue;
+      let v = INF;
+      if (i > 0 && !D(q[i - 1]!)) v = Math.min(v, d[i - 1]![j]! + 1);
+      if (j > 0 && !D(w[j - 1]!)) v = Math.min(v, d[i]![j - 1]! + 1);
+      if (i > 0 && j > 0) v = Math.min(v, d[i - 1]![j - 1]! + (q[i - 1] === w[j - 1] ? 0 : D(q[i - 1]!) || D(w[j - 1]!) ? INF : 1));
+      if (i > 1 && j > 1 && q[i - 1] === w[j - 2] && q[i - 2] === w[j - 1] && !D(q[i - 1]!) && !D(q[i - 2]!)) v = Math.min(v, d[i - 2]![j - 2]! + 1);
+      d[i]![j] = v;
+    }
+  return Math.min(...d[q.length]!);
+}
+
+/**
+ * The ids that match, with each one's weakest tier, by brute force (no synonyms), and whether the
+ * list is the letter-slip fallback. Encodes rev 3.4: a name number without its leading zeros
+ * (PERSIS_NOL, AWALAN_NOL), a code typed joined (PERSIS / AWALAN from a token start of the name or
+ * an old name read without spaces), and the fallback (one letter edit, never a digit, from a token
+ * start of the name, code or an old name) when nothing else matched.
+ */
+function rujukan(items: readonly ItemCari[], q: string): { tier: Map<string, number>; perkiraan: boolean } {
   const kata = kataKueri(q).map((k) => ({ t: k.teks, angka: k.angka, lunak: k.lunak }));
   const hasil = new Map<string, number>();
-  if (kata.length === 0) return hasil;
+  if (kata.length === 0) return { tier: hasil, perkiraan: false };
+  const tq = tokenkan(q);
+  const kodeKetik = tq.some((t) => t.jenis === "angka") && tq.some((t) => t.jenis === "kata" && t.teks !== "x");
+  const kq = tq.map((t) => t.teks).join("");
   for (const x of items) {
-    const kataItem: { w: string; kode: boolean }[] = [];
+    const kataItem: { w: string; kode: boolean; nol: boolean }[] = [];
     const tambah = (s: string, kode: boolean): void => {
-      for (const kata of kataIndeks(tokenkan(s), kode)) for (const w of kata) kataItem.push({ w, kode });
+      const tok = tokenkan(s);
+      kataIndeks(tok, kode).forEach((kata, i) => {
+        for (const w of kata) kataItem.push({ w, kode, nol: false });
+        const t = tok[i]!.teks;
+        if (!kode && tok[i]!.jenis === "angka" && /^0+[1-9]\d*$/.test(t)) {
+          const n = t.replace(/^0+/, "");
+          if (!kata.includes(n)) kataItem.push({ w: n, kode, nol: true });
+        }
+      });
     };
     tambah(x.nama, false);
     tambah(x.kode, true);
     for (const s of x.namaLain ?? []) tambah(s, false);
-    for (const s of x.kodeLain ?? []) tambah(s, true);
     if (x.teksTambahan !== undefined) tambah(x.teksTambahan, false);
     let min = 9;
     let gagal = false;
     for (const k of kata) {
       let best = 0;
-      for (const { w, kode } of kataItem) {
+      for (const { w, kode, nol } of kataItem) {
         let t = tierRef(k.t, k.angka, w);
         if (kode && t > TINGKAT.SEBAGIAN) t = TINGKAT.SEBAGIAN;
+        if (nol) t = t === TINGKAT.PERSIS ? TINGKAT.PERSIS_NOL : t === TINGKAT.AWALAN ? TINGKAT.AWALAN_NOL : t;
         best = Math.max(best, t);
       }
       if (best === 0 && !k.lunak) gagal = true;
       if (!k.lunak && best > 0) min = Math.min(min, best);
     }
-    if (!gagal && min < 9) hasil.set(x.id, min);
+    let tier = !gagal && min < 9 ? min : 0;
+    if (kodeKetik && kq.length >= 3 && tier < TINGKAT.PERSIS)
+      for (const s of [x.nama, ...(x.namaLain ?? [])]) {
+        const { teks, batas } = rapat(s);
+        for (const p of batas)
+          if (teks.startsWith(kq, p)) tier = Math.max(tier, batas.has(p + kq.length) ? TINGKAT.PERSIS : TINGKAT.AWALAN);
+      }
+    if (tier > 0) hasil.set(x.id, tier);
   }
-  return hasil;
+  if (hasil.size > 0 || !kodeKetik || kq.length < 4) return { tier: hasil, perkiraan: false };
+  // Digits are never edited, so a prefix within reach has exactly the typed digits, in order; a
+  // slice whose digits do not start with them is skipped before the full matrix.
+  const angka = (s: string): string => s.replace(/\D/g, "");
+  const aq = angka(kq);
+  for (const x of items)
+    for (const s of [x.nama, x.kode, ...(x.namaLain ?? [])]) {
+      const { teks, batas } = rapat(s);
+      // A prefix longer than the text plus one is more than one edit away.
+      const cocok = (p: number): boolean => {
+        const potong = teks.slice(p, p + kq.length + 1);
+        return angka(potong).startsWith(aq) && osaHuruf(kq, potong) <= 1;
+      };
+      if ([...batas].some((p) => p < teks.length && cocok(p))) hasil.set(x.id, TINGKAT.MIRIP);
+    }
+  return { tier: hasil, perkiraan: hasil.size > 0 };
 }
 
 const items = katalogSintetis(1200, 99);
@@ -82,6 +154,23 @@ function ubah(rng: () => number, w: string): string {
   return w;
 }
 
+/** The index agrees with the reference on the matched set, the order of tiers and `perkiraan`. */
+function sama(q: string): { jumlah: number; perkiraan: boolean } {
+  const ref = rujukan(items, q);
+  const r = cari(ix, q, { batas: Number.POSITIVE_INFINITY });
+  expect(r.jumlahCocok, q).toBe(ref.tier.size);
+  expect(new Set(r.hasil.map((h) => h.item.id)), q).toEqual(new Set(ref.tier.keys()));
+  expect(r.perkiraan, q).toBe(ref.perkiraan);
+  let sebelum = 99;
+  for (const h of r.hasil) {
+    expect(h.perkiraan, q).toBe(ref.perkiraan);
+    const t = h.tingkat === "kode" ? 99 : ref.tier.get(h.item.id)!;
+    expect(t, q).toBeLessThanOrEqual(sebelum);
+    sebelum = t;
+  }
+  return { jumlah: r.jumlahCocok, perkiraan: r.perkiraan };
+}
+
 describe("random queries agree with the brute-force reference", () => {
   const rng = mulberry32(424242);
   const kosakata = ix.kosakata;
@@ -91,18 +180,7 @@ describe("random queries agree with the brute-force reference", () => {
     kueri.push(Array.from({ length: jumlah }, () => ubah(rng, kosakata[Math.floor(rng() * kosakata.length)]!)).join(" "));
   }
   it("400 queries: same matched set; results ordered by code match, then weakest tier", () => {
-    for (const q of kueri) {
-      const ref = rujukan(items, q);
-      const r = cari(ix, q, { batas: Number.POSITIVE_INFINITY });
-      expect(r.jumlahCocok, q).toBe(ref.size);
-      expect(new Set(r.hasil.map((h) => h.item.id)), q).toEqual(new Set(ref.keys()));
-      let sebelum = 99;
-      for (const h of r.hasil) {
-        const t = h.tingkat === "kode" ? 99 : ref.get(h.item.id)!;
-        expect(t, q).toBeLessThanOrEqual(sebelum);
-        sebelum = t;
-      }
-    }
+    for (const q of kueri) sama(q);
   });
   it("a name's own words, shuffled and with the last one cut short, always find that item", () => {
     for (let n = 0; n < 300; n++) {
@@ -120,5 +198,30 @@ describe("random queries agree with the brute-force reference", () => {
       const r = cari(ix, q, { batas: Number.POSITIVE_INFINITY });
       expect(r.hasil.map((h) => h.item.id), q).toContain(x.id);
     }
+  });
+  it("300 codes typed as cashiers do (joined, zeros dropped, one letter slipped) agree too (rev 3.4)", () => {
+    const huruf = "abcdefghijklmnopqrstuvwxyz";
+    let gabung = 0;
+    let tebakan = 0;
+    for (let n = 0; n < 300; n++) {
+      const x = items[Math.floor(rng() * items.length)]!;
+      const sumber = rng() < 0.2 ? x.kode : x.nama;
+      const tok = tokenkan(sumber).map((t) => t.teks);
+      const dari = Math.floor(rng() * tok.length);
+      const ambil = tok.slice(dari, dari + 1 + Math.floor(rng() * 3)).map((w) => (/^0+[1-9]/.test(w) && rng() < 0.3 ? w.replace(/^0+/, "") : w));
+      let q = ambil.join(rng() < 0.7 ? "" : " ");
+      if (rng() < 0.3) q = q.slice(0, Math.max(2, Math.ceil(q.length * rng())));
+      if (rng() < 0.5) {
+        const p = Math.floor(rng() * q.length);
+        if (/[a-z]/.test(q[p] ?? "")) q = q.slice(0, p) + huruf[Math.floor(rng() * 26)] + q.slice(p + 1);
+      }
+      if (!/\d/.test(q)) q += String(Math.floor(rng() * 20));
+      const { jumlah, perkiraan } = sama(q);
+      if (jumlah > 0 && !q.includes(" ")) gabung++;
+      if (perkiraan) tebakan++;
+    }
+    // The generator must reach both new paths, or this test proves little.
+    expect(gabung).toBeGreaterThan(100);
+    expect(tebakan).toBeGreaterThan(5);
   });
 });

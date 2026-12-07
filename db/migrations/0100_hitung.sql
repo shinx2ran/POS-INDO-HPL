@@ -83,13 +83,14 @@ BEGIN
                             'pembulatan', 0);
 END $$;
 
--- bagi_proporsional(jumlah, bobot[]) (3.6): weights >= 0 with at most 5 decimals, scaled to integers
--- ×10^5 first so the floor is exact; share_i = floor(jumlah·w_i / Σw) (product in numeric); the
+-- bagi_proporsional(jumlah, bobot[]) (3.6): weights >= 0 with at most 8 decimals, scaled to integers
+-- ×10^8 first so the floor is exact; share_i = floor(jumlah·w_i / Σw) (product in numeric); the
 -- leftover jumlah − Σ share goes to the largest weight (ties: lowest index). Σ result = jumlah.
 -- jumlah 0..9e12; all weights 0 only with jumlah 0. Anything else -> MUATAN_TIDAK_VALID (as TS).
 -- The check is on the value, so trailing zeros pass ('3.57200000', the numeric(22,8) bobot text); TS
--- accepts the same text. Weights with real digits past the 5th decimal (a fractional qty_dasar times a
--- 5-decimal volume, 12.3 #19) are refused; bagiOngkir refuses them first with QTY_HARUS_BULAT.
+-- accepts the same text. 8 decimals hold a fractional qty_dasar (3 decimals) times a 5-decimal volume
+-- exactly (spec rev 3.4: meter items in tenths, 12.3 #19); one scale for every weight, so a weight
+-- with 5 decimals gets the same share as before.
 CREATE OR REPLACE FUNCTION bagi_proporsional(p_jumlah bigint, p_bobot numeric[]) RETURNS bigint[]
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
 DECLARE
@@ -107,10 +108,10 @@ BEGIN
   END IF;
   FOREACH v IN ARRAY p_bobot LOOP
     k := k + 1;
-    IF v IS NULL OR v < 0 OR v >= 100000000000000000 OR v * 100000 <> trunc(v * 100000) THEN
+    IF v IS NULL OR v < 0 OR v >= 100000000000000000 OR v * 100000000 <> trunc(v * 100000000) THEN
       PERFORM _tolak('MUATAN_TIDAK_VALID');
     END IF;
-    w[k] := v * 100000;
+    w[k] := v * 100000000;
     total := total + w[k];
     IF w[k] > w[i_maks] THEN i_maks := k; END IF;
   END LOOP;

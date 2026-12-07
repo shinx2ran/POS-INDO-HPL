@@ -68,18 +68,18 @@ export function teksMilli(m: bigint): string {
   return `${neg ? "-" : ""}${x / 1000n}.${(x % 1000n).toString().padStart(3, "0")}`;
 }
 
-// At most 5 significant decimals; trailing zeros after them are accepted ("3.57200000", the
-// numeric(22,8) text of baris_pembagian_ongkir.bobot), because the SQL twin checks the value
-// (v·10^5 = trunc(v·10^5)), not the text. Parity contract (0100_hitung.sql header): canonical
+// At most 8 significant decimals (the numeric(22,8) of baris_pembagian_ongkir.bobot: a qty_dasar with
+// 3 decimals times a 5-decimal volume, spec 3.6, 12.3 #19); trailing zeros after them are accepted,
+// because the SQL twin checks the value (v·10^8 = trunc(v·10^8)), not the text. Parity contract (0100_hitung.sql header): canonical
 // decimal text as JS String(n) and numeric::text produce it; '.5', '1.', '1e2', ' 1' are outside it
 // (refused here, read as numbers by PostgreSQL).
-const POLA_BOBOT = /^[0-9]{1,17}(\.[0-9]{1,5}0*)?$/;
+const POLA_BOBOT = /^[0-9]{1,17}(\.[0-9]{1,8}0*)?$/;
 
-/** Weight decimal string (>= 0, at most 5 significant decimals) -> integer x 10^5 (spec 3.6). */
+/** Weight decimal string (>= 0, at most 8 significant decimals) -> integer x 10^8 (spec 3.6). */
 export function bobotSkala(bobot: unknown): bigint {
   if (typeof bobot !== "string" || !POLA_BOBOT.test(bobot)) throw new GalatHitung("MUATAN_TIDAK_VALID");
   const [utuh, pecahan = ""] = bobot.split(".");
-  return BigInt(utuh!) * 100_000n + BigInt(pecahan.padEnd(5, "0").slice(0, 5) || "0");
+  return BigInt(utuh!) * 100_000_000n + BigInt(pecahan.padEnd(8, "0").slice(0, 8) || "0");
 }
 
 /**
@@ -112,7 +112,8 @@ export function bagiProporsionalBig(jumlah: bigint, bobot: readonly bigint[]): b
 
 /**
  * bagiProporsional(jumlah, bobot) (spec 3.6): weights are decimal strings >= 0 with at most
- * 5 decimals, scaled to integers x 10^5 first so the floor is exact. Floor shares, leftover to the
+ * 8 decimals, scaled to integers x 10^8 first so the floor is exact (one common scale for every
+ * weight, so the shares are those of the exact values). Floor shares, leftover to the
  * largest weight (ties: lowest index). Σ result = jumlah exactly.
  * SQL twin: bagi_proporsional(p_jumlah bigint, p_bobot numeric[]) RETURNS bigint[].
  */

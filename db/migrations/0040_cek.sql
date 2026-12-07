@@ -11,16 +11,21 @@
 --  * A body calls no owner-only function, only bagi_bulat and tanggal_wib (on the writer allowlist,
 --    4.1) and built-ins: a trigger body runs with the rights of whoever writes, and a direct write by
 --    the writer role must be refused by the guard, not by a missing EXECUTE right. _nama_kunci is
---    therefore inlined (same expression as 0010_dasar.sql; db/tests/cek.test.ts compares them).
+--    therefore inlined (same expression as 0010_dasar.sql; db/tests/cek.test.ts checks the inlined text
+--    against _nama_kunci's body and runs tricky names through both rules).
+--  * Every _cek_<t>() runs with search_path = public, pg_temp (set by the DO block at the end), so a
+--    session's temporary table named like one of ours cannot stand in for it; periksa_aturan checks it.
 --  * Money is whole rupiah, 0 <= x <= 9 000 000 000 000 unless the column is signed (2.1 rule 6).
 --  * A rule that needs other rows reads them as they are at the moment of the write (the action's
 --    own earlier writes included). Sums over child rows written later (nota totals over its lines,
 --    pembagian_ongkir.pembulatan_nilai over its lines, over-allocation of a bill) are checked by the
 --    routines under the store lock and by the tests, not here (2.3.38).
 --  * [Builder decision] Rules beyond the ones 2.3 spells out are only the field-comment formats, ranges
---    and coded-value lists, plus "same store" consistency between a row and the rows it points to
---    (the one-store rule of the header's hard rules). Nothing here decides a business question the
---    routines decide (roles, limits, approvals, stock levels).
+--    and coded-value lists, "same store" (and, for stock rows, "same item") consistency between a row
+--    and the rows it points to (the one-store rule of the header's hard rules), and the posting date
+--    tanggal = tanggal_wib(waktu) on every dated ledger (section 9: rows are dated ctx.tanggal, the WIB
+--    date of ctx.waktu; a paper nota's own date is the one exception, on nota.tanggal only). Nothing
+--    here decides a business question the routines decide (roles, limits, approvals, stock levels).
 -- Re-runnable: CREATE OR REPLACE FUNCTION; DROP TRIGGER IF EXISTS + CREATE TRIGGER (at the end).
 
 -- 2.3.1 toko (mutable)
@@ -134,6 +139,12 @@ BEGIN
      AND EXISTS (SELECT 1 FROM mutasi_stok m WHERE m.barang_id = NEW.id) THEN
     RAISE EXCEPTION 'ATURAN:barang:satuan_dasar_terkunci' USING ERRCODE = 'PT422';
   END IF;
+  -- 2.3.9 "isi = 1 when satuan = barang.satuan_dasar" holds from this side too: a new base unit that
+  -- is already a selling unit of the item must have isi 1 there
+  IF TG_OP = 'UPDATE' AND NEW.satuan_dasar IS DISTINCT FROM OLD.satuan_dasar
+     AND EXISTS (SELECT 1 FROM satuan_jual s WHERE s.barang_id = NEW.id AND s.satuan = NEW.satuan_dasar AND s.isi <> 1) THEN
+    RAISE EXCEPTION 'ATURAN:barang:satuan_dasar_isi' USING ERRCODE = 'PT422';
+  END IF;
   RETURN NEW;
 END $$;
 
@@ -238,7 +249,7 @@ BEGIN
   IF char_length(NEW.nomor_asal) NOT BETWEEN 1 AND 40 THEN RAISE EXCEPTION 'ATURAN:piutang_awal:nomor_asal' USING ERRCODE = 'PT422'; END IF;
   IF NEW.jatuh_tempo < NEW.tanggal_asal THEN RAISE EXCEPTION 'ATURAN:piutang_awal:jatuh_tempo' USING ERRCODE = 'PT422'; END IF;
   IF NEW.jumlah NOT BETWEEN 1 AND 9000000000000 THEN RAISE EXCEPTION 'ATURAN:piutang_awal:jumlah' USING ERRCODE = 'PT422'; END IF;
-  -- catatan <= 250 [pending spec rev 3.3 review: the 'Belum dicek ...' prefix plus the sheet's <= 200]
+  -- catatan <= 250 (2.3.13 rev 3.3: the sheet's <= 200 plus the 'Belum dicek ...' prefix)
   IF char_length(NEW.catatan) > 250 THEN RAISE EXCEPTION 'ATURAN:piutang_awal:catatan' USING ERRCODE = 'PT422'; END IF;
   IF NOT EXISTS (SELECT 1 FROM batch_saldo_awal b WHERE b.id = NEW.batch_saldo_awal_id AND b.toko_id = NEW.toko_id AND b.jenis = 'piutang_awal') THEN
     RAISE EXCEPTION 'ATURAN:piutang_awal:batch' USING ERRCODE = 'PT422';
@@ -273,6 +284,9 @@ BEGIN
     RAISE EXCEPTION 'ATURAN:nota:tanggal_kertas' USING ERRCODE = 'PT422';
   END IF;
   IF char_length(NEW.nomor) NOT BETWEEN 1 AND 40 THEN RAISE EXCEPTION 'ATURAN:nota:nomor' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.sesi_kas_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sesi_kas s WHERE s.id = NEW.sesi_kas_id AND s.toko_id = NEW.toko_id) THEN
+    RAISE EXCEPTION 'ATURAN:nota:sesi_toko' USING ERRCODE = 'PT422';
+  END IF;
   IF NEW.mengganti_nota_id IS NOT NULL AND NOT EXISTS (
        SELECT 1 FROM nota m WHERE m.id = NEW.mengganti_nota_id AND m.toko_id = NEW.toko_id AND m.id <> NEW.id) THEN
     RAISE EXCEPTION 'ATURAN:nota:mengganti' USING ERRCODE = 'PT422';
@@ -360,10 +374,12 @@ BEGIN
   IF NEW.metode = 'tempo' AND NEW.jenis <> 'pada_nota' THEN RAISE EXCEPTION 'ATURAN:pembayaran:tempo' USING ERRCODE = 'PT422'; END IF;
   IF (NEW.metode = 'pindahan') <> (NEW.jenis = 'pindahan') THEN RAISE EXCEPTION 'ATURAN:pembayaran:pindahan_metode' USING ERRCODE = 'PT422'; END IF;
   IF NEW.jumlah NOT BETWEEN 1 AND 9000000000000 THEN RAISE EXCEPTION 'ATURAN:pembayaran:jumlah' USING ERRCODE = 'PT422'; END IF;
-  -- exactly one of nota_id / piutang_awal_id; pada_nota, pengembalian and pindahan need nota_id
+  -- tanggal = ctx.tanggal, the day the money moved (5.3 step 20), also for a paper nota's payment
+  IF NEW.tanggal IS DISTINCT FROM tanggal_wib(NEW.waktu) THEN RAISE EXCEPTION 'ATURAN:pembayaran:tanggal' USING ERRCODE = 'PT422'; END IF;
+  -- exactly one of nota_id / piutang_awal_id; pada_nota, pengembalian and pindahan need nota_id, so a
+  -- piutang_awal_id is only ever on a 'pelunasan' row
   IF (NEW.nota_id IS NULL) = (NEW.piutang_awal_id IS NULL) THEN RAISE EXCEPTION 'ATURAN:pembayaran:dokumen' USING ERRCODE = 'PT422'; END IF;
   IF NEW.jenis IN ('pada_nota', 'pengembalian', 'pindahan') AND NEW.nota_id IS NULL THEN RAISE EXCEPTION 'ATURAN:pembayaran:dokumen_nota' USING ERRCODE = 'PT422'; END IF;
-  IF NEW.piutang_awal_id IS NOT NULL AND NEW.jenis <> 'pelunasan' THEN RAISE EXCEPTION 'ATURAN:pembayaran:piutang_pelunasan' USING ERRCODE = 'PT422'; END IF;
   IF NEW.nota_id IS NOT NULL THEN
     SELECT toko_id INTO v_toko FROM nota WHERE id = NEW.nota_id;
   ELSE
@@ -478,6 +494,8 @@ BEGIN
     RAISE EXCEPTION 'ATURAN:mutasi_stok:toko_barang' USING ERRCODE = 'PT422';
   END IF;
   IF NEW.qty = 0 THEN RAISE EXCEPTION 'ATURAN:mutasi_stok:qty' USING ERRCODE = 'PT422'; END IF;
+  -- posting date = ctx.tanggal (_ambil_stok_fifo, _buat_lapisan: every movement is dated the day it is made)
+  IF NEW.tanggal IS DISTINCT FROM tanggal_wib(NEW.waktu) THEN RAISE EXCEPTION 'ATURAN:mutasi_stok:tanggal' USING ERRCODE = 'PT422'; END IF;
   IF NEW.biaya_satuan NOT BETWEEN 0 AND 9000000000000 THEN RAISE EXCEPTION 'ATURAN:mutasi_stok:biaya_satuan' USING ERRCODE = 'PT422'; END IF;
   -- nilai = sign(qty) * bagi_bulat(|qty|*1000 * biaya_satuan, 1000)
   IF NEW.nilai <> sign(NEW.qty) * bagi_bulat(abs(NEW.qty) * 1000 * NEW.biaya_satuan, 1000) THEN
@@ -504,6 +522,23 @@ BEGIN
     RAISE EXCEPTION 'ATURAN:mutasi_stok:balik_pembelian' USING ERRCODE = 'PT422';
   END IF;
   IF NEW.jenis = 'opname' AND NEW.hasil_opname_id IS NULL THEN RAISE EXCEPTION 'ATURAN:mutasi_stok:opname' USING ERRCODE = 'PT422'; END IF;
+  -- pindah_lapisan (4.6 step 5b): both rows of the pair carry the reversed purchase line
+  IF NEW.jenis = 'pindah_lapisan' AND NEW.baris_pembelian_id IS NULL THEN RAISE EXCEPTION 'ATURAN:mutasi_stok:pindah_lapisan' USING ERRCODE = 'PT422'; END IF;
+  -- the rows a movement points to are of its store and its item (an open pindah_lapisan movement carries
+  -- the hasil_opname_id of the count movement it moved, so that reference is not tied to jenis 'opname')
+  IF NEW.hasil_opname_id IS NOT NULL AND NOT EXISTS (
+       SELECT 1 FROM hasil_opname h WHERE h.id = NEW.hasil_opname_id AND h.toko_id = NEW.toko_id AND h.barang_id = NEW.barang_id) THEN
+    RAISE EXCEPTION 'ATURAN:mutasi_stok:hasil_opname' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.baris_pembelian_id IS NOT NULL AND NOT EXISTS (
+       SELECT 1 FROM baris_pembelian bp WHERE bp.id = NEW.baris_pembelian_id AND bp.toko_id = NEW.toko_id AND bp.barang_id = NEW.barang_id) THEN
+    RAISE EXCEPTION 'ATURAN:mutasi_stok:baris_pembelian' USING ERRCODE = 'PT422';
+  END IF;
+  -- an opening-stock movement and its batch: the store's 'stok' batch, on jenis 'saldo_awal' only (as lapisan_stok)
+  IF NEW.batch_saldo_awal_id IS NOT NULL AND NOT (NEW.jenis = 'saldo_awal' AND EXISTS (
+       SELECT 1 FROM batch_saldo_awal b WHERE b.id = NEW.batch_saldo_awal_id AND b.toko_id = NEW.toko_id AND b.jenis = 'stok')) THEN
+    RAISE EXCEPTION 'ATURAN:mutasi_stok:batch' USING ERRCODE = 'PT422';
+  END IF;
   IF NEW.nota_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM nota n WHERE n.id = NEW.nota_id AND n.toko_id = NEW.toko_id) THEN
     RAISE EXCEPTION 'ATURAN:mutasi_stok:toko_nota' USING ERRCODE = 'PT422';
   END IF;
@@ -564,6 +599,8 @@ BEGIN
     RAISE EXCEPTION 'ATURAN:mutasi_uang:jenis' USING ERRCODE = 'PT422';
   END IF;
   IF NEW.jumlah = 0 OR abs(NEW.jumlah) > 9000000000000 THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:jumlah' USING ERRCODE = 'PT422'; END IF;
+  -- posting date = ctx.tanggal (cash moves only through the session open that day, 4.4)
+  IF NEW.tanggal IS DISTINCT FROM tanggal_wib(NEW.waktu) THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:tanggal' USING ERRCODE = 'PT422'; END IF;
   IF (NEW.jenis IN ('penjualan', 'pelunasan_tempo', 'pelunasan_piutang_awal', 'kas_masuk_lain') AND NEW.jumlah < 0)
      OR (NEW.jenis IN ('pengembalian', 'biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar', 'kas_keluar_lain') AND NEW.jumlah > 0)
      OR (NEW.jenis = 'setor_bank' AND sign(NEW.jumlah) <> (CASE NEW.tempat WHEN 'laci' THEN -1 ELSE 1 END)) THEN
@@ -593,10 +630,18 @@ END $$;
 
 -- 2.3.23 permintaan_aksi (bebas_tambah). Checked after route B processing: the trigger
 -- permintaan_aksi_a_proses (0300, with the envelope) fires first by name and fills hasil, kode, jawaban.
--- Until it exists, a raw slip insert is refused here (hasil NULL), which is the intended state.
+-- [Builder decision] Until that trigger exists, a slip written outside a routine (pos.rutin empty: a
+-- direct route B insert) is refused belum_diproses whatever it holds, so a client cannot store a forged
+-- 'ok' slip (and take the kunci_tetap slot of another device's key) before the processor is there.
+-- Routines (routes A, C, S, T) write their own slip inside pos.rutin and are not affected.
+-- When 0300 adds the trigger, this check no longer fires; the processor then owns hasil/kode/jawaban.
 CREATE OR REPLACE FUNCTION _cek_permintaan_aksi() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
+  IF coalesce(current_setting('pos.rutin', true), '') = ''
+     AND NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = TG_RELID AND g.tgname = 'permintaan_aksi_a_proses' AND NOT g.tgisinternal) THEN
+    RAISE EXCEPTION 'ATURAN:permintaan_aksi:belum_diproses' USING ERRCODE = 'PT422';
+  END IF;
   IF NEW.hasil IS NULL OR NEW.kode IS NULL OR NEW.jawaban IS NULL THEN RAISE EXCEPTION 'ATURAN:permintaan_aksi:belum_diproses' USING ERRCODE = 'PT422'; END IF;
   IF NEW.hasil NOT IN ('ok', 'ditolak', 'galat', 'ulangan', 'kunci_bentrok') THEN RAISE EXCEPTION 'ATURAN:permintaan_aksi:hasil' USING ERRCODE = 'PT422'; END IF;
   -- kunci_tetap = kunci iff hasil = 'ok' (NULL otherwise)
@@ -983,6 +1028,10 @@ BEGIN
                        AND r.mutasi_stok_id = NEW.mutasi_stok_id AND r.lapisan_stok_id = NEW.lapisan_stok_id) THEN
         RAISE EXCEPTION 'ATURAN:penyelesaian_stok:membalik' USING ERRCODE = 'PT422';
       END IF;
+      -- qty = -(the settled qty): the whole settlement is undone, never part of it
+      IF NOT EXISTS (SELECT 1 FROM penyelesaian_stok r WHERE r.id = NEW.membalik_penyelesaian_id AND r.qty = -NEW.qty) THEN
+        RAISE EXCEPTION 'ATURAN:penyelesaian_stok:qty_balik' USING ERRCODE = 'PT422';
+      END IF;
       IF NEW.nilai_hpp <> -bagi_bulat(abs(NEW.qty) * 1000 * v_selisih, 1000) THEN RAISE EXCEPTION 'ATURAN:penyelesaian_stok:nilai' USING ERRCODE = 'PT422'; END IF;
     END IF;
     IF NEW.nilai_stok <> -NEW.nilai_hpp THEN RAISE EXCEPTION 'ATURAN:penyelesaian_stok:nilai' USING ERRCODE = 'PT422'; END IF;
@@ -1071,6 +1120,8 @@ BEGIN
     RAISE EXCEPTION 'ATURAN:alokasi_utang_supplier:sumber_pindahan' USING ERRCODE = 'PT422';
   END IF;
   IF NEW.jumlah = 0 OR abs(NEW.jumlah) > 9000000000000 THEN RAISE EXCEPTION 'ATURAN:alokasi_utang_supplier:jumlah' USING ERRCODE = 'PT422'; END IF;
+  -- posting date = ctx.tanggal; the table has no waktu, and dibuat_pada is ctx.waktu
+  IF NEW.tanggal IS DISTINCT FROM tanggal_wib(NEW.dibuat_pada) THEN RAISE EXCEPTION 'ATURAN:alokasi_utang_supplier:tanggal' USING ERRCODE = 'PT422'; END IF;
   RETURN NEW;
 END $$;
 
@@ -1244,11 +1295,13 @@ BEGIN
   IF NEW.tanggal IS DISTINCT FROM tanggal_wib(NEW.waktu) THEN RAISE EXCEPTION 'ATURAN:keputusan_ppn_masukan:tanggal' USING ERRCODE = 'PT422'; END IF;
   IF NEW.jenis = 'pembalikan' THEN
     -- undoes a decision (not a reversal) on the same document
-    SELECT jenis, pembelian_id, pembagian_ongkir_id INTO t FROM keputusan_ppn_masukan WHERE id = NEW.membalik_keputusan_id;
+    SELECT jenis, pembelian_id, pembagian_ongkir_id, jumlah INTO t FROM keputusan_ppn_masukan WHERE id = NEW.membalik_keputusan_id;
     IF NOT FOUND OR t.jenis = 'pembalikan' OR t.pembelian_id IS DISTINCT FROM NEW.pembelian_id
        OR t.pembagian_ongkir_id IS DISTINCT FROM NEW.pembagian_ongkir_id THEN
       RAISE EXCEPTION 'ATURAN:keputusan_ppn_masukan:pembalikan' USING ERRCODE = 'PT422';
     END IF;
+    -- the opposite cost row: the undone decision's jumlah (4.6 putuskan_ppn_masukan step 5)
+    IF NEW.jumlah <> t.jumlah THEN RAISE EXCEPTION 'ATURAN:keputusan_ppn_masukan:pembalikan_jumlah' USING ERRCODE = 'PT422'; END IF;
   ELSE
     IF NEW.membalik_keputusan_id IS NOT NULL THEN RAISE EXCEPTION 'ATURAN:keputusan_ppn_masukan:pembalikan' USING ERRCODE = 'PT422'; END IF;
     -- dibebankan only on a document whose own flag is creditable
@@ -1261,7 +1314,8 @@ BEGIN
   RETURN NEW;
 END $$;
 
--- Attach <t>_cek to every managed table (all but rahasia_pengguna).
+-- Attach <t>_cek to every managed table (all but rahasia_pengguna), and pin each _cek_<t>()'s search_path
+-- (CREATE OR REPLACE above resets it, so it is set again on every run).
 DO $$
 DECLARE t text;
 BEGIN
@@ -1276,5 +1330,6 @@ BEGIN
     'keputusan_ppn_masukan'] LOOP
     EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', t || '_cek', t);
     EXECUTE format('CREATE TRIGGER %I BEFORE INSERT OR UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION %I()', t || '_cek', t, '_cek_' || t);
+    EXECUTE format('ALTER FUNCTION %I() SET search_path = public, pg_temp', '_cek_' || t);
   END LOOP;
 END $$;

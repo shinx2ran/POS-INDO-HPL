@@ -20,6 +20,11 @@ row in the three copies with an error value in sheet Supplier.
 Review (Mon 7 Dec 2026): Kode pelanggan with * or ? is not a wildcard (Cek and Nama); a ' CV ' row counts in Total Sisa
 CV; CV rows dated 1 Jan 2027 are red; a 2026 row under Toko kedua is red; Utang lama rows marked 'Toko kedua' in
 Catatan (the 2027 check and their own status total).
+Version 5 of templat-barang and version 4 of templat-pelanggan (Mon 7 Dec 2026, spec rev 3.4): four Barang and six
+Satuan & Harga example rows (test rows from 6 and 8); Barang column M 'Boleh dijual pecahan' (empty, Ya/Tidak with
+case and spaces, meter with Tidak, Ya on lembar, '0,5', '*' and a number); Satuan & Harga column G 'Harga modal'
+(text, negative, decimal, above Standar, 0, on two rows of one item, on the dus row only) and the Barang reminder
+'Harga modal empty (by Thu 31 Dec)' with its status lines; Pelanggan without 'Nama di Toqoo'.
 Usage: python3 test_checks.py [folder with the two templates, default: docs/templat]
        (writes test copies and CSVs to tools/templat/test/checks-v2/, which git ignores)
 """
@@ -37,8 +42,17 @@ TEST = os.path.join(BASE, "test", "checks-v2")
 os.makedirs(TEST, exist_ok=True)
 PROFILE = "file://" + os.path.join(BASE, "test", "lo-profile")
 
-# ---------------------------------------------------------------- barang (rows from 5; examples are rows 2-4)
-B_ROWS = [  # (values A..L, expected Cek)
+# ---------------------------------------------------------------- barang (rows from 6; examples are rows 2-5)
+B_START = 6  # templat-barang version 5: four example rows in Barang (a meter item added)
+S_START = 8  # ... and six in Satuan & Harga
+MODAL = "Harga modal empty (by Thu 31 Dec)"
+MODAL_TWICE = "Harga modal on two rows of this item: keep one"
+MODAL_BAD = "Harga modal must be whole rupiah, 0 or more"
+MODAL_HIGH = "Check: Harga modal above Harga Standar"
+PECAHAN_BAD = "Boleh dijual pecahan must be Ya or Tidak"
+PECAHAN_METER = "Check: meter item not sold in fractions (Tidak)"
+PECAHAN_YA = "Check: sold in fractions, but the base unit is not meter"
+B_ROWS = [  # (values A..M, expected Cek)
     (dict(A="T-DUP", B="Dup one", C="X1", D="HPL", E="CV", F="lembar"), "Kode barang used twice (dobel)"),
     (dict(A="t-dup", B="Dup two", C="X2", D="HPL", E="CV", F="lembar"), "Kode barang used twice (dobel)"),
     (dict(A="T 1", B="Space", C="X3", D="HPL", E="CV", F="lembar"), "Kode barang has a space"),
@@ -102,15 +116,36 @@ B_ROWS = [  # (values A..L, expected Cek)
     (dict(A="T-SUP7", B="Supplier with a star, present", C="X34", D="HPL", E="CV", F="lembar", K="T Sup*"), "OK"),
     (dict(A="T-SUP8", B="Supplier only as an example with spaces", C="X35", D="HPL", E="CV", F="lembar",
           K="  CONTOH PT Spaces"), "Check: Supplier utama not in sheet Supplier"),
+    # version 5: Boleh dijual pecahan (column M) and the Harga modal reminder
+    (dict(A="T-MTR1", B="Meter, pecahan empty", C="X60", D="Edging & list", E="CV", F="meter"), "OK"),
+    (dict(A="T-MTR2", B="Meter, pecahan Tidak", C="X61", D="Edging & list", E="CV", F="meter", M="Tidak"),
+     PECAHAN_METER),
+    (dict(A="T-MTR3", B="Meter, pecahan ya with spaces", C="X62", D="Edging & list", E="CV", F="meter", M=" ya "),
+     "OK"),
+    (dict(A="T-PCYA", B="Lembar, pecahan Ya", C="X63", D="HPL", E="CV", F="lembar", M="Ya"), PECAHAN_YA),
+    (dict(A="T-PCTIDAK", B="Lembar, pecahan Tidak", C="X64", D="HPL", E="CV", F="lembar", M="Tidak"), "OK"),
+    (dict(A="T-PCBAD", B="Pecahan 0,5", C="X65", D="HPL", E="CV", F="meter", M="0,5"), PECAHAN_BAD),
+    (dict(A="T-PCSTAR", B="Pecahan star", C="X66", D="HPL", E="CV", F="meter", M="*"), PECAHAN_BAD),
+    (dict(A="T-PCNUM", B="Pecahan 1", C="X67", D="HPL", E="CV", F="meter", M=1), PECAHAN_BAD),
+    (dict(A="T-NOMODAL", B="No Harga modal on its unit row", C="X68", D="HPL", E="CV", F="lembar"), MODAL),
+    (dict(A="T-NOMODAL2", B="No Harga modal, no Toqoo ID", D="HPL", E="CV", F="lembar"),
+     "Check: no Toqoo ID (new item?)"),
+    (dict(A="T-MB1", B="Harga modal text", C="X70", D="HPL", E="CV", F="lembar"), "OK"),
+    (dict(A="T-MB2", B="Harga modal negative", C="X71", D="HPL", E="CV", F="lembar"), "OK"),
+    (dict(A="T-MB3", B="Harga modal decimal", C="X72", D="HPL", E="CV", F="lembar"), "OK"),
+    (dict(A="T-MB4", B="Harga modal above Standar", C="X73", D="HPL", E="CV", F="lembar"), "OK"),
+    (dict(A="T-MB5", B="Harga modal 0", C="X74", D="HPL", E="CV", F="lembar"), "OK"),
+    (dict(A="T-MB6", B="Harga modal on two rows", C="X75", D="HPL", E="CV", F="lembar"), "OK"),
+    (dict(A="T-MB7", B="Harga modal on the dus row only", C="X76", D="HPL", E="CV", F="lembar"), "OK"),
 ]
 # Daftar additions: 'Kayu solid' directly below the last category (B11), 'Setelah celah' after a gap (B13),
 # 'ikat' directly below the last unit (C14)
 DAFTAR_ADD = {"B11": "Kayu solid", "B13": "Setelah celah", "C14": "ikat"}
 
-S_ROWS = [  # (values A..G, expected Cek, expected Toko (otomatis) or None)
+S_ROWS = [  # (values A..H, expected Cek, expected Toko (otomatis) or None); G = Harga modal, H = Catatan
     (dict(A="T-DUP", B="lembar", C=1, D=1000, F=1000), "Same unit twice for this item", "CV"),
     (dict(A="t-dup", B="lembar", C=1, D=1000, F=1000), "Same unit twice for this item", "CV"),
-    (dict(A="T-OK", B="batang", C=1, D=25000, E=24000, F=23000), "OK", "Toko kedua"),
+    (dict(A="T-OK", B="batang", C=1, D=25000, E=24000, F=23000, G=20000), "OK", "Toko kedua"),
     (dict(A="T-OK", B="dus", C=15, D=360000, E=345000, F=330000), "OK", "Toko kedua"),
     (dict(A="NOPE", B="dus", C=1, D=1000), "Kode barang not in sheet Barang", "?"),
     (dict(A="T-OK", C=1, D=1000), "Satuan jual missing", "Toko kedua"),
@@ -120,7 +155,7 @@ S_ROWS = [  # (values A..G, expected Cek, expected Toko (otomatis) or None)
     (dict(A="T-NOTQ", B="set", D=1000), "Isi missing", "Toko kedua"),
     (dict(A="T-VOL", B="set", C="dua", D=1000), "Isi must be a number", None),
     (dict(A="T-OK", B="roll", C=0, D=1000), "Isi must be above 0", None),
-    (dict(A="T-BASE", B="lembar", C=2, D=1000, F=1000), "Base unit row must have Isi 1", "CV"),
+    (dict(A="T-BASE", B="lembar", C=2, D=1000, F=1000, G=500), "Base unit row must have Isi 1", "CV"),
     (dict(A="T-OK", B="pcs", C=1, F=1000), "Harga Standar missing", None),
     (dict(A="T-OK", B="meter", C=1, D="350.000", F=1000), "Price must be a number (digits only)", None),
     (dict(A="T-OK", B="sak", C=1, D=350000.5, F=1000), "Price must be whole rupiah, 0 or more", None),
@@ -131,18 +166,33 @@ S_ROWS = [  # (values A..G, expected Cek, expected Toko (otomatis) or None)
     (dict(A="T-NOTQ", B="dus", C=10, D=5000), "Langganan empty (job 10)", "Toko kedua"),
     (dict(A=1001, B="lembar", C=1, D=1000, F=1000), "OK", "CV"),
     # new in version 2
-    (dict(A="T-NOTQ", B="lembar", C=1, D=5000, G="CONTOH - hapus"), "Example row (CONTOH): delete the whole row", None),
+    (dict(A="T-NOTQ", B="lembar", C=1, D=5000, H="CONTOH - hapus"), "Example row (CONTOH): delete the whole row", None),
     (dict(A="CONTOH-PLY18", B="pcs", C=1, D=5000), "Example row (CONTOH): delete the whole row", "CV"),
     (dict(A="T-NOTOKO", B="lembar", C=1, D=1000, F=1000), "OK", ""),
     (dict(A="T-OK", B="set", C=1, D=50000, F=40000), "Check: Isi 1, but this is not the base unit", "Toko kedua"),
     # re-check: 'contoh' in a real note is not the example marker
-    (dict(A="T-NOTECONTOH", B="dus", C=10, D=50000, F=40000, G="harga lama, contoh dari Toqoo"), "OK", "CV"),
+    (dict(A="T-NOTECONTOH", B="dus", C=10, D=50000, F=40000, H="harga lama, contoh dari Toqoo"), "OK", "CV"),
+    # version 5: Harga modal (column G)
+    (dict(A="T-NOMODAL", B="lembar", C=1, D=5000, F=4000), "OK", "CV"),
+    (dict(A="T-NOMODAL2", B="lembar", C=1, D=5000, F=4000), "OK", "CV"),
+    (dict(A="T-MB1", B="lembar", C=1, D=5000, F=4000, G="abc"), MODAL_BAD, "CV"),
+    (dict(A="T-MB2", B="lembar", C=1, D=5000, F=4000, G=-1), MODAL_BAD, None),
+    (dict(A="T-MB3", B="lembar", C=1, D=5000, F=4000, G=10.5), MODAL_BAD, None),
+    (dict(A="T-MB4", B="lembar", C=1, D=5000, F=4000, G=6000), MODAL_HIGH, None),
+    (dict(A="T-MB5", B="lembar", C=1, D=5000, F=4000, G=0), "OK", None),
+    (dict(A="T-MB6", B="lembar", C=1, D=5000, F=4000, G=4000), MODAL_TWICE, None),
+    (dict(A="T-MB6", B="dus", C=10, D=50000, F=40000, G=40000), MODAL_TWICE, None),
+    (dict(A="T-MB7", B="lembar", C=1, D=5000, F=4000), "OK", None),
+    (dict(A="T-MB7", B="dus", C=10, D=50000, F=40000, G=40000), "OK", None),
+    (dict(A="T-MTR1", B="meter", C=1, D=3500, F=3000, G=2500), "OK", "CV"),
 ]
 # every Barang test item that should not show 'No row in Satuan & Harga yet' needs one unit row
-NEED_UNIT = [v["A"] for v, _ in B_ROWS if v.get("A") not in (None, "T-NOUNIT", "T-DUP", "t-dup", "T-OK", "T-BASE",
-                                                                 1001, "T-NOTQ", "T-VOL", "T-NOTOKO")]
+# (with a Harga modal, so they do not show the Harga modal reminder)
+HAS_UNIT = {"T-NOUNIT", "T-DUP", "t-dup", "T-OK", "T-BASE", 1001, "T-NOTQ", "T-VOL", "T-NOTOKO", "T-NOMODAL",
+            "T-NOMODAL2", "T-MTR1", "T-MB1", "T-MB2", "T-MB3", "T-MB4", "T-MB5", "T-MB6", "T-MB7"}
+NEED_UNIT = [v["A"] for v, _ in B_ROWS if v.get("A") is not None and v.get("A") not in HAS_UNIT]
 for code in NEED_UNIT:
-    S_ROWS.append((dict(A=code, B="lembar", C=1, D=1000, F=1000), None, None))
+    S_ROWS.append((dict(A=code, B="lembar", C=1, D=1000, F=1000, G=500), None, None))
 for code in ("T 1", "T-ABCDEFGHIJKLMNOPQRS", "T-NONAME", "T-NOKAT", "T-BADKAT", "T-BADTOKO", "T-NOSAT", "T-BADSAT"):
     assert code in NEED_UNIT
 
@@ -206,7 +256,7 @@ V_ROWS = [
     (dict(A="T-SUPY", B="Example supplier named", C="X41", D="HPL", E="CV", F="lembar",
           K="CONTOH PT Bahan Interior"), "OK"),
 ]
-V_UNITS = [(dict(A=v["A"], B="lembar", C=1, D=1000, F=1000), None) for v, _ in V_ROWS]
+V_UNITS = [(dict(A=v["A"], B="lembar", C=1, D=1000, F=1000, G=500), None) for v, _ in V_ROWS]
 
 # Copies with an error value in sheet Supplier (#N/A typed into a General cell, or =NA() pasted from a lookup).
 # The Barang rows must keep their normal messages, not #N/A, also with Supplier utama empty.
@@ -219,7 +269,7 @@ E_ROWS = [  # (values A..L, expected with the error in Supplier C6, expected wit
     # with column A broken the names cannot be compared, so no Supplier utama warning (sheet Supplier shows red)
     (dict(A="T-ERR4", B="K absent", C="X52", D="HPL", E="CV", F="lembar", K="PT Tidak Ada"), SUP_MSG, "OK"),
 ]
-E_UNITS = [(dict(A=v["A"], B="lembar", C=1, D=1000, F=1000), None) for v, *_ in E_ROWS]
+E_UNITS = [(dict(A=v["A"], B="lembar", C=1, D=1000, F=1000, G=500), None) for v, *_ in E_ROWS]
 # one Utang lama row in the same copies: with =NA() in Supplier A6 the names cannot be compared (error message)
 E_UTANG = [(dict(A="t err real", B="E-1", C=datetime.date(2026, 11, 2), E=5000), "OK", None)]
 UTANG_ERR = "Error value (#N/A ...) in this row or in sheet Supplier: retype it"
@@ -336,7 +386,7 @@ A_LATER = [  # in a copy whose Cek formulas read 1 Mar 2027 instead of TODAY()
 ]
 
 # ---------------------------------------------------------------- pelanggan (rows from 4; examples are rows 2-3)
-P_ROWS = [  # (values A..T, expected Cek)
+P_ROWS = [  # (values A..S, expected Cek)
     (dict(B="0812", S="P0101"), "Nama missing"),
     (dict(A="T Jenis", E="Badan", S="P0102"), "Jenis missing"),
     (dict(A="T Jenis2", D="Pembeli", E="Badan", S="P0103"), "Jenis not in list"),
@@ -372,9 +422,9 @@ P_ROWS = [  # (values A..T, expected Cek)
     (dict(A="T same", D="Tukang", E="Orang pribadi", S="P0121"), "Check: same name twice"),
     (dict(A="t SAME", D="Tukang", E="Orang pribadi", S="P0122"), "Check: same name twice"),
     (dict(A="T ok paspor", D="Langganan", E="Orang pribadi", F="Paspor", G="A1234567", H="Eceran",
-          J="Langganan", K="Ya", L=5000000, M=30, S="P0123", T="OK PASPOR"), "OK"),
+          J="Langganan", K="Ya", L=5000000, M=30, S="P0123"), "OK"),
     (dict(A="T ok npwp", C="Jl. Y", D="Kontraktor", E="Badan", F="NPWP", G="0012345678901000", H="Faktur pajak",
-          I="Tidak", N="Tukang", O="Ya", P=1000000, Q=7, S="P0124", T="OK NPWP"), "OK"),
+          I="Tidak", N="Tukang", O="Ya", P=1000000, Q=7, S="P0124"), "OK"),
     # new in version 2: key columns
     (dict(A="T nokode", D="Tukang", E="Orang pribadi"), "Kode pelanggan missing (wajib)"),
     (dict(A="T kodedup1", D="Tukang", E="Orang pribadi", S="P0200"), "Kode pelanggan used twice (dobel)"),
@@ -384,12 +434,7 @@ P_ROWS = [  # (values A..T, expected Cek)
      "Kode pelanggan longer than 20 characters"),
     (dict(A="T kodenum", D="Tukang", E="Orang pribadi", S=202),
      "Check: Kode pelanggan stored as a number (leading 0 lost?)"),
-    (dict(A="T toqoodup1", D="Tukang", E="Orang pribadi", S="P0203", T="BUDI"), "Nama di Toqoo used twice (dobel)"),
-    (dict(A="T toqoodup2", D="Tukang", E="Orang pribadi", S="P0204", T="budi"), "Nama di Toqoo used twice (dobel)"),
-    (dict(A="T toqoowild", D="Tukang", E="Orang pribadi", S="P0205", T="BUD*"), "OK"),
     (dict(A="T contoh kode", D="Tukang", E="Orang pribadi", S="CONTOH-P0009"),
-     "Example row (CONTOH): delete the whole row"),
-    (dict(A="T contoh toqoo", D="Tukang", E="Orang pribadi", S="P0206", T="CONTOH BUDI"),
      "Example row (CONTOH): delete the whole row"),
     (dict(A="T contoh note", D="Tukang", E="Orang pribadi", R="contoh - hapus", S="P0207"),
      "Example row (CONTOH): delete the whole row"),
@@ -520,8 +565,8 @@ def shift_today(ws, col, last_row, when="DATE(2027,3,1)"):
 def error_variant(name, cell, value, pos):
     """A fresh copy with one error value in sheet Supplier: Barang rows keep their messages; Supplier rows say so."""
     wb = load_workbook(os.path.join(SRC, "templat-barang.xlsx"))
-    fill(wb["Barang"], 5, E_ROWS)
-    fill(wb["Satuan & Harga"], 7, E_UNITS)
+    fill(wb["Barang"], B_START, E_ROWS)
+    fill(wb["Satuan & Harga"], S_START, E_UNITS)
     fill(wb["Supplier"], 5, [(r, None) for r in E_SUP])
     fill(wb["Utang lama"], 4, E_UTANG)
     wb["Supplier"]["A6"] = "T Err Row"
@@ -536,14 +581,14 @@ def error_variant(name, cell, value, pos):
     bad = check(udata, "Cek (otomatis)", 5, [(None, e) for e in exp_u], f"Supplier ({name})")
     exp_l = [(None, "OK" if pos == 1 else UTANG_ERR)]
     bad += check(ldata, "Cek (otomatis)", 4, exp_l, f"Utang lama ({name})")
-    return bad + check(data, "Cek (otomatis)", 5, E_ROWS, f"Barang ({name})", pos=pos)
+    return bad + check(data, "Cek (otomatis)", B_START, E_ROWS, f"Barang ({name})", pos=pos)
 
 
 def barang_variant(name, clear_examples):
     """A fresh copy whose sheet Supplier keeps only its example rows (or nothing): no Supplier utama warning."""
     wb = load_workbook(os.path.join(SRC, "templat-barang.xlsx"))
-    fill(wb["Barang"], 5, V_ROWS)
-    fill(wb["Satuan & Harga"], 7, V_UNITS)
+    fill(wb["Barang"], B_START, V_ROWS)
+    fill(wb["Satuan & Harga"], S_START, V_UNITS)
     if clear_examples:
         for r in range(2, 5):
             for col in "ABCDEFGHI":
@@ -554,13 +599,13 @@ def barang_variant(name, clear_examples):
     data = read_csv(os.path.join(TEST, f"test-barang-{name}-Barang.csv"))
     udata = read_csv(os.path.join(TEST, f"test-barang-{name}-Supplier.csv"))
     print(f"  ({name}) Supplier Cek rows 2-4: {[udata[r - 1][-1] for r in range(2, 5)]}")
-    return check(data, "Cek (otomatis)", 5, V_ROWS, f"Barang ({name})")
+    return check(data, "Cek (otomatis)", B_START, V_ROWS, f"Barang ({name})")
 
 
 bad = 0
 wb = load_workbook(os.path.join(SRC, "templat-barang.xlsx"))
-fill(wb["Barang"], 5, B_ROWS)
-fill(wb["Satuan & Harga"], 7, S_ROWS)
+fill(wb["Barang"], B_START, B_ROWS)
+fill(wb["Satuan & Harga"], S_START, S_ROWS)
 fill(wb["Supplier"], 5, U_ROWS)
 fill(wb["Utang lama"], 4, L_ROWS)
 for ref, v in DAFTAR_ADD.items():
@@ -572,13 +617,17 @@ bdata = read_csv(os.path.join(TEST, "test-barang-Barang.csv"))
 sdata = read_csv(os.path.join(TEST, "test-barang-Satuan & Harga.csv"))
 udata = read_csv(os.path.join(TEST, "test-barang-Supplier.csv"))
 ldata = read_csv(os.path.join(TEST, "test-barang-Utang lama.csv"))
-show_examples(bdata, "Cek (otomatis)", range(2, 5), "Barang")
-show_examples(sdata, "Cek (otomatis)", range(2, 7), "Satuan")
+show_examples(bdata, "Cek (otomatis)", range(2, B_START), "Barang")
+show_examples(sdata, "Cek (otomatis)", range(2, S_START), "Satuan")
 show_examples(udata, "Cek (otomatis)", range(2, 5), "Supplier")
-bad += check(bdata, "Cek (otomatis)", 5, B_ROWS, "Barang")
-bad += check(sdata, "Cek (otomatis)", 7, S_ROWS, "Satuan")
+bad += check(bdata, "Cek (otomatis)", B_START, B_ROWS, "Barang")
+bad += check(sdata, "Cek (otomatis)", S_START, S_ROWS, "Satuan")
 print("  Toko (otomatis):")
-bad += check(sdata, "Toko (otomatis)", 7, S_ROWS, "Satuan Toko", pos=2)
+bad += check(sdata, "Toko (otomatis)", S_START, S_ROWS, "Satuan Toko", pos=2)
+b_total, b_red, b_yellow, b_modal = counts(B_ROWS, B_START - 2, reminder=MODAL)
+bad += check_status_lines(os.path.join(TEST, "test-barang-Petunjuk.csv"), "Items filled in 'Barang' (rows)", [b_total])
+bad += check_status_lines(os.path.join(TEST, "test-barang-Petunjuk.csv"), "  ... to fix (red)",
+                          [b_red, b_yellow, b_modal])
 bad += check(udata, "Cek (otomatis)", 5, U_ROWS, "Supplier")
 show_status(os.path.join(TEST, "test-barang-Petunjuk.csv"))
 bad += check_supplier_status(os.path.join(TEST, "test-barang-Petunjuk.csv"))
@@ -675,7 +724,7 @@ def pelanggan_uncontoh():
     wb = load_workbook(os.path.join(SRC, "templat-pelanggan.xlsx"))
     ws = wb["Pelanggan"]
     for r in (2, 3):
-        for col in "AST":
+        for col in "AS":
             ws[f"{col}{r}"] = ws[f"{col}{r}"].value.replace("CONTOH-", "X-").replace("CONTOH ", "")
         ws[f"R{r}"] = ws[f"R{r}"].value.replace(EXAMPLE_NOTE_TEXT, "dulu contoh")
     ws = wb["Piutang awal"]
@@ -694,7 +743,7 @@ def pelanggan_uncontoh():
 bad += pelanggan_later()
 bad += pelanggan_uncontoh()
 n = sum(1 for _, e in B_ROWS) + sum(1 for r in S_ROWS if r[1] is not None) + sum(1 for r in S_ROWS if r[2] is not None) \
-    + len(P_ROWS) + len(U_ROWS) + 3 + 2 * len(V_ROWS) + 3 * (len(E_ROWS) + 3) \
+    + 4 + len(P_ROWS) + len(U_ROWS) + 3 + 2 * len(V_ROWS) + 3 * (len(E_ROWS) + 3) \
     + len(L_ROWS) + 5 + len(L_LATER) + 2 \
     + len(A_ROWS) + sum(1 for r in A_ROWS if r[2] is not None) + 6 + len(A_LATER) + 6
 print("CHECKED:", n, "FAILURES:", bad)

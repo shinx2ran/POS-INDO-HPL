@@ -33,7 +33,8 @@ END $$;
 
 -- Code -> Indonesian message (Appendix A; PESAN_KODE in packages/kontrak must be equal).
 -- NULL for an unknown code (callers coalesce to 'Terjadi kesalahan (<kode>)').
--- Generated from the Appendix A table (186 codes, guard codes excluded: they are PT422 messages).
+-- Generated from the Appendix A table: 186 codes, plus the 5 guard codes of its "Guard codes" table
+-- (Appendix A is pesan_kode() = PESAN_KODE; ATURAN:<tabel>:<aturan> has no message of its own).
 CREATE OR REPLACE FUNCTION pesan_kode(p_kode text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT k.pesan FROM (VALUES
@@ -222,7 +223,14 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('KEPUTUSAN_TIDAK_DITEMUKAN', 'Keputusan PPN tidak ditemukan atau sudah dibatalkan'),
     ('PEMBAYARAN_SUDAH_DIPINDAH', 'Saldo dari pembayaran ini sudah dipakai untuk tagihan lain. Tentukan tagihan yang ditarik'),
     ('TARIK_TIDAK_SAMA', 'Jumlah yang ditarik tidak sama dengan saldo yang sudah dipakai'),
-    ('TARIK_LEBIH_DARI_KREDIT', 'Jumlah yang ditarik lebih dari pemakaian saldo pada tagihan itu')
+    ('TARIK_LEBIH_DARI_KREDIT', 'Jumlah yang ditarik lebih dari pemakaian saldo pada tagihan itu'),
+    -- the guard codes of Appendix A (PT422 messages of 0030_penjaga.sql; the device sees ATURAN_DILANGGAR,
+    -- a screen showing daftar_galat.rincian.message can look these up)
+    ('TULIS_LANGSUNG_DITOLAK', 'Tulis langsung ke tabel ditolak'),
+    ('HANYA_TAMBAH', 'Data ini hanya boleh ditambah'),
+    ('HAPUS_DITOLAK', 'Data tidak boleh dihapus'),
+    ('KOLOM_TIDAK_BOLEH_DIUBAH', 'Kolom ini tidak boleh diubah'),
+    ('TRUNCATE_DITOLAK', 'Pengosongan tabel ditolak')
   ) AS k(kode, pesan)
   WHERE k.kode = p_kode
 $$;

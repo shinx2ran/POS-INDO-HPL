@@ -31,6 +31,15 @@ Toko kedua is red; status totals compare Toko trimmed (SUMPRODUCT); a later debt
 new rows; Tanggal jual and WhatsApp wording for a per-customer total. Utang lama: a debt for Toko kedua's goods (and
 store 2's January 2027 Toqoo bills) carries 'Toko kedua' in Catatan and is paid by Toko kedua only; its 2027 check
 and a status total for those rows. Both: 'Sisa' error title, rows prepared in the Rules line.
+Version 5 of templat-barang and version 4 of templat-pelanggan (Mon 7 Dec 2026), for the fresh start (spec rev 3.4):
+from Toqoo only item names, units and today's selling prices are reused. Barang gets column M 'Boleh dijual pecahan'
+(Ya/Tidak; empty = Ya for base unit meter; Cek moves to N: red if not Ya/Tidak, yellow for meter with Tidak or Ya on
+another unit) and a fourth example row (a meter item); Satuan & Harga gets column G 'Harga modal' (from the suppliers'
+price lists, one row per item; Catatan moves to H, the automatic columns to I-L), checked in Satuan & Harga (whole
+rupiah, one row per item, yellow above Harga Standar) and reminded in Barang ('Harga modal empty (by Thu 31 Dec)',
+no colour, with its own status line). Column C ID/Kode SKU Toqoo only links the item to its old Toqoo name.
+templat-pelanggan loses 'Nama di Toqoo' (customers are typed fresh; Cek moves to T), the Toqoo customer code
+wording and the offer to compare Piutang awal with Toqoo's receivables report; an empty Piutang awal is fine.
 """
 import datetime
 import math
@@ -81,8 +90,8 @@ HEAD_ALIGN = Alignment(wrap_text=True, vertical="center", horizontal="center")
 WRAP_TOP = Alignment(wrap_text=True, vertical="top")
 
 EXAMPLE_NOTE = "CONTOH - hapus"
-VERSION_BARANG = "Template version 4, Mon 7 Dec 2026."
-VERSION_PELANGGAN = "Template version 3, Mon 7 Dec 2026."
+VERSION_BARANG = "Template version 5, Mon 7 Dec 2026."
+VERSION_PELANGGAN = "Template version 4, Mon 7 Dec 2026."
 
 # First line of both Petunjuk sheets (files from a chat open in Protected View, which does not calculate)
 PROTECTED_VIEW_LINE = (
@@ -108,6 +117,13 @@ NO_SECRETS_LINE = ("This file holds no passwords. Never write a password, PIN, k
 
 EXAMPLE_MSG = "Example row (CONTOH): delete the whole row"
 LANGGANAN_MSG = "Langganan empty (job 10)"
+MODAL_MSG = "Harga modal empty (by Thu 31 Dec)"  # Barang reminder (no colour): no unit row has Harga modal
+MODAL_TWICE_MSG = "Harga modal on two rows of this item: keep one"
+MODAL_BAD_MSG = "Harga modal must be whole rupiah, 0 or more"
+MODAL_HIGH_MSG = "Check: Harga modal above Harga Standar"
+PECAHAN_BAD_MSG = "Boleh dijual pecahan must be Ya or Tidak"
+PECAHAN_METER_MSG = "Check: meter item not sold in fractions (Tidak)"
+PECAHAN_YA_MSG = "Check: sold in fractions, but the base unit is not meter"
 SUPPLIER_UTAMA_MSG = "Check: Supplier utama not in sheet Supplier"
 NPWP_NUMBER_MSG = "NPWP stored as a number: retype it as text"
 TEMPO_TEXT_MSG = "Tempo must be a number: retype it"
@@ -338,12 +354,15 @@ def barang_columns():
                      prompt_title="Nama barang (wajib)", prompt="Item name, max 100 characters.",
                      error="Max 100 characters.")),
         dict(h="ID/Kode SKU Toqoo", kind="req", w=22, fmt="@", req_text="Yes, for every item that is in Toqoo",
-             meaning="Toqoo's ID/Kode SKU, copied exactly from Toqoo's stock report. Where two Toqoo items become one "
+             meaning="Toqoo's ID/Kode SKU, copied exactly from Toqoo's stock report. It only links the item to its "
+                     "old name in Toqoo, so cashiers still find it by that name and Toqoo's past sales can be "
+                     "matched to it; stock and cost do not come from Toqoo. Where two Toqoo items become one "
                      "item here, list all their IDs in this one cell, separated by commas. Each Toqoo ID may appear "
                      "only once in the whole file. Leave empty only for an item that is not in Toqoo (Cek then "
                      "shows a yellow 'Check').",
              example="<ID 1>, <ID 2>",
-             feeds="Import link to Toqoo (opening load, Harga Modal, sales replay). Not a field in section 5: see notes",
+             feeds="Import link to the item's old Toqoo name (search by the old name; practice replay; sales on "
+                   "count day). Not a field in section 5: see notes",
              dv=dict(type="textLength", operator="lessThanOrEqual", formula1="250",
                      prompt_title="ID/Kode SKU Toqoo",
                      prompt="Copy from Toqoo's stock report. Two Toqoo items that become one item: list both, "
@@ -424,12 +443,22 @@ def barang_columns():
              meaning="A note for me (catatan): a question, or which Toqoo items were merged. Not printed and not "
                      "imported. Example rows say 'CONTOH - hapus'.",
              example="Toqoo had two names for this item", feeds="Not imported (read by the developer)"),
+        dict(h="Boleh dijual pecahan", kind="opt", w=13, req_text="Optional (empty: Ya for meter, else Tidak)",
+             meaning="Ya: the cashier may sell this item in tenths of a unit, e.g. 2,5 meter (boleh dijual pecahan). "
+                     "Tidak: whole units only. Empty: Ya when the base unit is meter, Tidak for every other unit. "
+                     "Rows pre-filled from your Toqoo export already say Ya for meter items.",
+             example="Ya", feeds="Barang: may be sold in fractions (one decimal of the selling unit)",
+             dv=dict(type="list", formula1="DaftarYaTidak", prompt_title="Boleh dijual pecahan",
+                     prompt="Ya: sold in tenths (2,5 meter). Tidak: whole units only. Empty: Ya for meter, "
+                            "Tidak otherwise.",
+                     error="Choose Ya or Tidak.")),
         dict(h="Cek (otomatis)", kind="auto", w=42,
              meaning="Fills itself: OK, or what is missing. Red: must be fixed before import (example rows too, "
-                     "until deleted). Yellow ('Check: ...'): please look, it may be correct.",
+                     "until deleted). Yellow ('Check: ...'): please look, it may be correct. '" + MODAL_MSG + "', "
+                     "without colour: only a reminder that the item still has no Harga modal (sheet 'Satuan & Harga').",
              feeds="Not imported",
              formula=(
-                 'IF(COUNTA($A{r}:$L{r})=0,"",'
+                 'IF(COUNTA($A{r}:$M{r})=0,"",'
                  'IF(OR(LEFT($A{r},6)="CONTOH",LEFT($B{r},6)="CONTOH",ISNUMBER(SEARCH("' + EXAMPLE_NOTE + '",$L{r}))),'
                  '"' + EXAMPLE_MSG + '",'
                  'IF($A{r}="","Kode barang missing (wajib)",'
@@ -446,6 +475,7 @@ def barang_columns():
                  'IF(AND($I{r}<>"",NOT(ISNUMBER($I{r}))),"Volume must be a number",'
                  'IF(AND($J{r}<>"",OR(NOT(ISNUMBER($J{r})),N($J{r})<0,MOD(N($J{r}),1)<>0)),'
                  '"Stok minimum must be a whole number",'
+                 'IF(AND(TRIM($M{r})<>"",SUMPRODUCT(--(DaftarYaTidak=TRIM($M{r})))=0),"' + PECAHAN_BAD_MSG + '",'
                  'IF(AND($C{r}<>"",SUMPRODUCT(--(ListToqoo=$C{r}))>1),"Toqoo ID used on two rows",'
                  'IF(COUNTIF(ListKodeSH,$A{r})=0,"No row in Satuan & Harga yet",'
                  'IF(OR(ISNUMBER($A{r}),ISNUMBER($C{r})),"Check: code or Toqoo ID stored as a number (leading 0 lost?)",'
@@ -455,7 +485,10 @@ def barang_columns():
                  'IF(IFERROR(AND(TRIM($K{r})<>"",JumlahSupplier>0,'
                  'SUMPRODUCT((TRIM(ListNamaSupplier)=TRIM($K{r}))*(ListCekSupplier<>"' + EXAMPLE_MSG + '"))=0),FALSE),'
                  '"' + SUPPLIER_UTAMA_MSG + '",'
-                 'IF($C{r}="","Check: no Toqoo ID (new item?)","OK"' + ")" * 20
+                 'IF(AND(TRIM($F{r})="meter",TRIM($M{r})="Tidak"),"' + PECAHAN_METER_MSG + '",'
+                 'IF(AND(TRIM($F{r})<>"meter",TRIM($M{r})="Ya"),"' + PECAHAN_YA_MSG + '",'
+                 'IF($C{r}="","Check: no Toqoo ID (new item?)",'
+                 'IF(COUNTIFS(ListKodeSH,$A{r},ListModalSH,"<>")=0,"' + MODAL_MSG + '","OK"' + ")" * 24
              )),
     ]
 
@@ -510,6 +543,17 @@ def satuan_columns():
                      prompt_title="Harga Langganan",
                      prompt="Whole rupiah, digits only. Not in Toqoo; may stay empty until job 10.",
                      error="Whole rupiah, digits only, 0 or more. No dots, commas or 'Rp'.")),
+        dict(h="Harga modal", kind="opt", w=15, fmt="#,##0",
+             req_text="In one row of every item (by Thu 31 Dec)",
+             meaning="Cost of one of this selling unit, whole rupiah (harga modal), from the supplier's price list: "
+                     "what you pay the supplier for one unit, PPN included when the supplier adds PPN, freight not "
+                     "included. Fill it in one row of each item only: the unit the price list uses (dus or batang). "
+                     "The app values the stock counted on Thu 31 Dec with it. Never printed, never shown to cashiers.",
+             example="300000", feeds="Opening stock value (cost per base unit = Harga modal / Isi); not a catalogue field",
+             dv=dict(type="whole", operator="greaterThanOrEqual", formula1="0",
+                     prompt_title="Harga modal",
+                     prompt="Whole rupiah from the supplier's price list, for this unit. One row per item only.",
+                     error="Whole rupiah, digits only, 0 or more. No dots, commas or 'Rp'.")),
         dict(h="Catatan", kind="opt", w=22, fmt="@",
              meaning="A note for me (catatan). Not imported. Example rows say 'CONTOH - hapus'.",
              example="", feeds="Not imported (read by the developer)"),
@@ -534,8 +578,8 @@ def satuan_columns():
                      "(job 10)', without colour: only a reminder for job 10.",
              feeds="Not imported",
              formula=(
-                 'IF(COUNTA($A{r}:$G{r})=0,"",'
-                 'IF(OR(LEFT($A{r},6)="CONTOH",ISNUMBER(SEARCH("' + EXAMPLE_NOTE + '",$G{r}))),"' + EXAMPLE_MSG + '",'
+                 'IF(COUNTA($A{r}:$H{r})=0,"",'
+                 'IF(OR(LEFT($A{r},6)="CONTOH",ISNUMBER(SEARCH("' + EXAMPLE_NOTE + '",$H{r}))),"' + EXAMPLE_MSG + '",'
                  'IF($A{r}="","Kode barang missing",'
                  'IF(COUNTIF(ListKodeBarang,$A{r})=0,"Kode barang not in sheet Barang",'
                  'IF($B{r}="","Satuan jual missing",'
@@ -544,20 +588,23 @@ def satuan_columns():
                  'IF($C{r}="","Isi missing",'
                  'IF(NOT(ISNUMBER($C{r})),"Isi must be a number",'
                  'IF($C{r}<=0,"Isi must be above 0",'
-                 'IF(AND($B{r}=$I{r},$C{r}<>1),"Base unit row must have Isi 1",'
+                 'IF(AND($B{r}=$J{r},$C{r}<>1),"Base unit row must have Isi 1",'
                  'IF($D{r}="","Harga Standar missing",'
                  'IF(OR(NOT(ISNUMBER($D{r})),AND($E{r}<>"",NOT(ISNUMBER($E{r}))),AND($F{r}<>"",NOT(ISNUMBER($F{r})))),'
                  '"Price must be a number (digits only)",'
                  'IF(OR(MOD($D{r},1)<>0,MOD(N($E{r}),1)<>0,MOD(N($F{r}),1)<>0,MIN($D{r},N($E{r}),N($F{r}))<0),'
                  '"Price must be whole rupiah, 0 or more",'
+                 'IF(AND($G{r}<>"",OR(NOT(ISNUMBER($G{r})),N($G{r})<0,MOD(N($G{r}),1)<>0)),"' + MODAL_BAD_MSG + '",'
+                 'IF(AND($G{r}<>"",COUNTIFS(ListKodeSH,$A{r},ListModalSH,"<>")>1),"' + MODAL_TWICE_MSG + '",'
                  'IF(OR(N($E{r})>$D{r},N($F{r})>$D{r}),"Check: Tukang or Langganan above Standar",'
+                 'IF(N($G{r})>$D{r},"' + MODAL_HIGH_MSG + '",'
                  'IF(OR($D{r}<1000,AND($E{r}<>"",N($E{r})<1000),AND($F{r}<>"",N($F{r})<1000)),'
                  '"Check: a price below Rp 1,000",'
-                 'IF(AND($C{r}<>1,$B{r}<>$I{r},COUNTIF(DaftarSatuan,$I{r})>0,$C{r}<>INT($C{r})),'
+                 'IF(AND($C{r}<>1,$B{r}<>$J{r},COUNTIF(DaftarSatuan,$J{r})>0,$C{r}<>INT($C{r})),'
                  '"Check: Isi is not a whole number",'
-                 'IF(AND($C{r}=1,$B{r}<>$I{r},COUNTIF(DaftarSatuan,$I{r})>0),'
+                 'IF(AND($C{r}=1,$B{r}<>$J{r},COUNTIF(DaftarSatuan,$J{r})>0),'
                  '"Check: Isi 1, but this is not the base unit",'
-                 'IF($F{r}="","' + LANGGANAN_MSG + '","OK"' + ")" * 19
+                 'IF($F{r}="","' + LANGGANAN_MSG + '","OK"' + ")" * 22
              )),
     ]
 
@@ -964,19 +1011,29 @@ BARANG_EXAMPLES = [
      "ID/Kode SKU Toqoo": "TQ-CONTOH-4", "Kategori": "Lem", "Toko pemilik": "CV",
      "Satuan dasar": "kaleng", "Stok minimum": 24, "Supplier utama": "CONTOH PT Bahan Interior",
      "Catatan": EXAMPLE_NOTE + " (sold per kaleng and per dus of 12)"},
+    {"Kode barang": "CONTOH-EDG-22", "Nama barang": "CONTOH Edging PVC 22 mm putih",
+     "ID/Kode SKU Toqoo": "TQ-CONTOH-5", "Kategori": "Edging & list", "Toko pemilik": "CV",
+     "Satuan dasar": "meter", "Stok minimum": 100, "Supplier utama": "CONTOH PT Bahan Interior",
+     "Catatan": EXAMPLE_NOTE + " (sold per meter, also 2,5 meter)", "Boleh dijual pecahan": "Ya"},
 ]
 
 SATUAN_EXAMPLES = [
     {"Kode barang": "CONTOH-PLY18", "Satuan jual": "lembar", "Isi (berapa satuan dasar)": 1,
-     "Harga Standar": 350000, "Harga Tukang": 340000, "Harga Langganan": 330000, "Catatan": EXAMPLE_NOTE},
+     "Harga Standar": 350000, "Harga Tukang": 340000, "Harga Langganan": 330000, "Harga modal": 300000,
+     "Catatan": EXAMPLE_NOTE},
     {"Kode barang": "CONTOH-PLF-PTH", "Satuan jual": "batang", "Isi (berapa satuan dasar)": 1,
      "Harga Standar": 25000, "Harga Tukang": 24000, "Catatan": EXAMPLE_NOTE + " (no Langganan yet)"},
     {"Kode barang": "CONTOH-PLF-PTH", "Satuan jual": "dus", "Isi (berapa satuan dasar)": 15,
-     "Harga Standar": 360000, "Harga Tukang": 345000, "Catatan": EXAMPLE_NOTE + " (no Langganan yet)"},
+     "Harga Standar": 360000, "Harga Tukang": 345000, "Harga modal": 300000,
+     "Catatan": EXAMPLE_NOTE + " (no Langganan yet; the supplier's price list is per dus)"},
     {"Kode barang": "CONTOH-LEM-1KG", "Satuan jual": "kaleng", "Isi (berapa satuan dasar)": 1,
      "Harga Standar": 85000, "Harga Tukang": 80000, "Harga Langganan": 78000, "Catatan": EXAMPLE_NOTE},
     {"Kode barang": "CONTOH-LEM-1KG", "Satuan jual": "dus", "Isi (berapa satuan dasar)": 12,
-     "Harga Standar": 990000, "Harga Tukang": 940000, "Harga Langganan": 920000, "Catatan": EXAMPLE_NOTE},
+     "Harga Standar": 990000, "Harga Tukang": 940000, "Harga Langganan": 920000, "Harga modal": 840000,
+     "Catatan": EXAMPLE_NOTE},
+    {"Kode barang": "CONTOH-EDG-22", "Satuan jual": "meter", "Isi (berapa satuan dasar)": 1,
+     "Harga Standar": 3500, "Harga Tukang": 3200, "Harga Langganan": 3000, "Harga modal": 2500,
+     "Catatan": EXAMPLE_NOTE},
 ]
 
 KATEGORI = ["HPL", "Plywood", "PVC board", "Plafon PVC", "Wall panel", "Lem", "Hardware",
@@ -1011,6 +1068,7 @@ def build_barang(path):
     add_name(wb, "ListSatuanDasar", f"Barang!$F$2:$F${LAST_BARANG}")
     add_name(wb, "ListKodeSH", f"'Satuan & Harga'!$A$2:$A${LAST_SATUAN}")
     add_name(wb, "ListSatuanSH", f"'Satuan & Harga'!$B$2:$B${LAST_SATUAN}")
+    add_name(wb, "ListModalSH", f"'Satuan & Harga'!$G$2:$G${LAST_SATUAN}")
     add_name(wb, "ListNamaSupplier", f"Supplier!$A$2:$A${LAST_SUPPLIER}")
     add_name(wb, "ListCekSupplier", f"Supplier!$J$2:$J${LAST_SUPPLIER}")
     add_name(wb, "ListSupplierUtangLama", f"'Utang lama'!$A$2:$A${LAST_UTANG_LAMA}")
@@ -1028,8 +1086,8 @@ def build_barang(path):
     build_data_sheet(ws_s, scols, LAST_SATUAN, "B2", SATUAN_EXAMPLES)
     build_data_sheet(ws_u, ucols, LAST_SUPPLIER, "B2", SUPPLIER_EXAMPLES)
     build_data_sheet(ws_l, lcols, LAST_UTANG_LAMA, "B2", UTANG_LAMA_EXAMPLES)
-    add_cek_formatting(ws_b, "M", LAST_BARANG)
-    add_cek_formatting(ws_s, "K", LAST_SATUAN)
+    add_cek_formatting(ws_b, "N", LAST_BARANG, reminder=MODAL_MSG)
+    add_cek_formatting(ws_s, "L", LAST_SATUAN)
     add_cek_formatting(ws_u, "J", LAST_SUPPLIER)
     add_cek_formatting(ws_l, "G", LAST_UTANG_LAMA)
     # red on a supplier name that is not in sheet Supplier, and on a nota number repeated for the same supplier
@@ -1093,7 +1151,8 @@ def build_barang(path):
         "Renaming an entry does not change rows already filled; those rows then show 'not in list' in Cek.",
         "Toko pemilik: do not change. The app links 'CV' and 'Toko kedua' to the two stores; the second "
         "store's real name comes with job 8.",
-        "Ya/Tidak (for sheet 'Supplier'): do not change; the app reads these exact words.",
+        "Ya/Tidak (for sheet 'Supplier' and column 'Boleh dijual pecahan' in sheet 'Barang'): do not change; the "
+        "app reads these exact words.",
         "This sheet is protected without a password only to prevent accidental edits of the store list and "
         "Ya/Tidak.",
     ]
@@ -1108,10 +1167,10 @@ def build_barang(path):
     ws_d.protection.formatColumns = False
 
     # Petunjuk
-    bm = f"Barang!$M$2:$M${LAST_BARANG}"
+    bm = f"Barang!$N$2:$N${LAST_BARANG}"
     be = f"Barang!$E$2:$E${LAST_BARANG}"
-    sk = f"'Satuan & Harga'!$K$2:$K${LAST_SATUAN}"
-    sj = f"'Satuan & Harga'!$J$2:$J${LAST_SATUAN}"
+    sk = f"'Satuan & Harga'!$L$2:$L${LAST_SATUAN}"
+    sj = f"'Satuan & Harga'!$K$2:$K${LAST_SATUAN}"
     uj = f"Supplier!$J$2:$J${LAST_SUPPLIER}"
     lg = f"'Utang lama'!$G$2:$G${LAST_UTANG_LAMA}"
     le = f"'Utang lama'!$E$2:$E${LAST_UTANG_LAMA}"
@@ -1120,8 +1179,10 @@ def build_barang(path):
         ("Items filled in 'Barang' (rows)", f'COUNTIF({bm},"?*")'),
         ("  ... owned by the CV", f'COUNTIF({be},"CV")'),
         ("  ... owned by Toko kedua", f'COUNTIF({be},"Toko kedua")'),
-        ("  ... to fix (red)", f'COUNTIF({bm},"?*")-COUNTIF({bm},"OK")-COUNTIF({bm},"Check*")'),
+        ("  ... to fix (red)", f'COUNTIF({bm},"?*")-COUNTIF({bm},"OK")-COUNTIF({bm},"Check*")'
+                               f'-COUNTIF({bm},"Harga modal empty*")'),
         ("  ... to check (yellow)", f'COUNTIF({bm},"Check*")'),
+        ("  ... without Harga modal yet (needed by Thu 31 Dec)", f'COUNTIF({bm},"Harga modal empty*")'),
         ("Selling units filled in 'Satuan & Harga' (rows)", f'COUNTIF({sk},"?*")'),
         ("  ... of CV items", f'COUNTIF({sj},"CV")'),
         ("  ... of Toko kedua items", f'COUNTIF({sj},"Toko kedua")'),
@@ -1158,19 +1219,23 @@ def build_barang(path):
             "6. " + LEGEND,
             "7. The last column, 'Cek (otomatis)', says OK or what is wrong. Red = must be fixed before the import. "
             "Yellow ('Check: ...') = please look; it may be correct. 'Langganan empty (job 10)' has no colour: it "
-            "only reminds you of job 10. The status block above counts them.",
+            "only reminds you of job 10. In sheet 'Barang', 'Harga modal empty (by Thu 31 Dec)' has no colour either: "
+            "it reminds you that no row of the item in 'Satuan & Harga' has a Harga modal yet. The status block above "
+            "counts them.",
             "8. " + EXAMPLE_ROWS_LINE,
-            "9. Rows may already be pre-filled from your Toqoo export. Then check them, merge duplicates, and fill "
-            "what is missing. Due (setup job 7): send this file in our chat by Sun 13 Dec 2026 with the items "
+            "9. Rows may already be pre-filled from your Toqoo export: names, units and today's selling prices only "
+            "(Boleh dijual pecahan already Ya for meter items). Then check them, merge duplicates, and fill what is "
+            "missing. Harga modal does not come from Toqoo: copy it from your suppliers' price lists (see Rules). Due (setup job 7): send this file in our chat by Sun 13 Dec 2026 with the items "
             "(sheets 'Barang' and 'Satuan & Harga'); sheet 'Supplier' may still be empty or half done. Send it "
             "again with the suppliers by Sun 20 Dec 2026 at the latest. You may change items in between; I load "
             "the whole file again.",
-            "10. Already started an earlier file (version 2 or 3: it has no sheet 'Utang lama')? Move your rows into "
-            "this file and go on in this file only: in the earlier file select the filled rows of sheet 'Barang' "
+            "10. Already started an earlier file (version 2, 3 or 4: it has no column 'Harga modal')? Move your rows "
+            "into this file and go on in this file only: in the earlier file select the filled rows of sheet 'Barang' "
             "(columns A to L), copy, and in this file click cell A2 of sheet 'Barang' and paste values only (see "
-            "'Copying' under Rules); the same for 'Satuan & Harga' (columns A to G) and, if you have it, 'Supplier' "
-            "(columns A to I). Pasting over the orange example rows is fine. Or send me the earlier file and I move "
-            "the rows for you.",
+            "'Copying' under Rules). In 'Satuan & Harga' copy columns A to F the same way; this file has 'Harga "
+            "modal' in column G, so the earlier column G (Catatan) goes into column H here. 'Supplier' (columns A to "
+            "I) and 'Utang lama' (columns A to F) are unchanged. Pasting over the orange example rows is fine. Or "
+            "send me the earlier file and I move the rows for you.",
         ]),
         ("Rules (aturan)", [
             "Kode barang (item code) must be unique (tidak boleh dobel): one code, one item, across both stores. "
@@ -1184,7 +1249,9 @@ def build_barang(path):
             "With 'CV first', Toko kedua's items are listed now but sold in the app from Mon 1 Feb 2027. The status "
             "block counts the items of each store, and sheet 'Satuan & Harga' shows each row's store in "
             "'Toko (otomatis)', so you can check the split at a glance.",
-            "ID/Kode SKU Toqoo: copy it exactly from Toqoo's stock report. Where two Toqoo items become one item here "
+            "ID/Kode SKU Toqoo: copy it exactly from Toqoo's stock report. It only links the item to its old Toqoo "
+            "name (cashiers can still search by that name); nothing else is taken from Toqoo for the item. Where two "
+            "Toqoo items become one item here "
             "(the same product under two names, or one Toqoo item per dus and one per batang), make one row in "
             "'Barang' and list all their Toqoo IDs in that one cell, separated by commas. Each Toqoo ID only once in "
             "the whole file.",
@@ -1195,6 +1262,16 @@ def build_barang(path):
             "Harga Langganan is not in Toqoo: fill it if you can, or leave it empty and complete it with job 10 "
             "(first version Sun 20 Dec, final Sat 26 Dec). While it is empty, the app uses the Standar price and "
             "shows that it did.",
+            "Harga modal (cost): from your suppliers' price lists, not from Toqoo. Whole rupiah for one of the unit "
+            "in that row: what you pay the supplier for it, PPN included when the supplier adds PPN, freight not "
+            "included. Fill it in one row per item only, the unit the price list uses (for plafon PVC usually the "
+            "dus row); the app works out the cost per base unit itself. Every item that has stock on Thu 31 Dec needs "
+            "it: the opening stock is valued with it, and the load stops at an item with stock but no Harga modal. "
+            "Type 0 only for an item that really cost nothing.",
+            "Boleh dijual pecahan (sold in fractions): Ya lets the cashier sell the item in tenths of its selling "
+            "unit, e.g. 2,5 meter or 0,5 meter, never 2,25. Tidak: whole units only. Empty: Ya for items whose base "
+            "unit is meter, Tidak for all others. Cek shows a yellow 'Check' for a meter item with Tidak and for "
+            "Ya on any other unit; both may be right.",
             "CV items: the price is what the customer pays, PPN included (harga sudah termasuk PPN). Toko kedua items: "
             "the price the customer pays; the second store adds no PPN while it is not PKP (consultant question 2).",
             "Satuan dasar (base unit) is the smallest unit the item is counted and sold in; stock is counted in it. "
@@ -1217,9 +1294,10 @@ def build_barang(path):
             f"columns by their header names. Rows prepared: {LAST_BARANG - 1:,} items, {LAST_SATUAN - 1:,} "
             f"selling units, {LAST_SUPPLIER - 1:,} suppliers and {LAST_UTANG_LAMA - 1:,} old supplier notas "
             f"(Utang lama); tell me if you need more.",
-            "Not in this file: stock quantities (counted on Thu 31 Dec), cost (Harga Modal, from Toqoo's stock report "
-            "on 31 Dec), DJP goods and unit codes (job 12, with the consultant). What the old store owes suppliers "
-            "today is listed in sheet 'Utang lama' but not loaded into the app (consultant question 11); keep those "
+            "Not in this file: stock quantities (counted on Thu 31 Dec; the app values them with the Harga modal in "
+            "this file), DJP goods and unit codes (job 12, with the consultant). What the old store owes suppliers "
+            "today is listed in sheet 'Utang lama' (an empty sheet is fine) but not loaded into the app (consultant "
+            "question 11); keep those "
             "bills and pay them as usual; a debt for Toko kedua's goods ('Toko kedua' in Catatan) is paid by Toko kedua "
             "only, never with the CV's money. All imported items and suppliers start as active.",
             NO_SECRETS_LINE,
@@ -1248,7 +1326,8 @@ def build_barang(path):
     table = ([("Barang", c) for c in bcols] + [("Satuan & Harga", c) for c in scols]
              + [("Supplier", c) for c in ucols] + [("Utang lama", c) for c in lcols])
     build_petunjuk(ws_p, "Item list template (templat daftar barang)",
-                   "Setup job 7: the item list with each selling unit and today's prices, the supplier list, and the "
+                   "Setup job 7: the item list with each selling unit, today's prices and the cost from your suppliers' "
+                   "price lists, the supplier list, and the "
                    "old store's unpaid supplier notas. Send the items back by Sun 13 Dec 2026, the suppliers by Sun 20 "
                    "Dec 2026, and the list in sheet 'Utang lama' by Sun 27 Dec 2026 (final after closing on Thu 31 "
                    "Dec). " + VERSION_BARANG,
@@ -1263,7 +1342,7 @@ def pelanggan_columns():
     cols = [
         dict(h="Nama", kind="req", w=30, fmt="@",
              meaning="The customer's name as printed on the nota (nama). A company: its legal name. You may tidy it; "
-                     "Toqoo's spelling goes in 'Nama di Toqoo'.",
+                     "customers are typed fresh here, not copied from Toqoo.",
              example="Budi Santoso", feeds="Pelanggan: name (printed on the nota and the faktur)",
              dv=dict(type="textLength", operator="between", formula1="1", formula2="100",
                      prompt_title="Nama (wajib)",
@@ -1366,48 +1445,29 @@ def pelanggan_columns():
                      error="Max 200 characters.")),
         dict(h="Kode pelanggan", kind="req", w=17, fmt="@",
              meaning="The customer's code (kode pelanggan). Unique: never the same code for two customers. Max 20 "
-                     "characters, no spaces. Rows pre-filled from your Toqoo export carry Toqoo's customer code if the "
-                     "export has one; otherwise P0001, P0002 and so on, and a new customer gets the next free number. "
+                     "characters, no spaces. P0001, P0002 and so on; a new customer gets the next free number. "
                      "Never change a code: it lets this file be imported again without making a second customer.",
              example="P0001", feeds="Pelanggan: code (key for re-running the import). Not a field in section 5: see notes",
              dv=dict(type="custom",
                      formula1='AND(LEN(S2)<=20,ISERROR(FIND(" ",S2)),COUNTIF(ListKodePelanggan,S2)=1)',
                      prompt_title="Kode pelanggan (wajib)",
-                     prompt="Unique code, max 20 characters, no spaces: Toqoo's customer code, or P0001, P0002 and "
-                            "so on. Never change it.",
+                     prompt="Unique code, max 20 characters, no spaces: P0001, P0002 and so on. Never change it.",
                      error_title="Kode pelanggan",
                      error="This code is already used in this sheet, is longer than 20 characters or has a space. "
                            "Each customer needs its own code.")),
-        dict(h="Nama di Toqoo", kind="opt", w=30, fmt="@", req_text="Yes if the customer is in Toqoo",
-             meaning="The customer's name exactly as Toqoo has it (nama di Toqoo), copied, not retyped. Used only to "
-                     "match Toqoo's past sales to this customer when I replay them on the practice copy; never "
-                     "printed. Unpaid notas do not use it: they go in sheet 'Piutang awal' by Kode pelanggan. The "
-                     "same Nama di Toqoo on two rows is an error. Leave it empty for a customer who is not in Toqoo, "
-                     "and on both rows if Toqoo has one name for two customers (then tell me).",
-             example="BUDI TKG",
-             feeds="Import only: match key for the replay of Toqoo's past sales (practice copy). Not a field in section 5: "
-                   "see notes",
-             dv=dict(type="custom", formula1="AND(LEN(T2)<=100,SUMPRODUCT(--(ListNamaToqoo=T2))=1)",
-                     prompt_title="Nama di Toqoo",
-                     prompt="Copy the name exactly from Toqoo. Used only to match Toqoo's past sales. Each "
-                            "Toqoo name only once.",
-                     error_title="Nama di Toqoo",
-                     error="This Toqoo name is already on another row, or is longer than 100 characters. Each Toqoo "
-                           "name may appear only once.")),
         dict(h="Cek (otomatis)", kind="auto", w=56,
              meaning="Fills itself: OK, or what is missing. Red: must be fixed before import (example rows too, "
                      "until deleted). Yellow ('Check: ...'): please look, it may be correct.",
              feeds="Not imported",
              formula=(
-                 'IF(COUNTA($A{r}:$T{r})=0,"",'
-                 'IF(OR(LEFT($A{r},6)="CONTOH",LEFT($S{r},6)="CONTOH",LEFT($T{r},6)="CONTOH",'
+                 'IF(COUNTA($A{r}:$S{r})=0,"",'
+                 'IF(OR(LEFT($A{r},6)="CONTOH",LEFT($S{r},6)="CONTOH",'
                  'ISNUMBER(SEARCH("' + EXAMPLE_NOTE + '",$R{r}))),"' + EXAMPLE_MSG + '",'
                  'IF($A{r}="","Nama missing",'
                  'IF($S{r}="","Kode pelanggan missing (wajib)",'
                  'IF(COUNTIF(ListKodePelanggan,$S{r})>1,"Kode pelanggan used twice (dobel)",'
                  'IF(ISNUMBER(FIND(" ",$S{r})),"Kode pelanggan has a space",'
                  'IF(LEN($S{r})>20,"Kode pelanggan longer than 20 characters",'
-                 'IF(AND($T{r}<>"",SUMPRODUCT(--(ListNamaToqoo=$T{r}))>1),"Nama di Toqoo used twice (dobel)",'
                  'IF(ISNUMBER($B{r}),"Telepon stored as a number: retype it with the leading 0",'
                  'IF($D{r}="","Jenis missing",'
                  'IF(COUNTIF(DaftarJenis,$D{r})=0,"Jenis not in list",'
@@ -1440,7 +1500,7 @@ def pelanggan_columns():
                  '"Check: Toko kedua limit or days filled, Tempo boleh not Ya",'
                  'IF(AND($E{r}="Badan",$F{r}="NIK"),"Check: a Badan usually has an NPWP",'
                  'IF(COUNTIF($A$2:$A$' + str(LAST_PELANGGAN) + ',$A{r})>1,"Check: same name twice",'
-                 '"OK"' + ")" * 32
+                 '"OK"' + ")" * 31
              )),
     ]
     return cols
@@ -1452,7 +1512,7 @@ PELANGGAN_EXAMPLES = [
      "Nomor identitas": "3200000000000001", "Jenis nota biasa": "Eceran", "Terima komisi": "Ya",
      "CV - Tingkat harga": "Tukang", "CV - Tempo boleh": "Tidak",
      "Toko kedua - Tingkat harga": "Tukang", "Toko kedua - Tempo boleh": "Tidak",
-     "Catatan kasir": EXAMPLE_NOTE, "Kode pelanggan": "CONTOH-P0001", "Nama di Toqoo": "CONTOH BUDI TKG"},
+     "Catatan kasir": EXAMPLE_NOTE, "Kode pelanggan": "CONTOH-P0001"},
     {"Nama": "CONTOH CV Maju Bangun", "Telepon": "081300000000 / 081300000001",
      "Alamat": "Jl. Contoh Raya No. 2", "Jenis": "Kontraktor", "Orang/Badan": "Badan",
      "Jenis identitas": "NPWP", "Nomor identitas": "0012345678901000", "Jenis nota biasa": "Faktur pajak",
@@ -1461,8 +1521,7 @@ PELANGGAN_EXAMPLES = [
      "CV - Lama tempo (hari)": 30,
      "Toko kedua - Tingkat harga": "Standar", "Toko kedua - Tempo boleh": "Ya", "Toko kedua - Limit (Rp)": 5000000,
      "Toko kedua - Lama tempo (hari)": 14,
-     "Catatan kasir": EXAMPLE_NOTE + " (company: legal name in Nama)", "Kode pelanggan": "CONTOH-P0002",
-     "Nama di Toqoo": "CONTOH MAJU BANGUN KONTRAKTOR"},
+     "Catatan kasir": EXAMPLE_NOTE + " (company: legal name in Nama)", "Kode pelanggan": "CONTOH-P0002"},
 ]
 
 # version 3: lists for sheet 'Piutang awal', in Daftar columns L and M (the earlier columns stay where they were)
@@ -1503,7 +1562,6 @@ def build_pelanggan(path):
     ws_d.column_dimensions["H"].hidden = True
     add_name(wb, "DigitPos", "Daftar!$H$2:$H$17")
     add_name(wb, "ListKodePelanggan", f"Pelanggan!$S$2:$S${LAST_PELANGGAN}")
-    add_name(wb, "ListNamaToqoo", f"Pelanggan!$T$2:$T${LAST_PELANGGAN}")
     for k, (head, name, values) in enumerate(PELANGGAN_LISTS_V3):
         col = get_column_letter(12 + k)  # L, M
         style_daftar_header(ws_d.cell(row=1, column=12 + k, value=head))
@@ -1532,7 +1590,7 @@ def build_pelanggan(path):
 
     pcols = pelanggan_columns()
     build_data_sheet(ws_c, pcols, LAST_PELANGGAN, "B2", PELANGGAN_EXAMPLES)
-    add_cek_formatting(ws_c, "U", LAST_PELANGGAN)
+    add_cek_formatting(ws_c, "T", LAST_PELANGGAN)
     acols = piutang_awal_columns()
     build_data_sheet(ws_a, acols, LAST_PIUTANG, "C2", PIUTANG_EXAMPLES)
     add_cek_formatting(ws_a, "J", LAST_PIUTANG, reminder=BELUM_DICEK_MSG)
@@ -1544,17 +1602,15 @@ def build_pelanggan(path):
         formula=['IFERROR(AND(TRIM($D2)<>"",SUMPRODUCT((TRIM(ListNomorPiutang)=TRIM($D2))*'
                  '(TRIM(ListTokoPiutang)=TRIM($C2))*(LEFT(TRIM(ListKodePiutang),6)<>"CONTOH"))>1),FALSE)'],
         fill=FILL_RED, font=FONT_RED))
-    # red on duplicate Kode pelanggan and duplicate Nama di Toqoo
+    # red on a duplicate Kode pelanggan
     ws_c.conditional_formatting.add(f"S2:S{LAST_PELANGGAN}", FormulaRule(
         formula=['AND($S2<>"",COUNTIF(ListKodePelanggan,$S2)>1)'], fill=FILL_RED, font=FONT_RED))
-    ws_c.conditional_formatting.add(f"T2:T{LAST_PELANGGAN}", FormulaRule(
-        formula=['AND($T2<>"",SUMPRODUCT(--(ListNamaToqoo=$T2))>1)'], fill=FILL_RED, font=FONT_RED))
     ws_c.conditional_formatting.add(f"G2:G{LAST_PELANGGAN}", FormulaRule(
         formula=['AND(OR($F2="NIK",$F2="NPWP"),'
                  'NOT(AND(ISTEXT($G2),LEN($G2)=16,SUMPRODUCT(--ISNUMBER(-MID($G2,DigitPos,1)))=16)))'],
         fill=FILL_RED, font=FONT_RED))
 
-    rng = f"Pelanggan!$U$2:$U${LAST_PELANGGAN}"
+    rng = f"Pelanggan!$T$2:$T${LAST_PELANGGAN}"
     status = [
         ("Customers filled in 'Pelanggan' (rows)", f'COUNTIF({rng},"?*")'),
         ("  ... to fix (red)", f'COUNTIF({rng},"?*")-COUNTIF({rng},"OK")-COUNTIF({rng},"Check*")'),
@@ -1591,11 +1647,12 @@ def build_pelanggan(path):
             "6. Due: sheet 'Pelanggan' by Sun 13 Dec 2026 (setup job 7). Sheet 'Piutang awal': a draft by Sun 27 Dec "
             "2026 and the final list after closing on Thu 31 Dec 2026 (see the section 'Sheet Piutang awal'). Send "
             "the file back in our chat each time; I load the whole file again.",
-            "7. Already started the earlier file (version 2: it has no sheet 'Piutang awal')? Move your customers "
-            "into this file and go on in this file only: in the earlier file select the filled rows of sheet "
-            "'Pelanggan' (columns A to T), copy, and in this file click cell A2 of sheet 'Pelanggan' and paste values "
-            "only (see 'Copying' under Rules). Pasting over the orange example rows is fine. Or send me the earlier "
-            "file and I move the rows for you.",
+            "7. Already started an earlier file (version 2 or 3: it has a column 'Nama di Toqoo')? Move your "
+            "customers into this file and go on in this file only: in the earlier file select the filled rows of "
+            "sheet 'Pelanggan' (columns A to S, without 'Nama di Toqoo', which is no longer needed), copy, and in this "
+            "file click cell A2 of sheet 'Pelanggan' and paste values only (see 'Copying' under Rules); in "
+            "'Piutang awal', if you have it, copy column A, then columns C to I (column B fills itself). Pasting over the orange example rows is fine. Or send me "
+            "the earlier file and I move the rows for you.",
         ]),
         ("Who to include (siapa)", [
             "At least: every customer with an unpaid tempo nota, every commission recipient (penerima komisi), and "
@@ -1603,17 +1660,11 @@ def build_pelanggan(path):
             "Langganan price or may buy on tempo. Walk-in buyers use the app's built-in customer 'Umum'; do not add it.",
         ]),
         ("Rules (aturan)", [
-            "Kode pelanggan: one code per customer, never the same code twice; max 20 characters, no spaces. Rows "
-            "pre-filled from your Toqoo export carry Toqoo's customer code if the export has one; otherwise use "
+            "Customers are typed fresh in this file; nothing is taken from Toqoo's customer list.",
+            "Kode pelanggan: one code per customer, never the same code twice; max 20 characters, no spaces. Use "
             "P0001, P0002 and so on, and give a new customer the next free number. Never change a code: it lets "
             "this file be imported again without making a second customer.",
-            "Nama: the name to print on the nota (a company: its legal name). You may tidy it.",
-            "Nama di Toqoo: copy it exactly from Toqoo, so Toqoo's past sales can be matched to the customer when I "
-            "replay them on the practice copy. It is never printed, and unpaid notas do not use it (they go in sheet "
-            "'Piutang awal' by Kode pelanggan). The same Nama di Toqoo on two rows is an error. Leave it empty for a "
-            "customer who is not in Toqoo.",
-            "If Toqoo has the same name for two different customers, leave Nama di Toqoo empty on both rows and "
-            "tell me.",
+            "Nama: the name to print on the nota (a company: its legal name).",
             "Telepon and Nomor identitas are text: type them as they are, with the leading 0. A small green triangle "
             "('number stored as text') is expected.",
             PASTE_VALUES,
@@ -1688,8 +1739,8 @@ def build_pelanggan(path):
             "dan Anda menandatangani daftarnya juga. Tanggal jual tetap sebelum toko mulai di aplikasi (CV: paling "
             "lambat 31 Des 2026; Toko kedua: paling lambat 31 Jan 2027): penjualan sesudahnya selalu nota di "
             "aplikasi.",
-            "Kalau Anda mau, saya bisa membandingkan daftar ini dengan laporan piutang Toqoo dan memberi tahu "
-            "perbedaannya. Yang dimuat tetap daftar Anda.",
+            "Daftar ini tidak wajib: kalau tidak ada piutang lama, biarkan sheet ini kosong (cukup hapus baris "
+            "contoh). Tidak ada yang dimuat, dan 'Daftar piutang awal' mencetak 'tidak ada'.",
             "Pembayaran piutang awal diterima di aplikasi seperti pembayaran tempo, dengan kwitansi.",
         ]),
     ]

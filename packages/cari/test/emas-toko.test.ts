@@ -211,9 +211,10 @@ describe("number edge cases", () => {
     expect(nama("x", 100).filter((x) => /cm x \d/.test(x))).toEqual([]);
     expect(nama("plafon 20 x 4").length).toBeGreaterThan(0);
   });
-  it("a whole code typed any way, and a Toqoo ID", () => {
+  it("a whole code typed any way; a Toqoo ID is not a search key (rev 3.4)", () => {
     expect(kode("LEM-0005")[0]).toBe("LEM-0005");
     expect(kode("lem0005")[0]).toBe("LEM-0005");
-    expect(namaDari(kode("100200")[0]!)).toMatch(/^HPL TH 001 AA/);
+    expect(KATALOG_TOKO[0]!.kodeToqoo).toEqual(["100200"]);
+    expect(kode("100200")).toEqual([]);
   });
 });

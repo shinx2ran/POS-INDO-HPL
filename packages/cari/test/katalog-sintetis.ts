@@ -25,6 +25,8 @@ export interface ItemUji extends ItemCari {
   readonly kategori: string;
   readonly satuan: readonly Satuan[];
   readonly stok: number;
+  /** Toqoo IDs (barang_toqoo.kode_toqoo): still in the KatalogKasir rows, never given to the search (rev 3.4). */
+  readonly kodeToqoo: readonly string[];
 }
 
 export const TOKO_CV = "11111111-1111-4111-8111-111111111111";
@@ -92,12 +94,12 @@ const AWALAN_KODE: Record<string, string> = { HPL: "HPL", Plywood: "PLY", "PVC B
 
 /** Items every golden test relies on, always first in the catalogue (codes HPL-0001 ...). */
 export const ITEM_TETAP = [
-  { kategori: "HPL", nama: "HPL Putih Doff 0,8 mm", ukuran: "122 x 244 cm", namaLain: ["HPL PTH DOF 0.8"], kodeLain: ["TQ1001"] },
-  { kategori: "HPL", nama: "HPL Putih Glossy 0,8 mm", ukuran: "122 x 244 cm", namaLain: [], kodeLain: ["TQ1002"] },
-  { kategori: "Plywood", nama: "Plywood 9 mm 1220x2440", ukuran: "1220x2440 mm", namaLain: ["TRIPLEK 9MM"], kodeLain: ["TQ2009"] },
-  { kategori: "Plywood", nama: "Plywood 19 mm 1220x2440", ukuran: "1220x2440 mm", namaLain: [], kodeLain: ["TQ2019"] },
-  { kategori: "Lem", nama: "Lem Kuning Kaleng 1 kg", ukuran: undefined, namaLain: ["LEM KUNING 1KG"], kodeLain: ["TQ3001"] },
-  { kategori: "PVC Board", nama: "PVC Board Putih 3 mm 122x244", ukuran: undefined, namaLain: [], kodeLain: [] },
+  { kategori: "HPL", nama: "HPL Putih Doff 0,8 mm", ukuran: "122 x 244 cm", namaLain: ["HPL PTH DOF 0.8"], kodeToqoo: ["TQ1001"] },
+  { kategori: "HPL", nama: "HPL Putih Glossy 0,8 mm", ukuran: "122 x 244 cm", namaLain: [], kodeToqoo: ["TQ1002"] },
+  { kategori: "Plywood", nama: "Plywood 9 mm 1220x2440", ukuran: "1220x2440 mm", namaLain: ["TRIPLEK 9MM"], kodeToqoo: ["TQ2009"] },
+  { kategori: "Plywood", nama: "Plywood 19 mm 1220x2440", ukuran: "1220x2440 mm", namaLain: [], kodeToqoo: ["TQ2019"] },
+  { kategori: "Lem", nama: "Lem Kuning Kaleng 1 kg", ukuran: undefined, namaLain: ["LEM KUNING 1KG"], kodeToqoo: ["TQ3001"] },
+  { kategori: "PVC Board", nama: "PVC Board Putih 3 mm 122x244", ukuran: undefined, namaLain: [], kodeToqoo: [] },
 ] as const;
 
 /** `jumlah` items: the fixed ones first, then a seeded sample of the pool. */
@@ -132,7 +134,7 @@ export function katalogSintetis(jumlah: number, benih = 20261207): ItemUji[] {
       tokoId: pola.toko,
       kategori: t.kategori,
       namaLain: t.namaLain,
-      kodeLain: t.kodeLain,
+      kodeToqoo: t.kodeToqoo,
       ...(t.ukuran === undefined ? {} : { teksTambahan: t.ukuran }),
       satuan: satuanDari(pola.satuan, pola.dasar),
       stok: 40,
@@ -149,7 +151,7 @@ export function katalogSintetis(jumlah: number, benih = 20261207): ItemUji[] {
       tokoId: p.toko,
       kategori: p.kategori,
       namaLain: namaToqoo,
-      kodeLain: punyaToqoo ? [`TQ${tq++}`] : [],
+      kodeToqoo: punyaToqoo ? [`TQ${tq++}`] : [],
       ...(p.ukuran === undefined ? {} : { teksTambahan: p.ukuran }),
       satuan: satuanDari(p.satuan, p.dasar),
       stok: Math.floor(rng() * 200) - 5,
@@ -190,7 +192,7 @@ export function barisKatalog(items: readonly ItemUji[]): Record<string, unknown>
         hargaLangganan: s.harga[2] === null ? null : String(s.harga[2]),
         stokDasar: `${x.stok}.000`,
         stokMinimum: null,
-        kodeToqoo: x.kodeLain === undefined || x.kodeLain.length === 0 ? null : x.kodeLain.join("\n"),
+        kodeToqoo: x.kodeToqoo.length === 0 ? null : x.kodeToqoo.join("\n"),
         namaToqoo: x.namaLain === undefined || x.namaLain.length === 0 ? null : x.namaLain.join("\n"),
         diubahTerakhir: "2026-12-20T03:14:15.926535Z",
       });

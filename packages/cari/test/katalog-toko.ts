@@ -10,6 +10,8 @@ import type { ItemCari } from "../src/index.ts";
 
 export interface ItemToko extends ItemCari {
   kategori: string;
+  /** Toqoo IDs: carried by the row, never searched (rev 3.4, decision 140). */
+  kodeToqoo: readonly string[];
 }
 
 const CV = "cv";
@@ -30,7 +32,7 @@ function tambah(pref: string, nama: string, kategori: string, extra: { ukuran?: 
     kategori,
     tokoId: extra.toko ?? CV,
     teksTambahan: tambahan,
-    kodeLain: [String(toqooSeq++)],
+    kodeToqoo: [String(toqooSeq++)],
     ...(extra.toqoo === undefined ? {} : { namaLain: [extra.toqoo] }),
   };
   items.push(it);

@@ -61,9 +61,10 @@ describe("golden queries", () => {
     for (const q of ["HPL-0001", "hpl0001", "hpl 0001", "PLY-0001"]) expect(kode(q)[0]).toBe(q.toUpperCase().startsWith("PLY") ? "PLY-0001" : "HPL-0001");
     expect(cari(ix, "hpl0001").hasil[0]!.tingkat).toBe("kode");
   });
-  it("a Toqoo ID and an old Toqoo name", () => {
-    expect(kode("tq2009")[0]).toBe("PLY-0001");
+  it("an old Toqoo name is searched; a Toqoo ID is not (rev 3.4)", () => {
     expect(kode("hpl pth dof")[0]).toBe("HPL-0001");
+    expect(items[2]!.kodeToqoo).toEqual(["TQ2009"]);
+    expect(kode("tq2009")).toEqual([]);
   });
   it("'triplek 9' finds triplek items and, through the synonym, Plywood 9 mm", () => {
     const r = kode("triplek 9", 100);

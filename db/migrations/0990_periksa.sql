@@ -2,7 +2,13 @@
 -- runs it at the end of every run and rolls the whole run back when ok is false. tools/periksa.mjs prints it.
 -- Returns jsonb {ok boolean, hilang text[]}; each entry of hilang names one missing or wrong thing:
 --   tabel:<t>                 a table of 2.3 is missing
---   pemicu:<name>             a guard / row-rule trigger is missing, disabled, or not the expected definition
+--   pemicu:<name>             a guard / row-rule trigger is missing, disabled, or its pg_get_triggerdef()
+--                             differs from the expected text (timing, events, UPDATE OF, WHEN, function, arguments)
+--   pemicu_lain:<t>.<name>    a trigger on one of the 46 tables that no migration defines (it could rewrite
+--                             NEW after the guard, or veto a write the rules allow)
+--   fungsi_beda:<signature>   _penjaga() / _tanpa_truncate() is not the body 0030 defines (md5 pinned below),
+--                             or a _cek_<t>() no longer raises any ATURAN:<t>: code (replaced by a no-op)
+--   fungsi_search_path:<sig>  a guard or row-rule function lost its SET search_path = public, pg_temp
 --   daftar_penjaga:<t>        _daftar_penjaga() (0030) and the literal table list below disagree
 --   fungsi:<signature>        a function of Appendix B is missing
 --   indeks:<name>             a unique index (indexName of 2.3) or a 2.4 index is missing
@@ -15,7 +21,7 @@
 -- remove the expectation.
 --
 -- Scope of this build (tables-and-rules milestone). Checked now: the 46 tables, every guard and row-rule
--- trigger, the functions that exist after this milestone, the 39 unique indexes, the 33 indexes of 2.4
+-- trigger (exact definition, enabled, no unknown trigger beside them), the guard bodies, the functions that exist after this milestone, the 39 unique indexes, the 33 indexes of 2.4
 -- with their exact text, the Umum row, the privileges of every function, and the produksi rule for
 -- _jalankan_aksi_pada. Added by the milestones that create them (each adds its names here):
 --   * the trigger permintaan_aksi_a_proses (route B, 0300_amplop.sql);
@@ -29,6 +35,11 @@
 -- firebasewriter_posdb_public or its local stand-in pos_penulis_uji (10.2), the reader
 -- firebasereader_posdb_public, and pos_peran_fungsi. Extension functions (uuid-ossp) are outside the
 -- check, as in 0980_hak.sql (the reason is there).
+-- [Builder decision] Bodies: the two guard functions are pinned by md5(prosrc) (c_md5_* below). They are
+-- small and change rarely; whoever edits _penjaga() or _tanpa_truncate() in 0030 updates the pinned value
+-- here (terapkan-sql fails with fungsi_beda:<sig> until then; the new value is
+-- SELECT md5(prosrc) FROM pg_proc WHERE oid = '_penjaga()'::regprocedure). The 45 row-rule bodies change
+-- with every milestone, so they are not pinned; each must still raise its own ATURAN:<t>: codes.
 -- Re-runnable: CREATE OR REPLACE FUNCTION; its own EXECUTE right is revoked at the end of this file,
 -- because 0980 runs before this file creates or replaces it.
 
@@ -113,6 +124,10 @@ DECLARE
   c_penulis CONSTANT text[] := ARRAY['firebasewriter_posdb_public', 'pos_penulis_uji'];
   c_pembaca CONSTANT text[] := ARRAY['firebasereader_posdb_public'];
   c_umum    CONSTANT uuid := '00000000-0000-0000-0000-000000000001';
+  -- md5(prosrc) of the guard functions of 0030_penjaga.sql (see the header)
+  c_md5_penjaga        CONSTANT text := '0f38644c507ec651f7681927c009f5ef';
+  c_md5_tanpa_truncate CONSTANT text := 'db4d7f1019354751410f766f790a43f1';
+  c_search_path        CONSTANT text[] := ARRAY['search_path=public, pg_temp'];
 
   v_hilang  text[] := '{}';
   v_t       text;
@@ -125,7 +140,8 @@ DECLARE
   v_trunc   oid := to_regprocedure('_tanpa_truncate()');
   v_daftar  boolean := to_regprocedure('_daftar_penjaga()') IS NOT NULL;
   v_harap   record;
-  v_arg     text[];
+  v_kenal   text[];
+  v_oid     oid;
   v_pasang  text[];
   f         record;
 BEGIN
@@ -133,9 +149,13 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'hilang', to_jsonb(ARRAY['lingkungan:' || coalesce(p_lingkungan, 'NULL')]));
   END IF;
 
-  -- tables and their triggers (2.5): <t>_penjaga BEFORE INSERT OR UPDATE OR DELETE FOR EACH ROW (tgtype
-  -- 31) with the arguments of _daftar_penjaga(); <t>_tanpa_truncate BEFORE TRUNCATE FOR EACH STATEMENT
-  -- (34); <t>_cek BEFORE INSERT OR UPDATE FOR EACH ROW (23) running _cek_<t>(); all enabled ('O').
+  -- tables and their triggers (2.5), each compared with its exact pg_get_triggerdef() text and enabled ('O'):
+  --   <t>_penjaga         BEFORE INSERT OR DELETE OR UPDATE FOR EACH ROW _penjaga(<kebijakan>, <kolom>)
+  --                       with the arguments of _daftar_penjaga() (0030)
+  --   <t>_tanpa_truncate  BEFORE TRUNCATE FOR EACH STATEMENT _tanpa_truncate()
+  --   <t>_cek             BEFORE INSERT OR UPDATE FOR EACH ROW _cek_<t>()
+  -- and no other (non-internal) trigger on the table. Later milestones add their trigger names here
+  -- (permintaan_aksi_a_proses with 0300).
   FOREACH v_t IN ARRAY c_tabel LOOP
     v_rel := to_regclass(format('public.%I', v_t));
     IF v_rel IS NULL THEN
@@ -148,25 +168,36 @@ BEGIN
       SELECT d.kebijakan, coalesce(d.kolom, '') AS kolom INTO v_harap FROM _daftar_penjaga() d WHERE d.tabel = v_t;
       IF NOT FOUND THEN v_hilang := v_hilang || ('daftar_penjaga:' || v_t); END IF;
     END IF;
-    SELECT string_to_array(encode(g.tgargs, 'escape'), '\000') INTO v_arg
-      FROM pg_trigger g
-     WHERE g.tgrelid = v_rel AND g.tgname = v_t || '_penjaga' AND g.tgenabled = 'O'
-       AND g.tgtype = 31 AND g.tgfoid = v_penjaga AND g.tgnargs = 2;
-    IF NOT FOUND OR (v_harap.kebijakan IS NOT NULL
-                     AND (v_arg[1] IS DISTINCT FROM v_harap.kebijakan OR v_arg[2] IS DISTINCT FROM v_harap.kolom)) THEN
+    v_kenal := ARRAY[v_t || '_penjaga', v_t || '_tanpa_truncate'];
+    IF NOT (v_t = ANY (c_tanpa_cek)) THEN v_kenal := v_kenal || (v_t || '_cek'); END IF;
+
+    SELECT pg_get_triggerdef(g.oid) INTO v_def FROM pg_trigger g
+     WHERE g.tgrelid = v_rel AND g.tgname = v_t || '_penjaga' AND g.tgenabled = 'O';
+    IF NOT FOUND OR v_harap.kebijakan IS NULL OR v_def IS DISTINCT FROM format(
+         'CREATE TRIGGER %I BEFORE INSERT OR DELETE OR UPDATE ON public.%I FOR EACH ROW EXECUTE FUNCTION _penjaga(%L, %L)',
+         v_t || '_penjaga', v_t, v_harap.kebijakan, v_harap.kolom) THEN
       v_hilang := v_hilang || ('pemicu:' || v_t || '_penjaga');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_trigger g
-                    WHERE g.tgrelid = v_rel AND g.tgname = v_t || '_tanpa_truncate' AND g.tgenabled = 'O'
-                      AND g.tgtype = 34 AND g.tgfoid = v_trunc) THEN
+    SELECT pg_get_triggerdef(g.oid) INTO v_def FROM pg_trigger g
+     WHERE g.tgrelid = v_rel AND g.tgname = v_t || '_tanpa_truncate' AND g.tgenabled = 'O';
+    IF NOT FOUND OR v_def IS DISTINCT FROM format(
+         'CREATE TRIGGER %I BEFORE TRUNCATE ON public.%I FOR EACH STATEMENT EXECUTE FUNCTION _tanpa_truncate()',
+         v_t || '_tanpa_truncate', v_t) THEN
       v_hilang := v_hilang || ('pemicu:' || v_t || '_tanpa_truncate');
     END IF;
-    IF NOT (v_t = ANY (c_tanpa_cek)) AND NOT EXISTS (
-         SELECT 1 FROM pg_trigger g
-          WHERE g.tgrelid = v_rel AND g.tgname = v_t || '_cek' AND g.tgenabled = 'O' AND g.tgtype = 23
-            AND g.tgfoid = to_regprocedure(format('%I()', '_cek_' || v_t))) THEN
-      v_hilang := v_hilang || ('pemicu:' || v_t || '_cek');
+    IF NOT (v_t = ANY (c_tanpa_cek)) THEN
+      SELECT pg_get_triggerdef(g.oid) INTO v_def FROM pg_trigger g
+       WHERE g.tgrelid = v_rel AND g.tgname = v_t || '_cek' AND g.tgenabled = 'O';
+      IF NOT FOUND OR to_regprocedure(format('%I()', '_cek_' || v_t)) IS NULL OR v_def IS DISTINCT FROM format(
+           'CREATE TRIGGER %I BEFORE INSERT OR UPDATE ON public.%I FOR EACH ROW EXECUTE FUNCTION %I()',
+           v_t || '_cek', v_t, '_cek_' || v_t) THEN
+        v_hilang := v_hilang || ('pemicu:' || v_t || '_cek');
+      END IF;
     END IF;
+    FOR v_nama IN SELECT g.tgname FROM pg_trigger g
+                   WHERE g.tgrelid = v_rel AND NOT g.tgisinternal AND NOT (g.tgname = ANY (v_kenal)) ORDER BY 1 LOOP
+      v_hilang := v_hilang || ('pemicu_lain:' || v_t || '.' || v_nama);
+    END LOOP;
   END LOOP;
 
   -- _daftar_penjaga() names no table outside the literal list
@@ -181,10 +212,36 @@ BEGIN
     IF to_regprocedure(v_nama) IS NULL THEN v_hilang := v_hilang || ('fungsi:' || v_nama); END IF;
   END LOOP;
   FOREACH v_t IN ARRAY c_tabel LOOP
-    IF NOT (v_t = ANY (c_tanpa_cek)) AND to_regprocedure(format('%I()', '_cek_' || v_t)) IS NULL THEN
+    CONTINUE WHEN v_t = ANY (c_tanpa_cek);
+    v_oid := to_regprocedure(format('%I()', '_cek_' || v_t));
+    IF v_oid IS NULL THEN
       v_hilang := v_hilang || ('fungsi:_cek_' || v_t || '()');
+      CONTINUE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = v_oid AND strpos(p.prosrc, format('''ATURAN:%s:', v_t)) > 0) THEN
+      v_hilang := v_hilang || ('fungsi_beda:_cek_' || v_t || '()');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = v_oid AND p.proconfig = c_search_path) THEN
+      v_hilang := v_hilang || ('fungsi_search_path:_cek_' || v_t || '()');
     END IF;
   END LOOP;
+  -- the guard functions: pinned bodies and search_path
+  IF v_penjaga IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = v_penjaga AND md5(p.prosrc) = c_md5_penjaga) THEN
+      v_hilang := v_hilang || 'fungsi_beda:_penjaga()'::text;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = v_penjaga AND p.proconfig = c_search_path) THEN
+      v_hilang := v_hilang || 'fungsi_search_path:_penjaga()'::text;
+    END IF;
+  END IF;
+  IF v_trunc IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = v_trunc AND md5(p.prosrc) = c_md5_tanpa_truncate) THEN
+      v_hilang := v_hilang || 'fungsi_beda:_tanpa_truncate()'::text;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = v_trunc AND p.proconfig = c_search_path) THEN
+      v_hilang := v_hilang || 'fungsi_search_path:_tanpa_truncate()'::text;
+    END IF;
+  END IF;
 
   -- unique indexes (2.3 indexName)
   FOREACH v_nama IN ARRAY c_uidx LOOP

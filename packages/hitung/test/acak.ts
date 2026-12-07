@@ -104,9 +104,9 @@ export function ongkirAcak(rng: () => number): MasukanBagiOngkir {
     metode,
     baris: Array.from({ length: n }, () => {
       const r = rng();
-      // 85 % whole qty with any 5-decimal volume; 10 % qty x.25 / x.5 / x.75 with a 3-decimal volume
-      // (the weight stays within 5 decimals); 5 % any 3-decimal qty with any volume (for 'volume' the
-      // weight usually needs > 5 decimals: refused QTY_HARUS_BULAT, as SQL's bagi_proporsional refuses it)
+      // 85 % whole qty with any 5-decimal volume; 10 % qty x.25 / x.5 / x.75 with a 3-decimal volume;
+      // 5 % any 3-decimal qty with any volume (for 'volume' the weight then has up to 8 decimals, which
+      // bagi_proporsional takes exactly since rev 3.4, 12.3 #19)
       if (r < 0.85) return { qty_dasar: String(acakInt(rng, 1, 500)), volume_m3: `0.${String(acakInt(rng, 1, 99_999)).padStart(5, "0")}`, dasar_biaya: acakInt(rng, 0, 50_000_000) };
       if (r < 0.95) return { qty_dasar: `${acakInt(rng, 0, 40)}.${pilih(rng, ["5", "25", "75"])}`, volume_m3: `0.${String(acakInt(rng, 1, 999)).padStart(3, "0")}00`, dasar_biaya: acakInt(rng, 0, 50_000_000) };
       return { qty_dasar: `${acakInt(rng, 0, 40)}.${String(acakInt(rng, 1, 999)).padStart(3, "0")}`, volume_m3: `0.${String(acakInt(rng, 1, 99_999)).padStart(5, "0")}`, dasar_biaya: acakInt(rng, 0, 50_000_000) };
@@ -114,12 +114,12 @@ export function ongkirAcak(rng: () => number): MasukanBagiOngkir {
   };
 }
 
-/** Weights as decimal strings with 0..5 decimals (some zero), for bagiProporsional. */
+/** Weights as decimal strings with 0..8 decimals (some zero), for bagiProporsional. */
 export function bobotAcak(rng: () => number): string[] {
   const n = acakInt(rng, 1, 12);
   const w = Array.from({ length: n }, () => {
     if (rng() < 0.1) return "0";
-    const des = acakInt(rng, 0, 5);
+    const des = acakInt(rng, 0, 8);
     const u = acakInt(rng, 0, rng() < 0.5 ? 10 : 1_000_000);
     return des === 0 ? String(u) : `${u}.${String(acakInt(rng, 0, 10 ** des - 1)).padStart(des, "0")}`;
   });

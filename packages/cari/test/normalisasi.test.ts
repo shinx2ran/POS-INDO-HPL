@@ -1,6 +1,6 @@
 // Normalisation and tokenising (spec 8.5.3, 10.5).
 import { describe, expect, it } from "vitest";
-import { aliasUkuran, kataIndeks, kompak, normalisasi, tokenkan } from "../src/index.ts";
+import { aliasUkuran, kataIndeks, kompak, kompakBertanda, normalisasi, tanpaNolDepan, tokenkan } from "../src/index.ts";
 
 describe("normalisasi", () => {
   it.each([
@@ -107,5 +107,19 @@ describe("kataIndeks", () => {
   it("words around an x are not a size", () => {
     expect(kataIndeks(tokenkan("Lem x Kuning")).flat()).toEqual(["lem", "x", "kuning"]);
     expect(kataIndeks(tokenkan("20 kuning x 4")).flat()).toEqual(["20", "kuning", "x", "4"]);
+  });
+});
+
+describe("rev 3.4: a field read without spaces, and numbers without leading zeros", () => {
+  it("kompakBertanda marks every token start and the end", () => {
+    const { teks, tanda } = kompakBertanda(tokenkan("TS P02 Solid"));
+    expect(teks).toBe("tsp02solid");
+    expect([...tanda.keys()].filter((p) => tanda[p] === 1)).toEqual([0, 2, 3, 5, 10]);
+    expect(kompakBertanda([]).teks).toBe("");
+  });
+  it("tanpaNolDepan: whole numbers with leading zeros only, never all zeros", () => {
+    expect(["048", "0702", "001", "02", "00", "0", "48", "0.8", "08x2", "1/2"].map(tanpaNolDepan)).toEqual([
+      "48", "702", "1", "2", null, null, null, null, null, null,
+    ]);
   });
 });

@@ -133,21 +133,26 @@ describe("bagiProporsional (3.6) properties", () => {
     expect(bagiProporsional(9_000_000_000_000, ["1", "2"])).toEqual([3_000_000_000_000, 6_000_000_000_000]);
     expect(bagiProporsional(7, ["1", "2", "2"])).toEqual([1, 4, 2]); // floor 1.4, 2.8, 2.8 -> 1, 2, 2; leftover 2 to index 1
   });
-  it("refusals: empty, negative, more than 5 decimals, all zero with an amount, amount < 0 or > 9e12", () => {
+  it("refusals: empty, negative, more than 8 decimals, all zero with an amount, amount < 0 or > 9e12", () => {
     expect(kodeGalat(() => bagiProporsional(1, []))).toBe("MUATAN_TIDAK_VALID");
     expect(kodeGalat(() => bagiProporsional(1, ["-1"]))).toBe("MUATAN_TIDAK_VALID");
-    expect(kodeGalat(() => bagiProporsional(1, ["0.000001"]))).toBe("MUATAN_TIDAK_VALID");
+    expect(kodeGalat(() => bagiProporsional(1, ["0.000000001"]))).toBe("MUATAN_TIDAK_VALID");
     expect(kodeGalat(() => bagiProporsional(1, ["0", "0"]))).toBe("MUATAN_TIDAK_VALID");
     expect(kodeGalat(() => bagiProporsional(-1, ["1"]))).toBe("MUATAN_TIDAK_VALID");
     expect(kodeGalat(() => bagiProporsional(9_000_000_000_001, ["1"]))).toBe("MUATAN_TIDAK_VALID");
     expect(kodeGalat(() => bagiProporsional(1, ["1e3"]))).toBe("MUATAN_TIDAK_VALID");
-    expect(kodeGalat(() => bagiProporsional(1, ["0.00000100"]))).toBe("MUATAN_TIDAK_VALID"); // a 6th real decimal
+    expect(kodeGalat(() => bagiProporsional(1, ["0.00000000100"]))).toBe("MUATAN_TIDAK_VALID"); // a 9th real decimal
     for (const w of [".5", "1.", " 1", "+1", "-0"]) expect(kodeGalat(() => bagiProporsional(1, [w]))).toBe("MUATAN_TIDAK_VALID"); // outside the text contract
   });
-  it("trailing zeros past the 5th decimal are accepted, as SQL reads the value (review finding)", () => {
+  it("trailing zeros past the 8th decimal are accepted, as SQL reads the value (review finding)", () => {
     expect(bagiProporsional(3, ["1.000000"])).toEqual([3]);
     expect(bagiProporsional(4_921_500, ["3.57200000", "3.42300000"])).toEqual([2_513_167, 2_408_333]);
     expect(bagiProporsional(7, ["0.00001000", "2"])).toEqual(bagiProporsional(7, ["0.00001", "2"]));
+    expect(bagiProporsional(7, ["0.0000000100", "2"])).toEqual(bagiProporsional(7, ["0.00000001", "2"]));
+  });
+  it("8 decimals (fractional qty × volume, rev 3.4): 0.549195 and 0.00000001 split exactly", () => {
+    expect(bagiProporsional(1000, ["0.549195", "0.03423"])).toEqual([942, 58]);
+    expect(bagiProporsional(3, ["0.00000001", "0.00000002"])).toEqual([1, 2]);
   });
   it("20,000 seeded splits: Σ exact; each share within 1 of the exact proportion; the leftover line within n", () => {
     const rng = mulberry32(20261209);
@@ -158,7 +163,7 @@ describe("bagiProporsional (3.6) properties", () => {
       const hasil = bagiProporsional(jumlah, bobot);
       const w = bobot.map((b) => {
         const [u, p = ""] = b.split(".");
-        return BigInt(u!) * 100_000n + BigInt(p.padEnd(5, "0") || "0");
+        return BigInt(u!) * 100_000_000n + BigInt(p.padEnd(8, "0") || "0");
       });
       const total = w.reduce((a, b) => a + b, 0n);
       let iMaks = 0;

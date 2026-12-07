@@ -1,7 +1,7 @@
 // Quantity prefix (spec 8.5.5): "5*hpl putih" adds 5 of the chosen item. Only at the very start,
 // a whole number of 1 to 4 digits (or with up to 3 decimals, which the cart then checks against
-// the store's qty_pecahan_boleh), then "*". Followed by a digit it is not a prefix ("5*122" stays a
-// size), so it never changes how a size is read.
+// the item's qtyPecahanBoleh: one decimal, rev 3.4, spec 2.1 rule 7), then "*". Followed by a
+// digit it is not a prefix ("5*122" stays a size), so it never changes how a size is read.
 
 const POLA_QTY = /^\s*(\d{1,4}(?:[.,]\d{1,3})?)\s*\*(?!\s*\d)\s*/;
 

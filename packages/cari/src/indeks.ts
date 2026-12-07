@@ -3,21 +3,38 @@
 //
 // Every query word must match some word of the item (a "soft" unit word right after a number,
 // such as "mm" in "9 mm", may stay unmatched). Per query word the best match counts:
-//   PERSIS   the item word equals it (a one-letter word: counted as AWALAN);
-//   AWALAN   the item word starts with it;
-//   SEBAGIAN the item word contains it (letter words of 3+ characters only);
-//   MIRIP    within the typo limit of jarak.ts (letter words of 4+ characters, same first letter
-//            or the first two swapped), or a word without vowels that starts the item word's
-//            consonant skeleton ("kng" -> kuning).
-// Numbers and sizes match only PERSIS or AWALAN, so "9" never finds "19" or "2490".
+//   PERSIS     the item word equals it (a one-letter word: counted as AWALAN);
+//   PERSIS_NOL a name number equals it once its leading zeros are dropped ("48" -> "048");
+//   AWALAN     the item word starts with it;
+//   AWALAN_NOL a name number without its leading zeros starts with it ("4" -> "048");
+//   SEBAGIAN   the item word contains it (letter words of 3+ characters only);
+//   MIRIP      within the typo limit of jarak.ts (letter words of 4+ characters, same first letter
+//              or the first two swapped), or a word without vowels that starts the item word's
+//              consonant skeleton ("kng" -> kuning).
+// Numbers and sizes match only PERSIS or AWALAN (or their _NOL forms), so "9" never finds "19".
+// A text of letters and digits also matches a name read without spaces ("tsp02" -> "TS P02"),
+// from a token start: PERSIS when it ends at a token end, AWALAN otherwise; it is used when the
+// word-by-word match failed or was weaker. When nothing matches at all, such a text may differ from
+// a name, code or old name read without spaces by one letter edit (never a digit): those rows come
+// back marked `perkiraan` ("th001as" -> "TH 001 AA").
 // Ranking (spec 8.5.3): whole code typed > weakest word's tier > sum of tiers > where the words
 // matched (name or code, old name, kategori; synonyms count less) > favourite > recent > use count >
 // name starts with a query word > fewer unmatched name words > natural name order > id.
 
 import { batasSuntingan, jarakAwalan } from "./jarak.ts";
-import { SATUAN_UKUR, buangNolDesimal, kataIndeks, kompak, tokenkan, ukuranBersatuan, type Token } from "./normalisasi.ts";
+import {
+  SATUAN_UKUR,
+  buangNolDesimal,
+  kataIndeks,
+  kompak,
+  kompakBertanda,
+  tanpaNolDepan,
+  tokenkan,
+  ukuranBersatuan,
+  type Token,
+} from "./normalisasi.ts";
 import { pisahQty } from "./qty.ts";
-import { SINONIM_BAWAAN } from "./sinonim.ts";
+import { SINONIM_BAWAAN, SINONIM_PENDEK } from "./sinonim.ts";
 
 /** What the search needs from an item. The web passes its own row type, which may carry more. */
 export interface ItemCari {
@@ -29,27 +46,31 @@ export interface ItemCari {
   readonly tokoId?: string;
   /** Old names, e.g. the name in Toqoo (barang_toqoo.nama_toqoo). Ranked below nama. */
   readonly namaLain?: readonly string[];
-  /** Other codes, e.g. Toqoo IDs (barang_toqoo.kode_toqoo). Ranked below kode. */
-  readonly kodeLain?: readonly string[];
   /** Searchable extras ranked like namaLain, e.g. ukuran_lembar and the thickness. */
   readonly teksTambahan?: string;
   /** Items with aktif false are left out of the index. */
   readonly aktif?: boolean;
 }
 
-export type Bidang = "nama" | "kode" | "namaLain" | "kodeLain" | "teksTambahan";
+// rev 3.4: Toqoo IDs are no longer searched (decision 140), so there is no "kodeLain" field.
+export type Bidang = "nama" | "kode" | "namaLain" | "teksTambahan";
 /** Name words looked at by the leading-run tie-break (2 bits of the sort key). */
 const AWAL_NAMA = 3;
-const BIDANG: readonly Bidang[] = ["nama", "kode", "namaLain", "kodeLain", "teksTambahan"];
+const BIDANG: readonly Bidang[] = ["nama", "kode", "namaLain", "teksTambahan"];
 
-export const TINGKAT = { KODE: 5, PERSIS: 4, AWALAN: 3, SEBAGIAN: 2, MIRIP: 1 } as const;
+/**
+ * Match tiers, best first. `PERSIS_NOL` and `AWALAN_NOL` are a name number matched only once its
+ * leading zeros are dropped: below the same kind of match on the number as written, above the next
+ * kind ("th 1 aa" puts TH 001 AA above TH 101 AA; "list 2" keeps "2CM" above "W02").
+ */
+export const TINGKAT = { KODE: 7, PERSIS: 6, PERSIS_NOL: 5, AWALAN: 4, AWALAN_NOL: 3, SEBAGIAN: 2, MIRIP: 1 } as const;
 export type NamaTingkat = "kode" | "persis" | "awalan" | "sebagian" | "mirip" | "favorit" | "terbaru";
-const NAMA_TINGKAT: readonly NamaTingkat[] = ["mirip", "mirip", "sebagian", "awalan", "persis", "kode"];
+const NAMA_TINGKAT: readonly NamaTingkat[] = ["mirip", "mirip", "sebagian", "awalan", "awalan", "persis", "persis", "kode"];
 
 /** A part of a field to highlight: `[mulai, akhir)` in the original string. */
 export interface Sorot {
   readonly bidang: Bidang;
-  /** Which entry of namaLain / kodeLain; 0 for the other fields. */
+  /** Which entry of namaLain; 0 for the other fields. */
   readonly ke: number;
   readonly mulai: number;
   readonly akhir: number;
@@ -61,11 +82,17 @@ export interface HasilCari<T> {
   readonly tingkat: NamaTingkat;
   readonly favorit: boolean;
   readonly terbaru: boolean;
+  /**
+   * A guess: listed only because nothing matched, one letter edit away from the name, code or old
+   * name read without spaces ("th001as" -> TH 001 AA). Shown under "Mungkin maksud:"; Enter never
+   * adds such a row unless the cashier moved to it (8.5.5).
+   */
+  readonly perkiraan: boolean;
   /** Parts to draw in bold. Computed when first read, so only drawn rows pay for it. */
   readonly sorot: readonly Sorot[];
   /**
-   * The fields other than nama and kode that some query word was found only in (old name, Toqoo
-   * code, kategori/size text), in field order; the row shows those fields (8.5.5). Lazy like `sorot`.
+   * The fields other than nama and kode that some query word was found only in (old name,
+   * kategori/size text), in field order; the row shows those fields (8.5.5). Lazy like `sorot`.
    */
   readonly bidangLain: readonly Bidang[];
 }
@@ -74,6 +101,15 @@ export interface HasilPencarian<T> {
   readonly hasil: readonly HasilCari<T>[];
   /** How many items matched before the limit. */
   readonly jumlahCocok: number;
+  /**
+   * How many matched items match as well as the first row (ranking rules 1-4: code, weakest tier,
+   * sum of tiers, where the words matched); the rest of the order is use and name order. The
+   * screen shows "N barang cocok – ketik ukuran/finishing" when a code is typed and this is above 1
+   * (8.5.5). 0 for an empty query.
+   */
+  readonly jumlahSetara: number;
+  /** Every row is a `perkiraan` guess (nothing matched the text itself). */
+  readonly perkiraan: boolean;
   /** The normalised query words used. */
   readonly kata: readonly string[];
   /** The quantity prefix ("5*hpl" -> "5", `pisahQty`), or null; the text after it was searched. */
@@ -109,10 +145,30 @@ export const KATA_MAKS = 8;
 // Occurrence flags; bits 0-2 hold the field's index in BIDANG.
 const F_ALIAS = 8; // a size alias or a size part, not the written token
 const F_PRIMER = 16; // nama or kode
-const F_KODE = 32; // kode or kodeLain: a word matched only here counts at most as SEBAGIAN
+const F_KODE = 32; // kode: a word matched only here counts at most as SEBAGIAN
 const F_NAMA = 64; // a written letter word of nama of 3+ letters that is not a unit: counted by the "unmatched name words" tie-break
+const F_NOL = 128; // a number of a name without its leading zeros: PERSIS and AWALAN count as PERSIS_NOL and AWALAN_NOL
 const B_NAMA_LAIN = 2;
-const B_KODE_LAIN = 3;
+/** The four ranking rules that say how well an item matches sit above this many bits of the key. */
+const KUNCI_BAWAH = 2 ** 38;
+/** Shortest text tried as a code typed joined (S1) and as a code with a letter slip (the fallback). */
+const KOMPAK_MIN = 3;
+const PERKIRAAN_MIN = 4;
+
+/** One field of an item read without spaces, for the code rules (nama, kode, each old name). */
+interface EntriKompak {
+  readonly bidang: Bidang;
+  readonly ke: number;
+  readonly teks: string;
+  readonly tanda: Uint8Array;
+}
+
+/** Where a joined text was found: entry index in the item's EntriKompak list and the span in its `teks`. */
+interface TempatKompak {
+  readonly e: number;
+  readonly mulai: number;
+  readonly akhir: number;
+}
 
 /** The consonant skeleton of a word: vowels dropped, repeated letters merged ("kuning" -> "kng"). */
 export function kerangka(w: string): string {
@@ -182,6 +238,8 @@ export class IndeksCari<T extends ItemCari> {
   /** The first AWAL_NAMA words of each item's name (vocabulary ids, -1 = none), for the leading-run tie-break. */
   private readonly kataAwalNama: Int32Array;
   private readonly kodeKompak: Map<string, number[]>;
+  /** Per item: nama, kode and each old name without separators, with token-start marks. */
+  private readonly kompakItem: readonly (readonly EntriKompak[])[];
   private readonly peringkatNama: Int32Array;
   private readonly posisi: Map<string, number>;
   private readonly sinonim: readonly (readonly string[])[];
@@ -215,6 +273,7 @@ export class IndeksCari<T extends ItemCari> {
     const kataPertama = new Int32Array(aktif.length).fill(-1);
     const kataAwalNama = new Int32Array(aktif.length * AWAL_NAMA).fill(-1);
     const kodeKompak = new Map<string, number[]>();
+    const kompakItem: EntriKompak[][] = [];
     const posisi = new Map<string, number>();
     const tambahKode = (k: string, i: number): void => {
       if (k === "") return;
@@ -228,9 +287,11 @@ export class IndeksCari<T extends ItemCari> {
       okurAwal[i] = okurKata.length;
       const sudah = new Set<number>();
       let nNama = 0;
+      const entri: EntriKompak[] = [];
+      kompakItem.push(entri);
       const tambah = (w: string, info: number): number => {
         const k = idKata(w);
-        const kunci = k * 128 + info;
+        const kunci = k * 256 + info;
         if (!sudah.has(kunci)) {
           sudah.add(kunci);
           okurKata.push(k);
@@ -240,9 +301,9 @@ export class IndeksCari<T extends ItemCari> {
       };
       BIDANG.forEach((b, bi) => {
         const primer = b === "nama" || b === "kode" ? F_PRIMER : 0;
-        const kode = b === "kode" || b === "kodeLain";
+        const kode = b === "kode";
         const kodeF = kode ? F_KODE : 0;
-        for (const teks of teksBidang(x, b)) {
+        teksBidang(x, b).forEach((teks, ke) => {
           const tokens = tokenkan(teks);
           kataIndeks(tokens, kode).forEach((kata, k) => {
             const [w, ...alias] = kata;
@@ -252,9 +313,12 @@ export class IndeksCari<T extends ItemCari> {
             if (b === "nama" && kataPertama[i] === -1) kataPertama[i] = kw;
             if (b === "nama" && nNama < AWAL_NAMA) kataAwalNama[i * AWAL_NAMA + nNama++] = kw;
             for (const a of alias) tambah(a, bi | primer | kodeF | F_ALIAS);
+            const nol = kode || tokens[k]!.jenis !== "angka" ? null : tanpaNolDepan(w);
+            if (nol !== null && !kata.includes(nol)) tambah(nol, bi | primer | F_ALIAS | F_NOL);
           });
           if (kode) tambahKode(kompak(teks), i);
-        }
+          if (b !== "teksTambahan" && tokens.length > 0) entri.push({ bidang: b, ke, ...kompakBertanda(tokens) });
+        });
       });
     }
     okurAwal[aktif.length] = okurKata.length;
@@ -272,6 +336,7 @@ export class IndeksCari<T extends ItemCari> {
     this.kataPertama = kataPertama;
     this.kataAwalNama = kataAwalNama;
     this.kodeKompak = kodeKompak;
+    this.kompakItem = kompakItem;
     this.posisi = posisi;
     // Name order for the last tie-breaks: natural order of the normalised name (numbers by value,
     // "1,5 mm" < "6 mm" < "12 mm"), then the code without separators, then the id, so the order never
@@ -332,11 +397,13 @@ export class IndeksCari<T extends ItemCari> {
         if (pemicu === 0) continue;
         for (const lain of grup) {
           if (lain === t) continue;
+          // A short member finds only an equal word: "multi" must not find "multifungsi".
+          const pendek = lain.length <= SINONIM_PENDEK;
           for (let w = 0; w < V; w++) {
             const kata = this.kosakata[w]!;
             let v = 0;
             if (kata === lain) v = pemicu * 2;
-            else if (kata.startsWith(lain)) v = Math.min(pemicu, TINGKAT.AWALAN) * 2;
+            else if (!pendek && kata.startsWith(lain)) v = Math.min(pemicu, TINGKAT.AWALAN) * 2;
             if (v > hasil[w]!) hasil[w] = v;
           }
         }
@@ -368,11 +435,18 @@ export class IndeksCari<T extends ItemCari> {
     if (kata.length === 0) return this.daftarKosong(opsi, fav, baru, lolosToko, batas, qty);
 
     const tabel = kata.map((q) => this.tingkatKata(q));
-    const kodeCocok = new Set(this.kodeKompak.get(kompak(teks)) ?? []);
+    const kq = kompak(teks);
+    // A text of letters and digits may be a code typed joined ("tsp02", "ta19128"); a lone "x"
+    // (a size being typed) is not a letter here.
+    const tokenQ = tokenkan(teks);
+    const kodeKetik = tokenQ.some((t) => t.jenis === "angka") && tokenQ.some((t) => t.jenis === "kata" && t.teks !== "x");
+    const pakaiKompak = kodeKetik && kq.length >= KOMPAK_MIN;
+    const kodeCocok = new Set(this.kodeKompak.get(kq) ?? []);
     const n = this.item.length;
     const kunciCalon = new Float64Array(n);
     const idxCalon = new Int32Array(n);
     const tierItem = new Uint8Array(n);
+    const tempat = new Map<number, TempatKompak>();
     let jumlah = 0;
     const m = kata.length;
     for (let i = 0; i < n; i++) {
@@ -402,7 +476,20 @@ export class IndeksCari<T extends ItemCari> {
         sumT += tier;
         sumber += terbaik & 3;
       }
-      if (gagal || minT === 9) continue;
+      const kataCocok = !gagal && minT !== 9;
+      // A code typed joined, when the words alone failed or matched less well.
+      let kompakIni: TempatKompak | null = null;
+      if (pakaiKompak && (!kataCocok || minT < TINGKAT.PERSIS)) {
+        const k = this.cariKompak(i, kq);
+        if (k !== null && (!kataCocok || k.tier > minT)) {
+          kompakIni = k;
+          minT = k.tier;
+          sumT = k.tier * m;
+          sumber = (this.kompakItem[i]![k.e]!.bidang === "nama" ? 2 : 1) * m;
+          tempat.set(i, k);
+        }
+      }
+      if (!kataCocok && kompakIni === null) continue;
       // Name words no query word matched: fewer means a closer name. Numbers, units and words of
       // one or two letters (vendor codes such as "TH", "AA") are not counted.
       let sisa = 0;
@@ -426,28 +513,129 @@ export class IndeksCari<T extends ItemCari> {
         if (!kena) break;
         lari++;
       }
-      const kode = kodeCocok.has(i) ? 1 : 0;
-      const pin = fav.has(i) ? 2 : baru.has(i) ? 1 : 0;
-      const f = bacaFrekuensi(opsi.frekuensi, this.item[i]!.id);
-      // 1 + 3 + 6 + 5 + 2 + 12 + 1 + 4 + 2 + 17 = 53 bits, exact in a double.
-      let kunci = kode;
-      kunci = kunci * 8 + minT;
-      kunci = kunci * 64 + Math.min(63, sumT);
-      kunci = kunci * 32 + Math.min(31, sumber);
-      kunci = kunci * 4 + pin;
-      kunci = kunci * 4_096 + f;
-      kunci = kunci * 2 + awal;
-      kunci = kunci * 16 + (15 - Math.min(15, sisa));
-      kunci = kunci * 4 + lari;
-      kunci = kunci * 131_072 + (MAKS_ITEM - this.peringkatNama[i]!);
-      kunciCalon[jumlah] = kunci;
+      if (kompakIni !== null && kompakIni.mulai === 0 && this.kompakItem[i]![kompakIni.e]!.bidang === "nama") {
+        // The joined text starts the name: it covers the tokens up to where it ends.
+        awal = 1;
+        const tanda = this.kompakItem[i]![kompakIni.e]!.tanda;
+        let tutup = 0;
+        for (let p = 1; p <= kompakIni.akhir; p++) if (tanda[p] === 1) tutup++;
+        lari = Math.max(lari, Math.min(AWAL_NAMA, tutup));
+      }
+      kunciCalon[jumlah] = this.kunci(i, kodeCocok.has(i) ? 1 : 0, minT, sumT, sumber, fav, baru, opsi.frekuensi, awal, sisa, lari);
       idxCalon[jumlah] = i;
       tierItem[i] = minT;
       jumlah++;
     }
+    let perkiraan = false;
+    if (jumlah === 0 && kodeKetik && kq.length >= PERKIRAAN_MIN) {
+      // Nothing matched: a code with one letter slipped (never a digit).
+      for (let i = 0; i < n; i++) {
+        if (!lolosToko(i)) continue;
+        const k = this.cariPerkiraan(i, kq);
+        if (k === null) continue;
+        const sumber = (this.kompakItem[i]![k.e]!.bidang === "namaLain" ? 1 : 2) * m;
+        kunciCalon[jumlah] = this.kunci(i, 0, TINGKAT.MIRIP, TINGKAT.MIRIP * m, sumber, fav, baru, opsi.frekuensi, 0, 0, 0);
+        idxCalon[jumlah] = i;
+        tierItem[i] = TINGKAT.MIRIP;
+        tempat.set(i, k);
+        jumlah++;
+      }
+      perkiraan = jumlah > 0;
+    }
+    let teratas = -1;
+    let setara = 0;
+    for (let p = 0; p < jumlah; p++) {
+      const kuat = Math.floor(kunciCalon[p]! / KUNCI_BAWAH);
+      if (kuat > teratas) {
+        teratas = kuat;
+        setara = 1;
+      } else if (kuat === teratas) setara++;
+    }
     const pilih = ambilTeratas(kunciCalon, idxCalon, jumlah, batas);
-    const hasil = pilih.map((i) => this.baris(i, kodeCocok.has(i) ? "kode" : NAMA_TINGKAT[tierItem[i]!]!, fav, baru, kata, tabel));
-    return { hasil, jumlahCocok: jumlah, kata: kata.map((q) => q.teks), qty };
+    const hasil = pilih.map((i) =>
+      this.baris(i, kodeCocok.has(i) ? "kode" : NAMA_TINGKAT[tierItem[i]!]!, fav, baru, kata, tabel, perkiraan, tempat.get(i) ?? null),
+    );
+    return { hasil, jumlahCocok: jumlah, jumlahSetara: setara, perkiraan, kata: kata.map((q) => q.teks), qty };
+  }
+
+  /**
+   * The ranking key: 1 + 3 + 6 + 5 + 2 + 12 + 1 + 4 + 2 + 17 = 53 bits, exact in a double. The
+   * first four parts (code, weakest tier, sum, source) say how well the item matches; `jumlahSetara`
+   * counts the items equal to the best in them.
+   */
+  private kunci(
+    i: number,
+    kode: number,
+    minT: number,
+    sumT: number,
+    sumber: number,
+    fav: Set<number>,
+    baru: Set<number>,
+    frekuensi: Readonly<Record<string, number>> | undefined,
+    awal: number,
+    sisa: number,
+    lari: number,
+  ): number {
+    const pin = fav.has(i) ? 2 : baru.has(i) ? 1 : 0;
+    const f = bacaFrekuensi(frekuensi, this.item[i]!.id);
+    let k = kode;
+    k = k * 8 + minT;
+    k = k * 64 + Math.min(63, sumT);
+    k = k * 32 + Math.min(31, sumber);
+    k = k * 4 + pin;
+    k = k * 4_096 + f;
+    k = k * 2 + awal;
+    k = k * 16 + (15 - Math.min(15, sisa));
+    k = k * 4 + lari;
+    k = k * 131_072 + (MAKS_ITEM - this.peringkatNama[i]!);
+    return k;
+  }
+
+  /**
+   * A text typed joined ("tsp02") in the name or an old name read without spaces ("tsp02solid"),
+   * starting at a token start: PERSIS when it ends at a token end, else AWALAN. The best place wins
+   * (name before old name, then the first). Codes are left out: a whole code typed is rule 1, and a
+   * word found only in a code counts at most as SEBAGIAN.
+   */
+  private cariKompak(i: number, kq: string): (TempatKompak & { tier: number }) | null {
+    let hasil: (TempatKompak & { tier: number }) | null = null;
+    const entri = this.kompakItem[i]!;
+    for (let e = 0; e < entri.length; e++) {
+      const x = entri[e]!;
+      if (x.bidang === "kode") continue;
+      for (let p = x.teks.indexOf(kq); p >= 0; p = x.teks.indexOf(kq, p + 1)) {
+        if (x.tanda[p] !== 1) continue;
+        const tier = x.tanda[p + kq.length] === 1 ? TINGKAT.PERSIS : TINGKAT.AWALAN;
+        if (hasil === null || tier > hasil.tier) hasil = { e, mulai: p, akhir: p + kq.length, tier };
+        if (tier === TINGKAT.PERSIS) break;
+      }
+      if (hasil !== null && hasil.tier === TINGKAT.PERSIS) break;
+    }
+    return hasil;
+  }
+
+  /**
+   * The fallback when nothing matched: from a token start of the name, the code or an old name read
+   * without spaces, a prefix within one edit of the typed text, where the edit only touches letters
+   * (jarakAwalan with `hurufSaja`). Digits are never edited, so the first run of the typed digits must
+   * stand within one place of where it is typed; that check skips almost every start before the
+   * distance is worked out.
+   */
+  private cariPerkiraan(i: number, kq: string): TempatKompak | null {
+    const d0 = kq.search(/\d/);
+    let d1 = d0;
+    while (d1 < kq.length && kq.charCodeAt(d1) >= 48 && kq.charCodeAt(d1) <= 57) d1++;
+    const angka = kq.slice(d0, d1);
+    const entri = this.kompakItem[i]!;
+    for (let e = 0; e < entri.length; e++) {
+      const x = entri[e]!;
+      // Each place the digits stand gives at most three token starts to try (one letter edit
+      // before them shifts them by at most one).
+      for (let o = x.teks.indexOf(angka); o >= 0; o = x.teks.indexOf(angka, o + 1))
+        for (let p = Math.max(0, o - d0 - 1); p <= o - d0 + 1 && p < x.teks.length; p++)
+          if (x.tanda[p] === 1 && jarakAwalan(kq, x.teks, 1, p, true) <= 1) return { e, mulai: p, akhir: Math.min(x.teks.length, p + kq.length) };
+    }
+    return null;
   }
 
   /** One result row; `sorot` and `bidangLain` are worked out when first read. */
@@ -458,14 +646,18 @@ export class IndeksCari<T extends ItemCari> {
     baru: Set<number>,
     kata: readonly KataKueri[],
     tabel: readonly Uint8Array[],
+    perkiraan: boolean,
+    tempat: TempatKompak | null,
   ): HasilCari<T> {
     let memo: { bagian: Sorot[]; lain: Bidang[] } | undefined;
-    const hitung = (): { bagian: Sorot[]; lain: Bidang[] } => (memo ??= this.sorotItem(i, kata, tabel));
+    const hitung = (): { bagian: Sorot[]; lain: Bidang[] } =>
+      (memo ??= tempat === null ? this.sorotItem(i, kata, tabel) : this.sorotKompak(i, tempat));
     return {
       item: this.item[i]!,
       tingkat,
       favorit: fav.has(i),
       terbaru: baru.has(i),
+      perkiraan,
       get sorot(): readonly Sorot[] {
         return hitung().bagian;
       },
@@ -505,13 +697,35 @@ export class IndeksCari<T extends ItemCari> {
         tingkat,
         favorit: fav.has(i),
         terbaru: baru.has(i),
+        perkiraan: false,
         sorot: [],
         bidangLain: [],
       })),
       jumlahCocok: urutan.length,
+      jumlahSetara: 0,
+      perkiraan: false,
       kata: [],
       qty,
     };
+  }
+
+  /**
+   * Highlights for a row found as a joined text (or the fallback): the span of the joined field,
+   * mapped back to the tokens it covers ("tsp02" bolds "TS P02" of "TS P02 Solid").
+   */
+  private sorotKompak(i: number, t: TempatKompak): { bagian: Sorot[]; lain: Bidang[] } {
+    const x = this.item[i]!;
+    const entri = this.kompakItem[i]![t.e]!;
+    const tokens = tokenkan(teksBidang(x, entri.bidang)[entri.ke]!);
+    const bagian: Sorot[] = [];
+    let o = 0;
+    for (const tk of tokens) {
+      const dari = Math.max(t.mulai, o);
+      const sampai = Math.min(t.akhir, o + tk.teks.length);
+      if (dari < sampai) bagian.push({ bidang: entri.bidang, ke: entri.ke, mulai: tk.asal[dari - o]!, akhir: tk.asal[sampai - o - 1]! + 1 });
+      o += tk.teks.length;
+    }
+    return { bagian: gabungSorot(bagian), lain: entri.bidang === "namaLain" ? ["namaLain"] : [] };
   }
 
   /**
@@ -524,16 +738,20 @@ export class IndeksCari<T extends ItemCari> {
     const bagian: Sorot[] = [];
     const lain = new Set<Bidang>();
     // Every indexed token of every field, once.
-    const semua: { bidang: Bidang; ke: number; t: Token; ids: number[]; kata: string[]; ujung: number | null }[] = [];
+    // `nol` is the index in ids of the number without its leading zeros (F_NOL), or -1.
+    const semua: { bidang: Bidang; ke: number; t: Token; ids: number[]; kata: string[]; ujung: number | null; nol: number }[] = [];
     for (const b of BIDANG) {
-      const kode = b === "kode" || b === "kodeLain";
+      const kode = b === "kode";
       teksBidang(x, b).forEach((teks, ke) => {
         const tokens = tokenkan(teks);
         // ids[0] is the written word; the rest are its aliases (all are in the vocabulary).
         kataIndeks(tokens, kode).forEach((kataT, k) => {
           if (kataT.length === 0) return;
           const u = ukuranBersatuan(tokens, k);
-          semua.push({ bidang: b, ke, t: tokens[k]!, ids: kataT.map((w) => this.kataId.get(w)!), kata: kataT, ujung: u === null ? null : tokens[u.akhir]!.akhir });
+          const kata = [...kataT];
+          const tn = kode || tokens[k]!.jenis !== "angka" ? null : tanpaNolDepan(kataT[0]!);
+          const nol = tn !== null && !kataT.includes(tn) ? kata.push(tn) - 1 : -1;
+          semua.push({ bidang: b, ke, t: tokens[k]!, ids: kata.map((w) => this.kataId.get(w)!), kata, ujung: u === null ? null : tokens[u.akhir]!.akhir, nol });
         });
       });
     }
@@ -541,15 +759,16 @@ export class IndeksCari<T extends ItemCari> {
     for (let j = 0; j < kata.length; j++) {
       const q = kata[j]!;
       const tb = tabel[j]!;
-      const tier = (s: { bidang: Bidang }, v: number): number => (v === 0 ? 0 : nilaiOkur(v, s.bidang === "kode" || s.bidang === "kodeLain" ? F_KODE : 0) >> 2);
+      const tier = (s: { bidang: Bidang; nol: number }, v: number, k: number): number =>
+        v === 0 ? 0 : nilaiOkur(v, (s.bidang === "kode" ? F_KODE : 0) | (k === s.nol ? F_NOL : 0)) >> 2;
       let terbaik = 0;
       let diUtama = false;
       for (const s of semua)
-        for (const id of s.ids) {
-          const v = tb[id]!;
+        for (let k = 0; k < s.ids.length; k++) {
+          const v = tb[s.ids[k]!]!;
           if (v === 0) continue;
           if (utama(s.bidang)) diUtama = true;
-          terbaik = Math.max(terbaik, tier(s, v));
+          terbaik = Math.max(terbaik, tier(s, v, k));
         }
       if (terbaik === 0) continue;
       for (const s of semua) {
@@ -558,7 +777,7 @@ export class IndeksCari<T extends ItemCari> {
         let ukuranPenuh = false;
         for (let k = 0; k < s.ids.length; k++) {
           const v = tb[s.ids[k]!]!;
-          if (v !== 0 && tier(s, v) === terbaik) {
+          if (v !== 0 && tier(s, v, k) === terbaik) {
             cocok = true;
             if (k === 0 && (v & 1) === 1) tulisan = true;
             if (k > 0 && s.ujung !== null && s.kata[k]!.includes("x")) ukuranPenuh = true;
@@ -587,15 +806,17 @@ export class IndeksCari<T extends ItemCari> {
 
 /**
  * An occurrence's value for one query word: `tier * 4 + sumber`, where `sumber` is 2 for a direct
- * match in nama or kode, 1 for a synonym match there or a direct match in an old name or Toqoo code,
- * and 0 for a match only in teksTambahan (kategori, sizes) or a synonym outside nama and kode.
+ * match in nama or kode, 1 for a synonym match there or a direct match in an old name, and 0 for a
+ * match only in teksTambahan (kategori, sizes) or a synonym outside nama and kode. A number found
+ * only without its leading zeros drops from PERSIS to PERSIS_NOL and from AWALAN to AWALAN_NOL.
  */
 function nilaiOkur(v: number, info: number): number {
   let tier = v >> 1;
   if ((info & F_KODE) !== 0 && tier > TINGKAT.SEBAGIAN) tier = TINGKAT.SEBAGIAN;
+  if ((info & F_NOL) !== 0) tier = tier === TINGKAT.PERSIS ? TINGKAT.PERSIS_NOL : tier === TINGKAT.AWALAN ? TINGKAT.AWALAN_NOL : tier;
   const langsung = (v & 1) === 1;
   const bi = info & 7;
-  const sumber = (info & F_PRIMER) !== 0 ? (langsung ? 2 : 1) : langsung && (bi === B_NAMA_LAIN || bi === B_KODE_LAIN) ? 1 : 0;
+  const sumber = (info & F_PRIMER) !== 0 ? (langsung ? 2 : 1) : langsung && bi === B_NAMA_LAIN ? 1 : 0;
   return tier * 4 + sumber;
 }
 
@@ -625,8 +846,6 @@ function teksBidang(x: ItemCari, b: Bidang): readonly string[] {
       return [x.kode];
     case "namaLain":
       return x.namaLain ?? [];
-    case "kodeLain":
-      return x.kodeLain ?? [];
     case "teksTambahan":
       return x.teksTambahan === undefined ? [] : [x.teksTambahan];
   }

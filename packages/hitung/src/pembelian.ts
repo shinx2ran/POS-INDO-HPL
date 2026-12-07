@@ -204,10 +204,9 @@ function teksE8(x: bigint): string {
  * weight, ties to the lowest line), per line ongkir_satuan = bb(bagian·1000, qty_milli_dasar) and
  * pembulatan_nilai = bagian − bb(qty_milli_dasar·ongkir_satuan, 1000).
  * The weights are kept as integers ×10^8 (3 decimals of qty × 5 of volume) and bobot is their
- * numeric(22,8) text (2.3.35). The split itself must equal SQL's bagi_proporsional, which takes at
- * most 5 decimals (3.6): a 'volume' weight with digits past the 5th decimal (a fractional qty_dasar,
- * 12.3 #19, unreachable in Phase 1) is refused QTY_HARUS_BULAT {baris}. When 12.3 #19 is taken up,
- * bagi_proporsional and bagiProporsional get a scale parameter together and this refusal goes.
+ * numeric(22,8) text (2.3.35). The split equals SQL's bagi_proporsional, which takes up to 8 decimals
+ * (3.6): a fractional qty_dasar (a meter item bought in tenths, spec rev 3.4, 12.3 #19) gives an exact
+ * 8-decimal 'volume' weight and is split like any other.
  */
 export function bagiOngkir(m: MasukanBagiOngkir): HasilBagiOngkir {
   if (typeof m !== "object" || m === null || !Array.isArray(m.baris)) throw new GalatHitung("MUATAN_TIDAK_VALID");
@@ -220,9 +219,7 @@ export function bagiOngkir(m: MasukanBagiOngkir): HasilBagiOngkir {
     const q = qtyMilli(b?.qty_dasar, "QTY_TIDAK_VALID", rincian);
     qDasar.push(q);
     if (m.metode === "volume") {
-      const w = q * volumeE5(b.volume_m3, rincian); // 10^3 · 10^5
-      if (w % 1000n !== 0n) throw new GalatHitung("QTY_HARUS_BULAT", rincian); // > 5 decimals
-      return w;
+      return q * volumeE5(b.volume_m3, rincian); // 10^3 · 10^5 = the exact weight × 10^8
     }
     if (m.metode === "qty") return q * 100_000n;
     return keUang(b.dasar_biaya, "MUATAN_TIDAK_VALID") * 100_000_000n;

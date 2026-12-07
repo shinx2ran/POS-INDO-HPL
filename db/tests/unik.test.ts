@@ -1,0 +1,93 @@
+// The 39 unique indexes of 2.3 (indexName of the @unique types in schema.gql, created by SQL Connect;
+// periksa_aturan checks they exist). For each, a row that passes every row rule but repeats the key of
+// a world row is refused 23505 naming that index. Runs inside pos.rutin, rolled back.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BARIS, type Baris, type Langkah, bangunDunia, dalamCoba, galat, id, sisip } from "./dunia.ts";
+import { type DbUji, siapkanDbUji } from "./hitung-bantu.ts";
+
+const BARU = id(700);
+const K = (n: number) => id(710 + n);
+// [index, world row copied, changes (the copy always gets a new id when the table has one), rows inserted first]
+const KASUS: [string, string, Baris, Langkah[]?][] = [
+  ["barang_kode_kunci_uidx", "B1", {}],
+  ["baris_hitung_tautan_no_uidx", "BH1", {}],
+  ["baris_nota_nota_no_uidx", "BN1", {}],
+  ["baris_pembagian_ongkir_uidx", "BO1", {}],
+  ["baris_pembelian_lapisan_uidx", "BP1", { no_baris: 2 }],
+  ["baris_pembelian_pembelian_no_uidx", "BP1", { lapisan_stok_id: K(1) },
+    [{ nama: "L9", tabel: "lapisan_stok", baris: { ...BARIS.L2.baris, id: K(1), qty_sisa: 10 } }]],
+  ["batch_saldo_awal_toko_jenis_nomor_uidx", "BS", {}],
+  ["harga_satuan_tingkat_dibuat_uidx", "H1", {}],
+  ["hasil_opname_opname_barang_uidx", "HO1", {}],
+  ["kategori_biaya_toko_nama_uidx", "KB1", { nama: "listrik air" }],
+  ["kejadian_nota_nota_akhir_uidx", "KN1", { jenis: "dibatalkan", nota_pengganti_id: null, alasan: "Batal" }],
+  ["kejadian_opname_akhir_uidx", "KO2", { jenis: "dibatalkan", alasan: "Ulang" }],
+  ["keputusan_ppn_masukan_membalik_uidx", "KP2", {}],
+  ["mutasi_stok_membalik_uidx", "MS4", {}],
+  ["nota_mengganti_nota_uidx", "N2", { nomor: "CV-0105-001-H", kunci_perangkat: K(2) }],
+  ["nota_toko_keranjang_uidx", "N1", { nomor_urut: 3, nomor: "CV-0105-003", kunci_perangkat: K(3), keranjang_id: K(4) },
+    [{ nama: "N5", tabel: "nota", baris: { ...BARIS.N1.baris, id: K(5), nomor_urut: 2, nomor: "CV-0105-002", kunci_perangkat: K(6), keranjang_id: K(4) } }]],
+  ["nota_toko_kunci_uidx", "N1", { nomor_urut: 2, nomor: "CV-0105-002" }],
+  ["nota_toko_nomor_uidx", "N1", { nomor_urut: 2, kunci_perangkat: K(2) }],
+  ["nota_toko_tanggal_urut_uidx", "N1", { nomor: "CV-0105-002", kunci_perangkat: K(2) }],
+  ["pelanggan_kode_kunci_uidx", "C2", { kode: "Plg-2" }],
+  ["pelanggan_nama_toqoo_kunci_uidx", "C2", { kode: "PLG-3", kode_kunci: "plg-3", nama_toqoo: "PELANGGAN DI TOQOO",
+    nama_toqoo_kunci: "pelanggan di toqoo" }],
+  ["pembagian_ongkir_membalik_uidx", "POR", { kunci_perangkat: K(2) }],
+  ["pembagian_ongkir_toko_kunci_uidx", "PO1", { nomor_tagihan: "ONG-009" }],
+  ["pembayaran_supplier_membalik_uidx", "PSUR", {}],
+  ["pembelian_membalik_uidx", "PBLR", { kunci_perangkat: K(2) }],
+  ["pembelian_mengganti_uidx", "PBL3", { kunci_perangkat: K(2) }],
+  ["pembelian_toko_kunci_uidx", "PBL1", { nomor_nota: "INV-009", nomor_nota_kunci: "inv-009" }],
+  ["pengaturan_pajak_toko_berlaku_dibuat_uidx", "P1", {}],
+  ["penyelesaian_stok_membalik_uidx", "PS2", {}],
+  ["permintaan_aksi_kunci_tetap_uidx", "PQ1", {}],
+  ["permintaan_persetujuan_pakai_uidx", "PPD", {}],
+  ["permintaan_persetujuan_putusan_uidx", "PPP", {}],
+  ["piutang_awal_toko_nomor_asal_uidx", "PA1", {}],
+  ["satuan_jual_barang_satuan_uidx", "SJ2", {}],
+  ["sesi_kas_toko_terbuka_uidx", "SK1", {}],
+  ["supplier_nama_kunci_uidx", "S1", { nama: "SUPPLIER UJI" }],
+  ["tautan_hitung_kode_hash_uidx", "TH1", {}],
+  ["toko_awalan_nota_uidx", "T1", { kode: "CV2" }],
+  ["toko_kode_uidx", "T1", { awalan_nota: "CW" }],
+];
+
+let db: DbUji;
+beforeAll(async () => {
+  db = await siapkanDbUji("unik");
+  await bangunDunia(db.klien);
+});
+afterAll(async () => {
+  await db?.tutup();
+});
+
+it("the database has exactly these 39 unique indexes (besides primary keys), each UNIQUE", async () => {
+  const r = await db.klien.query(`SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE c.relnamespace = 'public'::regnamespace AND i.indisunique AND NOT i.indisprimary ORDER BY 1`);
+  expect(r.rows.map((x) => x.relname)).toEqual(KASUS.map(([n]) => n).sort());
+  expect(new Set(KASUS.map(([n]) => n)).size).toBe(39);
+});
+
+describe("a repeated key is refused 23505 by its index", () => {
+  it.each(KASUS)("%s (copy of %s)", async (indeks, dari, ubah, sebelum = []) => {
+    const { tabel, baris } = BARIS[dari];
+    const salinan = { ...baris, ...("id" in baris ? { id: BARU } : {}), ...ubah };
+    const hasil = await dalamCoba(db.klien, () => galat(async () => {
+      for (const l of sebelum) if ("nama" in l) await sisip(db.klien, l.tabel, l.baris);
+      try {
+        await sisip(db.klien, tabel, salinan);
+      } catch (e) {
+        const g = e as { code?: string; constraint?: string; message: string };
+        throw Object.assign(new Error(`${g.constraint ?? "-"} ${g.message}`), { code: g.code });
+      }
+    }));
+    expect(hasil).toMatch(new RegExp(`^23505:${indeks} `));
+  });
+  it("the same copy with the key changed is accepted (the row rules pass, so the index is what refuses)", async () => {
+    const { baris } = BARIS.N1;
+    const hasil = await dalamCoba(db.klien, () =>
+      galat(() => sisip(db.klien, "nota", { ...baris, id: BARU, nomor_urut: 2, nomor: "CV-0105-002", kunci_perangkat: K(9) })));
+    expect(hasil).toBe("OK");
+  });
+});
