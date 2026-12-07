@@ -7,7 +7,8 @@
 //     only, as _m_qty reads them; the measurements tebal_mm and volume_m3 (never summed or priced) also
 //     take a JSON number, as the SQL reader does [Builder decision];
 //   * unknown keys are dropped, never refused (4.3: an older device talks to a newer database), except
-//     where the SQL refuses a key on purpose (satuan_harga.g, Harga modal: cost stays out of the catalogue).
+//     where the SQL refuses a key on purpose (10.2): satuan_harga.g (Harga modal: cost stays out of the
+//     catalogue) and pelanggan.t (Nama di Toqoo of an older file, which the web app drops before sending).
 // db/tests/kontrak.test.ts parses every payload the SQL tests send with these schemas.
 import { z } from "zod";
 import type { Aksi } from "./aksi.ts";
@@ -86,7 +87,7 @@ export const MuatanUbahHarga = z.object({
 });
 
 /** One spreadsheet row: its 1-based row number and its cells by lower-case column letter. Other keys
- *  (a formula column such as Cek, an older file's Pelanggan T) are dropped, as the SQL ignores them. */
+ *  (a formula column such as Cek) are dropped, as the SQL ignores them. */
 const Sel = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 const NomorBaris = z.number().int().min(1).max(1_000_000);
 const Baris = (kolom: readonly string[], lain: z.ZodRawShape = {}) =>
@@ -119,8 +120,9 @@ export const MuatanSimpanSyaratPelanggan = z.object({
 
 export const MuatanImporPelanggan = z.object({
   versi: Versi, batch_impor: Teks(100).min(1),
-  // A..S of templat-pelanggan version 4 (T, Nama di Toqoo, is gone since rev 3.4; an older file's T is dropped)
-  pelanggan: z.array(Baris(HURUF("s"))),
+  // A..S of templat-pelanggan version 4. T (Nama di Toqoo) is gone since rev 3.4: the web app drops an
+  // older file's column T (4.5), and a row that still carries key t is refused, here and by the SQL (10.2)
+  pelanggan: z.array(Baris(HURUF("s"), { t: z.never().optional() })),
 });
 
 export const MuatanUbahKeanggotaan = z.object({

@@ -20,7 +20,7 @@ beforeAll(async () => {
   await aksiOk(k, PEMILIK, CV, "impor_barang", { versi: 1, batch_impor: "k", barang: [{ baris: 2, a: "K-1", b: "Barang K", d: "Uji", e: "CV", f: "lembar", g: 3 }],
     satuan_harga: [{ baris: 2, a: "K-1", b: "lembar", c: 1, d: 1000 }], toqoo: [{ baris: 2, kode_toqoo: "TQ-K-1", nama_toqoo: "x" }] });
   await aksiOk(k, PEMILIK, CV, "impor_pelanggan", { versi: 1, batch_impor: "p", pelanggan: [{ baris: 2, s: "KP-1", a: "Pelanggan K", d: "Tukang", e: "Badan", j: "Tukang" },
-    { baris: 3, s: "KP-2", a: "Pelanggan T", d: "Tukang", e: "Badan", t: "Nama lama", u: "Cek" }] });
+    { baris: 3, s: "KP-2", a: "Pelanggan T", d: "Tukang", e: "Badan", u: "Cek" }] });
   await aksiOk(k, PEMILIK, CV, "buka_sesi_kas", { versi: 1, modal_awal: 300000, catatan: null });
   await aksiOk(k, PEMILIK, CV, "catat_coba_pin", { versi: 1, berhasil: true, tujuan_uid: PEMILIK }, { jalur: "S" });
 });
@@ -86,10 +86,12 @@ describe("the zod schemas", () => {
     expect(MUATAN.buka_sesi_kas!.safeParse({ versi: 2, modal_awal: 1 }).success).toBe(false);
     expect(MUATAN.simpan_pin!.safeParse({ versi: 1, pin_hash: "1234" }).success).toBe(false);
   });
-  it("ignore unknown keys as the SQL does (4.3): an older file's Pelanggan T, a Cek column", () => {
-    const p = MUATAN.impor_pelanggan!.safeParse({ versi: 1, batch_impor: "b", pelanggan: [{ baris: 2, s: "X", t: "x", u: "Cek" }] });
+  it("ignore unknown keys as the SQL does (4.3), a Cek column; refuse the keys the SQL refuses (10.2): Pelanggan t, Satuan & Harga g", () => {
+    const p = MUATAN.impor_pelanggan!.safeParse({ versi: 1, batch_impor: "b", pelanggan: [{ baris: 2, s: "X", u: "Cek" }] });
     expect(p.success).toBe(true);
     expect((p.data as { pelanggan: object[] }).pelanggan[0]).toEqual({ baris: 2, s: "X" });
+    expect(MUATAN.impor_pelanggan!.safeParse({ versi: 1, batch_impor: "b", pelanggan: [{ baris: 2, s: "X", t: "x" }] }).success).toBe(false);
+    expect(MUATAN.impor_barang!.safeParse({ versi: 1, batch_impor: "b", satuan_harga: [{ baris: 2, a: "X", g: 1 }] }).success).toBe(false);
     expect(MUATAN.impor_barang!.safeParse({ versi: 1, batch_impor: "b", barang: [{ baris: 2, a: "X", n: "OK" }] }).success).toBe(true);
   });
 });

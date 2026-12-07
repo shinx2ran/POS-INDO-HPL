@@ -1232,10 +1232,12 @@ END $$;
 
 -- Pelanggan: impor_pelanggan (P, D) ----------------------------------------------------------------------
 -- Payload {versi, batch_impor, pelanggan: [{baris, a..s}]}: sheet Pelanggan A-S of templat-pelanggan
--- version 4. Key t (Nama di Toqoo, version 3 and earlier) is ignored like any unknown key (4.3, 4.5: an
--- earlier file's column T is ignored; rev 3.4: customers carry no Toqoo name); the report lists it once
--- in laporan.peringatan. Every store the caller is pemilik of is locked, in ascending id, right after the
--- payload checks (4.3), so the checks and the writes see one state.
+-- version 4. A row with key t (Nama di Toqoo, version 3 and earlier) refuses the whole call
+-- MUATAN_TIDAK_VALID {kolom: 'pelanggan.t'}, as 10.2 (impor.test.ts) asks ("a pelanggan row with key t
+-- likewise", next to satuan_harga.g): rev 3.4 customers carry no Toqoo name, and the web app drops an
+-- older file's column T before sending (4.5), so a t key means a stale parser. Other unknown keys (a
+-- formula column) are ignored (4.3). Every store the caller is pemilik of is locked, in ascending id,
+-- right after the payload checks (4.3), so the checks and the writes see one state.
 -- Rules (4.5 "Imports"): blank rows skipped; CONTOH rows refused (S or A starts with CONTOH, R holds the
 -- marker); S is the key (trimmed, without case; twice in the file -> KODE_SUDAH_DIPAKAI); an empty cell
 -- keeps the stored value (on insert: the template default); after the merge a faktur or komisi customer
@@ -1270,10 +1272,8 @@ BEGIN
            OR EXISTS (SELECT 1 FROM jsonb_each(e) c WHERE jsonb_typeof(c.value) IN ('object', 'array'))) THEN
     PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'pelanggan'));
   END IF;
-  SELECT (e ->> 'baris')::int INTO v_baris FROM jsonb_array_elements(v_daftar) e WHERE e ? 't' ORDER BY (e ->> 'baris')::int LIMIT 1;
-  IF v_baris IS NOT NULL THEN
-    v_peringatan := v_peringatan || jsonb_build_array(jsonb_build_object('baris', v_baris,
-      'pesan', 'Kolom T (Nama di Toqoo) dari templat lama diabaikan'));
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_daftar) e WHERE e ? 't') THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'pelanggan.t'));
   END IF;
   FOR v_toko_s IN SELECT k.toko_id FROM keanggotaan_toko k WHERE k.pengguna_uid = v_uid AND _peran_di(v_uid, k.toko_id) = 'pemilik'
                    ORDER BY k.toko_id LOOP

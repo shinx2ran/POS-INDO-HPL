@@ -1,5 +1,6 @@
 // Imports (spec 4.5 "Imports", templates notes; templat-barang v5, templat-pelanggan v4; 10.2 impor.test.ts).
 // Every name is invented.
+import type { DataImporBarang, DataImporPelanggan } from "../../packages/kontrak/src/index.ts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DbUji } from "./hitung-bantu.ts";
@@ -22,6 +23,11 @@ const imporPelanggan = (pelanggan: Baris[], uid = PEMILIK) =>
   aksi(k, uid, CV, "impor_pelanggan", { versi: 1, batch_impor: "uji-plg", pelanggan });
 const galat = (j: { kode: string; rincian: { baris?: { lembar: string; baris: number; kolom: string; kode: string }[] } }) =>
   (j.rincian?.baris ?? []).map((g) => `${g.lembar}:${g.baris}:${g.kolom}:${g.kode}`);
+// every key of the kontrak report types, so an answer key added or dropped on one side fails here
+const KUNCI_LAPORAN_BARANG = Object.keys({ barang_baru: 1, barang_diubah: 1, satuan_baru: 1, harga_baru: 1, kode_toqoo_dipindah: 1,
+  supplier_belum_cocok: 1, peringatan: 1 } satisfies Record<keyof DataImporBarang["laporan"], 1>).sort();
+const KUNCI_LAPORAN_PELANGGAN = Object.keys({ pelanggan_baru: 1, pelanggan_diubah: 1, syarat_baru: 1, syarat_diubah: 1, diturunkan: 1,
+  peringatan: 1 } satisfies Record<keyof DataImporPelanggan["laporan"], 1>).sort();
 const brg = async (kode: string) => (await k.query("SELECT * FROM barang WHERE kode_kunci = lower($1)", [kode])).rows[0];
 
 describe("impor_barang", () => {
@@ -37,6 +43,7 @@ describe("impor_barang", () => {
     ], [S(2, "IB-1", { b: "LEMBAR", e: "9500", f: "9000" }), S(3, "IB-1", { b: "ikat", c: "10", d: "95000" }), S(4, "ib-2", { b: "meter" })]);
     expect(j.ok).toBe(true);
     expect(j.data.laporan).toMatchObject({ barang_baru: 2, barang_diubah: 0, satuan_baru: 3, harga_baru: 5 });
+    expect(Object.keys(j.data.laporan).sort()).toEqual(KUNCI_LAPORAN_BARANG);
     expect(await brg("IB-1")).toMatchObject({ toko_id: CV, kategori: "Kayu Impor", satuan_dasar: "lembar", tebal_mm: "9.00",
       stok_minimum: "5.000", aktif: true, qty_pecahan_boleh: false });
     expect(await brg("IB-2")).toMatchObject({ kategori: "Kayu Impor", qty_pecahan_boleh: true });
@@ -247,6 +254,7 @@ describe("impor_pelanggan", () => {
     ]);
     expect(j.ok).toBe(true);
     expect(j.data.laporan).toMatchObject({ pelanggan_baru: 2, pelanggan_diubah: 0, syarat_baru: 2, syarat_diubah: 0, diturunkan: [] });
+    expect(Object.keys(j.data.laporan).sort()).toEqual(KUNCI_LAPORAN_PELANGGAN);
     expect(await plg("IP-1")).toMatchObject({ jenis: "tukang", orang_badan: "orang_pribadi", jenis_nota_biasa: "eceran", terima_komisi: false });
     expect(await plg("IP-2")).toMatchObject({ jenis_identitas: "npwp", jenis_nota_biasa: "faktur_pajak", terima_komisi: true });
     const s = await k.query("SELECT p.kode, s.toko_id, s.tingkat_harga, s.tempo_boleh, s.limit_tempo, s.lama_tempo_hari FROM syarat_pelanggan_toko s JOIN pelanggan p ON p.id = s.pelanggan_id WHERE p.kode LIKE 'IP-%' ORDER BY 1");
@@ -297,11 +305,11 @@ describe("impor_pelanggan", () => {
     expect(await plg("IP-E3")).toBeUndefined();
   });
 
-  it("key t (Nama di Toqoo of an older file) is ignored (4.3, 4.5) and listed once in laporan.peringatan", async () => {
-    const j = await imporPelanggan([P(2, "IP-T", { t: "Nama Toqoo" }), P(3, "IP-T2", { t: "Lain" })]);
-    expect(j.ok).toBe(true);
-    expect(j.data.laporan.peringatan).toEqual([{ baris: 2, pesan: expect.stringContaining("Kolom T") }]);
-    expect(JSON.stringify(await plg("IP-T"))).not.toContain("Nama Toqoo");
+  it("a row with key t (Nama di Toqoo of an older file) refuses the whole call MUATAN_TIDAK_VALID (10.2); other unknown keys are ignored", async () => {
+    const j = await imporPelanggan([P(2, "IP-T"), P(3, "IP-T2", { t: "Nama Toqoo" })]);
+    expect(j).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pelanggan.t" } });
+    expect(await plg("IP-T")).toBeUndefined();
+    expect((await imporPelanggan([P(2, "IP-T", { u: "Cek" })])).ok).toBe(true);
   });
 
   it("whole-number Limit (L, P) and Lama tempo (M, Q) refuse a '.' or ','; a code with U+200B or U+00A0 is refused", async () => {
