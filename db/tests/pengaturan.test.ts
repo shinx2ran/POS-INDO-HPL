@@ -118,14 +118,21 @@ describe("ubah_keanggotaan and simpan_pengguna", () => {
     expect((await aksi(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: PEMILIK, aktif: false })).kode).toBe("PEMILIK_TERAKHIR");
     expect((await aksi(k, PEMILIK, CV, "simpan_pengguna", { versi: 1, uid: PEMILIK, aktif: false }, { jalur: "T" })).kode).toBe("PEMILIK_TERAKHIR");
   });
-  it("simpan_pengguna creates and renames a user (audit without a store); a tautan: uid is refused", async () => {
+  it("simpan_pengguna creates and renames a user (audit without a store, the envelope store inside); a uid with ':' is refused", async () => {
     const j = await aksiOk(k, PEMILIK, CV, "simpan_pengguna", { versi: 1, uid: "uid-baru", nama: "  Kasir Baru  " }, { jalur: "S" });
     expect(j.data.pengguna).toMatchObject({ uid: "uid-baru", nama: "Kasir Baru", aktif: true });
+    // an existing user is changed only by a pemilik of a store where they are a member (pengguna.test.ts)
+    expect((await aksi(k, PEMILIK, CV, "simpan_pengguna", { versi: 1, uid: "uid-baru", nama: "Kasir Ganti" }, { jalur: "S" })).kode)
+      .toBe("BUKAN_ANGGOTA");
+    await aksiOk(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: "uid-baru", peran: "kasir" });
     await aksiOk(k, PEMILIK, CV, "simpan_pengguna", { versi: 1, uid: "uid-baru", nama: "Kasir Ganti" }, { jalur: "S" });
-    const a = await k.query("SELECT toko_id FROM log_audit WHERE tabel = 'pengguna' AND rekaman_id = 'uid-baru'");
-    expect(a.rows.map((x) => x.toko_id)).toEqual([null, null]);
-    expect((await aksi(k, PEMILIK, CV, "simpan_pengguna", { versi: 1, uid: "tautan:abc", nama: "X" }, { jalur: "S" })).kode)
-      .toBe("MUATAN_TIDAK_VALID");
+    const a = await k.query("SELECT toko_id, sesudah FROM log_audit WHERE tabel = 'pengguna' AND rekaman_id = 'uid-baru' ORDER BY waktu, sesudah ->> 'nama'");
+    expect(a.rows.map((x) => [x.toko_id, x.sesudah.toko_id])).toEqual([[null, CV], [null, CV]]);
+    for (const uid of ["tautan:abc", "TAUTAN:abc", "a:b", "tautan2:x"]) {
+      expect(await aksi(k, PEMILIK, CV, "simpan_pengguna", { versi: 1, uid, nama: "X" }, { jalur: "S" }))
+        .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "uid" } });
+    }
+    expect(await k.query("SELECT 1 FROM pengguna WHERE uid LIKE '%:%'")).toMatchObject({ rowCount: 0 });
     expect((await aksi(k, PEMILIK, CV, "simpan_pengguna", { versi: 1, uid: "uid-tanpa-nama" }, { jalur: "S" })).kode)
       .toBe("MUATAN_TIDAK_VALID");
   });

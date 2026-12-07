@@ -108,6 +108,27 @@ describe("simpan_barang", () => {
     const p = await aksiOk(k, PEMILIK, CV, "simpan_barang", { versi: 1, barang: { id: BRG.trip }, kode_toqoo: ["TQ-T2-CAT"] });
     expect(p.data.kode_toqoo_dipindah).toEqual([expect.objectContaining({ kode_toqoo: "TQ-T2-CAT", dari_barang: "UJI-CAT" })]);
   });
+  it("a Toqoo ID wrapped in a tab or U+00A0 still pre-locks its item's store first, in ascending order (no TOKO2-then-CV lock)", async () => {
+    // TQ-T2-CAT is on a CV item now (moved by the test above); the call is on TOKO2 with the ID tab-wrapped
+    const r = await k.query("SELECT _toko_toqoo($1::text[]) AS t", [["\tTQ-T2-CAT\n", "\u00a0tq-t2-cat "]]);
+    expect(r.rows[0].t).toEqual([CV]);
+    const tahan = await db.bukaLagi();
+    const lihat = await db.bukaLagi();
+    try {
+      await tahan.query("BEGIN");
+      await tahan.query("SELECT pg_advisory_xact_lock(7102, hashtext($1))", [CV]);
+      const j = aksi(k, PEMILIK, TOKO2, "simpan_barang", { versi: 1, barang: { id: BRG.cat }, kode_toqoo: ["\tTQ-T2-CAT"] });
+      await new Promise((res) => setTimeout(res, 400));
+      // the call waits on the CV's lock and has not taken TOKO2's yet (the CV comes first)
+      expect((await lihat.query("SELECT pg_try_advisory_lock(7102, hashtext($1)) AS ok", [TOKO2])).rows[0].ok).toBe(true);
+      await lihat.query("SELECT pg_advisory_unlock(7102, hashtext($1))", [TOKO2]);
+      await tahan.query("COMMIT");
+      expect((await j).data.kode_toqoo_dipindah).toEqual([expect.objectContaining({ kode_toqoo: "TQ-T2-CAT", dari_barang: "UJI-TRP9" })]);
+    } finally {
+      await tahan.end();
+      await lihat.end();
+    }
+  });
   it("a kasir may not (PERAN_TIDAK_BOLEH)", async () => {
     expect((await aksi(k, KASIR, CV, "simpan_barang", baru("SB-K"))).kode).toBe("PERAN_TIDAK_BOLEH");
   });

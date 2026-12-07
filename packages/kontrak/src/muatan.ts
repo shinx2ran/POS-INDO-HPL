@@ -18,7 +18,7 @@ export const Id = z.preprocess(normalUuid, z.guid());
 const IdAtauNull = z.union([Id, z.null()]);
 export const Uang = z.number().int().min(0).max(9_000_000_000_000);
 /** a quantity as the _m_qty reader takes it: up to 11 digits and 3 decimals, above 0 */
-export const Qty = z.string().regex(/^[0-9]{1,11}(\.[0-9]{1,3})?$/);
+export const Qty = z.string().regex(/^[0-9]{1,11}(\.[0-9]{1,3})?$/).refine((s) => Number(s) > 0);
 /** a decimal as _desimal_teks takes it: a number, or a string with ',' or '.' */
 export const Desimal = z.union([z.number(), z.string().max(40)]);
 /** a whole number of units as a string of digits (stok_minimum) */
@@ -27,6 +27,14 @@ export const Tanggal = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const Teks = (maks: number) => z.string().max(maks);
 const TeksNull = (maks: number) => z.union([z.string().max(maks), z.null()]);
 const Versi = z.literal(1);
+/** The characters a code (Kode barang, Kode pelanggan) may hold, as the SQL _kode_sah allowlist: printable
+ *  ASCII and the Latin letters and signs up to U+024F, without U+00AD (soft hyphen). No space, control,
+ *  format, combining or filler character can be in a code, so a code that looks like 'PL2' is that key. */
+export const KODE_KELAS = "\\u0021-\\u007E\\u00A1-\\u00AC\\u00AE-\\u024F";
+/** one whole code, as _kode_sah tests it (after _m_teks trimmed the spaces around it) */
+export const KODE_POLA = new RegExp(`^[${KODE_KELAS}]{1,20}$`);
+/** a code field of a form payload: _m_teks trims spaces around it first, so they are allowed here too */
+const Kode = z.string().regex(new RegExp(`^ *[${KODE_KELAS}]{1,20} *$`));
 
 export const MuatanBukaSesiKas = z.object({
   versi: Versi, modal_awal: Uang.max(100_000_000), catatan: TeksNull(200).optional(),
@@ -66,7 +74,7 @@ export const MuatanTambahPengaturanPajak = z.object({
 });
 
 const BarangForm = z.object({
-  id: IdAtauNull, kode: z.string().regex(/^\S{1,20}$/), nama: Teks(100), kategori: Teks(40), satuan_dasar: Teks(20),
+  id: IdAtauNull, kode: Kode, nama: Teks(100), kategori: Teks(40), satuan_dasar: Teks(20),
   tebal_mm: z.union([Desimal, z.null()]), ukuran_lembar: TeksNull(40), volume_m3: z.union([Desimal, z.null()]),
   stok_minimum: z.union([Bulat, z.null()]), kode_barang_djp: TeksNull(20), supplier_utama_id: IdAtauNull,
   qty_pecahan_boleh: z.boolean(), aktif: z.boolean(),
@@ -87,7 +95,8 @@ export const MuatanUbahHarga = z.object({
 });
 
 /** One spreadsheet row: its 1-based row number and its cells by lower-case column letter. Other keys
- *  (a formula column such as Cek) are dropped, as the SQL ignores them. */
+ *  (a formula column such as Cek), of any JSON type, are dropped, as the SQL ignores them (4.3); only a
+ *  known cell holding an object or an array is refused, here and by the SQL. */
 const Sel = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 const NomorBaris = z.number().int().min(1).max(1_000_000);
 const Baris = (kolom: readonly string[], lain: z.ZodRawShape = {}) =>
@@ -104,7 +113,7 @@ export const MuatanImporBarang = z.object({
 });
 
 const PelangganForm = z.object({
-  id: IdAtauNull, kode: z.string().regex(/^\S{1,20}$/), nama: Teks(100), telepon: TeksNull(40), alamat: TeksNull(250),
+  id: IdAtauNull, kode: Kode, nama: Teks(100), telepon: TeksNull(40), alamat: TeksNull(250),
   jenis: z.enum(["langganan", "tukang", "kontraktor", "internal"]), orang_badan: z.enum(["orang_pribadi", "badan"]),
   jenis_identitas: z.union([z.enum(["npwp", "nik", "paspor", "lainnya"]), z.null()]), nomor_identitas: TeksNull(40),
   jenis_nota_biasa: z.enum(["eceran", "faktur_pajak"]), terima_komisi: z.boolean(), catatan_kasir: TeksNull(200),
@@ -131,7 +140,7 @@ export const MuatanUbahKeanggotaan = z.object({
 });
 
 export const MuatanSimpanPengguna = z.object({
-  versi: Versi, uid: Teks(128).min(1).refine((s) => !s.startsWith("tautan:")), nama: Teks(60).optional(), aktif: z.boolean().optional(),
+  versi: Versi, uid: Teks(128).min(1).refine((s) => !s.includes(":")), nama: Teks(60).optional(), aktif: z.boolean().optional(),
 });
 
 export const MuatanSimpanPin = z.object({

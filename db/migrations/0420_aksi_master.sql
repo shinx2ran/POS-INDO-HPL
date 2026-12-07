@@ -95,20 +95,26 @@ BEGIN
                             'ke_barang_id', p_barang);
 END $$;
 
--- The stores of the items that hold any of these Toqoo IDs now (compared without case), ascending.
+-- The stores of the items that hold any of these Toqoo IDs now (compared without case), ascending. Each
+-- ID is trimmed as the callers' apply loops trim it (spaces, tabs, line breaks, U+00A0), so the stores
+-- locked first are exactly the ones _pasang_toqoo will reach (4.3 ascending lock order).
 CREATE OR REPLACE FUNCTION _toko_toqoo(p_kode text[]) RETURNS uuid[]
 LANGUAGE sql STABLE AS $$
   SELECT coalesce(array_agg(DISTINCT b.toko_id ORDER BY b.toko_id), '{}')
     FROM barang_toqoo t JOIN barang b ON b.id = t.barang_id
-   WHERE t.kode_kunci = ANY (SELECT lower(btrim(x)) FROM unnest(p_kode) x)
+   WHERE t.kode_kunci = ANY (SELECT lower(btrim(x, E' \t\r\n\u00a0')) FROM unnest(p_kode) x)
 $$;
 
--- A code (Kode barang, Kode pelanggan): 1-20 characters, none of them blank or invisible. PostgreSQL's
--- \S matches U+00A0 and the zero-width characters, so they are refused by name: a code that looks like
--- 'PL2' but holds U+200B would be a different key that no search finds.
+-- A code (Kode barang, Kode pelanggan): 1-20 characters, each from an allowlist: printable ASCII
+-- U+0021-U+007E and the Latin letters and signs U+00A1-U+00AC, U+00AE-U+024F. [Builder decision] An
+-- allowlist, not a list of refused characters: no control, format, space or separator, combining mark,
+-- filler (Hangul U+3164 and friends), variation selector, soft hyphen (U+00AD) or bidi control can be in
+-- a code, so a code that looks like 'PL2' is always the key 'pl2' that a search finds. The spec's
+-- ^\S{1,20}$ (2.3) is narrowed to this set. packages/kontrak KODE_POLA is the same class (kontrak.test.ts
+-- compares the two over every code point).
 CREATE OR REPLACE FUNCTION _kode_sah(p text) RETURNS boolean
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-  SELECT coalesce(p ~ '^\S{1,20}$' AND p !~ '[\u00A0\u1680\u180E\u2000-\u200F\u2028-\u202F\u205F-\u2064\u3000\uFEFF]', false)
+  SELECT coalesce(p ~ '^[\u0021-\u007E\u00A1-\u00AC\u00AE-\u024F]{1,20}$', false)
 $$;
 
 -- The global supplier lock (4.6 step 2, 4.7 lock order 2a), always after the store locks. Under
@@ -273,12 +279,23 @@ BEGIN
     PERFORM _tolak('PENGGUNA_TIDAK_DIKENAL', jsonb_build_object('pengguna_uid', v_uid));
   END IF;
   PERFORM _kunci_toko(v_toko);
+  -- the user row after the store lock (4.3): a simpan_pengguna switching the user off holds it FOR UPDATE,
+  -- so the user's set of stores cannot grow under that call (it re-reads the set after the lock)
+  PERFORM 1 FROM pengguna p WHERE p.uid = v_uid FOR SHARE;
   SELECT * INTO v_lama FROM keanggotaan_toko WHERE pengguna_uid = v_uid AND toko_id = v_toko FOR UPDATE;
   v_ada := FOUND;
   v_baru := v_lama;
   v_baru.pengguna_uid := v_uid; v_baru.toko_id := v_toko;
   v_baru.peran := coalesce(_m_pilihan(m, 'peran', NOT v_ada, 'peran', '{pemilik,kasir_senior,kasir,konsultan}'), v_lama.peran);
   v_baru.aktif := _m_bool(m, 'aktif', 'aktif', coalesce(v_lama.aktif, true));
+  IF v_ada AND v_lama.peran = 'pemilik' AND v_lama.aktif AND NOT (v_baru.peran = 'pemilik' AND v_baru.aktif) THEN
+    -- the other owners' user rows: a concurrent simpan_pengguna switching one of them off is waited for,
+    -- and the check below (a new statement) then sees its commit
+    PERFORM 1 FROM pengguna p
+     WHERE p.uid IN (SELECT k.pengguna_uid FROM keanggotaan_toko k
+                      WHERE k.toko_id = v_toko AND k.peran = 'pemilik' AND k.aktif AND k.pengguna_uid <> v_uid)
+     ORDER BY p.uid FOR SHARE;
+  END IF;
   IF v_ada AND v_lama.peran = 'pemilik' AND v_lama.aktif AND NOT (v_baru.peran = 'pemilik' AND v_baru.aktif)
      AND NOT EXISTS (SELECT 1 FROM keanggotaan_toko k JOIN pengguna p ON p.uid = k.pengguna_uid AND p.aktif
                       WHERE k.toko_id = v_toko AND k.peran = 'pemilik' AND k.aktif AND k.pengguna_uid <> v_uid) THEN
@@ -298,20 +315,61 @@ END $$;
 
 -- Users: simpan_pengguna (P, SV) -------------------------------------------------------------------------
 -- Payload {versi, uid, nama, aktif}, sent by the server function after it created the Auth account
--- (7.4). A uid starting 'tautan:' is refused (it names count links, 7.6). Switching off the last active
--- pemilik of any store -> PEMILIK_TERAKHIR ([Builder decision] not in the 4.5 row, which lists no extra
--- code; it is ubah_keanggotaan's code for the same rule, and no listed code says it).
+-- (7.4). A uid holding ':' is refused MUATAN_TIDAK_VALID {kolom: 'uid'} (4.9: a count link 'tautan:<id>'
+-- is never a user, nor a user a link). Switching off the last active pemilik of any store ->
+-- PEMILIK_TERAKHIR {pengguna_uid, toko_id} (listed in the 4.5 row since rev 3.5, decision 165; the same
+-- code ubah_keanggotaan gives for the rule).
+-- Builder decisions:
+--   * Users are global rows, so a pemilik of one store may change an existing user only when that user
+--     has a membership (active or not) in the envelope store and the caller is pemilik of EVERY store
+--     where the user holds an active membership; else BUKAN_ANGGOTA {pengguna_uid}. A new uid (the server
+--     function's first call, before ubah_keanggotaan) and the caller's own row are not limited.
+--   * Switching a user off takes the store lock of every store where the user is an active pemilik, in
+--     ascending id, before the user's row lock (4.3 lock order); the PEMILIK_TERAKHIR check runs after
+--     them, so two owners switching each other off at once cannot both pass (one waits, then sees the
+--     other's commit). ubah_keanggotaan takes the same store lock.
+--   * The set of those stores is read before the locks, so it is read again after the user's row lock;
+--     a store found only then (the user became pemilik there meanwhile) fails the call with 40001,
+--     unlogged, and the device resends. ubah_keanggotaan takes the target's and the other owners' user rows
+--     FOR SHARE after its store lock, so once this call holds the row the set cannot grow, and an owner
+--     stepping down in a store this call did not lock waits for it and then sees the user switched off.
+--   * The audit row carries toko_id NULL (a global row) and the envelope store inside (sesudah.toko_id).
 CREATE OR REPLACE FUNCTION _aksi_simpan_pengguna(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
-  v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
-  v_uid text; v_lama pengguna; v_baru pengguna; v_ada boolean; v_toko uuid;
+  v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz; v_toko_amplop uuid := (ctx ->> 'toko_id')::uuid;
+  v_uid text; v_lama pengguna; v_baru pengguna; v_ada boolean; v_toko uuid; v_terkunci uuid[] := '{}';
 BEGIN
   PERFORM _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
   v_uid := _m_teks(m, 'uid', true, 'uid', 128);
-  IF v_uid LIKE 'tautan:%' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'uid')); END IF;
+  IF strpos(v_uid, ':') > 0 THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'uid')); END IF;
+  PERFORM _m_bool(m, 'aktif', 'aktif', NULL);
+  -- the store locks first (4.3), when the call may switch the user off
+  IF m -> 'aktif' = 'false'::jsonb THEN
+    FOR v_toko IN SELECT k.toko_id FROM keanggotaan_toko k
+                   WHERE k.pengguna_uid = v_uid AND k.peran = 'pemilik' AND k.aktif ORDER BY k.toko_id LOOP
+      PERFORM _kunci_toko(v_toko);
+      v_terkunci := v_terkunci || v_toko;
+    END LOOP;
+  END IF;
   SELECT * INTO v_lama FROM pengguna WHERE uid = v_uid FOR UPDATE;
   v_ada := FOUND;
+  -- the set was read before the locks: a store where the user became pemilik meanwhile is not locked, so
+  -- the call fails with 40001 and the device resends (ubah_keanggotaan takes this user row FOR SHARE, so
+  -- the set cannot grow any more once the row lock is held)
+  IF m -> 'aktif' = 'false'::jsonb AND EXISTS (
+       SELECT 1 FROM keanggotaan_toko k WHERE k.pengguna_uid = v_uid AND k.peran = 'pemilik' AND k.aktif
+          AND NOT (k.toko_id = ANY (v_terkunci))) THEN
+    RAISE EXCEPTION USING ERRCODE = 'serialization_failure',
+      MESSAGE = 'could not serialize access: the user became pemilik of another store';
+  END IF;
+  IF v_ada AND v_uid <> ctx ->> 'uid' THEN
+    IF NOT EXISTS (SELECT 1 FROM keanggotaan_toko k WHERE k.pengguna_uid = v_uid AND k.toko_id = v_toko_amplop)
+       OR EXISTS (SELECT 1 FROM keanggotaan_toko k WHERE k.pengguna_uid = v_uid AND k.aktif
+                     AND _peran_di(ctx ->> 'uid', k.toko_id) IS DISTINCT FROM 'pemilik') THEN
+      PERFORM _tolak('BUKAN_ANGGOTA', jsonb_build_object('pengguna_uid', v_uid));
+    END IF;
+  END IF;
   v_baru := v_lama; v_baru.uid := v_uid;
   v_baru.nama := coalesce(_m_teks(m, 'nama', NOT v_ada, 'nama', 60), v_lama.nama);
   v_baru.aktif := _m_bool(m, 'aktif', 'aktif', coalesce(v_lama.aktif, true));
@@ -320,16 +378,16 @@ BEGIN
      WHERE k.pengguna_uid = v_uid AND k.peran = 'pemilik' AND k.aktif
        AND NOT EXISTS (SELECT 1 FROM keanggotaan_toko k2 JOIN pengguna p ON p.uid = k2.pengguna_uid AND p.aktif
                         WHERE k2.toko_id = k.toko_id AND k2.peran = 'pemilik' AND k2.aktif AND k2.pengguna_uid <> v_uid)
-     LIMIT 1;
+     ORDER BY k.toko_id LIMIT 1;
     IF FOUND THEN PERFORM _tolak('PEMILIK_TERAKHIR', jsonb_build_object('pengguna_uid', v_uid, 'toko_id', v_toko)); END IF;
   END IF;
   IF NOT v_ada THEN
     INSERT INTO pengguna (uid, nama, aktif, dibuat_pada, diubah_pada) VALUES (v_uid, v_baru.nama, v_baru.aktif, v_waktu, v_waktu)
     RETURNING * INTO v_baru;
-    PERFORM _audit(ctx, NULL, 'pengguna', v_uid, NULL, to_jsonb(v_baru));
+    PERFORM _audit(ctx, NULL, 'pengguna', v_uid, NULL, to_jsonb(v_baru) || jsonb_build_object('toko_id', v_toko_amplop));
   ELSIF (v_baru.nama, v_baru.aktif) IS DISTINCT FROM (v_lama.nama, v_lama.aktif) THEN
     UPDATE pengguna SET nama = v_baru.nama, aktif = v_baru.aktif, diubah_pada = v_waktu WHERE uid = v_uid RETURNING * INTO v_baru;
-    PERFORM _audit(ctx, NULL, 'pengguna', v_uid, to_jsonb(v_lama), to_jsonb(v_baru));
+    PERFORM _audit(ctx, NULL, 'pengguna', v_uid, to_jsonb(v_lama), to_jsonb(v_baru) || jsonb_build_object('toko_id', v_toko_amplop));
   END IF;
   RETURN jsonb_build_object('data', jsonb_build_object('pengguna', _json_baris(to_jsonb(v_baru))), 'peringatan', '[]'::jsonb);
 END $$;
@@ -339,7 +397,11 @@ END $$;
 -- (16-byte salt and 32-byte scrypt output in base64url); the PIN itself never reaches the database.
 -- Without pengguna_uid the caller sets their own PIN; another user's PIN only by a pemilik of the store
 -- (UBAH_KHUSUS_PEMILIK), for an active member of that store (BUKAN_ANGGOTA {pengguna_uid}).
--- The payload is never stored (_aksi_rahasia); the audit row says only that the PIN changed.
+-- [Builder decision] A PIN is global (it approves in every store where its user is kasir_senior or
+-- pemilik), so another user's PIN is set only by a caller who is pemilik of EVERY store where that user
+-- holds an active membership, of any role; else BUKAN_ANGGOTA {pengguna_uid}, naming no other store.
+-- The payload is never stored (_aksi_rahasia); the audit row says only that the PIN changed, with toko_id
+-- NULL (a global row) and the envelope store inside (sesudah.toko_id).
 -- The wrong-try counters are not touched: they count tries asked BY a user (2.3.5).
 CREATE OR REPLACE FUNCTION _aksi_simpan_pin(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
@@ -355,7 +417,9 @@ BEGIN
   v_tujuan := coalesce(_m_teks(m, 'pengguna_uid', false, 'pengguna_uid', 128), ctx ->> 'uid');
   IF v_tujuan <> ctx ->> 'uid' THEN
     IF v_peran <> 'pemilik' THEN PERFORM _tolak('UBAH_KHUSUS_PEMILIK', jsonb_build_object('kolom', 'pengguna_uid')); END IF;
-    IF _peran_di(v_tujuan, v_toko) IS NULL THEN
+    IF _peran_di(v_tujuan, v_toko) IS NULL
+       OR EXISTS (SELECT 1 FROM keanggotaan_toko k WHERE k.pengguna_uid = v_tujuan AND k.aktif
+                     AND _peran_di(ctx ->> 'uid', k.toko_id) IS DISTINCT FROM 'pemilik') THEN
       PERFORM _tolak('BUKAN_ANGGOTA', jsonb_build_object('pengguna_uid', v_tujuan));
     END IF;
   END IF;
@@ -368,7 +432,7 @@ BEGIN
     VALUES (v_tujuan, v_hash, 0, NULL, v_waktu);
   END IF;
   PERFORM _audit(ctx, NULL, 'rahasia_pengguna', v_tujuan, NULL,
-    jsonb_build_object('pin_diubah', true, 'pin_baru', NOT v_ada, 'oleh', ctx ->> 'uid'));
+    jsonb_build_object('pin_diubah', true, 'pin_baru', NOT v_ada, 'oleh', ctx ->> 'uid', 'toko_id', v_toko));
   RETURN jsonb_build_object('data', jsonb_build_object('pengguna_uid', v_tujuan, 'diubah_pada', _iso(v_waktu)),
                             'peringatan', '[]'::jsonb);
 END $$;
@@ -385,15 +449,19 @@ END $$;
 --     store, else BUKAN_ANGGOTA {pengguna_uid} and nothing is counted: an approver's PIN is tried only at
 --     that store's till, and the function gives no verdict on a refusal (no cross-store PIN oracle).
 --   * A right try resets the count only when every wrong try of the current run was on that same
---     tujuan_uid (read from the asker's latest audit rows of this action). So a PIN the asker knows (their
---     own, or one seen over a shoulder) cannot clear wrong guesses at someone else's PIN, while an
---     approver who mistyped and then typed it right clears the count as before.
+--     tujuan_uid. So a PIN the asker knows (their own, or one seen over a shoulder) cannot clear wrong
+--     guesses at someone else's PIN, while an approver who mistyped and then typed it right clears the
+--     count as before. The run's target is carried forward in each try's audit row (sesudah.tujuan_run:
+--     the one target of the run, '*' when it was mixed, null when no run is open) with a per-asker number
+--     (sesudah.urut), both written under the asker's row lock (FOR UPDATE on rahasia_pengguna). The latest
+--     row is the one with the highest urut, so the run follows the order the lock serialized the tries
+--     in, never the transaction start time (waktu) of a try that waited.
 --   * The audit rows of rahasia_pengguna carry toko_id NULL, as simpan_pin's do (4.3: global rows).
 CREATE OR REPLACE FUNCTION _aksi_catat_coba_pin(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz; v_uid text := ctx ->> 'uid';
   v_ok boolean; v_tujuan text; v_lama rahasia_pengguna; v_ada boolean;
-  v_salah int; v_sampai timestamptz; v_sama boolean;
+  v_salah int; v_sampai timestamptz; v_akhir jsonb; v_urut bigint; v_run text;
 BEGIN
   PERFORM _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
@@ -411,18 +479,19 @@ BEGIN
       'salah_berturut', v_lama.salah_berturut), 'peringatan', '[]'::jsonb);
   END IF;
   v_salah := coalesce(v_lama.salah_berturut, 0); v_sampai := NULL;
+  -- the asker's latest counted try (read under the row lock above, so every earlier try has committed)
+  SELECT x.sesudah INTO v_akhir FROM log_audit x
+   WHERE x.toko_id IS NULL AND x.tabel = 'rahasia_pengguna' AND x.rekaman_id = v_uid AND x.aksi = 'catat_coba_pin'
+   ORDER BY coalesce((x.sesudah ->> 'urut')::bigint, 0) DESC, x.waktu DESC LIMIT 1;
+  v_urut := coalesce((v_akhir ->> 'urut')::bigint, 0) + 1;
+  -- the open run's target; a count without a known target (an older row) is mixed
+  v_run := CASE WHEN v_salah > 0 THEN coalesce(v_akhir ->> 'tujuan_run', '*') END;
   IF v_ok THEN
-    IF v_salah > 0 THEN
-      SELECT bool_and(a.sesudah ->> 'tujuan_uid' = v_tujuan) INTO v_sama
-        FROM (SELECT x.sesudah FROM log_audit x
-               WHERE x.toko_id IS NULL AND x.tabel = 'rahasia_pengguna' AND x.rekaman_id = v_uid
-                 AND x.aksi = 'catat_coba_pin' AND x.sesudah ->> 'berhasil' = 'false'
-               ORDER BY x.waktu DESC LIMIT v_salah) a;
-      IF coalesce(v_sama, true) THEN v_salah := 0; END IF;
-    END IF;
+    IF v_salah > 0 AND v_run = v_tujuan THEN v_salah := 0; v_run := NULL; END IF;
   ELSE
     v_salah := v_salah + 1;
-    IF v_salah >= 5 THEN v_sampai := v_waktu + interval '15 minutes'; v_salah := 0; END IF;
+    v_run := CASE WHEN v_run IS NULL OR v_run = v_tujuan THEN v_tujuan ELSE '*' END;
+    IF v_salah >= 5 THEN v_sampai := v_waktu + interval '15 minutes'; v_salah := 0; v_run := NULL; END IF;
   END IF;
   IF v_ada THEN
     IF (v_lama.salah_berturut, v_lama.terkunci_sampai) IS DISTINCT FROM (v_salah, v_sampai) THEN
@@ -436,7 +505,7 @@ BEGIN
   PERFORM _audit(ctx, NULL, 'rahasia_pengguna', v_uid,
     CASE WHEN v_ada THEN jsonb_build_object('salah_berturut', v_lama.salah_berturut, 'terkunci_sampai', v_lama.terkunci_sampai) END,
     jsonb_build_object('berhasil', v_ok, 'tujuan_uid', v_tujuan, 'toko_id', ctx ->> 'toko_id', 'salah_berturut', v_salah,
-                       'terkunci_sampai', v_sampai));
+                       'terkunci_sampai', v_sampai, 'urut', v_urut, 'tujuan_run', v_run));
   RETURN jsonb_build_object('data', jsonb_build_object('terkunci', v_sampai IS NOT NULL, 'terkunci_sampai', _iso(v_sampai),
     'salah_berturut', v_salah), 'peringatan', '[]'::jsonb);
 END $$;
@@ -693,10 +762,17 @@ END $$;
 --     empty too. Kategori keeps the spelling already stored for it (without case); Satuan values are
 --     stored in lower case (the database's spelling, 2.3.9).
 --   * A new item needs at least one Satuan & Harga row in the same call (a part is complete on its own).
---   * Locks (4.3, 4.6 step 2, 4.7 lock order 2a): right after the payload checks, every store the caller
---     is pemilik of, in ascending id (the only stores the call may write), then the global supplier lock
---     (7103, 0); every check that reads the database runs after them, so two imports of one new code
---     cannot both find it absent.
+--   * Locks (4.3, 4.6 step 2, 4.7 lock order 2a): right after the payload checks, the store lock of EVERY
+--     active store in ascending id, whatever the caller's role there (as simpan_supplier / impor_supplier:
+--     a code is global, so a new code must not appear in a store the import did not lock), then the
+--     global supplier lock (7103, 0); every check that reads the database runs after them, so two imports
+--     of one new code, or an import and simpan_barang on the other store, cannot both find it absent.
+--   * Backstop: the apply loops re-read each item FOR UPDATE; an item that exists now but did not at the
+--     check (or another one, or one of another store or of a store the caller does not own) refuses the
+--     whole call IMPOR_ADA_GALAT with that row (column E, TOKO_TIDAK_BOLEH_BERUBAH, "berubah selama
+--     impor"), never an update of what the checks did not see.
+--   * Every price row added is logged per store (_audit tabel 'harga', rekaman_id the request id, sesudah
+--     [{id, satuan_jual_id, barang_id, tingkat, harga, harga_lama}]), as ubah_harga logs its rows.
 --   * Whole-number cells (Harga D-F, Stok minimum J) take digits only in a text cell (_desimal_teks): a
 --     '.' or ',' is a row error, never a thousands separator read as a decimal one. Isi (C) and the
 --     measurements (G, I) take a decimal comma or point; a text Isi shaped like a thousands group
@@ -721,6 +797,7 @@ DECLARE
   v_sup uuid; v_pindah jsonb := '[]'::jsonb; v_t barang_toqoo; v_nama text;
   v_barang_baru int := 0; v_barang_diubah int := 0; v_satuan_baru int := 0; v_harga_baru int := 0;
   v_isi numeric; v_dasar text; v_contoh text; v_lembar text; v_belum jsonb := '[]'::jsonb; v_pemilik uuid[];
+  v_ketemu boolean; v_harap uuid; v_hid uuid; v_harga_log jsonb := '{}'::jsonb;
 BEGIN
   PERFORM _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
@@ -728,23 +805,25 @@ BEGIN
   v_barang := coalesce(m -> 'barang', '[]'::jsonb);
   v_sh := coalesce(m -> 'satuan_harga', '[]'::jsonb);
   v_toqoo := coalesce(m -> 'toqoo', '[]'::jsonb);
-  FOR v_lembar, v_p IN VALUES ('barang', v_barang), ('satuan_harga', v_sh), ('toqoo', v_toqoo) LOOP
+  -- a known cell holding an object or an array refuses the call; other keys, of any type, are ignored (4.3)
+  FOR v_lembar, v_p, v_ids IN VALUES ('barang', v_barang, '{a,b,c,d,e,f,g,h,i,j,k,l,m}'::text[]),
+      ('satuan_harga', v_sh, '{a,b,c,d,e,f,g,h}'::text[]), ('toqoo', v_toqoo, '{kode_toqoo,nama_toqoo}'::text[]) LOOP
     IF jsonb_typeof(v_p) <> 'array' OR EXISTS (
          SELECT 1 FROM jsonb_array_elements(v_p) e
           WHERE jsonb_typeof(e) <> 'object' OR jsonb_typeof(e -> 'baris') IS DISTINCT FROM 'number'
              OR (e ->> 'baris')::numeric <> trunc((e ->> 'baris')::numeric) OR (e ->> 'baris')::numeric NOT BETWEEN 1 AND 1000000
-             OR EXISTS (SELECT 1 FROM jsonb_each(e) c WHERE jsonb_typeof(c.value) IN ('object', 'array'))) THEN
+             OR EXISTS (SELECT 1 FROM jsonb_each(e) c WHERE c.key = ANY (v_ids) AND jsonb_typeof(c.value) IN ('object', 'array'))) THEN
       PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', v_lembar));
     END IF;
   END LOOP;
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_sh) e WHERE e ? 'g') THEN
     PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'satuan_harga.g'));
   END IF;
-  -- the locks, before any read of the tables
+  -- the locks, before any read of the tables: every active store (ascending), then the supplier list
+  FOR v_toko_b IN SELECT t.id FROM toko t WHERE t.aktif ORDER BY t.id LOOP PERFORM _kunci_toko(v_toko_b); END LOOP;
+  PERFORM _kunci_supplier();
   SELECT coalesce(array_agg(k.toko_id ORDER BY k.toko_id), '{}') INTO v_pemilik
     FROM keanggotaan_toko k WHERE k.pengguna_uid = v_uid AND _peran_di(v_uid, k.toko_id) = 'pemilik';
-  FOREACH v_toko_b IN ARRAY v_pemilik LOOP PERFORM _kunci_toko(v_toko_b); END LOOP;
-  PERFORM _kunci_supplier();
 
   -- 1. sheet Barang
   FOR r IN SELECT e FROM jsonb_array_elements(v_barang) e LOOP
@@ -924,6 +1003,7 @@ BEGIN
     END IF;
     v_ada_sh := v_ada_sh || v_kunci;
     v_shp := v_shp || jsonb_build_array(jsonb_build_object('baris', v_baris, 'kunci', v_kunci, 'satuan', lower(v_b),
+      'barang_id', v_p ->> 'id',
       'isi', v_isi, 'standar', _desimal_teks(r -> 'd', 0, 0, 9000000000000),
       'tukang', _desimal_teks(r -> 'e', 0, 0, 9000000000000), 'langganan', _desimal_teks(r -> 'f', 0, 0, 9000000000000)));
   END LOOP;
@@ -958,7 +1038,14 @@ BEGIN
       END IF;
     END IF;
     SELECT * INTO v_lama FROM barang WHERE kode_kunci = v_kunci FOR UPDATE;
-    IF NOT FOUND THEN
+    v_ketemu := FOUND;
+    IF v_ketemu IS DISTINCT FROM (v_p ->> 'id' IS NOT NULL)
+       OR (v_ketemu AND (v_lama.id IS DISTINCT FROM (v_p ->> 'id')::uuid OR v_lama.toko_id IS DISTINCT FROM (v_p ->> 'toko_id')::uuid
+                         OR NOT (v_lama.toko_id = ANY (v_pemilik)))) THEN
+      PERFORM _tolak('IMPOR_ADA_GALAT', jsonb_build_object('baris', jsonb_build_array(
+        _galat_baris('Barang', (v_p ->> 'baris')::int, 'E', 'TOKO_TIDAK_BOLEH_BERUBAH', 'berubah selama impor'))));
+    END IF;
+    IF NOT v_ketemu THEN
       v_baru.id := gen_random_uuid(); v_baru.toko_id := (v_p ->> 'toko_id')::uuid;
       v_baru.kode := v_p ->> 'kode'; v_baru.kode_kunci := v_kunci; v_baru.nama := v_p ->> 'nama';
       v_baru.kategori := v_p ->> 'kategori'; v_baru.satuan_dasar := v_p ->> 'satuan_dasar';
@@ -1006,7 +1093,13 @@ BEGIN
 
   -- units and prices (items of the file and items only in the database)
   FOR v_q IN SELECT z FROM jsonb_array_elements(v_shp) z ORDER BY (z ->> 'baris')::int LOOP
-    SELECT * INTO v_lama FROM barang WHERE kode_kunci = v_q ->> 'kunci';
+    -- the item the checks saw (an item of the file: the row just written), else refused (backstop)
+    v_harap := coalesce((v_brg -> (v_q ->> 'kunci') ->> 'id')::uuid, (v_q ->> 'barang_id')::uuid);
+    SELECT * INTO v_lama FROM barang WHERE kode_kunci = v_q ->> 'kunci' FOR UPDATE;
+    IF NOT FOUND OR v_lama.id IS DISTINCT FROM v_harap OR NOT (v_lama.toko_id = ANY (v_pemilik)) THEN
+      PERFORM _tolak('IMPOR_ADA_GALAT', jsonb_build_object('baris', jsonb_build_array(
+        _galat_baris('Satuan & Harga', (v_q ->> 'baris')::int, 'A', 'TOKO_TIDAK_BOLEH_BERUBAH', 'berubah selama impor'))));
+    END IF;
     SELECT * INTO v_s FROM satuan_jual s WHERE s.barang_id = v_lama.id AND s.satuan = v_q ->> 'satuan' FOR UPDATE;
     IF NOT FOUND THEN
       INSERT INTO satuan_jual (id, barang_id, toko_id, satuan, isi, kode_satuan_djp, urutan, aktif, dibuat_pada, diubah_pada, diubah_oleh)
@@ -1027,11 +1120,21 @@ BEGIN
       SELECT * INTO v_kini FROM harga WHERE satuan_jual_id = v_s.id AND tingkat = v_tingkat AND dibuat_pada <= v_waktu
        ORDER BY dibuat_pada DESC LIMIT 1;
       IF NOT FOUND OR v_kini.harga IS DISTINCT FROM v_harga THEN
+        v_hid := gen_random_uuid();                                   -- v_kini is all NULL when no price was found
         INSERT INTO harga (id, satuan_jual_id, barang_id, toko_id, tingkat, harga, sumber, batch_impor, dibuat_pada, dibuat_oleh)
-        VALUES (gen_random_uuid(), v_s.id, v_lama.id, v_lama.toko_id, v_tingkat, v_harga, 'impor', v_batch, v_waktu, v_uid);
+        VALUES (v_hid, v_s.id, v_lama.id, v_lama.toko_id, v_tingkat, v_harga, 'impor', v_batch, v_waktu, v_uid);
+        v_harga_log := jsonb_set(v_harga_log, ARRAY[v_lama.toko_id::text],
+          coalesce(v_harga_log -> (v_lama.toko_id::text), '[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+            'id', v_hid, 'satuan_jual_id', v_s.id, 'barang_id', v_lama.id, 'tingkat', v_tingkat, 'harga', v_harga,
+            'harga_lama', v_kini.harga)));
         v_harga_baru := v_harga_baru + 1;
       END IF;
     END LOOP;
+  END LOOP;
+
+  -- the price rows, one audit row per store (as ubah_harga)
+  FOR v_x, v_q IN SELECT q.key, q.value FROM jsonb_each(v_harga_log) q ORDER BY q.key LOOP
+    PERFORM _audit(ctx, v_x::uuid, 'harga', ctx ->> 'permintaan_id', NULL, v_q);
   END LOOP;
 
   -- the existing items of the file, after their units; their Toqoo IDs; units missing from the file
@@ -1106,6 +1209,14 @@ $$;
 -- Payload {versi, pelanggan: {id | null, kode, nama, telepon, alamat, jenis, orang_badan, jenis_identitas,
 -- nomor_identitas, jenis_nota_biasa, terima_komisi, catatan_kasir, aktif}}. Any selling role may create
 -- or edit a customer; only pemilik may change terima_komisi (UBAH_KHUSUS_PEMILIK). Umum is never edited.
+-- [Builder decision] The tax identity of an existing commission or faktur customer (stored or new
+-- terima_komisi true, or stored or new jenis_nota_biasa faktur_pajak) is owner-only too: a non-pemilik
+-- changing its jenis_identitas, nomor_identitas, nama or orang_badan is UBAH_KHUSUS_PEMILIK {kolom}, so the
+-- commission payee or the faktur buyer cannot be moved to another NPWP/NIK without the owner. Moving an
+-- existing customer off faktur_pajak is owner-only too (UBAH_KHUSUS_PEMILIK {kolom: 'jenis_nota_biasa'}),
+-- as terima_komisi is, so the rule cannot be passed by switching to eceran, changing the identity, and
+-- switching back. Switching an eceran customer to faktur_pajak, and creating a customer, stay open to every
+-- selling role.
 -- Codes (the 4.5 row): KODE_SUDAH_DIPAKAI, IDENTITAS_TIDAK_VALID (a number without its type, a bad
 -- NPWP/NIK, terima_komisi without a 16-digit NPWP/NIK, or jenis_nota_biasa faktur_pajak without a 16-digit
 -- NPWP/NIK {kolom: 'nomor_identitas', sebab: 'faktur_pajak'} or without an address {kolom: 'alamat',
@@ -1157,6 +1268,18 @@ BEGIN
   v_baru.aktif := _m_bool(p, 'aktif', 'pelanggan.aktif', v_baru.aktif);
   IF v_baru.terima_komisi IS DISTINCT FROM coalesce(v_lama.terima_komisi, false) AND v_peran <> 'pemilik' THEN
     PERFORM _tolak('UBAH_KHUSUS_PEMILIK', jsonb_build_object('kolom', 'terima_komisi'));
+  END IF;
+  IF v_ada AND v_peran <> 'pemilik' AND v_lama.jenis_nota_biasa = 'faktur_pajak' AND v_baru.jenis_nota_biasa <> 'faktur_pajak' THEN
+    PERFORM _tolak('UBAH_KHUSUS_PEMILIK', jsonb_build_object('kolom', 'jenis_nota_biasa'));
+  END IF;
+  IF v_ada AND v_peran <> 'pemilik'
+     AND (v_lama.terima_komisi OR v_baru.terima_komisi
+          OR v_lama.jenis_nota_biasa = 'faktur_pajak' OR v_baru.jenis_nota_biasa = 'faktur_pajak') THEN
+    FOREACH v_kode IN ARRAY ARRAY['jenis_identitas', 'nomor_identitas', 'nama', 'orang_badan'] LOOP
+      IF to_jsonb(v_baru) -> v_kode IS DISTINCT FROM to_jsonb(v_lama) -> v_kode THEN
+        PERFORM _tolak('UBAH_KHUSUS_PEMILIK', jsonb_build_object('kolom', v_kode));
+      END IF;
+    END LOOP;
   END IF;
   IF v_baru.nomor_identitas IS NOT NULL AND v_baru.jenis_identitas IS NULL THEN
     PERFORM _tolak('IDENTITAS_TIDAK_VALID', jsonb_build_object('kolom', 'jenis_identitas'));
@@ -1230,14 +1353,106 @@ BEGIN
   RETURN jsonb_build_object('data', jsonb_build_object('syarat', _json_baris(to_jsonb(v_baru))), 'peringatan', '[]'::jsonb);
 END $$;
 
+-- One Pelanggan row of the file merged onto a stored customer (p_lama, all NULL for a new code): the
+-- columns A-I and R by the rules below, the row errors of those cells, and the faktur/komisi downgrade.
+-- Returns {baru: <pelanggan row>, galat: [...], turun: [...]}. Shared by both steps of impor_pelanggan.
+CREATE OR REPLACE FUNCTION _impor_pelanggan_gabung(r jsonb, p_lama pelanggan, p_baris int) RETURNS jsonb
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  v_ada boolean := p_lama.id IS NOT NULL; v_baru pelanggan := p_lama; v_s text := _sel(r, 's');
+  v_galat jsonb := '[]'::jsonb; v_turun jsonb := '[]'::jsonb;
+  v_jenis text; v_ob text; v_ji text; v_jn text; v_tk boolean;
+BEGIN
+  IF NOT v_ada THEN
+    v_baru.kode := v_s; v_baru.kode_kunci := lower(v_s); v_baru.jenis_nota_biasa := 'eceran'; v_baru.terima_komisi := false;
+  END IF;
+  -- A nama, B telepon, C alamat
+  IF _sel(r, 'a') IS NULL AND NOT v_ada OR char_length(_sel(r, 'a')) > 100 THEN
+    v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', p_baris, 'A', 'BARIS_TIDAK_VALID', 'Nama'));
+  END IF;
+  v_baru.nama := coalesce(_sel(r, 'a'), v_baru.nama);
+  IF jsonb_typeof(r -> 'b') = 'number' THEN
+    v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', p_baris, 'B', 'BARIS_TIDAK_VALID', 'Telepon tersimpan sebagai angka'));
+  ELSIF char_length(_sel(r, 'b')) > 40 THEN
+    v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', p_baris, 'B', 'BARIS_TIDAK_VALID', 'Telepon'));
+  END IF;
+  v_baru.telepon := coalesce(_sel(r, 'b'), v_baru.telepon);
+  IF char_length(_sel(r, 'c')) > 250 THEN
+    v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', p_baris, 'C', 'BARIS_TIDAK_VALID', 'Alamat'));
+  END IF;
+  v_baru.alamat := coalesce(_sel(r, 'c'), v_baru.alamat);
+  -- D jenis, E orang/badan, F jenis identitas, G nomor, H jenis nota, I komisi (list values without case)
+  v_jenis := CASE lower(_sel(r, 'd')) WHEN 'langganan' THEN 'langganan' WHEN 'tukang' THEN 'tukang'
+               WHEN 'kontraktor' THEN 'kontraktor' WHEN 'internal' THEN 'internal' END;
+  IF (_sel(r, 'd') IS NOT NULL AND v_jenis IS NULL) OR (_sel(r, 'd') IS NULL AND NOT v_ada) THEN
+    v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', p_baris, 'D', 'BARIS_TIDAK_VALID', 'Jenis'));
+  END IF;
+  v_baru.jenis := coalesce(v_jenis, v_baru.jenis);
+  v_ob := CASE lower(regexp_replace(coalesce(_sel(r, 'e'), ''), '[\s_]+', ' ', 'g'))
+            WHEN 'orang pribadi' THEN 'orang_pribadi' WHEN 'badan' THEN 'badan' END;
+  IF (_sel(r, 'e') IS NOT NULL AND v_ob IS NULL) OR (_sel(r, 'e') IS NULL AND NOT v_ada) THEN
+    v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', p_baris, 'E', 'BARIS_TIDAK_VALID', 'Orang/Badan'));
+  END IF;
+  v_baru.orang_badan := coalesce(v_ob, v_baru.orang_badan);
+  v_ji := CASE lower(_sel(r, 'f')) WHEN 'npwp' THEN 'npwp' WHEN 'nik' THEN 'nik' WHEN 'paspor' THEN 'paspor' WHEN 'lainnya' THEN 'lainnya' END;
+  IF _sel(r, 'f') IS NOT NULL AND v_ji IS NULL THEN
+    v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', p_baris, 'F', 'BARIS_TIDAK_VALID', 'Jenis identitas'));
+  END IF;
+  v_baru.jenis_identitas := coalesce(v_ji, v_baru.jenis_identitas);
+  IF jsonb_typeof(r -> 'g') = 'number' THEN
+    v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', p_baris, 'G', 'IDENTITAS_TIDAK_VALID', 'tersimpan sebagai angka'));
+  END IF;
+  v_baru.nomor_identitas := coalesce(_sel(r, 'g'), v_baru.nomor_identitas);
+  IF v_baru.nomor_identitas IS NOT NULL AND (v_baru.jenis_identitas IS NULL
+       OR (v_baru.jenis_identitas IN ('npwp', 'nik') AND v_baru.nomor_identitas !~ '^[0-9]{16}$')
+       OR char_length(v_baru.nomor_identitas) > 40) THEN
+    v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', p_baris, 'G', 'IDENTITAS_TIDAK_VALID'));
+  END IF;
+  v_jn := CASE lower(regexp_replace(coalesce(_sel(r, 'h'), ''), '[\s_]+', ' ', 'g'))
+            WHEN 'eceran' THEN 'eceran' WHEN 'faktur pajak' THEN 'faktur_pajak' END;
+  IF _sel(r, 'h') IS NOT NULL AND v_jn IS NULL THEN
+    v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', p_baris, 'H', 'BARIS_TIDAK_VALID', 'Jenis nota biasa'));
+  END IF;
+  v_baru.jenis_nota_biasa := coalesce(v_jn, v_baru.jenis_nota_biasa);
+  v_tk := _ya_tidak(_sel(r, 'i'));
+  IF _sel(r, 'i') IS NOT NULL AND v_tk IS NULL THEN
+    v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', p_baris, 'I', 'BARIS_TIDAK_VALID', 'Ya atau Tidak'));
+  END IF;
+  v_baru.terima_komisi := coalesce(v_tk, v_baru.terima_komisi);
+  IF char_length(_sel(r, 'r')) > 200 THEN
+    v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', p_baris, 'R', 'BARIS_TIDAK_VALID', 'Catatan kasir'));
+  END IF;
+  v_baru.catatan_kasir := coalesce(_sel(r, 'r'), v_baru.catatan_kasir);
+  -- the downgrade (templates note: the copy sent without identity numbers)
+  IF v_baru.jenis_nota_biasa = 'faktur_pajak'
+     AND NOT (_id16(v_baru.jenis_identitas, v_baru.nomor_identitas) AND coalesce(btrim(v_baru.alamat), '') <> '') THEN
+    v_baru.jenis_nota_biasa := 'eceran';
+    v_turun := v_turun || jsonb_build_array(jsonb_build_object('baris', p_baris, 'kode', v_s, 'kolom', 'H',
+                                                               'dari', 'faktur_pajak', 'ke', 'eceran'));
+  END IF;
+  IF v_baru.terima_komisi AND NOT _id16(v_baru.jenis_identitas, v_baru.nomor_identitas) THEN
+    v_baru.terima_komisi := false;
+    v_turun := v_turun || jsonb_build_array(jsonb_build_object('baris', p_baris, 'kode', v_s, 'kolom', 'I',
+                                                               'dari', true, 'ke', false));
+  END IF;
+  RETURN jsonb_build_object('baru', to_jsonb(v_baru), 'galat', v_galat, 'turun', v_turun);
+END $$;
+
 -- Pelanggan: impor_pelanggan (P, D) ----------------------------------------------------------------------
 -- Payload {versi, batch_impor, pelanggan: [{baris, a..s}]}: sheet Pelanggan A-S of templat-pelanggan
 -- version 4. A row with key t (Nama di Toqoo, version 3 and earlier) refuses the whole call
 -- MUATAN_TIDAK_VALID {kolom: 'pelanggan.t'}, as 10.2 (impor.test.ts) asks ("a pelanggan row with key t
 -- likewise", next to satuan_harga.g): rev 3.4 customers carry no Toqoo name, and the web app drops an
 -- older file's column T before sending (4.5), so a t key means a stale parser. Other unknown keys (a
--- formula column) are ignored (4.3). Every store the caller is pemilik of is locked, in ascending id,
--- right after the payload checks (4.3), so the checks and the writes see one state.
+-- formula column), of any type, are ignored (4.3); a known cell holding an object or an array refuses
+-- the call MUATAN_TIDAK_VALID {kolom: 'pelanggan'}. Every store the caller is pemilik of is locked, in
+-- ascending id, right after the payload checks (4.3), so the terms checks and writes see one state.
+-- Customers are global rows that simpan_pelanggan (any selling role) edits under a row lock only, without
+-- a store lock: step 1 checks every row against the stored customer without a lock, and step 2 locks
+-- each customer (SELECT ... FOR UPDATE by kode_kunci) and merges the file row's cells onto the row as it
+-- is then, with the faktur/komisi downgrade worked out again, so an edit committed in between is kept
+-- (never overwritten by the step-1 snapshot). A row that no longer passes after that merge refuses the
+-- call IMPOR_ADA_GALAT; a code created in between is updated, not inserted twice.
 -- Rules (4.5 "Imports"): blank rows skipped; CONTOH rows refused (S or A starts with CONTOH, R holds the
 -- marker); S is the key (trimmed, without case; twice in the file -> KODE_SUDAH_DIPAKAI); an empty cell
 -- keeps the stored value (on insert: the template default); after the merge a faktur or komisi customer
@@ -1256,7 +1471,7 @@ DECLARE
   v_daftar jsonb; r jsonb; v_baris int; v_galat jsonb := '[]'::jsonb; v_peringatan jsonb := '[]'::jsonb;
   v_rencana jsonb := '[]'::jsonb; v_kunci_dilihat text[] := '{}';
   v_s text; v_kunci text; v_lama pelanggan; v_baru pelanggan; v_ada boolean; v_contoh text; v_x text;
-  v_jenis text; v_ob text; v_ji text; v_jn text; v_tk boolean; v_turun jsonb := '[]'::jsonb;
+  v_turun jsonb := '[]'::jsonb; v_g jsonb;
   v_rp jsonb; v_toko_s uuid; v_kode_toko text; v_kolom text[]; v_st syarat_pelanggan_toko; v_sb syarat_pelanggan_toko;
   v_baru_n int := 0; v_ubah_n int := 0; v_syarat_baru int := 0; v_syarat_ubah int := 0;
   v_tingkat text; v_tb boolean; v_lim numeric; v_lama_h numeric; v_ok boolean;
@@ -1269,7 +1484,9 @@ BEGIN
        SELECT 1 FROM jsonb_array_elements(v_daftar) e
         WHERE jsonb_typeof(e) <> 'object' OR jsonb_typeof(e -> 'baris') IS DISTINCT FROM 'number'
            OR (e ->> 'baris')::numeric <> trunc((e ->> 'baris')::numeric) OR (e ->> 'baris')::numeric NOT BETWEEN 1 AND 1000000
-           OR EXISTS (SELECT 1 FROM jsonb_each(e) c WHERE jsonb_typeof(c.value) IN ('object', 'array'))) THEN
+           OR EXISTS (SELECT 1 FROM jsonb_each(e) c
+                       WHERE c.key = ANY ('{a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s}'::text[])
+                         AND jsonb_typeof(c.value) IN ('object', 'array'))) THEN
     PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'pelanggan'));
   END IF;
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_daftar) e WHERE e ? 't') THEN
@@ -1303,81 +1520,9 @@ BEGIN
     END IF;
     v_kunci_dilihat := v_kunci_dilihat || v_kunci;
     SELECT * INTO v_lama FROM pelanggan WHERE kode_kunci = v_kunci;
-    v_ada := FOUND;
-    IF NOT v_ada THEN v_lama := NULL; END IF;
-    v_baru := v_lama;
-    IF NOT v_ada THEN
-      v_baru.kode := v_s; v_baru.kode_kunci := v_kunci; v_baru.jenis_nota_biasa := 'eceran'; v_baru.terima_komisi := false;
-    END IF;
-    -- A nama, B telepon, C alamat
-    IF _sel(r, 'a') IS NULL AND NOT v_ada OR char_length(_sel(r, 'a')) > 100 THEN
-      v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', v_baris, 'A', 'BARIS_TIDAK_VALID', 'Nama'));
-    END IF;
-    v_baru.nama := coalesce(_sel(r, 'a'), v_baru.nama);
-    IF jsonb_typeof(r -> 'b') = 'number' THEN
-      v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', v_baris, 'B', 'BARIS_TIDAK_VALID', 'Telepon tersimpan sebagai angka'));
-    ELSIF char_length(_sel(r, 'b')) > 40 THEN
-      v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', v_baris, 'B', 'BARIS_TIDAK_VALID', 'Telepon'));
-    END IF;
-    v_baru.telepon := coalesce(_sel(r, 'b'), v_baru.telepon);
-    IF char_length(_sel(r, 'c')) > 250 THEN
-      v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', v_baris, 'C', 'BARIS_TIDAK_VALID', 'Alamat'));
-    END IF;
-    v_baru.alamat := coalesce(_sel(r, 'c'), v_baru.alamat);
-    -- D jenis, E orang/badan, F jenis identitas, G nomor, H jenis nota, I komisi (list values without case)
-    v_jenis := CASE lower(_sel(r, 'd')) WHEN 'langganan' THEN 'langganan' WHEN 'tukang' THEN 'tukang'
-                 WHEN 'kontraktor' THEN 'kontraktor' WHEN 'internal' THEN 'internal' END;
-    IF (_sel(r, 'd') IS NOT NULL AND v_jenis IS NULL) OR (_sel(r, 'd') IS NULL AND NOT v_ada) THEN
-      v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', v_baris, 'D', 'BARIS_TIDAK_VALID', 'Jenis'));
-    END IF;
-    v_baru.jenis := coalesce(v_jenis, v_baru.jenis);
-    v_ob := CASE lower(regexp_replace(coalesce(_sel(r, 'e'), ''), '[\s_]+', ' ', 'g'))
-              WHEN 'orang pribadi' THEN 'orang_pribadi' WHEN 'badan' THEN 'badan' END;
-    IF (_sel(r, 'e') IS NOT NULL AND v_ob IS NULL) OR (_sel(r, 'e') IS NULL AND NOT v_ada) THEN
-      v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', v_baris, 'E', 'BARIS_TIDAK_VALID', 'Orang/Badan'));
-    END IF;
-    v_baru.orang_badan := coalesce(v_ob, v_baru.orang_badan);
-    v_ji := CASE lower(_sel(r, 'f')) WHEN 'npwp' THEN 'npwp' WHEN 'nik' THEN 'nik' WHEN 'paspor' THEN 'paspor' WHEN 'lainnya' THEN 'lainnya' END;
-    IF _sel(r, 'f') IS NOT NULL AND v_ji IS NULL THEN
-      v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', v_baris, 'F', 'BARIS_TIDAK_VALID', 'Jenis identitas'));
-    END IF;
-    v_baru.jenis_identitas := coalesce(v_ji, v_baru.jenis_identitas);
-    IF jsonb_typeof(r -> 'g') = 'number' THEN
-      v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', v_baris, 'G', 'IDENTITAS_TIDAK_VALID', 'tersimpan sebagai angka'));
-    END IF;
-    v_baru.nomor_identitas := coalesce(_sel(r, 'g'), v_baru.nomor_identitas);
-    IF v_baru.nomor_identitas IS NOT NULL AND (v_baru.jenis_identitas IS NULL
-         OR (v_baru.jenis_identitas IN ('npwp', 'nik') AND v_baru.nomor_identitas !~ '^[0-9]{16}$')
-         OR char_length(v_baru.nomor_identitas) > 40) THEN
-      v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', v_baris, 'G', 'IDENTITAS_TIDAK_VALID'));
-    END IF;
-    v_jn := CASE lower(regexp_replace(coalesce(_sel(r, 'h'), ''), '[\s_]+', ' ', 'g'))
-              WHEN 'eceran' THEN 'eceran' WHEN 'faktur pajak' THEN 'faktur_pajak' END;
-    IF _sel(r, 'h') IS NOT NULL AND v_jn IS NULL THEN
-      v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', v_baris, 'H', 'BARIS_TIDAK_VALID', 'Jenis nota biasa'));
-    END IF;
-    v_baru.jenis_nota_biasa := coalesce(v_jn, v_baru.jenis_nota_biasa);
-    v_tk := _ya_tidak(_sel(r, 'i'));
-    IF _sel(r, 'i') IS NOT NULL AND v_tk IS NULL THEN
-      v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', v_baris, 'I', 'BARIS_TIDAK_VALID', 'Ya atau Tidak'));
-    END IF;
-    v_baru.terima_komisi := coalesce(v_tk, v_baru.terima_komisi);
-    IF char_length(_sel(r, 'r')) > 200 THEN
-      v_galat := v_galat || jsonb_build_array(_galat_baris('Pelanggan', v_baris, 'R', 'BARIS_TIDAK_VALID', 'Catatan kasir'));
-    END IF;
-    v_baru.catatan_kasir := coalesce(_sel(r, 'r'), v_baru.catatan_kasir);
-    -- the downgrade (templates note: the copy sent without identity numbers)
-    IF v_baru.jenis_nota_biasa = 'faktur_pajak'
-       AND NOT (_id16(v_baru.jenis_identitas, v_baru.nomor_identitas) AND coalesce(btrim(v_baru.alamat), '') <> '') THEN
-      v_baru.jenis_nota_biasa := 'eceran';
-      v_turun := v_turun || jsonb_build_array(jsonb_build_object('baris', v_baris, 'kode', v_s, 'kolom', 'H',
-                                                                 'dari', 'faktur_pajak', 'ke', 'eceran'));
-    END IF;
-    IF v_baru.terima_komisi AND NOT _id16(v_baru.jenis_identitas, v_baru.nomor_identitas) THEN
-      v_baru.terima_komisi := false;
-      v_turun := v_turun || jsonb_build_array(jsonb_build_object('baris', v_baris, 'kode', v_s, 'kolom', 'I',
-                                                                 'dari', true, 'ke', false));
-    END IF;
+    IF NOT FOUND THEN v_lama := NULL; END IF;
+    v_g := _impor_pelanggan_gabung(r, v_lama, v_baris);
+    v_galat := v_galat || (v_g -> 'galat');
     -- terms per store
     v_rp := '[]'::jsonb;
     FOR v_kode_toko, v_kolom IN VALUES ('CV', ARRAY['j','k','l','m']), ('TOKO2', ARRAY['n','o','p','q']) LOOP
@@ -1410,8 +1555,8 @@ BEGIN
       v_rp := v_rp || jsonb_build_array(jsonb_build_object('toko_id', v_toko_s, 'tingkat_harga', v_tingkat, 'tempo_boleh', v_tb,
                                                           'limit_tempo', v_lim, 'lama_tempo_hari', v_lama_h));
     END LOOP;
-    v_rencana := v_rencana || jsonb_build_array(jsonb_build_object('baris', v_baris, 'ada', v_ada,
-      'lama', CASE WHEN v_ada THEN to_jsonb(v_lama) END, 'baru', to_jsonb(v_baru), 'syarat', v_rp));
+    v_rencana := v_rencana || jsonb_build_array(jsonb_build_object('baris', v_baris, 'kunci', v_kunci, 'baris_berkas', r,
+      'syarat', v_rp));
   END LOOP;
 
   IF jsonb_array_length(v_galat) > 0 THEN
@@ -1419,17 +1564,24 @@ BEGIN
       (SELECT jsonb_agg(g ORDER BY (g ->> 'baris')::int, g ->> 'kolom') FROM jsonb_array_elements(v_galat) g)));
   END IF;
 
-  -- 2. apply
+  -- 2. apply: each customer locked, the file row merged onto it as it is now (see the header)
   FOR v_rp IN SELECT e FROM jsonb_array_elements(v_rencana) e LOOP
-    v_baru := jsonb_populate_record(NULL::pelanggan, v_rp -> 'baru');
-    IF NOT (v_rp ->> 'ada')::boolean THEN
+    SELECT * INTO v_lama FROM pelanggan WHERE kode_kunci = v_rp ->> 'kunci' FOR UPDATE;
+    v_ada := FOUND;
+    IF NOT v_ada THEN v_lama := NULL; END IF;
+    v_g := _impor_pelanggan_gabung(v_rp -> 'baris_berkas', v_lama, (v_rp ->> 'baris')::int);
+    IF jsonb_array_length(v_g -> 'galat') > 0 THEN
+      PERFORM _tolak('IMPOR_ADA_GALAT', jsonb_build_object('baris', v_g -> 'galat'));
+    END IF;
+    v_turun := v_turun || (v_g -> 'turun');
+    v_baru := jsonb_populate_record(NULL::pelanggan, v_g -> 'baru');
+    IF NOT v_ada THEN
       v_baru.id := gen_random_uuid(); v_baru.aktif := true;
       v_baru.dibuat_pada := v_waktu; v_baru.dibuat_oleh := v_uid; v_baru.diubah_pada := v_waktu; v_baru.diubah_oleh := v_uid;
       INSERT INTO pelanggan SELECT v_baru.*;
       PERFORM _audit(ctx, NULL, 'pelanggan', v_baru.id::text, NULL, to_jsonb(v_baru));
       v_baru_n := v_baru_n + 1;
     ELSE
-      SELECT * INTO v_lama FROM pelanggan WHERE id = v_baru.id FOR UPDATE;
       IF (to_jsonb(v_baru) - 'diubah_pada' - 'diubah_oleh') IS DISTINCT FROM (to_jsonb(v_lama) - 'diubah_pada' - 'diubah_oleh') THEN
         UPDATE pelanggan SET nama = v_baru.nama, telepon = v_baru.telepon, alamat = v_baru.alamat, jenis = v_baru.jenis,
                orang_badan = v_baru.orang_badan, jenis_identitas = v_baru.jenis_identitas, nomor_identitas = v_baru.nomor_identitas,

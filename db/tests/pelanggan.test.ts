@@ -57,6 +57,52 @@ describe("simpan_pelanggan", () => {
     expect((await aksi(k, KASIR, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id, telepon: "0811", terima_komisi: true } })).ok).toBe(true);
     expect((await aksi(k, KASIR, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id, terima_komisi: false } })).kode).toBe("UBAH_KHUSUS_PEMILIK");
   });
+  it("the tax identity of an existing komisi or faktur customer is owner-only: jenis/nomor identitas, nama, orang_badan", async () => {
+    const ident = { jenis_identitas: "nik", nomor_identitas: "3171000000000011" };
+    const km = (await aksiOk(k, PEMILIK, CV, "simpan_pelanggan", baru("SP-KM2", { ...ident, terima_komisi: true }))).data.pelanggan.id;
+    // a faktur customer created by a kasir (creating stays open to every selling role)
+    const fk = (await aksiOk(k, KASIR, CV, "simpan_pelanggan", baru("SP-FK2", { jenis_identitas: "npwp",
+      nomor_identitas: "0123456789012399", jenis_nota_biasa: "faktur_pajak", alamat: "Jl. Uji Faktur" }))).data.pelanggan.id;
+    for (const [id, nilai] of [[km, { nomor_identitas: "3171000000000022" }], [km, { jenis_identitas: "npwp" }],
+      [km, { nama: "Nama Lain Uji" }], [km, { orang_badan: "badan" }], [fk, { nomor_identitas: "0123456789012388" }],
+      [fk, { nama: "Toko Lain Uji" }]] as const) {
+      for (const peran of [KASIR, SENIOR]) {
+        const kolom = Object.keys(nilai)[0];
+        expect([peran, kolom, await aksi(k, peran, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id, ...nilai } })])
+          .toMatchObject([peran, kolom, { kode: "UBAH_KHUSUS_PEMILIK", rincian: { kolom } }]);
+      }
+    }
+    // a non-pemilik may not switch an existing customer to faktur and change the identity in the same call
+    const biasa = (await aksiOk(k, KASIR, CV, "simpan_pelanggan", baru("SP-B2", { alamat: "Jl. Uji B2" }))).data.pelanggan.id;
+    expect((await aksi(k, KASIR, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: biasa, jenis_nota_biasa: "faktur_pajak",
+      jenis_identitas: "npwp", nomor_identitas: "0123456789012377" } })).kode).toBe("UBAH_KHUSUS_PEMILIK");
+    // nor pass the rule in three calls (to eceran, change the identity, back to faktur): moving a customer
+    // off faktur_pajak is owner-only
+    for (const peran of [KASIR, SENIOR]) {
+      expect(await aksi(k, peran, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: fk, jenis_nota_biasa: "eceran" } }))
+        .toMatchObject({ ok: false, kode: "UBAH_KHUSUS_PEMILIK", rincian: { kolom: "jenis_nota_biasa" } });
+      expect((await aksi(k, peran, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: fk, jenis_nota_biasa: null } })).kode)
+        .toBe("UBAH_KHUSUS_PEMILIK");
+    }
+    expect((await k.query("SELECT nama, nomor_identitas, jenis_nota_biasa FROM pelanggan WHERE id = $1", [fk])).rows[0])
+      .toEqual({ nama: "Pelanggan SP-FK2", nomor_identitas: "0123456789012399", jenis_nota_biasa: "faktur_pajak" });
+    // a kasir may switch an eceran customer with a full identity to faktur (the identity unchanged in that call)
+    const ecer = (await aksiOk(k, KASIR, CV, "simpan_pelanggan", baru("SP-E2", { jenis_identitas: "npwp",
+      nomor_identitas: "0123456789012366", alamat: "Jl. Uji E2" }))).data.pelanggan.id;
+    expect((await aksi(k, KASIR, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: ecer, jenis_nota_biasa: "faktur_pajak" } })).ok).toBe(true);
+    // the owner may move it back
+    expect((await aksi(k, PEMILIK, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: ecer, jenis_nota_biasa: "eceran" } })).ok).toBe(true);
+    // other fields stay open to a kasir; the identity unchanged (sent back as stored) is not a change
+    expect((await aksi(k, KASIR, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: km, telepon: "0812", catatan_kasir: "Pagi",
+      nomor_identitas: ident.nomor_identitas, nama: "Pelanggan SP-KM2" } })).ok).toBe(true);
+    // the owner may change them; an ordinary customer's identity stays open to a kasir
+    expect((await aksi(k, PEMILIK, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: km, nomor_identitas: "3171000000000022", nama: "Nama Baru Uji" } })).ok)
+      .toBe(true);
+    expect((await aksi(k, KASIR, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: biasa, jenis_identitas: "nik",
+      nomor_identitas: "3171000000000033", nama: "Pelanggan Biasa Uji" } })).ok).toBe(true);
+    expect((await k.query("SELECT nomor_identitas, terima_komisi FROM pelanggan WHERE id = $1", [km])).rows[0])
+      .toEqual({ nomor_identitas: "3171000000000022", terima_komisi: true });
+  });
   it("edits by key presence; the code never changes; Umum is never edited; an unknown id is PELANGGAN_TIDAK_DITEMUKAN", async () => {
     const j = await aksiOk(k, KASIR, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: PLG1, catatan_kasir: "Ambil sendiri", telepon: null } });
     expect(j.data.pelanggan).toMatchObject({ kode: "PLG-UJI1", catatan_kasir: "Ambil sendiri", telepon: null, jenis: "tukang" });

@@ -121,4 +121,35 @@ describe("catat_coba_pin: a right try clears the count only when every wrong try
     await coba(PEMILIK, false, 303, PEMILIK);
     expect((await coba(PEMILIK, true, 304, PEMILIK)).data.salah_berturut).toBe(0);
   });
+  it("the run follows the order of the asker's row lock, not the tries' start times: a guess that waited is never cleared by an own right PIN", async () => {
+    // F2b of the review: a transaction that started before an own mistype and its reset, but counted its guess
+    // at the owner's PIN after them (its waktu is older than theirs)
+    expect((await coba(SENIOR, true, 400, SENIOR)).data).toEqual({ salah_berturut: 0, terkunci: false, terkunci_sampai: null });
+    const b = await db.bukaLagi();
+    try {
+      for (let siklus = 0; siklus < 2; siklus++) {
+        const m = 410 + siklus * 30;
+        await b.query("BEGIN");
+        await b.query("SELECT 1");
+        await coba(SENIOR, false, m + 2, SENIOR);                                   // an own mistype, committed
+        expect((await coba(SENIOR, true, m + 3, SENIOR)).data.salah_berturut).toBe(0);  // and its reset, committed
+        const p = await aksi(b, SENIOR, CV, "catat_coba_pin", { versi: 1, berhasil: false, tujuan_uid: PEMILIK }, { waktu: t(m + 1) });
+        await b.query("COMMIT");
+        expect(p.data.salah_berturut).toBe(1);
+        for (let i = 0; i < 3; i++) await coba(SENIOR, false, m + 4 + i, SENIOR);
+        // the run holds a guess at the owner's PIN: the own right PIN does not clear it
+        const r = await coba(SENIOR, true, m + 7, SENIOR);
+        expect(r.data).toEqual({ salah_berturut: 4, terkunci: false, terkunci_sampai: null });
+        // the next wrong try is the 5th of the run: locked
+        expect((await coba(SENIOR, false, m + 8, SENIOR)).data).toEqual({ salah_berturut: 0, terkunci: true, terkunci_sampai: t(m + 23) });
+        expect((await coba(SENIOR, true, m + 9, SENIOR)).data.terkunci).toBe(true);
+      }
+      // the audit rows carry the per-asker number and the run's target
+      const a = await k.query(`SELECT sesudah FROM log_audit WHERE aksi = 'catat_coba_pin' AND rekaman_id = $1
+        ORDER BY (sesudah ->> 'urut')::bigint DESC LIMIT 2`, [SENIOR]);
+      expect(a.rows.map((x) => [x.sesudah.berhasil, x.sesudah.tujuan_run])).toEqual([[false, null], [true, "*"]]);
+    } finally {
+      await b.end();
+    }
+  });
 });

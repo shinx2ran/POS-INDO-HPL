@@ -4,7 +4,7 @@ import type { DataImporBarang, DataImporPelanggan } from "../../packages/kontrak
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DbUji } from "./hitung-bantu.ts";
-import { BRG, CV, PEMILIK, SENIOR, TOKO2, aksi, aksiOk, hitungBaris, isiUji, kunciBaru } from "./isi-uji.ts";
+import { BRG, CV, KASIR, PEMILIK, SENIOR, TOKO2, aksi, aksiOk, hitungBaris, isiUji, kunciBaru } from "./isi-uji.ts";
 
 let db: DbUji;
 let k: pg.Client;
@@ -120,10 +120,16 @@ describe("impor_barang", () => {
     expect((await brg("IB-R1")).stok_minimum).toBe("1000.000");
   });
 
-  it("a code with an invisible character (U+00A0, U+200B) is a row error", async () => {
+  it("a code with an invisible character (U+00A0, U+200B, soft hyphen, bidi isolate, variation selector, filler) is a row error", async () => {
     expect(galat(await imporBarang([B(2, "AB\u00a0CD"), B(3, "AB\u200bCD")], [S(2, "AB\u00a0CD"), S(3, "AB\u200bCD")])))
       .toEqual(["Barang:2:A:BARIS_TIDAK_VALID", "Barang:3:A:BARIS_TIDAK_VALID",
         "Satuan & Harga:2:A:BARANG_TIDAK_DITEMUKAN", "Satuan & Harga:3:A:BARANG_TIDAK_DITEMUKAN"]);
+    const aneh = ["PL\u00ad2", "PL\u20662", "PL\ufe0f2", "PL\u31642", "PL\u034f2", "PL\u{e0020}2", "PL\u28002"];
+    expect(galat(await imporBarang(aneh.map((a, i) => B(2 + i, a)), aneh.map((a, i) => S(2 + i, a)))))
+      .toEqual([...aneh.map((_a, i) => `Barang:${2 + i}:A:BARIS_TIDAK_VALID`), ...aneh.map((_a, i) => `Satuan & Harga:${2 + i}:A:BARANG_TIDAK_DITEMUKAN`)]);
+    // Latin letters with diacritics and ASCII signs stay codes
+    const ok = await imporBarang([B(2, "IB-É/ñ#1")], [S(2, "IB-É/ñ#1")]);
+    expect(ok.ok).toBe(true);
   });
 
   it("the store locks come before every check: a second import of one new code waits and then sees it (TOKO_TIDAK_BOLEH_BERUBAH)", async () => {
@@ -141,6 +147,100 @@ describe("impor_barang", () => {
     } finally {
       await b.end();
     }
+  });
+
+  it("the store lock of EVERY store is taken, whatever the caller's role there: a pemilik of the CV only waits on TOKO2's", async () => {
+    await aksiOk(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: SENIOR, peran: "pemilik" });
+    const b = await db.bukaLagi();
+    try {
+      await b.query("BEGIN");
+      await b.query("SELECT pg_advisory_xact_lock(7102, hashtext($1))", [TOKO2]);
+      let selesai = false;
+      const imp = aksi(k, SENIOR, CV, "impor_barang", { versi: 1, batch_impor: "s1", barang: [B(2, "IB-SL1")], satuan_harga: [S(2, "IB-SL1")] })
+        .finally(() => { selesai = true; });
+      await new Promise((r) => setTimeout(r, 400));
+      expect(selesai).toBe(false);
+      await b.query("COMMIT");
+      expect((await imp).ok).toBe(true);
+    } finally {
+      await b.end();
+      await aksiOk(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: SENIOR, peran: "kasir_senior" });
+    }
+  });
+
+  it("a new code cannot appear on the other store while a one-store owner imports it: simpan_barang on TOKO2 waits, then KODE_SUDAH_DIPAKAI", async () => {
+    await aksiOk(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: SENIOR, peran: "pemilik" });
+    const b = await db.bukaLagi();
+    try {
+      await b.query("BEGIN");
+      const imp = await aksi(b, SENIOR, CV, "impor_barang", { versi: 1, batch_impor: "s2", barang: [B(2, "IB-VF1", { b: "Nama dari senior" })],
+        satuan_harga: [S(2, "IB-VF1", { d: "77777" })] });
+      expect(imp.ok).toBe(true);
+      let selesai = false;
+      const lain = aksi(k, PEMILIK, TOKO2, "simpan_barang", { versi: 1, barang: { id: null, kode: "IB-VF1", nama: "Nama toko dua",
+        kategori: "Cat", satuan_dasar: "kaleng" }, satuan: [{ id: null, satuan: "kaleng", isi: "1" }] }).finally(() => { selesai = true; });
+      await new Promise((r) => setTimeout(r, 400));
+      expect(selesai).toBe(false);
+      await b.query("COMMIT");
+      expect((await lain).kode).toBe("KODE_SUDAH_DIPAKAI");
+      expect(await brg("IB-VF1")).toMatchObject({ toko_id: CV, nama: "Nama dari senior", diubah_oleh: SENIOR });
+    } finally {
+      await b.end();
+      await aksiOk(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: SENIOR, peran: "kasir_senior" });
+    }
+  });
+
+  it("backstop: an item that appears between the checks and the apply loop (a write without the store lock) refuses the import", async () => {
+    await aksiOk(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: SENIOR, peran: "pemilik" });
+    const tahan = await db.bukaLagi();
+    const sisip = await db.bukaLagi();
+    try {
+      // a row lock on a CV item makes the import pause in its apply loop, after every check
+      await tahan.query("BEGIN");
+      await tahan.query("SELECT 1 FROM barang WHERE kode_kunci = 'uji-trp9' FOR UPDATE");
+      const imp = aksi(k, SENIOR, CV, "impor_barang", { versi: 1, batch_impor: "s3",
+        barang: [{ baris: 2, a: "UJI-TRP9", b: "Triplek Uji 9 mm Ganti" }, B(3, "IB-VF2", { b: "Nama dari senior" })],
+        satuan_harga: [S(2, "IB-VF2", { d: "77777" })] });
+      await new Promise((r) => setTimeout(r, 400));
+      // meanwhile the code is written on TOKO2 by a path that takes no store lock (a hand-written routine)
+      await sisip.query("BEGIN");
+      await sisip.query("SELECT set_config('pos.rutin', 'uji', true)");
+      await sisip.query(`INSERT INTO barang (id, toko_id, kode, kode_kunci, nama, kategori, satuan_dasar, qty_pecahan_boleh, aktif,
+        dibuat_pada, dibuat_oleh, diubah_pada, diubah_oleh) VALUES (gen_random_uuid(), $1, 'IB-VF2', 'ib-vf2', 'Nama toko dua', 'Cat',
+        'kaleng', false, true, now(), $2, now(), $2)`, [TOKO2, PEMILIK]);
+      await sisip.query("COMMIT");
+      await tahan.query("COMMIT");
+      const j = await imp;
+      expect(galat(j)).toEqual(["Barang:3:E:TOKO_TIDAK_BOLEH_BERUBAH"]);
+      expect(j.rincian.baris[0].pesan).toContain("berubah selama impor");   // the apply loop's backstop, not a check
+      expect(await brg("IB-VF2")).toMatchObject({ toko_id: TOKO2, nama: "Nama toko dua", diubah_oleh: PEMILIK });
+      expect(await brg("UJI-TRP9")).toMatchObject({ nama: "Triplek Uji 9 mm" });
+      expect(await hitungBaris(k, "harga", "barang_id = (SELECT id FROM barang WHERE kode_kunci = 'ib-vf2')")).toBe(0);
+    } finally {
+      await tahan.end();
+      await sisip.end();
+      await aksiOk(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: SENIOR, peran: "kasir_senior" });
+    }
+  });
+
+  it("every price row added is in the audit log, one row per store (tabel harga), as ubah_harga logs it", async () => {
+    const j = await imporBarang([B(2, "IB-AU1"), B(3, "IB-AU2", { e: "Toko kedua", f: "kaleng" })],
+      [S(2, "IB-AU1", { d: "1000", e: "900" }), S(3, "IB-AU2", { b: "kaleng", d: "5000" })]);
+    expect(j.data.laporan.harga_baru).toBe(3);
+    const ubah = await imporBarang([], [S(2, "IB-AU1", { d: "1", e: "900", f: "800" })]);
+    expect(ubah.data.laporan.harga_baru).toBe(2);
+    const a = async (kunci: string) => (await k.query(`SELECT a.toko_id, a.rekaman_id, a.sebelum, a.sesudah FROM log_audit a
+      JOIN permintaan_aksi p ON p.id = a.permintaan_aksi_id WHERE p.kunci = $1 AND a.tabel = 'harga' ORDER BY a.toko_id`, [kunci])).rows;
+    const pertama = await a(j.kunci);
+    expect(pertama.map((x) => [x.toko_id, x.sebelum, x.sesudah.length])).toEqual([[CV, null, 2], [TOKO2, null, 1]]);
+    expect(pertama[1].sesudah[0]).toMatchObject({ tingkat: "standar", harga: 5000, harga_lama: null,
+      barang_id: (await brg("IB-AU2")).id });
+    const kedua = await a(ubah.kunci);
+    expect(kedua).toHaveLength(1);
+    expect(kedua[0].sesudah.map((x: { tingkat: string; harga: number; harga_lama: number | null }) => [x.tingkat, x.harga, x.harga_lama]))
+      .toEqual([["standar", 1, 1000], ["langganan", 800, null]]);
+    const ids = await k.query("SELECT id FROM harga WHERE batch_impor = 'uji-batch' AND barang_id = $1 AND harga IN (1, 800)", [(await brg("IB-AU1")).id]);
+    expect(kedua[0].sesudah.map((x: { id: string }) => x.id).sort()).toEqual(ids.rows.map((x) => x.id).sort());
   });
 
   it("the global supplier lock (7103, 0) is taken: held elsewhere, the import waits and answers SIBUK", async () => {
@@ -318,6 +418,46 @@ describe("impor_pelanggan", () => {
     expect(galat(j)).toEqual(["Pelanggan:2:L:BARIS_TIDAK_VALID", "Pelanggan:3:P:BARIS_TIDAK_VALID", "Pelanggan:3:Q:BARIS_TIDAK_VALID",
       "Pelanggan:4:S:BARIS_TIDAK_VALID", "Pelanggan:5:S:BARIS_TIDAK_VALID"]);
     expect(await plg("IP-L1")).toBeUndefined();
+  });
+
+  it("an edit committed while the import waits keeps its cells: the file row is merged onto the locked row (no lost update)", async () => {
+    await imporPelanggan([P(2, "IP-LU1", { r: "lama" })]);
+    const id = (await plg("IP-LU1")).id;
+    const b = await db.bukaLagi();
+    try {
+      await b.query("BEGIN");
+      expect((await aksi(b, KASIR, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id, catatan_kasir: "JANGAN KASIH TEMPO", telepon: "0811" } })).ok)
+        .toBe(true);
+      let selesai = false;
+      const imp = imporPelanggan([{ baris: 2, s: "IP-LU1", a: "Nama Baru Uji" }]).finally(() => { selesai = true; });
+      await new Promise((r) => setTimeout(r, 400));
+      expect(selesai).toBe(false);                  // waits on the customer's row lock
+      await b.query("COMMIT");
+      expect((await imp).data.laporan.pelanggan_diubah).toBe(1);
+    } finally {
+      await b.end();
+    }
+    expect(await plg("IP-LU1")).toMatchObject({ nama: "Nama Baru Uji", telepon: "0811", catatan_kasir: "JANGAN KASIH TEMPO" });
+    const a = await k.query("SELECT sebelum ->> 'catatan_kasir' AS s, sesudah ->> 'catatan_kasir' AS t FROM log_audit WHERE aksi = 'impor_pelanggan' AND rekaman_id = $1 ORDER BY waktu DESC LIMIT 1", [id]);
+    expect(a.rows[0]).toEqual({ s: "JANGAN KASIH TEMPO", t: "JANGAN KASIH TEMPO" });
+  });
+
+  it("the downgrade is worked out on the locked row: an identity removed while the import waits downgrades a faktur row", async () => {
+    await imporPelanggan([P(2, "IP-LU2", { f: "NPWP", g: "0123456789012300", c: "Jl. Uji LU2", h: "Faktur pajak" })]);
+    const id = (await plg("IP-LU2")).id;
+    const b = await db.bukaLagi();
+    try {
+      await b.query("BEGIN");
+      expect((await aksi(b, PEMILIK, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id, jenis_nota_biasa: "eceran",
+        jenis_identitas: null, nomor_identitas: null } })).ok).toBe(true);
+      const imp = imporPelanggan([{ baris: 2, s: "IP-LU2", h: "Faktur pajak" }]);
+      await new Promise((r) => setTimeout(r, 300));
+      await b.query("COMMIT");
+      expect((await imp).data.laporan.diturunkan).toEqual([{ baris: 2, kode: "IP-LU2", kolom: "H", dari: "faktur_pajak", ke: "eceran" }]);
+    } finally {
+      await b.end();
+    }
+    expect(await plg("IP-LU2")).toMatchObject({ jenis_nota_biasa: "eceran", nomor_identitas: null });
   });
 
   it("terms for a store the caller does not own are a row error", async () => {
