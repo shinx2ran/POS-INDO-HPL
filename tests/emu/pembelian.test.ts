@@ -160,6 +160,7 @@ describe("8.1 class pembelian on both stores", () => {
     ["PembelianByNomor", (toko) => ({ toko, supplier: randomUUID(), nomor: "x" })],
     ["KasPembelianTunai", (toko) => ({ toko, dari: "2026-12-01" })],
     ["TagihanSupplier", (toko) => ({ toko, supplier: randomUUID() })],
+    ["TagihanSupplierSemua", (toko) => ({ toko, supplier: randomUUID() })],
     ["SaldoSupplier", (toko) => ({ toko })],
   ];
   it.each(BACA)("%s: pemilik reads; kasir and konsultan PERAN_TIDAK_BOLEH; luar BUKAN_ANGGOTA", async (nama, v) => {

@@ -1072,8 +1072,10 @@ BEGIN
     END IF;
     -- qty = the units already consumed from the layer at this moment (qty_masuk - qty_sisa)
     IF NEW.qty <> l.qty_masuk - l.qty_sisa THEN RAISE EXCEPTION 'ATURAN:penyelesaian_stok:qty' USING ERRCODE = 'PT422'; END IF;
-    IF NEW.nilai_hpp <> bagi_bulat(NEW.qty * 1000 * NEW.ongkir_satuan, 1000)
-       OR NEW.nilai_stok <> bagi_bulat(l.qty_sisa * 1000 * NEW.ongkir_satuan, 1000) THEN
+    -- [rev 3.8] (decision 219) the layer's whole share bb(qty_masuk·f) split once: the part in stock rounded, the
+    -- consumed part the rest, so the two always add up (a fractional quantity included)
+    IF NEW.nilai_stok <> bagi_bulat(l.qty_sisa * 1000 * NEW.ongkir_satuan, 1000)
+       OR NEW.nilai_hpp + NEW.nilai_stok <> bagi_bulat(l.qty_masuk * 1000 * NEW.ongkir_satuan, 1000) THEN
       RAISE EXCEPTION 'ATURAN:penyelesaian_stok:nilai' USING ERRCODE = 'PT422';
     END IF;
   END IF;

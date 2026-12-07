@@ -327,6 +327,38 @@ describe("purchases with two writer connections (4.6, 4.7 lock order, 4.8)", () 
     expect((await k.query("SELECT supplier_pkp FROM pembelian WHERE id = $1", [ulang.data.pembelian.id])).rows[0].supplier_pkp).toBe(true);
   });
 
+  it("[rev 3.8] (decision 223) one supplier invoice entered in CV and TOKO2 at once: TOKO2 waits on the document lock, DOKUMEN_ADA_DI_TOKO_LAIN", async () => {
+    const nomor = "INV-SAMAAN-LAIN-1";
+    const n0 = (await k.query("SELECT count(*)::int AS n FROM pembelian WHERE nomor_nota_kunci = lower($1)", [nomor])).rows[0].n;
+    await a.query("BEGIN");
+    const cv = await beli(a, PEMILIK, CV, muatanBeli(SUP.non, BRG.trip, SJ.trip_lembar, "1", 100_000, { nomor_nota: nomor, total_tampil: 100_000 }));
+    const t2 = beli(b, PEMILIK, TOKO2, muatanBeli(SUP.non, BRG.cat, SJ.cat_kaleng, "1", 100_000, { nomor_nota: nomor, total_tampil: 100_000,
+      tanggal_nota: "2027-02-03", tanggal_terima: "2027-02-03" }), o2);
+    await tungguMenunggu();
+    await a.query("COMMIT");
+    expect(cv.ok, cv.kode).toBe(true);
+    expect(await t2).toMatchObject({ kode: "DOKUMEN_ADA_DI_TOKO_LAIN", rincian: { toko_kode: expect.any(String) } });
+    expect((await k.query("SELECT count(*)::int AS n FROM pembelian WHERE nomor_nota_kunci = lower($1)", [nomor])).rows[0].n).toBe(n0 + 1);
+  });
+
+  it("[rev 3.8] (decision 223) one ekspedisi bill number entered in CV and TOKO2 at once: one freight bill, the other DOKUMEN_ADA_DI_TOKO_LAIN", async () => {
+    const pcv = (await beli(k, PEMILIK, CV, muatanBeli(SUP.non, BRG.trip, SJ.trip_lembar, "1", 100_000, { total_tampil: 100_000 }))).data.pembelian;
+    const pt2 = (await beli(k, PEMILIK, TOKO2, muatanBeli(SUP.non, BRG.cat, SJ.cat_kaleng, "1", 100_000, { total_tampil: 100_000,
+      tanggal_nota: "2027-02-03", tanggal_terima: "2027-02-03" }), o2)).data.pembelian;
+    const og = (kl: pg.Client, toko: string, pembelian: string, tanggal: string) => aksi(kl, PEMILIK, toko, "simpan_pembagian_ongkir", { versi: 1,
+      supplier_id: SUP.eks, nomor_tagihan: "ONG-SAMAAN-1", tanggal_tagihan: tanggal, jumlah: 10_000, metode: "qty", cara_bayar: "tempo",
+      pembelian_id: [pembelian] }, toko === CV ? o1 : o2);
+    await a.query("BEGIN");
+    const cv = await og(a, CV, pcv.id, "2027-01-05");
+    const t2 = og(b, TOKO2, pt2.id, "2027-02-03");
+    await tungguMenunggu();
+    await a.query("COMMIT");
+    expect(cv.ok, cv.kode).toBe(true);
+    expect((await t2).kode).toBe("DOKUMEN_ADA_DI_TOKO_LAIN");
+    expect((await k.query("SELECT count(*)::int AS n FROM pembagian_ongkir WHERE supplier_id = $1 AND nomor_tagihan = 'ONG-SAMAAN-1'", [SUP.eks])).rows[0].n)
+      .toBe(1);
+  });
+
   it("under REPEATABLE READ: the waiting PKP answer and the waiting payment fail with 40001, nothing logged; the resends work", async () => {
     const id = (await aksiOk(k, PEMILIK, CV, "simpan_supplier", { versi: 1, supplier: { id: null, nama: "CV Samaan Rr Uji", pkp: null } }, o1))
       .data.supplier.id;

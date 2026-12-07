@@ -1,0 +1,106 @@
+// Shared pieces of the fake backend (palsu.ts, palsu-beli.ts): the refusal, the action context, the
+// invented ids and the small number helpers. All data built with them is invented.
+import type { Peran } from "@pos/kontrak";
+import type { MutasiLaci, TingkatHarga } from "./jenis.ts";
+
+export type M = Record<string, unknown>;
+
+/** A refusal of an action, as the database's _tolak (code and rincian). */
+export class Tolak extends Error {
+  readonly kode: string;
+  readonly rincian: M | null;
+  constructor(kode: string, rincian: M | null = null) {
+    super(kode);
+    this.kode = kode;
+    this.rincian = rincian;
+  }
+}
+
+/** The envelope's context of one action (as ctx in the database). */
+export interface Ctx {
+  uid: string;
+  nama: string;
+  peran: Peran;
+  toko: string;
+  kunci: string;
+  waktu: string;
+  tanggal: string;
+}
+
+export interface SatuanPalsu {
+  id: string;
+  satuan: string;
+  isi: string;
+  urutan: number;
+  harga: Partial<Record<TingkatHarga, number>>;
+  aktif: boolean;
+}
+
+export interface BarangPalsu {
+  id: string;
+  tokoId: string;
+  kode: string;
+  nama: string;
+  kategori: string;
+  satuanDasar: string;
+  tebalMm: string | null;
+  ukuranLembar: string | null;
+  stokMilli: bigint;
+  stokMinimum: string | null;
+  qtyPecahanBoleh: boolean;
+  namaToqoo: string | null;
+  /** barang.volume_m3 (numeric(12,5) text), the freight weight of metode 'volume' */
+  volumeM3?: string | null;
+  aktif: boolean;
+  satuan: SatuanPalsu[];
+  diubah: string;
+}
+
+export interface MutasiPalsu extends MutasiLaci {
+  /** mutasi_uang.id (kept for the rows a later action names: kas_tunai, kaitkan_kas_pembelian) */
+  id?: string;
+  tokoId: string;
+  tempat: "laci" | "rekening";
+  sesiId: string | null;
+}
+
+/** Invented ids: valid hex UUIDs, `awal` hex digits then a counter. */
+export const id = (n: number, awal = "a") => `0c0f0000-0000-4000-8000-${awal.padEnd(4, "0")}${String(n).padStart(8, "0")}`;
+export const milli = (q: string): bigint => {
+  const [u, p = ""] = q.split(".");
+  return BigInt(u!) * 1000n + BigInt((p + "000").slice(0, 3));
+};
+export const teksQty = (m: bigint): string => {
+  const neg = m < 0n;
+  const x = neg ? -m : m;
+  const p = (x % 1000n).toString().padStart(3, "0").replace(/0+$/, "");
+  return `${neg ? "-" : ""}${x / 1000n}${p ? "." + p : ""}`;
+};
+/** bagi_bulat: half away from zero. */
+export const bb = (a: bigint, b: bigint): bigint => {
+  const neg = a < 0n !== b < 0n;
+  const x = a < 0n ? -a : a;
+  const y = b < 0n ? -b : b;
+  const q = (2n * x + y) / (2n * y);
+  return neg ? -q : q;
+};
+export const UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+
+/** A date (YYYY-MM-DD) plus n days. */
+export const tambahHari = (tgl: string, n: number): string => {
+  const d = new Date(`${tgl}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+/** Whole days from a to b (b − a). */
+export const selisihHari = (a: string, b: string): number =>
+  Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+
+/** jsonb equality: keys in any order, absent ≠ null (the database compares an approval's rincian this way). */
+export function kanon(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(kanon).join(",")}]`;
+  if (v !== null && typeof v === "object") {
+    return `{${Object.keys(v as M).filter((k) => (v as M)[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${kanon((v as M)[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v);
+}

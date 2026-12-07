@@ -17,6 +17,8 @@ afterAll(async () => {
 });
 
 const BUKAN_H = AKSI.filter((a) => !JALUR_AKSI[a].includes("H"));
+/** 4.6 Roles: P, or S when the store's pembelian_oleh_senior is true (false in the fixtures) */
+const SENIOR_TOKO: readonly string[] = ["simpan_pembelian", "catat_faktur_masukan", "simpan_pembagian_ongkir", "bayar_supplier"];
 const UID_PERAN = { pemilik: PEMILIK, kasir_senior: SENIOR, kasir: KASIR, konsultan: KONSULTAN } as const;
 /** jalur T reaches every non-H action, so the caller check is what answers */
 const lewatT = (uid: string, toko: string, nama: string, muatan: unknown = { versi: 1, rahasia: "jangan disimpan" }) =>
@@ -41,6 +43,12 @@ describe("the caller check, for every action", () => {
     });
   it.each(BUKAN_H.flatMap((a) => PERAN_AKSI[a].map((p) => [a, p] as const)))("%s: role %s passes the caller check", async (nama, peran) => {
     const j = await lewatT(UID_PERAN[peran], CV, nama);
+    // [rev 3.8] 4.6 Roles: the four purchase bodies refuse a senior after the caller check while the store's
+    // pembelian_oleh_senior is false, naming the column; that is not the caller check answering
+    if (peran === "kasir_senior" && SENIOR_TOKO.includes(nama)) {
+      expect(j).toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "pembelian_oleh_senior" } });
+      return;
+    }
     expect(["BUKAN_ANGGOTA", "PERAN_TIDAK_BOLEH", "PENGGUNA_TIDAK_DIKENAL", "TOKO_TIDAK_DIKENAL"]).not.toContain(j.kode);
   });
 });

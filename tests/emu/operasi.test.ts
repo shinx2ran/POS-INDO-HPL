@@ -23,11 +23,12 @@ describe("the connector's operations", () => {
     const ops = bacaOperasi(BERKAS).map((o) => `${o.berkas}:${o.nama}`).sort();
     expect(ops).toEqual(["aksi.gql:AjukanAksi", "aksi.gql:AksiLangsung", "aksi.gql:AksiLangsungDml", "aksi.gql:JawabanAksi",
       "baca.gql:AntrianCetak", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarPelanggan",
-      "baca.gql:DaftarSupplier", "baca.gql:KasPembelianTunai",
+      "baca.gql:DaftarPembayaranSupplier", "baca.gql:DaftarPembelian", "baca.gql:DaftarSupplier", "baca.gql:KasPembelianTunai",
       "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak", "baca.gql:NotaById", "baca.gql:NotaByKunci", "baca.gql:NotaByNomor",
-      "baca.gql:NotaDitahan", "baca.gql:PelangganById", "baca.gql:PembelianById", "baca.gql:PembelianByNomor", "baca.gql:PenyetujuToko",
+      "baca.gql:NotaDitahan", "baca.gql:PelangganById", "baca.gql:PembelianById", "baca.gql:PembelianByNomor", "baca.gql:PengaturanPajakToko", "baca.gql:PenyetujuToko",
       "baca.gql:PersetujuanMenunggu", "baca.gql:PersetujuanMenungguPemilik", "baca.gql:Riwayat", "baca.gql:RiwayatHariIni",
       "baca.gql:SaldoSupplier", "baca.gql:SesiKasAktif", "baca.gql:SiapaSaya", "baca.gql:TagihanPelanggan", "baca.gql:TagihanSupplier",
+      "baca.gql:TagihanSupplierSemua",
       "server.gql:AjukanAksiServer", "server.gql:AksiLangsungServer", "server.gql:AmbilHashPin"]);
   });
 });
@@ -45,7 +46,8 @@ const KELAS: Record<string, string[]> = {
   laporan: ["Riwayat"],
   pemilik: ["DaftarGalat", "PersetujuanMenungguPemilik"],
   // [rev 3.1] 8.1 class pembelian (review R-F4): the owner, and the senior where pembelian_oleh_senior
-  pembelian: ["DaftarSupplier", "PembelianById", "PembelianByNomor", "KasPembelianTunai", "TagihanSupplier", "SaldoSupplier"],
+  pembelian: ["DaftarSupplier", "PembelianById", "PembelianByNomor", "KasPembelianTunai", "TagihanSupplier", "SaldoSupplier",
+    "PengaturanPajakToko", "DaftarPembelian", "DaftarPembayaranSupplier", "TagihanSupplierSemua"],
 };
 const CEK: Record<string, string[]> = { operasional: ["anggota"], laporan: ["anggota", "laporan"], pemilik: ["anggota", "wewenang"],
   pembelian: ["anggota", "pembeli"] };

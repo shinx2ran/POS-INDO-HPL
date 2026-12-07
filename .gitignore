@@ -42,3 +42,6 @@ __pycache__/
 
 # google-github-actions/auth writes its short-lived credentials file into the workspace during a run
 gha-creds-*.json
+
+# vitest result cache
+.vitest/

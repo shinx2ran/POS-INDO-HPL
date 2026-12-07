@@ -150,7 +150,7 @@ export function KasHarian() {
           <table className="w-full text-sm">
             <tbody>
               {laci!.mutasi.map((m, i) => (
-                <tr key={i} className="border-b"><td>{waktuTampil(m.waktu)}</td><td>{m.jenis.replaceAll("_", " ")}</td><td>{m.catatan}</td><td>{m.dibuatOleh}</td><td className="text-right">{rupiah(m.jumlah)}</td></tr>
+                <tr key={i} className="border-b"><td>{waktuTampil(m.waktu)}</td><td>{m.jenis === "bayar_supplier" ? "Bayar supplier" : m.jenis.replaceAll("_", " ")}</td><td>{m.catatan}</td><td>{m.dibuatOleh}</td><td className="text-right">{rupiah(m.jumlah)}</td></tr>
               ))}
             </tbody>
           </table>

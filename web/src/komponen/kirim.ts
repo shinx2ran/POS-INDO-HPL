@@ -7,7 +7,9 @@ import { type HasilKirim, kirimAksi, type OpsiKirim } from "../data/kirim.ts";
 import { useApp } from "../konteks.tsx";
 
 /** 8.5.2: the device's own actions after whose ok the copy is refreshed (only those the web sends). */
-export const UBAH_KATALOG: ReadonlySet<string> = new Set(["simpan_nota", "simpan_keranjang", "simpan_nota_kertas", "koreksi_nota", "batalkan_nota", "sesuaikan_stok", "ubah_harga", "simpan_barang", "impor_barang"]);
+export const UBAH_KATALOG: ReadonlySet<string> = new Set(["simpan_nota", "simpan_keranjang", "simpan_nota_kertas", "koreksi_nota", "batalkan_nota", "sesuaikan_stok", "ubah_harga", "simpan_barang", "impor_barang",
+  // [rev 3.8] a purchase, its Koreksi and its reversal move stock (the device copy's stokDasar)
+  "simpan_pembelian", "koreksi_pembelian", "batalkan_pembelian"]);
 
 /** Tests make the resend waits short. */
 export const pengaturanKirim: { opsi: OpsiKirim } = { opsi: {} };

@@ -12,9 +12,13 @@ import { Ditahan } from "./hal/Ditahan.tsx";
 import { KasHarian } from "./hal/KasHarian.tsx";
 import { Kasir } from "./hal/Kasir.tsx";
 import { Masuk } from "./hal/Masuk.tsx";
+import { HalKoreksiPembelian, HalPembelianBaru } from "./hal/FormPembelian.tsx";
+import { HalOngkir, HalPembelian, HalPembelianDetail } from "./hal/Pembelian.tsx";
 import { HalPersetujuan } from "./hal/Persetujuan.tsx";
 import { Riwayat } from "./hal/Riwayat.tsx";
+import { HalSupplier } from "./hal/Supplier.tsx";
 import { Tempo } from "./hal/Tempo.tsx";
+import { HalUtangSupplier } from "./hal/UtangSupplier.tsx";
 
 function Gerbang({ children }: { children: ReactNode }) {
   const { auth, saya, galatSaya, muatUlangSaya, adapter } = useApp();
@@ -49,6 +53,13 @@ export function App() {
           <Route path="/persetujuan" element={<HalPersetujuan />} />
           <Route path="/daftar-cetak" element={<AntrianCetak />} />
           <Route path="/galat" element={<DaftarGalat />} />
+          <Route path="/supplier" element={<HalSupplier />} />
+          <Route path="/pembelian" element={<HalPembelian />} />
+          <Route path="/pembelian/baru" element={<HalPembelianBaru />} />
+          <Route path="/pembelian/ongkir" element={<HalOngkir />} />
+          <Route path="/pembelian/:id" element={<HalPembelianDetail />} />
+          <Route path="/pembelian/:id/koreksi" element={<HalKoreksiPembelian />} />
+          <Route path="/utang" element={<HalUtangSupplier />} />
           <Route path="*" element={<Navigate to="/kasir" replace />} />
         </Route>
       </Routes>

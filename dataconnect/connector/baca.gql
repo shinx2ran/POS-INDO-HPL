@@ -19,6 +19,7 @@ query SiapaSaya @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggo
       toko {
         id kode nama namaNota mulaiJual salinanCetak kunciLayarMenit stokMinus transferAktif tempoAktif
         laporanPemilikSaja batasDiskonBebas batasDiskonBebasPersen batasOngkirBebas ongkirCepat aktif
+        pembelianOlehSenior
       }
     }
   }
@@ -440,6 +441,23 @@ query TagihanSupplier($toko: UUID!, $supplier: UUID!)
   }
 }
 
+# pembelian. [rev 3.8] (decision 225) Every bill of one supplier in this store, settled ones included, newest first:
+# where a reversed payment's money may be taken back from (4.8 step 6, tarik), which TagihanSupplier (open bills
+# only) cannot show once a bill the money moved to is paid off.
+query TagihanSupplierSemua($toko: UUID!, $supplier: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior } }
+  vUtangSuppliers(where: { tokoId: { eq: $toko }, supplierId: { eq: $supplier } }, orderBy: [{ tanggalDokumen: DESC }, { nomor: ASC }], limit: 500) {
+    supplierId supplierNama jenis tagihanId pembelianId pembagianOngkirId nomor tanggalDokumen jatuhTempo total dibalik dibayar
+    sisa lewat umurHari
+  }
+}
+
 # pembelian. Debt and credit per supplier of the store (VSaldoSupplier, 8.4). [Builder decision] The spec
 # names the view, not its query; this one lists every supplier with a balance, most overdue first.
 query SaldoSupplier($toko: UUID!)
@@ -452,5 +470,55 @@ query SaldoSupplier($toko: UUID!)
     @redact { peran toko { pembelianOlehSenior } }
   vSaldoSuppliers(where: { tokoId: { eq: $toko } }, orderBy: [{ lewat: DESC }, { utang: DESC }], limit: 500) {
     supplierId supplierNama utang kredit lewat jumlahTagihan jatuhTempoTerdekat
+  }
+}
+
+# pembelian. [rev 3.8] (decision 209) The store's tax settings rows (2.3.2), so the Pembelian screen shows the
+# total the database will compute (hitungPembelian with the row in force on tanggal_nota, 4.6 step 8) before
+# saving; no cost field.
+query PengaturanPajakToko($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior } }
+  pengaturanPajaks(where: { tokoId: { eq: $toko } }, orderBy: [{ berlakuMulai: ASC }, { dibuatPada: ASC }], limit: 100) {
+    id berlakuMulai pkp tarifPpnBp dppPembilang dppPenyebut aturanPembulatan ppnOngkirDikreditkan dibuatPada
+  }
+}
+
+# pembelian. [rev 3.8] (decision 209) Every bill of the store (purchases and freight bills, paid, owed or
+# reversed) whose document date is in the range: the Pembelian screen's list, from VUtangSupplier (8.4).
+query DaftarPembelian($toko: UUID!, $dari: Date!, $sampai: Date!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior } }
+  vUtangSuppliers(where: { tokoId: { eq: $toko }, tanggalDokumen: { ge: $dari, le: $sampai } },
+    orderBy: [{ tanggalDokumen: DESC }, { nomor: ASC }], limit: $batas, offset: $lewati) {
+    supplierId supplierNama jenis tagihanId pembelianId pembagianOngkirId nomor tanggalDokumen jatuhTempo total dibalik dibayar
+    sisa lewat umurHari
+  }
+}
+
+# pembelian. [rev 3.8] (decision 209) The store's supplier payments (and their reversals) from $dari, with the
+# bills each was allocated to: the payment list where a wrong payment is cancelled (4.8).
+query DaftarPembayaranSupplier($toko: UUID!, $dari: Date!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior } }
+  pembayaranSuppliers(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari } }, orderBy: [{ waktu: DESC }], limit: 200) {
+    id supplierId jenis tempat jumlah referensi catatan tanggal waktu membalikPembayaranId alasan dibuatOleh
+    supplier { nama }
+    alokasiUtangSuppliers_on_pembayaranSupplier(limit: 200) { pembelianId pembagianOngkirId jumlah }
   }
 }

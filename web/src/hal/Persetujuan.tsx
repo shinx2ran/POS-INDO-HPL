@@ -12,6 +12,22 @@ import { useApp } from "../konteks.tsx";
 
 const PERAN_PENYETUJU = new Set(["kasir_senior", "pemilik"]);
 
+/** [rev 3.8] What a purchase request is for, from its rincian (the senior's payload or the replacement). */
+function RincianPembelian({ p }: { p: P }) {
+  const r = (p.rincian ?? {}) as Record<string, unknown>;
+  const pg = (r.pengganti ?? null) as Record<string, unknown> | null;
+  const nomor = (r.nomor_nota ?? r.nomor_tagihan ?? pg?.nomor_nota ?? null) as string | null;
+  const baris = (r.baris ?? pg?.baris ?? null) as unknown[] | null;
+  const alokasi = (r.alokasi ?? null) as unknown[] | null;
+  if (!nomor && !baris && !alokasi) return null;
+  return (
+    <div className="text-xs text-slate-600">
+      {nomor ? <>Nomor {nomor}</> : null}{baris ? <> · {baris.length} baris</> : null}{alokasi ? <> · {alokasi.length} tagihan</> : null}
+      {r.tempat ? <> · dari {r.tempat === "laci" ? "laci" : "rekening"}</> : null}
+    </div>
+  );
+}
+
 export function HalPersetujuan() {
   const { adapter, tokoAktif, saya, tandaiKoneksi } = useApp();
   const baca = useBaca();
@@ -22,12 +38,17 @@ export function HalPersetujuan() {
   const [pin, setPin] = useState<string | null>(null);
   const [catatan, setCatatan] = useState("");
 
+  const pemilik = tokoAktif?.peran === "pemilik";
   const muat = useCallback(async () => {
     if (!toko) return;
-    const h = await baca(() => adapter.persetujuanMenunggu(toko));
+    // [rev 3.8] the owner also sees the kinds only the owner decides (PersetujuanMenungguPemilik)
+    const h = await baca(async () => {
+      const [a, b] = await Promise.all([adapter.persetujuanMenunggu(toko), pemilik ? adapter.persetujuanMenungguPemilik(toko) : Promise.resolve([])]);
+      return [...b, ...a].sort((x, y) => y.dibuatPada.localeCompare(x.dibuatPada));
+    });
     if (h.ok) setDaftar(h.nilai);
     else setPesan(h.pesan);
-  }, [adapter, baca, toko]);
+  }, [adapter, baca, toko, pemilik]);
   useEffect(() => {
     void muat();
     const t = setInterval(() => { if (document.visibilityState === "visible") void muat(); }, 10_000);
@@ -67,6 +88,7 @@ export function HalPersetujuan() {
               <span>{p.nilaiBanding !== null ? rupiah(p.nilaiBanding) : ""}</span>
             </div>
             <div className="text-sm">{p.alasan}</div>
+            <RincianPembelian p={p} />
             <div className="text-xs text-slate-500">dari {p.dimintaOlehNama ?? "?"} · {waktuTampil(p.dibuatPada)} · berlaku s.d. {waktuTampil(p.kedaluwarsaPada)}</div>
             {bolehPutus && p.dimintaOleh !== saya?.uid ? (
               <div className="mt-2 flex flex-wrap items-center gap-2">

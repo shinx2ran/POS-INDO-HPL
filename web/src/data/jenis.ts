@@ -20,6 +20,8 @@ export interface Toko {
   batasDiskonBebasPersen: number;
   batasOngkirBebas: number;
   ongkirCepat: number;
+  /** [rev 3.8] 4.6 Roles: a kasir_senior may enter purchases (with the owner's approval) while this is on */
+  pembelianOlehSenior: boolean;
   aktif: boolean;
 }
 
@@ -255,6 +257,8 @@ export interface Persetujuan {
   rincian: Record<string, unknown> | null;
   dimintaOleh: string | null;
   dimintaOlehNama: string | null;
+  /** [rev 3.8] the purchase kinds: the document a reversal approval is for */
+  rujukanId?: string | null;
   kedaluwarsaPada: string;
   dibuatPada: string;
 }
@@ -296,4 +300,171 @@ export interface SlipAksi {
   kode: string | null;
   jawaban: unknown;
   dibuatPada: string;
+}
+
+// ---- Supplier and Pembelian (4.6-4.8, 8.2 class pembelian) -------------------------------------------
+
+/** DaftarSupplier (8.2): one supplier (shared by both stores) with this store's terms. */
+export interface Supplier {
+  id: string;
+  nama: string;
+  npwp: string | null;
+  pkp: boolean | null;
+  alamat: string | null;
+  telepon: string | null;
+  tempoHari: number;
+  hargaTermasukPpn: boolean | null;
+  ekspedisi: boolean;
+  catatan: string | null;
+  aktif: boolean;
+  /** syarat_supplier_toko of the store read for (null: the shared terms apply) */
+  syaratToko: { tempoHari: number; catatan: string | null } | null;
+}
+
+/** PengaturanPajakToko [rev 3.8]: a pengaturan_pajak row, the parameters the purchase total needs. */
+export interface PengaturanPajakBaris {
+  id: string;
+  berlakuMulai: string;
+  pkp: boolean;
+  tarifPpnBp: number;
+  dppPembilang: number;
+  dppPenyebut: number;
+  aturanPembulatan: "urutan_coretax" | "urutan_brief";
+  ppnOngkirDikreditkan: boolean;
+  dibuatPada: string;
+}
+
+/** VUtangSupplier (8.4): one bill (a purchase or a freight bill) with what is left. */
+export interface TagihanSupplier {
+  supplierId: string;
+  supplierNama: string;
+  jenis: "pembelian" | "ongkir";
+  tagihanId: string;
+  pembelianId: string | null;
+  pembagianOngkirId: string | null;
+  nomor: string;
+  tanggalDokumen: string;
+  jatuhTempo: string | null;
+  total: number;
+  dibalik: boolean;
+  dibayar: number;
+  /** > 0 owed, < 0 credit (lebih bayar) */
+  sisa: number;
+  lewat: boolean;
+  umurHari: number | null;
+}
+
+/** VSaldoSupplier (8.4): debt and credit per supplier of the store. */
+export interface SaldoSupplier {
+  supplierId: string;
+  supplierNama: string;
+  utang: number;
+  /** a positive amount */
+  kredit: number;
+  lewat: number;
+  jumlahTagihan: number;
+  jatuhTempoTerdekat: string | null;
+}
+
+/** VKasPembelianTunai (8.4): a counter cash-out for goods not yet fully attached to a bill. */
+export interface KasPembelianTunai {
+  mutasiUangId: string;
+  tanggal: string;
+  waktu: string;
+  jumlah: number;
+  catatan: string | null;
+  dibuatOleh: string;
+  dikaitkan: number;
+  sisa: number;
+}
+
+export interface BarisPembelianDetail {
+  id: string;
+  noBaris: number;
+  barangId: string;
+  satuanJualId: string;
+  kodeBarang: string;
+  namaBarang: string;
+  satuan: string;
+  isi: string;
+  qty: string;
+  qtyDasar: string;
+  hargaSatuan: number;
+  jumlah: number;
+  hargaJual: number;
+  ppn: number;
+  pembulatan: number;
+  dasarBiaya: number;
+  biayaSatuan: number;
+  /** freight shares on this line (active and reversed bills alike; the bill number says which) */
+  ongkir: { pembagianOngkirId: string; nomorTagihan: string; jenis: string; bagian: number; ongkirSatuan: number }[];
+}
+
+export interface FakturMasukanBaris {
+  id: string;
+  jenis: "diterima" | "dibatalkan";
+  nomorFaktur: string | null;
+  tanggalFaktur: string | null;
+  dpp: number | null;
+  ppn: number | null;
+  dapatDikreditkan: boolean;
+  tanggal: string;
+  alasan: string | null;
+  dibuatPada: string;
+}
+
+/** PembelianById (8.2): one purchase with its lines and faktur rows. */
+export interface PembelianDetail {
+  id: string;
+  supplierId: string;
+  supplierNama: string;
+  jenis: "pembelian" | "pembalikan";
+  nomorNota: string;
+  tanggalNota: string;
+  tanggalTerima: string;
+  tanggal: string;
+  caraBayar: "tunai" | "tempo";
+  jatuhTempo: string;
+  hargaTermasukPpn: boolean;
+  supplierPkp: boolean;
+  pkpPembeli: boolean;
+  ppnDapatDikreditkan: boolean;
+  hargaJual: number;
+  ppn: number;
+  pembulatanPajak: number;
+  total: number;
+  dasarBiaya: number;
+  menggantiPembelianId: string | null;
+  catatan: string | null;
+  baris: BarisPembelianDetail[];
+  /** newest first */
+  faktur: FakturMasukanBaris[];
+}
+
+/** PembelianByNomor (8.2): the duplicate check before saving. */
+export interface PembelianNomor {
+  id: string;
+  jenis: "pembelian" | "pembalikan";
+  nomorNota: string;
+  tanggalNota: string;
+  tanggal: string;
+  total: number;
+  membalikPembelianId: string | null;
+}
+
+/** DaftarPembayaranSupplier [rev 3.8]: one supplier payment or its reversal, with its allocations. */
+export interface PembayaranSupplierBaris {
+  id: string;
+  supplierId: string;
+  supplierNama: string;
+  jenis: "bayar" | "pembalikan";
+  tempat: "laci" | "rekening";
+  jumlah: number;
+  referensi: string | null;
+  catatan: string | null;
+  tanggal: string;
+  waktu: string;
+  membalikPembayaranId: string | null;
+  alasan: string | null;
+  alokasi: { pembelianId: string | null; pembagianOngkirId: string | null; jumlah: number }[];
 }

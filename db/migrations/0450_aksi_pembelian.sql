@@ -38,6 +38,24 @@ BEGIN
   END IF;
 END $$;
 
+-- [rev 3.8] (decision 223) The supplier-document lock (4.6 step 6, 4.7 lock order 2b): one supplier document number
+-- (an invoice, or an ekspedisi bill) is one store's, but the two stores' purchases are written under different store
+-- locks, so the other-store check (DOKUMEN_ADA_DI_TOKO_LAIN) needs a lock both share. Keyed on the supplier, the kind
+-- ('pembelian' | 'ongkir') and the number's key; taken after the store lock and before the check. Under REPEATABLE
+-- READ or SERIALIZABLE a wait is a 40001, as for _kunci_toko (decision 171).
+CREATE OR REPLACE FUNCTION _kunci_dokumen_supplier(p_supplier uuid, p_jenis text, p_nomor_kunci text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE v_k int := hashtext(p_supplier::text || ':' || p_jenis || ':' || p_nomor_kunci);
+BEGIN
+  IF NOT pg_try_advisory_xact_lock(7104, v_k) THEN
+    PERFORM pg_advisory_xact_lock(7104, v_k);
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+      RAISE EXCEPTION USING ERRCODE = 'serialization_failure',
+        MESSAGE = 'could not serialize access: the supplier document was busy';
+    END IF;
+  END IF;
+END $$;
+
 -- The supplier name as stored (2.3.29): trimmed of U+0020, inner runs of U+0020 made one.
 CREATE OR REPLACE FUNCTION _nama_supplier(p text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
@@ -770,7 +788,8 @@ BEGIN
   v_isi_pkp := v_s.pkp IS NULL;
   v_pkp_sup := coalesce(v_s.pkp, (p_n ->> 'supplier_pkp')::boolean);
   IF v_pkp_sup IS NULL THEN PERFORM _tolak('SUPPLIER_PKP_BELUM_DIKETAHUI', jsonb_build_object('supplier_id', v_s.id)); END IF;
-  -- 6. duplicate, here and in the other store
+  -- 6. duplicate, here and in the other store ([rev 3.8] under the supplier-document lock, decision 223)
+  PERFORM _kunci_dokumen_supplier(v_s.id, 'pembelian', lower(btrim(p_n ->> 'nomor_nota')));
   SELECT b.id, b.tanggal INTO v_x FROM pembelian b
    WHERE b.toko_id = p_toko AND b.supplier_id = v_s.id AND b.jenis = 'pembelian'
      AND b.nomor_nota_kunci = lower(btrim(p_n ->> 'nomor_nota'))
@@ -1251,6 +1270,7 @@ BEGIN
   IF NOT FOUND THEN PERFORM _tolak('SUPPLIER_TIDAK_DITEMUKAN', jsonb_build_object('supplier_id', v_sup)); END IF;
   IF NOT v_s.aktif THEN PERFORM _tolak('SUPPLIER_NONAKTIF', jsonb_build_object('supplier_id', v_sup)); END IF;
   IF NOT v_s.ekspedisi THEN PERFORM _tolak('SUPPLIER_BUKAN_EKSPEDISI', jsonb_build_object('supplier_id', v_sup)); END IF;
+  PERFORM _kunci_dokumen_supplier(v_sup, 'ongkir', lower(v_nomor));                       -- [rev 3.8] decision 223
   SELECT o.id, o.tanggal INTO v_x FROM pembagian_ongkir o
    WHERE o.toko_id = v_toko AND o.supplier_id = v_sup AND o.jenis = 'ongkir' AND lower(btrim(o.nomor_tagihan)) = lower(v_nomor)
      AND NOT EXISTS (SELECT 1 FROM pembagian_ongkir r WHERE r.membalik_pembagian_id = o.id) LIMIT 1;
@@ -1299,7 +1319,11 @@ BEGIN
   v_pp := _pengaturan_pajak_berlaku(v_toko, v_tgl);
   v_dikreditkan := coalesce(v_s.pkp, false) AND coalesce(v_pp.pkp, false) AND coalesce(v_pp.ppn_ongkir_dikreditkan, false);
   v_dibagi := v_jumlah - CASE WHEN v_dikreditkan THEN v_ppn ELSE 0 END;
-  -- 6. weights and shares (3.7)
+  -- 6. weights and shares (3.7). [rev 3.8] (decision 222) Weights that are all 0 (metode 'nilai' over lines bought at
+  -- harga_satuan 0, or volumes of 0) have nothing to split by: a readable refusal before bagi_proporsional.
+  IF (SELECT coalesce(sum(x), 0) FROM unnest(v_bobot) x) = 0 THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'metode', 'metode', v_metode, 'sebab', 'bobot_nol'));
+  END IF;
   v_bagian := bagi_proporsional(v_dibagi, v_bobot);
   FOR i IN 1..jsonb_array_length(v_baris) LOOP
     v_e := v_baris -> (i - 1);
@@ -1325,7 +1349,10 @@ BEGIN
     IF v_jt < v_tgl THEN PERFORM _tolak('TANGGAL_DOKUMEN_TIDAK_VALID', jsonb_build_object('kolom', 'jatuh_tempo')); END IF;
   END IF;
   v_sesi := _cek_lampiran(ctx, v_toko, v_jumlah, v_lamp);
-  -- 8. header, lines, then per layer (ascending barang_id) the freight added to its cost
+  -- 8. header, lines, then per layer (ascending barang_id) the freight added to its cost. [rev 3.8] (decision 219)
+  -- The layer's whole share bb(qty_masuk·f) is posted once and split: nilai_stok = bb(qty_sisa·f), nilai_hpp = the
+  -- rest, so the two parts always add up to it, also for a fractional quantity (2.1 rule 7). The reversal
+  -- (batalkan_pembagian_ongkir) takes the same whole share off, split at the quantities of its own moment.
   INSERT INTO pembagian_ongkir (id, toko_id, supplier_id, jenis, nomor_tagihan, tanggal_tagihan, tanggal, waktu, jumlah, ppn_tertera,
       ppn_dikreditkan, nilai_dibagi, pembulatan_nilai, metode, cara_bayar, jatuh_tempo, membalik_pembagian_id, alasan, catatan,
       kunci_perangkat, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
@@ -1350,7 +1377,8 @@ BEGIN
           biaya_sementara, biaya_sebenarnya, nilai_hpp, nilai_stok, membalik_penyelesaian_id, baris_pembagian_ongkir_id,
           ongkir_satuan, tanggal, waktu, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
       VALUES (gen_random_uuid(), v_toko, v_l.barang_id, 'ongkir_susulan', NULL, v_l.id, v_s_qty,
-          NULL, NULL, bagi_bulat(v_s_qty * 1000 * v_f, 1000), bagi_bulat(v_l.qty_sisa * 1000 * v_f, 1000), NULL, (v_e ->> 'id')::uuid,
+          NULL, NULL, bagi_bulat(v_l.qty_masuk * 1000 * v_f, 1000) - bagi_bulat(v_l.qty_sisa * 1000 * v_f, 1000),
+          bagi_bulat(v_l.qty_sisa * 1000 * v_f, 1000), NULL, (v_e ->> 'id')::uuid,
           v_f, v_tanggal, v_waktu, v_uid, v_pid, v_waktu);
       UPDATE lapisan_stok SET biaya_tambahan = biaya_tambahan + v_f WHERE id = v_l.id;
     END IF;
@@ -1414,7 +1442,8 @@ BEGIN
         biaya_sementara, biaya_sebenarnya, nilai_hpp, nilai_stok, membalik_penyelesaian_id, baris_pembagian_ongkir_id,
         ongkir_satuan, tanggal, waktu, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
     VALUES (gen_random_uuid(), v_toko, v_l.barang_id, 'balik_ongkir_susulan', NULL, v_l.id, v_s,
-        NULL, NULL, bagi_bulat(v_s * 1000 * (-v_f), 1000), bagi_bulat(v_l.qty_sisa * 1000 * (-v_f), 1000), NULL, v_bo.id,
+        NULL, NULL, bagi_bulat(v_l.qty_masuk * 1000 * (-v_f), 1000) - bagi_bulat(v_l.qty_sisa * 1000 * (-v_f), 1000),
+        bagi_bulat(v_l.qty_sisa * 1000 * (-v_f), 1000), NULL, v_bo.id,
         -v_f, v_tanggal, v_waktu, v_uid, v_pid, v_waktu);
     UPDATE lapisan_stok SET biaya_tambahan = biaya_tambahan - v_f WHERE id = v_l.id;
   END LOOP;
@@ -1487,7 +1516,8 @@ BEGIN
   v_setuju := _m_uuid(m, 'persetujuan_id', false, 'persetujuan_id');
   IF _m_jenis(m, 'alokasi') IS NOT NULL AND _m_jenis(m, 'alokasi') <> 'array' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'alokasi')); END IF;
   IF _m_jenis(m, 'kredit') IS NOT NULL AND _m_jenis(m, 'kredit') <> 'array' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'kredit')); END IF;
-  v_n := coalesce(jsonb_array_length(m -> 'alokasi'), 0);
+  -- [rev 3.8] a JSON null (allowed by the payload schema) is an empty list, not a scalar
+  v_n := CASE WHEN _m_jenis(m, 'alokasi') = 'array' THEN jsonb_array_length(m -> 'alokasi') ELSE 0 END;
   IF v_n > 200 THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'alokasi')); END IF;
   FOR i IN 1..v_n LOOP
     v_l := 'alokasi[' || i || ']';
@@ -1499,7 +1529,8 @@ BEGIN
     v_tot := v_tot + (v_e ->> 'jumlah')::bigint;
     v_alok := v_alok || jsonb_build_array(v_e);
   END LOOP;
-  v_n := coalesce(jsonb_array_length(m -> 'kredit'), 0);
+  -- [rev 3.8] a JSON null (allowed by the payload schema) is an empty list, not a scalar
+  v_n := CASE WHEN _m_jenis(m, 'kredit') = 'array' THEN jsonb_array_length(m -> 'kredit') ELSE 0 END;
   IF v_n > 50 THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'kredit')); END IF;
   FOR i IN 1..v_n LOOP
     v_l := 'kredit[' || i || ']';
@@ -1587,12 +1618,13 @@ END $$;
 
 -- batalkan_pembayaran_supplier (4.8): {versi, pembayaran_supplier_id, alasan, persetujuan_id, tarik}.
 -- [Builder decisions] "A pindahan row out of a bill made after the payment" is one written by a later action
--- (another permintaan_aksi, at or after the payment's instant). tarik is accepted whenever it is sent.
+-- (another permintaan_aksi, at or after the payment's instant). tarik is accepted whenever it is sent, within the
+-- caps of step 6 ([rev 3.8] decision 221: a bill not reversed gives back at most what it has been paid).
 CREATE OR REPLACE FUNCTION _aksi_batalkan_pembayaran_supplier(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_id uuid; v_alasan text; v_setuju uuid; v_ps pembayaran_supplier; v_sesi uuid;
   v_tarik jsonb := NULL; v_e jsonb; v_t jsonb; v_tot bigint := 0; v_i int := 0; v_r jsonb; v_a record; v_pindah jsonb := '[]';
-  v_n int; v_l text; v_out jsonb; v_bills jsonb := '[]';
+  v_n int; v_l text; v_out jsonb; v_bills jsonb := '[]'; v_kb text; v_dipakai jsonb := '{}';
 BEGIN
   PERFORM _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
@@ -1647,8 +1679,17 @@ BEGIN
       IF v_t IS NULL OR (v_t ->> 'supplier_id')::uuid <> v_ps.supplier_id THEN
         PERFORM _tolak('TAGIHAN_TIDAK_DITEMUKAN', jsonb_build_object('indeks', v_i));
       END IF;
-      IF (v_t ->> 'dibalik')::boolean AND (v_e ->> 'jumlah')::bigint > -(v_t ->> 'sisa')::bigint THEN
+      -- a reversed bill at most its credit (−sisa: it ends at 0 at most); [rev 3.8] (decision 221) any other bill at
+      -- most what it has been paid (total − sisa, net of earlier tarik), so it ends owing its own total at most.
+      -- The same bill named twice counts once with the sum of its entries.
+      v_kb := coalesce(v_e ->> 'pembelian_id', v_e ->> 'pembagian_ongkir_id');
+      v_dipakai := v_dipakai || jsonb_build_object(v_kb, coalesce((v_dipakai ->> v_kb)::bigint, 0) + (v_e ->> 'jumlah')::bigint);
+      IF (v_t ->> 'dibalik')::boolean AND (v_dipakai ->> v_kb)::bigint > -(v_t ->> 'sisa')::bigint THEN
         PERFORM _tolak('TARIK_LEBIH_DARI_KREDIT', jsonb_build_object('indeks', v_i, 'kredit', greatest(-(v_t ->> 'sisa')::bigint, 0)));
+      END IF;
+      IF NOT (v_t ->> 'dibalik')::boolean AND (v_dipakai ->> v_kb)::bigint > (v_t ->> 'total')::bigint - (v_t ->> 'sisa')::bigint THEN
+        PERFORM _tolak('TARIK_LEBIH_DARI_KREDIT', jsonb_build_object('indeks', v_i,
+          'dibayar', greatest((v_t ->> 'total')::bigint - (v_t ->> 'sisa')::bigint, 0)));
       END IF;
       v_tot := v_tot + (v_e ->> 'jumlah')::bigint;
     END LOOP;
@@ -1681,7 +1722,7 @@ DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_dok jsonb; v_jenis text; v_kid uuid; v_alasan text; v_t jsonb; v_flag boolean; v_sup_pkp boolean; v_ppn bigint;
   v_aktif keputusan_ppn_masukan; v_f faktur_masukan; v_jumlah bigint; v_id uuid := gen_random_uuid();
-  v_p uuid; v_o uuid;
+  v_p uuid; v_o uuid; v_tgl_dok date;
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                                          -- 1
   PERFORM _m_versi(m, 1);
@@ -1701,9 +1742,9 @@ BEGIN
     PERFORM _tolak(CASE WHEN v_p IS NOT NULL THEN 'PEMBELIAN_SUDAH_DIBALIK' ELSE 'PEMBAGIAN_ONGKIR_SUDAH_DIBALIK' END, v_dok);
   END IF;
   IF v_p IS NOT NULL THEN
-    SELECT b.ppn_dapat_dikreditkan, b.supplier_pkp, b.ppn INTO v_flag, v_sup_pkp, v_ppn FROM pembelian b WHERE b.id = v_p;
+    SELECT b.ppn_dapat_dikreditkan, b.supplier_pkp, b.ppn, b.tanggal_nota INTO v_flag, v_sup_pkp, v_ppn, v_tgl_dok FROM pembelian b WHERE b.id = v_p;
   ELSE
-    SELECT o.ppn_dikreditkan, coalesce(s.pkp, false), o.ppn_tertera INTO v_flag, v_sup_pkp, v_ppn
+    SELECT o.ppn_dikreditkan, coalesce(s.pkp, false), o.ppn_tertera, o.tanggal_tagihan INTO v_flag, v_sup_pkp, v_ppn, v_tgl_dok
       FROM pembagian_ongkir o JOIN supplier s ON s.id = o.supplier_id WHERE o.id = v_o;
   END IF;
   SELECT * INTO v_aktif FROM keputusan_ppn_masukan k
@@ -1719,6 +1760,13 @@ BEGIN
       PERFORM _tolak('KEPUTUSAN_PPN_TIDAK_SESUAI', jsonb_build_object('jenis', v_jenis, 'ppn_dapat_dikreditkan', v_flag, 'supplier_pkp', v_sup_pkp));
     END IF;
     v_f := _faktur_berlaku(v_p, v_o);
+    -- [rev 3.8] (decision 220) a credit needs a PKP buyer: the standing faktur's pkp_pembeli_pada_faktur, or without
+    -- one the store's pkp on the document's own date (tanggal_nota; tanggal_tagihan for a freight bill). A non-PKP
+    -- store's input PPN is in its cost (3.7) and can never also be credited.
+    IF v_jenis = 'dikreditkan' AND NOT coalesce(CASE WHEN v_f.id IS NOT NULL THEN v_f.pkp_pembeli_pada_faktur
+        ELSE (_pengaturan_pajak_berlaku(v_toko, v_tgl_dok)).pkp END, false) THEN
+      PERFORM _tolak('KEPUTUSAN_PPN_TIDAK_SESUAI', jsonb_build_object('jenis', v_jenis, 'sebab', 'pembeli_non_pkp'));
+    END IF;
     v_jumlah := coalesce(v_f.ppn, v_ppn);
     IF coalesce(v_jumlah, 0) < 1 THEN PERFORM _tolak('KEPUTUSAN_PPN_TIDAK_SESUAI', jsonb_build_object('jenis', v_jenis, 'sebab', 'ppn_nol')); END IF;
   END IF;

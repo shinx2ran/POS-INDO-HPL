@@ -7,7 +7,7 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SUP, W2, beli, jejak, muatanBeli, o1, o2, setuju, siapkanBeli, sisaUtang, zodMenerima } from "./beli-bantu.ts";
 import type { DbUji } from "./hitung-bantu.ts";
-import { BRG, CV, KASIR, PEMILIK, SENIOR, SJ, TOKO2, UMUM, aksi, aksiOk, isiUji, kunciBaru } from "./isi-uji.ts";
+import { BRG, CV, KASIR, PEMILIK, SENIOR, SJ, TOKO2, UMUM, aksi, aksiOk, hitungBaris, isiUji, kunciBaru } from "./isi-uji.ts";
 
 let db: DbUji;
 let k: pg.Client;
@@ -159,6 +159,10 @@ describe("bayar_supplier (4.8)", () => {
     expect((await k.query("SELECT tempat, sesi_kas_id FROM mutasi_uang WHERE id = $1", [r.data.mutasi_uang_id])).rows[0])
       .toEqual({ tempat: "rekening", sesi_kas_id: null });
     expect([await sisaUtang(k, a.id), await sisaUtang(k, b.id)]).toEqual([300_000, 50_000]);
+    // [rev 3.8] `kredit: null` (the payload schema allows it; the web screen sent it) is no credit move
+    const n = await aksiOk(k, PEMILIK, CV, "bayar_supplier", { versi: 1, supplier_id: SUP.non, tempat: "rekening", jumlah: 50_000,
+      alokasi: [{ pembelian_id: b.id, jumlah: 50_000 }], kredit: null }, o1);
+    expect(n.data.tagihan).toEqual([{ id: b.id, sisa_sesudah: 0 }]);
   });
 
   it("refusals: BAYAR_ALOKASI_TIDAK_SAMA, BAYAR_LEBIH_DARI_SISA, TAGIHAN_TIDAK_DITEMUKAN (another supplier's, the other store's), roles, SESI", async () => {
@@ -276,6 +280,31 @@ describe("batalkan_pembayaran_supplier (4.8)", () => {
     // no reversed bill owes anything
     const owed = await view("VUtangSupplier", "dibalik AND sisa > 0");
     expect(owed).toEqual([]);
+  });
+
+  it("[rev 3.8] (decision 221) tarik on a bill not reversed: at most what it has been paid; an unpaid bill cannot be made to owe more than its total", async () => {
+    const a = await beliNon(100_000);
+    const b = await beliNon(100_000);
+    const c = await beliNon(50_000);
+    const bayar = await aksiOk(k, PEMILIK, CV, "bayar_supplier", { versi: 1, supplier_id: SUP.non, tempat: "rekening", jumlah: 100_000,
+      alokasi: [{ pembelian_id: a.id, jumlah: 100_000 }] }, o1);
+    const ps = bayar.data.pembayaran_supplier.id as string;
+    const s = await setuju(k, PEMILIK, CV, "batalkan_pembayaran_supplier", {}, ps);
+    const batal = (tarik: unknown) => aksi(k, PEMILIK, CV, "batalkan_pembayaran_supplier", { versi: 1, pembayaran_supplier_id: ps,
+      alasan: "Transfer gagal", persetujuan_id: s, tarik }, o1);
+    const n0 = await hitungBaris(k, "alokasi_utang_supplier");
+    // the review's cases: an unrelated unpaid bill (B 100 of 100, C 100 on a 50 bill)
+    expect(await batal([{ pembelian_id: b.id, jumlah: 100_000 }])).toMatchObject({ kode: "TARIK_LEBIH_DARI_KREDIT", rincian: { indeks: 1, dibayar: 0 } });
+    expect(await batal([{ pembelian_id: c.id, jumlah: 100_000 }])).toMatchObject({ kode: "TARIK_LEBIH_DARI_KREDIT", rincian: { indeks: 1, dibayar: 0 } });
+    // the paid bill named twice: the sum counts
+    expect(await batal([{ pembelian_id: a.id, jumlah: 60_000 }, { pembelian_id: a.id, jumlah: 60_000 }]))
+      .toMatchObject({ kode: "TARIK_LEBIH_DARI_KREDIT", rincian: { indeks: 2, dibayar: 100_000 } });
+    expect(await hitungBaris(k, "alokasi_utang_supplier")).toBe(n0);
+    expect([await sisaUtang(k, a.id), await sisaUtang(k, b.id), await sisaUtang(k, c.id)]).toEqual([0, 100_000, 50_000]);
+    // where the money really is: accepted, and A owes its own total again
+    const j = await batal([{ pembelian_id: a.id, jumlah: 100_000 }]);
+    expect(j.ok, j.kode).toBe(true);
+    expect([await sisaUtang(k, a.id), await sisaUtang(k, b.id), await sisaUtang(k, c.id)]).toEqual([100_000, 100_000, 50_000]);
   });
 
   it("review R-E14: a paid freight bill reversed; its credit moved by kredit to a purchase (dari_pembagian_ongkir_id)", async () => {

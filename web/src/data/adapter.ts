@@ -8,15 +8,23 @@ import type {
   BarisKatalog,
   BarisRiwayat,
   Galat,
+  KasPembelianTunai,
   KeadaanLaci,
   NotaDitahan,
   NotaLengkap,
   PelangganToko,
+  PembayaranSupplierBaris,
+  PembelianDetail,
+  PembelianNomor,
+  PengaturanPajakBaris,
   Penyetuju,
   Persetujuan,
+  SaldoSupplier,
   Saya,
   SlipAksi,
+  Supplier,
   Tagihan,
+  TagihanSupplier,
 } from "./jenis.ts";
 
 export interface PenggunaAuth {
@@ -94,6 +102,24 @@ export interface Adapter {
   daftarGalat(toko: string, dari: string, sampai: string): Promise<Galat[]>;
   notaDitahan(toko: string): Promise<NotaDitahan[]>;
   jawabanAksi(toko: string, kunci: string): Promise<SlipAksi[]>;
+  // Supplier and Pembelian (8.2 class pembelian: pemilik, and kasir_senior while pembelian_oleh_senior is on)
+  /** PersetujuanMenungguPemilik (class pemilik): the kinds only pemilik decides (purchases, freight, payments). */
+  persetujuanMenungguPemilik(toko: string): Promise<Persetujuan[]>;
+  daftarSupplier(toko: string, cari: string, batas: number, lewati: number): Promise<Supplier[]>;
+  /** [rev 3.8] PengaturanPajakToko: the store's tax rows, oldest first. */
+  pengaturanPajak(toko: string): Promise<PengaturanPajakBaris[]>;
+  /** [rev 3.8] DaftarPembelian: every bill of the store whose document date is in [dari, sampai]. */
+  daftarPembelian(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<TagihanSupplier[]>;
+  pembelianById(toko: string, id: string): Promise<PembelianDetail | null>;
+  /** nomorKunci = lower(trim(nomor_nota)) */
+  pembelianByNomor(toko: string, supplier: string, nomorKunci: string): Promise<PembelianNomor[]>;
+  kasPembelianTunai(toko: string, dari: string): Promise<KasPembelianTunai[]>;
+  tagihanSupplier(toko: string, supplier: string): Promise<TagihanSupplier[]>;
+  /** [rev 3.8] TagihanSupplierSemua (decision 225): every bill of the supplier, settled ones included, newest first. */
+  tagihanSupplierSemua(toko: string, supplier: string): Promise<TagihanSupplier[]>;
+  saldoSupplier(toko: string): Promise<SaldoSupplier[]>;
+  /** [rev 3.8] DaftarPembayaranSupplier: payments and reversals from `dari`, newest first. */
+  daftarPembayaranSupplier(toko: string, dari: string): Promise<PembayaranSupplierBaris[]>;
   // Writes: one transport call, no retry (kirim.ts retries). Throws GalatTransport when the outcome is unknown.
   aksiSekali(aksi: string, toko: string, kunci: string, muatan: Record<string, unknown>): Promise<Jawaban>;
   /** The PIN function (pinPos): decides an approval request after checking the approver (7.4). */

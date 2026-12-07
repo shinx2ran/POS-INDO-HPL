@@ -122,7 +122,7 @@ DECLARE
     '_lapisan_dibalik(uuid)', '_biaya_terakhir(uuid)', '_buat_lapisan(jsonb,uuid,numeric,bigint,text,uuid)',
     '_mutasi_masuk(jsonb,uuid,text,jsonb)', '_masuk_lapisan(jsonb,uuid,numeric,bigint,text,jsonb)',
     '_minta_persetujuan_pembelian(jsonb,jsonb,text,text)', '_cek_masa_terbuka(uuid,date)',
-    '_cek_senior_pembelian(jsonb,text)', '_nama_supplier(text)', '_nama_mirip(text)', '_npwp_digit(text)',
+    '_cek_senior_pembelian(jsonb,text)', '_kunci_dokumen_supplier(uuid,text,text)', '_nama_supplier(text)', '_nama_mirip(text)', '_npwp_digit(text)',
     '_m_npwp(jsonb,text,text)', '_sisa_utang(uuid,uuid)', '_kredit_ppn_efektif(uuid,uuid)', '_m_tagihan(jsonb,text)',
     '_tagihan(uuid,uuid,uuid)', '_alokasi_supplier(jsonb,uuid,uuid,jsonb,bigint,text,uuid,uuid,jsonb)',
     '_tulis_pembayaran_supplier(jsonb,uuid,uuid,text,text,uuid,bigint,text,text,text,uuid)',

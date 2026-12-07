@@ -2,7 +2,8 @@
 // sign in -> open the drawer -> search -> sell for cash -> print view -> Riwayat -> [rev 3.7] Koreksi of that
 // nota (senior PIN at the counter, NOTA PENGGANTI) -> a faktur tempo sale (NOTA (FAKTUR PAJAK)) -> Bayar tempo
 // (KWITANSI) -> Daftar cetak (a tablet's kwitansi request, printed through kontrak's mapper) -> Ditahan
-// (Tahan, Lanjutkan) -> Persetujuan (a waiting request decided with a PIN). Invented data only.
+// (Tahan, Lanjutkan) -> Persetujuan (a waiting request decided with a PIN) -> [rev 3.8] the owner's purchase with
+// PPN -> Utang supplier paid off. Invented data only.
 // Run with `npm run uji:web` (builds first). Chromium comes from the global Playwright install.
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -184,6 +185,34 @@ try {
   await pinSenior(daftarP);
   await page.getByText("Tidak ada permintaan").waitFor();
   ok("Persetujuan: a waiting request decided with a PIN");
+
+  // [rev 3.8] Pembelian: the owner enters a purchase with PPN, the debt shows on Utang supplier, a payment clears it
+  await page.getByRole("button", { name: "Keluar" }).click();
+  await page.getByLabel("Email").fill("pemilik@contoh.test");
+  await page.getByLabel("Sandi").fill("sandi123");
+  await page.getByRole("button", { name: "Masuk", exact: true }).click();
+  await page.getByRole("link", { name: "Pembelian", exact: true }).click();
+  await page.getByRole("button", { name: "Pembelian baru" }).click();
+  await page.getByRole("combobox", { name: "Supplier" }).selectOption({ label: "PT Contoh Laminasi" });
+  await page.getByLabel("Nomor nota").fill("INV-ASAP-1");
+  await page.getByLabel("Cari barang").fill("HPL-0001");
+  await page.getByRole("list", { name: "Pilihan barang" }).getByRole("button").first().click();
+  await page.getByLabel("Qty baris 1").fill("10");
+  await page.getByLabel("Harga baris 1").fill("150000");
+  const totalBeli = (await page.getByTestId("total-pembelian").textContent())?.trim();
+  if (totalBeli !== "Rp 1.665.000") throw new Error(`total pembelian ${totalBeli}`);
+  await page.getByRole("button", { name: /Simpan pembelian/ }).click();
+  await page.getByText("Pembelian INV-ASAP-1 disimpan", { exact: false }).waitFor();
+  ok("Pembelian: a purchase with PPN saved (Rp 1.665.000)");
+
+  await page.getByRole("link", { name: "Utang supplier" }).click();
+  const utang = (await page.getByTestId("utang-PT Contoh Laminasi").textContent())?.trim();
+  if (utang !== "Rp 1.665.000") throw new Error(`utang ${utang}`);
+  await page.getByRole("button", { name: "Buka PT Contoh Laminasi" }).click();
+  await page.getByRole("button", { name: "Isi semua sisa" }).click();
+  await page.getByRole("button", { name: "Bayar Rp 1.665.000" }).click();
+  await page.getByText("Tidak ada utang supplier").waitFor();
+  ok("Utang supplier: the debt shown and paid off");
   if (galatHalaman.length) throw new Error(`page errors: ${galatHalaman.join("; ")}`);
 } catch (e) {
   gagal = true;

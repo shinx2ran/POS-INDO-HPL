@@ -38,15 +38,23 @@ import type {
   BarisKatalog,
   BarisRiwayat,
   Galat,
+  KasPembelianTunai,
   KeadaanLaci,
   NotaDitahan,
   PelangganToko,
+  PembayaranSupplierBaris,
+  PembelianDetail,
+  PembelianNomor,
+  PengaturanPajakBaris,
   Penyetuju,
   Persetujuan,
+  SaldoSupplier,
   Saya,
   SesiKas,
   SlipAksi,
+  Supplier,
   Tagihan,
+  TagihanSupplier,
 } from "./jenis.ts";
 
 type R = Record<string, unknown>;
@@ -130,6 +138,58 @@ const keSesi = (r: R, toko: string): SesiKas => ({
   dibukaPada: String(r.dibukaPada ?? ""), modalAwal: n(r.modalAwal), uangSeharusnya: n(r.uangSeharusnya), penjualanTunai: n(r.penjualanTunai),
   pelunasan: n(r.pelunasan), kasMasuk: n(r.kasMasuk), kasKeluar: n(r.kasKeluar), setorBank: n(r.setorBank), ditutupPada: s(r.ditutupPada),
   ditutupOleh: s(r.ditutupOleh), uangDihitung: nN(r.uangDihitung), selisih: nN(r.selisih),
+});
+
+const bN = (v: unknown): boolean | null => (v === null || v === undefined ? null : v === true);
+const qty = (v: unknown): string => String(v ?? "0");
+
+const kePersetujuan = (r: R): Persetujuan => ({
+  id: u(r.permintaanId), jenisAksi: String(r.jenisAksi), notaId: uN(r.notaId), notaNomor: s(r.notaNomor),
+  nilaiBanding: nN(r.nilaiBanding), nilaiSelisih: nN(r.nilaiSelisih), alasan: s(r.alasan), rincian: (r.rincian as R) ?? null,
+  dimintaOleh: s(r.dimintaOleh), dimintaOlehNama: s(r.dimintaNama), kedaluwarsaPada: String(r.kedaluwarsaPada), dibuatPada: String(r.dibuatPada),
+  rujukanId: uN(r.rujukanId),
+});
+
+/** A VUtangSupplier row (TagihanSupplier, DaftarPembelian). */
+export const keTagihanSupplier = (r: R): TagihanSupplier => ({
+  supplierId: u(r.supplierId), supplierNama: String(r.supplierNama ?? ""), jenis: r.jenis === "ongkir" ? "ongkir" : "pembelian",
+  tagihanId: u(r.tagihanId), pembelianId: uN(r.pembelianId), pembagianOngkirId: uN(r.pembagianOngkirId), nomor: String(r.nomor ?? ""),
+  tanggalDokumen: String(r.tanggalDokumen ?? ""), jatuhTempo: s(r.jatuhTempo), total: n(r.total), dibalik: r.dibalik === true,
+  dibayar: n(r.dibayar), sisa: n(r.sisa), lewat: r.lewat === true, umurHari: nN(r.umurHari),
+});
+
+const keSupplier = (r: R): Supplier => {
+  const st = ((r.syaratSupplierTokos_on_supplier as R[] | undefined) ?? [])[0];
+  return {
+    id: u(r.id), nama: String(r.nama), npwp: s(r.npwp), pkp: bN(r.pkp), alamat: s(r.alamat), telepon: s(r.telepon), tempoHari: n(r.tempoHari),
+    hargaTermasukPpn: bN(r.hargaTermasukPpn), ekspedisi: r.ekspedisi === true, catatan: s(r.catatan), aktif: r.aktif !== false,
+    syaratToko: st ? { tempoHari: n(st.tempoHari), catatan: s(st.catatan) } : null,
+  };
+};
+
+const kePembelian = (r: R): PembelianDetail => ({
+  id: u(r.id), supplierId: u(r.supplierId), supplierNama: String((r.supplier as R | undefined)?.nama ?? ""),
+  jenis: r.jenis === "pembalikan" ? "pembalikan" : "pembelian", nomorNota: String(r.nomorNota), tanggalNota: String(r.tanggalNota),
+  tanggalTerima: String(r.tanggalTerima), tanggal: String(r.tanggal), caraBayar: r.caraBayar === "tunai" ? "tunai" : "tempo",
+  jatuhTempo: String(r.jatuhTempo), hargaTermasukPpn: r.hargaTermasukPpn === true, supplierPkp: r.supplierPkp === true,
+  pkpPembeli: r.pkpPembeli === true, ppnDapatDikreditkan: r.ppnDapatDikreditkan === true, hargaJual: n(r.hargaJual), ppn: n(r.ppn),
+  pembulatanPajak: n(r.pembulatanPajak), total: n(r.total), dasarBiaya: n(r.dasarBiaya), menggantiPembelianId: uN(r.menggantiPembelianId),
+  catatan: s(r.catatan),
+  baris: ((r.barisPembelians_on_pembelian as R[] | undefined) ?? []).map((b) => ({
+    id: u(b.id), noBaris: n(b.noBaris), barangId: u(b.barangId), satuanJualId: u(b.satuanJualId), kodeBarang: String(b.kodeBarang),
+    namaBarang: String(b.namaBarang), satuan: String(b.satuan), isi: qty(b.isi), qty: qty(b.qty), qtyDasar: qty(b.qtyDasar),
+    hargaSatuan: n(b.hargaSatuan), jumlah: n(b.jumlah), hargaJual: n(b.hargaJual), ppn: n(b.ppn), pembulatan: n(b.pembulatan),
+    dasarBiaya: n(b.dasarBiaya), biayaSatuan: n(b.biayaSatuan),
+    ongkir: ((b.barisPembagianOngkirs_on_barisPembelian as R[] | undefined) ?? []).map((o) => {
+      const po = (o.pembagianOngkir as R | undefined) ?? {};
+      return { pembagianOngkirId: u(po.id), nomorTagihan: String(po.nomorTagihan ?? ""), jenis: String(po.jenis ?? ""), bagian: n(o.bagian), ongkirSatuan: n(o.ongkirSatuan) };
+    }),
+  })),
+  faktur: ((r.fakturMasukans_on_pembelian as R[] | undefined) ?? []).map((f) => ({
+    id: u(f.id), jenis: f.jenis === "dibatalkan" ? "dibatalkan" : "diterima", nomorFaktur: s(f.nomorFaktur), tanggalFaktur: s(f.tanggalFaktur),
+    dpp: nN(f.dpp), ppn: nN(f.ppn), dapatDikreditkan: f.dapatDikreditkan === true, tanggal: String(f.tanggal), alasan: s(f.alasan),
+    dibuatPada: String(f.dibuatPada),
+  })),
 });
 
 /** A refused Firebase Auth sign-in as the device's text (7.1). */
@@ -225,7 +285,7 @@ export class AdapterFirebase implements Adapter {
             salinanCetak: n(t.salinanCetak), kunciLayarMenit: n(t.kunciLayarMenit), stokMinus: t.stokMinus === "blokir" ? "blokir" : "peringatan",
             transferAktif: t.transferAktif === true, tempoAktif: t.tempoAktif === true, laporanPemilikSaja: t.laporanPemilikSaja === true,
             batasDiskonBebas: n(t.batasDiskonBebas), batasDiskonBebasPersen: n(t.batasDiskonBebasPersen), batasOngkirBebas: n(t.batasOngkirBebas),
-            ongkirCepat: n(t.ongkirCepat), aktif: t.aktif === true,
+            ongkirCepat: n(t.ongkirCepat), pembelianOlehSenior: t.pembelianOlehSenior === true, aktif: t.aktif === true,
           },
         };
       }),
@@ -291,10 +351,62 @@ export class AdapterFirebase implements Adapter {
     });
   }
   async persetujuanMenunggu(toko: string): Promise<Persetujuan[]> {
-    return ambilDaftar(await this.baca("PersetujuanMenunggu", { toko }), "vPersetujuanMenunggus").map((r) => ({
-      id: u(r.permintaanId), jenisAksi: String(r.jenisAksi), notaId: uN(r.notaId), notaNomor: s(r.notaNomor),
-      nilaiBanding: nN(r.nilaiBanding), nilaiSelisih: nN(r.nilaiSelisih), alasan: s(r.alasan), rincian: (r.rincian as R) ?? null,
-      dimintaOleh: s(r.dimintaOleh), dimintaOlehNama: s(r.dimintaNama), kedaluwarsaPada: String(r.kedaluwarsaPada), dibuatPada: String(r.dibuatPada),
+    return ambilDaftar(await this.baca("PersetujuanMenunggu", { toko }), "vPersetujuanMenunggus").map(kePersetujuan);
+  }
+  async persetujuanMenungguPemilik(toko: string): Promise<Persetujuan[]> {
+    return ambilDaftar(await this.baca("PersetujuanMenungguPemilik", { toko }), "vPersetujuanMenunggus").map(kePersetujuan);
+  }
+  // ---- Supplier and Pembelian (class pembelian) ----
+  async daftarSupplier(toko: string, cari: string, batas: number, lewati: number): Promise<Supplier[]> {
+    return ambilDaftar(await this.baca("DaftarSupplier", { toko, cari, batas, lewati }), "suppliers").map(keSupplier);
+  }
+  async pengaturanPajak(toko: string): Promise<PengaturanPajakBaris[]> {
+    return ambilDaftar(await this.baca("PengaturanPajakToko", { toko }), "pengaturanPajaks").map((r) => ({
+      id: u(r.id), berlakuMulai: String(r.berlakuMulai), pkp: r.pkp === true, tarifPpnBp: n(r.tarifPpnBp), dppPembilang: n(r.dppPembilang),
+      dppPenyebut: n(r.dppPenyebut), aturanPembulatan: r.aturanPembulatan === "urutan_brief" ? "urutan_brief" : "urutan_coretax",
+      ppnOngkirDikreditkan: r.ppnOngkirDikreditkan === true, dibuatPada: String(r.dibuatPada ?? ""),
+    }));
+  }
+  async daftarPembelian(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<TagihanSupplier[]> {
+    return ambilDaftar(await this.baca("DaftarPembelian", { toko, dari, sampai, batas, lewati }), "vUtangSuppliers").map(keTagihanSupplier);
+  }
+  async pembelianById(toko: string, id: string): Promise<PembelianDetail | null> {
+    const r = ambilDaftar(await this.baca("PembelianById", { toko, id }), "pembelians")[0];
+    return r ? kePembelian(r) : null;
+  }
+  async pembelianByNomor(toko: string, supplier: string, nomorKunci: string): Promise<PembelianNomor[]> {
+    return ambilDaftar(await this.baca("PembelianByNomor", { toko, supplier, nomor: nomorKunci }), "pembelians").map((r) => ({
+      id: u(r.id), jenis: r.jenis === "pembalikan" ? "pembalikan" : "pembelian", nomorNota: String(r.nomorNota), tanggalNota: String(r.tanggalNota),
+      tanggal: String(r.tanggal), total: n(r.total), membalikPembelianId: uN(r.membalikPembelianId),
+    }));
+  }
+  async kasPembelianTunai(toko: string, dari: string): Promise<KasPembelianTunai[]> {
+    return ambilDaftar(await this.baca("KasPembelianTunai", { toko, dari }), "vKasPembelianTunais").map((r) => ({
+      mutasiUangId: u(r.mutasiUangId), tanggal: String(r.tanggal), waktu: String(r.waktu ?? ""), jumlah: n(r.jumlah), catatan: s(r.catatan),
+      dibuatOleh: String(r.dibuatOleh ?? ""), dikaitkan: n(r.dikaitkan), sisa: n(r.sisa),
+    }));
+  }
+  async tagihanSupplier(toko: string, supplier: string): Promise<TagihanSupplier[]> {
+    return ambilDaftar(await this.baca("TagihanSupplier", { toko, supplier }), "vUtangSuppliers").map(keTagihanSupplier);
+  }
+  async tagihanSupplierSemua(toko: string, supplier: string): Promise<TagihanSupplier[]> {
+    return ambilDaftar(await this.baca("TagihanSupplierSemua", { toko, supplier }), "vUtangSuppliers").map(keTagihanSupplier);
+  }
+  async saldoSupplier(toko: string): Promise<SaldoSupplier[]> {
+    return ambilDaftar(await this.baca("SaldoSupplier", { toko }), "vSaldoSuppliers").map((r) => ({
+      supplierId: u(r.supplierId), supplierNama: String(r.supplierNama ?? ""), utang: n(r.utang), kredit: n(r.kredit), lewat: n(r.lewat),
+      jumlahTagihan: n(r.jumlahTagihan), jatuhTempoTerdekat: s(r.jatuhTempoTerdekat),
+    }));
+  }
+  async daftarPembayaranSupplier(toko: string, dari: string): Promise<PembayaranSupplierBaris[]> {
+    return ambilDaftar(await this.baca("DaftarPembayaranSupplier", { toko, dari }), "pembayaranSuppliers").map((r) => ({
+      id: u(r.id), supplierId: u(r.supplierId), supplierNama: String((r.supplier as R | undefined)?.nama ?? ""),
+      jenis: r.jenis === "pembalikan" ? "pembalikan" : "bayar", tempat: r.tempat === "rekening" ? "rekening" : "laci", jumlah: n(r.jumlah),
+      referensi: s(r.referensi), catatan: s(r.catatan), tanggal: String(r.tanggal), waktu: String(r.waktu), membalikPembayaranId: uN(r.membalikPembayaranId),
+      alasan: s(r.alasan),
+      alokasi: ((r.alokasiUtangSuppliers_on_pembayaranSupplier as R[] | undefined) ?? []).map((a) => ({
+        pembelianId: uN(a.pembelianId), pembagianOngkirId: uN(a.pembagianOngkirId), jumlah: n(a.jumlah),
+      })),
     }));
   }
   /** [Builder decision] `PenyetujuToko($toko)` (operasional, baca.gql): the active kasir_senior and pemilik

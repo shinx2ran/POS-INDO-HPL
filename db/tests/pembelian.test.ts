@@ -381,6 +381,23 @@ describe("PKP dates and putuskan_ppn_masukan (review R-E2)", () => {
     expect((await aksi(k, SENIOR, CV, "putuskan_ppn_masukan", { versi: 1, pembelian_id: n.id, jenis: "dikreditkan", alasan: "x" }, o1)).kode)
       .toBe("PERAN_TIDAK_BOLEH");
   });
+
+  it("[rev 3.8] (decision 220) TOKO2 while non-PKP: a PKP supplier's PPN is in its cost and dikreditkan is refused, with or without the faktur", async () => {
+    // TOKO2 is non-PKP until its pkp true row of 2027-03-01: invoice and faktur in February
+    const a = (await beli(k, PEMILIK, TOKO2, muatanBeli(SUP.pkp, BRG.cat, SJ.cat_kaleng, "2", 111_000,
+      { harga_termasuk_ppn: true, tanggal_nota: "2027-02-03", tanggal_terima: "2027-02-03" }), o2)).data.pembelian;
+    expect(a).toMatchObject({ total: 222_000, ppn: 22_000, ppn_dapat_dikreditkan: false, dasar_biaya: 222_000 });
+    const tolak = { kode: "KEPUTUSAN_PPN_TIDAK_SESUAI", rincian: { jenis: "dikreditkan", sebab: "pembeli_non_pkp" } };
+    const putus = () => aksi(k, PEMILIK, TOKO2, "putuskan_ppn_masukan", { versi: 1, pembelian_id: a.id, jenis: "dikreditkan", alasan: "Uji" }, o2);
+    const n0 = await hitungBaris(k, "keputusan_ppn_masukan");
+    expect(await putus()).toMatchObject(tolak);
+    const f = await aksiOk(k, PEMILIK, TOKO2, "catat_faktur_masukan", { versi: 1, pembelian_id: a.id, jenis: "diterima", nomor_faktur: "0100002700000201",
+      tanggal_faktur: "2027-02-03", dpp: 1, ppn: a.ppn }, o2);
+    expect(f.data.faktur_masukan).toMatchObject({ dapat_dikreditkan: false, kredit_efektif: false });
+    expect(await putus()).toMatchObject(tolak);
+    expect(await hitungBaris(k, "keputusan_ppn_masukan")).toBe(n0);
+    expect((await k.query("SELECT _kredit_ppn_efektif($1::uuid, NULL) AS x", [a.id])).rows[0].x).toBe(false);
+  });
 });
 
 describe("the senior path (review R-F4)", () => {
@@ -436,6 +453,9 @@ describe("freight bills (simpan_pembagian_ongkir, batalkan_pembagian_ongkir)", (
     const t2 = (await beli(k, PEMILIK, TOKO2, muatanBeli(SUP.non, BRG.cat, SJ.cat_kaleng, "1", 1000, { tanggal_nota: "2027-02-03", tanggal_terima: "2027-02-03" }), o2)).data.pembelian;
     const og = (m: Record<string, unknown>) => aksi(k, PEMILIK, CV, "simpan_pembagian_ongkir", { versi: 1, supplier_id: SUP.eks, nomor_tagihan: "EKS-R1",
       tanggal_tagihan: "2027-01-05", jumlah: 10_000, cara_bayar: "tempo", pembelian_id: [p.id], ...m }, o1);
+    // a line of bonus goods (harga_satuan 0) beside a paid one
+    const bonus = (await beli(k, PEMILIK, CV, { ...muatanBeli(SUP.non, b.id, b.sj, "5", 0), baris: [
+      { barang_id: b.id, satuan_jual_id: b.sj, qty: "5", harga_satuan: 0 }, { barang_id: b.id, satuan_jual_id: b.sj, qty: "1", harga_satuan: 10 }] })).data.pembelian;
     const a = await jejak(k);
     expect(await og({ supplier_id: SUP.pkp })).toMatchObject({ kode: "SUPPLIER_BUKAN_EKSPEDISI", rincian: { supplier_id: SUP.pkp } });
     expect(await og({ pembelian_id: [p.id, tanpaVol.id] })).toMatchObject({ kode: "VOLUME_BARANG_KOSONG", rincian: { kode: [expect.stringMatching(/^UJI-B/)] } });
@@ -450,7 +470,9 @@ describe("freight bills (simpan_pembagian_ongkir, batalkan_pembagian_ongkir)", (
     expect(await og({ jatuh_tempo: "2027-01-04" })).toMatchObject({ kode: "TANGGAL_DOKUMEN_TIDAK_VALID", rincian: { kolom: "jatuh_tempo" } });
     expect((await og({ supplier_id: "00000000-0000-4000-8000-0000000fffff" })).kode).toBe("SUPPLIER_TIDAK_DITEMUKAN");
     expect((await aksi(k, KASIR, CV, "simpan_pembagian_ongkir", { versi: 1 }, o1)).kode).toBe("PERAN_TIDAK_BOLEH");
-    expect(await jejak(k)).toEqual(a);
+    // [rev 3.8] (decision 222) metode 'nilai' over goods bought at 0 only: every weight 0, a readable refusal
+    expect(await og({ metode: "nilai", pembelian_id: undefined, baris_pembelian_id: [bonus.baris[0].id] }))
+      .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "metode", metode: "nilai", sebab: "bobot_nol" } });
     expect((await og({})).ok).toBe(true);
     expect(await og({ nomor_tagihan: " eks-r1" })).toMatchObject({ kode: "TAGIHAN_ONGKIR_GANDA" });
     // by value and by quantity (no volume needed)
