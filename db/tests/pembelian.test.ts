@@ -9,6 +9,7 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   SUP, W2, barangBaru, beli, jejak, lapisan, muatanBeli, muatanFikstur4, nilaiBarang, nomorBaru, o1, o2, setuju, siapkanBeli, sisaUtang,
+  zodMenerima,
 } from "./beli-bantu.ts";
 import type { DbUji } from "./hitung-bantu.ts";
 import { BRG, CV, KASIR, PEMILIK, SENIOR, SJ, TOKO2, W0, aksi, aksiOk, hitungBaris, isiUji, kunciBaru } from "./isi-uji.ts";
@@ -629,5 +630,14 @@ describe("sales below zero settled by a purchase (4.7)", () => {
     expect(j.data.penyelesaian).toEqual([{ barang_id: b.id, qty: "5.000", nilai_hpp: 100_000 }]);
     expect(j.peringatan).toEqual([expect.objectContaining({ kode: "STOK_MINUS_DISELESAIKAN" })]);
     expect(await nilaiBarang(k, b.id)).toEqual({ hpp: 1_600_000, stok: 1_800_000, buku: 1_800_000, qty: "15.000", terbuka: "0.000" });
+  });
+});
+
+describe("packages/kontrak", () => {
+  it("the zod schemas accept every payload the routines accepted in this file", async () => {
+    const { ditolak, aksi: dilihat } = await zodMenerima(k);
+    expect(ditolak).toEqual([]);
+    for (const a of ["simpan_pembelian", "catat_faktur_masukan", "koreksi_pembelian", "batalkan_pembelian", "simpan_pembagian_ongkir",
+      "batalkan_pembagian_ongkir", "putuskan_ppn_masukan", "minta_persetujuan", "bayar_supplier", "simpan_syarat_supplier"]) expect(dilihat).toContain(a);
   });
 });

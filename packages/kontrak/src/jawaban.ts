@@ -286,3 +286,145 @@ export interface DataBatalkanNota {
   pengembalian: { jumlah: number; pembayaran_id: string; metode: "tunai" | "transfer" } | null;
   tugas_coretax: boolean;
 }
+
+// ---- Supplier and Pembelian (4.5, 4.6, 4.7, 4.8) ---------------------------------------------------------
+
+/** A supplier row as the actions answer it (2.3, 4.6). */
+export interface SupplierBaris {
+  id: string;
+  nama: string;
+  npwp: string | null;
+  pkp: boolean | null;
+  alamat: string | null;
+  telepon: string | null;
+  tempo_hari: number;
+  harga_termasuk_ppn: boolean | null;
+  ekspedisi: boolean;
+  catatan: string | null;
+  aktif: boolean;
+  [kolom: string]: unknown;
+}
+
+/** data of simpan_supplier: the row, and how many items of both stores were linked to it by their Barang K name. */
+export interface DataSimpanSupplier {
+  supplier: SupplierBaris;
+  barang_ditautkan: number;
+}
+
+/** data of simpan_syarat_supplier: this store's terms row. */
+export interface DataSimpanSyaratSupplier {
+  syarat_supplier_toko: { id: string; toko_id: string; supplier_id: string; tempo_hari: number; catatan: string | null; [kolom: string]: unknown };
+}
+
+/** data of impor_supplier (4.5). Column I is never stored. */
+export interface DataImporSupplier {
+  laporan: {
+    supplier_baru: number;
+    supplier_diubah: number;
+    barang_ditautkan: number;
+    mirip: { baris: number; nama: string; mirip_dengan: string }[];
+    npwp_15: { baris: number; nama: string; npwp: string }[];
+    telepon_angka: { baris: number; nama: string; telepon: string }[];
+    /** suppliers already stored that the file does not name (shown, never deactivated) */
+    tidak_ada_di_berkas: { supplier_id: string; nama: string }[];
+    /** Barang K supplier names still waiting for their supplier (both stores) */
+    barang_belum_cocok: string[];
+    peringatan: CatatanImpor[];
+  };
+}
+
+/** An item's below-zero quantity settled by a purchase or reversal (4.7). */
+export interface PenyelesaianStok {
+  barang_id: string;
+  qty: string;
+  nilai_hpp: number;
+}
+
+/** A purchase as simpan_pembelian and koreksi_pembelian answer it (4.6 step 19). */
+export interface PembelianLengkap {
+  id: string;
+  nomor_nota: string;
+  tanggal: string;
+  jatuh_tempo: string | null;
+  harga_jual: number;
+  ppn: number;
+  pembulatan_pajak: number;
+  total: number;
+  dasar_biaya: number;
+  nilai_stok: number;
+  pembulatan_nilai: number;
+  ppn_dapat_dikreditkan: boolean;
+  sisa_utang: number;
+  baris: { id: string; no_baris: number; lapisan_stok_id: string; qty_dasar: string; biaya_satuan: number }[];
+}
+
+export interface DataSimpanPembelian {
+  pembelian: PembelianLengkap;
+  penyelesaian: PenyelesaianStok[];
+  faktur_masukan_id: string | null;
+  pembayaran_supplier_id: string | null;
+}
+
+export interface DataCatatFakturMasukan {
+  faktur_masukan: { id: string; jenis: "diterima" | "dibatalkan"; dapat_dikreditkan: boolean; kredit_efektif: boolean };
+}
+
+export interface DataBatalkanPembelian {
+  pembelian: { id: string; status: "dibalik" };
+  pembalikan_id: string;
+  /** what had been paid on it, now the supplier's credit (LEBIH_BAYAR_SUPPLIER) */
+  kredit_supplier: number;
+  penyelesaian: PenyelesaianStok[];
+}
+
+export interface DataKoreksiPembelian {
+  pembelian_lama: { id: string; status: "dibalik" };
+  pembalikan_id: string;
+  pembelian_baru: DataSimpanPembelian;
+  /** payments carried to the replacement */
+  pindahan: number;
+  /** what is left as the supplier's credit */
+  kredit_supplier: number;
+}
+
+export interface DataSimpanPembagianOngkir {
+  pembagian_ongkir: {
+    id: string;
+    jumlah: number;
+    nilai_dibagi: number;
+    ppn_dikreditkan: boolean;
+    pembulatan_nilai: number;
+    jatuh_tempo: string | null;
+    sisa_utang: number;
+    baris: { baris_pembelian_id: string; bobot: string; bagian: number; ongkir_satuan: number; modal: number }[];
+  };
+  pembayaran_supplier_id: string | null;
+}
+
+export interface DataBatalkanPembagianOngkir {
+  pembagian_ongkir: { id: string; status: "dibalik" };
+  pembalikan_id: string;
+  kredit_supplier: number;
+}
+
+export interface DataKaitkanKasPembelian {
+  alokasi_utang_supplier: { id: string; jumlah: number };
+  sisa_utang: number;
+}
+
+export interface DataBayarSupplier {
+  /** null for a credit-only move (jumlah 0) */
+  pembayaran_supplier: { id: string; jumlah: number; tempat: "laci" | "rekening" } | null;
+  mutasi_uang_id: string | null;
+  tagihan: { id: string; sisa_sesudah: number }[];
+}
+
+export interface DataBatalkanPembayaranSupplier {
+  pembayaran_supplier: { id: string; membalik_pembayaran_id: string; jumlah: number; tempat: "laci" | "rekening" };
+  mutasi_uang_id: string | null;
+  tagihan: { id: string; sisa_sesudah: number }[];
+}
+
+export interface DataPutuskanPpnMasukan {
+  keputusan_ppn_masukan: { id: string; jenis: "dibebankan" | "dikreditkan" | "pembalikan"; jumlah: number; kredit_efektif: boolean };
+}

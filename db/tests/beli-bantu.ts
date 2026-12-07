@@ -3,6 +3,7 @@
 import type pg from "pg";
 import { BRG, CV, type Jawaban, type OpsiAksi, PEMILIK, SJ, TOKO2, W1, aksi, aksiOk } from "./isi-uji.ts";
 import { isiStok } from "./jual-bantu.ts";
+import { MUATAN } from "../../packages/kontrak/src/index.ts";
 
 export const o1: OpsiAksi = { waktu: W1 };
 /** TOKO2 sells from 2027-02-01: a time in its period. */
@@ -124,4 +125,22 @@ export async function barangBaru(k: pg.Client, toko: string, opsi: { satuan?: st
   await aksiOk(k, PEMILIK, toko, "ubah_harga", { versi: 1, harga: ["standar", "tukang", "langganan"].map((tingkat) =>
     ({ satuan_jual_id: sj, tingkat, harga: opsi.harga ?? 200000 })) }, { waktu: "2026-11-20T03:00:00.000Z" });
   return { id: j.data.barang.id, sj };
+}
+
+/**
+ * packages/kontrak against what the routines accepted in this database: every ok request of the purchase
+ * actions (and minta_persetujuan) parses with its zod schema. Returns the failures and the actions seen.
+ */
+export async function zodMenerima(k: pg.Client): Promise<{ ditolak: string[]; aksi: string[] }> {
+  const r = await k.query(`SELECT aksi, muatan FROM permintaan_aksi WHERE hasil = 'ok' AND aksi = ANY ($1) ORDER BY dibuat_pada`,
+    [["simpan_supplier", "simpan_syarat_supplier", "impor_supplier", "simpan_pembelian", "catat_faktur_masukan", "koreksi_pembelian",
+      "batalkan_pembelian", "simpan_pembagian_ongkir", "batalkan_pembagian_ongkir", "kaitkan_kas_pembelian", "bayar_supplier",
+      "batalkan_pembayaran_supplier", "putuskan_ppn_masukan", "minta_persetujuan", "catat_kas_keluar"]]);
+  const ditolak: string[] = [];
+  for (const x of r.rows) {
+    const skema = MUATAN[x.aksi as keyof typeof MUATAN];
+    const h = skema?.safeParse(x.muatan);
+    if (!h?.success) ditolak.push(`${x.aksi}: ${JSON.stringify(x.muatan).slice(0, 300)} ${h?.error.message ?? "tanpa skema"}`);
+  }
+  return { ditolak, aksi: [...new Set(r.rows.map((x) => x.aksi as string))].sort() };
 }

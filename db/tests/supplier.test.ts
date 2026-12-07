@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DbUji } from "./hitung-bantu.ts";
 import { BRG, CV, KASIR, PEMILIK, SENIOR, TOKO2, W0, aksi, aksiOk, hitungBaris, isiUji, kunciBaru } from "./isi-uji.ts";
 import { rutin } from "./jual-bantu.ts";
+import { zodMenerima } from "./beli-bantu.ts";
 
 let db: DbUji;
 let k: pg.Client;
@@ -199,5 +200,13 @@ describe("impor_supplier", () => {
       { baris: 2, a: "PT Pkp Kosong Uji", c: "Ya", i: "dicek uji" }] }, o);
     expect(j3.data.laporan.supplier_diubah).toBe(1);
     expect((await k.query("SELECT pkp, catatan FROM supplier WHERE nama_kunci = 'pt pkp kosong uji'")).rows[0]).toEqual({ pkp: true, catatan: null });
+  });
+});
+
+describe("packages/kontrak", () => {
+  it("the zod schemas accept every payload the routines accepted in this file", async () => {
+    const { ditolak, aksi: dilihat } = await zodMenerima(k);
+    expect(ditolak).toEqual([]);
+    for (const a of ["simpan_supplier", "simpan_syarat_supplier", "impor_supplier"]) expect(dilihat).toContain(a);
   });
 });
