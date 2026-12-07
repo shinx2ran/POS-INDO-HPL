@@ -144,8 +144,11 @@ it("every non-key column of a mutable table: an UPDATE inside a routine is OK wh
   };
   const salah: string[] = [];
   let diuji = 0;
+  const tabelDiuji = new Set<string>();
   for (const [n] of UBAH) {
     const { tabel, baris } = BARIS[n];
+    if (tabelDiuji.has(tabel)) continue;
+    tabelDiuji.add(tabel);
     const kolom = (await su.query(`SELECT column_name AS k, data_type AS t FROM information_schema.columns
       WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position`, [tabel])).rows as { k: string; t: string }[];
     for (const { k, t } of kolom.filter((c) => !kunciDari(tabel).includes(c.k))) {
@@ -167,7 +170,8 @@ it("every non-key column of a mutable table: an UPDATE inside a routine is OK wh
     }
   }
   expect(salah).toEqual([]);
-  expect(diuji).toBeGreaterThan(200);
+  expect([...tabelDiuji].sort()).toEqual(Object.keys(MUTABLE).sort()); // every mutable table, each once
+  expect(diuji).toBeGreaterThan(150); // 195 at rev 3.3 + barang.qty_pecahan_boleh
 });
 
 describe.each(PERAN)("as the %s role", (_peran, klien) => {
