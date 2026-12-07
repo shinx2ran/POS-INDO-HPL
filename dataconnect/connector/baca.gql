@@ -1,8 +1,9 @@
 # Read queries (spec section 8). Each begins with the membership lookup and a @check, and sets an explicit limit.
 # SiapaSaya (the own user row and active memberships; no membership check is needed, the key is auth.uid),
 # then the cashier-core reads of 8.2 (selling, Riwayat, Kas harian, tempo bills, the print list). The owner's
-# reads (KatalogPemilik, StokMinus, LogAudit, ...), purchases, counts and reports come with their screens.
-# Classes (8.1): operasional = anggota; laporan = anggota + laporan; pemilik = anggota + wewenang.
+# reads (KatalogPemilik, StokMinus, LogAudit, ...), counts and reports come with their screens. The purchase screens' reads
+# (class pembelian) are at the end of this file.
+# Classes (8.1): operasional = anggota; laporan = anggota + laporan; pemilik = anggota + wewenang; pembelian = anggota + pembeli.
 # <NotaLengkap> (8.2) is spelled out in each nota read: every nota column, its lines, its payments, its
 # events and pelanggan { kode }; packages/kontrak/src/cetak.ts (notaDariBaca) reads it.
 # [Builder decision] "Every nota column" less nomorUrut, keranjangId and permintaanAksiId: SQL Connect builds one
@@ -345,5 +346,111 @@ query PenyetujuToko($toko: UUID!)
     orderBy: [{ peran: ASC }], limit: 50) {
     peran
     pengguna { uid nama aktif }
+  }
+}
+
+# ---------------------------------------------------------------------------------------------------------
+# Supplier and Pembelian (8.2 [rev 3], class pembelian [rev 3.1]): anggota, then `pembeli` = pemilik, or
+# kasir_senior on a store whose pembelian_oleh_senior is true (4.6 Roles, review R-F4).
+
+# pembelian. The supplier list (shared by both stores; the store check only decides who may read), with this
+# store's terms. [Builder decision] $cari matches nama (contains, as SQL Connect spells it, case-sensitive);
+# the screen lower-cases nothing, the cashier search of 8.5 is not used here.
+query DaftarSupplier($toko: UUID!, $cari: String!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior } }
+  suppliers(where: { _or: [{ nama: { contains: $cari } }] }, orderBy: [{ nama: ASC }], limit: $batas, offset: $lewati) {
+    id nama npwp pkp alamat telepon tempoHari hargaTermasukPpn ekspedisi catatan aktif
+    syaratSupplierTokos_on_supplier(where: { tokoId: { eq: $toko } }, limit: 1) { tempoHari catatan }
+  }
+}
+
+# pembelian. One purchase of the store with its lines, each line's freight shares, and its faktur rows (8.2).
+query PembelianById($toko: UUID!, $id: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior } }
+  pembelians(where: { tokoId: { eq: $toko }, id: { eq: $id } }, limit: 1) {
+    id tokoId supplierId jenis nomorNota nomorNotaKunci tanggalNota tanggalTerima tanggal waktu caraBayar jatuhTempo
+    hargaTermasukPpn supplierPkp pkpPembeli ppnDapatDikreditkan pengaturanPajakId hargaJual dppNilaiLain ppn pembulatanPajak
+    total dasarBiaya nilaiStok pembulatanNilai membalikPembelianId menggantiPembelianId alasan catatan kunciPerangkat
+    dibuatOleh dibuatPada
+    supplier { nama }
+    barisPembelians_on_pembelian(orderBy: [{ noBaris: ASC }], limit: 200) {
+      id noBaris barangId satuanJualId kodeBarang namaBarang satuan isi qty qtyDasar hargaSatuan jumlah hargaJual dppNilaiLain
+      ppn pembulatan dasarBiaya biayaSatuan pembulatanNilai lapisanStokId
+      barisPembagianOngkirs_on_barisPembelian(limit: 20) { bagian ongkirSatuan pembagianOngkir { id nomorTagihan jenis } }
+    }
+    fakturMasukans_on_pembelian(orderBy: [{ dibuatPada: DESC }], limit: 10) {
+      id jenis nomorFaktur tanggalFaktur dpp ppn pkpPembeliPadaFaktur dapatDikreditkan tanggal alasan dibuatOleh dibuatPada
+    }
+  }
+}
+
+# pembelian. The duplicate check before saving (8.2): $nomor is the screen's lower(trim(nomor_nota)).
+query PembelianByNomor($toko: UUID!, $supplier: UUID!, $nomor: String!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior } }
+  pembelians(where: { tokoId: { eq: $toko }, supplierId: { eq: $supplier }, nomorNotaKunci: { eq: $nomor } },
+    orderBy: [{ waktu: ASC }], limit: 20) {
+    id jenis nomorNota tanggalNota tanggal total membalikPembelianId menggantiPembelianId
+  }
+}
+
+# pembelian. Counter cash-outs for goods not yet fully attached to a bill (8.2).
+query KasPembelianTunai($toko: UUID!, $dari: Date!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior } }
+  vKasPembelianTunais(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari }, sisa: { gt: 0 } }, orderBy: [{ waktu: ASC }], limit: 200) {
+    mutasiUangId tanggal waktu jumlah catatan dibuatOleh sesiKasId persetujuanId dikaitkan sisa
+  }
+}
+
+# pembelian. A supplier's bills with something owed or a credit (8.2): what a payment can be allocated to.
+query TagihanSupplier($toko: UUID!, $supplier: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior } }
+  vUtangSuppliers(where: { tokoId: { eq: $toko }, supplierId: { eq: $supplier }, sisa: { ne: 0 } }, orderBy: [{ jatuhTempo: ASC }], limit: 500) {
+    supplierId supplierNama jenis tagihanId pembelianId pembagianOngkirId nomor tanggalDokumen jatuhTempo total dibalik dibayar
+    sisa lewat umurHari
+  }
+}
+
+# pembelian. Debt and credit per supplier of the store (VSaldoSupplier, 8.4). [Builder decision] The spec
+# names the view, not its query; this one lists every supplier with a balance, most overdue first.
+query SaldoSupplier($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior } }
+  vSaldoSuppliers(where: { tokoId: { eq: $toko } }, orderBy: [{ lewat: DESC }, { utang: DESC }], limit: 500) {
+    supplierId supplierNama utang kredit lewat jumlahTagihan jatuhTempoTerdekat
   }
 }

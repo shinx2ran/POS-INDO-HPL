@@ -16,7 +16,8 @@
 # that index; recorded here for the next spec revision (2.1) and for any check of FK index names.
 #
 # @view types (spec 8.3): the cashier-core views (VKatalog, VPelangganToko, VRiwayatNota, VTagihanTerbuka,
-# VSesiKas, VPersetujuanMenunggu) are at the end of this file. VStokNilai and the 8.4 report views and their ...Nilai twins come
+# VSesiKas, VPersetujuanMenunggu) and the purchase screens' views (VUtangSupplier, VSaldoSupplier, VKasPembelianTunai) are at
+# the end of this file. VStokNilai and the 8.4 report views and their ...Nilai twins come
 # with the owner's screens and the reports (spec 0.1, Sun 27 Dec).
 
 # 2.3.5 rahasia_pengguna — hand-written table (0020_tabel_tangan.sql), NOT in schema.gql.
@@ -1073,4 +1074,79 @@ type VPersetujuanMenunggu @view(sql: """
   tokoId: UUID  permintaanId: UUID  jenisAksi: String  notaId: UUID  notaNomor: String  rujukanId: UUID
   nilaiBanding: Int64  nilaiSelisih: Int64  alasan: String  rincian: Any  dimintaOleh: String  dimintaNama: String
   kedaluwarsaPada: Timestamp  dibuatPada: Timestamp
+}
+
+# ---------------------------------------------------------------------------------------------------------
+# Supplier and Pembelian (spec 0.1 "Sun 20 Dec, then"; 8.2, 8.4 [rev 3.1]): the read side the purchase screens
+# need. Class pembelian (8.1): read only through the baca.gql queries with the `pembeli` check. The report views
+# of 8.4 (VLaporanPembelian, VLaporanPembelianBaris, VLaporanOngkir, VPpnMasukan) come with the reports (Sun 27 Dec).
+
+# VUtangSupplier: one row per bill (8.4 "Laporan piutang dan hutang", suppliers): a purchase (jenis 'pembelian')
+# or a freight bill (jenis 'ongkir'); sisa is exactly _sisa_utang (4.8), negative for a credit (a reversed or
+# overpaid bill). [Builder decision] pembelian_id / pembagian_ongkir_id are added next to tagihan_id, so a
+# payment screen can name the bill in bayar_supplier's alokasi without a second read; lewat is true only for a
+# bill still owed (sisa > 0) past its due date, umur_hari = today - jatuh_tempo.
+type VUtangSupplier @view(sql: """
+  SELECT x.*, (x.sisa > 0 AND x.jatuh_tempo < tanggal_wib(now())) AS lewat, (tanggal_wib(now()) - x.jatuh_tempo) AS umur_hari FROM (
+    SELECT b.toko_id, b.supplier_id, s.nama AS supplier_nama, 'pembelian'::text AS jenis, b.id AS tagihan_id,
+           b.id AS pembelian_id, NULL::uuid AS pembagian_ongkir_id, b.nomor_nota AS nomor, b.tanggal_nota AS tanggal_dokumen,
+           b.jatuh_tempo, b.total,
+           EXISTS (SELECT 1 FROM pembelian r WHERE r.membalik_pembelian_id = b.id) AS dibalik,
+           coalesce((SELECT sum(a.jumlah) FROM alokasi_utang_supplier a WHERE a.pembelian_id = b.id), 0)::bigint AS dibayar,
+           _sisa_utang(b.id, NULL) AS sisa
+      FROM pembelian b JOIN supplier s ON s.id = b.supplier_id
+     WHERE b.jenis = 'pembelian'
+    UNION ALL
+    SELECT o.toko_id, o.supplier_id, s.nama, 'ongkir'::text, o.id, NULL::uuid, o.id, o.nomor_tagihan, o.tanggal_tagihan,
+           o.jatuh_tempo, o.jumlah,
+           EXISTS (SELECT 1 FROM pembagian_ongkir r WHERE r.membalik_pembagian_id = o.id),
+           coalesce((SELECT sum(a.jumlah) FROM alokasi_utang_supplier a WHERE a.pembagian_ongkir_id = o.id), 0)::bigint,
+           _sisa_utang(NULL, o.id)
+      FROM pembagian_ongkir o JOIN supplier s ON s.id = o.supplier_id
+     WHERE o.jenis = 'ongkir'
+  ) x
+""") {
+  tokoId: UUID  supplierId: UUID  supplierNama: String  jenis: String  tagihanId: UUID  pembelianId: UUID
+  pembagianOngkirId: UUID  nomor: String  tanggalDokumen: Date  jatuhTempo: Date  total: Int64  dibalik: Boolean
+  dibayar: Int64  sisa: Int64  lewat: Boolean  umurHari: Int
+}
+
+# VSaldoSupplier: per store and supplier (8.4): utang = Σ sisa of the bills still owed, kredit = the supplier's
+# credit as a positive amount (-Σ sisa of the bills below zero), lewat = Σ sisa of the bills owed past due.
+# [Builder decision] kredit is positive (the screen shows "saldo di supplier Rp x"); a supplier with neither debt
+# nor credit has no row.
+type VSaldoSupplier @view(sql: """
+  SELECT y.toko_id, y.supplier_id, y.supplier_nama,
+         coalesce(sum(y.sisa) FILTER (WHERE y.sisa > 0), 0)::bigint AS utang,
+         (-coalesce(sum(y.sisa) FILTER (WHERE y.sisa < 0), 0))::bigint AS kredit,
+         coalesce(sum(y.sisa) FILTER (WHERE y.sisa > 0 AND y.jatuh_tempo < tanggal_wib(now())), 0)::bigint AS lewat,
+         count(*) FILTER (WHERE y.sisa > 0)::int AS jumlah_tagihan,
+         min(y.jatuh_tempo) FILTER (WHERE y.sisa > 0) AS jatuh_tempo_terdekat
+    FROM (
+      SELECT b.toko_id, b.supplier_id, s.nama AS supplier_nama, b.jatuh_tempo, _sisa_utang(b.id, NULL) AS sisa
+        FROM pembelian b JOIN supplier s ON s.id = b.supplier_id WHERE b.jenis = 'pembelian'
+      UNION ALL
+      SELECT o.toko_id, o.supplier_id, s.nama, o.jatuh_tempo, _sisa_utang(NULL, o.id)
+        FROM pembagian_ongkir o JOIN supplier s ON s.id = o.supplier_id WHERE o.jenis = 'ongkir'
+    ) y
+   WHERE y.sisa <> 0
+   GROUP BY y.toko_id, y.supplier_id, y.supplier_nama
+""") {
+  tokoId: UUID  supplierId: UUID  supplierNama: String  utang: Int64  kredit: Int64  lewat: Int64  jumlahTagihan: Int
+  jatuhTempoTerdekat: Date
+}
+
+# VKasPembelianTunai: the counter's cash-outs for goods (8.4 supporting views): mutasi_uang jenis
+# 'pembelian_tunai' (jumlah as a positive amount) minus what kaitkan_kas_pembelian and a purchase's kas_tunai
+# attached to bills (alokasi_utang_supplier sumber 'kas_tunai'); dikaitkan = that attached sum.
+type VKasPembelianTunai @view(sql: """
+  SELECT u.toko_id, u.id AS mutasi_uang_id, u.tanggal, u.waktu, (-u.jumlah)::bigint AS jumlah, u.catatan, u.dibuat_oleh,
+         u.sesi_kas_id, u.persetujuan_id,
+         coalesce((SELECT sum(a.jumlah) FROM alokasi_utang_supplier a WHERE a.mutasi_uang_id = u.id AND a.sumber = 'kas_tunai'), 0)::bigint AS dikaitkan,
+         (-u.jumlah - coalesce((SELECT sum(a.jumlah) FROM alokasi_utang_supplier a WHERE a.mutasi_uang_id = u.id AND a.sumber = 'kas_tunai'), 0))::bigint AS sisa
+    FROM mutasi_uang u
+   WHERE u.jenis = 'pembelian_tunai' AND u.jumlah < 0
+""") {
+  tokoId: UUID  mutasiUangId: UUID  tanggal: Date  waktu: Timestamp  jumlah: Int64  catatan: String  dibuatOleh: String
+  sesiKasId: UUID  persetujuanId: UUID  dikaitkan: Int64  sisa: Int64
 }
