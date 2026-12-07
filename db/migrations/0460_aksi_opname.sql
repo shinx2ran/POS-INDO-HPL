@@ -477,7 +477,7 @@ DECLARE
   v_x jsonb; v_r jsonb; v_h uuid; v_qh numeric; v_qs numeric; v_sel numeric; v_acuan timestamptz; v_awal timestamptz;
   v_nilai bigint; v_biaya bigint; v_cek bigint; v_kode text; v_qa numeric; v_q numeric; v_hpp bigint;
   v_peringatan jsonb := '[]'::jsonb; v_selesai jsonb := '[]'::jsonb; v_hasil jsonb := '[]'::jsonb; v_antara jsonb := '[]'::jsonb;
-  v_dihitung int := 0; v_beda int := 0; v_plus numeric := 0; v_minus numeric := 0; v_nplus bigint := 0; v_nminus bigint := 0;
+  v_balik jsonb := '[]'::jsonb; v_dihitung int := 0; v_beda int := 0; v_plus numeric := 0; v_minus numeric := 0; v_nplus bigint := 0; v_nminus bigint := 0;
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                                             -- 1
   PERFORM _m_versi(m, 1);
@@ -566,6 +566,18 @@ BEGIN
       CONTINUE;
     END IF;
     v_qs := _stok_pada(v_bid, v_acuan);                                                    -- the stock when it was counted
+    -- [rev 3.10] (decision 242) a movement recorded after the count for something that happened at or before it is
+    -- in the shelf figure and comes again in the stock: a reversal of an earlier movement (a void, a correction,
+    -- a purchase reversed) or a purchase of goods received by the count's WIB day. Approval goes on; warned per item.
+    IF v_x ->> 'sumber' = 'dihitung' AND (
+         EXISTS (SELECT 1 FROM mutasi_stok r JOIN mutasi_stok a ON a.id = r.membalik_mutasi_id
+                  WHERE r.barang_id = v_bid AND r.waktu > v_acuan AND a.waktu <= v_acuan)
+      OR EXISTS (SELECT 1 FROM mutasi_stok p JOIN baris_pembelian bp ON bp.id = p.baris_pembelian_id
+                   JOIN pembelian pb ON pb.id = bp.pembelian_id
+                  WHERE p.barang_id = v_bid AND p.jenis = 'pembelian' AND p.waktu > v_acuan
+                    AND pb.tanggal_terima <= tanggal_wib(v_acuan))) THEN
+      v_balik := v_balik || jsonb_build_array(jsonb_build_object('barang_id', v_bid, 'kode', v_kode));
+    END IF;
     v_sel := v_qh - v_qs;
     v_biaya := NULL;
     IF v_sel < 0 THEN                                                                      -- value first (review R-E10)
@@ -619,6 +631,9 @@ BEGIN
    WHERE h.stok_opname_id = v_id;
   IF jsonb_array_length(v_selesai) > 0 THEN
     v_peringatan := v_peringatan || jsonb_build_array(_peringatan('STOK_MINUS_DISELESAIKAN', jsonb_build_object('barang', v_selesai)));
+  END IF;
+  IF jsonb_array_length(v_balik) > 0 THEN
+    v_peringatan := v_peringatan || jsonb_build_array(_peringatan('PEMBALIKAN_SETELAH_HITUNG', jsonb_build_object('barang', v_balik)));
   END IF;
   v_belum := NULL;
   IF v_op.jenis = 'awal' AND v_op.lengkap THEN                                             -- 7. listed, left at zero

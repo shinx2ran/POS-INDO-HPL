@@ -211,6 +211,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('BARIS_HITUNG_TERLALU_BANYAK', 'Terlalu banyak baris dalam satu kiriman'),
     ('BARIS_HITUNG_AREA_LAIN', 'Area baris tidak ada di tautan ini'),
     ('WAKTU_PONSEL_DISESUAIKAN', 'Jam ponsel tidak cocok, waktu disesuaikan'),
+    ('PEMBALIKAN_SETELAH_HITUNG', 'Ada pembatalan, koreksi atau pembelian yang dicatat setelah barang dihitung; periksa selisihnya'),
     ('KATEGORI_SUDAH_ADA', 'Nama kategori sudah dipakai'),
     ('KATEGORI_TIDAK_DITEMUKAN', 'Kategori tidak ditemukan atau tidak aktif'),
     ('MUTASI_BUKAN_BIAYA', 'Hanya biaya atau kas keluar lain yang diberi kategori'),

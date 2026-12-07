@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DbUji } from "./hitung-bantu.ts";
 import { BRG, CV, KASIR, PEMILIK, SENIOR, SJ, TOKO2, aksi, aksiOk, isiUji, kunciBaru } from "./isi-uji.ts";
 import { isiStok, simpanNota } from "./jual-bantu.ts";
-import { barangBaru } from "./beli-bantu.ts";
+import { barangBaru, beli, muatanBeli } from "./beli-bantu.ts";
 import { bacaView, identitas, muatOk, muatanStok, zodTerima } from "./saldo-bantu.ts";
 import {
   type BarisKirim, WIB, batalkan, buatTautan, buatTautanOk, buka, jejakOpname, kirim, kirimOk, mulai, mulaiOk, pada, setujui,
@@ -421,5 +421,70 @@ describe("[rev 3.10] the opening load and counts (decision 239), on a world of i
     expect((await batalkan(k2, TOKO2, op, o("09:40"), "Dimuat dari kertas")).ok).toBe(true);
     // the store is loaded now: a stock count is accepted
     expect((await mulai(k2, TOKO2, { jenis: "stok" }, o("10:00"))).ok).toBe(true);
+  });
+});
+
+describe("[rev 3.10] a reversal or a purchase recorded after the count (decision 242), on a world of its own", () => {
+  let db3: DbUji;
+  let k3: pg.Client;
+  const C3: Record<string, { id: string; sj: string }> = {};
+  let sup = "";
+  const b3 = (b: { id: string; sj: string }, qty: string, area: string, jam: string): BarisKirim =>
+    ({ barang_id: b.id, satuan_jual_id: b.sj, qty, area, diketik_pada: WIB(jam) });
+  beforeAll(async () => {
+    db3 = await isiUji("opname_balik");
+    k3 = db3.klien;
+    await muatOk(k3, CV, muatanStok([{ kode: "UJI-TRP9", qty: "20", biaya: 150000 }]));
+    for (const n of ["H", "P", "Q"]) C3[n] = await barangBaru(k3, CV, { harga: 20000 });
+    await isiStok(k3, CV, C3.H.id, "20", 5000);
+    await isiStok(k3, CV, C3.P.id, "10", 6000);
+    await isiStok(k3, CV, C3.Q.id, "10", 7000);
+    sup = (await aksiOk(k3, PEMILIK, CV, "simpan_supplier", { versi: 1, supplier: { id: null, nama: "Toko Baut Uji",
+      pkp: false, harga_termasuk_ppn: false, tempo_hari: 14 } }, pada("06:00"))).data.supplier.id;
+    await aksiOk(k3, KASIR, CV, "buka_sesi_kas", { versi: 1, modal_awal: 300000 }, pada("07:00"));
+  });
+  afterAll(async () => {
+    await db3?.tutup();
+  });
+  it("H: a 09:00 sale voided at 11:30 after a 10:00 count, P: goods received that day posted at 12:00 — both flagged; Q not", async () => {
+    // H: a duplicate nota at 09:00 (the goods never left); the shelf shows 20
+    const nH = await simpanNota(k3, KASIR, CV, { baris: [{ barang_id: C3.H.id, satuan_jual_id: C3.H.sj, qty: "2" }] }, pada("09:00"));
+    expect(nH.ok, JSON.stringify(nH)).toBe(true);
+    // Q: an ordinary sale after the count (not a reversal): not flagged
+    const op = await mulaiOk(k3, CV, { area: ["Gudang"], lengkap: false }, pada("09:30"));
+    const l = await buatTautanOk(k3, CV, op, { area: ["Gudang"] }, pada("09:31"));
+    // P: 5 received at 08:00 and on the shelf at the count, the purchase posted at 12:00
+    await kirimOk(k3, CV, l, [b3(C3.H, "20", "Gudang", "10:00"), b3(C3.P, "15", "Gudang", "10:00"), b3(C3.Q, "10", "Gudang", "10:00")],
+      pada("10:05"));
+    const q = await simpanNota(k3, KASIR, CV, { baris: [{ barang_id: C3.Q.id, satuan_jual_id: C3.Q.sj, qty: "1" }] }, pada("11:00"));
+    expect(q.ok, JSON.stringify(q)).toBe(true);
+    const nid = nH.data.nota.id as string;
+    const mm = await aksiOk(k3, KASIR, CV, "minta_persetujuan", { versi: 1, jenis_aksi: "batalkan", nota_id: nid, alasan: "Nota dobel",
+      rincian: {} }, pada("11:25"));
+    const ps = mm.data.permintaan_persetujuan.id as string;
+    await aksiOk(k3, PEMILIK, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: ps, keputusan: "disetujui", cara: "pin_di_kasir" },
+      pada("11:26"));
+    await aksiOk(k3, KASIR, CV, "batalkan_nota", { versi: 1, nota_id: nid, alasan: "Nota dobel", persetujuan_id: ps,
+      pengembalian: { metode: "tunai" } }, pada("11:30"));
+    const bl = await beli(k3, PEMILIK, CV, muatanBeli(sup, C3.P.id, C3.P.sj, "5", 6000, { tanggal_nota: "2027-01-05",
+      tanggal_terima: "2027-01-05" }), pada("12:00"));
+    expect(bl.ok, JSON.stringify(bl)).toBe(true);
+    expect(await tutup(k3, CV, op, pada("15:00"))).toMatchObject({ ok: true });
+    // the review shows the flag per item
+    const pv = await bacaView(k3, "VTinjauOpname", "stok_opname_id = $1", [op]);
+    const tanda = Object.fromEntries(pv.map((r) => [r.barang_id, r.dicatat_setelah_hitung]));
+    expect(tanda).toEqual({ [C3.H.id]: true, [C3.P.id]: true, [C3.Q.id]: false });
+    // the approval goes through (decision 242) and warns about H and P by code
+    const s = await setujui(k3, CV, op, pada("16:00"));
+    expect(s.ok, JSON.stringify(s)).toBe(true);
+    const kode = async (id: string) => (await k3.query("SELECT kode FROM barang WHERE id = $1", [id])).rows[0].kode as string;
+    const w = (s.peringatan as { kode: string; rincian: { barang: { barang_id: string; kode: string }[] } }[])
+      .find((p) => p.kode === "PEMBALIKAN_SETELAH_HITUNG");
+    expect(w?.rincian.barang).toEqual([{ barang_id: C3.H.id, kode: await kode(C3.H.id) }, { barang_id: C3.P.id, kode: await kode(C3.P.id) }]
+      .sort((a, b) => a.barang_id.localeCompare(b.barang_id)));
+    // the double count the warning points at: H 22 against 20 on the shelf, P 20 against 15
+    expect(await stok(k3, C3.H.id)).toBe("22.000");
+    expect(await stok(k3, C3.P.id)).toBe("20.000");
+    expect(await stok(k3, C3.Q.id)).toBe("9.000");
   });
 });

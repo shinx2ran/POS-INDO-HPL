@@ -1197,7 +1197,15 @@ type VTinjauOpname @view(sql: """
             FROM tautan_hitung t CROSS JOIN LATERAL jsonb_array_elements_text(t.area) a(area)
            WHERE t.stok_opname_id = o.id AND t.hitung_ulang AND t.dipakai_pada IS NOT NULL AND t.ditarik_pada IS NULL
              AND NOT EXISTS (SELECT 1 FROM baris_hitung r WHERE r.tautan_hitung_id = t.id AND r.area = a.area)) AS tidak_dihitung_ulang,
-         x.qty_ditarik::numeric(14,3)::text AS dari_tautan_ditarik, coalesce(x.ponsel_lain, false) AS dikirim_dari_ponsel_lain
+         x.qty_ditarik::numeric(14,3)::text AS dari_tautan_ditarik, coalesce(x.ponsel_lain, false) AS dikirim_dari_ponsel_lain,
+         -- [rev 3.10] (decision 242) the setujui_opname warning PEMBALIKAN_SETELAH_HITUNG, the same test
+         (o.jenis = 'stok' AND x.qty_hitung IS NOT NULL AND (
+              EXISTS (SELECT 1 FROM mutasi_stok r JOIN mutasi_stok a ON a.id = r.membalik_mutasi_id
+                       WHERE r.barang_id = x.barang_id AND r.waktu > x.acuan AND a.waktu <= x.acuan)
+           OR EXISTS (SELECT 1 FROM mutasi_stok p JOIN baris_pembelian bp ON bp.id = p.baris_pembelian_id
+                        JOIN pembelian pb ON pb.id = bp.pembelian_id
+                       WHERE p.barang_id = x.barang_id AND p.jenis = 'pembelian' AND p.waktu > x.acuan
+                         AND pb.tanggal_terima <= tanggal_wib(x.acuan)))) AS dicatat_setelah_hitung
     FROM stok_opname o
     CROSS JOIN LATERAL (
       SELECT k.barang_id,
@@ -1231,7 +1239,7 @@ type VTinjauOpname @view(sql: """
   tokoId: UUID  stokOpnameId: UUID  barangId: UUID  kode: String  nama: String  qtyHitung: String  waktuAcuan: Timestamp
   qtySistemSaatItu: String  selisih: String  stokSekarang: String  nilaiPerkiraan: Int64  area: String  penghitung: String
   waktuDisesuaikan: Boolean  tidakDihitung: Boolean  terjualDiAntara: String  tidakDihitungUlang: String  dariTautanDitarik: String
-  dikirimDariPonselLain: Boolean
+  dikirimDariPonselLain: Boolean  dicatatSetelahHitung: Boolean
 }
 
 # VTautanHitung: the links of a count (8.2 TautanOpname). No kode_hash, perangkat_hash or perangkat_kirim_hash

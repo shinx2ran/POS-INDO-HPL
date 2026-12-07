@@ -561,6 +561,7 @@ query TinjauOpname($toko: UUID!, $opname: UUID!)
   vTinjauOpnames(where: { tokoId: { eq: $toko }, stokOpnameId: { eq: $opname } }, limit: 5000) {
     barangId kode nama qtyHitung waktuAcuan qtySistemSaatItu selisih stokSekarang nilaiPerkiraan area penghitung
     waktuDisesuaikan tidakDihitung terjualDiAntara tidakDihitungUlang dariTautanDitarik dikirimDariPonselLain
+    dicatatSetelahHitung
   }
 }
 
