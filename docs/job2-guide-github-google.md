@@ -218,7 +218,22 @@ rm -f "$E"; echo "===== END. Take a screenshot of everything from ORGANIZATION C
 **Send me a screenshot of the output**, from `ORGANIZATION CHECK` to `END`. If it does not fit, open Cloud Shell in the bigger window (tip in B2) or take two screenshots. **Then wait for my answer before B3.** I may send you one more short block to paste first.
 
 **B3. Save the values.**
-Copy the whole **values block** from "Before you start" above and paste it into Cloud Shell.
+Paste this block (the same values block as in "Before you start"; it is printed again here so you need not scroll up):
+
+```bash
+cat > ~/job2-values.sh <<'EOF'
+# Filled in by the agent on 6 Dec 2026. Do not change.
+GITHUB_REPO="shinx2ran/POS-INDO-HPL"
+GITHUB_OWNER_ID="6465917"        # the number of your GitHub account
+GITHUB_REPO_ID="1484585802"      # the number of this repository
+POOL_ID="github-actions"
+PROVIDER_ID="pos-indo-hpl"
+SA_NAME="github-deploy"
+MAPPING="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.repository_id=assertion.repository_id,attribute.repository_owner_id=assertion.repository_owner_id,attribute.actor_id=assertion.actor_id,attribute.event_name=assertion.event_name,attribute.ref=assertion.ref,attribute.run_attempt=assertion.run_attempt"
+EOF
+source ~/job2-values.sh && echo "Values saved."
+```
+
 *You should see:* `Values saved.`
 
 **B4. Tell Cloud Shell the practice project ID.**
