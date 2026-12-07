@@ -456,11 +456,18 @@ END $$;
 -- _desimal_teks: the decimal in a JSON number or a string (decimal point or comma, as a spreadsheet on
 -- Indonesian settings shows it), with at most p_skala decimals, p_min <= x <= p_maks; NULL when it is not
 -- one. Never raises. Used by _m_desimal and by the imports' row checks.
+-- [Builder decision] With p_skala 0 (whole rupiah, whole counts, days) a string must be digits only: a
+-- '.' or ',' in it is a thousands separator as often as a decimal one ('350,000' on English settings,
+-- '325.000' on Indonesian ones), so it is refused rather than read 1000 times too small. A JSON number
+-- must then have an integer value.
 CREATE OR REPLACE FUNCTION _desimal_teks(v jsonb, p_skala int, p_min numeric, p_maks numeric) RETURNS numeric
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
 DECLARE v_t text; v_n numeric;
 BEGIN
   IF v IS NULL OR jsonb_typeof(v) NOT IN ('number', 'string') THEN RETURN NULL; END IF;
+  IF p_skala = 0 AND jsonb_typeof(v) = 'string' AND btrim(v #>> '{}', E'  ') !~ '^[0-9]{1,15}$' THEN
+    RETURN NULL;
+  END IF;
   v_t := replace(btrim(v #>> '{}', E'  '), ',', '.');
   IF v_t !~ '^[0-9]{1,15}(\.[0-9]+)?$' THEN RETURN NULL; END IF;
   v_n := v_t::numeric;

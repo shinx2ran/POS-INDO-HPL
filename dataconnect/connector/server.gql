@@ -1,2 +1,35 @@
 # Server operations for the PIN function (jalur S, spec 7.4). Every operation is @auth(level: NO_ACCESS)
-# and is called only through the Admin SDK as admin, without impersonate.
+# and is called only through the Admin SDK as admin, without impersonate. There is no auth.uid here: the
+# verified uid is the variable $uid, filled only by the function after it has checked the PIN itself.
+# [Builder decision] SimpanHashPin is replaced by the actions simpan_pin and catat_coba_pin (jalur S, through
+# AksiLangsungServer): the routine checks membership and the owner rule, audits, and keeps no copy of the
+# hash in permintaan_aksi (secret payload stub). AmbilHashPin stays a native read of rahasia_pengguna.
+
+mutation AjukanAksiServer($aksi: String!, $uid: String!, $toko: UUID!, $kunci: UUID!, $muatan: Any!)
+  @auth(level: NO_ACCESS) @transaction {
+  permintaanAksi_insert(data: {
+    aksi: $aksi, tokoId: $toko, kunci: $kunci, muatan: $muatan,
+    uidPemanggil: $uid, jalur: "S"
+  })
+  query {
+    permintaanAksi(key: { id_expr: "response.permintaanAksi_insert.id" }) {
+      id hasil kode jawaban dibuatPada
+    }
+  }
+}
+
+mutation AksiLangsungServer($aksi: String!, $uid: String!, $toko: UUID!, $kunci: UUID!, $muatan: Any!)
+  @auth(level: NO_ACCESS) @transaction {
+  hasil: _executeReturningFirst(
+    sql: "SELECT jalankan_aksi_server($1::text, $2::text, $3::uuid, $4::uuid, $5::jsonb) AS jawaban"
+    params: [$aksi, $uid, $toko, $kunci, $muatan]
+  )
+}
+
+# The PIN state of one user: the hash (peppered, 2.3.5) and the asker's counters. No row: null.
+query AmbilHashPin($uid: String!) @auth(level: NO_ACCESS) {
+  rahasia: _selectFirst(
+    sql: "SELECT pin_hash, salah_berturut, terkunci_sampai FROM rahasia_pengguna WHERE pengguna_uid = $1::text"
+    params: [$uid]
+  )
+}

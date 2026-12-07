@@ -448,9 +448,18 @@ export const BARIS: Record<string, { tabel: string; baris: Baris }> = Object.fro
 );
 
 /** INSERT one row given as JSON (missing columns are NULL). */
+// A finished permintaan_aksi row (hasil, kode, jawaban filled) is stored as _jalankan stores its own:
+// pos.sisip_internal = its id lets it past the route B trigger (0300), which would otherwise process it.
+// Its row rules and guard still apply.
 export async function sisip(klien: pg.Client, tabel: string, baris: Baris): Promise<void> {
-  await klien.query(`INSERT INTO ${klien.escapeIdentifier(tabel)} SELECT * FROM jsonb_populate_record(NULL::${klien.escapeIdentifier(tabel)}, $1::jsonb)`,
-    [JSON.stringify(baris)]);
+  const lewat = tabel === "permintaan_aksi" && typeof baris.id === "string";
+  if (lewat) await klien.query("SELECT set_config('pos.sisip_internal', $1, false)", [baris.id]);
+  try {
+    await klien.query(`INSERT INTO ${klien.escapeIdentifier(tabel)} SELECT * FROM jsonb_populate_record(NULL::${klien.escapeIdentifier(tabel)}, $1::jsonb)`,
+      [JSON.stringify(baris)]);
+  } finally {
+    if (lewat) await klien.query("SELECT set_config('pos.sisip_internal', '', false)").catch(() => {});
+  }
 }
 
 /** UPDATE the row whose primary key is that of `dari`, setting the columns of `set`. */

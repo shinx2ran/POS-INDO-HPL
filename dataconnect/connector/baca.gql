@@ -1,1 +1,16 @@
 # Read queries (spec section 8). Each begins with the membership lookup and a @check, and sets an explicit limit.
+# Milestone 1b: SiapaSaya only (the own user row and active memberships; no membership check is needed,
+# the key is auth.uid). The other 8.2 reads come with their screens.
+
+query SiapaSaya @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  pengguna(key: { uid_expr: "auth.uid" }) {
+    uid nama aktif
+    keanggotaanTokos_on_pengguna(where: { aktif: { eq: true } }, limit: 10) {
+      peran
+      toko {
+        id kode nama namaNota mulaiJual salinanCetak kunciLayarMenit stokMinus transferAktif tempoAktif
+        laporanPemilikSaja batasDiskonBebas batasDiskonBebasPersen batasOngkirBebas ongkirCepat aktif
+      }
+    }
+  }
+}

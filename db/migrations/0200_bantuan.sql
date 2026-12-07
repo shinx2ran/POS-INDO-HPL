@@ -147,11 +147,20 @@ BEGIN
   RETURN v_peran;                                                                     -- 5
 END $$;
 
--- Store lock (4.3), step 2 of the fixed lock order.
+-- Store lock (4.3), step 2 of the fixed lock order. Under REPEATABLE READ or SERIALIZABLE a call that
+-- waited fails with 40001 (its snapshot predates the holder's commit), re-raised by _proses_aksi, unlogged;
+-- the device resends (4.2, E3/E4). [Builder decision] Raised on the wait itself, so every routine behaves
+-- as simpan_nota does at the counter upsert, not only the ones that reach an ON CONFLICT.
 CREATE OR REPLACE FUNCTION _kunci_toko(p_toko uuid) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
-  PERFORM pg_advisory_xact_lock(7102, hashtext(p_toko::text));
+  IF NOT pg_try_advisory_xact_lock(7102, hashtext(p_toko::text)) THEN
+    PERFORM pg_advisory_xact_lock(7102, hashtext(p_toko::text));
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+      RAISE EXCEPTION USING ERRCODE = 'serialization_failure',
+        MESSAGE = 'could not serialize access: the store was busy';
+    END IF;
+  END IF;
 END $$;
 
 -- Next nota number (4.3): {nomor, nomor_urut}. Called after every check, under the store lock.

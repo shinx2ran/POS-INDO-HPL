@@ -1,2 +1,45 @@
 # Action operations (spec 7.1, 7.2): AksiLangsung and AksiLangsungDml (route A), AjukanAksi (route B),
 # JawabanAksi. The caller uid only ever comes from auth.uid; no operation has a uid variable.
+# @auth on every operation is the pos_anggota claim (7.1), never level: USER.
+
+# Route A, primary form: the SELECT through native SQL (spike A1). The answer is data.hasil.jawaban.
+mutation AksiLangsung($aksi: String!, $toko: UUID!, $kunci: UUID!, $muatan: Any!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") @transaction {
+  hasil: _executeReturningFirst(
+    sql: "SELECT jalankan_aksi($1::text, $2::text, $3::uuid, $4::uuid, $5::jsonb) AS jawaban"
+    params: [$aksi, { _expr: "auth.uid" }, $toko, $kunci, $muatan]
+  )
+}
+
+# Route A, DML form (spike A3 shape): the route B slip written by native SQL; the trigger processes it.
+mutation AksiLangsungDml($aksi: String!, $toko: UUID!, $kunci: UUID!, $muatan: Any!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") @transaction {
+  hasil: _executeReturningFirst(
+    sql: "INSERT INTO permintaan_aksi (id, kunci, toko_id, aksi, muatan, uid_pemanggil, jalur, dibuat_pada) VALUES (gen_random_uuid(), $3::uuid, $2::uuid, $1::text, $4::jsonb, $5::text, 'B', now()) RETURNING jawaban"
+    params: [$aksi, $toko, $kunci, $muatan, { _expr: "auth.uid" }]
+  )
+}
+
+# Route B: the request slip (GA features only). The answer is data.query.permintaanAksi.jawaban.
+mutation AjukanAksi($aksi: String!, $toko: UUID!, $kunci: UUID!, $muatan: Any!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") @transaction {
+  permintaanAksi_insert(data: {
+    aksi: $aksi, tokoId: $toko, kunci: $kunci, muatan: $muatan,
+    uidPemanggil_expr: "auth.uid", jalur: "B"
+  })
+  query {
+    permintaanAksi(key: { id_expr: "response.permintaanAksi_insert.id" }) {
+      id hasil kode jawaban dibuatPada
+    }
+  }
+}
+
+# The answers of the caller's own requests for one key (a lost answer after a stream drop).
+query JawabanAksi($toko: UUID!, $kunci: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  permintaanAksis(
+    where: { tokoId: { eq: $toko }, kunci: { eq: $kunci }, uidPemanggil: { eq_expr: "auth.uid" } }
+    orderBy: [{ dibuatPada: DESC }]
+    limit: 10
+  ) { id hasil kode jawaban dibuatPada }
+}

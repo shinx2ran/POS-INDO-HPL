@@ -80,7 +80,17 @@ BEGIN
 
   IF v_kode IS NULL THEN
     -- 2. key lock and replay: only an 'ok' answer is final
-    PERFORM pg_advisory_xact_lock(7101, hashtext(p_kunci::text));
+    -- Under REPEATABLE READ or SERIALIZABLE the snapshot was taken before this lock, so a call that had to
+    -- wait cannot see what the holder committed: it fails with 40001, unlogged, and the device resends (4.2).
+    -- [Builder decision] Raised here on any wait, not left to the first unique violation (23505 would be
+    -- logged as BENTROK_DATA); a holder that rolled back costs one resend.
+    IF NOT pg_try_advisory_xact_lock(7101, hashtext(p_kunci::text)) THEN
+      PERFORM pg_advisory_xact_lock(7101, hashtext(p_kunci::text));
+      IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION USING ERRCODE = 'serialization_failure',
+          MESSAGE = 'could not serialize access: the same key was in flight';
+      END IF;
+    END IF;
     SELECT * INTO v_lama FROM permintaan_aksi WHERE kunci_tetap = p_kunci;
     IF FOUND THEN
       IF v_lama.aksi = p_aksi AND v_lama.toko_id = p_toko
@@ -167,13 +177,17 @@ END $$;
 -- role, and the local tests and the emulator connect as the superuser; Cloud SQL has no superuser, so
 -- production is unaffected. pg_has_role is guarded by a pg_roles lookup where the group role does not
 -- exist (local, emulator). No session setting is read: a GUC is not a gate.
+-- [Builder decision] The test is 'USAGE' (a member that inherits the role's rights, as GRANT gives by
+-- default), not the 'MEMBER' of the 4.1 sketch: on PostgreSQL 16 a non-superuser CREATEROLE login that
+-- creates the group role becomes an implicit member WITH ADMIN OPTION, INHERIT FALSE, SET FALSE, which
+-- 'MEMBER' counts, so the pipeline's setup login (Cloud SQL has no superuser) would be labelled route C.
 CREATE OR REPLACE FUNCTION jalankan_aksi(p_aksi text, p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE v_jalur text := 'A';
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pos_peran_fungsi')
      AND NOT coalesce((SELECT rolsuper FROM pg_roles WHERE rolname = session_user), false) THEN
-    IF pg_has_role(session_user, 'pos_peran_fungsi', 'MEMBER') THEN v_jalur := 'C'; END IF;
+    IF pg_has_role(session_user, 'pos_peran_fungsi', 'USAGE') THEN v_jalur := 'C'; END IF;
   END IF;
   RETURN _jalankan(now(), v_jalur, p_aksi, p_uid, p_toko, p_kunci, p_muatan);
 END $$;

@@ -37,8 +37,12 @@ async function setelah(sql: string, lingkungan = "lokal") {
 }
 
 describe("periksa_aturan", () => {
-  it.each(["lokal", "latihan", "produksi"])("is ok after apply (%s)", async (l) => {
+  it.each(["lokal", "latihan"])("is ok after apply (%s)", async (l) => {
     expect(await periksa(l)).toEqual({ ok: true, hilang: [] });
+  });
+  it("is ok on produksi once db/latihan's _jalankan_aksi_pada is gone (a production database never has it)", async () => {
+    expect(await setelah("DROP FUNCTION _jalankan_aksi_pada(timestamptz, text, text, uuid, uuid, jsonb)", "produksi"))
+      .toEqual({ ok: true, hilang: [] });
   });
   it("refuses an unknown environment", async () => {
     expect(await periksa("uji")).toEqual({ ok: false, hilang: ["lingkungan:uji"] });
@@ -87,7 +91,7 @@ describe("periksa_aturan", () => {
       ALTER TABLE pelanggan ENABLE TRIGGER USER`, ["baris:pelanggan_umum"]],
     // the writer inherits what PUBLIC has, so both are named
     ["a function executable by PUBLIC", "GRANT EXECUTE ON FUNCTION hitung_nota(jsonb) TO PUBLIC",
-      ["hak:PUBLIC:hitung_nota(jsonb)", `hak:${PERAN_PENULIS_UJI}:hitung_nota(jsonb)`]],
+      ["hak:PUBLIC:hitung_nota(jsonb)", `hak:${PERAN_PENULIS_UJI}:hitung_nota(jsonb)`, "hak:pos_peran_fungsi:hitung_nota(jsonb)"]],
     ["the writer granted a function beyond the allowlist", `GRANT EXECUTE ON FUNCTION _penjaga() TO ${PERAN_PENULIS_UJI}`,
       [`hak:${PERAN_PENULIS_UJI}:_penjaga()`]],
     ["the writer missing an allowlisted function", `REVOKE EXECUTE ON FUNCTION bagi_bulat(numeric, numeric) FROM ${PERAN_PENULIS_UJI}`,
@@ -95,10 +99,24 @@ describe("periksa_aturan", () => {
   ])("reports %s", async (_n, sql, hilang) => {
     expect(await setelah(sql)).toEqual({ ok: false, hilang });
   });
-  it("with produksi, the time-shifted entry _jalankan_aksi_pada must be absent", async () => {
-    const buat = "CREATE FUNCTION _jalankan_aksi_pada(p_waktu timestamptz) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb'";
+  it("with produksi, the time-shifted entry _jalankan_aksi_pada must be absent; with lokal / latihan present", async () => {
+    expect(await periksa("produksi")).toEqual({ ok: false, hilang: ["lingkungan:produksi:_jalankan_aksi_pada"] });
+    const hapus = "DROP FUNCTION _jalankan_aksi_pada(timestamptz, text, text, uuid, uuid, jsonb)";
+    expect(await setelah(hapus, "lokal")).toEqual({ ok: false, hilang: ["lingkungan:lokal:_jalankan_aksi_pada"] });
+    expect(await setelah(hapus, "latihan")).toEqual({ ok: false, hilang: ["lingkungan:latihan:_jalankan_aksi_pada"] });
+    // any overload counts on produksi
+    const buat = `${hapus}; CREATE FUNCTION _jalankan_aksi_pada(p_waktu timestamptz) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb'`;
     expect(await setelah(buat, "produksi")).toEqual({ ok: false, hilang: ["lingkungan:produksi:_jalankan_aksi_pada"] });
-    expect(await setelah(buat, "lokal")).toEqual({ ok: true, hilang: [] }); // owner-only by the default privileges
+  });
+  it("its owner-only right is checked: a grant to the writer is reported", async () => {
+    expect(await setelah(`GRANT EXECUTE ON FUNCTION _jalankan_aksi_pada(timestamptz, text, text, uuid, uuid, jsonb) TO ${PERAN_PENULIS_UJI}`))
+      .toEqual({ ok: false, hilang: [`hak:${PERAN_PENULIS_UJI}:_jalankan_aksi_pada(timestamp with time zone,text,text,uuid,uuid,jsonb)`] });
+  });
+  it("the route B trigger is known: dropped or changed, it is reported", async () => {
+    expect(await setelah("DROP TRIGGER permintaan_aksi_a_proses ON permintaan_aksi"))
+      .toEqual({ ok: false, hilang: ["pemicu:permintaan_aksi_a_proses"] });
+    expect(await setelah("ALTER TABLE permintaan_aksi DISABLE TRIGGER permintaan_aksi_a_proses"))
+      .toEqual({ ok: false, hilang: ["pemicu:permintaan_aksi_a_proses"] });
   });
 });
 
@@ -113,7 +131,8 @@ describe("function rights (0980_hak.sql)", () => {
     expect(r.rows.filter((x) => x.umum).map((x) => x.sig)).toEqual([]);
     expect(r.rows.filter((x) => x.penulis).map((x) => x.sig).sort())
       .toEqual(r.rows.filter((x) => IZIN_PENULIS.includes(x.proname)).map((x) => x.sig).sort());
-    expect(r.rows.filter((x) => x.penulis).map((x) => x.proname).sort()).toEqual(["_iso", "bagi_bulat", "tanggal_wib"]);
+    expect(r.rows.filter((x) => x.penulis).map((x) => x.proname).sort()).toEqual(
+      ["_iso", "_saldo_tempo", "bagi_bulat", "jalankan_aksi", "jalankan_aksi_server", "tanggal_wib"]);
   });
   it("extension functions keep their rights: the writer can still insert a row whose id defaults to uuid_generate_v4()", async () => {
     const r = await penulis.query("SELECT has_function_privilege('uuid_generate_v4()', 'EXECUTE') AS h");

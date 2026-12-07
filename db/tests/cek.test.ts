@@ -794,9 +794,11 @@ describe("search_path: a session's temporary table cannot stand in for one of ou
   it("every _cek_<t>() and the guard run with search_path = public, pg_temp", async () => {
     const r = await db.klien.query(`SELECT p.proname FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
       AND (p.proname LIKE '\\_cek\\_%' OR p.proname IN ('_penjaga', '_tanpa_truncate'))
+      -- the row rules are _cek_<t>() trigger functions; _cek_pemanggil(ctx) (0200) is a caller check of the actions
+      AND p.prorettype = 'trigger'::regtype
       AND p.proconfig IS DISTINCT FROM ARRAY['search_path=public, pg_temp']`);
     expect(r.rows).toEqual([]);
-    const n = await db.klien.query("SELECT count(*)::int AS n FROM pg_proc WHERE proname LIKE '\\_cek\\_%'");
+    const n = await db.klien.query("SELECT count(*)::int AS n FROM pg_proc WHERE proname LIKE '\\_cek\\_%' AND prorettype = 'trigger'::regtype");
     expect(n.rows[0].n).toBe(45);
   });
 });

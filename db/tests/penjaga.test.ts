@@ -11,6 +11,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BARIS, type Baris, DUNIA, HEX, T1, U1, W2, bangunDunia, dalamCoba, galat, id, kunciDari, perbarui, sisip } from "./dunia.ts";
 import { type DbUji, PERAN_PENULIS_UJI, siapkanDbUji } from "./hitung-bantu.ts";
 
+/** INSERT INTO permintaan_aksi as a client would (no pos.sisip_internal, unlike dunia.ts sisip). */
+const sisipMentah = (k: pg.Client, b: Record<string, unknown>) =>
+  k.query("INSERT INTO permintaan_aksi SELECT * FROM jsonb_populate_record(NULL::permintaan_aksi, $1::jsonb)", [JSON.stringify(b)]);
+
 const TAMBAH = [
   "pengaturan_pajak", "harga", "piutang_awal", "nota", "baris_nota", "pembayaran", "kejadian_nota", "mutasi_stok",
   "mutasi_uang", "permintaan_persetujuan", "log_audit", "daftar_galat", "batch_saldo_awal", "pembelian", "baris_pembelian",
@@ -183,15 +187,17 @@ describe.each(PERAN)("as the %s role", (_peran, klien) => {
       expect(await dalamCoba(klien(), () => galat(() => perbarui(klien(), tabel, BARIS[n].baris, sah)), { rutin: false }))
         .toBe(kodeGuard("TULIS_LANGSUNG_DITOLAK", tabel));
     });
-    it("a request slip (permintaan_aksi) written outside a routine is refused belum_diproses until route B's processing trigger exists, raw or pre-filled 'ok'", async () => {
+    it("a request slip (permintaan_aksi) written outside a routine goes through route B's processing trigger (0300): jalur A is refused, jalur B is processed and stored with its own answer whatever was pre-filled", async () => {
       const slip = { ...BARIS.PQ1.baris, id: id(801), kunci: id(802), kunci_tetap: id(802) };
-      const mentah = { ...slip, hasil: null, kode: null, jawaban: null, kunci_tetap: null };
-      for (const b of [slip, mentah]) {
-        expect(await dalamCoba(klien(), () => galat(() => sisip(klien(), "permintaan_aksi", b)), { rutin: false }))
-          .toBe("PT422:ATURAN:permintaan_aksi:belum_diproses");
-      }
-      // a routine writes its own (filled) slip
-      expect(await dalamCoba(klien(), () => galat(() => sisip(klien(), "permintaan_aksi", slip)))).toBe("OK");
+      expect(await dalamCoba(klien(), () => galat(() => sisipMentah(klien(), { ...slip, jalur: "A" })), { rutin: false }))
+        .toBe("PT422:JALUR_TIDAK_BOLEH: A");
+      const disimpan = await dalamCoba(klien(), async () => {
+        await sisipMentah(klien(), { ...slip, jalur: "B", hasil: "ok", kode: "OK", jawaban: { ok: true, data: {} } });
+        return (await klien().query("SELECT hasil, kode, jawaban->>'ok' AS ok FROM permintaan_aksi WHERE id = $1", [slip.id])).rows[0];
+      }, { rutin: false });
+      // the slip was processed by route B's trigger: simpan_nota has no body yet in milestone 1b, so after the
+      // caller check (U1 is a member of T1) it is refused AKSI_BELUM_TERSEDIA, not the pre-filled 'ok'
+      expect(disimpan).toEqual({ hasil: "ditolak", kode: "AKSI_BELUM_TERSEDIA", ok: "false" });
     });
   });
 
@@ -221,14 +227,21 @@ describe.each(PERAN)("as the %s role", (_peran, klien) => {
   });
 });
 
-it("once route B's processing trigger permintaan_aksi_a_proses exists, a slip is let through the guard outside a routine (bebas_tambah)", async () => {
-  // a stand-in for the 0300 trigger, in a rolled-back transaction (owner role: only the owner may create it)
+it("without route B's processing trigger, a slip written outside a routine is refused belum_diproses, raw or pre-filled 'ok' (the row rule backstop)", async () => {
   const slip = { ...BARIS.PQ1.baris, id: id(803), kunci: id(804), kunci_tetap: id(804) };
+  const mentah = { ...slip, hasil: null, kode: null, jawaban: null, kunci_tetap: null };
+  for (const b of [slip, mentah]) {
+    const hasil = await dalamCoba(db.klien, async () => {
+      await db.klien.query("DROP TRIGGER permintaan_aksi_a_proses ON permintaan_aksi");
+      return galat(() => sisipMentah(db.klien, b));
+    }, { rutin: false });
+    expect(hasil).toBe("PT422:ATURAN:permintaan_aksi:belum_diproses");
+  }
+  // a routine writes its own (filled) slip
   const hasil = await dalamCoba(db.klien, async () => {
-    await db.klien.query("CREATE FUNCTION _uji_proses() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'");
-    await db.klien.query("CREATE TRIGGER permintaan_aksi_a_proses BEFORE INSERT ON permintaan_aksi FOR EACH ROW EXECUTE FUNCTION _uji_proses()");
-    return galat(() => sisip(db.klien, "permintaan_aksi", slip));
-  }, { rutin: false });
+    await db.klien.query("DROP TRIGGER permintaan_aksi_a_proses ON permintaan_aksi");
+    return galat(() => sisipMentah(db.klien, slip));
+  });
   expect(hasil).toBe("OK");
 });
 

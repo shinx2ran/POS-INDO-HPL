@@ -93,7 +93,8 @@ describe("file rules (1.5): every file is re-runnable and never reshapes a manag
       ["ALTER CONSTRAINT / DROP CONSTRAINT", /\b(ALTER|DROP)\s+CONSTRAINT\b/i]] as const) {
       if (re.test(tanpaTabelTangan)) salah.push(label);
     }
-    for (const m of s.matchAll(/\bCREATE\s+(?!OR\s+REPLACE\b)(?:\w+\s+)*?FUNCTION\b/gi)) salah.push(`not OR REPLACE: ${m[0]}`);
+    // (a CREATE TRIGGER ... EXECUTE FUNCTION is not a function definition)
+    for (const m of s.matchAll(/\bCREATE\s+(?!OR\s+REPLACE\b)(?:(?!TRIGGER\b|EXECUTE\b)\w+\s+)*?FUNCTION\b/gi)) salah.push(`not OR REPLACE: ${m[0]}`);
     for (const m of s.matchAll(/\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(?!IF\s+NOT\s+EXISTS\b)(\w+)/gi)) salah.push(`index without IF NOT EXISTS: ${m[1]}`);
     for (const m of s.matchAll(/\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)/gi)) {
       if (!/IF\s+NOT\s+EXISTS/i.test(m[0]) || m[1] !== "rahasia_pengguna") salah.push(`CREATE TABLE ${m[1]}`);
@@ -119,6 +120,8 @@ describe("file rules (1.5): every file is re-runnable and never reshapes a manag
 const JAM = /\b(now\s*\(|current_date\b|current_timestamp\b|current_time\b|localtimestamp\b|localtime\b|clock_timestamp\s*\(|statement_timestamp\s*\(|transaction_timestamp\s*\(|timeofday\s*\()/gi;
 const BOLEH_JAM: Record<string, RegExp> = {
   jalankan_aksi: JAM, jalankan_aksi_server: JAM, jalankan_aksi_pipa: JAM, _permintaan_aksi_proses: JAM,
+  // [Builder decision] the bootstrap (0300) has no ctx and no action to take its time from: it reads now()
+  pasang_awal: JAM,
   _proses_aksi: /\bclock_timestamp\s*\(/gi,
 };
 describe("no routine body reads the clock (4.1)", () => {
@@ -176,5 +179,63 @@ describe("every code raised has an Appendix A message (4.2)", () => {
       }
     }
     expect(tidak).toEqual([]);
+  });
+});
+
+// 4.1 "Privileges" item 2: the writer's allowlist. The view helpers are STABLE or IMMUTABLE, take no lock
+// and write nothing. [Builder decision] jalankan_aksi and jalankan_aksi_server are the two action entries
+// on the same list: they write by design (SECURITY DEFINER), so this rule covers the rest of the list.
+const IZIN_PENULIS = ["jalankan_aksi", "jalankan_aksi_server", "tanggal_wib", "bagi_bulat", "_saldo_tempo", "_iso",
+  "_sisa_utang", "_sisa_terbuka", "_stok_pada", "_biaya_terakhir", "_baris_hitung_berlaku", "_nilai_fifo_pratinjau",
+  "_status_opname", "_kredit_ppn_efektif"];
+const ENTRI = new Set(["jalankan_aksi", "jalankan_aksi_server"]);
+describe("the writer's allowlist (4.1): every view helper is STABLE or IMMUTABLE, takes no lock and writes nothing", () => {
+  const ditemukan = new Map<string, string[]>();
+  for (const f of MIGRASI) {
+    for (const fn of fungsiDi(tanpaString(teks.get(f)!))) {
+      if (IZIN_PENULIS.includes(fn.nama)) ditemukan.set(fn.nama, [...(ditemukan.get(fn.nama) ?? []), fn.teks]);
+    }
+  }
+  it("the helpers that exist now are found (tanggal_wib, bagi_bulat, _iso, _saldo_tempo)", () => {
+    expect([...ditemukan.keys()].filter((n) => !ENTRI.has(n)).sort()).toEqual(
+      expect.arrayContaining(["_iso", "_saldo_tempo", "bagi_bulat", "tanggal_wib"]));
+  });
+  it.each(IZIN_PENULIS.filter((n) => !ENTRI.has(n)))("%s", (n) => {
+    const salah: string[] = [];
+    for (const t of ditemukan.get(n) ?? []) {
+      if (!/\b(STABLE|IMMUTABLE)\b/i.test(t)) salah.push("not STABLE or IMMUTABLE");
+      if (/\bSECURITY\s+DEFINER\b/i.test(t)) salah.push("SECURITY DEFINER");
+      for (const [label, re] of [["FOR UPDATE", /\bFOR\s+(NO\s+KEY\s+)?UPDATE\b/i], ["INSERT", /\bINSERT\s+INTO\b/i],
+        ["UPDATE", /\bUPDATE\s+\w+\s+SET\b/i], ["DELETE", /\bDELETE\s+FROM\b/i]] as const) {
+        if (re.test(t)) salah.push(label);
+      }
+    }
+    expect(salah).toEqual([]);
+  });
+});
+
+// 9 rule 4: the client-facing code never names the time-shifted entry, the pipeline entry, the processor,
+// or the routine marker.
+const DILARANG = /(_jalankan_aksi_pada|jalankan_aksi_pipa|_proses_aksi|pos\.rutin)/;
+function berkasDi(dir: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) return e.name === "node_modules" || e.name === ".dataconnect" || e.name === "lib" ? [] : berkasDi(p);
+    return [p];
+  });
+}
+describe("client-facing files never name the internal entries (9 rule 4)", () => {
+  const BERKAS = ["dataconnect", path.join("functions", "src"), path.join("web", "src")].flatMap((d) => berkasDi(path.join(AKAR, d)));
+  it("finds the connector files", () => {
+    expect(BERKAS.map((f) => path.basename(f))).toContain("aksi.gql");
+  });
+  it.each(BERKAS.map((f) => [nama(f), f]))("%s", (_n, f) => {
+    const s = fs.readFileSync(f, "utf8");
+    expect(DILARANG.exec(s)?.[0] ?? null).toBeNull();
+  });
+  it("the scan catches a mention", () => {
+    expect(DILARANG.test("SELECT _jalankan_aksi_pada(now(), ...)")).toBe(true);
+    expect(DILARANG.test("set_config('pos.rutin', 'x', true)")).toBe(true);
   });
 });

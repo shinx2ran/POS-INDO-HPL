@@ -73,9 +73,14 @@ describe("re-running every file", () => {
   });
 
   it("lingkungan produksi applies db/migrations only and passes periksa_aturan('produksi')", async () => {
+    // a production database never had db/latihan: without _jalankan_aksi_pada it passes; with it, it is refused
+    await expect(terapkan("produksi")).rejects.toThrow(/lingkungan:produksi:_jalankan_aksi_pada/);
+    await db.klien.query("DROP FUNCTION _jalankan_aksi_pada(timestamptz, text, text, uuid, uuid, jsonb)");
     const hasil = await terapkan("produksi");
     expect(hasil.berkas.every((b) => b.nama.startsWith("migrations/"))).toBe(true);
     expect(hasil.periksa).toEqual({ ok: true, hilang: [] });
+    // lokal puts db/latihan back: the same catalogue as the first run
+    expect((await terapkan("lokal")).periksa).toEqual({ ok: true, hilang: [] });
     expect(await potret()).toEqual(awal);
   });
 });

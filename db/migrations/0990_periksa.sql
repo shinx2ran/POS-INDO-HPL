@@ -20,16 +20,15 @@
 -- The expected names are literal arrays here (2.5), so a reconcile that removes something cannot also
 -- remove the expectation.
 --
--- Scope of this build (tables-and-rules milestone). Checked now: the 46 tables, every guard and row-rule
--- trigger (exact definition, enabled, no unknown trigger beside them), the guard bodies, the functions that exist after this milestone, the 38 unique indexes (rev 3.4), the 33 indexes of 2.4
--- with their exact text, the Umum row, the privileges of every function, and the produksi rule for
--- _jalankan_aksi_pada. Added by the milestones that create them (each adds its names here):
---   * the trigger permintaan_aksi_a_proses (route B, 0300_amplop.sql);
---   * the envelope and helper functions of Appendix B (_proses_aksi, jalankan_aksi*, _m_uuid, _m_uang,
---     _m_int, _m_qty, _m_teks, _m_pilihan, _m_bool, _m_versi, _catat_galat, _audit, the 0200 helpers,
---     the bodies and public entries, pasang_awal);
---   * on lokal / latihan, "_jalankan_aksi_pada exists" (db/latihan/9000_waktu_uji.sql). Its owner-only
---     right is already covered by the privilege check below, which refuses any grant beyond 4.1.
+-- Scope of this build (milestones 1a and 1b). Checked: the 46 tables, every guard and row-rule trigger
+-- (exact definition, enabled, no unknown trigger beside them) plus the route B trigger
+-- permintaan_aksi_a_proses (0300_amplop.sql), the guard bodies, the functions that exist after milestone
+-- 1b (Appendix B: the payload readers, the 0200 helpers, the envelope and entry points, the action bodies
+-- and their public entries, pasang_awal), the 38 unique indexes (rev 3.4), the 33 indexes of 2.4 with
+-- their exact text, the Umum row, the privileges of every function, and the environment rule for
+-- _jalankan_aksi_pada: absent on produksi, present on lokal / latihan (db/latihan/9000_waktu_uji.sql).
+-- Its owner-only right is covered by the privilege check below, which refuses any grant beyond 4.1.
+-- Later milestones add their bodies and entries to c_fungsi.
 --
 -- [Builder decision] Privileges are checked for every role of 4.1 that exists on the server: the writer
 -- firebasewriter_posdb_public or its local stand-in pos_penulis_uji (10.2), the reader
@@ -65,7 +64,43 @@ DECLARE
     '_muatan_stub(jsonb)', '_m_uuid_aman(jsonb,text)', '_iso(timestamp with time zone)',
     '_nama_kunci(text)', 'pecah_ppn(bigint,jsonb)', 'bagi_proporsional(bigint,numeric[])',
     'hitung_nota(jsonb)', 'hitung_pembelian(jsonb)', '_daftar_penjaga()',
-    '_penjaga()', '_tanpa_truncate()', 'periksa_aturan(text)'];
+    '_penjaga()', '_tanpa_truncate()', 'periksa_aturan(text)',
+    -- milestone 1b: payload readers (0010)
+    '_m_jenis(jsonb,text)', '_m_uuid(jsonb,text,boolean,text)', '_m_uang(jsonb,text,boolean,text,bigint,bigint)',
+    '_m_int(jsonb,text,boolean,text,integer,integer)', '_m_qty(jsonb,text,text)', '_m_teks(jsonb,text,boolean,text,integer)',
+    '_m_pilihan(jsonb,text,boolean,text,text[])', '_m_bool(jsonb,text,text,boolean)', '_m_versi(jsonb,integer)',
+    '_m_tanggal(jsonb,text,boolean,text)', '_desimal_teks(jsonb,integer,numeric,numeric)',
+    '_m_desimal(jsonb,text,boolean,text,integer,numeric,numeric)', '_json_baris(jsonb)',
+    -- helpers (0200)
+    '_matriks_aksi()', '_aksi_dikenal(text)', '_peran_boleh(text)', '_jalur_boleh(text)', '_aksi_rahasia(text)',
+    '_peran_di(text,uuid)', '_cek_pemanggil(jsonb,uuid)', '_kunci_toko(uuid)',
+    '_nomor_nota_berikut(uuid,date,text,timestamp with time zone)', '_pengaturan_pajak_berlaku(uuid,date)',
+    '_harga_berlaku(uuid,text,timestamp with time zone)', '_saldo_tempo(uuid,uuid,date,uuid)', '_dibayar(uuid)',
+    '_ambil_stok_fifo(jsonb,uuid,numeric,text,uuid,uuid,jsonb)', '_audit(jsonb,uuid,text,text,jsonb,jsonb)',
+    '_catat_galat(uuid,text,text,uuid,text,text,text,text,jsonb,text,jsonb,uuid,timestamp with time zone)',
+    -- the envelope and the entry points (0300)
+    '_jalankan_badan(jsonb,jsonb)', '_proses_aksi(uuid,timestamp with time zone,text,text,text,uuid,uuid,jsonb)',
+    '_jalankan(timestamp with time zone,text,text,text,uuid,uuid,jsonb)',
+    'jalankan_aksi(text,text,uuid,uuid,jsonb)', 'jalankan_aksi_server(text,text,uuid,uuid,jsonb)',
+    'jalankan_aksi_pipa(text,text,uuid,uuid,jsonb)', '_permintaan_aksi_proses()', 'pasang_awal(text,text,jsonb)',
+    -- the bodies of milestone 1b (0410, 0420) and their public entries (0300)
+    '_aksi_buka_sesi_kas(jsonb,jsonb)', '_aksi_simpan_toko(jsonb,jsonb)', '_aksi_tambah_pengaturan_pajak(jsonb,jsonb)',
+    '_aksi_simpan_barang(jsonb,jsonb)', '_aksi_ubah_harga(jsonb,jsonb)', '_aksi_impor_barang(jsonb,jsonb)',
+    '_aksi_simpan_pelanggan(jsonb,jsonb)', '_aksi_simpan_syarat_pelanggan(jsonb,jsonb)',
+    '_aksi_impor_pelanggan(jsonb,jsonb)', '_aksi_ubah_keanggotaan(jsonb,jsonb)', '_aksi_simpan_pengguna(jsonb,jsonb)',
+    '_aksi_simpan_pin(jsonb,jsonb)', '_aksi_catat_coba_pin(jsonb,jsonb)',
+    '_peringatan(text,jsonb)', '_galat_baris(text,integer,text,text,text)', '_sel(jsonb,text)', '_ya_tidak(text)',
+    '_contoh(text,text,text)', '_kode_toko_label(text)', '_pasang_toqoo(jsonb,uuid,text)', '_id16(text,text)',
+    'buka_sesi_kas(text,uuid,uuid,jsonb)', 'simpan_toko(text,uuid,uuid,jsonb)',
+    'tambah_pengaturan_pajak(text,uuid,uuid,jsonb)', 'simpan_barang(text,uuid,uuid,jsonb)',
+    'ubah_harga(text,uuid,uuid,jsonb)', 'impor_barang(text,uuid,uuid,jsonb)', 'simpan_pelanggan(text,uuid,uuid,jsonb)',
+    'simpan_syarat_pelanggan(text,uuid,uuid,jsonb)', 'impor_pelanggan(text,uuid,uuid,jsonb)',
+    'ubah_keanggotaan(text,uuid,uuid,jsonb)', 'simpan_pengguna(text,uuid,uuid,jsonb)',
+    'simpan_pin(text,uuid,uuid,jsonb)', 'catat_coba_pin(text,uuid,uuid,jsonb)'];
+  -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
+  c_pemicu_lain CONSTANT text[] := ARRAY[
+    ['permintaan_aksi', 'permintaan_aksi_a_proses',
+     'CREATE TRIGGER permintaan_aksi_a_proses BEFORE INSERT ON public.permintaan_aksi FOR EACH ROW EXECUTE FUNCTION _permintaan_aksi_proses()']];
   -- every indexName of 2.3 (the @unique indexes of schema.gql, created by SQL Connect)
   c_uidx CONSTANT text[] := ARRAY[
     'barang_kode_kunci_uidx', 'baris_hitung_tautan_no_uidx', 'baris_nota_nota_no_uidx',
@@ -154,8 +189,8 @@ BEGIN
   --                       with the arguments of _daftar_penjaga() (0030)
   --   <t>_tanpa_truncate  BEFORE TRUNCATE FOR EACH STATEMENT _tanpa_truncate()
   --   <t>_cek             BEFORE INSERT OR UPDATE FOR EACH ROW _cek_<t>()
-  -- and no other (non-internal) trigger on the table. Later milestones add their trigger names here
-  -- (permintaan_aksi_a_proses with 0300).
+  -- plus the triggers of c_pemicu_lain (permintaan_aksi_a_proses, 0300), and no other (non-internal)
+  -- trigger on the table.
   FOREACH v_t IN ARRAY c_tabel LOOP
     v_rel := to_regclass(format('public.%I', v_t));
     IF v_rel IS NULL THEN
@@ -170,6 +205,15 @@ BEGIN
     END IF;
     v_kenal := ARRAY[v_t || '_penjaga', v_t || '_tanpa_truncate'];
     IF NOT (v_t = ANY (c_tanpa_cek)) THEN v_kenal := v_kenal || (v_t || '_cek'); END IF;
+    FOREACH v_pasang SLICE 1 IN ARRAY c_pemicu_lain LOOP
+      CONTINUE WHEN v_pasang[1] <> v_t;
+      v_kenal := v_kenal || v_pasang[2];
+      SELECT pg_get_triggerdef(g.oid) INTO v_def FROM pg_trigger g
+       WHERE g.tgrelid = v_rel AND g.tgname = v_pasang[2] AND g.tgenabled = 'O';
+      IF NOT FOUND OR v_def IS DISTINCT FROM v_pasang[3] THEN
+        v_hilang := v_hilang || ('pemicu:' || v_pasang[2]);
+      END IF;
+    END LOOP;
 
     SELECT pg_get_triggerdef(g.oid) INTO v_def FROM pg_trigger g
      WHERE g.tgrelid = v_rel AND g.tgname = v_t || '_penjaga' AND g.tgenabled = 'O';
@@ -308,6 +352,10 @@ BEGIN
   IF p_lingkungan = 'produksi'
      AND EXISTS (SELECT 1 FROM pg_proc p WHERE p.proname = '_jalankan_aksi_pada' AND p.pronamespace = 'public'::regnamespace) THEN
     v_hilang := v_hilang || 'lingkungan:produksi:_jalankan_aksi_pada'::text;
+  END IF;
+  IF p_lingkungan IN ('lokal', 'latihan')
+     AND to_regprocedure('_jalankan_aksi_pada(timestamp with time zone,text,text,uuid,uuid,jsonb)') IS NULL THEN
+    v_hilang := v_hilang || ('lingkungan:' || p_lingkungan || ':_jalankan_aksi_pada');
   END IF;
 
   RETURN jsonb_build_object('ok', cardinality(v_hilang) = 0, 'hilang', to_jsonb(v_hilang));
