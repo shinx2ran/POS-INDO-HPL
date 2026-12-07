@@ -41,6 +41,11 @@ describe("as admin, without impersonate", () => {
     expect(r.data.hasil.jawaban).toMatchObject({ ok: true, data: { terkunci: false, salah_berturut: 0 } });
     expect((await k.query("SELECT jalur FROM permintaan_aksi WHERE kunci = $1", [kunci])).rows).toEqual([{ jalur: "S" }]);
   });
+  it("[rev 3.10] (decision 244) CariTautan (native SQL) binds the hash and the function's clock; an unknown hash gives null", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const r = await dc().executeQuery<any, object>("CariTautan", { kodeHash: "c".repeat(64), sekarang: new Date().toISOString() });
+    expect(r.data.tautan ?? null).toBeNull();
+  });
   it("AmbilHashPin reads the hash and counters; an unknown uid gives null", async () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const r = await dc().executeQuery<any, object>("AmbilHashPin", { uid: KASIR });

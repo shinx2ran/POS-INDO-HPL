@@ -38,11 +38,14 @@ query AmbilHashPin($uid: String!) @auth(level: NO_ACCESS) {
 # AjukanAksiTautan, DaftarBarangTautan) and tautan-buat.ts (BuatTautanServer, TautanDariKunci). Only the
 # code's keyed hash travels; the code itself never reaches SQL Connect.
 
-query CariTautan($kodeHash: String!) @auth(level: NO_ACCESS) {
-  tautanHitungs(where: { kodeHash: { eq: $kodeHash } }, limit: 1) {
-    id
-    toko { id }
-  }
+# [rev 3.10] (decision 244) Only a live link: not withdrawn, kedaluwarsa_pada after $sekarang (the function's
+# clock, ISO), its count not ended (no 'disetujui'/'dibatalkan' event). Anything else is null, like an unknown
+# code, so a dead link's code writes no slip. A used link is still found (a lost send's answer is replayed).
+query CariTautan($kodeHash: String!, $sekarang: String!) @auth(level: NO_ACCESS) {
+  tautan: _selectFirst(
+    sql: "SELECT t.id, t.toko_id FROM tautan_hitung t WHERE t.kode_hash = $1::text AND t.ditarik_pada IS NULL AND t.kedaluwarsa_pada > $2::timestamptz AND NOT EXISTS (SELECT 1 FROM kejadian_opname k WHERE k.opname_akhir = t.stok_opname_id)"
+    params: [$kodeHash, $sekarang]
+  )
 }
 
 mutation AjukanAksiTautan($aksi: String!, $uid: String!, $toko: UUID!, $kunci: UUID!, $muatan: Any!)

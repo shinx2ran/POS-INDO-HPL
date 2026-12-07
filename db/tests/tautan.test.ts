@@ -5,6 +5,7 @@
 // binding, routes and uids, the row checks with every bad row reported, 1,501 rows, the phone-time offset and
 // clamp, what the answers hold (no item list, price, stock or code), and a grep of the whole database for the
 // codes. Every name and figure here is invented.
+import { createHash } from "node:crypto";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DbUji, PERAN_PENULIS_UJI } from "./hitung-bantu.ts";
@@ -239,6 +240,36 @@ describe("jalur H at the database clock (the function's route)", () => {
     // buka_tautan_hitung (the other jalur H action) keeps 262,144
     const b = { versi: 1, tautan_hitung_id: id, perangkat_hash: PONSEL1, zz: "x".repeat(262145) };
     expect(await slipH(penulis, "buka_tautan_hitung", `tautan:${id}`, CV, b)).toMatchObject({ kode: "MUATAN_TERLALU_BESAR" });
+  });
+
+  it("[rev 3.10] (decision 245) a refused jalur-H call keeps only the digest and size of its payload; an accepted one keeps it", async () => {
+    const { id } = await buatSekarang(op, { area: ["Gudang"] });
+    const stub = (m: unknown) => {
+      const teks = (m as { teks: string }).teks;
+      return { dibuang: true, ukuran: Buffer.byteLength(teks), sha256: createHash("sha256").update(teks).digest("hex") };
+    };
+    const simpan = async (kunci: string) => (await k.query(`SELECT p.muatan AS p, p.muatan::text AS teks, g.muatan AS g
+      FROM permintaan_aksi p LEFT JOIN daftar_galat g ON g.permintaan_aksi_id = p.id WHERE p.kunci = $1`, [kunci])).rows[0];
+    // a refused send (a row of an area not on the link): no row, no area, no item id is kept
+    const k1 = kunciBaru();
+    const muatan1 = { versi: 1, tautan_hitung_id: id, perangkat_hash: PONSEL1, waktu_kirim_ponsel: sekarang(),
+      baris: [barisSekarang(BRG.trip, SJ.trip_lembar, "1", "Toko")] };
+    expect(await slipH(penulis, "kirim_hitung", `tautan:${id}`, CV, muatan1, k1)).toMatchObject({ kode: "BARIS_HITUNG_AREA_LAIN" });
+    const r1 = await simpan(k1);
+    const teks1 = (await k.query("SELECT $1::jsonb::text AS teks", [JSON.stringify(muatan1)])).rows[0];
+    expect(r1.p).toEqual(stub(teks1));
+    expect(r1.g).toEqual(r1.p);
+    // a refused open of a withdrawn link
+    const ditarik = (await buatSekarang(op, { area: ["Toko"] })).id;
+    expect((await tarik(k, CV, ditarik, { jalur: "T" })).ok).toBe(true);
+    const k2 = kunciBaru();
+    expect(await slipH(penulis, "buka_tautan_hitung", `tautan:${ditarik}`, CV, { versi: 1, tautan_hitung_id: ditarik, perangkat_hash: PONSEL1 },
+      k2)).toMatchObject({ kode: "TAUTAN_TIDAK_BERLAKU" });
+    expect(Object.keys((await simpan(k2)).p).sort()).toEqual(["dibuang", "sha256", "ukuran"]);
+    // the accepted send keeps its payload (its rows' record and the replay need it)
+    const k3 = kunciBaru();
+    expect((await kirimH(id, [barisSekarang()], k3)).ok).toBe(true);
+    expect((await simpan(k3)).p).toMatchObject({ tautan_hitung_id: id, baris: [{ area: "Gudang" }] });
   });
 
   it("closing kills unused links; approval and the review's berlaku agree", async () => {

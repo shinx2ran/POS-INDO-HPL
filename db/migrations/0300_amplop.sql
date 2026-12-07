@@ -175,8 +175,10 @@ BEGIN
   IF v_kode IS NOT NULL THEN
     r.hasil := coalesce(r.hasil, 'ditolak'); r.kode := v_kode;
     v_pesan := coalesce(v_pesan, pesan_kode(v_kode), 'Terjadi kesalahan (' || v_kode || ')');
+    -- [rev 3.10] (decision 245) and every refused or failed jalur-H call: the public count-link function
+    -- passes anyone's payload, so a refusal keeps only its digest and size
     IF v_kode IN ('MUATAN_TIDAK_VALID', 'MUATAN_TERLALU_BESAR', 'PENGGUNA_TIDAK_DIKENAL',
-                  'BUKAN_ANGGOTA', 'TOKO_TIDAK_DIKENAL', 'AKSI_TIDAK_DIKENAL') THEN
+                  'BUKAN_ANGGOTA', 'TOKO_TIDAK_DIKENAL', 'AKSI_TIDAK_DIKENAL') OR p_jalur = 'H' THEN
       r.muatan := _muatan_stub(p_muatan);   -- no copy kept (2.3.26)
     END IF;
     v_ref := _catat_galat(coalesce(_m_uuid_aman(v_rincian, 'toko_id'), p_toko), p_uid, p_aksi, p_kunci, p_jalur,

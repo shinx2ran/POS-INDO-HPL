@@ -14,7 +14,9 @@ import { type DbUji, PERAN_PENULIS_UJI } from "../../db/tests/hitung-bantu.ts";
 import { BRG, CV, KASIR, PEMILIK, SJ, aksiOk, isiUji, kunciBaru } from "../../db/tests/isi-uji.ts";
 import { muatOk, muatanStok } from "../../db/tests/saldo-bantu.ts";
 import { type PermintaanBuatTautan, type PortalBuatTautan, tanganiBuatTautan } from "../src/tautan-buat.ts";
-import { type BarangTautan, PembatasTautan, type PermintaanTautan, type PortalTautan, hashTautan, tanganiTautan } from "../src/tautan-hitung.ts";
+import {
+  type BarangTautan, PembatasTautan, type PermintaanTautan, type PortalTautan, hashTautan, ipKlien, tanganiTautan,
+} from "../src/tautan-hitung.ts";
 
 const AKAR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 let db: DbUji;
@@ -29,6 +31,14 @@ const panggilan: string[] = [];
 let portal: PortalTautan;
 let portalBuat: PortalBuatTautan;
 let op = "";
+/** The native SQL of CariTautan in server.gql. */
+const SQL_CARI_TAUTAN = (() => {
+  const gql = fs.readFileSync(path.join(AKAR, "dataconnect", "connector", "server.gql"), "utf8");
+  const blok = gql.slice(gql.indexOf("query CariTautan("));
+  const m = /sql:\s*"([^"]+)"/.exec(blok.slice(0, blok.indexOf("\n}")));
+  if (!m) throw new Error("CariTautan in server.gql has no native SQL");
+  return m[1]!;
+})();
 
 const slip = async (aksi: string, uid: string, toko: string, kunci: string, muatan: unknown, jalur: "H" | "S") =>
   (await penulis.query("INSERT INTO permintaan_aksi SELECT * FROM jsonb_populate_record(NULL::permintaan_aksi, $1::jsonb) RETURNING jawaban",
@@ -40,9 +50,10 @@ beforeAll(async () => {
   k = db.klien;
   penulis = await db.bukaSebagai(PERAN_PENULIS_UJI);
   portal = {
-    async cariTautan(kodeHash) {
+    // [rev 3.10] (decision 244) the very SQL of server.gql CariTautan, its $1 and $2 as SQL Connect binds them
+    async cariTautan(kodeHash, sekarang) {
       panggilan.push("CariTautan");
-      const r = await k.query("SELECT id, toko_id FROM tautan_hitung WHERE kode_hash = $1 LIMIT 1", [kodeHash]);
+      const r = await k.query(SQL_CARI_TAUTAN, [kodeHash, sekarang]);
       return r.rows[0] ?? null;
     },
     async ajukanAksiTautan(aksi, uid, toko, kunci, muatan) {
@@ -90,9 +101,9 @@ const tautanBaru = async () => {
   return { id: (h.jawaban.data as { tautan_hitung: { id: string } }).tautan_hitung.id, kode: h.tautan!.split("#k=")[1]! };
 };
 const longgar = () => new PembatasTautan(1e9, 1e9, 1e9);
-const minta = (data: Record<string, unknown>, opsi: { pembatas?: PembatasTautan; ip?: string } = {}) =>
-  tanganiTautan({ data, rawRequest: { ip: opsi.ip ?? "203.0.113.1" } } as PermintaanTautan, portal, PEPPER,
-    { pembatas: opsi.pembatas ?? longgar(), env: ENV });
+const minta = (data: Record<string, unknown>, opsi: { pembatas?: PembatasTautan; ip?: string; xff?: string; sekarang?: () => number } = {}) =>
+  tanganiTautan({ data, rawRequest: { ip: opsi.ip ?? "203.0.113.1", ...(opsi.xff ? { headers: { "x-forwarded-for": opsi.xff } } : {}) } } as
+    PermintaanTautan, portal, PEPPER, { pembatas: opsi.pembatas ?? longgar(), env: ENV, ...(opsi.sekarang ? { sekarang: opsi.sekarang } : {}) });
 const baris = (qty = "3", area = "Gudang") => ({ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty, area, diketik_pada: new Date().toISOString() });
 const jejak = async () => (await k.query(`SELECT (SELECT count(*) FROM permintaan_aksi)::int AS p, (SELECT count(*) FROM daftar_galat)::int AS g,
   (SELECT count(*) FROM baris_hitung)::int AS b`)).rows[0];
@@ -217,13 +228,26 @@ describe("tautanHitung (tautan-hitung.ts)", () => {
     expect((await tanganiTautan({ data: { metode: "buka", kode: rahasia(), perangkat: rahasia() }, rawRequest: { ip: "198.51.100.7" } } as PermintaanTautan,
       portal, PEPPER, { pembatas, sekarang: () => jam, env: ENV })).jawaban.kode).toBe("TAUTAN_TIDAK_BERLAKU");
   });
-  it("a withdrawn link is found by its hash and refused by the database (one slip, rincian null), with no items", async () => {
+  it("[rev 3.10] (decision 244) a withdrawn link is not found: answered like an unknown code, no database row, no items", async () => {
     const t = await tautanBaru();
     await aksiOk(k, PEMILIK, CV, "tarik_tautan_hitung", { versi: 1, tautan_hitung_id: t.id });
     const j0 = await jejak();
-    expect(await minta({ metode: "buka", kode: t.kode, perangkat: rahasia() }))
-      .toEqual({ jawaban: expect.objectContaining({ ok: false, kode: "TAUTAN_TIDAK_BERLAKU", rincian: null }) });
-    expect(await jejak()).toMatchObject({ p: j0.p + 1, g: j0.g + 1 });
+    const n = panggilan.length;
+    const h = await minta({ metode: "buka", kode: t.kode, perangkat: rahasia() });
+    expect(h).toEqual(await minta({ metode: "buka", kode: rahasia(), perangkat: rahasia() }));
+    expect(h).toEqual({ jawaban: expect.objectContaining({ ok: false, kode: "TAUTAN_TIDAK_BERLAKU", rincian: null }) });
+    expect(panggilan.slice(n)).toEqual(["CariTautan", "CariTautan"]);
+    expect(await jejak()).toEqual(j0);
+  });
+  it("[rev 3.10] (decision 244) a link past its expiry is not found: no database row; before it, found", async () => {
+    const t = await tautanBaru();
+    const j0 = await jejak();
+    const lusa = Date.now() + 2 * 86_400_000;
+    const d = { metode: "kirim", kode: t.kode, perangkat: rahasia(), kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString(), baris: [baris("2")] };
+    expect(await minta(d, { sekarang: () => lusa })).toEqual({ jawaban: expect.objectContaining({ ok: false, kode: "TAUTAN_TIDAK_BERLAKU",
+      rincian: null, kunci: d.kunci }) });
+    expect(await jejak()).toEqual(j0);
+    expect((await minta({ metode: "buka", kode: t.kode, perangkat: rahasia() })).jawaban.ok).toBe(true);
   });
 });
 
@@ -293,5 +317,85 @@ describe("what the functions log and reference", () => {
     const berkas = fs.readdirSync(SRC).filter((f) => f.endsWith(".ts"));
     expect(berkas.filter((f) => /\bAjukanAksiTautan\b/.test(fs.readFileSync(path.join(SRC, f), "utf8")))).toEqual(["tautan-hitung.ts"]);
     expect(berkas.filter((f) => /\b(AjukanAksiServer|AksiLangsungServer)\b/.test(fs.readFileSync(path.join(SRC, f), "utf8")))).toEqual(["pin.ts"]);
+  });
+});
+
+describe("[rev 3.10] the throttle (decision 243), the client IP (decision 246) and links of an ended count (decision 244)", () => {
+  const salah = () => ({ metode: "buka", kode: rahasia(), perangkat: rahasia() });
+  const hitung = (nama: string, dari: number) => panggilan.slice(dari).filter((p) => p === nama).length;
+  it("200 parallel failing calls from one IP reach the database at most 20 times (the IP's limit); the rest are SIBUK", async () => {
+    const pembatas = new PembatasTautan();
+    const n = panggilan.length;
+    const h = await Promise.allSettled(Array.from({ length: 200 }, () => minta(salah(), { pembatas, ip: "198.51.100.60" })));
+    expect(hitung("CariTautan", n)).toBeLessThanOrEqual(20);
+    expect(h.filter((x) => x.status === "fulfilled").length).toBeLessThanOrEqual(20);
+    expect(h.filter((x) => x.status === "rejected").every((x) => (x as PromiseRejectedResult).reason.message === "SIBUK")).toBe(true);
+    await expect(minta(salah(), { pembatas, ip: "198.51.100.60" })).rejects.toMatchObject({ message: "SIBUK" });
+  });
+  it("200 parallel failing sends on one link from 200 IPs reach the action at most 10 times (the link's limit), at most 2 at a time", async () => {
+    const pembatas = new PembatasTautan();
+    const t = await tautanBaru();
+    const perangkat = rahasia();
+    const d = { metode: "kirim", kode: t.kode, perangkat, waktu_kirim_ponsel: new Date().toISOString(), baris: [baris("1", "Toko")] };
+    let jalan = 0, puncak = 0;
+    const asli = portal.ajukanAksiTautan;
+    portal.ajukanAksiTautan = async (...a) => {
+      puncak = Math.max(puncak, ++jalan);
+      try { return await asli(...a); } finally { jalan--; }
+    };
+    try {
+      const n = panggilan.length;
+      const j0 = await jejak();
+      await Promise.allSettled(Array.from({ length: 200 }, (_x, i) => minta({ ...d, kunci: kunciBaru() }, { pembatas, ip: `198.51.101.${i}` })));
+      expect(hitung("AjukanAksiTautan kirim_hitung", n)).toBeLessThanOrEqual(10);
+      expect(puncak).toBeLessThanOrEqual(2);
+      expect((await jejak()).p - j0.p).toBeLessThanOrEqual(10);
+    } finally {
+      portal.ajukanAksiTautan = asli;
+    }
+  });
+  it("after 10,000 other IPs, one IP failing 20 times is still blocked (the throttle map never drops the key it just made)", async () => {
+    const pembatas = new PembatasTautan();
+    const jam = Date.now();
+    for (let i = 0; i < 10_000; i++) pembatas.gagalIp(`10.${i >> 16 & 255}.${i >> 8 & 255}.${i & 255}`, jam);
+    for (let i = 0; i < 20; i++) {
+      expect((await minta(salah(), { pembatas, ip: "198.51.100.61", sekarang: () => jam })).jawaban.kode).toBe("TAUTAN_TIDAK_BERLAKU");
+    }
+    await expect(minta(salah(), { pembatas, ip: "198.51.100.61", sekarang: () => jam })).rejects.toMatchObject({ message: "SIBUK" });
+  });
+  it("successful calls are capped per link: 30 opens, then SIBUK; 10 sends (replays too), then SIBUK", async () => {
+    const pembatas = new PembatasTautan();
+    const t = await tautanBaru();
+    const perangkat = rahasia();
+    for (let i = 0; i < 30; i++) expect((await minta({ metode: "buka", kode: t.kode, perangkat }, { pembatas })).jawaban.ok).toBe(true);
+    const n = panggilan.length;
+    await expect(minta({ metode: "buka", kode: t.kode, perangkat }, { pembatas })).rejects.toMatchObject({ message: "SIBUK" });
+    expect(hitung("AjukanAksiTautan buka_tautan_hitung", n)).toBe(0);
+    const t2 = await tautanBaru();
+    const d = { metode: "kirim", kode: t2.kode, perangkat, kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString(), baris: [baris("5")] };
+    for (let i = 0; i < 10; i++) expect((await minta(d, { pembatas })).jawaban.ok).toBe(true);
+    await expect(minta(d, { pembatas })).rejects.toMatchObject({ message: "SIBUK" });
+  });
+  it("the client IP is the rightmost X-Forwarded-For entry: a spoofed leftmost entry does not change the throttle key", async () => {
+    const pembatas = new PembatasTautan();
+    for (let i = 0; i < 20; i++) {
+      const palsu = `192.0.2.${i}`; // a different made-up leftmost entry each time (and the ip Express would take from it)
+      expect((await minta(salah(), { pembatas, ip: palsu, xff: `${palsu}, 198.51.100.62` })).jawaban.kode).toBe("TAUTAN_TIDAK_BERLAKU");
+    }
+    await expect(minta(salah(), { pembatas, ip: "192.0.2.99", xff: "192.0.2.99, 198.51.100.62" })).rejects.toMatchObject({ message: "SIBUK" });
+    expect(ipKlien({ ip: "203.0.113.5" })).toBe("203.0.113.5");
+    expect(ipKlien({ ip: "1.2.3.4", headers: { "x-forwarded-for": "1.2.3.4, 198.51.100.62" } })).toBe("198.51.100.62");
+    expect(ipKlien({ headers: { "x-forwarded-for": ["9.9.9.9", "198.51.100.62"] } })).toBe("198.51.100.62");
+    expect(ipKlien(undefined)).toBe("?");
+  });
+  // last: it ends this file's count
+  it("a link of an ended count is not found: no database row", async () => {
+    const t = await tautanBaru();
+    expect((await minta({ metode: "buka", kode: t.kode, perangkat: rahasia() })).jawaban.ok).toBe(true);
+    await aksiOk(k, PEMILIK, CV, "batalkan_opname", { versi: 1, stok_opname_id: op, alasan: "Selesai uji fungsi" }, { jalur: "T" });
+    const j0 = await jejak();
+    expect(await minta({ metode: "buka", kode: t.kode, perangkat: rahasia() }))
+      .toEqual({ jawaban: expect.objectContaining({ ok: false, kode: "TAUTAN_TIDAK_BERLAKU", rincian: null }) });
+    expect(await jejak()).toEqual(j0);
   });
 });

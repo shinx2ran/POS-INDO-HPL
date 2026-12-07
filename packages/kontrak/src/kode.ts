@@ -1,6 +1,6 @@
 // Code -> Indonesian message (spec Appendix A, 1.6): equal to SQL pesan_kode() in
 // db/migrations/0010_dasar.sql, in the same order. db/tests/kode.test.ts compares the two, and both
-// with the Appendix A table of docs/spec/phase1-spec.md. 187 codes (warnings included) plus the 5 guard
+// with the Appendix A table of docs/spec/phase1-spec.md. 188 codes (warnings included) plus the 5 guard
 // codes; ATURAN:<tabel>:<aturan> has no message of its own (the device sees ATURAN_DILANGGAR).
 export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   OK: "Berhasil disimpan",

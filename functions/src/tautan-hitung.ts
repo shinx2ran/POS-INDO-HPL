@@ -15,6 +15,14 @@
 // refusals alike) in 10 minutes block that IP for 15 minutes; (b) per link id, 10 non-ok answers in 10 minutes,
 // or more than 5 distinct devices seen in 10 minutes, block that link for 15 minutes. A blocked call gets
 // HttpsError('resource-exhausted', 'SIBUK'). A lookup miss writes nothing to the database.
+// [rev 3.10] (decision 243) A call is counted before its first await: the calls in flight of an IP and of a link
+// count against their limits like failures (so parallel calls cannot all pass before the first fails), at most
+// 2 calls of one link run at once, and a link answers at most 30 opens and 10 sends that succeed (replays too)
+// in 10 minutes. Each map holds at most 10,000 keys and drops the least recently used one before adding.
+// All of it is per instance: N instances allow up to N times these numbers, which the limits allow for.
+// [rev 3.10] (decision 244) CariTautan finds only a live link (not withdrawn, not past kedaluwarsa_pada at the
+// function's clock, its count not ended); any other code is answered like an unknown one, with no database row.
+// [rev 3.10] (decision 246) The client IP is ipKlien's: never the leftmost X-Forwarded-For entry.
 //
 // Builder decisions:
 //   * a body that fails the schema (invalid-argument) also counts as a non-ok answer for its IP;
@@ -41,8 +49,8 @@ export interface BarangTautan {
 
 /** The three server operations of the public function (7.6). */
 export interface PortalTautan {
-  /** CariTautan(kodeHash): the link and its store, or null */
-  cariTautan(kodeHash: string): Promise<{ id: string; toko_id: string } | null>;
+  /** CariTautan(kodeHash, sekarang): the live link and its store, or null (decision 244) */
+  cariTautan(kodeHash: string, sekarang: string): Promise<{ id: string; toko_id: string } | null>;
   /** AjukanAksiTautan: a jalur H slip, uid 'tautan:<id>' */
   ajukanAksiTautan(aksi: "buka_tautan_hitung" | "kirim_hitung", uid: string, toko: string, kunci: string,
     muatan: Record<string, unknown>): Promise<Jawaban>;
@@ -59,10 +67,10 @@ const konektor = () => {
 export function portalDataConnectTautan(): PortalTautan {
   const dc = konektor();
   return {
-    async cariTautan(kodeHash) {
-      const r = await dc.executeQuery<{ tautanHitungs: { id: string; toko: { id: string } }[] }, object>("CariTautan", { kodeHash });
-      const t = r.data.tautanHitungs[0];
-      return t ? { id: t.id, toko_id: t.toko.id } : null;
+    async cariTautan(kodeHash, sekarang) {
+      const r = await dc.executeQuery<{ tautan: { id: string; toko_id: string } | null }, object>("CariTautan", { kodeHash, sekarang });
+      const t = r.data.tautan;
+      return t ? { id: t.id, toko_id: t.toko_id } : null;
     },
     async ajukanAksiTautan(aksi, uid, toko, kunci, muatan) {
       const r = await dc.executeMutation<{ query: { permintaanAksi: { jawaban: Jawaban } } }, object>("AjukanAksiTautan",
@@ -139,10 +147,25 @@ export interface HasilTautan {
   barang?: BarangTautan[];
 }
 
-interface Jejak {
+/** [rev 3.10] (decision 246) The client's IP, the throttle's key: the rightmost X-Forwarded-For entry, the one
+ *  Google's front end appends for the connection it received (any entry to its left is whatever the client sent),
+ *  else the request's own address. Never the leftmost entry, which Express's req.ip gives under "trust proxy".
+ *  The header as Cloud Functions passes it is confirmed on the trial project (12.3 #17). */
+export function ipKlien(raw: { ip?: string; headers?: Record<string, unknown> } | undefined): string {
+  const h = raw?.headers?.["x-forwarded-for"];
+  const teks = Array.isArray(h) ? h.filter((x) => typeof x === "string").join(",") : typeof h === "string" ? h : "";
+  const bagian = teks.split(",").map((x) => x.trim()).filter((x) => x !== "");
+  return bagian.at(-1) ?? (raw?.ip || "?");
+}
+
+/** One key's state: failures and successes in the window, devices seen, blocked until, calls in flight. */
+export interface Jejak {
   gagal: number[];
   perangkat: Map<string, number>;
   sampai: number;
+  jalan: number;
+  buka: number[];
+  kirim: number[];
 }
 
 /** The throttle of one instance (7.6): per IP and per link id. */
@@ -154,24 +177,41 @@ export class PembatasTautan {
   readonly maksPerangkat: number;
   readonly jendelaMs: number;
   readonly hukumanMs: number;
-  constructor(maksGagalIp = 20, maksGagalTautan = 10, maksPerangkat = 5, jendelaMs = 10 * 60_000, hukumanMs = 15 * 60_000) {
+  /** keys per map (decision 243) */
+  readonly maksKunci: number;
+  /** calls of one link at once, and its successful opens and sends per window (decision 243) */
+  readonly maksJalanTautan = 2;
+  readonly maksBuka = 30;
+  readonly maksKirim = 10;
+  constructor(maksGagalIp = 20, maksGagalTautan = 10, maksPerangkat = 5, jendelaMs = 10 * 60_000, hukumanMs = 15 * 60_000,
+    maksKunci = 10_000) {
     this.maksGagalIp = maksGagalIp;
     this.maksGagalTautan = maksGagalTautan;
     this.maksPerangkat = maksPerangkat;
     this.jendelaMs = jendelaMs;
     this.hukumanMs = hukumanMs;
+    this.maksKunci = maksKunci;
   }
+  /** The key's state, now the most recently used; a new key first makes room by dropping the least recently
+   *  used ones (never the key being added). A dropped key's calls in flight release their own object. */
   private ambil(peta: Map<string, Jejak>, kunci: string, sekarang: number): Jejak {
     let j = peta.get(kunci);
-    if (!j) {
-      j = { gagal: [], perangkat: new Map(), sampai: 0 };
-      peta.set(kunci, j);
-      if (peta.size > 10_000) {
-        for (const [k, x] of peta) if (x.sampai <= sekarang && x.gagal.every((t) => t <= sekarang - this.jendelaMs)) peta.delete(k);
+    if (j) {
+      peta.delete(kunci);
+    } else {
+      while (peta.size >= this.maksKunci) {
+        const tua = peta.keys().next();
+        if (tua.done) break;
+        peta.delete(tua.value);
       }
+      j = { gagal: [], perangkat: new Map(), sampai: 0, jalan: 0, buka: [], kirim: [] };
     }
-    j.gagal = j.gagal.filter((t) => t > sekarang - this.jendelaMs);
-    for (const [p, t] of j.perangkat) if (t <= sekarang - this.jendelaMs) j.perangkat.delete(p);
+    peta.set(kunci, j);
+    const batas = sekarang - this.jendelaMs;
+    j.gagal = j.gagal.filter((t) => t > batas);
+    j.buka = j.buka.filter((t) => t > batas);
+    j.kirim = j.kirim.filter((t) => t > batas);
+    for (const [p, t] of j.perangkat) if (t <= batas) j.perangkat.delete(p);
     return j;
   }
   private gagal(peta: Map<string, Jejak>, kunci: string, maks: number, sekarang: number): void {
@@ -182,28 +222,47 @@ export class PembatasTautan {
       j.gagal = [];
     }
   }
+  /** Blocked, or as many failures plus calls in flight as its limit. */
   ipDiblok(ip: string, sekarang: number): boolean {
-    return this.ambil(this.ip, ip, sekarang).sampai > sekarang;
+    const j = this.ambil(this.ip, ip, sekarang);
+    return j.sampai > sekarang || j.gagal.length + j.jalan >= this.maksGagalIp;
+  }
+  /** Lets a call of this IP in (counted in flight until keluar), or null when the IP is blocked. */
+  masukIp(ip: string, sekarang: number): Jejak | null {
+    if (this.ipDiblok(ip, sekarang)) return null;
+    const j = this.ambil(this.ip, ip, sekarang);
+    j.jalan++;
+    return j;
   }
   gagalIp(ip: string, sekarang: number): void {
     this.gagal(this.ip, ip, this.maksGagalIp, sekarang);
   }
-  tautanDiblok(id: string, sekarang: number): boolean {
-    return this.ambil(this.tautan, id, sekarang).sampai > sekarang;
-  }
-  gagalTautan(id: string, sekarang: number): void {
-    this.gagal(this.tautan, id, this.maksGagalTautan, sekarang);
-  }
-  /** Records a device seen for a link; false (and the link blocked) when that makes more than maksPerangkat. */
-  perangkat(id: string, perangkatHash: string, sekarang: number): boolean {
+  /** Lets a call of this link in (counted in flight until keluar), or null: the link blocked, its failures plus
+   *  calls in flight at the limit, 2 calls already in flight, its successes of this method at their cap, or a
+   *  device that makes more than maksPerangkat (which blocks the link). */
+  masukTautan(id: string, metode: "buka" | "kirim", perangkatHash: string, sekarang: number): Jejak | null {
     const j = this.ambil(this.tautan, id, sekarang);
+    if (j.sampai > sekarang || j.gagal.length + j.jalan >= this.maksGagalTautan || j.jalan >= this.maksJalanTautan
+      || j[metode].length >= (metode === "buka" ? this.maksBuka : this.maksKirim)) return null;
     j.perangkat.set(perangkatHash, sekarang);
     if (j.perangkat.size > this.maksPerangkat) {
       j.sampai = sekarang + this.hukumanMs;
       j.perangkat.clear();
-      return false;
+      return null;
     }
-    return true;
+    j.jalan++;
+    return j;
+  }
+  gagalTautan(id: string, sekarang: number): void {
+    this.gagal(this.tautan, id, this.maksGagalTautan, sekarang);
+  }
+  /** A successful answer of a link (counted against its cap). */
+  berhasil(j: Jejak, metode: "buka" | "kirim", sekarang: number): void {
+    j[metode].push(sekarang);
+  }
+  /** The call is over (always, in finally). */
+  keluar(j: Jejak | null): void {
+    if (j && j.jalan > 0) j.jalan--;
   }
 }
 const PEMBATAS = new PembatasTautan();
@@ -229,7 +288,7 @@ export async function tanganiTautan(req: PermintaanTautan, portal: PortalTautan,
   const mulai = Date.now();
   const sekarang = (opsi.sekarang ?? Date.now)();
   const pembatas = opsi.pembatas ?? PEMBATAS;
-  const ip = req.rawRequest?.ip ?? "?";
+  const ip = ipKlien(req.rawRequest);
   cekAsal(req.rawRequest?.headers?.origin, opsi.env ?? process.env, null);
   const p = PERMINTAAN.safeParse(req.data);
   if (!p.success) {
@@ -239,20 +298,24 @@ export async function tanganiTautan(req: PermintaanTautan, portal: PortalTautan,
   }
   const d = p.data;
   const log = (kode: string) => logger.info("tautan", { metode: d.metode, kode, ms: Date.now() - mulai });
-  if (pembatas.ipDiblok(ip, sekarang)) {
+  // counted before the first await (decision 243)
+  const jalanIp = pembatas.masukIp(ip, sekarang);
+  if (!jalanIp) {
     log("SIBUK");
     throw new HttpsError("resource-exhausted", "SIBUK");
   }
+  let jalanTautan: Jejak | null = null;
   const aksi = AKSI_METODE[d.metode];
   try {
-    const t = await portal.cariTautan(hashTautan(pepper, d.kode));
+    const t = await portal.cariTautan(hashTautan(pepper, d.kode), new Date(sekarang).toISOString());
     if (!t) {
       pembatas.gagalIp(ip, sekarang);
       log("TAUTAN_TIDAK_BERLAKU");
       return { jawaban: tidakBerlaku(aksi, d.metode === "kirim" ? d.kunci : "") };
     }
     const perangkat_hash = hashTautan(pepper, d.perangkat);
-    if (pembatas.tautanDiblok(t.id, sekarang) || !pembatas.perangkat(t.id, perangkat_hash, sekarang)) {
+    jalanTautan = pembatas.masukTautan(t.id, d.metode, perangkat_hash, sekarang);
+    if (!jalanTautan) {
       log("SIBUK");
       throw new HttpsError("resource-exhausted", "SIBUK");
     }
@@ -267,11 +330,15 @@ export async function tanganiTautan(req: PermintaanTautan, portal: PortalTautan,
       pembatas.gagalTautan(t.id, sekarang);
       return { jawaban: j };
     }
+    pembatas.berhasil(jalanTautan, d.metode, sekarang);
     if (d.metode === "buka" && j.ulangan === false) return { jawaban: j, barang: await portal.daftarBarangTautan(t.toko_id) };
     return { jawaban: j };
   } catch (e) {
     if (e instanceof HttpsError) throw e;
     logger.error("tautan: server operation failed", { metode: d.metode, message: (e as Error).message });
     throw new HttpsError("unavailable", "GALAT_SISTEM");
+  } finally {
+    pembatas.keluar(jalanIp);
+    pembatas.keluar(jalanTautan);
   }
 }
