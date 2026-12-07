@@ -137,3 +137,48 @@ The workflow **Uji** runs all the tests on GitHub's machines. It touches nothing
 | Any other red cross | Send me a screenshot of the red step's text. Do not change anything in Google yourself |
 
 The run's text never contains a password or key, so a screenshot of it is safe to send.
+
+---
+
+## Part 6. Loading the opening balances (stock, customers' debts, the cash float)
+
+Written Mon 7 Dec 2026. This is how the starting figures get into the app on Fri 1 Jan (the CV) and Sun 31 Jan (the second store). The technical rules are in the spec, section 4.5 "Opening load" and section 11.2. **I run these commands for you** (they need access to the database); this part tells you what you hand me and what you will see.
+
+**What you hand me**
+
+- **Stock:** the count of Thu 31 Dec as an Excel file. One sheet per shelf or area; the sheet's name starts with `Hitung`; row 1 has the headings `Kode barang` and `Qty` (quantity in the smallest unit, for example batang or kaleng). Counting the same item on two sheets is fine: the app adds them up. An item counted 0 is simply not loaded.
+- **The cost of each item:** column G, **Harga modal**, of the sheet *Satuan & Harga* in your item file (`templat-barang.xlsx`), on one row per item. Write it in rupiah, for example `300000` or `Rp 300.000`. An item that is counted but has no Harga modal stops the load: fill it in, or type `0` if it really cost nothing.
+- **Customers' old debts:** the sheet *Piutang awal* of your customer file (`templat-pelanggan.xlsx`). The list is optional; an empty sheet loads nothing.
+- **The cash float** (the money in the drawer at the start): one amount, up to Rp 100.000.000.
+
+**The tool always shows first and writes only when told.** Every command below, as written, is a **dry run**: it checks the files, prints what it would load (rows, totals in rupiah, every problem with its Excel row number such as `Hitung!12` or `Piutang awal!7`) and writes nothing. Only the same command with `--muat` added loads for real. A file loads once: running the same file again is refused ("sudah dimuat"), so a double click cannot double the stock.
+
+**Commands** (store `CV`; use `TOKO2` for the second store; practice copy: `--cloud --lingkungan latihan`, production: `--cloud --lingkungan produksi`):
+
+```
+# 1. Stock: look first, then load
+node tools/muat-saldo-awal.mjs stok --toko CV --hitung hitung-31-des.xlsx --barang templat-barang.xlsx --cloud --lingkungan produksi
+node tools/muat-saldo-awal.mjs stok --toko CV --hitung hitung-31-des.xlsx --barang templat-barang.xlsx --cloud --lingkungan produksi --muat
+
+# 2. Customers' debts
+node tools/muat-saldo-awal.mjs piutang_awal --toko CV --pelanggan templat-pelanggan.xlsx --cloud --lingkungan produksi
+node tools/muat-saldo-awal.mjs piutang_awal --toko CV --pelanggan templat-pelanggan.xlsx --cloud --lingkungan produksi --muat
+
+# 3. The cash float (this also opens the first day's drawer session)
+node tools/muat-saldo-awal.mjs modal_awal --toko CV --jumlah 500000 --cloud --lingkungan produksi
+node tools/muat-saldo-awal.mjs modal_awal --toko CV --jumlah 500000 --cloud --lingkungan produksi --muat
+```
+
+**Reading the report**
+
+- *Stock:* the number of items, the total quantity and the total value (quantity times cost per smallest unit). The cost per unit is Harga modal divided by the unit's contents, rounded half up: a dus of 15 at Rp 300.000 is Rp 20.000 per batang. Compare the totals with your count sheets before the first nota.
+- *Debts:* the total is compared with the line **Total Sisa CV (Rp)** (or **Total Sisa Toko kedua**) in your customer file. Rows marked "Belum dicek dengan pelanggan" are loaded, and listed so you can confirm them with the customers. A 2026 debt written under *Toko kedua* is loaded in neither store and is listed: write it under CV instead. A customer who already has debts loaded stops the run until you confirm each new row as a separate debt.
+- *Problems:* when the report says MASALAH, nothing is loaded. Fix the Excel file and run again. A row you want to leave out on purpose goes into a small text file (one row number per line) given with `--lanjut-tanpa`; it is then not loaded.
+
+**Emptying production before the first real nota (rehearsal clean-up, Wed 30 Dec)**
+
+```
+node tools/kosongkan-produksi.mjs --cloud --lingkungan produksi --coba
+```
+
+`--coba` shows what would be removed (the 45 data tables; users' PINs and Google accounts stay) and removes nothing. The real run is allowed only from the manual **Rilis** job (never from a terminal), only while no nota dated 1 Jan 2027 or later exists, and only after you type the project id (`kasir-toko-ih`) and the word `KOSONGKAN`. **Export the approved opening count (`HasilHitungAwal`) first: it is removed too.** After the first nota of 2027 this tool refuses, and it is deleted from the repository after Sun 3 Jan.

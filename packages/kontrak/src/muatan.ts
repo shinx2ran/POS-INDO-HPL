@@ -492,6 +492,59 @@ export const MuatanMuatSaldoAwal = z.discriminatedUnion("jenis", [
     baris: z.array(z.object({ no: NoBaris, jumlah: Uang.max(100_000_000) })).length(1) }),
 ]).refine((m) => nomorUnik(m.baris), { path: ["baris"] });
 
+// ---- the stock count and the count links (4.9, 7.6; rows "by Sun 27 Dec") ----
+
+/** An area list: 1..50 names, each 1..40 characters after trimming, none repeated after trimming (AREA_TIDAK_VALID). */
+const DaftarArea = z.array(z.string()).min(1).max(50).refine((a) => {
+  const t = a.map((x) => x.trim());
+  return t.every((x) => x.length > 0 && x.length <= 40) && new Set(t).size === t.length;
+});
+/** An instant as ISO 8601 text with its zone (Z or ±hh:mm), as toISOString() writes it (the database's _m_waktu). */
+export const Waktu = z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2})$/)
+  .refine((s) => !Number.isNaN(Date.parse(s)));
+/** A keyed HMAC-SHA256 in lower-case hex (7.6). */
+export const Hash = z.string().regex(/^[0-9a-f]{64}$/);
+/** A count quantity: as Qty, but "0" is allowed (looked, found none). */
+export const QtyHitung = z.string().regex(/^[0-9]{1,11}(\.[0-9]{1,3})?$/);
+
+/** mulai_opname: one count per store at a time; 'awal' only on a store with no stock movement. */
+export const MuatanMulaiOpname = z.object({
+  versi: Versi, jenis: z.enum(["stok", "awal"]), lengkap: z.boolean().optional(), area: DaftarArea, judul: TeksIsi(60),
+  catatan: TeksNull(500).optional(),
+});
+
+/** buat_tautan_hitung (jalur SV, from buatTautanHitung): only the code's hash travels. */
+export const MuatanBuatTautanHitung = z.object({
+  versi: Versi, stok_opname_id: Id, nama_penghitung: TeksIsi(40), area: DaftarArea, hitung_ulang: z.boolean().optional(),
+  ikat_ponsel: z.boolean().optional(), kode_hash: Hash, berlaku_sampai: z.union([Waktu, z.null()]).optional(),
+});
+
+export const MuatanTarikTautanHitung = z.object({ versi: Versi, tautan_hitung_id: Id });
+
+/** buka_tautan_hitung (jalur H): both fields filled by the function tautanHitung. */
+export const MuatanBukaTautanHitung = z.object({ versi: Versi, tautan_hitung_id: Id, perangkat_hash: Hash });
+
+export const BarisHitungMuatan = z.object({
+  barang_id: Id, satuan_jual_id: Id, qty: QtyHitung, area: TeksIsi(200), diketik_pada: Waktu,
+});
+/** kirim_hitung (jalur H): 1..1,500 rows (BARIS_HITUNG_TERLALU_BANYAK above). */
+export const MuatanKirimHitung = z.object({
+  versi: Versi, tautan_hitung_id: Id, perangkat_hash: Hash, waktu_kirim_ponsel: Waktu,
+  baris: z.array(BarisHitungMuatan).min(1).max(1500),
+});
+
+export const MuatanTutupHitungOpname = z.object({ versi: Versi, stok_opname_id: Id, buka_lagi: z.boolean().optional() });
+
+/** setujui_opname: tidak_dihitung only on a full stock count, each item once. */
+export const MuatanSetujuiOpname = z.object({
+  versi: Versi, stok_opname_id: Id,
+  tidak_dihitung: z.array(z.object({ barang_id: Id, pilihan: z.literal("nol") })).optional(),
+  catatan: TeksNull(500).optional(),
+}).refine((m) => new Set((m.tidak_dihitung ?? []).map((t) => t.barang_id.toLowerCase())).size === (m.tidak_dihitung ?? []).length,
+  { path: ["tidak_dihitung"] });
+
+export const MuatanBatalkanOpname = z.object({ versi: Versi, stok_opname_id: Id, alasan: Alasan });
+
 /** The schema of each action whose body exists; the others are added with their bodies. */
 export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   buka_sesi_kas: MuatanBukaSesiKas,
@@ -537,6 +590,14 @@ export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   simpan_nota_kertas: MuatanSimpanNotaKertas,
   sesuaikan_stok: MuatanSesuaikanStok,
   muat_saldo_awal: MuatanMuatSaldoAwal,
+  mulai_opname: MuatanMulaiOpname,
+  buat_tautan_hitung: MuatanBuatTautanHitung,
+  tarik_tautan_hitung: MuatanTarikTautanHitung,
+  buka_tautan_hitung: MuatanBukaTautanHitung,
+  kirim_hitung: MuatanKirimHitung,
+  tutup_hitung_opname: MuatanTutupHitungOpname,
+  setujui_opname: MuatanSetujuiOpname,
+  batalkan_opname: MuatanBatalkanOpname,
 };
 
 /** The envelope route C receives (7.3 step 3), for the actions in `aksi`. */

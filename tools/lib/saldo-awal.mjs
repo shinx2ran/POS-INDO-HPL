@@ -1,0 +1,577 @@
+// The opening load (spec 4.5 "Opening load", 11.2): reads the owner's files, checks every row the way the
+// database will, builds the muat_saldo_awal payloads with their control totals, and calls the action through
+// jalankan_aksi_pipa (jalur T, owner role). Used by tools/muat-saldo-awal.mjs; the tests drive the CLI.
+//
+// Nothing is written unless the caller asks (`coba: false`): the dry run calls the action inside a
+// transaction that is rolled back (spec 11.2 step 5.1), so the database's own refusals show up too.
+//
+// Numbers: money and quantities are BigInt (tools/lib/angka.mjs); nothing is held as a float. A row problem
+// carries the Excel row number of the sheet it came from.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { UANG_MAKS, biayaSatuan, hariIniWib, milliDariTeks, nilaiBaris, parseQty, parseRupiah, parseTanggal, tambahHari, tampilQty, tampilRupiah, teksQty } from "./angka.mjs";
+import { bukaBuku } from "./xlsx.mjs";
+
+export const LEMBAR_HARGA = "Satuan & Harga";
+export const LEMBAR_PIUTANG = "Piutang awal";
+/** [Builder decision] The count file (the "opening-load Excel", spec 4.5): every sheet whose name starts with
+ *  "Hitung" is read; row 1 is the header and the columns are found by it: "Kode barang" and "Qty" (in base
+ *  units); other columns (name, Jam, the time written on the paper sheet) are not read. Several sheets of one
+ *  item are summed. */
+export const AWALAN_LEMBAR_HITUNG = "hitung";
+export const HARI_JUAL_PERTAMA = { CV: "2027-01-03", TOKO2: "2027-02-01" };
+/** The label of a store in column C of sheet Piutang awal (decision 32). */
+export const LABEL_TOKO = { CV: "CV", TOKO2: "Toko kedua" };
+/** 2026 debts of Toko kedua are loaded in neither store (templates notes; spec 4.5). */
+const AWAL_2027 = "2027-01-01";
+const AWALAN_BELUM = "Belum dicek dengan pelanggan saat dimuat";
+
+const norm = (s) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+const teks = (sel) => (sel === null || sel === undefined ? "" : typeof sel === "number" ? String(sel) : String(sel).trim());
+const kosong = (sel) => sel === null || sel === undefined || (typeof sel === "string" && sel.trim() === "");
+
+/** A short, plain description of a problem for the owner. */
+export class Laporan {
+  constructor() {
+    this.baris = [];
+  }
+  /** @param {string} t */
+  tulis(t = "") {
+    this.baris.push(t);
+  }
+  toString() {
+    return this.baris.join("\n");
+  }
+}
+
+/**
+ * One problem found in a file. `lembar` and `baris` are the sheet and its Excel row; `skip` says whether
+ * --lanjut-tanpa may leave the row out (a row problem) or not (an item-level problem).
+ * @typedef {{ kode: string, lembar: string, baris: number | null, pesan: string, skip: boolean }} Masalah
+ */
+
+/**
+ * Reads a file of row numbers (--lanjut-tanpa, --muat-juga): one entry per line, `<baris>` (that row in every
+ * sheet read) or `<lembar>!<baris>`; blank lines and lines starting with # are ignored. [Builder decision]
+ * @param {string | undefined} berkas
+ */
+export function bacaDaftarBaris(berkas) {
+  const semua = new Set();
+  const perLembar = new Set();
+  if (!berkas) return { ada: (_l, _b) => false, jumlah: 0 };
+  let jumlah = 0;
+  for (const [i, mentah] of fs.readFileSync(berkas, "utf8").split(/\r?\n/).entries()) {
+    const t = mentah.trim();
+    if (t === "" || t.startsWith("#")) continue;
+    const m = /^(?:(.+)!)?(\d+)$/.exec(t);
+    if (!m || Number(m[2]) < 1) throw new Error(`${berkas} line ${i + 1}: expected a row number or <sheet>!<row number>, got "${t}"`);
+    if (m[1]) perLembar.add(`${norm(m[1])}!${Number(m[2])}`);
+    else semua.add(Number(m[2]));
+    jumlah++;
+  }
+  return { ada: (lembar, baris) => semua.has(baris) || perLembar.has(`${norm(lembar)}!${baris}`), jumlah };
+}
+
+export const sha256Hex = (data) => crypto.createHash("sha256").update(data).digest("hex");
+
+/** The batch's file hash: over the bytes of every file it was read from (spec 4.5: "over the count and the item file"). */
+export function hashBerkas(jenis, daftar) {
+  const h = crypto.createHash("sha256");
+  h.update(`${jenis}\n`);
+  for (const f of daftar) h.update(`${sha256Hex(fs.readFileSync(f))}\n`);
+  return h.digest("hex");
+}
+
+/** [Builder decision] The float has no file: its hash is over its own facts, batch number included. */
+export function hashModal(kodeToko, jumlah, nomorBatch) {
+  return sha256Hex(`modal_awal|${kodeToko}|${jumlah}|${nomorBatch}`);
+}
+
+/** The store row by its Kode, or a thrown reason. */
+export async function cariToko(klien, kode) {
+  const r = await klien.query("SELECT id, kode, nama, mulai_jual::text AS mulai_jual, aktif FROM toko WHERE kode = $1", [kode]);
+  if (r.rowCount === 0) throw new Error(`Toko "${kode}" tidak ada di database`);
+  if (!r.rows[0].aktif) throw new Error(`Toko "${kode}" tidak aktif`);
+  return r.rows[0];
+}
+
+/** The owner to act as: --uid, or the store's only active pemilik. */
+export async function cariPemilik(klien, tokoId, uid) {
+  if (uid) return uid;
+  const r = await klien.query(
+    `SELECT k.pengguna_uid FROM keanggotaan_toko k JOIN pengguna p ON p.uid = k.pengguna_uid
+      WHERE k.toko_id = $1 AND k.peran = 'pemilik' AND k.aktif AND p.aktif ORDER BY k.pengguna_uid`,
+    [tokoId],
+  );
+  if (r.rowCount !== 1) throw new Error(`--uid is needed: the store has ${r.rowCount} active pemilik, not exactly one`);
+  return r.rows[0].pengguna_uid;
+}
+
+/** The next free batch number: <KODE>-STOK-<n>, <KODE>-PIUTANG-<n>, <KODE>-MODAL-<n>. */
+export async function nomorBatchBerikut(klien, tokoId, kodeToko, jenis) {
+  const sandi = { stok: "STOK", piutang_awal: "PIUTANG", modal_awal: "MODAL" }[jenis];
+  const awal = `${kodeToko}-${sandi}-`;
+  const r = await klien.query("SELECT nomor_batch FROM batch_saldo_awal WHERE toko_id = $1 AND jenis = $2", [tokoId, jenis]);
+  let maks = 0;
+  for (const { nomor_batch: n } of r.rows) {
+    if (n.startsWith(awal) && /^\d+$/.test(n.slice(awal.length))) maks = Math.max(maks, Number(n.slice(awal.length)));
+  }
+  return `${awal}${maks + 1}`;
+}
+
+/** Row 1 must carry the template's headings in the columns the tool reads (a heading may continue after the expected words). */
+function periksaHeader(baris1, harapan, lembar, berkas) {
+  for (const [kol, nama] of harapan) {
+    if (!norm(baris1[kol]).startsWith(norm(nama))) {
+      throw new Error(`${path.basename(berkas)}, lembar "${lembar}": kolom ${String.fromCharCode(65 + kol)} harus berjudul "${nama}" (ditemukan: "${teks(baris1[kol])}"). Apakah ini berkas yang benar?`);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------- stock
+
+/**
+ * Builds the 'stok' batch from the count file and the item file.
+ * @param {import("pg").Client} klien
+ * @param {{ toko: { id: string, kode: string }, hitung: string, barang: string, lanjutTanpa: { ada: (l: string, b: number) => boolean } }} o
+ */
+export async function siapkanStok(klien, o) {
+  /** @type {Masalah[]} */
+  const masalah = [];
+  /** @type {{ lembar: string, baris: number, alasan: string }[]} */
+  const dilewati = [];
+
+  // 1. the count rows
+  const bukuHitung = bukaBuku(o.hitung);
+  const lembarHitung = bukuHitung.namaLembar().filter((n) => norm(n).startsWith(AWALAN_LEMBAR_HITUNG));
+  if (lembarHitung.length === 0) {
+    throw new Error(`${path.basename(o.hitung)}: tidak ada lembar yang namanya diawali "Hitung" (lembar hitung: "Hitung", "Hitung 2", ...)`);
+  }
+  /** @type {{ lembar: string, baris: number, kode: string, qtyMentah: string | number | null }[]} */
+  const hitung = [];
+  for (const nama of lembarHitung) {
+    const rows = bukuHitung.bacaLembar(nama);
+    const judul = (rows[0] ?? []).map(norm);
+    const kKode = judul.findIndex((t) => t === "kode barang" || t === "kode");
+    const kQty = judul.findIndex((t) => t.startsWith("qty"));
+    if (kKode < 0 || kQty < 0) {
+      throw new Error(`${path.basename(o.hitung)}, lembar "${nama}": baris 1 harus punya kolom "Kode barang" dan "Qty" (ditemukan: ${(rows[0] ?? []).map(teks).filter(Boolean).join(" | ") || "kosong"}). Apakah ini berkas yang benar?`);
+    }
+    for (let i = 1; i < rows.length; i++) {
+      const rr = rows[i] ?? [];
+      const r = [rr[kKode] ?? null, rr[kQty] ?? null];
+      if (kosong(r[0]) && kosong(r[1])) continue;
+      if (o.lanjutTanpa.ada(nama, i + 1)) {
+        dilewati.push({ lembar: nama, baris: i + 1, alasan: "--lanjut-tanpa" });
+        continue;
+      }
+      hitung.push({ lembar: nama, baris: i + 1, kode: teks(r[0]), qtyMentah: r[1] ?? null });
+    }
+  }
+
+  // 2. the item file's Satuan & Harga rows
+  const bukuBarang = bukaBuku(o.barang);
+  if (!bukuBarang.namaLembar().includes(LEMBAR_HARGA)) throw new Error(`${path.basename(o.barang)}: tidak ada lembar "${LEMBAR_HARGA}"`);
+  const rowsHarga = bukuBarang.bacaLembar(LEMBAR_HARGA);
+  periksaHeader(rowsHarga[0] ?? [], [[0, "Kode barang"], [1, "Satuan jual"], [6, "Harga modal"]], LEMBAR_HARGA, o.barang);
+  /** @type {{ baris: number, kode: string, satuan: string, modal: string | number }[]} */
+  const harga = [];
+  for (let i = 1; i < rowsHarga.length; i++) {
+    const r = rowsHarga[i] ?? [];
+    if (kosong(r[0]) || kosong(r[6])) continue; // only a row with a Harga modal matters
+    if (/CONTOH - hapus/i.test(teks(r[7]))) continue; // an example row of the template
+    harga.push({ baris: i + 1, kode: teks(r[0]), satuan: teks(r[1]), modal: /** @type {any} */ (r[6]) });
+  }
+
+  // 3. the database: items and their units
+  const kodeSemua = [...new Set([...hitung.map((h) => h.kode).filter(Boolean), ...harga.map((h) => h.kode)])];
+  const rb = await klien.query(
+    `SELECT u.k, b.id, b.kode, b.qty_pecahan_boleh, (b.toko_id = $2::uuid) AS toko_ini, bt.kode AS toko_kode
+       FROM unnest($1::text[]) u(k) JOIN barang b ON b.kode_kunci = lower(btrim(u.k)) LEFT JOIN toko bt ON bt.id = b.toko_id`,
+    [kodeSemua, o.toko.id],
+  );
+  const barangDari = new Map(rb.rows.map((x) => [x.k, x]));
+  const ru = await klien.query("SELECT barang_id, satuan, isi::text AS isi FROM satuan_jual WHERE barang_id = ANY($1::uuid[])", [rb.rows.map((x) => x.id)]);
+  const satuanDari = new Map();
+  for (const u of ru.rows) {
+    if (!satuanDari.has(u.barang_id)) satuanDari.set(u.barang_id, new Map());
+    satuanDari.get(u.barang_id).set(norm(u.satuan), milliDariTeks(u.isi));
+  }
+
+  // 4. map and sum the count rows
+  /** @type {Map<string, { barang: any, milli: bigint, baris: { lembar: string, baris: number }[] }>} */
+  const perBarang = new Map();
+  for (const h of hitung) {
+    const lok = { lembar: h.lembar, baris: h.baris };
+    const tambah = (kode, pesan) => masalah.push({ kode, ...lok, pesan, skip: true });
+    if (h.kode === "") {
+      tambah("kode_kosong", "Kode barang kosong, padahal Qty terisi");
+      continue;
+    }
+    const b = barangDari.get(h.kode);
+    if (!b) {
+      tambah("kode_tidak_ada", `Kode barang "${h.kode}" tidak ada di database (jalankan impor barang dari berkas yang sama, lalu muat lagi)`);
+      continue;
+    }
+    if (!b.toko_ini) {
+      tambah("barang_toko_lain", `Kode barang "${h.kode}" milik toko ${b.toko_kode}, bukan ${o.toko.kode}`);
+      continue;
+    }
+    if (kosong(h.qtyMentah)) {
+      tambah("qty_kosong", `Qty kosong untuk "${h.kode}" (tulis 0 bila memang kosong)`);
+      continue;
+    }
+    const q = parseQty(h.qtyMentah);
+    if (!q.ok) {
+      tambah("qty_tidak_valid", `Qty "${teks(h.qtyMentah)}" untuk "${h.kode}": ${q.sebab}`);
+      continue;
+    }
+    const e = perBarang.get(b.id) ?? { barang: b, milli: 0n, baris: [] };
+    e.milli += q.milli;
+    e.baris.push(lok);
+    perBarang.set(b.id, e);
+  }
+
+  // 5. the quantity rule (2.1 rule 7) on each item's sum, then the cost
+  /** @type {{ barang: any, milli: bigint, biaya: bigint, baris: { lembar: string, baris: number }[] }[]} */
+  const dimuat = [];
+  const nol = [];
+  const modalNol = [];
+  const hargaPerBarang = new Map();
+  for (const h of harga) {
+    const b = barangDari.get(h.kode);
+    if (!b) continue;
+    if (!hargaPerBarang.has(b.id)) hargaPerBarang.set(b.id, []);
+    hargaPerBarang.get(b.id).push(h);
+  }
+  for (const e of perBarang.values()) {
+    const b = e.barang;
+    if (e.milli === 0n) {
+      nol.push(b.kode);
+      continue;
+    }
+    let sah = true;
+    const lokasi = (kode, pesan) => {
+      for (const l of e.baris) masalah.push({ kode, ...l, pesan, skip: true });
+      sah = false;
+    };
+    if (!b.qty_pecahan_boleh && e.milli % 1000n !== 0n) {
+      lokasi("qty_harus_bulat", `"${b.kode}": jumlah ${tampilQty(e.milli)} harus bilangan bulat (barang ini tidak boleh pecahan)`);
+    } else if (e.milli % 100n !== 0n) {
+      lokasi("qty_pecahan_tidak_valid", `"${b.kode}": jumlah ${tampilQty(e.milli)} hanya boleh satu desimal`);
+    }
+    const rows = hargaPerBarang.get(b.id) ?? [];
+    let biaya = 0n;
+    if (rows.length === 0) {
+      masalah.push({ kode: "harga_modal_kosong", lembar: LEMBAR_HARGA, baris: null, skip: false,
+        pesan: `"${b.kode}" dihitung ${tampilQty(e.milli)} tetapi tidak punya Harga modal di lembar "${LEMBAR_HARGA}" kolom G (isi Harga modal, atau ketik 0 bila memang tanpa biaya)` });
+      sah = false;
+    } else if (rows.length > 1) {
+      for (const r of rows) {
+        masalah.push({ kode: "harga_modal_dua_baris", lembar: LEMBAR_HARGA, baris: r.baris, skip: false,
+          pesan: `"${b.kode}" punya Harga modal di ${rows.length} baris; sisakan satu` });
+      }
+      sah = false;
+    } else {
+      const r = rows[0];
+      const m = parseRupiah(r.modal);
+      const isi = satuanDari.get(b.id)?.get(norm(r.satuan));
+      if (!m.ok) {
+        masalah.push({ kode: "harga_modal_tidak_valid", lembar: LEMBAR_HARGA, baris: r.baris, skip: false,
+          pesan: `Harga modal "${teks(r.modal)}" untuk "${b.kode}": ${m.sebab}` });
+        sah = false;
+      } else if (isi === undefined || isi <= 0n) {
+        masalah.push({ kode: "satuan_harga_tidak_ada", lembar: LEMBAR_HARGA, baris: r.baris, skip: false,
+          pesan: `Satuan jual "${r.satuan}" untuk "${b.kode}" bukan satuan barang itu di database` });
+        sah = false;
+      } else {
+        biaya = biayaSatuan(m.nilai, isi);
+        if (biaya > UANG_MAKS) {
+          masalah.push({ kode: "harga_modal_tidak_valid", lembar: LEMBAR_HARGA, baris: r.baris, skip: false, pesan: `Harga modal untuk "${b.kode}" terlalu besar` });
+          sah = false;
+        } else if (m.nilai === 0n) modalNol.push(b.kode);
+      }
+    }
+    if (sah) dimuat.push({ barang: b, milli: e.milli, biaya, baris: e.baris });
+  }
+
+  const payloadBaris = dimuat.map((d, i) => ({ no: i + 1, kode_barang: d.barang.kode, qty: teksQty(d.milli), biaya_satuan: Number(d.biaya) }));
+  const peta = new Map(dimuat.map((d, i) => [i + 1, d.baris.map((l) => ({ ...l, kode: d.barang.kode }))]));
+  const totalNilai = dimuat.reduce((s, d) => s + nilaiBaris(d.milli, d.biaya), 0n);
+  const totalQty = dimuat.reduce((s, d) => s + d.milli, 0n);
+  return {
+    masalah, dilewati, payloadBaris, peta, totalNilai, totalQty,
+    jumlahBaris: dimuat.length, nol, modalNol, jumlahBarisHitung: hitung.length,
+    rincian: dimuat.map((d) => ({ kode: d.barang.kode, milli: d.milli, biaya: d.biaya, nilai: nilaiBaris(d.milli, d.biaya) })),
+  };
+}
+
+// ---------------------------------------------------------------------------------------- piutang awal
+
+/**
+ * Builds the 'piutang_awal' batch from the owner's templat-pelanggan file.
+ * @param {import("pg").Client} klien
+ * @param {{ toko: { id: string, kode: string, mulai_jual: string }, pelanggan: string, tanggal: string, lingkungan: string,
+ *   hariJualPertama: string, lanjutTanpa: { ada: (l: string, b: number) => boolean }, muatJuga: { ada: (l: string, b: number) => boolean } }} o
+ */
+export async function siapkanPiutang(klien, o) {
+  /** @type {Masalah[]} */
+  const masalah = [];
+  const dilewati = [];
+  const dipindah = [];
+  const bukanDimuat = [];
+  const buku = bukaBuku(o.pelanggan);
+  if (!buku.namaLembar().includes(LEMBAR_PIUTANG)) throw new Error(`${path.basename(o.pelanggan)}: tidak ada lembar "${LEMBAR_PIUTANG}"`);
+  const rows = buku.bacaLembar(LEMBAR_PIUTANG);
+  periksaHeader(rows[0] ?? [], [[0, "Kode pelanggan"], [2, "Toko"], [3, "Nomor nota", true], [4, "Tanggal jual"], [5, "Jatuh tempo"],
+    [6, "Sisa yang masih harus dibayar", true], [7, "Sudah dicek dengan pelanggan"], [8, "Catatan"]], LEMBAR_PIUTANG, o.pelanggan);
+  const labelIni = LABEL_TOKO[o.toko.kode];
+  if (!labelIni) throw new Error(`Piutang awal: toko "${o.toko.kode}" tidak punya label di lembar (hanya CV dan TOKO2)`);
+  if (o.hariJualPertama < o.toko.mulai_jual) {
+    throw new Error(`hari jual pertama ${o.hariJualPertama} lebih awal dari mulai_jual toko ${o.toko.mulai_jual}`);
+  }
+
+  // pass 1: pick this store's rows
+  const calon = [];
+  let kosongBaris = 0;
+  let tokoLain = 0;
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i] ?? [];
+    const baris = i + 1;
+    if ([0, 2, 3, 4, 5, 6, 7, 8].every((k) => kosong(r[k]))) {
+      kosongBaris++;
+      continue;
+    }
+    if (o.lanjutTanpa.ada(LEMBAR_PIUTANG, baris)) {
+      dilewati.push({ lembar: LEMBAR_PIUTANG, baris, alasan: "--lanjut-tanpa" });
+      continue;
+    }
+    const lok = { lembar: LEMBAR_PIUTANG, baris };
+    const tokoSel = norm(r[2]);
+    const tokoBaris = tokoSel === "cv" ? "CV" : tokoSel === "toko kedua" ? "TOKO2" : null;
+    const tgl = parseTanggal(r[4], buku.date1904);
+    if (tokoBaris === "TOKO2" && tgl.ok && tgl.iso < AWAL_2027) {
+      bukanDimuat.push({ ...lok, kode: teks(r[0]), tanggal: tgl.iso, jumlah: teks(r[6]) });
+      continue;
+    }
+    if (tokoBaris === null) {
+      masalah.push({ kode: "toko_tidak_sah", ...lok, skip: true, pesan: kosong(r[2]) ? "Toko kosong (wajib: CV atau Toko kedua)" : `Toko "${teks(r[2])}" harus CV atau Toko kedua` });
+      continue;
+    }
+    if (tokoBaris !== o.toko.kode) {
+      tokoLain++;
+      continue;
+    }
+    calon.push({ ...lok, r, tgl });
+  }
+
+  // customers and numbers already loaded
+  const kodeP = [...new Set(calon.map((c) => teks(c.r[0])).filter(Boolean))];
+  const rp = await klien.query(
+    "SELECT u.k, p.id, p.kode, (p.jenis = 'umum') AS umum FROM unnest($1::text[]) u(k) JOIN pelanggan p ON p.kode_kunci = lower(btrim(u.k))", [kodeP]);
+  const pelangganDari = new Map(rp.rows.map((x) => [x.k, x]));
+  const ra = await klien.query("SELECT pelanggan_id, nomor_asal, tanggal_asal::text AS tanggal_asal, jumlah::text AS jumlah FROM piutang_awal WHERE toko_id = $1", [o.toko.id]);
+  const nomorAda = new Set(ra.rows.map((x) => x.nomor_asal.trim().toLowerCase()));
+  const sudahPunya = new Map();
+  for (const x of ra.rows) {
+    if (!sudahPunya.has(x.pelanggan_id)) sudahPunya.set(x.pelanggan_id, []);
+    sudahPunya.get(x.pelanggan_id).push(x);
+  }
+
+  // pass 2: the rules of the sheet's Cek, row by row
+  const hitungNomor = new Map();
+  for (const c of calon) {
+    const n = teks(c.r[3]).toLowerCase();
+    if (n) hitungNomor.set(n, (hitungNomor.get(n) ?? 0) + 1);
+  }
+  const mulai = o.toko.mulai_jual;
+  const sah = [];
+  for (const c of calon) {
+    const { r } = c;
+    const lok = { lembar: c.lembar, baris: c.baris };
+    const salah = (kode, pesan) => masalah.push({ kode, ...lok, pesan, skip: true });
+    const sebelum = masalah.length;
+    const kodeSel = teks(r[0]);
+    if (/^contoh/i.test(kodeSel) || /CONTOH - hapus/i.test(teks(r[8]))) salah("baris_contoh", "Baris contoh (CONTOH) masih ada: hapus dari berkas");
+    let p = null;
+    if (kodeSel === "") salah("kode_kosong", "Kode pelanggan kosong (wajib)");
+    else {
+      p = pelangganDari.get(kodeSel) ?? null;
+      if (!p) salah("pelanggan_tidak_ada", `Kode pelanggan "${kodeSel}" tidak ada di database (jalankan impor pelanggan dari berkas yang sama, lalu muat lagi)`);
+      else if (p.umum) salah("pelanggan_umum", `Kode pelanggan "${kodeSel}" adalah pelanggan Umum; piutang awal harus atas nama pelanggan tertentu`);
+    }
+    const nomor = teks(r[3]);
+    if (nomor.length > 40) salah("nomor_terlalu_panjang", `Nomor nota lebih dari 40 karakter`);
+    if (/^awal-/i.test(nomor)) salah("nomor_awal", "Nomor nota tidak boleh diawali AWAL- (itu nomor buatan aplikasi)");
+    if (nomor && hitungNomor.get(nomor.toLowerCase()) > 1) salah("nomor_ganda", `Nomor nota "${nomor}" dipakai dua kali di berkas ini`);
+    if (nomor && nomorAda.has(nomor.toLowerCase())) salah("nomor_sudah_dimuat", `Nomor nota "${nomor}" sudah dimuat di toko ini`);
+    let tanggal = null;
+    if (kosong(r[4])) salah("tanggal_kosong", "Tanggal jual kosong (wajib)");
+    else if (!c.tgl.ok) salah("tanggal_tidak_valid", `Tanggal jual "${teks(r[4])}": ${c.tgl.sebab}`);
+    else {
+      tanggal = c.tgl.iso;
+      if (tanggal >= mulai) {
+        if (o.lingkungan === "latihan") {
+          // The practice copy's one store sells from before the replay days: the tool, not the routine, moves the date.
+          const baru = tambahHari(mulai, -1);
+          dipindah.push({ ...lok, dari: tanggal, ke: baru });
+          tanggal = baru;
+        } else salah("tanggal_setelah_mulai", `Tanggal jual ${tanggal} harus sebelum hari mulai jual toko ini (${mulai})`);
+      } else if (tanggal > o.tanggal) salah("tanggal_di_depan", `Tanggal jual ${tanggal} lebih akhir dari tanggal muatan ${o.tanggal}`);
+    }
+    let jatuh = o.hariJualPertama;
+    if (!kosong(r[5])) {
+      const j = parseTanggal(r[5], buku.date1904);
+      if (!j.ok) salah("jatuh_tempo_tidak_valid", `Jatuh tempo "${teks(r[5])}": ${j.sebab}`);
+      else {
+        jatuh = j.iso;
+        if (tanggal && jatuh < (c.tgl.ok ? c.tgl.iso : tanggal)) salah("jatuh_tempo_sebelum", "Jatuh tempo lebih awal dari Tanggal jual");
+      }
+    }
+    let jumlah = null;
+    if (kosong(r[6])) salah("sisa_kosong", "Sisa yang masih harus dibayar kosong (wajib)");
+    else {
+      const m = parseRupiah(r[6]);
+      if (!m.ok) salah("sisa_tidak_valid", `Sisa "${teks(r[6])}": ${m.sebab}`);
+      else if (m.nilai < 1n) salah("sisa_nol", "Sisa harus lebih dari 0");
+      else jumlah = m.nilai;
+    }
+    const dicek = norm(r[7]);
+    if (dicek !== "" && dicek !== "ya" && dicek !== "belum") salah("dicek_tidak_sah", `Sudah dicek harus Ya atau Belum (ditemukan "${teks(r[7])}")`);
+    const catatanSel = teks(r[8]);
+    const catatan = dicek === "ya" ? catatanSel || null : catatanSel ? `${AWALAN_BELUM}; ${catatanSel}` : AWALAN_BELUM;
+    if (catatan && catatan.length > 250) salah("catatan_panjang", "Catatan terlalu panjang (dengan awalan 'Belum dicek...' maksimal 250 karakter)");
+    if (masalah.length === sebelum && p && tanggal && jumlah !== null) {
+      sah.push({ ...lok, pelanggan: p, nomor, tanggal, jatuh, jumlah, catatan, belumDicek: dicek !== "ya" });
+    }
+  }
+
+  // a later batch: customers that already have Piutang awal here stop the run until confirmed (decision 131)
+  const terima = [];
+  const mirip = [];
+  for (const s of sah) {
+    const lama = sudahPunya.get(s.pelanggan.id);
+    if (!lama) {
+      terima.push(s);
+      continue;
+    }
+    const sama = lama.filter((x) => x.tanggal_asal === s.tanggal).length > 0;
+    mirip.push({ ...s, lama, sama });
+    if (o.muatJuga.ada(s.lembar, s.baris)) terima.push(s);
+    else {
+      masalah.push({ kode: "pelanggan_sudah_punya", lembar: s.lembar, baris: s.baris, skip: true,
+        pesan: `Pelanggan "${s.pelanggan.kode}" sudah punya Piutang awal di toko ini (${lama.length} baris: ${lama.map((x) => `${x.nomor_asal} ${x.tanggal_asal} ${tampilRupiah(BigInt(x.jumlah))}`).join("; ")})${sama ? "; tanggal jual sama dengan yang sudah dimuat: kemungkinan utang yang sama" : ""}. Bila ini utang terpisah, masukkan barisnya ke berkas --muat-juga` });
+    }
+  }
+
+  // numbers for the rows without one: AWAL-<kode>-<n>, continued from what is loaded (decision 129)
+  const terpakai = new Map();
+  const nomorBerikut = (kode) => {
+    if (!terpakai.has(kode)) {
+      const re = new RegExp(`^awal-${kode.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-(\\d+)$`);
+      let maks = 0;
+      for (const x of nomorAda) {
+        const m = re.exec(x);
+        if (m) maks = Math.max(maks, Number(m[1]));
+      }
+      terpakai.set(kode, maks);
+    }
+    const n = terpakai.get(kode) + 1;
+    terpakai.set(kode, n);
+    return `AWAL-${kode}-${n}`;
+  };
+  const final = terima.map((s) => ({ ...s, nomor: s.nomor || nomorBerikut(s.pelanggan.kode) }));
+  const payloadBaris = final.map((s, i) => ({ no: i + 1, kode_pelanggan: s.pelanggan.kode, nomor_asal: s.nomor, tanggal_asal: s.tanggal,
+    jatuh_tempo: s.jatuh, jumlah: Number(s.jumlah), catatan: s.catatan }));
+  const peta = new Map(final.map((s, i) => [i + 1, [{ lembar: s.lembar, baris: s.baris, kode: s.pelanggan.kode }]]));
+  const totalNilai = final.reduce((t, s) => t + s.jumlah, 0n);
+  // two equal notas on one day are possible, so only a warning (the sheet's own Cek says the same)
+  const kembar = new Map();
+  for (const s of final) {
+    const k = `${s.pelanggan.id}|${s.tanggal}|${s.jumlah}`;
+    kembar.set(k, [...(kembar.get(k) ?? []), s.baris]);
+  }
+  return {
+    masalah, dilewati, dipindah, bukanDimuat, payloadBaris, peta, totalNilai, jumlahBaris: final.length, kosongBaris, tokoLain, mirip,
+    kembar: [...kembar.values()].filter((v) => v.length > 1),
+    belumDicek: final.filter((s) => s.belumDicek).map((s) => ({ kode: s.pelanggan.kode, nomor: s.nomor, baris: s.baris, jumlah: s.jumlah })),
+    perPelanggan: final,
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ float
+
+/** The float batch: one row. */
+export function siapkanModal(jumlahSel) {
+  const m = parseRupiah(jumlahSel);
+  if (!m.ok) throw new Error(`--jumlah "${jumlahSel}": ${m.sebab}`);
+  if (m.nilai > 100_000_000n) throw new Error("--jumlah: modal awal paling banyak Rp 100.000.000");
+  return { jumlah: m.nilai, payloadBaris: [{ no: 1, jumlah: Number(m.nilai) }], totalNilai: m.nilai, jumlahBaris: 1, peta: new Map() };
+}
+
+// ---------------------------------------------------------------------------------------------- the call
+
+/**
+ * Builds the action payload (the contract of packages/kontrak/src/muatan.ts).
+ */
+export function bangunMuatan({ jenis, nomorBatch, berkasSha256, tanggal, jumlahBaris, totalNilai, baris }) {
+  return { versi: 1, jenis, nomor_batch: nomorBatch, berkas_sha256: berkasSha256, tanggal, jumlah_baris: jumlahBaris, total_nilai: Number(totalNilai), baris };
+}
+
+/**
+ * Calls muat_saldo_awal through jalankan_aksi_pipa. A dry run (`coba`) runs inside a transaction that is rolled
+ * back, whatever the answer. The idempotency key is new on every call, so running the same file again meets
+ * the database's own refusal (BATCH_SUDAH_DIMUAT) instead of an old answer.
+ * @returns the 4.2 envelope
+ */
+export async function panggilMuat(klien, { uid, tokoId, muatan, coba }) {
+  const kunci = crypto.randomUUID();
+  if (coba) await klien.query("BEGIN");
+  try {
+    const r = await klien.query("SELECT jalankan_aksi_pipa($1, $2, $3::uuid, $4::uuid, $5::jsonb) AS j", ["muat_saldo_awal", uid, tokoId, kunci, JSON.stringify(muatan)]);
+    return r.rows[0].j;
+  } finally {
+    if (coba) await klien.query("ROLLBACK").catch(() => {});
+  }
+}
+
+const dua = (n) => (n === 1 ? "1 baris" : `${n} baris`);
+const lokasi = (l) => `${l.lembar}!${l.baris}`;
+
+/**
+ * The database's refusal in the owner's words, with the payload's row numbers turned into Excel rows.
+ * @param {any} j the envelope
+ * @param {Map<number, { lembar: string, baris: number, kode?: string }[]>} peta
+ */
+export function uraikanTolakan(j, peta) {
+  const hasil = [`DITOLAK database: ${j.kode}${j.pesan ? ` - ${j.pesan}` : ""}`];
+  const r = j.rincian ?? {};
+  const baris = (nos) => nos.map((n) => (peta.get(n) ?? []).map(lokasi).join(", ") || `baris ${n}`).join("; ");
+  switch (j.kode) {
+    case "BARIS_TIDAK_VALID":
+      if (r.kolom === "tanggal") hasil.push(`  Tanggal muatan ${r.tanggal} lebih akhir dari hari ini di database (${r.hari_ini}).`);
+      for (const g of Array.isArray(r.baris) ? r.baris : []) hasil.push(`  ${baris([g.no])}: kolom ${g.kolom} tidak valid`);
+      break;
+    case "BARANG_TOKO_LAIN":
+    case "PELANGGAN_TIDAK_DITEMUKAN":
+      (r.baris ?? []).forEach((n, i) => hasil.push(`  ${baris([n])}: kode "${(r.kode ?? [])[i] ?? "?"}"`));
+      break;
+    case "BATCH_SUDAH_DIMUAT":
+      hasil.push(r.sebab === "berkas_sama"
+        ? `  Berkas yang sama sudah dimuat sebagai batch ${r.nomor_batch} (jenis ${r.jenis}). Berkas tidak dimuat dua kali.`
+        : `  Nomor batch ${r.nomor_batch} (jenis ${r.jenis}) sudah dimuat. Pakai nomor batch lain bila ini muatan baru.`);
+      break;
+    case "TOTAL_KONTROL_BEDA":
+      hasil.push(`  Jumlah baris ${r.jumlah_baris} (dihitung database ${r.jumlah_baris_dihitung}); total nilai ${r.total_nilai} (dihitung database ${r.total_nilai_dihitung}).`);
+      break;
+    case "SESI_SUDAH_PERNAH_ADA":
+      hasil.push(`  Toko ini sudah punya sesi kas (${r.tanggal ?? "?"}); modal awal hanya bisa dimuat sebelum sesi pertama.`);
+      break;
+    default:
+      if (j.rincian) hasil.push(`  rincian: ${JSON.stringify(j.rincian)}`);
+  }
+  return hasil;
+}
+
+export { dua, hariIniWib, lokasi, tampilQty, tampilRupiah };

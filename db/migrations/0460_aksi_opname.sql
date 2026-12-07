@@ -1,0 +1,666 @@
+-- 0460_aksi_opname.sql: the stock count and the one-time count links (spec 4.9, 7.6; 4.5 rows "by Sun 27 Dec"):
+--   _status_opname, _baris_hitung_berlaku     the count's status and its effective rows (view helpers, allowlist)
+--   _m_waktu, _m_hash                         two payload readers for the link actions
+--   _cek_tautan                               the caller check of the two jalur H actions
+--   mulai_opname, buat_tautan_hitung, tarik_tautan_hitung, buka_tautan_hitung, kirim_hitung,
+--   tutup_hitung_opname, setujui_opname, batalkan_opname
+-- Re-runnable: CREATE OR REPLACE FUNCTION only. No body reads the clock: every instant comes from ctx, and the
+-- phone's own times (waktu_kirim_ponsel, diketik_pada) are only stored after the 4.9 step 4 offset and clamp.
+-- Nothing here changes stock except setujui_opname, through _ambil_stok_fifo / _masuk_lapisan (4.7).
+--
+-- Shapes ([Builder decision] where the spec names only the fields):
+--   * every payload carries versi 1, as every other action's (the function adds it on jalur H);
+--   * instants are ISO 8601 text with a zone (Z or ±hh:mm), as a browser's toISOString() writes them
+--     (_m_waktu); hashes are 64 lower-case hex characters (_m_hash);
+--   * an area name is compared exactly after trimming spaces, as the row rules of 0040 compare them.
+
+-- The status of a count (2.3.40): 'disetujui' | 'dibatalkan' once ended; else 'ditutup' while it has more
+-- 'ditutup' than 'dibuka_lagi' events, else 'dibuka'. NULL when the count does not exist.
+-- [Builder decision] Counted, not "the newest event": two events of one count can carry the same instant
+-- (tests at a fixed time; the store lock orders them), and the count of each kind cannot be confused by that.
+-- On the writer's allowlist (view SQL): STABLE, SECURITY INVOKER, read-only, no lock.
+CREATE OR REPLACE FUNCTION _status_opname(p_opname uuid) RETURNS text
+LANGUAGE sql STABLE AS $$
+  SELECT CASE
+           WHEN EXISTS (SELECT 1 FROM kejadian_opname k WHERE k.stok_opname_id = o.id AND k.jenis = 'disetujui') THEN 'disetujui'
+           WHEN EXISTS (SELECT 1 FROM kejadian_opname k WHERE k.stok_opname_id = o.id AND k.jenis = 'dibatalkan') THEN 'dibatalkan'
+           WHEN (SELECT count(*) FILTER (WHERE k.jenis = 'ditutup') - count(*) FILTER (WHERE k.jenis = 'dibuka_lagi')
+                   FROM kejadian_opname k WHERE k.stok_opname_id = o.id) > 0 THEN 'ditutup'
+           ELSE 'dibuka' END
+    FROM stok_opname o WHERE o.id = p_opname
+$$;
+
+-- The effective count rows of a count (4.9 [rev 3.1, review R-E9]): only links that were used and are not
+-- withdrawn count; per area, the rows of that area from one link: among the links that sent at least one row
+-- for the area, recount links (hitung_ulang) first, then the most recently used (dipakai_pada), then the newer
+-- link (dibuat_pada, id) as a tie-break.
+-- [Builder decision] "recount links before regular ones" is read as a priority, not a tie-break: a recount
+-- replaces an area's regular rows even if a regular link of that area was used after it (a regular link can
+-- only take a used area after the earlier one is withdrawn, step 5 of buat_tautan_hitung).
+-- On the writer's allowlist (VTinjauOpname): STABLE, SECURITY INVOKER, read-only, no lock.
+CREATE OR REPLACE FUNCTION _baris_hitung_berlaku(p_opname uuid) RETURNS SETOF baris_hitung
+LANGUAGE sql STABLE AS $$
+  WITH t AS (
+    SELECT t.id, t.hitung_ulang, t.dipakai_pada, t.dibuat_pada FROM tautan_hitung t
+     WHERE t.stok_opname_id = p_opname AND t.dipakai_pada IS NOT NULL AND t.ditarik_pada IS NULL
+  ), pilih AS (
+    SELECT DISTINCT ON (b.area) b.area, b.tautan_hitung_id
+      FROM baris_hitung b JOIN t ON t.id = b.tautan_hitung_id
+     WHERE b.stok_opname_id = p_opname
+     ORDER BY b.area, t.hitung_ulang DESC, t.dipakai_pada DESC, t.dibuat_pada DESC, t.id DESC
+  )
+  SELECT b.* FROM baris_hitung b JOIN pilih p ON p.area = b.area AND p.tautan_hitung_id = b.tautan_hitung_id
+   WHERE b.stok_opname_id = p_opname
+$$;
+
+-- _m_waktu: a JSON string holding an ISO 8601 instant with its zone (Z or ±hh:mm), seconds and up to 6
+-- decimals optional, between 2000 and 2100. Refuses MUATAN_TIDAK_VALID {kolom: label}.
+CREATE OR REPLACE FUNCTION _m_waktu(o jsonb, k text, wajib boolean, label text) RETURNS timestamptz
+LANGUAGE plpgsql AS $$
+DECLARE v_j text := _m_jenis(o, k); v_w timestamptz;
+BEGIN
+  IF v_j IS NULL THEN
+    IF wajib THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label)); END IF;
+    RETURN NULL;
+  END IF;
+  IF v_j <> 'string'
+     OR (o ->> k) !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2})$' THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label));
+  END IF;
+  BEGIN
+    v_w := (o ->> k)::timestamptz;
+  EXCEPTION WHEN OTHERS THEN
+    v_w := NULL;
+  END;
+  IF v_w IS NULL OR v_w < '2000-01-01T00:00:00Z'::timestamptz OR v_w >= '2100-01-01T00:00:00Z'::timestamptz THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label));
+  END IF;
+  RETURN v_w;
+END $$;
+
+-- _m_hash: a JSON string of exactly 64 lower-case hex characters (a keyed HMAC-SHA256, 7.6), always required.
+CREATE OR REPLACE FUNCTION _m_hash(o jsonb, k text, label text) RETURNS text
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF _m_jenis(o, k) IS DISTINCT FROM 'string' OR (o ->> k) !~ '^[0-9a-f]{64}$' THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label));
+  END IF;
+  RETURN o ->> k;
+END $$;
+
+-- The caller check of the two jalur H actions (4.9), in place of _cek_pemanggil. Refusals carry no detail.
+-- 1. ctx.jalur H or T and ctx.uid = 'tautan:' || p_tautan, else JALUR_TIDAK_BOLEH.
+-- 2. The store lock; the link FOR UPDATE in ctx.toko_id, else TAUTAN_TIDAK_BERLAKU.
+-- 3. Withdrawn, count not 'dibuka', or a 'ditutup' event of the count at or after the link was made:
+--    TAUTAN_TIDAK_BERLAKU; ctx.waktu >= kedaluwarsa_pada: TAUTAN_KEDALUWARSA; used: TAUTAN_SUDAH_DIPAKAI.
+-- 4. ikat_ponsel and another device than the first: TAUTAN_PERANGKAT_LAIN.
+-- [Builder decision] The uid's link id is compared as a uuid (with or without dashes), since SQL Connect may
+-- print a UUID without them; a link of a store switched off (toko.aktif false) is TAUTAN_TIDAK_BERLAKU, as a
+-- member of such a store gets TOKO_NONAKTIF.
+CREATE OR REPLACE FUNCTION _cek_tautan(ctx jsonb, p_tautan uuid, p_perangkat_hash text) RETURNS tautan_hitung
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_toko uuid := (ctx ->> 'toko_id')::uuid; v_uid text := ctx ->> 'uid'; v_t tautan_hitung;
+BEGIN
+  IF coalesce(ctx ->> 'jalur', '') NOT IN ('H', 'T') OR p_tautan IS NULL OR v_uid IS NULL OR left(v_uid, 7) <> 'tautan:'
+     OR _m_uuid_aman(jsonb_build_object('u', substr(v_uid, 8)), 'u') IS DISTINCT FROM p_tautan THEN
+    PERFORM _tolak('JALUR_TIDAK_BOLEH');
+  END IF;
+  PERFORM _kunci_toko(v_toko);
+  SELECT t.* INTO v_t FROM tautan_hitung t
+   WHERE t.id = p_tautan AND t.toko_id = v_toko AND EXISTS (SELECT 1 FROM toko s WHERE s.id = t.toko_id AND s.aktif)
+     FOR UPDATE OF t;
+  IF NOT FOUND THEN PERFORM _tolak('TAUTAN_TIDAK_BERLAKU'); END IF;
+  IF v_t.ditarik_pada IS NOT NULL OR _status_opname(v_t.stok_opname_id) IS DISTINCT FROM 'dibuka'
+     OR EXISTS (SELECT 1 FROM kejadian_opname k WHERE k.stok_opname_id = v_t.stok_opname_id AND k.jenis = 'ditutup'
+                   AND k.waktu >= v_t.dibuat_pada) THEN
+    PERFORM _tolak('TAUTAN_TIDAK_BERLAKU');
+  END IF;
+  IF (ctx ->> 'waktu')::timestamptz >= v_t.kedaluwarsa_pada THEN PERFORM _tolak('TAUTAN_KEDALUWARSA'); END IF;
+  IF v_t.dipakai_pada IS NOT NULL THEN PERFORM _tolak('TAUTAN_SUDAH_DIPAKAI'); END IF;
+  IF v_t.ikat_ponsel AND v_t.perangkat_hash IS NOT NULL AND v_t.perangkat_hash IS DISTINCT FROM p_perangkat_hash THEN
+    PERFORM _tolak('TAUTAN_PERANGKAT_LAIN');
+  END IF;
+  RETURN v_t;
+END $$;
+
+-- A list of area names (mulai_opname, buat_tautan_hitung): a JSON array (else MUATAN_TIDAK_VALID {kolom}) of
+-- 1..50 strings (an element of another JSON type: MUATAN_TIDAK_VALID {kolom: 'area[i]'}), each 1..40
+-- characters after trimming and none repeated: else AREA_TIDAK_VALID {indeks} (1-based; 0 for an empty list,
+-- 51 for a list longer than 50). Returns the trimmed names in payload order.
+CREATE OR REPLACE FUNCTION _m_area(o jsonb, k text) RETURNS text[]
+LANGUAGE plpgsql AS $$
+DECLARE v_n int; v_e jsonb; v_a text; v_hasil text[] := '{}';
+BEGIN
+  IF _m_jenis(o, k) IS DISTINCT FROM 'array' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', k)); END IF;
+  v_n := jsonb_array_length(o -> k);
+  IF v_n = 0 THEN PERFORM _tolak('AREA_TIDAK_VALID', jsonb_build_object('indeks', 0)); END IF;
+  IF v_n > 50 THEN PERFORM _tolak('AREA_TIDAK_VALID', jsonb_build_object('indeks', 51, 'batas', 50)); END IF;
+  FOR i IN 1..v_n LOOP
+    v_e := o -> k -> (i - 1);
+    IF jsonb_typeof(v_e) <> 'string' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', k || '[' || i || ']')); END IF;
+    v_a := btrim(v_e #>> '{}');
+    IF v_a = '' OR char_length(v_a) > 40 OR v_a = ANY (v_hasil) THEN
+      PERFORM _tolak('AREA_TIDAK_VALID', jsonb_build_object('indeks', i, 'area', v_a));
+    END IF;
+    v_hasil := v_hasil || v_a;
+  END LOOP;
+  RETURN v_hasil;
+END $$;
+
+-- mulai_opname (4.9): {jenis: 'stok'|'awal', lengkap (default false), area: [...], judul, catatan}, P, jalur D.
+-- [Builder decision] judul 1..60 after trimming and catatan up to 500 characters (MUATAN_TIDAK_VALID).
+CREATE OR REPLACE FUNCTION _aksi_mulai_opname(ctx jsonb, m jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
+  v_jenis text; v_lengkap boolean; v_area text[]; v_judul text; v_catatan text; v_id uuid := gen_random_uuid();
+  v_lama stok_opname;
+BEGIN
+  PERFORM _cek_pemanggil(ctx);                                                             -- 1
+  PERFORM _m_versi(m, 1);
+  v_jenis := _m_pilihan(m, 'jenis', true, 'jenis', ARRAY['stok', 'awal']);
+  v_lengkap := _m_bool(m, 'lengkap', 'lengkap', false);
+  v_area := _m_area(m, 'area');
+  v_judul := _m_teks(m, 'judul', true, 'judul', 60);
+  v_catatan := _m_teks(m, 'catatan', false, 'catatan', 500);
+  PERFORM _kunci_toko(v_toko);                                                             -- 2
+  SELECT o.* INTO v_lama FROM stok_opname o                                                -- 3. one open count per store
+   WHERE o.toko_id = v_toko AND _status_opname(o.id) IN ('dibuka', 'ditutup') ORDER BY o.dimulai_pada, o.id LIMIT 1;
+  IF FOUND THEN PERFORM _tolak('OPNAME_MASIH_TERBUKA', jsonb_build_object('stok_opname_id', v_lama.id, 'judul', v_lama.judul)); END IF;
+  IF v_jenis = 'awal' AND EXISTS (SELECT 1 FROM mutasi_stok ms WHERE ms.toko_id = v_toko) THEN   -- 4
+    PERFORM _tolak('OPNAME_AWAL_ADA_STOK', jsonb_build_object('toko_id', v_toko));
+  END IF;
+  INSERT INTO stok_opname (id, toko_id, area, catatan, dibuat_pada, dimulai_oleh, dimulai_pada, jenis, judul, lengkap,   -- 5
+                           permintaan_aksi_id, tanggal)
+  VALUES (v_id, v_toko, to_jsonb(v_area), v_catatan, v_waktu, ctx ->> 'uid', v_waktu, v_jenis, v_judul, v_lengkap,
+          (ctx ->> 'permintaan_id')::uuid, (ctx ->> 'tanggal')::date);
+  PERFORM _audit(ctx, v_toko, 'stok_opname', v_id::text, NULL, jsonb_build_object('jenis', v_jenis, 'lengkap', v_lengkap,
+    'area', to_jsonb(v_area), 'judul', v_judul, 'catatan', v_catatan));
+  RETURN jsonb_build_object('data', jsonb_build_object('stok_opname', jsonb_build_object('id', v_id, 'jenis', v_jenis,
+      'lengkap', v_lengkap, 'area', to_jsonb(v_area), 'judul', v_judul, 'tanggal', ctx ->> 'tanggal')),
+    'peringatan', '[]'::jsonb);
+END $$;
+
+-- buat_tautan_hitung (4.9, 7.6): {stok_opname_id, nama_penghitung, area, hitung_ulang (default false),
+-- ikat_ponsel (default false), kode_hash, berlaku_sampai | null}, P, jalur SV (the function buatTautanHitung).
+-- [Builder decision] A berlaku_sampai later than the end of the WIB day, or not later than ctx.waktu + 15
+-- minutes, is MUATAN_TIDAK_VALID {kolom: 'berlaku_sampai'}. An area not on the count, empty or repeated is
+-- AREA_TIDAK_VALID {indeks} (checked after the lock, against the count). The 30 links per count are every link
+-- made for the count, withdrawn ones included (each is a row and a code that once existed). The answer and the
+-- audit row hold no hash.
+CREATE OR REPLACE FUNCTION _aksi_buat_tautan_hitung(ctx jsonb, m jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
+  v_opname uuid; v_nama text; v_area text[]; v_ulang boolean; v_ikat boolean; v_hash text; v_sampai timestamptz;
+  v_akhir timestamptz; v_o stok_opname; v_status text; v_lain record; v_id uuid := gen_random_uuid(); v_kedaluwarsa timestamptz;
+BEGIN
+  PERFORM _cek_pemanggil(ctx);                                                             -- 1
+  PERFORM _m_versi(m, 1);                                                                  -- 2
+  v_opname := _m_uuid(m, 'stok_opname_id', true, 'stok_opname_id');
+  v_nama := _m_teks(m, 'nama_penghitung', true, 'nama_penghitung', 40);
+  v_area := _m_area(m, 'area');
+  v_ulang := _m_bool(m, 'hitung_ulang', 'hitung_ulang', false);
+  v_ikat := _m_bool(m, 'ikat_ponsel', 'ikat_ponsel', false);
+  v_hash := _m_hash(m, 'kode_hash', 'kode_hash');
+  v_sampai := _m_waktu(m, 'berlaku_sampai', false, 'berlaku_sampai');
+  PERFORM _kunci_toko(v_toko);                                                             -- 3
+  SELECT * INTO v_o FROM stok_opname WHERE id = v_opname AND toko_id = v_toko;              -- 4
+  IF NOT FOUND THEN PERFORM _tolak('OPNAME_TIDAK_DITEMUKAN', jsonb_build_object('stok_opname_id', v_opname)); END IF;
+  v_status := _status_opname(v_opname);
+  IF v_status <> 'dibuka' THEN
+    PERFORM _tolak('OPNAME_TIDAK_TERBUKA', jsonb_build_object('stok_opname_id', v_opname, 'status', v_status));
+  END IF;
+  FOR i IN 1..cardinality(v_area) LOOP                                                     -- the areas are the count's
+    IF NOT (v_o.area ? v_area[i]) THEN PERFORM _tolak('AREA_TIDAK_VALID', jsonb_build_object('indeks', i, 'area', v_area[i])); END IF;
+  END LOOP;
+  IF NOT v_ulang THEN                                                                      -- 5
+    SELECT a.area, t.nama_penghitung INTO v_lain
+      FROM tautan_hitung t CROSS JOIN LATERAL unnest(v_area) WITH ORDINALITY a(area, urut)
+     WHERE t.stok_opname_id = v_opname AND NOT t.hitung_ulang AND t.ditarik_pada IS NULL AND t.area ? a.area
+       AND (t.dipakai_pada IS NOT NULL
+            OR (v_waktu < t.kedaluwarsa_pada
+                AND NOT EXISTS (SELECT 1 FROM kejadian_opname k WHERE k.stok_opname_id = v_opname AND k.jenis = 'ditutup'
+                                   AND k.waktu >= t.dibuat_pada)))
+     ORDER BY a.urut, t.dibuat_pada, t.id LIMIT 1;
+    IF FOUND THEN
+      PERFORM _tolak('TAUTAN_AREA_BENTROK', jsonb_build_object('area', v_lain.area, 'nama_penghitung', v_lain.nama_penghitung));
+    END IF;
+  END IF;
+  v_akhir := (((ctx ->> 'tanggal')::date + 1)::timestamp AT TIME ZONE 'Asia/Jakarta');     -- 6. end of the WIB day
+  IF v_sampai IS NOT NULL AND (v_sampai > v_akhir OR v_sampai <= v_waktu + interval '15 minutes') THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'berlaku_sampai'));
+  END IF;
+  v_kedaluwarsa := coalesce(v_sampai, v_akhir);
+  IF (SELECT count(*) FROM tautan_hitung t WHERE t.stok_opname_id = v_opname) >= 30 THEN    -- 7
+    PERFORM _tolak('TAUTAN_TERLALU_BANYAK', jsonb_build_object('stok_opname_id', v_opname, 'batas', 30));
+  END IF;
+  INSERT INTO tautan_hitung (id, stok_opname_id, toko_id, area, dibuat_oleh, dibuat_pada, dibuka_pada, dipakai_pada, ditarik_oleh,
+                             ditarik_pada, hitung_ulang, ikat_ponsel, kedaluwarsa_pada, kode_hash, nama_penghitung, perangkat_hash,
+                             perangkat_kirim_hash, permintaan_aksi_id)
+  VALUES (v_id, v_opname, v_toko, to_jsonb(v_area), ctx ->> 'uid', v_waktu, NULL, NULL, NULL,
+          NULL, v_ulang, v_ikat, v_kedaluwarsa, v_hash, v_nama, NULL,
+          NULL, (ctx ->> 'permintaan_id')::uuid);
+  PERFORM _audit(ctx, v_toko, 'tautan_hitung', v_id::text, NULL, jsonb_build_object('stok_opname_id', v_opname,
+    'nama_penghitung', v_nama, 'area', to_jsonb(v_area), 'hitung_ulang', v_ulang, 'ikat_ponsel', v_ikat,
+    'kedaluwarsa_pada', _iso(v_kedaluwarsa)));
+  RETURN jsonb_build_object('data', jsonb_build_object('tautan_hitung', jsonb_build_object('id', v_id,
+      'nama_penghitung', v_nama, 'area', to_jsonb(v_area), 'kedaluwarsa_pada', _iso(v_kedaluwarsa))),
+    'peringatan', '[]'::jsonb);
+END $$;
+
+-- tarik_tautan_hitung (4.9): {tautan_hitung_id}, P, jalur D. Sets ditarik_pada and ditarik_oleh once.
+-- [Builder decision] A link of an ended count may still be withdrawn (it changes nothing approved: hasil_opname
+-- keeps the approved figures); a link of another store is TAUTAN_TIDAK_DITEMUKAN.
+CREATE OR REPLACE FUNCTION _aksi_tarik_tautan_hitung(ctx jsonb, m jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
+  v_id uuid; v_t tautan_hitung;
+BEGIN
+  PERFORM _cek_pemanggil(ctx);
+  PERFORM _m_versi(m, 1);
+  v_id := _m_uuid(m, 'tautan_hitung_id', true, 'tautan_hitung_id');
+  PERFORM _kunci_toko(v_toko);
+  SELECT * INTO v_t FROM tautan_hitung WHERE id = v_id AND toko_id = v_toko FOR UPDATE;
+  IF NOT FOUND THEN PERFORM _tolak('TAUTAN_TIDAK_DITEMUKAN', jsonb_build_object('tautan_hitung_id', v_id)); END IF;
+  IF v_t.ditarik_pada IS NOT NULL THEN
+    PERFORM _tolak('TAUTAN_SUDAH_DITARIK', jsonb_build_object('tautan_hitung_id', v_id, 'ditarik_pada', _iso(v_t.ditarik_pada)));
+  END IF;
+  UPDATE tautan_hitung SET ditarik_pada = v_waktu, ditarik_oleh = ctx ->> 'uid' WHERE id = v_id;
+  PERFORM _audit(ctx, v_toko, 'tautan_hitung', v_id::text, jsonb_build_object('ditarik_pada', NULL),
+    jsonb_build_object('ditarik_pada', _iso(v_waktu), 'stok_opname_id', v_t.stok_opname_id, 'dipakai', v_t.dipakai_pada IS NOT NULL));
+  RETURN jsonb_build_object('data', jsonb_build_object('tautan_hitung', jsonb_build_object('id', v_id, 'ditarik_pada', _iso(v_waktu))),
+    'peringatan', '[]'::jsonb);
+END $$;
+
+-- buka_tautan_hitung (4.9, 7.6): {tautan_hitung_id, perangkat_hash}, jalur H (both filled by the function).
+-- _cek_tautan on every open (a fresh request key each time); the first open sets perangkat_hash and
+-- dibuka_pada. The answer holds no item list, no price and no stock.
+-- [Builder decision] _cek_tautan is the first statement; it reads the two fields it needs without raising
+-- (a missing or malformed id is a caller that is not this link: JALUR_TIDAK_BOLEH), and the payload readers
+-- run after it. The first open writes one audit row.
+CREATE OR REPLACE FUNCTION _aksi_buka_tautan_hitung(ctx jsonb, m jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz; v_t tautan_hitung; v_hash text; v_judul text; v_toko_nama text;
+BEGIN
+  v_t := _cek_tautan(ctx, _m_uuid_aman(m, 'tautan_hitung_id'),
+                     CASE WHEN _m_jenis(m, 'perangkat_hash') = 'string' THEN m ->> 'perangkat_hash' END);
+  PERFORM _m_versi(m, 1);
+  v_hash := _m_hash(m, 'perangkat_hash', 'perangkat_hash');
+  IF v_t.perangkat_hash IS NULL THEN
+    UPDATE tautan_hitung SET perangkat_hash = v_hash, dibuka_pada = v_waktu WHERE id = v_t.id;
+    PERFORM _audit(ctx, v_t.toko_id, 'tautan_hitung', v_t.id::text, jsonb_build_object('dibuka_pada', NULL),
+      jsonb_build_object('dibuka_pada', _iso(v_waktu), 'stok_opname_id', v_t.stok_opname_id));
+  END IF;
+  SELECT o.judul INTO v_judul FROM stok_opname o WHERE o.id = v_t.stok_opname_id;
+  SELECT s.nama INTO v_toko_nama FROM toko s WHERE s.id = v_t.toko_id;
+  RETURN jsonb_build_object('data', jsonb_build_object('tautan', jsonb_build_object('id', v_t.id,
+      'nama_penghitung', v_t.nama_penghitung, 'area', v_t.area, 'kedaluwarsa_pada', _iso(v_t.kedaluwarsa_pada),
+      'toko_nama', v_toko_nama, 'judul', v_judul)),
+    'peringatan', '[]'::jsonb);
+END $$;
+
+-- kirim_hitung (4.9): {tautan_hitung_id, perangkat_hash, waktu_kirim_ponsel,
+-- baris: [{barang_id, satuan_jual_id, qty, area, diketik_pada}]}, jalur H.
+-- [Builder decision] Shapes and refusals:
+--   * a JSON value of the wrong type is MUATAN_TIDAK_VALID {kolom: 'baris[i].<field>'} (the page's bug); an
+--     empty list is MUATAN_TIDAK_VALID {kolom: 'baris'}; more than 1,500 rows is BARIS_HITUNG_TERLALU_BANYAK
+--     {jumlah, batas}; qty is "^[0-9]{1,11}(\.[0-9]{1,3})?$" text, "0" allowed;
+--   * the row checks of step 3 run over every row; each bad row is reported once, with the first failing
+--     check in this order: BARANG_TOKO_LAIN (no item of this store), SATUAN_TIDAK_VALID (no unit of that
+--     item, active or not), BARIS_HITUNG_AREA_LAIN, QTY_HARUS_BULAT, QTY_PECAHAN_TIDAK_VALID, QTY_TIDAK_VALID
+--     (qty × isi not exact to 3 decimals, as simpan_nota refuses it). The refusal's code is the first bad
+--     row's; rincian {indeks: the first bad row (1-based), baris: [{indeks, kode, barang_id}]};
+--   * the clamp's lower bound uses the link's dibuka_pada as it was before this call (an unopened link is
+--     opened here, and its own instant would clamp every row typed before the send);
+--   * no_baris is the row's place in the list (1-based).
+CREATE OR REPLACE FUNCTION _aksi_kirim_hitung(ctx jsonb, m jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_toko uuid := (ctx ->> 'toko_id')::uuid; v_pid uuid := (ctx ->> 'permintaan_id')::uuid;
+  v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
+  v_t tautan_hitung; v_hash text; v_kirim timestamptz; v_n int; v_o jsonb; v_l text; v_galat jsonb;
+  v_geser interval; v_bawah timestamptz; v_jumlah int; v_sesuai int; v_peringatan jsonb := '[]'::jsonb;
+BEGIN
+  v_t := _cek_tautan(ctx, _m_uuid_aman(m, 'tautan_hitung_id'),                              -- 1
+                     CASE WHEN _m_jenis(m, 'perangkat_hash') = 'string' THEN m ->> 'perangkat_hash' END);
+  PERFORM _m_versi(m, 1);                                                                  -- 2
+  v_hash := _m_hash(m, 'perangkat_hash', 'perangkat_hash');
+  v_kirim := _m_waktu(m, 'waktu_kirim_ponsel', true, 'waktu_kirim_ponsel');
+  IF _m_jenis(m, 'baris') IS DISTINCT FROM 'array' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'baris')); END IF;
+  v_n := jsonb_array_length(m -> 'baris');
+  IF v_n > 1500 THEN PERFORM _tolak('BARIS_HITUNG_TERLALU_BANYAK', jsonb_build_object('jumlah', v_n, 'batas', 1500)); END IF;
+  IF v_n = 0 THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'baris')); END IF;
+  FOR i IN 1..v_n LOOP
+    v_o := m -> 'baris' -> (i - 1);
+    v_l := 'baris[' || i || ']';
+    IF jsonb_typeof(v_o) <> 'object' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', v_l)); END IF;
+    PERFORM _m_uuid(v_o, 'barang_id', true, v_l || '.barang_id');
+    PERFORM _m_uuid(v_o, 'satuan_jual_id', true, v_l || '.satuan_jual_id');
+    IF _m_jenis(v_o, 'qty') IS DISTINCT FROM 'string' OR (v_o ->> 'qty') !~ '^[0-9]{1,11}(\.[0-9]{1,3})?$' THEN
+      PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', v_l || '.qty'));
+    END IF;
+    PERFORM _m_teks(v_o, 'area', true, v_l || '.area', 200);
+    PERFORM _m_waktu(v_o, 'diketik_pada', true, v_l || '.diketik_pada');
+  END LOOP;
+  -- 3. row checks over every row, nothing written before they pass
+  SELECT jsonb_agg(jsonb_build_object('indeks', g.i, 'kode', g.kode, 'barang_id', g.barang_id) ORDER BY g.i) INTO v_galat
+    FROM (SELECT DISTINCT ON (x.i) x.i, c.kode, x.barang_id
+            FROM (SELECT e.i::int AS i, (e.v ->> 'barang_id')::uuid AS barang_id, (e.v ->> 'qty')::numeric AS qty,
+                         btrim(e.v ->> 'area') AS area, b.id AS b_id, b.qty_pecahan_boleh, s.id AS s_id, s.isi
+                    FROM jsonb_array_elements(m -> 'baris') WITH ORDINALITY e(v, i)
+                    LEFT JOIN barang b ON b.id = (e.v ->> 'barang_id')::uuid AND b.toko_id = v_toko
+                    LEFT JOIN satuan_jual s ON s.id = (e.v ->> 'satuan_jual_id')::uuid AND s.barang_id = b.id) x
+            CROSS JOIN LATERAL (VALUES
+              (1, 'BARANG_TOKO_LAIN', x.b_id IS NULL),
+              (2, 'SATUAN_TIDAK_VALID', x.b_id IS NOT NULL AND x.s_id IS NULL),
+              (3, 'BARIS_HITUNG_AREA_LAIN', NOT (v_t.area ? x.area)),
+              (4, 'QTY_HARUS_BULAT', x.s_id IS NOT NULL AND NOT x.qty_pecahan_boleh
+                                     AND (x.qty <> trunc(x.qty) OR x.qty * x.isi <> trunc(x.qty * x.isi))),
+              (5, 'QTY_PECAHAN_TIDAK_VALID', x.qty * 10 <> trunc(x.qty * 10)),
+              (6, 'QTY_TIDAK_VALID', x.s_id IS NOT NULL
+                                     AND (x.qty * x.isi <> round(x.qty * x.isi, 3) OR x.qty * x.isi > 99999999999.999))
+            ) c(urut, kode, salah)
+           WHERE c.salah
+           ORDER BY x.i, c.urut) g;
+  IF v_galat IS NOT NULL THEN
+    PERFORM _tolak(v_galat -> 0 ->> 'kode', jsonb_build_object('indeks', (v_galat -> 0 ->> 'indeks')::int, 'baris', v_galat));
+  END IF;
+  -- 4. phone time: the offset of the phone's clock, then the clamp into the link's open window
+  v_geser := v_waktu - v_kirim;
+  IF abs(extract(epoch FROM v_geser)) <= 120 THEN v_geser := interval '0'; END IF;
+  v_bawah := coalesce(v_t.dibuka_pada, v_t.dibuat_pada) - interval '5 minutes';
+  -- 5. the rows, then the link used (single use)
+  INSERT INTO baris_hitung (id, barang_id, satuan_jual_id, stok_opname_id, tautan_hitung_id, toko_id, area, dibuat_pada,
+                            diketik_pada, diterima_pada, isi, no_baris, permintaan_aksi_id, qty, qty_dasar, satuan, waktu_disesuaikan)
+  SELECT gen_random_uuid(), b.id, s.id, v_t.stok_opname_id, v_t.id, v_toko, btrim(e.v ->> 'area'), v_waktu,
+         greatest(least(w.ketik, v_waktu), v_bawah), v_waktu, s.isi, e.i::int, v_pid, q.qty, q.qty * s.isi, s.satuan,
+         (w.ketik > v_waktu OR w.ketik < v_bawah)
+    FROM jsonb_array_elements(m -> 'baris') WITH ORDINALITY e(v, i)
+    JOIN barang b ON b.id = (e.v ->> 'barang_id')::uuid AND b.toko_id = v_toko
+    JOIN satuan_jual s ON s.id = (e.v ->> 'satuan_jual_id')::uuid AND s.barang_id = b.id
+    CROSS JOIN LATERAL (SELECT (e.v ->> 'qty')::numeric AS qty) q
+    CROSS JOIN LATERAL (SELECT (e.v ->> 'diketik_pada')::timestamptz + v_geser AS ketik) w
+   ORDER BY e.i;
+  GET DIAGNOSTICS v_jumlah = ROW_COUNT;
+  IF v_jumlah <> v_n THEN
+    PERFORM _tolak('ATURAN_DILANGGAR', jsonb_build_object('aturan', 'kirim_hitung_baris', 'jumlah', v_jumlah, 'baris', v_n));
+  END IF;
+  UPDATE tautan_hitung SET dipakai_pada = v_waktu, perangkat_kirim_hash = v_hash,
+                           perangkat_hash = coalesce(perangkat_hash, v_hash), dibuka_pada = coalesce(dibuka_pada, v_waktu)
+   WHERE id = v_t.id;
+  SELECT count(*)::int INTO v_sesuai FROM baris_hitung bh WHERE bh.tautan_hitung_id = v_t.id AND bh.waktu_disesuaikan;
+  IF v_sesuai > 0 THEN
+    v_peringatan := jsonb_build_array(_peringatan('WAKTU_PONSEL_DISESUAIKAN', jsonb_build_object('jumlah_baris', v_sesuai)));
+  END IF;
+  PERFORM _audit(ctx, v_toko, 'tautan_hitung', v_t.id::text, jsonb_build_object('dipakai_pada', NULL),
+    jsonb_build_object('dipakai_pada', _iso(v_waktu), 'stok_opname_id', v_t.stok_opname_id, 'jumlah_baris', v_n,
+      'waktu_disesuaikan', v_sesuai, 'geser_detik', round(extract(epoch FROM v_geser))::bigint));
+  RETURN jsonb_build_object('data', jsonb_build_object('tautan_hitung_id', v_t.id, 'jumlah_baris', v_n,
+      'diterima_pada', _iso(v_waktu)),
+    'peringatan', v_peringatan);
+END $$;
+
+-- tutup_hitung_opname (4.9): {stok_opname_id, buka_lagi (default false)}, P, jalur D. false writes 'ditutup'
+-- (status must be 'dibuka', else OPNAME_TIDAK_TERBUKA {status}); true writes 'dibuka_lagi' (status must be
+-- 'ditutup'). An ended count is OPNAME_SUDAH_SELESAI.
+-- [Builder decision] buka_lagi on a count that is open is OPNAME_BELUM_DITUTUP {status} (Appendix A has no
+-- code of its own for it; "Tutup penghitungan dulu" is what the owner has to do first).
+CREATE OR REPLACE FUNCTION _aksi_tutup_hitung_opname(ctx jsonb, m jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
+  v_id uuid; v_buka boolean; v_status text; v_jenis text;
+BEGIN
+  PERFORM _cek_pemanggil(ctx);
+  PERFORM _m_versi(m, 1);
+  v_id := _m_uuid(m, 'stok_opname_id', true, 'stok_opname_id');
+  v_buka := _m_bool(m, 'buka_lagi', 'buka_lagi', false);
+  PERFORM _kunci_toko(v_toko);
+  IF NOT EXISTS (SELECT 1 FROM stok_opname o WHERE o.id = v_id AND o.toko_id = v_toko) THEN
+    PERFORM _tolak('OPNAME_TIDAK_DITEMUKAN', jsonb_build_object('stok_opname_id', v_id));
+  END IF;
+  v_status := _status_opname(v_id);
+  IF v_status IN ('disetujui', 'dibatalkan') THEN
+    PERFORM _tolak('OPNAME_SUDAH_SELESAI', jsonb_build_object('stok_opname_id', v_id, 'status', v_status));
+  END IF;
+  IF NOT v_buka AND v_status <> 'dibuka' THEN
+    PERFORM _tolak('OPNAME_TIDAK_TERBUKA', jsonb_build_object('stok_opname_id', v_id, 'status', v_status));
+  END IF;
+  IF v_buka AND v_status <> 'ditutup' THEN
+    PERFORM _tolak('OPNAME_BELUM_DITUTUP', jsonb_build_object('stok_opname_id', v_id, 'status', v_status));
+  END IF;
+  v_jenis := CASE WHEN v_buka THEN 'dibuka_lagi' ELSE 'ditutup' END;
+  INSERT INTO kejadian_opname (id, stok_opname_id, toko_id, alasan, catatan, dibuat_oleh, dibuat_pada, jenis, opname_akhir,
+                               permintaan_aksi_id, tanggal, waktu)
+  VALUES (gen_random_uuid(), v_id, v_toko, NULL, NULL, ctx ->> 'uid', v_waktu, v_jenis, NULL,
+          (ctx ->> 'permintaan_id')::uuid, (ctx ->> 'tanggal')::date, v_waktu);
+  PERFORM _audit(ctx, v_toko, 'kejadian_opname', v_id::text, jsonb_build_object('status', v_status),
+    jsonb_build_object('status', CASE WHEN v_buka THEN 'dibuka' ELSE 'ditutup' END, 'jenis', v_jenis));
+  RETURN jsonb_build_object('data', jsonb_build_object('stok_opname', jsonb_build_object('id', v_id,
+      'status', CASE WHEN v_buka THEN 'dibuka' ELSE 'ditutup' END)),
+    'peringatan', '[]'::jsonb);
+END $$;
+
+-- setujui_opname (4.9): {stok_opname_id, tidak_dihitung: [{barang_id, pilihan: 'nol'}] (default []), catatan},
+-- P, jalur D. The one action that changes stock in a count.
+-- [Builder decision] Shapes and refusals:
+--   * a tidak_dihitung entry naming an item twice, an item of another store, an unknown item or a counted
+--     item is MUATAN_TIDAK_VALID {kolom: 'tidak_dihitung[i].barang_id'}; a non-empty tidak_dihitung on a count
+--     that is not a full stock count (lengkap false, or jenis 'awal') is MUATAN_TIDAK_VALID {kolom:
+--     'tidak_dihitung'} (step 6: "tidak_dihitung must be empty");
+--   * OPNAME_BELUM_LENGKAP is checked before anything is written, and lists every missing item, by kode;
+--   * the counted items and the 'nol' items are posted in one pass in ascending barang_id, after every
+--     involved item's layers are locked in ascending barang_id and FIFO order (4.3 step 4);
+--   * a 'nol' row's penghitung is '' (nobody counted it);
+--   * the answer adds per item kode, nama, nilai_selisih, sumber and waktu_acuan, the ringkasan nilai_plus,
+--     nilai_minus and nilai_selisih (the role is P, so the owner always sees cost), terjual_di_antara
+--     [{barang_id, kode, qty}] (qty = the stock at the first row's time − the stock at waktu_acuan: the units
+--     that moved out between the area times; negative when goods came in) and, for a full opening count,
+--     belum_dihitung [{barang_id, kode, nama}] (the active items with no effective row).
+CREATE OR REPLACE FUNCTION _aksi_setujui_opname(ctx jsonb, m jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
+  v_pid uuid := (ctx ->> 'permintaan_id')::uuid;
+  v_id uuid; v_catatan text; v_nol uuid[] := '{}'; v_n int; v_o jsonb; v_l text; v_bid uuid;
+  v_op stok_opname; v_status text; v_item jsonb; v_dihitung_ids uuid[]; v_semua jsonb; v_belum jsonb;
+  v_x jsonb; v_r jsonb; v_h uuid; v_qh numeric; v_qs numeric; v_sel numeric; v_acuan timestamptz; v_awal timestamptz;
+  v_nilai bigint; v_biaya bigint; v_cek bigint; v_kode text; v_qa numeric; v_q numeric; v_hpp bigint;
+  v_peringatan jsonb := '[]'::jsonb; v_selesai jsonb := '[]'::jsonb; v_hasil jsonb := '[]'::jsonb; v_antara jsonb := '[]'::jsonb;
+  v_dihitung int := 0; v_beda int := 0; v_plus numeric := 0; v_minus numeric := 0; v_nplus bigint := 0; v_nminus bigint := 0;
+BEGIN
+  PERFORM _cek_pemanggil(ctx);                                                             -- 1
+  PERFORM _m_versi(m, 1);
+  v_id := _m_uuid(m, 'stok_opname_id', true, 'stok_opname_id');
+  v_catatan := _m_teks(m, 'catatan', false, 'catatan', 500);
+  IF _m_jenis(m, 'tidak_dihitung') IS NOT NULL THEN
+    IF _m_jenis(m, 'tidak_dihitung') <> 'array' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'tidak_dihitung')); END IF;
+    v_n := jsonb_array_length(m -> 'tidak_dihitung');
+    FOR i IN 1..v_n LOOP
+      v_o := m -> 'tidak_dihitung' -> (i - 1);
+      v_l := 'tidak_dihitung[' || i || ']';
+      IF jsonb_typeof(v_o) <> 'object' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', v_l)); END IF;
+      v_bid := _m_uuid(v_o, 'barang_id', true, v_l || '.barang_id');
+      PERFORM _m_pilihan(v_o, 'pilihan', true, v_l || '.pilihan', ARRAY['nol']);
+      IF v_bid = ANY (v_nol) THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', v_l || '.barang_id')); END IF;
+      v_nol := v_nol || v_bid;
+    END LOOP;
+  END IF;
+  PERFORM _kunci_toko(v_toko);                                                             -- 2
+  PERFORM _cek_masa_terbuka(v_toko, (ctx ->> 'tanggal')::date);
+  SELECT * INTO v_op FROM stok_opname WHERE id = v_id AND toko_id = v_toko;                 -- 3
+  IF NOT FOUND THEN PERFORM _tolak('OPNAME_TIDAK_DITEMUKAN', jsonb_build_object('stok_opname_id', v_id)); END IF;
+  v_status := _status_opname(v_id);
+  IF v_status IN ('disetujui', 'dibatalkan') THEN
+    PERFORM _tolak('OPNAME_SUDAH_SELESAI', jsonb_build_object('stok_opname_id', v_id, 'status', v_status));
+  END IF;
+  IF v_status <> 'ditutup' THEN
+    PERFORM _tolak('OPNAME_BELUM_DITUTUP', jsonb_build_object('stok_opname_id', v_id, 'status', v_status));
+  END IF;
+  -- 4. the effective rows per item
+  SELECT coalesce(jsonb_agg(jsonb_build_object('barang_id', x.barang_id, 'qty_hitung', x.qty, 'awal', x.awal, 'acuan', x.acuan,
+           'penghitung', x.penghitung, 'sumber', 'dihitung') ORDER BY x.barang_id), '[]'::jsonb),
+         coalesce(array_agg(x.barang_id ORDER BY x.barang_id), '{}')
+    INTO v_item, v_dihitung_ids
+    FROM (SELECT b.barang_id, sum(b.qty_dasar) AS qty, min(b.diketik_pada) AS awal, max(b.diketik_pada) AS acuan,
+                 string_agg(DISTINCT t.nama_penghitung, ', ' ORDER BY t.nama_penghitung) AS penghitung
+            FROM _baris_hitung_berlaku(v_id) b JOIN tautan_hitung t ON t.id = b.tautan_hitung_id
+           GROUP BY b.barang_id) x;
+  IF jsonb_array_length(v_item) = 0 THEN PERFORM _tolak('OPNAME_KOSONG', jsonb_build_object('stok_opname_id', v_id)); END IF;
+  -- 6 (checked before any write). tidak_dihitung only on a full stock count, naming uncounted items of this store
+  IF cardinality(v_nol) > 0 AND (v_op.jenis = 'awal' OR NOT v_op.lengkap) THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'tidak_dihitung'));
+  END IF;
+  FOR i IN 1..cardinality(v_nol) LOOP
+    IF v_nol[i] = ANY (v_dihitung_ids) OR NOT EXISTS (SELECT 1 FROM barang b WHERE b.id = v_nol[i] AND b.toko_id = v_toko) THEN
+      PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'tidak_dihitung[' || i || '].barang_id'));
+    END IF;
+  END LOOP;
+  IF v_op.jenis = 'stok' AND v_op.lengkap THEN
+    SELECT jsonb_agg(jsonb_build_object('barang_id', y.id, 'kode', y.kode, 'nama', y.nama, 'stok', y.stok::numeric(14,3)::text)
+                     ORDER BY y.kode)
+      INTO v_belum
+      FROM (SELECT b.id, b.kode, b.nama, (SELECT coalesce(sum(ms.qty), 0) FROM mutasi_stok ms WHERE ms.barang_id = b.id) AS stok
+              FROM barang b
+             WHERE b.toko_id = v_toko AND b.id <> ALL (v_dihitung_ids) AND b.id <> ALL (v_nol)) y
+     WHERE y.stok <> 0;
+    IF v_belum IS NOT NULL THEN PERFORM _tolak('OPNAME_BELUM_LENGKAP', jsonb_build_object('barang', v_belum)); END IF;
+  END IF;
+  -- every item to post, ascending barang_id: the counted ones and the 'nol' answers (waktu_acuan = now, qty 0)
+  SELECT jsonb_agg(z ORDER BY z ->> 'barang_id') INTO v_semua
+    FROM (SELECT jsonb_array_elements(v_item) AS z
+          UNION ALL
+          SELECT jsonb_build_object('barang_id', u, 'qty_hitung', 0, 'awal', v_waktu, 'acuan', v_waktu, 'penghitung', '',
+                                    'sumber', 'tidak_dihitung_nol')
+            FROM unnest(v_nol) u) w;
+  IF v_op.jenis = 'stok' THEN                                                              -- 4.3 step 4: the layers, once, in order
+    PERFORM 1 FROM lapisan_stok l
+     WHERE l.barang_id IN (SELECT (z ->> 'barang_id')::uuid FROM jsonb_array_elements(v_semua) z) AND l.qty_sisa > 0
+     ORDER BY l.barang_id, l.tanggal_masuk, l.dibuat_pada, l.id FOR UPDATE;
+  END IF;
+  -- 5 and 7. per item
+  FOR v_x IN SELECT z FROM jsonb_array_elements(v_semua) z ORDER BY z ->> 'barang_id' LOOP
+    v_bid := (v_x ->> 'barang_id')::uuid; v_qh := (v_x ->> 'qty_hitung')::numeric;
+    v_acuan := (v_x ->> 'acuan')::timestamptz; v_awal := (v_x ->> 'awal')::timestamptz;
+    SELECT b.kode INTO v_kode FROM barang b WHERE b.id = v_bid;
+    v_h := gen_random_uuid();
+    IF v_op.jenis = 'awal' THEN
+      INSERT INTO hasil_opname (id, barang_id, stok_opname_id, toko_id, dibuat_pada, nilai_selisih, penghitung, qty_hitung,
+                                qty_sistem, selisih, sumber, waktu_acuan)
+      VALUES (v_h, v_bid, v_id, v_toko, v_waktu, NULL, v_x ->> 'penghitung', v_qh, NULL, NULL, v_x ->> 'sumber', v_acuan);
+      CONTINUE;
+    END IF;
+    v_qs := _stok_pada(v_bid, v_acuan);                                                    -- the stock when it was counted
+    v_sel := v_qh - v_qs;
+    v_biaya := NULL;
+    IF v_sel < 0 THEN                                                                      -- value first (review R-E10)
+      v_nilai := -_nilai_fifo_pratinjau(v_bid, -v_sel);
+    ELSIF v_sel > 0 THEN
+      v_biaya := _biaya_terakhir(v_bid);
+      v_nilai := bagi_bulat(v_sel * 1000 * coalesce(v_biaya, 0), 1000);
+    ELSE
+      v_nilai := 0;
+    END IF;
+    INSERT INTO hasil_opname (id, barang_id, stok_opname_id, toko_id, dibuat_pada, nilai_selisih, penghitung, qty_hitung,
+                              qty_sistem, selisih, sumber, waktu_acuan)
+    VALUES (v_h, v_bid, v_id, v_toko, v_waktu, v_nilai, v_x ->> 'penghitung', v_qh, v_qs, v_sel, v_x ->> 'sumber', v_acuan);
+    IF v_sel < 0 THEN                                                                      -- then the movements
+      v_r := _ambil_stok_fifo(ctx, v_bid, -v_sel, 'opname', NULL, NULL, jsonb_build_object('hasil_opname_id', v_h));
+      v_peringatan := v_peringatan || (v_r -> 'peringatan');
+    ELSIF v_sel > 0 THEN
+      IF v_biaya IS NULL THEN
+        v_peringatan := v_peringatan || jsonb_build_array(_peringatan('BIAYA_TIDAK_DIKETAHUI',
+          jsonb_build_object('barang_id', v_bid, 'kode', v_kode)));
+      END IF;
+      PERFORM _masuk_lapisan(ctx, v_bid, v_sel, coalesce(v_biaya, 0), 'opname', jsonb_build_object('hasil_opname_id', v_h));
+      v_r := _selesaikan_stok_minus(ctx, v_bid);
+      IF jsonb_array_length(v_r) > 0 THEN
+        SELECT sum((e ->> 'qty')::numeric), sum((e ->> 'nilai_hpp')::bigint) INTO v_q, v_hpp FROM jsonb_array_elements(v_r) e;
+        v_selesai := v_selesai || jsonb_build_array(jsonb_build_object('barang_id', v_bid, 'qty', v_q::numeric(14,3)::text, 'nilai_hpp', v_hpp));
+      END IF;
+    END IF;
+    SELECT coalesce(sum(ms.nilai), 0) INTO v_cek FROM mutasi_stok ms WHERE ms.hasil_opname_id = v_h;   -- the assert
+    IF v_cek <> v_nilai THEN
+      PERFORM _tolak('ATURAN_DILANGGAR', jsonb_build_object('aturan', 'nilai_opname', 'barang_id', v_bid,
+        'nilai_selisih', v_nilai, 'nilai_mutasi', v_cek));
+    END IF;
+    IF v_x ->> 'sumber' = 'dihitung' THEN
+      v_qa := _stok_pada(v_bid, v_awal);                                                   -- sales between the area times
+      IF v_qa <> v_qs THEN
+        v_antara := v_antara || jsonb_build_array(jsonb_build_object('barang_id', v_bid, 'kode', v_kode,
+          'qty', (v_qa - v_qs)::numeric(14,3)::text));
+      END IF;
+    END IF;
+  END LOOP;
+  -- the figures as written (hasil_opname of this count), ascending barang_id
+  SELECT coalesce(jsonb_agg(jsonb_build_object('barang_id', h.barang_id, 'kode', b.kode, 'nama', b.nama,
+           'qty_hitung', h.qty_hitung::text, 'qty_sistem', h.qty_sistem::text, 'selisih', h.selisih::text,
+           'nilai_selisih', h.nilai_selisih, 'sumber', h.sumber, 'waktu_acuan', _iso(h.waktu_acuan)) ORDER BY h.barang_id), '[]'::jsonb),
+         count(*) FILTER (WHERE h.sumber = 'dihitung'), count(*) FILTER (WHERE h.selisih <> 0),
+         coalesce(sum(h.selisih) FILTER (WHERE h.selisih > 0), 0), coalesce(-sum(h.selisih) FILTER (WHERE h.selisih < 0), 0),
+         coalesce(sum(h.nilai_selisih) FILTER (WHERE h.selisih > 0), 0), coalesce(-sum(h.nilai_selisih) FILTER (WHERE h.selisih < 0), 0)
+    INTO v_hasil, v_dihitung, v_beda, v_plus, v_minus, v_nplus, v_nminus
+    FROM hasil_opname h JOIN barang b ON b.id = h.barang_id
+   WHERE h.stok_opname_id = v_id;
+  IF jsonb_array_length(v_selesai) > 0 THEN
+    v_peringatan := v_peringatan || jsonb_build_array(_peringatan('STOK_MINUS_DISELESAIKAN', jsonb_build_object('barang', v_selesai)));
+  END IF;
+  v_belum := NULL;
+  IF v_op.jenis = 'awal' AND v_op.lengkap THEN                                             -- 7. listed, left at zero
+    SELECT jsonb_agg(jsonb_build_object('barang_id', b.id, 'kode', b.kode, 'nama', b.nama) ORDER BY b.kode) INTO v_belum
+      FROM barang b WHERE b.toko_id = v_toko AND b.aktif AND b.id <> ALL (v_dihitung_ids);
+  END IF;
+  -- 8. the end event, the audit
+  INSERT INTO kejadian_opname (id, stok_opname_id, toko_id, alasan, catatan, dibuat_oleh, dibuat_pada, jenis, opname_akhir,
+                               permintaan_aksi_id, tanggal, waktu)
+  VALUES (gen_random_uuid(), v_id, v_toko, NULL, v_catatan, ctx ->> 'uid', v_waktu, 'disetujui', v_id,
+          v_pid, (ctx ->> 'tanggal')::date, v_waktu);
+  PERFORM _audit(ctx, v_toko, 'stok_opname', v_id::text, jsonb_build_object('status', 'ditutup'),
+    jsonb_build_object('status', 'disetujui', 'jumlah_barang', jsonb_array_length(v_hasil), 'jumlah_selisih', v_beda,
+      'nilai_selisih', CASE WHEN v_op.jenis = 'stok' THEN v_nplus - v_nminus END));
+  -- 9. the answer
+  RETURN jsonb_build_object('data', jsonb_build_object(
+      'stok_opname', jsonb_build_object('id', v_id, 'status', 'disetujui'),
+      'ringkasan', jsonb_build_object('barang_dihitung', v_dihitung, 'barang_selisih', v_beda,
+        'qty_plus', v_plus::numeric(14,3)::text, 'qty_minus', v_minus::numeric(14,3)::text,
+        'nilai_plus', CASE WHEN v_op.jenis = 'stok' THEN v_nplus END, 'nilai_minus', CASE WHEN v_op.jenis = 'stok' THEN v_nminus END,
+        'nilai_selisih', CASE WHEN v_op.jenis = 'stok' THEN v_nplus - v_nminus END),
+      'hasil', v_hasil, 'terjual_di_antara', v_antara, 'belum_dihitung', coalesce(v_belum, '[]'::jsonb)),
+    'peringatan', v_peringatan);
+END $$;
+
+-- batalkan_opname (4.9): {stok_opname_id, alasan}, P, jalur D. Not ended (OPNAME_SUDAH_SELESAI); alasan
+-- required (ALASAN_WAJIB), up to 200 characters (MUATAN_TIDAK_VALID). Rows stay as a record; nothing changes
+-- stock; every link of the count is dead from now on (_cek_tautan step 3).
+CREATE OR REPLACE FUNCTION _aksi_batalkan_opname(ctx jsonb, m jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
+  v_id uuid; v_alasan text; v_status text;
+BEGIN
+  PERFORM _cek_pemanggil(ctx);
+  PERFORM _m_versi(m, 1);
+  v_id := _m_uuid(m, 'stok_opname_id', true, 'stok_opname_id');
+  v_alasan := _m_teks(m, 'alasan', false, 'alasan', 200);
+  IF v_alasan IS NULL THEN PERFORM _tolak('ALASAN_WAJIB', jsonb_build_object('kolom', 'alasan')); END IF;
+  PERFORM _kunci_toko(v_toko);
+  IF NOT EXISTS (SELECT 1 FROM stok_opname o WHERE o.id = v_id AND o.toko_id = v_toko) THEN
+    PERFORM _tolak('OPNAME_TIDAK_DITEMUKAN', jsonb_build_object('stok_opname_id', v_id));
+  END IF;
+  v_status := _status_opname(v_id);
+  IF v_status IN ('disetujui', 'dibatalkan') THEN
+    PERFORM _tolak('OPNAME_SUDAH_SELESAI', jsonb_build_object('stok_opname_id', v_id, 'status', v_status));
+  END IF;
+  INSERT INTO kejadian_opname (id, stok_opname_id, toko_id, alasan, catatan, dibuat_oleh, dibuat_pada, jenis, opname_akhir,
+                               permintaan_aksi_id, tanggal, waktu)
+  VALUES (gen_random_uuid(), v_id, v_toko, v_alasan, NULL, ctx ->> 'uid', v_waktu, 'dibatalkan', v_id,
+          (ctx ->> 'permintaan_id')::uuid, (ctx ->> 'tanggal')::date, v_waktu);
+  PERFORM _audit(ctx, v_toko, 'stok_opname', v_id::text, jsonb_build_object('status', v_status),
+    jsonb_build_object('status', 'dibatalkan', 'alasan', v_alasan));
+  RETURN jsonb_build_object('data', jsonb_build_object('stok_opname', jsonb_build_object('id', v_id, 'status', 'dibatalkan')),
+    'peringatan', '[]'::jsonb);
+END $$;

@@ -5,7 +5,7 @@
 // practice name can never reach production or the other way round. After connecting, the database itself is
 // asked which kind it is: `_jalankan_aksi_pada` (db/latihan) exists on lokal and latihan databases and never on
 // production (periksa_aturan refuses it there), so a database of the other kind is refused too.
-import { DB_EMU, PERAN_PEMILIK, bukaKlien, bukaKlienCloud, samarkan, urlDb } from "./koneksi.mjs";
+import { DB_EMU, bukaKlien, bukaKlienCloud, samarkan, urlDb } from "./koneksi.mjs";
 import { LINGKUNGAN } from "./migrasi.mjs";
 import { PERAN_PEMILIK_AWAN, idProyek, nama } from "./rilis.mjs";
 
@@ -80,5 +80,3 @@ export async function bukaSesuaiLingkungan(a, opsi = {}) {
   }
   return { klien, tutup, label, lingkungan, proyek };
 }
-
-export { PERAN_PEMILIK };

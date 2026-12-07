@@ -146,7 +146,17 @@ DECLARE
     'batalkan_pembayaran_supplier(text,uuid,uuid,jsonb)', 'putuskan_ppn_masukan(text,uuid,uuid,jsonb)',
     -- the rest of the cashier core: the paper nota (0400), the stock adjustment and the opening load (0430)
     '_aksi_simpan_nota_kertas(jsonb,jsonb)', '_aksi_sesuaikan_stok(jsonb,jsonb)', '_aksi_muat_saldo_awal(jsonb,jsonb)',
-    'simpan_nota_kertas(text,uuid,uuid,jsonb)', 'sesuaikan_stok(text,uuid,uuid,jsonb)', 'muat_saldo_awal(text,uuid,uuid,jsonb)'];
+    'simpan_nota_kertas(text,uuid,uuid,jsonb)', 'sesuaikan_stok(text,uuid,uuid,jsonb)', 'muat_saldo_awal(text,uuid,uuid,jsonb)',
+    -- the stock count and the count links (0200 helpers of 4.7, 0460) and their public entries (0300)
+    '_stok_pada(uuid,timestamp with time zone)', '_nilai_fifo_pratinjau(uuid,numeric)', '_status_opname(uuid)',
+    '_baris_hitung_berlaku(uuid)', '_m_waktu(jsonb,text,boolean,text)', '_m_hash(jsonb,text,text)', '_m_area(jsonb,text)',
+    '_cek_tautan(jsonb,uuid,text)',
+    '_aksi_mulai_opname(jsonb,jsonb)', '_aksi_buat_tautan_hitung(jsonb,jsonb)', '_aksi_tarik_tautan_hitung(jsonb,jsonb)',
+    '_aksi_buka_tautan_hitung(jsonb,jsonb)', '_aksi_kirim_hitung(jsonb,jsonb)', '_aksi_tutup_hitung_opname(jsonb,jsonb)',
+    '_aksi_setujui_opname(jsonb,jsonb)', '_aksi_batalkan_opname(jsonb,jsonb)',
+    'mulai_opname(text,uuid,uuid,jsonb)', 'buat_tautan_hitung(text,uuid,uuid,jsonb)', 'tarik_tautan_hitung(text,uuid,uuid,jsonb)',
+    'buka_tautan_hitung(text,uuid,uuid,jsonb)', 'kirim_hitung(text,uuid,uuid,jsonb)', 'tutup_hitung_opname(text,uuid,uuid,jsonb)',
+    'setujui_opname(text,uuid,uuid,jsonb)', 'batalkan_opname(text,uuid,uuid,jsonb)'];
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[
     ['permintaan_aksi', 'permintaan_aksi_a_proses',

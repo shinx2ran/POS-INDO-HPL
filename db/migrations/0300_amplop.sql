@@ -15,8 +15,8 @@
 
 -- The action bodies built so far; every other action of _matriks_aksi refuses AKSI_BELUM_TERSEDIA after
 -- the caller check (so a stranger still gets BUKAN_ANGGOTA, 10.2 keanggotaan.test.ts).
--- [Builder decision] The two jalur-H actions refuse AKSI_BELUM_TERSEDIA without _cek_pemanggil: their
--- caller is a link, checked by _cek_tautan (4.9, by Sun 27 Dec), never a member.
+-- The two jalur-H actions (buka_tautan_hitung, kirim_hitung) check their caller with _cek_tautan (4.9), never
+-- _cek_pemanggil: their caller is a link, never a member.
 CREATE OR REPLACE FUNCTION _jalankan_badan(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -64,8 +64,14 @@ BEGIN
     WHEN 'simpan_nota_kertas'           THEN RETURN _aksi_simpan_nota_kertas(ctx, m);
     WHEN 'sesuaikan_stok'               THEN RETURN _aksi_sesuaikan_stok(ctx, m);
     WHEN 'muat_saldo_awal'              THEN RETURN _aksi_muat_saldo_awal(ctx, m);
-    WHEN 'buka_tautan_hitung', 'kirim_hitung' THEN
-      PERFORM _tolak('AKSI_BELUM_TERSEDIA', jsonb_build_object('aksi', ctx ->> 'aksi'));
+    WHEN 'mulai_opname'                 THEN RETURN _aksi_mulai_opname(ctx, m);
+    WHEN 'buat_tautan_hitung'           THEN RETURN _aksi_buat_tautan_hitung(ctx, m);
+    WHEN 'tarik_tautan_hitung'          THEN RETURN _aksi_tarik_tautan_hitung(ctx, m);
+    WHEN 'buka_tautan_hitung'           THEN RETURN _aksi_buka_tautan_hitung(ctx, m);
+    WHEN 'kirim_hitung'                 THEN RETURN _aksi_kirim_hitung(ctx, m);
+    WHEN 'tutup_hitung_opname'          THEN RETURN _aksi_tutup_hitung_opname(ctx, m);
+    WHEN 'setujui_opname'               THEN RETURN _aksi_setujui_opname(ctx, m);
+    WHEN 'batalkan_opname'              THEN RETURN _aksi_batalkan_opname(ctx, m);
     ELSE
       PERFORM _cek_pemanggil(ctx);
       PERFORM _tolak('AKSI_BELUM_TERSEDIA', jsonb_build_object('aksi', ctx ->> 'aksi'));
@@ -410,3 +416,21 @@ LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jal
 -- jalankan_aksi_pipa.
 CREATE OR REPLACE FUNCTION muat_saldo_awal(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('muat_saldo_awal', p_uid, p_toko, p_kunci, p_muatan) $$;
+-- The stock count (4.9). buat_tautan_hitung is jalur SV and the two link actions jalur H: through these entries
+-- (route A) they answer JALUR_TIDAK_BOLEH; the functions of 7.6 send them as slips.
+CREATE OR REPLACE FUNCTION mulai_opname(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('mulai_opname', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION buat_tautan_hitung(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('buat_tautan_hitung', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION tarik_tautan_hitung(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('tarik_tautan_hitung', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION buka_tautan_hitung(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('buka_tautan_hitung', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION kirim_hitung(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('kirim_hitung', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION tutup_hitung_opname(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('tutup_hitung_opname', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION setujui_opname(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('setujui_opname', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION batalkan_opname(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('batalkan_opname', p_uid, p_toko, p_kunci, p_muatan) $$;

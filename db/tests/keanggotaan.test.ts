@@ -76,6 +76,7 @@ describe("routes", () => {
   it.each([
     ["putuskan_persetujuan", ["A", "B"]], ["simpan_pengguna", ["A", "B"]], ["muat_saldo_awal", ["A", "B", "C"]],
     ["simpan_pin", ["A", "B", "C"]], ["catat_coba_pin", ["A", "B", "C"]], ["buka_tautan_hitung", ["A", "B", "C", "S"]],
+    ["kirim_hitung", ["A", "B", "C", "S"]], ["buat_tautan_hitung", ["A", "B", "C", "H"]],
   ])("%s through %j gives JALUR_TIDAK_BOLEH", async (nama, jalur) => {
     for (const j of jalur as string[]) {
       const r = await k.query("SELECT _jalankan(now(), $1, $2, $3, $4::uuid, $5::uuid, '{\"versi\":1}'::jsonb) AS j",

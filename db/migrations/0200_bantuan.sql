@@ -346,6 +346,38 @@ LANGUAGE sql STABLE AS $$
    ORDER BY l.tanggal_masuk DESC, l.dibuat_pada DESC, l.id DESC LIMIT 1
 $$;
 
+-- The stock of an item at an instant (4.7, 4.9 step 5): Σ mutasi_stok.qty with waktu <= p_waktu, 0 when none.
+-- On the writer's allowlist (view SQL): STABLE, SECURITY INVOKER, read-only, no lock, plain tables only.
+CREATE OR REPLACE FUNCTION _stok_pada(p_barang uuid, p_waktu timestamptz) RETURNS numeric
+LANGUAGE sql STABLE AS $$
+  SELECT coalesce(sum(m.qty), 0)::numeric FROM mutasi_stok m WHERE m.barang_id = p_barang AND m.waktu <= p_waktu
+$$;
+
+-- The value _ambil_stok_fifo would post for taking p_qty of the item now (4.7 [rev 3.1, reviews R-E3/R-E10]),
+-- as a positive amount: the layers with qty_sisa > 0 in FIFO order at their effective cost, each part
+-- bagi_bulat(part × 1000 × cost, 1000), and any rest at coalesce(_biaya_terakhir, 0), rounded the same way.
+-- 0 for p_qty <= 0. On the writer's allowlist (VTinjauOpname): STABLE, read-only, takes no lock; the caller
+-- that posts afterwards (setujui_opname) holds the layers' locks itself.
+CREATE OR REPLACE FUNCTION _nilai_fifo_pratinjau(p_barang uuid, p_qty numeric) RETURNS bigint
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  v_sisa numeric := coalesce(p_qty, 0); v_ambil numeric; v_total bigint := 0; v_l record;
+BEGIN
+  IF v_sisa <= 0 THEN RETURN 0; END IF;
+  FOR v_l IN SELECT l.qty_sisa, l.biaya_satuan + l.biaya_tambahan AS biaya FROM lapisan_stok l
+              WHERE l.barang_id = p_barang AND l.qty_sisa > 0
+              ORDER BY l.tanggal_masuk, l.dibuat_pada, l.id LOOP
+    EXIT WHEN v_sisa = 0;
+    v_ambil := least(v_sisa, v_l.qty_sisa);
+    v_total := v_total + bagi_bulat(v_ambil * 1000 * v_l.biaya, 1000);
+    v_sisa := v_sisa - v_ambil;
+  END LOOP;
+  IF v_sisa > 0 THEN
+    v_total := v_total + bagi_bulat(v_sisa * 1000 * coalesce(_biaya_terakhir(p_barang), 0), 1000);
+  END IF;
+  RETURN v_total;
+END $$;
+
 -- A new layer (4.7): qty_masuk = qty_sisa = p_qty, biaya_tambahan 0, tanggal_masuk = ctx.tanggal, the item's
 -- own store. Returns its id.
 CREATE OR REPLACE FUNCTION _buat_lapisan(ctx jsonb, p_barang uuid, p_qty numeric, p_biaya bigint, p_sumber text,

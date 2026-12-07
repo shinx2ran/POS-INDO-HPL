@@ -451,3 +451,74 @@ export interface DataMuatSaldoAwal {
     sesi_kas_id: string | null;
   };
 }
+
+// ---- the stock count and the count links (4.9, 7.6) ----
+
+export type StatusOpname = "dibuka" | "ditutup" | "disetujui" | "dibatalkan";
+
+/** data of mulai_opname. */
+export interface DataMulaiOpname {
+  stok_opname: { id: string; jenis: "stok" | "awal"; lengkap: boolean; area: string[]; judul: string; tanggal: string };
+}
+
+/** data of buat_tautan_hitung: no code (the function buatTautanHitung adds the link to its own reply). */
+export interface DataBuatTautanHitung {
+  tautan_hitung: { id: string; nama_penghitung: string; area: string[]; kedaluwarsa_pada: string };
+}
+
+/** data of tarik_tautan_hitung. */
+export interface DataTarikTautanHitung {
+  tautan_hitung: { id: string; ditarik_pada: string };
+}
+
+/** data of buka_tautan_hitung: no item list, no price, no stock. */
+export interface DataBukaTautanHitung {
+  tautan: { id: string; nama_penghitung: string; area: string[]; kedaluwarsa_pada: string; toko_nama: string; judul: string };
+}
+
+/** data of kirim_hitung (warning WAKTU_PONSEL_DISESUAIKAN {jumlah_baris} when rows were clamped). */
+export interface DataKirimHitung {
+  tautan_hitung_id: string;
+  jumlah_baris: number;
+  diterima_pada: string;
+}
+
+/** data of tutup_hitung_opname and batalkan_opname. */
+export interface DataStatusOpname {
+  stok_opname: { id: string; status: StatusOpname };
+}
+export type DataTutupHitungOpname = DataStatusOpname;
+export type DataBatalkanOpname = DataStatusOpname;
+
+/** One approved item (hasil_opname); qty_sistem, selisih and nilai_selisih are null on an opening count. */
+export interface HasilOpnameBaris {
+  barang_id: string;
+  kode: string;
+  nama: string;
+  qty_hitung: string;
+  qty_sistem: string | null;
+  selisih: string | null;
+  nilai_selisih: number | null;
+  sumber: "dihitung" | "tidak_dihitung_nol";
+  waktu_acuan: string;
+}
+
+/** data of setujui_opname. */
+export interface DataSetujuiOpname {
+  stok_opname: { id: string; status: "disetujui" };
+  ringkasan: {
+    barang_dihitung: number;
+    barang_selisih: number;
+    qty_plus: string;
+    qty_minus: string;
+    /** null on an opening count */
+    nilai_plus: number | null;
+    nilai_minus: number | null;
+    nilai_selisih: number | null;
+  };
+  hasil: HasilOpnameBaris[];
+  /** items whose stock moved between their area times (review R-E20); qty = the units that went out */
+  terjual_di_antara: { barang_id: string; kode: string; qty: string }[];
+  /** a full opening count: the active items with no row, left at zero */
+  belum_dihitung: { barang_id: string; kode: string; nama: string }[];
+}
