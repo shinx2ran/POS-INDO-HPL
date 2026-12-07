@@ -1,9 +1,10 @@
 -- 0010_dasar.sql: base functions (spec 1.5 file table, 3.2, 4.3, Appendix A).
 --
--- PARTIAL: tanggal_wib, bagi_bulat, pesan_kode, _tolak (hitung build); the error-code mechanism
+-- tanggal_wib, bagi_bulat, pesan_kode, _tolak (hitung build); the error-code mechanism
 -- _kode_dari_sqlstate and the small envelope helpers _jsonb_aman, _muatan_stub, _m_uuid_aman, _iso,
--- plus _nama_kunci (tables-and-rules build). Still to come with the envelope: the payload readers
--- _m_uuid, _m_uang, _m_int, _m_qty, _m_teks, _m_pilihan, _m_bool, _m_versi (4.3).
+-- plus _nama_kunci (tables-and-rules build); the payload readers _m_uuid, _m_uang, _m_int, _m_qty,
+-- _m_teks, _m_pilihan, _m_bool, _m_versi (4.3) and the builder's extra readers _m_tanggal, _m_desimal,
+-- plus _json_baris for answers (envelope build).
 -- Re-runnable: CREATE OR REPLACE only.
 
 -- WIB business date. The session TimeZone is UTC [Spike: Q8]; never use current_date (4.3).
@@ -33,7 +34,8 @@ END $$;
 
 -- Code -> Indonesian message (Appendix A; PESAN_KODE in packages/kontrak must be equal).
 -- NULL for an unknown code (callers coalesce to 'Terjadi kesalahan (<kode>)').
--- Generated from the Appendix A table: 186 codes, plus the 5 guard codes of its "Guard codes" table
+-- Generated from the Appendix A table (rev 3.4: QTY_PECAHAN_TIDAK_VALID and the warning PECAHAN_KOSONG_TETAP
+-- added, NAMA_TOQOO_GANDA removed): 187 codes, plus the 5 guard codes of its "Guard codes" table
 -- (Appendix A is pesan_kode() = PESAN_KODE; ATURAN:<tabel>:<aturan> has no message of its own).
 CREATE OR REPLACE FUNCTION pesan_kode(p_kode text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
@@ -74,6 +76,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('SATUAN_TIDAK_VALID', 'Satuan jual tidak valid'),
     ('QTY_TIDAK_VALID', 'Jumlah barang tidak valid'),
     ('QTY_HARUS_BULAT', 'Jumlah harus bilangan bulat'),
+    ('QTY_PECAHAN_TIDAK_VALID', 'Pecahan paling kecil 0,1 (satu angka di belakang koma)'),
     ('HARGA_TIDAK_ADA', 'Harga barang belum diisi'),
     ('HARGA_TIDAK_VALID', 'Harga tidak valid'),
     ('HARGA_MANUAL_PERLU_PERSETUJUAN', 'Harga manual perlu persetujuan'),
@@ -144,8 +147,8 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('IMPOR_ADA_GALAT', 'Impor dibatalkan, ada baris yang salah'),
     ('BARIS_CONTOH', 'Baris contoh (CONTOH), hapus seluruh baris'),
     ('KODE_TOQOO_GANDA', 'ID Toqoo dipakai lebih dari sekali'),
-    ('NAMA_TOQOO_GANDA', 'Nama di Toqoo dipakai lebih dari sekali'),
     ('TOKO_TIDAK_BOLEH_BERUBAH', 'Toko pemilik barang tidak boleh diubah'),
+    ('PECAHAN_KOSONG_TETAP', 'Barang meter: kolom Boleh dijual pecahan kosong, tetap Tidak; isi Ya untuk mengubah'),
     ('IDENTITAS_TIDAK_VALID', 'Nomor identitas tidak valid'),
     ('UBAH_KHUSUS_PEMILIK', 'Perubahan ini khusus Pemilik'),
     ('PEMILIK_TERAKHIR', 'Tidak bisa mencabut Pemilik terakhir'),
@@ -307,4 +310,194 @@ $$;
 CREATE OR REPLACE FUNCTION _nama_kunci(p text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
   SELECT lower(regexp_replace(btrim(p, ' '), ' {2,}', ' ', 'g'))
+$$;
+
+-- ---------------------------------------------------------------------------------------------------
+-- Payload readers (4.3). Each refuses MUATAN_TIDAK_VALID with rincian {kolom: p_label}. Every reader
+-- first looks at jsonb_typeof(o->k): a missing key and an explicit JSON null both mean "absent" (refused
+-- when wajib); a value of the wrong JSON type is refused; only then is the text converted. No reader casts
+-- a jsonb value directly to a scalar (PG 16 raises on a JSON null, PG 18 returns SQL NULL).
+-- They call _tolak, so they are used only inside action bodies (inside _proses_aksi's inner block).
+
+-- The JSON type at o->k, or NULL when absent or JSON null (o itself not an object counts as absent).
+CREATE OR REPLACE FUNCTION _m_jenis(o jsonb, k text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN o IS NULL OR jsonb_typeof(o) <> 'object' OR jsonb_typeof(o -> k) IS NULL
+                   OR jsonb_typeof(o -> k) = 'null' THEN NULL
+              ELSE jsonb_typeof(o -> k) END
+$$;
+
+-- _m_uuid: a string, with or without dashes.
+CREATE OR REPLACE FUNCTION _m_uuid(o jsonb, k text, wajib boolean, label text) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE v_j text := _m_jenis(o, k);
+BEGIN
+  IF v_j IS NULL THEN
+    IF wajib THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label)); END IF;
+    RETURN NULL;
+  END IF;
+  IF v_j <> 'string' OR (o ->> k) !~* '^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$' THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label));
+  END IF;
+  RETURN (o ->> k)::uuid;
+END $$;
+
+-- _m_uang: a JSON number with an integer value, p_min..p_maks.
+CREATE OR REPLACE FUNCTION _m_uang(o jsonb, k text, wajib boolean, label text,
+                                   p_min bigint DEFAULT 0, p_maks bigint DEFAULT 9000000000000) RETURNS bigint
+LANGUAGE plpgsql AS $$
+DECLARE v_j text := _m_jenis(o, k); v_n numeric;
+BEGIN
+  IF v_j IS NULL THEN
+    IF wajib THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label)); END IF;
+    RETURN NULL;
+  END IF;
+  IF v_j <> 'number' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label)); END IF;
+  v_n := (o ->> k)::numeric;
+  IF v_n <> trunc(v_n) OR v_n < p_min OR v_n > p_maks THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label));
+  END IF;
+  RETURN v_n::bigint;
+END $$;
+
+-- _m_int: a JSON number with an integer value, p_min..p_maks.
+CREATE OR REPLACE FUNCTION _m_int(o jsonb, k text, wajib boolean, label text, p_min int, p_maks int) RETURNS int
+LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN _m_uang(o, k, wajib, label, p_min, p_maks)::int;
+END $$;
+
+-- _m_qty: a JSON string matching ^[0-9]{1,11}(\.[0-9]{1,3})?$, > 0 (always required).
+CREATE OR REPLACE FUNCTION _m_qty(o jsonb, k text, label text) RETURNS numeric
+LANGUAGE plpgsql AS $$
+DECLARE v_j text := _m_jenis(o, k); v_n numeric;
+BEGIN
+  IF v_j IS DISTINCT FROM 'string' OR (o ->> k) !~ '^[0-9]{1,11}(\.[0-9]{1,3})?$' THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label));
+  END IF;
+  v_n := (o ->> k)::numeric;
+  IF v_n <= 0 THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label)); END IF;
+  RETURN v_n;
+END $$;
+
+-- _m_teks: a JSON string, trimmed; '' becomes NULL (then refused when wajib); length <= p_maks.
+CREATE OR REPLACE FUNCTION _m_teks(o jsonb, k text, wajib boolean, label text, p_maks int) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE v_j text := _m_jenis(o, k); v_t text;
+BEGIN
+  IF v_j IS NOT NULL AND v_j <> 'string' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label)); END IF;
+  v_t := nullif(btrim(o ->> k), '');
+  IF v_t IS NULL THEN
+    IF wajib THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label)); END IF;
+    RETURN NULL;
+  END IF;
+  IF char_length(v_t) > p_maks THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label)); END IF;
+  RETURN v_t;
+END $$;
+
+-- _m_pilihan: a JSON string equal to one of p_pilihan (exact, as the device sends coded values).
+CREATE OR REPLACE FUNCTION _m_pilihan(o jsonb, k text, wajib boolean, label text, p_pilihan text[]) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE v_j text := _m_jenis(o, k);
+BEGIN
+  IF v_j IS NULL THEN
+    IF wajib THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label)); END IF;
+    RETURN NULL;
+  END IF;
+  IF v_j <> 'string' OR NOT ((o ->> k) = ANY (p_pilihan)) THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label));
+  END IF;
+  RETURN o ->> k;
+END $$;
+
+-- _m_bool: a JSON boolean; absent gives p_bawaan.
+CREATE OR REPLACE FUNCTION _m_bool(o jsonb, k text, label text, p_bawaan boolean) RETURNS boolean
+LANGUAGE plpgsql AS $$
+DECLARE v_j text := _m_jenis(o, k);
+BEGIN
+  IF v_j IS NULL THEN RETURN p_bawaan; END IF;
+  IF v_j <> 'boolean' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label)); END IF;
+  RETURN (o ->> k)::boolean;
+END $$;
+
+-- _m_versi: refuses VERSI_MUATAN_TIDAK_DIDUKUNG unless o->'versi' is the number p_versi.
+CREATE OR REPLACE FUNCTION _m_versi(o jsonb, p_versi int) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF _m_jenis(o, 'versi') IS DISTINCT FROM 'number' OR (o ->> 'versi')::numeric <> p_versi THEN
+    PERFORM _tolak('VERSI_MUATAN_TIDAK_DIDUKUNG', jsonb_build_object('versi', o -> 'versi', 'didukung', p_versi));
+  END IF;
+END $$;
+
+-- [Builder decision] Two readers beyond the 4.3 list, same rules:
+-- _m_tanggal: a JSON string YYYY-MM-DD that is a real calendar date.
+CREATE OR REPLACE FUNCTION _m_tanggal(o jsonb, k text, wajib boolean, label text) RETURNS date
+LANGUAGE plpgsql AS $$
+DECLARE v_j text := _m_jenis(o, k); v_d date;
+BEGIN
+  IF v_j IS NULL THEN
+    IF wajib THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label)); END IF;
+    RETURN NULL;
+  END IF;
+  IF v_j <> 'string' OR (o ->> k) !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label));
+  END IF;
+  BEGIN
+    v_d := to_date(o ->> k, 'YYYY-MM-DD');
+  EXCEPTION WHEN OTHERS THEN
+    v_d := NULL;
+  END;
+  IF v_d IS NULL OR to_char(v_d, 'YYYY-MM-DD') <> (o ->> k) THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label));
+  END IF;
+  RETURN v_d;
+END $$;
+
+-- _desimal_teks: the decimal in a JSON number or a string (decimal point or comma, as a spreadsheet on
+-- Indonesian settings shows it), with at most p_skala decimals, p_min <= x <= p_maks; NULL when it is not
+-- one. Never raises. Used by _m_desimal and by the imports' row checks.
+CREATE OR REPLACE FUNCTION _desimal_teks(v jsonb, p_skala int, p_min numeric, p_maks numeric) RETURNS numeric
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+DECLARE v_t text; v_n numeric;
+BEGIN
+  IF v IS NULL OR jsonb_typeof(v) NOT IN ('number', 'string') THEN RETURN NULL; END IF;
+  v_t := replace(btrim(v #>> '{}', E'  '), ',', '.');
+  IF v_t !~ '^[0-9]{1,15}(\.[0-9]+)?$' THEN RETURN NULL; END IF;
+  v_n := v_t::numeric;
+  IF v_n <> round(v_n, p_skala) OR v_n < p_min OR v_n > p_maks THEN RETURN NULL; END IF;
+  RETURN round(v_n, p_skala);
+END $$;
+
+-- _m_desimal: a non-negative decimal (JSON number, or a string with a decimal point), <= p_skala decimals.
+CREATE OR REPLACE FUNCTION _m_desimal(o jsonb, k text, wajib boolean, label text,
+                                      p_skala int, p_min numeric, p_maks numeric) RETURNS numeric
+LANGUAGE plpgsql AS $$
+DECLARE v_j text := _m_jenis(o, k); v_n numeric;
+BEGIN
+  IF v_j IS NULL THEN
+    IF wajib THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label)); END IF;
+    RETURN NULL;
+  END IF;
+  v_n := _desimal_teks(o -> k, p_skala, p_min, p_maks);
+  IF v_n IS NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', label)); END IF;
+  RETURN v_n;
+END $$;
+
+-- _json_baris: a row's to_jsonb() made fit for an answer (4.2): every instant (a key ending in _pada or
+-- _sampai, or the key waktu) through _iso, and every quantity-like numeric (isi, stok_minimum, tebal_mm,
+-- volume_m3, qty*) as a string with its column's scale. Money stays a JSON integer.
+-- [Builder decision] Answers carry rows through this one helper, so no answer depends on the session
+-- TimeZone (to_jsonb(timestamptz) does).
+CREATE OR REPLACE FUNCTION _json_baris(j jsonb) RETURNS jsonb
+LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN j IS NULL OR jsonb_typeof(j) <> 'object' THEN j ELSE
+    coalesce((SELECT jsonb_object_agg(e.key,
+        CASE
+          WHEN jsonb_typeof(e.value) = 'string' AND (e.key LIKE '%\_pada' OR e.key LIKE '%\_sampai' OR e.key = 'waktu')
+            THEN to_jsonb(_iso((e.value #>> '{}')::timestamptz))
+          WHEN jsonb_typeof(e.value) = 'number'
+               AND (e.key IN ('isi', 'stok_minimum', 'tebal_mm', 'volume_m3') OR e.key LIKE 'qty%')
+            THEN to_jsonb(e.value #>> '{}')
+          ELSE e.value END)
+      FROM jsonb_each(j) e), '{}'::jsonb) END
 $$;

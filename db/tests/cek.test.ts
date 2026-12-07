@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AKAR } from "../../tools/lib/koneksi.mjs";
 import {
   B1, B2, B3, BARIS, BN2, BP, BP2, BS, type Baris, C1, HEX, HO2, KB2, KP3, L1, L3, MS1, MS2, MS3, MU1, MU2, N1, N3, P2, PA1,
-  PANJANG, PBL1, PBL2, PBL4, PBL5, PBLR, PO2, POR, PPM, PPM2, PSU1, S1, S2, SJ3, SJ4, SK3, SO2, T2, U1, UMUM, W, W2,
+  PANJANG, PBL1, PBL2, PBL4, PBL5, PBLR, PO2, POR, PPM, PPM2, PSU1, S1, S2, SJ3, SJ4, SJ5, SJ6, SK3, SO2, T2, U1, UMUM, W, W2,
   bangunDunia, dalamCoba, galat, id, perbarui, sisip,
 } from "./dunia.ts";
 import { type DbUji, PERAN_PENULIS_UJI, siapkanDbUji } from "./hitung-bantu.ts";
@@ -36,7 +36,11 @@ export const KASUS: Kasus[] = [
   k("T1", "batas_persetujuan_senior", { batas_persetujuan_senior: -1 }),
   k("T1", "batas_kas_keluar_bebas", { batas_kas_keluar_bebas: -1 }),
   k("T1", "batas_diskon_bebas", { batas_diskon_bebas: 9000000000001 }),
+  k("T1", "batas_diskon_bebas_persen", { batas_diskon_bebas_persen: 101 }),
+  k("T1", "batas_diskon_bebas_persen", { batas_diskon_bebas_persen: -1 }),
   k("T1", "batas_ongkir_bebas", { batas_ongkir_bebas: 100000001 }),
+  k("T1", "ongkir_cepat", { ongkir_cepat: 100000001 }),
+  k("T1", "ongkir_cepat", { ongkir_cepat: -1 }),
   k("T1", "stok_minus", { stok_minus: "bebas" }),
   k("T1", "salinan_cetak", { salinan_cetak: 0 }),
   k("T1", "kunci_layar_menit", { kunci_layar_menit: 61 }),
@@ -114,8 +118,6 @@ export const KASUS: Kasus[] = [
   k("C1", "faktur_identitas", { alamat: " " }),
   k("C2", "komisi_identitas", { terima_komisi: true }),
   k("C2", "catatan_kasir", { catatan_kasir: PANJANG(201) }),
-  k("C2", "nama_toqoo", { nama_toqoo: PANJANG(101), nama_toqoo_kunci: PANJANG(101) }),
-  k("C1", "nama_toqoo_kunci", { nama_toqoo_kunci: "Pelanggan di Toqoo" }),
   // syarat_pelanggan_toko
   k("SP1", "umum", { pelanggan_id: UMUM }),
   k("SP1", "tingkat_harga", { tingkat_harga: "grosir" }),
@@ -168,6 +170,10 @@ export const KASUS: Kasus[] = [
   k("BN1", "sumber_harga", { sumber_harga: "ongkir" }),
   k("BN1", "isi", { isi: 0 }),
   k("BN1", "qty_dasar", { qty_dasar: 2 }),
+  // the quantity rule (2.1 rule 7): B1's switch is off, B3 (meter) has it on
+  k("BN1", "qty_bulat", { qty: 0.5, qty_dasar: 0.5 }),
+  k("BN1", "qty_bulat", { satuan_jual_id: SJ6, satuan: "setengah", isi: 0.5, qty: 1, qty_dasar: 0.5 }), // decision 151
+  k("BN3", "qty_pecahan", { qty: 2.25, qty_dasar: 2.25 }),
   k("BN2", "baris_ongkir", { qty_dasar: 1 }),
   k("BN1", "qty", { qty: 0, qty_dasar: 0 }),
   k("BN1", "nama_barang", { nama_barang: " " }),
@@ -351,6 +357,9 @@ export const KASUS: Kasus[] = [
   k("BP1", "salinan", { kode_barang: "" }),
   k("BP1", "qty", { qty: 0 }),
   k("BP1", "qty_dasar", { qty_dasar: 11 }),
+  k("BP1", "qty_bulat", { qty: 0.5, qty_dasar: 0.5 }),
+  k("BP1", "qty_bulat", { satuan_jual_id: SJ6, satuan: "setengah", isi: 0.5, qty: 1, qty_dasar: 0.5 }),
+  k("BP1", "qty_pecahan", { barang_id: B3, satuan_jual_id: SJ4, satuan: "meter", qty: 2.25, qty_dasar: 2.25 }),
   k("BP1", "harga_satuan", { harga_satuan: -1 }),
   k("BP1", "jumlah", { jumlah: 110000 }),
   k("BP1", "non_pkp", { pembelian_id: PBL4 }),
@@ -479,6 +488,9 @@ export const KASUS: Kasus[] = [
   k("BH1", "qty", { qty: -1 }),
   k("BH1", "qty_dasar", { qty_dasar: 6 }),
   k("BH1", "area", { area: "Depan" }),
+  k("BH1", "qty_bulat", { qty: 0.5, qty_dasar: 5 }),
+  k("BH1", "qty_bulat", { satuan_jual_id: SJ6, satuan: "setengah", isi: 0.5, qty: 1, qty_dasar: 0.5 }),
+  k("BH2", "qty_pecahan", { qty: 12.25, qty_dasar: 12.25 }),
   // hasil_opname
   k("HO1", "toko_opname", { toko_id: T2 }),
   k("HO1", "barang_toko", { barang_id: B2 }),
@@ -553,7 +565,9 @@ describe("valid changes are accepted (UPDATE rules)", () => {
   const sah: [string, Baris][] = [
     ["T1", { nama: "Toko Uji Baru", diubah_pada: W2 }],
     ["B3", { satuan_dasar: "lonjor" }], // no stock movement yet, and no 'lonjor' unit with isi <> 1
-    ["B1", { qty_pecahan_boleh: true }], // [pending spec rev: per-item fractions] the editor may switch it
+    ["B1", { qty_pecahan_boleh: true }], // rev 3.4 (2.3.7): simpan_barang / impor_barang may switch it
+    ["B3", { qty_pecahan_boleh: false }], // past fractional rows (BN3, BH2) are not re-checked
+    ["T1", { batas_diskon_bebas_persen: 0, ongkir_cepat: 0 }], // 0 = every discount needs approval; no one-tap button
     ["PN1", { nomor_terakhir: 2 }],
     ["NT1", { status: "dibuang", selesai_pada: W2, selesai_oleh: U1 }],
     ["AC1", { status: "dicetak", dicetak_pada: W2, dicetak_oleh: U1 }],
@@ -580,6 +594,68 @@ describe("valid changes are accepted (UPDATE rules)", () => {
   });
 });
 
+// 2.1 rule 7 (rev 3.4, decisions 141 and 151) on the three tables whose row is an entered quantity. The
+// refusals are in KASUS (qty_bulat, qty_pecahan); here what the rule must let through, the 7.3 case, and the
+// switch read at the moment of the insert. The routines refuse first with QTY_HARUS_BULAT,
+// QTY_PECAHAN_TIDAK_VALID and QTY_TIDAK_VALID (10.2 simpan-nota, pembelian, opname, tautan tests).
+describe("the quantity rule (2.1 rule 7) in the line row rules", () => {
+  const baru = (n: number) => id(700 + n);
+  const sisipDi = (tabel: string, dari: string, ubah: Baris) =>
+    dalamCoba(db.klien, () => galat(() => sisip(db.klien, tabel, { ...BARIS[dari].baris, ...ubah })));
+  it("a meter item (switch on) sells 0.5 roll of 25 m: 12.5 base units", async () => {
+    // bruto = bb(0.5 x 1000 x 1001, 1000) = 501 = HJ 451 + PPN 50
+    expect(await sisipDi("baris_nota", "BN3", { id: baru(1), no_baris: 4, satuan_jual_id: SJ5, satuan: "roll", isi: 25,
+      qty: 0.5, qty_dasar: 12.5, bruto: 501, jumlah: 501, harga_jual: 451, ppn: 50, dpp_nilai_lain: 413 })).toBe("OK");
+  });
+  it("an item with its switch off takes 2 of a unit with isi 0.5 (1 whole base unit), in a sale, a purchase and a count", async () => {
+    expect(await sisipDi("baris_nota", "BN1", { id: baru(2), no_baris: 4, satuan_jual_id: SJ6, satuan: "setengah", isi: 0.5,
+      qty: 2, qty_dasar: 1, harga_satuan: 5550 })).toBe("OK"); // bruto 2 x 5550 = 11100 as BN1
+    expect(await sisipDi("baris_hitung", "BH1", { id: baru(3), no_baris: 3, satuan_jual_id: SJ6, satuan: "setengah", isi: 0.5,
+      qty: 2, qty_dasar: 1 })).toBe("OK");
+    const hasil = await dalamCoba(db.klien, async () => {
+      await sisip(db.klien, "lapisan_stok", { ...BARIS.L2.baris, id: baru(4), qty_masuk: 1, qty_sisa: 1, biaya_satuan: 100000 });
+      return galat(() => sisip(db.klien, "baris_pembelian", { ...BARIS.BP1.baris, id: baru(5), no_baris: 2, lapisan_stok_id: baru(4),
+        satuan_jual_id: SJ6, satuan: "setengah", isi: 0.5, qty: 2, qty_dasar: 1, harga_satuan: 55500, biaya_satuan: 100000 }));
+    });
+    expect(hasil).toBe("OK");
+  });
+  it("a fractional purchase line of a meter item: 0.5 m, its layer 0.5 at the line's cost per meter", async () => {
+    // L = bb(0.5 x 1000 x 11100, 1000) = 5550 = HJ 5000 + PPN 550; credited, so dasar_biaya 5000;
+    // biaya_satuan = bb(5000 x 1000, 500) = 10000; pembulatan_nilai = 5000 - bb(0.5 x 1000 x 10000, 1000) = 0
+    const hasil = await dalamCoba(db.klien, async () => {
+      await sisip(db.klien, "lapisan_stok", { ...BARIS.L2.baris, id: baru(6), barang_id: B3, qty_masuk: 0.5, qty_sisa: 0.5,
+        biaya_satuan: 10000 });
+      return galat(() => sisip(db.klien, "baris_pembelian", { ...BARIS.BP1.baris, id: baru(7), no_baris: 3, lapisan_stok_id: baru(6),
+        barang_id: B3, satuan_jual_id: SJ4, satuan: "meter", kode_barang: "Brg-3", qty: 0.5, qty_dasar: 0.5, harga_satuan: 11100,
+        jumlah: 5550, harga_jual: 5000, ppn: 550, pembulatan: 0, dpp_nilai_lain: 4583, dasar_biaya: 5000, biaya_satuan: 10000,
+        pembulatan_nilai: 0 }));
+    });
+    expect(hasil).toBe("OK");
+  });
+  it("7.3: 0.5 of a unit with isi 0.333 is 0.1665 base units, which numeric(14,3) cannot hold: qty_dasar refused", async () => {
+    const hasil = await dalamCoba(db.klien, async () => {
+      await sisip(db.klien, "satuan_jual", { ...BARIS.SJ5.baris, id: baru(8), satuan: "pertiga", isi: 0.333, urutan: 4 });
+      return galat(() => sisip(db.klien, "baris_nota", { ...BARIS.BN3.baris, id: baru(9), no_baris: 4, satuan_jual_id: baru(8),
+        satuan: "pertiga", isi: 0.333, qty: 0.5, qty_dasar: 0.1665 }));
+    });
+    expect(hasil).toBe("PT422:ATURAN:baris_nota:qty_dasar");
+  });
+  it("the switch is read when the line is written: off, a new 0.5 m is refused while the earlier fractional rows stay", async () => {
+    const hasil = await dalamCoba(db.klien, async () => {
+      await perbarui(db.klien, "barang", BARIS.B3.baris, { qty_pecahan_boleh: false });
+      const r = await db.klien.query("SELECT count(*)::int AS n FROM baris_nota WHERE barang_id = $1 AND qty <> trunc(qty)", [B3]);
+      const tolak = await galat(() => sisip(db.klien, "baris_nota", { ...BARIS.BN3.baris, id: baru(10), no_baris: 4, qty: 0.5,
+        qty_dasar: 0.5, bruto: 501, jumlah: 501 }));
+      return { lama: r.rows[0].n, tolak };
+    });
+    expect(hasil).toEqual({ lama: 1, tolak: "PT422:ATURAN:baris_nota:qty_bulat" });
+  });
+  it("stock movements are base-unit pieces, not entries: a 0.5 movement of an item with its switch off still saves", async () => {
+    // MS7 (0.5 of B1, in the world) and a reversal-shaped copy: the rule is not on mutasi_stok (0040 header)
+    expect(await sisipDi("mutasi_stok", "MS7", { id: baru(11), jenis: "koreksi", retur_toqoo: false, alasan: null })).toBe("OK");
+  });
+});
+
 describe("coverage", () => {
   it("every ATURAN literal of 0040_cek.sql has at least one case", () => {
     const teks = fs.readFileSync(path.join(AKAR, "db", "migrations", "0040_cek.sql"), "utf8");
@@ -601,9 +677,11 @@ describe("each limit itself is accepted", () => {
   const batas: [string, Baris, boolean?][] = [
     ["T1", { nama: P(100), nama_nota: P(100), alamat: P(250), telepon: P(40), rekening_bank: P(200), npwp: "0123456789012345",
       modal_awal_default: 100000000, batas_persetujuan_senior: 9000000000000, batas_kas_keluar_bebas: 9000000000000,
-      batas_diskon_bebas: 9000000000000, batas_ongkir_bebas: 100000000, salinan_cetak: 5, kunci_layar_menit: 60 }, true],
+      batas_diskon_bebas: 9000000000000, batas_diskon_bebas_persen: 100, batas_ongkir_bebas: 100000000, ongkir_cepat: 100000000,
+      salinan_cetak: 5, kunci_layar_menit: 60 }, true],
     ["T1", { nama: "x", nama_nota: "x", modal_awal_default: 0, batas_persetujuan_senior: 0, batas_kas_keluar_bebas: 0,
-      batas_diskon_bebas: 0, batas_ongkir_bebas: 0, salinan_cetak: 1, kunci_layar_menit: 1 }, true],
+      batas_diskon_bebas: 0, batas_diskon_bebas_persen: 0, batas_ongkir_bebas: 0, ongkir_cepat: 0, salinan_cetak: 1,
+      kunci_layar_menit: 1 }, true],
     ["T1", { id: id(601), kode: "ABCDEFGHIJ", awalan_nota: "ABCDE" }],
     ["T1", { id: id(602), kode: "AB", awalan_nota: "AB" }],
     ["P1", { id: id(603), dibuat_pada: "2026-12-31T03:00:01.000Z", tarif_ppn_bp: 10000, dpp_pembilang: 1000, dpp_penyebut: 1000,
@@ -618,7 +696,7 @@ describe("each limit itself is accepted", () => {
     ["B3", { tebal_mm: 0, volume_m3: 0.00001, stok_minimum: 0 }, true],
     ["B1", { id: id(606), kode: P(20), kode_kunci: P(20) }],
     ["SJ2", { kode_satuan_djp: P(20), urutan: 1 }, true],
-    ["C2", { nama: P(100), telepon: P(40), alamat: P(250), catatan_kasir: P(200), nama_toqoo: P(100), nama_toqoo_kunci: P(100) }, true],
+    ["C2", { nama: P(100), telepon: P(40), alamat: P(250), catatan_kasir: P(200) }, true],
     ["SP1", { lama_tempo_hari: 365, limit_tempo: 9000000000000 }, true],
     ["SP1", { lama_tempo_hari: 1, limit_tempo: 0 }, true],
     ["PA1", { id: id(607), nomor_asal: P(40), catatan: P(250) }], // 2.3.13 rev 3.3: 250 accepted

@@ -1,6 +1,5 @@
-# SQL Connect schema: every @table type of spec section 2.3 (docs/spec/phase1-spec.md rev 3.3, the committed
-# revision), copied exactly as specified, in spec order, plus barang.qtyPecahanBoleh (owner data of 7 Dec,
-# marked [pending spec rev: per-item fractions]). The spec counts 46 tables; 45 are here. The 46th, rahasia_pengguna
+# SQL Connect schema: every @table type of spec section 2.3 (docs/spec/phase1-spec.md rev 3.4, the committed
+# revision), copied exactly as specified, in spec order. The spec counts 46 tables; 45 are here. The 46th, rahasia_pengguna
 # (2.3.5), is hand-written in db/migrations/0020_tabel_tangan.sql and is deliberately NOT in this file,
 # so no generated operation can ever read it.
 # Uniqueness only through @unique; row rules are BEFORE triggers in db/migrations (the reconcile drops
@@ -39,12 +38,13 @@ type Toko @table(name: "toko") {
   modalAwalDefault: Int64!                   # modal_awal_default 0..100000000 (300000)
   batasPersetujuanSenior: Int64!             # batas_persetujuan_senior (3000000)
   batasKasKeluarBebas: Int64!                # batas_kas_keluar_bebas (500000)
-  batasDiskonBebas: Int64!                   # batas_diskon_bebas (0)
+  batasDiskonBebas: Int64!                   # batas_diskon_bebas (0): a nota discount up to this many rupiah needs no approval
+  batasDiskonBebasPersen: Int!               # batas_diskon_bebas_persen 0..100 (10): ... nor one up to this percentage of the goods subtotal [rev 3.4; owner-pending, 12.5 #11]
   batasOngkirBebas: Int64!                   # batas_ongkir_bebas 0..100000000 (500000): a typed delivery fee above it needs approval
+  ongkirCepat: Int64!                        # ongkir_cepat 0..100000000 (30000): the delivery fee the Kasir's one-tap button fills in; 0 = no button [rev 3.4; owner-pending, 12.5 #12]
   stokMinus: String!                         # stok_minus 'peringatan'|'blokir' ('peringatan')
   salinanCetak: Int!                         # salinan_cetak 1..5 (2)
   kunciLayarMenit: Int!                      # kunci_layar_menit 1..60 (5)
-  qtyPecahanBoleh: Boolean!                  # qty_pecahan_boleh (false)
   bayarCampurBoleh: Boolean!                 # bayar_campur_boleh (false; Phase 1 = one method per nota)
   transferAktif: Boolean!                    # transfer_aktif (true): payment method Transfer offered in this store
   tempoAktif: Boolean!                       # tempo_aktif (true): payment method Tempo offered in this store
@@ -111,7 +111,7 @@ type PenghitungNota @table(name: "penghitung_nota", key: ["toko", "tanggal"]) {
   diubahPada: Timestamp!
 }
 
-# 2.3.7 barang — mutable (template sheet Barang, columns A, B, D–K)
+# 2.3.7 barang — mutable (template sheet Barang, columns A, B, D–K, M)
 type Barang @table(name: "barang") {
   id: UUID! @default(expr: "uuidV4()")
   toko: Toko!                                # toko_id: owning store, set once (template E)
@@ -127,13 +127,7 @@ type Barang @table(name: "barang") {
   supplierUtama: Supplier                    # supplier_utama_id: template K matched by _nama_kunci to supplier.nama_kunci (4.6) [rev 3]
   supplierUtamaTertunda: String              # supplier_utama_tertunda <=100: the typed K name while no supplier matches; NULL once linked [rev 3]
   kodeBarangDjp: String                      # kode_barang_djp <=20 (job 12)
-  # [pending spec rev: per-item fractions] Owner data of 7 Dec: meter items (base unit meter) are sold in
-  # half meters and tenths (0.5, 0.6 ... m). The sale-side rule is not built yet; toko.qty_pecahan_boleh
-  # stays as specified (rev 3.3). Mutable: already in barang's column list in 0030_penjaga.sql.
-  # [Builder decision] @default(value: false) as the task asked; routines still supply the column on
-  # every INSERT (rule 3). The working-tree spec draft (rev 3.4, not committed) writes this field without
-  # @default; follow it when rev 3.4 is final (then npm run dc:bangun && npm run db:skema).
-  qtyPecahanBoleh: Boolean! @default(value: false)  # qty_pecahan_boleh (false): this item may be sold in fractions of its base unit
+  qtyPecahanBoleh: Boolean!                  # qty_pecahan_boleh (template M; empty on insert: true when satuan_dasar is 'meter', else false; empty on a re-run keeps it): quantities of this item may have one decimal of the unit entered (2.1 rule 7) [rev 3.4]
   aktif: Boolean!
   dibuatPada: Timestamp!
   dibuatOleh: String!
@@ -145,7 +139,7 @@ type Barang @table(name: "barang") {
 type BarangToqoo @table(name: "barang_toqoo", key: "kodeKunci") {
   kodeKunci: String!                         # kode_kunci = lower(trim(kode_toqoo)) PK
   kodeToqoo: String!                         # kode_toqoo as typed, 1..100
-  namaToqoo: String                          # nama_toqoo <=100: the item's name in Toqoo, from Toqoo's product export (job 4); NULL until loaded [rev 3.2]
+  namaToqoo: String                          # nama_toqoo <=100: the item's name in Toqoo, from Toqoo's Laporan Stok Aktual (ID/Kode SKU → Nama SKU, job 4) [rev 3.4]; NULL until loaded [rev 3.2]
   barang: Barang!                            # barang_id
   dibuatPada: Timestamp!
   diubahPada: Timestamp!
@@ -183,7 +177,7 @@ type Harga @table(name: "harga")
   dibuatOleh: String!                        # "who"
 }
 
-# 2.3.11 pelanggan — mutable (template Pelanggan, columns A–I, R, S, T)
+# 2.3.11 pelanggan — mutable (template Pelanggan, columns A–I, R, S)
 type Pelanggan @table(name: "pelanggan") {
   id: UUID! @default(expr: "uuidV4()")       # Umum = 00000000-0000-0000-0000-000000000001 (seeded)
   kode: String!                              # kode ^\S{1,20}$ (template S, re-run key); immutable; Umum = 'UMUM'
@@ -200,8 +194,6 @@ type Pelanggan @table(name: "pelanggan") {
   rekeningKomisi: String                     # rekening_komisi (Phase 3)
   statusPtkp: String                         # status_ptkp (Phase 3)
   catatanKasir: String                       # catatan_kasir <=200 (R)
-  namaToqoo: String                          # nama_toqoo <=100 (T); never printed; [rev 3.3] used only by the replay of past Toqoo sales (11.3), not by Piutang awal
-  namaToqooKunci: String @unique(indexName: "pelanggan_nama_toqoo_kunci_uidx")  # lower(trim(nama_toqoo)); NULLs allowed
   aktif: Boolean!
   dibuatPada: Timestamp!
   dibuatOleh: String!

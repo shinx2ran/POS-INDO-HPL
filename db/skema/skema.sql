@@ -54,7 +54,7 @@ CREATE TABLE public.barang (
     kode_barang_djp text,
     kode_kunci text NOT NULL,
     nama text NOT NULL,
-    qty_pecahan_boleh boolean DEFAULT false NOT NULL,
+    qty_pecahan_boleh boolean NOT NULL,
     satuan_dasar text NOT NULL,
     stok_minimum numeric(14,3),
     supplier_utama_tertunda text,
@@ -479,8 +479,6 @@ CREATE TABLE public.pelanggan (
     kode text NOT NULL,
     kode_kunci text NOT NULL,
     nama text NOT NULL,
-    nama_toqoo text,
-    nama_toqoo_kunci text,
     nomor_identitas text,
     orang_badan text NOT NULL,
     rekening_komisi text,
@@ -824,6 +822,7 @@ CREATE TABLE public.toko (
     alamat text,
     awalan_nota text NOT NULL,
     batas_diskon_bebas bigint NOT NULL,
+    batas_diskon_bebas_persen integer NOT NULL,
     batas_kas_keluar_bebas bigint NOT NULL,
     batas_ongkir_bebas bigint NOT NULL,
     batas_persetujuan_senior bigint NOT NULL,
@@ -839,8 +838,8 @@ CREATE TABLE public.toko (
     nama text NOT NULL,
     nama_nota text NOT NULL,
     npwp text,
+    ongkir_cepat bigint NOT NULL,
     pembelian_oleh_senior boolean NOT NULL,
-    qty_pecahan_boleh boolean NOT NULL,
     rekening_bank text,
     salinan_cetak integer NOT NULL,
     stok_minus text NOT NULL,
@@ -1179,8 +1178,6 @@ CREATE UNIQUE INDEX nota_toko_nomor_uidx ON public.nota USING btree (toko_id, no
 CREATE UNIQUE INDEX nota_toko_tanggal_urut_uidx ON public.nota USING btree (toko_id, tanggal, nomor_urut);
 
 CREATE UNIQUE INDEX pelanggan_kode_kunci_uidx ON public.pelanggan USING btree (kode_kunci);
-
-CREATE UNIQUE INDEX pelanggan_nama_toqoo_kunci_uidx ON public.pelanggan USING btree (nama_toqoo_kunci);
 
 CREATE UNIQUE INDEX pembagian_ongkir_membalik_uidx ON public.pembagian_ongkir USING btree (membalik_pembagian_id);
 

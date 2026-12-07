@@ -20,7 +20,7 @@ const TAMBAH = [
 ];
 // mutable tables: [world row, a change of listed columns, a change touching an unlisted column, that column]
 const UBAH: [string, Baris, Baris, string][] = [
-  ["T1", { nama: "Toko Uji Baru" }, { kode: "CX" }, "kode"],
+  ["T1", { nama: "Toko Uji Baru", batas_diskon_bebas_persen: 5, ongkir_cepat: 25000 }, { kode: "CX" }, "kode"],
   ["U1", { nama: "Kasir Baru" }, { dibuat_pada: W2 }, "dibuat_pada"],
   ["KT1", { peran: "kasir_senior" }, { dibuat_pada: W2 }, "dibuat_pada"],
   ["RP1", { salah_berturut: 1, terkunci_sampai: W2 }, { pengguna_uid: "uid-lain" }, "pengguna_uid"],
@@ -41,25 +41,23 @@ const UBAH: [string, Baris, Baris, string][] = [
   ["KB1", { urutan: 5 }, { dibuat_pada: W2 }, "dibuat_pada"],
 ];
 
-// The "Mutable" lists of spec 2.3 (rev 3.3), typed here from the spec text, not from 0030: _daftar_penjaga()
+// The "Mutable" lists of spec 2.3 (rev 3.4), typed here from the spec text, not from 0030: _daftar_penjaga()
 // must give exactly these (2.5), so a column wrongly added to or dropped from a list fails here.
 const MUTABLE: Record<string, string[]> = {
   toko: ["nama", "nama_nota", "npwp", "alamat", "telepon", "rekening_bank", "awalan_nota", "mulai_jual", "modal_awal_default",
-    "batas_persetujuan_senior", "batas_kas_keluar_bebas", "batas_diskon_bebas", "batas_ongkir_bebas", "stok_minus",
-    "salinan_cetak", "kunci_layar_menit", "qty_pecahan_boleh", "bayar_campur_boleh", "transfer_aktif", "tempo_aktif",
-    "laporan_pemilik_saja", "pembelian_oleh_senior", "aktif", "diubah_pada", "diubah_oleh"],
+    "batas_persetujuan_senior", "batas_kas_keluar_bebas", "batas_diskon_bebas", "batas_diskon_bebas_persen",
+    "batas_ongkir_bebas", "ongkir_cepat", "stok_minus", "salinan_cetak", "kunci_layar_menit", "bayar_campur_boleh",
+    "transfer_aktif", "tempo_aktif", "laporan_pemilik_saja", "pembelian_oleh_senior", "aktif", "diubah_pada", "diubah_oleh"],
   pengguna: ["nama", "aktif", "diubah_pada"],
   keanggotaan_toko: ["peran", "aktif", "diubah_pada", "diubah_oleh"],
   rahasia_pengguna: ["pin_hash", "salah_berturut", "terkunci_sampai", "diubah_pada"],
   penghitung_nota: ["nomor_terakhir", "diubah_pada"],
-  // + qty_pecahan_boleh [pending spec rev: per-item fractions] (owner data of 7 Dec)
   barang: ["nama", "kategori", "satuan_dasar", "tebal_mm", "ukuran_lembar", "volume_m3", "stok_minimum", "supplier_utama_id",
     "supplier_utama_tertunda", "kode_barang_djp", "qty_pecahan_boleh", "aktif", "diubah_pada", "diubah_oleh"],
   barang_toqoo: ["kode_toqoo", "nama_toqoo", "barang_id", "diubah_pada", "diubah_oleh"],
   satuan_jual: ["isi", "kode_satuan_djp", "urutan", "aktif", "diubah_pada", "diubah_oleh"],
   pelanggan: ["nama", "telepon", "alamat", "jenis", "orang_badan", "jenis_identitas", "nomor_identitas", "jenis_nota_biasa",
-    "terima_komisi", "rekening_komisi", "status_ptkp", "catatan_kasir", "nama_toqoo", "nama_toqoo_kunci", "aktif",
-    "diubah_pada", "diubah_oleh"],
+    "terima_komisi", "rekening_komisi", "status_ptkp", "catatan_kasir", "aktif", "diubah_pada", "diubah_oleh"],
   syarat_pelanggan_toko: ["tingkat_harga", "tempo_boleh", "limit_tempo", "lama_tempo_hari", "diubah_pada", "diubah_oleh"],
   nota_ditahan: ["status", "selesai_pada", "selesai_oleh"],
   lapisan_stok: ["qty_sisa", "biaya_tambahan"],
@@ -121,7 +119,7 @@ it("every column a mutable table lists exists in that table", async () => {
   expect(r.rows).toEqual([]);
 });
 
-it("the 18 column lists are exactly the Mutable lists of 2.3 (barang + qty_pecahan_boleh [pending spec rev]; toko keeps its own)", async () => {
+it("the 18 column lists are exactly the Mutable lists of 2.3", async () => {
   const r = await db.klien.query("SELECT tabel, kolom FROM _daftar_penjaga() WHERE kebijakan = 'ubah' ORDER BY 1");
   const nyata = Object.fromEntries(r.rows.map((x) => [x.tabel, (x.kolom as string).split(",").sort()]));
   const harap = Object.fromEntries(Object.entries(MUTABLE).map(([t, k]) => [t, [...k].sort()]));
@@ -171,7 +169,7 @@ it("every non-key column of a mutable table: an UPDATE inside a routine is OK wh
   }
   expect(salah).toEqual([]);
   expect([...tabelDiuji].sort()).toEqual(Object.keys(MUTABLE).sort()); // every mutable table, each once
-  expect(diuji).toBeGreaterThan(150); // 195 at rev 3.3 + barang.qty_pecahan_boleh
+  expect(diuji).toBeGreaterThan(150); // 195 at rev 3.4 (rev 3.3 + barang.qty_pecahan_boleh was 196; toko +1, pelanggan -2)
 });
 
 describe.each(PERAN)("as the %s role", (_peran, klien) => {

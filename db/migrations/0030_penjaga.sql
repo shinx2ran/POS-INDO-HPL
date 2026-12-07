@@ -15,17 +15,15 @@ RETURNS TABLE (tabel text, kebijakan text, kolom text)
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT * FROM (VALUES
     -- ubah (18): only inside a routine, and only the listed columns
-    ('toko', 'ubah', 'nama,nama_nota,npwp,alamat,telepon,rekening_bank,awalan_nota,mulai_jual,modal_awal_default,batas_persetujuan_senior,batas_kas_keluar_bebas,batas_diskon_bebas,batas_ongkir_bebas,stok_minus,salinan_cetak,kunci_layar_menit,qty_pecahan_boleh,bayar_campur_boleh,transfer_aktif,tempo_aktif,laporan_pemilik_saja,pembelian_oleh_senior,aktif,diubah_pada,diubah_oleh'),
+    ('toko', 'ubah', 'nama,nama_nota,npwp,alamat,telepon,rekening_bank,awalan_nota,mulai_jual,modal_awal_default,batas_persetujuan_senior,batas_kas_keluar_bebas,batas_diskon_bebas,batas_diskon_bebas_persen,batas_ongkir_bebas,ongkir_cepat,stok_minus,salinan_cetak,kunci_layar_menit,bayar_campur_boleh,transfer_aktif,tempo_aktif,laporan_pemilik_saja,pembelian_oleh_senior,aktif,diubah_pada,diubah_oleh'),
     ('pengguna', 'ubah', 'nama,aktif,diubah_pada'),
     ('keanggotaan_toko', 'ubah', 'peran,aktif,diubah_pada,diubah_oleh'),
     ('rahasia_pengguna', 'ubah', 'pin_hash,salah_berturut,terkunci_sampai,diubah_pada'),
     ('penghitung_nota', 'ubah', 'nomor_terakhir,diubah_pada'),
-    -- barang: the 2.3.7 list plus qty_pecahan_boleh [pending spec rev: per-item fractions] (owner data,
-    -- 7 Dec: meter items sold in 0.5 / 0.1 m; the item editor must be able to switch it).
     ('barang', 'ubah', 'nama,kategori,satuan_dasar,tebal_mm,ukuran_lembar,volume_m3,stok_minimum,supplier_utama_id,supplier_utama_tertunda,kode_barang_djp,qty_pecahan_boleh,aktif,diubah_pada,diubah_oleh'),
     ('barang_toqoo', 'ubah', 'kode_toqoo,nama_toqoo,barang_id,diubah_pada,diubah_oleh'),
     ('satuan_jual', 'ubah', 'isi,kode_satuan_djp,urutan,aktif,diubah_pada,diubah_oleh'),
-    ('pelanggan', 'ubah', 'nama,telepon,alamat,jenis,orang_badan,jenis_identitas,nomor_identitas,jenis_nota_biasa,terima_komisi,rekening_komisi,status_ptkp,catatan_kasir,nama_toqoo,nama_toqoo_kunci,aktif,diubah_pada,diubah_oleh'),
+    ('pelanggan', 'ubah', 'nama,telepon,alamat,jenis,orang_badan,jenis_identitas,nomor_identitas,jenis_nota_biasa,terima_komisi,rekening_komisi,status_ptkp,catatan_kasir,aktif,diubah_pada,diubah_oleh'),
     ('syarat_pelanggan_toko', 'ubah', 'tingkat_harga,tempo_boleh,limit_tempo,lama_tempo_hari,diubah_pada,diubah_oleh'),
     ('lapisan_stok', 'ubah', 'qty_sisa,biaya_tambahan'),
     ('sesi_kas', 'ubah', 'toko_terbuka,ditutup_oleh,ditutup_pada,uang_seharusnya,uang_dihitung,selisih,catatan_tutup'),

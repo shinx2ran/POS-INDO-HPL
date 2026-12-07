@@ -1,5 +1,5 @@
-// The 39 unique indexes of 2.3 (indexName of the @unique types in schema.gql, created by SQL Connect;
-// periksa_aturan checks they exist). For each, a row that passes every row rule but repeats the key of
+// The 38 unique indexes of 2.3 (indexName of the @unique types in schema.gql, created by SQL Connect;
+// periksa_aturan checks they exist; rev 3.4 dropped pelanggan_nama_toqoo_kunci_uidx with its column). For each, a row that passes every row rule but repeats the key of
 // a world row is refused 23505 naming that index. Runs inside pos.rutin, rolled back.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BARIS, type Baris, type Langkah, bangunDunia, dalamCoba, galat, id, sisip } from "./dunia.ts";
@@ -31,8 +31,6 @@ const KASUS: [string, string, Baris, Langkah[]?][] = [
   ["nota_toko_nomor_uidx", "N1", { nomor_urut: 2, kunci_perangkat: K(2) }],
   ["nota_toko_tanggal_urut_uidx", "N1", { nomor: "CV-0105-002", kunci_perangkat: K(2) }],
   ["pelanggan_kode_kunci_uidx", "C2", { kode: "Plg-2" }],
-  ["pelanggan_nama_toqoo_kunci_uidx", "C2", { kode: "PLG-3", kode_kunci: "plg-3", nama_toqoo: "PELANGGAN DI TOQOO",
-    nama_toqoo_kunci: "pelanggan di toqoo" }],
   ["pembagian_ongkir_membalik_uidx", "POR", { kunci_perangkat: K(2) }],
   ["pembagian_ongkir_toko_kunci_uidx", "PO1", { nomor_tagihan: "ONG-009" }],
   ["pembayaran_supplier_membalik_uidx", "PSUR", {}],
@@ -62,11 +60,11 @@ afterAll(async () => {
   await db?.tutup();
 });
 
-it("the database has exactly these 39 unique indexes (besides primary keys), each UNIQUE", async () => {
+it("the database has exactly these 38 unique indexes (besides primary keys), each UNIQUE", async () => {
   const r = await db.klien.query(`SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
     WHERE c.relnamespace = 'public'::regnamespace AND i.indisunique AND NOT i.indisprimary ORDER BY 1`);
   expect(r.rows.map((x) => x.relname)).toEqual(KASUS.map(([n]) => n).sort());
-  expect(new Set(KASUS.map(([n]) => n)).size).toBe(39);
+  expect(new Set(KASUS.map(([n]) => n)).size).toBe(38);
 });
 
 describe("a repeated key is refused 23505 by its index", () => {

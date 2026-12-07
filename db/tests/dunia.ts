@@ -38,7 +38,7 @@ export const T1 = id(101), T2 = id(102);
 export const P1 = id(111), P2 = id(112), P3 = id(113);
 export const S1 = id(121), S2 = id(122);
 export const B1 = id(131), B2 = id(132), B3 = id(133);
-export const SJ1 = id(141), SJ2 = id(142), SJ3 = id(143), SJ4 = id(144), SJ5 = id(145);
+export const SJ1 = id(141), SJ2 = id(142), SJ3 = id(143), SJ4 = id(144), SJ5 = id(145), SJ6 = id(146);
 export const H1 = id(151), H2 = id(152);
 export const C1 = id(161), C2 = id(162);
 export const BS = id(171), BP = id(172), BM = id(173);
@@ -60,7 +60,7 @@ export const SO1 = id(311), SO2 = id(312);
 export const HO1 = id(321), HO2 = id(322);
 export const KO1 = id(331), KO2 = id(332);
 export const TH1 = id(341), TH2 = id(342);
-export const BH1 = id(351);
+export const BH1 = id(351), BH2 = id(352);
 export const PO1 = id(361), PO2 = id(362), PO3 = id(363), POR = id(364);
 export const FM1 = id(371), FM2 = id(372);
 export const BO1 = id(381), BO3 = id(383);
@@ -80,8 +80,8 @@ const ubahOleh = { dibuat_pada: W, diubah_pada: W, diubah_oleh: U1 };
 const toko = (o: Baris): Baris => ({
   nama: "Toko Uji", nama_nota: "TOKO UJI", npwp: null, alamat: "Jl. Uji 1", telepon: "0210000000", rekening_bank: null,
   mulai_jual: "2027-01-01", modal_awal_default: 500000, batas_persetujuan_senior: 1000000, batas_kas_keluar_bebas: 100000,
-  batas_diskon_bebas: 50000, batas_ongkir_bebas: 50000, stok_minus: "peringatan", salinan_cetak: 1, kunci_layar_menit: 5,
-  qty_pecahan_boleh: false, bayar_campur_boleh: true, transfer_aktif: true, tempo_aktif: true, laporan_pemilik_saja: false,
+  batas_diskon_bebas: 50000, batas_diskon_bebas_persen: 10, batas_ongkir_bebas: 50000, ongkir_cepat: 30000,
+  stok_minus: "peringatan", salinan_cetak: 1, kunci_layar_menit: 5, bayar_campur_boleh: true, transfer_aktif: true, tempo_aktif: true, laporan_pemilik_saja: false,
   pembelian_oleh_senior: false, aktif: true, ...ubahOleh, ...o,
 });
 const pajak = (o: Baris): Baris => ({
@@ -104,7 +104,7 @@ const satuan = (o: Baris): Baris => ({ toko_id: T1, kode_satuan_djp: null, aktif
 const pelanggan = (o: Baris): Baris => ({
   telepon: null, alamat: "Jl. Pelanggan 1", orang_badan: "orang_pribadi", jenis_identitas: null, nomor_identitas: null,
   jenis_nota_biasa: "eceran", terima_komisi: false, rekening_komisi: null, status_ptkp: null, catatan_kasir: null,
-  nama_toqoo: null, nama_toqoo_kunci: null, aktif: true, dibuat_oleh: U1, ...ubahOleh, ...o,
+  aktif: true, dibuat_oleh: U1, ...ubahOleh, ...o,
 });
 const batch = (o: Baris): Baris => ({
   toko_id: T1, jumlah_baris: 1, total_qty: null, berkas_sha256: HEX("a"), catatan: null, dibuat_oleh: U1, dibuat_pada: W, ...o,
@@ -244,7 +244,7 @@ export const DUNIA: Langkah[] = [
   r("SS1", "syarat_supplier_toko", { supplier_id: S1, toko_id: T1, tempo_hari: 30, catatan: null, ...ubahOleh }),
   r("B1", "barang", barang({ id: B1, kode: "BRG-1", kode_kunci: "brg-1", supplier_utama_id: S1 })),
   r("B2", "barang", barang({ id: B2, toko_id: T2, kode: "BRG-2", kode_kunci: "brg-2" })),
-  // per-item fractions [pending spec rev]: a meter item that may be sold in fractions
+  // a meter item that may be sold in tenths (barang.qty_pecahan_boleh, 2.1 rule 7, rev 3.4)
   r("B3", "barang", barang({ id: B3, kode: "Brg-3", kode_kunci: "brg-3", satuan_dasar: "meter", tebal_mm: null,
     ukuran_lembar: null, volume_m3: null, stok_minimum: null, supplier_utama_tertunda: "Pemasok Baru", qty_pecahan_boleh: true })),
   r("BT1", "barang_toqoo", { kode_kunci: "tq-001", kode_toqoo: " TQ-001", nama_toqoo: "Barang di Toqoo", barang_id: B1,
@@ -255,13 +255,15 @@ export const DUNIA: Langkah[] = [
   r("SJ4", "satuan_jual", satuan({ id: SJ4, barang_id: B3, satuan: "meter", isi: 1, urutan: 1 })),
   // a roll of 25 m: B3's base unit may not become 'roll' while this unit has isi 25 (barang:satuan_dasar_isi)
   r("SJ5", "satuan_jual", satuan({ id: SJ5, barang_id: B3, satuan: "roll", isi: 25, urutan: 2 })),
+  // a "setengah lembar" unit (isi 0.5) of B1, whose switch is off: 1 of it is half a sheet, refused (decision 151)
+  r("SJ6", "satuan_jual", satuan({ id: SJ6, barang_id: B1, satuan: "setengah", isi: 0.5, urutan: 3 })),
   r("H1", "harga", { id: H1, barang_id: B1, satuan_jual_id: SJ1, toko_id: T1, tingkat: "standar", harga: 12000,
     sumber: "layar", batch_impor: null, dibuat_pada: W, dibuat_oleh: U1 }),
   r("H2", "harga", { id: H2, barang_id: B1, satuan_jual_id: SJ1, toko_id: T1, tingkat: "tukang", harga: null,
     sumber: "impor", batch_impor: "IMPOR-1", dibuat_pada: W, dibuat_oleh: U1 }),
   r("C1", "pelanggan", pelanggan({ id: C1, kode: "PLG-1", kode_kunci: "plg-1", nama: "Pelanggan Uji", jenis: "langganan",
     jenis_identitas: "nik", nomor_identitas: "1000000000000001", jenis_nota_biasa: "faktur_pajak", terima_komisi: true,
-    rekening_komisi: "Bank Uji 000", nama_toqoo: " Pelanggan di Toqoo", nama_toqoo_kunci: "pelanggan di toqoo" })),
+    rekening_komisi: "Bank Uji 000" })),
   r("C2", "pelanggan", pelanggan({ id: C2, kode: "PLG-2", kode_kunci: "plg-2", nama: "Tukang Uji", jenis: "tukang" })),
   r("SP1", "syarat_pelanggan_toko", { pelanggan_id: C1, toko_id: T1, tingkat_harga: "langganan", tempo_boleh: true,
     limit_tempo: 5000000, lama_tempo_hari: 30, ...ubahOleh }),
@@ -367,7 +369,11 @@ export const DUNIA: Langkah[] = [
   { ubah: "TH2", tabel: "tautan_hitung", set: { dibuka_pada: W2, perangkat_hash: HEX("d") } },
   r("BH1", "baris_hitung", { id: BH1, barang_id: B1, satuan_jual_id: SJ2, stok_opname_id: SO1, tautan_hitung_id: TH1,
     toko_id: T1, area: "Gudang", dibuat_pada: W, diketik_pada: W, diterima_pada: W, isi: 10, no_baris: 1,
-    permintaan_aksi_id: PQ1, qty: 0.5, qty_dasar: 5, satuan: "dus", waktu_disesuaikan: false }),
+    permintaan_aksi_id: PQ1, qty: 1, qty_dasar: 10, satuan: "dus", waktu_disesuaikan: false }),
+  // a meter item counted in tenths (2.1 rule 7): 12.5 m
+  r("BH2", "baris_hitung", { id: BH2, barang_id: B3, satuan_jual_id: SJ4, stok_opname_id: SO1, tautan_hitung_id: TH1,
+    toko_id: T1, area: "Gudang", dibuat_pada: W, diketik_pada: W, diterima_pada: W, isi: 1, no_baris: 2,
+    permintaan_aksi_id: PQ1, qty: 12.5, qty_dasar: 12.5, satuan: "meter", waktu_disesuaikan: false }),
   r("PO1", "pembagian_ongkir", ongkir({ id: PO1, nomor_tagihan: "ONG-001", kunci_perangkat: id(931) })),
   r("PO2", "pembagian_ongkir", ongkir({ id: PO2, nomor_tagihan: "ONG-002", kunci_perangkat: id(932) })),
   r("PO3", "pembagian_ongkir", ongkir({ id: PO3, nomor_tagihan: "ONG-003", kunci_perangkat: id(933), metode: "volume" })),

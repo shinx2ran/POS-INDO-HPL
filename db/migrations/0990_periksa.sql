@@ -21,7 +21,7 @@
 -- remove the expectation.
 --
 -- Scope of this build (tables-and-rules milestone). Checked now: the 46 tables, every guard and row-rule
--- trigger (exact definition, enabled, no unknown trigger beside them), the guard bodies, the functions that exist after this milestone, the 39 unique indexes, the 33 indexes of 2.4
+-- trigger (exact definition, enabled, no unknown trigger beside them), the guard bodies, the functions that exist after this milestone, the 38 unique indexes (rev 3.4), the 33 indexes of 2.4
 -- with their exact text, the Umum row, the privileges of every function, and the produksi rule for
 -- _jalankan_aksi_pada. Added by the milestones that create them (each adds its names here):
 --   * the trigger permintaan_aksi_a_proses (route B, 0300_amplop.sql);
@@ -74,7 +74,7 @@ DECLARE
     'kategori_biaya_toko_nama_uidx', 'kejadian_nota_nota_akhir_uidx', 'kejadian_opname_akhir_uidx',
     'keputusan_ppn_masukan_membalik_uidx', 'mutasi_stok_membalik_uidx', 'nota_mengganti_nota_uidx',
     'nota_toko_keranjang_uidx', 'nota_toko_kunci_uidx', 'nota_toko_nomor_uidx',
-    'nota_toko_tanggal_urut_uidx', 'pelanggan_kode_kunci_uidx', 'pelanggan_nama_toqoo_kunci_uidx',
+    'nota_toko_tanggal_urut_uidx', 'pelanggan_kode_kunci_uidx',
     'pembagian_ongkir_membalik_uidx', 'pembagian_ongkir_toko_kunci_uidx', 'pembayaran_supplier_membalik_uidx',
     'pembelian_membalik_uidx', 'pembelian_mengganti_uidx', 'pembelian_toko_kunci_uidx',
     'pengaturan_pajak_toko_berlaku_dibuat_uidx', 'penyelesaian_stok_membalik_uidx', 'permintaan_aksi_kunci_tetap_uidx',

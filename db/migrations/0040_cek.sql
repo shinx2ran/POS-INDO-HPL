@@ -26,6 +26,16 @@
 --    tanggal = tanggal_wib(waktu) on every dated ledger (section 9: rows are dated ctx.tanggal, the WIB
 --    date of ctx.waktu; a paper nota's own date is the one exception, on nota.tanggal only). Nothing
 --    here decides a business question the routines decide (roles, limits, approvals, stock levels).
+--  * [rev 3.4, decisions 141 and 151] The quantity rule of 2.1 rule 7 is a row rule on the three tables
+--    whose row IS an entered quantity, in the unit entered with that unit's isi: baris_nota (5.3 step 8),
+--    baris_pembelian (4.6 step 9) and baris_hitung (4.9 step 3). qty_bulat: an item without
+--    barang.qty_pecahan_boleh (read at the moment of the INSERT) takes a whole qty and a whole
+--    qty_dasar = qty * isi; qty_pecahan: at most one decimal of the unit entered; rule 7.3 (qty_dasar exact
+--    to 3 decimals) is the existing qty_dasar identity. Not on mutasi_stok, lapisan_stok or hasil_opname:
+--    their rows are base-unit pieces (FIFO splits, reversals, count differences) of quantities entered
+--    earlier, possibly while the switch was on; switching it off "does not touch past rows" (2.3.7), so a
+--    later reversal or split of a fractional row must still save. sesuaikan_stok and the opening load
+--    (muat_saldo_awal, BARIS_TIDAK_VALID, decision 152) check the entered quantity in the routine.
 -- Re-runnable: CREATE OR REPLACE FUNCTION; DROP TRIGGER IF EXISTS + CREATE TRIGGER (at the end).
 
 -- 2.3.1 toko (mutable)
@@ -43,7 +53,10 @@ BEGIN
   IF NEW.batas_persetujuan_senior NOT BETWEEN 0 AND 9000000000000 THEN RAISE EXCEPTION 'ATURAN:toko:batas_persetujuan_senior' USING ERRCODE = 'PT422'; END IF;
   IF NEW.batas_kas_keluar_bebas NOT BETWEEN 0 AND 9000000000000 THEN RAISE EXCEPTION 'ATURAN:toko:batas_kas_keluar_bebas' USING ERRCODE = 'PT422'; END IF;
   IF NEW.batas_diskon_bebas NOT BETWEEN 0 AND 9000000000000 THEN RAISE EXCEPTION 'ATURAN:toko:batas_diskon_bebas' USING ERRCODE = 'PT422'; END IF;
+  -- rev 3.4 (2.3.1): the free discount as a percentage of the goods subtotal, and the one-tap delivery fee
+  IF NEW.batas_diskon_bebas_persen NOT BETWEEN 0 AND 100 THEN RAISE EXCEPTION 'ATURAN:toko:batas_diskon_bebas_persen' USING ERRCODE = 'PT422'; END IF;
   IF NEW.batas_ongkir_bebas NOT BETWEEN 0 AND 100000000 THEN RAISE EXCEPTION 'ATURAN:toko:batas_ongkir_bebas' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.ongkir_cepat NOT BETWEEN 0 AND 100000000 THEN RAISE EXCEPTION 'ATURAN:toko:ongkir_cepat' USING ERRCODE = 'PT422'; END IF;
   IF NEW.stok_minus NOT IN ('peringatan', 'blokir') THEN RAISE EXCEPTION 'ATURAN:toko:stok_minus' USING ERRCODE = 'PT422'; END IF;
   IF NEW.salinan_cetak NOT BETWEEN 1 AND 5 THEN RAISE EXCEPTION 'ATURAN:toko:salinan_cetak' USING ERRCODE = 'PT422'; END IF;
   IF NEW.kunci_layar_menit NOT BETWEEN 1 AND 60 THEN RAISE EXCEPTION 'ATURAN:toko:kunci_layar_menit' USING ERRCODE = 'PT422'; END IF;
@@ -116,8 +129,9 @@ BEGIN
   RETURN NEW;
 END $$;
 
--- 2.3.7 barang (mutable). qty_pecahan_boleh [pending spec rev: per-item fractions] has no row rule:
--- whether a fraction may be sold is the sale routine's rule (not built yet).
+-- 2.3.7 barang (mutable). qty_pecahan_boleh (rev 3.4, decision 141) has no rule of its own here (a NOT NULL
+-- boolean); it is read by the quantity rule (2.1 rule 7) of the entered lines: _cek_baris_nota,
+-- _cek_baris_pembelian, _cek_baris_hitung. Switching it off does not touch past rows.
 CREATE OR REPLACE FUNCTION _cek_barang() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.kode !~ '^\S{1,20}$' THEN RAISE EXCEPTION 'ATURAN:barang:kode' USING ERRCODE = 'PT422'; END IF;
@@ -224,10 +238,6 @@ BEGIN
   END IF;
   IF NEW.terima_komisi AND NOT v_id16 THEN RAISE EXCEPTION 'ATURAN:pelanggan:komisi_identitas' USING ERRCODE = 'PT422'; END IF;
   IF char_length(NEW.catatan_kasir) > 200 THEN RAISE EXCEPTION 'ATURAN:pelanggan:catatan_kasir' USING ERRCODE = 'PT422'; END IF;
-  IF char_length(NEW.nama_toqoo) > 100 THEN RAISE EXCEPTION 'ATURAN:pelanggan:nama_toqoo' USING ERRCODE = 'PT422'; END IF;
-  IF NEW.nama_toqoo_kunci IS DISTINCT FROM lower(btrim(NEW.nama_toqoo)) THEN
-    RAISE EXCEPTION 'ATURAN:pelanggan:nama_toqoo_kunci' USING ERRCODE = 'PT422';
-  END IF;
   RETURN NEW;
 END $$;
 
@@ -347,6 +357,12 @@ BEGIN
     IF NEW.sumber_harga NOT IN ('tingkat', 'standar_pengganti', 'manual') THEN RAISE EXCEPTION 'ATURAN:baris_nota:sumber_harga' USING ERRCODE = 'PT422'; END IF;
     IF NEW.isi <= 0 THEN RAISE EXCEPTION 'ATURAN:baris_nota:isi' USING ERRCODE = 'PT422'; END IF;
     IF NEW.qty_dasar <> NEW.qty * NEW.isi THEN RAISE EXCEPTION 'ATURAN:baris_nota:qty_dasar' USING ERRCODE = 'PT422'; END IF;
+    -- the quantity rule (2.1 rule 7; 5.3 step 8 refuses first with QTY_HARUS_BULAT / QTY_PECAHAN_TIDAK_VALID)
+    IF NOT (SELECT b.qty_pecahan_boleh FROM barang b WHERE b.id = NEW.barang_id)
+       AND (NEW.qty <> trunc(NEW.qty) OR NEW.qty_dasar <> trunc(NEW.qty_dasar)) THEN
+      RAISE EXCEPTION 'ATURAN:baris_nota:qty_bulat' USING ERRCODE = 'PT422';
+    END IF;
+    IF NEW.qty * 10 <> trunc(NEW.qty * 10) THEN RAISE EXCEPTION 'ATURAN:baris_nota:qty_pecahan' USING ERRCODE = 'PT422'; END IF;
   ELSE
     IF NOT (NEW.barang_id IS NULL AND NEW.satuan_jual_id IS NULL AND NEW.qty = 1 AND NEW.qty_dasar = 0
             AND NEW.diskon_bagian = 0 AND NEW.sumber_harga = 'ongkir') THEN
@@ -849,6 +865,12 @@ BEGIN
   IF NEW.kode_barang = '' OR NEW.nama_barang = '' OR NEW.satuan = '' THEN RAISE EXCEPTION 'ATURAN:baris_pembelian:salinan' USING ERRCODE = 'PT422'; END IF;
   IF NEW.qty <= 0 OR NEW.isi <= 0 THEN RAISE EXCEPTION 'ATURAN:baris_pembelian:qty' USING ERRCODE = 'PT422'; END IF;
   IF NEW.qty_dasar <> NEW.qty * NEW.isi THEN RAISE EXCEPTION 'ATURAN:baris_pembelian:qty_dasar' USING ERRCODE = 'PT422'; END IF;
+  -- the quantity rule (2.1 rule 7; 4.6 step 9 refuses first with QTY_HARUS_BULAT / QTY_PECAHAN_TIDAK_VALID)
+  IF NOT (SELECT b.qty_pecahan_boleh FROM barang b WHERE b.id = NEW.barang_id)
+     AND (NEW.qty <> trunc(NEW.qty) OR NEW.qty_dasar <> trunc(NEW.qty_dasar)) THEN
+    RAISE EXCEPTION 'ATURAN:baris_pembelian:qty_bulat' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.qty * 10 <> trunc(NEW.qty * 10) THEN RAISE EXCEPTION 'ATURAN:baris_pembelian:qty_pecahan' USING ERRCODE = 'PT422'; END IF;
   IF NEW.harga_satuan NOT BETWEEN 0 AND 9000000000000 THEN RAISE EXCEPTION 'ATURAN:baris_pembelian:harga_satuan' USING ERRCODE = 'PT422'; END IF;
   IF NEW.jumlah <> bagi_bulat(NEW.qty * 1000 * NEW.harga_satuan, 1000) THEN RAISE EXCEPTION 'ATURAN:baris_pembelian:jumlah' USING ERRCODE = 'PT422'; END IF;
   -- the 3.7 table: supplier not PKP -> HJ = L; incl. PPN -> pecah_ppn(L) (HJ + PPN + P = L); excl. -> HJ = L, P = 0
@@ -1220,6 +1242,12 @@ BEGIN
   IF NEW.no_baris < 1 THEN RAISE EXCEPTION 'ATURAN:baris_hitung:no_baris' USING ERRCODE = 'PT422'; END IF;
   IF NEW.satuan = '' OR NEW.isi <= 0 OR NEW.qty < 0 THEN RAISE EXCEPTION 'ATURAN:baris_hitung:qty' USING ERRCODE = 'PT422'; END IF;
   IF NEW.qty_dasar <> NEW.qty * NEW.isi THEN RAISE EXCEPTION 'ATURAN:baris_hitung:qty_dasar' USING ERRCODE = 'PT422'; END IF;
+  -- the quantity rule (2.1 rule 7; kirim_hitung, 4.9 step 3, refuses first with QTY_HARUS_BULAT / QTY_PECAHAN_TIDAK_VALID)
+  IF NOT (SELECT b.qty_pecahan_boleh FROM barang b WHERE b.id = NEW.barang_id)
+     AND (NEW.qty <> trunc(NEW.qty) OR NEW.qty_dasar <> trunc(NEW.qty_dasar)) THEN
+    RAISE EXCEPTION 'ATURAN:baris_hitung:qty_bulat' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.qty * 10 <> trunc(NEW.qty * 10) THEN RAISE EXCEPTION 'ATURAN:baris_hitung:qty_pecahan' USING ERRCODE = 'PT422'; END IF;
   IF NOT (v_area ? NEW.area) THEN RAISE EXCEPTION 'ATURAN:baris_hitung:area' USING ERRCODE = 'PT422'; END IF;
   RETURN NEW;
 END $$;
