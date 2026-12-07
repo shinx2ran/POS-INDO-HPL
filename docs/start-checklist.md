@@ -63,12 +63,12 @@ The workflow **Cek kesehatan** (health check) only **reads** your two projects. 
 - [ ] Click the **Actions** tab (above the files, next to "Pull requests").
 - [ ] In the left list, click **Cek kesehatan**.
 - [ ] On the right, click the grey **Run workflow** button. A small panel opens.
-- [ ] Leave "Use workflow from" as it is. Under "Which project to check (read-only)" pick **keduanya** (both; it is already selected).
+- [ ] Leave "Use workflow from" as it is (the default branch; production refuses any other). Under "Which project to check (read-only)" pick **keduanya** (both; it is already selected).
 - [ ] Click the green **Run workflow** button in that panel.
 - [ ] After a few seconds a new line "Cek kesehatan: keduanya" appears (reload the page if not). Wait about 2 minutes until it shows a green tick or a red cross.
 - [ ] Click that line. Scroll down to the two tables, **latihan** and **produksi**. Send me a screenshot of both tables (they hold no password or key).
 
-If production says **Google refused the sign-in**: did you press **Re-run**? Google refuses re-runs on production. Press **Run workflow** again instead (the steps above). Never press Re-run on a production run.
+If production says **Google refused the sign-in**: did you press **Re-run**? Google refuses re-runs on production. Press **Run workflow** again instead (the steps above). Simple rule: never press Re-run on this workflow, always press Run workflow.
 If the Actions tab asks you to enable workflows, or shows no "Cek kesehatan": stop and send me a screenshot.
 How to read the tables: `docs/notes/cek-kesehatan.md`.
 

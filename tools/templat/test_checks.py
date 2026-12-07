@@ -11,10 +11,17 @@ the example rows, or nothing), and the Supplier lines of the Petunjuk status blo
 Version 3 review (Sun 6 Dec 2026): every NPWP number red, Telepon number yellow, '  CONTOH' trimmed, Tempo as text,
 renamed PPN messages, and three extra copies with an error value in sheet Supplier (in column C, A or E),
 where the Barang rows keep their normal messages instead of #N/A.
+Version 4 of templat-barang and version 3 of templat-pelanggan (Mon 7 Dec 2026): sheet 'Utang lama' (every Cek message,
+names matched to sheet Supplier without case and spaces, duplicates per supplier, dates, Sisa) and sheet 'Piutang awal'
+(every Cek message, Nama pelanggan (otomatis), duplicate numbers per store, the 'Belum dicek' reminder, the status lines
+and the totals per store); copies whose Cek formulas have TODAY() replaced by 1 Mar 2027, for the checks that only
+fire after a load date; copies with 'CONTOH' taken out of the example rows, which must then pass; and the Utang lama
+row in the three copies with an error value in sheet Supplier.
 Usage: python3 test_checks.py [folder with the two templates, default: docs/templat]
        (writes test copies and CSVs to tools/templat/test/checks-v2/, which git ignores)
 """
 import csv
+import datetime
 import os
 import subprocess
 import sys
@@ -138,6 +145,7 @@ for code in ("T 1", "T-ABCDEFGHIJKLMNOPQRS", "T-NONAME", "T-NOKAT", "T-BADKAT", 
 
 # ---------------------------------------------------------------- supplier (rows from 5; examples are rows 2-4)
 EXAMPLE = "Example row (CONTOH): delete the whole row"
+EXAMPLE_NOTE_TEXT = "CONTOH - hapus"
 NUMBER = "Check: Telepon stored as a number (leading 0 lost?)"
 NPWP_NUM = "NPWP stored as a number: retype it as text"
 NPWP_BAD = "NPWP must be 15 or 16 digits"
@@ -209,6 +217,106 @@ E_ROWS = [  # (values A..L, expected with the error in Supplier C6, expected wit
     (dict(A="T-ERR4", B="K absent", C="X52", D="HPL", E="CV", F="lembar", K="PT Tidak Ada"), SUP_MSG, "OK"),
 ]
 E_UNITS = [(dict(A=v["A"], B="lembar", C=1, D=1000, F=1000), None) for v, *_ in E_ROWS]
+# one Utang lama row in the same copies: with =NA() in Supplier A6 the names cannot be compared (error message)
+E_UTANG = [(dict(A="t err real", B="E-1", C=datetime.date(2026, 11, 2), E=5000), "OK", None)]
+UTANG_ERR = "Error value (#N/A ...) in this row or in sheet Supplier: retype it"
+
+D = datetime.date
+# ---------------------------------------------------------------- utang lama (rows from 4; examples are rows 2-3)
+L_ROWS = [  # (values A..F, expected Cek); supplier names come from U_ROWS (sheet Supplier of the same copy)
+    (dict(A="T Sup OK", B="INV-1", C=D(2026, 11, 15), D=D(2026, 12, 15), E=2500000), "OK"),
+    (dict(A="  t sup OK ", B="INV-2", C=D(2026, 11, 1), E=1000), "OK"),  # case and spaces do not matter
+    (dict(F="only a note"), "Supplier missing (wajib)"),
+    (dict(A="PT Tidak Ada", B="X-1", C=D(2026, 11, 1), E=5000), "Supplier not in sheet Supplier (add it there first)"),
+    (dict(A="CONTOH PT Bahan Interior", B="X-2", C=D(2026, 11, 1), E=5000), "Example row (CONTOH): delete the whole row"),
+    (dict(A="T Sup OK", B="X-3", C=D(2026, 11, 1), E=5000, F="contoh - hapus"), "Example row (CONTOH): delete the whole row"),
+    (dict(A="T Supa", B="D-1", C=D(2026, 11, 1), E=5000), "Same supplier and Nomor nota twice (dobel)"),
+    (dict(A="t supa", B=" D-1 ", C=D(2026, 11, 2), E=6000), "Same supplier and Nomor nota twice (dobel)"),
+    (dict(A="T Sup*", B="D-1", C=D(2026, 11, 1), E=5000), "OK"),  # same number, other supplier; '*' is no wildcard
+    (dict(A="T Sup OK", C=D(2026, 11, 1), E=1000), "Nomor nota supplier missing (wajib)"),
+    (dict(A="T Sup OK", B="N" * 41, C=D(2026, 11, 1), E=1000), "Nomor nota supplier longer than 40 characters"),
+    (dict(A="T Sup OK", B="N" * 40, C=D(2026, 11, 1), E=1000), "OK"),
+    (dict(A="T Sup OK", B="N-NODATE", E=5000), "Tanggal missing (wajib)"),
+    (dict(A="T Sup OK", B="N-TEXTDATE", C="15/11/2026", E=5000), "Tanggal must be a date (2010 or later)"),
+    (dict(A="T Sup OK", B="N-OLD", C=D(2009, 12, 31), E=5000), "Tanggal must be a date (2010 or later)"),
+    (dict(A="T Sup OK", B="N-FUT", C=D(2030, 1, 1), E=5000), "Tanggal is in the future"),
+    (dict(A="T Sup OK", B="N-JT", C=D(2026, 11, 15), D="bulan depan", E=5000), "Jatuh tempo must be a date"),
+    (dict(A="T Sup OK", B="N-JT2", C=D(2026, 11, 15), D=D(2026, 11, 1), E=5000), "Jatuh tempo before Tanggal"),
+    (dict(A="T Sup OK", B="N-JT3", C=D(2026, 11, 15), D=D(2026, 11, 15), E=5000), "OK"),
+    (dict(A="T Sup OK", B="N-NOSISA", C=D(2026, 11, 1)), "Sisa missing (wajib)"),
+    (dict(A="T Sup OK", B="N-SISATEXT", C=D(2026, 11, 1), E="2.500.000"), "Sisa must be a number (digits only)"),
+    (dict(A="T Sup OK", B="N-SISADEC", C=D(2026, 11, 1), E=2500.5), "Sisa must be whole rupiah, above 0"),
+    (dict(A="T Sup OK", B="N-SISA0", C=D(2026, 11, 1), E=0), "Sisa must be whole rupiah, above 0"),
+    (dict(A="T Sup OK", B="N-SISANEG", C=D(2026, 11, 1), E=-5), "Sisa must be whole rupiah, above 0"),
+    (dict(A="T Sup OK", B=12345, C=D(2026, 11, 1), E=5000), "Check: Nomor nota stored as a number (leading 0 lost?)"),
+    (dict(A="T Sup OK", B="N-SMALL", C=D(2026, 11, 1), E=500), "Check: Sisa below Rp 1,000"),
+    (dict(A="T Sup OK", B="N-NOTE", C=D(2026, 11, 1), E=5000, F="contoh: sudah dicicil"), "OK"),
+]
+# checks that only fire in 2027, run in a copy whose Cek formulas read 1 Mar 2027 instead of TODAY()
+L_LATER = [
+    (dict(A="T Sup OK", B="L-2027", C=D(2027, 1, 10), E=5000),
+     "Check: Tanggal in 2027 (purchases from 2027 are entered in the app)"),
+    (dict(A="T Sup OK", B="L-2026", C=D(2026, 12, 31), E=5000), "OK"),
+]
+
+# ---------------------------------------------------------------- piutang awal (rows from 5; examples are rows 2-4)
+BELUM = "Belum dicek dengan pelanggan"
+TK2026 = "Check: a 2026 debt under Toko kedua (2026 debts go to the CV for now, consultant question 11)"
+A_ROWS = [  # (values A..I, expected Cek, expected Nama pelanggan (otomatis) or None); codes come from P_ROWS
+    (dict(A="P0123", C="CV", D="Nota 0457", E=D(2026, 11, 14), F=D(2026, 12, 14), G=2500000, H="Ya"), "OK",
+     "T ok paspor"),
+    (dict(A="p0124", C="cv", E=D(2026, 10, 1), G=1500000, H="ya"), "OK", "T ok npwp"),  # list values in any case
+    (dict(A="P0123", C="CV", D="Buku hal. 12", E=D(2026, 12, 2), G=750000), BELUM, None),  # empty = Belum
+    (dict(A="P0123", C="CV", E=D(2026, 9, 1), G=12000000, H="Belum"), BELUM, None),
+    (dict(I="only a note"), "Kode pelanggan missing (wajib)", ""),
+    (dict(A="P9999", C="CV", E=D(2026, 11, 1), G=1000), "Kode pelanggan not in sheet Pelanggan", "?"),
+    (dict(A="CONTOH-P0001", C="CV", E=D(2026, 11, 1), G=1000), "Example row (CONTOH): delete the whole row", None),
+    (dict(A="P0124", C="CV", E=D(2026, 11, 1), G=1000, I="contoh - hapus"), "Example row (CONTOH): delete the whole row",
+     None),
+    (dict(A="P0124", E=D(2026, 11, 1), G=5000), "Toko missing (wajib)", None),
+    (dict(A="P0124", C="Toko 3", E=D(2026, 11, 1), G=5000), "Toko must be CV or Toko kedua", None),
+    (dict(A="P0124", C="CV", D="N" * 41, E=D(2026, 11, 1), G=5000), "Nomor nota / catatan longer than 40 characters",
+     None),
+    (dict(A="P0124", C="CV", D="awal-P0124-1", E=D(2026, 11, 1), G=5000),
+     "Nomor nota must not start with AWAL- (the app makes those)", None),
+    (dict(A="P0124", C="CV", D="NOTA-DUP", E=D(2026, 11, 1), G=5000, H="Ya"), "Nomor nota used twice in one store (dobel)",
+     None),
+    (dict(A="P0123", C="CV", D=" nota-dup ", E=D(2026, 11, 2), G=6000, H="Ya"),
+     "Nomor nota used twice in one store (dobel)", None),
+    # the same number in the other store is no duplicate (this row only gets the 2026 warning)
+    (dict(A="P0124", C="Toko kedua", D="NOTA-DUP", E=D(2026, 12, 1), G=5000, H="Ya"), TK2026, None),
+    (dict(A="P0124", C="CV", G=5000), "Tanggal jual missing (wajib)", None),
+    (dict(A="P0124", C="CV", E="14/11/2026", G=5000), "Tanggal jual must be a date (2010 or later)", None),
+    (dict(A="P0124", C="CV", E=D(2009, 1, 1), G=5000), "Tanggal jual must be a date (2010 or later)", None),
+    (dict(A="P0124", C="CV", E=D(2030, 1, 1), G=5000), "Tanggal jual is in the future", None),
+    (dict(A="P0124", C="CV", E=D(2026, 11, 1), F="besok", G=5000), "Jatuh tempo must be a date", None),
+    (dict(A="P0124", C="CV", E=D(2026, 11, 1), F=D(2026, 10, 31), G=5000), "Jatuh tempo before Tanggal jual", None),
+    (dict(A="P0124", C="CV", E=D(2026, 11, 3), F=D(2026, 11, 3), G=5000, H="Ya"), "OK", None),
+    (dict(A="P0124", C="CV", E=D(2026, 11, 1)), "Sisa missing (wajib)", None),
+    (dict(A="P0124", C="CV", E=D(2026, 11, 1), G="2.500.000"), "Sisa must be a number (digits only)", None),
+    (dict(A="P0124", C="CV", E=D(2026, 11, 1), G=2500.5), "Sisa must be whole rupiah, above 0", None),
+    (dict(A="P0124", C="CV", E=D(2026, 11, 1), G=0), "Sisa must be whole rupiah, above 0", None),
+    (dict(A="P0124", C="CV", E=D(2026, 11, 1), G=5000, H="Sudah"), "Sudah dicek must be Ya or Belum", None),
+    (dict(A="P0124", C="CV", D=457, E=D(2026, 11, 1), G=5000, H="Ya"),
+     "Check: Nomor nota stored as a number (leading 0 lost?)", None),
+    (dict(A="P0124", C="CV", E=D(2026, 11, 1), G=500, H="Ya"), "Check: Sisa below Rp 1,000", None),
+    (dict(A="P0115", C="CV", E=D(2026, 8, 8), G=777000, H="Ya"), "Check: same customer, Tanggal jual and Sisa twice",
+     None),
+    (dict(A="P0115", C="CV", E=D(2026, 8, 8), G=777000, H="Ya"), "Check: same customer, Tanggal jual and Sisa twice",
+     None),
+    (dict(A="P0124", C="CV", E=D(2026, 11, 4), G=5000, H=" Ya ", I="contoh: sudah dicicil 2 kali"), "OK", None),
+    (dict(A=" P0123 ", C="CV", E=D(2026, 11, 5), G=1000, H="Ya"), "OK", "T ok paspor"),  # code with spaces
+    (dict(A="P0124", C="Toko kedua", E=D(2026, 11, 6), G=3000), TK2026, None),
+]
+A_LATER = [  # in a copy whose Cek formulas read 1 Mar 2027 instead of TODAY()
+    (dict(A="P0123", C="CV", E=D(2027, 1, 2), G=5000, H="Ya"), "CV: Tanggal jual after its load date (1 Jan 2027)", None),
+    (dict(A="P0123", C="CV", E=D(2027, 1, 1), G=5000, H="Ya"), "OK", None),
+    (dict(A="P0123", C="Toko kedua", E=D(2027, 1, 15), G=5000, H="Ya"), "OK", None),
+    (dict(A="P0123", C="Toko kedua", E=D(2027, 1, 31), G=5000, H="Ya"), "OK", None),
+    (dict(A="P0123", C="Toko kedua", E=D(2027, 2, 1), G=5000, H="Ya"),
+     "Toko kedua: Tanggal jual after its load date (31 Jan 2027)", None),
+    (dict(A="P0123", C="Toko kedua", E=D(2026, 12, 30), G=5000, H="Ya"), TK2026, None),
+]
 
 # ---------------------------------------------------------------- pelanggan (rows from 4; examples are rows 2-3)
 P_ROWS = [  # (values A..T, expected Cek)
@@ -330,7 +438,7 @@ def check(data, header, start_row, rows, label, pos=1):
 
 
 def show_status(path):
-    for row in read_csv(path)[:20]:
+    for row in read_csv(path)[:32]:
         if len(row) > 2 and row[2] != "":
             print(f"  status: {row[0]} = {row[2]}")
 
@@ -357,12 +465,43 @@ def check_supplier_status(path):
     return bad
 
 
+def check_status_lines(path, first_label, expected):
+    """Status lines from the one labelled first_label, compared with the expected values in order."""
+    rows = read_csv(path)
+    i = next(k for k, row in enumerate(rows) if row and row[0] == first_label)
+    bad = 0
+    for k, exp in enumerate(expected):
+        got = rows[i + k][2]
+        ok = got == str(exp)
+        bad += not ok
+        print(f"  {'ok ' if ok else 'BAD'} status {rows[i + k][0].strip()!r}: expected {exp} got {got!r}")
+    return bad
+
+
+def counts(rows, n_examples, reminder=None):
+    """Total, red, yellow and reminder counts of the status block for test rows plus the example rows."""
+    total = n_examples + len(rows)
+    yellow = sum(1 for r in rows if r[1].startswith("Check"))
+    rem = sum(1 for r in rows if r[1] == reminder)
+    red = total - yellow - rem - sum(1 for r in rows if r[1] == "OK")
+    return total, red, yellow, rem
+
+
+def shift_today(ws, col, last_row, when="DATE(2027,3,1)"):
+    """Replace TODAY() in the Cek formulas of a test copy, for the checks that fire only after a load date."""
+    for r in range(2, last_row + 1):
+        c = ws[f"{col}{r}"]
+        if isinstance(c.value, str) and "TODAY()" in c.value:
+            c.value = c.value.replace("TODAY()", when)
+
+
 def error_variant(name, cell, value, pos):
     """A fresh copy with one error value in sheet Supplier: Barang rows keep their messages; Supplier rows say so."""
     wb = load_workbook(os.path.join(SRC, "templat-barang.xlsx"))
     fill(wb["Barang"], 5, E_ROWS)
     fill(wb["Satuan & Harga"], 7, E_UNITS)
     fill(wb["Supplier"], 5, [(r, None) for r in E_SUP])
+    fill(wb["Utang lama"], 4, E_UTANG)
     wb["Supplier"]["A6"] = "T Err Row"
     wb["Supplier"][cell] = value
     p = os.path.join(TEST, f"test-barang-{name}.xlsx")
@@ -370,8 +509,11 @@ def error_variant(name, cell, value, pos):
     run_lo(p)
     data = read_csv(os.path.join(TEST, f"test-barang-{name}-Barang.csv"))
     udata = read_csv(os.path.join(TEST, f"test-barang-{name}-Supplier.csv"))
+    ldata = read_csv(os.path.join(TEST, f"test-barang-{name}-Utang lama.csv"))
     exp_u = [("OK" if pos == 1 else ERROR_MSG), ERROR_MSG]
     bad = check(udata, "Cek (otomatis)", 5, [(None, e) for e in exp_u], f"Supplier ({name})")
+    exp_l = [(None, "OK" if pos == 1 else UTANG_ERR)]
+    bad += check(ldata, "Cek (otomatis)", 4, exp_l, f"Utang lama ({name})")
     return bad + check(data, "Cek (otomatis)", 5, E_ROWS, f"Barang ({name})", pos=pos)
 
 
@@ -398,6 +540,7 @@ wb = load_workbook(os.path.join(SRC, "templat-barang.xlsx"))
 fill(wb["Barang"], 5, B_ROWS)
 fill(wb["Satuan & Harga"], 7, S_ROWS)
 fill(wb["Supplier"], 5, U_ROWS)
+fill(wb["Utang lama"], 4, L_ROWS)
 for ref, v in DAFTAR_ADD.items():
     wb["Daftar"][ref] = v
 p = os.path.join(TEST, "test-barang.xlsx")
@@ -406,6 +549,7 @@ run_lo(p)
 bdata = read_csv(os.path.join(TEST, "test-barang-Barang.csv"))
 sdata = read_csv(os.path.join(TEST, "test-barang-Satuan & Harga.csv"))
 udata = read_csv(os.path.join(TEST, "test-barang-Supplier.csv"))
+ldata = read_csv(os.path.join(TEST, "test-barang-Utang lama.csv"))
 show_examples(bdata, "Cek (otomatis)", range(2, 5), "Barang")
 show_examples(sdata, "Cek (otomatis)", range(2, 7), "Satuan")
 show_examples(udata, "Cek (otomatis)", range(2, 5), "Supplier")
@@ -416,6 +560,44 @@ bad += check(sdata, "Toko (otomatis)", 7, S_ROWS, "Satuan Toko", pos=2)
 bad += check(udata, "Cek (otomatis)", 5, U_ROWS, "Supplier")
 show_status(os.path.join(TEST, "test-barang-Petunjuk.csv"))
 bad += check_supplier_status(os.path.join(TEST, "test-barang-Petunjuk.csv"))
+show_examples(ldata, "Cek (otomatis)", range(2, 4), "Utang lama")
+bad += check(ldata, "Cek (otomatis)", 4, L_ROWS, "Utang lama")
+l_total, l_red, l_yellow, _ = counts(L_ROWS, 2)
+l_sum = sum(v.get("E") for v, e in L_ROWS
+            if e != EXAMPLE and isinstance(v.get("E"), (int, float)))
+bad += check_status_lines(os.path.join(TEST, "test-barang-Petunjuk.csv"), "Old supplier notas in 'Utang lama' (rows)",
+                          [l_total, l_red, l_yellow, f"{l_sum:,}"])
+
+
+def barang_later():
+    """Utang lama in a copy whose Cek reads 1 Mar 2027 for TODAY(): the 2027 warning."""
+    wb = load_workbook(os.path.join(SRC, "templat-barang.xlsx"))
+    fill(wb["Supplier"], 5, [(dict(A="T Sup OK"), None)])
+    fill(wb["Utang lama"], 4, L_LATER)
+    shift_today(wb["Utang lama"], "G", 3 + len(L_LATER))
+    p = os.path.join(TEST, "test-barang-later.xlsx")
+    wb.save(p)
+    run_lo(p)
+    return check(read_csv(os.path.join(TEST, "test-barang-later-Utang lama.csv")), "Cek (otomatis)", 4, L_LATER,
+                 "Utang lama (1 Mar 2027)")
+
+
+def barang_uncontoh():
+    """With CONTOH taken out of the Supplier and Utang lama example rows, the Utang lama examples are OK."""
+    wb = load_workbook(os.path.join(SRC, "templat-barang.xlsx"))
+    for ws, name_col, note_col, rows in ((wb["Supplier"], "A", "I", range(2, 5)), (wb["Utang lama"], "A", "F", range(2, 4))):
+        for r in rows:
+            ws[f"{name_col}{r}"] = ws[f"{name_col}{r}"].value.replace("CONTOH ", "")
+            ws[f"{note_col}{r}"] = ws[f"{note_col}{r}"].value.replace(EXAMPLE_NOTE_TEXT, "dulu contoh")
+    p = os.path.join(TEST, "test-barang-uncontoh.xlsx")
+    wb.save(p)
+    run_lo(p)
+    data = read_csv(os.path.join(TEST, "test-barang-uncontoh-Utang lama.csv"))
+    return check(data, "Cek (otomatis)", 2, [(None, "OK"), (None, "OK")], "Utang lama (CONTOH taken out)")
+
+
+bad += barang_later()
+bad += barang_uncontoh()
 bad += barang_variant("sup-examples-only", clear_examples=False)
 bad += barang_variant("sup-empty", clear_examples=True)
 bad += error_variant("sup-error-c", "C6", "#N/A", pos=1)  # openpyxl stores "#N/A" as an error value
@@ -424,14 +606,72 @@ bad += error_variant("sup-error-e", "E6", "#N/A", pos=1)  # Telepon: no other st
 
 wb = load_workbook(os.path.join(SRC, "templat-pelanggan.xlsx"))
 fill(wb["Pelanggan"], 4, P_ROWS)
+fill(wb["Piutang awal"], 5, A_ROWS)
 p = os.path.join(TEST, "test-pelanggan.xlsx")
 wb.save(p)
 run_lo(p)
 pdata = read_csv(os.path.join(TEST, "test-pelanggan-Pelanggan.csv"))
+adata = read_csv(os.path.join(TEST, "test-pelanggan-Piutang awal.csv"))
 show_examples(pdata, "Cek (otomatis)", range(2, 4), "Pelanggan")
 bad += check(pdata, "Cek (otomatis)", 4, P_ROWS, "Pelanggan")
+show_examples(adata, "Cek (otomatis)", range(2, 5), "Piutang awal")
+bad += check(adata, "Cek (otomatis)", 5, A_ROWS, "Piutang awal")
+print("  Nama pelanggan (otomatis):")
+bad += check(adata, "Nama pelanggan (otomatis)", 5, A_ROWS, "Piutang awal Nama", pos=2)
 show_status(os.path.join(TEST, "test-pelanggan-Petunjuk.csv"))
+a_total, a_red, a_yellow, a_belum_msg = counts(A_ROWS, 3, reminder=BELUM)
+# Belum: every filled non-example row whose Sudah dicek is not Ya (trimmed, without case)
+a_belum = sum(1 for v, e, _ in A_ROWS if e != EXAMPLE and str(v.get("H", "")).strip().lower() != "ya")
+
+
+def total_for(store):
+    return sum(v["G"] for v, e, _ in A_ROWS if e != EXAMPLE and str(v.get("C", "")).lower() == store.lower()
+               and isinstance(v.get("G"), (int, float)))
+
+
+bad += check_status_lines(os.path.join(TEST, "test-pelanggan-Petunjuk.csv"), "Unpaid notas in 'Piutang awal' (rows)",
+                          [a_total, a_red, a_yellow, a_belum, f"{total_for('CV'):,}", f"{total_for('Toko kedua'):,}"])
+
+
+def pelanggan_later():
+    """Piutang awal in a copy whose Cek reads 1 Mar 2027 for TODAY(): the per-store load-date checks."""
+    wb = load_workbook(os.path.join(SRC, "templat-pelanggan.xlsx"))
+    fill(wb["Pelanggan"], 4, P_ROWS)
+    fill(wb["Piutang awal"], 5, A_LATER)
+    shift_today(wb["Piutang awal"], "J", 4 + len(A_LATER))
+    p = os.path.join(TEST, "test-pelanggan-later.xlsx")
+    wb.save(p)
+    run_lo(p)
+    return check(read_csv(os.path.join(TEST, "test-pelanggan-later-Piutang awal.csv")), "Cek (otomatis)", 5, A_LATER,
+                 "Piutang awal (1 Mar 2027)")
+
+
+def pelanggan_uncontoh():
+    """With CONTOH taken out of the Pelanggan and Piutang awal example rows, the Piutang awal examples pass."""
+    wb = load_workbook(os.path.join(SRC, "templat-pelanggan.xlsx"))
+    ws = wb["Pelanggan"]
+    for r in (2, 3):
+        for col in "AST":
+            ws[f"{col}{r}"] = ws[f"{col}{r}"].value.replace("CONTOH-", "X-").replace("CONTOH ", "")
+        ws[f"R{r}"] = ws[f"R{r}"].value.replace(EXAMPLE_NOTE_TEXT, "dulu contoh")
+    ws = wb["Piutang awal"]
+    for r in (2, 3, 4):
+        ws[f"A{r}"] = ws[f"A{r}"].value.replace("CONTOH-", "X-")
+        ws[f"I{r}"] = ws[f"I{r}"].value.replace(EXAMPLE_NOTE_TEXT, "dulu contoh")
+    p = os.path.join(TEST, "test-pelanggan-uncontoh.xlsx")
+    wb.save(p)
+    run_lo(p)
+    data = read_csv(os.path.join(TEST, "test-pelanggan-uncontoh-Piutang awal.csv"))
+    exp = [(None, "OK", "Budi Santoso"), (None, BELUM, "Budi Santoso"), (None, BELUM, "CV Maju Bangun")]
+    return (check(data, "Cek (otomatis)", 2, exp, "Piutang awal (CONTOH taken out)")
+            + check(data, "Nama pelanggan (otomatis)", 2, exp, "Piutang awal Nama (CONTOH taken out)", pos=2))
+
+
+bad += pelanggan_later()
+bad += pelanggan_uncontoh()
 n = sum(1 for _, e in B_ROWS) + sum(1 for r in S_ROWS if r[1] is not None) + sum(1 for r in S_ROWS if r[2] is not None) \
-    + len(P_ROWS) + len(U_ROWS) + 3 + 2 * len(V_ROWS) + 3 * (len(E_ROWS) + 2)
+    + len(P_ROWS) + len(U_ROWS) + 3 + 2 * len(V_ROWS) + 3 * (len(E_ROWS) + 3) \
+    + len(L_ROWS) + 4 + len(L_LATER) + 2 \
+    + len(A_ROWS) + sum(1 for r in A_ROWS if r[2] is not None) + 6 + len(A_LATER) + 6
 print("CHECKED:", n, "FAILURES:", bad)
 sys.exit(1 if bad else 0)

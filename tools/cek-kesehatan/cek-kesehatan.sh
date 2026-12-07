@@ -25,7 +25,8 @@
 # The token is written to a 0600 header file read by curl (-H @file): it is never on a command line
 # and never printed. In GitHub Actions it is also registered with ::add-mask::.
 #
-# Exit: 0 when nothing FAILED (CANNOT-READ and NOTE do not fail the run), 1 when a check FAILED,
+# Exit: 0 when nothing FAILED (CANNOT-READ and NOTE do not fail the run), 1 when a check FAILED or the
+# check stopped early (the rows that finished are still written),
 # 2 on wrong arguments.
 
 set -u -o pipefail
@@ -145,7 +146,7 @@ while [ $# -gt 0 ]; do
     --local) LOCAL=1; shift ;;
     --user-project) USER_PROJECT=1; shift ;;
     --auth-refused) AUTH_REFUSED="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
     *) die_usage "unknown argument: $1" ;;
   esac
 done
@@ -321,8 +322,8 @@ check_identity() {
   if [ "$HAVE_TOKEN" != 1 ]; then
     # Only fixed keywords are taken from gcloud's error text (never the text itself).
     local why
-    why="$(grep -oE 'PERMISSION_DENIED|iam\.serviceAccounts\.getAccessToken|SERVICE_DISABLED|UNAUTHENTICATED|invalid_grant|unauthorized_client|IAM Service Account Credentials API|Security Token Service API|[Pp]ermission denied|has not been used|is disabled' "$WORK/gerr" 2>/dev/null | sort -u | head -n 5 | tr '\n' ' ')"
-    row FAIL "Signed in as" "Google issued no access token for $SA_EMAIL (${why:-gcloud gave no reason}), so nothing below could be read. Usually: the B11/C9 permission (roles/iam.workloadIdentityUser for the pool) is missing, or the IAM Credentials / STS services are off (B6/C4). Send the agent the log of the step \"Read the project\"."
+    why="$(grep -oE 'PERMISSION_DENIED|iam\.serviceAccounts\.getAccessToken|SERVICE_DISABLED|UNAUTHENTICATED|invalid_grant|unauthorized_client|IAM Service Account Credentials API|Security Token Service API|[Pp]ermission denied|has not been used|is disabled' "$WORK/gerr" 2>/dev/null | sort -u | head -n 5 | paste -sd ' ' -)"
+    row FAIL "Signed in as" "Google issued no access token for $SA_EMAIL (${why:-no reason given}). Usually the B11/C9 permission (roles/iam.workloadIdentityUser for the pool) is missing, or IAM Credentials / STS is off (B6/C4)."
   elif [ "$LOCAL" = 1 ]; then
     if [ "$acct" = "$SA_EMAIL" ]; then row PASS "Signed in as" "$acct (local run)"
     else row NOTE "Signed in as" "local run with your own sign-in (account name not shown); the deploy account's rights are only tested in GitHub"; fi
@@ -654,6 +655,7 @@ render_summary() { # render_summary STOPPED_NOTE : writes the whole table once
   out ""
   if [ ${#REFUSED[@]} -eq 0 ]; then
     if [ "$DRY" = 1 ]; then out "Dry run: nothing tested."
+    elif [ -n "$stopped" ]; then out "None among the checks that finished."
     else out "None: every read of this check succeeded (or failed for a reason other than a role). For what the release pipeline will need, see the next section."; fi
   else
     out "These reads need a permission the deploy account lacks. Tell the agent; it decides whether the pipeline needs it."

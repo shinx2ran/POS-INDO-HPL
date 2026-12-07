@@ -5,6 +5,7 @@
 # Sign-in: workload identity pool "github-actions", provider "pos-indo-hpl", deploy account
 # github-deploy@<project> (docs/job2-guide-github-google.md, B9 to B11 and C7 to C9).
 # Production accepts only a first attempt (no Re-run) started by the owner's GitHub account (C3).
+# The production job also stops early when it was started from a branch other than the default one.
 name: Cek kesehatan
 run-name: "Cek kesehatan: ${{ inputs.proyek }}"
 
@@ -53,6 +54,7 @@ jobs:
           service_account: github-deploy@indo-hpl-pos-latihan.iam.gserviceaccount.com
 
       - name: Set up gcloud
+        id: gcloud
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         with:
           version: ">= 363.0.0"
@@ -63,6 +65,11 @@ jobs:
       - name: Explain a refused sign-in
         if: failure() && steps.auth.outcome == 'failure'
         run: bash tools/cek-kesehatan/cek-kesehatan.sh --auth-refused latihan
+
+      - name: Explain a failed setup
+        if: failure() && steps.auth.outcome == 'success' && steps.gcloud.outcome == 'failure'
+        run: |
+          echo "## Cek kesehatan latihan: the check did not run, because the step Set up gcloud failed. Send the agent the red step text." >> "$GITHUB_STEP_SUMMARY"
 
   produksi:
     name: "produksi (kasir-toko-ih)"
@@ -87,12 +94,22 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           ACTOR_ID: ${{ github.actor_id }}
           EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           if [ "$RUN_ATTEMPT" != "1" ] || [ "$ACTOR_ID" != "6465917" ] || [ "$EVENT_NAME" != "workflow_dispatch" ]; then
             echo "::error title=Production refuses this run::Run attempt $RUN_ATTEMPT, started by GitHub account id $ACTOR_ID ($EVENT_NAME). Production accepts only a first attempt started by the owner with Run workflow. Do not press Re-run: press Run workflow again."
             exit 1
           fi
-          echo "First attempt, started by the owner with Run workflow: production will accept the sign-in."
+          # Catches a wrong "Use workflow from" choice. Google's C3 rule does not check the branch yet,
+          # so this is a guard against mistakes, not a security control: an unknown default branch only warns.
+          if [ -z "$DEFAULT_BRANCH" ]; then
+            echo "::warning title=Branch not checked::GitHub did not give the default branch; started from $REF."
+          elif [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error title=Production refuses this run::Started from $REF. Leave \"Use workflow from\" on the default branch ($DEFAULT_BRANCH) and press Run workflow again."
+            exit 1
+          fi
+          echo "First attempt, started by the owner with Run workflow from $REF: production will accept the sign-in."
 
       - name: Sign in to Google
         id: auth
@@ -103,6 +120,7 @@ jobs:
           service_account: github-deploy@kasir-toko-ih.iam.gserviceaccount.com
 
       - name: Set up gcloud
+        id: gcloud
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         with:
           version: ">= 363.0.0"
@@ -113,3 +131,8 @@ jobs:
       - name: Explain a refused sign-in
         if: failure() && (steps.precheck.outcome == 'failure' || steps.auth.outcome == 'failure')
         run: bash tools/cek-kesehatan/cek-kesehatan.sh --auth-refused produksi
+
+      - name: Explain a failed setup
+        if: failure() && steps.auth.outcome == 'success' && steps.gcloud.outcome == 'failure'
+        run: |
+          echo "## Cek kesehatan produksi: the check did not run, because the step Set up gcloud failed. Send the agent the red step text." >> "$GITHUB_STEP_SUMMARY"
