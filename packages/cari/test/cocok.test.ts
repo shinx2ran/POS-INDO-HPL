@@ -147,6 +147,11 @@ describe("ranking tie-breaks", () => {
   it("fewer unmatched name words first, then name order", () => {
     expect(nama(cari(ix, "putih hpl"))).toEqual(["HPL Putih Doff", "HPL Putih Glossy", "HPL Arsa Putih Doff", "HPL Bintang Putih Doff"]);
   });
+  it("same unmatched count: the name that starts with the typed words first ('putih hpl')", () => {
+    const ix3 = buatIndeks([it_("p", "HPL Postforming Putih 0,6mm", "P1"), it_("q", "HPL Putih Doff 0,8mm", "P2")], { sinonim: [] });
+    expect(nama(cari(ix3, "putih hpl"))).toEqual(["HPL Putih Doff 0,8mm", "HPL Postforming Putih 0,6mm"]);
+    expect(nama(cari(ix3, "hpl ptih"))).toEqual(["HPL Putih Doff 0,8mm", "HPL Postforming Putih 0,6mm"]);
+  });
   it("a favourite beats a recent beats the rest, at the same tier", () => {
     const r = cari(ix, "putih hpl", { favorit: ["d"], terbaru: ["a"] });
     expect(nama(r)).toEqual(["HPL Bintang Putih Doff", "HPL Arsa Putih Doff", "HPL Putih Doff", "HPL Putih Glossy"]);

@@ -38,6 +38,8 @@ export interface ItemCari {
 }
 
 export type Bidang = "nama" | "kode" | "namaLain" | "kodeLain" | "teksTambahan";
+/** Name words looked at by the leading-run tie-break (2 bits of the sort key). */
+const AWAL_NAMA = 3;
 const BIDANG: readonly Bidang[] = ["nama", "kode", "namaLain", "kodeLain", "teksTambahan"];
 
 export const TINGKAT = { KODE: 5, PERSIS: 4, AWALAN: 3, SEBAGIAN: 2, MIRIP: 1 } as const;
@@ -177,6 +179,8 @@ export class IndeksCari<T extends ItemCari> {
   private readonly okurInfo: Uint8Array;
   /** Per item, the word id of the first token of nama, or -1. */
   private readonly kataPertama: Int32Array;
+  /** The first AWAL_NAMA words of each item's name (vocabulary ids, -1 = none), for the leading-run tie-break. */
+  private readonly kataAwalNama: Int32Array;
   private readonly kodeKompak: Map<string, number[]>;
   private readonly peringkatNama: Int32Array;
   private readonly posisi: Map<string, number>;
@@ -209,6 +213,7 @@ export class IndeksCari<T extends ItemCari> {
     const okurKata: number[] = [];
     const okurInfo: number[] = [];
     const kataPertama = new Int32Array(aktif.length).fill(-1);
+    const kataAwalNama = new Int32Array(aktif.length * AWAL_NAMA).fill(-1);
     const kodeKompak = new Map<string, number[]>();
     const posisi = new Map<string, number>();
     const tambahKode = (k: string, i: number): void => {
@@ -222,6 +227,7 @@ export class IndeksCari<T extends ItemCari> {
       posisi.set(x.id, i);
       okurAwal[i] = okurKata.length;
       const sudah = new Set<number>();
+      let nNama = 0;
       const tambah = (w: string, info: number): number => {
         const k = idKata(w);
         const kunci = k * 128 + info;
@@ -244,6 +250,7 @@ export class IndeksCari<T extends ItemCari> {
             const hitung = b === "nama" && tokens[k]!.jenis === "kata" && w.length >= 3 && !SATUAN_UKUR.has(w) ? F_NAMA : 0;
             const kw = tambah(w, bi | primer | kodeF | hitung);
             if (b === "nama" && kataPertama[i] === -1) kataPertama[i] = kw;
+            if (b === "nama" && nNama < AWAL_NAMA) kataAwalNama[i * AWAL_NAMA + nNama++] = kw;
             for (const a of alias) tambah(a, bi | primer | kodeF | F_ALIAS);
           });
           if (kode) tambahKode(kompak(teks), i);
@@ -263,6 +270,7 @@ export class IndeksCari<T extends ItemCari> {
     this.okurKata = Int32Array.from(okurKata);
     this.okurInfo = Uint8Array.from(okurInfo);
     this.kataPertama = kataPertama;
+    this.kataAwalNama = kataAwalNama;
     this.kodeKompak = kodeKompak;
     this.posisi = posisi;
     // Name order for the last tie-breaks: natural order of the normalised name (numbers by value,
@@ -407,10 +415,21 @@ export class IndeksCari<T extends ItemCari> {
       const pertama = this.kataPertama[i]!;
       let awal = 0;
       for (let j = 0; j < m && awal === 0 && pertama >= 0; j++) if (tabel[j]![pertama]! !== 0) awal = 1;
+      // How many words at the start of the name the query covers, without a gap: "putih hpl" covers
+      // 2 of "HPL Putih Doff" but 1 of "HPL Postforming Putih", so the first is the closer name.
+      let lari = 0;
+      for (let r = 0; r < AWAL_NAMA; r++) {
+        const w = this.kataAwalNama[i * AWAL_NAMA + r]!;
+        if (w < 0) break;
+        let kena = false;
+        for (let j = 0; j < m && !kena; j++) kena = tabel[j]![w]! !== 0;
+        if (!kena) break;
+        lari++;
+      }
       const kode = kodeCocok.has(i) ? 1 : 0;
       const pin = fav.has(i) ? 2 : baru.has(i) ? 1 : 0;
       const f = bacaFrekuensi(opsi.frekuensi, this.item[i]!.id);
-      // 1 + 3 + 6 + 5 + 2 + 12 + 1 + 4 + 17 = 51 bits, exact in a double.
+      // 1 + 3 + 6 + 5 + 2 + 12 + 1 + 4 + 2 + 17 = 53 bits, exact in a double.
       let kunci = kode;
       kunci = kunci * 8 + minT;
       kunci = kunci * 64 + Math.min(63, sumT);
@@ -419,6 +438,7 @@ export class IndeksCari<T extends ItemCari> {
       kunci = kunci * 4_096 + f;
       kunci = kunci * 2 + awal;
       kunci = kunci * 16 + (15 - Math.min(15, sisa));
+      kunci = kunci * 4 + lari;
       kunci = kunci * 131_072 + (MAKS_ITEM - this.peringkatNama[i]!);
       kunciCalon[jumlah] = kunci;
       idxCalon[jumlah] = i;
