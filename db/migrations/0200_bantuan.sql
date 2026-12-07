@@ -291,9 +291,8 @@ BEGIN
     v_total := v_total + v_nilai; v_sisa := v_sisa - v_ambil;
   END LOOP;
   IF v_sisa > 0 THEN                                                                -- sold below zero
-    SELECT l.biaya_satuan + l.biaya_tambahan INTO v_biaya FROM lapisan_stok l WHERE l.barang_id = p_barang
-     ORDER BY l.tanggal_masuk DESC, l.dibuat_pada DESC, l.id DESC LIMIT 1;           -- last known cost
-    IF NOT FOUND THEN
+    v_biaya := _biaya_terakhir(p_barang);                                          -- last known cost (4.7)
+    IF v_biaya IS NULL THEN
       v_biaya := 0;
       v_peringatan := v_peringatan || jsonb_build_array(jsonb_build_object('kode', 'BIAYA_TIDAK_DIKETAHUI',
         'pesan', pesan_kode('BIAYA_TIDAK_DIKETAHUI'), 'rincian', jsonb_build_object('barang_id', p_barang, 'kode', v_kode)));
@@ -316,9 +315,82 @@ BEGIN
 END $$;
 
 -- Stock back into layers and the settlement of sales below zero (4.7). Called only from action bodies, under
--- the store lock; layers are locked FOR UPDATE per item in FIFO order (4.3 step 4). Purchases (the only
--- writer that reverses a layer, 4.6 step 5) are not built yet, so the 4.6 "last guard" against returning
--- units into a reversed purchase line's layer has nothing to guard and comes with them.
+-- the store lock; layers are locked FOR UPDATE per item in FIFO order (4.3 step 4). The 4.6 "last guard":
+-- _kembali_ke_lapisan, _balik_terbuka and _selesaikan_stok_minus refuse ATURAN_DILANGGAR {aturan:
+-- 'lapisan_dibalik'} to raise or take from the layer of a reversed purchase line (_balik_pembelian, 0450,
+-- is the only writer that raises such a layer, before emptying it in the same action).
+
+-- Is this layer the layer of a reversed purchase line? (STABLE, no lock; not on the writer's allowlist.)
+CREATE OR REPLACE FUNCTION _lapisan_dibalik(p_lapisan uuid) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM baris_pembelian bp JOIN pembelian r ON r.membalik_pembelian_id = bp.pembelian_id
+                  WHERE bp.lapisan_stok_id = p_lapisan)
+$$;
+
+-- The effective cost of the item's newest layer (used-up layers count) that is not the layer of a reversed
+-- purchase line [rev 3.1, review R-E19], NULL when none (4.7). The provisional cost of an open movement
+-- (_ambil_stok_fifo) and of found goods in a count (4.9). On the writer's allowlist (view SQL): STABLE,
+-- SECURITY INVOKER, read-only, no lock, plain tables only.
+CREATE OR REPLACE FUNCTION _biaya_terakhir(p_barang uuid) RETURNS bigint
+LANGUAGE sql STABLE AS $$
+  SELECT l.biaya_satuan + l.biaya_tambahan FROM lapisan_stok l
+   WHERE l.barang_id = p_barang
+     AND NOT EXISTS (SELECT 1 FROM baris_pembelian bp JOIN pembelian r ON r.membalik_pembelian_id = bp.pembelian_id
+                      WHERE bp.lapisan_stok_id = l.id)
+   ORDER BY l.tanggal_masuk DESC, l.dibuat_pada DESC, l.id DESC LIMIT 1
+$$;
+
+-- A new layer (4.7): qty_masuk = qty_sisa = p_qty, biaya_tambahan 0, tanggal_masuk = ctx.tanggal, the item's
+-- own store. Returns its id.
+CREATE OR REPLACE FUNCTION _buat_lapisan(ctx jsonb, p_barang uuid, p_qty numeric, p_biaya bigint, p_sumber text,
+                                         p_batch uuid DEFAULT NULL) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE v_id uuid := gen_random_uuid();
+BEGIN
+  INSERT INTO lapisan_stok (id, toko_id, barang_id, batch_saldo_awal_id, qty_masuk, qty_sisa, biaya_satuan, biaya_tambahan,
+                            sumber, tanggal_masuk, dibuat_pada)
+  SELECT v_id, b.toko_id, p_barang, p_batch, p_qty, p_qty, p_biaya, 0, p_sumber, (ctx ->> 'tanggal')::date,
+         (ctx ->> 'waktu')::timestamptz
+    FROM barang b WHERE b.id = p_barang;
+  RETURN v_id;
+END $$;
+
+-- The incoming movement of a new layer (4.7): qty = qty_masuk at the layer's cost; references from p_rujukan
+-- (baris_pembelian_id, hasil_opname_id, batch_saldo_awal_id, persetujuan_id, alasan). Returns its id.
+CREATE OR REPLACE FUNCTION _mutasi_masuk(ctx jsonb, p_lapisan uuid, p_jenis text, p_rujukan jsonb) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz; v_l lapisan_stok; v_id uuid := gen_random_uuid();
+  v_r jsonb := coalesce(p_rujukan, '{}'::jsonb);
+BEGIN
+  SELECT * INTO v_l FROM lapisan_stok WHERE id = p_lapisan;
+  INSERT INTO mutasi_stok (id, toko_id, barang_id, lapisan_stok_id, tanggal, waktu, jenis, qty,
+      biaya_satuan, nilai, terbuka, biaya_sementara, nota_id, baris_nota_id, baris_pembelian_id,
+      batch_saldo_awal_id, hasil_opname_id, membalik_mutasi_id, persetujuan_id, alasan, retur_toqoo,
+      dibuat_oleh, permintaan_aksi_id, dibuat_pada)
+  VALUES (v_id, v_l.toko_id, v_l.barang_id, v_l.id, (ctx ->> 'tanggal')::date, v_waktu, p_jenis, v_l.qty_masuk,
+      v_l.biaya_satuan, bagi_bulat(v_l.qty_masuk * 1000 * v_l.biaya_satuan, 1000), false, false, NULL, NULL,
+      _m_uuid_aman(v_r, 'baris_pembelian_id'),
+      _m_uuid_aman(v_r, 'batch_saldo_awal_id'), _m_uuid_aman(v_r, 'hasil_opname_id'), NULL,
+      _m_uuid_aman(v_r, 'persetujuan_id'), v_r ->> 'alasan', false,
+      ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu);
+  RETURN v_id;
+END $$;
+
+-- _buat_lapisan + _mutasi_masuk (adjustment plus, count plus, opening load). The caller then runs
+-- _selesaikan_stok_minus for the item. Returns the layer's id.
+CREATE OR REPLACE FUNCTION _masuk_lapisan(ctx jsonb, p_barang uuid, p_qty numeric, p_biaya bigint, p_jenis text,
+                                          p_rujukan jsonb) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE v_l uuid;
+BEGIN
+  v_l := _buat_lapisan(ctx, p_barang, p_qty, p_biaya,
+           CASE p_jenis WHEN 'saldo_awal' THEN 'saldo_awal' WHEN 'opname' THEN 'opname' WHEN 'pembelian' THEN 'pembelian'
+                        ELSE 'penyesuaian' END,
+           _m_uuid_aman(p_rujukan, 'batch_saldo_awal_id'));
+  PERFORM _mutasi_masuk(ctx, v_l, p_jenis, p_rujukan);
+  RETURN v_l;
+END $$;
 
 -- The effective cost of a layer (3.7): biaya_satuan + biaya_tambahan.
 CREATE OR REPLACE FUNCTION _biaya_lapisan(p_l lapisan_stok) RETURNS bigint
@@ -346,6 +418,9 @@ BEGIN
     PERFORM _tolak('ATURAN_DILANGGAR', jsonb_build_object('aturan', 'kembali_ke_lapisan', 'mutasi_stok_id', p_mutasi.id));
   END IF;
   SELECT * INTO v_l FROM lapisan_stok WHERE id = p_mutasi.lapisan_stok_id FOR UPDATE;
+  IF _lapisan_dibalik(v_l.id) THEN
+    PERFORM _tolak('ATURAN_DILANGGAR', jsonb_build_object('aturan', 'lapisan_dibalik', 'lapisan_stok_id', v_l.id));
+  END IF;
   UPDATE lapisan_stok SET qty_sisa = qty_sisa + v_q WHERE id = v_l.id;
   v_e := _biaya_lapisan(v_l);
   INSERT INTO mutasi_stok (id, toko_id, barang_id, lapisan_stok_id, tanggal, waktu, jenis, qty,
@@ -380,6 +455,9 @@ BEGIN
                 AND NOT EXISTS (SELECT 1 FROM penyelesaian_stok r WHERE r.membalik_penyelesaian_id = p.id)
               ORDER BY l.tanggal_masuk, l.dibuat_pada, l.id, p.dibuat_pada DESC, p.id DESC LOOP
     SELECT * INTO v_l FROM lapisan_stok WHERE id = v_r.lapisan_stok_id FOR UPDATE;
+    IF _lapisan_dibalik(v_l.id) THEN
+      PERFORM _tolak('ATURAN_DILANGGAR', jsonb_build_object('aturan', 'lapisan_dibalik', 'lapisan_stok_id', v_l.id));
+    END IF;
     UPDATE lapisan_stok SET qty_sisa = qty_sisa + v_r.qty WHERE id = v_l.id;
     v_e := _biaya_lapisan(v_l);
     v_hpp := -bagi_bulat(v_r.qty * 1000 * (v_e - p_mutasi.biaya_satuan), 1000);
@@ -420,6 +498,9 @@ BEGIN
     FOR v_l IN SELECT * FROM lapisan_stok WHERE barang_id = p_barang AND qty_sisa > 0
                 ORDER BY tanggal_masuk, dibuat_pada, id FOR UPDATE LOOP
       EXIT WHEN v_sisa = 0;
+      IF _lapisan_dibalik(v_l.id) THEN
+        PERFORM _tolak('ATURAN_DILANGGAR', jsonb_build_object('aturan', 'lapisan_dibalik', 'lapisan_stok_id', v_l.id));
+      END IF;
       v_q := least(v_sisa, v_l.qty_sisa);
       v_e := _biaya_lapisan(v_l);
       v_hpp := bagi_bulat(v_q * 1000 * (v_e - v_m.biaya_satuan), 1000);

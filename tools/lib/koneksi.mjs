@@ -169,6 +169,19 @@ export async function bukaKlienCloud(opsi = {}) {
   const db = opsi.db || DB_EMU;
   if (!instance) throw new Error("--cloud needs the instance (--instance or POS_SQL_INSTANCE, '<project>:asia-southeast2:pos-instance')");
   if (!pengguna) throw new Error("--cloud needs the IAM database user (--pengguna or POS_SQL_USER)");
+  const palsu = process.env.POS_SQL_PALSU_URL;
+  if (palsu) {
+    // [Builder decision] Test hook for tools/uji (rev 3.8): the --cloud path against the LOCAL server, logged in
+    // as a local role named like the IAM user. Only 127.0.0.1 / localhost are accepted, so it can never
+    // send anything elsewhere.
+    const u = new URL(palsu);
+    if (!["127.0.0.1", "localhost"].includes(u.hostname)) throw new Error("POS_SQL_PALSU_URL must point at 127.0.0.1");
+    u.username = encodeURIComponent(pengguna);
+    u.pathname = "/" + encodeURIComponent(process.env.POS_SQL_PALSU_DB || db);
+    const klien = new pg.Client({ connectionString: u.toString(), application_name: "pos-alat" });
+    await klien.connect();
+    return { klien, label: `palsu (local) ${instance}/${db} as ${pengguna}`, tutup: () => klien.end() };
+  }
   const { Connector } = await import("@google-cloud/cloud-sql-connector");
   const connector = new Connector();
   const opsiKlien = await connector.getOptions({

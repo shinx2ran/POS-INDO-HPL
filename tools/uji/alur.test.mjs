@@ -1,0 +1,171 @@
+// Static checks of the GitHub workflows (spec 1.5, 10.2, 11.1; rev 3.8): started only by hand, no long-lived
+// keys or GitHub secrets, actions pinned by commit, practice before production, the 1.5 step order, the
+// production gate, and every shell block parses (bash -n). GitHub itself is not reached.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, it } from "node:test";
+import YAML from "yaml";
+import { idProyek } from "../lib/rilis.mjs";
+import { NAMA_LANGKAH } from "../rilis.mjs";
+import { AKAR } from "./bantu.mjs";
+
+const baca = (n) => YAML.parse(fs.readFileSync(path.join(AKAR, ".github", "workflows", n), "utf8"));
+const teks = (n) => fs.readFileSync(path.join(AKAR, ".github", "workflows", n), "utf8");
+const ALUR = ["rilis.yml", "uji.yml", "periksa.yml"];
+const rilis = baca("rilis.yml");
+const periksa = baca("periksa.yml");
+
+/** The `node tools/rilis.mjs <step>` calls of a job, in order. */
+const langkahJob = (job) =>
+  job.steps.flatMap((s) => [...String(s.run ?? "").matchAll(/node tools\/rilis\.mjs ([a-z-]+)/g)].map((m) => m[1]));
+
+describe("all workflows", () => {
+  for (const n of ALUR) {
+    it(`${n}: started only by hand (or called by rilis.yml); never on push, pull request or a schedule`, () => {
+      const on = baca(n).on;
+      assert.ok(on && typeof on === "object");
+      for (const k of Object.keys(on)) assert.ok(["workflow_dispatch", "workflow_call"].includes(k), `${n} has trigger ${k}`);
+    });
+
+    it(`${n}: no default rights; no GitHub secret, no key file, no stored credential`, () => {
+      assert.deepEqual(baca(n).permissions, {});
+      const t = teks(n);
+      assert.doesNotMatch(t, /\$\{\{\s*secrets\./);
+      assert.doesNotMatch(t, /credentials_json|GCP_SA_KEY|private_key/);
+    });
+
+    it(`${n}: every outside action is pinned to a full commit`, () => {
+      const pakai = [...teks(n).matchAll(/uses:\s*(\S+)/g)].map((m) => m[1]);
+      for (const u of pakai) {
+        if (u.startsWith("./")) continue;
+        assert.match(u, /^[\w-]+\/[\w-]+@[0-9a-f]{40}$/, u);
+      }
+    });
+
+    it(`${n}: every shell block parses (bash -n) and no input is pasted into a script`, () => {
+      const alur = baca(n);
+      for (const [nama, job] of Object.entries(alur.jobs)) {
+        for (const s of job.steps ?? []) {
+          if (!s.run) continue;
+          assert.doesNotMatch(s.run, /\$\{\{\s*(inputs|github\.event)\./, `${n} ${nama} "${s.name}" uses an expression inside run:`);
+          const h = spawnSync("bash", ["-n"], { input: s.run, encoding: "utf8" });
+          assert.equal(h.status, 0, `${n} ${nama} "${s.name}": ${h.stderr}`);
+        }
+      }
+    });
+  }
+
+  it("the same deploy-account sign-in in rilis.yml and periksa.yml, matching .firebaserc", () => {
+    const auth = (alur, job) => alur.jobs[job].steps.find((s) => String(s.uses).startsWith("google-github-actions/auth@")).with;
+    for (const l of ["latihan", "produksi"]) {
+      const a = auth(rilis, l);
+      const b = auth(periksa, l);
+      assert.deepEqual(a, b, l);
+      assert.equal(a.project_id, idProyek(l));
+      assert.equal(a.service_account, `github-deploy@${idProyek(l)}.iam.gserviceaccount.com`);
+      assert.match(a.workload_identity_provider, /^projects\/\d+\/locations\/global\/workloadIdentityPools\/github-actions\/providers\/pos-indo-hpl$/);
+    }
+  });
+});
+
+describe("rilis.yml", () => {
+  it("one release at a time, never cancelled by the next", () => {
+    assert.deepEqual(rilis.concurrency, { group: "rilis", "cancel-in-progress": false });
+  });
+
+  it("jobs: check the request -> tests (no Google access) -> practice -> production only when asked", () => {
+    assert.equal(rilis.jobs.uji.needs, "periksa-awal");
+    assert.equal(rilis.jobs.uji.uses, "./.github/workflows/uji.yml");
+    assert.equal(rilis.jobs.latihan.needs, "uji");
+    assert.equal(rilis.jobs.produksi.needs, "latihan");
+    assert.equal(rilis.jobs.produksi.if, "inputs.tujuan == 'latihan-lalu-produksi'");
+    assert.deepEqual(rilis.on.workflow_dispatch.inputs.tujuan.options, ["latihan", "latihan-lalu-produksi"]);
+    assert.equal(rilis.on.workflow_dispatch.inputs.tujuan.default, "latihan");
+  });
+
+  it("only the two deploy jobs may ask GitHub for a sign-in token", () => {
+    for (const [n, job] of Object.entries(rilis.jobs)) {
+      const p = job.permissions ?? {};
+      assert.equal(p["id-token"] === "write", ["latihan", "produksi"].includes(n), n);
+    }
+    assert.deepEqual(baca("uji.yml").jobs.uji.permissions, { contents: "read" });
+  });
+
+  it("the steps of spec 1.5 in order, the same on practice and production; production checks the hour first", () => {
+    const urutan = ["prasyarat", "pastikan-instance", "migrasi", "siapkan-db", "terapkan", "siapkan-fungsi", "bangun-web", "deploy", "terapkan", "asap"];
+    assert.deepEqual(langkahJob(rilis.jobs.latihan), urutan);
+    assert.deepEqual(langkahJob(rilis.jobs.produksi), ["cek-jam", ...urutan]);
+    for (const l of langkahJob(rilis.jobs.produksi)) assert.ok(NAMA_LANGKAH.includes(l), l);
+  });
+
+  it("production's hour check and the precheck come before the Google sign-in", () => {
+    const s = rilis.jobs.produksi.steps;
+    const i = (f) => s.findIndex(f);
+    const auth = i((x) => String(x.uses).startsWith("google-github-actions/auth@"));
+    assert.ok(i((x) => x.id === "precheck") < auth);
+    assert.ok(i((x) => /rilis\.mjs cek-jam/.test(x.run ?? "")) < auth);
+  });
+
+  it("step 4 runs after a failed deploy too (it repairs), always with --darurat; step 2 gets --darurat only from the input", () => {
+    for (const job of [rilis.jobs.latihan, rilis.jobs.produksi]) {
+      const t = job.steps.filter((s) => /rilis\.mjs terapkan/.test(s.run ?? ""));
+      assert.equal(t.length, 2);
+      assert.equal(t[0].id, "terapkan1");
+      assert.equal(t[1].if, "${{ !cancelled() && steps.terapkan1.outcome == 'success' }}");
+      assert.match(t[1].run, /--darurat/);
+    }
+    const p2 = rilis.jobs.produksi.steps.find((s) => s.id === "terapkan1").run;
+    assert.match(p2, /if \[ "\$DARURAT" = "true" \]; then ARGS\+=\(--darurat\); fi/);
+    assert.equal(rilis.jobs.produksi.env.DARURAT, "${{ inputs.darurat }}");
+  });
+
+  it("the production gate: typed project id, the owner's account, first attempt, default branch (in two places)", () => {
+    const t = teks("rilis.yml");
+    const awal = rilis.jobs["periksa-awal"].steps[0].run;
+    const pre = rilis.jobs.produksi.steps.find((s) => s.id === "precheck").run;
+    for (const r of [awal, pre]) {
+      assert.match(r, /\$KONFIRMASI" != "kasir-toko-ih"/);
+      assert.match(r, /\$RUN_ATTEMPT" != "1"/);
+      assert.match(r, /\$ACTOR_ID" != "6465917"/);
+      assert.match(r, /refs\/heads\/\$DEFAULT_BRANCH/);
+    }
+    assert.match(teks("periksa.yml"), /"\$ACTOR_ID" != "6465917"/, "same owner id as the health check");
+    assert.equal(idProyek("produksi"), "kasir-toko-ih");
+    assert.ok(t.includes("kasir-toko-ih"));
+  });
+
+  it("firebase never gets --force anywhere in the pipeline", () => {
+    assert.doesNotMatch(teks("rilis.yml"), /--force/);
+    assert.doesNotMatch(fs.readFileSync(path.join(AKAR, "tools", "rilis.mjs"), "utf8"), /["']--force["']/);
+  });
+});
+
+describe("uji.yml (spec 10.2: PostgreSQL 16 and 18)", () => {
+  const uji = baca("uji.yml");
+  it("a matrix of PostgreSQL 16 and 18 service containers; the test scripts exist in package.json", () => {
+    assert.deepEqual(uji.jobs.uji.strategy.matrix.pg, ["16", "18"]);
+    assert.equal(uji.jobs.uji.services.postgres.image, "postgres:${{ matrix.pg }}");
+    const skrip = JSON.parse(fs.readFileSync(path.join(AKAR, "package.json"), "utf8")).scripts;
+    for (const s of uji.jobs.uji.steps) {
+      const m = /^npm run ([\w:-]+)$/.exec(String(s.run ?? ""));
+      if (m) assert.ok(skrip[m[1]], `package.json has no script ${m[1]}`);
+    }
+  });
+});
+
+describe("firebase.json for the release", () => {
+  const fb = JSON.parse(fs.readFileSync(path.join(AKAR, "firebase.json"), "utf8"));
+  it("hosting serves web/dist as a single-page app; functions never upload *.local (the emulator's pepper)", () => {
+    assert.equal(fb.hosting.public, "web/dist");
+    assert.deepEqual(fb.hosting.rewrites, [{ source: "**", destination: "/index.html" }]);
+    assert.ok(fb.functions[0].ignore.includes("*.local"));
+    assert.ok(fb.functions[0].ignore.includes("node_modules"));
+    assert.equal(fb.functions[0].runtime, "nodejs24");
+  });
+  it("the emulator settings of spec 1.3 are unchanged", () => {
+    assert.deepEqual(fb.emulators.dataconnect, { host: "127.0.0.1", port: 9399 });
+    assert.equal(fb.emulators.singleProjectMode, true);
+  });
+});

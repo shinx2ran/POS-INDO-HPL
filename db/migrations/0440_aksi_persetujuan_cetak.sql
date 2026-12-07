@@ -134,6 +134,17 @@ BEGIN
     PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'uang_kembali', 'nilai', (v_c ->> 'uang_kembali')::bigint,
       'disetujui', greatest(0, -coalesce(v_m.nilai_selisih, 0))));
   END IF;
+  -- [rev 3.8] the purchase kinds (4.6): the document reversed, the payload a senior entered, the replacement
+  IF v_c ? 'rujukan_id' AND v_m.rujukan_id IS DISTINCT FROM (v_c ->> 'rujukan_id')::uuid THEN
+    PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'rujukan_id', 'nilai', v_c -> 'rujukan_id',
+      'disetujui', v_m.rujukan_id));
+  END IF;
+  IF v_c ? 'muatan' AND (v_c -> 'muatan') IS DISTINCT FROM (v_m.rincian - 'versi' - 'persetujuan_id') THEN
+    PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'muatan'));
+  END IF;
+  IF v_c ? 'pengganti' AND (v_c -> 'pengganti') IS DISTINCT FROM (v_m.rincian -> 'pengganti') THEN
+    PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('kolom', 'pengganti'));
+  END IF;
   INSERT INTO permintaan_persetujuan (id, toko_id, jenis_baris, permintaan_id, kunci_putusan, kunci_pakai, jenis_aksi, nota_id,
       rujukan_id, nilai_banding, nilai_selisih, alasan, rincian, diminta_oleh, kedaluwarsa_pada, keputusan, diputuskan_oleh,
       cara, catatan, permintaan_aksi_id, dibuat_pada)
@@ -243,9 +254,20 @@ END $$;
 --   Taking the cart's total from the cart is safe for the senior limit: a total sent too high only puts the
 --   request before a higher approver. [rev 3.6] It does not bound the concession (each lowers the total);
 --   the figure named in rincian does, at use.
--- [Builder decision] The kinds whose using action is not built yet (nota_kertas, penyesuaian_stok, the
--- purchase, freight and supplier-payment kinds, pajak_surut) are refused PERSETUJUAN_BELUM_DIDUKUNG
--- {jenis_aksi}, so no approval is decided that nothing can use.
+-- [rev 3.8] The purchase kinds (4.6, 4.8):
+--   pembelian, pembagian_ongkir, bayar_supplier (the senior path): asked by kasir_senior (with
+--             toko.pembelian_oleh_senior on, else PERAN_TIDAK_BOLEH {kolom: 'pembelian_oleh_senior'}) or
+--             pemilik; rincian = the payload the senior will send, stored without versi and persetujuan_id
+--             (the use compares the two whole, key 'muatan'); nilai_banding = rincian.total_tampil (pembelian)
+--             or rincian.jumlah;
+--   koreksi_pembelian, batalkan_pembelian, batalkan_pembagian_ongkir, batalkan_pembayaran_supplier: asked by
+--             pemilik only (PERAN_TIDAK_BOLEH {jenis_aksi}); rujukan_id required, the document of this store,
+--             not reversed (the *_TIDAK_DITEMUKAN / *_SUDAH_DIBALIK codes of its action); nilai_banding = its
+--             total (Koreksi: greatest(old total, rincian.pengganti.total_tampil), rincian.pengganti required
+--             and compared whole at use), the freight bill's jumlah, the payment's jumlah.
+-- [Builder decision] The kinds whose using action is not built yet (nota_kertas, penyesuaian_stok,
+-- pajak_surut) are refused PERSETUJUAN_BELUM_DIDUKUNG {jenis_aksi}, so no approval is decided that nothing
+-- can use.
 -- [Builder decision] A Koreksi or Batalkan of a nota that has already ended is refused NOTA_SUDAH_BERAKHIR
 -- here too (the use would refuse it anyway). A blank alasan is ALASAN_WAJIB. No store lock: the row is new
 -- and nothing it reads is changed by it.
@@ -256,14 +278,19 @@ DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_jenis text; v_nota_id uuid; v_alasan text; v_r jsonb; v_n nota; v_k kejadian_nota;
   v_banding bigint; v_selisih bigint; v_tampil bigint; v_id uuid := gen_random_uuid(); v_sampai timestamptz;
+  v_peran text;
 BEGIN
-  PERFORM _cek_pemanggil(ctx);
+  v_peran := _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
   v_jenis := _m_pilihan(m, 'jenis_aksi', true, 'jenis_aksi', ARRAY['koreksi', 'batalkan', 'harga_manual', 'diskon', 'ongkir',
     'tingkat_murah', 'tempo_lewat', 'kas_keluar', 'nota_kertas', 'penyesuaian_stok', 'koreksi_pembelian', 'batalkan_pembelian',
     'batalkan_pembagian_ongkir', 'batalkan_pembayaran_supplier', 'pembelian', 'pembagian_ongkir', 'bayar_supplier', 'pajak_surut']);
-  IF v_jenis NOT IN ('koreksi', 'batalkan', 'harga_manual', 'diskon', 'ongkir', 'tingkat_murah', 'tempo_lewat', 'kas_keluar') THEN
+  IF v_jenis IN ('nota_kertas', 'penyesuaian_stok', 'pajak_surut') THEN
     PERFORM _tolak('PERSETUJUAN_BELUM_DIDUKUNG', jsonb_build_object('jenis_aksi', v_jenis));
+  END IF;
+  IF v_jenis IN ('pembelian', 'pembagian_ongkir', 'bayar_supplier', 'koreksi_pembelian', 'batalkan_pembelian',
+                 'batalkan_pembagian_ongkir', 'batalkan_pembayaran_supplier') THEN
+    RETURN _minta_persetujuan_pembelian(ctx, m, v_peran, v_jenis);
   END IF;
   v_nota_id := _m_uuid(m, 'nota_id', v_jenis IN ('koreksi', 'batalkan'), 'nota_id');
   IF v_jenis = 'kas_keluar' AND v_nota_id IS NOT NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'nota_id')); END IF;
@@ -408,4 +435,75 @@ BEGIN
     'nilai_banding', v_m.nilai_banding));
   RETURN jsonb_build_object('data', jsonb_build_object('putusan', jsonb_build_object('id', v_id, 'permintaan_id', v_pid,
       'keputusan', v_keputusan, 'sendiri', v_sendiri)), 'peringatan', '[]'::jsonb);
+END $$;
+
+-- minta_persetujuan for the purchase kinds [rev 3.8] (see the header of _aksi_minta_persetujuan).
+CREATE OR REPLACE FUNCTION _minta_persetujuan_pembelian(ctx jsonb, m jsonb, p_peran text, p_jenis text) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
+  v_alasan text; v_r jsonb; v_rujukan uuid; v_banding bigint; v_id uuid := gen_random_uuid(); v_sampai timestamptz;
+  v_total bigint; v_dibalik boolean;
+BEGIN
+  IF p_jenis IN ('pembelian', 'pembagian_ongkir', 'bayar_supplier') THEN
+    IF p_peran = 'kasir' THEN
+      PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('jenis_aksi', p_jenis, 'peran', p_peran, 'toko_id', v_toko));
+    END IF;
+    PERFORM _cek_senior_pembelian(ctx, p_peran);
+  ELSIF p_peran <> 'pemilik' THEN
+    PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('jenis_aksi', p_jenis, 'peran', p_peran, 'toko_id', v_toko));
+  END IF;
+  IF _m_jenis(m, 'nota_id') IS NOT NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'nota_id')); END IF;
+  v_alasan := _m_teks(m, 'alasan', false, 'alasan', 200);
+  IF v_alasan IS NULL THEN PERFORM _tolak('ALASAN_WAJIB', jsonb_build_object('kolom', 'alasan')); END IF;
+  IF _m_jenis(m, 'rincian') IS DISTINCT FROM 'object' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'rincian')); END IF;
+  v_r := m -> 'rincian';
+  v_rujukan := _m_uuid(m, 'rujukan_id', p_jenis NOT IN ('pembelian', 'pembagian_ongkir', 'bayar_supplier'), 'rujukan_id');
+  CASE p_jenis
+    WHEN 'pembelian' THEN
+      IF v_rujukan IS NOT NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'rujukan_id')); END IF;
+      v_banding := _m_uang(v_r, 'total_tampil', true, 'rincian.total_tampil', 1, 9000000000000);
+      v_r := v_r - 'versi' - 'persetujuan_id';
+    WHEN 'pembagian_ongkir', 'bayar_supplier' THEN
+      IF v_rujukan IS NOT NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'rujukan_id')); END IF;
+      v_banding := _m_uang(v_r, 'jumlah', true, 'rincian.jumlah', 1, 9000000000000);
+      v_r := v_r - 'versi' - 'persetujuan_id';
+    WHEN 'koreksi_pembelian', 'batalkan_pembelian' THEN
+      SELECT b.total, EXISTS (SELECT 1 FROM pembelian x WHERE x.membalik_pembelian_id = b.id) INTO v_total, v_dibalik
+        FROM pembelian b WHERE b.id = v_rujukan AND b.toko_id = v_toko AND b.jenis = 'pembelian';
+      IF NOT FOUND THEN PERFORM _tolak('PEMBELIAN_TIDAK_DITEMUKAN', jsonb_build_object('pembelian_id', v_rujukan)); END IF;
+      IF v_dibalik THEN PERFORM _tolak('PEMBELIAN_SUDAH_DIBALIK', jsonb_build_object('pembelian_id', v_rujukan)); END IF;
+      v_banding := v_total;
+      IF p_jenis = 'koreksi_pembelian' THEN
+        IF _m_jenis(v_r, 'pengganti') IS DISTINCT FROM 'object' THEN
+          PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'rincian.pengganti'));
+        END IF;
+        v_banding := greatest(v_total, _m_uang(v_r -> 'pengganti', 'total_tampil', true, 'rincian.pengganti.total_tampil', 0, 9000000000000));
+      END IF;
+    WHEN 'batalkan_pembagian_ongkir' THEN
+      SELECT o.jumlah, EXISTS (SELECT 1 FROM pembagian_ongkir x WHERE x.membalik_pembagian_id = o.id) INTO v_total, v_dibalik
+        FROM pembagian_ongkir o WHERE o.id = v_rujukan AND o.toko_id = v_toko AND o.jenis = 'ongkir';
+      IF NOT FOUND THEN PERFORM _tolak('PEMBAGIAN_ONGKIR_TIDAK_DITEMUKAN', jsonb_build_object('pembagian_ongkir_id', v_rujukan)); END IF;
+      IF v_dibalik THEN PERFORM _tolak('PEMBAGIAN_ONGKIR_SUDAH_DIBALIK', jsonb_build_object('pembagian_ongkir_id', v_rujukan)); END IF;
+      v_banding := v_total;
+    ELSE -- batalkan_pembayaran_supplier
+      SELECT p.jumlah, EXISTS (SELECT 1 FROM pembayaran_supplier x WHERE x.membalik_pembayaran_id = p.id) INTO v_total, v_dibalik
+        FROM pembayaran_supplier p WHERE p.id = v_rujukan AND p.toko_id = v_toko AND p.jenis = 'bayar';
+      IF NOT FOUND THEN PERFORM _tolak('PEMBAYARAN_SUPPLIER_TIDAK_DITEMUKAN', jsonb_build_object('pembayaran_supplier_id', v_rujukan)); END IF;
+      IF v_dibalik THEN PERFORM _tolak('PEMBAYARAN_SUPPLIER_SUDAH_DIBALIK', jsonb_build_object('pembayaran_supplier_id', v_rujukan)); END IF;
+      v_banding := v_total;
+  END CASE;
+  v_sampai := v_waktu + interval '30 minutes';
+  INSERT INTO permintaan_persetujuan (id, toko_id, jenis_baris, permintaan_id, kunci_putusan, kunci_pakai, jenis_aksi, nota_id,
+      rujukan_id, nilai_banding, nilai_selisih, alasan, rincian, diminta_oleh, kedaluwarsa_pada, keputusan, diputuskan_oleh,
+      cara, catatan, permintaan_aksi_id, dibuat_pada)
+  VALUES (v_id, v_toko, 'minta', NULL, NULL, NULL, p_jenis, NULL,
+      v_rujukan, v_banding, NULL, v_alasan, v_r, ctx ->> 'uid', v_sampai, NULL, NULL,
+      NULL, NULL, (ctx ->> 'permintaan_id')::uuid, v_waktu);
+  PERFORM _audit(ctx, v_toko, 'permintaan_persetujuan', v_id::text, NULL, jsonb_build_object('jenis_baris', 'minta',
+    'jenis_aksi', p_jenis, 'rujukan_id', v_rujukan, 'nilai_banding', v_banding, 'alasan', v_alasan));
+  RETURN jsonb_build_object('data', jsonb_build_object('permintaan_persetujuan', jsonb_build_object('id', v_id,
+      'jenis_aksi', p_jenis, 'kedaluwarsa_pada', _iso(v_sampai), 'nilai_banding', v_banding, 'nilai_selisih', NULL,
+      'rujukan_id', v_rujukan)),
+    'peringatan', '[]'::jsonb);
 END $$;

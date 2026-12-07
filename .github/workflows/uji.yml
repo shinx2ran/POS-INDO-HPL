@@ -1,0 +1,86 @@
+# Uji (tests): the local test suites on GitHub's machines, with NO Google access (no sign-in, no secrets).
+# Spec 10.2 [rev 3.8]: the db tests run twice, on PostgreSQL 16 and 18 service containers (18 is the version
+# firebase-tools 15.38.1 creates on Cloud SQL). Also run as the first job of every release (rilis.yml).
+# Started only by hand (Actions -> Uji -> Run workflow) or by rilis.yml. It does NOT run on push: the owner
+# may switch that on later by adding "push:" under "on:" (docs/release-guide.md, part 4).
+name: Uji
+run-name: "Uji (${{ github.ref_name }})"
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  uji:
+    name: "tests (PostgreSQL ${{ matrix.pg }})"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ["16", "18"]
+    services:
+      postgres:
+        image: "postgres:${{ matrix.pg }}"
+        env:
+          # A throwaway database inside this job only, reachable only from this runner.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # tools/lib/koneksi.mjs: with POS_PG_URL set, the tools and tests use this server instead of a local one.
+      POS_PG_URL: "postgresql://postgres@127.0.0.1:5432/posdb?sslmode=disable"
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Types
+        run: npm run tipe
+
+      - name: Money arithmetic (hitung)
+        run: npm run test:hitung
+
+      - name: Item search (cari)
+        run: npm run test:cari
+
+      - name: Database and functions (PostgreSQL ${{ matrix.pg }})
+        run: npm run test:db
+
+      - name: Tools and pipeline (terapkan-sql, rilis)
+        run: npm run uji:alat
+
+      - name: Screens (web)
+        if: matrix.pg == '16'
+        run: npm run test:web
+
+      - name: SQL Connect offline compile
+        if: matrix.pg == '16'
+        run: npm run dc:bangun
+
+      - name: Emulators (SQL Connect, Auth, Functions)
+        if: matrix.pg == '16'
+        run: npm run test:emu

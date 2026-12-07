@@ -1,0 +1,403 @@
+// tools/rilis.mjs, the release steps (spec 1.5, 7.3, 11.1; rev 3.8), with fake gcloud and firebase
+// (tools/uji/palsu) and, for the SQL steps' --cloud path, the local server through POS_SQL_PALSU_URL with
+// local roles named like the cloud ones. Nothing reaches Google. Invented data only.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
+import { bukaKlien, gantiDb, hapusDatabase, urlDb } from "../lib/koneksi.mjs";
+import {
+  argsDeploy,
+  argsMigrasi,
+  asapCallable,
+  asapHosting,
+  idProyek,
+  isiEnvFungsi,
+  nama,
+  pilihAppWeb,
+  varWeb,
+} from "../lib/rilis.mjs";
+import { periksaBuildWeb, tolakMulaiRilis } from "../rilis.mjs";
+import { AKAR, folderSementara, jalankanAlat, siapkanServer } from "./bantu.mjs";
+
+const PALSU = path.join(AKAR, "tools", "uji", "palsu");
+const LAT = idProyek("latihan");
+const PROD = idProyek("produksi");
+const N = nama(LAT);
+
+let kerja;
+before(() => {
+  kerja = folderSementara("rilis");
+});
+after(() => {
+  fs.rmSync(kerja, { recursive: true, force: true });
+});
+
+let nomorSkenario = 0;
+/**
+ * Runs one step with the fakes answering by the given rules; returns the result and the calls made.
+ * @param {string[]} args
+ * @param {{ nama: string, cocok: string, jawaban: { keluar?: string, galat?: string, status?: number }[] }[]} aturan
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+function langkah(args, aturan, env = {}) {
+  const skenario = path.join(kerja, `skenario-${++nomorSkenario}.json`);
+  const log = path.join(kerja, `log-${nomorSkenario}.txt`);
+  fs.writeFileSync(skenario, JSON.stringify(aturan));
+  fs.writeFileSync(log, "");
+  const h = jalankanAlat("tools/rilis.mjs", args, {
+    POS_FIREBASE_BIN: path.join(PALSU, "firebase"),
+    POS_GCLOUD_BIN: path.join(PALSU, "gcloud"),
+    FAKE_SKENARIO: skenario,
+    FAKE_LOG: log,
+    GITHUB_ACTIONS: "",
+    GITHUB_STEP_SUMMARY: "",
+    ...env,
+  });
+  const panggilan = fs.readFileSync(log, "utf8").split("\n").filter(Boolean);
+  return { ...h, panggilan };
+}
+
+const g = (cocok, ...jawaban) => ({ nama: "gcloud", cocok, jawaban: jawaban.length ? jawaban : [{}] });
+const f = (cocok, ...jawaban) => ({ nama: "firebase", cocok, jawaban: jawaban.length ? jawaban : [{}] });
+const NOMOR = g("^projects describe .*--format=value\\(projectNumber\\)", { keluar: "438077257381\n" });
+const ikatan = (peran, anggota) => ({ role: peran, members: [anggota] });
+
+describe("names (spec 1.2) and fixed command lines (spec 1.5)", () => {
+  it("project ids come from .firebaserc; the cloud names follow them", () => {
+    assert.equal(LAT, "indo-hpl-pos-latihan");
+    assert.equal(PROD, "kasir-toko-ih");
+    assert.equal(N.instance, "indo-hpl-pos-latihan:asia-southeast2:pos-instance");
+    assert.equal(N.dbDeploy, "github-deploy@indo-hpl-pos-latihan.iam");
+    assert.equal(N.dbFungsi, "pos-fungsi@indo-hpl-pos-latihan.iam");
+    assert.equal(N.urlFungsi("aksiPos"), "https://asia-southeast2-indo-hpl-pos-latihan.cloudfunctions.net/aksiPos");
+    assert.throws(() => idProyek("lokal"), /must be one of/);
+  });
+
+  it("step 1 and step 3 never carry --force, and are non-interactive", () => {
+    assert.deepEqual(argsMigrasi("produksi"), ["dataconnect:sql:migrate", "--project", "produksi", "--non-interactive"]);
+    assert.deepEqual(argsDeploy("produksi"), ["deploy", "--only", "dataconnect,functions,hosting", "--project", "produksi", "--non-interactive"]);
+  });
+
+  it("the functions' environment file holds the instance and route C's IAM user, nothing secret", () => {
+    const t = isiEnvFungsi(LAT);
+    assert.match(t, /^POS_SQL_INSTANCE=indo-hpl-pos-latihan:asia-southeast2:pos-instance$/m);
+    assert.match(t, /^POS_SQL_USER=pos-fungsi@indo-hpl-pos-latihan\.iam$/m);
+    assert.match(t, /^POS_SQL_DB=posdb$/m);
+    assert.doesNotMatch(t, /PEPPER|KEY|PASSWORD|SECRET/i);
+  });
+});
+
+describe("cek-jam: production starts before 06:00 or from 18:00 WIB", () => {
+  const w = (iso) => new Date(iso);
+  it("05:59 allowed, 06:00 and 17:59 refused, 18:00 allowed; darurat and latihan always allowed", () => {
+    assert.equal(tolakMulaiRilis({ lingkungan: "produksi", darurat: false, waktu: w("2026-12-17T22:59:00Z") }), null);
+    assert.match(tolakMulaiRilis({ lingkungan: "produksi", darurat: false, waktu: w("2026-12-17T23:00:00Z") }), /06:xx WIB/);
+    assert.match(tolakMulaiRilis({ lingkungan: "produksi", darurat: false, waktu: w("2026-12-18T10:59:00Z") }), /17:xx WIB/);
+    assert.equal(tolakMulaiRilis({ lingkungan: "produksi", darurat: false, waktu: w("2026-12-18T11:00:00Z") }), null);
+    assert.equal(tolakMulaiRilis({ lingkungan: "produksi", darurat: true, waktu: w("2026-12-18T05:00:00Z") }), null);
+    assert.equal(tolakMulaiRilis({ lingkungan: "latihan", darurat: false, waktu: w("2026-12-18T05:00:00Z") }), null);
+  });
+
+  it("the CLI step refuses at 10:00 WIB and allows with --darurat; it calls nothing", () => {
+    const siang = { POS_WAKTU_UJI: "2026-12-18T03:00:00Z" };
+    const a = langkah(["cek-jam", "--lingkungan", "produksi"], [], siang);
+    assert.equal(a.status, 1);
+    assert.match(a.galat, /10:xx WIB/);
+    const b = langkah(["cek-jam", "--lingkungan", "produksi", "--darurat"], [], siang);
+    assert.equal(b.status, 0, b.semua);
+    assert.deepEqual([...a.panggilan, ...b.panggilan], []);
+  });
+
+  it("an unknown lingkungan is refused before anything runs", () => {
+    const h = langkah(["migrasi", "--lingkungan", "lokal"], []);
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /must be one of latihan, produksi/);
+    assert.deepEqual(h.panggilan, []);
+  });
+});
+
+describe("prasyarat: the owner's one-time grants", () => {
+  const kebijakanLengkap = JSON.stringify({
+    bindings: [
+      ikatan("roles/cloudsql.client", `serviceAccount:${N.emailFungsi}`),
+      ikatan("roles/cloudsql.instanceUser", `serviceAccount:${N.emailFungsi}`),
+      ikatan("roles/firebasedataconnect.dataAdmin", `serviceAccount:${N.emailFungsi}`),
+      ikatan("roles/cloudbuild.builds.builder", "serviceAccount:438077257381-compute@developer.gserviceaccount.com"),
+    ],
+  });
+  const rahasiaBoleh = JSON.stringify({ bindings: [ikatan("roles/secretmanager.secretAccessor", `serviceAccount:${N.emailFungsi}`)] });
+
+  it("all in place: passes, and only reads (describe, list, get-iam-policy)", () => {
+    const h = langkah(["prasyarat", "--lingkungan", "latihan"], [
+      NOMOR,
+      g("^iam service-accounts describe pos-fungsi@indo-hpl-pos-latihan", { keluar: `${N.emailFungsi}\n` }),
+      g("^secrets describe PEPPER_PIN", { keluar: "projects/1/secrets/PEPPER_PIN\n" }),
+      g("^secrets get-iam-policy PEPPER_PIN", { keluar: rahasiaBoleh }),
+      g("^projects get-iam-policy indo-hpl-pos-latihan", { keluar: kebijakanLengkap }),
+    ]);
+    assert.equal(h.status, 0, h.semua);
+    for (const p of h.panggilan) assert.match(p, /^gcloud\t(projects describe|iam service-accounts describe|secrets describe|secrets get-iam-policy|projects get-iam-policy) .* --quiet$/);
+  });
+
+  it("missing account, unreadable secret and a missing build role: fails listing each with the guide's block", () => {
+    const h = langkah(["prasyarat", "--lingkungan", "latihan"], [
+      NOMOR,
+      g("^iam service-accounts describe", { status: 1, galat: "NOT_FOUND" }),
+      g("^secrets describe PEPPER_PIN", { status: 1, galat: "PERMISSION_DENIED" }),
+      g("^projects get-iam-policy", { keluar: JSON.stringify({ bindings: [] }) }),
+    ]);
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /pos-fungsi@indo-hpl-pos-latihan\.iam\.gserviceaccount\.com does not exist .*block 1/);
+    assert.match(h.galat, /secret PEPPER_PIN does not exist, or github-deploy cannot see it/);
+    assert.match(h.galat, /lacks roles\/cloudsql\.client/);
+    assert.match(h.galat, /lacks roles\/cloudbuild\.builds\.builder .*block 2/);
+  });
+
+  it("a secret pos-fungsi may not read is reported (block 4)", () => {
+    const h = langkah(["prasyarat", "--lingkungan", "latihan"], [
+      NOMOR,
+      g("^iam service-accounts describe", { keluar: "x\n" }),
+      g("^secrets describe PEPPER_PIN", { keluar: "x\n" }),
+      g("^secrets get-iam-policy PEPPER_PIN", { keluar: "{}" }),
+      g("^projects get-iam-policy", { keluar: kebijakanLengkap }),
+    ]);
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /may not read secret PEPPER_PIN .*block 4/);
+  });
+});
+
+describe("pastikan-instance and migrasi", () => {
+  const daftar = (state, region = "asia-southeast2") => ({ keluar: JSON.stringify([{ name: "pos-instance", state, region, databaseVersion: "POSTGRES_18" }]) });
+
+  it("first run: no instance -> deploy --only dataconnect creates it -> waits until RUNNABLE", () => {
+    const h = langkah(["pastikan-instance", "--lingkungan", "latihan"], [
+      g("^sql instances list --project=indo-hpl-pos-latihan --filter=name=pos-instance", { keluar: "[]" }, daftar("PENDING_CREATE"), daftar("PENDING_CREATE"), daftar("RUNNABLE")),
+      f("^deploy --only dataconnect --project latihan --non-interactive$"),
+    ], { POS_TUNGGU_JEDA_DETIK: "0" });
+    assert.equal(h.status, 0, h.semua);
+    assert.deepEqual(h.panggilan.filter((p) => p.startsWith("firebase")), ["firebase\tdeploy --only dataconnect --project latihan --non-interactive"]);
+    assert.match(h.keluar, /RUNNABLE in asia-southeast2 \(POSTGRES_18\)/);
+  });
+
+  it("an existing RUNNABLE instance: no deploy at all", () => {
+    const h = langkah(["pastikan-instance", "--lingkungan", "produksi"], [g("^sql instances list --project=kasir-toko-ih", daftar("RUNNABLE"))]);
+    assert.equal(h.status, 0, h.semua);
+    assert.equal(h.panggilan.filter((p) => p.startsWith("firebase")).length, 0);
+  });
+
+  it("an instance outside Jakarta stops the release", () => {
+    const h = langkah(["pastikan-instance", "--lingkungan", "latihan"], [g("^sql instances list", daftar("RUNNABLE", "asia-southeast1"))]);
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /asia-southeast1, not asia-southeast2/);
+  });
+
+  it("still not RUNNABLE after the limit: fails with 'run the release again later'", () => {
+    const h = langkah(["pastikan-instance", "--lingkungan", "latihan"], [g("^sql instances list", daftar("PENDING_CREATE"))], {
+      POS_TUNGGU_JEDA_DETIK: "0",
+      POS_TUNGGU_MAKS_DETIK: "0",
+    });
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /run the release again later/);
+  });
+
+  it("migrasi runs exactly dataconnect:sql:migrate for the alias, and a refusal fails the step", () => {
+    const ok = langkah(["migrasi", "--lingkungan", "produksi"], [f("^dataconnect:sql:migrate --project produksi --non-interactive$")]);
+    assert.equal(ok.status, 0, ok.semua);
+    assert.deepEqual(ok.panggilan, ["firebase\tdataconnect:sql:migrate --project produksi --non-interactive"]);
+    const tolak = langkah(["migrasi", "--lingkungan", "produksi"], [f("^dataconnect:sql:migrate", { status: 1, galat: "potentially destructive changes" })]);
+    assert.equal(tolak.status, 1);
+  });
+});
+
+describe("bangun-web and deploy guards", () => {
+  it("the web app 'kasir' is picked by name; none or two stop the build", () => {
+    const app = (displayName, appId) => ({ displayName, appId, platform: "WEB" });
+    assert.equal(pilihAppWeb({ result: [app("lain", "1:1:web:a"), app("kasir", "1:1:web:b")] }), "1:1:web:b");
+    assert.throws(() => pilihAppWeb({ result: [app("kasir", "x"), app("kasir", "y")] }), /exactly one/);
+    assert.throws(() => pilihAppWeb({ result: [] }), /found 0/);
+  });
+
+  it("the VITE_ variables come from the project's own config; another project's config is refused", () => {
+    const konfig = { result: { sdkConfig: { projectId: LAT, apiKey: "contoh-kunci-web", appId: "1:2:web:3", authDomain: `${LAT}.firebaseapp.com` } } };
+    assert.deepEqual(Object.keys(varWeb(konfig, LAT, "B")), ["VITE_FIREBASE_API_KEY", "VITE_FIREBASE_AUTH_DOMAIN", "VITE_FIREBASE_PROJECT_ID", "VITE_FIREBASE_APP_ID", "VITE_RUTE"]);
+    assert.throws(() => varWeb(konfig, PROD, "B"), /not kasir-toko-ih/);
+    assert.throws(() => varWeb(konfig, LAT, "D"), /--rute/);
+  });
+
+  it("two 'kasir' apps stop bangun-web before any build", () => {
+    const dua = JSON.stringify({ status: "success", result: [{ displayName: "kasir", appId: "a", platform: "WEB" }, { displayName: "kasir", appId: "b", platform: "WEB" }] });
+    const h = langkah(["bangun-web", "--lingkungan", "latihan"], [f("^apps:list WEB --project latihan --json$", { keluar: dua })]);
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /exactly one WEB app named "kasir"/);
+  });
+
+  it("a build must name its own project and not the other one", () => {
+    const dist = path.join(kerja, "dist");
+    fs.mkdirSync(path.join(dist, "assets"), { recursive: true });
+    fs.writeFileSync(path.join(dist, "index.html"), "<div id=\"root\"></div>");
+    fs.writeFileSync(path.join(dist, "assets", "a.js"), `const k={projectId:"${LAT}"};`);
+    periksaBuildWeb(dist, LAT);
+    assert.throws(() => periksaBuildWeb(dist, PROD), /names project indo-hpl-pos-latihan: wrong build for kasir-toko-ih/);
+    fs.writeFileSync(path.join(dist, "assets", "a.js"), "const k={};");
+    assert.throws(() => periksaBuildWeb(dist, LAT), /does not name indo-hpl-pos-latihan/);
+    fs.writeFileSync(path.join(dist, "assets", "a.js"), `const k={projectId:"${LAT}"};`);
+    fs.writeFileSync(path.join(dist, "assets", "b.js"), `const j="${PROD}";`);
+    assert.throws(() => periksaBuildWeb(dist, LAT), /names project kasir-toko-ih/);
+  });
+
+  it("deploy refuses before calling firebase when siapkan-fungsi has not run", () => {
+    const h = langkah(["deploy", "--lingkungan", "latihan"], []);
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /run siapkan-fungsi first/);
+    assert.deepEqual(h.panggilan, []);
+  });
+});
+
+describe("siapkan-fungsi: functions ready for Cloud Build (kontrak as JS, env file)", () => {
+  it("refuses in a developer checkout (it rewrites functions/package.json)", () => {
+    const h = langkah(["siapkan-fungsi", "--lingkungan", "latihan"], []);
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /only on the CI runner/);
+  });
+
+  it("on a copy: builds lib/, compiles kontrak into vendor/, points the dependency at it, writes .env.latihan", async () => {
+    const salinan = path.join(kerja, "salinan");
+    for (const p of ["functions/src", "functions/package.json", "functions/tsconfig.build.json", "packages/kontrak", "tsconfig.base.json", ".firebaserc"]) {
+      fs.cpSync(path.join(AKAR, p), path.join(salinan, p), { recursive: true });
+    }
+    const asli = fs.readFileSync(path.join(AKAR, "functions", "package.json"), "utf8");
+    const h = langkah(["siapkan-fungsi", "--lingkungan", "latihan", "--akar", salinan], []);
+    assert.equal(h.status, 0, h.semua);
+    assert.equal(fs.readFileSync(path.join(AKAR, "functions", "package.json"), "utf8"), asli, "the repository's file is untouched");
+    const pkg = JSON.parse(fs.readFileSync(path.join(salinan, "functions", "package.json"), "utf8"));
+    assert.equal(pkg.dependencies["@pos/kontrak"], "file:vendor/kontrak");
+    assert.ok(fs.existsSync(path.join(salinan, "functions", "lib", "index.js")));
+    const vendor = path.join(salinan, "functions", "vendor", "kontrak");
+    const vpkg = JSON.parse(fs.readFileSync(path.join(vendor, "package.json"), "utf8"));
+    assert.deepEqual(vpkg.exports, { ".": "./index.js" });
+    assert.ok(vpkg.dependencies.zod);
+    assert.equal(fs.readdirSync(vendor).filter((x) => x.endsWith(".ts")).length, 0, "no TypeScript left");
+    const mod = await import(pathToFileURL(path.join(vendor, "index.js")).href);
+    assert.ok(Array.isArray(mod.AKSI_RUTE_C) && mod.AKSI_RUTE_C.length > 0, "the compiled kontrak loads and exports AKSI_RUTE_C");
+    assert.equal(fs.readFileSync(path.join(salinan, "functions", ".env.latihan"), "utf8"), isiEnvFungsi(LAT));
+  });
+});
+
+describe("smoke test, HTTP halves (fake fetch)", () => {
+  const jawab = (status, badan) => async () => new Response(typeof badan === "string" ? badan : JSON.stringify(badan), { status });
+  it("a callable without sign-in: 401 UNAUTHENTICATED passes; Google's 403 page and a 200 fail", async () => {
+    assert.equal(await asapCallable("https://x/aksiPos", jawab(401, { error: { message: "MASUK_DULU", status: "UNAUTHENTICATED" } })), null);
+    assert.match(await asapCallable("https://x/aksiPos", jawab(403, "<html>Forbidden</html>")), /not public to call/);
+    assert.match(await asapCallable("https://x/aksiPos", jawab(200, { result: {} })), /got HTTP 200/);
+    assert.match(await asapCallable("https://x/aksiPos", async () => { throw new Error("ECONNREFUSED"); }), /no answer/);
+  });
+
+  it("hosting: the app page, its manifest and a deep link are served", async () => {
+    const ambil = async (url) => new Response(url.endsWith("manifest.webmanifest") ? '{"name":"POS Kasir"}' : '<div id="root"></div>', { status: 200 });
+    assert.deepEqual(await asapHosting("https://p.web.app", ambil), []);
+    assert.equal((await asapHosting("https://p.web.app", jawab(404, "Not found"))).length, 3);
+  });
+});
+
+describe("the SQL steps' --cloud path, against the local server with cloud-named roles", () => {
+  // Local stand-ins, created here and dropped after: Cloud SQL's admin role, SQL Connect's owner and writer
+  // roles, and the two IAM database users. The database is owned by the owner role, as on Cloud SQL.
+  const ADMIN = "cloudsqlsuperuser";
+  const PEMILIK = "firebaseowner_posdb_public";
+  const PENULIS = "firebasewriter_posdb_public";
+  const DEPLOY = N.dbDeploy;
+  const FUNGSI = N.dbFungsi;
+  const DB = `uji_alat_awan_${process.pid}`;
+  let su;
+  let dibuat = [];
+  const env = () => ({ POS_SQL_PALSU_URL: urlDb("postgres"), POS_SQL_PALSU_DB: DB, POS_WAKTU_UJI: "2026-12-18T13:00:00Z" });
+
+  before(async () => {
+    await siapkanServer();
+    su = await bukaKlien(urlDb("postgres"));
+    const buat = async (r, opsi) => {
+      const ada = await su.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [r]);
+      if (ada.rowCount) return;
+      await su.query(`CREATE ROLE ${su.escapeIdentifier(r)} ${opsi}`);
+      dibuat.push(r);
+    };
+    await buat(ADMIN, "NOLOGIN NOSUPERUSER CREATEROLE");
+    await buat(PEMILIK, "NOLOGIN NOSUPERUSER");
+    await buat(PENULIS, "NOLOGIN NOSUPERUSER");
+    await buat(DEPLOY, "LOGIN NOSUPERUSER");
+    await buat(FUNGSI, "LOGIN NOSUPERUSER");
+    await su.query(`GRANT ${ADMIN} TO ${PEMILIK}`);
+    await su.query(`GRANT ${PEMILIK} TO ${su.escapeIdentifier(DEPLOY)}`);
+    // pos_peran_fungsi already exists on a machine that ran test:db (made by the superuser). In the cloud the
+    // setup step creates it as cloudsqlsuperuser, which PG 16 then gives ADMIN without INHERIT or SET:
+    // the same membership is given here.
+    await su.query(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pos_peran_fungsi') THEN
+      CREATE ROLE pos_peran_fungsi NOLOGIN; END IF; END $$`);
+    await su.query(`GRANT pos_peran_fungsi TO ${ADMIN} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`);
+    await su.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
+    await su.query(`CREATE DATABASE ${DB} OWNER ${PEMILIK}`);
+    const k = await bukaKlien(gantiDb(urlDb("postgres"), DB));
+    await k.query(`SET ROLE ${PEMILIK}`);
+    await k.query(fs.readFileSync(path.join(AKAR, "db", "skema", "skema.sql"), "utf8"));
+    await k.end();
+  });
+  after(async () => {
+    if (!su) return;
+    await hapusDatabase(urlDb("postgres"), DB);
+    await su.query(`REVOKE pos_peran_fungsi FROM ${su.escapeIdentifier(FUNGSI)}`).catch(() => {});
+    if (!dibuat.includes(ADMIN)) await su.query(`REVOKE pos_peran_fungsi FROM ${ADMIN}`).catch(() => {});
+    for (const r of dibuat.reverse()) await su.query(`DROP ROLE IF EXISTS ${su.escapeIdentifier(r)}`).catch(() => {});
+    await su.end();
+  });
+
+  it("siapkan-db: creates the IAM db user when missing, then the group role through cloudsqlsuperuser", () => {
+    const h = langkah(["siapkan-db", "--lingkungan", "latihan"], [
+      NOMOR,
+      g("^sql users list --instance=pos-instance --project=indo-hpl-pos-latihan", { keluar: `${DEPLOY}\npostgres\n` }),
+      g(`^sql users create pos-fungsi@indo-hpl-pos-latihan\\.iam --instance=pos-instance --project=indo-hpl-pos-latihan --type=cloud_iam_service_account`),
+    ], env());
+    assert.equal(h.status, 0, h.semua);
+    assert.match(h.keluar, /palsu \(local\) indo-hpl-pos-latihan:asia-southeast2:pos-instance\/posdb as github-deploy@indo-hpl-pos-latihan\.iam/);
+    assert.match(h.keluar, /pos-fungsi@indo-hpl-pos-latihan\.iam .*pos_peran_fungsi|pos_peran_fungsi to pos-fungsi@indo-hpl-pos-latihan\.iam/);
+    assert.ok(h.panggilan.some((p) => p.startsWith("gcloud\tsql users create")));
+  });
+
+  it("siapkan-db again: the user exists, nothing is created", () => {
+    const h = langkah(["siapkan-db", "--lingkungan", "latihan"], [
+      NOMOR,
+      g("^sql users list", { keluar: `${DEPLOY}\n${FUNGSI}\n` }),
+    ], env());
+    assert.equal(h.status, 0, h.semua);
+    assert.match(h.keluar, /database user pos-fungsi@indo-hpl-pos-latihan\.iam exists/);
+  });
+
+  it("terapkan (steps 2 and 4): terapkan-sql --cloud as github-deploy, SET ROLE firebaseowner_posdb_public, periksa ok; twice", async () => {
+    for (const kali of [1, 2]) {
+      const h = langkah(["terapkan", "--lingkungan", "latihan"], [], env());
+      assert.equal(h.status, 0, `run ${kali}: ${h.semua}`);
+      assert.match(h.keluar, /terapkan-sql\.mjs --cloud --lingkungan latihan --peran firebaseowner_posdb_public --instance indo-hpl-pos-latihan:asia-southeast2:pos-instance --pengguna github-deploy@indo-hpl-pos-latihan\.iam/);
+      assert.match(h.keluar, /periksa_aturan\('latihan'\): ok/);
+    }
+    const k = await bukaKlien(gantiDb(urlDb("postgres"), DB));
+    try {
+      const r = await k.query(
+        `SELECT (SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE proname = 'jalankan_aksi') AS pemilik,
+                has_function_privilege($1, 'jalankan_aksi(text, text, uuid, uuid, jsonb)', 'EXECUTE') AS fungsi,
+                pg_has_role($2, 'pos_peran_fungsi', 'USAGE') AS deploy_c`,
+        [FUNGSI, DEPLOY],
+      );
+      assert.deepEqual(r.rows[0], { pemilik: PEMILIK, fungsi: true, deploy_c: false });
+    } finally {
+      await k.end();
+    }
+  });
+
+  it("terapkan on produksi in store hours is refused unless --darurat (step 4 always passes it)", () => {
+    const siang = { ...env(), POS_WAKTU_UJI: "2026-12-18T03:00:00Z" };
+    const h = langkah(["terapkan", "--lingkungan", "produksi"], [], siang);
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /store hours/);
+  });
+});

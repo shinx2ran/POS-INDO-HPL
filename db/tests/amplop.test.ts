@@ -58,8 +58,8 @@ describe("the answer (4.2)", () => {
     const j = await aksi(penulis, KASIR, CV, "simpan_nota_kertas", { versi: 1 });
     expect(j).toMatchObject({ ok: false, kode: "AKSI_BELUM_TERSEDIA", rincian: { aksi: "simpan_nota_kertas" } });
     // the caller check comes first
-    expect((await aksi(penulis, KASIR, CV, "simpan_supplier", { versi: 1 })).kode).toBe("PERAN_TIDAK_BOLEH");
-    expect((await aksi(penulis, PEMILIK, CV, "simpan_supplier", { versi: 1 })).kode).toBe("AKSI_BELUM_TERSEDIA");
+    expect((await aksi(penulis, KASIR, CV, "mulai_opname", { versi: 1 })).kode).toBe("PERAN_TIDAK_BOLEH");
+    expect((await aksi(penulis, PEMILIK, CV, "mulai_opname", { versi: 1 })).kode).toBe("AKSI_BELUM_TERSEDIA");
   });
 
   it.each([

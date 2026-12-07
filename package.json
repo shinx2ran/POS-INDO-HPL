@@ -32,7 +32,10 @@
     "web:build": "npm run build -w web",
     "web:preview": "npm run preview -w web",
     "test:web": "vitest run --project web",
-    "uji:web": "npm run build -w web -- --mode palsu && node web/e2e/asap.mjs"
+    "uji:web": "npm run build -w web -- --mode palsu && node web/e2e/asap.mjs",
+    "uji:alat": "node --test --test-concurrency=1 \"tools/uji/*.test.mjs\"",
+    "uji:rilis-emu": "node tools/uji/latih-rilis-emu.mjs",
+    "rilis": "node tools/rilis.mjs"
   },
   "devDependencies": {
     "@google-cloud/cloud-sql-connector": "1.13.1",

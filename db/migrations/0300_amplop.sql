@@ -48,6 +48,19 @@ BEGIN
     WHEN 'putuskan_persetujuan'    THEN RETURN _aksi_putuskan_persetujuan(ctx, m);
     WHEN 'koreksi_nota'            THEN RETURN _aksi_koreksi_nota(ctx, m);
     WHEN 'batalkan_nota'           THEN RETURN _aksi_batalkan_nota(ctx, m);
+    WHEN 'simpan_supplier'              THEN RETURN _aksi_simpan_supplier(ctx, m);
+    WHEN 'simpan_syarat_supplier'       THEN RETURN _aksi_simpan_syarat_supplier(ctx, m);
+    WHEN 'impor_supplier'               THEN RETURN _aksi_impor_supplier(ctx, m);
+    WHEN 'simpan_pembelian'             THEN RETURN _aksi_simpan_pembelian(ctx, m);
+    WHEN 'catat_faktur_masukan'         THEN RETURN _aksi_catat_faktur_masukan(ctx, m);
+    WHEN 'koreksi_pembelian'            THEN RETURN _aksi_koreksi_pembelian(ctx, m);
+    WHEN 'batalkan_pembelian'           THEN RETURN _aksi_batalkan_pembelian(ctx, m);
+    WHEN 'simpan_pembagian_ongkir'      THEN RETURN _aksi_simpan_pembagian_ongkir(ctx, m);
+    WHEN 'batalkan_pembagian_ongkir'    THEN RETURN _aksi_batalkan_pembagian_ongkir(ctx, m);
+    WHEN 'kaitkan_kas_pembelian'        THEN RETURN _aksi_kaitkan_kas_pembelian(ctx, m);
+    WHEN 'bayar_supplier'               THEN RETURN _aksi_bayar_supplier(ctx, m);
+    WHEN 'batalkan_pembayaran_supplier' THEN RETURN _aksi_batalkan_pembayaran_supplier(ctx, m);
+    WHEN 'putuskan_ppn_masukan'         THEN RETURN _aksi_putuskan_ppn_masukan(ctx, m);
     WHEN 'buka_tautan_hitung', 'kirim_hitung' THEN
       PERFORM _tolak('AKSI_BELUM_TERSEDIA', jsonb_build_object('aksi', ctx ->> 'aksi'));
     ELSE
@@ -360,3 +373,29 @@ CREATE OR REPLACE FUNCTION koreksi_nota(p_uid text, p_toko uuid, p_kunci uuid, p
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('koreksi_nota', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION batalkan_nota(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('batalkan_nota', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION simpan_supplier(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('simpan_supplier', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION simpan_syarat_supplier(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('simpan_syarat_supplier', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION impor_supplier(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('impor_supplier', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION simpan_pembelian(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('simpan_pembelian', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION catat_faktur_masukan(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('catat_faktur_masukan', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION koreksi_pembelian(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('koreksi_pembelian', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION batalkan_pembelian(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('batalkan_pembelian', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION simpan_pembagian_ongkir(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('simpan_pembagian_ongkir', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION batalkan_pembagian_ongkir(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('batalkan_pembagian_ongkir', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION kaitkan_kas_pembelian(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('kaitkan_kas_pembelian', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION bayar_supplier(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('bayar_supplier', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION batalkan_pembayaran_supplier(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('batalkan_pembayaran_supplier', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION putuskan_ppn_masukan(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('putuskan_ppn_masukan', p_uid, p_toko, p_kunci, p_muatan) $$;

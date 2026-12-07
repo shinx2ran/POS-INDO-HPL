@@ -1,0 +1,278 @@
+# Rilis (release): puts the app on the PRACTICE project, and then, only when asked, on PRODUCTION.
+# Spec 1.5 "Production order" and 11.1, rev 3.8. Owner's guide: docs/release-guide.md.
+#
+# Started only by hand: Actions -> Rilis -> Run workflow. It never runs on push. Pressing Run workflow with
+# "latihan-lalu-produksi" and the production project id typed in is the owner's approval of a production
+# release (GitHub's "required reviewers" are not available for private repositories on GitHub Free, so the
+# gate is: started by the owner's account, first attempt, default branch, project id typed, practice first).
+#
+# Order, per project (practice first; production only after practice passed its smoke test in this run):
+#   tests (uji.yml, no Google access) -> prasyarat -> pastikan-instance (first run only)
+#   -> 1. dataconnect:sql:migrate -> setup step (pos-fungsi db user, pos_peran_fungsi)
+#   -> 2. terapkan-sql -> build functions and web -> 3. firebase deploy -> 4. terapkan-sql -> 5. smoke test
+# Sign-in: workload identity pool "github-actions", provider "pos-indo-hpl", deploy account
+# github-deploy@<project> (job 2, B9 to B11 and C7 to C9). No key file and no GitHub secret is used.
+name: Rilis
+run-name: "Rilis ${{ inputs.tujuan }} (${{ github.ref_name }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      tujuan:
+        description: "Where to: practice only (latihan), or practice and then production"
+        type: choice
+        options:
+          - latihan
+          - latihan-lalu-produksi
+        default: latihan
+      konfirmasi_produksi:
+        description: "Production only: type the production project id to confirm"
+        type: string
+        default: ""
+      darurat:
+        description: "Emergency only: allow a production release during store hours (06:00-18:00 WIB)"
+        type: boolean
+        default: false
+      rute:
+        description: "How the app saves (spec 7.5; B unless the agent says otherwise)"
+        type: choice
+        options:
+          - B
+          - A
+          - A_DML
+          - C
+        default: B
+
+permissions: {}
+
+# One release at a time; a second Run workflow waits instead of cancelling the running one.
+concurrency:
+  group: rilis
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  periksa-awal:
+    name: "check the request"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the inputs (no Google access)
+        env:
+          TUJUAN: ${{ inputs.tujuan }}
+          KONFIRMASI: ${{ inputs.konfirmasi_produksi }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ACTOR_ID: ${{ github.actor_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$TUJUAN" != "latihan-lalu-produksi" ]; then
+            echo "Practice only: nothing to check."
+            exit 0
+          fi
+          if [ "$KONFIRMASI" != "kasir-toko-ih" ]; then
+            echo "::error title=Production not confirmed::Type the production project id in the box 'Production only'. Nothing was released."
+            exit 1
+          fi
+          if [ "$RUN_ATTEMPT" != "1" ] || [ "$ACTOR_ID" != "6465917" ] || [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "::error title=Production refuses this run::Run attempt $RUN_ATTEMPT, started by GitHub account id $ACTOR_ID ($EVENT_NAME). Production accepts only a first attempt started by the owner with Run workflow. Do not press Re-run: press Run workflow again."
+            exit 1
+          fi
+          if [ -z "$DEFAULT_BRANCH" ] || [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error title=Production refuses this run::Started from $REF. Leave \"Use workflow from\" on the default branch and press Run workflow again."
+            exit 1
+          fi
+          echo "Production release requested by the owner from $REF."
+
+  uji:
+    name: "tests"
+    needs: periksa-awal
+    uses: ./.github/workflows/uji.yml
+    permissions:
+      contents: read
+
+  latihan:
+    name: "latihan (indo-hpl-pos-latihan)"
+    needs: uji
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      LINGKUNGAN: latihan
+      RUTE: ${{ inputs.rute }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Sign in to Google
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: indo-hpl-pos-latihan
+          workload_identity_provider: projects/438077257381/locations/global/workloadIdentityPools/github-actions/providers/pos-indo-hpl
+          service_account: github-deploy@indo-hpl-pos-latihan.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          version: ">= 363.0.0"
+
+      - name: "0. One-time setup in place (prasyarat)"
+        run: node tools/rilis.mjs prasyarat --lingkungan "$LINGKUNGAN"
+
+      - name: "0. Database instance (first run creates it)"
+        run: node tools/rilis.mjs pastikan-instance --lingkungan "$LINGKUNGAN"
+
+      - name: "1. Database tables (dataconnect:sql:migrate)"
+        run: node tools/rilis.mjs migrasi --lingkungan "$LINGKUNGAN"
+
+      - name: "1. Setup step (pos-fungsi, pos_peran_fungsi)"
+        run: node tools/rilis.mjs siapkan-db --lingkungan "$LINGKUNGAN"
+
+      - name: "2. Rules and routines (terapkan-sql)"
+        id: terapkan1
+        run: node tools/rilis.mjs terapkan --lingkungan "$LINGKUNGAN"
+
+      - name: "3. Build the functions"
+        run: node tools/rilis.mjs siapkan-fungsi --lingkungan "$LINGKUNGAN"
+
+      - name: "3. Build the app"
+        run: node tools/rilis.mjs bangun-web --lingkungan "$LINGKUNGAN" --rute "$RUTE"
+
+      - name: "3. Deploy (SQL Connect, functions, app)"
+        run: node tools/rilis.mjs deploy --lingkungan "$LINGKUNGAN"
+
+      - name: "4. Rules and routines again (terapkan-sql)"
+        if: ${{ !cancelled() && steps.terapkan1.outcome == 'success' }}
+        run: node tools/rilis.mjs terapkan --lingkungan "$LINGKUNGAN" --darurat
+
+      - name: "5. Smoke test"
+        run: node tools/rilis.mjs asap --lingkungan "$LINGKUNGAN"
+
+      - name: Explain a refused sign-in
+        if: failure() && steps.auth.outcome == 'failure'
+        run: |
+          echo "## Rilis latihan: Google refused the sign-in. Run Cek kesehatan (Actions -> Cek kesehatan) and send the agent its tables." >> "$GITHUB_STEP_SUMMARY"
+
+  produksi:
+    name: "produksi (kasir-toko-ih)"
+    needs: latihan
+    if: inputs.tujuan == 'latihan-lalu-produksi'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      LINGKUNGAN: produksi
+      RUTE: ${{ inputs.rute }}
+      DARURAT: ${{ inputs.darurat }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check this run may sign in to production
+        id: precheck
+        env:
+          KONFIRMASI: ${{ inputs.konfirmasi_produksi }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ACTOR_ID: ${{ github.actor_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$KONFIRMASI" != "kasir-toko-ih" ] || [ "$RUN_ATTEMPT" != "1" ] || [ "$ACTOR_ID" != "6465917" ] \
+             || [ "$EVENT_NAME" != "workflow_dispatch" ] || [ -z "$DEFAULT_BRANCH" ] || [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error title=Production refuses this run::Only a first attempt, started by the owner with Run workflow from the default branch, with the production project id typed in."
+            exit 1
+          fi
+
+      - name: Set up Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Store hours (production starts before 06:00 or from 18:00 WIB)
+        run: |
+          ARGS=()
+          if [ "$DARURAT" = "true" ]; then ARGS+=(--darurat); fi
+          node tools/rilis.mjs cek-jam --lingkungan "$LINGKUNGAN" "${ARGS[@]}"
+
+      - name: Sign in to Google
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: kasir-toko-ih
+          workload_identity_provider: projects/41718680462/locations/global/workloadIdentityPools/github-actions/providers/pos-indo-hpl
+          service_account: github-deploy@kasir-toko-ih.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          version: ">= 363.0.0"
+
+      - name: "0. One-time setup in place (prasyarat)"
+        run: node tools/rilis.mjs prasyarat --lingkungan "$LINGKUNGAN"
+
+      - name: "0. Database instance (first run creates it)"
+        run: node tools/rilis.mjs pastikan-instance --lingkungan "$LINGKUNGAN"
+
+      - name: "1. Database tables (dataconnect:sql:migrate)"
+        run: node tools/rilis.mjs migrasi --lingkungan "$LINGKUNGAN"
+
+      - name: "1. Setup step (pos-fungsi, pos_peran_fungsi)"
+        run: node tools/rilis.mjs siapkan-db --lingkungan "$LINGKUNGAN"
+
+      - name: "2. Rules and routines (terapkan-sql)"
+        id: terapkan1
+        run: |
+          ARGS=()
+          if [ "$DARURAT" = "true" ]; then ARGS+=(--darurat); fi
+          node tools/rilis.mjs terapkan --lingkungan "$LINGKUNGAN" "${ARGS[@]}"
+
+      - name: "3. Build the functions"
+        run: node tools/rilis.mjs siapkan-fungsi --lingkungan "$LINGKUNGAN"
+
+      - name: "3. Build the app"
+        run: node tools/rilis.mjs bangun-web --lingkungan "$LINGKUNGAN" --rute "$RUTE"
+
+      - name: "3. Deploy (SQL Connect, functions, app)"
+        run: node tools/rilis.mjs deploy --lingkungan "$LINGKUNGAN"
+
+      # Always after step 2 succeeded, even if the deploy failed half-way: it restores what the deploy's
+      # reconcile removed. --darurat because refusing it would leave production broken (rev 3.8).
+      - name: "4. Rules and routines again (terapkan-sql)"
+        if: ${{ !cancelled() && steps.terapkan1.outcome == 'success' }}
+        run: node tools/rilis.mjs terapkan --lingkungan "$LINGKUNGAN" --darurat
+
+      - name: "5. Smoke test"
+        run: node tools/rilis.mjs asap --lingkungan "$LINGKUNGAN"
+
+      - name: Explain a refused sign-in
+        if: failure() && (steps.precheck.outcome == 'failure' || steps.auth.outcome == 'failure')
+        run: |
+          echo "## Rilis produksi: production refused this run. Did you press Re-run? Press Run workflow again instead." >> "$GITHUB_STEP_SUMMARY"

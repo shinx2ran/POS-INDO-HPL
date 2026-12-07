@@ -14,6 +14,7 @@
 import { parseArgs } from "node:util";
 import { DB_EMU, adalahSkripUtama, bukaKlien, bukaKlienCloud, samarkan, urlDb } from "./lib/koneksi.mjs";
 import { LINGKUNGAN, terapkanSql } from "./lib/migrasi.mjs";
+import { tolakJamToko, waktuSekarang } from "./lib/rilis.mjs";
 
 const { values: arg } = parseArgs({
   options: {
@@ -28,22 +29,16 @@ const { values: arg } = parseArgs({
   strict: true,
 });
 
-function jamWib(t = new Date()) {
-  return (t.getUTCHours() + 7) % 24; // WIB = UTC+7, no daylight saving
-}
-
 async function utama() {
   const lingkungan = arg.lingkungan ?? (arg.cloud ? undefined : "lokal");
   if (!lingkungan) throw new Error("--cloud needs --lingkungan latihan|produksi");
   if (!LINGKUNGAN.includes(/** @type {any} */ (lingkungan))) throw new Error(`--lingkungan must be one of ${LINGKUNGAN.join(", ")}`);
   if (arg.cloud && lingkungan === "lokal") throw new Error("--cloud with --lingkungan lokal makes no sense");
   if (arg.cloud && arg.url) throw new Error("give either --cloud or --url, not both");
-  if (arg.cloud && lingkungan === "produksi") {
-    const jam = jamWib();
-    if (jam >= 7 && jam < 18 && !arg.darurat) {
-      throw new Error(`it is ${jam}:xx WIB (store hours 07:00-18:00); production migrations run outside store hours, or with --darurat`);
-    }
-  }
+  // Spec 1.5: production runs outside store hours unless --darurat. [rev 3.8] Checked for every run on
+  // produksi (not only --cloud), so the local tests prove the gate with POS_WAKTU_UJI.
+  const tolak = tolakJamToko({ lingkungan, darurat: arg.darurat, waktu: waktuSekarang() });
+  if (tolak) throw new Error(tolak);
 
   let klien, tutup, label;
   if (arg.cloud) {

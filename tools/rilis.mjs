@@ -1,0 +1,481 @@
+#!/usr/bin/env node
+// The release pipeline's steps (spec 1.5 "Production order", 7.3 setup step, 11.1 `rilis.yml`; rev 3.8).
+// .github/workflows/rilis.yml runs one step per workflow step, practice project first, in this order:
+//
+//   cek-jam            produksi only: refuses 06:00-18:00 WIB unless --darurat (a release takes up to an hour)
+//   prasyarat          the owner's one-time Cloud Shell grants are in place (docs/release-guide.md part 1)
+//   pastikan-instance  first run only: `firebase deploy --only dataconnect` creates pos-instance; waits RUNNABLE
+//   migrasi            1. firebase dataconnect:sql:migrate (never --force)
+//   siapkan-db         setup: IAM db user pos-fungsi, role pos_peran_fungsi, grant (7.3, 4.1, decision 169)
+//   terapkan           2. terapkan-sql --cloud --peran firebaseowner_posdb_public (and 4. again after deploy)
+//   siapkan-fungsi     builds functions/lib, vendors @pos/kontrak as JS, writes functions/.env.<alias>
+//   bangun-web         builds web/dist with the project's web app config (job 2 A5 "kasir")
+//   deploy             3. firebase deploy --only dataconnect,functions,hosting (never --force)
+//   asap               5. smoke test: periksa_aturan, route C's login, callables answer UNAUTHENTICATED,
+//                         functions run as pos-fungsi, hosting serves the app
+//
+//   node tools/rilis.mjs <step> --lingkungan latihan|produksi [--darurat] [--rute B]
+//   node tools/rilis.mjs siapkan-db --url <pg url> --login-fungsi <role> [--peran-admin <role>]   (local test)
+//   node tools/rilis.mjs asap --lokal --lingkungan latihan --login-fungsi <role>                 (emulator)
+//
+// gcloud comes from PATH and firebase from node_modules (POS_FIREBASE_BIN overrides both for the tests'
+// fakes, with POS_GCLOUD_BIN). Every command line is printed before it runs; no secret is ever on one.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { setTimeout as tidur } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { AKAR, EMU, PROYEK_EMU, adalahSkripUtama, bukaKlien, bukaKlienCloud, samarkan, urlDb, DB_EMU } from "./lib/koneksi.mjs";
+import {
+  FUNGSI_CALLABLE,
+  INSTANCE,
+  LINGKUNGAN_AWAN,
+  PERAN_ADMIN_CLOUDSQL,
+  PERAN_PEMILIK_AWAN,
+  PERAN_PENULIS_AWAN,
+  RAHASIA_FUNGSI,
+  WILAYAH,
+  akunBuild,
+  argsDeploy,
+  argsMigrasi,
+  asapCallable,
+  asapDb,
+  asapHosting,
+  dbAgenDataConnect,
+  idProyek,
+  isiEnvFungsi,
+  jamWib,
+  nama,
+  pilihAppWeb,
+  siapkanPeranFungsi,
+  varWeb,
+  waktuSekarang,
+} from "./lib/rilis.mjs";
+
+const FIREBASE_JS = path.join(AKAR, "node_modules", "firebase-tools", "lib", "bin", "firebase.js");
+const TSC = path.join(AKAR, "node_modules", "typescript", "bin", "tsc");
+const PANDUAN = "docs/release-guide.md";
+
+/** Roles the build account and the runtime account must hold (docs/notes/gcp-organization-plan.md B8a/C6a). */
+const PERAN_FUNGSI_IAM = ["roles/cloudsql.client", "roles/cloudsql.instanceUser", "roles/firebasedataconnect.dataAdmin"];
+const PERAN_BUILD_IAM = "roles/cloudbuild.builds.builder";
+
+// ---------------------------------------------------------------------------------------------------------
+// Running commands
+
+/**
+ * Runs a program; prints the command line first. Throws on a non-zero exit unless `boleh` is set.
+ * @param {string} program
+ * @param {string[]} args
+ * @param {{ tangkap?: boolean, boleh?: boolean, cwd?: string, env?: NodeJS.ProcessEnv }} [o]
+ */
+function jalankan(program, args, o = {}) {
+  console.log(`$ ${[path.basename(program), ...args].join(" ")}`);
+  const h = spawnSync(program, args, {
+    cwd: o.cwd ?? AKAR,
+    env: o.env ?? process.env,
+    encoding: "utf8",
+    stdio: o.tangkap ? ["ignore", "pipe", "pipe"] : "inherit",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (h.error) throw h.error;
+  if (h.status !== 0 && !o.boleh) {
+    const ekor = o.tangkap ? `\n${(h.stderr || "").trim().split("\n").slice(-15).join("\n")}` : "";
+    throw new Error(`${path.basename(program)} ${args[0] ?? ""} exited with ${h.status}${ekor}`);
+  }
+  return { status: h.status ?? 1, keluar: h.stdout ?? "", galat: h.stderr ?? "" };
+}
+
+/** @param {string[]} args @param {Parameters<typeof jalankan>[2]} [o] */
+function firebase(args, o) {
+  const palsu = process.env.POS_FIREBASE_BIN;
+  return palsu ? jalankan(palsu, args, o) : jalankan(process.execPath, [FIREBASE_JS, ...args], o);
+}
+
+/** @param {string[]} args @param {Parameters<typeof jalankan>[2]} [o] */
+function gcloud(args, o) {
+  return jalankan(process.env.POS_GCLOUD_BIN || "gcloud", [...args, "--quiet"], o);
+}
+
+/** @param {string} teks */
+function json(teks) {
+  try {
+    return JSON.parse(teks);
+  } catch {
+    throw new Error(`expected JSON, got: ${teks.slice(0, 200)}`);
+  }
+}
+
+/** A GitHub Actions annotation when running there, else a plain line. */
+function catatan(jenis, judul, teks) {
+  if (process.env.GITHUB_ACTIONS === "true") console.log(`::${jenis} title=${judul}::${teks.replace(/\n/g, "%0A")}`);
+  else console.log(`${jenis.toUpperCase()}: ${judul}: ${teks}`);
+}
+
+function ringkasan(baris) {
+  const f = process.env.GITHUB_STEP_SUMMARY;
+  if (f) fs.appendFileSync(f, baris + "\n");
+}
+
+function nomorProyek(proyek) {
+  const n = gcloud(["projects", "describe", proyek, "--format=value(projectNumber)"], { tangkap: true }).keluar.trim();
+  if (!/^\d{6,}$/.test(n)) throw new Error(`could not read the project number of ${proyek}`);
+  return n;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Steps
+
+/** Production may start a release only before 06:00 or from 18:00 WIB (rev 3.8, from spec 1.5). */
+export function tolakMulaiRilis({ lingkungan, darurat, waktu }) {
+  if (lingkungan !== "produksi" || darurat) return null;
+  const jam = jamWib(waktu);
+  if (jam >= 6 && jam < 18) {
+    return `it is ${String(jam).padStart(2, "0")}:xx WIB. A production release starts before 06:00 or from 18:00 WIB, so that it ends before the store opens at 07:00 (or tick "darurat").`;
+  }
+  return null;
+}
+
+function langkahCekJam(a) {
+  const tolak = tolakMulaiRilis({ lingkungan: a.lingkungan, darurat: a.darurat, waktu: waktuSekarang() });
+  if (tolak) throw new Error(tolak);
+  console.log(`cek-jam: ${a.lingkungan}${a.darurat ? " (darurat)" : ""}: allowed at ${jamWib(waktuSekarang())}:xx WIB`);
+}
+
+/** The owner's one-time grants (release guide part 1). Fails with every missing item listed. */
+function langkahPrasyarat(a) {
+  const proyek = idProyek(a.lingkungan);
+  const n = nama(proyek);
+  const nomor = nomorProyek(proyek);
+  const kurang = [];
+  const peringatan = [];
+
+  if (gcloud(["iam", "service-accounts", "describe", n.emailFungsi, `--project=${proyek}`, "--format=value(email)"], { tangkap: true, boleh: true }).status !== 0) {
+    kurang.push(`service account ${n.emailFungsi} does not exist (${PANDUAN}, block 1)`);
+  }
+  for (const rahasia of RAHASIA_FUNGSI) {
+    const d = gcloud(["secrets", "describe", rahasia, `--project=${proyek}`, "--format=value(name)"], { tangkap: true, boleh: true });
+    if (d.status !== 0) {
+      kurang.push(`secret ${rahasia} does not exist, or github-deploy cannot see it (roles/secretmanager.viewer) (${PANDUAN}, blocks 3 and 4)`);
+      continue;
+    }
+    const p = gcloud(["secrets", "get-iam-policy", rahasia, `--project=${proyek}`, "--format=json"], { tangkap: true, boleh: true });
+    if (p.status !== 0) {
+      kurang.push(`cannot read who may read secret ${rahasia} (roles/secretmanager.viewer on github-deploy, ${PANDUAN}, block 3)`);
+      continue;
+    }
+    const ikatan = json(p.keluar || "{}").bindings ?? [];
+    const boleh = ikatan.some((b) => b.role === "roles/secretmanager.secretAccessor" && (b.members ?? []).includes(`serviceAccount:${n.emailFungsi}`));
+    if (!boleh) kurang.push(`${n.emailFungsi} may not read secret ${rahasia} (${PANDUAN}, block 4)`);
+  }
+  const kebijakan = gcloud(["projects", "get-iam-policy", proyek, "--format=json"], { tangkap: true, boleh: true });
+  if (kebijakan.status !== 0) {
+    peringatan.push("cannot read the project's role list; the roles of pos-fungsi and of the build account were not checked");
+  } else {
+    const ikatan = json(kebijakan.keluar).bindings ?? [];
+    const punya = (anggota, peran) => ikatan.some((b) => b.role === peran && !b.condition && (b.members ?? []).includes(anggota));
+    for (const peran of PERAN_FUNGSI_IAM) {
+      if (!punya(`serviceAccount:${n.emailFungsi}`, peran)) kurang.push(`${n.emailFungsi} lacks ${peran} (${PANDUAN}, block 1)`);
+    }
+    if (!punya(`serviceAccount:${akunBuild(nomor)}`, PERAN_BUILD_IAM)) {
+      kurang.push(`the build account ${akunBuild(nomor)} lacks ${PERAN_BUILD_IAM} (${PANDUAN}, block 2)`);
+    }
+  }
+  for (const p of peringatan) catatan("warning", "prasyarat", p);
+  if (kurang.length) {
+    ringkasan(`## ${a.lingkungan}: one-time setup missing\n\n${kurang.map((k) => `- ${k}`).join("\n")}`);
+    throw new Error(`one-time setup missing on ${proyek}:\n  - ${kurang.join("\n  - ")}`);
+  }
+  console.log(`prasyarat: ${proyek}: pos-fungsi, its roles, the build account's role and the secrets are in place`);
+}
+
+/** gcloud's view of pos-instance: null when it does not exist. */
+function bacaInstance(proyek) {
+  const h = gcloud(["sql", "instances", "list", `--project=${proyek}`, `--filter=name=${INSTANCE}`, "--format=json(name,state,region,databaseVersion)"], { tangkap: true });
+  const daftar = json(h.keluar.trim() || "[]");
+  return Array.isArray(daftar) && daftar.length ? daftar[0] : null;
+}
+
+async function langkahPastikanInstance(a) {
+  const proyek = idProyek(a.lingkungan);
+  let ins = bacaInstance(proyek);
+  if (!ins) {
+    console.log(`pastikan-instance: ${INSTANCE} does not exist in ${proyek}: the first deploy of dataconnect creates it (spec 0.1 stage 5)`);
+    firebase(["deploy", "--only", "dataconnect", "--project", a.lingkungan, "--non-interactive"]);
+    ringkasan(`- ${a.lingkungan}: Cloud SQL instance ${INSTANCE} created by the first SQL Connect deploy`);
+    ins = bacaInstance(proyek);
+  }
+  if (!ins) throw new Error(`${INSTANCE} still does not exist after the dataconnect deploy`);
+  if (ins.region && ins.region !== WILAYAH) throw new Error(`${INSTANCE} is in ${ins.region}, not ${WILAYAH}: stop and tell the agent`);
+  const maks = Number(process.env.POS_TUNGGU_MAKS_DETIK ?? 2400) * 1000;
+  const jeda = Number(process.env.POS_TUNGGU_JEDA_DETIK ?? 30) * 1000;
+  const awal = Date.now();
+  while (ins?.state !== "RUNNABLE") {
+    if (Date.now() - awal > maks) throw new Error(`${INSTANCE} is ${ins?.state} after ${maks / 60000} minutes; run the release again later`);
+    console.log(`pastikan-instance: ${INSTANCE} is ${ins?.state}; waiting`);
+    await tidur(jeda);
+    ins = bacaInstance(proyek);
+  }
+  console.log(`pastikan-instance: ${INSTANCE} is RUNNABLE in ${ins.region ?? WILAYAH} (${ins.databaseVersion ?? "?"})`);
+}
+
+function langkahMigrasi(a) {
+  idProyek(a.lingkungan);
+  firebase(argsMigrasi(a.lingkungan));
+}
+
+async function bukaAwan(lingkungan) {
+  const n = nama(idProyek(lingkungan));
+  return bukaKlienCloud({ instance: n.instance, pengguna: n.dbDeploy, db: DB_EMU });
+}
+
+async function langkahSiapkanDb(a) {
+  if (a.url) {
+    if (!a["login-fungsi"]) throw new Error("--url needs --login-fungsi <role>");
+    const klien = await bukaKlien(a.url);
+    try {
+      console.log(`siapkan-db: ${samarkan(a.url)}`);
+      await siapkanPeranFungsi(klien, { loginFungsi: a["login-fungsi"], peranAdmin: a["peran-admin"] ?? null, grup: a.grup });
+    } finally {
+      await klien.end();
+    }
+    return;
+  }
+  const proyek = idProyek(a.lingkungan);
+  const n = nama(proyek);
+  const nomor = nomorProyek(proyek);
+  const pengguna = gcloud(["sql", "users", "list", `--instance=${INSTANCE}`, `--project=${proyek}`, "--format=value(name)"], { tangkap: true })
+    .keluar.split("\n").map((s) => s.trim()).filter(Boolean);
+  if (!pengguna.includes(n.dbFungsi)) {
+    gcloud(["sql", "users", "create", n.dbFungsi, `--instance=${INSTANCE}`, `--project=${proyek}`, "--type=cloud_iam_service_account"]);
+  } else {
+    console.log(`siapkan-db: database user ${n.dbFungsi} exists`);
+  }
+  let { klien, tutup, label } = await bukaAwan(a.lingkungan);
+  let terbuka = true;
+  try {
+    console.log(`siapkan-db: ${label}`);
+    const pemilik = await klien.query("SELECT pg_has_role(session_user, $1, 'MEMBER') AS h", [PERAN_PEMILIK_AWAN]);
+    if (!pemilik.rows[0].h) {
+      // firebase-tools grants it at the first migrate (greenfield); this repairs a project set up otherwise.
+      await tutup();
+      terbuka = false;
+      firebase(["dataconnect:sql:grant", "--role", "owner", "--email", n.emailDeploy, "--project", a.lingkungan, "--non-interactive"]);
+      ({ klien, tutup, label } = await bukaAwan(a.lingkungan));
+      terbuka = true;
+    }
+    const hasil = await siapkanPeranFungsi(klien, {
+      loginFungsi: n.dbFungsi,
+      peranAdmin: PERAN_ADMIN_CLOUDSQL,
+      loginLain: [PERAN_PENULIS_AWAN, dbAgenDataConnect(nomor)],
+    });
+    for (const p of hasil.peringatan) catatan("warning", "siapkan-db", p);
+  } finally {
+    if (terbuka) await tutup();
+  }
+}
+
+function langkahTerapkan(a) {
+  const args = [path.join(AKAR, "tools", "terapkan-sql.mjs")];
+  if (a.url) {
+    args.push("--url", a.url, "--lingkungan", a.lingkungan);
+    if (a.peran) args.push("--peran", a.peran);
+  } else {
+    const n = nama(idProyek(a.lingkungan));
+    args.push("--cloud", "--lingkungan", a.lingkungan, "--peran", PERAN_PEMILIK_AWAN, "--instance", n.instance, "--pengguna", n.dbDeploy);
+  }
+  if (a.darurat) args.push("--darurat");
+  jalankan(process.execPath, args);
+}
+
+/**
+ * Prepares functions/ for `firebase deploy` IN THE CHECKOUT IT IS GIVEN (the CI runner's, or a test copy):
+ * Cloud Build installs functions/package.json from npm, where the workspace package @pos/kontrak does
+ * not exist, and Node will not strip types under node_modules. So kontrak is compiled to JS into
+ * functions/vendor/kontrak and the dependency is pointed there (file:). [Builder decision] No repository
+ * file changes: refused outside CI unless --akar names a copy.
+ */
+function langkahSiapkanFungsi(a) {
+  const akar = a.akar ? path.resolve(a.akar) : AKAR;
+  if (!a.akar && process.env.GITHUB_ACTIONS !== "true") {
+    throw new Error("siapkan-fungsi rewrites functions/package.json; it runs only on the CI runner (or with --akar <copy>)");
+  }
+  const proyek = idProyek(a.lingkungan, akar);
+  const fungsi = path.join(akar, "functions");
+  jalankan(process.execPath, [TSC, "-p", path.join(fungsi, "tsconfig.build.json")], { cwd: akar });
+
+  const vendor = path.join(fungsi, "vendor", "kontrak");
+  fs.rmSync(vendor, { recursive: true, force: true });
+  fs.mkdirSync(vendor, { recursive: true });
+  const kontrak = path.join(akar, "packages", "kontrak");
+  const pkgKontrak = json(fs.readFileSync(path.join(kontrak, "package.json"), "utf8"));
+  const tsconfig = path.join(vendor, "tsconfig.vendor.json");
+  fs.writeFileSync(tsconfig, JSON.stringify({
+    extends: path.join(akar, "tsconfig.base.json"),
+    compilerOptions: { noEmit: false, rootDir: path.join(kontrak, "src"), outDir: vendor, declaration: false, sourceMap: false },
+    include: [path.join(kontrak, "src")],
+  }, null, 2));
+  jalankan(process.execPath, [TSC, "-p", tsconfig], { cwd: akar });
+  fs.rmSync(tsconfig);
+  fs.writeFileSync(path.join(vendor, "package.json"), JSON.stringify({
+    name: pkgKontrak.name,
+    version: pkgKontrak.version,
+    private: true,
+    type: "module",
+    exports: { ".": "./index.js" },
+    dependencies: pkgKontrak.dependencies ?? {},
+  }, null, 2) + "\n");
+
+  const berkasPkg = path.join(fungsi, "package.json");
+  const pkg = json(fs.readFileSync(berkasPkg, "utf8"));
+  if (!pkg.dependencies?.[pkgKontrak.name]) throw new Error(`functions/package.json does not depend on ${pkgKontrak.name}`);
+  pkg.dependencies[pkgKontrak.name] = "file:vendor/kontrak";
+  fs.writeFileSync(berkasPkg, JSON.stringify(pkg, null, 2) + "\n");
+
+  fs.writeFileSync(path.join(fungsi, `.env.${a.lingkungan}`), isiEnvFungsi(proyek));
+  console.log(`siapkan-fungsi: functions/lib built, ${pkgKontrak.name} vendored as JS, functions/.env.${a.lingkungan} written for ${proyek}`);
+}
+
+/** Builds web/dist for the project; the config values are passed in the environment and never printed. */
+function langkahBangunWeb(a) {
+  const proyek = idProyek(a.lingkungan);
+  const appId = pilihAppWeb(json(firebase(["apps:list", "WEB", "--project", a.lingkungan, "--json"], { tangkap: true }).keluar));
+  const konfig = json(firebase(["apps:sdkconfig", "WEB", appId, "--project", a.lingkungan, "--json"], { tangkap: true }).keluar);
+  const v = varWeb(konfig, proyek, a.rute ?? "B");
+  console.log(`bangun-web: building for ${proyek} with ${Object.keys(v).join(", ")} (route ${v.VITE_RUTE})`);
+  jalankan("npm", ["run", "build", "-w", "web"], { env: { ...process.env, ...v } });
+  periksaBuildWeb(path.join(AKAR, "web", "dist"), proyek);
+}
+
+/**
+ * The built app must name this project and no other cloud project (a wrong build never reaches production).
+ * @param {string} dist
+ * @param {string} proyek
+ */
+export function periksaBuildWeb(dist, proyek) {
+  if (!fs.existsSync(path.join(dist, "index.html"))) throw new Error(`${dist}/index.html missing: run bangun-web first`);
+  const lain = LINGKUNGAN_AWAN.map((l) => idProyek(l)).filter((p) => p !== proyek);
+  let ada = false;
+  const telusur = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const f = path.join(dir, e.name);
+      if (e.isDirectory()) telusur(f);
+      else if (/\.(js|html)$/.test(e.name)) {
+        const t = fs.readFileSync(f, "utf8");
+        if (t.includes(proyek)) ada = true;
+        for (const p of lain) {
+          if (new RegExp(`["'\`]${p}["'\`]`).test(t)) throw new Error(`${path.relative(dist, f)} names project ${p}: wrong build for ${proyek}`);
+        }
+      }
+    }
+  };
+  telusur(dist);
+  if (!ada) throw new Error(`the build in ${dist} does not name ${proyek}: wrong build`);
+}
+
+function langkahDeploy(a) {
+  const proyek = idProyek(a.lingkungan);
+  const fungsi = path.join(AKAR, "functions");
+  if (!fs.existsSync(path.join(fungsi, `.env.${a.lingkungan}`))) throw new Error(`functions/.env.${a.lingkungan} missing: run siapkan-fungsi first`);
+  if (!fs.existsSync(path.join(fungsi, "vendor", "kontrak", "index.js"))) throw new Error("functions/vendor/kontrak missing: run siapkan-fungsi first");
+  periksaBuildWeb(path.join(AKAR, "web", "dist"), proyek);
+  firebase(argsDeploy(a.lingkungan));
+}
+
+async function langkahAsap(a) {
+  const gagal = [];
+  if (a.lokal) {
+    const url = a.url ?? process.env.POS_PG_URL ?? urlDb(DB_EMU);
+    const klien = await bukaKlien(url);
+    try {
+      gagal.push(...(await asapDb(klien, { lingkungan: a.lingkungan, loginFungsi: a["login-fungsi"] ?? null, grup: a.grup })));
+    } finally {
+      await klien.end();
+    }
+    for (const f of FUNGSI_CALLABLE) {
+      const g = await asapCallable(`http://${process.env.POS_EMU_FUNCTIONS ?? EMU.functions}/${PROYEK_EMU}/${WILAYAH}/${f}`);
+      if (g) gagal.push(g);
+    }
+  } else {
+    const proyek = idProyek(a.lingkungan);
+    const n = nama(proyek);
+    const { klien, tutup } = await bukaAwan(a.lingkungan);
+    try {
+      gagal.push(...(await asapDb(klien, { lingkungan: a.lingkungan, loginFungsi: n.dbFungsi })));
+    } finally {
+      await tutup();
+    }
+    for (const f of FUNGSI_CALLABLE) {
+      const g = await asapCallable(n.urlFungsi(f));
+      if (g) gagal.push(g);
+      const akun = gcloud(["functions", "describe", f, `--region=${WILAYAH}`, `--project=${proyek}`, "--format=value(serviceConfig.serviceAccountEmail)"], { tangkap: true, boleh: true });
+      if (akun.status !== 0) gagal.push(`cannot read function ${f}'s service account`);
+      else if (akun.keluar.trim() !== n.emailFungsi) {
+        gagal.push(`function ${f} runs as ${akun.keluar.trim() || "the default account"}, not ${n.emailFungsi} (functions/src must set serviceAccount "pos-fungsi@")`);
+      }
+    }
+    gagal.push(...(await asapHosting(n.urlHosting)));
+  }
+  if (gagal.length) {
+    ringkasan(`## ${a.lingkungan}: smoke test FAILED\n\n${gagal.map((g) => `- ${g}`).join("\n")}`);
+    throw new Error(`smoke test failed:\n  - ${gagal.join("\n  - ")}`);
+  }
+  ringkasan(`- ${a.lingkungan}: smoke test passed`);
+  console.log(`asap: ${a.lingkungan}: passed`);
+}
+
+// ---------------------------------------------------------------------------------------------------------
+
+const LANGKAH = {
+  "cek-jam": langkahCekJam,
+  prasyarat: langkahPrasyarat,
+  "pastikan-instance": langkahPastikanInstance,
+  migrasi: langkahMigrasi,
+  "siapkan-db": langkahSiapkanDb,
+  terapkan: langkahTerapkan,
+  "siapkan-fungsi": langkahSiapkanFungsi,
+  "bangun-web": langkahBangunWeb,
+  deploy: langkahDeploy,
+  asap: langkahAsap,
+};
+
+/** The step names, for the workflow test (tools/uji/alur.test.mjs). */
+export const NAMA_LANGKAH = Object.keys(LANGKAH);
+
+async function utama(argv) {
+  const { values: a, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    strict: true,
+    options: {
+      lingkungan: { type: "string" },
+      darurat: { type: "boolean", default: false },
+      rute: { type: "string" },
+      url: { type: "string" },
+      peran: { type: "string" },
+      "login-fungsi": { type: "string" },
+      "peran-admin": { type: "string" },
+      grup: { type: "string" },
+      akar: { type: "string" },
+      lokal: { type: "boolean", default: false },
+    },
+  });
+  const langkah = positionals[0];
+  const fn = LANGKAH[/** @type {keyof typeof LANGKAH} */ (langkah)];
+  if (!fn || positionals.length !== 1) throw new Error(`usage: node tools/rilis.mjs <${Object.keys(LANGKAH).join("|")}> --lingkungan latihan|produksi`);
+  const lokalBoleh = (langkah === "siapkan-db" && a.url) || (langkah === "terapkan" && a.url) || (langkah === "asap" && a.lokal);
+  if (!lokalBoleh && !LINGKUNGAN_AWAN.includes(/** @type {any} */ (a.lingkungan))) {
+    throw new Error(`--lingkungan must be one of ${LINGKUNGAN_AWAN.join(", ")}`);
+  }
+  await fn(a);
+}
+
+if (adalahSkripUtama(import.meta.url)) {
+  utama(process.argv.slice(2)).then(
+    () => process.exit(0),
+    (err) => {
+      console.error(`rilis: ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    },
+  );
+}
