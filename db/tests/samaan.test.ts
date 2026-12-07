@@ -5,13 +5,18 @@
 // and one nota key in flight (one nota). The Koreksi/Batalkan/keranjang races come with those actions.
 // Purchases (4.6, 4.7 lock order): a purchase and a nota of the same item, a payment and a purchase reversal on
 // the same bill, simpan_supplier and impor_barang over one Barang K name (both orders), and the two stores
-// answering a supplier's unknown PKP status at once, also under REPEATABLE READ.
+// answering a supplier's unknown PKP status at once, also under REPEATABLE READ. Stock counts (4.9): one link sent
+// twice at once, two recount links of one area, an approval and a sale in both orders, and a 1,500-row send and a
+// 1,000-item approval while two tills save notas.
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DbUji, PERAN_PENULIS_UJI } from "./hitung-bantu.ts";
 import { BRG, CV, KASIR, PEMILIK, SENIOR, SJ, TOKO2, aksi, aksiOk, hitungBaris, isiUji, kunciBaru } from "./isi-uji.ts";
 import { isiStok, muatanNota, simpanNota, sisaStok } from "./jual-bantu.ts";
-import { SUP, W2, beli, jejak, muatanBeli, o1, o2, setuju, siapkanBeli, sisaUtang } from "./beli-bantu.ts";
+import { SUP, W2, barangBaru, beli, jejak, muatanBeli, o1, o2, setuju, siapkanBeli, sisaUtang } from "./beli-bantu.ts";
+import {
+  type BarisKirim, PONSEL2, WIB, batalkan, buatTautanOk, kirim, kirimOk, mulaiOk, pada, setujui, stok, tutup,
+} from "./opname-bantu.ts";
 
 let db: DbUji;
 let k: pg.Client;
@@ -391,4 +396,130 @@ describe("purchases with two writer connections (4.6, 4.7 lock order, 4.8)", () 
     }
   });
   void W2;
+});
+
+describe("stock counts with separate connections (4.9; 10.2 samaan.test.ts)", () => {
+  // [Builder decision] fixed times on 2027-01-20 (_jalankan_aksi_pada, as the purchase races), so three more
+  // connections as the database owner stand in for the counter's phone, the owner and the tills.
+  const T = "2027-01-20";
+  let a: pg.Client;
+  let b: pg.Client;
+  let c: pg.Client;
+  let X = { id: "", sj: "" };
+  let Y = { id: "", sj: "" };
+  let Z = { id: "", sj: "" };
+  const baris = (brg: { id: string; sj: string }, qty: string, jam: string, area = "Gudang"): BarisKirim =>
+    ({ barang_id: brg.id, satuan_jual_id: brg.sj, qty, area, diketik_pada: WIB(jam, T) });
+  const jual = (kl: pg.Client, brg: { id: string; sj: string }, qty: string, jam: string) =>
+    simpanNota(kl, KASIR, CV, { baris: [{ barang_id: brg.id, satuan_jual_id: brg.sj, qty }] }, pada(jam, T));
+  const linkOk = (op: string, m: Record<string, unknown>, jam: string) => buatTautanOk(k, CV, op, m, pada(jam, T));
+  beforeAll(async () => {
+    a = await db.bukaSebagai("postgres");
+    b = await db.bukaSebagai("postgres");
+    c = await db.bukaSebagai("postgres");
+    X = await barangBaru(k, CV);
+    Y = await barangBaru(k, CV);
+    Z = await barangBaru(k, CV);
+    for (const x of [X, Y, Z]) await isiStok(k, CV, x.id, "10", 5000);
+    await aksiOk(k, KASIR, CV, "buka_sesi_kas", { versi: 1, modal_awal: 300000 }, pada("07:00", T));
+  });
+  afterAll(async () => {
+    await tutupSesi();
+  });
+
+  it("one link sent twice at once (two keys): one ok, the other TAUTAN_SUDAH_DIPAKAI, one set of rows", async () => {
+    const op = await mulaiOk(k, CV, { judul: "Opname samaan 1" }, pada("08:00", T));
+    const t = await linkOk(op, {}, "08:05");
+    await a.query("BEGIN");
+    const pertama = await kirim(a, CV, t, [baris(Z, "9", "08:30")], pada("08:31", T));
+    const kedua = kirim(b, CV, t, [baris(Z, "7", "08:30")], pada("08:31", T), { perangkat: PONSEL2 });
+    await tungguMenunggu();
+    await a.query("COMMIT");
+    expect(pertama.ok, pertama.kode).toBe(true);
+    expect(await kedua).toMatchObject({ ok: false, kode: "TAUTAN_SUDAH_DIPAKAI", rincian: null });
+    const r = await k.query("SELECT qty_dasar::text AS q FROM baris_hitung WHERE tautan_hitung_id = $1", [t]);
+    expect(r.rows).toEqual([{ q: "9.000" }]);
+    expect((await batalkan(k, CV, op, pada("08:40", T))).ok).toBe(true);
+  });
+
+  it("two recount links on one area sent at once: only the later-used link's rows count", async () => {
+    const op = await mulaiOk(k, CV, { judul: "Opname samaan 2" }, pada("09:00", T));
+    const t1 = await linkOk(op, { hitung_ulang: true }, "09:01");
+    const t2 = await linkOk(op, { hitung_ulang: true, nama_penghitung: "Penghitung Dua" }, "09:01");
+    await a.query("BEGIN");
+    const pertama = await kirim(a, CV, t1, [baris(Z, "6", "09:10")], pada("09:10", T));
+    const kedua = kirim(b, CV, t2, [baris(Z, "8", "09:11")], pada("09:11", T), { perangkat: PONSEL2 });
+    await tungguMenunggu();
+    await a.query("COMMIT");
+    expect([pertama.ok, (await kedua).ok]).toEqual([true, true]);
+    const r = await k.query("SELECT tautan_hitung_id, qty_dasar::text AS q FROM _baris_hitung_berlaku($1)", [op]);
+    expect(r.rows).toEqual([{ tautan_hitung_id: t2, q: "8.000" }]);
+    expect((await tutup(k, CV, op, pada("09:20", T))).ok).toBe(true);
+    const s = await setujui(k, CV, op, pada("09:21", T));
+    expect(s.data.hasil).toMatchObject([{ barang_id: Z.id, qty_hitung: "8.000", qty_sistem: "10.000", selisih: "-2.000" }]);
+    expect(await stok(k, Z.id)).toBe("8.000");
+  });
+
+  it("approval and a sale of a counted item, both orders: each waits on the store lock and the stock ends the same", async () => {
+    // the approval holds the store lock, the sale waits: count 8 at 10:00 against 10, then the sale of 1
+    const op1 = await mulaiOk(k, CV, { judul: "Opname samaan 3" }, pada("10:00", T));
+    await kirimOk(k, CV, await linkOk(op1, {}, "10:00"), [baris(X, "8", "10:05")], pada("10:06", T));
+    expect((await tutup(k, CV, op1, pada("10:30", T))).ok).toBe(true);
+    await a.query("BEGIN");
+    const s1 = await setujui(a, CV, op1, pada("11:00", T));
+    const j1 = jual(b, X, "1", "11:00");
+    await tungguMenunggu();
+    await a.query("COMMIT");
+    expect(s1.data.hasil).toMatchObject([{ qty_hitung: "8.000", qty_sistem: "10.000", selisih: "-2.000", nilai_selisih: -10000 }]);
+    expect((await j1).ok).toBe(true);
+    // the sale holds the store lock, the approval waits: the same count of Y; the sale after the count time is
+    // not in the comparison
+    const op2 = await mulaiOk(k, CV, { judul: "Opname samaan 4" }, pada("12:00", T));
+    await kirimOk(k, CV, await linkOk(op2, {}, "12:00"), [baris(Y, "8", "12:05")], pada("12:06", T));
+    expect((await tutup(k, CV, op2, pada("12:30", T))).ok).toBe(true);
+    await a.query("BEGIN");
+    const j2 = await jual(a, Y, "1", "13:00");
+    const s2 = setujui(b, CV, op2, pada("13:00", T));
+    await tungguMenunggu();
+    await a.query("COMMIT");
+    expect(j2.ok).toBe(true);
+    expect((await s2).data.hasil).toMatchObject([{ qty_hitung: "8.000", qty_sistem: "10.000", selisih: "-2.000", nilai_selisih: -10000 }]);
+    expect([await stok(k, X.id), await stok(k, Y.id)]).toEqual(["7.000", "7.000"]);
+    expect([await sisaStok(k, X.id), await sisaStok(k, Y.id)]).toEqual(["7.000", "7.000"]);
+  });
+
+  it("a 1,500-row kirim_hitung and a 1,000-item approval while 2 tills run simpan_nota: no SIBUK", async () => {
+    const N = 1000;
+    const kode = (i: number) => `SM-O${String(i).padStart(4, "0")}`;
+    const imp = await aksi(k, PEMILIK, CV, "impor_barang", { versi: 1, batch_impor: "sm-opname",
+      barang: Array.from({ length: N }, (_, i) => ({ baris: i + 2, a: kode(i), b: `Barang Hitung ${i}`, d: "Uji", e: "CV", f: "lembar" })),
+      satuan_harga: Array.from({ length: N }, (_, i) => ({ baris: i + 2, a: kode(i), b: "lembar", c: "1", d: "10000" })) }, pada("14:00", T));
+    expect(imp.ok, `${imp.kode} ${JSON.stringify(imp.rincian)?.slice(0, 300)}`).toBe(true);
+    const r = await k.query<{ id: string; sj: string }>(`SELECT b.id, s.id AS sj FROM barang b JOIN satuan_jual s ON s.barang_id = b.id
+      WHERE b.kode LIKE 'SM-O%' ORDER BY b.kode`);
+    expect(r.rows).toHaveLength(N);
+    const op = await mulaiOk(k, CV, { judul: "Opname samaan besar", area: ["Toko"] }, pada("14:10", T));
+    const t = await linkOk(op, { area: ["Toko"] }, "14:10");
+    // the compact form (dashless ids, a time without milliseconds, a 4-letter area): the envelope measures
+    // jsonb::text, about 173 bytes a row here, so 1,500 rows with dashed ids, milliseconds or a 6-letter area
+    // exceed the 262,144-byte cap (reported as a spec gap: 4.9 assumes about 120 bytes a row)
+    const kirimBaris = [...r.rows, ...r.rows.slice(0, 500)].map((x) => ({ ...baris(x, "1", "14:20", "Toko"),
+      barang_id: x.id.replaceAll("-", ""), satuan_jual_id: x.sj.replaceAll("-", ""), diketik_pada: `${T}T07:20:00Z` }));
+    expect(kirimBaris).toHaveLength(1500);
+    const tills = (jam: string) => [jual(b, Z, "1", jam), jual(c, Z, "1", jam)];
+    const [k1, ...n1] = await Promise.all([kirim(a, CV, t, kirimBaris, pada("14:30", T)), ...tills("14:30")]);
+    expect(k1, k1.kode).toMatchObject({ ok: true, data: { jumlah_baris: 1500 } });
+    expect(n1.map((x) => x.kode)).toEqual(["OK", "OK"]);
+    expect((await tutup(k, CV, op, pada("15:00", T))).ok).toBe(true);
+    const [s, ...n2] = await Promise.all([setujui(a, CV, op, pada("15:30", T)), ...tills("15:30")]);
+    expect(s.ok, s.kode).toBe(true);
+    expect(n2.map((x) => x.kode)).toEqual(["OK", "OK"]);
+    expect(s.data.ringkasan).toMatchObject({ barang_dihitung: N, barang_selisih: N, qty_plus: "1500.000", qty_minus: "0.000" });
+    expect([await stok(k, r.rows[0].id), await stok(k, r.rows[N - 1].id)]).toEqual(["2.000", "1.000"]);
+    expect(await stok(k, Z.id)).toBe("4.000");
+    // the only refusals logged are the tills' first HARGA_BERUBAH (simpanNota asks the total first); no SIBUK
+    const g = await k.query("SELECT kode FROM daftar_galat WHERE waktu BETWEEN $1 AND $2 ORDER BY kode",
+      [WIB("14:00", T), WIB("16:00", T)]);
+    expect(g.rows.map((x) => x.kode)).toEqual(Array(4).fill("HARGA_BERUBAH"));
+  }, 60_000);
 });
