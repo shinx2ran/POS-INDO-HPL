@@ -18,7 +18,15 @@ Barang warning 'Supplier utama not in sheet Supplier', Daftar gets the Ya/Tidak 
 Version 3 review (Sun 6 Dec 2026): an error value in sheet Supplier no longer turns Barang Cek into #N/A (IFERROR);
 Supplier Cek: any NPWP number red, Telepon-only yellow, trimmed CONTOH test, Tempo as text, error values, header-name
 messages; Volume date, example note, two-file and two-send wording on Petunjuk.
+Version 4 of templat-barang and version 3 of templat-pelanggan (Mon 7 Dec 2026), after the owner's note of 7 Dec that
+Toqoo recorded sales only and its receivables report is not up to date: templat-pelanggan gets sheet 'Piutang awal'
+(the owner's own list of unpaid notas, keyed by Kode pelanggan; Daftar gets the Toko and Ya/Belum lists), and
+templat-barang gets sheet 'Utang lama' (the owner's list of the old store's unpaid supplier notas, not loaded until
+consultant question 11 is answered). Both new sheets have a Petunjuk section in plain Indonesian. Nama di Toqoo is now
+described as the key for the practice replay of past Toqoo sales only; the practice-copy date in the customer
+Petunjuk is brought in line with revision 3.
 """
+import datetime
 import math
 import os
 import sys
@@ -39,6 +47,8 @@ LAST_BARANG = 3001      # 3,000 items
 LAST_SATUAN = 4001      # 4,000 selling units
 LAST_PELANGGAN = 1001   # 1,000 customers
 LAST_SUPPLIER = 301     # 300 suppliers
+LAST_UTANG_LAMA = 501   # 500 old supplier notas (templat-barang sheet Utang lama, version 4)
+LAST_PIUTANG = 2001     # 2,000 unpaid customer notas (templat-pelanggan sheet Piutang awal, version 3)
 
 # ---------------------------------------------------------------- styles
 THIN = Side(style="thin", color="808080")
@@ -65,8 +75,8 @@ HEAD_ALIGN = Alignment(wrap_text=True, vertical="center", horizontal="center")
 WRAP_TOP = Alignment(wrap_text=True, vertical="top")
 
 EXAMPLE_NOTE = "CONTOH - hapus"
-VERSION_BARANG = "Template version 3, Sun 6 Dec 2026."
-VERSION_PELANGGAN = "Template version 2, 6 Dec 2026."  # customer file unchanged since version 2
+VERSION_BARANG = "Template version 4, Mon 7 Dec 2026."
+VERSION_PELANGGAN = "Template version 3, Mon 7 Dec 2026."
 
 # First line of both Petunjuk sheets (files from a chat open in Protected View, which does not calculate)
 PROTECTED_VIEW_LINE = (
@@ -96,6 +106,9 @@ SUPPLIER_UTAMA_MSG = "Check: Supplier utama not in sheet Supplier"
 NPWP_NUMBER_MSG = "NPWP stored as a number: retype it as text"
 TEMPO_TEXT_MSG = "Tempo must be a number: retype it"
 SUPPLIER_ERROR_MSG = "Error value (#N/A ...) in this row or in column A: retype it"
+UTANG_ERROR_MSG = "Error value (#N/A ...) in this row or in sheet Supplier: retype it"
+PIUTANG_ERROR_MSG = "Error value (#N/A ...) in this row or in column C or D: retype it"
+BELUM_DICEK_MSG = "Belum dicek dengan pelanggan"
 
 
 def add_name(wb, name, ref):
@@ -177,11 +190,12 @@ def build_data_sheet(ws, cols, last_row, freeze, examples):
             cell.font = FONT_EXAMPLE
 
 
-def add_cek_formatting(ws, cek_col, last_row):
+def add_cek_formatting(ws, cek_col, last_row, reminder="Langganan"):
+    """Red for errors, yellow for 'Check: ...', green OK; a message starting with `reminder` gets no colour."""
     rng = f"{cek_col}2:{cek_col}{last_row}"
     ref = f"${cek_col}2"
     ws.conditional_formatting.add(rng, FormulaRule(
-        formula=[f'AND({ref}<>"",{ref}<>"OK",LEFT({ref},5)<>"Check",LEFT({ref},9)<>"Langganan")'],
+        formula=[f'AND({ref}<>"",{ref}<>"OK",LEFT({ref},5)<>"Check",LEFT({ref},{len(reminder)})<>"{reminder}")'],
         fill=FILL_RED, font=FONT_RED, stopIfTrue=True))
     ws.conditional_formatting.add(rng, FormulaRule(
         formula=[f'LEFT({ref},5)="Check"'], fill=FILL_YELLOW, font=FONT_YELLOW, stopIfTrue=True))

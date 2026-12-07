@@ -15,9 +15,13 @@
 #   --auth-refused  only write the "Google refused the sign-in" explanation (used by the workflow when
 #                   the sign-in step failed) and exit 0.
 #
-# Read-only by construction: every HTTP call goes through api(), which allows GET and, as the only POSTs,
+# Read-only by construction: every HTTP call goes through api(), which allows only plain
+# https://<name>.googleapis.com/<path> URLs (no "#", "@" or spaces), with GET and, as the only POSTs,
 # Resource Manager ":testIamPermissions" and ":getIamPolicy" (both read-only; Google defines them as POST).
 # gcloud is used only for "config get-value account", "auth list" and "auth print-access-token".
+# gcloud itself makes two token-exchange POSTs to get that token (sts.googleapis.com/v1/token and
+# iamcredentials.googleapis.com/...:generateAccessToken); they turn the GitHub sign-in into a Google
+# access token and change nothing in the project.
 # The token is written to a 0600 header file read by curl (-H @file): it is never on a command line
 # and never printed. In GitHub Actions it is also registered with ::add-mask::.
 #
@@ -74,6 +78,7 @@ MUST_NOT=(
   "iam.serviceAccountKeys.create|could make password files"
   "serviceusage.services.enable|could switch services on (owner does that in B6/C4)"
   "firebase.clients.create|could register apps (owner does that in A5)"
+  "secretmanager.versions.access|could read the PIN and link peppers"
 )
 
 # The permission each read of this check needs ("check|permission"); tested so a refused read is explained.
@@ -83,18 +88,45 @@ READ_PERMS=(
   "Services from B6/C4 on|serviceusage.services.list"
   "Firebase added to the project|firebase.projects.get"
   "Web app \"kasir\" registered (A5)|firebase.clients.list"
+  "Web app config readable (for the build)|firebase.clients.get"
   "Email/Password sign-in on (A6)|firebaseauth.configs.get"
   "Deploy account roles = B8/C6 (read from the project's role list)|resourcemanager.projects.getIamPolicy"
   "SQL Connect (Data Connect) service|firebasedataconnect.services.list"
   "Cloud SQL instance|cloudsql.instances.list"
+  "Functions runtime account pos-fungsi|iam.serviceAccounts.get"
 )
 
-# Not checked as PASS/FAIL: permissions the pipeline will probably use later ("permission|for what").
+# The exact permission set "firebase deploy" tests on itself before it deploys hosting, functions and
+# dataconnect, and stops if any is missing (firebase-tools 15.38.1: lib/requirePermissions.js
+# BASE_PERMISSIONS and lib/deploy/index.js TARGET_PERMISSIONS). All are in B8's roles: PASS expected.
+DEPLOY_PREFLIGHT=(
+  firebase.projects.get
+  firebasehosting.sites.update
+  cloudfunctions.functions.list cloudfunctions.functions.create cloudfunctions.functions.get
+  cloudfunctions.functions.update cloudfunctions.functions.delete cloudfunctions.operations.get
+  cloudsql.databases.create cloudsql.databases.update
+  cloudsql.instances.connect cloudsql.instances.create cloudsql.instances.get cloudsql.instances.list
+  cloudsql.instances.update cloudsql.users.create
+  firebasedataconnect.connectors.create firebasedataconnect.connectors.delete
+  firebasedataconnect.connectors.list firebasedataconnect.connectors.update
+  firebasedataconnect.operations.get
+  firebasedataconnect.services.create firebasedataconnect.services.delete
+  firebasedataconnect.services.update firebasedataconnect.services.list
+  firebasedataconnect.schemas.create firebasedataconnect.schemas.delete
+  firebasedataconnect.schemas.list firebasedataconnect.schemas.update
+)
+
+# Permissions the release pipeline will need beyond the deploy preflight ("permission|for what|fix").
+# Any not held is listed in a VISIBLE section "Permissions the release pipeline will need but the deploy
+# account lacks". Secret Manager: firebase-tools reads each function secret's latest version
+# (lib/deploy/functions/validate.js getSecretVersion) and each secret's access list
+# (lib/deploy/functions/ensure.js -> secretManager.checkServiceAgentRole -> getIamPolicy); no B8 role holds these.
 PIPELINE_LATER=(
-  "firebase.clients.get|read the kasir web app's settings for the build"
-  "iam.serviceAccounts.get|look up the functions' runtime account"
-  "cloudbuild.builds.get|follow the functions build"
-  "cloudsql.instances.get|read the database instance"
+  "secretmanager.versions.get|firebase deploy checks each function secret (PEPPER_TAUTAN, PIN pepper) exists|owner grants roles/secretmanager.viewer to github-deploy (B8a/C6a)"
+  "secretmanager.secrets.get|firebase deploy reads each function secret|owner grants roles/secretmanager.viewer to github-deploy (B8a/C6a)"
+  "secretmanager.secrets.getIamPolicy|firebase deploy reads each secret's access list|owner grants roles/secretmanager.viewer to github-deploy, and pre-grants roles/secretmanager.secretAccessor on each pepper to pos-fungsi (B8a/C6a)"
+  "cloudsql.instances.login|terapkan-sql --cloud logs in to the database with IAM (spec 1.5)|tell the agent: expected in roles/cloudsql.admin"
+  "cloudbuild.builds.get|follow the functions build|tell the agent"
 )
 
 # ---- Arguments ------------------------------------------------------------------------------------
@@ -137,7 +169,8 @@ if [ -n "$AUTH_REFUSED" ]; then
   out ""
   out "The step **Sign in to Google** failed, so nothing in this project was read."
   if [ "$AUTH_REFUSED" = "produksi" ]; then
-    out "For production this is expected when the run was a **Re-run**, or was started by someone other than the owner."
+    out "For production this is expected when the run was a **Re-run**, was started by someone other than the owner,"
+    out "or was started from a branch other than the default one (leave \"Use workflow from\" as it is)."
     production_note
   else
     out "For practice, the usual causes are: the pool, provider or deploy account is missing (job 2 B9 to B11),"
@@ -153,12 +186,23 @@ SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 
 umask 077
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
 HDR="$WORK/h"
 
-ROWS=(); REFUSED=(); PERM_ROWS=(); FAILS=0; CANNOT=0; NOTES=0; PASSES=0
-HAVE_TOKEN=0; HTTP=""; HELD_KNOWN=0
+ROWS=(); REFUSED=(); PERM_ROWS=(); GAPS=(); FAILS=0; CANNOT=0; NOTES=0; PASSES=0
+HAVE_TOKEN=0; HTTP=""; HELD_KNOWN=0; MAIN_STARTED=0; RENDERED=0
 declare -A HELD=()
+
+on_exit() { # on any exit: if main() stopped before writing its table, write what it has so far
+  local rc=$?
+  if [ "$MAIN_STARTED" = 1 ] && [ "$RENDERED" = 0 ]; then
+    render_summary "stopped early (exit code $rc): the rows below are the checks that finished. Send the agent the red step text."
+    rc=1
+  fi
+  rm -rf "$WORK"
+  exit "$rc"
+}
+trap on_exit EXIT
+trap 'exit 143' TERM INT
 
 md() { # make a value safe for one markdown table cell
   printf '%s' "$1" | tr '\n\r|' '  /' | cut -c1-300
@@ -180,12 +224,10 @@ row() { # row STATUS CHECK DETAIL
 # ---- The only way this script talks to Google ----------------------------------------------------
 # api METHOD URL [JSON_BODY]: sets HTTP (status code, 000 on network error, "dry" in dry-run) and
 # leaves the response body in $WORK/resp. Refuses (return 3) anything that is not a read.
+API_URL_RE='^https://[a-z0-9-]+(\.[a-z0-9-]+)*\.googleapis\.com/[A-Za-z0-9/._:~%-]*(\?[A-Za-z0-9_.~%=&:-]*)?$'
 api() {
   local method="$1" url="$2" body="${3:-}" path="${2%%\?*}"
-  case "$url" in
-    https://*.googleapis.com/*) ;;
-    *) echo "cek-kesehatan: REFUSED (not a Google API URL): $method $url" >&2; HTTP="refused"; return 3 ;;
-  esac
+  [[ "$url" =~ $API_URL_RE ]] || { echo "cek-kesehatan: REFUSED (not a plain Google API URL): $method" >&2; HTTP="refused"; return 3; }
   case "$method" in
     GET) [ -z "$body" ] || { echo "cek-kesehatan: REFUSED (GET with body)" >&2; HTTP="refused"; return 3; } ;;
     POST)
@@ -200,7 +242,7 @@ api() {
     HTTP="dry"; echo '{}' >"$WORK/resp"; return 0
   fi
   if [ "$HAVE_TOKEN" != 1 ]; then HTTP="notoken"; echo '{}' >"$WORK/resp"; return 0; fi
-  local args=(-sS -m 30 -X "$method" -H "@$HDR" -o "$WORK/resp" -w '%{http_code}')
+  local args=(-sS --connect-timeout 10 -m 20 -X "$method" -H "@$HDR" -o "$WORK/resp" -w '%{http_code}')
   if [ -n "$body" ]; then
     printf '%s' "$body" >"$WORK/body"
     args+=(-H "Content-Type: application/json" --data-binary "@$WORK/body")
@@ -209,6 +251,9 @@ api() {
   HTTP="$(curl "${args[@]}" "$url" 2>"$WORK/curlerr")" || HTTP="000"
   [ -n "$HTTP" ] || HTTP="000"
   [ -s "$WORK/resp" ] || echo '{}' >"$WORK/resp"
+  if [[ "$HTTP" == 2?? ]] && ! jq -e 'type == "object"' "$WORK/resp" >/dev/null 2>&1; then
+    printf 'the reply was not JSON (a proxy page or a cut-off reply)' >"$WORK/curlerr"; HTTP="badjson"
+  fi
   return 0
 }
 
@@ -216,6 +261,7 @@ j() { jq -r "$@" "$WORK/resp" 2>/dev/null; }
 
 err_text() { # short reason from a Google error body
   if [ "$HTTP" = "000" ]; then printf 'network error: %s' "$(head -c 150 "$WORK/curlerr" 2>/dev/null)"; return; fi
+  if [ "$HTTP" = "badjson" ]; then printf 'HTTP 200 but %s' "$(head -c 150 "$WORK/curlerr" 2>/dev/null)"; return; fi
   if [ "$HTTP" = "notoken" ]; then printf 'no access token (see the Signed in row)'; return; fi
   local status reason msg
   status="$(j '.error.status // empty')"
@@ -227,13 +273,22 @@ err_text() { # short reason from a Google error body
 err_reason() { j '[.error.details[]? | .reason? // empty] | first // empty'; }
 
 cannot() { # cannot CHECK PERMISSION : records a refused read
-  local check="$1" perm="$2" why reason
-  why="$(err_text)"; reason="$(err_reason)"
+  local check="$1" perm="$2" why reason status
+  why="$(err_text)"; reason="$(err_reason)"; status="$(j '.error.status // empty')"
   if [ "$HTTP" = "403" ] && [ "$reason" = "SERVICE_DISABLED" ]; then
     row CANNOT-READ "$check" "the API is switched off in this project (B6/C4): $why"
-  elif [ "$HTTP" = "403" ] || [ "$HTTP" = "401" ]; then
-    row CANNOT-READ "$check" "$why"
-    REFUSED+=("| $(md "$check") | \`$perm\` | $(md "$why") |")
+  elif [ "$HTTP" = "403" ] && [ "$status" = "PERMISSION_DENIED" ] && { [ -z "$reason" ] || [ "$reason" = "IAM_PERMISSION_DENIED" ]; }; then
+    if [ "${HELD[$perm]:-}" = 1 ]; then
+      # The permission test says the account holds what we think this read needs: our guess is wrong.
+      row CANNOT-READ "$check" "refused although \`$perm\` is held: this read needs something else; tell the agent. $why"
+    else
+      row CANNOT-READ "$check" "$why"
+      REFUSED+=("| $(md "$check") | \`$perm\` | $(md "$why") |")
+    fi
+  elif [ "$HTTP" = "403" ]; then
+    row CANNOT-READ "$check" "not a missing role: ${reason:-${status:-?}}. $why"
+  elif [ "$HTTP" = "401" ]; then
+    row CANNOT-READ "$check" "sign-in problem (HTTP 401), not a missing role: $why"
   else
     row CANNOT-READ "$check" "$why"
   fi
@@ -253,7 +308,7 @@ check_identity() {
     acct="$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null </dev/null | head -n 1 | tr -d '[:space:]')"
   fi
   local token
-  token="$(gcloud auth print-access-token 2>/dev/null </dev/null | tr -d '[:space:]')"
+  token="$(gcloud auth print-access-token 2>"$WORK/gerr" </dev/null | tr -d '[:space:]')"
   if [ -n "$token" ]; then
     if [ "${GITHUB_ACTIONS:-}" = "true" ]; then echo "::add-mask::$token"; fi
     {
@@ -264,7 +319,10 @@ check_identity() {
   fi
   token=""
   if [ "$HAVE_TOKEN" != 1 ]; then
-    row FAIL "Signed in as" "gcloud gave no access token, so nothing below could be read"
+    # Only fixed keywords are taken from gcloud's error text (never the text itself).
+    local why
+    why="$(grep -oE 'PERMISSION_DENIED|iam\.serviceAccounts\.getAccessToken|SERVICE_DISABLED|UNAUTHENTICATED|invalid_grant|unauthorized_client|IAM Service Account Credentials API|Security Token Service API|[Pp]ermission denied|has not been used|is disabled' "$WORK/gerr" 2>/dev/null | sort -u | head -n 5 | tr '\n' ' ')"
+    row FAIL "Signed in as" "Google issued no access token for $SA_EMAIL (${why:-gcloud gave no reason}), so nothing below could be read. Usually: the B11/C9 permission (roles/iam.workloadIdentityUser for the pool) is missing, or the IAM Credentials / STS services are off (B6/C4). Send the agent the log of the step \"Read the project\"."
   elif [ "$LOCAL" = 1 ]; then
     if [ "$acct" = "$SA_EMAIL" ]; then row PASS "Signed in as" "$acct (local run)"
     else row NOTE "Signed in as" "local run with your own sign-in (account name not shown); the deploy account's rights are only tested in GitHub"; fi
@@ -304,16 +362,16 @@ check_billing() {
 check_services() {
   local c="Services from B6/C4 on" p="serviceusage.services.list"
   local base="https://serviceusage.googleapis.com/v1/projects/${PROJECT_NUMBER}/services?filter=state%3AENABLED&pageSize=200"
-  local token="" page=0 on=""
+  local page_token="" page=0 on=""
   while :; do
-    api GET "${base}${token:+&pageToken=$token}"
+    api GET "${base}${page_token:+&pageToken=$page_token}"
     [ "$HTTP" = dry ] && { dry_row "$c" "$p"; return; }
     [ "$HTTP" = 200 ] || { cannot "$c" "$p"; return; }
     on+=" $(j '[.services[]?.config.name // empty] | join(" ")')"
-    token="$(j '.nextPageToken // empty')"
+    page_token="$(j '.nextPageToken // empty')"
     page=$((page + 1))
-    [ -n "$token" ] && [ "$page" -lt 10 ] || break
-    [[ "$token" =~ ^[A-Za-z0-9_=-]+$ ]] || break
+    [ -n "$page_token" ] && [ "$page" -lt 10 ] || break
+    [[ "$page_token" =~ ^[A-Za-z0-9_=-]+$ ]] || break
   done
   local s off=() n=0
   for s in "${SERVICES[@]}"; do
@@ -329,7 +387,8 @@ check_firebase() {
   [ "$HTTP" = dry ] && { dry_row "$c" "$p"; return; }
   [ "$HTTP" = 200 ] || { cannot "$c" "$p"; return; }
   local state; state="$(j '.state // empty')"
-  if [ "$state" = "ACTIVE" ] || [ -z "$state" ]; then row PASS "$c" "$(j '.displayName // ""') ${state}"
+  if [ "$state" = "ACTIVE" ] || { [ -z "$state" ] && [ "$(j '.projectNumber // empty')" = "$PROJECT_NUMBER" ]; }; then
+    row PASS "$c" "$(j '.displayName // ""') ${state}"
   else row FAIL "$c" "Firebase project state $state"; fi
 }
 
@@ -342,10 +401,23 @@ check_webapp() {
   n="$(jq -r --arg n "$WEB_APP_NAME" '[.apps[]? | select(.displayName == $n and ((.state // "ACTIVE") == "ACTIVE"))] | length' "$WORK/resp")"
   all="$(j '[.apps[]?] | length')"
   case "$n" in
-    1) row PASS "$c" "one web app named $WEB_APP_NAME ($all web app(s) in total)" ;;
+    1) row PASS "$c" "one web app named $WEB_APP_NAME ($all web app(s) in total)"
+       check_webapp_config "$(jq -r --arg n "$WEB_APP_NAME" '[.apps[]? | select(.displayName == $n and ((.state // "ACTIVE") == "ACTIVE"))][0].appId // empty' "$WORK/resp")" ;;
     0) row FAIL "$c" "no web app named $WEB_APP_NAME ($all web app(s) in total): do job 2 step A5" ;;
     *) row FAIL "$c" "$n web apps named $WEB_APP_NAME: A5 said not to add a second one. Remove nothing; tell the agent" ;;
   esac
+}
+
+check_webapp_config() { # the build reads this config (firebase apps:sdkconfig); nothing of it is printed
+  local app="$1" c="Web app config readable (for the build)" p="firebase.clients.get"
+  if ! [[ "$app" =~ ^1:[0-9]+:web:[0-9a-f]+$ ]]; then row FAIL "$c" "the kasir web app has no usable app id; tell the agent"; return; fi
+  api GET "https://firebase.googleapis.com/v1beta1/projects/${PROJECT_ID}/webApps/${app}/config"
+  [ "$HTTP" = 200 ] || { cannot "$c" "$p"; return; }
+  if [ "$(j '.projectId // empty')" = "$PROJECT_ID" ] && [ "$(j '.appId // empty')" = "$app" ] && [ -n "$(j '.apiKey // empty')" ]; then
+    row PASS "$c" "project id, app id and web key present (values not shown)"
+  else
+    row FAIL "$c" "the config is incomplete (project id, app id or web key missing); tell the agent"
+  fi
 }
 
 check_email() {
@@ -371,7 +443,7 @@ check_email() {
 check_permissions() { # testIamPermissions: fills HELD[]
   local perms=() e
   for e in "${ROLE_MARKERS[@]}" "${READ_PERMS[@]}"; do perms+=("${e##*|}"); done
-  for e in "${MUST_NOT[@]}" "${PIPELINE_LATER[@]}"; do perms+=("${e%%|*}"); done
+  for e in "${MUST_NOT[@]}" "${PIPELINE_LATER[@]}" "${DEPLOY_PREFLIGHT[@]}"; do perms+=("${e%%|*}"); done
   mapfile -t perms < <(printf '%s\n' "${perms[@]}" | sort -u)
   local url="https://cloudresourcemanager.googleapis.com/v1/projects/${PROJECT_ID}:testIamPermissions"
   local body; body="$(printf '%s\n' "${perms[@]}" | jq -R . | jq -cs '{permissions: .}')"
@@ -382,12 +454,17 @@ check_permissions() { # testIamPermissions: fills HELD[]
     HELD_KNOWN=1
   elif [ "$HTTP" = 400 ]; then
     # One permission name Google does not know fails the whole call: test them one by one.
-    local q
+    # Stops after 3 network errors in a row or 4 minutes, so the job's 10-minute limit is never reached.
+    local q neterr=0 start=$SECONDS
     for q in "${perms[@]}"; do
+      if [ "$neterr" -ge 3 ] || [ $((SECONDS - start)) -gt 240 ]; then
+        HELD["$q"]="?"; PERM_ROWS+=("| \`$q\` | not tested: stopped after network errors or time limit |"); continue
+      fi
       api POST "$url" "{\"permissions\":[\"$q\"]}"
       if [ "$HTTP" = 200 ]; then
-        [ "$(j '.permissions[0] // empty')" = "$q" ] && HELD["$q"]=1
+        neterr=0; [ "$(j '.permissions[0] // empty')" = "$q" ] && HELD["$q"]=1
       else
+        [ "$HTTP" = 000 ] && neterr=$((neterr + 1))
         HELD["$q"]="?"; PERM_ROWS+=("| \`$q\` | unknown to Google here: $(md "$(err_text)") |")
       fi
     done
@@ -409,10 +486,33 @@ check_permissions() { # testIamPermissions: fills HELD[]
   elif [ ${#missing[@]} -eq 0 ] && [ ${#extra[@]} -eq 0 ] && [ ${#unknown[@]} -gt 0 ]; then
     row NOTE "Deploy account rights (permission test)" "no role missing, but Google did not know: ${unknown[*]} (tell the agent)"
   elif [ ${#missing[@]} -eq 0 ] && [ ${#extra[@]} -eq 0 ]; then
-    row PASS "Deploy account rights (permission test)" "a sample permission of each of the ${#ROLE_MARKERS[@]} B8 roles is held; none of the ${#MUST_NOT[@]} must-not permissions"
+    row PASS "Deploy account rights (permission test)" "each B8 role's sample permission is held (run.admin cannot be told apart from cloudfunctions.admin; the role-list row is authoritative); none of the ${#MUST_NOT[@]} must-not permissions"
   else
     row FAIL "Deploy account rights (permission test)" "${missing[*]:+missing role(s): ${missing[*]}. }${extra[*]:+MORE than B8, holds: ${extra[*]}}"
   fi
+
+  # The exact check "firebase deploy" makes on itself (hosting, functions, dataconnect).
+  local pf_missing=() pf_unknown=()
+  for pm in "${DEPLOY_PREFLIGHT[@]}"; do
+    case "${HELD[$pm]:-}" in 1) ;; "?") pf_unknown+=("$pm") ;; *) pf_missing+=("$pm") ;; esac
+  done
+  local pc="firebase deploy permission check (hosting, functions, dataconnect)"
+  if [ "$LOCAL" = 1 ]; then
+    row NOTE "$pc" "local run: tested YOUR rights"
+  elif [ ${#pf_missing[@]} -gt 0 ]; then
+    row FAIL "$pc" "missing ${#pf_missing[@]} of ${#DEPLOY_PREFLIGHT[@]}: ${pf_missing[*]}"
+  elif [ ${#pf_unknown[@]} -gt 0 ]; then
+    row NOTE "$pc" "no permission missing, but Google did not know: ${pf_unknown[*]} (tell the agent)"
+  else
+    row PASS "$pc" "all ${#DEPLOY_PREFLIGHT[@]} permissions firebase deploy checks for are held"
+  fi
+
+  # Permissions the release pipeline will need beyond that (shown in their own visible section).
+  local what fix
+  for e in "${PIPELINE_LATER[@]}"; do
+    pm="${e%%|*}"; what="${e#*|}"; fix="${what#*|}"; what="${what%%|*}"
+    [ "${HELD[$pm]:-}" = 1 ] || GAPS+=("| \`$pm\` | $(md "$what") | $(md "$fix") |")
+  done
 }
 
 check_roles_policy() {
@@ -424,6 +524,7 @@ check_roles_policy() {
     if [ "$HELD_KNOWN" = 1 ]; then ROWS[-1]="${ROWS[-1]% |} (the permission test row above answers the same question) |"; fi
     return
   fi
+  cp "$WORK/resp" "$WORK/policy"
   # Only the deploy account's own roles are taken from the policy; no other member is printed.
   local have
   have="$(jq -r --arg m "serviceAccount:${SA_EMAIL}" \
@@ -438,6 +539,30 @@ check_roles_policy() {
     row PASS "$c" "exactly the ${#B8_ROLES[@]} roles of B8"
   else
     row FAIL "$c" "${missing[*]:+missing: ${missing[*]}. }${extra[*]:+extra: ${extra[*]}}"
+  fi
+}
+
+member_roles() { # member_roles MEMBER : that member's role names from the saved policy, nothing else
+  jq -r --arg m "$1" '[.bindings[]? | select((.members // []) | index($m)) | .role] | unique | join(" ")' "$WORK/policy" 2>/dev/null
+}
+
+check_runtime_accounts() { # NOTE rows only (B8a/C6a, docs/notes/gcp-organization-plan.md); never FAIL
+  local c="Functions runtime account pos-fungsi" p="iam.serviceAccounts.get"
+  local fn="pos-fungsi@${PROJECT_ID}.iam.gserviceaccount.com"
+  api GET "https://iam.googleapis.com/v1/projects/${PROJECT_ID}/serviceAccounts/pos-fungsi%40${PROJECT_ID}.iam.gserviceaccount.com"
+  [ "$HTTP" = dry ] && { dry_row "$c" "$p"; return; }
+  if [ "$HTTP" = 404 ]; then row NOTE "$c" "not created yet (owner step B8a/C6a, before the first functions deploy)"
+  elif [ "$HTTP" = 200 ]; then row NOTE "$c" "exists"
+  else cannot "$c" "$p"; fi
+  [ -s "$WORK/policy" ] || return
+  local have
+  have="$(member_roles "serviceAccount:${fn}")"
+  row NOTE "pos-fungsi project roles (want cloudsql.client, cloudsql.instanceUser, firebasedataconnect.dataAdmin)" "${have:-none yet}"
+  have="$(member_roles "serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com")"
+  if [[ " $have " == *" roles/cloudbuild.builds.builder "* ]]; then
+    row NOTE "Build account has cloudbuild.builds.builder (B8a/C6a)" "yes"
+  else
+    row NOTE "Build account has cloudbuild.builds.builder (B8a/C6a)" "not yet: needed before the first functions deploy"
   fi
 }
 
@@ -489,25 +614,35 @@ check_region() {
 
 # ---- Run ----------------------------------------------------------------------------------------
 main() {
+  MAIN_STARTED=1
   check_identity
+  check_permissions   # first, so a refused read can be compared with what the account holds
   check_project
   check_billing
   check_services
   check_firebase
   check_webapp
   check_email
-  check_permissions
   check_roles_policy
+  check_runtime_accounts
   check_dataconnect
   check_sql
   check_region
 
-  local e pm
+  render_summary ""
+  [ "$FAILS" -eq 0 ] || return 1
+  return 0
+}
+
+render_summary() { # render_summary STOPPED_NOTE : writes the whole table once
+  RENDERED=1
+  local stopped="$1" e pm sha="${GITHUB_SHA:-local}"
   local title="latihan (practice)"; [ "$LABEL" = produksi ] && title="produksi (production)"
   out "## Cek kesehatan: $title, \`$PROJECT_ID\`"
   out ""
-  out "Read-only: this run changed nothing. Started by event \`${GITHUB_EVENT_NAME:-local}\`, run attempt \`${GITHUB_RUN_ATTEMPT:-1}\`, GitHub account id \`${GITHUB_ACTOR_ID:-local}\` (owner: \`$OWNER_ACTOR_ID\`)."
+  out "Read-only: this run changed nothing. Branch \`${GITHUB_REF_NAME:-local}\`, commit \`${sha:0:7}\`, started by event \`${GITHUB_EVENT_NAME:-local}\`, run attempt \`${GITHUB_RUN_ATTEMPT:-1}\`, GitHub account id \`${GITHUB_ACTOR_ID:-local}\` (owner: \`$OWNER_ACTOR_ID\`)."
   [ "$DRY" = 1 ] && out "" && out "**Dry run:** nothing was called; the calls are listed in the log."
+  [ -n "$stopped" ] && out "" && out "❌ **The check $stopped**"
   out ""
   out "**$PASSES PASS, $FAILS FAIL, $CANNOT CANNOT-READ, $NOTES NOTE**"
   out ""
@@ -519,7 +654,7 @@ main() {
   out ""
   if [ ${#REFUSED[@]} -eq 0 ]; then
     if [ "$DRY" = 1 ]; then out "Dry run: nothing tested."
-    else out "None: the deploy account could make every read this check needs."; fi
+    else out "None: every read of this check succeeded (or failed for a reason other than a role). For what the release pipeline will need, see the next section."; fi
   else
     out "These reads need a permission the deploy account lacks. Tell the agent; it decides whether the pipeline needs it."
     out ""
@@ -527,16 +662,36 @@ main() {
     out "|---|---|---|"
     for r in "${REFUSED[@]}"; do out "$r"; done
   fi
+  if [ "$HELD_KNOWN" = 1 ] && [ "$LOCAL" != 1 ]; then
+    out ""
+    out "### Permissions the release pipeline will need but the deploy account lacks"
+    out ""
+    if [ ${#GAPS[@]} -eq 0 ]; then
+      out "None: the deploy account holds every permission on this list."
+    else
+      out "Not a fault in job 2: B8/C6 did not include these. The agent prepares the exact Cloud Shell lines; the owner pastes them before the first release."
+      out ""
+      out "| Permission | What for | Suggested fix |"
+      out "|---|---|---|"
+      for r in "${GAPS[@]}"; do out "$r"; done
+    fi
+  fi
   if [ "$HELD_KNOWN" = 1 ]; then
     out ""
     out "<details><summary>Permission test details (testIamPermissions, read-only)</summary>"
     out ""
     out "| Permission | Why it is tested | Held |"
     out "|---|---|---|"
-    for e in "${ROLE_MARKERS[@]}"; do pm="${e##*|}"; out "| \`$pm\` | sample of ${e%%|*} (must hold) | $( [ "${HELD[$pm]:-}" = 1 ] && echo yes || echo NO) |"; done
+    for e in "${ROLE_MARKERS[@]}"; do
+      pm="${e##*|}"
+      local why="sample of ${e%%|*} (must hold)"
+      [ "${e%%|*}" = roles/run.admin ] && why="sample of roles/run.admin, shared with cloudfunctions.admin: cannot detect run.admin alone"
+      out "| \`$pm\` | $why | $( [ "${HELD[$pm]:-}" = 1 ] && echo yes || echo NO) |"
+    done
     for e in "${MUST_NOT[@]}"; do pm="${e%%|*}"; out "| \`$pm\` | must NOT hold: ${e##*|} | $( [ "${HELD[$pm]:-}" = 1 ] && echo YES || echo no) |"; done
     for e in "${READ_PERMS[@]}"; do pm="${e##*|}"; out "| \`$pm\` | read by this check: ${e%%|*} | $( [ "${HELD[$pm]:-}" = 1 ] && echo yes || echo no) |"; done
-    for e in "${PIPELINE_LATER[@]}"; do pm="${e%%|*}"; out "| \`$pm\` | pipeline later: ${e##*|} | $( [ "${HELD[$pm]:-}" = 1 ] && echo yes || echo no) |"; done
+    for e in "${PIPELINE_LATER[@]}"; do pm="${e%%|*}"; e="${e#*|}"; out "| \`$pm\` | pipeline later: ${e%%|*} | $( [ "${HELD[$pm]:-}" = 1 ] && echo yes || echo no) |"; done
+    for pm in "${DEPLOY_PREFLIGHT[@]}"; do out "| \`$pm\` | firebase deploy checks for it | $( [ "${HELD[$pm]:-}" = 1 ] && echo yes || echo NO) |"; done
     for r in "${PERM_ROWS[@]}"; do out "$r"; done
     out ""
     out "</details>"
@@ -551,11 +706,14 @@ main() {
   if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "$CANNOT" -gt 0 ]; then
     echo "::warning title=Cek kesehatan $LABEL::$CANNOT read(s) refused; see the job summary"
   fi
-  [ "$FAILS" -eq 0 ] || return 1
+  if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ ${#GAPS[@]} -gt 0 ] && [ "$LOCAL" != 1 ]; then
+    echo "::warning title=Cek kesehatan $LABEL::${#GAPS[@]} permission(s) the release pipeline will need are missing; see the job summary"
+  fi
   return 0
 }
 
-if [ "${CEK_KESEHATAN_SOURCE_ONLY:-0}" != 1 ]; then
+# Run main only when executed (the test sources this file to reach api()).
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   main
   exit $?
 fi
