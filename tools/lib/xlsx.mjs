@@ -11,6 +11,10 @@ import zlib from "node:zlib";
 
 export class GalatXlsx extends Error {}
 
+/** No part of an .xlsx unzips to more than this (a zip bomb would otherwise fill the memory). */
+export const UKURAN_BAGIAN_MAKS = 50 * 2 ** 20;
+const TERLALU_BESAR = "Berkas .xlsx terlalu besar (satu bagiannya lebih dari 50 MB setelah dibuka)";
+
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
 const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
 
@@ -31,12 +35,13 @@ function daftarZip(b) {
     if (u32(b, p) !== 0x02014b50) throw new GalatXlsx("Berkas .xlsx rusak");
     const metode = u16(b, p + 10);
     const ukuran = u32(b, p + 20);
+    const ukuranAsli = u32(b, p + 24);
     const pn = u16(b, p + 28);
     const pe = u16(b, p + 30);
     const pk = u16(b, p + 32);
     const offset = u32(b, p + 42);
     const nama = b.toString("utf8", p + 46, p + 46 + pn);
-    hasil.set(nama, { nama, metode, ukuran, offset });
+    hasil.set(nama, { nama, metode, ukuran, ukuranAsli, offset });
     p += 46 + pn + pe + pk;
   }
   return hasil;
@@ -44,13 +49,18 @@ function daftarZip(b) {
 
 function bacaEntri(b, e) {
   if (u32(b, e.offset) !== 0x04034b50) throw new GalatXlsx("Berkas .xlsx rusak");
+  if (e.ukuranAsli > UKURAN_BAGIAN_MAKS) throw new GalatXlsx(TERLALU_BESAR);
   const awal = e.offset + 30 + u16(b, e.offset + 26) + u16(b, e.offset + 28);
   const data = b.subarray(awal, awal + e.ukuran);
-  if (e.metode === 0) return data.toString("utf8");
+  if (e.metode === 0) {
+    if (data.length > UKURAN_BAGIAN_MAKS) throw new GalatXlsx(TERLALU_BESAR);
+    return data.toString("utf8");
+  }
   if (e.metode !== 8) throw new GalatXlsx("Kompresi .xlsx tidak dikenal");
   try {
-    return zlib.inflateRawSync(data).toString("utf8");
-  } catch {
+    return zlib.inflateRawSync(data, { maxOutputLength: UKURAN_BAGIAN_MAKS }).toString("utf8");
+  } catch (err) {
+    if (/** @type {any} */ (err)?.code === "ERR_BUFFER_TOO_LARGE") throw new GalatXlsx(TERLALU_BESAR);
     throw new GalatXlsx("Berkas .xlsx rusak");
   }
 }
@@ -109,7 +119,7 @@ export function bukaBuku(sumber) {
   if (wb === null || rels === null) throw new GalatXlsx("Berkas bukan .xlsx");
   const lembar = [...wb.matchAll(/<(?:\w+:)?sheet\b([^>]*?)\/?>/g)].map((m) => {
     const a = atribut(m[1]);
-    return { nama: a.name ?? "", rid: a.id };
+    return { nama: a.name ?? "", rid: a.id, status: a.state ?? "visible" };
   });
   const rel = new Map([...rels.matchAll(/<(?:\w+:)?Relationship\b([^>]*?)\/?>/g)].map((m) => {
     const a = atribut(m[1]);
@@ -128,6 +138,8 @@ export function bukaBuku(sumber) {
     date1904,
     /** the sheet names, in order */
     namaLembar: () => lembar.map((l) => l.nama),
+    /** the names of the sheets that are hidden or very hidden (not shown in Excel's tab bar) */
+    lembarTersembunyi: () => lembar.filter((l) => l.status !== "visible").map((l) => l.nama),
     /**
      * The rows of the named sheet: an array indexed by row number - 1, each an array of cells from column A
      * (missing rows are empty arrays).

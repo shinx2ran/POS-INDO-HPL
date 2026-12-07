@@ -145,13 +145,19 @@ export async function siapkanStok(klien, o) {
   // 1. the count rows
   const bukuHitung = bukaBuku(o.hitung);
   const lembarHitung = bukuHitung.namaLembar().filter((n) => norm(n).startsWith(AWALAN_LEMBAR_HITUNG));
+  const sembunyi = bukuHitung.lembarTersembunyi().filter((n) => norm(n).startsWith(AWALAN_LEMBAR_HITUNG));
+  if (sembunyi.length > 0) {
+    throw new Error(`${path.basename(o.hitung)}: lembar "${sembunyi[0]}" tersembunyi (hidden) tetapi namanya diawali "Hitung": tampilkan atau hapus lembar itu, supaya tidak ada hitungan yang ikut atau tertinggal tanpa terlihat`);
+  }
   if (lembarHitung.length === 0) {
     throw new Error(`${path.basename(o.hitung)}: tidak ada lembar yang namanya diawali "Hitung" (lembar hitung: "Hitung", "Hitung 2", ...)`);
   }
   /** @type {{ lembar: string, baris: number, kode: string, qtyMentah: string | number | null }[]} */
   const hitung = [];
+  const lembarDibaca = [];
   for (const nama of lembarHitung) {
     const rows = bukuHitung.bacaLembar(nama);
+    let isi = 0;
     const judul = (rows[0] ?? []).map(norm);
     const kKode = judul.findIndex((t) => t === "kode barang" || t === "kode");
     const kQty = judul.findIndex((t) => t.startsWith("qty"));
@@ -162,12 +168,14 @@ export async function siapkanStok(klien, o) {
       const rr = rows[i] ?? [];
       const r = [rr[kKode] ?? null, rr[kQty] ?? null];
       if (kosong(r[0]) && kosong(r[1])) continue;
+      isi++;
       if (o.lanjutTanpa.ada(nama, i + 1)) {
         dilewati.push({ lembar: nama, baris: i + 1, alasan: "--lanjut-tanpa" });
         continue;
       }
       hitung.push({ lembar: nama, baris: i + 1, kode: teks(r[0]), qtyMentah: r[1] ?? null });
     }
+    lembarDibaca.push({ nama, baris: isi });
   }
 
   // 2. the item file's Satuan & Harga rows
@@ -290,7 +298,7 @@ export async function siapkanStok(klien, o) {
         if (biaya > UANG_MAKS) {
           masalah.push({ kode: "harga_modal_tidak_valid", lembar: LEMBAR_HARGA, baris: r.baris, skip: false, pesan: `Harga modal untuk "${b.kode}" terlalu besar` });
           sah = false;
-        } else if (m.nilai === 0n) modalNol.push(b.kode);
+        } else if (biaya === 0n) modalNol.push(b.kode); // the converted cost, not the typed figure: Rp 7 per dus of 15 is 0 per batang
       }
     }
     if (sah) dimuat.push({ barang: b, milli: e.milli, biaya, baris: e.baris });
@@ -301,10 +309,24 @@ export async function siapkanStok(klien, o) {
   const totalNilai = dimuat.reduce((s, d) => s + nilaiBaris(d.milli, d.biaya), 0n);
   const totalQty = dimuat.reduce((s, d) => s + d.milli, 0n);
   return {
-    masalah, dilewati, payloadBaris, peta, totalNilai, totalQty,
+    masalah, dilewati, payloadBaris, peta, totalNilai, totalQty, lembarDibaca,
     jumlahBaris: dimuat.length, nol, modalNol, jumlahBarisHitung: hitung.length,
     rincian: dimuat.map((d) => ({ kode: d.barang.kode, milli: d.milli, biaya: d.biaya, nilai: nilaiBaris(d.milli, d.biaya) })),
   };
+}
+
+/**
+ * The store's opening stock already in the books: its 'stok' batches and the items that already have opening layers.
+ * A second load of a re-saved count file would put every layer in again (a new file hash, a new batch number).
+ */
+export async function stokAwalAda(klien, tokoId) {
+  const b = await klien.query(
+    `SELECT nomor_batch, jumlah_baris, total_nilai::text AS total_nilai, to_char(dibuat_pada AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD') AS tanggal
+       FROM batch_saldo_awal WHERE toko_id = $1 AND jenis = 'stok' ORDER BY dibuat_pada, nomor_batch`, [tokoId]);
+  const k = await klien.query(
+    `SELECT DISTINCT br.kode FROM mutasi_stok ms JOIN barang br ON br.id = ms.barang_id
+      WHERE ms.jenis = 'saldo_awal' AND br.toko_id = $1 ORDER BY br.kode`, [tokoId]);
+  return { batch: b.rows, kode: k.rows.map((x) => x.kode) };
 }
 
 // ---------------------------------------------------------------------------------------- piutang awal

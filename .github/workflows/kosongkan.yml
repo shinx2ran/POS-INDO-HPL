@@ -1,0 +1,143 @@
+# Kosongkan produksi: empties the PRODUCTION database before the first real nota. Spec 11.2 "kosongkan-produksi
+# guards", decision 46. Owner's guide: docs/release-guide.md, Part 6.
+#
+# delete after 3 Jan 2027 (spec 11.2): this file and tools/kosongkan-produksi.mjs (and tools/lib/kosongkan.mjs) are
+# removed from the repository after the first selling day, so the pipeline can no longer run them.
+#
+# Started only by hand: Actions -> Kosongkan produksi -> Run workflow. It never runs on push. Guarded exactly like
+# the production release in rilis.yml: started by the owner's account, first attempt (no Re-run), default branch,
+# the production project id typed in, and the word KOSONGKAN typed in. The tool refuses once a nota dated
+# 2027-01-01 or later exists, whatever is typed. Same sign-in as the release (workload identity, no key, no secret).
+# Same concurrency group as rilis.yml, so it never runs at the same time as a release.
+name: Kosongkan produksi
+run-name: "Kosongkan produksi (${{ github.ref_name }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      konfirmasi_proyek:
+        description: "Type the production project id to confirm"
+        type: string
+        default: ""
+      konfirmasi_kata:
+        description: "Type the word KOSONGKAN to confirm (all shop data in production is removed)"
+        type: string
+        default: ""
+
+permissions: {}
+
+# One at a time with the release: they must never overlap.
+concurrency:
+  group: rilis
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  periksa-awal:
+    name: "check the request"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the inputs (no Google access)
+        env:
+          KONFIRMASI: ${{ inputs.konfirmasi_proyek }}
+          KATA: ${{ inputs.konfirmasi_kata }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ACTOR_ID: ${{ github.actor_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$KONFIRMASI" != "kasir-toko-ih" ] || [ "$KATA" != "KOSONGKAN" ]; then
+            echo "::error title=Not confirmed::Type the production project id and the word KOSONGKAN in the two boxes. Nothing was removed."
+            exit 1
+          fi
+          if [ "$RUN_ATTEMPT" != "1" ] || [ "$ACTOR_ID" != "6465917" ] || [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "::error title=Production refuses this run::Run attempt $RUN_ATTEMPT, started by GitHub account id $ACTOR_ID ($EVENT_NAME). Production accepts only a first attempt started by the owner with Run workflow. Do not press Re-run: press Run workflow again."
+            exit 1
+          fi
+          if [ -z "$DEFAULT_BRANCH" ] || [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error title=Production refuses this run::Started from $REF. Leave \"Use workflow from\" on the default branch and press Run workflow again."
+            exit 1
+          fi
+          echo "Emptying production requested by the owner from $REF."
+
+  kosongkan:
+    name: "produksi (kasir-toko-ih)"
+    needs: periksa-awal
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      KONFIRMASI: ${{ inputs.konfirmasi_proyek }}
+      KATA: ${{ inputs.konfirmasi_kata }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check this run may sign in to production
+        id: precheck
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ACTOR_ID: ${{ github.actor_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$KONFIRMASI" != "kasir-toko-ih" ] || [ "$KATA" != "KOSONGKAN" ] || [ "$RUN_ATTEMPT" != "1" ] || [ "$ACTOR_ID" != "6465917" ] \
+             || [ "$EVENT_NAME" != "workflow_dispatch" ] || [ -z "$DEFAULT_BRANCH" ] || [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error title=Production refuses this run::Only a first attempt, started by the owner with Run workflow from the default branch, with the production project id and KOSONGKAN typed in."
+            exit 1
+          fi
+
+      - name: Set up Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Sign in to Google
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: kasir-toko-ih
+          workload_identity_provider: projects/41718680462/locations/global/workloadIdentityPools/github-actions/providers/pos-indo-hpl
+          service_account: github-deploy@kasir-toko-ih.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          version: ">= 363.0.0"
+
+      - name: "1. What would be removed (--coba: nothing is removed)"
+        run: |
+          set +e
+          node tools/kosongkan-produksi.mjs --cloud --lingkungan produksi --coba > "$RUNNER_TEMP/coba.txt" 2>&1
+          KODE=$?
+          cat "$RUNNER_TEMP/coba.txt"
+          {
+            echo "## Kosongkan produksi: the check (nothing removed yet)"
+            echo '```'
+            cat "$RUNNER_TEMP/coba.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$KODE"
+
+      - name: "2. Empty production (the typed words are passed to the tool)"
+        run: node tools/kosongkan-produksi.mjs --cloud --lingkungan produksi --ketik-proyek "$KONFIRMASI" --ketik-kata "$KATA"
+
+      - name: Explain a refused sign-in
+        if: failure() && (steps.precheck.outcome == 'failure' || steps.auth.outcome == 'failure')
+        run: |
+          echo "## Kosongkan produksi: production refused this run. Did you press Re-run? Press Run workflow again instead." >> "$GITHUB_STEP_SUMMARY"

@@ -23,7 +23,7 @@ function crc32(b) {
 }
 const le = (n, len) => Array.from({ length: len }, (_, i) => (n >>> (8 * i)) & 0xff);
 
-function zip(berkas, { deflate = false } = {}) {
+export function zip(berkas, { deflate = false, ukuranPalsu = null } = {}) {
   const lokal = [];
   const pusat = [];
   let n = 0;
@@ -35,7 +35,7 @@ function zip(berkas, { deflate = false } = {}) {
     const crc = crc32(data);
     const off = lokal.length;
     lokal.push(...le(0x04034b50, 4), ...le(20, 2), 0, 0, ...le(metode, 2), 0, 0, 0, 0, ...le(crc, 4), ...le(mampat.length, 4), ...le(data.length, 4), ...le(nm.length, 2), 0, 0, ...nm, ...mampat);
-    pusat.push(...le(0x02014b50, 4), ...le(20, 2), ...le(20, 2), 0, 0, ...le(metode, 2), 0, 0, 0, 0, ...le(crc, 4), ...le(mampat.length, 4), ...le(data.length, 4), ...le(nm.length, 2),
+    pusat.push(...le(0x02014b50, 4), ...le(20, 2), ...le(20, 2), 0, 0, ...le(metode, 2), 0, 0, 0, 0, ...le(crc, 4), ...le(mampat.length, 4), ...le(ukuranPalsu ?? data.length, 4), ...le(nm.length, 2),
       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...le(off, 4), ...nm);
     n++;
   }
@@ -52,6 +52,7 @@ const kol = (i) => String.fromCharCode(65 + i);
  * `barisKe` lets a sheet start rows at given numbers: pass a row as { r: 12, sel: [...] }.
  */
 export function buatXlsx(lembar, opsi = {}) {
+  const sembunyi = opsi.sembunyi ?? {};
   const bersama = [];
   const idx = (s) => {
     let i = bersama.indexOf(s);
@@ -59,7 +60,7 @@ export function buatXlsx(lembar, opsi = {}) {
     return i;
   };
   const bagian = {
-    "xl/workbook.xml": `<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${lembar.map((l, i) => `<sheet name="${esc(l.nama)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`,
+    "xl/workbook.xml": `<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${lembar.map((l, i) => `<sheet name="${esc(l.nama)}" sheetId="${i + 1}"${sembunyi[l.nama] ? ` state="${sembunyi[l.nama]}"` : ""} r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`,
     "xl/_rels/workbook.xml.rels": `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${lembar.map((_, i) => `<Relationship Id="rId${i + 1}" Type="ws" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}</Relationships>`,
   };
   lembar.forEach((l, i) => {
@@ -197,10 +198,11 @@ export async function salinDb(db, nama) {
 export { PEMILIK_UJI, bukaKlien, folderSementara };
 
 /**
- * Saves one real nota dated 2027-01-05 in the CV (through the actions, as the cashier would): tax setting from
- * 2027-01-01, a price, the float batch (which opens the day's session) and the nota. Needs dbDunia's world.
+ * Everything a real nota needs, committed: tax setting from 2027-01-01, a price, the float batch (which opens the
+ * day's session). Returns `simpan(k)`, which saves the nota dated 2027-01-05 through the actions on `k` (so a test can
+ * hold it inside an open transaction). Needs dbDunia's world.
  */
-export async function buatNotaNyata(k) {
+export async function siapkanNotaNyata(k) {
   const waktu = "2027-01-05T03:00:00.000Z"; // 10:00 WIB
   const cv = TOKO_ID.CV;
   await aksiPada(k, cv, "tambah_pengaturan_pajak", { versi: 1, berlaku_mulai: "2027-01-01", pkp: true }, W0);
@@ -213,11 +215,18 @@ export async function buatNotaNyata(k) {
     baris: [{ barang_id: barang, satuan_jual_id: satuan, qty: "1", harga_manual: null }], diskon_nota: null, ongkir: 0, persetujuan_ongkir_id: null,
     pembayaran: [{ metode: "tunai", jumlah: total, uang_diterima: null, referensi: null }], persetujuan_tempo_id: null, komisi: null,
     total_tampil: total, minta_cetak: false, salinan: null, perangkat: null, catatan: null });
-  const kunci = crypto.randomUUID();
-  const kirim = async (total) => (await k.query("SELECT _jalankan_aksi_pada($1::timestamptz, 'simpan_nota', $2, $3::uuid, $4::uuid, $5::jsonb) AS j",
-    [waktu, UID, cv, kunci, JSON.stringify(muatan(total))])).rows[0].j;
-  let j = await kirim(1);
-  if (j.kode === "HARGA_BERUBAH") j = await kirim(j.rincian.total);
-  if (!j.ok) throw new Error(`simpan_nota: ${j.kode} ${JSON.stringify(j.rincian)}`);
-  return j;
+  return async (klien) => {
+    const kunci = crypto.randomUUID();
+    const kirim = async (total) => (await klien.query("SELECT _jalankan_aksi_pada($1::timestamptz, 'simpan_nota', $2, $3::uuid, $4::uuid, $5::jsonb) AS j",
+      [waktu, UID, cv, kunci, JSON.stringify(muatan(total))])).rows[0].j;
+    let j = await kirim(1);
+    if (j.kode === "HARGA_BERUBAH") j = await kirim(j.rincian.total);
+    if (!j.ok) throw new Error(`simpan_nota: ${j.kode} ${JSON.stringify(j.rincian)}`);
+    return j;
+  };
+}
+
+/** Saves one real nota dated 2027-01-05 in the CV (committed, as the cashier would). */
+export async function buatNotaNyata(k) {
+  return (await siapkanNotaNyata(k))(k);
 }

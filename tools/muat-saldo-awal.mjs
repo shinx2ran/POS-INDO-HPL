@@ -15,6 +15,8 @@
 //            --uid <uid>              the owner's user id; default the store's only active pemilik
 //            --lanjut-tanpa <file>    row numbers to go on WITHOUT (they are not loaded)
 //            --laporan <file>         also write the report to a file
+//   stok:    --stok-tambahan          the store already has an opening stock load; load this one ON TOP of it (a re-saved
+//                                     count file must NOT be loaded again: that doubles the stock)
 //   piutang_awal: --muat-juga <file>  rows of customers who already have Piutang awal, confirmed as separate debts
 //                 --hari-jual-pertama <date>  due date of a row without one (default CV 2027-01-03, TOKO2 2027-02-01)
 //   connection (as terapkan-sql): --url <pg url> [--peran <role>] [--lingkungan lokal|latihan]
@@ -26,7 +28,7 @@ import fs from "node:fs";
 import { adalahSkripUtama } from "./lib/koneksi.mjs";
 import { bukaSesuaiLingkungan, periksaPilihan } from "./lib/lingkungan.mjs";
 import {
-  HARI_JUAL_PERTAMA, Laporan, LEMBAR_HARGA, LEMBAR_PIUTANG, bacaDaftarBaris, bangunMuatan, cariPemilik, cariToko, dua, hashBerkas, hashModal,
+  HARI_JUAL_PERTAMA, Laporan, stokAwalAda, LEMBAR_HARGA, LEMBAR_PIUTANG, bacaDaftarBaris, bangunMuatan, cariPemilik, cariToko, dua, hashBerkas, hashModal,
   lokasi, nomorBatchBerikut, panggilMuat, siapkanModal, siapkanPiutang, siapkanStok, uraikanTolakan,
 } from "./lib/saldo-awal.mjs";
 import { hariIniWib, milliDariTeks, tampilQty, tampilRupiah, tanggalSah } from "./lib/angka.mjs";
@@ -46,6 +48,7 @@ const OPSI = {
   "lanjut-tanpa": { type: "string" },
   "muat-juga": { type: "string" },
   "hari-jual-pertama": { type: "string" },
+  "stok-tambahan": { type: "boolean", default: false },
   laporan: { type: "string" },
   coba: { type: "boolean", default: false },
   muat: { type: "boolean", default: false },
@@ -109,10 +112,24 @@ async function utama(argv) {
       berkasSha256 = hashBerkas("stok", [a.hitung, a.barang]);
       lap.tulis(`Berkas: ${a.hitung} (hitungan), ${a.barang} (Harga modal, lembar "${LEMBAR_HARGA}")`);
       lap.tulis("");
+      lap.tulis(`Lembar dibaca: ${siap.lembarDibaca.map((l) => `${l.nama} (${l.baris} baris)`).join(", ")}`);
       lap.tulis(`Baris hitungan dibaca: ${siap.jumlahBarisHitung}${siap.dilewati.length ? `   dilewati (--lanjut-tanpa): ${siap.dilewati.length}` : ""}`);
       lap.tulis(`${siap.masalah.length ? "Barang yang lolos pemeriksaan (belum dimuat, ada masalah)" : "Barang yang akan dimuat"}: ${siap.jumlahBaris}   Jumlah total (satuan dasar): ${tampilQty(siap.totalQty)}`);
       lap.tulis(`Nilai total stok (jumlah x Harga modal per satuan dasar): ${tampilRupiah(siap.totalNilai)}`);
       if (siap.nol.length) lap.tulis(`Dihitung 0, tidak dimuat (${siap.nol.length}): ${siap.nol.join(", ")}`);
+      const ada = await stokAwalAda(klien, toko.id);
+      if (ada.batch.length > 0) {
+        const daftarBatch = ada.batch.map((b) => `batch ${b.nomor_batch} (${b.jumlah_baris} baris, ${tampilRupiah(BigInt(b.total_nilai))}, dimuat ${b.tanggal})`).join("; ");
+        const sama = siap.rincian.map((r) => r.kode).filter((c) => ada.kode.includes(c)).sort();
+        if (!a["stok-tambahan"]) {
+          siap.masalah.push({ kode: "stok_awal_sudah_ada", lembar: "Stok awal", baris: null, skip: false,
+            pesan: `Toko ${toko.kode} sudah punya muatan stok awal: ${daftarBatch}. Item yang sudah punya lapisan saldo awal: ${ada.kode.join(", ") || "-"}${sama.length ? ` (di berkas ini juga: ${sama.join(", ")})` : ""}. Berkas hitungan yang disimpan ulang BUKAN muatan baru: memuatnya lagi menggandakan stok. Bila ini memang tambahan yang sah, jalankan lagi dengan --stok-tambahan` });
+        } else {
+          lap.tulis(`Stok tambahan: toko ${toko.kode} sudah punya muatan stok awal: ${daftarBatch}.`);
+          lap.tulis(`  Item yang sudah punya lapisan saldo awal: ${ada.kode.join(", ") || "-"}`);
+          lap.tulis(`  Di berkas ini juga: ${sama.join(", ") || "-"}`);
+        }
+      }
       if (siap.modalNol.length) lap.tulis(`Harga modal 0 (dimuat dengan biaya Rp 0; periksa) (${siap.modalNol.length}): ${siap.modalNol.join(", ")}`);
     } else if (jenis === "piutang_awal") {
       const hari = a["hari-jual-pertama"] ?? HARI_JUAL_PERTAMA[toko.kode];

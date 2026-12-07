@@ -83,10 +83,13 @@ export async function kosongkan(klien, o) {
   try {
     await klien.query("SET LOCAL lock_timeout = '5s'");
     await klien.query("SELECT pg_advisory_xact_lock(7100, 1)"); // the migration lock: no terapkan-sql run meanwhile
-    // the nota guard again, under the lock and inside the transaction that deletes
+    // Every table's lock first, in ONE statement (so two runs cannot deadlock), under the lock_timeout above: a sale
+    // that is still being saved holds row locks and finishes (or the lock times out) before this goes on, and a
+    // new save waits behind us. Only then is the nota guard read, so it sees every nota committed before the lock.
+    const q = (t) => klien.escapeIdentifier(t);
+    await klien.query(`LOCK TABLE ${TABEL_DIKOSONGKAN.map(q).join(", ")} IN ACCESS EXCLUSIVE MODE`);
     const nota = await klien.query("SELECT count(*)::int AS n FROM nota WHERE tanggal >= $1::date", [AWAL_NOTA_NYATA]);
     if (nota.rows[0].n > 0) throw new Error(`refusing: ${nota.rows[0].n} nota dated ${AWAL_NOTA_NYATA} or later exist`);
-    const q = (t) => klien.escapeIdentifier(t);
     for (const t of TABEL_DIKOSONGKAN) await klien.query(`ALTER TABLE ${q(t)} DISABLE TRIGGER USER`);
     await klien.query(`TRUNCATE ${TABEL_DIKOSONGKAN.map(q).join(", ")}`);
     for (const t of TABEL_DIKOSONGKAN) await klien.query(`ALTER TABLE ${q(t)} ENABLE TRIGGER USER`);

@@ -6,8 +6,8 @@ import { after, before, describe, it } from "node:test";
 import { gantiDb, urlDb } from "../lib/koneksi.mjs";
 import { TABEL_DIKOSONGKAN, tolakBukanJobManual, tolakKonfirmasi } from "../lib/kosongkan.mjs";
 import { terapkanSql } from "../lib/migrasi.mjs";
-import { PEMILIK_UJI, bukaKlien, dbBaru, jalankanAlat, siapkanServer } from "./bantu.mjs";
-import { TOKO_ID, UID, aksiPada, buatNotaNyata, dbDunia, salinDb } from "./saldo-bantu.mjs";
+import { PEMILIK_UJI, bukaKlien, dbBaru, jalankanAlat, jalankanAlatAsync, siapkanServer } from "./bantu.mjs";
+import { TOKO_ID, UID, aksiPada, buatNotaNyata, dbDunia, salinDb, siapkanNotaNyata } from "./saldo-bantu.mjs";
 
 const PROYEK_PRODUKSI = "kasir-toko-ih"; // .firebaserc alias produksi
 // the IAM logins terapkan-sql --cloud would use on production and on the practice project
@@ -186,6 +186,35 @@ describe("kosongkan-produksi against a local database", () => {
   });
 });
 
+describe("a sale that commits while kosongkan waits for its locks", () => {
+  it("is never wiped: kosongkan takes every table's lock first, then looks for notas, and refuses (the nota stays)", async () => {
+    const d = await salinan("kos_balap");
+    const b = await bukaKlien(d.url);
+    try {
+      await b.query(`SET ROLE ${PEMILIK_UJI}`);
+      const simpan = await siapkanNotaNyata(b); // the tax row, price and float are committed; the nota itself is not yet
+      await b.query("BEGIN");
+      await simpan(b); // a real nota, written in an open transaction: the cashier's save is in flight
+      const awal = await hitung(d.url); // B's nota is invisible here
+      assert.equal(awal.nota, 0);
+      const jalan = jalankanAlatAsync("tools/kosongkan-produksi.mjs", ["--lingkungan", "lokal", "--url", d.url, "--peran", PEMILIK_UJI,
+        "--ketik-proyek", d.db, "--ketik-kata", "KOSONGKAN"], { POS_PG_URL: "", ...LUAR_GITHUB });
+      await new Promise((r) => setTimeout(r, 2500)); // kosongkan is now waiting for its locks
+      await b.query("COMMIT");
+      const h = await jalan;
+      assert.equal(h.status, 1, h.semua);
+      assert.match(h.galat, /refusing: 1 nota dated 2027-01-01 or later exist|lock timeout/i);
+      const sesudah = await hitung(d.url);
+      assert.equal(sesudah.nota, 1, "the cashier's nota is still there");
+      assert.ok(sesudah.toko > 0 && sesudah.barang > 0);
+    } finally {
+      await b.query("ROLLBACK").catch(() => {});
+      await b.end();
+      await d.hapus();
+    }
+  });
+});
+
 describe("the environment is never guessed or crossed", () => {
   it("--lingkungan is required; produksi and latihan never go through --url; --cloud with lokal or with --url is refused", async () => {
     const url = dasar.url;
@@ -229,6 +258,14 @@ describe("the environment is never guessed or crossed", () => {
       jalankanAlat("tools/kosongkan-produksi.mjs", ["--cloud", "--lingkungan", lingkungan, "--peran", PEMILIK_UJI, ...args],
         { POS_SQL_PALSU_URL: gantiDb(urlServer, "postgres"), POS_SQL_PALSU_DB: dbTarget, ...env });
     const ketik = (id) => ["--ketik-proyek", id, "--ketik-kata", "KOSONGKAN"];
+
+    it("a local run on a database built like production (no _jalankan_aksi_pada) is refused too: lokal must be a practice-kind database", async () => {
+      const awal = await hitung(prod.url);
+      const h = kosongkan(prod.url, prod.db, ["--ketik-proyek", prod.db, "--ketik-kata", "KOSONGKAN"]);
+      assert.equal(h.status, 1, h.semua);
+      assert.match(h.galat, /has no _jalankan_aksi_pada/);
+      assert.deepEqual(await hitung(prod.url), awal);
+    });
 
     it("production names a practice or local database (it has _jalankan_aksi_pada): refused, nothing removed", async () => {
       const awal = await hitung(dasar.url);

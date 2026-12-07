@@ -58,7 +58,7 @@ async function utama(argv, env = process.env) {
   const harapan = proyek ?? decodeURIComponent(new URL(a.url ?? env.POS_PG_URL ?? "postgresql://x@127.0.0.1/posdb").pathname.slice(1));
   if (!harapan) throw new Error("cannot tell the database name from --url");
 
-  const { klien, tutup, label } = await bukaSesuaiLingkungan(a, { urlBolehLatihan: false });
+  const { klien, tutup, label } = await bukaSesuaiLingkungan(a, { urlBolehLatihan: false, wajibLatihan: true });
   try {
     console.log(`kosongkan-produksi: ${lingkungan} -> ${label}${a.coba ? " (--coba: nothing is removed)" : ""}`);
     const s = await periksaKosongkan(klien);

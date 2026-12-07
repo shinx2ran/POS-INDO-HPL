@@ -58,13 +58,15 @@ export function parseQty(sel) {
     s = sel.replace(/ /g, " ").trim();
     if (s === "") return { ok: false, sebab: "kosong" };
     if (s.startsWith("-")) return { ok: false, sebab: "tidak boleh negatif" };
-    const m = /^(\d{1,3}(?:\.\d{3})+|\d+)(?:[.,](\d+))?$/.exec(s);
+    const m = /^(\d{1,3}(?:\.\d{3})+|\d+)(?:([.,])(\d+))?$/.exec(s);
     if (!m) return { ok: false, sebab: "bukan angka" };
+    // dot groups ("1.500") make the point a thousands sign: the decimal sign can then only be a comma
+    if (m[1].includes(".") && m[2] === ".") return { ok: false, sebab: "titik dan koma tercampur: pakai koma untuk desimal (1.500,5)" };
     if (/^\d{1,3}(\.\d{3})+$/.test(s) && !/,/.test(s)) {
       return { ok: false, sebab: "tidak jelas (titik atau koma?): tulis tanpa pemisah" };
     }
     if (/^\d+[.,]\d{3}$/.test(s)) return { ok: false, sebab: "tidak jelas (titik atau koma?): tulis tanpa pemisah" };
-    s = `${m[1].replaceAll(".", "")}${m[2] !== undefined ? `.${m[2]}` : ""}`;
+    s = `${m[1].replaceAll(".", "")}${m[3] !== undefined ? `.${m[3]}` : ""}`;
   } else {
     return { ok: false, sebab: "kosong" };
   }

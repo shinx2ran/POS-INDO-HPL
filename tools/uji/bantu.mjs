@@ -1,5 +1,5 @@
 // Helpers for the tools' tests (node:test, `npm run uji:alat`). Invented data only; nothing reaches Google.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -63,6 +63,21 @@ export function jalankanAlat(skrip, args, env = {}) {
     timeout: 300_000,
   });
   return { status: h.status, keluar: h.stdout, galat: h.stderr, semua: `${h.stdout}\n${h.stderr}` };
+}
+
+/**
+ * Like jalankanAlat, but does not block this process: a test can act (commit a transaction) while the tool runs.
+ * @returns {Promise<{ status: number | null, keluar: string, galat: string, semua: string }>}
+ */
+export function jalankanAlatAsync(skrip, args, env = {}) {
+  return new Promise((selesai) => {
+    const anak = spawn(process.execPath, [path.join(AKAR, skrip), ...args], { cwd: AKAR, env: { ...process.env, ...env } });
+    let keluar = "";
+    let galat = "";
+    anak.stdout.on("data", (d) => (keluar += d));
+    anak.stderr.on("data", (d) => (galat += d));
+    anak.on("close", (status) => selesai({ status, keluar, galat, semua: `${keluar}\n${galat}` }));
+  });
 }
 
 /** A temporary folder inside .lokal/ (git-ignored; inside the repo so node_modules resolves). */

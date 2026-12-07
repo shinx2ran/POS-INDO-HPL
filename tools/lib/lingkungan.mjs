@@ -29,10 +29,16 @@ export function periksaPilihan(a, opsi = {}) {
     if (lingkungan === "latihan" && !opsi.urlBolehLatihan) throw new Error("--lingkungan latihan needs --cloud");
     const url = a.url ?? process.env.POS_PG_URL ?? urlDb(DB_EMU);
     let host;
+    let u;
     try {
-      host = new URL(url).hostname;
+      u = new URL(url);
+      host = u.hostname;
     } catch {
       throw new Error("--url is not a valid connection URL");
+    }
+    // pg lets ?host= and ?hostaddr= override the host of the URL, which would slip past the check below
+    for (const k of u.searchParams.keys()) {
+      if (/^host(addr)?$/i.test(k)) throw new Error(`--url must not carry ${k}= in its query: it can send the connection to another machine`);
     }
     if (!HOST_LOKAL.includes(host)) throw new Error(`--url must point at this machine (127.0.0.1 or localhost), not ${host}`);
     return { lingkungan, proyek: null };
@@ -47,7 +53,8 @@ export function periksaPilihan(a, opsi = {}) {
 /**
  * Opens the connection (after periksaPilihan), sets the owner role and checks the kind of database.
  * @param {{ url?: string, cloud?: boolean, lingkungan?: string, instance?: string, pengguna?: string, peran?: string }} a
- * @param {{ urlBolehLatihan?: boolean }} [opsi]
+ * @param {{ urlBolehLatihan?: boolean, wajibLatihan?: boolean }} [opsi] wajibLatihan: a lokal database must also be of the
+ *   practice kind (have _jalankan_aksi_pada), as latihan must (kosongkan-produksi)
  * @returns {Promise<{ klien: import("pg").Client, tutup: () => Promise<void>, label: string, lingkungan: string, proyek: string | null }>}
  */
 export async function bukaSesuaiLingkungan(a, opsi = {}) {
@@ -71,7 +78,7 @@ export async function bukaSesuaiLingkungan(a, opsi = {}) {
     if (lingkungan === "produksi" && latihanAda) {
       throw new Error(`${label} has _jalankan_aksi_pada, so it is a practice or local database, not production: refusing`);
     }
-    if (lingkungan === "latihan" && !latihanAda) {
+    if ((lingkungan === "latihan" || (lingkungan === "lokal" && opsi.wajibLatihan)) && !latihanAda) {
       throw new Error(`${label} has no _jalankan_aksi_pada, so it is not the practice database: refusing`);
     }
   } catch (err) {

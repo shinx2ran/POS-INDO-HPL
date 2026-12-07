@@ -13,9 +13,10 @@ import { AKAR } from "./bantu.mjs";
 
 const baca = (n) => YAML.parse(fs.readFileSync(path.join(AKAR, ".github", "workflows", n), "utf8"));
 const teks = (n) => fs.readFileSync(path.join(AKAR, ".github", "workflows", n), "utf8");
-const ALUR = ["rilis.yml", "uji.yml", "periksa.yml"];
+const ALUR = ["rilis.yml", "uji.yml", "periksa.yml", "kosongkan.yml"];
 const rilis = baca("rilis.yml");
 const periksa = baca("periksa.yml");
+const kosongkan = baca("kosongkan.yml");
 
 /** The `node tools/rilis.mjs <step>` calls of a job, in order. */
 const langkahJob = (job) =>
@@ -139,6 +140,54 @@ describe("rilis.yml", () => {
   it("firebase never gets --force anywhere in the pipeline", () => {
     assert.doesNotMatch(teks("rilis.yml"), /--force/);
     assert.doesNotMatch(fs.readFileSync(path.join(AKAR, "tools", "rilis.mjs"), "utf8"), /["']--force["']/);
+  });
+});
+
+describe("kosongkan.yml (spec 11.2; delete after 3 Jan 2027)", () => {
+  it("is marked for deletion after 3 Jan 2027, and started only by hand with the two typed inputs", () => {
+    assert.match(teks("kosongkan.yml"), /delete after 3 Jan 2027 \(spec 11\.2\)/);
+    assert.deepEqual(Object.keys(kosongkan.on), ["workflow_dispatch"]);
+    assert.deepEqual(Object.keys(kosongkan.on.workflow_dispatch.inputs).sort(), ["konfirmasi_kata", "konfirmasi_proyek"]);
+  });
+
+  it("shares the release's concurrency group (never overlaps a release) and never cancels a running one", () => {
+    assert.deepEqual(kosongkan.concurrency, rilis.concurrency);
+  });
+
+  it("the production gate, as in rilis.yml: typed id and word, the owner's account, first attempt, default branch (checked twice)", () => {
+    const awal = kosongkan.jobs["periksa-awal"].steps[0].run;
+    const pre = kosongkan.jobs.kosongkan.steps.find((s) => s.id === "precheck").run;
+    for (const r of [awal, pre]) {
+      assert.match(r, /\$KONFIRMASI" != "kasir-toko-ih"/);
+      assert.match(r, /\$KATA" != "KOSONGKAN"/);
+      assert.match(r, /\$RUN_ATTEMPT" != "1"/);
+      assert.match(r, /\$ACTOR_ID" != "6465917"/);
+      assert.match(r, /\$EVENT_NAME" != "workflow_dispatch"/);
+      assert.match(r, /refs\/heads\/\$DEFAULT_BRANCH/);
+    }
+    assert.equal(kosongkan.jobs.kosongkan.needs, "periksa-awal");
+    assert.equal(idProyek("produksi"), "kasir-toko-ih");
+  });
+
+  it("the same Workload Identity sign-in as the production release, after the precheck; only that job may ask for a token", () => {
+    const s = kosongkan.jobs.kosongkan.steps;
+    const auth = s.findIndex((x) => String(x.uses).startsWith("google-github-actions/auth@"));
+    assert.deepEqual(s[auth].with, rilis.jobs.produksi.steps.find((x) => String(x.uses).startsWith("google-github-actions/auth@")).with);
+    assert.ok(s.findIndex((x) => x.id === "precheck") < auth);
+    for (const [n, job] of Object.entries(kosongkan.jobs)) assert.equal((job.permissions ?? {})["id-token"] === "write", n === "kosongkan", n);
+  });
+
+  it("step 1 runs the tool with --coba (and prints the result), step 2 is the real run with the typed words, after it; production only", () => {
+    const run = kosongkan.jobs.kosongkan.steps.filter((s) => /kosongkan-produksi\.mjs/.test(s.run ?? ""));
+    assert.equal(run.length, 2);
+    assert.match(run[0].run, /kosongkan-produksi\.mjs --cloud --lingkungan produksi --coba/);
+    assert.match(run[0].run, /GITHUB_STEP_SUMMARY/);
+    assert.match(run[0].run, /exit "\$KODE"/, "a refusal in step 1 fails the step");
+    assert.doesNotMatch(run[0].run, /--ketik/);
+    assert.match(run[1].run, /kosongkan-produksi\.mjs --cloud --lingkungan produksi --ketik-proyek "\$KONFIRMASI" --ketik-kata "\$KATA"/);
+    assert.doesNotMatch(run[1].run, /--coba/);
+    for (const r of run) assert.doesNotMatch(r.run, /--lingkungan (latihan|lokal)|--url/);
+    assert.equal(kosongkan.jobs.kosongkan.env.KONFIRMASI, "${{ inputs.konfirmasi_proyek }}");
   });
 });
 
