@@ -36,3 +36,19 @@ orgpolicy.googleapis.com switched on in the practice project (read-only use). Ef
 ## Job 2 finished, 7 Dec 2026
 
 Part A (web app `kasir`, Email/Password) done in both projects. Part B (practice) B3–B12 done. Part C (production) C2–C10 done; C10 showed: For production, kasir-toko-ih, 41718680462, Deploy account found, Provider ACTIVE, Rule containing repository_owner_id '6465917', repository_id '1484585802', event_name 'workflow_dispatch' and ending in run_attempt == '1'. Part E not done (blocked by iam.disableServiceAccountKeyCreation, and not needed).
+
+## Health check run #1 (Mon 7 Dec 2026)
+
+GitHub Actions run 47750182210, workflow Cek kesehatan, input keduanya, commit c3512eb, run attempt 1, started by the owner (id 6465917) with Run workflow.
+
+| Project | PASS | FAIL | CANNOT-READ | NOTE |
+|---|---|---|---|---|
+| latihan (indo-hpl-pos-latihan, 438077257381) | 12 | 0 | 0 | 6 |
+| produksi (kasir-toko-ih, 41718680462) | 12 | 0 | 0 | 6 |
+
+- Sign-in through pool github-actions / provider pos-indo-hpl works on both; production's C3 rule accepted the owner's first attempt.
+- Deploy account holds exactly the 12 B8/C6 roles, every sample permission, all 29 permissions firebase deploy checks for, and none of the 6 must-not permissions.
+- Billing on, 21 services on, Firebase ACTIVE, web app kasir registered and its config readable, Email/Password on, email link off.
+- NOTE rows (expected): pos-fungsi not created; build account lacks cloudbuild.builds.builder; no SQL Connect service, no Cloud SQL instance yet (stage 5).
+- Pipeline gaps to grant before the first functions deploy: secretmanager.versions.get, secretmanager.secrets.get, secretmanager.secrets.getIamPolicy (roles/secretmanager.viewer on github-deploy).
+

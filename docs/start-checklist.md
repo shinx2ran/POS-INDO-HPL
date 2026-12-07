@@ -8,7 +8,7 @@ Detailed clicks are in the guides named in each stage.
  Stage 2  GitHub + Firebase console (job 2 Part A)    you, ~20 min   ← now
  Stage 3  Organization check, then Cloud Shell        you, ~45 min   ⏸️ wait for my check
           (job 2 Parts B, C, D)
- Stage 4  Health check: one click in GitHub           you 2 min, me  ⏸️ after stage 3
+ Stage 4  Health check: one click in GitHub           ✅ done Mon 7 Dec (12 PASS, 0 FAIL on both)
  Stage 5  The database in Jakarta                     your click     ⏸️ when the code is ready
  Stage 6  Your other jobs with dates                  you            in parallel
 ```
@@ -71,6 +71,13 @@ The workflow **Cek kesehatan** (health check) only **reads** your two projects. 
 If production says **Google refused the sign-in**: did you press **Re-run**? Google refuses re-runs on production. Press **Run workflow** again instead (the steps above). Simple rule: never press Re-run on this workflow, always press Run workflow.
 If the Actions tab asks you to enable workflows, or shows no "Cek kesehatan": stop and send me a screenshot.
 How to read the tables: `docs/notes/cek-kesehatan.md`.
+
+**Result, Mon 7 Dec 2026 (run #1, commit c3512eb, started by the owner):** both projects 12 PASS, 0 FAIL, 0 CANNOT-READ, 6 NOTE. The NOTE rows are things created later (stage 5) or by the owner step below.
+
+**Still to come before the first release (about Fri 18 Dec), one Cloud Shell paste per project, lines from me:**
+- create the functions account `pos-fungsi` with its 3 roles (cloudsql.client, cloudsql.instanceUser, firebasedataconnect.dataAdmin);
+- give the build account `roles/cloudbuild.builds.builder`;
+- give `github-deploy` `roles/secretmanager.viewer` (firebase deploy checks that each function secret exists; it still cannot read a secret's value).
 
 ## Stage 5. ⏸️ The database in Jakarta (when the code is ready, about mid-December)
 
