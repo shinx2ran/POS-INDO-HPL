@@ -2,7 +2,9 @@
 # Test of tools/cek-kesehatan/cek-kesehatan.sh with a fake gcloud and curl on PATH (uji/palsu/).
 # Proves: only read calls are made (GET, plus the two read-only POSTs :testIamPermissions and
 # :getIamPolicy), the token is never on a command line or in the output, permission-denied is reported
-# as CANNOT-READ with Google's reason, and the summary table renders.
+# as CANNOT-READ with Google's reason (and other refusals are not called a missing role), a reply that
+# is not JSON never turns into PASS or "none yet", the summary table renders, and a check that stops
+# early still writes what it has.
 #
 #   bash tools/cek-kesehatan/uji/uji.sh        (or: npm run uji:cek-kesehatan)
 set -u -o pipefail
@@ -19,7 +21,7 @@ export FAKE_BASE="$T/base"
 PID="indo-hpl-pos-latihan"; NUM="438077257381"
 SA="github-deploy@${PID}.iam.gserviceaccount.com"
 export FAKE_ACCOUNT="$SA"
-unset GITHUB_ACTIONS GITHUB_STEP_SUMMARY GITHUB_RUN_ATTEMPT GITHUB_ACTOR_ID GITHUB_EVENT_NAME
+unset GITHUB_ACTIONS GITHUB_STEP_SUMMARY GITHUB_RUN_ATTEMPT GITHUB_ACTOR_ID GITHUB_EVENT_NAME GITHUB_REF_NAME GITHUB_SHA
 
 PASSED=0; FAILED=0
 ok()  { PASSED=$((PASSED + 1)); printf '  ok   %s\n' "$1"; }
@@ -42,12 +44,17 @@ mkpage "$P1" ',"nextPageToken":"p2"' >"$FAKE_BASE/services.json"
 mkpage "$P2" '' >"$FAKE_BASE/services_p2.json"
 echo '{"projectId":"'$PID'","projectNumber":"'$NUM'","displayName":"INDO HPL POS LATIHAN","state":"ACTIVE"}' >"$FAKE_BASE/firebaseproject.json"
 echo '{"apps":[{"name":"projects/'$PID'/webApps/1:'$NUM':web:abc","appId":"1:'$NUM':web:abc","displayName":"kasir","state":"ACTIVE"}]}' >"$FAKE_BASE/webapps.json"
+WEBKEY="AIzaFAKE-web-key-must-never-appear"
+echo '{"projectId":"'$PID'","appId":"1:'$NUM':web:abc","apiKey":"'$WEBKEY'","authDomain":"x"}' >"$FAKE_BASE/webappconfig.json"
+echo '{"email":"pos-fungsi@'$PID'.iam.gserviceaccount.com"}' >"$FAKE_BASE/iamsa.json"
 echo '{"signIn":{"email":{"enabled":true,"passwordRequired":true}}}' >"$FAKE_BASE/authconfig.json"
 ROLES="firebasehosting.admin firebasedataconnect.admin cloudsql.admin cloudfunctions.admin iam.serviceAccountUser serviceusage.serviceUsageConsumer run.admin artifactregistry.admin cloudscheduler.admin firebaseauth.admin monitoring.alertPolicyEditor monitoring.notificationChannelEditor"
 mkpolicy() { # mkpolicy "<roles for the SA>"
   local first=1 r
   printf '{"version":1,"etag":"x","bindings":[{"role":"roles/owner","members":["user:private.person@example.com"]}'
   for r in $1; do printf ',{"role":"roles/%s","members":["serviceAccount:%s","user:private.person@example.com"]}' "$r" "$SA"; done
+  printf ',{"role":"roles/cloudbuild.builds.builder","members":["serviceAccount:%s-compute@developer.gserviceaccount.com"]}' "$NUM"
+  printf ',{"role":"roles/cloudsql.client","members":["serviceAccount:pos-fungsi@%s.iam.gserviceaccount.com","user:private.person@example.com"]}' "$PID"
   printf ']}'
 }
 mkpolicy "$ROLES" >"$FAKE_BASE/getiampolicy.json"
@@ -74,7 +81,22 @@ resourcemanager.projects.getIamPolicy
 firebasedataconnect.services.list
 cloudsql.instances.list
 cloudsql.instances.get
+iam.serviceAccounts.get
+cloudbuild.builds.get
+cloudsql.instances.login
 EOF
+# Everything "firebase deploy" checks for (B8 holds all of it); Secret Manager is left out on purpose.
+for p in firebase.projects.get firebasehosting.sites.update \
+  cloudfunctions.functions.list cloudfunctions.functions.create cloudfunctions.functions.get \
+  cloudfunctions.functions.update cloudfunctions.functions.delete cloudfunctions.operations.get \
+  cloudsql.databases.create cloudsql.databases.update cloudsql.instances.connect cloudsql.instances.create \
+  cloudsql.instances.get cloudsql.instances.list cloudsql.instances.update cloudsql.users.create \
+  firebasedataconnect.connectors.create firebasedataconnect.connectors.delete firebasedataconnect.connectors.list \
+  firebasedataconnect.connectors.update firebasedataconnect.operations.get firebasedataconnect.services.create \
+  firebasedataconnect.services.delete firebasedataconnect.services.update firebasedataconnect.services.list \
+  firebasedataconnect.schemas.create firebasedataconnect.schemas.delete firebasedataconnect.schemas.list \
+  firebasedataconnect.schemas.update; do echo "$p"; done >>"$FAKE_BASE/held.txt"
+sort -u -o "$FAKE_BASE/held.txt" "$FAKE_BASE/held.txt"
 echo '{}' >"$FAKE_BASE/dataconnect.json"
 echo '{}' >"$FAKE_BASE/sql.json"
 
@@ -91,8 +113,18 @@ run() { # run NAME [extra args...]: runs the check in scenario dir $T/NAME; sets
 : >"$FAKE_LOG"
 
 echo "1. Everything as job 2 set it up"
-run happy
+GITHUB_REF_NAME=claude/new-session-8qr4vb GITHUB_SHA=0123456789abcdef run happy
 eq "exit code 0" "$RC" 0
+has "header names the branch and commit" "Branch \`claude/new-session-8qr4vb\`, commit \`0123456\`" "$SUM"
+has "web app config PASS" "| Web app config readable (for the build) | ✅ **PASS** | project id, app id and web key present (values not shown) |" "$SUM"
+hasnot "the web key is never printed" "$WEBKEY" "$SUM"
+has "firebase deploy permission check PASS" "| firebase deploy permission check (hosting, functions, dataconnect) | ✅ **PASS** | all 29 permissions" "$SUM"
+has "pipeline gaps section is visible (not folded)" "### Permissions the release pipeline will need but the deploy account lacks" "$SUM"
+has "Secret Manager gap listed" "| \`secretmanager.secrets.getIamPolicy\` | firebase deploy reads each secret's access list |" "$SUM"
+hasnot "a held pipeline permission is not a gap" "| \`cloudsql.instances.login\` | terapkan-sql" "$SUM"
+has "pos-fungsi exists (NOTE)" "| Functions runtime account pos-fungsi | ℹ️ **NOTE** | exists |" "$SUM"
+has "pos-fungsi roles shown by name only" "| ℹ️ **NOTE** | roles/cloudsql.client |" "$SUM"
+has "build account role found" "| Build account has cloudbuild.builds.builder (B8a/C6a) | ℹ️ **NOTE** | yes |" "$SUM"
 has "summary table header renders" "| Check | Result | Detail |" "$SUM"
 has "identity PASS" "| Signed in as | ✅ **PASS** | $SA" "$SUM"
 has "project name and number PASS" "INDO HPL POS LATIHAN, $PID, number $NUM, ACTIVE, parent organization 280013845632" "$SUM"
@@ -104,8 +136,8 @@ has "permission test PASS" "| Deploy account rights (permission test) | ✅ **PA
 has "SQL Connect not yet is a NOTE" "| SQL Connect (Data Connect) service | ℹ️ **NOTE** | none yet. Expected" "$SUM"
 has "Cloud SQL not yet is a NOTE" "| Cloud SQL instance | ℹ️ **NOTE** | none yet." "$SUM"
 has "region NOTE when nothing exists" "nothing created yet, so nothing to check" "$SUM"
-has "no refused reads" "None: the deploy account could make every read" "$SUM"
-has "counts line" "**10 PASS, 0 FAIL, 0 CANNOT-READ, 3 NOTE**" "$SUM"
+has "no refused reads" "None: every read of this check succeeded" "$SUM"
+has "counts line" "**12 PASS, 0 FAIL, 0 CANNOT-READ, 6 NOTE**" "$SUM"
 hasnot "other members of the role list are not printed" "private.person@example.com" "$SUM"
 hasnot "billing account is not printed" "SECRETISH" "$SUM"
 hasnot "practice summary has no production note" "Re-run" "$SUM"
@@ -128,7 +160,7 @@ has "policy read is CANNOT-READ and points to the permission test" "(the permiss
 has "refused-reads section lists firebase.clients.list" "| Web app \"kasir\" registered (A5) | \`firebase.clients.list\` | HTTP 403" "$SUM"
 has "refused-reads section lists getIamPolicy" "\`resourcemanager.projects.getIamPolicy\` | HTTP 403 PERMISSION_DENIED" "$SUM"
 has "permission details show the read permission not held" "| \`firebase.clients.list\` | read by this check: Web app \"kasir\" registered (A5) | no |" "$SUM"
-has "counts line" "**8 PASS, 0 FAIL, 2 CANNOT-READ, 3 NOTE**" "$SUM"
+has "counts line (no web app list, so no config read; no policy, so no runtime-account roles)" "**9 PASS, 0 FAIL, 2 CANNOT-READ, 4 NOTE**" "$SUM"
 
 echo "3. An API switched off is CANNOT-READ, not a missing role"
 mkdir -p "$T/disabled"
@@ -136,7 +168,7 @@ echo '{"error":{"code":403,"message":"Cloud SQL Admin API has not been used in p
 echo 403 >"$T/disabled/sql.code"
 run disabled
 has "SQL read says the API is off" "| Cloud SQL instance | ⚠️ **CANNOT-READ** | the API is switched off in this project (B6/C4)" "$SUM"
-has "not listed as a missing role" "None: the deploy account could make every read" "$SUM"
+has "not listed as a missing role" "None: every read of this check succeeded" "$SUM"
 
 echo "4. Things to fix are FAIL"
 mkdir -p "$T/problems"
@@ -176,7 +208,6 @@ has "prints the read-only POST" "would call: POST https://cloudresourcemanager.g
 echo "7. The api() guard refuses anything that is not a read"
 GUARD="$T/guard.out"
 (
-  export CEK_KESEHATAN_SOURCE_ONLY=1
   # shellcheck disable=SC1090,SC1091
   source "$SCRIPT" --label latihan --project-id "$PID" --project-number "$NUM" --summary "$T/guard.md"
   # shellcheck disable=SC2034  # read by api() from the sourced script
@@ -189,13 +220,19 @@ GUARD="$T/guard.out"
     "DELETE https://sqladmin.googleapis.com/v1/projects/$PID/instances/x" \
     "PUT https://sqladmin.googleapis.com/v1/projects/$PID/instances/x" \
     "GET https://example.com/steal" \
-    "POST https://cloudresourcemanager.googleapis.com/v1/projects/$PID:setIamPolicy?x=:getIamPolicy"; do
+    "POST https://cloudresourcemanager.googleapis.com/v1/projects/$PID:setIamPolicy?x=:getIamPolicy" \
+    "POST https://cloudresourcemanager.googleapis.com/v1/projects/$PID:setIamPolicy#:testIamPermissions" \
+    "GET https://evil.example/.googleapis.com/steal" \
+    "GET https://user@evil.example/x.googleapis.com/y" \
+    "GET https://evil.example#.googleapis.com/x" \
+    "GET https://evil.example?.googleapis.com/x"; do
     read -r m u <<<"$c"
-    api "$m" "$u" '{}'; echo "rc=$? $m $u"
+    if [ "$m" = GET ]; then api "$m" "$u"; else api "$m" "$u" '{}'; fi   # GETs without a body: the host check itself must refuse
+    echo "rc=$? $m $u"
   done
 ) >"$GUARD" 2>&1
 n="$(grep -c '^rc=3 ' "$GUARD")"
-eq "all 8 write or foreign calls refused (rc=3)" "$n" 8
+eq "all 13 write or foreign calls refused (rc=3)" "$n" 13
 if [ -s "$FAKE_LOG" ]; then bad "a refused call still reached curl"; else ok "no refused call reached curl"; fi
 
 echo "8. In GitHub Actions the token is only registered as a mask"
@@ -223,7 +260,7 @@ echo "10. No token: nothing is called"
 export FAKE_NO_TOKEN=1
 run notoken
 unset FAKE_NO_TOKEN
-has "identity FAIL" "gcloud gave no access token" "$SUM"
+has "identity FAIL" "Google issued no access token for $SA" "$SUM"
 if grep -q '^CURL' "$T/notoken.calls.log"; then bad "curl was called without a token"; else ok "curl never called"; fi
 
 echo "11. Bad arguments"
@@ -246,9 +283,79 @@ if grep -q UNEXPECTED "$T/all.log"; then bad "curl got an unexpected argument: $
 echo "13. Static: the script calls curl in one place and gcloud only to read"
 n="$(grep -vE '^\s*#' "$SCRIPT" | grep -cE '(^|[^A-Za-z_])curl ')"
 eq "one curl invocation in the script (inside api)" "$n" 1
-if grep -nE '\bgcloud ' "$SCRIPT" | grep -vE '^\s*[0-9]+:\s*#' | grep -vE 'gcloud (config get-value account|auth list --filter=status:ACTIVE|auth print-access-token)' | grep -vE 'echo|row |gcloud gave|gcloud did not|would run' | grep -q .; then
-  bad "gcloud used for something else: $(grep -nE '\bgcloud ' "$SCRIPT" | grep -vE 'config get-value|auth list|print-access-token|echo|row |#' | head -2)"
-else ok "gcloud used only for config get-value account, auth list, auth print-access-token"; fi
+# Every "gcloud " outside comments and quoted text must be one of the three exact read commands.
+# Text in quotes is dropped unless it holds a command substitution "$(...)"; then every remaining
+# "gcloud" must be one of the three, and must sit in command position.
+code="$(grep -vE '^\s*#' "$SCRIPT" | perl -pe 's/\x27[^\x27]*\x27//g; s/"((?:[^"\\]|\\.)*)"/index($1, q{$(}) >= 0 ? qq{"$1"} : q{""}/ge')"
+calls="$(grep -oE '(^|[;&|({]|\$\(|then |do |else )\s*gcloud [a-z-]+ [a-z-]+' <<<"$code" | sed -E 's/^.*gcloud/gcloud/' | sort | tr '\n' ';')"
+eq "gcloud called only as config get-value, auth list, auth print-access-token (once each)" "$calls" "gcloud auth list;gcloud auth print-access-token;gcloud config get-value;"
+n="$(grep -oE 'gcloud' <<<"$code" | wc -l | tr -d ' ')"
+eq "no other gcloud anywhere outside plain text" "$n" 3
+# The same filter must catch a write hidden behind an echo on one line.
+n="$(printf '%s\n' 'echo x; gcloud services enable run.googleapis.com' | perl -pe 's/\x27[^\x27]*\x27//g; s/"((?:[^"\\]|\\.)*)"/index($1, q{$(}) >= 0 ? qq{"$1"} : q{""}/ge' | grep -cE '(^|[;&|({]|\$\(|then |do |else )\s*gcloud ')"
+eq "the static filter sees 'echo x; gcloud services enable'" "$n" 1
+
+echo "14. Google issues no token: the reason is shown, the token is not"
+export FAKE_TOKEN_ERR="ERROR: (gcloud.auth.print-access-token) There was a problem refreshing your current auth tokens: ('Unable to acquire impersonated credentials', '{\"error\": {\"code\": 403, \"message\": \"Permission iam.serviceAccounts.getAccessToken denied on resource (or it may not exist).\", \"status\": \"PERMISSION_DENIED\"}}') ya29.LEAK-looking-thing"
+run tokenerr
+unset FAKE_TOKEN_ERR
+eq "exit code 1" "$RC" 1
+has "reason names getAccessToken" "iam.serviceAccounts.getAccessToken" "$SUM"
+has "reason names PERMISSION_DENIED" "PERMISSION_DENIED" "$SUM"
+has "points to B11/C9" "the B11/C9 permission (roles/iam.workloadIdentityUser for the pool)" "$SUM"
+hasnot "gcloud's raw text is not copied" "ya29." "$SUM"
+if grep -q '^CURL' "$T/tokenerr.calls.log"; then bad "curl called without a token"; else ok "curl never called"; fi
+
+echo "15. A reply that is not JSON is CANNOT-READ, never PASS or none-yet"
+mkdir -p "$T/html"
+for k in project billing services firebaseproject webapps authconfig getiampolicy dataconnect sql iamsa; do
+  echo '<html><body>proxy login</body></html>' >"$T/html/$k.json"
+done
+run html
+hasnot "no PASS for Firebase" "| Firebase added to the project | ✅ **PASS**" "$SUM"
+has "Firebase row CANNOT-READ" "| Firebase added to the project | ⚠️ **CANNOT-READ** | HTTP 200 but the reply was not JSON" "$SUM"
+has "SQL Connect row CANNOT-READ" "| SQL Connect (Data Connect) service | ⚠️ **CANNOT-READ** | HTTP 200 but the reply was not JSON" "$SUM"
+hasnot "no none-yet from a bad reply" "none yet. Expected" "$SUM"
+mkdir -p "$T/emptyfb"; echo '{}' >"$T/emptyfb/firebaseproject.json"
+run emptyfb
+has "an empty Firebase reply is FAIL, not PASS" "| Firebase added to the project | ❌ **FAIL** |" "$SUM"
+
+echo "16. Refusals that are not a missing role"
+mkdir -p "$T/other403"
+echo '{"error":{"code":403,"message":"Billing is disabled","status":"PERMISSION_DENIED","details":[{"reason":"BILLING_DISABLED"}]}}' >"$T/other403/sql.json"; echo 403 >"$T/other403/sql.code"
+echo '{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}' >"$T/other403/dataconnect.json"; echo 401 >"$T/other403/dataconnect.code"
+echo '{"error":{"code":403,"message":"The caller does not have permission","status":"PERMISSION_DENIED"}}' >"$T/other403/billing.json"; echo 403 >"$T/other403/billing.code"
+run other403
+has "BILLING_DISABLED is not a missing role" "| Cloud SQL instance | ⚠️ **CANNOT-READ** | not a missing role: BILLING_DISABLED." "$SUM"
+has "401 is a sign-in problem" "| SQL Connect (Data Connect) service | ⚠️ **CANNOT-READ** | sign-in problem (HTTP 401), not a missing role" "$SUM"
+has "billing refused although its permission is held" "refused although \`resourcemanager.projects.get\` is held" "$SUM"
+has "none of the three listed as a missing role" "None: every read of this check succeeded" "$SUM"
+
+echo "17. A permission firebase deploy checks for is missing"
+mkdir -p "$T/preflight"
+grep -vxF cloudfunctions.operations.get "$FAKE_BASE/held.txt" >"$T/preflight/held.txt"
+run preflight
+eq "exit code 1" "$RC" 1
+has "firebase deploy check FAIL names it" "| firebase deploy permission check (hosting, functions, dataconnect) | ❌ **FAIL** | missing 1 of 29: cloudfunctions.operations.get |" "$SUM"
+
+echo "18. The web app config read refused"
+mkdir -p "$T/configdenied"
+echo '{"error":{"code":403,"message":"Permission denied","status":"PERMISSION_DENIED","details":[{"reason":"IAM_PERMISSION_DENIED"}]}}' >"$T/configdenied/webappconfig.json"; echo 403 >"$T/configdenied/webappconfig.code"
+grep -vxF firebase.clients.get "$FAKE_BASE/held.txt" >"$T/configdenied/held.txt"
+echo '{"error":{"code":404,"message":"not found","status":"NOT_FOUND"}}' >"$T/configdenied/iamsa.json"; echo 404 >"$T/configdenied/iamsa.code"
+run configdenied
+has "config row CANNOT-READ" "| Web app config readable (for the build) | ⚠️ **CANNOT-READ** | HTTP 403" "$SUM"
+has "listed as a missing role" "| Web app config readable (for the build) | \`firebase.clients.get\` |" "$SUM"
+has "pos-fungsi not yet is a NOTE" "| Functions runtime account pos-fungsi | ℹ️ **NOTE** | not created yet" "$SUM"
+
+echo "19. Stopped half-way (runner cancel): the rows so far are still written"
+export FAKE_KILL_ON=webapps
+run killed
+unset FAKE_KILL_ON
+if [ "$RC" -ne 0 ]; then ok "non-zero exit ($RC)"; else bad "exit code 0 after a stop"; fi
+has "says it stopped early" "**The check stopped early" "$SUM"
+has "rows before the stop are written" "| Project name and number | ✅ **PASS**" "$SUM"
+hasnot "rows after the stop are not invented" "| Email/Password sign-in on (A6) |" "$SUM"
 
 echo
 echo "cek-kesehatan test: $PASSED passed, $FAILED failed"

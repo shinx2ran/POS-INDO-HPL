@@ -678,6 +678,248 @@ SUPPLIER_EXAMPLES = [
      "Catatan": EXAMPLE_NOTE + " (freight company: Ekspedisi Ya; PKP empty = not known yet)"},
 ]
 
+
+def utang_lama_columns():
+    """Sheet 'Utang lama' (version 4): the old store's unpaid supplier notas. Not imported (consultant question 11)."""
+    return [
+        dict(h="Supplier", kind="req", w=34, fmt="@",
+             meaning="Nama supplier, sama seperti di sheet 'Supplier' (kolom 'Nama supplier'). Huruf besar/kecil dan "
+                     "spasi tambahan tidak apa-apa. Supplier yang belum ada: tambahkan dulu di sheet 'Supplier'.",
+             example="CONTOH PT Bahan Interior",
+             feeds="Not imported (consultant question 11). Matched to sheet Supplier like Barang K",
+             dv=dict(type="custom", formula1='SUMPRODUCT(--(TRIM(ListNamaSupplier)=TRIM(A2)))>0',
+                     prompt_title="Supplier (wajib)",
+                     prompt="Nama yang sama seperti di sheet 'Supplier'. Belum ada? Tambahkan dulu di sana.",
+                     error_title="Supplier",
+                     error="Nama ini tidak ada di sheet 'Supplier'. Tambahkan supplier itu dulu di sheet 'Supplier'.")),
+        dict(h="Nomor nota supplier", kind="req", w=22, fmt="@",
+             meaning="Nomor nota atau faktur dari supplier, seperti tertulis di kertasnya. Kalau tidak ada nomor, tulis "
+                     "sesuatu yang mudah dikenali, misalnya 'tanpa nomor 12 Nov'. Satu nomor hanya sekali per "
+                     "supplier. Maks. 40 karakter.",
+             example="INV-2026-0815", feeds="Not imported. Named in the catatan of each utang_supplier_lama payment",
+             dv=dict(type="custom",
+                     formula1='AND(LEN(TRIM(B2))<=40,SUMPRODUCT((TRIM(ListSupplierUtangLama)=TRIM(A2))*'
+                              '(TRIM(ListNomorUtangLama)=TRIM(B2)))=1)',
+                     prompt_title="Nomor nota supplier (wajib)",
+                     prompt="Seperti tertulis di nota supplier. Satu nomor hanya sekali per supplier.",
+                     error_title="Nomor nota supplier",
+                     error="Nomor ini sudah ada untuk supplier yang sama, atau lebih dari 40 karakter.")),
+        dict(h="Tanggal", kind="req", w=13, fmt="d mmm yyyy",
+             meaning="Tanggal nota supplier. Kalau tidak tahu persis, tanggal kira-kira. Ketik tanggal seperti biasa "
+                     "di Excel Anda, lalu lihat apakah bulannya benar.",
+             example="15 Nov 2026", feeds="Not imported",
+             dv=dict(type="date", operator="greaterThanOrEqual", formula1="DATE(2010,1,1)",
+                     prompt_title="Tanggal (wajib)",
+                     prompt="Tanggal nota supplier (kira-kira boleh). Periksa bulannya setelah diketik.",
+                     error="Ketik sebuah tanggal, tahun 2010 atau sesudahnya.")),
+        dict(h="Jatuh tempo", kind="opt", w=13, fmt="d mmm yyyy",
+             meaning="Tanggal nota ini harus dibayar, kalau ada. Boleh kosong. Tidak boleh sebelum Tanggal.",
+             example="15 Des 2026", feeds="Not imported",
+             dv=dict(type="custom", formula1="AND(ISNUMBER(D2),D2>=N(C2))",
+                     prompt_title="Jatuh tempo",
+                     prompt="Boleh kosong. Tidak boleh sebelum Tanggal.",
+                     error="Ketik sebuah tanggal, sama dengan atau sesudah Tanggal.")),
+        dict(h="Sisa yang masih harus dibayar (Rp)", kind="req", w=17, fmt="#,##0",
+             meaning="Rupiah yang masih harus dibayar ke supplier untuk nota ini (sesudah dikurangi yang sudah "
+                     "dibayar). Angka saja, tanpa 'Rp', titik atau koma: ketik 2500000.",
+             example="2500000", feeds="Not imported",
+             dv=dict(type="whole", operator="greaterThanOrEqual", formula1="1",
+                     prompt_title="Sisa (wajib)",
+                     prompt="Rupiah bulat, angka saja (2500000). Tanpa 'Rp', titik atau koma.",
+                     error="Rupiah bulat, angka saja, lebih dari 0. Tanpa titik, koma atau 'Rp'.")),
+        dict(h="Catatan", kind="opt", w=30, fmt="@",
+             meaning="Catatan untuk saya (catatan). Baris contoh berisi 'CONTOH - hapus'.",
+             example="sudah dicicil 1 juta", feeds="Not imported",
+             dv=dict(type="textLength", operator="lessThanOrEqual", formula1="200",
+                     prompt_title="Catatan", prompt="Boleh kosong. Maks. 200 karakter.",
+                     error="Maks. 200 karakter.")),
+        dict(h="Cek (otomatis)", kind="auto", w=44,
+             meaning="Fills itself: OK, or what is missing. Red: must be fixed (example rows too, until deleted). "
+                     "Yellow ('Check: ...'): please look, it may be correct.",
+             feeds="Not imported",
+             formula=(
+                 'IFERROR('
+                 'IF(COUNTA($A{r}:$F{r})=0,"",'
+                 'IF(SUMPRODUCT(--ISERROR($A{r}:$F{r}))>0,"' + UTANG_ERROR_MSG + '",'
+                 'IF(OR(LEFT(TRIM($A{r}),6)="CONTOH",ISNUMBER(SEARCH("' + EXAMPLE_NOTE + '",$F{r}))),"' + EXAMPLE_MSG + '",'
+                 'IF(TRIM($A{r})="","Supplier missing (wajib)",'
+                 'IF(SUMPRODUCT((TRIM(ListNamaSupplier)=TRIM($A{r}))*(ListCekSupplier<>"' + EXAMPLE_MSG + '"))=0,'
+                 '"Supplier not in sheet Supplier (add it there first)",'
+                 'IF(TRIM($B{r})="","Nomor nota supplier missing (wajib)",'
+                 'IF(LEN(TRIM($B{r}))>40,"Nomor nota supplier longer than 40 characters",'
+                 'IF(SUMPRODUCT((TRIM(ListSupplierUtangLama)=TRIM($A{r}))*(TRIM(ListNomorUtangLama)=TRIM($B{r})))>1,'
+                 '"Same supplier and Nomor nota twice (dobel)",'
+                 'IF($C{r}="","Tanggal missing (wajib)",'
+                 'IF(OR(NOT(ISNUMBER($C{r})),N($C{r})<DATE(2010,1,1)),"Tanggal must be a date (2010 or later)",'
+                 'IF($C{r}>TODAY(),"Tanggal is in the future",'
+                 'IF(AND($D{r}<>"",NOT(ISNUMBER($D{r}))),"Jatuh tempo must be a date",'
+                 'IF(AND($D{r}<>"",N($D{r})<$C{r}),"Jatuh tempo before Tanggal",'
+                 'IF($E{r}="","Sisa missing (wajib)",'
+                 'IF(NOT(ISNUMBER($E{r})),"Sisa must be a number (digits only)",'
+                 'IF(OR(MOD($E{r},1)<>0,$E{r}<=0),"Sisa must be whole rupiah, above 0",'
+                 'IF(ISNUMBER($B{r}),"Check: Nomor nota stored as a number (leading 0 lost?)",'
+                 'IF($E{r}<1000,"Check: Sisa below Rp 1,000",'
+                 'IF($C{r}>=DATE(2027,1,1),"Check: Tanggal in 2027 (purchases from 2027 are entered in the app)",'
+                 '"OK"' + ")" * 19 + ',"' + UTANG_ERROR_MSG + '")'
+             )),
+    ]
+
+
+UTANG_LAMA_EXAMPLES = [
+    {"Supplier": "CONTOH PT Bahan Interior", "Nomor nota supplier": "INV-2026-0815",
+     "Tanggal": datetime.date(2026, 11, 15), "Jatuh tempo": datetime.date(2026, 12, 15),
+     "Sisa yang masih harus dibayar (Rp)": 12500000, "Catatan": EXAMPLE_NOTE + " (satu baris = satu nota supplier)"},
+    {"Supplier": "CONTOH UD Plafon PVC", "Nomor nota supplier": "tanpa nomor 2 Des",
+     "Tanggal": datetime.date(2026, 12, 2), "Sisa yang masih harus dibayar (Rp)": 3600000,
+     "Catatan": EXAMPLE_NOTE + " (nota tanpa nomor; jatuh tempo tidak diketahui)"},
+]
+
+
+def piutang_awal_columns():
+    """Sheet 'Piutang awal' (version 3): the owner's own list of unpaid customer notas, read by muat-saldo-awal.mjs."""
+    belum_or_ya = 'SUMPRODUCT(--(DaftarSudahDicek=TRIM($H{r})))=0'
+    return [
+        dict(h="Kode pelanggan", kind="req", w=17, fmt="@",
+             meaning="Kode pelanggan dari sheet 'Pelanggan' (kolom 'Kode pelanggan'). Pelanggan yang belum ada: "
+                     "tambahkan dulu di sheet 'Pelanggan'. Nama pelanggan muncul sendiri di kolom berikutnya.",
+             example="P0001", feeds="piutang_awal.pelanggan_id (through pelanggan.kode_kunci)",
+             dv=dict(type="custom", formula1="COUNTIF(ListKodePelanggan,TRIM(A2))>0",
+                     prompt_title="Kode pelanggan (wajib)",
+                     prompt="Kode yang ada di sheet 'Pelanggan'. Nama pelanggan muncul sendiri.",
+                     error_title="Kode pelanggan",
+                     error="Kode ini tidak ada di sheet 'Pelanggan'. Tambahkan pelanggan itu dulu di sana.")),
+        dict(h="Nama pelanggan (otomatis)", kind="auto", w=28,
+             meaning="Muncul sendiri dari sheet 'Pelanggan', supaya Anda lihat pelanggannya benar. '?' berarti kode "
+                     "tidak ada di sheet 'Pelanggan'. Jangan diketik.",
+             feeds="Not imported",
+             formula='IF(TRIM($A{r})="","",IFERROR(INDEX(ListNamaPelanggan,MATCH(TRIM($A{r}),ListKodePelanggan,0))&"","?"))'),
+        dict(h="Toko", kind="req", w=13,
+             meaning="Toko yang memiliki piutang ini: CV atau Toko kedua. Piutang dari penjualan tahun 2026: CV "
+                     "(keputusan sementara, sampai konsultan pajak menjawab pertanyaan 11). Toko kedua: hanya nota Toko "
+                     "kedua dari Januari 2027, saat Toko kedua masih memakai Toqoo.",
+             example="CV", feeds="piutang_awal.toko_id (CV → CV, Toko kedua → TOKO2); one batch per store",
+             dv=dict(type="list", formula1="DaftarToko", prompt_title="Toko (wajib)",
+                     prompt="CV, atau Toko kedua (hanya nota Januari 2027 dari Toqoo).",
+                     error="Pilih CV atau Toko kedua.")),
+        dict(h="Nomor nota / catatan", kind="opt", w=20, fmt="@", req_text="No (empty = the app makes a number)",
+             meaning="Rujukan Anda sendiri: nomor nota kertas, atau halaman buku catatan ('Buku hal. 12'). Boleh "
+                     "kosong: aplikasi membuat nomor sendiri (AWAL-kode-1, AWAL-kode-2, ...). Kalau diisi, nomor yang "
+                     "sama tidak boleh dua kali di satu toko, dan jangan mulai dengan 'AWAL-'. Maks. 40 karakter.",
+             example="Nota 0457", feeds="piutang_awal.nomor_asal (empty: AWAL-<kode>-<n>, made by the load tool)",
+             dv=dict(type="custom",
+                     formula1='AND(LEN(TRIM(D2))<=40,LEFT(UPPER(TRIM(D2)),5)<>"AWAL-",'
+                              'SUMPRODUCT((TRIM(ListNomorPiutang)=TRIM(D2))*(TRIM(ListTokoPiutang)=TRIM(C2)))=1)',
+                     prompt_title="Nomor nota / catatan",
+                     prompt="Nomor nota kertas atau halaman buku. Boleh kosong: aplikasi membuat nomor sendiri.",
+                     error_title="Nomor nota / catatan",
+                     error="Nomor ini sudah dipakai di toko yang sama, mulai dengan 'AWAL-' (dipakai aplikasi), "
+                           "atau lebih dari 40 karakter.")),
+        dict(h="Tanggal jual", kind="req", w=13, fmt="d mmm yyyy",
+             meaning="Tanggal nota (tanggal jual). Kalau tidak tahu persis, tanggal kira-kira. Satu baris per "
+                     "pelanggan: tanggal nota tertua. Ketik tanggal seperti biasa di Excel Anda, lalu lihat apakah "
+                     "bulannya benar. CV: paling lambat 1 Jan 2027; Toko kedua: paling lambat 31 Jan 2027.",
+             example="14 Nov 2026", feeds="piutang_awal.tanggal_asal (kept as the customer's own date)",
+             dv=dict(type="date", operator="between", formula1="DATE(2010,1,1)", formula2="DATE(2027,1,31)",
+                     prompt_title="Tanggal jual (wajib)",
+                     prompt="Tanggal nota (kira-kira boleh). Satu baris per pelanggan: tanggal tertua. Periksa "
+                            "bulannya setelah diketik.",
+                     error="Ketik sebuah tanggal dari tahun 2010 sampai 31 Jan 2027.")),
+        dict(h="Jatuh tempo", kind="opt", w=13, fmt="d mmm yyyy",
+             req_text="No (empty = the store's first selling day)",
+             meaning="Tanggal piutang ini harus dibayar. Boleh kosong: kosong berarti jatuh tempo pada hari jual "
+                     "pertama toko di aplikasi (CV: Minggu 3 Jan 2027; Toko kedua: Senin 1 Feb 2027). Tidak boleh "
+                     "sebelum Tanggal jual.",
+             example="14 Des 2026", feeds="piutang_awal.jatuh_tempo (empty: the store's first selling day)",
+             dv=dict(type="custom", formula1="AND(ISNUMBER(F2),F2>=N(E2))",
+                     prompt_title="Jatuh tempo",
+                     prompt="Boleh kosong (= hari jual pertama toko di aplikasi). Tidak boleh sebelum Tanggal jual.",
+                     error="Ketik sebuah tanggal, sama dengan atau sesudah Tanggal jual.")),
+        dict(h="Sisa yang masih harus dibayar (Rp)", kind="req", w=17, fmt="#,##0",
+             meaning="Rupiah yang masih harus dibayar pelanggan (sesudah dikurangi cicilan yang sudah masuk). Angka "
+                     "saja, tanpa 'Rp', titik atau koma: ketik 2500000.",
+             example="2500000", feeds="piutang_awal.jumlah (> 0, whole rupiah, no PPN)",
+             dv=dict(type="whole", operator="greaterThanOrEqual", formula1="1",
+                     prompt_title="Sisa (wajib)",
+                     prompt="Rupiah bulat, angka saja (2500000). Tanpa 'Rp', titik atau koma.",
+                     error="Rupiah bulat, angka saja, lebih dari 0. Tanpa titik, koma atau 'Rp'.")),
+        dict(h="Sudah dicek dengan pelanggan?", kind="opt", w=14, req_text="No (empty = Belum)",
+             meaning="Ya kalau pelanggan sudah membenarkan jumlah ini; Belum (atau kosong) kalau belum. Baris "
+                     "'Belum' tetap dimuat, tetapi tercantum di laporan pemuatan, supaya Anda ingat untuk mengecek.",
+             example="Belum",
+             feeds="Not a field: Belum rows are listed in the load report and their catatan says so (4.5)",
+             dv=dict(type="list", formula1="DaftarSudahDicek", prompt_title="Sudah dicek dengan pelanggan?",
+                     prompt="Ya = pelanggan sudah membenarkan jumlahnya. Kosong = Belum.",
+                     error="Pilih Ya atau Belum.")),
+        dict(h="Catatan", kind="opt", w=30, fmt="@",
+             meaning="Catatan untuk saya, misalnya 'sudah dicicil 2 kali'. Ikut dimuat sebagai catatan piutang. Baris "
+                     "contoh berisi 'CONTOH - hapus'.",
+             example="sudah dicicil 2 kali", feeds="piutang_awal.catatan",
+             dv=dict(type="textLength", operator="lessThanOrEqual", formula1="200",
+                     prompt_title="Catatan", prompt="Boleh kosong. Maks. 200 karakter.",
+                     error="Maks. 200 karakter.")),
+        dict(h="Cek (otomatis)", kind="auto", w=50,
+             meaning="Fills itself: OK, or what is missing. Red: must be fixed before the load (example rows too, "
+                     "until deleted). Yellow ('Check: ...'): please look, it may be correct. '" + BELUM_DICEK_MSG +
+                     "', without colour: the row is fine but not yet confirmed with the customer.",
+             feeds="Not imported",
+             formula=(
+                 'IFERROR('
+                 # column B is a formula: Excel's COUNTA counts its "" as filled, so B is left out of the empty test
+                 'IF(COUNTA($A{r},$C{r}:$I{r})=0,"",'
+                 'IF(SUMPRODUCT(--ISERROR($A{r}:$I{r}))>0,"' + PIUTANG_ERROR_MSG + '",'
+                 'IF(OR(LEFT(TRIM($A{r}),6)="CONTOH",ISNUMBER(SEARCH("' + EXAMPLE_NOTE + '",$I{r}))),"' + EXAMPLE_MSG + '",'
+                 'IF(TRIM($A{r})="","Kode pelanggan missing (wajib)",'
+                 'IF(COUNTIF(ListKodePelanggan,TRIM($A{r}))=0,"Kode pelanggan not in sheet Pelanggan",'
+                 'IF(TRIM($C{r})="","Toko missing (wajib)",'
+                 'IF(SUMPRODUCT(--(DaftarToko=TRIM($C{r})))=0,"Toko must be CV or Toko kedua",'
+                 'IF(LEN(TRIM($D{r}))>40,"Nomor nota / catatan longer than 40 characters",'
+                 'IF(LEFT(UPPER(TRIM($D{r})),5)="AWAL-","Nomor nota must not start with AWAL- (the app makes those)",'
+                 'IF(AND(TRIM($D{r})<>"",SUMPRODUCT((TRIM(ListNomorPiutang)=TRIM($D{r}))*'
+                 '(TRIM(ListTokoPiutang)=TRIM($C{r})))>1),"Nomor nota used twice in one store (dobel)",'
+                 'IF($E{r}="","Tanggal jual missing (wajib)",'
+                 'IF(OR(NOT(ISNUMBER($E{r})),N($E{r})<DATE(2010,1,1)),"Tanggal jual must be a date (2010 or later)",'
+                 'IF($E{r}>TODAY(),"Tanggal jual is in the future",'
+                 'IF(AND(TRIM($C{r})="CV",$E{r}>DATE(2027,1,1)),"CV: Tanggal jual after its load date (1 Jan 2027)",'
+                 'IF(AND(TRIM($C{r})="Toko kedua",$E{r}>DATE(2027,1,31)),'
+                 '"Toko kedua: Tanggal jual after its load date (31 Jan 2027)",'
+                 'IF(AND($F{r}<>"",NOT(ISNUMBER($F{r}))),"Jatuh tempo must be a date",'
+                 'IF(AND($F{r}<>"",N($F{r})<$E{r}),"Jatuh tempo before Tanggal jual",'
+                 'IF($G{r}="","Sisa missing (wajib)",'
+                 'IF(NOT(ISNUMBER($G{r})),"Sisa must be a number (digits only)",'
+                 'IF(OR(MOD($G{r},1)<>0,$G{r}<=0),"Sisa must be whole rupiah, above 0",'
+                 'IF(AND(TRIM($H{r})<>"",' + belum_or_ya + '),"Sudah dicek must be Ya or Belum",'
+                 'IF(ISNUMBER($D{r}),"Check: Nomor nota stored as a number (leading 0 lost?)",'
+                 'IF($G{r}<1000,"Check: Sisa below Rp 1,000",'
+                 'IF(AND(TRIM($C{r})="Toko kedua",$E{r}<DATE(2027,1,1)),'
+                 '"Check: a 2026 debt under Toko kedua (2026 debts go to the CV for now, consultant question 11)",'
+                 'IF(COUNTIFS(ListKodePiutang,$A{r},ListTanggalPiutang,$E{r},ListSisaPiutang,$G{r})>1,'
+                 '"Check: same customer, Tanggal jual and Sisa twice",'
+                 'IF(TRIM($H{r})<>"Ya","' + BELUM_DICEK_MSG + '","OK"' + ")" * 26 + ',"' + PIUTANG_ERROR_MSG + '")'
+             )),
+    ]
+
+
+PIUTANG_EXAMPLES = [
+    {"Kode pelanggan": "CONTOH-P0001", "Toko": "CV", "Nomor nota / catatan": "Nota 0457",
+     "Tanggal jual": datetime.date(2026, 11, 14), "Jatuh tempo": datetime.date(2026, 12, 14),
+     "Sisa yang masih harus dibayar (Rp)": 2500000, "Sudah dicek dengan pelanggan?": "Ya",
+     "Catatan": EXAMPLE_NOTE + " (satu baris = satu nota yang belum lunas)"},
+    {"Kode pelanggan": "CONTOH-P0001", "Toko": "CV", "Nomor nota / catatan": "Buku hal. 12",
+     "Tanggal jual": datetime.date(2026, 12, 2), "Sisa yang masih harus dibayar (Rp)": 750000,
+     "Sudah dicek dengan pelanggan?": "Belum",
+     "Catatan": EXAMPLE_NOTE + " (jatuh tempo kosong = hari jual pertama)"},
+    {"Kode pelanggan": "CONTOH-P0002", "Toko": "CV", "Tanggal jual": datetime.date(2026, 9, 1),
+     "Sisa yang masih harus dibayar (Rp)": 12000000,
+     "Catatan": EXAMPLE_NOTE + " (notanya tidak diketahui: satu baris per pelanggan, total dan tanggal tertua; "
+                               "nomor kosong = aplikasi membuat nomor)"},
+]
+
+WA_TEMPLATE = (
+    "Selamat siang Bapak/Ibu [nama]. Kami dari [nama toko]. Kami sedang merapikan catatan sebelum memakai sistem kasir "
+    "baru mulai Januari 2027. Menurut catatan kami, masih ada tagihan Rp [jumlah] untuk pembelian tanggal [tanggal] "
+    "([nomor nota, kalau ada]). Mohon dibantu dicek apakah jumlah ini sesuai dengan catatan Bapak/Ibu. Kalau ada "
+    "perbedaan, mohon dikabari, nanti kami cocokkan bersama. Terima kasih.")
+
 BARANG_EXAMPLES = [
     {"Kode barang": "CONTOH-PLY18", "Nama barang": "CONTOH Plywood 18 mm 122 x 244",
      "ID/Kode SKU Toqoo": "TQ-CONTOH-1, TQ-CONTOH-2", "Kategori": "Plywood", "Toko pemilik": "CV",
@@ -723,6 +965,7 @@ def build_barang(path):
     ws_b = wb.create_sheet("Barang")
     ws_s = wb.create_sheet("Satuan & Harga")
     ws_u = wb.create_sheet("Supplier")
+    ws_l = wb.create_sheet("Utang lama")
     ws_d = wb.create_sheet("Daftar")
 
     # defined names
@@ -741,6 +984,8 @@ def build_barang(path):
     add_name(wb, "ListSatuanSH", f"'Satuan & Harga'!$B$2:$B${LAST_SATUAN}")
     add_name(wb, "ListNamaSupplier", f"Supplier!$A$2:$A${LAST_SUPPLIER}")
     add_name(wb, "ListCekSupplier", f"Supplier!$J$2:$J${LAST_SUPPLIER}")
+    add_name(wb, "ListSupplierUtangLama", f"'Utang lama'!$A$2:$A${LAST_UTANG_LAMA}")
+    add_name(wb, "ListNomorUtangLama", f"'Utang lama'!$B$2:$B${LAST_UTANG_LAMA}")
     # hidden helpers on Daftar: the digits "0".."9" for the NPWP check, and the number of real (non-example)
     # supplier names, so Barang warns about Supplier utama only once sheet Supplier holds suppliers
     add_name(wb, "DigitChars", "Daftar!$G$2:$G$11")
@@ -749,12 +994,23 @@ def build_barang(path):
     bcols = barang_columns()
     scols = satuan_columns()
     ucols = supplier_columns()
+    lcols = utang_lama_columns()
     build_data_sheet(ws_b, bcols, LAST_BARANG, "C2", BARANG_EXAMPLES)
     build_data_sheet(ws_s, scols, LAST_SATUAN, "B2", SATUAN_EXAMPLES)
     build_data_sheet(ws_u, ucols, LAST_SUPPLIER, "B2", SUPPLIER_EXAMPLES)
+    build_data_sheet(ws_l, lcols, LAST_UTANG_LAMA, "B2", UTANG_LAMA_EXAMPLES)
     add_cek_formatting(ws_b, "M", LAST_BARANG)
     add_cek_formatting(ws_s, "K", LAST_SATUAN)
     add_cek_formatting(ws_u, "J", LAST_SUPPLIER)
+    add_cek_formatting(ws_l, "G", LAST_UTANG_LAMA)
+    # red on a supplier name that is not in sheet Supplier, and on a nota number repeated for the same supplier
+    ws_l.conditional_formatting.add(f"A2:A{LAST_UTANG_LAMA}", FormulaRule(
+        formula=['IFERROR(AND(TRIM($A2)<>"",SUMPRODUCT(--(TRIM(ListNamaSupplier)=TRIM($A2)))=0),FALSE)'],
+        fill=FILL_RED, font=FONT_RED))
+    ws_l.conditional_formatting.add(f"B2:B{LAST_UTANG_LAMA}", FormulaRule(
+        formula=['IFERROR(AND(TRIM($B2)<>"",SUMPRODUCT((TRIM(ListSupplierUtangLama)=TRIM($A2))*'
+                 '(TRIM(ListNomorUtangLama)=TRIM($B2)))>1),FALSE)'],
+        fill=FILL_RED, font=FONT_RED))
     # red on a supplier name that repeats another row (trimmed, without case)
     ws_u.conditional_formatting.add(f"A2:A{LAST_SUPPLIER}", FormulaRule(
         formula=['AND(TRIM($A2)<>"",SUMPRODUCT(--(TRIM(ListNamaSupplier)=TRIM($A2)))>1)'],
@@ -828,6 +1084,8 @@ def build_barang(path):
     sk = f"'Satuan & Harga'!$K$2:$K${LAST_SATUAN}"
     sj = f"'Satuan & Harga'!$J$2:$J${LAST_SATUAN}"
     uj = f"Supplier!$J$2:$J${LAST_SUPPLIER}"
+    lg = f"'Utang lama'!$G$2:$G${LAST_UTANG_LAMA}"
+    le = f"'Utang lama'!$E$2:$E${LAST_UTANG_LAMA}"
     status = [
         ("Items filled in 'Barang' (rows)", f'COUNTIF({bm},"?*")'),
         ("  ... owned by the CV", f'COUNTIF({be},"CV")'),
@@ -844,6 +1102,10 @@ def build_barang(path):
         ("Suppliers filled in 'Supplier' (rows)", f'COUNTIF({uj},"?*")'),
         ("  ... to fix (red)", f'COUNTIF({uj},"?*")-COUNTIF({uj},"OK")-COUNTIF({uj},"Check*")'),
         ("  ... to check (yellow)", f'COUNTIF({uj},"Check*")'),
+        ("Old supplier notas in 'Utang lama' (rows)", f'COUNTIF({lg},"?*")'),
+        ("  ... to fix (red)", f'COUNTIF({lg},"?*")-COUNTIF({lg},"OK")-COUNTIF({lg},"Check*")'),
+        ("  ... to check (yellow)", f'COUNTIF({lg},"Check*")'),
+        ("  ... total Sisa (Rp), example rows left out", f'SUMIFS({le},{lg},"<>{EXAMPLE_MSG}")'),
     ]
     sections = [
         ("How this file works (cara pakai)", [
@@ -855,22 +1117,27 @@ def build_barang(path):
             "A freight company (ekspedisi) is a supplier too. This sheet is due later than the items: Sun 20 Dec "
             "2026. Earlier is better: Sat 19 and Sun 20 Dec are for setup jobs 1 and 2. A supplier that is not in "
             "the list can also be typed in the app when its first purchase arrives.",
-            "4. Sheet 'Daftar': the lists behind the dropdowns (daftar). You may add categories (kategori) and units "
+            "4. Sheet 'Utang lama': one row is one unpaid supplier nota of the old store (satu baris = satu nota "
+            "supplier yang belum lunas). It is explained in Indonesian in the section 'Sheet Utang lama' below. "
+            "Draft by Sun 27 Dec 2026, final after closing on Thu 31 Dec 2026.",
+            "5. Sheet 'Daftar': the lists behind the dropdowns (daftar). You may add categories (kategori) and units "
             "(satuan) in its yellow cells: directly below the last entry, with no empty cell in between.",
-            "5. " + LEGEND,
-            "6. The last column, 'Cek (otomatis)', says OK or what is wrong. Red = must be fixed before the import. "
+            "6. " + LEGEND,
+            "7. The last column, 'Cek (otomatis)', says OK or what is wrong. Red = must be fixed before the import. "
             "Yellow ('Check: ...') = please look; it may be correct. 'Langganan empty (job 10)' has no colour: it "
             "only reminds you of job 10. The status block above counts them.",
-            "7. " + EXAMPLE_ROWS_LINE,
-            "8. Rows may already be pre-filled from your Toqoo export. Then check them, merge duplicates, and fill "
+            "8. " + EXAMPLE_ROWS_LINE,
+            "9. Rows may already be pre-filled from your Toqoo export. Then check them, merge duplicates, and fill "
             "what is missing. Due (setup job 7): send this file in our chat by Sun 13 Dec 2026 with the items "
             "(sheets 'Barang' and 'Satuan & Harga'); sheet 'Supplier' may still be empty or half done. Send it "
             "again with the suppliers by Sun 20 Dec 2026 at the latest. You may change items in between; I load "
             "the whole file again.",
-            "9. Already started the earlier file (version 2: it has no sheet 'Supplier')? Keep filling it and send "
-            "it by Sun 13 Dec. Put the suppliers in sheet 'Supplier' of this new file, leave its other sheets as "
-            "they are, and send it by Sun 20 Dec. In the earlier file, write 'Supplier utama' with the same names "
-            "as in sheet 'Supplier'.",
+            "10. Already started an earlier file (version 2 or 3: it has no sheet 'Utang lama')? Move your rows into "
+            "this file and go on in this file only: in the earlier file select the filled rows of sheet 'Barang' "
+            "(columns A to L), copy, and in this file click cell A2 of sheet 'Barang' and paste values only (see "
+            "'Copying' under Rules); the same for 'Satuan & Harga' (columns A to G) and, if you have it, 'Supplier' "
+            "(columns A to I). Pasting over the orange example rows is fine. Or send me the earlier file and I move "
+            "the rows for you.",
         ]),
         ("Rules (aturan)", [
             "Kode barang (item code) must be unique (tidak boleh dobel): one code, one item, across both stores. "
@@ -917,17 +1184,34 @@ def build_barang(path):
             f"columns by their header names. Rows prepared: {LAST_BARANG - 1:,} items, {LAST_SATUAN - 1:,} "
             f"selling units and {LAST_SUPPLIER - 1:,} suppliers; tell me if you need more.",
             "Not in this file: stock quantities (counted on Thu 31 Dec), cost (Harga Modal, from Toqoo's stock report "
-            "on 31 Dec), DJP goods and unit codes (job 12, with the consultant). What you owe suppliers today is not "
-            "loaded either (consultant question 11); keep those bills and pay them as usual. All imported items and "
-            "suppliers start as active.",
+            "on 31 Dec), DJP goods and unit codes (job 12, with the consultant). What the old store owes suppliers "
+            "today is listed in sheet 'Utang lama' but not loaded into the app (consultant question 11); keep those "
+            "bills and pay them as usual. All imported items and suppliers start as active.",
             NO_SECRETS_LINE,
+        ]),
+        ("Sheet Utang lama (utang toko lama ke supplier)", [
+            "Apa ini: daftar nota supplier yang belum lunas dari toko lama (sebelum aplikasi baru). Daftar ini "
+            "belum dimuat ke aplikasi, karena konsultan pajak belum menjawab pertanyaan 11 (utang ini milik siapa). "
+            "Bayar utang ini seperti biasa. Kalau dibayar dari aplikasi (kas keluar, tanda 'utang supplier lama'), "
+            "tulis di catatannya nama supplier dan nomor nota persis seperti di daftar ini.",
+            "Satu baris = satu nota supplier yang belum lunas. Supplier: nama yang sama seperti di sheet 'Supplier' "
+            "(tambahkan dulu di sana kalau belum ada). Nomor nota supplier: seperti tertulis di nota; kalau tidak "
+            "ada nomor, tulis sesuatu yang mudah dikenali, misalnya 'tanpa nomor 2 Des'.",
+            "Tanggal: tanggal nota (kira-kira boleh). Jatuh tempo: boleh kosong. Sisa: rupiah yang masih harus "
+            "dibayar, angka saja (ketik 2500000, tanpa 'Rp', titik atau koma).",
+            "Kapan: draf paling lambat Minggu 27 Des 2026. Daftar final: setelah tutup toko pada hari jual terakhir "
+            "di Toqoo, Kamis 31 Des 2026.",
+            "Utang ke supplier untuk pembelian mulai Januari 2027 tidak ditulis di sini: aplikasi mencatatnya dari "
+            "pembelian dan pembayaran.",
         ]),
     ]
     table = ([("Barang", c) for c in bcols] + [("Satuan & Harga", c) for c in scols]
-             + [("Supplier", c) for c in ucols])
+             + [("Supplier", c) for c in ucols] + [("Utang lama", c) for c in lcols])
     build_petunjuk(ws_p, "Item list template (templat daftar barang)",
-                   "Setup job 7: the item list with each selling unit and today's prices, and the supplier list. "
-                   "Send the items back by Sun 13 Dec 2026 and the suppliers by Sun 20 Dec 2026. " + VERSION_BARANG,
+                   "Setup job 7: the item list with each selling unit and today's prices, the supplier list, and the "
+                   "old store's unpaid supplier notas. Send the items back by Sun 13 Dec 2026, the suppliers by Sun 20 "
+                   "Dec 2026, and the list in sheet 'Utang lama' by Sun 27 Dec 2026 (final after closing on Thu 31 "
+                   "Dec). " + VERSION_BARANG,
                    status, sections, table, widths=[18, 26, 20, 70, 26])
     finish_workbook(wb, "Templat daftar barang (job 7)")
     wb.save(path)
@@ -1056,14 +1340,17 @@ def pelanggan_columns():
                            "Each customer needs its own code.")),
         dict(h="Nama di Toqoo", kind="opt", w=30, fmt="@", req_text="Yes if the customer is in Toqoo",
              meaning="The customer's name exactly as Toqoo has it (nama di Toqoo), copied, not retyped. Used only to "
-                     "match Toqoo's unpaid notas (Piutang awal) to this customer; never printed. The same Nama di "
-                     "Toqoo on two rows is an error. Leave it empty for a customer who is not in Toqoo, and on both "
-                     "rows if Toqoo has one name for two customers (then tell me).",
-             example="BUDI TKG", feeds="Import only: match key for Toqoo's unpaid notas. Not a field in section 5: see notes",
+                     "match Toqoo's past sales to this customer when I replay them on the practice copy; never "
+                     "printed. Unpaid notas do not use it: they go in sheet 'Piutang awal' by Kode pelanggan. The "
+                     "same Nama di Toqoo on two rows is an error. Leave it empty for a customer who is not in Toqoo, "
+                     "and on both rows if Toqoo has one name for two customers (then tell me).",
+             example="BUDI TKG",
+             feeds="Import only: match key for the replay of Toqoo's past sales (practice copy). Not a field in section 5: "
+                   "see notes",
              dv=dict(type="custom", formula1="AND(LEN(T2)<=100,SUMPRODUCT(--(ListNamaToqoo=T2))=1)",
                      prompt_title="Nama di Toqoo",
-                     prompt="Copy the name exactly from Toqoo. Used only to match unpaid Toqoo notas. Each Toqoo "
-                            "name only once.",
+                     prompt="Copy the name exactly from Toqoo. Used only to match Toqoo's past sales. Each "
+                            "Toqoo name only once.",
                      error_title="Nama di Toqoo",
                      error="This Toqoo name is already on another row, or is longer than 100 characters. Each Toqoo "
                            "name may appear only once.")),
@@ -1138,6 +1425,12 @@ PELANGGAN_EXAMPLES = [
      "Nama di Toqoo": "CONTOH MAJU BANGUN KONTRAKTOR"},
 ]
 
+# version 3: lists for sheet 'Piutang awal', in Daftar columns L and M (the earlier columns stay where they were)
+PELANGGAN_LISTS_V3 = [
+    ("Toko", "DaftarToko", TOKO),
+    ("Sudah dicek", "DaftarSudahDicek", ["Ya", "Belum"]),
+]
+
 PELANGGAN_LISTS = [
     ("Jenis", "DaftarJenis", ["Langganan", "Tukang", "Kontraktor", "Internal"]),
     ("Orang/Badan", "DaftarOrangBadan", ["Orang pribadi", "Badan"]),
@@ -1153,6 +1446,7 @@ def build_pelanggan(path):
     ws_p = wb.active
     ws_p.title = "Petunjuk"
     ws_c = wb.create_sheet("Pelanggan")
+    ws_a = wb.create_sheet("Piutang awal")
     ws_d = wb.create_sheet("Daftar")
 
     for i, (head, name, values) in enumerate(PELANGGAN_LISTS, start=1):
@@ -1170,11 +1464,25 @@ def build_pelanggan(path):
     add_name(wb, "DigitPos", "Daftar!$H$2:$H$17")
     add_name(wb, "ListKodePelanggan", f"Pelanggan!$S$2:$S${LAST_PELANGGAN}")
     add_name(wb, "ListNamaToqoo", f"Pelanggan!$T$2:$T${LAST_PELANGGAN}")
+    for k, (head, name, values) in enumerate(PELANGGAN_LISTS_V3):
+        col = get_column_letter(12 + k)  # L, M
+        style_daftar_header(ws_d.cell(row=1, column=12 + k, value=head))
+        for j, v in enumerate(values, start=2):
+            ws_d.cell(row=j, column=12 + k, value=v)
+        ws_d.column_dimensions[col].width = 14
+        add_name(wb, name, f"Daftar!${col}$2:${col}${1 + len(values)}")
+    add_name(wb, "ListNamaPelanggan", f"Pelanggan!$A$2:$A${LAST_PELANGGAN}")
+    for name, col in (("ListKodePiutang", "A"), ("ListTokoPiutang", "C"), ("ListNomorPiutang", "D"),
+                      ("ListTanggalPiutang", "E"), ("ListSisaPiutang", "G")):
+        add_name(wb, name, f"'Piutang awal'!${col}$2:${col}${LAST_PIUTANG}")
     ws_d.column_dimensions["G"].width = 3
     ws_d.column_dimensions["J"].width = 80
+    ws_d.column_dimensions["K"].width = 3
     notes = [
         "Lists behind the dropdowns (daftar pilihan). Do not change them: the app reads these exact words.",
         "This sheet is protected without a password only to prevent accidental edits.",
+        "Toko and Sudah dicek (columns L and M) are the lists of sheet 'Piutang awal'. 'CV' and 'Toko kedua' are the "
+        "same labels as in the item file.",
     ]
     for i, t in enumerate(notes, start=1):
         c = ws_d.cell(row=i, column=10, value=t)
@@ -1185,6 +1493,15 @@ def build_pelanggan(path):
     pcols = pelanggan_columns()
     build_data_sheet(ws_c, pcols, LAST_PELANGGAN, "B2", PELANGGAN_EXAMPLES)
     add_cek_formatting(ws_c, "U", LAST_PELANGGAN)
+    acols = piutang_awal_columns()
+    build_data_sheet(ws_a, acols, LAST_PIUTANG, "C2", PIUTANG_EXAMPLES)
+    add_cek_formatting(ws_a, "J", LAST_PIUTANG, reminder=BELUM_DICEK_MSG)
+    # red on a code that is not in sheet Pelanggan, and on a nota number repeated in one store
+    ws_a.conditional_formatting.add(f"A2:A{LAST_PIUTANG}", FormulaRule(
+        formula=['AND(TRIM($A2)<>"",COUNTIF(ListKodePelanggan,TRIM($A2))=0)'], fill=FILL_RED, font=FONT_RED))
+    ws_a.conditional_formatting.add(f"D2:D{LAST_PIUTANG}", FormulaRule(
+        formula=['IFERROR(AND(TRIM($D2)<>"",SUMPRODUCT((TRIM(ListNomorPiutang)=TRIM($D2))*'
+                 '(TRIM(ListTokoPiutang)=TRIM($C2)))>1),FALSE)'], fill=FILL_RED, font=FONT_RED))
     # red on duplicate Kode pelanggan and duplicate Nama di Toqoo
     ws_c.conditional_formatting.add(f"S2:S{LAST_PELANGGAN}", FormulaRule(
         formula=['AND($S2<>"",COUNTIF(ListKodePelanggan,$S2)>1)'], fill=FILL_RED, font=FONT_RED))
@@ -1201,15 +1518,39 @@ def build_pelanggan(path):
         ("  ... to fix (red)", f'COUNTIF({rng},"?*")-COUNTIF({rng},"OK")-COUNTIF({rng},"Check*")'),
         ("  ... to check (yellow)", f'COUNTIF({rng},"Check*")'),
     ]
+    aj = f"'Piutang awal'!$J$2:$J${LAST_PIUTANG}"
+    ac = f"'Piutang awal'!$C$2:$C${LAST_PIUTANG}"
+    ag = f"'Piutang awal'!$G$2:$G${LAST_PIUTANG}"
+    ah = f"'Piutang awal'!$H$2:$H${LAST_PIUTANG}"
+    status += [
+        ("Unpaid notas in 'Piutang awal' (rows)", f'COUNTIF({aj},"?*")'),
+        ("  ... to fix (red)", f'COUNTIF({aj},"?*")-COUNTIF({aj},"OK")-COUNTIF({aj},"Check*")'
+                               f'-COUNTIF({aj},"{BELUM_DICEK_MSG}*")'),
+        ("  ... to check (yellow)", f'COUNTIF({aj},"Check*")'),
+        ("  ... not yet confirmed with the customer (Belum)",
+         f'SUMPRODUCT(({aj}<>"")*({aj}<>"{EXAMPLE_MSG}")*(TRIM({ah})<>"Ya"))'),
+        ("Total Sisa CV (Rp), example rows left out", f'SUMIFS({ag},{ac},"CV",{aj},"<>{EXAMPLE_MSG}")'),
+        ("Total Sisa Toko kedua (Rp), example rows left out", f'SUMIFS({ag},{ac},"Toko kedua",{aj},"<>{EXAMPLE_MSG}")'),
+    ]
     sections = [
         ("How this file works (cara pakai)", [
             "1. Sheet 'Pelanggan': one row is one customer (satu baris = satu pelanggan). A customer is entered once "
             "and can buy from both stores.",
-            "2. " + LEGEND,
-            "3. The last column, 'Cek (otomatis)', says OK or what is wrong. Red = must be fixed before the import. "
-            "Yellow ('Check: ...') = please look; it may be correct. The status block above counts them.",
-            "4. " + EXAMPLE_ROWS_LINE,
-            "5. Due: Sun 13 Dec 2026 (setup job 7). Send the file back in our chat.",
+            "2. Sheet 'Piutang awal': what customers still owe for sales made before the new app (satu baris = satu "
+            "nota yang belum lunas). It is explained in Indonesian in the section 'Sheet Piutang awal' below.",
+            "3. " + LEGEND,
+            "4. The last column, 'Cek (otomatis)', says OK or what is wrong. Red = must be fixed before the import. "
+            "Yellow ('Check: ...') = please look; it may be correct. In 'Piutang awal', '" + BELUM_DICEK_MSG + "' has "
+            "no colour: the row is fine, only not yet confirmed with the customer. The status block above counts them.",
+            "5. " + EXAMPLE_ROWS_LINE,
+            "6. Due: sheet 'Pelanggan' by Sun 13 Dec 2026 (setup job 7). Sheet 'Piutang awal': a draft by Sun 27 Dec "
+            "2026 and the final list after closing on Thu 31 Dec 2026 (see the section 'Sheet Piutang awal'). Send "
+            "the file back in our chat each time; I load the whole file again.",
+            "7. Already started the earlier file (version 2: it has no sheet 'Piutang awal')? Move your customers "
+            "into this file and go on in this file only: in the earlier file select the filled rows of sheet "
+            "'Pelanggan' (columns A to T), copy, and in this file click cell A2 of sheet 'Pelanggan' and paste values "
+            "only (see 'Copying' under Rules). Pasting over the orange example rows is fine. Or send me the earlier "
+            "file and I move the rows for you.",
         ]),
         ("Who to include (siapa)", [
             "At least: every customer with an unpaid tempo nota, every commission recipient (penerima komisi), and "
@@ -1222,8 +1563,9 @@ def build_pelanggan(path):
             "P0001, P0002 and so on, and give a new customer the next free number. Never change a code: it lets "
             "this file be imported again without making a second customer.",
             "Nama: the name to print on the nota (a company: its legal name). You may tidy it.",
-            "Nama di Toqoo: copy it exactly from Toqoo, so unpaid Toqoo notas (Piutang awal) can be matched to the "
-            "customer. It is never printed. The same Nama di Toqoo on two rows is an error. Leave it empty for a "
+            "Nama di Toqoo: copy it exactly from Toqoo, so Toqoo's past sales can be matched to the customer when I "
+            "replay them on the practice copy. It is never printed, and unpaid notas do not use it (they go in sheet "
+            "'Piutang awal' by Kode pelanggan). The same Nama di Toqoo on two rows is an error. Leave it empty for a "
             "customer who is not in Toqoo.",
             "If Toqoo has the same name for two different customers, leave Nama di Toqoo empty on both rows and "
             "tell me.",
@@ -1247,20 +1589,64 @@ def build_pelanggan(path):
             "Do not rename the sheets, and do not rename, move or insert columns or merge cells: the app reads the "
             f"columns by their header names. Rows prepared: {LAST_PELANGGAN - 1:,} customers; tell me if you need more.",
             "Not in this file yet: commission bank account and PTKP status (needed for the commission sheet in "
-            "February), and unpaid tempo notas (they come from Toqoo's list, job 4 and job 11).",
+            "February). Unpaid notas from before the new app are in sheet 'Piutang awal' (from your own records, not "
+            "from Toqoo).",
             "Personal data: this file holds customers' NIK, NPWP, phones and addresses. Send it only in our chat, not in "
             "group chats, and delete extra copies once the import is confirmed.",
             "This chat is most likely stored outside Indonesia. If you prefer, leave Jenis identitas and Nomor "
             "identitas empty in the copy you send me, and add them yourself in the app's Pelanggan import on the "
-            "practice copy (ready by Sun 13 Dec), and later on the real system when I tell you. Keep your full copy. "
+            "practice copy (on Google from about Mon 21 Dec), and later on the real system when I tell you. Keep your "
+            "full copy. "
             "In the copy you send, Cek then shows red for Faktur pajak and komisi customers; that is expected.",
             NO_SECRETS_LINE,
         ]),
+        ("Sheet Piutang awal (piutang pelanggan dari sebelum aplikasi baru)", [
+            "Apa ini: daftar uang yang masih harus dibayar pelanggan untuk penjualan sebelum aplikasi baru. Laporan "
+            "piutang Toqoo tidak dipakai, karena di Toqoo piutang tidak dicatat dengan rapi. Daftar ini dibuat dari "
+            "catatan Anda sendiri: nota kertas, buku catatan, atau ingatan. Mulai Januari 2027, setiap piutang "
+            "tercatat di aplikasi.",
+            "Satu baris = satu nota yang belum lunas, kalau Anda tahu notanya. Kalau notanya tidak diketahui: satu "
+            "baris per pelanggan, dengan total yang masih harus dibayar dan tanggal nota tertua.",
+            "Kode pelanggan: harus sudah ada di sheet 'Pelanggan'. Nama pelanggan muncul sendiri. Pelanggan yang "
+            "belum ada: tambahkan dulu di sheet 'Pelanggan'.",
+            "Toko: piutang dari penjualan tahun 2026 ditulis CV (keputusan sementara, sampai konsultan pajak "
+            "menjawab pertanyaan 11: piutang ini milik siapa). Toko kedua: hanya nota Toko kedua dari Januari 2027, "
+            "saat Toko kedua masih memakai Toqoo.",
+            "Nomor nota / catatan: nomor nota kertas, atau halaman buku catatan ('Buku hal. 12'). Boleh kosong: "
+            "aplikasi membuat nomor sendiri (AWAL-kode-1, AWAL-kode-2, ...). Nomor yang sama tidak boleh dua kali di "
+            "satu toko.",
+            "Tanggal jual: tanggal nota; kira-kira boleh. Jatuh tempo: boleh kosong; kosong berarti jatuh tempo pada "
+            "hari jual pertama toko di aplikasi (CV: Minggu 3 Jan 2027; Toko kedua: Senin 1 Feb 2027). Ketik tanggal "
+            "seperti biasa di Excel Anda, lalu lihat apakah bulannya benar.",
+            "Sisa yang masih harus dibayar: rupiah, sesudah dikurangi cicilan yang sudah masuk. Angka saja (ketik "
+            "2500000, tanpa 'Rp', titik atau koma).",
+            "Sudah dicek dengan pelanggan?: Ya kalau pelanggan sudah membenarkan jumlahnya; Belum (atau kosong) kalau "
+            "belum. Baris 'Belum' tetap dimuat, tetapi tercantum di laporan yang saya kirim, supaya Anda ingat untuk "
+            "mengecek.",
+            "Saran: tanyakan setiap saldo ke pelanggannya sebelum daftar final. Contoh pesan WhatsApp (ubah "
+            "seperlunya):",
+            WA_TEMPLATE,
+            "Kapan: draf paling lambat Minggu 27 Des 2026. Daftar final CV: setelah tutup toko pada hari jual terakhir "
+            "di Toqoo (Kamis 31 Des 2026), sebelum saldo awal CV dimuat pada Jumat 1 Jan 2027. Baris Toko kedua: "
+            "final setelah tutup toko pada hari terakhir Toko kedua berjualan lewat Toqoo, sebelum saldo awal Toko "
+            "kedua dimuat pada Minggu 31 Jan 2027.",
+            "Periksa daftar final dengan teliti: piutang awal yang sudah dimuat tidak bisa diubah atau dihapus. "
+            "Saya mencetak 'Daftar piutang awal' per toko dari aplikasi; totalnya harus sama dengan total di blok "
+            "Status di atas, dan Anda menandatanganinya.",
+            "Piutang lama yang baru Anda ingat setelah aplikasi berjalan tetap bisa dimuat: tulis di sheet ini dan "
+            "kirim ke saya. Saya memuatnya dengan tanggal aslinya; piutang ini tidak dihitung sebagai penjualan "
+            "2027.",
+            "Kalau Anda mau, saya bisa membandingkan daftar ini dengan laporan piutang Toqoo dan memberi tahu "
+            "perbedaannya. Yang dimuat tetap daftar Anda.",
+            "Pembayaran piutang awal diterima di aplikasi seperti pembayaran tempo, dengan kwitansi.",
+        ]),
     ]
-    table = [("Pelanggan", c) for c in pcols]
+    table = [("Pelanggan", c) for c in pcols] + [("Piutang awal", c) for c in acols]
     build_petunjuk(ws_p, "Customer list template (templat daftar pelanggan)",
-                   "Setup job 7: one customer list for both stores, with price tier and tempo per store. Fill it and "
-                   "send it back by Sun 13 Dec 2026. " + VERSION_PELANGGAN,
+                   "Setup job 7: one customer list for both stores, with price tier and tempo per store, and the list "
+                   "of unpaid notas from before the new app (sheet 'Piutang awal'). Send the customers back by Sun "
+                   "13 Dec 2026 and the unpaid notas by Sun 27 Dec 2026 (final after closing on Thu 31 Dec). "
+                   + VERSION_PELANGGAN,
                    status, sections, table, widths=[14, 28, 22, 70, 24])
     finish_workbook(wb, "Templat daftar pelanggan (job 7)")
     wb.save(path)
