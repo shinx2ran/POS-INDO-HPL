@@ -1205,8 +1205,17 @@ type VTinjauOpname @view(sql: """
            OR EXISTS (SELECT 1 FROM mutasi_stok p JOIN baris_pembelian bp ON bp.id = p.baris_pembelian_id
                         JOIN pembelian pb ON pb.id = bp.pembelian_id
                        WHERE p.barang_id = x.barang_id AND p.jenis = 'pembelian' AND p.waktu > x.acuan
-                         AND pb.tanggal_terima <= tanggal_wib(x.acuan)))) AS dicatat_setelah_hitung
+                         AND pb.tanggal_terima <= tanggal_wib(x.acuan)))) AS dicatat_setelah_hitung,
+         sa.status_area
     FROM stok_opname o
+    -- [rev 3.10] (decision 247) each area of the count, in its order: 'dihitung' (effective rows) or 'belum'
+    -- (setujui_opname refuses OPNAME_AREA_BELUM_DIHITUNG unless the owner declares it empty in area_kosong)
+    CROSS JOIN LATERAL (
+      SELECT jsonb_agg(jsonb_build_object('area', a.area, 'status', CASE WHEN a.area = ANY (e.terisi) THEN 'dihitung' ELSE 'belum' END)
+                       ORDER BY a.n) AS status_area
+        FROM jsonb_array_elements_text(o.area) WITH ORDINALITY a(area, n)
+        CROSS JOIN (SELECT coalesce(array_agg(DISTINCT r.area), '{}') AS terisi FROM _baris_hitung_berlaku(o.id) r) e
+    ) sa
     CROSS JOIN LATERAL (
       SELECT k.barang_id,
              sum(k.qty) FILTER (WHERE k.jenis = 'berlaku') AS qty_hitung,
@@ -1239,7 +1248,7 @@ type VTinjauOpname @view(sql: """
   tokoId: UUID  stokOpnameId: UUID  barangId: UUID  kode: String  nama: String  qtyHitung: String  waktuAcuan: Timestamp
   qtySistemSaatItu: String  selisih: String  stokSekarang: String  nilaiPerkiraan: Int64  area: String  penghitung: String
   waktuDisesuaikan: Boolean  tidakDihitung: Boolean  terjualDiAntara: String  tidakDihitungUlang: String  dariTautanDitarik: String
-  dikirimDariPonselLain: Boolean  dicatatSetelahHitung: Boolean
+  dikirimDariPonselLain: Boolean  dicatatSetelahHitung: Boolean  statusArea: Any
 }
 
 # VTautanHitung: the links of a count (8.2 TautanOpname). No kode_hash, perangkat_hash or perangkat_kirim_hash

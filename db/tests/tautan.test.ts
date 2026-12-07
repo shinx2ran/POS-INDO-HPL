@@ -376,7 +376,9 @@ describe("expiry and the phone clock (CV, 31 Dec 2026, fixed times)", () => {
     const id = await buatTautanOk(k, CV, op, { hitung_ulang: true, area: ["Rak"] }, Z("2026-12-31T06:00:00.000Z"));
     expect((await tutup(k, CV, op, Z("2026-12-31T07:00:00.000Z"))).ok).toBe(true);
     expect(await buka(k, CV, id, Z("2026-12-31T07:01:00.000Z"))).toMatchObject({ kode: "TAUTAN_TIDAK_BERLAKU" });
-    expect((await setujui(k, CV, op, Z("2026-12-31T08:00:00.000Z"))).ok).toBe(true);
+    // [rev 3.10] (decision 247) no row was sent for Rak: declared empty
+    const s = await setujui(k, CV, op, Z("2026-12-31T08:00:00.000Z"), { area_kosong: ["Rak"] });
+    expect(s.ok, JSON.stringify(s.rincian)).toBe(true);
     expect(await buka(k, CV, id, Z("2026-12-31T08:01:00.000Z"))).toMatchObject({ kode: "TAUTAN_TIDAK_BERLAKU" });
   });
 });

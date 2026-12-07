@@ -488,3 +488,88 @@ describe("[rev 3.10] a reversal or a purchase recorded after the count (decision
     expect(await stok(k3, C3.Q.id)).toBe("9.000");
   });
 });
+
+describe("[rev 3.10] every area of the count is counted or declared empty at approval (decision 247), on a world of its own", () => {
+  let db4: DbUji;
+  let k4: pg.Client;
+  const C4: Record<string, { id: string; sj: string }> = {};
+  const b4 = (b: { id: string; sj: string }, qty: string, area: string, jam: string): BarisKirim =>
+    ({ barang_id: b.id, satuan_jual_id: b.sj, qty, area, diketik_pada: WIB(jam) });
+  const jejak4 = async () => (await k4.query(`SELECT (SELECT count(*) FROM hasil_opname)::int AS h, (SELECT count(*) FROM mutasi_stok)::int AS m,
+    (SELECT count(*) FROM kejadian_opname WHERE jenis = 'disetujui')::int AS s`)).rows[0];
+  beforeAll(async () => {
+    db4 = await isiUji("opname_area");
+    k4 = db4.klien;
+    await muatOk(k4, CV, muatanStok([{ kode: "UJI-TRP9", qty: "20", biaya: 150000 }]));
+    await muatOk(k4, TOKO2, muatanStok([{ kode: "UJI-CAT", qty: "5", biaya: 200000 }]));
+    for (const n of ["J", "K"]) C4[n] = await barangBaru(k4, CV, { harga: 20000 });
+    await isiStok(k4, CV, C4.J.id, "8", 6000);
+    await isiStok(k4, CV, C4.K.id, "4", 6000);
+  });
+  afterAll(async () => {
+    await db4?.tutup();
+  });
+  it("J (5 in Gudang, 3 in Toko), only Gudang counted: OPNAME_AREA_BELUM_DIHITUNG {area: ['Toko']}, nothing written; Toko counted 3 → J stays 8", async () => {
+    const op = await mulaiOk(k4, CV, { area: ["Gudang", "Toko"], lengkap: false }, pada("09:00"));
+    const lg = await buatTautanOk(k4, CV, op, { area: ["Gudang"] }, pada("09:01"));
+    await kirimOk(k4, CV, lg, [b4(C4.J, "5", "Gudang", "10:00")], pada("10:05"));
+    expect(await tutup(k4, CV, op, pada("11:00"))).toMatchObject({ ok: true });
+    const pv = await bacaView(k4, "VTinjauOpname", "stok_opname_id = $1", [op]);
+    expect(pv[0].status_area).toEqual([{ area: "Gudang", status: "dihitung" }, { area: "Toko", status: "belum" }]);
+    const j0 = await jejak4();
+    expect(await setujui(k4, CV, op, pada("11:10"))).toMatchObject({ ok: false, kode: "OPNAME_AREA_BELUM_DIHITUNG", rincian: { area: ["Toko"] } });
+    expect(await jejak4()).toEqual(j0);
+    expect(await stok(k4, C4.J.id)).toBe("8.000");
+    // reopened, Toko counted on a new link
+    expect(await tutup(k4, CV, op, pada("11:20"), true)).toMatchObject({ ok: true });
+    const lt = await buatTautanOk(k4, CV, op, { area: ["Toko"] }, pada("11:21"));
+    await kirimOk(k4, CV, lt, [b4(C4.J, "3", "Toko", "11:30")], pada("11:35"));
+    expect(await tutup(k4, CV, op, pada("12:00"))).toMatchObject({ ok: true });
+    expect((await bacaView(k4, "VTinjauOpname", "stok_opname_id = $1", [op]))[0].status_area)
+      .toEqual([{ area: "Gudang", status: "dihitung" }, { area: "Toko", status: "dihitung" }]);
+    const s = await setujui(k4, CV, op, pada("12:10"));
+    expect(s.ok, JSON.stringify(s)).toBe(true);
+    expect(await stok(k4, C4.J.id)).toBe("8.000");
+  });
+  describe("a count with a truly empty area (Rak Kosong), and TOKO2's own area name", () => {
+    let op = "";
+    const o = pada("11:10", "2027-01-06");
+    beforeAll(async () => {
+      await mulaiOk(k4, TOKO2, { area: ["Rak Toko Dua"] }, pada("08:00", "2027-01-06"));
+      op = await mulaiOk(k4, CV, { area: ["Gudang", "Rak Kosong"], lengkap: false }, pada("09:00", "2027-01-06"));
+      const l = await buatTautanOk(k4, CV, op, { area: ["Gudang"] }, pada("09:01", "2027-01-06"));
+      await kirimOk(k4, CV, l, [{ ...b4(C4.K, "4", "Gudang", "10:00"), diketik_pada: WIB("10:00", "2027-01-06") }], pada("10:05", "2027-01-06"));
+      expect(await tutup(k4, CV, op, pada("11:00", "2027-01-06"))).toMatchObject({ ok: true });
+    });
+    it("an area that has rows declared empty: MUATAN_TIDAK_VALID {kolom: 'area_kosong', sebab: 'area_kosong_berisi'}, nothing written", async () => {
+      const j0 = await jejak4();
+      expect(await setujui(k4, CV, op, o, { area_kosong: ["Gudang", "Rak Kosong"] }))
+        .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "area_kosong", sebab: "area_kosong_berisi", area: "Gudang" } });
+      expect(await jejak4()).toEqual(j0);
+    });
+    it("another store's area name, a repeated name after trimming, or not a list: refused, nothing written", async () => {
+      const j0 = await jejak4();
+      expect(await setujui(k4, CV, op, o, { area_kosong: ["Rak Toko Dua"] })).toMatchObject({ ok: false, kode: "AREA_TIDAK_VALID",
+        rincian: { indeks: 1, area: "Rak Toko Dua" } });
+      expect(await setujui(k4, CV, op, o, { area_kosong: ["Rak Kosong", " Rak Kosong "] })).toMatchObject({ ok: false, kode: "AREA_TIDAK_VALID",
+        rincian: { indeks: 2 } });
+      expect(await setujui(k4, CV, op, o, { area_kosong: "Rak Kosong" })).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID",
+        rincian: { kolom: "area_kosong" } });
+      expect(await jejak4()).toEqual(j0);
+    });
+    it("not declared: OPNAME_AREA_BELUM_DIHITUNG {area: ['Rak Kosong']}", async () => {
+      expect(await setujui(k4, CV, op, o)).toMatchObject({ ok: false, kode: "OPNAME_AREA_BELUM_DIHITUNG", rincian: { area: ["Rak Kosong"] } });
+    });
+    it("declared empty (trimmed): approved; the list is in the answer and the audit row, and the same key with another list is refused", async () => {
+      const kunci = kunciBaru();
+      const s = await setujui(k4, CV, op, { ...o, kunci }, { area_kosong: [" Rak Kosong "] });
+      expect(s.ok, JSON.stringify(s)).toBe(true);
+      expect(s.data.area_kosong).toEqual(["Rak Kosong"]);
+      const a = await k4.query("SELECT sesudah FROM log_audit WHERE tabel = 'stok_opname' AND rekaman_id = $1 AND aksi = 'setujui_opname'", [op]);
+      expect(a.rows[0].sesudah).toMatchObject({ status: "disetujui", area_kosong: ["Rak Kosong"] });
+      expect(await setujui(k4, CV, op, { ...o, kunci }, { area_kosong: [] })).toMatchObject({ ok: false, kode: "KUNCI_SUDAH_DIPAKAI" });
+      expect(await setujui(k4, CV, op, { ...o, kunci }, { area_kosong: [" Rak Kosong "] })).toMatchObject({ ok: true, ulangan: true });
+      expect(await stok(k4, C4.K.id)).toBe("4.000");
+    });
+  });
+});

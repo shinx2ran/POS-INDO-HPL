@@ -34,9 +34,9 @@ describe("pesan_kode() ≡ PESAN_KODE ≡ Appendix A", () => {
   it("PESAN_KODE lists the same codes as pesan_kode(), in the same order, with the same messages", () => {
     expect(Object.entries(PESAN_KODE)).toEqual(daftarSql());
   });
-  it("Appendix A (188 codes + 5 guard codes) is exactly PESAN_KODE", () => {
+  it("Appendix A (189 codes + 5 guard codes) is exactly PESAN_KODE", () => {
     const a = lampiranA();
-    expect(a.size).toBe(193);
+    expect(a.size).toBe(194);
     expect(Object.fromEntries(a)).toEqual({ ...PESAN_KODE });
   });
   it("the database answers every PESAN_KODE message, and NULL for an unknown code", async () => {

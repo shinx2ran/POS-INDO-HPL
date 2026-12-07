@@ -199,6 +199,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('OPNAME_BELUM_LENGKAP', 'Ada barang berstok yang belum dihitung'),
     ('OPNAME_AWAL_ADA_STOK', 'Hitung awal hanya untuk toko yang belum punya stok'),
     ('OPNAME_KOSONG', 'Belum ada hitungan yang masuk'),
+    ('OPNAME_AREA_BELUM_DIHITUNG', 'Ada area yang belum dihitung. Hitung dulu, atau tandai area kosong bila memang tidak ada barangnya'),
     ('AREA_TIDAK_VALID', 'Area tidak valid'),
     ('TAUTAN_AREA_BENTROK', 'Area ini sudah ada di tautan hitung lain'),
     ('TAUTAN_TERLALU_BANYAK', 'Tautan hitung terlalu banyak'),

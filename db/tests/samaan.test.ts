@@ -455,7 +455,7 @@ describe("stock counts with separate connections (4.9; 10.2 samaan.test.ts)", ()
     const r = await k.query("SELECT tautan_hitung_id, qty_dasar::text AS q FROM _baris_hitung_berlaku($1)", [op]);
     expect(r.rows).toEqual([{ tautan_hitung_id: t2, q: "8.000" }]);
     expect((await tutup(k, CV, op, pada("09:20", T))).ok).toBe(true);
-    const s = await setujui(k, CV, op, pada("09:21", T));
+    const s = await setujui(k, CV, op, pada("09:21", T), { area_kosong: ["Toko"] });
     expect(s.data.hasil).toMatchObject([{ barang_id: Z.id, qty_hitung: "8.000", qty_sistem: "10.000", selisih: "-2.000" }]);
     expect(await stok(k, Z.id)).toBe("8.000");
   });
@@ -466,7 +466,7 @@ describe("stock counts with separate connections (4.9; 10.2 samaan.test.ts)", ()
     await kirimOk(k, CV, await linkOk(op1, {}, "10:00"), [baris(X, "8", "10:05")], pada("10:06", T));
     expect((await tutup(k, CV, op1, pada("10:30", T))).ok).toBe(true);
     await a.query("BEGIN");
-    const s1 = await setujui(a, CV, op1, pada("11:00", T));
+    const s1 = await setujui(a, CV, op1, pada("11:00", T), { area_kosong: ["Toko"] });
     const j1 = jual(b, X, "1", "11:00");
     await tungguMenunggu();
     await a.query("COMMIT");
@@ -479,7 +479,7 @@ describe("stock counts with separate connections (4.9; 10.2 samaan.test.ts)", ()
     expect((await tutup(k, CV, op2, pada("12:30", T))).ok).toBe(true);
     await a.query("BEGIN");
     const j2 = await jual(a, Y, "1", "13:00");
-    const s2 = setujui(b, CV, op2, pada("13:00", T));
+    const s2 = setujui(b, CV, op2, pada("13:00", T), { area_kosong: ["Toko"] });
     await tungguMenunggu();
     await a.query("COMMIT");
     expect(j2.ok).toBe(true);

@@ -459,6 +459,14 @@ END $$;
 --     that is not a full stock count (lengkap false, or jenis 'awal') is MUATAN_TIDAK_VALID {kolom:
 --     'tidak_dihitung'} (step 6: "tidak_dihitung must be empty");
 --   * OPNAME_BELUM_LENGKAP is checked before anything is written, and lists every missing item, by kode;
+--   * [rev 3.10] (decision 247) area_kosong: the count's areas the owner declares empty (no rows; absent, null
+--     or [] = none). Not an array: MUATAN_TIDAK_VALID {kolom: 'area_kosong'}; names as _m_area (trimmed, 1..40,
+--     none repeated, at most 50: AREA_TIDAK_VALID {indeks}); a name not on this count: AREA_TIDAK_VALID {indeks,
+--     area}; an area with effective rows: MUATAN_TIDAK_VALID {kolom: 'area_kosong', sebab: 'area_kosong_berisi',
+--     area}. Every area of the count must then have effective rows or be declared: else
+--     OPNAME_AREA_BELUM_DIHITUNG {area: [...]} in the count's order (an area listed and never counted would
+--     otherwise write its goods down). The list is part of the payload (a different list needs a new key),
+--     and it is in the answer and the audit row;
 --   * the counted items and the 'nol' items are posted in one pass in ascending barang_id, after every
 --     involved item's layers are locked in ascending barang_id and FIFO order (4.3 step 4);
 --   * a 'nol' row's penghitung is '' (nobody counted it);
@@ -477,7 +485,7 @@ DECLARE
   v_x jsonb; v_r jsonb; v_h uuid; v_qh numeric; v_qs numeric; v_sel numeric; v_acuan timestamptz; v_awal timestamptz;
   v_nilai bigint; v_biaya bigint; v_cek bigint; v_kode text; v_qa numeric; v_q numeric; v_hpp bigint;
   v_peringatan jsonb := '[]'::jsonb; v_selesai jsonb := '[]'::jsonb; v_hasil jsonb := '[]'::jsonb; v_antara jsonb := '[]'::jsonb;
-  v_balik jsonb := '[]'::jsonb; v_dihitung int := 0; v_beda int := 0; v_plus numeric := 0; v_minus numeric := 0; v_nplus bigint := 0; v_nminus bigint := 0;
+  v_balik jsonb := '[]'::jsonb; v_kosong text[] := '{}'; v_terisi text[]; v_dihitung int := 0; v_beda int := 0; v_plus numeric := 0; v_minus numeric := 0; v_nplus bigint := 0; v_nminus bigint := 0;
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                                             -- 1
   PERFORM _m_versi(m, 1);
@@ -495,6 +503,10 @@ BEGIN
       IF v_bid = ANY (v_nol) THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', v_l || '.barang_id')); END IF;
       v_nol := v_nol || v_bid;
     END LOOP;
+  END IF;
+  IF _m_jenis(m, 'area_kosong') IS NOT NULL THEN                                           -- [rev 3.10] (decision 247)
+    IF _m_jenis(m, 'area_kosong') <> 'array' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'area_kosong')); END IF;
+    IF jsonb_array_length(m -> 'area_kosong') > 0 THEN v_kosong := _m_area(m, 'area_kosong'); END IF;
   END IF;
   PERFORM _kunci_toko(v_toko);                                                             -- 2
   PERFORM _cek_masa_terbuka(v_toko, (ctx ->> 'tanggal')::date);
@@ -522,6 +534,22 @@ BEGIN
             FROM _baris_hitung_berlaku(v_id) b JOIN tautan_hitung t ON t.id = b.tautan_hitung_id
            GROUP BY b.barang_id) x;
   IF jsonb_array_length(v_item) = 0 THEN PERFORM _tolak('OPNAME_KOSONG', jsonb_build_object('stok_opname_id', v_id)); END IF;
+  -- [rev 3.10] (decision 247) every area of the count: counted (effective rows) or declared empty
+  FOR i IN 1..cardinality(v_kosong) LOOP
+    IF NOT (v_op.area ? v_kosong[i]) THEN
+      PERFORM _tolak('AREA_TIDAK_VALID', jsonb_build_object('indeks', i, 'area', v_kosong[i]));
+    END IF;
+  END LOOP;
+  SELECT coalesce(array_agg(DISTINCT b.area), '{}') INTO v_terisi FROM _baris_hitung_berlaku(v_id) b;
+  FOR i IN 1..cardinality(v_kosong) LOOP
+    IF v_kosong[i] = ANY (v_terisi) THEN
+      PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'area_kosong', 'sebab', 'area_kosong_berisi', 'area', v_kosong[i]));
+    END IF;
+  END LOOP;
+  SELECT jsonb_agg(a.area ORDER BY a.n) INTO v_belum
+    FROM jsonb_array_elements_text(v_op.area) WITH ORDINALITY a(area, n)
+   WHERE a.area <> ALL (v_terisi) AND a.area <> ALL (v_kosong);
+  IF v_belum IS NOT NULL THEN PERFORM _tolak('OPNAME_AREA_BELUM_DIHITUNG', jsonb_build_object('area', v_belum)); END IF;
   -- 6 (checked before any write). tidak_dihitung only on a full stock count, naming uncounted items of this store
   IF cardinality(v_nol) > 0 AND (v_op.jenis = 'awal' OR NOT v_op.lengkap) THEN
     PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'tidak_dihitung'));
@@ -647,7 +675,7 @@ BEGIN
           v_pid, (ctx ->> 'tanggal')::date, v_waktu);
   PERFORM _audit(ctx, v_toko, 'stok_opname', v_id::text, jsonb_build_object('status', 'ditutup'),
     jsonb_build_object('status', 'disetujui', 'jumlah_barang', jsonb_array_length(v_hasil), 'jumlah_selisih', v_beda,
-      'nilai_selisih', CASE WHEN v_op.jenis = 'stok' THEN v_nplus - v_nminus END));
+      'nilai_selisih', CASE WHEN v_op.jenis = 'stok' THEN v_nplus - v_nminus END, 'area_kosong', to_jsonb(v_kosong)));
   -- 9. the answer
   RETURN jsonb_build_object('data', jsonb_build_object(
       'stok_opname', jsonb_build_object('id', v_id, 'status', 'disetujui'),
@@ -655,7 +683,8 @@ BEGIN
         'qty_plus', v_plus::numeric(14,3)::text, 'qty_minus', v_minus::numeric(14,3)::text,
         'nilai_plus', CASE WHEN v_op.jenis = 'stok' THEN v_nplus END, 'nilai_minus', CASE WHEN v_op.jenis = 'stok' THEN v_nminus END,
         'nilai_selisih', CASE WHEN v_op.jenis = 'stok' THEN v_nplus - v_nminus END),
-      'hasil', v_hasil, 'terjual_di_antara', v_antara, 'belum_dihitung', coalesce(v_belum, '[]'::jsonb)),
+      'hasil', v_hasil, 'terjual_di_antara', v_antara, 'belum_dihitung', coalesce(v_belum, '[]'::jsonb),
+      'area_kosong', to_jsonb(v_kosong)),
     'peringatan', v_peringatan);
 END $$;
 

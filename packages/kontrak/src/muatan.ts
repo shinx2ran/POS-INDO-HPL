@@ -542,11 +542,13 @@ export const MuatanKirimHitung = z.object({
 
 export const MuatanTutupHitungOpname = z.object({ versi: Versi, stok_opname_id: Id, buka_lagi: z.boolean().optional() });
 
-/** setujui_opname: tidak_dihitung only on a full stock count, each item once. */
+/** setujui_opname: tidak_dihitung only on a full stock count, each item once; area_kosong as an area list. */
 export const MuatanSetujuiOpname = z.object({
   versi: Versi, stok_opname_id: Id,
   tidak_dihitung: z.array(z.object({ barang_id: Id, pilihan: z.literal("nol") })).optional(),
   catatan: TeksNull(500).optional(),
+  /** [rev 3.10] (decision 247) the count's areas declared empty at approval; [] or absent = none */
+  area_kosong: z.union([z.array(z.string()).length(0), DaftarArea]).nullable().optional(),
 }).refine((m) => new Set((m.tidak_dihitung ?? []).map((t) => t.barang_id.toLowerCase())).size === (m.tidak_dihitung ?? []).length,
   { path: ["tidak_dihitung"] });
 
