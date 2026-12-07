@@ -1,4 +1,930 @@
-# SQL Connect schema: every @table type (spec section 2, 28 tables) and every @view type (spec 8.3).
-# Uniqueness only through @unique; row rules are triggers in db/migrations (the reconcile drops
-# hand-written CHECK and UNIQUE constraints). Regenerate db/skema/skema.sql after any change:
-#   npm run db:skema
+# SQL Connect schema: every @table type of spec section 2.3 (docs/spec/phase1-spec.md rev 3.2), copied
+# exactly as specified, in spec order. The spec counts 46 tables; 45 are here. The 46th, rahasia_pengguna
+# (2.3.5), is hand-written in db/migrations/0020_tabel_tangan.sql and is deliberately NOT in this file,
+# so no generated operation can ever read it.
+# Uniqueness only through @unique; row rules are BEFORE triggers in db/migrations (the reconcile drops
+# hand-written CHECK and UNIQUE constraints and resets FKs to CASCADE; spike Q1). Coded values are plain
+# String (no enums). Routines supply every column on INSERT and never rely on a column default.
+# Type mapping (spec 2.1): String=text, Int=integer, Int64=bigint (money), Float @col numeric(..)
+# (quantities etc.), Date=date, Timestamp=timestamptz, Any=jsonb; x: T! = x_id NOT NULL FK ON DELETE
+# CASCADE + index; x: T = x_id NULL FK ON DELETE SET NULL + index.
+# Regenerate db/skema/skema.sql after any change:
+#   npm run dc:bangun && npm run db:skema
+#
+# @view types (spec 8.3, 8.4): TODO, not in this file yet. They belong to the read side (cashier core,
+# by Sun 20 Dec; reports Sun 27 Dec, spec 0.1), not to milestone 1a (tables and rules), and only VKatalog
+# has its full SQL in the spec. Names: VKatalog, VStokNilai, VPelangganToko, VRiwayatNota,
+# VTagihanTerbuka, VSesiKas (8.3) and the 8.4 report views and their ...Nilai twins.
+# [Builder decision] Added with the read queries (baca.gql), where baca.test.ts settles Open 12.3 #6.
+
+# 2.3.5 rahasia_pengguna — hand-written table (0020_tabel_tangan.sql), NOT in schema.gql.
+
+# 2.3.1 toko — mutable (settings)
+type Toko @table(name: "toko") {
+  id: UUID! @default(expr: "uuidV4()")       # id uuid PK
+  kode: String! @unique(indexName: "toko_kode_uidx")   # kode text; ^[A-Z0-9]{2,10}$; immutable. Import labels: "CV" -> 'CV', "Toko kedua" -> 'TOKO2'
+  nama: String!                              # nama text 1..100
+  namaNota: String!                          # nama_nota 1..100 (printed)
+  npwp: String                               # npwp; ^[0-9]{16}$ when set
+  alamat: String                             # alamat <=250 (required to print; job 8)
+  telepon: String                            # telepon <=40
+  rekeningBank: String                       # rekening_bank <=200 (printed text)
+  awalanNota: String! @unique(indexName: "toko_awalan_nota_uidx")  # awalan_nota ^[A-Z0-9]{2,5}$; may change only while the store has no nota
+  mulaiJual: Date!                           # mulai_jual: first WIB date a nota may be saved (CV 2027-01-01, store 2 2027-02-01)
+  modalAwalDefault: Int64!                   # modal_awal_default 0..100000000 (300000)
+  batasPersetujuanSenior: Int64!             # batas_persetujuan_senior (3000000)
+  batasKasKeluarBebas: Int64!                # batas_kas_keluar_bebas (500000)
+  batasDiskonBebas: Int64!                   # batas_diskon_bebas (0)
+  batasOngkirBebas: Int64!                   # batas_ongkir_bebas 0..100000000 (500000): a typed delivery fee above it needs approval
+  stokMinus: String!                         # stok_minus 'peringatan'|'blokir' ('peringatan')
+  salinanCetak: Int!                         # salinan_cetak 1..5 (2)
+  kunciLayarMenit: Int!                      # kunci_layar_menit 1..60 (5)
+  qtyPecahanBoleh: Boolean!                  # qty_pecahan_boleh (false)
+  bayarCampurBoleh: Boolean!                 # bayar_campur_boleh (false; Phase 1 = one method per nota)
+  transferAktif: Boolean!                    # transfer_aktif (true): payment method Transfer offered in this store
+  tempoAktif: Boolean!                       # tempo_aktif (true): payment method Tempo offered in this store
+  laporanPemilikSaja: Boolean!               # laporan_pemilik_saja: only pemilik opens this store's reports and stock value (CV false, TOKO2 true)
+  pembelianOlehSenior: Boolean!              # pembelian_oleh_senior (false): 9B-24 "if you name the senior cashier, they enter and you approve" (4.6 Roles, 8.1 class pembelian) [rev 3.1]
+  aktif: Boolean!
+  dibuatPada: Timestamp!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+
+# 2.3.2 pengaturan_pajak — append-only
+type PengaturanPajak @table(name: "pengaturan_pajak")
+  @unique(indexName: "pengaturan_pajak_toko_berlaku_dibuat_uidx", fields: ["toko", "berlakuMulai", "dibuatPada"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # toko_id
+  berlakuMulai: Date!                        # berlaku_mulai; on insert must be >= tanggal_wib(ctx.waktu), except an approved back-dated row (3.1 "Back-dated row") [rev 3.1]
+  berlakuSurut: Boolean!                     # berlaku_surut: true on an approved back-dated row (3.1); false otherwise [rev 3.1]
+  persetujuanId: UUID                        # the 'pajak_surut' approval of a back-dated row [rev 3.1]
+  pkp: Boolean!                              # false = no PPN (store 2 for now; the CV until its PKP date, 3.1) [rev 3]
+  tarifPpnBp: Int!                           # tarif_ppn_bp 0..10000 (1200 = 12.00%)
+  dppPembilang: Int!                         # dpp_pembilang 1..1000 (11)
+  dppPenyebut: Int!                          # dpp_penyebut 1..1000, >= pembilang (12)
+  hargaTermasukPpn: Boolean!                 # harga_termasuk_ppn; Phase 1 accepts only true
+  aturanPembulatan: String!                  # aturan_pembulatan 'urutan_coretax'|'urutan_brief' (default 'urutan_coretax')
+  dasarPpnFaktur: String!                    # dasar_ppn_faktur 'per_baris'|'total' (default 'per_baris')
+  dasarPpnEceran: String!                    # dasar_ppn_eceran 'per_baris'|'total' (default 'total')
+  koreksiBulanLaluKurangiPpn: Boolean!       # koreksi_bulan_lalu_kurangi_ppn (false)
+  komisiDasarPersen: Int!                    # komisi_dasar_persen 0..100 (50)
+  komisiTarifBp: Int!                        # komisi_tarif_bp 0..10000 (500)
+  komisiKodeObjek: String                    # komisi_kode_objek <=20
+  kodeTransaksiDefault: String!              # kode_transaksi_default ^[0-9]{2}$ ('04')
+  ppnOngkirDikreditkan: Boolean!             # ppn_ongkir_dikreditkan: may PPN on a freight bill be credited (false until consultant Q14) [rev 3]
+  catatan: String
+  dibuatPada: Timestamp!
+  dibuatOleh: String!
+}
+
+# 2.3.3 pengguna — mutable
+type Pengguna @table(name: "pengguna", key: "uid") {
+  uid: String!                               # uid text PK (Firebase Auth uid), 1..128
+  nama: String!                              # nama 1..60 (shown on nota as kasir)
+  aktif: Boolean!
+  dibuatPada: Timestamp!
+  diubahPada: Timestamp!
+}
+
+# 2.3.4 keanggotaan_toko — mutable
+type KeanggotaanToko @table(name: "keanggotaan_toko", key: ["pengguna", "toko"]) {
+  pengguna: Pengguna!                        # pengguna_uid text  (PK part)
+  toko: Toko!                                # toko_id uuid       (PK part)
+  peran: String!                             # 'pemilik'|'kasir_senior'|'kasir'|'konsultan'
+  aktif: Boolean!
+  dibuatPada: Timestamp!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+
+# 2.3.6 penghitung_nota — mutable (counter)
+type PenghitungNota @table(name: "penghitung_nota", key: ["toko", "tanggal"]) {
+  toko: Toko!                                # toko_id (PK part)
+  tanggal: Date!                             # WIB business date (PK part)
+  nomorTerakhir: Int!                        # nomor_terakhir >= 1
+  diubahPada: Timestamp!
+}
+
+# 2.3.7 barang — mutable (template sheet Barang, columns A, B, D–K)
+type Barang @table(name: "barang") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # toko_id: owning store, set once (template E)
+  kode: String!                              # kode ^\S{1,20}$ (template A); immutable
+  kodeKunci: String! @unique(indexName: "barang_kode_kunci_uidx")  # kode_kunci = lower(kode); global, case-insensitive uniqueness
+  nama: String!                              # nama 1..100 (template B)
+  kategori: String!                          # kategori 1..40 (template D)
+  satuanDasar: String!                       # satuan_dasar 1..20 (template F); may change only while the item has no mutasi_stok
+  tebalMm: Float @col(dataType: "numeric(6,2)")      # tebal_mm 0..200 (template G)
+  ukuranLembar: String                       # ukuran_lembar <=40 (template H)
+  volumeM3: Float @col(dataType: "numeric(12,5)")    # volume_m3 >0 and <10, 5 decimals (template I)
+  stokMinimum: Float @col(dataType: "numeric(14,3)") # stok_minimum >=0, whole (template J); NULL = no warning
+  supplierUtama: Supplier                    # supplier_utama_id: template K matched by _nama_kunci to supplier.nama_kunci (4.6) [rev 3]
+  supplierUtamaTertunda: String              # supplier_utama_tertunda <=100: the typed K name while no supplier matches; NULL once linked [rev 3]
+  kodeBarangDjp: String                      # kode_barang_djp <=20 (job 12)
+  # [pending spec rev: per-item fractions] Owner data of 7 Dec: meter items (base unit meter) are sold in
+  # half meters and tenths (0.5, 0.6 ... m). The sale-side rule is not built yet; toko.qty_pecahan_boleh
+  # stays as specified. Mutable (to be added to barang's 0030_penjaga column list with the spec revision).
+  qtyPecahanBoleh: Boolean! @default(value: false)  # qty_pecahan_boleh (false): this item may be sold in fractions of its base unit
+  aktif: Boolean!
+  dibuatPada: Timestamp!
+  dibuatOleh: String!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+
+# 2.3.8 barang_toqoo — mutable (template Barang column C) [Builder decision: the 28th table]
+type BarangToqoo @table(name: "barang_toqoo", key: "kodeKunci") {
+  kodeKunci: String!                         # kode_kunci = lower(trim(kode_toqoo)) PK
+  kodeToqoo: String!                         # kode_toqoo as typed, 1..100
+  namaToqoo: String                          # nama_toqoo <=100: the item's name in Toqoo, from Toqoo's product export (job 4); NULL until loaded [rev 3.2]
+  barang: Barang!                            # barang_id
+  dibuatPada: Timestamp!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+
+# 2.3.9 satuan_jual — mutable (template Satuan & Harga, columns A–C)
+type SatuanJual @table(name: "satuan_jual")
+  @unique(indexName: "satuan_jual_barang_satuan_uidx", fields: ["barang", "satuan"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  barang: Barang!                            # barang_id
+  toko: Toko!                                # toko_id; must equal barang.toko_id (denormalised for reads)
+  satuan: String!                            # satuan 1..20, lower case (list value)
+  isi: Float! @col(dataType: "numeric(14,3)")   # isi > 0 base units; = 1 when satuan = barang.satuan_dasar
+  kodeSatuanDjp: String                      # kode_satuan_djp <=20
+  urutan: Int!                               # display order >= 1
+  aktif: Boolean!
+  dibuatPada: Timestamp!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+
+# 2.3.10 harga — append-only (template Satuan & Harga, columns D–F)
+type Harga @table(name: "harga")
+  @unique(indexName: "harga_satuan_tingkat_dibuat_uidx", fields: ["satuanJual", "tingkat", "dibuatPada"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  satuanJual: SatuanJual!                    # satuan_jual_id
+  barang: Barang!                            # barang_id = satuan_jual.barang_id (checked)
+  toko: Toko!                                # toko_id  = barang.toko_id (checked)
+  tingkat: String!                           # 'standar'|'tukang'|'langganan'
+  harga: Int64                               # price per selling unit, incl. PPN for a PKP store; NULL = this tier withdrawn (never NULL for 'standar')
+  sumber: String!                            # 'layar'|'impor'
+  batchImpor: String                         # batch_impor label of the import run
+  dibuatPada: Timestamp!                     # "when"
+  dibuatOleh: String!                        # "who"
+}
+
+# 2.3.11 pelanggan — mutable (template Pelanggan, columns A–I, R, S, T)
+type Pelanggan @table(name: "pelanggan") {
+  id: UUID! @default(expr: "uuidV4()")       # Umum = 00000000-0000-0000-0000-000000000001 (seeded)
+  kode: String!                              # kode ^\S{1,20}$ (template S, re-run key); immutable; Umum = 'UMUM'
+  kodeKunci: String! @unique(indexName: "pelanggan_kode_kunci_uidx")   # lower(kode)
+  nama: String!                              # nama 1..100 (A)
+  telepon: String                            # telepon <=40 (B)
+  alamat: String                             # alamat <=250 (C)
+  jenis: String!                             # 'langganan'|'tukang'|'kontraktor'|'internal' (D); 'umum' only on the built-in row
+  orangBadan: String!                        # orang_badan 'orang_pribadi'|'badan' (E)
+  jenisIdentitas: String                     # jenis_identitas 'npwp'|'nik'|'paspor'|'lainnya' (F)
+  nomorIdentitas: String                     # nomor_identitas (G): needs jenis_identitas; ^[0-9]{16}$ for npwp/nik; <=40 otherwise
+  jenisNotaBiasa: String!                    # jenis_nota_biasa 'eceran'|'faktur_pajak' (H); faktur_pajak needs a 16-digit npwp/nik AND alamat
+  terimaKomisi: Boolean!                     # terima_komisi (I); true needs a 16-digit npwp/nik
+  rekeningKomisi: String                     # rekening_komisi (Phase 3)
+  statusPtkp: String                         # status_ptkp (Phase 3)
+  catatanKasir: String                       # catatan_kasir <=200 (R)
+  namaToqoo: String                          # nama_toqoo <=100 (T); never printed
+  namaToqooKunci: String @unique(indexName: "pelanggan_nama_toqoo_kunci_uidx")  # lower(trim(nama_toqoo)); NULLs allowed
+  aktif: Boolean!
+  dibuatPada: Timestamp!
+  dibuatOleh: String!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+
+# 2.3.12 syarat_pelanggan_toko — mutable (template Pelanggan J–M for CV, N–Q for store 2)
+type SyaratPelangganToko @table(name: "syarat_pelanggan_toko", key: ["pelanggan", "toko"]) {
+  pelanggan: Pelanggan!                      # pelanggan_id (PK part); never Umum
+  toko: Toko!                                # toko_id (PK part)
+  tingkatHarga: String!                      # tingkat_harga 'standar'|'tukang'|'langganan'
+  tempoBoleh: Boolean!                       # tempo_boleh
+  limitTempo: Int64                          # limit_tempo >= 0; NULL = no tempo
+  lamaTempoHari: Int                         # lama_tempo_hari 1..365; NULL = no tempo
+  dibuatPada: Timestamp!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+
+# 2.3.13 piutang_awal — append-only
+type PiutangAwal @table(name: "piutang_awal")
+  @unique(indexName: "piutang_awal_toko_nomor_asal_uidx", fields: ["toko", "nomorAsal"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  pelanggan: Pelanggan!                      # never Umum
+  nomorAsal: String!                         # nomor_asal: Toqoo nota number 1..40
+  tanggalAsal: Date!
+  jatuhTempo: Date!                          # >= tanggal_asal
+  jumlah: Int64!                             # amount still owed at load, > 0
+  batchSaldoAwal: BatchSaldoAwal!            # batch_saldo_awal_id
+  catatan: String
+  dibuatPada: Timestamp!
+  dibuatOleh: String!
+}
+
+# 2.3.14 nota — append-only
+type Nota @table(name: "nota")
+  @unique(indexName: "nota_toko_nomor_uidx", fields: ["toko", "nomor"])
+  @unique(indexName: "nota_toko_kunci_uidx", fields: ["toko", "kunciPerangkat"])
+  @unique(indexName: "nota_toko_tanggal_urut_uidx", fields: ["toko", "tanggal", "nomorUrut"])
+  @unique(indexName: "nota_toko_keranjang_uidx", fields: ["toko", "keranjangId"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # owning store of every line
+  nomor: String!                             # 'INV-270102-014'; replacement '<old>-K', '<old>-K2'; paper = paper number
+  nomorUrut: Int                             # nomor_urut: counter value; NULL for asal 'pengganti' and 'kertas'
+  asal: String!                              # 'kasir'|'pengganti'|'kertas'
+  tanggal: Date!                             # WIB business date = tanggal_wib(ctx.waktu); for 'kertas' the paper date
+  waktu: Timestamp!                          # instant of saving (ctx.waktu)
+  tanggalDimasukkan: Date                    # tanggal_dimasukkan: only for 'kertas' = tanggal_wib(ctx.waktu)
+  nomorKertas: String                        # nomor_kertas: only for 'kertas'
+  kasirUid: String!                          # kasir_uid = ctx.uid
+  kasirNama: String!                         # kasir_nama snapshot of pengguna.nama at saving (printed)
+  sesiKas: SesiKas                           # sesi_kas_id: the session that took the cash (NULL if no tunai)
+  pelanggan: Pelanggan!                      # pelanggan_id (Umum for walk-in)
+  jenisNota: String!                         # jenis_nota 'eceran'|'faktur_pajak'
+  kodeTransaksi: String!                     # kode_transaksi ^[0-9]{2}$ (from pengaturan, default '04')
+  tingkatHarga: String!                      # tingkat_harga requested for the nota
+  jatuhTempo: Date                           # jatuh_tempo: only when a tempo payment exists = tanggal + lama_tempo_hari
+  subtotal: Int64!                           # sum of goods-line bruto
+  diskon: Int64!                             # nota discount >= 0
+  diskonPersetujuanId: UUID                  # diskon_persetujuan_id (approval phase)
+  ongkir: Int64!                             # delivery fee >= 0
+  total: Int64!                              # = subtotal - diskon + ongkir, > 0
+  hargaJual: Int64!                          # harga_jual  } identity:
+  dppNilaiLain: Int64!                       # dpp_nilai_lain } harga_jual + ppn + pembulatan = total
+  ppn: Int64!                                # ppn         }
+  pembulatan: Int64!                         # pembulatan (signed)
+  komisiPenerima: Pelanggan                  # komisi_penerima_id
+  komisiJumlah: Int64                        # komisi_jumlah > 0 when komisi_penerima_id is set, else NULL
+  menggantiNotaId: UUID @unique(indexName: "nota_mengganti_nota_uidx")  # mengganti_nota_id: the nota this one replaces
+  keranjangId: UUID                          # keranjang_id: shared by the two notas of one cart (simpan_keranjang)
+  pengaturanPajak: PengaturanPajak!          # pengaturan_pajak_id used (the snapshot of tax settings)
+  pkp: Boolean!                              # copied from pengaturan
+  aturanPembulatan: String!                  # copied from pengaturan
+  tarifPpnBp: Int!                           # copied from pengaturan
+  tokoNamaNota: String!                      # toko_nama_nota  } store snapshot
+  tokoAlamat: String                         # toko_alamat     }
+  tokoNpwp: String                           # toko_npwp       }
+  tokoTelepon: String                        # toko_telepon    }
+  tokoRekeningBank: String                   # toko_rekening_bank }
+  pembeliNama: String!                       # pembeli_nama    } buyer snapshot
+  pembeliAlamat: String                      # pembeli_alamat  }
+  pembeliOrangBadan: String!                 # pembeli_orang_badan }
+  pembeliJenisIdentitas: String              # pembeli_jenis_identitas }
+  pembeliNomorIdentitas: String              # pembeli_nomor_identitas }
+  kunciPerangkat: UUID!                      # kunci_perangkat: the device key of the action
+  permintaanAksiId: UUID!                    # permintaan_aksi_id (no FK: the request row is written after or around it)
+  catatan: String                            # <=200
+  dibuatPada: Timestamp!
+}
+
+# 2.3.15 baris_nota — append-only
+type BarisNota @table(name: "baris_nota")
+  @unique(indexName: "baris_nota_nota_no_uidx", fields: ["nota", "noBaris"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  nota: Nota!
+  toko: Toko!                                # = nota.toko_id
+  noBaris: Int!                              # no_baris 1..n; goods lines first in cart order, ongkir last
+  jenisBaris: String!                        # jenis_baris 'barang'|'ongkir'
+  barang: Barang                             # barang_id; NULL for ongkir; barang.toko_id must = toko_id
+  satuanJual: SatuanJual                     # satuan_jual_id; NULL for ongkir
+  kodeBarang: String                         # kode_barang snapshot
+  namaBarang: String!                        # nama_barang snapshot ('Ongkos kirim' for ongkir)
+  satuan: String                             # satuan snapshot
+  isi: Float @col(dataType: "numeric(14,3)") # isi snapshot
+  qty: Float! @col(dataType: "numeric(14,3)")        # qty > 0 (1 for ongkir)
+  qtyDasar: Float! @col(dataType: "numeric(14,3)")   # qty_dasar = qty * isi (0 for ongkir); must fit 3 decimals
+  hargaSatuan: Int64!                        # harga_satuan per selling unit at the time
+  sumberHarga: String!                       # sumber_harga 'tingkat'|'standar_pengganti'|'manual'|'ongkir'
+  tingkatDipakai: String                     # tingkat_dipakai: tier whose price was used
+  hargaPersetujuanId: UUID                   # harga_persetujuan_id (manual price; approval phase)
+  bruto: Int64!                              # = bagi_bulat(qty_milli * harga_satuan, 1000)
+  diskonBagian: Int64!                       # diskon_bagian >= 0 (0 for ongkir)
+  jumlah: Int64!                             # = bruto - diskon_bagian >= 0
+  hargaJual: Int64!
+  dppNilaiLain: Int64!
+  ppn: Int64!
+  pembulatan: Int64!                         # harga_jual + ppn + pembulatan = jumlah
+  kodeBarangDjp: String                      # snapshot (may be blank)
+  kodeSatuanDjp: String                      # snapshot (may be blank)
+  dibuatPada: Timestamp!
+}
+
+# 2.3.16 pembayaran — append-only
+type Pembayaran @table(name: "pembayaran") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  jenis: String!                             # 'pada_nota' (with the nota) | 'pelunasan' (later tempo payment) | 'pengembalian' (refund, Koreksi/Batalkan) | 'pindahan' (money already paid on the old nota, carried to its replacement)
+  metode: String!                            # 'tunai'|'transfer'|'tempo'|'pindahan'  ('tempo' only with jenis 'pada_nota'; 'pindahan' iff jenis 'pindahan')
+  jumlah: Int64!                             # > 0
+  uangDiterima: Int64                        # uang_diterima: tunai only, >= jumlah
+  kembalian: Int64                           # = uang_diterima - jumlah (tunai only)
+  referensi: String                          # transfer reference <=100
+  nota: Nota                                 # nota_id
+  notaAsalId: UUID                           # nota_asal_id: jenis 'pindahan' only: the replaced nota the money was paid on (plain UUID, rule 5)
+  piutangAwal: PiutangAwal                   # piutang_awal_id (jenis 'pelunasan' only)
+  tanggal: Date!                             # WIB date of the event
+  waktu: Timestamp!
+  sesiKas: SesiKas                           # session that took/paid the cash (tunai)
+  kasirUid: String!
+  kasirNama: String!                         # kasir_nama snapshot (printed on the kwitansi)
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.17 kejadian_nota — append-only
+type KejadianNota @table(name: "kejadian_nota") {
+  id: UUID! @default(expr: "uuidV4()")
+  nota: Nota!
+  toko: Toko!
+  jenis: String!                             # 'diganti'|'dibatalkan'|'coretax'|'tugas_coretax'
+  notaAkhir: UUID @unique(indexName: "kejadian_nota_nota_akhir_uidx")  # nota_akhir = nota_id for 'diganti'/'dibatalkan', NULL otherwise: a nota ends at most once
+  notaPengganti: Nota                        # nota_pengganti_id (jenis 'diganti')
+  tanggal: Date!                             # WIB date the event was made (rule 6)
+  waktu: Timestamp!
+  alasan: String                             # required for diganti/dibatalkan, <=200
+  persetujuanId: UUID                        # persetujuan_id
+  coretaxNomor: String                       # coretax_* only for jenis 'coretax'
+  coretaxTanggal: Date
+  coretaxStatus: String                      # 'coretax': status text <=40; 'tugas_coretax': 'perlu_pengganti'|'perlu_pembatalan'
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.18 nota_ditahan — mutable (status once)
+type NotaDitahan @table(name: "nota_ditahan") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  kasirUid: String!
+  namaTahan: String!                         # nama_tahan label 1..40
+  muatan: Any!                               # the cart, as a simpan_nota payload
+  status: String!                            # 'ditahan' -> 'dilanjutkan'|'dibuang' (once)
+  dibuatPada: Timestamp!
+  selesaiPada: Timestamp
+  selesaiOleh: String
+}
+
+# 2.3.19 lapisan_stok — mutable (qty_sisa only)
+type LapisanStok @table(name: "lapisan_stok") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  barang: Barang!                            # barang.toko_id = toko_id
+  tanggalMasuk: Date!
+  qtyMasuk: Float! @col(dataType: "numeric(14,3)")   # > 0 (base units)
+  qtySisa: Float! @col(dataType: "numeric(14,3)")    # 0 <= qty_sisa <= qty_masuk
+  biayaSatuan: Int64!                        # biaya_satuan: cost per base unit, whole rupiah, >= 0 (goods only, 3.7)
+  biayaTambahan: Int64!                      # biaya_tambahan >= 0: freight added after the layer was made (Σ ongkir_satuan of its active freight rows); 0 on insert [rev 3]
+  sumber: String!                            # 'saldo_awal'|'penyesuaian'|'pembelian'|'opname' [rev 3]; 'retur_jual' reserved (Phase 2)
+  batchSaldoAwal: BatchSaldoAwal
+  dibuatPada: Timestamp!
+}
+
+# 2.3.20 mutasi_stok — append-only
+type MutasiStok @table(name: "mutasi_stok") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  barang: Barang!
+  lapisanStok: LapisanStok                   # lapisan_stok_id; NULL for an open movement
+  tanggal: Date!                             # WIB
+  waktu: Timestamp!
+  jenis: String!                             # 'penjualan'|'koreksi'|'pembatalan'|'saldo_awal'|'penyesuaian'; rev 3: 'pembelian'|'balik_pembelian'|'opname'|'pindah_lapisan' (rev 3.1, 4.6 `_balik_pembelian`); reserved 'retur_jual'|'retur_beli' (Phase 2)
+  qty: Float! @col(dataType: "numeric(14,3)")  # signed base units, <> 0 (sale negative)
+  biayaSatuan: Int64!                        # the layer's effective cost at that moment (rev 3), or the provisional cost when terbuka
+  nilai: Int64!                              # signed; = sign(qty) * bagi_bulat(|qty|*1000 * biaya_satuan, 1000)
+  terbuka: Boolean!                          # true = out below zero, no layer; settled by penyelesaian_stok rows (4.7) [rev 3]
+  biayaSementara: Boolean!                   # true when biaya_satuan is provisional
+  nota: Nota
+  barisNota: BarisNota
+  membalikMutasiId: UUID @unique(indexName: "mutasi_stok_membalik_uidx")  # membalik_mutasi_id: the movement this one reverses (once)
+  batchSaldoAwal: BatchSaldoAwal
+  barisPembelian: BarisPembelian             # 'pembelian', 'balik_pembelian' and 'pindah_lapisan' [rev 3]
+  hasilOpname: HasilOpname                   # 'opname' [rev 3]
+  persetujuanId: UUID
+  alasan: String
+  returToqoo: Boolean!                       # retur_toqoo: goods sold through Toqoo before the first selling day, returned (consultant Q12: flagged); 'penyesuaian' only
+  dibuatOleh: String!
+  permintaanAksiId: UUID
+  dibuatPada: Timestamp!
+}
+
+# 2.3.21 sesi_kas — mutable (closing fields once)
+type SesiKas @table(name: "sesi_kas") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  tanggal: Date!                             # WIB date of opening
+  dibukaOleh: String!
+  dibukaPada: Timestamp!
+  modalAwal: Int64!                          # modal_awal float >= 0
+  catatanBuka: String
+  tokoTerbuka: UUID @unique(indexName: "sesi_kas_toko_terbuka_uidx")  # toko_terbuka = toko_id while open, NULL after closing: one open drawer per store
+  batchSaldoAwal: BatchSaldoAwal             # set when opened by the float load
+  ditutupOleh: String
+  ditutupPada: Timestamp
+  uangSeharusnya: Int64                      # uang_seharusnya at closing
+  uangDihitung: Int64                        # uang_dihitung >= 0
+  selisih: Int64                             # = uang_dihitung - uang_seharusnya (signed)
+  catatanTutup: String
+}
+
+# 2.3.22 mutasi_uang — append-only
+type MutasiUang @table(name: "mutasi_uang") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  tempat: String!                            # 'laci'|'rekening'
+  sesiKas: SesiKas                           # required iff tempat = 'laci'
+  jenis: String!                             # see sign table below
+  jumlah: Int64!                             # signed, <> 0
+  tanggal: Date!
+  waktu: Timestamp!
+  nota: Nota
+  pembayaran: Pembayaran
+  piutangAwal: PiutangAwal
+  pembayaranSupplier: PembayaranSupplier     # jenis 'bayar_supplier' [rev 3]
+  persetujuanId: UUID
+  catatan: String                            # <=200
+  utangSupplierLama: Boolean!                # utang_supplier_lama: a 2026 supplier bill paid from January (proposal 5), jenis 'kas_keluar_lain' only [rev 3]
+  returToqoo: Boolean!                       # retur_toqoo: refund for a Toqoo-era sale (consultant Q12: flagged); jenis 'pengembalian' only
+  dibuatOleh: String!
+  permintaanAksiId: UUID
+  dibuatPada: Timestamp!
+}
+
+# 2.3.23 permintaan_aksi — bebas_tambah (the request slip and the idempotency record)
+type PermintaanAksi @table(name: "permintaan_aksi") {
+  id: UUID! @default(expr: "uuidV4()")       # one row per attempt
+  kunci: UUID!                               # device key (not unique alone: replays add rows)
+  kunciTetap: UUID @unique(indexName: "permintaan_aksi_kunci_tetap_uidx")  # kunci_tetap = kunci only when hasil = 'ok'
+  tokoId: UUID!                              # toko_id plain (no FK: an unknown store must still be recorded)
+  aksi: String!
+  muatan: Any!
+  uidPemanggil: String!                      # uid_pemanggil: from auth.uid, never a variable
+  jalur: String!                             # 'A'|'B'|'C'|'S'|'T'|'H' (H = a count link through the server function, 7.6) [rev 3]
+  hasil: String                              # set by the routine: 'ok'|'ditolak'|'galat'|'ulangan'|'kunci_bentrok'
+  kode: String
+  jawaban: Any                               # the answer envelope (4.2)
+  refGalat: UUID                             # ref_galat -> daftar_galat.id
+  durasiMs: Int
+  dibuatPada: Timestamp! @default(sql: "now()")   # the trigger overwrites it with the server time
+  selesaiPada: Timestamp
+}
+
+# 2.3.24 permintaan_persetujuan — append-only
+type PermintaanPersetujuan @table(name: "permintaan_persetujuan") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  jenisBaris: String!                        # jenis_baris 'minta'|'putusan'|'dipakai'
+  permintaanId: UUID                         # for 'putusan'/'dipakai': the 'minta' row
+  kunciPutusan: UUID @unique(indexName: "permintaan_persetujuan_putusan_uidx")  # = permintaan_id on 'putusan' rows: one decision per request
+  kunciPakai: UUID @unique(indexName: "permintaan_persetujuan_pakai_uidx")      # = permintaan_id on 'dipakai' rows: one use per approval
+  jenisAksi: String!                         # 'koreksi'|'batalkan'|'harga_manual'|'diskon'|'ongkir'|'tingkat_murah'|'tempo_lewat'|'kas_keluar'|'nota_kertas'|'penyesuaian_stok'; rev 3: 'koreksi_pembelian'|'batalkan_pembelian'|'batalkan_pembagian_ongkir'|'batalkan_pembayaran_supplier'; rev 3.1: 'pembelian'|'pembagian_ongkir'|'bayar_supplier' (a senior's entry, 4.6 Roles)|'pajak_surut' (3.1)
+  nota: Nota                                 # the nota concerned, if any
+  rujukanId: UUID                            # rujukan_id: the purchase, freight bill or supplier payment concerned (rev 3 kinds) [rev 3]
+  nilaiBanding: Int64                        # nilai_banding: the amount compared with the senior limit (5: larger of old/new total for koreksi)
+  nilaiSelisih: Int64                        # nilai_selisih: the money difference shown to the approver
+  alasan: String                             # required on 'minta' <=200
+  rincian: Any                               # what exactly is asked (line, price, tier, amount)
+  dimintaOleh: String                        # 'minta' rows
+  kedaluwarsaPada: Timestamp                 # 'minta' rows: ctx.waktu + 30 minutes
+  keputusan: String                          # 'putusan' rows: 'disetujui'|'ditolak'
+  diputuskanOleh: String                     # 'putusan' rows: verified approver uid
+  cara: String                               # 'putusan' rows: 'pin_di_kasir'|'ponsel'
+  catatan: String                            # 'putusan' rows: the approver's reason <=200; required for 'tempo_lewat' when 'disetujui' (proposal 5: "approves with PIN and a reason")
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.25 log_audit — append-only
+type LogAudit @table(name: "log_audit") {
+  id: UUID! @default(expr: "uuidV4()")
+  tokoId: UUID                               # toko_id plain (NULL for global actions)
+  uid: String!
+  aksi: String!
+  tabel: String!
+  rekamanId: String!                         # rekaman_id as text (uuid or composite key)
+  sebelum: Any
+  sesudah: Any
+  jalur: String
+  kunci: UUID
+  permintaanAksiId: UUID
+  waktu: Timestamp!
+}
+
+# 2.3.26 daftar_galat — append-only
+type DaftarGalat @table(name: "daftar_galat") {
+  id: UUID! @default(expr: "uuidV4()")
+  tokoId: UUID                               # plain (may be an unknown store)
+  uid: String
+  aksi: String
+  kunci: UUID
+  jalur: String
+  jenis: String!                             # 'penolakan' (business refusal) | 'galat' (unexpected error)
+  kode: String!                              # Appendix A code, shown to the cashier
+  pesan: String!                             # Indonesian message
+  rincian: Any                               # refusal details, or {sqlstate, message, detail, hint, context} for errors
+  sqlstate: String
+  muatan: Any                                # copy of the payload; a stub for envelope refusals (4.2 step 1)
+  permintaanAksiId: UUID
+  waktu: Timestamp!
+}
+
+# 2.3.27 antrian_cetak — mutable (status once)
+type AntrianCetak @table(name: "antrian_cetak") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  jenisDokumen: String!                      # jenis_dokumen 'nota'|'kwitansi'|'ringkasan_kas'|'daftar_harga'
+  nota: Nota
+  pembayaran: Pembayaran                     # kwitansi
+  sesiKas: SesiKas                           # ringkasan_kas
+  salinan: Int!                              # 1..5
+  cetakUlang: Boolean!                       # cetak_ulang (reprint)
+  dimintaOleh: String!
+  dimintaPada: Timestamp!
+  perangkat: String                          # device label <=40
+  status: String!                            # 'menunggu' -> 'dicetak'|'dibatalkan' (once)
+  dicetakPada: Timestamp
+  dicetakOleh: String
+}
+
+# 2.3.28 batch_saldo_awal — append-only
+type BatchSaldoAwal @table(name: "batch_saldo_awal")
+  @unique(indexName: "batch_saldo_awal_toko_jenis_nomor_uidx", fields: ["toko", "jenis", "nomorBatch"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  jenis: String!                             # 'stok'|'piutang_awal'|'modal_awal'
+  nomorBatch: String!                        # nomor_batch from the file, 1..40
+  jumlahBaris: Int!
+  totalQty: Float @col(dataType: "numeric(14,3)")    # stok only
+  totalNilai: Int64!                         # stock value / receivable total / float
+  berkasSha256: String!                      # berkas_sha256 of the source file
+  catatan: String
+  dibuatOleh: String!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.29 supplier — mutable (template Barang, sheet Supplier, columns A–H) [rev 3]
+type Supplier @table(name: "supplier") {
+  id: UUID! @default(expr: "uuidV4()")
+  nama: String!                              # nama 1..100 (A): btrim of U+0020, inner runs of U+0020 collapsed to one, otherwise as typed
+  namaKunci: String! @unique(indexName: "supplier_nama_kunci_uidx")  # nama_kunci = _nama_kunci(nama): the import key and the Barang K match key
+  npwp: String                               # npwp (B): digits only, ^[0-9]{15,16}$; NEVER padded from 15 to 16
+  pkp: Boolean                               # pkp (C): NULL = not known yet; never defaulted to false
+  alamat: String                             # alamat <=200 (D)
+  telepon: String                            # telepon <=40 (E), kept as text
+  tempoHari: Int!                            # tempo_hari 0..365 (F; empty on create = 0 = pays at once): default terms for both stores
+  hargaTermasukPpn: Boolean                  # harga_termasuk_ppn (G): NULL = not known yet; the Pembelian screen's default for the price basis
+  ekspedisi: Boolean!                        # ekspedisi (H; empty on create = false): may carry freight bills (pembagian_ongkir)
+  catatan: String                            # catatan <=200; typed in the app only (template I is not imported)
+  aktif: Boolean!                            # switched off, never deleted; set true on create, never changed by an import
+  dibuatPada: Timestamp!
+  dibuatOleh: String!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+
+# 2.3.30 syarat_supplier_toko — mutable [rev 3]
+type SyaratSupplierToko @table(name: "syarat_supplier_toko", key: ["supplier", "toko"]) {
+  supplier: Supplier!                        # supplier_id (PK part)
+  toko: Toko!                                # toko_id (PK part)
+  tempoHari: Int!                            # tempo_hari 0..365: overrides supplier.tempo_hari in this store
+  catatan: String                            # <=200
+  dibuatPada: Timestamp!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+
+# 2.3.31 pembelian — append-only [rev 3]
+type Pembelian @table(name: "pembelian")
+  @unique(indexName: "pembelian_toko_kunci_uidx", fields: ["toko", "kunciPerangkat"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # the buying store (the legal entity on the invoice)
+  supplier: Supplier!
+  jenis: String!                             # 'pembelian' | 'pembalikan'
+  nomorNota: String!                         # nomor_nota: the supplier's invoice number 1..60 (as printed)
+  nomorNotaKunci: String!                    # lower(btrim(nomor_nota)); the duplicate check (4.6 step 6)
+  tanggalNota: Date!                         # tanggal_nota: the invoice date (a document fact, typed)
+  tanggalTerima: Date!                       # tanggal_terima: the day the goods arrived (typed, <= tanggal)
+  tanggal: Date!                             # WIB posting date = ctx.tanggal: layers, movements and reports use this
+  waktu: Timestamp!
+  caraBayar: String!                         # cara_bayar 'tunai'|'tempo' (what the invoice says)
+  jatuhTempo: Date!                          # jatuh_tempo: tunai = tanggal_nota; tempo = typed or tanggal_nota + terms (4.6 step 10)
+  hargaTermasukPpn: Boolean!                 # harga_termasuk_ppn: how the line prices were typed
+  supplierPkp: Boolean!                      # supplier_pkp: snapshot of the supplier's PKP status used for this invoice
+  pkpPembeli: Boolean!                       # pkp_pembeli: the buying store's pkp in pengaturan_pajak on tanggal_nota
+  ppnDapatDikreditkan: Boolean!              # ppn_dapat_dikreditkan = supplier_pkp AND pkp_pembeli: decides the cost basis (3.7)
+  pengaturanPajak: PengaturanPajak           # pengaturan_pajak_id in force on tanggal_nota (NULL when the invoice predates every row: the earliest row's parameters are used for the split, 4.6 step 8, and pkp_pembeli = false)
+  hargaJual: Int64!                          # harga_jual = sum of line harga_jual (price before PPN)     } signed on
+  dppNilaiLain: Int64!                       # dpp_nilai_lain = sum of lines                              } 'pembalikan'
+  ppn: Int64!                                # ppn = sum of lines (computed; the faktur's own figure is in faktur_masukan)
+  pembulatanPajak: Int64!                    # pembulatan_pajak = sum of line pembulatan
+  total: Int64!                              # total payable = harga_jual + ppn + pembulatan_pajak (> 0; < 0 on 'pembalikan')
+  dasarBiaya: Int64!                         # dasar_biaya = harga_jual if ppn_dapat_dikreditkan else total: the money that becomes stock
+  nilaiStok: Int64!                          # nilai_stok = sum over lines of bagi_bulat(qty_dasar*1000*biaya_satuan, 1000)
+  pembulatanNilai: Int64!                    # pembulatan_nilai = dasar_biaya - nilai_stok (signed; proposal 6 point 5: "stock value plus rounding = what was paid")
+  membalikPembelianId: UUID @unique(indexName: "pembelian_membalik_uidx")    # 'pembalikan' only: the purchase it reverses (once)
+  menggantiPembelianId: UUID @unique(indexName: "pembelian_mengganti_uidx")  # the purchase this one replaces (koreksi_pembelian), once
+  alasan: String                             # required on 'pembalikan' <=200
+  catatan: String                            # <=200
+  kunciPerangkat: UUID!                      # kunci_perangkat (ctx.kunci); a reversal row uses ctx.kunci too, so it gets its own permintaan
+  permintaanAksiId: UUID!
+  dibuatOleh: String!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.32 baris_pembelian — append-only [rev 3]
+type BarisPembelian @table(name: "baris_pembelian")
+  @unique(indexName: "baris_pembelian_pembelian_no_uidx", fields: ["pembelian", "noBaris"])
+  @unique(indexName: "baris_pembelian_lapisan_uidx", fields: ["lapisanStok"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  pembelian: Pembelian!
+  toko: Toko!                                # = pembelian.toko_id = barang.toko_id
+  noBaris: Int!                              # 1..n in the order typed
+  barang: Barang!
+  satuanJual: SatuanJual!                    # the unit bought; its isi converts to base units [Builder decision: a purchase unit must be a satuan_jual of the item, so isi is known]
+  kodeBarang: String!                        # snapshot
+  namaBarang: String!                        # snapshot
+  satuan: String!                            # snapshot
+  isi: Float! @col(dataType: "numeric(14,3)")        # snapshot
+  qty: Float! @col(dataType: "numeric(14,3)")        # > 0, in the unit bought
+  qtyDasar: Float! @col(dataType: "numeric(14,3)")   # = qty * isi, exact to 3 decimals
+  hargaSatuan: Int64!                        # harga_satuan typed per unit bought, incl. or excl. PPN per pembelian.harga_termasuk_ppn; 0 allowed (bonus goods)
+  jumlah: Int64!                             # = bagi_bulat(qty_milli * harga_satuan, 1000): the typed basis of the line
+  hargaJual: Int64!                          # price before PPN of the line   } 3.7; harga_jual + ppn + pembulatan
+  dppNilaiLain: Int64!                       #                                } = the payable line amount
+  ppn: Int64!                                #                                }
+  pembulatan: Int64!                         # signed, |p| <= 1
+  dasarBiaya: Int64!                         # dasar_biaya: harga_jual, or harga_jual + ppn + pembulatan when PPN is not creditable
+  biayaSatuan: Int64!                        # biaya_satuan per base unit = bagi_bulat(dasar_biaya * 1000, qty_milli_dasar) (3.7)
+  pembulatanNilai: Int64!                    # = dasar_biaya - bagi_bulat(qty_dasar*1000*biaya_satuan, 1000)
+  lapisanStok: LapisanStok!                  # the layer this line made; one line per layer through the type-level @unique above [rev 3.1: type-level, the form the spike proved; Open 12.3 #24]
+  dibuatPada: Timestamp!
+}
+
+# 2.3.33 faktur_masukan — append-only [rev 3]
+type FakturMasukan @table(name: "faktur_masukan") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  pembelian: Pembelian                       # exactly one of pembelian_id / pembagian_ongkir_id
+  pembagianOngkir: PembagianOngkir           #   (a freight bill's faktur, when consultant question 14 allows it)
+  jenis: String!                             # 'diterima' | 'dibatalkan' (a wrong receipt is cancelled by a later row; the newest row per document counts)
+  nomorFaktur: String                        # nomor_faktur as printed, digits only, 13..20 [Read: Coretax numbers; the consultant confirms the length]; required on 'diterima'
+  tanggalFaktur: Date                        # tanggal_faktur (document fact, typed); required on 'diterima'; <= tanggal
+  dpp: Int64                                 # dpp as printed on the faktur (typed), >= 0
+  ppn: Int64                                 # ppn as printed on the faktur (typed), >= 0: the figure the Phase 3 PPN recap credits
+  pkpPembeliPadaFaktur: Boolean              # pkp of the buying store in pengaturan_pajak on tanggal_faktur (computed; recorded to flag PKP_TANGGAL_BEDA)
+  dapatDikreditkan: Boolean!                 # = jenis 'diterima' AND the document's ppn_dapat_dikreditkan (pembelian) / ppn_dikreditkan (pembagian_ongkir) (computed) [rev 3.1: the same decision as the cost basis]
+  tanggal: Date!                             # WIB date of the receipt = ctx.tanggal: "input PPN counts only from then"
+  alasan: String                             # required on 'dibatalkan'
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.34 pembagian_ongkir — append-only [rev 3]
+type PembagianOngkir @table(name: "pembagian_ongkir")
+  @unique(indexName: "pembagian_ongkir_toko_kunci_uidx", fields: ["toko", "kunciPerangkat"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # every line split here belongs to this store (ONGKIR_TOKO_LAIN)
+  supplier: Supplier!                        # the ekspedisi; supplier.ekspedisi must be true
+  jenis: String!                             # 'ongkir' | 'pembalikan'
+  nomorTagihan: String!                      # the bill's number 1..60
+  tanggalTagihan: Date!                      # typed document date
+  tanggal: Date!                             # WIB posting date = ctx.tanggal
+  waktu: Timestamp!
+  jumlah: Int64!                             # the bill's amount payable (signed on 'pembalikan')
+  ppnTertera: Int64!                         # ppn_tertera: PPN as printed on the bill, 0..jumlah (proposal 5: recorded, not credited until consultant Q14)
+  ppnDikreditkan: Boolean!                   # = supplier pkp AND the store's pkp on tanggal_tagihan AND pengaturan_pajak.ppn_ongkir_dikreditkan
+  nilaiDibagi: Int64!                        # nilai_dibagi = jumlah - (ppn_tertera if ppn_dikreditkan else 0): what becomes stock cost
+  metode: String!                            # 'volume' (default, 9B-17) | 'nilai' | 'qty'
+  pembulatanNilai: Int64!                    # = Σ line pembulatan_nilai (signed; fixture 4: -33 + 33 = 0)
+  caraBayar: String!                         # 'tunai'|'tempo'
+  jatuhTempo: Date!
+  membalikPembagianId: UUID @unique(indexName: "pembagian_ongkir_membalik_uidx")
+  alasan: String
+  catatan: String
+  kunciPerangkat: UUID!
+  permintaanAksiId: UUID!
+  dibuatOleh: String!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.35 baris_pembagian_ongkir — append-only [rev 3]
+type BarisPembagianOngkir @table(name: "baris_pembagian_ongkir")
+  @unique(indexName: "baris_pembagian_ongkir_uidx", fields: ["pembagianOngkir", "barisPembelian"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  pembagianOngkir: PembagianOngkir!
+  toko: Toko!
+  barisPembelian: BarisPembelian!            # its pembelian must be aktif when the split is made
+  lapisanStok: LapisanStok!                  # = baris_pembelian.lapisan_stok_id
+  bobot: Float! @col(dataType: "numeric(22,8)")      # weight (8 decimals so fractional quantities keep exact weights, 12.3 #19) [rev 3.1]: qty_dasar * barang.volume_m3 ('volume'), dasar_biaya ('nilai') or qty_dasar ('qty')
+  bagian: Int64!                             # the line's share of nilai_dibagi (bagi_proporsional: floor, leftover to the largest weight)
+  qtyDasar: Float! @col(dataType: "numeric(14,3)")
+  ongkirSatuan: Int64!                       # ongkir_satuan per base unit = bagi_bulat(bagian*1000, qty_milli_dasar) (half up)
+  pembulatanNilai: Int64!                    # = bagian - bagi_bulat(qty_dasar*1000*ongkir_satuan, 1000)
+  dibuatPada: Timestamp!
+}
+
+# 2.3.36 penyelesaian_stok — append-only [rev 3]
+type PenyelesaianStok @table(name: "penyelesaian_stok") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  barang: Barang!
+  jenis: String!                             # 'stok_minus' | 'balik_stok_minus' | 'ongkir_susulan' | 'balik_ongkir_susulan'
+  mutasiStok: MutasiStok                     # stok_minus / balik_stok_minus: the open movement (terbuka) being settled or unsettled
+  lapisanStok: LapisanStok!                  # the layer that covered it (stok_minus kinds) or that received the freight (ongkir kinds)
+  qty: Float! @col(dataType: "numeric(14,3)")        # stok_minus: base units covered (> 0); balik_stok_minus: < 0; ongkir kinds: units already consumed from the layer (>= 0)
+  biayaSementara: Int64                      # stok_minus kinds: the open movement's provisional cost
+  biayaSebenarnya: Int64                     # stok_minus kinds: the covering layer's effective cost at this moment (2.3.19)
+  ongkirSatuan: Int64                        # ongkir kinds: freight per base unit added (+) or removed (-)
+  nilaiHpp: Int64!                           # signed effect on cost of goods sold
+  nilaiStok: Int64!                          # signed effect on stock value
+  tanggal: Date!                             # WIB posting date = ctx.tanggal (never the nota's date: a closed month does not move)
+  waktu: Timestamp!
+  barisPembagianOngkir: BarisPembagianOngkir # ongkir kinds
+  membalikPenyelesaianId: UUID @unique(indexName: "penyelesaian_stok_membalik_uidx")  # balik_stok_minus: the stok_minus row it undoes (once)
+  dibuatOleh: String!
+  permintaanAksiId: UUID
+  dibuatPada: Timestamp!
+}
+
+# 2.3.37 pembayaran_supplier — append-only [rev 3]
+type PembayaranSupplier @table(name: "pembayaran_supplier") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # the paying store (never the other store's money)
+  supplier: Supplier!
+  jenis: String!                             # 'bayar' | 'pembalikan' (a wrong payment entry, reversed)
+  tempat: String!                            # 'laci' | 'rekening'
+  sesiKas: SesiKas                           # required iff tempat = 'laci': the session open today
+  jumlah: Int64!                             # > 0 on 'bayar', < 0 on 'pembalikan'
+  referensi: String                          # transfer reference or the supplier's receipt number <=100
+  catatan: String                            # <=200
+  tanggal: Date!                             # ctx.tanggal
+  waktu: Timestamp!
+  membalikPembayaranId: UUID @unique(indexName: "pembayaran_supplier_membalik_uidx")
+  alasan: String
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.38 alokasi_utang_supplier — append-only [rev 3]
+type AlokasiUtangSupplier @table(name: "alokasi_utang_supplier") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  supplier: Supplier!
+  pembelian: Pembelian                       # exactly one of pembelian_id / pembagian_ongkir_id (the bill reduced)
+  pembagianOngkir: PembagianOngkir
+  sumber: String!                            # 'pembayaran' | 'kas_tunai' | 'pindahan'  (reserved: 'retur', Phase 2)
+  pembayaranSupplier: PembayaranSupplier     # sumber 'pembayaran'
+  mutasiUang: MutasiUang                     # sumber 'kas_tunai': a 'pembelian_tunai' cash-out made at the counter (proposal 5)
+  dariPembelianId: UUID                      # sumber 'pindahan': the purchase whose money is moved (a reversed purchase carried to its replacement, or a `kredit` entry from a purchase)
+  dariPembagianOngkirId: UUID                # sumber 'pindahan': the freight bill whose money is moved (a `kredit` entry from a reversed freight bill) [rev 3.1]
+  jumlah: Int64!                             # signed; negative only to undo (a reversed payment)
+  tanggal: Date!
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.39 stok_opname — append-only [rev 3]
+type StokOpname @table(name: "stok_opname") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  jenis: String!                             # 'stok' (compared with system stock; approval adjusts stock) | 'awal' (opening count: no comparison, no movements)
+  lengkap: Boolean!                          # full count (uncounted items with stock must be decided) or partial
+  area: Any!                                 # jsonb array of 1..50 distinct area names (text 1..40), e.g. ["Rak A", "Gudang belakang"]
+  judul: String!                             # 1..60, e.g. "Opname akhir Januari"
+  tanggal: Date!                             # ctx.tanggal at start
+  dimulaiOleh: String!
+  dimulaiPada: Timestamp!
+  catatan: String
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.40 kejadian_opname — append-only [rev 3]
+type KejadianOpname @table(name: "kejadian_opname") {
+  id: UUID! @default(expr: "uuidV4()")
+  stokOpname: StokOpname!
+  toko: Toko!
+  jenis: String!                             # 'ditutup' (counting closed) | 'dibuka_lagi' | 'disetujui' | 'dibatalkan'
+  opnameAkhir: UUID @unique(indexName: "kejadian_opname_akhir_uidx")   # = stok_opname_id on 'disetujui'/'dibatalkan': a count ends once
+  alasan: String                             # required on 'dibatalkan'
+  catatan: String
+  tanggal: Date!
+  waktu: Timestamp!
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.41 tautan_hitung — mutable (set-once columns) [rev 3]
+type TautanHitung @table(name: "tautan_hitung") {
+  id: UUID! @default(expr: "uuidV4()")
+  stokOpname: StokOpname!
+  toko: Toko!
+  namaPenghitung: String!                    # nama_penghitung 1..40: "who counted is the name you gave the link"
+  area: Any!                                 # jsonb array: a non-empty subset of stok_opname.area
+  hitungUlang: Boolean!                      # hitung_ulang: made as a recount; its rows replace earlier rows of the areas it sent rows for (4.9)
+  ikatPonsel: Boolean!                       # ikat_ponsel (false): when true the link works only on the phone that opened it first [rev 3.1; Proposed until 12.4 #6]
+  kodeHash: String! @unique(indexName: "tautan_hitung_kode_hash_uidx")  # hex HMAC-SHA256(pepper_tautan, code), 64 chars
+  perangkatHash: String                      # set once at the first open: hex HMAC-SHA256(pepper_tautan, device secret)
+  perangkatKirimHash: String                 # set once with dipakai_pada: the device that sent the count (shown as "dikirim dari ponsel lain" when it differs) [rev 3.1]
+  dibukaPada: Timestamp                      # set once at the first open
+  kedaluwarsaPada: Timestamp!                # <= the end of the WIB day it was made (default exactly that)
+  dipakaiPada: Timestamp                     # set once when its count is saved: single use
+  ditarikPada: Timestamp                     # set once when the owner withdraws it
+  ditarikOleh: String
+  dibuatOleh: String!
+  dibuatPada: Timestamp!
+  permintaanAksiId: UUID!
+}
+
+# 2.3.42 baris_hitung — append-only [rev 3]
+type BarisHitung @table(name: "baris_hitung")
+  @unique(indexName: "baris_hitung_tautan_no_uidx", fields: ["tautanHitung", "noBaris"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  tautanHitung: TautanHitung!
+  stokOpname: StokOpname!
+  toko: Toko!
+  noBaris: Int!                              # 1..n as sent
+  barang: Barang!                            # barang.toko_id = toko_id
+  satuanJual: SatuanJual!
+  satuan: String!                            # snapshot
+  isi: Float! @col(dataType: "numeric(14,3)")        # snapshot
+  qty: Float! @col(dataType: "numeric(14,3)")        # >= 0 (0 = looked, found none)
+  qtyDasar: Float! @col(dataType: "numeric(14,3)")
+  area: String!                              # one of the link's areas
+  diketikPada: Timestamp!                    # the phone's time of typing, clamped (4.9 step 7)
+  waktuDisesuaikan: Boolean!                 # true when the phone's time was outside the allowed window and was clamped
+  diterimaPada: Timestamp!                   # ctx.waktu
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.43 hasil_opname — append-only [rev 3]
+type HasilOpname @table(name: "hasil_opname")
+  @unique(indexName: "hasil_opname_opname_barang_uidx", fields: ["stokOpname", "barang"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  stokOpname: StokOpname!
+  toko: Toko!
+  barang: Barang!
+  sumber: String!                            # 'dihitung' | 'tidak_dihitung_nol' (full count, owner chose "set to zero")
+  qtyHitung: Float! @col(dataType: "numeric(14,3)")  # counted base units (0 for tidak_dihitung_nol)
+  waktuAcuan: Timestamp!                     # the time the system stock is taken at (4.9 step 5)
+  qtySistem: Float @col(dataType: "numeric(14,3)")   # system stock at waktu_acuan; NULL for jenis 'awal'
+  selisih: Float @col(dataType: "numeric(14,3)")     # qty_hitung - qty_sistem; NULL for 'awal'
+  nilaiSelisih: Int64                        # value of the adjustment movements (pemilik only in reads); NULL for 'awal'
+  penghitung: String!                        # names of the links whose rows were used, comma list
+  dibuatPada: Timestamp!
+}
+
+# 2.3.44 kategori_biaya — mutable [rev 3; screen in Phase 3]
+type KategoriBiaya @table(name: "kategori_biaya")
+  @unique(indexName: "kategori_biaya_toko_nama_uidx", fields: ["toko", "namaKunci"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # per store: two sets of books [Builder decision]
+  nama: String!                              # 1..60
+  namaKunci: String!                         # _nama_kunci(nama)
+  urutan: Int!
+  aktif: Boolean!
+  dibuatPada: Timestamp!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+
+# 2.3.45 kategori_mutasi_uang — append-only [rev 3; screen in Phase 3]
+type KategoriMutasiUang @table(name: "kategori_mutasi_uang") {
+  id: UUID! @default(expr: "uuidV4()")
+  mutasiUang: MutasiUang!                    # jenis 'biaya' (or 'kas_keluar_lain'), same store
+  toko: Toko!
+  kategoriBiaya: KategoriBiaya               # NULL = category removed
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.46 keputusan_ppn_masukan — append-only [rev 3.1]
+type KeputusanPpnMasukan @table(name: "keputusan_ppn_masukan") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  pembelian: Pembelian                       # exactly one of pembelian_id / pembagian_ongkir_id
+  pembagianOngkir: PembagianOngkir
+  jenis: String!                             # 'dibebankan' | 'dikreditkan' | 'pembalikan'
+  jumlah: Int64!                             # the PPN concerned, > 0: the faktur's ppn when one is received, else the document's computed ppn (ppn_tertera for a freight bill)
+  alasan: String!                            # 1..200: the consultant's answer in a line, e.g. "faktur tidak pernah diterima" or "PKP berlaku surut sejak 4 Jan"
+  membalikKeputusanId: UUID @unique(indexName: "keputusan_ppn_masukan_membalik_uidx")  # 'pembalikan' only: the decision it undoes (once)
+  tanggal: Date!                             # ctx.tanggal: the day the effect is posted
+  waktu: Timestamp!
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}

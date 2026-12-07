@@ -487,6 +487,11 @@ def counts(rows, n_examples, reminder=None):
     return total, red, yellow, rem
 
 
+def num(x):
+    """A number as LibreOffice's CSV export writes it (unformatted)."""
+    return str(int(x)) if float(x).is_integer() else str(x)
+
+
 def shift_today(ws, col, last_row, when="DATE(2027,3,1)"):
     """Replace TODAY() in the Cek formulas of a test copy, for the checks that fire only after a load date."""
     for r in range(2, last_row + 1):
@@ -566,7 +571,7 @@ l_total, l_red, l_yellow, _ = counts(L_ROWS, 2)
 l_sum = sum(v.get("E") for v, e in L_ROWS
             if e != EXAMPLE and isinstance(v.get("E"), (int, float)))
 bad += check_status_lines(os.path.join(TEST, "test-barang-Petunjuk.csv"), "Old supplier notas in 'Utang lama' (rows)",
-                          [l_total, l_red, l_yellow, f"{l_sum:,}"])
+                          [l_total, l_red, l_yellow, num(l_sum)])
 
 
 def barang_later():
@@ -630,7 +635,7 @@ def total_for(store):
 
 
 bad += check_status_lines(os.path.join(TEST, "test-pelanggan-Petunjuk.csv"), "Unpaid notas in 'Piutang awal' (rows)",
-                          [a_total, a_red, a_yellow, a_belum, f"{total_for('CV'):,}", f"{total_for('Toko kedua'):,}"])
+                          [a_total, a_red, a_yellow, a_belum, num(total_for("CV")), num(total_for("Toko kedua"))])
 
 
 def pelanggan_later():

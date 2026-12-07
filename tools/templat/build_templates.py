@@ -808,7 +808,8 @@ def piutang_awal_columns():
              example="Nota 0457", feeds="piutang_awal.nomor_asal (empty: AWAL-<kode>-<n>, made by the load tool)",
              dv=dict(type="custom",
                      formula1='AND(LEN(TRIM(D2))<=40,LEFT(UPPER(TRIM(D2)),5)<>"AWAL-",'
-                              'SUMPRODUCT((TRIM(ListNomorPiutang)=TRIM(D2))*(TRIM(ListTokoPiutang)=TRIM(C2)))=1)',
+                              'SUMPRODUCT((TRIM(ListNomorPiutang)=TRIM(D2))*(TRIM(ListTokoPiutang)=TRIM(C2))*'
+                              '(LEFT(TRIM(ListKodePiutang),6)<>"CONTOH"))<=1)',
                      prompt_title="Nomor nota / catatan",
                      prompt="Nomor nota kertas atau halaman buku. Boleh kosong: aplikasi membuat nomor sendiri.",
                      error_title="Nomor nota / catatan",
@@ -874,8 +875,10 @@ def piutang_awal_columns():
                  'IF(SUMPRODUCT(--(DaftarToko=TRIM($C{r})))=0,"Toko must be CV or Toko kedua",'
                  'IF(LEN(TRIM($D{r}))>40,"Nomor nota / catatan longer than 40 characters",'
                  'IF(LEFT(UPPER(TRIM($D{r})),5)="AWAL-","Nomor nota must not start with AWAL- (the app makes those)",'
+                 # example rows (code starting with CONTOH) are left out, so a real row may reuse their numbers
                  'IF(AND(TRIM($D{r})<>"",SUMPRODUCT((TRIM(ListNomorPiutang)=TRIM($D{r}))*'
-                 '(TRIM(ListTokoPiutang)=TRIM($C{r})))>1),"Nomor nota used twice in one store (dobel)",'
+                 '(TRIM(ListTokoPiutang)=TRIM($C{r}))*(LEFT(TRIM(ListKodePiutang),6)<>"CONTOH"))>1),'
+                 '"Nomor nota used twice in one store (dobel)",'
                  'IF($E{r}="","Tanggal jual missing (wajib)",'
                  'IF(OR(NOT(ISNUMBER($E{r})),N($E{r})<DATE(2010,1,1)),"Tanggal jual must be a date (2010 or later)",'
                  'IF($E{r}>TODAY(),"Tanggal jual is in the future",'
@@ -1501,7 +1504,8 @@ def build_pelanggan(path):
         formula=['AND(TRIM($A2)<>"",COUNTIF(ListKodePelanggan,TRIM($A2))=0)'], fill=FILL_RED, font=FONT_RED))
     ws_a.conditional_formatting.add(f"D2:D{LAST_PIUTANG}", FormulaRule(
         formula=['IFERROR(AND(TRIM($D2)<>"",SUMPRODUCT((TRIM(ListNomorPiutang)=TRIM($D2))*'
-                 '(TRIM(ListTokoPiutang)=TRIM($C2)))>1),FALSE)'], fill=FILL_RED, font=FONT_RED))
+                 '(TRIM(ListTokoPiutang)=TRIM($C2))*(LEFT(TRIM(ListKodePiutang),6)<>"CONTOH"))>1),FALSE)'],
+        fill=FILL_RED, font=FONT_RED))
     # red on duplicate Kode pelanggan and duplicate Nama di Toqoo
     ws_c.conditional_formatting.add(f"S2:S{LAST_PELANGGAN}", FormulaRule(
         formula=['AND($S2<>"",COUNTIF(ListKodePelanggan,$S2)>1)'], fill=FILL_RED, font=FONT_RED))

@@ -55,6 +55,11 @@ const BATAS_HENTI_MS = 30_000;
 // Any other warning or error makes `bangun` fail (spec 1.5).
 const PERINGATAN_DIKENAL = /** @type {string[]} */ ([
   // 'INSECURE: operation "Contoh" lacks proper authorization based on "auth.uid"', // reason ...
+  // [Builder decision] Accepted (INTERACTIVE_ACK: a non-interactive deploy proceeds; an interactive one asks,
+  // default "proceed"). A name heuristic: the type name ends in "Nota" and it has two Nota references
+  // (nota, notaPengganti). kejadian_nota is an event ledger keyed by id (spec 2.3.17), not a join table;
+  // an explicit key: "id" does not silence it (checked 7 Dec on 3.4.29), and renaming would leave the spec.
+  "MISSING_JOIN_TABLE_KEY: On KejadianNota: This table looks like a join table, but it is missing the composite primary key definition.",
 ]);
 
 /** Environment for commands that talk to the running emulators. */

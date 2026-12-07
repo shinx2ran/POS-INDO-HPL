@@ -1,12 +1,12 @@
 # Phase 1 build spec: POS on SQL Connect (Data Connect) + PostgreSQL
 
-Version 3.2, 7 Dec 2026: the cashier's item search added as section 8.5, at the owner's request of 7 Dec ("like Toqoo: type and the list comes instantly"), with the pure package `packages/cari` and its test project; rev 3.2 text is marked **[rev 3.2]** and what changed is in "Revision 3.2" at the end of the review log. Version 3.1, 6 Dec 2026: version 3 revised against two independent reviews of its revision 3 parts (fidelity R-F1–R-F14, engineering R-E1–R-E20); every issue and what was done with it is in "Revision 3 reviews" at the end of the review log. Version 3, 6 Dec 2026: revision 3 of the proposal added. Every module the proposal now builds before the first selling day is designed here to the same depth (Supplier, Pembelian, settlement of sales below zero, Utang and Pembayaran supplier, Stok opname with one-time count links, Pengeluaran, the six reports), and every date follows revision 3 (0.1). Rev 3 text is marked **[rev 3]**; what changed is in "Revision 3" at the end of the review log. Version 2, also 6 Dec: version 1 revised against the spike report and two independent reviews (fidelity and engineering). Every review issue and what was done with it is in the "Review log" at the end. For the builders of Phase 1. Written in English. Domain names (tables, columns, routines, codes, screen text) are Indonesian and must be used exactly as written here.
+Version 3.3, 7 Dec 2026: Piutang awal comes from the owner's own list (new sheet Piutang awal of the customer template), not from Toqoo, after the owner's note of 7 Dec that Toqoo recorded sales only and its receivables were not kept up to date; a later Piutang awal batch is allowed after go-live; the old store's supplier debts are listed in a new sheet Utang lama of the item template but still not loaded; rev 3.3 text is marked **[rev 3.3]** and what changed is in "Revision 3.3" at the end of the review log. Version 3.2, 7 Dec 2026: the cashier's item search added as section 8.5, at the owner's request of 7 Dec ("like Toqoo: type and the list comes instantly"), with the pure package `packages/cari` and its test project; rev 3.2 text is marked **[rev 3.2]** and what changed is in "Revision 3.2" at the end of the review log. Version 3.1, 6 Dec 2026: version 3 revised against two independent reviews of its revision 3 parts (fidelity R-F1–R-F14, engineering R-E1–R-E20); every issue and what was done with it is in "Revision 3 reviews" at the end of the review log. Version 3, 6 Dec 2026: revision 3 of the proposal added. Every module the proposal now builds before the first selling day is designed here to the same depth (Supplier, Pembelian, settlement of sales below zero, Utang and Pembayaran supplier, Stok opname with one-time count links, Pengeluaran, the six reports), and every date follows revision 3 (0.1). Rev 3 text is marked **[rev 3]**; what changed is in "Revision 3" at the end of the review log. Version 2, also 6 Dec: version 1 revised against the spike report and two independent reviews (fidelity and engineering). Every review issue and what was done with it is in the "Review log" at the end. For the builders of Phase 1. Written in English. Domain names (tables, columns, routines, codes, screen text) are Indonesian and must be used exactly as written here.
 
 Sources, in order of authority:
 1. `docs/proposal-phase0.md` (approved), including the owner's 9A answers and the 9B defaults.
 2. `docs/pos-app-build-brief-2026-12.md`, where the proposal is silent.
 3. `docs/pertanyaan-konsultan-pajak.md`, for the tax defaults that apply until the consultant answers.
-4. The import templates: `docs/notes/templates-notes.md` (version 3, with sheet Supplier) and `docs/templat/`.
+4. The import templates: `docs/notes/templates-notes.md` (templat-barang version 4, with sheets Supplier and Utang lama; templat-pelanggan version 3, with sheet Piutang awal [rev 3.3]) and `docs/templat/`.
 5. The emulator spike: `docs/spec/spike-report.md` (logs in `scratchpad/p1/spike/logs/*`). It ran SQL Connect emulator 3.4.29 against PostgreSQL 16.15, with firebase-tools 15.38.1 and Node 22.23.5.
 
 Markers used below:
@@ -133,7 +133,7 @@ All tables of every module are designed in this spec now (section 2: 46 tables).
    ├─ emu.mjs                       emulator against local PG: mulai | henti | uji | skema | bangun
    ├─ terapkan-sql.mjs              migration applier (1.5)
    ├─ periksa.mjs                   runs periksa_aturan(<lingkungan>) and prints the JSON
-   ├─ muat-saldo-awal.mjs           opening-load tool: maps Toqoo keys, checks, --coba dry run, calls muat_saldo_awal (4.5, 11.2)
+   ├─ muat-saldo-awal.mjs           opening-load tool: maps Toqoo item keys, reads the owner's Piutang awal sheet [rev 3.3], checks, --coba dry run, calls muat_saldo_awal (4.5, 11.2)
    ├─ pengguna.mjs                  owner's user tool (Admin SDK): creates Auth accounts with the pos_anggota claim (7.1)
    ├─ kosongkan-produksi.mjs        empties production before the first real nota; deleted after 3 Jan (11.2)
    ├─ lib/{koneksi.mjs,migrasi.mjs} shared by the tools and by db/tests
@@ -542,7 +542,7 @@ type Barang @table(name: "barang") {
 
 #### 2.3.8 `barang_toqoo` — mutable (template Barang column C) [Builder decision: the 28th table]
 
-Reason: the templates propose a mapping "Kode Toqoo → Barang, many to one" for the opening load, the replay and Piutang awal lookups.
+Reason: the templates propose a mapping "Kode Toqoo → Barang, many to one" for the opening load and the replay (rev 3.3: Piutang awal no longer uses Toqoo keys, 2.3.13).
 ```graphql
 type BarangToqoo @table(name: "barang_toqoo", key: "kodeKunci") {
   kodeKunci: String!                         # kode_kunci = lower(trim(kode_toqoo)) PK
@@ -613,7 +613,7 @@ type Pelanggan @table(name: "pelanggan") {
   rekeningKomisi: String                     # rekening_komisi (Phase 3)
   statusPtkp: String                         # status_ptkp (Phase 3)
   catatanKasir: String                       # catatan_kasir <=200 (R)
-  namaToqoo: String                          # nama_toqoo <=100 (T); never printed
+  namaToqoo: String                          # nama_toqoo <=100 (T); never printed; [rev 3.3] used only by the replay of past Toqoo sales (11.3), not by Piutang awal
   namaToqooKunci: String @unique(indexName: "pelanggan_nama_toqoo_kunci_uidx")  # lower(trim(nama_toqoo)); NULLs allowed
   aktif: Boolean!
   dibuatPada: Timestamp!
@@ -653,8 +653,8 @@ type PiutangAwal @table(name: "piutang_awal")
   id: UUID! @default(expr: "uuidV4()")
   toko: Toko!
   pelanggan: Pelanggan!                      # never Umum
-  nomorAsal: String!                         # nomor_asal: Toqoo nota number 1..40
-  tanggalAsal: Date!
+  nomorAsal: String!                         # nomor_asal 1..40: the owner's reference (paper nota number, notebook page) or AWAL-<kode>-<n> made by the load tool [rev 3.3]
+  tanggalAsal: Date!                         # the customer's own sale date, kept as given (may be approximate) [rev 3.3]
   jatuhTempo: Date!                          # >= tanggal_asal
   jumlah: Int64!                             # amount still owed at load, > 0
   batchSaldoAwal: BatchSaldoAwal!            # batch_saldo_awal_id
@@ -665,6 +665,8 @@ type PiutangAwal @table(name: "piutang_awal")
 ```
 - The open balance is `jumlah − Σ pembayaran.jumlah WHERE piutang_awal_id = id AND jenis = 'pelunasan'`.
 - No PPN. Rows cannot be corrected or cancelled.
+- [rev 3.3] **Source: the owner's own list**, sheet Piutang awal of templat-pelanggan (templates notes), one row per unpaid nota where the owner knows the notas, otherwise one row per customer with the total owed and the oldest date; rows are keyed by Kode pelanggan. Toqoo's Laporan Piutang is no input (owner, 7 Dec: Toqoo recorded sales only); it may be compared with the list as an optional cross-check, and nothing from it is loaded (4.5).
+- [rev 3.3] **A later batch is allowed.** A debt the owner remembers after go-live is loaded as a new `batch_saldo_awal` of `jenis 'piutang_awal'` with a new `nomor_batch`, at any time, also after the store's notas exist: owner only (`muat_saldo_awal` is role P, jalur T through the owner-only `jalankan_aksi_pipa`, from the pipeline's manual job), logged like every action (`permintaan_aksi`, `log_audit`) plus its batch row, with the customer's original date in `tanggal_asal`. It is **never a 2027 sale**: a Piutang awal row is not a nota, so it is outside Laporan penjualan, PPN, bonus and the tax files, and its payments are `pelunasan_piutang_awal` (2.3.22). From its load on it counts in the customer's limit and overdue checks like the first batch. Nothing in the rules before rev 3.3 forbade such a batch (`BATCH_SUDAH_DIMUAT` refuses only the same `(toko, jenis, nomor_batch)`; `SESI_SUDAH_PERNAH_ADA` concerns `modal_awal` only); three places read as if Piutang awal were loaded once, and are now explicit: `nomor_asal` stays unique per store across batches (the tool continues the `AWAL-<kode>-<n>` numbers and refuses a number already loaded), each batch is reconciled and signed on its own (`DaftarPiutangAwal`, 8.2; 11.2), and proposal 8's "the 2026 notas … are not loaded again" means the same notas are never loaded twice, which the tool checks (4.5 "Opening load").
 
 #### 2.3.14 `nota` — append-only
 ```graphql
@@ -1078,7 +1080,7 @@ type BatchSaldoAwal @table(name: "batch_saldo_awal")
   dibuatPada: Timestamp!
 }
 ```
-Loading the same batch twice is refused by the unique index (`BATCH_SUDAH_DIMUAT`, checked in the routine before the insert).
+Loading the same batch twice is refused by the unique index (`BATCH_SUDAH_DIMUAT`, checked in the routine before the insert). [rev 3.3] A further `piutang_awal` batch with a new `nomor_batch` is allowed at any time, also after the store's first nota (2.3.13).
 
 #### 2.3.29 `supplier` — mutable (template Barang, sheet Supplier, columns A–H) [rev 3]
 
@@ -2201,7 +2203,7 @@ Route sets: **D** = `A, B, C, T` (device routes plus tests). **SV** = `S, T` (se
 | `batalkan_nota` | J | D | `{nota_id, alasan, persetujuan_id, pengembalian: {metode: 'tunai'\|'transfer', referensi} \| null}` | `{nota: {id, nomor, status: 'dibatalkan'}, pengembalian: {jumlah, pembayaran_id} \| null, tugas_coretax}` | `NOTA_TIDAK_DITEMUKAN`, `NOTA_SUDAH_BERAKHIR`, `PENGEMBALIAN_WAJIB` (paid amount > 0 and `pengembalian` null), `PERSETUJUAN_*`, session codes | by Sun 20 Dec |
 | `simpan_nota_kertas` | J | D | `{nomor_kertas, tanggal_kertas, persetujuan_id, nota: <simpan_nota payload without versi>}` | `{nota}` | `NOMOR_KERTAS_SUDAH_ADA`, `TANGGAL_KERTAS_TIDAK_VALID` (in the future, or before `mulai_jual`), `PERSETUJUAN_*`, every `simpan_nota` code | by Sat 26 Dec |
 | `sesuaikan_stok` | S | D | [rev 3.1: refused `STOK_AWAL_BELUM_DIMUAT` before the store's first stock batch, 4.6 step 4a] `{barang_id, arah: 'tambah'\|'kurang', qty, alasan, biaya_satuan \| null, retur_toqoo: bool (default false; tambah only: goods sold in Toqoo before the first selling day and brought back), persetujuan_id}` (the approval must be decided by `pemilik`). `biaya_satuan` may be sent by `pemilik` only, and only with tambah; otherwise the cost is the newest layer's cost (`BIAYA_TIDAK_DIKETAHUI` warning if none). Reason: only the owner sees cost (proposal 5) | `{mutasi_stok: [{id, qty, terbuka}]}`; `biaya_satuan` and `nilai` are added only when the caller is `pemilik` | `BARANG_TIDAK_DITEMUKAN`, `QTY_TIDAK_VALID`, `ALASAN_WAJIB`, `STOK_AWAL_BELUM_DIMUAT`, `PERAN_TIDAK_BOLEH {kolom: 'biaya_satuan'}`, `PERSETUJUAN_*` | by Sat 26 Dec |
-| `muat_saldo_awal` | P | TL | `{jenis: 'stok'\|'piutang_awal'\|'modal_awal', nomor_batch, berkas_sha256, tanggal, jumlah_baris, total_nilai, baris: [...]}`. stok rows: `{no, kode_barang, qty, biaya_satuan, tanggal_masuk}` (qty and cost per base unit); piutang rows: `{no, kode_pelanggan, nomor_asal, tanggal_asal, jatuh_tempo, jumlah}`; modal_awal: `baris: [{no: 1, jumlah}]`, which opens the store's first `sesi_kas`. Called only through `jalankan_aksi_pipa` by `tools/muat-saldo-awal.mjs` (below) | `{batch: {id, jumlah_baris, total_qty, total_nilai}}` | `BATCH_SUDAH_DIMUAT`, `TOTAL_KONTROL_BEDA`, `BARIS_TIDAK_VALID` (rincian: row numbers), `BARANG_TOKO_LAIN`, `PELANGGAN_TIDAK_DITEMUKAN`, `SESI_SUDAH_PERNAH_ADA` | by Sat 26 Dec |
+| `muat_saldo_awal` | P | TL | `{jenis: 'stok'\|'piutang_awal'\|'modal_awal', nomor_batch, berkas_sha256, tanggal, jumlah_baris, total_nilai, baris: [...]}`. stok rows: `{no, kode_barang, qty, biaya_satuan, tanggal_masuk}` (qty and cost per base unit); piutang rows: `{no, kode_pelanggan, nomor_asal, tanggal_asal, jatuh_tempo, jumlah, catatan}` (rev 3.3: from the owner's sheet Piutang awal; `catatan` added; each row's `tanggal_asal` ≤ `tanggal` and `jatuh_tempo` ≥ `tanggal_asal`, else `BARIS_TIDAK_VALID`; a `nomor_asal` already loaded in the store is `BARIS_TIDAK_VALID` too, checked before the insert; a later batch after notas exist is allowed, 2.3.13); modal_awal: `baris: [{no: 1, jumlah}]`, which opens the store's first `sesi_kas`. Called only through `jalankan_aksi_pipa` by `tools/muat-saldo-awal.mjs` (below) | `{batch: {id, jumlah_baris, total_qty, total_nilai}}` | `BATCH_SUDAH_DIMUAT`, `TOTAL_KONTROL_BEDA`, `BARIS_TIDAK_VALID` (rincian: row numbers), `BARANG_TOKO_LAIN`, `PELANGGAN_TIDAK_DITEMUKAN`, `SESI_SUDAH_PERNAH_ADA` | by Sat 26 Dec |
 | `simpan_toko` | P | D | `{<toko fields of 2.3.1 except kode>}`, including `batas_ongkir_bebas`, `transfer_aktif`, `tempo_aktif`, `laporan_pemilik_saja` | `{toko}` | `AWALAN_SUDAH_DIPAKAI` | by 13 Dec |
 | `catat_coretax` | P | D | `{nota_id, coretax_nomor, coretax_tanggal, coretax_status}` (typed from Coretax after the owner's or consultant's upload) | `{kejadian_nota: {id}}` | `NOTA_TIDAK_DITEMUKAN`, `NOTA_BUKAN_FAKTUR` (an eceran nota) | about 10 Jan 2027 (before the first monthly Coretax upload) |
 | `tambah_pengaturan_pajak` | P | D | `{<pengaturan_pajak fields of 2.3.2>}`; rev 3.1: `berlaku_surut` (default false), with `persetujuan_id` and `alasan` when true (3.1 "Back-dated row") | `{pengaturan_pajak}`; with `berlaku_surut`: `perlu_keputusan: [{pembelian_id \| pembagian_ongkir_id, nomor, tanggal_nota}]` | `TANGGAL_BERLAKU_LAMPAU`, `PENGATURAN_PAJAK_TIDAK_DIDUKUNG`, `PENGATURAN_SURUT_TIDAK_BOLEH`, `PERSETUJUAN_*` | by 13 Dec (back-dated rows by Sun 20 Dec) |
@@ -2300,12 +2302,21 @@ Notes on the signature-only actions:
   - **Syarat rows:** created or changed for a store only when at least one of that store's four columns (J–M for the CV, N–Q for store 2) is filled.
   - `Nama di Toqoo` used twice in the file, or already on another customer, is a row error (`NAMA_TOQOO_GANDA`).
   - `aktif` is set to true on insert only; a re-run never reactivates or deactivates.
-- **Opening load** (`tools/muat-saldo-awal.mjs`, run from the pipeline; jalur T through `jalankan_aksi_pipa`). Input: Toqoo's stock report (with Harga Modal) and the owner's count sheets for stock; Toqoo's unpaid-nota list for piutang awal; the float. Before any call it:
-  - maps each Toqoo ID to an item through `barang_toqoo` and each Toqoo customer name through `pelanggan.nama_toqoo_kunci`;
+- **Opening load** (`tools/muat-saldo-awal.mjs`, run from the pipeline; jalur T through `jalankan_aksi_pipa`). Input: Toqoo's stock report (with Harga Modal) and the owner's count sheets for stock; **for Piutang awal, sheet Piutang awal of the owner's templat-pelanggan file** [rev 3.3; it was Toqoo's unpaid-nota list until the owner's note of 7 Dec: Toqoo recorded sales only and its receivables were not kept up to date]; the float. Before any call it:
+  - maps each Toqoo ID to an item through `barang_toqoo`;
   - converts Harga Modal (per Toqoo unit) to cost per base unit through that unit's `isi`, rounding half up to whole rupiah;
   - where several Toqoo IDs map to one item (a merge), loads one row with the summed qty and the qty-weighted average cost, and reports it;
   - writes a report of every unmatched or merged row and stops on any unmatched row unless run with `--lanjut-tanpa <file of accepted row numbers>`;
-  - computes `jumlah_baris`, `total_nilai` and `berkas_sha256`, then calls the action once per batch. The three control totals are compared with the count sheets and with Toqoo's report before the store's first nota (11.2).
+  - computes `jumlah_baris`, `total_nilai` and `berkas_sha256`, then calls the action once per batch. The control totals are compared with the count sheets and with the owner's Piutang awal list before the store's first nota (11.2).
+
+  [rev 3.3] **Piutang awal rows** (sheet Piutang awal, columns A–I; templates notes). The tool:
+  - reads only the rows of the store being loaded (column C: "CV" → `CV`, "Toko kedua" → `TOKO2`, decision 32), skips blank rows, and refuses example rows (`CONTOH` code or the `CONTOH - hapus` marker) and every row whose Cek would be red (the same rules, applied in the tool), listing them; it never loads one store's row into the other store;
+  - maps Kode pelanggan (column A, trimmed, without case) through `pelanggan.kode_kunci`, never through a Toqoo name; a code not in the database stops the run before any call (`PELANGGAN_TIDAK_DITEMUKAN` in the tool's report; the fix is a re-run of the Pelanggan import from the same file, then the load);
+  - `nomor_asal` = column D, trimmed; empty → `AWAL-<kode>-<n>`, where n is the next free number for that store and customer after the numbers already loaded (the tool reads them as the owner role); a filled number already used in the file or already loaded in that store (trimmed, without case) stops the run;
+  - `tanggal_asal` = column E as given; `jatuh_tempo` = column F, or when empty the store's first selling day, taken from the tool's run settings (`hari_jual_pertama`: 2027-01-03 for the CV, 2027-02-01 for store 2) and checked ≥ `toko.mulai_jual`;
+  - `jumlah` = column G; `catatan` = column I, and for a row whose column H is not "Ya" (empty or "Belum") the `catatan` starts with "Belum dicek dengan pelanggan saat dimuat"; those rows **are loaded**, and the report lists them per customer under "Belum dicek dengan pelanggan" so the owner sees them;
+  - for a batch after the store's first one (2.3.13), also lists every row with the same customer, `tanggal_asal` and `jumlah` as a row already loaded and stops unless the owner confirms them with `--lanjut-tanpa`;
+  - prints the batch total per store, which must equal the "Total Sisa" line of the sheet's status block for that store (11.2). Toqoo's Laporan Piutang is used only if the owner asks for a cross-check (`--banding-toqoo <file>`, report only: differences by customer, nothing loaded, never a reason to stop).
 - **The senior limit.** It is compared with `nilai_banding`: for Koreksi, the larger of the old and new totals (9B default); for Batalkan, manual price, discount, cheaper tier, tempo override and paper nota, the nota total; for cash out, the amount.
 - **`pasang_awal(p_uid text, p_nama text, p_toko jsonb) RETURNS jsonb`** is a bootstrap function, not an action. The pipeline tool runs it once, as the migration role. It refuses if any `pengguna` row exists. Inside `pos.rutin = 'pasang_awal'` it creates the store rows (`laporan_pemilik_saja` true for `TOKO2`, false for `CV`), the owner's `pengguna`, and a `pemilik` membership in each store. No connector operation may reference it (lint, 10.2).
 
