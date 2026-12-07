@@ -38,13 +38,14 @@ The full design is `docs/spec/phase1-spec.md` (the source of truth; build order 
 
 - **Money, tax and stock logic** (worker at effort `high`; reviewer on `opus`; the main session reads every changed line and checks one worked example by hand): `db/migrations/0100_hitung.sql`, `0400_aksi_nota.sql`, `0410_aksi_kas.sql`, `0450_aksi_pembelian.sql` and any later stock/opname/report SQL, `packages/hitung/`, `packages/kontrak/src/cetak.ts`
 - **Database schema and migrations** (main session decides; reviewed on `opus`): `dataconnect/schema/`, `db/migrations/`
+- **Screen code that moves money or guards the till** (worker at effort `high`; reviewed on `opus` with the review cycle below): in `web/src/`, anything that saves a sale or payment (Kasir, Koreksi, Batalkan, tempo payment, cash drawer, purchases and supplier payments), retry and offline behaviour and idempotency keys (`konteks.tsx`, `data/adapter.ts`), the screen lock, and the approval dialogs. Display-only screens are not in this group.
 - **Login, permissions, PIN, approvals, security rules** (main session only; reviewed on `opus`): `functions/src/pin.ts`, `0300_amplop.sql`, `0440_aksi_persetujuan_cetak.sql`, `0990_periksa.sql`, connector `@auth` levels, `web/src/komponen/KunciLayar.tsx`
 - **Never read or print:** `.env`, `functions/.secret.local`, any key, password or code. Never send a password, key or code to anyone, the owner included.
 - **Private business data:** the owner's Toqoo exports, item and customer names, cost prices. Keep them in the session scratchpad only; never commit them or send them to an outside service. Tests use invented items, customers and users only.
 
 ## Project rules
 
-- **Review cycle for the sensitive areas above:** build, then independent reviewers on `opus` that try to break it (money/tax/stock and security), fix with a test that fails before the fix, then an independent re-check before sign-off. Screens and low-risk code: one `sonnet` reviewer.
+- **Review cycle for the sensitive areas above:** build, then independent reviewers on `opus` that try to break it (money/tax/stock and security), fix with a test that fails before the fix, then an independent re-check before sign-off. Display-only screens and low-risk code: one `sonnet` reviewer. Reviewers of the sensitive areas reproduce each problem before reporting it.
 - **Two stores never mix:** no sale, stock, cash or debt of one store is written as, or moved to, the other. No hidden or off-the-books sales; every nota is numbered and recorded.
 - Money: whole rupiah as integers (BigInt in TS); rounding exactly as spec section 3; SQL and `packages/hitung` must agree (cross-check tests).
 - Stock: changes only through stock movements and FIFO layers written by actions, never by editing quantities.
