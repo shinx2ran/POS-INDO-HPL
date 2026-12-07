@@ -106,6 +106,9 @@ The release checks all of this in its first step ("prasyarat") and stops with a 
 4. Click the green **Run workflow**.
 5. Wait. The first release of each project takes up to an hour, because Google creates the database (you get Google's no-cost trial on the practice copy). Later releases take about 15 to 20 minutes.
 6. A green tick means the practice copy is updated and passed its checks. The app is then at `https://indo-hpl-pos-latihan.web.app`.
+7. Once, after the first practice release (only when I ask you to; it needs no secret): in Cloud Shell, in the project folder, run
+   `node tools/uji-coba/tautan.mjs https://asia-southeast2-indo-hpl-pos-latihan.cloudfunctions.net/tautanHitung`.
+   It should end with `OK`. Then, within 15 minutes and from another network (for example a phone hotspot), run the same line with ` --satu` at the end; it should also say `OK`. Send me both outputs. (This checks how the count-link function sees the caller's address, 12.3 #17.)
 
 ---
 

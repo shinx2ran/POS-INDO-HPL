@@ -521,4 +521,6 @@ export interface DataSetujuiOpname {
   terjual_di_antara: { barang_id: string; kode: string; qty: string }[];
   /** a full opening count: the active items with no row, left at zero */
   belum_dihitung: { barang_id: string; kode: string; nama: string }[];
+  /** [rev 3.10] (decision 247) the count's areas the owner declared empty, trimmed, in payload order */
+  area_kosong: string[];
 }

@@ -20,6 +20,9 @@
 // 2 calls of one link run at once, and a link answers at most 30 opens and 10 sends that succeed (replays too)
 // in 10 minutes. Each map holds at most 10,000 keys and drops the least recently used one before adding.
 // All of it is per instance: N instances allow up to N times these numbers, which the limits allow for.
+// [rev 3.10] (decision 249) The map never drops a key that is blocked or has calls in flight; when every key is
+// one of those, a new key is refused (SIBUK). Each server operation is raced against a 25 s timer (GALAT_SISTEM
+// on timeout), so a call that never answers cannot hold its slots.
 // [rev 3.10] (decision 244) CariTautan finds only a live link (not withdrawn, not past kedaluwarsa_pada at the
 // function's clock, its count not ended); any other code is answered like an unknown one, with no database row.
 // [rev 3.10] (decision 246) The client IP is ipKlien's: never the leftmost X-Forwarded-For entry.
@@ -192,17 +195,24 @@ export class PembatasTautan {
     this.hukumanMs = hukumanMs;
     this.maksKunci = maksKunci;
   }
-  /** The key's state, now the most recently used; a new key first makes room by dropping the least recently
-   *  used ones (never the key being added). A dropped key's calls in flight release their own object. */
-  private ambil(peta: Map<string, Jejak>, kunci: string, sekarang: number): Jejak {
+  /** The key's state, now the most recently used. A new key first makes room by dropping the least recently
+   *  used key that is neither blocked nor in flight (never the key being added); [rev 3.10] (decision 249) when
+   *  every key is blocked or in flight, null: the new key is refused (SIBUK) rather than the map grown. */
+  private ambil(peta: Map<string, Jejak>, kunci: string, sekarang: number): Jejak | null {
     let j = peta.get(kunci);
     if (j) {
       peta.delete(kunci);
     } else {
-      while (peta.size >= this.maksKunci) {
-        const tua = peta.keys().next();
-        if (tua.done) break;
-        peta.delete(tua.value);
+      if (peta.size >= this.maksKunci) {
+        let buang: string | null = null;
+        for (const [k, x] of peta) {
+          if (x.sampai <= sekarang && x.jalan === 0) {
+            buang = k;
+            break;
+          }
+        }
+        if (buang === null) return null;
+        peta.delete(buang);
       }
       j = { gagal: [], perangkat: new Map(), sampai: 0, jalan: 0, buka: [], kirim: [] };
     }
@@ -216,6 +226,7 @@ export class PembatasTautan {
   }
   private gagal(peta: Map<string, Jejak>, kunci: string, maks: number, sekarang: number): void {
     const j = this.ambil(peta, kunci, sekarang);
+    if (!j) return; // a full map of blocked and busy keys: this failure is not recorded
     j.gagal.push(sekarang);
     if (j.gagal.length >= maks) {
       j.sampai = sekarang + this.hukumanMs;
@@ -225,12 +236,13 @@ export class PembatasTautan {
   /** Blocked, or as many failures plus calls in flight as its limit. */
   ipDiblok(ip: string, sekarang: number): boolean {
     const j = this.ambil(this.ip, ip, sekarang);
-    return j.sampai > sekarang || j.gagal.length + j.jalan >= this.maksGagalIp;
+    return !j || j.sampai > sekarang || j.gagal.length + j.jalan >= this.maksGagalIp;
   }
   /** Lets a call of this IP in (counted in flight until keluar), or null when the IP is blocked. */
   masukIp(ip: string, sekarang: number): Jejak | null {
     if (this.ipDiblok(ip, sekarang)) return null;
     const j = this.ambil(this.ip, ip, sekarang);
+    if (!j) return null;
     j.jalan++;
     return j;
   }
@@ -242,7 +254,7 @@ export class PembatasTautan {
    *  device that makes more than maksPerangkat (which blocks the link). */
   masukTautan(id: string, metode: "buka" | "kirim", perangkatHash: string, sekarang: number): Jejak | null {
     const j = this.ambil(this.tautan, id, sekarang);
-    if (j.sampai > sekarang || j.gagal.length + j.jalan >= this.maksGagalTautan || j.jalan >= this.maksJalanTautan
+    if (!j || j.sampai > sekarang || j.gagal.length + j.jalan >= this.maksGagalTautan || j.jalan >= this.maksJalanTautan
       || j[metode].length >= (metode === "buka" ? this.maksBuka : this.maksKirim)) return null;
     j.perangkat.set(perangkatHash, sekarang);
     if (j.perangkat.size > this.maksPerangkat) {
@@ -273,6 +285,24 @@ export interface OpsiTautan {
   sekarang?: () => number;
   /** the environment the app's origins are read from at request time (default process.env) */
   env?: Lingkungan;
+  /** [rev 3.10] (decision 249) how long one server operation may take before the call answers GALAT_SISTEM */
+  tenggatMs?: number;
+}
+
+/** [rev 3.10] (decision 249) A server operation raced against a timer: a call that never answers would hold its
+ *  IP and link slots for the instance's life. On timeout the caller's finally releases them once; a late answer
+ *  settles nothing (the race is over) and is dropped. */
+async function dalamTenggat<T>(janji: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const habis = new Promise<never>((_r, tolak) => {
+    timer = setTimeout(() => tolak(new Error(`server operation over ${ms} ms`)), ms);
+  });
+  try {
+    return await Promise.race([janji, habis]);
+  } finally {
+    clearTimeout(timer);
+    janji.catch(() => undefined); // a late failure is not an unhandled rejection
+  }
 }
 
 const AKSI_METODE = { buka: "buka_tautan_hitung", kirim: "kirim_hitung" } as const;
@@ -288,6 +318,7 @@ export async function tanganiTautan(req: PermintaanTautan, portal: PortalTautan,
   const mulai = Date.now();
   const sekarang = (opsi.sekarang ?? Date.now)();
   const pembatas = opsi.pembatas ?? PEMBATAS;
+  const tenggat = opsi.tenggatMs ?? 25_000;
   const ip = ipKlien(req.rawRequest);
   cekAsal(req.rawRequest?.headers?.origin, opsi.env ?? process.env, null);
   const p = PERMINTAAN.safeParse(req.data);
@@ -307,7 +338,7 @@ export async function tanganiTautan(req: PermintaanTautan, portal: PortalTautan,
   let jalanTautan: Jejak | null = null;
   const aksi = AKSI_METODE[d.metode];
   try {
-    const t = await portal.cariTautan(hashTautan(pepper, d.kode), new Date(sekarang).toISOString());
+    const t = await dalamTenggat(portal.cariTautan(hashTautan(pepper, d.kode), new Date(sekarang).toISOString()), tenggat);
     if (!t) {
       pembatas.gagalIp(ip, sekarang);
       log("TAUTAN_TIDAK_BERLAKU");
@@ -320,10 +351,10 @@ export async function tanganiTautan(req: PermintaanTautan, portal: PortalTautan,
       throw new HttpsError("resource-exhausted", "SIBUK");
     }
     const uid = `tautan:${t.id}`;
-    const j = d.metode === "buka"
-      ? await portal.ajukanAksiTautan(aksi, uid, t.toko_id, randomUUID(), { versi: 1, tautan_hitung_id: t.id, perangkat_hash })
-      : await portal.ajukanAksiTautan(aksi, uid, t.toko_id, d.kunci, { versi: 1, tautan_hitung_id: t.id, perangkat_hash,
-        waktu_kirim_ponsel: d.waktu_kirim_ponsel, baris: d.baris });
+    const j = await dalamTenggat(d.metode === "buka"
+      ? portal.ajukanAksiTautan(aksi, uid, t.toko_id, randomUUID(), { versi: 1, tautan_hitung_id: t.id, perangkat_hash })
+      : portal.ajukanAksiTautan(aksi, uid, t.toko_id, d.kunci, { versi: 1, tautan_hitung_id: t.id, perangkat_hash,
+        waktu_kirim_ponsel: d.waktu_kirim_ponsel, baris: d.baris }), tenggat);
     log(j.kode);
     if (!j.ok) {
       pembatas.gagalIp(ip, sekarang);
@@ -331,7 +362,7 @@ export async function tanganiTautan(req: PermintaanTautan, portal: PortalTautan,
       return { jawaban: j };
     }
     pembatas.berhasil(jalanTautan, d.metode, sekarang);
-    if (d.metode === "buka" && j.ulangan === false) return { jawaban: j, barang: await portal.daftarBarangTautan(t.toko_id) };
+    if (d.metode === "buka" && j.ulangan === false) return { jawaban: j, barang: await dalamTenggat(portal.daftarBarangTautan(t.toko_id), tenggat) };
     return { jawaban: j };
   } catch (e) {
     if (e instanceof HttpsError) throw e;

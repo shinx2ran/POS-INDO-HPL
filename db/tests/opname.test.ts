@@ -572,4 +572,22 @@ describe("[rev 3.10] every area of the count is counted or declared empty at app
       expect(await stok(k4, C4.K.id)).toBe("4.000");
     });
   });
+  it("an area whose only rows came from a withdrawn link cannot be declared empty (area_kosong_berisi); undeclared it is still uncounted", async () => {
+    const t = (jam: string) => pada(jam, "2027-01-07");
+    const op = await mulaiOk(k4, CV, { area: ["Gudang", "Toko", "Etalase"], lengkap: false }, t("09:00"));
+    const lg = await buatTautanOk(k4, CV, op, { area: ["Gudang"] }, t("09:01"));
+    const lt = await buatTautanOk(k4, CV, op, { area: ["Toko"] }, t("09:01"));
+    await kirimOk(k4, CV, lg, [{ ...b4(C4.J, "5", "Gudang", "10:00"), diketik_pada: WIB("10:00", "2027-01-07") }], t("10:05"));
+    await kirimOk(k4, CV, lt, [{ ...b4(C4.J, "3", "Toko", "10:00"), diketik_pada: WIB("10:00", "2027-01-07") }], t("10:06"));
+    expect((await tarik(k4, CV, lt, t("10:30"))).ok).toBe(true);
+    expect(await tutup(k4, CV, op, t("11:00"))).toMatchObject({ ok: true });
+    const j0 = await jejak4();
+    expect(await setujui(k4, CV, op, t("11:10"), { area_kosong: ["Toko", "Etalase"] })).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID",
+      rincian: { kolom: "area_kosong", sebab: "area_kosong_berisi", area: "Toko" } });
+    expect(await setujui(k4, CV, op, t("11:10"), { area_kosong: ["Etalase"] })).toMatchObject({ ok: false, kode: "OPNAME_AREA_BELUM_DIHITUNG",
+      rincian: { area: ["Toko"] } });
+    expect(await jejak4()).toEqual(j0);
+    expect(await stok(k4, C4.J.id)).toBe("8.000");
+    expect((await batalkan(k4, CV, op, t("11:20"), "Toko dihitung ulang")).ok).toBe(true);
+  });
 });

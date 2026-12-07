@@ -12,6 +12,8 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type DbUji, PERAN_PENULIS_UJI } from "../../db/tests/hitung-bantu.ts";
 import { BRG, CV, KASIR, PEMILIK, SJ, aksiOk, isiUji, kunciBaru } from "../../db/tests/isi-uji.ts";
+import { rutin } from "../../db/tests/jual-bantu.ts";
+import type { Jawaban } from "@pos/kontrak";
 import { muatOk, muatanStok } from "../../db/tests/saldo-bantu.ts";
 import { type PermintaanBuatTautan, type PortalBuatTautan, tanganiBuatTautan } from "../src/tautan-buat.ts";
 import {
@@ -251,6 +253,54 @@ describe("tautanHitung (tautan-hitung.ts)", () => {
   });
 });
 
+describe("[rev 3.10] (decision 248) CariTautan agrees with _cek_tautan: a dead unused link is an unknown code; a used one replays", () => {
+  const tutupOp = (bukaLagi: boolean) => aksiOk(k, PEMILIK, CV, "tutup_hitung_opname", { versi: 1, stok_opname_id: op, buka_lagi: bukaLagi },
+    { jalur: "T" });
+  const asing = () => minta({ metode: "buka", kode: rahasia(), perangkat: rahasia() });
+  it("closed, and after reopening (a 'ditutup' after the link was made): answered like an unknown code, no row; a used link's send replays", async () => {
+    const pakai = await tautanBaru();
+    const perangkat = rahasia();
+    const d = { metode: "kirim", kode: pakai.kode, perangkat, kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString(), baris: [baris("2")] };
+    const a = await minta(d);
+    expect(a.jawaban.ok, a.jawaban.kode).toBe(true);
+    const t = await tautanBaru();
+    await tutupOp(false);
+    try {
+      const j0 = await jejak();
+      expect(await minta({ metode: "buka", kode: t.kode, perangkat: rahasia() })).toEqual(await asing());
+      expect(await jejak()).toEqual(j0);
+      // the used link's lost answer still replays while the count is closed
+      expect((await minta(d)).jawaban).toEqual({ ...a.jawaban, ulangan: true });
+    } finally {
+      await tutupOp(true);
+    }
+    const j1 = await jejak();
+    expect(await minta({ metode: "buka", kode: t.kode, perangkat: rahasia() })).toEqual(await asing());
+    expect(await jejak()).toEqual(j1);
+    // a link made after the reopening works
+    expect((await minta({ metode: "buka", kode: (await tautanBaru()).kode, perangkat: rahasia() })).jawaban.ok).toBe(true);
+  });
+  it("a store switched off: an unused link is answered like an unknown code, no row", async () => {
+    const t = await tautanBaru();
+    await rutin(k, () => k.query("UPDATE toko SET aktif = false WHERE id = $1", [CV]));
+    try {
+      const j0 = await jejak();
+      expect(await minta({ metode: "buka", kode: t.kode, perangkat: rahasia() })).toEqual(await asing());
+      expect(await jejak()).toEqual(j0);
+    } finally {
+      await rutin(k, () => k.query("UPDATE toko SET aktif = true WHERE id = $1", [CV]));
+    }
+  });
+  it("a used link's send replays 1 s after the link expired", async () => {
+    const t = await tautanBaru();
+    const d = { metode: "kirim", kode: t.kode, perangkat: rahasia(), kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString(), baris: [baris("3")] };
+    const a = await minta(d);
+    expect(a.jawaban.ok, a.jawaban.kode).toBe(true);
+    const habis = (await k.query("SELECT kedaluwarsa_pada FROM tautan_hitung WHERE id = $1", [t.id])).rows[0].kedaluwarsa_pada as Date;
+    expect((await minta(d, { sekarang: () => habis.getTime() + 1000 })).jawaban).toEqual({ ...a.jawaban, ulangan: true });
+  });
+});
+
 describe("[rev 3.10] (decision 240) the app's origins, read at request time; fail closed", () => {
   const dataBuat = () => ({ toko: CV, kunci: kunciBaru(), stok_opname_id: op, nama_penghitung: "Penghitung Asal", area: ["Toko"],
     hitung_ulang: true });
@@ -388,6 +438,62 @@ describe("[rev 3.10] the throttle (decision 243), the client IP (decision 246) a
     expect(ipKlien({ headers: { "x-forwarded-for": ["9.9.9.9", "198.51.100.62"] } })).toBe("198.51.100.62");
     expect(ipKlien(undefined)).toBe("?");
   });
+  it("(decision 249) a blocked IP is never dropped from a full map: blocked after 10,000 other IPs fail once", () => {
+    const pembatas = new PembatasTautan();
+    const jam = Date.now();
+    for (let i = 0; i < 20; i++) pembatas.gagalIp("198.51.100.70", jam);
+    expect(pembatas.ipDiblok("198.51.100.70", jam)).toBe(true);
+    for (let i = 0; i < 10_000; i++) pembatas.gagalIp(`10.${i >> 16 & 255}.${i >> 8 & 255}.${i & 255}`, jam);
+    expect(pembatas.ipDiblok("198.51.100.70", jam)).toBe(true);
+  });
+  it("(decision 249) keys in flight are never dropped; when every key is blocked or in flight a new one is refused (SIBUK, no lookup)", async () => {
+    const pembatas = new PembatasTautan(20, 10, 5, 10 * 60_000, 15 * 60_000, 3);
+    const jam = Date.now();
+    const a = pembatas.masukIp("192.0.2.1", jam);
+    expect(a).not.toBeNull();
+    for (let i = 0; i < 20; i++) pembatas.gagalIp("192.0.2.2", jam);
+    for (let i = 0; i < 20; i++) pembatas.gagalIp("192.0.2.3", jam);
+    expect(pembatas.masukIp("192.0.2.4", jam)).toBeNull();
+    const n = panggilan.length;
+    await expect(minta(salah(), { pembatas, ip: "192.0.2.5", sekarang: () => jam })).rejects.toMatchObject({ message: "SIBUK" });
+    expect(panggilan.length).toBe(n);
+    // the key in flight was kept: released, it is let in again
+    pembatas.keluar(a);
+    expect(pembatas.masukIp("192.0.2.1", jam)).not.toBeNull();
+  });
+  it("(decision 249) a server operation that never answers: GALAT_SISTEM after the timeout, and the link's slots are free again", async () => {
+    const pembatas = new PembatasTautan();
+    const t = await tautanBaru();
+    const perangkat = rahasia();
+    const asli = portal.ajukanAksiTautan;
+    let masuk = 0;
+    let lepas: (j: Jawaban) => void = () => {};
+    const gantung = new Promise<Jawaban>((r) => { lepas = r; });
+    portal.ajukanAksiTautan = async () => { masuk++; return gantung; };
+    const panggil = () => tanganiTautan({ data: { metode: "buka", kode: t.kode, perangkat }, rawRequest: { ip: "198.51.100.80" } } as PermintaanTautan,
+      portal, PEPPER, { pembatas, env: ENV, tenggatMs: 50 });
+    try {
+      const h = await Promise.allSettled([panggil(), panggil()]);
+      expect(h.map((x) => x.status === "rejected" && (x.reason as { code: string; message: string }))).toEqual([
+        expect.objectContaining({ code: "unavailable", message: "GALAT_SISTEM" }), expect.objectContaining({ code: "unavailable", message: "GALAT_SISTEM" })]);
+      // the late answers change nothing: no second release
+      lepas({ ok: true, kode: "OK" } as Jawaban);
+      await new Promise((r) => setTimeout(r, 10));
+      // two hanging calls hold the link's two slots again; a third is SIBUK (the count did not go below zero)
+      masuk = 0;
+      const tak = new Promise<Jawaban>(() => {});
+      portal.ajukanAksiTautan = async () => { masuk++; return tak; };
+      const c = Promise.allSettled([panggil(), panggil()]);
+      while (masuk < 2) await new Promise((r) => setTimeout(r, 2));
+      await expect(panggil()).rejects.toMatchObject({ message: "SIBUK" });
+      expect((await c).every((x) => x.status === "rejected")).toBe(true);
+    } finally {
+      portal.ajukanAksiTautan = asli;
+    }
+    // freed: the real portal answers
+    expect((await tanganiTautan({ data: { metode: "buka", kode: t.kode, perangkat }, rawRequest: { ip: "198.51.100.80" } } as PermintaanTautan,
+      portal, PEPPER, { pembatas, env: ENV })).jawaban.ok).toBe(true);
+  }, 3000);
   // last: it ends this file's count
   it("a link of an ended count is not found: no database row", async () => {
     const t = await tautanBaru();

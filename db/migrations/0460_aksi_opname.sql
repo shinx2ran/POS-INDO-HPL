@@ -94,6 +94,9 @@ END $$;
 -- 3. Withdrawn, count not 'dibuka', or a 'ditutup' event of the count at or after the link was made:
 --    TAUTAN_TIDAK_BERLAKU; ctx.waktu >= kedaluwarsa_pada: TAUTAN_KEDALUWARSA; used: TAUTAN_SUDAH_DIPAKAI.
 -- 4. ikat_ponsel and another device than the first: TAUTAN_PERANGKAT_LAIN.
+-- [rev 3.10] (decision 248) server.gql CariTautan mirrors steps 2-3 for an unused link (store active, not
+-- withdrawn, count 'dibuka', no 'ditutup' at or after the link was made, not expired): the two must agree, so
+-- a code this check would refuse is answered by the function like an unknown code, with no slip.
 -- [Builder decision] The uid's link id is compared as a uuid (with or without dashes), since SQL Connect may
 -- print a UUID without them; a link of a store switched off (toko.aktif false) is TAUTAN_TIDAK_BERLAKU, as a
 -- member of such a store gets TOKO_NONAKTIF.
@@ -462,8 +465,8 @@ END $$;
 --   * [rev 3.10] (decision 247) area_kosong: the count's areas the owner declares empty (no rows; absent, null
 --     or [] = none). Not an array: MUATAN_TIDAK_VALID {kolom: 'area_kosong'}; names as _m_area (trimmed, 1..40,
 --     none repeated, at most 50: AREA_TIDAK_VALID {indeks}); a name not on this count: AREA_TIDAK_VALID {indeks,
---     area}; an area with effective rows: MUATAN_TIDAK_VALID {kolom: 'area_kosong', sebab: 'area_kosong_berisi',
---     area}. Every area of the count must then have effective rows or be declared: else
+--     area}; an area with any count row, effective or not (rows of a withdrawn or replaced link included):
+--     MUATAN_TIDAK_VALID {kolom: 'area_kosong', sebab: 'area_kosong_berisi', area}. Every area of the count must then have effective rows or be declared: else
 --     OPNAME_AREA_BELUM_DIHITUNG {area: [...]} in the count's order (an area listed and never counted would
 --     otherwise write its goods down). The list is part of the payload (a different list needs a new key),
 --     and it is in the answer and the audit row;
@@ -541,8 +544,10 @@ BEGIN
     END IF;
   END LOOP;
   SELECT coalesce(array_agg(DISTINCT b.area), '{}') INTO v_terisi FROM _baris_hitung_berlaku(v_id) b;
+  -- any row of the area, effective or not (a withdrawn or replaced link's too): somebody counted goods there,
+  -- so the area is recounted on a new link, never declared empty (decision 247 as tightened)
   FOR i IN 1..cardinality(v_kosong) LOOP
-    IF v_kosong[i] = ANY (v_terisi) THEN
+    IF EXISTS (SELECT 1 FROM baris_hitung r WHERE r.stok_opname_id = v_id AND r.area = v_kosong[i]) THEN
       PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'area_kosong', 'sebab', 'area_kosong_berisi', 'area', v_kosong[i]));
     END IF;
   END LOOP;

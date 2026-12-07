@@ -38,12 +38,16 @@ query AmbilHashPin($uid: String!) @auth(level: NO_ACCESS) {
 # AjukanAksiTautan, DaftarBarangTautan) and tautan-buat.ts (BuatTautanServer, TautanDariKunci). Only the
 # code's keyed hash travels; the code itself never reaches SQL Connect.
 
-# [rev 3.10] (decision 244) Only a live link: not withdrawn, kedaluwarsa_pada after $sekarang (the function's
-# clock, ISO), its count not ended (no 'disetujui'/'dibatalkan' event). Anything else is null, like an unknown
-# code, so a dead link's code writes no slip. A used link is still found (a lost send's answer is replayed).
+# [rev 3.10] (decisions 244, 248) Must agree with _cek_tautan (0460_aksi_opname.sql) steps 2-3, so a code the
+# routine would refuse is null here, answered like an unknown code, and writes no slip:
+#   * an unused link (dipakai_pada IS NULL) only when fully live: store active, not withdrawn, kedaluwarsa_pada
+#     after $sekarang (the function's clock, ISO), count status 'dibuka', no 'ditutup' event at or after the
+#     link was made;
+#   * a used link while it is not withdrawn and its count has not ended (no 'disetujui'/'dibatalkan' event),
+#     even after expiry or a close, so a lost kirim answer is still replayed by the envelope.
 query CariTautan($kodeHash: String!, $sekarang: String!) @auth(level: NO_ACCESS) {
   tautan: _selectFirst(
-    sql: "SELECT t.id, t.toko_id FROM tautan_hitung t WHERE t.kode_hash = $1::text AND t.ditarik_pada IS NULL AND t.kedaluwarsa_pada > $2::timestamptz AND NOT EXISTS (SELECT 1 FROM kejadian_opname k WHERE k.opname_akhir = t.stok_opname_id)"
+    sql: "SELECT t.id, t.toko_id FROM tautan_hitung t WHERE t.kode_hash = $1::text AND t.ditarik_pada IS NULL AND NOT EXISTS (SELECT 1 FROM kejadian_opname e WHERE e.opname_akhir = t.stok_opname_id) AND (t.dipakai_pada IS NOT NULL OR (t.kedaluwarsa_pada > $2::timestamptz AND _status_opname(t.stok_opname_id) = 'dibuka' AND NOT EXISTS (SELECT 1 FROM kejadian_opname k WHERE k.stok_opname_id = t.stok_opname_id AND k.jenis = 'ditutup' AND k.waktu >= t.dibuat_pada) AND EXISTS (SELECT 1 FROM toko s WHERE s.id = t.toko_id AND s.aktif)))"
     params: [$kodeHash, $sekarang]
   )
 }
