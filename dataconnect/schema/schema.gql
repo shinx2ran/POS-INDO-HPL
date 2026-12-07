@@ -15,11 +15,9 @@
 # "keanggotaan_toko_penggunaUid_idx" (the key's field name), not ..._penggunaId_idx. No 2.3/2.4 rule names
 # that index; recorded here for the next spec revision (2.1) and for any check of FK index names.
 #
-# @view types (spec 8.3, 8.4): TODO, not in this file yet. They belong to the read side (cashier core,
-# by Sun 20 Dec; reports Sun 27 Dec, spec 0.1), not to milestone 1a (tables and rules), and only VKatalog
-# has its full SQL in the spec. Names: VKatalog, VStokNilai, VPelangganToko, VRiwayatNota,
-# VTagihanTerbuka, VSesiKas (8.3) and the 8.4 report views and their ...Nilai twins.
-# [Builder decision] Added with the read queries (baca.gql), where baca.test.ts settles Open 12.3 #6.
+# @view types (spec 8.3): the cashier-core views (VKatalog, VPelangganToko, VRiwayatNota, VTagihanTerbuka,
+# VSesiKas, VPersetujuanMenunggu) are at the end of this file. VStokNilai and the 8.4 report views and their ...Nilai twins come
+# with the owner's screens and the reports (spec 0.1, Sun 27 Dec).
 
 # 2.3.5 rahasia_pengguna — hand-written table (0020_tabel_tangan.sql), NOT in schema.gql.
 
@@ -927,4 +925,152 @@ type KeputusanPpnMasukan @table(name: "keputusan_ppn_masukan") {
   dibuatOleh: String!
   permintaanAksiId: UUID!
   dibuatPada: Timestamp!
+}
+
+# ---------------------------------------------------------------------------------------------------------
+# 8.3 Views (@view(sql:)): scalar fields only, no @ref; every field nullable; quantities as text, money Int64.
+# Read only through the named queries of dataconnect/connector/baca.gql, which start with the 8.1 checks and
+# filter on tokoId. The SQL may call only the helpers the writer role may run (tanggal_wib, _saldo_tempo,
+# _iso, bagi_bulat; db/tests/acl.test.ts). tanggal_wib(now()) is "today" of the read (lint: view SQL may).
+
+# VKatalog: one row per selling unit, the exact SQL of 8.3 (21 fields read by KatalogKasir).
+type VKatalog @view(sql: """
+  SELECT b.toko_id, b.id AS barang_id, sj.id AS satuan_jual_id, b.kode, b.nama, b.kategori,
+         b.satuan_dasar, b.tebal_mm::text AS tebal_mm, b.ukuran_lembar, sj.satuan, sj.isi::text AS isi, sj.urutan,
+         (b.aktif AND sj.aktif) AS aktif,
+         (SELECT h.harga FROM harga h WHERE h.satuan_jual_id = sj.id AND h.tingkat = 'standar'
+           ORDER BY h.dibuat_pada DESC LIMIT 1) AS harga_standar,
+         (SELECT h.harga FROM harga h WHERE h.satuan_jual_id = sj.id AND h.tingkat = 'tukang'
+           ORDER BY h.dibuat_pada DESC LIMIT 1) AS harga_tukang,
+         (SELECT h.harga FROM harga h WHERE h.satuan_jual_id = sj.id AND h.tingkat = 'langganan'
+           ORDER BY h.dibuat_pada DESC LIMIT 1) AS harga_langganan,
+         coalesce((SELECT sum(m.qty) FROM mutasi_stok m WHERE m.barang_id = b.id), 0)::text AS stok_dasar,
+         b.stok_minimum::text AS stok_minimum,
+         b.qty_pecahan_boleh,
+         (SELECT string_agg(bt.kode_toqoo, E'\n' ORDER BY bt.kode_kunci) FROM barang_toqoo bt WHERE bt.barang_id = b.id) AS kode_toqoo,
+         (SELECT string_agg(bt.nama_toqoo, E'\n' ORDER BY bt.kode_kunci) FROM barang_toqoo bt WHERE bt.barang_id = b.id) AS nama_toqoo,
+         GREATEST(b.diubah_pada, sj.diubah_pada,
+           (SELECT max(h.dibuat_pada) FROM harga h WHERE h.satuan_jual_id = sj.id),
+           (SELECT max(m.dibuat_pada) FROM mutasi_stok m WHERE m.barang_id = b.id),
+           (SELECT max(bt.diubah_pada) FROM barang_toqoo bt WHERE bt.barang_id = b.id)) AS diubah_terakhir
+    FROM barang b JOIN satuan_jual sj ON sj.barang_id = b.id
+""") {
+  tokoId: UUID  barangId: UUID  satuanJualId: UUID  kode: String  nama: String  kategori: String
+  satuanDasar: String  tebalMm: String  ukuranLembar: String  satuan: String  isi: String  urutan: Int
+  aktif: Boolean  hargaStandar: Int64  hargaTukang: Int64  hargaLangganan: Int64
+  stokDasar: String  stokMinimum: String  qtyPecahanBoleh: Boolean
+  kodeToqoo: String  namaToqoo: String  diubahTerakhir: Timestamp
+}
+
+# VPelangganToko: every customer per store with the store's terms and tempo balance (8.3). Only the last 4
+# identity digits ([Builder decision] of 8.3). Umum has no terms row: tier 'standar', no tempo.
+# [Builder decision] tempo_aktif = the customer's tempo_boleh on this store AND the store's tempo_aktif.
+type VPelangganToko @view(sql: """
+  SELECT t.id AS toko_id, p.id AS pelanggan_id, p.kode, p.nama, p.telepon, p.alamat, p.jenis, p.orang_badan,
+         p.jenis_identitas, right(p.nomor_identitas, 4) AS identitas_akhir,
+         (p.nomor_identitas ~ '^[0-9]{16}$') IS TRUE AS identitas_lengkap,
+         p.jenis_nota_biasa, p.terima_komisi, p.catatan_kasir, p.aktif,
+         coalesce(s.tingkat_harga, 'standar') AS tingkat_harga,
+         (coalesce(s.tempo_boleh, false) AND t.tempo_aktif) AS tempo_aktif,
+         s.limit_tempo, s.lama_tempo_hari,
+         st.saldo AS saldo_tempo, st.saldo_lewat
+    FROM pelanggan p CROSS JOIN toko t
+    LEFT JOIN syarat_pelanggan_toko s ON s.pelanggan_id = p.id AND s.toko_id = t.id
+    LEFT JOIN LATERAL _saldo_tempo(t.id, p.id, tanggal_wib(now())) st ON true
+""") {
+  tokoId: UUID  pelangganId: UUID  kode: String  nama: String  telepon: String  alamat: String  jenis: String
+  orangBadan: String  jenisIdentitas: String  identitasAkhir: String  identitasLengkap: Boolean
+  jenisNotaBiasa: String  terimaKomisi: Boolean  catatanKasir: String  aktif: Boolean
+  tingkatHarga: String  tempoAktif: Boolean  limitTempo: Int64  lamaTempoHari: Int
+  saldoTempo: Int64  saldoLewat: Int64
+}
+
+# VRiwayatNota: one row per nota for Riwayat (8.3), from the nota's own snapshot columns.
+# sisa_tempo: the tempo part still owed (0 when none or ended).
+type VRiwayatNota @view(sql: """
+  SELECT n.toko_id, n.id AS nota_id, n.nomor, n.tanggal, (n.tanggal = tanggal_wib(now())) AS hari_ini, n.waktu, n.asal,
+         n.jenis_nota, n.pelanggan_id, n.pembeli_nama, n.kasir_uid, n.kasir_nama, n.total, n.ppn,
+         (SELECT string_agg(DISTINCT b.metode, ',' ORDER BY b.metode) FROM pembayaran b
+           WHERE b.nota_id = n.id AND b.jenis IN ('pada_nota', 'pindahan')) AS metode,
+         coalesce((SELECT k.jenis FROM kejadian_nota k WHERE k.nota_akhir = n.id), 'aktif') AS status,
+         (SELECT k.nota_pengganti_id FROM kejadian_nota k WHERE k.nota_akhir = n.id) AS nota_pengganti_id,
+         CASE WHEN EXISTS (SELECT 1 FROM kejadian_nota k WHERE k.nota_akhir = n.id) THEN 0::bigint
+              ELSE (coalesce((SELECT sum(b.jumlah) FROM pembayaran b WHERE b.nota_id = n.id AND b.jenis = 'pada_nota' AND b.metode = 'tempo'), 0)
+                  - coalesce((SELECT sum(b.jumlah) FROM pembayaran b WHERE b.nota_id = n.id AND b.jenis = 'pelunasan'), 0))::bigint
+         END AS sisa_tempo,
+         n.kunci_perangkat
+    FROM nota n
+""") {
+  tokoId: UUID  notaId: UUID  nomor: String  tanggal: Date  hariIni: Boolean  waktu: Timestamp  asal: String
+  jenisNota: String  pelangganId: UUID  pembeliNama: String  kasirUid: String  kasirNama: String
+  total: Int64  ppn: Int64  metode: String  status: String  notaPenggantiId: UUID  sisaTempo: Int64
+  kunciPerangkat: UUID
+}
+
+# VTagihanTerbuka: open tempo bills (8.3): notas not ended with tempo still owed, and Piutang awal rows not
+# fully paid; the same sums as _saldo_tempo.
+type VTagihanTerbuka @view(sql: """
+  SELECT x.* , (x.jatuh_tempo < tanggal_wib(now())) AS lewat FROM (
+    SELECT n.toko_id, n.pelanggan_id, 'nota'::text AS jenis, n.id AS nota_id, NULL::uuid AS piutang_awal_id, n.nomor,
+           n.tanggal, n.jatuh_tempo, q.awal AS jumlah_awal, (q.awal - q.bayar)::bigint AS sisa,
+           NULL::uuid AS batch_saldo_awal_id, NULL::text AS nomor_batch, NULL::timestamptz AS dimuat_pada,
+           false AS dimuat_kemudian
+      FROM nota n
+      CROSS JOIN LATERAL (SELECT
+          coalesce((SELECT sum(b.jumlah) FROM pembayaran b WHERE b.nota_id = n.id AND b.jenis = 'pada_nota' AND b.metode = 'tempo'), 0)::bigint AS awal,
+          coalesce((SELECT sum(b.jumlah) FROM pembayaran b WHERE b.nota_id = n.id AND b.jenis = 'pelunasan'), 0)::bigint AS bayar) q
+     WHERE q.awal - q.bayar > 0 AND NOT EXISTS (SELECT 1 FROM kejadian_nota k WHERE k.nota_akhir = n.id)
+    UNION ALL
+    SELECT a.toko_id, a.pelanggan_id, 'piutang_awal', NULL::uuid, a.id, a.nomor_asal, a.tanggal_asal, a.jatuh_tempo, a.jumlah,
+           (a.jumlah - coalesce((SELECT sum(b.jumlah) FROM pembayaran b WHERE b.piutang_awal_id = a.id AND b.jenis = 'pelunasan'), 0))::bigint,
+           bs.id, bs.nomor_batch, bs.dibuat_pada,
+           EXISTS (SELECT 1 FROM nota n2 WHERE n2.toko_id = a.toko_id AND n2.dibuat_pada < bs.dibuat_pada)
+      FROM piutang_awal a JOIN batch_saldo_awal bs ON bs.id = a.batch_saldo_awal_id
+     WHERE a.jumlah - coalesce((SELECT sum(b.jumlah) FROM pembayaran b WHERE b.piutang_awal_id = a.id AND b.jenis = 'pelunasan'), 0) > 0
+  ) x
+""") {
+  tokoId: UUID  pelangganId: UUID  jenis: String  notaId: UUID  piutangAwalId: UUID  nomor: String  tanggal: Date
+  jatuhTempo: Date  jumlahAwal: Int64  sisa: Int64  batchSaldoAwalId: UUID  nomorBatch: String  dimuatPada: Timestamp
+  dimuatKemudian: Boolean  lewat: Boolean
+}
+
+# VSesiKas: one row per drawer session with its drawer sums by kind (8.3), signed as stored (kas_keluar and
+# setor_bank negative). uang_seharusnya of an open session is computed (modal + every drawer row), of a
+# closed one as stored at closing. [Builder decision] kas_keluar includes bayar_supplier and pengembalian.
+type VSesiKas @view(plural: "vSesiKases", sql: """
+  SELECT s.toko_id, s.id AS sesi_kas_id, s.tanggal, (s.toko_terbuka IS NOT NULL) AS terbuka, s.dibuka_oleh, s.dibuka_pada,
+         s.modal_awal,
+         coalesce(s.uang_seharusnya, s.modal_awal + coalesce(sum(u.jumlah), 0))::bigint AS uang_seharusnya,
+         coalesce(sum(u.jumlah) FILTER (WHERE u.jenis = 'penjualan'), 0)::bigint AS penjualan_tunai,
+         coalesce(sum(u.jumlah) FILTER (WHERE u.jenis IN ('pelunasan_tempo', 'pelunasan_piutang_awal')), 0)::bigint AS pelunasan,
+         coalesce(sum(u.jumlah) FILTER (WHERE u.jenis = 'kas_masuk_lain'), 0)::bigint AS kas_masuk,
+         coalesce(sum(u.jumlah) FILTER (WHERE u.jenis IN ('pengembalian', 'biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar',
+                                                          'kas_keluar_lain', 'bayar_supplier')), 0)::bigint AS kas_keluar,
+         coalesce(sum(u.jumlah) FILTER (WHERE u.jenis = 'setor_bank'), 0)::bigint AS setor_bank,
+         s.ditutup_pada, s.ditutup_oleh, s.uang_dihitung, s.selisih
+    FROM sesi_kas s LEFT JOIN mutasi_uang u ON u.sesi_kas_id = s.id AND u.tempat = 'laci'
+   GROUP BY s.id
+""") {
+  tokoId: UUID  sesiKasId: UUID  tanggal: Date  terbuka: Boolean  dibukaOleh: String  dibukaPada: Timestamp
+  modalAwal: Int64  uangSeharusnya: Int64  penjualanTunai: Int64  pelunasan: Int64  kasMasuk: Int64  kasKeluar: Int64
+  setorBank: Int64  ditutupPada: Timestamp  ditutupOleh: String  uangDihitung: Int64  selisih: Int64
+}
+
+# VPersetujuanMenunggu: the approval requests still open (8.2 PersetujuanMenunggu / PersetujuanMenungguPemilik):
+# 'minta' rows with no 'putusan' row and not expired at the read (now()). [Builder decision] A view, because
+# "no putusan row" is a NOT EXISTS over the same table that a where filter cannot express; diminta_nama is the
+# asker's name for the approval screen. Read only through those two queries, each with its jenisAksi filter.
+type VPersetujuanMenunggu @view(sql: """
+  SELECT m.toko_id, m.id AS permintaan_id, m.jenis_aksi, m.nota_id, n.nomor AS nota_nomor, m.rujukan_id,
+         m.nilai_banding, m.nilai_selisih, m.alasan, m.rincian, m.diminta_oleh, pg.nama AS diminta_nama,
+         m.kedaluwarsa_pada, m.dibuat_pada
+    FROM permintaan_persetujuan m
+    LEFT JOIN nota n ON n.id = m.nota_id
+    LEFT JOIN pengguna pg ON pg.uid = m.diminta_oleh
+   WHERE m.jenis_baris = 'minta' AND m.kedaluwarsa_pada > now()
+     AND NOT EXISTS (SELECT 1 FROM permintaan_persetujuan p WHERE p.kunci_putusan = m.id)
+""") {
+  tokoId: UUID  permintaanId: UUID  jenisAksi: String  notaId: UUID  notaNomor: String  rujukanId: UUID
+  nilaiBanding: Int64  nilaiSelisih: Int64  alasan: String  rincian: Any  dimintaOleh: String  dimintaNama: String
+  kedaluwarsaPada: Timestamp  dibuatPada: Timestamp
 }

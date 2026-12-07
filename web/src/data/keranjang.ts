@@ -1,0 +1,192 @@
+// The cart: pure functions the Kasir screen uses. The total shown (and sent as total_tampil) is computed
+// with packages/hitung from the device copy's prices (8.5.2); the database decides again on saving.
+import { GalatHitung, hitungNota, qtyMilli } from "@pos/hitung";
+import type { BarisKatalog, PelangganToko, TingkatHarga, Toko } from "./jenis.ts";
+import type { IsiNotaT } from "./muatan.ts";
+
+export interface BarisKeranjang {
+  barangId: string;
+  satuanJualId: string;
+  tokoId: string;
+  /** payload form ("2", "0.5") */
+  qty: string;
+  hargaManual: { harga: number; persetujuanId: string | null } | null;
+}
+
+export type Metode = "tunai" | "transfer" | "tempo";
+
+export interface Keranjang {
+  kunci: string;
+  baris: BarisKeranjang[];
+  pelanggan: PelangganToko | null;
+  jenisNota: "eceran" | "faktur_pajak";
+  tingkat: TingkatHarga | null;
+  persetujuanTingkatId: string | null;
+  diskon: number;
+  persetujuanDiskonId: string | null;
+  ongkir: number;
+  persetujuanOngkirId: string | null;
+  metode: Metode;
+  uangDiterima: number | null;
+  referensi: string;
+  persetujuanTempoId: string | null;
+  catatan: string;
+}
+
+export function keranjangKosong(kunci: string): Keranjang {
+  return {
+    kunci, baris: [], pelanggan: null, jenisNota: "eceran", tingkat: null, persetujuanTingkatId: null, diskon: 0, persetujuanDiskonId: null,
+    ongkir: 0, persetujuanOngkirId: null, metode: "tunai", uangDiterima: null, referensi: "", persetujuanTempoId: null, catatan: "",
+  };
+}
+
+/** The tier in force: the one chosen, else the customer's own in this store, else Standar (5.3 step 5). */
+export const tingkatSendiri = (k: Pick<Keranjang, "pelanggan">): TingkatHarga => k.pelanggan?.tingkatHarga ?? "standar";
+export const tingkatDipakai = (k: Pick<Keranjang, "pelanggan" | "tingkat">): TingkatHarga => k.tingkat ?? tingkatSendiri(k);
+
+/** The price of a unit for a tier, or Standar with a "std" mark when the tier has none (8.3 rule). */
+export function hargaUntuk(b: BarisKatalog, t: TingkatHarga): { harga: number | null; standar: boolean } {
+  const h = t === "tukang" ? b.hargaTukang : t === "langganan" ? b.hargaLangganan : b.hargaStandar;
+  if (h !== null) return { harga: h, standar: false };
+  return { harga: b.hargaStandar, standar: t !== "standar" };
+}
+
+/** The quantity rule of 2.1 rule 7 (per item since rev 3.4), checked before sending (8.5.5). */
+export function periksaQty(qty: string, satuan: Pick<BarisKatalog, "isi" | "qtyPecahanBoleh">): "QTY_TIDAK_VALID" | "QTY_HARUS_BULAT" | "QTY_PECAHAN_TIDAK_VALID" | null {
+  let q: bigint;
+  let isi: bigint;
+  try {
+    q = qtyMilli(qty);
+    isi = qtyMilli(satuan.isi);
+  } catch {
+    return "QTY_TIDAK_VALID";
+  }
+  if (!satuan.qtyPecahanBoleh && (q % 1000n !== 0n || (q * isi) % 1_000_000n !== 0n)) return "QTY_HARUS_BULAT";
+  if (q % 100n !== 0n) return "QTY_PECAHAN_TIDAK_VALID";
+  return null;
+}
+
+/** Add a quantity to the cart; the same item and unit adds to that line (12.5 #8). */
+export function tambahBaris(baris: readonly BarisKeranjang[], b: Omit<BarisKeranjang, "hargaManual">): BarisKeranjang[] {
+  const i = baris.findIndex((x) => x.satuanJualId === b.satuanJualId && !x.hargaManual);
+  if (i < 0) return [...baris, { ...b, hargaManual: null }];
+  const lama = baris[i]!;
+  const jumlah = qtyMilli(lama.qty) + qtyMilli(b.qty);
+  const teks = `${jumlah / 1000n}${jumlah % 1000n ? "." + (jumlah % 1000n).toString().padStart(3, "0").replace(/0+$/, "") : ""}`;
+  return baris.map((x, j) => (j === i ? { ...x, qty: teks } : x));
+}
+
+// The total does not depend on the tax settings (prices include PPN: total = subtotal − diskon + ongkir),
+// so the cart computes it with a neutral non-PKP setting; the database splits the PPN.
+const PAJAK_NETRAL = { pkp: false, aturan_pembulatan: "urutan_coretax", tarif_ppn_bp: 0, dpp_pembilang: 1, dpp_penyebut: 1, dasar_ppn_faktur: "per_baris", dasar_ppn_eceran: "total" } as const;
+
+export interface Hitungan {
+  subtotal: number;
+  total: number;
+  /** price per cart line, as sent in total_tampil's computation */
+  harga: { harga: number; standar: boolean }[];
+  galat: string | null;
+}
+
+export function hitungKeranjang(k: Keranjang, satuan: (id: string) => BarisKatalog | null): Hitungan {
+  const t = tingkatDipakai(k);
+  const harga = k.baris.map((b) => {
+    if (b.hargaManual) return { harga: b.hargaManual.harga, standar: false };
+    const s = satuan(b.satuanJualId);
+    const h = s ? hargaUntuk(s, t) : { harga: null, standar: false };
+    return { harga: h.harga ?? 0, standar: h.standar };
+  });
+  if (k.baris.length === 0) return { subtotal: 0, total: 0, harga, galat: null };
+  try {
+    const h = hitungNota({ pajak: PAJAK_NETRAL, jenis_nota: "eceran", baris: k.baris.map((b, i) => ({ qty: b.qty, harga_satuan: harga[i]!.harga })), diskon: k.diskon, ongkir: k.ongkir });
+    return { subtotal: h.subtotal, total: h.total, harga, galat: null };
+  } catch (e) {
+    const sub = k.baris.reduce((a, b, i) => a + Number((qtyMilli(b.qty) * BigInt(harga[i]!.harga) + 500n) / 1000n), 0);
+    return { subtotal: sub, total: Math.max(0, sub - k.diskon + k.ongkir), harga, galat: e instanceof GalatHitung ? e.kode : "MUATAN_TIDAK_VALID" };
+  }
+}
+
+export interface Perlu {
+  diskon: boolean;
+  ongkir: boolean;
+  tingkat: boolean;
+  tempo: "TEMPO_PERLU_PELANGGAN" | "TEMPO_TIDAK_DIIZINKAN" | "TEMPO_JATUH_TEMPO" | "TEMPO_LEWAT_LIMIT" | null;
+  hargaManual: number[];
+}
+
+/** What needs an approval before sending ("perlu persetujuan", SiapaSaya limits, 8.2). */
+export function periksaPersetujuan(k: Keranjang, toko: Toko, h: Hitungan, satuan: (id: string) => BarisKatalog | null): Perlu {
+  const diskon = k.diskon > 0 && k.diskon > toko.batasDiskonBebas && BigInt(k.diskon) * 100n > BigInt(toko.batasDiskonBebasPersen) * BigInt(h.subtotal);
+  const ongkir = k.ongkir > toko.batasOngkirBebas;
+  let tingkat = false;
+  if (k.tingkat && k.tingkat !== tingkatSendiri(k)) {
+    tingkat = k.baris.some((b) => {
+      const s = satuan(b.satuanJualId);
+      if (!s || b.hargaManual) return false;
+      return (hargaUntuk(s, k.tingkat!).harga ?? 0) < (hargaUntuk(s, tingkatSendiri(k)).harga ?? 0);
+    });
+  }
+  let tempo: Perlu["tempo"] = null;
+  if (k.metode === "tempo") {
+    const p = k.pelanggan;
+    if (!p) tempo = "TEMPO_PERLU_PELANGGAN";
+    else if (!p.tempoAktif) tempo = "TEMPO_TIDAK_DIIZINKAN";
+    else if (p.saldoLewat > 0) tempo = "TEMPO_JATUH_TEMPO";
+    else if (p.saldoTempo + h.total > (p.limitTempo ?? 0)) tempo = "TEMPO_LEWAT_LIMIT";
+  }
+  const hargaManual = k.baris.map((b, i) => (b.hargaManual && !b.hargaManual.persetujuanId ? i : -1)).filter((i) => i >= 0);
+  return {
+    diskon: diskon && !k.persetujuanDiskonId, ongkir: ongkir && !k.persetujuanOngkirId, tingkat: tingkat && !k.persetujuanTingkatId,
+    tempo: tempo && tempo !== "TEMPO_PERLU_PELANGGAN" && k.persetujuanTempoId ? null : tempo, hargaManual,
+  };
+}
+
+/** The simpan_nota payload (5.1) of the cart. */
+export function muatanNota(k: Keranjang, h: Hitungan, opsi: { mintaCetak: boolean; perangkat: string | null }): IsiNotaT & { versi: 1 } {
+  const tunai = k.metode === "tunai";
+  return {
+    versi: 1,
+    jenis_nota: k.jenisNota,
+    pelanggan_id: k.pelanggan?.pelangganId ?? null,
+    tingkat_harga: k.tingkat,
+    persetujuan_tingkat_id: k.persetujuanTingkatId,
+    baris: k.baris.map((b) => ({
+      barang_id: b.barangId, satuan_jual_id: b.satuanJualId, qty: b.qty,
+      harga_manual: b.hargaManual ? { harga: b.hargaManual.harga, persetujuan_id: b.hargaManual.persetujuanId } : null,
+    })),
+    diskon_nota: k.diskon > 0 ? { jumlah: k.diskon, persetujuan_id: k.persetujuanDiskonId } : null,
+    ongkir: k.ongkir,
+    persetujuan_ongkir_id: k.ongkir > 0 ? k.persetujuanOngkirId : null,
+    pembayaran: [{
+      metode: k.metode, jumlah: h.total,
+      uang_diterima: tunai ? (k.uangDiterima ?? h.total) : null,
+      referensi: k.metode === "transfer" ? (k.referensi.trim() || null) : null,
+    }],
+    persetujuan_tempo_id: k.metode === "tempo" ? k.persetujuanTempoId : null,
+    komisi: null,
+    total_tampil: h.total,
+    minta_cetak: opsi.mintaCetak,
+    salinan: null,
+    perangkat: opsi.perangkat,
+    catatan: k.catatan.trim() || null,
+  };
+}
+
+/** A held cart (tahan_nota's keranjang) back into the screen's cart; prices are re-read from the copy. */
+export function dariMuatan(m: Record<string, unknown>, kunci: string, toko: string): Keranjang {
+  const k = keranjangKosong(kunci);
+  const baris = (Array.isArray(m.baris) ? m.baris : []) as Record<string, unknown>[];
+  k.baris = baris.map((b) => ({
+    barangId: String(b.barang_id), satuanJualId: String(b.satuan_jual_id), qty: String(b.qty),
+    tokoId: toko, hargaManual: null,
+  }));
+  k.jenisNota = m.jenis_nota === "faktur_pajak" ? "faktur_pajak" : "eceran";
+  k.tingkat = (m.tingkat_harga as TingkatHarga | null) ?? null;
+  const d = m.diskon_nota as { jumlah?: number } | null;
+  k.diskon = d?.jumlah ?? 0;
+  k.ongkir = typeof m.ongkir === "number" ? m.ongkir : 0;
+  const p = (Array.isArray(m.pembayaran) ? m.pembayaran[0] : null) as { metode?: Metode } | null;
+  k.metode = p?.metode ?? "tunai";
+  k.catatan = typeof m.catatan === "string" ? m.catatan : "";
+  return k;
+}

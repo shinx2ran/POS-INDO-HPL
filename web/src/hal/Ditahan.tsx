@@ -1,0 +1,63 @@
+// Nota ditahan (held carts): a cart put aside at the counter. "Lanjutkan" puts it back into Kasir (a new
+// key; prices are the catalogue's of now), "Buang" drops it. A held cart is not a sale and has no number.
+import type { Jawaban } from "@pos/kontrak";
+import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router";
+import type { NotaDitahan } from "../data/jenis.ts";
+import { kunciBaru } from "../data/kirim.ts";
+import { waktuTampil } from "../data/waktu.ts";
+import { useBaca, useKirim } from "../komponen/kirim.ts";
+import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
+import { useApp } from "../konteks.tsx";
+
+export function Ditahan() {
+  const { adapter, tokoAktif } = useApp();
+  const baca = useBaca();
+  const kirim = useKirim();
+  const navigate = useNavigate();
+  const toko = tokoAktif?.toko.id ?? null;
+  const [daftar, setDaftar] = useState<NotaDitahan[] | null>(null);
+  const [pesan, setPesan] = useState<string | null>(null);
+  const [tolak, setTolak] = useState<Jawaban | null>(null);
+
+  const muat = useCallback(async () => {
+    if (!toko) return;
+    const h = await baca(() => adapter.notaDitahan(toko));
+    if (h.ok) setDaftar(h.nilai);
+    else setPesan(h.pesan);
+  }, [adapter, baca, toko]);
+  useEffect(() => { void muat(); }, [muat]);
+
+  const ubah = async (d: NotaDitahan, status: "dilanjutkan" | "dibuang") => {
+    if (!toko) return;
+    setTolak(null);
+    const h = await kirim<{ nota_ditahan: { keranjang?: Record<string, unknown> } }>("lanjutkan_nota_ditahan", toko, kunciBaru(), { versi: 1, nota_ditahan_id: d.id, status });
+    if (h.jenis === "jawaban" && h.jawaban.ok) {
+      if (status === "dilanjutkan") navigate("/kasir", { state: { keranjang: h.jawaban.data?.nota_ditahan.keranjang ?? d.muatan, toko } });
+      else void muat();
+    } else if (h.jenis === "jawaban") setTolak(h.jawaban);
+    else setPesan("Tidak ada koneksi");
+  };
+
+  if (!toko) return null;
+  return (
+    <div className="max-w-3xl">
+      <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Nota ditahan</Judul>
+      {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
+      <PesanTolak jawaban={tolak} />
+      {daftar?.length === 0 ? <p className="text-slate-400">Tidak ada nota ditahan</p> : null}
+      <ul className="flex flex-col gap-2">
+        {daftar?.map((d) => (
+          <li key={d.id} className="flex items-center gap-2 rounded bg-white p-3">
+            <div className="flex-1">
+              <div className="font-semibold">{d.namaTahan}</div>
+              <div className="text-xs text-slate-500">{waktuTampil(d.dibuatPada)} · {((d.muatan.baris as unknown[]) ?? []).length} baris</div>
+            </div>
+            <Tombol onClick={() => ubah(d, "dilanjutkan")}>Lanjutkan</Tombol>
+            <Tombol varian="kedua" onClick={() => ubah(d, "dibuang")}>Buang</Tombol>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

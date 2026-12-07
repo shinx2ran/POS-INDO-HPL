@@ -59,3 +59,230 @@ export interface DataImporPelanggan {
     peringatan: CatatanImpor[];
   };
 }
+
+// ---- Selling (cashier core) answers. Money is a JSON number of whole rupiah; quantities are strings with
+// three decimals ("2.500"), as the SQL writes them with numeric(14,3)::text; instants are _iso strings.
+
+/** One payment row printed on a nota (5.4): the rows saved with it, 'pada_nota' and 'pindahan'. */
+export interface PembayaranNota {
+  id: string;
+  jenis: "pada_nota" | "pindahan" | string;
+  metode: string;
+  jumlah: number;
+  uang_diterima: number | null;
+  kembalian: number | null;
+  referensi: string | null;
+  nota_asal_id: string | null;
+}
+
+/** One line of a nota (5.4). */
+export interface BarisNotaLengkap {
+  no_baris: number;
+  jenis_baris: "barang" | "ongkir" | string;
+  barang_id: string | null;
+  satuan_jual_id: string | null;
+  kode_barang: string | null;
+  nama_barang: string;
+  satuan: string | null;
+  isi: string | null;
+  qty: string;
+  harga_satuan: number;
+  sumber_harga: string;
+  tingkat_dipakai: string | null;
+  bruto: number;
+  diskon_bagian: number;
+  jumlah: number;
+  harga_jual: number;
+  dpp_nilai_lain: number;
+  ppn: number;
+  pembulatan: number;
+}
+
+/** The whole saved nota, as _nota_json builds it (5.4) and notaDariBaca rebuilds it from NotaById. */
+export interface NotaLengkap {
+  id: string;
+  nomor: string;
+  tanggal: string;
+  waktu: string;
+  toko_id: string;
+  asal: string;
+  jenis_nota: "eceran" | "faktur_pajak" | string;
+  kode_transaksi: string;
+  nomor_kertas: string | null;
+  tanggal_dimasukkan: string | null;
+  mengganti_nota_id: string | null;
+  kasir_uid: string;
+  kasir_nama: string;
+  toko: { nama_nota: string; alamat: string | null; npwp: string | null; telepon: string | null; rekening_bank: string | null; pkp: boolean };
+  pelanggan_id: string;
+  pembeli: { nama: string; alamat: string | null; jenis_identitas: string | null; nomor_identitas: string | null };
+  tingkat_harga: string;
+  subtotal: number;
+  diskon: number;
+  ongkir: number;
+  total: number;
+  harga_jual: number;
+  dpp_nilai_lain: number;
+  ppn: number;
+  pembulatan: number;
+  jatuh_tempo: string | null;
+  pembayaran: PembayaranNota[];
+  komisi: { penerima_id: string; jumlah: number } | null;
+  baris: BarisNotaLengkap[];
+}
+
+/** data of simpan_nota (5.4). */
+export interface DataSimpanNota {
+  nota: NotaLengkap;
+  antrian_cetak_id: string | null;
+}
+
+/** A row of antrian_cetak as the print actions answer it (minta_cetak, tandai_cetak). */
+export interface AntrianCetakBaris {
+  id: string;
+  toko_id: string;
+  jenis_dokumen: "nota" | "kwitansi" | "ringkasan_kas" | "daftar_harga" | string;
+  nota_id: string | null;
+  pembayaran_id: string | null;
+  sesi_kas_id: string | null;
+  salinan: number;
+  cetak_ulang: boolean;
+  diminta_oleh: string;
+  diminta_pada: string;
+  perangkat: string | null;
+  status: "menunggu" | "dicetak" | "dibatalkan" | string;
+  dicetak_pada: string | null;
+  dicetak_oleh: string | null;
+}
+export interface DataAntrianCetak {
+  antrian_cetak: AntrianCetakBaris;
+}
+
+/** A row of mutasi_uang as the cash actions answer it. */
+export interface MutasiUangBaris {
+  id: string;
+  toko_id: string;
+  tempat: "laci" | "rekening" | string;
+  sesi_kas_id: string | null;
+  jenis: string;
+  jumlah: number;
+  tanggal: string;
+  waktu: string;
+  nota_id: string | null;
+  pembayaran_id: string | null;
+  piutang_awal_id: string | null;
+  pembayaran_supplier_id: string | null;
+  persetujuan_id: string | null;
+  catatan: string | null;
+  utang_supplier_lama: boolean;
+  retur_toqoo: boolean;
+  dibuat_oleh: string;
+  permintaan_aksi_id: string | null;
+  dibuat_pada: string;
+}
+/** data of catat_kas_masuk. */
+export interface DataCatatKasMasuk {
+  mutasi_uang: { id: string; jumlah: number };
+}
+/** data of catat_kas_keluar (jumlah is negative: money leaves). */
+export interface DataCatatKasKeluar {
+  mutasi_uang: MutasiUangBaris;
+}
+/** data of setor_bank: the drawer row (−) and the bank-account row (+). */
+export interface DataSetorBank {
+  mutasi_uang: [MutasiUangBaris, MutasiUangBaris];
+}
+
+/** The closing summary of a drawer session (4.5 tutup_sesi_kas), printed as 'ringkasan_kas'. */
+export interface RingkasanSesi {
+  /** signed sum of the session's drawer rows per jenis */
+  per_jenis: Record<string, number>;
+  jumlah_nota: number;
+  total_penjualan: number;
+  diskon: { nomor: string; jumlah: number; persetujuan_id: string | null }[];
+  ongkir_disetujui: { nomor: string; ongkir: number; persetujuan_id: string }[];
+  persetujuan: { id: string; jenis_aksi: string; nomor: string | null; nilai_banding: number | null; diminta_oleh: string;
+    diputuskan_oleh: string; keputusan: string; cara: string; catatan: string | null; sendiri: boolean }[];
+  kas_keluar: { jenis: string; jumlah: number; catatan: string | null; dibuat_oleh: string; persetujuan_id: string | null;
+    utang_supplier_lama: boolean }[];
+  bayar_supplier: { supplier_nama: string; jumlah: number; referensi: string | null; dibuat_oleh: string }[];
+  koreksi_batal: { nomor: string; jenis: string; nota_pengganti: string | null; alasan: string | null }[];
+  tempo_hari_ini: { nomor: string; pembeli_nama: string; jumlah: number; jatuh_tempo: string }[];
+  retur_toqoo: { tabel: string; id: string; jumlah_atau_qty: string | number; catatan: string | null }[];
+}
+/** data of tutup_sesi_kas. */
+export interface DataTutupSesiKas {
+  sesi_kas: Record<string, unknown> & { id: string; uang_seharusnya: number; uang_dihitung: number; selisih: number };
+  ringkasan: RingkasanSesi;
+  antrian_cetak_id: string | null;
+}
+
+/** The data of a tempo-payment receipt (kwitansi), built by _kwitansi_json from snapshot columns. */
+export interface Kwitansi {
+  pembayaran_id: string;
+  toko_id: string;
+  tanggal: string;
+  waktu: string;
+  kasir_uid: string;
+  kasir_nama: string;
+  metode: string;
+  jumlah: number;
+  uang_diterima: number | null;
+  kembalian: number | null;
+  referensi: string | null;
+  nota_id: string | null;
+  piutang_awal_id: string | null;
+  /** the nota's number, or the Piutang awal row's own number */
+  nomor: string;
+  tanggal_dokumen: string;
+  jatuh_tempo: string | null;
+  pelanggan_id: string;
+  pembeli_nama: string;
+  /** from the nota's snapshot; for Piutang awal, the store row at print time */
+  toko: { nama_nota: string; alamat: string | null; npwp: string | null; telepon: string | null; rekening_bank: string | null };
+  /** what the bill was at the start (the nota's tempo part, or the Piutang awal amount) */
+  tagihan: number;
+  sisa_sebelum: number;
+  sisa_sesudah: number;
+}
+/** data of terima_pembayaran_tempo. */
+export interface DataTerimaPembayaranTempo {
+  pembayaran: { id: string; sisa_sesudah: number };
+  kwitansi: Kwitansi;
+  antrian_cetak_id: string | null;
+}
+
+// Part 2 of the cashier core (4.5): held notas, approvals, Koreksi and Batalkan.
+
+export interface DataTahanNota {
+  nota_ditahan: { id: string };
+}
+
+export interface DataLanjutkanNotaDitahan {
+  nota_ditahan: { id: string; status: "dilanjutkan" | "dibuang"; nama_tahan: string; keranjang: Record<string, unknown> };
+}
+
+export interface DataMintaPersetujuan {
+  permintaan_persetujuan: { id: string; jenis_aksi: string; kedaluwarsa_pada: string; nilai_banding: number; nilai_selisih: number | null };
+}
+
+export interface DataPutuskanPersetujuan {
+  putusan: { id: string; permintaan_id: string; keputusan: "disetujui" | "ditolak"; sendiri: boolean };
+}
+
+export interface DataKoreksiNota {
+  nota_lama: { id: string; nomor: string };
+  nota_baru: NotaLengkap;
+  antrian_cetak_id: string | null;
+  /** the money of the old nota carried to the new one (no money moves), null when nothing was paid */
+  pindahan: { jumlah: number; pembayaran_id: string } | null;
+  /** tambah: a pada_nota row on the new nota; kembali: a pengembalian row on the old nota; nol: none */
+  selisih: { arah: "tambah" | "kembali" | "nol"; jumlah: number; pembayaran_id: string | null };
+  tugas_coretax: boolean;
+}
+
+export interface DataBatalkanNota {
+  nota: { id: string; nomor: string; status: "dibatalkan" };
+  pengembalian: { jumlah: number; pembayaran_id: string; metode: "tunai" | "transfer" } | null;
+  tugas_coretax: boolean;
+}

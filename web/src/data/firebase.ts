@@ -1,0 +1,341 @@
+// The Firebase adapter: Firebase Auth (email and password, Lupa sandi), the SQL Connect operations of
+// dataconnect/connector (connector "kasir", service "pos"), and the functions aksiPos (route C) and
+// pinPos (PIN and approvals, 7.4).
+// [Builder decision] Operations are called by name through `queryRef` / `mutationRef` (what the
+// generated SDK does inside), not through the generated SDK's typed functions. Reason: the read
+// operations of 8.2 are being written in parallel, and a name call lets this layer build and be tested
+// now; connector.yaml generates the SDK into web/sdk for when the operations settle. The answer of
+// each read is taken from its data field named in 8.2 (e.g. `vKatalogs`), or else the first list field
+// that is not one of the membership checks (`anggota`, `wewenang`, `laporan`).
+import type { Jawaban } from "@pos/kontrak";
+import { normalUuid } from "@pos/kontrak";
+import { type FirebaseApp, initializeApp } from "firebase/app";
+import {
+  type Auth,
+  connectAuthEmulator,
+  getAuth,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut,
+} from "firebase/auth";
+import {
+  connectDataConnectEmulator,
+  type DataConnect,
+  executeMutation,
+  executeQuery,
+  getDataConnect,
+  mutationRef,
+  queryRef,
+} from "firebase/data-connect";
+import { connectFunctionsEmulator, type Functions, getFunctions, httpsCallable } from "firebase/functions";
+import { type Adapter, GalatMasuk, GalatTransport, type MasukanPutusan, type PenggunaAuth } from "./adapter.ts";
+import { notaDariBaca } from "./cetak.ts";
+import type {
+  AntrianCetak,
+  BarisKatalog,
+  BarisRiwayat,
+  Galat,
+  KeadaanLaci,
+  NotaDitahan,
+  PelangganToko,
+  Penyetuju,
+  Persetujuan,
+  Saya,
+  SesiKas,
+  SlipAksi,
+  Tagihan,
+} from "./jenis.ts";
+
+type R = Record<string, unknown>;
+
+export type Rute = "A" | "A_DML" | "B" | "C";
+
+export interface KonfigFirebase {
+  apiKey: string;
+  authDomain?: string;
+  projectId: string;
+  appId?: string;
+  /** 7.5: from the build config; B is preferred */
+  rute: Rute;
+  /** connect to the local emulators (firebase.json ports) */
+  emulator: boolean;
+}
+
+export function konfigDariEnv(env: Record<string, string | undefined>): KonfigFirebase {
+  const rute = (env.VITE_RUTE ?? "B") as Rute;
+  return {
+    apiKey: env.VITE_FIREBASE_API_KEY ?? "demo-kunci",
+    authDomain: env.VITE_FIREBASE_AUTH_DOMAIN,
+    projectId: env.VITE_FIREBASE_PROJECT_ID ?? "demo-pos",
+    appId: env.VITE_FIREBASE_APP_ID,
+    rute: ["A", "A_DML", "B", "C"].includes(rute) ? rute : "B",
+    emulator: env.VITE_EMULATOR === "1",
+  };
+}
+
+const u = (v: unknown): string => String(normalUuid(v));
+const uN = (v: unknown): string | null => (v === null || v === undefined ? null : u(v));
+const n = (v: unknown): number => (v === null || v === undefined ? 0 : typeof v === "string" ? Number(v) : (v as number));
+const nN = (v: unknown): number | null => (v === null || v === undefined ? null : n(v));
+const s = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
+const PEMERIKSA = new Set(["anggota", "wewenang", "laporan", "pembeli", "pajak"]);
+
+/** The list a read answered with: `data[nama]`, or the first array field that is not a membership check. */
+export function ambilDaftar(data: unknown, nama: string): R[] {
+  const d = (data ?? {}) as R;
+  if (Array.isArray(d[nama])) return d[nama] as R[];
+  for (const [k, v] of Object.entries(d)) if (!PEMERIKSA.has(k) && Array.isArray(v)) return v as R[];
+  return [];
+}
+
+/** Map a thrown SDK error to GalatTransport (status 401/403 means "Masuk ulang", 6.3 rule 5). */
+export function keGalatTransport(e: unknown): GalatTransport {
+  if (e instanceof GalatTransport) return e;
+  const o = (e ?? {}) as { code?: string; message?: string; status?: number; customData?: { status?: number } };
+  const kode = String(o.code ?? "other").replace(/^functions\//, "");
+  const status = o.status ?? o.customData?.status ?? (kode === "unauthorized" || kode === "unauthenticated" ? 401 : kode === "permission-denied" ? 403 : null);
+  // A membership @check failure is a read refusal, not a sign-in problem: keep it 403 but say so.
+  return new GalatTransport(o.message ?? String(e), kode, status);
+}
+
+const keKatalog = (r: R): BarisKatalog => ({
+  barangId: u(r.barangId), satuanJualId: u(r.satuanJualId), kode: String(r.kode), nama: String(r.nama), kategori: s(r.kategori),
+  satuanDasar: String(r.satuanDasar ?? ""), tebalMm: s(r.tebalMm), ukuranLembar: s(r.ukuranLembar), satuan: String(r.satuan ?? ""),
+  isi: String(r.isi ?? "1"), urutan: n(r.urutan), aktif: r.aktif === true, hargaStandar: nN(r.hargaStandar), hargaTukang: nN(r.hargaTukang),
+  hargaLangganan: nN(r.hargaLangganan), stokDasar: String(r.stokDasar ?? "0"), stokMinimum: s(r.stokMinimum), qtyPecahanBoleh: r.qtyPecahanBoleh === true,
+  kodeToqoo: s(r.kodeToqoo), namaToqoo: s(r.namaToqoo), diubahTerakhir: String(r.diubahTerakhir ?? ""),
+});
+
+const kePelanggan = (r: R, toko: string): PelangganToko => ({
+  tokoId: u(r.tokoId ?? toko), pelangganId: u(r.pelangganId), kode: String(r.kode), nama: String(r.nama), telepon: s(r.telepon), alamat: s(r.alamat),
+  jenis: s(r.jenis), orangBadan: s(r.orangBadan), jenisIdentitas: s(r.jenisIdentitas), identitasAkhir: s(r.identitasAkhir),
+  identitasLengkap: r.identitasLengkap === true, jenisNotaBiasa: r.jenisNotaBiasa === "faktur_pajak" ? "faktur_pajak" : "eceran",
+  terimaKomisi: r.terimaKomisi === true, catatanKasir: s(r.catatanKasir), aktif: r.aktif !== false,
+  tingkatHarga: (s(r.tingkatHarga) as PelangganToko["tingkatHarga"]) ?? null, tempoAktif: r.tempoAktif === true, limitTempo: nN(r.limitTempo),
+  lamaTempoHari: nN(r.lamaTempoHari), saldoTempo: n(r.saldoTempo), saldoLewat: n(r.saldoLewat),
+});
+
+const keRiwayat = (r: R, toko: string): BarisRiwayat => ({
+  tokoId: u(r.tokoId ?? toko), notaId: u(r.notaId), nomor: String(r.nomor), tanggal: String(r.tanggal), hariIni: r.hariIni === true, waktu: String(r.waktu),
+  asal: String(r.asal), jenisNota: String(r.jenisNota), pelangganId: u(r.pelangganId), pembeliNama: String(r.pembeliNama), kasirUid: String(r.kasirUid),
+  kasirNama: String(r.kasirNama), total: n(r.total), ppn: n(r.ppn), metode: String(r.metode ?? ""), status: (r.status as BarisRiwayat["status"]) ?? "aktif",
+  notaPenggantiId: uN(r.notaPenggantiId), sisaTempo: n(r.sisaTempo), kunciPerangkat: uN(r.kunciPerangkat),
+});
+
+const keSesi = (r: R, toko: string): SesiKas => ({
+  tokoId: u(r.tokoId ?? toko), sesiKasId: u(r.sesiKasId), tanggal: String(r.tanggal), terbuka: r.terbuka === true, dibukaOleh: String(r.dibukaOleh ?? ""),
+  dibukaPada: String(r.dibukaPada ?? ""), modalAwal: n(r.modalAwal), uangSeharusnya: n(r.uangSeharusnya), penjualanTunai: n(r.penjualanTunai),
+  pelunasan: n(r.pelunasan), kasMasuk: n(r.kasMasuk), kasKeluar: n(r.kasKeluar), setorBank: n(r.setorBank), ditutupPada: s(r.ditutupPada),
+  ditutupOleh: s(r.ditutupOleh), uangDihitung: nN(r.uangDihitung), selisih: nN(r.selisih),
+});
+
+export class AdapterFirebase implements Adapter {
+  readonly jenis = "firebase" as const;
+  private readonly app: FirebaseApp;
+  private readonly auth: Auth;
+  private readonly dc: DataConnect;
+  private readonly fungsi: Functions;
+  private readonly rute: Rute;
+
+  constructor(k: KonfigFirebase) {
+    this.app = initializeApp({ apiKey: k.apiKey, authDomain: k.authDomain, projectId: k.projectId, appId: k.appId });
+    this.auth = getAuth(this.app);
+    this.dc = getDataConnect(this.app, { location: "asia-southeast2", service: "pos", connector: "kasir" });
+    this.fungsi = getFunctions(this.app, "asia-southeast2");
+    this.rute = k.rute;
+    if (k.emulator) {
+      connectAuthEmulator(this.auth, "http://127.0.0.1:9099", { disableWarnings: true });
+      connectDataConnectEmulator(this.dc, "127.0.0.1", 9399);
+      connectFunctionsEmulator(this.fungsi, "127.0.0.1", 5001);
+    }
+  }
+
+  private async baca(nama: string, vars?: R): Promise<R> {
+    try {
+      // Always from the server: the SDK's cache would answer a repeated read (the drawer, Riwayat,
+      // the print list) with old data.
+      const r = await executeQuery(queryRef<R, R | undefined>(this.dc, nama, vars), { fetchPolicy: "SERVER_ONLY" });
+      return (r.data ?? {}) as R;
+    } catch (e) {
+      throw keGalatTransport(e);
+    }
+  }
+
+  // ---- sign-in (7.1) ----
+  pantauMasuk(cb: (u: PenggunaAuth | null) => void): () => void {
+    return onAuthStateChanged(this.auth, (p) => cb(p ? { uid: p.uid, email: p.email } : null));
+  }
+  async masuk(email: string, sandi: string): Promise<void> {
+    try {
+      await signInWithEmailAndPassword(this.auth, email.trim(), sandi);
+    } catch (e) {
+      const kode = String((e as { code?: string }).code ?? "");
+      if (kode === "auth/network-request-failed") throw new GalatMasuk("TIDAK_ADA_KONEKSI", "Tidak ada koneksi");
+      if (kode === "auth/too-many-requests") throw new GalatMasuk("TERLALU_SERING", "Terlalu sering mencoba, tunggu sebentar");
+      if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found", "auth/invalid-email", "auth/user-disabled"].includes(kode)) {
+        throw new GalatMasuk("SANDI_SALAH", "Email atau sandi salah");
+      }
+      throw new GalatMasuk("LAIN", "Gagal masuk, coba lagi");
+    }
+  }
+  async lupaSandi(email: string): Promise<void> {
+    try {
+      await sendPasswordResetEmail(this.auth, email.trim());
+    } catch (e) {
+      const kode = String((e as { code?: string }).code ?? "");
+      if (kode === "auth/network-request-failed") throw new GalatMasuk("TIDAK_ADA_KONEKSI", "Tidak ada koneksi");
+      // Any other answer (an unknown address included) is not shown: the screen says the same either way (7.1).
+    }
+  }
+  async keluar(): Promise<void> {
+    await signOut(this.auth);
+  }
+
+  // ---- reads (8.2) ----
+  async siapaSaya(): Promise<Saya | null> {
+    const d = await this.baca("SiapaSaya");
+    const p = d.pengguna as R | null;
+    if (!p) return null;
+    return {
+      uid: String(p.uid), nama: String(p.nama), aktif: p.aktif === true,
+      keanggotaan: ((p.keanggotaanTokos_on_pengguna as R[]) ?? []).map((k) => {
+        const t = k.toko as R;
+        return {
+          peran: k.peran as Saya["keanggotaan"][number]["peran"],
+          toko: {
+            id: u(t.id), kode: String(t.kode), nama: String(t.nama), namaNota: String(t.namaNota), mulaiJual: String(t.mulaiJual),
+            salinanCetak: n(t.salinanCetak), kunciLayarMenit: n(t.kunciLayarMenit), stokMinus: t.stokMinus === "blokir" ? "blokir" : "peringatan",
+            transferAktif: t.transferAktif === true, tempoAktif: t.tempoAktif === true, laporanPemilikSaja: t.laporanPemilikSaja === true,
+            batasDiskonBebas: n(t.batasDiskonBebas), batasDiskonBebasPersen: n(t.batasDiskonBebasPersen), batasOngkirBebas: n(t.batasOngkirBebas),
+            ongkirCepat: n(t.ongkirCepat), aktif: t.aktif === true,
+          },
+        };
+      }),
+    };
+  }
+  async katalogKasir(toko: string, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("KatalogKasir", { toko, batas, lewati }), "vKatalogs").map(keKatalog);
+  }
+  async katalogKasirSejak(toko: string, sejak: string, batas: number) {
+    return ambilDaftar(await this.baca("KatalogKasirSejak", { toko, sejak, batas }), "vKatalogs").map(keKatalog);
+  }
+  async daftarPelanggan(toko: string, cari: string, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("DaftarPelanggan", { toko, cari, batas, lewati }), "vPelangganTokos").map((r) => kePelanggan(r, toko));
+  }
+  async notaById(toko: string, id: string) {
+    const r = ambilDaftar(await this.baca("NotaById", { toko, id }), "notas")[0];
+    return r ? notaDariBaca(r) : null;
+  }
+  async notaByKunci(toko: string, kunci: string) {
+    return ambilDaftar(await this.baca("NotaByKunci", { toko, kunci }), "notas").map(notaDariBaca);
+  }
+  async notaByNomor(toko: string, nomor: string) {
+    const r = ambilDaftar(await this.baca("NotaByNomor", { toko, nomor }), "notas")[0];
+    return r ? notaDariBaca(r) : null;
+  }
+  async riwayat(toko: string, dari: string, sampai: string, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("Riwayat", { toko, dari, sampai, batas, lewati }), "vRiwayatNotas").map((r) => keRiwayat(r, toko));
+  }
+  async riwayatHariIni(toko: string, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("RiwayatHariIni", { toko, batas, lewati }), "vRiwayatNotas").map((r) => keRiwayat(r, toko));
+  }
+  async tagihanPelanggan(toko: string, pelanggan: string): Promise<Tagihan[]> {
+    return ambilDaftar(await this.baca("TagihanPelanggan", { toko, pelanggan }), "vTagihanTerbukas").map((r) => ({
+      tokoId: u(r.tokoId ?? toko), pelangganId: u(r.pelangganId ?? pelanggan), jenis: r.jenis === "piutang_awal" ? "piutang_awal" : "nota", notaId: uN(r.notaId),
+      piutangAwalId: uN(r.piutangAwalId), nomor: String(r.nomor), tanggal: String(r.tanggal), jatuhTempo: s(r.jatuhTempo),
+      jumlahAwal: n(r.jumlahAwal), sisa: n(r.sisa), lewat: r.lewat === true,
+    }));
+  }
+  async sesiKasAktif(toko: string): Promise<KeadaanLaci> {
+    const d = await this.baca("SesiKasAktif", { toko });
+    const sesi = ((d.vSesiKases as R[] | undefined) ?? [])[0];
+    return {
+      sesi: sesi ? keSesi(sesi, toko) : null,
+      mutasi: ((d.mutasiUangs as R[] | undefined) ?? []).map((m) => ({
+        jenis: String(m.jenis), jumlah: n(m.jumlah), catatan: s(m.catatan), waktu: String(m.waktu), dibuatOleh: String(m.dibuatOleh ?? ""),
+      })),
+    };
+  }
+  async antrianCetak(toko: string): Promise<AntrianCetak[]> {
+    return ambilDaftar(await this.baca("AntrianCetak", { toko }), "antrianCetaks").map((r) => {
+      const p = r.pembayaran as R | null;
+      return {
+        id: u(r.id), jenisDokumen: r.jenisDokumen as AntrianCetak["jenisDokumen"], salinan: n(r.salinan) || 1, cetakUlang: r.cetakUlang === true,
+        perangkat: s(r.perangkat), dimintaPada: String(r.dimintaPada), nota: r.nota ? notaDariBaca(r.nota as R) : null,
+        pembayaran: p ? {
+          id: u(p.id), jenis: String(p.jenis), metode: String(p.metode), jumlah: n(p.jumlah), uangDiterima: nN(p.uangDiterima),
+          kembalian: nN(p.kembalian), referensi: s(p.referensi), tanggal: String(p.tanggal), waktu: String(p.waktu), kasirNama: String(p.kasirNama ?? ""),
+          notaNomor: s((p.nota as R | null)?.nomor), piutangNomor: s((p.piutangAwal as R | null)?.nomorAsal),
+          pelangganNama: s(((p.nota as R | null)?.pembeliNama) ?? ((p.piutangAwal as R | null)?.pelanggan as R | null)?.nama),
+          sisaSesudah: null, tokoNamaNota: String((p.toko as R | null)?.namaNota ?? ""),
+        } : null,
+        sesiKasId: uN(r.sesiKasId ?? (r.sesiKas as R | null)?.id),
+      };
+    });
+  }
+  async persetujuanMenunggu(toko: string): Promise<Persetujuan[]> {
+    return ambilDaftar(await this.baca("PersetujuanMenunggu", { toko }), "vPersetujuanMenunggus").map((r) => ({
+      id: u(r.permintaanId), jenisAksi: String(r.jenisAksi), notaId: uN(r.notaId), notaNomor: s(r.notaNomor),
+      nilaiBanding: nN(r.nilaiBanding), nilaiSelisih: nN(r.nilaiSelisih), alasan: s(r.alasan), rincian: (r.rincian as R) ?? null,
+      dimintaOleh: s(r.dimintaOleh), dimintaOlehNama: s(r.dimintaNama), kedaluwarsaPada: String(r.kedaluwarsaPada), dibuatPada: String(r.dibuatPada),
+    }));
+  }
+  /** [Builder decision] `PenyetujuToko($toko)` (operasional, baca.gql): the active kasir_senior and pemilik
+   *  of the store with their names, so the PIN dialog can name the approver. Not in 8.2. */
+  async penyetuju(toko: string): Promise<Penyetuju[]> {
+    return ambilDaftar(await this.baca("PenyetujuToko", { toko }), "keanggotaanTokos")
+      .filter((r) => (r.pengguna as R | undefined)?.aktif !== false)
+      .map((r) => ({
+        uid: String((r.pengguna as R | undefined)?.uid ?? r.penggunaUid), nama: String((r.pengguna as R | undefined)?.nama ?? ""),
+        peran: r.peran as Penyetuju["peran"],
+      }));
+  }
+  async daftarGalat(toko: string, dari: string, sampai: string): Promise<Galat[]> {
+    return ambilDaftar(await this.baca("DaftarGalat", { toko, dari, sampai }), "daftarGalats").map((r) => ({
+      id: u(r.id), waktu: String(r.waktu), uid: s(r.uid), aksi: s(r.aksi), jenis: r.jenis === "galat" ? "galat" : "penolakan",
+      kode: String(r.kode), pesan: String(r.pesan), rincian: r.rincian ?? null, kunci: uN(r.kunci),
+    }));
+  }
+  /** NotaDitahan($toko) (operasional, baca.gql): the store's held carts with status 'ditahan'. */
+  async notaDitahan(toko: string): Promise<NotaDitahan[]> {
+    return ambilDaftar(await this.baca("NotaDitahan", { toko }), "notaDitahans").map((r) => ({
+      id: u(r.id), kasirUid: String(r.kasirUid), namaTahan: String(r.namaTahan), muatan: (r.muatan as R) ?? {},
+      status: r.status as NotaDitahan["status"], dibuatPada: String(r.dibuatPada),
+    }));
+  }
+  async jawabanAksi(toko: string, kunci: string): Promise<SlipAksi[]> {
+    return ambilDaftar(await this.baca("JawabanAksi", { toko, kunci }), "permintaanAksis").map((r) => ({
+      id: u(r.id), hasil: String(r.hasil), kode: s(r.kode), jawaban: r.jawaban, dibuatPada: String(r.dibuatPada),
+    }));
+  }
+
+  // ---- writes (7.5) ----
+  async aksiSekali(aksi: string, toko: string, kunci: string, muatan: R): Promise<Jawaban> {
+    const vars = { aksi, toko, kunci, muatan };
+    try {
+      if (this.rute === "C") {
+        const r = await httpsCallable<R, Jawaban>(this.fungsi, "aksiPos")(vars);
+        return r.data;
+      }
+      const nama = this.rute === "B" ? "AjukanAksi" : this.rute === "A" ? "AksiLangsung" : "AksiLangsungDml";
+      const r = await executeMutation(mutationRef<R, R>(this.dc, nama, vars));
+      const d = r.data as R;
+      const j = this.rute === "B" ? ((d.query as R | undefined)?.permintaanAksi as R | undefined)?.jawaban : (d.hasil as R | undefined)?.jawaban;
+      if (!j) throw new GalatTransport("jawaban kosong", "other", null);
+      return j as unknown as Jawaban;
+    } catch (e) {
+      throw keGalatTransport(e);
+    }
+  }
+  /** [Builder decision] The approval decision goes to the PIN function as method `putuskan` (7.4: the
+   *  function checks the PIN, or the phone sign-in, and files putuskan_persetujuan on jalur S). */
+  async putuskanPersetujuan(m: MasukanPutusan) {
+    try {
+      const r = await httpsCallable<R, Jawaban<never>>(this.fungsi, "pinPos")({ metode: "putuskan", ...m });
+      return r.data;
+    } catch (e) {
+      throw keGalatTransport(e);
+    }
+  }
+}

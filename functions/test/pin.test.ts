@@ -12,6 +12,7 @@ import { PembatasPin, type PermintaanPin, type PortalServer, cocokPin, hashPin, 
 let db: DbUji;
 let k: pg.Client;
 const PEPPER = randomBytes(32);
+const UMUM_ID = "00000000-0000-4000-8000-000000000999";
 let portal: PortalServer;
 const panggilan: string[] = [];
 beforeAll(async () => {
@@ -184,6 +185,63 @@ describe("periksa: counted against the asker", () => {
     expect(panggilan.length).toBe(n);
     jam += 101_000;
     expect((await coba()).ok).toBe(true);
+  });
+});
+
+describe("putuskan: an approval decided through the function (4.5 putuskan_persetujuan, jalur S)", () => {
+  // KASIR and SENIOR were locked above; the device here is PEMILIK's, the approver at the counter is SENIOR (PIN 102938)
+  const minta = async (jumlah = 50000) => (await aksiOk(k, KASIR, CV, "minta_persetujuan", { versi: 1, jenis_aksi: "kas_keluar",
+    alasan: "Beli bensin uji", rincian: { jumlah } })).data.permintaan_persetujuan.id as string;
+  const putus = (auth: string, data: Record<string, unknown>) =>
+    tanganiPin({ auth: ANGGOTA(auth), data: { metode: "putuskan", toko: CV, kunci: kunciBaru(), keputusan: "disetujui", ...data } }, portal, PEPPER, OPSI);
+  const baris = async (id: string) => (await k.query(`SELECT keputusan, diputuskan_oleh, cara, catatan FROM permintaan_persetujuan
+    WHERE jenis_baris = 'putusan' AND permintaan_id = $1`, [id])).rows;
+
+  it("ponsel: the signed-in approver decides as themself", async () => {
+    const id = await minta();
+    const j = await putus(PEMILIK, { permintaan_id: id, cara: "ponsel", catatan: "Boleh" });
+    expect(j).toMatchObject({ ok: true, aksi: "putuskan_persetujuan", data: { putusan: { permintaan_id: id, keputusan: "disetujui", sendiri: false } } });
+    expect(await baris(id)).toEqual([{ keputusan: "disetujui", diputuskan_oleh: PEMILIK, cara: "ponsel", catatan: "Boleh" }]);
+  });
+  it("pin_di_kasir with the right PIN: decided as the approver, not the device's user; a resend replays", async () => {
+    const id = await minta();
+    const kunci = kunciBaru();
+    const d = { metode: "putuskan", toko: CV, kunci, permintaan_id: id, keputusan: "disetujui", cara: "pin_di_kasir", penyetuju_uid: SENIOR, pin: "102938" };
+    const j = await tanganiPin({ auth: ANGGOTA(PEMILIK), data: d }, portal, PEPPER, OPSI);
+    expect(j).toMatchObject({ ok: true, aksi: "putuskan_persetujuan", data: { putusan: { keputusan: "disetujui" } } });
+    expect(await baris(id)).toEqual([{ keputusan: "disetujui", diputuskan_oleh: SENIOR, cara: "pin_di_kasir", catatan: null }]);
+    const lagi = await tanganiPin({ auth: ANGGOTA(PEMILIK), data: d }, portal, PEPPER, OPSI);
+    expect(lagi).toMatchObject({ ok: true, ulangan: true, data: j.data });
+    expect(await baris(id)).toHaveLength(1);
+    // a second decision under a new key is refused by the routine
+    expect((await putus(PEMILIK, { permintaan_id: id, cara: "ponsel" })).kode).toBe("PERSETUJUAN_SUDAH_DIPUTUSKAN");
+  });
+  it("a wrong PIN decides nothing: the answer is the try (aksi catat_coba_pin, cocok false), counted against the device's user", async () => {
+    const id = await minta();
+    const sebelum = (await rahasia(PEMILIK)).salah_berturut as number; // the throttle test above left wrong tries
+    expect(sebelum).toBeLessThan(4);
+    const j = await putus(PEMILIK, { permintaan_id: id, cara: "pin_di_kasir", penyetuju_uid: SENIOR, pin: "000001" });
+    expect(j).toMatchObject({ ok: true, aksi: "catat_coba_pin", data: { cocok: false, salah_berturut: sebelum + 1 } });
+    expect(await baris(id)).toEqual([]);
+    expect(await rahasia(SENIOR)).toMatchObject({ pin_hash: expect.any(String) });
+    // the right PIN afterwards decides it
+    expect((await putus(PEMILIK, { permintaan_id: id, cara: "pin_di_kasir", penyetuju_uid: SENIOR, pin: "102938" })).ok).toBe(true);
+    expect(await baris(id)).toHaveLength(1);
+  });
+  it("the routine's rules apply to the approver: a senior above the limit, a non-approver's PIN", async () => {
+    const besar = await minta(3_500_000);
+    expect(await putus(PEMILIK, { permintaan_id: besar, cara: "pin_di_kasir", penyetuju_uid: SENIOR, pin: "102938" }))
+      .toMatchObject({ ok: false, kode: "BATAS_PERSETUJUAN_LEWAT" });
+    expect((await putus(PEMILIK, { permintaan_id: besar, cara: "pin_di_kasir", penyetuju_uid: KASIR, pin: "481516" })).kode).toBe("BUKAN_ANGGOTA");
+    expect(await baris(besar)).toEqual([]);
+  });
+  it.each([
+    [{ cara: "ponsel", penyetuju_uid: SENIOR }], [{ cara: "ponsel", pin: "102938" }], [{ cara: "pin_di_kasir", pin: "102938" }],
+    [{ cara: "pin_di_kasir", penyetuju_uid: SENIOR }], [{ cara: "sms" }], [{ cara: "ponsel", keputusan: "tunda" }],
+  ])("%j -> invalid-argument, no server operation", async (lain) => {
+    const n = panggilan.length;
+    await expect(putus(PEMILIK, { permintaan_id: UMUM_ID, ...lain })).rejects.toMatchObject({ code: "invalid-argument", message: "MUATAN_TIDAK_VALID" });
+    expect(panggilan.length).toBe(n);
   });
 });
 

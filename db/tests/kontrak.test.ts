@@ -3,12 +3,16 @@
 // routines accepted (every ok request of the seeded world and of a few extra calls), the Umum id included.
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { AKSI, AKSI_RUTE_C, Id, JALUR_AKSI, KODE_POLA, MUATAN, PERAN_AKSI, PESAN_KODE, normalUuid, permintaanRuteC } from "../../packages/kontrak/src/index.ts";
+import { AKSI, AKSI_RUTE_C, type DataSimpanNota, type DataTerimaPembayaranTempo, Id, JALUR_AKSI, KODE_POLA, MUATAN, PERAN_AKSI, PESAN_KODE,
+  kwitansiUntukCetak, normalUuid, notaUntukCetak, permintaanRuteC, qtyTampil, rupiah } from "../../packages/kontrak/src/index.ts";
+import { simpanNota } from "./jual-bantu.ts";
 import type { DbUji } from "./hitung-bantu.ts";
-import { BRG, CV, PEMILIK, PLG1, SJ, UMUM, aksi, aksiOk, isiUji } from "./isi-uji.ts";
+import { BRG, CV, KASIR, PEMILIK, PLG1, SJ, UMUM, aksi, aksiOk, isiUji } from "./isi-uji.ts";
 
 let db: DbUji;
 let k: pg.Client;
+let notaTunai: DataSimpanNota;
+let bayarTempo: DataTerimaPembayaranTempo;
 beforeAll(async () => {
   db = await isiUji("kontrak");
   k = db.klien;
@@ -21,8 +25,46 @@ beforeAll(async () => {
     satuan_harga: [{ baris: 2, a: "K-1", b: "lembar", c: 1, d: 1000 }], toqoo: [{ baris: 2, kode_toqoo: "TQ-K-1", nama_toqoo: "x" }] });
   await aksiOk(k, PEMILIK, CV, "impor_pelanggan", { versi: 1, batch_impor: "p", pelanggan: [{ baris: 2, s: "KP-1", a: "Pelanggan K", d: "Tukang", e: "Badan", j: "Tukang" },
     { baris: 3, s: "KP-2", a: "Pelanggan T", d: "Tukang", e: "Badan", u: "Cek" }] });
-  await aksiOk(k, PEMILIK, CV, "buka_sesi_kas", { versi: 1, modal_awal: 300000, catatan: null });
+  const sesi = await aksiOk(k, PEMILIK, CV, "buka_sesi_kas", { versi: 1, modal_awal: 300000, catatan: null });
+  // the selling actions, at the real clock (the CV sells from 2026-12-01)
+  const a = await simpanNota(k, KASIR, CV, { baris: [{ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "2" },
+    { barang_id: BRG.kabel, satuan_jual_id: SJ.kabel_meter, qty: "1.5" }], ongkir: 20000, uang_diterima: 500000, minta_cetak: true, perangkat: "K1" });
+  expect(a.ok, JSON.stringify(a)).toBe(true);
+  notaTunai = a.data as DataSimpanNota;
+  await aksiOk(k, PEMILIK, CV, "simpan_syarat_pelanggan", { versi: 1, pelanggan_id: PLG1, tempo_boleh: true, limit_tempo: 5000000, lama_tempo_hari: 30 });
+  const t = await simpanNota(k, KASIR, CV, { pelanggan_id: PLG1, bayar: "tempo",
+    baris: [{ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "1" }] });
+  expect(t.ok, JSON.stringify(t)).toBe(true);
+  bayarTempo = (await aksiOk(k, KASIR, CV, "terima_pembayaran_tempo", { versi: 1, nota_id: t.data.nota.id, metode: "tunai", jumlah: 50000,
+    uang_diterima: 100000, referensi: null, minta_cetak: true, salinan: 1, perangkat: "K1" })).data as DataTerimaPembayaranTempo;
+  await aksiOk(k, KASIR, CV, "catat_kas_masuk", { versi: 1, jumlah: 10000, catatan: "Uang kembalian titipan" });
+  await aksiOk(k, KASIR, CV, "catat_kas_keluar", { versi: 1, jenis: "biaya", jumlah: 15000, catatan: "Beli air minum" });
+  await aksiOk(k, PEMILIK, CV, "catat_kas_keluar", { versi: 1, jenis: "prive", tempat: "rekening", jumlah: 15000, catatan: "Ambil pribadi" });
+  await aksiOk(k, KASIR, CV, "setor_bank", { versi: 1, jumlah: 100000, referensi: "SB-1", catatan: null });
+  const c = await aksiOk(k, KASIR, CV, "minta_cetak", { versi: 1, jenis_dokumen: "nota", nota_id: notaTunai.nota.id, salinan: 1, perangkat: "K1" });
+  await aksiOk(k, KASIR, CV, "minta_cetak", { versi: 1, jenis_dokumen: "daftar_harga", salinan: null, perangkat: null });
+  await aksiOk(k, KASIR, CV, "tandai_cetak", { versi: 1, antrian_cetak_id: c.data.antrian_cetak.id, status: "dicetak" });
+  await aksiOk(k, KASIR, CV, "tutup_sesi_kas", { versi: 1, sesi_kas_id: sesi.data.sesi_kas.id, uang_dihitung: 700000, catatan: null,
+    minta_cetak: true, perangkat: "K1" });
   await aksiOk(k, PEMILIK, CV, "catat_coba_pin", { versi: 1, berhasil: true, tujuan_uid: PEMILIK }, { jalur: "S" });
+  // held notas, approvals, a Koreksi with nothing to settle and a Batalkan refunded by transfer
+  const h = await aksiOk(k, KASIR, CV, "tahan_nota", { versi: 1, nama_tahan: "Pak Uji", keranjang: { baris: [{ qty: "1" }] } });
+  await aksiOk(k, KASIR, CV, "lanjutkan_nota_ditahan", { versi: 1, nota_ditahan_id: h.data.nota_ditahan.id, status: "dibuang" });
+  const setuju = async (jenis: string, nota: string, rincian: Record<string, unknown> | null) => {
+    const m = await aksiOk(k, KASIR, CV, "minta_persetujuan", { versi: 1, jenis_aksi: jenis, nota_id: nota, alasan: "Uji kontrak", rincian });
+    await aksiOk(k, PEMILIK, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: m.data.permintaan_persetujuan.id, keputusan: "disetujui",
+      cara: "pin_di_kasir", catatan: null }, { jalur: "S" });
+    return m.data.permintaan_persetujuan.id as string;
+  };
+  const sama = notaTunai.nota;
+  const pengganti = { jenis_nota: "eceran", pelanggan_id: null, tingkat_harga: null, persetujuan_tingkat_id: null,
+    baris: sama.baris.filter((b) => b.barang_id).map((b) => ({ barang_id: b.barang_id, satuan_jual_id: b.satuan_jual_id, qty: b.qty, harga_manual: null })),
+    diskon_nota: null, ongkir: sama.ongkir, persetujuan_ongkir_id: null, persetujuan_tempo_id: null, komisi: null,
+    total_tampil: sama.total, minta_cetak: false, salinan: null, perangkat: null, catatan: null };
+  await aksiOk(k, KASIR, CV, "koreksi_nota", { versi: 1, nota_id: sama.id, alasan: "Uji kontrak", selisih: null, pengganti,
+    persetujuan_id: await setuju("koreksi", sama.id, { pengganti: { total_tampil: sama.total } }) });
+  await aksiOk(k, KASIR, CV, "batalkan_nota", { versi: 1, nota_id: t.data.nota.id, alasan: "Uji kontrak",
+    persetujuan_id: await setuju("batalkan", t.data.nota.id, null), pengembalian: { metode: "transfer", referensi: "TRF-K" } });
 });
 afterAll(async () => {
   await db?.tutup();
@@ -63,6 +105,10 @@ describe("the zod schemas", () => {
   it("accept every payload the routines accepted (permintaan_aksi hasil ok), secret stubs aside", async () => {
     const r = await k.query("SELECT aksi, muatan FROM permintaan_aksi WHERE hasil = 'ok' AND aksi <> 'simpan_pin' ORDER BY dibuat_pada");
     expect(r.rows.length).toBeGreaterThan(15);
+    const ada = new Set(r.rows.map((x) => x.aksi));
+    for (const a of ["simpan_nota", "tutup_sesi_kas", "catat_kas_masuk", "catat_kas_keluar", "setor_bank", "terima_pembayaran_tempo",
+      "minta_cetak", "tandai_cetak", "tahan_nota", "lanjutkan_nota_ditahan", "minta_persetujuan", "putuskan_persetujuan", "koreksi_nota",
+      "batalkan_nota"]) expect(ada, a).toContain(a);
     const ditolak: string[] = [];
     for (const x of r.rows) {
       const skema = MUATAN[x.aksi as keyof typeof MUATAN];
@@ -155,5 +201,134 @@ describe("the zod schemas", () => {
     // a toqoo row's unknown key is ignored too
     const tq = { versi: 1, batch_impor: "kn", toqoo: [{ baris: 2, kode_toqoo: "TQ-K-1", nama_toqoo: "y", lain: { a: 1 } }] };
     expect([MUATAN.impor_barang!.safeParse(tq).success, (await aksi(k, PEMILIK, CV, "impor_barang", tq)).ok]).toEqual([true, true]);
+  });
+});
+
+describe("the selling schemas refuse what the database refuses", () => {
+  const nota = (o: Record<string, unknown> = {}, b: Record<string, unknown> = {}, p: Record<string, unknown> = {}) => MUATAN.simpan_nota!.safeParse({
+    versi: 1, jenis_nota: "eceran", baris: [{ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "1", ...b }],
+    pembayaran: [{ metode: "tunai", jumlah: 1000, uang_diterima: 1000, ...p }], total_tampil: 1000, ...o }).success;
+  it("simpan_nota", () => {
+    expect(nota()).toBe(true);
+    expect(nota({ baris: [] })).toBe(false);
+    expect(nota({ versi: 2 })).toBe(false);
+    expect(nota({}, { qty: 1 })).toBe(false); // a quantity is a string
+    expect(nota({}, { qty: "1.2345" })).toBe(false);
+    expect(nota({}, { qty: "0" })).toBe(false);
+    expect(nota({}, {}, { metode: "transfer", uang_diterima: 1000 })).toBe(false);
+    expect(nota({}, {}, { metode: "tunai", referensi: "x" })).toBe(false);
+    expect(nota({}, {}, { metode: "qris" })).toBe(false);
+    expect(nota({ total_tampil: 1.5 })).toBe(false);
+    expect(nota({ ongkir: 100_000_001 })).toBe(false);
+    expect(nota({ jenis_nota: "faktur" })).toBe(false);
+  });
+  it("the cash, tempo and print actions", () => {
+    expect(MUATAN.catat_kas_keluar!.safeParse({ versi: 1, jenis: "setor_bank", jumlah: 1, catatan: "x" }).success).toBe(false);
+    expect(MUATAN.catat_kas_keluar!.safeParse({ versi: 1, jenis: "pembelian_tunai", tempat: "rekening", jumlah: 1, catatan: "x" }).success).toBe(false);
+    expect(MUATAN.catat_kas_keluar!.safeParse({ versi: 1, jenis: "biaya", jumlah: 1, catatan: "x", retur_toqoo: true }).success).toBe(false);
+    expect(MUATAN.catat_kas_keluar!.safeParse({ versi: 1, jenis: "kas_keluar_lain", jumlah: 1, catatan: "abc", utang_supplier_lama: true }).success).toBe(false);
+    expect(MUATAN.catat_kas_masuk!.safeParse({ versi: 1, jumlah: 0, catatan: "x" }).success).toBe(false);
+    expect(MUATAN.terima_pembayaran_tempo!.safeParse({ versi: 1, metode: "tunai", jumlah: 1 }).success).toBe(false);
+    expect(MUATAN.terima_pembayaran_tempo!.safeParse({ versi: 1, nota_id: UMUM, piutang_awal_id: UMUM, metode: "tunai", jumlah: 1 }).success).toBe(false);
+    expect(MUATAN.minta_cetak!.safeParse({ versi: 1, jenis_dokumen: "nota" }).success).toBe(false);
+    expect(MUATAN.minta_cetak!.safeParse({ versi: 1, jenis_dokumen: "faktur", nota_id: UMUM }).success).toBe(false);
+    expect(MUATAN.tandai_cetak!.safeParse({ versi: 1, antrian_cetak_id: UMUM, status: "menunggu" }).success).toBe(false);
+    expect(MUATAN.tutup_sesi_kas!.safeParse({ versi: 1, sesi_kas_id: UMUM, uang_dihitung: -1 }).success).toBe(false);
+  });
+});
+
+describe("the hold, approval, Koreksi and Batalkan schemas refuse what the database refuses", () => {
+  const bentuk = ["MUATAN_TIDAK_VALID", "ALASAN_WAJIB", "PERSETUJUAN_BELUM_DIDUKUNG"];
+  // the replacement cart; its ids are filled in when the test runs (BRG and SJ are set by beforeAll)
+  const P = { jenis_nota: "eceran", baris: [{ barang_id: "BRG", satuan_jual_id: "SJ", qty: "1" }], total_tampil: 1000 };
+  const isi = (m: unknown) => JSON.parse(JSON.stringify(m).replace('"BRG"', `"${BRG.trip}"`).replace('"SJ"', `"${SJ.trip_lembar}"`));
+  it.each([
+    ["tahan_nota", { versi: 1, nama_tahan: "Bu Uji", keranjang: {} }, true],
+    ["tahan_nota", { versi: 1, nama_tahan: " ", keranjang: {} }, false],
+    ["tahan_nota", { versi: 1, nama_tahan: "x".repeat(41), keranjang: {} }, false],
+    ["tahan_nota", { versi: 1, nama_tahan: "Bu Uji", keranjang: [1] }, false],
+    ["lanjutkan_nota_ditahan", { versi: 1, nota_ditahan_id: UMUM, status: "ditahan" }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "pajak_surut", alasan: "x", rincian: {} }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "koreksi", alasan: "x", rincian: { pengganti: { total_tampil: 1 } } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "koreksi", nota_id: UMUM, alasan: "x", rincian: {} }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "batalkan", nota_id: UMUM, alasan: " " }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "kas_keluar", nota_id: UMUM, alasan: "x", rincian: { jumlah: 1 } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "kas_keluar", alasan: "x", rincian: { jumlah: 0 } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "kas_keluar", alasan: "x", rincian: { jumlah: 5000 } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "diskon", alasan: "x", rincian: { jumlah: 5000 } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "diskon", alasan: "x", rincian: { total_tampil: 50000, jumlah: 5000 } }, true],
+    // [rev 3.6] the figure each cart kind approves
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "diskon", alasan: "x", rincian: { total_tampil: 50000 } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "ongkir", alasan: "x", rincian: { total_tampil: 50000 } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "ongkir", alasan: "x", rincian: { total_tampil: 50000, ongkir: 600000 } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "harga_manual", alasan: "x", rincian: { total_tampil: 50000, harga: 5 } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "harga_manual", alasan: "x", rincian: { total_tampil: 50000, satuan_jual_id: UMUM } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "harga_manual", alasan: "x", rincian: { total_tampil: 50000, satuan_jual_id: UMUM, harga: 5 } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "tingkat_murah", alasan: "x", rincian: { total_tampil: 50000, tingkat_harga: "grosir" } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "tingkat_murah", alasan: "x", rincian: { total_tampil: 50000, tingkat_harga: "tukang" } }, true],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "tempo_lewat", alasan: "x", rincian: { total_tampil: 50000 } }, false],
+    ["minta_persetujuan", { versi: 1, jenis_aksi: "tempo_lewat", alasan: "x", rincian: { total_tampil: 50000, pelanggan_id: UMUM } }, true],
+    ["koreksi_nota", { versi: 1, nota_id: UMUM, alasan: "x", persetujuan_id: UMUM, pengganti: P, selisih: null }, true],
+    ["koreksi_nota", { versi: 1, nota_id: UMUM, alasan: "x", persetujuan_id: UMUM, pengganti: { ...P, pembayaran: [] } }, false],
+    ["koreksi_nota", { versi: 1, nota_id: UMUM, alasan: "x", pengganti: P }, false],
+    ["koreksi_nota", { versi: 1, nota_id: UMUM, alasan: "x", persetujuan_id: UMUM, pengganti: P, selisih: { metode: "transfer", uang_diterima: 5 } }, false],
+    ["koreksi_nota", { versi: 1, nota_id: UMUM, alasan: "x", persetujuan_id: UMUM, pengganti: P, selisih: { metode: "tunai", referensi: "x" } }, false],
+    ["koreksi_nota", { versi: 1, nota_id: UMUM, alasan: "x", persetujuan_id: UMUM, pengganti: P, selisih: { metode: "qris" } }, false],
+    ["batalkan_nota", { versi: 1, nota_id: UMUM, alasan: "x", persetujuan_id: UMUM, pengembalian: { metode: "tempo" } }, false],
+    ["batalkan_nota", { versi: 1, nota_id: UMUM, alasan: "x", persetujuan_id: UMUM, pengembalian: { metode: "tunai", referensi: "x" } }, false],
+    ["batalkan_nota", { versi: 1, nota_id: UMUM, alasan: "", persetujuan_id: UMUM }, false],
+    ["batalkan_nota", { versi: 1, nota_id: UMUM, alasan: "x", persetujuan_id: UMUM, pengembalian: null }, true],
+  ] as const)("%s %j: zod and the database agree", async (aksiNama, m0, boleh) => {
+    const m = isi(m0);
+    const sql = await aksi(k, KASIR, CV, aksiNama, m);
+    expect([MUATAN[aksiNama]!.safeParse(m).success, !bentuk.includes(sql.kode)], `${sql.kode} ${JSON.stringify(sql.rincian)}`).toEqual([boleh, boleh]);
+  });
+  it("putuskan_persetujuan (jalur S)", async () => {
+    for (const [m, boleh] of [[{ versi: 1, permintaan_id: UMUM, keputusan: "disetujui", cara: "pin_di_kasir" }, true],
+      [{ versi: 1, permintaan_id: UMUM, keputusan: "tunda", cara: "pin_di_kasir" }, false],
+      [{ versi: 1, permintaan_id: UMUM, keputusan: "ditolak", cara: "sms" }, false]] as const) {
+      const sql = await aksi(k, PEMILIK, CV, "putuskan_persetujuan", m, { jalur: "S" });
+      expect([MUATAN.putuskan_persetujuan!.safeParse(m).success, !bentuk.includes(sql.kode)], sql.kode).toEqual([boleh, boleh]);
+    }
+  });
+});
+
+describe("cetak.ts: the printed layout", () => {
+  it("formats money and quantities the Indonesian way", () => {
+    expect([rupiah(0), rupiah(1500), rupiah(1234567), rupiah(-20000)]).toEqual(["0", "1.500", "1.234.567", "-20.000"]);
+    expect([qtyTampil("2.000"), qtyTampil("1.500"), qtyTampil("0.125")]).toEqual(["2", "1,5", "0,125"]);
+  });
+  it("notaUntukCetak lays out the saved nota: lines, totals, the PPN block of a PKP store, the cash given back", () => {
+    const n = notaTunai.nota;
+    const c = notaUntukCetak(n);
+    expect(c.kepala[0]).toBe("CV UJI SENTOSA");
+    expect(c.judul).toBe("NOTA");
+    expect(c.info[0]).toEqual({ label: "No.", nilai: n.nomor });
+    expect(c.info[2]).toEqual({ label: "Kasir", nilai: "Kasir Uji" });
+    expect(c.baris).toEqual([
+      { nama: "Triplek Uji 9 mm (UJI-TRP9)", rincian: "2 lembar x 120.000", jumlah: "240.000" },
+      { nama: "Kabel Uji 2x1,5 (UJI-KBL)", rincian: "1,5 meter x 9.000", jumlah: "13.500" },
+    ]);
+    // [rev 3.6] the fee is printed once, in the summary; the item lines add up to Subtotal
+    expect(c.ringkasan).toEqual([{ label: "Subtotal", nilai: "253.500" }, { label: "Ongkos kirim", nilai: "20.000" },
+      { label: "TOTAL", nilai: rupiah(n.total) }]);
+    expect(c.baris.map((b) => b.nama)).not.toContain("Ongkos kirim");
+    // a replacement and a faktur nota say so in the title
+    expect(notaUntukCetak({ ...n, mengganti_nota_id: n.id }).judul).toBe("NOTA PENGGANTI");
+    expect(notaUntukCetak({ ...n, jenis_nota: "faktur_pajak" })).toMatchObject({ judul: "NOTA (FAKTUR PAJAK)",
+      kaki: expect.arrayContaining(["Faktur pajak menyusul dari Coretax"]) });
+    expect(c.pajak.map((x) => x.label)).toEqual(["Harga jual", "DPP nilai lain", "PPN"]);
+    expect(c.pembayaran).toEqual([{ label: "Tunai", nilai: rupiah(n.total) }, { label: "Diterima", nilai: "500.000" },
+      { label: "Kembali", nilai: rupiah(500000 - n.total) }]);
+    expect(c.kaki).toContain("Harga sudah termasuk PPN");
+  });
+  it("kwitansiUntukCetak: the bill, what was paid, what is left", () => {
+    const c = kwitansiUntukCetak(bayarTempo.kwitansi);
+    expect(c.judul).toBe("KWITANSI");
+    expect(c.info).toContainEqual({ label: "Diterima dari", nilai: "Bengkel Uji Makmur" });
+    expect(c.rincian).toEqual([{ label: "Tagihan", nilai: "120.000" }, { label: "Sisa sebelum", nilai: "120.000" },
+      { label: "Dibayar (Tunai)", nilai: "50.000" }, { label: "Diterima", nilai: "100.000" }, { label: "Kembali", nilai: "50.000" },
+      { label: "Sisa", nilai: "70.000" }]);
+    expect(c.kaki).toEqual(["Terima kasih"]);
   });
 });

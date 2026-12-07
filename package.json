@@ -5,7 +5,8 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "functions"
+    "functions",
+    "web"
   ],
   "engines": {
     "node": ">=22.23.5"
@@ -16,8 +17,8 @@
     "test:cari": "vitest run --project cari",
     "test:db": "node tools/pg-lokal.mjs pastikan && vitest run --project db --project fungsi",
     "test:emu": "node tools/emu.mjs uji",
-    "lint": "tsc -p tsconfig.json --noEmit",
-    "tipe": "tsc -p tsconfig.json --noEmit",
+    "lint": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
+    "tipe": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
     "pg:mulai": "node tools/pg-lokal.mjs mulai",
     "pg:henti": "node tools/pg-lokal.mjs henti",
     "emu:mulai": "node tools/emu.mjs mulai",
@@ -26,7 +27,12 @@
     "db:skema": "node tools/emu.mjs skema",
     "dc:bangun": "node tools/emu.mjs bangun",
     "periksa": "node tools/periksa.mjs",
-    "uji:cek-kesehatan": "bash tools/cek-kesehatan/uji/uji.sh"
+    "uji:cek-kesehatan": "bash tools/cek-kesehatan/uji/uji.sh",
+    "web:dev": "npm run dev -w web",
+    "web:build": "npm run build -w web",
+    "web:preview": "npm run preview -w web",
+    "test:web": "vitest run --project web",
+    "uji:web": "npm run build -w web -- --mode palsu && node web/e2e/asap.mjs"
   },
   "devDependencies": {
     "@google-cloud/cloud-sql-connector": "1.13.1",

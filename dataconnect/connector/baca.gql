@@ -1,6 +1,14 @@
 # Read queries (spec section 8). Each begins with the membership lookup and a @check, and sets an explicit limit.
-# Milestone 1b: SiapaSaya only (the own user row and active memberships; no membership check is needed,
-# the key is auth.uid). The other 8.2 reads come with their screens.
+# SiapaSaya (the own user row and active memberships; no membership check is needed, the key is auth.uid),
+# then the cashier-core reads of 8.2 (selling, Riwayat, Kas harian, tempo bills, the print list). The owner's
+# reads (KatalogPemilik, StokMinus, LogAudit, ...), purchases, counts and reports come with their screens.
+# Classes (8.1): operasional = anggota; laporan = anggota + laporan; pemilik = anggota + wewenang.
+# <NotaLengkap> (8.2) is spelled out in each nota read: every nota column, its lines, its payments, its
+# events and pelanggan { kode }; packages/kontrak/src/cetak.ts (notaDariBaca) reads it.
+# [Builder decision] "Every nota column" less nomorUrut, keranjangId and permintaanAksiId: SQL Connect builds one
+# jsonb_build_object per object and PostgreSQL takes at most 100 arguments (50 keys); all 48 columns plus the
+# four nested fields failed with "cannot pass more than 100 arguments" (54023). The three left out are internal
+# (nomorUrut is in nomor); 45 columns + 4 = 49 keys.
 
 query SiapaSaya @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   pengguna(key: { uid_expr: "auth.uid" }) {
@@ -12,5 +20,304 @@ query SiapaSaya @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggo
         laporanPemilikSaja batasDiskonBebas batasDiskonBebasPersen batasOngkirBebas ongkirCepat aktif
       }
     }
+  }
+}
+
+# operasional. The device copy of the catalogue (8.5.1): exactly the 21 fields of 8.2, no aktif filter, paged by unit id.
+query KatalogKasir($toko: UUID!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  vKatalogs(where: { tokoId: { eq: $toko } }, orderBy: [{ satuanJualId: ASC }], limit: $batas, offset: $lewati) {
+    barangId satuanJualId kode nama kategori satuanDasar tebalMm ukuranLembar satuan isi urutan aktif hargaStandar
+    hargaTukang hargaLangganan stokDasar stokMinimum qtyPecahanBoleh kodeToqoo namaToqoo diubahTerakhir
+  }
+}
+
+# operasional. What changed since the device's copy (8.5.2); the same 21 fields.
+query KatalogKasirSejak($toko: UUID!, $sejak: Timestamp!, $batas: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  vKatalogs(where: { tokoId: { eq: $toko }, diubahTerakhir: { gt: $sejak } },
+    orderBy: [{ diubahTerakhir: ASC }, { kode: ASC }, { urutan: ASC }], limit: $batas) {
+    barangId satuanJualId kode nama kategori satuanDasar tebalMm ukuranLembar satuan isi urutan aktif hargaStandar
+    hargaTukang hargaLangganan stokDasar stokMinimum qtyPecahanBoleh kodeToqoo namaToqoo diubahTerakhir
+  }
+}
+
+# operasional. The customer picker (8.3 VPelangganToko). The filter is one _and: SQL Connect refuses _or beside
+# plain fields in one where (the 8.2 row writes them side by side).
+query DaftarPelanggan($toko: UUID!, $cari: String!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  vPelangganTokos(where: { _and: [{ tokoId: { eq: $toko } }, { aktif: { eq: true } },
+      { _or: [{ nama: { contains: $cari } }, { kode: { contains: $cari } }] }] },
+    orderBy: [{ nama: ASC }], limit: $batas, offset: $lewati) {
+    pelangganId kode nama telepon alamat jenis orangBadan jenisIdentitas identitasAkhir identitasLengkap jenisNotaBiasa
+    terimaKomisi catatanKasir aktif tingkatHarga tempoAktif limitTempo lamaTempoHari saldoTempo saldoLewat
+  }
+}
+
+# operasional. A nota by the device key ("Periksa nota ini").
+query NotaByKunci($toko: UUID!, $kunci: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  notas(where: { tokoId: { eq: $toko }, kunciPerangkat: { eq: $kunci } }, limit: 2) {
+      id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
+      jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon diskonPersetujuanId ongkir total hargaJual dppNilaiLain
+      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pengaturanPajakId pkp aturanPembulatan tarifPpnBp
+      tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank pembeliNama pembeliAlamat pembeliOrangBadan
+      pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
+      barisNotas_on_nota(orderBy: [{ noBaris: ASC }], limit: 200) {
+        id noBaris jenisBaris barangId satuanJualId kodeBarang namaBarang satuan isi qty qtyDasar hargaSatuan sumberHarga
+        tingkatDipakai hargaPersetujuanId bruto diskonBagian jumlah hargaJual dppNilaiLain ppn pembulatan kodeBarangDjp
+        kodeSatuanDjp dibuatPada
+      }
+      pembayarans_on_nota(limit: 50) {
+        id jenis metode jumlah uangDiterima kembalian referensi notaAsalId piutangAwalId tanggal waktu sesiKasId kasirUid
+        kasirNama permintaanAksiId dibuatPada
+      }
+      kejadianNotas_on_nota(limit: 20) {
+        id jenis notaAkhir notaPenggantiId tanggal waktu alasan persetujuanId coretaxNomor coretaxTanggal coretaxStatus
+        dibuatOleh permintaanAksiId dibuatPada
+      }
+      pelanggan { kode }
+  }
+}
+
+# operasional. Detail and reprint: notaDariBaca(NotaById) deep-equals the saving answer's data.nota (5.4).
+query NotaById($toko: UUID!, $id: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  notas(where: { tokoId: { eq: $toko }, id: { eq: $id } }, limit: 1) {
+      id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
+      jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon diskonPersetujuanId ongkir total hargaJual dppNilaiLain
+      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pengaturanPajakId pkp aturanPembulatan tarifPpnBp
+      tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank pembeliNama pembeliAlamat pembeliOrangBadan
+      pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
+      barisNotas_on_nota(orderBy: [{ noBaris: ASC }], limit: 200) {
+        id noBaris jenisBaris barangId satuanJualId kodeBarang namaBarang satuan isi qty qtyDasar hargaSatuan sumberHarga
+        tingkatDipakai hargaPersetujuanId bruto diskonBagian jumlah hargaJual dppNilaiLain ppn pembulatan kodeBarangDjp
+        kodeSatuanDjp dibuatPada
+      }
+      pembayarans_on_nota(limit: 50) {
+        id jenis metode jumlah uangDiterima kembalian referensi notaAsalId piutangAwalId tanggal waktu sesiKasId kasirUid
+        kasirNama permintaanAksiId dibuatPada
+      }
+      kejadianNotas_on_nota(limit: 20) {
+        id jenis notaAkhir notaPenggantiId tanggal waktu alasan persetujuanId coretaxNomor coretaxTanggal coretaxStatus
+        dibuatOleh permintaanAksiId dibuatPada
+      }
+      pelanggan { kode }
+  }
+}
+
+# operasional. A customer brings an older nota back.
+query NotaByNomor($toko: UUID!, $nomor: String!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  notas(where: { tokoId: { eq: $toko }, nomor: { eq: $nomor } }, limit: 1) {
+      id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
+      jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon diskonPersetujuanId ongkir total hargaJual dppNilaiLain
+      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pengaturanPajakId pkp aturanPembulatan tarifPpnBp
+      tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank pembeliNama pembeliAlamat pembeliOrangBadan
+      pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
+      barisNotas_on_nota(orderBy: [{ noBaris: ASC }], limit: 200) {
+        id noBaris jenisBaris barangId satuanJualId kodeBarang namaBarang satuan isi qty qtyDasar hargaSatuan sumberHarga
+        tingkatDipakai hargaPersetujuanId bruto diskonBagian jumlah hargaJual dppNilaiLain ppn pembulatan kodeBarangDjp
+        kodeSatuanDjp dibuatPada
+      }
+      pembayarans_on_nota(limit: 50) {
+        id jenis metode jumlah uangDiterima kembalian referensi notaAsalId piutangAwalId tanggal waktu sesiKasId kasirUid
+        kasirNama permintaanAksiId dibuatPada
+      }
+      kejadianNotas_on_nota(limit: 20) {
+        id jenis notaAkhir notaPenggantiId tanggal waktu alasan persetujuanId coretaxNomor coretaxTanggal coretaxStatus
+        dibuatOleh permintaanAksiId dibuatPada
+      }
+      pelanggan { kode }
+  }
+}
+
+# laporan. Sales over a date range.
+query Riwayat($toko: UUID!, $dari: Date!, $sampai: Date!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { laporanPemilikSaja } }
+  vRiwayatNotas(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai } }, orderBy: [{ waktu: DESC }],
+    limit: $batas, offset: $lewati) {
+    notaId nomor tanggal hariIni waktu asal jenisNota pelangganId pembeliNama kasirUid kasirNama total ppn metode status
+    notaPenggantiId sisaTempo kunciPerangkat
+  }
+}
+
+# operasional. Today's notas (reprint, Koreksi, Periksa nota ini).
+query RiwayatHariIni($toko: UUID!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  vRiwayatNotas(where: { tokoId: { eq: $toko }, hariIni: { eq: true } }, orderBy: [{ waktu: DESC }],
+    limit: $batas, offset: $lewati) {
+    notaId nomor tanggal hariIni waktu asal jenisNota pelangganId pembeliNama kasirUid kasirNama total ppn metode status
+    notaPenggantiId sisaTempo kunciPerangkat
+  }
+}
+
+# operasional. Open bills for the tempo-payment screen; terima_pembayaran_tempo takes notaId or piutangAwalId.
+query TagihanPelanggan($toko: UUID!, $pelanggan: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  vTagihanTerbukas(where: { tokoId: { eq: $toko }, pelangganId: { eq: $pelanggan } }, orderBy: [{ jatuhTempo: ASC }], limit: 200) {
+    jenis notaId piutangAwalId nomor tanggal jatuhTempo jumlahAwal sisa lewat batchSaldoAwalId nomorBatch dimuatPada dimuatKemudian
+  }
+}
+
+# operasional. The print list (waiting documents, oldest first). sesiKasId, not sesiKas { id }: the lint reads a
+# field ending in "s" with a selection as a list.
+query AntrianCetak($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  antrianCetaks(where: { tokoId: { eq: $toko }, status: { eq: "menunggu" } }, orderBy: [{ dimintaPada: ASC }], limit: 50) {
+    id jenisDokumen salinan cetakUlang perangkat dimintaPada dimintaOleh
+    nota {
+      id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
+      jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon diskonPersetujuanId ongkir total hargaJual dppNilaiLain
+      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pengaturanPajakId pkp aturanPembulatan tarifPpnBp
+      tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank pembeliNama pembeliAlamat pembeliOrangBadan
+      pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
+      barisNotas_on_nota(orderBy: [{ noBaris: ASC }], limit: 200) {
+        id noBaris jenisBaris barangId satuanJualId kodeBarang namaBarang satuan isi qty qtyDasar hargaSatuan sumberHarga
+        tingkatDipakai hargaPersetujuanId bruto diskonBagian jumlah hargaJual dppNilaiLain ppn pembulatan kodeBarangDjp
+        kodeSatuanDjp dibuatPada
+      }
+      pembayarans_on_nota(limit: 50) {
+        id jenis metode jumlah uangDiterima kembalian referensi notaAsalId piutangAwalId tanggal waktu sesiKasId kasirUid
+        kasirNama permintaanAksiId dibuatPada
+      }
+      kejadianNotas_on_nota(limit: 20) {
+        id jenis notaAkhir notaPenggantiId tanggal waktu alasan persetujuanId coretaxNomor coretaxTanggal coretaxStatus
+        dibuatOleh permintaanAksiId dibuatPada
+      }
+      pelanggan { kode }
+    }
+    pembayaran { id jenis metode jumlah uangDiterima kembalian referensi notaId piutangAwalId tanggal waktu kasirUid kasirNama }
+    sesiKasId
+  }
+}
+
+# operasional. The drawer state for Kas harian: the open session and its rows.
+query SesiKasAktif($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  vSesiKases(where: { tokoId: { eq: $toko }, terbuka: { eq: true } }, limit: 1) {
+    sesiKasId tanggal terbuka dibukaOleh dibukaPada modalAwal uangSeharusnya penjualanTunai pelunasan kasMasuk kasKeluar setorBank
+  }
+  mutasiUangs(where: { tokoId: { eq: $toko }, sesiKas: { tokoTerbuka: { eq: $toko } } }, orderBy: [{ waktu: ASC }], limit: 500) {
+    jenis jumlah catatan waktu dibuatOleh
+  }
+}
+
+# operasional. The printable price list.
+query DaftarHarga($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  vKatalogs(where: { tokoId: { eq: $toko }, aktif: { eq: true } }, orderBy: [{ kategori: ASC }, { kode: ASC }], limit: 5000) {
+    barangId satuanJualId kode nama kategori satuanDasar tebalMm ukuranLembar satuan isi urutan aktif hargaStandar
+    hargaTukang hargaLangganan stokDasar stokMinimum qtyPecahanBoleh kodeToqoo namaToqoo diubahTerakhir
+  }
+}
+
+# pemilik. The error list.
+query DaftarGalat($toko: UUID!, $dari: Timestamp!, $sampai: Timestamp!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  daftarGalats(where: { tokoId: { eq: $toko }, waktu: { ge: $dari, lt: $sampai } }, orderBy: [{ waktu: DESC }], limit: 500) {
+    id waktu jenis kode pesan aksi jalur uid kunci rincian sqlstate
+  }
+}
+
+# operasional. The approval requests still open at the counter (8.2): the counter's kinds only (8.1 (c),
+# decision 123: rincian is type Any, so the kinds whose rincian carries supplier names and purchase prices are
+# read by PersetujuanMenungguPemilik). Newest first.
+query PersetujuanMenunggu($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  vPersetujuanMenunggus(where: { tokoId: { eq: $toko }, jenisAksi: { in: ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir",
+    "tingkat_murah", "tempo_lewat", "kas_keluar", "nota_kertas"] } }, orderBy: [{ dibuatPada: DESC }], limit: 100) {
+    permintaanId jenisAksi notaId notaNomor nilaiBanding nilaiSelisih alasan rincian dimintaOleh dimintaNama kedaluwarsaPada
+    dibuatPada
+  }
+}
+
+# pemilik. The same rows for the kinds only pemilik decides (8.2 [rev 3.2]).
+query PersetujuanMenungguPemilik($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vPersetujuanMenunggus(where: { tokoId: { eq: $toko }, jenisAksi: { in: ["penyesuaian_stok", "pembelian", "pembagian_ongkir",
+    "bayar_supplier", "koreksi_pembelian", "batalkan_pembelian", "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier",
+    "pajak_surut"] } }, orderBy: [{ dibuatPada: DESC }], limit: 100) {
+    permintaanId jenisAksi notaId notaNomor rujukanId nilaiBanding nilaiSelisih alasan rincian dimintaOleh dimintaNama
+    kedaluwarsaPada dibuatPada
+  }
+}
+
+# operasional. The held notas of the store still waiting (8.2 [Builder decision]: the spec names no read for
+# the Tahan screen; this one lists the open rows with their carts, oldest first).
+query NotaDitahan($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  notaDitahans(where: { tokoId: { eq: $toko }, status: { eq: "ditahan" } }, orderBy: [{ dibuatPada: ASC }], limit: 50) {
+    id namaTahan kasirUid muatan status dibuatPada
+  }
+}
+
+# operasional. The approvers of the store for the PIN dialog at the till (7.4 cara 'pin_di_kasir'): the active
+# kasir_senior and pemilik memberships with the user's name. [Builder decision] The spec names no read for this;
+# it selects no PIN, hash or contact field, only uid, nama and peran.
+query PenyetujuToko($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  keanggotaanTokos(where: { tokoId: { eq: $toko }, aktif: { eq: true }, peran: { in: ["kasir_senior", "pemilik"] } },
+    orderBy: [{ peran: ASC }], limit: 50) {
+    peran
+    pengguna { uid nama aktif }
   }
 }

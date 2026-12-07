@@ -195,9 +195,9 @@ describe.each(PERAN)("as the %s role", (_peran, klien) => {
         await sisipMentah(klien(), { ...slip, jalur: "B", hasil: "ok", kode: "OK", jawaban: { ok: true, data: {} } });
         return (await klien().query("SELECT hasil, kode, jawaban->>'ok' AS ok FROM permintaan_aksi WHERE id = $1", [slip.id])).rows[0];
       }, { rutin: false });
-      // the slip was processed by route B's trigger: simpan_nota has no body yet in milestone 1b, so after the
-      // caller check (U1 is a member of T1) it is refused AKSI_BELUM_TERSEDIA, not the pre-filled 'ok'
-      expect(disimpan).toEqual({ hasil: "ditolak", kode: "AKSI_BELUM_TERSEDIA", ok: "false" });
+      // the slip was processed by route B's trigger: after the caller check (U1 is a member of T1) simpan_nota
+      // reads its payload ({} has no versi) and refuses VERSI_MUATAN_TIDAK_DIDUKUNG, not the pre-filled 'ok'
+      expect(disimpan).toEqual({ hasil: "ditolak", kode: "VERSI_MUATAN_TIDAK_DIDUKUNG", ok: "false" });
     });
   });
 

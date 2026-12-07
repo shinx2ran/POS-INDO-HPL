@@ -1,0 +1,125 @@
+// App-wide state: the adapter, the signed-in user (SiapaSaya), the store in the top bar, the device
+// copy of the catalogue, and the connection state ("Tidak ada koneksi").
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import type { Kwitansi } from "@pos/kontrak";
+import type { Adapter, PenggunaAuth } from "./data/adapter.ts";
+import type { Keanggotaan, NotaLengkap, PembayaranKwitansi, Saya } from "./data/jenis.ts";
+import { Katalog, type PenyimpanKatalog } from "./data/katalog.ts";
+import { tanggalWib } from "./data/waktu.ts";
+
+// ---- connection ----
+/**
+ * Online unless the browser says offline or the last call failed in transport. Any later call that
+ * succeeds clears the failed flag (tandai(false)), and so does the browser's 'online' event, so a screen
+ * never stays "Tidak ada koneksi" after the connection is back (review of the cashier core).
+ */
+class Koneksi {
+  private gagal = false;
+  private pendengar = new Set<() => void>();
+  constructor() {
+    if (typeof window !== "undefined") window.addEventListener("online", () => this.tandai(false));
+  }
+  dengar = (f: () => void) => {
+    this.pendengar.add(f);
+    const ubah = () => f();
+    window.addEventListener("online", ubah);
+    window.addEventListener("offline", ubah);
+    return () => {
+      this.pendengar.delete(f);
+      window.removeEventListener("online", ubah);
+      window.removeEventListener("offline", ubah);
+    };
+  };
+  putus = (): boolean => (typeof navigator !== "undefined" && navigator.onLine === false) || this.gagal;
+  tandai(gagal: boolean): void {
+    if (this.gagal === gagal) return;
+    this.gagal = gagal;
+    for (const f of this.pendengar) f();
+  }
+}
+
+/** Something to print right now (the print view), kept in memory only. */
+export type Cetakan =
+  | { jenis: "nota"; nota: NotaLengkap; salinan: number; kembaliKe: string }
+  /** kwitansi: the answer's own snapshot (kontrak's Kwitansi) when there is one, else laid out from the payment */
+  | { jenis: "kwitansi"; pembayaran: PembayaranKwitansi; kwitansi?: Kwitansi | null; salinan: number; kembaliKe: string }
+  | { jenis: "ringkasan_kas"; ringkasan: Record<string, unknown>; salinan: number; kembaliKe: string; judul: string };
+
+interface NilaiApp {
+  adapter: Adapter;
+  katalog: Katalog;
+  auth: PenggunaAuth | null | undefined; // undefined: not known yet
+  saya: Saya | null;
+  galatSaya: string | null;
+  muatUlangSaya: () => Promise<void>;
+  tokoAktif: Keanggotaan | null;
+  pilihToko: (id: string) => void;
+  /** member stores whose selling has started (device date, display only): searched by Kasir (8.5.3) */
+  tokoJual: Keanggotaan[];
+  putus: boolean;
+  tandaiKoneksi: (gagal: boolean) => void;
+  cetakan: Cetakan | null;
+  aturCetakan: (c: Cetakan | null) => void;
+  perangkat: string;
+}
+
+const Konteks = createContext<NilaiApp | null>(null);
+
+export function useApp(): NilaiApp {
+  const k = useContext(Konteks);
+  if (!k) throw new Error("useApp outside <PenyediaApp>");
+  return k;
+}
+
+export const VERSI_APP = "1";
+
+export function PenyediaApp({ adapter, penyimpan, children, projek = "pos" }: { adapter: Adapter; penyimpan?: PenyimpanKatalog; children: ReactNode; projek?: string }) {
+  const katalog = useMemo(() => new Katalog(adapter, { projek, versiApp: VERSI_APP, penyimpan }), [adapter, penyimpan, projek]);
+  const koneksi = useMemo(() => new Koneksi(), []);
+  const putus = useSyncExternalStore(koneksi.dengar, koneksi.putus, () => false);
+  const [auth, setAuth] = useState<PenggunaAuth | null | undefined>(undefined);
+  const [saya, setSaya] = useState<Saya | null>(null);
+  const [galatSaya, setGalatSaya] = useState<string | null>(null);
+  const [tokoId, setTokoId] = useState<string | null>(() => (typeof localStorage !== "undefined" ? localStorage.getItem("pos:toko") : null));
+  const [cetakan, aturCetakan] = useState<Cetakan | null>(null);
+  const perangkat = useMemo(() => {
+    if (typeof localStorage === "undefined") return "Perangkat";
+    return localStorage.getItem("pos:perangkat") ?? (/Mobi|Android/i.test(navigator.userAgent) ? "Ponsel" : "PC kasir");
+  }, []);
+
+  useEffect(() => adapter.pantauMasuk(setAuth), [adapter]);
+
+  const muatUlangSaya = useCallback(async () => {
+    try {
+      const s = await adapter.siapaSaya();
+      setSaya(s);
+      setGalatSaya(s ? null : "Akun ini belum terdaftar di toko mana pun");
+      koneksi.tandai(false);
+      if (s) await katalog.bersihkan(s.keanggotaan.map((k) => k.toko.id));
+    } catch (e) {
+      setGalatSaya(e instanceof Error ? e.message : String(e));
+      koneksi.tandai(true);
+    }
+  }, [adapter, katalog, koneksi]);
+
+  useEffect(() => {
+    if (auth) void muatUlangSaya();
+    else setSaya(null);
+  }, [auth, muatUlangSaya]);
+
+  const hari = tanggalWib(new Date());
+  const anggota = saya?.keanggotaan.filter((k) => k.toko.aktif) ?? [];
+  const tokoAktif = anggota.find((k) => k.toko.id === tokoId) ?? anggota.find((k) => k.toko.mulaiJual <= hari) ?? anggota[0] ?? null;
+  const tokoJual = anggota.filter((k) => k.toko.mulaiJual <= hari && k.peran !== "konsultan");
+  const pilihToko = useCallback((id: string) => {
+    setTokoId(id);
+    if (typeof localStorage !== "undefined") localStorage.setItem("pos:toko", id);
+  }, []);
+
+  const tandaiKoneksi = useCallback((g: boolean) => koneksi.tandai(g), [koneksi]);   // stable: a dependency of screen callbacks
+  const nilai: NilaiApp = {
+    adapter, katalog, auth, saya, galatSaya, muatUlangSaya, tokoAktif, pilihToko, tokoJual, putus,
+    tandaiKoneksi, cetakan, aturCetakan, perangkat,
+  };
+  return <Konteks.Provider value={nilai}>{children}</Konteks.Provider>;
+}

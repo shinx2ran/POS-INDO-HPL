@@ -132,7 +132,7 @@ describe("function rights (0980_hak.sql)", () => {
     expect(r.rows.filter((x) => x.penulis).map((x) => x.sig).sort())
       .toEqual(r.rows.filter((x) => IZIN_PENULIS.includes(x.proname)).map((x) => x.sig).sort());
     expect(r.rows.filter((x) => x.penulis).map((x) => x.proname).sort()).toEqual(
-      ["_iso", "_saldo_tempo", "bagi_bulat", "jalankan_aksi", "jalankan_aksi_server", "tanggal_wib"]);
+      ["_iso", "_saldo_tempo", "_sisa_terbuka", "bagi_bulat", "jalankan_aksi", "jalankan_aksi_server", "tanggal_wib"]);
   });
   it("extension functions keep their rights: the writer can still insert a row whose id defaults to uuid_generate_v4()", async () => {
     const r = await penulis.query("SELECT has_function_privilege('uuid_generate_v4()', 'EXECUTE') AS h");

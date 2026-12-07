@@ -1,0 +1,57 @@
+// Routes and the sign-in gate (7.1): nothing but the sign-in screen until Firebase Auth knows the user
+// and SiapaSaya has answered.
+import type { ReactNode } from "react";
+import { Navigate, Route, Routes } from "react-router";
+import { Kerangka } from "./komponen/Kerangka.tsx";
+import { BannerKoneksi, PesanInfo, Tombol } from "./komponen/umum.tsx";
+import { useApp } from "./konteks.tsx";
+import { AntrianCetak } from "./hal/AntrianCetak.tsx";
+import { Cetak } from "./hal/Cetak.tsx";
+import { DaftarGalat } from "./hal/DaftarGalat.tsx";
+import { Ditahan } from "./hal/Ditahan.tsx";
+import { KasHarian } from "./hal/KasHarian.tsx";
+import { Kasir } from "./hal/Kasir.tsx";
+import { Masuk } from "./hal/Masuk.tsx";
+import { HalPersetujuan } from "./hal/Persetujuan.tsx";
+import { Riwayat } from "./hal/Riwayat.tsx";
+import { Tempo } from "./hal/Tempo.tsx";
+
+function Gerbang({ children }: { children: ReactNode }) {
+  const { auth, saya, galatSaya, muatUlangSaya, adapter } = useApp();
+  if (auth === undefined) return <p className="p-6 text-center text-slate-500">Memuat…</p>;
+  if (auth === null) return <Masuk />;
+  if (!saya) {
+    return (
+      <div className="flex min-h-screen flex-col">
+        <BannerKoneksi />
+        <div className="m-auto flex max-w-sm flex-col gap-2 p-6">
+          {galatSaya ? <PesanInfo warna="kuning">{galatSaya}</PesanInfo> : <p className="text-slate-500">Memuat…</p>}
+          {galatSaya ? <Tombol onClick={() => void muatUlangSaya()}>Coba lagi</Tombol> : null}
+          <Tombol varian="kedua" onClick={() => void adapter.keluar()}>Keluar</Tombol>
+        </div>
+      </div>
+    );
+  }
+  return <>{children}</>;
+}
+
+export function App() {
+  return (
+    <Gerbang>
+      <Routes>
+        <Route element={<Kerangka />}>
+          <Route path="/kasir" element={<Kasir />} />
+          <Route path="/cetak" element={<Cetak />} />
+          <Route path="/riwayat" element={<Riwayat />} />
+          <Route path="/kas" element={<KasHarian />} />
+          <Route path="/tempo" element={<Tempo />} />
+          <Route path="/ditahan" element={<Ditahan />} />
+          <Route path="/persetujuan" element={<HalPersetujuan />} />
+          <Route path="/daftar-cetak" element={<AntrianCetak />} />
+          <Route path="/galat" element={<DaftarGalat />} />
+          <Route path="*" element={<Navigate to="/kasir" replace />} />
+        </Route>
+      </Routes>
+    </Gerbang>
+  );
+}

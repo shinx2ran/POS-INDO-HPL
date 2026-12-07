@@ -32,6 +32,7 @@ packages/hitung/test/*.json.*.tmp
 web/src/dataconnect-generated/
 
 # Secrets and editor/OS noise
+functions/.secret.local
 .env
 .env.*
 *.pem

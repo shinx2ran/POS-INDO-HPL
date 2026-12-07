@@ -1,0 +1,28 @@
+// Entry: picks the data adapter (VITE_ADAPTER=palsu for the fake used by demos and the smoke test,
+// else Firebase), registers the service worker (app shell only: no offline selling), mounts the app.
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserRouter } from "react-router";
+import { registerSW } from "virtual:pwa-register";
+import { App } from "./App.tsx";
+import type { Adapter } from "./data/adapter.ts";
+import { AdapterFirebase, konfigDariEnv } from "./data/firebase.ts";
+import { AdapterPalsu } from "./data/palsu.ts";
+import { PenyediaApp } from "./konteks.tsx";
+import "./gaya/app.css";
+
+const env = import.meta.env as unknown as Record<string, string | undefined>;
+const adapter: Adapter = env.VITE_ADAPTER === "palsu" ? new AdapterPalsu({ simpanSesi: true }) : new AdapterFirebase(konfigDariEnv(env));
+if (env.VITE_ADAPTER === "palsu") (window as unknown as { __palsu?: Adapter }).__palsu = adapter;
+
+registerSW({ immediate: true });
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <BrowserRouter>
+      <PenyediaApp adapter={adapter} projek={env.VITE_FIREBASE_PROJECT_ID ?? "palsu"}>
+        <App />
+      </PenyediaApp>
+    </BrowserRouter>
+  </StrictMode>,
+);

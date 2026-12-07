@@ -1,0 +1,157 @@
+// Riwayat (8.2 RiwayatHariIni / Riwayat): today's notas of the store in the top bar, or a date range;
+// a nota opens from NotaById and can be printed again (the same 5.4 object) or cancelled with approval.
+import type { Jawaban } from "@pos/kontrak";
+import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router";
+import { notaUntukCetak } from "../data/cetak.ts";
+import type { BarisRiwayat, NotaLengkap } from "../data/jenis.ts";
+import { kunciBaru } from "../data/kirim.ts";
+import { rupiah, tanggalWib, waktuTampil } from "../data/waktu.ts";
+import { Kertas } from "../komponen/Kertas.tsx";
+import { useBaca, useKirim } from "../komponen/kirim.ts";
+import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
+import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
+import { useApp } from "../konteks.tsx";
+
+const STATUS: Record<string, string> = { aktif: "", diganti: "diganti", dibatalkan: "dibatalkan" };
+
+function DetailNota({ toko, notaId, tutup, muatUlang }: { toko: string; notaId: string; tutup: () => void; muatUlang: () => void }) {
+  const { adapter, aturCetakan, perangkat, tokoAktif } = useApp();
+  const baca = useBaca();
+  const kirim = useKirim();
+  const navigate = useNavigate();
+  const [nota, setNota] = useState<NotaLengkap | null>(null);
+  const [pesan, setPesan] = useState<string | null>(null);
+  const [tolak, setTolak] = useState<Jawaban | null>(null);
+  const [minta, setMinta] = useState(false);
+  const [alasan, setAlasan] = useState("");
+  const [kunciBatal] = useState(kunciBaru);
+  const [caraKembali, setCaraKembali] = useState<"tunai" | "transfer">("tunai");
+  const [refKembali, setRefKembali] = useState("");
+
+  useEffect(() => {
+    void baca(() => adapter.notaById(toko, notaId)).then((h) => (h.ok ? setNota(h.nilai) : setPesan(h.pesan)));
+  }, [adapter, baca, toko, notaId]);
+
+  const cetakUlang = async () => {
+    if (!nota) return;
+    if (perangkat === "PC kasir") {
+      aturCetakan({ jenis: "nota", nota, salinan: 1, kembaliKe: "/riwayat" });
+      navigate("/cetak");
+      return;
+    }
+    // a phone or tablet puts the reprint on the PC's print list (minta_cetak, cetak_ulang)
+    const h = await kirim("minta_cetak", toko, kunciBaru(), { versi: 1, jenis_dokumen: "nota", nota_id: nota.id, salinan: 1, perangkat });
+    if (h.jenis === "jawaban" && h.jawaban.ok) setPesan("Masuk daftar cetak PC kasir");
+    else if (h.jenis === "jawaban") setTolak(h.jawaban);
+    else setPesan("Tidak ada koneksi");
+  };
+
+  const batalkan = async (persetujuanId: string) => {
+    if (!nota) return;
+    setMinta(false);
+    // The database refunds R = _dibayar(nota), which also counts tempo payments made later (pelunasan), not
+    // on this nota object (5.4). So the device guesses from what it sees (anything paid, or a tempo row that
+    // may have been paid since) and follows the database's answer: PENGEMBALIAN_WAJIB {jumlah} -> resend with
+    // the chosen method; MUATAN_TIDAK_VALID {kolom: 'pengembalian'} (nothing was paid) -> resend without.
+    // A refused send stores nothing, so the same key is sent again (6.3 rule 1).
+    const kembali = { metode: caraKembali, referensi: caraKembali === "transfer" ? (refKembali.trim() || null) : null };
+    const mungkinDibayar = nota.pembayaran.some((p) => p.jumlah > 0);
+    const kirimBatal = (pengembalian: typeof kembali | null) => kirim("batalkan_nota", toko, kunciBatal, {
+      versi: 1, nota_id: nota.id, alasan: alasan.trim(), persetujuan_id: persetujuanId, pengembalian,
+    });
+    let h = await kirimBatal(mungkinDibayar ? kembali : null);
+    if (h.jenis === "jawaban" && !h.jawaban.ok) {
+      const kolom = (h.jawaban.rincian as { kolom?: string } | null)?.kolom;
+      if (h.jawaban.kode === "PENGEMBALIAN_WAJIB") h = await kirimBatal(kembali);
+      else if (h.jawaban.kode === "MUATAN_TIDAK_VALID" && kolom === "pengembalian") h = await kirimBatal(null);
+    }
+    if (h.jenis === "jawaban" && h.jawaban.ok) {
+      setPesan(`Nota ${nota.nomor} dibatalkan`);
+      muatUlang();
+    } else if (h.jenis === "jawaban") setTolak(h.jawaban);
+    else setPesan(h.jenis === "masuk_ulang" ? "Masuk ulang" : "Periksa nota ini");
+  };
+
+  return (
+    <div role="dialog" aria-label="Detail nota" className="fixed inset-0 z-30 flex justify-end bg-black/30">
+      <div className="flex h-full w-full max-w-md flex-col gap-2 overflow-auto bg-white p-4">
+        <div className="flex gap-2">
+          <Tombol varian="kedua" onClick={tutup}>Tutup</Tombol>
+          <Tombol disabled={!nota} onClick={cetakUlang}>Cetak ulang</Tombol>
+        </div>
+        {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
+        <PesanTolak jawaban={tolak} />
+        {nota ? <div className="self-center border"><Kertas c={notaUntukCetak(nota)} /></div> : null}
+        {nota && tokoAktif && tokoAktif.peran !== "kasir" ? (
+          <div className="flex flex-col gap-1 border-t pt-2">
+            <label className="text-sm">Alasan batal <input aria-label="Alasan batal" maxLength={200} className="w-full rounded border border-slate-300 px-2 py-1" value={alasan} onChange={(e) => setAlasan(e.target.value)} /></label>
+            <label className="text-sm">Uang dikembalikan lewat (bila sudah dibayar)
+              <select aria-label="Cara pengembalian" className="ml-2 rounded border border-slate-300 px-1" value={caraKembali}
+                onChange={(e) => setCaraKembali(e.target.value === "transfer" ? "transfer" : "tunai")}>
+                <option value="tunai">Tunai (laci)</option><option value="transfer">Transfer</option>
+              </select>
+            </label>
+            {caraKembali === "transfer" ? (
+              <label className="text-sm">Referensi transfer <input aria-label="Referensi pengembalian" maxLength={100} className="w-full rounded border border-slate-300 px-2 py-1" value={refKembali} onChange={(e) => setRefKembali(e.target.value)} /></label>
+            ) : null}
+            <Tombol varian="bahaya" disabled={!alasan.trim()} onClick={() => setMinta(true)}>Batalkan nota</Tombol>
+          </div>
+        ) : null}
+        {minta && nota ? (
+          <DialogPersetujuan toko={toko} jenisAksi="batalkan" notaId={nota.id} rincian={{ total: nota.total }} keterangan={`Batalkan ${nota.nomor} (${rupiah(nota.total)}): ${alasan}`}
+            onDisetujui={batalkan} onTutup={() => setMinta(false)} />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function Riwayat() {
+  const { adapter, tokoAktif } = useApp();
+  const baca = useBaca();
+  const hari = tanggalWib(new Date());
+  const [dari, setDari] = useState(hari);
+  const [sampai, setSampai] = useState(hari);
+  const [daftar, setDaftar] = useState<BarisRiwayat[] | null>(null);
+  const [pesan, setPesan] = useState<string | null>(null);
+  const [buka, setBuka] = useState<string | null>(null);
+  const toko = tokoAktif?.toko.id ?? null;
+
+  const muat = useCallback(async () => {
+    if (!toko) return;
+    setPesan(null);
+    const h = await baca(() => (dari === hari && sampai === hari ? adapter.riwayatHariIni(toko, 200, 0) : adapter.riwayat(toko, dari, sampai, 200, 0)));
+    if (h.ok) setDaftar(h.nilai);
+    else setPesan(h.pesan);
+  }, [adapter, baca, toko, dari, sampai, hari]);
+  useEffect(() => { void muat(); }, [muat]);
+
+  if (!toko) return null;
+  const aktif = daftar?.filter((r) => r.status === "aktif") ?? [];
+  return (
+    <div>
+      <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Riwayat</Judul>
+      <div className="mb-2 flex flex-wrap items-end gap-2 text-sm">
+        <label className="flex flex-col">Dari<input type="date" aria-label="Dari" className="rounded border px-1" value={dari} onChange={(e) => setDari(e.target.value)} /></label>
+        <label className="flex flex-col">Sampai<input type="date" aria-label="Sampai" className="rounded border px-1" value={sampai} onChange={(e) => setSampai(e.target.value)} /></label>
+        <Tombol varian="kedua" onClick={() => { setDari(hari); setSampai(hari); }}>Hari ini</Tombol>
+        <span className="ml-auto">{aktif.length} nota · {rupiah(aktif.reduce((a, r) => a + r.total, 0))}</span>
+      </div>
+      {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
+      <table className="w-full bg-white text-sm" aria-label="Daftar nota">
+        <thead><tr className="border-b text-left text-xs text-slate-500"><th>Nomor</th><th>Waktu</th><th>Pembeli</th><th>Kasir</th><th>Bayar</th><th className="text-right">Total</th><th /></tr></thead>
+        <tbody>
+          {daftar?.map((r) => (
+            <tr key={r.notaId} className={`cursor-pointer border-b hover:bg-blue-50 ${r.status !== "aktif" ? "text-slate-400 line-through" : ""}`} onClick={() => setBuka(r.notaId)}>
+              <td className="font-mono">{r.nomor}</td><td>{waktuTampil(r.waktu)}</td><td>{r.pembeliNama}</td><td>{r.kasirNama}</td>
+              <td>{r.metode}{r.sisaTempo > 0 ? ` (sisa ${rupiah(r.sisaTempo)})` : ""}</td><td className="text-right">{rupiah(r.total)}</td><td className="text-xs">{STATUS[r.status]}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {daftar && !daftar.length ? <p className="p-4 text-center text-slate-400">Belum ada nota</p> : null}
+      {buka ? <DetailNota toko={toko} notaId={buka} tutup={() => setBuka(null)} muatUlang={() => void muat()} /> : null}
+    </div>
+  );
+}

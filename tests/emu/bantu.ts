@@ -100,8 +100,9 @@ export async function mutasi<T = Record<string, unknown>>(dc: DataConnect, nama:
   const r = await executeMutation(mutationRef<T, Record<string, unknown>>(dc, nama, vars));
   return r.data;
 }
+/** A named connector query, always from the server (the SDK's cache would answer a repeated read with old data). */
 export async function kueri<T = Record<string, unknown>>(dc: DataConnect, nama: string, vars?: Record<string, unknown>): Promise<T> {
-  const r = await executeQuery(queryRef<T, Record<string, unknown> | undefined>(dc, nama, vars));
+  const r = await executeQuery(queryRef<T, Record<string, unknown> | undefined>(dc, nama, vars), { fetchPolicy: "SERVER_ONLY" });
   return r.data;
 }
 /** The error of a call that must fail (code and message), or a failure if it succeeded. */

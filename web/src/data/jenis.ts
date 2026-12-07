@@ -1,0 +1,317 @@
+// The shapes the screens use, as the data adapter returns them. Reads of SQL Connect come back in
+// camelCase with UUIDs as 32 hex characters; the adapter passes every id through normalUuid (1.6) so
+// screens compare ids in one spelling. Field names follow 8.2 / 8.3 exactly.
+import type { Peran } from "@pos/kontrak";
+
+/** A store as SiapaSaya returns it (8.2). */
+export interface Toko {
+  id: string;
+  kode: string;
+  nama: string;
+  namaNota: string;
+  mulaiJual: string; // YYYY-MM-DD
+  salinanCetak: number;
+  kunciLayarMenit: number;
+  stokMinus: "peringatan" | "blokir";
+  transferAktif: boolean;
+  tempoAktif: boolean;
+  laporanPemilikSaja: boolean;
+  batasDiskonBebas: number;
+  batasDiskonBebasPersen: number;
+  batasOngkirBebas: number;
+  ongkirCepat: number;
+  aktif: boolean;
+}
+
+export interface Keanggotaan {
+  peran: Peran;
+  toko: Toko;
+}
+
+/** SiapaSaya (8.2): the signed-in user and their active memberships. */
+export interface Saya {
+  uid: string;
+  nama: string;
+  aktif: boolean;
+  keanggotaan: Keanggotaan[];
+}
+
+/** One row of KatalogKasir / KatalogKasirSejak: exactly the 21 fields of 8.2 (one per selling unit). */
+export interface BarisKatalog {
+  barangId: string;
+  satuanJualId: string;
+  kode: string;
+  nama: string;
+  kategori: string | null;
+  satuanDasar: string;
+  tebalMm: string | null;
+  ukuranLembar: string | null;
+  satuan: string;
+  isi: string;
+  urutan: number;
+  aktif: boolean;
+  hargaStandar: number | null;
+  hargaTukang: number | null;
+  hargaLangganan: number | null;
+  stokDasar: string;
+  stokMinimum: string | null;
+  qtyPecahanBoleh: boolean;
+  kodeToqoo: string | null;
+  namaToqoo: string | null;
+  diubahTerakhir: string; // ISO timestamp (database clock)
+}
+
+export type TingkatHarga = "standar" | "tukang" | "langganan";
+
+/** VPelangganToko (8.3), as DaftarPelanggan returns it. */
+export interface PelangganToko {
+  tokoId: string;
+  pelangganId: string;
+  kode: string;
+  nama: string;
+  telepon: string | null;
+  alamat: string | null;
+  jenis: string | null;
+  orangBadan: string | null;
+  jenisIdentitas: string | null;
+  identitasAkhir: string | null;
+  identitasLengkap: boolean;
+  jenisNotaBiasa: "eceran" | "faktur_pajak";
+  terimaKomisi: boolean;
+  catatanKasir: string | null;
+  aktif: boolean;
+  tingkatHarga: TingkatHarga | null;
+  tempoAktif: boolean;
+  limitTempo: number | null;
+  lamaTempoHari: number | null;
+  saldoTempo: number;
+  saldoLewat: number;
+}
+
+export const PELANGGAN_UMUM_ID = "00000000-0000-0000-0000-000000000001";
+
+/** A payment row of a nota (5.4). */
+export interface PembayaranNota {
+  id: string;
+  jenis: "pada_nota" | "pelunasan" | "pengembalian" | "pindahan";
+  metode: "tunai" | "transfer" | "tempo" | "pindahan";
+  jumlah: number;
+  uang_diterima: number | null;
+  kembalian: number | null;
+  referensi: string | null;
+  nota_asal_id: string | null;
+}
+
+export interface BarisNotaLengkap {
+  no_baris: number;
+  jenis_baris: "barang" | "ongkir";
+  barang_id: string | null;
+  satuan_jual_id: string | null;
+  kode_barang: string | null;
+  nama_barang: string;
+  satuan: string | null;
+  isi: string | null;
+  qty: string;
+  harga_satuan: number;
+  sumber_harga: string;
+  tingkat_dipakai: string | null;
+  bruto: number;
+  diskon_bagian: number;
+  jumlah: number;
+  harga_jual: number;
+  dpp_nilai_lain: number;
+  ppn: number;
+  pembulatan: number;
+}
+
+/** The 5.4 nota object (`data.nota` of simpan_nota, and notaDariBaca(NotaById)). */
+export interface NotaLengkap {
+  id: string;
+  nomor: string;
+  tanggal: string;
+  waktu: string;
+  toko_id: string;
+  asal: "kasir" | "pengganti" | "kertas";
+  jenis_nota: "eceran" | "faktur_pajak";
+  kode_transaksi: string | null;
+  nomor_kertas: string | null;
+  tanggal_dimasukkan: string | null;
+  mengganti_nota_id: string | null;
+  kasir_uid: string;
+  kasir_nama: string;
+  toko: { nama_nota: string; alamat: string | null; npwp: string | null; telepon: string | null; rekening_bank: string | null; pkp: boolean };
+  pelanggan_id: string;
+  pembeli: { nama: string; alamat: string | null; jenis_identitas: string | null; nomor_identitas: string | null };
+  tingkat_harga: string | null;
+  subtotal: number;
+  diskon: number;
+  ongkir: number;
+  total: number;
+  harga_jual: number;
+  dpp_nilai_lain: number;
+  ppn: number;
+  pembulatan: number;
+  jatuh_tempo: string | null;
+  pembayaran: PembayaranNota[];
+  komisi: { penerima_id: string; jumlah: number } | null;
+  baris: BarisNotaLengkap[];
+}
+
+/** VRiwayatNota (8.3). */
+export interface BarisRiwayat {
+  tokoId: string;
+  notaId: string;
+  nomor: string;
+  tanggal: string;
+  hariIni: boolean;
+  waktu: string;
+  asal: string;
+  jenisNota: string;
+  pelangganId: string;
+  pembeliNama: string;
+  kasirUid: string;
+  kasirNama: string;
+  total: number;
+  ppn: number;
+  metode: string;
+  status: "aktif" | "diganti" | "dibatalkan";
+  notaPenggantiId: string | null;
+  sisaTempo: number;
+  kunciPerangkat: string | null;
+}
+
+/** VTagihanTerbuka (8.3). */
+export interface Tagihan {
+  tokoId: string;
+  pelangganId: string;
+  jenis: "nota" | "piutang_awal";
+  notaId: string | null;
+  piutangAwalId: string | null;
+  nomor: string;
+  tanggal: string;
+  jatuhTempo: string | null;
+  jumlahAwal: number;
+  sisa: number;
+  lewat: boolean;
+}
+
+/** VSesiKas (8.3). */
+export interface SesiKas {
+  tokoId: string;
+  sesiKasId: string;
+  tanggal: string;
+  terbuka: boolean;
+  dibukaOleh: string;
+  dibukaPada: string;
+  modalAwal: number;
+  uangSeharusnya: number;
+  penjualanTunai: number;
+  pelunasan: number;
+  kasMasuk: number;
+  kasKeluar: number;
+  setorBank: number;
+  ditutupPada: string | null;
+  ditutupOleh: string | null;
+  uangDihitung: number | null;
+  selisih: number | null;
+}
+
+export interface MutasiLaci {
+  jenis: string;
+  jumlah: number;
+  catatan: string | null;
+  waktu: string;
+  dibuatOleh: string;
+}
+
+export interface KeadaanLaci {
+  sesi: SesiKas | null;
+  mutasi: MutasiLaci[];
+}
+
+/** A payment as the print list and the kwitansi need it. */
+export interface PembayaranKwitansi {
+  id: string;
+  jenis: string;
+  metode: string;
+  jumlah: number;
+  uangDiterima: number | null;
+  kembalian: number | null;
+  referensi: string | null;
+  tanggal: string;
+  waktu: string;
+  kasirNama: string;
+  notaNomor: string | null;
+  piutangNomor: string | null;
+  pelangganNama: string | null;
+  sisaSesudah: number | null;
+  tokoNamaNota: string;
+}
+
+/** AntrianCetak (8.2): one waiting print job. */
+export interface AntrianCetak {
+  id: string;
+  jenisDokumen: "nota" | "kwitansi" | "ringkasan_kas" | "daftar_harga";
+  salinan: number;
+  cetakUlang: boolean;
+  perangkat: string | null;
+  dimintaPada: string;
+  nota: NotaLengkap | null;
+  pembayaran: PembayaranKwitansi | null;
+  sesiKasId: string | null;
+}
+
+/** An open approval request (PersetujuanMenunggu, 8.2). */
+export interface Persetujuan {
+  id: string;
+  jenisAksi: string;
+  notaId: string | null;
+  notaNomor: string | null;
+  nilaiBanding: number | null;
+  nilaiSelisih: number | null;
+  alasan: string | null;
+  rincian: Record<string, unknown> | null;
+  dimintaOleh: string | null;
+  dimintaOlehNama: string | null;
+  kedaluwarsaPada: string;
+  dibuatPada: string;
+}
+
+/** An approver who may be asked for a PIN at this store's till (kasir_senior or pemilik). */
+export interface Penyetuju {
+  uid: string;
+  nama: string;
+  peran: Peran;
+}
+
+/** daftar_galat row (DaftarGalat, 8.2). */
+export interface Galat {
+  id: string;
+  waktu: string;
+  uid: string | null;
+  aksi: string | null;
+  jenis: "penolakan" | "galat";
+  kode: string;
+  pesan: string;
+  rincian: unknown;
+  kunci: string | null;
+}
+
+/** A held cart (nota_ditahan, 2.3.18). */
+export interface NotaDitahan {
+  id: string;
+  kasirUid: string;
+  namaTahan: string;
+  muatan: Record<string, unknown>;
+  status: "ditahan" | "dilanjutkan" | "dibuang";
+  dibuatPada: string;
+}
+
+/** The answer of `JawabanAksi` (7.2). */
+export interface SlipAksi {
+  id: string;
+  hasil: string;
+  kode: string | null;
+  jawaban: unknown;
+  dibuatPada: string;
+}

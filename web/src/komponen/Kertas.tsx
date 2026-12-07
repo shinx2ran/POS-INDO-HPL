@@ -1,0 +1,87 @@
+// The printed page: an 80 mm thermal nota (proposal: printer 80 mm on the counter PC, printed through the
+// Windows driver). Drawn only from kontrak's notaUntukCetak / kwitansiUntukCetak (1.6), so a reprint is the
+// same nota and kontrak's tests cover what the customer receives.
+import type { KwitansiCetak, NotaCetak } from "../data/cetak.ts";
+
+type Pasangan = { label: string; nilai: string };
+const TEBAL = new Set(["TOTAL", "JUMLAH", "Sisa"]);
+
+function Tabel({ isi }: { isi: Pasangan[] }) {
+  return (
+    <table className="w-full">
+      <tbody>
+        {isi.map((p, i) => (
+          <tr key={`${p.label}${i}`} className={TEBAL.has(p.label) ? "font-bold" : ""}><td className="pr-1 align-top">{p.label}</td><td className="text-right">{p.nilai}</td></tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function Kertas({ c }: { c: NotaCetak }) {
+  return (
+    <article className="kertas-nota" data-testid="kertas-nota">
+      <header className="text-center">
+        {c.kepala.map((k, i) => <div key={i} className={i === 0 ? "font-bold" : ""}>{k}</div>)}
+        <div className="garis" />
+        <div className="font-bold">{c.judul}</div>
+      </header>
+      <Tabel isi={c.info} />
+      {c.pembeli.length ? <div>{c.pembeli.map((p, i) => <div key={i}>{i === 0 ? `Pembeli: ${p}` : p}</div>)}</div> : null}
+      {c.baris.length ? <div className="garis" /> : null}
+      {c.baris.map((b, i) => (
+        <div key={i} className="baris-cetak">
+          <div>{b.nama}</div>
+          <div className="flex justify-between"><span>{b.rincian ?? ""}</span><span>{b.jumlah}</span></div>
+        </div>
+      ))}
+      <div className="garis" />
+      <Tabel isi={c.ringkasan} />
+      {c.pajak.length ? <><div className="garis" /><Tabel isi={c.pajak} /></> : null}
+      {c.pembayaran.length ? <><div className="garis" /><Tabel isi={c.pembayaran} /></> : null}
+      <div className="garis" />
+      {c.kaki.map((k) => <div key={k} className="text-center">{k}</div>)}
+    </article>
+  );
+}
+
+/** The kwitansi of a tempo payment on the same page. */
+export function KertasKwitansi({ c }: { c: KwitansiCetak }) {
+  return (
+    <article className="kertas-nota" data-testid="kertas-nota">
+      <header className="text-center">
+        {c.kepala.map((k, i) => <div key={i} className={i === 0 ? "font-bold" : ""}>{k}</div>)}
+        <div className="garis" />
+        <div className="font-bold">{c.judul}</div>
+      </header>
+      <Tabel isi={c.info} />
+      <div className="garis" />
+      <Tabel isi={c.rincian} />
+      <div className="garis" />
+      {c.kaki.map((k) => <div key={k} className="text-center">{k}</div>)}
+    </article>
+  );
+}
+
+/** The closing summary (tutup_sesi_kas answer) on the same 80 mm page. */
+export function KertasRingkasan({ judul, r }: { judul: string; r: Record<string, unknown> }) {
+  const sesi = (r.sesi_kas ?? {}) as Record<string, number>;
+  const ring = (r.ringkasan ?? {}) as { per_jenis?: Record<string, number>; jumlah_nota?: number; total_penjualan?: number; tempo_hari_ini?: { nomor: string; pembeli_nama: string; jumlah: number }[] };
+  const f = (n: number | undefined) => (n ?? 0).toLocaleString("id-ID");
+  return (
+    <article className="kertas-nota" data-testid="kertas-ringkasan">
+      <div className="text-center font-bold">{judul}</div>
+      <div className="garis" />
+      <table className="w-full"><tbody>
+        <tr><td>Jumlah nota</td><td className="text-right">{ring.jumlah_nota ?? 0}</td></tr>
+        <tr><td>Total penjualan</td><td className="text-right">{f(ring.total_penjualan)}</td></tr>
+        {Object.entries(ring.per_jenis ?? {}).map(([k, v]) => <tr key={k}><td>{k.replaceAll("_", " ")}</td><td className="text-right">{f(v)}</td></tr>)}
+        <tr className="font-bold"><td>Uang seharusnya</td><td className="text-right">{f(sesi.uang_seharusnya)}</td></tr>
+        <tr><td>Uang dihitung</td><td className="text-right">{f(sesi.uang_dihitung)}</td></tr>
+        <tr className="font-bold"><td>Selisih</td><td className="text-right">{f(sesi.selisih)}</td></tr>
+      </tbody></table>
+      {ring.tempo_hari_ini?.length ? <><div className="garis" /><div>Tempo hari ini</div>
+        {ring.tempo_hari_ini.map((t) => <div key={t.nomor} className="flex justify-between"><span>{t.nomor} {t.pembeli_nama}</span><span>{f(t.jumlah)}</span></div>)}</> : null}
+    </article>
+  );
+}

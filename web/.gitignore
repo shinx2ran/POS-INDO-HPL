@@ -1,0 +1,9 @@
+dist/
+dist-palsu/
+dist-emu/
+dev-dist/
+sdk/
+# The build modes' settings hold no secret (the fake backend; the local emulators): kept in git, although
+# the root .gitignore ignores .env.* files.
+!.env.palsu
+!.env.emu

@@ -1,6 +1,6 @@
-// zod payload schemas (spec 1.6), one per action whose body exists (milestone 1b), field names exactly
-// those of 4.4 / 4.5. The database's readers (_m_*) stay the authority; these let web forms and the
-// functions refuse a malformed payload before it is sent. Rules (zod 4, [Checked 6 Dec]):
+// zod payload schemas (spec 1.6), one per action whose body exists (milestone 1b and the selling part of
+// the cashier core), field names exactly those of 4.4 / 4.5 / 5.1. The database's readers (_m_*) stay the
+// authority; these let web forms and the functions refuse a malformed payload before it is sent. Rules (zod 4, [Checked 6 Dec]):
 //   * ids: z.preprocess(normalUuid, z.guid()), never z.uuid() (it refuses the seeded Umum id);
 //   * records: the two-argument z.record(z.string(), z.unknown());
 //   * money: z.number().int() within the 4.3 reader bounds; quantities (satuan.isi, stok_minimum): strings
@@ -151,6 +151,150 @@ export const MuatanCatatCobaPin = z.object({
   versi: Versi, berhasil: z.boolean(), tujuan_uid: Teks(128).min(1),
 });
 
+// ---- selling (spec 5.1, 4.5): simpan_nota and the cash, tempo and print actions -------------------------
+
+const Tingkat = z.enum(["standar", "tukang", "langganan"]);
+export const BarisNotaMuatan = z.object({
+  barang_id: Id, satuan_jual_id: Id, qty: Qty,
+  harga_manual: z.union([z.object({ harga: Uang, persetujuan_id: IdAtauNull.optional() }), z.null()]).optional(),
+});
+export const PembayaranNotaMuatan = z.object({
+  metode: z.enum(["tunai", "transfer", "tempo"]), jumlah: Uang.min(1),
+  uang_diterima: z.union([Uang, z.null()]).optional(), referensi: TeksNull(100).optional(),
+}).refine((p) => p.metode === "tunai" || p.uang_diterima == null, { path: ["uang_diterima"] })
+  .refine((p) => p.metode === "transfer" || p.referensi == null, { path: ["referensi"] });
+
+/** simpan_nota (5.1). The device never sends a price (except an approved manual one), tax, cost, number, date or time. */
+export const MuatanSimpanNota = z.object({
+  versi: Versi,
+  jenis_nota: z.enum(["eceran", "faktur_pajak"]),
+  pelanggan_id: IdAtauNull.optional(),
+  tingkat_harga: z.union([Tingkat, z.null()]).optional(),
+  persetujuan_tingkat_id: IdAtauNull.optional(),
+  baris: z.array(BarisNotaMuatan).min(1).max(150),
+  diskon_nota: z.union([z.object({ jumlah: Uang, persetujuan_id: IdAtauNull.optional() }), z.null()]).optional(),
+  ongkir: Uang.max(100_000_000).optional(),
+  persetujuan_ongkir_id: IdAtauNull.optional(),
+  pembayaran: z.array(PembayaranNotaMuatan).min(1).max(3),
+  persetujuan_tempo_id: IdAtauNull.optional(),
+  komisi: z.union([z.object({ penerima_id: Id, jumlah: Uang.min(1) }), z.null()]).optional(),
+  total_tampil: Uang,
+  minta_cetak: z.boolean().optional(),
+  salinan: z.union([z.number().int().min(1).max(5), z.null()]).optional(),
+  perangkat: TeksNull(40).optional(),
+  catatan: TeksNull(200).optional(),
+});
+
+export const MuatanTutupSesiKas = z.object({
+  versi: Versi, sesi_kas_id: Id, uang_dihitung: Uang, catatan: TeksNull(200).optional(),
+  minta_cetak: z.boolean().optional(), perangkat: TeksNull(40).optional(),
+});
+
+export const MuatanCatatKasMasuk = z.object({
+  versi: Versi, jenis: z.literal("kas_masuk_lain").optional(), jumlah: Uang.min(1), catatan: Teks(200).min(1),
+});
+
+export const MuatanCatatKasKeluar = z.object({
+  versi: Versi,
+  jenis: z.enum(["biaya", "pembelian_tunai", "prive", "komisi_dibayar", "pengembalian", "kas_keluar_lain"]),
+  tempat: z.enum(["laci", "rekening"]).optional(), utang_supplier_lama: z.boolean().optional(),
+  jumlah: Uang.min(1), catatan: Teks(200).min(1), persetujuan_id: IdAtauNull.optional(), retur_toqoo: z.boolean().optional(),
+}).refine((m) => !m.utang_supplier_lama || (m.jenis === "kas_keluar_lain" && m.catatan.trim().length >= 5), { path: ["utang_supplier_lama"] })
+  .refine((m) => !m.retur_toqoo || m.jenis === "pengembalian", { path: ["retur_toqoo"] })
+  .refine((m) => m.tempat !== "rekening" || ["biaya", "prive", "komisi_dibayar", "kas_keluar_lain"].includes(m.jenis), { path: ["tempat"] });
+
+export const MuatanSetorBank = z.object({
+  versi: Versi, jumlah: Uang.min(1), referensi: TeksNull(100).optional(), catatan: TeksNull(200).optional(),
+});
+
+export const MuatanTerimaPembayaranTempo = z.object({
+  versi: Versi, nota_id: IdAtauNull.optional(), piutang_awal_id: IdAtauNull.optional(),
+  metode: z.enum(["tunai", "transfer"]), jumlah: Uang.min(1), uang_diterima: z.union([Uang, z.null()]).optional(),
+  referensi: TeksNull(100).optional(), minta_cetak: z.boolean().optional(),
+  salinan: z.union([z.number().int().min(1).max(5), z.null()]).optional(), perangkat: TeksNull(40).optional(),
+}).refine((m) => (m.nota_id == null) !== (m.piutang_awal_id == null), { path: ["nota_id"] })
+  .refine((m) => m.metode === "tunai" || m.uang_diterima == null, { path: ["uang_diterima"] })
+  .refine((m) => m.metode === "transfer" || m.referensi == null, { path: ["referensi"] });
+
+export const MuatanMintaCetak = z.discriminatedUnion("jenis_dokumen", [
+  z.object({ jenis_dokumen: z.literal("nota"), nota_id: Id }),
+  z.object({ jenis_dokumen: z.literal("kwitansi"), pembayaran_id: Id }),
+  z.object({ jenis_dokumen: z.literal("ringkasan_kas"), sesi_kas_id: Id }),
+  z.object({ jenis_dokumen: z.literal("daftar_harga") }),
+]).and(z.object({
+  versi: Versi, salinan: z.union([z.number().int().min(1).max(5), z.null()]).optional(), perangkat: TeksNull(40).optional(),
+}));
+
+export const MuatanTandaiCetak = z.object({
+  versi: Versi, antrian_cetak_id: Id, status: z.enum(["dicetak", "dibatalkan"]),
+});
+
+// Part 2 of the cashier core: held notas, approvals, Koreksi and Batalkan (4.5).
+
+export const MuatanTahanNota = z.object({
+  versi: Versi, nama_tahan: Teks(40).refine((s) => s.trim().length > 0), keranjang: z.record(z.string(), z.unknown()),
+});
+
+export const MuatanLanjutkanNotaDitahan = z.object({
+  versi: Versi, nota_ditahan_id: Id, status: z.enum(["dilanjutkan", "dibuang"]),
+});
+
+/** The approval kinds of 2.3.24; minta_persetujuan accepts the counter's kinds below (the others answer PERSETUJUAN_BELUM_DIDUKUNG). */
+export const JENIS_PERSETUJUAN = ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat",
+  "kas_keluar", "nota_kertas", "penyesuaian_stok", "koreksi_pembelian", "batalkan_pembelian", "batalkan_pembagian_ongkir",
+  "batalkan_pembayaran_supplier", "pembelian", "pembagian_ongkir", "bayar_supplier", "pajak_surut"] as const;
+/** The kinds minta_persetujuan takes now (their using actions exist). */
+export const JENIS_PERSETUJUAN_KASIR = ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat",
+  "kas_keluar"] as const;
+
+/** A Koreksi replacement: a simpan_nota payload without versi and pembayaran (the database settles the money). */
+export const PenggantiNota = MuatanSimpanNota.omit({ versi: true, pembayaran: true }).extend({ pembayaran: z.never().optional() });
+
+const TotalTampil = z.object({ total_tampil: Uang.min(1) });
+export const MuatanMintaPersetujuan = z.object({
+  versi: Versi, jenis_aksi: z.enum(JENIS_PERSETUJUAN_KASIR), nota_id: IdAtauNull.optional(), alasan: Teks(200).refine((s) => s.trim().length > 0),
+  rincian: z.union([z.record(z.string(), z.unknown()), z.null()]).optional(),
+}).superRefine((m, c) => {
+  const r = (m.rincian ?? {}) as Record<string, unknown>;
+  const salah = (path: (string | number)[]) => c.addIssue({ code: "custom", path, message: "MUATAN_TIDAK_VALID" });
+  if ((m.jenis_aksi === "koreksi" || m.jenis_aksi === "batalkan") && m.nota_id == null) salah(["nota_id"]);
+  if (m.jenis_aksi === "kas_keluar" && m.nota_id != null) salah(["nota_id"]);
+  if (m.jenis_aksi === "koreksi" && !TotalTampil.safeParse(r.pengganti).success) salah(["rincian", "pengganti"]);
+  if (m.jenis_aksi === "kas_keluar" && !Uang.min(1).safeParse(r.jumlah).success) salah(["rincian", "jumlah"]);
+  if (!["koreksi", "batalkan", "kas_keluar"].includes(m.jenis_aksi) && !TotalTampil.safeParse(r).success) salah(["rincian", "total_tampil"]);
+  // [rev 3.6] the figure each cart kind approves (compared when the approval is used)
+  if (m.jenis_aksi === "diskon" && !Uang.min(1).safeParse(r.jumlah).success) salah(["rincian", "jumlah"]);
+  if (m.jenis_aksi === "ongkir" && !Uang.max(100_000_000).safeParse(r.ongkir).success) salah(["rincian", "ongkir"]);
+  if (m.jenis_aksi === "harga_manual" && !Id.safeParse(r.satuan_jual_id).success) salah(["rincian", "satuan_jual_id"]);
+  if (m.jenis_aksi === "harga_manual" && !Uang.safeParse(r.harga).success) salah(["rincian", "harga"]);
+  if (m.jenis_aksi === "tingkat_murah" && !z.enum(["standar", "tukang", "langganan"]).safeParse(r.tingkat_harga).success) {
+    salah(["rincian", "tingkat_harga"]);
+  }
+  if (m.jenis_aksi === "tempo_lewat" && !Id.safeParse(r.pelanggan_id).success) salah(["rincian", "pelanggan_id"]);
+});
+
+/** putuskan_persetujuan (jalur S: built by the PIN function, never sent by a device). */
+export const MuatanPutuskanPersetujuan = z.object({
+  versi: Versi, permintaan_id: Id, keputusan: z.enum(["disetujui", "ditolak"]), cara: z.enum(["pin_di_kasir", "ponsel"]),
+  catatan: TeksNull(200).optional(),
+});
+
+export const MuatanKoreksiNota = z.object({
+  versi: Versi, nota_id: Id, alasan: Teks(200).refine((s) => s.trim().length > 0), persetujuan_id: Id,
+  pengganti: PenggantiNota,
+  selisih: z.union([z.object({
+    metode: z.enum(["tunai", "transfer", "tempo"]), uang_diterima: z.union([Uang, z.null()]).optional(),
+    referensi: TeksNull(100).optional(),
+  }).refine((s) => s.metode === "tunai" || s.uang_diterima == null, { path: ["uang_diterima"] })
+    .refine((s) => s.metode === "transfer" || s.referensi == null, { path: ["referensi"] }), z.null()]).optional(),
+});
+
+export const MuatanBatalkanNota = z.object({
+  versi: Versi, nota_id: Id, alasan: Teks(200).refine((s) => s.trim().length > 0), persetujuan_id: Id,
+  pengembalian: z.union([z.object({ metode: z.enum(["tunai", "transfer"]), referensi: TeksNull(100).optional() })
+    .refine((s) => s.metode === "transfer" || s.referensi == null, { path: ["referensi"] }), z.null()]).optional(),
+});
+
 /** The schema of each action whose body exists; the others are added with their bodies. */
 export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   buka_sesi_kas: MuatanBukaSesiKas,
@@ -166,6 +310,20 @@ export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   simpan_pengguna: MuatanSimpanPengguna,
   simpan_pin: MuatanSimpanPin,
   catat_coba_pin: MuatanCatatCobaPin,
+  simpan_nota: MuatanSimpanNota,
+  tutup_sesi_kas: MuatanTutupSesiKas,
+  catat_kas_masuk: MuatanCatatKasMasuk,
+  catat_kas_keluar: MuatanCatatKasKeluar,
+  setor_bank: MuatanSetorBank,
+  terima_pembayaran_tempo: MuatanTerimaPembayaranTempo,
+  minta_cetak: MuatanMintaCetak,
+  tandai_cetak: MuatanTandaiCetak,
+  tahan_nota: MuatanTahanNota,
+  lanjutkan_nota_ditahan: MuatanLanjutkanNotaDitahan,
+  minta_persetujuan: MuatanMintaPersetujuan,
+  putuskan_persetujuan: MuatanPutuskanPersetujuan,
+  koreksi_nota: MuatanKoreksiNota,
+  batalkan_nota: MuatanBatalkanNota,
 };
 
 /** The envelope route C receives (7.3 step 3), for the actions in `aksi`. */

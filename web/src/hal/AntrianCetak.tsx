@@ -1,0 +1,71 @@
+// Daftar cetak (print list) on the counter PC: notas, kwitansi and closing summaries that a phone or
+// tablet asked to print. Polled every 10 s while visible; after printing the PC marks the item done.
+import type { Jawaban } from "@pos/kontrak";
+import { useCallback, useEffect, useState } from "react";
+import { kwitansiDariBaca, notaUntukCetak } from "../data/cetak.ts";
+import type { AntrianCetak as A } from "../data/jenis.ts";
+import { kunciBaru } from "../data/kirim.ts";
+import { waktuTampil } from "../data/waktu.ts";
+import { Kertas, KertasKwitansi } from "../komponen/Kertas.tsx";
+import { useBaca, useKirim } from "../komponen/kirim.ts";
+import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
+import { useApp } from "../konteks.tsx";
+
+export function AntrianCetak() {
+  const { adapter, tokoAktif } = useApp();
+  const baca = useBaca();
+  const kirim = useKirim();
+  const toko = tokoAktif?.toko.id ?? null;
+  const [daftar, setDaftar] = useState<A[] | null>(null);
+  const [cetak, setCetak] = useState<A | null>(null);
+  const [pesan, setPesan] = useState<string | null>(null);
+  const [tolak, setTolak] = useState<Jawaban | null>(null);
+
+  const muat = useCallback(async () => {
+    if (!toko) return;
+    const h = await baca(() => adapter.antrianCetak(toko));
+    if (h.ok) setDaftar(h.nilai);
+    else setPesan(h.pesan);
+  }, [adapter, baca, toko]);
+  useEffect(() => {
+    void muat();
+    const t = setInterval(() => { if (document.visibilityState === "visible") void muat(); }, 10_000);
+    return () => clearInterval(t);
+  }, [muat]);
+
+  const tandai = async (a: A, status: "dicetak" | "dibatalkan") => {
+    if (!toko) return;
+    const h = await kirim("tandai_cetak", toko, kunciBaru(), { versi: 1, antrian_cetak_id: a.id, status });
+    if (h.jenis === "jawaban" && !h.jawaban.ok) setTolak(h.jawaban);
+    setCetak(null);
+    void muat();
+  };
+
+  if (!toko) return null;
+  const isi = (a: A) => a.nota ? Array.from({ length: a.salinan }, (_, i) => <Kertas key={i} c={notaUntukCetak(a.nota!)} />)
+    : a.pembayaran ? <KertasKwitansi c={kwitansiDariBaca(a.pembayaran)} /> : <p>Ringkasan kas: buka Kas harian untuk cetak.</p>;
+  return (
+    <div>
+      <div className="jangan-cetak">
+        <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Daftar cetak</Judul>
+        {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
+        <PesanTolak jawaban={tolak} />
+        {daftar?.length === 0 ? <p className="text-slate-400">Daftar cetak kosong</p> : null}
+        <ul className="flex flex-col gap-2">
+          {daftar?.map((a) => (
+            <li key={a.id} className="flex items-center gap-2 rounded bg-white p-2">
+              <div className="flex-1">
+                <b>{a.jenisDokumen}</b> {a.nota?.nomor ?? a.pembayaran?.notaNomor ?? ""} {a.cetakUlang ? "(cetak ulang)" : ""}
+                <div className="text-xs text-slate-500">{a.perangkat ?? ""} · {waktuTampil(a.dimintaPada)} · {a.salinan} salinan</div>
+              </div>
+              <Tombol onClick={() => { setCetak(a); setTimeout(() => window.print(), 200); }}>Cetak</Tombol>
+              <Tombol varian="kedua" onClick={() => tandai(a, "dibatalkan")}>Lewati</Tombol>
+            </li>
+          ))}
+        </ul>
+        {cetak ? <div className="mt-3 flex gap-2"><Tombol onClick={() => tandai(cetak, "dicetak")}>Sudah tercetak</Tombol><Tombol varian="kedua" onClick={() => window.print()}>Cetak lagi</Tombol></div> : null}
+      </div>
+      {cetak ? <div className="mt-3 flex justify-center bg-white">{isi(cetak)}</div> : null}
+    </div>
+  );
+}

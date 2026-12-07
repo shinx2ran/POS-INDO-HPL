@@ -17,6 +17,7 @@
 // Commands run by `uji` and `jalankan` get FIREBASE_AUTH_EMULATOR_HOST, DATA_CONNECT_EMULATOR_HOST,
 // FIREBASE_EMULATOR_HUB, GCLOUD_PROJECT, POS_PROYEK_EMU, POS_EMU_FUNCTIONS and POS_PG_URL.
 import { spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -118,6 +119,17 @@ function bangunFungsi() {
 }
 
 /**
+ * [Builder decision] The Functions emulator reads the PIN function's secret PEPPER_PIN (7.4) from
+ * functions/.secret.local (git-ignored); without it every pinPos call fails. A random emulator-only
+ * pepper is written once; it never leaves this machine and is not the production secret.
+ */
+function pastikanPepperEmu(folderProyek) {
+  const berkas = path.join(folderProyek, "functions", ".secret.local");
+  if (fs.existsSync(berkas)) return;
+  fs.writeFileSync(berkas, `PEPPER_PIN=${crypto.randomBytes(32).toString("hex")}\n`, { mode: 0o600 });
+}
+
+/**
  * Starts the emulators in the background and waits until they are ready.
  * The SQL Connect emulator connects to the database NAMED IN dataconnect.yaml (`database:`), whatever
  * database FIREBASE_DATACONNECT_POSTGRESQL_STRING names (only its host, port and user are used; checked
@@ -136,7 +148,10 @@ export async function mulai(opsi = {}) {
   for (const nama of hanya) if (!SEMUA.includes(nama)) throw new Error(`unknown emulator '${nama}' (choose from ${SEMUA.join(", ")})`);
 
   await pastikanPg({ diam: true });
-  if (hanya.includes("functions")) bangunFungsi();
+  if (hanya.includes("functions")) {
+    bangunFungsi();
+    pastikanPepperEmu(folderProyek);
+  }
 
   fs.mkdirSync(FOLDER_EMU, { recursive: true });
   const log = fs.openSync(BERKAS_LOG, "w");

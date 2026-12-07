@@ -1,12 +1,13 @@
 // The operation allowlist lint (spec 7.2, 7.4, 10.4) over every .gql file of the connector, plus
 // deliberately bad fixtures that must fail. It needs no emulator (it parses the files), but lives with
 // the emulator tests as 10.4 places it.
-// Milestone 1b has no 8.2 catalogue or report reads yet: the KatalogKasir field count, the 8.1 (b)
-// deny-list and the PersetujuanMenunggu filter checks come with those queries.
+// The cashier-core reads add the KatalogKasir field list (8.1 a) and the cost deny-list of the operasional
+// reads (8.1 b); the approval actions add the PersetujuanMenunggu jenisAksi filter check (8.1 c, decision 123).
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { AKAR } from "../../tools/lib/koneksi.mjs";
+import { type FieldNode, Kind, type SelectionSetNode } from "graphql";
 import { KLAIM, bacaOperasi, periksaOperasi } from "./operasi-lint.ts";
 
 const FOLDER = path.join(AKAR, "dataconnect", "connector");
@@ -21,7 +22,86 @@ describe("the connector's operations", () => {
   it("are the operations of 7.1, 7.2, 7.4 and SiapaSaya, in their files", () => {
     const ops = bacaOperasi(BERKAS).map((o) => `${o.berkas}:${o.nama}`).sort();
     expect(ops).toEqual(["aksi.gql:AjukanAksi", "aksi.gql:AksiLangsung", "aksi.gql:AksiLangsungDml", "aksi.gql:JawabanAksi",
-      "baca.gql:SiapaSaya", "server.gql:AjukanAksiServer", "server.gql:AksiLangsungServer", "server.gql:AmbilHashPin"]);
+      "baca.gql:AntrianCetak", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarPelanggan",
+      "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak", "baca.gql:NotaById", "baca.gql:NotaByKunci", "baca.gql:NotaByNomor",
+      "baca.gql:NotaDitahan", "baca.gql:PenyetujuToko", "baca.gql:PersetujuanMenunggu", "baca.gql:PersetujuanMenungguPemilik", "baca.gql:Riwayat", "baca.gql:RiwayatHariIni", "baca.gql:SesiKasAktif", "baca.gql:SiapaSaya", "baca.gql:TagihanPelanggan",
+      "server.gql:AjukanAksiServer", "server.gql:AksiLangsungServer", "server.gql:AmbilHashPin"]);
+  });
+});
+
+// 8.1: the class of every read (the check fields it starts with), the 21 catalogue fields, no cost field.
+const KATALOG_21 = ["barangId", "satuanJualId", "kode", "nama", "kategori", "satuanDasar", "tebalMm", "ukuranLembar", "satuan", "isi",
+  "urutan", "aktif", "hargaStandar", "hargaTukang", "hargaLangganan", "stokDasar", "stokMinimum", "qtyPecahanBoleh", "kodeToqoo",
+  "namaToqoo", "diubahTerakhir"];
+/** 8.1 (b): fields no operasional read may select. */
+const BIAYA_TERLARANG = ["biayaSatuan", "biayaTambahan", "biayaSementara", "biayaSebenarnya", "biayaTerakhir", "nilai", "nilaiStok",
+  "nilaiHpp", "nilaiDibagi", "pembulatanNilai", "dasarBiaya", "ongkirSatuan", "bagian", "qtyTerbuka"];
+const KELAS: Record<string, string[]> = {
+  operasional: ["KatalogKasir", "KatalogKasirSejak", "DaftarPelanggan", "NotaByKunci", "NotaById", "NotaByNomor", "RiwayatHariIni",
+    "TagihanPelanggan", "AntrianCetak", "SesiKasAktif", "DaftarHarga", "PersetujuanMenunggu", "NotaDitahan", "PenyetujuToko"],
+  laporan: ["Riwayat"],
+  pemilik: ["DaftarGalat", "PersetujuanMenungguPemilik"],
+};
+const CEK: Record<string, string[]> = { operasional: ["anggota"], laporan: ["anggota", "laporan"], pemilik: ["anggota", "wewenang"] };
+const namaField = (ss: SelectionSetNode | undefined): FieldNode[] =>
+  (ss?.selections ?? []).filter((s): s is FieldNode => s.kind === Kind.FIELD);
+const semua = (ss: SelectionSetNode | undefined, keluar: FieldNode[] = []): FieldNode[] => {
+  for (const f of namaField(ss)) { keluar.push(f); semua(f.selectionSet, keluar); }
+  return keluar;
+};
+
+describe("8.1 checks of the reads", () => {
+  const ops = new Map(bacaOperasi(BERKAS).filter((o) => o.berkas === "baca.gql").map((o) => [o.nama, o.node]));
+  it.each(Object.entries(KELAS).flatMap(([k, d]) => d.map((n) => [n, k])))("%s is %s: its first fields are the checks", (nama, kelas) => {
+    const atas = namaField(ops.get(nama)!.selectionSet).map((f) => f.alias?.value ?? f.name.value);
+    expect(atas.slice(0, CEK[kelas]!.length)).toEqual(CEK[kelas]);
+    expect(atas.slice(CEK[kelas]!.length).some((a) => ["anggota", "laporan", "wewenang"].includes(a))).toBe(false);
+  });
+  it("every baca.gql read but SiapaSaya has a class", () => {
+    expect([...ops.keys()].filter((n) => n !== "SiapaSaya").sort()).toEqual(Object.values(KELAS).flat().sort());
+  });
+  it.each(["KatalogKasir", "KatalogKasirSejak"])("%s selects exactly the 21 fields (8.1 a)", (nama) => {
+    const v = namaField(ops.get(nama)!.selectionSet).find((f) => f.name.value === "vKatalogs")!;
+    expect(namaField(v.selectionSet).map((f) => f.name.value)).toEqual(KATALOG_21);
+  });
+  it.each(KELAS.operasional!)("%s selects no cost field (8.1 b)", (nama) => {
+    const f = semua(ops.get(nama)!.selectionSet).map((x) => x.name.value);
+    expect(f.filter((x) => BIAYA_TERLARANG.includes(x) || /Nilai$/.test(x) && x.startsWith("v"))).toEqual([]);
+  });
+  // 8.1 (c), 8.2, decision 123: rincian is type Any, so the counter's read is limited by kind; the owner's read
+  // takes exactly the other kinds; together they are every kind of 2.3.24, once.
+  const KASIR = ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat", "kas_keluar", "nota_kertas"];
+  const PEMILIK = ["penyesuaian_stok", "pembelian", "pembagian_ongkir", "bayar_supplier", "koreksi_pembelian", "batalkan_pembelian",
+    "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier", "pajak_surut"];
+  const jenisFilter = (nama: string): string[] | undefined => {
+    const v = namaField(ops.get(nama)!.selectionSet).find((f) => f.name.value === "vPersetujuanMenunggus");
+    const where = v?.arguments?.find((a) => a.name.value === "where")?.value;
+    if (where?.kind !== Kind.OBJECT) return undefined;
+    const toko = where.fields.find((f) => f.name.value === "tokoId");
+    const jenis = where.fields.find((f) => f.name.value === "jenisAksi")?.value;
+    if (!toko || jenis?.kind !== Kind.OBJECT) return undefined;
+    const daftar = jenis.fields.find((f) => f.name.value === "in")?.value;
+    return daftar?.kind === Kind.LIST ? daftar.values.map((x) => (x.kind === Kind.STRING ? x.value : "?")) : undefined;
+  };
+  it("PersetujuanMenunggu carries the jenisAksi filter of 8.2 (the counter's kinds only)", () => {
+    expect(jenisFilter("PersetujuanMenunggu")).toEqual(KASIR);
+  });
+  it("PersetujuanMenungguPemilik reads exactly the other kinds, and no other read selects vPersetujuanMenunggus", () => {
+    expect(jenisFilter("PersetujuanMenungguPemilik")).toEqual(PEMILIK);
+    expect(new Set([...KASIR, ...PEMILIK]).size).toBe(18);
+    const lain = [...ops.entries()].filter(([n]) => !n.startsWith("PersetujuanMenunggu"))
+      .filter(([, o]) => semua(o.selectionSet).some((f) => f.name.value === "vPersetujuanMenunggus")).map(([n]) => n);
+    expect(lain).toEqual([]);
+  });
+  it("a PersetujuanMenunggu without the filter is caught", () => {
+    const d = bacaOperasi([{ nama: "baca.gql", teks: `query PersetujuanMenunggu($toko: UUID!) ${AUTH} { vPersetujuanMenunggus(where: { tokoId: { eq: $toko } }, limit: 1) { rincian } }` }]);
+    const v = namaField(d[0]!.node.selectionSet)[0]!;
+    const where = v.arguments!.find((a) => a.name.value === "where")!.value;
+    expect(where.kind === Kind.OBJECT && where.fields.some((f) => f.name.value === "jenisAksi")).toBe(false);
+  });
+  it("a bad fixture selecting biayaTerakhir is caught", () => {
+    const d = bacaOperasi([{ nama: "baca.gql", teks: `query X($toko: UUID!) ${AUTH} { vKatalogs(where: { tokoId: { eq: $toko } }, limit: 1) { kode biayaTerakhir } }` }]);
+    expect(semua(d[0]!.node.selectionSet).map((x) => x.name.value).filter((x) => BIAYA_TERLARANG.includes(x))).toEqual(["biayaTerakhir"]);
   });
 });
 

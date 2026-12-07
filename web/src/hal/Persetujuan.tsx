@@ -1,0 +1,88 @@
+// Persetujuan (7.4): the requests waiting in the store in the top bar. An approver decides from the phone
+// (cara 'ponsel', signed in as themselves) or a request is decided at the counter with a PIN.
+import { useCallback, useEffect, useState } from "react";
+import type { Jawaban } from "@pos/kontrak";
+import type { Persetujuan as P } from "../data/jenis.ts";
+import { kunciBaru } from "../data/kirim.ts";
+import { rupiah, waktuTampil } from "../data/waktu.ts";
+import { useBaca } from "../komponen/kirim.ts";
+import { FormPin, JUDUL_JENIS } from "../komponen/Persetujuan.tsx";
+import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
+import { useApp } from "../konteks.tsx";
+
+const PERAN_PENYETUJU = new Set(["kasir_senior", "pemilik"]);
+
+export function HalPersetujuan() {
+  const { adapter, tokoAktif, saya, tandaiKoneksi } = useApp();
+  const baca = useBaca();
+  const toko = tokoAktif?.toko.id ?? null;
+  const [daftar, setDaftar] = useState<P[] | null>(null);
+  const [pesan, setPesan] = useState<string | null>(null);
+  const [tolak, setTolak] = useState<Jawaban | null>(null);
+  const [pin, setPin] = useState<string | null>(null);
+  const [catatan, setCatatan] = useState("");
+
+  const muat = useCallback(async () => {
+    if (!toko) return;
+    const h = await baca(() => adapter.persetujuanMenunggu(toko));
+    if (h.ok) setDaftar(h.nilai);
+    else setPesan(h.pesan);
+  }, [adapter, baca, toko]);
+  useEffect(() => {
+    void muat();
+    const t = setInterval(() => { if (document.visibilityState === "visible") void muat(); }, 10_000);
+    return () => clearInterval(t);
+  }, [muat]);
+
+  const putuskan = async (p: P, keputusan: "disetujui" | "ditolak") => {
+    if (!toko) return;
+    setTolak(null);
+    try {
+      const j = await adapter.putuskanPersetujuan({ toko, kunci: kunciBaru(), permintaan_id: p.id, keputusan, cara: "ponsel", catatan: catatan.trim() || null });
+      tandaiKoneksi(false);
+      if (j.ok) {
+        setPesan(keputusan === "disetujui" ? "Disetujui" : "Ditolak");
+        setCatatan("");
+      } else setTolak(j);
+      void muat();
+    } catch {
+      tandaiKoneksi(true);
+      setPesan("Tidak ada koneksi");
+    }
+  };
+
+  if (!toko) return null;
+  const bolehPutus = PERAN_PENYETUJU.has(tokoAktif?.peran ?? "");
+  return (
+    <div className="max-w-3xl">
+      <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Persetujuan</Judul>
+      {pesan ? <PesanInfo>{pesan}</PesanInfo> : null}
+      <PesanTolak jawaban={tolak} />
+      {daftar?.length === 0 ? <p className="text-slate-400">Tidak ada permintaan</p> : null}
+      <ul className="flex flex-col gap-2" aria-label="Permintaan persetujuan">
+        {daftar?.map((p) => (
+          <li key={p.id} className="rounded bg-white p-3">
+            <div className="flex justify-between">
+              <b>{JUDUL_JENIS[p.jenisAksi] ?? p.jenisAksi}{p.notaNomor ? ` · ${p.notaNomor}` : ""}</b>
+              <span>{p.nilaiBanding !== null ? rupiah(p.nilaiBanding) : ""}</span>
+            </div>
+            <div className="text-sm">{p.alasan}</div>
+            <div className="text-xs text-slate-500">dari {p.dimintaOlehNama ?? "?"} · {waktuTampil(p.dibuatPada)} · berlaku s.d. {waktuTampil(p.kedaluwarsaPada)}</div>
+            {bolehPutus && p.dimintaOleh !== saya?.uid ? (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <input aria-label="Catatan" placeholder="Catatan" className="rounded border px-2 py-1 text-sm" value={catatan} onChange={(e) => setCatatan(e.target.value)} />
+                <Tombol onClick={() => putuskan(p, "disetujui")}>Setujui</Tombol>
+                <Tombol varian="bahaya" onClick={() => putuskan(p, "ditolak")}>Tolak</Tombol>
+              </div>
+            ) : (
+              <div className="mt-2">
+                {pin === p.id ? <FormPin toko={toko} permintaanId={p.id} jenisAksi={p.jenisAksi} onSelesai={() => { setPin(null); void muat(); }} />
+                  : <Tombol varian="kedua" onClick={() => setPin(p.id)}>Putuskan dengan PIN</Tombol>}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

@@ -4,6 +4,6 @@ import { defineConfig } from "vitest/config";
 // the root npm scripts test:hitung, test:cari, test:db and test:emu do that.
 export default defineConfig({
   test: {
-    projects: ["packages/hitung", "packages/cari", "db", "functions", "tests/emu"],
+    projects: ["packages/hitung", "packages/cari", "db", "functions", "tests/emu", "web"],
   },
 });

@@ -96,7 +96,28 @@ DECLARE
     'ubah_harga(text,uuid,uuid,jsonb)', 'impor_barang(text,uuid,uuid,jsonb)', 'simpan_pelanggan(text,uuid,uuid,jsonb)',
     'simpan_syarat_pelanggan(text,uuid,uuid,jsonb)', 'impor_pelanggan(text,uuid,uuid,jsonb)',
     'ubah_keanggotaan(text,uuid,uuid,jsonb)', 'simpan_pengguna(text,uuid,uuid,jsonb)',
-    'simpan_pin(text,uuid,uuid,jsonb)', 'catat_coba_pin(text,uuid,uuid,jsonb)'];
+    'simpan_pin(text,uuid,uuid,jsonb)', 'catat_coba_pin(text,uuid,uuid,jsonb)',
+    -- the selling part of the cashier core (0400, 0410, 0440) and their public entries (0300)
+    '_baca_muatan_nota(jsonb,jsonb)', '_aksi_simpan_nota(jsonb,jsonb)', '_simpan_satu_nota(jsonb,uuid,jsonb,jsonb)',
+    '_nota_json(uuid)', '_sesi_hari_ini(jsonb,uuid)', '_ringkasan_sesi(uuid)', '_kwitansi_json(uuid)',
+    '_pakai_persetujuan(jsonb,uuid,text,bigint)', '_pakai_persetujuan(jsonb,uuid,text,bigint,jsonb)',
+    '_aksi_tutup_sesi_kas(jsonb,jsonb)', '_aksi_catat_kas_masuk(jsonb,jsonb)', '_aksi_catat_kas_keluar(jsonb,jsonb)',
+    '_aksi_setor_bank(jsonb,jsonb)', '_aksi_terima_pembayaran_tempo(jsonb,jsonb)', '_aksi_minta_cetak(jsonb,jsonb)',
+    '_aksi_tandai_cetak(jsonb,jsonb)',
+    'simpan_nota(text,uuid,uuid,jsonb)', 'tutup_sesi_kas(text,uuid,uuid,jsonb)', 'catat_kas_masuk(text,uuid,uuid,jsonb)',
+    'catat_kas_keluar(text,uuid,uuid,jsonb)', 'setor_bank(text,uuid,uuid,jsonb)',
+    'terima_pembayaran_tempo(text,uuid,uuid,jsonb)', 'minta_cetak(text,uuid,uuid,jsonb)', 'tandai_cetak(text,uuid,uuid,jsonb)',
+    -- part 2 of the cashier core: the 4.7 helpers (0200), held notas, Koreksi, Batalkan (0400), approvals (0440)
+    '_biaya_lapisan(lapisan_stok)', '_sisa_terbuka(uuid)', '_kembali_ke_lapisan(jsonb,mutasi_stok,text)',
+    '_balik_terbuka(jsonb,mutasi_stok,text)', '_selesaikan_stok_minus(jsonb,uuid)',
+    '_bayar_koreksi(bigint,jsonb)', '_nomor_pengganti(uuid,text)', '_balik_stok_nota(jsonb,uuid,text)',
+    '_kembalikan_uang(jsonb,nota,bigint,text,text)', '_nota_untuk_diakhiri(uuid,uuid)',
+    '_akhiri_nota(jsonb,nota,text,uuid,text,uuid)',
+    '_aksi_tahan_nota(jsonb,jsonb)', '_aksi_lanjutkan_nota_ditahan(jsonb,jsonb)', '_aksi_minta_persetujuan(jsonb,jsonb)',
+    '_aksi_putuskan_persetujuan(jsonb,jsonb)', '_aksi_koreksi_nota(jsonb,jsonb)', '_aksi_batalkan_nota(jsonb,jsonb)',
+    'tahan_nota(text,uuid,uuid,jsonb)', 'lanjutkan_nota_ditahan(text,uuid,uuid,jsonb)',
+    'minta_persetujuan(text,uuid,uuid,jsonb)', 'putuskan_persetujuan(text,uuid,uuid,jsonb)',
+    'koreksi_nota(text,uuid,uuid,jsonb)', 'batalkan_nota(text,uuid,uuid,jsonb)'];
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[
     ['permintaan_aksi', 'permintaan_aksi_a_proses',

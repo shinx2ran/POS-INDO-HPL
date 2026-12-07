@@ -1,11 +1,13 @@
 // Concurrency (spec 10.2 samaan.test.ts), the part milestone 1b can prove: separate pg clients, started
 // together. The same key in flight gives one ledger row and one ulangan (route A entry and route B slip
 // insert); different requests in the same store both save; a REPEATABLE READ run pins down 4.2. The ledger
-// action is buka_sesi_kas (simpan_nota and the Koreksi/Batalkan/keranjang races come with the cashier core).
+// action is buka_sesi_kas; simpan_nota adds two notas at once (contiguous numbers, FIFO stock taken once each)
+// and one nota key in flight (one nota). The Koreksi/Batalkan/keranjang races come with those actions.
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DbUji, PERAN_PENULIS_UJI } from "./hitung-bantu.ts";
-import { CV, KASIR, PEMILIK, SENIOR, TOKO2, aksi, hitungBaris, isiUji, kunciBaru } from "./isi-uji.ts";
+import { BRG, CV, KASIR, PEMILIK, SENIOR, SJ, TOKO2, aksi, aksiOk, hitungBaris, isiUji, kunciBaru } from "./isi-uji.ts";
+import { isiStok, muatanNota, simpanNota, sisaStok } from "./jual-bantu.ts";
 
 let db: DbUji;
 let k: pg.Client;
@@ -150,5 +152,58 @@ describe("under REPEATABLE READ (4.2)", () => {
       await b.query("RESET default_transaction_isolation");
       await tutupSesi();
     }
+  });
+});
+
+describe("simpan_nota at the real clock, two writer connections", () => {
+  let n: { baris: { barang_id: string; satuan_jual_id: string; qty: string }[] };
+  let total = 0;
+  beforeAll(async () => {
+    n = { baris: [{ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "2" }] }; // BRG is filled by isiUji
+    await isiStok(k, CV, BRG.trip, "5", 90000);
+    await aksiOk(k, KASIR, CV, "buka_sesi_kas", { versi: 1, modal_awal: 300000 });
+    total = (await aksi(k, KASIR, CV, "simpan_nota", muatanNota(n, 1))).rincian.total;
+  });
+  afterAll(async () => {
+    await tutupSesi();
+  });
+  it("two notas at once: both save, with contiguous numbers, and the stock is taken once for each", async () => {
+    const stok = Number(await sisaStok(k, BRG.trip));
+    await a.query("BEGIN");
+    const pertama = await simpanNota(a, KASIR, CV, n);
+    const kedua = simpanNota(b, SENIOR, CV, n);
+    await tungguMenunggu();
+    await a.query("COMMIT");
+    const h = await kedua;
+    expect([pertama.ok, h.ok]).toEqual([true, true]);
+    const r = await k.query("SELECT nomor, nomor_urut FROM nota WHERE id = ANY($1::uuid[]) ORDER BY nomor_urut",
+      [[pertama.data.nota.id, h.data.nota.id]]);
+    expect(r.rows.map((x) => x.nomor)).toEqual([pertama.data.nota.nomor, h.data.nota.nomor]);
+    expect(r.rows[1].nomor_urut - r.rows[0].nomor_urut).toBe(1);
+    expect(Number(await sisaStok(k, BRG.trip))).toBe(stok - 4);
+    const m = await k.query("SELECT count(*)::int AS n, sum(qty)::numeric(14,3)::text AS q FROM mutasi_stok WHERE nota_id = ANY($1::uuid[])",
+      [[pertama.data.nota.id, h.data.nota.id]]);
+    expect(m.rows[0]).toEqual({ n: 2, q: "-4.000" });
+  });
+  it("the same nota key in flight: one nota, one ok and one ulangan with the same answer", async () => {
+    const kunci = kunciBaru();
+    const nota = await hitungBaris(k, "nota");
+    await a.query("BEGIN");
+    const pertama = await aksi(a, KASIR, CV, "simpan_nota", muatanNota(n, total), { kunci });
+    const kedua = aksi(b, KASIR, CV, "simpan_nota", muatanNota(n, total), { kunci });
+    await tungguMenunggu();
+    await a.query("COMMIT");
+    expect(pertama.ok, JSON.stringify(pertama)).toBe(true);
+    expect(await kedua).toEqual({ ...pertama, ulangan: true });
+    expect(await hitungBaris(k, "nota")).toBe(nota + 1);
+  });
+  it("a nota waiting behind a CV nota does not hold another store: TOKO2's drawer opens meanwhile", async () => {
+    await a.query("BEGIN");
+    const pertama = await simpanNota(a, KASIR, CV, n);
+    const kedua = simpanNota(b, KASIR, CV, n);
+    await tungguMenunggu();
+    expect((await aksi(k, PEMILIK, TOKO2, "buka_sesi_kas", { versi: 1, modal_awal: 100000 })).ok).toBe(true);
+    await a.query("COMMIT");
+    expect([pertama.ok, (await kedua).ok]).toEqual([true, true]);
   });
 });

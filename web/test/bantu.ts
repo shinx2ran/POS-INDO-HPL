@@ -1,0 +1,31 @@
+// Test helpers: a signed-in fake adapter with invented data and a few lookups.
+import { AdapterPalsu, CV, TOKO2 } from "../src/data/palsu.ts";
+import type { BarisKatalog } from "../src/data/jenis.ts";
+
+export { CV, TOKO2 };
+/** 2026-12-07 10:00 WIB: after CV's first selling day (1 Dec), before Toko Dua's (1 Feb). */
+export const SEKARANG = new Date("2026-12-07T03:00:00Z");
+
+export async function palsuMasuk(email = "kasir@contoh.test", sekarang = SEKARANG): Promise<AdapterPalsu> {
+  const a = new AdapterPalsu({ sekarang: () => sekarang });
+  await a.masuk(email, "sandi123");
+  return a;
+}
+
+export async function satuanDari(a: AdapterPalsu, toko: string, kode: string, satuan?: string): Promise<BarisKatalog> {
+  const rows = await a.katalogKasir(toko, 1000, 0);
+  const r = rows.find((x) => x.kode === kode && (!satuan || x.satuan === satuan));
+  if (!r) throw new Error(`no ${kode} ${satuan ?? ""}`);
+  return r;
+}
+
+export function muatanTunai(s: BarisKatalog, qty: string, total: number, ekstra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    versi: 1, jenis_nota: "eceran", pelanggan_id: null, tingkat_harga: null, persetujuan_tingkat_id: null,
+    baris: [{ barang_id: s.barangId, satuan_jual_id: s.satuanJualId, qty, harga_manual: null }],
+    diskon_nota: null, ongkir: 0, persetujuan_ongkir_id: null,
+    pembayaran: [{ metode: "tunai", jumlah: total, uang_diterima: total, referensi: null }],
+    persetujuan_tempo_id: null, komisi: null, total_tampil: total, minta_cetak: false, salinan: null, perangkat: "PC kasir", catatan: null,
+    ...ekstra,
+  };
+}

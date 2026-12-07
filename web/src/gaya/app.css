@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+/* The printed nota: 80 mm thermal paper (proposal: printer 80 mm). The printable width of an 80 mm head
+   is about 72 mm; the page is 80 mm wide with 4 mm side margins and grows with the content. */
+@page {
+  size: 80mm auto;
+  margin: 0 4mm;
+}
+
+.kertas-nota {
+  width: 72mm;
+  font-family: ui-monospace, "Consolas", "Courier New", monospace;
+  font-size: 11px;
+  line-height: 1.3;
+  color: #000;
+  background: #fff;
+  padding: 2mm 0 6mm;
+}
+.kertas-nota .garis {
+  border-top: 1px dashed #000;
+  margin: 1.5mm 0;
+}
+.kertas-nota + .kertas-nota {
+  break-before: page;
+}
+
+@media print {
+  html,
+  body {
+    width: 80mm;
+    margin: 0;
+    background: #fff;
+  }
+  .jangan-cetak {
+    display: none !important;
+  }
+  .kertas-nota {
+    box-shadow: none;
+  }
+}

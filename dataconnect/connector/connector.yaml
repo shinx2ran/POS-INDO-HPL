@@ -1,1 +1,13 @@
 connectorId: "kasir"
+# The web SDK (spec 1.2): generated into web/sdk/kasir (git-ignored) by the emulator and `dataconnect:sdk:generate`.
+# [Builder decision] No packageJsonDir: with it the emulator adds a file: dependency on the git-ignored folder to
+# web/package.json and runs npm install in web/ on every start, and a fresh `npm ci` then fails on the missing
+# folder. The web adapter calls the operations by name (web/src/data/firebase.ts), so nothing imports the package.
+# [Builder decision] No clientCache yet (spec 1.2 asks for maxAge "0"): SQL Connect 3.4.29's cache check refuses
+# the fixed <NotaLengkap> selection of 8.2 (a relation field with arguments needs an alias, and the same alias
+# with the same arguments in two operations is reported as "conflicting definitions"), 12 errors. Realtime is
+# not used in Phase 1 (8.5.2); the trial items that need it (Open 12.3 #11, #26) set it with their own aliases.
+generate:
+  javascriptSdk:
+    outputDir: "../../web/sdk/kasir"
+    package: "@pos/sdk-kasir"
