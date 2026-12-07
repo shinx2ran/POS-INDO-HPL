@@ -10,7 +10,7 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BRG, CV, KASIR, KONSULTAN, LUAR, PEMILIK, SENIOR, SJ, TOKO2 } from "../../db/tests/isi-uji.ts";
 import { isiStok } from "../../db/tests/jual-bantu.ts";
-import { MUATAN } from "../../packages/kontrak/src/index.ts";
+import { MUATAN, normalUuid } from "../../packages/kontrak/src/index.ts";
 import { type Perangkat, galat, klienPosdb, kueri, masuk, mutasi, pastikanAkun, pastikanDunia } from "./bantu.ts";
 
 let k: pg.Client;
@@ -35,6 +35,9 @@ const langsung = (p: Perangkat, aksi: string, muatan: unknown, kunci = randomUUI
 const ajukan = (p: Perangkat, aksi: string, muatan: unknown, kunci = randomUUID(), toko = CV) =>
   mutasi<{ query: { permintaanAksi: { jawaban: J } } }>(p.dc, "AjukanAksi", { aksi, toko, kunci, muatan })
     .then((d) => d.query.permintaanAksi.jawaban);
+/** SQL Connect answers a UUID as 32 hex digits: every such string in a read, dashed (kontrak normalUuid). */
+const rapi = <T>(x: T): T => JSON.parse(JSON.stringify(x), (_k, v) => (typeof v === "string" && /^[0-9a-f]{32}$/i.test(v) ? normalUuid(v) : v));
+const baca = async (p: Perangkat, nama: string, v: J): Promise<J> => rapi(await kueri<J>(p.dc, nama, v));
 const sisa = async (pembelian: string) => Number((await k.query("SELECT _sisa_utang($1::uuid, NULL)::bigint AS s", [pembelian])).rows[0].s);
 const muatanBeli = (nomor: string, qty: string, harga: number, lain: J = {}) => ({
   versi: 1, supplier_id: SUPPLIER, nomor_nota: nomor, tanggal_nota: HARI, tanggal_terima: HARI, cara_bayar: "tempo",
@@ -84,7 +87,7 @@ describe("purchases through the connector, read back through baca.gql", () => {
   });
 
   it("PembelianById equals the saving answer; PembelianByNomor finds it by the trimmed lower-case number", async () => {
-    const d = await kueri<J>(pemilik.dc, "PembelianById", { toko: CV, id: p.data.pembelian.id });
+    const d = await baca(pemilik, "PembelianById", { toko: CV, id: p.data.pembelian.id });
     const x = d.pembelians[0];
     expect(x).toMatchObject({ id: p.data.pembelian.id, tokoId: CV, supplierId: SUPPLIER, jenis: "pembelian", nomorNota: `EMU-${TAG}-1`,
       tanggalNota: HARI, caraBayar: "tempo", dibuatOleh: PEMILIK, supplier: { nama: `PT Emu Uji ${TAG}` } });
@@ -94,22 +97,22 @@ describe("purchases through the connector, read back through baca.gql", () => {
     }
     expect(x.barisPembelians_on_pembelian.map((b: J) => ({ id: b.id, lapisan: b.lapisanStokId, biaya: Number(b.biayaSatuan), qty: Number(b.qtyDasar) })))
       .toEqual(p.data.pembelian.baris.map((b: J) => ({ id: b.id, lapisan: b.lapisan_stok_id, biaya: b.biaya_satuan, qty: Number(b.qty_dasar) })));
-    const n = await kueri<J>(pemilik.dc, "PembelianByNomor", { toko: CV, supplier: SUPPLIER, nomor: `emu-${TAG}-1` });
+    const n = await baca(pemilik, "PembelianByNomor", { toko: CV, supplier: SUPPLIER, nomor: `emu-${TAG}-1` });
     expect(n.pembelians.map((y: J) => y.id)).toEqual([p.data.pembelian.id]);
     // the other store never sees it
-    expect((await kueri<J>(pemilik.dc, "PembelianById", { toko: TOKO2, id: p.data.pembelian.id })).pembelians).toEqual([]);
+    expect((await baca(pemilik, "PembelianById", { toko: TOKO2, id: p.data.pembelian.id })).pembelians).toEqual([]);
   });
 
   it("DaftarSupplier finds the supplier; simpan_syarat_supplier shows on this store only", async () => {
     expect((await langsung(pemilik, "simpan_syarat_supplier", { versi: 1, supplier_id: SUPPLIER, tempo_hari: 45 })).ok).toBe(true);
-    const d = await kueri<J>(pemilik.dc, "DaftarSupplier", { toko: CV, cari: `Emu Uji ${TAG}`, batas: 10, lewati: 0 });
+    const d = await baca(pemilik, "DaftarSupplier", { toko: CV, cari: `Emu Uji ${TAG}`, batas: 10, lewati: 0 });
     expect(d.suppliers).toEqual([expect.objectContaining({ id: SUPPLIER, pkp: false, tempoHari: 30, syaratSupplierTokos_on_supplier: [{ tempoHari: 45, catatan: null }] })]);
-    const t2 = await kueri<J>(pemilik.dc, "DaftarSupplier", { toko: TOKO2, cari: `Emu Uji ${TAG}`, batas: 10, lewati: 0 });
+    const t2 = await baca(pemilik, "DaftarSupplier", { toko: TOKO2, cari: `Emu Uji ${TAG}`, batas: 10, lewati: 0 });
     expect(t2.suppliers[0].syaratSupplierTokos_on_supplier).toEqual([]);
   });
 
   it("TagihanSupplier and SaldoSupplier equal _sisa_utang; a bayar_supplier lowers them", async () => {
-    const tagihan = async () => (await kueri<J>(pemilik.dc, "TagihanSupplier", { toko: CV, supplier: SUPPLIER })).vUtangSuppliers as J[];
+    const tagihan = async () => (await baca(pemilik, "TagihanSupplier", { toko: CV, supplier: SUPPLIER })).vUtangSuppliers as J[];
     const t = await tagihan();
     for (const x of t) expect(Number(x.sisa), x.nomor).toBe(await sisa(x.pembelianId));
     const id = p.data.pembelian.id;
@@ -118,7 +121,7 @@ describe("purchases through the connector, read back through baca.gql", () => {
       referensi: `TRF-${TAG}`, alokasi: [{ pembelian_id: id, jumlah: 180_000 }] });
     expect(j).toMatchObject({ ok: true, data: { tagihan: [{ id, sisa_sesudah: 300_000 }] } });
     expect(Number((await tagihan()).find((x) => x.pembelianId === id)!.sisa)).toBe(300_000);
-    const s = (await kueri<J>(pemilik.dc, "SaldoSupplier", { toko: CV })).vSaldoSuppliers.find((x: J) => x.supplierId === SUPPLIER);
+    const s = (await baca(pemilik, "SaldoSupplier", { toko: CV })).vSaldoSuppliers.find((x: J) => x.supplierId === SUPPLIER);
     const harap = (await tagihan()).reduce((a, x) => a + Math.max(Number(x.sisa), 0), 0);
     expect([Number(s.utang), Number(s.kredit)]).toEqual([harap, 0]);
   });
@@ -136,7 +139,7 @@ describe("purchases through the connector, read back through baca.gql", () => {
     }
     const mu = await langsung(kasir, "catat_kas_keluar", { versi: 1, jenis: "pembelian_tunai", jumlah: 25_000, catatan: `Paku ${TAG}` });
     expect(mu.ok, JSON.stringify(mu)).toBe(true);
-    const daftar = async () => (await kueri<J>(pemilik.dc, "KasPembelianTunai", { toko: CV, dari: HARI })).vKasPembelianTunais as J[];
+    const daftar = async () => (await baca(pemilik, "KasPembelianTunai", { toko: CV, dari: HARI })).vKasPembelianTunais as J[];
     expect((await daftar()).find((x) => x.mutasiUangId === mu.data.mutasi_uang.id)).toMatchObject({ dibuatOleh: KASIR });
     const b = await langsung(pemilik, "simpan_pembelian", muatanBeli(`EMU-${TAG}-3`, "1", 25_000, { cara_bayar: "tunai" }));
     expect(b.ok).toBe(true);
@@ -192,9 +195,9 @@ describe("posdb tidy-up", () => {
       const m = await langsung(pemilik, "minta_persetujuan", { versi: 1, jenis_aksi: "batalkan_pembelian", alasan: "Uji emu", rujukan_id: id, rincian: {} });
       expect(m.ok, JSON.stringify(m)).toBe(true);
       const pid = m.data.permintaan_persetujuan.id;
-      // putuskan_persetujuan is jalur S only (the PIN function, decision by phone): decided as the server does
+      // putuskan_persetujuan is jalur S only (the PIN function): decided as the server does after the owner's PIN
       const pt = await k.query("SELECT jalankan_aksi_server('putuskan_persetujuan', $1, $2::uuid, $3::uuid, $4::jsonb) AS j",
-        [PEMILIK, CV, randomUUID(), JSON.stringify({ versi: 1, permintaan_id: pid, keputusan: "disetujui", cara: "ponsel" })]);
+        [PEMILIK, CV, randomUUID(), JSON.stringify({ versi: 1, permintaan_id: pid, keputusan: "disetujui", cara: "pin_di_kasir" })]);
       expect(pt.rows[0].j.ok, JSON.stringify(pt.rows[0].j)).toBe(true);
       const j = await langsung(pemilik, "batalkan_pembelian", { versi: 1, pembelian_id: id, alasan: "Uji emu selesai", persetujuan_id: pid });
       expect(j.ok, JSON.stringify(j)).toBe(true);
