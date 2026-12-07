@@ -1,6 +1,7 @@
 // packages/kontrak against the database (spec 1.6, 10.2 kontrak.test.ts): PESAN_KODE = pesan_kode(),
 // PERAN_AKSI = _peran_boleh(), JALUR_AKSI = _jalur_boleh(), and the zod schemas accept the payloads the
 // routines accepted (every ok request of the seeded world and of a few extra calls), the Umum id included.
+import { randomBytes } from "node:crypto";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AKSI, AKSI_RUTE_C, type DataSimpanNota, type DataTerimaPembayaranTempo, Id, JALUR_AKSI, KODE_POLA, MUATAN, PERAN_AKSI, PESAN_KODE,
@@ -451,6 +452,101 @@ describe("the paper nota, stock adjustment and opening load schemas refuse what 
     const sql = await aksi(k, PEMILIK, CV, "muat_saldo_awal", m, { jalur: "T" });
     expect([MUATAN.muat_saldo_awal!.safeParse(m).success, !bentuk.includes(sql.kode)], `${sql.kode} ${JSON.stringify(sql.rincian)}`)
       .toEqual([boleh, boleh]);
+  });
+});
+
+describe("the stock count and count-link schemas refuse what the database refuses (4.9)", () => {
+  // At the real clock (the CV sells from 2026-12-01). OP, TAUTAN, BRG and SJ are filled in per case; each
+  // kirim_hitung case gets a fresh recount link, because _cek_tautan runs before the readers and a used link
+  // would hide them.
+  const bentuk = ["MUATAN_TIDAK_VALID", "VERSI_MUATAN_TIDAK_DIDUKUNG", "ALASAN_WAJIB", "AREA_TIDAK_VALID", "BARIS_HITUNG_TERLALU_BANYAK"];
+  const H = "a".repeat(64);
+  /** kode_hash is unique (a code is never reused): a fresh one per link. */
+  const hashBaru = () => randomBytes(32).toString("hex");
+  let op = "";
+  let buka = "";
+  const tautan = async () => (await aksiOk(k, PEMILIK, CV, "buat_tautan_hitung", { versi: 1, stok_opname_id: op, nama_penghitung: "Penghitung K",
+    area: ["Gudang"], hitung_ulang: true, kode_hash: hashBaru() }, { jalur: "T" })).data.tautan_hitung.id as string;
+  beforeAll(async () => {
+    op = (await aksiOk(k, PEMILIK, CV, "mulai_opname", { versi: 1, jenis: "stok", area: ["Gudang", "Toko"], judul: "Opname kontrak" }))
+      .data.stok_opname.id;
+    buka = await tautan();
+  });
+  const isi = (m: unknown, t = "") => JSON.parse(JSON.stringify(m).replaceAll('"OP"', `"${op}"`).replaceAll('"TAUTAN"', `"${t}"`)
+    .replaceAll('"BRG"', `"${BRG.trip}"`).replaceAll('"BRG_32"', `"${BRG.trip.replaceAll("-", "")}"`)
+    .replaceAll('"SJ"', `"${SJ.trip_lembar}"`).replaceAll('"SEKARANG"', `"${new Date().toISOString()}"`)
+    .replaceAll('"HASH"', `"${hashBaru()}"`));
+  const M = { versi: 1, jenis: "stok", area: ["Gudang", "Toko"], judul: "Opname kontrak" };
+  const B = { versi: 1, stok_opname_id: "OP", nama_penghitung: "Penghitung K", area: ["Gudang"], hitung_ulang: true, kode_hash: "HASH" };
+  it.each([
+    ["mulai_opname", M, true],
+    ["mulai_opname", { ...M, jenis: "awal", lengkap: true, catatan: null }, true],
+    ["mulai_opname", { ...M, area: ["Gudang", "x".repeat(40)] }, true],
+    ["mulai_opname", { ...M, jenis: "lain" }, false],
+    ["mulai_opname", { ...M, lengkap: "ya" }, false],
+    ["mulai_opname", { ...M, area: [] }, false],
+    ["mulai_opname", { ...M, area: ["Gudang", " Gudang "] }, false],
+    ["mulai_opname", { ...M, area: ["x".repeat(41)] }, false],
+    ["mulai_opname", { ...M, area: Array.from({ length: 51 }, (_, i) => `A${i}`) }, false],
+    ["mulai_opname", { ...M, area: [1] }, false],
+    ["mulai_opname", { ...M, area: "Gudang" }, false],
+    ["mulai_opname", { ...M, judul: "  " }, false],
+    ["mulai_opname", { ...M, judul: "j".repeat(61) }, false],
+    ["mulai_opname", { ...M, catatan: "c".repeat(501) }, false],
+    ["mulai_opname", { ...M, versi: 2 }, false],
+    ["buat_tautan_hitung", B, true],
+    ["buat_tautan_hitung", { ...B, ikat_ponsel: true, berlaku_sampai: null, nama_penghitung: "n".repeat(40) }, true],
+    ["buat_tautan_hitung", { ...B, kode_hash: H.toUpperCase() }, false],
+    ["buat_tautan_hitung", { ...B, kode_hash: H.slice(1) }, false],
+    ["buat_tautan_hitung", { ...B, nama_penghitung: "n".repeat(41) }, false],
+    ["buat_tautan_hitung", { ...B, nama_penghitung: " " }, false],
+    ["buat_tautan_hitung", { ...B, area: [] }, false],
+    ["buat_tautan_hitung", { ...B, hitung_ulang: 1 }, false],
+    ["buat_tautan_hitung", { ...B, berlaku_sampai: "2027-02-30T10:00:00Z" }, false],
+    ["buat_tautan_hitung", { ...B, berlaku_sampai: "1999-12-31T23:00:00Z" }, false],
+    ["buat_tautan_hitung", { ...B, berlaku_sampai: "2026-12-31T10:00:00" }, false],
+    ["buat_tautan_hitung", { ...B, stok_opname_id: "x" }, false],
+    ["tarik_tautan_hitung", { versi: 1, tautan_hitung_id: UMUM }, true],
+    ["tarik_tautan_hitung", { versi: 1, tautan_hitung_id: "x" }, false],
+    ["tutup_hitung_opname", { versi: 1, stok_opname_id: "OP", buka_lagi: true }, true],
+    ["tutup_hitung_opname", { versi: 1, stok_opname_id: "OP", buka_lagi: "ya" }, false],
+    ["tutup_hitung_opname", { versi: 1, stok_opname_id: null }, false],
+    ["setujui_opname", { versi: 1, stok_opname_id: "OP", tidak_dihitung: [{ barang_id: "BRG", pilihan: "nol" }], catatan: null }, true],
+    ["setujui_opname", { versi: 1, stok_opname_id: "OP", tidak_dihitung: [{ barang_id: "BRG", pilihan: "nol" },
+      { barang_id: "BRG", pilihan: "nol" }] }, false],
+    ["setujui_opname", { versi: 1, stok_opname_id: "OP", tidak_dihitung: [{ barang_id: "BRG", pilihan: "hitung" }] }, false],
+    ["setujui_opname", { versi: 1, stok_opname_id: "OP", catatan: "c".repeat(501) }, false],
+    ["batalkan_opname", { versi: 1, stok_opname_id: UMUM, alasan: "Salah mulai" }, true],
+    ["batalkan_opname", { versi: 1, stok_opname_id: "OP", alasan: "  " }, false],
+    ["batalkan_opname", { versi: 1, stok_opname_id: "OP", alasan: null }, false],
+  ] as const)("%s %j: zod and the database agree", async (aksiNama, m0, boleh) => {
+    const m = isi(m0);
+    const sql = await aksi(k, PEMILIK, CV, aksiNama, m, { jalur: "T" });
+    expect([MUATAN[aksiNama]!.safeParse(m).success, !bentuk.includes(sql.kode)], `${sql.kode} ${JSON.stringify(sql.rincian)}`).toEqual([boleh, boleh]);
+  });
+  const R = { barang_id: "BRG", satuan_jual_id: "SJ", qty: "3", area: "Gudang", diketik_pada: "SEKARANG" };
+  const K = { versi: 1, tautan_hitung_id: "TAUTAN", perangkat_hash: H, waktu_kirim_ponsel: "SEKARANG", baris: [R] };
+  it.each([
+    ["buka_tautan_hitung", { versi: 1, tautan_hitung_id: "TAUTAN", perangkat_hash: H }, true],
+    ["buka_tautan_hitung", { versi: 1, tautan_hitung_id: "TAUTAN", perangkat_hash: H.toUpperCase() }, false],
+    ["buka_tautan_hitung", { versi: 1, tautan_hitung_id: "TAUTAN", perangkat_hash: null }, false],
+    ["buka_tautan_hitung", { versi: 2, tautan_hitung_id: "TAUTAN", perangkat_hash: H }, false],
+    ["kirim_hitung", K, true],
+    ["kirim_hitung", { ...K, baris: [{ ...R, qty: "0", lain: 1 }, { ...R, barang_id: "BRG_32", qty: "1.000" }] }, true],
+    ["kirim_hitung", { ...K, baris: [] }, false],
+    ["kirim_hitung", { ...K, baris: [{ ...R, qty: 3 }] }, false],
+    ["kirim_hitung", { ...K, baris: [{ ...R, qty: "-1" }] }, false],
+    ["kirim_hitung", { ...K, baris: [{ ...R, qty: "1.2345" }] }, false],
+    ["kirim_hitung", { ...K, baris: [{ ...R, area: "" }] }, false],
+    ["kirim_hitung", { ...K, baris: [{ ...R, diketik_pada: "2026-12-07T10:00:00" }] }, false],
+    ["kirim_hitung", { ...K, baris: [{ ...R, satuan_jual_id: "x" }] }, false],
+    ["kirim_hitung", { ...K, waktu_kirim_ponsel: "kemarin" }, false],
+    ["kirim_hitung", { ...K, perangkat_hash: "x" }, false],
+  ] as const)("%s %j as the link: zod and the database agree", async (aksiNama, m0, boleh) => {
+    const t = aksiNama === "buka_tautan_hitung" ? buka : await tautan();
+    const m = isi(m0, t);
+    const sql = await aksi(k, `tautan:${t}`, CV, aksiNama, m, { jalur: "T" });
+    expect([MUATAN[aksiNama]!.safeParse(m).success, !bentuk.includes(sql.kode)], `${sql.kode} ${JSON.stringify(sql.rincian)}`).toEqual([boleh, boleh]);
   });
 });
 

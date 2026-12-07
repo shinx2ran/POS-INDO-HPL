@@ -22,14 +22,16 @@ describe("the connector's operations", () => {
   it("are the operations of 7.1, 7.2, 7.4 and SiapaSaya, in their files", () => {
     const ops = bacaOperasi(BERKAS).map((o) => `${o.berkas}:${o.nama}`).sort();
     expect(ops).toEqual(["aksi.gql:AjukanAksi", "aksi.gql:AksiLangsung", "aksi.gql:AksiLangsungDml", "aksi.gql:JawabanAksi",
-      "baca.gql:AntrianCetak", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarPelanggan",
-      "baca.gql:DaftarPembayaranSupplier", "baca.gql:DaftarPembelian", "baca.gql:DaftarSupplier", "baca.gql:KasPembelianTunai",
-      "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak", "baca.gql:NotaById", "baca.gql:NotaByKunci", "baca.gql:NotaByNomor",
+      "baca.gql:AntrianCetak", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarOpname",
+      "baca.gql:DaftarPelanggan", "baca.gql:DaftarPembayaranSupplier", "baca.gql:DaftarPembelian", "baca.gql:DaftarSupplier",
+      "baca.gql:HasilHitungAwal", "baca.gql:KasPembelianTunai", "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak",
+      "baca.gql:LembarHitung", "baca.gql:NotaById", "baca.gql:NotaByKunci", "baca.gql:NotaByNomor",
       "baca.gql:NotaDitahan", "baca.gql:PelangganById", "baca.gql:PembelianById", "baca.gql:PembelianByNomor", "baca.gql:PengaturanPajakToko", "baca.gql:PenyetujuToko",
       "baca.gql:PersetujuanMenunggu", "baca.gql:PersetujuanMenungguPemilik", "baca.gql:Riwayat", "baca.gql:RiwayatHariIni",
       "baca.gql:SaldoSupplier", "baca.gql:SesiKasAktif", "baca.gql:SiapaSaya", "baca.gql:TagihanPelanggan", "baca.gql:TagihanSupplier",
-      "baca.gql:TagihanSupplierSemua",
-      "server.gql:AjukanAksiServer", "server.gql:AksiLangsungServer", "server.gql:AmbilHashPin"]);
+      "baca.gql:TagihanSupplierSemua", "baca.gql:TautanOpname", "baca.gql:TinjauOpname",
+      "server.gql:AjukanAksiServer", "server.gql:AjukanAksiTautan", "server.gql:AksiLangsungServer", "server.gql:AmbilHashPin",
+      "server.gql:BuatTautanServer", "server.gql:CariTautan", "server.gql:DaftarBarangTautan", "server.gql:TautanDariKunci"]);
   });
 });
 
@@ -42,9 +44,10 @@ const BIAYA_TERLARANG = ["biayaSatuan", "biayaTambahan", "biayaSementara", "biay
   "nilaiHpp", "nilaiDibagi", "pembulatanNilai", "dasarBiaya", "ongkirSatuan", "bagian", "qtyTerbuka"];
 const KELAS: Record<string, string[]> = {
   operasional: ["KatalogKasir", "KatalogKasirSejak", "DaftarPelanggan", "NotaByKunci", "NotaById", "NotaByNomor", "RiwayatHariIni",
-    "TagihanPelanggan", "AntrianCetak", "SesiKasAktif", "DaftarHarga", "PersetujuanMenunggu", "NotaDitahan", "PenyetujuToko", "PelangganById"],
+    "TagihanPelanggan", "AntrianCetak", "SesiKasAktif", "DaftarHarga", "PersetujuanMenunggu", "NotaDitahan", "PenyetujuToko", "PelangganById",
+    "LembarHitung"],
   laporan: ["Riwayat"],
-  pemilik: ["DaftarGalat", "PersetujuanMenungguPemilik"],
+  pemilik: ["DaftarGalat", "PersetujuanMenungguPemilik", "DaftarOpname", "TinjauOpname", "TautanOpname", "HasilHitungAwal"],
   // [rev 3.1] 8.1 class pembelian (review R-F4): the owner, and the senior where pembelian_oleh_senior
   pembelian: ["DaftarSupplier", "PembelianById", "PembelianByNomor", "KasPembelianTunai", "TagihanSupplier", "SaldoSupplier",
     "PengaturanPajakToko", "DaftarPembelian", "DaftarPembayaranSupplier", "TagihanSupplierSemua"],
@@ -166,6 +169,14 @@ describe("bad fixtures fail", () => {
       .toEqual(["D: mentions _jalankan_aksi_pada"]);
     expect(satu(`query E ${AUTH} { x: _selectFirst(sql: "SELECT pin_hash FROM rahasia_pengguna", params: []) }`))
       .toEqual(expect.arrayContaining(["E: mentions rahasia_pengguna without NO_ACCESS", "E: _selectFirst: native SQL outside the allowlist"]));
+  });
+  it("[rev 3] a link or device hash selected anywhere, or filtered on outside server.gql NO_ACCESS (7.6)", () => {
+    expect(satu(`query H($t: UUID!) ${AUTH} { tautanHitungs(where: { tokoId: { eq: $t } }, limit: 5) { id kodeHash perangkatHash } }`, "baca.gql"))
+      .toEqual(["H: selects kodeHash", "H: selects perangkatHash"]);
+    expect(satu(`query I($h: String!) ${AUTH} { tautanHitungs(where: { kodeHash: { eq: $h } }, limit: 1) { id } }`, "baca.gql"))
+      .toEqual(["I: tautanHitungs: filters on kodeHash outside server.gql NO_ACCESS"]);
+    expect(satu(`query J($h: String!) @auth(level: NO_ACCESS) { tautanHitungs(where: { kodeHash: { eq: $h } }, limit: 1) { id perangkatKirimHash } }`,
+      "server.gql")).toEqual(["J: selects perangkatKirimHash"]);
   });
   it("a list field without limit; a pengguna key fed by a variable", () => {
     expect(satu(`query F($t: UUID!) ${AUTH} { permintaanAksis(where: { tokoId: { eq: $t } }) { id } }`))

@@ -1,5 +1,5 @@
-# Server operations for the PIN function (jalur S, spec 7.4). Every operation is @auth(level: NO_ACCESS)
-# and is called only through the Admin SDK as admin, without impersonate. There is no auth.uid here: the
+# Server operations for the PIN function (jalur S, spec 7.4) and the count-link functions (7.6, at the end).
+# Every operation is @auth(level: NO_ACCESS) and is called only through the Admin SDK as admin, without impersonate. There is no auth.uid here: the
 # verified uid is the variable $uid, filled only by the function after it has checked the PIN itself.
 # [Builder decision] SimpanHashPin is replaced by the actions simpan_pin and catat_coba_pin (jalur S, through
 # AksiLangsungServer): the routine checks membership and the owner rule, audits, and keeps no copy of the
@@ -32,4 +32,57 @@ query AmbilHashPin($uid: String!) @auth(level: NO_ACCESS) {
     sql: "SELECT pin_hash, salah_berturut, terkunci_sampai FROM rahasia_pengguna WHERE pengguna_uid = $1::text"
     params: [$uid]
   )
+}
+
+# Server operations for the count-link functions (jalur H and S, spec 7.6): tautan-hitung.ts (CariTautan,
+# AjukanAksiTautan, DaftarBarangTautan) and tautan-buat.ts (BuatTautanServer, TautanDariKunci). Only the
+# code's keyed hash travels; the code itself never reaches SQL Connect.
+
+query CariTautan($kodeHash: String!) @auth(level: NO_ACCESS) {
+  tautanHitungs(where: { kodeHash: { eq: $kodeHash } }, limit: 1) {
+    id
+    toko { id }
+  }
+}
+
+mutation AjukanAksiTautan($aksi: String!, $uid: String!, $toko: UUID!, $kunci: UUID!, $muatan: Any!)
+  @auth(level: NO_ACCESS) @transaction {
+  permintaanAksi_insert(data: {
+    aksi: $aksi, tokoId: $toko, kunci: $kunci, muatan: $muatan,
+    uidPemanggil: $uid, jalur: "H"
+  })
+  query {
+    permintaanAksi(key: { id_expr: "response.permintaanAksi_insert.id" }) {
+      id hasil kode jawaban dibuatPada
+    }
+  }
+}
+
+mutation BuatTautanServer($uid: String!, $toko: UUID!, $kunci: UUID!, $muatan: Any!)
+  @auth(level: NO_ACCESS) @transaction {
+  permintaanAksi_insert(data: {
+    aksi: "buat_tautan_hitung", tokoId: $toko, kunci: $kunci, muatan: $muatan,
+    uidPemanggil: $uid, jalur: "S"
+  })
+  query {
+    permintaanAksi(key: { id_expr: "response.permintaanAksi_insert.id" }) {
+      id hasil kode jawaban dibuatPada
+    }
+  }
+}
+
+# The link a lost buat_tautan_hitung answer made (7.6 step 5): no hash column.
+query TautanDariKunci($uid: String!, $toko: UUID!, $kunci: UUID!) @auth(level: NO_ACCESS) {
+  tautan: _selectFirst(
+    sql: "SELECT t.id FROM tautan_hitung t JOIN permintaan_aksi p ON p.id = t.permintaan_aksi_id WHERE p.kunci = $3::uuid AND p.toko_id = $2::uuid AND p.uid_pemanggil = $1::text AND p.aksi = 'buat_tautan_hitung'"
+    params: [$uid, $toko, $kunci]
+  )
+}
+
+# What the counter's phone may see (7.6 buka step 5): names, codes and units only; no price, cost or stock.
+query DaftarBarangTautan($toko: UUID!) @auth(level: NO_ACCESS) {
+  barangs(where: { tokoId: { eq: $toko }, aktif: { eq: true } }, orderBy: [{ kategori: ASC }, { kode: ASC }], limit: 5000) {
+    id kode nama kategori
+    satuanJuals_on_barang(where: { aktif: { eq: true } }, limit: 20) { id satuan isi }
+  }
 }

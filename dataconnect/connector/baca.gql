@@ -522,3 +522,72 @@ query DaftarPembayaranSupplier($toko: UUID!, $dari: Date!)
     alokasiUtangSuppliers_on_pembayaranSupplier(limit: 200) { pembelianId pembagianOngkirId jumlah }
   }
 }
+
+# operasional. [rev 3.4] The count sheet per store (8.2), printed before a paper count: the page adds empty
+# "Qty" and "Jam" columns, the old Toqoo name in small type and "boleh desimal (0,5)". No quantity or cost.
+query LembarHitung($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  barangs(where: { tokoId: { eq: $toko }, aktif: { eq: true } }, orderBy: [{ kategori: ASC }, { kode: ASC }], limit: 5000) {
+    kode nama kategori satuanDasar ukuranLembar qtyPecahanBoleh
+    barangToqoos_on_barang(limit: 20) { namaToqoo }
+  }
+}
+
+# pemilik. [rev 3] The store's stock counts, newest first, with the status derived from kejadian_opname (2.3.40).
+query DaftarOpname($toko: UUID!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vStokOpnames(where: { tokoId: { eq: $toko } }, orderBy: [{ dimulaiPada: DESC }], limit: $batas, offset: $lewati) {
+    stokOpnameId jenis lengkap area judul catatan tanggal dimulaiPada dimulaiOleh status selesaiPada jumlahTautan jumlahBaris
+  }
+}
+
+# pemilik. [rev 3] The review before approval (4.9): per item the effective count against the system stock at its
+# reference time, plus the uncounted items with stock of a full count and the rows of withdrawn links.
+query TinjauOpname($toko: UUID!, $opname: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vTinjauOpnames(where: { tokoId: { eq: $toko }, stokOpnameId: { eq: $opname } }, limit: 5000) {
+    barangId kode nama qtyHitung waktuAcuan qtySistemSaatItu selisih stokSekarang nilaiPerkiraan area penghitung
+    waktuDisesuaikan tidakDihitung terjualDiAntara tidakDihitungUlang dariTautanDitarik dikirimDariPonselLain
+  }
+}
+
+# pemilik. [rev 3] The links of one count (7.6). No hash column: VTautanHitung has none.
+query TautanOpname($toko: UUID!, $opname: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vTautanHitungs(where: { tokoId: { eq: $toko }, stokOpnameId: { eq: $opname } }, orderBy: [{ dibuatPada: ASC }], limit: 50) {
+    tautanHitungId namaPenghitung area hitungUlang ikatPonsel dibuatPada dibukaPada dipakaiPada ditarikPada kedaluwarsaPada
+    jumlahBaris berlaku dikirimDariPonselLain
+  }
+}
+
+# pemilik. [rev 3] An approved opening count, per item, for the opening-load Excel (4.9).
+query HasilHitungAwal($toko: UUID!, $opname: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  hasilOpnames(where: { tokoId: { eq: $toko }, stokOpname: { id: { eq: $opname }, jenis: { eq: "awal" } } }, limit: 5000) {
+    barang { kode nama satuanDasar }
+    qtyHitung waktuAcuan penghitung
+  }
+}

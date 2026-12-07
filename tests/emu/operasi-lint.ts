@@ -24,6 +24,9 @@ const KUNCI_IDENTITAS = new Set(["uidPemanggil", "jalur", "uid", "penggunaUid", 
 const NAMA_TERLARANG_KLIEN = ["putuskan_persetujuan", "simpan_pengguna", "jalankan_aksi_server", "rahasia_pengguna",
   "_proses_aksi", "pasang_awal"];
 const NAMA_TERLARANG = ["_jalankan_aksi_pada", "jalankan_aksi_pipa"];
+/** [rev 3] The keyed hashes of a count link and its devices (7.6): no operation selects them, and only server.gql
+ *  NO_ACCESS may filter on one (CariTautan). */
+const KOLOM_HASH = new Set(["kodeHash", "perangkatHash", "perangkatKirimHash"]);
 
 export interface Berkas {
   nama: string;
@@ -128,6 +131,10 @@ export function periksaOperasi(daftar: Berkas[]): string[] {
 
     for (const f of field) {
       const nama = f.name.value;
+      if (KOLOM_HASH.has(nama)) t(`selects ${nama}`);
+      if (!server) {
+        for (const a of f.arguments ?? []) for (const [k] of semuaKunci(a.value)) if (KOLOM_HASH.has(k)) t(`${nama}: filters on ${k} outside server.gql NO_ACCESS`);
+      }
       // keys fed by a variable
       if (!server) {
         for (const a of f.arguments ?? []) {

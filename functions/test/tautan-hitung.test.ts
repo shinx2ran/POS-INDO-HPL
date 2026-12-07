@@ -1,0 +1,261 @@
+// The count-link functions (spec 7.6; 10.3 tautan-hitung.test.ts): tanganiTautan (the public tautanHitung) and
+// tanganiBuatTautan (the signed-in buatTautanHitung) with fake requests against a test database. The portals
+// stand in for the server.gql operations: CariTautan, AjukanAksiTautan (a jalur H slip inserted by the writer
+// role, as SQL Connect inserts it) and DaftarBarangTautan; BuatTautanServer (a jalur S slip) and TautanDariKunci
+// (the same SELECT). Times are the database clock's (the slips' trigger reads now()). Every name is invented.
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { logger } from "firebase-functions/logger";
+import type pg from "pg";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { type DbUji, PERAN_PENULIS_UJI } from "../../db/tests/hitung-bantu.ts";
+import { BRG, CV, KASIR, PEMILIK, SJ, aksiOk, isiUji, kunciBaru } from "../../db/tests/isi-uji.ts";
+import { type PermintaanBuatTautan, type PortalBuatTautan, tanganiBuatTautan } from "../src/tautan-buat.ts";
+import { type BarangTautan, PembatasTautan, type PermintaanTautan, type PortalTautan, hashTautan, tanganiTautan } from "../src/tautan-hitung.ts";
+
+const AKAR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+let db: DbUji;
+let k: pg.Client;
+let penulis: pg.Client;
+const PEPPER = randomBytes(32);
+const ASAL = ["https://pos-uji.web.app", "https://pos-uji.firebaseapp.com"];
+const panggilan: string[] = [];
+let portal: PortalTautan;
+let portalBuat: PortalBuatTautan;
+let op = "";
+
+const slip = async (aksi: string, uid: string, toko: string, kunci: string, muatan: unknown, jalur: "H" | "S") =>
+  (await penulis.query("INSERT INTO permintaan_aksi SELECT * FROM jsonb_populate_record(NULL::permintaan_aksi, $1::jsonb) RETURNING jawaban",
+    [JSON.stringify({ id: kunciBaru(), kunci, aksi, toko_id: toko, uid_pemanggil: uid, jalur, muatan, dibuat_pada: "2000-01-01T00:00:00Z" })]))
+    .rows[0].jawaban;
+
+beforeAll(async () => {
+  db = await isiUji("fungsi_tautan");
+  k = db.klien;
+  penulis = await db.bukaSebagai(PERAN_PENULIS_UJI);
+  portal = {
+    async cariTautan(kodeHash) {
+      panggilan.push("CariTautan");
+      const r = await k.query("SELECT id, toko_id FROM tautan_hitung WHERE kode_hash = $1 LIMIT 1", [kodeHash]);
+      return r.rows[0] ?? null;
+    },
+    async ajukanAksiTautan(aksi, uid, toko, kunci, muatan) {
+      panggilan.push(`AjukanAksiTautan ${aksi}`);
+      return slip(aksi, uid, toko, kunci, muatan, "H");
+    },
+    async daftarBarangTautan(toko) {
+      panggilan.push("DaftarBarangTautan");
+      const r = await k.query(`SELECT b.id AS barang_id, b.kode, b.nama, b.kategori,
+          coalesce((SELECT json_agg(json_build_object('satuan_jual_id', s.id, 'satuan', s.satuan, 'isi', s.isi::float8) ORDER BY s.urutan)
+            FROM satuan_jual s WHERE s.barang_id = b.id AND s.aktif), '[]') AS satuan
+        FROM barang b WHERE b.toko_id = $1 AND b.aktif ORDER BY b.kategori, b.kode LIMIT 5000`, [toko]);
+      return r.rows as BarangTautan[];
+    },
+  };
+  portalBuat = {
+    async buatTautanServer(uid, toko, kunci, muatan) {
+      panggilan.push("BuatTautanServer");
+      return slip("buat_tautan_hitung", uid, toko, kunci, muatan, "S");
+    },
+    async tautanDariKunci(uid, toko, kunci) {
+      panggilan.push("TautanDariKunci");
+      const r = await k.query(`SELECT t.id FROM tautan_hitung t JOIN permintaan_aksi p ON p.id = t.permintaan_aksi_id
+        WHERE p.kunci = $3::uuid AND p.toko_id = $2::uuid AND p.uid_pemanggil = $1::text AND p.aksi = 'buat_tautan_hitung'`, [uid, toko, kunci]);
+      return r.rows[0]?.id ?? null;
+    },
+  };
+  op = (await aksiOk(k, PEMILIK, CV, "mulai_opname", { versi: 1, jenis: "stok", area: ["Gudang", "Toko"], judul: "Opname fungsi uji" },
+    { jalur: "T" })).data.stok_opname.id;
+});
+afterAll(async () => {
+  await db?.tutup();
+});
+
+const ANGGOTA = (uid: string) => ({ uid, token: { pos_anggota: true } }) as unknown as PermintaanBuatTautan["auth"];
+const rahasia = () => randomBytes(32).toString("base64url");
+const buat = (uid: string, data: Record<string, unknown> = {}, kunci = kunciBaru()) =>
+  tanganiBuatTautan({ auth: ANGGOTA(uid), data: { toko: CV, kunci, stok_opname_id: op, nama_penghitung: "Penghitung Fungsi",
+    area: ["Gudang"], hitung_ulang: true, ...data } }, portalBuat, PEPPER, { asal: ASAL });
+/** A new link through the function: its code, read back from the link. */
+const tautanBaru = async () => {
+  const h = await buat(PEMILIK);
+  expect(h.jawaban.ok, h.jawaban.kode).toBe(true);
+  return { id: (h.jawaban.data as { tautan_hitung: { id: string } }).tautan_hitung.id, kode: h.tautan!.split("#k=")[1]! };
+};
+const longgar = () => new PembatasTautan(1e9, 1e9, 1e9);
+const minta = (data: Record<string, unknown>, opsi: { pembatas?: PembatasTautan; ip?: string } = {}) =>
+  tanganiTautan({ data, rawRequest: { ip: opsi.ip ?? "203.0.113.1" } } as PermintaanTautan, portal, PEPPER, { pembatas: opsi.pembatas ?? longgar() });
+const baris = (qty = "3", area = "Gudang") => ({ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty, area, diketik_pada: new Date().toISOString() });
+const jejak = async () => (await k.query(`SELECT (SELECT count(*) FROM permintaan_aksi)::int AS p, (SELECT count(*) FROM daftar_galat)::int AS g,
+  (SELECT count(*) FROM baris_hitung)::int AS b`)).rows[0];
+
+describe("buatTautanHitung (tautan-buat.ts)", () => {
+  it("without req.auth -> unauthenticated; without the claim -> permission-denied; a bad body -> invalid-argument", async () => {
+    const data = { toko: CV, kunci: kunciBaru(), stok_opname_id: op, nama_penghitung: "X", area: ["Gudang"] };
+    await expect(tanganiBuatTautan({ auth: undefined, data }, portalBuat, PEPPER, { asal: ASAL })).rejects.toMatchObject({ code: "unauthenticated" });
+    await expect(tanganiBuatTautan({ auth: { uid: PEMILIK, token: {} } as unknown as PermintaanBuatTautan["auth"], data }, portalBuat, PEPPER,
+      { asal: ASAL })).rejects.toMatchObject({ code: "permission-denied" });
+    await expect(buat(PEMILIK, { kode_hash: "a".repeat(64), area: [] })).rejects.toMatchObject({ code: "invalid-argument" });
+  });
+  it("by a kasir -> the routine's PERAN_TIDAK_BOLEH, and no code", async () => {
+    const h = await buat(KASIR);
+    expect(h).toEqual({ jawaban: expect.objectContaining({ ok: false, kode: "PERAN_TIDAK_BOLEH" }) });
+  });
+  it("by the owner: a 43-character base64url code once, in the link on the app's origin; only its hash is stored", async () => {
+    const h = await tanganiBuatTautan({ auth: ANGGOTA(PEMILIK), data: { toko: CV, kunci: kunciBaru(), stok_opname_id: op,
+      nama_penghitung: "Penghitung Asal", area: ["Toko"], hitung_ulang: true }, rawRequest: { headers: { origin: ASAL[1] } } },
+    portalBuat, PEPPER, { asal: ASAL });
+    expect(h.tautan).toMatch(/^https:\/\/pos-uji\.firebaseapp\.com\/hitung#k=[A-Za-z0-9_-]{43}$/);
+    const kode = h.tautan!.split("#k=")[1]!;
+    const id = (h.jawaban.data as { tautan_hitung: { id: string } }).tautan_hitung.id;
+    const t = await k.query("SELECT kode_hash FROM tautan_hitung WHERE id = $1", [id]);
+    expect(t.rows[0].kode_hash).toBe(hashTautan(PEPPER, kode));
+    const semua = await k.query(`SELECT (SELECT string_agg(muatan::text || coalesce(jawaban::text, ''), ' ') FROM permintaan_aksi) AS p,
+      (SELECT string_agg(coalesce(sebelum::text, '') || coalesce(sesudah::text, ''), ' ') FROM log_audit) AS a`);
+    expect(JSON.stringify(semua.rows[0])).not.toContain(kode);
+    // an Origin that is not the app's: the project's first origin
+    const lain = await tanganiBuatTautan({ auth: ANGGOTA(PEMILIK), data: { toko: CV, kunci: kunciBaru(), stok_opname_id: op,
+      nama_penghitung: "Penghitung Lain", area: ["Toko"], hitung_ulang: true }, rawRequest: { headers: { origin: "https://jahat.example" } } },
+    portalBuat, PEPPER, { asal: ASAL });
+    expect(lain.tautan).toMatch(/^https:\/\/pos-uji\.web\.app\/hitung#k=/);
+  });
+  it("a resend with the same key (lost answer) -> {tautan_hitung_id, kode_hilang: true} and no code (R-E15)", async () => {
+    const kunci = kunciBaru();
+    const a = await buat(PEMILIK, {}, kunci);
+    expect(a.tautan).toBeDefined();
+    const b = await buat(PEMILIK, {}, kunci);
+    expect(b).toEqual({ jawaban: expect.objectContaining({ kode: "KUNCI_SUDAH_DIPAKAI" }), kode_hilang: true,
+      tautan_hitung_id: (a.jawaban.data as { tautan_hitung: { id: string } }).tautan_hitung.id });
+    // the same key from another user finds nothing
+    expect(await buat(KASIR, {}, kunci)).toEqual({ jawaban: expect.objectContaining({ ok: false }) });
+  });
+});
+
+describe("tautanHitung (tautan-hitung.ts)", () => {
+  it("buka with a wrong code -> TAUTAN_TIDAK_BERLAKU, no database row", async () => {
+    const j0 = await jejak();
+    const h = await minta({ metode: "buka", kode: rahasia(), perangkat: rahasia() });
+    expect(h).toEqual({ jawaban: expect.objectContaining({ ok: false, kode: "TAUTAN_TIDAK_BERLAKU", rincian: null, aksi: "buka_tautan_hitung" }) });
+    expect(await jejak()).toEqual(j0);
+  });
+  it("buka returns the link and the items of its store only, without price, cost or stock", async () => {
+    const t = await tautanBaru();
+    const h = await minta({ metode: "buka", kode: t.kode, perangkat: rahasia() });
+    expect(h.jawaban).toMatchObject({ ok: true, ulangan: false, data: { tautan: { id: t.id, area: ["Gudang"] } } });
+    const cv = (await k.query("SELECT id FROM barang WHERE toko_id = $1 AND aktif ORDER BY id", [CV])).rows.map((x) => x.id);
+    expect(h.barang!.map((b) => b.barang_id).sort()).toEqual(cv);
+    expect(h.barang!.some((b) => b.barang_id === BRG.cat)).toBe(false); // a TOKO2 item
+    for (const b of h.barang!) {
+      expect(Object.keys(b).sort()).toEqual(["barang_id", "kategori", "kode", "nama", "satuan"]);
+      for (const s of b.satuan) expect(Object.keys(s).sort()).toEqual(["isi", "satuan", "satuan_jual_id"]);
+    }
+    // a second open of an unused, unbound link works again (a fresh key each time, so _cek_tautan decides)
+    expect((await minta({ metode: "buka", kode: t.kode, perangkat: rahasia() })).barang).toBeDefined();
+  });
+  it("kirim twice with the same key -> one set of rows, the second answer ulangan; a new key -> TAUTAN_SUDAH_DIPAKAI", async () => {
+    const t = await tautanBaru();
+    const perangkat = rahasia();
+    const kunci = kunciBaru();
+    const d = { metode: "kirim", kode: t.kode, perangkat, kunci, waktu_kirim_ponsel: new Date().toISOString(), baris: [baris("4"), baris("1")] };
+    const a = await minta(d);
+    expect(a.jawaban).toMatchObject({ ok: true, data: { jumlah_baris: 2 } });
+    const b = await minta(d);
+    expect(b.jawaban).toEqual({ ...a.jawaban, ulangan: true });
+    expect((await k.query("SELECT count(*)::int AS n FROM baris_hitung WHERE tautan_hitung_id = $1", [t.id])).rows[0].n).toBe(2);
+    expect((await minta({ ...d, kunci: kunciBaru() })).jawaban.kode).toBe("TAUTAN_SUDAH_DIPAKAI");
+    // the device is stored as its hash only
+    const r = await k.query("SELECT perangkat_hash, perangkat_kirim_hash FROM tautan_hitung WHERE id = $1", [t.id]);
+    expect(r.rows[0]).toEqual({ perangkat_hash: hashTautan(PEPPER, perangkat), perangkat_kirim_hash: hashTautan(PEPPER, perangkat) });
+  });
+  it("has no buat method, and a bad body is invalid-argument with no server operation", async () => {
+    const n = panggilan.length;
+    await expect(minta({ metode: "buat", kode: rahasia(), perangkat: rahasia() })).rejects.toMatchObject({ code: "invalid-argument" });
+    await expect(minta({ metode: "buka", kode: "pendek", perangkat: rahasia() })).rejects.toMatchObject({ code: "invalid-argument" });
+    await expect(minta({ metode: "kirim", kode: rahasia(), perangkat: rahasia(), kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString(),
+      baris: Array.from({ length: 1501 }, () => baris()) })).rejects.toMatchObject({ code: "invalid-argument" });
+    expect(panggilan.length).toBe(n);
+  });
+  it("11 refusals for one link id -> resource-exhausted for that link (the 11th call), other links still answer (R-E8)", async () => {
+    const pembatas = new PembatasTautan(1e9);
+    const t = await tautanBaru();
+    const perangkat = rahasia();
+    const d = { metode: "kirim", kode: t.kode, perangkat, waktu_kirim_ponsel: new Date().toISOString(), baris: [baris("1", "Toko")] };
+    for (let i = 0; i < 10; i++) {
+      expect((await minta({ ...d, kunci: kunciBaru() }, { pembatas })).jawaban.kode).toBe("BARIS_HITUNG_AREA_LAIN");
+    }
+    const j0 = await jejak();
+    await expect(minta({ ...d, kunci: kunciBaru() }, { pembatas })).rejects.toMatchObject({ code: "resource-exhausted", message: "SIBUK" });
+    expect(await jejak()).toEqual(j0);
+    const lain = await tautanBaru();
+    expect((await minta({ metode: "buka", kode: lain.kode, perangkat }, { pembatas })).jawaban.ok).toBe(true);
+  });
+  it("6 distinct perangkat on one link -> resource-exhausted (R-E8)", async () => {
+    const pembatas = new PembatasTautan(1e9, 1e9);
+    const t = await tautanBaru();
+    for (let i = 0; i < 5; i++) expect((await minta({ metode: "buka", kode: t.kode, perangkat: rahasia() }, { pembatas })).jawaban.ok).toBe(true);
+    await expect(minta({ metode: "buka", kode: t.kode, perangkat: rahasia() }, { pembatas })).rejects.toMatchObject({ code: "resource-exhausted" });
+  });
+  it("21 failures from one IP in 10 minutes -> resource-exhausted (the 21st call); another IP still answers", async () => {
+    const pembatas = new PembatasTautan();
+    for (let i = 0; i < 20; i++) {
+      expect((await minta({ metode: "buka", kode: rahasia(), perangkat: rahasia() }, { pembatas, ip: "198.51.100.7" })).jawaban.kode)
+        .toBe("TAUTAN_TIDAK_BERLAKU");
+    }
+    await expect(minta({ metode: "buka", kode: rahasia(), perangkat: rahasia() }, { pembatas, ip: "198.51.100.7" }))
+      .rejects.toMatchObject({ code: "resource-exhausted" });
+    expect((await minta({ metode: "buka", kode: rahasia(), perangkat: rahasia() }, { pembatas, ip: "198.51.100.8" })).jawaban.kode)
+      .toBe("TAUTAN_TIDAK_BERLAKU");
+    // 15 minutes later the IP answers again
+    const jam = Date.now() + 16 * 60_000;
+    expect((await tanganiTautan({ data: { metode: "buka", kode: rahasia(), perangkat: rahasia() }, rawRequest: { ip: "198.51.100.7" } } as PermintaanTautan,
+      portal, PEPPER, { pembatas, sekarang: () => jam })).jawaban.kode).toBe("TAUTAN_TIDAK_BERLAKU");
+  });
+  it("a withdrawn link is found by its hash and refused by the database (one slip, rincian null), with no items", async () => {
+    const t = await tautanBaru();
+    await aksiOk(k, PEMILIK, CV, "tarik_tautan_hitung", { versi: 1, tautan_hitung_id: t.id });
+    const j0 = await jejak();
+    expect(await minta({ metode: "buka", kode: t.kode, perangkat: rahasia() }))
+      .toEqual({ jawaban: expect.objectContaining({ ok: false, kode: "TAUTAN_TIDAK_BERLAKU", rincian: null }) });
+    expect(await jejak()).toMatchObject({ p: j0.p + 1, g: j0.g + 1 });
+  });
+});
+
+describe("what the functions log and reference", () => {
+  it("the log lines never contain the code, the device secret or req.data", async () => {
+    const tangkap = [vi.spyOn(logger, "info"), vi.spyOn(logger, "warn"), vi.spyOn(logger, "error")];
+    try {
+      const h = await buat(PEMILIK, { nama_penghitung: "Nama Rahasia Log" });
+      const kode = h.tautan!.split("#k=")[1]!;
+      const perangkat = rahasia();
+      await minta({ metode: "buka", kode, perangkat });
+      await minta({ metode: "kirim", kode, perangkat, kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString(), baris: [baris("7")] });
+      await minta({ metode: "buka", kode: rahasia(), perangkat });
+      const teks = JSON.stringify(tangkap.map((s) => s.mock.calls));
+      expect(teks).toContain("\"metode\":\"kirim\"");
+      for (const rahasiaTeks of [kode, perangkat, hashTautan(PEPPER, kode), hashTautan(PEPPER, perangkat), "Nama Rahasia Log", BRG.trip]) {
+        expect(teks).not.toContain(rahasiaTeks);
+      }
+    } finally {
+      for (const s of tangkap) s.mockRestore();
+    }
+  });
+  // 7.4, 7.6 (review R-E7): each file references only its own server operations
+  const OPERASI = fs.readdirSync(path.join(AKAR, "dataconnect", "connector")).filter((f) => f.endsWith(".gql"))
+    .flatMap((f) => [...fs.readFileSync(path.join(AKAR, "dataconnect", "connector", f), "utf8").matchAll(/^(?:query|mutation)\s+(\w+)/gm)].map((m) => m[1]!));
+  const SRC = path.join(AKAR, "functions", "src");
+  const dipakai = (berkas: string) => OPERASI.filter((o) => new RegExp(`\\b${o}\\b`).test(fs.readFileSync(path.join(SRC, berkas), "utf8"))).sort();
+  it("tautan-hitung.ts references no operation but CariTautan, AjukanAksiTautan and DaftarBarangTautan", () => {
+    expect(OPERASI.length).toBeGreaterThan(40);
+    expect(dipakai("tautan-hitung.ts")).toEqual(["AjukanAksiTautan", "CariTautan", "DaftarBarangTautan"]);
+  });
+  it("tautan-buat.ts references no operation but BuatTautanServer and TautanDariKunci", () => {
+    expect(dipakai("tautan-buat.ts")).toEqual(["BuatTautanServer", "TautanDariKunci"]);
+  });
+  it("AjukanAksiTautan is called from no other file; AjukanAksiServer and AksiLangsungServer from no count-link file", () => {
+    const berkas = fs.readdirSync(SRC).filter((f) => f.endsWith(".ts"));
+    expect(berkas.filter((f) => /\bAjukanAksiTautan\b/.test(fs.readFileSync(path.join(SRC, f), "utf8")))).toEqual(["tautan-hitung.ts"]);
+    expect(berkas.filter((f) => /\b(AjukanAksiServer|AksiLangsungServer)\b/.test(fs.readFileSync(path.join(SRC, f), "utf8")))).toEqual(["pin.ts"]);
+  });
+});

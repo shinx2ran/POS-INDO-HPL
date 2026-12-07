@@ -499,9 +499,16 @@ const DaftarArea = z.array(z.string()).min(1).max(50).refine((a) => {
   const t = a.map((x) => x.trim());
   return t.every((x) => x.length > 0 && x.length <= 40) && new Set(t).size === t.length;
 });
-/** An instant as ISO 8601 text with its zone (Z or ±hh:mm), as toISOString() writes it (the database's _m_waktu). */
+/** An instant as ISO 8601 text with its zone (Z or ±hh:mm), as toISOString() writes it, from 2000 up to 2100
+ *  (the database's _m_waktu). */
 export const Waktu = z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2})$/)
-  .refine((s) => !Number.isNaN(Date.parse(s)));
+  .refine((s) => {
+    // Date.parse rolls 30 February over to March; PostgreSQL refuses it
+    const [y, mo, d] = s.slice(0, 10).split("-").map(Number) as [number, number, number];
+    const t = Date.parse(s);
+    return mo >= 1 && mo <= 12 && d >= 1 && d <= new Date(Date.UTC(y, mo, 0)).getUTCDate()
+      && t >= Date.UTC(2000, 0, 1) && t < Date.UTC(2100, 0, 1);
+  });
 /** A keyed HMAC-SHA256 in lower-case hex (7.6). */
 export const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 /** A count quantity: as Qty, but "0" is allowed (looked, found none). */
