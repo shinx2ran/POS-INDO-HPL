@@ -252,7 +252,7 @@ bash "$SCRIPT" --label produksi --project-id kasir-toko-ih --project-number 4171
 has "production summary explains Re-run" "did you press **Re-run**? Google refuses re-runs on production. Press **Run workflow** again instead" "$T/prod.md"
 bash "$SCRIPT" --auth-refused produksi --summary "$T/refused.md" >/dev/null; RC=$?
 eq "auth-refused exits 0" "$RC" 0
-has "auth-refused explains" "Google refused the sign-in" "$T/refused.md"
+has "auth-refused explains" "no sign-in" "$T/refused.md"
 has "auth-refused gives the Re-run advice" "Press **Run workflow** again instead" "$T/refused.md"
 : >"$FAKE_LOG"
 

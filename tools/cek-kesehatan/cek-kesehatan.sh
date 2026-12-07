@@ -166,9 +166,10 @@ production_note() {
 
 if [ -n "$AUTH_REFUSED" ]; then
   case "$AUTH_REFUSED" in latihan|produksi) ;; *) die_usage "--auth-refused needs latihan or produksi" ;; esac
-  out "## Cek kesehatan: ${AUTH_REFUSED}: FAIL, Google refused the sign-in"
+  out "## Cek kesehatan: ${AUTH_REFUSED}: FAIL, no sign-in"
   out ""
-  out "The step **Sign in to Google** failed, so nothing in this project was read."
+  out "There was no sign-in to Google (the run's own pre-check stopped it, or Google refused it), so nothing in this project was read."
+  out "The red error text above says which."
   if [ "$AUTH_REFUSED" = "produksi" ]; then
     out "For production this is expected when the run was a **Re-run**, was started by someone other than the owner,"
     out "or was started from a branch other than the default one (leave \"Use workflow from\" as it is)."
@@ -229,6 +230,7 @@ API_URL_RE='^https://[a-z0-9-]+(\.[a-z0-9-]+)*\.googleapis\.com/[A-Za-z0-9/._:~%
 api() {
   local method="$1" url="$2" body="${3:-}" path="${2%%\?*}"
   [[ "$url" =~ $API_URL_RE ]] || { echo "cek-kesehatan: REFUSED (not a plain Google API URL): $method" >&2; HTTP="refused"; return 3; }
+  case "${path,,}" in *%3f*|*%3a*|*%2f*) echo "cek-kesehatan: REFUSED (encoded ? : / in path): $method" >&2; HTTP="refused"; return 3 ;; esac
   case "$method" in
     GET) [ -z "$body" ] || { echo "cek-kesehatan: REFUSED (GET with body)" >&2; HTTP="refused"; return 3; } ;;
     POST)
