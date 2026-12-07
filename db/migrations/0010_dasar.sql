@@ -1,8 +1,9 @@
 -- 0010_dasar.sql: base functions (spec 1.5 file table, 3.2, 4.3, Appendix A).
 --
--- PARTIAL [hitung build]: this file holds only what 0100_hitung.sql needs: tanggal_wib, bagi_bulat,
--- pesan_kode and _tolak. The rest of its spec contents (_kode_dari_sqlstate, the payload readers
--- _m_*, _nama_kunci, _jsonb_aman, _muatan_stub, _m_uuid_aman, _iso) are added with the envelope.
+-- PARTIAL: tanggal_wib, bagi_bulat, pesan_kode, _tolak (hitung build); the error-code mechanism
+-- _kode_dari_sqlstate and the small envelope helpers _jsonb_aman, _muatan_stub, _m_uuid_aman, _iso,
+-- plus _nama_kunci (tables-and-rules build). Still to come with the envelope: the payload readers
+-- _m_uuid, _m_uang, _m_int, _m_qty, _m_teks, _m_pilihan, _m_bool, _m_versi (4.3).
 -- Re-runnable: CREATE OR REPLACE only.
 
 -- WIB business date. The session TimeZone is UTC [Spike: Q8]; never use current_date (4.3).
@@ -235,3 +236,67 @@ BEGIN
     DETAIL = coalesce(p_pesan, pesan_kode(p_kode), 'Terjadi kesalahan (' || p_kode || ')'),
     HINT = coalesce(p_rincian::text, '');           -- jsonb::text is always valid JSON
 END $$;
+
+-- SQLSTATE -> Appendix A code (4.2), for errors caught by _proses_aksi's inner block.
+-- PT422 is every guard and row rule (_penjaga, _tanpa_truncate, _cek_<tabel>): inside a routine it is a
+-- bug signal, ATURAN_DILANGGAR; the original message (TULIS_LANGSUNG_DITOLAK, HANYA_TAMBAH,
+-- HAPUS_DITOLAK, KOLOM_TIDAK_BOLEH_DIUBAH, TRUNCATE_DITOLAK, ATURAN:<tabel>:<aturan>) stays in
+-- daftar_galat.rincian.message. Class 40 never reaches here (_proses_aksi re-raises it).
+CREATE OR REPLACE FUNCTION _kode_dari_sqlstate(p_sqlstate text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN p_sqlstate IN ('23505', '23503') THEN 'BENTROK_DATA'
+    WHEN p_sqlstate IN ('22P02', '22003', '22023', '22007', '22008', '2202E', '42804') THEN 'MUATAN_TIDAK_VALID'
+    WHEN p_sqlstate = 'PT422' THEN 'ATURAN_DILANGGAR'
+    WHEN p_sqlstate = '55P03' THEN 'SIBUK'
+    ELSE 'GALAT_SISTEM'
+  END
+$$;
+
+-- Envelope helpers (4.3), none of which can raise.
+-- _jsonb_aman: NULL for NULL or ''; the parsed value if p is valid JSON; otherwise {"teks": p}.
+CREATE OR REPLACE FUNCTION _jsonb_aman(p text) RETURNS jsonb
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+BEGIN
+  IF p IS NULL OR p = '' THEN RETURN NULL; END IF;
+  BEGIN
+    RETURN p::jsonb;
+  EXCEPTION WHEN OTHERS THEN
+    RETURN jsonb_build_object('teks', p);
+  END;
+END $$;
+
+-- _muatan_stub: what is kept of a payload an envelope refusal throws away (2.3.26).
+CREATE OR REPLACE FUNCTION _muatan_stub(p jsonb) RETURNS jsonb
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT jsonb_build_object('dibuang', true,
+    'ukuran', coalesce(octet_length(p::text), 0),
+    'sha256', encode(sha256(convert_to(coalesce(p::text, ''), 'UTF8')), 'hex'))
+$$;
+
+-- _m_uuid_aman: the uuid at o->>k (with or without dashes), or NULL if absent or malformed.
+CREATE OR REPLACE FUNCTION _m_uuid_aman(o jsonb, k text) RETURNS uuid
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+BEGIN
+  IF o IS NULL OR jsonb_typeof(o) <> 'object' OR jsonb_typeof(o -> k) IS DISTINCT FROM 'string' THEN
+    RETURN NULL;
+  END IF;
+  IF (o ->> k) !~* '^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$' THEN RETURN NULL; END IF;
+  RETURN (o ->> k)::uuid;
+END $$;
+
+-- _iso: instants in answers, independent of the session TimeZone (4.1).
+CREATE OR REPLACE FUNCTION _iso(p timestamptz) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT to_char(p AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+$$;
+
+-- _nama_kunci (2.3.29): the supplier / category name key. Only the ordinary space U+0020 is folded,
+-- as Excel's and LibreOffice's TRIM do; U+00A0 and other whitespace are kept (a "mirip" name).
+-- The row rules of 0040_cek.sql inline the same expression (a trigger body calls no owner-only
+-- function, so a writer-role write is refused by the guard, not by a missing EXECUTE right);
+-- db/tests/cek.test.ts checks that the two agree.
+CREATE OR REPLACE FUNCTION _nama_kunci(p text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT lower(regexp_replace(btrim(p, ' '), ' {2,}', ' ', 'g'))
+$$;
