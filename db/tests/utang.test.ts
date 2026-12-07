@@ -205,7 +205,7 @@ describe("bayar_supplier (4.8)", () => {
     expect(await kredit(baru.id, ketiga.id, 1)).toMatchObject({ kode: "KREDIT_TIDAK_CUKUP", rincian: { kredit: 0 } });
     // [Builder decision] a credit is never moved onto a reversed bill
     expect(await kredit(baru.id, lama.id, 1)).toMatchObject({ kode: "PEMBELIAN_SUDAH_DIBALIK", rincian: { kolom: "kredit" } });
-    expect((await kredit(lama.id, lama.id, 1)).kode).toBe("KREDIT_TIDAK_CUKUP");
+    expect((await kredit(baru.id, baru.id, 1)).kode).toBe("KREDIT_TIDAK_CUKUP");
     const j = await kredit(lama.id, baru.id, 149_999);
     expect(j.ok).toBe(true);
     expect(j.data).toMatchObject({ pembayaran_supplier: null, mutasi_uang_id: null });
