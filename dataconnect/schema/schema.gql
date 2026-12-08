@@ -1829,3 +1829,84 @@ type VPpnMasukan @view(sql: """
   ppnFaktur: Int64  ppnDihitung: Int64  fakturDiterima: Boolean  statusPpnMasukan: String  keputusanPpn: String
   keputusanPpnJumlah: Int64  keputusanPpnTanggal: Date  keputusanPpnAlasan: String  umurHari: Int  perluKeputusan: Boolean
 }
+
+# ---------------------------------------------------------------------------------------------------------
+# Laporan piutang and Laporan pengeluaran (spec 8.4, phase R4 of docs/PLAN.md). The supplier side of "Laporan piutang
+# dan hutang" is VUtangSupplier / VSaldoSupplier above (class pembelian).
+
+# VPiutangUmur (laporan): the open customer bills now, aged (8.4): the rows and sums of VTagihanTerbuka (8.3, the
+# same SQL) with the customer's kode and nama, umur_hari = today − jatuh_tempo and kelompok_umur 'belum' (umur_hari
+# <= 0), '1-30', '31-60', '61-90', '>90'. Piutang awal rows are jenis 'piutang_awal' (reported apart), with their batch,
+# load time and dimuat_kemudian (a batch loaded after the store's first nota: marked and totalled apart).
+type VPiutangUmur @view(sql: """
+  SELECT y.*,
+         CASE WHEN y.umur_hari <= 0 THEN 'belum' WHEN y.umur_hari <= 30 THEN '1-30' WHEN y.umur_hari <= 60 THEN '31-60'
+              WHEN y.umur_hari <= 90 THEN '61-90' ELSE '>90' END AS kelompok_umur
+    FROM (SELECT x.*, (x.jatuh_tempo < tanggal_wib(now())) AS lewat, (tanggal_wib(now()) - x.jatuh_tempo) AS umur_hari,
+                 p.kode AS pelanggan_kode, p.nama AS pelanggan_nama
+            FROM (SELECT n.toko_id, n.pelanggan_id, 'nota'::text AS jenis, n.id AS nota_id, NULL::uuid AS piutang_awal_id, n.nomor,
+                         n.tanggal, n.jatuh_tempo, q.awal AS jumlah_awal, (q.awal - q.bayar)::bigint AS sisa,
+                         NULL::uuid AS batch_saldo_awal_id, NULL::text AS nomor_batch, NULL::timestamptz AS dimuat_pada,
+                         false AS dimuat_kemudian
+                    FROM nota n
+                    CROSS JOIN LATERAL (SELECT
+                        coalesce((SELECT sum(b.jumlah) FROM pembayaran b WHERE b.nota_id = n.id AND b.jenis = 'pada_nota' AND b.metode = 'tempo'), 0)::bigint AS awal,
+                        coalesce((SELECT sum(b.jumlah) FROM pembayaran b WHERE b.nota_id = n.id AND b.jenis = 'pelunasan'), 0)::bigint AS bayar) q
+                   WHERE q.awal - q.bayar > 0 AND NOT EXISTS (SELECT 1 FROM kejadian_nota k WHERE k.nota_akhir = n.id)
+                  UNION ALL
+                  SELECT a.toko_id, a.pelanggan_id, 'piutang_awal', NULL::uuid, a.id, a.nomor_asal, a.tanggal_asal, a.jatuh_tempo, a.jumlah,
+                         (a.jumlah - coalesce((SELECT sum(b.jumlah) FROM pembayaran b WHERE b.piutang_awal_id = a.id AND b.jenis = 'pelunasan'), 0))::bigint,
+                         bs.id, bs.nomor_batch, bs.dibuat_pada,
+                         EXISTS (SELECT 1 FROM nota n2 WHERE n2.toko_id = a.toko_id AND n2.dibuat_pada < bs.dibuat_pada)
+                    FROM piutang_awal a JOIN batch_saldo_awal bs ON bs.id = a.batch_saldo_awal_id
+                   WHERE a.jumlah - coalesce((SELECT sum(b.jumlah) FROM pembayaran b WHERE b.piutang_awal_id = a.id AND b.jenis = 'pelunasan'), 0) > 0
+                 ) x
+            JOIN pelanggan p ON p.id = x.pelanggan_id) y
+""") {
+  tokoId: UUID  pelangganId: UUID  jenis: String  notaId: UUID  piutangAwalId: UUID  nomor: String  tanggal: Date
+  jatuhTempo: Date  jumlahAwal: Int64  sisa: Int64  batchSaldoAwalId: UUID  nomorBatch: String  dimuatPada: Timestamp
+  dimuatKemudian: Boolean  lewat: Boolean  umurHari: Int  pelangganKode: String  pelangganNama: String  kelompokUmur: String
+}
+
+# VLaporanPengeluaranNilai (pemilik): every money-out row (8.4 [rev 3.1, review R-E11]): each mutasi_uang row with
+# jumlah < 0 except setor_bank, and the positive bayar_supplier rows of reversed supplier payments; jumlah is the amount
+# out (−mutasi_uang.jumlah: positive, negative on a reversal), on the row's own tanggal. kategori_biaya_id /
+# kategori_biaya: the newest kategori_mutasi_uang row's category (NULL when none or removed; read now); supplier_nama
+# on bayar_supplier rows only; nota_id / nomor_nota on a refund of a nota.
+type VLaporanPengeluaranNilai @view(sql: """
+  SELECT m.toko_id, m.id AS mutasi_uang_id, m.tanggal, m.waktu, m.tempat, m.sesi_kas_id, m.jenis, (-m.jumlah)::bigint AS jumlah,
+         m.catatan, m.dibuat_oleh, m.persetujuan_id, m.retur_toqoo, m.utang_supplier_lama, m.nota_id, n.nomor AS nomor_nota,
+         kt.kategori_biaya_id, kb.nama AS kategori_biaya, s.nama AS supplier_nama
+    FROM mutasi_uang m
+    LEFT JOIN nota n ON n.id = m.nota_id
+    LEFT JOIN LATERAL (SELECT km.kategori_biaya_id FROM kategori_mutasi_uang km WHERE km.mutasi_uang_id = m.id
+                        ORDER BY km.dibuat_pada DESC, km.id DESC LIMIT 1) kt ON true
+    LEFT JOIN kategori_biaya kb ON kb.id = kt.kategori_biaya_id
+    LEFT JOIN pembayaran_supplier ps ON ps.id = m.pembayaran_supplier_id
+    LEFT JOIN supplier s ON s.id = ps.supplier_id
+   WHERE m.jenis <> 'setor_bank' AND (m.jumlah < 0 OR m.jenis = 'bayar_supplier')
+""") {
+  tokoId: UUID  mutasiUangId: UUID  tanggal: Date  waktu: Timestamp  tempat: String  sesiKasId: UUID  jenis: String
+  jumlah: Int64  catatan: String  dibuatOleh: String  persetujuanId: UUID  returToqoo: Boolean  utangSupplierLama: Boolean
+  notaId: UUID  nomorNota: String  kategoriBiayaId: UUID  kategoriBiaya: String  supplierNama: String
+}
+
+# VLaporanPengeluaran (laporan): the drawer cash-outs a cashier enters or sees in the closing anyway (8.4): the rows
+# of VLaporanPengeluaranNilai with tempat 'laci' and jenis biaya, pembelian_tunai, pengembalian, komisi_dibayar or
+# kas_keluar_lain; so no bayar_supplier, prive or bank-account row, and no supplier_nama.
+type VLaporanPengeluaran @view(sql: """
+  SELECT m.toko_id, m.id AS mutasi_uang_id, m.tanggal, m.waktu, m.tempat, m.sesi_kas_id, m.jenis, (-m.jumlah)::bigint AS jumlah,
+         m.catatan, m.dibuat_oleh, m.persetujuan_id, m.retur_toqoo, m.utang_supplier_lama, m.nota_id, n.nomor AS nomor_nota,
+         kt.kategori_biaya_id, kb.nama AS kategori_biaya
+    FROM mutasi_uang m
+    LEFT JOIN nota n ON n.id = m.nota_id
+    LEFT JOIN LATERAL (SELECT km.kategori_biaya_id FROM kategori_mutasi_uang km WHERE km.mutasi_uang_id = m.id
+                        ORDER BY km.dibuat_pada DESC, km.id DESC LIMIT 1) kt ON true
+    LEFT JOIN kategori_biaya kb ON kb.id = kt.kategori_biaya_id
+   WHERE m.tempat = 'laci' AND m.jumlah < 0
+     AND m.jenis IN ('biaya', 'pembelian_tunai', 'pengembalian', 'komisi_dibayar', 'kas_keluar_lain')
+""") {
+  tokoId: UUID  mutasiUangId: UUID  tanggal: Date  waktu: Timestamp  tempat: String  sesiKasId: UUID  jenis: String
+  jumlah: Int64  catatan: String  dibuatOleh: String  persetujuanId: UUID  returToqoo: Boolean  utangSupplierLama: Boolean
+  notaId: UUID  nomorNota: String  kategoriBiayaId: UUID  kategoriBiaya: String
+}
