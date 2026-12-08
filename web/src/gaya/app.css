@@ -130,6 +130,11 @@
   [data-gerak="pop"] {
     animation: 240ms var(--ease-ios) backwards gerak-pop;
   }
+  /* a transform makes the wrapper the containing block of its position:fixed children: with a dialog open inside
+     it (opened in the first moments after a page change) the page does not move, so the dialog never jumps */
+  [data-gerak]:has([role="dialog"]) {
+    animation: none;
+  }
   /* dialogs: the dimmed backdrop fades in (the panel fades with it), the panel rises */
   .dialog-latar {
     animation: 180ms var(--ease-ios) backwards gerak-muncul;
