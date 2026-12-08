@@ -881,7 +881,8 @@ query PiutangUmur($toko: UUID!, $pelanggan: UUID, $jenis: String, $kelompokUmur:
     @redact { peran toko { laporanPemilikSaja } }
   vPiutangUmurs(where: { tokoId: { eq: $toko }, pelangganId: { eq: $pelanggan }, jenis: { eq: $jenis },
       kelompokUmur: { eq: $kelompokUmur }, dimuatKemudian: { eq: $dimuatKemudian } },
-    orderBy: [{ pelangganNama: ASC }, { pelangganId: ASC }, { jatuhTempo: ASC }, { nomor: ASC }], limit: $batas, offset: $lewati) {
+    orderBy: [{ pelangganNama: ASC }, { pelangganId: ASC }, { jatuhTempo: ASC }, { nomor: ASC }, { notaId: ASC },
+      { piutangAwalId: ASC }], limit: $batas, offset: $lewati) {
     pelangganId pelangganKode pelangganNama jenis notaId piutangAwalId nomor tanggal jatuhTempo jumlahAwal sisa umurHari
     kelompokUmur lewat batchSaldoAwalId nomorBatch dimuatPada dimuatKemudian
   }

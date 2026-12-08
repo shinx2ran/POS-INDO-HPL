@@ -350,6 +350,61 @@ describe("a document without PPN is never awaited or decided (review of R3)", ()
     expect((await aksi(k, PEMILIK, CV, "putuskan_ppn_masukan", { versi: 1, pembagian_ongkir_id: O.o3.id, jenis: "dibebankan", alasan: "Uji" },
       pada("12:10", FEB))).rincian).toMatchObject({ sebab: "ppn_nol" });
   });
+
+  // review of the R3 fixes: a faktur with PPN may stand on a document typed with PPN 0 (_catat_faktur warns
+  // PPN_FAKTUR_BEDA only), and putuskan_ppn_masukan then decides coalesce(the faktur's ppn, the document's)
+  it("a freight bill of 50,000 with ppn_tertera 0 and a faktur of PPN 5,000: not tanpa_ppn; decided 'dikreditkan' for 5,000", async () => {
+    const eks = (await k.query("SELECT id FROM supplier WHERE nama = 'PT Ekspedisi PKP Uji'")).rows[0].id as string;
+    // dated 2027-01-10: the CV's settings row from 2026-12-01 (pkp, freight PPN not creditable) is in force
+    O.o4 = ok(await aksiOk(k, PEMILIK, CV, "simpan_pembagian_ongkir", { versi: 1, supplier_id: eks, nomor_tagihan: nomorBaru("EKS"),
+      tanggal_tagihan: "2027-01-10", jumlah: 50000, ppn_tertera: 0, metode: "qty", cara_bayar: "tempo", jatuh_tempo: "2027-02-10",
+      baris_pembelian_id: [P.p6.baris[0].id] }, pada("12:20", FEB))).pembagian_ongkir;
+    expect(O.o4.ppn_dikreditkan).toBe(false);
+    const kol = ["status_ppn_masukan", "keputusan_ppn", "perlu_keputusan"];
+    const cek = async () => {
+      const [o] = await baris("VLaporanOngkir", "pembagian_ongkir_id = $1 AND baris_ke = 1", [O.o4.id]);
+      const [v] = await baris("VPpnMasukan", "dokumen_id = $1", [O.o4.id]);
+      return [pilih(o!, kol), pilih(v!, [...kol, "ppn_faktur"])];
+    };
+    expect(await cek()).toEqual([{ status_ppn_masukan: "tanpa_ppn", keputusan_ppn: null, perlu_keputusan: false },
+      { status_ppn_masukan: "tanpa_ppn", keputusan_ppn: null, perlu_keputusan: false, ppn_faktur: null }]);
+    const f = await aksiOk(k, PEMILIK, CV, "catat_faktur_masukan", { versi: 1, pembagian_ongkir_id: O.o4.id, jenis: "diterima",
+      nomor_faktur: "0100002700000041", tanggal_faktur: "2027-01-10", dpp: 45000, ppn: 5000 }, pada("12:30", FEB));
+    expect(f.peringatan.map((p: J) => p.kode)).toContain("PPN_FAKTUR_BEDA");
+    // the faktur's 5,000 stands: not creditable on this bill, so in cost ('biaya') until decided
+    expect(await cek()).toEqual([{ status_ppn_masukan: "biaya", keputusan_ppn: null, perlu_keputusan: false },
+      { status_ppn_masukan: "biaya", keputusan_ppn: null, perlu_keputusan: false, ppn_faktur: 5000 }]);
+    const d = ok(await aksiOk(k, PEMILIK, CV, "putuskan_ppn_masukan", { versi: 1, pembagian_ongkir_id: O.o4.id, jenis: "dikreditkan",
+      alasan: "Faktur ongkir uji" }, pada("12:40", FEB))).keputusan_ppn_masukan;
+    expect(d.jumlah).toBe(5000);
+    expect(await cek()).toEqual([{ status_ppn_masukan: "dikreditkan", keputusan_ppn: "dikreditkan", perlu_keputusan: false },
+      { status_ppn_masukan: "dikreditkan", keputusan_ppn: "dikreditkan", perlu_keputusan: false, ppn_faktur: 5000 }]);
+  });
+
+  it("the purchase twin: a PKP supplier's purchase whose PPN rounds to 0, a faktur of PPN 5,000, decided 'dibebankan' for 5,000", async () => {
+    P.p9 = ok(await beli(k, PEMILIK, CV, muatanBeli(SUP.pkp, A.id, A.sj, "1", 1, { tanggal_nota: "2027-01-10", tanggal_terima: "2027-01-10" }),
+      pada("12:50", FEB))).pembelian;
+    expect([P.p9.ppn, P.p9.ppn_dapat_dikreditkan]).toEqual([0, true]);
+    const kol = ["status_ppn_masukan", "keputusan_ppn", "beda_pkp", "perlu_keputusan"];
+    const cek = async () => {
+      const [o] = await baris("VLaporanPembelian", "pembelian_id = $1", [P.p9.id]);
+      const [v] = await baris("VPpnMasukan", "dokumen_id = $1", [P.p9.id]);
+      const { beda_pkp: _b, ...lain } = pilih(o!, kol);
+      expect(pilih(v!, kol.slice(0, -2).concat("perlu_keputusan"))).toEqual(lain);   // VPpnMasukan has no beda_pkp column
+      return pilih(o!, kol);
+    };
+    const tanpa = { status_ppn_masukan: "tanpa_ppn", keputusan_ppn: null, beda_pkp: false, perlu_keputusan: false };
+    expect(await cek()).toEqual(tanpa);
+    ok(await aksiOk(k, PEMILIK, CV, "catat_faktur_masukan", { versi: 1, pembelian_id: P.p9.id, jenis: "diterima",
+      nomor_faktur: "0100002700000042", tanggal_faktur: "2027-01-10", dpp: 45000, ppn: 5000 }, pada("13:00", FEB)));
+    const kredit = { status_ppn_masukan: "dikreditkan", keputusan_ppn: null, beda_pkp: false, perlu_keputusan: false };
+    expect(await cek()).toEqual(kredit);
+    const d = ok(await aksiOk(k, PEMILIK, CV, "putuskan_ppn_masukan", { versi: 1, pembelian_id: P.p9.id, jenis: "dibebankan",
+      alasan: "Faktur salah uji" }, pada("13:10", FEB))).keputusan_ppn_masukan;
+    expect(d.jumlah).toBe(5000);
+    const beban = { status_ppn_masukan: "dibebankan", keputusan_ppn: "dibebankan", beda_pkp: false, perlu_keputusan: false };
+    expect(await cek()).toEqual(beban);
+  });
 });
 
 describe("totals and the two stores apart", () => {

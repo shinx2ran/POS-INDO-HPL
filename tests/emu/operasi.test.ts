@@ -25,7 +25,8 @@ describe("the connector's operations", () => {
       "baca.gql:AntrianCetak", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarOpname",
       "baca.gql:DaftarPelanggan", "baca.gql:DaftarPembayaranSupplier", "baca.gql:DaftarPembelian", "baca.gql:DaftarSupplier",
       "baca.gql:HasilHitungAwal", "baca.gql:KasPembelianTunai", "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak",
-      "baca.gql:LaporanKeputusanPpn", "baca.gql:LaporanOngkir", "baca.gql:LaporanPembelian", "baca.gql:LaporanPembelianBaris",
+      "baca.gql:LaporanKeputusanPpn", "baca.gql:LaporanOngkir", "baca.gql:LaporanOpname", "baca.gql:LaporanOpnameBaris",
+      "baca.gql:LaporanOpnameNilai", "baca.gql:LaporanPembelian", "baca.gql:LaporanPembelianBaris",
       "baca.gql:LaporanPengeluaran", "baca.gql:LaporanPengeluaranNilai", "baca.gql:LaporanPenjualan", "baca.gql:LaporanStok", "baca.gql:LaporanStokNilai", "baca.gql:LembarHitung", "baca.gql:NotaById", "baca.gql:NotaByKunci", "baca.gql:NotaByNomor",
       "baca.gql:NotaDitahan", "baca.gql:PelangganById", "baca.gql:PembelianById", "baca.gql:PembelianByNomor", "baca.gql:PengaturanPajakToko", "baca.gql:PenjualanHarian", "baca.gql:PenjualanMargin", "baca.gql:PenyetujuToko",
       "baca.gql:PerluKeputusanPpn",
@@ -49,10 +50,11 @@ const KELAS: Record<string, string[]> = {
   operasional: ["KatalogKasir", "KatalogKasirSejak", "DaftarPelanggan", "NotaByKunci", "NotaById", "NotaByNomor", "RiwayatHariIni",
     "TagihanPelanggan", "AntrianCetak", "SesiKasAktif", "DaftarHarga", "PersetujuanMenunggu", "NotaDitahan", "PenyetujuToko", "PelangganById",
     "LembarHitung"],
-  laporan: ["Riwayat", "LaporanStok", "StokAkhirBulan", "LaporanPenjualan", "PenjualanHarian", "PiutangUmur", "LaporanPengeluaran"],
+  laporan: ["Riwayat", "LaporanStok", "StokAkhirBulan", "LaporanPenjualan", "PenjualanHarian", "PiutangUmur", "LaporanPengeluaran",
+    "LaporanOpname", "LaporanOpnameBaris"],
   pemilik: ["DaftarGalat", "PersetujuanMenungguPemilik", "DaftarOpname", "TinjauOpname", "TautanOpname", "HasilHitungAwal",
     "LaporanStokNilai", "StokAkhirBulanNilai", "PenjualanMargin", "PerluKeputusanPpn",
-    "LaporanPengeluaranNilai"],
+    "LaporanPengeluaranNilai", "LaporanOpnameNilai"],
   // [rev 3.1] 8.1 class pembelian (review R-F4): the owner, and the senior where pembelian_oleh_senior
   pembelian: ["DaftarSupplier", "PembelianById", "PembelianByNomor", "KasPembelianTunai", "TagihanSupplier", "SaldoSupplier",
     "PengaturanPajakToko", "DaftarPembelian", "DaftarPembayaranSupplier", "TagihanSupplierSemua", "LaporanPembelian",
@@ -86,10 +88,24 @@ describe("8.1 checks of the reads", () => {
     const cek = f.directives?.find((d) => d.name.value === "check")?.arguments?.find((a) => a.name.value === "expr")?.value;
     expect(cek?.kind === Kind.STRING ? cek.value : "").toBe("this != null && this.peran == 'pemilik'");
   });
+  // A paged report read (limit $batas, offset $lewati) orders by a key unique per row, else two reads of the pages can
+  // skip or repeat a row that ties (review of R4: a nota's nomor and a Piutang awal's nomor_asal on one due date).
+  const KUNCI_URUT: Record<string, string[]> = {
+    PiutangUmur: ["notaId", "piutangAwalId"], LaporanPengeluaran: ["mutasiUangId"], LaporanPengeluaranNilai: ["mutasiUangId"],
+    LaporanOpname: ["stokOpnameId"], LaporanOpnameBaris: ["stokOpnameId", "barangId"], LaporanOpnameNilai: ["stokOpnameId", "barangId"],
+  };
+  it.each(Object.entries(KUNCI_URUT))("%s orders by a unique row key (%j)", (nama, kunci) => {
+    const daftar = namaField(ops.get(nama)!.selectionSet).find((f) => f.arguments?.some((a) => a.name.value === "orderBy"))!;
+    const urut = daftar.arguments!.find((a) => a.name.value === "orderBy")!.value;
+    const kolom = urut.kind === Kind.LIST ? urut.values.flatMap((v) => (v.kind === Kind.OBJECT ? v.fields.map((f) => f.name.value) : [])) : [];
+    expect(kunci.filter((x) => !kolom.includes(x))).toEqual([]);
+  });
   // 8.4: cost and value are owner only everywhere; a laporan read may show the open quantity (VLaporanStok's
-  // qty_terbuka), which 8.1 (b) keeps out of the till's reads only.
+  // qty_terbuka), which 8.1 (b) keeps out of the till's reads only, and a count's difference in units
+  // (VLaporanOpnameBaris.selisih = qty_hitung − qty_sistem, 8.4; its value is VLaporanOpnameNilai's nilai_selisih).
+  const KUANTITAS: Record<string, string[]> = { LaporanOpnameBaris: ["selisih"] };
   it.each(KELAS.laporan!)("%s selects no cost or value field and no ...Nilai view (8.4)", (nama) => {
-    const f = semua(ops.get(nama)!.selectionSet).map((x) => x.name.value);
+    const f = semua(ops.get(nama)!.selectionSet).map((x) => x.name.value).filter((x) => !(KUANTITAS[nama] ?? []).includes(x));
     expect(f.filter((x) => (BIAYA_TERLARANG.includes(x) && x !== "qtyTerbuka") || /^(nilai|biaya|hpp|margin|selisih)/.test(x) || /(Nilais|Margins)$/.test(x))).toEqual([]);
   });
   it.each(KELAS.pembelian!)("%s checks the pembelian rule of 8.1 word for word", (nama) => {

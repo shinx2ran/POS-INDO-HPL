@@ -1575,16 +1575,17 @@ type VPenjualanMargin @view(sql: """
 #   faktur           the standing faktur_masukan row (more 'diterima' than 'dibatalkan' rows; the newest 'diterima'),
 #                    as _faktur_berlaku (4.6);
 #   keputusan_ppn    the active decision (newest row not 'pembalikan' and not undone): jenis, jumlah, tanggal, alasan;
-#   status_ppn_masukan 'dibalik' (the document is reversed: both its rows), else 'tanpa_ppn' (no PPN on it: ppn 0, a
-#                    freight bill's ppn_tertera 0; decision 268), else 'dibebankan' (the active decision
+#   status_ppn_masukan 'dibalik' (the document is reversed: both its rows), else 'tanpa_ppn' (no PPN on it: the standing
+#                    faktur's ppn, without one the document's ppn (a freight bill's ppn_tertera), is 0 — the amount
+#                    putuskan_ppn_masukan decides; decision 268), else 'dibebankan' (the active decision
 #                    wrote it off), else 'biaya' (not creditable: in cost), else 'dikreditkan' (faktur standing), else
 #                    'menunggu_faktur', with umur_hari = today − tanggal_nota (tanggal_tagihan);
 #   perlu_keputusan  not reversed, with PPN ('tanpa_ppn' never), no active decision, and one of: the standing
 #                    faktur's pkp_pembeli_pada_faktur differs
 #                    from the document's buyer PKP (PKP_TANGGAL_BEDA; for a freight bill the store's pkp on
 #                    tanggal_tagihan now); the snapshot differs from the settings row now in force on tanggal_nota
-#                    (purchase from a PKP supplier with ppn > 0: pkp_pembeli vs that row's pkp; freight bill with
-#                    ppn_tertera > 0: ppn_dikreditkan vs the supplier's pkp now AND that row's pkp AND
+#                    (purchase from a PKP supplier with PPN, as 'tanpa_ppn' reads it: pkp_pembeli vs that row's pkp;
+#                    freight bill with PPN: ppn_dikreditkan vs the supplier's pkp now AND that row's pkp AND
 #                    ppn_ongkir_dikreditkan; decision 269); 'menunggu_faktur' for more than 60 days.
 
 # VLaporanPembelian: one row per purchase row (both jenis), 8.4. status 'dibalik' for a reversed purchase and its
@@ -1609,18 +1610,18 @@ type VLaporanPembelian @view(sql: """
                  coalesce(f.dapat_dikreditkan, false) AS faktur_dapat_dikreditkan,
                  CASE WHEN b.jenis = 'pembelian' THEN _sisa_utang(b.id, NULL) END AS sisa_utang,
                  b.membalik_pembelian_id, b.mengganti_pembelian_id, _kredit_ppn_efektif(d.id, NULL) AS kredit_efektif,
-                 CASE WHEN r.id IS NOT NULL THEN 'dibalik' WHEN d.ppn = 0 THEN 'tanpa_ppn' WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
+                 CASE WHEN r.id IS NOT NULL THEN 'dibalik' WHEN coalesce(f.ppn, d.ppn) = 0 THEN 'tanpa_ppn' WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
                       WHEN NOT _kredit_ppn_efektif(d.id, NULL) THEN 'biaya' WHEN f.id IS NOT NULL THEN 'dikreditkan'
                       ELSE 'menunggu_faktur' END AS status_ppn_masukan,
                  kp.jenis AS keputusan_ppn, kp.jumlah AS keputusan_ppn_jumlah, kp.tanggal AS keputusan_ppn_tanggal,
                  kp.alasan AS keputusan_ppn_alasan,
                  ((f.id IS NOT NULL AND f.pkp_pembeli_pada_faktur IS DISTINCT FROM d.pkp_pembeli)
-                  OR (d.supplier_pkp AND d.ppn > 0 AND d.pkp_pembeli IS DISTINCT FROM coalesce(pj.pkp, false))) AS beda_pkp
+                  OR (d.supplier_pkp AND coalesce(f.ppn, d.ppn) > 0 AND d.pkp_pembeli IS DISTINCT FROM coalesce(pj.pkp, false))) AS beda_pkp
             FROM pembelian b
             JOIN pembelian d ON d.id = coalesce(b.membalik_pembelian_id, b.id)
             JOIN supplier s ON s.id = b.supplier_id
             LEFT JOIN pembelian r ON r.membalik_pembelian_id = d.id
-            LEFT JOIN LATERAL (SELECT f0.id, f0.nomor_faktur, f0.tanggal_faktur, f0.dapat_dikreditkan, f0.pkp_pembeli_pada_faktur
+            LEFT JOIN LATERAL (SELECT f0.id, f0.nomor_faktur, f0.tanggal_faktur, f0.dapat_dikreditkan, f0.pkp_pembeli_pada_faktur, f0.ppn
                                  FROM faktur_masukan f0
                                 WHERE f0.pembelian_id = d.id AND f0.jenis = 'diterima'
                                   AND (SELECT count(*) FILTER (WHERE f1.jenis = 'diterima') > count(*) FILTER (WHERE f1.jenis = 'dibatalkan')
@@ -1693,13 +1694,13 @@ type VLaporanOngkir @view(sql: """
                  coalesce(f.dapat_dikreditkan, false) AS faktur_dapat_dikreditkan,
                  CASE WHEN o.jenis = 'ongkir' THEN _sisa_utang(NULL, o.id) END AS sisa_utang, o.membalik_pembagian_id,
                  _kredit_ppn_efektif(NULL, d.id) AS kredit_efektif,
-                 CASE WHEN r.id IS NOT NULL THEN 'dibalik' WHEN d.ppn_tertera = 0 THEN 'tanpa_ppn' WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
+                 CASE WHEN r.id IS NOT NULL THEN 'dibalik' WHEN coalesce(f.ppn, d.ppn_tertera) = 0 THEN 'tanpa_ppn' WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
                       WHEN NOT _kredit_ppn_efektif(NULL, d.id) THEN 'biaya' WHEN f.id IS NOT NULL THEN 'dikreditkan'
                       ELSE 'menunggu_faktur' END AS status_ppn_masukan,
                  kp.jenis AS keputusan_ppn, kp.jumlah AS keputusan_ppn_jumlah, kp.tanggal AS keputusan_ppn_tanggal,
                  kp.alasan AS keputusan_ppn_alasan,
                  ((f.id IS NOT NULL AND f.pkp_pembeli_pada_faktur IS DISTINCT FROM coalesce(pj.pkp, false))
-                  OR (d.ppn_tertera > 0 AND d.ppn_dikreditkan IS DISTINCT FROM (coalesce(sd.pkp, false) AND coalesce(pj.pkp, false)
+                  OR (coalesce(f.ppn, d.ppn_tertera) > 0 AND d.ppn_dikreditkan IS DISTINCT FROM (coalesce(sd.pkp, false) AND coalesce(pj.pkp, false)
                                                          AND coalesce(pj.ppn_ongkir_dikreditkan, false)))) AS beda_pkp,
                  (row_number() OVER (PARTITION BY o.id ORDER BY bp.pembelian_id, bp.no_baris, bo.id))::int AS baris_ke,
                  bo.id AS baris_pembagian_ongkir_id, bo.baris_pembelian_id, bp.pembelian_id, pb.nomor_nota, bp.no_baris, bp.barang_id,
@@ -1715,7 +1716,7 @@ type VLaporanOngkir @view(sql: """
             JOIN baris_pembelian bp ON bp.id = bo.baris_pembelian_id
             JOIN pembelian pb ON pb.id = bp.pembelian_id
             LEFT JOIN pembagian_ongkir r ON r.membalik_pembagian_id = d.id
-            LEFT JOIN LATERAL (SELECT f0.id, f0.nomor_faktur, f0.tanggal_faktur, f0.dapat_dikreditkan, f0.pkp_pembeli_pada_faktur
+            LEFT JOIN LATERAL (SELECT f0.id, f0.nomor_faktur, f0.tanggal_faktur, f0.dapat_dikreditkan, f0.pkp_pembeli_pada_faktur, f0.ppn
                                  FROM faktur_masukan f0
                                 WHERE f0.pembagian_ongkir_id = d.id AND f0.jenis = 'diterima'
                                   AND (SELECT count(*) FILTER (WHERE f1.jenis = 'diterima') > count(*) FILTER (WHERE f1.jenis = 'dibatalkan')
@@ -1777,13 +1778,13 @@ type VPpnMasukan @view(sql: """
                  s.npwp AS supplier_npwp, d.nomor_nota, d.tanggal_nota, d.tanggal, f.nomor_faktur, f.tanggal_faktur, f.dpp AS dpp_faktur,
                  f.ppn AS ppn_faktur, d.ppn AS ppn_dihitung, (f.id IS NOT NULL) AS faktur_diterima,
                  CASE WHEN EXISTS (SELECT 1 FROM pembelian r WHERE r.membalik_pembelian_id = d.id) THEN 'dibalik'
-                      WHEN d.ppn = 0 THEN 'tanpa_ppn' WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
+                      WHEN coalesce(f.ppn, d.ppn) = 0 THEN 'tanpa_ppn' WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
                       WHEN NOT _kredit_ppn_efektif(d.id, NULL) THEN 'biaya' WHEN f.id IS NOT NULL THEN 'dikreditkan'
                       ELSE 'menunggu_faktur' END AS status_ppn_masukan,
                  kp.jenis AS keputusan_ppn, kp.jumlah AS keputusan_ppn_jumlah, kp.tanggal AS keputusan_ppn_tanggal,
                  kp.alasan AS keputusan_ppn_alasan,
                  ((f.id IS NOT NULL AND f.pkp_pembeli_pada_faktur IS DISTINCT FROM d.pkp_pembeli)
-                  OR (d.supplier_pkp AND d.ppn > 0 AND d.pkp_pembeli IS DISTINCT FROM coalesce(pj.pkp, false))) AS beda_pkp
+                  OR (d.supplier_pkp AND coalesce(f.ppn, d.ppn) > 0 AND d.pkp_pembeli IS DISTINCT FROM coalesce(pj.pkp, false))) AS beda_pkp
             FROM pembelian d
             JOIN supplier s ON s.id = d.supplier_id
             LEFT JOIN LATERAL (SELECT f0.id, f0.nomor_faktur, f0.tanggal_faktur, f0.dpp, f0.ppn, f0.pkp_pembeli_pada_faktur
@@ -1803,12 +1804,12 @@ type VPpnMasukan @view(sql: """
           SELECT d.toko_id, 'ongkir'::text, d.id, d.supplier_id, s.nama, s.npwp, d.nomor_tagihan, d.tanggal_tagihan, d.tanggal,
                  f.nomor_faktur, f.tanggal_faktur, f.dpp, f.ppn, d.ppn_tertera, (f.id IS NOT NULL),
                  CASE WHEN EXISTS (SELECT 1 FROM pembagian_ongkir r WHERE r.membalik_pembagian_id = d.id) THEN 'dibalik'
-                      WHEN d.ppn_tertera = 0 THEN 'tanpa_ppn' WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
+                      WHEN coalesce(f.ppn, d.ppn_tertera) = 0 THEN 'tanpa_ppn' WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
                       WHEN NOT _kredit_ppn_efektif(NULL, d.id) THEN 'biaya' WHEN f.id IS NOT NULL THEN 'dikreditkan'
                       ELSE 'menunggu_faktur' END,
                  kp.jenis, kp.jumlah, kp.tanggal, kp.alasan,
                  ((f.id IS NOT NULL AND f.pkp_pembeli_pada_faktur IS DISTINCT FROM coalesce(pj.pkp, false))
-                  OR (d.ppn_tertera > 0 AND d.ppn_dikreditkan IS DISTINCT FROM (coalesce(s.pkp, false) AND coalesce(pj.pkp, false)
+                  OR (coalesce(f.ppn, d.ppn_tertera) > 0 AND d.ppn_dikreditkan IS DISTINCT FROM (coalesce(s.pkp, false) AND coalesce(pj.pkp, false)
                                                          AND coalesce(pj.ppn_ongkir_dikreditkan, false))))
             FROM pembagian_ongkir d
             JOIN supplier s ON s.id = d.supplier_id
