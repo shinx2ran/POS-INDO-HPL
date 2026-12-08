@@ -12,7 +12,7 @@ import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { muatanPembelian, pratinjauPembelian, type FormBeli } from "../src/data/pembelian.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
-import { CV, SEKARANG, satuanDari } from "./bantu.ts";
+import { CV, SEKARANG, TOKO2, satuanDari } from "./bantu.ts";
 import { xlsxSupplier } from "./xlsx-bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
@@ -238,5 +238,41 @@ describe("Pembelian screens", () => {
     expect(within(salah).getByText(/NPWP_SEBAGAI_ANGKA/)).toBeTruthy();
     expect(within(salah).getByText(/BARIS_TIDAK_VALID/)).toBeTruthy();
     expect((await a.daftarSupplier(CV, "", 100, 0)).some((s) => s.nama === "PT Contoh Kayu")).toBe(false);
+  });
+});
+
+describe("the purchase screens are keyed by store", () => {
+  it("Utang supplier: a switch of the store leaves nothing of the old store: no supplier, bill, amount or reference, and nothing is paid", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/utang", async (x) => {
+      const s = await satuanDari(x, CV, "LEM-0001");
+      const f: FormBeli = { supplierId: LAMINASI, supplierPkp: null, nomorNota: "INV-LAM-301", tanggalNota: "2026-12-05", tanggalTerima: "2026-12-05", caraBayar: "tempo",
+        jatuhTempo: "", hargaTermasukPpn: false, faktur: null, kasTunai: [], bayar: null, catatan: "",
+        baris: [{ kunci: "1", barangId: s.barangId, satuanJualId: s.satuanJualId, kode: s.kode, nama: s.nama, satuan: s.satuan, isi: s.isi, qty: "10", qtyTeks: "10", harga: 40_000 }] };
+      const p = pratinjauPembelian(await x.pengaturanPajak(CV), f, true);
+      const j = await x.aksiSekali("simpan_pembelian", CV, kunciBaru(), muatanPembelian(f, p.ok ? p.hasil.total : 0, { supplierPkpDiketahui: true }));
+      expect(j.ok).toBe(true);
+    });
+    await u.click(await screen.findByRole("button", { name: "Buka PT Contoh Laminasi" }));
+    await u.click(await screen.findByRole("button", { name: "Isi semua sisa" }));
+    await u.type(screen.getByLabelText("Referensi pembayaran"), "TRF-CV-1");
+    expect(screen.getByRole("button", { name: /^Bayar Rp/ })).toBeTruthy();
+    // the other store: the screen is new
+    await u.selectOptions(screen.getByLabelText("Toko"), TOKO2);
+    await waitFor(() => expect((screen.getByLabelText("Toko") as HTMLSelectElement).value).toBe(TOKO2));
+    expect(await screen.findByText("Tidak ada utang supplier")).toBeTruthy();
+    expect(screen.queryByTestId("utang-PT Contoh Laminasi")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Tagihan supplier" })).toBeNull();
+    expect(screen.queryByLabelText("Referensi pembayaran")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Bayar/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Isi semua sisa" })).toBeNull();
+    // and back in the first store nothing of the earlier form is there either
+    await u.selectOptions(screen.getByLabelText("Toko"), CV);
+    await screen.findByTestId("utang-PT Contoh Laminasi");
+    expect(screen.queryByRole("region", { name: "Tagihan supplier" })).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Buka PT Contoh Laminasi" }));
+    await u.click(await screen.findByRole("button", { name: "Isi semua sisa" }));
+    expect((screen.getByLabelText("Referensi pembayaran") as HTMLInputElement).value).toBe("");
+    expect(a.log.filter((x) => x.aksi === "bayar_supplier")).toHaveLength(0);
   });
 });

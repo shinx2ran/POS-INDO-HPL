@@ -817,3 +817,204 @@ describe("a frozen request that ends in a refusal leaves the form in its own sto
     expect(k.catat[1]!.muatan).toMatchObject({ nota_id: nota.id });
   }, 40000);
 });
+
+// ---------------------------------------------------------------- a screen that was left starts no new write
+// An instance of the screen that is no longer on screen must not start a money write: an approval whose decision lands
+// after a store switch (or after leaving the screen) would otherwise send the old screen's request with nobody seeing it.
+describe("a screen that was left starts no write", () => {
+  it("Kas harian: the approver's decision lands after the store was switched: no cash-out is sent, CV's drawer is unchanged", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    pasang(a, "/kas");
+    await screen.findByTestId("uang-seharusnya");
+    const kirim = rekam(a);
+    const asliPutus = a.putuskanPersetujuan.bind(a);
+    let lepas!: () => void;
+    const tahan = new Promise<void>((r) => { lepas = r; });
+    let diputuskan = false;
+    vi.spyOn(a, "putuskanPersetujuan").mockImplementation(async (m) => { const j = await asliPutus(m); diputuskan = true; await tahan; return j; });
+    await u.click(screen.getByRole("button", { name: "Kas keluar" }));
+    await u.type(screen.getByLabelText("Jumlah"), "250000");
+    await u.type(screen.getByLabelText("Catatan kas"), "Beli lem");
+    await u.click(screen.getByRole("button", { name: "Simpan" }));
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    await u.type(within(d).getByLabelText("Alasan"), "stok habis");
+    await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+    const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
+    await waitFor(() => expect(within(pilih).getAllByRole("option").length).toBeGreaterThan(1));
+    await u.selectOptions(pilih, "uid-senior-1");
+    await u.type(within(d).getByLabelText("PIN penyetuju"), "111111");
+    await u.click(within(d).getByRole("button", { name: "Setujui" }));            // the decision is on its way
+    await waitFor(() => expect(diputuskan).toBe(true));
+    expect(terkunci()).toBe(false);                                               // the only send so far (the refusal) is over
+    await pilihToko(u, TOKO2);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull());
+    await screen.findByTestId("uang-seharusnya");
+    lepas();
+    await new Promise((r) => setTimeout(r, 400));
+    const keluar = kirim.filter((x) => x.aksi === "catat_kas_keluar");
+    expect(keluar).toHaveLength(1);                                               // only the refused first send; nothing after the switch
+    expect(keluar[0]!.ok).toBe(false);
+    expect(Object.keys(sessionStorage).filter((k) => k.startsWith("niat:"))).toEqual([]);
+    expect((await a.sesiKasAktif(CV)).sesi?.kasKeluar).toBe(0);
+    expect((await a.sesiKasAktif(TOKO2)).sesi?.kasKeluar).toBe(0);
+  }, 30000);
+});
+
+// ---------------------------------------------------------------- a frozen request survives leaving the screen
+// Kas harian and Bayar tempo keep their intents across leaving the screen (useNiat `simpan`, as Penyesuaian does): the
+// frozen entry comes back frozen with the same key (so it is never made twice), the store select is locked again, and an ok
+// that landed while the screen was closed is shown once on return.
+const ke = (u: U, nama: string) => u.click(within(screen.getByRole("navigation")).getByRole("link", { name: nama }));
+const simpananNiat = () => Object.keys(sessionStorage).filter((k) => k.startsWith("niat:"));
+
+describe("Kas harian: a frozen entry survives leaving the screen", () => {
+  it("a frozen cash-in comes back frozen with its form, the same key and the select locked; Kirim ulang records it once", async () => {
+    const { u, a, k } = await kasMasukBeku(false);
+    const kunci = (JSON.parse(sessionStorage.getItem(simpananNiat()[0]!)!) as { kunci: string }).kunci;   // the key kept with the intent
+    expect(terkunci()).toBe(true);
+    await ke(u, "Bayar tempo");
+    await waitFor(() => expect(terkunci()).toBe(false));
+    await ke(u, "Kas harian");
+    await screen.findByText(/Pengiriman belum pasti/);
+    expect(terkunci()).toBe(true);                                                // the restored intent locks the select again
+    expect(screen.getByText(CATATAN)).toBeTruthy();
+    expect(screen.getByText(/^Kas masuk .*5\.000/)).toBeTruthy();                 // the banner names the entry
+    // the form shows the frozen entry, locked
+    await screen.findByLabelText("Jumlah");
+    expect(screen.getByLabelText("Jumlah")).toHaveProperty("value", "5.000");
+    expect(screen.getByLabelText("Catatan kas")).toHaveProperty("value", "Uang receh");
+    expect(nonaktif(screen.getByLabelText("Jumlah"))).toBe(true);
+    expect(nonaktif(screen.getByRole("button", { name: "Simpan" }))).toBe(true);
+    for (const n of ["Kas masuk", "Kas keluar", "Setor bank", "Tutup laci"]) expect(nonaktif(screen.getByRole("button", { name: n }))).toBe(true);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByText("Kas masuk dicatat");
+    await waitFor(() => expect(terkunci()).toBe(false));
+    expect(k.catat).toHaveLength(1);
+    expect(log(a, "catat_kas_masuk").map((x) => x.kunci)).toEqual([kunci]);      // the same key, the only send that arrived
+    expect((await a.sesiKasAktif(CV)).sesi?.kasMasuk).toBe(5000);                 // once
+    expect(simpananNiat()).toEqual([]);
+  }, 40000);
+
+  it("a frozen cash-out that had its approval comes back frozen; Kirim ulang resends the same request with the same approval, once", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    pasang(a, "/kas");
+    await screen.findByTestId("uang-seharusnya");
+    // the approved send is lost in transport (nothing arrives); the first, unapproved one is answered (refused)
+    const asli = a.aksiSekali.bind(a);
+    const k = { putus: true, catat: [] as { kunci: string; muatan: M; ok: boolean }[] };
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === "catat_kas_keluar" && muatan.persetujuan_id && k.putus) throw new GalatTransport("Failed to fetch");
+      const j = await asli(ak, toko, kunci, muatan);
+      if (ak === "catat_kas_keluar") k.catat.push({ kunci, muatan: structuredClone(muatan) as M, ok: j.ok });
+      return j;
+    });
+    await u.click(screen.getByRole("button", { name: "Kas keluar" }));
+    await u.type(screen.getByLabelText("Jumlah"), "250000");
+    await u.type(screen.getByLabelText("Catatan kas"), "Beli lem");
+    await u.click(screen.getByRole("button", { name: "Simpan" }));
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    await u.type(within(d).getByLabelText("Alasan"), "stok habis");
+    await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+    const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
+    await waitFor(() => expect(within(pilih).getAllByRole("option").length).toBeGreaterThan(1));
+    await u.selectOptions(pilih, "uid-senior-1");
+    await u.type(within(d).getByLabelText("PIN penyetuju"), "111111");
+    await u.click(within(d).getByRole("button", { name: "Setujui" }));
+    await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 });
+    expect(k.catat).toHaveLength(1);                                              // only the refusal answered
+    const kunci = k.catat[0]!.kunci;
+    await ke(u, "Bayar tempo");
+    await ke(u, "Kas harian");
+    await screen.findByText(/Pengiriman belum pasti/);
+    expect(terkunci()).toBe(true);
+    expect(screen.getByText(/^Kas keluar .*250\.000/)).toBeTruthy();
+    expect(screen.getByLabelText("Jumlah")).toHaveProperty("value", "250.000");
+    expect(screen.getByLabelText("Catatan kas")).toHaveProperty("value", "Beli lem");
+    expect(screen.getByLabelText("Jenis kas keluar")).toHaveProperty("value", "biaya");
+    expect(nonaktif(screen.getByLabelText("Jumlah"))).toBe(true);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByText("Kas keluar dicatat");
+    expect(k.catat).toHaveLength(2);
+    expect(k.catat[1]!.ok).toBe(true);
+    expect(k.catat[1]!.kunci).toBe(kunci);
+    expect(k.catat[1]!.muatan.persetujuan_id).toBeTruthy();
+    expect(k.catat[1]!.muatan).toMatchObject({ jumlah: 250_000, catatan: "Beli lem", jenis: "biaya" });
+    await waitFor(() => expect(screen.getByTestId("uang-seharusnya").textContent).toMatch(/-.*150\.000/));   // once
+    expect(simpananNiat()).toEqual([]);
+  }, 40000);
+
+  it("an ok that lands while the screen is left is shown when it is opened again, once, and nothing is sent again", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    pasang(a, "/kas");
+    await screen.findByTestId("uang-seharusnya");
+    const lepas = tahanJawaban(a, "catat_kas_masuk");
+    await u.click(screen.getByRole("button", { name: "Kas masuk" }));
+    await u.type(screen.getByLabelText("Jumlah"), "7000");
+    await u.type(screen.getByLabelText("Catatan kas"), "Uang receh");
+    await u.click(screen.getByRole("button", { name: "Simpan" }));
+    await waitFor(() => expect(terkunci()).toBe(true));
+    await ke(u, "Bayar tempo");
+    lepas();                                                                      // the answer arrives while the screen is closed
+    await waitFor(() => expect(simpananNiat().map((x) => JSON.parse(sessionStorage.getItem(x)!)).filter((x) => x.selesai === true)).toHaveLength(1));
+    await ke(u, "Kas harian");
+    expect(await screen.findByText("Kas masuk dicatat")).toBeTruthy();
+    expect(screen.queryByText(/Pengiriman belum pasti/)).toBeNull();
+    expect(terkunci()).toBe(false);
+    expect(simpananNiat()).toEqual([]);                                           // shown once, then dropped
+    await waitFor(() => expect(screen.getByTestId("uang-seharusnya").textContent).toContain("107.000"));
+    expect(log(a, "catat_kas_masuk")).toHaveLength(1);
+    await ke(u, "Bayar tempo");
+    await ke(u, "Kas harian");
+    await screen.findByTestId("uang-seharusnya");
+    expect(screen.queryByText("Kas masuk dicatat")).toBeNull();                   // not again
+  }, 30000);
+});
+
+describe("Bayar tempo: a frozen payment survives leaving the screen", () => {
+  it("a frozen payment comes back frozen with its banner, the same key and the select locked; Kirim ulang records it once", async () => {
+    const { u, a, k, andi, nota } = await tempoBeku(false);
+    const kunci = (JSON.parse(sessionStorage.getItem(simpananNiat()[0]!)!) as { kunci: string }).kunci;   // the key kept with the intent
+    expect(terkunci()).toBe(true);
+    await ke(u, "Kas harian");
+    await waitFor(() => expect(terkunci()).toBe(false));
+    await ke(u, "Bayar tempo");
+    await screen.findByText(/Pengiriman belum pasti/);
+    expect(terkunci()).toBe(true);
+    expect(screen.getByText(CATATAN)).toBeTruthy();
+    expect(screen.getByText(new RegExp(`Pembayaran: .*${nota.nomor}.*10\\.000.*tunai`))).toBeTruthy();   // the banner names the payment
+    expect(nonaktif(await screen.findByRole("button", { name: new RegExp(andi.nama) }))).toBe(true);        // the customers cannot be changed
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByTestId("kertas-kwitansi");
+    await waitFor(() => expect(terkunci()).toBe(false));
+    expect(k.catat).toHaveLength(1);
+    expect(log(a, "terima_pembayaran_tempo").map((x) => x.kunci)).toEqual([kunci]);   // the same key, the only send that arrived
+    expect(await sisaTagihan(a, andi.pelangganId)).toBe(nota.total - 10_000);     // once
+    expect(simpananNiat()).toEqual([]);
+  }, 40000);
+
+  it("an ok that lands while the screen is left is shown when it is opened again, once, and the debt dropped once", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    const { andi, nota } = await jualTempo(a);
+    pasang(a, "/tempo");
+    await isiTempo(u, andi.nama, nota.nomor, "10000");
+    const lepas = tahanJawaban(a, "terima_pembayaran_tempo");
+    await u.click(screen.getByRole("button", { name: "Bayar" }));
+    await waitFor(() => expect(terkunci()).toBe(true));
+    await ke(u, "Kas harian");
+    lepas();
+    await waitFor(() => expect(simpananNiat().map((x) => JSON.parse(sessionStorage.getItem(x)!)).filter((x) => x.selesai === true)).toHaveLength(1));
+    await ke(u, "Bayar tempo");
+    expect(await screen.findByTestId("kertas-kwitansi")).toBeTruthy();            // the finished payment, as when it is answered on screen
+    expect(simpananNiat()).toEqual([]);
+    expect(terkunci()).toBe(false);
+    expect(log(a, "terima_pembayaran_tempo")).toHaveLength(1);
+    expect(await sisaTagihan(a, andi.pelangganId)).toBe(nota.total - 10_000);
+  }, 30000);
+});

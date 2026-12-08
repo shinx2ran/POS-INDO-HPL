@@ -21,6 +21,9 @@
 // hook that holds a frozen intent (outcome unknown) or has a send or check on its way is listed at module level, and
 // `useAdaNiatTerbuka` tells the top bar (it disables the store select). A switch with nothing open remounts the money
 // screens (keyed by store), so nothing of the other store survives. The intent's own `toko` stays as a safeguard.
+// [rev 3.13 re-check] An instance whose screen was left starts no new work: `jaga` and `tulis` answer "sibuk" (an approval
+// decided after a store switch or after leaving must not send its old request with nobody seeing it). A send already on
+// its way keeps running and keeps its ok answer as above. Kas harian and Bayar tempo keep their intents (`simpan`) too.
 import type { Aksi, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { kunciBaru } from "../data/kirim.ts";
@@ -119,7 +122,7 @@ export interface PenulisNiat {
   ambil: (nama: string, muatan: M, tampil?: unknown) => { kunci: string; muatan: M };
   /** mark the outcome of the intent's last request as unknown (true) or known (false) */
   tandai: (nama: string, tidakPasti: boolean) => void;
-  /** run one request at a time on this screen: a second one while the first is on its way answers "sibuk" */
+  /** run one request at a time on this screen: a second one while the first is on its way, or one asked after the screen was left, answers "sibuk" */
   jaga: <T>(f: () => Promise<T>) => Promise<T | "sibuk">;
   /** send an action for an intent (6.3: the same key resent after 1 s, 2 s, 4 s when the outcome is unknown) */
   tulis: <T = M>(nama: string, aksi: Aksi, muatan: M, tampil?: unknown) => Promise<HasilTulis<T>>;
@@ -209,6 +212,9 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
   }, [kunciSimpan]);
 
   const jaga = useCallback(async <T,>(f: () => Promise<T>): Promise<T | "sibuk"> => {
+    // an instance whose screen was left starts no new work (a decision that lands late, e.g. an approval, would send its
+    // request with nobody seeing it); a send already on its way keeps running (decision 281)
+    if (!terpasang.current) return "sibuk";
     if (terbang.current) return "sibuk";
     terbang.current = true;
     sinkron();
@@ -304,6 +310,8 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
   }, [jaga, kirim, hapusSimpan, simpan, kunciSimpan, sinkron, segarkan]);
 
   const tulis = useCallback(async <T,>(nama: string, aksi: Aksi, muatan: M, tampil?: unknown): Promise<HasilTulis<T>> => {
+    // a left screen makes no new intent either: it would be kept and come back frozen, though it was never sent
+    if (!terpasang.current) return { jenis: "sibuk" };
     ambil(nama, muatan, tampil);
     return kirimNiat<T>(nama, aksi);
   }, [ambil, kirimNiat]);

@@ -5,6 +5,9 @@
 // One request key per entry (useNiat): kept after a refusal (the form may be edited and sent again, also with the approval
 // the database asked for), ended at ok. When the outcome is unknown the entry is FROZEN with its key: the form cannot be
 // edited or closed; only "Kirim ulang" (the same request) or "Periksa" (what the database stored) is possible.
+// The entry survives leaving the screen (useNiat `simpan`, as Penyesuaian does): it comes back frozen with the same key and
+// its form (which form, the amount, the note, the kind, the reference: kept in the intent's display copy `Tampil`), and the
+// top bar locks the store again. An ok that landed while the screen was closed is shown once when it is opened (decision 281).
 import type { Aksi, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router";
@@ -25,6 +28,8 @@ type Form = "masuk" | "keluar" | "setor" | "tutup" | null;
 type Nama = "masuk" | "keluar" | "setor" | "tutup" | "buka";
 const NAMA_NIAT: readonly Nama[] = ["buka", "masuk", "keluar", "setor", "tutup"];
 const BERHASIL: Record<Nama, string> = { buka: "Laci dibuka", masuk: "Kas masuk dicatat", keluar: "Kas keluar dicatat", setor: "Setor bank dicatat", tutup: "Sesi kas ditutup" };
+/** The display copy kept with an intent: the banner's label, what the closing summary needs, and the form as it was sent. */
+interface Tampil { label?: string; tanggal?: string; form?: Form; jumlah?: number; catatan?: string; jenis?: string; referensi?: string }
 const SEBUTAN: Record<Nama, string> = { buka: "pembukaan laci", masuk: "kas masuk", keluar: "kas keluar", setor: "setoran bank", tutup: "penutupan laci" };
 
 /** Keyed by store: a switch reopens the screen empty, so nothing of the other store's drawer, form or approval dialog stays. */
@@ -38,15 +43,20 @@ function KasHarianToko({ toko }: { toko: string }) {
   const { adapter, perangkat, aturCetakan } = useApp();
   const baca = useBaca();
   const navigate = useNavigate();
-  const niat = useNiat(toko);
+  const niat = useNiat(toko, { simpan: "kas" });
   const [laci, setLaci] = useState<KeadaanLaci | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
-  const [form, setForm] = useState<Form>(null);
-  const [jumlah, setJumlah] = useState(0);
-  const [catatan, setCatatan] = useState("");
-  const [jenis, setJenis] = useState<string>("biaya");
-  const [referensi, setReferensi] = useState("");
+  // an entry restored frozen (this screen was left and opened again) shows its form, locked, as it was sent
+  const [pulih] = useState<Tampil | null>(() => {
+    const n = NAMA_NIAT.find((x) => niat.tidakPasti(x));
+    return n ? ((niat.tampilnya(n) as Tampil | undefined) ?? null) : null;
+  });
+  const [form, setForm] = useState<Form>(pulih?.form ?? null);
+  const [jumlah, setJumlah] = useState(pulih?.jumlah ?? 0);
+  const [catatan, setCatatan] = useState(pulih?.catatan ?? "");
+  const [jenis, setJenis] = useState<string>(pulih?.jenis ?? "biaya");
+  const [referensi, setReferensi] = useState(pulih?.referensi ?? "");
   const [minta, setMinta] = useState(false);
 
   const muat = useCallback(async () => {
@@ -69,10 +79,8 @@ function KasHarianToko({ toko }: { toko: string }) {
   const beku = NAMA_NIAT.find((n) => niat.tidakPasti(n)) ?? null;
   const kunciForm = beku !== null || niat.sibuk;
 
-  /** The entry is done (the answer is ok, from the send or from Periksa): its key ends here. */
-  const selesai = (nama: Nama, jawaban: Jawaban) => {
-    const tampil = niat.tampilnya(nama) as { tanggal?: string } | undefined;
-    niat.selesai(nama);
+  /** Show the ok answer of an entry (also one that landed while this screen was closed). */
+  const tampilkanHasil = (nama: Nama, jawaban: Jawaban, tampil: Tampil | undefined) => {
     setPesan(BERHASIL[nama]);
     setForm(null);
     void muat();
@@ -81,6 +89,23 @@ function KasHarianToko({ toko }: { toko: string }) {
       navigate("/cetak");
     }
   };
+  /** The entry is done (the answer is ok, from the send or from Periksa): its key ends here. */
+  const selesai = (nama: Nama, jawaban: Jawaban) => {
+    const tampil = niat.tampilnya(nama) as Tampil | undefined;
+    niat.selesai(nama);
+    tampilkanHasil(nama, jawaban, tampil);
+  };
+  // an ok answer that arrived while this screen was closed (decision 281): shown once as a finished result, then dropped
+  useEffect(() => {
+    for (const nama of NAMA_NIAT) {
+      const x = niat.hasilTertunda(nama);
+      if (!x) continue;
+      niat.buangHasilTertunda(nama);
+      tampilkanHasil(nama, x.jawaban as Jawaban, x.tampil as Tampil | undefined);
+    }
+    // once, when the screen is opened
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const urus = (nama: Nama, h: HasilTulis<Record<string, unknown>>) => {
     if (h.jenis === "ok") selesai(nama, h.jawaban);
@@ -89,10 +114,12 @@ function KasHarianToko({ toko }: { toko: string }) {
     // "periksa": the entry is frozen; the banner offers the same request again
   };
 
-  const kirimLaci = async (nama: Nama, aksi: Aksi, muatan: Record<string, unknown>, tampil: Record<string, unknown>) => {
+  const kirimLaci = async (nama: Nama, aksi: Aksi, muatan: Record<string, unknown>, tampil: Tampil) => {
     setTolak(null);
     setPesan(null);
-    const h = await niat.tulis<Record<string, unknown>>(nama, aksi, { versi: 1, ...muatan }, tampil);
+    // the form as it is now is kept with the intent: a screen opened again shows it, locked, if the outcome is unknown
+    const salinan: Tampil = { ...tampil, form, jumlah, catatan, jenis, referensi };
+    const h = await niat.tulis<Record<string, unknown>>(nama, aksi, { versi: 1, ...muatan }, salinan);
     urus(nama, h);
     return h;
   };
@@ -143,7 +170,7 @@ function KasHarianToko({ toko }: { toko: string }) {
       {beku ? (
         <div className="mt-2">
           <PesanInfo warna="kuning">
-            <div className="mb-1 font-semibold">{(niat.tampilnya(beku) as { label?: string } | undefined)?.label}</div>
+            <div className="mb-1 font-semibold">{(niat.tampilnya(beku) as Tampil | undefined)?.label}</div>
             {niat.sibuk
               ? <div>Permintaan sebelumnya masih dikirim. Tunggu sebentar.</div>
               : <div>Pengiriman belum pasti: tidak ada koneksi atau jawaban tidak sampai. Isian dikunci. Kirim ulang permintaan yang sama, atau periksa apakah {SEBUTAN[beku]} sudah tercatat.</div>}

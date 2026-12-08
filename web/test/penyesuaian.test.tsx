@@ -1305,3 +1305,31 @@ describe("a send that outlives its screen (decision 281)", () => {
     expect(await stok(a, "HPL-0001")).toBe(42);
   });
 });
+
+// A screen that was left starts no write: an approval decided after the user went elsewhere must not send the adjustment
+describe("a screen that was left starts no write", () => {
+  it("the owner's decision lands after the screen was left: sesuaikan_stok is not sent, the stock is unchanged and no request is kept", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    const asliPutus = a.putuskanPersetujuan.bind(a);
+    const G = tunda<void>();
+    let diputuskan = false;
+    vi.spyOn(a, "putuskanPersetujuan").mockImplementation(async (m) => { const j = await asliPutus(m); diputuskan = true; await G.p; return j; });
+    await pilihBarang(u, "HPL-0001");
+    await isi(u, { qty: "2" });
+    await mintaDanSetujui(u);                                            // the decision is on its way
+    await waitFor(() => expect(diputuskan).toBe(true));
+    await u.click(within(screen.getByRole("navigation")).getByRole("link", { name: "Stok opname" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull());
+    G.r();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(aksiLog(a, "sesuaikan_stok")).toHaveLength(0);
+    expect(await stok(a, "HPL-0001")).toBe(40);
+    expect(Object.keys(sessionStorage).filter((k) => k.startsWith("niat:"))).toEqual([]);
+    // coming back shows a clean form, not a result nobody saw
+    await u.click(await within(screen.getByRole("navigation")).findByRole("link", { name: "Penyesuaian stok" }));
+    await screen.findByRole("textbox", { name: "Cari barang" });
+    expect(screen.queryByRole("region", { name: "Hasil penyesuaian" })).toBeNull();
+    expect(screen.queryByText(/belum pasti/)).toBeNull();
+  }, 30000);
+});

@@ -4,6 +4,9 @@
 // One request key per payment (useNiat): kept after a refusal (the form may be edited and sent again), ended at ok. When the
 // outcome is unknown the payment is FROZEN with its key: the amount, the bill, the method and the customer cannot change what
 // is sent; only "Kirim ulang" (the same request) or "Periksa" (what the database stored under the key) is possible.
+// The payment survives leaving the screen (useNiat `simpan`, as Penyesuaian does): it comes back frozen with the same key and a
+// banner naming the customer, the bill, the amount and the method (the intent's display copy), and the top bar locks the store
+// again. An ok that landed while the screen was closed is shown once when it is opened (decision 281).
 import type { Jawaban, Kwitansi } from "@pos/kontrak";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
@@ -28,7 +31,7 @@ function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
   const { adapter, perangkat, aturCetakan } = useApp();
   const baca = useBaca();
   const navigate = useNavigate();
-  const niat = useNiat(toko.id);
+  const niat = useNiat(toko.id, { simpan: "tempo" });
   const [cari, setCari] = useState("");
   const [daftar, setDaftar] = useState<PelangganToko[]>([]);
   const [pelanggan, setPelanggan] = useState<PelangganToko | null>(null);
@@ -56,9 +59,8 @@ function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
     else setPesan(h.pesan);
   };
 
-  /** The payment is done (the answer is ok, from the send or from Periksa): its key ends here. */
-  const selesai = (jawaban: Jawaban<DataBayar>) => {
-    niat.selesai(NAMA);
+  /** Show the ok answer of a payment (also one that landed while this screen was closed). */
+  const tampilkanHasil = (jawaban: Jawaban<DataBayar>) => {
     // [rev 3.7] the kwitansi is the answer's own (the database's snapshot, time and number), printed through
     // kontrak's kwitansiUntukCetak like every reprint from the print list (1.6)
     const d = jawaban.data;
@@ -67,6 +69,20 @@ function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
     aturCetakan({ jenis: "kwitansi", kwitansi: d.kwitansi, salinan: 1, kembaliKe: "/tempo" });
     navigate("/cetak");
   };
+  /** The payment is done (the answer is ok, from the send or from Periksa): its key ends here. */
+  const selesai = (jawaban: Jawaban<DataBayar>) => {
+    niat.selesai(NAMA);
+    tampilkanHasil(jawaban);
+  };
+  // an ok answer that arrived while this screen was closed (decision 281): shown once as a finished result, then dropped
+  useEffect(() => {
+    const x = niat.hasilTertunda(NAMA);
+    if (!x) return;
+    niat.buangHasilTertunda(NAMA);
+    tampilkanHasil(x.jawaban as Jawaban<DataBayar>);
+    // once, when the screen is opened
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const urus = (h: HasilTulis<DataBayar>) => {
     if (h.jenis === "ok") selesai(h.jawaban);
@@ -86,7 +102,7 @@ function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
       versi: 1, ...(pilih.notaId ? { nota_id: pilih.notaId } : { piutang_awal_id: pilih.piutangAwalId }),
       metode, jumlah, uang_diterima: metode === "tunai" ? diterima || jumlah : null, referensi: metode === "transfer" ? referensi.trim() : null,
       minta_cetak: perangkat !== "PC kasir", perangkat,
-    }, `${pilih.nomor} ${rupiah(jumlah)}${metode === "transfer" ? " (transfer)" : " (tunai)"}`));
+    }, `${pelanggan ? `${pelanggan.nama}, ` : ""}${pilih.nomor} ${rupiah(jumlah)}${metode === "transfer" ? " (transfer)" : " (tunai)"}`));
   };
 
   const ulang = async () => {

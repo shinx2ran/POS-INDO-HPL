@@ -1,7 +1,7 @@
 // Shared pieces of the purchase screens (4.6-4.8): the role gate (purchase cost is never shown to a
 // kasir), the warnings list, the supplier picker and the status of a bill.
 import type { Jawaban } from "@pos/kontrak";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import type { Supplier, TagihanSupplier } from "../data/jenis.ts";
 import { rupiah } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
@@ -10,7 +10,8 @@ import { InputUang, PesanInfo } from "./umum.tsx";
 
 /**
  * The purchase screens open for pemilik, and for kasir_senior while the store's pembelian_oleh_senior is on
- * (4.6 Roles); never for a kasir. The reads refuse anyone else as well (8.1 class pembelian).
+ * (4.6 Roles); never for a kasir. The reads refuse anyone else as well (8.1 class pembelian). It also keys the page by the
+ * store in the top bar, which remounts every purchase screen (Pembelian, Detail, Ongkir, Baru, Koreksi, Supplier, Utang) on a switch.
  */
 export function GerbangPembelian({ children }: { children: ReactNode }) {
   const { tokoAktif } = useApp();
@@ -18,7 +19,9 @@ export function GerbangPembelian({ children }: { children: ReactNode }) {
   if (!bolehPembelian(tokoAktif)) {
     return <PesanInfo warna="kuning">Halaman pembelian hanya untuk pemilik{tokoAktif.peran === "kasir_senior" ? " (kasir senior bila pemilik mengizinkan di pengaturan toko)" : ""}.</PesanInfo>;
   }
-  return <>{children}</>;
+  // keyed by store (as the other money screens are): a switch reopens the screen empty, so no supplier, bill, amount, form,
+  // request key or approval dialog of the other store stays on it
+  return <Fragment key={tokoAktif.toko.id}>{children}</Fragment>;
 }
 
 /** The answer's warnings (peringatan), in Indonesian, with the figures a reader needs. */
