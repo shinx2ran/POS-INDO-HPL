@@ -5,7 +5,8 @@
 // and shows what the database answered. The approval is bound to the item, the direction, the quantity and the
 // Toqoo-return flag, so a change of any of them drops the approval held here; one approval serves one adjustment.
 // A request whose outcome is unknown survives leaving the screen (useNiat `simpan`): it comes back frozen, with a line
-// naming the adjustment, until "Kirim ulang" or "Periksa" settles it.
+// naming the adjustment, until "Kirim ulang" or "Periksa" settles it. After a "Periksa" that finds nothing on the server,
+// the frozen request may also be dropped ("Batalkan permintaan ini"). A refusal of a restored request keeps naming it.
 // Cost (biaya per satuan, nilai) is the owner's: the database leaves it out of a senior's answer.
 import { catatPakai, type RiwayatCari } from "@pos/cari";
 import { type DataSesuaikanStok, type Jawaban, PESAN_KODE } from "@pos/kontrak";
@@ -59,6 +60,10 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
   const [info, setInfo] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [hasil, setHasil] = useState<Hasil | null>(null);
+  /** "Periksa" found nothing under the kept key in this screen session: only then may the frozen request be dropped */
+  const [tidakAda, setTidakAda] = useState(false);
+  /** the adjustment a restored request was for, kept to name it beside the database's refusal of "Kirim ulang" */
+  const [ditolak, setDitolak] = useState<Terkirim | null>(null);
   const terkirim = useRef<Terkirim | null>(null);
   // an answer that comes after the user has left this screen is not shown
   const hidup = useRef(true);
@@ -100,7 +105,7 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
 
   const rincian = useMemo(() => (item && qty ? { barang_id: item.id, arah, qty, retur_toqoo: returKirim } : null), [item, arah, qty, returKirim]);
 
-  const ubahBentuk = () => { setTolak(null); setInfo(null); };
+  const ubahBentuk = () => { setTolak(null); setDitolak(null); setInfo(null); };
 
   const pilihBarang = (p: PilihanBarang) => {
     const r = catatPakai(riwayat, p.item.id);
@@ -111,19 +116,24 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
     const dasar = p.item.satuanDasar;
     const perSatuan = p.satuan.satuan !== dasar;
     let galat: string | null = null;
+    let pilih: string | null = null;
     if (p.qty) {
       const q = p.qty.replace(",", ".");
       const hitung = perSatuan ? qtyKaliIsi(q, p.satuan.isi) : q;
-      if (hitung) setQtyTeks(qtyTampil(hitung));
-      else {
+      if (hitung) {
+        setQtyTeks(qtyTampil(hitung));
+        // said only when a quantity was really converted
+        if (perSatuan) pilih = `Dipilih per ${p.satuan.satuan} (isi ${qtyTampil(p.satuan.isi)} ${dasar}): jumlah diubah ke ${dasar}`;
+      } else {
         setQtyTeks("");
         galat = `Jumlah ditulis dalam satuan dasar (${dasar})`;
       }
+    } else if (perSatuan) {
+      // no quantity was given, so nothing was converted: a number left in the box was for another item
+      setQtyTeks("");
+      galat = `Jumlah ditulis dalam satuan dasar (${dasar})`;
     }
-    setCatatanSatuan({
-      pilih: perSatuan ? `Dipilih per ${p.satuan.satuan} (isi ${qtyTampil(p.satuan.isi)} ${dasar}): jumlah diubah ke ${dasar}` : null,
-      galat,
-    });
+    setCatatanSatuan({ pilih, galat });
     ubahBentuk();
   };
   const gantiBarang = () => { setItemId(null); setSetuju(null); setDiganti(false); setCatatanSatuan({ pilih: null, galat: null }); ubahBentuk(); };
@@ -198,7 +208,13 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
 
   const ulang = async () => {
     setInfo(null);
-    urus(await niat.ulang<DataSesuaikanStok>(NAMA, "sesuaikan_stok"));
+    // the pending line is kept for a refusal of this send (the form is not on screen to name the adjustment)
+    const t = (niat.tampilnya(NAMA) as Terkirim | undefined) ?? null;
+    // a new try may arrive: an earlier "not on the server" no longer says anything
+    setTidakAda(false);
+    const h = await niat.ulang<DataSesuaikanStok>(NAMA, "sesuaikan_stok");
+    if (h.jenis === "tolak" && hidup.current) setDitolak(t);
+    urus(h);
   };
   /** After an unknown outcome: what the database stored under the kept key. */
   const periksa = async () => {
@@ -207,9 +223,21 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
       const j = (await niat.periksa(NAMA)) as Jawaban<DataSesuaikanStok> | null;
       if (j?.data) return urus({ jenis: "ok", jawaban: j });
       setInfo("Belum tercatat di server. Aman dikirim ulang (permintaan yang sama).");
+      setTidakAda(true);
     } catch {
       setInfo("Tidak ada koneksi");
     }
+  };
+  /** Drop a frozen request that Periksa did not find: its key and kept copy go, the held approval too, and the form is free again. */
+  const batalkan = () => {
+    niat.selesai(NAMA);
+    setSetuju(null);
+    setDiganti(false);
+    setTidakAda(false);
+    setDitolak(null);
+    setTolak(null);
+    setInfo(null);
+    terkirim.current = null;
   };
 
   const baru = () => {
@@ -225,12 +253,16 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
     setDiganti(false);
     setTolak(null);
     setInfo(null);
+    setTidakAda(false);
+    setDitolak(null);
     terkirim.current = null;
   };
 
   if (hasil) return <HasilPenyesuaian hasil={hasil} stokTeks={katalog.satuan(hasil.terkirim.barangId)[0]?.stokDasar ?? null} onBaru={baru} />;
 
   const tertunda = beku ? (niat.tampilnya(NAMA) as Terkirim | undefined) : undefined;
+  const ditolakTampil = !beku && tolak ? ditolak : null;
+  const ringkas = (t: Terkirim) => `${t.nama} (${t.kode}), ${t.arah === "tambah" ? "tambah" : "kurang"} ${qtyTampil(t.qty)} ${t.satuan}.`;
   const tersedia = tolak?.kode === "STOK_TIDAK_CUKUP" ? (tolak.rincian as { tersedia?: string } | null)?.tersedia : undefined;
 
   return (
@@ -289,15 +321,17 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
         {catatanSatuan.galat ? <PesanInfo warna="kuning">{catatanSatuan.galat}</PesanInfo> : null}
         {beku ? (
           <PesanInfo warna="kuning">
-            {tertunda ? <div className="mb-1 font-semibold">Penyesuaian sebelumnya belum pasti: {tertunda.nama} ({tertunda.kode}), {tertunda.arah === "tambah" ? "tambah" : "kurang"} {qtyTampil(tertunda.qty)} {tertunda.satuan}.</div> : null}
+            {tertunda ? <div className="mb-1 font-semibold">Penyesuaian sebelumnya belum pasti: {ringkas(tertunda)}</div> : null}
             <div>Pengiriman belum pasti: tidak ada koneksi atau jawaban tidak sampai. Isian dikunci. Kirim ulang permintaan yang sama, atau periksa apakah penyesuaian sudah tercatat.</div>
             <div className="mt-2 flex gap-2">
               <Tombol disabled={niat.sibuk} onClick={() => void ulang()}>Kirim ulang</Tombol>
               <Tombol varian="kedua" disabled={niat.sibuk} onClick={() => void periksa()}>Periksa</Tombol>
+              {tidakAda ? <Tombol varian="kedua" disabled={niat.sibuk} onClick={batalkan}>Batalkan permintaan ini</Tombol> : null}
             </div>
           </PesanInfo>
         ) : null}
         {info ? <PesanInfo warna="kuning">{info}</PesanInfo> : null}
+        {ditolakTampil ? <p className="text-sm font-semibold">Penyesuaian yang ditolak: {ringkas(ditolakTampil)}</p> : null}
         <PesanTolak jawaban={tolak} />
         {diganti && !setujuAda ? <p className="text-sm text-slate-600">Barang, arah, jumlah atau retur berubah: persetujuan harus diminta lagi.</p> : null}
         {tersedia !== undefined && item ? <p className="text-sm text-slate-700">Stok yang ada: {qtyTampil(tersedia)} {item.satuanDasar}.</p> : null}

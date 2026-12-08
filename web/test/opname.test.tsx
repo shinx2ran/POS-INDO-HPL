@@ -962,12 +962,14 @@ describe("after the review: stale choices, Periksa, polling, expiry, late answer
 });
 
 describe("the request key of an intent (komponen/niat.ts)", () => {
-  async function pasang() {
+  async function pasang(opsi: { simpan?: string } = {}) {
     const a = new AdapterPalsu({ sekarang: () => SEKARANG });
     await a.masuk("pemilik@contoh.test", "sandi123");
-    const r = renderHook(() => useNiat(CV), {
+    const r = renderHook(() => useNiat(CV, opsi), {
       wrapper: ({ children }) => <MemoryRouter><PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji">{children}</PenyediaApp></MemoryRouter>,
     });
+    // the signed-in user (the storage key) is read asynchronously
+    if (opsi.simpan) await act(async () => { await new Promise((x) => setTimeout(x, 30)); });
     return { a, r };
   }
   const m = (judul: string) => ({ versi: 1, jenis: "stok", lengkap: false, area: ["Gudang"], judul, catatan: null });
@@ -1003,5 +1005,60 @@ describe("the request key of an intent (komponen/niat.ts)", () => {
     expect(a.log.filter((l) => l.aksi === "mulai_opname").map((x) => x.kunci)).toEqual([kunci, kunci]);
     r.result.current.selesai("mulai");
     expect(r.result.current.tertahan("mulai")).toBeNull();
+  });
+
+  it("a sign-in-again answer freezes the intent and keeps its copy: an earlier try may have arrived", async () => {
+    sessionStorage.clear();
+    const { a, r } = await pasang({ simpan: "uji" });
+    const asli = a.aksiSekali.bind(a);
+    let n = 0;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak !== "mulai_opname") return asli(ak, toko, kunci, muatan);
+      if (++n === 1) { await asli(ak, toko, kunci, muatan); throw new GalatTransport("Failed to fetch"); }   // arrived, the answer was lost
+      throw new GalatTransport("expired", "unauthenticated", 401);
+    });
+    const h = await act(() => r.result.current.tulis("mulai", "mulai_opname", m("Pertama")));
+    expect(h.jenis).toBe("masuk_ulang");
+    expect(r.result.current.tidakPasti("mulai")).toBe(true);
+    expect(Object.keys(sessionStorage).filter((k) => k.startsWith("niat:"))).toHaveLength(1);
+    // frozen: the same request goes again whatever the caller passes, and then the answer is the original one
+    n = 99;
+    vi.spyOn(a, "aksiSekali").mockImplementation(asli);
+    const j = await act(() => r.result.current.tulis("mulai", "mulai_opname", m("Diubah")));
+    expect(j.jenis).toBe("ok");
+    expect(a.log.filter((l) => l.aksi === "mulai_opname").every((l) => l.muatan.judul === "Pertama")).toBe(true);
+  });
+
+  it("KUNCI_SUDAH_DIPAKAI is an unknown outcome, not a refusal: frozen, the copy kept, answered as periksa", async () => {
+    sessionStorage.clear();
+    const { r } = await pasang({ simpan: "uji" });
+    expect((await act(() => r.result.current.tulis("mulai", "mulai_opname", m("A")))).jenis).toBe("ok");
+    // the screen has not ended the intent: its key is used, and another payload under it is KUNCI_SUDAH_DIPAKAI
+    const h = await act(() => r.result.current.tulis("mulai", "mulai_opname", m("B")));
+    expect(h.jenis).toBe("periksa");
+    expect(r.result.current.tidakPasti("mulai")).toBe(true);
+    expect(Object.keys(sessionStorage).filter((k) => k.startsWith("niat:"))).toHaveLength(1);
+    // Periksa finds the ok of the first request
+    expect((await act(() => r.result.current.periksa("mulai")))?.ok).toBe(true);
+  });
+
+  it("the start screen shows Masuk ulang together with the frozen banner, and Periksa settles it", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/opname");
+    const asli = a.aksiSekali.bind(a);
+    let n = 0;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak !== "mulai_opname") return asli(ak, toko, kunci, muatan);
+      if (++n === 1) { await asli(ak, toko, kunci, muatan); throw new GalatTransport("Failed to fetch"); }
+      throw new GalatTransport("expired", "unauthenticated", 401);
+    });
+    await mulai(u);
+    expect(await screen.findByText("Masuk ulang")).toBeTruthy();
+    expect(await screen.findByText(/Pengiriman belum pasti/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Kirim ulang" })).toBeTruthy();
+    expect(nonaktif(screen.getByLabelText("Judul opname"))).toBe(true);
+    expect(screen.queryByRole("button", { name: "Mulai" })).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Periksa" }));
+    await screen.findByRole("heading", { name: "Opname akhir tahun contoh" });
   });
 });
