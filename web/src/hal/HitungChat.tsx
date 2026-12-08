@@ -16,6 +16,9 @@ import {
 import { kunciBaru } from "../data/kirim.ts";
 import { Besar, Kotak } from "./hitung-ui.tsx";
 
+/** A candidate of a question that is the reading "the whole text is this item's code, no quantity" ([rev 3.13 review]). */
+const tanpaJumlah = (k: KandidatChat): boolean => (k as { tanpaJumlah?: boolean }).tanpaJumlah === true;
+
 /** What the page shows under a line the device and the assistant could not read. */
 export const PETUNJUK_TULIS_ULANG = "Tulis ulang seperti: HPL-0012 5";
 
@@ -258,6 +261,13 @@ export function useObrolan(d: Masukan) {
     const p = simpananRef.current.obrolan?.find((x) => x.id === pesanId);
     const l = p?.laporan.find((x) => x.id === laporId);
     if (!l || l.j !== "kode") return;
+    // [rev 3.13 review] the reading "whole text = this item's code, no quantity": nothing goes in the list
+    if (l.kandidat.find((k) => k.barang_id === barangId && tanpaJumlah(k))) {
+      const k = l.kandidat.find((x) => x.barang_id === barangId)!;
+      ubahLapor(pesanId, laporId, () => ({ j: "belum", id: laporId, teks: l.kodeKetik, rak: l.area, pesan: `Jumlah belum ditulis untuk ${k.kode}`, kirimAsisten: false,
+        menunggu: false, petunjuk: false, alasan: null, usulan: [], tanya: null }));
+      return;
+    }
     const r = entriDariPilihan({ kodeKetik: l.kodeKetik, area: l.area, qty: l.qty, kandidat: l.kandidat }, barangId, barang);
     if (!r || "salah" in r) return;
     const brg = barang.get(barangId)!;
@@ -381,10 +391,12 @@ function Lapor({ p, l, o, area }: { p: PesanChat; l: LaporChat; o: Obrolan; area
         <div className="flex flex-wrap gap-2">
           {l.kandidat.map((k) => (
             <button key={k.barang_id} type="button" onClick={() => o.pilihKode(p.id, l.id, k.barang_id)}
-              className="min-h-10 rounded border border-slate-400 bg-white px-3 font-semibold">{k.kode}<span className="ml-1 font-normal text-slate-600">{k.nama}</span></button>
+              className="min-h-10 rounded border border-slate-400 bg-white px-3 font-semibold">
+              {tanpaJumlah(k) ? `${k.kode} (jumlah belum ditulis)` : l.kandidat.some(tanpaJumlah) ? `${k.kode} jumlah ${qtyTampil(l.qty)}` : k.kode}
+              <span className="ml-1 font-normal text-slate-600">{k.nama}</span></button>
           ))}
         </div>
-        <div className="text-xs text-slate-600">{l.qty.replace(".", ",")} di {l.area}</div>
+        <div className="text-xs text-slate-600">{l.kandidat.some(tanpaJumlah) ? `di ${l.area}` : `${l.qty.replace(".", ",")} di ${l.area}`}</div>
       </div>
     );
   }

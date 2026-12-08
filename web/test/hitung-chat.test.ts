@@ -92,36 +92,54 @@ describe("entries", () => {
 });
 
 // [rev 3.13 review] (decision 277) a code may contain a size or a number: never read "HPL 4X8" as item "HPL 4", qty 8
-describe("a code with a size or a number in it, and no quantity", () => {
+describe("a code with a size or a number in it", () => {
   const UKURAN = [b("4", "HPL 4", "Papan Empat"), b("48", "HPL 4X8", "Papan Empat Delapan"), b("7", "XY 731", "Seven"), b("72", "XY 731 2", "Seven Dua"),
-    b("9", "AB-1", "Satu"), b("95", "AB-15", "Satu Lima")];
-  const jumlahBelum = (t: string, daftar = UKURAN) => satu(t, "Rak A", daftar);
-  it("the whole text is an item's code: unread with the hint, nothing added, not sent to the assistant", () => {
-    for (const [t, kode] of [["HPL 4X8", "HPL 4X8"], ["hpl 4x8", "HPL 4X8"], ["HPL   4X8", "HPL 4X8"], ["HPL 4", "HPL 4"], ["XY 731", "XY 731"]] as const) {
-      const x = jumlahBelum(t);
+    b("9", "AB-1", "Satu"), b("95", "AB-15", "Satu Lima"), b("73", "XY 7315", "Seven Tiga Satu Lima")];
+  const baris = (t: string, daftar = UKURAN) => satu(t, "Rak A", daftar);
+  it("the whole text is an item's code and no other reading fits: unread with the hint, nothing added, not sent to the assistant", () => {
+    const D = [b("48", "HPL 4X8", "Papan Empat Delapan"), b("7", "XY 731", "Seven")];
+    for (const [t, kode] of [["HPL 4X8", "HPL 4X8"], ["hpl 4x8", "HPL 4X8"], ["HPL   4X8", "HPL 4X8"], ["XY-731", "XY 731"], ["xy.731", "XY 731"]] as const) {
+      const x = baris(t, D);
       expect(x.entri, t).toEqual([]);
+      expect(x.tanya, t).toEqual([]);
       expect(x.belum, t).toEqual({ sebab: "jumlah_belum", pesan: `Jumlah belum ditulis untuk ${kode}`, kirimAsisten: false });
     }
   });
-  it("both readings fit items (code + quantity, and the whole text as a code): never picked silently", () => {
-    for (const [t, kode] of [["XY 731 2", "XY 731 2"], ["AB-1 5", "AB-15"], ["HPL 4x8", "HPL 4X8"]] as const) {
-      const x = jumlahBelum(t);
+  it("digit groups are never joined across a separator: AB-1 5 is AB-1 with 5 (not AB-15), XY 731 5 is XY 731 with 5 (not XY 7315)", () => {
+    expect(ringkas(baris("AB-1 5"))).toEqual(["AB-1|Rak A|5"]);
+    expect(baris("AB-1 5").belum).toBeNull();
+    expect(baris("AB-1 5").tanya).toEqual([]);
+    expect(ringkas(baris("XY 731 5"))).toEqual(["XY 731|Rak A|5"]);
+    expect(baris("XY 731 5").tanya).toEqual([]);
+    expect(ringkas(baris("AB-15 5"))).toEqual(["AB-15|Rak A|5"]);
+  });
+  it("both readings fit items: the device asks with two buttons, picks nothing, and does not send the line to the assistant", () => {
+    for (const [t, a, bk, qty] of [["HPL 4X8", "HPL 4", "HPL 4X8", "8"], ["hpl 4x8", "HPL 4", "HPL 4X8", "8"], ["XY 731 2", "XY 731", "XY 731 2", "2"]] as const) {
+      const x = baris(t);
       expect(x.entri, t).toEqual([]);
-      expect(x.belum, t).toMatchObject({ sebab: "jumlah_belum", pesan: `Jumlah belum ditulis untuk ${kode}`, kirimAsisten: false });
+      expect(x.belum, t).toBeNull();
+      expect(x.tanya, t).toHaveLength(1);
+      const q = x.tanya[0]!;
+      expect(q.kodeKetik).toBe(t.toUpperCase());
+      expect(q.qty).toBe(qty);
+      expect(q.area).toBe("Rak A");
+      expect(q.kandidat.map((k) => k.kode)).toEqual([a, bk]);
+      expect(q.kandidat.map((k) => k.tanpaJumlah === true)).toEqual([false, true]);
     }
   });
   it("with a quantity written it is read as before, in either spelling", () => {
-    expect(ringkas(jumlahBelum("HPL 4X8 3"))).toEqual(["HPL 4X8|Rak A|3"]);
-    expect(ringkas(jumlahBelum("HPL 4X8 = 3"))).toEqual(["HPL 4X8|Rak A|3"]);
-    expect(ringkas(jumlahBelum("HPL 4X8x3"))).toEqual(["HPL 4X8|Rak A|3"]);
-    expect(ringkas(jumlahBelum("HPL 4 x 5"))).toEqual(["HPL 4|Rak A|5"]);
-    expect(ringkas(jumlahBelum("XY 731 2 5"))).toEqual(["XY 731 2|Rak A|5"]);
-    expect(ringkas(jumlahBelum("XY 731: 2"))).toEqual(["XY 731|Rak A|2"]);
+    expect(ringkas(baris("HPL 4X8 3"))).toEqual(["HPL 4X8|Rak A|3"]);
+    expect(ringkas(baris("HPL 4X8 = 3"))).toEqual(["HPL 4X8|Rak A|3"]);
+    expect(ringkas(baris("HPL 4X8x3"))).toEqual(["HPL 4X8|Rak A|3"]);
+    expect(ringkas(baris("HPL 4 x 5"))).toEqual(["HPL 4|Rak A|5"]);
+    expect(ringkas(baris("XY 731 2 5"))).toEqual(["XY 731 2|Rak A|5"]);
+    expect(ringkas(baris("XY 731: 2"))).toEqual(["XY 731|Rak A|2"]);
   });
-  it("one entry of a line is enough to leave the whole line unread; the others are not added", () => {
-    const x = jumlahBelum("HPL 4 3, HPL 4X8");
-    expect(x.entri).toEqual([]);
-    expect(x.belum).toMatchObject({ sebab: "jumlah_belum", pesan: "Jumlah belum ditulis untuk HPL 4X8" });
+  it("the question sits beside the entries of its line, which are read", () => {
+    const x = baris("HPL 4 3, HPL 4X8");
+    expect(ringkas(x)).toEqual(["HPL 4|Rak A|3"]);
+    expect(x.tanya).toHaveLength(1);
+    expect(x.belum).toBeNull();
   });
   it("zeros are not dropped for this check: HPL-0012 0 is still the item HPL-0012 with zero", () => {
     expect(ringkas(satu("HPL-0012 0"))).toEqual(["HPL-0012|Rak A|0"]);
