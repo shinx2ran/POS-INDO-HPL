@@ -251,7 +251,7 @@ export class OpnamePalsu implements TautanDinamis {
       if (!b) continue;
       const dasar = sebelum.map((x) => ({ x, h: x.hasil.find((h) => h.barangId === idB) })).find((d) => d.h !== undefined);
       const sendiri = o.hasil.find((h) => h.barangId === idB) ?? null;
-      const acuan = eff.filter((e) => e.r.barang_id === idB).map((e) => e.r.diketik_pada).sort().at(-1) ?? sendiri?.waktuAcuan ?? disetujui;
+      const acuan = sendiri?.waktuAcuan ?? eff.filter((e) => e.r.barang_id === idB).map((e) => e.r.diketik_pada).sort().at(-1) ?? disetujui;   // the posted time wins once approved
       const sesudahHitung = (m: MutasiStokPalsu) => (sendiri !== null && m.hasilOpnameId === sendiri.id) || (acuan !== null && Date.parse(m.waktu) > Date.parse(acuan));
       const milik = this.o.mutasiStok.filter((m) => m.tokoId === toko && m.barangId === idB);
       const awal = milik.filter((m) => m.jenis === "saldo_awal");

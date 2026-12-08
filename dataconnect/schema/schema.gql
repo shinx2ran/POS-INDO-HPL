@@ -1355,7 +1355,8 @@ type VRiwayatStokOpname @view(sql: """
     JOIN barang b ON b.id = i.barang_id AND b.toko_id = o.toko_id
     LEFT JOIN hasil_opname hs ON hs.stok_opname_id = o.id AND hs.barang_id = b.id
     CROSS JOIN LATERAL (
-      SELECT coalesce(i.acuan, hs.waktu_acuan,
+      -- the posted time wins once approved (a link withdrawn later must not move it); before approval hs is NULL
+      SELECT coalesce(hs.waktu_acuan, i.acuan,
                       (SELECT max(k.waktu) FROM kejadian_opname k WHERE k.stok_opname_id = o.id AND k.jenis = 'disetujui')) AS waktu
     ) a
     LEFT JOIN LATERAL (
