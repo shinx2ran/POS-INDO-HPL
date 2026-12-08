@@ -717,9 +717,14 @@ async function pilihSatuan(u: U, teks: string, satuan: RegExp) {
   const cari = await screen.findByRole("textbox", { name: "Cari barang" });
   await u.type(cari, teks);
   await screen.findAllByRole("option");
-  const b = screen.getAllByRole("button").find((x) => satuan.test(x.textContent ?? ""));
-  expect(b).toBeTruthy();
-  await u.click(b!);
+  // the options appear while the text is still being typed; wait for the named unit's own button
+  // (on a slow machine the first options are those of a shorter text)
+  const b = await waitFor(() => {
+    const x = screen.getAllByRole("button").find((y) => satuan.test(y.textContent ?? ""));
+    expect(x).toBeTruthy();
+    return x!;
+  });
+  await u.click(b);
   await screen.findByRole("group", { name: "Barang dipilih" });
 }
 
