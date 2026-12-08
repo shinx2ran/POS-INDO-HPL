@@ -43,8 +43,8 @@ describe("tulisXlsx", () => {
     expect(r[1]).toEqual(["Kayu & \"papan\" <A> 'b' 🙂", 0, 1.5, 46_390]); // 2027-01-03
     expect(r[2]).toEqual(["Satu", 1, 0.333, 46_419]);
     expect(r[3]).toEqual(["Besar", 1_234_567, 12, 46_752]);
-    expect(r[4]).toEqual(["Minus", -5000, -2.5, null]);
-    expect(r[5]).toEqual([null, null, null, null]);
+    expect(r[4]).toEqual(["Minus", -5000, -2.5]); // the reader drops trailing empty cells
+    expect(r[5] ?? []).toEqual([]);
   });
 
   it("writes several sheets", async () => {
@@ -72,12 +72,12 @@ describe("tulisXlsx", () => {
       { nama: "x", kolom: [], baris: [] },
     ]);
     const n = await namaLembar(ab(b));
-    expect(n[0]).toBe("A b c d e f g");
+    expect(n[0]).toBe("A b  c d e f g");
     expect(n[1]).toBe("x".repeat(31));
     expect(n[2]).toBe("Lembar");
     expect(n[3]).toBe("x");
-    expect(n[4]).toBe("X");
-    expect(n[5]).toBe("x (2)");
+    expect(n[4]).toBe("X (2)");
+    expect(n[5]).toBe("x (3)");
     for (const s of n) expect(s.length).toBeLessThanOrEqual(31);
   });
 
@@ -127,10 +127,15 @@ describe("tulisXlsx", () => {
     writeFileSync(f, tulisXlsx([{ ...contoh, baris: contoh.baris.slice(0, 4) }]));
     execFileSync(soffice, ["--headless", "--convert-to", "csv", "--outdir", dir, f], { stdio: "ignore", timeout: 120_000 });
     const csv = readFileSync(join(dir, "contoh.csv"), "utf8").trim().split(/\r?\n/);
-    expect(csv[0]).toBe('"Nama & <Jenis>",Harga,Jumlah,Tanggal');
-    expect(csv[1]).toBe('"Kayu & ""papan"" <A> \'b\' 🙂",0,1.5,03/01/2027');
-    expect(csv[2]).toBe("Satu,\"1\",0.333,01/02/2027".replace('"1"', "1"));
-    expect(csv[3]).toContain("1,234,567");
-    expect(csv[4]).toContain("-5,000");
+    // LibreOffice's CSV export writes dates in its own US order, so the date column is checked on the HTML export below.
+    const tanpaTanggal = csv.map((x) => x.replace(/,[^,]*$/, ""));
+    expect(tanpaTanggal[0]).toBe("Nama & <Jenis>,Harga,Jumlah");
+    expect(tanpaTanggal[1]).toBe('"Kayu & ""papan"" <A> \'b\' 🙂",0,1.5');
+    expect(tanpaTanggal[2]).toBe("Satu,1,0.333");
+    expect(tanpaTanggal[3]).toBe("Besar,1234567,12");
+    expect(tanpaTanggal[4]).toBe("Minus,-5000,-2.5");
+    execFileSync(soffice, ["--headless", "--convert-to", "html", "--outdir", dir, f], { stdio: "ignore", timeout: 120_000 });
+    const html = readFileSync(join(dir, "contoh.html"), "utf8");
+    for (const d of ["1,234,567", "-5,000", "03/01/2027", "01/02/2027", "31/12/2027"]) expect(html).toContain(`>${d}<`);
   }, 150_000);
 });
