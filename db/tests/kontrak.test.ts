@@ -448,6 +448,14 @@ describe("the paper nota, stock adjustment and opening load schemas refuse what 
     [{ ...M, baris: [{ no: 1, kode_barang: "UJI-TRP9", qty: "2", biaya_satuan: 1, tanggal_masuk: "25-11-2026" }] }, false],
     [{ ...P, baris: [{ no: 1, kode_pelanggan: "PLG-UJI1", tanggal_asal: "2026-11-01", jatuh_tempo: "2026-12-01", jumlah: 2 }] }, false],
     [{ ...P, baris: [{ ...P.baris[0], catatan: "c".repeat(251) }] }, true],
+    // [rev 3.11] (decision 250) the batch catatan: trimmed 1..200 characters, or absent or null
+    [{ ...M, catatan: " Opname uji " }, true],
+    [{ ...M, catatan: null }, true],
+    [{ ...M, catatan: "c".repeat(200) }, true],
+    [{ ...M, catatan: "" }, false],
+    [{ ...M, catatan: "   " }, false],
+    [{ ...M, catatan: "c".repeat(201) }, false],
+    [{ ...M, catatan: 5 }, false],
   ] as const)("muat_saldo_awal %j (jalur T): zod and the database agree", async (m, boleh) => {
     const sql = await aksi(k, PEMILIK, CV, "muat_saldo_awal", m, { jalur: "T" });
     expect([MUATAN.muat_saldo_awal!.safeParse(m).success, !bentuk.includes(sql.kode)], `${sql.kode} ${JSON.stringify(sql.rincian)}`)

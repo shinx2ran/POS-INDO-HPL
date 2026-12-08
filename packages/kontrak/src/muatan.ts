@@ -476,6 +476,8 @@ export const MuatanSesuaikanStok = z.object({
 const BatchSaldoAwal = {
   versi: Versi, nomor_batch: TeksIsi(40), berkas_sha256: z.string().refine((x) => /^[0-9a-fA-F]{64}$/.test(x.trim())),
   tanggal: Tanggal, jumlah_baris: z.number().int().min(0).max(1_000_000), total_nilai: Uang,
+  /** [rev 3.11] (decision 250) 1..200 characters after trimming spaces (the SQL's btrim); absent or null = none ("Opname <id>" from the tool) */
+  catatan: z.union([z.string().refine((x) => { const t = x.replace(/^ +| +$/g, ""); return t.length >= 1 && t.length <= 200; }), z.null()]).optional(),
 };
 const NoBaris = z.number().int().min(1).max(1_000_000);
 const nomorUnik = (baris: { no: number }[]) => new Set(baris.map((b) => b.no)).size === baris.length;

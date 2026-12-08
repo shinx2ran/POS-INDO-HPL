@@ -18,8 +18,8 @@ export const LEMBAR_HARGA = "Satuan & Harga";
 export const LEMBAR_PIUTANG = "Piutang awal";
 /** [Builder decision] The count file (the "opening-load Excel", spec 4.5): every sheet whose name starts with
  *  "Hitung" is read; row 1 is the header and the columns are found by it: "Kode barang" and "Qty" (in base
- *  units); other columns (name, Jam, the time written on the paper sheet) are not read. Several sheets of one
- *  item are summed. */
+ *  units), and [rev 3.11] (decision 253) the optional "Jam" (the time written on the paper sheet), read only with
+ *  the count-day sales; other columns (name) are not read. Several sheets of one item are summed. */
 export const AWALAN_LEMBAR_HITUNG = "hitung";
 export const HARI_JUAL_PERTAMA = { CV: "2027-01-03", TOKO2: "2027-02-01" };
 /** The label of a store in column C of sheet Piutang awal (decision 32). */
@@ -48,9 +48,10 @@ export class Laporan {
 
 /**
  * One item of an approved opening count (HasilHitungAwal, 8.2): its quantity in base units as numeric(14,3) text and its
- * reference time (`us` microseconds since the epoch, exact; `hari` its WIB date; `tampil` WIB wall clock).
+ * reference time (`us` microseconds since the epoch, exact; `hari` its WIB date; `tampil` WIB wall clock) and, when the
+ * item was counted at several times, the earliest (`awalUs`, `awalTampil`; decision 253).
  * @typedef {{ kode: string, nama: string, satuan_dasar: string, qty: string, penghitung: string,
- *   acuan: { us: bigint, hari: string, tampil: string } }} Awal
+ *   acuan: { us: bigint, hari: string, tampil: string, awalUs?: bigint, awalTampil?: string } }} Awal
  */
 
 /**
@@ -144,7 +145,7 @@ function periksaHeader(baris1, harapan, lembar, berkas) {
  * the item file; with `penjualan`, takes out the count-day sales made after each item's reference time (4.9).
  * @param {import("pg").Client} klien
  * @param {{ toko: { id: string, kode: string }, hitung?: string, opname?: Awal[], barang: string,
- *   lanjutTanpa: { ada: (l: string, b: number) => boolean },
+ *   lanjutTanpa: { ada: (l: string, b: number) => boolean }, tanggalHitung?: string,
  *   penjualan?: { penjualan: ReturnType<typeof import("./penjualan-hitung.mjs").bacaPenjualan>, stokToqoo: Map<string, Set<string>> } }} o
  */
 export async function siapkanStok(klien, o) {
@@ -175,7 +176,7 @@ function bacaHitung(berkas, lanjutTanpa, dilewati) {
   if (lembarHitung.length === 0) {
     throw new Error(`${path.basename(berkas)}: tidak ada lembar yang namanya diawali "Hitung" (lembar hitung: "Hitung", "Hitung 2", ...)`);
   }
-  /** @type {{ lembar: string, baris: number, kode: string, qtyMentah: string | number | null }[]} */
+  /** @type {{ lembar: string, baris: number, kode: string, qtyMentah: string | number | null, jamMentah: string | number | null }[]} */
   const hitung = [];
   const lembarDibaca = [];
   for (const nama of lembarHitung) {
@@ -184,6 +185,8 @@ function bacaHitung(berkas, lanjutTanpa, dilewati) {
     const judul = (rows[0] ?? []).map(norm);
     const kKode = judul.findIndex((t) => t === "kode barang" || t === "kode");
     const kQty = judul.findIndex((t) => t.startsWith("qty"));
+    // [rev 3.11] (decision 253) optional: the time written on the paper sheet, read only with --penjualan
+    const kJam = judul.findIndex((t) => t === "jam" || t.startsWith("jam "));
     if (kKode < 0 || kQty < 0) {
       throw new Error(`${path.basename(berkas)}, lembar "${nama}": baris 1 harus punya kolom "Kode barang" dan "Qty" (ditemukan: ${(rows[0] ?? []).map(teks).filter(Boolean).join(" | ") || "kosong"}). Apakah ini berkas yang benar?`);
     }
@@ -196,7 +199,7 @@ function bacaHitung(berkas, lanjutTanpa, dilewati) {
         dilewati.push({ lembar: nama, baris: i + 1, alasan: "--lanjut-tanpa" });
         continue;
       }
-      hitung.push({ lembar: nama, baris: i + 1, kode: teks(r[0]), qtyMentah: r[1] ?? null });
+      hitung.push({ lembar: nama, baris: i + 1, kode: teks(r[0]), qtyMentah: r[1] ?? null, jamMentah: kJam >= 0 ? (rr[kJam] ?? null) : null });
     }
     lembarDibaca.push({ nama, baris: isi });
   }
@@ -267,6 +270,29 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
     e.baris.push(lok);
     if (h.acuan) e.acuan = h.acuan;
     perBarang.set(b.id, e);
+    if (o.tanggalHitung && h.acuan === undefined) {
+      // the paper path with the count-day sales: each row's Jam on the count day (decision 253); never a guessed time
+      if (kosong(h.jamMentah)) {
+        if (q.milli > 0n) tambah("jam_kosong", `Jam kosong untuk "${h.kode}": dengan --penjualan setiap baris yang berisi stok perlu jam hitungnya (HH:MM, WIB)`);
+        continue;
+      }
+      const j = parseJam(h.jamMentah);
+      if (!j.ok) {
+        tambah("jam_tidak_valid", `Jam "${teks(h.jamMentah)}" untuk "${h.kode}": ${j.sebab}`);
+        continue;
+      }
+      const us = BigInt(Date.parse(`${o.tanggalHitung}T00:00:00Z`) + j.detik * 1000 - 7 * 3_600_000) * 1000n;
+      e.jam = e.jam ?? [];
+      e.jam.push({ us, tampil: `${o.tanggalHitung} ${j.tampil}` });
+    }
+  }
+  if (o.tanggalHitung) {
+    for (const e of perBarang.values()) {
+      if (!e.jam?.length) continue;
+      const urut = [...e.jam].sort((x, y) => (x.us < y.us ? -1 : x.us > y.us ? 1 : 0));
+      const akhir = urut[urut.length - 1];
+      e.acuan = { us: akhir.us, hari: o.tanggalHitung, tampil: akhir.tampil, ...(urut[0].us < akhir.us ? { awalUs: urut[0].us, awalTampil: urut[0].tampil } : {}) };
+    }
   }
 
   // 4a. the count-day sales (4.9): sold after the item was counted, so not on the shelf at the load
@@ -423,13 +449,19 @@ export async function bacaOpnameAwal(klien, id, toko) {
     `SELECT b.kode, b.nama, b.satuan_dasar, h.qty_hitung::text AS qty, h.penghitung,
             (extract(epoch FROM h.waktu_acuan) * 1000000)::bigint::text AS acuan_us,
             to_char(h.waktu_acuan AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD') AS hari,
-            to_char(h.waktu_acuan AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD HH24:MI:SS') AS tampil
-       FROM hasil_opname h JOIN barang b ON b.id = h.barang_id JOIN stok_opname o ON o.id = h.stok_opname_id
+            to_char(h.waktu_acuan AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD HH24:MI:SS') AS tampil,
+            -- [rev 3.11] (decision 253) HasilHitungAwal holds one waktu_acuan per item, the LATEST typed time of its
+            -- effective rows; the earliest comes from the same rows (_baris_hitung_berlaku, as setujui_opname reads them)
+            (extract(epoch FROM a.awal) * 1000000)::bigint::text AS awal_us,
+            to_char(a.awal AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD HH24:MI:SS') AS awal_tampil
+       FROM hasil_opname h
+       LEFT JOIN LATERAL (SELECT min(bh.diketik_pada) AS awal FROM _baris_hitung_berlaku(h.stok_opname_id) bh WHERE bh.barang_id = h.barang_id) a ON true JOIN barang b ON b.id = h.barang_id JOIN stok_opname o ON o.id = h.stok_opname_id
       WHERE h.toko_id = $2::uuid AND o.id = $1::uuid AND o.jenis = 'awal' ORDER BY b.kode`, [id, toko.id]);
   return {
     id: o.id, judul: o.judul, disetujui: o.disetujui,
     baris: h.rows.map((x) => ({ kode: x.kode, nama: x.nama, satuan_dasar: x.satuan_dasar, qty: x.qty, penghitung: x.penghitung,
-      acuan: { us: BigInt(x.acuan_us), hari: x.hari, tampil: x.tampil } })),
+      acuan: { us: BigInt(x.acuan_us), hari: x.hari, tampil: x.tampil,
+        ...(x.awal_us !== null && BigInt(x.awal_us) < BigInt(x.acuan_us) ? { awalUs: BigInt(x.awal_us), awalTampil: x.awal_tampil } : {}) } })),
   };
 }
 
@@ -661,8 +693,9 @@ export function siapkanModal(jumlahSel) {
 /**
  * Builds the action payload (the contract of packages/kontrak/src/muatan.ts).
  */
-export function bangunMuatan({ jenis, nomorBatch, berkasSha256, tanggal, jumlahBaris, totalNilai, baris }) {
-  return { versi: 1, jenis, nomor_batch: nomorBatch, berkas_sha256: berkasSha256, tanggal, jumlah_baris: jumlahBaris, total_nilai: Number(totalNilai), baris };
+export function bangunMuatan({ jenis, nomorBatch, berkasSha256, tanggal, jumlahBaris, totalNilai, baris, catatan = null }) {
+  return { versi: 1, jenis, nomor_batch: nomorBatch, berkas_sha256: berkasSha256, tanggal, jumlah_baris: jumlahBaris, total_nilai: Number(totalNilai), baris,
+    ...(catatan ? { catatan } : {}) };
 }
 
 /** The store lock of the actions (_kunci_toko, db/migrations/0200_bantuan.sql: pg_advisory_xact_lock(7102,
@@ -696,6 +729,34 @@ export async function panggilMuat(klien, { uid, tokoId, muatan, coba, periksa })
     if (simpan) await klien.query("COMMIT");
     else await klien.query("ROLLBACK").catch(() => {});
   }
+}
+
+/**
+ * A paper sheet's written time (decision 253): HH:MM or HH.MM as text, an Excel time (a fraction of a day), or a
+ * number such as 10.15 (typed HH.MM); 10.5 is refused (10:05 or 10:50?), as is anything else.
+ * @returns {{ ok: true, detik: number, tampil: string } | { ok: false, sebab: string }}
+ */
+export function parseJam(sel) {
+  let h;
+  let m;
+  let d = 0;
+  if (typeof sel === "number") {
+    if (sel >= 0 && sel < 1) {
+      const total = Math.round(sel * 86_400);
+      [h, m, d] = [Math.floor(total / 3600), Math.floor((total % 3600) / 60), total % 60];
+    } else {
+      const t = /^(\d{1,2})\.(\d{2})$/.exec(String(sel));
+      if (!t) return { ok: false, sebab: /^\d{1,2}\.\d$/.test(String(sel)) ? "tidak jelas (menit satu angka): tulis sebagai teks, misalnya 10:50" : "bukan jam (tulis HH:MM, misalnya 10:15)" };
+      [h, m] = [Number(t[1]), Number(t[2])];
+    }
+  } else if (typeof sel === "string") {
+    const t = /^(\d{1,2})[:.](\d{2})$/.exec(sel.trim());
+    if (!t) return { ok: false, sebab: "bukan jam (tulis HH:MM, misalnya 10:15)" };
+    [h, m] = [Number(t[1]), Number(t[2])];
+  } else return { ok: false, sebab: "bukan jam" };
+  if (h > 23 || m > 59) return { ok: false, sebab: "bukan jam (00:00 sampai 23:59)" };
+  const pad = (n) => String(n).padStart(2, "0");
+  return { ok: true, detik: h * 3600 + m * 60 + d, tampil: `${pad(h)}:${pad(m)}${d ? `:${pad(d)}` : ""}` };
 }
 
 const dua = (n) => (n === 1 ? "1 baris" : `${n} baris`);

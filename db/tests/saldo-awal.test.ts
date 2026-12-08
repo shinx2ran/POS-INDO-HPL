@@ -293,6 +293,39 @@ describe("role, route, replay", () => {
   });
 });
 
+describe("[rev 3.11] the batch catatan (decision 250)", () => {
+  const catatanBatch = async (id: string) => (await k.query("SELECT catatan FROM batch_saldo_awal WHERE id = $1", [id])).rows[0].catatan;
+  it("is stored trimmed in the batch row; absent or null is none; 200 characters are accepted", async () => {
+    const a = await muatOk(k, CV, muatanStok([], { catatan: "  Opname 0b6c7d1e-uji  " }));
+    expect(await catatanBatch(a.data.batch.id)).toBe("Opname 0b6c7d1e-uji");
+    const b = await muatOk(k, CV, muatanPiutang([], { catatan: null }));
+    expect(await catatanBatch(b.data.batch.id)).toBeNull();
+    const c = await muatOk(k, CV, muatanStok([]));
+    expect(await catatanBatch(c.data.batch.id)).toBeNull();
+    const d = await muatOk(k, CV, muatanStok([], { catatan: "c".repeat(200) }));
+    expect(await catatanBatch(d.data.batch.id)).toBe("c".repeat(200));
+  });
+  it("an empty, blank, too long or non-text catatan is MUATAN_TIDAK_VALID {kolom: 'catatan'}; nothing written", async () => {
+    const a = await jejakStok(k);
+    for (const catatan of ["", "   ", "c".repeat(201), 5, true, { a: 1 }, ["x"]]) {
+      expect(await muat(k, CV, muatanStok([], { catatan })), JSON.stringify(catatan))
+        .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "catatan" } });
+    }
+    expect(await jejakStok(k)).toEqual(a);
+  });
+  it("is part of the replayed payload: the same key with another catatan is KUNCI_SUDAH_DIPAKAI, the same catatan replays", async () => {
+    const kunci = kunciBaru();
+    const m = muatanStok([], { catatan: "Opname pertama" });
+    const j = await muatOk(k, CV, m, { kunci });
+    const a = await jejakStok(k);
+    expect(await muat(k, CV, m, { kunci })).toEqual({ ...j, ulangan: true });
+    expect((await muat(k, CV, { ...m, catatan: "Opname kedua" }, { kunci })).kode).toBe("KUNCI_SUDAH_DIPAKAI");
+    expect((await muat(k, CV, { ...m, catatan: null }, { kunci })).kode).toBe("KUNCI_SUDAH_DIPAKAI");
+    expect(await jejakStok(k)).toEqual(a);
+    expect(await catatanBatch(j.data.batch.id)).toBe("Opname pertama");
+  });
+});
+
 describe("two connections at once", () => {
   let a: pg.Client;
   let b: pg.Client;

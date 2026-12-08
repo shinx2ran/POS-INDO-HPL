@@ -150,6 +150,11 @@ END $$;
 -- [rev 3.9] (decision 235) One file loads once: a batch whose berkas_sha256 is already loaded in this store for
 -- this jenis is BATCH_SUDAH_DIMUAT {jenis, nomor_batch: the earlier batch's, batch_saldo_awal_id, sebab:
 -- 'berkas_sama'} (checked under the store lock, after the batch number).
+-- [rev 3.11] (decision 250) An optional batch `catatan`: a JSON string, trimmed, 1..200 characters, stored in
+-- batch_saldo_awal.catatan (and in the audit row); absent or null is none; anything else (a blank string, a
+-- longer one, another JSON type) is MUATAN_TIDAK_VALID {kolom: 'catatan'}. It is part of the payload, so a replay
+-- under the same key with another catatan is KUNCI_SUDAH_DIPAKAI. The opening-load tool sends "Opname <id>" for a
+-- load from an approved count (4.9).
 -- [rev 3.9] (decision 236) _cek_masa_terbuka(toko, the batch tanggal) after the date check (4.6; a no-op until
 -- Phase 3). The rows it writes are dated ctx.tanggal, never before the batch tanggal.
 -- [Builder decision] Every row's `no` is a whole number ≥ 1, unique in the payload (MUATAN_TIDAK_VALID
@@ -171,7 +176,7 @@ DECLARE
   v_t toko; v_b barang; v_p pelanggan; v_x jsonb; v_q numeric; v_hpp bigint; v_r jsonb;
   v_hitung_nilai numeric := 0; v_hitung_qty numeric := 0; v_batch uuid := gen_random_uuid(); v_sesi uuid := NULL;
   v_lain jsonb; v_peringatan jsonb := '[]'; v_selesai jsonb := '[]'; v_barang uuid; v_s sesi_kas;
-  v_lama_id uuid; v_lama_nomor text;
+  v_lama_id uuid; v_lama_nomor text; v_catatan text;
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                                             -- 1
   -- 2. payload
@@ -183,6 +188,12 @@ BEGIN
   v_tanggal := _m_tanggal(m, 'tanggal', true, 'tanggal');
   v_jumlah_baris := _m_int(m, 'jumlah_baris', true, 'jumlah_baris', 0, 1000000);
   v_total_nilai := _m_uang(m, 'total_nilai', true, 'total_nilai', 0, 9000000000000);
+  IF _m_jenis(m, 'catatan') IS NOT NULL THEN
+    IF _m_jenis(m, 'catatan') <> 'string' OR char_length(btrim(m ->> 'catatan')) NOT BETWEEN 1 AND 200 THEN
+      PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'catatan'));
+    END IF;
+    v_catatan := btrim(m ->> 'catatan');
+  END IF;
   IF _m_jenis(m, 'baris') IS DISTINCT FROM 'array' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'baris')); END IF;
   v_n := jsonb_array_length(m -> 'baris');
   IF v_jenis = 'modal_awal' AND v_n <> 1 THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'baris')); END IF;
@@ -323,7 +334,7 @@ BEGIN
   -- 7. the batch row
   INSERT INTO batch_saldo_awal (id, toko_id, jenis, nomor_batch, berkas_sha256, jumlah_baris, total_qty, total_nilai, catatan,
       dibuat_oleh, dibuat_pada)
-  VALUES (v_batch, v_toko, v_jenis, v_nomor, v_sha, v_n, CASE WHEN v_jenis = 'stok' THEN v_hitung_qty END, v_hitung_nilai::bigint, NULL,
+  VALUES (v_batch, v_toko, v_jenis, v_nomor, v_sha, v_n, CASE WHEN v_jenis = 'stok' THEN v_hitung_qty END, v_hitung_nilai::bigint, v_catatan,
       ctx ->> 'uid', v_waktu);
   -- 8. the rows
   IF v_jenis = 'stok' THEN
@@ -361,7 +372,7 @@ BEGIN
   PERFORM _audit(ctx, v_toko, 'batch_saldo_awal', v_batch::text, NULL, jsonb_build_object('jenis', v_jenis, 'nomor_batch', v_nomor,
     'tanggal', v_tanggal, 'berkas_sha256', v_sha, 'jumlah_baris', v_n,
     'total_qty', CASE WHEN v_jenis = 'stok' THEN v_hitung_qty::numeric(14,3)::text END, 'total_nilai', v_hitung_nilai::bigint,
-    'sesi_kas_id', v_sesi));
+    'sesi_kas_id', v_sesi, 'catatan', v_catatan));
   RETURN jsonb_build_object('data', jsonb_build_object('batch', jsonb_build_object('id', v_batch, 'jenis', v_jenis,
       'nomor_batch', v_nomor, 'jumlah_baris', v_n,
       'total_qty', CASE WHEN v_jenis = 'stok' THEN v_hitung_qty::numeric(14,3)::text END, 'total_nilai', v_hitung_nilai::bigint,

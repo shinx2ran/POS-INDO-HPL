@@ -7,6 +7,8 @@
 // same thing out loud, as spec 11.2 words it). Only --muat loads for real.
 //
 //   node tools/muat-saldo-awal.mjs stok --toko CV --hitung hitung-31-des.xlsx --barang templat-barang.xlsx [--muat]
+//   node tools/muat-saldo-awal.mjs stok --toko CV --hitung hitung-31-des.xlsx --barang templat-barang.xlsx \
+//        --tanggal-hitung 2026-12-31 --penjualan laporan-penjualan.xlsx --stok-toqoo laporan-stok-aktual.xlsx [--muat]
 //   node tools/muat-saldo-awal.mjs stok --toko CV --dari-opname <stok_opname_id> --barang templat-barang.xlsx \
 //        [--penjualan laporan-penjualan.xlsx --stok-toqoo laporan-stok-aktual.xlsx] [--muat]
 //   node tools/muat-saldo-awal.mjs piutang_awal --toko CV --pelanggan templat-pelanggan.xlsx [--muat]
@@ -21,8 +23,9 @@
 //                                     count file must NOT be loaded again: that doubles the stock)
 //            --dari-opname <id>       instead of --hitung: the approved opening count ('awal') with links (4.9); one
 //                                     count loads once
-//            --penjualan <xlsx> --stok-toqoo <xlsx>   (both, with --dari-opname) Toqoo's Laporan Penjualan of the count
-//                                     day and Laporan Stok Aktual: the sales after each item's count time are taken out
+//            --penjualan <xlsx> --stok-toqoo <xlsx>   (both together) Toqoo's Laporan Penjualan of the count day and
+//                                     Laporan Stok Aktual: the sales after each item's count time are taken out
+//            --tanggal-hitung <YYYY-MM-DD>   with --hitung and --penjualan: the count day; each row's time is its Jam
 //   piutang_awal: --muat-juga <file>  rows of customers who already have Piutang awal, confirmed as separate debts
 //                 --hari-jual-pertama <date>  due date of a row without one (default CV 2027-01-03, TOKO2 2027-02-01)
 //   connection (as terapkan-sql): --url <pg url> [--peran <role>] [--lingkungan lokal|latihan]
@@ -49,6 +52,7 @@ const OPSI = {
   "dari-opname": { type: "string" },
   penjualan: { type: "string" },
   "stok-toqoo": { type: "string" },
+  "tanggal-hitung": { type: "string" },
   barang: { type: "string" },
   pelanggan: { type: "string" },
   jumlah: { type: "string" },
@@ -126,12 +130,15 @@ async function utama(argv) {
     if (!a.hitung && !a["dari-opname"]) throw new Error("stok needs --hitung or --dari-opname");
     if (a["dari-opname"] && a["lanjut-tanpa"]) throw new Error("--lanjut-tanpa leaves out rows of a count file; --dari-opname has none");
   } else {
-    for (const k of ["hitung", "dari-opname", "penjualan", "stok-toqoo"]) if (a[k]) throw new Error(`--${k} is for stok only`);
+    for (const k of ["hitung", "dari-opname", "penjualan", "stok-toqoo", "tanggal-hitung"]) if (a[k]) throw new Error(`--${k} is for stok only`);
   }
   if (!a.penjualan !== !a["stok-toqoo"]) throw new Error("--penjualan and --stok-toqoo go together: Laporan Penjualan of the count day and Laporan Stok Aktual (spec 4.9)");
-  // Open: the count file has no count time the tool reads (its Jam column, if typed, has no date), so the paper
-  // path's count-day sales (4.9 "the same subtraction applies to the paper sheets") cannot be taken out yet
-  if (a.penjualan && a.hitung) throw new Error("--penjualan/--stok-toqoo work with --dari-opname only: the count file (--hitung) has no count time the tool reads, so its count-day sales cannot be taken out");
+  // [rev 3.11] (decision 253) the paper path: the count day is given, each row's time is its Jam column
+  if (a["tanggal-hitung"] !== undefined) {
+    if (!a.hitung || !a.penjualan) throw new Error("--tanggal-hitung goes with --hitung and --penjualan/--stok-toqoo only (a count with links carries its own times)");
+    if (!tanggalSah(a["tanggal-hitung"])) throw new Error("--tanggal-hitung must be a date written YYYY-MM-DD");
+  }
+  if (a.penjualan && a.hitung && !a["tanggal-hitung"]) throw new Error("--hitung with --penjualan needs --tanggal-hitung YYYY-MM-DD: the count day, to which each row's Jam belongs");
   for (const k of butuh) if (!a[k]) throw new Error(`${jenis} needs --${k}`);
   for (const k of ["hitung", "barang", "pelanggan", "penjualan", "stok-toqoo"]) {
     if (a[k] && !fs.existsSync(a[k])) throw new Error(`--${k}: file not found: ${a[k]}`);
@@ -155,12 +162,15 @@ async function utama(argv) {
 
     let siap;
     let berkasSha256;
+    let catatan = null;
     if (jenis === "stok") {
       const opname = a["dari-opname"] ? await bacaOpnameAwal(klien, a["dari-opname"].trim(), toko) : null;
       const penjualan = a.penjualan ? { penjualan: bacaPenjualan(a.penjualan), stokToqoo: bacaStokToqoo(a["stok-toqoo"]) } : undefined;
-      siap = await siapkanStok(klien, { toko, hitung: a.hitung, opname: opname?.baris, barang: a.barang, lanjutTanpa, penjualan });
+      siap = await siapkanStok(klien, { toko, hitung: a.hitung, opname: opname?.baris, barang: a.barang, lanjutTanpa, penjualan,
+        tanggalHitung: a.hitung && penjualan ? a["tanggal-hitung"] : undefined });
       if (opname) {
         berkasSha256 = hashOpname(opname.id);
+        catatan = `Opname ${opname.id}`; // the batch names the count it came from (4.9, decision 250)
         lap.tulis(`Hitungan: ${opname.id} ("${opname.judul}", hitungan awal, disetujui ${opname.disetujui} WIB), ${a.barang} (Harga modal, lembar "${LEMBAR_HARGA}")`);
         if (penjualan) lap.tulis(`Penjualan hari hitung (Toqoo): ${a.penjualan} (Laporan Penjualan), ${a["stok-toqoo"]} (Laporan Stok Aktual, untuk satuan)`);
         lap.tulis("");
@@ -177,6 +187,10 @@ async function utama(argv) {
         lap.tulis("");
         lap.tulis(`Lembar dibaca: ${siap.lembarDibaca.map((l) => `${l.nama} (${l.baris} baris)`).join(", ")}`);
         lap.tulis(`Baris hitungan dibaca: ${siap.jumlahBarisHitung}${siap.dilewati.length ? `   dilewati (--lanjut-tanpa): ${siap.dilewati.length}` : ""}`);
+        if (penjualan) {
+          lap.tulis(`Penjualan hari hitung (Toqoo): ${a.penjualan} (Laporan Penjualan), ${a["stok-toqoo"]} (Laporan Stok Aktual, untuk satuan)`);
+          lap.tulis(`Hari hitung: ${a["tanggal-hitung"]}; jam hitung tiap baris dari kolom Jam (WIB); barang yang dihitung di beberapa baris memakai jam paling akhir`);
+        }
       }
       if (opname || penjualan) cetakPerBarang(lap, siap, Boolean(penjualan));
       lap.tulis(`${siap.masalah.length ? "Barang yang lolos pemeriksaan (belum dimuat, ada masalah)" : "Barang yang akan dimuat"}: ${siap.jumlahBaris}   Jumlah total (satuan dasar): ${tampilQty(siap.totalQty)}`);
@@ -255,7 +269,7 @@ async function utama(argv) {
       lap.tulis("Tidak ada panggilan ke database untuk memuat. Perbaiki berkas lalu jalankan lagi.");
       keluar = 1;
     } else {
-      const muatan = bangunMuatan({ jenis, nomorBatch, berkasSha256, tanggal, jumlahBaris: siap.jumlahBaris, totalNilai: siap.totalNilai, baris: siap.payloadBaris });
+      const muatan = bangunMuatan({ jenis, nomorBatch, berkasSha256, tanggal, jumlahBaris: siap.jumlahBaris, totalNilai: siap.totalNilai, baris: siap.payloadBaris, catatan });
       lap.tulis("");
       lap.tulis(`Kontrol: jumlah_baris ${muatan.jumlah_baris}, total_nilai ${muatan.total_nilai}, berkas_sha256 ${berkasSha256}`);
       // under the store lock: no batch of this jenis may have come in since the run began (decision 252)

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import { PEMILIK_UJI, bukaKlien, folderSementara, jalankanAlat, jalankanAlatAsync, siapkanServer } from "./bantu.mjs";
-import { TOKO_ID, UID, berkasBarang, berkasHitung, buatXlsx, dbDunia, serial, tulisBerkas } from "./saldo-bantu.mjs";
+import { HEADER_HITUNG, TOKO_ID, UID, berkasBarang, berkasHitung, buatXlsx, dbDunia, serial, tulisBerkas } from "./saldo-bantu.mjs";
 
 const D = "2026-11-27"; // the count day (WIB)
 const HEX = (s) => crypto.createHash("sha256").update(s).digest("hex");
@@ -45,19 +45,19 @@ async function idBarang(k, kode, satuan) {
  * An opening count ('awal') of one area through one link: rows [[kode, satuan, qty, diketik_pada (ISO)], ...], sent at `kirim`.
  * `sampai`: 'dibuka' (left open), 'dibatalkan', or 'disetujui' (closed and approved). Returns the stok_opname id.
  */
-async function hitunganAwal(k, toko, judul, baris, { mulai, kirim, sampai = "disetujui" }) {
-  const op = (await aksi(k, UID, TOKO_ID[toko], "mulai_opname", { versi: 1, jenis: "awal", lengkap: false, area: ["Rak"], judul, catatan: null }, mulai))
+async function hitunganAwal(k, toko, judul, baris, { mulai, kirim, sampai = "disetujui", area = ["Rak"] }) {
+  const op = (await aksi(k, UID, TOKO_ID[toko], "mulai_opname", { versi: 1, jenis: "awal", lengkap: false, area, judul, catatan: null }, mulai))
     .data.stok_opname.id;
   if (sampai === "dibatalkan") {
     await aksi(k, UID, TOKO_ID[toko], "batalkan_opname", { versi: 1, stok_opname_id: op, alasan: "Salah mulai" }, kirim);
     return op;
   }
-  const l = (await aksi(k, UID, TOKO_ID[toko], "buat_tautan_hitung", { versi: 1, stok_opname_id: op, nama_penghitung: "Penghitung Uji", area: ["Rak"],
+  const l = (await aksi(k, UID, TOKO_ID[toko], "buat_tautan_hitung", { versi: 1, stok_opname_id: op, nama_penghitung: "Penghitung Uji", area,
     hitung_ulang: false, ikat_ponsel: false, kode_hash: HEX(`kode-${op}`), berlaku_sampai: null }, mulai)).data.tautan_hitung.id;
   const rows = [];
-  for (const [kode, satuan, qty, ketik] of baris) {
+  for (const [kode, satuan, qty, ketik, tempat = "Rak"] of baris) {
     const id = await idBarang(k, kode, satuan);
-    rows.push({ barang_id: id.barang, satuan_jual_id: id.sj, qty, area: "Rak", diketik_pada: ketik });
+    rows.push({ barang_id: id.barang, satuan_jual_id: id.sj, qty, area: tempat, diketik_pada: ketik });
   }
   await aksi(k, `tautan:${l}`, TOKO_ID[toko], "kirim_hitung", { versi: 1, tautan_hitung_id: l, perangkat_hash: HEX("ponsel-uji"), waktu_kirim_ponsel: kirim, baris: rows }, kirim);
   if (sampai === "dibuka") return op;
@@ -234,7 +234,7 @@ describe("--dari-opname: which counts are refused", () => {
 });
 
 describe("options of the count-day sales", () => {
-  it("--penjualan without --stok-toqoo (or the other way) is refused; with --hitung it is refused (no count time is read there)", () => {
+  it("--penjualan without --stok-toqoo (or the other way) is refused; --hitung with them needs a valid --tanggal-hitung, which is for that only", () => {
     for (const lain of [["--penjualan", penjualan], ["--stok-toqoo", stokToqoo]]) {
       const h = muat(["--toko", "CV", "--dari-opname", opname, "--barang", barang, ...lain]);
       assert.equal(h.status, 1);
@@ -243,7 +243,12 @@ describe("options of the count-day sales", () => {
     const hitung = berkas("h-kertas.xlsx", berkasHitung([{ nama: "Hitung", baris: [["OPN-SKR", 1]] }]));
     const kertas = muat(["--toko", "CV", "--hitung", hitung, "--barang", barang, "--penjualan", penjualan, "--stok-toqoo", stokToqoo]);
     assert.equal(kertas.status, 1);
-    assert.match(kertas.galat, /work with --dari-opname only: the count file \(--hitung\) has no count time the tool reads/);
+    assert.match(kertas.galat, /--hitung with --penjualan needs --tanggal-hitung YYYY-MM-DD/);
+    assert.match(muat(["--toko", "CV", "--hitung", hitung, "--barang", barang, "--penjualan", penjualan, "--stok-toqoo", stokToqoo, "--tanggal-hitung", "2026-11-31"]).galat,
+      /--tanggal-hitung must be a date/);
+    assert.match(muat(["--toko", "CV", "--dari-opname", opname, "--barang", barang, "--penjualan", penjualan, "--stok-toqoo", stokToqoo, "--tanggal-hitung", D]).galat,
+      /--tanggal-hitung goes with --hitung and --penjualan/);
+    assert.match(muat(["--toko", "CV", "--hitung", hitung, "--barang", barang, "--tanggal-hitung", D]).galat, /--tanggal-hitung goes with/);
     assert.match(muat(["--toko", "CV", "--hitung", hitung, "--dari-opname", opname, "--barang", barang]).galat, /either --hitung .* or --dari-opname/);
   });
 
@@ -350,6 +355,98 @@ describe("--dari-opname: stops", () => {
   });
 });
 
+/** A count file whose sheets carry a Jam column: rows [kode, qty, jam] (jam: text, an Excel time, a number, or null). */
+const hitungBerjam = (lembar) => buatXlsx(lembar.map((l) => ({ nama: l.nama, baris: [HEADER_HITUNG, ...l.baris.map(([kd, q, j]) => [kd, null, q, j ?? null])] })));
+// Sales for the several-times rule (rows from 4). OPN-SKR counted 4 at 09:00 and 6 at 13:30 (10, latest 13:30):
+//  4 SKR 08:59        -> before the first count
+//  5 SKR 11:00        -> listed: between the two count times
+//  6 SKR 13:30:00     -> listed: between (at the latest time, not after it)
+//  7 SKR 13:30:01, 2  -> taken out 2
+//  8 PLF 10:00:01, 1 btg  -> taken out 1 (counted at 10:00)
+//  9 LEM 10:15:00, 1 Dus  -> at the count time: not taken out
+// 10 LEM 10:16, 1 Dus     -> taken out 12
+// SKR 10 - 2 = 8; PLF 30 - 1 = 29; LEM 20 - 12 = 8.
+const JUAL_JAM = [
+  { input: serialWaktu(D, "08:59"), trx: serial(D), inv: "J-1", nama: "Sekrup Uji", qty: 1 },
+  { input: serialWaktu(D, "11:00"), trx: serial(D), inv: "J-2", nama: "Sekrup Uji", qty: 1 },
+  { input: `${D} 13:30:00`, trx: D, inv: "J-3", nama: "Sekrup Uji", qty: 1 },
+  { input: `${D} 13:30:01`, trx: D, inv: "J-4", nama: "Sekrup Uji", qty: 2 },
+  { input: `${D} 10:00:01`, trx: D, inv: "J-5", nama: "Plafon PVC Uji", qty: 1 },
+  { input: serialWaktu(D, "10:15"), trx: serial(D), inv: "J-6", nama: "Lem Kuning Uji", qty: 1 },
+  { input: serialWaktu(D, "10:16"), trx: serial(D), inv: "J-7", nama: "Lem Kuning Uji", qty: 1 },
+];
+
+describe("--hitung with the count-day sales: each row's Jam on --tanggal-hitung (decision 253)", () => {
+  let jual;
+  before(() => {
+    jual = berkas("penjualan-jam.xlsx", laporanPenjualan(JUAL_JAM));
+  });
+
+  it("an item counted on several rows: sales after the latest Jam are taken out, sales between the Jams are listed, never taken out", async () => {
+    const awal = await jejak();
+    const hitung = berkas("h-jam.xlsx", hitungBerjam([
+      // Jam as text HH:MM, text HH.MM, an Excel time (10:00) and a number typed HH.MM (10.15)
+      { nama: "Hitung", baris: [["OPN-SKR", 4, "09:00"], ["OPN-PLF", 30, 10 / 24], ["OPN-LEM", 20, 10.15], ["OPN-EDG", 0, null]] },
+      { nama: "Hitung gudang", baris: [["OPN-SKR", 6, "13.30"]] },
+    ]));
+    const b = berkas("barang-jam.xlsx", berkasBarang(HARGA.filter((x) => ["OPN-SKR", "OPN-PLF", "OPN-LEM", "OPN-EDG"].includes(x[0]))));
+    const h = muat(["--toko", "CV", "--hitung", hitung, "--barang", b, "--penjualan", jual, "--stok-toqoo", stokToqoo, "--tanggal-hitung", D]);
+    assert.equal(h.status, 0, h.semua);
+    const t = h.keluar;
+    assert.match(t, /Hari hitung: 2026-11-27; jam hitung tiap baris dari kolom Jam/);
+    assert.match(t, /OPN-SKR: 10 - 2 = 8 {3}\(Penjualan!7\)\n/);
+    assert.match(t, /OPN-PLF: 30 - 1 = 29 {3}\(Penjualan!8\)\n/);
+    assert.match(t, /OPN-LEM: 20 - 12 = 8 {3}\(Penjualan!10\)\n/);
+    assert.match(t, /Penjualan!5: antara dua jam hitung \(2026-11-27 09:00 dan 2026-11-27 13:30\) - "Sekrup Uji" QTY 1/);
+    assert.match(t, /Penjualan!6: antara dua jam hitung/);
+    assert.match(t, /3 baris dikurangi; 2 baris terjual sebelum atau saat barangnya dihitung/); // rows 4 and 9
+    assert.doesNotMatch(t, /Penjualan!(4|9):/);
+    assert.deepEqual(await jejak(), awal);
+  });
+
+  it("a row with stock and no Jam, or a Jam that cannot be read, stops the run with its row; a row counted 0 needs none", async () => {
+    const awal = await jejak();
+    const hitung = berkas("h-jam-salah.xlsx", hitungBerjam([{ nama: "Hitung", baris: [
+      ["OPN-SKR", 4, null], ["OPN-PLF", 30, "jam sepuluh"], ["OPN-LEM", 20, 10.5], ["OPN-EDG", 0, null], ["OPN-PAGI", 5, "24:00"]] }]));
+    const h = muat(["--toko", "CV", "--hitung", hitung, "--barang", barang, "--penjualan", jual, "--stok-toqoo", stokToqoo, "--tanggal-hitung", D]);
+    assert.equal(h.status, 1);
+    const t = h.keluar;
+    assert.match(t, /Hitung!2: Jam kosong untuk "OPN-SKR": dengan --penjualan setiap baris yang berisi stok perlu jam hitungnya/);
+    assert.match(t, /Hitung!3: Jam "jam sepuluh" untuk "OPN-PLF": bukan jam/);
+    assert.match(t, /Hitung!4: Jam "10.5" untuk "OPN-LEM": tidak jelas/);
+    assert.doesNotMatch(t, /Hitung!5:/);
+    assert.match(t, /Hitung!6: Jam "24:00" untuk "OPN-PAGI": bukan jam/);
+    assert.match(t, /Tidak ada panggilan ke database untuk memuat/);
+    assert.deepEqual(await jejak(), awal);
+  });
+
+  it("without --penjualan the Jam column is optional and not read: a file without it, or with anything in it, still loads", () => {
+    const tanpa = berkas("h-tanpa-jam.xlsx", buatXlsx([{ nama: "Hitung", baris: [["Kode barang", "Qty"], ["OPN-SKR", 3]] }]));
+    const isi = berkas("h-jam-asal.xlsx", hitungBerjam([{ nama: "Hitung", baris: [["OPN-SKR", 3, "kapan saja"]] }]));
+    for (const f of [tanpa, isi]) {
+      const h = muat(["--toko", "CV", "--hitung", f, "--barang", barang]);
+      assert.equal(h.status, 0, h.semua);
+      assert.match(h.keluar, /akan menerima batch/);
+    }
+  });
+});
+
+describe("--dari-opname: an item counted at several times (two areas)", () => {
+  it("HasilHitungAwal holds the latest time only; the earliest comes from the count's effective rows; between them: listed", async () => {
+    const op = await hitunganAwal(k, "CV", "Hitung dua area", [["OPN-SKR", "kotak", "4", WIB("09:00"), "Rak"], ["OPN-SKR", "kotak", "6", WIB("13:30"), "Gudang"]],
+      { mulai: WIB("08:30"), kirim: WIB("14:00"), area: ["Rak", "Gudang"] });
+    const hh = await k.query("SELECT qty_hitung::text AS q, waktu_acuan FROM hasil_opname WHERE stok_opname_id = $1", [op]);
+    assert.deepEqual(hh.rows, [{ q: "10.000", waktu_acuan: new Date(WIB("13:30")) }]); // one value per item, the latest
+    const jual = berkas("penjualan-jam-2.xlsx", laporanPenjualan(JUAL_JAM));
+    const h = muat(["--toko", "CV", "--dari-opname", op, "--barang", barang, "--penjualan", jual, "--stok-toqoo", stokToqoo]);
+    assert.equal(h.status, 0, h.semua);
+    assert.match(h.keluar, /OPN-SKR: 10 - 2 = 8 {3}\(Penjualan!7\)\n/);
+    assert.match(h.keluar, /Penjualan!5: antara dua jam hitung \(2026-11-27 09:00:00 dan 2026-11-27 13:30:00\)/);
+    assert.match(h.keluar, /Penjualan!6: antara dua jam hitung/);
+    assert.doesNotMatch(h.keluar, /Penjualan!4:/);
+  });
+});
+
 describe("--dari-opname: the real load, once", () => {
   it("--muat loads the counted quantities less the count-day sales, at the item file's cost", async () => {
     const h = muat(["--toko", "CV", "--dari-opname", opname, "--barang", barang, "--penjualan", penjualan, "--stok-toqoo", stokToqoo, "--nomor-batch", "CV-OPN-1", "--muat"]);
@@ -359,8 +456,8 @@ describe("--dari-opname: the real load, once", () => {
     assert.deepEqual(await stokBarang("OPN-LEM"), [{ qty: "8.000", biaya: "10000" }]);
     assert.deepEqual(await stokBarang("OPN-PAGI"), [{ qty: "4.000", biaya: "7000" }]);
     assert.deepEqual(await stokBarang("OPN-LUAR"), []);
-    const b = (await k.query("SELECT jumlah_baris, total_qty::text, total_nilai::text FROM batch_saldo_awal WHERE nomor_batch = 'CV-OPN-1'")).rows;
-    assert.deepEqual(b, [{ jumlah_baris: 8, total_qty: "155.000", total_nilai: "2704000" }]);
+    const b = (await k.query("SELECT jumlah_baris, total_qty::text, total_nilai::text, catatan FROM batch_saldo_awal WHERE nomor_batch = 'CV-OPN-1'")).rows;
+    assert.deepEqual(b, [{ jumlah_baris: 8, total_qty: "155.000", total_nilai: "2704000", catatan: `Opname ${opname}` }]); // the batch names its count
   });
 
   it("the same count again is refused, also with --stok-tambahan and another batch number; nothing more is written", async () => {

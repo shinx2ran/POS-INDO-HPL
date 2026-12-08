@@ -136,7 +136,7 @@ export function bacaStokToqoo(berkas) {
 /**
  * The count-day subtraction (4.9, decisions 137, 153, 154).
  * @param {{
- *   hitung: Map<string, { kode: string, acuan: { us: bigint, hari: string, tampil: string } }>,  // counted items by barang id
+ *   hitung: Map<string, { kode: string, acuan: { us: bigint, hari: string, tampil: string, awalUs?: bigint, awalTampil?: string } }>,  // counted items by barang id
  *   namaToqoo: { barang_id: string, kode: string, nama_toqoo: string }[],                        // the store's items' Toqoo names
  *   satuan: Map<string, Map<string, bigint>>,                                                     // barang id -> unit -> isi (thousandths)
  *   kodeBarang: Map<string, string>,                                                              // barang id -> kode
@@ -193,8 +193,15 @@ export function hitungPenjualan(o) {
       hariLain++; // the count day of another item, not of this one
       continue;
     }
-    if (/** @type {bigint} */ (b.input.us) <= h.acuan.us) {
-      sebelum++; // typed at or before the item was counted: not on the shelf when counted
+    const masuk = /** @type {bigint} */ (b.input.us);
+    if (masuk <= (h.acuan.awalUs ?? h.acuan.us)) {
+      sebelum++; // typed at or before the item was (first) counted: not on the shelf when counted
+      continue;
+    }
+    if (masuk <= h.acuan.us) {
+      // [rev 3.11] (decision 253) counted at several times: whether this sale was counted depends on the shelf it
+      // came from, which the export cannot tell
+      daftar(b, `antara dua jam hitung (${h.acuan.awalTampil} dan ${h.acuan.tampil})`);
       continue;
     }
     const unit = o.satuan.get(id) ?? new Map();
