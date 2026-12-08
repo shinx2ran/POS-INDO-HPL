@@ -113,14 +113,24 @@ function hurufKolom(i: number): string {
 }
 
 /** Excel's sheet-name rules: at most 31 characters, none of []:*?/\, not empty, no leading or trailing apostrophe. Unique ignoring case. */
+/** At most `maks` UTF-16 units (Excel counts those), never splitting a surrogate pair. */
+function potong(s: string, maks: number): string {
+  let hasil = "";
+  for (const c of s) {
+    if (hasil.length + c.length > maks) break;
+    hasil += c;
+  }
+  return hasil;
+}
+
 function namaLembarSah(nama: string, dipakai: Set<string>): string {
   let n = nama.replace(TAK_SAH, "").replace(/[[\]:*?/\\]/g, " ").trim().replace(/^'+|'+$/g, "");
-  n = [...n].slice(0, 31).join("").trim();
+  n = potong(n, 31).trim();
   if (n === "") n = "Lembar";
   let hasil = n;
   for (let k = 2; dipakai.has(hasil.toLowerCase()); k++) {
     const akhiran = ` (${k})`;
-    hasil = [...n].slice(0, 31 - akhiran.length).join("") + akhiran;
+    hasil = potong(n, 31 - akhiran.length) + akhiran;
   }
   dipakai.add(hasil.toLowerCase());
   return hasil;
@@ -148,7 +158,8 @@ function sel(ref: string, jenis: JenisKolom, nilai: SelTulis | undefined): strin
   if (nilai === null || nilai === undefined) return "";
   if (jenis === "rupiah") {
     if (typeof nilai !== "bigint") throw new GalatTulisXlsx(`Rupiah harus bigint (${ref})`);
-    if (nilai > BigInt(Number.MAX_SAFE_INTEGER) || nilai < -BigInt(Number.MAX_SAFE_INTEGER)) {
+    // Excel keeps 15 significant digits: anything longer would be shown rounded
+    if (nilai > 999_999_999_999_999n || nilai < -999_999_999_999_999n) {
       throw new GalatTulisXlsx(`Rupiah terlalu besar untuk Excel (${ref})`);
     }
     return `<c r="${ref}" s="${GAYA.rupiah}"><v>${nilai.toString()}</v></c>`;
@@ -195,7 +206,7 @@ function xmlLembar(l: LembarXlsx): string {
 const STYLES =
   `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
   `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-  `<numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0.###"/><numFmt numFmtId="165" formatCode="dd/mm/yyyy"/></numFmts>` +
+  `<numFmts count="1"><numFmt numFmtId="165" formatCode="dd/mm/yyyy"/></numFmts>` +
   `<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>` +
   `<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>` +
   `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
@@ -204,7 +215,7 @@ const STYLES =
   `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
   `<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>` +
   `<xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
-  `<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
+  `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
   `<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
   `</cellXfs>` +
   `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +

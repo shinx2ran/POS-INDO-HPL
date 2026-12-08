@@ -85,17 +85,26 @@ describe("tulisXlsx", () => {
     const t = new TextDecoder().decode(tulisXlsx([{ ...contoh, kolom: contoh.kolom.map((k, i) => (i === 0 ? { ...k, lebar: 40 } : k)) }]));
     expect(t).toContain('<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>');
     expect(t).toContain('width="40" customWidth="1"');
-    expect(t).toContain('formatCode="#,##0.###"');
+    expect(t).not.toContain('formatCode="#,##0.###"'); // Excel would show "12." for whole quantities
+    expect(t).toContain('<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>');
     expect(t).toContain('formatCode="dd/mm/yyyy"');
     expect(t).toContain("<b/>");
   });
 
-  it("refuses an unsafe bigint and a non-bigint rupiah", () => {
+  it("refuses a rupiah beyond Excel's 15 digits and a non-bigint rupiah", () => {
     const k = [{ judul: "R", jenis: "rupiah" as const }];
-    expect(() => tulisXlsx([{ nama: "a", kolom: k, baris: [[BigInt(Number.MAX_SAFE_INTEGER) + 1n]] }])).toThrow(GalatTulisXlsx);
-    expect(() => tulisXlsx([{ nama: "a", kolom: k, baris: [[-BigInt(Number.MAX_SAFE_INTEGER) - 1n]] }])).toThrow(GalatTulisXlsx);
+    expect(() => tulisXlsx([{ nama: "a", kolom: k, baris: [[1_000_000_000_000_000n]] }])).toThrow(GalatTulisXlsx);
+    expect(() => tulisXlsx([{ nama: "a", kolom: k, baris: [[-1_000_000_000_000_000n]] }])).toThrow(GalatTulisXlsx);
     expect(() => tulisXlsx([{ nama: "a", kolom: k, baris: [["100"]] }])).toThrow(GalatTulisXlsx);
-    expect(() => tulisXlsx([{ nama: "a", kolom: k, baris: [[BigInt(Number.MAX_SAFE_INTEGER)]] }])).not.toThrow();
+    const t = new TextDecoder().decode(tulisXlsx([{ nama: "a", kolom: k, baris: [[999_999_999_999_999n]] }]));
+    expect(t).toContain("<v>999999999999999</v>");
+  });
+
+  it("cuts a sheet name to 31 UTF-16 units without splitting an emoji", () => {
+    const t = new TextDecoder().decode(tulisXlsx([{ nama: "😀".repeat(20), kolom: [], baris: [] }]));
+    const nama = /<sheet name="([^"]*)"/.exec(t)![1]!;
+    expect(nama).toBe("😀".repeat(15));
+    expect(nama.length).toBe(30);
   });
 
   it("refuses a bad qty", () => {
