@@ -1,0 +1,713 @@
+// The owner's Stok opname screens (4.9, 7.6) on the fake backend: who may open them, starting a count, making a link
+// that opens on the phone page, the status of each area, approving with an area declared empty, the refusals shown
+// as the database words them, and the request keys (one per intent, kept until ok, the same key resent after a lost
+// answer, a frozen intent after an unknown outcome). Every name and number is invented.
+import { PESAN_KODE } from "@pos/kontrak";
+import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../src/App.tsx";
+import { GalatTransport } from "../src/data/adapter.ts";
+import { PenyimpanMemori } from "../src/data/katalog.ts";
+import { bacaAreaBaris, waktuBerlakuSampai } from "../src/data/opname.ts";
+import { AdapterPalsu } from "../src/data/palsu.ts";
+import { Hitung } from "../src/hal/Hitung.tsx";
+import { useNiat } from "../src/komponen/niat.ts";
+import { PenyediaApp } from "../src/konteks.tsx";
+import { CV, SEKARANG, TOKO2, satuanDari } from "./bantu.ts";
+
+type U = ReturnType<typeof userEvent.setup>;
+const HPL = "HPL Putih Doff 0,8mm";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// the screen shows link states against the device clock: that clock is the fake backend's
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(SEKARANG);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+const nonaktif = (e: HTMLElement) => e.matches(":disabled");
+
+async function siap(email: string, jalur: string, a?: AdapterPalsu) {
+  const ad = a ?? new AdapterPalsu({ sekarang: () => SEKARANG });
+  if (!a) await ad.masuk(email, "sandi123");
+  render(
+    <MemoryRouter initialEntries={[jalur]}>
+      <PenyediaApp adapter={ad} penyimpan={new PenyimpanMemori()} projek="uji"><App /></PenyediaApp>
+    </MemoryRouter>,
+  );
+  return ad;
+}
+
+/** The owner's list screen, a count of two areas started through the form. */
+async function mulai(u: U, judul = "Opname akhir tahun contoh", opsi: { jenis?: "stok" | "awal"; lengkap?: boolean } = {}) {
+  await screen.findByRole("heading", { name: "Stok opname" });
+  await u.click(screen.getByRole("button", { name: "Mulai opname" }));
+  if (opsi.jenis) await u.selectOptions(screen.getByLabelText("Jenis opname"), opsi.jenis);
+  await u.type(screen.getByLabelText("Judul opname"), judul);
+  await u.type(screen.getByLabelText("Daftar area"), "Gudang\nToko");
+  if (opsi.lengkap) await u.click(screen.getByLabelText("Hitungan lengkap"));
+  await u.click(screen.getByRole("button", { name: "Mulai" }));
+}
+
+async function buatTautan(u: U, nama: string, area: string[], opsi: { ulang?: boolean } = {}) {
+  await u.type(await screen.findByLabelText("Nama penghitung"), nama);
+  for (const a of area) await u.click(screen.getByLabelText(`Area ${a}`));
+  if (opsi.ulang) await u.click(screen.getByLabelText("Hitung ulang"));
+  await u.click(screen.getByRole("button", { name: "Buat tautan" }));
+}
+
+/** The link as the owner's screen shows it. */
+const urlTampil = async (nama: string) => (await screen.findByLabelText(`Tautan ${nama}`) as HTMLInputElement).value;
+
+/** The counter's phone: the link opened on the page /hitung, the given quantities typed, sent. */
+async function hitungDiPonsel(a: AdapterPalsu, url: string, isi: Record<string, string>, kirim = true) {
+  const u = userEvent.setup();
+  const r = render(<MemoryRouter initialEntries={[`/hitung${new URL(url).hash}`]}><Hitung adapter={a} /></MemoryRouter>);
+  await screen.findByRole("heading", { name: "Opname akhir tahun contoh" });
+  for (const [nama, q] of Object.entries(isi)) await u.type(await screen.findByLabelText(`Jumlah ${nama}`), q);
+  if (kirim) {
+    await u.click(screen.getByRole("button", { name: /Periksa dan kirim/ }));
+    await u.click(await screen.findByRole("button", { name: /Kirim hitungan/ }));
+    await screen.findByRole("heading", { name: "Hitungan terkirim" });
+  }
+  r.unmount();
+}
+
+/** The count's page again (a fresh mount reads the database). */
+async function bukaLagiOwner(a: AdapterPalsu, judul = "Opname akhir tahun contoh") {
+  cleanup();
+  const id = (await a.daftarOpname(CV, 10, 0)).find((o) => o.judul === judul)!.stokOpnameId;
+  await siap("", `/opname/${id}`, a);
+  await screen.findByTestId("status-opname");
+  return id;
+}
+
+const stokHpl = async (a: AdapterPalsu) => Number((await satuanDari(a, CV, "HPL-0001")).stokDasar);
+const aksiLog = (a: AdapterPalsu, aksi: string) => a.log.filter((l) => l.aksi === aksi);
+
+describe("who may open the stock-count screens", () => {
+  it.each(["kasir@contoh.test", "senior@contoh.test", "konsultan@contoh.test"])("%s sees no menu entry and no page, and nothing is read", async (email) => {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk(email, "sandi123");
+    const baca = vi.spyOn(a, "daftarOpname");
+    await siap(email, "/opname", a);
+    expect(await screen.findByText("Halaman stok opname hanya untuk pemilik.")).toBeTruthy();
+    expect(within(screen.getByRole("navigation")).queryByRole("link", { name: "Stok opname" })).toBeNull();
+    expect(baca).not.toHaveBeenCalled();
+    expect(a.log).toHaveLength(0);
+  });
+
+  it("a kasir who opens a count by its address is refused as well", async () => {
+    await siap("kasir@contoh.test", "/opname/0c0f0000-0000-4000-8000-7c0000000001");
+    expect(await screen.findByText("Halaman stok opname hanya untuk pemilik.")).toBeTruthy();
+  });
+
+  it("the owner sees the menu entry and an empty list", async () => {
+    await siap("pemilik@contoh.test", "/opname");
+    expect(await screen.findByText("Belum ada stok opname")).toBeTruthy();
+    expect(within(screen.getByRole("navigation")).getByRole("link", { name: "Stok opname" })).toBeTruthy();
+  });
+
+  it("the read itself is refused for a role that is not the owner (the screen is no authority)", async () => {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk("senior@contoh.test", "sandi123");
+    await expect(a.daftarOpname(CV, 10, 0)).rejects.toMatchObject({ status: 403 });
+    await expect(a.aksiSekali("mulai_opname", CV, crypto.randomUUID(), { versi: 1, jenis: "stok", area: ["A"], judul: "X" })).resolves.toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH" });
+  });
+});
+
+describe("starting a count", () => {
+  it("starts a count of two areas under one key and opens its page; a second start is refused as the database words it", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/opname");
+    await mulai(u);
+    expect(await screen.findByRole("heading", { name: "Opname akhir tahun contoh" })).toBeTruthy();
+    expect(screen.getByTestId("status-opname").textContent).toBe("Dibuka");
+    const l = aksiLog(a, "mulai_opname");
+    expect(l).toHaveLength(1);
+    expect(l[0]!.kunci).toMatch(UUID);
+    expect(l[0]!.muatan).toEqual({ versi: 1, jenis: "stok", lengkap: false, area: ["Gudang", "Toko"], judul: "Opname akhir tahun contoh", catatan: null });
+    expect(screen.getByTestId("status-area-Gudang").textContent).toBe("Belum dihitung");
+    expect(screen.getByTestId("status-area-Toko").textContent).toBe("Belum dihitung");
+
+    await u.click(screen.getByRole("link", { name: "Daftar opname" }));
+    expect(await screen.findByRole("table", { name: "Daftar stok opname" })).toBeTruthy();
+    await mulai(u, "Opname kedua contoh");
+    const tolak = await screen.findByRole("alert");
+    expect(within(tolak).getByText(PESAN_KODE.OPNAME_MASIH_TERBUKA!)).toBeTruthy();
+    expect(within(tolak).getByText("OPNAME_MASIH_TERBUKA")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Buka opname yang masih terbuka: Opname akhir tahun contoh/ })).toBeTruthy();
+    // the refusal kept the intent's key: the same request sent again is the same key (6.3: only ok is final)
+    await u.click(screen.getByRole("button", { name: "Mulai" }));
+    await screen.findByRole("alert");
+    const kunci = aksiLog(a, "mulai_opname").slice(1).map((x) => x.kunci);
+    expect(kunci).toHaveLength(2);
+    expect(kunci[0]).toBe(kunci[1]);
+    expect(kunci[0]).not.toBe(l[0]!.kunci);
+  });
+
+  it("checks the areas before sending anything", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/opname");
+    await screen.findByRole("heading", { name: "Stok opname" });
+    await u.click(screen.getByRole("button", { name: "Mulai opname" }));
+    await u.type(screen.getByLabelText("Judul opname"), "Uji area");
+    await u.type(screen.getByLabelText("Daftar area"), "Gudang\nGudang");
+    await u.click(screen.getByRole("button", { name: "Mulai" }));
+    expect(await screen.findByText("Area 2 (Gudang) dobel")).toBeTruthy();
+    expect(aksiLog(a, "mulai_opname")).toHaveLength(0);
+    expect(bacaAreaBaris("  \n").salah).toBe("Isi minimal satu area");
+    expect(bacaAreaBaris("a".repeat(41)).salah).toBe("Area 1 lebih dari 40 huruf");
+    expect(bacaAreaBaris(Array.from({ length: 51 }, (_, i) => `A${i}`).join("\n")).salah).toBe("Area maksimal 50");
+  });
+
+  it("an opening count is refused while the store has stock, and starts once it has none", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    await siap("", "/opname", a);
+    await mulai(u, "Hitung awal contoh", { jenis: "awal" });
+    expect(await screen.findByText(PESAN_KODE.OPNAME_AWAL_ADA_STOK!)).toBeTruthy();
+    a.kosongkanStok(CV);
+    await u.click(screen.getByRole("button", { name: "Mulai" }));
+    expect(await screen.findByRole("heading", { name: "Hitung awal contoh" })).toBeTruthy();
+    expect(aksiLog(a, "mulai_opname").map((x) => x.muatan.jenis)).toEqual(["awal", "awal"]);
+  });
+});
+
+describe("links and the status of each area", () => {
+  it("makes a link, opens it on the phone page, and the area status follows: belum, sedang, sudah dihitung", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/opname");
+    await mulai(u);
+    await screen.findByTestId("status-opname");
+    await buatTautan(u, "Pak Contoh", ["Gudang"]);
+    const url = await urlTampil("Pak Contoh");
+    expect(url).toMatch(/\/hitung#k=[A-Za-z0-9_-]{43}$/);
+    expect(screen.getByRole("link", { name: "Kirim lewat WhatsApp" }).getAttribute("href")).toContain(encodeURIComponent(url));
+    // the request carried no code or hash of its own: the function makes them
+    const l = aksiLog(a, "buat_tautan_hitung");
+    expect(l).toHaveLength(1);
+    expect(l[0]!.kunci).toMatch(UUID);
+    expect(l[0]!.muatan).toMatchObject({ nama_penghitung: "Pak Contoh", area: ["Gudang"], hitung_ulang: false, ikat_ponsel: false, berlaku_sampai: null });
+    expect(JSON.stringify(l[0]!.muatan)).not.toContain(url.split("#k=")[1]!);
+    expect(screen.getByTestId("status-tautan-Pak Contoh").textContent).toBe("Berlaku");
+
+    // the phone opens the link and has not sent yet
+    cleanup();
+    await hitungDiPonsel(a, url, {}, false);
+    const id = await bukaLagiOwner(a);
+    expect(screen.getByTestId("status-area-Gudang").textContent).toBe("Sedang dihitung");
+    expect(screen.getByTestId("status-area-Toko").textContent).toBe("Belum dihitung");
+    expect(screen.getByTestId("status-tautan-Pak Contoh").textContent).toBe("Berlaku");
+
+    // the counter sends 4 sheets in Gudang
+    cleanup();
+    await hitungDiPonsel(a, url, { [HPL]: "4" });
+    await bukaLagiOwner(a);
+    expect(screen.getByTestId("status-area-Gudang").textContent).toBe("Sudah dihitung");
+    expect(screen.getByTestId("status-area-Toko").textContent).toBe("Belum dihitung");
+    expect(screen.getByTestId("status-tautan-Pak Contoh").textContent).toBe("Sudah dikirim");
+    const tabel = await screen.findByRole("table", { name: "Hasil hitungan per barang" });
+    const baris = within(tabel).getByText("HPL-0001").closest("tr")!;
+    expect(within(baris).getByText("Gudang")).toBeTruthy();
+    expect(within(baris).getByText("Pak Contoh")).toBeTruthy();
+    expect(baris.textContent).toContain("4");      // counted
+    expect(baris.textContent).toContain("40");     // the system quantity at the time
+    expect(baris.textContent).toContain("-36");    // the difference
+    expect(id).toBeTruthy();
+    // a sent link cannot be opened again
+    cleanup();
+    const u2 = userEvent.setup();
+    void u2;
+    render(<MemoryRouter initialEntries={[`/hitung${new URL(url).hash}`]}><Hitung adapter={a} /></MemoryRouter>);
+    expect(await screen.findByText(PESAN_KODE.TAUTAN_SUDAH_DIPAKAI!)).toBeTruthy();
+  });
+
+  it("an area on another live link is refused as the database words it; a recount link may take it", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/opname");
+    await mulai(u);
+    await buatTautan(u, "Pak Contoh", ["Gudang"]);
+    await urlTampil("Pak Contoh");
+    await buatTautan(u, "Bu Kedua", ["Gudang", "Toko"]);
+    const tolak = await screen.findByRole("alert");
+    expect(within(tolak).getByText(PESAN_KODE.TAUTAN_AREA_BENTROK!)).toBeTruthy();
+    expect(screen.getByText(/Area Gudang ada di tautan Pak Contoh/)).toBeTruthy();
+    await u.click(screen.getByLabelText("Hitung ulang"));
+    await u.click(screen.getByRole("button", { name: "Buat tautan" }));
+    await urlTampil("Bu Kedua");
+    expect(aksiLog(a, "buat_tautan_hitung")).toHaveLength(3);
+  });
+
+  it("a recount link is made from the area's own button", async () => {
+    const u = userEvent.setup();
+    await siap("pemilik@contoh.test", "/opname");
+    await mulai(u);
+    await u.click(await screen.findByRole("button", { name: "Hitung ulang area Toko" }));
+    expect((screen.getByLabelText("Hitung ulang") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Area Toko") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Area Gudang") as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("withdraws a sent link after a confirmation: its rows stop counting and the area is open again", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/opname");
+    await mulai(u);
+    await buatTautan(u, "Pak Contoh", ["Gudang"]);
+    const url = await urlTampil("Pak Contoh");
+    cleanup();
+    await hitungDiPonsel(a, url, { [HPL]: "4" });
+    await bukaLagiOwner(a);
+    expect(screen.getByTestId("status-area-Gudang").textContent).toBe("Sudah dihitung");
+    await u.click(screen.getByRole("button", { name: "Tarik tautan Pak Contoh" }));
+    const d = await screen.findByRole("dialog", { name: "Tarik tautan?" });
+    expect(within(d).getByText(/tidak ikut dihitung/)).toBeTruthy();
+    expect(aksiLog(a, "tarik_tautan_hitung")).toHaveLength(0);       // nothing is sent before the confirmation
+    await u.click(within(d).getByRole("button", { name: "Tarik tautan" }));
+    await waitFor(() => expect(screen.getByTestId("status-tautan-Pak Contoh").textContent).toBe("Ditarik"));
+    expect(screen.getByTestId("status-area-Gudang").textContent).toBe("Belum dihitung");
+    const baris = within(await screen.findByRole("table", { name: "Hasil hitungan per barang" })).getByText("HPL-0001").closest("tr")!;
+    expect(baris.textContent).toContain("ditarik");
+    expect(aksiLog(a, "tarik_tautan_hitung")).toHaveLength(1);
+  });
+
+  it("builds the instant of the 'Berlaku sampai' box from WIB time, and refuses what is not a time", () => {
+    expect(waktuBerlakuSampai("", SEKARANG)).toBeNull();
+    expect(waktuBerlakuSampai("15:30", SEKARANG)).toBe("2026-12-07T08:30:00.000Z");
+    expect(waktuBerlakuSampai("25:00", SEKARANG)).toBe("salah");
+    expect(waktuBerlakuSampai("3pm", SEKARANG)).toBe("salah");
+  });
+});
+
+/** A count with Gudang counted (4 sheets of HPL-0001) and closed; Toko not counted. */
+async function sampaiDitutup(u: U, opsi: { jenis?: "stok" | "awal"; lengkap?: boolean } = {}, a0?: AdapterPalsu) {
+  const a = await siap("pemilik@contoh.test", "/opname", a0);
+  await mulai(u, "Opname akhir tahun contoh", opsi);
+  await screen.findByTestId("status-opname");
+  await buatTautan(u, "Pak Contoh", ["Gudang"]);
+  const url = await urlTampil("Pak Contoh");
+  cleanup();
+  await hitungDiPonsel(a, url, { [HPL]: "4" });
+  await bukaLagiOwner(a);
+  await u.click(screen.getByRole("button", { name: "Tutup penghitungan" }));
+  const d = await screen.findByRole("dialog", { name: "Tutup penghitungan?" });
+  expect(aksiLog(a, "tutup_hitung_opname")).toHaveLength(0);
+  await u.click(within(d).getByRole("button", { name: "Tutup penghitungan" }));
+  await screen.findByRole("region", { name: "Persetujuan opname" });
+  expect(screen.getByTestId("status-opname").textContent).toBe("Ditutup");
+  return a;
+}
+
+describe("approving", () => {
+  it("is refused while an area is neither counted nor declared empty, and goes through once it is declared (decision 247)", async () => {
+    const u = userEvent.setup();
+    const a = await sampaiDitutup(u);
+    expect(await stokHpl(a)).toBe(40);
+    await u.click(screen.getByRole("button", { name: "Setujui opname" }));
+    const d = await screen.findByRole("dialog", { name: "Setujui opname?" });
+    await u.click(within(d).getByRole("button", { name: "Setujui" }));
+    const tolak = await screen.findByRole("alert");
+    expect(within(tolak).getByText(PESAN_KODE.OPNAME_AREA_BELUM_DIHITUNG!)).toBeTruthy();
+    expect(within(tolak).getByText("OPNAME_AREA_BELUM_DIHITUNG")).toBeTruthy();
+    expect(screen.getByText("Area yang belum dihitung: Toko.")).toBeTruthy();
+    expect(await stokHpl(a)).toBe(40);                                  // a refusal moved nothing
+    expect(screen.getByTestId("status-opname").textContent).toBe("Ditutup");
+
+    await u.click(screen.getByLabelText("Area kosong Toko"));
+    await u.click(screen.getByRole("button", { name: "Setujui opname" }));
+    const d2 = await screen.findByRole("dialog", { name: "Setujui opname?" });
+    expect(within(d2).getByText("Area kosong: Toko.")).toBeTruthy();
+    await u.click(within(d2).getByRole("button", { name: "Setujui" }));
+    const hasil = await screen.findByRole("region", { name: "Hasil persetujuan" });
+    expect(within(hasil).getByText(/disetujui: 1 barang dihitung, 1 berbeda/)).toBeTruthy();
+    expect(within(hasil).getByText("Area kosong: Toko.")).toBeTruthy();
+    expect(screen.getByTestId("status-opname").textContent).toBe("Disetujui");
+    expect(await stokHpl(a)).toBe(4);                                   // the stock is what was counted, written by the database
+    const kiriman = aksiLog(a, "setujui_opname");
+    expect(kiriman).toHaveLength(2);
+    expect(kiriman[0]!.muatan.area_kosong).toEqual([]);
+    expect(kiriman[1]!.muatan.area_kosong).toEqual(["Toko"]);
+    expect(kiriman[0]!.kunci).toBe(kiriman[1]!.kunci);                  // the refusal kept the intent's key; ok ends it
+    expect(kiriman[1]!.muatan).toMatchObject({ versi: 1, tidak_dihitung: [], catatan: null });
+  });
+
+  it("shows the database's warnings as it words them, with the items", async () => {
+    const u = userEvent.setup();
+    const a = await sampaiDitutup(u);
+    const hpl = await satuanDari(a, CV, "HPL-0001");
+    a.opname.peringatanSetujui = [{ kode: "PEMBALIKAN_SETELAH_HITUNG", rincian: { barang: [{ barang_id: hpl.barangId, kode: "HPL-0001" }] } }];
+    await u.click(screen.getByLabelText("Area kosong Toko"));
+    await u.click(screen.getByRole("button", { name: "Setujui opname" }));
+    await u.click(within(await screen.findByRole("dialog", { name: "Setujui opname?" })).getByRole("button", { name: "Setujui" }));
+    const peringatan = await screen.findByRole("list", { name: "Peringatan" });
+    expect(within(peringatan).getByText(`${PESAN_KODE.PEMBALIKAN_SETELAH_HITUNG}: HPL-0001`, { exact: false })).toBeTruthy();
+    expect(within(peringatan).getByText("(PEMBALIKAN_SETELAH_HITUNG)")).toBeTruthy();
+  });
+
+  it("flags in the review what the view flags", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    await sampaiDitutup(u, {}, a);
+    cleanup();
+    const hpl = await satuanDari(a, CV, "HPL-0001");
+    a.opname.tandaTinjau.set(hpl.barangId, { dicatatSetelahHitung: true, terjualDiAntara: "2" });
+    await bukaLagiOwner(a);
+    const baris = within(await screen.findByRole("table", { name: "Hasil hitungan per barang" })).getByText("HPL-0001").closest("tr")!;
+    expect(within(baris).getByText("Ada penjualan di antara waktu hitung (2)")).toBeTruthy();
+    expect(within(baris).getByText(/dicatat setelah dihitung/)).toBeTruthy();
+  });
+
+  it("a full count lists the items with stock that nobody counted: refused until each is answered nol", async () => {
+    const u = userEvent.setup();
+    const a = await sampaiDitutup(u, { lengkap: true });
+    expect(screen.getByText(/Setujui setelah toko tutup/)).toBeTruthy();
+    await u.click(screen.getByLabelText("Area kosong Toko"));
+    await u.click(screen.getByRole("button", { name: "Setujui opname" }));
+    await u.click(within(await screen.findByRole("dialog", { name: "Setujui opname?" })).getByRole("button", { name: "Setujui" }));
+    const tolak = await screen.findByRole("alert");
+    expect(within(tolak).getByText(PESAN_KODE.OPNAME_BELUM_LENGKAP!)).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Barang belum dihitung" })).getByText(/PLY-0009/)).toBeTruthy();
+    expect(await stokHpl(a)).toBe(40);
+    await u.click(screen.getByRole("button", { name: "Anggap semua nol" }));
+    await u.click(screen.getByRole("button", { name: "Setujui opname" }));
+    const d = await screen.findByRole("dialog", { name: "Setujui opname?" });
+    expect(within(d).getByText(/dianggap nol/)).toBeTruthy();
+    await u.click(within(d).getByRole("button", { name: "Setujui" }));
+    await screen.findByRole("region", { name: "Hasil persetujuan" });
+    expect(await stokHpl(a)).toBe(4);
+    expect(Number((await satuanDari(a, CV, "PLY-0009")).stokDasar)).toBe(0);
+    const terakhir = aksiLog(a, "setujui_opname").at(-1)!.muatan.tidak_dihitung as { pilihan: string }[];
+    expect(terakhir.length).toBeGreaterThan(1);
+    expect(terakhir.every((x) => x.pilihan === "nol")).toBe(true);
+  });
+
+  it("an area that has rows of a withdrawn link cannot be declared empty: the database's refusal is shown", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    await siap("", "/opname", a);
+    await mulai(u);
+    await screen.findByTestId("status-opname");
+    await buatTautan(u, "Pak Contoh", ["Gudang"]);
+    const url1 = await urlTampil("Pak Contoh");
+    await buatTautan(u, "Bu Kedua", ["Toko"]);
+    const url2 = await urlTampil("Bu Kedua");
+    cleanup();
+    await hitungDiPonsel(a, url1, { [HPL]: "4" });
+    await hitungDiPonsel(a, url2, { [HPL]: "2" });
+    await bukaLagiOwner(a);
+    await u.click(screen.getByRole("button", { name: "Tarik tautan Bu Kedua" }));
+    await u.click(within(await screen.findByRole("dialog", { name: "Tarik tautan?" })).getByRole("button", { name: "Tarik tautan" }));
+    await waitFor(() => expect(screen.getByTestId("status-tautan-Bu Kedua").textContent).toBe("Ditarik"));
+    expect(screen.getByTestId("status-area-Toko").textContent).toBe("Belum dihitung");
+    await u.click(screen.getByRole("button", { name: "Tutup penghitungan" }));
+    await u.click(within(await screen.findByRole("dialog", { name: "Tutup penghitungan?" })).getByRole("button", { name: "Tutup penghitungan" }));
+    await screen.findByRole("region", { name: "Persetujuan opname" });
+    await u.click(screen.getByLabelText("Area kosong Toko"));
+    await u.click(screen.getByRole("button", { name: "Setujui opname" }));
+    await u.click(within(await screen.findByRole("dialog", { name: "Setujui opname?" })).getByRole("button", { name: "Setujui" }));
+    const tolak = await screen.findByRole("alert");
+    expect(within(tolak).getByText(PESAN_KODE.MUATAN_TIDAK_VALID!)).toBeTruthy();
+    expect(screen.getByText(/Area Toko pernah ada hitungannya/)).toBeTruthy();
+    expect(await stokHpl(a)).toBe(40);
+    expect(screen.getByTestId("status-opname").textContent).toBe("Ditutup");
+  });
+
+  it("an opening count is approved without moving stock", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    a.kosongkanStok(CV);
+    await sampaiDitutup(u, { jenis: "awal" }, a);
+    await u.click(screen.getByLabelText("Area kosong Toko"));
+    await u.click(screen.getByRole("button", { name: "Setujui opname" }));
+    const d = await screen.findByRole("dialog", { name: "Setujui opname?" });
+    expect(within(d).getByText(/Stok awal dimuat terpisah/)).toBeTruthy();
+    await u.click(within(d).getByRole("button", { name: "Setujui" }));
+    const hasil = await screen.findByRole("region", { name: "Hasil persetujuan" });
+    expect(within(hasil).getByRole("table", { name: "Hasil opname" }).textContent).toContain("HPL-0001");
+    expect(await stokHpl(a)).toBe(0);
+  });
+});
+
+describe("closing, reopening and cancelling", () => {
+  it("closing asks first and kills the links not yet used; reopening needs no confirmation", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/opname");
+    await mulai(u);
+    await buatTautan(u, "Pak Contoh", ["Gudang"]);
+    const url = await urlTampil("Pak Contoh");
+    await u.click(screen.getByRole("button", { name: "Tutup penghitungan" }));
+    const d = await screen.findByRole("dialog", { name: "Tutup penghitungan?" });
+    expect(within(d).getByText(/Tautan yang belum dipakai mati/)).toBeTruthy();
+    await u.click(within(d).getByRole("button", { name: "Kembali" }));
+    expect(aksiLog(a, "tutup_hitung_opname")).toHaveLength(0);
+    await u.click(screen.getByRole("button", { name: "Tutup penghitungan" }));
+    await u.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Tutup penghitungan" }));
+    await screen.findByRole("region", { name: "Persetujuan opname" });
+    // the unused link is dead for good, even once the count is open again
+    await u.click(screen.getByRole("button", { name: "Buka lagi penghitungan" }));
+    await screen.findByRole("region", { name: "Buat tautan hitung" });
+    expect(screen.getByTestId("status-opname").textContent).toBe("Dibuka");
+    expect(screen.getByTestId("status-tautan-Pak Contoh").textContent).toBe("Tidak berlaku");
+    cleanup();
+    render(<MemoryRouter initialEntries={[`/hitung${new URL(url).hash}`]}><Hitung adapter={a} /></MemoryRouter>);
+    expect(await screen.findByText(PESAN_KODE.TAUTAN_TIDAK_BERLAKU!)).toBeTruthy();
+    const l = aksiLog(a, "tutup_hitung_opname");
+    expect(l.map((x) => x.muatan.buka_lagi)).toEqual([false, true]);
+    expect(l[0]!.kunci).not.toBe(l[1]!.kunci);
+  });
+
+  it("cancelling needs a reason and changes no stock", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/opname");
+    await mulai(u);
+    await u.click(await screen.findByRole("button", { name: "Batalkan opname" }));
+    const d = await screen.findByRole("dialog", { name: "Batalkan opname?" });
+    const ya = within(d).getByRole("button", { name: "Batalkan opname" }) as HTMLButtonElement;
+    expect(ya.disabled).toBe(true);
+    await u.type(within(d).getByLabelText("Alasan pembatalan"), "Salah mulai");
+    await u.click(ya);
+    await screen.findByText("Opname ini dibatalkan. Tidak ada stok yang berubah.");
+    expect(screen.getByTestId("status-opname").textContent).toBe("Dibatalkan");
+    expect(aksiLog(a, "batalkan_opname")[0]!.muatan).toEqual({ versi: 1, stok_opname_id: expect.any(String), alasan: "Salah mulai" });
+    expect(await stokHpl(a)).toBe(40);
+    // a new count may start now
+    await u.click(screen.getByRole("link", { name: "Daftar opname" }));
+    await mulai(u, "Opname baru contoh");
+    expect(await screen.findByRole("heading", { name: "Opname baru contoh" })).toBeTruthy();
+  });
+});
+
+describe("request keys and lost answers", () => {
+  /** The answer of the first send of an action is lost after the database applied it; later sends go through. */
+  function hilangkanJawabanPertama(a: AdapterPalsu, aksi: string) {
+    const asli = a.aksiSekali.bind(a);
+    let n = 0;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      const j = await asli(ak, toko, kunci, muatan);
+      if (ak === aksi && ++n === 1) throw new GalatTransport("Failed to fetch");
+      return j;
+    });
+  }
+
+  it("a lost answer to the approval is resent with the same key and replays: stock moves once", async () => {
+    const u = userEvent.setup();
+    const a = await sampaiDitutup(u);
+    hilangkanJawabanPertama(a, "setujui_opname");
+    await u.click(screen.getByLabelText("Area kosong Toko"));
+    await u.click(screen.getByRole("button", { name: "Setujui opname" }));
+    await u.click(within(await screen.findByRole("dialog", { name: "Setujui opname?" })).getByRole("button", { name: "Setujui" }));
+    await screen.findByRole("region", { name: "Hasil persetujuan" });
+    const kiriman = aksiLog(a, "setujui_opname");
+    expect(kiriman).toHaveLength(2);
+    expect(kiriman[0]!.kunci).toBe(kiriman[1]!.kunci);
+    expect(kiriman[0]!.muatan).toEqual(kiriman[1]!.muatan);
+    expect(await stokHpl(a)).toBe(4);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("when every try fails the intent is frozen: the form cannot change, the same request goes again, and Periksa finds what the database stored", async () => {
+    const u = userEvent.setup();
+    const a = await sampaiDitutup(u);
+    // the database applies the approval but no answer ever comes back
+    const asli = a.aksiSekali.bind(a);
+    let putus = true;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak !== "setujui_opname") return asli(ak, toko, kunci, muatan);
+      const j = await asli(ak, toko, kunci, muatan);
+      if (putus) throw new GalatTransport("Failed to fetch");
+      return j;
+    });
+    await u.click(screen.getByLabelText("Area kosong Toko"));
+    await u.click(screen.getByRole("button", { name: "Setujui opname" }));
+    await u.click(within(await screen.findByRole("dialog", { name: "Setujui opname?" })).getByRole("button", { name: "Setujui" }));
+    expect(await screen.findByText(/Persetujuan belum pasti/)).toBeTruthy();
+    expect(aksiLog(a, "setujui_opname")).toHaveLength(4);              // the first try and three resends
+    expect(new Set(aksiLog(a, "setujui_opname").map((x) => x.kunci)).size).toBe(1);
+    expect(nonaktif(screen.getByLabelText("Area kosong Toko"))).toBe(true);
+    expect((screen.getByRole("button", { name: "Setujui opname" }) as HTMLButtonElement).disabled).toBe(true);
+    // Kirim ulang is the same request: the database replays it (ulangan), the stock is not moved twice
+    putus = false;
+    const kunci = aksiLog(a, "setujui_opname")[0]!.kunci;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByRole("region", { name: "Hasil persetujuan" });
+    expect(aksiLog(a, "setujui_opname").every((x) => x.kunci === kunci)).toBe(true);
+    expect(await stokHpl(a)).toBe(4);
+  });
+
+  it("Periksa applies the stored answer of a request whose answers were all lost", async () => {
+    const u = userEvent.setup();
+    const a = await sampaiDitutup(u);
+    const asli = a.aksiSekali.bind(a);
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      const j = await asli(ak, toko, kunci, muatan);
+      if (ak === "setujui_opname") throw new GalatTransport("Failed to fetch");
+      return j;
+    });
+    await u.click(screen.getByLabelText("Area kosong Toko"));
+    await u.click(screen.getByRole("button", { name: "Setujui opname" }));
+    await u.click(within(await screen.findByRole("dialog", { name: "Setujui opname?" })).getByRole("button", { name: "Setujui" }));
+    await screen.findByText(/Persetujuan belum pasti/);
+    await u.click(screen.getByRole("button", { name: "Periksa" }));
+    await screen.findByRole("region", { name: "Hasil persetujuan" });
+    expect(screen.getByTestId("status-opname").textContent).toBe("Disetujui");
+    expect(await stokHpl(a)).toBe(4);
+  });
+
+  it("Periksa says so when the request never arrived, and the same request may go again", async () => {
+    const u = userEvent.setup();
+    const a = await sampaiDitutup(u);
+    let putus = true;
+    const asli = a.aksiSekali.bind(a);
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === "setujui_opname" && putus) throw new GalatTransport("Failed to fetch");
+      return asli(ak, toko, kunci, muatan);
+    });
+    await u.click(screen.getByLabelText("Area kosong Toko"));
+    await u.click(screen.getByRole("button", { name: "Setujui opname" }));
+    await u.click(within(await screen.findByRole("dialog", { name: "Setujui opname?" })).getByRole("button", { name: "Setujui" }));
+    await screen.findByText(/Persetujuan belum pasti/);
+    await u.click(screen.getByRole("button", { name: "Periksa" }));
+    expect(await screen.findByText(/Belum tercatat di server/)).toBeTruthy();
+    putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByRole("region", { name: "Hasil persetujuan" });
+    expect(await stokHpl(a)).toBe(4);
+  });
+
+  it("a lost answer to the link maker is never a second link: the screen offers Tarik & buat ulang and makes a new one under a new key", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/opname");
+    await mulai(u);
+    await screen.findByTestId("status-opname");
+    // the function made the link; its reply is lost once
+    const asli = a.buatTautanHitung.bind(a);
+    let n = 0;
+    vi.spyOn(a, "buatTautanHitung").mockImplementation(async (m) => {
+      const h = await asli(m);
+      if (++n === 1) throw new GalatTransport("Failed to fetch");
+      return h;
+    });
+    await buatTautan(u, "Pak Contoh", ["Gudang"]);
+    expect(await screen.findByText(/Tautan untuk Pak Contoh sudah dibuat, tetapi kodenya tidak sampai/)).toBeTruthy();
+    expect(screen.queryByLabelText("Tautan Pak Contoh")).toBeNull();
+    const l = aksiLog(a, "buat_tautan_hitung");
+    expect(l).toHaveLength(2);
+    expect(l[0]!.kunci).toBe(l[1]!.kunci);
+    await u.click(screen.getByRole("button", { name: "Tarik & buat ulang" }));
+    const url = await urlTampil("Pak Contoh");
+    expect(url).toMatch(/#k=/);
+    const semua = aksiLog(a, "buat_tautan_hitung");
+    expect(semua).toHaveLength(3);
+    expect(semua[2]!.kunci).not.toBe(semua[0]!.kunci);
+    expect(aksiLog(a, "tarik_tautan_hitung")).toHaveLength(1);
+    expect(a.opname.dibuat).toHaveLength(2);
+    await waitFor(() => expect(screen.getAllByText("Ditarik")).toHaveLength(1));
+    // only the new link works on a phone
+    cleanup();
+    await hitungDiPonsel(a, url, { [HPL]: "1" });
+    cleanup();
+    render(<MemoryRouter initialEntries={[`/hitung${new URL(a.opname.dibuat[0]!.url).hash}`]}><Hitung adapter={a} /></MemoryRouter>);
+    expect(await screen.findByText(PESAN_KODE.TAUTAN_TIDAK_BERLAKU!)).toBeTruthy();
+  });
+
+  it("an unknown outcome of the link maker freezes its form; Kirim ulang resends the same request", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/opname");
+    await mulai(u);
+    await screen.findByTestId("status-opname");
+    let putus = true;
+    const asli = a.buatTautanHitung.bind(a);
+    vi.spyOn(a, "buatTautanHitung").mockImplementation(async (m) => {
+      if (putus) throw new GalatTransport("Failed to fetch");
+      return asli(m);
+    });
+    await buatTautan(u, "Pak Contoh", ["Gudang"]);
+    expect(await screen.findByText(/Pengiriman belum pasti: isian dikunci/)).toBeTruthy();
+    expect(nonaktif(screen.getByLabelText("Nama penghitung"))).toBe(true);
+    expect(a.opname.dibuat).toHaveLength(0);
+    putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await urlTampil("Pak Contoh");
+    expect(a.opname.dibuat).toHaveLength(1);
+    const l = aksiLog(a, "buat_tautan_hitung");
+    expect(new Set(l.map((x) => x.kunci)).size).toBe(1);
+  });
+
+  it("closing a count twice in a row (close, reopen, close) uses a new key each time: a key ends at ok", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/opname");
+    await mulai(u);
+    for (let i = 0; i < 2; i++) {
+      await u.click(await screen.findByRole("button", { name: "Tutup penghitungan" }));
+      await u.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Tutup penghitungan" }));
+      await u.click(await screen.findByRole("button", { name: "Buka lagi penghitungan" }));
+      await screen.findByRole("button", { name: "Tutup penghitungan" });
+    }
+    const kunci = a.log.filter((l) => l.aksi === "tutup_hitung_opname").map((l) => l.kunci);
+    expect(kunci).toHaveLength(4);
+    expect(new Set(kunci).size).toBe(4);
+  });
+
+  it("the other store never sees the count of this one", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/opname");
+    await mulai(u);
+    await screen.findByTestId("status-opname");
+    expect(await a.daftarOpname(TOKO2, 10, 0)).toHaveLength(0);
+    expect((await a.daftarOpname(CV, 10, 0))).toHaveLength(1);
+  });
+});
+
+describe("the request key of an intent (komponen/niat.ts)", () => {
+  async function pasang() {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    const r = renderHook(() => useNiat(CV), {
+      wrapper: ({ children }) => <MemoryRouter><PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji">{children}</PenyediaApp></MemoryRouter>,
+    });
+    return { a, r };
+  }
+  const m = (judul: string) => ({ versi: 1, jenis: "stok", lengkap: false, area: ["Gudang"], judul, catatan: null });
+
+  it("a frozen intent sends what it sent before, whatever the caller passes now", async () => {
+    const { a, r } = await pasang();
+    let putus = true;
+    const asli = a.aksiSekali.bind(a);
+    const spy = vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (putus) throw new GalatTransport("Failed to fetch");
+      return asli(ak, toko, kunci, muatan);
+    });
+    expect((await act(() => r.result.current.tulis("mulai", "mulai_opname", m("Pertama")))).jenis).toBe("periksa");
+    expect(r.result.current.tidakPasti("mulai")).toBe(true);
+    putus = false;
+    const h = await act(() => r.result.current.tulis("mulai", "mulai_opname", m("Diubah")));
+    expect(h.jenis).toBe("ok");
+    const kirim = spy.mock.calls.filter((c) => c[0] === "mulai_opname");
+    expect(kirim).toHaveLength(5);                                        // the first try, three resends, then the caller's second call
+    expect(new Set(kirim.map((c) => c[2])).size).toBe(1);
+    expect(kirim.every((c) => c[3].judul === "Pertama")).toBe(true);
+  });
+
+  it("a refused intent keeps its key but may change its payload; ok ends the key", async () => {
+    const { a, r } = await pasang();
+    const sebelum = await act(() => r.result.current.tulis("mulai", "mulai_opname", { ...m("A"), area: [] }));
+    expect(sebelum.jenis).toBe("tolak");                                  // MUATAN_TIDAK_VALID, answered locally: never left the device
+    const tolak = await act(() => r.result.current.tulis("mulai", "mulai_opname", { ...m("B"), jenis: "awal" }));
+    expect(tolak.jenis).toBe("tolak");                                    // OPNAME_AWAL_ADA_STOK from the database
+    const ok = await act(() => r.result.current.tulis("mulai", "mulai_opname", m("C")));
+    expect(ok.jenis).toBe("ok");
+    const kunci = r.result.current.tertahan("mulai")!.kunci;
+    expect(a.log.filter((l) => l.aksi === "mulai_opname").map((x) => x.kunci)).toEqual([kunci, kunci]);
+    r.result.current.selesai("mulai");
+    expect(r.result.current.tertahan("mulai")).toBeNull();
+  });
+});

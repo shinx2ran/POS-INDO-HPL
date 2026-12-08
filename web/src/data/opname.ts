@@ -1,0 +1,255 @@
+// The stock-count screens' data (spec 4.9, 7.6, 8.2 DaftarOpname / TinjauOpname / TautanOpname): the shapes the
+// adapter returns, the mapping of the SQL Connect rows, the payloads, the one call that is not an action
+// (the signed-in function buatTautanHitung) with the device rules of 6.3 around it, and the small rules the
+// screens share (the status of an area, the status of a link). The database decides every rule; the checks
+// here only keep a malformed payload from leaving the device.
+import { type DataBuatTautanHitung, type Jawaban, normalUuid, PESAN_KODE, type StatusOpname } from "@pos/kontrak";
+import { type Adapter, GalatTransport } from "./adapter.ts";
+import type { OpsiKirim } from "./kirim.ts";
+
+// ---- what the reads return ----
+
+/** DaftarOpname (VStokOpname): one count. `area` is the list the view carries as JSON text. */
+export interface OpnameRingkas {
+  stokOpnameId: string;
+  jenis: "stok" | "awal";
+  lengkap: boolean;
+  area: string[];
+  judul: string;
+  catatan: string | null;
+  tanggal: string;
+  dimulaiPada: string;
+  dimulaiOleh: string;
+  status: StatusOpname;
+  selesaiPada: string | null;
+  jumlahTautan: number;
+  jumlahBaris: number;
+}
+
+/** `VTinjauOpname.status_area` (decision 247): the same on every row of a count. */
+export interface StatusAreaBaris {
+  area: string;
+  status: "dihitung" | "belum";
+}
+
+/** TinjauOpname (VTinjauOpname): one item of the review before approval. Quantities are text with up to 3 decimals. */
+export interface BarisTinjau {
+  barangId: string;
+  kode: string;
+  nama: string;
+  /** null: the item has no effective row (uncounted with stock, or rows of withdrawn links only) */
+  qtyHitung: string | null;
+  waktuAcuan: string | null;
+  /** null on an opening count (no comparison) and on an item with no effective row */
+  qtySistemSaatItu: string | null;
+  selisih: string | null;
+  stokSekarang: string;
+  nilaiPerkiraan: number | null;
+  /** the counted areas, joined by ", " by the view */
+  area: string | null;
+  penghitung: string | null;
+  waktuDisesuaikan: boolean;
+  tidakDihitung: boolean;
+  terjualDiAntara: string | null;
+  tidakDihitungUlang: string | null;
+  dariTautanDitarik: string | null;
+  dikirimDariPonselLain: boolean;
+  dicatatSetelahHitung: boolean;
+  statusArea: StatusAreaBaris[];
+}
+
+/** TautanOpname (VTautanHitung): one link of a count. There is no code or hash here (7.6). */
+export interface TautanOpnameBaris {
+  tautanHitungId: string;
+  namaPenghitung: string;
+  area: string[];
+  hitungUlang: boolean;
+  ikatPonsel: boolean;
+  dibuatPada: string;
+  dibukaPada: string | null;
+  dipakaiPada: string | null;
+  ditarikPada: string | null;
+  kedaluwarsaPada: string;
+  jumlahBaris: number;
+  /** the `_cek_tautan` conditions on the row, at the server's now (VTautanHitung.berlaku) */
+  berlaku: boolean;
+  dikirimDariPonselLain: boolean;
+}
+
+// ---- the signed-in function buatTautanHitung (7.6) ----
+
+/** The function's request: the payload of buat_tautan_hitung without the code's hash (the function makes it). */
+export interface MasukanBuatTautan {
+  toko: string;
+  kunci: string;
+  stok_opname_id: string;
+  nama_penghitung: string;
+  area: string[];
+  hitung_ulang: boolean;
+  ikat_ponsel: boolean;
+  /** an ISO instant, or null for the end of the WIB day */
+  berlaku_sampai: string | null;
+}
+
+/** The function's reply: the link with its code only on the first ok; `kode_hilang` after a lost first answer. */
+export interface HasilBuatTautan {
+  jawaban: Jawaban<DataBuatTautanHitung>;
+  tautan?: string;
+  tautan_hitung_id?: string;
+  kode_hilang?: true;
+}
+
+export type HasilKirimBuat =
+  | { jenis: "hasil"; hasil: HasilBuatTautan }
+  /** every try failed: the outcome is unknown; the same key is sent again by the screen */
+  | { jenis: "periksa"; galat: string }
+  /** the function refused the request before it reached the database: nothing was made */
+  | { jenis: "ditolak"; jawaban: Jawaban }
+  | { jenis: "masuk_ulang" };
+
+const JEDA_BAWAAN = [1000, 2000, 4000] as const;
+const tidurBawaan = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** HttpsError codes that mean the request never reached the database (the function checked it first). */
+const KODE_TOLAK: Record<string, string> = { "invalid-argument": "MUATAN_TIDAK_VALID", "failed-precondition": "GALAT_SISTEM" };
+
+/**
+ * 6.3 around the function call: the SAME key and payload are sent again after 1 s, 2 s and 4 s (each plus
+ * 0-500 ms) when the outcome is unknown. A resend after a lost first answer gets `kode_hilang` (the function's
+ * rule, 7.6), never a second link.
+ */
+export async function kirimBuatTautan(adapter: Adapter, m: MasukanBuatTautan, opsi: OpsiKirim = {}): Promise<HasilKirimBuat> {
+  const jeda = opsi.jeda ?? JEDA_BAWAAN;
+  const acak = opsi.acak ?? Math.random;
+  const tidur = opsi.tidur ?? tidurBawaan;
+  let galatTerakhir = "";
+  for (let percobaan = 0; percobaan <= jeda.length; percobaan++) {
+    if (percobaan > 0) await tidur(jeda[percobaan - 1]! + Math.floor(acak() * 500));
+    try {
+      return { jenis: "hasil", hasil: await adapter.buatTautanHitung(m) };
+    } catch (e) {
+      if (e instanceof GalatTransport) {
+        if (e.perluMasukUlang) return { jenis: "masuk_ulang" };
+        const kode = KODE_TOLAK[e.kode];
+        if (kode) {
+          return { jenis: "ditolak", jawaban: { ok: false, kode, pesan: PESAN_KODE[kode] ?? kode, aksi: "buat_tautan_hitung", kunci: m.kunci,
+            ulangan: false, ref_galat: null, data: null, rincian: null, peringatan: [] } };
+        }
+      }
+      galatTerakhir = e instanceof Error ? e.message : String(e);
+    }
+  }
+  return { jenis: "periksa", galat: galatTerakhir };
+}
+
+// ---- mapping of the SQL Connect rows (camelCase, ids as 32 hex characters) ----
+
+type R = Record<string, unknown>;
+const u = (v: unknown): string => String(normalUuid(v));
+const s = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
+const n = (v: unknown): number => (v === null || v === undefined ? 0 : typeof v === "string" ? Number(v) : (v as number));
+
+/** A JSON list that arrives as text (the views' `area`) or already parsed. */
+export function daftarTeks(v: unknown): string[] {
+  let x: unknown = v;
+  if (typeof x === "string") {
+    try { x = JSON.parse(x); } catch { return []; }
+  }
+  return Array.isArray(x) ? x.map(String) : [];
+}
+
+function statusArea(v: unknown): StatusAreaBaris[] {
+  let x: unknown = v;
+  if (typeof x === "string") {
+    try { x = JSON.parse(x); } catch { return []; }
+  }
+  if (!Array.isArray(x)) return [];
+  return x.map((e: R) => ({ area: String(e.area ?? ""), status: e.status === "dihitung" ? "dihitung" : "belum" }));
+}
+
+export const petaOpname = {
+  ringkas: (r: R): OpnameRingkas => ({
+    stokOpnameId: u(r.stokOpnameId), jenis: r.jenis === "awal" ? "awal" : "stok", lengkap: r.lengkap === true, area: daftarTeks(r.area),
+    judul: String(r.judul ?? ""), catatan: s(r.catatan), tanggal: String(r.tanggal ?? ""), dimulaiPada: String(r.dimulaiPada ?? ""),
+    dimulaiOleh: String(r.dimulaiOleh ?? ""), status: (["dibuka", "ditutup", "disetujui", "dibatalkan"].includes(String(r.status)) ? r.status : "dibuka") as StatusOpname,
+    selesaiPada: s(r.selesaiPada), jumlahTautan: n(r.jumlahTautan), jumlahBaris: n(r.jumlahBaris),
+  }),
+  tinjau: (r: R): BarisTinjau => ({
+    barangId: u(r.barangId), kode: String(r.kode ?? ""), nama: String(r.nama ?? ""), qtyHitung: s(r.qtyHitung), waktuAcuan: s(r.waktuAcuan),
+    qtySistemSaatItu: s(r.qtySistemSaatItu), selisih: s(r.selisih), stokSekarang: String(r.stokSekarang ?? "0"),
+    nilaiPerkiraan: r.nilaiPerkiraan === null || r.nilaiPerkiraan === undefined ? null : n(r.nilaiPerkiraan), area: s(r.area), penghitung: s(r.penghitung),
+    waktuDisesuaikan: r.waktuDisesuaikan === true, tidakDihitung: r.tidakDihitung === true, terjualDiAntara: s(r.terjualDiAntara),
+    tidakDihitungUlang: s(r.tidakDihitungUlang), dariTautanDitarik: s(r.dariTautanDitarik), dikirimDariPonselLain: r.dikirimDariPonselLain === true,
+    dicatatSetelahHitung: r.dicatatSetelahHitung === true, statusArea: statusArea(r.statusArea),
+  }),
+  tautan: (r: R): TautanOpnameBaris => ({
+    tautanHitungId: u(r.tautanHitungId), namaPenghitung: String(r.namaPenghitung ?? ""), area: daftarTeks(r.area), hitungUlang: r.hitungUlang === true,
+    ikatPonsel: r.ikatPonsel === true, dibuatPada: String(r.dibuatPada ?? ""), dibukaPada: s(r.dibukaPada), dipakaiPada: s(r.dipakaiPada),
+    ditarikPada: s(r.ditarikPada), kedaluwarsaPada: String(r.kedaluwarsaPada ?? ""), jumlahBaris: n(r.jumlahBaris), berlaku: r.berlaku === true,
+    dikirimDariPonselLain: r.dikirimDariPonselLain === true,
+  }),
+};
+
+// ---- rules the screens share ----
+
+/** The areas of a count with their status: the review's `status_area`; a count with no row yet has none, so all `belum`. */
+export function statusAreaLengkap(area: readonly string[], tinjau: readonly BarisTinjau[]): StatusAreaBaris[] {
+  const dari = tinjau[0]?.statusArea ?? [];
+  return area.map((a) => ({ area: a, status: dari.find((x) => x.area === a)?.status ?? "belum" }));
+}
+
+export type StatusAreaTampil = "dihitung" | "sedang" | "belum";
+
+/**
+ * What the owner sees for an area: `dihitung` (it has effective rows: the review says so), `sedang` (not yet, but a
+ * live link that covers it has been opened on a phone), else `belum`. "Sedang" is read from the links; the review has
+ * only dihitung / belum (decision 247).
+ */
+export function statusAreaTampil(a: StatusAreaBaris, tautan: readonly TautanOpnameBaris[]): { status: StatusAreaTampil; oleh: string[] } {
+  const hidup = tautan.filter((t) => t.berlaku && t.area.includes(a.area));
+  const dibuka = hidup.filter((t) => t.dibukaPada !== null);
+  if (a.status === "dihitung") return { status: "dihitung", oleh: [] };
+  if (dibuka.length) return { status: "sedang", oleh: dibuka.map((t) => t.namaPenghitung) };
+  return { status: "belum", oleh: hidup.map((t) => t.namaPenghitung) };
+}
+
+export const LABEL_STATUS_AREA: Record<StatusAreaTampil, string> = { dihitung: "Sudah dihitung", sedang: "Sedang dihitung", belum: "Belum dihitung" };
+
+export type StatusTautan = "ditarik" | "dikirim" | "berlaku" | "kedaluwarsa" | "mati";
+
+/** A link's state for the table: withdrawn, sent, still able to be used, expired by the clock, or dead for another reason. */
+export function statusTautan(t: TautanOpnameBaris, sekarang: Date): StatusTautan {
+  if (t.ditarikPada) return "ditarik";
+  if (t.dipakaiPada) return "dikirim";
+  if (t.berlaku) return "berlaku";
+  return Date.parse(t.kedaluwarsaPada) <= sekarang.getTime() ? "kedaluwarsa" : "mati";
+}
+
+export const LABEL_STATUS_TAUTAN: Record<StatusTautan, string> = {
+  ditarik: "Ditarik", dikirim: "Sudah dikirim", berlaku: "Berlaku", kedaluwarsa: "Kedaluwarsa", mati: "Tidak berlaku",
+};
+
+/** "[a, b]" text of the review's joined area column back into names (the view joins with ", "). */
+export const pecahArea = (t: string | null): string[] => (t ? t.split(", ").map((x) => x.trim()).filter(Boolean) : []);
+
+/** The area box of the start form: one area per line, blank lines ignored; returns the names and the first problem. */
+export function bacaAreaBaris(teks: string): { area: string[]; salah: string | null } {
+  const area = teks.split(/\r?\n/).map((x) => x.trim()).filter((x) => x.length > 0);
+  if (area.length === 0) return { area, salah: "Isi minimal satu area" };
+  if (area.length > 50) return { area, salah: "Area maksimal 50" };
+  const panjang = area.findIndex((x) => x.length > 40);
+  if (panjang >= 0) return { area, salah: `Area ${panjang + 1} lebih dari 40 huruf` };
+  const ulang = area.findIndex((x, i) => area.indexOf(x) !== i);
+  if (ulang >= 0) return { area, salah: `Area ${ulang + 1} (${area[ulang]}) dobel` };
+  return { area, salah: null };
+}
+
+/** The "Berlaku sampai" box (HH:MM, WIB) as the instant of that time today (WIB); null when blank, `salah` when it is not a time. */
+export function waktuBerlakuSampai(jam: string, sekarang: Date): string | null | "salah" {
+  const t = jam.trim();
+  if (!t) return null;
+  const m = /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(t);
+  if (!m) return "salah";
+  const hari = new Date(sekarang.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
+  return new Date(`${hari}T${m[1]}:${m[2]}:00+07:00`).toISOString();
+}

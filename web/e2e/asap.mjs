@@ -3,7 +3,7 @@
 // nota (senior PIN at the counter, NOTA PENGGANTI) -> a faktur tempo sale (NOTA (FAKTUR PAJAK)) -> Bayar tempo
 // (KWITANSI) -> Daftar cetak (a tablet's kwitansi request, printed through kontrak's mapper) -> Ditahan
 // (Tahan, Lanjutkan) -> Persetujuan (a waiting request decided with a PIN) -> [rev 3.8] the owner's purchase with
-// PPN -> Utang supplier paid off -> [8.4] Laporan > Penjualan (table, Excel) -> the count-link phone page at /hitung#k=... without a sign-in. Invented data only.
+// PPN -> Utang supplier paid off -> [8.4] Laporan > Penjualan (table, Excel) -> [4.9] Stok opname (start, link, count from the phone page, approve) -> the count-link phone page at /hitung#k=... without a sign-in. Invented data only.
 // Run with `npm run uji:web` (builds first). Chromium comes from the global Playwright install.
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -235,6 +235,38 @@ try {
   await page.getByRole("button", { name: "Muat", exact: true }).click();
   await page.getByRole("table", { name: "Laporan stok opname" }).getByText("Opname contoh gudang").waitFor();
   ok("Laporan > Pembelian and Opname: the rows and totals shown");
+
+  // [4.9] Stok opname: the owner starts a count and makes a link; the counter's phone page (the same app, the fake keeps
+  // its state in memory, so the link is opened by a client-side move to /hitung) sends a count; the area turns "Sudah
+  // dihitung"; counting is closed and the count approved with the other area declared empty
+  await page.getByRole("link", { name: "Stok opname" }).click();
+  await page.getByRole("button", { name: "Mulai opname" }).click();
+  await page.getByLabel("Judul opname").fill("Opname uji asap");
+  await page.getByLabel("Daftar area").fill("Gudang\nToko");
+  await page.getByRole("button", { name: "Mulai", exact: true }).click();
+  await page.getByRole("heading", { name: "Opname uji asap" }).waitFor();
+  const idOpname = page.url().split("/opname/")[1];
+  await page.getByLabel("Nama penghitung").fill("Pak Uji");
+  await page.getByLabel("Area Gudang", { exact: true }).check();
+  await page.getByRole("button", { name: "Buat tautan" }).click();
+  const tautanHitung = await page.getByLabel("Tautan Pak Uji", { exact: true }).inputValue();
+  if (!/\/hitung#k=[A-Za-z0-9_-]{43}$/.test(tautanHitung)) throw new Error(`count link ${tautanHitung}`);
+  const gerak = (jalan) => page.evaluate((j) => { history.pushState({}, "", j); dispatchEvent(new PopStateEvent("popstate")); }, jalan);
+  await gerak(`/hitung${tautanHitung.slice(tautanHitung.indexOf("#"))}`);
+  await page.getByLabel("Jumlah HPL Putih Doff 0,8mm").fill("4");
+  await page.getByRole("button", { name: /Periksa dan kirim/ }).click();
+  await page.getByRole("button", { name: /Kirim hitungan/ }).click();
+  await page.getByRole("heading", { name: "Hitungan terkirim" }).waitFor();
+  await gerak(`/opname/${idOpname}`);
+  await page.getByText("Sudah dihitung", { exact: true }).first().waitFor();
+  if ((await page.getByTestId("status-area-Toko").textContent())?.trim() !== "Belum dihitung") throw new Error("Toko should still be belum");
+  await page.getByRole("button", { name: "Tutup penghitungan" }).click();
+  await page.getByRole("dialog", { name: "Tutup penghitungan?" }).getByRole("button", { name: "Tutup penghitungan" }).click();
+  await page.getByLabel("Area kosong Toko", { exact: true }).check();
+  await page.getByRole("button", { name: "Setujui opname" }).click();
+  await page.getByRole("dialog", { name: "Setujui opname?" }).getByRole("button", { name: "Setujui", exact: true }).click();
+  await page.getByRole("region", { name: "Hasil persetujuan" }).waitFor();
+  ok("Stok opname: a count started, a link made and sent from the phone page, Gudang counted, Toko declared empty, approved");
 
   // [rev 3 count links] the phone page, in a fresh browser context (no sign-in, no session) on a 360 px screen
   const ponsel = await browser.newContext({ viewport: { width: 360, height: 640 } });

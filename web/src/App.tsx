@@ -17,6 +17,8 @@ import { KasHarian } from "./hal/KasHarian.tsx";
 import { Kasir } from "./hal/Kasir.tsx";
 import { Masuk } from "./hal/Masuk.tsx";
 import { HalKoreksiPembelian, HalPembelianBaru } from "./hal/FormPembelian.tsx";
+import { HalOpname } from "./hal/Opname.tsx";
+import { HalOpnameDetail } from "./hal/OpnameDetail.tsx";
 import { HalOngkir, HalPembelian, HalPembelianDetail } from "./hal/Pembelian.tsx";
 import { HalPersetujuan } from "./hal/Persetujuan.tsx";
 import { Riwayat } from "./hal/Riwayat.tsx";
@@ -64,6 +66,8 @@ export function App() {
           <Route path="/pembelian/:id" element={<HalPembelianDetail />} />
           <Route path="/pembelian/:id/koreksi" element={<HalKoreksiPembelian />} />
           <Route path="/utang" element={<HalUtangSupplier />} />
+          <Route path="/opname" element={<HalOpname />} />
+          <Route path="/opname/:id" element={<HalOpnameDetail />} />
           <Route path="/laporan" element={<HalLaporan />}>
             <Route index element={<AwalLaporan />} />
             <Route path="stok" element={<LaporanStok />} />

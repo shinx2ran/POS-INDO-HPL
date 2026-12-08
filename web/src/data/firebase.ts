@@ -36,6 +36,7 @@ import { notaDariBaca } from "./cetak.ts";
 import type { FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan, FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { peta, tanpaKosong } from "./laporan-peta.ts";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
+import { type HasilBuatTautan, type MasukanBuatTautan, petaOpname } from "./opname.ts";
 import type {
   AntrianCetak,
   BarisKatalog,
@@ -501,6 +502,17 @@ export class AdapterFirebase implements Adapter {
     }));
   }
 
+  // ---- the owner's stock counts (4.9, 8.2 class pemilik) ----
+  async daftarOpname(toko: string, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("DaftarOpname", { toko, batas, lewati }), "vStokOpnames").map(petaOpname.ringkas);
+  }
+  async tinjauOpname(toko: string, opname: string) {
+    return ambilDaftar(await this.baca("TinjauOpname", { toko, opname }), "vTinjauOpnames").map(petaOpname.tinjau);
+  }
+  async tautanOpname(toko: string, opname: string) {
+    return ambilDaftar(await this.baca("TautanOpname", { toko, opname }), "vTautanHitungs").map(petaOpname.tautan);
+  }
+
   // ---- writes (7.5) ----
   async aksiSekali(aksi: string, toko: string, kunci: string, muatan: R): Promise<Jawaban> {
     const vars = { aksi, toko, kunci, muatan };
@@ -524,6 +536,15 @@ export class AdapterFirebase implements Adapter {
   async putuskanPersetujuan(m: MasukanPutusan) {
     try {
       const r = await httpsCallable<R, Jawaban<never>>(this.fungsi, "pinPos")({ metode: "putuskan", ...m });
+      return r.data;
+    } catch (e) {
+      throw keGalatTransport(e);
+    }
+  }
+  /** The signed-in link maker (7.6): the function makes the code, so the code travels only in its reply. */
+  async buatTautanHitung(m: MasukanBuatTautan): Promise<HasilBuatTautan> {
+    try {
+      const r = await httpsCallable<R, HasilBuatTautan>(this.fungsi, "buatTautanHitung")({ ...m });
       return r.data;
     } catch (e) {
       throw keGalatTransport(e);

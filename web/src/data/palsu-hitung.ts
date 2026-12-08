@@ -12,6 +12,41 @@ export const AREA_HITUNG_PALSU = ["Gudang", "Toko"] as const;
 
 interface BarisSimpan { barang_id: string; satuan_jual_id: string; qty: string; area: string }
 
+/** The envelope of an answer of the count-link function (the fake has no request log of its own). */
+export function amplopHitung(aksi: string, kunci: string, ok: boolean, kode: string, data: unknown, rincian: M | null = null,
+  peringatan: Jawaban["peringatan"] = []): Jawaban<never> {
+  return { ok, kode, pesan: PESAN_KODE[kode] ?? kode, aksi, kunci, ulangan: false, ref_galat: null, data: data as never, rincian, peringatan };
+}
+
+/**
+ * The row checks of `kirim_hitung` step 3, each bad row with its first failing check. `area` are the link's areas.
+ * An empty result means every row is good.
+ */
+export function salahBarisHitung(barang: readonly BarangPalsu[], toko: string, area: readonly string[],
+  baris: readonly { barang_id: string; satuan_jual_id: string; qty: string; area: string }[]): { indeks: number; kode: string; barang_id: string }[] {
+  const salah: { indeks: number; kode: string; barang_id: string }[] = [];
+  baris.forEach((r, i) => {
+    const b = barang.find((x) => x.id === r.barang_id && x.tokoId === toko);
+    const s = b?.satuan.find((x) => x.id === r.satuan_jual_id);
+    const q = Number(r.qty);
+    const isi = Number(s?.isi ?? 1);
+    let kode: string | null = null;
+    if (!b) kode = "BARANG_TOKO_LAIN";
+    else if (!s) kode = "SATUAN_TIDAK_VALID";
+    else if (!area.includes(r.area.trim())) kode = "BARIS_HITUNG_AREA_LAIN";
+    else if (!b.qtyPecahanBoleh && (q !== Math.trunc(q) || Math.round(q * isi * 1000) % 1000 !== 0)) kode = "QTY_HARUS_BULAT";
+    else if (Math.round(q * 10) !== q * 10 && Math.abs(q * 10 - Math.round(q * 10)) > 1e-9) kode = "QTY_PECAHAN_TIDAK_VALID";
+    if (kode) salah.push({ indeks: i + 1, kode, barang_id: r.barang_id });
+  });
+  return salah;
+}
+
+/** The links made on the owner's screen (palsu-opname.ts), opened and sent from the same phone page as the sample link. */
+export interface TautanDinamis {
+  buka(kode: string, perangkat: string): HasilBukaTautan | null;
+  kirim(m: MasukanKirimTautan): HasilKirimTautan | null;
+}
+
 export class HitungPalsu {
   readonly tautanId = id(1, "7a");
   /** the sample link's count ([rev 3.12] decision 261: the open answer carries it) */
@@ -30,6 +65,8 @@ export class HitungPalsu {
   private readonly barang: BarangPalsu[];
   private readonly sekarang: () => Date;
   private readonly jaringan: () => void;
+  /** the links made on the owner's screen; set by the fake adapter */
+  dinamis: TautanDinamis | null = null;
 
   constructor(o: { toko: string; barang: BarangPalsu[]; sekarang: () => Date; jaringan: () => void }) {
     this.toko = o.toko;
@@ -40,7 +77,7 @@ export class HitungPalsu {
 
   private amplop(aksi: string, kunci: string, ok: boolean, kode: string, data: unknown, rincian: M | null = null,
     peringatan: Jawaban["peringatan"] = []): Jawaban<never> {
-    return { ok, kode, pesan: PESAN_KODE[kode] ?? kode, aksi, kunci, ulangan: false, ref_galat: null, data: data as never, rincian, peringatan };
+    return amplopHitung(aksi, kunci, ok, kode, data, rincian, peringatan);
   }
 
   private daftar(): BarangTautanHitung[] {
@@ -54,7 +91,7 @@ export class HitungPalsu {
   async buka(kode: string, perangkat: string): Promise<HasilBukaTautan> {
     this.jaringan();
     this.pembukaan.push({ kode, perangkat });
-    if (kode !== KODE_HITUNG_PALSU) return { jawaban: this.amplop("buka_tautan_hitung", "", false, "TAUTAN_TIDAK_BERLAKU", null) };
+    if (kode !== KODE_HITUNG_PALSU) return this.dinamis?.buka(kode, perangkat) ?? { jawaban: this.amplop("buka_tautan_hitung", "", false, "TAUTAN_TIDAK_BERLAKU", null) };
     if (this.dipakai) return { jawaban: this.amplop("buka_tautan_hitung", "", false, "TAUTAN_SUDAH_DIPAKAI", null) };
     const data: DataBukaTautanHitung = {
       tautan: {
@@ -70,7 +107,7 @@ export class HitungPalsu {
     this.jaringan();
     this.kiriman.push(structuredClone(m));
     const aksi = "kirim_hitung";
-    if (m.kode !== KODE_HITUNG_PALSU) return { jawaban: this.amplop(aksi, m.kunci, false, "TAUTAN_TIDAK_BERLAKU", null) };
+    if (m.kode !== KODE_HITUNG_PALSU) return this.dinamis?.kirim(m) ?? { jawaban: this.amplop(aksi, m.kunci, false, "TAUTAN_TIDAK_BERLAKU", null) };
     const sidik = JSON.stringify([m.waktu_kirim_ponsel, m.baris]);
     // a send replays by its key (4.2): the stored answer; another key after use is TAUTAN_SUDAH_DIPAKAI
     if (this.dipakai) {
@@ -82,20 +119,7 @@ export class HitungPalsu {
     }
     if (m.baris.length > 1500) return { jawaban: this.amplop(aksi, m.kunci, false, "BARIS_HITUNG_TERLALU_BANYAK", { jumlah: m.baris.length, batas: 1500 }) };
     // the row checks of step 3, each bad row with its first failing check; the first bad row's code answers
-    const salah: { indeks: number; kode: string; barang_id: string }[] = [];
-    m.baris.forEach((r, i) => {
-      const b = this.barang.find((x) => x.id === r.barang_id && x.tokoId === this.toko);
-      const s = b?.satuan.find((x) => x.id === r.satuan_jual_id);
-      const q = Number(r.qty);
-      const isi = Number(s?.isi ?? 1);
-      let kode: string | null = null;
-      if (!b) kode = "BARANG_TOKO_LAIN";
-      else if (!s) kode = "SATUAN_TIDAK_VALID";
-      else if (!(AREA_HITUNG_PALSU as readonly string[]).includes(r.area.trim())) kode = "BARIS_HITUNG_AREA_LAIN";
-      else if (!b.qtyPecahanBoleh && (q !== Math.trunc(q) || Math.round(q * isi * 1000) % 1000 !== 0)) kode = "QTY_HARUS_BULAT";
-      else if (Math.round(q * 10) !== q * 10 && Math.abs(q * 10 - Math.round(q * 10)) > 1e-9) kode = "QTY_PECAHAN_TIDAK_VALID";
-      if (kode) salah.push({ indeks: i + 1, kode, barang_id: r.barang_id });
-    });
+    const salah = salahBarisHitung(this.barang, this.toko, AREA_HITUNG_PALSU, m.baris);
     if (salah.length > 0) {
       // a refusal binds nothing: the same key may be sent again
       return { jawaban: this.amplop(aksi, m.kunci, false, salah[0]!.kode, null, { indeks: salah[0]!.indeks, baris: salah }) };

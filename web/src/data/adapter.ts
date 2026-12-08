@@ -4,6 +4,7 @@
 // Playwright smoke test and demos). Switching the route (7.5) or the backend changes only this layer.
 import type { Jawaban } from "@pos/kontrak";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
+import type { BarisTinjau, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
 import type {
   BarisHarian,
   BarisMargin,
@@ -181,10 +182,17 @@ export interface Adapter {
   laporanOpname(toko: string, f: FilterOpname, batas: number, lewati: number): Promise<BarisOpname[]>;
   laporanOpnameBaris(toko: string, f: FilterOpnameBaris, batas: number, lewati: number): Promise<BarisOpnameBaris[]>;
   laporanOpnameNilai(toko: string, f: FilterOpnameBaris, batas: number, lewati: number): Promise<BarisOpnameNilai[]>;
+  // The owner's stock counts (4.9, 8.2 class pemilik): the counts, one count's review and its links.
+  daftarOpname(toko: string, batas: number, lewati: number): Promise<OpnameRingkas[]>;
+  tinjauOpname(toko: string, opname: string): Promise<BarisTinjau[]>;
+  tautanOpname(toko: string, opname: string): Promise<TautanOpnameBaris[]>;
   // Writes: one transport call, no retry (kirim.ts retries). Throws GalatTransport when the outcome is unknown.
   aksiSekali(aksi: string, toko: string, kunci: string, muatan: Record<string, unknown>): Promise<Jawaban>;
   /** The PIN function (pinPos): decides an approval request after checking the approver (7.4). */
   putuskanPersetujuan(m: MasukanPutusan): Promise<Jawaban<{ putusan?: { id: string; sendiri: boolean }; terkunci?: boolean; cocok?: boolean }>>;
+  /** The signed-in function buatTautanHitung (7.6): makes the code, files buat_tautan_hitung with only its hash and
+   *  returns the link once. One transport call, no retry (kirimBuatTautan resends the same key). */
+  buatTautanHitung(m: MasukanBuatTautan): Promise<HasilBuatTautan>;
   // The count-link function (tautanHitung, 7.6): the one door without a sign-in, so neither call needs a user.
   // One transport call each, no retry (the page resends with the same key). A refusal comes back as a Jawaban;
   // throws GalatTransport when the outcome is unknown, and GalatTransport(kode "resource-exhausted", "SIBUK")

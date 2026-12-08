@@ -60,6 +60,7 @@ const MENU: { ke: string; teks: string; peran?: string[]; pembelian?: boolean; l
   { ke: "/pembelian", teks: "Pembelian", pembelian: true },
   { ke: "/utang", teks: "Utang supplier", pembelian: true },
   { ke: "/supplier", teks: "Supplier", pembelian: true },
+  { ke: "/opname", teks: "Stok opname", peran: ["pemilik"] },
   { ke: "/laporan", teks: "Laporan", laporan: true },
   { ke: "/galat", teks: "Galat", peran: ["pemilik"] },
 ];

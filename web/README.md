@@ -31,7 +31,12 @@ spec 7.5, default B), `VITE_EMULATOR=1` (auth 9099, SQL Connect 9399, functions 
 - `src/hal/` – screens: Masuk, Kasir, Cetak, Riwayat, KasHarian, Tempo, Ditahan, Persetujuan, AntrianCetak,
   DaftarGalat; `Hitung` is the count-link phone page, the one route without a sign-in (spec 7.6): on the fake backend
   (`npm run web:dev -- --mode palsu`) open `/hitung#k=ContohKodeTautanHitungUntukDemoSaja01234567`.
-- `src/komponen/` – the frame, item search (packages/cari), approval dialog, printed paper, shared pieces.
+  `Opname` and `OpnameDetail` (menu "Stok opname", owner only, spec 4.9) are the stock-count screens: start a count, make and
+  withdraw count links, the status of each area, the review, approve or cancel. A link made there on the fake backend opens
+  on `/hitung` in the same app (`palsu-opname.ts`); there is no QR code (no QR library in the project): the link is shown
+  with a copy button and a WhatsApp link.
+- `src/komponen/` – the frame, item search (packages/cari), approval dialog, printed paper, shared pieces; `niat.ts` is
+  one request key per user intent (kept until ok, frozen with its payload after an unknown outcome), used by the count screens.
 
 `firebase.ts` calls the connector operations by name (`queryRef` / `mutationRef`, reads always from the server).
 The generated SDK in `web/sdk/kasir` (git-ignored, written by the emulator) is not imported.

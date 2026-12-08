@@ -1,0 +1,496 @@
+// The fake backend's stock-count part (4.9, 7.6): the in-memory twin of 0460_aksi_opname.sql and of the signed-in
+// function buatTautanHitung, so the owner's Stok opname screens can be driven and tested, and so a link made on
+// that screen opens on the phone page /hitung (palsu-hitung.ts asks this module first for a code it does not know).
+// It follows the routines' checks and their order where a screen meets them (one open count per store, the
+// status path dibuka -> ditutup <-> dibuka -> disetujui | dibatalkan, a link's liveness, the effective rows,
+// "every area counted or declared empty", the full count's uncounted items, replay by the request key). It is NOT
+// the authority; the database is. Simplifications: it keeps no stock history, so the system quantity "at the time
+// of the count" is the stock now (the approval then leaves the stock at the counted quantity), no costs (every
+// value is null), and no movements after a count (the review flags are set by a test: `tandaTinjau`).
+// All data here is invented.
+import type { DataBukaTautanHitung, DataKirimHitung, DataSetujuiOpname, Jawaban } from "@pos/kontrak";
+import { PESAN_KODE } from "@pos/kontrak";
+import type { BarangTautanHitung, HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
+import { rahasiaBaru } from "./hitung.ts";
+import type { Toko } from "./jenis.ts";
+import type { BarisTinjau, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, StatusAreaBaris, TautanOpnameBaris } from "./opname.ts";
+import { amplopHitung, salahBarisHitung, type TautanDinamis } from "./palsu-hitung.ts";
+import { type BarangPalsu, type Ctx, type M, milli, tambahHari, teksQty, Tolak } from "./palsu-dasar.ts";
+
+type Peringatan = (kode: string, rincian?: unknown) => void;
+type Status = OpnameRingkas["status"];
+
+interface Kejadian { jenis: "ditutup" | "dibuka_lagi" | "disetujui" | "dibatalkan"; waktu: string }
+
+interface OpnameRow {
+  id: string;
+  tokoId: string;
+  jenis: "stok" | "awal";
+  lengkap: boolean;
+  area: string[];
+  judul: string;
+  catatan: string | null;
+  tanggal: string;
+  dimulaiPada: string;
+  dimulaiOleh: string;
+  kejadian: Kejadian[];
+  alasan: string | null;
+}
+
+interface BarisHitungRow { barang_id: string; satuan_jual_id: string; qty: string; area: string; diketik_pada: string; qtyDasar: bigint; disesuaikan: boolean }
+
+interface TautanRow {
+  id: string;
+  /** the secret code: kept by the fake only to find the link (the real database keeps its HMAC) */
+  kode: string;
+  tokoId: string;
+  opnameId: string;
+  nama: string;
+  area: string[];
+  hitungUlang: boolean;
+  ikatPonsel: boolean;
+  dibuat: string;
+  kedaluwarsa: string;
+  dibuka: string | null;
+  perangkat: string | null;
+  perangkatKirim: string | null;
+  dipakai: string | null;
+  ditarik: string | null;
+  baris: BarisHitungRow[];
+  kirim: { kunci: string; sidik: string; jawaban: Jawaban<DataKirimHitung> } | null;
+}
+
+/** What a test may set on an item of a review (flags the fake cannot produce, since it has no stock history). */
+export type TandaTinjau = Partial<Pick<BarisTinjau, "terjualDiAntara" | "dicatatSetelahHitung" | "nilaiPerkiraan">>;
+
+const tiga = (m: bigint): string => {
+  const neg = m < 0n;
+  const x = neg ? -m : m;
+  return `${neg ? "-" : ""}${x / 1000n}.${(x % 1000n).toString().padStart(3, "0")}`;
+};
+
+export interface OpsiOpnamePalsu {
+  toko: Toko[];
+  barang: BarangPalsu[];
+  sekarang: () => Date;
+  idBaru: (awal: string) => string;
+  /** any stock movement of the store (the opening count's rule, 4.9 step 4) */
+  adaMutasiStok: (toko: string) => boolean;
+}
+
+export class OpnamePalsu implements TautanDinamis {
+  private readonly o: OpsiOpnamePalsu;
+  private readonly opname: OpnameRow[] = [];
+  private readonly tautan: TautanRow[] = [];
+  /** buat_tautan_hitung by request key: a resend of a key that made a link answers "kode hilang" (7.6) */
+  private readonly buatKunci = new Map<string, string>();
+  /** the links made (tests read it): the owner-side answer with its code */
+  readonly dibuat: { tautanId: string; url: string; kunci: string }[] = [];
+  /** tests: warnings the next approvals carry (the fake cannot see a reversal after a count) */
+  peringatanSetujui: { kode: string; rincian: unknown }[] = [];
+  /** tests: flags on the review rows by item id */
+  readonly tandaTinjau = new Map<string, TandaTinjau>();
+
+  constructor(o: OpsiOpnamePalsu) {
+    this.o = o;
+  }
+
+  /** the mutable arrays (the adapter's cadangkan() copies and restores them) */
+  daftar(): unknown[][] {
+    return [this.opname, this.tautan];
+  }
+
+  private sekarang(): number {
+    return this.o.sekarang().getTime();
+  }
+  private waktu(): string {
+    return this.o.sekarang().toISOString();
+  }
+
+  // ------------------------------------------------------------------ the status and the effective rows
+
+  private status(o: OpnameRow): Status {
+    if (o.kejadian.some((k) => k.jenis === "disetujui")) return "disetujui";
+    if (o.kejadian.some((k) => k.jenis === "dibatalkan")) return "dibatalkan";
+    const tutup = o.kejadian.filter((k) => k.jenis === "ditutup").length;
+    const buka = o.kejadian.filter((k) => k.jenis === "dibuka_lagi").length;
+    return tutup > buka ? "ditutup" : "dibuka";
+  }
+  private selesai(o: OpnameRow): boolean {
+    const s = this.status(o);
+    return s === "disetujui" || s === "dibatalkan";
+  }
+  private cariOpname(toko: string, idO: unknown): OpnameRow {
+    const x = this.opname.find((r) => r.tokoId === toko && r.id === String(idO).toLowerCase());
+    if (!x) throw new Tolak("OPNAME_TIDAK_DITEMUKAN");
+    return x;
+  }
+  private tautanDari(o: OpnameRow): TautanRow[] {
+    return this.tautan.filter((t) => t.opnameId === o.id);
+  }
+
+  /**
+   * `_baris_hitung_berlaku`: per area, the rows of the most recently used, unwithdrawn link that sent a row for that
+   * area, recount links first (4.9).
+   */
+  private efektif(o: OpnameRow): { t: TautanRow; r: BarisHitungRow }[] {
+    const hasil: { t: TautanRow; r: BarisHitungRow }[] = [];
+    for (const a of o.area) {
+      const calon = this.tautanDari(o).filter((t) => t.dipakai && !t.ditarik && t.baris.some((r) => r.area === a))
+        .sort((x, y) => Number(y.hitungUlang) - Number(x.hitungUlang) || (y.dipakai ?? "").localeCompare(x.dipakai ?? ""));
+      const t = calon[0];
+      if (t) for (const r of t.baris) if (r.area === a) hasil.push({ t, r });
+    }
+    return hasil;
+  }
+  private stokBarang(b: BarangPalsu): bigint {
+    return b.stokMilli;
+  }
+
+  // ------------------------------------------------------------------ reads (class pemilik; the adapter checks the role)
+
+  daftarOpname(toko: string): OpnameRingkas[] {
+    return this.opname.filter((o) => o.tokoId === toko).sort((a, b) => b.dimulaiPada.localeCompare(a.dimulaiPada) || b.id.localeCompare(a.id)).map((o) => {
+      const akhir = o.kejadian.find((k) => k.jenis === "disetujui" || k.jenis === "dibatalkan");
+      return {
+        stokOpnameId: o.id, jenis: o.jenis, lengkap: o.lengkap, area: [...o.area], judul: o.judul, catatan: o.catatan, tanggal: o.tanggal,
+        dimulaiPada: o.dimulaiPada, dimulaiOleh: o.dimulaiOleh, status: this.status(o), selesaiPada: akhir?.waktu ?? null,
+        jumlahTautan: this.tautanDari(o).length, jumlahBaris: this.tautanDari(o).reduce((n, t) => n + t.baris.length, 0),
+      };
+    });
+  }
+
+  tautanOpname(toko: string, idO: string): TautanOpnameBaris[] {
+    const o = this.opname.find((r) => r.tokoId === toko && r.id === idO);
+    if (!o) return [];
+    return this.tautanDari(o).sort((a, b) => a.dibuat.localeCompare(b.dibuat)).slice(0, 50).map((t) => ({
+      tautanHitungId: t.id, namaPenghitung: t.nama, area: [...t.area], hitungUlang: t.hitungUlang, ikatPonsel: t.ikatPonsel, dibuatPada: t.dibuat,
+      dibukaPada: t.dibuka, dipakaiPada: t.dipakai, ditarikPada: t.ditarik, kedaluwarsaPada: t.kedaluwarsa, jumlahBaris: t.baris.length,
+      berlaku: this.hidup(o, t) && !t.dipakai, dikirimDariPonselLain: t.perangkatKirim !== null && t.perangkatKirim !== t.perangkat,
+    }));
+  }
+
+  tinjauOpname(toko: string, idO: string): BarisTinjau[] {
+    const o = this.opname.find((r) => r.tokoId === toko && r.id === idO);
+    if (!o) return [];
+    const eff = this.efektif(o);
+    const terisi = new Set(eff.map((e) => e.r.area));
+    const statusArea: StatusAreaBaris[] = o.area.map((a) => ({ area: a, status: terisi.has(a) ? "dihitung" : "belum" }));
+    const ditarik = this.tautanDari(o).filter((t) => t.ditarik);
+    const ulangTanpa = new Set<string>();
+    for (const t of this.tautanDari(o)) {
+      if (t.hitungUlang && t.dipakai && !t.ditarik) for (const a of t.area) if (!t.baris.some((r) => r.area === a)) ulangTanpa.add(a);
+    }
+    const idBarang = new Set<string>([...eff.map((e) => e.r.barang_id), ...ditarik.flatMap((t) => t.baris.map((r) => r.barang_id))]);
+    if (o.lengkap && o.jenis === "stok") for (const b of this.o.barang) if (b.tokoId === toko && this.stokBarang(b) !== 0n) idBarang.add(b.id);
+    const hasil: BarisTinjau[] = [];
+    for (const idB of idBarang) {
+      const b = this.o.barang.find((x) => x.id === idB && x.tokoId === toko);
+      if (!b) continue;
+      const baris = eff.filter((e) => e.r.barang_id === idB);
+      const tarik = ditarik.flatMap((t) => t.baris).filter((r) => r.barang_id === idB);
+      const stok = this.stokBarang(b);
+      if (!baris.length && !tarik.length && stok === 0n) continue;
+      const hitung = baris.length ? baris.reduce((n, e) => n + e.r.qtyDasar, 0n) : null;
+      const sistem = o.jenis === "stok" && hitung !== null ? stok : null;
+      const tanda = this.tandaTinjau.get(idB) ?? {};
+      hasil.push({
+        barangId: idB, kode: b.kode, nama: b.nama, qtyHitung: hitung === null ? null : tiga(hitung),
+        waktuAcuan: baris.length ? baris.map((e) => e.r.diketik_pada).sort().at(-1)! : null,
+        qtySistemSaatItu: sistem === null ? null : tiga(sistem), selisih: sistem === null || hitung === null ? null : tiga(hitung - sistem),
+        stokSekarang: tiga(stok), nilaiPerkiraan: tanda.nilaiPerkiraan ?? null,
+        area: baris.length ? o.area.filter((a) => baris.some((e) => e.r.area === a)).join(", ") : null,
+        penghitung: baris.length ? [...new Set(baris.map((e) => e.t.nama))].sort().join(", ") : null,
+        waktuDisesuaikan: baris.some((e) => e.r.disesuaikan), tidakDihitung: hitung === null,
+        terjualDiAntara: tanda.terjualDiAntara ?? null, tidakDihitungUlang: ulangTanpa.size ? [...ulangTanpa].sort().join(", ") : null,
+        dariTautanDitarik: tarik.length ? tiga(tarik.reduce((n, r) => n + r.qtyDasar, 0n)) : null,
+        dikirimDariPonselLain: baris.some((e) => e.t.perangkatKirim !== null && e.t.perangkatKirim !== e.t.perangkat),
+        dicatatSetelahHitung: tanda.dicatatSetelahHitung ?? false, statusArea,
+      });
+    }
+    return hasil.sort((a, b) => a.kode.localeCompare(b.kode));
+  }
+
+  // ------------------------------------------------------------------ the owner's actions (P, jalur D)
+
+  /** The six actions of 4.9 the owner screen sends through the envelope; null when the action is not one of them. */
+  jalankan(aksi: string, c: Ctx, m: M, per: Peringatan): unknown | null {
+    switch (aksi) {
+      case "mulai_opname": return this.mulai(c, m);
+      case "tarik_tautan_hitung": return this.tarik(c, m);
+      case "tutup_hitung_opname": return this.tutup(c, m);
+      case "setujui_opname": return this.setujui(c, m, per);
+      case "batalkan_opname": return this.batalkan(c, m);
+      default: return null;
+    }
+  }
+
+  private pemilik(c: Ctx, aksi: string): void {
+    if (c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { aksi, peran: c.peran, toko_id: c.toko });
+  }
+
+  private mulai(c: Ctx, m: M) {
+    this.pemilik(c, "mulai_opname");
+    const jenis = m.jenis === "awal" ? "awal" : m.jenis === "stok" ? "stok" : null;
+    if (!jenis) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "jenis" });
+    const area = Array.isArray(m.area) ? m.area.map((a) => String(a).trim()) : null;
+    if (!area || area.length < 1 || area.length > 50) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "area" });
+    area.forEach((a, i) => { if (a.length < 1 || a.length > 40 || area.indexOf(a) !== i) throw new Tolak("AREA_TIDAK_VALID", { indeks: i + 1 }); });
+    const judul = String(m.judul ?? "").trim();
+    if (judul.length < 1 || judul.length > 60) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "judul" });
+    const terbuka = this.opname.find((x) => x.tokoId === c.toko && !this.selesai(x));
+    if (terbuka) throw new Tolak("OPNAME_MASIH_TERBUKA", { stok_opname_id: terbuka.id, judul: terbuka.judul });
+    if (jenis === "awal" && this.o.adaMutasiStok(c.toko)) throw new Tolak("OPNAME_AWAL_ADA_STOK");
+    const x: OpnameRow = {
+      id: this.o.idBaru("7c"), tokoId: c.toko, jenis, lengkap: m.lengkap === true, area, judul,
+      catatan: typeof m.catatan === "string" && m.catatan.trim() ? m.catatan.trim() : null, tanggal: c.tanggal, dimulaiPada: c.waktu, dimulaiOleh: c.uid,
+      kejadian: [], alasan: null,
+    };
+    this.opname.push(x);
+    return { stok_opname: { id: x.id, jenis: x.jenis, lengkap: x.lengkap, area: [...x.area], judul: x.judul, tanggal: x.tanggal } };
+  }
+
+  private tarik(c: Ctx, m: M) {
+    this.pemilik(c, "tarik_tautan_hitung");
+    const t = this.tautan.find((x) => x.tokoId === c.toko && x.id === String(m.tautan_hitung_id).toLowerCase());
+    if (!t) throw new Tolak("TAUTAN_TIDAK_DITEMUKAN");
+    if (t.ditarik) throw new Tolak("TAUTAN_SUDAH_DITARIK");
+    t.ditarik = c.waktu;
+    return { tautan_hitung: { id: t.id, ditarik_pada: c.waktu } };
+  }
+
+  private tutup(c: Ctx, m: M) {
+    this.pemilik(c, "tutup_hitung_opname");
+    const o = this.cariOpname(c.toko, m.stok_opname_id);
+    if (this.selesai(o)) throw new Tolak("OPNAME_SUDAH_SELESAI");
+    const st = this.status(o);
+    if (m.buka_lagi === true) {
+      if (st === "dibuka") throw new Tolak("OPNAME_MASIH_TERBUKA", { stok_opname_id: o.id, judul: o.judul, status: st });
+      o.kejadian.push({ jenis: "dibuka_lagi", waktu: c.waktu });
+    } else {
+      if (st !== "dibuka") throw new Tolak("OPNAME_TIDAK_TERBUKA");
+      o.kejadian.push({ jenis: "ditutup", waktu: c.waktu });
+    }
+    return { stok_opname: { id: o.id, status: this.status(o) } };
+  }
+
+  private batalkan(c: Ctx, m: M) {
+    this.pemilik(c, "batalkan_opname");
+    const o = this.cariOpname(c.toko, m.stok_opname_id);
+    if (this.selesai(o)) throw new Tolak("OPNAME_SUDAH_SELESAI");
+    const alasan = String(m.alasan ?? "").trim();
+    if (!alasan) throw new Tolak("ALASAN_WAJIB", { kolom: "alasan" });
+    o.kejadian.push({ jenis: "dibatalkan", waktu: c.waktu });
+    o.alasan = alasan;
+    return { stok_opname: { id: o.id, status: "dibatalkan" } };
+  }
+
+  private setujui(c: Ctx, m: M, per: Peringatan): DataSetujuiOpname {
+    this.pemilik(c, "setujui_opname");
+    const o = this.cariOpname(c.toko, m.stok_opname_id);
+    if (this.selesai(o)) throw new Tolak("OPNAME_SUDAH_SELESAI");
+    if (this.status(o) !== "ditutup") throw new Tolak("OPNAME_BELUM_DITUTUP");
+    if (o.jenis === "awal" && this.o.adaMutasiStok(c.toko)) throw new Tolak("OPNAME_AWAL_ADA_STOK");
+    const eff = this.efektif(o);
+    if (!eff.length) throw new Tolak("OPNAME_KOSONG");
+    // [rev 3.10] (decision 247) every area counted or declared empty
+    const kosong = Array.isArray(m.area_kosong) ? m.area_kosong.map((a) => String(a).trim()) : [];
+    kosong.forEach((a, i) => { if (!o.area.includes(a)) throw new Tolak("AREA_TIDAK_VALID", { indeks: i + 1, area: a }); });
+    for (const a of kosong) {
+      if (this.tautanDari(o).some((t) => t.baris.some((r) => r.area === a))) {
+        throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "area_kosong", sebab: "area_kosong_berisi", area: a });
+      }
+    }
+    const terisi = new Set(eff.map((e) => e.r.area));
+    const belum = o.area.filter((a) => !terisi.has(a) && !kosong.includes(a));
+    if (belum.length) throw new Tolak("OPNAME_AREA_BELUM_DIHITUNG", { area: belum });
+    const nol = Array.isArray(m.tidak_dihitung) ? (m.tidak_dihitung as { barang_id: string }[]).map((x) => String(x.barang_id).toLowerCase()) : [];
+    if (nol.length && !(o.jenis === "stok" && o.lengkap)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "tidak_dihitung" });
+    // counted items, ascending id
+    const dihitung = new Map<string, bigint>();
+    for (const e of eff) dihitung.set(e.r.barang_id, (dihitung.get(e.r.barang_id) ?? 0n) + e.r.qtyDasar);
+    const waktuAcuan = (idB: string) => eff.filter((e) => e.r.barang_id === idB).map((e) => e.r.diketik_pada).sort().at(-1)!;
+    const hasil: DataSetujuiOpname["hasil"] = [];
+    let plus = 0n;
+    let minus = 0n;
+    let beda = 0;
+    const tulis = (b: BarangPalsu, hitung: bigint, sumber: "dihitung" | "tidak_dihitung_nol", acuan: string) => {
+      const sistem = this.stokBarang(b);
+      if (o.jenis === "stok") {
+        const sel = hitung - sistem;
+        if (sel !== 0n) beda += 1;
+        if (sel > 0n) plus += sel; else minus -= sel;
+        b.stokMilli = sistem + sel;
+        hasil.push({ barang_id: b.id, kode: b.kode, nama: b.nama, qty_hitung: teksQty(hitung), qty_sistem: teksQty(sistem), selisih: teksQty(sel), nilai_selisih: null,
+          sumber, waktu_acuan: acuan });
+      } else {
+        hasil.push({ barang_id: b.id, kode: b.kode, nama: b.nama, qty_hitung: teksQty(hitung), qty_sistem: null, selisih: null, nilai_selisih: null, sumber, waktu_acuan: acuan });
+      }
+    };
+    for (const idB of [...dihitung.keys()].sort()) {
+      const b = this.o.barang.find((x) => x.id === idB && x.tokoId === c.toko);
+      if (b) tulis(b, dihitung.get(idB)!, "dihitung", waktuAcuan(idB));
+    }
+    // the uncounted items with stock of a full stock count (4.9 step 6)
+    const belumLengkap = o.jenis === "stok" && o.lengkap
+      ? this.o.barang.filter((b) => b.tokoId === c.toko && !dihitung.has(b.id) && this.stokBarang(b) !== 0n) : [];
+    if (o.jenis === "stok" && o.lengkap) {
+      const kurang = belumLengkap.filter((b) => !nol.includes(b.id));
+      if (kurang.length) {
+        throw new Tolak("OPNAME_BELUM_LENGKAP", { barang: kurang.map((b) => ({ barang_id: b.id, kode: b.kode, nama: b.nama, stok: teksQty(this.stokBarang(b)) })) });
+      }
+      for (const b of belumLengkap) tulis(b, 0n, "tidak_dihitung_nol", c.waktu);
+      for (const idN of nol) if (!belumLengkap.some((b) => b.id === idN)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "tidak_dihitung" });
+    }
+    o.kejadian.push({ jenis: "disetujui", waktu: c.waktu });
+    for (const p of this.peringatanSetujui) per(p.kode, p.rincian);
+    const nolBelum = o.jenis === "awal" && o.lengkap
+      ? this.o.barang.filter((b) => b.tokoId === c.toko && b.aktif && !dihitung.has(b.id)).map((b) => ({ barang_id: b.id, kode: b.kode, nama: b.nama })) : [];
+    return {
+      stok_opname: { id: o.id, status: "disetujui" },
+      ringkasan: { barang_dihitung: hasil.length, barang_selisih: beda, qty_plus: teksQty(plus), qty_minus: teksQty(minus), nilai_plus: null, nilai_minus: null, nilai_selisih: null },
+      hasil, terjual_di_antara: [], belum_dihitung: nolBelum, area_kosong: kosong,
+    };
+  }
+
+  // ------------------------------------------------------------------ the signed-in function buatTautanHitung (7.6)
+
+  /** `buat_tautan_hitung` (jalur SV) behind the function: refusals come back as the answer, never as a code. */
+  buat(c: Ctx, m: MasukanBuatTautan): HasilBuatTautan {
+    const aksi = "buat_tautan_hitung";
+    const tolak = (kode: string, rincian: M | null = null): HasilBuatTautan => ({ jawaban: amplopHitung(aksi, m.kunci, false, kode, null, rincian) as Jawaban<never> });
+    const kunciKey = `${c.toko}|${m.kunci}`;
+    // the function's answer for a resend: its new code makes the payload differ, so the envelope says KUNCI_SUDAH_DIPAKAI
+    const lama = this.buatKunci.get(kunciKey);
+    if (lama) return { jawaban: amplopHitung(aksi, m.kunci, false, "KUNCI_SUDAH_DIPAKAI", null) as Jawaban<never>, tautan_hitung_id: lama, kode_hilang: true };
+    try {
+      this.pemilik(c, aksi);
+      const nama = m.nama_penghitung.trim();
+      if (nama.length < 1 || nama.length > 40) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "nama_penghitung" });
+      const o = this.cariOpname(c.toko, m.stok_opname_id);
+      const area = m.area.map((a) => a.trim());
+      if (!area.length || area.some((a, i) => !o.area.includes(a) || area.indexOf(a) !== i)) {
+        const salah = area.findIndex((a, i) => !o.area.includes(a) || area.indexOf(a) !== i);
+        throw new Tolak("AREA_TIDAK_VALID", { indeks: salah < 0 ? 1 : salah + 1 });
+      }
+      if (this.status(o) !== "dibuka") throw new Tolak("OPNAME_TIDAK_TERBUKA");
+      if (!m.hitung_ulang) {
+        const tutupTerakhir = o.kejadian.filter((k) => k.jenis === "ditutup").map((k) => k.waktu).sort().at(-1) ?? "";
+        for (const t of this.tautanDari(o)) {
+          if (t.hitungUlang || t.ditarik) continue;
+          const bisa = t.dipakai !== null || (Date.parse(t.kedaluwarsa) > this.sekarang() && t.dibuat > tutupTerakhir);
+          const bentrok = t.area.find((a) => area.includes(a));
+          if (bisa && bentrok) throw new Tolak("TAUTAN_AREA_BENTROK", { area: bentrok, nama_penghitung: t.nama });
+        }
+      }
+      // [Builder decision of the routine] the end of the WIB day, or earlier when the owner chose; at least 15 minutes ahead
+      const akhirHari = new Date(`${tambahHari(c.tanggal, 1)}T00:00:00+07:00`).getTime();
+      let kedaluwarsa = akhirHari;
+      if (m.berlaku_sampai !== null) {
+        const w = Date.parse(m.berlaku_sampai);
+        if (!Number.isFinite(w) || w <= this.sekarang() + 15 * 60_000 || w > akhirHari) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "berlaku_sampai" });
+        kedaluwarsa = w;
+      }
+      if (this.tautanDari(o).length >= 30) throw new Tolak("TAUTAN_TERLALU_BANYAK");
+      const kode = rahasiaBaru();
+      const t: TautanRow = {
+        id: this.o.idBaru("7d"), kode, tokoId: c.toko, opnameId: o.id, nama, area, hitungUlang: m.hitung_ulang, ikatPonsel: m.ikat_ponsel,
+        dibuat: c.waktu, kedaluwarsa: new Date(kedaluwarsa).toISOString(), dibuka: null, perangkat: null, perangkatKirim: null, dipakai: null, ditarik: null,
+        baris: [], kirim: null,
+      };
+      this.tautan.push(t);
+      this.buatKunci.set(kunciKey, t.id);
+      const asal = typeof location !== "undefined" && location.origin && location.origin !== "null" ? location.origin : "https://pos.contoh.test";
+      const url = `${asal}/hitung#k=${kode}`;
+      this.dibuat.push({ tautanId: t.id, url, kunci: m.kunci });
+      const data = { tautan_hitung: { id: t.id, nama_penghitung: t.nama, area: [...t.area], kedaluwarsa_pada: t.kedaluwarsa } };
+      return { jawaban: amplopHitung(aksi, m.kunci, true, "OK", data) as Jawaban<never>, tautan: url };
+    } catch (e) {
+      if (!(e instanceof Tolak)) throw e;
+      return tolak(e.kode, e.rincian);
+    }
+  }
+
+  // ------------------------------------------------------------------ the phone side (jalur H, through palsu-hitung.ts)
+
+  /** `_cek_tautan` steps 2 to 4 for a link that is not yet used (and, for a used one, steps 2 and 3's first part). */
+  private hidup(o: OpnameRow | undefined, t: TautanRow): boolean {
+    if (!o || t.ditarik || this.status(o) !== "dibuka") return false;
+    if (o.kejadian.some((k) => k.jenis === "ditutup" && k.waktu >= t.dibuat)) return false;
+    return Date.parse(t.kedaluwarsa) > this.sekarang();
+  }
+  private cekTautan(o: OpnameRow | undefined, t: TautanRow, perangkat: string): string | null {
+    if (!o || t.ditarik || this.status(o) !== "dibuka" || o.kejadian.some((k) => k.jenis === "ditutup" && k.waktu >= t.dibuat)) return "TAUTAN_TIDAK_BERLAKU";
+    if (Date.parse(t.kedaluwarsa) <= this.sekarang()) return "TAUTAN_KEDALUWARSA";
+    if (t.dipakai) return "TAUTAN_SUDAH_DIPAKAI";
+    if (t.ikatPonsel && t.perangkat !== null && t.perangkat !== perangkat) return "TAUTAN_PERANGKAT_LAIN";
+    return null;
+  }
+
+  buka(kode: string, perangkat: string): HasilBukaTautan | null {
+    const t = this.tautan.find((x) => x.kode === kode);
+    if (!t) return null;
+    const o = this.opname.find((x) => x.id === t.opnameId);
+    const salah = this.cekTautan(o, t, perangkat);
+    if (salah) return { jawaban: amplopHitung("buka_tautan_hitung", "", false, salah, null) as Jawaban<DataBukaTautanHitung> };
+    t.perangkat ??= perangkat;
+    t.dibuka ??= this.waktu();
+    const data: DataBukaTautanHitung = {
+      tautan: { id: t.id, nama_penghitung: t.nama, area: [...t.area], kedaluwarsa_pada: t.kedaluwarsa,
+        toko_nama: this.o.toko.find((x) => x.id === t.tokoId)?.nama ?? "", judul: o!.judul, stok_opname_id: o!.id, hitung_ulang: t.hitungUlang },
+    };
+    const barang: BarangTautanHitung[] = this.o.barang.filter((b) => b.tokoId === t.tokoId && b.aktif).map((b) => ({
+      barang_id: b.id, kode: b.kode, nama: b.nama, kategori: b.kategori,
+      satuan: b.satuan.filter((s) => s.aktif).map((s) => ({ satuan_jual_id: s.id, satuan: s.satuan, isi: Number(s.isi) })),
+      nama_toqoo: b.namaToqoo, pecahan_boleh: b.qtyPecahanBoleh,
+    }));
+    return { jawaban: amplopHitung("buka_tautan_hitung", "fresh", true, "OK", data) as Jawaban<DataBukaTautanHitung>, barang };
+  }
+
+  kirim(m: MasukanKirimTautan): HasilKirimTautan | null {
+    const t = this.tautan.find((x) => x.kode === m.kode);
+    if (!t) return null;
+    const aksi = "kirim_hitung";
+    const o = this.opname.find((x) => x.id === t.opnameId);
+    const tolak = (kode: string, rincian: M | null = null): HasilKirimTautan => ({ jawaban: amplopHitung(aksi, m.kunci, false, kode, null, rincian) as Jawaban<DataKirimHitung> });
+    const sidik = JSON.stringify([m.waktu_kirim_ponsel, m.baris]);
+    // a send replays by its key (4.2) while the link is not withdrawn and the count has not ended
+    if (t.kirim && o && !t.ditarik && !this.selesai(o) && t.kirim.kunci === m.kunci) {
+      return t.kirim.sidik === sidik ? { jawaban: { ...structuredClone(t.kirim.jawaban), ulangan: true } } : tolak("KUNCI_SUDAH_DIPAKAI");
+    }
+    const salah = this.cekTautan(o, t, m.perangkat);
+    if (salah) return tolak(salah);
+    if (m.baris.length > 1500) return tolak("BARIS_HITUNG_TERLALU_BANYAK", { jumlah: m.baris.length, batas: 1500 });
+    const bad = salahBarisHitung(this.o.barang, t.tokoId, t.area, m.baris);
+    if (bad.length) return tolak(bad[0]!.kode, { indeks: bad[0]!.indeks, baris: bad });
+    // a refusal binds nothing, so the first device is recorded only now
+    t.perangkat ??= m.perangkat;
+    t.dibuka ??= this.waktu();
+    // phone time (4.9 step 4): an offset over 2 minutes is corrected, then the row is kept inside the link's open window
+    const sekarang = this.sekarang();
+    let geser = sekarang - Date.parse(m.waktu_kirim_ponsel);
+    if (Math.abs(geser) <= 120_000) geser = 0;
+    const bawah = Date.parse(t.dibuka ?? t.dibuat) - 5 * 60_000;
+    let disesuaikan = 0;
+    const baris: BarisHitungRow[] = m.baris.map((r) => {
+      const b = this.o.barang.find((x) => x.id === r.barang_id)!;
+      const s = b.satuan.find((x) => x.id === r.satuan_jual_id)!;
+      let w = Date.parse(r.diketik_pada) + geser;
+      const jepit = Math.min(Math.max(w, bawah), sekarang);
+      const kena = jepit !== w;
+      if (kena) disesuaikan += 1;
+      w = jepit;
+      return { barang_id: r.barang_id, satuan_jual_id: r.satuan_jual_id, qty: r.qty, area: r.area.trim(), diketik_pada: new Date(w).toISOString(),
+        qtyDasar: (milli(r.qty) * milli(s.isi)) / 1000n, disesuaikan: kena };
+    });
+    t.baris = baris;
+    t.dipakai = this.waktu();
+    t.perangkatKirim = m.perangkat;
+    const data: DataKirimHitung = { tautan_hitung_id: t.id, jumlah_baris: baris.length, diterima_pada: t.dipakai };
+    const peringatan: Jawaban["peringatan"] = disesuaikan
+      ? [{ kode: "WAKTU_PONSEL_DISESUAIKAN", pesan: PESAN_KODE.WAKTU_PONSEL_DISESUAIKAN ?? "", rincian: { jumlah_baris: disesuaikan } }] : [];
+    const j = amplopHitung(aksi, m.kunci, true, "OK", data, null, peringatan) as Jawaban<DataKirimHitung>;
+    t.kirim = { kunci: m.kunci, sidik, jawaban: j };
+    return { jawaban: j };
+  }
+}
