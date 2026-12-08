@@ -1,6 +1,6 @@
 # POS Indo HPL
 
-Cashier, stock and tax app (PWA, Indonesian UI) for a building-materials store with two stores: CV Indo HPL Kencana Pura (PKP from about mid-January 2027) and the owner's personal non-PKP store (from 1 Feb 2027). Replaces Toqoo; first selling day Sun 3 Jan 2027. The cashier uses it all day.
+Cashier, stock and tax app (PWA, Indonesian UI) for a building-materials store with two stores: CV Indo HPL Kencana Pura (PKP from about mid-January 2027) and the owner's personal non-PKP store (also from the first selling day; owner decision 8 Dec 2026). Replaces Toqoo; first selling day Sun 3 Jan 2027. The cashier uses it all day.
 
 The full design is `docs/spec/phase1-spec.md` (the source of truth; build order in section 0.1). Model routing follows claude-kit 2.0 (`.claude/rules/model-routing.md`, `playbook.md`, `branch-work.md`; version in `.claude/kit-version`), with the project additions below. Where they differ, this file wins: the git rule below (no pull requests unless the owner asks) replaces the kit's pull-request steps, and database code goes to Opus workers from the start.
 

@@ -59,9 +59,9 @@ Rules for every phase: whole rupiah as integers, no float; no view reads a mutab
 Open follow-ups:
 - Two-store cart: faktur pajak type and manual price are single-store only; a part total of 0 gives an unhelpful
   message; a held cart of a store that is not selling yet makes Simpan do nothing without a message (old behaviour).
-- The opening-balance tool still treats the second store's 2026 debts as "loaded in neither store" (written for
-  the old 1 Feb plan): decide with the owner where they go now that both stores start together.
-- The owner's guides and the consultant's question sheet still describe the second store starting on 1 Feb.
+- The second store has no unpaid tempo notas from 2026 (owner, 9 Dec 2026): its opening load is stock and float only;
+  the opening-balance tool's "loaded in neither store" rule for such rows stays as it is.
+- [8 Dec] The release guide, templates notes, proposal, spec and the consultant's Indonesian question sheet (`docs/pertanyaan-konsultan-pajak.md`) now state that the second store starts on 3 Jan. Still old: the texts and Cek rules built into the Excel templates (`tools/templat/build_templates.py`, store 2 limit 31 Jan, first selling day 1 Feb) and `docs/formulir-konsultan-pajak.docx` / `.pdf`; regenerate them after the owner decides.
 - Print the brand font on the real 80 mm printer during the Google trial (21 to 23 Dec).
 - Paper mode: the device's tier and discount checks use today's prices (the database decides at the paper date).
 - `_aksi_tarik_tautan_hitung` has no status check.
