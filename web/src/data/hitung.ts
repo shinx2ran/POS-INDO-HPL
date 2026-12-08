@@ -278,8 +278,10 @@ export const pesanTerlaluBanyak = (n: number): string =>
 export const KODE_TRANSPORT_PASTI: ReadonlySet<string> = new Set(["invalid-argument", "permission-denied", "failed-precondition"]);
 
 /** The waits between resends of a send whose answer was lost (6.3 rule 2); tests make them short. */
-export const pengaturanHitung: { jeda: readonly number[]; acak: () => number; tidur: (ms: number) => Promise<void> } = {
+export const pengaturanHitung: { jeda: readonly number[]; acak: () => number; tidur: (ms: number) => Promise<void>; batasTry: number } = {
   jeda: [1000, 2000, 4000],
+  /** one try is given up after this long and counts as a failed try (decision 281) */
+  batasTry: 30_000,
   acak: Math.random,
   tidur: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
 };

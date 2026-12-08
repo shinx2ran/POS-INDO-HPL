@@ -5,7 +5,7 @@
 // here only keep a malformed payload from leaving the device.
 import { type DataBuatTautanHitung, type Jawaban, normalUuid, PESAN_KODE, type StatusOpname } from "@pos/kontrak";
 import { type Adapter, GalatTransport } from "./adapter.ts";
-import type { OpsiKirim } from "./kirim.ts";
+import { BATAS_TRY_BAWAAN, denganBatas, type OpsiKirim } from "./kirim.ts";
 
 // ---- what the reads return ----
 
@@ -145,17 +145,19 @@ const KODE_TOLAK: Record<string, string> = { "invalid-argument": "MUATAN_TIDAK_V
 /**
  * 6.3 around the function call: the SAME key and payload are sent again after 1 s, 2 s and 4 s (each plus
  * 0-500 ms) when the outcome is unknown. A resend after a lost first answer gets `kode_hilang` (the function's
- * rule, 7.6), never a second link.
+ * rule, 7.6), never a second link. A try with no answer after 30 s (`batasTry`) is given up and counts as a failure
+ * (decision 281).
  */
 export async function kirimBuatTautan(adapter: Adapter, m: MasukanBuatTautan, opsi: OpsiKirim = {}): Promise<HasilKirimBuat> {
   const jeda = opsi.jeda ?? JEDA_BAWAAN;
   const acak = opsi.acak ?? Math.random;
   const tidur = opsi.tidur ?? tidurBawaan;
+  const batasTry = opsi.batasTry ?? BATAS_TRY_BAWAAN;
   let galatTerakhir = "";
   for (let percobaan = 0; percobaan <= jeda.length; percobaan++) {
     if (percobaan > 0) await tidur(jeda[percobaan - 1]! + Math.floor(acak() * 500));
     try {
-      return { jenis: "hasil", hasil: await adapter.buatTautanHitung(m) };
+      return { jenis: "hasil", hasil: await denganBatas(() => adapter.buatTautanHitung(m), batasTry) };
     } catch (e) {
       if (e instanceof GalatTransport) {
         if (e.perluMasukUlang) return { jenis: "masuk_ulang" };

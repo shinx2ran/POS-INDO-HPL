@@ -4,7 +4,10 @@
 //      payload after 1 s, 2 s and 4 s, each plus 0-500 ms; then stop: "Periksa nota ini";
 //   3. ok:false is returned as it is (the screen shows kode and pesan and keeps the cart and the key);
 //   4. ulangan:true is treated exactly as ok;
-//   5. 401/403 -> "Masuk ulang" (checked before the retry, as the SDK reports it like a network failure).
+//   5. 401/403 -> "Masuk ulang" (checked before the retry, as the SDK reports it like a network failure);
+//   6. [rev 3.13] (decision 281) a try that has no answer after 30 s is given up and counts as a transport failure
+//      (rule 2 goes on with the same key), so the end is always an answer or "periksa", never a send stuck for good.
+//      A late answer of a given-up try is ignored; the same key makes a duplicate a replay on the server.
 // The payload is checked with zod first (skemaMuatan); a malformed one is answered locally as
 // MUATAN_TIDAK_VALID and never sent.
 import { type Aksi, type Jawaban, PESAN_KODE } from "@pos/kontrak";
@@ -22,6 +25,28 @@ export interface OpsiKirim {
   jeda?: readonly number[];
   acak?: () => number;
   tidur?: (ms: number) => Promise<void>;
+  /** how long one try may take before it is given up, ms (default 30 s; tests pass small ones) */
+  batasTry?: number;
+}
+
+/** One try's time limit (decision 281). */
+export const BATAS_TRY_BAWAAN = 30_000;
+
+/**
+ * Runs one try and gives it up after `batasMs`: the result is then a GalatTransport (code "timeout"), the same as a
+ * lost connection. The timer is cleared when the try settles; whatever the given-up try yields later (an answer or an
+ * error) is dropped here, so nothing is left unhandled and the caller has moved on.
+ */
+export function denganBatas<T>(mulai: () => Promise<T>, batasMs: number): Promise<T> {
+  return new Promise<T>((selesai, gagal) => {
+    const pewaktu = setTimeout(() => gagal(new GalatTransport("Waktu habis menunggu jawaban", "timeout")), batasMs);
+    let p: Promise<T>;
+    try { p = mulai(); } catch (e) { clearTimeout(pewaktu); gagal(e); return; }
+    p.then(
+      (v) => { clearTimeout(pewaktu); selesai(v); },
+      (e) => { clearTimeout(pewaktu); gagal(e); },
+    );
+  });
 }
 
 const JEDA_BAWAAN = [1000, 2000, 4000] as const;
@@ -56,11 +81,12 @@ export async function kirimAksi<T = Record<string, unknown>>(
   const jeda = opsi.jeda ?? JEDA_BAWAAN;
   const acak = opsi.acak ?? Math.random;
   const tidur = opsi.tidur ?? tidurBawaan;
+  const batasTry = opsi.batasTry ?? BATAS_TRY_BAWAAN;
   let galatTerakhir = "";
   for (let percobaan = 0; percobaan <= jeda.length; percobaan++) {
     if (percobaan > 0) await tidur(jeda[percobaan - 1]! + Math.floor(acak() * 500));
     try {
-      const j = (await adapter.aksiSekali(aksi, toko, kunci, muatan)) as Jawaban<T>;
+      const j = (await denganBatas(() => adapter.aksiSekali(aksi, toko, kunci, muatan), batasTry)) as Jawaban<T>;
       return { jenis: "jawaban", jawaban: j };
     } catch (e) {
       if (e instanceof GalatTransport && e.perluMasukUlang) return { jenis: "masuk_ulang" };

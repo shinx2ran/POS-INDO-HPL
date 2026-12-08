@@ -18,7 +18,7 @@ import {
   type MetaTautan, pengaturanHitung, perangkatHitung, pesanHilang, pesanTerlaluBanyak, pisahHilang, satuanAwal, simpanKode, type Simpanan,
   simpananKosong, susunBaris, tolakTawaran, tulisKunci, tulisSimpanan,
 } from "../data/hitung.ts";
-import { kunciBaru } from "../data/kirim.ts";
+import { denganBatas, kunciBaru } from "../data/kirim.ts";
 import { PanelChat, PertanyaanGanda, useObrolan } from "./HitungChat.tsx";
 import { Besar, Kotak } from "./hitung-ui.tsx";
 import type { Jawaban } from "@pos/kontrak";
@@ -230,12 +230,12 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
     let t = t0;
     if (!kode) return;
     setKirim({ s: "mengirim" });
-    const { jeda, acak, tidur } = pengaturanHitung;
+    const { jeda, acak, tidur, batasTry } = pengaturanHitung;
     for (let i = 0; i <= jeda.length; i++) {
       if (i > 0) await tidur(jeda[i - 1]! + Math.floor(acak() * 500));
       if (!hidup.current) return;
       try {
-        const h = await adapter.kirimTautanHitung({ kode, perangkat, ...t });
+        const h = await denganBatas(() => adapter.kirimTautanHitung({ kode, perangkat, ...t }), batasTry);
         selesaiKirim(h.jawaban, t, (lama) => void kirimTertunda(lama));
         return;
       } catch (e) {

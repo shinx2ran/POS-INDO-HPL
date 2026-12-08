@@ -89,7 +89,7 @@ function DaftarOpname({ toko }: { toko: string }) {
     setInfo(null);
     try {
       const r = await niat.periksa(NAMA);
-      // another check of the same request is still running: its answer decides
+      // a send or a check is on its way (this screen's own, or one from a screen that was left): nothing is asked
       if (r === "sibuk") return;
       const j = r as Jawaban<DataMulaiOpname> | null;
       if (!j) return setInfo("Belum tercatat di server. Aman dikirim ulang (permintaan yang sama).");
