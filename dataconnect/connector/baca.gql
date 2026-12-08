@@ -728,3 +728,136 @@ query PenjualanMargin($toko: UUID!, $dari: Date!, $sampai: Date!, $kasir: String
     qtyDasar hargaJual hpp margin selisihStok
   }
 }
+
+# ---------------------------------------------------------------------------------------------------------
+# Laporan pembelian and input PPN (8.4, phase R3). Class pembelian (the owner; the senior where pembelian_oleh_senior):
+# the purchases, their lines, the freight bills per line and the input-PPN decisions as cost rows. Each takes a date
+# range on tanggal (the posting date, the row's own) and optionally on the document date ($dokumenDari, $dokumenSampai
+# on tanggal_nota, or tanggal_tagihan for a freight bill; tanggal_nota <= tanggal, so a document-date range in a period
+# is read with tanggal from its start), and the 8.4 filters as optional variables (left out, the condition is
+# dropped): supplier, barang (the lines and freight rows), faktur_diterima, status and status_ppn_masukan. Paged by
+# $batas (the screen asks 5000, 8.2) and $lewati, in a stable order. PpnMasukan (class pajak: the owner, or the
+# consultant on a store that is not laporan_pemilik_saja) has no cost field; PerluKeputusanPpn (pemilik) lists the
+# documents the owner must decide (8.2).
+
+# pembelian. One row per purchase row (both jenis), with its PPN state.
+query LaporanPembelian($toko: UUID!, $dari: Date!, $sampai: Date!, $dokumenDari: Date, $dokumenSampai: Date, $supplier: UUID,
+  $fakturDiterima: Boolean, $status: String, $statusPpn: String, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior } }
+  vLaporanPembelians(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai },
+      tanggalNota: { ge: $dokumenDari, le: $dokumenSampai }, supplierId: { eq: $supplier }, fakturDiterima: { eq: $fakturDiterima },
+      status: { eq: $status }, statusPpnMasukan: { eq: $statusPpn } },
+    orderBy: [{ tanggal: ASC }, { nomorNota: ASC }, { jenis: DESC }, { pembelianId: ASC }], limit: $batas, offset: $lewati) {
+    pembelianId jenis status supplierId supplierNama nomorNota tanggalNota tanggalTerima tanggal caraBayar jatuhTempo hargaJual
+    dppNilaiLain ppn pembulatanPajak total dasarBiaya ongkir pembulatanNilai ppnDapatDikreditkan fakturDiterima nomorFaktur
+    tanggalFaktur fakturDapatDikreditkan sisaUtang membalikPembelianId menggantiPembelianId kreditEfektif statusPpnMasukan
+    keputusanPpn keputusanPpnJumlah keputusanPpnTanggal keputusanPpnAlasan bedaPkp umurHari perluKeputusan
+  }
+}
+
+# pembelian. One row per purchase line, with its active freight, modal and the layer's quantity left now.
+query LaporanPembelianBaris($toko: UUID!, $dari: Date!, $sampai: Date!, $dokumenDari: Date, $dokumenSampai: Date, $supplier: UUID,
+  $barang: UUID, $fakturDiterima: Boolean, $status: String, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior } }
+  vLaporanPembelianBarises(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai },
+      tanggalNota: { ge: $dokumenDari, le: $dokumenSampai }, supplierId: { eq: $supplier }, barangId: { eq: $barang },
+      fakturDiterima: { eq: $fakturDiterima }, status: { eq: $status } },
+    orderBy: [{ tanggal: ASC }, { nomorNota: ASC }, { pembelianId: ASC }, { noBaris: ASC }], limit: $batas, offset: $lewati) {
+    pembelianId barisPembelianId noBaris status supplierId supplierNama nomorNota tanggalNota tanggal fakturDiterima barangId
+    kodeBarang namaBarang kategori satuan isi qty qtyDasar hargaSatuan jumlah hargaJual dppNilaiLain ppn pembulatan dasarBiaya
+    biayaSatuan ongkirSatuan modal ongkir pembulatanNilai lapisanStokId qtySisa
+  }
+}
+
+# pembelian. One row per freight bill row and line (a bill's totals: barisKe 1).
+query LaporanOngkir($toko: UUID!, $dari: Date!, $sampai: Date!, $dokumenDari: Date, $dokumenSampai: Date, $supplier: UUID,
+  $barang: UUID, $fakturDiterima: Boolean, $status: String, $statusPpn: String, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior } }
+  vLaporanOngkirs(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai },
+      tanggalTagihan: { ge: $dokumenDari, le: $dokumenSampai }, supplierId: { eq: $supplier }, barangId: { eq: $barang },
+      fakturDiterima: { eq: $fakturDiterima }, status: { eq: $status }, statusPpnMasukan: { eq: $statusPpn } },
+    orderBy: [{ tanggal: ASC }, { nomorTagihan: ASC }, { jenis: ASC }, { pembagianOngkirId: ASC }, { barisKe: ASC }],
+    limit: $batas, offset: $lewati) {
+    pembagianOngkirId jenis status supplierId supplierNama nomorTagihan tanggalTagihan tanggal caraBayar jatuhTempo jumlah
+    ppnTertera ppnDikreditkan nilaiDibagi metode pembulatanNilai fakturDiterima nomorFaktur tanggalFaktur fakturDapatDikreditkan
+    sisaUtang membalikPembagianId kreditEfektif statusPpnMasukan keputusanPpn keputusanPpnJumlah keputusanPpnTanggal
+    keputusanPpnAlasan bedaPkp umurHari perluKeputusan barisKe barisPembagianOngkirId barisPembelianId pembelianId nomorNota
+    noBaris barangId kodeBarang namaBarang qtyDasar bobot bagian ongkirSatuan pembulatanNilaiBaris lapisanStokId
+  }
+}
+
+# pembelian. The input-PPN decisions dated in the range, as the report's cost rows ("PPN masukan dibebankan" +,
+# "PPN masukan dikreditkan kemudian" −, an undone decision the opposite).
+query LaporanKeputusanPpn($toko: UUID!, $dari: Date!, $sampai: Date!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior } }
+  vKeputusanPpns(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai } },
+    orderBy: [{ tanggal: ASC }, { waktu: ASC }, { keputusanId: ASC }], limit: $batas, offset: $lewati) {
+    keputusanId tanggal waktu jenis jenisDokumen dokumenId nomor supplierId supplierNama jumlah biaya alasan membalikKeputusanId
+    dibuatOleh
+  }
+}
+
+# pajak. The input-PPN list for the consultant (8.4 [rev 3.1, review R-F12]): one row per purchase and freight bill,
+# $dari/$sampai on tanggal_nota (tanggal_tagihan), optionally on tanggal_faktur, and the status; no cost field.
+query PpnMasukan($toko: UUID!, $dari: Date!, $sampai: Date!, $fakturDari: Date, $fakturSampai: Date, $statusPpn: String,
+  $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pajak: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'konsultan' && !this.toko.laporanPemilikSaja))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { laporanPemilikSaja } }
+  vPpnMasukans(where: { tokoId: { eq: $toko }, tanggalNota: { ge: $dari, le: $sampai },
+      tanggalFaktur: { ge: $fakturDari, le: $fakturSampai }, statusPpnMasukan: { eq: $statusPpn } },
+    orderBy: [{ tanggalNota: ASC }, { jenisDokumen: DESC }, { nomorNota: ASC }, { dokumenId: ASC }], limit: $batas, offset: $lewati) {
+    jenisDokumen dokumenId supplierId supplierNama supplierNpwp nomorNota tanggalNota tanggal nomorFaktur tanggalFaktur dppFaktur
+    ppnFaktur ppnDihitung fakturDiterima statusPpnMasukan keputusanPpn keputusanPpnJumlah keputusanPpnTanggal keputusanPpnAlasan
+    umurHari perluKeputusan
+  }
+}
+
+# pemilik. The documents the owner must decide with putuskan_ppn_masukan (8.2): PKP_TANGGAL_BEDA, a snapshot that
+# differs from the settings row now in force, or a faktur awaited for more than 60 days; purchases and freight bills.
+query PerluKeputusanPpn($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vLaporanPembelians(where: { tokoId: { eq: $toko }, perluKeputusan: { eq: true } },
+    orderBy: [{ tanggalNota: ASC }, { pembelianId: ASC }], limit: 500) {
+    pembelianId supplierNama nomorNota tanggalNota tanggal ppn ppnDapatDikreditkan fakturDiterima nomorFaktur tanggalFaktur
+    kreditEfektif statusPpnMasukan bedaPkp umurHari
+  }
+  vLaporanOngkirs(where: { tokoId: { eq: $toko }, perluKeputusan: { eq: true }, barisKe: { eq: 1 } },
+    orderBy: [{ tanggalTagihan: ASC }, { pembagianOngkirId: ASC }], limit: 500) {
+    pembagianOngkirId supplierNama nomorTagihan tanggalTagihan tanggal ppnTertera ppnDikreditkan fakturDiterima nomorFaktur
+    tanggalFaktur kreditEfektif statusPpnMasukan bedaPkp umurHari
+  }
+}
