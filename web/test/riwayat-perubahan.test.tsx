@@ -396,6 +396,10 @@ describe("log-audit helpers", () => {
     expect(p.baris[0]!.lama!.length).toBeLessThan(130);                 // the short view is still cut
     expect(ringkasPerubahan("toko", { catatan: { a: 1, b: [1, 2] } }, { catatan: { b: [1, 2], a: 1 } }).baris).toEqual([]);
     expect(ringkasPerubahan("toko", { catatan: { a: 1, b: "x".repeat(200) + "1" } }, { catatan: { a: 1, b: "x".repeat(200) + "2" } }).baris.length).toBe(1);
+    // raw values, not their display text: empty to "-", true to "ya" and 5 to "5" are changes; missing equals null
+    expect(ringkasPerubahan("pelanggan", { alamat: null, nama: "A" }, { alamat: "-", nama: "A" }).baris.map((x) => x.kolom)).toEqual(["alamat"]);
+    expect(ringkasPerubahan("barang", { aktif: true, isi: 5 }, { aktif: "ya", isi: "5" }).baris.map((x) => x.kolom)).toEqual(["aktif", "isi"]);
+    expect(ringkasPerubahan("barang", { nama: "A" }, { nama: "A", catatan: null }).baris).toEqual([]);
     const r = rincianLengkap({ pesan_nota: `${lama}A` }, { pesan_nota: `${lama}B` });
     expect(r).toEqual([{ kolom: "pesan_nota", sebelum: `${lama}A`, sesudah: `${lama}B` }]);   // Rincian is whole
     expect(rincianLengkap(`${lama}A`, null)[0]!.sebelum).toBe(`${lama}A`);

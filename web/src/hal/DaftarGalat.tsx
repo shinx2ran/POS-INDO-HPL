@@ -1,6 +1,6 @@
 // Daftar galat (owner only, 8.2 DaftarGalat): refusals and errors of the store in the top bar, with the
 // code the cashier reads out and ref_galat, so the owner can find what happened.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Galat } from "../data/jenis.ts";
 import { rentangWib } from "../data/log-audit.ts";
 import { tanggalWib, waktuTampil } from "../data/waktu.ts";
@@ -18,13 +18,16 @@ export function DaftarGalat() {
   const [daftar, setDaftar] = useState<Galat[] | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [cari, setCari] = useState("");
+  const urut = useRef(0);
 
   const muat = useCallback(async () => {
     if (!toko) return;
+    const no = ++urut.current;   // only the newest request is shown: an older answer landing late is dropped
     const r = rentangWib(dari, sampai);
     if (!r.ok) { setDaftar(null); setPesan(r.pesan); return; }   // no read: a throwing read would mark the app offline
     setPesan(null);
     const h = await baca(() => adapter.daftarGalat(toko, r.dari, r.sampai));
+    if (no !== urut.current) return;
     if (h.ok) setDaftar(h.nilai);
     else { setDaftar(null); setPesan(h.pesan); }
   }, [adapter, baca, toko, dari, sampai]);

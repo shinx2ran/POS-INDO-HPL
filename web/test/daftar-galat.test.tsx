@@ -46,6 +46,23 @@ describe("Daftar galat: the date range", () => {
     expect(screen.queryByText("Tidak ada galat")).toBeNull();
   });
 
+  it("drops a read that is still pending when the date is cleared: the old range's list never shows next to the message", async () => {
+    const a = await siap();
+    await screen.findByText("Tidak ada galat");
+    let lepas: (() => void) | null = null;
+    vi.spyOn(a, "daftarGalat").mockImplementation(async () => {
+      await new Promise<void>((r) => { lepas = r; });
+      return [{ id: "g-1", waktu: SEKARANG.toISOString(), jenis: "penolakan", kode: "ZZKODE", pesan: "uji", aksi: null, jalur: null, uid: null, kunci: null, rincian: null, sqlstate: null }] as never;
+    });
+    fireEvent.change(screen.getByLabelText("Dari"), { target: { value: "2026-12-01" } });
+    await waitFor(() => expect(lepas).not.toBeNull());
+    fireEvent.change(screen.getByLabelText("Dari"), { target: { value: "" } });
+    expect(await screen.findByText("Isi tanggal Dari dan Sampai")).toBeTruthy();
+    lepas!();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByText("ZZKODE")).toBeNull();
+  });
+
   it("sends no read when Dari is after Sampai", async () => {
     const a = await siap();
     const mata = vi.spyOn(a, "daftarGalat");

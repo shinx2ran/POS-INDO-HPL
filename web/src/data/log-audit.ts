@@ -93,7 +93,11 @@ function urutkanKunci(v: unknown): unknown {
 }
 
 /** Whether two column values are the same: the whole values (never the cut text) and objects whatever the key order. */
-export const samaNilai = (a: unknown, b: unknown): boolean => nilaiPenuh(urutkanKunci(a)) === nilaiPenuh(urutkanKunci(b));
+export const samaNilai = (a: unknown, b: unknown): boolean => {
+  // the raw values, not their display text: null and "-" differ, and so do true and "ya", 5 and "5" (missing counts as null)
+  const mentah = (v: unknown) => JSON.stringify(urutkanKunci(v) ?? null);
+  return mentah(a) === mentah(b);
+};
 
 const TANGGAL = /^\d{4}-\d{2}-\d{2}$/;
 export type Rentang = { ok: true; dari: string; sampai: string } | { ok: false; pesan: string };
