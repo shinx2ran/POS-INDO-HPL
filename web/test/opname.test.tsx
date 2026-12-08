@@ -1092,7 +1092,8 @@ describe("the request key of an intent (komponen/niat.ts)", () => {
     expect(r.result.current.tidakPasti("mulai")).toBe(true);
     expect(Object.keys(sessionStorage).filter((k) => k.startsWith("niat:"))).toHaveLength(1);
     // Periksa finds the ok of the first request
-    expect((await act(() => r.result.current.periksa("mulai")))?.ok).toBe(true);
+    const j = await act(() => r.result.current.periksa("mulai"));
+    expect(j !== "sibuk" && j?.ok).toBe(true);
   });
 
   it("the start screen shows Masuk ulang together with the frozen banner, and Periksa settles it", async () => {

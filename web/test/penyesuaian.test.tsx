@@ -12,6 +12,7 @@ import { GalatTransport } from "../src/data/adapter.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
+import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { qtyKaliIsi } from "../src/data/waktu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, SEKARANG, TOKO2, muatanTunai, satuanDari } from "./bantu.ts";
@@ -31,7 +32,9 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  pengaturanKirim.opsi = { jeda: [1, 1, 1], acak: () => 0 };
 });
+function tunda<T>() { let r!: (x: T) => void; const p = new Promise<T>((res) => { r = res; }); return { p, r }; }
 
 async function siap(email: string, jalur = "/stok/penyesuaian", a?: AdapterPalsu) {
   const ad = a ?? new AdapterPalsu({ sekarang: () => SEKARANG });
@@ -984,7 +987,7 @@ describe("re-check fixes", () => {
     expect(simpanan()).toEqual([]);
   });
 
-  it("a restored frozen intent that never arrived may be dropped, but only after Periksa said it is not on the server", async () => {
+  it("a restored frozen intent that never arrived cannot be dropped: Periksa says the same request is safe to send, Kirim ulang makes the adjustment once under the same key and frees the form", async () => {
     const u = userEvent.setup();
     const a = await siap("pemilik@contoh.test");
     const asli = a.aksiSekali.bind(a);
@@ -1004,47 +1007,135 @@ describe("re-check fixes", () => {
     tolak401 = false;
     await siap("", "/stok/penyesuaian", a);
     await screen.findByText(/Pengiriman belum pasti/);
-    expect(screen.queryByRole("button", { name: "Batalkan permintaan ini" })).toBeNull();     // the request might still be on its way
     await u.click(screen.getByRole("button", { name: "Periksa" }));
-    await screen.findByText(/Belum tercatat di server/);
-    const batal = await screen.findByRole("button", { name: "Batalkan permintaan ini" });
-    expect(screen.getByRole("button", { name: "Kirim ulang" })).toBeTruthy();
-    await u.click(batal);
-    expect(await screen.findByRole("textbox", { name: "Cari barang" })).toBeTruthy();
-    expect(screen.queryByText(/Pengiriman belum pasti/)).toBeNull();
-    expect(screen.queryByText(/Penyesuaian sebelumnya/)).toBeNull();
-    expect(screen.queryByText(/Belum tercatat di server/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Batalkan permintaan ini" })).toBeNull();
+    await screen.findByText(/Belum tercatat di server. Aman dikirim ulang/);
+    expect(screen.queryByRole("button", { name: "Batalkan permintaan ini" })).toBeNull();     // there is no way to drop it
+    expect(simpanan()).toHaveLength(1);
+    expect(screen.queryByRole("textbox", { name: "Cari barang" })).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    const hasil = await screen.findByRole("region", { name: "Hasil penyesuaian" });
+    expect(hasil.textContent).toMatch(/\(HPL-0001\), tambah 2 lembar/);
+    expect(await stok(a, "HPL-0001")).toBe(42);                                              // once
     expect(simpanan()).toEqual([]);
-    expect(await stok(a, "HPL-0001")).toBe(40);
-    // the form works again, under a new key and a new approval
+    expect(aksiLog(a, "sesuaikan_stok").map((x) => x.kunci)).toEqual([kunciLama]);
+    // the form is free afterwards, under a new key
+    await u.click(screen.getByRole("button", { name: "Penyesuaian baru" }));
     await pilihBarang(u, "HPL-0001");
     await isi(u, { qty: "1" });
     await mintaDanSetujui(u);
     await screen.findByRole("region", { name: "Hasil penyesuaian" });
-    expect(await stok(a, "HPL-0001")).toBe(41);
+    expect(await stok(a, "HPL-0001")).toBe(43);
     expect(aksiLog(a, "sesuaikan_stok").at(-1)!.kunci).not.toBe(kunciLama);
   });
 
-  it("dropping a frozen request also drops the approval held for it, in the same screen session", async () => {
+  it("a frozen request refused on Kirim ulang frees the form: no Batalkan button is needed", async () => {
     const u = userEvent.setup();
     const a = await siap("pemilik@contoh.test");
     const asli = a.aksiSekali.bind(a);
+    let mode: "putus" | "pakai" | "biasa" = "putus";
     vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
-      if (ak === "sesuaikan_stok") throw new GalatTransport("expired", "unauthenticated", 401);
+      if (ak === "sesuaikan_stok" && mode === "putus") throw new GalatTransport("expired", "unauthenticated", 401);
+      if (ak === "sesuaikan_stok" && mode === "pakai") { mode = "biasa"; await asli(ak, toko, kunciBaru(), muatan); }   // its approval is used elsewhere first
       return asli(ak, toko, kunci, muatan);
     });
     await pilihBarang(u, "HPL-0001");
     await isi(u, { qty: "2" });
     await mintaDanSetujui(u);
     await screen.findByText(/Pengiriman belum pasti/);
-    await u.click(screen.getByRole("button", { name: "Periksa" }));
-    await u.click(await screen.findByRole("button", { name: "Batalkan permintaan ini" }));
-    expect(nonaktif(screen.getByLabelText("Jumlah"))).toBe(false);
-    expect(simpanan()).toEqual([]);
-    expect(screen.queryByRole("button", { name: "Simpan penyesuaian" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Minta persetujuan" })).toBeTruthy();         // a new approval is asked
+    expect(screen.queryByRole("button", { name: "Batalkan permintaan ini" })).toBeNull();
+    mode = "pakai";
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await waitFor(() => expect(nonaktif(screen.getByLabelText("Jumlah"))).toBe(false));
+    expect(screen.queryByText(/Pengiriman belum pasti/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Batalkan permintaan ini" })).toBeNull();
+    expect(await stok(a, "HPL-0001")).toBe(42);                                              // the one adjustment of the other request
   });
+
+  it("Periksa and Kirim ulang never overlap: while a Periksa is on its way both are off, so a stale 'not on the server' cannot follow a resend that landed; the resend ends in one adjustment", async () => {
+    pengaturanKirim.opsi = { jeda: [0, 0, 0], acak: () => 0 };
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    const asli = a.aksiSekali.bind(a);
+    let mode: "putus" | "tiba" | "biasa" = "putus";
+    let tries = 0;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === "sesuaikan_stok") tries++;
+      if (ak !== "sesuaikan_stok" || mode === "biasa") return asli(ak, toko, kunci, muatan);
+      if (mode === "tiba") { mode = "putus"; await asli(ak, toko, kunci, muatan); }   // arrives, its answer is lost
+      throw new GalatTransport("Failed to fetch");
+    });
+    const D = tunda<void>();
+    let tahan = false;
+    const jaAsli = a.jawabanAksi.bind(a);
+    vi.spyOn(a, "jawabanAksi").mockImplementation(async (t, k) => { const x = await jaAsli(t, k); if (tahan) await D.p; return x; });
+    await pilihBarang(u, "HPL-0001");
+    await isi(u, { qty: "2" });
+    await mintaDanSetujui(u);
+    await screen.findByText(/Pengiriman belum pasti/);
+    expect(await stok(a, "HPL-0001")).toBe(40);
+    // Periksa reads "nothing yet" and its answer is held
+    tahan = true;
+    await u.click(screen.getByRole("button", { name: "Periksa" }));
+    await waitFor(() => expect(nonaktif(screen.getByRole("button", { name: "Kirim ulang" }))).toBe(true));
+    expect(nonaktif(screen.getByRole("button", { name: "Periksa" }))).toBe(true);
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));                      // a click on a disabled button does nothing
+    expect(tries).toBe(4);                                                                   // the first send and its three resends: nothing more
+    tahan = false;
+    D.r();
+    await screen.findByText(/Belum tercatat di server/);
+    expect(screen.queryByRole("button", { name: "Batalkan permintaan ini" })).toBeNull();
+    await waitFor(() => expect(nonaktif(screen.getByRole("button", { name: "Kirim ulang" }))).toBe(false));
+    // the resend arrives but its answer is lost: still frozen, and still no way to drop it
+    mode = "tiba";
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await waitFor(async () => expect(await stok(a, "HPL-0001")).toBe(42));
+    await waitFor(() => expect(nonaktif(screen.getByRole("button", { name: "Kirim ulang" }))).toBe(false));
+    expect(screen.queryByRole("button", { name: "Batalkan permintaan ini" })).toBeNull();
+    expect(nonaktif(screen.getByLabelText("Jumlah"))).toBe(true);
+    mode = "biasa";
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByRole("region", { name: "Hasil penyesuaian" });
+    expect(await stok(a, "HPL-0001")).toBe(42);                                              // once
+    expect(new Set(aksiLog(a, "sesuaikan_stok").map((x) => x.kunci)).size).toBe(1);
+  }, 30_000);
+
+  it("leaving and coming back while the first screen's resend is still waiting: the restored screen is busy (both buttons off) until the old send ends, then Kirim ulang gives the stored answer; the stock moved once", async () => {
+    const G = tunda<void>();
+    let tidurN = 0;
+    pengaturanKirim.opsi = { jeda: [0, 0, 0], acak: () => 0, tidur: async () => { if (tidurN++ === 0) await G.p; } };
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    const asli = a.aksiSekali.bind(a);
+    let n = 0;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak !== "sesuaikan_stok") return asli(ak, toko, kunci, muatan);
+      if (++n === 1) throw new GalatTransport("Failed to fetch");      // the first try is lost; the loop then waits (G)
+      return asli(ak, toko, kunci, muatan);
+    });
+    await pilihBarang(u, "HPL-0001");
+    await isi(u, { qty: "2" });
+    await mintaDanSetujui(u);
+    await waitFor(() => expect(n).toBe(1));
+    expect(simpanan()).toHaveLength(1);
+    cleanup();                                                         // the cashier leaves the screen; the loop is still waiting
+    await siap("", "/stok/penyesuaian", a);
+    await screen.findByText(/Pengiriman belum pasti/);
+    expect(nonaktif(screen.getByRole("button", { name: "Kirim ulang" }))).toBe(true);
+    expect(nonaktif(screen.getByRole("button", { name: "Periksa" }))).toBe(true);
+    expect(screen.queryByRole("button", { name: "Batalkan permintaan ini" })).toBeNull();
+    expect(await stok(a, "HPL-0001")).toBe(40);
+    G.r();                                                             // the old screen's resend goes out now
+    await waitFor(() => expect(n).toBe(2));
+    await waitFor(async () => expect(await stok(a, "HPL-0001")).toBe(42));
+    await waitFor(() => expect(nonaktif(screen.getByRole("button", { name: "Kirim ulang" }))).toBe(false));
+    expect(nonaktif(screen.getByRole("button", { name: "Periksa" }))).toBe(false);
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    const hasil = await screen.findByRole("region", { name: "Hasil penyesuaian" });
+    expect(hasil.textContent).toMatch(/\(HPL-0001\), tambah 2 lembar/);
+    expect(await stok(a, "HPL-0001")).toBe(42);                       // once
+    expect(simpanan()).toEqual([]);
+    expect(new Set(aksiLog(a, "sesuaikan_stok").map((x) => x.kunci)).size).toBe(1);
+  }, 30_000);
 
   it("an item picked in a non-base unit without a quantity prefix empties the box and says the quantity is in the base unit; no conversion is claimed", async () => {
     const u = userEvent.setup();

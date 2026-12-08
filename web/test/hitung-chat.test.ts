@@ -213,3 +213,51 @@ describe("decision 279: the exact sum", () => {
     expect(angkaTunggal("walnut")).toBeNull();
   });
 });
+
+describe("racks with rows in the name (Rak A-2): case, spaces, dashes and dots are ignored", () => {
+  const BARIS = ["Rak A-2", "Rak X-1", "Gudang"];
+  const rak = (t: string, area = BARIS) => bacaPesan(t, area, DAFTAR, null);
+  it.each(["rak a2", "Rak A 2", "RAK A-2", "rak a.2", "Rak-A-2", "rakA2"])("%s is the rack Rak A-2", (t) => {
+    const h = rak(t);
+    expect(h.baris[0]!.rak).toBe("Rak A-2");
+    expect(h.rakAkhir).toBe("Rak A-2");
+    expect(h.tertunda).toBeNull();
+  });
+  it("entries after such a rack, on the same line or the next", () => {
+    expect(ringkas(rak("rak x 1: HPL-0012 5").baris[0]!)).toEqual(["HPL-0012|Rak X-1|5"]);
+    expect(ringkas(rak("rak a-2\nHPL-0012 5").baris[1]!)).toEqual(["HPL-0012|Rak A-2|5"]);
+  });
+  it("a bare 'A2' or '2' is never a rack, and 'rak a' is not 'Rak A-2'", () => {
+    for (const t of ["A2", "a-2", "2", "x1", "rak a", "rak"]) {
+      const h = rak(t);
+      expect(h.baris[0]!.rak, t).toBeNull();
+      expect(h.baris[0]!.rakTanya, t).toBeNull();
+    }
+    expect(rak("A2").baris[0]!.belum).not.toBeNull();
+  });
+  it("a name that only starts like an area is not that rack (rak a-21 is not Rak A-2)", () => {
+    expect(rak("rak a-21 HPL-0012 5").baris[0]!.rak).toBeNull();
+  });
+  it("two areas with the same key: the device asks which, and holds the rest of the message", () => {
+    const h = rak("rak a2: HPL-0012 5\nHPL-0120 3", ["Rak A-2", "Rak A.2", "Gudang"]);
+    expect(h.baris).toHaveLength(1);
+    expect(h.baris[0]!.rakTanya).toEqual(["Rak A-2", "Rak A.2"]);
+    expect(h.baris[0]!.entri).toEqual([]);
+    expect(h.rakAkhir).toBeNull();
+    expect(h.tertunda).toBe("HPL-0012 5\nHPL-0120 3");
+    // after the answer the held text is read from the chosen rack
+    const h2 = bacaPesan(h.tertunda!, ["Rak A-2", "Rak A.2", "Gudang"], DAFTAR, "Rak A.2");
+    expect(h2.baris.flatMap(ringkas)).toEqual(["HPL-0012|Rak A.2|5", "HPL-0120|Rak A.2|3"]);
+  });
+  it("an ambiguous rack alone holds nothing; lines before it are read as usual", () => {
+    const h = bacaPesan("gudang\nHPL-0012 2\nrak a2", ["Rak A-2", "Rak A.2", "Gudang"], DAFTAR, null);
+    expect(h.baris.map((x) => x.rakTanya)).toEqual([null, null, ["Rak A-2", "Rak A.2"]]);
+    expect(h.baris[1]!.entri).toHaveLength(1);
+    expect(h.tertunda).toBeNull();
+    expect(h.rakAkhir).toBe("Gudang");
+  });
+  it("the longest name wins: 'rak a-2' is not 'Rak A' plus the entry '2 ...'", () => {
+    expect(bacaPesan("rak a-2", ["Rak A", "Rak A-2"], DAFTAR, null).baris[0]!.rak).toBe("Rak A-2");
+    expect(bacaPesan("rak a", ["Rak A", "Rak A-2"], DAFTAR, null).baris[0]!.rak).toBe("Rak A");
+  });
+});

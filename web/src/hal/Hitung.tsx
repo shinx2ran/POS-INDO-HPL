@@ -5,7 +5,9 @@
 //   * the code is read from the fragment, then the fragment is removed from the address (history.replaceState);
 //     the code is kept for this tab in sessionStorage so a reload still works;
 //   * the typed list is kept in localStorage, per link, until an ok answer (a dead battery loses nothing);
-//   * a send gets its key once, with the exact body, and is resent with the same key until an answer (4.2).
+//   * a send gets its key once, with the exact body, and is resent with the same key until an answer (4.2);
+//   * [rev 3.13] (decisions 277-279) a chat beside the list ("Chat" / "Daftar"): the device reads "rak a", "HPL-0012 5" and
+//     fills the same typed list; unread lines go to the count assistant, whose proposals the counter taps (HitungChat.tsx).
 import { PESAN_KODE } from "@pos/kontrak";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router";
@@ -17,6 +19,8 @@ import {
   simpananKosong, susunBaris, tolakTawaran, tulisKunci, tulisSimpanan,
 } from "../data/hitung.ts";
 import { kunciBaru } from "../data/kirim.ts";
+import { PanelChat, PertanyaanGanda, useObrolan } from "./HitungChat.tsx";
+import { Besar, Kotak } from "./hitung-ui.tsx";
 import type { Jawaban } from "@pos/kontrak";
 
 const BATAS_TAMPIL = 40;
@@ -82,6 +86,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   const [catatan, setCatatan] = useState<string | null>(null);
   const [catatanTab, setCatatanTab] = useState(false);
   const [tawaran, setTawaran] = useState<Tawaran[]>([]);
+  const [tampilan, setTampilan] = useState<"daftar" | "chat">("daftar");
   const hidup = useRef(true);
   const simpananRef = useRef(simpanan);
   simpananRef.current = simpanan;
@@ -183,6 +188,12 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
     setKirim({ s: "diam" });
     setCatatanTab(false);
   }, [ubahSimpanan]);
+
+  // [rev 3.13] the chat fills the SAME typed list, keyed by item AND area, through the list's own writer
+  const obrolan = useObrolan({
+    adapter, kode: kode ?? "", perangkat, area: buka.s === "ok" ? buka.info.area : [], daftar: buka.s === "ok" ? buka.barang : [], barang, simpanan,
+    simpananRef, ubahSimpanan, isiEntri: ubahIsian, hidup,
+  });
 
   const selesaiKirim = useCallback((j: Jawaban, t: KirimTertunda, ulangi: (lama: KirimTertunda) => void) => {
     if (!hidup.current) return;
@@ -425,7 +436,17 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
         <p className="text-sm text-slate-700">{info.toko_nama}</p>
         <p className="text-sm text-slate-700">Penghitung: <span className="font-semibold">{info.nama_penghitung}</span></p>
       </header>
-      {info.area.length > 1 ? (
+      <div role="group" aria-label="Tampilan" className="flex gap-2">
+        {([["chat", "Chat"], ["daftar", "Daftar"]] as const).map(([v, nama]) => (
+          <button key={v} type="button" aria-pressed={tampilan === v} onClick={() => setTampilan(v)}
+            className={`min-h-12 flex-1 rounded border px-4 text-base font-semibold ${tampilan === v ? "border-blue-800 bg-blue-800 text-white" : "border-slate-300 bg-white"}`}>
+            {nama}
+          </button>
+        ))}
+      </div>
+      {obrolan.ganda ? <PertanyaanGanda g={obrolan.ganda} jawab={obrolan.jawabGanda} /> : null}
+      {tampilan === "chat" ? <PanelChat o={obrolan} area={info.area} /> : null}
+      {tampilan === "daftar" && info.area.length > 1 ? (
         <div role="group" aria-label="Area" className="flex flex-wrap gap-2">
           {info.area.map((a) => (
             <button key={a} type="button" aria-pressed={a === area} onClick={() => setAreaAktif(a)}
@@ -434,7 +455,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
             </button>
           ))}
         </div>
-      ) : <p className="text-sm">Area: <span className="font-semibold">{area}</span></p>}
+      ) : tampilan === "daftar" ? <p className="text-sm">Area: <span className="font-semibold">{area}</span></p> : null}
       {catatanTab ? <Kotak warna="biru">Daftar ini diubah di tab lain; tampilan diperbarui.</Kotak> : null}
       {catatan ? <Kotak warna="kuning">{catatan}</Kotak> : null}
       {tawaran[0] ? (
@@ -448,27 +469,31 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
         </section>
       ) : null}
       {adaDaftar ? <p className="text-sm text-slate-700">Hitungan Anda tersimpan di ponsel ini sampai terkirim.</p> : null}
-      <input
-        type="search" aria-label="Cari barang" placeholder="Cari barang" autoComplete="off" value={cari}
-        onChange={(e) => { setCari(e.target.value); setTampil(BATAS_TAMPIL); }}
-        className="min-h-12 w-full rounded border border-slate-300 px-3 text-lg"
-      />
-      <div className="flex items-center justify-between gap-2 text-sm">
-        <span>{diisiDiArea} barang diisi di area {area}</span>
-        <button type="button" aria-pressed={hanyaIsi} onClick={() => { setHanyaIsi((v) => !v); setTampil(BATAS_TAMPIL); }}
-          className={`min-h-10 rounded border px-3 font-semibold ${hanyaIsi ? "border-blue-800 bg-blue-100" : "border-slate-300 bg-white"}`}>
-          Sudah diisi
-        </button>
-      </div>
-      <ul className="flex flex-col gap-2" aria-label="Daftar barang">
-        {cocok.slice(0, tampil).map((b) => (
-          <BarisBarang key={b.barang_id} b={b} area={area} isian={isianPeta.get(kunciIsian(area, b.barang_id))} ubah={ubahIsian} />
-        ))}
-      </ul>
-      {cocok.length === 0 ? <p className="text-slate-600">Tidak ada barang yang cocok.</p> : null}
-      {cocok.length > tampil ? <Besar varian="kedua" onClick={() => setTampil((n) => n + BATAS_TAMPIL)}>Tampilkan lebih banyak</Besar> : null}
+      {tampilan === "daftar" ? (
+        <>
+        <input
+          type="search" aria-label="Cari barang" placeholder="Cari barang" autoComplete="off" value={cari}
+          onChange={(e) => { setCari(e.target.value); setTampil(BATAS_TAMPIL); }}
+          className="min-h-12 w-full rounded border border-slate-300 px-3 text-lg"
+        />
+        <div className="flex items-center justify-between gap-2 text-sm">
+          <span>{diisiDiArea} barang diisi di area {area}</span>
+          <button type="button" aria-pressed={hanyaIsi} onClick={() => { setHanyaIsi((v) => !v); setTampil(BATAS_TAMPIL); }}
+            className={`min-h-10 rounded border px-3 font-semibold ${hanyaIsi ? "border-blue-800 bg-blue-100" : "border-slate-300 bg-white"}`}>
+            Sudah diisi
+          </button>
+        </div>
+        <ul className="flex flex-col gap-2" aria-label="Daftar barang">
+          {cocok.slice(0, tampil).map((b) => (
+            <BarisBarang key={b.barang_id} b={b} area={area} isian={isianPeta.get(kunciIsian(area, b.barang_id))} ubah={ubahIsian} />
+          ))}
+        </ul>
+        {cocok.length === 0 ? <p className="text-slate-600">Tidak ada barang yang cocok.</p> : null}
+        {cocok.length > tampil ? <Besar varian="kedua" onClick={() => setTampil((n) => n + BATAS_TAMPIL)}>Tampilkan lebih banyak</Besar> : null}
+        </>
+      ) : null}
       <div className="sticky bottom-0 -mx-3 border-t border-slate-300 bg-white p-3">
-        <Besar onClick={() => { setKirim({ s: "diam" }); setLayar("ringkas"); }} disabled={terisi.length === 0}>
+        <Besar onClick={() => { setKirim({ s: "diam" }); setLayar("ringkas"); }} disabled={terisi.length === 0 || obrolan.menunggu}>
           Periksa dan kirim ({terisi.length} barang)
         </Besar>
       </div>

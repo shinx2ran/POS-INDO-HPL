@@ -181,6 +181,8 @@ export interface KandidatChat {
 /** One thing the chat answered under a message. `id` is unique within the message. */
 export type LaporChat =
   | { j: "rak"; id: string; area: string }
+  /** a rack that fits several areas of the link: the device asks which; `sisa` is the text still to be read after the answer */
+  | { j: "rak_tanya"; id: string; teks: string; kandidat: string[]; sisa: string | null }
   /** an entry the device read and put in the list; `ket` is what decision 279 did with it */
   | { j: "baca"; id: string; teks: string; entri: { barang_id: string; kode: string; area: string; qty: string; satuan_jual_id: string };
       ket: "menunggu" | "ditambah" | "diganti" | "dibatalkan" | null }

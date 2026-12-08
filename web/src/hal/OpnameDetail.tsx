@@ -165,6 +165,8 @@ function Detail({ toko, id }: { toko: string; id: string }) {
     setInfo(null);
     try {
       const j = await niat.periksa(nama);
+      // a send is on its way (the buttons are off then): nothing is asked, nothing is said
+      if (j === "sibuk") return;
       if (!j) return setInfo("Belum tercatat di server. Aman dikirim ulang (permintaan yang sama).");
       if (j.ok) return await terapkan(nama, { jenis: "ok", jawaban: j });
       niat.tandai(nama, false);

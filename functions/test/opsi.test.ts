@@ -8,8 +8,8 @@ import * as fungsi from "../src/index.ts";
 describe("onCall options (7.3)", () => {
   const callable = Object.entries(fungsi).filter(([, f]) => typeof f === "function" && "__endpoint" in f) as
     [string, { __endpoint: { serviceAccountEmail?: string; region?: string[]; callableTrigger?: unknown } }][];
-  it("aksiPos, pinPos and the count-link callables are exported", () => {
-    expect(callable.map(([n]) => n).sort()).toEqual(expect.arrayContaining(["aksiPos", "buatTautanHitung", "pinPos", "tautanHitung"]));
+  it("aksiPos, pinPos and the count-link callables (with the assistant) are exported", () => {
+    expect(callable.map(([n]) => n).sort()).toEqual(expect.arrayContaining(["aksiPos", "bacaBarisHitung", "buatTautanHitung", "pinPos", "tautanHitung"]));
   });
   it.each(callable.map(([n, f]) => [n, f] as const))("%s runs as pos-fungsi@ in asia-southeast2", (_n, f) => {
     expect(f.__endpoint.callableTrigger).toBeDefined();

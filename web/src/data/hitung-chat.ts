@@ -49,6 +49,9 @@ export interface BarisChat {
   rak: string | null;
   /** the rack in effect after this line (its own, else the one before; null when none was named yet) */
   rakBerlaku: string | null;
+  /** the line names a rack that fits several areas of the link (same name once spaces, dashes and dots are ignored): the
+   *  device asks which, and nothing of this line or the lines after it is read until it is answered (`HasilChat.tertunda`) */
+  rakTanya: string[] | null;
   entri: EntriChat[];
   tanya: PertanyaanKode[];
   /** set when the line is not read: nothing of it is in `entri` or `tanya` */
@@ -57,8 +60,11 @@ export interface BarisChat {
 
 export interface HasilChat {
   baris: BarisChat[];
-  /** the rack in effect after the last line */
+  /** the rack in effect after the last line read */
   rakAkhir: string | null;
+  /** when a line names an ambiguous rack: the rest of that line and the lines after it, still to be read once the
+   *  counter has chosen the rack (read them again with `bacaPesan(tertunda, ..., rakPilihan)`); else null */
+  tertunda: string | null;
 }
 
 /** The text of a quantity the reader refuses: its own sentence when it made one, else the code's (spec Appendix A). */
@@ -71,7 +77,8 @@ export const KANDIDAT_MAKS_PERANGKAT = 8;
 const plain = (s: string): string => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
 const tanpaNol = (s: string): string => s.replace(/\d+/g, (m) => m.replace(/^0+(?=\d)/, ""));
 const nolO = (s: string): string => s.replace(/O/g, "0");
-const kunciAreaTeks = (s: string): string => s.replace(/\s+/g, "").toLowerCase();
+/** A rack's key: lower case, with spaces, dashes, dots and any other mark dropped ("Rak A-2" = "rak a2" = "RAK A 2"). */
+const kunciAreaTeks = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 interface ItemIndeks {
   b: BarangTautanHitung;
@@ -128,16 +135,22 @@ function cocokKode(ketik: string, idx: ItemIndeks[]): CocokKode {
   return { j: "tidak" };
 }
 
-/** The rack a line starts with: its area and the rest of the line. A rack is an area's name at the start of the line
- *  (case and spaces ignored) followed by the end, a space, or `:` `,` `;` (so "rak ab" is not rack "Rak A"). */
-function ambilRak(baris: string, area: readonly string[]): { area: string; sisa: string } | null {
-  const peta = new Map(area.map((a) => [kunciAreaTeks(a), a]));
+/** The rack a line starts with: its area (or, when several areas have the same key, all of them) and the rest of the
+ *  line. A rack is an area's whole name at the start of the line (case, spaces, dashes and dots ignored, so the word
+ *  "rak" is there whenever the area's name has it: a bare "A2" is never the rack "Rak A-2") followed by the end, a
+ *  space, or `:` `,` `;` (so "rak ab" is not rack "Rak A"). The longest name wins. */
+function ambilRak(baris: string, area: readonly string[]): { area: string[]; sisa: string } | null {
+  const peta = new Map<string, string[]>();
+  for (const a of area) {
+    const k = kunciAreaTeks(a);
+    if (k !== "") peta.set(k, [...(peta.get(k) ?? []), a]);
+  }
   let kunci = "";
-  let terbaik: { area: string; akhir: number } | null = null;
+  let terbaik: { area: string[]; akhir: number } | null = null;
   for (let i = 0; i < baris.length; i++) {
-    const c = baris[i]!;
-    if (/\s/.test(c)) continue;
-    kunci += c.toLowerCase();
+    const c = baris[i]!.toLowerCase();
+    if (!/[a-z0-9]/.test(c)) continue;
+    kunci += c;
     const a = peta.get(kunci);
     const berikut = baris[i + 1];
     if (a !== undefined && (berikut === undefined || /[\s:,;]/.test(berikut))) terbaik = { area: a, akhir: i + 1 };
@@ -162,12 +175,18 @@ export function bacaPesan(teks: string, area: readonly string[], barang: readonl
   const idx = indeks(barang);
   let rak = rakSekarang;
   const baris: BarisChat[] = [];
-  for (const mentah of teks.split(/\r?\n/)) {
-    const line = mentah.trim();
+  const mentahan = teks.split(/\r?\n/);
+  for (let n = 0; n < mentahan.length; n++) {
+    const line = mentahan[n]!.trim();
     if (line === "") continue;
     const rakBaris = ambilRak(line, area);
-    if (rakBaris) rak = rakBaris.area;
-    const hasil: BarisChat = { teks: line, rak: rakBaris?.area ?? null, rakBerlaku: rak, entri: [], tanya: [], belum: null };
+    if (rakBaris && rakBaris.area.length > 1) {
+      baris.push({ teks: line, rak: null, rakBerlaku: rak, rakTanya: rakBaris.area, entri: [], tanya: [], belum: null });
+      const tertunda = [rakBaris.sisa, ...mentahan.slice(n + 1)].map((x) => x.trim()).filter((x) => x !== "").join("\n");
+      return { baris, rakAkhir: rak, tertunda: tertunda === "" ? null : tertunda };
+    }
+    if (rakBaris) rak = rakBaris.area[0]!;
+    const hasil: BarisChat = { teks: line, rak: rakBaris?.area[0] ?? null, rakBerlaku: rak, rakTanya: null, entri: [], tanya: [], belum: null };
     const sisa = rakBaris ? rakBaris.sisa : line;
     if (rakBaris && sisa === "") {
       baris.push(hasil);
@@ -217,7 +236,7 @@ export function bacaPesan(teks: string, area: readonly string[], barang: readonl
     }
     baris.push(hasil);
   }
-  return { baris, rakAkhir: rak };
+  return { baris, rakAkhir: rak, tertunda: null };
 }
 
 /** The entry for a candidate the counter picked from a question: the quantity text read again with that item's own
