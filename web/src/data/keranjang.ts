@@ -233,9 +233,9 @@ export function pecahKeranjang(k: Keranjang, satuan: (id: string) => BarisKatalo
 /** True when a store's part holds a discount or delivery fee of its own (what a cart back at one store would lose). */
 export const adaIsianBagian = (k: Pick<Keranjang, "bayarToko">): boolean => Object.values(k.bayarToko).some((b) => b.diskon > 0 || b.ongkir > 0);
 
-/** The cart without the stores' own discounts and delivery fees and their approvals (payments stay). */
+/** The cart without the stores' own discounts and delivery fees and all their approvals, tempo included (the methods stay). */
 export const tanpaIsianBagian = (k: Keranjang): Keranjang => ({
-  ...k, bayarToko: Object.fromEntries(Object.entries(k.bayarToko).map(([t, b]) => [t, { ...b, diskon: 0, persetujuanDiskonId: null, ongkir: 0, persetujuanOngkirId: null }])),
+  ...k, bayarToko: Object.fromEntries(Object.entries(k.bayarToko).map(([t, b]) => [t, { ...b, persetujuanTempoId: null, diskon: 0, persetujuanDiskonId: null, ongkir: 0, persetujuanOngkirId: null }])),
 });
 
 /** What the cart carries that a two-store cart cannot (it belongs to one nota and has no owner among two): the names to remove. */
@@ -339,11 +339,32 @@ export function namaPersetujuanKeranjang(k: Keranjang, id: string | null): strin
   return nama;
 }
 
-/** The cart without the approval `id` (null: without any of them); the buttons "... perlu persetujuan" come back where needed. */
+/**
+ * [two-store cart] The approvals a two-store cart's stores hold (tempo, discount, delivery fee) that are `id` (null: every one),
+ * with the store they belong to and their names, so a refusal can say which store's approval no longer holds.
+ */
+export function persetujuanBagian(k: Pick<Keranjang, "bayarToko">, id: string | null): { tokoId: string; nama: string[] }[] {
+  const cocok = (v: string | null | undefined): boolean => !!v && (id === null || v === id);
+  return Object.entries(k.bayarToko).flatMap(([tokoId, b]) => {
+    const nama: string[] = [];
+    if (cocok(b.persetujuanTempoId)) nama.push("tempo");
+    if (cocok(b.persetujuanDiskonId)) nama.push("diskon");
+    if (cocok(b.persetujuanOngkirId)) nama.push("ongkos kirim");
+    return nama.length ? [{ tokoId, nama }] : [];
+  });
+}
+
+/** The cart without the approval `id` (null: without any of them), a store's own ones included; the buttons "... perlu persetujuan" come back where needed. */
 export function tanpaPersetujuan(k: Keranjang, id: string | null): Keranjang {
   const cocok = (v: string | null | undefined): boolean => !!v && (id === null || v === id);
   return {
     ...k,
+    bayarToko: Object.fromEntries(Object.entries(k.bayarToko).map(([t, b]) => [t, {
+      ...b,
+      persetujuanTempoId: cocok(b.persetujuanTempoId) ? null : b.persetujuanTempoId,
+      persetujuanDiskonId: cocok(b.persetujuanDiskonId) ? null : b.persetujuanDiskonId,
+      persetujuanOngkirId: cocok(b.persetujuanOngkirId) ? null : b.persetujuanOngkirId,
+    }])),
     persetujuanDiskonId: cocok(k.persetujuanDiskonId) ? null : k.persetujuanDiskonId,
     persetujuanOngkirId: cocok(k.persetujuanOngkirId) ? null : k.persetujuanOngkirId,
     persetujuanTingkatId: cocok(k.persetujuanTingkatId) ? null : k.persetujuanTingkatId,

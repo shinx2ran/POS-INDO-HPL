@@ -10,7 +10,7 @@ import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
-import { bagiUangDiterima, hitungKeranjang, keranjangKosong, muatanKeranjang, pecahKeranjang, tambahBaris } from "../src/data/keranjang.ts";
+import { BAYAR_AWAL, bagiUangDiterima, hitungKeranjang, keranjangKosong, muatanKeranjang, pecahKeranjang, tambahBaris, tanpaIsianBagian, tanpaPersetujuan } from "../src/data/keranjang.ts";
 import { skemaMuatan } from "../src/data/muatan.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
@@ -73,6 +73,7 @@ async function keranjangContoh(u: U) {
   await ubahQty(u, 2, "2");
   await waitFor(() => expect(angkaDari("total")).toBe(375_000));
 }
+const tulis2 = (u: U, label: string, nilai: string) => u.type(screen.getByLabelText(label), nilai);
 /** The latest simpan_keranjang the screen sent. */
 const terakhir = (a: AdapterPalsu) => log(a, "simpan_keranjang").at(-1)!;
 const bagianDari = (l: { muatan: M }) => l.muatan.bagian as M[];
@@ -90,6 +91,18 @@ describe("the cart split and the cash allocation (pure)", () => {
     // nothing typed, or no cash part: nothing is shared out (the payload reads null as "exactly the total")
     expect(bagiUangDiterima([{ tunai: true, total: 1 }, { tunai: true, total: 2 }], null)).toEqual([null, null]);
     expect(bagiUangDiterima([{ tunai: false, total: 1 }, { tunai: false, total: 2 }], 500)).toEqual([null, null]);
+  });
+
+  it("a cart back at one store loses every approval of its stores, tempo included; an approval refused by the database is dropped by its id only", () => {
+    const k0 = keranjangKosong(kunciBaru());
+    const k = { ...k0, bayarToko: {
+      [CV]: { ...BAYAR_AWAL, diskon: 5, persetujuanDiskonId: "d1", persetujuanTempoId: "t1" },
+      [TOKO2]: { ...BAYAR_AWAL, ongkir: 7, persetujuanOngkirId: "o1", persetujuanTempoId: "t2" },
+    } };
+    expect(Object.values(tanpaIsianBagian(k).bayarToko)).toEqual([BAYAR_AWAL, BAYAR_AWAL]);
+    const t = tanpaPersetujuan(k, "t2").bayarToko;
+    expect(t[CV]).toMatchObject({ persetujuanDiskonId: "d1", persetujuanTempoId: "t1" });
+    expect(t[TOKO2]).toMatchObject({ persetujuanOngkirId: "o1", persetujuanTempoId: null });
   });
 
   it("splits the cart by each line's store only, each part priced by the single-store arithmetic with that store's terms", async () => {
@@ -157,7 +170,7 @@ describe("simpan_keranjang in the fake backend (the database's order of checks a
     const b = await bagian(a);
     const kode = async (toko: string, m: M) => { const j = await a.aksiSekali("simpan_keranjang", toko, kunciBaru(), m); return [j.kode, j.rincian]; };
     expect(await kode(CV, muat([b[0]!]))).toEqual(["KERANJANG_TIDAK_VALID", { sebab: "jumlah_bagian", jumlah: 1 }]);
-    expect(await kode(CV, muat([b[0]!, b[0]!]))).toEqual(["KERANJANG_TIDAK_VALID", { sebab: "toko_sama", toko_id: CV }]);
+    expect(await kode(CV, muat([b[0]!, b[0]!]))).toEqual(["KERANJANG_TIDAK_VALID", { sebab: "toko_sama", toko_bagian: CV }]);   // no toko_id: the caller is not yet checked in that store
     const lain = "0c0f0000-0000-4000-8000-0000000000c9";
     expect(await kode(TOKO2, muat([b[0]!, { ...b[0]!, toko_id: lain }]))).toMatchObject(["KERANJANG_TIDAK_VALID", { sebab: "toko_amplop", toko_amplop: TOKO2 }]);
     expect(await kode(CV, { versi: 1, keranjang_id: "bukan-uuid", bagian: b })).toEqual(["MUATAN_TIDAK_VALID", { kolom: "keranjang_id" }]);
@@ -165,6 +178,28 @@ describe("simpan_keranjang in the fake backend (the database's order of checks a
     expect(log(a, "simpan_keranjang")).toHaveLength(5);
     expect(await a.riwayatHariIni(CV, 10, 0)).toEqual([]);
     expect(await a.riwayatHariIni(TOKO2, 10, 0)).toEqual([]);
+  });
+
+  it("one cart is one buyer: parts naming different customers are refused (pelanggan_beda) after both parts are read and before a saved keranjang_id", async () => {
+    const a = await siap();
+    const b = await bagian(a);
+    const andi = (await a.daftarPelanggan(CV, "Andi", 5, 0))[0]!.pelangganId;
+    const umum = (await a.daftarPelanggan(CV, "Umum", 5, 0))[0]!.pelangganId;
+    const kode = async (m: M) => { const j = await a.aksiSekali("simpan_keranjang", CV, kunciBaru(), m); return [j.kode, j.rincian]; };
+    const beda = [{ ...b[0]!, pelanggan_id: andi }, b[1]!];
+    expect(await kode(muat(beda))).toEqual(["KERANJANG_TIDAK_VALID", { sebab: "pelanggan_beda" }]);
+    expect(await kode(muat([b[0]!, { ...b[1]!, pelanggan_id: andi }]))).toEqual(["KERANJANG_TIDAK_VALID", { sebab: "pelanggan_beda" }]);
+    // a part's own field error is answered first, naming its store
+    const rusak = [beda[0]!, { ...b[1]!, baris: [{ ...((b[1] as M).baris as M[])[0]!, qty: "dua" }] }];
+    expect(await kode(muat(rusak))).toEqual(["MUATAN_TIDAK_VALID", { kolom: "baris[1].qty", toko_id: TOKO2 }]);
+    expect(await a.riwayatHariIni(CV, 10, 0)).toEqual([]);
+    // none and the Umum customer are the same buyer
+    const kid = crypto.randomUUID();
+    const ok = await a.aksiSekali("simpan_keranjang", CV, kunciBaru(), muat([{ ...b[0]!, pelanggan_id: umum }, b[1]!], kid));
+    expect(ok.ok, JSON.stringify([ok.kode, ok.rincian])).toBe(true);
+    // a keranjang_id already saved: pelanggan_beda is judged first
+    expect(await kode(muat(beda, kid))).toEqual(["KERANJANG_TIDAK_VALID", { sebab: "pelanggan_beda" }]);
+    expect(await kode(muat(b, kid))).toMatchObject(["KERANJANG_TIDAK_VALID", { sebab: "sudah_disimpan" }]);
   });
 
   it("both or none: a refusal in either part saves nothing and names that part's store (rincian.toko_id)", async () => {
@@ -715,6 +750,151 @@ describe("the Kasir screen with items of both stores", () => {
     });
   });
 
+  /** Picks the customer "Pak Andi Tukang" in the cart (tukang in CV; no terms in Toko Dua). */
+  async function pilihAndi(u: U) {
+    await u.click(screen.getByRole("button", { name: "Ganti" }));
+    await u.type(screen.getByLabelText("Cari pelanggan"), "Andi");
+    await u.click(await screen.findByRole("button", { name: /Pak Andi Tukang/ }));
+    await waitFor(() => expect(screen.getByTestId("pelanggan").textContent).toBe("Pak Andi Tukang"));
+  }
+  /** Asks and gets the tempo approval in the open dialog (the senior decides with a PIN; tempo needs the approver's note). */
+  async function setujuiTempo(u: U) {
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    await u.type(within(d).getByLabelText("Alasan"), "pelanggan lama");
+    await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+    const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
+    await waitFor(() => expect(within(pilih).getAllByRole("option").length).toBeGreaterThan(1));
+    await u.selectOptions(pilih, "uid-senior-1");
+    await u.type(within(d).getByLabelText("PIN penyetuju"), "111111");
+    await u.type(within(d).getByLabelText("Catatan penyetuju"), "dijamin");
+    await u.click(within(d).getByRole("button", { name: "Setujui" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull());
+  }
+
+  describe("the other store's terms of the customer", () => {
+    /** pelangganById of Toko Dua fails `kali` times, then works. */
+    function gagalDulu(a: AdapterPalsu, kali: number) {
+      const asli = a.pelangganById.bind(a);
+      let sisa = kali;
+      const baca = vi.spyOn(a, "pelangganById").mockImplementation(async (toko, id) => {
+        if (toko === TOKO2 && sisa > 0) { sisa--; throw new GalatTransport("Failed to fetch"); }
+        return asli(toko, id);
+      });
+      return () => baca.mock.calls.filter((c) => c[0] === TOKO2).length;
+    }
+
+    it("a failed read is tried again when Simpan is pressed; the save then goes through with that store's terms", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      const bacaan = gagalDulu(a, 1);
+      pasang(a);
+      await hpl(u);
+      await cat(u);
+      await pilihAndi(u);
+      await screen.findByText(`Pelanggan Pak Andi Tukang tidak bisa dimuat untuk ${NAMA_T2}. Tekan Simpan untuk mencoba lagi, atau pilih pelanggan lagi.`);
+      await simpan(u);
+      await screen.findByText(`Memuat ulang pelanggan Pak Andi Tukang untuk ${NAMA_T2}. Tekan Simpan sekali lagi.`);
+      await waitFor(() => expect(screen.queryByText(/tidak bisa dimuat untuk/)).toBeNull());
+      expect(bacaan()).toBe(2);
+      expect(log(a, "simpan_keranjang")).toHaveLength(0);
+      await simpan(u);
+      await screen.findByTestId("nomor-nota-2");
+      const [pCv, pT2] = bagianDari(terakhir(a));
+      expect(pCv).toMatchObject({ total_tampil: 178_000 });
+      expect(pT2).toMatchObject({ pelanggan_id: pCv!.pelanggan_id, tingkat_harga: null, total_tampil: 95_000 });
+      expect(pCv!.pelanggan_id).toMatch(UUID);
+    }, 30_000);
+
+    it("picking the same customer again reads the other store's terms again", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      const bacaan = gagalDulu(a, 1);
+      pasang(a);
+      await hpl(u);
+      await cat(u);
+      await pilihAndi(u);
+      await screen.findByText(/tidak bisa dimuat untuk/);
+      expect(bacaan()).toBe(1);
+      await pilihAndi(u);
+      await waitFor(() => expect(screen.queryByText(/tidak bisa dimuat untuk/)).toBeNull());
+      expect(bacaan()).toBe(2);
+      await simpan(u);
+      await screen.findByTestId("nomor-nota-2");
+      expect(bagianDari(terakhir(a))[1]).toMatchObject({ total_tampil: 95_000 });
+    }, 30_000);
+
+    it("a customer with no terms in the other store is sellable there: cash at the standard tier, as in a one-store cart", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      pasang(a);
+      await hpl(u);
+      await cat(u);
+      await pilihAndi(u);
+      await waitFor(() => expect(totalToko(CV)).toBe(178_000));
+      expect(totalToko(TOKO2)).toBe(95_000);                      // Toko Dua has no terms row for Andi: standard price
+      await simpan(u);
+      await screen.findByTestId("nomor-nota-2");
+      expect(bagianDari(terakhir(a))[1]).toMatchObject({ pembayaran: [{ metode: "tunai", jumlah: 95_000 }], tingkat_harga: null });
+    }, 30_000);
+  });
+
+  describe("an approval that no longer fits is dropped, so the cashier can ask again", () => {
+    it("one-store cart: a tempo approval asked for 95.000, the quantity then doubled: the refusal drops it, the button returns, a new approval saves", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      pasang(a);
+      await cat(u, 1);
+      await pilihAndi(u);
+      await u.click(screen.getByRole("button", { name: "Tempo" }));      // Toko Dua has no tempo terms for this customer
+      await u.click(await screen.findByRole("button", { name: "Tempo: perlu persetujuan" }));
+      await setujuiTempo(u);
+      await ubahQty(u, 1, "2");
+      await waitFor(() => expect(angkaDari("total")).toBe(190_000));
+      await simpan(u);
+      const alert = await screen.findByRole("alert");
+      expect(within(alert).getByText("PERSETUJUAN_TIDAK_COCOK")).toBeTruthy();
+      await screen.findByText("Persetujuan tempo tidak berlaku lagi. Minta persetujuan lagi, lalu tekan Simpan.");
+      await u.click(await screen.findByRole("button", { name: "Tempo: perlu persetujuan" }));
+      await setujuiTempo(u);
+      await simpan(u);
+      await screen.findByTestId("nomor-nota");
+      const kirim = log(a, "simpan_nota");
+      expect(kirim).toHaveLength(2);
+      expect(kirim[1]!.muatan.persetujuan_tempo_id).toMatch(UUID);
+      expect(kirim[1]!.muatan.persetujuan_tempo_id).not.toBe(kirim[0]!.muatan.persetujuan_tempo_id);
+      expect(kirim[1]!.kunci).toBe(kirim[0]!.kunci);
+    }, 30_000);
+
+    it("two-store cart: the same, for that store's approval only (named); the other store's part and approvals stay", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      pasang(a);
+      await hpl(u);
+      await cat(u);
+      await pilihAndi(u);
+      await waitFor(() => expect(totalToko(CV)).toBe(178_000));
+      await tulis2(u, `Diskon nota ${NAMA_CV}`, "15000");              // free: an approval of CV's would have to survive
+      await metode(u, "Tempo", NAMA_T2);
+      await u.click(screen.getByRole("button", { name: `Tempo ${NAMA_T2}: perlu persetujuan` }));
+      await setujuiTempo(u);
+      await ubahQty(u, 2, "2");
+      await waitFor(() => expect(totalToko(TOKO2)).toBe(190_000));
+      await simpan(u);
+      const alert = await screen.findByRole("alert");
+      expect(within(alert).getByText("PERSETUJUAN_TIDAK_COCOK")).toBeTruthy();
+      expect(within(alert).getByTestId("tolak-toko").textContent).toBe(`Toko: ${NAMA_T2}`);
+      await screen.findByText(`Persetujuan tempo ${NAMA_T2} tidak berlaku lagi. Minta persetujuan lagi, lalu tekan Simpan.`);
+      expect(await a.riwayatHariIni(CV, 10, 0)).toEqual([]);
+      await u.click(await screen.findByRole("button", { name: `Tempo ${NAMA_T2}: perlu persetujuan` }));
+      await setujuiTempo(u);
+      await simpan(u);
+      await screen.findByTestId("nomor-nota-2");
+      const [pCv, pT2] = bagianDari(terakhir(a));
+      expect(pCv).toMatchObject({ diskon_nota: { jumlah: 15_000, persetujuan_id: null }, total_tampil: 163_000 });
+      expect(pT2).toMatchObject({ persetujuan_tempo_id: expect.stringMatching(UUID), total_tampil: 190_000, pembayaran: [{ metode: "tempo", jumlah: 190_000 }] });
+    }, 30_000);
+  });
+
   describe("an unknown outcome (the connection is cut)", () => {
     /** The fake with simpan_keranjang cut: `lewat` lets the first send land before its answer is lost. */
     function putusKan(a: AdapterPalsu, lewat: boolean) {
@@ -730,7 +910,7 @@ describe("the Kasir screen with items of both stores", () => {
       return Object.assign(keadaan, { sends: () => mock.mock.calls.filter((c) => c[0] === "simpan_keranjang") });
     }
 
-    it("the send landed but its answer was lost: the cart is locked on the same key, Periksa finds both notas, nothing is saved twice", async () => {
+    it("the send landed but its answer was lost: every try is one key, one keranjang_id and one payload, Periksa finds both notas, nothing is saved twice", async () => {
       const u = userEvent.setup();
       const a = await siap();
       const keadaan = putusKan(a, true);
@@ -783,6 +963,27 @@ describe("the Kasir screen with items of both stores", () => {
       expect(await a.notaByKunci(TOKO2, kirim[0]!.kunci)).toHaveLength(1);
     }, 60_000);
 
+    it("the top bar's store is switched while the outcome is unknown: the resend goes out under the same envelope store and is a replay", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      const keadaan = putusKan(a, true);
+      pasang(a);
+      await keranjangContoh(u);
+      await simpan(u);
+      await screen.findByText(/Hasil simpan belum diketahui/, {}, { timeout: 25_000 });
+      await u.selectOptions(screen.getByRole("combobox", { name: "Toko" }), TOKO2);
+      keadaan.putus = false;
+      await simpan(u);
+      expect((await screen.findByTestId("nomor-nota-2")).textContent).toBe("TOKO CONTOH DUA: TK2-270202-001");
+      const kirim = keadaan.sends();
+      expect(new Set(kirim.map((c) => c[1])).size).toBe(1);          // one envelope store on every try, the lower store id
+      expect(kirim[0]![1]).toBe(CV);
+      expect(new Set(kirim.map((c) => JSON.stringify(c[3]))).size).toBe(1);
+      expect(new Set(kirim.map((c) => c[2])).size).toBe(1);
+      expect(await a.notaByKunci(CV, kirim[0]![2])).toHaveLength(1);
+      expect(await a.notaByKunci(TOKO2, kirim[0]![2])).toHaveLength(1);
+    }, 60_000);
+
     it("per-store discount and delivery fee: the resend is the identical payload on the same key, and the notas carry them", async () => {
       const u = userEvent.setup();
       const a = await siap();
@@ -827,4 +1028,29 @@ describe("the Kasir screen with items of both stores", () => {
       expect(log(a, "simpan_nota").every((x) => x.kunci === log(a, "simpan_keranjang")[0]!.kunci)).toBe(true);
     }, 60_000);
   });
+});
+
+describe("the print view of a two-store cart", () => {
+  it("the Cetak button waits for the brand font of both notas, and the copies of each nota are shown", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    a.toko[0]!.merekCetak = "MEREK SATU";
+    a.toko[1]!.merekCetak = "MEREK DUA";
+    a.toko[1]!.salinanCetak = 2;
+    const muat = vi.fn(() => Promise.resolve([]));
+    Object.defineProperty(document, "fonts", { value: { load: muat, ready: Promise.resolve() }, configurable: true });
+    const cetak = vi.spyOn(window, "print").mockImplementation(() => undefined);
+    try {
+      pasang(a);
+      await keranjangContoh(u);
+      await simpan(u);
+      await screen.findByTestId("nomor-nota-2");
+      expect(screen.getByText(/Salinan/).textContent).toBe("Salinan 1 dan 2");
+      await u.click(screen.getByRole("button", { name: "Cetak" }));
+      await waitFor(() => expect(cetak).toHaveBeenCalledTimes(1));
+      expect(muat.mock.calls.map((c) => (c as unknown as string[])[1]).sort()).toEqual(["MEREK DUA", "MEREK SATU"]);
+    } finally {
+      Reflect.deleteProperty(document, "fonts");
+    }
+  }, 30_000);
 });

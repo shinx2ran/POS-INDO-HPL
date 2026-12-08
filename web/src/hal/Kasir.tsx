@@ -29,6 +29,7 @@ import {
   muatanNotaKertas,
   pecahKeranjang,
   periksaPersetujuan,
+  persetujuanBagian,
   periksaQty,
   rincianNotaKertas,
   sidikHargaKertas,
@@ -138,7 +139,7 @@ const gantiPelanggan = (x: Keranjang, p: PelangganToko | null): Keranjang => ({
 });
 
 export function Kasir() {
-  const { katalog, saya, tokoJual, tokoAktif, putus, aturCetakan, perangkat, adapter, tandaiKoneksi } = useApp();
+  const { katalog, saya, tokoJual, putus, aturCetakan, perangkat, adapter, tandaiKoneksi } = useApp();
   const kirim = useKirim();
   const navigate = useNavigate();
   const lokasi = useLocation();
@@ -197,6 +198,8 @@ export function Kasir() {
    * [two-store cart] The customer's terms in the cart's other store (the customer is one for the whole cart; tier, tempo limit and
    * balance are each store's own). Read by id like the first store's, so a part never falls back to Pelanggan umum unseen.
    */
+  /** counted up to read the other store's terms again (Simpan pressed or the customer picked again after a failed read) */
+  const [cobaPelLain, setCobaPelLain] = useState(0);
   const [pelLain, setPelLain] = useState<{ kunci: string; status: "memuat" | "ada" | "gagal"; p: PelangganToko | null } | null>(null);
   /** The stores of a two-store save whose outcome was unknown: Periksa reads the notas of both (the cart may have changed since). */
   const [periksaToko, setPeriksaToko] = useState<string[]>([]);
@@ -321,7 +324,7 @@ export function Kasir() {
       .then((p) => { if (!batal) setPelLain({ kunci: kunciPelLain, status: p ? "ada" : "gagal", p }); })
       .catch(() => { if (!batal) setPelLain({ kunci: kunciPelLain, status: "gagal", p: null }); });
     return () => { batal = true; };
-  }, [adapter, kunciPelLain]);
+  }, [adapter, kunciPelLain, cobaPelLain]);
 
   // [two-store cart] Back to one store: the stores' own discounts and delivery fees are not moved to the remaining nota (their
   // approvals were asked per store); they are cleared and the cashier is told, so nothing changes the nota unseen.
@@ -523,7 +526,23 @@ export function Kasir() {
     if (j.kode === "KUNCI_SUDAH_DIPAKAI") setPeriksa(true);
     else if (!(j.rincian as { lokal?: unknown } | null)?.lokal) setPeriksa(false);
     setTolak(j);
+    lepasPersetujuan(j);
     await sesudahTolak(j, anggotaCart.toko.id);
+  };
+
+  /**
+   * A PERSETUJUAN_* refusal of a sale names the approval that no longer fits (the total rose, it was used or expired): that approval
+   * is dropped from the cart (of its own store in a two-store cart), so its "perlu persetujuan" button returns and the cashier asks again.
+   */
+  const lepasPersetujuan = (j: Jawaban) => {
+    if (!j.kode.startsWith("PERSETUJUAN_")) return;
+    const id = (j.rincian as { persetujuan_id?: unknown } | null)?.persetujuan_id;
+    const pid = typeof id === "string" ? id : null;
+    const bagianCocok = persetujuanBagian(k, pid);
+    const nama = [...namaPersetujuanKeranjang(k, pid), ...bagianCocok.map((b) => `${b.nama.join(" dan ")} ${namaToko(b.tokoId)}`)];
+    if (!nama.length) return;
+    setK((x) => tanpaPersetujuan(x, pid));
+    setInfo(`Persetujuan ${nama.join(" dan ")} tidak berlaku lagi. Minta persetujuan lagi, lalu tekan Simpan.`);
   };
 
   /** What a refused save of a sale (ordinary or paper) does besides showing the refusal; the cart and its key stay. */
@@ -566,8 +585,9 @@ export function Kasir() {
     for (const p of bagian) {
       const nama = namaToko(p.tokoId);
       if (k.pelanggan && !pelangganUntuk(p.tokoId)) {
-        return setInfo(pelLain?.status === "gagal" ? `Pelanggan ${k.pelanggan.nama} tidak bisa dimuat untuk ${nama}; pilih pelanggan lagi atau batal`
-          : `Memuat pelanggan ${k.pelanggan.nama} untuk ${nama}…`);
+        if (pelLain?.status !== "gagal") return setInfo(`Memuat pelanggan ${k.pelanggan.nama} untuk ${nama}…`);
+        setCobaPelLain((c) => c + 1);   // a failed read is tried again at once
+        return setInfo(`Memuat ulang pelanggan ${k.pelanggan.nama} untuk ${nama}. Tekan Simpan sekali lagi.`);
       }
       if (p.h.galat) return setInfo(`${nama}: ${PESAN_KODE[p.h.galat] ?? p.h.galat}`);
     }
@@ -588,8 +608,9 @@ export function Kasir() {
     setSibuk(true);
     // a phone or tablet puts each nota on the PC's print list; the PC prints directly (5.1 minta_cetak)
     const m = muatanKeranjang(k, bagian, { mintaCetak: perangkat !== "PC kasir", perangkat });
-    // the envelope store: the screen's current store when it is one of the two, else the lower store id
-    const amplop = tokoAktif && tokoUrut.includes(tokoAktif.toko.id) ? tokoAktif.toko.id : tokoUrut[0]!;
+    // the envelope store is derived from the cart alone: the lower store id of the two, always. The top bar's store may change while an
+    // outcome is unknown, and a resend under another store would be KUNCI_SUDAH_DIPAKAI instead of a replay.
+    const amplop = tokoUrut[0]!;
     const hsl = await kirim<DataKeranjang>("simpan_keranjang", amplop, k.kunci, m);
     setSibuk(false);
     if (hsl.jenis === "masuk_ulang") return setInfo("Masuk ulang");
@@ -606,6 +627,7 @@ export function Kasir() {
     if (j.kode === "KUNCI_SUDAH_DIPAKAI") { setPeriksaToko(tokoUrut); setPeriksa(true); }
     else if (!(j.rincian as { lokal?: unknown } | null)?.lokal) setPeriksa(false);
     setTolak(j);
+    lepasPersetujuan(j);
     await sesudahTolakDua(j);
   };
 
@@ -883,8 +905,12 @@ export function Kasir() {
         {anggotaCart ? <PilihPelanggan toko={anggotaCart.toko.id} pelanggan={k.pelanggan} ubah={(p) => {
           // [rev 3.7] every cart approval names the customer it was asked for: another customer needs new ones
           lepasMuatPelanggan();
+          setCobaPelLain((c) => c + 1);   // picking the customer again also reads the other store's terms again
           ubahK((x) => gantiPelanggan(x, p));
         }} /> : null}
+        {cartDuaToko && k.pelanggan && tokoLain && pelLain?.status === "gagal" ? (
+          <PesanInfo warna="kuning">Pelanggan {k.pelanggan.nama} tidak bisa dimuat untuk {namaToko(tokoLain)}. Tekan Simpan untuk mencoba lagi, atau pilih pelanggan lagi.</PesanInfo>
+        ) : null}
         {muatPelanggan ? <PesanInfo warna={muatPelanggan.status === "gagal" ? "kuning" : "biru"}>
           {muatPelanggan.status === "memuat" ? `Memuat pelanggan${muatPelanggan.nama ? ` ${muatPelanggan.nama}` : ""}…`
             : `Pelanggan${muatPelanggan.nama ? ` ${muatPelanggan.nama}` : ""} tidak bisa dimuat; pilih pelanggan lagi atau batal`}</PesanInfo> : null}

@@ -43,9 +43,9 @@ export function Cetak() {
       <div className="jangan-cetak flex items-center gap-2">
         {cetakan.jenis === "nota" ? <span className="font-semibold" data-testid="nomor-nota">{cetakan.lain ? `${cetakan.nota.toko.nama_nota}: ` : ""}{cetakan.nota.nomor}</span> : null}
         {cetakan.jenis === "nota" && cetakan.lain ? <span className="font-semibold" data-testid="nomor-nota-2">{cetakan.lain.nota.toko.nama_nota}: {cetakan.lain.nota.nomor}</span> : null}
-        <Tombol onClick={() => void fontMerekSiap(merek).then(() => window.print())}>Cetak</Tombol>
+        <Tombol onClick={() => void Promise.all([fontMerekSiap(merek), fontMerekSiap(merekLain)]).then(() => window.print())}>Cetak</Tombol>
         <Tombol varian="kedua" autoFocus onClick={() => navigate(cetakan.kembaliKe)}>Kembali</Tombol>
-        <label className="text-sm">Salinan <span>{n}</span></label>
+        <label className="text-sm">Salinan <span>{n}</span>{cetakan.jenis === "nota" && cetakan.lain ? <> dan <span>{Math.max(1, Math.min(5, cetakan.lain.salinan))}</span></> : null}</label>
       </div>
       <div className="bg-white shadow print:shadow-none">{halaman}</div>
     </div>

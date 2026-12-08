@@ -1291,12 +1291,37 @@ export class AdapterPalsu implements Adapter {
   }
 
   /**
+   * The reading of one part of a two-store cart (the database's reader of a simpan_nota payload, light): the fields a part must
+   * have, each refusal MUATAN_TIDAK_VALID {kolom}. Returns the part's customer in the normal form (Umum for none).
+   */
+  private bacaBagian(isi: M): string {
+    const salah = (kolom: string): never => { throw new Tolak("MUATAN_TIDAK_VALID", { kolom }); };
+    if ("versi" in isi) salah("versi");
+    if (isi.jenis_nota !== "eceran" && isi.jenis_nota !== "faktur_pajak") salah("jenis_nota");
+    const pel = isi.pelanggan_id ?? null;
+    if (pel !== null && (typeof pel !== "string" || !UUID.test(pel))) salah("pelanggan_id");
+    if (!Array.isArray(isi.baris) || isi.baris.length < 1 || isi.baris.length > 150) salah("baris");
+    (isi.baris as unknown[]).forEach((b, i) => {
+      const x = b as M;
+      if (typeof b !== "object" || b === null) salah(`baris[${i + 1}]`);
+      if (typeof x.barang_id !== "string" || !UUID.test(x.barang_id)) salah(`baris[${i + 1}].barang_id`);
+      if (typeof x.satuan_jual_id !== "string" || !UUID.test(x.satuan_jual_id)) salah(`baris[${i + 1}].satuan_jual_id`);
+      if (typeof x.qty !== "string" || !/^\d+(\.\d+)?$/.test(x.qty)) salah(`baris[${i + 1}].qty`);
+    });
+    if (!Array.isArray(isi.pembayaran) || isi.pembayaran.length < 1 || isi.pembayaran.length > 3) salah("pembayaran");
+    if (!Number.isSafeInteger(isi.total_tampil) || (isi.total_tampil as number) < 0) salah("total_tampil");
+    if (isi.ongkir !== undefined && (!Number.isSafeInteger(isi.ongkir) || (isi.ongkir as number) < 0)) salah("ongkir");
+    return (typeof pel === "string" ? pel : PELANGGAN_UMUM_ID).toLowerCase();
+  }
+
+  /**
    * simpan_keranjang (4.5): one cart of two stores saved as two notas, both or none (a refusal restores everything, as the
-   * envelope does). The order of the database's checks: the payload (exactly two parts of two different stores, the envelope
-   * store one of them, else KERANJANG_TIDAK_VALID), the caller in each part's store (ascending store id), each part read, a
-   * keranjang_id already saved, then each part saved in ascending store id through the single-nota save (its own number counter,
-   * drawer, customer terms and approvals). Every part refusal carries rincian.toko_id. The answer lists the notas, and per part
-   * the print-list id and warnings, in ascending store id.
+   * envelope does). The database's order of checks: the payload (exactly two parts of two different stores, the envelope
+   * store one of them, else KERANJANG_TIDAK_VALID), the caller in each part's store (ascending store id), each part's fields read
+   * (ascending), one customer for both parts (KERANJANG_TIDAK_VALID {sebab: 'pelanggan_beda'}), a keranjang_id already saved, then
+   * each part saved in ascending store id through the single-nota save (its own number counter, drawer, customer terms and
+   * approvals). Every part refusal carries rincian.toko_id. The answer lists the notas, and per part the print-list id and
+   * warnings, in ascending store id.
    */
   private simpanKeranjang(c: Ctx, m: M, per: (k: string, r?: unknown) => void) {
     const kid = typeof m.keranjang_id === "string" && UUID.test(m.keranjang_id) ? m.keranjang_id.toLowerCase() : null;
@@ -1310,7 +1335,8 @@ export class AdapterPalsu implements Adapter {
       if (typeof t !== "string" || !UUID.test(t)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `bagian[${i + 1}].toko_id` });
       toko.push(t.toLowerCase());
     });
-    if (toko[0] === toko[1]) throw new Tolak("KERANJANG_TIDAK_VALID", { sebab: "toko_sama", toko_id: toko[0]! });
+    // the store is named toko_bagian, not toko_id: the caller is not yet checked in it (rincian.toko_id files the refusal under a store)
+    if (toko[0] === toko[1]) throw new Tolak("KERANJANG_TIDAK_VALID", { sebab: "toko_sama", toko_bagian: toko[0]! });
     if (!toko.includes(c.toko.toLowerCase())) throw new Tolak("KERANJANG_TIDAK_VALID", { sebab: "toko_amplop", toko_amplop: c.toko, toko_bagian: toko });
     const urut = [0, 1].sort((x, y) => (toko[x]! < toko[y]! ? -1 : 1));
     // roles J in each store, ascending
@@ -1322,9 +1348,19 @@ export class AdapterPalsu implements Adapter {
       if (r === "konsultan") throw new Tolak("PERAN_TIDAK_BOLEH", { toko_id: t });
       peran.set(t, r);
     }
+    // each part's fields, before any save
+    const pelanggan: string[] = [];
     for (const i of urut) {
-      if ("versi" in (m.bagian[i] as M)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "versi", toko_id: toko[i]! });
+      const { toko_id: _t, ...isi } = m.bagian[i] as M;
+      try {
+        pelanggan.push(this.bacaBagian(isi));
+      } catch (e) {
+        if (e instanceof Tolak) throw new Tolak(e.kode, { ...(e.rincian ?? {}), toko_id: toko[i]! });
+        throw e;
+      }
     }
+    // one cart is one buyer
+    if (pelanggan[0] !== pelanggan[1]) throw new Tolak("KERANJANG_TIDAK_VALID", { sebab: "pelanggan_beda" });
     const ada = this.nota.filter((n) => n.keranjangId === kid && toko.includes(n.toko_id)).sort((x, y) => (x.toko_id < y.toko_id ? -1 : 1))[0];
     if (ada) throw new Tolak("KERANJANG_TIDAK_VALID", { sebab: "sudah_disimpan", keranjang_id: kid, nota_id: ada.id, nomor: ada.nomor, toko_id: ada.toko_id });
     const nota: NotaLengkap[] = [];
