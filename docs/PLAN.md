@@ -50,11 +50,19 @@ Rules for every phase: whole rupiah as integers, no float; no view reads a mutab
 | Paper nota mode in the till (decision 282) | Built; reviewed on Opus in five rounds, every confirmed finding fixed with a test | `web/src/hal/Kasir.tsx`, `web/src/data/keranjang.ts`, `0400_aksi_nota.sql` (`simpan_nota_kertas`), `web/test/nota-kertas.test.tsx` |
 | Store brand and per-store nota message (decision 283) | Built; Opus review found no bug | `toko.merek_cetak` / `toko.pesan_nota`, snapshot on each nota, `packages/kontrak/src/cetak.ts`, `web/src/hal/PengaturanNota.tsx` |
 | Money-screen safety round (decision 281) | Signed off | `web/src/komponen/niat.ts` and the screens that use it |
+| Screen and dialog enter animations (from the owner's other app, adapted) | Built; reviewed | `web/src/komponen/gerak.ts`, `useGerak.ts`, `web/src/gaya/app.css` |
+| Emulator dress rehearsal of a full selling day | Built; all figures reconcile | `tests/emu/gladi.test.ts` |
+| Fake backend keys saved actions by key alone, as the database does | Fixed | `web/src/data/palsu.ts` (`kunciTetap`) |
+| Both stores start on Sun 3 Jan 2027; the two-store cart (decision 284): one press, two notas, payment, discount and ongkir per store | Built. Database half: Opus review, no bug. Screen: Opus review found 7 points, all fixed with tests, re-check passed | `0400_aksi_nota.sql` part 4, `db/tests/keranjang.test.ts`, `web/src/hal/Kasir.tsx`, `web/src/data/keranjang.ts`, `web/test/kasir-dua-toko.test.tsx` |
+| First practice release on Google (8 Dec, started early) | Tests green on GitHub (PostgreSQL 16 and 18); database, tables and rules installed on the practice project; deploy step being worked through | `.github/workflows/`, `docs/release-guide.md` (block 3b added) |
 
 Open follow-ups:
+- Two-store cart: faktur pajak type and manual price are single-store only; a part total of 0 gives an unhelpful
+  message; a held cart of a store that is not selling yet makes Simpan do nothing without a message (old behaviour).
+- The opening-balance tool still treats the second store's 2026 debts as "loaded in neither store" (written for
+  the old 1 Feb plan): decide with the owner where they go now that both stores start together.
+- The owner's guides and the consultant's question sheet still describe the second store starting on 1 Feb.
 - Print the brand font on the real 80 mm printer during the Google trial (21 to 23 Dec).
-- The fake backend keys saved actions by store and key, the database by key alone: a same-key save in another
-  store cannot be tested against the fake.
 - Paper mode: the device's tier and discount checks use today's prices (the database decides at the paper date).
 - `_aksi_tarik_tautan_hitung` has no status check.
 - Live Claude call test for the chat count during the Google trial.
