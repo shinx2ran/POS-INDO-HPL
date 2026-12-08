@@ -88,7 +88,10 @@ function DaftarOpname({ toko }: { toko: string }) {
   const periksa = async () => {
     setInfo(null);
     try {
-      const j = (await niat.periksa(NAMA)) as Jawaban<DataMulaiOpname> | null;
+      const r = await niat.periksa(NAMA);
+      // another check of the same request is still running: its answer decides
+      if (r === "sibuk") return;
+      const j = r as Jawaban<DataMulaiOpname> | null;
       if (!j) return setInfo("Belum tercatat di server. Aman dikirim ulang (permintaan yang sama).");
       if (j.data) return await urus({ jenis: "ok", jawaban: j });
       setInfo("Belum tercatat di server. Aman dikirim ulang (permintaan yang sama).");

@@ -46,13 +46,21 @@ async function siap(email: string, jalur: string, a?: AdapterPalsu) {
   return ad;
 }
 
+/** The area box: wait for the areas it starts with (decision 280: racks, or the last count's), clear them, type `teks`. */
+async function isiArea(u: U, teks: string) {
+  const kotak = screen.getByLabelText("Daftar area") as HTMLTextAreaElement;
+  await waitFor(() => expect(kotak.value).not.toBe(""));
+  await u.clear(kotak);
+  await u.type(kotak, teks);
+}
+
 /** The owner's list screen, a count of two areas started through the form. */
 async function mulai(u: U, judul = "Opname akhir tahun contoh", opsi: { jenis?: "stok" | "awal"; lengkap?: boolean } = {}) {
   await screen.findByRole("heading", { name: "Stok opname" });
   await u.click(screen.getByRole("button", { name: "Mulai opname" }));
   if (opsi.jenis) await u.selectOptions(screen.getByLabelText("Jenis opname"), opsi.jenis);
   await u.type(screen.getByLabelText("Judul opname"), judul);
-  await u.type(screen.getByLabelText("Daftar area"), "Gudang\nToko");
+  await isiArea(u, "Gudang\nToko");
   if (opsi.lengkap) await u.click(screen.getByLabelText("Hitungan lengkap"));
   await u.click(screen.getByRole("button", { name: "Mulai" }));
 }
@@ -160,7 +168,7 @@ describe("starting a count", () => {
     await screen.findByRole("heading", { name: "Stok opname" });
     await u.click(screen.getByRole("button", { name: "Mulai opname" }));
     await u.type(screen.getByLabelText("Judul opname"), "Uji area");
-    await u.type(screen.getByLabelText("Daftar area"), "Gudang\nGudang");
+    await isiArea(u, "Gudang\nGudang");
     await u.click(screen.getByRole("button", { name: "Mulai" }));
     expect(await screen.findByText("Area 2 (Gudang) dobel")).toBeTruthy();
     expect(aksiLog(a, "mulai_opname")).toHaveLength(0);
