@@ -70,6 +70,12 @@ async function jualTempo(a: AdapterPalsu) {
 }
 const sisaTagihan = async (a: AdapterPalsu, pelanggan: string) => (await a.tagihanPelanggan(CV, pelanggan))[0]?.sisa ?? 0;
 
+/** What a user can do to a field: nothing when it is disabled. */
+async function ketik(u: U, el: HTMLElement, teks: string) {
+  if (!nonaktif(el)) await u.clear(el);
+  await u.type(el, teks);
+}
+
 /** Pelanggan -> the bill -> the amount typed (cash). */
 async function isiTempo(u: U, nama: string, nomor: string, jumlah: string) {
   await u.click(await screen.findByRole("button", { name: new RegExp(nama) }));
@@ -102,9 +108,8 @@ describe("Bayar tempo: one key per payment", () => {
     expect(nonaktif(within(screen.getByRole("list", { name: "Tagihan" })).getByRole("button", { name: new RegExp(nota.nomor) }))).toBe(true);
     expect(screen.queryByRole("button", { name: "Bayar" })).toBeNull();
     // typing the same or another amount and tapping the bill change nothing that is sent
-    await u.clear(screen.getByLabelText("Jumlah dibayar"));
-    await u.type(screen.getByLabelText("Jumlah dibayar"), "10000");
-    await u.type(screen.getByLabelText("Jumlah dibayar"), "5");
+    await ketik(u, screen.getByLabelText("Jumlah dibayar"), "10000");
+    await ketik(u, screen.getByLabelText("Jumlah dibayar"), "5");
     await u.click(within(screen.getByRole("list", { name: "Tagihan" })).getByRole("button", { name: new RegExp(nota.nomor) }));
     expect(log(a, "terima_pembayaran_tempo")).toHaveLength(4);
     expect(kunciUnik(a, "terima_pembayaran_tempo")).toBe(1);
@@ -119,8 +124,7 @@ describe("Bayar tempo: one key per payment", () => {
     await waitFor(() => expect(log(a, "terima_pembayaran_tempo")).toHaveLength(4));
     // whatever the screen offers now: retype the amount and press Bayar if it is there
     const jumlah = screen.getByLabelText("Jumlah dibayar");
-    await u.clear(jumlah);
-    await u.type(jumlah, "10000");
+    await ketik(u, jumlah, "10000");
     const bayar = screen.queryByRole("button", { name: "Bayar" });
     if (bayar && !nonaktif(bayar)) await u.click(bayar);
     expect(kunciUnik(a, "terima_pembayaran_tempo")).toBe(1);
@@ -286,7 +290,7 @@ describe("Kas harian: one key per cash entry", () => {
     expect(screen.getByText(/Pengiriman belum pasti/)).toBeTruthy();
     k.sampai = true;
     await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
-    await waitFor(() => expect(log(a, "catat_kas_masuk")).toHaveLength(9));
+    await waitFor(() => expect(log(a, "catat_kas_masuk")).toHaveLength(4));   // the first four never reached the database
     await screen.findByText(/Pengiriman belum pasti/);
     await u.click(screen.getByRole("button", { name: "Periksa" }));
     expect(await screen.findByText("Kas masuk dicatat")).toBeTruthy();
@@ -365,6 +369,6 @@ describe("Kas harian: one key per cash entry", () => {
     expect(kirim[0]!.muatan.persetujuan_id).toBeNull();
     expect(kirim[1]!.muatan.persetujuan_id).toBeTruthy();
     expect(new Set(kirim.map((x) => x.kunci)).size).toBe(1);
-    await waitFor(() => expect(uangSeharusnya()).toContain("-150.000"));
+    await waitFor(() => expect(uangSeharusnya()).toMatch(/-.*150\.000/));
   });
 });

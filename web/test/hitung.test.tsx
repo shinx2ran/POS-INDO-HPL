@@ -25,7 +25,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
-  pengaturanHitung.batasTry = 30_000;
+  pengaturanHitung.batasTry = 60_000;
 });
 
 /** The page on a fake that is NOT signed in (the page needs no user). */
@@ -348,6 +348,13 @@ describe("one key for a send", () => {
     expect(new Set(panggilan.map((p) => p.kunci)).size).toBe(1);
     expect(new Set(panggilan.map((p) => JSON.stringify([p.waktu_kirim_ponsel, p.baris]))).size).toBe(1);
     expect(panggilan[0]!.kunci).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-/);
+  });
+
+  it("decision 281: the count page's per-try limit is 60 s (the count-link function may take up to about 50 s), longer than the 30 s of the other sends", async () => {
+    vi.resetModules();
+    const baru = await import("../src/data/hitung.ts");
+    expect(baru.pengaturanHitung.batasTry).toBe(60_000);
+    expect(baru.pengaturanHitung.batasTry).toBeGreaterThan(50_000);
   });
 
   it("decision 281: a try that never answers is given up after the limit and the same key goes again; the page is never left on \"Mengirim…\"", async () => {

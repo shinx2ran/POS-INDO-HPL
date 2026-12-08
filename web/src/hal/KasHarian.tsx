@@ -1,13 +1,16 @@
 // Kas harian (cash drawer): open the day's session with the opening float, record cash in and out,
 // deposit to the bank, close with the counted cash and print the closing summary. The drawer belongs
 // to the store in the top bar only: nothing here can touch the other store's cash.
-import type { Jawaban } from "@pos/kontrak";
+// One request key per entry (useNiat): kept after a refusal (the form may be edited and sent again, also with the approval
+// the database asked for), ended at ok. When the outcome is unknown the entry is FROZEN with its key: the form cannot be
+// edited, closed or switched; only "Kirim ulang" (the same request) or "Periksa" (what the database stored) is possible.
+import type { Aksi, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import type { KeadaanLaci } from "../data/jenis.ts";
-import { kunciBaru } from "../data/kirim.ts";
 import { rupiah, waktuTampil } from "../data/waktu.ts";
-import { useBaca, useKirim } from "../komponen/kirim.ts";
+import { useBaca } from "../komponen/kirim.ts";
+import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -17,13 +20,18 @@ const JENIS_KELUAR = [
 ] as const;
 
 type Form = "masuk" | "keluar" | "setor" | "tutup" | null;
+/** The intents of this screen: the four forms and the opening of the drawer. */
+type Nama = "masuk" | "keluar" | "setor" | "tutup" | "buka";
+const NAMA_NIAT: readonly Nama[] = ["buka", "masuk", "keluar", "setor", "tutup"];
+const BERHASIL: Record<Nama, string> = { buka: "Laci dibuka", masuk: "Kas masuk dicatat", keluar: "Kas keluar dicatat", setor: "Setor bank dicatat", tutup: "Sesi kas ditutup" };
+const SEBUTAN: Record<Nama, string> = { buka: "pembukaan laci", masuk: "kas masuk", keluar: "kas keluar", setor: "setoran bank", tutup: "penutupan laci" };
 
 export function KasHarian() {
   const { adapter, tokoAktif, perangkat, aturCetakan } = useApp();
   const baca = useBaca();
-  const kirim = useKirim();
   const navigate = useNavigate();
   const toko = tokoAktif?.toko.id ?? null;
+  const niat = useNiat(toko ?? "");
   const [laci, setLaci] = useState<KeadaanLaci | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
@@ -32,7 +40,6 @@ export function KasHarian() {
   const [catatan, setCatatan] = useState("");
   const [jenis, setJenis] = useState<string>("biaya");
   const [referensi, setReferensi] = useState("");
-  const [kunci, setKunci] = useState(kunciBaru);
   const [minta, setMinta] = useState(false);
 
   const muat = useCallback(async () => {
@@ -50,43 +57,76 @@ export function KasHarian() {
     setReferensi("");
     setTolak(null);
     setPesan(null);
-    setKunci(kunciBaru());
   };
 
-  const kirimLaci = async (aksi: Parameters<typeof kirim>[0], muatan: Record<string, unknown>, berhasil: string) => {
+  /** The entry whose outcome is unknown, if any: while there is one, the form is locked and nothing else may be sent. */
+  const beku = NAMA_NIAT.find((n) => niat.tidakPasti(n)) ?? null;
+  const kunciForm = beku !== null || niat.sibuk;
+
+  /** The entry is done (the answer is ok, from the send or from Periksa): its key ends here. */
+  const selesai = (nama: Nama, jawaban: Jawaban) => {
+    const tampil = niat.tampilnya(nama) as { tanggal?: string } | undefined;
+    niat.selesai(nama);
+    setPesan(BERHASIL[nama]);
+    setForm(null);
+    void muat();
+    if (nama === "tutup" && jawaban.data) {
+      aturCetakan({ jenis: "ringkasan_kas", ringkasan: jawaban.data as Record<string, unknown>, salinan: 1, kembaliKe: "/kas", judul: `Tutup kas ${tampil?.tanggal ?? ""}` });
+      navigate("/cetak");
+    }
+  };
+
+  const urus = (nama: Nama, h: HasilTulis<Record<string, unknown>>) => {
+    if (h.jenis === "ok") selesai(nama, h.jawaban);
+    else if (h.jenis === "tolak") setTolak(h.jawaban);
+    else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
+    // "periksa": the entry is frozen; the banner offers the same request again
+  };
+
+  const kirimLaci = async (nama: Nama, aksi: Aksi, muatan: Record<string, unknown>, tampil: Record<string, unknown>) => {
     if (!toko) return null;
     setTolak(null);
-    const h = await kirim<Record<string, unknown>>(aksi, toko, kunci, { versi: 1, ...muatan });
-    if (h.jenis === "jawaban" && h.jawaban.ok) {
-      setPesan(berhasil);
-      setForm(null);
-      setKunci(kunciBaru());
-      void muat();
-      return h.jawaban;
+    setPesan(null);
+    const h = await niat.tulis<Record<string, unknown>>(nama, aksi, { versi: 1, ...muatan }, tampil);
+    urus(nama, h);
+    return h;
+  };
+
+  const ulangKirim = async () => {
+    if (!beku) return;
+    setPesan(null);
+    setTolak(null);
+    const aksi: Record<Nama, Aksi> = { buka: "buka_sesi_kas", masuk: "catat_kas_masuk", keluar: "catat_kas_keluar", setor: "setor_bank", tutup: "tutup_sesi_kas" };
+    urus(beku, await niat.ulang<Record<string, unknown>>(beku, aksi[beku]));
+  };
+  /** After an unknown outcome: what the database stored under the kept key (only an ok answer counts as arrived). */
+  const periksa = async () => {
+    if (!beku) return;
+    setPesan(null);
+    setTolak(null);
+    try {
+      const j = await niat.periksa(beku);
+      // a send is on its way (the buttons are off then): nothing is asked, nothing is said
+      if (j === "sibuk") return;
+      if (j) return selesai(beku, j);
+      setPesan("Belum tercatat di server. Aman dikirim ulang (permintaan yang sama).");
+    } catch {
+      setPesan("Tidak ada koneksi");
     }
-    if (h.jenis === "jawaban") setTolak(h.jawaban);
-    else setPesan(h.jenis === "masuk_ulang" ? "Masuk ulang" : "Tidak ada koneksi. Coba lagi (kunci yang sama).");
-    return h.jenis === "jawaban" ? h.jawaban : null;
   };
 
   const keluar = async (persetujuanId: string | null) => {
     setMinta(false);
-    const j = await kirimLaci("catat_kas_keluar", { jenis, jumlah, catatan: catatan.trim(), persetujuan_id: persetujuanId }, "Kas keluar dicatat");
-    if (j && !j.ok && j.kode === "KAS_KELUAR_PERLU_PERSETUJUAN") {
-      setKunci(kunciBaru()); // the next send carries a different payload (persetujuan_id)
-      setMinta(true);
-    }
+    // the refusal keeps the key: the resend with the approval's id goes under it
+    const h = await kirimLaci("keluar", "catat_kas_keluar", { jenis, jumlah, catatan: catatan.trim(), persetujuan_id: persetujuanId }, { label: `Kas keluar ${rupiah(jumlah)}` });
+    if (h?.jenis === "tolak" && h.jawaban.kode === "KAS_KELUAR_PERLU_PERSETUJUAN") setMinta(true);
   };
 
   const tutup = async () => {
     if (!laci?.sesi) return;
-    const j = await kirimLaci("tutup_sesi_kas", {
+    await kirimLaci("tutup", "tutup_sesi_kas", {
       sesi_kas_id: laci.sesi.sesiKasId, uang_dihitung: jumlah, catatan: catatan.trim() || null, minta_cetak: perangkat !== "PC kasir", perangkat,
-    }, "Sesi kas ditutup");
-    if (j?.ok && j.data) {
-      aturCetakan({ jenis: "ringkasan_kas", ringkasan: j.data as Record<string, unknown>, salinan: 1, kembaliKe: "/kas", judul: `Tutup kas ${laci.sesi.tanggal}` });
-      navigate("/cetak");
-    }
+    }, { label: `Penutupan laci, uang dihitung ${rupiah(jumlah)}`, tanggal: laci.sesi.tanggal });
   };
 
   if (!toko) return null;
@@ -96,11 +136,25 @@ export function KasHarian() {
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Kas harian</Judul>
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       <PesanTolak jawaban={tolak} />
+      {beku ? (
+        <div className="mt-2">
+          <PesanInfo warna="kuning">
+            <div className="mb-1 font-semibold">{(niat.tampilnya(beku) as { label?: string } | undefined)?.label}</div>
+            {niat.sibuk
+              ? <div>Permintaan sebelumnya masih dikirim. Tunggu sebentar.</div>
+              : <div>Pengiriman belum pasti: tidak ada koneksi atau jawaban tidak sampai. Isian dikunci. Kirim ulang permintaan yang sama, atau periksa apakah {SEBUTAN[beku]} sudah tercatat.</div>}
+            <div className="mt-2 flex gap-2">
+              <Tombol disabled={niat.sibuk} onClick={() => void ulangKirim()}>Kirim ulang</Tombol>
+              <Tombol varian="kedua" disabled={niat.sibuk} onClick={() => void periksa()}>Periksa</Tombol>
+            </div>
+          </PesanInfo>
+        </div>
+      ) : null}
       {laci && !s ? (
         <section className="mt-2 flex flex-col gap-2 rounded bg-white p-4" aria-label="Buka laci">
           <p>Laci belum dibuka hari ini.</p>
-          <InputUang id="modal" label="Modal awal (uang di laci)" nilai={jumlah} ubah={setJumlah} autoFocus />
-          <Tombol onClick={() => kirimLaci("buka_sesi_kas", { modal_awal: jumlah, catatan: null }, "Laci dibuka")}>Buka laci</Tombol>
+          <InputUang id="modal" label="Modal awal (uang di laci)" nilai={jumlah} ubah={setJumlah} disabled={kunciForm} autoFocus />
+          {beku ? null : <Tombol disabled={niat.sibuk} onClick={() => kirimLaci("buka", "buka_sesi_kas", { modal_awal: jumlah, catatan: null }, { label: `Pembukaan laci, modal awal ${rupiah(jumlah)}` })}>Buka laci</Tombol>}
         </section>
       ) : null}
       {s ? (
@@ -117,32 +171,32 @@ export function KasHarian() {
             <div className="text-lg">Uang seharusnya <b data-testid="uang-seharusnya">{rupiah(s.uangSeharusnya)}</b></div>
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Tombol varian="kedua" onClick={() => ulang("masuk")}>Kas masuk</Tombol>
-            <Tombol varian="kedua" onClick={() => ulang("keluar")}>Kas keluar</Tombol>
-            <Tombol varian="kedua" onClick={() => ulang("setor")}>Setor bank</Tombol>
-            <Tombol varian="bahaya" onClick={() => ulang("tutup")}>Tutup laci</Tombol>
+            <Tombol varian="kedua" disabled={kunciForm} onClick={() => ulang("masuk")}>Kas masuk</Tombol>
+            <Tombol varian="kedua" disabled={kunciForm} onClick={() => ulang("keluar")}>Kas keluar</Tombol>
+            <Tombol varian="kedua" disabled={kunciForm} onClick={() => ulang("setor")}>Setor bank</Tombol>
+            <Tombol varian="bahaya" disabled={kunciForm} onClick={() => ulang("tutup")}>Tutup laci</Tombol>
           </div>
           {form ? (
             <div className="mt-3 flex flex-col gap-2 border-t pt-3" aria-label="Form kas">
               {form === "keluar" ? (
                 <label className="text-sm">Jenis{" "}
-                  <select aria-label="Jenis kas keluar" className="rounded border px-1" value={jenis} onChange={(e) => setJenis(e.target.value)}>
+                  <select aria-label="Jenis kas keluar" className="rounded border px-1" disabled={kunciForm} value={jenis} onChange={(e) => setJenis(e.target.value)}>
                     {JENIS_KELUAR.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
                   </select>
                 </label>
               ) : null}
-              <InputUang id="jumlah-kas" label={form === "tutup" ? "Uang dihitung di laci" : "Jumlah"} nilai={jumlah} ubah={setJumlah} autoFocus />
-              {form === "setor" ? <label className="text-sm">Referensi <input aria-label="Referensi setor" maxLength={100} className="w-full rounded border px-2 py-1" value={referensi} onChange={(e) => setReferensi(e.target.value)} /></label> : null}
-              <label className="text-sm">Catatan <input aria-label="Catatan kas" maxLength={200} className="w-full rounded border px-2 py-1" value={catatan} onChange={(e) => setCatatan(e.target.value)} /></label>
+              <InputUang id="jumlah-kas" label={form === "tutup" ? "Uang dihitung di laci" : "Jumlah"} nilai={jumlah} ubah={setJumlah} disabled={kunciForm} autoFocus />
+              {form === "setor" ? <label className="text-sm">Referensi <input aria-label="Referensi setor" disabled={kunciForm} maxLength={100} className="w-full rounded border px-2 py-1" value={referensi} onChange={(e) => setReferensi(e.target.value)} /></label> : null}
+              <label className="text-sm">Catatan <input aria-label="Catatan kas" disabled={kunciForm} maxLength={200} className="w-full rounded border px-2 py-1" value={catatan} onChange={(e) => setCatatan(e.target.value)} /></label>
               {form === "tutup" ? <p className="text-sm">Selisih: <b>{rupiah(jumlah - s.uangSeharusnya)}</b></p> : null}
               <div className="flex gap-2">
-                <Tombol onClick={() => {
-                  if (form === "masuk") void kirimLaci("catat_kas_masuk", { jenis: "kas_masuk_lain", jumlah, catatan: catatan.trim() }, "Kas masuk dicatat");
+                <Tombol disabled={kunciForm} onClick={() => {
+                  if (form === "masuk") void kirimLaci("masuk", "catat_kas_masuk", { jenis: "kas_masuk_lain", jumlah, catatan: catatan.trim() }, { label: `Kas masuk ${rupiah(jumlah)}` });
                   else if (form === "keluar") void keluar(null);
-                  else if (form === "setor") void kirimLaci("setor_bank", { jumlah, referensi: referensi.trim() || null, catatan: catatan.trim() || null }, "Setor bank dicatat");
+                  else if (form === "setor") void kirimLaci("setor", "setor_bank", { jumlah, referensi: referensi.trim() || null, catatan: catatan.trim() || null }, { label: `Setor bank ${rupiah(jumlah)}` });
                   else void tutup();
                 }}>Simpan</Tombol>
-                <Tombol varian="kedua" onClick={() => setForm(null)}>Batal</Tombol>
+                <Tombol varian="kedua" disabled={kunciForm} onClick={() => setForm(null)}>Batal</Tombol>
               </div>
             </div>
           ) : null}

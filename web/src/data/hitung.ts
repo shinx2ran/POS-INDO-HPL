@@ -280,8 +280,8 @@ export const KODE_TRANSPORT_PASTI: ReadonlySet<string> = new Set(["invalid-argum
 /** The waits between resends of a send whose answer was lost (6.3 rule 2); tests make them short. */
 export const pengaturanHitung: { jeda: readonly number[]; acak: () => number; tidur: (ms: number) => Promise<void>; batasTry: number } = {
   jeda: [1000, 2000, 4000],
-  /** one try is given up after this long and counts as a failed try (decision 281) */
-  batasTry: 30_000,
+  /** one try is given up after this long and counts as a failed try (decision 281); 60 s here, as the count-link function may take up to about 50 s */
+  batasTry: 60_000,
   acak: Math.random,
   tidur: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
 };
