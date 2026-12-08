@@ -2,14 +2,11 @@
 // code the cashier reads out and ref_galat, so the owner can find what happened.
 import { useCallback, useEffect, useState } from "react";
 import type { Galat } from "../data/jenis.ts";
+import { rentangWib } from "../data/log-audit.ts";
 import { tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
 import { Judul, PesanInfo, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
-
-/** WIB date -> the instant it starts (00:00 +07:00), for the range of DaftarGalat. */
-const awalHari = (t: string) => new Date(`${t}T00:00:00+07:00`).toISOString();
-const besok = (t: string) => new Date(new Date(`${t}T00:00:00+07:00`).getTime() + 86_400_000).toISOString();
 
 export function DaftarGalat() {
   const { adapter, tokoAktif } = useApp();
@@ -24,8 +21,10 @@ export function DaftarGalat() {
 
   const muat = useCallback(async () => {
     if (!toko) return;
+    const r = rentangWib(dari, sampai);
+    if (!r.ok) { setDaftar(null); setPesan(r.pesan); return; }   // no read: a throwing read would mark the app offline
     setPesan(null);
-    const h = await baca(() => adapter.daftarGalat(toko, awalHari(dari), besok(sampai)));
+    const h = await baca(() => adapter.daftarGalat(toko, r.dari, r.sampai));
     if (h.ok) setDaftar(h.nilai);
     else { setDaftar(null); setPesan(h.pesan); }
   }, [adapter, baca, toko, dari, sampai]);

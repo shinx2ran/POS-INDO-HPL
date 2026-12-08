@@ -684,15 +684,21 @@ export class AdapterPalsu implements Adapter {
   async logAudit(toko: string, dari: string, sampai: string, tabel: string[], batas: number, lewati: number) {
     this.jaringan();
     if (this.anggota(toko) !== "pemilik") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
-    return this.audit.filter((a) => (a.tokoId === toko || a.tokoId === null) && a.waktu >= dari && a.waktu < sampai && tabel.includes(a.tabel))
+    return this.audit.filter((a) => (a.tokoLihat === toko || a.tokoLihat === null) && a.waktu >= dari && a.waktu < sampai && tabel.includes(a.tabel))
       .sort((a, b) => b.waktu.localeCompare(a.waktu) || b.id.localeCompare(a.id)).slice(lewati, lewati + batas).map((a) => structuredClone(a));
   }
   /**
    * FAKE ONLY (tests and `npm run web:dev`): add a log_audit row. The real log is written by the database inside each
    * action; the fake writes rows only for a few actions (aksiSekali) and for what a test or contohAudit puts here.
    */
-  catatAudit(b: Omit<BarisAudit, "id" | "jalur" | "tokoId"> & { tokoId?: string | null; jalur?: string | null }): void {
-    this.audit.push({ id: this.idBaru("a"), jalur: "A", tokoId: null, ...b });
+  catatAudit(b: Omit<BarisAudit, "id" | "jalur" | "tokoId" | "tokoLihat"> & { tokoId?: string | null; jalur?: string | null }): void {
+    const baris = { id: this.idBaru("a"), jalur: "A", tokoId: null, ...b };
+    // as VLogAudit (schema.gql): the row's store, else a uuid-shaped toko_id in sesudah, else in sebelum
+    const dariJson = (v: unknown): string | null => {
+      const t = v && typeof v === "object" && !Array.isArray(v) ? (v as M).toko_id : undefined;
+      return typeof t === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t) ? t.toLowerCase() : null;
+    };
+    this.audit.push({ ...baris, tokoLihat: baris.tokoId ?? dariJson(baris.sesudah) ?? dariJson(baris.sebelum) });
   }
   private contohAudit(): void {
     const w = (menit: number) => new Date(this.sekarang().getTime() - menit * 60_000).toISOString();

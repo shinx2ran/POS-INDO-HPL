@@ -16,7 +16,7 @@
 # that index; recorded here for the next spec revision (2.1) and for any check of FK index names.
 #
 # @view types (spec 8.3): the cashier-core views (VKatalog, VPelangganToko, VRiwayatNota, VTagihanTerbuka,
-# VSesiKas, VPersetujuanMenunggu) and the purchase screens' views (VUtangSupplier, VSaldoSupplier, VKasPembelianTunai) are at
+# VSesiKas, VPersetujuanMenunggu), the owner's audit log view (VLogAudit) and the purchase screens' views (VUtangSupplier, VSaldoSupplier, VKasPembelianTunai) are at
 # the end of this file, followed by the count's views and Laporan stok (VLaporanStok, VStokAkhirBulan and their
 # ...Nilai twins, 8.4). VStokNilai and the other 8.4 report views come with the owner's screens and the reports
 # (spec 0.1, Sun 27 Dec; docs/PLAN.md).
@@ -1082,6 +1082,25 @@ type VPersetujuanMenunggu @view(sql: """
   tokoId: UUID  permintaanId: UUID  jenisAksi: String  notaId: UUID  notaNomor: String  rujukanId: UUID
   nilaiBanding: Int64  nilaiSelisih: Int64  alasan: String  rincian: Any  dimintaOleh: String  dimintaNama: String
   kedaluwarsaPada: Timestamp  dibuatPada: Timestamp
+}
+
+# VLogAudit [rev 3.15, decision 285]: every log_audit row with toko_lihat, the store whose owner may see it
+# (8.2 LogAudit): the row's toko_id, else the store named in sesudah.toko_id, else in sebelum.toko_id (the
+# global rows of pengguna and rahasia_pengguna carry the envelope store there), NULL only when the row names
+# no store anywhere (pelanggan, the customer master both stores share). The text is cast only when it is
+# uuid-shaped, so odd JSON (a non-uuid text, a JSON string, array or null) gives NULL and never raises.
+type VLogAudit @view(sql: """
+  SELECT a.id, a.toko_id, a.uid, a.aksi, a.tabel, a.rekaman_id, a.sebelum, a.sesudah, a.jalur, a.kunci,
+         a.permintaan_aksi_id, a.waktu,
+         coalesce(a.toko_id,
+           CASE WHEN a.sesudah ->> 'toko_id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                THEN (a.sesudah ->> 'toko_id')::uuid END,
+           CASE WHEN a.sebelum ->> 'toko_id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                THEN (a.sebelum ->> 'toko_id')::uuid END) AS toko_lihat
+    FROM log_audit a
+""") {
+  id: UUID  tokoId: UUID  uid: String  aksi: String  tabel: String  rekamanId: String  sebelum: Any  sesudah: Any
+  jalur: String  kunci: UUID  permintaanAksiId: UUID  waktu: Timestamp  tokoLihat: UUID
 }
 
 # ---------------------------------------------------------------------------------------------------------

@@ -295,7 +295,9 @@ query DaftarGalat($toko: UUID!, $dari: Timestamp!, $sampai: Timestamp!)
 }
 
 # pemilik. The audit log ("Riwayat perubahan"): who changed what and when, with the values before and after where the
-# action recorded them. Rows of this store, and the rows no store owns (users, and master data shared by the stores).
+# action recorded them. [rev 3.15, decision 285] Read from VLogAudit by toko_lihat: the row's store, else the store named
+# in its JSON (a user edit, PIN change or PIN try is shown to the owner of the store where it happened only); the rows
+# that name no store (customers, the master both stores share) show to both. Aliased to logAudits, the key the web reads.
 # $tabel is the list of tables the screen's filter chose (always sent); pages of $batas rows, newest first.
 query LogAudit($toko: UUID!, $dari: Timestamp!, $sampai: Timestamp!, $tabel: [String!]!, $batas: Int!, $lewati: Int!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
@@ -304,9 +306,9 @@ query LogAudit($toko: UUID!, $dari: Timestamp!, $sampai: Timestamp!, $tabel: [St
     @redact { aktif peran pengguna { aktif } }
   wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
-  logAudits(where: { _and: [{ _or: [{ tokoId: { eq: $toko } }, { tokoId: { isNull: true } }] }, { waktu: { ge: $dari, lt: $sampai } }, { tabel: { in: $tabel } }] },
+  logAudits: vLogAudits(where: { _and: [{ _or: [{ tokoLihat: { eq: $toko } }, { tokoLihat: { isNull: true } }] }, { waktu: { ge: $dari, lt: $sampai } }, { tabel: { in: $tabel } }] },
             orderBy: [{ waktu: DESC }, { id: DESC }], limit: $batas, offset: $lewati) {
-    id waktu uid aksi tabel rekamanId sebelum sesudah jalur tokoId
+    id waktu uid aksi tabel rekamanId sebelum sesudah jalur tokoId tokoLihat
   }
 }
 

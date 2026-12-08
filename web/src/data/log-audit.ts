@@ -70,17 +70,45 @@ export const labelKolom = (k: string): string => LABEL_KOLOM[k] ?? k;
 
 const BATAS_TEKS = 120;
 
-/** Any JSON value as compact, safe text: null "-", booleans "ya"/"tidak", objects and arrays as compact JSON. */
-export function nilaiTeks(v: unknown): string {
+/** Any JSON value as compact, safe, whole text: null "-", booleans "ya"/"tidak", objects and arrays as compact JSON. */
+export function nilaiPenuh(v: unknown): string {
   if (v === null || v === undefined) return "-";
   if (typeof v === "boolean") return v ? "ya" : "tidak";
-  let t: string;
-  if (typeof v === "string") t = v;
-  else if (typeof v === "number" || typeof v === "bigint") t = String(v);
-  else {
-    try { t = JSON.stringify(v) ?? "-"; } catch { t = "-"; }
-  }
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "bigint") return String(v);
+  try { return JSON.stringify(v) ?? "-"; } catch { return "-"; }
+}
+
+/** The same text cut for the short view (the cut is for display only: compare with samaNilai, show whole in Rincian). */
+export function nilaiTeks(v: unknown): string {
+  const t = nilaiPenuh(v);
   return t.length > BATAS_TEKS ? `${t.slice(0, BATAS_TEKS - 1)}…` : t;
+}
+
+/** The value with the keys of every object in sorted order, so two equal objects print the same JSON. */
+function urutkanKunci(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(urutkanKunci);
+  if (typeof v === "object" && v !== null) return Object.fromEntries(Object.keys(v).sort().map((k) => [k, urutkanKunci((v as Record<string, unknown>)[k])]));
+  return v;
+}
+
+/** Whether two column values are the same: the whole values (never the cut text) and objects whatever the key order. */
+export const samaNilai = (a: unknown, b: unknown): boolean => nilaiPenuh(urutkanKunci(a)) === nilaiPenuh(urutkanKunci(b));
+
+const TANGGAL = /^\d{4}-\d{2}-\d{2}$/;
+export type Rentang = { ok: true; dari: string; sampai: string } | { ok: false; pesan: string };
+
+/**
+ * Two WIB dates (yyyy-mm-dd, the value of a date field) -> the instants from the start of Dari up to, not including, the
+ * start of the day after Sampai. An empty or odd date, or Dari after Sampai, gives the message instead: the screen then sends no read.
+ */
+export function rentangWib(dari: string, sampai: string): Rentang {
+  const awal = (t: string) => (TANGGAL.test(t) ? new Date(`${t}T00:00:00+07:00`).getTime() : Number.NaN);
+  const a = awal(dari);
+  const b = awal(sampai);
+  if (Number.isNaN(a) || Number.isNaN(b)) return { ok: false, pesan: "Isi tanggal Dari dan Sampai" };
+  if (a > b) return { ok: false, pesan: "Tanggal Dari harus sebelum atau sama dengan Sampai" };
+  return { ok: true, dari: new Date(a).toISOString(), sampai: new Date(b + 86_400_000).toISOString() };
 }
 
 export type Objek = Record<string, unknown>;
@@ -120,7 +148,7 @@ export function ringkasPerubahan(tabel: string, sebelumMentah: unknown, sesudahM
   const sesudah = bukaJson(sesudahMentah);
   if (adalahObjek(sebelum) && adalahObjek(sesudah)) {
     const kunci = [...new Set([...Object.keys(sebelum), ...Object.keys(sesudah)])];
-    const baris = kunci.filter((k) => !kolomTeknis(k) && nilaiTeks(sebelum[k]) !== nilaiTeks(sesudah[k]))
+    const baris = kunci.filter((k) => !kolomTeknis(k) && !samaNilai(sebelum[k], sesudah[k]))
       .map((k) => ({ kolom: k, label: labelKolom(k), lama: nilaiTeks(sebelum[k]), baru: nilaiTeks(sesudah[k]) }));
     return { jenis: "ubah", baris, teks: null };
   }
@@ -153,10 +181,10 @@ export function rincianLengkap(sebelumMentah: unknown, sesudahMentah: unknown): 
   const sesudah = bukaJson(sesudahMentah);
   const o = (v: unknown): Objek => (adalahObjek(v) ? v : {});
   if (!adalahObjek(sebelum) && !adalahObjek(sesudah)) {
-    return [{ kolom: "(nilai)", sebelum: nilaiTeks(sebelum), sesudah: nilaiTeks(sesudah) }];
+    return [{ kolom: "(nilai)", sebelum: nilaiPenuh(sebelum), sesudah: nilaiPenuh(sesudah) }];
   }
   const kunci = [...new Set([...Object.keys(o(sebelum)), ...Object.keys(o(sesudah))])].sort();
-  return kunci.map((k) => ({ kolom: k, sebelum: nilaiTeks(o(sebelum)[k]), sesudah: nilaiTeks(o(sesudah)[k]) }));
+  return kunci.map((k) => ({ kolom: k, sebelum: nilaiPenuh(o(sebelum)[k]), sesudah: nilaiPenuh(o(sesudah)[k]) }));
 }
 
 /** "07 Des 2026 10:00:05" (WIB, with seconds) for the Waktu column. */

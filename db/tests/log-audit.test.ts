@@ -409,3 +409,122 @@ describe("(d) store separation", () => {
     expect(r.rows.map((x) => x.toko_id)).toEqual([CV]);
   });
 });
+
+// [rev 3.15, decision 285] VLogAudit (schema.gql, read by LogAudit): toko_lihat is the store whose owner sees a row.
+// The global rows of users and PINs carry the store they happened in inside their JSON (sesudah.toko_id), so a
+// filter on toko_id alone gave the CV's owner TOKO2's user edits, PIN changes and PIN tries. This block runs last,
+// in one transaction rolled back after it, so the checks above see the log of the run only.
+describe("(e) VLogAudit: the store whose owner sees each row", () => {
+  const SKEMA = readFileSync(new URL("../../dataconnect/schema/schema.gql", import.meta.url), "utf8");
+  /** The view's SQL as Data Connect deploys it (as utang.test.ts reads its views). */
+  const sqlView = (): string => {
+    const m = /type VLogAudit @view\(sql: """([\s\S]*?)"""\)/.exec(SKEMA);
+    if (!m) throw new Error("view VLogAudit tidak ada di schema.gql");
+    return m[1]!;
+  };
+  const lihat = async (where = "true", args: unknown[] = []): Promise<J[]> =>
+    (await k.query(`SELECT * FROM (${sqlView()}) v WHERE ${where} ORDER BY v.waktu, v.id`, args)).rows;
+  /** The LogAudit filter of baca.gql for one store. */
+  const UNTUK = "(v.toko_lihat = $1 OR v.toko_lihat IS NULL)";
+  const DUA = "uid-log-dua-uji";
+  /** Rows written straight into log_audit with odd JSON: [label, sebelum, sesudah, expected toko_lihat]. */
+  const ANEH: [string, unknown, unknown, string | null][] = [
+    ["teks-bukan-uuid", null, { toko_id: "bukan-uuid" }, null],
+    ["uuid-tanpa-tanda", null, { toko_id: TOKO2.replace(/-/g, "") }, null],
+    ["uuid-berkurung", null, { toko_id: `{${TOKO2}}` }, null],
+    ["uuid-berspasi", null, { toko_id: ` ${TOKO2}` }, null],
+    ["uuid-baris-baru", null, { toko_id: `${TOKO2}\n` }, null],
+    ["angka", null, { toko_id: 5 }, null],
+    ["objek", null, { toko_id: { id: TOKO2 } }, null],
+    ["daftar-toko", null, { toko_id: [TOKO2] }, null],
+    ["toko-null", null, { toko_id: null }, null],
+    ["json-teks", "teks biasa", TOKO2, null],
+    ["json-daftar", [TOKO2], [{ toko_id: TOKO2 }], null],
+    ["json-null", "null-json", "null-json", null],
+    ["huruf-besar", null, { toko_id: "ABCDEF01-0000-4000-8000-0000000000AB" }, "abcdef01-0000-4000-8000-0000000000ab"],
+    ["sebelum-saja", { toko_id: CV }, { toko_id: "bukan-uuid" }, CV],
+    ["sesudah-menang", { toko_id: CV }, { toko_id: TOKO2 }, TOKO2],
+  ];
+
+  beforeAll(async () => {
+    await k.query("BEGIN");
+    // TOKO2's own user, membership, PIN and PIN tries (jalur T at fixed times; the server function's calls in real life)
+    ok(await aksi(k, PEMILIK, TOKO2, "simpan_pengguna", { versi: 1, uid: DUA, nama: "Senior Dua Log Uji" }, feb("10:00")));
+    ok(await aksi(k, PEMILIK, TOKO2, "ubah_keanggotaan", { versi: 1, pengguna_uid: DUA, peran: "kasir_senior" }, feb("10:01")));
+    ok(await aksi(k, PEMILIK, TOKO2, "simpan_pengguna", { versi: 1, uid: DUA, nama: "Senior Dua Log Uji Baru" }, feb("10:02")));
+    ok(await aksi(k, PEMILIK, TOKO2, "simpan_pin", { versi: 1, pin_hash: HASH_PIN("e"), pengguna_uid: DUA }, feb("10:03")));
+    ok(await aksi(k, DUA, TOKO2, "catat_coba_pin", { versi: 1, berhasil: false, tujuan_uid: PEMILIK }, feb("10:04")));
+    ok(await aksi(k, DUA, TOKO2, "catat_coba_pin", { versi: 1, berhasil: true, tujuan_uid: PEMILIK }, feb("10:05")));
+    // odd JSON no action writes today: the view must never raise on it ('null-json' stands for the JSON null)
+    await k.query("SELECT set_config('pos.rutin', 'uji', true)");
+    for (const [label, sebelum, sesudah] of ANEH) {
+      const j = (x: unknown) => (x === null ? null : x === "null-json" ? "null" : JSON.stringify(x));
+      await k.query(`INSERT INTO log_audit (id, toko_id, uid, aksi, tabel, rekaman_id, sebelum, sesudah, jalur, kunci, permintaan_aksi_id, waktu)
+        VALUES (gen_random_uuid(), NULL, 'uid-uji-aneh', 'uji_json', 'uji_json', $1, $2::jsonb, $3::jsonb, 'T', NULL, NULL, $4)`,
+      [label, j(sebelum), j(sesudah), WIB("12:00", FEB)]);
+    }
+  }, 60_000);
+  afterAll(async () => {
+    await k.query("ROLLBACK");
+  });
+
+  it("holds every log_audit row with every column as stored, plus toko_lihat", async () => {
+    const tabel = (await k.query("SELECT * FROM log_audit ORDER BY waktu, id")).rows;
+    const v = await lihat();
+    expect(v.length).toBe(tabel.length);
+    expect(v.map(({ toko_lihat: _t, ...x }) => x)).toEqual(tabel);
+    expect(Object.keys(v[0]!).sort()).toEqual([...Object.keys(tabel[0]), "toko_lihat"].sort());
+  });
+
+  it("a row with a store keeps it: toko_lihat = toko_id", async () => {
+    expect((await lihat("v.toko_id IS NOT NULL AND v.toko_lihat IS DISTINCT FROM v.toko_id")).length).toBe(0);
+    expect((await lihat("v.toko_id IS NOT NULL")).length).toBeGreaterThan(100);
+  });
+
+  it("user edits, PIN changes and PIN tries (toko_id NULL) show to the store they happened in", async () => {
+    const r = (await k.query(`SELECT p.toko_id AS amplop, v.aksi, v.toko_id, v.toko_lihat FROM (${sqlView()}) v
+      JOIN permintaan_aksi p ON p.id = v.permintaan_aksi_id WHERE v.tabel IN ('pengguna', 'rahasia_pengguna')`)).rows;
+    expect(r.length).toBeGreaterThan(10);
+    for (const x of r) expect([x.aksi, x.toko_id, x.toko_lihat]).toEqual([x.aksi, null, x.amplop]);
+    const aksiDi = (toko: string) => [...new Set(r.filter((x) => x.amplop === toko).map((x) => x.aksi as string))].sort();
+    expect(aksiDi(TOKO2)).toEqual(["catat_coba_pin", "simpan_pengguna", "simpan_pin"]);
+    expect(aksiDi(CV)).toEqual(["catat_coba_pin", "simpan_pengguna", "simpan_pin"]);
+  });
+
+  it("the CV's filter excludes TOKO2's user and PIN rows (the old toko_id filter let them in); TOKO2's filter holds them", async () => {
+    const dua = (await k.query(`SELECT a.id FROM log_audit a JOIN permintaan_aksi p ON p.id = a.permintaan_aksi_id
+      WHERE p.toko_id = $1 AND a.tabel IN ('pengguna', 'rahasia_pengguna')`, [TOKO2])).rows.map((x) => x.id as string);
+    expect(dua.length).toBe(5);
+    const idCv = (await lihat(UNTUK, [CV])).map((x) => x.id as string);
+    const idDua = (await lihat(UNTUK, [TOKO2])).map((x) => x.id as string);
+    expect(dua.filter((x) => idCv.includes(x))).toEqual([]);
+    expect(dua.filter((x) => !idDua.includes(x))).toEqual([]);
+    const lama = (await lihat("(v.toko_id = $1 OR v.toko_id IS NULL)", [CV])).map((x) => x.id as string);
+    expect(dua.filter((x) => lama.includes(x))).toEqual(dua);
+    // and the other way: no CV user or PIN row reaches TOKO2's owner
+    const cv = (await k.query(`SELECT a.id FROM log_audit a JOIN permintaan_aksi p ON p.id = a.permintaan_aksi_id
+      WHERE p.toko_id = $1 AND a.tabel IN ('pengguna', 'rahasia_pengguna')`, [CV])).rows.map((x) => x.id as string);
+    expect(cv.length).toBeGreaterThan(5);
+    expect(cv.filter((x) => idDua.includes(x))).toEqual([]);
+    // each store's read holds rows of that store or of none
+    for (const [toko, baris] of [[CV, await lihat(UNTUK, [CV])], [TOKO2, await lihat(UNTUK, [TOKO2])]] as const) {
+      expect(new Set(baris.map((x) => x.toko_lihat))).toEqual(new Set([toko, null]));
+    }
+  });
+
+  it("a customer row names no store: toko_lihat NULL, shown to both; the only action rows without a store are customers'", async () => {
+    const p = await lihat("v.tabel = 'pelanggan'");
+    expect(p.length).toBeGreaterThanOrEqual(3);
+    for (const x of p) expect(x.toko_lihat).toBeNull();
+    const r = await k.query(`SELECT DISTINCT v.tabel FROM (${sqlView()}) v WHERE v.toko_lihat IS NULL AND v.aksi <> 'uji_json' ORDER BY 1`);
+    expect(r.rows.map((x) => x.tabel)).toEqual(["pelanggan"]);
+  });
+
+  it("odd JSON never raises: only a uuid-shaped toko_id text (any case) counts, sesudah before sebelum", async () => {
+    const r = await lihat("v.aksi = 'uji_json'");
+    expect(Object.fromEntries(r.map((x) => [x.rekaman_id, x.toko_lihat]))).toEqual(Object.fromEntries(ANEH.map(([label, , , hasil]) => [label, hasil])));
+    expect(r.length).toBe(ANEH.length);
+    // the filters run over those rows too
+    expect((await lihat(`${UNTUK} AND v.aksi = 'uji_json'`, [CV])).map((x) => x.rekaman_id)).not.toContain("sesudah-menang");
+  });
+});

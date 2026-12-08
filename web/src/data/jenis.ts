@@ -301,6 +301,8 @@ export interface BarisAudit {
   jalur: string | null;
   /** null for rows no store owns (users, shared master data) */
   tokoId: string | null;
+  /** [rev 3.15] the store whose owner sees the row (VLogAudit): tokoId, else the store named in the JSON; null when none */
+  tokoLihat: string | null;
 }
 
 /** A held cart (nota_ditahan, 2.3.18). */

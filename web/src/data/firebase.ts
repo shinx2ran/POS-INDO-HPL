@@ -495,7 +495,7 @@ export class AdapterFirebase implements Adapter {
   async logAudit(toko: string, dari: string, sampai: string, tabel: string[], batas: number, lewati: number): Promise<BarisAudit[]> {
     return ambilDaftar(await this.baca("LogAudit", { toko, dari, sampai, tabel, batas, lewati }), "logAudits").map((r) => ({
       id: u(r.id), waktu: String(r.waktu), uid: s(r.uid), aksi: String(r.aksi), tabel: String(r.tabel), rekamanId: String(r.rekamanId),
-      sebelum: r.sebelum ?? null, sesudah: r.sesudah ?? null, jalur: s(r.jalur), tokoId: uN(r.tokoId),
+      sebelum: r.sebelum ?? null, sesudah: r.sesudah ?? null, jalur: s(r.jalur), tokoId: uN(r.tokoId), tokoLihat: uN(r.tokoLihat),
     }));
   }
   /** NotaDitahan($toko) (operasional, baca.gql): the store's held carts with status 'ditahan'. */

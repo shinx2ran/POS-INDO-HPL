@@ -1,16 +1,12 @@
 // Riwayat perubahan (owner only, display only, 8.2 LogAudit): the audit log of the store in the top bar (and of the
 // data no store owns): when, who, what was changed, and the values before and after. Nothing here writes.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BarisAudit } from "../data/jenis.ts";
-import { JENIS_AUDIT, labelAksi, labelTabel, penandaRekaman, ringkasPerubahan, rincianLengkap, tabelUntuk, waktuDetik } from "../data/log-audit.ts";
+import { JENIS_AUDIT, labelAksi, labelTabel, penandaRekaman, rentangWib, ringkasPerubahan, rincianLengkap, tabelUntuk, waktuDetik } from "../data/log-audit.ts";
 import { tanggalWib } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
 import { Judul, PesanInfo, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
-
-/** WIB date -> the instant it starts (00:00 +07:00), the same range logic as DaftarGalat. */
-const awalHari = (t: string) => new Date(`${t}T00:00:00+07:00`).toISOString();
-const besok = (t: string) => new Date(new Date(`${t}T00:00:00+07:00`).getTime() + 86_400_000).toISOString();
 
 export const HALAMAN_AUDIT = 200;
 
@@ -44,23 +40,41 @@ export function RiwayatPerubahan() {
   const [nama, setNama] = useState<Record<string, string>>({});
   const [terbuka, setTerbuka] = useState<ReadonlySet<string>>(new Set());
 
+  // Every read of the list (the first page or "Muat lagi") takes a number; only the answer of the newest request counts, so a
+  // slower, older answer (another filter) can neither replace the rows nor be appended to them.
+  const minta = useRef(0);
+  const [memuatLagi, setMemuatLagi] = useState(false);
+
   const muat = useCallback(async () => {
+    const n = ++minta.current;
     if (!toko) return;
+    setMemuatLagi(false);
+    setAdaLagi(false);     // the next page of the rows on screen is not the next page of this request
+    const r = rentangWib(dari, sampai);
+    if (!r.ok) { setBaris(null); setTerbuka(new Set()); setPesan(r.pesan); return; }   // no read: a throwing read would mark the app offline
     setPesan(null);
-    const h = await baca(() => adapter.logAudit(toko, awalHari(dari), besok(sampai), tabelUntuk(jenis), HALAMAN_AUDIT, 0));
+    const h = await baca(() => adapter.logAudit(toko, r.dari, r.sampai, tabelUntuk(jenis), HALAMAN_AUDIT, 0));
+    if (n !== minta.current) return;
     if (h.ok) { setBaris(h.nilai); setAdaLagi(h.nilai.length >= HALAMAN_AUDIT); setTerbuka(new Set()); }
     else { setBaris(null); setAdaLagi(false); setPesan(h.pesan); }
   }, [adapter, baca, toko, dari, sampai, jenis]);
   useEffect(() => { void muat(); }, [muat]);
 
   const muatLagi = async () => {
-    if (!toko || !baris) return;
-    const h = await baca(() => adapter.logAudit(toko, awalHari(dari), besok(sampai), tabelUntuk(jenis), HALAMAN_AUDIT, baris.length));
+    const r = rentangWib(dari, sampai);
+    if (!toko || !baris || !r.ok || memuatLagi) return;
+    const n = minta.current;     // a new first-page read (any filter change or "Muat ulang") makes this one stale
+    setMemuatLagi(true);
+    const h = await baca(() => adapter.logAudit(toko, r.dari, r.sampai, tabelUntuk(jenis), HALAMAN_AUDIT, baris.length));
+    if (n !== minta.current) return;
+    setMemuatLagi(false);
     if (!h.ok) { setPesan(h.pesan); return; }
     setPesan(null);
-    // a row that shifted into the next page because a new one arrived must not show twice
-    const ada = new Set(baris.map((r) => r.id));
-    setBaris([...baris, ...h.nilai.filter((r) => !ada.has(r.id))]);
+    // appended to the list as it is now; a row that shifted into the next page because a new one arrived must not show twice
+    setBaris((lama) => {
+      const ada = new Set((lama ?? []).map((x) => x.id));
+      return [...(lama ?? []), ...h.nilai.filter((x) => !ada.has(x.id))];
+    });
     setAdaLagi(h.nilai.length >= HALAMAN_AUDIT);
   };
 
@@ -79,7 +93,8 @@ export function RiwayatPerubahan() {
 
   // a count link acts under the uid "tautan:<id>": shown as what it is
   const namaDari = (uid: string | null) => (uid ? nama[uid] ?? (uid.startsWith("tautan:") ? "Tautan hitung" : uid) : "-");
-  const uidAda = useMemo(() => [...new Set((baris ?? []).map((r) => r.uid).filter((x): x is string => !!x))], [baris]);
+  // the chosen user stays in the list even when the rows now loaded have none of his, so the choice stays visible
+  const uidAda = useMemo(() => [...new Set([...(baris ?? []).map((r) => r.uid), pengguna].filter((x): x is string => !!x))], [baris, pengguna]);
   const tampil = useMemo(() => (baris ?? []).filter((r) => !pengguna || r.uid === pengguna), [baris, pengguna]);
 
   if (!toko) return null;
@@ -96,8 +111,8 @@ export function RiwayatPerubahan() {
             {JENIS_AUDIT.map((j) => <option key={j.kode} value={j.kode}>{j.label}</option>)}
           </select>
         </label>
-        <label className="flex flex-col">Pengguna
-          <select aria-label="Pengguna" className="rounded border px-1 py-0.5" value={pengguna} onChange={(e) => setPengguna(e.target.value)}>
+        <label className="flex flex-col">Pengguna (dari baris yang dimuat)
+          <select aria-label="Pengguna (dari baris yang dimuat)" className="rounded border px-1 py-0.5" value={pengguna} onChange={(e) => setPengguna(e.target.value)}>
             <option value="">Semua</option>
             {uidAda.map((u) => <option key={u} value={u}>{namaDari(u)}</option>)}
           </select>
@@ -115,7 +130,7 @@ export function RiwayatPerubahan() {
                 <td className="whitespace-nowrap">{waktuDetik(r.waktu)}</td>
                 <td>{namaDari(r.uid)}</td>
                 <td>{labelAksi(r.aksi)}</td>
-                <td>{labelTabel(r.tabel)}{tanda ? ` ${tanda}` : ""}{r.tokoId === null ? <span className="text-slate-500"> (semua toko)</span> : null}</td>
+                <td>{labelTabel(r.tabel)}{tanda ? ` ${tanda}` : ""}{r.tokoLihat === null ? <span className="text-slate-500"> (semua toko)</span> : null}</td>
                 <td>
                   <Perubahan b={r} />
                   <button type="button" className="mt-1 text-xs text-blue-700 underline" aria-expanded={buka} onClick={() => alih(r.id)}>Rincian</button>
@@ -135,8 +150,10 @@ export function RiwayatPerubahan() {
           })}
         </tbody>
       </table>
-      {baris && !tampil.length ? <p className="p-4 text-center text-slate-400">Tidak ada perubahan pada rentang ini</p> : null}
-      {adaLagi ? <div className="p-2 text-center"><Tombol varian="kedua" onClick={() => void muatLagi()}>Muat lagi</Tombol></div> : null}
+      {baris && !tampil.length ? (
+        <p className="p-4 text-center text-slate-400">{pengguna && adaLagi ? "Belum ada pada baris yang dimuat. Tekan Muat lagi." : "Tidak ada perubahan pada rentang ini"}</p>
+      ) : null}
+      {adaLagi ? <div className="p-2 text-center"><Tombol varian="kedua" disabled={memuatLagi} onClick={() => void muatLagi()}>Muat lagi</Tombol></div> : null}
     </div>
   );
 }
