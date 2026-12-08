@@ -11,9 +11,10 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { type Adapter, GalatTransport } from "../data/adapter.ts";
 import {
-  bacaQty, bacaSimpanan, type BarangTautanHitung, hapusSimpanan, type InfoTautanHitung, type IsianHitung, KODE_TAUTAN_MATI,
-  kodeDariHash, kodeTersimpan, type KirimTertunda, pengaturanHitung, perangkatHitung, satuanAwal, simpanKode, type Simpanan,
-  simpananKosong, susunBaris, tulisSimpanan,
+  bacaQty, bacaSimpanan, type BarangTautanHitung, type BarisKirimHitung, daftarTautanLain, gabungDaftar, hapusKunci, hapusSimpanan,
+  type InfoTautanHitung, type IsianHitung, KODE_TAUTAN_MATI, kodeDariHash, kodeTersimpan, type KirimTertunda, kunciSimpanan,
+  type MetaTautan, pengaturanHitung, perangkatHitung, pesanHilang, pisahHilang, satuanAwal, simpanKode, type Simpanan,
+  simpananKosong, susunBaris, tolakTawaran, tulisKunci, tulisSimpanan,
 } from "../data/hitung.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import type { Jawaban } from "@pos/kontrak";
@@ -21,6 +22,9 @@ import type { Jawaban } from "@pos/kontrak";
 const BATAS_TAMPIL = 40;
 
 const teksKode = (kode: string): string => (kode === "KETIKAN_SALAH" ? "Tulis angka saja, misalnya 12 atau 12,5" : PESAN_KODE[kode] ?? kode);
+/** The text of an entry that is not valid: the reader's own sentence when it made one, else the code's. */
+const teksQtySalah = (q: { kode: string; pesan?: string }): string => q.pesan ?? teksKode(q.kode);
+const PESAN_KUNCI = "Pengiriman sebelumnya belum pasti. Kirim ulang dulu; setelah ada jawaban, Anda bisa mengubah hitungan.";
 const kunciIsian = (area: string, barangId: string) => `${area}\u0000${barangId}`;
 const sibukGalat = (e: unknown): boolean => e instanceof GalatTransport && (e.kode === "resource-exhausted" || e.message === "SIBUK");
 
@@ -41,6 +45,13 @@ type StatusKirim =
 interface Terkirim {
   jumlahBaris: number;
   waktuDisesuaikan: boolean;
+  /** the rows of the send that was answered ok: what the server holds */
+  baris: BarisKirimHitung[];
+}
+
+interface Tawaran {
+  kunci: string;
+  simpanan: Simpanan;
 }
 
 export function Hitung({ adapter }: { adapter: Adapter }) {
@@ -58,7 +69,13 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   const [cari, setCari] = useState("");
   const [hanyaIsi, setHanyaIsi] = useState(false);
   const [tampil, setTampil] = useState(BATAS_TAMPIL);
+  const [catatan, setCatatan] = useState<string | null>(null);
+  const [catatanTab, setCatatanTab] = useState(false);
+  const [tawaran, setTawaran] = useState<Tawaran[]>([]);
   const hidup = useRef(true);
+  const simpananRef = useRef(simpanan);
+  simpananRef.current = simpanan;
+  const metaRef = useRef<MetaTautan | null>(null);
 
   // The fragment never stays in the address bar (a screenshot or a shared page address would carry the code).
   useEffect(() => {
@@ -74,6 +91,29 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
     };
   }, []);
 
+  const ubahSimpanan = useCallback((f: (s: Simpanan) => Simpanan) => {
+    setSimpanan((lama) => {
+      const f1 = f(lama);
+      const baru: Simpanan = metaRef.current ? { ...f1, tautan: metaRef.current } : f1;
+      if (kode) tulisSimpanan(kode, baru);
+      return baru;
+    });
+  }, [kode]);
+
+  // [rev 3.12] Two tabs on one link: another tab wrote this link's list, so read it again instead of overwriting it
+  useEffect(() => {
+    if (!kode) return;
+    const kunci = kunciSimpanan(kode);
+    const ubah = (e: StorageEvent) => {
+      if (e.storageArea !== localStorage || (e.key !== null && e.key !== kunci)) return;
+      setSimpanan(bacaSimpanan(kode));
+      setKirim({ s: "diam" });
+      setCatatanTab(true);
+    };
+    window.addEventListener("storage", ubah);
+    return () => window.removeEventListener("storage", ubah);
+  }, [kode]);
+
   // buka: a fresh open on every visit; the link's state is decided by the database each time (7.6)
   useEffect(() => {
     if (!kode) return;
@@ -84,8 +124,22 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
         const h = await adapter.bukaTautanHitung(kode, perangkat);
         if (batal) return;
         if (h.jawaban.ok && h.jawaban.data) {
-          setBuka({ s: "ok", info: h.jawaban.data.tautan, barang: h.barang ?? [] });
-          setAreaAktif((a) => a ?? h.jawaban.data!.tautan.area[0] ?? null);
+          const info = h.jawaban.data.tautan;
+          const daftar = h.barang ?? [];
+          const peta = new Map(daftar.map((b) => [b.barang_id, b]));
+          const meta: MetaTautan = { toko_nama: info.toko_nama, judul: info.judul, area: info.area };
+          metaRef.current = meta;
+          setBuka({ s: "ok", info, barang: daftar });
+          setAreaAktif((a) => a ?? info.area[0] ?? null);
+          // a send whose outcome is unknown keeps its list as it is (decision 258); otherwise an entry whose item or
+          // unit is not on the list any more cannot be sent and is dropped, and said so
+          const sekarang = simpananRef.current;
+          if (!sekarang.kirim?.tak_pasti) {
+            const { sisa, hilang } = pisahHilang(sekarang.isian, peta);
+            if (sisa.length !== sekarang.isian.length) ubahSimpanan((s) => ({ ...s, isian: pisahHilang(s.isian, peta).sisa, kirim: null }));
+            setCatatan(hilang.length > 0 ? pesanHilang(hilang, peta) : null);
+            setTawaran(daftarTautanLain(kode, meta));
+          }
         } else setBuka({ s: "tolak", jawaban: h.jawaban });
       } catch (e) {
         if (!batal) setBuka({ s: "galat", sibuk: sibukGalat(e) });
@@ -99,14 +153,6 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   const barang = useMemo(() => new Map(buka.s === "ok" ? buka.barang.map((b) => [b.barang_id, b]) : []), [buka]);
   const isianPeta = useMemo(() => new Map(simpanan.isian.map((x) => [kunciIsian(x.area, x.barang_id), x])), [simpanan.isian]);
 
-  const ubahSimpanan = useCallback((f: (s: Simpanan) => Simpanan) => {
-    setSimpanan((lama) => {
-      const baru = f(lama);
-      if (kode) tulisSimpanan(kode, baru);
-      return baru;
-    });
-  }, [kode]);
-
   /** A change of the list drops the made-ready send: the next send is another list and gets its own key. */
   const ubahIsian = useCallback((area: string, b: BarangTautanHitung, teks: string, satuanId?: string) => {
     ubahSimpanan((s) => {
@@ -116,25 +162,43 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
       const rest = s.isian.filter((x) => kunciIsian(x.area, x.barang_id) !== k);
       // an empty box is dropped, unless its unit was changed: the choice is kept for when the count is typed
       const bawaan = satuan === (satuanAwal(b)?.satuan_jual_id ?? "");
-      const isian: IsianHitung[] = teks.trim() === "" && bawaan ? rest : [...rest, { area, barang_id: b.barang_id, satuan_jual_id: satuan, teks, pada: new Date().toISOString() }];
+      const isian: IsianHitung[] = teks.trim() === "" && bawaan ? rest : [...rest, { area, barang_id: b.barang_id, satuan_jual_id: satuan, teks, pada: new Date().toISOString(), nama: b.nama }];
       return { ...s, isian, kirim: null };
     });
     setKirim({ s: "diam" });
+    setCatatanTab(false);
   }, [ubahSimpanan]);
 
-  const selesaiKirim = useCallback((j: Jawaban, t: KirimTertunda) => {
+  const selesaiKirim = useCallback((j: Jawaban, t: KirimTertunda, ulangi: (lama: KirimTertunda) => void) => {
     if (!hidup.current) return;
     if (j.ok) {
       // the only place the kept list is cleared: a confirmed send (an ok, or the replay of one)
       if (kode) hapusSimpanan(kode);
       setSimpanan({ versi: 1, isian: [], kirim: null });
-      setTerkirim({ jumlahBaris: Number((j.data as { jumlah_baris?: number } | null)?.jumlah_baris ?? t.baris.length), waktuDisesuaikan: j.peringatan.some((p) => p.kode === "WAKTU_PONSEL_DISESUAIKAN") });
+      setTerkirim({
+        jumlahBaris: Number((j.data as { jumlah_baris?: number } | null)?.jumlah_baris ?? t.baris.length), baris: t.baris,
+        waktuDisesuaikan: j.peringatan.some((p) => p.kode === "WAKTU_PONSEL_DISESUAIKAN"),
+      });
       setKirim({ s: "diam" });
-    } else setKirim({ s: "tolak", jawaban: j });
-  }, [kode]);
+      return;
+    }
+    // [rev 3.12] (decision 258) A new key refused as already used, while another send of this link whose outcome
+    // is unknown is kept: that one may be what the server holds. Replay it, under its own key.
+    if (j.kode === "TAUTAN_SUDAH_DIPAKAI" && kode) {
+      const lain = bacaSimpanan(kode);
+      if (lain.kirim?.tak_pasti && lain.kirim.kunci !== t.kunci) {
+        setSimpanan(lain);
+        ulangi(lain.kirim);
+        return;
+      }
+    }
+    // a refusal is a definite answer: the list may be changed again
+    ubahSimpanan((x) => (x.kirim?.kunci === t.kunci ? { ...x, kirim: { ...x.kirim, tak_pasti: false } } : x));
+    setKirim({ s: "tolak", jawaban: j });
+  }, [kode, ubahSimpanan]);
 
   /** One send, resent with the SAME key and body while the outcome is unknown (6.3 rule 2). */
-  const kirimTertunda = useCallback(async (t: KirimTertunda) => {
+  const kirimTertunda: (t: KirimTertunda) => Promise<void> = useCallback(async (t: KirimTertunda) => {
     if (!kode) return;
     setKirim({ s: "mengirim" });
     const { jeda, acak, tidur } = pengaturanHitung;
@@ -143,7 +207,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
       if (!hidup.current) return;
       try {
         const h = await adapter.kirimTautanHitung({ kode, perangkat, ...t });
-        selesaiKirim(h.jawaban, t);
+        selesaiKirim(h.jawaban, t, (lama) => void kirimTertunda(lama));
         return;
       } catch (e) {
         if (sibukGalat(e)) {
@@ -156,15 +220,39 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   }, [adapter, kode, perangkat, selesaiKirim]);
 
   const kirimSekarang = () => {
-    // the key is made once for the finished list and kept (with the exact body) until an ok answer
+    if (!kode) return;
+    // another tab may have made a send meanwhile: look at what is kept before making a key
+    const tersimpan = bacaSimpanan(kode);
+    if (!simpanan.kirim && tersimpan.kirim?.tak_pasti) {
+      setSimpanan(tersimpan);
+      setKirim({ s: "diam" });
+      return;
+    }
+    // the key is made once for the finished list and kept (with the exact body) until an ok answer; the send is
+    // uncertain (tak_pasti) from the first try until a definite answer (decision 258)
     let t = simpanan.kirim;
     if (!t) {
       const baris = susunBaris(simpanan.isian, barang);
       if (!baris) return;
-      t = { kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString(), baris };
+      t = { kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString(), baris, tak_pasti: true };
       ubahSimpanan((s) => ({ ...s, kirim: t }));
+    } else if (!t.tak_pasti) {
+      t = { ...t, tak_pasti: true };
+      const baru = t;
+      ubahSimpanan((s) => ({ ...s, kirim: baru }));
     }
     void kirimTertunda(t);
+  };
+
+  /** "Ya": the old link's rows in this link's areas join this list (what is typed here wins); the old list loses them. */
+  const pakaiTawaran = (t: Tawaran, area: string[], peta: Map<string, BarangTautanHitung>) => {
+    if (!kode) return;
+    const g = gabungDaftar(simpanan.isian, t.simpanan.isian, area, peta);
+    ubahSimpanan((s) => ({ ...s, isian: gabungDaftar(s.isian, t.simpanan.isian, area, peta).isian, kirim: null }));
+    if (g.sisaLama.length === 0) hapusKunci(t.kunci);
+    else tulisKunci(t.kunci, { ...t.simpanan, isian: g.sisaLama });
+    if (g.hilang.length > 0) setCatatan(pesanHilang(g.hilang, peta));
+    setTawaran((x) => x.slice(1));
   };
 
   // ---- screens ----
@@ -180,6 +268,10 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
       <Kerangka>
         <h1 className="text-2xl font-bold text-green-800">Hitungan terkirim</h1>
         <Kotak warna="hijau">{terkirim.jumlahBaris} baris sudah diterima. Terima kasih. Tautan ini sudah dipakai dan tidak bisa dipakai lagi.</Kotak>
+        <section aria-label="Baris yang diterima" className="rounded border border-slate-300 bg-white p-3">
+          <h2 className="font-semibold">Baris yang diterima</h2>
+          <DaftarBaris baris={terkirim.baris} barang={barang} />
+        </section>
         {terkirim.waktuDisesuaikan ? <Kotak warna="kuning">{PESAN_KODE.WAKTU_PONSEL_DISESUAIKAN}</Kotak> : null}
       </Kerangka>
     );
@@ -197,7 +289,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   }
   if (buka.s === "tolak") {
     const mati = KODE_TAUTAN_MATI.has(buka.jawaban.kode);
-    const kirimUlang = buka.jawaban.kode === "TAUTAN_SUDAH_DIPAKAI" && simpanan.kirim;
+    const kirimUlang = simpanan.kirim?.tak_pasti === true;
     return (
       <Kerangka>
         <Kotak warna="merah">
@@ -209,6 +301,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
         {kirimUlang ? (
           <>
             <p className="text-sm text-slate-700">Pengiriman terakhir mungkin sudah sampai. Kirim ulang untuk memastikan; hitungan tidak akan tercatat dua kali.</p>
+            <DaftarBaris baris={simpanan.kirim!.baris} barang={barang} />
             <StatusKirimTampil status={kirim} tertunda={simpanan.kirim} barang={barang} />
             {kirim.s === "diam" || kirim.s === "periksa" || kirim.s === "sibuk" ? <Besar onClick={() => void kirimTertunda(simpanan.kirim!)}>Kirim ulang</Besar> : null}
           </>
@@ -219,10 +312,27 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
 
   const { info } = buka;
   const area = areaAktif ?? info.area[0] ?? "";
-  const salahSemua = simpanan.isian.filter((x) => {
+  const salahSemua = terisi.filter((x) => {
     const b = barang.get(x.barang_id);
     return !b || bacaQty(x.teks, b.pecahan_boleh, b.satuan.find((s) => s.satuan_jual_id === x.satuan_jual_id)?.isi ?? 1).jenis === "salah";
   });
+
+  // [rev 3.12] (decision 258) A send whose outcome is unknown locks the list: only "Kirim ulang" (the same key) is left
+  if (simpanan.kirim?.tak_pasti) {
+    const mengirim = kirim.s === "mengirim";
+    return (
+      <Kerangka>
+        <h1 className="text-xl font-bold">Pengiriman belum pasti</h1>
+        <Kotak warna="kuning">{PESAN_KUNCI}</Kotak>
+        <section aria-label="Baris yang dikirim" className="rounded border border-slate-300 bg-white p-3">
+          <h2 className="font-semibold">Baris yang dikirim</h2>
+          <DaftarBaris baris={simpanan.kirim.baris} barang={barang} />
+        </section>
+        <StatusKirimTampil status={kirim} tertunda={simpanan.kirim} barang={barang} />
+        <Besar onClick={kirimSekarang} disabled={mengirim}>{mengirim ? "Mengirim…" : "Kirim ulang"}</Besar>
+      </Kerangka>
+    );
+  }
 
   if (layar === "ringkas") {
     const baris = susunBaris(simpanan.isian, barang);
@@ -245,7 +355,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
                     return (
                       <li key={x.barang_id} className="flex items-baseline justify-between gap-2 py-1.5">
                         <span className="min-w-0 break-words">{b?.nama ?? x.barang_id}</span>
-                        {q?.jenis === "salah" ? <span className="text-sm font-semibold text-red-700">{teksKode(q.kode)}</span>
+                        {q?.jenis === "salah" ? <span className="text-sm font-semibold text-red-700">{teksQtySalah(q)}</span>
                           : <span className="shrink-0 font-semibold">{q?.jenis === "ok" ? q.qty.replace(".", ",") : ""} {s?.satuan}</span>}
                       </li>
                     );
@@ -260,7 +370,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
         <StatusKirimTampil status={kirim} tertunda={simpanan.kirim} barang={barang} onPerbaiki={() => { setKirim({ s: "diam" }); setLayar("isi"); }} />
         <div className="flex flex-col gap-2">
           <Besar onClick={kirimSekarang} disabled={sibukKirim || !baris || salahSemua.length > 0}>
-            {sibukKirim ? "Mengirim…" : kirim.s === "periksa" || kirim.s === "sibuk" ? "Kirim ulang" : `Kirim hitungan (${baris?.length ?? 0} baris)`}
+            {sibukKirim ? "Mengirim…" : `Kirim hitungan (${baris?.length ?? 0} baris)`}
           </Besar>
           <Besar varian="kedua" onClick={() => { setKirim({ s: "diam" }); setLayar("isi"); }} disabled={sibukKirim}>Kembali</Besar>
         </div>
@@ -293,6 +403,18 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
           ))}
         </div>
       ) : <p className="text-sm">Area: <span className="font-semibold">{area}</span></p>}
+      {catatanTab ? <Kotak warna="biru">Daftar ini diubah di tab lain; tampilan diperbarui.</Kotak> : null}
+      {catatan ? <Kotak warna="kuning">{catatan}</Kotak> : null}
+      {tawaran[0] ? (
+        <section aria-label="Hitungan dari tautan sebelumnya" className="flex flex-col gap-2 rounded border border-blue-300 bg-blue-50 p-3">
+          <p>Ada hitungan tersimpan dari tautan sebelumnya untuk area ini. Pakai hitungan itu?</p>
+          <p className="text-sm text-slate-700">{tawaran[0].simpanan.isian.filter((x) => x.teks.trim() !== "" && info.area.includes(x.area)).length} barang</p>
+          <div className="flex gap-2">
+            <Besar onClick={() => pakaiTawaran(tawaran[0]!, info.area, barang)}>Ya</Besar>
+            <Besar varian="kedua" onClick={() => { tolakTawaran(kode, tawaran[0]!.kunci); setTawaran((t) => t.slice(1)); }}>Tidak</Besar>
+          </div>
+        </section>
+      ) : null}
       {adaDaftar ? <p className="text-sm text-slate-700">Hitungan Anda tersimpan di ponsel ini sampai terkirim.</p> : null}
       <input
         type="search" aria-label="Cari barang" placeholder="Cari barang" autoComplete="off" value={cari}
@@ -351,7 +473,7 @@ const BarisBarang = memo(function BarisBarang({ b, area, isian, ubah }: {
           </select>
         ) : <span className="flex min-w-14 shrink-0 items-center text-base font-semibold">{satuan?.satuan}</span>}
       </div>
-      {hasil?.jenis === "salah" ? <p role="alert" className="mt-1 text-sm font-semibold text-red-700">{teksKode(hasil.kode)}</p> : null}
+      {hasil?.jenis === "salah" ? <p role="alert" className="mt-1 text-sm font-semibold text-red-700">{teksQtySalah(hasil)}</p> : null}
     </li>
   );
 });
@@ -408,4 +530,22 @@ function Kotak({ children, warna }: { children: React.ReactNode; warna: "biru" |
 function Besar({ children, varian = "utama", ...p }: React.ButtonHTMLAttributes<HTMLButtonElement> & { varian?: "utama" | "kedua" }) {
   const v = varian === "utama" ? "bg-blue-800 text-white disabled:bg-slate-400" : "border border-slate-400 bg-white text-slate-900 disabled:text-slate-400";
   return <button type="button" className={`min-h-12 w-full rounded px-4 text-base font-semibold ${v}`} {...p}>{children}</button>;
+}
+
+/** The rows of a send: item, count with its unit, area. */
+function DaftarBaris({ baris, barang }: { baris: BarisKirimHitung[]; barang: Map<string, BarangTautanHitung> }) {
+  return (
+    <ul className="mt-1 divide-y divide-slate-200">
+      {baris.map((r, i) => {
+        const b = barang.get(r.barang_id);
+        const satuan = b?.satuan.find((u) => u.satuan_jual_id === r.satuan_jual_id)?.satuan ?? "";
+        return (
+          <li key={i} className="flex items-baseline justify-between gap-2 py-1.5">
+            <span className="min-w-0 break-words">{b?.nama ?? r.barang_id.slice(0, 8)} <span className="text-xs text-slate-500">({r.area})</span></span>
+            <span className="shrink-0 font-semibold">{r.qty.replace(".", ",")} {satuan}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }

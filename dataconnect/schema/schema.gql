@@ -1417,3 +1417,132 @@ type VStokAkhirBulanNilai @view(sql: """
   tokoId: UUID  barangId: UUID  kode: String  nama: String  kategori: String  satuanDasar: String  aktif: Boolean
   bulan: Date  akhirBulan: Date  stokAkhir: String  nilaiAkhir: Int64
 }
+
+# ---------------------------------------------------------------------------------------------------------
+# Laporan penjualan (spec 8.4, phase R2 of docs/PLAN.md): the sales lines as events (VLaporanPenjualan, class
+# laporan), the money taken per day and method (VPenjualanHarian, class laporan) and the owner's HPP and margin
+# (VPenjualanMargin, class pemilik). Read only through the baca.gql queries LaporanPenjualan, PenjualanHarian and
+# PenjualanMargin. A row is dated by its own event and never changes: a Koreksi or Batalkan is a mirrored '−' row on
+# the day it was made (Rule 6), a settlement on the day it was posted.
+
+# VLaporanPenjualan: one row per nota line event (8.4): arah 'jual' (+) on the nota's date, and for a nota that was
+# replaced or cancelled arah 'balik' (−, every amount and quantity negated) on the date of its kejadian_nota
+# (diganti / dibatalkan). status, metode and kategori are read now (derived, always current); every amount is the
+# line's own snapshot. The display rule of koreksi_bulan_lalu_kurangi_ppn: on a 'balik' row whose event is in a later
+# month than the nota, when the store's tax settings row in force on the event's date has it false, ppn is 0 and
+# ppn_tidak_dikurangi holds the mirrored PPN (signed as the row: harga_jual + ppn + ppn_tidak_dikurangi + pembulatan
+# = jumlah on every row); otherwise ppn_tidak_dikurangi is 0.
+# [rev 3.12] (decision 257) Also baris_nota_id, jenis_baris ('barang' | 'ongkir'), qty_dasar, and diakhiri_oleh (the
+# event's dibuat_oleh, 'balik' rows only); no retur_toqoo column: no nota line carries one (Toqoo-era returns are
+# flagged on the cash-out and the stock adjustment only, decision 44).
+type VLaporanPenjualan @view(sql: """
+  SELECT e.toko_id, e.tanggal, e.arah, n.id AS nota_id, bn.id AS baris_nota_id, n.nomor, n.tanggal AS tanggal_nota, n.asal,
+         n.jenis_nota, coalesce(ka.jenis, 'aktif') AS status, n.kasir_uid, n.kasir_nama, e.diakhiri_oleh, n.pelanggan_id,
+         n.pembeli_nama,
+         (SELECT string_agg(DISTINCT b.metode, ',' ORDER BY b.metode) FROM pembayaran b
+           WHERE b.nota_id = n.id AND b.jenis IN ('pada_nota', 'pindahan')) AS metode,
+         bn.jenis_baris, bn.barang_id, bn.kode_barang, bn.nama_barang, br.kategori, bn.satuan,
+         (e.tanda * bn.qty)::numeric(14,3)::text AS qty, (e.tanda * bn.qty_dasar)::numeric(14,3)::text AS qty_dasar,
+         (e.tanda * bn.jumlah)::bigint AS jumlah, (e.tanda * bn.harga_jual)::bigint AS harga_jual,
+         (e.tanda * bn.dpp_nilai_lain)::bigint AS dpp_nilai_lain,
+         (CASE WHEN e.ppn_ditahan THEN 0 ELSE e.tanda * bn.ppn END)::bigint AS ppn,
+         (CASE WHEN e.ppn_ditahan THEN e.tanda * bn.ppn ELSE 0 END)::bigint AS ppn_tidak_dikurangi,
+         (e.tanda * bn.pembulatan)::bigint AS pembulatan
+    FROM (SELECT n0.toko_id, n0.id AS nota_id, n0.tanggal, 'jual'::text AS arah, 1 AS tanda, NULL::text AS diakhiri_oleh,
+                 false AS ppn_ditahan
+            FROM nota n0
+          UNION ALL
+          SELECT k.toko_id, k.nota_akhir, k.tanggal, 'balik'::text, -1, k.dibuat_oleh,
+                 (date_trunc('month', k.tanggal::timestamp) > date_trunc('month', n1.tanggal::timestamp)
+                  AND NOT coalesce((SELECT pp.koreksi_bulan_lalu_kurangi_ppn FROM pengaturan_pajak pp
+                                     WHERE pp.toko_id = k.toko_id AND pp.berlaku_mulai <= k.tanggal
+                                     ORDER BY pp.berlaku_mulai DESC, pp.dibuat_pada DESC LIMIT 1), false))
+            FROM kejadian_nota k JOIN nota n1 ON n1.id = k.nota_akhir
+           WHERE k.nota_akhir IS NOT NULL) e
+    JOIN nota n ON n.id = e.nota_id
+    JOIN baris_nota bn ON bn.nota_id = n.id
+    LEFT JOIN barang br ON br.id = bn.barang_id
+    LEFT JOIN kejadian_nota ka ON ka.nota_akhir = n.id
+""") {
+  tokoId: UUID  tanggal: Date  arah: String  notaId: UUID  barisNotaId: UUID  nomor: String  tanggalNota: Date  asal: String
+  jenisNota: String  status: String  kasirUid: String  kasirNama: String  diakhiriOleh: String  pelangganId: UUID
+  pembeliNama: String  metode: String  jenisBaris: String  barangId: UUID  kodeBarang: String  namaBarang: String
+  kategori: String  satuan: String  qty: String  qtyDasar: String  jumlah: Int64  hargaJual: Int64  dppNilaiLain: Int64
+  ppn: Int64  ppnTidakDikurangi: Int64  pembulatan: Int64
+}
+
+# VPenjualanHarian: per store, day and method the money taken with the notas (8.4): masuk = Σ pembayaran 'pada_nota'
+# and 'pindahan' rows, kembali = Σ 'pengembalian' rows, jumlah = masuk − kembali, each by the payment's own tanggal.
+# A 'pindahan' row (money carried from a replaced nota to its replacement, no new money) and a 'tempo' row (sold on
+# credit) are their own methods, so the tunai and transfer rows are the money actually taken, the figure compared
+# with Toqoo (go-live check 4).
+# [rev 3.12] (decision 257) pelunasan = Σ 'pelunasan' rows (later tempo and Piutang awal payments) of the day and
+# method, shown apart and not in jumlah.
+type VPenjualanHarian @view(sql: """
+  SELECT b.toko_id, b.tanggal, b.metode,
+         coalesce(sum(b.jumlah) FILTER (WHERE b.jenis IN ('pada_nota', 'pindahan')), 0)::bigint AS masuk,
+         coalesce(sum(b.jumlah) FILTER (WHERE b.jenis = 'pengembalian'), 0)::bigint AS kembali,
+         (coalesce(sum(b.jumlah) FILTER (WHERE b.jenis IN ('pada_nota', 'pindahan')), 0)
+          - coalesce(sum(b.jumlah) FILTER (WHERE b.jenis = 'pengembalian'), 0))::bigint AS jumlah,
+         coalesce(sum(b.jumlah) FILTER (WHERE b.jenis = 'pelunasan'), 0)::bigint AS pelunasan
+    FROM pembayaran b
+   GROUP BY b.toko_id, b.tanggal, b.metode
+""") {
+  tokoId: UUID  tanggal: Date  metode: String  masuk: Int64  kembali: Int64  jumlah: Int64  pelunasan: Int64
+}
+
+# VPenjualanMargin (pemilik): HPP and margin (8.4, 4.7 "HPP of a period", decision 241). Rows, each on its own date:
+#   'jual' / 'balik': the line events of VLaporanPenjualan with harga_jual (signed) and hpp = −Σ mutasi_stok.nilai of
+#     the line's movements of that event ('penjualan' for 'jual'; 'koreksi' / 'pembatalan', the reversals, for
+#     'balik'), margin = harga_jual − hpp;
+#   'pindah_lapisan': per line and day, −Σ nilai of the line's 'pindah_lapisan' movements (a reversed purchase moved
+#     the sale to other layers, 4.6 step 5b): hpp, margin = −hpp;
+#   'penyesuaian_hpp': per item and day, Σ penyelesaian_stok.nilai_hpp of the settlement rows whose settled movement
+#     is a sale (mutasi_stok.baris_nota_id IS NOT NULL) and of the late-freight rows ('ongkir_susulan',
+#     'balik_ongkir_susulan'): "koreksi biaya stok minus / ongkir susulan" (2.3.36), hpp, margin = −hpp;
+#   'selisih_stok': per item and day, Σ nilai_hpp of the settlement rows whose settled movement is not a sale (a
+#     count's or an adjustment's open minus, decision 241): in selisih_stok, never in hpp.
+# So Σ hpp of a period's rows is the 4.7 HPP of the period.
+# [rev 3.12] (decision 258) The late-freight rows count as HPP, the line rows are dated by their event, and the
+# settlement rows are per item and day; see the decision.
+type VPenjualanMargin @view(sql: """
+  SELECT e.toko_id, e.tanggal, e.arah, n.id AS nota_id, bn.id AS baris_nota_id, n.nomor, n.jenis_nota, n.kasir_uid,
+         n.pelanggan_id, bn.jenis_baris, bn.barang_id, bn.kode_barang, bn.nama_barang, br.kategori,
+         (e.tanda * bn.qty_dasar)::numeric(14,3)::text AS qty_dasar, (e.tanda * bn.harga_jual)::bigint AS harga_jual,
+         h.hpp, (e.tanda * bn.harga_jual - h.hpp)::bigint AS margin, 0::bigint AS selisih_stok
+    FROM (SELECT n0.toko_id, n0.id AS nota_id, n0.tanggal, 'jual'::text AS arah, 1 AS tanda FROM nota n0
+          UNION ALL
+          SELECT k.toko_id, k.nota_akhir, k.tanggal, 'balik'::text, -1 FROM kejadian_nota k WHERE k.nota_akhir IS NOT NULL) e
+    JOIN nota n ON n.id = e.nota_id
+    JOIN baris_nota bn ON bn.nota_id = n.id
+    LEFT JOIN barang br ON br.id = bn.barang_id
+    CROSS JOIN LATERAL (SELECT (-coalesce(sum(m.nilai), 0))::bigint AS hpp FROM mutasi_stok m
+                         WHERE m.baris_nota_id = bn.id
+                           AND (CASE WHEN e.arah = 'jual' THEN m.jenis = 'penjualan' ELSE m.jenis IN ('koreksi', 'pembatalan') END)) h
+  UNION ALL
+  SELECT m.toko_id, m.tanggal, 'pindah_lapisan', n.id, bn.id, n.nomor, n.jenis_nota, n.kasir_uid, n.pelanggan_id, bn.jenis_baris,
+         bn.barang_id, bn.kode_barang, bn.nama_barang, br.kategori, sum(-m.qty)::numeric(14,3)::text, 0::bigint,
+         (-sum(m.nilai))::bigint, sum(m.nilai)::bigint, 0::bigint
+    FROM mutasi_stok m
+    JOIN baris_nota bn ON bn.id = m.baris_nota_id
+    JOIN nota n ON n.id = bn.nota_id
+    LEFT JOIN barang br ON br.id = bn.barang_id
+   WHERE m.jenis = 'pindah_lapisan'
+   GROUP BY m.toko_id, m.tanggal, n.id, bn.id, br.kategori
+  UNION ALL
+  SELECT s.toko_id, s.tanggal, s.arah, NULL::uuid, NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::uuid, NULL::text,
+         s.barang_id, br.kode, br.nama, br.kategori, '0.000', 0::bigint,
+         (CASE WHEN s.arah = 'penyesuaian_hpp' THEN s.n ELSE 0 END)::bigint, (CASE WHEN s.arah = 'penyesuaian_hpp' THEN -s.n ELSE 0 END)::bigint,
+         (CASE WHEN s.arah = 'selisih_stok' THEN s.n ELSE 0 END)::bigint
+    FROM (SELECT p.toko_id, p.tanggal, p.barang_id,
+                 CASE WHEN p.jenis IN ('ongkir_susulan', 'balik_ongkir_susulan') OR m.baris_nota_id IS NOT NULL
+                      THEN 'penyesuaian_hpp' ELSE 'selisih_stok' END AS arah,
+                 sum(p.nilai_hpp) AS n
+            FROM penyelesaian_stok p LEFT JOIN mutasi_stok m ON m.id = p.mutasi_stok_id
+           GROUP BY 1, 2, 3, 4) s
+    JOIN barang br ON br.id = s.barang_id
+""") {
+  tokoId: UUID  tanggal: Date  arah: String  notaId: UUID  barisNotaId: UUID  nomor: String  jenisNota: String  kasirUid: String
+  pelangganId: UUID  jenisBaris: String  barangId: UUID  kodeBarang: String  namaBarang: String  kategori: String
+  qtyDasar: String  hargaJual: Int64  hpp: Int64  margin: Int64  selisihStok: Int64
+}

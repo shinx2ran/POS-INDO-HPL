@@ -91,6 +91,6 @@ query DaftarBarangTautan($toko: UUID!) @auth(level: NO_ACCESS) {
   barangs(where: { tokoId: { eq: $toko }, aktif: { eq: true } }, orderBy: [{ kategori: ASC }, { kode: ASC }], limit: 5000) {
     id kode nama kategori qtyPecahanBoleh
     satuanJuals_on_barang(where: { aktif: { eq: true } }, limit: 20) { id satuan isi }
-    barangToqoos_on_barang(limit: 20) { namaToqoo }
+    barangToqoos_on_barang(orderBy: [{ namaToqoo: ASC }], limit: 20) { namaToqoo }
   }
 }

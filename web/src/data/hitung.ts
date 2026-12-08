@@ -121,7 +121,8 @@ export function sidikKode(kode: string): string {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
 
-export const kunciSimpanan = (kode: string): string => `pos:hitung:daftar:${sidikKode(kode)}`;
+export const AWALAN_DAFTAR = "pos:hitung:daftar:";
+export const kunciSimpanan = (kode: string): string => `${AWALAN_DAFTAR}${sidikKode(kode)}`;
 
 /** One typed count: the item, its area, the unit and the text as typed; `pada` is when it was last typed. */
 export interface IsianHitung {
@@ -130,6 +131,8 @@ export interface IsianHitung {
   satuan_jual_id: string;
   teks: string;
   pada: string;
+  /** the item's name when typed, so a later page can name an entry whose item left the list */
+  nama?: string;
 }
 
 /** A send made ready: the key and the exact body stay together until an ok answer, so a resend replays (4.2). */
@@ -137,12 +140,24 @@ export interface KirimTertunda {
   kunci: string;
   waktu_kirim_ponsel: string;
   baris: BarisKirimHitung[];
+  /** [rev 3.12] (decision 258) true from the first try until a definite answer (a refusal): the send may have
+   *  arrived, so the list is locked and only a resend with this key is allowed */
+  tak_pasti?: boolean;
+}
+
+/** What the page knew of the link when the list was written: the count is told by store and title (the open
+ *  answer carries no count id), and the areas say which rows another link may take over. */
+export interface MetaTautan {
+  toko_nama: string;
+  judul: string;
+  area: string[];
 }
 
 export interface Simpanan {
   versi: 1;
   isian: IsianHitung[];
   kirim: KirimTertunda | null;
+  tautan?: MetaTautan;
 }
 
 export const simpananKosong = (): Simpanan => ({ versi: 1, isian: [], kirim: null });
@@ -153,7 +168,7 @@ export function bacaSimpanan(kode: string): Simpanan {
     if (!t) return simpananKosong();
     const s = JSON.parse(t) as Partial<Simpanan>;
     if (s.versi !== 1 || !Array.isArray(s.isian)) return simpananKosong();
-    return { versi: 1, isian: s.isian, kirim: s.kirim ?? null };
+    return { versi: 1, isian: s.isian, kirim: s.kirim ?? null, ...(s.tautan ? { tautan: s.tautan } : {}) };
   } catch {
     return simpananKosong();
   }
@@ -176,28 +191,43 @@ export function hapusSimpanan(kode: string): void {
 export type HasilQty =
   | { jenis: "kosong" }
   | { jenis: "ok"; qty: string }
-  | { jenis: "salah"; kode: "QTY_HARUS_BULAT" | "QTY_PECAHAN_TIDAK_VALID" | "QTY_TIDAK_VALID" | "KETIKAN_SALAH" };
+  /** `pesan` is set when the text is the page's own (TITIK_RIBUAN names what to type instead) */
+  | { jenis: "salah"; kode: "QTY_HARUS_BULAT" | "QTY_PECAHAN_TIDAK_VALID" | "QTY_TIDAK_VALID" | "KETIKAN_SALAH" | "TITIK_RIBUAN"; pesan?: string };
 
 /**
- * Reads what the counter typed: comma or dot, at most one decimal (rule 7.2), a whole number when the item does
- * not take decimals (rule 7.1: `pecahanBoleh` false, or the base quantity `qty * isi` not whole). `pecahanBoleh`
- * undefined means the page does not know: one decimal is accepted and the server decides.
+ * Reads what the counter typed ([rev 3.12] decision 257):
+ *   * a comma is the decimal mark; a dot followed by 1 or 2 digits at the end is one too (a phone with an English
+ *     keypad has no comma); a dot followed by exactly 3 digits ("1.000", "2.500") is refused as ambiguous (a
+ *     thousands dot or three decimals?) and the counter is told what to type; a dot and a comma together, or two
+ *     marks, are refused; inner spaces are refused ("1 2");
+ *   * at most one decimal (rule 7.2), and a whole number when the item does not take decimals (rule 7.1:
+ *     `pecahanBoleh` false, or the base quantity `qty * isi` not whole). `pecahanBoleh` undefined means the page
+ *     does not know: one decimal is accepted and the server decides.
  * The answer is the text the function takes ("12.5", "0", "7").
  */
 export function bacaQty(teks: string, pecahanBoleh: boolean | undefined, isi = 1): HasilQty {
-  const t = teks.trim().replace(/\s+/g, "").replace(",", ".");
+  const t = teks.trim();
   if (t === "") return { jenis: "kosong" };
-  const m = /^(\d*)(?:\.(\d*))?$/.exec(t);
-  if (!m || (m[1] === "" && !m[2])) return { jenis: "salah", kode: "KETIKAN_SALAH" };
+  const salah = (kode: "KETIKAN_SALAH" | "QTY_TIDAK_VALID" | "QTY_HARUS_BULAT" | "QTY_PECAHAN_TIDAK_VALID"): HasilQty => ({ jenis: "salah", kode });
+  if (/\s/.test(t) || (t.includes(",") && t.includes("."))) return salah("KETIKAN_SALAH");
+  const m = /^(\d*)(?:[.,](\d*))?$/.exec(t);
+  if (!m || (m[1] === "" && !m[2])) return salah("KETIKAN_SALAH");
   const bulat = m[1]!.replace(/^0+(?=\d)/, "") || "0";
-  const pecahan = (m[2] ?? "").replace(/0+$/, "");
-  if (bulat.length > 11) return { jenis: "salah", kode: "QTY_TIDAK_VALID" };
-  if (pecahan.length > 1) return { jenis: "salah", kode: "QTY_PECAHAN_TIDAK_VALID" };
+  const mentah = m[2] ?? "";
+  if (t.includes(".") && mentah.length === 3) {
+    // "1.000": a thousands dot or three decimals; the page does not guess
+    const sisa = mentah.replace(/0+$/, "");
+    const bacaanDesimal = pecahanBoleh !== false && sisa.length === 1 ? `, atau ${bulat},${sisa}` : "";
+    return { jenis: "salah", kode: "TITIK_RIBUAN", pesan: `Tulis tanpa titik ribuan, misalnya ${BigInt(bulat) * 1000n + BigInt(mentah)}${bacaanDesimal}` };
+  }
+  const pecahan = mentah.replace(/0+$/, "");
+  if (bulat.length > 11) return salah("QTY_TIDAK_VALID");
+  if (pecahan.length > 1) return salah("QTY_PECAHAN_TIDAK_VALID");
   if (pecahanBoleh === false) {
-    if (pecahan !== "") return { jenis: "salah", kode: "QTY_HARUS_BULAT" };
+    if (pecahan !== "") return salah("QTY_HARUS_BULAT");
     // the base quantity too (decision 151): qty * isi in thousandths of a unit must be whole
     const isiMili = BigInt(Math.round(isi * 1000));
-    if ((BigInt(bulat) * isiMili) % 1000n !== 0n) return { jenis: "salah", kode: "QTY_HARUS_BULAT" };
+    if ((BigInt(bulat) * isiMili) % 1000n !== 0n) return salah("QTY_HARUS_BULAT");
   }
   return { jenis: "ok", qty: pecahan ? `${bulat}.${pecahan}` : bulat };
 }
@@ -228,3 +258,86 @@ export const pengaturanHitung: { jeda: readonly number[]; acak: () => number; ti
 
 /** The codes of a link that is dead: the page keeps the list and tells the counter to ask the owner (7.6). */
 export const KODE_TAUTAN_MATI: ReadonlySet<string> = new Set(["TAUTAN_TIDAK_BERLAKU", "TAUTAN_KEDALUWARSA", "TAUTAN_SUDAH_DIPAKAI", "TAUTAN_PERANGKAT_LAIN"]);
+
+// ---- entries whose item left the list, and lists of other links ----
+
+/** Entries whose item, or unit, is not on the opened list any more. An entry with no count typed is dropped
+ *  without a word; `hilang` holds the typed ones, to be named to the counter. */
+export function pisahHilang(isian: IsianHitung[], barang: Map<string, BarangTautanHitung>): { sisa: IsianHitung[]; hilang: IsianHitung[] } {
+  const sisa: IsianHitung[] = [];
+  const hilang: IsianHitung[] = [];
+  for (const x of isian) {
+    const b = barang.get(x.barang_id);
+    if (b && b.satuan.some((s) => s.satuan_jual_id === x.satuan_jual_id)) sisa.push(x);
+    else if (x.teks.trim() !== "") hilang.push(x);
+  }
+  return { sisa, hilang };
+}
+
+/** "N isian lama dihapus karena barangnya tidak ada lagi di daftar: names or codes" */
+export const pesanHilang = (hilang: IsianHitung[], barang: Map<string, BarangTautanHitung>): string =>
+  `${hilang.length} isian lama dihapus karena barangnya tidak ada lagi di daftar: ${hilang.map((x) => x.nama ?? barang.get(x.barang_id)?.kode ?? x.barang_id.slice(0, 8)).join(", ")}`;
+
+const kunciTidak = (baru: string, lama: string) => `pos:hitung:tidak:${baru}|${lama}`;
+
+/**
+ * Unsent lists of OTHER links on this device for the same count, with a typed row in an area the opened link
+ * covers (spec 7.6). The count is told by store name and title: the open answer carries no count id (one open
+ * count per store at a time, 4.9). A list whose send is uncertain is never offered (its rows may have arrived),
+ * nor one the counter already said "Tidak" to in this tab.
+ */
+export function daftarTautanLain(kode: string, meta: MetaTautan): { kunci: string; simpanan: Simpanan }[] {
+  const sendiri = kunciSimpanan(kode);
+  const hasil: { kunci: string; simpanan: Simpanan }[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const kunci = localStorage.key(i);
+      if (!kunci || !kunci.startsWith(AWALAN_DAFTAR) || kunci === sendiri) continue;
+      if (sessionStorage.getItem(kunciTidak(sendiri, kunci))) continue;
+      let s: Partial<Simpanan>;
+      try {
+        s = JSON.parse(localStorage.getItem(kunci) ?? "null") as Partial<Simpanan>;
+      } catch {
+        continue;
+      }
+      if (!s || s.versi !== 1 || !Array.isArray(s.isian) || s.kirim?.tak_pasti) continue;
+      if (s.tautan?.toko_nama !== meta.toko_nama || s.tautan?.judul !== meta.judul) continue;
+      if (!s.isian.some((x) => x.teks.trim() !== "" && meta.area.includes(x.area))) continue;
+      hasil.push({ kunci, simpanan: { versi: 1, isian: s.isian, kirim: s.kirim ?? null, tautan: s.tautan } });
+    }
+  } catch { /* storage refused: no offer */ }
+  return hasil;
+}
+
+/** A list under its storage key as it is (another link's list: the page only has its key). */
+export function tulisKunci(kunci: string, s: Simpanan): void {
+  try {
+    localStorage.setItem(kunci, JSON.stringify(s));
+  } catch { /* storage refused */ }
+}
+export function hapusKunci(kunci: string): void {
+  try {
+    localStorage.removeItem(kunci);
+  } catch { /* nothing to do */ }
+}
+
+export function tolakTawaran(kode: string, kunciLama: string): void {
+  try {
+    sessionStorage.setItem(kunciTidak(kunciSimpanan(kode), kunciLama), "1");
+  } catch { /* asked again next time */ }
+}
+
+/** The old list's rows in the new link's areas folded into `baru`: what is typed on the new link wins; rows of the
+ *  old list for an item that is not on the new list are dropped (`hilang`). `sisaLama` is what stays in the old
+ *  list: its rows in areas the new link does not cover. */
+export function gabungDaftar(baru: IsianHitung[], lama: IsianHitung[], area: string[], barang: Map<string, BarangTautanHitung>):
+  { isian: IsianHitung[]; hilang: IsianHitung[]; sisaLama: IsianHitung[] } {
+  const ada = new Set(baru.filter((x) => x.teks.trim() !== "").map((x) => `${x.area}\u0000${x.barang_id}`));
+  const sisaLama = lama.filter((x) => !area.includes(x.area));
+  const { sisa, hilang } = pisahHilang(lama.filter((x) => area.includes(x.area) && x.teks.trim() !== ""), barang);
+  const isian = [
+    ...baru.filter((x) => x.teks.trim() !== "" || !sisa.some((y) => y.area === x.area && y.barang_id === x.barang_id)),
+    ...sisa.filter((x) => !ada.has(`${x.area}\u0000${x.barang_id}`)),
+  ];
+  return { isian, hilang, sisaLama };
+}

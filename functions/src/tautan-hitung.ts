@@ -87,10 +87,10 @@ export function portalDataConnectTautan(): PortalTautan {
     },
     async daftarBarangTautan(toko) {
       const r = await dc.executeQuery<{ barangs: { id: string; kode: string; nama: string; kategori: string; qtyPecahanBoleh: boolean;
-        satuanJuals_on_barang: { id: string; satuan: string; isi: number }[]; barangToqoos_on_barang: { namaToqoo: string }[] }[] }, object>(
+        satuanJuals_on_barang: { id: string; satuan: string; isi: number }[]; barangToqoos_on_barang: { namaToqoo: string | null }[] }[] }, object>(
         "DaftarBarangTautan", { toko });
       return r.data.barangs.map((b) => ({ barang_id: b.id, kode: b.kode, nama: b.nama, kategori: b.kategori,
-        nama_toqoo: b.barangToqoos_on_barang.map((t) => t.namaToqoo).join(", ") || null, pecahan_boleh: b.qtyPecahanBoleh === true,
+        nama_toqoo: b.barangToqoos_on_barang.map((t) => t.namaToqoo?.trim()).filter((n): n is string => !!n).join(", ") || null, pecahan_boleh: b.qtyPecahanBoleh === true,
         satuan: b.satuanJuals_on_barang.map((s) => ({ satuan_jual_id: s.id, satuan: s.satuan, isi: Number(s.isi) })) }));
     },
   };

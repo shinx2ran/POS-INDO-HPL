@@ -2,13 +2,13 @@
 // quantity entry rule, one key for a send however often it is resent, every refusal's Indonesian text, and a
 // kept list cleared only by a confirmed send. Fake backend only; every name and number is invented.
 import { PESAN_KODE } from "@pos/kontrak";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BrowserRouter, MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Akar } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
-import { bacaQty, kodeDariHash, pengaturanHitung, RAHASIA_43, type MasukanKirimTautan } from "../src/data/hitung.ts";
+import { bacaQty, bacaSimpanan, kodeDariHash, kunciSimpanan, pengaturanHitung, RAHASIA_43, type MasukanKirimTautan, type Simpanan } from "../src/data/hitung.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { KODE_HITUNG_PALSU } from "../src/data/palsu-hitung.ts";
 import { Hitung } from "../src/hal/Hitung.tsx";
@@ -160,7 +160,10 @@ describe("entry validation", () => {
     const { a } = halaman();
     const panggilan = rekam(a);
     await isiLalu(u, EDG, "12,5");
-    await isiLalu(u, LEM, "3.0");
+    await isiLalu(u, LEM, "3.5");       // a dot and one digit at the end is a decimal mark (English keypad): refused for a whole item
+    expect(screen.getByText(PESAN_KODE.QTY_HARUS_BULAT!)).toBeTruthy();
+    await u.clear(await jumlah(LEM));
+    await u.type(await jumlah(LEM), "3.0");
     expect(screen.queryByRole("alert")).toBeNull();
     await keRingkasan(u);
     expect(screen.getByText("12,5 meter")).toBeTruthy();
@@ -183,6 +186,40 @@ describe("entry validation", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     await keRingkasan(u);
     expect(screen.getByText("0 meter")).toBeTruthy();
+  });
+
+  it("refuses a dot followed by three digits as ambiguous, with what to type instead (decision 257)", async () => {
+    const u = userEvent.setup();
+    halaman();
+    await isiLalu(u, HPL, "1.000");
+    expect(screen.getByText("Tulis tanpa titik ribuan, misalnya 1000")).toBeTruthy();
+    await isiLalu(u, EDG, "2.500");
+    expect(screen.getByText("Tulis tanpa titik ribuan, misalnya 2500, atau 2,5")).toBeTruthy();
+    await keRingkasan(u);
+    expect((screen.getByRole("button", { name: /Kirim hitungan/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getAllByText(/Tulis tanpa titik ribuan/)).toHaveLength(2);
+  });
+
+  it("decision 257 on the typed text: comma or a short dot is the decimal mark, 1.000 and 2.500 are refused, inner spaces are refused", () => {
+    const salah = (kode: string, pesan?: string) => (pesan ? { jenis: "salah", kode, pesan } : { jenis: "salah", kode });
+    expect(bacaQty("1.000", false)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan, misalnya 1000"));
+    expect(bacaQty("2.500", false)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan, misalnya 2500"));
+    expect(bacaQty("2.500", true)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan, misalnya 2500, atau 2,5"));
+    expect(bacaQty("2.500", undefined)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan, misalnya 2500, atau 2,5"));
+    expect(bacaQty("1.250", true)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan, misalnya 1250"));   // 1,25 is not a reading
+    expect(bacaQty("12.5", true)).toEqual({ jenis: "ok", qty: "12.5" });
+    expect(bacaQty("12.50", true)).toEqual({ jenis: "ok", qty: "12.5" });
+    expect(bacaQty("12.5", false)).toEqual(salah("QTY_HARUS_BULAT"));
+    expect(bacaQty("1.25", true)).toEqual(salah("QTY_PECAHAN_TIDAK_VALID"));
+    expect(bacaQty("1,000", true)).toEqual({ jenis: "ok", qty: "1" });            // a comma is always the decimal mark
+    expect(bacaQty("1,234", true)).toEqual(salah("QTY_PECAHAN_TIDAK_VALID"));
+    expect(bacaQty("1 2", false)).toEqual(salah("KETIKAN_SALAH"));
+    expect(bacaQty("1 000", false)).toEqual(salah("KETIKAN_SALAH"));
+    expect(bacaQty(" 7 ", false)).toEqual({ jenis: "ok", qty: "7" });             // outer spaces are only trimmed
+    expect(bacaQty("1.234,5", true)).toEqual(salah("KETIKAN_SALAH"));
+    expect(bacaQty("1,234.5", true)).toEqual(salah("KETIKAN_SALAH"));
+    expect(bacaQty("1.000.000", true)).toEqual(salah("KETIKAN_SALAH"));
+    expect(bacaQty("0.500", true)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan, misalnya 500, atau 0,5"));
   });
 
   it("applies the whole-base-quantity rule to a unit whose isi is not whole (qty * isi)", () => {
@@ -524,5 +561,312 @@ describe("a successful send", () => {
     await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
     await screen.findByRole("heading", { name: "Hitungan terkirim" });
     expect(screen.queryByText(PESAN_KODE.WAKTU_PONSEL_DISESUAIKAN!)).toBeNull();
+  });
+});
+
+// ---- [rev 3.12] decision 258: an uncertain send locks the list ----
+
+/** The ids of the sample link's items, as the open answer gives them. */
+async function itemSampel(a: AdapterPalsu) {
+  const h = await a.bukaTautanHitung(KODE_HITUNG_PALSU, "A".repeat(43));
+  const cari = (kode: string) => h.barang!.find((b) => b.kode === kode)!;
+  return { hpl: cari("HPL-0001"), edg: cari("EDG-0022"), lem: cari("LEM-0001") };
+}
+const baca = () => bacaSimpanan(KODE_HITUNG_PALSU);
+const tulis = (s: Simpanan) => localStorage.setItem(kunciSimpanan(KODE_HITUNG_PALSU), JSON.stringify(s));
+
+/** A fake whose send arrives but whose first `n` answers are lost. */
+function jawabanHilang(a: AdapterPalsu, n: number) {
+  const panggilan: MasukanKirimTautan[] = [];
+  const asli = a.kirimTautanHitung.bind(a);
+  vi.spyOn(a, "kirimTautanHitung").mockImplementation(async (m) => {
+    panggilan.push(structuredClone(m));
+    const h = await asli(m);
+    if (panggilan.length <= n) throw new GalatTransport("Failed to fetch");
+    return h;
+  });
+  return panggilan;
+}
+
+describe("a send whose outcome is unknown locks the list (decision 258)", () => {
+  it("case C: the answer is lost after the send arrived; nothing can be edited, Kirim ulang replays it and says which rows were received", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const panggilan = jawabanHilang(a, 4);
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    await keRingkasan(u);
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
+    await screen.findByText(/Belum ada jawaban dari server/);
+    // locked: the notice, the frozen rows, no input, no way back to the list
+    expect(screen.getByRole("heading", { name: "Pengiriman belum pasti" })).toBeTruthy();
+    expect(screen.getByText("Pengiriman sebelumnya belum pasti. Kirim ulang dulu; setelah ada jawaban, Anda bisa mengubah hitungan.")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Baris yang dikirim" })).getByText("7 lembar")).toBeTruthy();
+    expect(screen.queryByLabelText(`Jumlah ${EDG}`)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Kembali" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Periksa dan kirim/ })).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByRole("heading", { name: "Hitungan terkirim" });
+    // the counter is told exactly what the server holds
+    expect(within(screen.getByRole("region", { name: "Baris yang diterima" })).getByText("7 lembar")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Baris yang diterima" })).queryByText(/meter/)).toBeNull();
+    expect(new Set(panggilan.map((p) => p.kunci)).size).toBe(1);
+    expect(a.hitung.barisTerima.map((b) => b.qty)).toEqual(["7"]);
+    expect(kunciDaftar()).toHaveLength(0);
+  });
+
+  it("stays locked after a reload while the link still opens (the send never arrived), and after SIBUK", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    vi.spyOn(a, "kirimTautanHitung").mockRejectedValue(new GalatTransport("Failed to fetch"));
+    const { unmount } = halaman(a);
+    await isiLalu(u, HPL, "7");
+    await keRingkasan(u);
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
+    await screen.findByText(/Belum ada jawaban dari server/);
+    unmount();
+    const { unmount: lagi } = halaman(a);
+    expect(await screen.findByRole("heading", { name: "Pengiriman belum pasti" })).toBeTruthy();
+    expect(screen.queryByLabelText(`Jumlah ${HPL}`)).toBeNull();
+    expect(baca().kirim?.tak_pasti).toBe(true);
+    lagi();
+    // SIBUK is not a definite answer either
+    vi.mocked(a.kirimTautanHitung).mockRejectedValue(sibuk());
+    localStorage.clear();
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    await keRingkasan(u);
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
+    await screen.findByText(/Sistem sibuk, coba lagi\. Tunggu sebentar/);
+    expect(screen.queryByLabelText(`Jumlah ${HPL}`)).toBeNull();
+    expect(screen.getByRole("button", { name: "Kirim ulang" })).toBeTruthy();
+  });
+
+  it("a definite refusal unlocks the list again", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    vi.spyOn(a, "kirimTautanHitung").mockResolvedValue({ jawaban: tolak("MUATAN_TIDAK_VALID") as never });
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    await keRingkasan(u);
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
+    await u.click(await screen.findByRole("button", { name: "Perbaiki hitungan" }));
+    expect(baca().kirim?.tak_pasti).toBe(false);
+    await u.type(await jumlah(EDG), "3");
+    expect(((await jumlah(EDG)) as HTMLInputElement).value).toBe("3");
+  });
+
+  it("a new key refused as already used while an uncertain send is kept: the kept key is replayed and its rows shown", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const { edg } = await itemSampel(a);
+    const panggilan: MasukanKirimTautan[] = [];
+    const asli = a.kirimTautanHitung.bind(a);
+    const lama = { kunci: "11111111-1111-4111-8111-111111111111", waktu_kirim_ponsel: SEKARANG.toISOString(), tak_pasti: true,
+      baris: [{ barang_id: edg.barang_id, satuan_jual_id: edg.satuan[0]!.satuan_jual_id, qty: "3", area: "Gudang", diketik_pada: SEKARANG.toISOString() }] };
+    vi.spyOn(a, "kirimTautanHitung").mockImplementation(async (m) => {
+      panggilan.push(structuredClone(m));
+      if (panggilan.length === 1) {
+        tulis({ ...baca(), kirim: lama });         // another tab made an uncertain send meanwhile
+        return { jawaban: tolak("TAUTAN_SUDAH_DIPAKAI") as never };
+      }
+      return asli(m);
+    });
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    await keRingkasan(u);
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
+    await screen.findByRole("heading", { name: "Hitungan terkirim" });
+    expect(panggilan.map((p) => p.kunci)[1]).toBe(lama.kunci);
+    expect(within(screen.getByRole("region", { name: "Baris yang diterima" })).getByText("3 meter")).toBeTruthy();
+    expect(a.hitung.barisTerima.map((b) => b.qty)).toEqual(["3"]);
+  });
+
+  it("a send made ready in another tab is adopted, not given a second key", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const { edg } = await itemSampel(a);
+    const panggilan = rekam(a);
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    await keRingkasan(u);
+    tulis({ ...baca(), kirim: { kunci: "22222222-2222-4222-8222-222222222222", waktu_kirim_ponsel: SEKARANG.toISOString(), tak_pasti: true,
+      baris: [{ barang_id: edg.barang_id, satuan_jual_id: edg.satuan[0]!.satuan_jual_id, qty: "3", area: "Gudang", diketik_pada: SEKARANG.toISOString() }] } });
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
+    expect(await screen.findByRole("heading", { name: "Pengiriman belum pasti" })).toBeTruthy();
+    expect(panggilan).toHaveLength(0);
+  });
+});
+
+// ---- entries whose item left the list ----
+
+describe("an old entry whose item is no longer on the list", () => {
+  it("is dropped when the list loads and named; it does not block the send (probe B)", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const { hpl, lem } = await itemSampel(a);
+    const gone = "00000000-0000-4000-8000-0000000000ff";
+    tulis({ versi: 1, kirim: null, isian: [
+      { area: "Gudang", barang_id: gone, satuan_jual_id: "00000000-0000-4000-8000-0000000000fe", teks: "5", pada: SEKARANG.toISOString(), nama: "Barang Lama Contoh" },
+      { area: "Gudang", barang_id: "00000000-0000-4000-8000-0000000000fd", satuan_jual_id: gone, teks: "", pada: SEKARANG.toISOString() },
+      { area: "Gudang", barang_id: lem.barang_id, satuan_jual_id: gone, teks: "2", pada: SEKARANG.toISOString() },
+      { area: "Gudang", barang_id: hpl.barang_id, satuan_jual_id: hpl.satuan[0]!.satuan_jual_id, teks: "4", pada: SEKARANG.toISOString() },
+    ] });
+    const panggilan = rekam(a);
+    halaman(a);
+    await jumlah(HPL);
+    expect(screen.getByText(/2 isian lama dihapus karena barangnya tidak ada lagi di daftar: Barang Lama Contoh, LEM-0001/)).toBeTruthy();
+    expect(baca().isian.map((x) => x.teks)).toEqual(["4"]);
+    await keRingkasan(u);
+    expect((screen.getByRole("button", { name: /Kirim hitungan/ }) as HTMLButtonElement).disabled).toBe(false);
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
+    await screen.findByRole("heading", { name: "Hitungan terkirim" });
+    expect(panggilan[0]!.baris.map((b) => b.qty)).toEqual(["4"]);
+  });
+
+  it("an empty entry for a gone item is dropped without a word", async () => {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    tulis({ versi: 1, kirim: null, isian: [
+      { area: "Gudang", barang_id: "00000000-0000-4000-8000-0000000000ff", satuan_jual_id: "00000000-0000-4000-8000-0000000000fe", teks: "", pada: SEKARANG.toISOString() },
+    ] });
+    halaman(a);
+    await jumlah(HPL);
+    expect(screen.queryByText(/isian lama dihapus/)).toBeNull();
+    expect(baca().isian).toEqual([]);
+  });
+});
+
+// ---- a new link in the same browser ----
+
+describe("a kept list of an earlier link for the same count", () => {
+  const LAMA = "pos:hitung:daftar:tautan-lama";
+  const META = { toko_nama: "CV Contoh Jaya", judul: "Hitung contoh akhir tahun", area: ["Gudang", "Lain"] };
+  const TAWAR = "Ada hitungan tersimpan dari tautan sebelumnya untuk area ini. Pakai hitungan itu?";
+  async function simpanLama(a: AdapterPalsu, ubah: Partial<Simpanan> = {}) {
+    const { hpl, edg, lem } = await itemSampel(a);
+    const e = (b: typeof hpl, area: string, teks: string) => ({ area, barang_id: b.barang_id, satuan_jual_id: b.satuan[0]!.satuan_jual_id, teks, pada: SEKARANG.toISOString(), nama: b.nama });
+    const s: Simpanan = { versi: 1, kirim: null, tautan: META, isian: [e(hpl, "Gudang", "4"), e(lem, "Gudang", "2"), e(edg, "Lain", "9")], ...ubah };
+    localStorage.setItem(LAMA, JSON.stringify(s));
+    return { hpl, edg, lem };
+  }
+
+  it("offers it; Ya merges the rows of this link's areas (what is typed here wins), keeps the rest in the old list", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await simpanLama(a);
+    halaman(a);
+    expect(await screen.findByText(TAWAR)).toBeTruthy();
+    expect(screen.getByText("2 barang")).toBeTruthy();            // the area Lain is not on this link
+    await isiLalu(u, HPL, "7");
+    await u.click(screen.getByRole("button", { name: "Ya" }));
+    expect(screen.queryByText(TAWAR)).toBeNull();
+    expect((screen.getByLabelText(`Jumlah ${HPL}`) as HTMLInputElement).value).toBe("7");
+    expect((screen.getByLabelText(`Jumlah ${LEM}`) as HTMLInputElement).value).toBe("2");
+    expect(baca().isian.map((x) => [x.area, x.teks]).sort()).toEqual([["Gudang", "2"], ["Gudang", "7"]]);
+    const sisa = JSON.parse(localStorage.getItem(LAMA)!) as Simpanan;
+    expect(sisa.isian.map((x) => [x.area, x.teks])).toEqual([["Lain", "9"]]);
+  });
+
+  it("deletes the old list when every row was taken over", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const { edg } = await simpanLama(a);
+    const s = JSON.parse(localStorage.getItem(LAMA)!) as Simpanan;
+    s.isian = s.isian.filter((x) => x.barang_id !== edg.barang_id);
+    localStorage.setItem(LAMA, JSON.stringify(s));
+    const panggilan = rekam(a);
+    halaman(a);
+    await u.click(await screen.findByRole("button", { name: "Ya" }));
+    expect(localStorage.getItem(LAMA)).toBeNull();
+    await keRingkasan(u);
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan \(2 baris\)/ }));
+    await screen.findByRole("heading", { name: "Hitungan terkirim" });
+    expect(panggilan[0]!.baris.map((b) => b.qty).sort()).toEqual(["2", "4"]);
+  });
+
+  it("Tidak keeps the old list and does not ask again in this tab", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await simpanLama(a);
+    const { unmount } = halaman(a);
+    await u.click(await screen.findByRole("button", { name: "Tidak" }));
+    expect(screen.queryByText(TAWAR)).toBeNull();
+    expect(JSON.parse(localStorage.getItem(LAMA)!).isian).toHaveLength(3);
+    expect(baca().isian).toEqual([]);
+    unmount();
+    halaman(a);
+    await jumlah(HPL);
+    expect(screen.queryByText(TAWAR)).toBeNull();
+  });
+
+  it("is not offered for another count, an uncertain send, or an area this link does not cover", async () => {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await simpanLama(a, { tautan: { ...META, judul: "Hitung lain" } });
+    halaman(a);
+    await jumlah(HPL);
+    expect(screen.queryByText(TAWAR)).toBeNull();
+  });
+
+  it("an uncertain send of another link is never moved", async () => {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await simpanLama(a, { kirim: { kunci: "33333333-3333-4333-8333-333333333333", waktu_kirim_ponsel: SEKARANG.toISOString(), baris: [], tak_pasti: true } });
+    halaman(a);
+    await jumlah(HPL);
+    expect(screen.queryByText(TAWAR)).toBeNull();
+  });
+
+  it("only rows in areas this link does not cover: nothing to offer", async () => {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const { edg } = await simpanLama(a);
+    const s = JSON.parse(localStorage.getItem(LAMA)!) as Simpanan;
+    s.isian = s.isian.filter((x) => x.barang_id === edg.barang_id);
+    localStorage.setItem(LAMA, JSON.stringify(s));
+    halaman(a);
+    await jumlah(HPL);
+    expect(screen.queryByText(TAWAR)).toBeNull();
+  });
+});
+
+// ---- two tabs on one link ----
+
+describe("two tabs on one link", () => {
+  const kabar = (key: string | null) => act(() => { window.dispatchEvent(new StorageEvent("storage", { key, storageArea: localStorage })); });
+
+  it("reads the list again when another tab wrote it, says so, and keeps both tabs' entries", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const { edg } = await itemSampel(a);
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    // the other tab typed Edging and its write (which saw the list as it was then) is what storage holds
+    tulis({ ...baca(), isian: [...baca().isian, { area: "Gudang", barang_id: edg.barang_id, satuan_jual_id: edg.satuan[0]!.satuan_jual_id, teks: "3", pada: SEKARANG.toISOString() }] });
+    kabar(kunciSimpanan(KODE_HITUNG_PALSU));
+    expect(await screen.findByText("Daftar ini diubah di tab lain; tampilan diperbarui.")).toBeTruthy();
+    expect((screen.getByLabelText(`Jumlah ${EDG}`) as HTMLInputElement).value).toBe("3");
+    expect((screen.getByLabelText(`Jumlah ${HPL}`) as HTMLInputElement).value).toBe("7");
+    // this tab goes on from what it now shows: nothing of the other tab is overwritten
+    await u.type(screen.getByLabelText(`Jumlah ${LEM}`), "2");
+    expect(baca().isian.map((x) => x.teks).sort()).toEqual(["2", "3", "7"]);
+  });
+
+  it("without the event, the other tab's entry is overwritten: the case the event fixes (probe E)", async () => {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const { edg } = await itemSampel(a);
+    const u = userEvent.setup();
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    tulis({ ...baca(), isian: [{ area: "Gudang", barang_id: edg.barang_id, satuan_jual_id: edg.satuan[0]!.satuan_jual_id, teks: "3", pada: SEKARANG.toISOString() }] });
+    kabar(kunciSimpanan(KODE_HITUNG_PALSU));
+    await screen.findByText("Daftar ini diubah di tab lain; tampilan diperbarui.");
+    expect((screen.getByLabelText(`Jumlah ${HPL}`) as HTMLInputElement).value).toBe("");   // shows what storage holds
+  });
+
+  it("ignores a change of another key", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    kabar("pos:hitung:daftar:lain");
+    expect(screen.queryByText("Daftar ini diubah di tab lain; tampilan diperbarui.")).toBeNull();
   });
 });

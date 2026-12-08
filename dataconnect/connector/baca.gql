@@ -666,3 +666,64 @@ query StokAkhirBulanNilai($toko: UUID!, $dari: Date!, $sampai: Date!, $kategori:
     barangId kode nama kategori satuanDasar aktif bulan akhirBulan stokAkhir nilaiAkhir
   }
 }
+
+# ---------------------------------------------------------------------------------------------------------
+# Laporan penjualan (8.4, phase R2): the line events and the money per day and method (class laporan), and the HPP
+# and margin (class pemilik). Each takes a date range on tanggal (the event's own date) and the 8.4 filters as
+# optional variables (left out, the condition is dropped): kasir (kasirUid of the nota), pelanggan, barang, kategori,
+# metode (a nota's methods are a comma list, so the filter is "contains") and jenis_nota. Paged by $batas (the screen
+# asks 5000, 8.2) and $lewati, in a stable order.
+
+# laporan. The nota lines as events: '+' on the nota's date, the mirrored '−' on the Koreksi or Batalkan date.
+query LaporanPenjualan($toko: UUID!, $dari: Date!, $sampai: Date!, $kasir: String, $pelanggan: UUID, $barang: UUID,
+  $kategori: String, $metode: String, $jenisNota: String, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { laporanPemilikSaja } }
+  vLaporanPenjualans(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, kasirUid: { eq: $kasir },
+      pelangganId: { eq: $pelanggan }, barangId: { eq: $barang }, kategori: { eq: $kategori }, metode: { contains: $metode },
+      jenisNota: { eq: $jenisNota } },
+    orderBy: [{ tanggal: ASC }, { nomor: ASC }, { arah: DESC }, { barisNotaId: ASC }], limit: $batas, offset: $lewati) {
+    tanggal arah notaId barisNotaId nomor tanggalNota asal jenisNota status kasirUid kasirNama diakhiriOleh pelangganId
+    pembeliNama metode jenisBaris barangId kodeBarang namaBarang kategori satuan qty qtyDasar jumlah hargaJual dppNilaiLain
+    ppn ppnTidakDikurangi pembulatan
+  }
+}
+
+# laporan. The money taken per day and method (pada_nota + pindahan − pengembalian), with the day's pelunasan apart.
+query PenjualanHarian($toko: UUID!, $dari: Date!, $sampai: Date!, $metode: String, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { laporanPemilikSaja } }
+  vPenjualanHarians(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, metode: { eq: $metode } },
+    orderBy: [{ tanggal: ASC }, { metode: ASC }], limit: $batas, offset: $lewati) {
+    tanggal metode masuk kembali jumlah pelunasan
+  }
+}
+
+# pemilik. HPP and margin per line event, the moved-layer rows, and per item and day the settlement corrections
+# (penyesuaian_hpp) and the stock differences of non-sale settlements (selisih_stok, decision 241).
+query PenjualanMargin($toko: UUID!, $dari: Date!, $sampai: Date!, $kasir: String, $pelanggan: UUID, $barang: UUID,
+  $kategori: String, $jenisNota: String, $arah: String, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vPenjualanMargins(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, kasirUid: { eq: $kasir },
+      pelangganId: { eq: $pelanggan }, barangId: { eq: $barang }, kategori: { eq: $kategori }, jenisNota: { eq: $jenisNota },
+      arah: { eq: $arah } },
+    orderBy: [{ tanggal: ASC }, { arah: ASC }, { nomor: ASC }, { barisNotaId: ASC }, { barangId: ASC }], limit: $batas, offset: $lewati) {
+    tanggal arah notaId barisNotaId nomor jenisNota kasirUid pelangganId jenisBaris barangId kodeBarang namaBarang kategori
+    qtyDasar hargaJual hpp margin selisihStok
+  }
+}
