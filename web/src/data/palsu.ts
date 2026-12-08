@@ -258,7 +258,7 @@ export class AdapterPalsu implements Adapter {
   private readonly slip = new Map<string, { jawaban: Jawaban; uid: string; dibuat: string; tokoId: string }>();
   /**
    * The saved-action record of an ok answer, keyed by the key ALONE (permintaan_aksi.kunci_tetap is unique over all
-   * stores, 0300_amplop.sql _proses_aksi step 2): a refusal binds nothing; the same key again is a replay only when
+   * stores, the action envelope of 0300_amplop.sql): a refusal binds nothing; the same key again is a replay only when
    * the action, store, caller and payload are all the same, else KUNCI_SUDAH_DIPAKAI.
    */
   private readonly kunciTetap = new Map<string, { aksi: string; tokoId: string; uid: string; muatan: string; jawaban: Jawaban }>();
@@ -864,7 +864,7 @@ export class AdapterPalsu implements Adapter {
     const amplop = (ok: boolean, kode: string, data: unknown, rincian: M | null, peringatan: Jawaban["peringatan"], ref: string | null): Jawaban => ({
       ok, kode, pesan: PESAN_KODE[kode] ?? kode, aksi, kunci, ulangan: false, ref_galat: ref, data: data as never, rincian, peringatan,
     });
-    // As the database (10.2 idempotensi, _proses_aksi): only an ok answer binds the key, and it binds it for every
+    // As the database (10.2 idempotensi): only an ok answer binds the key, and it binds it for every
     // store. The same action, store, caller and payload is a replay; anything else is KUNCI_SUDAH_DIPAKAI.
     if (lama) {
       if (lama.aksi === aksi && lama.tokoId === toko && lama.uid === p.uid && lama.muatan === JSON.stringify(muatan)) {
