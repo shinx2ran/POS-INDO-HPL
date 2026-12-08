@@ -9,13 +9,13 @@ State on 8 Dec 2026: of the 21 report views in 8.4, four exist (`VTagihanTerbuka
 
 | Phase | Scope | Views | Status |
 |---|---|---|---|
-| R1 | Laporan stok | `VLaporanStok`, `VLaporanStokNilai`, `VStokAkhirBulan`, `VStokAkhirBulanNilai` | built; Opus review running |
-| R2 | Laporan penjualan (HPP per decision 241) | `VLaporanPenjualan`, `VPenjualanHarian`, `VPenjualanMargin` | |
-| R3 | Laporan pembelian and input PPN | `VLaporanPembelian`, `VLaporanPembelianBaris`, `VLaporanOngkir`, `VPpnMasukan` | |
-| R4 | Piutang dan hutang, pengeluaran | `VPiutangUmur`, `VLaporanPengeluaran`, `VLaporanPengeluaranNilai` | |
-| R5 | Laporan stok opname | `VLaporanOpname`, `VLaporanOpnameBaris`, `VLaporanOpnameNilai` | |
-| R6 | Report screens with Excel and PDF download (A4, 9B-25) | the views above | export decided (below) |
-| R7 | `tools/beban.mjs`: `EXPLAIN (ANALYZE, BUFFERS)` of each report over a synthetic year, 2 s budget | all | |
+| R1 | Laporan stok | `VLaporanStok`, `VLaporanStokNilai`, `VStokAkhirBulan`, `VStokAkhirBulanNilai` | done; Opus review: ship |
+| R2 | Laporan penjualan (HPP per decision 241) | `VLaporanPenjualan`, `VPenjualanHarian`, `VPenjualanMargin` | done; Opus review: ship after 2 fixes (decision 262) |
+| R3 | Laporan pembelian and input PPN | `VLaporanPembelian`, `VLaporanPembelianBaris`, `VLaporanOngkir`, `VPpnMasukan` (+ `VKeputusanPpn`) | done; Opus review: ship after 6 fixes (decisions 263-270, 274) |
+| R4 | Piutang dan hutang, pengeluaran | `VPiutangUmur`, `VLaporanPengeluaran`, `VLaporanPengeluaranNilai` | done; Opus review: ship |
+| R5 | Laporan stok opname | `VLaporanOpname`, `VLaporanOpnameBaris`, `VLaporanOpnameNilai` | done; Opus review: ship after 1 fix (decision 275) |
+| R6 | Report screens with Excel and PDF download (A4, 9B-25) | the views above | done: 7 groups, Excel + A4 print; reviewed twice, 10 fixes |
+| R7 | `tools/beban.mjs`: `EXPLAIN (ANALYZE, BUFFERS)` of each report over a synthetic year, 2 s budget | all | done: every view under 160 ms |
 
 Each phase R1–R5 delivers, for its views:
 
