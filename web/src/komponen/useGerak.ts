@@ -14,6 +14,9 @@ function idxRiwayat(): number | undefined {
   return typeof idx === "number" ? idx : undefined;
 }
 
+/** Longer than the longest enter animation (app.css: 240 ms). */
+const BATAS_MS = 400;
+
 export function useGerak(target: RefObject<HTMLElement | null>): void {
   const { pathname } = useLocation();
   const jenisNavigasi = useNavigationType();
@@ -30,9 +33,14 @@ export function useGerak(target: RefObject<HTMLElement | null>): void {
       gerak = gerakRiwayat(prev.path, pathname, idx < prev.idx ? "mundur" : "maju");
     }
     el.removeAttribute("data-gerak");
-    if (gerak === "none" || kurangiGerak()) return;
+    // with a dialog already open inside the content the page stays still (the CSS would hold the animation back and
+    // play it when the dialog closes, in the middle of the cashier's work)
+    if (gerak === "none" || kurangiGerak() || el.querySelector('[role="dialog"]')) return;
     void el.offsetWidth; // restart the animation when the same kind plays twice in a row
     el.setAttribute("data-gerak", gerak);
+    // a hidden tab fires no animation event: the attribute never outlives its animation by much
+    const t = setTimeout(() => el.removeAttribute("data-gerak"), BATAS_MS);
+    return () => clearTimeout(t);
   }, [pathname, jenisNavigasi, target]);
 
   // the animation only enters; once it ends the wrapper carries no transform (and no clipping) any more

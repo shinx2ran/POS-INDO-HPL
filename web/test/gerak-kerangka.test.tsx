@@ -33,6 +33,7 @@ function tampil(awal = "/kasir") {
           <Route path="/riwayat" element={<Halaman nama="riwayat" />} />
           <Route path="/pembelian" element={<Halaman nama="pembelian" />} />
           <Route path="/pembelian/:id" element={<Halaman nama="detail" />} />
+          <Route path="/opname" element={<div><Halaman nama="opname" /><div role="dialog">jendela</div></div>} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -81,5 +82,24 @@ describe("useGerak", () => {
     pergi("/riwayat");
     pergi("/pembelian/7");
     expect(isi.getAttribute("data-gerak")).toBeNull();
+  });
+
+  it("stays still when the arriving page already shows a dialog", () => {
+    tampil();
+    pergi("/opname");
+    expect(screen.getByTestId("isi").hasAttribute("data-gerak")).toBe(false);
+  });
+
+  it("drops the attribute by itself when no animation event comes (a hidden tab)", () => {
+    vi.useFakeTimers();
+    try {
+      tampil();
+      pergi("/riwayat");
+      expect(screen.getByTestId("isi").getAttribute("data-gerak")).toBe("tab");
+      act(() => { vi.advanceTimersByTime(450); });
+      expect(screen.getByTestId("isi").hasAttribute("data-gerak")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

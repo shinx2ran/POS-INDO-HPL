@@ -118,9 +118,6 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   /* the routed content (useGerak sets data-gerak; the attribute is removed when the animation ends, so no transform stays) */
-  [data-gerak] {
-    overflow-x: clip;
-  }
   [data-gerak="tab"] {
     animation: 200ms var(--ease-ios) backwards gerak-tab;
   }

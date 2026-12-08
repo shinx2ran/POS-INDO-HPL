@@ -80,7 +80,8 @@ export function Kerangka() {
   useGerak(isi);
   const anggota = saya?.keanggotaan.filter((k) => k.toko.aktif) ?? [];
   return (
-    <div className="flex min-h-screen flex-col bg-slate-100">
+    <div className="flex min-h-screen flex-col overflow-x-clip bg-slate-100">
+      {/* overflow-x-clip: a page sliding in (useGerak) never widens the document */}
       <BannerKoneksi />
       <header className="jangan-cetak flex flex-wrap items-center gap-2 bg-blue-900 px-3 py-2 text-white">
         <select aria-label="Toko" className="rounded bg-blue-800 px-2 py-1 font-semibold disabled:opacity-60" value={tokoAktif?.toko.id ?? ""}
