@@ -4,12 +4,14 @@
 // request key per intent (komponen/niat.ts: kept after a refusal, ended at ok, frozen when the outcome is unknown)
 // and shows what the database answered. The approval is bound to the item, the direction, the quantity and the
 // Toqoo-return flag, so a change of any of them drops the approval held here; one approval serves one adjustment.
+// A request whose outcome is unknown survives leaving the screen (useNiat `simpan`): it comes back frozen, with a line
+// naming the adjustment, until "Kirim ulang" or "Periksa" settles it.
 // Cost (biaya per satuan, nilai) is the owner's: the database leaves it out of a senior's answer.
 import { catatPakai, type RiwayatCari } from "@pos/cari";
-import type { DataSesuaikanStok, Jawaban } from "@pos/kontrak";
+import { type DataSesuaikanStok, type Jawaban, PESAN_KODE } from "@pos/kontrak";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ItemKatalog } from "../data/katalog.ts";
-import { qtyMasukan, qtyTampil, rupiah, uangMasukan } from "../data/waktu.ts";
+import { qtyKaliIsi, qtyMasukan, qtyTampil, rupiah, uangMasukan } from "../data/waktu.ts";
 import { bacaRiwayatLokal, CariBarang, type PilihanBarang, simpanRiwayatLokal } from "../komponen/CariBarang.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
@@ -35,7 +37,7 @@ export function HalPenyesuaian() {
 
 function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
   const { katalog, saya } = useApp();
-  const niat = useNiat(toko);
+  const niat = useNiat(toko, { simpan: "penyesuaian" });
   useSyncExternalStore((f) => katalog.dengar(f), () => katalog.nomorVersi);
   const uid = saya?.uid ?? "";
   const [riwayat, setRiwayat] = useState<RiwayatCari>(() => bacaRiwayatLokal(uid));
@@ -47,6 +49,8 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
   const [alasan, setAlasan] = useState("");
   const [retur, setRetur] = useState(false);
   const [biayaTeks, setBiayaTeks] = useState("");
+  /** what the search pick did to the quantity: the unit it was picked in, and when it could not be converted */
+  const [catatanSatuan, setCatatanSatuan] = useState<{ pilih: string | null; galat: string | null }>({ pilih: null, galat: null });
   /** the approval held for the sidik it was asked for */
   const [setuju, setSetuju] = useState<{ id: string; sidik: string } | null>(null);
   /** the held approval was dropped because what it is bound to changed */
@@ -103,10 +107,26 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
     setRiwayat(r);
     simpanRiwayatLokal(uid, r);
     setItemId(p.item.id);
-    if (p.qty) setQtyTeks(p.qty);
+    // the box is in the base unit: a quantity picked in another unit (2* and the dus) is multiplied by that unit's isi
+    const dasar = p.item.satuanDasar;
+    const perSatuan = p.satuan.satuan !== dasar;
+    let galat: string | null = null;
+    if (p.qty) {
+      const q = p.qty.replace(",", ".");
+      const hitung = perSatuan ? qtyKaliIsi(q, p.satuan.isi) : q;
+      if (hitung) setQtyTeks(qtyTampil(hitung));
+      else {
+        setQtyTeks("");
+        galat = `Jumlah ditulis dalam satuan dasar (${dasar})`;
+      }
+    }
+    setCatatanSatuan({
+      pilih: perSatuan ? `Dipilih per ${p.satuan.satuan} (isi ${qtyTampil(p.satuan.isi)} ${dasar}): jumlah diubah ke ${dasar}` : null,
+      galat,
+    });
     ubahBentuk();
   };
-  const gantiBarang = () => { setItemId(null); setSetuju(null); setDiganti(false); ubahBentuk(); };
+  const gantiBarang = () => { setItemId(null); setSetuju(null); setDiganti(false); setCatatanSatuan({ pilih: null, galat: null }); ubahBentuk(); };
   const pilihArah = (a: Arah) => {
     setArah(a);
     if (a === "kurang") { setRetur(false); setBiayaTeks(""); }
@@ -117,22 +137,26 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
   const periksaForm = (): string | null => {
     if (!item) return "Pilih barang dulu";
     if (!qtyTeks.trim()) return "Jumlah wajib diisi";
-    if (!qty) return "Jumlah harus lebih dari 0, paling banyak 3 angka di belakang koma";
+    if (!qty) return "Jumlah harus lebih dari 0, paling banyak 1 angka di belakang koma";
     if (!item.qtyPecahanBoleh && qty.includes(".")) return "Jumlah harus bilangan bulat";
+    // the database's step is 0,1 (4.5, QTY_PECAHAN_TIDAK_VALID); qtyMasukan has dropped trailing zeros
+    if ((qty.split(".")[1]?.length ?? 0) > 1) return PESAN_KODE.QTY_PECAHAN_TIDAK_VALID ?? "Pecahan paling kecil 0,1";
     if (!alasan.trim()) return "Alasan wajib diisi";
-    if (arah === "kurang" && Number(qty) > Number(stokTeks)) return `Stok tidak cukup (tersedia ${qtyTampil(stokTeks)} ${item.satuanDasar})`;
-    if (pemilik && arah === "tambah" && biayaTeks.trim() && uangMasukan(biayaTeks) === null) return "Biaya per satuan harus berupa angka rupiah";
+    if (arah === "kurang" && Number(qty) > Number(stokTeks)) return `Stok tidak cukup (tersedia ${qtyTampil(Number(stokTeks) > 0 ? stokTeks : "0")} ${item.satuanDasar})`;
+    // "Rp" or "." is not a cost: uangMasukan would read it as 0, which would be sent as a real cost of 0
+    if (pemilik && arah === "tambah" && biayaTeks.trim() && (!/[0-9]/.test(biayaTeks) || uangMasukan(biayaTeks) === null)) return "Biaya per satuan harus berupa angka rupiah";
     return null;
   };
 
   const urus = (h: HasilTulis<DataSesuaikanStok>) => {
     if (h.jenis === "ok") {
+      // what was sent: kept here, or (after leaving the screen) the copy the intent kept
+      const t = terkirim.current ?? (niat.tampilnya(NAMA) as Terkirim | undefined) ?? null;
       niat.selesai(NAMA);
       setTolak(null);
       setInfo(null);
       setSetuju(null);
       setDiganti(false);
-      const t = terkirim.current;
       if (hidup.current && t && h.jawaban.data) setHasil({ terkirim: t, data: h.jawaban.data, peringatan: h.jawaban.peringatan, pemilik });
     } else if (h.jenis === "tolak") {
       setTolak(h.jawaban);
@@ -149,7 +173,7 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
     const biaya = pemilik && arah === "tambah" && biayaTeks.trim() ? uangMasukan(biayaTeks) : null;
     urus(await niat.tulis<DataSesuaikanStok>(NAMA, "sesuaikan_stok", {
       versi: 1, barang_id: item.id, arah, qty, alasan: alasan.trim(), biaya_satuan: biaya, retur_toqoo: returKirim, persetujuan_id: persetujuanId,
-    }));
+    }, terkirim.current));
   };
 
   const mintaSetuju = () => {
@@ -196,6 +220,7 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
     setAlasan("");
     setRetur(false);
     setBiayaTeks("");
+    setCatatanSatuan({ pilih: null, galat: null });
     setSetuju(null);
     setDiganti(false);
     setTolak(null);
@@ -205,6 +230,7 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
 
   if (hasil) return <HasilPenyesuaian hasil={hasil} stokTeks={katalog.satuan(hasil.terkirim.barangId)[0]?.stokDasar ?? null} onBaru={baru} />;
 
+  const tertunda = beku ? (niat.tampilnya(NAMA) as Terkirim | undefined) : undefined;
   const tersedia = tolak?.kode === "STOK_TIDAK_CUKUP" ? (tolak.rincian as { tersedia?: string } | null)?.tersedia : undefined;
 
   return (
@@ -214,7 +240,7 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
       {memuat && !galatKatalog ? <p className="text-slate-500">Memuat katalog…</p> : null}
 
       <section aria-label="Form penyesuaian" className="flex flex-col gap-3 rounded bg-white p-3">
-        {!item ? (
+        {!item && beku ? null : !item ? (
           <CariBarang uid={uid} tingkat="standar" tokoDicari={[toko]} tokoBadge={null} onPilih={pilihBarang} riwayat={riwayat} ubahRiwayat={setRiwayat} />
         ) : (
           <div aria-label="Barang dipilih" role="group" className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 p-2">
@@ -259,8 +285,11 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
           ) : null}
         </fieldset>
 
+        {catatanSatuan.pilih ? <p className="text-sm text-slate-600">{catatanSatuan.pilih}</p> : null}
+        {catatanSatuan.galat ? <PesanInfo warna="kuning">{catatanSatuan.galat}</PesanInfo> : null}
         {beku ? (
           <PesanInfo warna="kuning">
+            {tertunda ? <div className="mb-1 font-semibold">Penyesuaian sebelumnya belum pasti: {tertunda.nama} ({tertunda.kode}), {tertunda.arah === "tambah" ? "tambah" : "kurang"} {qtyTampil(tertunda.qty)} {tertunda.satuan}.</div> : null}
             <div>Pengiriman belum pasti: tidak ada koneksi atau jawaban tidak sampai. Isian dikunci. Kirim ulang permintaan yang sama, atau periksa apakah penyesuaian sudah tercatat.</div>
             <div className="mt-2 flex gap-2">
               <Tombol disabled={niat.sibuk} onClick={() => void ulang()}>Kirim ulang</Tombol>

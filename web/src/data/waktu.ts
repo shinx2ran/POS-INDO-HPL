@@ -39,6 +39,32 @@ export function qtyMasukan(s: string): string | null {
   return Number(hasil) > 0 ? hasil : null;
 }
 
+/** A non-negative decimal text ("12", "2,5", "0.0004") as whole digits and the count of decimals; null when it is not one. */
+function desimalUtuh(s: string): { n: bigint; skala: number } | null {
+  const m = /^([0-9]{1,11})(?:\.([0-9]{1,6}))?$/.exec(s.trim().replace(",", "."));
+  if (!m) return null;
+  const p = m[2] ?? "";
+  return { n: BigInt(m[1]! + p), skala: p.length };
+}
+
+/**
+ * A quantity times a unit's `isi` (base units per unit), exactly, in decimal (no floats): "2" x "12" -> "24".
+ * Null when either is not a plain decimal, the product is 0, or it has more than 3 decimals (a quantity's limit).
+ */
+export function qtyKaliIsi(qty: string, isi: string): string | null {
+  const a = desimalUtuh(qty);
+  const b = desimalUtuh(isi);
+  if (!a || !b) return null;
+  const skala = a.skala + b.skala;
+  const p = a.n * b.n;
+  if (p === 0n) return null;
+  const d = p.toString().padStart(skala + 1, "0");
+  const u = d.slice(0, d.length - skala).replace(/^0+(?=\d)/, "");
+  const f = d.slice(d.length - skala).replace(/0+$/, "");
+  if (f.length > 3 || u.length > 11) return null;
+  return f ? `${u}.${f}` : u;
+}
+
 /** Digits typed into a money box ("1.250.000", "Rp 50000") -> 1250000; empty -> 0; anything else -> null. */
 export function uangMasukan(s: string): number | null {
   const t = s.replace(/^\s*Rp\.?\s*/i, "").replace(/\./g, "").trim();
