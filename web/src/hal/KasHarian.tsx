@@ -9,7 +9,7 @@
 // its form (which form, the amount, the note, the kind, the reference: kept in the intent's display copy `Tampil`), and the
 // top bar locks the store again. An ok that landed while the screen was closed is shown once when it is opened (decision 281).
 import type { Aksi, Jawaban } from "@pos/kontrak";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import type { KeadaanLaci } from "../data/jenis.ts";
 import { rupiah, waktuTampil } from "../data/waktu.ts";
@@ -64,24 +64,31 @@ function KasHarianToko({ toko }: { toko: string }) {
   // computed here beyond the sum of the expected amounts; every action still belongs to this store alone.
   const tokoLainId = tokoJual.some((t) => t.toko.id === toko) ? tokoJual.filter((t) => t.toko.id !== toko).map((t) => t.toko.id) : [];
   const kunciLain = tokoLainId.join("|");
-  const [lain, setLain] = useState<Record<string, KeadaanLaci>>({});
-  const [segar, setSegar] = useState(false);
-  const muatLain = useCallback(async () => {
-    const hasil: Record<string, KeadaanLaci> = {};
-    for (const t of kunciLain ? kunciLain.split("|") : []) {
-      const h = await baca(() => adapter.sesiKasAktif(t));
-      if (h.ok) hasil[t] = h.nilai;
-    }
-    setLain(hasil);
-  }, [adapter, baca, kunciLain]);
+  // The summary is one complete picture or nothing: `ringkas` holds every selling store's drawer from ONE reload (the latest), and is
+  // emptied when a reload starts. An old card is therefore never added to a fresh one, and an answer that arrives after a newer
+  // reload began is dropped.
+  const [ringkas, setRingkas] = useState<Record<string, KeadaanLaci> | null>(null);
+  const urut = useRef(0);
 
   const muat = useCallback(async () => {
-    void muatLain();
+    const no = ++urut.current;
+    const idLain = kunciLain ? kunciLain.split("|") : [];
+    setRingkas(null);
+    const bacaLain = Promise.all(idLain.map((t) => baca(() => adapter.sesiKasAktif(t))));
     const h = await baca(() => adapter.sesiKasAktif(toko));
-    setSegar(h.ok);   // a failed reload keeps the old drawer on screen, but the two-store summary never adds an old card to a fresh one
+    if (no !== urut.current) return;
     if (h.ok) setLaci(h.nilai);
     else setPesan(h.pesan);
-  }, [adapter, baca, toko, muatLain]);
+    if (!h.ok || !idLain.length) return;
+    const lain = await bacaLain;
+    if (no !== urut.current) return;
+    const semua: Record<string, KeadaanLaci> = { [toko]: h.nilai };
+    for (const [i, r] of lain.entries()) {
+      if (!r.ok) return;
+      semua[idLain[i]!] = r.nilai;
+    }
+    setRingkas(semua);
+  }, [adapter, baca, toko, kunciLain]);
   useEffect(() => { void muat(); }, [muat]);
 
   const ulang = (f: Form) => {
@@ -181,9 +188,9 @@ function KasHarianToko({ toko }: { toko: string }) {
   };
 
   const s = laci?.sesi ?? null;
-  // the cards: this store from this screen's own read, the others from theirs; a store whose read did not come is not shown
-  const kartu = laci ? tokoJual.map((t) => ({ toko: t.toko, laci: t.toko.id === toko ? laci : (lain[t.toko.id] ?? null) })).filter((x): x is { toko: typeof x.toko; laci: KeadaanLaci } => x.laci !== null) : [];
-  const duaToko = segar && tokoLainId.length > 0 && kartu.length === tokoJual.length;
+  // the cards: every selling store's drawer from the same reload
+  const kartu = ringkas ? tokoJual.flatMap((t) => { const l = ringkas[t.toko.id]; return l ? [{ toko: t.toko, laci: l }] : []; }) : [];
+  const duaToko = ringkas !== null && kartu.length === tokoJual.length && kartu.length > 1;
   const lainBuka = kartu.filter((x) => x.toko.id !== toko && x.laci.sesi);
   return (
     <div className="max-w-3xl">

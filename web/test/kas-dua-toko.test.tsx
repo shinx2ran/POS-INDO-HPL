@@ -134,6 +134,47 @@ describe("Kas harian of a user who sells in both stores", () => {
     await waitFor(() => expect(screen.getByTestId("total-laci").textContent).toContain("1.030.000"));
   });
 
+  it("while this store's reload is still in flight the summary is hidden, and a late answer of an older reload never brings old figures back", async () => {
+    const a = await siap({ jualan: false });
+    const asli = a.sesiKasAktif.bind(a);
+    // each read of CV can be held: the test decides when it answers and with what
+    let tahan: ((v: "lanjut" | "gagal") => void)[] | null = null;
+    vi.spyOn(a, "sesiKasAktif").mockImplementation(async (toko) => {
+      if (tahan && toko === CV) {
+        const lama = await asli(toko);   // the answer is taken now and delivered later (an old answer)
+        const v = await new Promise<"lanjut" | "gagal">((r) => { tahan!.push(r); });
+        if (v === "gagal") throw new GalatTransport("network", "unavailable");
+        return lama;
+      }
+      return asli(toko);
+    });
+    pasang(a);
+    await waitFor(() => expect(screen.getByTestId("total-laci").textContent).toContain("1.000.000"));
+    const sCv = (await asli(CV)).sesi!.sesiKasId;
+    const sT2 = (await asli(TOKO2)).sesi!.sesiKasId;
+    // reload 1: CV's read takes the old figures and hangs
+    tahan = [];
+    await userEvent.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(() => expect(tahan).toHaveLength(1));
+    expect((await a.aksiSekali("catat_kas_masuk", CV, kunciBaru(), { versi: 1, sesi_kas_id: sCv, jenis: "kas_masuk_lain", jumlah: 10_000, catatan: "uji" })).ok).toBe(true);
+    expect((await a.aksiSekali("catat_kas_masuk", TOKO2, kunciBaru(), { versi: 1, sesi_kas_id: sT2, jenis: "kas_masuk_lain", jumlah: 20_000, catatan: "uji" })).ok).toBe(true);
+    // in flight: no summary (never the old CV card next to a fresh Toko Dua one)
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Kas per toko" })).toBeNull());
+    // reload 2 fails for CV; then reload 1's old answer lands late
+    await userEvent.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(() => expect(tahan).toHaveLength(2));
+    tahan[1]!("gagal");
+    await screen.findByText(/Tidak ada koneksi|koneksi/i);
+    tahan[0]!("lanjut");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("region", { name: "Kas per toko" })).toBeNull();
+    expect(document.body.textContent).not.toContain("1.020.000");
+    // a clean reload shows both fresh figures
+    tahan = null;
+    await userEvent.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(() => expect(screen.getByTestId("total-laci").textContent).toContain("1.030.000"));
+  });
+
   it("the card's button switches the screen to that store; closing there closes that store's session only, with its own counted amount, the other stays open and unchanged", async () => {
     const u = userEvent.setup();
     const a = await siap();

@@ -24,6 +24,16 @@ async function dua() {
 }
 
 describe("surat jalan layout", () => {
+  it("a delivery-fee line is not an item, and a fractional quantity prints with a decimal comma", async () => {
+    const [n] = await dua();
+    const b = n!.baris[0]!;
+    const dgn = { ...n!, baris: [{ ...b, qty: "2.500" }, { ...b, jenis_baris: "ongkir", nama_barang: "Ongkos kirim", kode_barang: null, satuan: null, qty: "1" }] } as unknown as K;
+    const c = suratJalanUntukCetak(dgn);
+    expect(c.baris).toHaveLength(1);
+    expect(c.baris[0]!.qty).toBe("2,5");
+    expect(JSON.stringify(c)).not.toContain("Ongkos kirim");
+  });
+
   it("has no price, discount, total or tax text; quantities and units match the nota lines", async () => {
     const [n] = await dua();
     const nota = notaUntukCetak(kontrak(n!));

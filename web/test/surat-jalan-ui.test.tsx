@@ -83,10 +83,10 @@ describe("Surat jalan button and print view", () => {
     pasangCetak(a, n, undefined, "/surat-jalan");
     const pilih = (await screen.findByLabelText("Ukuran")) as HTMLSelectElement;
     expect(pilih.value).toBe("thermal");
-    expect(screen.getAllByTestId("kertas-surat-jalan")[0]!.className).toBe("kertas-nota");
+    expect(screen.getAllByTestId("kertas-surat-jalan")[0]!.className).toBe("surat-jalan kertas-nota");
     expect(screen.queryByTestId("gaya-a5")).toBeNull();
     await u.selectOptions(pilih, "A5");
-    expect(screen.getAllByTestId("kertas-surat-jalan")[0]!.className).toBe("kertas-a5");
+    expect(screen.getAllByTestId("kertas-surat-jalan")[0]!.className).toBe("surat-jalan kertas-a5");
     expect(screen.getByTestId("gaya-a5").textContent).toContain("size: A5 portrait");
     expect(localStorage.getItem("pos:surat-jalan:ukuran")).toBe("a5");
   });

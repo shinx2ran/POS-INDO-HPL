@@ -79,6 +79,17 @@
   padding: 1mm;
   font-size: 0.85em;
 }
+/* The quantity and unit columns never break inside a word (the sheet's "anywhere" wrapping would otherwise squeeze them when a
+   name is long): the name column wraps instead. A row, and the closing block (note, signatures, sheet number), stay on one page. */
+.kertas-nota .sj-sempit,
+.kertas-a5 .sj-sempit {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.surat-jalan tr,
+.surat-jalan .sj-penutup {
+  break-inside: avoid;
+}
 .kertas-nota .ruang-tanda-tangan {
   height: 12mm;
 }
