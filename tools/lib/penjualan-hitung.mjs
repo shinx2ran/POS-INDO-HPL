@@ -7,7 +7,7 @@
 // Numbers: quantities are BigInt thousandths (tools/lib/angka.mjs); instants are BigInt microseconds since the
 // epoch, so the database's waktu_acuan (microseconds) is compared exactly. Toqoo's times are WIB wall clock.
 import path from "node:path";
-import { isoDariUtc, parseQty, tampilQty } from "./angka.mjs";
+import { isoDariUtc, parseQty, tambahHari, tampilQty } from "./angka.mjs";
 import { bukaBuku } from "./xlsx.mjs";
 
 /** The labels of the two files in the report (`Penjualan!57`), whatever Toqoo names its sheet. */
@@ -140,8 +140,9 @@ const PRESISI = { detik: 1_000_000n, menit: 60_000_000n };
 
 /**
  * The count-day subtraction (4.9, decisions 137, 153, 154, 253, 254).
- * [rev 3.11] (decision 254) The count days are the WIB days of every item's earliest and latest count time; a line is
- * ignored only when neither its Tgl Transaksi nor its Tgl Input is a count day. Otherwise, per item, instants alone
+ * [rev 3.11] (decision 254) The count days are every WIB day from the earliest count time of any item to the latest,
+ * inclusive; a line is ignored only when neither its Tgl Transaksi nor its Tgl Input is a count day, and a count day
+ * that neither date of any line names is returned in `hariTanpaBaris` (the caller warns). Otherwise, per item, instants alone
  * decide: in the same second (link) or minute (paper Jam) as the earliest or the latest time: listed ("sama detik/menit
  * dengan jam hitung"); before the earliest: before; between the earliest and the latest: listed ("antara dua jam
  * hitung"); after the latest: taken out.
@@ -155,7 +156,15 @@ const PRESISI = { detik: 1_000_000n, menit: 60_000_000n };
  * }} o
  */
 export function hitungPenjualan(o) {
-  const hariHitung = new Set([...o.hitung.values()].flatMap((h) => [hariWib(h.acuan.us), hariWib(h.acuan.awalUs ?? h.acuan.us)]));
+  // [rev 3.11] (decision 254) the count days: every WIB day from the earliest count time of any item to the latest,
+  // inclusive (a middle day with no count of its own still has sales after some items were counted)
+  const acuan = [...o.hitung.values()].map((h) => h.acuan);
+  const hariHitung = new Set();
+  if (acuan.length > 0) {
+    const pertama = hariWib(acuan.reduce((m, a) => ((a.awalUs ?? a.us) < m ? (a.awalUs ?? a.us) : m), acuan[0].awalUs ?? acuan[0].us));
+    const terakhir = hariWib(acuan.reduce((m, a) => (a.us > m ? a.us : m), acuan[0].us));
+    for (let d = pertama; d <= terakhir; d = tambahHari(d, 1)) hariHitung.add(d);
+  }
   const keBarang = new Map();
   for (const t of o.namaToqoo) {
     const n = normNama(t.nama_toqoo);
@@ -260,5 +269,8 @@ export function hitungPenjualan(o) {
     e.baris.push({ lembar: b.lembar, baris: b.baris, milli });
     dikurangi.set(id, e);
   }
-  return { dikurangi, didaftar, masalah, sebelum, hariLain, hariHitung: [...hariHitung].sort() };
+  // a count day on which no line was typed or dated: the export may not cover it (a warning, not a stop)
+  const hariAda = new Set(o.penjualan.baris.flatMap((b) => [b.trx.hari, b.input.hari]));
+  const hariTanpaBaris = [...hariHitung].filter((d) => !hariAda.has(d)).sort();
+  return { dikurangi, didaftar, masalah, sebelum, hariLain, hariHitung: [...hariHitung].sort(), hariTanpaBaris };
 }

@@ -276,7 +276,7 @@ describe("--dari-opname with the count-day sales: the dry run", () => {
     assert.match(t, /OPN-EDG: 100 - 0 = 100\n/);
     assert.match(t, /OPN-SKR: 10 - 4 = 6 {3}\(Penjualan!9\)/);
     assert.match(t, /OPN-AMB1: 4 - 0 = 4\n/);
-    assert.match(t, /Penjualan hari hitung \(2026-11-27\): 4 baris dikurangi; 1 baris terjual sebelum atau saat barangnya dihitung \(tidak dikurangi\); 1 baris hari lain \(diabaikan\)/);
+    assert.match(t, /Penjualan hari hitung \(2026-11-27\): 4 baris dikurangi; 1 baris terjual sebelum barangnya dihitung \(tidak dikurangi\); 1 baris hari lain \(diabaikan\)/);
     assert.match(t, /Barang yang akan dimuat: 8 .*Jumlah total \(satuan dasar\): 155/);
     assert.match(t, /Rp 2\.704\.000/);
     assert.match(t, /akan menerima batch CV-OPN-1: 8 baris, total nilai Rp 2\.704\.000, total jumlah 155/);
@@ -286,6 +286,15 @@ describe("--dari-opname with the count-day sales: the dry run", () => {
   it("the time boundary: a line typed in the count's own second is listed (decision 254), one a second later is taken out", () => {
     assert.match(h.keluar, /Penjualan!4: sama detik dengan jam hitung \(2026-11-27 10:00:00\) - "Plafon PVC Uji" QTY 5/);
     assert.match(h.keluar, /OPN-PLF: 30 - 3 = 27 {3}\(Penjualan!5\)\n/); // only row 5 (10:00:01)
+  });
+
+  it("a count day with no line in Laporan Penjualan is named as a warning; the run goes on", () => {
+    assert.doesNotMatch(h.keluar, /Tidak ada baris penjualan/);
+    const lain = berkas("penjualan-hari-lain.xlsx", laporanPenjualan([JUAL[14]])); // only the D-1 line
+    const w = muat(["--toko", "CV", "--dari-opname", opname, "--barang", barang, "--penjualan", lain, "--stok-toqoo", stokToqoo, "--coba"]);
+    assert.equal(w.status, 0, w.semua);
+    assert.match(w.keluar, /Tidak ada baris penjualan untuk 2026-11-27: apakah ekspor mencakup hari itu\?/);
+    assert.match(w.keluar, /OPN-PLF: 30 - 0 = 30\n/);
   });
 
   it("the WIB day: an item counted at 06:30 WIB (23:30 UTC the day before) has D as its count day", () => {
@@ -403,7 +412,7 @@ describe("--hitung with the count-day sales: each row's Jam on --tanggal-hitung 
     assert.match(t, /Penjualan!6: sama menit dengan jam hitung \(2026-11-27 13:30\)/);
     assert.match(t, /Penjualan!9: sama menit dengan jam hitung \(2026-11-27 10:15\)/);
     assert.match(t, /Penjualan!11: sama menit dengan jam hitung \(2026-11-27 09:00\)/); // the earliest Jam
-    assert.match(t, /3 baris dikurangi; 1 baris terjual sebelum atau saat barangnya dihitung/); // row 4
+    assert.match(t, /3 baris dikurangi; 1 baris terjual sebelum barangnya dihitung/); // row 4
     assert.doesNotMatch(t, /Penjualan!4:/);
     assert.deepEqual(await jejak(), awal);
   });

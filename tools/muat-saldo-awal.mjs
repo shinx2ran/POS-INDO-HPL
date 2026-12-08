@@ -23,7 +23,7 @@
 //                                     count file must NOT be loaded again: that doubles the stock)
 //            --dari-opname <id>       instead of --hitung: the approved opening count ('awal') with links (4.9); one
 //                                     count loads once
-//            --penjualan <xlsx> --stok-toqoo <xlsx>   (both together) Toqoo's Laporan Penjualan of the count day and
+//            --penjualan <xlsx> --stok-toqoo <xlsx>   (both together) Toqoo's Laporan Penjualan covering every count day and
 //                                     Laporan Stok Aktual: the sales after each item's count time are taken out
 //            --tanggal-hitung <YYYY-MM-DD>   with --hitung and --penjualan: the count day; each row's time is its Jam
 //   piutang_awal: --muat-juga <file>  rows of customers who already have Piutang awal, confirmed as separate debts
@@ -100,7 +100,9 @@ function cetakPerBarang(lap, siap, adaPenjualan) {
   }
   if (!p) return;
   const n = [...p.dikurangi.values()].reduce((t, d) => t + d.baris.length, 0);
-  lap.tulis(`Penjualan hari hitung (${p.hariHitung.join(", ") || "-"}): ${dua(n)} dikurangi; ${dua(p.sebelum)} terjual sebelum atau saat barangnya dihitung (tidak dikurangi); ${dua(p.hariLain)} hari lain (diabaikan)`);
+  lap.tulis(`Penjualan hari hitung (${p.hariHitung.join(", ") || "-"}): ${dua(n)} dikurangi; ${dua(p.sebelum)} terjual sebelum barangnya dihitung (tidak dikurangi); ${dua(p.hariLain)} hari lain (diabaikan)`);
+  // [rev 3.11] (decision 254) a warning, not a stop: the export may not cover a count day
+  for (const d of p.hariTanpaBaris) lap.tulis(`Tidak ada baris penjualan untuk ${d}: apakah ekspor mencakup hari itu?`);
   lap.tulis("");
   if (p.didaftar.length === 0) {
     lap.tulis("Baris penjualan yang tidak dikurangi dan perlu diperiksa: tidak ada");
@@ -132,7 +134,7 @@ async function utama(argv) {
   } else {
     for (const k of ["hitung", "dari-opname", "penjualan", "stok-toqoo", "tanggal-hitung"]) if (a[k]) throw new Error(`--${k} is for stok only`);
   }
-  if (!a.penjualan !== !a["stok-toqoo"]) throw new Error("--penjualan and --stok-toqoo go together: Laporan Penjualan of the count day and Laporan Stok Aktual (spec 4.9)");
+  if (!a.penjualan !== !a["stok-toqoo"]) throw new Error("--penjualan and --stok-toqoo go together: Laporan Penjualan covering every count day and Laporan Stok Aktual (spec 4.9)");
   // [rev 3.11] (decision 253) the paper path: the count day is given, each row's time is its Jam column
   if (a["tanggal-hitung"] !== undefined) {
     if (!a.hitung || !a.penjualan) throw new Error("--tanggal-hitung goes with --hitung and --penjualan/--stok-toqoo only (a count with links carries its own times)");
