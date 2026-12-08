@@ -439,7 +439,9 @@ export function Kasir() {
     if (j.ok && j.data) return selesai(j.data.nota, j.peringatan);
     // a definite answer ends the doubt, except "key already used": an earlier send of this key did land, so the
     // way to its nota (Periksa nota ini) must stay
-    setPeriksa(j.kode === "KUNCI_SUDAH_DIPAKAI");
+    // (a payload refused on the device itself was never sent: it says nothing about the earlier send either)
+    if (j.kode === "KUNCI_SUDAH_DIPAKAI") setPeriksa(true);
+    else if (!(j.rincian as { lokal?: unknown } | null)?.lokal) setPeriksa(false);
     setTolak(j);
     await sesudahTolak(j, anggotaCart.toko.id);
   };
@@ -571,6 +573,12 @@ export function Kasir() {
       const n = ok?.data?.nota ?? ok?.data?.nota_baru;
       if (ok && n) return selesai(n, ok.peringatan);
       setPeriksa(false);
+      if (tolak?.kode === "KUNCI_SUDAH_DIPAKAI") {
+        // the key holds another save that this store's read does not show: saving again on it can only be refused.
+        // The paper lock goes, so the cashier can start over (Kosongkan gives a new key) after looking in Riwayat.
+        if (terkirimKertas) { setHargaKertas(terkirimKertas.hargaLama); setTerkirimKertas(null); }
+        return setInfo("Nota ini tidak ditemukan, tetapi kuncinya sudah dipakai. Periksa Riwayat (juga toko lain). Bila nota belum ada, tekan Kosongkan dan masukkan lagi.");
+      }
       setInfo("Nota belum tersimpan. Tekan Simpan lagi (kunci yang sama).");
     } catch {
       tandaiKoneksi(true);
