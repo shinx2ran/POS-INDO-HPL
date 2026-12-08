@@ -2,8 +2,8 @@
 // the counted items against the system quantity at the time of the count, the flags the review raises, the areas the
 // owner may declare empty (decision 247) and, on a full stock count, the uncounted items with stock the owner must
 // decide on. [rev 3.13] (decision 280) Under each item of a stock count, its stock history since its base
-// (RiwayatStokOpname), with an error when the parts do not add up to the system stock. Nothing is computed here: every
-// figure is the database's.
+// (RiwayatStokOpname), split at the item's count time, with an error when the parts do not add up. Nothing is computed
+// here but the sums the error names: every figure is the database's.
 import { PESAN_KODE } from "@pos/kontrak";
 import { Fragment, useMemo, useState } from "react";
 import type { BarisRiwayatStok, BarisTinjau, OpnameRingkas, StatusAreaBaris } from "../data/opname.ts";
@@ -33,38 +33,58 @@ function bertanda(q: string): string {
   return nilai === "0" ? "0" : `${neg ? "−" : "+"}${nilai}`;
 }
 
-/** The history groups as the line names them, in its order. */
-const KELOMPOK_RIWAYAT: [keyof BarisRiwayatStok, string][] = [
-  ["pembelian", "Beli"], ["pembalikanPembelian", "Balik beli"], ["penjualan", "Jual"], ["kembaliNota", "Koreksi/batal"],
-  ["penyesuaian", "Penyesuaian"], ["opname", "Opname"], ["lain", "Lain"],
+/** The history groups as the line names them, in its order: the part up to the count time and the part after it. */
+const KELOMPOK_RIWAYAT: [keyof BarisRiwayatStok, keyof BarisRiwayatStok, string][] = [
+  ["pembelian", "pembelianSesudah", "Beli"], ["pembalikanPembelian", "pembalikanPembelianSesudah", "Balik beli"],
+  ["penjualan", "penjualanSesudah", "Jual"], ["kembaliNota", "kembaliNotaSesudah", "Koreksi/batal"],
+  ["penyesuaian", "penyesuaianSesudah", "Penyesuaian"], ["opname", "opnameSesudah", "Opname"], ["lain", "lainSesudah", "Lain"],
 ];
 
+/** A quantity text in thousandths (text, no floats). */
+function ribu(q: string): bigint {
+  const [u, p = ""] = q.replace("-", "").split(".");
+  const n = BigInt(u!) * 1000n + BigInt((p + "000").slice(0, 3));
+  return q.startsWith("-") ? -n : n;
+}
+function teksRibu(n: bigint): string {
+  const m = n < 0n ? -n : n;
+  return qtyTampil(`${n < 0n ? "-" : ""}${m / 1000n}.${(m % 1000n).toString().padStart(3, "0")}`);
+}
+
 /**
- * One item's stock history as one line (decision 280): "Dasar 48 (opname 05 Jan 2027 08:00) · +Beli 14 · −Jual 8 …
- * = Stok sistem 52 · Dihitung 50 · Selisih −2". Groups that are 0 are left out. `salah` is the error shown when the
- * parts do not add up (the database's `cocok`), with the sum the line shows.
+ * One item's stock history as one line (decision 280), split at the item's count time: "Dasar 48 (opname 05 Jan 2027
+ * 08:00) · +Beli 14 · −Jual 8 … = Stok saat dihitung 52 · Dihitung 50 · Selisih −2 · Sesudah dihitung: −Jual 2 = Stok
+ * sekarang 50". The part after the count is shown when something moved after it (or the stock now differs). An item
+ * with no count time (not counted, not approved) ends "= Stok sekarang …". Groups that are 0 are left out. `salah` is
+ * the error shown when the parts do not add up (the database's `cocok`), with the sum the line shows.
  */
 export function teksRiwayat(r: BarisRiwayatStok, t?: BarisTinjau): { teks: string; salah: string | null } {
   const asal = r.dasarJenis === "opname" ? `opname ${waktuTampil(r.dasarWaktu)}` : r.dasarJenis === "saldo_awal" ? `stok awal ${waktuTampil(r.dasarWaktu)}` : "belum ada";
-  const bagian = [`Dasar ${qtyTampil(r.dasarQty)} (${asal})`];
-  for (const [k, label] of KELOMPOK_RIWAYAT) {
-    const q = String(r[k]);
-    if (Number(q) === 0) continue;
-    const b = bertanda(q);
-    bagian.push(`${b[0]}${label} ${b.slice(1)}`);
-  }
-  if (bagian.length === 1) bagian.push("tidak ada mutasi");
-  const akhir = [`Stok sistem ${qtyTampil(r.stokSistem)}`];
+  const kelompok = (i: 0 | 1): string[] => {
+    const b: string[] = [];
+    for (const g of KELOMPOK_RIWAYAT) {
+      const q = String(r[g[i]]);
+      if (Number(q) === 0) continue;
+      const x = bertanda(q);
+      b.push(`${x[0]}${g[2]} ${x.slice(1)}`);
+    }
+    return b.length ? b : ["tidak ada mutasi"];
+  };
+  const tanpaWaktu = r.waktuHitung === null;
+  const akhir = [`${tanpaWaktu ? "Stok sekarang" : "Stok saat dihitung"} ${qtyTampil(r.stokSaatDihitung)}`];
   if (t) akhir.push(`Dihitung ${t.qtyHitung === null ? "–" : qtyTampil(t.qtyHitung)}`, `Selisih ${t.selisih === null ? "–" : bertanda(t.selisih)}`);
-  const teks = `${bagian.join(" · ")} = ${akhir.join(" · ")}`;
+  const adaSesudah = KELOMPOK_RIWAYAT.some((g) => Number(r[g[1]]) !== 0) || ribu(r.stokSaatDihitung) !== ribu(r.stokSistem);
+  if (adaSesudah) akhir.push(`Sesudah dihitung: ${kelompok(1).join(" · ")} = Stok sekarang ${qtyTampil(r.stokSistem)}`);
+  const teks = `${[`Dasar ${qtyTampil(r.dasarQty)} (${asal})`, ...kelompok(0)].join(" · ")} = ${akhir.join(" · ")}`;
   if (r.cocok) return { teks, salah: null };
-  // the parts as the line shows them, added in thousandths (text, no floats)
-  const ribu = (q: string) => { const [u, p = ""] = q.replace("-", "").split("."); const n = BigInt(u!) * 1000n + BigInt((p + "000").slice(0, 3)); return q.startsWith("-") ? -n : n; };
-  const jumlah = KELOMPOK_RIWAYAT.reduce((n, [k]) => n + ribu(String(r[k])), ribu(r.dasarQty));
-  const neg = jumlah < 0n;
-  const m = neg ? -jumlah : jumlah;
-  const jumlahTeks = `${neg ? "-" : ""}${m / 1000n}.${(m % 1000n).toString().padStart(3, "0")}`;
-  return { teks, salah: `Riwayat stok tidak cocok: dasar + mutasi = ${qtyTampil(jumlahTeks)}, stok sistem ${qtyTampil(r.stokSistem)}. Periksa sebelum menyetujui.` };
+  // the parts as the line shows them, added in thousandths: the part up to the count first, then the part after it
+  const sebelum = KELOMPOK_RIWAYAT.reduce((n, g) => n + ribu(String(r[g[0]])), ribu(r.dasarQty));
+  const saat = ribu(r.stokSaatDihitung);
+  if (sebelum !== saat) {
+    return { teks, salah: `Riwayat stok tidak cocok: dasar + mutasi = ${teksRibu(sebelum)}, ${tanpaWaktu ? "stok sekarang" : "stok saat dihitung"} ${teksRibu(saat)}. Periksa sebelum menyetujui.` };
+  }
+  const sesudah = KELOMPOK_RIWAYAT.reduce((n, g) => n + ribu(String(r[g[1]])), saat);
+  return { teks, salah: `Riwayat stok tidak cocok: stok saat dihitung ${teksRibu(saat)} + mutasi sesudahnya = ${teksRibu(sesudah)}, stok sekarang ${qtyTampil(r.stokSistem)}. Periksa sebelum menyetujui.` };
 }
 
 export function TabelTinjau({ opname, tinjau, riwayat = [], galatRiwayat = null, bisaUlang, onHitungUlang }: {

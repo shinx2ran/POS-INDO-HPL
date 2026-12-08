@@ -59,8 +59,9 @@ export interface BarisTinjau {
 }
 
 /**
- * RiwayatStokOpname (VRiwayatStokOpname, decision 280): one item's stock history since its base. Quantities are base
- * units as text with 3 decimals; every figure is the database's, and `cocok` says whether base + the groups equal the
+ * RiwayatStokOpname (VRiwayatStokOpname, decision 280): one item's stock history since its base, split at the item's
+ * count time. Quantities are base units as text with 3 decimals; every figure is the database's, and `cocok` says
+ * whether base + the groups up to the count equal the stock at the count, and that + the groups after it equal the
  * system stock (false is an error to show, never hidden).
  */
 export interface BarisRiwayatStok {
@@ -75,6 +76,10 @@ export interface BarisRiwayatStok {
   /** the base count's waktu_acuan, or the latest opening-load movement; null for 'kosong' */
   dasarWaktu: string | null;
   dasarQty: string;
+  /** the count time the stock is compared at (the review's waktuAcuan; for an uncounted item the approval's instant);
+   *  null: not counted and not approved, so the split is "now" (every movement before it) */
+  waktuHitung: string | null;
+  /** the groups from the base up to the count time */
   pembelian: string;
   pembalikanPembelian: string;
   penjualan: string;
@@ -83,6 +88,16 @@ export interface BarisRiwayatStok {
   penyesuaian: string;
   opname: string;
   lain: string;
+  /** the system stock at the count time (the review's qtySistemSaatItu for a counted item) */
+  stokSaatDihitung: string;
+  /** the groups after the count time (this count's own result included) */
+  pembelianSesudah: string;
+  pembalikanPembelianSesudah: string;
+  penjualanSesudah: string;
+  kembaliNotaSesudah: string;
+  penyesuaianSesudah: string;
+  opnameSesudah: string;
+  lainSesudah: string;
   stokSistem: string;
   cocok: boolean;
 }
@@ -217,9 +232,13 @@ export const petaOpname = {
     barangId: u(r.barangId), kode: String(r.kode ?? ""), nama: String(r.nama ?? ""), satuanDasar: String(r.satuanDasar ?? ""),
     dasarJenis: r.dasarJenis === "opname" || r.dasarJenis === "saldo_awal" ? r.dasarJenis : "kosong",
     dasarStokOpnameId: r.dasarStokOpnameId === null || r.dasarStokOpnameId === undefined ? null : u(r.dasarStokOpnameId),
-    dasarJudul: s(r.dasarJudul), dasarWaktu: s(r.dasarWaktu), dasarQty: String(r.dasarQty ?? "0"), pembelian: String(r.pembelian ?? "0"),
-    pembalikanPembelian: String(r.pembalikanPembelian ?? "0"), penjualan: String(r.penjualan ?? "0"), kembaliNota: String(r.kembaliNota ?? "0"),
-    penyesuaian: String(r.penyesuaian ?? "0"), opname: String(r.opname ?? "0"), lain: String(r.lain ?? "0"),
+    dasarJudul: s(r.dasarJudul), dasarWaktu: s(r.dasarWaktu), dasarQty: String(r.dasarQty ?? "0"), waktuHitung: s(r.waktuHitung),
+    pembelian: String(r.pembelian ?? "0"), pembalikanPembelian: String(r.pembalikanPembelian ?? "0"), penjualan: String(r.penjualan ?? "0"),
+    kembaliNota: String(r.kembaliNota ?? "0"), penyesuaian: String(r.penyesuaian ?? "0"), opname: String(r.opname ?? "0"),
+    lain: String(r.lain ?? "0"), stokSaatDihitung: String(r.stokSaatDihitung ?? "0"), pembelianSesudah: String(r.pembelianSesudah ?? "0"),
+    pembalikanPembelianSesudah: String(r.pembalikanPembelianSesudah ?? "0"), penjualanSesudah: String(r.penjualanSesudah ?? "0"),
+    kembaliNotaSesudah: String(r.kembaliNotaSesudah ?? "0"), penyesuaianSesudah: String(r.penyesuaianSesudah ?? "0"),
+    opnameSesudah: String(r.opnameSesudah ?? "0"), lainSesudah: String(r.lainSesudah ?? "0"),
     stokSistem: String(r.stokSistem ?? "0"), cocok: r.cocok === true,
   }),
   tautan: (r: R): TautanOpnameBaris => ({

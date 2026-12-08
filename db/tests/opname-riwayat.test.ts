@@ -35,6 +35,9 @@ const D1 = "2027-01-05";
 const A: { id: string; sj: string } = { id: "", sj: "" };
 const B: { id: string; sj: string } = { id: "", sj: "" };
 const C: { id: string; sj: string } = { id: "", sj: "" };
+/** F: an item sold in fractions; N: an item sold with no stock (stock below zero at the count) */
+const F: { id: string; sj: string } = { id: "", sj: "" };
+const N: { id: string; sj: string } = { id: "", sj: "" };
 let SUP = "";
 const OP: Record<string, string> = {};
 
@@ -104,8 +107,11 @@ beforeAll(async () => {
   Object.assign(A, await barangBaru(k, CV, { harga: 20000 }));
   Object.assign(B, await barangBaru(k, CV, { harga: 15000 }));
   Object.assign(C, await barangBaru(k, CV, { harga: 30000 }));
+  Object.assign(F, await barangBaru(k, CV, { harga: 20000, pecahan: true }));
+  Object.assign(N, await barangBaru(k, CV, { harga: 20000 }));
   await isiStok(k, CV, A.id, "50", 10000);
   await isiStok(k, CV, B.id, "20", 8000);
+  await isiStok(k, CV, F.id, "10.5", 10000);
   SUP = (await aksiOk(k, PEMILIK, CV, "simpan_supplier", { versi: 1, supplier: { id: null, nama: "Toko Bahan Uji", pkp: false,
     harga_termasuk_ppn: false, tempo_hari: 14 } }, { waktu: "2026-11-20T03:00:00.000Z" })).data.supplier.id;
   await aksiOk(k, KASIR, CV, "buka_sesi_kas", { versi: 1, modal_awal: 500000 }, pada("07:00"));
@@ -293,14 +299,19 @@ describe("cocok is the sum, never forced", () => {
 describe("a full count: one item in two areas, uncounted items, then the approval", () => {
   // count 3 is closed, never approved: cancelled so the CV can start another. B (18 since count 2) is counted 10 in
   // Gudang at 17:20 and 7 in Toko at 17:40, with a sale of 1 at 17:30 between them and one of 2 at 17:50 after both.
-  // C (5) and every other item with stock are not counted; C sells 1 at 18:00; the approval at 18:30 zeroes them.
+  // F (opening 10.5) sells 0.3 at 17:05 and is counted 10.1 at 17:20, then sells 0.2 at 17:30. N (no stock) sells 3
+  // at 17:05 and is counted 2 at 17:20. C (5) and every other item with stock are not counted; C sells 1 at 18:00;
+  // the approval at 18:30 zeroes them.
   let op = "";
   beforeAll(async () => {
     expect((await batalkan(k, CV, OP.tiga, pada("17:00"))).ok).toBe(true);
+    await jual({ baris: [{ barang_id: F.id, satuan_jual_id: F.sj, qty: "0.3" }, { barang_id: N.id, satuan_jual_id: N.sj, qty: "3" }] }, "17:05");
     op = await mulaiOk(k, CV, { area: ["Gudang", "Toko"], judul: "Opname lengkap uji", lengkap: true }, pada("17:10"));
     const l = await buatTautanOk(k, CV, op, { area: ["Gudang", "Toko"], nama_penghitung: "Penghitung Uji" }, pada("17:10"));
-    await jual({ baris: [{ barang_id: B.id, satuan_jual_id: B.sj, qty: "1" }] }, "17:30");
+    await jual({ baris: [{ barang_id: B.id, satuan_jual_id: B.sj, qty: "1" }, { barang_id: F.id, satuan_jual_id: F.sj, qty: "0.2" }] }, "17:30");
     await kirimOk(k, CV, l, [{ barang_id: B.id, satuan_jual_id: B.sj, qty: "10", area: "Gudang", diketik_pada: WIB("17:20") },
+      { barang_id: F.id, satuan_jual_id: F.sj, qty: "10.1", area: "Gudang", diketik_pada: WIB("17:20") },
+      { barang_id: N.id, satuan_jual_id: N.sj, qty: "2", area: "Gudang", diketik_pada: WIB("17:20") },
       { barang_id: B.id, satuan_jual_id: B.sj, qty: "7", area: "Toko", diketik_pada: WIB("17:40") }], pada("17:45"));
     await jual({ baris: [{ barang_id: B.id, satuan_jual_id: B.sj, qty: "2" }] }, "17:50");
     expect((await tutup(k, CV, op, pada("17:55"))).ok).toBe(true);
@@ -317,11 +328,16 @@ describe("a full count: one item in two areas, uncounted items, then the approva
     expect(t[C.id]).toMatchObject({ tidak_dihitung: true, qty_sistem_saat_itu: null, stok_sekarang: "4.000" });
     expect(r[C.id]).toMatchObject({ dasar_jenis: "opname", dasar_qty: "5.000", waktu_hitung: null, penjualan: "-1.000",
       stok_saat_dihitung: "4.000", ...sesudah(), stok_sistem: "4.000", cocok: true });
+    expect(r[F.id]).toMatchObject({ dasar_jenis: "saldo_awal", dasar_qty: "10.500", waktu_hitung: WIB("17:20"), penjualan: "-0.300",
+      stok_saat_dihitung: "10.200", ...sesudah({ penjualan: "-0.200" }), stok_sistem: "10.000", cocok: true });
+    expect(r[N.id]).toMatchObject({ dasar_jenis: "kosong", dasar_qty: "0.000", penjualan: "-3.000", stok_saat_dihitung: "-3.000", ...sesudah(),
+      stok_sistem: "-3.000", cocok: true });
+    for (const id of [B.id, F.id, N.id]) expect(r[id]!.stok_saat_dihitung, id).toBe(t[id]!.qty_sistem_saat_itu);
   });
 
   it("after it: C's count time is the approval's instant, its own zeroing movement is after it; both equal the approval's qty_sistem", async () => {
-    const nol = (await k.query(`SELECT b.id FROM barang b WHERE b.toko_id = $1 AND b.id <> $2
-      AND (SELECT coalesce(sum(m.qty), 0) FROM mutasi_stok m WHERE m.barang_id = b.id) <> 0`, [CV, B.id])).rows.map((x) => x.id as string);
+    const nol = (await k.query(`SELECT b.id FROM barang b WHERE b.toko_id = $1 AND b.id <> ALL ($2)
+      AND (SELECT coalesce(sum(m.qty), 0) FROM mutasi_stok m WHERE m.barang_id = b.id) <> 0`, [CV, [B.id, F.id, N.id]])).rows.map((x) => x.id as string);
     expect(nol).toContain(C.id);
     const j = await setujui(k, CV, op, pada("18:30"), { tidak_dihitung: nol.map((id) => ({ barang_id: id, pilihan: "nol" })) });
     expect(j.ok, JSON.stringify(j)).toBe(true);
@@ -332,6 +348,11 @@ describe("a full count: one item in two areas, uncounted items, then the approva
       ...sesudah({ opname: "-4.000" }), stok_sistem: "0.000", cocok: true });
     expect(r[B.id]).toMatchObject({ waktu_hitung: WIB("17:40"), stok_saat_dihitung: h[B.id]!.qty_sistem, ...sesudah({ penjualan: "-2.000" }),
       stok_sistem: "15.000", cocok: true });
+    // F: 10.1 against 10.2 at 17:20 = -0.1, the sale after it stays; N: 2 against -3 = +5
+    expect(h[F.id]).toMatchObject({ qty_sistem: "10.200", selisih: "-0.100" });
+    expect(r[F.id]).toMatchObject({ stok_saat_dihitung: "10.200", ...sesudah({ penjualan: "-0.200", opname: "-0.100" }), stok_sistem: "9.900", cocok: true });
+    expect(h[N.id]).toMatchObject({ qty_sistem: "-3.000", selisih: "5.000" });
+    expect(r[N.id]).toMatchObject({ stok_saat_dihitung: "-3.000", ...sesudah({ opname: "5.000" }), stok_sistem: "2.000", cocok: true });
   });
 });
 
