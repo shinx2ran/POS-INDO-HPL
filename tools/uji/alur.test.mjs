@@ -137,9 +137,15 @@ describe("rilis.yml", () => {
     assert.ok(t.includes("kasir-toko-ih"));
   });
 
-  it("firebase never gets --force anywhere in the pipeline", () => {
+  it("a deploy never gets --force; the only --force in the pipeline confirms the image cleanup policy command", () => {
     assert.doesNotMatch(teks("rilis.yml"), /--force/);
-    assert.doesNotMatch(fs.readFileSync(path.join(AKAR, "tools", "rilis.mjs"), "utf8"), /["']--force["']/);
+    const alat = fs.readFileSync(path.join(AKAR, "tools", "rilis.mjs"), "utf8");
+    // [practice release 7] `functions:artifacts:setpolicy` asks "continue?" and takes --force as its yes; that
+    // command only sets how long old function images are kept. No other firebase call may carry --force.
+    const pakai = alat.split("\n").filter((b) => /["']--force["']/.test(b));
+    assert.equal(pakai.length, 1);
+    assert.match(pakai[0], /"functions:artifacts:setpolicy"/);
+    assert.doesNotMatch(fs.readFileSync(path.join(AKAR, "tools", "lib", "rilis.mjs"), "utf8"), /["']--force["']/);
   });
 });
 

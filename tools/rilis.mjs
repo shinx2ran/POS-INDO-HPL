@@ -10,7 +10,7 @@
 //   terapkan           2. terapkan-sql --cloud --peran firebaseowner_posdb_public (and 4. again after deploy)
 //   siapkan-fungsi     builds functions/lib, vendors @pos/kontrak as JS, writes functions/.env.<alias>
 //   bangun-web         builds web/dist with the project's web app config (job 2 A5 "kasir")
-//   deploy             3. firebase deploy --only dataconnect,functions,hosting (never --force)
+//   deploy             3. firebase deploy --only dataconnect,functions,hosting (never --force), tried twice; image cleanup policy
 //   asap               5. smoke test: periksa_aturan, route C's login, callables answer UNAUTHENTICATED,
 //                         functions run as pos-fungsi, hosting serves the app
 //
@@ -391,6 +391,16 @@ function langkahDeploy(a) {
   if (!fs.existsSync(path.join(fungsi, `.env.${a.lingkungan}`))) throw new Error(`functions/.env.${a.lingkungan} missing: run siapkan-fungsi first`);
   if (!fs.existsSync(path.join(fungsi, "vendor", "kontrak", "index.js"))) throw new Error("functions/vendor/kontrak missing: run siapkan-fungsi first");
   periksaBuildWeb(path.join(AKAR, "web", "dist"), proyek);
+  // [practice release 7, 8 Dec] Without a cleanup policy on the functions' image repository firebase-tools ends a
+  // non-interactive deploy with an error (it only offers --force, which this pipeline never passes: it would also
+  // delete functions). So the policy is set by its own command: before the deploy when the repository exists
+  // already, and again after a failed first try, when the first deploy has just created it. The second try also
+  // covers the first deploy's own races (five functions creating the same source bucket at once, 409).
+  const kebijakan = () => firebase(["functions:artifacts:setpolicy", "--location", WILAYAH, "--days", "3", "--force", "--project", a.lingkungan, "--non-interactive"], { boleh: true });
+  kebijakan();
+  if (firebase(argsDeploy(a.lingkungan), { boleh: true }).status === 0) return;
+  console.log("rilis: the deploy failed; setting the image cleanup policy and trying once more");
+  kebijakan();
   firebase(argsDeploy(a.lingkungan));
 }
 
