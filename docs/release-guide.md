@@ -153,11 +153,12 @@ Written Mon 7 Dec 2026. This is how the starting figures get into the app on Fri
 **What you hand me**
 
 - **Stock:** the count of Thu 31 Dec as an Excel file. One sheet per shelf or area; the sheet's name starts with `Hitung`; row 1 has the headings `Kode barang` and `Qty` (quantity in the smallest unit, for example batang or kaleng). Counting the same item on two sheets is fine: the app adds them up. An item counted 0 is simply not loaded.
+- **Stock counted with links instead** (an opening count on phones, approved by you): the count's number instead of the Excel file. If anything was sold in Toqoo on the count day after counting began, also two Toqoo exports of that day: **Laporan Penjualan** and **Laporan Stok Aktual** (the second only tells the tool each product's unit). The tool takes out every sale typed into Toqoo after that item was counted.
 - **The cost of each item:** column G, **Harga modal**, of the sheet *Satuan & Harga* in your item file (`templat-barang.xlsx`), on one row per item. Write it in rupiah, for example `300000` or `Rp 300.000`. An item that is counted but has no Harga modal stops the load: fill it in, or type `0` if it really cost nothing.
 - **Customers' old debts:** the sheet *Piutang awal* of your customer file (`templat-pelanggan.xlsx`). The list is optional; an empty sheet loads nothing.
 - **The cash float** (the money in the drawer at the start): one amount, up to Rp 100.000.000.
 
-**The tool always shows first and writes only when told.** Every command below, as written, is a **dry run**: it checks the files, prints what it would load (rows, totals in rupiah, every problem with its Excel row number such as `Hitung!12` or `Piutang awal!7`) and writes nothing. Only the same command with `--muat` added loads for real. A file loads once: running the same file again is refused ("sudah dimuat"), so a double click cannot double the stock. If the store already has opening stock (for example a re-saved copy of the same count file), the stock load stops and names the batches already there and the item codes concerned; add `--stok-tambahan` only when you really mean to load more stock on top (a second shelf, a late count).
+**The tool always shows first and writes only when told.** Every command below, as written, is a **dry run**: it checks the files, prints what it would load (rows, totals in rupiah, every problem with its Excel row number such as `Hitung!12` or `Piutang awal!7`) and writes nothing. Only the same command with `--muat` added loads for real. A file loads once: running the same file again is refused ("sudah dimuat"), so a double click cannot double the stock. Two loads started at the same moment cannot both go in either: the second stops ("DIHENTIKAN") and asks to be run again. If the store already has opening stock (for example a re-saved copy of the same count file), the stock load stops and names the batches already there and the item codes concerned; add `--stok-tambahan` only when you really mean to load more stock on top (a second shelf, a late count).
 
 **Commands** (store `CV`; use `TOKO2` for the second store; practice copy: `--cloud --lingkungan latihan`, production: `--cloud --lingkungan produksi`):
 
@@ -165,6 +166,10 @@ Written Mon 7 Dec 2026. This is how the starting figures get into the app on Fri
 # 1. Stock: look first, then load
 node tools/muat-saldo-awal.mjs stok --toko CV --hitung hitung-31-des.xlsx --barang templat-barang.xlsx --cloud --lingkungan produksi
 node tools/muat-saldo-awal.mjs stok --toko CV --hitung hitung-31-des.xlsx --barang templat-barang.xlsx --cloud --lingkungan produksi --muat
+
+# 1b. Stock from an approved count with links (the count's number from the app), with the count day's Toqoo sales
+node tools/muat-saldo-awal.mjs stok --toko CV --dari-opname <count number> --barang templat-barang.xlsx --penjualan laporan-penjualan.xlsx --stok-toqoo laporan-stok-aktual.xlsx --cloud --lingkungan produksi
+node tools/muat-saldo-awal.mjs stok --toko CV --dari-opname <count number> --barang templat-barang.xlsx --penjualan laporan-penjualan.xlsx --stok-toqoo laporan-stok-aktual.xlsx --cloud --lingkungan produksi --muat
 
 # 2. Customers' debts
 node tools/muat-saldo-awal.mjs piutang_awal --toko CV --pelanggan templat-pelanggan.xlsx --cloud --lingkungan produksi
@@ -178,6 +183,7 @@ node tools/muat-saldo-awal.mjs modal_awal --toko CV --jumlah 500000 --cloud --li
 **Reading the report**
 
 - *Stock:* the number of items, the total quantity and the total value (quantity times cost per smallest unit). The cost per unit is Harga modal divided by the unit's contents, rounded half up: a dus of 15 at Rp 300.000 is Rp 20.000 per batang. Compare the totals with your count sheets before the first nota.
+- *Stock from a count with links:* one line per item: counted, minus sold after it was counted, equals loaded, with the Toqoo rows taken out (for example `Penjualan!57`). Below that, every sales row **not** taken out, with its row and the reason: a return nota, a row typed into Toqoo on a later day, a product name that matches no item or two items, an item not in this count, or a unit the tool cannot tell (for example "pcs" for an item sold by meter and by roll). Check those items against the count by hand. If the sales would take an item below 0, nothing is loaded: check that item's count or its sales rows. Only an approved opening count of the same store is accepted, and a count loads once: running it again is refused, even with `--stok-tambahan`. Without the two Toqoo files nothing is taken out, and the report says so.
 - *Debts:* the total is compared with the line **Total Sisa CV (Rp)** (or **Total Sisa Toko kedua**) in your customer file. Rows marked "Belum dicek dengan pelanggan" are loaded, and listed so you can confirm them with the customers. A 2026 debt written under *Toko kedua* is loaded in neither store and is listed: write it under CV instead. A customer who already has debts loaded stops the run until you confirm each new row as a separate debt.
 - *Problems:* when the report says MASALAH, nothing is loaded. Fix the Excel file and run again. A row you want to leave out on purpose goes into a small text file (one row number per line) given with `--lanjut-tanpa`; it is then not loaded.
 

@@ -11,6 +11,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { UANG_MAKS, biayaSatuan, hariIniWib, milliDariTeks, nilaiBaris, parseQty, parseRupiah, parseTanggal, tambahHari, tampilQty, tampilRupiah, teksQty } from "./angka.mjs";
+import { LABEL_PENJUALAN, hitungPenjualan } from "./penjualan-hitung.mjs";
 import { bukaBuku } from "./xlsx.mjs";
 
 export const LEMBAR_HARGA = "Satuan & Harga";
@@ -44,6 +45,13 @@ export class Laporan {
     return this.baris.join("\n");
   }
 }
+
+/**
+ * One item of an approved opening count (HasilHitungAwal, 8.2): its quantity in base units as numeric(14,3) text and its
+ * reference time (`us` microseconds since the epoch, exact; `hari` its WIB date; `tampil` WIB wall clock).
+ * @typedef {{ kode: string, nama: string, satuan_dasar: string, qty: string, penghitung: string,
+ *   acuan: { us: bigint, hari: string, tampil: string } }} Awal
+ */
 
 /**
  * One problem found in a file. `lembar` and `baris` are the sheet and its Excel row; `skip` says whether
@@ -132,25 +140,40 @@ function periksaHeader(baris1, harapan, lembar, berkas) {
 // ---------------------------------------------------------------------------------------------- stock
 
 /**
- * Builds the 'stok' batch from the count file and the item file.
+ * Builds the 'stok' batch from the count (the count file, or an approved opening count's HasilHitungAwal rows) and
+ * the item file; with `penjualan`, takes out the count-day sales made after each item's reference time (4.9).
  * @param {import("pg").Client} klien
- * @param {{ toko: { id: string, kode: string }, hitung: string, barang: string, lanjutTanpa: { ada: (l: string, b: number) => boolean } }} o
+ * @param {{ toko: { id: string, kode: string }, hitung?: string, opname?: Awal[], barang: string,
+ *   lanjutTanpa: { ada: (l: string, b: number) => boolean },
+ *   penjualan?: { penjualan: ReturnType<typeof import("./penjualan-hitung.mjs").bacaPenjualan>, stokToqoo: Map<string, Set<string>> } }} o
  */
 export async function siapkanStok(klien, o) {
   /** @type {Masalah[]} */
   const masalah = [];
   /** @type {{ lembar: string, baris: number, alasan: string }[]} */
   const dilewati = [];
+  /** @type {{ lembar: string, baris: number | null, kode: string, qtyMentah: string | number | null, milli?: bigint, acuan?: Awal["acuan"] }[]} */
+  let hitung;
+  let lembarDibaca = [];
+  if (o.opname) {
+    // one row per item, the quantity already exact base units in thousandths (numeric(14,3) text)
+    hitung = o.opname.map((h) => ({ lembar: `HasilHitungAwal (${h.kode})`, baris: null, kode: h.kode, qtyMentah: h.qty, milli: milliDariTeks(h.qty), acuan: h.acuan }));
+  } else {
+    ({ hitung, lembarDibaca } = bacaHitung(/** @type {string} */ (o.hitung), o.lanjutTanpa, dilewati));
+  }
+  return lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca });
+}
 
-  // 1. the count rows
-  const bukuHitung = bukaBuku(o.hitung);
+/** The count file's rows: every visible sheet named Hitung..., columns found by row 1. */
+function bacaHitung(berkas, lanjutTanpa, dilewati) {
+  const bukuHitung = bukaBuku(berkas);
   const lembarHitung = bukuHitung.namaLembar().filter((n) => norm(n).startsWith(AWALAN_LEMBAR_HITUNG));
   const sembunyi = bukuHitung.lembarTersembunyi().filter((n) => norm(n).startsWith(AWALAN_LEMBAR_HITUNG));
   if (sembunyi.length > 0) {
-    throw new Error(`${path.basename(o.hitung)}: lembar "${sembunyi[0]}" tersembunyi (hidden) tetapi namanya diawali "Hitung": tampilkan atau hapus lembar itu, supaya tidak ada hitungan yang ikut atau tertinggal tanpa terlihat`);
+    throw new Error(`${path.basename(berkas)}: lembar "${sembunyi[0]}" tersembunyi (hidden) tetapi namanya diawali "Hitung": tampilkan atau hapus lembar itu, supaya tidak ada hitungan yang ikut atau tertinggal tanpa terlihat`);
   }
   if (lembarHitung.length === 0) {
-    throw new Error(`${path.basename(o.hitung)}: tidak ada lembar yang namanya diawali "Hitung" (lembar hitung: "Hitung", "Hitung 2", ...)`);
+    throw new Error(`${path.basename(berkas)}: tidak ada lembar yang namanya diawali "Hitung" (lembar hitung: "Hitung", "Hitung 2", ...)`);
   }
   /** @type {{ lembar: string, baris: number, kode: string, qtyMentah: string | number | null }[]} */
   const hitung = [];
@@ -162,14 +185,14 @@ export async function siapkanStok(klien, o) {
     const kKode = judul.findIndex((t) => t === "kode barang" || t === "kode");
     const kQty = judul.findIndex((t) => t.startsWith("qty"));
     if (kKode < 0 || kQty < 0) {
-      throw new Error(`${path.basename(o.hitung)}, lembar "${nama}": baris 1 harus punya kolom "Kode barang" dan "Qty" (ditemukan: ${(rows[0] ?? []).map(teks).filter(Boolean).join(" | ") || "kosong"}). Apakah ini berkas yang benar?`);
+      throw new Error(`${path.basename(berkas)}, lembar "${nama}": baris 1 harus punya kolom "Kode barang" dan "Qty" (ditemukan: ${(rows[0] ?? []).map(teks).filter(Boolean).join(" | ") || "kosong"}). Apakah ini berkas yang benar?`);
     }
     for (let i = 1; i < rows.length; i++) {
       const rr = rows[i] ?? [];
       const r = [rr[kKode] ?? null, rr[kQty] ?? null];
       if (kosong(r[0]) && kosong(r[1])) continue;
       isi++;
-      if (o.lanjutTanpa.ada(nama, i + 1)) {
+      if (lanjutTanpa.ada(nama, i + 1)) {
         dilewati.push({ lembar: nama, baris: i + 1, alasan: "--lanjut-tanpa" });
         continue;
       }
@@ -177,7 +200,11 @@ export async function siapkanStok(klien, o) {
     }
     lembarDibaca.push({ nama, baris: isi });
   }
+  return { hitung, lembarDibaca };
+}
 
+/** Everything after the count rows are read: the item file, the database, the sums, the count-day sales, the cost. */
+async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca }) {
   // 2. the item file's Satuan & Harga rows
   const bukuBarang = bukaBuku(o.barang);
   if (!bukuBarang.namaLembar().includes(LEMBAR_HARGA)) throw new Error(`${path.basename(o.barang)}: tidak ada lembar "${LEMBAR_HARGA}"`);
@@ -208,7 +235,7 @@ export async function siapkanStok(klien, o) {
   }
 
   // 4. map and sum the count rows
-  /** @type {Map<string, { barang: any, milli: bigint, baris: { lembar: string, baris: number }[] }>} */
+  /** @type {Map<string, { barang: any, milli: bigint, dihitung?: bigint, dikurangi?: bigint, acuan?: Awal["acuan"], baris: { lembar: string, baris: number | null }[] }>} */
   const perBarang = new Map();
   for (const h of hitung) {
     const lok = { lembar: h.lembar, baris: h.baris };
@@ -230,7 +257,7 @@ export async function siapkanStok(klien, o) {
       tambah("qty_kosong", `Qty kosong untuk "${h.kode}" (tulis 0 bila memang kosong)`);
       continue;
     }
-    const q = parseQty(h.qtyMentah);
+    const q = h.milli !== undefined ? { ok: true, milli: h.milli } : parseQty(h.qtyMentah);
     if (!q.ok) {
       tambah("qty_tidak_valid", `Qty "${teks(h.qtyMentah)}" untuk "${h.kode}": ${q.sebab}`);
       continue;
@@ -238,13 +265,49 @@ export async function siapkanStok(klien, o) {
     const e = perBarang.get(b.id) ?? { barang: b, milli: 0n, baris: [] };
     e.milli += q.milli;
     e.baris.push(lok);
+    if (h.acuan) e.acuan = h.acuan;
     perBarang.set(b.id, e);
+  }
+
+  // 4a. the count-day sales (4.9): sold after the item was counted, so not on the shelf at the load
+  let penjualan = null;
+  if (o.penjualan) {
+    const rt = await klien.query(
+      `SELECT bt.barang_id, b.kode, bt.nama_toqoo FROM barang_toqoo bt JOIN barang b ON b.id = bt.barang_id
+        WHERE b.toko_id = $1 AND bt.nama_toqoo IS NOT NULL`, [o.toko.id]);
+    const rs = await klien.query(
+      `SELECT s.barang_id, b.kode, s.satuan, s.isi::text AS isi FROM satuan_jual s JOIN barang b ON b.id = s.barang_id WHERE b.toko_id = $1`, [o.toko.id]);
+    const satuanToko = new Map();
+    const kodeBarang = new Map(rt.rows.map((x) => [x.barang_id, x.kode]));
+    for (const u of rs.rows) {
+      if (!satuanToko.has(u.barang_id)) satuanToko.set(u.barang_id, new Map());
+      satuanToko.get(u.barang_id).set(norm(u.satuan), milliDariTeks(u.isi));
+      kodeBarang.set(u.barang_id, u.kode);
+    }
+    const dihitung = new Map([...perBarang].filter(([, e]) => e.acuan).map(([id, e]) => [id, { kode: e.barang.kode, acuan: /** @type {Awal["acuan"]} */ (e.acuan) }]));
+    penjualan = hitungPenjualan({ hitung: dihitung, namaToqoo: rt.rows, satuan: satuanToko, kodeBarang, penjualan: o.penjualan.penjualan, stokToqoo: o.penjualan.stokToqoo });
+    masalah.push(...penjualan.masalah);
+    for (const [id, e] of perBarang) {
+      const d = penjualan.dikurangi.get(id);
+      e.dihitung = e.milli;
+      e.dikurangi = d?.milli ?? 0n;
+      if (!d) continue;
+      if (d.milli > e.milli) {
+        // never below 0, never clamped: the count or the sales are wrong, and the owner decides which
+        masalah.push({ kode: "stok_di_bawah_nol", lembar: LABEL_PENJUALAN, baris: null, skip: false,
+          pesan: `"${e.barang.kode}" dihitung ${tampilQty(e.milli)} tetapi terjual ${tampilQty(d.milli)} setelah dihitung (${d.baris.map(lokasi).join(", ")}): stok jadi di bawah 0. Periksa hitungan barang itu atau baris penjualannya` });
+        e.milli = -1n;
+        continue;
+      }
+      e.milli -= d.milli;
+    }
   }
 
   // 5. the quantity rule (2.1 rule 7) on each item's sum, then the cost
   /** @type {{ barang: any, milli: bigint, biaya: bigint, baris: { lembar: string, baris: number }[] }[]} */
   const dimuat = [];
   const nol = [];
+  const habis = [];
   const modalNol = [];
   const hargaPerBarang = new Map();
   for (const h of harga) {
@@ -255,8 +318,10 @@ export async function siapkanStok(klien, o) {
   }
   for (const e of perBarang.values()) {
     const b = e.barang;
+    if (e.milli < 0n) continue; // below 0 after the count-day sales: a problem already
     if (e.milli === 0n) {
-      nol.push(b.kode);
+      if (e.dihitung) habis.push(b.kode);
+      else nol.push(b.kode);
       continue;
     }
     let sah = true;
@@ -273,7 +338,7 @@ export async function siapkanStok(klien, o) {
     let biaya = 0n;
     if (rows.length === 0) {
       masalah.push({ kode: "harga_modal_kosong", lembar: LEMBAR_HARGA, baris: null, skip: false,
-        pesan: `"${b.kode}" dihitung ${tampilQty(e.milli)} tetapi tidak punya Harga modal di lembar "${LEMBAR_HARGA}" kolom G (isi Harga modal, atau ketik 0 bila memang tanpa biaya)` });
+        pesan: `"${b.kode}" dihitung ${tampilQty(e.dihitung ?? e.milli)} tetapi tidak punya Harga modal di lembar "${LEMBAR_HARGA}" kolom G (isi Harga modal, atau ketik 0 bila memang tanpa biaya)` });
       sah = false;
     } else if (rows.length > 1) {
       for (const r of rows) {
@@ -310,9 +375,68 @@ export async function siapkanStok(klien, o) {
   const totalQty = dimuat.reduce((s, d) => s + d.milli, 0n);
   return {
     masalah, dilewati, payloadBaris, peta, totalNilai, totalQty, lembarDibaca,
-    jumlahBaris: dimuat.length, nol, modalNol, jumlahBarisHitung: hitung.length,
+    jumlahBaris: dimuat.length, nol, habis, modalNol, jumlahBarisHitung: hitung.length,
     rincian: dimuat.map((d) => ({ kode: d.barang.kode, milli: d.milli, biaya: d.biaya, nilai: nilaiBaris(d.milli, d.biaya) })),
+    // per counted item: counted, taken out as count-day sales, left to load (4.9; the --coba report)
+    perBarang: [...perBarang.values()].map((e) => ({ id: e.barang.id, kode: e.barang.kode, dihitung: e.dihitung ?? e.milli, dikurangi: e.dikurangi ?? 0n,
+      dimuat: e.milli < 0n ? null : e.milli })).sort((x, y) => (x.kode < y.kode ? -1 : x.kode > y.kode ? 1 : 0)),
+    penjualan,
   };
+}
+
+/** [rev 3.11] (decision 250) The batch hash of a load from an approved count: over the count's id only, so the
+ *  database's one-file-once rule (decision 235, BATCH_SUDAH_DIMUAT 'berkas_sama') refuses the same count again,
+ *  whatever item or sales files come with it. */
+export function hashOpname(stokOpnameId) {
+  return sha256Hex(`stok_dari_opname\n${stokOpnameId.toLowerCase()}\n`);
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * An approved opening count of this store and its HasilHitungAwal rows (8.2: the owner-only read, here through the
+ * tool's own owner connection). Refuses, in the owner's words, a count that is unknown, of the other store, not of
+ * jenis 'awal', or not approved.
+ * @param {import("pg").Client} klien
+ * @param {string} id
+ * @param {{ id: string, kode: string }} toko
+ * @returns {Promise<{ id: string, judul: string, disetujui: string, baris: Awal[] }>}
+ */
+export async function bacaOpnameAwal(klien, id, toko) {
+  if (!UUID.test(id)) throw new Error(`--dari-opname "${id}" bukan nomor hitungan (stok_opname_id, bentuk uuid)`);
+  const r = await klien.query(
+    `SELECT o.id, o.jenis, o.judul, t.kode AS toko_kode, (o.toko_id = $2::uuid) AS toko_ini,
+            (SELECT k.jenis FROM kejadian_opname k WHERE k.stok_opname_id = o.id ORDER BY k.waktu DESC, k.dibuat_pada DESC LIMIT 1) AS terakhir,
+            (SELECT to_char(k.waktu AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD HH24:MI') FROM kejadian_opname k
+              WHERE k.stok_opname_id = o.id AND k.jenis = 'disetujui') AS disetujui
+       FROM stok_opname o JOIN toko t ON t.id = o.toko_id WHERE o.id = $1::uuid`, [id, toko.id]);
+  if (r.rowCount === 0) throw new Error(`Hitungan ${id} tidak ada di database`);
+  const o = r.rows[0];
+  if (!o.toko_ini) throw new Error(`Hitungan ${id} milik toko ${o.toko_kode}, bukan ${toko.kode}: stok satu toko tidak dimuat ke toko lain`);
+  if (o.jenis !== "awal") throw new Error(`Hitungan ${id} ("${o.judul}") berjenis '${o.jenis}', bukan hitungan awal ('awal'): hanya hitungan awal yang dimuat sebagai stok awal`);
+  if (!o.disetujui) {
+    const status = { dibatalkan: "dibatalkan", ditutup: "ditutup tetapi belum disetujui", dibuka_lagi: "dibuka lagi, belum disetujui" }[o.terakhir] ?? "masih dibuka, belum disetujui";
+    throw new Error(`Hitungan ${id} ("${o.judul}") ${status}: hanya hitungan yang sudah disetujui pemilik yang dimuat`);
+  }
+  // the rows HasilHitungAwal lists (toko and jenis 'awal' as its filter)
+  const h = await klien.query(
+    `SELECT b.kode, b.nama, b.satuan_dasar, h.qty_hitung::text AS qty, h.penghitung,
+            (extract(epoch FROM h.waktu_acuan) * 1000000)::bigint::text AS acuan_us,
+            to_char(h.waktu_acuan AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD') AS hari,
+            to_char(h.waktu_acuan AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD HH24:MI:SS') AS tampil
+       FROM hasil_opname h JOIN barang b ON b.id = h.barang_id JOIN stok_opname o ON o.id = h.stok_opname_id
+      WHERE h.toko_id = $2::uuid AND o.id = $1::uuid AND o.jenis = 'awal' ORDER BY b.kode`, [id, toko.id]);
+  return {
+    id: o.id, judul: o.judul, disetujui: o.disetujui,
+    baris: h.rows.map((x) => ({ kode: x.kode, nama: x.nama, satuan_dasar: x.satuan_dasar, qty: x.qty, penghitung: x.penghitung,
+      acuan: { us: BigInt(x.acuan_us), hari: x.hari, tampil: x.tampil } })),
+  };
+}
+
+/** The ids and numbers of the store's batches of one jenis (the snapshot the load compares under the store lock). */
+export async function batchToko(klien, tokoId, jenis) {
+  const r = await klien.query("SELECT id, nomor_batch FROM batch_saldo_awal WHERE toko_id = $1 AND jenis = $2 ORDER BY dibuat_pada, nomor_batch", [tokoId, jenis]);
+  return r.rows;
 }
 
 /**
@@ -541,25 +665,41 @@ export function bangunMuatan({ jenis, nomorBatch, berkasSha256, tanggal, jumlahB
   return { versi: 1, jenis, nomor_batch: nomorBatch, berkas_sha256: berkasSha256, tanggal, jumlah_baris: jumlahBaris, total_nilai: Number(totalNilai), baris };
 }
 
+/** The store lock of the actions (_kunci_toko, db/migrations/0200_bantuan.sql: pg_advisory_xact_lock(7102,
+ *  hashtext(toko_id::text))). Advisory locks are re-entrant in one session, so the action takes it again at once. */
+export const KUNCI_TOKO = 7102;
+
 /**
- * Calls muat_saldo_awal through jalankan_aksi_pipa. A dry run (`coba`) runs inside a transaction that is rolled
- * back, whatever the answer. The idempotency key is new on every call, so running the same file again meets
- * the database's own refusal (BATCH_SUDAH_DIMUAT) instead of an old answer.
- * @returns the 4.2 envelope
+ * Calls muat_saldo_awal through jalankan_aksi_pipa, inside one transaction that first takes the store lock.
+ * [rev 3.11] (decision 252) Loads are serialised per store: under the lock, `periksa` runs again what the tool checked
+ * before (the store's batches of this jenis unchanged since the run began); a problem it returns stops the run with
+ * no call. Two loads started together therefore check one after the other, and the second sees the first one's batch.
+ * A dry run (`coba`) is rolled back, whatever the answer; a real load commits the answer (a refusal is logged as before).
+ * The idempotency key is new on every call, so running the same file again meets the database's own refusal
+ * (BATCH_SUDAH_DIMUAT) instead of an old answer.
+ * @param {import("pg").Client} klien
+ * @param {{ uid: string, tokoId: string, muatan: any, coba: boolean, periksa?: () => Promise<string[]> }} o
+ * @returns the 4.2 envelope, or `{ ditahan: string[] }` when `periksa` stopped the run
  */
-export async function panggilMuat(klien, { uid, tokoId, muatan, coba }) {
+export async function panggilMuat(klien, { uid, tokoId, muatan, coba, periksa }) {
   const kunci = crypto.randomUUID();
-  if (coba) await klien.query("BEGIN");
+  await klien.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+  let simpan = false;
   try {
+    await klien.query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))", [KUNCI_TOKO, tokoId]);
+    const ditahan = periksa ? await periksa() : [];
+    if (ditahan.length > 0) return { ditahan };
     const r = await klien.query("SELECT jalankan_aksi_pipa($1, $2, $3::uuid, $4::uuid, $5::jsonb) AS j", ["muat_saldo_awal", uid, tokoId, kunci, JSON.stringify(muatan)]);
+    simpan = !coba;
     return r.rows[0].j;
   } finally {
-    if (coba) await klien.query("ROLLBACK").catch(() => {});
+    if (simpan) await klien.query("COMMIT");
+    else await klien.query("ROLLBACK").catch(() => {});
   }
 }
 
 const dua = (n) => (n === 1 ? "1 baris" : `${n} baris`);
-const lokasi = (l) => `${l.lembar}!${l.baris}`;
+const lokasi = (l) => (l.baris === null || l.baris === undefined ? l.lembar : `${l.lembar}!${l.baris}`);
 
 /**
  * The database's refusal in the owner's words, with the payload's row numbers turned into Excel rows.

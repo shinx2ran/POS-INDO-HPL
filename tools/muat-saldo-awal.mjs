@@ -7,6 +7,8 @@
 // same thing out loud, as spec 11.2 words it). Only --muat loads for real.
 //
 //   node tools/muat-saldo-awal.mjs stok --toko CV --hitung hitung-31-des.xlsx --barang templat-barang.xlsx [--muat]
+//   node tools/muat-saldo-awal.mjs stok --toko CV --dari-opname <stok_opname_id> --barang templat-barang.xlsx \
+//        [--penjualan laporan-penjualan.xlsx --stok-toqoo laporan-stok-aktual.xlsx] [--muat]
 //   node tools/muat-saldo-awal.mjs piutang_awal --toko CV --pelanggan templat-pelanggan.xlsx [--muat]
 //   node tools/muat-saldo-awal.mjs modal_awal --toko CV --jumlah 500000 [--muat]
 //
@@ -17,6 +19,10 @@
 //            --laporan <file>         also write the report to a file
 //   stok:    --stok-tambahan          the store already has an opening stock load; load this one ON TOP of it (a re-saved
 //                                     count file must NOT be loaded again: that doubles the stock)
+//            --dari-opname <id>       instead of --hitung: the approved opening count ('awal') with links (4.9); one
+//                                     count loads once
+//            --penjualan <xlsx> --stok-toqoo <xlsx>   (both, with --dari-opname) Toqoo's Laporan Penjualan of the count
+//                                     day and Laporan Stok Aktual: the sales after each item's count time are taken out
 //   piutang_awal: --muat-juga <file>  rows of customers who already have Piutang awal, confirmed as separate debts
 //                 --hari-jual-pertama <date>  due date of a row without one (default CV 2027-01-03, TOKO2 2027-02-01)
 //   connection (as terapkan-sql): --url <pg url> [--peran <role>] [--lingkungan lokal|latihan]
@@ -28,9 +34,10 @@ import fs from "node:fs";
 import { adalahSkripUtama } from "./lib/koneksi.mjs";
 import { bukaSesuaiLingkungan, periksaPilihan } from "./lib/lingkungan.mjs";
 import {
-  HARI_JUAL_PERTAMA, Laporan, stokAwalAda, LEMBAR_HARGA, LEMBAR_PIUTANG, bacaDaftarBaris, bangunMuatan, cariPemilik, cariToko, dua, hashBerkas, hashModal,
-  lokasi, nomorBatchBerikut, panggilMuat, siapkanModal, siapkanPiutang, siapkanStok, uraikanTolakan,
+  HARI_JUAL_PERTAMA, Laporan, stokAwalAda, LEMBAR_HARGA, LEMBAR_PIUTANG, bacaDaftarBaris, bacaOpnameAwal, bangunMuatan, batchToko, cariPemilik, cariToko, dua,
+  hashBerkas, hashModal, hashOpname, lokasi, nomorBatchBerikut, panggilMuat, siapkanModal, siapkanPiutang, siapkanStok, uraikanTolakan,
 } from "./lib/saldo-awal.mjs";
+import { bacaPenjualan, bacaStokToqoo } from "./lib/penjualan-hitung.mjs";
 import { hariIniWib, milliDariTeks, tampilQty, tampilRupiah, tanggalSah } from "./lib/angka.mjs";
 import { waktuSekarang } from "./lib/rilis.mjs";
 
@@ -39,6 +46,9 @@ const JENIS = ["stok", "piutang_awal", "modal_awal"];
 const OPSI = {
   toko: { type: "string" },
   hitung: { type: "string" },
+  "dari-opname": { type: "string" },
+  penjualan: { type: "string" },
+  "stok-toqoo": { type: "string" },
   barang: { type: "string" },
   pelanggan: { type: "string" },
   jumlah: { type: "string" },
@@ -71,6 +81,31 @@ function cetakMasalah(lap, masalah) {
   }
 }
 
+/** Per counted item: counted, taken out as count-day sales, left to load; then every sales line not taken out (4.9). */
+function cetakPerBarang(lap, siap, adaPenjualan) {
+  const p = siap.penjualan;
+  lap.tulis("");
+  if (adaPenjualan) lap.tulis("Per barang (satuan dasar): dihitung - terjual setelah dihitung = dimuat");
+  else lap.tulis("Per barang (satuan dasar): dihitung = dimuat. Penjualan hari hitung TIDAK dikurangi (tanpa --penjualan dan --stok-toqoo): muat begini hanya bila tidak ada penjualan setelah barang dihitung");
+  for (const b of siap.perBarang) {
+    const baris = p?.dikurangi.get(b.id)?.baris ?? [];
+    const sisa = b.dimuat === null ? "di bawah 0 (lihat MASALAH)" : tampilQty(b.dimuat);
+    lap.tulis(adaPenjualan
+      ? `  ${b.kode}: ${tampilQty(b.dihitung)} - ${tampilQty(b.dikurangi)} = ${sisa}${baris.length ? `   (${baris.map(lokasi).join(", ")})` : ""}`
+      : `  ${b.kode}: ${tampilQty(b.dihitung)}`);
+  }
+  if (!p) return;
+  const n = [...p.dikurangi.values()].reduce((t, d) => t + d.baris.length, 0);
+  lap.tulis(`Penjualan hari hitung (${p.hariHitung.join(", ") || "-"}): ${dua(n)} dikurangi; ${dua(p.sebelum)} terjual sebelum atau saat barangnya dihitung (tidak dikurangi); ${dua(p.hariLain)} hari lain (diabaikan)`);
+  lap.tulis("");
+  if (p.didaftar.length === 0) {
+    lap.tulis("Baris penjualan yang tidak dikurangi dan perlu diperiksa: tidak ada");
+    return;
+  }
+  lap.tulis(`Baris penjualan yang TIDAK dikurangi (${p.didaftar.length}); periksa hitungan barangnya dengan tangan:`);
+  for (const d of p.didaftar) lap.tulis(`  ${lokasi(d)}: ${d.sebab} - "${d.nama}" QTY ${d.qty || "-"}${d.invoice ? ` (No Invoice ${d.invoice})` : ""}`);
+}
+
 async function utama(argv) {
   const { values: a, positionals } = parseArgs({ args: argv, options: OPSI, allowPositionals: true, strict: true });
   const jenis = positionals[0];
@@ -85,9 +120,20 @@ async function utama(argv) {
   if (a["nomor-batch"] !== undefined && !/^.{1,40}$/.test(a["nomor-batch"].trim())) throw new Error("--nomor-batch must be 1 to 40 characters");
   if (a["hari-jual-pertama"] !== undefined && !tanggalSah(a["hari-jual-pertama"])) throw new Error("--hari-jual-pertama must be a date written YYYY-MM-DD");
   // the files each jenis needs, checked before any connection
-  const butuh = { stok: ["hitung", "barang"], piutang_awal: ["pelanggan"], modal_awal: ["jumlah"] }[jenis];
+  const butuh = { stok: ["barang"], piutang_awal: ["pelanggan"], modal_awal: ["jumlah"] }[jenis];
+  if (jenis === "stok") {
+    if (a.hitung && a["dari-opname"]) throw new Error("give either --hitung (the count file) or --dari-opname (an approved count with links), not both");
+    if (!a.hitung && !a["dari-opname"]) throw new Error("stok needs --hitung or --dari-opname");
+    if (a["dari-opname"] && a["lanjut-tanpa"]) throw new Error("--lanjut-tanpa leaves out rows of a count file; --dari-opname has none");
+  } else {
+    for (const k of ["hitung", "dari-opname", "penjualan", "stok-toqoo"]) if (a[k]) throw new Error(`--${k} is for stok only`);
+  }
+  if (!a.penjualan !== !a["stok-toqoo"]) throw new Error("--penjualan and --stok-toqoo go together: Laporan Penjualan of the count day and Laporan Stok Aktual (spec 4.9)");
+  // Open: the count file has no count time the tool reads (its Jam column, if typed, has no date), so the paper
+  // path's count-day sales (4.9 "the same subtraction applies to the paper sheets") cannot be taken out yet
+  if (a.penjualan && a.hitung) throw new Error("--penjualan/--stok-toqoo work with --dari-opname only: the count file (--hitung) has no count time the tool reads, so its count-day sales cannot be taken out");
   for (const k of butuh) if (!a[k]) throw new Error(`${jenis} needs --${k}`);
-  for (const k of ["hitung", "barang", "pelanggan"]) {
+  for (const k of ["hitung", "barang", "pelanggan", "penjualan", "stok-toqoo"]) {
     if (a[k] && !fs.existsSync(a[k])) throw new Error(`--${k}: file not found: ${a[k]}`);
   }
   periksaPilihan(a, { urlBolehLatihan: true });
@@ -99,6 +145,8 @@ async function utama(argv) {
   let keluar = 0;
   try {
     const toko = await cariToko(klien, a.toko);
+    // the store's batches of this jenis as the run begins: compared again under the store lock (decision 252)
+    const batchAwal = await batchToko(klien, toko.id, jenis);
     const uid = await cariPemilik(klien, toko.id, a.uid);
     const nomorBatch = a["nomor-batch"]?.trim() || (await nomorBatchBerikut(klien, toko.id, toko.kode, jenis));
     lap.tulis(`Muat saldo awal: ${jenis} - toko ${toko.kode} (${toko.nama}) - ${lingkungan} (${label})`);
@@ -108,15 +156,33 @@ async function utama(argv) {
     let siap;
     let berkasSha256;
     if (jenis === "stok") {
-      siap = await siapkanStok(klien, { toko, hitung: a.hitung, barang: a.barang, lanjutTanpa });
-      berkasSha256 = hashBerkas("stok", [a.hitung, a.barang]);
-      lap.tulis(`Berkas: ${a.hitung} (hitungan), ${a.barang} (Harga modal, lembar "${LEMBAR_HARGA}")`);
-      lap.tulis("");
-      lap.tulis(`Lembar dibaca: ${siap.lembarDibaca.map((l) => `${l.nama} (${l.baris} baris)`).join(", ")}`);
-      lap.tulis(`Baris hitungan dibaca: ${siap.jumlahBarisHitung}${siap.dilewati.length ? `   dilewati (--lanjut-tanpa): ${siap.dilewati.length}` : ""}`);
+      const opname = a["dari-opname"] ? await bacaOpnameAwal(klien, a["dari-opname"].trim(), toko) : null;
+      const penjualan = a.penjualan ? { penjualan: bacaPenjualan(a.penjualan), stokToqoo: bacaStokToqoo(a["stok-toqoo"]) } : undefined;
+      siap = await siapkanStok(klien, { toko, hitung: a.hitung, opname: opname?.baris, barang: a.barang, lanjutTanpa, penjualan });
+      if (opname) {
+        berkasSha256 = hashOpname(opname.id);
+        lap.tulis(`Hitungan: ${opname.id} ("${opname.judul}", hitungan awal, disetujui ${opname.disetujui} WIB), ${a.barang} (Harga modal, lembar "${LEMBAR_HARGA}")`);
+        if (penjualan) lap.tulis(`Penjualan hari hitung (Toqoo): ${a.penjualan} (Laporan Penjualan), ${a["stok-toqoo"]} (Laporan Stok Aktual, untuk satuan)`);
+        lap.tulis("");
+        lap.tulis(`Barang di hitungan: ${opname.baris.length}`);
+        // one count loads once (4.9): the hash is over the count's id, and the database refuses the same hash again
+        const dimuat = await klien.query("SELECT nomor_batch FROM batch_saldo_awal WHERE toko_id = $1 AND jenis = 'stok' AND lower(berkas_sha256) = $2", [toko.id, berkasSha256]);
+        if (dimuat.rowCount > 0) {
+          siap.masalah.push({ kode: "hitungan_sudah_dimuat", lembar: "Stok awal", baris: null, skip: false,
+            pesan: `Hitungan ${opname.id} sudah dimuat sebagai batch ${dimuat.rows[0].nomor_batch}. Hitungan yang sama tidak dimuat dua kali` });
+        }
+      } else {
+        berkasSha256 = hashBerkas("stok", [a.hitung, a.barang]);
+        lap.tulis(`Berkas: ${a.hitung} (hitungan), ${a.barang} (Harga modal, lembar "${LEMBAR_HARGA}")`);
+        lap.tulis("");
+        lap.tulis(`Lembar dibaca: ${siap.lembarDibaca.map((l) => `${l.nama} (${l.baris} baris)`).join(", ")}`);
+        lap.tulis(`Baris hitungan dibaca: ${siap.jumlahBarisHitung}${siap.dilewati.length ? `   dilewati (--lanjut-tanpa): ${siap.dilewati.length}` : ""}`);
+      }
+      if (opname || penjualan) cetakPerBarang(lap, siap, Boolean(penjualan));
       lap.tulis(`${siap.masalah.length ? "Barang yang lolos pemeriksaan (belum dimuat, ada masalah)" : "Barang yang akan dimuat"}: ${siap.jumlahBaris}   Jumlah total (satuan dasar): ${tampilQty(siap.totalQty)}`);
       lap.tulis(`Nilai total stok (jumlah x Harga modal per satuan dasar): ${tampilRupiah(siap.totalNilai)}`);
       if (siap.nol.length) lap.tulis(`Dihitung 0, tidak dimuat (${siap.nol.length}): ${siap.nol.join(", ")}`);
+      if (siap.habis.length) lap.tulis(`Habis terjual setelah dihitung, tidak dimuat (${siap.habis.length}): ${siap.habis.join(", ")}`);
       const ada = await stokAwalAda(klien, toko.id);
       if (ada.batch.length > 0) {
         const daftarBatch = ada.batch.map((b) => `batch ${b.nomor_batch} (${b.jumlah_baris} baris, ${tampilRupiah(BigInt(b.total_nilai))}, dimuat ${b.tanggal})`).join("; ");
@@ -192,8 +258,17 @@ async function utama(argv) {
       const muatan = bangunMuatan({ jenis, nomorBatch, berkasSha256, tanggal, jumlahBaris: siap.jumlahBaris, totalNilai: siap.totalNilai, baris: siap.payloadBaris });
       lap.tulis("");
       lap.tulis(`Kontrol: jumlah_baris ${muatan.jumlah_baris}, total_nilai ${muatan.total_nilai}, berkas_sha256 ${berkasSha256}`);
-      const j = await panggilMuat(klien, { uid, tokoId: toko.id, muatan, coba });
-      if (!j.ok) {
+      // under the store lock: no batch of this jenis may have come in since the run began (decision 252)
+      const periksa = async () => {
+        const baru = (await batchToko(klien, toko.id, jenis)).filter((b) => !batchAwal.some((x) => x.id === b.id));
+        return baru.length === 0 ? [] : [`Selama alat ini berjalan, muatan ${jenis} lain masuk ke toko ${toko.kode}: batch ${baru.map((b) => b.nomor_batch).join(", ")}. Tidak ada yang dimuat; jalankan lagi supaya pemeriksaannya memakai data terbaru.`];
+      };
+      const j = await panggilMuat(klien, { uid, tokoId: toko.id, muatan, coba, periksa });
+      if (j.ditahan) {
+        lap.tulis("");
+        lap.tulis(`DIHENTIKAN: ${j.ditahan.join(" ")}`);
+        keluar = 1;
+      } else if (!j.ok) {
         for (const t of uraikanTolakan(j, siap.peta)) lap.tulis(t);
         keluar = 1;
       } else {
