@@ -26,6 +26,8 @@ import { useKirim } from "./kirim.ts";
 type M = Record<string, unknown>;
 
 interface Niat {
+  /** the store the intent was made in: it is sent and checked there, whatever store the screen shows later */
+  toko: string;
   kunci: string;
   muatan: M;
   /** every resend failed: the request may or may not have arrived */
@@ -41,6 +43,8 @@ export interface OpsiNiat {
 
 /** What is kept in sessionStorage for one intent. */
 interface Simpanan {
+  /** the store the intent was made in (the storage key holds it too) */
+  toko?: string;
   kunci: string;
   muatan?: M;
   tampil?: unknown;
@@ -60,6 +64,13 @@ function ubahDikirim(kunci: string, selisih: 1 | -1) {
   if (n > 0) sedangDikirim.set(kunci, n); else sedangDikirim.delete(kunci);
   versiDikirim++;
   for (const f of [...pendengarDikirim]) f();
+}
+
+/** The " (toko <name>)" to add to a frozen intent's banner when it belongs to another store than the one shown now; "" otherwise. */
+export function sebutTokoNiat(tokoNiat: string | null, tokoKini: string | null, anggota: readonly { toko: { id: string; nama: string } }[] | undefined): string {
+  if (!tokoNiat || tokoNiat === tokoKini) return "";
+  const nama = anggota?.find((k) => k.toko.id === tokoNiat)?.toko.nama;
+  return ` (toko ${nama ?? tokoNiat})`;
 }
 
 const adaStorage = () => typeof sessionStorage !== "undefined";
@@ -87,6 +98,8 @@ export interface PenulisNiat {
   hasilTertunda: (nama: string) => { jawaban: unknown; tampil: unknown } | null;
   /** drop the finished result read by `hasilTertunda` */
   buangHasilTertunda: (nama: string) => void;
+  /** the store a kept intent was made in (null when there is none): a frozen intent is sent and checked there, not in the store shown now */
+  tokoNiat: (nama: string) => string | null;
   /** the display copy given with the intent's request (also one restored after leaving the screen), if any */
   tampilnya: (nama: string) => unknown;
   /** the request to send for an intent: its key is made now, or the kept one is used; a frozen intent returns its kept payload. `tampil` is a copy to show later. */
@@ -129,7 +142,7 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
         try {
           const x = JSON.parse(sessionStorage.getItem(k) ?? "null") as Simpanan | null;
           // a finished result (an ok answer kept after the screen was left) is not an intent: `hasilTertunda` reads it
-          if (x && !x.selesai && typeof x.kunci === "string" && x.muatan && typeof x.muatan === "object") m.set(k.slice(a.length), { kunci: x.kunci, muatan: x.muatan, tidakPasti: true, tampil: x.tampil });
+          if (x && !x.selesai && typeof x.kunci === "string" && x.muatan && typeof x.muatan === "object") m.set(k.slice(a.length), { toko: typeof x.toko === "string" && x.toko ? x.toko : toko, kunci: x.kunci, muatan: x.muatan, tidakPasti: true, tampil: x.tampil });
         } catch { /* an unreadable entry is ignored */ }
       }
     }
@@ -152,13 +165,15 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
   const segarkan = useCallback(() => ubah((x) => x + 1), []);
 
   const tulisSimpan = useCallback((nama: string, n: Niat) => {
+    // an intent frozen in another store than this hook's is not written under this store's key
+    if (n.toko !== toko) return;
     const k = kunciSimpan(nama);
     if (!k) return;
     try {
-      const x: Simpanan = { kunci: n.kunci, muatan: n.muatan, tampil: n.tampil };
+      const x: Simpanan = { toko: n.toko, kunci: n.kunci, muatan: n.muatan, tampil: n.tampil };
       sessionStorage.setItem(k, JSON.stringify(x));
     } catch { /* storage full or refused: the intent is then kept in memory only */ }
-  }, [kunciSimpan]);
+  }, [kunciSimpan, toko]);
   /** Remove the kept copy of an intent, but only if it is the copy of `kunci`: a newer intent under the same name keeps its own. */
   const hapusSimpan = useCallback((nama: string, kunci: string | undefined, jagaSelesai = false) => {
     const k = kunciSimpan(nama);
@@ -187,13 +202,18 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
 
   const ambil = useCallback((nama: string, muatan: M, tampil?: unknown) => {
     const ada = peta.current!.get(nama);
-    // a frozen intent sends what it sent before, whatever the form says now
-    const n: Niat = ada?.tidakPasti ? ada : { kunci: ada?.kunci ?? kunciBaru(), muatan, tidakPasti: false, tampil: tampil ?? ada?.tampil };
+    // a send of this intent is on its way: the intent stays as it is (a racing second call must not unfreeze or change it)
+    if (ada && (terbang.current || sedangDikirim.has(ada.kunci))) return { kunci: ada.kunci, muatan: ada.muatan };
+    // a frozen intent sends what it sent before, in the store it was made in, whatever the form says now.
+    // A kept key that is not frozen belongs to the store it was made in: another store starts a new intent.
+    const n: Niat = ada?.tidakPasti ? ada
+      : ada && ada.toko === toko ? { toko, kunci: ada.kunci, muatan, tidakPasti: false, tampil: tampil ?? ada.tampil }
+        : { toko, kunci: kunciBaru(), muatan, tidakPasti: false, tampil };
     peta.current!.set(nama, n);
     // kept before the request goes out, so a tab closed while it is on its way is covered
     tulisSimpan(nama, n);
     return { kunci: n.kunci, muatan: n.muatan };
-  }, [tulisSimpan]);
+  }, [tulisSimpan, toko]);
 
   const tandai = useCallback((nama: string, tidakPasti: boolean) => {
     const n = peta.current!.get(nama);
@@ -210,7 +230,7 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     const h = await jaga(async () => {
       ubahDikirim(kunci, 1);
       try {
-        return await kirim<T>(aksi, toko, kunci, n.muatan);
+        return await kirim<T>(aksi, n.toko, kunci, n.muatan);
       } finally {
         ubahDikirim(kunci, -1);
       }
@@ -235,7 +255,7 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
             try { ada = JSON.parse(sessionStorage.getItem(k) ?? "null") as Simpanan | null; } catch { /* unreadable: replaced */ }
             // only while the copy under this name is still this intent's (a newer intent keeps its own)
             if (ada === null || ada.kunci === kunci) {
-              const x: Simpanan = { kunci, tampil: n.tampil, selesai: true, jawaban: h.jawaban };
+              const x: Simpanan = { toko: n.toko, kunci, tampil: n.tampil, selesai: true, jawaban: h.jawaban };
               sessionStorage.setItem(k, JSON.stringify(x));
               kept = true;
             }
@@ -254,7 +274,7 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     n.tidakPasti = true;
     segarkan();
     return h.jenis === "periksa" ? { jenis: "periksa" } : { jenis: "masuk_ulang" };
-  }, [jaga, kirim, toko, hapusSimpan, simpan, kunciSimpan]);
+  }, [jaga, kirim, hapusSimpan, simpan, kunciSimpan]);
 
   const tulis = useCallback(async <T,>(nama: string, aksi: Aksi, muatan: M, tampil?: unknown): Promise<HasilTulis<T>> => {
     ambil(nama, muatan, tampil);
@@ -268,12 +288,12 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     if (sedangDikirim.has(kunci)) return "sibuk";
     // under `jaga`: a check that reads "nothing yet" must not outlive a send that lands meanwhile
     return jaga(async () => {
-      const slip = await adapter.jawabanAksi(toko, kunci);
+      const slip = await adapter.jawabanAksi(n.toko, kunci);
       // only an ok answer proves the request arrived: the key is kept after a refusal, so the history may hold the
       // refusal of an older payload (Kasir.tsx: periksaNota)
       return slip.map((x) => x.jawaban as Jawaban | null).find((x) => x && typeof x === "object" && x.ok === true) ?? null;
     });
-  }, [adapter, toko, jaga]);
+  }, [adapter, jaga]);
 
   const selesai = useCallback((nama: string) => {
     const n = peta.current!.get(nama);
@@ -308,6 +328,7 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
       return n ? { kunci: n.kunci, muatan: n.muatan } : null;
     },
     tampilnya: (nama) => peta.current!.get(nama)?.tampil,
+    tokoNiat: (nama) => peta.current!.get(nama)?.toko ?? null,
     hasilTertunda, buangHasilTertunda,
     ambil, tandai, jaga, tulis, ulang: kirimNiat, periksa, selesai,
   };

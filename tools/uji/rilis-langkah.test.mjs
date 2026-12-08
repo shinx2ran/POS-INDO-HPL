@@ -222,7 +222,7 @@ describe("prasyarat: the owner's one-time grants", () => {
     ]);
     assert.equal(h.status, 1);
     assert.match(h.galat, /latest version of secret PEPPER_TAUTAN is DISABLED, not ENABLED .*block 4\)/);
-    assert.match(h.galat, /secret ANTHROPIC_API_KEY has no readable version .*block 4b\)/);
+    assert.match(h.galat, /secret ANTHROPIC_API_KEY has no readable version.*block 4b\)/);
     assert.doesNotMatch(h.galat, /PEPPER_PIN/);
   });
 

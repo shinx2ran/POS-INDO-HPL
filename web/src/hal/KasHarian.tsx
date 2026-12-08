@@ -10,7 +10,7 @@ import { useNavigate } from "react-router";
 import type { KeadaanLaci } from "../data/jenis.ts";
 import { rupiah, waktuTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
-import { type HasilTulis, useNiat } from "../komponen/niat.ts";
+import { type HasilTulis, sebutTokoNiat, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -27,7 +27,7 @@ const BERHASIL: Record<Nama, string> = { buka: "Laci dibuka", masuk: "Kas masuk 
 const SEBUTAN: Record<Nama, string> = { buka: "pembukaan laci", masuk: "kas masuk", keluar: "kas keluar", setor: "setoran bank", tutup: "penutupan laci" };
 
 export function KasHarian() {
-  const { adapter, tokoAktif, perangkat, aturCetakan } = useApp();
+  const { adapter, saya, tokoAktif, perangkat, aturCetakan } = useApp();
   const baca = useBaca();
   const navigate = useNavigate();
   const toko = tokoAktif?.toko.id ?? null;
@@ -139,7 +139,7 @@ export function KasHarian() {
       {beku ? (
         <div className="mt-2">
           <PesanInfo warna="kuning">
-            <div className="mb-1 font-semibold">{(niat.tampilnya(beku) as { label?: string } | undefined)?.label}</div>
+            <div className="mb-1 font-semibold">{(niat.tampilnya(beku) as { label?: string } | undefined)?.label}{sebutTokoNiat(niat.tokoNiat(beku), toko, saya?.keanggotaan)}</div>
             {niat.sibuk
               ? <div>Permintaan sebelumnya masih dikirim. Tunggu sebentar.</div>
               : <div>Pengiriman belum pasti: tidak ada koneksi atau jawaban tidak sampai. Isian dikunci. Kirim ulang permintaan yang sama, atau periksa apakah {SEBUTAN[beku]} sudah tercatat.</div>}

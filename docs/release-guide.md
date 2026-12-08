@@ -90,15 +90,21 @@ if gcloud secrets describe "$SECRET" --project="$PROJECT_ID" >/dev/null 2>&1; th
   echo "$SECRET already exists: kept as it is"
 else
   read -r -s -p "Paste your Anthropic API key, or type kosong, then press Enter: " VALUE; echo
-  printf '%s' "$VALUE" | gcloud secrets create "$SECRET" --project="$PROJECT_ID" \
-    --replication-policy=user-managed --locations=asia-southeast2 --data-file=- && echo "$SECRET created"
+  if [ -z "${VALUE//[[:space:]]/}" ]; then
+    echo "Nothing was typed: $SECRET was NOT created. Paste this block again."
+  else
+    printf '%s' "$VALUE" | gcloud secrets create "$SECRET" --project="$PROJECT_ID" \
+      --replication-policy=user-managed --locations=asia-southeast2 --data-file=- && echo "$SECRET created"
+  fi
   unset VALUE
 fi
-gcloud secrets add-iam-policy-binding "$SECRET" --project="$PROJECT_ID" --member="serviceAccount:${FUNGSI}" \
-  --role=roles/secretmanager.secretAccessor --condition=None --format=none && echo "pos-fungsi may read $SECRET"
+if gcloud secrets describe "$SECRET" --project="$PROJECT_ID" >/dev/null 2>&1; then
+  gcloud secrets add-iam-policy-binding "$SECRET" --project="$PROJECT_ID" --member="serviceAccount:${FUNGSI}" \
+    --role=roles/secretmanager.secretAccessor --condition=None --format=none && echo "pos-fungsi may read $SECRET"
+fi
 ```
 
-*You should see:* `ANTHROPIC_API_KEY created` (or `already exists`), then `pos-fungsi may read ANTHROPIC_API_KEY`. Do not send me the key; I never need it. To switch the assistant on or off later, add a new version (`printf '%s' kosong | gcloud secrets versions add ANTHROPIC_API_KEY --data-file=- --project="$PROJECT_ID"`, or the real key instead of `kosong`); it takes effect the next time the function starts.
+*You should see:* `ANTHROPIC_API_KEY created` (or `already exists`; or `Nothing was typed`, in which case nothing was created and you paste the block again), then `pos-fungsi may read ANTHROPIC_API_KEY`. Do not send me the key; I never need it. To switch the assistant on or off later, add a new version (`printf '%s' kosong | gcloud secrets versions add ANTHROPIC_API_KEY --data-file=- --project="$PROJECT_ID"`, or the real key instead of `kosong`); it takes effect at the next release (deploy), because the deploy pins the secret's latest version at that moment.
 
 5. Send me one line: `Release setup done: <PROJECT_ID>`. Then do Part 1 again for the other project.
 

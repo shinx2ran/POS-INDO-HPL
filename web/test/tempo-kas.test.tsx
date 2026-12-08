@@ -13,7 +13,7 @@ import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PESAN_KODE } from "@pos/kontrak";
 import { PenyediaApp } from "../src/konteks.tsx";
-import { CV, SEKARANG, muatanTunai, satuanDari } from "./bantu.ts";
+import { CV, SEKARANG, TOKO2, muatanTunai, satuanDari } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
 type M = Record<string, unknown>;
@@ -371,4 +371,86 @@ describe("Kas harian: one key per cash entry", () => {
     expect(new Set(kirim.map((x) => x.kunci)).size).toBe(1);
     await waitFor(() => expect(uangSeharusnya()).toMatch(/-.*150\.000/));
   });
+});
+
+// ---------------------------------------------------------------- the store switch ([rev 3.13 review])
+// A frozen request belongs to the store it was made in: switching the store in the top bar must neither resend it into the
+// other store nor check the other store's history. The screens are not keyed by store (that would drop the freeze).
+describe("a frozen request survives a store switch in its own store", () => {
+  const pilihToko = (u: U, id: string) => u.selectOptions(screen.getByRole("combobox", { name: "Toko" }), id);
+  async function siapDuaToko() {
+    const a = await siap();
+    await a.aksiSekali("buka_sesi_kas", TOKO2, kunciBaru(), { versi: 1, modal_awal: 100_000 });
+    return a;
+  }
+  async function kasMasukBeku(sampai: boolean) {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    pasang(a, "/kas");
+    await screen.findByTestId("uang-seharusnya");
+    const k = hilangkanJawaban(a, "catat_kas_masuk");
+    k.sampai = sampai;
+    await u.click(screen.getByRole("button", { name: "Kas masuk" }));
+    await u.type(screen.getByLabelText("Jumlah"), "5000");
+    await u.type(screen.getByLabelText("Catatan kas"), "Uang receh");
+    await u.click(screen.getByRole("button", { name: "Simpan" }));
+    expect(await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 5000 })).toBeTruthy();
+    return { u, a, k };
+  }
+
+  it("Kas harian: Kirim ulang after the switch records the cash-in in the store it was made in, and the banner names that store", async () => {
+    const { u, a, k } = await kasMasukBeku(false);
+    await pilihToko(u, TOKO2);
+    expect(screen.getByText(/Pengiriman belum pasti/)).toBeTruthy();
+    expect(screen.getByText(/\(toko CV Contoh Jaya\)/)).toBeTruthy();       // the banner names the store it belongs to
+    expect(nonaktif(screen.getByLabelText("Jumlah"))).toBe(true);             // still locked: no new payment can start
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByText("Kas masuk dicatat");
+    const kirim = log(a, "catat_kas_masuk");
+    expect(new Set(kirim.map((x) => x.kunci)).size).toBe(1);
+    expect((await a.sesiKasAktif(CV)).sesi?.kasMasuk).toBe(5000);
+    expect((await a.sesiKasAktif(TOKO2)).sesi?.kasMasuk).toBe(0);
+  }, 20000);
+
+  it("Kas harian: Periksa after the switch finds the record of the store it was made in", async () => {
+    const { u, a } = await kasMasukBeku(true);
+    await pilihToko(u, TOKO2);
+    await u.click(screen.getByRole("button", { name: "Periksa" }));
+    expect(await screen.findByText("Kas masuk dicatat")).toBeTruthy();
+    expect(screen.queryByText(/Belum tercatat di server/)).toBeNull();
+    expect((await a.sesiKasAktif(TOKO2)).sesi?.kasMasuk).toBe(0);
+  }, 20000);
+
+  async function tempoBeku(sampai: boolean) {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    const { andi, nota } = await jualTempo(a);
+    pasang(a, "/tempo");
+    await isiTempo(u, andi.nama, nota.nomor, "10000");
+    const k = hilangkanJawaban(a, "terima_pembayaran_tempo");
+    k.sampai = sampai;
+    await u.click(screen.getByRole("button", { name: "Bayar" }));
+    expect(await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 5000 })).toBeTruthy();
+    return { u, a, k, andi, nota };
+  }
+
+  it("Bayar tempo: Periksa after the switch finds the payment of the store it was made in", async () => {
+    const { u, a } = await tempoBeku(true);
+    await pilihToko(u, TOKO2);
+    expect(screen.getByText(/Pengiriman belum pasti/)).toBeTruthy();
+    expect(screen.getByText(/\(toko CV Contoh Jaya\)/)).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: "Periksa" }));
+    await screen.findByTestId("kertas-kwitansi");
+  }, 20000);
+
+  it("Bayar tempo: Kirim ulang after the switch goes to the store it was made in", async () => {
+    const { u, a, k, andi, nota } = await tempoBeku(false);
+    await pilihToko(u, TOKO2);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByTestId("kertas-kwitansi");
+    expect(kunciUnik(a, "terima_pembayaran_tempo")).toBe(1);
+    expect(await sisaTagihan(a, andi.pelangganId)).toBe(nota.total - 10_000);
+  }, 20000);
 });

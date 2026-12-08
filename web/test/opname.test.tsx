@@ -1035,6 +1035,60 @@ describe("the request key of an intent (komponen/niat.ts)", () => {
   }
   const m = (judul: string) => ({ versi: 1, jenis: "stok", lengkap: false, area: ["Gudang"], judul, catatan: null });
 
+  it("an intent is sent and checked in the store it was made in, also when the hook is rendered for another store", async () => {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    const r = renderHook(({ toko }: { toko: string }) => useNiat(toko), {
+      initialProps: { toko: CV },
+      wrapper: ({ children }) => <MemoryRouter><PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji">{children}</PenyediaApp></MemoryRouter>,
+    });
+    let putus = true;
+    const asli = a.aksiSekali.bind(a);
+    const spy = vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (putus) throw new GalatTransport("Failed to fetch");
+      return asli(ak, toko, kunci, muatan);
+    });
+    expect((await act(() => r.result.current.tulis("mulai", "mulai_opname", m("Pertama")))).jenis).toBe("periksa");
+    expect(r.result.current.tokoNiat("mulai")).toBe(CV);
+    r.rerender({ toko: TOKO2 });
+    expect(r.result.current.tidakPasti("mulai")).toBe(true);
+    expect(r.result.current.tokoNiat("mulai")).toBe(CV);
+    // a check looks in the store of the intent
+    const periksaToko = vi.spyOn(a, "jawabanAksi");
+    await act(() => r.result.current.periksa("mulai"));
+    expect(periksaToko.mock.calls.every((c) => c[0] === CV)).toBe(true);
+    expect(periksaToko).toHaveBeenCalled();
+    // so does the resend
+    spy.mockClear();
+    putus = false;
+    const h = await act(() => r.result.current.ulang("mulai", "mulai_opname"));
+    expect(h.jenis).toBe("ok");
+    expect(spy.mock.calls.map((c) => c[1])).toEqual([CV]);
+    // a kept (not frozen) key does not follow the hook into the other store: a new intent has a new key and the new store
+    r.result.current.selesai("mulai");
+    r.rerender({ toko: CV });
+    const k1 = r.result.current.ambil("x", m("A")).kunci;
+    r.rerender({ toko: TOKO2 });
+    expect(r.result.current.ambil("x", m("A")).kunci).not.toBe(k1);
+    expect(r.result.current.tokoNiat("x")).toBe(TOKO2);
+  });
+
+  it("ambil does not replace an intent while its send is on its way", async () => {
+    const { a, r } = await pasang();
+    const G = tunda<void>();
+    const asli = a.aksiSekali.bind(a);
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => { await G.p; return asli(ak, toko, kunci, muatan); });
+    let p!: Promise<unknown>;
+    act(() => { p = r.result.current.tulis("mulai", "mulai_opname", m("Pertama")); });
+    const k = r.result.current.tertahan("mulai")!;
+    const dua = r.result.current.ambil("mulai", m("Diubah"));
+    expect(dua).toEqual(k);
+    expect((await act(() => r.result.current.tulis("mulai", "mulai_opname", m("Diubah")))).jenis).toBe("sibuk");
+    expect(r.result.current.tertahan("mulai")).toEqual(k);
+    G.r();
+    expect((await act(() => p) as { jenis: string }).jenis).toBe("ok");
+  });
+
   it("a frozen intent sends what it sent before, whatever the caller passes now", async () => {
     const { a, r } = await pasang();
     let putus = true;

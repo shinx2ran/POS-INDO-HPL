@@ -9,7 +9,7 @@ import { useNavigate } from "react-router";
 import type { PelangganToko, Tagihan } from "../data/jenis.ts";
 import { rupiah, tanggalTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
-import { type HasilTulis, useNiat } from "../komponen/niat.ts";
+import { type HasilTulis, sebutTokoNiat, useNiat } from "../komponen/niat.ts";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
@@ -17,7 +17,7 @@ type DataBayar = { pembayaran: { id: string; sisa_sesudah: number }; kwitansi?: 
 const NAMA = "bayar";
 
 export function Tempo() {
-  const { adapter, tokoAktif, perangkat, aturCetakan } = useApp();
+  const { adapter, saya, tokoAktif, perangkat, aturCetakan } = useApp();
   const baca = useBaca();
   const navigate = useNavigate();
   const toko = tokoAktif?.toko ?? null;
@@ -139,7 +139,7 @@ export function Tempo() {
         {beku ? (
           <div className="mt-3">
             <PesanInfo warna="kuning">
-              <div className="mb-1 font-semibold">Pembayaran: {niat.tampilnya(NAMA) as string}</div>
+              <div className="mb-1 font-semibold">Pembayaran: {niat.tampilnya(NAMA) as string}{sebutTokoNiat(niat.tokoNiat(NAMA), toko.id, saya?.keanggotaan)}</div>
               {niat.sibuk
                 ? <div>Permintaan sebelumnya masih dikirim. Tunggu sebentar.</div>
                 : <div>Pengiriman belum pasti: tidak ada koneksi atau jawaban tidak sampai. Isian dikunci. Kirim ulang permintaan yang sama, atau periksa apakah pembayaran sudah tercatat.</div>}
