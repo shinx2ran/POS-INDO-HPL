@@ -15,7 +15,7 @@ RETURNS TABLE (tabel text, kebijakan text, kolom text)
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT * FROM (VALUES
     -- ubah (18): only inside a routine, and only the listed columns
-    ('toko', 'ubah', 'nama,nama_nota,npwp,alamat,telepon,rekening_bank,awalan_nota,mulai_jual,modal_awal_default,batas_persetujuan_senior,batas_kas_keluar_bebas,batas_diskon_bebas,batas_diskon_bebas_persen,batas_ongkir_bebas,ongkir_cepat,stok_minus,salinan_cetak,kunci_layar_menit,bayar_campur_boleh,transfer_aktif,tempo_aktif,laporan_pemilik_saja,pembelian_oleh_senior,aktif,diubah_pada,diubah_oleh'),
+    ('toko', 'ubah', 'nama,nama_nota,npwp,alamat,telepon,rekening_bank,merek_cetak,pesan_nota,awalan_nota,mulai_jual,modal_awal_default,batas_persetujuan_senior,batas_kas_keluar_bebas,batas_diskon_bebas,batas_diskon_bebas_persen,batas_ongkir_bebas,ongkir_cepat,stok_minus,salinan_cetak,kunci_layar_menit,bayar_campur_boleh,transfer_aktif,tempo_aktif,laporan_pemilik_saja,pembelian_oleh_senior,aktif,diubah_pada,diubah_oleh'),
     ('pengguna', 'ubah', 'nama,aktif,diubah_pada'),
     ('keanggotaan_toko', 'ubah', 'peran,aktif,diubah_pada,diubah_oleh'),
     ('rahasia_pengguna', 'ubah', 'pin_hash,salah_berturut,terkunci_sampai,diubah_pada'),

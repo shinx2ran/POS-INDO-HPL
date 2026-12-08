@@ -48,7 +48,7 @@ const UBAH: [string, Baris, Baris, string][] = [
 // The "Mutable" lists of spec 2.3 (rev 3.4), typed here from the spec text, not from 0030: _daftar_penjaga()
 // must give exactly these (2.5), so a column wrongly added to or dropped from a list fails here.
 const MUTABLE: Record<string, string[]> = {
-  toko: ["nama", "nama_nota", "npwp", "alamat", "telepon", "rekening_bank", "awalan_nota", "mulai_jual", "modal_awal_default",
+  toko: ["nama", "nama_nota", "npwp", "alamat", "telepon", "rekening_bank", "merek_cetak", "pesan_nota", "awalan_nota", "mulai_jual", "modal_awal_default",
     "batas_persetujuan_senior", "batas_kas_keluar_bebas", "batas_diskon_bebas", "batas_diskon_bebas_persen",
     "batas_ongkir_bebas", "ongkir_cepat", "stok_minus", "salinan_cetak", "kunci_layar_menit", "bayar_campur_boleh",
     "transfer_aktif", "tempo_aktif", "laporan_pemilik_saja", "pembelian_oleh_senior", "aktif", "diubah_pada", "diubah_oleh"],

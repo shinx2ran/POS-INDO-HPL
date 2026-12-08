@@ -31,6 +31,12 @@ export const KASUS: Kasus[] = [
   k("T1", "alamat", { alamat: PANJANG(251) }),
   k("T1", "telepon", { telepon: PANJANG(41) }),
   k("T1", "rekening_bank", { rekening_bank: PANJANG(201) }),
+  k("T1", "merek_cetak", { merek_cetak: PANJANG(31) }),
+  k("T1", "merek_cetak", { merek_cetak: "Contoh\nHPL" }),
+  k("T1", "merek_cetak", { merek_cetak: "Contoh\rHPL" }),
+  k("T1", "pesan_nota", { pesan_nota: PANJANG(301) }),
+  k("T1", "pesan_nota", { pesan_nota: "1\n2\n3\n4\n5\n6" }),
+  k("T1", "pesan_nota", { pesan_nota: "Baris satu\r\nBaris dua" }),
   k("T1", "awalan_nota", { awalan_nota: "C" }),
   k("T1", "modal_awal_default", { modal_awal_default: 100000001 }),
   k("T1", "batas_persetujuan_senior", { batas_persetujuan_senior: -1 }),
@@ -675,10 +681,12 @@ describe("coverage", () => {
 describe("each limit itself is accepted", () => {
   const P = PANJANG;
   const batas: [string, Baris, boolean?][] = [
-    ["T1", { nama: P(100), nama_nota: P(100), alamat: P(250), telepon: P(40), rekening_bank: P(200), npwp: "0123456789012345",
+    ["T1", { nama: P(100), nama_nota: P(100), alamat: P(250), telepon: P(40), rekening_bank: P(200), merek_cetak: P(30), npwp: "0123456789012345",
       modal_awal_default: 100000000, batas_persetujuan_senior: 9000000000000, batas_kas_keluar_bebas: 9000000000000,
       batas_diskon_bebas: 9000000000000, batas_diskon_bebas_persen: 100, batas_ongkir_bebas: 100000000, ongkir_cepat: 100000000,
       salinan_cetak: 5, kunci_layar_menit: 60 }, true],
+    // rev 3.13: 300 characters in 5 lines (4 line feeds included) is the limit itself
+    ["T1", { pesan_nota: `${P(59)}\n${P(59)}\n${P(59)}\n${P(59)}\n${P(60)}` }, true],
     ["T1", { nama: "x", nama_nota: "x", modal_awal_default: 0, batas_persetujuan_senior: 0, batas_kas_keluar_bebas: 0,
       batas_diskon_bebas: 0, batas_diskon_bebas_persen: 0, batas_ongkir_bebas: 0, ongkir_cepat: 0, salinan_cetak: 1,
       kunci_layar_menit: 1 }, true],

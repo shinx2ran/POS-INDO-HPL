@@ -48,6 +48,12 @@ BEGIN
   IF char_length(NEW.alamat) > 250 THEN RAISE EXCEPTION 'ATURAN:toko:alamat' USING ERRCODE = 'PT422'; END IF;
   IF char_length(NEW.telepon) > 40 THEN RAISE EXCEPTION 'ATURAN:toko:telepon' USING ERRCODE = 'PT422'; END IF;
   IF char_length(NEW.rekening_bank) > 200 THEN RAISE EXCEPTION 'ATURAN:toko:rekening_bank' USING ERRCODE = 'PT422'; END IF;
+  -- rev 3.13 (2.3.1): the printed brand is one line of at most 30; the nota message at most 300 in at most 5 lines
+  -- (lines joined by a bare line feed, as simpan_toko stores them)
+  IF char_length(NEW.merek_cetak) > 30 OR NEW.merek_cetak ~ '[\r\n]' THEN RAISE EXCEPTION 'ATURAN:toko:merek_cetak' USING ERRCODE = 'PT422'; END IF;
+  IF char_length(NEW.pesan_nota) > 300 OR NEW.pesan_nota ~ '\r' OR cardinality(string_to_array(NEW.pesan_nota, E'\n')) > 5 THEN
+    RAISE EXCEPTION 'ATURAN:toko:pesan_nota' USING ERRCODE = 'PT422';
+  END IF;
   IF NEW.awalan_nota !~ '^[A-Z0-9]{2,5}$' THEN RAISE EXCEPTION 'ATURAN:toko:awalan_nota' USING ERRCODE = 'PT422'; END IF;
   IF NEW.modal_awal_default NOT BETWEEN 0 AND 100000000 THEN RAISE EXCEPTION 'ATURAN:toko:modal_awal_default' USING ERRCODE = 'PT422'; END IF;
   IF NEW.batas_persetujuan_senior NOT BETWEEN 0 AND 9000000000000 THEN RAISE EXCEPTION 'ATURAN:toko:batas_persetujuan_senior' USING ERRCODE = 'PT422'; END IF;

@@ -131,6 +131,31 @@ BEGIN
   END IF;
 END $$;
 
+-- [rev 3.13] Printed text the owner types (toko.merek_cetak, toko.pesan_nota): split at any line break
+-- (CR LF, CR, LF), each line trimmed of spaces and tabs, empty lines dropped, the rest joined by a bare LF;
+-- NULL when nothing is left. packages/kontrak rapikanTeksCetak is the same rule (kontrak.test.ts compares).
+CREATE OR REPLACE FUNCTION _rapikan_teks_cetak(p text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT nullif(string_agg(b.t, E'\n' ORDER BY b.n), '')
+    FROM (SELECT btrim(x.t, E' \t') AS t, x.n
+            FROM regexp_split_to_table(p, E'\r\n|\r|\n') WITH ORDINALITY AS x(t, n)) b
+   WHERE b.t <> ''
+$$;
+
+-- [rev 3.13] A printed-text field of simpan_toko: a JSON string or null, tidied by _rapikan_teks_cetak; more
+-- than p_baris lines or more than p_maks characters (line feeds counted) is MUATAN_TIDAK_VALID {kolom}.
+CREATE OR REPLACE FUNCTION _m_teks_cetak(o jsonb, k text, p_maks int, p_baris int) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE v_j text := _m_jenis(o, k); v_t text;
+BEGIN
+  IF v_j IS NOT NULL AND v_j <> 'string' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', k)); END IF;
+  v_t := _rapikan_teks_cetak(o ->> k);
+  IF char_length(v_t) > p_maks OR cardinality(string_to_array(v_t, E'\n')) > p_baris THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', k));
+  END IF;
+  RETURN v_t;
+END $$;
+
 -- Pengaturan: simpan_toko (P, D) -----------------------------------------------------------------------
 -- Payload {versi, <toko fields of 2.3.1 except kode>}, each optional (absent keeps the stored value).
 -- [Builder decisions] kode and aktif are not taken: kode is immutable, and a store switched off answers
@@ -157,6 +182,9 @@ BEGIN
   IF m ? 'alamat' THEN v_baru.alamat := _m_teks(m, 'alamat', false, 'alamat', 250); END IF;
   IF m ? 'telepon' THEN v_baru.telepon := _m_teks(m, 'telepon', false, 'telepon', 40); END IF;
   IF m ? 'rekening_bank' THEN v_baru.rekening_bank := _m_teks(m, 'rekening_bank', false, 'rekening_bank', 200); END IF;
+  -- [rev 3.13] the brand above the store name (one line, <= 30) and the nota's own message (<= 300, <= 5 lines)
+  IF m ? 'merek_cetak' THEN v_baru.merek_cetak := _m_teks_cetak(m, 'merek_cetak', 30, 1); END IF;
+  IF m ? 'pesan_nota' THEN v_baru.pesan_nota := _m_teks_cetak(m, 'pesan_nota', 300, 5); END IF;
   IF m ? 'awalan_nota' THEN
     v_baru.awalan_nota := _m_teks(m, 'awalan_nota', true, 'awalan_nota', 5);
     IF v_baru.awalan_nota !~ '^[A-Z0-9]{2,5}$' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'awalan_nota')); END IF;
@@ -196,7 +224,8 @@ BEGIN
 
   IF to_jsonb(v_baru) IS DISTINCT FROM to_jsonb(v_lama) THEN
     UPDATE toko SET nama = v_baru.nama, nama_nota = v_baru.nama_nota, npwp = v_baru.npwp, alamat = v_baru.alamat,
-        telepon = v_baru.telepon, rekening_bank = v_baru.rekening_bank, awalan_nota = v_baru.awalan_nota,
+        telepon = v_baru.telepon, rekening_bank = v_baru.rekening_bank, merek_cetak = v_baru.merek_cetak,
+        pesan_nota = v_baru.pesan_nota, awalan_nota = v_baru.awalan_nota,
         mulai_jual = v_baru.mulai_jual, modal_awal_default = v_baru.modal_awal_default,
         batas_persetujuan_senior = v_baru.batas_persetujuan_senior, batas_kas_keluar_bebas = v_baru.batas_kas_keluar_bebas,
         batas_diskon_bebas = v_baru.batas_diskon_bebas, batas_diskon_bebas_persen = v_baru.batas_diskon_bebas_persen,

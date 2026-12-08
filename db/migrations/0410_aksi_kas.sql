@@ -295,9 +295,10 @@ LANGUAGE sql STABLE AS $$
     'pembeli_nama', coalesce(n.pembeli_nama, (SELECT p.nama FROM pelanggan p WHERE p.id = a.pelanggan_id)),
     'toko', CASE WHEN n.id IS NOT NULL
                  THEN jsonb_build_object('nama_nota', n.toko_nama_nota, 'alamat', n.toko_alamat, 'npwp', n.toko_npwp,
-                                         'telepon', n.toko_telepon, 'rekening_bank', n.toko_rekening_bank)
+                                         'telepon', n.toko_telepon, 'rekening_bank', n.toko_rekening_bank, 'merek', n.toko_merek)
                  ELSE (SELECT jsonb_build_object('nama_nota', t.nama_nota, 'alamat', t.alamat, 'npwp', t.npwp,
-                                                 'telepon', t.telepon, 'rekening_bank', t.rekening_bank) FROM toko t WHERE t.id = b.toko_id) END,
+                                                 'telepon', t.telepon, 'rekening_bank', t.rekening_bank, 'merek', t.merek_cetak)
+                         FROM toko t WHERE t.id = b.toko_id) END,
     'tagihan', q.tagihan, 'sisa_sebelum', q.tagihan - q.dibayar_sebelum, 'sisa_sesudah', q.tagihan - q.dibayar_sebelum - b.jumlah)
     FROM pembayaran b
     LEFT JOIN nota n ON n.id = b.nota_id
