@@ -1,27 +1,34 @@
 // Bayar tempo: a later payment of a tempo nota (or an opening receivable) by cash or transfer, with a
-// kwitansi. Only the store in the top bar: its customers, its receivables, its drawer.
+// kwitansi. Only the store in the top bar: its customers, its receivables, its drawer. The screen is keyed by store (a switch
+// reopens it empty), and the top bar does not allow a switch while a payment is frozen or on its way (komponen/niat.ts).
 // One request key per payment (useNiat): kept after a refusal (the form may be edited and sent again), ended at ok. When the
 // outcome is unknown the payment is FROZEN with its key: the amount, the bill, the method and the customer cannot change what
 // is sent; only "Kirim ulang" (the same request) or "Periksa" (what the database stored under the key) is possible.
 import type { Jawaban, Kwitansi } from "@pos/kontrak";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import type { PelangganToko, Tagihan } from "../data/jenis.ts";
 import { rupiah, tanggalTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
-import { type HasilTulis, sebutTokoNiat, useNiat } from "../komponen/niat.ts";
+import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
 type DataBayar = { pembayaran: { id: string; sisa_sesudah: number }; kwitansi?: Kwitansi };
 const NAMA = "bayar";
 
+/** Keyed by store: a switch reopens the screen empty, so no customer, bill, amount, method or reference of the other store stays. */
 export function Tempo() {
-  const { adapter, saya, tokoAktif, perangkat, aturCetakan } = useApp();
+  const { tokoAktif } = useApp();
+  if (!tokoAktif) return null;
+  return <TempoToko key={tokoAktif.toko.id} toko={tokoAktif.toko} />;
+}
+
+function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
+  const { adapter, perangkat, aturCetakan } = useApp();
   const baca = useBaca();
   const navigate = useNavigate();
-  const toko = tokoAktif?.toko ?? null;
-  const niat = useNiat(toko?.id ?? "");
+  const niat = useNiat(toko.id);
   const [cari, setCari] = useState("");
   const [daftar, setDaftar] = useState<PelangganToko[]>([]);
   const [pelanggan, setPelanggan] = useState<PelangganToko | null>(null);
@@ -34,58 +41,29 @@ export function Tempo() {
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
 
-  // The store shown now: an answer asked for another store is dropped when it lands.
-  const tokoKini = useRef(toko?.id ?? null);
-  const kosongkanPilihan = () => {
-    setPelanggan(null);
-    setTagihan(null);
-    setPilih(null);
-    setJumlah(0);
-    setDiterima(0);
-  };
-  // A switch leaves no customer, bill or amount of the other store on screen. A frozen payment keeps its form (it belongs to
-  // the store it was made in; its banner names that store) and is cleared when it ends.
   useEffect(() => {
-    tokoKini.current = toko?.id ?? null;
-    setDaftar([]);
-    if (niat.tidakPasti(NAMA)) return;
-    kosongkanPilihan();
-    setPesan(null);
-    setTolak(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [toko?.id]);
-
-  useEffect(() => {
-    if (!toko) return;
     const t = setTimeout(() => {
-      void baca(() => adapter.daftarPelanggan(toko.id, cari, 20, 0)).then((h) => h.ok && tokoKini.current === toko.id && setDaftar(h.nilai.filter((p) => p.tempoAktif || p.saldoTempo > 0)));
+      void baca(() => adapter.daftarPelanggan(toko.id, cari, 20, 0)).then((h) => h.ok && setDaftar(h.nilai.filter((p) => p.tempoAktif || p.saldoTempo > 0)));
     }, 150);
     return () => clearTimeout(t);
   }, [adapter, baca, toko, cari]);
 
   const bukaPelanggan = async (p: PelangganToko) => {
-    if (!toko) return;
     setPelanggan(p);
     setPilih(null);
     const h = await baca(() => adapter.tagihanPelanggan(toko.id, p.pelangganId));
-    if (tokoKini.current !== toko.id) return;
     if (h.ok) setTagihan(h.nilai);
     else setPesan(h.pesan);
   };
 
   /** The payment is done (the answer is ok, from the send or from Periksa): its key ends here. */
   const selesai = (jawaban: Jawaban<DataBayar>) => {
-    // read before the intent ends; the store shown now is the ref (this closure may be older than a switch)
-    const tokoNiat = niat.tokoNiat(NAMA);
-    const tokoSebut = sebutTokoNiat(tokoNiat, tokoKini.current, saya?.keanggotaan);
     niat.selesai(NAMA);
-    // a payment of the other store is done: its customer and bill do not stay under this store
-    if (tokoNiat !== tokoKini.current) kosongkanPilihan();
     // [rev 3.7] the kwitansi is the answer's own (the database's snapshot, time and number), printed through
     // kontrak's kwitansiUntukCetak like every reprint from the print list (1.6)
     const d = jawaban.data;
     if (!d) return;
-    if (!d.kwitansi) return setPesan(`Pembayaran tersimpan, sisa ${rupiah(d.pembayaran.sisa_sesudah)}${tokoSebut}`);
+    if (!d.kwitansi) return setPesan(`Pembayaran tersimpan, sisa ${rupiah(d.pembayaran.sisa_sesudah)}`);
     aturCetakan({ jenis: "kwitansi", kwitansi: d.kwitansi, salinan: 1, kembaliKe: "/tempo" });
     navigate("/cetak");
   };
@@ -98,7 +76,7 @@ export function Tempo() {
   };
 
   const bayar = async () => {
-    if (!toko || !pilih) return;
+    if (!pilih) return;
     setTolak(null);
     setPesan(null);
     if (jumlah <= 0 || jumlah > pilih.sisa) return setPesan(`Jumlah 1 sampai ${rupiah(pilih.sisa)}`);
@@ -134,7 +112,6 @@ export function Tempo() {
   const beku = niat.tidakPasti(NAMA);
   const kunciForm = beku || niat.sibuk;
 
-  if (!toko) return null;
   return (
     <div className="grid max-w-5xl gap-4 md:grid-cols-2">
       <section className="rounded bg-white p-3">
@@ -166,7 +143,7 @@ export function Tempo() {
         {beku ? (
           <div className="mt-3">
             <PesanInfo warna="kuning">
-              <div className="mb-1 font-semibold">Pembayaran: {niat.tampilnya(NAMA) as string}{sebutTokoNiat(niat.tokoNiat(NAMA), toko.id, saya?.keanggotaan)}</div>
+              <div className="mb-1 font-semibold">Pembayaran: {niat.tampilnya(NAMA) as string}</div>
               {niat.sibuk
                 ? <div>Permintaan sebelumnya masih dikirim. Tunggu sebentar.</div>
                 : <div>Pengiriman belum pasti: tidak ada koneksi atau jawaban tidak sampai. Isian dikunci. Kirim ulang permintaan yang sama, atau periksa apakah pembayaran sudah tercatat.</div>}

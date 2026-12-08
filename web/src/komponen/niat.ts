@@ -17,6 +17,10 @@
 // kept under the same storage key as a FINISHED result ({kunci, jawaban, tampil, selesai: true}) instead of being
 // deleted. It never comes back as a frozen intent: a screen opened later reads it with `hasilTertunda`, shows it, and
 // drops it with `buangHasilTertunda`. While the screen is mounted nothing changes (the copy is deleted at ok).
+// [rev 3.13 review] The store in the top bar cannot be switched while an intent is open: every mounted instance of this
+// hook that holds a frozen intent (outcome unknown) or has a send or check on its way is listed at module level, and
+// `useAdaNiatTerbuka` tells the top bar (it disables the store select). A switch with nothing open remounts the money
+// screens (keyed by store), so nothing of the other store survives. The intent's own `toko` stays as a safeguard.
 import type { Aksi, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { kunciBaru } from "../data/kirim.ts";
@@ -66,11 +70,20 @@ function ubahDikirim(kunci: string, selisih: 1 | -1) {
   for (const f of [...pendengarDikirim]) f();
 }
 
-/** The " (toko <name>)" to add to a frozen intent's banner when it belongs to another store than the one shown now; "" otherwise. */
-export function sebutTokoNiat(tokoNiat: string | null, tokoKini: string | null, anggota: readonly { toko: { id: string; nama: string } }[] | undefined): string {
-  if (!tokoNiat || tokoNiat === tokoKini) return "";
-  const nama = anggota?.find((k) => k.toko.id === tokoNiat)?.toko.nama;
-  return ` (toko ${nama ?? tokoNiat})`;
+/** The mounted instances of `useNiat` that hold a frozen intent or have a send or check on its way: while there is one, the store cannot be switched. */
+const terbuka = new Set<object>();
+const pendengarTerbuka = new Set<() => void>();
+const langgananTerbuka = (f: () => void) => { pendengarTerbuka.add(f); return () => { pendengarTerbuka.delete(f); }; };
+function ubahTerbuka(id: object, buka: boolean) {
+  if (terbuka.has(id) === buka) return;
+  if (buka) terbuka.add(id); else terbuka.delete(id);
+  for (const f of [...pendengarTerbuka]) f();
+}
+/** Whether any mounted screen has an intent whose outcome is unknown or a send or check on its way (read at the moment of a store switch). */
+export const adaNiatTerbuka = (): boolean => terbuka.size > 0;
+/** The same, for rendering: the top bar disables the store select while it is true. */
+export function useAdaNiatTerbuka(): boolean {
+  return useSyncExternalStore(langgananTerbuka, adaNiatTerbuka);
 }
 
 const adaStorage = () => typeof sessionStorage !== "undefined";
@@ -151,10 +164,18 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
   const terbang = useRef(false);
   // whether this instance is still on screen: an ok answer that lands after it was left is kept for the next one
   const terpasang = useRef(true);
+  const [idInstans] = useState(() => ({}));
+  /** Tell the module-level list whether this instance has something open (a frozen intent, or a send or check on its way). */
+  const sinkron = useCallback(() => {
+    let buka = terpasang.current && terbang.current;
+    if (terpasang.current) for (const n of peta.current!.values()) if (n.tidakPasti) buka = true;
+    ubahTerbuka(idInstans, buka);
+  }, [idInstans]);
   useEffect(() => {
     terpasang.current = true;
-    return () => { terpasang.current = false; };
-  }, []);
+    sinkron();   // an intent restored frozen from sessionStorage is open from the start
+    return () => { terpasang.current = false; ubahTerbuka(idInstans, false); };
+  }, [idInstans, sinkron]);
   const [sibukJaga, setSibuk] = useState(false);
   // the sends of this tab that carry one of this screen's keys (also those of a screen that was left)
   useSyncExternalStore(langgananDikirim, versiDikirimKini);
@@ -190,15 +211,17 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
   const jaga = useCallback(async <T,>(f: () => Promise<T>): Promise<T | "sibuk"> => {
     if (terbang.current) return "sibuk";
     terbang.current = true;
+    sinkron();
     setSibuk(true);
     try {
       return await f();
     } finally {
       terbang.current = false;
+      sinkron();
       setSibuk(false);
       segarkan();
     }
-  }, [segarkan]);
+  }, [segarkan, sinkron]);
 
   const ambil = useCallback((nama: string, muatan: M, tampil?: unknown) => {
     const ada = peta.current!.get(nama);
@@ -218,8 +241,9 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
   const tandai = useCallback((nama: string, tidakPasti: boolean) => {
     const n = peta.current!.get(nama);
     if (n) n.tidakPasti = tidakPasti;
+    sinkron();
     segarkan();
-  }, [segarkan]);
+  }, [segarkan, sinkron]);
 
   const kirimNiat = useCallback(async <T,>(nama: string, aksi: Aksi): Promise<HasilTulis<T>> => {
     const n = peta.current!.get(nama);
@@ -240,11 +264,13 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
       // the key is already used by another payload: an earlier try of this intent may have arrived, so this is not
       // a refusal that wrote nothing. Frozen, the copy kept: Periksa settles it
       n.tidakPasti = true;
+      sinkron();
       segarkan();
       return { jenis: "periksa" };
     }
     if (h.jenis === "jawaban") {
       n.tidakPasti = false;
+      sinkron();
       if (h.jawaban.ok && simpan && !terpasang.current) {
         // decision 281: no screen of this instance is there to show the ok answer: keep it as a finished result
         const k = kunciSimpan(nama);
@@ -272,9 +298,10 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     // every other end leaves the outcome unknown: an earlier try may have arrived before the sign-in was asked for
     // again, so the intent stays frozen with its copy; the screen may also tell the user to sign in again
     n.tidakPasti = true;
+    sinkron();
     segarkan();
     return h.jenis === "periksa" ? { jenis: "periksa" } : { jenis: "masuk_ulang" };
-  }, [jaga, kirim, hapusSimpan, simpan, kunciSimpan]);
+  }, [jaga, kirim, hapusSimpan, simpan, kunciSimpan, sinkron, segarkan]);
 
   const tulis = useCallback(async <T,>(nama: string, aksi: Aksi, muatan: M, tampil?: unknown): Promise<HasilTulis<T>> => {
     ambil(nama, muatan, tampil);
@@ -300,8 +327,9 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     peta.current!.delete(nama);
     // a left screen's own end must not erase the finished result kept for the next one
     hapusSimpan(nama, n?.kunci, !terpasang.current);
+    sinkron();
     segarkan();
-  }, [segarkan, hapusSimpan]);
+  }, [segarkan, hapusSimpan, sinkron]);
 
   const hasilTertunda = useCallback((nama: string): { jawaban: unknown; tampil: unknown } | null => {
     const k = kunciSimpan(nama);

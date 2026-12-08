@@ -1,16 +1,17 @@
 // Kas harian (cash drawer): open the day's session with the opening float, record cash in and out,
 // deposit to the bank, close with the counted cash and print the closing summary. The drawer belongs
-// to the store in the top bar only: nothing here can touch the other store's cash.
+// to the store in the top bar only: nothing here can touch the other store's cash. The screen is keyed by store (a switch
+// reopens it empty), and the top bar does not allow a switch while an entry is frozen or on its way (komponen/niat.ts).
 // One request key per entry (useNiat): kept after a refusal (the form may be edited and sent again, also with the approval
 // the database asked for), ended at ok. When the outcome is unknown the entry is FROZEN with its key: the form cannot be
-// edited, closed or switched; only "Kirim ulang" (the same request) or "Periksa" (what the database stored) is possible.
+// edited or closed; only "Kirim ulang" (the same request) or "Periksa" (what the database stored) is possible.
 import type { Aksi, Jawaban } from "@pos/kontrak";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import type { KeadaanLaci } from "../data/jenis.ts";
 import { rupiah, waktuTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
-import { type HasilTulis, sebutTokoNiat, useNiat } from "../komponen/niat.ts";
+import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -26,12 +27,18 @@ const NAMA_NIAT: readonly Nama[] = ["buka", "masuk", "keluar", "setor", "tutup"]
 const BERHASIL: Record<Nama, string> = { buka: "Laci dibuka", masuk: "Kas masuk dicatat", keluar: "Kas keluar dicatat", setor: "Setor bank dicatat", tutup: "Sesi kas ditutup" };
 const SEBUTAN: Record<Nama, string> = { buka: "pembukaan laci", masuk: "kas masuk", keluar: "kas keluar", setor: "setoran bank", tutup: "penutupan laci" };
 
+/** Keyed by store: a switch reopens the screen empty, so nothing of the other store's drawer, form or approval dialog stays. */
 export function KasHarian() {
-  const { adapter, saya, tokoAktif, perangkat, aturCetakan } = useApp();
+  const { tokoAktif } = useApp();
+  if (!tokoAktif) return null;
+  return <KasHarianToko key={tokoAktif.toko.id} toko={tokoAktif.toko.id} />;
+}
+
+function KasHarianToko({ toko }: { toko: string }) {
+  const { adapter, perangkat, aturCetakan } = useApp();
   const baca = useBaca();
   const navigate = useNavigate();
-  const toko = tokoAktif?.toko.id ?? null;
-  const niat = useNiat(toko ?? "");
+  const niat = useNiat(toko);
   const [laci, setLaci] = useState<KeadaanLaci | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
@@ -42,25 +49,8 @@ export function KasHarian() {
   const [referensi, setReferensi] = useState("");
   const [minta, setMinta] = useState(false);
 
-  // The store shown now: an answer asked for another store is dropped when it lands (loads may arrive out of order).
-  const tokoKini = useRef(toko);
-  // A switch leaves nothing of the other store on screen: its drawer, the open form, the approval dialog and the last
-  // message go. A frozen entry keeps its form (it belongs to the store it was made in; its banner names that store).
-  useEffect(() => {
-    tokoKini.current = toko;
-    setLaci(null);
-    setMinta(false);
-    if (NAMA_NIAT.some((n) => niat.tidakPasti(n))) return;
-    setForm(null);
-    setPesan(null);
-    setTolak(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [toko]);
-
   const muat = useCallback(async () => {
-    if (!toko) return;
     const h = await baca(() => adapter.sesiKasAktif(toko));
-    if (tokoKini.current !== toko) return;
     if (h.ok) setLaci(h.nilai);
     else setPesan(h.pesan);
   }, [adapter, baca, toko]);
@@ -82,10 +72,8 @@ export function KasHarian() {
   /** The entry is done (the answer is ok, from the send or from Periksa): its key ends here. */
   const selesai = (nama: Nama, jawaban: Jawaban) => {
     const tampil = niat.tampilnya(nama) as { tanggal?: string } | undefined;
-    // read before the intent ends; the store shown now is the ref (this closure may be older than a switch)
-    const tokoSebut = sebutTokoNiat(niat.tokoNiat(nama), tokoKini.current, saya?.keanggotaan);
     niat.selesai(nama);
-    setPesan(BERHASIL[nama] + tokoSebut);
+    setPesan(BERHASIL[nama]);
     setForm(null);
     void muat();
     if (nama === "tutup" && jawaban.data) {
@@ -102,7 +90,6 @@ export function KasHarian() {
   };
 
   const kirimLaci = async (nama: Nama, aksi: Aksi, muatan: Record<string, unknown>, tampil: Record<string, unknown>) => {
-    if (!toko) return null;
     setTolak(null);
     setPesan(null);
     const h = await niat.tulis<Record<string, unknown>>(nama, aksi, { versi: 1, ...muatan }, tampil);
@@ -147,7 +134,6 @@ export function KasHarian() {
     }, { label: `Penutupan laci, uang dihitung ${rupiah(jumlah)}`, tanggal: laci.sesi.tanggal });
   };
 
-  if (!toko) return null;
   const s = laci?.sesi ?? null;
   return (
     <div className="max-w-3xl">
@@ -157,7 +143,7 @@ export function KasHarian() {
       {beku ? (
         <div className="mt-2">
           <PesanInfo warna="kuning">
-            <div className="mb-1 font-semibold">{(niat.tampilnya(beku) as { label?: string } | undefined)?.label}{sebutTokoNiat(niat.tokoNiat(beku), toko, saya?.keanggotaan)}</div>
+            <div className="mb-1 font-semibold">{(niat.tampilnya(beku) as { label?: string } | undefined)?.label}</div>
             {niat.sibuk
               ? <div>Permintaan sebelumnya masih dikirim. Tunggu sebentar.</div>
               : <div>Pengiriman belum pasti: tidak ada koneksi atau jawaban tidak sampai. Isian dikunci. Kirim ulang permintaan yang sama, atau periksa apakah {SEBUTAN[beku]} sudah tercatat.</div>}

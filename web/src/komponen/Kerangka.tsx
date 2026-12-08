@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { NavLink, Outlet } from "react-router";
 import { useApp } from "../konteks.tsx";
+import { adaNiatTerbuka, useAdaNiatTerbuka } from "./niat.ts";
 import { KunciLayar } from "./KunciLayar.tsx";
 import { BannerKoneksi } from "./umum.tsx";
 
@@ -66,16 +67,24 @@ const MENU: { ke: string; teks: string; peran?: string[]; pembelian?: boolean; l
   { ke: "/galat", teks: "Galat", peran: ["pemilik"] },
 ];
 
+/** Shown beside the store select, and as its title, while a request of a screen is unknown or on its way. */
+const CATATAN_TOKO = "Selesaikan pengiriman yang belum pasti dulu";
+
 export function Kerangka() {
   const { saya, tokoAktif, pilihToko, adapter } = useApp();
+  // the store cannot be switched while a request is frozen or on its way (komponen/niat.ts): nothing of one store may end in the other
+  const tokoTerkunci = useAdaNiatTerbuka();
   const anggota = saya?.keanggotaan.filter((k) => k.toko.aktif) ?? [];
   return (
     <div className="flex min-h-screen flex-col bg-slate-100">
       <BannerKoneksi />
       <header className="jangan-cetak flex flex-wrap items-center gap-2 bg-blue-900 px-3 py-2 text-white">
-        <select aria-label="Toko" className="rounded bg-blue-800 px-2 py-1 font-semibold" value={tokoAktif?.toko.id ?? ""} onChange={(e) => pilihToko(e.target.value)}>
+        <select aria-label="Toko" className="rounded bg-blue-800 px-2 py-1 font-semibold disabled:opacity-60" value={tokoAktif?.toko.id ?? ""}
+          disabled={tokoTerkunci} title={tokoTerkunci ? CATATAN_TOKO : undefined} aria-describedby={tokoTerkunci ? "catatan-toko" : undefined}
+          onChange={(e) => { if (!adaNiatTerbuka()) pilihToko(e.target.value); }}>
           {anggota.map((k) => <option key={k.toko.id} value={k.toko.id}>{k.toko.nama}</option>)}
         </select>
+        {tokoTerkunci ? <span id="catatan-toko" role="status" className="text-xs text-yellow-200">{CATATAN_TOKO}</span> : null}
         <nav className="flex flex-wrap gap-1">
           {MENU.filter((m) => (!m.peran || m.peran.includes(tokoAktif?.peran ?? "")) && (!m.pembelian || bolehPembelian(tokoAktif)) && (!m.laporan || bolehAdaLaporan(tokoAktif))).map((m) => (
             <NavLink key={m.ke} to={m.ke} className={({ isActive }) => `rounded px-2 py-1 text-sm ${isActive ? "bg-white text-blue-900" : "hover:bg-blue-800"}`}>{m.teks}</NavLink>
