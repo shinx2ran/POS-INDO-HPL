@@ -101,7 +101,7 @@ export const peta = {
     supplierNama: t(r.supplierNama), nomorNota: t(r.nomorNota), tanggalNota: t(r.tanggalNota), tanggalTerima: t(r.tanggalTerima), tanggal: t(r.tanggal),
     caraBayar: t(r.caraBayar), jatuhTempo: s(r.jatuhTempo), hargaJual: big(r.hargaJual), dppNilaiLain: big(r.dppNilaiLain), ppn: big(r.ppn),
     pembulatanPajak: big(r.pembulatanPajak), total: big(r.total), dasarBiaya: big(r.dasarBiaya), ongkir: big(r.ongkir), pembulatanNilai: big(r.pembulatanNilai),
-    ppnDapatDikreditkan: b(r.ppnDapatDikreditkan), fakturDapatDikreditkan: bB(r.fakturDapatDikreditkan), sisaUtang: bigN(r.sisaUtang),
+    ppnDapatDikreditkan: b(r.ppnDapatDikreditkan), ppnFaktur: bigN(r.ppnFaktur), fakturDapatDikreditkan: bB(r.fakturDapatDikreditkan), sisaUtang: bigN(r.sisaUtang),
     membalikPembelianId: uN(r.membalikPembelianId), menggantiPembelianId: uN(r.menggantiPembelianId),
   }),
   pembelianBaris: (r: R): BarisPembelianBaris => ({
@@ -116,7 +116,7 @@ export const peta = {
     ...keadaanPpn(r), pembagianOngkirId: u(r.pembagianOngkirId), jenis: t(r.jenis), status: t(r.status), supplierId: u(r.supplierId), supplierNama: t(r.supplierNama),
     nomorTagihan: t(r.nomorTagihan), tanggalTagihan: t(r.tanggalTagihan), tanggal: t(r.tanggal), caraBayar: t(r.caraBayar), jatuhTempo: s(r.jatuhTempo),
     jumlah: big(r.jumlah), ppnTertera: big(r.ppnTertera), ppnDikreditkan: b(r.ppnDikreditkan), nilaiDibagi: big(r.nilaiDibagi), metode: t(r.metode),
-    pembulatanNilai: big(r.pembulatanNilai), fakturDapatDikreditkan: bB(r.fakturDapatDikreditkan), sisaUtang: bigN(r.sisaUtang),
+    pembulatanNilai: big(r.pembulatanNilai), ppnFaktur: bigN(r.ppnFaktur), fakturDapatDikreditkan: bB(r.fakturDapatDikreditkan), sisaUtang: bigN(r.sisaUtang),
     membalikPembagianId: uN(r.membalikPembagianId), barisKe: Number(r.barisKe ?? 1), barisPembagianOngkirId: uN(r.barisPembagianOngkirId),
     barisPembelianId: uN(r.barisPembelianId), pembelianId: uN(r.pembelianId), nomorNota: s(r.nomorNota), noBaris: nN(r.noBaris), barangId: uN(r.barangId),
     kodeBarang: s(r.kodeBarang), namaBarang: s(r.namaBarang), qtyDasar: s(r.qtyDasar), bobot: s(r.bobot), bagian: big(r.bagian), ongkirSatuan: big(r.ongkirSatuan),

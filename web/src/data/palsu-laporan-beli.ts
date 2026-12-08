@@ -47,6 +47,11 @@ function keadaan(d: DataBeli, dok: { pembelian_id: string | null; pembagian_ongk
   };
 }
 
+/** the standing faktur's PPN, null without one */
+const faktur = (d: DataBeli, dok: { pembelian_id: string | null; pembagian_ongkir_id: string | null }): bigint | null => {
+  const p = d.beli.fakturBerlaku(dok)?.ppn;
+  return p === null || p === undefined ? null : big(p);
+};
 const supNama = (d: DataBeli, id: string) => d.beli.supplier.find((s) => s.id === id)?.nama ?? "";
 const dibalikBeli = (d: DataBeli, b: Beli) => b.jenis === "pembalikan" || d.beli.pembelian.some((r) => r.membalikId === b.id);
 const dibalikOngkir = (d: DataBeli, o: Ongkir) => o.jenis === "pembalikan" || d.beli.ongkir.some((r) => r.membalikId === o.id);
@@ -79,7 +84,7 @@ export function laporanPembelian(d: DataBeli, f: FilterPembelian): BarisPembelia
       supplierId: b.supplierId, supplierNama: supNama(d, b.supplierId), nomorNota: b.nomorNota, tanggalNota: b.tanggalNota, tanggalTerima: b.tanggalTerima, tanggal: b.tanggal,
       caraBayar: b.caraBayar, jatuhTempo: b.jatuhTempo, hargaJual: big(b.hargaJual), dppNilaiLain: 0n, ppn: big(b.ppn), pembulatanPajak: big(b.pembulatanPajak),
       total: big(b.total), dasarBiaya: big(b.dasarBiaya), ongkir: big(ongkir), pembulatanNilai: big(b.pembulatanNilai), ppnDapatDikreditkan: b.ppnDapatDikreditkan,
-      fakturDapatDikreditkan: d.beli.fakturBerlaku(dok)?.dapatDikreditkan ?? null, sisaUtang: b.jenis === "pembelian" ? big(d.beli.sisa(dok)) : null,
+      ppnFaktur: faktur(d, dok), fakturDapatDikreditkan: d.beli.fakturBerlaku(dok)?.dapatDikreditkan ?? null, sisaUtang: b.jenis === "pembelian" ? big(d.beli.sisa(dok)) : null,
       membalikPembelianId: b.membalikId, menggantiPembelianId: b.menggantiId,
     };
   });
@@ -125,7 +130,7 @@ export function laporanOngkir(d: DataBeli, f: FilterOngkir): BarisOngkir[] {
         ...keadaan(d, dok, o.ppnTertera, o.ppnDikreditkan, o.tanggalTagihan, balik), pembagianOngkirId: o.id, jenis: o.jenis, status: balik ? "dibalik" : "aktif", supplierId: o.supplierId,
         supplierNama: supNama(d, o.supplierId), nomorTagihan: o.nomorTagihan, tanggalTagihan: o.tanggalTagihan, tanggal: o.tanggal, caraBayar: o.caraBayar, jatuhTempo: o.jatuhTempo,
         jumlah: big(o.jumlah), ppnTertera: big(o.ppnTertera), ppnDikreditkan: o.ppnDikreditkan, nilaiDibagi: big(o.nilaiDibagi), metode: "nilai", pembulatanNilai: 0n,
-        fakturDapatDikreditkan: d.beli.fakturBerlaku(dok)?.dapatDikreditkan ?? null, sisaUtang: o.jenis === "ongkir" ? big(d.beli.sisa(dok)) : null, membalikPembagianId: o.membalikId,
+        ppnFaktur: faktur(d, dok), fakturDapatDikreditkan: d.beli.fakturBerlaku(dok)?.dapatDikreditkan ?? null, sisaUtang: o.jenis === "ongkir" ? big(d.beli.sisa(dok)) : null, membalikPembagianId: o.membalikId,
         barisKe: i + 1, barisPembagianOngkirId: x?.id ?? null, barisPembelianId: x?.barisPembelianId ?? null, pembelianId: bl?.b.id ?? null, nomorNota: bl?.b.nomorNota ?? null,
         noBaris: bl?.y.noBaris ?? null, barangId: bl?.y.barangId ?? null, kodeBarang: bl?.y.kodeBarang ?? null, namaBarang: bl?.y.namaBarang ?? null, qtyDasar: bl ? bl.y.qtyDasar : null,
         bobot: x?.bobot ?? null, bagian: big(tanda * (x?.bagian ?? 0)), ongkirSatuan: big(tanda * (x?.ongkirSatuan ?? 0)), pembulatanNilaiBaris: 0n, lapisanStokId: null,

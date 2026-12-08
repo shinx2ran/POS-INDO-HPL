@@ -756,7 +756,7 @@ query LaporanPembelian($toko: UUID!, $dari: Date!, $sampai: Date!, $dokumenDari:
     orderBy: [{ tanggal: ASC }, { nomorNota: ASC }, { jenis: DESC }, { pembelianId: ASC }], limit: $batas, offset: $lewati) {
     pembelianId jenis status supplierId supplierNama nomorNota tanggalNota tanggalTerima tanggal caraBayar jatuhTempo hargaJual
     dppNilaiLain ppn pembulatanPajak total dasarBiaya ongkir pembulatanNilai ppnDapatDikreditkan fakturDiterima nomorFaktur
-    tanggalFaktur fakturDapatDikreditkan sisaUtang membalikPembelianId menggantiPembelianId kreditEfektif statusPpnMasukan
+    tanggalFaktur ppnFaktur fakturDapatDikreditkan sisaUtang membalikPembelianId menggantiPembelianId kreditEfektif statusPpnMasukan
     keputusanPpn keputusanPpnJumlah keputusanPpnTanggal keputusanPpnAlasan bedaPkp umurHari perluKeputusan
   }
 }
@@ -797,7 +797,7 @@ query LaporanOngkir($toko: UUID!, $dari: Date!, $sampai: Date!, $dokumenDari: Da
     orderBy: [{ tanggal: ASC }, { nomorTagihan: ASC }, { jenis: ASC }, { pembagianOngkirId: ASC }, { barisKe: ASC }],
     limit: $batas, offset: $lewati) {
     pembagianOngkirId jenis status supplierId supplierNama nomorTagihan tanggalTagihan tanggal caraBayar jatuhTempo jumlah
-    ppnTertera ppnDikreditkan nilaiDibagi metode pembulatanNilai fakturDiterima nomorFaktur tanggalFaktur fakturDapatDikreditkan
+    ppnTertera ppnDikreditkan nilaiDibagi metode pembulatanNilai fakturDiterima nomorFaktur tanggalFaktur ppnFaktur fakturDapatDikreditkan
     sisaUtang membalikPembagianId kreditEfektif statusPpnMasukan keputusanPpn keputusanPpnJumlah keputusanPpnTanggal
     keputusanPpnAlasan bedaPkp umurHari perluKeputusan barisKe barisPembagianOngkirId barisPembelianId pembelianId nomorNota
     noBaris barangId kodeBarang namaBarang qtyDasar bobot bagian ongkirSatuan pembulatanNilaiBaris lapisanStokId

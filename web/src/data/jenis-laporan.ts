@@ -307,6 +307,8 @@ export interface BarisPembelian extends KeadaanPpn {
   ongkir: bigint;
   pembulatanNilai: bigint;
   ppnDapatDikreditkan: boolean;
+  /** the standing faktur's PPN: the PPN state reads it before the document's own ppn (decision 268) */
+  ppnFaktur: bigint | null;
   fakturDapatDikreditkan: boolean | null;
   sisaUtang: bigint | null;
   membalikPembelianId: string | null;
@@ -367,6 +369,7 @@ export interface BarisOngkir extends KeadaanPpn {
   nilaiDibagi: bigint;
   metode: string;
   pembulatanNilai: bigint;
+  ppnFaktur: bigint | null;
   fakturDapatDikreditkan: boolean | null;
   sisaUtang: bigint | null;
   membalikPembagianId: string | null;
