@@ -6,7 +6,7 @@
 import type { Aksi, DataSetujuiOpname, DataStatusOpname, DataTarikTautanHitung, Jawaban } from "@pos/kontrak";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import { kirimBuatTautan, LABEL_STATUS_AREA, LABEL_STATUS_TAUTAN, type BarisTinjau, type HasilBuatTautan, type MasukanBuatTautan, type OpnameRingkas, statusAreaLengkap,
+import { cariOpname, kirimBuatTautan, LABEL_STATUS_AREA, LABEL_STATUS_TAUTAN, type BarisTinjau, type HasilBuatTautan, type MasukanBuatTautan, type OpnameRingkas, statusAreaLengkap,
   statusAreaTampil, statusTautan, type TautanOpnameBaris, waktuBerlakuSampai } from "../data/opname.ts";
 import { labelJenisOpname, labelStatusOpname } from "../data/label-laporan.ts";
 import { qtyTampil, waktuTampil } from "../data/waktu.ts";
@@ -16,7 +16,7 @@ import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 import { GerbangOpname } from "./Opname.tsx";
-import { FormPersetujuan, TabelTinjau } from "./OpnameTinjau.tsx";
+import { areaBelum, butuhKeputusanNol, FormPersetujuan, TabelTinjau } from "./OpnameTinjau.tsx";
 
 export function HalOpnameDetail() {
   const { tokoAktif } = useApp();
@@ -25,7 +25,8 @@ export function HalOpnameDetail() {
   return <GerbangOpname>{tokoAktif ? <Detail key={`${tokoAktif.toko.id}/${id}`} toko={tokoAktif.toko.id} id={id} /> : null}</GerbangOpname>;
 }
 
-interface FormTautan { nama: string; area: string[]; hitungUlang: boolean; ikat: boolean; jam: string }
+/** `berlaku`: the exact instant of a kept request (a remake keeps it); without it the instant is made from `jam`. */
+interface FormTautan { nama: string; area: string[]; hitungUlang: boolean; ikat: boolean; jam: string; berlaku?: string | null }
 const formKosong: FormTautan = { nama: "", area: [], hitungUlang: false, ikat: false, jam: "" };
 
 /** A link made on this screen: its code lives only here (7.6: the code is in the first reply and the browser's memory). */
@@ -64,6 +65,8 @@ function Detail({ toko, id }: { toko: string; id: string }) {
   const formRef = useRef<HTMLElement | null>(null);
   // the last signature of the links and the status the heavy review was read for
   const tanda = useRef("");
+  // the offset of the list page this count was last found on (the list is newest first and read by pages)
+  const halaman = useRef(0);
 
   const muatTinjau = useCallback(async () => {
     const h = await baca(() => adapter.tinjauOpname(toko, id));
@@ -73,11 +76,12 @@ function Detail({ toko, id }: { toko: string; id: string }) {
   /** The count and its links (cheap). The review is read again only when something it depends on has changed. */
   const muatRingan = useCallback(async (paksa = false) => {
     const h = await baca(async () => {
-      const [d, t] = await Promise.all([adapter.daftarOpname(toko, 200, 0), adapter.tautanOpname(toko, id)]);
-      return { o: d.find((x) => x.stokOpnameId === id) ?? null, t };
+      const [d, t] = await Promise.all([cariOpname(adapter, toko, id, halaman.current), adapter.tautanOpname(toko, id)]);
+      return { o: d.opname, t, lewati: d.lewati };
     });
     if (!h.ok) return setPesan(h.pesan);
     setPesan(null);
+    halaman.current = h.nilai.lewati;
     setOpname(h.nilai.o);
     setTautan(h.nilai.t);
     const o = h.nilai.o;
@@ -90,17 +94,31 @@ function Detail({ toko, id }: { toko: string; id: string }) {
   }, [adapter, baca, toko, id, muatTinjau]);
 
   useEffect(() => { void muatRingan(true); }, [muatRingan]);
-  // "watch the counting status": the links are read every 10 s while the count is open
-  useEffect(() => {
-    const t = setInterval(() => { if (document.visibilityState === "visible") void muatRingan(); }, 10_000);
-    return () => clearInterval(t);
-  }, [muatRingan]);
 
   const status = opname?.status;
   const dibuka = status === "dibuka";
   const ditutup = status === "ditutup";
   const berjalan = dibuka || ditutup;
+  // "watch the counting status": the links are read every 10 s while the count is open or closed, not once it is over
+  useEffect(() => {
+    if (!berjalan) return;
+    const t = setInterval(() => { if (document.visibilityState === "visible") void muatRingan(); }, 10_000);
+    return () => clearInterval(t);
+  }, [berjalan, muatRingan]);
+
   const statusArea = useMemo(() => (opname ? statusAreaLengkap(opname.area, tinjau) : []), [opname, tinjau]);
+  // the approval's choices count only while they still apply: an area counted since it was ticked "kosong", or an item
+  // counted since it was ticked "nol", is dropped (the database refuses both). A frozen approval keeps what it sent.
+  const belumArea = useMemo(() => areaBelum(statusArea), [statusArea]);
+  const perluNol = useMemo(() => (opname ? butuhKeputusanNol(opname, tinjau).map((r) => r.barangId) : []), [opname, tinjau]);
+  const bekuSetujuiAwal = niat.tidakPasti("setujui");
+  useEffect(() => {
+    if (bekuSetujuiAwal) return;
+    setKosong((k) => { const x = k.filter((a) => belumArea.includes(a)); return x.length === k.length ? k : x; });
+    setNol((k) => { const x = k.filter((b) => perluNol.includes(b)); return x.length === k.length ? k : x; });
+  }, [belumArea, perluNol, bekuSetujuiAwal]);
+  const kosongBerlaku = bekuSetujuiAwal ? kosong : kosong.filter((a) => belumArea.includes(a));
+  const nolBerlaku = bekuSetujuiAwal ? nol : nol.filter((b) => perluNol.includes(b));
   const sekarang = new Date();
 
   // ---- sending an intent ----
@@ -184,7 +202,7 @@ function Detail({ toko, id }: { toko: string; id: string }) {
     if (!opname) return;
     setInfo(null);
     setTolakTautan(null);
-    const jam = waktuBerlakuSampai(f.jam, new Date());
+    const jam = f.berlaku !== undefined ? f.berlaku : waktuBerlakuSampai(f.jam, new Date());
     if (jam === "salah") return setInfo("Jam berlaku sampai ditulis seperti 15:30");
     if (!f.nama.trim()) return setInfo("Nama penghitung wajib diisi");
     if (f.area.length === 0) return setInfo("Pilih minimal satu area");
@@ -238,8 +256,8 @@ function Detail({ toko, id }: { toko: string; id: string }) {
   const setujui = () => {
     setDialog(null);
     return kirim<DataSetujuiOpname>("setujui", "setujui_opname", {
-      versi: 1, stok_opname_id: id, tidak_dihitung: nol.map((b) => ({ barang_id: b, pilihan: "nol" as const })), catatan: catatan.trim() ? catatan.trim() : null,
-      area_kosong: kosong,
+      versi: 1, stok_opname_id: id, tidak_dihitung: nolBerlaku.map((b) => ({ barang_id: b, pilihan: "nol" as const })), catatan: catatan.trim() ? catatan.trim() : null,
+      area_kosong: kosongBerlaku,
     }, setTolakSetujui, (j) => {
       if (j.data && opname) setSelesai({ judul: opname.judul, data: j.data, peringatan: j.peringatan });
     });
@@ -447,7 +465,7 @@ function Detail({ toko, id }: { toko: string; id: string }) {
                   {(((tolakSetujui.rincian as { barang?: { kode: string; nama: string; stok: string }[] } | null)?.barang) ?? []).map((b) => <li key={b.kode}>{b.kode} · {b.nama} (stok {qtyTampil(b.stok)})</li>)}
                 </ul>
               ) : null}
-              <FormPersetujuan opname={opname} statusArea={statusArea} tinjau={tinjau} kosong={kosong} ubahKosong={setKosong} nol={nol} ubahNol={setNol}
+              <FormPersetujuan opname={opname} statusArea={statusArea} tinjau={tinjau} kosong={kosongBerlaku} ubahKosong={setKosong} nol={nolBerlaku} ubahNol={setNol}
                 catatan={catatan} ubahCatatan={setCatatan} beku={bekuSetujui} sibuk={niat.sibuk} onSetujui={() => { setTolakSetujui(null); setDialog({ jenis: "setujui" }); }} />
             </>
           ) : null}
@@ -470,9 +488,9 @@ function Detail({ toko, id }: { toko: string; id: string }) {
       {dialog?.jenis === "setujui" ? (
         <Konfirmasi judul="Setujui opname?" ya="Setujui" onYa={() => void setujui()} onBatal={() => setDialog(null)}>
           {opname.jenis === "stok"
-            ? <p>Stok barang disesuaikan dengan hasil hitungan ({tinjau.filter((r) => r.selisih !== null && Number(r.selisih) !== 0).length} barang berbeda{nol.length ? `, ${nol.length} barang dianggap nol` : ""}). Ini tidak bisa dibatalkan.</p>
+            ? <p>Stok barang disesuaikan dengan hasil hitungan ({tinjau.filter((r) => r.selisih !== null && Number(r.selisih) !== 0).length} barang berbeda{nolBerlaku.length ? `, ${nolBerlaku.length} barang dianggap nol` : ""}). Ini tidak bisa dibatalkan.</p>
             : <p>Hasil hitung awal dicatat. Stok awal dimuat terpisah lewat berkas saldo awal. Ini tidak bisa dibatalkan.</p>}
-          {kosong.length ? <p>Area kosong: {kosong.join(", ")}.</p> : null}
+          {kosongBerlaku.length ? <p>Area kosong: {kosongBerlaku.join(", ")}.</p> : null}
         </Konfirmasi>
       ) : null}
       {dialog?.jenis === "batalkan" ? (
@@ -491,7 +509,7 @@ function Detail({ toko, id }: { toko: string; id: string }) {
 function formDari(m: Record<string, unknown>): FormTautan {
   return {
     nama: String(m.nama_penghitung ?? ""), area: (m.area as string[] | undefined) ?? [], hitungUlang: m.hitung_ulang === true, ikat: m.ikat_ponsel === true,
-    jam: "",
+    jam: "", berlaku: typeof m.berlaku_sampai === "string" ? m.berlaku_sampai : null,
   };
 }
 

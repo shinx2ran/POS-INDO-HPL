@@ -46,7 +46,7 @@ export interface PenulisNiat {
   tulis: <T = M>(nama: string, aksi: Aksi, muatan: M) => Promise<HasilTulis<T>>;
   /** send the kept request again (same key, same payload) */
   ulang: <T = M>(nama: string, aksi: Aksi) => Promise<HasilTulis<T>>;
-  /** ask the database what became of an intent's request: its stored answer, or null when it never arrived */
+  /** ask the database what became of an intent's request: its stored ok answer, or null when it did not arrive (an older refusal under the same key is not an arrival) */
   periksa: (nama: string) => Promise<Jawaban | null>;
   /** the intent is finished (its answer was applied): its key is dropped */
   selesai: (nama: string) => void;
@@ -115,7 +115,9 @@ export function useNiat(toko: string): PenulisNiat {
     const n = peta.current.get(nama);
     if (!n) return null;
     const slip = await adapter.jawabanAksi(toko, n.kunci);
-    return slip.map((x) => x.jawaban as Jawaban | null).find((x) => x && typeof x === "object" && "ok" in x) ?? null;
+    // only an ok answer proves the request arrived: the key is kept after a refusal, so the history may hold the
+    // refusal of an older payload (Kasir.tsx: periksaNota)
+    return slip.map((x) => x.jawaban as Jawaban | null).find((x) => x && typeof x === "object" && x.ok === true) ?? null;
   }, [adapter, toko]);
 
   const selesai = useCallback((nama: string) => {

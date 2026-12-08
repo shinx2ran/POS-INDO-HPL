@@ -3,7 +3,7 @@
 // the database approves a count. A start is sent under one request key kept until the database answers ok (6.3);
 // when the outcome is unknown the form is frozen and offers the same request again, or a look at what was stored.
 import type { DataMulaiOpname, Jawaban } from "@pos/kontrak";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { labelJenisOpname, labelStatusOpname } from "../data/label-laporan.ts";
 import { bacaAreaBaris, type OpnameRingkas } from "../data/opname.ts";
@@ -33,6 +33,12 @@ function DaftarOpname({ toko }: { toko: string }) {
   const baca = useBaca();
   const navigate = useNavigate();
   const niat = useNiat(toko);
+  // an answer that comes after the owner has left this screen must not pull the owner back to the new count
+  const hidup = useRef(true);
+  useEffect(() => {
+    hidup.current = true;
+    return () => { hidup.current = false; };
+  }, []);
   const [daftar, setDaftar] = useState<OpnameRingkas[] | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -56,7 +62,7 @@ function DaftarOpname({ toko }: { toko: string }) {
     if (h.jenis === "ok") {
       niat.selesai(NAMA);
       setTolak(null);
-      navigate(`/opname/${h.jawaban.data!.stok_opname.id}`);
+      if (hidup.current) navigate(`/opname/${h.jawaban.data!.stok_opname.id}`);
     } else if (h.jenis === "tolak") setTolak(h.jawaban);
     else if (h.jenis === "masuk_ulang") setInfo("Masuk ulang");
   };
@@ -78,9 +84,8 @@ function DaftarOpname({ toko }: { toko: string }) {
     try {
       const j = (await niat.periksa(NAMA)) as Jawaban<DataMulaiOpname> | null;
       if (!j) return setInfo("Belum tercatat di server. Aman dikirim ulang (permintaan yang sama).");
-      if (j.ok && j.data) return await urus({ jenis: "ok", jawaban: j });
-      niat.tandai(NAMA, false);
-      setTolak(j);
+      if (j.data) return await urus({ jenis: "ok", jawaban: j });
+      setInfo("Belum tercatat di server. Aman dikirim ulang (permintaan yang sama).");
     } catch {
       setInfo("Tidak ada koneksi");
     }

@@ -331,16 +331,18 @@ export class OpnamePalsu implements TautanDinamis {
       const b = this.o.barang.find((x) => x.id === idB && x.tokoId === c.toko);
       if (b) tulis(b, dihitung.get(idB)!, "dihitung", waktuAcuan(idB));
     }
-    // the uncounted items with stock of a full stock count (4.9 step 6)
-    const belumLengkap = o.jenis === "stok" && o.lengkap
-      ? this.o.barang.filter((b) => b.tokoId === c.toko && !dihitung.has(b.id) && this.stokBarang(b) !== 0n) : [];
+    // 4.9 step 6: a `nol` answer names an uncounted item of this store (stock 0 is fine), once; then the uncounted items with stock
+    nol.forEach((idN, i) => {
+      if (nol.indexOf(idN) !== i || dihitung.has(idN) || !this.o.barang.some((b) => b.id === idN && b.tokoId === c.toko)) {
+        throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `tidak_dihitung[${i + 1}].barang_id` });
+      }
+    });
     if (o.jenis === "stok" && o.lengkap) {
-      const kurang = belumLengkap.filter((b) => !nol.includes(b.id));
+      const kurang = this.o.barang.filter((b) => b.tokoId === c.toko && !dihitung.has(b.id) && !nol.includes(b.id) && this.stokBarang(b) !== 0n);
       if (kurang.length) {
         throw new Tolak("OPNAME_BELUM_LENGKAP", { barang: kurang.map((b) => ({ barang_id: b.id, kode: b.kode, nama: b.nama, stok: teksQty(this.stokBarang(b)) })) });
       }
-      for (const b of belumLengkap) tulis(b, 0n, "tidak_dihitung_nol", c.waktu);
-      for (const idN of nol) if (!belumLengkap.some((b) => b.id === idN)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "tidak_dihitung" });
+      for (const idN of nol) tulis(this.o.barang.find((b) => b.id === idN)!, 0n, "tidak_dihitung_nol", c.waktu);
     }
     o.kejadian.push({ jenis: "disetujui", waktu: c.waktu });
     for (const p of this.peringatanSetujui) per(p.kode, p.rincian);

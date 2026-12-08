@@ -253,3 +253,21 @@ export function waktuBerlakuSampai(jam: string, sekarang: Date): string | null |
   const hari = new Date(sekarang.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
   return new Date(`${hari}T${m[1]}:${m[2]}:00+07:00`).toISOString();
 }
+
+const HALAMAN_DAFTAR = 200;
+
+/**
+ * One count by its id. No read by id exists (DaftarOpname lists newest first), so the list is paged until the count
+ * turns up; `dari` is the offset it was found at last time, tried first so a poll reads one page.
+ */
+export async function cariOpname(adapter: Adapter, toko: string, id: string, dari = 0): Promise<{ opname: OpnameRingkas | null; lewati: number }> {
+  for (const mulai of dari > 0 ? [dari, 0] : [0]) {
+    for (let lewati = mulai, n = 0; n < 50; lewati += HALAMAN_DAFTAR, n++) {
+      const d = await adapter.daftarOpname(toko, HALAMAN_DAFTAR, lewati);
+      const x = d.find((r) => r.stokOpnameId === id);
+      if (x) return { opname: x, lewati: Math.max(0, lewati) };
+      if (d.length < HALAMAN_DAFTAR) break;
+    }
+  }
+  return { opname: null, lewati: 0 };
+}
