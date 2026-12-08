@@ -24,6 +24,9 @@
 // [rev 3.13 re-check] An instance whose screen was left starts no new work: `jaga` and `tulis` answer "sibuk" (an approval
 // decided after a store switch or after leaving must not send its old request with nobody seeing it). A send already on
 // its way keeps running and keeps its ok answer as above. Kas harian and Bayar tempo keep their intents (`simpan`) too.
+// [rev 3.13 re-check 2] An ok that lands after the screen was left is answered to the left instance as `tertunda`, not `ok`:
+// the screen that is open now (the cashier moved on) must not print or navigate for it, and the finished copy must be shown
+// once, by `hasilTertunda`, when the screen is opened again. Every caller treats `tertunda` as nothing to do.
 import type { Aksi, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { kunciBaru } from "../data/kirim.ts";
@@ -94,6 +97,8 @@ const awalan = (uid: string, toko: string, simpan: string) => `niat:${uid}:${tok
 
 export type HasilTulis<T> =
   | { jenis: "ok"; jawaban: Jawaban<T> }
+  /** ok, but this instance's screen was left before it landed: the screen that is open now must not react (no print, no navigation, no state); with `simpan` the finished result waits for the screen to be opened again (`hasilTertunda`) */
+  | { jenis: "tertunda" }
   /** ok:false: the database refused; nothing was written; the key is kept for the same intent */
   | { jenis: "tolak"; jawaban: Jawaban<T> }
   /** the outcome is unknown: the request and its key are kept, "Kirim ulang" sends the same ones. A KUNCI_SUDAH_DIPAKAI answer is reported as this too. */
@@ -298,6 +303,9 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
         // a definite answer (ok or a refusal, which wrote nothing): nothing is left to restore
         hapusSimpan(nama, kunci);
       }
+      // an ok that lands after the screen was left is not for whoever is on screen now: the finished copy (if it could be
+      // kept) is shown once when the screen is opened again, so the left instance must neither print nor navigate
+      if (h.jawaban.ok && !terpasang.current) return { jenis: "tertunda" };
       // 6.3 rule 4: an `ulangan` answer is the original one and counts as ok
       return h.jawaban.ok ? { jenis: "ok", jawaban: h.jawaban } : { jenis: "tolak", jawaban: h.jawaban };
     }

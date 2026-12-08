@@ -163,6 +163,7 @@ function IsiUtang() {
     else if (h.jenis === "tolak") { if (nama === "batal") await tolakBatal(h.jawaban, b); else setTolak(h.jawaban); }
     else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
     else if (h.jenis === "sibuk" && b) setBatal(b);
+    // "tertunda": the screen was left before the ok landed; the result is shown once when it is opened again (nothing here)
     // "periksa": the request is frozen; the banner offers the same request again
   };
 
@@ -194,6 +195,14 @@ function IsiUtang() {
       salinan(`Pemakaian kredit ${rupiah(kredit.jumlah)} untuk ${ke.nomor}`, { jumlah: kredit.jumlah, keNomor: ke.nomor }));
   };
 
+  /** A reversal restored frozen after leaving the screen has no `batal` state: rebuild its row from the payment list and the kept request, so a PEMBAYARAN_SUDAH_DIPINDAH refusal can open the tarik form. */
+  const barisBatalTertahan = (): Batal | null => {
+    const m = niat.tertahan("batal")?.muatan;
+    const p = bayarList.find((x) => x.id === m?.pembayaran_supplier_id);
+    if (!m || !p) return null;
+    return { p, alasan: String(m.alasan ?? ""), tahap: "kirim", pid: typeof m.persetujuan_id === "string" ? m.persetujuan_id : null, tarik: [], semua: [] };
+  };
+
   const kirimBatal = async (b: Batal, pid: string, tarik: BarisTarik[] | null) => {
     setTolak(null);
     setPesan(null);
@@ -210,7 +219,7 @@ function IsiUtang() {
     if (!beku) return;
     setPesan(null);
     setTolak(null);
-    await urus(beku, await niat.ulang(beku, AKSI_NIAT[beku]), beku === "batal" ? batal : null);
+    await urus(beku, await niat.ulang(beku, AKSI_NIAT[beku]), beku === "batal" ? (batal ?? barisBatalTertahan()) : null);
   };
   /** After an unknown outcome: what the database stored under the kept key (only an ok answer counts as arrived). */
   const periksa = async () => {

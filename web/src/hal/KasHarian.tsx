@@ -111,6 +111,7 @@ function KasHarianToko({ toko }: { toko: string }) {
     if (h.jenis === "ok") selesai(nama, h.jawaban);
     else if (h.jenis === "tolak") setTolak(h.jawaban);
     else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
+    // "tertunda": the screen was left before the ok landed; the result is shown once when it is opened again (nothing here)
     // "periksa": the entry is frozen; the banner offers the same request again
   };
 

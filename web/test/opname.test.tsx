@@ -1241,7 +1241,7 @@ describe("the request key of an intent (komponen/niat.ts)", () => {
     await waitFor(() => expect(st.n).toBe(1));
     const kunci = disimpan()[0]!.kunci;
     A.unmount();
-    await act(async () => { G.r(); expect((await kirimA).jenis).toBe("ok"); });
+    await act(async () => { G.r(); expect((await kirimA).jenis).toBe("tertunda"); });   // the left instance is told "tertunda", not "ok"
     expect(disimpan().map((x) => [x.kunci, x.selesai])).toEqual([[kunci, true]]);
     const B = await pasangSimpan(a);
     expect(B.result.current.tertahan("mulai")).toBeNull();                 // not restored as an intent

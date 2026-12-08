@@ -2,9 +2,10 @@
 // kept after a refusal (the form may be edited and sent again) and ends only at ok; when the outcome is unknown the request is
 // FROZEN with its key: the amount, the bill, the method, the form's open/close cannot change what is sent, and only "Kirim ulang"
 // (the same request) or "Periksa" (what the database stored under the key) is possible. Every name and number is invented.
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
@@ -13,7 +14,8 @@ import { rupiah } from "../src/data/waktu.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PESAN_KODE } from "@pos/kontrak";
-import { PenyediaApp } from "../src/konteks.tsx";
+import { useNiat, type HasilTulis } from "../src/komponen/niat.ts";
+import { PenyediaApp, useApp } from "../src/konteks.tsx";
 import { CV, SEKARANG, TOKO2, muatanTunai, satuanDari } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
@@ -1017,4 +1019,171 @@ describe("Bayar tempo: a frozen payment survives leaving the screen", () => {
     expect(log(a, "terima_pembayaran_tempo")).toHaveLength(1);
     expect(await sisaTagihan(a, andi.pelangganId)).toBe(nota.total - 10_000);
   }, 30000);
+});
+
+// ---------------------------------------------------------------- an ok that lands while the screen is left
+// The left instance answers `tertunda`, not `ok`: the cashier who moved on is not pulled to the print page, and the finished
+// result is shown (and printed) exactly once, when the screen it belongs to is opened again.
+
+/** How many times a print page's paper (by test id) came up, counted from now on: a page that is on screen when this is called counts as one. */
+function hitungKertas(testid: string) {
+  const ada = () => document.querySelector(`[data-testid="${testid}"]`) !== null;
+  const c = { n: ada() ? 1 : 0, ada: ada() };
+  const peneliti = new MutationObserver(() => {
+    const kini = ada();
+    if (kini && !c.ada) c.n++;
+    c.ada = kini;
+  });
+  peneliti.observe(document.body, { childList: true, subtree: true });
+  return { jumlah: () => c.n, henti: () => peneliti.disconnect() };
+}
+const adaSelesai = () => simpananNiat().map((x) => JSON.parse(sessionStorage.getItem(x)!)).filter((x) => x.selesai === true).length;
+const diBayarTempo = () => screen.queryByLabelText("Cari pelanggan") !== null;
+const diKasHarian = () => screen.queryByTestId("uang-seharusnya") !== null;
+
+describe("an ok that lands while the screen is left does not touch the screen the cashier is on", () => {
+  it("Bayar tempo: the cashier who moved to Kas harian stays there; the kwitansi comes up once, when Bayar tempo is opened again", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    const { andi, nota } = await jualTempo(a);
+    pasang(a, "/tempo");
+    await isiTempo(u, andi.nama, nota.nomor, "10000");
+    const lepas = tahanJawaban(a, "terima_pembayaran_tempo");
+    await u.click(screen.getByRole("button", { name: "Bayar" }));
+    await waitFor(() => expect(terkunci()).toBe(true));
+    await ke(u, "Kas harian");
+    await screen.findByTestId("uang-seharusnya");
+    const kwitansi = hitungKertas("kertas-kwitansi");
+    lepas();
+    await waitFor(() => expect(adaSelesai()).toBe(1));
+    await new Promise((r) => setTimeout(r, 200));
+    // still on Kas harian: no print page, no navigation
+    expect(screen.queryByTestId("kertas-kwitansi")).toBeNull();
+    expect(diKasHarian()).toBe(true);
+    expect(kwitansi.jumlah()).toBe(0);
+    // reopened: the kwitansi comes up, once
+    await ke(u, "Bayar tempo");
+    expect(await screen.findByTestId("kertas-kwitansi")).toBeTruthy();
+    expect(adaSelesai()).toBe(0);
+    expect(kwitansi.jumlah()).toBe(1);
+    // and not a second time on the next visit
+    await ke(u, "Kas harian");
+    await screen.findByTestId("uang-seharusnya");
+    await ke(u, "Bayar tempo");
+    await waitFor(() => expect(diBayarTempo()).toBe(true));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(screen.queryByTestId("kertas-kwitansi")).toBeNull();
+    expect(kwitansi.jumlah()).toBe(1);
+    expect(simpananNiat()).toEqual([]);
+    expect(log(a, "terima_pembayaran_tempo")).toHaveLength(1);
+    expect(await sisaTagihan(a, andi.pelangganId)).toBe(nota.total - 10_000);
+    kwitansi.henti();
+  }, 40000);
+
+  it("Kas harian: a closing that lands while the cashier is on Bayar tempo does not pull them to the summary; it prints once when Kas harian is opened again", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    pasang(a, "/kas");
+    await screen.findByTestId("uang-seharusnya");
+    const lepas = tahanJawaban(a, "tutup_sesi_kas");
+    await u.click(screen.getByRole("button", { name: "Tutup laci" }));
+    await u.type(screen.getByLabelText("Uang dihitung di laci"), "90000");
+    await u.click(screen.getByRole("button", { name: "Simpan" }));
+    await waitFor(() => expect(terkunci()).toBe(true));
+    await ke(u, "Bayar tempo");
+    await screen.findByLabelText("Cari pelanggan");
+    const ringkasan = hitungKertas("kertas-ringkasan");
+    lepas();
+    await waitFor(() => expect(adaSelesai()).toBe(1));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(screen.queryByTestId("kertas-ringkasan")).toBeNull();
+    expect(diBayarTempo()).toBe(true);
+    expect(ringkasan.jumlah()).toBe(0);
+    await ke(u, "Kas harian");
+    expect(await screen.findByTestId("kertas-ringkasan")).toBeTruthy();
+    expect(adaSelesai()).toBe(0);
+    expect(ringkasan.jumlah()).toBe(1);
+    await ke(u, "Bayar tempo");
+    await screen.findByLabelText("Cari pelanggan");
+    await ke(u, "Kas harian");
+    await screen.findByRole("button", { name: "Buka laci" });                       // the drawer is closed now
+    await new Promise((r) => setTimeout(r, 200));
+    expect(screen.queryByTestId("kertas-ringkasan")).toBeNull();
+    expect(ringkasan.jumlah()).toBe(1);
+    expect(simpananNiat()).toEqual([]);
+    expect(log(a, "tutup_sesi_kas")).toHaveLength(1);
+    ringkasan.henti();
+  }, 40000);
+});
+
+describe("useNiat: the answer of an ok that lands after the instance was left", () => {
+  /** A bare instance of the hook that the test can unmount. */
+  async function pasangHook(opsi: { simpan?: string }) {
+    const a = await siap();
+    const h: { niat: ReturnType<typeof useNiat> | null; tutup: () => void } = { niat: null, tutup: () => undefined };
+    function Pemakai() {
+      const { saya } = useApp();
+      const [tampil, setTampil] = useState(true);
+      h.tutup = () => setTampil(false);
+      return saya && tampil ? <Isi /> : null;
+    }
+    function Isi() {
+      h.niat = useNiat(CV, opsi);
+      return null;
+    }
+    render(<MemoryRouter><PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><Pemakai /></PenyediaApp></MemoryRouter>);
+    await waitFor(() => expect(h.niat).not.toBeNull());
+    return { a, h };
+  }
+  const MUATAN = { versi: 1, jenis: "kas_masuk_lain", jumlah: 5000, catatan: "Uang receh" };
+
+  it("a mounted instance gets ok", async () => {
+    const { h } = await pasangHook({ simpan: "uji" });
+    const r = await h.niat!.tulis("masuk", "catat_kas_masuk", MUATAN, { label: "x" });
+    expect(r.jenis).toBe("ok");
+    expect(adaSelesai()).toBe(0);
+  });
+
+  it("an unmounted instance that keeps its intents gets tertunda, and the finished copy is kept once", async () => {
+    const { a, h } = await pasangHook({ simpan: "uji" });
+    const lepas = tahanJawaban(a, "catat_kas_masuk");
+    const niat = h.niat!;
+    let hasil!: Promise<HasilTulis<Record<string, unknown>>>;
+    act(() => { hasil = niat.tulis("masuk", "catat_kas_masuk", MUATAN, { label: "x" }); });
+    await waitFor(() => expect(log(a, "catat_kas_masuk")).toHaveLength(1));
+    act(() => h.tutup());
+    lepas();
+    expect((await hasil).jenis).toBe("tertunda");
+    expect(adaSelesai()).toBe(1);
+    expect(log(a, "catat_kas_masuk")).toHaveLength(1);
+  });
+
+  it("an unmounted instance that keeps nothing gets tertunda too", async () => {
+    const { a, h } = await pasangHook({});
+    const lepas = tahanJawaban(a, "catat_kas_masuk");
+    const niat = h.niat!;
+    let hasil!: Promise<HasilTulis<Record<string, unknown>>>;
+    act(() => { hasil = niat.tulis("masuk", "catat_kas_masuk", MUATAN); });
+    await waitFor(() => expect(log(a, "catat_kas_masuk")).toHaveLength(1));
+    act(() => h.tutup());
+    lepas();
+    expect((await hasil).jenis).toBe("tertunda");
+    expect(simpananNiat()).toEqual([]);
+  });
+
+  it("an unmounted instance whose send is refused still gets the refusal, not tertunda", async () => {
+    const { a, h } = await pasangHook({ simpan: "uji" });
+    const lepas = tahanJawaban(a, "catat_kas_masuk");
+    const niat = h.niat!;
+    let hasil!: Promise<HasilTulis<Record<string, unknown>>>;
+    // no drawer is open: the database refuses the cash-in
+    const sesi = (await a.sesiKasAktif(CV)).sesi!;
+    const tutup = await a.aksiSekali("tutup_sesi_kas", CV, kunciBaru(), { versi: 1, sesi_kas_id: sesi.sesiKasId, uang_dihitung: 100_000, catatan: null, minta_cetak: false, perangkat: "PC kasir" });
+    expect(tutup.ok, JSON.stringify([tutup.kode, tutup.rincian])).toBe(true);
+    act(() => { hasil = niat.tulis("masuk", "catat_kas_masuk", MUATAN, { label: "x" }); });
+    await waitFor(() => expect(log(a, "catat_kas_masuk")).toHaveLength(1));
+    act(() => h.tutup());
+    lepas();
+    expect((await hasil).jenis).toBe("tolak");
+  });
 });

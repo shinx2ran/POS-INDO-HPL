@@ -443,6 +443,52 @@ describe("Utang supplier: one key per payment (bayar_supplier)", () => {
     expect(await utangLaminasi(a)).toBe(0);
   });
 
+  it("a reversal restored frozen after leaving the screen: its resend refused with PEMBAYARAN_SUDAH_DIPINDAH still opens the tarik form, and the same key and approval go again", async () => {
+    const u = userEvent.setup();
+    let b1!: { id: string; total: number };
+    let b2!: { id: string; total: number };
+    const a = await siap("pemilik@contoh.test", "/utang", async (x) => {
+      b1 = await beliTempo(x, "INV-LAM-501", "10", 40_000);
+      b2 = await beliTempo(x, "INV-LAM-502", "5", 40_000);
+      await x.aksiSekali("bayar_supplier", CV, kunciBaru(), { versi: 1, supplier_id: LAMINASI, tempat: "rekening", jumlah: b1.total, alokasi: [{ pembelian_id: b1.id, jumlah: b1.total }] });
+    });
+    // the reversal is sent, but no answer comes back and it never arrived: frozen
+    const k = putusAksi(a, "batalkan_pembayaran_supplier");
+    k.sampai = false;
+    await u.click(await screen.findByRole("button", { name: "Buka PT Contoh Laminasi" }));
+    const daftar = await screen.findByRole("table", { name: "Pembayaran supplier" });
+    await u.click(await within(daftar).findByRole("button", { name: "Batalkan" }));
+    await u.type(screen.getByLabelText("Alasan batal pembayaran"), "salah transfer");
+    await u.click(screen.getByRole("button", { name: "Batalkan pembayaran" }));
+    await setujuiPemilik(u);
+    await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 });
+    const tersimpan = JSON.parse(sessionStorage.getItem(simpananNiat().find((x) => !JSON.parse(sessionStorage.getItem(x)!).selesai)!)!) as { kunci: string; muatan: M };
+    // meanwhile the money of the payment moves: its purchase is cancelled and its credit used on another bill
+    const r = await a.aksiSekali("minta_persetujuan", CV, kunciBaru(), { versi: 1, jenis_aksi: "batalkan_pembelian", rujukan_id: b1.id, alasan: "retur", rincian: {} });
+    const pidPembelian = (r.data as { permintaan_persetujuan: { id: string } }).permintaan_persetujuan.id;
+    await a.putuskanPersetujuan({ toko: CV, kunci: kunciBaru(), permintaan_id: pidPembelian, keputusan: "disetujui", cara: "pin_di_kasir", catatan: null, penyetuju_uid: "uid-pemilik-1", pin: "222222" });
+    expect((await a.aksiSekali("batalkan_pembelian", CV, kunciBaru(), { versi: 1, pembelian_id: b1.id, alasan: "retur", persetujuan_id: pidPembelian })).ok).toBe(true);
+    expect((await a.aksiSekali("bayar_supplier", CV, kunciBaru(), { versi: 1, supplier_id: LAMINASI, tempat: "rekening", jumlah: 0, alokasi: [],
+      kredit: [{ dari: { pembelian_id: b1.id }, ke: { pembelian_id: b2.id }, jumlah: 20_000 }] })).ok).toBe(true);
+    // leave the screen and come back: the reversal is restored frozen, and no `batal` row is open on the screen
+    await ke(u, "Supplier");
+    await waitFor(() => expect(terkunci()).toBe(false));
+    await ke(u, "Utang supplier");
+    await screen.findByText(/Pengiriman belum pasti/);
+    expect(screen.queryByRole("region", { name: "Tarik pembayaran" })).toBeNull();
+    await within(await screen.findByRole("table", { name: "Pembayaran supplier" })).findByRole("button", { name: "Batalkan" });   // the payment list is loaded
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    const tarik = await screen.findByRole("region", { name: "Tarik pembayaran" });
+    expect((within(tarik).getByLabelText("Tarik dari INV-LAM-502") as HTMLInputElement).value).toBe("20.000");
+    await u.click(within(tarik).getByRole("button", { name: "Batalkan dengan tarik ini" }));
+    expect(await screen.findByText(/Pembayaran Rp .* dibatalkan/)).toBeTruthy();
+    const kirim = log(a, "batalkan_pembayaran_supplier");
+    expect(kirim.every((x) => x.kunci === tersimpan.kunci && x.muatan.persetujuan_id === tersimpan.muatan.persetujuan_id && x.muatan.pembayaran_supplier_id === tersimpan.muatan.pembayaran_supplier_id)).toBe(true);
+    expect(kirim.at(-1)!.muatan.tarik).toBeTruthy();
+    expect(simpananNiat()).toEqual([]);
+  }, 40000);
+
   it("a frozen payment whose resend is refused is free again: the form is editable, the select is free and the key is the same", async () => {
     const u = userEvent.setup();
     const a = await siap("pemilik@contoh.test", "/utang", async (x) => { await beliTempo(x, "INV-LAM-403"); });
