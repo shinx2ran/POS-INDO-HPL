@@ -61,7 +61,7 @@ interface PelangganPalsu {
   syarat: Record<string, { tingkat: TingkatHarga; tempoBoleh: boolean; limit: number; hari: number }>;
 }
 
-type NotaPalsu = NotaLengkap & { kunci: string; status: BarisRiwayat["status"]; penggantiId?: string | null };
+type NotaPalsu = NotaLengkap & { kunci: string; status: BarisRiwayat["status"]; penggantiId?: string | null; keranjangId?: string | null };
 
 /** What simpan_nota_kertas hands to the sale's save (4.5 "Paper nota"): the paper's number and date, and its approval. */
 interface KertasPalsu {
@@ -462,7 +462,7 @@ export class AdapterPalsu implements Adapter {
     return p ? this.pelangganToko(p, toko) : null;
   }
   private salinNota(n: NotaLengkap): NotaLengkap {
-    const { kunci: _k, status: _s, penggantiId: _g, ...rest } = n as NotaPalsu;
+    const { kunci: _k, status: _s, penggantiId: _g, keranjangId: _c, ...rest } = n as NotaPalsu;
     return structuredClone(rest);
   }
   async notaById(toko: string, idNota: string) {
@@ -929,6 +929,8 @@ export class AdapterPalsu implements Adapter {
         return { data: this.simpanNota(c, m, per), peringatan };
       case "simpan_nota_kertas":
         return { data: this.simpanNotaKertas(c, m, per), peringatan };
+      case "simpan_keranjang":
+        return { data: this.simpanKeranjang(c, m, per), peringatan };
       case "buka_sesi_kas": {
         if (this.sesiTerbuka(c.toko)) throw new Tolak("SESI_SUDAH_DIBUKA");
         const s: SesiPalsu = {
@@ -1288,7 +1290,64 @@ export class AdapterPalsu implements Adapter {
     return this.simpanNota(c, { ...(m.nota as M), versi: 1 }, per, null, { nomor, tanggal, persetujuanId: m.persetujuan_id });
   }
 
-  private simpanNota(c: Ctx, m: M, per: (k: string, r?: unknown) => void, kor: KoreksiPalsu | null = null, kertas: KertasPalsu | null = null) {
+  /**
+   * simpan_keranjang (4.5): one cart of two stores saved as two notas, both or none (a refusal restores everything, as the
+   * envelope does). The order of the database's checks: the payload (exactly two parts of two different stores, the envelope
+   * store one of them, else KERANJANG_TIDAK_VALID), the caller in each part's store (ascending store id), each part read, a
+   * keranjang_id already saved, then each part saved in ascending store id through the single-nota save (its own number counter,
+   * drawer, customer terms and approvals). Every part refusal carries rincian.toko_id. The answer lists the notas, and per part
+   * the print-list id and warnings, in ascending store id.
+   */
+  private simpanKeranjang(c: Ctx, m: M, per: (k: string, r?: unknown) => void) {
+    const kid = typeof m.keranjang_id === "string" && UUID.test(m.keranjang_id) ? m.keranjang_id.toLowerCase() : null;
+    if (!kid) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "keranjang_id" });
+    if (!Array.isArray(m.bagian)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "bagian" });
+    if (m.bagian.length !== 2) throw new Tolak("KERANJANG_TIDAK_VALID", { sebab: "jumlah_bagian", jumlah: m.bagian.length });
+    const toko: string[] = [];
+    m.bagian.forEach((b, i) => {
+      if (typeof b !== "object" || b === null || Array.isArray(b)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `bagian[${i + 1}]` });
+      const t = (b as M).toko_id;
+      if (typeof t !== "string" || !UUID.test(t)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `bagian[${i + 1}].toko_id` });
+      toko.push(t.toLowerCase());
+    });
+    if (toko[0] === toko[1]) throw new Tolak("KERANJANG_TIDAK_VALID", { sebab: "toko_sama", toko_id: toko[0]! });
+    if (!toko.includes(c.toko.toLowerCase())) throw new Tolak("KERANJANG_TIDAK_VALID", { sebab: "toko_amplop", toko_amplop: c.toko, toko_bagian: toko });
+    const urut = [0, 1].sort((x, y) => (toko[x]! < toko[y]! ? -1 : 1));
+    // roles J in each store, ascending
+    const peran = new Map<string, Peran>();
+    for (const i of urut) {
+      const t = toko[i]!;
+      const r = this.saya().peran[t];
+      if (!r || !this.toko.some((x) => x.id === t)) throw new Tolak("BUKAN_ANGGOTA", { toko_id: t });
+      if (r === "konsultan") throw new Tolak("PERAN_TIDAK_BOLEH", { toko_id: t });
+      peran.set(t, r);
+    }
+    for (const i of urut) {
+      if ("versi" in (m.bagian[i] as M)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "versi", toko_id: toko[i]! });
+    }
+    const ada = this.nota.filter((n) => n.keranjangId === kid && toko.includes(n.toko_id)).sort((x, y) => (x.toko_id < y.toko_id ? -1 : 1))[0];
+    if (ada) throw new Tolak("KERANJANG_TIDAK_VALID", { sebab: "sudah_disimpan", keranjang_id: kid, nota_id: ada.id, nomor: ada.nomor, toko_id: ada.toko_id });
+    const nota: NotaLengkap[] = [];
+    const bagian: { toko_id: string; antrian_cetak_id: string | null; peringatan: Jawaban["peringatan"] }[] = [];
+    for (const i of urut) {
+      const t = toko[i]!;
+      const { toko_id: _t, ...isi } = m.bagian[i] as M;
+      const peringatanBagian: Jawaban["peringatan"] = [];
+      const perBagian = (kode: string, rincian: unknown = null) => peringatanBagian.push({ kode, pesan: PESAN_KODE[kode] ?? kode, rincian });
+      try {
+        const hasil = this.simpanNota({ ...c, toko: t, peran: peran.get(t)! }, { ...isi, versi: 1 }, perBagian, null, null, kid);
+        nota.push(hasil.nota);
+        bagian.push({ toko_id: t, antrian_cetak_id: hasil.antrian_cetak_id, peringatan: peringatanBagian });
+      } catch (e) {
+        if (e instanceof Tolak) throw new Tolak(e.kode, { ...(e.rincian ?? {}), toko_id: t });
+        throw e;
+      }
+    }
+    for (const b of bagian) for (const p of b.peringatan) per(p.kode, p.rincian);
+    return { nota, keranjang_id: kid, bagian };
+  }
+
+  private simpanNota(c: Ctx, m: M, per: (k: string, r?: unknown) => void, kor: KoreksiPalsu | null = null, kertas: KertasPalsu | null = null, keranjangId: string | null = null) {
     const toko = this.tokoDari(c.toko);
     if (c.tanggal < toko.mulaiJual) throw new Tolak("BELUM_MULAI_JUAL", { mulai_jual: toko.mulaiJual });
     const pel = this.pelanggan.find((p) => p.id === ((m.pelanggan_id as string | null) ?? PELANGGAN_UMUM_ID));
@@ -1474,7 +1533,7 @@ export class AdapterPalsu implements Adapter {
         };
       }),
     };
-    this.nota.push({ ...structuredClone(nota), kunci: c.kunci, status: "aktif" });
+    this.nota.push({ ...structuredClone(nota), kunci: c.kunci, status: "aktif", keranjangId });
     const ac = m.minta_cetak ? this.antre(c, "nota", { notaId: idNota }, m) : null;
     return { nota, antrian_cetak_id: ac };
   }

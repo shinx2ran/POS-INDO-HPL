@@ -40,7 +40,8 @@ class Koneksi {
 
 /** Something to print right now (the print view), kept in memory only. */
 export type Cetakan =
-  | { jenis: "nota"; nota: NotaLengkap; salinan: number; kembaliKe: string }
+  /** `lain`: the second nota of a two-store cart, printed after the first in the same print view (each with its own copies) */
+  | { jenis: "nota"; nota: NotaLengkap; salinan: number; kembaliKe: string; lain?: { nota: NotaLengkap; salinan: number } }
   /** kwitansi: kontrak's Kwitansi (the answer's, or kwitansiDariBaca of a payment read), printed by kwitansiUntukCetak */
   | { jenis: "kwitansi"; kwitansi: Kwitansi; salinan: number; kembaliKe: string }
   | { jenis: "ringkasan_kas"; ringkasan: Record<string, unknown>; salinan: number; kembaliKe: string; judul: string };

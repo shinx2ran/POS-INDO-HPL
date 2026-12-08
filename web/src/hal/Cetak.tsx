@@ -16,14 +16,15 @@ export function Cetak() {
   const navigate = useNavigate();
   const sudah = useRef(false);
   const merek = cetakan?.jenis === "nota" ? cetakan.nota.toko.merek : cetakan?.jenis === "kwitansi" ? cetakan.kwitansi.toko.merek : null;
+  const merekLain = cetakan?.jenis === "nota" ? (cetakan.lain?.nota.toko.merek ?? null) : null;
   useEffect(() => {
     if (!cetakan || sudah.current || !cetakOtomatis()) return;
     sudah.current = true;
     let batal = false;
     // [rev 3.13] with a brand, the print waits for its font as well
-    const t = setTimeout(() => void fontMerekSiap(merek).then(() => { if (!batal) window.print(); }), 300);
+    const t = setTimeout(() => void Promise.all([fontMerekSiap(merek), fontMerekSiap(merekLain)]).then(() => { if (!batal) window.print(); }), 300);
     return () => { batal = true; clearTimeout(t); };
-  }, [cetakan, merek]);
+  }, [cetakan, merek, merekLain]);
 
   if (!cetakan) return <PesanInfo>Tidak ada yang dicetak. <Tombol varian="kedua" onClick={() => navigate("/kasir")}>Kembali</Tombol></PesanInfo>;
   const n = Math.max(1, Math.min(5, cetakan.salinan));
@@ -31,10 +32,17 @@ export function Cetak() {
     cetakan.jenis === "nota" ? <Kertas key={i} c={notaUntukCetak(cetakan.nota)} />
       : cetakan.jenis === "kwitansi" ? <KertasKwitansi key={i} c={kwitansiUntukCetak(cetakan.kwitansi)} />
         : <KertasRingkasan key={i} judul={cetakan.judul} r={cetakan.ringkasan} />);
+  // a two-store cart: the second nota follows the first, each with its own number of copies
+  if (cetakan.jenis === "nota" && cetakan.lain) {
+    const lain = cetakan.lain;
+    const nLain = Math.max(1, Math.min(5, lain.salinan));
+    for (let i = 0; i < nLain; i++) halaman.push(<Kertas key={`lain-${i}`} c={notaUntukCetak(lain.nota)} />);
+  }
   return (
     <div className="flex flex-col items-center gap-3">
       <div className="jangan-cetak flex items-center gap-2">
-        {cetakan.jenis === "nota" ? <span className="font-semibold" data-testid="nomor-nota">{cetakan.nota.nomor}</span> : null}
+        {cetakan.jenis === "nota" ? <span className="font-semibold" data-testid="nomor-nota">{cetakan.lain ? `${cetakan.nota.toko.nama_nota}: ` : ""}{cetakan.nota.nomor}</span> : null}
+        {cetakan.jenis === "nota" && cetakan.lain ? <span className="font-semibold" data-testid="nomor-nota-2">{cetakan.lain.nota.toko.nama_nota}: {cetakan.lain.nota.nomor}</span> : null}
         <Tombol onClick={() => void fontMerekSiap(merek).then(() => window.print())}>Cetak</Tombol>
         <Tombol varian="kedua" autoFocus onClick={() => navigate(cetakan.kembaliKe)}>Kembali</Tombol>
         <label className="text-sm">Salinan <span>{n}</span></label>

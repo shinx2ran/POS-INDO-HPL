@@ -1,14 +1,21 @@
 // Kasir (0.1 cashier core; 5; 8.5): the item search, the cart, the customer and tier, discount and
 // delivery fee within the store's limits or with an approval, payment by cash, transfer or tempo, save
 // (simpan_nota) and print. The device asks, the database decides: the total sent is only `total_tampil`.
+// [two-store cart] A cart with items of both stores is saved with one press as two notas, one per store (simpan_keranjang): the
+// cart is split by each line's store, each store has its own total and payment, and what belongs to one nota (discount, delivery
+// fee, faktur pajak, manual price, paper mode, hold) is off for it.
 // [rev 3.13] (decision 282) "Nota kertas" is a mode of this till: the same cart saved as a paper nota (simpan_nota_kertas).
-import type { Jawaban } from "@pos/kontrak";
+import type { DataSimpanKeranjang, Jawaban } from "@pos/kontrak";
 import { catatPakai, type RiwayatCari } from "@pos/cari";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { type NotaLengkap, PELANGGAN_UMUM_ID, type PelangganToko, type TingkatHarga } from "../data/jenis.ts";
 import {
+  BAYAR_AWAL,
+  type BagianToko,
+  type BayarBagian,
   dariMuatan,
+  fiturTerpasang,
   hitungKeranjang,
   type IsianKertas,
   namaPersetujuanKeranjang,
@@ -17,7 +24,9 @@ import {
   keranjangKosong,
   type Metode,
   muatanNota,
+  muatanKeranjang,
   muatanNotaKertas,
+  pecahKeranjang,
   periksaPersetujuan,
   periksaQty,
   rincianNotaKertas,
@@ -27,6 +36,7 @@ import {
   tanpaPersetujuan,
   tingkatDipakai,
   tingkatSendiri,
+  tokoKeranjang,
 } from "../data/keranjang.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { angka, qtyMasukan, qtyTampil, rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
@@ -37,6 +47,12 @@ import { InputUang, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 import { PESAN_KODE } from "@pos/kontrak";
 
+/** The answer of the two-store save, with the screen's nota type (the notas in ascending store id). */
+type DataKeranjang = Omit<DataSimpanKeranjang, "nota"> & { nota: NotaLengkap[] };
+
+/** The note beside the options a two-store cart cannot carry (they belong to one nota and have no owner among two). */
+const CATATAN_DUA_TOKO = "Untuk keranjang dua toko: simpan per toko";
+
 const PESAN_QTY: Record<string, string> = {
   QTY_HARUS_BULAT: PESAN_KODE.QTY_HARUS_BULAT ?? "Qty harus bulat",
   QTY_PECAHAN_TIDAK_VALID: PESAN_KODE.QTY_PECAHAN_TIDAK_VALID ?? "Qty pecahan tidak valid",
@@ -44,7 +60,8 @@ const PESAN_QTY: Record<string, string> = {
 };
 
 type Dialog =
-  | { jenis: "diskon" | "ongkir" | "tingkat_murah" | "tempo_lewat"; rincian: Record<string, unknown>; ket: string }
+  /** `tokoId`: a two-store cart's tempo approval is asked in that store (an approval belongs to its own store) */
+  | { jenis: "diskon" | "ongkir" | "tingkat_murah" | "tempo_lewat"; rincian: Record<string, unknown>; ket: string; tokoId?: string }
   | { jenis: "harga_manual"; baris: number; rincian: Record<string, unknown>; ket: string }
   | { jenis: "nota_kertas"; rincian: Record<string, unknown>; ket: string; sidik: string }
   | { jenis: "koreksi"; rincian: Record<string, unknown>; ket: string; sidik: string; kembali: number };
@@ -114,11 +131,12 @@ function PilihPelanggan({ toko, pelanggan, ubah }: { toko: string; pelanggan: Pe
 const gantiPelanggan = (x: Keranjang, p: PelangganToko | null): Keranjang => ({
   ...x, pelanggan: p, tingkat: null, persetujuanTingkatId: null, persetujuanTempoId: null, jenisNota: p?.jenisNotaBiasa ?? "eceran",
   persetujuanDiskonId: null, persetujuanOngkirId: null,
+  bayarToko: Object.fromEntries(Object.entries(x.bayarToko).map(([t, b]) => [t, { ...b, persetujuanTempoId: null }])),
   baris: x.baris.map((b) => (b.hargaManual?.persetujuanId ? { ...b, hargaManual: { ...b.hargaManual, persetujuanId: null } } : b)),
 });
 
 export function Kasir() {
-  const { katalog, saya, tokoJual, putus, aturCetakan, perangkat, adapter, tandaiKoneksi } = useApp();
+  const { katalog, saya, tokoJual, tokoAktif, putus, aturCetakan, perangkat, adapter, tandaiKoneksi } = useApp();
   const kirim = useKirim();
   const navigate = useNavigate();
   const lokasi = useLocation();
@@ -173,10 +191,30 @@ export function Kasir() {
   const [terkirimKertas, setTerkirimKertas] = useState<{ m: ReturnType<typeof muatanNotaKertas>; id: string; sidik: string; hargaLama: { sidik: string; harga: Record<string, number> } | null } | null>(null);
   const kertasTakPasti = terkirimKertas !== null;
 
+  /**
+   * [two-store cart] The customer's terms in the cart's other store (the customer is one for the whole cart; tier, tempo limit and
+   * balance are each store's own). Read by id like the first store's, so a part never falls back to Pelanggan umum unseen.
+   */
+  const [pelLain, setPelLain] = useState<{ kunci: string; status: "memuat" | "ada" | "gagal"; p: PelangganToko | null } | null>(null);
+  /** The stores of a two-store save whose outcome was unknown: Periksa reads the notas of both (the cart may have changed since). */
+  const [periksaToko, setPeriksaToko] = useState<string[]>([]);
+
   const tokoIds = useMemo(() => tokoJual.map((t) => t.toko.id), [tokoJual]);
   const tokoCart = koreksi?.nota.toko_id ?? k.baris[0]?.tokoId ?? tokoIds[0] ?? null;
   const anggotaCart = tokoJual.find((t) => t.toko.id === tokoCart) ?? null;
   const badge = tokoJual.length > 1 ? Object.fromEntries(tokoJual.map((t) => [t.toko.id, t.toko.kode])) : null;
+  /** [two-store cart] the stores of the cart's lines (ascending) and, when there are two, the store the customer was not read for */
+  const tokoUrut = tokoKeranjang(k);
+  const cartDuaToko = tokoUrut.length > 1;
+  const tokoLain = cartDuaToko && k.pelanggan ? (tokoUrut.find((t) => t !== k.pelanggan!.tokoId) ?? null) : null;
+  const kunciPelLain = tokoLain && k.pelanggan ? `${tokoLain}|${k.pelanggan.pelangganId}` : null;
+  const namaToko = (t: string): string => tokoJual.find((x) => x.toko.id === t)?.toko.nama ?? t;
+  /** the cart's customer as one store knows them: null for Umum, and while the other store's terms are not read yet */
+  const pelangganUntuk = (t: string): PelangganToko | null => {
+    if (!k.pelanggan) return null;
+    if (t === k.pelanggan.tokoId) return k.pelanggan;
+    return pelLain && pelLain.kunci === `${t}|${k.pelanggan.pelangganId}` && pelLain.status === "ada" ? pelLain.p : null;
+  };
 
   /**
    * Reads customer `pid` of store `toko` by id (PelangganById) and puts it on the cart. `pindahToko`: the cart
@@ -272,6 +310,17 @@ export function Kasir() {
     }
   }, [lokasi.state, navigate, muatPelangganCart, matikanKertas]);
 
+  useEffect(() => {
+    if (!kunciPelLain) { setPelLain(null); return; }
+    const [toko, pid] = kunciPelLain.split("|") as [string, string];
+    let batal = false;
+    setPelLain({ kunci: kunciPelLain, status: "memuat", p: null });
+    adapter.pelangganById(toko, pid)
+      .then((p) => { if (!batal) setPelLain({ kunci: kunciPelLain, status: p ? "ada" : "gagal", p }); })
+      .catch(() => { if (!batal) setPelLain({ kunci: kunciPelLain, status: "gagal", p: null }); });
+    return () => { batal = true; };
+  }, [adapter, kunciPelLain]);
+
   // [rev 3.7] The cart's store follows its first line: a customer read for another store carries that store's
   // tier, tempo limit and balance, so it is read again for this store (the two stores never mix, decision 191).
   useEffect(() => {
@@ -285,12 +334,26 @@ export function Kasir() {
   const hargaTetap = hargaKertas && hargaKertas.sidik === sidikHarga ? hargaKertas.harga : null;
   useEffect(() => { if (hargaKertas && hargaKertas.sidik !== sidikHarga) setHargaKertas(null); }, [hargaKertas, sidikHarga]);
   const h = hitungKeranjang(k, satuanDari, hargaTetap);
+  // [two-store cart] each store's part is a cart of its own with its own total; the whole cart's `h` is not used for it
+  const bagian: BagianToko[] = cartDuaToko ? pecahKeranjang(k, satuanDari, pelangganUntuk) : [];
+  const perluBagian = bagian.map((p) => {
+    const a = tokoJual.find((x) => x.toko.id === p.tokoId);
+    return a ? periksaPersetujuan(p.sub, a.toko, p.h, satuanDari) : null;
+  });
+  const hargaBaris = h.harga.slice();
+  for (const p of bagian) p.idx.forEach((ix, j) => { hargaBaris[ix] = p.h.harga[j]!; });
+  const totalSemua = cartDuaToko ? bagian.reduce((a, p) => a + p.h.total, 0) : h.total;
+  /** the cash parts' total: one "uang diterima" covers them together, its change is what is above this */
+  const tunaiDua = bagian.filter((p) => p.sub.metode === "tunai").reduce((a, p) => a + p.h.total, 0);
+  const adaTunaiDua = bagian.some((p) => p.sub.metode === "tunai");
+  const kembalianDua = adaTunaiDua && k.uangDiterima !== null ? k.uangDiterima - tunaiDua : null;
+  const bagianTransfer = bagian.filter((p) => p.sub.metode === "transfer");
   // a Koreksi: the payment is only the difference, and the old nota's own tempo is not counted twice (4.5 step 3)
   const arah = koreksi ? (h.total > koreksi.dibayar ? "tambah" : h.total < koreksi.dibayar ? "kembali" : "nol") : null;
   const selisihJumlah = koreksi ? Math.abs(h.total - koreksi.dibayar) : 0;
   const kPeriksa = koreksi && k.pelanggan && k.pelanggan.pelangganId === koreksi.nota.pelanggan_id
     ? { ...k, pelanggan: { ...k.pelanggan, saldoTempo: k.pelanggan.saldoTempo - koreksi.sisaTempo } } : k;
-  const perlu = anggotaCart
+  const perlu = anggotaCart && !cartDuaToko
     ? periksaPersetujuan(koreksi && arah !== "tambah" ? { ...kPeriksa, metode: "tunai" } : kPeriksa, anggotaCart.toko, koreksi ? { ...h, total: selisihJumlah } : h, satuanDari)
     : null;
   const tingkat = tingkatDipakai(k);
@@ -300,7 +363,6 @@ export function Kasir() {
   });
   const harusDibayar = koreksi ? (arah === "tambah" ? selisihJumlah : 0) : h.total;
   const kembalian = k.metode === "tunai" && k.uangDiterima !== null ? k.uangDiterima - harusDibayar : null;
-  const cartDuaToko = new Set(k.baris.map((b) => b.tokoId)).size > 1;
 
   const ubahK = (f: (x: Keranjang) => Keranjang) => {
     setK(f);
@@ -325,6 +387,7 @@ export function Kasir() {
     setTolak(null);
     setInfo(null);
     setPeriksa(false);
+    setPeriksaToko([]);
     setBerubah(new Set());
     cariRef.current?.fokus();
   };
@@ -417,11 +480,11 @@ export function Kasir() {
     setTersimpan(null);
     // [rev 3.13 review 3] an unsettled paper send is repeated as it was sent: no local check or approval can stand in its way
     if (kertas && terkirimKertas) return void kirimKertas(terkirimKertas.id, terkirimKertas.sidik, terkirimKertas.m);
-    if (cartDuaToko) return setInfo("Keranjang berisi barang dua toko; simpan per toko (dua nota) mulai 1 Feb");
     if (koreksi && k.baris.some((b) => b.tokoId !== koreksi.nota.toko_id)) return setInfo(`Koreksi tetap di toko nota lama (${anggotaCart.toko.nama}); hapus barang toko lain`);
     if (muatPelanggan) return setInfo(muatPelanggan.status === "memuat" ? `Memuat pelanggan${muatPelanggan.nama ? ` ${muatPelanggan.nama}` : ""}…`
       : `Pelanggan${muatPelanggan.nama ? ` ${muatPelanggan.nama}` : ""} tidak bisa dimuat; pilih pelanggan lagi atau batal`);
     if (galatBaris.some(Boolean)) return setInfo("Perbaiki qty yang ditandai merah");
+    if (cartDuaToko) return simpanDua();
     if (h.galat) return setInfo(PESAN_KODE[h.galat] ?? h.galat);
     if (koreksi) return simpanKoreksi();
     if (kertas) return simpanKertas();
@@ -456,6 +519,91 @@ export function Kasir() {
     } else if (["STOK_TIDAK_CUKUP", "BARANG_NONAKTIF", "SATUAN_TIDAK_VALID", "HARGA_TIDAK_ADA"].includes(j.kode)) {
       await katalog.segarkan(tokoId).catch(() => undefined);
     }
+  };
+
+  /**
+   * [two-store cart] The ok answer: both notas, printed as a single nota is (each with its own store's copies). The two numbers
+   * are shown with their store names in the print view. `pcs`: both parts' warnings, each with its store's name.
+   */
+  const selesaiDua = (notas: NotaLengkap[], pcs: string) => {
+    const [n1, n2] = [...notas].sort((a, b) => (a.toko_id < b.toko_id ? -1 : 1));
+    if (!n1) return;
+    const salinan = (n: NotaLengkap) => tokoJual.find((t) => t.toko.id === n.toko_id)?.toko.salinanCetak ?? 1;
+    aturCetakan({ jenis: "nota", nota: n1, salinan: salinan(n1), ...(n2 ? { lain: { nota: n2, salinan: salinan(n2) } } : {}), kembaliKe: "/kasir" });
+    bersih();
+    if (pcs) setInfo(pcs);
+    navigate("/cetak");
+  };
+
+  /**
+   * [two-store cart] Simpan of a cart with items of both stores: one press, one save, two notas (one per store), both or none.
+   * The checks here only stop what the device can see and say which store or option it is about; the database decides again.
+   * Nothing a two-store cart cannot carry is dropped or moved to one store: it blocks the save, named.
+   */
+  const simpanDua = async () => {
+    if (!anggotaCart) return;
+    if (kertas) return setInfo("Mode nota kertas hanya untuk satu toko: batalkan nota kertas, atau hapus barang salah satu toko");
+    if (tokoUrut.length !== 2) return setInfo("Keranjang berisi barang lebih dari dua toko");
+    const fitur = fiturTerpasang(k);
+    if (fitur.length) return setInfo(`${CATATAN_DUA_TOKO}. Lepaskan dulu: ${fitur.join(", ")}`);
+    for (const p of bagian) {
+      const nama = namaToko(p.tokoId);
+      if (k.pelanggan && !pelangganUntuk(p.tokoId)) {
+        return setInfo(pelLain?.status === "gagal" ? `Pelanggan ${k.pelanggan.nama} tidak bisa dimuat untuk ${nama}; pilih pelanggan lagi atau batal`
+          : `Memuat pelanggan ${k.pelanggan.nama} untuk ${nama}…`);
+      }
+      if (p.h.galat) return setInfo(`${nama}: ${PESAN_KODE[p.h.galat] ?? p.h.galat}`);
+    }
+    for (const [i, p] of bagian.entries()) {
+      const nama = namaToko(p.tokoId);
+      const r = perluBagian[i];
+      if (r?.tingkat) return setInfo(`Tingkat harga lebih murah dari tingkat pelanggan di ${nama} perlu persetujuan: pilih tingkat Sendiri, atau simpan per toko`);
+      if (p.sub.metode === "transfer" && !p.sub.referensi.trim()) return setInfo(`Isi referensi transfer ${nama}`);
+      if (p.sub.metode === "tempo" && r?.tempo) {
+        return setInfo(r.tempo === "TEMPO_PERLU_PELANGGAN" ? `${nama}: ${PESAN_KODE.TEMPO_PERLU_PELANGGAN ?? "Tempo perlu pelanggan"}`
+          : `Tempo ${nama} perlu persetujuan: minta persetujuannya di pembayaran ${nama}`);
+      }
+    }
+    const tunai = bagian.filter((p) => p.sub.metode === "tunai").reduce((a, p) => a + p.h.total, 0);
+    if (k.uangDiterima !== null && k.uangDiterima < tunai) return setInfo(PESAN_KODE.UANG_KURANG ?? "Uang kurang");
+    setSibuk(true);
+    // a phone or tablet puts each nota on the PC's print list; the PC prints directly (5.1 minta_cetak)
+    const m = muatanKeranjang(k, bagian, { mintaCetak: perangkat !== "PC kasir", perangkat });
+    // the envelope store: the screen's current store when it is one of the two, else the lower store id
+    const amplop = tokoAktif && tokoUrut.includes(tokoAktif.toko.id) ? tokoAktif.toko.id : tokoUrut[0]!;
+    const hsl = await kirim<DataKeranjang>("simpan_keranjang", amplop, k.kunci, m);
+    setSibuk(false);
+    if (hsl.jenis === "masuk_ulang") return setInfo("Masuk ulang");
+    if (hsl.jenis === "periksa") {
+      setPeriksaToko(tokoUrut);   // it may still land, in both stores: Periksa reads both
+      return setPeriksa(true);
+    }
+    const j = hsl.jawaban;
+    if (j.ok && j.data) {
+      const pcs = j.data.bagian.flatMap((b) => b.peringatan.map((x) => `${namaToko(b.toko_id)}: ${x.pesan}`)).join("; ");
+      return selesaiDua(j.data.nota, pcs);
+    }
+    // as an ordinary sale: a definite answer ends the doubt, except "key already used" (an earlier send of this key did land)
+    if (j.kode === "KUNCI_SUDAH_DIPAKAI") { setPeriksaToko(tokoUrut); setPeriksa(true); }
+    else if (!(j.rincian as { lokal?: unknown } | null)?.lokal) setPeriksa(false);
+    setTolak(j);
+    await sesudahTolakDua(j);
+  };
+
+  /** What a refused two-store save does besides showing the refusal (which names the store): the catalogue of that store is read again. */
+  const sesudahTolakDua = async (j: Jawaban) => {
+    const t = String((j.rincian as { toko_id?: unknown } | null)?.toko_id ?? "").toLowerCase();
+    const tokoSegar = tokoUrut.includes(t) ? [t] : tokoUrut;
+    const lagi = (): Promise<unknown> => Promise.all(tokoSegar.map((x) => katalog.segarkan(x).catch(() => undefined)));
+    if (j.kode === "HARGA_BERUBAH") {
+      await lagi();
+      const p = bagian.find((x) => x.tokoId === t);
+      const r = (j.rincian ?? {}) as { baris?: { no_baris: number; harga_satuan: number }[] };
+      if (p) {
+        setBerubah(new Set((r.baris ?? []).filter((b) => b.harga_satuan !== p.h.harga[b.no_baris - 1]?.harga)
+          .flatMap((b) => (p.idx[b.no_baris - 1] === undefined ? [] : [p.idx[b.no_baris - 1]!]))));
+      }
+    } else if (["STOK_TIDAK_CUKUP", "BARANG_NONAKTIF", "SATUAN_TIDAK_VALID", "HARGA_TIDAK_ADA"].includes(j.kode)) await lagi();
   };
 
   /**
@@ -564,14 +712,17 @@ export function Kasir() {
 
   const periksaNota = async () => {
     if (!anggotaCart) return;
+    // a two-store save of this key may have landed in both stores (even if the cart was edited since): both are read
+    const tokos = [...new Set([...periksaToko, ...(cartDuaToko ? tokoUrut : [anggotaCart.toko.id])])].sort();
     try {
-      const notas = await adapter.notaByKunci(anggotaCart.toko.id, k.kunci);
+      const notas = (await Promise.all(tokos.map((t) => adapter.notaByKunci(t, k.kunci)))).flat();
       tandaiKoneksi(false);                // the read worked: Simpan (same key) is offered again
+      if (notas.length > 1) return selesaiDua(notas, "");
       if (notas[0]) return selesai(notas[0], []);
-      const slip = await adapter.jawabanAksi(anggotaCart.toko.id, k.kunci);
-      const ok = slip.map((x) => x.jawaban as Jawaban<{ nota?: NotaLengkap; nota_baru?: NotaLengkap }>).find((x) => x?.ok && x.data);
+      const slip = (await Promise.all(tokos.map((t) => adapter.jawabanAksi(t, k.kunci)))).flat();
+      const ok = slip.map((x) => x.jawaban as Jawaban<{ nota?: NotaLengkap | NotaLengkap[]; nota_baru?: NotaLengkap }>).find((x) => x?.ok && x.data);
       const n = ok?.data?.nota ?? ok?.data?.nota_baru;
-      if (ok && n) return selesai(n, ok.peringatan);
+      if (ok && n) return Array.isArray(n) ? selesaiDua(n, "") : selesai(n, ok.peringatan);
       setPeriksa(false);
       if (tolak?.kode === "KUNCI_SUDAH_DIPAKAI") {
         // the key holds another save that this store's read does not show: saving again on it can only be refused.
@@ -587,7 +738,7 @@ export function Kasir() {
   };
 
   const tahan = async () => {
-    if (!anggotaCart || !k.baris.length || kertas) return;
+    if (!anggotaCart || !k.baris.length || kertas || cartDuaToko) return;
     const nama = window.prompt("Nama untuk nota ditahan (mis. nama pembeli)", k.pelanggan?.nama ?? "")?.trim();
     if (!nama) return;
     const m = { ...muatanNota(k, h, { mintaCetak: false, perangkat }) } as Record<string, unknown>;
@@ -636,7 +787,10 @@ export function Kasir() {
     if (d.jenis === "diskon") ubahK((x) => ({ ...x, persetujuanDiskonId: id }));
     else if (d.jenis === "ongkir") ubahK((x) => ({ ...x, persetujuanOngkirId: id }));
     else if (d.jenis === "tingkat_murah") ubahK((x) => ({ ...x, persetujuanTingkatId: id }));
-    else if (d.jenis === "tempo_lewat") ubahK((x) => ({ ...x, persetujuanTempoId: id }));
+    else if (d.jenis === "tempo_lewat" && d.tokoId) {
+      const t = d.tokoId;
+      ubahK((x) => ({ ...x, bayarToko: { ...x.bayarToko, [t]: { ...(x.bayarToko[t] ?? BAYAR_AWAL), persetujuanTempoId: id } } }));
+    } else if (d.jenis === "tempo_lewat") ubahK((x) => ({ ...x, persetujuanTempoId: id }));
     else if (d.jenis === "harga_manual") {
       const no = d.baris;
       ubahK((x) => ({ ...x, baris: x.baris.map((b, i) => (i === no && b.hargaManual ? { ...b, hargaManual: { ...b.hargaManual, persetujuanId: id } } : b)) }));
@@ -723,15 +877,20 @@ export function Kasir() {
             </select>
           </label>
           <label className="flex items-center gap-1">
-            <input type="checkbox" checked={k.jenisNota === "faktur_pajak"} onChange={(e) => ubahK((x) => ({ ...x, jenisNota: e.target.checked ? "faktur_pajak" : "eceran" }))} />
+            <input type="checkbox" checked={k.jenisNota === "faktur_pajak"} disabled={cartDuaToko && k.jenisNota !== "faktur_pajak"} title={cartDuaToko ? CATATAN_DUA_TOKO : undefined} onChange={(e) => ubahK((x) => ({ ...x, jenisNota: e.target.checked ? "faktur_pajak" : "eceran" }))} />
             Faktur pajak
           </label>
           {!koreksi ? (
-            <Tombol varian={kertas ? "utama" : "kedua"} className="px-2 py-1" aria-pressed={!!kertas} disabled={kunciBatal}
+            <Tombol varian={kertas ? "utama" : "kedua"} className="px-2 py-1" aria-pressed={!!kertas} disabled={kunciBatal || (cartDuaToko && !kertas)} title={cartDuaToko ? CATATAN_DUA_TOKO : undefined}
               onClick={() => { if (kertas) matikanKertas(); else { setKertas({ nomor: "", tanggal: "" }); setTolak(null); setInfo(null); } }}>Nota kertas</Tombol>
           ) : null}
           {perlu?.tingkat ? <Tombol varian="kedua" className="px-2 py-1" onClick={() => setDialog({ jenis: "tingkat_murah", rincian: { total_tampil: h.total, tingkat_harga: k.tingkat }, ket: `Tingkat ${k.tingkat} lebih murah dari tingkat pelanggan` })}>Tingkat: perlu persetujuan</Tombol> : null}
         </div>
+        {cartDuaToko ? (
+          <div className="rounded border border-blue-300 bg-blue-50 px-2 py-1 text-xs text-blue-900" data-testid="catatan-dua-toko">
+            {CATATAN_DUA_TOKO}. Dimatikan: diskon nota, ongkos kirim, faktur pajak, harga manual, nota kertas, tahan.
+          </div>
+        ) : null}
 
         <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full text-sm">
@@ -741,16 +900,16 @@ export function Kasir() {
                 const s = satuanDari(b.satuanJualId);
                 const barang = katalog.barang(b.barangId);
                 const semua = katalog.satuan(b.barangId);
-                const hg = h.harga[i]!;
+                const hg = hargaBaris[i]!;
                 const g = galatBaris[i];
                 return (
                   <tr key={`${b.satuanJualId}-${i}`} className={`border-b ${berubah.has(i) ? "bg-amber-50" : ""}`} data-testid="baris-keranjang">
                     <td className="py-1">
-                      <div>{barang?.nama ?? s?.nama ?? "?"}</div>
+                      <div>{barang?.nama ?? s?.nama ?? "?"}{cartDuaToko && badge ? <span className="ml-1 rounded bg-slate-100 px-1 text-xs text-slate-600" data-testid="toko-baris">{badge[b.tokoId]}</span> : null}</div>
                       {g ? <div className="text-xs text-red-600">{PESAN_QTY[g] ?? PESAN_KODE[g] ?? g}</div> : null}
                       {berubah.has(i) ? <div className="text-xs text-amber-700">harga berubah</div> : null}
                       {kertas && hargaTetap?.[b.satuanJualId] !== undefined && !b.hargaManual ? <div className="text-xs text-amber-800" data-testid="harga-tanggal-kertas">harga tanggal {tanggalTampil(kertas.tanggal)}</div> : null}
-                      {b.hargaManual && !b.hargaManual.persetujuanId ? (
+                      {b.hargaManual && !b.hargaManual.persetujuanId && !cartDuaToko ? (
                         <button type="button" className="text-xs text-blue-700 underline" onClick={() => setDialog({ jenis: "harga_manual", baris: i, rincian: { total_tampil: h.total, baris: i + 1, barang_id: b.barangId, satuan_jual_id: b.satuanJualId, harga: b.hargaManual!.harga }, ket: `Harga manual ${rupiah(b.hargaManual!.harga)}` })}>Harga manual: perlu persetujuan</button>
                       ) : null}
                     </td>
@@ -771,7 +930,7 @@ export function Kasir() {
                       </select>
                     </td>
                     <td className="text-right">
-                      <button type="button" title="Harga manual (perlu persetujuan)" className="hover:underline" onClick={() => {
+                      <button type="button" title={cartDuaToko ? CATATAN_DUA_TOKO : "Harga manual (perlu persetujuan)"} disabled={cartDuaToko} className="hover:underline" onClick={() => {
                         const t = window.prompt("Harga manual per satuan (perlu persetujuan)", String(hg.harga));
                         const n = t === null ? null : Number(t.replace(/\./g, ""));
                         if (n !== null && Number.isSafeInteger(n) && n >= 0) ubahK((x) => ({ ...x, baris: x.baris.map((y, j) => (j === i ? { ...y, hargaManual: { harga: n, persetujuanId: null } } : y)) }));
@@ -790,21 +949,33 @@ export function Kasir() {
 
         <div className="grid grid-cols-2 gap-2 border-t pt-2">
           <div className="flex flex-col gap-1">
-            <InputUang id="diskon" label="Diskon nota" nilai={k.diskon} ubah={(n) => ubahK((x) => ({ ...x, diskon: n, persetujuanDiskonId: null }))} />
+            <InputUang id="diskon" label="Diskon nota" disabled={cartDuaToko && k.diskon === 0} nilai={k.diskon} ubah={(n) => ubahK((x) => ({ ...x, diskon: n, persetujuanDiskonId: null }))} />
             {perlu?.diskon ? <Tombol varian="kedua" className="px-2 py-1 text-xs" onClick={() => setDialog({ jenis: "diskon", rincian: { total_tampil: h.total, jumlah: k.diskon, subtotal: h.subtotal }, ket: `Diskon ${rupiah(k.diskon)} dari ${rupiah(h.subtotal)}` })}>Diskon: perlu persetujuan</Tombol> : null}
             {k.persetujuanDiskonId ? <span className="text-xs text-green-700">Diskon disetujui</span> : null}
           </div>
           <div className="flex flex-col gap-1">
-            <InputUang id="ongkir" label="Ongkos kirim" nilai={k.ongkir} ubah={(n) => ubahK((x) => ({ ...x, ongkir: n, persetujuanOngkirId: null }))} />
-            {anggotaCart && anggotaCart.toko.ongkirCepat > 0 ? <Tombol varian="kedua" className="px-2 py-1 text-xs" onClick={() => ubahK((x) => ({ ...x, ongkir: anggotaCart.toko.ongkirCepat, persetujuanOngkirId: null }))}>Ongkir {angka(anggotaCart.toko.ongkirCepat)}</Tombol> : null}
+            <InputUang id="ongkir" label="Ongkos kirim" disabled={cartDuaToko && k.ongkir === 0} nilai={k.ongkir} ubah={(n) => ubahK((x) => ({ ...x, ongkir: n, persetujuanOngkirId: null }))} />
+            {anggotaCart && anggotaCart.toko.ongkirCepat > 0 ? <Tombol varian="kedua" className="px-2 py-1 text-xs" disabled={cartDuaToko} onClick={() => ubahK((x) => ({ ...x, ongkir: anggotaCart.toko.ongkirCepat, persetujuanOngkirId: null }))}>Ongkir {angka(anggotaCart.toko.ongkirCepat)}</Tombol> : null}
             {perlu?.ongkir ? <Tombol varian="kedua" className="px-2 py-1 text-xs" onClick={() => setDialog({ jenis: "ongkir", rincian: { total_tampil: h.total, ongkir: k.ongkir }, ket: `Ongkir ${rupiah(k.ongkir)}` })}>Ongkir: perlu persetujuan</Tombol> : null}
           </div>
         </div>
 
-        <div className="flex items-baseline justify-between border-t pt-2">
-          <span className="text-sm text-slate-600">Subtotal {rupiah(h.subtotal)}</span>
-          <span className="text-2xl font-bold" data-testid="total">Total {rupiah(h.total)}</span>
-        </div>
+        {cartDuaToko ? (
+          <div className="flex flex-col gap-1 border-t pt-2">
+            {bagian.map((p) => (
+              <div key={p.tokoId} className="flex items-baseline justify-between text-sm" data-testid={`total-toko-${p.tokoId}`}>
+                <span className="font-semibold">{namaToko(p.tokoId)}</span>
+                <span className="text-slate-600">Subtotal {rupiah(p.h.subtotal)} · <b>Total {rupiah(p.h.total)}</b></span>
+              </div>
+            ))}
+            <div className="text-right text-2xl font-bold" data-testid="total">Total {rupiah(totalSemua)}</div>
+          </div>
+        ) : (
+          <div className="flex items-baseline justify-between border-t pt-2">
+            <span className="text-sm text-slate-600">Subtotal {rupiah(h.subtotal)}</span>
+            <span className="text-2xl font-bold" data-testid="total">Total {rupiah(h.total)}</span>
+          </div>
+        )}
 
         {koreksi ? (
           <div className="text-sm" data-testid="selisih-koreksi">
@@ -813,6 +984,48 @@ export function Kasir() {
                 : <>Tidak ada selisih</>}
           </div>
         ) : null}
+        {cartDuaToko ? (
+          <div className="flex flex-col gap-2" data-testid="bayar-dua">
+            {bagian.map((p, i) => {
+              const a = tokoJual.find((x) => x.toko.id === p.tokoId);
+              const nama = namaToko(p.tokoId);
+              const r = perluBagian[i];
+              const ubahBayar = (f: Partial<BayarBagian>) => ubahK((x) => ({ ...x, bayarToko: { ...x.bayarToko, [p.tokoId]: { ...(x.bayarToko[p.tokoId] ?? BAYAR_AWAL), ...f } } }));
+              return (
+                <div key={p.tokoId} role="group" aria-label={`Pembayaran ${nama}`} className="flex flex-wrap items-end gap-2 rounded border border-slate-200 p-2">
+                  <span className="text-sm font-semibold">{nama} {rupiah(p.h.total)}</span>
+                  {(["tunai", "transfer", "tempo"] as Metode[]).map((m) => {
+                    const mati = (m === "transfer" && !a?.toko.transferAktif) || (m === "tempo" && !a?.toko.tempoAktif);
+                    const label = m === "tunai" ? "Tunai" : m === "transfer" ? "Transfer" : "Tempo";
+                    return <Tombol key={m} varian={p.sub.metode === m ? "utama" : "kedua"} disabled={mati} aria-label={`${label} ${nama}`} aria-pressed={p.sub.metode === m} onClick={() => ubahBayar({ metode: m })}>{label}</Tombol>;
+                  })}
+                  {p.sub.metode === "transfer" ? (
+                    <label className="flex flex-col text-sm">Referensi ({rupiah(p.h.total)})
+                      <input aria-label={`Referensi transfer ${nama}`} maxLength={100} className="rounded border border-slate-300 px-2 py-1" value={p.sub.referensi} onChange={(e) => ubahBayar({ referensi: e.target.value })} />
+                    </label>
+                  ) : null}
+                  {p.sub.metode === "tempo" && r?.tempo ? (
+                    r.tempo === "TEMPO_PERLU_PELANGGAN" ? <span className="text-sm text-red-600">{PESAN_KODE.TEMPO_PERLU_PELANGGAN}</span>
+                      : <Tombol varian="kedua" aria-label={`Tempo ${nama}: perlu persetujuan`} onClick={() => setDialog({ jenis: "tempo_lewat", tokoId: p.tokoId,
+                        rincian: { total_tampil: p.h.total, pelanggan_id: p.sub.pelanggan?.pelangganId, saldo: p.sub.pelanggan?.saldoTempo, limit: p.sub.pelanggan?.limitTempo },
+                        ket: `${nama}: ${PESAN_KODE[r.tempo!] ?? String(r.tempo)}` })}>Tempo: perlu persetujuan</Tombol>
+                  ) : null}
+                </div>
+              );
+            })}
+            {bagianTransfer.length > 1 ? (
+              <div className="text-sm font-semibold" data-testid="dua-transfer">
+                Dua transfer terpisah: {bagianTransfer.map((p) => `${namaToko(p.tokoId)} ${rupiah(p.h.total)}`).join(" dan ")}
+              </div>
+            ) : null}
+            {adaTunaiDua ? (
+              <div className="flex items-end gap-2">
+                <InputUang id="diterima" label="Uang diterima" nilai={k.uangDiterima ?? 0} ubah={(n) => ubahK((x) => ({ ...x, uangDiterima: n || null }))} />
+                <div className="text-sm">Tunai {rupiah(tunaiDua)} · Kembali <b data-testid="kembalian">{kembalianDua !== null ? rupiah(kembalianDua) : "-"}</b></div>
+              </div>
+            ) : null}
+          </div>
+        ) : (
         <div className="flex flex-wrap items-end gap-2">
           {metodeTampil.map((m) => {
             const mati = (m === "transfer" && !anggotaCart?.toko.transferAktif) || (m === "tempo" && !anggotaCart?.toko.tempoAktif);
@@ -834,6 +1047,7 @@ export function Kasir() {
               : <Tombol varian="kedua" onClick={() => setDialog({ jenis: "tempo_lewat", rincian: { total_tampil: h.total, pelanggan_id: k.pelanggan?.pelangganId, saldo: k.pelanggan?.saldoTempo, limit: k.pelanggan?.limitTempo }, ket: PESAN_KODE[perlu.tempo!] ?? String(perlu.tempo) })}>Tempo: perlu persetujuan</Tombol>
           ) : null}
         </div>
+        )}
 
         <label className="text-sm">Catatan <input aria-label="Catatan nota" maxLength={200} className="w-full rounded border border-slate-300 px-2 py-1" value={k.catatan} onChange={(e) => ubahK((x) => ({ ...x, catatan: e.target.value }))} /></label>
         </fieldset>
@@ -846,6 +1060,7 @@ export function Kasir() {
             ? <div className="text-sm">Tanggal yang boleh: {tanggalTampil(String(rinciTolak.mulai_jual ?? ""))} sampai {tanggalTampil(String(rinciTolak.hari_ini ?? ""))}</div> : null}
           {tolak?.kode === "NOMOR_KERTAS_SUDAH_ADA"
             ? <div className="text-sm">Nomor {String(rinciTolak.nomor_kertas ?? "")} sudah dipakai nota lain di toko ini. Cari nota itu di Riwayat, atau ganti nomornya.</div> : null}
+          {typeof rinciTolak.toko_id === "string" ? <div className="text-sm" data-testid="tolak-toko">Toko: {namaToko(rinciTolak.toko_id.toLowerCase())}</div> : null}
           {tolak?.kode.startsWith("PERSETUJUAN_") && kertas && ketSetuju ? <div className="text-sm">{ketSetuju}</div> : null}
         </PesanTolak>
         {periksa ? (
@@ -855,7 +1070,7 @@ export function Kasir() {
         ) : null}
         <div className="flex gap-2">
           <Tombol className="flex-1 py-3 text-lg" disabled={!bisaSimpan} onClick={simpan}>{sibuk ? "Menyimpan…" : koreksi ? "Simpan koreksi (F9)" : kertas ? "Simpan nota kertas (F9)" : "Simpan (F9)"}</Tombol>
-          <Tombol varian="kedua" disabled={!k.baris.length || putus || !!koreksi || !!kertas} title={kertas ? "Nota kertas tidak bisa ditahan" : undefined} onClick={tahan}>Tahan</Tombol>
+          <Tombol varian="kedua" disabled={!k.baris.length || putus || !!koreksi || !!kertas || cartDuaToko} title={kertas ? "Nota kertas tidak bisa ditahan" : cartDuaToko ? CATATAN_DUA_TOKO : undefined} onClick={tahan}>Tahan</Tombol>
           <Tombol varian="kedua" disabled={!!kertas && kunciBatal} onClick={bersih}>Kosongkan</Tombol>
         </div>
       </section>
@@ -866,7 +1081,7 @@ export function Kasir() {
       ) : dialog && anggotaCart ? (
         // [rev 3.7] a cart approval is asked for this cart: the key it will be saved under and its customer (4.5);
         // in a Koreksi the key is the koreksi_nota key and the request names the nota being corrected (decision 176)
-        <DialogPersetujuan toko={anggotaCart.toko.id} jenisAksi={dialog.jenis} keterangan={dialog.ket} notaId={koreksi?.nota.id ?? null}
+        <DialogPersetujuan toko={("tokoId" in dialog && dialog.tokoId) || anggotaCart.toko.id} jenisAksi={dialog.jenis} keterangan={dialog.ket} notaId={koreksi?.nota.id ?? null}
           rincian={{ ...dialog.rincian, kunci_perangkat: k.kunci, pelanggan_id: k.pelanggan?.pelangganId ?? null }}
           onDisetujui={disetujui} onTutup={() => { setDialog(null); cariRef.current?.fokus(); }} />
       ) : null}

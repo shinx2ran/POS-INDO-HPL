@@ -15,8 +15,20 @@ export interface BarisKeranjang {
 
 export type Metode = "tunai" | "transfer" | "tempo";
 
+/** One store's own payment in a two-store cart: one method per part (no mixed payment inside a nota), its reference, its tempo approval. */
+export interface BayarBagian {
+  metode: Metode;
+  referensi: string;
+  persetujuanTempoId: string | null;
+}
+export const BAYAR_AWAL: BayarBagian = { metode: "tunai", referensi: "", persetujuanTempoId: null };
+
 export interface Keranjang {
   kunci: string;
+  /** the two-store save's cart id: made once with the cart and kept with `kunci` until the ok answer (6.3 rule 1) */
+  keranjangId: string;
+  /** a two-store cart's payment per store (toko id); the single-store cart uses `metode`, `referensi` and `persetujuanTempoId` */
+  bayarToko: Record<string, BayarBagian>;
   baris: BarisKeranjang[];
   pelanggan: PelangganToko | null;
   jenisNota: "eceran" | "faktur_pajak";
@@ -33,9 +45,9 @@ export interface Keranjang {
   catatan: string;
 }
 
-export function keranjangKosong(kunci: string): Keranjang {
+export function keranjangKosong(kunci: string, keranjangId: string = crypto.randomUUID()): Keranjang {
   return {
-    kunci, baris: [], pelanggan: null, jenisNota: "eceran", tingkat: null, persetujuanTingkatId: null, diskon: 0, persetujuanDiskonId: null,
+    kunci, keranjangId, bayarToko: {}, baris: [], pelanggan: null, jenisNota: "eceran", tingkat: null, persetujuanTingkatId: null, diskon: 0, persetujuanDiskonId: null,
     ongkir: 0, persetujuanOngkirId: null, metode: "tunai", uangDiterima: null, referensi: "", persetujuanTempoId: null, catatan: "",
   };
 }
@@ -176,6 +188,79 @@ export function muatanNota(k: Keranjang, h: Hitungan, opsi: { mintaCetak: boolea
     salinan: null,
     perangkat: opsi.perangkat,
     catatan: k.catatan.trim() || null,
+  };
+}
+
+/** The store ids of the cart's lines, ascending (the order the database saves a two-store cart in). */
+export const tokoKeranjang = (k: Pick<Keranjang, "baris">): string[] => [...new Set(k.baris.map((b) => b.tokoId))].sort();
+
+/** One store's part of a two-store cart: its lines (`k.baris[idx[j]]`), the part as a cart of its own, and its own total. */
+export interface BagianToko {
+  tokoId: string;
+  idx: number[];
+  sub: Keranjang;
+  h: Hitungan;
+}
+
+/**
+ * [two-store cart] The cart split by each line's `tokoId` (nothing else decides a line's store), one part per store in ascending
+ * store id. A part is a cart of its own: that store's lines, that store's terms of the customer (`pelanggan(toko)`), the cart's
+ * tier choice, that store's payment, and no discount, delivery fee, faktur or approval of the whole cart (a two-store cart cannot
+ * carry them, `fiturTerpasang`). Its total is the existing single-store arithmetic called for that part: no money arithmetic here.
+ */
+export function pecahKeranjang(k: Keranjang, satuan: (id: string) => BarisKatalog | null, pelanggan: (toko: string) => PelangganToko | null): BagianToko[] {
+  return tokoKeranjang(k).map((tokoId) => {
+    const idx = k.baris.flatMap((b, i) => (b.tokoId === tokoId ? [i] : []));
+    const bayar = k.bayarToko[tokoId] ?? BAYAR_AWAL;
+    const sub: Keranjang = {
+      ...k, baris: idx.map((i) => k.baris[i]!), pelanggan: pelanggan(tokoId), jenisNota: "eceran", persetujuanTingkatId: null,
+      diskon: 0, persetujuanDiskonId: null, ongkir: 0, persetujuanOngkirId: null,
+      metode: bayar.metode, referensi: bayar.referensi, persetujuanTempoId: bayar.persetujuanTempoId, uangDiterima: null,
+    };
+    return { tokoId, idx, sub, h: hitungKeranjang(sub, satuan) };
+  });
+}
+
+/** What the cart carries that a two-store cart cannot (it belongs to one nota and has no owner among two): the names to remove. */
+export function fiturTerpasang(k: Keranjang): string[] {
+  const nama: string[] = [];
+  if (k.diskon > 0) nama.push("diskon nota");
+  if (k.ongkir > 0) nama.push("ongkos kirim");
+  if (k.jenisNota === "faktur_pajak") nama.push("faktur pajak");
+  if (k.baris.some((b) => b.hargaManual)) nama.push("harga manual");
+  return nama;
+}
+
+/**
+ * One "uang diterima" for the cash parts together, shared out so every part's change is exact: each cash part before the last gets
+ * exactly its own total, the last cash part gets the rest (its change is the whole change). `null` (nothing typed) and a part that
+ * is not cash give `null`, which the payload reads as "exactly the part's total". The caller refuses a sum below the cash total.
+ */
+export function bagiUangDiterima(bagian: { tunai: boolean; total: number }[], uang: number | null): (number | null)[] {
+  const hasil: (number | null)[] = bagian.map(() => null);
+  if (uang === null) return hasil;
+  const tunai = bagian.flatMap((b, i) => (b.tunai ? [i] : []));
+  let sisa = uang;
+  tunai.forEach((i, n) => {
+    if (n < tunai.length - 1) { hasil[i] = bagian[i]!.total; sisa -= bagian[i]!.total; } else hasil[i] = sisa;
+  });
+  return hasil;
+}
+
+/**
+ * The two-store save's payload: `keranjang_id` and one part per store (the store, and the part's simpan_nota payload without
+ * versi: its own lines, total_tampil and one payment of its own method). One customer for both; each part prints as a single
+ * nota does (`minta_cetak`, `salinan`, `perangkat`). `k.uangDiterima` is shared out by `bagiUangDiterima`.
+ */
+export function muatanKeranjang(k: Keranjang, bagian: BagianToko[], opsi: { mintaCetak: boolean; perangkat: string | null }): Record<string, unknown> {
+  const terima = bagiUangDiterima(bagian.map((b) => ({ tunai: b.sub.metode === "tunai", total: b.h.total })), k.uangDiterima);
+  return {
+    versi: 1,
+    keranjang_id: k.keranjangId,
+    bagian: bagian.map((b, i) => {
+      const { versi: _versi, ...nota } = muatanNota({ ...b.sub, uangDiterima: terima[i] ?? null }, b.h, opsi);
+      return { toko_id: b.tokoId, ...nota };
+    }),
   };
 }
 

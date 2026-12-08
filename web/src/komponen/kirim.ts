@@ -22,7 +22,11 @@ export function useKirim() {
     async <T = Record<string, unknown>>(aksi: Aksi, toko: string, kunci: string, muatan: Record<string, unknown>): Promise<HasilKirim<T>> => {
       const h = await kirimAksi<T>(adapter, aksi, toko, kunci, muatan, pengaturanKirim.opsi);
       tandaiKoneksi(h.jenis === "periksa");
-      if (h.jenis === "jawaban" && h.jawaban.ok && UBAH_KATALOG.has(aksi)) void katalog.segarkan(toko).catch(() => undefined);
+      if (h.jenis === "jawaban" && h.jawaban.ok && UBAH_KATALOG.has(aksi)) {
+        // a two-store cart moved stock in both stores: both copies are refreshed (the envelope store is one of them)
+        const bagian = aksi === "simpan_keranjang" && Array.isArray(muatan.bagian) ? (muatan.bagian as { toko_id?: unknown }[]).map((b) => b.toko_id) : [];
+        for (const t of new Set([toko, ...bagian.filter((x): x is string => typeof x === "string")])) void katalog.segarkan(t).catch(() => undefined);
+      }
       return h;
     },
     [adapter, tandaiKoneksi, katalog],
