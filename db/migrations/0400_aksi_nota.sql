@@ -1,13 +1,13 @@
 -- 0400_aksi_nota.sql: saving a nota (spec 5): _aksi_simpan_nota, _baca_muatan_nota (step 2),
 -- _simpan_satu_nota (steps 4-23) and _nota_json (5.4); then (part 2) held notas, Koreksi and Batalkan
--- (4.5), which reuse _simpan_satu_nota through p_opsi (5.2); then (part 3) the paper nota, simpan_nota_kertas.
--- The two-store cart comes later.
+-- (4.5), which reuse _simpan_satu_nota through p_opsi (5.2); then (part 3) the paper nota, simpan_nota_kertas;
+-- then (part 4) the two-store cart, simpan_keranjang.
 -- Re-runnable: CREATE OR REPLACE FUNCTION only. No body reads the clock: every instant comes from ctx.
 --
 -- [Builder decision] Step 2 is its own function, _baca_muatan_nota(m, p_opsi): it reads every field of 5.1
 -- through the _m_* readers before any table is read, and returns the payload in a normal form (every key
 -- present, the Umum id for a null customer, quantities as numerics). _simpan_satu_nota takes that normal
--- form, so simpan_keranjang (later) reads each part with the same function before its locks.
+-- form, so simpan_keranjang (part 4) reads each part with the same function before its locks.
 -- [Builder decision] Step 7 (approvals, the approval build): every approval reference the payload carries is
 -- used, after step 13, through _pakai_persetujuan (0440), also when the option it covers turned out not to
 -- need one (an approval the cashier asked for is never left unused and reusable). The same id given for
@@ -897,4 +897,105 @@ BEGIN
     'kunci_perangkat', (ctx ->> 'kunci')::uuid, 'pelanggan_id', v_nota.pelanggan_id,
     'nomor_kertas', v_nomor, 'tanggal_kertas', v_tanggal));
   RETURN v_hasil;
+END $$;
+
+-- ---------------------------------------------------------------------------------------------------------
+-- The two-store cart (4.5 row simpan_keranjang and "simpan_keranjang and the envelope store"; 4.3 lock order).
+
+-- A refusal raised while one part of a cart is read or saved, raised again with rincian.toko_id = that part's
+-- store (4.5: every simpan_nota code with rincian.toko_id), so the screen knows which part to fix and the error
+-- log lands on that store (4.2 step 4). Code and message are kept; a rincian that is not an object is kept
+-- under 'nilai'. Plain simpan_nota never passes through here, so its answers are unchanged.
+CREATE OR REPLACE FUNCTION _tolak_bagian(p_toko uuid, p_kode text, p_pesan text, p_hint text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE v_r jsonb := _jsonb_aman(p_hint);
+BEGIN
+  PERFORM _tolak(p_kode, CASE WHEN jsonb_typeof(v_r) = 'object' THEN v_r
+                              WHEN v_r IS NULL THEN '{}'::jsonb
+                              ELSE jsonb_build_object('nilai', v_r) END || jsonb_build_object('toko_id', p_toko), p_pesan);
+END $$;
+
+-- simpan_keranjang: {keranjang_id, bagian: [{toko_id, <simpan_nota payload without versi>} x 2]}. One press of
+-- the cashier saves a cart holding items of both stores as two notas, one per owning store, both or none.
+-- Order: the caller in the envelope store; the payload (exactly two parts of two different stores, the envelope
+-- store one of them, else KERANJANG_TIDAK_VALID); the caller in each part's store (roles J in each); each part
+-- read by _baca_muatan_nota; both store locks in ascending toko_id (4.3); a keranjang_id already saved in either
+-- store is KERANJANG_TIDAK_VALID {sebab: 'sudah_disimpan'}; then _simpan_satu_nota per part in ascending
+-- toko_id with p_opsi {keranjang_id}: each part its own number counter and prefix, tax settings, customer
+-- terms, drawer, mulai_jual and approvals (an approval belongs to its own store, _pakai_persetujuan; both
+-- parts share ctx.kunci, decision 182). Any refusal of either part refuses the whole cart: the envelope's inner
+-- block undoes the other part (no nota, number, stock, money or approval use remains).
+-- Answer: {nota: [<nota of the lower toko_id>, <the other>], keranjang_id, bagian: [{toko_id, antrian_cetak_id,
+-- peringatan}] in the same order}; the envelope's peringatan is both parts' warnings, in the same order.
+-- [Builder decision] keranjang_id or a part's toko_id that is missing or not a uuid, bagian that is not an
+-- array and a part that is not an object are MUATAN_TIDAK_VALID {kolom} like any field; a part that carries
+-- versi is MUATAN_TIDAK_VALID {kolom: 'versi', toko_id} (the spec's part is a payload without versi). A part's
+-- own field errors name its own fields (kolom 'baris[1].qty'), with rincian.toko_id.
+-- [Builder decision] A refusal of the lower store's part is answered before the higher part is checked
+-- against the database (one refusal per answer, as simpan_nota answers its first).
+CREATE OR REPLACE FUNCTION _aksi_simpan_keranjang(ctx jsonb, m jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_amplop uuid := (ctx ->> 'toko_id')::uuid;
+  v_keranjang uuid; v_n int; v_b jsonb; v_toko uuid[] := ARRAY[NULL, NULL]::uuid[]; v_urut int[]; v_i int;
+  v_baca jsonb := '[]'::jsonb; v_hasil jsonb; v_ada nota;
+  v_nota jsonb := '[]'::jsonb; v_bagian jsonb := '[]'::jsonb; v_peringatan jsonb := '[]'::jsonb;
+  v_kode text; v_pesan text; v_hint text;
+BEGIN
+  PERFORM _cek_pemanggil(ctx);                                                   -- 1 the envelope store
+  PERFORM _m_versi(m, 1);                                                        -- 2 the payload
+  v_keranjang := _m_uuid(m, 'keranjang_id', true, 'keranjang_id');
+  IF _m_jenis(m, 'bagian') IS DISTINCT FROM 'array' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'bagian')); END IF;
+  v_n := jsonb_array_length(m -> 'bagian');
+  IF v_n <> 2 THEN PERFORM _tolak('KERANJANG_TIDAK_VALID', jsonb_build_object('sebab', 'jumlah_bagian', 'jumlah', v_n)); END IF;
+  FOR i IN 1..2 LOOP
+    v_b := m -> 'bagian' -> (i - 1);
+    IF jsonb_typeof(v_b) <> 'object' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'bagian[' || i || ']')); END IF;
+    v_toko[i] := _m_uuid(v_b, 'toko_id', true, 'bagian[' || i || '].toko_id');
+  END LOOP;
+  IF v_toko[1] = v_toko[2] THEN
+    PERFORM _tolak('KERANJANG_TIDAK_VALID', jsonb_build_object('sebab', 'toko_sama', 'toko_id', v_toko[1]));
+  END IF;
+  IF NOT (v_amplop = ANY (v_toko)) THEN                -- the envelope store is only where the request is found
+    PERFORM _tolak('KERANJANG_TIDAK_VALID', jsonb_build_object('sebab', 'toko_amplop', 'toko_amplop', v_amplop,
+      'toko_bagian', to_jsonb(v_toko)));
+  END IF;
+  v_urut := CASE WHEN v_toko[1] < v_toko[2] THEN ARRAY[1, 2] ELSE ARRAY[2, 1] END;   -- ascending toko_id
+  FOREACH v_i IN ARRAY v_urut LOOP                                               -- roles J in each store
+    PERFORM _cek_pemanggil(ctx, v_toko[v_i]);
+  END LOOP;
+  FOREACH v_i IN ARRAY v_urut LOOP                                               -- each part, before any lock
+    v_b := m -> 'bagian' -> (v_i - 1);
+    BEGIN
+      IF v_b ? 'versi' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'versi')); END IF;
+      v_baca := v_baca || jsonb_build_array(_baca_muatan_nota((v_b - 'toko_id') || '{"versi": 1}'::jsonb, '{}'));
+    EXCEPTION WHEN SQLSTATE 'PT400' THEN
+      GET STACKED DIAGNOSTICS v_kode = MESSAGE_TEXT, v_pesan = PG_EXCEPTION_DETAIL, v_hint = PG_EXCEPTION_HINT;
+      PERFORM _tolak_bagian(v_toko[v_i], v_kode, v_pesan, v_hint);
+    END;
+  END LOOP;
+  PERFORM _kunci_toko(v_toko[v_urut[1]]);                                        -- 3 both store locks, ascending
+  PERFORM _kunci_toko(v_toko[v_urut[2]]);
+  -- one cart, one nota per store: a keranjang_id already saved is refused here (nota_toko_keranjang_uidx is the
+  -- last guard), so a second cart with the same id never adds a nota
+  SELECT * INTO v_ada FROM nota WHERE keranjang_id = v_keranjang AND toko_id = ANY (v_toko) ORDER BY toko_id LIMIT 1;
+  IF FOUND THEN
+    PERFORM _tolak('KERANJANG_TIDAK_VALID', jsonb_build_object('sebab', 'sudah_disimpan', 'keranjang_id', v_keranjang,
+      'nota_id', v_ada.id, 'nomor', v_ada.nomor, 'toko_id', v_ada.toko_id));
+  END IF;
+  FOR j IN 1..2 LOOP                                                             -- 4 per part, ascending toko_id
+    v_i := v_urut[j];
+    BEGIN
+      v_hasil := _simpan_satu_nota(ctx, v_toko[v_i], v_baca -> (j - 1), jsonb_build_object('keranjang_id', v_keranjang));
+    EXCEPTION WHEN SQLSTATE 'PT400' THEN
+      GET STACKED DIAGNOSTICS v_kode = MESSAGE_TEXT, v_pesan = PG_EXCEPTION_DETAIL, v_hint = PG_EXCEPTION_HINT;
+      PERFORM _tolak_bagian(v_toko[v_i], v_kode, v_pesan, v_hint);
+    END;
+    v_nota := v_nota || jsonb_build_array(v_hasil -> 'data' -> 'nota');
+    v_bagian := v_bagian || jsonb_build_array(jsonb_build_object('toko_id', v_toko[v_i],
+      'antrian_cetak_id', v_hasil -> 'data' -> 'antrian_cetak_id', 'peringatan', coalesce(v_hasil -> 'peringatan', '[]'::jsonb)));
+    v_peringatan := v_peringatan || coalesce(v_hasil -> 'peringatan', '[]'::jsonb);
+  END LOOP;
+  RETURN jsonb_build_object('data', jsonb_build_object('nota', v_nota, 'keranjang_id', v_keranjang, 'bagian', v_bagian),
+                            'peringatan', v_peringatan);
 END $$;

@@ -214,7 +214,9 @@ async function utama(argv) {
       }
       if (siap.modalNol.length) lap.tulis(`Harga modal 0 (dimuat dengan biaya Rp 0; periksa) (${siap.modalNol.length}): ${siap.modalNol.join(", ")}`);
     } else if (jenis === "piutang_awal") {
-      const hari = a["hari-jual-pertama"] ?? HARI_JUAL_PERTAMA[toko.kode];
+      // the default never precedes the store's own mulai_jual (a store set to start later keeps its own date)
+      const bawaan = HARI_JUAL_PERTAMA[toko.kode];
+      const hari = a["hari-jual-pertama"] ?? (bawaan && bawaan < toko.mulai_jual ? toko.mulai_jual : bawaan);
       if (!hari) throw new Error("--hari-jual-pertama is needed for this store");
       siap = await siapkanPiutang(klien, { toko, pelanggan: a.pelanggan, tanggal, lingkungan, hariJualPertama: hari, lanjutTanpa, muatJuga });
       berkasSha256 = hashBerkas("piutang_awal", [a.pelanggan]);

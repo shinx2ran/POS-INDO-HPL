@@ -4,21 +4,22 @@
 // with hasil 'ulangan' and the same id, no second row). The nota-number assertions come with the cashier core.
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CV, KASIR, KONSULTAN, SENIOR, kunciBaru } from "../../db/tests/isi-uji.ts";
+import { CV, KASIR, KONSULTAN, PEMILIK, SENIOR, kunciBaru } from "../../db/tests/isi-uji.ts";
 import { type Perangkat, klienPosdb, kueri, masuk, mutasi, pastikanAkun, pastikanDunia } from "./bantu.ts";
 
 let k: pg.Client;
 let kasir: Perangkat;
 let konsultan: Perangkat;
 let senior: Perangkat;
+let pemilik: Perangkat;
 beforeAll(async () => {
   k = await klienPosdb();
   await pastikanDunia(k);
   await pastikanAkun();
-  [kasir, konsultan, senior] = await Promise.all([masuk(KASIR), masuk(KONSULTAN), masuk(SENIOR)]);
+  [kasir, konsultan, senior, pemilik] = await Promise.all([masuk(KASIR), masuk(KONSULTAN), masuk(SENIOR), masuk(PEMILIK)]);
 });
 afterAll(async () => {
-  await Promise.all([kasir, konsultan, senior].map((p) => p?.tutup()));
+  await Promise.all([kasir, konsultan, senior, pemilik].map((p) => p?.tutup()));
   await k?.end();
 });
 
@@ -62,7 +63,8 @@ describe("AjukanAksi", () => {
     expect(lain.permintaanAksis).toEqual([]);
   });
   it("an action of a later milestone answers AKSI_BELUM_TERSEDIA", async () => {
-    const s = await ajukan(kasir, kunciBaru(), { versi: 1 }, "simpan_keranjang");
+    // the actions not built yet are all pemilik-only (Biaya screen, Coretax), so the owner asks
+    const s = await ajukan(pemilik, kunciBaru(), { versi: 1 }, "tandai_kategori_biaya");
     expect(s.jawaban).toMatchObject({ ok: false, kode: "AKSI_BELUM_TERSEDIA" });
   });
 });

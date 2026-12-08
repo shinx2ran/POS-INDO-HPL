@@ -438,6 +438,21 @@ export interface DataPutuskanPpnMasukan {
 /** data of simpan_nota_kertas: the saved nota (asal 'kertas'), as simpan_nota answers it. */
 export type DataSimpanNotaKertas = DataSimpanNota;
 
+/** One part of a saved two-store cart, in the order of DataSimpanKeranjang.nota: its print-list id and its own warnings. */
+export interface BagianKeranjangTersimpan {
+  toko_id: string;
+  antrian_cetak_id: string | null;
+  peringatan: Peringatan[];
+}
+
+/** data of simpan_keranjang: the two notas in ascending toko_id, and per part (same order) its print-list id and
+ * warnings. The envelope's peringatan is both parts' warnings, in the same order. */
+export interface DataSimpanKeranjang {
+  keranjang_id: string;
+  nota: [NotaLengkap, NotaLengkap];
+  bagian: [BagianKeranjangTersimpan, BagianKeranjangTersimpan];
+}
+
 /** data of sesuaikan_stok: the movements written; biaya_satuan and nilai only when the caller is pemilik. */
 export interface DataSesuaikanStok {
   mutasi_stok: { id: string; qty: string; terbuka: boolean; biaya_satuan?: number; nilai?: number }[];

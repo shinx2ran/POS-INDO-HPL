@@ -148,6 +148,8 @@ DECLARE
     -- the rest of the cashier core: the paper nota (0400), the stock adjustment and the opening load (0430)
     '_aksi_simpan_nota_kertas(jsonb,jsonb)', '_aksi_sesuaikan_stok(jsonb,jsonb)', '_aksi_muat_saldo_awal(jsonb,jsonb)',
     'simpan_nota_kertas(text,uuid,uuid,jsonb)', 'sesuaikan_stok(text,uuid,uuid,jsonb)', 'muat_saldo_awal(text,uuid,uuid,jsonb)',
+    -- the two-store cart (0400 part 4) and its public entry (0300)
+    '_aksi_simpan_keranjang(jsonb,jsonb)', '_tolak_bagian(uuid,text,text,text)', 'simpan_keranjang(text,uuid,uuid,jsonb)',
     -- the stock count and the count links (0200 helpers of 4.7, 0460) and their public entries (0300)
     '_stok_pada(uuid,timestamp with time zone)', '_nilai_fifo_pratinjau(uuid,numeric)', '_status_opname(uuid)',
     '_baris_hitung_berlaku(uuid)', '_m_waktu(jsonb,text,boolean,text)', '_m_hash(jsonb,text,text)', '_m_area(jsonb,text)',

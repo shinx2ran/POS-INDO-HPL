@@ -35,6 +35,7 @@ BEGIN
     WHEN 'simpan_pin'              THEN RETURN _aksi_simpan_pin(ctx, m);
     WHEN 'catat_coba_pin'          THEN RETURN _aksi_catat_coba_pin(ctx, m);
     WHEN 'simpan_nota'             THEN RETURN _aksi_simpan_nota(ctx, m);
+    WHEN 'simpan_keranjang'        THEN RETURN _aksi_simpan_keranjang(ctx, m);
     WHEN 'tutup_sesi_kas'          THEN RETURN _aksi_tutup_sesi_kas(ctx, m);
     WHEN 'catat_kas_masuk'         THEN RETURN _aksi_catat_kas_masuk(ctx, m);
     WHEN 'catat_kas_keluar'        THEN RETURN _aksi_catat_kas_keluar(ctx, m);
@@ -416,6 +417,8 @@ CREATE OR REPLACE FUNCTION putuskan_ppn_masukan(p_uid text, p_toko uuid, p_kunci
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('putuskan_ppn_masukan', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION simpan_nota_kertas(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('simpan_nota_kertas', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION simpan_keranjang(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('simpan_keranjang', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION sesuaikan_stok(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('sesuaikan_stok', p_uid, p_toko, p_kunci, p_muatan) $$;
 -- muat_saldo_awal is jalur T only: through this entry (route A) it answers JALUR_TIDAK_BOLEH; the tool calls

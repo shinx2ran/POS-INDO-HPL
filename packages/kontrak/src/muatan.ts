@@ -487,6 +487,14 @@ export const MuatanSimpanNotaKertas = z.object({
   nota: MuatanSimpanNota.omit({ versi: true }),
 });
 
+/** One part of a two-store cart: its store and a simpan_nota payload without versi (a part with versi is refused). */
+export const BagianKeranjang = MuatanSimpanNota.omit({ versi: true }).extend({ toko_id: Id, versi: z.never().optional() });
+/** simpan_keranjang (4.5): exactly two parts of two different stores, saved as two notas, both or none. The envelope
+ * store must be one of the two (checked by the database, KERANJANG_TIDAK_VALID). */
+export const MuatanSimpanKeranjang = z.object({
+  versi: Versi, keranjang_id: Id, bagian: z.array(BagianKeranjang).length(2),
+}).refine((m) => m.bagian.length !== 2 || m.bagian[0]?.toko_id !== m.bagian[1]?.toko_id, { path: ["bagian"], message: "KERANJANG_TIDAK_VALID" });
+
 /** sesuaikan_stok: base units; biaya_satuan (pemilik only) and retur_toqoo with tambah only. */
 export const MuatanSesuaikanStok = z.object({
   versi: Versi, barang_id: Id, arah: z.enum(["tambah", "kurang"]), qty: Qty, alasan: Alasan,
@@ -595,6 +603,7 @@ export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   simpan_pin: MuatanSimpanPin,
   catat_coba_pin: MuatanCatatCobaPin,
   simpan_nota: MuatanSimpanNota,
+  simpan_keranjang: MuatanSimpanKeranjang,
   tutup_sesi_kas: MuatanTutupSesiKas,
   catat_kas_masuk: MuatanCatatKasMasuk,
   catat_kas_keluar: MuatanCatatKasKeluar,
