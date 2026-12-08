@@ -68,6 +68,8 @@ export interface PropsLaporan<T> {
   ringkasan?: (baris: T[]) => RingkasanLap[];
   saring?: ReactNode;
   kosong?: string;
+  /** a note under the table (screen and print), from the loaded rows */
+  catatan?: (baris: T[]) => ReactNode;
   /** printed after the table only (the opname report: the approver and the signature line) */
   kaki?: ReactNode;
   /** a short hint while a required box (a date, a month) is empty or not valid: "Muat" stays disabled */
@@ -172,6 +174,7 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
             </p>
           ) : null}
           {!hasil.baris.length ? <p className="p-4 text-center text-slate-400">{p.kosong ?? "Tidak ada data"}</p> : null}
+          {p.catatan?.(hasil.baris)}
           {p.kaki ? <div className="kaki-cetak">{p.kaki}</div> : null}
           {ringkas.length ? (
             <dl aria-label={`Total ${hasil.judul}`} className="ringkasan-laporan mt-3 max-w-xl text-sm">
