@@ -1,0 +1,33 @@
+# Build plan: the reports (spec 8.4)
+
+The orchestrator's plan for the reports milestone. One phase per worker brief; each phase ends with
+test-runner, the orchestrator's read of every money and stock line with one worked example, an Opus
+review, fixes with failing-first tests, and a commit. Later phases follow the same pattern.
+
+State on 8 Dec 2026: of the 21 report views in 8.4, four exist (`VTagihanTerbuka`, `VUtangSupplier`,
+`VSaldoSupplier`, `VKasPembelianTunai`). No report read query, Excel/PDF export or `tools/beban.mjs` exists.
+
+| Phase | Scope | Views | Status |
+|---|---|---|---|
+| R1 | Laporan stok | `VLaporanStok`, `VLaporanStokNilai`, `VStokAkhirBulan`, `VStokAkhirBulanNilai` | next |
+| R2 | Laporan penjualan (HPP per decision 241) | `VLaporanPenjualan`, `VPenjualanHarian`, `VPenjualanMargin` | |
+| R3 | Laporan pembelian and input PPN | `VLaporanPembelian`, `VLaporanPembelianBaris`, `VLaporanOngkir`, `VPpnMasukan` | |
+| R4 | Piutang dan hutang, pengeluaran | `VPiutangUmur`, `VLaporanPengeluaran`, `VLaporanPengeluaranNilai` | |
+| R5 | Laporan stok opname | `VLaporanOpname`, `VLaporanOpnameBaris`, `VLaporanOpnameNilai` | |
+| R6 | Report screens with Excel and PDF download (A4, 9B-25) | the views above | needs a library decision first |
+| R7 | `tools/beban.mjs`: `EXPLAIN (ANALYZE, BUFFERS)` of each report over a synthetic year, 2 s budget | all | |
+
+Each phase R1–R5 delivers, for its views:
+
+- the `@view(sql:)` types in `dataconnect/schema/schema.gql`, as 8.4 gives them (scalar fields, quantities as
+  text, every field nullable), and the owner-only columns in the separate `…Nilai` views;
+- named read queries in `dataconnect/connector/baca.gql` that start with the 8.1 checks (member, class,
+  `laporan_pemilik_saja` for the second store, owner only for `…Nilai`), and the store filter;
+- db tests in `db/tests/` (one file per report): figures against hand-worked examples, store separation, and
+  that a past period gives the same answer after a later correction;
+- class checks in `tests/emu/` for each query (who may read, who is refused);
+- the fake backend reads in `web/src/data/palsu.ts` only when R6 needs them.
+
+Rules for every phase: whole rupiah as integers, no float; no view reads a mutable column for a past figure
+(8.4 "append-only ledgers"); the two stores never mix; `npm run db:skema` after a schema change and
+`npm run dc:bangun` with 0 not accepted.
