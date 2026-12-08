@@ -14,6 +14,10 @@ interface BarisSimpan { barang_id: string; satuan_jual_id: string; qty: string; 
 
 export class HitungPalsu {
   readonly tautanId = id(1, "7a");
+  /** the sample link's count ([rev 3.12] decision 261: the open answer carries it) */
+  readonly opnameId = id(1, "7b");
+  /** whether the sample link is a recount (tests set it) */
+  hitungUlang = false;
   /** the sends the fake received (tests read it) */
   readonly kiriman: MasukanKirimTautan[] = [];
   /** the opens the fake received (tests read it) */
@@ -56,7 +60,7 @@ export class HitungPalsu {
       tautan: {
         id: this.tautanId, nama_penghitung: "Pak Contoh", area: [...AREA_HITUNG_PALSU],
         kedaluwarsa_pada: new Date(this.sekarang().getTime() + 8 * 3_600_000).toISOString(),
-        toko_nama: "CV Contoh Jaya", judul: "Hitung contoh akhir tahun",
+        toko_nama: "CV Contoh Jaya", judul: "Hitung contoh akhir tahun", stok_opname_id: this.opnameId, hitung_ulang: this.hitungUlang,
       },
     };
     return { jawaban: this.amplop("buka_tautan_hitung", "fresh", true, "OK", data), barang: this.daftar() };

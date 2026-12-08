@@ -471,9 +471,11 @@ export interface DataTarikTautanHitung {
   tautan_hitung: { id: string; ditarik_pada: string };
 }
 
-/** data of buka_tautan_hitung: no item list, no price, no stock. */
+/** data of buka_tautan_hitung: no item list, no price, no stock. [rev 3.12] (decision 261) `stok_opname_id` (the
+ *  link's count) and `hitung_ulang` (the link's recount flag) let the page offer kept rows of the same count only. */
 export interface DataBukaTautanHitung {
-  tautan: { id: string; nama_penghitung: string; area: string[]; kedaluwarsa_pada: string; toko_nama: string; judul: string };
+  tautan: { id: string; nama_penghitung: string; area: string[]; kedaluwarsa_pada: string; toko_nama: string; judul: string;
+    stok_opname_id: string; hitung_ulang: boolean };
 }
 
 /** data of kirim_hitung (warning WAKTU_PONSEL_DISESUAIKAN {jumlah_baris} when rows were clamped). */

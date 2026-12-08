@@ -289,6 +289,8 @@ END $$;
 -- [Builder decision] _cek_tautan is the first statement; it reads the two fields it needs without raising
 -- (a missing or malformed id is a caller that is not this link: JALUR_TIDAK_BOLEH), and the payload readers
 -- run after it. The first open writes one audit row.
+-- [rev 3.12] (decision 261) The answer also carries the link's stok_opname_id and hitung_ulang, so the page
+-- offers kept rows of an earlier link of the same count only, and never on a recount link.
 CREATE OR REPLACE FUNCTION _aksi_buka_tautan_hitung(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -307,7 +309,7 @@ BEGIN
   SELECT s.nama INTO v_toko_nama FROM toko s WHERE s.id = v_t.toko_id;
   RETURN jsonb_build_object('data', jsonb_build_object('tautan', jsonb_build_object('id', v_t.id,
       'nama_penghitung', v_t.nama_penghitung, 'area', v_t.area, 'kedaluwarsa_pada', _iso(v_t.kedaluwarsa_pada),
-      'toko_nama', v_toko_nama, 'judul', v_judul)),
+      'toko_nama', v_toko_nama, 'judul', v_judul, 'stok_opname_id', v_t.stok_opname_id, 'hitung_ulang', v_t.hitung_ulang)),
     'peringatan', '[]'::jsonb);
 END $$;
 

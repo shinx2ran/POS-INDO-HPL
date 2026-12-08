@@ -1472,23 +1472,38 @@ type VLaporanPenjualan @view(sql: """
 }
 
 # VPenjualanHarian: per store, day and method the money taken with the notas (8.4): masuk = Σ pembayaran 'pada_nota'
-# and 'pindahan' rows, kembali = Σ 'pengembalian' rows, jumlah = masuk − kembali, each by the payment's own tanggal.
+# rows, kembali = Σ 'pengembalian' rows, jumlah = masuk − kembali, each by the payment's own tanggal.
 # A 'pindahan' row (money carried from a replaced nota to its replacement, no new money) and a 'tempo' row (sold on
 # credit) are their own methods, so the tunai and transfer rows are the money actually taken, the figure compared
 # with Toqoo (go-live check 4).
 # [rev 3.12] (decision 257) pelunasan = Σ 'pelunasan' rows (later tempo and Piutang awal payments) of the day and
 # method, shown apart and not in jumlah.
+# [rev 3.12] (decision 262) pindahan = Σ 'pindahan' rows, on the metode 'pindahan' row only and never in masuk or
+# jumlah (masuk = kembali = jumlah = 0 there): carried money is not money taken. Tempo is credit: on the date of an
+# ended nota's kejadian_nota (diganti / dibatalkan) the tempo row's kembali also holds Σ that nota's 'pada_nota'
+# 'tempo' rows (the whole credit given on it; what was paid on it is in pelunasan and moves on as pindahan or goes
+# back as pengembalian), so tempo jumlah is the new credit sales net of the ended ones. A refund of money that came
+# in as pelunasan still reduces the jumlah of its method (real money out that day; pelunasan is shown apart). So
+# Σ jumlah over every method but tempo is the real money in minus out with the notas that day; the screen (R6)
+# shows "uang masuk" = Σ jumlah of tunai + transfer, tempo apart as credit sales, pindahan only as information.
 type VPenjualanHarian @view(sql: """
-  SELECT b.toko_id, b.tanggal, b.metode,
-         coalesce(sum(b.jumlah) FILTER (WHERE b.jenis IN ('pada_nota', 'pindahan')), 0)::bigint AS masuk,
-         coalesce(sum(b.jumlah) FILTER (WHERE b.jenis = 'pengembalian'), 0)::bigint AS kembali,
-         (coalesce(sum(b.jumlah) FILTER (WHERE b.jenis IN ('pada_nota', 'pindahan')), 0)
-          - coalesce(sum(b.jumlah) FILTER (WHERE b.jenis = 'pengembalian'), 0))::bigint AS jumlah,
-         coalesce(sum(b.jumlah) FILTER (WHERE b.jenis = 'pelunasan'), 0)::bigint AS pelunasan
-    FROM pembayaran b
-   GROUP BY b.toko_id, b.tanggal, b.metode
+  SELECT u.toko_id, u.tanggal, u.metode, sum(u.masuk)::bigint AS masuk, sum(u.kembali)::bigint AS kembali,
+         (sum(u.masuk) - sum(u.kembali))::bigint AS jumlah, sum(u.pindahan)::bigint AS pindahan,
+         sum(u.pelunasan)::bigint AS pelunasan
+    FROM (SELECT b.toko_id, b.tanggal, b.metode,
+                 CASE WHEN b.jenis = 'pada_nota' THEN b.jumlah ELSE 0 END AS masuk,
+                 CASE WHEN b.jenis = 'pengembalian' THEN b.jumlah ELSE 0 END AS kembali,
+                 CASE WHEN b.jenis = 'pindahan' THEN b.jumlah ELSE 0 END AS pindahan,
+                 CASE WHEN b.jenis = 'pelunasan' THEN b.jumlah ELSE 0 END AS pelunasan
+            FROM pembayaran b
+          UNION ALL
+          SELECT k.toko_id, k.tanggal, b.metode, 0, b.jumlah, 0, 0
+            FROM kejadian_nota k
+            JOIN pembayaran b ON b.nota_id = k.nota_akhir AND b.jenis = 'pada_nota' AND b.metode = 'tempo'
+           WHERE k.nota_akhir IS NOT NULL) u
+   GROUP BY u.toko_id, u.tanggal, u.metode
 """) {
-  tokoId: UUID  tanggal: Date  metode: String  masuk: Int64  kembali: Int64  jumlah: Int64  pelunasan: Int64
+  tokoId: UUID  tanggal: Date  metode: String  masuk: Int64  kembali: Int64  jumlah: Int64  pindahan: Int64  pelunasan: Int64
 }
 
 # VPenjualanMargin (pemilik): HPP and margin (8.4, 4.7 "HPP of a period", decision 241). Rows, each on its own date:

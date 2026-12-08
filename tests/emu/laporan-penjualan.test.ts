@@ -74,9 +74,9 @@ describe("a sale read back", () => {
       ["jual", HARI, Number(bn.j), Number(bn.h), Number(bn.p), "transfer", "1.000"]]);
     expect(Object.keys(p[0]!).some((a) => /^(hpp|margin|nilai|biaya)/.test(a))).toBe(false);
     const h = ((await kueri<J>(kasir.dc, "PenjualanHarian", { ...v, metode: "transfer" })).vPenjualanHarians as J[]);
-    const uang = (await k.query(`SELECT coalesce(sum(CASE WHEN jenis = 'pengembalian' THEN -jumlah WHEN jenis IN ('pada_nota', 'pindahan')
+    const uang = (await k.query(`SELECT coalesce(sum(CASE WHEN jenis = 'pengembalian' THEN -jumlah WHEN jenis = 'pada_nota'
       THEN jumlah ELSE 0 END), 0)::bigint AS j FROM pembayaran WHERE toko_id = $1 AND tanggal = $2 AND metode = 'transfer'`, [CV, HARI])).rows[0].j;
-    expect(h.map((x) => [x.tanggal, x.metode, Number(x.jumlah)])).toEqual([[HARI, "transfer", Number(uang)]]);
+    expect(h.map((x) => [x.tanggal, x.metode, Number(x.jumlah), Number(x.pindahan)])).toEqual([[HARI, "transfer", Number(uang), 0]]);
     const m = ((await kueri<J>(pemilik.dc, "PenjualanMargin", { ...v, barang: BRG.trip })).vPenjualanMargins as J[])
       .filter((x) => id(x.notaId) === nota);
     const hpp = (await k.query("SELECT (-sum(nilai))::bigint AS h FROM mutasi_stok WHERE nota_id = $1", [nota])).rows[0].h;

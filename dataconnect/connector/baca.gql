@@ -694,7 +694,8 @@ query LaporanPenjualan($toko: UUID!, $dari: Date!, $sampai: Date!, $kasir: Strin
   }
 }
 
-# laporan. The money taken per day and method (pada_nota + pindahan − pengembalian), with the day's pelunasan apart.
+# laporan. The money taken per day and method (pada_nota − pengembalian; on tempo also minus the credit of notas
+# ended that day), with the day's pindahan and pelunasan apart (decision 262).
 query PenjualanHarian($toko: UUID!, $dari: Date!, $sampai: Date!, $metode: String, $batas: Int!, $lewati: Int!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
@@ -705,7 +706,7 @@ query PenjualanHarian($toko: UUID!, $dari: Date!, $sampai: Date!, $metode: Strin
     @redact { peran toko { laporanPemilikSaja } }
   vPenjualanHarians(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, metode: { eq: $metode } },
     orderBy: [{ tanggal: ASC }, { metode: ASC }], limit: $batas, offset: $lewati) {
-    tanggal metode masuk kembali jumlah pelunasan
+    tanggal metode masuk kembali jumlah pindahan pelunasan
   }
 }
 

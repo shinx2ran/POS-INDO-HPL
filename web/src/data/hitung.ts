@@ -140,17 +140,19 @@ export interface KirimTertunda {
   kunci: string;
   waktu_kirim_ponsel: string;
   baris: BarisKirimHitung[];
-  /** [rev 3.12] (decision 258) true from the first try until a definite answer (a refusal): the send may have
+  /** [rev 3.12] (decision 260) true from the first try until a definite answer (a refusal): the send may have
    *  arrived, so the list is locked and only a resend with this key is allowed */
   tak_pasti?: boolean;
 }
 
-/** What the page knew of the link when the list was written: the count is told by store and title (the open
- *  answer carries no count id), and the areas say which rows another link may take over. */
+/** What the page knew of the link when the list was written: [rev 3.12] (decision 261) the count is told by its id
+ *  (`stok_opname_id`, absent in lists written by older builds, which are never offered), and the areas say which
+ *  rows another link may take over. */
 export interface MetaTautan {
   toko_nama: string;
   judul: string;
   area: string[];
+  stok_opname_id?: string;
 }
 
 export interface Simpanan {
@@ -195,11 +197,11 @@ export type HasilQty =
   | { jenis: "salah"; kode: "QTY_HARUS_BULAT" | "QTY_PECAHAN_TIDAK_VALID" | "QTY_TIDAK_VALID" | "KETIKAN_SALAH" | "TITIK_RIBUAN"; pesan?: string };
 
 /**
- * Reads what the counter typed ([rev 3.12] decision 257):
+ * Reads what the counter typed ([rev 3.12] decision 259):
  *   * a comma is the decimal mark; a dot followed by 1 or 2 digits at the end is one too (a phone with an English
- *     keypad has no comma); a dot followed by exactly 3 digits ("1.000", "2.500") is refused as ambiguous (a
- *     thousands dot or three decimals?) and the counter is told what to type; a dot and a comma together, or two
- *     marks, are refused; inner spaces are refused ("1 2");
+ *     keypad has no comma); a dot followed by 3 or more digits ("1.000", "2.500", "1.0000") is refused as ambiguous
+ *     (a thousands dot or decimals?) and the counter is told what to type (the digits without the dot; no example
+ *     when that reads 0); a dot and a comma together, or two marks, are refused; inner spaces are refused ("1 2");
  *   * at most one decimal (rule 7.2), and a whole number when the item does not take decimals (rule 7.1:
  *     `pecahanBoleh` false, or the base quantity `qty * isi` not whole). `pecahanBoleh` undefined means the page
  *     does not know: one decimal is accepted and the server decides.
@@ -214,11 +216,13 @@ export function bacaQty(teks: string, pecahanBoleh: boolean | undefined, isi = 1
   if (!m || (m[1] === "" && !m[2])) return salah("KETIKAN_SALAH");
   const bulat = m[1]!.replace(/^0+(?=\d)/, "") || "0";
   const mentah = m[2] ?? "";
-  if (t.includes(".") && mentah.length === 3) {
-    // "1.000": a thousands dot or three decimals; the page does not guess
+  if (t.includes(".") && mentah.length >= 3) {
+    // "1.000", "1.0000": a thousands dot or decimals; the page does not guess
     const sisa = mentah.replace(/0+$/, "");
     const bacaanDesimal = pecahanBoleh !== false && sisa.length === 1 ? `, atau ${bulat},${sisa}` : "";
-    return { jenis: "salah", kode: "TITIK_RIBUAN", pesan: `Tulis tanpa titik ribuan, misalnya ${BigInt(bulat) * 1000n + BigInt(mentah)}${bacaanDesimal}` };
+    const tanpaTitik = BigInt(bulat + mentah);
+    const contoh = tanpaTitik === 0n ? "" : `, misalnya ${tanpaTitik}${bacaanDesimal}`;
+    return { jenis: "salah", kode: "TITIK_RIBUAN", pesan: `Tulis tanpa titik ribuan${contoh}` };
   }
   const pecahan = mentah.replace(/0+$/, "");
   if (bulat.length > 11) return salah("QTY_TIDAK_VALID");
@@ -248,6 +252,20 @@ export function susunBaris(isian: IsianHitung[], barang: Map<string, BarangTauta
   }
   return baris.length > 0 ? baris : null;
 }
+
+/** [rev 3.12] The most rows one send may carry: the function's schema (`baris` max 1500 in
+ *  functions/src/tautan-hitung.ts and kontrak's MuatanKirimHitung) and kirim_hitung's BARIS_HITUNG_TERLALU_BANYAK. */
+export const BATAS_BARIS_KIRIM = 1500;
+
+const ribuan = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+/** The page's own text for a list over the cap (decision 260): said before a key is made. */
+export const pesanTerlaluBanyak = (n: number): string =>
+  `Terlalu banyak baris (${ribuan(n)}). Maksimal ${ribuan(BATAS_BARIS_KIRIM)} baris per kiriman.`;
+
+/** [rev 3.12] (decision 260) Transport codes the function throws before it writes anything (a body that fails its
+ *  schema, an origin that is not the app's, origins it cannot determine): a definite refusal, not an unknown
+ *  outcome. Every other thrown error (network, timeout, unavailable, internal, ...) may have arrived. */
+export const KODE_TRANSPORT_PASTI: ReadonlySet<string> = new Set(["invalid-argument", "permission-denied", "failed-precondition"]);
 
 /** The waits between resends of a send whose answer was lost (6.3 rule 2); tests make them short. */
 export const pengaturanHitung: { jeda: readonly number[]; acak: () => number; tidur: (ms: number) => Promise<void> } = {
@@ -282,9 +300,10 @@ const kunciTidak = (baru: string, lama: string) => `pos:hitung:tidak:${baru}|${l
 
 /**
  * Unsent lists of OTHER links on this device for the same count, with a typed row in an area the opened link
- * covers (spec 7.6). The count is told by store name and title: the open answer carries no count id (one open
- * count per store at a time, 4.9). A list whose send is uncertain is never offered (its rows may have arrived),
- * nor one the counter already said "Tidak" to in this tab.
+ * covers (spec 7.6). [rev 3.12] (decision 261) The count is told by its id (`stok_opname_id` of the open answer): a
+ * monthly count with a recurring title is another count; a list written without the id (an older build) is never
+ * offered. A list whose send is uncertain is never offered (its rows may have arrived), nor one the counter
+ * already said "Tidak" to in this tab. The caller offers nothing on a recount link (`hitung_ulang`).
  */
 export function daftarTautanLain(kode: string, meta: MetaTautan): { kunci: string; simpanan: Simpanan }[] {
   const sendiri = kunciSimpanan(kode);
@@ -301,7 +320,7 @@ export function daftarTautanLain(kode: string, meta: MetaTautan): { kunci: strin
         continue;
       }
       if (!s || s.versi !== 1 || !Array.isArray(s.isian) || s.kirim?.tak_pasti) continue;
-      if (s.tautan?.toko_nama !== meta.toko_nama || s.tautan?.judul !== meta.judul) continue;
+      if (!meta.stok_opname_id || s.tautan?.stok_opname_id !== meta.stok_opname_id) continue;
       if (!s.isian.some((x) => x.teks.trim() !== "" && meta.area.includes(x.area))) continue;
       hasil.push({ kunci, simpanan: { versi: 1, isian: s.isian, kirim: s.kirim ?? null, tautan: s.tautan } });
     }

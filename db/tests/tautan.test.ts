@@ -76,15 +76,29 @@ describe("jalur H at the database clock (the function's route)", () => {
     const j = await bukaH(id);
     expect(j.ok, JSON.stringify(j)).toBe(true);
     expect(Object.keys(j.data)).toEqual(["tautan"]);
-    expect(Object.keys(j.data.tautan).sort()).toEqual(["area", "id", "judul", "kedaluwarsa_pada", "nama_penghitung", "toko_nama"]);
+    expect(Object.keys(j.data.tautan).sort()).toEqual(["area", "hitung_ulang", "id", "judul", "kedaluwarsa_pada", "nama_penghitung",
+      "stok_opname_id", "toko_nama"]);
     expect(j.data.tautan).toMatchObject({ id, nama_penghitung: "Budi Uji", area: ["Gudang"], toko_nama: "CV Uji Sentosa",
-      judul: "Opname tautan uji" });
+      judul: "Opname tautan uji", stok_opname_id: op, hitung_ulang: true });
     const r = await k.query("SELECT perangkat_hash, dibuka_pada IS NOT NULL AS dibuka, jalur FROM tautan_hitung t JOIN permintaan_aksi p ON p.kunci = $2 WHERE t.id = $1",
       [id, j.kunci]);
     expect(r.rows[0]).toEqual({ perangkat_hash: PONSEL1, dibuka: true, jalur: "H" });
     // a second open, from another phone, answers again (no binding) and keeps the first device
     expect((await bukaH(id, CV, PONSEL2)).ok).toBe(true);
     expect((await k.query("SELECT perangkat_hash FROM tautan_hitung WHERE id = $1", [id])).rows[0].perangkat_hash).toBe(PONSEL1);
+  });
+
+  it("[rev 3.12] (decision 261) buka answers the link's count id and its recount flag, as stored", async () => {
+    const { id: biasa } = await buatSekarang(op, { nama_penghitung: "Cici Uji", area: ["Toko"], hitung_ulang: false });
+    const { id: ulang } = await buatSekarang(op, { nama_penghitung: "Dedi Uji", area: ["Toko"], hitung_ulang: true });
+    for (const [id, hitung_ulang] of [[biasa, false], [ulang, true]] as const) {
+      const j = await bukaH(id);
+      expect(j.ok, JSON.stringify(j)).toBe(true);
+      expect(j.data.tautan.stok_opname_id).toBe(op);
+      expect(j.data.tautan.hitung_ulang).toBe(hitung_ulang);
+      const r = await k.query("SELECT stok_opname_id::text, hitung_ulang FROM tautan_hitung WHERE id = $1", [id]);
+      expect(r.rows[0]).toEqual({ stok_opname_id: j.data.tautan.stok_opname_id, hitung_ulang: j.data.tautan.hitung_ulang });
+    }
   });
 
   it("kirim: single use; the same key replays the stored answer, a new key is TAUTAN_SUDAH_DIPAKAI; a later open is refused", async () => {

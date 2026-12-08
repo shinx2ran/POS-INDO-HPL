@@ -188,7 +188,7 @@ describe("entry validation", () => {
     expect(screen.getByText("0 meter")).toBeTruthy();
   });
 
-  it("refuses a dot followed by three digits as ambiguous, with what to type instead (decision 257)", async () => {
+  it("refuses a dot followed by three digits as ambiguous, with what to type instead (decision 259)", async () => {
     const u = userEvent.setup();
     halaman();
     await isiLalu(u, HPL, "1.000");
@@ -200,7 +200,7 @@ describe("entry validation", () => {
     expect(screen.getAllByText(/Tulis tanpa titik ribuan/)).toHaveLength(2);
   });
 
-  it("decision 257 on the typed text: comma or a short dot is the decimal mark, 1.000 and 2.500 are refused, inner spaces are refused", () => {
+  it("decision 259 on the typed text: comma or a short dot is the decimal mark, 1.000 and 2.500 are refused, inner spaces are refused", () => {
     const salah = (kode: string, pesan?: string) => (pesan ? { jenis: "salah", kode, pesan } : { jenis: "salah", kode });
     expect(bacaQty("1.000", false)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan, misalnya 1000"));
     expect(bacaQty("2.500", false)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan, misalnya 2500"));
@@ -220,6 +220,16 @@ describe("entry validation", () => {
     expect(bacaQty("1,234.5", true)).toEqual(salah("KETIKAN_SALAH"));
     expect(bacaQty("1.000.000", true)).toEqual(salah("KETIKAN_SALAH"));
     expect(bacaQty("0.500", true)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan, misalnya 500, atau 0,5"));
+    // [rev 3.12] a dot is a decimal mark only with 1 or 2 digits after it: 3 or more are refused, never read as a decimal
+    expect(bacaQty("1.0000", false)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan, misalnya 10000"));
+    expect(bacaQty("10.0000", true)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan, misalnya 100000"));
+    expect(bacaQty("2.5000", true)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan, misalnya 25000, atau 2,5"));
+    expect(bacaQty("1.00000", undefined)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan, misalnya 100000"));
+    // an integer reading of 0 is no example
+    expect(bacaQty(".000", true)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan"));
+    expect(bacaQty("0.0000", false)).toEqual(salah("TITIK_RIBUAN", "Tulis tanpa titik ribuan"));
+    // the comma stays the decimal mark, whatever follows it
+    expect(bacaQty("1,0000", false)).toEqual({ jenis: "ok", qty: "1" });
   });
 
   it("applies the whole-base-quantity rule to a unit whose isi is not whole (qty * isi)", () => {
@@ -564,7 +574,7 @@ describe("a successful send", () => {
   });
 });
 
-// ---- [rev 3.12] decision 258: an uncertain send locks the list ----
+// ---- [rev 3.12] decision 260: an uncertain send locks the list ----
 
 /** The ids of the sample link's items, as the open answer gives them. */
 async function itemSampel(a: AdapterPalsu) {
@@ -588,7 +598,7 @@ function jawabanHilang(a: AdapterPalsu, n: number) {
   return panggilan;
 }
 
-describe("a send whose outcome is unknown locks the list (decision 258)", () => {
+describe("a send whose outcome is unknown locks the list (decision 260)", () => {
   it("case C: the answer is lost after the send arrived; nothing can be edited, Kirim ulang replays it and says which rows were received", async () => {
     const u = userEvent.setup();
     const a = new AdapterPalsu({ sekarang: () => SEKARANG });
@@ -655,6 +665,97 @@ describe("a send whose outcome is unknown locks the list (decision 258)", () => 
     await u.type(await jumlah(EDG), "3");
     expect(((await jumlah(EDG)) as HTMLInputElement).value).toBe("3");
   });
+
+  // [rev 3.12] The function throws these before it writes anything: a definite refusal, never "outcome unknown"
+  it.each([
+    ["invalid-argument", "MUATAN_TIDAK_VALID", PESAN_KODE.MUATAN_TIDAK_VALID!],
+    ["permission-denied", "ASAL_TIDAK_BOLEH", PESAN_KODE.GALAT_SISTEM!],
+    ["failed-precondition", "GALAT_SISTEM", PESAN_KODE.GALAT_SISTEM!],
+  ])("a thrown %s (%s) is a definite refusal: no resend, the list unlocked, the error shown", async (transport, pesan, teks) => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const kirim = vi.spyOn(a, "kirimTautanHitung").mockRejectedValue(new GalatTransport(pesan, transport, transport === "permission-denied" ? 403 : null));
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    await keRingkasan(u);
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
+    expect(await screen.findByText(teks)).toBeTruthy();
+    expect(screen.getByText(pesan, { selector: "span" })).toBeTruthy();       // the code under the text
+    expect(kirim).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("heading", { name: "Pengiriman belum pasti" })).toBeNull();
+    expect(baca().kirim?.tak_pasti).toBe(false);
+    await u.click(screen.getByRole("button", { name: "Perbaiki hitungan" }));
+    await u.type(await jumlah(EDG), "3");
+    expect(((await jumlah(EDG)) as HTMLInputElement).value).toBe("3");
+  });
+
+  it("a definite thrown refusal of a resend after a reload shows the error on the summary", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const kirim = vi.spyOn(a, "kirimTautanHitung").mockRejectedValue(new GalatTransport("Failed to fetch"));
+    const { unmount } = halaman(a);
+    await isiLalu(u, HPL, "7");
+    await keRingkasan(u);
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
+    await screen.findByText(/Belum ada jawaban dari server/);
+    unmount();
+    kirim.mockRejectedValue(new GalatTransport("MUATAN_TIDAK_VALID", "invalid-argument"));
+    halaman(a);
+    await u.click(await screen.findByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText(PESAN_KODE.MUATAN_TIDAK_VALID!)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Pengiriman belum pasti" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Periksa hitungan" })).toBeTruthy();
+    expect(baca().kirim?.tak_pasti).toBe(false);
+  });
+
+  it.each(["unavailable", "internal", "deadline-exceeded", "unknown"])("a thrown %s stays uncertain: resent with the same key, then locked", async (transport) => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const kirim = vi.spyOn(a, "kirimTautanHitung").mockRejectedValue(new GalatTransport("GALAT_SISTEM", transport));
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    await keRingkasan(u);
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
+    await screen.findByText(/Belum ada jawaban dari server/);
+    expect(kirim.mock.calls.length).toBeGreaterThan(1);
+    expect(new Set(kirim.mock.calls.map((c) => c[0].kunci)).size).toBe(1);
+    expect(screen.getByRole("heading", { name: "Pengiriman belum pasti" })).toBeTruthy();
+    expect(baca().kirim?.tak_pasti).toBe(true);
+  });
+
+  it("[rev 3.12] more than 1,500 filled rows: refused on the page before a key is made; 1,500 may be sent", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const asli = a.bukaTautanHitung.bind(a);
+    const banyak = Array.from({ length: 760 }, (_, i) => ({
+      barang_id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, kode: `UJI-${i}`, nama: `Barang Uji ${i}`, kategori: "Uji",
+      satuan: [{ satuan_jual_id: `00000000-0000-4000-9000-${String(i).padStart(12, "0")}`, satuan: "pcs", isi: 1 }], nama_toqoo: null, pecahan_boleh: false,
+    }));
+    vi.spyOn(a, "bukaTautanHitung").mockImplementation(async (k, p) => {
+      const h = await asli(k, p);
+      return { ...h, barang: [...(h.barang ?? []), ...banyak] };
+    });
+    const kirim = rekam(a);
+    const isian = (n: number) => Array.from({ length: n }, (_, i) => {
+      const b = banyak[i % banyak.length]!;
+      return { area: i < banyak.length ? "Gudang" : "Toko", barang_id: b.barang_id, satuan_jual_id: b.satuan[0]!.satuan_jual_id, teks: "1", pada: SEKARANG.toISOString() };
+    });
+    tulis({ versi: 1, kirim: null, isian: isian(1501) });
+    const { unmount } = halaman(a);
+    await jumlah(HPL);
+    await keRingkasan(u);
+    expect(screen.getByText("Terlalu banyak baris (1.501). Maksimal 1.500 baris per kiriman.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Kirim hitungan/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(kirim).toHaveLength(0);
+    expect(baca().kirim).toBeNull();
+    unmount();
+    tulis({ versi: 1, kirim: null, isian: isian(1500) });
+    halaman(a);
+    await jumlah(HPL);
+    await keRingkasan(u);
+    expect(screen.queryByText(/Terlalu banyak baris/)).toBeNull();
+    expect((screen.getByRole("button", { name: /Kirim hitungan \(1500 baris\)/ }) as HTMLButtonElement).disabled).toBe(false);
+  }, 30_000);
 
   it("a new key refused as already used while an uncertain send is kept: the kept key is replayed and its rows shown", async () => {
     const u = userEvent.setup();
@@ -745,7 +846,8 @@ describe("a kept list of an earlier link for the same count", () => {
   async function simpanLama(a: AdapterPalsu, ubah: Partial<Simpanan> = {}) {
     const { hpl, edg, lem } = await itemSampel(a);
     const e = (b: typeof hpl, area: string, teks: string) => ({ area, barang_id: b.barang_id, satuan_jual_id: b.satuan[0]!.satuan_jual_id, teks, pada: SEKARANG.toISOString(), nama: b.nama });
-    const s: Simpanan = { versi: 1, kirim: null, tautan: META, isian: [e(hpl, "Gudang", "4"), e(lem, "Gudang", "2"), e(edg, "Lain", "9")], ...ubah };
+    const s: Simpanan = { versi: 1, kirim: null, tautan: { ...META, stok_opname_id: a.hitung.opnameId },
+      isian: [e(hpl, "Gudang", "4"), e(lem, "Gudang", "2"), e(edg, "Lain", "9")], ...ubah };
     localStorage.setItem(LAMA, JSON.stringify(s));
     return { hpl, edg, lem };
   }
@@ -799,12 +901,39 @@ describe("a kept list of an earlier link for the same count", () => {
     expect(screen.queryByText(TAWAR)).toBeNull();
   });
 
-  it("is not offered for another count, an uncertain send, or an area this link does not cover", async () => {
+  // [rev 3.12] (decision 261) the count is told by its id, never by store name and title
+  it("is not offered for another count with the same store and title (a monthly count's last list)", async () => {
     const a = new AdapterPalsu({ sekarang: () => SEKARANG });
-    await simpanLama(a, { tautan: { ...META, judul: "Hitung lain" } });
+    await simpanLama(a, { tautan: { ...META, stok_opname_id: "0c0f0000-0000-4000-8000-7c0000000099" } });
     halaman(a);
     await jumlah(HPL);
     expect(screen.queryByText(TAWAR)).toBeNull();
+  });
+
+  it("is not offered when the kept list carries no count id (written by an older build)", async () => {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await simpanLama(a, { tautan: META });
+    halaman(a);
+    await jumlah(HPL);
+    expect(screen.queryByText(TAWAR)).toBeNull();
+  });
+
+  it("is never offered on a recount link (hitung_ulang): its rows must be counted fresh", async () => {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await simpanLama(a);
+    a.hitung.hitungUlang = true;
+    halaman(a);
+    await jumlah(HPL);
+    expect(screen.queryByText(TAWAR)).toBeNull();
+    expect(JSON.parse(localStorage.getItem(LAMA)!).isian).toHaveLength(3);
+  });
+
+  it("the new link's list is kept with its count id", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    expect(baca().tautan?.stok_opname_id).toBe(a.hitung.opnameId);
   });
 
   it("an uncertain send of another link is never moved", async () => {

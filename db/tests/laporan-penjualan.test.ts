@@ -41,6 +41,7 @@ async function view(nama: string, where = "true", args: unknown[] = []): Promise
 const jualRows = (nota: string) => view("VLaporanPenjualan", "nota_id = $1", [nota]);
 const ANGKA = ["tanggal", "arah", "qty", "jumlah", "harga_jual", "dpp_nilai_lain", "ppn", "ppn_tidak_dikurangi", "pembulatan"] as const;
 const pilih = (x: J, kunci: readonly string[]) => Object.fromEntries(kunci.map((a) => [a, x[a]]));
+const HARIAN = ["metode", "masuk", "kembali", "jumlah", "pindahan", "pelunasan"] as const;
 const urut = (r: J[]) => r.sort((a, b) => `${a.tanggal}${a.arah === "jual" ? 0 : 1}`.localeCompare(`${b.tanggal}${b.arah === "jual" ? 0 : 1}`));
 
 const jual = async (b: { id: string; sj: string }, qty: string, tgl: string, jam: string, lain: Partial<NotaUji> = {}): Promise<J> => {
@@ -121,7 +122,7 @@ describe("January: the notas on their own day", () => {
     await aksiOk(k, KASIR, CV, "terima_pembayaran_tempo", { versi: 1, nota_id: N.tempo.id, metode: "transfer", jumlah: 55500,
       referensi: "TRF-UJI-TEMPO" }, pada("09:00", JAN2));
     expect((await view("VPenjualanHarian", "toko_id = $1 AND tanggal = $2", [CV, JAN2])).map((y) => pilih(y, ["metode", "masuk", "kembali",
-      "jumlah", "pelunasan"]))).toEqual([{ metode: "transfer", masuk: 0, kembali: 0, jumlah: 0, pelunasan: 55500 }]);
+      "jumlah", "pindahan", "pelunasan"]))).toEqual([{ metode: "transfer", masuk: 0, kembali: 0, jumlah: 0, pindahan: 0, pelunasan: 55500 }]);
     // the sale itself is unchanged by the payment
     expect((await jualRows(N.tempo.id)).length).toBe(1);
   });
@@ -150,9 +151,9 @@ describe("January: the notas on their own day", () => {
 
   it("January 5 per method: tunai 111,000 + 111,000 + 55,500 + 166,500 + 111,000 = 555,000; tempo 55,500", async () => {
     const h = await view("VPenjualanHarian", "toko_id = $1 AND tanggal = $2", [CV, JAN]);
-    expect(h.map((y) => pilih(y, ["metode", "masuk", "kembali", "jumlah", "pelunasan"])).sort((a, b) => a.metode.localeCompare(b.metode))).toEqual([
-      { metode: "tempo", masuk: 55500, kembali: 0, jumlah: 55500, pelunasan: 0 },
-      { metode: "tunai", masuk: 555000, kembali: 0, jumlah: 555000, pelunasan: 0 }]);
+    expect(h.map((y) => pilih(y, HARIAN)).sort((a, b) => a.metode.localeCompare(b.metode))).toEqual([
+      { metode: "tempo", masuk: 55500, kembali: 0, jumlah: 55500, pindahan: 0, pelunasan: 0 },
+      { metode: "tunai", masuk: 555000, kembali: 0, jumlah: 555000, pindahan: 0, pelunasan: 0 }]);
   });
 });
 
@@ -163,7 +164,7 @@ describe("later events: a past day never changes", () => {
   beforeAll(async () => {
     janPenjualan = (await perHari("VLaporanPenjualan", ["jumlah", "harga_jual", "ppn", "ppn_tidak_dikurangi"])).filter((y) => y.t <= JAN2);
     janMargin = (await perHari("VPenjualanMargin", ["harga_jual", "hpp", "margin", "selisih_stok"])).filter((y) => y.t <= JAN2);
-    janHarian = (await perHari("VPenjualanHarian", ["masuk", "kembali", "jumlah", "pelunasan"])).filter((y) => y.t <= JAN2);
+    janHarian = (await perHari("VPenjualanHarian", ["masuk", "kembali", "jumlah", "pindahan", "pelunasan"])).filter((y) => y.t <= JAN2);
   });
 
   it("a Koreksi on 20 January of a 5 January nota (2 -> 1, 55,500 back by transfer): the '−' row on the 20th with its PPN", async () => {
@@ -177,11 +178,12 @@ describe("later events: a past day never changes", () => {
     expect(r[1]!.diakhiri_oleh).toBe(KASIR);
     expect((await jualRows(baru.id)).map((y) => pilih(y, [...ANGKA, "metode"]))).toEqual([{ tanggal: JAN2, arah: "jual", qty: "1.000",
       jumlah: 55500, harga_jual: 50000, dpp_nilai_lain: 45833, ppn: 5500, ppn_tidak_dikurangi: 0, pembulatan: 0, metode: "pindahan" }]);
-    // the money: 55,500 carried to the replacement (pindahan), 55,500 back by transfer; the tempo payment stays
-    expect((await view("VPenjualanHarian", "toko_id = $1 AND tanggal = $2", [CV, JAN2])).map((y) => pilih(y, ["metode", "masuk", "kembali",
-      "jumlah", "pelunasan"])).sort((a, b) => a.metode.localeCompare(b.metode))).toEqual([
-      { metode: "pindahan", masuk: 55500, kembali: 0, jumlah: 55500, pelunasan: 0 },
-      { metode: "transfer", masuk: 0, kembali: 55500, jumlah: -55500, pelunasan: 55500 }]);
+    // the money: 55,500 carried to the replacement (pindahan: information only, no money in), 55,500 back by
+    // transfer; the tempo payment stays (decision 262)
+    expect((await view("VPenjualanHarian", "toko_id = $1 AND tanggal = $2", [CV, JAN2])).map((y) => pilih(y, HARIAN))
+      .sort((a, b) => a.metode.localeCompare(b.metode))).toEqual([
+      { metode: "pindahan", masuk: 0, kembali: 0, jumlah: 0, pindahan: 55500, pelunasan: 0 },
+      { metode: "transfer", masuk: 0, kembali: 55500, jumlah: -55500, pindahan: 0, pelunasan: 55500 }]);
     // HPP: −80,000 back into the layer on the 20th, the replacement +40,000
     const m = [...await view("VPenjualanMargin", "nota_id = $1", [N.sama.id]), ...await view("VPenjualanMargin", "nota_id = $1", [baru.id])];
     expect(m.map((y) => pilih(y, ["tanggal", "arah", "harga_jual", "hpp", "margin"]))).toEqual(expect.arrayContaining([
@@ -227,11 +229,11 @@ describe("later events: a past day never changes", () => {
       .toEqual([["balik", -50000, -40000, -10000], ["jual", 50000, 40000, 10000]]);
   });
 
-  it("3 February per method: pindahan 55,500; transfer 55,500 (Koreksi) + 55,500 + 55,500 in, 55,500 back", async () => {
+  it("3 February per method: pindahan 55,500 apart; transfer 55,500 (Koreksi) + 55,500 + 55,500 in, 55,500 back", async () => {
     const h = await view("VPenjualanHarian", "toko_id = $1 AND tanggal = $2", [CV, FEB]);
-    expect(h.map((y) => pilih(y, ["metode", "masuk", "kembali", "jumlah", "pelunasan"])).sort((a, b) => a.metode.localeCompare(b.metode))).toEqual([
-      { metode: "pindahan", masuk: 55500, kembali: 0, jumlah: 55500, pelunasan: 0 },
-      { metode: "transfer", masuk: 166500, kembali: 55500, jumlah: 111000, pelunasan: 0 }]);
+    expect(h.map((y) => pilih(y, HARIAN)).sort((a, b) => a.metode.localeCompare(b.metode))).toEqual([
+      { metode: "pindahan", masuk: 0, kembali: 0, jumlah: 0, pindahan: 55500, pelunasan: 0 },
+      { metode: "transfer", masuk: 166500, kembali: 55500, jumlah: 111000, pindahan: 0, pelunasan: 0 }]);
   });
 
   it("Y's 2 open settled by a purchase @45,000 on 3 February: 'penyesuaian_hpp' 2 × 5,000 = 10,000 on that day", async () => {
@@ -254,10 +256,79 @@ describe("later events: a past day never changes", () => {
     // the 20th gained the same-month Koreksi in this describe; the 5th is untouched in every view
     for (const [v, kol, awal] of [["VLaporanPenjualan", ["jumlah", "harga_jual", "ppn", "ppn_tidak_dikurangi"], janPenjualan],
       ["VPenjualanMargin", ["harga_jual", "hpp", "margin", "selisih_stok"], janMargin],
-      ["VPenjualanHarian", ["masuk", "kembali", "jumlah", "pelunasan"], janHarian]] as const) {
+      ["VPenjualanHarian", ["masuk", "kembali", "jumlah", "pindahan", "pelunasan"], janHarian]] as const) {
       const sekarang = (await perHari(v, [...kol])).find((y) => y.t === JAN);
       expect([v, sekarang]).toEqual([v, (awal as J[]).find((y) => y.t === JAN)]);
     }
+  });
+});
+
+describe("tempo is credit: an ended tempo nota takes its credit back on the day it ends (decision 262)", () => {
+  // Four tempo notas of 55,500 to the customer on 9 March; on the 10th each one ends:
+  //   T1 Koreksi to the same 1 unit (nothing paid: replacement tempo 55,500);
+  //   T2 cancelled (nothing paid, nothing back);
+  //   T3 20,000 paid by transfer on the 9th, Koreksi to the same 1 unit on the 10th (pindahan 20,000 + tempo 35,500);
+  //   T4 10,000 paid by transfer on the 9th, cancelled on the 10th with the 10,000 back by transfer.
+  // 9 March: tempo masuk 4 × 55,500 = 222,000; transfer pelunasan 30,000 (not in jumlah).
+  // 10 March: tempo masuk 55,500 + 35,500 = 91,000, kembali 4 × 55,500 = 222,000 (each ended nota's tempo pada_nota
+  //   row, the whole 55,500 also for T3 and T4: the paid part is in pelunasan and pindahan / pengembalian), jumlah
+  //   −131,000; transfer kembali 10,000, jumlah −10,000; pindahan 20,000 apart, masuk = kembali = jumlah = 0.
+  // Over both days tempo jumlah = 222,000 − 131,000 = 91,000 = the tempo pada_nota rows of the two living replacements.
+  const MAR9 = "2027-03-09", MAR10 = "2027-03-10";
+  const T: Record<string, J> = {};
+  let mar9: J[] = [];
+  const hari = async (tgl: string) => (await view("VPenjualanHarian", "toko_id = $1 AND tanggal = $2", [CV, tgl])).map((y) => pilih(y, HARIAN))
+    .sort((a, b) => a.metode.localeCompare(b.metode));
+  async function batal(nota: string, pengembalian: J | null, opsi: J) {
+    const id = await setuju("batalkan", nota, {}, opsi);
+    await aksiOk(k, KASIR, CV, "batalkan_nota", { versi: 1, nota_id: nota, alasan: "Pembeli batal", persetujuan_id: id, pengembalian }, opsi);
+  }
+
+  beforeAll(async () => {
+    for (const [n, jam] of [["t1", "09:00"], ["t2", "09:05"], ["t3", "09:10"], ["t4", "09:15"]] as const) {
+      T[n] = await jual(X, "1", MAR9, jam, { pelanggan_id: PLG1, bayar: "tempo" });
+    }
+    for (const [n, jumlah, jam] of [["t3", 20000, "15:00"], ["t4", 10000, "15:05"]] as const) {
+      await aksiOk(k, KASIR, CV, "terima_pembayaran_tempo", { versi: 1, nota_id: T[n]!.id, metode: "transfer", jumlah,
+        referensi: `TRF-UJI-${n}` }, pada(jam, MAR9));
+    }
+    mar9 = await hari(MAR9);
+  });
+
+  it("9 March: four tempo sales are 222,000 of credit; the 30,000 paid on them is pelunasan, not in jumlah", () => {
+    expect(mar9).toEqual([
+      { metode: "tempo", masuk: 222000, kembali: 0, jumlah: 222000, pindahan: 0, pelunasan: 0 },
+      { metode: "transfer", masuk: 0, kembali: 0, jumlah: 0, pindahan: 0, pelunasan: 30000 }]);
+  });
+
+  it("Koreksi of an unpaid tempo nota: its 55,500 of credit back on the 10th, the replacement's 55,500 new credit", async () => {
+    const baru = await koreksi(T.t1!.id, { pelanggan_id: PLG1, baris: [x("1")] }, { metode: "tempo" }, pada("10:00", MAR10));
+    expect(await hari(MAR10)).toEqual([{ metode: "tempo", masuk: 55500, kembali: 55500, jumlah: 0, pindahan: 0, pelunasan: 0 }]);
+    expect((await k.query(`SELECT jenis, metode, jumlah::int AS j FROM pembayaran WHERE nota_id = $1`, [baru.id])).rows)
+      .toEqual([{ jenis: "pada_nota", metode: "tempo", j: 55500 }]);
+  });
+
+  it("Batalkan of an unpaid tempo nota: nothing back in money, its 55,500 of credit back on the tempo row", async () => {
+    await batal(T.t2!.id, null, pada("10:10", MAR10));
+    expect(await hari(MAR10)).toEqual([{ metode: "tempo", masuk: 55500, kembali: 111000, jumlah: -55500, pindahan: 0, pelunasan: 0 }]);
+  });
+
+  it("a partly paid tempo nota: Koreksi reverses its tempo pada_nota row (55,500), not the 20,000 paid; Batalkan likewise", async () => {
+    const baru = await koreksi(T.t3!.id, { pelanggan_id: PLG1, baris: [x("1")] }, { metode: "tempo" }, pada("10:20", MAR10));
+    expect((await k.query(`SELECT jenis, metode, jumlah::int AS j FROM pembayaran WHERE nota_id = $1 ORDER BY jenis`, [baru.id])).rows)
+      .toEqual([{ jenis: "pada_nota", metode: "tempo", j: 35500 }, { jenis: "pindahan", metode: "pindahan", j: 20000 }]);
+    await batal(T.t4!.id, { metode: "transfer", referensi: "TRF-UJI-BALIK" }, pada("10:30", MAR10));
+    expect(await hari(MAR10)).toEqual([
+      { metode: "pindahan", masuk: 0, kembali: 0, jumlah: 0, pindahan: 20000, pelunasan: 0 },
+      { metode: "tempo", masuk: 91000, kembali: 222000, jumlah: -131000, pindahan: 0, pelunasan: 0 },
+      { metode: "transfer", masuk: 0, kembali: 10000, jumlah: -10000, pindahan: 0, pelunasan: 0 }]);
+  });
+
+  it("9 March is unchanged by the 10th; over both days tempo jumlah is the credit of the living replacements (91,000)", async () => {
+    expect(await hari(MAR9)).toEqual(mar9);
+    const t = (await view("VPenjualanHarian", "toko_id = $1 AND tanggal BETWEEN $2 AND $3 AND metode = 'tempo'", [CV, MAR9, MAR10]))
+      .reduce((a, y) => a + y.jumlah, 0);
+    expect(t).toBe(91000);
   });
 });
 
@@ -272,12 +343,38 @@ describe("totals", () => {
     for (const y of await view("VLaporanPenjualan")) {
       expect([y.baris_nota_id, y.arah, y.harga_jual + y.ppn + y.ppn_tidak_dikurangi + y.pembulatan]).toEqual([y.baris_nota_id, y.arah, y.jumlah]);
     }
-    const r = await k.query(`SELECT toko_id, tanggal::text AS t, metode, sum(CASE WHEN jenis = 'pengembalian' THEN -jumlah
-        WHEN jenis IN ('pada_nota', 'pindahan') THEN jumlah ELSE 0 END)::bigint AS j FROM pembayaran GROUP BY 1, 2, 3`);
+    // expected per store, day and method from the ledgers (decision 262): masuk = pada_nota, kembali = pengembalian,
+    // pindahan and pelunasan apart; an ended nota's tempo pada_nota rows are kembali on the tempo row of its end date
+    const harap = new Map<string, J>();
+    const tambah = (toko: string, t: string, metode: string, kolom: string, j: number) => {
+      const kunci = `${toko}|${t}|${metode}`;
+      const y = harap.get(kunci) ?? { metode, masuk: 0, kembali: 0, jumlah: 0, pindahan: 0, pelunasan: 0 };
+      y[kolom] += j;
+      if (kolom === "masuk") y.jumlah += j;
+      if (kolom === "kembali") y.jumlah -= j;
+      harap.set(kunci, y);
+    };
+    const KOLOM: Record<string, string> = { pada_nota: "masuk", pengembalian: "kembali", pindahan: "pindahan", pelunasan: "pelunasan" };
+    for (const b of (await k.query(`SELECT toko_id, tanggal::text AS t, jenis, metode, jumlah::int AS j FROM pembayaran`)).rows) {
+      tambah(b.toko_id, b.t, b.metode, KOLOM[b.jenis]!, b.j);
+    }
+    const akhir = (await k.query(`SELECT k.toko_id, k.tanggal::text AS t, b.jumlah::int AS j FROM kejadian_nota k
+        JOIN pembayaran b ON b.nota_id = k.nota_akhir AND b.jenis = 'pada_nota' AND b.metode = 'tempo'`)).rows;
+    expect(akhir.length).toBeGreaterThan(3);
+    for (const y of akhir) tambah(y.toko_id, y.t, "tempo", "kembali", y.j);
     const h = await view("VPenjualanHarian");
-    expect(h.length).toBe(r.rows.length);
-    for (const y of r.rows) {
-      expect(h.find((z) => z.toko_id === y.toko_id && z.tanggal === y.t && z.metode === y.metode)?.jumlah).toBe(Number(y.j));
+    expect(h.length).toBe(harap.size);
+    for (const [kunci, y] of harap) {
+      const [toko, t] = kunci.split("|");
+      expect([kunci, h.map((z) => z.toko_id === toko && z.tanggal === t && z.metode === y.metode ? pilih(z, HARIAN) : null).find(Boolean)])
+        .toEqual([kunci, y]);
+    }
+    // a pindahan row is never money in; over all days a store's tempo jumlah is the credit on its living notas
+    for (const y of h.filter((z) => z.metode === "pindahan")) expect([y.masuk, y.kembali, y.jumlah]).toEqual([0, 0, 0]);
+    const hidup = (await k.query(`SELECT b.toko_id, sum(b.jumlah)::int AS j FROM pembayaran b WHERE b.jenis = 'pada_nota' AND b.metode = 'tempo'
+        AND NOT EXISTS (SELECT 1 FROM kejadian_nota k WHERE k.nota_akhir = b.nota_id) GROUP BY 1`)).rows;
+    for (const y of hidup) {
+      expect(h.filter((z) => z.toko_id === y.toko_id && z.metode === "tempo").reduce((a, z) => a + z.jumlah, 0)).toBe(y.j);
     }
   });
 });

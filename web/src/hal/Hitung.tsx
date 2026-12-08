@@ -11,9 +11,9 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { type Adapter, GalatTransport } from "../data/adapter.ts";
 import {
-  bacaQty, bacaSimpanan, type BarangTautanHitung, type BarisKirimHitung, daftarTautanLain, gabungDaftar, hapusKunci, hapusSimpanan,
-  type InfoTautanHitung, type IsianHitung, KODE_TAUTAN_MATI, kodeDariHash, kodeTersimpan, type KirimTertunda, kunciSimpanan,
-  type MetaTautan, pengaturanHitung, perangkatHitung, pesanHilang, pisahHilang, satuanAwal, simpanKode, type Simpanan,
+  BATAS_BARIS_KIRIM, bacaQty, bacaSimpanan, type BarangTautanHitung, type BarisKirimHitung, daftarTautanLain, gabungDaftar, hapusKunci, hapusSimpanan,
+  type InfoTautanHitung, type IsianHitung, KODE_TAUTAN_MATI, KODE_TRANSPORT_PASTI, kodeDariHash, kodeTersimpan, type KirimTertunda, kunciSimpanan,
+  type MetaTautan, pengaturanHitung, perangkatHitung, pesanHilang, pesanTerlaluBanyak, pisahHilang, satuanAwal, simpanKode, type Simpanan,
   simpananKosong, susunBaris, tolakTawaran, tulisKunci, tulisSimpanan,
 } from "../data/hitung.ts";
 import { kunciBaru } from "../data/kirim.ts";
@@ -21,12 +21,22 @@ import type { Jawaban } from "@pos/kontrak";
 
 const BATAS_TAMPIL = 40;
 
-const teksKode = (kode: string): string => (kode === "KETIKAN_SALAH" ? "Tulis angka saja, misalnya 12 atau 12,5" : PESAN_KODE[kode] ?? kode);
+/** A code's Indonesian text; a code with none (a transport code such as ASAL_TIDAK_BOLEH) reads as a system error,
+ *  and the screen shows the code itself under it. */
+const teksKode = (kode: string): string =>
+  (kode === "KETIKAN_SALAH" ? "Tulis angka saja, misalnya 12 atau 12,5" : PESAN_KODE[kode] ?? PESAN_KODE.GALAT_SISTEM ?? kode);
 /** The text of an entry that is not valid: the reader's own sentence when it made one, else the code's. */
 const teksQtySalah = (q: { kode: string; pesan?: string }): string => q.pesan ?? teksKode(q.kode);
 const PESAN_KUNCI = "Pengiriman sebelumnya belum pasti. Kirim ulang dulu; setelah ada jawaban, Anda bisa mengubah hitungan.";
 const kunciIsian = (area: string, barangId: string) => `${area}\u0000${barangId}`;
 const sibukGalat = (e: unknown): boolean => e instanceof GalatTransport && (e.kode === "resource-exhausted" || e.message === "SIBUK");
+/** [rev 3.12] (decision 260) A send the function refused by throwing before it wrote anything, as a refusal answer:
+ *  the code is the error's message (MUATAN_TIDAK_VALID, ASAL_TIDAK_BOLEH, GALAT_SISTEM). */
+const tolakTransport = (e: GalatTransport, t: KirimTertunda): Jawaban => {
+  const kode = /^[A-Z][A-Z_]*$/.test(e.message) ? e.message : "GALAT_SISTEM";
+  return { ok: false, kode, pesan: teksKode(kode), aksi: "kirim_hitung", kunci: t.kunci, ulangan: false, ref_galat: null, data: null,
+    rincian: null, peringatan: [] };
+};
 
 type StatusBuka =
   | { s: "memuat" }
@@ -131,18 +141,19 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
           const info = h.jawaban.data.tautan;
           const daftar = h.barang ?? [];
           const peta = new Map(daftar.map((b) => [b.barang_id, b]));
-          const meta: MetaTautan = { toko_nama: info.toko_nama, judul: info.judul, area: info.area };
+          const meta: MetaTautan = { toko_nama: info.toko_nama, judul: info.judul, area: info.area, stok_opname_id: info.stok_opname_id };
           metaRef.current = meta;
           setBuka({ s: "ok", info, barang: daftar });
           setAreaAktif((a) => a ?? info.area[0] ?? null);
-          // a send whose outcome is unknown keeps its list as it is (decision 258); otherwise an entry whose item or
+          // a send whose outcome is unknown keeps its list as it is (decision 260); otherwise an entry whose item or
           // unit is not on the list any more cannot be sent and is dropped, and said so
           const sekarang = simpananRef.current;
           if (!sekarang.kirim?.tak_pasti) {
             const { sisa, hilang } = pisahHilang(sekarang.isian, peta);
             if (sisa.length !== sekarang.isian.length) ubahSimpanan((s) => ({ ...s, isian: pisahHilang(s.isian, peta).sisa, kirim: null }));
             setCatatan(hilang.length > 0 ? pesanHilang(hilang, peta) : null);
-            setTawaran(daftarTautanLain(kode, meta));
+            // [rev 3.12] (decision 261) a recount link starts fresh: no kept rows of the count are offered
+            setTawaran(info.hitung_ulang ? [] : daftarTautanLain(kode, meta));
           }
         } else setBuka({ s: "tolak", jawaban: h.jawaban });
       } catch (e) {
@@ -186,7 +197,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
       setKirim({ s: "diam" });
       return;
     }
-    // [rev 3.12] (decision 258) A new key refused as already used, while another send of this link whose outcome
+    // [rev 3.12] (decision 260) A new key refused as already used, while another send of this link whose outcome
     // is unknown is kept: that one may be what the server holds. Replay it, under its own key.
     if (j.kode === "TAUTAN_SUDAH_DIPAKAI" && kode) {
       const lain = bacaSimpanan(kode);
@@ -196,9 +207,11 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
         return;
       }
     }
-    // a refusal is a definite answer: the list may be changed again
+    // a refusal is a definite answer: the list may be changed again; the summary shows the refusal (a resend made
+    // from the locked screen after a reload would otherwise land on the list, which shows none)
     ubahSimpanan((x) => (x.kirim?.kunci === t.kunci ? { ...x, kirim: { ...x.kirim, tak_pasti: false } } : x));
     setKirim({ s: "tolak", jawaban: j });
+    setLayar("ringkas");
   }, [kode, taruh, ubahSimpanan]);
 
   /** One send, resent with the SAME key and body while the outcome is unknown (6.3 rule 2). */
@@ -218,6 +231,11 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
           if (hidup.current) setKirim({ s: "sibuk" });
           return;
         }
+        // [rev 3.12] (decision 260) thrown before anything was written: definite, never resent
+        if (e instanceof GalatTransport && KODE_TRANSPORT_PASTI.has(e.kode)) {
+          selesaiKirim(tolakTransport(e, t), t, (lama) => void kirimTertunda(lama));
+          return;
+        }
       }
     }
     if (hidup.current) setKirim({ s: "periksa" });
@@ -233,11 +251,12 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
       return;
     }
     // the key is made once for the finished list and kept (with the exact body) until an ok answer; the send is
-    // uncertain (tak_pasti) from the first try until a definite answer (decision 258)
+    // uncertain (tak_pasti) from the first try until a definite answer (decision 260)
     let t = simpanan.kirim;
     if (!t) {
       const baris = susunBaris(simpanan.isian, barang);
-      if (!baris) return;
+      // [rev 3.12] over the function's cap: refused here, before a key is made (the summary says so)
+      if (!baris || baris.length > BATAS_BARIS_KIRIM) return;
       t = { kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString(), baris, tak_pasti: true };
       ubahSimpanan((s) => ({ ...s, kirim: t }));
     } else if (!t.tak_pasti) {
@@ -321,7 +340,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
     return !b || bacaQty(x.teks, b.pecahan_boleh, b.satuan.find((s) => s.satuan_jual_id === x.satuan_jual_id)?.isi ?? 1).jenis === "salah";
   });
 
-  // [rev 3.12] (decision 258) A send whose outcome is unknown locks the list: only "Kirim ulang" (the same key) is left
+  // [rev 3.12] (decision 260) A send whose outcome is unknown locks the list: only "Kirim ulang" (the same key) is left
   if (simpanan.kirim?.tak_pasti) {
     const mengirim = kirim.s === "mengirim";
     return (
@@ -341,6 +360,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   if (layar === "ringkas") {
     const baris = susunBaris(simpanan.isian, barang);
     const sibukKirim = kirim.s === "mengirim";
+    const kebanyakan = (baris?.length ?? 0) > BATAS_BARIS_KIRIM;
     return (
       <Kerangka>
         <h1 className="text-xl font-bold">Periksa hitungan</h1>
@@ -371,9 +391,10 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
         })}
         <p className="text-sm text-slate-700">Setelah dikirim, tautan ini tidak bisa dipakai lagi.</p>
         {salahSemua.length > 0 ? <Kotak warna="kuning">Ada {salahSemua.length} isian yang belum benar. Kembali dan perbaiki dulu.</Kotak> : null}
+        {kebanyakan ? <Kotak warna="kuning">{pesanTerlaluBanyak(baris!.length)}</Kotak> : null}
         <StatusKirimTampil status={kirim} tertunda={simpanan.kirim} barang={barang} onPerbaiki={() => { setKirim({ s: "diam" }); setLayar("isi"); }} />
         <div className="flex flex-col gap-2">
-          <Besar onClick={kirimSekarang} disabled={sibukKirim || !baris || salahSemua.length > 0}>
+          <Besar onClick={kirimSekarang} disabled={sibukKirim || !baris || kebanyakan || salahSemua.length > 0}>
             {sibukKirim ? "Mengirim…" : `Kirim hitungan (${baris?.length ?? 0} baris)`}
           </Besar>
           <Besar varian="kedua" onClick={() => { setKirim({ s: "diam" }); setLayar("isi"); }} disabled={sibukKirim}>Kembali</Besar>
