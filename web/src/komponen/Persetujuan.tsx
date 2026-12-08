@@ -137,9 +137,9 @@ export function DialogPersetujuan({ toko, jenisAksi, notaId = null, rujukanId = 
   };
 
   return (
-    <div role="dialog" aria-label="Persetujuan" className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+    <div role="dialog" aria-label="Persetujuan" className="dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
       onKeyDown={(e) => { if (e.key === "Escape") onTutup(); }}>
-      <div className="w-full max-w-md rounded bg-white p-4 shadow-xl">
+      <div className="dialog-panel w-full max-w-md rounded bg-white p-4 shadow-xl">
         <h2 className="mb-1 text-lg font-bold">Perlu persetujuan: {JUDUL_JENIS[jenisAksi] ?? jenisAksi}</h2>
         {keterangan ? <p className="mb-2 text-sm text-slate-600">{keterangan}</p> : null}
         {!permintaan ? (

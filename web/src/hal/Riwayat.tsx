@@ -77,8 +77,8 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   };
 
   return (
-    <div role="dialog" aria-label="Detail nota" className="fixed inset-0 z-30 flex justify-end bg-black/30">
-      <div className="flex h-full w-full max-w-md flex-col gap-2 overflow-auto bg-white p-4">
+    <div role="dialog" aria-label="Detail nota" className="dialog-latar fixed inset-0 z-30 flex justify-end bg-black/30">
+      <div className="dialog-panel-sisi flex h-full w-full max-w-md flex-col gap-2 overflow-auto bg-white p-4">
         <div className="flex gap-2">
           <Tombol varian="kedua" onClick={tutup}>Tutup</Tombol>
           <Tombol disabled={!nota} onClick={cetakUlang}>Cetak ulang</Tombol>

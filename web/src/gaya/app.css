@@ -104,3 +104,83 @@
     font-size: 10px;
   }
 }
+
+/* Motion: enter animations only (ported from Woombad: its iOS curve and dialog entrance). Nothing animates out and
+   nothing waits: a page or dialog is usable from its first frame. Only opacity and transform, never visibility,
+   display, pointer-events or inert. */
+:root {
+  --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+}
+@supports (animation-timing-function: linear(0, 1)) {
+  :root {
+    --ease-ios: linear(0, 0.009 1.5%, 0.073 4.8%, 0.219 9.5%, 0.416 15.4%, 0.617 22.6%, 0.776 30.8%, 0.883 40%, 0.945 50.2%, 0.977 61.3%, 0.991 73.3%, 0.997 86.3%, 1);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* the routed content (useGerak sets data-gerak; the attribute is removed when the animation ends, so no transform stays) */
+  [data-gerak] {
+    overflow-x: clip;
+  }
+  [data-gerak="tab"] {
+    animation: 200ms var(--ease-ios) backwards gerak-tab;
+  }
+  [data-gerak="push"] {
+    animation: 240ms var(--ease-ios) backwards gerak-push;
+  }
+  [data-gerak="pop"] {
+    animation: 240ms var(--ease-ios) backwards gerak-pop;
+  }
+  /* dialogs: the dimmed backdrop fades in (the panel fades with it), the panel rises */
+  .dialog-latar {
+    animation: 180ms var(--ease-ios) backwards gerak-muncul;
+  }
+  .dialog-panel {
+    animation: 220ms var(--ease-ios) backwards gerak-naik;
+  }
+  .dialog-panel-sisi {
+    animation: 220ms var(--ease-ios) backwards gerak-sisi;
+  }
+}
+@keyframes gerak-tab {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes gerak-push {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+@keyframes gerak-pop {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+}
+@keyframes gerak-muncul {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes gerak-naik {
+  from {
+    transform: translateY(8px) scale(0.96);
+  }
+}
+@keyframes gerak-sisi {
+  from {
+    transform: translateX(24px);
+  }
+}
+/* a print must never capture a half-faded page */
+@media print {
+  [data-gerak],
+  .dialog-latar,
+  .dialog-panel,
+  .dialog-panel-sisi,
+  .kertas-nota {
+    animation: none !important;
+  }
+}

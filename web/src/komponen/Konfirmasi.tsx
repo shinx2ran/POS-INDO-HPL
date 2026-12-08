@@ -16,8 +16,8 @@ export function Konfirmasi({ judul, children, ya, onYa, onBatal, bahaya = false,
   yaNonaktif?: boolean;
 }) {
   return (
-    <div role="dialog" aria-modal="true" aria-label={judul} className="jangan-cetak fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
-      <div className="flex w-full max-w-md flex-col gap-3 rounded bg-white p-4 shadow-lg">
+    <div role="dialog" aria-modal="true" aria-label={judul} className="jangan-cetak dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
+      <div className="dialog-panel flex w-full max-w-md flex-col gap-3 rounded bg-white p-4 shadow-lg">
         <h2 className="text-lg font-bold">{judul}</h2>
         <div className="flex flex-col gap-2 text-sm">{children}</div>
         <div className="flex justify-end gap-2">

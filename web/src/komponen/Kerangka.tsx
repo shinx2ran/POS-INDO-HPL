@@ -1,10 +1,11 @@
 // The frame around every signed-in screen: the store in the top bar, the menu by role, the catalogue
 // copy-age badge (8.5.2), "Tidak ada koneksi" and Keluar.
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { NavLink, Outlet } from "react-router";
 import { useApp } from "../konteks.tsx";
 import { adaNiatTerbuka, useAdaNiatTerbuka } from "./niat.ts";
 import { KunciLayar } from "./KunciLayar.tsx";
+import { useGerak } from "./useGerak.ts";
 import { BannerKoneksi } from "./umum.tsx";
 
 /** 8.5.2: "Data N mnt lalu" after 3 minutes, "Data lama (N mnt) – harga & stok bisa berubah" after 15. */
@@ -75,6 +76,8 @@ export function Kerangka() {
   const { saya, tokoAktif, pilihToko, adapter } = useApp();
   // the store cannot be switched while a request is frozen or on its way (komponen/niat.ts): nothing of one store may end in the other
   const tokoTerkunci = useAdaNiatTerbuka();
+  const isi = useRef<HTMLElement>(null);
+  useGerak(isi);
   const anggota = saya?.keanggotaan.filter((k) => k.toko.aktif) ?? [];
   return (
     <div className="flex min-h-screen flex-col bg-slate-100">
@@ -97,7 +100,7 @@ export function Kerangka() {
           <button type="button" className="rounded border border-white/40 px-2 py-0.5" onClick={() => void adapter.keluar()}>Keluar</button>
         </span>
       </header>
-      <main className="flex-1 p-3"><Outlet /></main>
+      <main ref={isi} className="flex-1 p-3"><Outlet /></main>
       <KunciLayar key={saya?.uid ?? ""} />
     </div>
   );
