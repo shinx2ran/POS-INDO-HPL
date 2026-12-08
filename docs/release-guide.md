@@ -61,6 +61,15 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${
   --role=roles/secretmanager.viewer --condition=None --format=none && echo "github-deploy may list secrets"
 ```
 
+**Block 3b. The release robot may use the project's Google services.** (Added 8 Dec: the first release stopped at "Database instance" with `permission_denied ... roles/serviceusage.serviceUsageConsumer`.)
+
+```bash
+gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${DEPLOY}" \
+  --role=roles/serviceusage.serviceUsageConsumer --condition=None --format=none && echo "github-deploy may use the project's services"
+```
+
+*You should see:* `github-deploy may use the project's services`.
+
 *You should see:* `github-deploy may list secrets`.
 
 **Block 4. The function secrets: the PIN secret, the count-link secret and (block 4b) the assistant's key.** [rev 3.10] For each of the first two, Google makes a random secret, keeps it in Jakarta, and lets only `pos-fungsi` read it. Nobody sees them; they are not printed. Running the block again keeps a secret that already exists.
@@ -117,6 +126,7 @@ What these blocks give, and why (for the record):
 | `pos-fungsi` | `roles/secretmanager.secretAccessor` on `PEPPER_PIN`, `PEPPER_TAUTAN` and `ANTHROPIC_API_KEY` only | The PIN function reads the PIN secret, the count-link functions the count-link secret, the count assistant its key; nobody else can |
 | build account `<number>-compute@developer.gserviceaccount.com` | `roles/cloudbuild.builds.builder` | Google builds the functions with it; your organization's rules no longer give it this role automatically |
 | `github-deploy` | `roles/secretmanager.viewer` | The deploy checks that the three secrets exist before it deploys; this role cannot read a secret's value |
+| `github-deploy` | `roles/serviceusage.serviceUsageConsumer` | Linking the new database to the app's database service is checked against the project's own service usage; the role lets the robot call services the project has switched on, nothing more |
 
 The release checks all of this in its first step ("prasyarat") and stops with a list if anything is missing.
 
