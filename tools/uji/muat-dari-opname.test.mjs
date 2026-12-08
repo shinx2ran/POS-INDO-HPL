@@ -131,7 +131,7 @@ const STOK = [["Plafon PVC Uji", "btg"], ["plafon pvc  uji", "BTG"], ["Lem Kunin
 const D1 = "2026-11-28";
 const D0 = "2026-11-26";
 // The sales of D (Excel rows from 4). Hand-worked outcome:
-//  4 PLF at 10:00:00, the count's own second  -> not taken out (not after)
+//  4 PLF at 10:00:00, the count's own second  -> listed: same second as the count time (decision 254)
 //  5 PLF at 10:00:01, 3 btg                   -> taken out 3 batang
 //  6 PLF at 09:00                              -> before the count
 //  7 LEM 14:00, 1 Dus (isi 12)                 -> taken out 12 kaleng
@@ -276,15 +276,15 @@ describe("--dari-opname with the count-day sales: the dry run", () => {
     assert.match(t, /OPN-EDG: 100 - 0 = 100\n/);
     assert.match(t, /OPN-SKR: 10 - 4 = 6 {3}\(Penjualan!9\)/);
     assert.match(t, /OPN-AMB1: 4 - 0 = 4\n/);
-    assert.match(t, /Penjualan hari hitung \(2026-11-27\): 4 baris dikurangi; 2 baris terjual sebelum atau saat barangnya dihitung \(tidak dikurangi\); 1 baris hari lain \(diabaikan\)/);
+    assert.match(t, /Penjualan hari hitung \(2026-11-27\): 4 baris dikurangi; 1 baris terjual sebelum atau saat barangnya dihitung \(tidak dikurangi\); 1 baris hari lain \(diabaikan\)/);
     assert.match(t, /Barang yang akan dimuat: 8 .*Jumlah total \(satuan dasar\): 155/);
     assert.match(t, /Rp 2\.704\.000/);
     assert.match(t, /akan menerima batch CV-OPN-1: 8 baris, total nilai Rp 2\.704\.000, total jumlah 155/);
     assert.deepEqual(await jejak(), awal);
   });
 
-  it("the time boundary: a line typed at the count's own second is not taken out, one a second later is", () => {
-    assert.doesNotMatch(h.keluar, /Penjualan!4/); // 10:00:00 = waktu_acuan: before or at, not listed either
+  it("the time boundary: a line typed in the count's own second is listed (decision 254), one a second later is taken out", () => {
+    assert.match(h.keluar, /Penjualan!4: sama detik dengan jam hitung \(2026-11-27 10:00:00\) - "Plafon PVC Uji" QTY 5/);
     assert.match(h.keluar, /OPN-PLF: 30 - 3 = 27 {3}\(Penjualan!5\)\n/); // only row 5 (10:00:01)
   });
 
@@ -294,7 +294,7 @@ describe("--dari-opname with the count-day sales: the dry run", () => {
 
   it("lists every line not taken out with its Excel row and the reason: units, names, other store, not counted, retur, typed late", () => {
     const t = h.keluar;
-    assert.match(t, /Baris penjualan yang TIDAK dikurangi \(8\); periksa hitungan barangnya dengan tangan:/);
+    assert.match(t, /Baris penjualan yang TIDAK dikurangi \(9\); periksa hitungan barangnya dengan tangan:/);
     assert.match(t, /Penjualan!8: Satuan "pcs" \(Laporan Stok Aktual\) tidak cocok dengan satuan barang OPN-EDG \(meter, rol\) - "Edging Uji" QTY 2/);
     assert.match(t, /Penjualan!11: Nama SKU cocok dengan lebih dari satu barang \(OPN-AMB1, OPN-AMB2\)/);
     assert.match(t, /Penjualan!12: Nama SKU tidak cocok dengan barang mana pun di toko ini - "Barang Hilang Uji"/);
@@ -303,7 +303,7 @@ describe("--dari-opname with the count-day sales: the dry run", () => {
     assert.match(t, /Penjualan!15: nota dengan Kode Retur\/Inv "RT-1" - "Plafon PVC Uji" QTY 2 \(No Invoice INV-R\)/);
     assert.match(t, /Penjualan!16: nota dengan Kode Retur\/Inv "RT-1" - "Sekrup Uji" QTY 1/);
     assert.match(t, /Penjualan!17: diinput belakangan \(Tgl Transaksi 2026-11-27, Tgl Input 2026-11-28 08:00:00\)/);
-    assert.doesNotMatch(t, /Penjualan!(4|6|18|19):/);
+    assert.doesNotMatch(t, /Penjualan!(6|18|19):/);
   });
 });
 
@@ -360,20 +360,22 @@ const hitungBerjam = (lembar) => buatXlsx(lembar.map((l) => ({ nama: l.nama, bar
 // Sales for the several-times rule (rows from 4). OPN-SKR counted 4 at 09:00 and 6 at 13:30 (10, latest 13:30):
 //  4 SKR 08:59        -> before the first count
 //  5 SKR 11:00        -> listed: between the two count times
-//  6 SKR 13:30:00     -> listed: between (at the latest time, not after it)
-//  7 SKR 13:30:01, 2  -> taken out 2
-//  8 PLF 10:00:01, 1 btg  -> taken out 1 (counted at 10:00)
-//  9 LEM 10:15:00, 1 Dus  -> at the count time: not taken out
+//  6 SKR 13:30:00     -> listed: same minute (paper) or second (link) as the latest time (decision 254)
+//  7 SKR 13:31:00, 2  -> taken out 2
+//  8 PLF 10:01:00, 1 btg  -> taken out 1 (counted at 10:00)
+//  9 LEM 10:15:00, 1 Dus  -> listed: same minute as its Jam 10.15
 // 10 LEM 10:16, 1 Dus     -> taken out 12
+// 11 SKR 09:00:30          -> paper: same minute as the earliest Jam 09:00, listed; link (to the second): between, listed
 // SKR 10 - 2 = 8; PLF 30 - 1 = 29; LEM 20 - 12 = 8.
 const JUAL_JAM = [
   { input: serialWaktu(D, "08:59"), trx: serial(D), inv: "J-1", nama: "Sekrup Uji", qty: 1 },
   { input: serialWaktu(D, "11:00"), trx: serial(D), inv: "J-2", nama: "Sekrup Uji", qty: 1 },
   { input: `${D} 13:30:00`, trx: D, inv: "J-3", nama: "Sekrup Uji", qty: 1 },
-  { input: `${D} 13:30:01`, trx: D, inv: "J-4", nama: "Sekrup Uji", qty: 2 },
-  { input: `${D} 10:00:01`, trx: D, inv: "J-5", nama: "Plafon PVC Uji", qty: 1 },
+  { input: `${D} 13:31:00`, trx: D, inv: "J-4", nama: "Sekrup Uji", qty: 2 },
+  { input: `${D} 10:01:00`, trx: D, inv: "J-5", nama: "Plafon PVC Uji", qty: 1 },
   { input: serialWaktu(D, "10:15"), trx: serial(D), inv: "J-6", nama: "Lem Kuning Uji", qty: 1 },
   { input: serialWaktu(D, "10:16"), trx: serial(D), inv: "J-7", nama: "Lem Kuning Uji", qty: 1 },
+  { input: `${D} 09:00:30`, trx: D, inv: "J-8", nama: "Sekrup Uji", qty: 1 },
 ];
 
 describe("--hitung with the count-day sales: each row's Jam on --tanggal-hitung (decision 253)", () => {
@@ -398,9 +400,11 @@ describe("--hitung with the count-day sales: each row's Jam on --tanggal-hitung 
     assert.match(t, /OPN-PLF: 30 - 1 = 29 {3}\(Penjualan!8\)\n/);
     assert.match(t, /OPN-LEM: 20 - 12 = 8 {3}\(Penjualan!10\)\n/);
     assert.match(t, /Penjualan!5: antara dua jam hitung \(2026-11-27 09:00 dan 2026-11-27 13:30\) - "Sekrup Uji" QTY 1/);
-    assert.match(t, /Penjualan!6: antara dua jam hitung/);
-    assert.match(t, /3 baris dikurangi; 2 baris terjual sebelum atau saat barangnya dihitung/); // rows 4 and 9
-    assert.doesNotMatch(t, /Penjualan!(4|9):/);
+    assert.match(t, /Penjualan!6: sama menit dengan jam hitung \(2026-11-27 13:30\)/);
+    assert.match(t, /Penjualan!9: sama menit dengan jam hitung \(2026-11-27 10:15\)/);
+    assert.match(t, /Penjualan!11: sama menit dengan jam hitung \(2026-11-27 09:00\)/); // the earliest Jam
+    assert.match(t, /3 baris dikurangi; 1 baris terjual sebelum atau saat barangnya dihitung/); // row 4
+    assert.doesNotMatch(t, /Penjualan!4:/);
     assert.deepEqual(await jejak(), awal);
   });
 
@@ -442,7 +446,8 @@ describe("--dari-opname: an item counted at several times (two areas)", () => {
     assert.equal(h.status, 0, h.semua);
     assert.match(h.keluar, /OPN-SKR: 10 - 2 = 8 {3}\(Penjualan!7\)\n/);
     assert.match(h.keluar, /Penjualan!5: antara dua jam hitung \(2026-11-27 09:00:00 dan 2026-11-27 13:30:00\)/);
-    assert.match(h.keluar, /Penjualan!6: antara dua jam hitung/);
+    assert.match(h.keluar, /Penjualan!6: sama detik dengan jam hitung \(2026-11-27 13:30:00\)/);
+    assert.match(h.keluar, /Penjualan!11: antara dua jam hitung/); // 09:00:30 is a later second than 09:00:00
     assert.doesNotMatch(h.keluar, /Penjualan!4:/);
   });
 });
@@ -516,5 +521,71 @@ describe("two loads at the same time (decision 252)", () => {
     assert.equal(r.rowCount, 1);
     const lapisan = await kB.query("SELECT count(*)::int AS n FROM lapisan_stok");
     assert.equal(lapisan.rows[0].n, 1);
+  });
+});
+
+describe("[rev 3.11] (decisions 153, 254) a count over two WIB days, and an item sold in one unit that is not its base unit", () => {
+  // Own world. RV-A counted on D0 20:00 only; RV-C on D0 20:00 (Rak) and D 08:00 (Gudang); RV-DUS (base batang, sold only
+  // by the dus of 12) 5 dus = 60 batang on D 08:00. Sales:
+  //  2 RV-A on D 10:00, 3            -> after its count on D0: taken out (10 - 3 = 7)
+  //  3 RV-C on D0 21:00, 2           -> between its two count times: listed "antara"
+  //  4 RV-DUS on D 10:00, 2 (dus)    -> 2 x 12 = 24 batang taken out (60 - 24 = 36)
+  let dbH;
+  let kH;
+  let h;
+  const D0b = "2026-11-26";
+  before(async () => {
+    dbH = await dbDunia("dua_hari");
+    kH = await bukaKlien(dbH.url);
+    await barangToqoo(kH, [
+      ["CV", "RV-A", "buah", [["buah", "1"]], "Barang A Uji"],
+      ["CV", "RV-C", "buah", [["buah", "1"]], "Barang C Uji"],
+      ["CV", "RV-DUS", "batang", [["dus", "12"]], "Papan Dus Uji"],
+    ]);
+    // two links, one per day
+    const toko = TOKO_ID.CV;
+    const op = (await aksi(kH, UID, toko, "mulai_opname", { versi: 1, jenis: "awal", lengkap: false, area: ["Rak", "Gudang"], judul: "Hitung dua hari", catatan: null },
+      WIB("19:00", D0b))).data.stok_opname.id;
+    const tautan = [
+      { buat: WIB("19:30", D0b), kirim: WIB("20:30", D0b), area: ["Rak"], baris: [["RV-A", "buah", "10", WIB("20:00", D0b), "Rak"], ["RV-C", "buah", "4", WIB("20:00", D0b), "Rak"]] },
+      { buat: WIB("07:30"), kirim: WIB("09:00"), area: ["Gudang"], baris: [["RV-C", "buah", "6", WIB("08:00"), "Gudang"], ["RV-DUS", "dus", "5", WIB("08:00"), "Gudang"]] },
+    ];
+    for (const [n, t] of tautan.entries()) {
+      const l = (await aksi(kH, UID, toko, "buat_tautan_hitung", { versi: 1, stok_opname_id: op, nama_penghitung: `Penghitung ${n}`, area: t.area,
+        hitung_ulang: false, ikat_ponsel: false, kode_hash: HEX(`kode-${op}-${n}`), berlaku_sampai: null }, t.buat)).data.tautan_hitung.id;
+      const rows = [];
+      for (const [kode, satuan, qty, ketik, tempat] of t.baris) {
+        const id = await idBarang(kH, kode, satuan);
+        rows.push({ barang_id: id.barang, satuan_jual_id: id.sj, qty, area: tempat, diketik_pada: ketik });
+      }
+      await aksi(kH, `tautan:${l}`, toko, "kirim_hitung", { versi: 1, tautan_hitung_id: l, perangkat_hash: HEX(`ponsel-${n}`), waktu_kirim_ponsel: t.kirim, baris: rows }, t.kirim);
+    }
+    await aksi(kH, UID, toko, "tutup_hitung_opname", { versi: 1, stok_opname_id: op, buka_lagi: false }, WIB("09:10"));
+    await aksi(kH, UID, toko, "setujui_opname", { versi: 1, stok_opname_id: op, tidak_dihitung: [], catatan: null }, WIB("09:10"));
+    const jual = berkas("jual-dua-hari.xlsx", buatXlsx([{ nama: "Sheet1", baris: [["Tgl Input", "Tgl Transaksi", "No Invoice", "Nama SKU", "QTY", "Kode Retur/Inv"],
+      [serialWaktu(D, "10:00"), serial(D), "I1", "Barang A Uji", 3, null],
+      [serialWaktu(D0b, "21:00"), serial(D0b), "I2", "Barang C Uji", 2, null],
+      [serialWaktu(D, "10:00"), serial(D), "I3", "Papan Dus Uji", 2, null]] }]));
+    const st = berkas("stok-dua-hari.xlsx", laporanStok([["Papan Dus Uji", "dus"]]));
+    const brg = berkas("barang-dua-hari.xlsx", berkasBarang([["RV-A", "buah", 1, 1000], ["RV-C", "buah", 1, 1000], ["RV-DUS", "dus", 12, 120000]]));
+    h = jalankanAlat("tools/muat-saldo-awal.mjs", ["stok", "--toko", "CV", "--dari-opname", op, "--barang", brg, "--penjualan", jual, "--stok-toqoo", st,
+      "--url", dbH.url, "--peran", PEMILIK_UJI, "--lingkungan", "lokal"]);
+  });
+  after(async () => {
+    await kH?.end();
+    await dbH?.hapus();
+  });
+
+  it("an item with one selling unit takes QTY in that unit: 2 dus of 12 is 24 batang", () => {
+    assert.equal(h.status, 0, h.semua);
+    assert.match(h.keluar, /RV-DUS: 60 - 24 = 36 {3}\(Penjualan!4\)/);
+  });
+  it("a sale after the item's count on a later count day is taken out", () => {
+    assert.match(h.keluar, /RV-A: 10 - 3 = 7 {3}\(Penjualan!2\)/);
+  });
+  it("a sale between an item's two count times on different days is listed, not taken out", () => {
+    assert.match(h.keluar, /Penjualan!3: antara dua jam hitung \(2026-11-26 20:00:00 dan 2026-11-27 08:00:00\) - "Barang C Uji" QTY 2/);
+    assert.match(h.keluar, /RV-C: 10 - 0 = 10\n/);
+    assert.match(h.keluar, /Penjualan hari hitung \(2026-11-26, 2026-11-27\)/);
   });
 });

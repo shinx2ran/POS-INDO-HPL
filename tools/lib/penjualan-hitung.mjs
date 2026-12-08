@@ -133,10 +133,21 @@ export function bacaStokToqoo(berkas) {
   return peta;
 }
 
+/** The WIB date of an instant in microseconds. */
+const hariWib = (us) => isoDariUtc(new Date(Number(us / 1000n) + WIB_MS));
+/** The clock's precision of a count time (decision 254): a link's typed time to the second, a paper Jam to the minute. */
+const PRESISI = { detik: 1_000_000n, menit: 60_000_000n };
+
 /**
- * The count-day subtraction (4.9, decisions 137, 153, 154).
+ * The count-day subtraction (4.9, decisions 137, 153, 154, 253, 254).
+ * [rev 3.11] (decision 254) The count days are the WIB days of every item's earliest and latest count time; a line is
+ * ignored only when neither its Tgl Transaksi nor its Tgl Input is a count day. Otherwise, per item, instants alone
+ * decide: in the same second (link) or minute (paper Jam) as the earliest or the latest time: listed ("sama detik/menit
+ * dengan jam hitung"); before the earliest: before; between the earliest and the latest: listed ("antara dua jam
+ * hitung"); after the latest: taken out.
  * @param {{
- *   hitung: Map<string, { kode: string, acuan: { us: bigint, hari: string, tampil: string, awalUs?: bigint, awalTampil?: string } }>,  // counted items by barang id
+ *   hitung: Map<string, { kode: string, acuan: { us: bigint, hari: string, tampil: string, awalUs?: bigint, awalTampil?: string,
+ *     presisi?: "detik" | "menit" } }>,  // counted items by barang id
  *   namaToqoo: { barang_id: string, kode: string, nama_toqoo: string }[],                        // the store's items' Toqoo names
  *   satuan: Map<string, Map<string, bigint>>,                                                     // barang id -> unit -> isi (thousandths)
  *   kodeBarang: Map<string, string>,                                                              // barang id -> kode
@@ -144,7 +155,7 @@ export function bacaStokToqoo(berkas) {
  * }} o
  */
 export function hitungPenjualan(o) {
-  const hariHitung = new Set([...o.hitung.values()].map((h) => h.acuan.hari));
+  const hariHitung = new Set([...o.hitung.values()].flatMap((h) => [hariWib(h.acuan.us), hariWib(h.acuan.awalUs ?? h.acuan.us)]));
   const keBarang = new Map();
   for (const t of o.namaToqoo) {
     const n = normNama(t.nama_toqoo);
@@ -189,16 +200,22 @@ export function hitungPenjualan(o) {
       daftar(b, `barang ${kode} tidak ada di hitungan ini`);
       continue;
     }
-    if (b.trx.hari !== h.acuan.hari) {
-      hariLain++; // the count day of another item, not of this one
-      continue;
-    }
     const masuk = /** @type {bigint} */ (b.input.us);
-    if (masuk <= (h.acuan.awalUs ?? h.acuan.us)) {
-      sebelum++; // typed at or before the item was (first) counted: not on the shelf when counted
+    const awal = h.acuan.awalUs ?? h.acuan.us;
+    const akhir = h.acuan.us;
+    const presisi = h.acuan.presisi ?? "detik";
+    const p = PRESISI[presisi];
+    const kenaJam = [[awal, h.acuan.awalTampil ?? h.acuan.tampil], [akhir, h.acuan.tampil]].find(([t]) => masuk / p === t / p);
+    if (kenaJam) {
+      // inside the clock's precision of a count time: neither before nor after can be told (decision 254)
+      daftar(b, `sama ${presisi} dengan jam hitung (${kenaJam[1]})`);
       continue;
     }
-    if (masuk <= h.acuan.us) {
+    if (masuk < awal) {
+      sebelum++; // typed before the item was (first) counted: not on the shelf when counted
+      continue;
+    }
+    if (masuk < akhir) {
       // [rev 3.11] (decision 253) counted at several times: whether this sale was counted depends on the shelf it
       // came from, which the export cannot tell
       daftar(b, `antara dua jam hitung (${h.acuan.awalTampil} dan ${h.acuan.tampil})`);
@@ -206,7 +223,8 @@ export function hitungPenjualan(o) {
     }
     const unit = o.satuan.get(id) ?? new Map();
     let isi;
-    if (unit.size === 1) isi = 1000n; // one selling unit: QTY is base units
+    // [rev 3.11] (decision 153 amended) one selling unit: QTY is in that unit, converted by its isi (1 only for the base unit)
+    if (unit.size === 1) isi = [...unit.values()][0];
     else {
       const tertulis = o.stokToqoo.get(b.kunci);
       if (!tertulis || tertulis.size === 0) {

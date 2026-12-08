@@ -51,7 +51,7 @@ export class Laporan {
  * reference time (`us` microseconds since the epoch, exact; `hari` its WIB date; `tampil` WIB wall clock) and, when the
  * item was counted at several times, the earliest (`awalUs`, `awalTampil`; decision 253).
  * @typedef {{ kode: string, nama: string, satuan_dasar: string, qty: string, penghitung: string,
- *   acuan: { us: bigint, hari: string, tampil: string, awalUs?: bigint, awalTampil?: string } }} Awal
+ *   acuan: { us: bigint, hari: string, tampil: string, awalUs?: bigint, awalTampil?: string, presisi?: "detik" | "menit" } }} Awal
  */
 
 /**
@@ -291,7 +291,7 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
       if (!e.jam?.length) continue;
       const urut = [...e.jam].sort((x, y) => (x.us < y.us ? -1 : x.us > y.us ? 1 : 0));
       const akhir = urut[urut.length - 1];
-      e.acuan = { us: akhir.us, hari: o.tanggalHitung, tampil: akhir.tampil, ...(urut[0].us < akhir.us ? { awalUs: urut[0].us, awalTampil: urut[0].tampil } : {}) };
+      e.acuan = { us: akhir.us, hari: o.tanggalHitung, tampil: akhir.tampil, presisi: "menit", ...(urut[0].us < akhir.us ? { awalUs: urut[0].us, awalTampil: urut[0].tampil } : {}) };
     }
   }
 
@@ -460,7 +460,7 @@ export async function bacaOpnameAwal(klien, id, toko) {
   return {
     id: o.id, judul: o.judul, disetujui: o.disetujui,
     baris: h.rows.map((x) => ({ kode: x.kode, nama: x.nama, satuan_dasar: x.satuan_dasar, qty: x.qty, penghitung: x.penghitung,
-      acuan: { us: BigInt(x.acuan_us), hari: x.hari, tampil: x.tampil,
+      acuan: { us: BigInt(x.acuan_us), hari: x.hari, tampil: x.tampil, presisi: "detik",
         ...(x.awal_us !== null && BigInt(x.awal_us) < BigInt(x.acuan_us) ? { awalUs: BigInt(x.awal_us), awalTampil: x.awal_tampil } : {}) } })),
   };
 }
