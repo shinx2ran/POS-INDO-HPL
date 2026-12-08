@@ -159,11 +159,54 @@ export interface MetaTautan {
   stok_opname_id?: string;
 }
 
+// ---- the chat (decisions 277-279): kept with the typed list of the link ----
+
+/** A proposal of the count assistant, read back on a card the counter taps ("Pakai"); `area` null = the rack in effect. */
+export interface UsulanChat {
+  id: string;
+  barang_id: string;
+  kode: string;
+  nama: string;
+  area: string | null;
+  qty: string;
+  satuan_jual_id: string;
+  satuan: string;
+  status: "baru" | "dipakai" | "dilewati";
+}
+export interface KandidatChat {
+  barang_id: string;
+  kode: string;
+  nama: string;
+}
+/** One thing the chat answered under a message. `id` is unique within the message. */
+export type LaporChat =
+  | { j: "rak"; id: string; area: string }
+  /** an entry the device read and put in the list; `ket` is what decision 279 did with it */
+  | { j: "baca"; id: string; teks: string; entri: { barang_id: string; kode: string; area: string; qty: string; satuan_jual_id: string };
+      ket: "menunggu" | "ditambah" | "diganti" | "dibatalkan" | null }
+  /** a code that fits several items by its end: the device asks, no assistant (decision 277) */
+  | { j: "kode"; id: string; kodeKetik: string; area: string; qty: string; kandidat: KandidatChat[] }
+  /** a line the device cannot read: "belum terbaca", then the assistant's proposals or question, or a hint */
+  | { j: "belum"; id: string; teks: string; rak: string | null; pesan: string | null; kirimAsisten: boolean; menunggu: boolean;
+      petunjuk: boolean; alasan: string | null; usulan: UsulanChat[]; tanya: { teks: string; kandidat: KandidatChat[]; selesai: boolean } | null };
+export interface PesanChat {
+  id: string;
+  teks: string;
+  pada: string;
+  laporan: LaporChat[];
+  /** the rack in effect after this message (the next message starts from it) */
+  rakAkhir: string | null;
+}
+/** The chat keeps this many of the newest messages. */
+export const PESAN_CHAT_MAKS = 100;
+
 export interface Simpanan {
   versi: 1;
   isian: IsianHitung[];
   kirim: KirimTertunda | null;
   tautan?: MetaTautan;
+  /** the chat history of this link (decision 277), kept and cleared with the list */
+  obrolan?: PesanChat[];
 }
 
 export const simpananKosong = (): Simpanan => ({ versi: 1, isian: [], kirim: null });
@@ -174,7 +217,11 @@ export function bacaSimpanan(kode: string): Simpanan {
     if (!t) return simpananKosong();
     const s = JSON.parse(t) as Partial<Simpanan>;
     if (s.versi !== 1 || !Array.isArray(s.isian)) return simpananKosong();
-    return { versi: 1, isian: s.isian, kirim: s.kirim ?? null, ...(s.tautan ? { tautan: s.tautan } : {}) };
+    // a call to the assistant cannot outlive the page: nothing is "menunggu" after a reload
+    const obrolan = Array.isArray(s.obrolan)
+      ? s.obrolan.map((p) => ({ ...p, laporan: p.laporan.map((l) => (l.j === "belum" && l.menunggu ? { ...l, menunggu: false, petunjuk: true } : l)) }))
+      : null;
+    return { versi: 1, isian: s.isian, kirim: s.kirim ?? null, ...(s.tautan ? { tautan: s.tautan } : {}), ...(obrolan ? { obrolan } : {}) };
   } catch {
     return simpananKosong();
   }

@@ -2,9 +2,10 @@
 // and the tests can drive the phone page at /hitung#k=<KODE_HITUNG_PALSU>. It follows the function's answers and
 // the routine's checks that the page meets (link state, replay of a send by its key, the row checks in their
 // order, the phone-time warning). It is NOT the authority; the database is. All data here is invented.
-import { type DataBukaTautanHitung, type DataKirimHitung, type Jawaban, PESAN_KODE } from "@pos/kontrak";
+import { type DataBukaTautanHitung, type DataKirimHitung, type HasilBacaBaris, type Jawaban, PESAN_ASISTEN, PESAN_KODE } from "@pos/kontrak";
 import type { BarangTautanHitung, HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import { type BarangPalsu, id, type M } from "./palsu-dasar.ts";
+import { bacaBarisPalsu } from "./palsu-asisten.ts";
 
 /** The sample link's code (43 base64url characters; invented). */
 export const KODE_HITUNG_PALSU = "ContohKodeTautanHitungUntukDemoSaja01234567";
@@ -57,6 +58,10 @@ export class HitungPalsu {
   readonly kiriman: MasukanKirimTautan[] = [];
   /** the opens the fake received (tests read it) */
   readonly pembukaan: { kode: string; perangkat: string }[] = [];
+  /** the lines the count assistant stand-in received, one array per call (tests read it) */
+  readonly barisAsisten: string[][] = [];
+  /** whether the assistant is configured: false answers ASISTEN_TIDAK_TERSEDIA, as the function does without a key */
+  asistenAktif = true;
   /** the rows accepted from the sample link */
   barisTerima: BarisSimpan[] = [];
   /** "Tautan sudah dipakai": the sample link has had its count sent */
@@ -88,9 +93,24 @@ export class HitungPalsu {
     }));
   }
 
+  /** The count assistant's stand-in (bacaBarisHitung): the link is checked as an open is, the lines are read by
+   *  `bacaBarisPalsu` (number words and item names, no AI). */
+  async bacaBaris(kode: string, perangkat: string, baris: string[]): Promise<HasilBacaBaris> {
+    this.jaringan();
+    const h = await this.bukaIsi(kode, perangkat);
+    if (!h.jawaban.ok || !h.jawaban.data) return { ok: false, kode: h.jawaban.kode, pesan: h.jawaban.pesan };
+    if (!this.asistenAktif) return { ok: false, kode: "ASISTEN_TIDAK_TERSEDIA", pesan: PESAN_ASISTEN.ASISTEN_TIDAK_TERSEDIA ?? "" };
+    this.barisAsisten.push([...baris]);
+    return { ok: true, hasil: bacaBarisPalsu(baris, h.jawaban.data.tautan.area, h.barang ?? []) };
+  }
+
   async buka(kode: string, perangkat: string): Promise<HasilBukaTautan> {
     this.jaringan();
     this.pembukaan.push({ kode, perangkat });
+    return this.bukaIsi(kode, perangkat);
+  }
+
+  private async bukaIsi(kode: string, perangkat: string): Promise<HasilBukaTautan> {
     if (kode !== KODE_HITUNG_PALSU) return this.dinamis?.buka(kode, perangkat) ?? { jawaban: this.amplop("buka_tautan_hitung", "", false, "TAUTAN_TIDAK_BERLAKU", null) };
     if (this.dipakai) return { jawaban: this.amplop("buka_tautan_hitung", "", false, "TAUTAN_SUDAH_DIPAKAI", null) };
     const data: DataBukaTautanHitung = {

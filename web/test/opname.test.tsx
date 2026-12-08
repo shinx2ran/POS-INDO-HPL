@@ -5,6 +5,7 @@
 import { PESAN_KODE } from "@pos/kontrak";
 import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
@@ -14,8 +15,9 @@ import { rahasiaBaru } from "../src/data/hitung.ts";
 import { bacaAreaBaris, berlakuSudahLewat, waktuBerlakuSampai } from "../src/data/opname.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { Hitung } from "../src/hal/Hitung.tsx";
+import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { useNiat } from "../src/komponen/niat.ts";
-import { PenyediaApp } from "../src/konteks.tsx";
+import { PenyediaApp, useApp } from "../src/konteks.tsx";
 import { CV, SEKARANG, TOKO2, satuanDari } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
@@ -986,6 +988,33 @@ describe("after the review: stale choices, Periksa, polling, expiry, late answer
 });
 
 describe("the request key of an intent (komponen/niat.ts)", () => {
+  const tunda = <T,>() => { let r!: (x: T) => void; const p = new Promise<T>((res) => { r = res; }); return { p, r }; };
+  /** A hook of a screen that is opened (again) on a backend that is signed in already: it renders once the user is known, so it restores what the screen kept. */
+  async function pasangSimpan(a: AdapterPalsu, opsi: { simpan?: string } = { simpan: "uji" }) {
+    const Gerbang = ({ children }: { children: ReactNode }) => (useApp().saya ? <>{children}</> : null);
+    const r = renderHook(() => useNiat(CV, opsi), {
+      wrapper: ({ children }) => <MemoryRouter><PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><Gerbang>{children}</Gerbang></PenyediaApp></MemoryRouter>,
+    });
+    await waitFor(() => expect(r.result.current).not.toBeNull());
+    return r;
+  }
+  const disimpan = () => Object.keys(sessionStorage).filter((k) => k.startsWith("niat:")).map((k) => JSON.parse(sessionStorage.getItem(k)!) as { kunci: string });
+  /** The first resend wait of the next send is held until `G` is released (the screen may be left meanwhile). */
+  function tahanKirimPertama(a: AdapterPalsu) {
+    const G = tunda<void>();
+    let tidurN = 0;
+    pengaturanKirim.opsi = { jeda: [0, 0, 0], acak: () => 0, tidur: async () => { if (tidurN++ === 0) await G.p; } };
+    const asli = a.aksiSekali.bind(a);
+    const st = { n: 0 };
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak !== "mulai_opname") return asli(ak, toko, kunci, muatan);
+      if (++st.n === 1) throw new GalatTransport("Failed to fetch");      // the first try is lost; the loop then waits for G
+      return asli(ak, toko, kunci, muatan);
+    });
+    return { G, st };
+  }
+  afterEach(() => { pengaturanKirim.opsi = { jeda: [1, 1, 1], acak: () => 0 }; });
+
   async function pasang(opsi: { simpan?: string } = {}) {
     const a = new AdapterPalsu({ sekarang: () => SEKARANG });
     await a.masuk("pemilik@contoh.test", "sandi123");
@@ -1084,5 +1113,83 @@ describe("the request key of an intent (komponen/niat.ts)", () => {
     expect(screen.queryByRole("button", { name: "Mulai" })).toBeNull();
     await u.click(screen.getByRole("button", { name: "Periksa" }));
     await screen.findByRole("heading", { name: "Opname akhir tahun contoh" });
+  });
+
+  it("a screen opened again that restores an intent whose send is still waiting shows busy and sends nothing, until that send ends", async () => {
+    sessionStorage.clear();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    const { G, st } = tahanKirimPertama(a);
+    const A = await pasangSimpan(a);
+    const kirimA = A.result.current!.tulis("mulai", "mulai_opname", m("Pertama"));
+    await waitFor(() => expect(st.n).toBe(1));
+    expect(disimpan()).toHaveLength(1);
+    A.unmount();                                                          // the cashier leaves; the old loop keeps waiting
+    const B = await pasangSimpan(a);
+    expect(B.result.current.tidakPasti("mulai")).toBe(true);              // restored, frozen, the same key
+    expect(B.result.current.tertahan("mulai")!.kunci).toBe(disimpan()[0]!.kunci);
+    expect(B.result.current.sibuk).toBe(true);
+    const ja = vi.spyOn(a, "jawabanAksi");
+    expect(await act(() => B.result.current.periksa("mulai"))).toBe("sibuk");
+    expect((await act(() => B.result.current.ulang("mulai", "mulai_opname"))).jenis).toBe("sibuk");
+    expect(ja).not.toHaveBeenCalled();
+    expect(st.n).toBe(1);
+    await act(async () => { G.r(); await kirimA; });                       // the old loop ends: its resend arrived
+    await waitFor(() => expect(B.result.current.sibuk).toBe(false));
+    expect(st.n).toBe(2);
+    expect(disimpan()).toEqual([]);                                       // its own copy goes at its ok
+    const h = await act(() => B.result.current.ulang("mulai", "mulai_opname"));
+    expect(h.jenis).toBe("ok");                                           // the same key: the stored answer
+    const kunci = new Set(a.log.filter((l) => l.aksi === "mulai_opname").map((l) => l.kunci));
+    expect(kunci.size).toBe(1);
+  });
+
+  it("the old send's ok removes only its own kept copy, never that of a newer intent under the same storage key", async () => {
+    sessionStorage.clear();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    const { G, st } = tahanKirimPertama(a);
+    const A = await pasangSimpan(a);
+    const kirimA = A.result.current!.tulis("mulai", "mulai_opname", m("Pertama"));
+    await waitFor(() => expect(st.n).toBe(1));
+    const kunciLama = disimpan()[0]!.kunci;
+    A.unmount();
+    const B = await pasangSimpan(a);
+    // the new screen lets the restored intent go and starts a newer one under the same name
+    act(() => B.result.current.selesai("mulai"));
+    const baru = B.result.current.ambil("mulai", m("Kedua"));
+    expect(baru.kunci).not.toBe(kunciLama);
+    expect(disimpan().map((x) => x.kunci)).toEqual([baru.kunci]);
+    await act(async () => { G.r(); await kirimA; });                       // the old loop ends with ok
+    expect(st.n).toBe(2);
+    expect(disimpan().map((x) => x.kunci)).toEqual([baru.kunci]);         // the newer copy is still there
+  });
+
+  it("a check and a send of one screen never overlap: each answers sibuk while the other is on its way", async () => {
+    sessionStorage.clear();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    const { G, st } = tahanKirimPertama(a);
+    const A = await pasangSimpan(a);
+    const kirimA = A.result.current!.tulis("mulai", "mulai_opname", m("Pertama"));
+    await waitFor(() => expect(st.n).toBe(1));
+        // a send is on its way: the check is not made
+    const asli = a.jawabanAksi.bind(a);
+    const ja = vi.spyOn(a, "jawabanAksi");
+    expect(await act(() => A.result.current.periksa("mulai"))).toBe("sibuk");
+    expect(ja).not.toHaveBeenCalled();
+    await act(async () => { G.r(); await kirimA; });
+        // a check is on its way: a send is not made
+    const H = tunda<void>();
+    ja.mockImplementation(async (t, k) => { await H.p; return asli(t, k); });
+    let periksa!: ReturnType<typeof A.result.current.periksa>;
+    act(() => { periksa = A.result.current.periksa("mulai"); });
+    await waitFor(() => expect(A.result.current.sibuk).toBe(true));
+        const antara = st.n;
+    expect((await act(() => A.result.current.ulang("mulai", "mulai_opname"))).jenis).toBe("sibuk");
+    expect(st.n).toBe(antara);
+    await act(async () => { H.r(); await periksa; });
+    expect((await periksa)).not.toBe("sibuk");
+    expect(A.result.current.sibuk).toBe(false);
   });
 });

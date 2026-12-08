@@ -58,6 +58,35 @@ export interface BarisTinjau {
   statusArea: StatusAreaBaris[];
 }
 
+/**
+ * RiwayatStokOpname (VRiwayatStokOpname, decision 280): one item's stock history since its base. Quantities are base
+ * units as text with 3 decimals; every figure is the database's, and `cocok` says whether base + the groups equal the
+ * system stock (false is an error to show, never hidden).
+ */
+export interface BarisRiwayatStok {
+  barangId: string;
+  kode: string;
+  nama: string;
+  satuanDasar: string;
+  /** 'opname': the last approved count's result; 'saldo_awal': the opening load; 'kosong': neither (0) */
+  dasarJenis: "opname" | "saldo_awal" | "kosong";
+  dasarStokOpnameId: string | null;
+  dasarJudul: string | null;
+  /** the base count's waktu_acuan, or the latest opening-load movement; null for 'kosong' */
+  dasarWaktu: string | null;
+  dasarQty: string;
+  pembelian: string;
+  pembalikanPembelian: string;
+  penjualan: string;
+  /** Koreksi, Batalkan and (later) returns: the goods that came back from a nota */
+  kembaliNota: string;
+  penyesuaian: string;
+  opname: string;
+  lain: string;
+  stokSistem: string;
+  cocok: boolean;
+}
+
 /** TautanOpname (VTautanHitung): one link of a count. There is no code or hash here (7.6). */
 export interface TautanOpnameBaris {
   tautanHitungId: string;
@@ -182,6 +211,15 @@ export const petaOpname = {
     tidakDihitungUlang: s(r.tidakDihitungUlang), dariTautanDitarik: s(r.dariTautanDitarik), dikirimDariPonselLain: r.dikirimDariPonselLain === true,
     dicatatSetelahHitung: r.dicatatSetelahHitung === true, statusArea: statusArea(r.statusArea),
   }),
+  riwayat: (r: R): BarisRiwayatStok => ({
+    barangId: u(r.barangId), kode: String(r.kode ?? ""), nama: String(r.nama ?? ""), satuanDasar: String(r.satuanDasar ?? ""),
+    dasarJenis: r.dasarJenis === "opname" || r.dasarJenis === "saldo_awal" ? r.dasarJenis : "kosong",
+    dasarStokOpnameId: r.dasarStokOpnameId === null || r.dasarStokOpnameId === undefined ? null : u(r.dasarStokOpnameId),
+    dasarJudul: s(r.dasarJudul), dasarWaktu: s(r.dasarWaktu), dasarQty: String(r.dasarQty ?? "0"), pembelian: String(r.pembelian ?? "0"),
+    pembalikanPembelian: String(r.pembalikanPembelian ?? "0"), penjualan: String(r.penjualan ?? "0"), kembaliNota: String(r.kembaliNota ?? "0"),
+    penyesuaian: String(r.penyesuaian ?? "0"), opname: String(r.opname ?? "0"), lain: String(r.lain ?? "0"),
+    stokSistem: String(r.stokSistem ?? "0"), cocok: r.cocok === true,
+  }),
   tautan: (r: R): TautanOpnameBaris => ({
     tautanHitungId: u(r.tautanHitungId), namaPenghitung: String(r.namaPenghitung ?? ""), area: daftarTeks(r.area), hitungUlang: r.hitungUlang === true,
     ikatPonsel: r.ikatPonsel === true, dibuatPada: String(r.dibuatPada ?? ""), dibukaPada: s(r.dibukaPada), dipakaiPada: s(r.dipakaiPada),
@@ -228,6 +266,15 @@ export function statusTautan(t: TautanOpnameBaris, sekarang: Date): StatusTautan
 export const LABEL_STATUS_TAUTAN: Record<StatusTautan, string> = {
   ditarik: "Ditarik", dikirim: "Sudah dikirim", berlaku: "Berlaku", kedaluwarsa: "Kedaluwarsa", mati: "Tidak berlaku",
 };
+
+/** [rev 3.13] (decision 280) The areas a new count starts with when the store has had none: the racks (Rak X: the shorter racks). */
+export const RAK_BAWAAN: readonly string[] = ["Rak A", "Rak B", "Rak C", "Rak D", "Rak E", "Rak F", "Rak X"];
+
+/** The start form's areas (decision 280): those of the store's most recent count (any status), else RAK_BAWAAN. */
+export function areaBawaan(daftar: readonly OpnameRingkas[]): string[] {
+  const terbaru = [...daftar].sort((a, b) => b.dimulaiPada.localeCompare(a.dimulaiPada) || b.stokOpnameId.localeCompare(a.stokOpnameId))[0];
+  return terbaru && terbaru.area.length ? [...terbaru.area] : [...RAK_BAWAAN];
+}
 
 /** "[a, b]" text of the review's joined area column back into names (the view joins with ", "). */
 export const pecahArea = (t: string | null): string[] => (t ? t.split(", ").map((x) => x.trim()).filter(Boolean) : []);

@@ -5,8 +5,11 @@
 // and shows what the database answered. The approval is bound to the item, the direction, the quantity and the
 // Toqoo-return flag, so a change of any of them drops the approval held here; one approval serves one adjustment.
 // A request whose outcome is unknown survives leaving the screen (useNiat `simpan`): it comes back frozen, with a line
-// naming the adjustment, until "Kirim ulang" or "Periksa" settles it. After a "Periksa" that finds nothing on the server,
-// the frozen request may also be dropped ("Batalkan permintaan ini"). A refusal of a restored request keeps naming it.
+// naming the adjustment, until "Kirim ulang" or "Periksa" settles it. A frozen request is never dropped by the screen:
+// "Kirim ulang" sends the same request under the same key (the stored answer comes back, or it is done once, or it is
+// refused, which frees the form), and a "Periksa" that finds nothing only says the resend is safe. While a send or a
+// check is on its way (also one started by a screen that was left) both buttons are off. A refusal of a restored
+// request keeps naming it.
 // Cost (biaya per satuan, nilai) is the owner's: the database leaves it out of a senior's answer.
 import { catatPakai, type RiwayatCari } from "@pos/cari";
 import { type DataSesuaikanStok, type Jawaban, PESAN_KODE } from "@pos/kontrak";
@@ -60,8 +63,6 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
   const [info, setInfo] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [hasil, setHasil] = useState<Hasil | null>(null);
-  /** "Periksa" found nothing under the kept key in this screen session: only then may the frozen request be dropped */
-  const [tidakAda, setTidakAda] = useState(false);
   /** the adjustment a restored request was for, kept to name it beside the database's refusal of "Kirim ulang" */
   const [ditolak, setDitolak] = useState<Terkirim | null>(null);
   const terkirim = useRef<Terkirim | null>(null);
@@ -210,8 +211,6 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
     setInfo(null);
     // the pending line is kept for a refusal of this send (the form is not on screen to name the adjustment)
     const t = (niat.tampilnya(NAMA) as Terkirim | undefined) ?? null;
-    // a new try may arrive: an earlier "not on the server" no longer says anything
-    setTidakAda(false);
     const h = await niat.ulang<DataSesuaikanStok>(NAMA, "sesuaikan_stok");
     if (h.jenis === "tolak" && hidup.current) setDitolak(t);
     urus(h);
@@ -220,24 +219,14 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
   const periksa = async () => {
     setInfo(null);
     try {
-      const j = (await niat.periksa(NAMA)) as Jawaban<DataSesuaikanStok> | null;
+      const j = (await niat.periksa(NAMA)) as Jawaban<DataSesuaikanStok> | null | "sibuk";
+      // a send is on its way (the buttons are off then): nothing is asked, nothing is said
+      if (j === "sibuk") return;
       if (j?.data) return urus({ jenis: "ok", jawaban: j });
       setInfo("Belum tercatat di server. Aman dikirim ulang (permintaan yang sama).");
-      setTidakAda(true);
     } catch {
       setInfo("Tidak ada koneksi");
     }
-  };
-  /** Drop a frozen request that Periksa did not find: its key and kept copy go, the held approval too, and the form is free again. */
-  const batalkan = () => {
-    niat.selesai(NAMA);
-    setSetuju(null);
-    setDiganti(false);
-    setTidakAda(false);
-    setDitolak(null);
-    setTolak(null);
-    setInfo(null);
-    terkirim.current = null;
   };
 
   const baru = () => {
@@ -253,7 +242,6 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
     setDiganti(false);
     setTolak(null);
     setInfo(null);
-    setTidakAda(false);
     setDitolak(null);
     terkirim.current = null;
   };
@@ -326,7 +314,6 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
             <div className="mt-2 flex gap-2">
               <Tombol disabled={niat.sibuk} onClick={() => void ulang()}>Kirim ulang</Tombol>
               <Tombol varian="kedua" disabled={niat.sibuk} onClick={() => void periksa()}>Periksa</Tombol>
-              {tidakAda ? <Tombol varian="kedua" disabled={niat.sibuk} onClick={batalkan}>Batalkan permintaan ini</Tombol> : null}
             </div>
           </PesanInfo>
         ) : null}

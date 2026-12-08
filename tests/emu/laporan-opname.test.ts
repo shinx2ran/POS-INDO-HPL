@@ -110,6 +110,25 @@ describe("8.1 classes on both stores", () => {
     }
   });
 
+  it("RiwayatStokOpname (pemilik, decision 280): the owner reads; a kasir, a senior and a konsultan PERAN_TIDAK_BOLEH; a stranger BUKAN_ANGGOTA", async () => {
+    const v = { toko: CV, opname: randomUUID() };
+    expect((await kueri<J>(pemilik.dc, "RiwayatStokOpname", v)).vRiwayatStokOpnames).toEqual([]);
+    expect(Array.isArray((await kueri<J>(pemilik.dc, "RiwayatStokOpname", { ...v, toko: TOKO2 })).vRiwayatStokOpnames)).toBe(true);
+    for (const p of [kasir, senior, konsultan]) {
+      expect((await galat(kueri(p.dc, "RiwayatStokOpname", v))).message).toContain("PERAN_TIDAK_BOLEH");
+    }
+    expect((await galat(kueri(luar.dc, "RiwayatStokOpname", v))).message).toContain("BUKAN_ANGGOTA");
+    // a count of the CV with items, if posdb has one: the rows read back with the view's figures as text, in barangId order
+    const ada = (await k.query(`SELECT h.stok_opname_id AS id, count(*)::int AS n FROM hasil_opname h WHERE h.toko_id = $1
+      GROUP BY h.stok_opname_id ORDER BY max(h.dibuat_pada) DESC LIMIT 1`, [CV])).rows[0];
+    if (ada) {
+      const r = (await baca(pemilik, "RiwayatStokOpname", { toko: CV, opname: ada.id })).vRiwayatStokOpnames as J[];
+      expect(r.length).toBeGreaterThanOrEqual(ada.n);
+      expect(r.map((x) => x.barangId)).toEqual([...r.map((x) => x.barangId)].sort());
+      for (const x of r) expect([typeof x.dasarQty, typeof x.stokSistem, typeof x.cocok]).toEqual(["string", "string", "boolean"]);
+    }
+  });
+
   it("laporan_pemilik_saja on: the laporan reads are the owner's only; off again: the members read", async () => {
     expect((await setelLaporan(true)).ok).toBe(true);
     try {

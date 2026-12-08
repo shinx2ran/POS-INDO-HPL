@@ -64,6 +64,21 @@ export interface MutasiPalsu extends MutasiLaci {
   sesiId: string | null;
 }
 
+/**
+ * [rev 3.13] (decision 280) One stock movement of the fake (mutasi_stok): written beside every change of
+ * BarangPalsu.stokMilli by an action, so the count review can show the stock history. `jenis` is the database's
+ * mutasi_stok.jenis; `qtyMilli` is signed base units in thousandths; `hasilOpnameId` names the count result an
+ * 'opname' movement belongs to.
+ */
+export interface MutasiStokPalsu {
+  tokoId: string;
+  barangId: string;
+  waktu: string;
+  jenis: "saldo_awal" | "penjualan" | "koreksi" | "pembatalan" | "pembelian" | "balik_pembelian" | "penyesuaian" | "opname";
+  qtyMilli: bigint;
+  hasilOpnameId: string | null;
+}
+
 /** Invented ids: valid hex UUIDs, `awal` hex digits then a counter. */
 export const id = (n: number, awal = "a") => `0c0f0000-0000-4000-8000-${awal.padEnd(4, "0")}${String(n).padStart(8, "0")}`;
 export const milli = (q: string): bigint => {

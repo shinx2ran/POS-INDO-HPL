@@ -9,7 +9,7 @@
 // (cost 0 when taken out). This is the one place where the fake is looser than the database: a stocked item has no
 // cost on record until an adjustment (or a purchase in the database) gives it one.
 import { PERAN_AKSI } from "@pos/kontrak";
-import { type BarangPalsu, bb, type Ctx, type M, milli, Tolak, UUID } from "./palsu-dasar.ts";
+import { type BarangPalsu, bb, type Ctx, type M, milli, type MutasiStokPalsu, Tolak, UUID } from "./palsu-dasar.ts";
 
 type Peringatan = (kode: string, rincian?: unknown) => void;
 
@@ -29,6 +29,8 @@ export interface IndukStok {
   stokAwal: (toko: string) => boolean;
   /** _pakai_persetujuan of the adapter */
   pakai: (c: Ctx, idP: string, jenis: string, nilai: number | null, cocok: M) => void;
+  /** [rev 3.13] records the adjustment's stock movement (decision 280); absent: nothing recorded */
+  catatStok?: (m: MutasiStokPalsu) => void;
 }
 
 const salah = (kolom: string) => new Tolak("MUATAN_TIDAK_VALID", { kolom });
@@ -145,6 +147,7 @@ export class StokPalsu {
       const selesai = buka < q ? buka : q;
       this.lapisan.push({ id: this.i.idBaru("a5"), tokoId: c.toko, barangId: b.id, sisa: q - selesai, biaya });
       b.stokMilli += q;
+      this.i.catatStok?.({ tokoId: b.tokoId, barangId: b.id, waktu: c.waktu, jenis: "penyesuaian", qtyMilli: q, hasilOpnameId: null });
       baris(q, biaya);
       if (selesai > 0n) {
         per("STOK_MINUS_DISELESAIKAN", { barang: [{ barang_id: b.id, qty: teks3(selesai), ...(pemilik ? { nilai_hpp: Number(bb(selesai * BigInt(biaya), 1000n)) } : {}) }] });
@@ -164,6 +167,7 @@ export class StokPalsu {
         mutasi.push({ id: this.i.idBaru("a6"), qty: teks3(-ambil), terbuka: false, ...(pemilik ? { biaya_satuan: l.biaya ?? 0, nilai: Number(-nilai) } : {}) });
       }
       b.stokMilli -= q;
+      this.i.catatStok?.({ tokoId: b.tokoId, barangId: b.id, waktu: c.waktu, jenis: "penyesuaian", qtyMilli: -q, hasilOpnameId: null });
     }
     b.diubah = c.waktu;
     // 8. the approval, bound to this item, direction, quantity and the retur_toqoo flag; the use is the last check

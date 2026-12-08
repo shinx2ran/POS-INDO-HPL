@@ -24,6 +24,7 @@ import {
   type M,
   milli,
   type MutasiPalsu,
+  type MutasiStokPalsu,
   selisihHari,
   tambahHari,
   teksQty,
@@ -184,6 +185,8 @@ export interface IndukBeli {
   sesiHariIni(c: Ctx): string;
   /** _pakai_persetujuan with the purchase bindings (rujukan_id, muatan, pengganti) */
   pakai(c: Ctx, idP: string, jenis: string, nilai: number | null, cocok: M): void;
+  /** [rev 3.13] records a stock movement beside each change of stokMilli (decision 280); absent: nothing recorded */
+  catatStok?(m: MutasiStokPalsu): void;
 }
 
 /** The actions this part answers. */
@@ -636,6 +639,7 @@ export class PembelianPalsu {
       const masuk = milli(x.qtyDasar);
       b.stokMilli += masuk;
       b.diubah = c.waktu;
+      this.i.catatStok?.({ tokoId: b.tokoId, barangId: b.id, waktu: c.waktu, jenis: "pembelian", qtyMilli: masuk, hasilOpnameId: null });
       if (sebelum < 0n) {
         const q = -sebelum < masuk ? -sebelum : masuk;
         const ada = selesai.find((z) => z.barang_id === b.id);
@@ -686,6 +690,7 @@ export class PembelianPalsu {
       const br = this.i.barang.find((y) => y.id === x.barangId)!;
       br.stokMilli -= milli(x.qtyDasar);
       br.diubah = c.waktu;
+      this.i.catatStok?.({ tokoId: br.tokoId, barangId: br.id, waktu: c.waktu, jenis: "balik_pembelian", qtyMilli: -milli(x.qtyDasar), hasilOpnameId: null });
     }
     const d: Dok = { pembelian_id: b.id, pembagian_ongkir_id: null };
     const f = this.fakturBerlaku(d);

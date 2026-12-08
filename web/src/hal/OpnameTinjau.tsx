@@ -1,10 +1,12 @@
 // The review of a stock count before approval (4.9 "Effective count rows", VTinjauOpname) and the approval form:
 // the counted items against the system quantity at the time of the count, the flags the review raises, the areas the
 // owner may declare empty (decision 247) and, on a full stock count, the uncounted items with stock the owner must
-// decide on. Nothing is computed here: every figure is the database's.
+// decide on. [rev 3.13] (decision 280) Under each item of a stock count, its stock history since its base
+// (RiwayatStokOpname), with an error when the parts do not add up to the system stock. Nothing is computed here: every
+// figure is the database's.
 import { PESAN_KODE } from "@pos/kontrak";
-import { useMemo, useState } from "react";
-import type { BarisTinjau, OpnameRingkas, StatusAreaBaris } from "../data/opname.ts";
+import { Fragment, useMemo, useState } from "react";
+import type { BarisRiwayatStok, BarisTinjau, OpnameRingkas, StatusAreaBaris } from "../data/opname.ts";
 import { pecahArea } from "../data/opname.ts";
 import { qtyTampil, rupiah, waktuTampil } from "../data/waktu.ts";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
@@ -24,9 +26,54 @@ export function catatanBaris(r: BarisTinjau): string[] {
 
 const beda = (r: BarisTinjau) => r.selisih !== null && Number(r.selisih) !== 0;
 
-export function TabelTinjau({ opname, tinjau, bisaUlang, onHitungUlang }: {
+/** A signed quantity text as "+14" / "−4" (the minus sign, not a hyphen), "0" for zero. */
+function bertanda(q: string): string {
+  const neg = q.startsWith("-");
+  const nilai = qtyTampil(neg ? q.slice(1) : q);
+  return nilai === "0" ? "0" : `${neg ? "−" : "+"}${nilai}`;
+}
+
+/** The history groups as the line names them, in its order. */
+const KELOMPOK_RIWAYAT: [keyof BarisRiwayatStok, string][] = [
+  ["pembelian", "Beli"], ["pembalikanPembelian", "Balik beli"], ["penjualan", "Jual"], ["kembaliNota", "Koreksi/batal"],
+  ["penyesuaian", "Penyesuaian"], ["opname", "Opname"], ["lain", "Lain"],
+];
+
+/**
+ * One item's stock history as one line (decision 280): "Dasar 48 (opname 05 Jan 2027 08:00) · +Beli 14 · −Jual 8 …
+ * = Stok sistem 52 · Dihitung 50 · Selisih −2". Groups that are 0 are left out. `salah` is the error shown when the
+ * parts do not add up (the database's `cocok`), with the sum the line shows.
+ */
+export function teksRiwayat(r: BarisRiwayatStok, t?: BarisTinjau): { teks: string; salah: string | null } {
+  const asal = r.dasarJenis === "opname" ? `opname ${waktuTampil(r.dasarWaktu)}` : r.dasarJenis === "saldo_awal" ? `stok awal ${waktuTampil(r.dasarWaktu)}` : "belum ada";
+  const bagian = [`Dasar ${qtyTampil(r.dasarQty)} (${asal})`];
+  for (const [k, label] of KELOMPOK_RIWAYAT) {
+    const q = String(r[k]);
+    if (Number(q) === 0) continue;
+    const b = bertanda(q);
+    bagian.push(`${b[0]}${label} ${b.slice(1)}`);
+  }
+  if (bagian.length === 1) bagian.push("tidak ada mutasi");
+  const akhir = [`Stok sistem ${qtyTampil(r.stokSistem)}`];
+  if (t) akhir.push(`Dihitung ${t.qtyHitung === null ? "–" : qtyTampil(t.qtyHitung)}`, `Selisih ${t.selisih === null ? "–" : bertanda(t.selisih)}`);
+  const teks = `${bagian.join(" · ")} = ${akhir.join(" · ")}`;
+  if (r.cocok) return { teks, salah: null };
+  // the parts as the line shows them, added in thousandths (text, no floats)
+  const ribu = (q: string) => { const [u, p = ""] = q.replace("-", "").split("."); const n = BigInt(u!) * 1000n + BigInt((p + "000").slice(0, 3)); return q.startsWith("-") ? -n : n; };
+  const jumlah = KELOMPOK_RIWAYAT.reduce((n, [k]) => n + ribu(String(r[k])), ribu(r.dasarQty));
+  const neg = jumlah < 0n;
+  const m = neg ? -jumlah : jumlah;
+  const jumlahTeks = `${neg ? "-" : ""}${m / 1000n}.${(m % 1000n).toString().padStart(3, "0")}`;
+  return { teks, salah: `Riwayat stok tidak cocok: dasar + mutasi = ${qtyTampil(jumlahTeks)}, stok sistem ${qtyTampil(r.stokSistem)}. Periksa sebelum menyetujui.` };
+}
+
+export function TabelTinjau({ opname, tinjau, riwayat = [], galatRiwayat = null, bisaUlang, onHitungUlang }: {
   opname: OpnameRingkas;
   tinjau: BarisTinjau[];
+  /** RiwayatStokOpname of this count (decision 280); empty while not read */
+  riwayat?: readonly BarisRiwayatStok[];
+  /** why the history could not be read, if it could not */
+  galatRiwayat?: string | null;
   /** a recount link can be made now (the count is open) */
   bisaUlang: boolean;
   onHitungUlang: (area: string[]) => void;
@@ -35,6 +82,9 @@ export function TabelTinjau({ opname, tinjau, bisaUlang, onHitungUlang }: {
   const awal = opname.jenis === "awal";
   const baris = useMemo(() => (hanyaBeda ? tinjau.filter((r) => beda(r) || catatanBaris(r).length > 0) : tinjau), [tinjau, hanyaBeda]);
   const dihitung = tinjau.filter((r) => r.qtyHitung !== null).length;
+  const perBarang = useMemo(() => new Map(riwayat.map((x) => [x.barangId, x])), [riwayat]);
+  const tidakCocok = awal ? [] : tinjau.filter((r) => perBarang.get(r.barangId)?.cocok === false);
+  const kolom = awal ? 7 : 11;
   return (
     <section aria-label="Hasil hitungan" className="flex flex-col gap-2 rounded bg-white p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -46,6 +96,12 @@ export function TabelTinjau({ opname, tinjau, bisaUlang, onHitungUlang }: {
           </label>
         ) : null}
       </div>
+      {!awal && galatRiwayat ? <PesanInfo warna="kuning">Riwayat stok belum terbaca: {galatRiwayat}</PesanInfo> : null}
+      {tidakCocok.length ? (
+        <p role="alert" className="rounded bg-red-50 p-2 text-sm font-semibold text-red-800">
+          Riwayat stok tidak cocok dengan stok sistem: {tidakCocok.map((r) => r.kode).join(", ")}. Periksa sebelum menyetujui.
+        </p>
+      ) : null}
       {tinjau.length === 0 ? <p className="text-sm text-slate-500">Belum ada hitungan yang masuk</p> : (
         <div className="overflow-x-auto">
           <table aria-label="Hasil hitungan per barang" className="w-full text-sm">
@@ -59,8 +115,11 @@ export function TabelTinjau({ opname, tinjau, bisaUlang, onHitungUlang }: {
             <tbody>
               {baris.map((r) => {
                 const cat = catatanBaris(r);
+                const rw = awal ? undefined : perBarang.get(r.barangId);
+                const tr = rw ? teksRiwayat(rw, r) : null;
                 return (
-                  <tr key={r.barangId} className={`border-b align-top ${beda(r) ? "bg-amber-50" : ""}`}>
+                  <Fragment key={r.barangId}>
+                  <tr className={`align-top ${tr ? "" : "border-b"} ${beda(r) ? "bg-amber-50" : ""}`}>
                     <td className="p-1 font-mono">{r.kode}</td>
                     <td>{r.nama}</td>
                     <td>{r.area ?? "–"}</td>
@@ -82,6 +141,15 @@ export function TabelTinjau({ opname, tinjau, bisaUlang, onHitungUlang }: {
                       ) : null}
                     </td>
                   </tr>
+                  {tr ? (
+                    <tr className={`border-b ${beda(r) ? "bg-amber-50" : ""}`}>
+                      <td colSpan={kolom} aria-label={`Riwayat stok ${r.kode}`} className="px-1 pb-1 text-xs text-slate-600">
+                        <span>{tr.teks}</span>
+                        {tr.salah ? <span className="ml-2 font-semibold text-red-700">{tr.salah}</span> : null}
+                      </td>
+                    </tr>
+                  ) : null}
+                  </Fragment>
                 );
               })}
             </tbody>

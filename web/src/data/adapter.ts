@@ -2,9 +2,9 @@
 // Two implementations: `firebase.ts` (Firebase Auth, SQL Connect operations of dataconnect/connector,
 // the functions aksiPos and pinPos) and `palsu.ts` (an in-memory fake used by the UI tests, the
 // Playwright smoke test and demos). Switching the route (7.5) or the backend changes only this layer.
-import type { Jawaban } from "@pos/kontrak";
+import type { HasilBacaBaris, Jawaban } from "@pos/kontrak";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
-import type { BarisTinjau, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
+import type { BarisRiwayatStok, BarisTinjau, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
 import type {
   BarisHarian,
   BarisMargin,
@@ -185,6 +185,8 @@ export interface Adapter {
   // The owner's stock counts (4.9, 8.2 class pemilik): the counts, one count's review and its links.
   daftarOpname(toko: string, batas: number, lewati: number): Promise<OpnameRingkas[]>;
   tinjauOpname(toko: string, opname: string): Promise<BarisTinjau[]>;
+  /** [rev 3.13] (decision 280) Each review item's stock history since its base (pemilik), ascending barangId. */
+  riwayatStokOpname(toko: string, opname: string): Promise<BarisRiwayatStok[]>;
   tautanOpname(toko: string, opname: string): Promise<TautanOpnameBaris[]>;
   // Writes: one transport call, no retry (kirim.ts retries). Throws GalatTransport when the outcome is unknown.
   aksiSekali(aksi: string, toko: string, kunci: string, muatan: Record<string, unknown>): Promise<Jawaban>;
@@ -199,4 +201,9 @@ export interface Adapter {
   // when the function's throttle says wait.
   bukaTautanHitung(kode: string, perangkat: string): Promise<HasilBukaTautan>;
   kirimTautanHitung(m: MasukanKirimTautan): Promise<HasilKirimTautan>;
+  /** The count assistant (bacaBarisHitung, 4.9 decisions 277 and 278): the lines the page could not read, with the link's
+   *  code and the device secret (the link is the permission). At most 20 lines of 300 characters. An answer is
+   *  proposals only; a refusal is `{ok: false, kode}`. Throws GalatTransport when the call fails; the page then keeps
+   *  the lines "belum terbaca". One transport call, no retry. */
+  bacaBarisHitung(kode: string, perangkat: string, baris: string[]): Promise<HasilBacaBaris>;
 }

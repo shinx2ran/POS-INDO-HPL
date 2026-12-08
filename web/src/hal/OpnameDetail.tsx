@@ -6,7 +6,7 @@
 import type { Aksi, DataSetujuiOpname, DataStatusOpname, DataTarikTautanHitung, Jawaban } from "@pos/kontrak";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import { cariOpname, kirimBuatTautan, LABEL_STATUS_AREA, LABEL_STATUS_TAUTAN, type BarisTinjau, type HasilBuatTautan, type MasukanBuatTautan, type OpnameRingkas, statusAreaLengkap,
+import { cariOpname, kirimBuatTautan, LABEL_STATUS_AREA, LABEL_STATUS_TAUTAN, type BarisRiwayatStok, type BarisTinjau, type HasilBuatTautan, type MasukanBuatTautan, type OpnameRingkas, statusAreaLengkap,
   statusAreaTampil, statusTautan, type TautanOpnameBaris, waktuBerlakuSampai, berlakuSudahLewat } from "../data/opname.ts";
 import { labelJenisOpname, labelStatusOpname } from "../data/label-laporan.ts";
 import { qtyTampil, waktuTampil } from "../data/waktu.ts";
@@ -47,6 +47,8 @@ function Detail({ toko, id }: { toko: string; id: string }) {
   const [opname, setOpname] = useState<OpnameRingkas | null | undefined>(undefined);
   const [tautan, setTautan] = useState<TautanOpnameBaris[]>([]);
   const [tinjau, setTinjau] = useState<BarisTinjau[]>([]);
+  const [riwayat, setRiwayat] = useState<BarisRiwayatStok[]>([]);
+  const [galatRiwayat, setGalatRiwayat] = useState<string | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [tolakStatus, setTolakStatus] = useState<Jawaban | null>(null);
@@ -71,6 +73,9 @@ function Detail({ toko, id }: { toko: string; id: string }) {
   const muatTinjau = useCallback(async () => {
     const h = await baca(() => adapter.tinjauOpname(toko, id));
     if (h.ok) setTinjau(h.nilai); else setPesan(h.pesan);
+    // the stock history beside it (decision 280): a failed read leaves the review as it is and says so
+    const r = await baca(() => adapter.riwayatStokOpname(toko, id));
+    if (r.ok) { setRiwayat(r.nilai); setGalatRiwayat(null); } else setGalatRiwayat(r.pesan);
   }, [adapter, baca, toko, id]);
 
   /** The count and its links (cheap). The review is read again only when something it depends on has changed. */
@@ -452,7 +457,7 @@ function Detail({ toko, id }: { toko: string; id: string }) {
             )}
           </section>
 
-          <TabelTinjau opname={opname} tinjau={tinjau} bisaUlang={dibuka} onHitungUlang={siapkanUlang} />
+          <TabelTinjau opname={opname} tinjau={tinjau} riwayat={riwayat} galatRiwayat={galatRiwayat} bisaUlang={dibuka} onHitungUlang={siapkanUlang} />
 
           {ditutup ? (
             <>

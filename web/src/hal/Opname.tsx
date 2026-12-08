@@ -6,7 +6,7 @@ import type { DataMulaiOpname, Jawaban } from "@pos/kontrak";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { labelJenisOpname, labelStatusOpname } from "../data/label-laporan.ts";
-import { bacaAreaBaris, type OpnameRingkas } from "../data/opname.ts";
+import { areaBawaan, bacaAreaBaris, type OpnameRingkas } from "../data/opname.ts";
 import { tanggalTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
@@ -47,6 +47,9 @@ function DaftarOpname({ toko }: { toko: string }) {
   const [jenis, setJenis] = useState<"stok" | "awal">("stok");
   const [judul, setJudul] = useState("");
   const [areaTeks, setAreaTeks] = useState("");
+  // [rev 3.13] (decision 280) the areas start as the store's most recent count's, or the racks; once the owner has
+  // edited the box it is never filled again
+  const [areaDiubah, setAreaDiubah] = useState(false);
   const [lengkap, setLengkap] = useState(false);
   const [catatan, setCatatan] = useState("");
 
@@ -55,6 +58,9 @@ function DaftarOpname({ toko }: { toko: string }) {
     if (h.ok) { setDaftar(h.nilai); setPesan(null); } else setPesan(h.pesan);
   }, [adapter, baca, toko]);
   useEffect(() => { void muat(); }, [muat]);
+  useEffect(() => {
+    if (buka && !areaDiubah && areaTeks === "" && daftar !== null) setAreaTeks(areaBawaan(daftar).join("\n"));
+  }, [buka, areaDiubah, areaTeks, daftar]);
 
   const beku = niat.tidakPasti(NAMA);
 
@@ -113,7 +119,7 @@ function DaftarOpname({ toko }: { toko: string }) {
               <input aria-label="Judul opname" maxLength={60} className="rounded border border-slate-300 px-2 py-1" value={judul} onChange={(e) => setJudul(e.target.value)} />
             </label>
             <label className="flex flex-col text-sm sm:col-span-2">Area (satu per baris, 1 sampai 50)
-              <textarea aria-label="Daftar area" rows={5} className="rounded border border-slate-300 px-2 py-1" value={areaTeks} onChange={(e) => setAreaTeks(e.target.value)} />
+              <textarea aria-label="Daftar area" rows={5} className="rounded border border-slate-300 px-2 py-1" value={areaTeks} onChange={(e) => { setAreaDiubah(true); setAreaTeks(e.target.value); }} />
             </label>
             <label className="flex items-center gap-2 text-sm sm:col-span-2">
               <input type="checkbox" aria-label="Hitungan lengkap" checked={lengkap} onChange={(e) => setLengkap(e.target.checked)} />

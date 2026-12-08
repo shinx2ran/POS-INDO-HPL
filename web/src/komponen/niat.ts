@@ -8,8 +8,12 @@
 // whose outcome is unknown is then kept in this tab's sessionStorage, and comes back FROZEN when the screen is opened
 // again (the same key, the same payload: only "Kirim ulang" or "Periksa" are possible). It is dropped at a definite
 // answer (ok, or a refusal, which wrote nothing) and when the intent is finished.
+// A send keeps running when its screen is left (the resend waits go on), so the request keys being sent in this tab
+// are listed at module level: a screen opened again that restores the same intent shows "sibuk" until that send has
+// ended, and its "Kirim ulang" and "Periksa" cannot overlap with it. A send that ends only removes the kept copy of
+// its own key, never that of a newer intent under the same storage key.
 import type { Aksi, Jawaban } from "@pos/kontrak";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { kunciBaru } from "../data/kirim.ts";
 import { useApp } from "../konteks.tsx";
 import { useKirim } from "./kirim.ts";
@@ -37,6 +41,19 @@ interface Simpanan {
   tampil?: unknown;
 }
 
+/** The request keys being sent in this tab (a count each), whichever screen sent them; a screen left behind may still be resending. */
+const sedangDikirim = new Map<string, number>();
+let versiDikirim = 0;
+const pendengarDikirim = new Set<() => void>();
+const langgananDikirim = (f: () => void) => { pendengarDikirim.add(f); return () => { pendengarDikirim.delete(f); }; };
+const versiDikirimKini = () => versiDikirim;
+function ubahDikirim(kunci: string, selisih: 1 | -1) {
+  const n = (sedangDikirim.get(kunci) ?? 0) + selisih;
+  if (n > 0) sedangDikirim.set(kunci, n); else sedangDikirim.delete(kunci);
+  versiDikirim++;
+  for (const f of [...pendengarDikirim]) f();
+}
+
 const adaStorage = () => typeof sessionStorage !== "undefined";
 const awalan = (uid: string, toko: string, simpan: string) => `niat:${uid}:${toko}:${simpan}:`;
 
@@ -52,7 +69,7 @@ export type HasilTulis<T> =
   | { jenis: "sibuk" };
 
 export interface PenulisNiat {
-  /** a request is on its way */
+  /** a request or a check is on its way, here or (for a restored intent) in a screen that was left */
   sibuk: boolean;
   /** the intent's outcome is unknown (its form must stay as it was sent) */
   tidakPasti: (nama: string) => boolean;
@@ -70,8 +87,9 @@ export interface PenulisNiat {
   tulis: <T = M>(nama: string, aksi: Aksi, muatan: M, tampil?: unknown) => Promise<HasilTulis<T>>;
   /** send the kept request again (same key, same payload) */
   ulang: <T = M>(nama: string, aksi: Aksi) => Promise<HasilTulis<T>>;
-  /** ask the database what became of an intent's request: its stored ok answer, or null when it did not arrive (an older refusal under the same key is not an arrival) */
-  periksa: (nama: string) => Promise<Jawaban | null>;
+  /** ask the database what became of an intent's request: its stored ok answer, or null when it did not arrive (an older refusal under the same key is not an arrival).
+   * Runs under `jaga`: while a send or another check is on its way the answer is "sibuk" and nothing is asked. */
+  periksa: (nama: string) => Promise<Jawaban | null | "sibuk">;
   /** the intent is finished (its answer was applied): its key is dropped */
   selesai: (nama: string) => void;
 }
@@ -105,7 +123,12 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     peta.current = m;
   }
   const terbang = useRef(false);
-  const [sibuk, setSibuk] = useState(false);
+  const [sibukJaga, setSibuk] = useState(false);
+  // the sends of this tab that carry one of this screen's keys (also those of a screen that was left)
+  useSyncExternalStore(langgananDikirim, versiDikirimKini);
+  let sibukLain = false;
+  for (const n of peta.current.values()) if (sedangDikirim.has(n.kunci)) sibukLain = true;
+  const sibuk = sibukJaga || sibukLain;
   const [, ubah] = useState(0);
   const segarkan = useCallback(() => ubah((x) => x + 1), []);
 
@@ -117,9 +140,15 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
       sessionStorage.setItem(k, JSON.stringify(x));
     } catch { /* storage full or refused: the intent is then kept in memory only */ }
   }, [kunciSimpan]);
-  const hapusSimpan = useCallback((nama: string) => {
+  /** Remove the kept copy of an intent, but only if it is the copy of `kunci`: a newer intent under the same name keeps its own. */
+  const hapusSimpan = useCallback((nama: string, kunci: string | undefined) => {
     const k = kunciSimpan(nama);
-    if (k) try { sessionStorage.removeItem(k); } catch { /* nothing to remove */ }
+    if (!k) return;
+    try {
+      let ada: Simpanan | null = null;
+      try { ada = JSON.parse(sessionStorage.getItem(k) ?? "null") as Simpanan | null; } catch { /* an unreadable copy is not anybody's: it goes */ }
+      if (ada === null || ada.kunci === kunci) sessionStorage.removeItem(k);
+    } catch { /* nothing to remove */ }
   }, [kunciSimpan]);
 
   const jaga = useCallback(async <T,>(f: () => Promise<T>): Promise<T | "sibuk"> => {
@@ -154,7 +183,17 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
   const kirimNiat = useCallback(async <T,>(nama: string, aksi: Aksi): Promise<HasilTulis<T>> => {
     const n = peta.current!.get(nama);
     if (!n) return { jenis: "sibuk" };
-    const h = await jaga(() => kirim<T>(aksi, toko, n.kunci, n.muatan));
+    const kunci = n.kunci;
+    // another screen (a left one that is still resending) may be sending this very key
+    if (sedangDikirim.has(kunci)) return { jenis: "sibuk" };
+    const h = await jaga(async () => {
+      ubahDikirim(kunci, 1);
+      try {
+        return await kirim<T>(aksi, toko, kunci, n.muatan);
+      } finally {
+        ubahDikirim(kunci, -1);
+      }
+    });
     if (h === "sibuk") return { jenis: "sibuk" };
     if (h.jenis === "jawaban" && !h.jawaban.ok && h.jawaban.kode === "KUNCI_SUDAH_DIPAKAI") {
       // the key is already used by another payload: an earlier try of this intent may have arrived, so this is not
@@ -166,7 +205,7 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     if (h.jenis === "jawaban") {
       n.tidakPasti = false;
       // a definite answer (ok or a refusal, which wrote nothing): nothing is left to restore
-      hapusSimpan(nama);
+      hapusSimpan(nama, kunci);
       // 6.3 rule 4: an `ulangan` answer is the original one and counts as ok
       return h.jawaban.ok ? { jenis: "ok", jawaban: h.jawaban } : { jenis: "tolak", jawaban: h.jawaban };
     }
@@ -182,18 +221,24 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     return kirimNiat<T>(nama, aksi);
   }, [ambil, kirimNiat]);
 
-  const periksa = useCallback(async (nama: string): Promise<Jawaban | null> => {
+  const periksa = useCallback(async (nama: string): Promise<Jawaban | null | "sibuk"> => {
     const n = peta.current!.get(nama);
     if (!n) return null;
-    const slip = await adapter.jawabanAksi(toko, n.kunci);
-    // only an ok answer proves the request arrived: the key is kept after a refusal, so the history may hold the
-    // refusal of an older payload (Kasir.tsx: periksaNota)
-    return slip.map((x) => x.jawaban as Jawaban | null).find((x) => x && typeof x === "object" && x.ok === true) ?? null;
-  }, [adapter, toko]);
+    const kunci = n.kunci;
+    if (sedangDikirim.has(kunci)) return "sibuk";
+    // under `jaga`: a check that reads "nothing yet" must not outlive a send that lands meanwhile
+    return jaga(async () => {
+      const slip = await adapter.jawabanAksi(toko, kunci);
+      // only an ok answer proves the request arrived: the key is kept after a refusal, so the history may hold the
+      // refusal of an older payload (Kasir.tsx: periksaNota)
+      return slip.map((x) => x.jawaban as Jawaban | null).find((x) => x && typeof x === "object" && x.ok === true) ?? null;
+    });
+  }, [adapter, toko, jaga]);
 
   const selesai = useCallback((nama: string) => {
+    const n = peta.current!.get(nama);
     peta.current!.delete(nama);
-    hapusSimpan(nama);
+    hapusSimpan(nama, n?.kunci);
     segarkan();
   }, [segarkan, hapusSimpan]);
 

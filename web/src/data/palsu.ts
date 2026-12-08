@@ -27,12 +27,12 @@ import * as lapBeli from "./palsu-laporan-beli.ts";
 import * as lapLain from "./palsu-laporan-lain.ts";
 import type { FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan } from "./jenis-laporan.ts";
 import type { FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
-import { type BarangPalsu, bb, type Ctx, id, kanon, type M, milli, type MutasiPalsu, type SatuanPalsu, teksQty, Tolak, UUID } from "./palsu-dasar.ts";
+import { type BarangPalsu, bb, type Ctx, id, kanon, type M, milli, type MutasiPalsu, type MutasiStokPalsu, type SatuanPalsu, teksQty, Tolak, UUID } from "./palsu-dasar.ts";
 import { PembelianPalsu } from "./palsu-beli.ts";
 import { HitungPalsu } from "./palsu-hitung.ts";
 import { OpnamePalsu } from "./palsu-opname.ts";
 import { rincianPenyesuaian, StokPalsu } from "./palsu-stok.ts";
-import type { BarisTinjau, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
+import type { BarisRiwayatStok, BarisTinjau, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
 import type { MasukanKirimTautan } from "./hitung.ts";
 import { tanggalWib } from "./waktu.ts";
 
@@ -232,6 +232,8 @@ export class AdapterPalsu implements Adapter {
   private readonly penghitung = new Map<string, number>();
   private readonly sesi: SesiPalsu[] = [];
   private readonly mutasi: MutasiPalsu[] = [];
+  /** [rev 3.13] the stock movements (mutasi_stok), for the count review's stock history (decision 280) */
+  private readonly mutasiStok: MutasiStokPalsu[] = [];
   private readonly pelunasan: PelunasanPalsu[] = [];
   private readonly antrian: AntrianPalsu[] = [];
   private readonly minta: MintaPalsu[] = [];
@@ -252,7 +254,12 @@ export class AdapterPalsu implements Adapter {
     this.sekarang = opsi.sekarang ?? (() => new Date());
     this.simpanSesi = opsi.simpanSesi ?? false;
     this.barang = barangAwal(this.waktu());
+    // the seeded stock is the stores' opening load
+    for (const b of this.barang) {
+      if (b.stokMilli !== 0n) this.mutasiStok.push({ tokoId: b.tokoId, barangId: b.id, waktu: b.diubah, jenis: "saldo_awal", qtyMilli: b.stokMilli, hasilOpnameId: null });
+    }
     const induk = this;
+    const catatStok = (m: MutasiStokPalsu) => { if (m.qtyMilli !== 0n) induk.mutasiStok.push(m); };
     this.beli = new PembelianPalsu({
       toko: this.toko, barang: this.barang, mutasi: this.mutasi,
       idBaru: (awal) => induk.idBaru(awal),
@@ -263,15 +270,18 @@ export class AdapterPalsu implements Adapter {
         return s.id;
       },
       pakai: (c, idP, jenis, nilai, cocok) => induk.pakai(c, idP, jenis, nilai, cocok),
+      catatStok,
     }, CV, TOKO2, this.waktu());
     this.stok = new StokPalsu({
       barang: this.barang, idBaru: (awal) => induk.idBaru(awal), stokAwal: (toko) => induk.beli.stokAwal.includes(toko),
       pakai: (c, idP, jenis, nilai, cocok) => induk.pakai(c, idP, jenis, nilai, cocok),
+      catatStok,
     });
     this.hitung = new HitungPalsu({ toko: CV, barang: this.barang, sekarang: this.sekarang, jaringan: () => this.jaringan() });
     this.opname = new OpnamePalsu({
       toko: this.toko, barang: this.barang, sekarang: this.sekarang, idBaru: (awal) => induk.idBaru(awal),
       adaMutasiStok: (toko) => induk.barang.some((b) => b.tokoId === toko && b.stokMilli !== 0n) || induk.nota.some((n) => n.toko_id === toko),
+      mutasiStok: this.mutasiStok,
     });
     this.hitung.dinamis = this.opname;
     if (this.simpanSesi && typeof sessionStorage !== "undefined") this.uid = sessionStorage.getItem(KUNCI_SESI);
@@ -663,6 +673,10 @@ export class AdapterPalsu implements Adapter {
     this.bacaKelas(toko, "pemilik");
     return this.opname.tautanOpname(toko, opname);
   }
+  async riwayatStokOpname(toko: string, opname: string): Promise<BarisRiwayatStok[]> {
+    this.bacaKelas(toko, "pemilik");
+    return this.opname.riwayatStokOpname(toko, opname);
+  }
   /** The signed-in link maker (7.6): the function's answer, with the link (and its code) only on the first ok. */
   async buatTautanHitung(m: MasukanBuatTautan): Promise<HasilBuatTautan> {
     this.jaringan();
@@ -680,6 +694,7 @@ export class AdapterPalsu implements Adapter {
   /** test helper: the store has no stock yet, as before an opening count (4.9 step 4: 'awal' only on a store with no stock movement) */
   kosongkanStok(toko: string): void {
     for (const b of this.barang) if (b.tokoId === toko) b.stokMilli = 0n;
+    this.mutasiStok.splice(0, this.mutasiStok.length, ...this.mutasiStok.filter((m) => m.tokoId !== toko));
   }
 
   // ---- Supplier and Pembelian reads (8.2 class pembelian) ----
@@ -840,7 +855,7 @@ export class AdapterPalsu implements Adapter {
 
   /** A copy of the mutable state; the function puts it back (a refused action leaves no trace). */
   private cadangkan(): () => void {
-    const daftar = [this.barang, this.nota, this.sesi, this.mutasi, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar()] as unknown[][];
+    const daftar = [this.barang, this.nota, this.sesi, this.mutasi, this.mutasiStok, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar()] as unknown[][];
     const salinan = daftar.map((d) => structuredClone(d));
     const hitung = new Map(this.penghitung);
     return () => {
@@ -1014,7 +1029,7 @@ export class AdapterPalsu implements Adapter {
           if (kembali!.metode === "transfer") this.mutasi.push({ tokoId: c.toko, tempat: "rekening", sesiId: null, jenis: "pengembalian", jumlah: -dibayar, catatan: n.nomor, waktu: c.waktu, dibuatOleh: c.nama });
         }
         n.status = "dibatalkan";
-        this.stokKembali(c, n);
+        this.stokKembali(c, n, "pembatalan");
         return { data: { nota: { id: n.id, nomor: n.nomor, status: "dibatalkan" }, pengembalian: idKembali ? { jumlah: dibayar, pembayaran_id: idKembali } : null, tugas_coretax: false }, peringatan };
       }
       default:
@@ -1109,12 +1124,14 @@ export class AdapterPalsu implements Adapter {
   }
 
   /** The stock of an ended nota comes back. */
-  private stokKembali(c: Ctx, n: NotaLengkap): void {
+  private stokKembali(c: Ctx, n: NotaLengkap, jenis: "koreksi" | "pembatalan"): void {
     for (const b of n.baris) {
       const br = this.barang.find((x) => x.id === b.barang_id);
       if (br) {
-        br.stokMilli += milli(b.qty) * milli(b.isi ?? "1") / 1000n;
+        const q = milli(b.qty) * milli(b.isi ?? "1") / 1000n;
+        br.stokMilli += q;
         br.diubah = c.waktu;
+        if (q !== 0n) this.mutasiStok.push({ tokoId: br.tokoId, barangId: br.id, waktu: c.waktu, jenis, qtyMilli: q, hasilOpnameId: null });
       }
     }
   }
@@ -1135,7 +1152,7 @@ export class AdapterPalsu implements Adapter {
     if (!lama) throw new Tolak("NOTA_TIDAK_DITEMUKAN", { nota_id: m.nota_id });
     if (lama.status !== "aktif") throw new Tolak("NOTA_SUDAH_BERAKHIR", { nota_id: lama.id, nomor: lama.nomor, jenis: lama.status, nota_pengganti_id: lama.penggantiId ?? null });
     const p = this.dibayar(lama);
-    this.stokKembali(c, lama);
+    this.stokKembali(c, lama, "koreksi");
     const hasil = this.simpanNota(c, { ...pg, versi: 1 }, per, { lama, dibayar: p, selisih: s });
     const baru = hasil.nota;
     const t = baru.total;
@@ -1309,6 +1326,9 @@ export class AdapterPalsu implements Adapter {
     for (const b of baris) {
       b.br.stokMilli -= b.dasar / 1000n;
       b.br.diubah = c.waktu;
+      if (b.dasar / 1000n !== 0n) {
+        this.mutasiStok.push({ tokoId: b.br.tokoId, barangId: b.br.id, waktu: c.waktu, jenis: "penjualan", qtyMilli: -(b.dasar / 1000n), hasilOpnameId: null });
+      }
       if (b.br.stokMilli < 0n) per("STOK_MINUS", { barang_id: b.br.id, kode: b.br.kode });
     }
     const idNota = this.idBaru("a");
@@ -1399,6 +1419,9 @@ export class AdapterPalsu implements Adapter {
   }
   kirimTautanHitung(m: MasukanKirimTautan) {
     return this.hitung.kirim(m);
+  }
+  bacaBarisHitung(kode: string, perangkat: string, baris: string[]) {
+    return this.hitung.bacaBaris(kode, perangkat, baris);
   }
 
   async putuskanPersetujuan(x: MasukanPutusan) {

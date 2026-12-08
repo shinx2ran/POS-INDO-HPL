@@ -7,7 +7,7 @@
 // now; connector.yaml generates the SDK into web/sdk for when the operations settle. The answer of
 // each read is taken from its data field named in 8.2 (e.g. `vKatalogs`), or else the first list field
 // that is not one of the membership checks (`anggota`, `wewenang`, `laporan`).
-import type { Jawaban } from "@pos/kontrak";
+import type { HasilBacaBaris, Jawaban } from "@pos/kontrak";
 import { kwitansiDariBaca, normalUuid, type PembayaranKwitansiBaca } from "@pos/kontrak";
 import { type FirebaseApp, initializeApp } from "firebase/app";
 import {
@@ -512,6 +512,9 @@ export class AdapterFirebase implements Adapter {
   async tautanOpname(toko: string, opname: string) {
     return ambilDaftar(await this.baca("TautanOpname", { toko, opname }), "vTautanHitungs").map(petaOpname.tautan);
   }
+  async riwayatStokOpname(toko: string, opname: string) {
+    return ambilDaftar(await this.baca("RiwayatStokOpname", { toko, opname }), "vRiwayatStokOpnames").map(petaOpname.riwayat);
+  }
 
   // ---- writes (7.5) ----
   async aksiSekali(aksi: string, toko: string, kunci: string, muatan: R): Promise<Jawaban> {
@@ -563,6 +566,15 @@ export class AdapterFirebase implements Adapter {
   async kirimTautanHitung(m: MasukanKirimTautan): Promise<HasilKirimTautan> {
     try {
       const r = await httpsCallable<R, HasilKirimTautan>(this.fungsi, "tautanHitung")({ metode: "kirim", ...m });
+      return r.data;
+    } catch (e) {
+      throw keGalatTransport(e);
+    }
+  }
+  /** The count assistant function (decisions 277, 278): the lines the phone could not read; proposals come back. */
+  async bacaBarisHitung(kode: string, perangkat: string, baris: string[]): Promise<HasilBacaBaris> {
+    try {
+      const r = await httpsCallable<R, HasilBacaBaris>(this.fungsi, "bacaBarisHitung")({ kode, perangkat, baris });
       return r.data;
     } catch (e) {
       throw keGalatTransport(e);

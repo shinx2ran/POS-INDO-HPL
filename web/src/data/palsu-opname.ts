@@ -7,15 +7,20 @@
 // the authority; the database is. Simplifications: it keeps no stock history, so the system quantity "at the time
 // of the count" is the stock now (the approval then leaves the stock at the counted quantity), no costs (every
 // value is null), and no movements after a count (the review flags are set by a test: `tandaTinjau`).
+// [rev 3.13] (decision 280) The stock history of the review (riwayatStokOpname) follows VRiwayatStokOpname's rules on
+// the fake's movement list (MutasiStokPalsu, written by every action that changes a stock figure, and here by the
+// approval with the result it belongs to). Since this fake's approval compares with the stock at approval time, a
+// movement between a count's time and its approval makes the next count's history not add up here (cocok false),
+// where the database's would (it compares with the stock at the count's time).
 // All data here is invented.
 import type { DataBukaTautanHitung, DataKirimHitung, DataSetujuiOpname, Jawaban } from "@pos/kontrak";
 import { PESAN_KODE } from "@pos/kontrak";
 import type { BarangTautanHitung, HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import { rahasiaBaru } from "./hitung.ts";
 import type { Toko } from "./jenis.ts";
-import type { BarisTinjau, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, StatusAreaBaris, TautanOpnameBaris } from "./opname.ts";
+import type { BarisRiwayatStok, BarisTinjau, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, StatusAreaBaris, TautanOpnameBaris } from "./opname.ts";
 import { amplopHitung, salahBarisHitung, type TautanDinamis } from "./palsu-hitung.ts";
-import { type BarangPalsu, type Ctx, type M, milli, tambahHari, teksQty, Tolak } from "./palsu-dasar.ts";
+import { type BarangPalsu, type Ctx, type M, milli, type MutasiStokPalsu, tambahHari, teksQty, Tolak } from "./palsu-dasar.ts";
 
 type Peringatan = (kode: string, rincian?: unknown) => void;
 type Status = OpnameRingkas["status"];
@@ -35,7 +40,11 @@ interface OpnameRow {
   dimulaiOleh: string;
   kejadian: Kejadian[];
   alasan: string | null;
+  /** hasil_opname: written by the approval, one per item */
+  hasil: HasilRow[];
 }
+
+interface HasilRow { id: string; barangId: string; qtyHitung: bigint; waktuAcuan: string }
 
 interface BarisHitungRow { barang_id: string; satuan_jual_id: string; qty: string; area: string; diketik_pada: string; qtyDasar: bigint; disesuaikan: boolean }
 
@@ -76,6 +85,8 @@ export interface OpsiOpnamePalsu {
   idBaru: (awal: string) => string;
   /** any stock movement of the store (the opening count's rule, 4.9 step 4) */
   adaMutasiStok: (toko: string) => boolean;
+  /** the adapter's stock movements (read for the history, appended by the approval) */
+  mutasiStok: MutasiStokPalsu[];
 }
 
 export class OpnamePalsu implements TautanDinamis {
@@ -211,6 +222,49 @@ export class OpnamePalsu implements TautanDinamis {
     return hasil.sort((a, b) => a.kode.localeCompare(b.kode));
   }
 
+  /**
+   * VRiwayatStokOpname (decision 280): per item of the review, the base (the item's result in the latest earlier
+   * approved 'stok' count of the store, else its opening load, else 0), the movements since it by kind, the stock now
+   * and whether they add up. Ascending barangId, as the connector orders it.
+   */
+  riwayatStokOpname(toko: string, idO: string): BarisRiwayatStok[] {
+    const o = this.opname.find((r) => r.tokoId === toko && r.id === idO);
+    if (!o) return [];
+    const ids = new Set<string>([...this.tautanDari(o).flatMap((t) => t.baris.map((r) => r.barang_id)), ...o.hasil.map((h) => h.barangId)]);
+    if (o.lengkap && o.jenis === "stok") for (const b of this.o.barang) if (b.tokoId === toko && this.stokBarang(b) !== 0n) ids.add(b.id);
+    const sebelum = this.opname
+      .filter((x) => x.tokoId === toko && x.jenis === "stok" && x.id !== o.id && x.dimulaiPada < o.dimulaiPada && this.status(x) === "disetujui")
+      .sort((a, b) => b.dimulaiPada.localeCompare(a.dimulaiPada) || b.id.localeCompare(a.id));
+    const hasil: BarisRiwayatStok[] = [];
+    for (const idB of [...ids].sort()) {
+      const b = this.o.barang.find((x) => x.id === idB && x.tokoId === toko);
+      if (!b) continue;
+      const dasar = sebelum.map((x) => ({ x, h: x.hasil.find((h) => h.barangId === idB) })).find((d) => d.h !== undefined);
+      const milik = this.o.mutasiStok.filter((m) => m.tokoId === toko && m.barangId === idB);
+      const awal = milik.filter((m) => m.jenis === "saldo_awal");
+      const sejak = dasar
+        ? milik.filter((m) => Date.parse(m.waktu) > Date.parse(dasar.h!.waktuAcuan) && m.hasilOpnameId !== dasar.h!.id)
+        : milik.filter((m) => m.jenis !== "saldo_awal");
+      const jumlah = (jenis: readonly string[]) => sejak.filter((m) => jenis.includes(m.jenis)).reduce((n, m) => n + m.qtyMilli, 0n);
+      const g = {
+        pembelian: jumlah(["pembelian"]), pembalikanPembelian: jumlah(["balik_pembelian"]), penjualan: jumlah(["penjualan"]),
+        kembaliNota: jumlah(["koreksi", "pembatalan"]), penyesuaian: jumlah(["penyesuaian"]), opname: jumlah(["opname"]),
+        lain: jumlah(["saldo_awal"]),
+      };
+      const dasarQty = dasar ? dasar.h!.qtyHitung : awal.reduce((n, m) => n + m.qtyMilli, 0n);
+      const stok = this.stokBarang(b);
+      hasil.push({
+        barangId: idB, kode: b.kode, nama: b.nama, satuanDasar: b.satuanDasar,
+        dasarJenis: dasar ? "opname" : awal.length ? "saldo_awal" : "kosong", dasarStokOpnameId: dasar?.x.id ?? null, dasarJudul: dasar?.x.judul ?? null,
+        dasarWaktu: dasar ? dasar.h!.waktuAcuan : awal.length ? awal.map((m) => m.waktu).sort().at(-1)! : null, dasarQty: tiga(dasarQty),
+        pembelian: tiga(g.pembelian), pembalikanPembelian: tiga(g.pembalikanPembelian), penjualan: tiga(g.penjualan), kembaliNota: tiga(g.kembaliNota),
+        penyesuaian: tiga(g.penyesuaian), opname: tiga(g.opname), lain: tiga(g.lain), stokSistem: tiga(stok),
+        cocok: Object.values(g).reduce((n, x) => n + x, dasarQty) === stok,
+      });
+    }
+    return hasil;
+  }
+
   // ------------------------------------------------------------------ the owner's actions (P, jalur D)
 
   /** The six actions of 4.9 the owner screen sends through the envelope; null when the action is not one of them. */
@@ -244,7 +298,7 @@ export class OpnamePalsu implements TautanDinamis {
     const x: OpnameRow = {
       id: this.o.idBaru("7c"), tokoId: c.toko, jenis, lengkap: m.lengkap === true, area, judul,
       catatan: typeof m.catatan === "string" && m.catatan.trim() ? m.catatan.trim() : null, tanggal: c.tanggal, dimulaiPada: c.waktu, dimulaiOleh: c.uid,
-      kejadian: [], alasan: null,
+      kejadian: [], alasan: null, hasil: [],
     };
     this.opname.push(x);
     return { stok_opname: { id: x.id, jenis: x.jenis, lengkap: x.lengkap, area: [...x.area], judul: x.judul, tanggal: x.tanggal } };
@@ -316,11 +370,14 @@ export class OpnamePalsu implements TautanDinamis {
     let beda = 0;
     const tulis = (b: BarangPalsu, hitung: bigint, sumber: "dihitung" | "tidak_dihitung_nol", acuan: string) => {
       const sistem = this.stokBarang(b);
+      const idH = this.o.idBaru("7e");
+      o.hasil.push({ id: idH, barangId: b.id, qtyHitung: hitung, waktuAcuan: acuan });
       if (o.jenis === "stok") {
         const sel = hitung - sistem;
         if (sel !== 0n) beda += 1;
         if (sel > 0n) plus += sel; else minus -= sel;
         b.stokMilli = sistem + sel;
+        if (sel !== 0n) this.o.mutasiStok.push({ tokoId: c.toko, barangId: b.id, waktu: c.waktu, jenis: "opname", qtyMilli: sel, hasilOpnameId: idH });
         hasil.push({ barang_id: b.id, kode: b.kode, nama: b.nama, qty_hitung: teksQty(hitung), qty_sistem: teksQty(sistem), selisih: teksQty(sel), nilai_selisih: null,
           sumber, waktu_acuan: acuan });
       } else {
