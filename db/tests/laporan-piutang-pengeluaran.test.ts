@@ -70,6 +70,32 @@ describe("VPiutangUmur (laporan): open customer bills now, aged", () => {
   const A: Record<string, string> = {};
   let nota: J = {};
 
+  it("a tempo nota (1 Triplek at the tukang price 115,000, due 4 Feb), 15,000 paid: sisa 100,000; aged from its due date", async () => {
+    const j = await simpanNota(k, KASIR, CV, { pelanggan_id: PLG1, bayar: "tempo", baris: [{ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "1" }] },
+      pada("09:00", JAN));
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    nota = j.data.nota;
+    await aksiOk(k, KASIR, CV, "terima_pembayaran_tempo", { versi: 1, nota_id: nota.id, metode: "transfer", jumlah: 15000, referensi: "TRF-UJI-3" },
+      pada("09:30", JAN));
+    const [y] = await baris("VPiutangUmur", "nota_id = $1", [nota.id]);
+    const u = Number((await k.query("SELECT tanggal_wib(now()) - '2027-02-04'::date AS u")).rows[0].u);
+    expect(pilih(y!, ["jenis", "nomor", "tanggal", "jatuh_tempo", "jumlah_awal", "sisa", "umur_hari", "kelompok_umur", "lewat"])).toEqual({
+      jenis: "nota", nomor: nota.nomor, tanggal: JAN, jatuh_tempo: "2027-02-04", jumlah_awal: 115000, sisa: 100000, umur_hari: u,
+      kelompok_umur: u <= 0 ? "belum" : u <= 30 ? "1-30" : u <= 60 ? "31-60" : u <= 90 ? "61-90" : ">90", lewat: u > 0 });
+  });
+
+  it("a cancelled tempo nota leaves the list (its credit ends with it)", async () => {
+    const j = await simpanNota(k, KASIR, CV, { pelanggan_id: PLG1, bayar: "tempo", baris: [{ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "1" }] },
+      pada("10:00", JAN));
+    expect((await baris("VPiutangUmur", "nota_id = $1", [j.data.nota.id])).length).toBe(1);
+    const id = (await aksiOk(k, KASIR, CV, "minta_persetujuan", { versi: 1, jenis_aksi: "batalkan", nota_id: j.data.nota.id, alasan: "Salah uji",
+      rincian: {} }, pada("10:10", JAN))).data.permintaan_persetujuan.id;
+    await aksiOk(k, PEMILIK, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: id, keputusan: "disetujui", cara: "pin_di_kasir" }, pada("10:10", JAN));
+    await aksiOk(k, KASIR, CV, "batalkan_nota", { versi: 1, nota_id: j.data.nota.id, alasan: "Salah uji", persetujuan_id: id, pengembalian: null },
+      pada("10:10", JAN));
+    expect((await baris("VPiutangUmur", "nota_id = $1", [j.data.nota.id])).length).toBe(0);
+  });
+
   it("Piutang awal due 0, 1, 30, 31, 60, 61, 90 and 91 days ago: belum, 1-30, 1-30, 31-60, 31-60, 61-90, 61-90, >90", async () => {
     const umur = [0, 1, 30, 31, 60, 61, 90, 91];
     const jt = await Promise.all(umur.map((u) => geser(-u)));
@@ -94,20 +120,6 @@ describe("VPiutangUmur (laporan): open customer bills now, aged", () => {
     expect(r.length).toBe(7);
   });
 
-  it("a tempo nota (1 Triplek at the tukang price 115,000, due 4 Feb), 15,000 paid: sisa 100,000; aged from its due date", async () => {
-    const j = await simpanNota(k, KASIR, CV, { pelanggan_id: PLG1, bayar: "tempo", baris: [{ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "1" }] },
-      pada("09:00", JAN));
-    expect(j.ok, JSON.stringify(j)).toBe(true);
-    nota = j.data.nota;
-    await aksiOk(k, KASIR, CV, "terima_pembayaran_tempo", { versi: 1, nota_id: nota.id, metode: "transfer", jumlah: 15000, referensi: "TRF-UJI-3" },
-      pada("09:30", JAN));
-    const [y] = await baris("VPiutangUmur", "nota_id = $1", [nota.id]);
-    const u = Number((await k.query("SELECT tanggal_wib(now()) - '2027-02-04'::date AS u")).rows[0].u);
-    expect(pilih(y!, ["jenis", "nomor", "tanggal", "jatuh_tempo", "jumlah_awal", "sisa", "umur_hari", "kelompok_umur", "lewat"])).toEqual({
-      jenis: "nota", nomor: nota.nomor, tanggal: JAN, jatuh_tempo: "2027-02-04", jumlah_awal: 115000, sisa: 100000, umur_hari: u,
-      kelompok_umur: u <= 0 ? "belum" : u <= 30 ? "1-30" : u <= 60 ? "31-60" : u <= 90 ? "61-90" : ">90", lewat: u > 0 });
-  });
-
   it("a batch loaded after the store's first nota is dimuat_kemudian (marked and totalled apart)", async () => {
     const [id] = await batchPiutang("PA-UJI-2", "2027-01-10T03:00:00Z", [["PA-LAT", 9000, await geser(10)]], await geser(-200));
     const [y] = await baris("VPiutangUmur", "piutang_awal_id = $1", [id]);
@@ -126,18 +138,6 @@ describe("VPiutangUmur (laporan): open customer bills now, aged", () => {
     const s = (await k.query("SELECT saldo FROM _saldo_tempo($1, $2, tanggal_wib(now()))", [CV, PLG1])).rows[0];
     expect(r.reduce((a, y) => a + y.sisa, 0)).toBe(Number(s.saldo));
     expect(r.reduce((a, y) => a + y.sisa, 0)).toBe(600 + 3000 + 9000 + 13000 + 8000 + 9000 + 100000);
-  });
-
-  it("a cancelled tempo nota leaves the list (its credit ends with it)", async () => {
-    const j = await simpanNota(k, KASIR, CV, { pelanggan_id: PLG1, bayar: "tempo", baris: [{ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "1" }] },
-      pada("10:00", JAN));
-    expect((await baris("VPiutangUmur", "nota_id = $1", [j.data.nota.id])).length).toBe(1);
-    const id = (await aksiOk(k, KASIR, CV, "minta_persetujuan", { versi: 1, jenis_aksi: "batalkan", nota_id: j.data.nota.id, alasan: "Salah uji",
-      rincian: {} }, pada("10:10", JAN))).data.permintaan_persetujuan.id;
-    await aksiOk(k, PEMILIK, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: id, keputusan: "disetujui", cara: "pin_di_kasir" }, pada("10:10", JAN));
-    await aksiOk(k, KASIR, CV, "batalkan_nota", { versi: 1, nota_id: j.data.nota.id, alasan: "Salah uji", persetujuan_id: id, pengembalian: null },
-      pada("10:10", JAN));
-    expect((await baris("VPiutangUmur", "nota_id = $1", [j.data.nota.id])).length).toBe(0);
   });
 });
 
@@ -190,13 +190,13 @@ describe("Laporan pengeluaran: the drawer cash-outs (laporan) and every money-ou
   it("VLaporanPengeluaranNilai: every money-out row, 1,700,000 (225,000 + prive 1,000,000 + bank biaya 75,000 + suppliers 400,000)", async () => {
     const r = await baris("VLaporanPengeluaranNilai", "toko_id = $1 AND tanggal = $2", [CV, JAN]);
     expect(r.reduce((a, y) => a + y.jumlah, 0)).toBe(1700000);
-    const tambahan = r.filter((y) => !(Object.values(M).slice(0, 5)).includes(y.mutasi_uang_id));
-    expect(tambahan.map((y) => pilih(y, ["mutasi_uang_id", "tempat", "jenis", "jumlah", "supplier_nama"])).sort((a, b) => a.jumlah - b.jumlah)).toEqual([
+    const urut = (x: J[]) => x.sort((a, b) => a.mutasi_uang_id.localeCompare(b.mutasi_uang_id));
+    const tambahan = r.filter((y) => ![M.biaya, M.tunai, M.komisi, M.lama, M.retur].includes(y.mutasi_uang_id));
+    expect(urut(tambahan.map((y) => pilih(y, ["mutasi_uang_id", "tempat", "jenis", "jumlah", "supplier_nama"])))).toEqual(urut([
       { mutasi_uang_id: M.bank, tempat: "rekening", jenis: "biaya", jumlah: 75000, supplier_nama: null },
-      ...[{ mutasi_uang_id: M.sup_laci, tempat: "laci" }, { mutasi_uang_id: M.sup_bank, tempat: "rekening" }]
-        .sort((a, b) => (r.findIndex((y) => y.mutasi_uang_id === a.mutasi_uang_id) - r.findIndex((y) => y.mutasi_uang_id === b.mutasi_uang_id)))
-        .map((x) => ({ ...x, jenis: "bayar_supplier", jumlah: 200000, supplier_nama: "Toko Paku Uji" })),
-      { mutasi_uang_id: M.prive, tempat: "rekening", jenis: "prive", jumlah: 1000000, supplier_nama: null }].sort((a, b) => a.jumlah - b.jumlah));
+      { mutasi_uang_id: M.sup_laci, tempat: "laci", jenis: "bayar_supplier", jumlah: 200000, supplier_nama: "Toko Paku Uji" },
+      { mutasi_uang_id: M.sup_bank, tempat: "rekening", jenis: "bayar_supplier", jumlah: 200000, supplier_nama: "Toko Paku Uji" },
+      { mutasi_uang_id: M.prive, tempat: "rekening", jenis: "prive", jumlah: 1000000, supplier_nama: null }]));
     // totals per jenis; the utang_supplier_lama and retur_toqoo rows apart
     const per = Object.fromEntries([...new Set(r.map((y) => y.jenis))].sort().map((j) => [j, r.filter((y) => y.jenis === j).reduce((a, y) => a + y.jumlah, 0)]));
     expect(per).toEqual({ bayar_supplier: 400000, biaya: 125000, kas_keluar_lain: 100000, komisi_dibayar: 25000, pembelian_tunai: 30000,

@@ -861,3 +861,62 @@ query PerluKeputusanPpn($toko: UUID!)
     tanggalFaktur kreditEfektif statusPpnMasukan bedaPkp umurHari
   }
 }
+
+# ---------------------------------------------------------------------------------------------------------
+# Laporan piutang and Laporan pengeluaran (8.4, phase R4). PiutangUmur (laporan) is the open customer bills now, aged:
+# no date range of its own (the filters are optional: customer, jenis, the age bucket, dimuat_kemudian). The money-out
+# reports take a date range on tanggal (the row's own) and the 8.4 filters as optional variables: LaporanPengeluaran
+# (laporan: the drawer cash-outs a cashier enters) and LaporanPengeluaranNilai (pemilik: every money-out row, with the
+# place). Paged by $batas (the screen asks 5000, 8.2) and $lewati, in a stable order.
+
+# laporan. The open customer bills now with umur_hari and kelompok_umur.
+query PiutangUmur($toko: UUID!, $pelanggan: UUID, $jenis: String, $kelompokUmur: String, $dimuatKemudian: Boolean,
+  $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { laporanPemilikSaja } }
+  vPiutangUmurs(where: { tokoId: { eq: $toko }, pelangganId: { eq: $pelanggan }, jenis: { eq: $jenis },
+      kelompokUmur: { eq: $kelompokUmur }, dimuatKemudian: { eq: $dimuatKemudian } },
+    orderBy: [{ pelangganNama: ASC }, { pelangganId: ASC }, { jatuhTempo: ASC }, { nomor: ASC }], limit: $batas, offset: $lewati) {
+    pelangganId pelangganKode pelangganNama jenis notaId piutangAwalId nomor tanggal jatuhTempo jumlahAwal sisa umurHari
+    kelompokUmur lewat batchSaldoAwalId nomorBatch dimuatPada dimuatKemudian
+  }
+}
+
+# laporan. The drawer cash-outs (biaya, pembelian_tunai, pengembalian, komisi_dibayar, kas_keluar_lain) of the range.
+query LaporanPengeluaran($toko: UUID!, $dari: Date!, $sampai: Date!, $jenis: String, $kategori: UUID, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { laporanPemilikSaja } }
+  vLaporanPengeluarans(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, jenis: { eq: $jenis },
+      kategoriBiayaId: { eq: $kategori } },
+    orderBy: [{ tanggal: ASC }, { waktu: ASC }, { mutasiUangId: ASC }], limit: $batas, offset: $lewati) {
+    mutasiUangId tanggal waktu tempat sesiKasId jenis jumlah catatan dibuatOleh persetujuanId returToqoo utangSupplierLama
+    notaId nomorNota kategoriBiayaId kategoriBiaya
+  }
+}
+
+# pemilik. Every money-out row of the range (all places and kinds but setor_bank; a reversed supplier payment negative).
+query LaporanPengeluaranNilai($toko: UUID!, $dari: Date!, $sampai: Date!, $jenis: String, $tempat: String, $kategori: UUID,
+  $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vLaporanPengeluaranNilais(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, jenis: { eq: $jenis },
+      tempat: { eq: $tempat }, kategoriBiayaId: { eq: $kategori } },
+    orderBy: [{ tanggal: ASC }, { waktu: ASC }, { mutasiUangId: ASC }], limit: $batas, offset: $lewati) {
+    mutasiUangId tanggal waktu tempat sesiKasId jenis jumlah catatan dibuatOleh persetujuanId returToqoo utangSupplierLama
+    notaId nomorNota kategoriBiayaId kategoriBiaya supplierNama
+  }
+}
