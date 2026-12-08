@@ -9,9 +9,14 @@ import { bacaPepper, portalDataConnect, tanganiPin } from "./pin.ts";
 import { portalDataConnectBuatTautan, tanganiBuatTautan } from "./tautan-buat.ts";
 import { bacaPepperTautan, portalDataConnectTautan, tanganiTautan } from "./tautan-hitung.ts";
 
-// Every callable runs as the service account pos-fungsi (7.3 [rev 3.8], decision 224): "pos-fungsi@" is completed
-// with the project by firebase-tools at deploy; the emulator ignores it. functions/test/opsi.test.ts checks it.
-const AKUN = "pos-fungsi@";
+// Every callable runs as the service account pos-fungsi (7.3 [rev 3.8], decision 224). The full address is
+// given when the project is known (firebase-tools sets GCLOUD_PROJECT while it reads this file at deploy): with
+// the short form "pos-fungsi@" firebase-tools 15.38.1 tries to grant the secrets to the literal text and Google
+// refuses "Invalid service account (pos-fungsi@)" (practice release 6, 8 Dec). With the full address it finds the
+// access the owner already granted (release guide, blocks 4-6) and changes nothing. The emulator ignores it.
+// functions/test/opsi.test.ts checks both forms.
+const PROYEK = process.env.GCLOUD_PROJECT;
+const AKUN = PROYEK ? `pos-fungsi@${PROYEK}.iam.gserviceaccount.com` : "pos-fungsi@";
 
 // Route C (spec 7.3).
 export const aksiPos = onCall({ region: "asia-southeast2", serviceAccount: AKUN, timeoutSeconds: 30, maxInstances: 2 },
