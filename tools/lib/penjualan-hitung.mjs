@@ -223,10 +223,11 @@ export function hitungPenjualan(o) {
     }
     const unit = o.satuan.get(id) ?? new Map();
     let isi;
-    // [rev 3.11] (decision 153 amended) one selling unit: QTY is in that unit, converted by its isi (1 only for the base unit)
-    if (unit.size === 1) isi = [...unit.values()][0];
+    // [rev 3.11] (decision 153 amended) one selling unit: QTY is in that unit, converted by its isi (1 only for the base
+    // unit), when Laporan Stok Aktual does not name the product; when it does, its one Satuan must be that unit
+    const tertulis = o.stokToqoo.get(b.kunci);
+    if (unit.size === 1 && (!tertulis || tertulis.size === 0)) isi = [...unit.values()][0];
     else {
-      const tertulis = o.stokToqoo.get(b.kunci);
       if (!tertulis || tertulis.size === 0) {
         daftar(b, `Nama SKU tidak ada di Laporan Stok Aktual, jadi satuannya tidak diketahui (barang ${kode} punya ${unit.size} satuan)`);
         continue;

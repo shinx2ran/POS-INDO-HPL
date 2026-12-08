@@ -541,6 +541,10 @@ describe("[rev 3.11] (decisions 153, 254) a count over two WIB days, and an item
       ["CV", "RV-A", "buah", [["buah", "1"]], "Barang A Uji"],
       ["CV", "RV-C", "buah", [["buah", "1"]], "Barang C Uji"],
       ["CV", "RV-DUS", "batang", [["dus", "12"]], "Papan Dus Uji"],
+      // one selling unit each; Laporan Stok Aktual says btg (not the unit), ktk (mapped to kotak), or nothing
+      ["CV", "RV-BTG", "batang", [["dus", "12"]], "Papan Batang Uji"],
+      ["CV", "RV-KTK", "buah", [["kotak", "12"]], "Baut Kotak Uji"],
+      ["CV", "RV-ABS", "buah", [["dus", "6"]], "Engsel Uji"],
     ]);
     // two links, one per day
     const toko = TOKO_ID.CV;
@@ -548,7 +552,8 @@ describe("[rev 3.11] (decisions 153, 254) a count over two WIB days, and an item
       WIB("19:00", D0b))).data.stok_opname.id;
     const tautan = [
       { buat: WIB("19:30", D0b), kirim: WIB("20:30", D0b), area: ["Rak"], baris: [["RV-A", "buah", "10", WIB("20:00", D0b), "Rak"], ["RV-C", "buah", "4", WIB("20:00", D0b), "Rak"]] },
-      { buat: WIB("07:30"), kirim: WIB("09:00"), area: ["Gudang"], baris: [["RV-C", "buah", "6", WIB("08:00"), "Gudang"], ["RV-DUS", "dus", "5", WIB("08:00"), "Gudang"]] },
+      { buat: WIB("07:30"), kirim: WIB("09:00"), area: ["Gudang"], baris: [["RV-C", "buah", "6", WIB("08:00"), "Gudang"], ["RV-DUS", "dus", "5", WIB("08:00"), "Gudang"],
+        ["RV-BTG", "dus", "5", WIB("08:00"), "Gudang"], ["RV-KTK", "kotak", "3", WIB("08:00"), "Gudang"], ["RV-ABS", "dus", "2", WIB("08:00"), "Gudang"]] },
     ];
     for (const [n, t] of tautan.entries()) {
       const l = (await aksi(kH, UID, toko, "buat_tautan_hitung", { versi: 1, stok_opname_id: op, nama_penghitung: `Penghitung ${n}`, area: t.area,
@@ -565,9 +570,13 @@ describe("[rev 3.11] (decisions 153, 254) a count over two WIB days, and an item
     const jual = berkas("jual-dua-hari.xlsx", buatXlsx([{ nama: "Sheet1", baris: [["Tgl Input", "Tgl Transaksi", "No Invoice", "Nama SKU", "QTY", "Kode Retur/Inv"],
       [serialWaktu(D, "10:00"), serial(D), "I1", "Barang A Uji", 3, null],
       [serialWaktu(D0b, "21:00"), serial(D0b), "I2", "Barang C Uji", 2, null],
-      [serialWaktu(D, "10:00"), serial(D), "I3", "Papan Dus Uji", 2, null]] }]));
-    const st = berkas("stok-dua-hari.xlsx", laporanStok([["Papan Dus Uji", "dus"]]));
-    const brg = berkas("barang-dua-hari.xlsx", berkasBarang([["RV-A", "buah", 1, 1000], ["RV-C", "buah", 1, 1000], ["RV-DUS", "dus", 12, 120000]]));
+      [serialWaktu(D, "10:00"), serial(D), "I3", "Papan Dus Uji", 2, null],
+      [serialWaktu(D, "10:00"), serial(D), "I4", "Papan Batang Uji", 2, null],
+      [serialWaktu(D, "10:00"), serial(D), "I5", "Baut Kotak Uji", 1, null],
+      [serialWaktu(D, "10:00"), serial(D), "I6", "Engsel Uji", 1, null]] }]));
+    const st = berkas("stok-dua-hari.xlsx", laporanStok([["Papan Dus Uji", "dus"], ["Papan Batang Uji", "btg"], ["Baut Kotak Uji", "ktk"]]));
+    const brg = berkas("barang-dua-hari.xlsx", berkasBarang([["RV-A", "buah", 1, 1000], ["RV-C", "buah", 1, 1000], ["RV-DUS", "dus", 12, 120000],
+      ["RV-BTG", "dus", 12, 120000], ["RV-KTK", "kotak", 12, 12000], ["RV-ABS", "dus", 6, 6000]]));
     h = jalankanAlat("tools/muat-saldo-awal.mjs", ["stok", "--toko", "CV", "--dari-opname", op, "--barang", brg, "--penjualan", jual, "--stok-toqoo", st,
       "--url", dbH.url, "--peran", PEMILIK_UJI, "--lingkungan", "lokal"]);
   });
@@ -579,6 +588,18 @@ describe("[rev 3.11] (decisions 153, 254) a count over two WIB days, and an item
   it("an item with one selling unit takes QTY in that unit: 2 dus of 12 is 24 batang", () => {
     assert.equal(h.status, 0, h.semua);
     assert.match(h.keluar, /RV-DUS: 60 - 24 = 36 {3}\(Penjualan!4\)/);
+  });
+  // sales rows: 5 RV-BTG 2 "btg" (60 batang counted), 6 RV-KTK 1 "ktk" (36 buah), 7 RV-ABS 1 (12 buah; not in Stok Aktual)
+  it("one selling unit, Laporan Stok Aktual names another unit (btg for a dus-only item): listed, never taken out 12x", () => {
+    assert.match(h.keluar, /Penjualan!5: Satuan "btg" \(Laporan Stok Aktual\) tidak cocok dengan satuan barang RV-BTG \(dus\) - "Papan Batang Uji" QTY 2/);
+    assert.match(h.keluar, /RV-BTG: 60 - 0 = 60\n/);
+  });
+  it("one selling unit matched as written (dus) or through the short-form map (ktk -> kotak): taken out in that unit", () => {
+    assert.match(h.keluar, /RV-DUS: 60 - 24 = 36 {3}\(Penjualan!4\)/);
+    assert.match(h.keluar, /RV-KTK: 36 - 12 = 24 {3}\(Penjualan!6\)/);
+  });
+  it("one selling unit, the name absent from Laporan Stok Aktual: QTY in that unit (the fallback)", () => {
+    assert.match(h.keluar, /RV-ABS: 12 - 6 = 6 {3}\(Penjualan!7\)/);
   });
   it("a sale after the item's count on a later count day is taken out", () => {
     assert.match(h.keluar, /RV-A: 10 - 3 = 7 {3}\(Penjualan!2\)/);
