@@ -314,7 +314,7 @@ describe("the Kasir screen with items of both stores", () => {
     expect((await a.sesiKasAktif(TOKO2)).sesi).toMatchObject({ penjualanTunai: 190_000 });
   }, 30_000);
 
-  it("the options of one nota are off in a two-store cart, with the note; they are on in a one-store cart", async () => {
+  it("faktur, paper mode, hold and manual price are off in a two-store cart, with the note; the discount and delivery fee become one box per store; all as before in a one-store cart", async () => {
     const u = userEvent.setup();
     const a = await siap();
     pasang(a);
@@ -326,12 +326,18 @@ describe("the Kasir screen with items of both stores", () => {
     expect(dis(screen.getByRole("button", { name: "Tahan" }))).toBe(false);
     expect(screen.queryByTestId("catatan-dua-toko")).toBeNull();
     await cat(u);
-    expect(dis(screen.getByLabelText("Diskon nota"))).toBe(true);
-    expect(dis(screen.getByLabelText("Ongkos kirim"))).toBe(true);
+    // the single boxes give way to one box per store, each under that store's name
+    expect(screen.queryByLabelText("Diskon nota")).toBeNull();
+    expect(screen.queryByLabelText("Ongkos kirim")).toBeNull();
+    for (const nama of [NAMA_CV, NAMA_T2]) {
+      const g = screen.getByRole("group", { name: `Toko ${nama}` });
+      expect(dis(within(g).getByLabelText(`Diskon nota ${nama}`))).toBe(false);
+      expect(dis(within(g).getByLabelText(`Ongkos kirim ${nama}`))).toBe(false);
+      expect(dis(within(g).getByRole("button", { name: `Ongkir cepat ${nama}` }))).toBe(false);
+    }
     expect(dis(screen.getByRole("checkbox", { name: "Faktur pajak" }))).toBe(true);
     expect(dis(screen.getByRole("button", { name: "Nota kertas" }))).toBe(true);
     expect(dis(screen.getByRole("button", { name: "Tahan" }))).toBe(true);
-    expect(dis(screen.getByRole("button", { name: /^Ongkir / }))).toBe(true);
     expect(dis(screen.getAllByRole("button", { name: /^\d/ })[0]!)).toBe(true);   // the price of a line: no manual price
     expect(screen.getByTestId("catatan-dua-toko").textContent).toContain("Untuk keranjang dua toko: simpan per toko");
     // back to one store: they are on again
@@ -339,6 +345,7 @@ describe("the Kasir screen with items of both stores", () => {
     await waitFor(() => expect(screen.queryByTestId("catatan-dua-toko")).toBeNull());
     expect(dis(screen.getByLabelText("Diskon nota"))).toBe(false);
     expect(dis(screen.getByRole("button", { name: "Tahan" }))).toBe(false);
+    expect(screen.queryByRole("group", { name: `Toko ${NAMA_CV}` })).toBeNull();
   }, 30_000);
 
   it("a discount and a delivery fee set before the second store's item came block the save, named; nothing is dropped; removing them saves", async () => {
@@ -352,15 +359,18 @@ describe("the Kasir screen with items of both stores", () => {
     // still there and still editable, so the cashier can remove them
     expect((screen.getByLabelText("Diskon nota") as HTMLInputElement).value).toBe("1.000");
     expect(dis(screen.getByLabelText("Diskon nota"))).toBe(false);
+    // no store is guessed for them: each store's own boxes start empty
+    for (const nama of [NAMA_CV, NAMA_T2]) {
+      expect((screen.getByLabelText(`Diskon nota ${nama}`) as HTMLInputElement).value).toBe("");
+      expect((screen.getByLabelText(`Ongkos kirim ${nama}`) as HTMLInputElement).value).toBe("");
+    }
     await simpan(u);
     await screen.findByText("Untuk keranjang dua toko: simpan per toko. Lepaskan dulu: diskon nota, ongkos kirim");
     expect(log(a, "simpan_keranjang")).toHaveLength(0);
     expect((screen.getByLabelText("Diskon nota") as HTMLInputElement).value).toBe("1.000");
     await u.clear(screen.getByLabelText("Diskon nota"));
-    await u.type(screen.getByLabelText("Diskon nota"), "0");
     await u.clear(screen.getByLabelText("Ongkos kirim"));
-    await u.type(screen.getByLabelText("Ongkos kirim"), "0");
-    await waitFor(() => expect(dis(screen.getByLabelText("Diskon nota"))).toBe(true));
+    await waitFor(() => expect(screen.queryByLabelText("Diskon nota")).toBeNull());
     await simpan(u);
     await screen.findByTestId("nomor-nota-2");
     const [pCv, pT2] = bagianDari(terakhir(a));
@@ -515,6 +525,196 @@ describe("the Kasir screen with items of both stores", () => {
     expect(await a.notaByKunci(TOKO2, l[0]!.kunci)).toEqual([]);
   }, 30_000);
 
+  describe("each store's nota has its own discount and delivery fee", () => {
+    const tulis = async (u: U, label: string, nilai: string) => { await u.type(screen.getByLabelText(label), nilai); };
+    /** Approves the open "Persetujuan" dialog of a discount or delivery fee with the senior's PIN. */
+    async function setujui(u: U) {
+      const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+      await u.type(within(d).getByLabelText("Alasan"), "pelanggan besar");
+      await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+      const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
+      await waitFor(() => expect(within(pilih).getAllByRole("option").length).toBeGreaterThan(1));
+      await u.selectOptions(pilih, "uid-senior-1");
+      await u.type(within(d).getByLabelText("PIN penyetuju"), "111111");
+      await u.click(within(d).getByRole("button", { name: "Setujui" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull());
+    }
+
+    it("worked example: different discount and delivery fee per store, each part's total, cash shared out exactly, the notas carry their own", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      pasang(a);
+      await keranjangContoh(u);                                // CV 185.000, Toko Dua 2 x 95.000 = 190.000
+      await tulis(u, `Diskon nota ${NAMA_CV}`, "15000");
+      await tulis(u, `Ongkos kirim ${NAMA_CV}`, "25000");
+      await tulis(u, `Diskon nota ${NAMA_T2}`, "5000");
+      // CV: 185.000 - 15.000 + 25.000 = 195.000; Toko Dua: 190.000 - 5.000 = 185.000; together 380.000
+      await waitFor(() => expect(totalToko(CV)).toBe(195_000));
+      expect(totalToko(TOKO2)).toBe(185_000);
+      expect(angkaDari("total")).toBe(380_000);
+      expect(screen.getByTestId(`total-toko-${CV}`).textContent).toContain("Subtotal Rp 185.000");
+      await u.type(screen.getByLabelText("Uang diterima"), "400000");
+      await waitFor(() => expect(screen.getByTestId("kembalian").textContent).toBe("Rp 20.000"));
+      await simpan(u);
+      await screen.findByTestId("nomor-nota-2");
+      const [pCv, pT2] = bagianDari(terakhir(a));
+      expect(pCv).toMatchObject({
+        toko_id: CV, diskon_nota: { jumlah: 15_000, persetujuan_id: null }, ongkir: 25_000, persetujuan_ongkir_id: null, total_tampil: 195_000,
+        pembayaran: [{ metode: "tunai", jumlah: 195_000, uang_diterima: 195_000, referensi: null }],
+      });
+      expect(pT2).toMatchObject({
+        toko_id: TOKO2, diskon_nota: { jumlah: 5_000, persetujuan_id: null }, ongkir: 0, persetujuan_ongkir_id: null, total_tampil: 185_000,
+        pembayaran: [{ metode: "tunai", jumlah: 185_000, uang_diterima: 205_000, referensi: null }],
+      });
+      const kunci = terakhir(a).kunci;
+      const nCv = (await a.notaByKunci(CV, kunci))[0]!;
+      const nT2 = (await a.notaByKunci(TOKO2, kunci))[0]!;
+      expect(nCv).toMatchObject({ subtotal: 185_000, diskon: 15_000, ongkir: 25_000, total: 195_000 });
+      expect(nT2).toMatchObject({ subtotal: 190_000, diskon: 5_000, ongkir: 0, total: 185_000 });
+      expect(nT2.pembayaran[0]).toMatchObject({ jumlah: 185_000, uang_diterima: 205_000, kembalian: 20_000 });
+      expect(nCv.pembayaran[0]).toMatchObject({ jumlah: 195_000, uang_diterima: 195_000, kembalian: 0 });
+      expect((await a.sesiKasAktif(CV)).sesi).toMatchObject({ penjualanTunai: 195_000 });
+      expect((await a.sesiKasAktif(TOKO2)).sesi).toMatchObject({ penjualanTunai: 185_000 });
+    }, 30_000);
+
+    it("a delivery fee on one store only, by its own shortcut; the other part carries none", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      pasang(a);
+      await keranjangContoh(u);
+      await u.click(screen.getByRole("button", { name: `Ongkir cepat ${NAMA_T2}` }));
+      await waitFor(() => expect(totalToko(TOKO2)).toBe(240_000));
+      expect(totalToko(CV)).toBe(185_000);
+      await simpan(u);
+      await screen.findByTestId("nomor-nota-2");
+      const [pCv, pT2] = bagianDari(terakhir(a));
+      expect([pCv!.ongkir, pCv!.diskon_nota, pCv!.total_tampil]).toEqual([0, null, 185_000]);
+      expect([pT2!.ongkir, pT2!.diskon_nota, pT2!.total_tampil]).toEqual([50_000, null, 240_000]);
+      expect((await a.notaByKunci(CV, terakhir(a).kunci))[0]).toMatchObject({ ongkir: 0, total: 185_000 });
+      expect((await a.notaByKunci(TOKO2, terakhir(a).kunci))[0]).toMatchObject({ ongkir: 50_000, total: 240_000 });
+    }, 30_000);
+
+    it("a delivery fee over one store's free limit asks the approval in that store only and blocks the save until it is given", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      pasang(a);
+      await keranjangContoh(u);
+      await tulis(u, `Ongkos kirim ${NAMA_CV}`, "600000");
+      await screen.findByRole("button", { name: `Ongkir ${NAMA_CV}: perlu persetujuan` });
+      expect(screen.queryByRole("button", { name: `Ongkir ${NAMA_T2}: perlu persetujuan` })).toBeNull();
+      await simpan(u);
+      await screen.findByText(`Ongkos kirim ${NAMA_CV} melewati batas bebas: minta persetujuannya di kotak ongkos kirim ${NAMA_CV}`);
+      expect(log(a, "simpan_keranjang")).toHaveLength(0);
+      await u.click(screen.getByRole("button", { name: `Ongkir ${NAMA_CV}: perlu persetujuan` }));
+      await setujui(u);
+      await screen.findByText(`Ongkir ${NAMA_CV} disetujui`);
+      await simpan(u);
+      await screen.findByTestId("nomor-nota-2");
+      const [pCv, pT2] = bagianDari(terakhir(a));
+      expect(pCv).toMatchObject({ ongkir: 600_000, persetujuan_ongkir_id: expect.stringMatching(UUID), total_tampil: 785_000 });
+      expect(pT2).toMatchObject({ ongkir: 0, persetujuan_ongkir_id: null });
+    }, 30_000);
+
+    it("a discount over store B's free limit (10 percent of its subtotal) asks approval in store B only; the approved id goes only in B's part", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      pasang(a);
+      await keranjangContoh(u);
+      await tulis(u, `Diskon nota ${NAMA_CV}`, "15000");        // under 10 percent of 185.000 (18.500): free
+      await tulis(u, `Diskon nota ${NAMA_T2}`, "19500");        // over 10 percent of 190.000 (19.000): needs approval
+      await waitFor(() => expect(totalToko(TOKO2)).toBe(170_500));
+      await screen.findByRole("button", { name: `Diskon ${NAMA_T2}: perlu persetujuan` });
+      expect(screen.queryByRole("button", { name: `Diskon ${NAMA_CV}: perlu persetujuan` })).toBeNull();
+      await simpan(u);
+      await screen.findByText(`Diskon ${NAMA_T2} melewati batas bebas: minta persetujuannya di kotak diskon ${NAMA_T2}`);
+      expect(log(a, "simpan_keranjang")).toHaveLength(0);
+      await u.click(screen.getByRole("button", { name: `Diskon ${NAMA_T2}: perlu persetujuan` }));
+      await setujui(u);
+      await screen.findByText(`Diskon ${NAMA_T2} disetujui`);
+      // the approval was asked for that store's nota: its total, its discount and the cart's key
+      const minta = log(a, "minta_persetujuan");
+      expect(minta).toHaveLength(1);
+      expect(minta[0]!.muatan).toMatchObject({ jenis_aksi: "diskon", rincian: { total_tampil: 170_500, jumlah: 19_500, subtotal: 190_000, kunci_perangkat: expect.stringMatching(UUID) } });
+      await simpan(u);
+      await screen.findByTestId("nomor-nota-2");
+      const [pCv, pT2] = bagianDari(terakhir(a));
+      expect(pCv!.diskon_nota).toEqual({ jumlah: 15_000, persetujuan_id: null });
+      expect(pT2!.diskon_nota).toEqual({ jumlah: 19_500, persetujuan_id: expect.stringMatching(UUID) });
+      expect(pT2!.total_tampil).toBe(170_500);
+      // the fake used it in store B's own store (an approval of another store would not be found)
+      expect((await a.notaByKunci(TOKO2, terakhir(a).kunci))[0]).toMatchObject({ diskon: 19_500, total: 170_500 });
+      expect((await a.notaByKunci(CV, terakhir(a).kunci))[0]).toMatchObject({ diskon: 15_000, total: 170_000 });
+    }, 30_000);
+
+    it("another customer drops the stores' approvals, as in a one-store cart", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      pasang(a);
+      await keranjangContoh(u);
+      await tulis(u, `Diskon nota ${NAMA_T2}`, "19500");
+      await u.click(await screen.findByRole("button", { name: `Diskon ${NAMA_T2}: perlu persetujuan` }));
+      await setujui(u);
+      await screen.findByText(`Diskon ${NAMA_T2} disetujui`);
+      await u.click(screen.getByRole("button", { name: "Ganti" }));
+      await u.type(screen.getByLabelText("Cari pelanggan"), "Andi");
+      await u.click(await screen.findByRole("button", { name: /Pak Andi Tukang/ }));
+      await waitFor(() => expect(screen.getByTestId("pelanggan").textContent).toBe("Pak Andi Tukang"));
+      await screen.findByRole("button", { name: `Diskon ${NAMA_T2}: perlu persetujuan` });
+      expect(screen.queryByText(`Diskon ${NAMA_T2} disetujui`)).toBeNull();
+      await simpan(u);
+      await screen.findByText(`Diskon ${NAMA_T2} melewati batas bebas: minta persetujuannya di kotak diskon ${NAMA_T2}`);
+      expect(log(a, "simpan_keranjang")).toHaveLength(0);
+    }, 30_000);
+
+    it("back to one store: the stores' own values are cleared with a note (not moved to the remaining nota); the plain simpan_nota carries none; a second store comes back empty", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      pasang(a);
+      await keranjangContoh(u);
+      await tulis(u, `Diskon nota ${NAMA_CV}`, "15000");
+      await tulis(u, `Ongkos kirim ${NAMA_T2}`, "20000");
+      await waitFor(() => expect(angkaDari("total")).toBe(170_000 + 210_000));
+      await u.click(screen.getByRole("button", { name: "Hapus baris 2" }));
+      await screen.findByText("Diskon nota dan ongkos kirim per toko dilepas karena keranjang kembali satu toko. Isi lagi bila perlu.");
+      expect((screen.getByLabelText("Diskon nota") as HTMLInputElement).value).toBe("");
+      expect((screen.getByLabelText("Ongkos kirim") as HTMLInputElement).value).toBe("");
+      expect(angkaDari("total")).toBe(185_000);
+      // a second store's item again: its boxes are empty, nothing came back
+      await cat(u);
+      expect((screen.getByLabelText(`Diskon nota ${NAMA_CV}`) as HTMLInputElement).value).toBe("");
+      expect((screen.getByLabelText(`Ongkos kirim ${NAMA_T2}`) as HTMLInputElement).value).toBe("");
+      await u.click(screen.getByRole("button", { name: "Hapus baris 2" }));
+      await waitFor(() => expect(screen.queryByRole("group", { name: `Toko ${NAMA_CV}` })).toBeNull());
+      await simpan(u);
+      await screen.findByTestId("nomor-nota");
+      const l = log(a, "simpan_nota");
+      expect(l).toHaveLength(1);
+      expect(l[0]!.muatan).toMatchObject({ diskon_nota: null, ongkir: 0, total_tampil: 185_000 });
+      expect(log(a, "simpan_keranjang")).toHaveLength(0);
+    }, 30_000);
+
+    it("the fake applies each part's free limits against that part's own store", async () => {
+      const a = await siap();
+      const h = await satuanDari(a, CV, "HPL-0001");
+      const c = await satuanDari(a, TOKO2, "CAT-0005");
+      const parts = (dCv: number, dT2: number) => {
+        const { versi: _v, ...nCv } = muatanTunai(h, "1", 185_000 - dCv, { diskon_nota: { jumlah: dCv, persetujuan_id: null } });
+        const { versi: _w, ...nT2 } = muatanTunai(c, "2", 190_000 - dT2, { diskon_nota: { jumlah: dT2, persetujuan_id: null } });
+        return { versi: 1, keranjang_id: crypto.randomUUID(), bagian: [{ toko_id: CV, ...nCv }, { toko_id: TOKO2, ...nT2 }] };
+      };
+      // 19.500 is over 10 percent of Toko Dua's 190.000, and 15.000 is under 10 percent of CV's 185.000
+      const tolak = await a.aksiSekali("simpan_keranjang", CV, kunciBaru(), parts(15_000, 19_500));
+      expect(tolak).toMatchObject({ ok: false, kode: "DISKON_PERLU_PERSETUJUAN", rincian: { toko_id: TOKO2, subtotal: 190_000 } });
+      // 19.000 is over 10 percent of CV's 185.000 (18.500): the lower store refuses first, naming CV
+      expect(await a.aksiSekali("simpan_keranjang", CV, kunciBaru(), parts(19_000, 0))).toMatchObject({ ok: false, kode: "DISKON_PERLU_PERSETUJUAN", rincian: { toko_id: CV, subtotal: 185_000 } });
+      expect(await a.riwayatHariIni(CV, 10, 0)).toEqual([]);
+      // the same 19.000 is free in Toko Dua (exactly 10 percent of 190.000)
+      const ok = await a.aksiSekali("simpan_keranjang", CV, kunciBaru(), parts(15_000, 19_000));
+      expect(ok.ok, JSON.stringify([ok.kode, ok.rincian])).toBe(true);
+      expect((ok.data as { nota: M[] }).nota.map((n) => [n.diskon, n.total])).toEqual([[15_000, 170_000], [19_000, 171_000]]);
+    });
+  });
+
   describe("an unknown outcome (the connection is cut)", () => {
     /** The fake with simpan_keranjang cut: `lewat` lets the first send land before its answer is lost. */
     function putusKan(a: AdapterPalsu, lewat: boolean) {
@@ -579,6 +779,30 @@ describe("the Kasir screen with items of both stores", () => {
       expect(new Set(kirim.map((x) => x.kunci)).size).toBe(1);
       expect(new Set(kirim.map((x) => JSON.stringify(x.muatan))).size).toBe(1);
       expect(bagianDari(kirim.at(-1)!).map((x) => (x.pembayaran as M[])[0]!.uang_diterima)).toEqual([185_000, 215_000]);
+      expect(await a.notaByKunci(CV, kirim[0]!.kunci)).toHaveLength(1);
+      expect(await a.notaByKunci(TOKO2, kirim[0]!.kunci)).toHaveLength(1);
+    }, 60_000);
+
+    it("per-store discount and delivery fee: the resend is the identical payload on the same key, and the notas carry them", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      const keadaan = putusKan(a, false);
+      pasang(a);
+      await keranjangContoh(u);
+      await u.type(screen.getByLabelText(`Diskon nota ${NAMA_CV}`), "15000");
+      await u.type(screen.getByLabelText(`Ongkos kirim ${NAMA_T2}`), "30000");
+      await waitFor(() => expect(angkaDari("total")).toBe(170_000 + 220_000));
+      await simpan(u);
+      await screen.findByText(/Hasil simpan belum diketahui/, {}, { timeout: 25_000 });
+      keadaan.putus = false;
+      await simpan(u);
+      await screen.findByTestId("nomor-nota-2");
+      const kirim = keadaan.sends().map((c) => ({ kunci: c[2], muatan: c[3] }));
+      expect(new Set(kirim.map((x) => x.kunci)).size).toBe(1);
+      expect(new Set(kirim.map((x) => JSON.stringify(x.muatan))).size).toBe(1);
+      const [pCv, pT2] = bagianDari(kirim.at(-1)!);
+      expect([pCv!.diskon_nota, pCv!.ongkir, pCv!.total_tampil]).toEqual([{ jumlah: 15_000, persetujuan_id: null }, 0, 170_000]);
+      expect([pT2!.diskon_nota, pT2!.ongkir, pT2!.total_tampil]).toEqual([null, 30_000, 220_000]);
       expect(await a.notaByKunci(CV, kirim[0]!.kunci)).toHaveLength(1);
       expect(await a.notaByKunci(TOKO2, kirim[0]!.kunci)).toHaveLength(1);
     }, 60_000);

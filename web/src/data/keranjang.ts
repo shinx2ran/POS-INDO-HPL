@@ -15,13 +15,22 @@ export interface BarisKeranjang {
 
 export type Metode = "tunai" | "transfer" | "tempo";
 
-/** One store's own payment in a two-store cart: one method per part (no mixed payment inside a nota), its reference, its tempo approval. */
+/**
+ * One store's own part of a two-store cart that is not a line: its payment (one method per part, no mixed payment inside a nota,
+ * its reference, its tempo approval) and its own nota discount and delivery fee with their approvals (each nota has its own).
+ */
 export interface BayarBagian {
   metode: Metode;
   referensi: string;
   persetujuanTempoId: string | null;
+  diskon: number;
+  persetujuanDiskonId: string | null;
+  ongkir: number;
+  persetujuanOngkirId: string | null;
 }
-export const BAYAR_AWAL: BayarBagian = { metode: "tunai", referensi: "", persetujuanTempoId: null };
+export const BAYAR_AWAL: BayarBagian = {
+  metode: "tunai", referensi: "", persetujuanTempoId: null, diskon: 0, persetujuanDiskonId: null, ongkir: 0, persetujuanOngkirId: null,
+};
 
 export interface Keranjang {
   kunci: string;
@@ -205,8 +214,8 @@ export interface BagianToko {
 /**
  * [two-store cart] The cart split by each line's `tokoId` (nothing else decides a line's store), one part per store in ascending
  * store id. A part is a cart of its own: that store's lines, that store's terms of the customer (`pelanggan(toko)`), the cart's
- * tier choice, that store's payment, and no discount, delivery fee, faktur or approval of the whole cart (a two-store cart cannot
- * carry them, `fiturTerpasang`). Its total is the existing single-store arithmetic called for that part: no money arithmetic here.
+ * tier choice, that store's payment, its own discount and delivery fee (each nota has its own), and no faktur or approval of the
+ * whole cart (a two-store cart cannot carry them; a single discount or delivery fee still set on the cart blocks, `fiturTerpasang`). Its total is the existing single-store arithmetic called for that part: no money arithmetic here.
  */
 export function pecahKeranjang(k: Keranjang, satuan: (id: string) => BarisKatalog | null, pelanggan: (toko: string) => PelangganToko | null): BagianToko[] {
   return tokoKeranjang(k).map((tokoId) => {
@@ -214,12 +223,20 @@ export function pecahKeranjang(k: Keranjang, satuan: (id: string) => BarisKatalo
     const bayar = k.bayarToko[tokoId] ?? BAYAR_AWAL;
     const sub: Keranjang = {
       ...k, baris: idx.map((i) => k.baris[i]!), pelanggan: pelanggan(tokoId), jenisNota: "eceran", persetujuanTingkatId: null,
-      diskon: 0, persetujuanDiskonId: null, ongkir: 0, persetujuanOngkirId: null,
+      diskon: bayar.diskon, persetujuanDiskonId: bayar.persetujuanDiskonId, ongkir: bayar.ongkir, persetujuanOngkirId: bayar.persetujuanOngkirId,
       metode: bayar.metode, referensi: bayar.referensi, persetujuanTempoId: bayar.persetujuanTempoId, uangDiterima: null,
     };
     return { tokoId, idx, sub, h: hitungKeranjang(sub, satuan) };
   });
 }
+
+/** True when a store's part holds a discount or delivery fee of its own (what a cart back at one store would lose). */
+export const adaIsianBagian = (k: Pick<Keranjang, "bayarToko">): boolean => Object.values(k.bayarToko).some((b) => b.diskon > 0 || b.ongkir > 0);
+
+/** The cart without the stores' own discounts and delivery fees and their approvals (payments stay). */
+export const tanpaIsianBagian = (k: Keranjang): Keranjang => ({
+  ...k, bayarToko: Object.fromEntries(Object.entries(k.bayarToko).map(([t, b]) => [t, { ...b, diskon: 0, persetujuanDiskonId: null, ongkir: 0, persetujuanOngkirId: null }])),
+});
 
 /** What the cart carries that a two-store cart cannot (it belongs to one nota and has no owner among two): the names to remove. */
 export function fiturTerpasang(k: Keranjang): string[] {
