@@ -86,8 +86,48 @@ describe("entries", () => {
     expect(x.entri).toEqual([]);
     expect(x.belum).toMatchObject({ sebab: "kode_tidak_dikenal", kirimAsisten: true });
   });
-  it.each(["HPL-0012", "walnut lima", "5 HPL-0012", "HPL-0012 5 lembar"])("%s is not <code> <qty>: unread, to the assistant", (t) => {
+  it.each(["walnut lima", "5 HPL-0012", "HPL-0012 5 lembar"])("%s is not <code> <qty>: unread, to the assistant", (t) => {
     expect(satu(t).belum).toMatchObject({ kirimAsisten: true });
+  });
+});
+
+// [rev 3.13 review] (decision 277) a code may contain a size or a number: never read "HPL 4X8" as item "HPL 4", qty 8
+describe("a code with a size or a number in it, and no quantity", () => {
+  const UKURAN = [b("4", "HPL 4", "Papan Empat"), b("48", "HPL 4X8", "Papan Empat Delapan"), b("7", "XY 731", "Seven"), b("72", "XY 731 2", "Seven Dua"),
+    b("9", "AB-1", "Satu"), b("95", "AB-15", "Satu Lima")];
+  const jumlahBelum = (t: string, daftar = UKURAN) => satu(t, "Rak A", daftar);
+  it("the whole text is an item's code: unread with the hint, nothing added, not sent to the assistant", () => {
+    for (const [t, kode] of [["HPL 4X8", "HPL 4X8"], ["hpl 4x8", "HPL 4X8"], ["HPL   4X8", "HPL 4X8"], ["HPL 4", "HPL 4"], ["XY 731", "XY 731"]] as const) {
+      const x = jumlahBelum(t);
+      expect(x.entri, t).toEqual([]);
+      expect(x.belum, t).toEqual({ sebab: "jumlah_belum", pesan: `Jumlah belum ditulis untuk ${kode}`, kirimAsisten: false });
+    }
+  });
+  it("both readings fit items (code + quantity, and the whole text as a code): never picked silently", () => {
+    for (const [t, kode] of [["XY 731 2", "XY 731 2"], ["AB-1 5", "AB-15"], ["HPL 4x8", "HPL 4X8"]] as const) {
+      const x = jumlahBelum(t);
+      expect(x.entri, t).toEqual([]);
+      expect(x.belum, t).toMatchObject({ sebab: "jumlah_belum", pesan: `Jumlah belum ditulis untuk ${kode}`, kirimAsisten: false });
+    }
+  });
+  it("with a quantity written it is read as before, in either spelling", () => {
+    expect(ringkas(jumlahBelum("HPL 4X8 3"))).toEqual(["HPL 4X8|Rak A|3"]);
+    expect(ringkas(jumlahBelum("HPL 4X8 = 3"))).toEqual(["HPL 4X8|Rak A|3"]);
+    expect(ringkas(jumlahBelum("HPL 4X8x3"))).toEqual(["HPL 4X8|Rak A|3"]);
+    expect(ringkas(jumlahBelum("HPL 4 x 5"))).toEqual(["HPL 4|Rak A|5"]);
+    expect(ringkas(jumlahBelum("XY 731 2 5"))).toEqual(["XY 731 2|Rak A|5"]);
+    expect(ringkas(jumlahBelum("XY 731: 2"))).toEqual(["XY 731|Rak A|2"]);
+  });
+  it("one entry of a line is enough to leave the whole line unread; the others are not added", () => {
+    const x = jumlahBelum("HPL 4 3, HPL 4X8");
+    expect(x.entri).toEqual([]);
+    expect(x.belum).toMatchObject({ sebab: "jumlah_belum", pesan: "Jumlah belum ditulis untuk HPL 4X8" });
+  });
+  it("zeros are not dropped for this check: HPL-0012 0 is still the item HPL-0012 with zero", () => {
+    expect(ringkas(satu("HPL-0012 0"))).toEqual(["HPL-0012|Rak A|0"]);
+  });
+  it("the hint is the item's own code even when typed otherwise", () => {
+    expect(satu("hpl-0012").belum).toMatchObject({ sebab: "jumlah_belum", pesan: "Jumlah belum ditulis untuk HPL-0012", kirimAsisten: false });
   });
 });
 

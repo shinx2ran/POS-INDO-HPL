@@ -4,7 +4,7 @@
 // proposals are only read-back cards the counter taps. Nothing is sent to the server until "Kirim" on the list view,
 // as before. An entry for an item that already has a quantity in the same rack waits for "Tambah", "Ganti" or "Batal".
 import { PESAN_ASISTEN, PESAN_KODE } from "@pos/kontrak";
-import { type MutableRefObject, useCallback, useRef, useState } from "react";
+import { type MutableRefObject, useCallback, useEffect, useRef, useState } from "react";
 import type { Adapter } from "../data/adapter.ts";
 import {
   type BarangTautanHitung, type KandidatChat, type LaporChat, PESAN_CHAT_MAKS, type PesanChat, satuanAwal, type Simpanan, type UsulanChat,
@@ -78,8 +78,12 @@ export function useObrolan(d: Masukan) {
   const menunggu = ganda !== null || obrolan.some((p) => p.laporan.some((l) => l.j === "rak_tanya"));
 
   const ubahLapor = useCallback((pesanId: string, laporId: string, f: (l: LaporChat) => LaporChat) => {
+    // [rev 3.13 review] A late answer (the assistant's, or any step) for a message that is no longer in the kept chat
+    // changes nothing and writes nothing: after a confirmed send the list and its chat are cleared, and writing the
+    // emptied list back would leave a stale copy in storage.
+    if (!simpananRef.current.obrolan?.some((p) => p.id === pesanId)) return;
     ubahSimpanan((s) => ({ ...s, obrolan: (s.obrolan ?? []).map((p) => (p.id !== pesanId ? p : { ...p, laporan: p.laporan.map((l) => (l.id === laporId ? f(l) : l)) })) }));
-  }, [ubahSimpanan]);
+  }, [ubahSimpanan, simpananRef]);
 
   const tandai = useCallback((b: Butir, h: "masuk" | "tambah" | "ganti" | "batal" | "menunggu") => {
     ubahLapor(b.pesanId, b.laporId, (l) => {
@@ -121,6 +125,20 @@ export function useObrolan(d: Masukan) {
       return;
     }
   }, [barang, simpananRef, isiEntri, tandai]);
+
+  // [rev 3.13 review] After a reload, the entries still "menunggu" (queued behind a question that the reload closed) go
+  // through again, in order, so the question comes back and nothing the counter wrote is lost. Once, when the
+  // link's item list is there.
+  const dilanjutkan = useRef(false);
+  useEffect(() => {
+    if (dilanjutkan.current || barang.size === 0) return;
+    dilanjutkan.current = true;
+    const antrian: Butir[] = [];
+    for (const p of simpananRef.current.obrolan ?? []) {
+      for (const l of p.laporan) if (l.j === "baca" && l.ket === "menunggu") antrian.push({ pesanId: p.id, laporId: l.id, usulanId: null, entri: l.entri });
+    }
+    if (antrian.length > 0) jalankan(antrian);
+  }, [barang, simpananRef, jalankan]);
 
   const jawabGanda = (pilihan: "tambah" | "ganti" | "batal") => {
     const g = gandaRef.current;
@@ -190,8 +208,10 @@ export function useObrolan(d: Masukan) {
         const brg = barang.get(e.barang_id)!;
         const s = brg.satuan.find((x) => x.satuan_jual_id === e.satuan_jual_id);
         const id = ID();
+        // [rev 3.13 review] "menunggu" (grey) until the entry is really in the list: one queued behind an open question of
+        // decision 279 is not entered yet (`tandai` clears it when it is)
         laporan.push({ j: "baca", id, teks: bacaanEntri(brg.kode, brg.nama, e.area, e.qty, s?.satuan ?? ""), entri: { barang_id: e.barang_id, kode: e.kode, area: e.area, qty: e.qty,
-          satuan_jual_id: e.satuan_jual_id }, ket: null });
+          satuan_jual_id: e.satuan_jual_id }, ket: "menunggu" });
         antrian.push({ pesanId, laporId: id, usulanId: null, entri: e });
       }
       for (const q of b.tanya) laporan.push({ j: "kode", id: ID(), kodeKetik: q.kodeKetik, area: q.area, qty: q.qty, kandidat: q.kandidat });
@@ -199,7 +219,7 @@ export function useObrolan(d: Masukan) {
         const id = ID();
         const kirimIni = b.belum.kirimAsisten && b.teks.length <= 300;
         laporan.push({ j: "belum", id, teks: b.teks, rak: b.rakBerlaku, pesan: b.belum.pesan ?? null, kirimAsisten: kirimIni, menunggu: kirimIni,
-          petunjuk: !kirimIni && b.belum.sebab !== "qty_salah", alasan: null, usulan: [], tanya: null });
+          petunjuk: !kirimIni && b.belum.sebab !== "qty_salah" && b.belum.sebab !== "jumlah_belum", alasan: null, usulan: [], tanya: null });
         if (kirimIni) keAsisten.push({ laporId: id, teks: b.teks });
       }
     }
@@ -242,7 +262,7 @@ export function useObrolan(d: Masukan) {
     if (!r || "salah" in r) return;
     const brg = barang.get(barangId)!;
     const s = brg.satuan.find((x) => x.satuan_jual_id === r.entri.satuan_jual_id);
-    ubahLapor(pesanId, laporId, () => ({ j: "baca", id: laporId, teks: bacaanEntri(brg.kode, brg.nama, r.entri.area, r.entri.qty, s?.satuan ?? ""), entri: r.entri, ket: null }));
+    ubahLapor(pesanId, laporId, () => ({ j: "baca", id: laporId, teks: bacaanEntri(brg.kode, brg.nama, r.entri.area, r.entri.qty, s?.satuan ?? ""), entri: r.entri, ket: "menunggu" }));
     jalankan([{ pesanId, laporId, usulanId: null, entri: r.entri }]);
   };
 
@@ -301,7 +321,7 @@ export function PertanyaanGanda({ g, jawab }: { g: Ganda; jawab: (p: "tambah" | 
   );
 }
 
-const KET: Record<string, string> = { menunggu: "menunggu pilihan", ditambah: "ditambahkan", diganti: "diganti", dibatalkan: "dibatalkan" };
+const KET: Record<string, string> = { menunggu: "menunggu", ditambah: "ditambahkan", diganti: "diganti", dibatalkan: "dibatalkan" };
 
 /** The chat panel: the messages with their read-back lines, and the box. */
 export function PanelChat({ o, area }: { o: Obrolan; area: string[] }) {
@@ -349,7 +369,7 @@ function Lapor({ p, l, o, area }: { p: PesanChat; l: LaporChat; o: Obrolan; area
   if (l.j === "rak") return <div className="rounded bg-slate-100 px-3 py-1.5 text-sm">Rak: <span className="font-semibold">{l.area}</span></div>;
   if (l.j === "baca") {
     return (
-      <div className={`rounded px-3 py-1.5 text-sm ${l.ket === "dibatalkan" ? "bg-slate-100 text-slate-500 line-through" : "bg-green-50 text-green-900"}`}>
+      <div className={`rounded px-3 py-1.5 text-sm ${l.ket === "dibatalkan" ? "bg-slate-100 text-slate-500 line-through" : l.ket === "menunggu" ? "bg-slate-100 text-slate-600" : "bg-green-50 text-green-900"}`}>
         {l.teks}{l.ket ? <span className="no-underline"> · {KET[l.ket]}</span> : null}
       </div>
     );

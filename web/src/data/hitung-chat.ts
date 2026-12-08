@@ -16,6 +16,13 @@
 //      the typed code having at least 3 such characters and at least one digit ("106 aa" finds "XY 106 AA"; "06 aa"
 //      does not); one item = read, 2 to 8 items = the device asks which (no assistant), more than 8 = unread;
 //   5. as 4, with the letter O read as zero.
+// [rev 3.13 review] (decision 277) A code may itself contain a size or a number ("HPL 4X8", "XY 731 2"), so before an
+// entry is split into code and quantity, its whole text is tried as a code: equal to an item's code, or equal to it
+// once case, spaces and marks are ignored (as step 2 but without dropping zeros, so "HPL-0012 0" is not "HPL-0120"; not
+// when the entry has an "=" or ":", which the counter put between code and quantity).
+// When it is an item's code, the counter left out the quantity, or typed two readings that both fit items; the device
+// never picks one silently. The entry is unread with "Jumlah belum ditulis untuk <kode>"
+// ("jumlah_belum"), is not sent to the assistant, and the counter writes it again with its quantity.
 // A step that finds two or more items (steps 2 and 3) leaves the entry unread ("kode_ambigu"). An entry before any
 // rack is known is unread ("rak_belum"); a quantity the reader refuses is "qty_salah" with the reader's text, and
 // is NOT sent to the assistant (it must never invent a number).
@@ -40,7 +47,7 @@ export interface PertanyaanKode {
   qty: string;
 }
 
-export type SebabBelum = "rak_belum" | "kode_tidak_dikenal" | "kode_ambigu" | "format" | "qty_salah";
+export type SebabBelum = "rak_belum" | "kode_tidak_dikenal" | "kode_ambigu" | "format" | "qty_salah" | "jumlah_belum";
 
 export interface BarisChat {
   /** the line as typed (trimmed) */
@@ -82,6 +89,8 @@ const kunciAreaTeks = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/
 
 interface ItemIndeks {
   b: BarangTautanHitung;
+  /** the code with every mark dropped, upper case (the whole-entry check) */
+  k1: string;
   /** step 2 and step 3 keys */
   k2: string;
   k3: string;
@@ -104,11 +113,22 @@ function indeks(barang: readonly BarangTautanHitung[]): ItemIndeks[] {
       akhiranO.add(nolO(sisa));
     }
     const p = plain(b.kode);
-    return { b, k2: tanpaNol(p), k3: tanpaNol(nolO(p)), akhiran, akhiranO };
+    return { b, k1: p, k2: tanpaNol(p), k3: tanpaNol(nolO(p)), akhiran, akhiranO };
   });
 }
 
 type CocokKode = { j: "ok"; b: BarangTautanHitung } | { j: "tanya"; kandidat: BarangTautanHitung[] } | { j: "ambigu" } | { j: "tidak" };
+
+/** The whole text of an entry as an item's code: equal to it, or equal once case, spaces and marks are ignored. */
+function kodeUtuh(ketik: string, idx: ItemIndeks[]): CocokKode {
+  const t = ketik.trim();
+  const p = plain(t);
+  if (p === "") return { j: "tidak" };
+  const persis = idx.filter((x) => x.b.kode === t);
+  // an "=" or ":" is the counter's own mark between code and quantity: it is not a mark of the code
+  const cocok = persis.length > 0 ? persis : /[=:]/.test(t) ? [] : idx.filter((x) => x.k1 === p);
+  return cocok.length === 1 ? { j: "ok", b: cocok[0]!.b } : cocok.length > 1 ? { j: "ambigu" } : { j: "tidak" };
+}
 
 function cocokKode(ketik: string, idx: ItemIndeks[]): CocokKode {
   const t = ketik.trim();
@@ -195,9 +215,15 @@ export function bacaPesan(teks: string, area: readonly string[], barang: readonl
     const belum = (sebab: SebabBelum, pesan?: string): void => {
       hasil.entri = [];
       hasil.tanya = [];
-      hasil.belum = { sebab, ...(pesan ? { pesan } : {}), kirimAsisten: sebab !== "qty_salah" };
+      hasil.belum = { sebab, ...(pesan ? { pesan } : {}), kirimAsisten: sebab !== "qty_salah" && sebab !== "jumlah_belum" };
     };
     for (const e of pecahEntri(sisa)) {
+      // the whole entry is itself an item's code: the quantity is missing (or two readings fit items): never pick one
+      const utuh = kodeUtuh(e.replace(/\s+/g, " "), idx);
+      if (utuh.j !== "tidak") {
+        belum("jumlah_belum", `Jumlah belum ditulis untuk ${utuh.j === "ok" ? utuh.b.kode : e.replace(/\s+/g, " ")}`);
+        break;
+      }
       const m = EKOR_QTY.exec(e);
       if (!m) {
         belum("format");

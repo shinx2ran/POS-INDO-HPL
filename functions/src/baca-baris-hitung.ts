@@ -12,7 +12,15 @@
 // cannot tell these calls from the page's own opens. With maxInstances 2 the real cap is up to 400 per link, and an
 // instance restart resets it; the IP throttle (PembatasTautan, a separate instance of it) and the 20-line cap bound
 // the cost either way. A call is counted when it reaches Claude, so a call refused earlier costs nothing.
-// Each call also writes one buka_tautan_hitung request (the check), kept like every other action's request.
+// Each call that passes the cheap checks also writes one buka_tautan_hitung request (the check), kept like every
+// other action's request. [rev 3.13 review] Nothing is written before the cheap checks: the key (empty, blank or the
+// word "kosong" = the owner left the assistant off), the link's 200-call cap and a per-link rate limit (the same
+// mechanism and numbers as tautanHitung's opens: 30 calls per 10 minutes, at most 2 at once, in this function's own
+// PembatasTautan) are all decided in memory, after the read-only CariTautan. A refused call (no key, cap, rate)
+// counts as one failure of its IP, like any refusal.
+// [rev 3.13 review] One deadline (25 s from the start of the call, `tenggatMs`) is shared by the database steps and
+// the Claude call: the SDK makes no retry (maxRetries 0), is given the time left as its request timeout, and the
+// request is aborted (AbortSignal) when the deadline passes, so a call the page has given up on stops costing money.
 //
 // The answer is a suggestion: the server drops any code not in the link's list, any area not in the link, any
 // quantity the page's own reader refuses (kontrak's bacaQty with the item's decimal rule), and takes a refusal or a
@@ -28,7 +36,7 @@ import { type CallableRequest, HttpsError } from "firebase-functions/https";
 import { logger } from "firebase-functions/logger";
 import { z } from "zod";
 import {
-  type BarangTautan, type Lingkungan, PembatasTautan, type PortalTautan, cekAsal, dalamTenggat, hashTautan, ipKlien,
+  type BarangTautan, type Jejak, type Lingkungan, PembatasTautan, type PortalTautan, cekAsal, dalamTenggat, hashTautan, ipKlien,
 } from "./tautan-hitung.ts";
 
 /** The model of decision 278. */
@@ -77,6 +85,11 @@ export class PenghitungAsisten {
     const c = this.peta.get(id);
     if (c && c.jalan > 0) c.jalan--;
   }
+  /** Gives back the count of an "ok" call that did not reach Claude (the database refused the link). */
+  kembalikan(id: string): void {
+    const c = this.peta.get(id);
+    if (c && c.dipakai > 0) c.dipakai--;
+  }
 }
 const PENGHITUNG = new PenghitungAsisten();
 /** The IP throttle of this function: its own instance, so the page's opens and sends are not counted with it. */
@@ -84,7 +97,7 @@ const PEMBATAS_ASISTEN = new PembatasTautan();
 
 /** What the function needs of the Anthropic client (the SDK's `client.messages.create`, non-streaming). */
 export interface KlienAsisten {
-  messages: { create(params: Anthropic.Messages.MessageCreateParamsNonStreaming): Promise<Pick<Anthropic.Messages.Message, "content" | "stop_reason">> };
+  messages: { create(params: Anthropic.Messages.MessageCreateParamsNonStreaming, opsi?: { signal?: AbortSignal; timeout?: number }): Promise<Pick<Anthropic.Messages.Message, "content" | "stop_reason">> };
 }
 
 export interface OpsiBacaBaris {
@@ -99,7 +112,16 @@ export interface OpsiBacaBaris {
 
 export type PermintaanBacaBaris = Pick<CallableRequest<unknown>, "data"> & { rawRequest?: { ip?: string; headers?: Record<string, unknown> } };
 
-const klienNyata = (kunciApi: string): KlienAsisten => new Anthropic({ apiKey: kunciApi, maxRetries: 1, timeout: 20_000 });
+// No retry: the call has one deadline (tanganiBacaBaris), which a retry would run past. The request's own timeout and
+// signal are given per call.
+export const klienNyata = (kunciApi: string): KlienAsisten => new Anthropic({ apiKey: kunciApi, maxRetries: 0 });
+
+/** The key is usable: not empty, not blank, and not the word "kosong" (any case), which the owner sets to leave the
+ *  assistant off (a secret cannot be empty, so the release guide asks for this word). */
+export const kunciAda = (kunciApi: string): boolean => {
+  const t = kunciApi.trim();
+  return t !== "" && t.toLowerCase() !== "kosong";
+};
 
 // ---- the request to Claude ----
 
@@ -236,9 +258,10 @@ export function periksaJawaban(teks: string | null, n: number, area: readonly st
 const tolak = (kode: string, pesan?: string): HasilBacaBaris => ({ ok: false, kode, pesan: pesan ?? PESAN_KODE[kode] ?? PESAN_ASISTEN[kode] ?? "" });
 
 /**
- * One call. `kunciApi` is the secret's value ("" or whitespace = not configured: ASISTEN_TIDAK_TERSEDIA, nothing is
- * called). Order: origin, body, IP throttle, link (CariTautan, then the database's own check), key, call counter,
- * the link's list, Claude, the answer checked.
+ * One call. `kunciApi` is the secret's value ("", whitespace or "kosong" = not configured: ASISTEN_TIDAK_TERSEDIA,
+ * nothing is called). Order: origin, body, IP throttle, link (CariTautan, read-only), key, the link's rate limit and
+ * call counter, the database's own link check (buka_tautan_hitung, the first write), the link's list, Claude, the
+ * answer checked. Everything after the body shares one deadline (`tenggatMs`, from the start of the call).
  */
 export async function tanganiBacaBaris(req: PermintaanBacaBaris, portal: PortalTautan, pepper: Buffer, kunciApi: string,
   opsi: OpsiBacaBaris = {}): Promise<HasilBacaBaris> {
@@ -246,7 +269,8 @@ export async function tanganiBacaBaris(req: PermintaanBacaBaris, portal: PortalT
   const sekarang = (opsi.sekarang ?? Date.now)();
   const pembatas = opsi.pembatas ?? PEMBATAS_ASISTEN;
   const penghitung = opsi.penghitung ?? PENGHITUNG;
-  const tenggat = opsi.tenggatMs ?? 25_000;
+  const batas = mulai + (opsi.tenggatMs ?? 25_000);
+  const sisa = () => Math.max(1, batas - Date.now());
   const ip = ipKlien(req.rawRequest);
   cekAsal(req.rawRequest?.headers?.origin, opsi.env ?? process.env, null);
   const p = MuatanBacaBaris.safeParse(req.data);
@@ -263,27 +287,28 @@ export async function tanganiBacaBaris(req: PermintaanBacaBaris, portal: PortalT
     log("SIBUK");
     throw new HttpsError("resource-exhausted", "SIBUK");
   }
+  let jalanTautan: Jejak | null = null;
   let tautanId: string | null = null;
+  let diminta = false; // Claude was asked: only then does the call stay counted against the link's cap
   try {
-    const t = await dalamTenggat(portal.cariTautan(hashTautan(pepper, d.kode), new Date(sekarang).toISOString()), tenggat);
+    const t = await dalamTenggat(portal.cariTautan(hashTautan(pepper, d.kode), new Date(sekarang).toISOString()), sisa());
     if (!t) {
       pembatas.gagalIp(ip, sekarang);
       log("TAUTAN_TIDAK_BERLAKU");
       return tolak("TAUTAN_TIDAK_BERLAKU");
     }
-    // the database decides, on every call, as it does for an open (4.9 _cek_tautan); its answer holds the areas
-    const j = await dalamTenggat(portal.ajukanAksiTautan("buka_tautan_hitung", `tautan:${t.id}`, t.toko_id, randomUUID(),
-      { versi: 1, tautan_hitung_id: t.id, perangkat_hash: hashTautan(pepper, d.perangkat) }), tenggat);
-    if (!j.ok) {
+    // the cheap checks, all in memory, before anything is written (the key, the link's rate, its call cap)
+    if (!kunciAda(kunciApi)) {
       pembatas.gagalIp(ip, sekarang);
-      log(j.kode);
-      return tolak(j.kode, j.pesan);
-    }
-    const area = ((j.data as { tautan?: { area?: unknown } } | null)?.tautan?.area ?? []) as unknown;
-    if (!Array.isArray(area) || area.some((a) => typeof a !== "string")) throw new Error("buka_tautan_hitung answered no areas");
-    if (kunciApi.trim() === "") {
       log("ASISTEN_TIDAK_TERSEDIA");
       return tolak("ASISTEN_TIDAK_TERSEDIA");
+    }
+    const perangkatHash = hashTautan(pepper, d.perangkat);
+    jalanTautan = pembatas.masukTautan(t.id, "buka", perangkatHash, sekarang);
+    if (!jalanTautan) {
+      pembatas.gagalIp(ip, sekarang);
+      log("SIBUK");
+      throw new HttpsError("resource-exhausted", "SIBUK");
     }
     const masuk = penghitung.masuk(t.id);
     if (masuk === "sibuk") {
@@ -291,15 +316,32 @@ export async function tanganiBacaBaris(req: PermintaanBacaBaris, portal: PortalT
       throw new HttpsError("resource-exhausted", "SIBUK");
     }
     if (masuk === "batas") {
+      pembatas.gagalIp(ip, sekarang);
       log("ASISTEN_BATAS");
       return tolak("ASISTEN_BATAS");
     }
     tautanId = t.id;
-    const barang = await dalamTenggat(portal.daftarBarangTautan(t.toko_id), tenggat);
+    // the database decides, on every call, as it does for an open (4.9 _cek_tautan); its answer holds the areas
+    const j = await dalamTenggat(portal.ajukanAksiTautan("buka_tautan_hitung", `tautan:${t.id}`, t.toko_id, randomUUID(),
+      { versi: 1, tautan_hitung_id: t.id, perangkat_hash: perangkatHash }), sisa());
+    if (!j.ok) {
+      pembatas.gagalIp(ip, sekarang);
+      pembatas.gagalTautan(t.id, sekarang);
+      log(j.kode);
+      return tolak(j.kode, j.pesan);
+    }
+    pembatas.berhasil(jalanTautan, "buka", sekarang);
+    const area = ((j.data as { tautan?: { area?: unknown } } | null)?.tautan?.area ?? []) as unknown;
+    if (!Array.isArray(area) || area.some((a) => typeof a !== "string")) throw new Error("buka_tautan_hitung answered no areas");
+    const barang = await dalamTenggat(portal.daftarBarangTautan(t.toko_id), sisa());
     let balasan: Pick<Anthropic.Messages.Message, "content" | "stop_reason">;
+    diminta = true;
+    const henti = new AbortController();
     try {
-      balasan = await dalamTenggat((opsi.klien ?? klienNyata)(kunciApi.trim()).messages.create(susunPermintaan(baris, area as string[], barang)), tenggat);
+      const klien = (opsi.klien ?? klienNyata)(kunciApi.trim());
+      balasan = await dalamTenggat(klien.messages.create(susunPermintaan(baris, area as string[], barang), { signal: henti.signal, timeout: sisa() }), sisa());
     } catch (e) {
+      henti.abort(); // the deadline passed or the call failed: stop the request, so it stops costing money
       // never the message (an API error may quote the request) nor the lines: the class and the status only
       logger.error("baca-baris: Claude call failed", { galat: (e as Error)?.name, status: (e as { status?: number })?.status });
       log("GALAT_SISTEM");
@@ -317,6 +359,10 @@ export async function tanganiBacaBaris(req: PermintaanBacaBaris, portal: PortalT
     throw new HttpsError("unavailable", "GALAT_SISTEM");
   } finally {
     pembatas.keluar(jalanIp);
-    if (tautanId) penghitung.keluar(tautanId);
+    pembatas.keluar(jalanTautan);
+    if (tautanId) {
+      if (!diminta) penghitung.kembalikan(tautanId); // refused or failed before Claude: not a use of the link's calls
+      penghitung.keluar(tautanId);
+    }
   }
 }

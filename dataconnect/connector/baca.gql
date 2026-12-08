@@ -580,7 +580,8 @@ query TautanOpname($toko: UUID!, $opname: UUID!)
 }
 
 # pemilik. [rev 3.13] (decision 280) The stock history of each item of one count's review since its base (the last
-# approved count's result, else the opening load): the movements by kind, the system stock and whether they add up.
+# approved count's result, else the opening load), split at the item's count time: the movements by kind up to it, the
+# system stock at the count, the movements after it, the stock now and whether they add up.
 query RiwayatStokOpname($toko: UUID!, $opname: UUID!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
@@ -589,8 +590,9 @@ query RiwayatStokOpname($toko: UUID!, $opname: UUID!)
   wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
   vRiwayatStokOpnames(where: { tokoId: { eq: $toko }, stokOpnameId: { eq: $opname } }, orderBy: [{ barangId: ASC }], limit: 5000) {
-    barangId kode nama satuanDasar dasarJenis dasarStokOpnameId dasarJudul dasarWaktu dasarQty pembelian pembalikanPembelian
-    penjualan kembaliNota penyesuaian opname lain stokSistem cocok
+    barangId kode nama satuanDasar dasarJenis dasarStokOpnameId dasarJudul dasarWaktu dasarQty waktuHitung pembelian pembalikanPembelian
+    penjualan kembaliNota penyesuaian opname lain stokSaatDihitung pembelianSesudah pembalikanPembelianSesudah penjualanSesudah
+    kembaliNotaSesudah penyesuaianSesudah opnameSesudah lainSesudah stokSistem cocok
   }
 }
 

@@ -12,8 +12,13 @@
 // are listed at module level: a screen opened again that restores the same intent shows "sibuk" until that send has
 // ended, and its "Kirim ulang" and "Periksa" cannot overlap with it. A send that ends only removes the kept copy of
 // its own key, never that of a newer intent under the same storage key.
+// [rev 3.13] (decision 281) A send keeps running after its screen is left, and its ok answer must not be lost: when an
+// ok answer arrives while the instance that sent it is no longer mounted (and the screen keeps its intents), the answer is
+// kept under the same storage key as a FINISHED result ({kunci, jawaban, tampil, selesai: true}) instead of being
+// deleted. It never comes back as a frozen intent: a screen opened later reads it with `hasilTertunda`, shows it, and
+// drops it with `buangHasilTertunda`. While the screen is mounted nothing changes (the copy is deleted at ok).
 import type { Aksi, Jawaban } from "@pos/kontrak";
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { kunciBaru } from "../data/kirim.ts";
 import { useApp } from "../konteks.tsx";
 import { useKirim } from "./kirim.ts";
@@ -37,8 +42,11 @@ export interface OpsiNiat {
 /** What is kept in sessionStorage for one intent. */
 interface Simpanan {
   kunci: string;
-  muatan: M;
+  muatan?: M;
   tampil?: unknown;
+  /** an ok answer that arrived after the screen was left: a finished result, not an intent to send again */
+  selesai?: true;
+  jawaban?: unknown;
 }
 
 /** The request keys being sent in this tab (a count each), whichever screen sent them; a screen left behind may still be resending. */
@@ -75,6 +83,10 @@ export interface PenulisNiat {
   tidakPasti: (nama: string) => boolean;
   /** the kept request of an intent, if any */
   tertahan: (nama: string) => { kunci: string; muatan: M } | null;
+  /** an ok answer that arrived after this screen was left (kept with `simpan`): its answer and display copy, or null. Read it, show it, then drop it with `buangHasilTertunda`. */
+  hasilTertunda: (nama: string) => { jawaban: unknown; tampil: unknown } | null;
+  /** drop the finished result read by `hasilTertunda` */
+  buangHasilTertunda: (nama: string) => void;
   /** the display copy given with the intent's request (also one restored after leaving the screen), if any */
   tampilnya: (nama: string) => unknown;
   /** the request to send for an intent: its key is made now, or the kept one is used; a frozen intent returns its kept payload. `tampil` is a copy to show later. */
@@ -116,13 +128,20 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
         if (!k || !k.startsWith(a)) continue;
         try {
           const x = JSON.parse(sessionStorage.getItem(k) ?? "null") as Simpanan | null;
-          if (x && typeof x.kunci === "string" && x.muatan && typeof x.muatan === "object") m.set(k.slice(a.length), { kunci: x.kunci, muatan: x.muatan, tidakPasti: true, tampil: x.tampil });
+          // a finished result (an ok answer kept after the screen was left) is not an intent: `hasilTertunda` reads it
+          if (x && !x.selesai && typeof x.kunci === "string" && x.muatan && typeof x.muatan === "object") m.set(k.slice(a.length), { kunci: x.kunci, muatan: x.muatan, tidakPasti: true, tampil: x.tampil });
         } catch { /* an unreadable entry is ignored */ }
       }
     }
     peta.current = m;
   }
   const terbang = useRef(false);
+  // whether this instance is still on screen: an ok answer that lands after it was left is kept for the next one
+  const terpasang = useRef(true);
+  useEffect(() => {
+    terpasang.current = true;
+    return () => { terpasang.current = false; };
+  }, []);
   const [sibukJaga, setSibuk] = useState(false);
   // the sends of this tab that carry one of this screen's keys (also those of a screen that was left)
   useSyncExternalStore(langgananDikirim, versiDikirimKini);
@@ -141,12 +160,14 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     } catch { /* storage full or refused: the intent is then kept in memory only */ }
   }, [kunciSimpan]);
   /** Remove the kept copy of an intent, but only if it is the copy of `kunci`: a newer intent under the same name keeps its own. */
-  const hapusSimpan = useCallback((nama: string, kunci: string | undefined) => {
+  const hapusSimpan = useCallback((nama: string, kunci: string | undefined, jagaSelesai = false) => {
     const k = kunciSimpan(nama);
     if (!k) return;
     try {
       let ada: Simpanan | null = null;
       try { ada = JSON.parse(sessionStorage.getItem(k) ?? "null") as Simpanan | null; } catch { /* an unreadable copy is not anybody's: it goes */ }
+      // the finished result of this very key, kept for a screen opened later, is not removed by the left screen's own end
+      if (jagaSelesai && ada?.selesai && ada.kunci === kunci) return;
       if (ada === null || ada.kunci === kunci) sessionStorage.removeItem(k);
     } catch { /* nothing to remove */ }
   }, [kunciSimpan]);
@@ -204,8 +225,27 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     }
     if (h.jenis === "jawaban") {
       n.tidakPasti = false;
-      // a definite answer (ok or a refusal, which wrote nothing): nothing is left to restore
-      hapusSimpan(nama, kunci);
+      if (h.jawaban.ok && simpan && !terpasang.current) {
+        // decision 281: no screen of this instance is there to show the ok answer: keep it as a finished result
+        const k = kunciSimpan(nama);
+        let kept = false;
+        if (k) {
+          try {
+            let ada: Simpanan | null = null;
+            try { ada = JSON.parse(sessionStorage.getItem(k) ?? "null") as Simpanan | null; } catch { /* unreadable: replaced */ }
+            // only while the copy under this name is still this intent's (a newer intent keeps its own)
+            if (ada === null || ada.kunci === kunci) {
+              const x: Simpanan = { kunci, tampil: n.tampil, selesai: true, jawaban: h.jawaban };
+              sessionStorage.setItem(k, JSON.stringify(x));
+              kept = true;
+            }
+          } catch { /* storage refused: the answer is then not kept (the same key still answers "Periksa") */ }
+        }
+        if (!kept) hapusSimpan(nama, kunci);
+      } else {
+        // a definite answer (ok or a refusal, which wrote nothing): nothing is left to restore
+        hapusSimpan(nama, kunci);
+      }
       // 6.3 rule 4: an `ulangan` answer is the original one and counts as ok
       return h.jawaban.ok ? { jenis: "ok", jawaban: h.jawaban } : { jenis: "tolak", jawaban: h.jawaban };
     }
@@ -214,7 +254,7 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     n.tidakPasti = true;
     segarkan();
     return h.jenis === "periksa" ? { jenis: "periksa" } : { jenis: "masuk_ulang" };
-  }, [jaga, kirim, toko, hapusSimpan]);
+  }, [jaga, kirim, toko, hapusSimpan, simpan, kunciSimpan]);
 
   const tulis = useCallback(async <T,>(nama: string, aksi: Aksi, muatan: M, tampil?: unknown): Promise<HasilTulis<T>> => {
     ambil(nama, muatan, tampil);
@@ -238,9 +278,27 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
   const selesai = useCallback((nama: string) => {
     const n = peta.current!.get(nama);
     peta.current!.delete(nama);
-    hapusSimpan(nama, n?.kunci);
+    // a left screen's own end must not erase the finished result kept for the next one
+    hapusSimpan(nama, n?.kunci, !terpasang.current);
     segarkan();
   }, [segarkan, hapusSimpan]);
+
+  const hasilTertunda = useCallback((nama: string): { jawaban: unknown; tampil: unknown } | null => {
+    const k = kunciSimpan(nama);
+    if (!k) return null;
+    try {
+      const x = JSON.parse(sessionStorage.getItem(k) ?? "null") as Simpanan | null;
+      return x && x.selesai === true && x.jawaban && typeof x.jawaban === "object" ? { jawaban: x.jawaban, tampil: x.tampil } : null;
+    } catch { return null; }
+  }, [kunciSimpan]);
+  const buangHasilTertunda = useCallback((nama: string) => {
+    const k = kunciSimpan(nama);
+    if (!k) return;
+    try {
+      const x = JSON.parse(sessionStorage.getItem(k) ?? "null") as Simpanan | null;
+      if (x?.selesai === true) sessionStorage.removeItem(k);
+    } catch { /* nothing to remove */ }
+  }, [kunciSimpan]);
 
   return {
     sibuk,
@@ -250,6 +308,7 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
       return n ? { kunci: n.kunci, muatan: n.muatan } : null;
     },
     tampilnya: (nama) => peta.current!.get(nama)?.tampil,
+    hasilTertunda, buangHasilTertunda,
     ambil, tandai, jaga, tulis, ulang: kirimNiat, periksa, selesai,
   };
 }

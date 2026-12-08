@@ -25,17 +25,26 @@ export const GRUP_FUNGSI = "pos_peran_fungsi";
 export const PERAN_ADMIN_CLOUDSQL = "cloudsqlsuperuser";
 
 /** The function secrets `firebase deploy` checks before deploying (functions/src/index.ts defineSecret):
- *  the PIN pepper (7.4) and [rev 3.10] the count-link pepper (7.6). */
-export const RAHASIA_FUNGSI = /** @type {const} */ (["PEPPER_PIN", "PEPPER_TAUTAN"]);
+ *  the PIN pepper (7.4), [rev 3.10] the count-link pepper (7.6) and [rev 3.13 review] the count assistant's API key
+ *  (decision 278: declared with defineSecret, so a missing secret fails the whole deploy; the owner creates it with
+ *  the word "kosong" to leave the assistant off). */
+export const RAHASIA_FUNGSI = /** @type {const} */ (["PEPPER_PIN", "PEPPER_TAUTAN", "ANTHROPIC_API_KEY"]);
+
+/** The secrets whose value the emulator gets as an EMPTY line, not a random one (tools/emu.mjs): the emulator must
+ *  never call Claude, so the assistant answers ASISTEN_TIDAK_TERSEDIA there. */
+export const RAHASIA_FUNGSI_KOSONG_EMU = /** @type {const} */ (["ANTHROPIC_API_KEY"]);
 
 /** The deployed callable functions the smoke test knocks on without a sign-in (functions/src/index.ts). */
-export const FUNGSI_CALLABLE = /** @type {const} */ (["aksiPos", "pinPos", "buatTautanHitung", "tautanHitung"]);
+export const FUNGSI_CALLABLE = /** @type {const} */ (["aksiPos", "pinPos", "buatTautanHitung", "tautanHitung", "bacaBarisHitung"]);
 
 /** [rev 3.10] What a callable answers the smoke test's empty call, when not the signed-in functions'
  *  UNAUTHENTICATED: the public count-link function needs no sign-in, so an empty body is its zod refusal
- *  (MUATAN_TIDAK_VALID), which it gives only after reading its secret and the project (7.6). */
+ *  (MUATAN_TIDAK_VALID), which it gives only after reading its secret and the project (7.6). The count assistant
+ *  (bacaBarisHitung, [rev 3.13 review]) is public the same way and refuses an empty body with the same code, before
+ *  it reads any key or touches the database. */
 export const ASAP_HARAP = /** @type {Record<string, { http: number, status: string, pesan?: string }>} */ ({
   tautanHitung: { http: 400, status: "INVALID_ARGUMENT", pesan: "MUATAN_TIDAK_VALID" },
+  bacaBarisHitung: { http: 400, status: "INVALID_ARGUMENT", pesan: "MUATAN_TIDAK_VALID" },
 });
 
 /** What `firebase deploy` deploys in step 3 (spec 1.5, rev 3.8 adds hosting for the cashier app). */

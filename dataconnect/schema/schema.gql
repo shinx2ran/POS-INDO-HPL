@@ -1276,7 +1276,8 @@ type VTautanHitung @view(sql: """
 }
 
 # VRiwayatStokOpname [rev 3.13] (decision 280): per item of a count's review, the stock history since the item's base,
-# so the owner sees how the system stock came about. Quantities only (no cost), base units, numeric(14,3) text.
+# split at the item's count time, so the owner sees how the system stock at the count came about and what moved
+# after it. Quantities only (no cost), base units, numeric(14,3) text.
 # Items: those with any count row of the count (effective, replaced or of a withdrawn link: a superset of the review's
 # items; the screen joins on barangId), its hasil_opname rows (an approved count), and on a full stock count every item
 # of the store with stock <> 0 (as VTinjauOpname). Only items of the count's own store (b.toko_id = o.toko_id).
@@ -1285,11 +1286,21 @@ type VTautanHitung @view(sql: """
 #             a row for the item; qty = its qty_hitung, waktu = its waktu_acuan. An approved 'awal' count is never a
 #             base: it writes no movement, the opening load made from it does. Else 'saldo_awal': Σ of the item's
 #             saldo_awal movements (the opening load, every batch), waktu = the latest of them. Else 'kosong' (0, NULL).
+#   waktu_hitung  the item's count time, the instant its system stock is compared at: the latest typed time of its
+#             effective rows (_baris_hitung_berlaku), exactly as VTinjauOpname's waktu_acuan; else (no effective row:
+#             a 'tidak_dihitung_nol' row, or a link withdrawn after the approval) its hasil_opname.waktu_acuan in this
+#             count; else the approval's instant (the 'disetujui' event) if approved; else NULL: not counted and not
+#             approved, so the database would compare at the approval, which has not happened: the split is "now"
+#             (every movement before it, none after).
+#   own       this count's own movements: those of the item's hasil_opname row in this count (its posted difference).
+#             setujui_opname reads _stok_pada(waktu_acuan) before it writes them, so they are always "after", even a
+#             'tidak_dihitung_nol' row's, which is written at its waktu_acuan.
 #   groups    Σ mutasi_stok.qty of the item's movements since the base, by jenis: pembelian ('pembelian'),
 #             pembalikan_pembelian ('balik_pembelian'), penjualan ('penjualan', also a Koreksi's replacement lines),
 #             kembali_nota ('koreksi', 'pembatalan', and 'retur_jual' reserved), penyesuaian ('penyesuaian'), opname
-#             ('opname': this count's own result once approved), lain (every other jenis: 'pindah_lapisan',
-#             a later 'saldo_awal', 'retur_beli' reserved).
+#             ('opname'), lain (every other jenis: 'pindah_lapisan', a later 'saldo_awal', 'retur_beli' reserved).
+#             The plain columns are the part up to the count time (waktu <= waktu_hitung, not own); the *_sesudah
+#             columns the part after it (waktu > waktu_hitung, or own).
 #   "since"   base 'opname': movements with waktu > the base's waktu_acuan, without the base count's own movements
 #             (hasil_opname_id = the base row). setujui_opname compares with _stok_pada(item, waktu_acuan) = Σ qty with
 #             waktu <= waktu_acuan, then posts selisih at the approval's instant (> waktu_acuan, or = it for a
@@ -1297,35 +1308,56 @@ type VTautanHitung @view(sql: """
 #             movements are already inside the base: counting them again would double them; every movement after
 #             waktu_acuan, those between the count and its approval included, is new. Base 'saldo_awal' or 'kosong':
 #             every movement that is not saldo_awal, whatever its time (a sale may precede the load: 4.7 settles it).
+#   stok_saat_dihitung  Σ qty of the item's movements with waktu <= waktu_hitung, without the own ones (= _stok_pada at
+#             the count time, spelled out: VTinjauOpname.qty_sistem_saat_itu for a counted item); with waktu_hitung
+#             NULL, of every movement.
 #   stok_sistem  Σ qty of every movement of the item (the stock now, as VTinjauOpname.stok_sekarang).
-#   cocok     dasar_qty + Σ groups = stok_sistem. Never forced: false shows, for example, a movement written after the
-#             base's approval with waktu <= its waktu_acuan (a request that took the store lock late), which belongs
-#             to no group. The screen shows it as an error.
-# [Builder decision] A view, not a function: it calls no function at all, so nothing is added to the writer's
-# allowlist (0980) or to the function list (0990).
+#   cocok     dasar_qty + Σ groups = stok_saat_dihitung AND stok_saat_dihitung + Σ *_sesudah = stok_sistem. Never
+#             forced: false shows, for example, a movement written after the base's approval with waktu <= its
+#             waktu_acuan (a request that took the store lock late), which belongs to no group, or an opening-load
+#             batch dated after the count time. The screen shows it as an error.
+# [Builder decision] A view, not a function. The only function it calls is _baris_hitung_berlaku (once per count, in
+# the items LATERAL), already on the writer's allowlist (0980, 0990) for VTinjauOpname: nothing is added there.
 type VRiwayatStokOpname @view(sql: """
   SELECT o.toko_id, o.id AS stok_opname_id, b.id AS barang_id, b.kode, b.nama, b.satuan_dasar,
          CASE WHEN h.id IS NOT NULL THEN 'opname' WHEN sa.qty IS NOT NULL THEN 'saldo_awal' ELSE 'kosong' END AS dasar_jenis,
          h.stok_opname_id AS dasar_stok_opname_id, h.judul AS dasar_judul,
          CASE WHEN h.id IS NOT NULL THEN h.waktu_acuan ELSE sa.waktu END AS dasar_waktu,
-         d.qty::numeric(14,3)::text AS dasar_qty,
+         d.qty::numeric(14,3)::text AS dasar_qty, a.waktu AS waktu_hitung,
          g.pembelian::numeric(14,3)::text AS pembelian, g.pembalikan_pembelian::numeric(14,3)::text AS pembalikan_pembelian,
          g.penjualan::numeric(14,3)::text AS penjualan, g.kembali_nota::numeric(14,3)::text AS kembali_nota,
          g.penyesuaian::numeric(14,3)::text AS penyesuaian, g.opname::numeric(14,3)::text AS opname,
-         g.lain::numeric(14,3)::text AS lain, st.stok::numeric(14,3)::text AS stok_sistem,
-         (d.qty + g.pembelian + g.pembalikan_pembelian + g.penjualan + g.kembali_nota + g.penyesuaian + g.opname + g.lain
-            = st.stok) AS cocok
+         g.lain::numeric(14,3)::text AS lain, st.saat::numeric(14,3)::text AS stok_saat_dihitung,
+         g.pembelian_sesudah::numeric(14,3)::text AS pembelian_sesudah,
+         g.pembalikan_pembelian_sesudah::numeric(14,3)::text AS pembalikan_pembelian_sesudah,
+         g.penjualan_sesudah::numeric(14,3)::text AS penjualan_sesudah, g.kembali_nota_sesudah::numeric(14,3)::text AS kembali_nota_sesudah,
+         g.penyesuaian_sesudah::numeric(14,3)::text AS penyesuaian_sesudah, g.opname_sesudah::numeric(14,3)::text AS opname_sesudah,
+         g.lain_sesudah::numeric(14,3)::text AS lain_sesudah, st.stok::numeric(14,3)::text AS stok_sistem,
+         (d.qty + g.pembelian + g.pembalikan_pembelian + g.penjualan + g.kembali_nota + g.penyesuaian + g.opname + g.lain = st.saat
+          AND st.saat + g.pembelian_sesudah + g.pembalikan_pembelian_sesudah + g.penjualan_sesudah + g.kembali_nota_sesudah
+              + g.penyesuaian_sesudah + g.opname_sesudah + g.lain_sesudah = st.stok) AS cocok
     FROM stok_opname o
     CROSS JOIN LATERAL (
-      SELECT r.barang_id FROM baris_hitung r WHERE r.stok_opname_id = o.id
-      UNION
-      SELECT x.barang_id FROM hasil_opname x WHERE x.stok_opname_id = o.id
-      UNION
-      SELECT b2.id FROM barang b2
-       WHERE o.lengkap AND o.jenis = 'stok' AND b2.toko_id = o.toko_id
-         AND (SELECT coalesce(sum(m.qty), 0) FROM mutasi_stok m WHERE m.barang_id = b2.id) <> 0
+      SELECT u.barang_id, max(u.acuan) AS acuan
+        FROM (
+          SELECT r.barang_id, r.diketik_pada AS acuan FROM _baris_hitung_berlaku(o.id) r
+          UNION ALL
+          SELECT r.barang_id, NULL FROM baris_hitung r WHERE r.stok_opname_id = o.id
+          UNION ALL
+          SELECT x.barang_id, NULL FROM hasil_opname x WHERE x.stok_opname_id = o.id
+          UNION ALL
+          SELECT b2.id, NULL FROM barang b2
+           WHERE o.lengkap AND o.jenis = 'stok' AND b2.toko_id = o.toko_id
+             AND (SELECT coalesce(sum(m.qty), 0) FROM mutasi_stok m WHERE m.barang_id = b2.id) <> 0
+        ) u
+       GROUP BY u.barang_id
     ) i
     JOIN barang b ON b.id = i.barang_id AND b.toko_id = o.toko_id
+    LEFT JOIN hasil_opname hs ON hs.stok_opname_id = o.id AND hs.barang_id = b.id
+    CROSS JOIN LATERAL (
+      SELECT coalesce(i.acuan, hs.waktu_acuan,
+                      (SELECT max(k.waktu) FROM kejadian_opname k WHERE k.stok_opname_id = o.id AND k.jenis = 'disetujui')) AS waktu
+    ) a
     LEFT JOIN LATERAL (
       SELECT x.id, x.stok_opname_id, x.qty_hitung, x.waktu_acuan, o2.judul
         FROM hasil_opname x JOIN stok_opname o2 ON o2.id = x.stok_opname_id
@@ -1340,25 +1372,44 @@ type VRiwayatStokOpname @view(sql: """
     ) sa
     CROSS JOIN LATERAL (SELECT coalesce(h.qty_hitung, sa.qty, 0) AS qty) d
     CROSS JOIN LATERAL (
-      SELECT coalesce(sum(m.qty) FILTER (WHERE m.jenis = 'pembelian'), 0) AS pembelian,
-             coalesce(sum(m.qty) FILTER (WHERE m.jenis = 'balik_pembelian'), 0) AS pembalikan_pembelian,
-             coalesce(sum(m.qty) FILTER (WHERE m.jenis = 'penjualan'), 0) AS penjualan,
-             coalesce(sum(m.qty) FILTER (WHERE m.jenis IN ('koreksi', 'pembatalan', 'retur_jual')), 0) AS kembali_nota,
-             coalesce(sum(m.qty) FILTER (WHERE m.jenis = 'penyesuaian'), 0) AS penyesuaian,
-             coalesce(sum(m.qty) FILTER (WHERE m.jenis = 'opname'), 0) AS opname,
-             coalesce(sum(m.qty) FILTER (WHERE m.jenis NOT IN ('pembelian', 'balik_pembelian', 'penjualan', 'koreksi', 'pembatalan',
-                                                               'retur_jual', 'penyesuaian', 'opname')), 0) AS lain
+      SELECT coalesce(sum(m.qty) FILTER (WHERE NOT z.sesudah AND z.kel = 'pembelian'), 0) AS pembelian,
+             coalesce(sum(m.qty) FILTER (WHERE NOT z.sesudah AND z.kel = 'pembalikan_pembelian'), 0) AS pembalikan_pembelian,
+             coalesce(sum(m.qty) FILTER (WHERE NOT z.sesudah AND z.kel = 'penjualan'), 0) AS penjualan,
+             coalesce(sum(m.qty) FILTER (WHERE NOT z.sesudah AND z.kel = 'kembali_nota'), 0) AS kembali_nota,
+             coalesce(sum(m.qty) FILTER (WHERE NOT z.sesudah AND z.kel = 'penyesuaian'), 0) AS penyesuaian,
+             coalesce(sum(m.qty) FILTER (WHERE NOT z.sesudah AND z.kel = 'opname'), 0) AS opname,
+             coalesce(sum(m.qty) FILTER (WHERE NOT z.sesudah AND z.kel = 'lain'), 0) AS lain,
+             coalesce(sum(m.qty) FILTER (WHERE z.sesudah AND z.kel = 'pembelian'), 0) AS pembelian_sesudah,
+             coalesce(sum(m.qty) FILTER (WHERE z.sesudah AND z.kel = 'pembalikan_pembelian'), 0) AS pembalikan_pembelian_sesudah,
+             coalesce(sum(m.qty) FILTER (WHERE z.sesudah AND z.kel = 'penjualan'), 0) AS penjualan_sesudah,
+             coalesce(sum(m.qty) FILTER (WHERE z.sesudah AND z.kel = 'kembali_nota'), 0) AS kembali_nota_sesudah,
+             coalesce(sum(m.qty) FILTER (WHERE z.sesudah AND z.kel = 'penyesuaian'), 0) AS penyesuaian_sesudah,
+             coalesce(sum(m.qty) FILTER (WHERE z.sesudah AND z.kel = 'opname'), 0) AS opname_sesudah,
+             coalesce(sum(m.qty) FILTER (WHERE z.sesudah AND z.kel = 'lain'), 0) AS lain_sesudah
         FROM mutasi_stok m
+        CROSS JOIN LATERAL (
+          SELECT CASE WHEN m.jenis = 'pembelian' THEN 'pembelian' WHEN m.jenis = 'balik_pembelian' THEN 'pembalikan_pembelian'
+                      WHEN m.jenis = 'penjualan' THEN 'penjualan' WHEN m.jenis IN ('koreksi', 'pembatalan', 'retur_jual') THEN 'kembali_nota'
+                      WHEN m.jenis = 'penyesuaian' THEN 'penyesuaian' WHEN m.jenis = 'opname' THEN 'opname' ELSE 'lain' END AS kel,
+                 (coalesce(m.hasil_opname_id = hs.id, false) OR coalesce(m.waktu > a.waktu, false)) AS sesudah
+        ) z
        WHERE m.barang_id = b.id
          AND CASE WHEN h.id IS NOT NULL THEN m.waktu > h.waktu_acuan AND m.hasil_opname_id IS DISTINCT FROM h.id
                   ELSE m.jenis <> 'saldo_awal' END
     ) g
-    CROSS JOIN LATERAL (SELECT coalesce(sum(m.qty), 0) AS stok FROM mutasi_stok m WHERE m.barang_id = b.id) st
+    CROSS JOIN LATERAL (
+      SELECT coalesce(sum(m.qty), 0) AS stok,
+             coalesce(sum(m.qty) FILTER (WHERE NOT (coalesce(m.hasil_opname_id = hs.id, false) OR coalesce(m.waktu > a.waktu, false))), 0)
+               AS saat
+        FROM mutasi_stok m WHERE m.barang_id = b.id
+    ) st
 """) {
   tokoId: UUID  stokOpnameId: UUID  barangId: UUID  kode: String  nama: String  satuanDasar: String  dasarJenis: String
-  dasarStokOpnameId: UUID  dasarJudul: String  dasarWaktu: Timestamp  dasarQty: String  pembelian: String
+  dasarStokOpnameId: UUID  dasarJudul: String  dasarWaktu: Timestamp  dasarQty: String  waktuHitung: Timestamp  pembelian: String
   pembalikanPembelian: String  penjualan: String  kembaliNota: String  penyesuaian: String  opname: String  lain: String
-  stokSistem: String  cocok: Boolean
+  stokSaatDihitung: String  pembelianSesudah: String  pembalikanPembelianSesudah: String  penjualanSesudah: String
+  kembaliNotaSesudah: String  penyesuaianSesudah: String  opnameSesudah: String  lainSesudah: String  stokSistem: String
+  cocok: Boolean
 }
 
 # ---------------------------------------------------------------------------------------------------------

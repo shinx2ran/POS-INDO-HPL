@@ -1119,7 +1119,8 @@ describe("re-check fixes", () => {
     expect(simpanan()).toHaveLength(1);
     cleanup();                                                         // the cashier leaves the screen; the loop is still waiting
     await siap("", "/stok/penyesuaian", a);
-    await screen.findByText(/Pengiriman belum pasti/);
+    await screen.findByText(/Permintaan sebelumnya masih dikirim\. Tunggu sebentar\./);   // decision 281: busy says so
+    expect(screen.queryByText(/Pengiriman belum pasti/)).toBeNull();
     expect(nonaktif(screen.getByRole("button", { name: "Kirim ulang" }))).toBe(true);
     expect(nonaktif(screen.getByRole("button", { name: "Periksa" }))).toBe(true);
     expect(screen.queryByRole("button", { name: "Batalkan permintaan ini" })).toBeNull();
@@ -1128,6 +1129,8 @@ describe("re-check fixes", () => {
     await waitFor(() => expect(n).toBe(2));
     await waitFor(async () => expect(await stok(a, "HPL-0001")).toBe(42));
     await waitFor(() => expect(nonaktif(screen.getByRole("button", { name: "Kirim ulang" }))).toBe(false));
+    expect(screen.getByText(/Pengiriman belum pasti/)).toBeTruthy();                // the busy line is gone
+    expect(screen.queryByText(/masih dikirim/)).toBeNull();
     expect(nonaktif(screen.getByRole("button", { name: "Periksa" }))).toBe(false);
     await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
     const hasil = await screen.findByRole("region", { name: "Hasil penyesuaian" });
@@ -1201,5 +1204,104 @@ describe("re-check fixes", () => {
     await screen.findByText(/Penyesuaian yang ditolak/);
     await u.type(screen.getByLabelText("Alasan penyesuaian"), "x");
     expect(screen.queryByText(/Penyesuaian yang ditolak/)).toBeNull();
+  });
+});
+
+// decision 281: no endless send; busy says so; an ok that lands while the screen is closed is shown on return
+describe("a send that outlives its screen (decision 281)", () => {
+  const simpanan = () => Object.keys(sessionStorage).filter((k) => k.startsWith("niat:"));
+
+  it("a send that never settles ends after the time limits: the restored screen says it is still being sent, then offers Kirim ulang, which makes the adjustment once", async () => {
+    pengaturanKirim.opsi = { jeda: [0, 0, 0], acak: () => 0, batasTry: 150 };
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    const asli = a.aksiSekali.bind(a);
+    let n = 0;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak !== "sesuaikan_stok") return asli(ak, toko, kunci, muatan);
+      if (++n <= 4) return new Promise(() => {});                        // the first send: no answer, no error
+      return asli(ak, toko, kunci, muatan);
+    });
+    await pilihBarang(u, "HPL-0001");
+    await isi(u, { qty: "2" });
+    await mintaDanSetujui(u);
+    await waitFor(() => expect(n).toBe(1));
+    cleanup();                                                           // the cashier leaves; the old loop is still waiting
+    await siap("", "/stok/penyesuaian", a);
+    await screen.findByText("Permintaan sebelumnya masih dikirim. Tunggu sebentar.");
+    expect(screen.queryByText(/Pengiriman belum pasti/)).toBeNull();
+    expect(nonaktif(screen.getByRole("button", { name: "Kirim ulang" }))).toBe(true);
+    expect(nonaktif(screen.getByRole("button", { name: "Periksa" }))).toBe(true);
+    // leaving and returning while it is busy: the same
+    cleanup();
+    await siap("", "/stok/penyesuaian", a);
+    await screen.findByText("Permintaan sebelumnya masih dikirim. Tunggu sebentar.");
+    // the tries are given up one after the other: four of them, then the outcome is unknown, not busy
+    await waitFor(() => expect(screen.queryByText(/masih dikirim/)).toBeNull(), { timeout: 3000 });
+    expect(n).toBe(4);
+    expect(screen.getByText(/Pengiriman belum pasti/).textContent).toMatch(/tidak ada koneksi atau jawaban tidak sampai/);
+    expect(nonaktif(screen.getByRole("button", { name: "Kirim ulang" }))).toBe(false);
+    expect(nonaktif(screen.getByRole("button", { name: "Periksa" }))).toBe(false);
+    expect(await stok(a, "HPL-0001")).toBe(40);
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    const hasil = await screen.findByRole("region", { name: "Hasil penyesuaian" });
+    expect(hasil.textContent).toMatch(/\(HPL-0001\), tambah 2 lembar/);
+    expect(await stok(a, "HPL-0001")).toBe(42);
+    expect(new Set(aksiLog(a, "sesuaikan_stok").map((x) => x.kunci)).size).toBe(1);
+    expect(simpanan()).toEqual([]);
+  }, 30_000);
+
+  it("an ok that lands while the screen is closed is kept with the request and shown as the result when the screen is opened again, once", async () => {
+    const G = tunda<void>();
+    let t = 0;
+    pengaturanKirim.opsi = { jeda: [0, 0, 0], acak: () => 0, tidur: async () => { if (t++ === 0) await G.p; } };
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    const asli = a.aksiSekali.bind(a);
+    let n = 0;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak !== "sesuaikan_stok") return asli(ak, toko, kunci, muatan);
+      if (++n === 1) throw new GalatTransport("Failed to fetch");       // the first try is lost; the loop waits (G)
+      return asli(ak, toko, kunci, muatan);
+    });
+    await pilihBarang(u, "HPL-0001");
+    await isi(u, { qty: "2" });
+    await mintaDanSetujui(u);
+    await waitFor(() => expect(n).toBe(1));
+    cleanup();                                                           // the cashier is elsewhere
+    G.r();                                                               // the resend goes out and the stock moves
+    await waitFor(async () => expect(await stok(a, "HPL-0001")).toBe(42));
+    await waitFor(() => {
+      const k = simpanan();
+      expect(k).toHaveLength(1);
+      expect(JSON.parse(sessionStorage.getItem(k[0]!)!)).toMatchObject({ selesai: true, tampil: { kode: "HPL-0001", arah: "tambah", qty: "2" }, jawaban: { ok: true } });
+    });
+    await siap("", "/stok/penyesuaian", a);
+    const hasil = await screen.findByRole("region", { name: "Hasil penyesuaian" });
+    expect(hasil.textContent).toMatch(/Penyesuaian tercatat: .*\(HPL-0001\), tambah 2 lembar/);
+    expect(screen.queryByText(/belum pasti/)).toBeNull();
+    expect(screen.queryByText(/masih dikirim/)).toBeNull();
+    expect(simpanan()).toEqual([]);                                      // dropped once shown
+    expect(await stok(a, "HPL-0001")).toBe(42);                          // nothing was sent again
+    expect(new Set(aksiLog(a, "sesuaikan_stok").map((x) => x.kunci)).size).toBe(1);
+    expect(n).toBe(2);
+    // a new adjustment is possible, and coming back later shows a clean form
+    await u.click(screen.getByRole("button", { name: "Penyesuaian baru" }));
+    await screen.findByRole("textbox", { name: "Cari barang" });
+    cleanup();
+    await siap("", "/stok/penyesuaian", a);
+    await screen.findByRole("textbox", { name: "Cari barang" });
+    expect(screen.queryByRole("region", { name: "Hasil penyesuaian" })).toBeNull();
+  }, 30_000);
+
+  it("with the screen open an ok is shown at once and nothing is kept", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    await pilihBarang(u, "HPL-0001");
+    await isi(u, { qty: "2" });
+    await mintaDanSetujui(u);
+    await screen.findByRole("region", { name: "Hasil penyesuaian" });
+    expect(simpanan()).toEqual([]);
+    expect(await stok(a, "HPL-0001")).toBe(42);
   });
 });

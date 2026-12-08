@@ -63,7 +63,7 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${
 
 *You should see:* `github-deploy may list secrets`.
 
-**Block 4. The two function secrets: the PIN secret and the count-link secret.** [rev 3.10] For each, Google makes a random secret, keeps it in Jakarta, and lets only `pos-fungsi` read it. Nobody sees them; they are not printed. Running the block again keeps a secret that already exists.
+**Block 4. The function secrets: the PIN secret, the count-link secret and (block 4b) the assistant's key.** [rev 3.10] For each of the first two, Google makes a random secret, keeps it in Jakarta, and lets only `pos-fungsi` read it. Nobody sees them; they are not printed. Running the block again keeps a secret that already exists.
 
 ```bash
 for SECRET in PEPPER_PIN PEPPER_TAUTAN; do
@@ -82,6 +82,24 @@ done
 If you ran Block 4 before (with `PEPPER_PIN` only), run it once more: it adds `PEPPER_TAUTAN` and keeps `PEPPER_PIN`.
 **Never delete or replace PEPPER_PIN** once people have set their PINs: every PIN would stop working and everyone would have to set a new one. Replacing `PEPPER_TAUTAN` only kills the count links made before (each lives one day at most).
 
+**Block 4b. The count assistant's key.** [rev 3.13 review] The count assistant (decisions 277 and 278) reads its key from a third secret, `ANTHROPIC_API_KEY`. The function names it, so **the release stops for every function if this secret does not exist**, even when you do not want the assistant. Create it either with your Anthropic API key from the Claude Console (console.anthropic.com), or with the word `kosong` to leave the assistant off (the count page then simply says "belum terbaca" for lines it cannot read itself; no call is made). You can change it later by adding a new version. Run it in Cloud Shell: it asks you to paste the key, or type `kosong`, and shows nothing while you type.
+
+```bash
+SECRET=ANTHROPIC_API_KEY
+if gcloud secrets describe "$SECRET" --project="$PROJECT_ID" >/dev/null 2>&1; then
+  echo "$SECRET already exists: kept as it is"
+else
+  read -r -s -p "Paste your Anthropic API key, or type kosong, then press Enter: " VALUE; echo
+  printf '%s' "$VALUE" | gcloud secrets create "$SECRET" --project="$PROJECT_ID" \
+    --replication-policy=user-managed --locations=asia-southeast2 --data-file=- && echo "$SECRET created"
+  unset VALUE
+fi
+gcloud secrets add-iam-policy-binding "$SECRET" --project="$PROJECT_ID" --member="serviceAccount:${FUNGSI}" \
+  --role=roles/secretmanager.secretAccessor --condition=None --format=none && echo "pos-fungsi may read $SECRET"
+```
+
+*You should see:* `ANTHROPIC_API_KEY created` (or `already exists`), then `pos-fungsi may read ANTHROPIC_API_KEY`. Do not send me the key; I never need it. To switch the assistant on or off later, add a new version (`printf '%s' kosong | gcloud secrets versions add ANTHROPIC_API_KEY --data-file=- --project="$PROJECT_ID"`, or the real key instead of `kosong`); it takes effect the next time the function starts.
+
 5. Send me one line: `Release setup done: <PROJECT_ID>`. Then do Part 1 again for the other project.
 
 What these blocks give, and why (for the record):
@@ -90,9 +108,9 @@ What these blocks give, and why (for the record):
 |---|---|---|
 | `pos-fungsi` (new) | `roles/cloudsql.client`, `roles/cloudsql.instanceUser` | The route C function logs in to the database with its Google identity, no password |
 | `pos-fungsi` | `roles/firebasedataconnect.dataAdmin` | The PIN function calls the app's database service |
-| `pos-fungsi` | `roles/secretmanager.secretAccessor` on `PEPPER_PIN` and `PEPPER_TAUTAN` only | The PIN function reads the PIN secret, the count-link functions the count-link secret; nobody else can |
+| `pos-fungsi` | `roles/secretmanager.secretAccessor` on `PEPPER_PIN`, `PEPPER_TAUTAN` and `ANTHROPIC_API_KEY` only | The PIN function reads the PIN secret, the count-link functions the count-link secret, the count assistant its key; nobody else can |
 | build account `<number>-compute@developer.gserviceaccount.com` | `roles/cloudbuild.builds.builder` | Google builds the functions with it; your organization's rules no longer give it this role automatically |
-| `github-deploy` | `roles/secretmanager.viewer` | The deploy checks that both secrets exist before it deploys; this role cannot read a secret's value |
+| `github-deploy` | `roles/secretmanager.viewer` | The deploy checks that the three secrets exist before it deploys; this role cannot read a secret's value |
 
 The release checks all of this in its first step ("prasyarat") and stops with a list if anything is missing.
 

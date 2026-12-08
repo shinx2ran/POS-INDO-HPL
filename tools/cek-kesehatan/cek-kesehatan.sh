@@ -79,7 +79,7 @@ MUST_NOT=(
   "iam.serviceAccountKeys.create|could make password files"
   "serviceusage.services.enable|could switch services on (owner does that in B6/C4)"
   "firebase.clients.create|could register apps (owner does that in A5)"
-  "secretmanager.versions.access|could read the PIN and link peppers"
+  "secretmanager.versions.access|could read the PIN and link peppers and the assistant key"
 )
 
 # The permission each read of this check needs ("check|permission"); tested so a refused read is explained.
@@ -123,9 +123,9 @@ DEPLOY_PREFLIGHT=(
 # (lib/deploy/functions/validate.js getSecretVersion) and each secret's access list
 # (lib/deploy/functions/ensure.js -> secretManager.checkServiceAgentRole -> getIamPolicy); no B8 role holds these.
 PIPELINE_LATER=(
-  "secretmanager.versions.get|firebase deploy checks each function secret (PEPPER_TAUTAN, PIN pepper) exists|owner grants roles/secretmanager.viewer to github-deploy (B8a/C6a)"
+  "secretmanager.versions.get|firebase deploy checks each function secret (PEPPER_PIN, PEPPER_TAUTAN, ANTHROPIC_API_KEY) exists|owner grants roles/secretmanager.viewer to github-deploy (B8a/C6a)"
   "secretmanager.secrets.get|firebase deploy reads each function secret|owner grants roles/secretmanager.viewer to github-deploy (B8a/C6a)"
-  "secretmanager.secrets.getIamPolicy|firebase deploy reads each secret's access list|owner grants roles/secretmanager.viewer to github-deploy, and pre-grants roles/secretmanager.secretAccessor on each pepper to pos-fungsi (B8a/C6a)"
+  "secretmanager.secrets.getIamPolicy|firebase deploy reads each secret's access list|owner grants roles/secretmanager.viewer to github-deploy, and pre-grants roles/secretmanager.secretAccessor on each function secret to pos-fungsi (B8a/C6a)"
   "cloudsql.instances.login|terapkan-sql --cloud logs in to the database with IAM (spec 1.5)|tell the agent: expected in roles/cloudsql.admin"
   "cloudbuild.builds.get|follow the functions build|tell the agent"
 )

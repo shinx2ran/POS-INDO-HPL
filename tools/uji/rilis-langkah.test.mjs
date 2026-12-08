@@ -12,6 +12,7 @@ import {
   argsMigrasi,
   asapCallable,
   asapHosting,
+  FUNGSI_CALLABLE,
   idProyek,
   isiEnvFungsi,
   nama,
@@ -138,6 +139,8 @@ describe("prasyarat: the owner's one-time grants", () => {
       g("^secrets get-iam-policy PEPPER_PIN", { keluar: rahasiaBoleh }),
       g("^secrets describe PEPPER_TAUTAN", { keluar: "projects/1/secrets/PEPPER_TAUTAN\n" }),
       g("^secrets get-iam-policy PEPPER_TAUTAN", { keluar: rahasiaBoleh }),
+      g("^secrets describe ANTHROPIC_API_KEY", { keluar: "projects/1/secrets/ANTHROPIC_API_KEY\n" }),
+      g("^secrets get-iam-policy ANTHROPIC_API_KEY", { keluar: rahasiaBoleh }),
       g("^projects get-iam-policy indo-hpl-pos-latihan", { keluar: kebijakanLengkap }),
     ]);
     assert.equal(h.status, 0, h.semua);
@@ -150,12 +153,14 @@ describe("prasyarat: the owner's one-time grants", () => {
       g("^iam service-accounts describe", { status: 1, galat: "NOT_FOUND" }),
       g("^secrets describe PEPPER_PIN", { status: 1, galat: "PERMISSION_DENIED" }),
       g("^secrets describe PEPPER_TAUTAN", { status: 1, galat: "NOT_FOUND" }),
+      g("^secrets describe ANTHROPIC_API_KEY", { status: 1, galat: "NOT_FOUND" }),
       g("^projects get-iam-policy", { keluar: JSON.stringify({ bindings: [] }) }),
     ]);
     assert.equal(h.status, 1);
     assert.match(h.galat, /pos-fungsi@indo-hpl-pos-latihan\.iam\.gserviceaccount\.com does not exist .*block 1/);
     assert.match(h.galat, /secret PEPPER_PIN does not exist, or github-deploy cannot see it/);
     assert.match(h.galat, /secret PEPPER_TAUTAN does not exist, or github-deploy cannot see it/);
+    assert.match(h.galat, /secret ANTHROPIC_API_KEY does not exist, or github-deploy cannot see it/);
     assert.match(h.galat, /lacks roles\/cloudsql\.client/);
     assert.match(h.galat, /lacks roles\/cloudbuild\.builds\.builder .*block 2/);
   });
@@ -168,11 +173,29 @@ describe("prasyarat: the owner's one-time grants", () => {
       g("^secrets get-iam-policy PEPPER_PIN", { keluar: "{}" }),
       g("^secrets describe PEPPER_TAUTAN", { keluar: "x\n" }),
       g("^secrets get-iam-policy PEPPER_TAUTAN", { keluar: rahasiaBoleh }),
+      g("^secrets describe ANTHROPIC_API_KEY", { keluar: "x\n" }),
+      g("^secrets get-iam-policy ANTHROPIC_API_KEY", { keluar: rahasiaBoleh }),
       g("^projects get-iam-policy", { keluar: kebijakanLengkap }),
     ]);
     assert.equal(h.status, 1);
     assert.match(h.galat, /may not read secret PEPPER_PIN .*block 4/);
-    assert.doesNotMatch(h.galat, /PEPPER_TAUTAN/);
+    assert.doesNotMatch(h.galat, /PEPPER_TAUTAN|ANTHROPIC_API_KEY/);
+  });
+
+  it("[rev 3.13 review] the count assistant's key must exist too: without it `firebase deploy` would fail for every function", () => {
+    const h = langkah(["prasyarat", "--lingkungan", "latihan"], [
+      NOMOR,
+      g("^iam service-accounts describe", { keluar: "x\n" }),
+      g("^secrets describe PEPPER_PIN", { keluar: "x\n" }),
+      g("^secrets get-iam-policy PEPPER_PIN", { keluar: rahasiaBoleh }),
+      g("^secrets describe PEPPER_TAUTAN", { keluar: "x\n" }),
+      g("^secrets get-iam-policy PEPPER_TAUTAN", { keluar: rahasiaBoleh }),
+      g("^secrets describe ANTHROPIC_API_KEY", { status: 1, galat: "NOT_FOUND" }),
+      g("^projects get-iam-policy", { keluar: kebijakanLengkap }),
+    ]);
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /secret ANTHROPIC_API_KEY does not exist, or github-deploy cannot see it/);
+    assert.doesNotMatch(h.galat, /PEPPER/);
   });
 });
 
@@ -307,6 +330,11 @@ describe("smoke test, HTTP halves (fake fetch)", () => {
       /expected HTTP 400 INVALID_ARGUMENT MUATAN_TIDAK_VALID/);
     assert.match(await asapCallable("https://x/tautanHitung", jawab(500, { error: { message: "INTERNAL", status: "INTERNAL" } })), /got HTTP 500/);
     assert.match(await asapCallable("https://x/buatTautanHitung", tolak), /expected HTTP 401 UNAUTHENTICATED/);
+    // [rev 3.13 review] the count assistant is public the same way, and answers an empty call the same way
+    assert.equal(await asapCallable("https://x/bacaBarisHitung", tolak), null);
+    assert.match(await asapCallable("https://x/bacaBarisHitung", jawab(401, { error: { message: "MASUK_DULU", status: "UNAUTHENTICATED" } })),
+      /expected HTTP 400 INVALID_ARGUMENT MUATAN_TIDAK_VALID/);
+    assert.ok(FUNGSI_CALLABLE.includes("bacaBarisHitung"));
   });
 
   it("hosting: the app page, its manifest and a deep link are served", async () => {
@@ -420,27 +448,39 @@ describe("the SQL steps' --cloud path, against the local server with cloud-named
 describe("[rev 3.10] the emulator's function secrets (functions/.secret.local)", () => {
   // The values are never printed: the test compares names and lengths only.
   const nama = (teks) => teks.split("\n").filter(Boolean).map((b) => b.split("=")[0]);
-  it("a new file gets PEPPER_PIN and PEPPER_TAUTAN, 64 hex each, mode 600", () => {
+  it("a new file gets PEPPER_PIN and PEPPER_TAUTAN (64 hex each) and ANTHROPIC_API_KEY as the word kosong, mode 600", () => {
     const f = folderSementara("pepper");
     fs.mkdirSync(path.join(f, "functions"));
-    assert.deepEqual(pastikanPepperEmu(f), ["PEPPER_PIN", "PEPPER_TAUTAN"]);
+    assert.deepEqual(pastikanPepperEmu(f), ["PEPPER_PIN", "PEPPER_TAUTAN", "ANTHROPIC_API_KEY"]);
     const berkas = path.join(f, "functions", ".secret.local");
     const teks = fs.readFileSync(berkas, "utf8");
-    assert.deepEqual(nama(teks), ["PEPPER_PIN", "PEPPER_TAUTAN"]);
-    for (const b of teks.split("\n").filter(Boolean)) assert.match(b, /^[A-Z_]+=[0-9a-f]{64}$/);
+    assert.deepEqual(nama(teks), ["PEPPER_PIN", "PEPPER_TAUTAN", "ANTHROPIC_API_KEY"]);
+    for (const b of teks.split("\n").filter(Boolean)) {
+      if (b.startsWith("ANTHROPIC_API_KEY=")) assert.equal(b, "ANTHROPIC_API_KEY=kosong", "the emulator never gets a real key");
+      else assert.match(b, /^[A-Z_]+=[0-9a-f]{64}$/);
+    }
     assert.equal(fs.statSync(berkas).mode & 0o777, 0o600);
     assert.deepEqual(pastikanPepperEmu(f), [], "a second run adds nothing");
     fs.rmSync(f, { recursive: true, force: true });
   });
-  it("an older file with PEPPER_PIN only keeps it and gains PEPPER_TAUTAN", () => {
+  it("an older file with PEPPER_PIN only keeps it and gains PEPPER_TAUTAN and ANTHROPIC_API_KEY", () => {
     const f = folderSementara("pepper");
     fs.mkdirSync(path.join(f, "functions"));
     const berkas = path.join(f, "functions", ".secret.local");
     fs.writeFileSync(berkas, `PEPPER_PIN=${"a".repeat(64)}`, { mode: 0o600 });
-    assert.deepEqual(pastikanPepperEmu(f), ["PEPPER_TAUTAN"]);
+    assert.deepEqual(pastikanPepperEmu(f), ["PEPPER_TAUTAN", "ANTHROPIC_API_KEY"]);
     const teks = fs.readFileSync(berkas, "utf8");
-    assert.deepEqual(nama(teks), ["PEPPER_PIN", "PEPPER_TAUTAN"]);
+    assert.deepEqual(nama(teks), ["PEPPER_PIN", "PEPPER_TAUTAN", "ANTHROPIC_API_KEY"]);
     assert.ok(teks.startsWith(`PEPPER_PIN=${"a".repeat(64)}\n`), "the old value is kept");
+    fs.rmSync(f, { recursive: true, force: true });
+  });
+  it("an ANTHROPIC_API_KEY the file already names is kept as it is", () => {
+    const f = folderSementara("pepper");
+    fs.mkdirSync(path.join(f, "functions"));
+    const berkas = path.join(f, "functions", ".secret.local");
+    fs.writeFileSync(berkas, `PEPPER_PIN=${"a".repeat(64)}\nPEPPER_TAUTAN=${"b".repeat(64)}\nANTHROPIC_API_KEY=uji-bukan-kunci\n`, { mode: 0o600 });
+    assert.deepEqual(pastikanPepperEmu(f), []);
+    assert.match(fs.readFileSync(berkas, "utf8"), /ANTHROPIC_API_KEY=uji-bukan-kunci\n$/);
     fs.rmSync(f, { recursive: true, force: true });
   });
 });

@@ -51,7 +51,7 @@ Before stage 5 the SQL Connect and Cloud SQL rows say **"none yet"** (NOTE). Tha
 One `testIamPermissions` call asks Google which of these the deploy account holds (details in the collapsed part of the summary):
 
 - one sample permission per B8 role (e.g. `firebasehosting.sites.update` for firebasehosting.admin, `cloudsql.users.create` for cloudsql.admin, `iam.serviceAccounts.actAs` for iam.serviceAccountUser). All held → PASS. Some samples are also in other roles (cloudfunctions.admin contains Cloud Run permissions [Checked: roles-permissions/run]), so this shows "at least these rights", not the exact role list;
-- six permissions it must **not** hold (`resourcemanager.projects.setIamPolicy`, `resourcemanager.projects.delete`, `iam.serviceAccountKeys.create`, `serviceusage.services.enable`, `firebase.clients.create`, `secretmanager.versions.access`, the last because it could read the PIN and link peppers). Any held → FAIL "MORE than B8";
+- six permissions it must **not** hold (`resourcemanager.projects.setIamPolicy`, `resourcemanager.projects.delete`, `iam.serviceAccountKeys.create`, `serviceusage.services.enable`, `firebase.clients.create`, `secretmanager.versions.access`, the last because it could read the PIN and link peppers and the assistant key). Any held → FAIL "MORE than B8";
 - the 29 permissions `firebase deploy` checks for (row "firebase deploy permission check"): all held → PASS;
 - the permission each read above needs (shown in the details);
 - the permissions the release pipeline will need beyond that (see the next section but one).
@@ -72,7 +72,7 @@ A visible section (not folded), with a yellow warning when it is not empty. It i
 
 | Permission | Why the pipeline needs it | Fix (owner, Cloud Shell, prepared by the agent) |
 |---|---|---|
-| `secretmanager.versions.get` | `firebase deploy` checks each function secret (PEPPER_TAUTAN, the PIN pepper) has a version (`lib/deploy/functions/validate.js`, getSecretVersion "latest") | `roles/secretmanager.viewer` for github-deploy (B8a/C6a) |
+| `secretmanager.versions.get` | `firebase deploy` checks each function secret (PEPPER_PIN, PEPPER_TAUTAN, ANTHROPIC_API_KEY) has a version (`lib/deploy/functions/validate.js`, getSecretVersion "latest") | `roles/secretmanager.viewer` for github-deploy (B8a/C6a) |
 | `secretmanager.secrets.get` | reads each secret | same role |
 | `secretmanager.secrets.getIamPolicy` | reads each secret's access list (`lib/deploy/functions/ensure.js` → `secretManager.checkServiceAgentRole`) | same role; and the owner pre-grants `roles/secretmanager.secretAccessor` on each pepper to `pos-fungsi`, so firebase-tools never needs `secrets.setIamPolicy` |
 

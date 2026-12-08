@@ -71,7 +71,7 @@ async function utama() {
 
     console.log("5. smoke test");
     const a = rilis(["asap", "--lokal", "--lingkungan", "latihan", "--login-fungsi", LOGIN]);
-    harus(a.status === 0 && /asap: latihan: passed/.test(a.semua), "step 5: smoke test passes (database; aksiPos, pinPos and buatTautanHitung answer UNAUTHENTICATED, tautanHitung MUATAN_TIDAK_VALID)", a.semua);
+    harus(a.status === 0 && /asap: latihan: passed/.test(a.semua), "step 5: smoke test passes (database; aksiPos, pinPos and buatTautanHitung answer UNAUTHENTICATED, tautanHitung and bacaBarisHitung MUATAN_TIDAK_VALID)", a.semua);
   } finally {
     await henti().catch(() => {});
     await denganDb(async (k) => {

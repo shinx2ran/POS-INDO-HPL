@@ -40,8 +40,10 @@ export const buatTautanHitung = onCall({ region: "asia-southeast2", serviceAccou
 
 // The count assistant (4.9, decisions 277 and 278): a public callable like tautanHitung (the link is the permission,
 // same options, the same pepper) that reads the lines the phone could not read, through Claude. The key is the
-// secret ANTHROPIC_API_KEY, set by the owner and read inside the handler; a secret that is missing or empty makes the
-// function answer ASISTEN_TIDAK_TERSEDIA without calling anything, so the page falls back to "belum terbaca".
+// secret ANTHROPIC_API_KEY, set by the owner and read inside the handler. It is declared, so `firebase deploy` needs
+// the secret to exist (release guide block 3; tools/lib/rilis.mjs RAHASIA_FUNGSI checks it); the owner who wants the
+// assistant off creates it with the word "kosong". A value that is empty, blank or "kosong" makes the function answer
+// ASISTEN_TIDAK_TERSEDIA without calling anything, so the page falls back to "belum terbaca".
 const ANTHROPIC_API_KEY = defineSecret("ANTHROPIC_API_KEY");
 const kunciAnthropic = (): string => {
   try {

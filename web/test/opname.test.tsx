@@ -1006,7 +1006,7 @@ describe("the request key of an intent (komponen/niat.ts)", () => {
     await waitFor(() => expect(r.result.current).not.toBeNull());
     return r;
   }
-  const disimpan = () => Object.keys(sessionStorage).filter((k) => k.startsWith("niat:")).map((k) => JSON.parse(sessionStorage.getItem(k)!) as { kunci: string });
+  const disimpan = () => Object.keys(sessionStorage).filter((k) => k.startsWith("niat:")).map((k) => JSON.parse(sessionStorage.getItem(k)!) as { kunci: string; selesai?: boolean });
   /** The first resend wait of the next send is held until `G` is released (the screen may be left meanwhile). */
   function tahanKirimPertama(a: AdapterPalsu) {
     const G = tunda<void>();
@@ -1146,9 +1146,12 @@ describe("the request key of an intent (komponen/niat.ts)", () => {
     await act(async () => { G.r(); await kirimA; });                       // the old loop ends: its resend arrived
     await waitFor(() => expect(B.result.current.sibuk).toBe(false));
     expect(st.n).toBe(2);
-    expect(disimpan()).toEqual([]);                                       // its own copy goes at its ok
+    // decision 281: its ok landed while its screen was closed: the kept copy is now a finished result of the same key
+    expect(disimpan().map((x) => [x.kunci, x.selesai])).toEqual([[B.result.current.tertahan("mulai")!.kunci, true]]);
     const h = await act(() => B.result.current.ulang("mulai", "mulai_opname"));
     expect(h.jenis).toBe("ok");                                           // the same key: the stored answer
+    act(() => B.result.current.selesai("mulai"));                         // the mounted screen applies it: nothing is left
+    expect(disimpan()).toEqual([]);
     const kunci = new Set(a.log.filter((l) => l.aksi === "mulai_opname").map((l) => l.kunci));
     expect(kunci.size).toBe(1);
   });
@@ -1172,6 +1175,51 @@ describe("the request key of an intent (komponen/niat.ts)", () => {
     await act(async () => { G.r(); await kirimA; });                       // the old loop ends with ok
     expect(st.n).toBe(2);
     expect(disimpan().map((x) => x.kunci)).toEqual([baru.kunci]);         // the newer copy is still there
+  });
+
+  it("decision 281: an ok that lands after its screen is gone is kept as a finished result: not an intent to resend, read once with hasilTertunda, dropped by buangHasilTertunda", async () => {
+    sessionStorage.clear();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    const { G, st } = tahanKirimPertama(a);
+    const A = await pasangSimpan(a);
+    const kirimA = A.result.current!.tulis("mulai", "mulai_opname", m("Pertama"), { judul: "Pertama" });
+    await waitFor(() => expect(st.n).toBe(1));
+    const kunci = disimpan()[0]!.kunci;
+    A.unmount();
+    await act(async () => { G.r(); expect((await kirimA).jenis).toBe("ok"); });
+    expect(disimpan().map((x) => [x.kunci, x.selesai])).toEqual([[kunci, true]]);
+    const B = await pasangSimpan(a);
+    expect(B.result.current.tertahan("mulai")).toBeNull();                 // not restored as an intent
+    expect(B.result.current.tidakPasti("mulai")).toBe(false);
+    const x = B.result.current.hasilTertunda("mulai");
+    expect(x).not.toBeNull();
+    expect((x!.jawaban as { ok: boolean; kunci: string }).ok).toBe(true);
+    expect((x!.jawaban as { kunci: string }).kunci).toBe(kunci);
+    expect(x!.tampil).toEqual({ judul: "Pertama" });
+    expect(B.result.current.hasilTertunda("mulai")).not.toBeNull();       // reading does not drop it
+    act(() => B.result.current.buangHasilTertunda("mulai"));
+    expect(B.result.current.hasilTertunda("mulai")).toBeNull();
+    expect(disimpan()).toEqual([]);
+  });
+
+  it("decision 281: with the screen mounted an ok still deletes the kept copy; without `simpan` nothing is kept even after unmount", async () => {
+    sessionStorage.clear();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    const A = await pasangSimpan(a);
+    expect((await act(() => A.result.current.tulis("mulai", "mulai_opname", m("Pertama")))).jenis).toBe("ok");
+    expect(disimpan()).toEqual([]);
+    expect(A.result.current.hasilTertunda("mulai")).toBeNull();
+    // no `simpan`: an unmounted instance's ok leaves nothing in storage
+    const b = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await b.masuk("pemilik@contoh.test", "sandi123");
+    const { G } = tahanKirimPertama(b);
+    const C = await pasangSimpan(b, {});
+    const kirimC = C.result.current!.tulis("mulai", "mulai_opname", m("Kedua"));
+    C.unmount();
+    await act(async () => { G.r(); await kirimC; });
+    expect(disimpan()).toEqual([]);
   });
 
   it("a check and a send of one screen never overlap: each answers sibuk while the other is on its way", async () => {

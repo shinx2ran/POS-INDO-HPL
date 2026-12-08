@@ -23,7 +23,10 @@ beforeEach(() => {
   pengaturanHitung.jeda = [1, 1, 1];
   pengaturanHitung.acak = () => 0;
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  pengaturanHitung.batasTry = 30_000;
+});
 
 /** The page on a fake that is NOT signed in (the page needs no user). */
 function halaman(a = new AdapterPalsu({ sekarang: () => SEKARANG }), alamat = ALAMAT) {
@@ -345,6 +348,54 @@ describe("one key for a send", () => {
     expect(new Set(panggilan.map((p) => p.kunci)).size).toBe(1);
     expect(new Set(panggilan.map((p) => JSON.stringify([p.waktu_kirim_ponsel, p.baris]))).size).toBe(1);
     expect(panggilan[0]!.kunci).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-/);
+  });
+
+  it("decision 281: a try that never answers is given up after the limit and the same key goes again; the page is never left on \"Mengirim…\"", async () => {
+    pengaturanHitung.batasTry = 20;
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const panggilan: MasukanKirimTautan[] = [];
+    const asli = a.kirimTautanHitung.bind(a);
+    let n = 0;
+    vi.spyOn(a, "kirimTautanHitung").mockImplementation(async (m) => {
+      panggilan.push(structuredClone(m));
+      if (++n === 1) return new Promise<never>(() => {});            // no answer, no error
+      return asli(m);
+    });
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    await keRingkasan(u);
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
+    await screen.findByRole("heading", { name: "Hitungan terkirim" });
+    expect(panggilan).toHaveLength(2);
+    expect(new Set(panggilan.map((p) => p.kunci)).size).toBe(1);
+    expect(new Set(panggilan.map((p) => JSON.stringify([p.waktu_kirim_ponsel, p.baris]))).size).toBe(1);
+  });
+
+  it("decision 281: when every try hangs the page says there is no answer yet and offers Kirim ulang, which sends the same key", async () => {
+    pengaturanHitung.batasTry = 20;
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const panggilan: MasukanKirimTautan[] = [];
+    const asli = a.kirimTautanHitung.bind(a);
+    let hang = true;
+    vi.spyOn(a, "kirimTautanHitung").mockImplementation(async (m) => {
+      panggilan.push(structuredClone(m));
+      if (hang) return new Promise<never>(() => {});
+      return asli(m);
+    });
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    await keRingkasan(u);
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
+    await screen.findByText(/Belum ada jawaban dari server/);
+    expect(screen.queryByText("Mengirim…")).toBeNull();
+    expect(panggilan).toHaveLength(4);
+    expect(kunciDaftar()).toHaveLength(1);
+    hang = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByRole("heading", { name: "Hitungan terkirim" });
+    expect(new Set(panggilan.map((p) => p.kunci)).size).toBe(1);
   });
 
   it("after every resend failed, the button sends once more under the same key; the replay is an ok", async () => {

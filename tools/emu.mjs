@@ -39,7 +39,7 @@ import {
   urlDb,
 } from "./lib/koneksi.mjs";
 import { terapkanSql } from "./lib/migrasi.mjs";
-import { RAHASIA_FUNGSI } from "./lib/rilis.mjs";
+import { RAHASIA_FUNGSI, RAHASIA_FUNGSI_KOSONG_EMU } from "./lib/rilis.mjs";
 import { pastikan as pastikanPg } from "./pg-lokal.mjs";
 
 const FOLDER_EMU = path.join(FOLDER_LOKAL, "emu");
@@ -124,6 +124,10 @@ function bangunFungsi() {
  * 7.6) from functions/.secret.local (git-ignored); without one, every call of its function fails. A random
  * emulator-only value is written for each secret the file does not name yet (an existing value is kept, and no
  * value is ever printed); it never leaves this machine and is not the production secret.
+ * [rev 3.13 review] The count assistant's key (ANTHROPIC_API_KEY) gets no random value but the word "kosong" (the
+ * owner's "assistant off" word, which the function reads like an empty key): an emulator run answers
+ * ASISTEN_TIDAK_TERSEDIA and never calls Claude. The word, not an empty value, because the emulator treats an
+ * empty value as missing and goes to Secret Manager for it.
  * @param {string} folderProyek
  * @param {readonly string[]} [nama] the secret names (default RAHASIA_FUNGSI)
  * @returns {string[]} the names added
@@ -133,7 +137,7 @@ export function pastikanPepperEmu(folderProyek, nama = RAHASIA_FUNGSI) {
   const ada = fs.existsSync(berkas) ? fs.readFileSync(berkas, "utf8") : "";
   const kurang = nama.filter((n) => !new RegExp(`^${n}=`, "m").test(ada));
   if (kurang.length === 0) return [];
-  const baris = kurang.map((n) => `${n}=${crypto.randomBytes(32).toString("hex")}\n`).join("");
+  const baris = kurang.map((n) => `${n}=${RAHASIA_FUNGSI_KOSONG_EMU.includes(/** @type {any} */ (n)) ? "kosong" : crypto.randomBytes(32).toString("hex")}\n`).join("");
   const awal = ada === "" || ada.endsWith("\n") ? "" : "\n";
   if (ada === "") fs.writeFileSync(berkas, baris, { mode: 0o600 });
   else fs.appendFileSync(berkas, awal + baris, { mode: 0o600 });

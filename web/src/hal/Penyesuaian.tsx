@@ -9,7 +9,10 @@
 // "Kirim ulang" sends the same request under the same key (the stored answer comes back, or it is done once, or it is
 // refused, which frees the form), and a "Periksa" that finds nothing only says the resend is safe. While a send or a
 // check is on its way (also one started by a screen that was left) both buttons are off. A refusal of a restored
-// request keeps naming it.
+// request keeps naming it. While the earlier send is still on its way the banner says so instead of naming the
+// frozen request (decision 281). An ok answer that arrived while the screen was closed was kept with the request
+// (niat.ts `hasilTertunda`): the next time the screen is opened it shows that result ("Penyesuaian tercatat: …")
+// as a finished one, once, and drops it.
 // Cost (biaya per satuan, nilai) is the owner's: the database leaves it out of a senior's answer.
 import { catatPakai, type RiwayatCari } from "@pos/cari";
 import { type DataSesuaikanStok, type Jawaban, PESAN_KODE } from "@pos/kontrak";
@@ -71,6 +74,18 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
   useEffect(() => {
     hidup.current = true;
     return () => { hidup.current = false; };
+  }, []);
+
+  // an ok answer that arrived while this screen was closed (decision 281): shown once as a finished result, then dropped
+  useEffect(() => {
+    const x = niat.hasilTertunda(NAMA);
+    if (!x) return;
+    niat.buangHasilTertunda(NAMA);
+    const j = x.jawaban as Jawaban<DataSesuaikanStok>;
+    const t = x.tampil as Terkirim | undefined;
+    if (t && j.data) setHasil({ terkirim: t, data: j.data, peringatan: j.peringatan ?? [], pemilik });
+    // once, when the screen is opened
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -310,7 +325,9 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
         {beku ? (
           <PesanInfo warna="kuning">
             {tertunda ? <div className="mb-1 font-semibold">Penyesuaian sebelumnya belum pasti: {ringkas(tertunda)}</div> : null}
-            <div>Pengiriman belum pasti: tidak ada koneksi atau jawaban tidak sampai. Isian dikunci. Kirim ulang permintaan yang sama, atau periksa apakah penyesuaian sudah tercatat.</div>
+            {niat.sibuk
+              ? <div>Permintaan sebelumnya masih dikirim. Tunggu sebentar.</div>
+              : <div>Pengiriman belum pasti: tidak ada koneksi atau jawaban tidak sampai. Isian dikunci. Kirim ulang permintaan yang sama, atau periksa apakah penyesuaian sudah tercatat.</div>}
             <div className="mt-2 flex gap-2">
               <Tombol disabled={niat.sibuk} onClick={() => void ulang()}>Kirim ulang</Tombol>
               <Tombol varian="kedua" disabled={niat.sibuk} onClick={() => void periksa()}>Periksa</Tombol>
