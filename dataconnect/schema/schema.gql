@@ -17,8 +17,9 @@
 #
 # @view types (spec 8.3): the cashier-core views (VKatalog, VPelangganToko, VRiwayatNota, VTagihanTerbuka,
 # VSesiKas, VPersetujuanMenunggu) and the purchase screens' views (VUtangSupplier, VSaldoSupplier, VKasPembelianTunai) are at
-# the end of this file. VStokNilai and the 8.4 report views and their ...Nilai twins come
-# with the owner's screens and the reports (spec 0.1, Sun 27 Dec).
+# the end of this file, followed by the count's views and Laporan stok (VLaporanStok, VStokAkhirBulan and their
+# ...Nilai twins, 8.4). VStokNilai and the other 8.4 report views come with the owner's screens and the reports
+# (spec 0.1, Sun 27 Dec; docs/PLAN.md).
 
 # 2.3.5 rahasia_pengguna — hand-written table (0020_tabel_tangan.sql), NOT in schema.gql.
 
@@ -1269,4 +1270,138 @@ type VTautanHitung @view(sql: """
   tokoId: UUID  stokOpnameId: UUID  tautanHitungId: UUID  namaPenghitung: String  area: String  hitungUlang: Boolean
   ikatPonsel: Boolean  dibuatPada: Timestamp  dibukaPada: Timestamp  dipakaiPada: Timestamp  ditarikPada: Timestamp
   kedaluwarsaPada: Timestamp  jumlahBaris: Int  berlaku: Boolean  dikirimDariPonselLain: Boolean
+}
+
+# ---------------------------------------------------------------------------------------------------------
+# Laporan stok (spec 8.4, phase R1 of docs/PLAN.md): the stock now (VLaporanStok, class laporan) and at past month
+# ends (VStokAkhirBulan, class laporan), with their owner-only twins carrying the value columns (VLaporanStokNilai,
+# VStokAkhirBulanNilai, class pemilik). Read only through the baca.gql queries LaporanStok, LaporanStokNilai,
+# StokAkhirBulan and StokAkhirBulanNilai. Every past figure comes from the append-only ledgers (mutasi_stok,
+# penyelesaian_stok) summed by their own tanggal; lapisan_stok.qty_sisa and biaya_tambahan appear only in the "now"
+# value columns (8.4 "append-only ledgers").
+# [rev 3.12] (decision 255) The 8.4 SQL with these changes: quantities as numeric(14,3) text, so no stock is "0" and
+# another "0.000"; the ledger sums are grouped by (toko_id, barang_id) and joined on both, so a read's store filter
+# reaches inside them; supplier_utama_id next to supplier_utama, for the supplier filter.
+
+# VLaporanStok: per item, its stock (Σ mutasi_stok.qty), the minimum and whether it is below it, the open quantity
+# sold below zero and not yet settled (Σ _sisa_terbuka over its open movements, as the 8.4 SQL spells it out), and
+# its main supplier. No cost or value column.
+type VLaporanStok @view(sql: """
+  SELECT b.toko_id, b.id AS barang_id, b.kode, b.nama, b.kategori, b.satuan_dasar, b.aktif,
+         coalesce(s.stok, 0)::numeric(14,3)::text AS stok, b.stok_minimum::text AS stok_minimum,
+         (b.stok_minimum IS NOT NULL AND coalesce(s.stok, 0) < b.stok_minimum) AS di_bawah_minimum,
+         coalesce(t.terbuka, 0)::numeric(14,3)::text AS qty_terbuka,
+         (coalesce(t.terbuka, 0) > 0) AS ada_stok_minus,
+         b.supplier_utama_id, sup.nama AS supplier_utama, b.supplier_utama_tertunda
+    FROM barang b
+    LEFT JOIN (SELECT toko_id, barang_id, sum(qty) AS stok FROM mutasi_stok GROUP BY toko_id, barang_id) s
+      ON s.toko_id = b.toko_id AND s.barang_id = b.id
+    LEFT JOIN (SELECT m.toko_id, m.barang_id, sum(-m.qty - coalesce(p.q, 0)) AS terbuka
+                 FROM mutasi_stok m
+                 LEFT JOIN (SELECT mutasi_stok_id, sum(qty) AS q FROM penyelesaian_stok GROUP BY 1) p ON p.mutasi_stok_id = m.id
+                WHERE m.terbuka AND m.qty < 0
+                  AND NOT EXISTS (SELECT 1 FROM mutasi_stok r WHERE r.membalik_mutasi_id = m.id)
+                GROUP BY m.toko_id, m.barang_id) t ON t.toko_id = b.toko_id AND t.barang_id = b.id
+    LEFT JOIN supplier sup ON sup.id = b.supplier_utama_id
+""") {
+  tokoId: UUID  barangId: UUID  kode: String  nama: String  kategori: String  satuanDasar: String  aktif: Boolean
+  stok: String  stokMinimum: String  diBawahMinimum: Boolean  qtyTerbuka: String  adaStokMinus: Boolean
+  supplierUtamaId: UUID  supplierUtama: String  supplierUtamaTertunda: String
+}
+
+# VLaporanStokNilai (pemilik): the columns of VLaporanStok and the stock's value (4.7):
+#   nilai_stok = Σ mutasi_stok.nilai + Σ penyelesaian_stok.nilai_stok (the ledger value);
+#   nilai_lapisan = Σ bagi_bulat(qty_sisa × 1000 × (biaya_satuan + biaya_tambahan), 1000) over the layers (now);
+#   nilai_terbuka_sementara = Σ bagi_bulat(open quantity × 1000 × biaya_satuan, 1000) over the open movements: the
+#     part sold below zero at its provisional cost;
+#   biaya_terakhir = _biaya_terakhir (the newest layer's effective cost, not a reversed purchase line's).
+# For whole units nilai_stok = nilai_lapisan − nilai_terbuka_sementara (db/tests/laporan-stok.test.ts).
+type VLaporanStokNilai @view(sql: """
+  SELECT b.toko_id, b.id AS barang_id, b.kode, b.nama, b.kategori, b.satuan_dasar, b.aktif,
+         coalesce(s.stok, 0)::numeric(14,3)::text AS stok, b.stok_minimum::text AS stok_minimum,
+         (b.stok_minimum IS NOT NULL AND coalesce(s.stok, 0) < b.stok_minimum) AS di_bawah_minimum,
+         coalesce(t.terbuka, 0)::numeric(14,3)::text AS qty_terbuka,
+         (coalesce(t.terbuka, 0) > 0) AS ada_stok_minus,
+         b.supplier_utama_id, sup.nama AS supplier_utama, b.supplier_utama_tertunda,
+         (coalesce(s.nilai, 0) + coalesce(ps.nilai, 0))::bigint AS nilai_stok,
+         coalesce(l.nilai, 0)::bigint AS nilai_lapisan,
+         coalesce(t.nilai, 0)::bigint AS nilai_terbuka_sementara,
+         _biaya_terakhir(b.id) AS biaya_terakhir
+    FROM barang b
+    LEFT JOIN (SELECT toko_id, barang_id, sum(qty) AS stok, sum(nilai) AS nilai FROM mutasi_stok GROUP BY toko_id, barang_id) s
+      ON s.toko_id = b.toko_id AND s.barang_id = b.id
+    LEFT JOIN (SELECT toko_id, barang_id, sum(nilai_stok) AS nilai FROM penyelesaian_stok GROUP BY toko_id, barang_id) ps
+      ON ps.toko_id = b.toko_id AND ps.barang_id = b.id
+    LEFT JOIN (SELECT toko_id, barang_id, sum(bagi_bulat(qty_sisa * 1000 * (biaya_satuan + biaya_tambahan), 1000)) AS nilai
+                 FROM lapisan_stok GROUP BY toko_id, barang_id) l
+      ON l.toko_id = b.toko_id AND l.barang_id = b.id
+    LEFT JOIN (SELECT o.toko_id, o.barang_id, sum(o.sisa) AS terbuka, sum(bagi_bulat(o.sisa * 1000 * o.biaya_satuan, 1000)) AS nilai
+                 FROM (SELECT m.toko_id, m.barang_id, m.biaya_satuan, -m.qty - coalesce(p.q, 0) AS sisa
+                         FROM mutasi_stok m
+                         LEFT JOIN (SELECT mutasi_stok_id, sum(qty) AS q FROM penyelesaian_stok GROUP BY 1) p ON p.mutasi_stok_id = m.id
+                        WHERE m.terbuka AND m.qty < 0
+                          AND NOT EXISTS (SELECT 1 FROM mutasi_stok r WHERE r.membalik_mutasi_id = m.id)) o
+                GROUP BY o.toko_id, o.barang_id) t ON t.toko_id = b.toko_id AND t.barang_id = b.id
+    LEFT JOIN supplier sup ON sup.id = b.supplier_utama_id
+""") {
+  tokoId: UUID  barangId: UUID  kode: String  nama: String  kategori: String  satuanDasar: String  aktif: Boolean
+  stok: String  stokMinimum: String  diBawahMinimum: Boolean  qtyTerbuka: String  adaStokMinus: Boolean
+  supplierUtamaId: UUID  supplierUtama: String  supplierUtamaTertunda: String
+  nilaiStok: Int64  nilaiLapisan: Int64  nilaiTerbukaSementara: Int64  biayaTerakhir: Int64
+}
+
+# VStokAkhirBulan: the stock of every item at the end of every month (8.4 "Stock at a past month end", 12.4 #13),
+# from November 2026 (the practice copy's first data) to the current WIB month: Σ mutasi_stok.qty dated up to the
+# month's last day, as a running sum per item. A correction is dated the day it is made, so it moves its own month
+# and every later one, never an earlier one. "Today" is tanggal_wib(now()), as in VTagihanTerbuka (view SQL may).
+# [rev 3.12] (decision 255) The calendar runs to the later of the current month and the newest movement's month
+# (never later in production, where every movement is dated ctx.tanggal; the test clock writes future-dated rows),
+# and the window is partitioned by (toko_id, barang_id), so a read's store filter is applied before the running sum;
+# kode, nama, kategori, satuan_dasar and aktif are carried for the screen and its filters.
+type VStokAkhirBulan @view(sql: """
+  WITH bulanan AS (SELECT toko_id, barang_id, date_trunc('month', tanggal::timestamp)::date AS bulan, sum(qty) AS q
+                     FROM mutasi_stok GROUP BY 1, 2, 3),
+       kalender AS (SELECT b.toko_id, b.id AS barang_id, b.kode, b.nama, b.kategori, b.satuan_dasar, b.aktif, g::date AS bulan
+                      FROM barang b,
+                           generate_series(timestamp '2026-11-01',
+                             greatest(date_trunc('month', tanggal_wib(now())::timestamp),
+                                      date_trunc('month', (SELECT max(m.tanggal) FROM mutasi_stok m)::timestamp)),
+                             interval '1 month') g)
+  SELECT k.toko_id, k.barang_id, k.kode, k.nama, k.kategori, k.satuan_dasar, k.aktif, k.bulan,
+         (k.bulan + interval '1 month' - interval '1 day')::date AS akhir_bulan,
+         (sum(coalesce(bl.q, 0)) OVER w)::numeric(14,3)::text AS stok_akhir
+    FROM kalender k
+    LEFT JOIN bulanan bl ON bl.toko_id = k.toko_id AND bl.barang_id = k.barang_id AND bl.bulan = k.bulan
+  WINDOW w AS (PARTITION BY k.toko_id, k.barang_id ORDER BY k.bulan)
+""") {
+  tokoId: UUID  barangId: UUID  kode: String  nama: String  kategori: String  satuanDasar: String  aktif: Boolean
+  bulan: Date  akhirBulan: Date  stokAkhir: String
+}
+
+# VStokAkhirBulanNilai (pemilik): VStokAkhirBulan with nilai_akhir, the ledger value at the month's end:
+# Σ mutasi_stok.nilai + Σ penyelesaian_stok.nilai_stok dated up to its last day (4.7; the settlement of a sale
+# below zero and late freight are in the month they were posted).
+type VStokAkhirBulanNilai @view(sql: """
+  WITH baris AS (SELECT toko_id, barang_id, tanggal, qty, nilai FROM mutasi_stok
+                 UNION ALL
+                 SELECT toko_id, barang_id, tanggal, 0, nilai_stok FROM penyelesaian_stok),
+       bulanan AS (SELECT toko_id, barang_id, date_trunc('month', tanggal::timestamp)::date AS bulan, sum(qty) AS q, sum(nilai) AS n
+                     FROM baris GROUP BY 1, 2, 3),
+       kalender AS (SELECT b.toko_id, b.id AS barang_id, b.kode, b.nama, b.kategori, b.satuan_dasar, b.aktif, g::date AS bulan
+                      FROM barang b,
+                           generate_series(timestamp '2026-11-01',
+                             greatest(date_trunc('month', tanggal_wib(now())::timestamp),
+                                      date_trunc('month', (SELECT max(m.tanggal) FROM mutasi_stok m)::timestamp),
+                                      date_trunc('month', (SELECT max(p.tanggal) FROM penyelesaian_stok p)::timestamp)),
+                             interval '1 month') g)
+  SELECT k.toko_id, k.barang_id, k.kode, k.nama, k.kategori, k.satuan_dasar, k.aktif, k.bulan,
+         (k.bulan + interval '1 month' - interval '1 day')::date AS akhir_bulan,
+         (sum(coalesce(bl.q, 0)) OVER w)::numeric(14,3)::text AS stok_akhir,
+         (sum(coalesce(bl.n, 0)) OVER w)::bigint AS nilai_akhir
+    FROM kalender k
+    LEFT JOIN bulanan bl ON bl.toko_id = k.toko_id AND bl.barang_id = k.barang_id AND bl.bulan = k.bulan
+  WINDOW w AS (PARTITION BY k.toko_id, k.barang_id ORDER BY k.bulan)
+""") {
+  tokoId: UUID  barangId: UUID  kode: String  nama: String  kategori: String  satuanDasar: String  aktif: Boolean
+  bulan: Date  akhirBulan: Date  stokAkhir: String  nilaiAkhir: Int64
 }
