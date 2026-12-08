@@ -194,12 +194,12 @@ export async function isi({ db = DB_BEBAN, hari = 365, skala = 1, benih = 202701
     const pilih = (n) => Math.floor(rnd() * n);
     const w0 = { waktu: "2026-11-20T03:00:00.000Z" };
     const banyak = (n) => Math.max(1, Math.round(n * skala));
-    const tak = { barang: 0, pelanggan: 0, supplier: 0, nota: 0, ditolakNota: 0, pembelian: 0, ditolakBeli: 0 };
+    const tak = { barang: 0, pelanggan: 0, supplier: 0, nota: 0, ditolakNota: 0, pembelian: 0, ditolakBeli: 0, pelunasan: 0 };
 
     // The two stores: the CV from the first selling day, the second store a quarter of the size from 1 Feb 2027.
     const toko = [
-      { id: CV, kode: "CV", uid: KASIR, bagian: 1, mulai: MULAI, barang: [], pelanggan: [], supplier: [] },
-      { id: TOKO2, kode: "T2", uid: PEMILIK, bagian: 0.25, mulai: "2027-02-01", barang: [], pelanggan: [], supplier: [] },
+      { id: CV, kode: "CV", uid: KASIR, bagian: 1, mulai: MULAI, barang: [], pelanggan: [], supplier: [], piutang: [] },
+      { id: TOKO2, kode: "T2", uid: PEMILIK, bagian: 0.25, mulai: "2027-02-01", barang: [], pelanggan: [], supplier: [], piutang: [] },
     ];
 
     // Catalogue: items with one or two units and three prices, customers (some with tempo terms), suppliers.
@@ -264,6 +264,14 @@ export async function isi({ db = DB_BEBAN, hari = 365, skala = 1, benih = 202701
           const j = await bb.beli(k, PEMILIK, t.id, m, { waktu: wib(tgl, 9, i) });
           if (j.ok) tak.pembelian++; else tak.ditolakBeli++;
         }
+        // Tempo customers pay each bill in full 20 to 28 days after the nota, so none is overdue (an overdue
+        // customer needs an approval) and the bills of the last month stay open for VTagihanTerbuka.
+        for (const p of t.piutang.filter((x) => x.bayarPada <= tgl)) {
+          const j = await aksiOk(k, t.uid, t.id, "terima_pembayaran_tempo", { versi: 1, nota_id: p.id, metode: "tunai", jumlah: p.jumlah,
+            uang_diterima: p.jumlah }, { waktu: wib(tgl, 8, 0) });
+          tak.pelunasan += j.ok ? 1 : 0;
+        }
+        t.piutang = t.piutang.filter((x) => x.bayarPada > tgl);
         const nNota = Math.max(1, Math.round(41 * skala * t.bagian));
         for (let i = 0; i < nNota; i++) {
           const plg = rnd() < 0.4 ? t.pelanggan[pilih(t.pelanggan.length)] : null;
@@ -277,7 +285,10 @@ export async function isi({ db = DB_BEBAN, hari = 365, skala = 1, benih = 202701
           const tempo = plg?.tempo && rnd() < 0.5;
           const j = await jb.simpanNota(k, t.uid, t.id, { pelanggan_id: plg?.id ?? null, baris,
             bayar: tempo ? "tempo" : rnd() < 0.8 ? "tunai" : "transfer" }, { waktu: wib(tgl, 8, 5 + i * 3) });
-          if (j.ok) tak.nota++; else tak.ditolakNota++;
+          if (j.ok) {
+            tak.nota++;
+            if (tempo) t.piutang.push({ id: j.data.nota.id, jumlah: Number(j.data.nota.total), bayarPada: tambahHari(tgl, 20 + pilih(9)) });
+          } else tak.ditolakNota++;
         }
         const harusnya = (await k.query(`SELECT (modal_awal + coalesce((SELECT sum(u.jumlah) FROM mutasi_uang u WHERE u.sesi_kas_id = s.id AND u.tempat = 'laci'), 0))::bigint AS n
           FROM sesi_kas s WHERE s.id = $1`, [sesi])).rows[0].n;
@@ -291,7 +302,7 @@ export async function isi({ db = DB_BEBAN, hari = 365, skala = 1, benih = 202701
       (SELECT count(*) FROM baris_nota)::int AS baris_nota, (SELECT count(*) FROM pembelian)::int AS pembelian,
       (SELECT coalesce(sum(total), 0) FROM pembelian)::bigint AS pembelian_total, (SELECT count(*) FROM mutasi_stok)::int AS mutasi_stok,
       (SELECT coalesce(sum(qty), 0) FROM mutasi_stok)::numeric(18,3)::text AS stok_qty, (SELECT coalesce(sum(nilai), 0) FROM mutasi_stok)::bigint AS stok_nilai,
-      (SELECT count(*) FROM lapisan_stok)::int AS lapisan, (SELECT count(*) FROM mutasi_uang)::int AS mutasi_uang,
+      (SELECT count(*) FROM lapisan_stok)::int AS lapisan, (SELECT count(*) FROM mutasi_uang)::int AS mutasi_uang, (SELECT count(*) FROM pembayaran WHERE jenis = 'pelunasan')::int AS pelunasan,
       (SELECT count(*) FROM barang)::int AS barang, (SELECT count(*) FROM pelanggan)::int AS pelanggan,
       (SELECT pg_database_size(current_database()))::bigint AS ukuran_db`)).rows[0];
     const { ukuran_db: ukuran, ...sidikJari } = r;

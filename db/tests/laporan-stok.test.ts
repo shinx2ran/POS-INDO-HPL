@@ -12,6 +12,7 @@ import { BRG, CV, KASIR, PEMILIK, TOKO2, aksiOk, isiUji } from "./isi-uji.ts";
 import { simpanNota } from "./jual-bantu.ts";
 import { SUP, barangBaru, beli, muatanBeli, siapkanBeli } from "./beli-bantu.ts";
 import { bacaView, mintaSetuju } from "./saldo-bantu.ts";
+import { nomorBaru } from "./beli-bantu.ts";
 import { WIB, buatTautanOk, kirimOk, mulaiOk, pada, setujui, tutup } from "./opname-bantu.ts";
 
 let db: DbUji;
@@ -89,9 +90,8 @@ describe("VLaporanStok and VLaporanStokNilai: one item through every movement (w
       nilai_lapisan: 0, nilai_terbuka_sementara: 20000, biaya_terakhir: 10000 });
   });
 
-  it("January's month end: −2 and −20,000; the months before it are 0", async () => {
-    expect((await bulanan(A.id)).filter((x) => String(x[0]) <= "2027-01-31")).toEqual([
-      ["2026-11-30", "0.000", 0], ["2026-12-31", "0.000", 0], ["2027-01-31", "-2.000", -20000]]);
+  it("January's month end: −2 and −20,000; no row before A's first movement (January)", async () => {
+    expect((await bulanan(A.id)).filter((x) => String(x[0]) <= "2027-01-31")).toEqual([["2027-01-31", "-2.000", -20000]]);
   });
 
   it("February: purchase 1 @12,000 settles 1 of the 2 (HPP +2,000): stock −1, 1 still open", async () => {
@@ -175,24 +175,33 @@ describe("the value identity (4.7) over every item of both stores", () => {
 });
 
 describe("VStokAkhirBulan and VStokAkhirBulanNilai", () => {
-  it("A across the months: January stays −2 / −20,000 after February's settlements, adjustment and count; February 2 / 26,000", async () => {
+  it("A from its first movement (January): January stays −2 / −20,000 after February's settlements, adjustment and count; February 2 / 26,000", async () => {
     expect((await bulanan(A.id)).filter((x) => String(x[0]) <= "2027-02-28")).toEqual([
-      ["2026-11-30", "0.000", 0], ["2026-12-31", "0.000", 0], ["2027-01-31", "-2.000", -20000], ["2027-02-28", "2.000", 26000]]);
+      ["2027-01-31", "-2.000", -20000], ["2027-02-28", "2.000", 26000]]);
   });
 
-  it("the last month end equals the stock now and the ledger value now, for every item", async () => {
+  it("each item's last month end equals its stock now and ledger value now; an item without a movement has no row", async () => {
     const semua = await bacaView(k, "VStokAkhirBulanNilai");
-    const akhir = semua.map((x) => tgl(x.akhir_bulan)).sort().at(-1);
-    const m = semua.filter((x) => tgl(x.akhir_bulan) === akhir);
+    const akhir = new Map<unknown, string>();
+    for (const x of semua) if (!akhir.has(x.barang_id) || tgl(x.akhir_bulan) > akhir.get(x.barang_id)!) akhir.set(x.barang_id, tgl(x.akhir_bulan));
+    const m = semua.filter((x) => tgl(x.akhir_bulan) === akhir.get(x.barang_id));
     const n = new Map((await bacaView(k, "VLaporanStokNilai")).map((x) => [x.barang_id, x]));
-    expect(m.length).toBe(n.size);
+    const bergerak = new Set((await k.query("SELECT DISTINCT barang_id FROM mutasi_stok")).rows.map((x) => x.barang_id));
+    expect(new Set(m.map((x) => x.barang_id))).toEqual(bergerak);
     for (const x of m) {
       const y = n.get(x.barang_id)!;
       expect([x.kode, x.stok_akhir, Number(x.nilai_akhir)]).toEqual([y.kode, y.stok, Number(y.nilai_stok)]);
     }
   });
 
-  it("one row per item and month from November 2026, each month end the last day of its month", async () => {
+  it("an item with no movement has no row in either month view", async () => {
+    const d = await barangBaru(k, CV, { harga: 20000 });
+    expect(await bacaView(k, "VStokAkhirBulan", "barang_id = $1", [d.id])).toEqual([]);
+    expect(await bacaView(k, "VStokAkhirBulanNilai", "barang_id = $1", [d.id])).toEqual([]);
+    expect(await stokNow(d.id)).toMatchObject({ stok: "0.000" });
+  });
+
+  it("one row per item and month from its first movement's month (trip: November 2026), each month end the last day of its month", async () => {
     const r = await bacaView(k, "VStokAkhirBulan", "barang_id = $1", [BRG.trip]);
     const bulan = r.map((x) => tgl(x.bulan)).sort();
     expect(bulan.slice(0, 4)).toEqual(["2026-11-01", "2026-12-01", "2027-01-01", "2027-02-01"]);
@@ -214,7 +223,8 @@ describe("the two stores apart", () => {
     }
     const t2 = await bacaView(k, "VLaporanStokNilai", "toko_id = $1", [TOKO2]);
     expect(t2.map((x) => [x.barang_id, x.stok, Number(x.nilai_stok)])).toEqual([[BRG.cat, "10.000", 2000000]]);
-    const t2b = await bacaView(k, "VStokAkhirBulanNilai", "toko_id = $1 AND akhir_bulan = '2027-01-31'", [TOKO2]);
+    // TOKO2's newest movement is its opening load (November 2026): its rows end at the current month, not at the CV's
+    const t2b = await bacaView(k, "VStokAkhirBulanNilai", "toko_id = $1 AND akhir_bulan = '2026-12-31'", [TOKO2]);
     expect(t2b.map((x) => [x.barang_id, x.stok_akhir, Number(x.nilai_akhir)])).toEqual([[BRG.cat, "10.000", 2000000]]);
   });
 });
@@ -232,5 +242,48 @@ describe("the writer role (SQL Connect's) reads every view", () => {
     } finally {
       await penulis.end();
     }
+  });
+});
+
+describe("the month calendar ends per store (R1 follow-up)", () => {
+  /** The later of the current WIB month and the month of the store's newest mutasi_stok or penyelesaian_stok row. */
+  const akhirToko = async (toko: string): Promise<string> => (await k.query(`SELECT greatest(date_trunc('month', tanggal_wib(now())),
+      date_trunc('month', (SELECT max(t) FROM (SELECT max(tanggal) AS t FROM mutasi_stok WHERE toko_id = $1
+                                               UNION ALL SELECT max(tanggal) FROM penyelesaian_stok WHERE toko_id = $1) x)))::date::text AS a`,
+  [toko])).rows[0].a;
+  const bulanTerakhir = async (v: string, toko: string) => {
+    const r = await bacaView(k, v, "toko_id = $1", [toko]);
+    const per = new Map<unknown, string>();
+    for (const x of r) if (!per.has(x.barang_id) || tgl(x.bulan) > per.get(x.barang_id)!) per.set(x.barang_id, tgl(x.bulan));
+    return [...new Set(per.values())];
+  };
+
+  it("TOKO2 buying in March 2027 and a CV freight bill in April: each store's rows end at its own month, the same in both views", async () => {
+    const W_MAR = "2027-03-02", W_APR = "2027-04-06";
+    const t = await beli(k, PEMILIK, TOKO2, muatanBeli(SUP.non, BRG.cat, (await k.query(
+      "SELECT id FROM satuan_jual WHERE barang_id = $1", [BRG.cat])).rows[0].id, "2", 200000, { tanggal_nota: W_MAR, tanggal_terima: W_MAR }),
+    pada("10:00", W_MAR));
+    expect(t.ok, JSON.stringify(t)).toBe(true);
+    // the CV: an item bought and partly sold in February, its freight bill in April (an ongkir_susulan row, no movement)
+    const c = await barangBaru(k, CV, { harga: 20000 });
+    const p = await beli(k, PEMILIK, CV, muatanBeli(SUP.non, c.id, c.sj, "2", 5000, { tanggal_nota: FEB, tanggal_terima: FEB }), pada("13:00", FEB));
+    expect(p.ok, JSON.stringify(p)).toBe(true);
+    const n = await simpanNota(k, KASIR, CV, { baris: [{ barang_id: c.id, satuan_jual_id: c.sj, qty: "1" }], bayar: "transfer" }, pada("13:10", FEB));
+    expect(n.ok, JSON.stringify(n)).toBe(true);
+    await aksiOk(k, PEMILIK, CV, "simpan_pembagian_ongkir", { versi: 1, supplier_id: SUP.eks, nomor_tagihan: nomorBaru("ONG"),
+      tanggal_tagihan: W_APR, jumlah: 2000, cara_bayar: "tempo", metode: "qty", baris_pembelian_id: [p.data.pembelian.baris[0].id] },
+    pada("10:00", W_APR));
+    expect((await k.query("SELECT tanggal::text FROM penyelesaian_stok WHERE barang_id = $1 AND jenis = 'ongkir_susulan'", [c.id])).rows)
+      .toEqual([{ tanggal: W_APR }]);
+    const cv = await akhirToko(CV), t2 = await akhirToko(TOKO2);
+    expect(cv >= "2027-04-01").toBe(true);
+    expect(t2 >= "2027-03-01").toBe(true);
+    for (const v of ["VStokAkhirBulan", "VStokAkhirBulanNilai"]) {
+      expect([v, await bulanTerakhir(v, CV)]).toEqual([v, [cv]]);
+      expect([v, await bulanTerakhir(v, TOKO2)]).toEqual([v, [t2]]);
+    }
+    // the freight sits in April's value; March keeps February's
+    const r = (await bulanan(c.id)).filter((x) => String(x[0]) <= "2027-04-30");
+    expect(r).toEqual([["2027-02-28", "1.000", 5000], ["2027-03-31", "1.000", 5000], ["2027-04-30", "1.000", 6000]]);
   });
 });

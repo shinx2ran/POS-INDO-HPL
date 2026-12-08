@@ -1351,22 +1351,29 @@ type VLaporanStokNilai @view(sql: """
 }
 
 # VStokAkhirBulan: the stock of every item at the end of every month (8.4 "Stock at a past month end", 12.4 #13),
-# from November 2026 (the practice copy's first data) to the current WIB month: Σ mutasi_stok.qty dated up to the
-# month's last day, as a running sum per item. A correction is dated the day it is made, so it moves its own month
-# and every later one, never an earlier one. "Today" is tanggal_wib(now()), as in VTagihanTerbuka (view SQL may).
-# [rev 3.12] (decision 255) The calendar runs to the later of the current month and the newest movement's month
-# (never later in production, where every movement is dated ctx.tanggal; the test clock writes future-dated rows),
-# and the window is partitioned by (toko_id, barang_id), so a read's store filter is applied before the running sum;
+# from the month of the item's first movement to the current WIB month: Σ mutasi_stok.qty dated up to the month's
+# last day, as a running sum per item. An item with no movement has no row. A correction is dated the day it is
+# made, so it moves its own month and every later one, never an earlier one. "Today" is tanggal_wib(now()), as in
+# VTagihanTerbuka (view SQL may).
+# [rev 3.12] (decision 255) The calendar of a store's items runs to the later of the current month and the month of
+# that store's newest mutasi_stok or penyelesaian_stok row (the same end in both month views; never later than the
+# current month in production, where every row is dated ctx.tanggal; the test clock writes future-dated rows), and
+# the window is partitioned by (toko_id, barang_id), so a read's store filter is applied before the running sum;
 # kode, nama, kategori, satuan_dasar and aktif are carried for the screen and its filters.
 type VStokAkhirBulan @view(sql: """
   WITH bulanan AS (SELECT toko_id, barang_id, date_trunc('month', tanggal::timestamp)::date AS bulan, sum(qty) AS q
                      FROM mutasi_stok GROUP BY 1, 2, 3),
+       awal AS (SELECT toko_id, barang_id, date_trunc('month', min(tanggal)::timestamp) AS dari FROM mutasi_stok GROUP BY 1, 2),
+       akhir AS (SELECT x.toko_id, greatest(date_trunc('month', tanggal_wib(now())::timestamp), date_trunc('month', max(x.t)::timestamp)) AS sampai
+                   FROM (SELECT toko_id, max(tanggal) AS t FROM mutasi_stok GROUP BY 1
+                         UNION ALL
+                         SELECT toko_id, max(tanggal) FROM penyelesaian_stok GROUP BY 1) x
+                  GROUP BY x.toko_id),
        kalender AS (SELECT b.toko_id, b.id AS barang_id, b.kode, b.nama, b.kategori, b.satuan_dasar, b.aktif, g::date AS bulan
-                      FROM barang b,
-                           generate_series(timestamp '2026-11-01',
-                             greatest(date_trunc('month', tanggal_wib(now())::timestamp),
-                                      date_trunc('month', (SELECT max(m.tanggal) FROM mutasi_stok m)::timestamp)),
-                             interval '1 month') g)
+                      FROM barang b
+                      JOIN awal a ON a.toko_id = b.toko_id AND a.barang_id = b.id
+                      JOIN akhir z ON z.toko_id = b.toko_id
+                      CROSS JOIN LATERAL generate_series(a.dari, z.sampai, interval '1 month') g)
   SELECT k.toko_id, k.barang_id, k.kode, k.nama, k.kategori, k.satuan_dasar, k.aktif, k.bulan,
          (k.bulan + interval '1 month' - interval '1 day')::date AS akhir_bulan,
          (sum(coalesce(bl.q, 0)) OVER w)::numeric(14,3)::text AS stok_akhir
@@ -1378,22 +1385,27 @@ type VStokAkhirBulan @view(sql: """
   bulan: Date  akhirBulan: Date  stokAkhir: String
 }
 
-# VStokAkhirBulanNilai (pemilik): VStokAkhirBulan with nilai_akhir, the ledger value at the month's end:
-# Σ mutasi_stok.nilai + Σ penyelesaian_stok.nilai_stok dated up to its last day (4.7; the settlement of a sale
-# below zero and late freight are in the month they were posted).
+# VStokAkhirBulanNilai (pemilik): VStokAkhirBulan (the same rows: the same first month per item and the same end
+# month per store) with nilai_akhir, the ledger value at the month's end: Σ mutasi_stok.nilai +
+# Σ penyelesaian_stok.nilai_stok dated up to its last day (4.7; the settlement of a sale below zero and late freight
+# are in the month they were posted).
 type VStokAkhirBulanNilai @view(sql: """
   WITH baris AS (SELECT toko_id, barang_id, tanggal, qty, nilai FROM mutasi_stok
                  UNION ALL
                  SELECT toko_id, barang_id, tanggal, 0, nilai_stok FROM penyelesaian_stok),
        bulanan AS (SELECT toko_id, barang_id, date_trunc('month', tanggal::timestamp)::date AS bulan, sum(qty) AS q, sum(nilai) AS n
                      FROM baris GROUP BY 1, 2, 3),
+       awal AS (SELECT toko_id, barang_id, date_trunc('month', min(tanggal)::timestamp) AS dari FROM mutasi_stok GROUP BY 1, 2),
+       akhir AS (SELECT x.toko_id, greatest(date_trunc('month', tanggal_wib(now())::timestamp), date_trunc('month', max(x.t)::timestamp)) AS sampai
+                   FROM (SELECT toko_id, max(tanggal) AS t FROM mutasi_stok GROUP BY 1
+                         UNION ALL
+                         SELECT toko_id, max(tanggal) FROM penyelesaian_stok GROUP BY 1) x
+                  GROUP BY x.toko_id),
        kalender AS (SELECT b.toko_id, b.id AS barang_id, b.kode, b.nama, b.kategori, b.satuan_dasar, b.aktif, g::date AS bulan
-                      FROM barang b,
-                           generate_series(timestamp '2026-11-01',
-                             greatest(date_trunc('month', tanggal_wib(now())::timestamp),
-                                      date_trunc('month', (SELECT max(m.tanggal) FROM mutasi_stok m)::timestamp),
-                                      date_trunc('month', (SELECT max(p.tanggal) FROM penyelesaian_stok p)::timestamp)),
-                             interval '1 month') g)
+                      FROM barang b
+                      JOIN awal a ON a.toko_id = b.toko_id AND a.barang_id = b.id
+                      JOIN akhir z ON z.toko_id = b.toko_id
+                      CROSS JOIN LATERAL generate_series(a.dari, z.sampai, interval '1 month') g)
   SELECT k.toko_id, k.barang_id, k.kode, k.nama, k.kategori, k.satuan_dasar, k.aktif, k.bulan,
          (k.bulan + interval '1 month' - interval '1 day')::date AS akhir_bulan,
          (sum(coalesce(bl.q, 0)) OVER w)::numeric(14,3)::text AS stok_akhir,
