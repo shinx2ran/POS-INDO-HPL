@@ -31,6 +31,7 @@ import { type BarangPalsu, bb, type Ctx, id, kanon, type M, milli, type MutasiPa
 import { PembelianPalsu } from "./palsu-beli.ts";
 import { HitungPalsu } from "./palsu-hitung.ts";
 import { OpnamePalsu } from "./palsu-opname.ts";
+import { rincianPenyesuaian, StokPalsu } from "./palsu-stok.ts";
 import type { BarisTinjau, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
 import type { MasukanKirimTautan } from "./hitung.ts";
 import { tanggalWib } from "./waktu.ts";
@@ -244,6 +245,8 @@ export class AdapterPalsu implements Adapter {
   readonly hitung: HitungPalsu;
   /** The owner's stock counts and the links made on their screen (palsu-opname.ts) */
   readonly opname: OpnamePalsu;
+  /** The stock adjustment and its layers (palsu-stok.ts) */
+  readonly stok: StokPalsu;
 
   constructor(opsi: OpsiPalsu = {}) {
     this.sekarang = opsi.sekarang ?? (() => new Date());
@@ -261,6 +264,10 @@ export class AdapterPalsu implements Adapter {
       },
       pakai: (c, idP, jenis, nilai, cocok) => induk.pakai(c, idP, jenis, nilai, cocok),
     }, CV, TOKO2, this.waktu());
+    this.stok = new StokPalsu({
+      barang: this.barang, idBaru: (awal) => induk.idBaru(awal), stokAwal: (toko) => induk.beli.stokAwal.includes(toko),
+      pakai: (c, idP, jenis, nilai, cocok) => induk.pakai(c, idP, jenis, nilai, cocok),
+    });
     this.hitung = new HitungPalsu({ toko: CV, barang: this.barang, sekarang: this.sekarang, jaringan: () => this.jaringan() });
     this.opname = new OpnamePalsu({
       toko: this.toko, barang: this.barang, sekarang: this.sekarang, idBaru: (awal) => induk.idBaru(awal),
@@ -605,11 +612,11 @@ export class AdapterPalsu implements Adapter {
     const kini = this.sekarang().getTime();
     return this.menunggu(toko, kini, JENIS_PERSETUJUAN_KASIR);
   }
-  /** PersetujuanMenungguPemilik (class pemilik): the kinds only the owner decides */
+  /** PersetujuanMenungguPemilik (class pemilik): the kinds only the owner decides (the purchase kinds and penyesuaian_stok) */
   async persetujuanMenungguPemilik(toko: string): Promise<Persetujuan[]> {
     this.jaringan();
     if (this.anggota(toko) !== "pemilik") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
-    return this.menunggu(toko, this.sekarang().getTime(), JENIS_PERSETUJUAN_PEMBELIAN);
+    return this.menunggu(toko, this.sekarang().getTime(), [...JENIS_PERSETUJUAN_PEMBELIAN, "penyesuaian_stok"]);
   }
   private menunggu(toko: string, kini: number, jenis: readonly string[]): Persetujuan[] {
     return this.minta.filter((m) => m.tokoId === toko && !m.putusan && m.kedaluwarsa > kini && jenis.includes(m.jenisAksi))
@@ -771,6 +778,21 @@ export class AdapterPalsu implements Adapter {
     return { permintaan_persetujuan: { id: x.id, jenis_aksi: jenis, kedaluwarsa_pada: new Date(x.kedaluwarsa).toISOString(), nilai_banding: nilai, nilai_selisih: null, rujukan_id: rujukan } };
   }
 
+  /** minta_persetujuan for penyesuaian_stok (decision 229): no nota, value 0, the owner alone decides it. */
+  private mintaStok(c: Ctx, m: M) {
+    if (m.nota_id != null) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "nota_id" });
+    if (!String(m.alasan ?? "").trim()) throw new Tolak("ALASAN_WAJIB", { kolom: "alasan" });
+    const mentah = m.rincian ?? {};
+    if (typeof mentah !== "object" || Array.isArray(mentah)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "rincian" });
+    const x: MintaPalsu = {
+      id: this.idBaru("9"), tokoId: c.toko, jenisAksi: "penyesuaian_stok", notaId: null, nilaiBanding: 0, nilaiSelisih: null, rujukanId: null,
+      alasan: String(m.alasan).trim(), rincian: rincianPenyesuaian(mentah as M), dimintaOleh: c.uid, kedaluwarsa: this.sekarang().getTime() + 30 * 60_000,
+      dibuat: c.waktu, putusan: null, dipakai: false,
+    };
+    this.minta.push(x);
+    return { permintaan_persetujuan: { id: x.id, jenis_aksi: x.jenisAksi, kedaluwarsa_pada: new Date(x.kedaluwarsa).toISOString(), nilai_banding: 0, nilai_selisih: null } };
+  }
+
   // ---- writes: the envelope ----
   async aksiSekali(aksi: string, toko: string, kunci: string, muatan: M): Promise<Jawaban> {
     this.jaringan();
@@ -818,7 +840,7 @@ export class AdapterPalsu implements Adapter {
 
   /** A copy of the mutable state; the function puts it back (a refused action leaves no trace). */
   private cadangkan(): () => void {
-    const daftar = [this.barang, this.nota, this.sesi, this.mutasi, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar()] as unknown[][];
+    const daftar = [this.barang, this.nota, this.sesi, this.mutasi, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar()] as unknown[][];
     const salinan = daftar.map((d) => structuredClone(d));
     const hitung = new Map(this.penghitung);
     return () => {
@@ -835,6 +857,8 @@ export class AdapterPalsu implements Adapter {
     if (beli !== null) return { data: beli, peringatan };
     const opn = this.opname.jalankan(aksi, c, m, per);
     if (opn !== null) return { data: opn, peringatan };
+    const stk = this.stok.jalankan(aksi, c, m, per);
+    if (stk !== null) return { data: stk, peringatan };
     switch (aksi) {
       case "simpan_nota":
         return { data: this.simpanNota(c, m, per), peringatan };
@@ -928,6 +952,7 @@ export class AdapterPalsu implements Adapter {
       }
       case "minta_persetujuan": {
         if ((JENIS_PERSETUJUAN_PEMBELIAN as readonly string[]).includes(String(m.jenis_aksi))) return { data: this.mintaPembelian(c, m), peringatan };
+        if (m.jenis_aksi === "penyesuaian_stok") return { data: this.mintaStok(c, m), peringatan };
         if (!String(m.alasan ?? "").trim()) throw new Tolak("ALASAN_WAJIB");
         const nota = m.nota_id ? this.nota.find((n) => n.id === m.nota_id && n.toko_id === c.toko) : null;
         if (m.nota_id && !nota) throw new Tolak("NOTA_TIDAK_DITEMUKAN");
@@ -1049,6 +1074,15 @@ export class AdapterPalsu implements Adapter {
       if (kanon(cocok.muatan) !== kanon(disetujui)) throw new Tolak("PERSETUJUAN_TIDAK_COCOK", { ...ada, kolom: "muatan" });
     }
     if ("pengganti" in cocok && kanon(cocok.pengganti) !== kanon(r.pengganti)) throw new Tolak("PERSETUJUAN_TIDAK_COCOK", { ...ada, kolom: "pengganti" });
+    // [rev 3.9] (decision 229) the stock adjustment: item, direction and quantity (as numbers), the retur_toqoo flag, and
+    // a decider who is pemilik of this store now
+    if ("barang_id" in cocok && cocok.barang_id !== r.barang_id) throw tidak("barang_id", cocok.barang_id, r.barang_id ?? null);
+    if ("arah" in cocok && cocok.arah !== r.arah) throw tidak("arah", cocok.arah, r.arah ?? null);
+    if ("qty" in cocok && !(typeof r.qty === "string" && milli(String(cocok.qty)) === milli(r.qty))) throw tidak("qty", cocok.qty, r.qty ?? null);
+    if ("retur_toqoo" in cocok && cocok.retur_toqoo !== (r.retur_toqoo ?? false)) throw tidak("retur_toqoo", cocok.retur_toqoo, r.retur_toqoo ?? false);
+    if (cocok.oleh_pemilik === true && this.pengguna.find((u) => u.uid === x.putusan!.oleh)?.peran[c.toko] !== "pemilik") {
+      throw new Tolak("PERSETUJUAN_SENDIRI_DILARANG", { ...ada, jenis_aksi: x.jenisAksi, diputuskan_oleh: x.putusan.oleh });
+    }
     // [rev 3.7] the self-approval rules again, at use: no money back on an approval its requester, or the
     // person using it, decided, unless that approver is the owner
     const kembali = Number(cocok.uang_kembali ?? 0);
@@ -1397,6 +1431,8 @@ export class AdapterPalsu implements Adapter {
       if (peran === "kasir_senior" && (r.nilaiBanding ?? 0) > BATAS_PERSETUJUAN_SENIOR) {
         return amplop(false, "BATAS_PERSETUJUAN_LEWAT", null, { nilai_banding: r.nilaiBanding, batas: BATAS_PERSETUJUAN_SENIOR });
       }
+      // [rev 3.9] (decision 229) a stock adjustment is decided by the owner only
+      if (r.jenisAksi === "penyesuaian_stok" && peran !== "pemilik") return amplop(false, "PERSETUJUAN_SENDIRI_DILARANG", null, { jenis_aksi: r.jenisAksi });
       const nota = r.notaId ? this.nota.find((n) => n.id === r.notaId) : undefined;
       const tampil = Number(((r.rincian as M).pengganti as M | undefined)?.total_tampil ?? 0);
       if (sendiri && peran === "kasir_senior" && (

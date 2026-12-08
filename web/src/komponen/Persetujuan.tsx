@@ -18,11 +18,16 @@ export const JUDUL_JENIS: Record<string, string> = {
   pembelian: "Pembelian (oleh kasir senior)", pembagian_ongkir: "Tagihan ongkir (oleh kasir senior)", bayar_supplier: "Bayar supplier (oleh kasir senior)",
   koreksi_pembelian: "Koreksi pembelian", batalkan_pembelian: "Batalkan pembelian", batalkan_pembagian_ongkir: "Batalkan tagihan ongkir",
   batalkan_pembayaran_supplier: "Batalkan pembayaran supplier",
+  // [rev 3.12] the stock adjustment (4.5, decision 229): only the owner decides it
+  penyesuaian_stok: "Penyesuaian stok",
 };
 
-/** [rev 3.8] The kinds only pemilik decides (PERAN_TIDAK_BOLEH for a senior at putuskan_persetujuan). */
+/**
+ * [rev 3.8] The kinds only pemilik decides: a senior's decision is refused at putuskan_persetujuan (PERAN_TIDAK_BOLEH for
+ * the purchase kinds, PERSETUJUAN_SENDIRI_DILARANG for penyesuaian_stok), so no senior is offered as the approver.
+ */
 export const JENIS_HANYA_PEMILIK: ReadonlySet<string> = new Set(["pembelian", "pembagian_ongkir", "bayar_supplier", "koreksi_pembelian",
-  "batalkan_pembelian", "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier"]);
+  "batalkan_pembelian", "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier", "penyesuaian_stok"]);
 
 export const PESAN_PIN_TERKUNCI = "Terlalu banyak salah PIN. Coba lagi dalam 15 menit.";
 

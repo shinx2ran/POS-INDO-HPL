@@ -76,7 +76,7 @@ const WEB: Partial<Record<Aksi, z.ZodType>> = {
   tandai_cetak: z.object({ versi: Versi, antrian_cetak_id: Id, status: z.enum(["dicetak", "dibatalkan"]) }),
   minta_persetujuan: z.object({
     versi: Versi,
-    jenis_aksi: z.enum(["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat", "kas_keluar", "nota_kertas"]),
+    jenis_aksi: z.enum(["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat", "kas_keluar", "nota_kertas", "penyesuaian_stok"]),
     nota_id: IdAtauNull, alasan: z.string().min(1).max(200), rincian: z.record(z.string(), z.unknown()),
   }),
   batalkan_nota: z.object({

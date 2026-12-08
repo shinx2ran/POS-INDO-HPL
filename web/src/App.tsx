@@ -20,6 +20,7 @@ import { HalKoreksiPembelian, HalPembelianBaru } from "./hal/FormPembelian.tsx";
 import { HalOpname } from "./hal/Opname.tsx";
 import { HalOpnameDetail } from "./hal/OpnameDetail.tsx";
 import { HalOngkir, HalPembelian, HalPembelianDetail } from "./hal/Pembelian.tsx";
+import { HalPenyesuaian } from "./hal/Penyesuaian.tsx";
 import { HalPersetujuan } from "./hal/Persetujuan.tsx";
 import { Riwayat } from "./hal/Riwayat.tsx";
 import { HalSupplier } from "./hal/Supplier.tsx";
@@ -68,6 +69,7 @@ export function App() {
           <Route path="/utang" element={<HalUtangSupplier />} />
           <Route path="/opname" element={<HalOpname />} />
           <Route path="/opname/:id" element={<HalOpnameDetail />} />
+          <Route path="/stok/penyesuaian" element={<HalPenyesuaian />} />
           <Route path="/laporan" element={<HalLaporan />}>
             <Route index element={<AwalLaporan />} />
             <Route path="stok" element={<LaporanStok />} />
