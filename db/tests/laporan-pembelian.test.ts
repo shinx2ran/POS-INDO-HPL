@@ -404,6 +404,34 @@ describe("a document without PPN is never awaited or decided (review of R3)", ()
     expect(d.jumlah).toBe(5000);
     const beban = { status_ppn_masukan: "dibebankan", keputusan_ppn: "dibebankan", beda_pkp: false, perlu_keputusan: false };
     expect(await cek()).toEqual(beban);
+    P.k9 = d;
+  });
+
+  // review of R5 and the PPN fix: the faktur that carried the PPN cancelled while its decision stands
+  it("P9's and O4's fakturs cancelled under their decisions: the status still shows the decision, and the owner is asked to review", async () => {
+    ok(await aksiOk(k, PEMILIK, CV, "catat_faktur_masukan", { versi: 1, pembelian_id: P.p9.id, jenis: "dibatalkan", alasan: "Faktur salah uji" },
+      pada("13:20", FEB)));
+    ok(await aksiOk(k, PEMILIK, CV, "catat_faktur_masukan", { versi: 1, pembagian_ongkir_id: O.o4.id, jenis: "dibatalkan", alasan: "Faktur salah uji" },
+      pada("13:21", FEB)));
+    const kol = ["status_ppn_masukan", "keputusan_ppn", "keputusan_ppn_jumlah", "umur_hari", "perlu_keputusan"];
+    const baca = async () => {
+      const [p] = await baris("VLaporanPembelian", "pembelian_id = $1", [P.p9.id]);
+      const [o] = await baris("VLaporanOngkir", "pembagian_ongkir_id = $1 AND baris_ke = 1", [O.o4.id]);
+      const v = await baris("VPpnMasukan", "dokumen_id = ANY($1)", [[P.p9.id, O.o4.id]]);
+      const perlu = (await baris("VLaporanPembelian", "toko_id = $1 AND perlu_keputusan", [CV])).map((y) => y.pembelian_id)
+        .concat((await baris("VLaporanOngkir", "toko_id = $1 AND perlu_keputusan AND baris_ke = 1", [CV])).map((y) => y.pembagian_ongkir_id));
+      return { p: pilih(p!, kol), o: pilih(o!, kol), v: Object.fromEntries(v.map((y) => [y.dokumen_id, pilih(y, kol)])),
+        perlu: [P.p9.id, O.o4.id].filter((id) => perlu.includes(id)) };
+    };
+    const p9 = { status_ppn_masukan: "dibebankan", keputusan_ppn: "dibebankan", keputusan_ppn_jumlah: 5000, umur_hari: null, perlu_keputusan: true };
+    const o4 = { status_ppn_masukan: "dikreditkan", keputusan_ppn: "dikreditkan", keputusan_ppn_jumlah: 5000, umur_hari: null, perlu_keputusan: true };
+    expect(await baca()).toEqual({ p: p9, o: o4, v: { [P.p9.id]: p9, [O.o4.id]: o4 }, perlu: [P.p9.id, O.o4.id] });
+    // undone by the owner: nothing left to decide
+    ok(await aksiOk(k, PEMILIK, CV, "putuskan_ppn_masukan", { versi: 1, pembelian_id: P.p9.id, jenis: "pembalikan", keputusan_id: P.k9.id,
+      alasan: "Faktur dibatalkan" }, pada("13:30", FEB)));
+    const [p] = await baris("VLaporanPembelian", "pembelian_id = $1", [P.p9.id]);
+    expect(pilih(p!, kol)).toEqual({ status_ppn_masukan: "tanpa_ppn", keputusan_ppn: null, keputusan_ppn_jumlah: null, umur_hari: null,
+      perlu_keputusan: false });
   });
 });
 

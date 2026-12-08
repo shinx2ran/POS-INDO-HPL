@@ -530,14 +530,22 @@ BEGIN
     PERFORM _tolak('OPNAME_AWAL_ADA_STOK', jsonb_build_object('toko_id', v_toko));
   END IF;
   -- 4. the effective rows per item
+  -- [rev 3.12] (decision 275) with the per-area detail written to hasil_opname.rincian_area: one entry per area of the
+  -- item's effective rows (one link each), in the count's area order, {area, qty, penghitung, diterima_pada}
   SELECT coalesce(jsonb_agg(jsonb_build_object('barang_id', x.barang_id, 'qty_hitung', x.qty, 'awal', x.awal, 'acuan', x.acuan,
-           'penghitung', x.penghitung, 'sumber', 'dihitung') ORDER BY x.barang_id), '[]'::jsonb),
+           'penghitung', x.penghitung, 'sumber', 'dihitung', 'rincian', x.rincian) ORDER BY x.barang_id), '[]'::jsonb),
          coalesce(array_agg(x.barang_id ORDER BY x.barang_id), '{}')
     INTO v_item, v_dihitung_ids
-    FROM (SELECT b.barang_id, sum(b.qty_dasar) AS qty, min(b.diketik_pada) AS awal, max(b.diketik_pada) AS acuan,
-                 string_agg(DISTINCT t.nama_penghitung, ', ' ORDER BY t.nama_penghitung) AS penghitung
-            FROM _baris_hitung_berlaku(v_id) b JOIN tautan_hitung t ON t.id = b.tautan_hitung_id
-           GROUP BY b.barang_id) x;
+    FROM (SELECT a.barang_id, sum(a.qty) AS qty, min(a.awal) AS awal, max(a.acuan) AS acuan,
+                 string_agg(DISTINCT a.penghitung, ', ' ORDER BY a.penghitung) AS penghitung,
+                 jsonb_agg(jsonb_build_object('area', a.area, 'qty', a.qty::numeric(14,3)::text, 'penghitung', a.penghitung,
+                                              'diterima_pada', _iso(a.diterima_pada)) ORDER BY a.n, a.area) AS rincian
+            FROM (SELECT b.barang_id, b.area, sum(b.qty_dasar) AS qty, min(b.diketik_pada) AS awal, max(b.diketik_pada) AS acuan,
+                         min(t.nama_penghitung) AS penghitung, max(b.diterima_pada) AS diterima_pada,
+                         (SELECT o.n FROM jsonb_array_elements_text(v_op.area) WITH ORDINALITY o(area, n) WHERE o.area = b.area) AS n
+                    FROM _baris_hitung_berlaku(v_id) b JOIN tautan_hitung t ON t.id = b.tautan_hitung_id
+                   GROUP BY b.barang_id, b.area) a
+           GROUP BY a.barang_id) x;
   IF jsonb_array_length(v_item) = 0 THEN PERFORM _tolak('OPNAME_KOSONG', jsonb_build_object('stok_opname_id', v_id)); END IF;
   -- [rev 3.10] (decision 247) every area of the count: counted (effective rows) or declared empty
   FOR i IN 1..cardinality(v_kosong) LOOP
@@ -596,8 +604,9 @@ BEGIN
     v_h := gen_random_uuid();
     IF v_op.jenis = 'awal' THEN
       INSERT INTO hasil_opname (id, barang_id, stok_opname_id, toko_id, dibuat_pada, nilai_selisih, penghitung, qty_hitung,
-                                qty_sistem, selisih, sumber, waktu_acuan)
-      VALUES (v_h, v_bid, v_id, v_toko, v_waktu, NULL, v_x ->> 'penghitung', v_qh, NULL, NULL, v_x ->> 'sumber', v_acuan);
+                                qty_sistem, selisih, sumber, waktu_acuan, rincian_area)
+      VALUES (v_h, v_bid, v_id, v_toko, v_waktu, NULL, v_x ->> 'penghitung', v_qh, NULL, NULL, v_x ->> 'sumber', v_acuan,
+              v_x -> 'rincian');
       CONTINUE;
     END IF;
     v_qs := _stok_pada(v_bid, v_acuan);                                                    -- the stock when it was counted
@@ -624,8 +633,9 @@ BEGIN
       v_nilai := 0;
     END IF;
     INSERT INTO hasil_opname (id, barang_id, stok_opname_id, toko_id, dibuat_pada, nilai_selisih, penghitung, qty_hitung,
-                              qty_sistem, selisih, sumber, waktu_acuan)
-    VALUES (v_h, v_bid, v_id, v_toko, v_waktu, v_nilai, v_x ->> 'penghitung', v_qh, v_qs, v_sel, v_x ->> 'sumber', v_acuan);
+                              qty_sistem, selisih, sumber, waktu_acuan, rincian_area)
+    VALUES (v_h, v_bid, v_id, v_toko, v_waktu, v_nilai, v_x ->> 'penghitung', v_qh, v_qs, v_sel, v_x ->> 'sumber', v_acuan,
+            v_x -> 'rincian');
     IF v_sel < 0 THEN                                                                      -- then the movements
       v_r := _ambil_stok_fifo(ctx, v_bid, -v_sel, 'opname', NULL, NULL, jsonb_build_object('hasil_opname_id', v_h));
       v_peringatan := v_peringatan || (v_r -> 'peringatan');

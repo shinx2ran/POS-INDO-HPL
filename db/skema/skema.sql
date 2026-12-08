@@ -236,6 +236,7 @@ CREATE TABLE public.hasil_opname (
     penghitung text NOT NULL,
     qty_hitung numeric(14,3) NOT NULL,
     qty_sistem numeric(14,3),
+    rincian_area jsonb,
     selisih numeric(14,3),
     sumber text NOT NULL,
     waktu_acuan timestamp with time zone NOT NULL

@@ -45,6 +45,7 @@ async function baris(nama: string, where = "true", args: unknown[] = []): Promis
     return [a, typeof b === "string" && /^-?\d+$/.test(b) && !TEKS.includes(a) ? Number(b) : b];
   })));
 }
+const pilih = (x: J, kunci: readonly string[]) => Object.fromEntries(kunci.map((a) => [a, x[a]]));
 const per = (r: J[]) => Object.fromEntries(r.map((x) => [x.barang_id as string, x]));
 const bk = (b: { id: string; sj: string }, qty: string, area: string, jam: string, tgl = D1): BarisKirim =>
   ({ barang_id: b.id, satuan_jual_id: b.sj, qty, area, diketik_pada: WIB(jam, tgl) });
@@ -193,6 +194,62 @@ describe("count 3 (full, D3): the uncounted items set to zero", () => {
     expect(new Set(tgl.map((x) => x.stok_opname_id))).toEqual(new Set([op]));
     expect(NILAI1).toHaveLength(4);
     expect(await baris("VLaporanOpnameNilai", "stok_opname_id = $1", [OP1])).toEqual(NILAI1);
+  });
+});
+
+// review of R5: the per-area detail is written by the approval (hasil_opname.rincian_area), so no later withdrawal can
+// change it, whatever its clock says: one at the approval's very instant, and one whose request started before the
+// approval but took the store lock after it (its ctx.waktu earlier than the approval's)
+describe("rincian_area is the approval's: a withdrawal after it never changes the report", () => {
+  /** A count of A over two areas on `tgl`: Andi 10 in Gudang, Budi 5 in Toko, then Citra's recount 6 in Toko; closed. */
+  async function hitungDuaArea(tgl: string): Promise<{ op: string; citra: string }> {
+    const o = (jam: string) => pada(jam, tgl);
+    const op = await mulaiOk(k, CV, { area: ["Gudang", "Toko"], judul: `Opname ${tgl}`, lengkap: false }, o("07:30"));
+    const andi = await buatTautanOk(k, CV, op, { area: ["Gudang"], nama_penghitung: "Andi Uji" }, o("07:40"));
+    const budi = await buatTautanOk(k, CV, op, { area: ["Toko"], nama_penghitung: "Budi Uji" }, o("07:41"));
+    await kirimOk(k, CV, andi, [bk(B.A, "10", "Gudang", "10:00", tgl)], o("10:05"));
+    await kirimOk(k, CV, budi, [bk(B.A, "5", "Toko", "11:00", tgl)], o("11:05"));
+    const citra = await buatTautanOk(k, CV, op, { area: ["Toko"], nama_penghitung: "Citra Uji", hitung_ulang: true }, o("11:20"));
+    await kirimOk(k, CV, citra, [bk(B.A, "6", "Toko", "11:30", tgl)], o("11:35"));
+    expect((await tutup(k, CV, op, o("15:00"))).ok).toBe(true);
+    return { op, citra };
+  }
+  const harap = (tgl: string) => ({ qty_hitung: "16.000", penghitung: "Andi Uji, Citra Uji", area: "Gudang, Toko", diterima_pada: WIB("11:35", tgl),
+    rincian_area: [{ area: "Gudang", qty: "10.000", penghitung: "Andi Uji", diterima_pada: WIB("10:05", tgl) },
+      { area: "Toko", qty: "6.000", penghitung: "Citra Uji", diterima_pada: WIB("11:35", tgl) }] });
+  const cek = async (op: string, tgl: string) => {
+    for (const v of ["VLaporanOpnameBaris", "VLaporanOpnameNilai"]) {
+      const [x] = await baris(v, "stok_opname_id = $1", [op]);
+      expect([v, pilih(x!, ["qty_hitung", "penghitung", "area", "diterima_pada", "rincian_area"])]).toEqual([v, harap(tgl)]);
+      const jumlah = (x!.rincian_area as J[]).reduce((a, e) => a + Number(e.qty), 0);
+      expect([v, jumlah.toFixed(3)]).toEqual([v, x!.qty_hitung]);
+    }
+  };
+
+  it("withdrawn at the approval's own instant (16:00)", async () => {
+    const tgl = "2027-01-08";
+    const { op, citra } = await hitungDuaArea(tgl);
+    expect((await setujui(k, CV, op, pada("16:00", tgl))).ok).toBe(true);
+    await cek(op, tgl);
+    expect((await tarik(k, CV, citra, pada("16:00", tgl))).ok).toBe(true);
+    await cek(op, tgl);
+  });
+
+  it("withdrawn by a request whose clock (15:59:59.5) is before the approval's (16:00) but which ran after it", async () => {
+    const tgl = "2027-01-09";
+    const { op, citra } = await hitungDuaArea(tgl);
+    expect((await setujui(k, CV, op, pada("16:00", tgl))).ok).toBe(true);
+    expect((await tarik(k, CV, citra, pada("15:59:59.500", tgl))).ok).toBe(true);
+    await cek(op, tgl);
+  });
+
+  it("hasil_opname.rincian_area holds what the approval wrote; NULL for a 'tidak_dihitung_nol' row", async () => {
+    const r = await k.query(`SELECT h.sumber, h.qty_hitung::numeric(14,3)::text AS q, h.rincian_area FROM hasil_opname h WHERE h.toko_id = $1`, [CV]);
+    for (const x of r.rows) {
+      if (x.sumber === "tidak_dihitung_nol") expect(x.rincian_area).toBeNull();
+      else expect((x.rincian_area as J[]).reduce((a, e) => a + Number(e.qty), 0).toFixed(3)).toBe(x.q);
+    }
+    expect(r.rows.some((x) => x.sumber === "tidak_dihitung_nol")).toBe(true);
   });
 });
 

@@ -884,6 +884,9 @@ type HasilOpname @table(name: "hasil_opname")
   selisih: Float @col(dataType: "numeric(14,3)")     # qty_hitung - qty_sistem; NULL for 'awal'
   nilaiSelisih: Int64                        # value of the adjustment movements (pemilik only in reads); NULL for 'awal'
   penghitung: String!                        # names of the links whose rows were used, comma list
+  rincianArea: Any                           # [rev 3.12] (decision 275) jsonb, written by setujui_opname from the effective rows it used:
+                                             # per area in the count's order {area, qty (base units, text), penghitung, diterima_pada (ISO)};
+                                             # Σ qty = qty_hitung; NULL for 'tidak_dihitung_nol'
   dibuatPada: Timestamp!
 }
 
@@ -1577,7 +1580,8 @@ type VPenjualanMargin @view(sql: """
 #   keputusan_ppn    the active decision (newest row not 'pembalikan' and not undone): jenis, jumlah, tanggal, alasan;
 #   status_ppn_masukan 'dibalik' (the document is reversed: both its rows), else 'tanpa_ppn' (no PPN on it: the standing
 #                    faktur's ppn, without one the document's ppn (a freight bill's ppn_tertera), is 0 — the amount
-#                    putuskan_ppn_masukan decides; decision 268), else 'dibebankan' (the active decision
+#                    putuskan_ppn_masukan decides; while a decision is active it shows that decision instead;
+#                    decisions 268, 274), else 'dibebankan' (the active decision
 #                    wrote it off), else 'biaya' (not creditable: in cost), else 'dikreditkan' (faktur standing), else
 #                    'menunggu_faktur', with umur_hari = today − tanggal_nota (tanggal_tagihan);
 #   perlu_keputusan  not reversed, with PPN ('tanpa_ppn' never), no active decision, and one of: the standing
@@ -1586,7 +1590,10 @@ type VPenjualanMargin @view(sql: """
 #                    tanggal_tagihan now); the snapshot differs from the settings row now in force on tanggal_nota
 #                    (purchase from a PKP supplier with PPN, as 'tanpa_ppn' reads it: pkp_pembeli vs that row's pkp;
 #                    freight bill with PPN: ppn_dikreditkan vs the supplier's pkp now AND that row's pkp AND
-#                    ppn_ongkir_dikreditkan; decision 269); 'menunggu_faktur' for more than 60 days.
+#                    ppn_ongkir_dikreditkan; decision 269); 'menunggu_faktur' for more than 60 days. Also (decision
+#                    274) an active decision on a document whose PPN, read as for 'tanpa_ppn', is now 0 (the faktur
+#                    that carried it was cancelled): the owner reviews it (it may be undone with 'pembalikan').
+#   ppn_faktur       (VLaporanPembelian, VLaporanOngkir, VPpnMasukan) the standing faktur's ppn.
 
 # VLaporanPembelian: one row per purchase row (both jenis), 8.4. status 'dibalik' for a reversed purchase and its
 # 'pembalikan' row, 'pengganti' for a Koreksi's replacement, else 'aktif'. ongkir = Σ bagian of the freight bills
@@ -1595,8 +1602,10 @@ type VPenjualanMargin @view(sql: """
 type VLaporanPembelian @view(sql: """
   SELECT x.*,
          CASE WHEN x.status_ppn_masukan = 'menunggu_faktur' THEN tanggal_wib(now()) - x.tanggal_nota END AS umur_hari,
-         (x.status_ppn_masukan NOT IN ('dibalik', 'tanpa_ppn') AND x.keputusan_ppn IS NULL AND (x.beda_pkp
-            OR (x.status_ppn_masukan = 'menunggu_faktur' AND tanggal_wib(now()) - x.tanggal_nota > 60))) AS perlu_keputusan
+         (x.status_ppn_masukan NOT IN ('dibalik', 'tanpa_ppn') AND (
+            (x.keputusan_ppn IS NULL AND (x.beda_pkp
+              OR (x.status_ppn_masukan = 'menunggu_faktur' AND tanggal_wib(now()) - x.tanggal_nota > 60)))
+            OR (x.keputusan_ppn IS NOT NULL AND coalesce(x.ppn_faktur, x.ppn) = 0))) AS perlu_keputusan
     FROM (SELECT b.toko_id, b.id AS pembelian_id, b.jenis,
                  CASE WHEN r.id IS NOT NULL THEN 'dibalik' WHEN b.mengganti_pembelian_id IS NOT NULL THEN 'pengganti'
                       ELSE 'aktif' END AS status,
@@ -1607,10 +1616,11 @@ type VLaporanPembelian @view(sql: """
                               AND NOT EXISTS (SELECT 1 FROM pembagian_ongkir ro WHERE ro.membalik_pembagian_id = bo.pembagian_ongkir_id)),
                           0)::bigint AS ongkir,
                  b.pembulatan_nilai, b.ppn_dapat_dikreditkan, (f.id IS NOT NULL) AS faktur_diterima, f.nomor_faktur, f.tanggal_faktur,
+                 f.ppn AS ppn_faktur,
                  coalesce(f.dapat_dikreditkan, false) AS faktur_dapat_dikreditkan,
                  CASE WHEN b.jenis = 'pembelian' THEN _sisa_utang(b.id, NULL) END AS sisa_utang,
                  b.membalik_pembelian_id, b.mengganti_pembelian_id, _kredit_ppn_efektif(d.id, NULL) AS kredit_efektif,
-                 CASE WHEN r.id IS NOT NULL THEN 'dibalik' WHEN coalesce(f.ppn, d.ppn) = 0 THEN 'tanpa_ppn' WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
+                 CASE WHEN r.id IS NOT NULL THEN 'dibalik' WHEN coalesce(f.ppn, d.ppn) = 0 THEN coalesce(kp.jenis, 'tanpa_ppn') WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
                       WHEN NOT _kredit_ppn_efektif(d.id, NULL) THEN 'biaya' WHEN f.id IS NOT NULL THEN 'dikreditkan'
                       ELSE 'menunggu_faktur' END AS status_ppn_masukan,
                  kp.jenis AS keputusan_ppn, kp.jumlah AS keputusan_ppn_jumlah, kp.tanggal AS keputusan_ppn_tanggal,
@@ -1638,6 +1648,7 @@ type VLaporanPembelian @view(sql: """
   tanggalNota: Date  tanggalTerima: Date  tanggal: Date  caraBayar: String  jatuhTempo: Date  hargaJual: Int64
   dppNilaiLain: Int64  ppn: Int64  pembulatanPajak: Int64  total: Int64  dasarBiaya: Int64  ongkir: Int64
   pembulatanNilai: Int64  ppnDapatDikreditkan: Boolean  fakturDiterima: Boolean  nomorFaktur: String  tanggalFaktur: Date
+  ppnFaktur: Int64
   fakturDapatDikreditkan: Boolean  sisaUtang: Int64  membalikPembelianId: UUID  menggantiPembelianId: UUID
   kreditEfektif: Boolean  statusPpnMasukan: String  keputusanPpn: String  keputusanPpnJumlah: Int64
   keputusanPpnTanggal: Date  keputusanPpnAlasan: String  bedaPkp: Boolean  umurHari: Int  perluKeputusan: Boolean
@@ -1685,16 +1696,18 @@ type VLaporanPembelianBaris @view(sql: """
 type VLaporanOngkir @view(sql: """
   SELECT x.*,
          CASE WHEN x.status_ppn_masukan = 'menunggu_faktur' THEN tanggal_wib(now()) - x.tanggal_tagihan END AS umur_hari,
-         (x.status_ppn_masukan NOT IN ('dibalik', 'tanpa_ppn') AND x.keputusan_ppn IS NULL AND (x.beda_pkp
-            OR (x.status_ppn_masukan = 'menunggu_faktur' AND tanggal_wib(now()) - x.tanggal_tagihan > 60))) AS perlu_keputusan
+         (x.status_ppn_masukan NOT IN ('dibalik', 'tanpa_ppn') AND (
+            (x.keputusan_ppn IS NULL AND (x.beda_pkp
+              OR (x.status_ppn_masukan = 'menunggu_faktur' AND tanggal_wib(now()) - x.tanggal_tagihan > 60)))
+            OR (x.keputusan_ppn IS NOT NULL AND coalesce(x.ppn_faktur, x.ppn_tertera) = 0))) AS perlu_keputusan
     FROM (SELECT o.toko_id, o.id AS pembagian_ongkir_id, o.jenis, CASE WHEN r.id IS NOT NULL THEN 'dibalik' ELSE 'aktif' END AS status,
                  o.supplier_id, s.nama AS supplier_nama, o.nomor_tagihan, o.tanggal_tagihan, o.tanggal, o.cara_bayar, o.jatuh_tempo,
                  o.jumlah, o.ppn_tertera, o.ppn_dikreditkan, o.nilai_dibagi, o.metode, o.pembulatan_nilai,
-                 (f.id IS NOT NULL) AS faktur_diterima, f.nomor_faktur, f.tanggal_faktur,
+                 (f.id IS NOT NULL) AS faktur_diterima, f.nomor_faktur, f.tanggal_faktur, f.ppn AS ppn_faktur,
                  coalesce(f.dapat_dikreditkan, false) AS faktur_dapat_dikreditkan,
                  CASE WHEN o.jenis = 'ongkir' THEN _sisa_utang(NULL, o.id) END AS sisa_utang, o.membalik_pembagian_id,
                  _kredit_ppn_efektif(NULL, d.id) AS kredit_efektif,
-                 CASE WHEN r.id IS NOT NULL THEN 'dibalik' WHEN coalesce(f.ppn, d.ppn_tertera) = 0 THEN 'tanpa_ppn' WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
+                 CASE WHEN r.id IS NOT NULL THEN 'dibalik' WHEN coalesce(f.ppn, d.ppn_tertera) = 0 THEN coalesce(kp.jenis, 'tanpa_ppn') WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
                       WHEN NOT _kredit_ppn_efektif(NULL, d.id) THEN 'biaya' WHEN f.id IS NOT NULL THEN 'dikreditkan'
                       ELSE 'menunggu_faktur' END AS status_ppn_masukan,
                  kp.jenis AS keputusan_ppn, kp.jumlah AS keputusan_ppn_jumlah, kp.tanggal AS keputusan_ppn_tanggal,
@@ -1733,7 +1746,7 @@ type VLaporanOngkir @view(sql: """
   tokoId: UUID  pembagianOngkirId: UUID  jenis: String  status: String  supplierId: UUID  supplierNama: String
   nomorTagihan: String  tanggalTagihan: Date  tanggal: Date  caraBayar: String  jatuhTempo: Date  jumlah: Int64
   ppnTertera: Int64  ppnDikreditkan: Boolean  nilaiDibagi: Int64  metode: String  pembulatanNilai: Int64
-  fakturDiterima: Boolean  nomorFaktur: String  tanggalFaktur: Date  fakturDapatDikreditkan: Boolean  sisaUtang: Int64
+  fakturDiterima: Boolean  nomorFaktur: String  tanggalFaktur: Date  ppnFaktur: Int64  fakturDapatDikreditkan: Boolean  sisaUtang: Int64
   membalikPembagianId: UUID  kreditEfektif: Boolean  statusPpnMasukan: String  keputusanPpn: String
   keputusanPpnJumlah: Int64  keputusanPpnTanggal: Date  keputusanPpnAlasan: String  bedaPkp: Boolean  barisKe: Int
   barisPembagianOngkirId: UUID  barisPembelianId: UUID  pembelianId: UUID  nomorNota: String  noBaris: Int  barangId: UUID
@@ -1772,13 +1785,15 @@ type VPpnMasukan @view(sql: """
          x.tanggal, x.nomor_faktur, x.tanggal_faktur, x.dpp_faktur, x.ppn_faktur, x.ppn_dihitung, x.faktur_diterima,
          x.status_ppn_masukan, x.keputusan_ppn, x.keputusan_ppn_jumlah, x.keputusan_ppn_tanggal, x.keputusan_ppn_alasan,
          CASE WHEN x.status_ppn_masukan = 'menunggu_faktur' THEN tanggal_wib(now()) - x.tanggal_nota END AS umur_hari,
-         (x.status_ppn_masukan NOT IN ('dibalik', 'tanpa_ppn') AND x.keputusan_ppn IS NULL AND (x.beda_pkp
-            OR (x.status_ppn_masukan = 'menunggu_faktur' AND tanggal_wib(now()) - x.tanggal_nota > 60))) AS perlu_keputusan
+         (x.status_ppn_masukan NOT IN ('dibalik', 'tanpa_ppn') AND (
+            (x.keputusan_ppn IS NULL AND (x.beda_pkp
+              OR (x.status_ppn_masukan = 'menunggu_faktur' AND tanggal_wib(now()) - x.tanggal_nota > 60)))
+            OR (x.keputusan_ppn IS NOT NULL AND coalesce(x.ppn_faktur, x.ppn_dihitung) = 0))) AS perlu_keputusan
     FROM (SELECT d.toko_id, 'pembelian'::text AS jenis_dokumen, d.id AS dokumen_id, d.supplier_id, s.nama AS supplier_nama,
                  s.npwp AS supplier_npwp, d.nomor_nota, d.tanggal_nota, d.tanggal, f.nomor_faktur, f.tanggal_faktur, f.dpp AS dpp_faktur,
                  f.ppn AS ppn_faktur, d.ppn AS ppn_dihitung, (f.id IS NOT NULL) AS faktur_diterima,
                  CASE WHEN EXISTS (SELECT 1 FROM pembelian r WHERE r.membalik_pembelian_id = d.id) THEN 'dibalik'
-                      WHEN coalesce(f.ppn, d.ppn) = 0 THEN 'tanpa_ppn' WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
+                      WHEN coalesce(f.ppn, d.ppn) = 0 THEN coalesce(kp.jenis, 'tanpa_ppn') WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
                       WHEN NOT _kredit_ppn_efektif(d.id, NULL) THEN 'biaya' WHEN f.id IS NOT NULL THEN 'dikreditkan'
                       ELSE 'menunggu_faktur' END AS status_ppn_masukan,
                  kp.jenis AS keputusan_ppn, kp.jumlah AS keputusan_ppn_jumlah, kp.tanggal AS keputusan_ppn_tanggal,
@@ -1804,7 +1819,7 @@ type VPpnMasukan @view(sql: """
           SELECT d.toko_id, 'ongkir'::text, d.id, d.supplier_id, s.nama, s.npwp, d.nomor_tagihan, d.tanggal_tagihan, d.tanggal,
                  f.nomor_faktur, f.tanggal_faktur, f.dpp, f.ppn, d.ppn_tertera, (f.id IS NOT NULL),
                  CASE WHEN EXISTS (SELECT 1 FROM pembagian_ongkir r WHERE r.membalik_pembagian_id = d.id) THEN 'dibalik'
-                      WHEN coalesce(f.ppn, d.ppn_tertera) = 0 THEN 'tanpa_ppn' WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
+                      WHEN coalesce(f.ppn, d.ppn_tertera) = 0 THEN coalesce(kp.jenis, 'tanpa_ppn') WHEN kp.jenis = 'dibebankan' THEN 'dibebankan'
                       WHEN NOT _kredit_ppn_efektif(NULL, d.id) THEN 'biaya' WHEN f.id IS NOT NULL THEN 'dikreditkan'
                       ELSE 'menunggu_faktur' END,
                  kp.jenis, kp.jumlah, kp.tanggal, kp.alasan,
@@ -1920,7 +1935,7 @@ type VLaporanPengeluaran @view(sql: """
 # items (VLaporanOpnameBaris, class laporan) and the same items with the value of each difference and the count's
 # totals (VLaporanOpnameNilai, class pemilik). Read only through the baca.gql queries LaporanOpname,
 # LaporanOpnameBaris and LaporanOpnameNilai. Every approved figure is the hasil_opname row setujui_opname wrote
-# (2.3.43), never recomputed. [rev 3.12] (decisions 271–273)
+# (2.3.43), never recomputed. [rev 3.12] (decisions 271–273, 275)
 #   status          _status_opname (2.3.40), read now;
 #   ditutup_pada    the newest 'ditutup' event while the count has more 'ditutup' than 'dibuka_lagi' events (counted
 #                   as _status_opname counts them), else NULL;
@@ -1931,17 +1946,14 @@ type VLaporanPengeluaran @view(sql: """
 #                   (NULL for an opening count, which has no comparison) — the figures setujui_opname audits;
 #   per item        hasil_opname's sumber, qty_hitung, waktu_acuan, qty_sistem, selisih and penghitung as written, and
 #                   ada_selisih (selisih <> 0; NULL for 'awal');
-#   rincian_area    per area of the item's effective count rows as at the approval (jsonb, in the count's area
-#                   order): {area, qty (base units, text), penghitung, diterima_pada}; area is their names and
-#                   diterima_pada the latest. "As at the approval": the effective-row rule of _baris_hitung_berlaku
-#                   (4.9) over the links used by then and not withdrawn by then, so a link withdrawn after the
-#                   approval (allowed, 0460) changes nothing shown; Σ qty = qty_hitung. NULL for 'tidak_dihitung_nol';
+#   rincian_area    hasil_opname.rincian_area as setujui_opname wrote it from the effective rows it used (jsonb, in
+#                   the count's area order): {area, qty (base units, text), penghitung, diterima_pada (ISO)}; area is
+#                   their names and diterima_pada the latest. Written, not recomputed (decision 275), so no later
+#                   withdrawal of a link (allowed, 0460) changes it; Σ qty = qty_hitung. NULL for 'tidak_dihitung_nol';
 #   nilai_selisih   (VLaporanOpnameNilai) hasil_opname.nilai_selisih = Σ nilai of the item's opname movements;
 #                   nilai_plus / nilai_minus / nilai_selisih_opname the count's totals as the setujui_opname answer
 #                   gives them (Σ nilai_selisih of the rows with selisih > 0; −Σ of those < 0; plus − minus),
 #                   repeated on each row of the count (read them from one row, never summed); NULL for 'awal'.
-# [Builder decision] The per-count part (which link counts for each area) sits in a LATERAL over stok_opname, so it is
-# computed once per count; a read filtered on stokOpnameId computes one count only.
 type VLaporanOpname @view(sql: """
   SELECT o.toko_id, o.id AS stok_opname_id, o.judul, o.jenis, o.lengkap, o.area::text AS area, o.catatan, o.tanggal,
          _status_opname(o.id) AS status, o.dimulai_oleh, pm.nama AS dimulai_oleh_nama, o.dimulai_pada, tt.ditutup_pada,
@@ -1976,30 +1988,14 @@ type VLaporanOpnameBaris @view(sql: """
          h.id AS hasil_opname_id, h.barang_id, b.kode, b.nama, b.kategori, b.satuan_dasar, h.sumber,
          h.qty_hitung::numeric(14,3)::text AS qty_hitung, h.waktu_acuan, h.qty_sistem::numeric(14,3)::text AS qty_sistem,
          h.selisih::numeric(14,3)::text AS selisih, (h.selisih <> 0) AS ada_selisih, h.penghitung,
-         ar.area, ar.diterima_pada, ar.rincian_area
+         ar.area, ar.diterima_pada, h.rincian_area
     FROM stok_opname o
     JOIN kejadian_opname ks ON ks.stok_opname_id = o.id AND ks.jenis = 'disetujui'
-    CROSS JOIN LATERAL (
-      SELECT jsonb_object_agg(z.area, z.tautan_hitung_id) AS pilih
-        FROM (SELECT DISTINCT ON (r.area) r.area, r.tautan_hitung_id
-                FROM baris_hitung r JOIN tautan_hitung t ON t.id = r.tautan_hitung_id
-               WHERE r.stok_opname_id = o.id AND t.dipakai_pada <= ks.waktu
-                 AND (t.ditarik_pada IS NULL OR t.ditarik_pada > ks.waktu)
-               ORDER BY r.area, t.hitung_ulang DESC, t.dipakai_pada DESC, t.dibuat_pada DESC, t.id DESC) z
-    ) p
     JOIN hasil_opname h ON h.stok_opname_id = o.id
     JOIN barang b ON b.id = h.barang_id
     LEFT JOIN LATERAL (
-      SELECT string_agg(e.area, ', ' ORDER BY e.n, e.area) AS area, max(e.diterima_pada) AS diterima_pada,
-             jsonb_agg(jsonb_build_object('area', e.area, 'qty', e.qty::numeric(14,3)::text, 'penghitung', e.penghitung,
-                                          'diterima_pada', e.diterima_pada) ORDER BY e.n, e.area) AS rincian_area
-        FROM (SELECT r.area, sum(r.qty_dasar) AS qty, min(t.nama_penghitung) AS penghitung,
-                     max(r.diterima_pada) AS diterima_pada,
-                     (SELECT a.n FROM jsonb_array_elements_text(o.area) WITH ORDINALITY a(area, n) WHERE a.area = r.area) AS n
-                FROM baris_hitung r JOIN tautan_hitung t ON t.id = r.tautan_hitung_id
-               WHERE r.stok_opname_id = o.id AND r.barang_id = h.barang_id
-                 AND r.tautan_hitung_id = (p.pilih ->> r.area)::uuid
-               GROUP BY r.area) e
+      SELECT string_agg(e.x ->> 'area', ', ' ORDER BY e.i) AS area, max((e.x ->> 'diterima_pada')::timestamptz) AS diterima_pada
+        FROM jsonb_array_elements(h.rincian_area) WITH ORDINALITY e(x, i)
     ) ar ON true
 """) {
   tokoId: UUID  stokOpnameId: UUID  judul: String  jenis: String  tanggalDisetujui: Date  disetujuiPada: Timestamp
@@ -2014,18 +2010,10 @@ type VLaporanOpnameNilai @view(sql: """
          h.id AS hasil_opname_id, h.barang_id, b.kode, b.nama, b.kategori, b.satuan_dasar, h.sumber,
          h.qty_hitung::numeric(14,3)::text AS qty_hitung, h.waktu_acuan, h.qty_sistem::numeric(14,3)::text AS qty_sistem,
          h.selisih::numeric(14,3)::text AS selisih, (h.selisih <> 0) AS ada_selisih, h.penghitung,
-         ar.area, ar.diterima_pada, ar.rincian_area,
+         ar.area, ar.diterima_pada, h.rincian_area,
          h.nilai_selisih, tn.nilai_plus, tn.nilai_minus, tn.nilai_plus - tn.nilai_minus AS nilai_selisih_opname
     FROM stok_opname o
     JOIN kejadian_opname ks ON ks.stok_opname_id = o.id AND ks.jenis = 'disetujui'
-    CROSS JOIN LATERAL (
-      SELECT jsonb_object_agg(z.area, z.tautan_hitung_id) AS pilih
-        FROM (SELECT DISTINCT ON (r.area) r.area, r.tautan_hitung_id
-                FROM baris_hitung r JOIN tautan_hitung t ON t.id = r.tautan_hitung_id
-               WHERE r.stok_opname_id = o.id AND t.dipakai_pada <= ks.waktu
-                 AND (t.ditarik_pada IS NULL OR t.ditarik_pada > ks.waktu)
-               ORDER BY r.area, t.hitung_ulang DESC, t.dipakai_pada DESC, t.dibuat_pada DESC, t.id DESC) z
-    ) p
     CROSS JOIN LATERAL (
       SELECT CASE WHEN o.jenis = 'stok' THEN coalesce(sum(x.nilai_selisih) FILTER (WHERE x.selisih > 0), 0) END::bigint AS nilai_plus,
              CASE WHEN o.jenis = 'stok' THEN coalesce(-sum(x.nilai_selisih) FILTER (WHERE x.selisih < 0), 0) END::bigint AS nilai_minus
@@ -2034,16 +2022,8 @@ type VLaporanOpnameNilai @view(sql: """
     JOIN hasil_opname h ON h.stok_opname_id = o.id
     JOIN barang b ON b.id = h.barang_id
     LEFT JOIN LATERAL (
-      SELECT string_agg(e.area, ', ' ORDER BY e.n, e.area) AS area, max(e.diterima_pada) AS diterima_pada,
-             jsonb_agg(jsonb_build_object('area', e.area, 'qty', e.qty::numeric(14,3)::text, 'penghitung', e.penghitung,
-                                          'diterima_pada', e.diterima_pada) ORDER BY e.n, e.area) AS rincian_area
-        FROM (SELECT r.area, sum(r.qty_dasar) AS qty, min(t.nama_penghitung) AS penghitung,
-                     max(r.diterima_pada) AS diterima_pada,
-                     (SELECT a.n FROM jsonb_array_elements_text(o.area) WITH ORDINALITY a(area, n) WHERE a.area = r.area) AS n
-                FROM baris_hitung r JOIN tautan_hitung t ON t.id = r.tautan_hitung_id
-               WHERE r.stok_opname_id = o.id AND r.barang_id = h.barang_id
-                 AND r.tautan_hitung_id = (p.pilih ->> r.area)::uuid
-               GROUP BY r.area) e
+      SELECT string_agg(e.x ->> 'area', ', ' ORDER BY e.i) AS area, max((e.x ->> 'diterima_pada')::timestamptz) AS diterima_pada
+        FROM jsonb_array_elements(h.rincian_area) WITH ORDINALITY e(x, i)
     ) ar ON true
 """) {
   tokoId: UUID  stokOpnameId: UUID  judul: String  jenis: String  tanggalDisetujui: Date  disetujuiPada: Timestamp
