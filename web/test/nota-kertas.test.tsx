@@ -980,3 +980,47 @@ describe("the paper mode of the till", () => {
     expect(within(baris(biasa.nomor)).queryByText("kertas")).toBeNull();
   });
 });
+
+describe("paper nota: the unsettled send is repeated as sent (review 3)", () => {
+  it("a catalog refresh while the outcome is unknown changes neither the screen's prices nor the payload, and Simpan stays the way out", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ jam: true });
+    const asli = a.aksiSekali.bind(a);
+    let putus = true;
+    const kirim: { kunci: string; muatan: string }[] = [];
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === "simpan_nota_kertas") kirim.push({ kunci, muatan: JSON.stringify(muatan) });
+      if (ak === "simpan_nota_kertas" && putus) throw new GalatTransport("Failed to fetch");
+      return asli(ak, toko, kunci, muatan);
+    });
+    pasang(a);
+    await lem(u);
+    await u.type(screen.getByLabelText("Diskon nota"), "5000");   // 9.6% of 52,000: needs no approval
+    await nyalakan(u);
+    await isiKertas(u, "PK-0951", "2026-12-03");
+    await simpanKertas(u);
+    await setujui(u);
+    await screen.findByText(/Hasil simpan belum diketahui/);
+    expect(total()).toBe(47_000);
+    putus = false;
+    await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
+    await screen.findByText("Nota belum tersimpan. Tekan Simpan lagi (kunci yang sama).");
+    // today's price drops: at 40,000 the same discount would be 12.5% and need an approval the locked screen cannot ask
+    a.ubahHarga("LEM-0001", 40_000);
+    vi.setSystemTime(new Date(Date.now() + 61_000));
+    fireEvent.focus(window);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(total()).toBe(47_000);
+    expect(screen.queryByRole("button", { name: "Diskon: perlu persetujuan" })).toBeNull();
+    const simpan = screen.getByRole("button", { name: /Simpan nota kertas/ });
+    expect(dis(simpan)).toBe(false);
+    const sebelum = log(a, "minta_persetujuan").length;
+    await u.click(simpan);
+    await sudahTersimpan("PK-0951");
+    expect(log(a, "minta_persetujuan")).toHaveLength(sebelum);   // no second approval
+    expect(new Set(kirim.map((x) => x.kunci)).size).toBe(1);
+    expect(new Set(kirim.map((x) => x.muatan)).size).toBe(1);
+    const nota = (await a.notaByKunci(CV, kirim[0]!.kunci))[0]!;
+    expect(Number(nota.total)).toBe(47_000);
+  }, 30_000);
+});

@@ -166,8 +166,12 @@ export function Kasir() {
   const [hargaKertas, setHargaKertas] = useState<{ sidik: string; harga: Record<string, number> } | null>(null);
   /** What a PERSETUJUAN_* refusal of the paper save was about, in words (the approval that no longer holds). */
   const [ketSetuju, setKetSetuju] = useState<string | null>(null);
-  /** A paper send of this cart's key whose outcome is unknown: the mode cannot be turned off until it is settled. */
-  const [kertasTakPasti, setKertasTakPasti] = useState(false);
+  /**
+   * A paper send of this cart's key whose outcome is unknown, with exactly what was sent: the mode cannot be turned off
+   * until it is settled, and Simpan sends this same payload again (never the cart as a later catalog refresh reprices it).
+   */
+  const [terkirimKertas, setTerkirimKertas] = useState<{ m: ReturnType<typeof muatanNotaKertas>; id: string; sidik: string } | null>(null);
+  const kertasTakPasti = terkirimKertas !== null;
 
   const tokoIds = useMemo(() => tokoJual.map((t) => t.toko.id), [tokoJual]);
   const tokoCart = koreksi?.nota.toko_id ?? k.baris[0]?.tokoId ?? tokoIds[0] ?? null;
@@ -209,7 +213,7 @@ export function Kasir() {
     setGalatKertas({});
     setTersimpan(null);
     setHargaKertas(null);
-    setKertasTakPasti(false);
+    setTerkirimKertas(null);
   }, []);
 
   // Load the copies (8.5.1) and poll KatalogKasirSejak every 60 s while visible and online (8.5.2).
@@ -411,6 +415,8 @@ export function Kasir() {
     setTolak(null);
     setInfo(null);
     setTersimpan(null);
+    // [rev 3.13 review 3] an unsettled paper send is repeated as it was sent: no local check or approval can stand in its way
+    if (kertas && terkirimKertas) return void kirimKertas(terkirimKertas.id, terkirimKertas.sidik, terkirimKertas.m);
     if (cartDuaToko) return setInfo("Keranjang berisi barang dua toko; simpan per toko (dua nota) mulai 1 Feb");
     if (koreksi && k.baris.some((b) => b.tokoId !== koreksi.nota.toko_id)) return setInfo(`Koreksi tetap di toko nota lama (${anggotaCart.toko.nama}); hapus barang toko lain`);
     if (muatPelanggan) return setInfo(muatPelanggan.status === "memuat" ? `Memuat pelanggan${muatPelanggan.nama ? ` ${muatPelanggan.nama}` : ""}…`
@@ -479,22 +485,28 @@ export function Kasir() {
     return true;
   };
 
-  const kirimKertas = async (persetujuanId: string, sidik: string) => {
+  const kirimKertas = async (persetujuanId: string, sidik: string, ulang?: ReturnType<typeof muatanNotaKertas>) => {
     if (!kertas || !anggotaCart) return;
     setSetujuKertas({ id: persetujuanId, sidik });
     setKetSetuju(null);
     setSibuk(true);
-    const m = muatanNotaKertas(k, h, perangkat, kertas, persetujuanId);
+    const m = ulang ?? muatanNotaKertas(k, h, perangkat, kertas, persetujuanId);
     const hsl = await kirim<{ nota: NotaLengkap; antrian_cetak_id: string | null }>("simpan_nota_kertas", anggotaCart.toko.id, k.kunci, m);
     setSibuk(false);
     if (hsl.jenis === "masuk_ulang") return setInfo("Masuk ulang");
     if (hsl.jenis === "periksa") {
-      setKertasTakPasti(true);   // it may still land: the mode stays until the key is settled
+      // it may still land: the mode stays until the key is settled, and the screen keeps the prices that were sent
+      if (!ulang) {
+        const beku: Record<string, number> = { ...(hargaTetap ?? {}) };
+        k.baris.forEach((b, i) => { const p = h.harga[i]?.harga; if (!b.hargaManual && p !== undefined) beku[b.satuanJualId] = p; });
+        setHargaKertas({ sidik: sidikHargaKertas(k, kertas), harga: beku });
+      }
+      setTerkirimKertas({ m, id: persetujuanId, sidik });
       return setPeriksa(true);
     }
     const j = hsl.jawaban;
     if (j.ok && j.data) return selesai(j.data.nota, j.peringatan);
-    setKertasTakPasti(false);   // a definite answer
+    setTerkirimKertas(null);   // a definite answer
     if (j.kode === "HARGA_BERUBAH" && adopsiHargaKertas(j)) {
       await katalog.segarkan(anggotaCart.toko.id).catch(() => undefined);
       return;
@@ -616,7 +628,7 @@ export function Kasir() {
 
   const masihPerlu = perlu && (perlu.diskon || perlu.ongkir || perlu.tingkat || (perlu.tempo && perlu.tempo !== "TEMPO_PERLU_PELANGGAN") || perlu.hargaManual.length > 0);
   const metodeTampil: Metode[] = !koreksi || arah === "tambah" ? ["tunai", "transfer", "tempo"] : arah === "kembali" ? ["tunai", "transfer"] : [];
-  const bisaSimpan = !!k.baris.length && !sibuk && !putus && !masihPerlu && perlu?.tempo !== "TEMPO_PERLU_PELANGGAN";
+  const bisaSimpan = !!k.baris.length && !sibuk && !putus && (kertasTakPasti || (!masihPerlu && perlu?.tempo !== "TEMPO_PERLU_PELANGGAN"));
   // [rev 3.13] while a paper nota is being sent or its outcome is unknown, its number, date and the mode itself are locked
   const kunciKertas = sibuk || periksa;
   const kunciBatal = kunciKertas || kertasTakPasti;
