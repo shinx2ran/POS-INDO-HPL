@@ -4,6 +4,11 @@
 // the goods, and the money: pay now from the drawer or the bank, or attach counter cash-outs already made
 // (kas pembelian tunai). A kasir_senior sends with the owner's approval (kind 'pembelian', the payload as
 // the rincian). The stock and the debt are written by the database; nothing is computed here but the preview.
+// [rev 3.13 re-check] (decision 281) One request key per purchase (useNiat, storage name `pembelian-baru`, or `koreksi-<id>` for a
+// Koreksi): kept after a refusal (also the resend with the owner's approval, or with "Ini nota berbeda"), ended at ok. When the outcome
+// is unknown the purchase is FROZEN with its key: every field and the store select are locked; only "Kirim ulang" (the same request)
+// or "Periksa" (what the database stored) is possible. It comes back frozen after leaving the screen (the whole form is kept in the
+// intent's display copy), and an ok that landed meanwhile is shown once on return. An approval decided after the screen was left sends nothing.
 import { type DataKoreksiPembelian, type DataSimpanPembelian, type Jawaban, PESAN_KODE } from "@pos/kontrak";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -11,8 +16,9 @@ import type { BarisKatalog, KasPembelianTunai, PembelianDetail, PengaturanPajakB
 import { kunciBaru } from "../data/kirim.ts";
 import { type FormBeli, formDariPembelian, muatanPembelian, pratinjauPembelian } from "../data/pembelian.ts";
 import { qtyMasukan, qtyTampil, rupiah, tanggalWib } from "../data/waktu.ts";
-import { DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, PilihSupplier } from "../komponen/beli.tsx";
-import { useBaca, useKirim } from "../komponen/kirim.ts";
+import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, PilihSupplier, periksaNiat } from "../komponen/beli.tsx";
+import { useBaca } from "../komponen/kirim.ts";
+import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -44,7 +50,7 @@ function MuatKoreksi() {
   if (pesan) return <PesanInfo warna="kuning">{pesan}</PesanInfo>;
   if (lama === undefined) return <p className="text-slate-500">Memuat…</p>;
   if (lama === null || lama.jenis !== "pembelian") return <PesanInfo warna="kuning">Pembelian tidak ditemukan.</PesanInfo>;
-  return <FormPembelian lama={lama} />;
+  return <FormPembelian key={lama.id} lama={lama} />;
 }
 
 interface Hasil {
@@ -56,12 +62,16 @@ interface Hasil {
   tambahan: string | null;
 }
 
+/** The one intent of this form. Its display copy is the banner's label and the form as it was sent. */
+const NAMA = "simpan";
+interface Tampil { label: string; f: FormBeli; alasan: string }
+
 function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
   const { adapter, tokoAktif } = useApp();
   const baca = useBaca();
-  const kirim = useKirim();
   const navigate = useNavigate();
   const toko = tokoAktif!.toko.id;
+  const niat = useNiat(toko, { simpan: lama ? `koreksi-${lama.id}` : "pembelian-baru" });
   const peran = tokoAktif!.peran;
   const senior = peran === "kasir_senior";
   const hari = tanggalWib(new Date());
@@ -70,15 +80,17 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
   const [katalog, setKatalog] = useState<BarisKatalog[]>([]);
   const [kas, setKas] = useState<KasPembelianTunai[]>([]);
   const [pesan, setPesan] = useState<string | null>(null);
-  const [f, setF] = useState<FormBeli>(() => (lama ? formDariPembelian(lama, hari) : formKosong(hari)));
+  // a purchase restored frozen (this screen was left and opened again) shows its form, locked, as it was sent
+  const [pulih] = useState<Tampil | null>(() => (niat.tidakPasti(NAMA) ? ((niat.tampilnya(NAMA) as Tampil | undefined) ?? null) : null));
+  const [f, setF] = useState<FormBeli>(() => pulih?.f ?? (lama ? formDariPembelian(lama, hari) : formKosong(hari)));
   const [cari, setCari] = useState("");
   const [ganda, setGanda] = useState<string | null>(null);
-  const [kunci, setKunci] = useState(kunciBaru);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
-  const [sibuk, setSibuk] = useState(false);
   const [hasil, setHasil] = useState<Hasil | null>(null);
   const [minta, setMinta] = useState<{ jenis: "pembelian" | "koreksi_pembelian"; rincian: Record<string, unknown>; muatan: Record<string, unknown> } | null>(null);
-  const [alasan, setAlasan] = useState("");
+  const [alasan, setAlasan] = useState(pulih?.alasan ?? "");
+  const beku = niat.tidakPasti(NAMA);
+  const kunciForm = beku || niat.sibuk;
 
   useEffect(() => {
     void (async () => {
@@ -126,30 +138,59 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
     if (aktif.length) setGanda(`Nota ${aktif[0]!.nomorNota} dari supplier ini sudah tercatat (${aktif[0]!.tanggalNota}, ${rupiah(aktif[0]!.total)}).`);
   };
 
-  const kirimMuatan = async (muatan: Record<string, unknown>) => {
-    setSibuk(true);
-    setTolak(null);
+  /** Show the ok answer of the purchase (also one that landed while this screen was closed). */
+  const tampilkanHasil = (jawaban: Jawaban) => {
     if (lama) {
-      const h = await kirim<DataKoreksiPembelian>("koreksi_pembelian", toko, kunci, muatan);
-      setSibuk(false);
-      if (h.jenis === "jawaban" && h.jawaban.ok) {
-        const d = h.jawaban.data!;
-        setKunci(kunciBaru());
-        setHasil({ id: d.pembelian_baru.pembelian.id, nomor: d.pembelian_baru.pembelian.nomor_nota, total: d.pembelian_baru.pembelian.total,
-          sisa: d.pembelian_baru.pembelian.sisa_utang, peringatan: h.jawaban.peringatan,
-          tambahan: `Pembayaran dipindah ${rupiah(d.pindahan)}${d.kredit_supplier ? `, kredit supplier ${rupiah(d.kredit_supplier)}` : ""}.` });
-      } else if (h.jenis === "jawaban") setTolak(h.jawaban);
-      else setPesan(h.jenis === "masuk_ulang" ? "Masuk ulang" : "Tidak ada koneksi – periksa daftar pembelian sebelum menyimpan lagi");
-      return;
+      const d = jawaban.data as DataKoreksiPembelian;
+      setHasil({ id: d.pembelian_baru.pembelian.id, nomor: d.pembelian_baru.pembelian.nomor_nota, total: d.pembelian_baru.pembelian.total,
+        sisa: d.pembelian_baru.pembelian.sisa_utang, peringatan: jawaban.peringatan,
+        tambahan: `Pembayaran dipindah ${rupiah(d.pindahan)}${d.kredit_supplier ? `, kredit supplier ${rupiah(d.kredit_supplier)}` : ""}.` });
+    } else {
+      const d = jawaban.data as DataSimpanPembelian;
+      setHasil({ id: d.pembelian.id, nomor: d.pembelian.nomor_nota, total: d.pembelian.total, sisa: d.pembelian.sisa_utang, peringatan: jawaban.peringatan, tambahan: null });
     }
-    const h = await kirim<DataSimpanPembelian>("simpan_pembelian", toko, kunci, muatan);
-    setSibuk(false);
-    if (h.jenis === "jawaban" && h.jawaban.ok) {
-      const d = h.jawaban.data!;
-      setKunci(kunciBaru());
-      setHasil({ id: d.pembelian.id, nomor: d.pembelian.nomor_nota, total: d.pembelian.total, sisa: d.pembelian.sisa_utang, peringatan: h.jawaban.peringatan, tambahan: null });
-    } else if (h.jenis === "jawaban") setTolak(h.jawaban);
-    else setPesan(h.jenis === "masuk_ulang" ? "Masuk ulang" : "Tidak ada koneksi – periksa daftar pembelian sebelum menyimpan lagi");
+  };
+  /** The purchase is done (the answer is ok, from the send or from Periksa): its key ends here. */
+  const selesai = (jawaban: Jawaban) => {
+    niat.selesai(NAMA);
+    tampilkanHasil(jawaban);
+  };
+  // an ok answer that arrived while this screen was closed (decision 281): shown once as a finished result, then dropped
+  useEffect(() => {
+    const x = niat.hasilTertunda(NAMA);
+    if (!x) return;
+    niat.buangHasilTertunda(NAMA);
+    tampilkanHasil(x.jawaban as Jawaban);
+    // once, when the screen is opened
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const urus = (h: HasilTulis<Record<string, unknown>>) => {
+    if (h.jenis === "ok") selesai(h.jawaban);
+    else if (h.jenis === "tolak") setTolak(h.jawaban);
+    else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
+    // "periksa": the purchase is frozen; the banner offers the same request again
+  };
+
+  const kirimMuatan = async (muatan: Record<string, unknown>) => {
+    setTolak(null);
+    // the form as it is now is kept with the intent: a screen opened again shows it, locked, if the outcome is unknown
+    const salinan: Tampil = { label: `${lama ? "Koreksi pembelian" : "Pembelian"} nota ${f.nomorNota.trim()}, ${rupiah(total)}`, f, alasan };
+    urus(await niat.tulis(NAMA, lama ? "koreksi_pembelian" : "simpan_pembelian", muatan, salinan));
+  };
+  const ulang = async () => {
+    setPesan(null);
+    setTolak(null);
+    urus(await niat.ulang(NAMA, lama ? "koreksi_pembelian" : "simpan_pembelian"));
+  };
+  /** After an unknown outcome: what the database stored under the kept key (only an ok answer counts as arrived). */
+  const periksa = async () => {
+    setPesan(null);
+    setTolak(null);
+    const j = await periksaNiat(niat, NAMA);
+    if (j === null) return;
+    if (typeof j === "string") return setPesan(j);
+    selesai(j);
   };
 
   const simpan = async (dokumenLain = false) => {
@@ -197,145 +238,151 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
       </Judul>
       {senior ? <PesanInfo>Kasir senior: pembelian disimpan setelah pemilik menyetujui.</PesanInfo> : null}
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
-      <section aria-label="Nota supplier" className="grid grid-cols-2 gap-2 rounded bg-white p-3 sm:grid-cols-4">
-        {lama ? <div className="text-sm">Supplier<div className="font-semibold">{lama.supplierNama}</div></div>
-          : <PilihSupplier daftar={supplier.filter((s) => s.aktif && !s.ekspedisi)} nilai={f.supplierId} ubah={pilihSupplier} />}
-        {sup && sup.pkp === null ? (
-          <label className="flex flex-col text-sm">Supplier PKP? (sekali, disimpan)
-            <select aria-label="Supplier PKP" className="rounded border px-2 py-1" value={f.supplierPkp === null ? "" : f.supplierPkp ? "ya" : "tidak"}
-              onChange={(e) => ubah({ supplierPkp: e.target.value === "" ? null : e.target.value === "ya", faktur: null })}>
-              <option value="">– pilih –</option><option value="ya">Ya, PKP</option><option value="tidak">Tidak</option>
-            </select>
-          </label>
-        ) : null}
-        <label className="flex flex-col text-sm">Nomor nota supplier
-          <input aria-label="Nomor nota" maxLength={60} className="rounded border px-2 py-1" value={f.nomorNota} onChange={(e) => ubah({ nomorNota: e.target.value })} onBlur={() => void periksaGanda()} />
-        </label>
-        <label className="flex flex-col text-sm">Tanggal nota<input aria-label="Tanggal nota" type="date" max={hari} className="rounded border px-2 py-1" value={f.tanggalNota} onChange={(e) => ubah({ tanggalNota: e.target.value })} /></label>
-        <label className="flex flex-col text-sm">Tanggal barang diterima<input aria-label="Tanggal terima" type="date" max={hari} className="rounded border px-2 py-1" value={f.tanggalTerima} onChange={(e) => ubah({ tanggalTerima: e.target.value })} /></label>
-        <label className="flex flex-col text-sm">Cara bayar
-          <select aria-label="Cara bayar" className="rounded border px-2 py-1" value={f.caraBayar} onChange={(e) => ubah({ caraBayar: e.target.value as FormBeli["caraBayar"], jatuhTempo: "" })}>
-            <option value="tempo">Tempo (utang)</option><option value="tunai">Tunai</option>
-          </select>
-        </label>
-        {f.caraBayar === "tempo" ? (
-          <label className="flex flex-col text-sm">Jatuh tempo (kosong = tempo supplier{sup ? `, ${sup.syaratToko?.tempoHari ?? sup.tempoHari} hari` : ""})
-            <input aria-label="Jatuh tempo" type="date" className="rounded border px-2 py-1" value={f.jatuhTempo} onChange={(e) => ubah({ jatuhTempo: e.target.value })} />
-          </label>
-        ) : null}
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Harga termasuk PPN" checked={f.hargaTermasukPpn} onChange={(e) => ubah({ hargaTermasukPpn: e.target.checked })} />Harga di nota sudah termasuk PPN</label>
-        <label className="flex flex-col text-sm sm:col-span-2">Catatan<input aria-label="Catatan pembelian" maxLength={200} className="rounded border px-2 py-1" value={f.catatan} onChange={(e) => ubah({ catatan: e.target.value })} /></label>
-      </section>
-      {ganda ? <PesanInfo warna="kuning">{ganda}</PesanInfo> : null}
-
-      <section aria-label="Barang dibeli" className="rounded bg-white p-3">
-        <div className="relative mb-2 w-96">
-          <input aria-label="Cari barang" placeholder="Cari kode atau nama barang toko ini" className="w-full rounded border px-2 py-1" value={cari} onChange={(e) => setCari(e.target.value)} />
-          {cocok.length ? (
-            <ul className="absolute z-10 w-full rounded border bg-white shadow" aria-label="Pilihan barang">
-              {cocok.map((b) => (
-                <li key={b.satuanJualId}><button type="button" className="w-full px-2 py-1 text-left text-sm hover:bg-slate-100" onClick={() => tambahBaris(b)}>
-                  {b.kode} · {b.nama} · {b.satuan}{Number(b.isi) !== 1 ? ` (isi ${qtyTampil(b.isi)} ${b.satuanDasar})` : ""}
-                </button></li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-        <table className="w-full text-sm" aria-label="Baris pembelian">
-          <thead><tr className="border-b text-left"><th>#</th><th>Barang</th><th>Satuan</th><th>Qty</th><th>Harga satuan (nota)</th><th className="text-right">Jumlah</th><th className="text-right">PPN</th><th /></tr></thead>
-          <tbody>
-            {f.baris.map((b, i) => {
-              const hb = pratinjau?.ok ? pratinjau.hasil.baris[i] : undefined;
-              return (
-                <tr key={b.kunci} className="border-b align-top">
-                  <td>{i + 1}</td>
-                  <td>{b.kode} · {b.nama}</td>
-                  <td>{b.satuan}</td>
-                  <td><input aria-label={`Qty baris ${i + 1}`} inputMode="decimal" className={`w-20 rounded border px-1 ${b.qty === null ? "border-red-500" : ""}`} value={b.qtyTeks}
-                    onChange={(e) => ubahBaris(i, { qtyTeks: e.target.value, qty: qtyMasukan(e.target.value) })} /></td>
-                  <td className="w-40"><InputUang id={`harga-${b.kunci}`} label={`Harga baris ${i + 1}`} nilai={b.harga} ubah={(n) => ubahBaris(i, { harga: n })} /></td>
-                  <td className="text-right">{hb ? rupiah(hb.jumlah) : "–"}</td>
-                  <td className="text-right">{hb ? rupiah(hb.ppn) : "–"}</td>
-                  <td><Tombol varian="kedua" aria-label={`Hapus baris ${i + 1}`} onClick={() => ubah({ baris: f.baris.filter((_, k) => k !== i) })}>×</Tombol></td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {pratinjau && !pratinjau.ok ? (
-          <PesanInfo warna="kuning">
-            <div>Belum bisa dihitung: {PESAN_KODE[pratinjau.kode] ?? pratinjau.kode}{pratinjau.rincian?.baris ? ` (baris ${String(pratinjau.rincian.baris)})` : ""}</div>
-            <div className="text-xs">Kode: <span className="font-mono">{pratinjau.kode}</span></div>
-          </PesanInfo>
-        ) : null}
-        {pratinjau?.ok ? (
-          <dl aria-label="Ringkasan pembelian" className="mt-2 grid w-80 grid-cols-2 gap-x-4 text-sm">
-            <dt>Harga barang</dt><dd className="text-right">{rupiah(pratinjau.hasil.harga_jual)}</dd>
-            <dt>PPN</dt><dd className="text-right" data-testid="ppn-pembelian">{rupiah(pratinjau.hasil.ppn)}</dd>
-            <dt className="font-bold">Total nota</dt><dd className="text-right font-bold" data-testid="total-pembelian">{rupiah(pratinjau.hasil.total)}</dd>
-            <dt>PPN dapat dikreditkan</dt><dd className="text-right">{pratinjau.hasil.ppn_dapat_dikreditkan ? "Ya" : "Tidak (masuk modal)"}</dd>
-          </dl>
-        ) : null}
-      </section>
-
-      {bisaFaktur ? (
-        <section aria-label="Faktur pajak masukan" className="flex flex-col gap-2 rounded bg-white p-3">
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Faktur pajak sudah diterima" checked={f.faktur !== null}
-            onChange={(e) => ubah({ faktur: e.target.checked ? { nomor: "", tanggal: f.tanggalNota, dpp: pratinjau?.ok ? pratinjau.hasil.dpp_nilai_lain : 0,
-              ppn: pratinjau?.ok ? pratinjau.hasil.ppn : 0, npwp: sup?.npwp ?? "" } : null })} />Faktur pajak masukan sudah diterima (bisa dicatat nanti)</label>
-          {f.faktur ? <IsianFaktur nilai={f.faktur} ubah={(n) => ubah({ faktur: n })} /> : null}
-        </section>
+      {beku ? (
+        <BannerBelumPasti label={(niat.tampilnya(NAMA) as Tampil | undefined)?.label} sebutan={lama ? "koreksi pembelian" : "pembelian"} sibuk={niat.sibuk}
+          onUlang={() => void ulang()} onPeriksa={() => void periksa()} />
       ) : null}
-
-      <section aria-label="Pembayaran pembelian" className="flex flex-col gap-2 rounded bg-white p-3">
-        {!lama ? (
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="flex flex-col text-sm">Bayar sekarang
-              <select aria-label="Bayar sekarang" className="rounded border px-2 py-1" value={f.bayar?.tempat ?? ""}
-                onChange={(e) => ubah({ bayar: e.target.value ? { tempat: e.target.value as "laci" | "rekening", jumlah: f.bayar?.jumlah || total, referensi: f.bayar?.referensi ?? "" } : null })}>
-                <option value="">Tidak</option><option value="laci">Dari laci kasir</option><option value="rekening">Dari rekening bank</option>
+      <fieldset disabled={kunciForm} className="flex flex-col gap-3">
+        <section aria-label="Nota supplier" className="grid grid-cols-2 gap-2 rounded bg-white p-3 sm:grid-cols-4">
+          {lama ? <div className="text-sm">Supplier<div className="font-semibold">{lama.supplierNama}</div></div>
+            : <PilihSupplier daftar={supplier.filter((s) => s.aktif && !s.ekspedisi)} nilai={f.supplierId} ubah={pilihSupplier} />}
+          {sup && sup.pkp === null ? (
+            <label className="flex flex-col text-sm">Supplier PKP? (sekali, disimpan)
+              <select aria-label="Supplier PKP" className="rounded border px-2 py-1" value={f.supplierPkp === null ? "" : f.supplierPkp ? "ya" : "tidak"}
+                onChange={(e) => ubah({ supplierPkp: e.target.value === "" ? null : e.target.value === "ya", faktur: null })}>
+                <option value="">– pilih –</option><option value="ya">Ya, PKP</option><option value="tidak">Tidak</option>
               </select>
             </label>
-            {f.bayar ? <>
-              <InputUang id="jumlah-bayar-beli" label="Jumlah dibayar" nilai={f.bayar.jumlah} ubah={(n) => ubah({ bayar: { ...f.bayar!, jumlah: n } })} />
-              <label className="flex flex-col text-sm">Referensi<input aria-label="Referensi bayar" maxLength={100} className="rounded border px-2 py-1" value={f.bayar.referensi} onChange={(e) => ubah({ bayar: { ...f.bayar!, referensi: e.target.value } })} /></label>
-            </> : null}
-          </div>
-        ) : <p className="text-sm text-slate-500">Pembayaran pembelian lama dipindah ke pembelian pengganti; kelebihannya menjadi kredit supplier.</p>}
-        {kas.length ? (
-          <div className="text-sm">
-            <p className="font-semibold">Uang laci yang sudah keluar untuk barang (kas pembelian tunai)</p>
-            {kas.map((k) => {
-              const pilih = f.kasTunai.find((x) => x.mutasiUangId === k.mutasiUangId);
-              return (
-                <div key={k.mutasiUangId} className="flex items-end gap-2">
-                  <label className="flex items-center gap-1"><input type="checkbox" aria-label={`Kaitkan kas ${k.tanggal} ${rupiah(k.sisa)}`} checked={!!pilih}
-                    onChange={(e) => ubah({ kasTunai: e.target.checked ? [...f.kasTunai, { mutasiUangId: k.mutasiUangId, jumlah: Math.min(k.sisa, total || k.sisa) }] : f.kasTunai.filter((x) => x.mutasiUangId !== k.mutasiUangId) })} />
-                    {k.tanggal} · {k.catatan ?? "tanpa catatan"} · sisa {rupiah(k.sisa)}</label>
-                  {pilih ? <InputUang id={`kas-${k.mutasiUangId}`} label="Jumlah dikaitkan" nilai={pilih.jumlah}
-                    ubah={(n) => ubah({ kasTunai: f.kasTunai.map((x) => (x.mutasiUangId === k.mutasiUangId ? { ...x, jumlah: n } : x)) })} /> : null}
-                </div>
-              );
-            })}
-          </div>
-        ) : null}
-      </section>
+          ) : null}
+          <label className="flex flex-col text-sm">Nomor nota supplier
+            <input aria-label="Nomor nota" maxLength={60} className="rounded border px-2 py-1" value={f.nomorNota} onChange={(e) => ubah({ nomorNota: e.target.value })} onBlur={() => void periksaGanda()} />
+          </label>
+          <label className="flex flex-col text-sm">Tanggal nota<input aria-label="Tanggal nota" type="date" max={hari} className="rounded border px-2 py-1" value={f.tanggalNota} onChange={(e) => ubah({ tanggalNota: e.target.value })} /></label>
+          <label className="flex flex-col text-sm">Tanggal barang diterima<input aria-label="Tanggal terima" type="date" max={hari} className="rounded border px-2 py-1" value={f.tanggalTerima} onChange={(e) => ubah({ tanggalTerima: e.target.value })} /></label>
+          <label className="flex flex-col text-sm">Cara bayar
+            <select aria-label="Cara bayar" className="rounded border px-2 py-1" value={f.caraBayar} onChange={(e) => ubah({ caraBayar: e.target.value as FormBeli["caraBayar"], jatuhTempo: "" })}>
+              <option value="tempo">Tempo (utang)</option><option value="tunai">Tunai</option>
+            </select>
+          </label>
+          {f.caraBayar === "tempo" ? (
+            <label className="flex flex-col text-sm">Jatuh tempo (kosong = tempo supplier{sup ? `, ${sup.syaratToko?.tempoHari ?? sup.tempoHari} hari` : ""})
+              <input aria-label="Jatuh tempo" type="date" className="rounded border px-2 py-1" value={f.jatuhTempo} onChange={(e) => ubah({ jatuhTempo: e.target.value })} />
+            </label>
+          ) : null}
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Harga termasuk PPN" checked={f.hargaTermasukPpn} onChange={(e) => ubah({ hargaTermasukPpn: e.target.checked })} />Harga di nota sudah termasuk PPN</label>
+          <label className="flex flex-col text-sm sm:col-span-2">Catatan<input aria-label="Catatan pembelian" maxLength={200} className="rounded border px-2 py-1" value={f.catatan} onChange={(e) => ubah({ catatan: e.target.value })} /></label>
+        </section>
+        {ganda ? <PesanInfo warna="kuning">{ganda}</PesanInfo> : null}
 
-      {lama ? (
-        <label className="flex flex-col text-sm">Alasan koreksi<input aria-label="Alasan koreksi" maxLength={200} className="rounded border px-2 py-1" value={alasan} onChange={(e) => setAlasan(e.target.value)} /></label>
-      ) : null}
-      <PesanTolak jawaban={tolak} />
-      {tolak?.kode === "DOKUMEN_ADA_DI_TOKO_LAIN" && !senior ? (
-        <PesanInfo warna="kuning">
-          Nomor nota ini sudah tercatat di toko lain{tolak.rincian?.toko_kode ? ` (${String(tolak.rincian.toko_kode)})` : ""}. Barang dan utang tiap toko terpisah; simpan di toko ini hanya bila memang nota yang berbeda.
-          <div className="mt-1"><Tombol varian="kedua" disabled={sibuk} onClick={() => void simpan(true)}>Ini nota berbeda, simpan</Tombol></div>
-        </PesanInfo>
-      ) : null}
-      <div className="flex gap-2">
-        <Tombol disabled={sibuk || !pratinjau?.ok} onClick={() => void simpan()}>
-          {lama ? "Simpan koreksi" : senior ? "Minta persetujuan & simpan" : "Simpan pembelian"}{pratinjau?.ok ? ` (${rupiah(total)})` : ""}
-        </Tombol>
-      </div>
+        <section aria-label="Barang dibeli" className="rounded bg-white p-3">
+          <div className="relative mb-2 w-96">
+            <input aria-label="Cari barang" placeholder="Cari kode atau nama barang toko ini" className="w-full rounded border px-2 py-1" value={cari} onChange={(e) => setCari(e.target.value)} />
+            {cocok.length ? (
+              <ul className="absolute z-10 w-full rounded border bg-white shadow" aria-label="Pilihan barang">
+                {cocok.map((b) => (
+                  <li key={b.satuanJualId}><button type="button" className="w-full px-2 py-1 text-left text-sm hover:bg-slate-100" onClick={() => tambahBaris(b)}>
+                    {b.kode} · {b.nama} · {b.satuan}{Number(b.isi) !== 1 ? ` (isi ${qtyTampil(b.isi)} ${b.satuanDasar})` : ""}
+                  </button></li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+          <table className="w-full text-sm" aria-label="Baris pembelian">
+            <thead><tr className="border-b text-left"><th>#</th><th>Barang</th><th>Satuan</th><th>Qty</th><th>Harga satuan (nota)</th><th className="text-right">Jumlah</th><th className="text-right">PPN</th><th /></tr></thead>
+            <tbody>
+              {f.baris.map((b, i) => {
+                const hb = pratinjau?.ok ? pratinjau.hasil.baris[i] : undefined;
+                return (
+                  <tr key={b.kunci} className="border-b align-top">
+                    <td>{i + 1}</td>
+                    <td>{b.kode} · {b.nama}</td>
+                    <td>{b.satuan}</td>
+                    <td><input aria-label={`Qty baris ${i + 1}`} inputMode="decimal" className={`w-20 rounded border px-1 ${b.qty === null ? "border-red-500" : ""}`} value={b.qtyTeks}
+                      onChange={(e) => ubahBaris(i, { qtyTeks: e.target.value, qty: qtyMasukan(e.target.value) })} /></td>
+                    <td className="w-40"><InputUang id={`harga-${b.kunci}`} label={`Harga baris ${i + 1}`} nilai={b.harga} ubah={(n) => ubahBaris(i, { harga: n })} /></td>
+                    <td className="text-right">{hb ? rupiah(hb.jumlah) : "–"}</td>
+                    <td className="text-right">{hb ? rupiah(hb.ppn) : "–"}</td>
+                    <td><Tombol varian="kedua" aria-label={`Hapus baris ${i + 1}`} onClick={() => ubah({ baris: f.baris.filter((_, k) => k !== i) })}>×</Tombol></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {pratinjau && !pratinjau.ok ? (
+            <PesanInfo warna="kuning">
+              <div>Belum bisa dihitung: {PESAN_KODE[pratinjau.kode] ?? pratinjau.kode}{pratinjau.rincian?.baris ? ` (baris ${String(pratinjau.rincian.baris)})` : ""}</div>
+              <div className="text-xs">Kode: <span className="font-mono">{pratinjau.kode}</span></div>
+            </PesanInfo>
+          ) : null}
+          {pratinjau?.ok ? (
+            <dl aria-label="Ringkasan pembelian" className="mt-2 grid w-80 grid-cols-2 gap-x-4 text-sm">
+              <dt>Harga barang</dt><dd className="text-right">{rupiah(pratinjau.hasil.harga_jual)}</dd>
+              <dt>PPN</dt><dd className="text-right" data-testid="ppn-pembelian">{rupiah(pratinjau.hasil.ppn)}</dd>
+              <dt className="font-bold">Total nota</dt><dd className="text-right font-bold" data-testid="total-pembelian">{rupiah(pratinjau.hasil.total)}</dd>
+              <dt>PPN dapat dikreditkan</dt><dd className="text-right">{pratinjau.hasil.ppn_dapat_dikreditkan ? "Ya" : "Tidak (masuk modal)"}</dd>
+            </dl>
+          ) : null}
+        </section>
+
+        {bisaFaktur ? (
+          <section aria-label="Faktur pajak masukan" className="flex flex-col gap-2 rounded bg-white p-3">
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Faktur pajak sudah diterima" checked={f.faktur !== null}
+              onChange={(e) => ubah({ faktur: e.target.checked ? { nomor: "", tanggal: f.tanggalNota, dpp: pratinjau?.ok ? pratinjau.hasil.dpp_nilai_lain : 0,
+                ppn: pratinjau?.ok ? pratinjau.hasil.ppn : 0, npwp: sup?.npwp ?? "" } : null })} />Faktur pajak masukan sudah diterima (bisa dicatat nanti)</label>
+            {f.faktur ? <IsianFaktur nilai={f.faktur} ubah={(n) => ubah({ faktur: n })} /> : null}
+          </section>
+        ) : null}
+
+        <section aria-label="Pembayaran pembelian" className="flex flex-col gap-2 rounded bg-white p-3">
+          {!lama ? (
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="flex flex-col text-sm">Bayar sekarang
+                <select aria-label="Bayar sekarang" className="rounded border px-2 py-1" value={f.bayar?.tempat ?? ""}
+                  onChange={(e) => ubah({ bayar: e.target.value ? { tempat: e.target.value as "laci" | "rekening", jumlah: f.bayar?.jumlah || total, referensi: f.bayar?.referensi ?? "" } : null })}>
+                  <option value="">Tidak</option><option value="laci">Dari laci kasir</option><option value="rekening">Dari rekening bank</option>
+                </select>
+              </label>
+              {f.bayar ? <>
+                <InputUang id="jumlah-bayar-beli" label="Jumlah dibayar" nilai={f.bayar.jumlah} ubah={(n) => ubah({ bayar: { ...f.bayar!, jumlah: n } })} />
+                <label className="flex flex-col text-sm">Referensi<input aria-label="Referensi bayar" maxLength={100} className="rounded border px-2 py-1" value={f.bayar.referensi} onChange={(e) => ubah({ bayar: { ...f.bayar!, referensi: e.target.value } })} /></label>
+              </> : null}
+            </div>
+          ) : <p className="text-sm text-slate-500">Pembayaran pembelian lama dipindah ke pembelian pengganti; kelebihannya menjadi kredit supplier.</p>}
+          {kas.length ? (
+            <div className="text-sm">
+              <p className="font-semibold">Uang laci yang sudah keluar untuk barang (kas pembelian tunai)</p>
+              {kas.map((k) => {
+                const pilih = f.kasTunai.find((x) => x.mutasiUangId === k.mutasiUangId);
+                return (
+                  <div key={k.mutasiUangId} className="flex items-end gap-2">
+                    <label className="flex items-center gap-1"><input type="checkbox" aria-label={`Kaitkan kas ${k.tanggal} ${rupiah(k.sisa)}`} checked={!!pilih}
+                      onChange={(e) => ubah({ kasTunai: e.target.checked ? [...f.kasTunai, { mutasiUangId: k.mutasiUangId, jumlah: Math.min(k.sisa, total || k.sisa) }] : f.kasTunai.filter((x) => x.mutasiUangId !== k.mutasiUangId) })} />
+                      {k.tanggal} · {k.catatan ?? "tanpa catatan"} · sisa {rupiah(k.sisa)}</label>
+                    {pilih ? <InputUang id={`kas-${k.mutasiUangId}`} label="Jumlah dikaitkan" nilai={pilih.jumlah}
+                      ubah={(n) => ubah({ kasTunai: f.kasTunai.map((x) => (x.mutasiUangId === k.mutasiUangId ? { ...x, jumlah: n } : x)) })} /> : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </section>
+
+        {lama ? (
+          <label className="flex flex-col text-sm">Alasan koreksi<input aria-label="Alasan koreksi" maxLength={200} className="rounded border px-2 py-1" value={alasan} onChange={(e) => setAlasan(e.target.value)} /></label>
+        ) : null}
+        <PesanTolak jawaban={tolak} />
+        {tolak?.kode === "DOKUMEN_ADA_DI_TOKO_LAIN" && !senior ? (
+          <PesanInfo warna="kuning">
+            Nomor nota ini sudah tercatat di toko lain{tolak.rincian?.toko_kode ? ` (${String(tolak.rincian.toko_kode)})` : ""}. Barang dan utang tiap toko terpisah; simpan di toko ini hanya bila memang nota yang berbeda.
+            <div className="mt-1"><Tombol varian="kedua" onClick={() => void simpan(true)}>Ini nota berbeda, simpan</Tombol></div>
+          </PesanInfo>
+        ) : null}
+        <div className="flex gap-2">
+          <Tombol disabled={!pratinjau?.ok} onClick={() => void simpan()}>
+            {lama ? "Simpan koreksi" : senior ? "Minta persetujuan & simpan" : "Simpan pembelian"}{pratinjau?.ok ? ` (${rupiah(total)})` : ""}
+          </Tombol>
+        </div>
+      </fieldset>
       {minta ? (
         <DialogPersetujuan toko={toko} jenisAksi={minta.jenis} rujukanId={lama?.id ?? null} rincian={minta.rincian} alasanAwal={lama ? alasan : "Pembelian oleh kasir senior"}
           keterangan={`${sup?.nama ?? lama?.supplierNama ?? ""} · nota ${f.nomorNota} · ${rupiah(total)}`}

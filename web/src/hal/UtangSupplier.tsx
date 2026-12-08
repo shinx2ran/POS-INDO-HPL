@@ -6,14 +6,19 @@
 // proposal of usulTarik. [rev 3.8] (decision 225) The proposal and the bills the owner may add are read with
 // TagihanSupplierSemua, settled bills included: a bill the money moved to may be paid off (a Koreksi replacement),
 // and the open-bills read alone would leave the whole payment on the reversed bill, which the database refuses.
-import type { DataBatalkanPembayaranSupplier, DataBayarSupplier, Jawaban } from "@pos/kontrak";
+// [rev 3.13 re-check] (decision 281) One request key per intent (useNiat, storage name `utang`): the payment, the credit move and the
+// reversal each keep their key after a refusal (also the reversal's second send with the tarik, under the approval it already has) and
+// end it at ok. When the outcome is unknown the request is FROZEN with its key: the form, the supplier list and the store select are
+// locked; only "Kirim ulang" (the same request) or "Periksa" (what the database stored) is possible. It comes back frozen after leaving
+// the screen (the form as it was sent is kept in the intent's display copy), and an ok that landed meanwhile is shown once on return.
+import type { Aksi, DataBayarSupplier, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PembayaranSupplierBaris, SaldoSupplier, TagihanSupplier } from "../data/jenis.ts";
-import { kunciBaru } from "../data/kirim.ts";
 import { dokTagihan, usulTarik } from "../data/pembelian.ts";
 import { rupiah, tanggalTampil, tanggalWib, waktuTampil } from "../data/waktu.ts";
-import { DaftarPeringatan, GerbangPembelian, geserHari, statusTagihan } from "../komponen/beli.tsx";
-import { useBaca, useKirim } from "../komponen/kirim.ts";
+import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, periksaNiat, statusTagihan } from "../komponen/beli.tsx";
+import { useBaca } from "../komponen/kirim.ts";
+import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -23,32 +28,71 @@ export function HalUtangSupplier() {
 }
 
 type BarisTarik = ReturnType<typeof usulTarik>[number];
+type M = Record<string, unknown>;
+type Kredit = { dari: string; ke: string; jumlah: number };
+const KREDIT_KOSONG: Kredit = { dari: "", ke: "", jumlah: 0 };
+
+/** The intents of this screen: a payment, a credit move (both bayar_supplier) and the reversal of a payment. */
+type Nama = "bayar" | "kredit" | "batal";
+const NAMA_NIAT: readonly Nama[] = ["bayar", "kredit", "batal"];
+const AKSI_NIAT: Record<Nama, Aksi> = { bayar: "bayar_supplier", kredit: "bayar_supplier", batal: "batalkan_pembayaran_supplier" };
+const SEBUTAN: Record<Nama, string> = { bayar: "pembayaran", kredit: "pemakaian kredit", batal: "pembatalan pembayaran" };
+/** The display copy kept with an intent: the banner's label, what the answer's text needs, and the form as it was sent. */
+interface Tampil {
+  label: string;
+  supplierId: string;
+  jumlah: number;
+  tempat?: "laci" | "rekening";
+  /** a payment the owner approved for a kasir_senior (its answer text is the shorter one) */
+  senior?: boolean;
+  /** the bill a credit was used for */
+  keNomor?: string;
+  isi?: Record<string, number>;
+  referensi?: string;
+  catatan?: string;
+  kredit?: Kredit;
+}
+type Batal = { p: PembayaranSupplierBaris; alasan: string; tahap: "alasan" | "minta" | "tarik" | "kirim"; pid: string | null; tarik: BarisTarik[]; semua: TagihanSupplier[] };
+
+/** The text of an ok answer, from what was sent (also an answer that arrived while the screen was closed). */
+function teksHasil(nama: Nama, t: Tampil, jawaban: Jawaban): string {
+  if (nama === "kredit") return `Kredit ${rupiah(t.jumlah)} dipakai untuk ${t.keNomor ?? ""}`;
+  if (nama === "batal") return `Pembayaran ${rupiah(t.jumlah)} dibatalkan${t.tempat === "laci" ? "; uang kembali ke laci" : ""}`;
+  if (t.senior) return `Pembayaran ${rupiah(t.jumlah)} tercatat`;
+  const d = jawaban.data as DataBayarSupplier;
+  return `Pembayaran ${rupiah(t.jumlah)} tercatat (${t.tempat === "laci" ? "laci" : "rekening"}). ${d.tagihan.filter((x) => x.sisa_sesudah === 0).length} tagihan lunas.`;
+}
 
 function IsiUtang() {
   const { adapter, tokoAktif } = useApp();
   const baca = useBaca();
-  const kirim = useKirim();
   const toko = tokoAktif!.toko.id;
+  const niat = useNiat(toko, { simpan: "utang" });
   const pemilik = tokoAktif!.peran === "pemilik";
   const senior = tokoAktif!.peran === "kasir_senior";
   const hari = tanggalWib(new Date());
+  // a request restored frozen (this screen was left and opened again) shows its supplier and form, locked, as it was sent
+  const [pulih] = useState<Tampil | null>(() => {
+    const n = NAMA_NIAT.find((x) => niat.tidakPasti(x));
+    return n ? ((niat.tampilnya(n) as Tampil | undefined) ?? null) : null;
+  });
   const [saldo, setSaldo] = useState<SaldoSupplier[] | null>(null);
-  const [pilih, setPilih] = useState<string>("");
+  const [pilih, setPilih] = useState<string>(pulih?.supplierId ?? "");
   const [tagihan, setTagihan] = useState<TagihanSupplier[]>([]);
   const [bayarList, setBayarList] = useState<PembayaranSupplierBaris[]>([]);
-  const [isi, setIsi] = useState<Record<string, number>>({});
-  const [tempat, setTempat] = useState<"laci" | "rekening">("rekening");
-  const [referensi, setReferensi] = useState("");
-  const [catatan, setCatatan] = useState("");
-  const [kredit, setKredit] = useState<{ dari: string; ke: string; jumlah: number }>({ dari: "", ke: "", jumlah: 0 });
-  const [kunci, setKunci] = useState(kunciBaru);
+  const [isi, setIsi] = useState<Record<string, number>>(pulih?.isi ?? {});
+  const [tempat, setTempat] = useState<"laci" | "rekening">(pulih?.tempat ?? "rekening");
+  const [referensi, setReferensi] = useState(pulih?.referensi ?? "");
+  const [catatan, setCatatan] = useState(pulih?.catatan ?? "");
+  const [kredit, setKredit] = useState<Kredit>(pulih?.kredit ?? KREDIT_KOSONG);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [hasil, setHasil] = useState<{ teks: string; peringatan: Jawaban["peringatan"] } | null>(null);
   const [minta, setMinta] = useState<Record<string, unknown> | null>(null);
-  const [batal, setBatal] = useState<{ p: PembayaranSupplierBaris; alasan: string; tahap: "alasan" | "minta" | "tarik"; pid: string | null; tarik: BarisTarik[];
-    semua: TagihanSupplier[] } | null>(null);
-  const [sibuk, setSibuk] = useState(false);
+  const [batal, setBatal] = useState<Batal | null>(null);
+  /** The request whose outcome is unknown, if any: while there is one the form and the supplier list are locked and nothing else may be sent. */
+  const beku = NAMA_NIAT.find((n) => niat.tidakPasti(n)) ?? null;
+  const kunciForm = beku !== null || niat.sibuk;
 
   const muatSaldo = useCallback(async () => {
     const h = await baca(() => adapter.saldoSupplier(toko));
@@ -63,7 +107,7 @@ function IsiUtang() {
     setBayarList(h.nilai[1].filter((p) => p.supplierId === sid));
   }, [adapter, baca, toko, hari]);
   useEffect(() => { void muatSaldo(); }, [muatSaldo]);
-  useEffect(() => { void muatSupplier(pilih); setIsi({}); setKredit({ dari: "", ke: "", jumlah: 0 }); }, [muatSupplier, pilih]);
+  useEffect(() => { void muatSupplier(pilih); }, [muatSupplier, pilih]);
 
   const segarkan = () => { void muatSaldo(); void muatSupplier(pilih); };
   const owed = tagihan.filter((t) => !t.dibalik && t.sisa > 0);
@@ -72,21 +116,63 @@ function IsiUtang() {
   const jumlah = alokasi.reduce((a, x) => a + x.jumlah, 0);
   const dibalikIds = useMemo(() => new Set(bayarList.filter((p) => p.jenis === "pembalikan").map((p) => p.membalikPembayaranId)), [bayarList]);
 
-  const kirimBayar = async (m: Record<string, unknown>, teks: (d: DataBayarSupplier) => string) => {
-    setSibuk(true);
-    setTolak(null);
-    const h = await kirim<DataBayarSupplier>("bayar_supplier", toko, kunci, m);
-    setSibuk(false);
-    if (h.jenis === "jawaban" && h.jawaban.ok) {
-      setKunci(kunciBaru());
-      setHasil({ teks: teks(h.jawaban.data!), peringatan: h.jawaban.peringatan });
+  /** Show the ok answer of a request (also one that landed while this screen was closed). */
+  const tampilkanHasil = (nama: Nama, jawaban: Jawaban, t: Tampil | undefined) => {
+    setHasil({ teks: t ? teksHasil(nama, t, jawaban) : "Tercatat", peringatan: jawaban.peringatan });
+    if (nama === "batal") setBatal(null);
+    else {
       setIsi({});
       setReferensi("");
       setCatatan("");
-      setKredit({ dari: "", ke: "", jumlah: 0 });
-      segarkan();
-    } else if (h.jenis === "jawaban") setTolak(h.jawaban);
-    else setPesan(h.jenis === "masuk_ulang" ? "Masuk ulang" : "Tidak ada koneksi – periksa daftar pembayaran sebelum mencoba lagi");
+      setKredit(KREDIT_KOSONG);
+    }
+    segarkan();
+  };
+  /** The request is done (the answer is ok, from the send or from Periksa): its key ends here. */
+  const selesai = (nama: Nama, jawaban: Jawaban) => {
+    const t = niat.tampilnya(nama) as Tampil | undefined;
+    niat.selesai(nama);
+    tampilkanHasil(nama, jawaban, t);
+  };
+  // an ok answer that arrived while this screen was closed (decision 281): shown once as a finished result, then dropped
+  useEffect(() => {
+    for (const nama of NAMA_NIAT) {
+      const x = niat.hasilTertunda(nama);
+      if (!x) continue;
+      niat.buangHasilTertunda(nama);
+      tampilkanHasil(nama, x.jawaban as Jawaban, x.tampil as Tampil | undefined);
+    }
+    // once, when the screen is opened
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** A refusal of the reversal: the money of the payment has moved (the owner says where to take it back from), or the plain refusal. */
+  const tolakBatal = async (jawaban: Jawaban, b: Batal | null) => {
+    if (jawaban.kode === "PEMBAYARAN_SUDAH_DIPINDAH" && b) {
+      const pid = String(niat.tertahan("batal")?.muatan.persetujuan_id ?? "");
+      const dipindah = ((jawaban.rincian?.tagihan ?? []) as { id: string; dipindah_ke: string[] }[]);
+      const s = await baca(() => adapter.tagihanSupplierSemua(toko, b.p.supplierId));
+      const semua = s.ok ? s.nilai : tagihan;
+      if (!s.ok) setPesan(s.pesan);
+      setBatal({ ...b, tahap: "tarik", pid, tarik: usulTarik(b.p, dipindah, semua), semua });
+      setTolak(jawaban);
+    } else { setTolak(jawaban); setBatal(b?.tahap === "tarik" ? b : null); }
+  };
+  const urus = async (nama: Nama, h: HasilTulis<M>, b: Batal | null = null) => {
+    if (h.jenis === "ok") selesai(nama, h.jawaban);
+    else if (h.jenis === "tolak") { if (nama === "batal") await tolakBatal(h.jawaban, b); else setTolak(h.jawaban); }
+    else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
+    else if (h.jenis === "sibuk" && b) setBatal(b);
+    // "periksa": the request is frozen; the banner offers the same request again
+  };
+
+  /** The form as it is now, kept with the intent (a screen opened again shows it, locked, when the outcome is unknown). */
+  const salinan = (label: string, lain: Partial<Tampil>): Tampil => ({ label, supplierId: pilih, jumlah, tempat, isi, referensi, catatan, kredit, ...lain });
+
+  const kirimBayar = async (nama: "bayar" | "kredit", m: M, tampil: Tampil) => {
+    setTolak(null);
+    setPesan(null);
+    await urus(nama, await niat.tulis(nama, "bayar_supplier", m, tampil));
   };
 
   const bayar = () => {
@@ -95,7 +181,7 @@ function IsiUtang() {
     if (jumlah <= 0) return setPesan("Isi jumlah yang dibayar pada tagihan");
     const m = { versi: 1, supplier_id: pilih, tempat, jumlah, referensi: referensi.trim() || null, catatan: catatan.trim() || null, alokasi, kredit: null };
     if (senior) { const { versi: _v, ...r } = m; setMinta(r); return; }
-    void kirimBayar(m, (d) => `Pembayaran ${rupiah(jumlah)} tercatat (${tempat === "laci" ? "laci" : "rekening"}). ${d.tagihan.filter((t) => t.sisa_sesudah === 0).length} tagihan lunas.`);
+    void kirimBayar("bayar", m, salinan(`Pembayaran ${rupiah(jumlah)}`, {}));
   };
 
   const pindahKredit = () => {
@@ -104,33 +190,37 @@ function IsiUtang() {
     const dari = tagihan.find((t) => t.tagihanId === kredit.dari);
     const ke = tagihan.find((t) => t.tagihanId === kredit.ke);
     if (!dari || !ke || kredit.jumlah <= 0) return setPesan("Pilih kredit, tagihan, dan jumlah");
-    void kirimBayar({ versi: 1, supplier_id: pilih, tempat: "rekening", jumlah: 0, alokasi: [], kredit: [{ dari: dokTagihan(dari), ke: dokTagihan(ke), jumlah: kredit.jumlah }] },
-      () => `Kredit ${rupiah(kredit.jumlah)} dipakai untuk ${ke.nomor}`);
+    void kirimBayar("kredit", { versi: 1, supplier_id: pilih, tempat: "rekening", jumlah: 0, alokasi: [], kredit: [{ dari: dokTagihan(dari), ke: dokTagihan(ke), jumlah: kredit.jumlah }] },
+      salinan(`Pemakaian kredit ${rupiah(kredit.jumlah)} untuk ${ke.nomor}`, { jumlah: kredit.jumlah, keNomor: ke.nomor }));
   };
 
-  const kirimBatal = async (b: NonNullable<typeof batal>, pid: string, tarik: BarisTarik[] | null) => {
-    setSibuk(true);
+  const kirimBatal = async (b: Batal, pid: string, tarik: BarisTarik[] | null) => {
     setTolak(null);
-    const h = await kirim<DataBatalkanPembayaranSupplier>("batalkan_pembayaran_supplier", toko, kunci, {
+    setPesan(null);
+    // the approval dialog and the tarik form give way to the banner while the request is on its way or frozen
+    setBatal({ ...b, tahap: "kirim" });
+    const tampil: Tampil = { label: `Pembatalan pembayaran ${rupiah(b.p.jumlah)}`, supplierId: b.p.supplierId, jumlah: b.p.jumlah, tempat: b.p.tempat };
+    await urus("batal", await niat.tulis("batal", "batalkan_pembayaran_supplier", {
       versi: 1, pembayaran_supplier_id: b.p.id, alasan: b.alasan.trim(), persetujuan_id: pid,
       ...(tarik ? { tarik: tarik.filter((t) => t.jumlah > 0).map((t) => ({ ...dokTagihan(t), jumlah: t.jumlah })) } : {}),
-    });
-    setSibuk(false);
-    if (h.jenis === "jawaban" && h.jawaban.ok) {
-      setKunci(kunciBaru());
-      setBatal(null);
-      setHasil({ teks: `Pembayaran ${rupiah(b.p.jumlah)} dibatalkan${b.p.tempat === "laci" ? "; uang kembali ke laci" : ""}`, peringatan: h.jawaban.peringatan });
-      segarkan();
-    } else if (h.jenis === "jawaban" && h.jawaban.kode === "PEMBAYARAN_SUDAH_DIPINDAH") {
-      const dipindah = ((h.jawaban.rincian?.tagihan ?? []) as { id: string; dipindah_ke: string[] }[]);
-      const jawaban = h.jawaban;
-      const s = await baca(() => adapter.tagihanSupplierSemua(toko, b.p.supplierId));
-      const semua = s.ok ? s.nilai : tagihan;
-      if (!s.ok) setPesan(s.pesan);
-      setBatal({ ...b, tahap: "tarik", pid, tarik: usulTarik(b.p, dipindah, semua), semua });
-      setTolak(jawaban);
-    } else if (h.jenis === "jawaban") { setTolak(h.jawaban); setBatal(b.tahap === "tarik" ? b : null); }
-    else setPesan("Tidak ada koneksi – periksa daftar pembayaran sebelum mencoba lagi");
+    }, tampil), b);
+  };
+
+  const ulangKirim = async () => {
+    if (!beku) return;
+    setPesan(null);
+    setTolak(null);
+    await urus(beku, await niat.ulang(beku, AKSI_NIAT[beku]), beku === "batal" ? batal : null);
+  };
+  /** After an unknown outcome: what the database stored under the kept key (only an ok answer counts as arrived). */
+  const periksa = async () => {
+    if (!beku) return;
+    setPesan(null);
+    setTolak(null);
+    const j = await periksaNiat(niat, beku);
+    if (j === null) return;
+    if (typeof j === "string") return setPesan(j);
+    selesai(beku, j);
   };
 
   const sup = saldo?.find((s) => s.supplierId === pilih);
@@ -139,6 +229,10 @@ function IsiUtang() {
       <Judul>Utang supplier</Judul>
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {hasil ? <div><PesanInfo warna="hijau">{hasil.teks}</PesanInfo><DaftarPeringatan peringatan={hasil.peringatan} /></div> : null}
+      {beku ? (
+        <BannerBelumPasti label={(niat.tampilnya(beku) as Tampil | undefined)?.label} sebutan={SEBUTAN[beku]} sibuk={niat.sibuk}
+          onUlang={() => void ulangKirim()} onPeriksa={() => void periksa()} />
+      ) : null}
       <table className="w-full bg-white text-sm" aria-label="Saldo supplier">
         <thead><tr className="border-b text-left"><th className="p-1">Supplier</th><th className="text-right">Utang</th><th className="text-right">Kredit</th><th className="text-right">Lewat jatuh tempo</th><th>Tagihan</th><th>Jatuh tempo terdekat</th><th /></tr></thead>
         <tbody>
@@ -150,7 +244,13 @@ function IsiUtang() {
               <td className="text-right">{s.lewat ? rupiah(s.lewat) : ""}</td>
               <td>{s.jumlahTagihan}</td>
               <td>{tanggalTampil(s.jatuhTempoTerdekat)}</td>
-              <td><Tombol varian="kedua" aria-label={`Buka ${s.supplierNama}`} onClick={() => { setHasil(null); setTolak(null); setPilih(s.supplierId); }}>Buka</Tombol></td>
+              <td><Tombol varian="kedua" aria-label={`Buka ${s.supplierNama}`} disabled={kunciForm} onClick={() => {
+                setHasil(null);
+                setTolak(null);
+                // another supplier starts an empty form; the one already open keeps what was typed
+                if (s.supplierId !== pilih) { setIsi({}); setKredit(KREDIT_KOSONG); }
+                setPilih(s.supplierId);
+              }}>Buka</Tombol></td>
             </tr>
           ))}
         </tbody>
@@ -158,75 +258,77 @@ function IsiUtang() {
       {saldo?.length === 0 ? <p className="text-slate-400">Tidak ada utang supplier</p> : null}
 
       {pilih ? (
-        <section aria-label="Tagihan supplier" className="flex flex-col gap-2 rounded bg-white p-3 text-sm">
-          <h2 className="font-semibold">Tagihan {sup?.supplierNama ?? tagihan[0]?.supplierNama ?? ""}</h2>
-          <table className="w-full" aria-label="Tagihan">
-            <thead><tr className="border-b text-left"><th>Nomor</th><th>Tanggal</th><th>Jatuh tempo</th><th className="text-right">Total</th><th className="text-right">Dibayar</th><th className="text-right">Sisa</th><th>Status</th><th>Bayar</th></tr></thead>
-            <tbody>
-              {tagihan.map((t) => (
-                <tr key={t.tagihanId} className="border-b">
-                  <td>{t.jenis === "ongkir" ? "Ongkir " : ""}{t.nomor}</td>
-                  <td>{tanggalTampil(t.tanggalDokumen)}</td>
-                  <td>{tanggalTampil(t.jatuhTempo)}{t.lewat ? ` (lewat ${t.umurHari ?? ""} hari)` : ""}</td>
-                  <td className="text-right">{rupiah(t.total)}</td>
-                  <td className="text-right">{rupiah(t.dibayar)}</td>
-                  <td className="text-right" data-testid={`sisa-${t.nomor}`}>{rupiah(t.sisa)}</td>
-                  <td>{statusTagihan(t)}</td>
-                  <td className="w-40">{!t.dibalik && t.sisa > 0 ? <InputUang id={`bayar-${t.tagihanId}`} label={`Bayar ${t.nomor}`} nilai={isi[t.tagihanId] ?? 0} ubah={(n) => setIsi({ ...isi, [t.tagihanId]: n })} /> : null}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {owed.length ? (
-            <div className="flex flex-wrap items-end gap-2">
-              <Tombol varian="kedua" onClick={() => setIsi(Object.fromEntries(owed.map((t) => [t.tagihanId, t.sisa])))}>Isi semua sisa</Tombol>
-              <label className="flex flex-col">Dari
-                <select aria-label="Bayar dari" className="rounded border px-2 py-1" value={tempat} onChange={(e) => setTempat(e.target.value as "laci" | "rekening")}>
-                  <option value="rekening">Rekening bank</option><option value="laci">Laci kasir (sesi hari ini)</option>
-                </select>
-              </label>
-              <label className="flex flex-col">Referensi<input aria-label="Referensi pembayaran" maxLength={100} className="rounded border px-2 py-1" value={referensi} onChange={(e) => setReferensi(e.target.value)} /></label>
-              <label className="flex flex-col">Catatan<input aria-label="Catatan pembayaran" maxLength={200} className="rounded border px-2 py-1" value={catatan} onChange={(e) => setCatatan(e.target.value)} /></label>
-              <Tombol disabled={sibuk || jumlah <= 0} onClick={bayar}>{senior ? "Minta persetujuan & bayar" : "Bayar"} {rupiah(jumlah)}</Tombol>
-            </div>
-          ) : <p className="text-slate-500">Tidak ada tagihan yang belum lunas.</p>}
-          {pemilik && lebih.length && owed.length ? (
-            <div className="flex flex-wrap items-end gap-2 border-t pt-2">
-              <label className="flex flex-col">Pakai kredit dari
-                <select aria-label="Kredit dari" className="rounded border px-2 py-1" value={kredit.dari} onChange={(e) => { const t = lebih.find((x) => x.tagihanId === e.target.value); setKredit({ ...kredit, dari: e.target.value, jumlah: t ? -t.sisa : 0 }); }}>
-                  <option value="">– pilih –</option>
-                  {lebih.map((t) => <option key={t.tagihanId} value={t.tagihanId}>{t.nomor} ({rupiah(-t.sisa)})</option>)}
-                </select>
-              </label>
-              <label className="flex flex-col">untuk tagihan
-                <select aria-label="Kredit ke" className="rounded border px-2 py-1" value={kredit.ke} onChange={(e) => setKredit({ ...kredit, ke: e.target.value })}>
-                  <option value="">– pilih –</option>
-                  {owed.map((t) => <option key={t.tagihanId} value={t.tagihanId}>{t.nomor} (sisa {rupiah(t.sisa)})</option>)}
-                </select>
-              </label>
-              <InputUang id="jumlah-kredit" label="Jumlah kredit" nilai={kredit.jumlah} ubah={(n) => setKredit({ ...kredit, jumlah: n })} />
-              <Tombol varian="kedua" disabled={sibuk} onClick={pindahKredit}>Pakai kredit</Tombol>
-            </div>
-          ) : null}
-          <PesanTolak jawaban={tolak} />
+        <section aria-label="Tagihan supplier" className="rounded bg-white p-3 text-sm">
+          <fieldset disabled={kunciForm} className="flex flex-col gap-2">
+            <h2 className="font-semibold">Tagihan {sup?.supplierNama ?? tagihan[0]?.supplierNama ?? ""}</h2>
+            <table className="w-full" aria-label="Tagihan">
+              <thead><tr className="border-b text-left"><th>Nomor</th><th>Tanggal</th><th>Jatuh tempo</th><th className="text-right">Total</th><th className="text-right">Dibayar</th><th className="text-right">Sisa</th><th>Status</th><th>Bayar</th></tr></thead>
+              <tbody>
+                {tagihan.map((t) => (
+                  <tr key={t.tagihanId} className="border-b">
+                    <td>{t.jenis === "ongkir" ? "Ongkir " : ""}{t.nomor}</td>
+                    <td>{tanggalTampil(t.tanggalDokumen)}</td>
+                    <td>{tanggalTampil(t.jatuhTempo)}{t.lewat ? ` (lewat ${t.umurHari ?? ""} hari)` : ""}</td>
+                    <td className="text-right">{rupiah(t.total)}</td>
+                    <td className="text-right">{rupiah(t.dibayar)}</td>
+                    <td className="text-right" data-testid={`sisa-${t.nomor}`}>{rupiah(t.sisa)}</td>
+                    <td>{statusTagihan(t)}</td>
+                    <td className="w-40">{!t.dibalik && t.sisa > 0 ? <InputUang id={`bayar-${t.tagihanId}`} label={`Bayar ${t.nomor}`} nilai={isi[t.tagihanId] ?? 0} ubah={(n) => setIsi({ ...isi, [t.tagihanId]: n })} /> : null}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {owed.length ? (
+              <div className="flex flex-wrap items-end gap-2">
+                <Tombol varian="kedua" onClick={() => setIsi(Object.fromEntries(owed.map((t) => [t.tagihanId, t.sisa])))}>Isi semua sisa</Tombol>
+                <label className="flex flex-col">Dari
+                  <select aria-label="Bayar dari" className="rounded border px-2 py-1" value={tempat} onChange={(e) => setTempat(e.target.value as "laci" | "rekening")}>
+                    <option value="rekening">Rekening bank</option><option value="laci">Laci kasir (sesi hari ini)</option>
+                  </select>
+                </label>
+                <label className="flex flex-col">Referensi<input aria-label="Referensi pembayaran" maxLength={100} className="rounded border px-2 py-1" value={referensi} onChange={(e) => setReferensi(e.target.value)} /></label>
+                <label className="flex flex-col">Catatan<input aria-label="Catatan pembayaran" maxLength={200} className="rounded border px-2 py-1" value={catatan} onChange={(e) => setCatatan(e.target.value)} /></label>
+                <Tombol disabled={jumlah <= 0} onClick={bayar}>{senior ? "Minta persetujuan & bayar" : "Bayar"} {rupiah(jumlah)}</Tombol>
+              </div>
+            ) : <p className="text-slate-500">Tidak ada tagihan yang belum lunas.</p>}
+            {pemilik && lebih.length && owed.length ? (
+              <div className="flex flex-wrap items-end gap-2 border-t pt-2">
+                <label className="flex flex-col">Pakai kredit dari
+                  <select aria-label="Kredit dari" className="rounded border px-2 py-1" value={kredit.dari} onChange={(e) => { const t = lebih.find((x) => x.tagihanId === e.target.value); setKredit({ ...kredit, dari: e.target.value, jumlah: t ? -t.sisa : 0 }); }}>
+                    <option value="">– pilih –</option>
+                    {lebih.map((t) => <option key={t.tagihanId} value={t.tagihanId}>{t.nomor} ({rupiah(-t.sisa)})</option>)}
+                  </select>
+                </label>
+                <label className="flex flex-col">untuk tagihan
+                  <select aria-label="Kredit ke" className="rounded border px-2 py-1" value={kredit.ke} onChange={(e) => setKredit({ ...kredit, ke: e.target.value })}>
+                    <option value="">– pilih –</option>
+                    {owed.map((t) => <option key={t.tagihanId} value={t.tagihanId}>{t.nomor} (sisa {rupiah(t.sisa)})</option>)}
+                  </select>
+                </label>
+                <InputUang id="jumlah-kredit" label="Jumlah kredit" nilai={kredit.jumlah} ubah={(n) => setKredit({ ...kredit, jumlah: n })} />
+                <Tombol varian="kedua" onClick={pindahKredit}>Pakai kredit</Tombol>
+              </div>
+            ) : null}
+            <PesanTolak jawaban={tolak} />
 
-          <h2 className="mt-3 font-semibold">Pembayaran (12 bulan terakhir)</h2>
-          <table className="w-full" aria-label="Pembayaran supplier">
-            <thead><tr className="border-b text-left"><th>Waktu</th><th>Jenis</th><th>Dari</th><th className="text-right">Jumlah</th><th>Referensi</th><th>Untuk</th><th /></tr></thead>
-            <tbody>
-              {bayarList.map((p) => (
-                <tr key={p.id} className="border-b">
-                  <td>{waktuTampil(p.waktu)}</td>
-                  <td>{p.jenis === "bayar" ? "Bayar" : `Pembatalan${p.alasan ? `: ${p.alasan}` : ""}`}</td>
-                  <td>{p.tempat === "laci" ? "Laci" : "Rekening"}</td>
-                  <td className="text-right">{rupiah(p.jumlah)}</td>
-                  <td>{p.referensi ?? ""}</td>
-                  <td className="text-xs">{p.alokasi.map((a) => `${tagihan.find((t) => t.tagihanId === (a.pembelianId ?? a.pembagianOngkirId))?.nomor ?? "?"}: ${rupiah(a.jumlah)}`).join("; ")}</td>
-                  <td>{pemilik && p.jenis === "bayar" && !dibalikIds.has(p.id) ? <Tombol varian="bahaya" onClick={() => { setTolak(null); setHasil(null); setBatal({ p, alasan: "", tahap: "alasan", pid: null, tarik: [], semua: [] }); }}>Batalkan</Tombol> : dibalikIds.has(p.id) ? "Dibatalkan" : null}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+            <h2 className="mt-3 font-semibold">Pembayaran (12 bulan terakhir)</h2>
+            <table className="w-full" aria-label="Pembayaran supplier">
+              <thead><tr className="border-b text-left"><th>Waktu</th><th>Jenis</th><th>Dari</th><th className="text-right">Jumlah</th><th>Referensi</th><th>Untuk</th><th /></tr></thead>
+              <tbody>
+                {bayarList.map((p) => (
+                  <tr key={p.id} className="border-b">
+                    <td>{waktuTampil(p.waktu)}</td>
+                    <td>{p.jenis === "bayar" ? "Bayar" : `Pembatalan${p.alasan ? `: ${p.alasan}` : ""}`}</td>
+                    <td>{p.tempat === "laci" ? "Laci" : "Rekening"}</td>
+                    <td className="text-right">{rupiah(p.jumlah)}</td>
+                    <td>{p.referensi ?? ""}</td>
+                    <td className="text-xs">{p.alokasi.map((a) => `${tagihan.find((t) => t.tagihanId === (a.pembelianId ?? a.pembagianOngkirId))?.nomor ?? "?"}: ${rupiah(a.jumlah)}`).join("; ")}</td>
+                    <td>{pemilik && p.jenis === "bayar" && !dibalikIds.has(p.id) ? <Tombol varian="bahaya" onClick={() => { setTolak(null); setHasil(null); setBatal({ p, alasan: "", tahap: "alasan", pid: null, tarik: [], semua: [] }); }}>Batalkan</Tombol> : dibalikIds.has(p.id) ? "Dibatalkan" : null}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </fieldset>
         </section>
       ) : null}
 
@@ -246,7 +348,7 @@ function IsiUtang() {
         <section aria-label="Tarik pembayaran" className="flex flex-col gap-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm">
           <p>Uang pembayaran ini sudah dipindah. Tentukan dari tagihan mana {rupiah(batal.p.jumlah)} ditarik kembali (jumlahnya harus sama):</p>
           {batal.tarik.map((t, i) => (
-            <div key={t.tagihanId} className="w-64"><InputUang id={`tarik-${t.tagihanId}`} label={`Tarik dari ${t.nomor}${t.dibalik ? " (dibalik)" : ""}`} nilai={t.jumlah}
+            <div key={t.tagihanId} className="w-64"><InputUang id={`tarik-${t.tagihanId}`} label={`Tarik dari ${t.nomor}${t.dibalik ? " (dibalik)" : ""}`} nilai={t.jumlah} disabled={kunciForm}
               ubah={(n) => setBatal({ ...batal, tarik: batal.tarik.map((x, k) => (k === i ? { ...x, jumlah: n } : x)) })} /></div>
           ))}
           {(() => {
@@ -254,7 +356,7 @@ function IsiUtang() {
             const lain = batal.semua.filter((t) => !batal.tarik.some((x) => x.tagihanId === t.tagihanId) && (t.dibalik ? t.sisa < 0 : t.dibayar > 0));
             return lain.length ? (
               <label className="flex w-96 flex-col">Tambah tagihan
-                <select aria-label="Tambah tagihan tarik" className="rounded border px-2 py-1" value=""
+                <select aria-label="Tambah tagihan tarik" className="rounded border px-2 py-1" value="" disabled={kunciForm}
                   onChange={(e) => { const t = lain.find((x) => x.tagihanId === e.target.value); if (t) setBatal({ ...batal, tarik: [...batal.tarik,
                     { tagihanId: t.tagihanId, pembelianId: t.pembelianId, pembagianOngkirId: t.pembagianOngkirId, nomor: t.nomor, dibalik: t.dibalik, jumlah: 0 }] }); }}>
                   <option value="">– pilih –</option>
@@ -265,14 +367,14 @@ function IsiUtang() {
           })()}
           <p>Jumlah ditarik: {rupiah(batal.tarik.reduce((a, x) => a + x.jumlah, 0))}</p>
           <div className="flex gap-2">
-            <Tombol varian="bahaya" disabled={sibuk} onClick={() => void kirimBatal(batal, batal.pid!, batal.tarik)}>Batalkan dengan tarik ini</Tombol>
+            <Tombol varian="bahaya" disabled={kunciForm} onClick={() => void kirimBatal(batal, batal.pid!, batal.tarik)}>Batalkan dengan tarik ini</Tombol>
             <Tombol varian="kedua" onClick={() => setBatal(null)}>Tutup</Tombol>
           </div>
         </section>
       ) : null}
       {minta ? (
         <DialogPersetujuan toko={toko} jenisAksi="bayar_supplier" rincian={minta} alasanAwal="Bayar supplier oleh kasir senior" keterangan={`${sup?.supplierNama ?? ""} · ${rupiah(jumlah)}`}
-          onTutup={() => setMinta(null)} onDisetujui={(pid) => { const r = minta; setMinta(null); void kirimBayar({ versi: 1, ...r, persetujuan_id: pid }, () => `Pembayaran ${rupiah(Number(r.jumlah))} tercatat`); }} />
+          onTutup={() => setMinta(null)} onDisetujui={(pid) => { const r = minta; setMinta(null); void kirimBayar("bayar", { versi: 1, ...r, persetujuan_id: pid }, salinan(`Pembayaran ${rupiah(jumlah)}`, { senior: true })); }} />
       ) : null}
     </div>
   );

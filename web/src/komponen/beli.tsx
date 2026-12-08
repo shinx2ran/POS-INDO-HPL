@@ -6,7 +6,8 @@ import type { Supplier, TagihanSupplier } from "../data/jenis.ts";
 import { rupiah } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
 import { bolehPembelian } from "./Kerangka.tsx";
-import { InputUang, PesanInfo } from "./umum.tsx";
+import type { PenulisNiat } from "./niat.ts";
+import { InputUang, PesanInfo, Tombol } from "./umum.tsx";
 
 /**
  * The purchase screens open for pemilik, and for kasir_senior while the store's pembelian_oleh_senior is on
@@ -89,4 +90,42 @@ export function geserHari(hari: string, n: number): string {
   const d = new Date(`${hari}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * [rev 3.13 re-check] (decision 281) The banner of a purchase-screen request whose outcome is unknown (the same words as Kas harian
+ * and Bayar tempo): the form is locked, and only "Kirim ulang" (the same request, the same key) or "Periksa" (what the database
+ * stored under the key) is possible. While an earlier send is still on its way it says so and both buttons are off.
+ */
+export function BannerBelumPasti({ label, sebutan, sibuk, onUlang, onPeriksa }: {
+  label?: string; sebutan: string; sibuk: boolean; onUlang: () => void; onPeriksa: () => void;
+}) {
+  return (
+    <div className="mt-2">
+      <PesanInfo warna="kuning">
+        {label ? <div className="mb-1 font-semibold">{label}</div> : null}
+        {sibuk
+          ? <div>Permintaan sebelumnya masih dikirim. Tunggu sebentar.</div>
+          : <div>Pengiriman belum pasti: tidak ada koneksi atau jawaban tidak sampai. Isian dikunci. Kirim ulang permintaan yang sama, atau periksa apakah {sebutan} sudah tercatat.</div>}
+        <div className="mt-2 flex gap-2">
+          <Tombol disabled={sibuk} onClick={onUlang}>Kirim ulang</Tombol>
+          <Tombol varian="kedua" disabled={sibuk} onClick={onPeriksa}>Periksa</Tombol>
+        </div>
+      </PesanInfo>
+    </div>
+  );
+}
+
+/**
+ * After an unknown outcome: what the database stored under the kept key. The ok answer when it arrived (only an ok answer counts), a
+ * sentence to show when it did not (or the check failed), null while a send is on its way (the buttons are off then: nothing is said).
+ */
+export async function periksaNiat(niat: PenulisNiat, nama: string): Promise<Jawaban | string | null> {
+  try {
+    const j = await niat.periksa(nama);
+    if (j === "sibuk") return null;
+    return j ?? "Belum tercatat di server. Aman dikirim ulang (permintaan yang sama).";
+  } catch {
+    return "Tidak ada koneksi";
+  }
 }

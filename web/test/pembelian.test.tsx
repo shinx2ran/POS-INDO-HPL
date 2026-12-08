@@ -5,8 +5,9 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
+import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
@@ -16,6 +17,7 @@ import { CV, SEKARANG, TOKO2, satuanDari } from "./bantu.ts";
 import { xlsxSupplier } from "./xlsx-bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
+afterEach(() => vi.restoreAllMocks());
 const LAMINASI = "0c0f0000-0000-4000-8000-5e0000000001";
 
 async function siap(email: string, jalur: string, sebelum?: (a: AdapterPalsu) => void | Promise<void>) {
@@ -274,5 +276,550 @@ describe("the purchase screens are keyed by store", () => {
     await u.click(await screen.findByRole("button", { name: "Isi semua sisa" }));
     expect((screen.getByLabelText("Referensi pembayaran") as HTMLInputElement).value).toBe("");
     expect(a.log.filter((x) => x.aksi === "bayar_supplier")).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------- one request key per intent (decision 281)
+// The purchase screens keep an unknown request the same way Kas harian and Bayar tempo do (komponen/niat.ts): one key per intent,
+// kept after a refusal, ended at ok; when the outcome is unknown the request is FROZEN with its key (the form is locked, the store
+// select too, and only "Kirim ulang" or "Periksa" is possible), it comes back frozen after leaving the screen, and a screen that
+// was left starts no write. [rev 3.13 re-check] Every name and number is invented.
+type M = Record<string, unknown>;
+const nonaktif = (e: HTMLElement) => e.matches(":disabled");
+const CATATAN = "Selesaikan pengiriman yang belum pasti dulu";
+const selectToko = () => screen.getByRole("combobox", { name: "Toko" }) as HTMLSelectElement;
+const terkunci = () => nonaktif(selectToko());
+const ke = (u: U, nama: string) => u.click(within(screen.getByRole("navigation")).getByRole("link", { name: nama }));
+const simpananNiat = () => Object.keys(sessionStorage).filter((k) => k.startsWith("niat:"));
+const log = (a: AdapterPalsu, aksi: string) => a.log.filter((l) => l.aksi === aksi);
+const kunciUnik = (a: AdapterPalsu, aksi: string) => new Set(log(a, aksi).map((l) => l.kunci)).size;
+
+/** Sends of `aksi` fail in transport (after being applied when `sampai`) until `putus` is off. */
+function putusAksi(a: AdapterPalsu, aksi: string) {
+  const asli = a.aksiSekali.bind(a);
+  const k = { putus: true, sampai: true };
+  vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+    if (ak !== aksi || !k.putus) return asli(ak, toko, kunci, muatan);
+    if (k.sampai) await asli(ak, toko, kunci, muatan);
+    throw new GalatTransport("Failed to fetch");
+  });
+  return k;
+}
+/** The first send of `aksi` is applied but its answer is held until `lepas()`. */
+function tahanAksi(a: AdapterPalsu, aksi: string) {
+  const asli = a.aksiSekali.bind(a);
+  let lepas!: () => void;
+  const tahan = new Promise<void>((r) => { lepas = r; });
+  let pertama = true;
+  vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+    const j = await asli(ak, toko, kunci, muatan);
+    if (ak === aksi && pertama) { pertama = false; await tahan; }
+    return j;
+  });
+  return lepas;
+}
+async function beliTempo(x: AdapterPalsu, nomor: string, qty = "10", harga = 40_000) {
+  const s = await satuanDari(x, CV, "LEM-0001");
+  const f: FormBeli = { supplierId: LAMINASI, supplierPkp: null, nomorNota: nomor, tanggalNota: "2026-12-05", tanggalTerima: "2026-12-05", caraBayar: "tempo",
+    jatuhTempo: "", hargaTermasukPpn: false, faktur: null, kasTunai: [], bayar: null, catatan: "",
+    baris: [{ kunci: "1", barangId: s.barangId, satuanJualId: s.satuanJualId, kode: s.kode, nama: s.nama, satuan: s.satuan, isi: s.isi, qty, qtyTeks: qty, harga }] };
+  const p = pratinjauPembelian(await x.pengaturanPajak(CV), f, true);
+  const j = await x.aksiSekali("simpan_pembelian", CV, kunciBaru(), muatanPembelian(f, p.ok ? p.hasil.total : 0, { supplierPkpDiketahui: true }));
+  expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+  return (j.data as { pembelian: { id: string; total: number } }).pembelian;
+}
+const utangLaminasi = async (a: AdapterPalsu) => (await a.saldoSupplier(CV)).find((x) => x.supplierId === LAMINASI)?.utang ?? 0;
+
+describe("Utang supplier: one key per payment (bayar_supplier)", () => {
+  /** The owner opens the supplier, fills all that is left and presses Bayar; the answers are lost (after arriving when `sampai`). */
+  async function bayarBeku(sampai: boolean) {
+    const u = userEvent.setup();
+    let b!: { id: string; total: number };
+    const a = await siap("pemilik@contoh.test", "/utang", async (x) => { b = await beliTempo(x, "INV-LAM-401"); });
+    const k = putusAksi(a, "bayar_supplier");
+    k.sampai = sampai;
+    await u.click(await screen.findByRole("button", { name: "Buka PT Contoh Laminasi" }));
+    await u.click(await screen.findByRole("button", { name: "Isi semua sisa" }));
+    await u.type(screen.getByLabelText("Referensi pembayaran"), "TRF-401");
+    await u.click(screen.getByRole("button", { name: /^Bayar Rp/ }));
+    expect(await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 })).toBeTruthy();
+    return { u, a, k, b };
+  }
+
+  it("lost answers freeze the payment: the form, the supplier list and the store select are locked and nothing else is sent", async () => {
+    const { u, a, b } = await bayarBeku(true);
+    expect(log(a, "bayar_supplier")).toHaveLength(4);
+    expect(kunciUnik(a, "bayar_supplier")).toBe(1);
+    for (const n of ["Referensi pembayaran", "Catatan pembayaran", "Bayar dari", "Bayar INV-LAM-401"]) expect(nonaktif(screen.getByLabelText(n))).toBe(true);
+    expect(nonaktif(screen.getByRole("button", { name: "Isi semua sisa" }))).toBe(true);
+    expect(nonaktif(screen.getByRole("button", { name: "Buka PT Contoh Laminasi" }))).toBe(true);
+    expect(screen.queryByRole("button", { name: /^Bayar Rp/ }) === null || nonaktif(screen.getByRole("button", { name: /^Bayar Rp/ }))).toBe(true);
+    expect(terkunci()).toBe(true);
+    expect(screen.getByText(CATATAN)).toBeTruthy();
+    await u.type(screen.getByLabelText("Referensi pembayaran"), "9");
+    await u.click(screen.getByRole("button", { name: "Isi semua sisa" }));
+    expect(log(a, "bayar_supplier")).toHaveLength(4);
+    expect(await utangLaminasi(a)).toBe(0);                                       // it arrived once
+    expect(b.total).toBeGreaterThan(0);
+  });
+
+  it("Kirim ulang sends the same key and payload; the payment is recorded once and the select is free again", async () => {
+    const { u, a, k } = await bayarBeku(true);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText(/Pembayaran Rp .* tercatat \(rekening\)\. 1 tagihan lunas\./)).toBeTruthy();
+    const kirim = log(a, "bayar_supplier");
+    expect(kirim).toHaveLength(5);
+    expect(new Set(kirim.map((x) => x.kunci)).size).toBe(1);
+    expect(new Set(kirim.map((x) => JSON.stringify(x.muatan))).size).toBe(1);
+    expect(kirim[0]!.muatan).toMatchObject({ tempat: "rekening", referensi: "TRF-401" });
+    await waitFor(() => expect(terkunci()).toBe(false));
+    expect((await a.daftarPembayaranSupplier(CV, "2026-01-01")).filter((p) => p.jenis === "bayar")).toHaveLength(1);
+    expect(simpananNiat()).toEqual([]);
+  });
+
+  it("Periksa finds the stored ok answer and applies it without a new send; when it never arrived it says so and stays frozen", async () => {
+    const t1 = await bayarBeku(true);
+    await t1.u.click(screen.getByRole("button", { name: "Periksa" }));
+    expect(await screen.findByText(/Pembayaran Rp .* tercatat/)).toBeTruthy();
+    expect(log(t1.a, "bayar_supplier")).toHaveLength(4);
+    await waitFor(() => expect(terkunci()).toBe(false));
+  });
+
+  it("Periksa on a payment that never arrived keeps it frozen; Kirim ulang then pays it once under the same key", async () => {
+    const { u, a, k } = await bayarBeku(false);
+    await u.click(screen.getByRole("button", { name: "Periksa" }));
+    expect(await screen.findByText(/Belum tercatat di server/)).toBeTruthy();
+    expect(screen.getByText(/Pengiriman belum pasti/)).toBeTruthy();
+    expect(terkunci()).toBe(true);
+    expect(await utangLaminasi(a)).toBeGreaterThan(0);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText(/Pembayaran Rp .* tercatat/)).toBeTruthy();
+    expect(kunciUnik(a, "bayar_supplier")).toBe(1);
+    expect(await utangLaminasi(a)).toBe(0);
+  });
+
+  it("leaving the screen and coming back: still frozen with the same key, the form as it was sent and the select locked; Kirim ulang pays once", async () => {
+    const { u, a, k } = await bayarBeku(false);
+    const kunci = (JSON.parse(sessionStorage.getItem(simpananNiat()[0]!)!) as { kunci: string }).kunci;
+    expect(terkunci()).toBe(true);
+    await ke(u, "Supplier");
+    await waitFor(() => expect(terkunci()).toBe(false));
+    await ke(u, "Utang supplier");
+    await screen.findByText(/Pengiriman belum pasti/);
+    expect(terkunci()).toBe(true);
+    expect(screen.getByText(CATATAN)).toBeTruthy();
+    const ref = await screen.findByLabelText("Referensi pembayaran");
+    expect((ref as HTMLInputElement).value).toBe("TRF-401");
+    expect(nonaktif(ref)).toBe(true);
+    expect(nonaktif(screen.getByRole("button", { name: "Isi semua sisa" }))).toBe(true);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText(/Pembayaran Rp .* tercatat/)).toBeTruthy();
+    await waitFor(() => expect(terkunci()).toBe(false));
+    expect(log(a, "bayar_supplier").map((x) => x.kunci).every((x) => x === kunci)).toBe(true);
+    expect(await utangLaminasi(a)).toBe(0);
+    expect(simpananNiat()).toEqual([]);
+  });
+
+  it("a refusal keeps the key and leaves the form editable; the corrected payment goes under the same key, once", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/utang", async (x) => { await beliTempo(x, "INV-LAM-402"); });
+    await u.click(await screen.findByRole("button", { name: "Buka PT Contoh Laminasi" }));
+    await u.click(await screen.findByRole("button", { name: "Isi semua sisa" }));
+    await u.selectOptions(screen.getByLabelText("Bayar dari"), "laci");                // no cash session is open: refused
+    await u.click(screen.getByRole("button", { name: /^Bayar Rp/ }));
+    await waitFor(() => expect(log(a, "bayar_supplier")).toHaveLength(1));
+    await screen.findByText(/SESI_KAS/);
+    expect(screen.queryByText(/Pengiriman belum pasti/)).toBeNull();
+    expect(nonaktif(screen.getByLabelText("Referensi pembayaran"))).toBe(false);
+    expect(terkunci()).toBe(false);
+    await u.selectOptions(screen.getByLabelText("Bayar dari"), "rekening");
+    await u.click(screen.getByRole("button", { name: /^Bayar Rp/ }));
+    expect(await screen.findByText(/Pembayaran Rp .* tercatat \(rekening\)/)).toBeTruthy();
+    expect(log(a, "bayar_supplier").map((x) => x.muatan.tempat)).toEqual(["laci", "rekening"]);
+    expect(kunciUnik(a, "bayar_supplier")).toBe(1);
+    expect(await utangLaminasi(a)).toBe(0);
+  });
+
+  it("a frozen payment whose resend is refused is free again: the form is editable, the select is free and the key is the same", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/utang", async (x) => { await beliTempo(x, "INV-LAM-403"); });
+    const k = putusAksi(a, "bayar_supplier");
+    k.sampai = false;
+    await u.click(await screen.findByRole("button", { name: "Buka PT Contoh Laminasi" }));
+    await u.click(await screen.findByRole("button", { name: "Isi semua sisa" }));
+    await u.selectOptions(screen.getByLabelText("Bayar dari"), "laci");
+    await u.click(screen.getByRole("button", { name: /^Bayar Rp/ }));
+    await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 });
+    expect(terkunci()).toBe(true);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByText(/SESI_KAS/);
+    await waitFor(() => expect(terkunci()).toBe(false));
+    expect(screen.queryByText(/Pengiriman belum pasti/)).toBeNull();
+    expect(nonaktif(screen.getByLabelText("Referensi pembayaran"))).toBe(false);
+    await u.selectOptions(screen.getByLabelText("Bayar dari"), "rekening");
+    await u.click(screen.getByRole("button", { name: /^Bayar Rp/ }));
+    expect(await screen.findByText(/Pembayaran Rp .* tercatat \(rekening\)/)).toBeTruthy();
+    expect(kunciUnik(a, "bayar_supplier")).toBe(1);
+    expect(await utangLaminasi(a)).toBe(0);
+  });
+});
+
+describe("Pembelian baru: one key per purchase (simpan_pembelian)", () => {
+  /** The owner fills the entry form and presses Simpan; the answers are lost (after arriving when `sampai`). */
+  async function simpanBeku(sampai: boolean, nomor = "INV-LAM-411") {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+    const awal = Number((await satuanDari(a, CV, "HPL-0001")).stokDasar);
+    await isiPembelian(u, nomor, "10", "150000");
+    const k = putusAksi(a, "simpan_pembelian");
+    k.sampai = sampai;
+    await u.click(await screen.findByRole("button", { name: /^Simpan pembelian/ }));
+    expect(await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 })).toBeTruthy();
+    return { u, a, k, awal };
+  }
+  const stok = async (a: AdapterPalsu) => Number((await satuanDari(a, CV, "HPL-0001")).stokDasar);
+
+  it("lost answers freeze the purchase: every field and the store select are locked, and no second purchase can be made", async () => {
+    const { u, a, awal } = await simpanBeku(true);
+    expect(log(a, "simpan_pembelian")).toHaveLength(4);
+    expect(kunciUnik(a, "simpan_pembelian")).toBe(1);
+    for (const n of ["Nomor nota", "Tanggal nota", "Cari barang", "Qty baris 1", "Harga baris 1", "Cara bayar", "Bayar sekarang", "Catatan pembelian"]) expect(nonaktif(screen.getByLabelText(n))).toBe(true);
+    expect(nonaktif(screen.getByRole("combobox", { name: "Supplier" }))).toBe(true);
+    expect(nonaktif(screen.getByRole("button", { name: "Hapus baris 1" }))).toBe(true);
+    expect(nonaktif(screen.getByRole("button", { name: /^Simpan pembelian/ }))).toBe(true);
+    expect(terkunci()).toBe(true);
+    expect(screen.getByText(CATATAN)).toBeTruthy();
+    await u.type(screen.getByLabelText("Nomor nota"), "9");
+    await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
+    expect(log(a, "simpan_pembelian")).toHaveLength(4);
+    expect((screen.getByLabelText("Nomor nota") as HTMLInputElement).value).toBe("INV-LAM-411");
+    expect(await stok(a)).toBe(awal + 10);                                          // it arrived once
+  });
+
+  it("Kirim ulang sends the same key and payload; the purchase is recorded once and the select is free again", async () => {
+    const { u, a, k, awal } = await simpanBeku(true);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText(/Pembelian INV-LAM-411 disimpan\. Total Rp 1\.665\.000/)).toBeTruthy();
+    const kirim = log(a, "simpan_pembelian");
+    expect(kirim).toHaveLength(5);
+    expect(new Set(kirim.map((x) => x.kunci)).size).toBe(1);
+    expect(new Set(kirim.map((x) => JSON.stringify(x.muatan))).size).toBe(1);
+    expect(await stok(a)).toBe(awal + 10);
+    await waitFor(() => expect(terkunci()).toBe(false));
+    expect(simpananNiat()).toEqual([]);
+  });
+
+  it("Periksa finds the stored ok answer and shows the purchase without a new send", async () => {
+    const { u, a, awal } = await simpanBeku(true);
+    await u.click(screen.getByRole("button", { name: "Periksa" }));
+    expect(await screen.findByText(/Pembelian INV-LAM-411 disimpan\. Total Rp 1\.665\.000/)).toBeTruthy();
+    expect(log(a, "simpan_pembelian")).toHaveLength(4);
+    expect(await stok(a)).toBe(awal + 10);
+    await waitFor(() => expect(terkunci()).toBe(false));
+  });
+
+  it("Periksa on a purchase that never arrived keeps it frozen; Kirim ulang then records it once under the same key", async () => {
+    const { u, a, k, awal } = await simpanBeku(false);
+    await u.click(screen.getByRole("button", { name: "Periksa" }));
+    expect(await screen.findByText(/Belum tercatat di server/)).toBeTruthy();
+    expect(screen.getByText(/Pengiriman belum pasti/)).toBeTruthy();
+    expect(nonaktif(screen.getByLabelText("Nomor nota"))).toBe(true);
+    expect(await stok(a)).toBe(awal);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText(/Pembelian INV-LAM-411 disimpan/)).toBeTruthy();
+    expect(kunciUnik(a, "simpan_pembelian")).toBe(1);
+    expect(await stok(a)).toBe(awal + 10);
+  });
+
+  it("leaving the screen and coming back: still frozen with the same key and the form as it was sent; Kirim ulang records it once", async () => {
+    const { u, a, k, awal } = await simpanBeku(false);
+    const kunci = (JSON.parse(sessionStorage.getItem(simpananNiat()[0]!)!) as { kunci: string }).kunci;
+    expect(terkunci()).toBe(true);
+    await ke(u, "Pembelian");
+    await waitFor(() => expect(terkunci()).toBe(false));
+    await u.click(await screen.findByRole("button", { name: "Pembelian baru" }));
+    await screen.findByText(/Pengiriman belum pasti/);
+    expect(terkunci()).toBe(true);
+    expect(screen.getByText(CATATAN)).toBeTruthy();
+    const nota = await screen.findByLabelText("Nomor nota");
+    expect((nota as HTMLInputElement).value).toBe("INV-LAM-411");
+    expect(nonaktif(nota)).toBe(true);
+    expect((screen.getByLabelText("Qty baris 1") as HTMLInputElement).value).toBe("10");
+    expect(nonaktif(screen.getByLabelText("Qty baris 1"))).toBe(true);
+    expect(await stok(a)).toBe(awal);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText(/Pembelian INV-LAM-411 disimpan/)).toBeTruthy();
+    await waitFor(() => expect(terkunci()).toBe(false));
+    expect(log(a, "simpan_pembelian").map((x) => x.kunci).every((x) => x === kunci)).toBe(true);
+    expect(await stok(a)).toBe(awal + 10);
+    expect(simpananNiat()).toEqual([]);
+  });
+
+  it("an ok that lands while the screen is left is shown when it is opened again, once, and nothing is sent again", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+    const awal = Number((await satuanDari(a, CV, "HPL-0001")).stokDasar);
+    await isiPembelian(u, "INV-LAM-412", "10", "150000");
+    const lepas = tahanAksi(a, "simpan_pembelian");
+    await u.click(await screen.findByRole("button", { name: /^Simpan pembelian/ }));
+    await waitFor(() => expect(terkunci()).toBe(true));
+    await ke(u, "Utang supplier");
+    lepas();
+    await waitFor(() => expect(simpananNiat().map((x) => JSON.parse(sessionStorage.getItem(x)!)).filter((x) => x.selesai === true)).toHaveLength(1));
+    await ke(u, "Pembelian");
+    await u.click(await screen.findByRole("button", { name: "Pembelian baru" }));
+    expect(await screen.findByText(/Pembelian INV-LAM-412 disimpan/)).toBeTruthy();
+    expect(simpananNiat()).toEqual([]);
+    expect(log(a, "simpan_pembelian")).toHaveLength(1);
+    expect(Number((await satuanDari(a, CV, "HPL-0001")).stokDasar)).toBe(awal + 10);
+  });
+
+  it("a refusal keeps the key and leaves the form editable; the corrected purchase goes under the same key, once", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+    const awal = Number((await satuanDari(a, CV, "HPL-0001")).stokDasar);
+    await isiPembelian(u, "INV-LAM-413", "10", "150000");
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "laci");          // no cash session is open: refused
+    await u.click(await screen.findByRole("button", { name: /^Simpan pembelian/ }));
+    await waitFor(() => expect(log(a, "simpan_pembelian")).toHaveLength(1));
+    await screen.findByText(/SESI_KAS/);
+    expect(screen.queryByText(/Pengiriman belum pasti/)).toBeNull();
+    expect(nonaktif(screen.getByLabelText("Nomor nota"))).toBe(false);
+    expect(terkunci()).toBe(false);
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "");
+    await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
+    expect(await screen.findByText(/Pembelian INV-LAM-413 disimpan/)).toBeTruthy();
+    expect(kunciUnik(a, "simpan_pembelian")).toBe(1);
+    expect(await stok(a) - awal).toBe(10);
+  });
+
+  it("a frozen purchase whose resend is refused is free again: the form is editable, the select is free and the key is the same", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+    await isiPembelian(u, "INV-LAM-414", "10", "150000");
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "laci");
+    const k = putusAksi(a, "simpan_pembelian");
+    k.sampai = false;
+    await u.click(await screen.findByRole("button", { name: /^Simpan pembelian/ }));
+    await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 });
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByText(/SESI_KAS/);
+    await waitFor(() => expect(terkunci()).toBe(false));
+    expect(nonaktif(screen.getByLabelText("Nomor nota"))).toBe(false);
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "");
+    await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
+    expect(await screen.findByText(/Pembelian INV-LAM-414 disimpan/)).toBeTruthy();
+    expect(kunciUnik(a, "simpan_pembelian")).toBe(1);
+  });
+});
+
+describe("Batalkan pembelian: the approved request keeps its key", () => {
+  /** The owner cancels a purchase with the owner's approval at the till; the answers of the approved send are lost. */
+  async function batalBeku(sampai: boolean) {
+    const u = userEvent.setup();
+    let b!: { id: string; total: number };
+    const a = await siap("pemilik@contoh.test", "/pembelian", async (x) => { b = await beliTempo(x, "INV-LAM-421"); });
+    await u.click(await screen.findByRole("link", { name: "INV-LAM-421" }));
+    await u.click(await screen.findByRole("button", { name: "Batalkan…" }));
+    await u.type(screen.getByLabelText("Alasan batal pembelian"), "salah catat");
+    await u.click(screen.getByRole("button", { name: "Batalkan pembelian" }));
+    const k = putusAksi(a, "batalkan_pembelian");
+    k.sampai = sampai;
+    await setujuiPemilik(u);
+    expect(await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 })).toBeTruthy();
+    return { u, a, k, b };
+  }
+
+  it("lost answers freeze the cancellation: the actions and the select are locked; Kirim ulang resends the same key and approval, once", async () => {
+    const { u, a, k } = await batalBeku(true);
+    expect(terkunci()).toBe(true);
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+    expect(nonaktif(screen.getByRole("button", { name: "Koreksi" }))).toBe(true);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText(/Pembelian dibatalkan/)).toBeTruthy();
+    const kirim = log(a, "batalkan_pembelian");
+    expect(kirim).toHaveLength(5);
+    expect(new Set(kirim.map((x) => x.kunci)).size).toBe(1);
+    expect(new Set(kirim.map((x) => JSON.stringify(x.muatan))).size).toBe(1);
+    expect(kirim[0]!.muatan.persetujuan_id).toBeTruthy();
+    await waitFor(() => expect(terkunci()).toBe(false));
+    expect(await utangLaminasi(a)).toBe(0);
+  });
+
+  it("leaving the screen and coming back: still frozen; Kirim ulang resends the same key and the same approval, and cancels once", async () => {
+    const { u, a, k, b } = await batalBeku(false);
+    const kunci = (JSON.parse(sessionStorage.getItem(simpananNiat()[0]!)!) as { kunci: string; muatan: M }).kunci;
+    const pid = (JSON.parse(sessionStorage.getItem(simpananNiat()[0]!)!) as { muatan: M }).muatan.persetujuan_id;
+    expect(pid).toBeTruthy();
+    await ke(u, "Supplier");
+    await waitFor(() => expect(terkunci()).toBe(false));
+    await u.click(await within(screen.getByRole("navigation")).findByRole("link", { name: "Pembelian" }));
+    await u.click(await screen.findByRole("link", { name: "INV-LAM-421" }));
+    await screen.findByText(/Pengiriman belum pasti/);
+    expect(terkunci()).toBe(true);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText(/Pembelian dibatalkan/)).toBeTruthy();
+    const kirim = log(a, "batalkan_pembelian");
+    expect(kirim.every((x) => x.kunci === kunci && x.muatan.persetujuan_id === pid && x.muatan.pembelian_id === b.id)).toBe(true);
+    expect(await utangLaminasi(a)).toBe(0);
+  });
+
+  it("an approval decided after the screen was left starts no cancellation", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian", async (x) => { await beliTempo(x, "INV-LAM-422"); });
+    await u.click(await screen.findByRole("link", { name: "INV-LAM-422" }));
+    await u.click(await screen.findByRole("button", { name: "Batalkan…" }));
+    await u.type(screen.getByLabelText("Alasan batal pembelian"), "salah catat");
+    await u.click(screen.getByRole("button", { name: "Batalkan pembelian" }));
+    const asliPutus = a.putuskanPersetujuan.bind(a);
+    let lepas!: () => void;
+    const tahan = new Promise<void>((r) => { lepas = r; });
+    let diputuskan = false;
+    vi.spyOn(a, "putuskanPersetujuan").mockImplementation(async (m) => { const j = await asliPutus(m); diputuskan = true; await tahan; return j; });
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+    const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
+    await waitFor(() => expect(within(pilih).getAllByRole("option").length).toBeGreaterThan(1));
+    await u.selectOptions(pilih, "uid-pemilik-1");
+    await u.type(within(d).getByLabelText("PIN penyetuju"), "222222");
+    await u.click(within(d).getByRole("button", { name: "Setujui" }));              // the decision is on its way
+    await waitFor(() => expect(diputuskan).toBe(true));
+    await ke(u, "Supplier");                                                          // the screen is left
+    await screen.findByRole("table", { name: "Daftar supplier" });
+    lepas();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(log(a, "batalkan_pembelian")).toHaveLength(0);
+    expect(simpananNiat()).toEqual([]);
+    expect(await utangLaminasi(a)).toBeGreaterThan(0);                                // the purchase stands
+  });
+});
+
+describe("Supplier: one key per save (simpan_supplier)", () => {
+  async function simpanBeku(sampai: boolean) {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/supplier");
+    await screen.findByRole("table", { name: "Daftar supplier" });
+    await u.click(screen.getByRole("button", { name: "Supplier baru" }));
+    await u.type(screen.getByLabelText("Nama supplier"), "PT Contoh Paku");
+    const k = putusAksi(a, "simpan_supplier");
+    k.sampai = sampai;
+    await u.click(screen.getByRole("button", { name: "Simpan supplier" }));
+    expect(await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 })).toBeTruthy();
+    return { u, a, k };
+  }
+  const jumlahNama = async (a: AdapterPalsu) => (await a.daftarSupplier(CV, "", 100, 0)).filter((s) => s.nama === "PT Contoh Paku").length;
+
+  it("lost answers freeze the save: the form and the select are locked; Kirim ulang saves it once under the same key", async () => {
+    const { u, a, k } = await simpanBeku(true);
+    expect(log(a, "simpan_supplier")).toHaveLength(4);
+    expect(nonaktif(screen.getByLabelText("Nama supplier"))).toBe(true);
+    expect(nonaktif(screen.getByRole("button", { name: "Simpan supplier" }))).toBe(true);
+    expect(terkunci()).toBe(true);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText("Supplier PT Contoh Paku disimpan")).toBeTruthy();
+    expect(kunciUnik(a, "simpan_supplier")).toBe(1);
+    expect(await jumlahNama(a)).toBe(1);
+    await waitFor(() => expect(terkunci()).toBe(false));
+  });
+
+  it("leaving the screen and coming back: still frozen with the form as it was; Periksa finds it", async () => {
+    const { u, a } = await simpanBeku(true);
+    await ke(u, "Utang supplier");
+    await waitFor(() => expect(terkunci()).toBe(false));
+    await ke(u, "Supplier");
+    await screen.findByText(/Pengiriman belum pasti/);
+    expect(terkunci()).toBe(true);
+    expect((await screen.findByLabelText("Nama supplier") as HTMLInputElement).value).toBe("PT Contoh Paku");
+    expect(nonaktif(screen.getByLabelText("Nama supplier"))).toBe(true);
+    await u.click(screen.getByRole("button", { name: "Periksa" }));
+    expect(await screen.findByText("Supplier PT Contoh Paku disimpan")).toBeTruthy();
+    expect(log(a, "simpan_supplier")).toHaveLength(4);
+    expect(await jumlahNama(a)).toBe(1);
+  });
+});
+
+describe("Koreksi and Tagihan ongkir: one key per intent", () => {
+  it("Koreksi: the approved correction is frozen when its answers are lost; after leaving and coming back Kirim ulang sends the same key once", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian", async (x) => { await beliTempo(x, "INV-LAM-441"); });
+    await u.click(await screen.findByRole("link", { name: "INV-LAM-441" }));
+    await u.click(await screen.findByRole("button", { name: "Koreksi" }));
+    await screen.findByRole("button", { name: /^Simpan koreksi/ });
+    const q = await screen.findByLabelText("Qty baris 1");
+    await u.clear(q);
+    await u.type(q, "4");
+    await u.type(screen.getByLabelText("Alasan koreksi"), "qty salah");
+    const k = putusAksi(a, "koreksi_pembelian");
+    k.sampai = false;
+    await u.click(screen.getByRole("button", { name: /^Simpan koreksi/ }));
+    await setujuiPemilik(u);
+    await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 });
+    expect(terkunci()).toBe(true);
+    expect(nonaktif(screen.getByLabelText("Qty baris 1"))).toBe(true);
+    expect(nonaktif(screen.getByLabelText("Alasan koreksi"))).toBe(true);
+    const kunci = (JSON.parse(sessionStorage.getItem(simpananNiat()[0]!)!) as { kunci: string }).kunci;
+    await ke(u, "Supplier");
+    await waitFor(() => expect(terkunci()).toBe(false));
+    await ke(u, "Pembelian");
+    await u.click(await screen.findByRole("link", { name: "INV-LAM-441" }));
+    await u.click(await screen.findByRole("button", { name: "Koreksi" }));
+    await screen.findByText(/Pengiriman belum pasti/);
+    expect(terkunci()).toBe(true);
+    expect((screen.getByLabelText("Qty baris 1") as HTMLInputElement).value).toBe("4");
+    expect((screen.getByLabelText("Alasan koreksi") as HTMLInputElement).value).toBe("qty salah");
+    expect(nonaktif(screen.getByLabelText("Qty baris 1"))).toBe(true);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText(/Pembelian INV-LAM-441 disimpan/)).toBeTruthy();
+    const kirim = log(a, "koreksi_pembelian");
+    expect(kirim.every((x) => x.kunci === kunci)).toBe(true);
+    expect(kirim.at(-1)!.muatan.persetujuan_id).toBeTruthy();
+    expect((await a.daftarPembelian(CV, "2026-01-01", "2026-12-31", 100, 0)).filter((t) => t.nomor === "INV-LAM-441" && !t.dibalik)).toHaveLength(1);
+    expect(simpananNiat()).toEqual([]);
+  });
+
+  it("Tagihan ongkir: lost answers freeze the bill and lock the form; after leaving and coming back Kirim ulang records it once", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/ongkir", async (x) => { await beliTempo(x, "INV-LAM-451"); });
+    const eks = await screen.findByRole("combobox", { name: "Ekspedisi" });
+    await waitFor(() => expect(within(eks).getAllByRole("option").length).toBeGreaterThan(1));
+    await u.selectOptions(eks, "CV Contoh Ekspedisi");
+    await u.type(screen.getByLabelText("Nomor tagihan"), "ONG-451");
+    tanggal("Tanggal tagihan", "2026-12-06");
+    await u.type(screen.getByLabelText("Jumlah tagihan"), "50000");
+    await u.click(await screen.findByRole("checkbox", { name: "Angkut INV-LAM-451" }));
+    const k = putusAksi(a, "simpan_pembagian_ongkir");
+    k.sampai = false;
+    await u.click(screen.getByRole("button", { name: "Simpan tagihan ongkir" }));
+    await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 });
+    expect(terkunci()).toBe(true);
+    expect(nonaktif(screen.getByLabelText("Nomor tagihan"))).toBe(true);
+    expect(nonaktif(screen.getByRole("checkbox", { name: "Angkut INV-LAM-451" }))).toBe(true);
+    expect(nonaktif(screen.getByRole("button", { name: "Simpan tagihan ongkir" }))).toBe(true);
+    await ke(u, "Supplier");
+    await waitFor(() => expect(terkunci()).toBe(false));
+    await ke(u, "Pembelian");
+    await u.click(await screen.findByRole("button", { name: "Tagihan ongkir baru" }));
+    await screen.findByText(/Pengiriman belum pasti/);
+    expect(terkunci()).toBe(true);
+    expect((screen.getByLabelText("Nomor tagihan") as HTMLInputElement).value).toBe("ONG-451");
+    expect(nonaktif(screen.getByLabelText("Nomor tagihan"))).toBe(true);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText(/Tagihan ongkir ONG-451 disimpan: Rp 50\.000/)).toBeTruthy();
+    expect(kunciUnik(a, "simpan_pembagian_ongkir")).toBe(1);
+    expect((await a.daftarPembelian(CV, "2026-01-01", "2026-12-31", 100, 0)).filter((t) => t.nomor === "ONG-451")).toHaveLength(1);
+    await waitFor(() => expect(terkunci()).toBe(false));
   });
 });
