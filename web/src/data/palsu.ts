@@ -669,6 +669,11 @@ export class AdapterPalsu implements Adapter {
         kedaluwarsaPada: new Date(m.kedaluwarsa).toISOString(), dibuatPada: m.dibuat, rujukanId: m.rujukanId,
       }));
   }
+  async namaAnggota(toko: string) {
+    this.jaringan();
+    if (this.anggota(toko) !== "pemilik") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
+    return this.pengguna.filter((u) => u.peran[toko]).map((u) => ({ uid: u.uid, nama: u.nama }));
+  }
   async penyetuju(toko: string) {
     this.jaringan();
     this.anggota(toko);

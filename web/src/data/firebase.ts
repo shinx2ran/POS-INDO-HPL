@@ -476,6 +476,11 @@ export class AdapterFirebase implements Adapter {
   async laporanOpnameNilai(toko: string, f: FilterOpnameBaris, batas: number, lewati: number) {
     return ambilDaftar(await this.baca("LaporanOpnameNilai", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vLaporanOpnameNilais").map(peta.opnameNilai);
   }
+  async namaAnggota(toko: string): Promise<{ uid: string; nama: string }[]> {
+    return ambilDaftar(await this.baca("NamaAnggota", { toko }), "keanggotaanTokos")
+      .map((r) => ({ uid: String((r.pengguna as R | undefined)?.uid ?? ""), nama: String((r.pengguna as R | undefined)?.nama ?? "") }))
+      .filter((x) => x.uid);
+  }
   /** [Builder decision] `PenyetujuToko($toko)` (operasional, baca.gql): the active kasir_senior and pemilik
    *  of the store with their names, so the PIN dialog can name the approver. Not in 8.2. */
   async penyetuju(toko: string): Promise<Penyetuju[]> {

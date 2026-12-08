@@ -78,13 +78,13 @@ export function RiwayatPerubahan() {
     setAdaLagi(h.nilai.length >= HALAMAN_AUDIT);
   };
 
-  // User names: the approvers read (owner and kasir_senior of the store) and the signed-in user; other uids show as they are.
+  // User names: the store's members (owner-only read NamaAnggota) and the signed-in user; any other uid shows as it is.
   useEffect(() => {
     if (!toko) return;
     let batal = false;
     void (async () => {
       const peta: Record<string, string> = {};
-      try { for (const p of await adapter.penyetuju(toko)) if (p.nama) peta[p.uid] = p.nama; } catch { /* names are a nicety: the uid is shown instead */ }
+      try { for (const p of await adapter.namaAnggota(toko)) if (p.nama) peta[p.uid] = p.nama; } catch { /* names are a nicety: the uid is shown instead */ }
       if (saya?.nama) peta[saya.uid] = saya.nama;
       if (!batal) setNama(peta);
     })();

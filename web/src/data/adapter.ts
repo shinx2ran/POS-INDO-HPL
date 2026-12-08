@@ -137,6 +137,8 @@ export interface Adapter {
   antrianCetak(toko: string): Promise<AntrianCetak[]>;
   persetujuanMenunggu(toko: string): Promise<Persetujuan[]>;
   penyetuju(toko: string): Promise<Penyetuju[]>;
+  /** NamaAnggota (class pemilik): uid and name of every member of the store, active or not, for the audit log. */
+  namaAnggota(toko: string): Promise<{ uid: string; nama: string }[]>;
   daftarGalat(toko: string, dari: string, sampai: string): Promise<Galat[]>;
   /** LogAudit (class pemilik): audit rows of the store and of no store, newest first, filtered to these tables. */
   logAudit(toko: string, dari: string, sampai: string, tabel: string[], batas: number, lewati: number): Promise<BarisAudit[]>;

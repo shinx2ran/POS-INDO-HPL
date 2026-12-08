@@ -355,6 +355,21 @@ query NotaDitahan($toko: UUID!)
   }
 }
 
+# pemilik. The names of the store's members, active or not, so the audit log ("Riwayat perubahan") can show who
+# acted by name. [rev 3.15, decision 285] It selects uid, nama and peran only: no PIN, hash or contact field.
+query NamaAnggota($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  keanggotaanTokos(where: { tokoId: { eq: $toko } }, orderBy: [{ peran: ASC }], limit: 500) {
+    peran
+    pengguna { uid nama }
+  }
+}
+
 # operasional. The approvers of the store for the PIN dialog at the till (7.4 cara 'pin_di_kasir'): the active
 # kasir_senior and pemilik memberships with the user's name. [Builder decision] The spec names no read for this;
 # it selects no PIN, hash or contact field, only uid, nama and peran.

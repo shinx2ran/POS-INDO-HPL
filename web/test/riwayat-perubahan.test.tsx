@@ -76,7 +76,8 @@ describe("Riwayat perubahan", () => {
     // time in WIB with seconds, the owner's name (known from the approvers read), the uid of a cashier
     expect(b[2]!.textContent).toContain("07 Des 2026 09:00:00");
     await waitFor(async () => expect((await barisData())[2]!.textContent).toContain("Pemilik Contoh"));
-    expect(b[0]!.textContent).toContain(KASIR);
+    expect(b[0]!.textContent).toContain("Sari Kasir");          // a plain cashier is named too (NamaAnggota), not shown as an account id
+    expect(b[0]!.textContent).not.toContain(KASIR);
     // only the changed fields, technical ones hidden, booleans as ya/tidak, null as "-"
     expect(b[2]!.textContent).toContain("Nama: Lem Kuning → Lem Kuning Super");
     expect(b[2]!.textContent).toContain("Stok minimum: 5 → 8");
