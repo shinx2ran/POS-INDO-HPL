@@ -27,7 +27,7 @@
 //                                     Laporan Stok Aktual: the sales after each item's count time are taken out
 //            --tanggal-hitung <YYYY-MM-DD>   with --hitung and --penjualan: the count day; each row's time is its Jam
 //   piutang_awal: --muat-juga <file>  rows of customers who already have Piutang awal, confirmed as separate debts
-//                 --hari-jual-pertama <date>  due date of a row without one (default CV 2027-01-03, TOKO2 2027-02-01)
+//                 --hari-jual-pertama <date>  due date of a row without one (default 2027-01-03 for both stores: they start together, owner decision 8 Dec)
 //   connection (as terapkan-sql): --url <pg url> [--peran <role>] [--lingkungan lokal|latihan]
 //            --cloud --lingkungan latihan|produksi [--instance ...] [--pengguna ...]
 //

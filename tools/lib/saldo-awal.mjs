@@ -21,7 +21,7 @@ export const LEMBAR_PIUTANG = "Piutang awal";
  *  units), and [rev 3.11] (decision 253) the optional "Jam" (the time written on the paper sheet), read only with
  *  the count-day sales; other columns (name) are not read. Several sheets of one item are summed. */
 export const AWALAN_LEMBAR_HITUNG = "hitung";
-export const HARI_JUAL_PERTAMA = { CV: "2027-01-03", TOKO2: "2027-02-01" };
+export const HARI_JUAL_PERTAMA = { CV: "2027-01-03", TOKO2: "2027-01-03" };
 /** The label of a store in column C of sheet Piutang awal (decision 32). */
 export const LABEL_TOKO = { CV: "CV", TOKO2: "Toko kedua" };
 /** 2026 debts of Toko kedua are loaded in neither store (templates notes; spec 4.5). */
