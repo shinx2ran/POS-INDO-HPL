@@ -258,13 +258,16 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
 
   /** Keep an ok answer that landed after the screen was left as a finished result (decision 281), but only while the copy
    *  under this name is still this intent's (a newer intent keeps its own). Whether it could be kept. */
-  const simpanSelesai = useCallback((nama: string, n: Niat, jawaban: Jawaban): boolean => {
+  const simpanSelesai = useCallback((nama: string, n: Niat, jawaban: Jawaban, hanyaBeku = false): boolean => {
     const k = kunciSimpan(nama);
     if (!k) return false;
     try {
       let ada: Simpanan | null = null;
       try { ada = JSON.parse(sessionStorage.getItem(k) ?? "null") as Simpanan | null; } catch { /* unreadable: replaced */ }
       if (ada !== null && ada.kunci !== n.kunci) return false;
+      // `hanyaBeku` (a late Periksa): only while this key's frozen copy still waits; a reopened screen that settled it
+      // meanwhile removed it, and writing it back would show (print) the result a second time
+      if (hanyaBeku && (ada === null || ada.selesai)) return false;
       const x: Simpanan = { toko: n.toko, kunci: n.kunci, tampil: n.tampil, selesai: true, jawaban };
       sessionStorage.setItem(k, JSON.stringify(x));
       return true;
@@ -342,7 +345,7 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     // (the intent's frozen copy is replaced by it); the left caller gets "sibuk", which every caller ignores
     if (j && j !== "sibuk" && !terpasang.current) {
       n.tidakPasti = false;
-      if (simpan) simpanSelesai(nama, n, j);
+      if (simpan) simpanSelesai(nama, n, j, true);
       sinkron();
       return "sibuk";
     }
