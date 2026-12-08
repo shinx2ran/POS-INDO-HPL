@@ -6,6 +6,8 @@ import { type KolomXlsx, type LembarXlsx, type SelTulis, tulisXlsx } from "./xls
 export const HALAMAN_LAPORAN = 1000;
 /** More rows than this stop the read: the screen asks for a narrower period instead of showing a partial table. */
 export const BATAS_BARIS_LAPORAN = 20_000;
+/** The table on the screen shows this many rows; totals, Excel and print use all of them. */
+export const BATAS_TAMPIL_LAPORAN = 1000;
 export const PESAN_TERLALU_BANYAK = "Lebih dari 20.000 baris; persempit tanggal.";
 
 export interface HasilMuat<T> {

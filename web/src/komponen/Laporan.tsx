@@ -2,8 +2,9 @@
 // query (up to 20.000 rows), the table, the totals under it, "Unduh Excel" and "Cetak" (A4). The next reports
 // (pembelian, PPN masukan, pengeluaran, opname) reuse it with their own columns and filters.
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { BATAS_BARIS_LAPORAN, bukuXlsx, type KolomLap, mulaiCetakLaporan, muatSemua, namaBerkas, PESAN_TERLALU_BANYAK, type RingkasanLap, selesaiCetakLaporan, unduhBerkas } from "../data/laporan.ts";
-import { qtyTampil, rupiahBesar, tanggalTampil, waktuTampil } from "../data/waktu.ts";
+import { flushSync } from "react-dom";
+import { BATAS_BARIS_LAPORAN, BATAS_TAMPIL_LAPORAN, bukuXlsx, type KolomLap, mulaiCetakLaporan, muatSemua, namaBerkas, PESAN_TERLALU_BANYAK, type RingkasanLap, selesaiCetakLaporan, unduhBerkas } from "../data/laporan.ts";
+import { angka, qtyTampil, rupiahBesar, tanggalTampil, waktuTampil } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
 import { useBaca } from "./kirim.ts";
 import { PesanInfo, Tombol } from "./umum.tsx";
@@ -72,6 +73,8 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
   const [memuat, setMemuat] = useState(false);
   const [pesan, setPesan] = useState<string | null>(null);
   const [dicetak, setDicetak] = useState("");
+  // The screen shows the first rows only (a table of 20.000 rows is slow on the till PC); a print shows them all.
+  const [semuaBaris, setSemuaBaris] = useState(false);
   const toko = tokoAktif?.toko ?? null;
 
   const muat = useCallback(async () => {
@@ -85,10 +88,11 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
 
   // Ctrl+P on the page prints the report too: the same switch as the Cetak button, undone after the print.
   useEffect(() => {
-    const sebelum = () => { setDicetak(waktuTampil(new Date().toISOString())); mulaiCetakLaporan(p.arah); };
+    const sebelum = () => { flushSync(() => { setDicetak(waktuTampil(new Date().toISOString())); setSemuaBaris(true); }); mulaiCetakLaporan(p.arah); };
+    const sesudah = () => { selesaiCetakLaporan(); setSemuaBaris(false); };
     window.addEventListener("beforeprint", sebelum);
-    window.addEventListener("afterprint", selesaiCetakLaporan);
-    return () => { window.removeEventListener("beforeprint", sebelum); window.removeEventListener("afterprint", selesaiCetakLaporan); selesaiCetakLaporan(); };
+    window.addEventListener("afterprint", sesudah);
+    return () => { window.removeEventListener("beforeprint", sebelum); window.removeEventListener("afterprint", sesudah); selesaiCetakLaporan(); };
   }, [p.arah]);
 
   if (!toko) return null;
@@ -103,10 +107,10 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
     }
   };
   const cetak = () => {
-    setDicetak(waktuTampil(new Date().toISOString()));
+    // every row and the header text are in the page before the print dialog freezes it
+    flushSync(() => { setDicetak(waktuTampil(new Date().toISOString())); setSemuaBaris(true); });
     mulaiCetakLaporan(p.arah);
-    // let the header text render before the print dialog freezes the page
-    setTimeout(() => { window.print(); selesaiCetakLaporan(); }, 50);
+    setTimeout(() => { window.print(); selesaiCetakLaporan(); setSemuaBaris(false); }, 50);
   };
 
   return (
@@ -129,7 +133,7 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
             <div>{hasil.periode}</div>
             <div>Dicetak: {dicetak}</div>
           </div>
-          <div className="mb-1 text-xs text-slate-500 jangan-cetak">{hasil.baris.length} baris (maksimum {BATAS_BARIS_LAPORAN.toLocaleString("id-ID")})</div>
+          <div className="mb-1 text-xs text-slate-500 jangan-cetak">{angka(hasil.baris.length)} baris (maksimum {angka(BATAS_BARIS_LAPORAN)})</div>
           <div className="overflow-x-auto">
             <table className="tabel-laporan w-full bg-white text-xs" aria-label={hasil.judul}>
               <thead>
@@ -138,7 +142,7 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
                 </tr>
               </thead>
               <tbody>
-                {hasil.baris.map((r, i) => (
+                {(semuaBaris ? hasil.baris : hasil.baris.slice(0, BATAS_TAMPIL_LAPORAN)).map((r, i) => (
                   <tr key={i} className="border-b">
                     {p.kolom.map((k) => <td key={k.judul} className={`px-1 ${k.jenis === "rupiah" || k.jenis === "qty" ? "text-right" : ""}`}>{teksSel(k, r)}</td>)}
                   </tr>
@@ -146,6 +150,11 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
               </tbody>
             </table>
           </div>
+          {!semuaBaris && hasil.baris.length > BATAS_TAMPIL_LAPORAN ? (
+            <p className="jangan-cetak mt-1 text-xs text-slate-600" data-testid="catatan-tampil">
+              Menampilkan {angka(BATAS_TAMPIL_LAPORAN)} dari {angka(hasil.baris.length)} baris. Semua baris ada di Excel dan cetakan.
+            </p>
+          ) : null}
           {!hasil.baris.length ? <p className="p-4 text-center text-slate-400">{p.kosong ?? "Tidak ada data"}</p> : null}
           {ringkas.length ? (
             <dl aria-label={`Total ${hasil.judul}`} className="ringkasan-laporan mt-3 max-w-xl text-sm">

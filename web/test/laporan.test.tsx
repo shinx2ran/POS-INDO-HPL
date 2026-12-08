@@ -312,3 +312,31 @@ describe("Paging and the cap", () => {
     expect((screen.getByRole("button", { name: "Cetak" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+describe("Rows on the screen", () => {
+  it("shows the first 1.000 rows with the note; totals, Excel and print still use all rows", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/laporan/penjualan");
+    const nota = await jualLem(a);
+    const baris = (await a.laporanPenjualan(CV, { dari: HARI, sampai: HARI }, 10, 0))[0]!;
+    a.laporanPenjualan = async (_t, _f, batas, lewati) => Array.from({ length: Math.max(0, Math.min(batas, 1500 - lewati)) }, () => baris);
+    let blob: Blob | null = null;
+    URL.createObjectURL = vi.fn((b: Blob) => { blob = b; return "blob:uji"; });
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const dalamCetak: number[] = [];
+    window.print = vi.fn(() => { dalamCetak.push(document.querySelectorAll("table[aria-label='Laporan penjualan'] tbody tr").length); });
+    await u.click(await screen.findByRole("button", { name: "Muat" }));
+    const tabel = await screen.findByRole("table", { name: "Laporan penjualan" });
+    expect(within(tabel).getAllByRole("row").length).toBe(1 + 1000);
+    expect(screen.getByTestId("catatan-tampil").textContent).toBe("Menampilkan 1.000 dari 1.500 baris. Semua baris ada di Excel dan cetakan.");
+    expect(screen.getByTestId("total-Jumlah penjualan").textContent).toBe(rupiahBesar(BigInt(nota.total) * 1500n));
+    await u.click(screen.getByRole("button", { name: "Unduh Excel" }));
+    expect((await bacaLembar(await bacaBlob(blob!), "Penjualan")).length).toBe(1501);
+    await u.click(screen.getByRole("button", { name: "Cetak" }));
+    await waitFor(() => expect(window.print).toHaveBeenCalledTimes(1));
+    expect(dalamCetak).toEqual([1500]);
+    await waitFor(() => expect(within(screen.getByRole("table", { name: "Laporan penjualan" })).getAllByRole("row").length).toBe(1001));
+    expect(screen.getByTestId("catatan-tampil")).toBeTruthy();
+  });
+});
