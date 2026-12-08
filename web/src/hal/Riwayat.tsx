@@ -50,6 +50,13 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
     else setPesan("Tidak ada koneksi");
   };
 
+  /** Display-only: the surat jalan of this nota's current lines (a Koreksi replacement is the current nota). */
+  const suratJalan = () => {
+    if (!nota) return;
+    aturCetakan({ jenis: "nota", nota, salinan: 1, kembaliKe: "/riwayat" });
+    navigate("/surat-jalan");
+  };
+
   const batalkan = async (persetujuanId: string) => {
     if (!nota) return;
     setMinta(false);
@@ -82,6 +89,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
         <div className="flex gap-2">
           <Tombol varian="kedua" onClick={tutup}>Tutup</Tombol>
           <Tombol disabled={!nota} onClick={cetakUlang}>Cetak ulang</Tombol>
+          {baris.status === "aktif" ? <Tombol varian="kedua" disabled={!nota} onClick={suratJalan}>Surat jalan</Tombol> : null}
         </div>
         {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
         <PesanTolak jawaban={tolak} />

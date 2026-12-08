@@ -44,6 +44,7 @@ export function Cetak() {
         {cetakan.jenis === "nota" ? <span className="font-semibold" data-testid="nomor-nota">{cetakan.lain ? `${cetakan.nota.toko.nama_nota}: ` : ""}{cetakan.nota.nomor}</span> : null}
         {cetakan.jenis === "nota" && cetakan.lain ? <span className="font-semibold" data-testid="nomor-nota-2">{cetakan.lain.nota.toko.nama_nota}: {cetakan.lain.nota.nomor}</span> : null}
         <Tombol onClick={() => void Promise.all([fontMerekSiap(merek), fontMerekSiap(merekLain)]).then(() => window.print())}>Cetak</Tombol>
+        {cetakan.jenis === "nota" ? <Tombol varian="kedua" onClick={() => navigate("/surat-jalan")}>Surat jalan</Tombol> : null}
         <Tombol varian="kedua" autoFocus onClick={() => navigate(cetakan.kembaliKe)}>Kembali</Tombol>
         <label className="text-sm">Salinan <span>{n}</span>{cetakan.jenis === "nota" && cetakan.lain ? <> dan <span>{Math.max(1, Math.min(5, cetakan.lain.salinan))}</span></> : null}</label>
       </div>

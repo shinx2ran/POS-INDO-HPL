@@ -9,6 +9,8 @@ import { type NotaBaca, type NotaLengkap as NotaKontrak, notaDariBaris, notaUntu
 import type { NotaLengkap } from "./jenis.ts";
 export type { KwitansiCetak, NotaCetak } from "@pos/kontrak";
 export { kwitansiDariBaca, kwitansiUntukCetak } from "@pos/kontrak";
+export type { NotaLengkap as NotaLengkapKontrak } from "@pos/kontrak";
+export { alamatKirimAwal, suratJalanLembar, suratJalanUntukCetak, suratJalanUntukNota, type SuratJalanCetak, type UkuranSuratJalan } from "@pos/kontrak";
 
 type R = Record<string, unknown>;
 /** A NotaLengkap selection of a read (camelCase, 8.2) -> the 5.4 object. Delegates to kontrak's

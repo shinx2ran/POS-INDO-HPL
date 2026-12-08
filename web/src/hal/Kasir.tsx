@@ -495,12 +495,18 @@ export function Kasir() {
       ket: `Koreksi ${koreksi.nota.nomor}: ${rupiah(koreksi.nota.total)} menjadi ${rupiah(h.total)}` });
   };
 
-  /** A nota with nothing to pay cannot be saved (a payment is at least Rp 1), so no approval is asked for it either: the reason is said here. */
-  const pesanNol = (total: number, nama: string | null): string | null =>
-    total > 0 ? null : `Total nota${nama ? ` ${nama}` : ""} ${rupiah(0)}: diskon tidak boleh sama dengan jumlah belanja`;
-  /** Opens an approval dialog for a cart or part whose total is `total`; a total of 0 says why it cannot be saved instead. */
-  const mintaSetuju = (d: Dialog, total: number, nama: string | null) => {
-    const nol = pesanNol(total, nama);
+  /**
+   * A nota with nothing to pay cannot be saved (a payment is at least Rp 1), so no approval is asked for it either: the reason is said
+   * here. A discount equal to the subtotal and items priced 0 each get their own words; any other fault keeps its own message.
+   */
+  const pesanNol = (x: { total: number; subtotal: number; galat: string | null }, nama: string | null): string | null => {
+    if (x.total > 0) return null;
+    if (x.galat && x.galat !== "TOTAL_TIDAK_VALID") return `${nama ? `${nama}: ` : ""}${PESAN_KODE[x.galat as keyof typeof PESAN_KODE] ?? x.galat}`;
+    return `Total nota${nama ? ` ${nama}` : ""} ${rupiah(0)}: ${x.subtotal > 0 ? "diskon tidak boleh sama dengan jumlah belanja" : "harga barang masih nol"}`;
+  };
+  /** Opens an approval dialog for a cart or part computed as `x`; a total of 0 says why it cannot be saved instead. */
+  const mintaSetuju = (d: Dialog, x: { total: number; subtotal: number; galat: string | null }, nama: string | null) => {
+    const nol = pesanNol(x, nama);
     if (nol) setInfo(nol);
     else setDialog(d);
   };
@@ -527,7 +533,7 @@ export function Kasir() {
     if (galatBaris.some(Boolean)) return setInfo("Perbaiki qty yang ditandai merah");
     if (cartDuaToko) return simpanDua();
     // a total of 0 (the discount equals the subtotal) is the arithmetic's TOTAL_TIDAK_VALID: it is said with its reason
-    const nol = !h.galat || h.galat === "TOTAL_TIDAK_VALID" ? pesanNol(h.total, null) : null;
+    const nol = !h.galat || h.galat === "TOTAL_TIDAK_VALID" ? pesanNol(h, null) : null;
     if (nol) return setInfo(nol);
     if (h.galat) return setInfo(PESAN_KODE[h.galat] ?? h.galat);
     if (koreksi) return simpanKoreksi();
@@ -613,7 +619,7 @@ export function Kasir() {
         setCobaPelLain((c) => c + 1);   // a failed read is tried again at once
         return setInfo(`Memuat ulang pelanggan ${k.pelanggan.nama} untuk ${nama}. Tekan Simpan sekali lagi.`);
       }
-      const nol = !p.h.galat || p.h.galat === "TOTAL_TIDAK_VALID" ? pesanNol(p.h.total, nama) : null;
+      const nol = !p.h.galat || p.h.galat === "TOTAL_TIDAK_VALID" ? pesanNol(p.h, nama) : null;
       if (nol) return setInfo(nol);
       if (p.h.galat) return setInfo(`${nama}: ${PESAN_KODE[p.h.galat] ?? p.h.galat}`);
     }
@@ -958,7 +964,7 @@ export function Kasir() {
             <Tombol varian={kertas ? "utama" : "kedua"} className="px-2 py-1" aria-pressed={!!kertas} disabled={kunciBatal || (cartDuaToko && !kertas)} title={cartDuaToko ? CATATAN_DUA_TOKO : undefined}
               onClick={() => { if (kertas) matikanKertas(); else { setKertas({ nomor: "", tanggal: "" }); setTolak(null); setInfo(null); } }}>Nota kertas</Tombol>
           ) : null}
-          {perlu?.tingkat ? <Tombol varian="kedua" className="px-2 py-1" onClick={() => mintaSetuju({ jenis: "tingkat_murah", rincian: { total_tampil: h.total, tingkat_harga: k.tingkat }, ket: `Tingkat ${k.tingkat} lebih murah dari tingkat pelanggan` }, h.total, null)}>Tingkat: perlu persetujuan</Tombol> : null}
+          {perlu?.tingkat ? <Tombol varian="kedua" className="px-2 py-1" onClick={() => mintaSetuju({ jenis: "tingkat_murah", rincian: { total_tampil: h.total, tingkat_harga: k.tingkat }, ket: `Tingkat ${k.tingkat} lebih murah dari tingkat pelanggan` }, h, null)}>Tingkat: perlu persetujuan</Tombol> : null}
         </div>
         {cartDuaToko ? (
           <div className="rounded border border-blue-300 bg-blue-50 px-2 py-1 text-xs text-blue-900" data-testid="catatan-dua-toko">
@@ -984,7 +990,7 @@ export function Kasir() {
                       {berubah.has(i) ? <div className="text-xs text-amber-700">harga berubah</div> : null}
                       {kertas && hargaTetap?.[b.satuanJualId] !== undefined && !b.hargaManual ? <div className="text-xs text-amber-800" data-testid="harga-tanggal-kertas">harga tanggal {tanggalTampil(kertas.tanggal)}</div> : null}
                       {b.hargaManual && !b.hargaManual.persetujuanId && !cartDuaToko ? (
-                        <button type="button" className="text-xs text-blue-700 underline" onClick={() => mintaSetuju({ jenis: "harga_manual", baris: i, rincian: { total_tampil: h.total, baris: i + 1, barang_id: b.barangId, satuan_jual_id: b.satuanJualId, harga: b.hargaManual!.harga }, ket: `Harga manual ${rupiah(b.hargaManual!.harga)}` }, h.total, null)}>Harga manual: perlu persetujuan</button>
+                        <button type="button" className="text-xs text-blue-700 underline" onClick={() => mintaSetuju({ jenis: "harga_manual", baris: i, rincian: { total_tampil: h.total, baris: i + 1, barang_id: b.barangId, satuan_jual_id: b.satuanJualId, harga: b.hargaManual!.harga }, ket: `Harga manual ${rupiah(b.hargaManual!.harga)}` }, h, null)}>Harga manual: perlu persetujuan</button>
                       ) : null}
                     </td>
                     <td>
@@ -1026,13 +1032,13 @@ export function Kasir() {
         <div className="grid grid-cols-2 gap-2 border-t pt-2">
           <div className="flex flex-col gap-1">
             <InputUang id="diskon" label="Diskon nota" disabled={cartDuaToko && k.diskon === 0} nilai={k.diskon} ubah={(n) => ubahK((x) => ({ ...x, diskon: n, persetujuanDiskonId: null }))} />
-            {perlu?.diskon ? <Tombol varian="kedua" className="px-2 py-1 text-xs" onClick={() => mintaSetuju({ jenis: "diskon", rincian: { total_tampil: h.total, jumlah: k.diskon, subtotal: h.subtotal }, ket: `Diskon ${rupiah(k.diskon)} dari ${rupiah(h.subtotal)}` }, h.total, null)}>Diskon: perlu persetujuan</Tombol> : null}
+            {perlu?.diskon ? <Tombol varian="kedua" className="px-2 py-1 text-xs" onClick={() => mintaSetuju({ jenis: "diskon", rincian: { total_tampil: h.total, jumlah: k.diskon, subtotal: h.subtotal }, ket: `Diskon ${rupiah(k.diskon)} dari ${rupiah(h.subtotal)}` }, h, null)}>Diskon: perlu persetujuan</Tombol> : null}
             {k.persetujuanDiskonId ? <span className="text-xs text-green-700">Diskon disetujui</span> : null}
           </div>
           <div className="flex flex-col gap-1">
             <InputUang id="ongkir" label="Ongkos kirim" disabled={cartDuaToko && k.ongkir === 0} nilai={k.ongkir} ubah={(n) => ubahK((x) => ({ ...x, ongkir: n, persetujuanOngkirId: null }))} />
             {anggotaCart && anggotaCart.toko.ongkirCepat > 0 ? <Tombol varian="kedua" className="px-2 py-1 text-xs" disabled={cartDuaToko} onClick={() => ubahK((x) => ({ ...x, ongkir: anggotaCart.toko.ongkirCepat, persetujuanOngkirId: null }))}>Ongkir {angka(anggotaCart.toko.ongkirCepat)}</Tombol> : null}
-            {perlu?.ongkir ? <Tombol varian="kedua" className="px-2 py-1 text-xs" onClick={() => mintaSetuju({ jenis: "ongkir", rincian: { total_tampil: h.total, ongkir: k.ongkir }, ket: `Ongkir ${rupiah(k.ongkir)}` }, h.total, null)}>Ongkir: perlu persetujuan</Tombol> : null}
+            {perlu?.ongkir ? <Tombol varian="kedua" className="px-2 py-1 text-xs" onClick={() => mintaSetuju({ jenis: "ongkir", rincian: { total_tampil: h.total, ongkir: k.ongkir }, ket: `Ongkir ${rupiah(k.ongkir)}` }, h, null)}>Ongkir: perlu persetujuan</Tombol> : null}
           </div>
         </div>
         ) : null}
@@ -1051,14 +1057,14 @@ export function Kasir() {
                     <div className="flex flex-col gap-1">
                       <InputUang id={`diskon-${p.tokoId}`} label={`Diskon nota ${nama}`} nilai={b.diskon} ubah={(n) => ubahBagian(p.tokoId, { diskon: n, persetujuanDiskonId: null })} />
                       {r?.diskon ? <Tombol varian="kedua" className="px-2 py-1 text-xs" aria-label={`Diskon ${nama}: perlu persetujuan`} onClick={() => mintaSetuju({ jenis: "diskon", tokoId: p.tokoId,
-                        rincian: { total_tampil: p.h.total, jumlah: b.diskon, subtotal: p.h.subtotal }, ket: `${nama}: diskon ${rupiah(b.diskon)} dari ${rupiah(p.h.subtotal)}` }, p.h.total, nama)}>Diskon: perlu persetujuan</Tombol> : null}
+                        rincian: { total_tampil: p.h.total, jumlah: b.diskon, subtotal: p.h.subtotal }, ket: `${nama}: diskon ${rupiah(b.diskon)} dari ${rupiah(p.h.subtotal)}` }, p.h, nama)}>Diskon: perlu persetujuan</Tombol> : null}
                       {b.persetujuanDiskonId && b.diskon > 0 ? <span className="text-xs text-green-700">Diskon {nama} disetujui</span> : null}
                     </div>
                     <div className="flex flex-col gap-1">
                       <InputUang id={`ongkir-${p.tokoId}`} label={`Ongkos kirim ${nama}`} nilai={b.ongkir} ubah={(n) => ubahBagian(p.tokoId, { ongkir: n, persetujuanOngkirId: null })} />
                       {a && a.toko.ongkirCepat > 0 ? <Tombol varian="kedua" className="px-2 py-1 text-xs" aria-label={`Ongkir cepat ${nama}`} onClick={() => ubahBagian(p.tokoId, { ongkir: a.toko.ongkirCepat, persetujuanOngkirId: null })}>Ongkir {angka(a.toko.ongkirCepat)}</Tombol> : null}
                       {r?.ongkir ? <Tombol varian="kedua" className="px-2 py-1 text-xs" aria-label={`Ongkir ${nama}: perlu persetujuan`} onClick={() => mintaSetuju({ jenis: "ongkir", tokoId: p.tokoId,
-                        rincian: { total_tampil: p.h.total, ongkir: b.ongkir }, ket: `${nama}: ongkir ${rupiah(b.ongkir)}` }, p.h.total, nama)}>Ongkir: perlu persetujuan</Tombol> : null}
+                        rincian: { total_tampil: p.h.total, ongkir: b.ongkir }, ket: `${nama}: ongkir ${rupiah(b.ongkir)}` }, p.h, nama)}>Ongkir: perlu persetujuan</Tombol> : null}
                       {b.persetujuanOngkirId && b.ongkir > 0 ? <span className="text-xs text-green-700">Ongkir {nama} disetujui</span> : null}
                     </div>
                   </div>
@@ -1109,7 +1115,7 @@ export function Kasir() {
                     r.tempo === "TEMPO_PERLU_PELANGGAN" ? <span className="text-sm text-red-600">{PESAN_KODE.TEMPO_PERLU_PELANGGAN}</span>
                       : <Tombol varian="kedua" aria-label={`Tempo ${nama}: perlu persetujuan`} onClick={() => mintaSetuju({ jenis: "tempo_lewat", tokoId: p.tokoId,
                         rincian: { total_tampil: p.h.total, pelanggan_id: p.sub.pelanggan?.pelangganId, saldo: p.sub.pelanggan?.saldoTempo, limit: p.sub.pelanggan?.limitTempo },
-                        ket: `${nama}: ${PESAN_KODE[r.tempo!] ?? String(r.tempo)}` }, p.h.total, nama)}>Tempo: perlu persetujuan</Tombol>
+                        ket: `${nama}: ${PESAN_KODE[r.tempo!] ?? String(r.tempo)}` }, p.h, nama)}>Tempo: perlu persetujuan</Tombol>
                   ) : null}
                 </div>
               );
@@ -1145,7 +1151,7 @@ export function Kasir() {
           ) : null}
           {k.metode === "tempo" && (!koreksi || arah === "tambah") && perlu?.tempo ? (
             perlu.tempo === "TEMPO_PERLU_PELANGGAN" ? <span className="text-sm text-red-600">{PESAN_KODE.TEMPO_PERLU_PELANGGAN}</span>
-              : <Tombol varian="kedua" onClick={() => mintaSetuju({ jenis: "tempo_lewat", rincian: { total_tampil: h.total, pelanggan_id: k.pelanggan?.pelangganId, saldo: k.pelanggan?.saldoTempo, limit: k.pelanggan?.limitTempo }, ket: PESAN_KODE[perlu.tempo!] ?? String(perlu.tempo) }, h.total, null)}>Tempo: perlu persetujuan</Tombol>
+              : <Tombol varian="kedua" onClick={() => mintaSetuju({ jenis: "tempo_lewat", rincian: { total_tampil: h.total, pelanggan_id: k.pelanggan?.pelangganId, saldo: k.pelanggan?.saldoTempo, limit: k.pelanggan?.limitTempo }, ket: PESAN_KODE[perlu.tempo!] ?? String(perlu.tempo) }, h, null)}>Tempo: perlu persetujuan</Tombol>
           ) : null}
         </div>
         )}

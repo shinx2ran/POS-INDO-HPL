@@ -1069,6 +1069,33 @@ describe("the Kasir screen with items of both stores", () => {
       expect(log(a, "minta_persetujuan")).toHaveLength(0);
     }, 30_000);
 
+    it("a discount above the subtotal keeps its own message on the approval button (not 'equal to'), and still opens no dialog", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      pasang(a);
+      await hpl(u);
+      await tulis2(u, "Diskon nota", "200000");
+      await u.click(await screen.findByRole("button", { name: "Diskon: perlu persetujuan" }));
+      await screen.findByText("Diskon tidak valid");
+      expect(screen.queryByText(NOL(null))).toBeNull();
+      expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+      expect(log(a, "minta_persetujuan")).toHaveLength(0);
+    }, 30_000);
+
+    it("a manual price of 0 with no discount is stopped with a reason about the price, not about a discount", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      pasang(a);
+      await hpl(u);
+      vi.spyOn(window, "prompt").mockReturnValue("0");
+      await u.click(screen.getByTitle("Harga manual (perlu persetujuan)"));
+      await waitFor(() => expect(angkaDari("total")).toBe(0));
+      await u.click(await screen.findByRole("button", { name: "Harga manual: perlu persetujuan" }));
+      await screen.findByText("Total nota Rp 0: harga barang masih nol");
+      expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+      expect(log(a, "minta_persetujuan")).toHaveLength(0);
+    }, 30_000);
+
     it("a one-store cart with nothing to pay and no approval needed is stopped by Simpan itself and nothing is sent", async () => {
       const u = userEvent.setup();
       const a = await siap();

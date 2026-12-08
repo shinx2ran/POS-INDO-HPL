@@ -8,6 +8,7 @@ import { BannerKoneksi, PesanInfo, Tombol } from "./komponen/umum.tsx";
 import { PenyediaApp, useApp } from "./konteks.tsx";
 import { AntrianCetak } from "./hal/AntrianCetak.tsx";
 import { Cetak } from "./hal/Cetak.tsx";
+import { SuratJalan } from "./hal/SuratJalan.tsx";
 import { DaftarGalat } from "./hal/DaftarGalat.tsx";
 import { Ditahan } from "./hal/Ditahan.tsx";
 import { AwalLaporan, HalLaporan, LaporanPenjualan, LaporanPiutang, LaporanStok } from "./hal/Laporan.tsx";
@@ -54,6 +55,7 @@ export function App() {
         <Route element={<Kerangka />}>
           <Route path="/kasir" element={<Kasir />} />
           <Route path="/cetak" element={<Cetak />} />
+          <Route path="/surat-jalan" element={<SuratJalan />} />
           <Route path="/riwayat" element={<Riwayat />} />
           <Route path="/kas" element={<KasHarian />} />
           <Route path="/tempo" element={<Tempo />} />

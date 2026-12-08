@@ -109,6 +109,31 @@ describe("Kas harian of a user who sells in both stores", () => {
     expect(document.body.textContent).not.toContain("190.000");
   });
 
+  it("a reload whose read of this store fails hides the summary: an old card is never added to the other store's fresh one", async () => {
+    const a = await siap({ jualan: false });
+    const asli = a.sesiKasAktif.bind(a);
+    let putus = false;
+    vi.spyOn(a, "sesiKasAktif").mockImplementation(async (toko) => {
+      if (putus && toko === CV) throw new GalatTransport("network", "unavailable");
+      return asli(toko);
+    });
+    pasang(a);
+    expect((await screen.findByTestId("total-laci")).textContent).toContain("1.000.000");
+    // another device adds cash in both stores; then this store's read fails on reload
+    const sCv = (await asli(CV)).sesi!.sesiKasId;
+    const sT2 = (await asli(TOKO2)).sesi!.sesiKasId;
+    expect((await a.aksiSekali("catat_kas_masuk", CV, kunciBaru(), { versi: 1, sesi_kas_id: sCv, jenis: "kas_masuk_lain", jumlah: 10_000, catatan: "uji" })).ok).toBe(true);
+    expect((await a.aksiSekali("catat_kas_masuk", TOKO2, kunciBaru(), { versi: 1, sesi_kas_id: sT2, jenis: "kas_masuk_lain", jumlah: 20_000, catatan: "uji" })).ok).toBe(true);
+    putus = true;
+    await userEvent.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Kas per toko" })).toBeNull());
+    expect(document.body.textContent).not.toContain("1.020.000");
+    // the read works again: the summary is back with both fresh figures
+    putus = false;
+    await userEvent.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(() => expect(screen.getByTestId("total-laci").textContent).toContain("1.030.000"));
+  });
+
   it("the card's button switches the screen to that store; closing there closes that store's session only, with its own counted amount, the other stays open and unchanged", async () => {
     const u = userEvent.setup();
     const a = await siap();

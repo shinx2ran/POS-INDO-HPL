@@ -1,0 +1,71 @@
+// Surat jalan (delivery note) print view: one surat jalan per nota (a two-store cart: two, each under its own
+// store), two copies each. Display-only: nothing is written; the address and note typed here are not saved.
+// The size ("Thermal" 80 mm like the nota, or "A5") is remembered on this device (localStorage).
+import { useState } from "react";
+import { useNavigate } from "react-router";
+import { alamatKirimAwal, suratJalanLembar, type NotaLengkapKontrak, type UkuranSuratJalan } from "../data/cetak.ts";
+import { fontMerekSiap } from "../komponen/Kertas.tsx";
+import { KertasSuratJalan } from "../komponen/KertasSuratJalan.tsx";
+import { PesanInfo, Tombol } from "../komponen/umum.tsx";
+import { useApp } from "../konteks.tsx";
+
+export const KUNCI_UKURAN_SURAT_JALAN = "pos:surat-jalan:ukuran";
+const bacaUkuran = (): UkuranSuratJalan => {
+  try { return typeof localStorage !== "undefined" && localStorage.getItem(KUNCI_UKURAN_SURAT_JALAN) === "a5" ? "a5" : "thermal"; } catch { return "thermal"; }
+};
+
+export function SuratJalan() {
+  const { cetakan } = useApp();
+  const navigate = useNavigate();
+  const [ukuran, setUkuran] = useState<UkuranSuratJalan>(bacaUkuran);
+  // typed on this page only, by nota index; undefined = the starting value
+  const [alamat, setAlamat] = useState<Record<number, string>>({});
+  const [catatan, setCatatan] = useState<Record<number, string>>({});
+
+  if (!cetakan || cetakan.jenis !== "nota") {
+    return <PesanInfo>Tidak ada nota untuk surat jalan. <Tombol varian="kedua" onClick={() => navigate("/riwayat")}>Kembali</Tombol></PesanInfo>;
+  }
+  const notas = [cetakan.nota, ...(cetakan.lain ? [cetakan.lain.nota] : [])] as unknown as NotaLengkapKontrak[];
+  const pilih = (u: UkuranSuratJalan) => {
+    setUkuran(u);
+    try { localStorage.setItem(KUNCI_UKURAN_SURAT_JALAN, u); } catch { /* a device without storage keeps the choice for this page only */ }
+  };
+  const merek = notas.map((n) => n.toko.merek ?? null);
+  const cetak = () => void Promise.all(merek.map((m) => fontMerekSiap(m))).then(() => window.print());
+  const lembar = notas.flatMap((n, i) => suratJalanLembar(n, { alamatKirim: alamat[i] ?? alamatKirimAwal(n), catatan: catatan[i] ?? "" }));
+  return (
+    <div className="flex flex-col items-center gap-3">
+      {/* A5 prints on an A5 portrait page; thermal keeps the nota's page rule from app.css */}
+      {ukuran === "a5" ? <style data-testid="gaya-a5">{"@page { size: A5 portrait; margin: 10mm; } @media print { html, body { width: auto !important; } }"}</style> : null}
+      <div className="jangan-cetak flex w-full max-w-2xl flex-col gap-2 rounded border bg-white p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold">Surat jalan</span>
+          {notas.map((n, i) => <span key={i} className="text-sm" data-testid={`nomor-surat-jalan-${i + 1}`}>{notas.length > 1 ? `${n.toko.nama_nota}: ` : ""}{n.nomor}</span>)}
+          <Tombol onClick={cetak}>Cetak</Tombol>
+          <Tombol varian="kedua" autoFocus onClick={() => navigate(cetakan.kembaliKe)}>Kembali</Tombol>
+        </div>
+        <label className="text-sm">Ukuran
+          <select aria-label="Ukuran" className="ml-2 rounded border border-slate-300 px-1" value={ukuran} onChange={(e) => pilih(e.target.value === "a5" ? "a5" : "thermal")}>
+            <option value="thermal">Thermal</option><option value="a5">A5</option>
+          </select>
+        </label>
+        {notas.map((n, i) => (
+          <div key={i} className="flex flex-col gap-1 border-t pt-2">
+            {notas.length > 1 ? <div className="text-sm font-semibold">{n.toko.nama_nota}: {n.nomor}</div> : null}
+            <label className="text-sm">Alamat kirim
+              <textarea aria-label={notas.length > 1 ? `Alamat kirim ${i + 1}` : "Alamat kirim"} rows={2} maxLength={300} className="w-full rounded border border-slate-300 px-2 py-1"
+                value={alamat[i] ?? alamatKirimAwal(n)} onChange={(e) => setAlamat({ ...alamat, [i]: e.target.value })} />
+            </label>
+            <label className="text-sm">Catatan
+              <input aria-label={notas.length > 1 ? `Catatan ${i + 1}` : "Catatan"} maxLength={200} className="w-full rounded border border-slate-300 px-2 py-1"
+                value={catatan[i] ?? ""} onChange={(e) => setCatatan({ ...catatan, [i]: e.target.value })} />
+            </label>
+          </div>
+        ))}
+      </div>
+      <div className="bg-white shadow print:shadow-none">
+        {lembar.map((c, i) => <KertasSuratJalan key={i} c={c} ukuran={ukuran} />)}
+      </div>
+    </div>
+  );
+}

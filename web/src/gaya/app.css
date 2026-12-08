@@ -34,6 +34,58 @@
   break-before: page;
 }
 
+/* The surat jalan (delivery note). Thermal reuses .kertas-nota above; A5 is a full page whose @page rule is
+   added by the print view only while A5 is chosen, so the nota's 80 mm page is untouched. */
+.kertas-a5 {
+  width: 128mm;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #000;
+  background: #fff;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.kertas-a5 + .kertas-a5 {
+  break-before: page;
+}
+.kertas-a5 .merek-cetak {
+  font-family: "Racing Sans One", ui-sans-serif, system-ui, sans-serif;
+  font-size: 2.4em;
+  line-height: 1.1;
+  margin-bottom: 1mm;
+  overflow-wrap: anywhere;
+}
+.kertas-a5 .garis {
+  border-top: 1px dashed #000;
+  margin: 2mm 0;
+}
+.kertas-nota .isian-cetak,
+.kertas-a5 .isian-cetak {
+  min-height: 1.4em;
+  border-bottom: 1px solid #000;
+  white-space: pre-line;
+}
+.kertas-nota .tanda-tangan,
+.kertas-a5 .tanda-tangan {
+  display: flex;
+  gap: 2mm;
+  margin-top: 3mm;
+}
+.kertas-nota .kotak-tanda-tangan,
+.kertas-a5 .kotak-tanda-tangan {
+  flex: 1;
+  border: 1px solid #000;
+  padding: 1mm;
+  font-size: 0.85em;
+}
+.kertas-nota .ruang-tanda-tangan {
+  height: 12mm;
+}
+.kertas-a5 .ruang-tanda-tangan {
+  height: 22mm;
+}
+
 @media print {
   html,
   body {

@@ -65,6 +65,7 @@ function KasHarianToko({ toko }: { toko: string }) {
   const tokoLainId = tokoJual.some((t) => t.toko.id === toko) ? tokoJual.filter((t) => t.toko.id !== toko).map((t) => t.toko.id) : [];
   const kunciLain = tokoLainId.join("|");
   const [lain, setLain] = useState<Record<string, KeadaanLaci>>({});
+  const [segar, setSegar] = useState(false);
   const muatLain = useCallback(async () => {
     const hasil: Record<string, KeadaanLaci> = {};
     for (const t of kunciLain ? kunciLain.split("|") : []) {
@@ -77,6 +78,7 @@ function KasHarianToko({ toko }: { toko: string }) {
   const muat = useCallback(async () => {
     void muatLain();
     const h = await baca(() => adapter.sesiKasAktif(toko));
+    setSegar(h.ok);   // a failed reload keeps the old drawer on screen, but the two-store summary never adds an old card to a fresh one
     if (h.ok) setLaci(h.nilai);
     else setPesan(h.pesan);
   }, [adapter, baca, toko, muatLain]);
@@ -181,7 +183,7 @@ function KasHarianToko({ toko }: { toko: string }) {
   const s = laci?.sesi ?? null;
   // the cards: this store from this screen's own read, the others from theirs; a store whose read did not come is not shown
   const kartu = laci ? tokoJual.map((t) => ({ toko: t.toko, laci: t.toko.id === toko ? laci : (lain[t.toko.id] ?? null) })).filter((x): x is { toko: typeof x.toko; laci: KeadaanLaci } => x.laci !== null) : [];
-  const duaToko = tokoLainId.length > 0 && kartu.length === tokoJual.length;
+  const duaToko = segar && tokoLainId.length > 0 && kartu.length === tokoJual.length;
   const lainBuka = kartu.filter((x) => x.toko.id !== toko && x.laci.sesi);
   return (
     <div className="max-w-3xl">
