@@ -1,0 +1,120 @@
+// The count page's chat, review fixes of decisions 277-279 ([rev 3.13 review]): an entry queued behind the question
+// "same item twice" is not shown as entered, and comes back after a reload; an answer of the assistant that arrives
+// after the list was sent writes nothing. Fake backend only; every name is invented.
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bacaSimpanan, kunciSimpanan, pengaturanHitung } from "../src/data/hitung.ts";
+import { AdapterPalsu } from "../src/data/palsu.ts";
+import { KODE_HITUNG_PALSU } from "../src/data/palsu-hitung.ts";
+import { Hitung } from "../src/hal/Hitung.tsx";
+import { SEKARANG } from "./bantu.ts";
+
+const ALAMAT = `/hitung#k=${KODE_HITUNG_PALSU}`;
+const HPL = "HPL Putih Doff 0,8mm";
+const EDG = "Edging PVC Putih 22 mm";
+
+beforeEach(() => {
+  pengaturanHitung.jeda = [1, 1, 1];
+  pengaturanHitung.acak = () => 0;
+});
+afterEach(() => vi.restoreAllMocks());
+
+const halaman = (a = new AdapterPalsu({ sekarang: () => SEKARANG })) => ({ a, ...render(<MemoryRouter initialEntries={[ALAMAT]}><Hitung adapter={a} /></MemoryRouter>) });
+const user = () => userEvent.setup();
+async function keChat(u: ReturnType<typeof userEvent.setup>) {
+  await u.click(await screen.findByRole("button", { name: "Chat" }));
+}
+async function tulis(u: ReturnType<typeof userEvent.setup>, teks: string) {
+  await u.type(screen.getByRole("textbox", { name: "Pesan hitung" }), teks.replaceAll("\n", "{Enter}"));
+  await u.click(screen.getByRole("button", { name: "Kirim pesan" }));
+}
+const teksIsian = () => Object.fromEntries(bacaSimpanan(KODE_HITUNG_PALSU).isian.map((x) => [`${x.area}|${x.nama}`, x.teks]));
+const kotakBaca = (teks: string) => screen.getByText(teks, { exact: false }).closest("div")!;
+
+describe("an entry queued behind the question 'same item twice'", () => {
+  const siapkan = async (u: ReturnType<typeof userEvent.setup>, a?: AdapterPalsu) => {
+    const h = halaman(a);
+    await keChat(u);
+    await tulis(u, "toko\nHPL-0001 2");
+    await screen.findByText(`HPL-0001 ${HPL} · Toko · 2 lembar`);
+    await tulis(u, "HPL-0001 3, EDG-0022 1");
+    await screen.findByRole("region", { name: "Tulisan ganda" });
+    return h;
+  };
+  it("is shown as waiting (grey, 'menunggu'), not as entered, until it is in the list", async () => {
+    const u = user();
+    await siapkan(u);
+    const edg = kotakBaca(`EDG-0022 ${EDG} · Toko · 1 meter`);
+    expect(edg.textContent).toContain("menunggu");
+    expect(edg.className).not.toContain("bg-green");
+    expect(teksIsian()).toEqual({ [`Toko|${HPL}`]: "2" });
+    await u.click(screen.getByRole("button", { name: "Tambah" }));
+    await waitFor(() => expect(teksIsian()).toEqual({ [`Toko|${HPL}`]: "5", [`Toko|${EDG}`]: "1" }));
+    const sesudah = kotakBaca(`EDG-0022 ${EDG} · Toko · 1 meter`);
+    expect(sesudah.className).toContain("bg-green");
+    expect(sesudah.textContent).not.toContain("menunggu");
+  });
+  it("is not lost by a reload: the question comes back and the entry goes in once it is answered", async () => {
+    const u = user();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const { unmount } = await siapkan(u, a);
+    unmount();
+    halaman(a);
+    expect(await screen.findByRole("region", { name: "Tulisan ganda" })).toBeTruthy();
+    expect(screen.getByText("HPL-0001 sudah ditulis di Toko (2). Tambah jadi 5, atau ganti jadi 3?")).toBeTruthy();
+    expect(teksIsian()).toEqual({ [`Toko|${HPL}`]: "2" });
+    await u.click(screen.getByRole("button", { name: "Tambah" }));
+    await waitFor(() => expect(teksIsian()).toEqual({ [`Toko|${HPL}`]: "5", [`Toko|${EDG}`]: "1" }));
+    // answered once: the next reload asks nothing
+    expect(screen.queryByRole("region", { name: "Tulisan ganda" })).toBeNull();
+  });
+  it("an entry with no question in front of it is in the list at once, green", async () => {
+    const u = user();
+    halaman();
+    await keChat(u);
+    await tulis(u, "toko\nHPL-0001 2, EDG-0022 1");
+    const edg = await screen.findByText(`EDG-0022 ${EDG} · Toko · 1 meter`);
+    expect(edg.className).toContain("bg-green");
+    expect(teksIsian()).toEqual({ [`Toko|${HPL}`]: "2", [`Toko|${EDG}`]: "1" });
+  });
+});
+
+describe("an answer of the assistant after the list was sent", () => {
+  it("is dropped: the cleared list is not written back to storage", async () => {
+    const u = user();
+    const { a } = halaman();
+    let selesai!: (h: Awaited<ReturnType<AdapterPalsu["bacaBarisHitung"]>>) => void;
+    vi.spyOn(a, "bacaBarisHitung").mockImplementation(() => new Promise((r) => { selesai = r; }));
+    await keChat(u);
+    await tulis(u, "gudang\nHPL-0001 5\nsepuluh hpl putih");
+    await screen.findByText("Asisten sedang membaca…");
+    await u.click(screen.getByRole("button", { name: "Daftar" }));
+    await u.click(screen.getByRole("button", { name: /Periksa dan kirim/ }));
+    await screen.findByRole("heading", { name: "Periksa hitungan" });
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
+    await screen.findByRole("heading", { name: "Hitungan terkirim" });
+    expect(localStorage.getItem(kunciSimpanan(KODE_HITUNG_PALSU))).toBeNull();
+    // the answer arrives late
+    selesai({ ok: true, hasil: [{ baris: 1, usulan: [{ kode: "HPL-0001", area: null, qty: "10" }], pertanyaan: null }] });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(localStorage.getItem(kunciSimpanan(KODE_HITUNG_PALSU))).toBeNull();
+  });
+  it("a late refusal of the assistant is dropped the same way", async () => {
+    const u = user();
+    const { a } = halaman();
+    let tolak!: (e: Error) => void;
+    vi.spyOn(a, "bacaBarisHitung").mockImplementation(() => new Promise((_r, t) => { tolak = t; }));
+    await keChat(u);
+    await tulis(u, "gudang\nHPL-0001 5\nsepuluh hpl putih");
+    await screen.findByText("Asisten sedang membaca…");
+    await u.click(screen.getByRole("button", { name: "Daftar" }));
+    await u.click(screen.getByRole("button", { name: /Periksa dan kirim/ }));
+    await u.click(await screen.findByRole("button", { name: /Kirim hitungan/ }));
+    await screen.findByRole("heading", { name: "Hitungan terkirim" });
+    tolak(new Error("jaringan"));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(localStorage.getItem(kunciSimpanan(KODE_HITUNG_PALSU))).toBeNull();
+  });
+});
