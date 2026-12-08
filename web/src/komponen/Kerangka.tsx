@@ -65,6 +65,7 @@ const MENU: { ke: string; teks: string; peran?: string[]; pembelian?: boolean; l
   { ke: "/stok/penyesuaian", teks: "Penyesuaian stok", peran: ["kasir_senior", "pemilik"] },
   { ke: "/laporan", teks: "Laporan", laporan: true },
   { ke: "/galat", teks: "Galat", peran: ["pemilik"] },
+  { ke: "/pengaturan-nota", teks: "Pengaturan nota", peran: ["pemilik"] },
 ];
 
 /** Shown beside the store select, and as its title, while a request of a screen is unknown or on its way. */

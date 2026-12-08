@@ -20,6 +20,7 @@ import { HalKoreksiPembelian, HalPembelianBaru } from "./hal/FormPembelian.tsx";
 import { HalOpname } from "./hal/Opname.tsx";
 import { HalOpnameDetail } from "./hal/OpnameDetail.tsx";
 import { HalOngkir, HalPembelian, HalPembelianDetail } from "./hal/Pembelian.tsx";
+import { PengaturanNota } from "./hal/PengaturanNota.tsx";
 import { HalPenyesuaian } from "./hal/Penyesuaian.tsx";
 import { HalPersetujuan } from "./hal/Persetujuan.tsx";
 import { Riwayat } from "./hal/Riwayat.tsx";
@@ -60,6 +61,7 @@ export function App() {
           <Route path="/persetujuan" element={<HalPersetujuan />} />
           <Route path="/daftar-cetak" element={<AntrianCetak />} />
           <Route path="/galat" element={<DaftarGalat />} />
+          <Route path="/pengaturan-nota" element={<PengaturanNota />} />
           <Route path="/supplier" element={<HalSupplier />} />
           <Route path="/pembelian" element={<HalPembelian />} />
           <Route path="/pembelian/baru" element={<HalPembelianBaru />} />
