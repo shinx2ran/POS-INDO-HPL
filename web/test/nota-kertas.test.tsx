@@ -29,10 +29,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function siap(opsi: { sesi?: boolean; sekarang?: Date; toko?: string[] } = {}) {
+async function siap(opsi: { sesi?: boolean; sekarang?: Date; toko?: string[]; jam?: boolean } = {}) {
   const sekarang = opsi.sekarang ?? SEKARANG;
   vi.setSystemTime(sekarang);
-  const a = new AdapterPalsu({ sekarang: () => sekarang });
+  // jam: the fake's clock follows the faked device clock (a test that moves time on)
+  const a = new AdapterPalsu({ sekarang: opsi.jam ? () => new Date() : () => sekarang });
   await a.masuk("kasir@contoh.test", "sandi123");
   if (opsi.sesi !== false) for (const t of opsi.toko ?? [CV]) await a.aksiSekali("buka_sesi_kas", t, kunciBaru(), { versi: 1, modal_awal: 500_000 });
   localStorage.setItem("pos:perangkat", "PC kasir");
@@ -211,7 +212,7 @@ async function isiKertas(u: U, nomor: string, tanggal: string) {
 }
 const simpanKertas = (u: U) => u.click(screen.getByRole("button", { name: /Simpan nota kertas/ }));
 /** The approval dialog: the reason, the request, an approver's PIN at the till. */
-async function setujui(u: U, uid = "uid-senior-1", pin = "111111") {
+async function setujui(u: U, uid = "uid-senior-1", pin = "111111", tahan = false) {
   const d = await screen.findByRole("dialog", { name: "Persetujuan" });
   expect(within(d).getByText(/Perlu persetujuan: Nota kertas/)).toBeTruthy();
   await u.type(within(d).getByLabelText("Alasan"), "aplikasi mati");
@@ -220,7 +221,9 @@ async function setujui(u: U, uid = "uid-senior-1", pin = "111111") {
   await waitFor(() => expect(within(pilih).getAllByRole("option").length).toBeGreaterThan(1));
   await u.selectOptions(pilih, uid);
   await u.type(within(d).getByLabelText("PIN penyetuju"), pin);
-  await u.click(within(d).getByRole("button", { name: "Setujui" }));
+  const klik = () => u.click(within(d).getByRole("button", { name: "Setujui" }));
+  if (tahan) return klik;     // the approver has not pressed yet
+  await klik();
 }
 async function pilihPelanggan(u: U, cari: string, nama: RegExp) {
   await u.click(screen.getByRole("button", { name: "Ganti" }));
@@ -505,17 +508,18 @@ describe("the paper mode of the till", () => {
     expect(kirim[1]!.muatan.persetujuan_id).toBe(await idPersetujuan(a, minta[1]!));
   });
 
-  it("a price changed on the server: HARGA_BERUBAH is shown, the copy is refreshed, the new total asks a new approval, the same key saves", async () => {
+  it("a price changed today on a paper dated today: HARGA_BERUBAH adopts the database's price, the new total asks a new approval, the same key saves", async () => {
     const u = userEvent.setup();
     const a = await siap();
     pasang(a);
     await lem(u);
     await nyalakan(u);
-    await isiKertas(u, "PK-40", "2026-12-03");
+    await isiKertas(u, "PK-40", HARI_INI);
     a.ubahHarga("LEM-0001", 60_000);                   // the device copy still says 52,000
     await simpanKertas(u);
     await setujui(u);
-    expect((await screen.findByRole("alert")).textContent).toContain("HARGA_BERUBAH");
+    await screen.findByText("Harga disesuaikan ke harga yang berlaku pada tanggal nota kertas. Periksa total, lalu simpan lagi.");
+    expect(screen.queryByRole("alert")).toBeNull();
     await waitFor(() => expect(total()).toBe(60_000));
     await simpanKertas(u);                              // the total the approver saw is no longer the cart's: asked anew
     await setujui(u);
@@ -524,6 +528,75 @@ describe("the paper mode of the till", () => {
     expect(minta.map((m) => (m.muatan.rincian as M).total_tampil)).toEqual([52_000, 60_000]);
     expect(kunciUnik(a, "simpan_nota_kertas")).toBe(1);
     expect((await a.notaByKunci(CV, log(a, "simpan_nota_kertas")[0]!.kunci))[0]).toMatchObject({ total: 60_000, asal: "kertas" });
+  });
+
+  it("a price that changed between the paper date and today: the paper date's price is adopted on the lines, total, cash and change follow, a new approval is asked at that total, and it saves", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const stok = Number((await satuanDari(a, CV, "LEM-0001")).stokDasar);
+    a.ubahHarga("LEM-0001", 60_000, new Date("2026-12-05T05:00:00Z"));   // 52,000 until 5 Dec, then 60,000 (today's catalog price)
+    pasang(a);
+    await lem(u);
+    await ubahQty(u, "2");
+    await waitFor(() => expect(total()).toBe(120_000));
+    await u.type(screen.getByLabelText("Uang diterima"), "150000");
+    expect(screen.getByTestId("kembalian").textContent).toBe("Rp 30.000");
+    await nyalakan(u);
+    await isiKertas(u, "PK-70", "2026-12-03");
+    await simpanKertas(u);
+    await setujui(u);
+    // refused at today's price: the database's prices are adopted, plainly shown; no alert, no manual-price approval
+    await screen.findByText("Harga disesuaikan ke harga yang berlaku pada tanggal nota kertas. Periksa total, lalu simpan lagi.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(total()).toBe(104_000));
+    expect(screen.getByTestId("harga-tanggal-kertas").textContent).toBe("harga tanggal 03-12-2026");
+    expect(screen.getByTestId("kembalian").textContent).toBe("Rp 46.000");
+    expect(screen.queryByTestId("kertas-disetujui")).toBeNull();   // the approval was asked at 120,000
+    expect(screen.queryByRole("button", { name: "Harga manual: perlu persetujuan" })).toBeNull();
+    await simpanKertas(u);
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    expect(d.textContent).toContain("total Rp 104.000");
+    await setujui(u);
+    await sudahTersimpan("PK-70");
+    const minta = log(a, "minta_persetujuan");
+    expect(minta.map((m) => (m.muatan.rincian as M).total_tampil)).toEqual([120_000, 104_000]);
+    expect(minta.map((m) => m.muatan.jenis_aksi)).toEqual(["nota_kertas", "nota_kertas"]);
+    const kirim = log(a, "simpan_nota_kertas");
+    expect(kirim).toHaveLength(2);
+    expect(kunciUnik(a, "simpan_nota_kertas")).toBe(1);
+    expect(kirim.map((l) => (l.muatan.nota as M).total_tampil)).toEqual([120_000, 104_000]);
+    expect((kirim[1]!.muatan.nota as { baris: M[]; pembayaran: M[] }).baris[0]!.harga_manual).toBeNull();
+    expect((kirim[1]!.muatan.nota as { pembayaran: M[] }).pembayaran[0]).toMatchObject({ metode: "tunai", jumlah: 104_000, uang_diterima: 150_000 });
+    expect(kirim[1]!.muatan.persetujuan_id).toBe(await idPersetujuan(a, minta[1]!));
+    expect((await a.notaByKunci(CV, kirim[0]!.kunci))[0]).toMatchObject({ asal: "kertas", nomor: "PK-70", tanggal: "2026-12-03", total: 104_000 });
+    expect((await a.sesiKasAktif(CV)).sesi).toMatchObject({ penjualanTunai: 104_000, uangSeharusnya: 604_000 });
+    expect(Number((await satuanDari(a, CV, "LEM-0001")).stokDasar)).toBe(stok - 2);
+    // the override ended with the nota: the next sale is priced from the catalog again
+    await lem(u);
+    expect(total()).toBe(60_000);
+    expect(screen.queryByTestId("harga-tanggal-kertas")).toBeNull();
+  });
+
+  it.each([
+    ["the quantity", async (u: U) => { await ubahQty(u, "2"); }, 120_000],
+    ["the paper date", async () => { fireEvent.change(tanggalKertas(), { target: { value: "2026-12-04" } }); }, 60_000],
+    ["the customer", async (u: U) => { await pilihPelanggan(u, "Andi", /Pak Andi Tukang/); }, 50_000],
+    ["the mode (Batal nota kertas)", async (u: U) => { await u.click(screen.getByRole("button", { name: "Batal nota kertas" })); }, 60_000],
+  ])("the paper-date price is dropped when %s changes: the line is priced from the catalog again", async (_n, ubah, harap) => {
+    const u = userEvent.setup();
+    const a = await siap();
+    a.ubahHarga("LEM-0001", 60_000, new Date("2026-12-05T05:00:00Z"));
+    pasang(a);
+    await lem(u);
+    await nyalakan(u);
+    await isiKertas(u, "PK-71", "2026-12-03");
+    await simpanKertas(u);
+    await setujui(u);
+    await waitFor(() => expect(total()).toBe(52_000));
+    expect(screen.getByTestId("harga-tanggal-kertas")).toBeTruthy();
+    await ubah(u);
+    await waitFor(() => expect(total()).toBe(harap));
+    expect(screen.queryByTestId("harga-tanggal-kertas")).toBeNull();
   });
 
   it("the unknown outcome: 'Periksa nota ini' finds the nota by the key; the number, date and the mode are locked meanwhile; no second key, no second request", async () => {
@@ -558,7 +631,7 @@ describe("the paper mode of the till", () => {
     expect((await a.riwayat(CV, "2026-12-01", HARI_INI, 50, 0)).filter((r) => r.asal === "kertas")).toHaveLength(1);
   });
 
-  it("the unknown outcome with nothing stored: Periksa says so, the fields unlock, Simpan again sends the same key on the same approval", async () => {
+  it("the unknown outcome with nothing stored: Periksa says so, the fields unlock but the mode stays (the send may still land), Simpan again sends the same key on the same approval", async () => {
     const u = userEvent.setup();
     const a = await siap();
     const asli = a.aksiSekali.bind(a);
@@ -579,13 +652,107 @@ describe("the paper mode of the till", () => {
     await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
     await screen.findByText("Nota belum tersimpan. Tekan Simpan lagi (kunci yang sama).");
     expect(dis(nomorKertas())).toBe(false);
-    expect(dis(tombolKertas())).toBe(false);
+    // [rev 3.13 review] the key may still land late: the mode cannot be turned off, nor the cart emptied, until it is settled
+    expect(dis(tombolKertas())).toBe(true);
+    expect(dis(screen.getByRole("button", { name: "Batal nota kertas" }))).toBe(true);
+    expect(dis(screen.getByRole("button", { name: "Kosongkan" }))).toBe(true);
     await simpanKertas(u);
     await sudahTersimpan("PK-51");
     expect(log(a, "minta_persetujuan")).toHaveLength(1);
     expect(kunciUnik(a, "simpan_nota_kertas")).toBe(1);
     expect(new Set(log(a, "simpan_nota_kertas").map((l) => l.muatan.persetujuan_id)).size).toBe(1);
     expect((await a.riwayat(CV, "2026-12-01", HARI_INI, 50, 0)).filter((r) => r.asal === "kertas")).toHaveLength(1);
+  });
+
+  it("a definite refusal of the resend settles the unknown outcome: the mode can be turned off again", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ sesi: false });
+    const asli = a.aksiSekali.bind(a);
+    let putus = true;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === "simpan_nota_kertas" && putus) throw new GalatTransport("Failed to fetch");
+      return asli(ak, toko, kunci, muatan);
+    });
+    pasang(a);
+    await lem(u);
+    await nyalakan(u);
+    await isiKertas(u, "PK-52", "2026-12-03");
+    await simpanKertas(u);
+    await setujui(u);
+    await screen.findByText(/Hasil simpan belum diketahui/);
+    putus = false;
+    await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
+    await screen.findByText("Nota belum tersimpan. Tekan Simpan lagi (kunci yang sama).");
+    expect(dis(screen.getByRole("button", { name: "Batal nota kertas" }))).toBe(true);
+    await simpanKertas(u);                         // the drawer is not open: a definite refusal
+    expect((await screen.findByRole("alert")).textContent).toContain(PESAN_KODE.SESI_KAS_BELUM_DIBUKA);
+    expect(dis(screen.getByRole("button", { name: "Batal nota kertas" }))).toBe(false);
+    await u.click(screen.getByRole("button", { name: "Batal nota kertas" }));
+    expect(screen.queryByRole("region", { name: "Mode nota kertas" })).toBeNull();
+  });
+
+  it("a paper send that lands after Periksa found nothing cannot be turned into an ordinary sale: the mode is locked, and the late nota is a paper nota, not printed", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const asli = a.aksiSekali.bind(a);
+    let tertunda: (() => Promise<unknown>) | null = null;
+    let putus = true;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === "simpan_nota_kertas" && putus) {
+        tertunda ??= () => asli(ak, toko, kunci, muatan);       // still on its way
+        throw new GalatTransport("Failed to fetch");
+      }
+      return asli(ak, toko, kunci, muatan);
+    });
+    pasang(a);
+    await lem(u);
+    await nyalakan(u);
+    await isiKertas(u, "PK-3", "2026-12-03");
+    await simpanKertas(u);
+    await setujui(u);
+    await screen.findByText(/Hasil simpan belum diketahui/);
+    await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
+    await screen.findByText("Nota belum tersimpan. Tekan Simpan lagi (kunci yang sama).");
+    await tertunda!();                                         // the paper request lands now
+    putus = false;
+    expect(dis(screen.getByRole("button", { name: "Batal nota kertas" }))).toBe(true);
+    expect(dis(tombolKertas())).toBe(true);
+    expect(dis(screen.getByRole("button", { name: "Kosongkan" }))).toBe(true);
+    // Simpan again on the same key replays the paper nota: paper wording, no print sheet, no simpan_nota
+    await simpanKertas(u);
+    await sudahTersimpan("PK-3");
+    expect(screen.queryByTestId("kertas-nota")).toBeNull();
+    expect(log(a, "simpan_nota")).toHaveLength(0);
+  });
+
+  it("the approval is for what the approver saw: a cart that changed while the dialog was open is not sent on it; the next Simpan asks again at the new total", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ jam: true });
+    pasang(a);
+    await lem(u);
+    await nyalakan(u);
+    await isiKertas(u, "PK-2", HARI_INI);
+    await simpanKertas(u);
+    const klik = (await setujui(u, "uid-senior-1", "111111", true))!;
+    // while the approver takes his time, the 15 s focus refresh brings today's new price: the cart's total is not the one asked
+    a.ubahHarga("LEM-0001", 40_000);
+    vi.setSystemTime(new Date(SEKARANG.getTime() + 20_000));
+    fireEvent.focus(window);
+    await waitFor(() => expect(total()).toBe(40_000));
+    await klik();
+    await screen.findByText("Isi nota berubah saat menunggu persetujuan. Minta persetujuan lagi.");
+    expect(log(a, "simpan_nota_kertas")).toHaveLength(0);
+    expect(screen.getByRole("region", { name: "Mode nota kertas" })).toBeTruthy();
+    expect(screen.queryByTestId("kertas-disetujui")).toBeNull();
+    // the next Simpan asks again, now at the total the cart shows
+    await simpanKertas(u);
+    await setujui(u);
+    await sudahTersimpan("PK-2");
+    const minta = log(a, "minta_persetujuan");
+    expect(minta.map((m) => (m.muatan.rincian as M).total_tampil)).toEqual([52_000, 40_000]);
+    expect(log(a, "simpan_nota_kertas")).toHaveLength(1);
+    expect((log(a, "simpan_nota_kertas")[0]!.muatan.nota as M).total_tampil).toBe(40_000);
+    expect(log(a, "simpan_nota_kertas")[0]!.muatan.persetujuan_id).toBe(await idPersetujuan(a, minta[1]!));
   });
 
   it("'Batal nota kertas' turns the mode off with the cart kept; the next Simpan is an ordinary simpan_nota; holding is off in the mode", async () => {

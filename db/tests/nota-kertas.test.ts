@@ -214,6 +214,26 @@ describe("refusals: every code of the paper nota, nothing written", () => {
   });
 });
 
+describe("HARGA_BERUBAH of a paper nota: the prices of the paper date, not today's", () => {
+  it("carries rincian.total and every line's harga_satuan at the end of the paper date (120,000, today's catalog says 125,000); a resend at those prices saves on the same approval", async () => {
+    const x: Kertas = { nomor: "J-1", tanggal: "2027-01-03", opsi: om(35) };
+    const kunci = kunciBaru();
+    // the till shows today's price (125,000) and the approval is asked at that total
+    const s = await setujuKertas(x, kunci, 125000);
+    const a = await jejakStok(k);
+    for (const menit of [36, 37]) {          // however often it is sent at today's price, the answer is the same and nothing is written
+      expect(await aksi(k, KASIR, CV, "simpan_nota_kertas", muatanKertas(x, 125000, s), { ...om(menit), kunci }))
+        .toMatchObject({ ok: false, kode: "HARGA_BERUBAH", rincian: { total_tampil: 125000, total: 120000, baris: [{ no_baris: 1, harga_satuan: 120000 }] } });
+    }
+    expect(await jejakStok(k)).toEqual(a);
+    // the line prices of the answer, sent as the total, pass: the database accepts a total below the one approved
+    const j = await aksi(k, KASIR, CV, "simpan_nota_kertas", muatanKertas(x, 120000, s), { ...om(38), kunci });
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    expect(j.data.nota).toMatchObject({ nomor: "J-1", tanggal: "2027-01-03", total: 120000 });
+    expect(j.data.nota.baris[0]).toMatchObject({ harga_satuan: 120000, sumber_harga: "tingkat" });
+  });
+});
+
 describe("[rev 3.9] paper numbers and the till's numbers (decisions 232, 233)", () => {
   const kirim = (x: Kertas) => aksi(k, KASIR, CV, "simpan_nota_kertas", muatanKertas(x, 125000, kunciBaru()), om(40));
   /** The till's next number today (2027-01-05) in the CV, and the one after. */

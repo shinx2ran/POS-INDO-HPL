@@ -399,9 +399,13 @@ export class AdapterPalsu implements Adapter {
     return this.barang.filter((b) => b.tokoId === toko && b.diubah > sejak).flatMap((b) => this.barisKatalog(b)).slice(0, batas);
   }
   /** test helper: change an item's price as the owner would (ubah_harga), so the device copy is stale */
-  ubahHarga(kode: string, harga: number): void {
+  ubahHarga(kode: string, harga: number, sejak: Date = this.sekarang()): void {
     const b = this.barang.find((x) => x.kode === kode)!;
-    b.satuan[0]!.harga.standar = harga;
+    const sj = b.satuan[0]!;
+    // the price history (what a paper nota is priced from, 4.5): the old price holds until `sejak`
+    sj.riwayatHarga ??= [{ sejak: Number.NEGATIVE_INFINITY, harga: { ...sj.harga } }];
+    sj.harga.standar = harga;
+    sj.riwayatHarga.push({ sejak: sejak.getTime(), harga: { ...sj.harga } });
     b.diubah = this.waktu();
   }
 
@@ -1207,17 +1211,24 @@ export class AdapterPalsu implements Adapter {
     };
   }
 
-  private harga(s: SatuanPalsu, t: TingkatHarga): { harga: number; standar: boolean } {
-    const h = s.harga[t];
+  /** The prices of a unit at instant `pada` (ms): the last change not after it; now when there is no history or no instant. */
+  private hargaPada(s: SatuanPalsu, pada?: number): SatuanPalsu["harga"] {
+    if (pada === undefined || !s.riwayatHarga) return s.harga;
+    const r = s.riwayatHarga.filter((x) => x.sejak <= pada).at(-1);
+    return r ? r.harga : s.harga;
+  }
+  private harga(s: SatuanPalsu, t: TingkatHarga, pada?: number): { harga: number; standar: boolean } {
+    const ph = this.hargaPada(s, pada);
+    const h = ph[t];
     if (h !== undefined) return { harga: h, standar: false };
-    if (s.harga.standar === undefined) throw new Tolak("HARGA_TIDAK_ADA");
-    return { harga: s.harga.standar, standar: t !== "standar" };
+    if (ph.standar === undefined) throw new Tolak("HARGA_TIDAK_ADA");
+    return { harga: ph.standar, standar: t !== "standar" };
   }
 
   /**
    * simpan_nota_kertas (4.5 "Paper nota"): the paper's number and date, the checks in the database's order (pattern of
    * the till's own numbers, date range, number free in the store without case or outer spaces), then the nota part
-   * saved as a sale of the paper date. [Builder decision] The fake has no price history: the prices are today's.
+   * saved as a sale of the paper date, priced at the end of the paper date (the fake's price history, ubahHarga).
    */
   private simpanNotaKertas(c: Ctx, m: M, per: (k: string, r?: unknown) => void) {
     const nomor = typeof m.nomor_kertas === "string" ? m.nomor_kertas.trim() : "";
@@ -1249,6 +1260,8 @@ export class AdapterPalsu implements Adapter {
     const sendiri: TingkatHarga = syarat?.tingkat ?? "standar";
     const tingkat = ((m.tingkat_harga as TingkatHarga | null) ?? sendiri);
     const pajak = PAJAK[c.toko]!;
+    // a paper nota is priced at the end of its paper date, never after the entry (4.5): least(ctx.waktu, date + 1 day - 1 µs)
+    const pw = kertas ? Math.min(Date.parse(c.waktu), Date.parse(`${kertas.tanggal}T00:00:00+07:00`) + 86_400_000 - 1) : undefined;
     if (m.jenis_nota === "faktur_pajak") {
       if (!pajak.pkp) throw new Tolak("FAKTUR_TOKO_NON_PKP");
       if (pel.id === PELANGGAN_UMUM_ID) throw new Tolak("FAKTUR_PERLU_PELANGGAN");
@@ -1266,10 +1279,10 @@ export class AdapterPalsu implements Adapter {
       const dasar = q * milli(s.isi);
       if (!br.qtyPecahanBoleh && (q % 1000n !== 0n || dasar % 1_000_000n !== 0n)) throw new Tolak("QTY_HARUS_BULAT", { baris: i + 1 });
       if (q % 100n !== 0n) throw new Tolak("QTY_PECAHAN_TIDAK_VALID", { baris: i + 1 });
-      let { harga, standar } = this.harga(s, tingkat);
+      let { harga, standar } = this.harga(s, tingkat, pw);
       if (standar) per("HARGA_STANDAR_DIPAKAI", { baris: i + 1 });
-      if (tingkat !== sendiri && harga < this.harga(s, sendiri).harga && !m.persetujuan_tingkat_id) {
-        throw new Tolak("TINGKAT_PERLU_PERSETUJUAN", { baris: i + 1, harga_tingkat: harga, harga_sendiri: this.harga(s, sendiri).harga });
+      if (tingkat !== sendiri && harga < this.harga(s, sendiri, pw).harga && !m.persetujuan_tingkat_id) {
+        throw new Tolak("TINGKAT_PERLU_PERSETUJUAN", { baris: i + 1, harga_tingkat: harga, harga_sendiri: this.harga(s, sendiri, pw).harga });
       }
       const hm = b.harga_manual as { harga: number; persetujuan_id: string | null } | null | undefined;
       if (hm) {

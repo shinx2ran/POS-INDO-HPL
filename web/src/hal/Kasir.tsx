@@ -20,6 +20,7 @@ import {
   periksaPersetujuan,
   periksaQty,
   rincianNotaKertas,
+  sidikHargaKertas,
   sidikNotaKertas,
   tambahBaris,
   tingkatDipakai,
@@ -155,6 +156,13 @@ export function Kasir() {
   const [setujuKertas, setSetujuKertas] = useState<{ id: string; sidik: string } | null>(null);
   const [galatKertas, setGalatKertas] = useState<{ nomor?: string; tanggal?: string }>({});
   const [tersimpan, setTersimpan] = useState<string | null>(null);
+  /**
+   * [rev 3.13 review] The unit price of each line at the paper date, as the database answered HARGA_BERUBAH; it prices the
+   * lines (not a manual price) while the lines, paper date, customer and tier are the ones it was given for.
+   */
+  const [hargaKertas, setHargaKertas] = useState<{ sidik: string; harga: (number | null)[] } | null>(null);
+  /** A paper send of this cart's key whose outcome is unknown: the mode cannot be turned off until it is settled. */
+  const [kertasTakPasti, setKertasTakPasti] = useState(false);
 
   const tokoIds = useMemo(() => tokoJual.map((t) => t.toko.id), [tokoJual]);
   const tokoCart = koreksi?.nota.toko_id ?? k.baris[0]?.tokoId ?? tokoIds[0] ?? null;
@@ -195,6 +203,8 @@ export function Kasir() {
     setSetujuKertas(null);
     setGalatKertas({});
     setTersimpan(null);
+    setHargaKertas(null);
+    setKertasTakPasti(false);
   }, []);
 
   // Load the copies (8.5.1) and poll KatalogKasirSejak every 60 s while visible and online (8.5.2).
@@ -262,7 +272,10 @@ export function Kasir() {
   }, [tokoCart, k.pelanggan, muatPelanggan, muatPelangganCart]);
 
   const satuanDari = useCallback((id: string) => katalog.barisSatuan(id), [katalog]);
-  const h = hitungKeranjang(k, satuanDari);
+  const sidikHarga = kertas ? sidikHargaKertas(k, kertas) : null;
+  const hargaTetap = hargaKertas && hargaKertas.sidik === sidikHarga ? hargaKertas.harga : null;
+  useEffect(() => { if (hargaKertas && hargaKertas.sidik !== sidikHarga) setHargaKertas(null); }, [hargaKertas, sidikHarga]);
+  const h = hitungKeranjang(k, satuanDari, hargaTetap);
   // a Koreksi: the payment is only the difference, and the old nota's own tempo is not counted twice (4.5 step 3)
   const arah = koreksi ? (h.total > koreksi.dibayar ? "tambah" : h.total < koreksi.dibayar ? "kembali" : "nol") : null;
   const selisihJumlah = koreksi ? Math.abs(h.total - koreksi.dibayar) : 0;
@@ -309,7 +322,7 @@ export function Kasir() {
 
   const selesai = (nota: NotaLengkap, peringatan: Jawaban["peringatan"]) => {
     const pcs = peringatan.map((p) => p.pesan).join("; ");
-    if (kertas) {
+    if (kertas || nota.asal === "kertas") {
       // [rev 3.13] (decision 282) a paper nota is never printed (the customer holds the paper) and the mode ends here
       bersih();
       setTersimpan(`Nota kertas ${nota.nomor} tersimpan`);
@@ -434,6 +447,20 @@ export function Kasir() {
    * for this entry). A refusal keeps the key; PERSETUJUAN_* drops the approval so the next Simpan asks for a new one;
    * "pola_mesin" is answered by the number's own field; the unknown outcome is the one of every sale ("Periksa nota ini").
    */
+  /**
+   * [rev 3.13 review] HARGA_BERUBAH of a paper nota carries the prices of the paper date: the lines take them (not a manual
+   * price), so the total shown and sent is the database's. False when they are the prices already shown.
+   */
+  const adopsiHargaKertas = (j: Jawaban): boolean => {
+    if (!kertas) return false;
+    const r = (j.rincian ?? {}) as { baris?: { no_baris: number; harga_satuan: number }[] };
+    const harga = k.baris.map((_, i) => r.baris?.find((x) => x.no_baris === i + 1)?.harga_satuan ?? null);
+    if (!harga.some((p, i) => p !== null && !k.baris[i]!.hargaManual && p !== h.harga[i]?.harga)) return false;
+    setHargaKertas({ sidik: sidikHargaKertas(k, kertas), harga });
+    setInfo("Harga disesuaikan ke harga yang berlaku pada tanggal nota kertas. Periksa total, lalu simpan lagi.");
+    return true;
+  };
+
   const kirimKertas = async (persetujuanId: string, sidik: string) => {
     if (!kertas || !anggotaCart) return;
     setSetujuKertas({ id: persetujuanId, sidik });
@@ -442,9 +469,17 @@ export function Kasir() {
     const hsl = await kirim<{ nota: NotaLengkap; antrian_cetak_id: string | null }>("simpan_nota_kertas", anggotaCart.toko.id, k.kunci, m);
     setSibuk(false);
     if (hsl.jenis === "masuk_ulang") return setInfo("Masuk ulang");
-    if (hsl.jenis === "periksa") return setPeriksa(true);
+    if (hsl.jenis === "periksa") {
+      setKertasTakPasti(true);   // it may still land: the mode stays until the key is settled
+      return setPeriksa(true);
+    }
     const j = hsl.jawaban;
     if (j.ok && j.data) return selesai(j.data.nota, j.peringatan);
+    setKertasTakPasti(false);   // a definite answer
+    if (j.kode === "HARGA_BERUBAH" && adopsiHargaKertas(j)) {
+      await katalog.segarkan(anggotaCart.toko.id).catch(() => undefined);
+      return;
+    }
     const r = (j.rincian ?? {}) as { kolom?: string; sebab?: string };
     if (j.kode === "MUATAN_TIDAK_VALID" && r.kolom === "nomor_kertas" && r.sebab === "pola_mesin") {
       return setGalatKertas({ nomor: "Nomor ini seperti nomor nota dari aplikasi. Pakai nomor yang tertulis di nota kertas." });
@@ -531,6 +566,12 @@ export function Kasir() {
     }
     if (d.jenis === "nota_kertas") {
       setDialog(null);
+      // [rev 3.13 review] the approval is for what the approver saw: a cart that changed while it waited is not sent on it
+      if (!kertas || sidikNotaKertas(k, h, kertas) !== d.sidik) {
+        setSetujuKertas(null);
+        setInfo("Isi nota berubah saat menunggu persetujuan. Minta persetujuan lagi.");
+        return;
+      }
       void kirimKertas(id, d.sidik);
       return;
     }
@@ -551,6 +592,7 @@ export function Kasir() {
   const bisaSimpan = !!k.baris.length && !sibuk && !putus && !masihPerlu && perlu?.tempo !== "TEMPO_PERLU_PELANGGAN";
   // [rev 3.13] while a paper nota is being sent or its outcome is unknown, its number, date and the mode itself are locked
   const kunciKertas = sibuk || periksa;
+  const kunciBatal = kunciKertas || kertasTakPasti;
   const hariIni = tanggalWib(new Date());
   const rinciTolak = (tolak?.rincian ?? {}) as Record<string, unknown>;
   const sidikKini = kertas ? sidikNotaKertas(k, h, kertas) : null;
@@ -580,7 +622,7 @@ export function Kasir() {
           <div role="region" aria-label="Mode nota kertas" className="flex flex-col gap-1 rounded border-2 border-yellow-600 bg-yellow-300 p-2 text-sm text-yellow-950">
             <div className="flex items-center gap-2">
               <b>Mode nota kertas: memasukkan penjualan yang ditulis di nota kertas</b>
-              <Tombol varian="kedua" className="ml-auto px-2 py-1" disabled={kunciKertas} onClick={matikanKertas}>Batal nota kertas</Tombol>
+              <Tombol varian="kedua" className="ml-auto px-2 py-1" disabled={kunciBatal} onClick={matikanKertas}>Batal nota kertas</Tombol>
             </div>
             <div className="flex flex-wrap items-start gap-3">
               <label className="flex flex-col">Nomor nota kertas
@@ -621,7 +663,7 @@ export function Kasir() {
             Faktur pajak
           </label>
           {!koreksi ? (
-            <Tombol varian={kertas ? "utama" : "kedua"} className="px-2 py-1" aria-pressed={!!kertas} disabled={kunciKertas}
+            <Tombol varian={kertas ? "utama" : "kedua"} className="px-2 py-1" aria-pressed={!!kertas} disabled={kunciBatal}
               onClick={() => { if (kertas) matikanKertas(); else { setKertas({ nomor: "", tanggal: "" }); setTolak(null); setInfo(null); } }}>Nota kertas</Tombol>
           ) : null}
           {perlu?.tingkat ? <Tombol varian="kedua" className="px-2 py-1" onClick={() => setDialog({ jenis: "tingkat_murah", rincian: { total_tampil: h.total, tingkat_harga: k.tingkat }, ket: `Tingkat ${k.tingkat} lebih murah dari tingkat pelanggan` })}>Tingkat: perlu persetujuan</Tombol> : null}
@@ -643,6 +685,7 @@ export function Kasir() {
                       <div>{barang?.nama ?? s?.nama ?? "?"}</div>
                       {g ? <div className="text-xs text-red-600">{PESAN_QTY[g] ?? PESAN_KODE[g] ?? g}</div> : null}
                       {berubah.has(i) ? <div className="text-xs text-amber-700">harga berubah</div> : null}
+                      {kertas && hargaTetap?.[i] != null && !b.hargaManual ? <div className="text-xs text-amber-800" data-testid="harga-tanggal-kertas">harga tanggal {tanggalTampil(kertas.tanggal)}</div> : null}
                       {b.hargaManual && !b.hargaManual.persetujuanId ? (
                         <button type="button" className="text-xs text-blue-700 underline" onClick={() => setDialog({ jenis: "harga_manual", baris: i, rincian: { total_tampil: h.total, baris: i + 1, barang_id: b.barangId, satuan_jual_id: b.satuanJualId, harga: b.hargaManual!.harga }, ket: `Harga manual ${rupiah(b.hargaManual!.harga)}` })}>Harga manual: perlu persetujuan</button>
                       ) : null}
@@ -747,7 +790,7 @@ export function Kasir() {
         <div className="flex gap-2">
           <Tombol className="flex-1 py-3 text-lg" disabled={!bisaSimpan} onClick={simpan}>{sibuk ? "Menyimpan…" : koreksi ? "Simpan koreksi (F9)" : kertas ? "Simpan nota kertas (F9)" : "Simpan (F9)"}</Tombol>
           <Tombol varian="kedua" disabled={!k.baris.length || putus || !!koreksi || !!kertas} title={kertas ? "Nota kertas tidak bisa ditahan" : undefined} onClick={tahan}>Tahan</Tombol>
-          <Tombol varian="kedua" disabled={!!kertas && kunciKertas} onClick={bersih}>Kosongkan</Tombol>
+          <Tombol varian="kedua" disabled={!!kertas && kunciBatal} onClick={bersih}>Kosongkan</Tombol>
         </div>
       </section>
 

@@ -33,6 +33,8 @@ export interface SatuanPalsu {
   isi: string;
   urutan: number;
   harga: Partial<Record<TingkatHarga, number>>;
+  /** price changes in time order (the test hook ubahHarga appends); none = the price has always been `harga` */
+  riwayatHarga?: { sejak: number; harga: Partial<Record<TingkatHarga, number>> }[];
   aktif: boolean;
 }
 

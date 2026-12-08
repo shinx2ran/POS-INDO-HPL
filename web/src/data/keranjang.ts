@@ -88,10 +88,16 @@ export interface Hitungan {
   galat: string | null;
 }
 
-export function hitungKeranjang(k: Keranjang, satuan: (id: string) => BarisKatalog | null): Hitungan {
+/**
+ * `hargaTetap` (paper nota only, [rev 3.13 review]): the unit price of each line at the paper date, as the database answered
+ * HARGA_BERUBAH; it replaces the catalog's price of a non-manual line (a manual price keeps its own).
+ */
+export function hitungKeranjang(k: Keranjang, satuan: (id: string) => BarisKatalog | null, hargaTetap?: readonly (number | null)[] | null): Hitungan {
   const t = tingkatDipakai(k);
-  const harga = k.baris.map((b) => {
+  const harga = k.baris.map((b, i) => {
     if (b.hargaManual) return { harga: b.hargaManual.harga, standar: false };
+    const tetap = hargaTetap?.[i];
+    if (tetap !== undefined && tetap !== null) return { harga: tetap, standar: false };
     const s = satuan(b.satuanJualId);
     const h = s ? hargaUntuk(s, t) : { harga: null, standar: false };
     return { harga: h.harga ?? 0, standar: h.standar };
@@ -188,6 +194,14 @@ export function muatanNotaKertas(k: Keranjang, h: Hitungan, perangkat: string | 
   const { versi: _versi, ...nota } = muatanNota(k, h, { mintaCetak: false, perangkat });
   return { versi: 1 as const, nomor_kertas: kertas.nomor.trim(), tanggal_kertas: kertas.tanggal, persetujuan_id: persetujuanId, nota };
 }
+
+/**
+ * [rev 3.13 review] What a paper-date price override (HARGA_BERUBAH's line prices) was given for: the lines (item, unit,
+ * quantity), the paper date, the customer and the tier. Another text drops the override.
+ */
+export const sidikHargaKertas = (k: Keranjang, kertas: IsianKertas): string => JSON.stringify([
+  k.baris.map((b) => [b.barangId, b.satuanJualId, b.qty]), kertas.tanggal, k.pelanggan?.pelangganId ?? null, tingkatDipakai(k),
+]);
 
 /**
  * The `rincian` of the nota_kertas approval (decision 228): the number, the paper date and the total the approver
