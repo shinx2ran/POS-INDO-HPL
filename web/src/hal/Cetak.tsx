@@ -3,30 +3,13 @@
 import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
 import { kwitansiUntukCetak, notaUntukCetak } from "../data/cetak.ts";
-import { Kertas, KertasKwitansi, KertasRingkasan } from "../komponen/Kertas.tsx";
+import { fontMerekSiap, Kertas, KertasKwitansi, KertasRingkasan } from "../komponen/Kertas.tsx";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
 /** [Builder decision] The print dialog opens by itself once per print view unless VITE_CETAK_OTOMATIS=0
  *  (the smoke test and demos turn it off). */
 export const cetakOtomatis = (): boolean => import.meta.env.VITE_CETAK_OTOMATIS !== "0" && import.meta.env.MODE !== "test";
-
-/** [rev 3.13] The family of the printed brand line (app.css .merek-cetak, @fontsource/racing-sans-one). */
-export const FONT_MEREK = "Racing Sans One";
-
-/**
- * [rev 3.13] Resolves once the brand font is ready to draw `merek`, so the first print of a nota with a brand
- * does not fall back to another font (the font file is bundled and precached; font-display swap would
- * otherwise print with the fallback while it loads). No brand, or no FontFace API: at once. A font that
- * does not load within `batasMs` does not hold the print back.
- */
-export function fontMerekSiap(merek: string | null | undefined, batasMs = 3000): Promise<void> {
-  const fonts = typeof document !== "undefined" ? document.fonts : undefined;
-  if (!merek || !fonts) return Promise.resolve();
-  const siap = fonts.load(`400 26px "${FONT_MEREK}"`, merek).then(() => fonts.ready).then(() => undefined);
-  const batas = new Promise<void>((r) => setTimeout(r, batasMs));
-  return Promise.race([siap, batas]).catch(() => undefined);
-}
 
 export function Cetak() {
   const { cetakan } = useApp();

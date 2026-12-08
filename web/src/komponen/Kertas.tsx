@@ -6,6 +6,23 @@
 // are keyed by position: the owner's message may hold two equal lines.
 import type { KwitansiCetak, NotaCetak } from "../data/cetak.ts";
 
+/** [rev 3.13] The family of the printed brand line (app.css .merek-cetak, @fontsource/racing-sans-one). */
+export const FONT_MEREK = "Racing Sans One";
+
+/**
+ * [rev 3.13] Resolves once the brand font is ready to draw `merek`, so the first print of a nota with a brand
+ * does not fall back to another font (the font file is bundled and precached; font-display swap would
+ * otherwise print with the fallback while it loads). No brand, or no FontFace API: at once. A font that
+ * does not load within `batasMs` does not hold the print back.
+ */
+export function fontMerekSiap(merek: string | null | undefined, batasMs = 3000): Promise<void> {
+  const fonts = typeof document !== "undefined" ? document.fonts : undefined;
+  if (!merek || !fonts) return Promise.resolve();
+  const siap = fonts.load(`400 26px "${FONT_MEREK}"`, merek).then(() => fonts.ready).then(() => undefined);
+  const batas = new Promise<void>((r) => setTimeout(r, batasMs));
+  return Promise.race([siap, batas]).catch(() => undefined);
+}
+
 type Pasangan = { label: string; nilai: string };
 const TEBAL = new Set(["TOTAL", "JUMLAH", "Sisa"]);
 

@@ -6,7 +6,8 @@
 // locally. posdb keeps its rows between runs: keys are random, a session left open on an earlier day is
 // closed first, and no assertion counts rows of the whole store.
 import { randomUUID } from "node:crypto";
-import { type DataSimpanNota, type HasilNotaById, type NotaBaca, notaDariBaca, notaDariBaris, notaUntukCetak } from "../../packages/kontrak/src/index.ts";
+import { type DataSimpanNota, type HasilNotaById, type NotaBaca, type PembayaranKwitansiBaca, kwitansiDariBaca, kwitansiUntukCetak, normalUuid, notaDariBaca,
+  notaDariBaris, notaUntukCetak } from "../../packages/kontrak/src/index.ts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BRG, CV, KASIR, KONSULTAN, PEMILIK, PLG1, SJ, TOKO2 } from "../../db/tests/isi-uji.ts";
@@ -142,6 +143,49 @@ describe("route B, tempo and its payment", () => {
     expect(t2.vTagihanTerbukas.some((r) => r.nomor === n.nomor)).toBe(false);
     // a paid-off nota keeps only the pada_nota rows on its print (5.4)
     expect(notaDariBaca(await kueri<HasilNotaById>(kasir.dc, "NotaById", { toko: CV, id: n.id }))).toEqual(n);
+  });
+});
+
+describe("[rev 3.13] the store's brand and nota message through the connector", () => {
+  const setel = (m: J, p = pemilik) => langsung(p, "simpan_toko", { versi: 1, ...m });
+  // posdb keeps its rows between runs: the CV goes back to no brand and no message
+  afterAll(async () => { await setel({ merek_cetak: null, pesan_nota: null }); });
+
+  it("the owner sets them (tidied), SiapaSaya shows them; a cashier is refused", async () => {
+    expect(await setel({ merek_cetak: "  Contoh HPL ", pesan_nota: " Barang yang sudah dibeli \r\n\n tidak dapat dikembalikan " }))
+      .toMatchObject({ ok: true, data: { toko: { merek_cetak: "Contoh HPL", pesan_nota: "Barang yang sudah dibeli\ntidak dapat dikembalikan" } } });
+    expect(await setel({ merek_cetak: "Lain" }, kasir)).toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH" });
+    expect(await setel({ pesan_nota: "1\n2\n3\n4\n5\n6" })).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pesan_nota" } });
+    const d = await kueri<{ pengguna: J }>(kasir.dc, "SiapaSaya");
+    const t = (d.pengguna.keanggotaanTokos_on_pengguna as J[]).map((x) => x.toko).find((x) => normalUuid(x.id) === CV)!;
+    expect(t).toMatchObject({ merekCetak: "Contoh HPL", pesanNota: "Barang yang sudah dibeli\ntidak dapat dikembalikan" });
+  });
+
+  it("a nota keeps them: NotaById and the print list give the snapshot back after the settings change; so does its kwitansi", async () => {
+    const a = await simpan(langsung, kasir, { pelanggan_id: PLG1, metode: "tempo", minta_cetak: true, salinan: 1,
+      baris: [{ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "1", harga_manual: null }] });
+    expect(a.ok, JSON.stringify(a)).toBe(true);
+    const n = a.data.nota;
+    expect(n.toko).toMatchObject({ merek: "Contoh HPL", pesan_nota: "Barang yang sudah dibeli\ntidak dapat dikembalikan" });
+    expect((await setel({ merek_cetak: "Contoh Baru", pesan_nota: null })).ok).toBe(true);
+    const byId = notaDariBaca(await kueri<HasilNotaById>(kasir.dc, "NotaById", { toko: CV, id: n.id }));
+    expect(byId).toEqual(n);
+    const c = notaUntukCetak(byId);
+    expect(c.merek).toBe("Contoh HPL");
+    expect(c.kaki.slice(-3)).toEqual(["Barang yang sudah dibeli", "tidak dapat dikembalikan", "Terima kasih"]);
+    const l = await kueri<{ antrianCetaks: (J & { nota: NotaBaca })[] }>(kasir.dc, "AntrianCetak", { toko: CV });
+    expect(notaDariBaris(l.antrianCetaks.find((r) => normalUuid(r.id) === normalUuid(a.data.antrian_cetak_id))!.nota)).toEqual(n);
+    // its kwitansi: the brand of the nota's snapshot, from the answer and from the print list's payment read
+    const b = await langsung(kasir, "terima_pembayaran_tempo", { versi: 1, nota_id: n.id, metode: "tunai", jumlah: n.total,
+      uang_diterima: n.total, referensi: null, minta_cetak: true, salinan: 1, perangkat: "uji-emu" });
+    expect(b).toMatchObject({ ok: true, data: { kwitansi: { toko: { merek: "Contoh HPL" } } } });
+    const l2 = await kueri<{ antrianCetaks: J[] }>(kasir.dc, "AntrianCetak", { toko: CV });
+    const kw = l2.antrianCetaks.find((r) => normalUuid(r.id) === normalUuid(b.data.antrian_cetak_id))!;
+    expect(kwitansiDariBaca(kw.pembayaran as PembayaranKwitansiBaca)).toEqual(b.data.kwitansi);
+    expect(kwitansiUntukCetak(b.data.kwitansi).merek).toBe("Contoh HPL");
+    for (const id of [a.data.antrian_cetak_id, b.data.antrian_cetak_id]) {
+      expect((await langsung(kasir, "tandai_cetak", { versi: 1, antrian_cetak_id: id, status: "dicetak" })).ok).toBe(true);
+    }
   });
 });
 

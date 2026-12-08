@@ -6,7 +6,7 @@ import { kwitansiUntukCetak, notaUntukCetak } from "../data/cetak.ts";
 import type { AntrianCetak as A } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { waktuTampil } from "../data/waktu.ts";
-import { Kertas, KertasKwitansi } from "../komponen/Kertas.tsx";
+import { fontMerekSiap, Kertas, KertasKwitansi } from "../komponen/Kertas.tsx";
 import { useBaca, useKirim } from "../komponen/kirim.ts";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -42,6 +42,8 @@ export function AntrianCetak() {
   };
 
   if (!toko) return null;
+  // [rev 3.13] a document with the store's brand waits for the brand font before the print dialog
+  const merekDari = (a: A) => a.nota?.toko.merek ?? a.kwitansi?.toko.merek ?? null;
   const isi = (a: A) => a.nota ? Array.from({ length: a.salinan }, (_, i) => <Kertas key={i} c={notaUntukCetak(a.nota!)} />)
     : a.kwitansi ? <KertasKwitansi c={kwitansiUntukCetak(a.kwitansi)} /> : <p>Ringkasan kas: buka Kas harian untuk cetak.</p>;
   return (
@@ -58,7 +60,7 @@ export function AntrianCetak() {
                 <b>{a.jenisDokumen}</b> {a.nota?.nomor ?? a.kwitansi?.nomor ?? ""} {a.cetakUlang ? "(cetak ulang)" : ""}
                 <div className="text-xs text-slate-500">{a.perangkat ?? ""} · {waktuTampil(a.dimintaPada)} · {a.salinan} salinan</div>
               </div>
-              <Tombol onClick={() => { setCetak(a); setTimeout(() => window.print(), 200); }}>Cetak</Tombol>
+              <Tombol onClick={() => { setCetak(a); setTimeout(() => void fontMerekSiap(merekDari(a)).then(() => window.print()), 200); }}>Cetak</Tombol>
               <Tombol varian="kedua" onClick={() => tandai(a, "dibatalkan")}>Lewati</Tombol>
             </li>
           ))}
