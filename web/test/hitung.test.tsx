@@ -689,23 +689,32 @@ describe("a send whose outcome is unknown locks the list (decision 260)", () => 
     expect(((await jumlah(EDG)) as HTMLInputElement).value).toBe("3");
   });
 
-  it("a definite thrown refusal of a resend after a reload shows the error on the summary", async () => {
+  // [rev 3.12] (decision 260) once a try of a key ended unknown, that copy may have arrived: a later thrown
+  // "definite" code (a proxy's 403, a redeploy) must not unlock the list, or an edit sent under a new key is lost
+  it("a definite thrown code after an unknown try of the same key keeps the list locked, also after a reload", async () => {
     const u = userEvent.setup();
     const a = new AdapterPalsu({ sekarang: () => SEKARANG });
-    const kirim = vi.spyOn(a, "kirimTautanHitung").mockRejectedValue(new GalatTransport("Failed to fetch"));
+    const kirim = vi.spyOn(a, "kirimTautanHitung")
+      .mockRejectedValueOnce(new GalatTransport("GALAT_SISTEM", "internal"))
+      .mockRejectedValue(new GalatTransport("ASAL_TIDAK_BOLEH", "permission-denied", 403));
     const { unmount } = halaman(a);
     await isiLalu(u, HPL, "7");
     await keRingkasan(u);
     await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
     await screen.findByText(/Belum ada jawaban dari server/);
+    expect(screen.getByRole("heading", { name: "Pengiriman belum pasti" })).toBeTruthy();
+    expect(new Set(kirim.mock.calls.map((c) => c[0].kunci)).size).toBe(1);
+    expect(baca().kirim?.tak_pasti).toBe(true);
+    expect(baca().kirim?.pernah_ragu).toBe(true);
     unmount();
     kirim.mockRejectedValue(new GalatTransport("MUATAN_TIDAK_VALID", "invalid-argument"));
     halaman(a);
     await u.click(await screen.findByRole("button", { name: "Kirim ulang" }));
-    expect(await screen.findByText(PESAN_KODE.MUATAN_TIDAK_VALID!)).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Pengiriman belum pasti" })).toBeNull();
-    expect(screen.getByRole("heading", { name: "Periksa hitungan" })).toBeTruthy();
-    expect(baca().kirim?.tak_pasti).toBe(false);
+    await screen.findByText(/Belum ada jawaban dari server/);
+    expect(screen.getByRole("heading", { name: "Pengiriman belum pasti" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Perbaiki hitungan" })).toBeNull();
+    expect(new Set(kirim.mock.calls.map((c) => c[0].kunci)).size).toBe(1);
+    expect(baca().kirim?.tak_pasti).toBe(true);
   });
 
   it.each(["unavailable", "internal", "deadline-exceeded", "unknown"])("a thrown %s stays uncertain: resent with the same key, then locked", async (transport) => {

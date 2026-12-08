@@ -143,6 +143,10 @@ export interface KirimTertunda {
   /** [rev 3.12] (decision 260) true from the first try until a definite answer (a refusal): the send may have
    *  arrived, so the list is locked and only a resend with this key is allowed */
   tak_pasti?: boolean;
+  /** [rev 3.12] (decision 260) true once any try of this key ended with an unknown outcome: a later try's refusal
+   *  that the function throws before writing (KODE_TRANSPORT_PASTI) is then no longer definite, since the earlier
+   *  copy may have arrived; the list stays locked */
+  pernah_ragu?: boolean;
 }
 
 /** What the page knew of the link when the list was written: [rev 3.12] (decision 261) the count is told by its id

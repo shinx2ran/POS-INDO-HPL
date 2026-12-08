@@ -215,7 +215,8 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   }, [kode, taruh, ubahSimpanan]);
 
   /** One send, resent with the SAME key and body while the outcome is unknown (6.3 rule 2). */
-  const kirimTertunda: (t: KirimTertunda) => Promise<void> = useCallback(async (t: KirimTertunda) => {
+  const kirimTertunda: (t: KirimTertunda) => Promise<void> = useCallback(async (t0: KirimTertunda) => {
+    let t = t0;
     if (!kode) return;
     setKirim({ s: "mengirim" });
     const { jeda, acak, tidur } = pengaturanHitung;
@@ -231,15 +232,21 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
           if (hidup.current) setKirim({ s: "sibuk" });
           return;
         }
-        // [rev 3.12] (decision 260) thrown before anything was written: definite, never resent
-        if (e instanceof GalatTransport && KODE_TRANSPORT_PASTI.has(e.kode)) {
+        // [rev 3.12] (decision 260) thrown before anything was written: definite, never resent; but only while no
+        // earlier try of this key ended unknown (that copy may have arrived, so the list must stay locked)
+        if (e instanceof GalatTransport && KODE_TRANSPORT_PASTI.has(e.kode) && !t.pernah_ragu) {
           selesaiKirim(tolakTransport(e, t), t, (lama) => void kirimTertunda(lama));
           return;
+        }
+        if (!t.pernah_ragu) {
+          t = { ...t, pernah_ragu: true };
+          const kunci = t.kunci;
+          ubahSimpanan((x) => (x.kirim?.kunci === kunci ? { ...x, kirim: { ...x.kirim, pernah_ragu: true } } : x));
         }
       }
     }
     if (hidup.current) setKirim({ s: "periksa" });
-  }, [adapter, kode, perangkat, selesaiKirim]);
+  }, [adapter, kode, perangkat, selesaiKirim, ubahSimpanan]);
 
   const kirimSekarang = () => {
     if (!kode) return;
