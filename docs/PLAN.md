@@ -14,7 +14,7 @@ State on 8 Dec 2026: of the 21 report views in 8.4, four exist (`VTagihanTerbuka
 | R3 | Laporan pembelian and input PPN | `VLaporanPembelian`, `VLaporanPembelianBaris`, `VLaporanOngkir`, `VPpnMasukan` | |
 | R4 | Piutang dan hutang, pengeluaran | `VPiutangUmur`, `VLaporanPengeluaran`, `VLaporanPengeluaranNilai` | |
 | R5 | Laporan stok opname | `VLaporanOpname`, `VLaporanOpnameBaris`, `VLaporanOpnameNilai` | |
-| R6 | Report screens with Excel and PDF download (A4, 9B-25) | the views above | needs a library decision first |
+| R6 | Report screens with Excel and PDF download (A4, 9B-25) | the views above | export decided (below) |
 | R7 | `tools/beban.mjs`: `EXPLAIN (ANALYZE, BUFFERS)` of each report over a synthetic year, 2 s budget | all | |
 
 Each phase R1–R5 delivers, for its views:
@@ -31,3 +31,14 @@ Each phase R1–R5 delivers, for its views:
 Rules for every phase: whole rupiah as integers, no float; no view reads a mutable column for a past figure
 (8.4 "append-only ledgers"); the two stores never mix; `npm run db:skema` after a schema change and
 `npm run dc:bangun` with 0 not accepted.
+
+## Export decision (8 Dec 2026, orchestrator)
+
+- **Excel:** a small hand-written .xlsx writer (store-only zip, sheet XML, CRC32), no library. Whole rupiah as
+  numeric cells with `#,##0`, quantities as numeric cells with up to 3 decimals, other columns as inline text;
+  column widths and a frozen header row. Rejected: SheetJS on npm (0.18.5, deprecated; maintained builds only on
+  its own CDN), ExcelJS (large, stalled), write-excel-file (depends on a Node-only zip package). Tests: the file
+  round-trips through the project's own reader (`web/src/data/xlsx.ts`), and one sample is opened in LibreOffice.
+- **PDF:** the browser's print to PDF (`window.print()`, `@page { size: A4 }`, `thead { display:
+  table-header-group }`), as the nota print already does. Revisit with jsPDF (lazy-loaded) only if reliable
+  "page X of Y" on phones is required.
