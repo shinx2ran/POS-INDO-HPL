@@ -29,7 +29,8 @@ spec 7.5, default B), `VITE_EMULATOR=1` (auth 9099, SQL Connect 9399, functions 
   simpan_nota payload), `cetak.ts` (printed nota and kwitansi; a read is mapped by kontrak's `notaDariBaris`),
   `muatan.ts` (payload schemas).
 - `src/hal/` – screens: Masuk, Kasir, Cetak, Riwayat, KasHarian, Tempo, Ditahan, Persetujuan, AntrianCetak,
-  DaftarGalat.
+  DaftarGalat; `Hitung` is the count-link phone page, the one route without a sign-in (spec 7.6): on the fake backend
+  (`npm run web:dev -- --mode palsu`) open `/hitung#k=ContohKodeTautanHitungUntukDemoSaja01234567`.
 - `src/komponen/` – the frame, item search (packages/cari), approval dialog, printed paper, shared pieces.
 
 `firebase.ts` calls the connector operations by name (`queryRef` / `mutationRef`, reads always from the server).

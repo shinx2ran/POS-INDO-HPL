@@ -114,7 +114,9 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
       const lama = s.isian.find((x) => kunciIsian(x.area, x.barang_id) === k);
       const satuan = satuanId ?? lama?.satuan_jual_id ?? satuanAwal(b)?.satuan_jual_id ?? "";
       const rest = s.isian.filter((x) => kunciIsian(x.area, x.barang_id) !== k);
-      const isian: IsianHitung[] = teks.trim() === "" ? rest : [...rest, { area, barang_id: b.barang_id, satuan_jual_id: satuan, teks, pada: new Date().toISOString() }];
+      // an empty box is dropped, unless its unit was changed: the choice is kept for when the count is typed
+      const bawaan = satuan === (satuanAwal(b)?.satuan_jual_id ?? "");
+      const isian: IsianHitung[] = teks.trim() === "" && bawaan ? rest : [...rest, { area, barang_id: b.barang_id, satuan_jual_id: satuan, teks, pada: new Date().toISOString() }];
       return { ...s, isian, kirim: null };
     });
     setKirim({ s: "diam" });
@@ -182,7 +184,8 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
       </Kerangka>
     );
   }
-  const adaDaftar = simpanan.isian.length > 0;
+  const terisi = simpanan.isian.filter((x) => x.teks.trim() !== "");
+  const adaDaftar = terisi.length > 0;
   if (buka.s === "memuat") return <Kerangka><p className="text-slate-600">Memuat tautan…</p></Kerangka>;
   if (buka.s === "galat") {
     return (
@@ -229,7 +232,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
         <h1 className="text-xl font-bold">Periksa hitungan</h1>
         <p className="text-sm text-slate-700">{info.toko_nama} · {info.judul} · {info.nama_penghitung}</p>
         {info.area.map((a) => {
-          const daftar = simpanan.isian.filter((x) => x.area === a);
+          const daftar = terisi.filter((x) => x.area === a);
           return (
             <section key={a} aria-label={`Area ${a}`} className="rounded border border-slate-300 bg-white p-3">
               <h2 className="font-semibold">Area {a}</h2>
@@ -267,11 +270,11 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
 
   const q = cari.trim().toLowerCase();
   const cocok = buka.barang.filter((b) => {
-    if (hanyaIsi && !isianPeta.has(kunciIsian(area, b.barang_id))) return false;
+    if (hanyaIsi && !isianPeta.get(kunciIsian(area, b.barang_id))?.teks.trim()) return false;
     if (!q) return true;
     return `${b.nama} ${b.kode} ${b.nama_toqoo ?? ""}`.toLowerCase().includes(q);
   });
-  const diisiDiArea = simpanan.isian.filter((x) => x.area === area).length;
+  const diisiDiArea = terisi.filter((x) => x.area === area).length;
 
   return (
     <Kerangka lebar>
@@ -311,8 +314,8 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
       {cocok.length === 0 ? <p className="text-slate-600">Tidak ada barang yang cocok.</p> : null}
       {cocok.length > tampil ? <Besar varian="kedua" onClick={() => setTampil((n) => n + BATAS_TAMPIL)}>Tampilkan lebih banyak</Besar> : null}
       <div className="sticky bottom-0 -mx-3 border-t border-slate-300 bg-white p-3">
-        <Besar onClick={() => { setKirim({ s: "diam" }); setLayar("ringkas"); }} disabled={simpanan.isian.length === 0}>
-          Periksa dan kirim ({simpanan.isian.length} barang)
+        <Besar onClick={() => { setKirim({ s: "diam" }); setLayar("ringkas"); }} disabled={terisi.length === 0}>
+          Periksa dan kirim ({terisi.length} barang)
         </Besar>
       </div>
     </Kerangka>

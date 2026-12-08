@@ -7,7 +7,7 @@ import type { BarangTautanHitung, HasilBukaTautan, HasilKirimTautan, MasukanKiri
 import { type BarangPalsu, id, type M } from "./palsu-dasar.ts";
 
 /** The sample link's code (43 base64url characters; invented). */
-export const KODE_HITUNG_PALSU = "ContohKodeTautanHitungUntukDemoSaja0123456";
+export const KODE_HITUNG_PALSU = "ContohKodeTautanHitungUntukDemoSaja01234567";
 export const AREA_HITUNG_PALSU = ["Gudang", "Toko"] as const;
 
 interface BarisSimpan { barang_id: string; satuan_jual_id: string; qty: string; area: string }

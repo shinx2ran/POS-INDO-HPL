@@ -3,7 +3,7 @@
 // nota (senior PIN at the counter, NOTA PENGGANTI) -> a faktur tempo sale (NOTA (FAKTUR PAJAK)) -> Bayar tempo
 // (KWITANSI) -> Daftar cetak (a tablet's kwitansi request, printed through kontrak's mapper) -> Ditahan
 // (Tahan, Lanjutkan) -> Persetujuan (a waiting request decided with a PIN) -> [rev 3.8] the owner's purchase with
-// PPN -> Utang supplier paid off. Invented data only.
+// PPN -> Utang supplier paid off -> the count-link phone page at /hitung#k=... without a sign-in. Invented data only.
 // Run with `npm run uji:web` (builds first). Chromium comes from the global Playwright install.
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -213,6 +213,26 @@ try {
   await page.getByRole("button", { name: "Bayar Rp 1.665.000" }).click();
   await page.getByText("Tidak ada utang supplier").waitFor();
   ok("Utang supplier: the debt shown and paid off");
+
+  // [rev 3 count links] the phone page, in a fresh browser context (no sign-in, no session) on a 360 px screen
+  const ponsel = await browser.newContext({ viewport: { width: 360, height: 640 } });
+  const hal = await ponsel.newPage();
+  const galatPonsel = [];
+  hal.on("pageerror", (e) => galatPonsel.push(String(e)));
+  await hal.goto(`${URL}/hitung#k=ContohKodeTautanHitungUntukDemoSaja01234567`);
+  await hal.getByRole("heading", { name: "Hitung contoh akhir tahun" }).waitFor();
+  if (hal.url().includes("#k=")) throw new Error(`the code stayed in the address: ${hal.url()}`);
+  if (await hal.getByLabel("Email").count()) throw new Error("the count page asked for a sign-in");
+  const lebar = await hal.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (lebar > 0) throw new Error(`the count page is ${lebar}px wider than a 360 px screen`);
+  await hal.getByLabel("Jumlah Edging PVC Putih 22 mm").fill("12,5");
+  await hal.getByRole("button", { name: /Periksa dan kirim/ }).click();
+  await hal.getByText("12,5 meter").waitFor();
+  await hal.getByRole("button", { name: /Kirim hitungan/ }).click();
+  await hal.getByRole("heading", { name: "Hitungan terkirim" }).waitFor();
+  if (galatPonsel.length) throw new Error(`count page errors: ${galatPonsel.join("; ")}`);
+  await ponsel.close();
+  ok("Hitung: the count-link page opens without a sign-in on a 360 px screen, 12,5 m sent");
   if (galatHalaman.length) throw new Error(`page errors: ${galatHalaman.join("; ")}`);
 } catch (e) {
   gagal = true;

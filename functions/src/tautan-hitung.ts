@@ -48,6 +48,10 @@ export interface BarangTautan {
   kode: string;
   nama: string;
   kategori: string;
+  /** [rev 3.12] (decision 256) the old Toqoo name(s), shown small under the name (4.9), or null */
+  nama_toqoo: string | null;
+  /** [rev 3.12] (decision 256) whether a fraction may be typed (barang.qty_pecahan_boleh) */
+  pecahan_boleh: boolean;
   satuan: { satuan_jual_id: string; satuan: string; isi: number }[];
 }
 
@@ -82,9 +86,11 @@ export function portalDataConnectTautan(): PortalTautan {
       return r.data.query.permintaanAksi.jawaban;
     },
     async daftarBarangTautan(toko) {
-      const r = await dc.executeQuery<{ barangs: { id: string; kode: string; nama: string; kategori: string;
-        satuanJuals_on_barang: { id: string; satuan: string; isi: number }[] }[] }, object>("DaftarBarangTautan", { toko });
+      const r = await dc.executeQuery<{ barangs: { id: string; kode: string; nama: string; kategori: string; qtyPecahanBoleh: boolean;
+        satuanJuals_on_barang: { id: string; satuan: string; isi: number }[]; barangToqoos_on_barang: { namaToqoo: string }[] }[] }, object>(
+        "DaftarBarangTautan", { toko });
       return r.data.barangs.map((b) => ({ barang_id: b.id, kode: b.kode, nama: b.nama, kategori: b.kategori,
+        nama_toqoo: b.barangToqoos_on_barang.map((t) => t.namaToqoo).join(", ") || null, pecahan_boleh: b.qtyPecahanBoleh === true,
         satuan: b.satuanJuals_on_barang.map((s) => ({ satuan_jual_id: s.id, satuan: s.satuan, isi: Number(s.isi) })) }));
     },
   };

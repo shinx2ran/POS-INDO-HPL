@@ -46,6 +46,16 @@ describe("as admin, without impersonate", () => {
     const r = await dc().executeQuery<any, object>("CariTautan", { kodeHash: "c".repeat(64), sekarang: new Date().toISOString() });
     expect(r.data.tautan ?? null).toBeNull();
   });
+
+  it("[rev 3.12] (decision 256) DaftarBarangTautan gives each item its fraction flag and its old Toqoo names", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const r = await dc().executeQuery<any, object>("DaftarBarangTautan", { toko: CV });
+    expect(r.data.barangs.length).toBeGreaterThan(0);
+    for (const b of r.data.barangs) {
+      expect(typeof b.qtyPecahanBoleh).toBe("boolean");
+      expect(Array.isArray(b.barangToqoos_on_barang)).toBe(true);
+    }
+  });
   it("AmbilHashPin reads the hash and counters; an unknown uid gives null", async () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const r = await dc().executeQuery<any, object>("AmbilHashPin", { uid: KASIR });
