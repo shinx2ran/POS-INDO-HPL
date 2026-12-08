@@ -254,7 +254,14 @@ export class AdapterPalsu implements Adapter {
   private readonly minta: MintaPalsu[] = [];
   private readonly ditahan: (NotaDitahan & { tokoId: string })[] = [];
   private readonly galat: (Galat & { tokoId: string })[] = [];
-  private readonly slip = new Map<string, { sidik: string; jawaban: Jawaban; uid: string; dibuat: string; tokoId: string }>();
+  /** The latest answer per store and key, as the JawabanAksi read gives it (per store, per caller). */
+  private readonly slip = new Map<string, { jawaban: Jawaban; uid: string; dibuat: string; tokoId: string }>();
+  /**
+   * The saved-action record of an ok answer, keyed by the key ALONE (permintaan_aksi.kunci_tetap is unique over all
+   * stores, 0300_amplop.sql _proses_aksi step 2): a refusal binds nothing; the same key again is a replay only when
+   * the action, store, caller and payload are all the same, else KUNCI_SUDAH_DIPAKAI.
+   */
+  private readonly kunciTetap = new Map<string, { aksi: string; tokoId: string; uid: string; muatan: string; jawaban: Jawaban }>();
   private urut = 0;
   /** Supplier and Pembelian (palsu-beli.ts) */
   readonly beli: PembelianPalsu;
@@ -853,14 +860,16 @@ export class AdapterPalsu implements Adapter {
     this.jaringan();
     const p = this.saya();
     this.log.push({ aksi, kunci, muatan: structuredClone(muatan) });
-    const sidik = JSON.stringify([aksi, muatan]);
-    const lama = this.slip.get(`${toko}|${kunci}`);
+    const lama = this.kunciTetap.get(kunci);
     const amplop = (ok: boolean, kode: string, data: unknown, rincian: M | null, peringatan: Jawaban["peringatan"], ref: string | null): Jawaban => ({
       ok, kode, pesan: PESAN_KODE[kode] ?? kode, aksi, kunci, ulangan: false, ref_galat: ref, data: data as never, rincian, peringatan,
     });
-    // As the database (10.2 idempotensi): a refusal binds nothing; the same key with a fixed payload runs again
-    if (lama && lama.jawaban.ok) {
-      if (lama.sidik === sidik && lama.uid === p.uid) return { ...structuredClone(lama.jawaban), ulangan: true };
+    // As the database (10.2 idempotensi, _proses_aksi): only an ok answer binds the key, and it binds it for every
+    // store. The same action, store, caller and payload is a replay; anything else is KUNCI_SUDAH_DIPAKAI.
+    if (lama) {
+      if (lama.aksi === aksi && lama.tokoId === toko && lama.uid === p.uid && lama.muatan === JSON.stringify(muatan)) {
+        return { ...structuredClone(lama.jawaban), ulangan: true };
+      }
       return amplop(false, "KUNCI_SUDAH_DIPAKAI", null, null, [], null);
     }
     let j: Jawaban;
@@ -889,7 +898,8 @@ export class AdapterPalsu implements Adapter {
       });
       j = amplop(false, e.kode, null, e.rincian, [], ref);
     }
-    this.slip.set(`${toko}|${kunci}`, { sidik, jawaban: structuredClone(j), uid: p.uid, dibuat: this.waktu(), tokoId: toko });
+    this.slip.set(`${toko}|${kunci}`, { jawaban: structuredClone(j), uid: p.uid, dibuat: this.waktu(), tokoId: toko });
+    if (j.ok) this.kunciTetap.set(kunci, { aksi, tokoId: toko, uid: p.uid, muatan: JSON.stringify(muatan), jawaban: structuredClone(j) });
     return j;
   }
 
