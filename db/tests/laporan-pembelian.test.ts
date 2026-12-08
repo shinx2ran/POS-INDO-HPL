@@ -16,7 +16,7 @@ import { readFileSync } from "node:fs";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DbUji, PERAN_PENULIS_UJI } from "./hitung-bantu.ts";
-import { BRG, CV, PEMILIK, SJ, TOKO2, W0, aksiOk, isiUji } from "./isi-uji.ts";
+import { BRG, CV, PEMILIK, SJ, TOKO2, W0, aksi, aksiOk, isiUji } from "./isi-uji.ts";
 import { SUP, barangBaru, beli, muatanBeli, nomorBaru, setuju, siapkanBeli } from "./beli-bantu.ts";
 import { pada } from "./opname-bantu.ts";
 
@@ -102,7 +102,7 @@ describe("January: the documents on their own day", () => {
       { nomor_nota: P.p2.nomor_nota, harga_jual: 500000, dpp_nilai_lain: 458333, ppn: 55000, pembulatan_pajak: 0, total: 555000,
         dasar_biaya: 500000, ppn_dapat_dikreditkan: true, status_ppn_masukan: "menunggu_faktur", jatuh_tempo: "2027-02-04" },
       { nomor_nota: P.p3.nomor_nota, harga_jual: 100000, dpp_nilai_lain: 0, ppn: 0, pembulatan_pajak: 0, total: 100000,
-        dasar_biaya: 100000, ppn_dapat_dikreditkan: false, status_ppn_masukan: "biaya", jatuh_tempo: "2027-01-19" },
+        dasar_biaya: 100000, ppn_dapat_dikreditkan: false, status_ppn_masukan: "tanpa_ppn", jatuh_tempo: "2027-01-19" },
       { nomor_nota: P.p4.nomor_nota, harga_jual: 200000, dpp_nilai_lain: 183333, ppn: 22000, pembulatan_pajak: 0, total: 222000,
         dasar_biaya: 200000, ppn_dapat_dikreditkan: true, status_ppn_masukan: "menunggu_faktur", jatuh_tempo: "2027-02-04" }]);
   });
@@ -129,7 +129,7 @@ describe("January: the documents on their own day", () => {
     expect(r.map((y) => pilih(y, ["baris_ke", "jenis", "status", "jumlah", "nilai_dibagi", "pembulatan_nilai", "sisa_utang", "status_ppn_masukan",
       "pembelian_id", "qty_dasar", "bobot", "bagian", "ongkir_satuan", "pembulatan_nilai_baris"])).sort((a, b) => a.baris_ke - b.baris_ke))
       .toEqual([P.p1.id, P.p2.id].sort().map((id, i) => ({ baris_ke: i + 1, jenis: "ongkir", status: "aktif", jumlah: 70000, nilai_dibagi: 70000,
-        pembulatan_nilai: -5, sisa_utang: 70000, status_ppn_masukan: "biaya", pembelian_id: id,
+        pembulatan_nilai: -5, sisa_utang: 70000, status_ppn_masukan: "tanpa_ppn", pembelian_id: id,
         ...(id === P.p1.id ? { qty_dasar: "10.000", bobot: "10.00000000", bagian: 46667, ongkir_satuan: 4667, pembulatan_nilai_baris: -3 }
           : { qty_dasar: "5.000", bobot: "5.00000000", bagian: 23333, ongkir_satuan: 4667, pembulatan_nilai_baris: -2 }) })));
     // the bill's totals from its baris_ke 1 row; its lines' shares sum to nilai_dibagi
@@ -221,7 +221,7 @@ describe("later events: a past period never changes", () => {
       { tanggal: FEB, jenis: "pembalikan", status: "dibalik", harga_jual: -100000, total: -100000, dasar_biaya: -100000, ongkir: 0, sisa_utang: null,
         status_ppn_masukan: "dibalik", membalik_pembelian_id: P.p3.id, mengganti_pembelian_id: null },
       { tanggal: FEB, jenis: "pembelian", status: "pengganti", harga_jual: 125000, total: 125000, dasar_biaya: 125000, ongkir: 0, sisa_utang: 125000,
-        status_ppn_masukan: "biaya", membalik_pembelian_id: null, mengganti_pembelian_id: P.p3.id }]);
+        status_ppn_masukan: "tanpa_ppn", membalik_pembelian_id: null, mengganti_pembelian_id: P.p3.id }]);
     // the old line: status dibalik, its freight gone (O2 reversed), its layer emptied by the reversal
     expect((await baris("VLaporanPembelianBaris", "pembelian_id = $1", [P.p3.id])).map((y) => pilih(y, ["status", "ongkir_satuan", "modal",
       "ongkir", "qty_sisa"]))).toEqual([{ status: "dibalik", ongkir_satuan: 0, modal: 25000, ongkir: 0, qty_sisa: "0.000" }]);
@@ -266,7 +266,9 @@ describe("TOKO2: PKP dates and decisions", () => {
       .toEqual([["2027-03-06", "dikreditkan", 220000, -220000]]);
   });
 
-  it("a snapshot that differs from a settings row added later (as a back-dated row would): perlu_keputusan", async () => {
+  it("a snapshot that differs from a settings row added later (as a back-dated row would): perlu_keputusan, not for a document without PPN", async () => {
+    P.t3 = ok(await beli(k, PEMILIK, TOKO2, muatanBeli(SUP.non, BRG.cat, SJ.cat_kaleng, "1", 50000, { tanggal_nota: "2027-02-10",
+      tanggal_terima: "2027-02-10" }), pada("10:05", "2027-02-10"))).pembelian;
     P.t2 = ok(await beli(k, PEMILIK, TOKO2, muatanBeli(SUP.pkp, BRG.cat, SJ.cat_kaleng, "1", 111000, { harga_termasuk_ppn: true,
       tanggal_nota: "2027-02-10", tanggal_terima: "2027-02-10" }), pada("10:00", "2027-02-10"))).pembelian;
     const kol = ["ppn", "ppn_dapat_dikreditkan", "status_ppn_masukan", "beda_pkp", "perlu_keputusan"];
@@ -276,6 +278,9 @@ describe("TOKO2: PKP dates and decisions", () => {
     await aksiOk(k, PEMILIK, TOKO2, "tambah_pengaturan_pajak", { versi: 1, berlaku_mulai: "2027-02-08", pkp: true }, pada("08:00", "2027-02-08"));
     expect(pilih((await baris("VLaporanPembelian", "pembelian_id = $1", [P.t2.id]))[0]!, kol)).toEqual({ ppn: 11000, ppn_dapat_dikreditkan: false,
       status_ppn_masukan: "biaya", beda_pkp: true, perlu_keputusan: true });
+    // T3, from a non-PKP supplier, has no PPN: nothing to decide, whatever the settings say (review of R3)
+    expect(pilih((await baris("VLaporanPembelian", "pembelian_id = $1", [P.t3.id]))[0]!, kol)).toEqual({ ppn: 0, ppn_dapat_dikreditkan: false,
+      status_ppn_masukan: "tanpa_ppn", beda_pkp: false, perlu_keputusan: false });
     // T1 has its decision: not listed again
     expect((await baris("VLaporanPembelian", "pembelian_id = $1", [P.t1.id]))[0]!.perlu_keputusan).toBe(false);
   });
@@ -289,14 +294,14 @@ describe("VPpnMasukan (pajak): the faktur list without cost", () => {
     const urut = (x: J[]) => x.sort((a, b) => `${a.jenis_dokumen}${a.nomor_nota}${a.status_ppn_masukan}`.localeCompare(`${b.jenis_dokumen}${b.nomor_nota}${b.status_ppn_masukan}`));
     const kosong = { nomor_faktur: null, tanggal_faktur: null, dpp_faktur: null, ppn_faktur: null, faktur_diterima: false, keputusan_ppn: null };
     expect(urut(r.map((y) => pilih(y, kol)))).toEqual(urut([
-      { jenis_dokumen: "ongkir", nomor_nota: O.o1.nomor_tagihan, tanggal_nota: JAN, ppn_dihitung: 0, status_ppn_masukan: "biaya", ...kosong },
+      { jenis_dokumen: "ongkir", nomor_nota: O.o1.nomor_tagihan, tanggal_nota: JAN, ppn_dihitung: 0, status_ppn_masukan: "tanpa_ppn", ...kosong },
       { jenis_dokumen: "ongkir", nomor_nota: O.o2.nomor_tagihan, tanggal_nota: JAN, ppn_dihitung: 0, status_ppn_masukan: "dibalik", ...kosong },
       { jenis_dokumen: "pembelian", nomor_nota: P.p1.nomor_nota, tanggal_nota: "2027-01-04", nomor_faktur: "0100002700000011",
         tanggal_faktur: "2027-01-04", dpp_faktur: 916667, ppn_faktur: 110000, ppn_dihitung: 110000, faktur_diterima: true,
         status_ppn_masukan: "dikreditkan", keputusan_ppn: null },
       { jenis_dokumen: "pembelian", nomor_nota: P.p2.nomor_nota, tanggal_nota: JAN, ppn_dihitung: 55000, status_ppn_masukan: "menunggu_faktur", ...kosong },
       { jenis_dokumen: "pembelian", nomor_nota: P.p3.nomor_nota, tanggal_nota: JAN, ppn_dihitung: 0, status_ppn_masukan: "dibalik", ...kosong },
-      { jenis_dokumen: "pembelian", nomor_nota: P.p3.nomor_nota, tanggal_nota: JAN, ppn_dihitung: 0, status_ppn_masukan: "biaya", ...kosong },
+      { jenis_dokumen: "pembelian", nomor_nota: P.p3.nomor_nota, tanggal_nota: JAN, ppn_dihitung: 0, status_ppn_masukan: "tanpa_ppn", ...kosong },
       { jenis_dokumen: "pembelian", nomor_nota: P.p4.nomor_nota, tanggal_nota: JAN, ppn_dihitung: 22000, status_ppn_masukan: "menunggu_faktur", ...kosong },
       { jenis_dokumen: "pembelian", nomor_nota: P.p6.nomor_nota, tanggal_nota: "2026-08-03", ppn_dihitung: 11000, status_ppn_masukan: "menunggu_faktur",
         ...kosong }]));
@@ -313,6 +318,37 @@ describe("VPpnMasukan (pajak): the faktur list without cost", () => {
     }
     expect((await baris("VPpnMasukan", "perlu_keputusan")).map((y) => y.dokumen_id).sort())
       .toEqual([P.p6.id, P.t2.id, ...(umur(JAN) > 60 ? [P.p2.id, P.p4.id] : [])].sort());
+  });
+});
+
+describe("a document without PPN is never awaited or decided (review of R3)", () => {
+  it("a PKP expedition's bill with ppn_tertera 0 while freight PPN is creditable: tanpa_ppn, never perlu_keputusan, also after a disagreeing settings row", async () => {
+    // CV freight PPN creditable from 2026-07-01 (a row written on that day's clock)
+    await aksiOk(k, PEMILIK, CV, "tambah_pengaturan_pajak", { versi: 1, berlaku_mulai: "2026-07-01", pkp: true, ppn_ongkir_dikreditkan: true },
+      { waktu: "2026-07-01T03:00:00.000Z" });
+    const eks = (await aksiOk(k, PEMILIK, CV, "simpan_supplier", { versi: 1, supplier: { id: null, nama: "PT Ekspedisi PKP Uji", npwp: "0987654321098765",
+      pkp: true, harga_termasuk_ppn: true, ekspedisi: true } }, pada("08:00", FEB))).data.supplier.id;
+    const n3 = nomorBaru("EKS");
+    O.o3 = ok(await aksiOk(k, PEMILIK, CV, "simpan_pembagian_ongkir", { versi: 1, supplier_id: eks, nomor_tagihan: n3, tanggal_tagihan: "2026-08-10",
+      jumlah: 5000, ppn_tertera: 0, metode: "qty", cara_bayar: "tempo", jatuh_tempo: "2026-09-10", baris_pembelian_id: [P.p6.baris[0].id] },
+      pada("12:00", FEB))).pembagian_ongkir;
+    expect(O.o3.ppn_dikreditkan).toBe(true);
+    const cek = async () => {
+      const [o] = await baris("VLaporanOngkir", "pembagian_ongkir_id = $1 AND baris_ke = 1", [O.o3.id]);
+      const [v] = await baris("VPpnMasukan", "dokumen_id = $1", [O.o3.id]);
+      return [pilih(o!, ["kredit_efektif", "status_ppn_masukan", "umur_hari", "beda_pkp", "perlu_keputusan"]),
+        pilih(v!, ["status_ppn_masukan", "umur_hari", "perlu_keputusan"])];
+    };
+    const harap = [{ kredit_efektif: true, status_ppn_masukan: "tanpa_ppn", umur_hari: null, beda_pkp: false, perlu_keputusan: false },
+      { status_ppn_masukan: "tanpa_ppn", umur_hari: null, perlu_keputusan: false }];
+    expect(await cek()).toEqual(harap);
+    // a row from 2026-08-05 turning freight credit off: the bill's flag now differs from the row in force, but there is no PPN
+    await aksiOk(k, PEMILIK, CV, "tambah_pengaturan_pajak", { versi: 1, berlaku_mulai: "2026-08-05", pkp: true, ppn_ongkir_dikreditkan: false },
+      { waktu: "2026-08-05T03:00:00.000Z" });
+    expect(await cek()).toEqual(harap);
+    // and the action has nothing to decide on it
+    expect((await aksi(k, PEMILIK, CV, "putuskan_ppn_masukan", { versi: 1, pembagian_ongkir_id: O.o3.id, jenis: "dibebankan", alasan: "Uji" },
+      pada("12:10", FEB))).rincian).toMatchObject({ sebab: "ppn_nol" });
   });
 });
 
@@ -335,9 +371,9 @@ describe("totals and the two stores apart", () => {
   });
 
   it("TOKO2's documents are under TOKO2 only; every row's store is its document's", async () => {
-    expect((await baris("VLaporanPembelian", "toko_id = $1", [TOKO2])).map((y) => y.pembelian_id).sort()).toEqual([P.t1.id, P.t2.id].sort());
+    expect((await baris("VLaporanPembelian", "toko_id = $1", [TOKO2])).map((y) => y.pembelian_id).sort()).toEqual([P.t1.id, P.t2.id, P.t3.id].sort());
     expect((await baris("VPpnMasukan", "toko_id = $1", [TOKO2])).map((y) => [y.dokumen_id, y.status_ppn_masukan]).sort())
-      .toEqual([[P.t1.id, "dikreditkan"], [P.t2.id, "biaya"]].sort());
+      .toEqual([[P.t1.id, "dikreditkan"], [P.t2.id, "biaya"], [P.t3.id, "tanpa_ppn"]].sort());
     const toko = new Map((await k.query("SELECT id, toko_id FROM pembelian UNION ALL SELECT id, toko_id FROM pembagian_ongkir")).rows.map((y) => [y.id, y.toko_id]));
     for (const [v, kol] of [["VLaporanPembelian", "pembelian_id"], ["VLaporanPembelianBaris", "pembelian_id"], ["VLaporanOngkir", "pembagian_ongkir_id"],
       ["VPpnMasukan", "dokumen_id"], ["VKeputusanPpn", "dokumen_id"]] as const) {

@@ -122,6 +122,50 @@ LANGUAGE sql STABLE AS $$
     (SELECT o.ppn_dikreditkan FROM pembagian_ongkir o WHERE o.id = p_pembagian_ongkir))
 $$;
 
+-- The active (not undone) input-PPN decision of a document (4.6 putuskan_ppn_masukan step 4), or a row of NULLs.
+CREATE OR REPLACE FUNCTION _keputusan_ppn_aktif(p_pembelian uuid, p_pembagian_ongkir uuid) RETURNS keputusan_ppn_masukan
+LANGUAGE sql STABLE AS $$
+  SELECT k.* FROM keputusan_ppn_masukan k
+   WHERE k.jenis <> 'pembalikan' AND k.pembelian_id IS NOT DISTINCT FROM p_pembelian
+     AND k.pembagian_ongkir_id IS NOT DISTINCT FROM p_pembagian_ongkir
+     AND NOT EXISTS (SELECT 1 FROM keputusan_ppn_masukan r WHERE r.membalik_keputusan_id = k.id)
+   ORDER BY k.waktu DESC, k.id DESC LIMIT 1
+$$;
+
+-- One keputusan_ppn_masukan row dated ctx.tanggal and its audit row (4.6 putuskan_ppn_masukan step 6). p_membalik
+-- is stored only on a 'pembalikan' (the undone decision; the caller checked it is the document's active one) and
+-- is audited as given. Returns the new row's id.
+CREATE OR REPLACE FUNCTION _tulis_keputusan_ppn(ctx jsonb, p_toko uuid, p_pembelian uuid, p_pembagian_ongkir uuid, p_jenis text,
+    p_jumlah bigint, p_alasan text, p_membalik uuid) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_id uuid := gen_random_uuid(); v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
+BEGIN
+  INSERT INTO keputusan_ppn_masukan (id, toko_id, pembelian_id, pembagian_ongkir_id, jenis, jumlah, alasan, membalik_keputusan_id,
+      tanggal, waktu, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
+  VALUES (v_id, p_toko, p_pembelian, p_pembagian_ongkir, p_jenis, p_jumlah, p_alasan, CASE WHEN p_jenis = 'pembalikan' THEN p_membalik END,
+      (ctx ->> 'tanggal')::date, v_waktu, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu);
+  PERFORM _audit(ctx, p_toko, 'keputusan_ppn_masukan', v_id::text, NULL,
+    jsonb_build_object('pembelian_id', p_pembelian, 'pembagian_ongkir_id', p_pembagian_ongkir)
+    || jsonb_build_object('jenis', p_jenis, 'jumlah', p_jumlah, 'membalik_keputusan_id', p_membalik, 'alasan', p_alasan));
+  RETURN v_id;
+END $$;
+
+-- [rev 3.12] A reversed document keeps no active decision: the reversal of a purchase (_balik_pembelian, so
+-- batalkan_pembelian and koreksi_pembelian) or of a freight bill (batalkan_pembagian_ongkir) writes the active
+-- decision's 'pembalikan' row in the same action, as putuskan_ppn_masukan 'pembalikan' would (jumlah = the undone
+-- row's, dated ctx.tanggal, the caller as dibuat_oleh), because putuskan_ppn_masukan refuses a reversed document.
+-- Returns the new row's id, or NULL when the document has no active decision.
+CREATE OR REPLACE FUNCTION _balik_keputusan_ppn(ctx jsonb, p_toko uuid, p_pembelian uuid, p_pembagian_ongkir uuid, p_alasan text)
+RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_aktif keputusan_ppn_masukan := _keputusan_ppn_aktif(p_pembelian, p_pembagian_ongkir);
+BEGIN
+  IF v_aktif.id IS NULL THEN RETURN NULL; END IF;
+  RETURN _tulis_keputusan_ppn(ctx, p_toko, p_pembelian, p_pembagian_ongkir, 'pembalikan', v_aktif.jumlah, p_alasan, v_aktif.id);
+END $$;
+
 -- A payload entry naming a bill: {pembelian_id} or {pembagian_ongkir_id}, exactly one.
 CREATE OR REPLACE FUNCTION _m_tagihan(o jsonb, label text) RETURNS jsonb
 LANGUAGE plpgsql AS $$
@@ -1115,6 +1159,8 @@ BEGIN
   IF v_f.id IS NOT NULL THEN
     PERFORM _catat_faktur(ctx, v_toko, v_b.id, NULL, jsonb_build_object('jenis', 'dibatalkan', 'alasan', 'pembelian dibalik'));
   END IF;
+  -- 6a. [rev 3.12] its active PPN decision is undone (a Koreksi's replacement starts with none)
+  PERFORM _balik_keputusan_ppn(ctx, v_toko, v_b.id, NULL, 'pembelian dibalik');
   -- 8
   PERFORM _audit(ctx, v_toko, 'pembelian', v_id::text, NULL, jsonb_build_object('jenis', 'pembalikan', 'membalik_pembelian_id', v_b.id,
     'total', -v_b.total, 'alasan', p_alasan, 'persetujuan_id', p_persetujuan));
@@ -1450,6 +1496,8 @@ BEGIN
   IF (_faktur_berlaku(NULL, v_id)).id IS NOT NULL THEN
     PERFORM _catat_faktur(ctx, v_toko, NULL, v_id, jsonb_build_object('jenis', 'dibatalkan', 'alasan', 'pembagian ongkir dibalik'));
   END IF;
+  -- [rev 3.12] its active PPN decision is undone
+  PERFORM _balik_keputusan_ppn(ctx, v_toko, NULL, v_id, 'pembagian ongkir dibalik');
   v_dibayar := coalesce((SELECT sum(a.jumlah) FROM alokasi_utang_supplier a WHERE a.pembagian_ongkir_id = v_id), 0);
   IF v_dibayar > 0 THEN
     v_peringatan := jsonb_build_array(_peringatan('LEBIH_BAYAR_SUPPLIER', jsonb_build_object('jumlah', v_dibayar)));
@@ -1719,9 +1767,9 @@ END $$;
 -- KEPUTUSAN_PPN_TIDAK_SESUAI {sebab: 'ppn_nol'}: there is nothing to decide, and the row rule wants >= 1.
 CREATE OR REPLACE FUNCTION _aksi_putuskan_ppn_masukan(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
-  v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
+  v_toko uuid := (ctx ->> 'toko_id')::uuid;
   v_dok jsonb; v_jenis text; v_kid uuid; v_alasan text; v_t jsonb; v_flag boolean; v_sup_pkp boolean; v_ppn bigint;
-  v_aktif keputusan_ppn_masukan; v_f faktur_masukan; v_jumlah bigint; v_id uuid := gen_random_uuid();
+  v_aktif keputusan_ppn_masukan; v_f faktur_masukan; v_jumlah bigint; v_id uuid;
   v_p uuid; v_o uuid; v_tgl_dok date;
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                                          -- 1
@@ -1747,10 +1795,7 @@ BEGIN
     SELECT o.ppn_dikreditkan, coalesce(s.pkp, false), o.ppn_tertera, o.tanggal_tagihan INTO v_flag, v_sup_pkp, v_ppn, v_tgl_dok
       FROM pembagian_ongkir o JOIN supplier s ON s.id = o.supplier_id WHERE o.id = v_o;
   END IF;
-  SELECT * INTO v_aktif FROM keputusan_ppn_masukan k
-   WHERE k.jenis <> 'pembalikan' AND k.pembelian_id IS NOT DISTINCT FROM v_p AND k.pembagian_ongkir_id IS NOT DISTINCT FROM v_o
-     AND NOT EXISTS (SELECT 1 FROM keputusan_ppn_masukan r WHERE r.membalik_keputusan_id = k.id)
-   ORDER BY k.waktu DESC, k.id DESC LIMIT 1;
+  v_aktif := _keputusan_ppn_aktif(v_p, v_o);
   IF v_jenis = 'pembalikan' THEN                                                        -- 4, 5
     IF v_aktif.id IS NULL OR v_aktif.id <> v_kid THEN PERFORM _tolak('KEPUTUSAN_TIDAK_DITEMUKAN', jsonb_build_object('keputusan_id', v_kid)); END IF;
     v_jumlah := v_aktif.jumlah;
@@ -1770,12 +1815,7 @@ BEGIN
     v_jumlah := coalesce(v_f.ppn, v_ppn);
     IF coalesce(v_jumlah, 0) < 1 THEN PERFORM _tolak('KEPUTUSAN_PPN_TIDAK_SESUAI', jsonb_build_object('jenis', v_jenis, 'sebab', 'ppn_nol')); END IF;
   END IF;
-  INSERT INTO keputusan_ppn_masukan (id, toko_id, pembelian_id, pembagian_ongkir_id, jenis, jumlah, alasan, membalik_keputusan_id,
-      tanggal, waktu, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
-  VALUES (v_id, v_toko, v_p, v_o, v_jenis, v_jumlah, v_alasan, CASE WHEN v_jenis = 'pembalikan' THEN v_kid END,
-      (ctx ->> 'tanggal')::date, v_waktu, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu);
-  PERFORM _audit(ctx, v_toko, 'keputusan_ppn_masukan', v_id::text, NULL, v_dok || jsonb_build_object('jenis', v_jenis, 'jumlah', v_jumlah,
-    'membalik_keputusan_id', v_kid, 'alasan', v_alasan));
+  v_id := _tulis_keputusan_ppn(ctx, v_toko, v_p, v_o, v_jenis, v_jumlah, v_alasan, v_kid);    -- 6
   RETURN jsonb_build_object('data', jsonb_build_object('keputusan_ppn_masukan', jsonb_build_object('id', v_id, 'jenis', v_jenis,
       'jumlah', v_jumlah, 'kredit_efektif', _kredit_ppn_efektif(v_p, v_o))),
     'peringatan', '[]'::jsonb);
