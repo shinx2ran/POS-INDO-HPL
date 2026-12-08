@@ -11,7 +11,7 @@ import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { rahasiaBaru } from "../src/data/hitung.ts";
-import { bacaAreaBaris, waktuBerlakuSampai } from "../src/data/opname.ts";
+import { bacaAreaBaris, berlakuSudahLewat, waktuBerlakuSampai } from "../src/data/opname.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { Hitung } from "../src/hal/Hitung.tsx";
 import { useNiat } from "../src/komponen/niat.ts";
@@ -387,6 +387,31 @@ describe("approving", () => {
     const terakhir = aksiLog(a, "setujui_opname").at(-1)!.muatan.tidak_dihitung as { pilihan: string }[];
     expect(terakhir.length).toBeGreaterThan(1);
     expect(terakhir.every((x) => x.pilihan === "nol")).toBe(true);
+  });
+
+  it("after a refusal the review is read again, so an item that gained stock since the last read can be answered nol", async () => {
+    const u = userEvent.setup();
+    const a0 = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a0.masuk("pemilik@contoh.test", "sandi123");
+    const asli = a0.tinjauOpname.bind(a0);
+    let basi = true;                                                    // the review the owner sees predates a purchase of PLY-0009
+    vi.spyOn(a0, "tinjauOpname").mockImplementation(async (t, o) => {
+      const r = await asli(t, o);
+      return basi ? r.map((x) => (x.kode === "PLY-0009" ? { ...x, stokSekarang: "0" } : x)) : r;
+    });
+    const a = await sampaiDitutup(u, { lengkap: true }, a0);
+    await u.click(screen.getByLabelText("Area kosong Toko"));
+    expect(screen.queryByLabelText("Anggap nol PLY-0009")).toBeNull();
+    for (const c of screen.queryAllByRole("checkbox", { name: /^Anggap nol / })) await u.click(c);
+    basi = false;
+    await u.click(screen.getByRole("button", { name: "Setujui opname" }));
+    await u.click(within(await screen.findByRole("dialog", { name: "Setujui opname?" })).getByRole("button", { name: "Setujui" }));
+    expect(within(await screen.findByRole("alert")).getByText(PESAN_KODE.OPNAME_BELUM_LENGKAP!)).toBeTruthy();
+    await u.click(await screen.findByLabelText("Anggap nol PLY-0009"));
+    await u.click(screen.getByRole("button", { name: "Setujui opname" }));
+    await u.click(within(await screen.findByRole("dialog", { name: "Setujui opname?" })).getByRole("button", { name: "Setujui" }));
+    await screen.findByRole("region", { name: "Hasil persetujuan" });
+    expect(Number((await satuanDari(a, CV, "PLY-0009")).stokDasar)).toBe(0);
   });
 
   it("an area that has rows of a withdrawn link cannot be declared empty: the database's refusal is shown", async () => {
@@ -863,6 +888,34 @@ describe("after the review: stale choices, Periksa, polling, expiry, late answer
     expect(l[0]!.muatan.berlaku_sampai).toBe(jam);
     expect(l.at(-1)!.muatan.berlaku_sampai).toBe(jam);
     expect(l.at(-1)!.kunci).not.toBe(l[0]!.kunci);
+  });
+
+  it("a remade link whose kept 'Berlaku sampai jam' has passed runs to the end of the day instead of being refused", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/opname");
+    await mulai(u);
+    await screen.findByTestId("status-opname");
+    let putus = true;
+    const asli = a.buatTautanHitung.bind(a);
+    vi.spyOn(a, "buatTautanHitung").mockImplementation(async (m) => {
+      const h = await asli(m);
+      if (putus) throw new GalatTransport("Failed to fetch");
+      return h;
+    });
+    await u.type(await screen.findByLabelText("Berlaku sampai jam"), "10:30");   // SEKARANG is 10:00 WIB
+    await buatTautan(u, "Pak Contoh", ["Gudang"]);
+    await screen.findByText(/Pengiriman belum pasti: isian dikunci/);
+    putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    vi.setSystemTime(new Date(SEKARANG.getTime() + 20 * 60_000));    // 10:20 WIB: 10:30 is now too close
+    await u.click(await screen.findByRole("button", { name: "Tarik & buat ulang" }));
+    await urlTampil("Pak Contoh");
+    expect(screen.getByText(/tautan baru berlaku sampai akhir hari ini/)).toBeTruthy();
+    const l = aksiLog(a, "buat_tautan_hitung");
+    expect(l[0]!.muatan.berlaku_sampai).toBe(waktuBerlakuSampai("10:30", SEKARANG));
+    expect(l.at(-1)!.muatan.berlaku_sampai).toBeNull();
+    expect(berlakuSudahLewat(waktuBerlakuSampai("10:30", SEKARANG) as string, SEKARANG)).toBe(false);
+    expect(berlakuSudahLewat(waktuBerlakuSampai("10:16", SEKARANG) as string, SEKARANG)).toBe(true);
   });
 
   it("a start whose answer comes after the owner has left the page does not pull the owner back", async () => {

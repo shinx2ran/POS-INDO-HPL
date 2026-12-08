@@ -254,6 +254,18 @@ export function waktuBerlakuSampai(jam: string, sekarang: Date): string | null |
   return new Date(`${hari}T${m[1]}:${m[2]}:00+07:00`).toISOString();
 }
 
+/**
+ * A kept "Berlaku sampai" instant (from an earlier request of a link that is being remade) that the database would
+ * now refuse: not later than now + 15 minutes, or on another WIB day (spec 0460, MUATAN_TIDAK_VALID berlaku_sampai).
+ * One spare minute covers the trip to the server.
+ */
+export function berlakuSudahLewat(iso: string, sekarang: Date): boolean {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return true;
+  const hari = (ms: number) => new Date(ms + 7 * 3600_000).toISOString().slice(0, 10);
+  return t <= sekarang.getTime() + 16 * 60_000 || hari(t) !== hari(sekarang.getTime());
+}
+
 const HALAMAN_DAFTAR = 200;
 
 /**

@@ -7,7 +7,7 @@ import type { Aksi, DataSetujuiOpname, DataStatusOpname, DataTarikTautanHitung, 
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { cariOpname, kirimBuatTautan, LABEL_STATUS_AREA, LABEL_STATUS_TAUTAN, type BarisTinjau, type HasilBuatTautan, type MasukanBuatTautan, type OpnameRingkas, statusAreaLengkap,
-  statusAreaTampil, statusTautan, type TautanOpnameBaris, waktuBerlakuSampai } from "../data/opname.ts";
+  statusAreaTampil, statusTautan, type TautanOpnameBaris, waktuBerlakuSampai, berlakuSudahLewat } from "../data/opname.ts";
 import { labelJenisOpname, labelStatusOpname } from "../data/label-laporan.ts";
 import { qtyTampil, waktuTampil } from "../data/waktu.ts";
 import { Konfirmasi } from "../komponen/Konfirmasi.tsx";
@@ -135,8 +135,12 @@ function Detail({ toko, id }: { toko: string; id: string }) {
       setInfo(null);
       await c?.ok(h.jawaban as Jawaban);
       await muatRingan(true);
-    } else if (h.jenis === "tolak") c?.tolak(h.jawaban as Jawaban);
-    else if (h.jenis === "masuk_ulang") setInfo("Masuk ulang");
+    } else if (h.jenis === "tolak") {
+      c?.tolak(h.jawaban as Jawaban);
+      // A refusal can mean the stock changed since the review was read (e.g. an item gained
+      // stock and now needs a "nol" choice): read the review again so the screen offers it.
+      await muatRingan(true);
+    } else if (h.jenis === "masuk_ulang") setInfo("Masuk ulang");
     // "periksa": the intent is frozen; the banner below offers the same request again
   };
 
@@ -202,12 +206,17 @@ function Detail({ toko, id }: { toko: string; id: string }) {
     if (!opname) return;
     setInfo(null);
     setTolakTautan(null);
-    const jam = f.berlaku !== undefined ? f.berlaku : waktuBerlakuSampai(f.jam, new Date());
+    const kini = new Date();
+    // a remade link keeps the earlier request's time, unless that time has passed or is too close: then it runs to
+    // the end of the day (the default), and the owner is told so
+    const lewat = typeof f.berlaku === "string" && berlakuSudahLewat(f.berlaku, kini);
+    const jam = f.berlaku !== undefined ? (lewat ? null : f.berlaku) : waktuBerlakuSampai(f.jam, kini);
     if (jam === "salah") return setInfo("Jam berlaku sampai ditulis seperti 15:30");
     if (!f.nama.trim()) return setInfo("Nama penghitung wajib diisi");
     if (f.area.length === 0) return setInfo("Pilih minimal satu area");
     if (baruKunci) niat.selesai("buat");
-    await kirimBuat({ stok_opname_id: opname.stokOpnameId, nama_penghitung: f.nama.trim(), area: f.area, hitung_ulang: f.hitungUlang, ikat_ponsel: f.ikat, berlaku_sampai: jam }, f);
+    await kirimBuat({ stok_opname_id: opname.stokOpnameId, nama_penghitung: f.nama.trim(), area: f.area, hitung_ulang: f.hitungUlang, ikat_ponsel: f.ikat, berlaku_sampai: jam }, lewat ? { ...f, berlaku: null } : f);
+    if (lewat) setInfo((x) => x ?? "Jam berlaku tautan lama sudah lewat; tautan baru berlaku sampai akhir hari ini.");
   };
 
   /** Withdraw a link (tarik_tautan_hitung); with `lalu`, make the new link of that form once the old one is withdrawn. */
