@@ -170,7 +170,7 @@ export function Kasir() {
    * A paper send of this cart's key whose outcome is unknown, with exactly what was sent: the mode cannot be turned off
    * until it is settled, and Simpan sends this same payload again (never the cart as a later catalog refresh reprices it).
    */
-  const [terkirimKertas, setTerkirimKertas] = useState<{ m: ReturnType<typeof muatanNotaKertas>; id: string; sidik: string } | null>(null);
+  const [terkirimKertas, setTerkirimKertas] = useState<{ m: ReturnType<typeof muatanNotaKertas>; id: string; sidik: string; hargaLama: { sidik: string; harga: Record<string, number> } | null } | null>(null);
   const kertasTakPasti = terkirimKertas !== null;
 
   const tokoIds = useMemo(() => tokoJual.map((t) => t.toko.id), [tokoJual]);
@@ -437,6 +437,7 @@ export function Kasir() {
     if (hsl.jenis === "periksa") return setPeriksa(true);
     const j = hsl.jawaban;
     if (j.ok && j.data) return selesai(j.data.nota, j.peringatan);
+    setPeriksa(false);   // a definite answer
     setTolak(j);
     await sesudahTolak(j, anggotaCart.toko.id);
   };
@@ -501,12 +502,14 @@ export function Kasir() {
         k.baris.forEach((b, i) => { const p = h.harga[i]?.harga; if (!b.hargaManual && p !== undefined) beku[b.satuanJualId] = p; });
         setHargaKertas({ sidik: sidikHargaKertas(k, kertas), harga: beku });
       }
-      setTerkirimKertas({ m, id: persetujuanId, sidik });
+      setTerkirimKertas({ m, id: persetujuanId, sidik, hargaLama: terkirimKertas ? terkirimKertas.hargaLama : hargaKertas });
       return setPeriksa(true);
     }
     const j = hsl.jawaban;
     if (j.ok && j.data) return selesai(j.data.nota, j.peringatan);
-    setTerkirimKertas(null);   // a definite answer
+    setTerkirimKertas(null);   // a definite answer: the lock, its banner and the prices frozen for it go
+    setPeriksa(false);
+    if (terkirimKertas) setHargaKertas(terkirimKertas.hargaLama);
     if (j.kode === "HARGA_BERUBAH" && adopsiHargaKertas(j)) {
       await katalog.segarkan(anggotaCart.toko.id).catch(() => undefined);
       return;
@@ -632,6 +635,8 @@ export function Kasir() {
   // [rev 3.13] while a paper nota is being sent or its outcome is unknown, its number, date and the mode itself are locked
   const kunciKertas = sibuk || periksa;
   const kunciBatal = kunciKertas || kertasTakPasti;
+  // [rev 3.13 review 4] the entry is locked from the moment a paper send starts: what is resent is what the screen shows
+  const kunciIsiKertas = kertasTakPasti || (!!kertas && sibuk);
   const hariIni = tanggalWib(new Date());
   const rinciTolak = (tolak?.rincian ?? {}) as Record<string, unknown>;
   const sidikKini = kertas ? sidikNotaKertas(k, h, kertas) : null;
@@ -642,7 +647,7 @@ export function Kasir() {
         {memuat ? <PesanInfo>Memuat katalog…</PesanInfo> : null}
         {galatKatalog ? <PesanInfo warna="kuning">{galatKatalog}</PesanInfo> : null}
         {/* [rev 3.13 review] a paper send of unknown outcome: the entry is in doubt, nothing is added to it */}
-        <fieldset disabled={kertasTakPasti} className="contents">
+        <fieldset disabled={kunciIsiKertas} className="contents">
           <CariBarang ref={cariRef} uid={uid} tingkat={tingkat} tokoDicari={koreksi ? [koreksi.nota.toko_id] : tokoIds} tokoBadge={badge} onPilih={pilih} riwayat={riwayat} ubahRiwayat={setRiwayat} />
         </fieldset>
         <div><Tombol varian="kedua" className="text-xs" onClick={() => segarkan(true)}>Muat ulang katalog</Tombol></div>
@@ -682,7 +687,7 @@ export function Kasir() {
             <div className="text-xs">Nota kertas selalu perlu persetujuan, tidak dicetak, dan tidak bisa ditahan. Setelah tersimpan, mode ini mati.</div>
           </div>
         ) : null}
-        <fieldset disabled={kertasTakPasti} className="contents">
+        <fieldset disabled={kunciIsiKertas} className="contents">
         {anggotaCart ? <PilihPelanggan toko={anggotaCart.toko.id} pelanggan={k.pelanggan} ubah={(p) => {
           // [rev 3.7] every cart approval names the customer it was asked for: another customer needs new ones
           lepasMuatPelanggan();

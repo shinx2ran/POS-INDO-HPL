@@ -1024,3 +1024,70 @@ describe("paper nota: the unsettled send is repeated as sent (review 3)", () => 
     expect(Number(nota.total)).toBe(47_000);
   }, 30_000);
 });
+
+describe("paper nota: locked from the start of the send (review 4)", () => {
+  const tolakan = (kode: string, kunci: string) => ({ ok: false, kode, pesan: kode, aksi: "simpan_nota_kertas", kunci, ulangan: false, ref_galat: null, data: null, rincian: { baris: [] }, peringatan: [] });
+
+  it("the cart cannot be edited while the paper send is in flight, so the resend saves what the screen shows", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ jam: true });
+    const asli = a.aksiSekali.bind(a);
+    let lepas!: () => void;
+    const tahan = new Promise<void>((r) => { lepas = r; });
+    let putus = true;
+    let pertama = true;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === "simpan_nota_kertas" && putus) {
+        if (pertama) { pertama = false; await tahan; }
+        throw new GalatTransport("Failed to fetch");
+      }
+      return asli(ak, toko, kunci, muatan);
+    });
+    pasang(a);
+    await lem(u);
+    await nyalakan(u);
+    await isiKertas(u, "PK-0953", "2026-12-03");
+    await simpanKertas(u);
+    await setujui(u);
+    await screen.findByText("Menyimpan…");
+    expect(dis(screen.getByLabelText("Qty baris 1"))).toBe(true);
+    expect(dis(screen.getByLabelText("Diskon nota"))).toBe(true);
+    expect(dis(screen.getByRole("textbox", { name: "Cari barang" }))).toBe(true);
+    lepas();
+    await screen.findByText(/Hasil simpan belum diketahui/, {}, { timeout: 20_000 });
+    expect(total()).toBe(52_000);
+    putus = false;
+    await simpanKertas(u);
+    await sudahTersimpan("PK-0953");
+  }, 60_000);
+
+  it("a definite refusal of the resend ends the lock and its banner: Batal nota kertas and the number are usable again", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ jam: true });
+    const asli = a.aksiSekali.bind(a);
+    let putus = true;
+    let tolak = true;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === "simpan_nota_kertas") {
+        if (putus) throw new GalatTransport("Failed to fetch");
+        if (tolak) { tolak = false; return tolakan("STOK_TIDAK_CUKUP", kunci) as never; }
+      }
+      return asli(ak, toko, kunci, muatan);
+    });
+    pasang(a);
+    await lem(u);
+    await nyalakan(u);
+    await isiKertas(u, "PK-0954", "2026-12-03");
+    await simpanKertas(u);
+    await setujui(u);
+    await screen.findByText(/Hasil simpan belum diketahui/);
+    putus = false;
+    await simpanKertas(u);   // straight from the banner, without Periksa
+    await waitFor(() => expect(screen.queryByText(/Isi nota dikunci/)).toBeNull());
+    expect(screen.queryByText(/Hasil simpan belum diketahui/)).toBeNull();
+    expect(dis(screen.getByRole("button", { name: "Batal nota kertas" }))).toBe(false);
+    expect(dis(nomorKertas())).toBe(false);
+    expect(dis(screen.getByLabelText("Qty baris 1"))).toBe(false);
+    expect(screen.queryAllByTestId("harga-tanggal-kertas")).toHaveLength(0);   // the frozen prices went with the lock
+  }, 60_000);
+});
