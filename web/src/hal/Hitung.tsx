@@ -91,14 +91,18 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
     };
   }, []);
 
+  /** The list as it is now, in the ref at once (a send reads it before React has rendered) and in the state. */
+  const taruh = useCallback((baru: Simpanan) => {
+    simpananRef.current = baru;
+    setSimpanan(baru);
+  }, []);
+  /** Changes the list, and writes it to storage in the same step: a lost connection or a dead battery must find it there. */
   const ubahSimpanan = useCallback((f: (s: Simpanan) => Simpanan) => {
-    setSimpanan((lama) => {
-      const f1 = f(lama);
-      const baru: Simpanan = metaRef.current ? { ...f1, tautan: metaRef.current } : f1;
-      if (kode) tulisSimpanan(kode, baru);
-      return baru;
-    });
-  }, [kode]);
+    const f1 = f(simpananRef.current);
+    const baru: Simpanan = metaRef.current ? { ...f1, tautan: metaRef.current } : f1;
+    if (kode) tulisSimpanan(kode, baru);
+    taruh(baru);
+  }, [kode, taruh]);
 
   // [rev 3.12] Two tabs on one link: another tab wrote this link's list, so read it again instead of overwriting it
   useEffect(() => {
@@ -106,13 +110,13 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
     const kunci = kunciSimpanan(kode);
     const ubah = (e: StorageEvent) => {
       if (e.storageArea !== localStorage || (e.key !== null && e.key !== kunci)) return;
-      setSimpanan(bacaSimpanan(kode));
+      taruh(bacaSimpanan(kode));
       setKirim({ s: "diam" });
       setCatatanTab(true);
     };
     window.addEventListener("storage", ubah);
     return () => window.removeEventListener("storage", ubah);
-  }, [kode]);
+  }, [kode, taruh]);
 
   // buka: a fresh open on every visit; the link's state is decided by the database each time (7.6)
   useEffect(() => {
@@ -174,7 +178,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
     if (j.ok) {
       // the only place the kept list is cleared: a confirmed send (an ok, or the replay of one)
       if (kode) hapusSimpanan(kode);
-      setSimpanan({ versi: 1, isian: [], kirim: null });
+      taruh(simpananKosong());
       setTerkirim({
         jumlahBaris: Number((j.data as { jumlah_baris?: number } | null)?.jumlah_baris ?? t.baris.length), baris: t.baris,
         waktuDisesuaikan: j.peringatan.some((p) => p.kode === "WAKTU_PONSEL_DISESUAIKAN"),
@@ -187,7 +191,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
     if (j.kode === "TAUTAN_SUDAH_DIPAKAI" && kode) {
       const lain = bacaSimpanan(kode);
       if (lain.kirim?.tak_pasti && lain.kirim.kunci !== t.kunci) {
-        setSimpanan(lain);
+        taruh(lain);
         ulangi(lain.kirim);
         return;
       }
@@ -195,7 +199,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
     // a refusal is a definite answer: the list may be changed again
     ubahSimpanan((x) => (x.kirim?.kunci === t.kunci ? { ...x, kirim: { ...x.kirim, tak_pasti: false } } : x));
     setKirim({ s: "tolak", jawaban: j });
-  }, [kode, ubahSimpanan]);
+  }, [kode, taruh, ubahSimpanan]);
 
   /** One send, resent with the SAME key and body while the outcome is unknown (6.3 rule 2). */
   const kirimTertunda: (t: KirimTertunda) => Promise<void> = useCallback(async (t: KirimTertunda) => {
@@ -224,7 +228,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
     // another tab may have made a send meanwhile: look at what is kept before making a key
     const tersimpan = bacaSimpanan(kode);
     if (!simpanan.kirim && tersimpan.kirim?.tak_pasti) {
-      setSimpanan(tersimpan);
+      taruh(tersimpan);
       setKirim({ s: "diam" });
       return;
     }

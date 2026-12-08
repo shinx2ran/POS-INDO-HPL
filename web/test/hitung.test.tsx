@@ -849,7 +849,7 @@ describe("two tabs on one link", () => {
     expect(baca().isian.map((x) => x.teks).sort()).toEqual(["2", "3", "7"]);
   });
 
-  it("without the event, the other tab's entry is overwritten: the case the event fixes (probe E)", async () => {
+  it("shows what storage holds when the other tab replaced the list (probe E)", async () => {
     const a = new AdapterPalsu({ sekarang: () => SEKARANG });
     const { edg } = await itemSampel(a);
     const u = userEvent.setup();
