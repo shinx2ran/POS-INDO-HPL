@@ -44,6 +44,7 @@ import type {
   AntrianCetak,
   BarisKatalog,
   BarisRiwayat,
+  BarisAudit,
   Galat,
   KasPembelianTunai,
   KeadaanLaci,
@@ -137,6 +138,8 @@ export interface Adapter {
   persetujuanMenunggu(toko: string): Promise<Persetujuan[]>;
   penyetuju(toko: string): Promise<Penyetuju[]>;
   daftarGalat(toko: string, dari: string, sampai: string): Promise<Galat[]>;
+  /** LogAudit (class pemilik): audit rows of the store and of no store, newest first, filtered to these tables. */
+  logAudit(toko: string, dari: string, sampai: string, tabel: string[], batas: number, lewati: number): Promise<BarisAudit[]>;
   notaDitahan(toko: string): Promise<NotaDitahan[]>;
   jawabanAksi(toko: string, kunci: string): Promise<SlipAksi[]>;
   // Supplier and Pembelian (8.2 class pembelian: pemilik, and kasir_senior while pembelian_oleh_senior is on)

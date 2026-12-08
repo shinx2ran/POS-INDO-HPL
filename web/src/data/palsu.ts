@@ -13,6 +13,7 @@ import {
   type AntrianCetak,
   type BarisKatalog,
   type BarisRiwayat,
+  type BarisAudit,
   type Galat,
   type NotaDitahan,
   type NotaLengkap,
@@ -156,6 +157,8 @@ export interface OpsiPalsu {
   sekarang?: () => Date;
   /** keep the signed-in uid in sessionStorage across page loads (the built app) */
   simpanSesi?: boolean;
+  /** FAKE ONLY: start with a few invented audit rows (item edit, price change, customer edit) so the screen can be tried */
+  contohAudit?: boolean;
 }
 
 /** The stores' approval limits in this fake (pengaturan toko: batas_persetujuan_senior, batas_kas_keluar_bebas). */
@@ -254,6 +257,8 @@ export class AdapterPalsu implements Adapter {
   private readonly minta: MintaPalsu[] = [];
   private readonly ditahan: (NotaDitahan & { tokoId: string })[] = [];
   private readonly galat: (Galat & { tokoId: string })[] = [];
+  /** FAKE ONLY: the audit log (log_audit). Written only after an action succeeded, so cadangkan does not need it. */
+  private readonly audit: BarisAudit[] = [];
   /** The latest answer per store and key, as the JawabanAksi read gives it (per store, per caller). */
   private readonly slip = new Map<string, { jawaban: Jawaban; uid: string; dibuat: string; tokoId: string }>();
   /**
@@ -276,6 +281,7 @@ export class AdapterPalsu implements Adapter {
     this.sekarang = opsi.sekarang ?? (() => new Date());
     this.simpanSesi = opsi.simpanSesi ?? false;
     this.barang = barangAwal(this.waktu());
+    if (opsi.contohAudit) this.contohAudit();
     // the seeded stock is the stores' opening load
     for (const b of this.barang) {
       if (b.stokMilli !== 0n) this.mutasiStok.push({ tokoId: b.tokoId, barangId: b.id, waktu: b.diubah, jenis: "saldo_awal", qtyMilli: b.stokMilli, hasilOpnameId: null });
@@ -675,6 +681,49 @@ export class AdapterPalsu implements Adapter {
     return this.galat.filter((g) => g.tokoId === toko && g.waktu >= dari && g.waktu < sampai).sort((a, b) => b.waktu.localeCompare(a.waktu))
       .map(({ tokoId: _t, ...g }) => g);
   }
+  async logAudit(toko: string, dari: string, sampai: string, tabel: string[], batas: number, lewati: number) {
+    this.jaringan();
+    if (this.anggota(toko) !== "pemilik") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
+    return this.audit.filter((a) => (a.tokoId === toko || a.tokoId === null) && a.waktu >= dari && a.waktu < sampai && tabel.includes(a.tabel))
+      .sort((a, b) => b.waktu.localeCompare(a.waktu) || b.id.localeCompare(a.id)).slice(lewati, lewati + batas).map((a) => structuredClone(a));
+  }
+  /**
+   * FAKE ONLY (tests and `npm run web:dev`): add a log_audit row. The real log is written by the database inside each
+   * action; the fake writes rows only for a few actions (aksiSekali) and for what a test or contohAudit puts here.
+   */
+  catatAudit(b: Omit<BarisAudit, "id" | "jalur" | "tokoId"> & { tokoId?: string | null; jalur?: string | null }): void {
+    this.audit.push({ id: this.idBaru("a"), jalur: "A", tokoId: null, ...b });
+  }
+  private contohAudit(): void {
+    const w = (menit: number) => new Date(this.sekarang().getTime() - menit * 60_000).toISOString();
+    const pemilik = "uid-pemilik-1";
+    const barang = { id: "b-contoh", kode: "LEM-0001", nama: "Lem Kuning", aktif: true, stok_minimum: "5", dibuat_pada: w(9000), diubah_pada: w(9000), diubah_oleh: pemilik };
+    this.catatAudit({ waktu: w(60), uid: pemilik, aksi: "simpan_barang", tabel: "barang", rekamanId: "b-contoh", tokoId: CV, sebelum: barang, sesudah: { ...barang, nama: "Lem Kuning Super", stok_minimum: "8", diubah_pada: w(60) } });
+    this.catatAudit({ waktu: w(45), uid: pemilik, aksi: "ubah_harga", tabel: "harga", rekamanId: "permintaan-contoh", tokoId: CV, sebelum: null, sesudah: { barang: "LEM-0001", tingkat: "eceran", harga: 35000 } });
+    const pel = { id: "p-contoh", kode: "PLG-0002", nama: "Pak Contoh", alamat: "Jl. Contoh 1", telepon: "0800000000", terima_komisi: false };
+    this.catatAudit({ waktu: w(30), uid: pemilik, aksi: "simpan_pelanggan", tabel: "pelanggan", rekamanId: "p-contoh", sebelum: pel, sesudah: { ...pel, alamat: "Jl. Contoh 2", terima_komisi: true } });
+  }
+  /** FAKE ONLY: a short log row for the few actions the fake records (nota, cash, cash session). */
+  private catatAuditAksi(aksi: string, c: Ctx, data: unknown): void {
+    const d = (data ?? {}) as M;
+    const o = (k: string) => (typeof d[k] === "object" && d[k] !== null ? (d[k] as M) : null);
+    const baris = (tabel: string, rekaman: unknown, sesudah: M) => this.catatAudit({ waktu: c.waktu, uid: c.uid, aksi, tabel, rekamanId: String(rekaman ?? c.kunci), tokoId: c.toko, sebelum: null, sesudah });
+    switch (aksi) {
+      case "simpan_nota": case "simpan_nota_kertas": {
+        const n = o("nota");
+        if (n) baris("nota", n.id, { nomor: n.nomor, tanggal: n.tanggal, total: n.total });
+        return;
+      }
+      case "catat_kas_masuk": case "catat_kas_keluar": case "setor_bank":
+        baris("mutasi_uang", c.kunci, { jenis: aksi === "catat_kas_masuk" ? "kas_masuk_lain" : aksi === "catat_kas_keluar" ? "kas_keluar" : "setor_bank", jumlah: ([d.mutasi_uang].flat()[0] as M | undefined)?.jumlah ?? null });
+        return;
+      case "buka_sesi_kas": case "tutup_sesi_kas": {
+        const s = o("sesi_kas");
+        if (s) baris("sesi_kas", s.id, { ...s });
+        return;
+      }
+    }
+  }
   async notaDitahan(toko: string) {
     this.jaringan();
     this.anggota(toko);
@@ -884,6 +933,7 @@ export class AdapterPalsu implements Adapter {
       const pulihkan = this.cadangkan();
       try {
         const { data, peringatan } = this.badan(aksi, ctx, muatan);
+        this.catatAuditAksi(aksi, ctx, data);
         j = amplop(true, "OK", data, null, peringatan, null);
       } catch (e) {
         pulihkan();

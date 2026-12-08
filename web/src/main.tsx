@@ -13,7 +13,7 @@ import "@fontsource/racing-sans-one/latin-400.css";
 import "./gaya/app.css";
 
 const env = import.meta.env as unknown as Record<string, string | undefined>;
-const adapter: Adapter = env.VITE_ADAPTER === "palsu" ? new AdapterPalsu({ simpanSesi: true }) : new AdapterFirebase(konfigDariEnv(env));
+const adapter: Adapter = env.VITE_ADAPTER === "palsu" ? new AdapterPalsu({ simpanSesi: true, contohAudit: true }) : new AdapterFirebase(konfigDariEnv(env));
 if (env.VITE_ADAPTER === "palsu") (window as unknown as { __palsu?: Adapter }).__palsu = adapter;
 
 registerSW({ immediate: true });

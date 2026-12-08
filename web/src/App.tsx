@@ -10,6 +10,7 @@ import { AntrianCetak } from "./hal/AntrianCetak.tsx";
 import { Cetak } from "./hal/Cetak.tsx";
 import { SuratJalan } from "./hal/SuratJalan.tsx";
 import { DaftarGalat } from "./hal/DaftarGalat.tsx";
+import { RiwayatPerubahan } from "./hal/RiwayatPerubahan.tsx";
 import { Ditahan } from "./hal/Ditahan.tsx";
 import { AwalLaporan, HalLaporan, LaporanPenjualan, LaporanPiutang, LaporanStok } from "./hal/Laporan.tsx";
 import { LaporanOpname, LaporanPembelian, LaporanPengeluaran, LaporanPpn } from "./hal/Laporan2.tsx";
@@ -63,6 +64,7 @@ export function App() {
           <Route path="/persetujuan" element={<HalPersetujuan />} />
           <Route path="/daftar-cetak" element={<AntrianCetak />} />
           <Route path="/galat" element={<DaftarGalat />} />
+          <Route path="/riwayat-perubahan" element={<RiwayatPerubahan />} />
           <Route path="/pengaturan-nota" element={<PengaturanNota />} />
           <Route path="/supplier" element={<HalSupplier />} />
           <Route path="/pembelian" element={<HalPembelian />} />

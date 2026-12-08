@@ -288,6 +288,21 @@ export interface Galat {
   kunci: string | null;
 }
 
+/** log_audit row (LogAudit, 8.2): who changed what, with the values before and after (JSON of any shape). */
+export interface BarisAudit {
+  id: string;
+  waktu: string;
+  uid: string | null;
+  aksi: string;
+  tabel: string;
+  rekamanId: string;
+  sebelum: unknown;
+  sesudah: unknown;
+  jalur: string | null;
+  /** null for rows no store owns (users, shared master data) */
+  tokoId: string | null;
+}
+
 /** A held cart (nota_ditahan, 2.3.18). */
 export interface NotaDitahan {
   id: string;

@@ -41,6 +41,7 @@ import type {
   AntrianCetak,
   BarisKatalog,
   BarisRiwayat,
+  BarisAudit,
   Galat,
   KasPembelianTunai,
   KeadaanLaci,
@@ -489,6 +490,12 @@ export class AdapterFirebase implements Adapter {
     return ambilDaftar(await this.baca("DaftarGalat", { toko, dari, sampai }), "daftarGalats").map((r) => ({
       id: u(r.id), waktu: String(r.waktu), uid: s(r.uid), aksi: s(r.aksi), jenis: r.jenis === "galat" ? "galat" : "penolakan",
       kode: String(r.kode), pesan: String(r.pesan), rincian: r.rincian ?? null, kunci: uN(r.kunci),
+    }));
+  }
+  async logAudit(toko: string, dari: string, sampai: string, tabel: string[], batas: number, lewati: number): Promise<BarisAudit[]> {
+    return ambilDaftar(await this.baca("LogAudit", { toko, dari, sampai, tabel, batas, lewati }), "logAudits").map((r) => ({
+      id: u(r.id), waktu: String(r.waktu), uid: s(r.uid), aksi: String(r.aksi), tabel: String(r.tabel), rekamanId: String(r.rekamanId),
+      sebelum: r.sebelum ?? null, sesudah: r.sesudah ?? null, jalur: s(r.jalur), tokoId: uN(r.tokoId),
     }));
   }
   /** NotaDitahan($toko) (operasional, baca.gql): the store's held carts with status 'ditahan'. */

@@ -294,6 +294,22 @@ query DaftarGalat($toko: UUID!, $dari: Timestamp!, $sampai: Timestamp!)
   }
 }
 
+# pemilik. The audit log ("Riwayat perubahan"): who changed what and when, with the values before and after where the
+# action recorded them. Rows of this store, and the rows no store owns (users, and master data shared by the stores).
+# $tabel is the list of tables the screen's filter chose (always sent); pages of $batas rows, newest first.
+query LogAudit($toko: UUID!, $dari: Timestamp!, $sampai: Timestamp!, $tabel: [String!]!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  logAudits(where: { _and: [{ _or: [{ tokoId: { eq: $toko } }, { tokoId: { isNull: true } }] }, { waktu: { ge: $dari, lt: $sampai } }, { tabel: { in: $tabel } }] },
+            orderBy: [{ waktu: DESC }, { id: DESC }], limit: $batas, offset: $lewati) {
+    id waktu uid aksi tabel rekamanId sebelum sesudah jalur tokoId
+  }
+}
+
 # operasional. The approval requests still open at the counter (8.2): the counter's kinds only (8.1 (c),
 # decision 123: rincian is type Any, so the kinds whose rincian carries supplier names and purchase prices are
 # read by PersetujuanMenungguPemilik). Newest first.

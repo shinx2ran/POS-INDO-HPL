@@ -66,6 +66,7 @@ const MENU: { ke: string; teks: string; peran?: string[]; pembelian?: boolean; l
   { ke: "/stok/penyesuaian", teks: "Penyesuaian stok", peran: ["kasir_senior", "pemilik"] },
   { ke: "/laporan", teks: "Laporan", laporan: true },
   { ke: "/galat", teks: "Galat", peran: ["pemilik"] },
+  { ke: "/riwayat-perubahan", teks: "Riwayat perubahan", peran: ["pemilik"] },
   { ke: "/pengaturan-nota", teks: "Pengaturan nota", peran: ["pemilik"] },
 ];
 
