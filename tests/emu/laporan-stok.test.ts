@@ -86,10 +86,21 @@ describe("the answers", () => {
   });
 
   it("StokAkhirBulan: one row per item and month end in the range; the Nilai twin carries nilaiAkhir", async () => {
-    const v = { toko: CV, dari: "2026-11-01", sampai: "2026-12-31", batas: 5000, lewati: 0 };
+    const v = { toko: CV, dari: "2026-01-01", sampai: "2035-12-31", batas: 5000, lewati: 0 };
     const r = (await kueri<J>(kasir.dc, "StokAkhirBulan", v)).vStokAkhirBulans as J[];
     const trip = r.filter((x) => id(x.barangId) === BRG.trip);
-    expect(trip.map((x) => x.akhirBulan)).toEqual(["2026-11-30", "2026-12-31"]);
+    // the months the view owes this item: from its first movement to the later of the current WIB month and the
+    // store's newest stock row (decision 255). Read from the ledger, so the test holds on a database of any age
+    // (a fresh one on GitHub has no earlier month; a long-lived local one has several).
+    const harap = (await k.query(`SELECT to_char(g + interval '1 month' - interval '1 day', 'YYYY-MM-DD') AS akhir
+        FROM generate_series(
+          (SELECT date_trunc('month', min(tanggal)::timestamp) FROM mutasi_stok WHERE barang_id = $2),
+          greatest(date_trunc('month', tanggal_wib(now())::timestamp),
+            (SELECT date_trunc('month', max(t)::timestamp) FROM (SELECT max(tanggal) AS t FROM mutasi_stok WHERE toko_id = $1
+               UNION ALL SELECT max(tanggal) FROM penyelesaian_stok WHERE toko_id = $1) x)),
+          interval '1 month') g ORDER BY 1`, [CV, BRG.trip])).rows.map((x) => x.akhir as string);
+    expect(harap.length).toBeGreaterThan(0);
+    expect(trip.map((x) => x.akhirBulan)).toEqual(harap);
     const n = (await kueri<J>(pemilik.dc, "StokAkhirBulanNilai", v)).vStokAkhirBulanNilais as J[];
     expect(n.length).toBe(r.length);
     expect(n.every((x) => x.nilaiAkhir !== undefined)).toBe(true);

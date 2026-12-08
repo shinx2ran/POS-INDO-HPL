@@ -81,6 +81,14 @@ jobs:
         if: matrix.pg == '16'
         run: npm run dc:bangun
 
+      # tests/emu/web.test.ts drives the built app in a real browser. The version is the one the tests were
+      # written against; --no-save keeps package.json and the lock file as they are.
+      - name: Browser for the emulator tests (Playwright, Chromium)
+        if: matrix.pg == '16'
+        run: |
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+
       - name: Emulators (SQL Connect, Auth, Functions)
         if: matrix.pg == '16'
         run: npm run test:emu
