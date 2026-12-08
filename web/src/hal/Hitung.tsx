@@ -1,0 +1,408 @@
+// The count-link phone page (spec 4.9, 7.6): the one route served without a sign-in. A counter opens
+// /hitung#k=<code> from a WhatsApp link or a QR code, sees the area and the item list, types the counts, checks
+// them and sends them once. It talks to the public function only (adapter.bukaTautanHitung / kirimTautanHitung)
+// and knows nothing about users, stores or the catalogue copy.
+//   * the code is read from the fragment, then the fragment is removed from the address (history.replaceState);
+//     the code is kept for this tab in sessionStorage so a reload still works;
+//   * the typed list is kept in localStorage, per link, until an ok answer (a dead battery loses nothing);
+//   * a send gets its key once, with the exact body, and is resent with the same key until an answer (4.2).
+import { PESAN_KODE } from "@pos/kontrak";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router";
+import { type Adapter, GalatTransport } from "../data/adapter.ts";
+import {
+  bacaQty, bacaSimpanan, type BarangTautanHitung, hapusSimpanan, type InfoTautanHitung, type IsianHitung, KODE_TAUTAN_MATI,
+  kodeDariHash, kodeTersimpan, type KirimTertunda, pengaturanHitung, perangkatHitung, satuanAwal, simpanKode, type Simpanan,
+  simpananKosong, susunBaris, tulisSimpanan,
+} from "../data/hitung.ts";
+import { kunciBaru } from "../data/kirim.ts";
+import type { Jawaban } from "@pos/kontrak";
+
+const BATAS_TAMPIL = 40;
+
+const teksKode = (kode: string): string => (kode === "KETIKAN_SALAH" ? "Tulis angka saja, misalnya 12 atau 12,5" : PESAN_KODE[kode] ?? kode);
+const kunciIsian = (area: string, barangId: string) => `${area}\u0000${barangId}`;
+const sibukGalat = (e: unknown): boolean => e instanceof GalatTransport && (e.kode === "resource-exhausted" || e.message === "SIBUK");
+
+type StatusBuka =
+  | { s: "memuat" }
+  | { s: "ok"; info: InfoTautanHitung; barang: BarangTautanHitung[] }
+  | { s: "tolak"; jawaban: Pick<Jawaban, "kode" | "pesan" | "ref_galat"> }
+  | { s: "galat"; sibuk: boolean };
+
+type StatusKirim =
+  | { s: "diam" }
+  | { s: "mengirim" }
+  /** every resend failed: the outcome is unknown, the list and the key are kept */
+  | { s: "periksa" }
+  | { s: "sibuk" }
+  | { s: "tolak"; jawaban: Jawaban };
+
+interface Terkirim {
+  jumlahBaris: number;
+  waktuDisesuaikan: boolean;
+}
+
+export function Hitung({ adapter }: { adapter: Adapter }) {
+  const lokasi = useLocation();
+  // Read, never changed here: React runs initialisers twice in development, so the removal is in an effect.
+  const [kode] = useState<string | null>(() => kodeDariHash(lokasi.hash) ?? kodeTersimpan());
+  const [perangkat] = useState(perangkatHitung);
+  const [buka, setBuka] = useState<StatusBuka>({ s: "memuat" });
+  const [percobaan, setPercobaan] = useState(0);
+  const [simpanan, setSimpanan] = useState<Simpanan>(() => (kode ? bacaSimpanan(kode) : simpananKosong()));
+  const [layar, setLayar] = useState<"isi" | "ringkas">("isi");
+  const [kirim, setKirim] = useState<StatusKirim>({ s: "diam" });
+  const [terkirim, setTerkirim] = useState<Terkirim | null>(null);
+  const [areaAktif, setAreaAktif] = useState<string | null>(null);
+  const [cari, setCari] = useState("");
+  const [hanyaIsi, setHanyaIsi] = useState(false);
+  const [tampil, setTampil] = useState(BATAS_TAMPIL);
+  const hidup = useRef(true);
+
+  // The fragment never stays in the address bar (a screenshot or a shared page address would carry the code).
+  useEffect(() => {
+    if (!kode) return;
+    simpanKode(kode);
+    if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  }, [kode]);
+
+  useEffect(() => {
+    hidup.current = true;
+    return () => {
+      hidup.current = false;
+    };
+  }, []);
+
+  // buka: a fresh open on every visit; the link's state is decided by the database each time (7.6)
+  useEffect(() => {
+    if (!kode) return;
+    let batal = false;
+    setBuka({ s: "memuat" });
+    void (async () => {
+      try {
+        const h = await adapter.bukaTautanHitung(kode, perangkat);
+        if (batal) return;
+        if (h.jawaban.ok && h.jawaban.data) {
+          setBuka({ s: "ok", info: h.jawaban.data.tautan, barang: h.barang ?? [] });
+          setAreaAktif((a) => a ?? h.jawaban.data!.tautan.area[0] ?? null);
+        } else setBuka({ s: "tolak", jawaban: h.jawaban });
+      } catch (e) {
+        if (!batal) setBuka({ s: "galat", sibuk: sibukGalat(e) });
+      }
+    })();
+    return () => {
+      batal = true;
+    };
+  }, [adapter, kode, perangkat, percobaan]);
+
+  const barang = useMemo(() => new Map(buka.s === "ok" ? buka.barang.map((b) => [b.barang_id, b]) : []), [buka]);
+  const isianPeta = useMemo(() => new Map(simpanan.isian.map((x) => [kunciIsian(x.area, x.barang_id), x])), [simpanan.isian]);
+
+  const ubahSimpanan = useCallback((f: (s: Simpanan) => Simpanan) => {
+    setSimpanan((lama) => {
+      const baru = f(lama);
+      if (kode) tulisSimpanan(kode, baru);
+      return baru;
+    });
+  }, [kode]);
+
+  /** A change of the list drops the made-ready send: the next send is another list and gets its own key. */
+  const ubahIsian = useCallback((area: string, b: BarangTautanHitung, teks: string, satuanId?: string) => {
+    ubahSimpanan((s) => {
+      const k = kunciIsian(area, b.barang_id);
+      const lama = s.isian.find((x) => kunciIsian(x.area, x.barang_id) === k);
+      const satuan = satuanId ?? lama?.satuan_jual_id ?? satuanAwal(b)?.satuan_jual_id ?? "";
+      const rest = s.isian.filter((x) => kunciIsian(x.area, x.barang_id) !== k);
+      const isian: IsianHitung[] = teks.trim() === "" ? rest : [...rest, { area, barang_id: b.barang_id, satuan_jual_id: satuan, teks, pada: new Date().toISOString() }];
+      return { ...s, isian, kirim: null };
+    });
+    setKirim({ s: "diam" });
+  }, [ubahSimpanan]);
+
+  const selesaiKirim = useCallback((j: Jawaban, t: KirimTertunda) => {
+    if (!hidup.current) return;
+    if (j.ok) {
+      // the only place the kept list is cleared: a confirmed send (an ok, or the replay of one)
+      if (kode) hapusSimpanan(kode);
+      setSimpanan({ versi: 1, isian: [], kirim: null });
+      setTerkirim({ jumlahBaris: Number((j.data as { jumlah_baris?: number } | null)?.jumlah_baris ?? t.baris.length), waktuDisesuaikan: j.peringatan.some((p) => p.kode === "WAKTU_PONSEL_DISESUAIKAN") });
+      setKirim({ s: "diam" });
+    } else setKirim({ s: "tolak", jawaban: j });
+  }, [kode]);
+
+  /** One send, resent with the SAME key and body while the outcome is unknown (6.3 rule 2). */
+  const kirimTertunda = useCallback(async (t: KirimTertunda) => {
+    if (!kode) return;
+    setKirim({ s: "mengirim" });
+    const { jeda, acak, tidur } = pengaturanHitung;
+    for (let i = 0; i <= jeda.length; i++) {
+      if (i > 0) await tidur(jeda[i - 1]! + Math.floor(acak() * 500));
+      if (!hidup.current) return;
+      try {
+        const h = await adapter.kirimTautanHitung({ kode, perangkat, ...t });
+        selesaiKirim(h.jawaban, t);
+        return;
+      } catch (e) {
+        if (sibukGalat(e)) {
+          if (hidup.current) setKirim({ s: "sibuk" });
+          return;
+        }
+      }
+    }
+    if (hidup.current) setKirim({ s: "periksa" });
+  }, [adapter, kode, perangkat, selesaiKirim]);
+
+  const kirimSekarang = () => {
+    // the key is made once for the finished list and kept (with the exact body) until an ok answer
+    let t = simpanan.kirim;
+    if (!t) {
+      const baris = susunBaris(simpanan.isian, barang);
+      if (!baris) return;
+      t = { kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString(), baris };
+      ubahSimpanan((s) => ({ ...s, kirim: t }));
+    }
+    void kirimTertunda(t);
+  };
+
+  // ---- screens ----
+  if (!kode) {
+    return (
+      <Kerangka>
+        <Kotak warna="kuning">Tautan hitung tidak lengkap. Buka lagi tautan atau kode QR dari pemilik.</Kotak>
+      </Kerangka>
+    );
+  }
+  if (terkirim) {
+    return (
+      <Kerangka>
+        <h1 className="text-2xl font-bold text-green-800">Hitungan terkirim</h1>
+        <Kotak warna="hijau">{terkirim.jumlahBaris} baris sudah diterima. Terima kasih. Tautan ini sudah dipakai dan tidak bisa dipakai lagi.</Kotak>
+        {terkirim.waktuDisesuaikan ? <Kotak warna="kuning">{PESAN_KODE.WAKTU_PONSEL_DISESUAIKAN}</Kotak> : null}
+      </Kerangka>
+    );
+  }
+  const adaDaftar = simpanan.isian.length > 0;
+  if (buka.s === "memuat") return <Kerangka><p className="text-slate-600">Memuat tautan…</p></Kerangka>;
+  if (buka.s === "galat") {
+    return (
+      <Kerangka>
+        <Kotak warna="kuning">{buka.sibuk ? `${PESAN_KODE.SIBUK}. Tunggu sebentar.` : "Tidak ada koneksi."}{adaDaftar ? " Hitungan Anda tersimpan di ponsel ini." : ""}</Kotak>
+        <Besar onClick={() => setPercobaan((n) => n + 1)}>Coba lagi</Besar>
+      </Kerangka>
+    );
+  }
+  if (buka.s === "tolak") {
+    const mati = KODE_TAUTAN_MATI.has(buka.jawaban.kode);
+    const kirimUlang = buka.jawaban.kode === "TAUTAN_SUDAH_DIPAKAI" && simpanan.kirim;
+    return (
+      <Kerangka>
+        <Kotak warna="merah">
+          <div className="font-semibold">{teksKode(buka.jawaban.kode)}</div>
+          <div className="text-xs">Kode: <span className="font-mono">{buka.jawaban.kode}</span></div>
+        </Kotak>
+        {mati ? <p className="font-semibold">Minta tautan baru ke pemilik</p> : null}
+        {adaDaftar ? <p className="text-sm text-slate-700">Hitungan yang sudah Anda ketik tetap tersimpan di ponsel ini.</p> : null}
+        {kirimUlang ? (
+          <>
+            <p className="text-sm text-slate-700">Pengiriman terakhir mungkin sudah sampai. Kirim ulang untuk memastikan; hitungan tidak akan tercatat dua kali.</p>
+            <StatusKirimTampil status={kirim} tertunda={simpanan.kirim} barang={barang} />
+            {kirim.s === "diam" || kirim.s === "periksa" || kirim.s === "sibuk" ? <Besar onClick={() => void kirimTertunda(simpanan.kirim!)}>Kirim ulang</Besar> : null}
+          </>
+        ) : null}
+      </Kerangka>
+    );
+  }
+
+  const { info } = buka;
+  const area = areaAktif ?? info.area[0] ?? "";
+  const salahSemua = simpanan.isian.filter((x) => {
+    const b = barang.get(x.barang_id);
+    return !b || bacaQty(x.teks, b.pecahan_boleh, b.satuan.find((s) => s.satuan_jual_id === x.satuan_jual_id)?.isi ?? 1).jenis === "salah";
+  });
+
+  if (layar === "ringkas") {
+    const baris = susunBaris(simpanan.isian, barang);
+    const sibukKirim = kirim.s === "mengirim";
+    return (
+      <Kerangka>
+        <h1 className="text-xl font-bold">Periksa hitungan</h1>
+        <p className="text-sm text-slate-700">{info.toko_nama} · {info.judul} · {info.nama_penghitung}</p>
+        {info.area.map((a) => {
+          const daftar = simpanan.isian.filter((x) => x.area === a);
+          return (
+            <section key={a} aria-label={`Area ${a}`} className="rounded border border-slate-300 bg-white p-3">
+              <h2 className="font-semibold">Area {a}</h2>
+              {daftar.length === 0 ? <p className="text-sm text-amber-800">Belum ada hitungan di area ini.</p> : (
+                <ul className="mt-1 divide-y divide-slate-200">
+                  {daftar.map((x) => {
+                    const b = barang.get(x.barang_id);
+                    const s = b?.satuan.find((u) => u.satuan_jual_id === x.satuan_jual_id);
+                    const q = b ? bacaQty(x.teks, b.pecahan_boleh, s?.isi ?? 1) : null;
+                    return (
+                      <li key={x.barang_id} className="flex items-baseline justify-between gap-2 py-1.5">
+                        <span className="min-w-0 break-words">{b?.nama ?? x.barang_id}</span>
+                        {q?.jenis === "salah" ? <span className="text-sm font-semibold text-red-700">{teksKode(q.kode)}</span>
+                          : <span className="shrink-0 font-semibold">{q?.jenis === "ok" ? q.qty.replace(".", ",") : ""} {s?.satuan}</span>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          );
+        })}
+        <p className="text-sm text-slate-700">Setelah dikirim, tautan ini tidak bisa dipakai lagi.</p>
+        {salahSemua.length > 0 ? <Kotak warna="kuning">Ada {salahSemua.length} isian yang belum benar. Kembali dan perbaiki dulu.</Kotak> : null}
+        <StatusKirimTampil status={kirim} tertunda={simpanan.kirim} barang={barang} onPerbaiki={() => { setKirim({ s: "diam" }); setLayar("isi"); }} />
+        <div className="flex flex-col gap-2">
+          <Besar onClick={kirimSekarang} disabled={sibukKirim || !baris || salahSemua.length > 0}>
+            {sibukKirim ? "Mengirim…" : kirim.s === "periksa" || kirim.s === "sibuk" ? "Kirim ulang" : `Kirim hitungan (${baris?.length ?? 0} baris)`}
+          </Besar>
+          <Besar varian="kedua" onClick={() => { setKirim({ s: "diam" }); setLayar("isi"); }} disabled={sibukKirim}>Kembali</Besar>
+        </div>
+      </Kerangka>
+    );
+  }
+
+  const q = cari.trim().toLowerCase();
+  const cocok = buka.barang.filter((b) => {
+    if (hanyaIsi && !isianPeta.has(kunciIsian(area, b.barang_id))) return false;
+    if (!q) return true;
+    return `${b.nama} ${b.kode} ${b.nama_toqoo ?? ""}`.toLowerCase().includes(q);
+  });
+  const diisiDiArea = simpanan.isian.filter((x) => x.area === area).length;
+
+  return (
+    <Kerangka lebar>
+      <header className="flex flex-col gap-1">
+        <h1 className="text-xl font-bold leading-tight">{info.judul}</h1>
+        <p className="text-sm text-slate-700">{info.toko_nama}</p>
+        <p className="text-sm text-slate-700">Penghitung: <span className="font-semibold">{info.nama_penghitung}</span></p>
+      </header>
+      {info.area.length > 1 ? (
+        <div role="group" aria-label="Area" className="flex flex-wrap gap-2">
+          {info.area.map((a) => (
+            <button key={a} type="button" aria-pressed={a === area} onClick={() => setAreaAktif(a)}
+              className={`min-h-12 rounded border px-4 text-base font-semibold ${a === area ? "border-blue-800 bg-blue-800 text-white" : "border-slate-300 bg-white"}`}>
+              {a}
+            </button>
+          ))}
+        </div>
+      ) : <p className="text-sm">Area: <span className="font-semibold">{area}</span></p>}
+      {adaDaftar ? <p className="text-sm text-slate-700">Hitungan Anda tersimpan di ponsel ini sampai terkirim.</p> : null}
+      <input
+        type="search" aria-label="Cari barang" placeholder="Cari barang" autoComplete="off" value={cari}
+        onChange={(e) => { setCari(e.target.value); setTampil(BATAS_TAMPIL); }}
+        className="min-h-12 w-full rounded border border-slate-300 px-3 text-lg"
+      />
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <span>{diisiDiArea} barang diisi di area {area}</span>
+        <button type="button" aria-pressed={hanyaIsi} onClick={() => { setHanyaIsi((v) => !v); setTampil(BATAS_TAMPIL); }}
+          className={`min-h-10 rounded border px-3 font-semibold ${hanyaIsi ? "border-blue-800 bg-blue-100" : "border-slate-300 bg-white"}`}>
+          Sudah diisi
+        </button>
+      </div>
+      <ul className="flex flex-col gap-2" aria-label="Daftar barang">
+        {cocok.slice(0, tampil).map((b) => (
+          <BarisBarang key={b.barang_id} b={b} area={area} isian={isianPeta.get(kunciIsian(area, b.barang_id))} ubah={ubahIsian} />
+        ))}
+      </ul>
+      {cocok.length === 0 ? <p className="text-slate-600">Tidak ada barang yang cocok.</p> : null}
+      {cocok.length > tampil ? <Besar varian="kedua" onClick={() => setTampil((n) => n + BATAS_TAMPIL)}>Tampilkan lebih banyak</Besar> : null}
+      <div className="sticky bottom-0 -mx-3 border-t border-slate-300 bg-white p-3">
+        <Besar onClick={() => { setKirim({ s: "diam" }); setLayar("ringkas"); }} disabled={simpanan.isian.length === 0}>
+          Periksa dan kirim ({simpanan.isian.length} barang)
+        </Besar>
+      </div>
+    </Kerangka>
+  );
+}
+
+const BarisBarang = memo(function BarisBarang({ b, area, isian, ubah }: {
+  b: BarangTautanHitung; area: string; isian: IsianHitung | undefined; ubah: (area: string, b: BarangTautanHitung, teks: string, satuanId?: string) => void;
+}) {
+  const satuanId = isian?.satuan_jual_id ?? satuanAwal(b)?.satuan_jual_id ?? "";
+  const satuan = b.satuan.find((s) => s.satuan_jual_id === satuanId);
+  const hasil = isian ? bacaQty(isian.teks, b.pecahan_boleh, satuan?.isi ?? 1) : null;
+  const dasar = b.satuan.find((s) => s.isi === 1)?.satuan;
+  const idInput = `jml-${area}-${b.barang_id}`;
+  return (
+    <li className="rounded border border-slate-300 bg-white p-3">
+      <div className="break-words font-semibold leading-snug">{b.nama}</div>
+      <div className="text-xs text-slate-600">
+        {b.kode}{dasar ? ` · satuan dasar ${dasar}` : ""}{b.pecahan_boleh === true ? " · boleh pecahan" : ""}
+      </div>
+      {b.nama_toqoo ? <div className="text-xs text-slate-500">Nama lama: {b.nama_toqoo}</div> : null}
+      <div className="mt-2 flex items-stretch gap-2">
+        <input
+          id={idInput} aria-label={`Jumlah ${b.nama}`} inputMode="decimal" autoComplete="off" placeholder="Jumlah"
+          value={isian?.teks ?? ""} onChange={(e) => ubah(area, b, e.target.value)}
+          aria-invalid={hasil?.jenis === "salah"}
+          className={`min-h-12 w-full min-w-0 flex-1 rounded border px-3 text-right text-xl ${hasil?.jenis === "salah" ? "border-red-600" : "border-slate-400"}`}
+        />
+        {b.satuan.length > 1 ? (
+          <select aria-label={`Satuan ${b.nama}`} value={satuanId} onChange={(e) => ubah(area, b, isian?.teks ?? "", e.target.value)}
+            className="min-h-12 w-28 shrink-0 rounded border border-slate-400 bg-white px-2 text-base">
+            {b.satuan.map((s) => <option key={s.satuan_jual_id} value={s.satuan_jual_id}>{s.satuan}{s.isi !== 1 ? ` (${s.isi})` : ""}</option>)}
+          </select>
+        ) : <span className="flex min-w-14 shrink-0 items-center text-base font-semibold">{satuan?.satuan}</span>}
+      </div>
+      {hasil?.jenis === "salah" ? <p role="alert" className="mt-1 text-sm font-semibold text-red-700">{teksKode(hasil.kode)}</p> : null}
+    </li>
+  );
+});
+
+/** What the last send answered: waiting, an answer lost, the throttle, or a refusal with its bad rows. */
+function StatusKirimTampil({ status, tertunda, barang, onPerbaiki }: {
+  status: StatusKirim; tertunda: KirimTertunda | null; barang: Map<string, BarangTautanHitung>; onPerbaiki?: () => void;
+}) {
+  if (status.s === "mengirim") return <Kotak warna="biru">Mengirim…</Kotak>;
+  if (status.s === "periksa") {
+    return <Kotak warna="kuning">Belum ada jawaban dari server. Hitungan Anda aman di ponsel ini. Tekan Kirim ulang; hitungan tidak akan tercatat dua kali.</Kotak>;
+  }
+  if (status.s === "sibuk") return <Kotak warna="kuning">{PESAN_KODE.SIBUK}. Tunggu sebentar, lalu tekan Kirim ulang.</Kotak>;
+  if (status.s !== "tolak") return null;
+  const j = status.jawaban;
+  const baris = (j.rincian as { baris?: { indeks: number; kode: string; barang_id: string }[] } | null)?.baris ?? [];
+  const mati = KODE_TAUTAN_MATI.has(j.kode);
+  return (
+    <div role="alert" className="flex flex-col gap-2 rounded border border-red-300 bg-red-50 p-3 text-red-900">
+      <div className="font-semibold">{teksKode(j.kode)}</div>
+      <div className="text-xs text-red-700">Kode: <span className="font-mono">{j.kode}</span></div>
+      {baris.length > 0 ? (
+        <ul className="list-disc pl-5 text-sm">
+          {baris.map((r) => {
+            const nama = barang.get(r.barang_id)?.nama ?? tertunda?.baris[r.indeks - 1]?.barang_id ?? r.barang_id;
+            const area = tertunda?.baris[r.indeks - 1]?.area;
+            return <li key={r.indeks}>{nama}{area ? ` (${area})` : ""}: {teksKode(r.kode)}</li>;
+          })}
+        </ul>
+      ) : null}
+      {mati ? <p className="font-semibold">Minta tautan baru ke pemilik</p> : null}
+      {mati ? <p className="text-sm">Hitungan yang sudah Anda ketik tetap tersimpan di ponsel ini.</p> : null}
+      {!mati && onPerbaiki ? <Besar varian="kedua" onClick={onPerbaiki}>Perbaiki hitungan</Besar> : null}
+    </div>
+  );
+}
+
+function Kerangka({ children, lebar = false }: { children: React.ReactNode; lebar?: boolean }) {
+  return (
+    <main className="min-h-screen bg-slate-50 text-slate-900">
+      <div className={`mx-auto flex w-full max-w-md flex-col gap-3 p-3 ${lebar ? "" : "pt-6"}`}>{children}</div>
+    </main>
+  );
+}
+
+function Kotak({ children, warna }: { children: React.ReactNode; warna: "biru" | "kuning" | "hijau" | "merah" }) {
+  const k = {
+    biru: "border-blue-300 bg-blue-50 text-blue-900", kuning: "border-amber-300 bg-amber-50 text-amber-900",
+    hijau: "border-green-300 bg-green-50 text-green-900", merah: "border-red-300 bg-red-50 text-red-900",
+  }[warna];
+  return <div role={warna === "merah" ? "alert" : "status"} className={`rounded border p-3 ${k}`}>{children}</div>;
+}
+
+function Besar({ children, varian = "utama", ...p }: React.ButtonHTMLAttributes<HTMLButtonElement> & { varian?: "utama" | "kedua" }) {
+  const v = varian === "utama" ? "bg-blue-800 text-white disabled:bg-slate-400" : "border border-slate-400 bg-white text-slate-900 disabled:text-slate-400";
+  return <button type="button" className={`min-h-12 w-full rounded px-4 text-base font-semibold ${v}`} {...p}>{children}</button>;
+}

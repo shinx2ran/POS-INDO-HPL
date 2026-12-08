@@ -218,3 +218,13 @@ export function susunBaris(isian: IsianHitung[], barang: Map<string, BarangTauta
   }
   return baris.length > 0 ? baris : null;
 }
+
+/** The waits between resends of a send whose answer was lost (6.3 rule 2); tests make them short. */
+export const pengaturanHitung: { jeda: readonly number[]; acak: () => number; tidur: (ms: number) => Promise<void> } = {
+  jeda: [1000, 2000, 4000],
+  acak: Math.random,
+  tidur: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
+};
+
+/** The codes of a link that is dead: the page keeps the list and tells the counter to ask the owner (7.6). */
+export const KODE_TAUTAN_MATI: ReadonlySet<string> = new Set(["TAUTAN_TIDAK_BERLAKU", "TAUTAN_KEDALUWARSA", "TAUTAN_SUDAH_DIPAKAI", "TAUTAN_PERANGKAT_LAIN"]);

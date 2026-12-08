@@ -2,13 +2,15 @@
 // and SiapaSaya has answered.
 import type { ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router";
+import type { Adapter } from "./data/adapter.ts";
 import { Kerangka } from "./komponen/Kerangka.tsx";
 import { BannerKoneksi, PesanInfo, Tombol } from "./komponen/umum.tsx";
-import { useApp } from "./konteks.tsx";
+import { PenyediaApp, useApp } from "./konteks.tsx";
 import { AntrianCetak } from "./hal/AntrianCetak.tsx";
 import { Cetak } from "./hal/Cetak.tsx";
 import { DaftarGalat } from "./hal/DaftarGalat.tsx";
 import { Ditahan } from "./hal/Ditahan.tsx";
+import { Hitung } from "./hal/Hitung.tsx";
 import { KasHarian } from "./hal/KasHarian.tsx";
 import { Kasir } from "./hal/Kasir.tsx";
 import { Masuk } from "./hal/Masuk.tsx";
@@ -64,5 +66,19 @@ export function App() {
         </Route>
       </Routes>
     </Gerbang>
+  );
+}
+
+/**
+ * The root: the count-link page (7.6) is the one route served without a sign-in, so it is outside Gerbang and
+ * also outside PenyediaApp, which starts watching the sign-in and loads the user and the catalogue copy.
+ * The link is /hitung#k=<code>: the code is in the fragment, which no server or log sees (spec 7.6).
+ */
+export function Akar({ adapter, projek }: { adapter: Adapter; projek?: string }) {
+  return (
+    <Routes>
+      <Route path="/hitung" element={<Hitung adapter={adapter} />} />
+      <Route path="*" element={<PenyediaApp adapter={adapter} projek={projek}><App /></PenyediaApp>} />
+    </Routes>
   );
 }

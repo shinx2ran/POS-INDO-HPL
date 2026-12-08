@@ -4,11 +4,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { registerSW } from "virtual:pwa-register";
-import { App } from "./App.tsx";
+import { Akar } from "./App.tsx";
 import type { Adapter } from "./data/adapter.ts";
 import { AdapterFirebase, konfigDariEnv } from "./data/firebase.ts";
 import { AdapterPalsu } from "./data/palsu.ts";
-import { PenyediaApp } from "./konteks.tsx";
 import "./gaya/app.css";
 
 const env = import.meta.env as unknown as Record<string, string | undefined>;
@@ -20,9 +19,7 @@ registerSW({ immediate: true });
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
-      <PenyediaApp adapter={adapter} projek={env.VITE_FIREBASE_PROJECT_ID ?? "palsu"}>
-        <App />
-      </PenyediaApp>
+      <Akar adapter={adapter} projek={env.VITE_FIREBASE_PROJECT_ID ?? "palsu"} />
     </BrowserRouter>
   </StrictMode>,
 );

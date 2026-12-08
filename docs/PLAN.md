@@ -9,7 +9,7 @@ State on 8 Dec 2026: of the 21 report views in 8.4, four exist (`VTagihanTerbuka
 
 | Phase | Scope | Views | Status |
 |---|---|---|---|
-| R1 | Laporan stok | `VLaporanStok`, `VLaporanStokNilai`, `VStokAkhirBulan`, `VStokAkhirBulanNilai` | next |
+| R1 | Laporan stok | `VLaporanStok`, `VLaporanStokNilai`, `VStokAkhirBulan`, `VStokAkhirBulanNilai` | built; Opus review running |
 | R2 | Laporan penjualan (HPP per decision 241) | `VLaporanPenjualan`, `VPenjualanHarian`, `VPenjualanMargin` | |
 | R3 | Laporan pembelian and input PPN | `VLaporanPembelian`, `VLaporanPembelianBaris`, `VLaporanOngkir`, `VPpnMasukan` | |
 | R4 | Piutang dan hutang, pengeluaran | `VPiutangUmur`, `VLaporanPengeluaran`, `VLaporanPengeluaranNilai` | |
