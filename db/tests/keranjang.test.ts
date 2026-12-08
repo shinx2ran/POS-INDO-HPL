@@ -169,7 +169,10 @@ describe("the cart's shape and its caller (KERANJANG_TIDAK_VALID, roles J in eac
     expect(await kirim(KASIR, CV, { ...muatanKeranjang([c]), bagian: [] }, jam(10)))
       .toMatchObject({ kode: "KERANJANG_TIDAK_VALID", rincian: { sebab: "jumlah_bagian", jumlah: 0 } });
     expect(await kirim(KASIR, CV, muatanKeranjang([c, { ...c, n: { baris: [kabel("1")], bayar: "transfer" }, total: 9000 }]), jam(10)))
-      .toMatchObject({ kode: "KERANJANG_TIDAK_VALID", rincian: { sebab: "toko_sama", toko_id: CV } });
+      .toMatchObject({ kode: "KERANJANG_TIDAK_VALID", rincian: { sebab: "toko_sama", toko_bagian: CV } });
+    // [review 8 Dec] one cart is one buyer: a named customer in one part and none (Umum) in the other is refused
+    expect(await kirim(KASIR, CV, muatanKeranjang([BAGIAN_CV("transfer", { pelanggan_id: PLG1 }), t]), jam(10)))
+      .toMatchObject({ kode: "KERANJANG_TIDAK_VALID", rincian: { sebab: "pelanggan_beda" } });
     // an unknown store as a part: with store 2 as the envelope it is not one of the parts
     const asing = ID(9);
     expect(await kirim(KASIR, TOKO2, muatanKeranjang([c, { ...t, toko: asing }]), jam(10)))

@@ -954,7 +954,9 @@ BEGIN
     v_toko[i] := _m_uuid(v_b, 'toko_id', true, 'bagian[' || i || '].toko_id');
   END LOOP;
   IF v_toko[1] = v_toko[2] THEN
-    PERFORM _tolak('KERANJANG_TIDAK_VALID', jsonb_build_object('sebab', 'toko_sama', 'toko_id', v_toko[1]));
+    -- the store is named as toko_bagian, not toko_id: the caller is not yet checked in it, and rincian.toko_id
+    -- decides which store's error log the refusal is filed under
+    PERFORM _tolak('KERANJANG_TIDAK_VALID', jsonb_build_object('sebab', 'toko_sama', 'toko_bagian', v_toko[1]));
   END IF;
   IF NOT (v_amplop = ANY (v_toko)) THEN                -- the envelope store is only where the request is found
     PERFORM _tolak('KERANJANG_TIDAK_VALID', jsonb_build_object('sebab', 'toko_amplop', 'toko_amplop', v_amplop,
@@ -974,6 +976,11 @@ BEGIN
       PERFORM _tolak_bagian(v_toko[v_i], v_kode, v_pesan, v_hint);
     END;
   END LOOP;
+  -- [Builder decision, review 8 Dec] one cart is one buyer: both parts name the same customer (the normal form
+  -- holds the Umum id for none), so one press never records a sale to two different customers
+  IF (v_baca -> 0 ->> 'pelanggan_id') IS DISTINCT FROM (v_baca -> 1 ->> 'pelanggan_id') THEN
+    PERFORM _tolak('KERANJANG_TIDAK_VALID', jsonb_build_object('sebab', 'pelanggan_beda'));
+  END IF;
   PERFORM _kunci_toko(v_toko[v_urut[1]]);                                        -- 3 both store locks, ascending
   PERFORM _kunci_toko(v_toko[v_urut[2]]);
   -- one cart, one nota per store: a keranjang_id already saved is refused here (nota_toko_keranjang_uidx is the
