@@ -256,6 +256,21 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     segarkan();
   }, [segarkan, sinkron]);
 
+  /** Keep an ok answer that landed after the screen was left as a finished result (decision 281), but only while the copy
+   *  under this name is still this intent's (a newer intent keeps its own). Whether it could be kept. */
+  const simpanSelesai = useCallback((nama: string, n: Niat, jawaban: Jawaban): boolean => {
+    const k = kunciSimpan(nama);
+    if (!k) return false;
+    try {
+      let ada: Simpanan | null = null;
+      try { ada = JSON.parse(sessionStorage.getItem(k) ?? "null") as Simpanan | null; } catch { /* unreadable: replaced */ }
+      if (ada !== null && ada.kunci !== n.kunci) return false;
+      const x: Simpanan = { toko: n.toko, kunci: n.kunci, tampil: n.tampil, selesai: true, jawaban };
+      sessionStorage.setItem(k, JSON.stringify(x));
+      return true;
+    } catch { return false; /* storage refused: the answer is then not kept (the same key still answers "Periksa") */ }
+  }, [kunciSimpan]);
+
   const kirimNiat = useCallback(async <T,>(nama: string, aksi: Aksi): Promise<HasilTulis<T>> => {
     const n = peta.current!.get(nama);
     if (!n) return { jenis: "sibuk" };
@@ -284,21 +299,7 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
       sinkron();
       if (h.jawaban.ok && simpan && !terpasang.current) {
         // decision 281: no screen of this instance is there to show the ok answer: keep it as a finished result
-        const k = kunciSimpan(nama);
-        let kept = false;
-        if (k) {
-          try {
-            let ada: Simpanan | null = null;
-            try { ada = JSON.parse(sessionStorage.getItem(k) ?? "null") as Simpanan | null; } catch { /* unreadable: replaced */ }
-            // only while the copy under this name is still this intent's (a newer intent keeps its own)
-            if (ada === null || ada.kunci === kunci) {
-              const x: Simpanan = { toko: n.toko, kunci, tampil: n.tampil, selesai: true, jawaban: h.jawaban };
-              sessionStorage.setItem(k, JSON.stringify(x));
-              kept = true;
-            }
-          } catch { /* storage refused: the answer is then not kept (the same key still answers "Periksa") */ }
-        }
-        if (!kept) hapusSimpan(nama, kunci);
+        if (!simpanSelesai(nama, n, h.jawaban)) hapusSimpan(nama, kunci);
       } else {
         // a definite answer (ok or a refusal, which wrote nothing): nothing is left to restore
         hapusSimpan(nama, kunci);
@@ -315,7 +316,7 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     sinkron();
     segarkan();
     return h.jenis === "periksa" ? { jenis: "periksa" } : { jenis: "masuk_ulang" };
-  }, [jaga, kirim, hapusSimpan, simpan, kunciSimpan, sinkron, segarkan]);
+  }, [jaga, kirim, hapusSimpan, simpan, simpanSelesai, sinkron, segarkan]);
 
   const tulis = useCallback(async <T,>(nama: string, aksi: Aksi, muatan: M, tampil?: unknown): Promise<HasilTulis<T>> => {
     // a left screen makes no new intent either: it would be kept and come back frozen, though it was never sent
@@ -330,13 +331,23 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     const kunci = n.kunci;
     if (sedangDikirim.has(kunci)) return "sibuk";
     // under `jaga`: a check that reads "nothing yet" must not outlive a send that lands meanwhile
-    return jaga(async () => {
+    const j = await jaga(async () => {
       const slip = await adapter.jawabanAksi(n.toko, kunci);
       // only an ok answer proves the request arrived: the key is kept after a refusal, so the history may hold the
       // refusal of an older payload (Kasir.tsx: periksaNota)
       return slip.map((x) => x.jawaban as Jawaban | null).find((x) => x && typeof x === "object" && x.ok === true) ?? null;
     });
-  }, [adapter, jaga]);
+    // [rev 3.13 re-check 3] a check that finds the ok after the screen was left is not for whoever is on screen now (no
+    // print, no navigation): with `simpan` the ok is kept as a finished result, shown once when the screen is opened again
+    // (the intent's frozen copy is replaced by it); the left caller gets "sibuk", which every caller ignores
+    if (j && j !== "sibuk" && !terpasang.current) {
+      n.tidakPasti = false;
+      if (simpan) simpanSelesai(nama, n, j);
+      sinkron();
+      return "sibuk";
+    }
+    return j;
+  }, [adapter, jaga, simpan, simpanSelesai, sinkron]);
 
   const selesai = useCallback((nama: string) => {
     const n = peta.current!.get(nama);
