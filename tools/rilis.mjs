@@ -154,9 +154,21 @@ function langkahPrasyarat(a) {
     kurang.push(`service account ${n.emailFungsi} does not exist (${PANDUAN}, block 1)`);
   }
   for (const rahasia of RAHASIA_FUNGSI) {
+    // the guide's block that creates this secret: the assistant's key is block 4b, the two peppers block 4
+    const blok = rahasia === "ANTHROPIC_API_KEY" ? "block 4b" : "block 4";
     const d = gcloud(["secrets", "describe", rahasia, `--project=${proyek}`, "--format=value(name)"], { tangkap: true, boleh: true });
     if (d.status !== 0) {
-      kurang.push(`secret ${rahasia} does not exist, or github-deploy cannot see it (roles/secretmanager.viewer) (${PANDUAN}, blocks 3 and 4)`);
+      kurang.push(`secret ${rahasia} does not exist, or github-deploy cannot see it (roles/secretmanager.viewer) (${PANDUAN}, blocks 3 and ${blok.slice(6)})`);
+      continue;
+    }
+    // `firebase deploy` pins the secret's latest version: a secret with no version, or whose latest is disabled or
+    // destroyed, passes the check above and then fails the whole deploy
+    const v = gcloud(["secrets", "versions", "describe", "latest", `--secret=${rahasia}`, `--project=${proyek}`, "--format=value(state)"], { tangkap: true, boleh: true });
+    const keadaan = v.status === 0 ? (v.keluar ?? "").trim() : null;
+    if (keadaan !== "ENABLED") {
+      kurang.push(keadaan === null
+        ? `secret ${rahasia} has no readable version: it holds no value yet, or github-deploy cannot see its versions (${PANDUAN}, ${blok})`
+        : `the latest version of secret ${rahasia} is ${keadaan || "in an unknown state"}, not ENABLED (${PANDUAN}, ${blok})`);
       continue;
     }
     const p = gcloud(["secrets", "get-iam-policy", rahasia, `--project=${proyek}`, "--format=json"], { tangkap: true, boleh: true });
@@ -166,7 +178,7 @@ function langkahPrasyarat(a) {
     }
     const ikatan = json(p.keluar || "{}").bindings ?? [];
     const boleh = ikatan.some((b) => b.role === "roles/secretmanager.secretAccessor" && (b.members ?? []).includes(`serviceAccount:${n.emailFungsi}`));
-    if (!boleh) kurang.push(`${n.emailFungsi} may not read secret ${rahasia} (${PANDUAN}, block 4)`);
+    if (!boleh) kurang.push(`${n.emailFungsi} may not read secret ${rahasia} (${PANDUAN}, ${blok})`);
   }
   const kebijakan = gcloud(["projects", "get-iam-policy", proyek, "--format=json"], { tangkap: true, boleh: true });
   if (kebijakan.status !== 0) {

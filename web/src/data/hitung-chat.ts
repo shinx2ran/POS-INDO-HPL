@@ -17,9 +17,10 @@
 //      does not); one item = read, 2 to 8 items = the device asks which (no assistant), more than 8 = unread;
 //   5. as 4, with the letter O read as zero.
 // [rev 3.13 review] (decision 277) A code may itself contain a size or a number ("HPL 4X8", "XY 731 2"), so before an
-// entry is split into code and quantity, its whole text is tried as a code: equal to an item's code once case is folded
-// and each run of spaces, dashes, dots and slashes is one separator (the separator is kept: "AB-1 5" is "AB 1 5", not
-// item "AB-15"; zeros are not dropped either). When it is an item's code:
+// entry is split into code and quantity, its whole text is tried as a code by the first steps above (exact; equal once
+// separators are ignored; with O read as zero) and "×" is read as "x" ("hpl4x8" and "HPL 4×8" are item "HPL 4X8").
+// Unlike step 2, the whole-text check keeps digit groups apart and keeps zeros: "AB-1 5" is "AB 1 5", not item "AB-15";
+// "HPL-0012 0" is not item "HPL-0120". When it is an item's code:
 //   - and splitting off the last number also leaves a code of another item (HPL 4 + 8, with HPL 4X8 an item too), the
 //     device asks on the screen with two buttons, "<kode A> jumlah <n>" and "<kode B> (jumlah belum ditulis)"; the
 //     second puts nothing in the list and shows "Jumlah belum ditulis untuk <kode B>". Never picked silently, no assistant;
@@ -85,7 +86,8 @@ export const teksQtySalah = (q: { kode: string; pesan?: string }): string =>
 /** The most candidates the device asks about; more is unread. */
 export const KANDIDAT_MAKS_PERANGKAT = 8;
 
-const plain = (s: string): string => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+// "×" (the multiplication sign) is read as the letter x everywhere a code is normalised ("HPL 4×8" = "HPL 4x8").
+const plain = (s: string): string => s.toUpperCase().replaceAll("×", "X").replace(/[^A-Z0-9]/g, "");
 const tanpaNol = (s: string): string => s.replace(/\d+/g, (m) => m.replace(/^0+(?=\d)/, ""));
 const nolO = (s: string): string => s.replace(/O/g, "0");
 /** A rack's key: lower case, with spaces, dashes, dots and any other mark dropped ("Rak A-2" = "rak a2" = "RAK A 2"). */
@@ -93,8 +95,9 @@ const kunciAreaTeks = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/
 
 interface ItemIndeks {
   b: BarangTautanHitung;
-  /** the code, upper case, each run of spaces, dashes, dots and slashes one space (the whole-entry check) */
+  /** the whole-entry check's keys: `pisahan` of the code, and with the letter O read as zero */
   k1: string;
+  k1o: string;
   /** step 2 and step 3 keys */
   k2: string;
   k3: string;
@@ -117,21 +120,35 @@ function indeks(barang: readonly BarangTautanHitung[]): ItemIndeks[] {
       akhiranO.add(nolO(sisa));
     }
     const p = plain(b.kode);
-    return { b, k1: pisahan(b.kode), k2: tanpaNol(p), k3: tanpaNol(nolO(p)), akhiran, akhiranO };
+    return { b, k1: pisahan(b.kode), k1o: pisahan(b.kode, true), k2: tanpaNol(p), k3: tanpaNol(nolO(p)), akhiran, akhiranO };
   });
 }
 
 type CocokKode = { j: "ok"; b: BarangTautanHitung } | { j: "tanya"; kandidat: BarangTautanHitung[] } | { j: "ambigu" } | { j: "tidak" };
 
-/** A code for the whole-entry check: upper case, a run of spaces, dashes, dots and slashes as one space (digit groups are never joined). */
-const pisahan = (s: string): string => s.toUpperCase().replace(/[\s\-./]+/g, " ").trim();
+/** A code for the whole-entry check: upper case, "×" as x, every run of letters and every run of digits one word, any
+ *  other character a separator (the typed text may only hold spaces, dashes, dots and slashes besides letters and digits) ("HPL 4X8" = "hpl4x8" = "HPL 4×8" = "HPL 4 x 8"). Digit groups are never joined across a
+ *  separator ("AB-1 5" is not "AB-15") and zeros are not dropped. `nolOhuruf`: the letter O is read as zero first. */
+const pisahan = (s: string, nolOhuruf = false): string => {
+  const t = s.toUpperCase().replaceAll("×", "X");
+  return ((nolOhuruf ? nolO(t) : t).match(/[A-Z]+|\d+/g) ?? []).join(" ");
+};
 
-/** The whole text of an entry as an item's code: equal to it once case and the separators' width are folded. */
+/** The whole text of an entry as an item's code, by the first steps of `cocokKode` (exact; then without separators; then
+ *  with O read as zero) but with digit groups kept apart and zeros kept (see `pisahan`). */
 function kodeUtuh(ketik: string, idx: ItemIndeks[]): CocokKode {
-  const p = pisahan(ketik);
+  const t = ketik.trim();
+  if (t === "") return { j: "tidak" };
+  const pilih = (cocok: ItemIndeks[]): CocokKode => (cocok.length === 1 ? { j: "ok", b: cocok[0]!.b } : cocok.length > 1 ? { j: "ambigu" } : { j: "tidak" });
+  const persis = pilih(idx.filter((x) => x.b.kode === t));
+  if (persis.j !== "tidak") return persis;
+  // a "=" or ":" (or any mark but a space, dash, dot or slash) is the counter's own sign for the quantity: not a separator here
+  if (/[^A-Za-z0-9×\s\-./]/.test(t)) return { j: "tidak" };
+  const p = pisahan(t);
   if (p === "") return { j: "tidak" };
-  const cocok = idx.filter((x) => x.k1 === p);
-  return cocok.length === 1 ? { j: "ok", b: cocok[0]!.b } : cocok.length > 1 ? { j: "ambigu" } : { j: "tidak" };
+  const dua = pilih(idx.filter((x) => x.k1 === p));
+  if (dua.j !== "tidak") return dua;
+  return pilih(idx.filter((x) => x.k1o === pisahan(t, true)));
 }
 
 function cocokKode(ketik: string, idx: ItemIndeks[]): CocokKode {

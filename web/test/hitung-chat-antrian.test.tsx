@@ -5,7 +5,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bacaSimpanan, kunciSimpanan, pengaturanHitung } from "../src/data/hitung.ts";
+import { bacaSimpanan, kunciSimpanan, pengaturanHitung, tulisSimpanan } from "../src/data/hitung.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { KODE_HITUNG_PALSU } from "../src/data/palsu-hitung.ts";
 import { Hitung } from "../src/hal/Hitung.tsx";
@@ -152,5 +152,71 @@ describe("a code with a size in it that is also read as code + quantity (decisio
     expect(await screen.findByText("Jumlah belum ditulis untuk UJI 4X8")).toBeTruthy();
     expect(screen.queryByRole("group", { name: "UJI 4X8 yang mana?" })).toBeNull();
     expect(teksIsian()).toEqual({});
+  });
+});
+
+describe("tapping an older code question while 'same item twice' is open ([rev 3.13 review])", () => {
+  const barangUji = (n: string, kode: string, nama: string) => ({ barang_id: `uji-${n}`, kode, nama, kategori: "uji", pecahan_boleh: false,
+    satuan: [{ satuan_jual_id: `uji-s-${n}`, satuan: "lembar", isi: 1 }] });
+  const siapkan = async (u: ReturnType<typeof userEvent.setup>) => {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const asli = a.bukaTautanHitung.bind(a);
+    vi.spyOn(a, "bukaTautanHitung").mockImplementation(async (k, p) => {
+      const h = await asli(k, p);
+      return { ...h, barang: [...(h.barang ?? []), barangUji("4", "UJI 4", "Papan Empat"), barangUji("48", "UJI 4X8", "Papan Empat Delapan")] };
+    });
+    halaman(a);
+    await keChat(u);
+    await tulis(u, "toko\nUJI 4 2, HPL-0001 2");
+    await tulis(u, "UJI 4X8");
+    await screen.findByRole("group", { name: "UJI 4X8 yang mana?" });
+    await tulis(u, "HPL-0001 3, EDG-0022 1");
+    await screen.findByRole("region", { name: "Tulisan ganda" });
+  };
+  const tombolKirim = () => screen.getByRole("button", { name: /Periksa dan kirim/ }) as HTMLButtonElement;
+  it("the tap changes nothing while the question is open: the question and the queued entries stay", async () => {
+    const u = user();
+    await siapkan(u);
+    const tanyaGanda = screen.getByRole("region", { name: "Tulisan ganda" }).textContent;
+    await u.click(within(screen.getByRole("group", { name: "UJI 4X8 yang mana?" })).getByRole("button", { name: /^UJI 4 jumlah 8/ }));
+    expect(screen.getByRole("region", { name: "Tulisan ganda" }).textContent).toBe(tanyaGanda);
+    expect(screen.getByRole("group", { name: "UJI 4X8 yang mana?" })).toBeTruthy();
+    // after the answer, the queued entry is in the list, and the older question can be answered
+    await u.click(screen.getByRole("button", { name: "Tambah" }));
+    await waitFor(() => expect(teksIsian()).toEqual({ [`Toko|${HPL}`]: "5", [`Toko|${EDG}`]: "1", "Toko|Papan Empat": "2" }));
+    await u.click(within(screen.getByRole("group", { name: "UJI 4X8 yang mana?" })).getByRole("button", { name: /^UJI 4 jumlah 8/ }));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Tulisan ganda" })).toBeTruthy());
+    expect(screen.getByText("UJI 4 sudah ditulis di Toko (2). Tambah jadi 10, atau ganti jadi 8?")).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: "Tambah" }));
+    await waitFor(() => expect(teksIsian()).toEqual({ [`Toko|${HPL}`]: "5", [`Toko|${EDG}`]: "1", "Toko|Papan Empat": "10" }));
+  });
+  it("Kirim stays disabled while any entry is grey 'menunggu', and opens when none is", async () => {
+    const u = user();
+    await siapkan(u);
+    await u.click(screen.getByRole("button", { name: "Daftar" }));
+    expect(tombolKirim().disabled).toBe(true);
+    await u.click(screen.getByRole("button", { name: "Chat" }));
+    await u.click(screen.getByRole("button", { name: "Tambah" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Tulisan ganda" })).toBeNull());
+    await u.click(screen.getByRole("button", { name: "Daftar" }));
+    expect(tombolKirim().disabled).toBe(false);
+  });
+  it("Kirim is also disabled by an entry that waits with no question open (belt and braces)", async () => {
+    const u = user();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const { unmount } = halaman(a);
+    await keChat(u);
+    await tulis(u, "toko\nHPL-0001 2");
+    await screen.findByText(`HPL-0001 ${HPL} · Toko · 2 lembar`);
+    unmount();
+    // an entry of an item that is not on the link stays "menunggu": nothing can ever put it in the list
+    const s = bacaSimpanan(KODE_HITUNG_PALSU);
+    tulisSimpanan(KODE_HITUNG_PALSU, { ...s, obrolan: [...(s.obrolan ?? []), { id: "uji-p", teks: "UJI 9 1", pada: "2027-01-03T01:00:00.000Z", rakAkhir: "Toko",
+      laporan: [{ j: "baca", id: "uji-l", teks: "UJI 9 Papan Sembilan · Toko · 1 lembar", ket: "menunggu",
+        entri: { barang_id: "uji-tidak-ada", kode: "UJI 9", area: "Toko", qty: "1", satuan_jual_id: "uji-s-tidak-ada" } }] }] });
+    halaman(a);
+    await screen.findByRole("button", { name: "Chat" });
+    expect(screen.queryByRole("region", { name: "Tulisan ganda" })).toBeNull();
+    expect(tombolKirim().disabled).toBe(true);
   });
 });

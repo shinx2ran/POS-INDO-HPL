@@ -493,7 +493,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
         </>
       ) : null}
       <div className="sticky bottom-0 -mx-3 border-t border-slate-300 bg-white p-3">
-        <Besar onClick={() => { setKirim({ s: "diam" }); setLayar("ringkas"); }} disabled={terisi.length === 0 || obrolan.menunggu}>
+        <Besar onClick={() => { setKirim({ s: "diam" }); setLayar("ringkas"); }} disabled={terisi.length === 0 || obrolan.menunggu || obrolan.adaMenunggu}>
           Periksa dan kirim ({terisi.length} barang)
         </Besar>
       </div>

@@ -79,6 +79,8 @@ export function useObrolan(d: Masukan) {
   /** a question of the device waits for the counter (decision 279's, or which rack): no new message, no send yet */
   const tertahan = (): boolean => gandaRef.current !== null || (simpananRef.current.obrolan ?? []).some((p) => p.laporan.some((l) => l.j === "rak_tanya"));
   const menunggu = ganda !== null || obrolan.some((p) => p.laporan.some((l) => l.j === "rak_tanya"));
+  /** an entry read but not yet in the list ("menunggu", queued behind a question): sending now would lose it */
+  const adaMenunggu = obrolan.some((p) => p.laporan.some((l) => l.j === "baca" && l.ket === "menunggu"));
 
   const ubahLapor = useCallback((pesanId: string, laporId: string, f: (l: LaporChat) => LaporChat) => {
     // [rev 3.13 review] A late answer (the assistant's, or any step) for a message that is no longer in the kept chat
@@ -260,7 +262,7 @@ export function useObrolan(d: Masukan) {
   const pilihKode = (pesanId: string, laporId: string, barangId: string) => {
     const p = simpananRef.current.obrolan?.find((x) => x.id === pesanId);
     const l = p?.laporan.find((x) => x.id === laporId);
-    if (!l || l.j !== "kode") return;
+    if (!l || l.j !== "kode" || gandaRef.current) return;
     // [rev 3.13 review] the reading "whole text = this item's code, no quantity": nothing goes in the list
     if (l.kandidat.find((k) => k.barang_id === barangId && tanpaJumlah(k))) {
       const k = l.kandidat.find((x) => x.barang_id === barangId)!;
@@ -307,7 +309,7 @@ export function useObrolan(d: Masukan) {
     jalankan([{ pesanId, laporId, usulanId, entri: { barang_id: u.barang_id, kode: u.kode, area: l.rak, qty: u.qty, satuan_jual_id: u.satuan_jual_id } }]);
   };
 
-  return { teks, setTeks, obrolan, rak, ganda, menunggu, jawabGanda, kirimPesan, pilihRak, pilihKode, pakaiUsulan, lewatiUsulan, pilihKandidat };
+  return { teks, setTeks, obrolan, rak, ganda, menunggu, adaMenunggu, jawabGanda, kirimPesan, pilihRak, pilihKode, pakaiUsulan, lewatiUsulan, pilihKandidat };
 }
 
 export type Obrolan = ReturnType<typeof useObrolan>;

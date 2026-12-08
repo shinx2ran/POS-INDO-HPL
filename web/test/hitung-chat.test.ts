@@ -127,6 +127,41 @@ describe("a code with a size or a number in it", () => {
       expect(q.kandidat.map((k) => k.tanpaJumlah === true)).toEqual([false, true]);
     }
   });
+  it("[rev 3.13 review] the whole text is matched like a code: run together, any case, and 'x' written as the sign \u00d7: still asks, never picks", () => {
+    for (const t of ["hpl4x8", "HPL4X8", "HPL 4\u00d78", "hpl 4\u00d7 8", "HPL-4x8"]) {
+      const x = baris(t);
+      expect(x.entri, t).toEqual([]);
+      expect(x.belum, t).toBeNull();
+      expect(x.tanya, t).toHaveLength(1);
+      const q = x.tanya[0]!;
+      expect(q.qty, t).toBe("8");
+      expect(q.kandidat.map((k) => k.kode), t).toEqual(["HPL 4", "HPL 4X8"]);
+      expect(q.kandidat.map((k) => k.tanpaJumlah === true), t).toEqual([false, true]);
+    }
+  });
+  it("[rev 3.13 review] an item stored as 'HPL 4 x 8' typed 'HPL 4x8' asks too", () => {
+    const D = [b("4", "HPL 4", "Papan Empat"), b("48", "HPL 4 x 8", "Papan Empat Delapan")];
+    for (const t of ["HPL 4x8", "hpl4x8", "HPL 4\u00d78"]) {
+      const x = baris(t, D);
+      expect(x.entri, t).toEqual([]);
+      expect(x.tanya, t).toHaveLength(1);
+      expect(x.tanya[0]!.kandidat.map((k) => k.kode), t).toEqual(["HPL 4", "HPL 4 x 8"]);
+    }
+  });
+  it("[rev 3.13 review] the whole text is the item's code and the split reading is none or the same item: the quantity is missing, as before", () => {
+    const D = [b("48", "HPL 4X8", "Papan Empat Delapan")];
+    for (const t of ["hpl4x8", "HPL 4\u00d78"]) {
+      const x = baris(t, D);
+      expect(x.entri, t).toEqual([]);
+      expect(x.tanya, t).toEqual([]);
+      expect(x.belum, t).toEqual({ sebab: "jumlah_belum", pesan: "Jumlah belum ditulis untuk HPL 4X8", kirimAsisten: false });
+    }
+  });
+  it("[rev 3.13 review] 'x' as the sign \u00d7 is read like the letter in a code with a quantity after it", () => {
+    expect(ringkas(baris("HPL 4\u00d78 3"))).toEqual(["HPL 4X8|Rak A|3"]);
+    expect(ringkas(baris("hpl 4x8 3"))).toEqual(["HPL 4X8|Rak A|3"]);
+    expect(ringkas(baris("HPL 4\u00d7 5"))).toEqual(["HPL 4|Rak A|5"]);
+  });
   it("with a quantity written it is read as before, in either spelling", () => {
     expect(ringkas(baris("HPL 4X8 3"))).toEqual(["HPL 4X8|Rak A|3"]);
     expect(ringkas(baris("HPL 4X8 = 3"))).toEqual(["HPL 4X8|Rak A|3"]);

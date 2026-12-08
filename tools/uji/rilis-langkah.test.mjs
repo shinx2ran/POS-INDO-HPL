@@ -131,20 +131,23 @@ describe("prasyarat: the owner's one-time grants", () => {
   });
   const rahasiaBoleh = JSON.stringify({ bindings: [ikatan("roles/secretmanager.secretAccessor", `serviceAccount:${N.emailFungsi}`)] });
 
-  it("all in place: passes, and only reads (describe, list, get-iam-policy)", () => {
+  it("all in place: passes, and only reads (describe, versions describe, get-iam-policy)", () => {
     const h = langkah(["prasyarat", "--lingkungan", "latihan"], [
       NOMOR,
       g("^iam service-accounts describe pos-fungsi@indo-hpl-pos-latihan", { keluar: `${N.emailFungsi}\n` }),
       g("^secrets describe PEPPER_PIN", { keluar: "projects/1/secrets/PEPPER_PIN\n" }),
+      g("^secrets versions describe latest --secret=PEPPER_PIN", { keluar: "ENABLED\n" }),
       g("^secrets get-iam-policy PEPPER_PIN", { keluar: rahasiaBoleh }),
       g("^secrets describe PEPPER_TAUTAN", { keluar: "projects/1/secrets/PEPPER_TAUTAN\n" }),
+      g("^secrets versions describe latest --secret=PEPPER_TAUTAN", { keluar: "ENABLED\n" }),
       g("^secrets get-iam-policy PEPPER_TAUTAN", { keluar: rahasiaBoleh }),
       g("^secrets describe ANTHROPIC_API_KEY", { keluar: "projects/1/secrets/ANTHROPIC_API_KEY\n" }),
+      g("^secrets versions describe latest --secret=ANTHROPIC_API_KEY", { keluar: "ENABLED\n" }),
       g("^secrets get-iam-policy ANTHROPIC_API_KEY", { keluar: rahasiaBoleh }),
       g("^projects get-iam-policy indo-hpl-pos-latihan", { keluar: kebijakanLengkap }),
     ]);
     assert.equal(h.status, 0, h.semua);
-    for (const p of h.panggilan) assert.match(p, /^gcloud\t(projects describe|iam service-accounts describe|secrets describe|secrets get-iam-policy|projects get-iam-policy) .* --quiet$/);
+    for (const p of h.panggilan) assert.match(p, /^gcloud\t(projects describe|iam service-accounts describe|secrets describe|secrets versions describe|secrets get-iam-policy|projects get-iam-policy) .* --quiet$/);
   });
 
   it("missing account, unreadable secret and a missing build role: fails listing each with the guide's block", () => {
@@ -170,10 +173,13 @@ describe("prasyarat: the owner's one-time grants", () => {
       NOMOR,
       g("^iam service-accounts describe", { keluar: "x\n" }),
       g("^secrets describe PEPPER_PIN", { keluar: "x\n" }),
+      g("^secrets versions describe latest --secret=PEPPER_PIN", { keluar: "ENABLED\n" }),
       g("^secrets get-iam-policy PEPPER_PIN", { keluar: "{}" }),
       g("^secrets describe PEPPER_TAUTAN", { keluar: "x\n" }),
+      g("^secrets versions describe latest --secret=PEPPER_TAUTAN", { keluar: "ENABLED\n" }),
       g("^secrets get-iam-policy PEPPER_TAUTAN", { keluar: rahasiaBoleh }),
       g("^secrets describe ANTHROPIC_API_KEY", { keluar: "x\n" }),
+      g("^secrets versions describe latest --secret=ANTHROPIC_API_KEY", { keluar: "ENABLED\n" }),
       g("^secrets get-iam-policy ANTHROPIC_API_KEY", { keluar: rahasiaBoleh }),
       g("^projects get-iam-policy", { keluar: kebijakanLengkap }),
     ]);
@@ -187,8 +193,10 @@ describe("prasyarat: the owner's one-time grants", () => {
       NOMOR,
       g("^iam service-accounts describe", { keluar: "x\n" }),
       g("^secrets describe PEPPER_PIN", { keluar: "x\n" }),
+      g("^secrets versions describe latest --secret=PEPPER_PIN", { keluar: "ENABLED\n" }),
       g("^secrets get-iam-policy PEPPER_PIN", { keluar: rahasiaBoleh }),
       g("^secrets describe PEPPER_TAUTAN", { keluar: "x\n" }),
+      g("^secrets versions describe latest --secret=PEPPER_TAUTAN", { keluar: "ENABLED\n" }),
       g("^secrets get-iam-policy PEPPER_TAUTAN", { keluar: rahasiaBoleh }),
       g("^secrets describe ANTHROPIC_API_KEY", { status: 1, galat: "NOT_FOUND" }),
       g("^projects get-iam-policy", { keluar: kebijakanLengkap }),
@@ -196,6 +204,59 @@ describe("prasyarat: the owner's one-time grants", () => {
     assert.equal(h.status, 1);
     assert.match(h.galat, /secret ANTHROPIC_API_KEY does not exist, or github-deploy cannot see it/);
     assert.doesNotMatch(h.galat, /PEPPER/);
+  });
+  it("[rev 3.13 review] a secret that exists but has no version, or whose latest is not ENABLED, is reported: `firebase deploy` would fail", () => {
+    const h = langkah(["prasyarat", "--lingkungan", "latihan"], [
+      NOMOR,
+      g("^iam service-accounts describe", { keluar: "x\n" }),
+      g("^secrets describe PEPPER_PIN", { keluar: "x\n" }),
+      g("^secrets versions describe latest --secret=PEPPER_PIN", { keluar: "ENABLED\n" }),
+      g("^secrets get-iam-policy PEPPER_PIN", { keluar: rahasiaBoleh }),
+      g("^secrets describe PEPPER_TAUTAN", { keluar: "x\n" }),
+      g("^secrets versions describe latest --secret=PEPPER_TAUTAN", { keluar: "DISABLED\n" }),
+      g("^secrets get-iam-policy PEPPER_TAUTAN", { keluar: rahasiaBoleh }),
+      g("^secrets describe ANTHROPIC_API_KEY", { keluar: "x\n" }),
+      g("^secrets versions describe latest --secret=ANTHROPIC_API_KEY", { status: 1, galat: "NOT_FOUND: Secret [x] has no versions" }),
+      g("^secrets get-iam-policy ANTHROPIC_API_KEY", { keluar: rahasiaBoleh }),
+      g("^projects get-iam-policy", { keluar: kebijakanLengkap }),
+    ]);
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /latest version of secret PEPPER_TAUTAN is DISABLED, not ENABLED .*block 4\)/);
+    assert.match(h.galat, /secret ANTHROPIC_API_KEY has no readable version .*block 4b\)/);
+    assert.doesNotMatch(h.galat, /PEPPER_PIN/);
+  });
+
+  it("[rev 3.13 review] the key's problems point to block 4b, not 3 or 4", () => {
+    const h = langkah(["prasyarat", "--lingkungan", "latihan"], [
+      NOMOR,
+      g("^iam service-accounts describe", { keluar: "x\n" }),
+      g("^secrets describe PEPPER_PIN", { keluar: "x\n" }),
+      g("^secrets versions describe latest --secret=PEPPER_PIN", { keluar: "ENABLED\n" }),
+      g("^secrets get-iam-policy PEPPER_PIN", { keluar: rahasiaBoleh }),
+      g("^secrets describe PEPPER_TAUTAN", { keluar: "x\n" }),
+      g("^secrets versions describe latest --secret=PEPPER_TAUTAN", { keluar: "ENABLED\n" }),
+      g("^secrets get-iam-policy PEPPER_TAUTAN", { keluar: rahasiaBoleh }),
+      g("^secrets describe ANTHROPIC_API_KEY", { status: 1, galat: "NOT_FOUND" }),
+      g("^projects get-iam-policy", { keluar: kebijakanLengkap }),
+    ]);
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /secret ANTHROPIC_API_KEY does not exist, or github-deploy cannot see it .*blocks 3 and 4b\)/);
+    const k = langkah(["prasyarat", "--lingkungan", "latihan"], [
+      NOMOR,
+      g("^iam service-accounts describe", { keluar: "x\n" }),
+      g("^secrets describe PEPPER_PIN", { keluar: "x\n" }),
+      g("^secrets versions describe latest --secret=PEPPER_PIN", { keluar: "ENABLED\n" }),
+      g("^secrets get-iam-policy PEPPER_PIN", { keluar: rahasiaBoleh }),
+      g("^secrets describe PEPPER_TAUTAN", { keluar: "x\n" }),
+      g("^secrets versions describe latest --secret=PEPPER_TAUTAN", { keluar: "ENABLED\n" }),
+      g("^secrets get-iam-policy PEPPER_TAUTAN", { keluar: rahasiaBoleh }),
+      g("^secrets describe ANTHROPIC_API_KEY", { keluar: "x\n" }),
+      g("^secrets versions describe latest --secret=ANTHROPIC_API_KEY", { keluar: "ENABLED\n" }),
+      g("^secrets get-iam-policy ANTHROPIC_API_KEY", { keluar: "{}" }),
+      g("^projects get-iam-policy", { keluar: kebijakanLengkap }),
+    ]);
+    assert.equal(k.status, 1);
+    assert.match(k.galat, /may not read secret ANTHROPIC_API_KEY .*block 4b\)/);
   });
 });
 

@@ -30,8 +30,8 @@ export const PERAN_ADMIN_CLOUDSQL = "cloudsqlsuperuser";
  *  the word "kosong" to leave the assistant off). */
 export const RAHASIA_FUNGSI = /** @type {const} */ (["PEPPER_PIN", "PEPPER_TAUTAN", "ANTHROPIC_API_KEY"]);
 
-/** The secrets whose value the emulator gets as an EMPTY line, not a random one (tools/emu.mjs): the emulator must
- *  never call Claude, so the assistant answers ASISTEN_TIDAK_TERSEDIA there. */
+/** The secrets whose value the emulator gets as the word "kosong", not a random one (tools/emu.mjs writes
+ *  `ANTHROPIC_API_KEY=kosong`): the emulator must never call Claude, so the assistant answers ASISTEN_TIDAK_TERSEDIA there. */
 export const RAHASIA_FUNGSI_KOSONG_EMU = /** @type {const} */ (["ANTHROPIC_API_KEY"]);
 
 /** The deployed callable functions the smoke test knocks on without a sign-in (functions/src/index.ts). */
