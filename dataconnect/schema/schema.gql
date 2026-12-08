@@ -1913,3 +1913,141 @@ type VLaporanPengeluaran @view(sql: """
   jumlah: Int64  catatan: String  dibuatOleh: String  persetujuanId: UUID  returToqoo: Boolean  utangSupplierLama: Boolean
   notaId: UUID  nomorNota: String  kategoriBiayaId: UUID  kategoriBiaya: String
 }
+
+# ---------------------------------------------------------------------------------------------------------
+# Laporan stok opname (spec 8.4, phase R5 of docs/PLAN.md): the counts (VLaporanOpname, class laporan), the approved
+# items (VLaporanOpnameBaris, class laporan) and the same items with the value of each difference and the count's
+# totals (VLaporanOpnameNilai, class pemilik). Read only through the baca.gql queries LaporanOpname,
+# LaporanOpnameBaris and LaporanOpnameNilai. Every approved figure is the hasil_opname row setujui_opname wrote
+# (2.3.43), never recomputed. [rev 3.12] (decisions 271–273)
+#   status          _status_opname (2.3.40), read now;
+#   ditutup_pada    the newest 'ditutup' event while the count has more 'ditutup' than 'dibuka_lagi' events (counted
+#                   as _status_opname counts them), else NULL;
+#   disetujui_*     the 'disetujui' event: who (uid and the user's name now), when, and its WIB date
+#                   (tanggal_disetujui = the date of the count's stock movements); dibatalkan_* the same for
+#                   'dibatalkan', with its alasan;
+#   jumlah_barang   hasil_opname rows of the count, NULL until it is approved; jumlah_selisih those with selisih <> 0
+#                   (NULL for an opening count, which has no comparison) — the figures setujui_opname audits;
+#   per item        hasil_opname's sumber, qty_hitung, waktu_acuan, qty_sistem, selisih and penghitung as written, and
+#                   ada_selisih (selisih <> 0; NULL for 'awal');
+#   rincian_area    per area of the item's effective count rows as at the approval (jsonb, in the count's area
+#                   order): {area, qty (base units, text), penghitung, diterima_pada}; area is their names and
+#                   diterima_pada the latest. "As at the approval": the effective-row rule of _baris_hitung_berlaku
+#                   (4.9) over the links used by then and not withdrawn by then, so a link withdrawn after the
+#                   approval (allowed, 0460) changes nothing shown; Σ qty = qty_hitung. NULL for 'tidak_dihitung_nol';
+#   nilai_selisih   (VLaporanOpnameNilai) hasil_opname.nilai_selisih = Σ nilai of the item's opname movements;
+#                   nilai_plus / nilai_minus / nilai_selisih_opname the count's totals as the setujui_opname answer
+#                   gives them (Σ nilai_selisih of the rows with selisih > 0; −Σ of those < 0; plus − minus),
+#                   repeated on each row of the count (read them from one row, never summed); NULL for 'awal'.
+# [Builder decision] The per-count part (which link counts for each area) sits in a LATERAL over stok_opname, so it is
+# computed once per count; a read filtered on stokOpnameId computes one count only.
+type VLaporanOpname @view(sql: """
+  SELECT o.toko_id, o.id AS stok_opname_id, o.judul, o.jenis, o.lengkap, o.area::text AS area, o.catatan, o.tanggal,
+         _status_opname(o.id) AS status, o.dimulai_oleh, pm.nama AS dimulai_oleh_nama, o.dimulai_pada, tt.ditutup_pada,
+         ks.dibuat_oleh AS disetujui_oleh, ps.nama AS disetujui_oleh_nama, ks.waktu AS disetujui_pada,
+         ks.tanggal AS tanggal_disetujui, kb.waktu AS dibatalkan_pada, kb.alasan AS alasan_dibatalkan,
+         h.jumlah_barang, h.jumlah_selisih
+    FROM stok_opname o
+    LEFT JOIN pengguna pm ON pm.uid = o.dimulai_oleh
+    LEFT JOIN kejadian_opname ks ON ks.stok_opname_id = o.id AND ks.jenis = 'disetujui'
+    LEFT JOIN pengguna ps ON ps.uid = ks.dibuat_oleh
+    LEFT JOIN kejadian_opname kb ON kb.stok_opname_id = o.id AND kb.jenis = 'dibatalkan'
+    CROSS JOIN LATERAL (
+      SELECT CASE WHEN count(*) FILTER (WHERE k.jenis = 'ditutup') > count(*) FILTER (WHERE k.jenis = 'dibuka_lagi')
+                  THEN max(k.waktu) FILTER (WHERE k.jenis = 'ditutup') END AS ditutup_pada
+        FROM kejadian_opname k WHERE k.stok_opname_id = o.id
+    ) tt
+    LEFT JOIN LATERAL (
+      SELECT count(*)::int AS jumlah_barang,
+             CASE WHEN o.jenis = 'stok' THEN (count(*) FILTER (WHERE x.selisih <> 0))::int END AS jumlah_selisih
+        FROM hasil_opname x WHERE x.stok_opname_id = o.id
+    ) h ON ks.id IS NOT NULL
+""") {
+  tokoId: UUID  stokOpnameId: UUID  judul: String  jenis: String  lengkap: Boolean  area: String  catatan: String
+  tanggal: Date  status: String  dimulaiOleh: String  dimulaiOlehNama: String  dimulaiPada: Timestamp
+  ditutupPada: Timestamp  disetujuiOleh: String  disetujuiOlehNama: String  disetujuiPada: Timestamp
+  tanggalDisetujui: Date  dibatalkanPada: Timestamp  alasanDibatalkan: String  jumlahBarang: Int  jumlahSelisih: Int
+}
+
+# VLaporanOpnameBaris: one row per hasil_opname row (approved counts only), without value.
+type VLaporanOpnameBaris @view(sql: """
+  SELECT o.toko_id, o.id AS stok_opname_id, o.judul, o.jenis, ks.tanggal AS tanggal_disetujui, ks.waktu AS disetujui_pada,
+         h.id AS hasil_opname_id, h.barang_id, b.kode, b.nama, b.kategori, b.satuan_dasar, h.sumber,
+         h.qty_hitung::numeric(14,3)::text AS qty_hitung, h.waktu_acuan, h.qty_sistem::numeric(14,3)::text AS qty_sistem,
+         h.selisih::numeric(14,3)::text AS selisih, (h.selisih <> 0) AS ada_selisih, h.penghitung,
+         ar.area, ar.diterima_pada, ar.rincian_area
+    FROM stok_opname o
+    JOIN kejadian_opname ks ON ks.stok_opname_id = o.id AND ks.jenis = 'disetujui'
+    CROSS JOIN LATERAL (
+      SELECT jsonb_object_agg(z.area, z.tautan_hitung_id) AS pilih
+        FROM (SELECT DISTINCT ON (r.area) r.area, r.tautan_hitung_id
+                FROM baris_hitung r JOIN tautan_hitung t ON t.id = r.tautan_hitung_id
+               WHERE r.stok_opname_id = o.id AND t.dipakai_pada <= ks.waktu
+                 AND (t.ditarik_pada IS NULL OR t.ditarik_pada > ks.waktu)
+               ORDER BY r.area, t.hitung_ulang DESC, t.dipakai_pada DESC, t.dibuat_pada DESC, t.id DESC) z
+    ) p
+    JOIN hasil_opname h ON h.stok_opname_id = o.id
+    JOIN barang b ON b.id = h.barang_id
+    LEFT JOIN LATERAL (
+      SELECT string_agg(e.area, ', ' ORDER BY e.n, e.area) AS area, max(e.diterima_pada) AS diterima_pada,
+             jsonb_agg(jsonb_build_object('area', e.area, 'qty', e.qty::numeric(14,3)::text, 'penghitung', e.penghitung,
+                                          'diterima_pada', e.diterima_pada) ORDER BY e.n, e.area) AS rincian_area
+        FROM (SELECT r.area, sum(r.qty_dasar) AS qty, min(t.nama_penghitung) AS penghitung,
+                     max(r.diterima_pada) AS diterima_pada,
+                     (SELECT a.n FROM jsonb_array_elements_text(o.area) WITH ORDINALITY a(area, n) WHERE a.area = r.area) AS n
+                FROM baris_hitung r JOIN tautan_hitung t ON t.id = r.tautan_hitung_id
+               WHERE r.stok_opname_id = o.id AND r.barang_id = h.barang_id
+                 AND r.tautan_hitung_id = (p.pilih ->> r.area)::uuid
+               GROUP BY r.area) e
+    ) ar ON true
+""") {
+  tokoId: UUID  stokOpnameId: UUID  judul: String  jenis: String  tanggalDisetujui: Date  disetujuiPada: Timestamp
+  hasilOpnameId: UUID  barangId: UUID  kode: String  nama: String  kategori: String  satuanDasar: String  sumber: String
+  qtyHitung: String  waktuAcuan: Timestamp  qtySistem: String  selisih: String  adaSelisih: Boolean  penghitung: String
+  area: String  diterimaPada: Timestamp  rincianArea: Any
+}
+
+# VLaporanOpnameNilai (pemilik): VLaporanOpnameBaris with nilai_selisih and the count's totals.
+type VLaporanOpnameNilai @view(sql: """
+  SELECT o.toko_id, o.id AS stok_opname_id, o.judul, o.jenis, ks.tanggal AS tanggal_disetujui, ks.waktu AS disetujui_pada,
+         h.id AS hasil_opname_id, h.barang_id, b.kode, b.nama, b.kategori, b.satuan_dasar, h.sumber,
+         h.qty_hitung::numeric(14,3)::text AS qty_hitung, h.waktu_acuan, h.qty_sistem::numeric(14,3)::text AS qty_sistem,
+         h.selisih::numeric(14,3)::text AS selisih, (h.selisih <> 0) AS ada_selisih, h.penghitung,
+         ar.area, ar.diterima_pada, ar.rincian_area,
+         h.nilai_selisih, tn.nilai_plus, tn.nilai_minus, tn.nilai_plus - tn.nilai_minus AS nilai_selisih_opname
+    FROM stok_opname o
+    JOIN kejadian_opname ks ON ks.stok_opname_id = o.id AND ks.jenis = 'disetujui'
+    CROSS JOIN LATERAL (
+      SELECT jsonb_object_agg(z.area, z.tautan_hitung_id) AS pilih
+        FROM (SELECT DISTINCT ON (r.area) r.area, r.tautan_hitung_id
+                FROM baris_hitung r JOIN tautan_hitung t ON t.id = r.tautan_hitung_id
+               WHERE r.stok_opname_id = o.id AND t.dipakai_pada <= ks.waktu
+                 AND (t.ditarik_pada IS NULL OR t.ditarik_pada > ks.waktu)
+               ORDER BY r.area, t.hitung_ulang DESC, t.dipakai_pada DESC, t.dibuat_pada DESC, t.id DESC) z
+    ) p
+    CROSS JOIN LATERAL (
+      SELECT CASE WHEN o.jenis = 'stok' THEN coalesce(sum(x.nilai_selisih) FILTER (WHERE x.selisih > 0), 0) END::bigint AS nilai_plus,
+             CASE WHEN o.jenis = 'stok' THEN coalesce(-sum(x.nilai_selisih) FILTER (WHERE x.selisih < 0), 0) END::bigint AS nilai_minus
+        FROM hasil_opname x WHERE x.stok_opname_id = o.id
+    ) tn
+    JOIN hasil_opname h ON h.stok_opname_id = o.id
+    JOIN barang b ON b.id = h.barang_id
+    LEFT JOIN LATERAL (
+      SELECT string_agg(e.area, ', ' ORDER BY e.n, e.area) AS area, max(e.diterima_pada) AS diterima_pada,
+             jsonb_agg(jsonb_build_object('area', e.area, 'qty', e.qty::numeric(14,3)::text, 'penghitung', e.penghitung,
+                                          'diterima_pada', e.diterima_pada) ORDER BY e.n, e.area) AS rincian_area
+        FROM (SELECT r.area, sum(r.qty_dasar) AS qty, min(t.nama_penghitung) AS penghitung,
+                     max(r.diterima_pada) AS diterima_pada,
+                     (SELECT a.n FROM jsonb_array_elements_text(o.area) WITH ORDINALITY a(area, n) WHERE a.area = r.area) AS n
+                FROM baris_hitung r JOIN tautan_hitung t ON t.id = r.tautan_hitung_id
+               WHERE r.stok_opname_id = o.id AND r.barang_id = h.barang_id
+                 AND r.tautan_hitung_id = (p.pilih ->> r.area)::uuid
+               GROUP BY r.area) e
+    ) ar ON true
+""") {
+  tokoId: UUID  stokOpnameId: UUID  judul: String  jenis: String  tanggalDisetujui: Date  disetujuiPada: Timestamp
+  hasilOpnameId: UUID  barangId: UUID  kode: String  nama: String  kategori: String  satuanDasar: String  sumber: String
+  qtyHitung: String  waktuAcuan: Timestamp  qtySistem: String  selisih: String  adaSelisih: Boolean  penghitung: String
+  area: String  diterimaPada: Timestamp  rincianArea: Any  nilaiSelisih: Int64  nilaiPlus: Int64  nilaiMinus: Int64
+  nilaiSelisihOpname: Int64
+}

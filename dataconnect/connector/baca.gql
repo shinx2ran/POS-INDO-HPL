@@ -920,3 +920,64 @@ query LaporanPengeluaranNilai($toko: UUID!, $dari: Date!, $sampai: Date!, $jenis
     notaId nomorNota kategoriBiayaId kategoriBiaya supplierNama
   }
 }
+
+# ---------------------------------------------------------------------------------------------------------
+# Laporan stok opname (8.4, phase R5). LaporanOpname (laporan) lists the counts started in the range ($dari..$sampai
+# on tanggal, the count's own date), with status and jenis as optional filters. LaporanOpnameBaris (laporan) and
+# LaporanOpnameNilai (pemilik) list the approved items of the counts approved in the range ($dari..$sampai on
+# tanggalDisetujui, the date of the count's stock movements), with the count, item, kategori, sumber and ada_selisih
+# as optional filters (left out, the condition is dropped). Paged by $batas (the screen asks 5000, 8.2) and $lewati, in
+# a stable order.
+
+# laporan. The counts started in the range, with status, the approver and the number of items and differences.
+query LaporanOpname($toko: UUID!, $dari: Date!, $sampai: Date!, $status: String, $jenis: String, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { laporanPemilikSaja } }
+  vLaporanOpnames(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, status: { eq: $status },
+      jenis: { eq: $jenis } },
+    orderBy: [{ tanggal: ASC }, { dimulaiPada: ASC }, { stokOpnameId: ASC }], limit: $batas, offset: $lewati) {
+    stokOpnameId judul jenis lengkap area catatan tanggal status dimulaiOleh dimulaiOlehNama dimulaiPada ditutupPada
+    disetujuiOleh disetujuiOlehNama disetujuiPada tanggalDisetujui dibatalkanPada alasanDibatalkan jumlahBarang jumlahSelisih
+  }
+}
+
+# laporan. The approved items (hasil_opname as written) of the counts approved in the range, without value.
+query LaporanOpnameBaris($toko: UUID!, $dari: Date!, $sampai: Date!, $opname: UUID, $barang: UUID, $kategori: String,
+  $sumber: String, $adaSelisih: Boolean, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { laporanPemilikSaja } }
+  vLaporanOpnameBarises(where: { tokoId: { eq: $toko }, tanggalDisetujui: { ge: $dari, le: $sampai }, stokOpnameId: { eq: $opname },
+      barangId: { eq: $barang }, kategori: { eq: $kategori }, sumber: { eq: $sumber }, adaSelisih: { eq: $adaSelisih } },
+    orderBy: [{ disetujuiPada: ASC }, { stokOpnameId: ASC }, { kode: ASC }, { barangId: ASC }], limit: $batas, offset: $lewati) {
+    stokOpnameId judul jenis tanggalDisetujui disetujuiPada hasilOpnameId barangId kode nama kategori satuanDasar sumber
+    qtyHitung waktuAcuan qtySistem selisih adaSelisih penghitung area diterimaPada rincianArea
+  }
+}
+
+# pemilik. The approved items with the value of each difference and the count's totals (repeated per row).
+query LaporanOpnameNilai($toko: UUID!, $dari: Date!, $sampai: Date!, $opname: UUID, $barang: UUID, $kategori: String,
+  $sumber: String, $adaSelisih: Boolean, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vLaporanOpnameNilais(where: { tokoId: { eq: $toko }, tanggalDisetujui: { ge: $dari, le: $sampai }, stokOpnameId: { eq: $opname },
+      barangId: { eq: $barang }, kategori: { eq: $kategori }, sumber: { eq: $sumber }, adaSelisih: { eq: $adaSelisih } },
+    orderBy: [{ disetujuiPada: ASC }, { stokOpnameId: ASC }, { kode: ASC }, { barangId: ASC }], limit: $batas, offset: $lewati) {
+    stokOpnameId judul jenis tanggalDisetujui disetujuiPada hasilOpnameId barangId kode nama kategori satuanDasar sumber
+    qtyHitung waktuAcuan qtySistem selisih adaSelisih penghitung area diterimaPada rincianArea nilaiSelisih nilaiPlus
+    nilaiMinus nilaiSelisihOpname
+  }
+}
