@@ -59,10 +59,11 @@ export function adminApp() {
   return getAdminApps()[0] ?? initAdmin({ projectId: PROYEK });
 }
 
-/** Auth accounts for every seeded uid (with the claim) and TANPA_KLAIM (without). */
-export async function pastikanAkun(): Promise<void> {
+/** Auth accounts for every seeded uid (with the claim) and TANPA_KLAIM (without); `lain`: more uids a file
+ *  seeds itself (with the claim). */
+export async function pastikanAkun(lain: string[] = []): Promise<void> {
   const auth = getAdminAuth(adminApp());
-  for (const uid of [PEMILIK, SENIOR, KASIR, KONSULTAN, LUAR, TANPA_KLAIM]) {
+  for (const uid of [PEMILIK, SENIOR, KASIR, KONSULTAN, LUAR, TANPA_KLAIM, ...lain]) {
     try {
       await auth.getUser(uid);
     } catch {

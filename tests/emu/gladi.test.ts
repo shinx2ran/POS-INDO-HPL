@@ -13,7 +13,7 @@
 //   5. A stock count through the count-link functions (buatTautanHitung, tautanHitung), one item miscounted, approved.
 //   6. Reconciliation: sales, daily money, receivables, purchases and supplier debt, stock quantity and FIFO value,
 //      HPP, cash-outs, the count's difference, nota numbering.
-//   7. Store separation: TOKO2 may not sell before its mulai_jual (2027-02-01, real clock today), so no sale there;
+//   7. Store separation: the story sells nothing of TOKO2 (keranjang.test.ts lets TOKO2 sell in this world; the files run one at a time);
 //      every TOKO2 figure is read before and after the story and must not move.
 // Expected figures are plain arithmetic on the inputs written out below; the per-nota tax split is packages/hitung's.
 // posdb keeps its rows between runs: items, customer, supplier and numbers carry a run tag; store-wide figures are
@@ -619,7 +619,7 @@ describe("gladi: the go-live sequence on the CV, reconciled", () => {
   });
 
   // ---------------------------------------------------------------------------------------------- 7. store separation
-  it("7. TOKO2 (selling from 2027-02-01, so no sale today): none of its figures moved; nothing of the story is on it", async () => {
+  it("7. TOKO2 (the story sells nothing there): none of its figures moved; nothing of the story is on it", async () => {
     expect.soft(await potretToko2()).toEqual(awal.toko2);
     const lain = await k.query(`SELECT (SELECT count(*) FROM nota WHERE toko_id <> $1 AND id = ANY($2::uuid[]))::int AS nota,
         (SELECT count(*) FROM barang WHERE toko_id <> $1 AND id = ANY($3::uuid[]))::int AS barang,
