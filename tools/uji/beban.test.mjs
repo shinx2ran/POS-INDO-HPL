@@ -60,7 +60,8 @@ describe("beban.mjs", () => {
     assert.deepEqual(j.hasil.map((x) => x.view), nama);
     for (const x of j.hasil) {
       assert.equal(x.status, "PASS", JSON.stringify(x));
-      assert.ok(x.ms >= 0 && Number.isInteger(x.buffer) && x.buffer > 0, JSON.stringify(x));
+      // a view the small seed leaves empty (e.g. VLaporanOngkir: no freight bills) may read no buffer at all
+      assert.ok(x.ms >= 0 && Number.isInteger(x.buffer) && x.buffer >= 0 && (x.baris === 0 || x.buffer > 0), JSON.stringify(x));
     }
     const teks = jalankanSkrip(["ukur", "--db", DB1]);
     assert.match(teks.stdout, /VTagihanTerbuka\s+[\d.]+\s+\d+\s+\d+\s+PASS/);
