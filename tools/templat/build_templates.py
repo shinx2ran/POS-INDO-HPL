@@ -41,6 +41,12 @@ rupiah, one row per item, yellow above Harga Standar) and reminded in Barang ('H
 no colour, with its own status line). Column C ID/Kode SKU Toqoo only links the item to its old Toqoo name.
 templat-pelanggan loses 'Nama di Toqoo' (customers are typed fresh; Cek moves to T), the Toqoo customer code
 wording and the offer to compare Piutang awal with Toqoo's receivables report; an empty Piutang awal is fine.
+Update 8-9 Dec 2026 (spec decision 284; the owner's note of 9 Dec): both stores start together, first selling day
+Sun 3 Jan 2027, opening load Fri 1 Jan. This supersedes the store-2 dates in the notes above (31 Jan 2027, Mon 1 Feb,
+'CV first', store 2's January 2027 Toqoo bills): Piutang awal Tanggal jual is 31 Dec 2026 at the latest for both stores
+(validation and Cek), a Toko kedua row dated 1 Jan 2027 or later is red like a CV row, and a Toko kedua row dated 2026
+is red because Toko kedua has no 2026 debts (the load tool lists it and loads it in neither store); Utang lama warns
+for any 2027 date, for both stores. No columns, sheets or cell positions changed.
 """
 import datetime
 import math
@@ -135,8 +141,9 @@ UTANG_ERROR_MSG = "Error value (#N/A ...) in this row or in sheet Supplier: rety
 PIUTANG_ERROR_MSG = "Error value (#N/A ...) in this row, in column C or D, or in sheet Pelanggan column S: retype it"
 TOKO_KEDUA_NOTE = "Toko kedua"  # Utang lama: written in Catatan for a debt that store 2 pays
 BELUM_DICEK_MSG = "Belum dicek dengan pelanggan"
-TK2026_MSG = ("Toko kedua: a 2026 debt cannot be loaded until consultant question 11 is answered; "
-              "write it under CV")
+TK2026_MSG = ("Toko kedua has no debts from 2026 (the load ignores this row): delete it, "
+              "or write it under CV if it is a CV debt")
+TK2027_MSG = "Toko kedua: Tanggal jual in 2027 (sales from 1 Jan 2027 are notas in the app)"
 
 
 def add_name(wb, name, ref):
@@ -823,16 +830,14 @@ def utang_lama_columns():
                  'IF(OR(MOD($E{r},1)<>0,$E{r}<=0),"Sisa must be whole rupiah, above 0",'
                  'IF(ISNUMBER($B{r}),"Check: Nomor nota stored as a number (leading 0 lost?)",'
                  'IF($E{r}<1000,"Check: Sisa below Rp 1,000",'
-                 # store 2's January 2027 bills (goods received in Toqoo before its load) belong here with 'Toko kedua'
-                 'IF(AND($C{r}>=DATE(2027,1,1),NOT(AND(ISNUMBER(SEARCH("' + TOKO_KEDUA_NOTE + '",$F{r})),'
-                 '$C{r}<=DATE(2027,1,31)))),"' + UTANG_2027_MSG + '",'
+                 # both stores buy in the app from 1 Jan 2027: a 2027 date is not an old debt
+                 'IF($C{r}>=DATE(2027,1,1),"' + UTANG_2027_MSG + '",'
                  '"OK"' + ")" * 19 + ',"' + UTANG_ERROR_MSG + '")'
              )),
     ]
 
 
-UTANG_2027_MSG = ("Check: Tanggal in 2027 (CV purchases from 2027 are entered in the app; Toko kedua until 31 Jan: "
-                  "write Toko kedua in Catatan)")
+UTANG_2027_MSG = "Check: Tanggal in 2027 (purchases from 2027, of both stores, are entered in the app)"
 
 UTANG_LAMA_EXAMPLES = [
     {"Supplier": "CONTOH PT Bahan Interior", "Nomor nota supplier": "INV-2026-0815",
@@ -867,11 +872,11 @@ def piutang_awal_columns():
                      'ListNamaPelanggan)&"","?"))'),
         dict(h="Toko", kind="req", w=13,
              meaning="Toko yang memiliki piutang ini: CV atau Toko kedua. Piutang dari penjualan tahun 2026: CV "
-                     "(keputusan sementara, sampai konsultan pajak menjawab pertanyaan 11). Toko kedua: hanya nota Toko "
-                     "kedua dari Januari 2027, saat Toko kedua masih memakai Toqoo.",
+                     "(keputusan sementara, sampai konsultan pajak menjawab pertanyaan 11). Toko kedua tidak punya "
+                     "piutang dari 2026, jadi barisnya tidak diharapkan (tidak dimuat).",
              example="CV", feeds="piutang_awal.toko_id (CV → CV, Toko kedua → TOKO2); one batch per store",
              dv=dict(type="list", formula1="DaftarToko", prompt_title="Toko (wajib)",
-                     prompt="CV, atau Toko kedua (hanya nota Januari 2027 dari Toqoo).",
+                     prompt="CV. Toko kedua tidak punya piutang dari 2026 (barisnya tidak diharapkan).",
                      error="Pilih CV atau Toko kedua.")),
         dict(h="Nomor nota / catatan", kind="opt", w=20, fmt="@", req_text="No (empty = the app makes a number)",
              meaning="Rujukan Anda sendiri: nomor nota kertas, atau halaman buku catatan ('Buku hal. 12'). Boleh "
@@ -890,18 +895,18 @@ def piutang_awal_columns():
         dict(h="Tanggal jual", kind="req", w=13, fmt="d mmm yyyy",
              meaning="Tanggal nota (tanggal jual). Kalau tidak tahu persis, tanggal kira-kira. Kalau satu baris berisi "
                      "total satu pelanggan (notanya tidak diketahui): tulis tanggal nota tertua. Ketik tanggal seperti "
-                     "biasa di Excel Anda, lalu lihat apakah bulannya benar. CV: paling lambat 31 Des 2026; Toko "
-                     "kedua: paling lambat 31 Jan 2027.",
+                     "biasa di Excel Anda, lalu lihat apakah bulannya benar. Paling lambat 31 Des 2026, hari "
+                     "terakhir sebelum toko mulai berjualan di aplikasi (CV dan Toko kedua sama).",
              example="14 Nov 2026", feeds="piutang_awal.tanggal_asal (kept as the customer's own date)",
-             dv=dict(type="date", operator="between", formula1="DATE(2010,1,1)", formula2="DATE(2027,1,31)",
+             dv=dict(type="date", operator="between", formula1="DATE(2010,1,1)", formula2="DATE(2026,12,31)",
                      prompt_title="Tanggal jual (wajib)",
                      prompt="Tanggal nota (kira-kira boleh). Baris total per pelanggan: tanggal tertua. Periksa "
                             "bulannya setelah diketik.",
-                     error="Ketik sebuah tanggal dari tahun 2010 sampai 31 Jan 2027.")),
+                     error="Ketik sebuah tanggal dari tahun 2010 sampai 31 Des 2026.")),
         dict(h="Jatuh tempo", kind="opt", w=13, fmt="d mmm yyyy",
              req_text="No (empty = the store's first selling day)",
              meaning="Tanggal piutang ini harus dibayar. Boleh kosong: kosong berarti jatuh tempo pada hari jual "
-                     "pertama toko di aplikasi (CV: Minggu 3 Jan 2027; Toko kedua: Senin 1 Feb 2027). Tidak boleh "
+                     "pertama toko di aplikasi (Minggu 3 Jan 2027, sama untuk CV dan Toko kedua). Tidak boleh "
                      "sebelum Tanggal jual.",
              example="14 Des 2026", feeds="piutang_awal.jatuh_tempo (empty: the store's first selling day)",
              dv=dict(type="custom", formula1="AND(ISNUMBER(F2),F2>=N(E2))",
@@ -958,9 +963,8 @@ def piutang_awal_columns():
                  'IF($E{r}>TODAY(),"Tanggal jual is in the future",'
                  'IF(AND(TRIM($C{r})="CV",$E{r}>=DATE(2027,1,1)),'
                  '"CV: Tanggal jual in 2027 (CV sales from 1 Jan 2027 are notas in the app)",'
-                 'IF(AND(TRIM($C{r})="Toko kedua",$E{r}>DATE(2027,1,31)),'
-                 '"Toko kedua: Tanggal jual after its load date (31 Jan 2027)",'
-                 'IF(AND(TRIM($C{r})="Toko kedua",$E{r}<DATE(2027,1,1)),"' + TK2026_MSG + '",'
+                 'IF(AND(TRIM($C{r})="Toko kedua",$E{r}>=DATE(2027,1,1)),"' + TK2027_MSG + '",'
+                 'IF(TRIM($C{r})="Toko kedua","' + TK2026_MSG + '",'
                  'IF(AND($F{r}<>"",NOT(ISNUMBER($F{r}))),"Jatuh tempo must be a date",'
                  'IF(AND($F{r}<>"",N($F{r})<$E{r}),"Jatuh tempo before Tanggal jual",'
                  'IF($G{r}="","Sisa missing (wajib)",'
@@ -1217,8 +1221,8 @@ def build_barang(path):
             "the list can also be typed in the app when its first purchase arrives.",
             "4. Sheet 'Utang lama': one row is one unpaid supplier nota of the old store (satu baris = satu nota "
             "supplier yang belum lunas). It is explained in Indonesian in the section 'Sheet Utang lama' below. "
-            "Draft by Sun 27 Dec 2026, final after closing on Thu 31 Dec 2026; rows marked 'Toko kedua' final before "
-            "Toko kedua's load on Sun 31 Jan 2027.",
+            "Draft by Sun 27 Dec 2026, final after closing on Thu 31 Dec 2026; rows marked 'Toko kedua' too (both "
+            "stores load on Fri 1 Jan 2027).",
             "5. Sheet 'Daftar': the lists behind the dropdowns (daftar). You may add categories (kategori) and units "
             "(satuan) in its yellow cells: directly below the last entry, with no empty cell in between.",
             "6. " + LEGEND,
@@ -1251,7 +1255,7 @@ def build_barang(path):
             "2): wall panels and plafon PVC from non-PKP suppliers. Every item belongs to exactly one of the two; no "
             "product is sold by both.",
             "If the same product is sold by both stores today, choose one store for it and tell me.",
-            "With 'CV first', Toko kedua's items are listed now but sold in the app from Mon 1 Feb 2027. The status "
+            "Both stores start selling in the app together, on Sun 3 Jan 2027. The status "
             "block counts the items of each store, and sheet 'Satuan & Harga' shows each row's store in "
             "'Toko (otomatis)', so you can check the split at a glance.",
             "ID/Kode SKU Toqoo: copy it exactly from Toqoo's stock report. It only links the item to its old Toqoo "
@@ -1320,14 +1324,14 @@ def build_barang(path):
             "Tanggal: tanggal nota (kira-kira boleh). Jatuh tempo: boleh kosong. Sisa: rupiah yang masih harus "
             "dibayar, angka saja (ketik 2500000, tanpa 'Rp', titik atau koma).",
             "Utang untuk barang Toko kedua (wall panel, plafon PVC): tulis 'Toko kedua' di Catatan. Utang itu "
-            "dibayar oleh Toko kedua saja (di luar aplikasi sampai 31 Jan 2027, lalu dari laci atau rekening Toko "
+            "dibayar oleh Toko kedua saja (di luar aplikasi sampai saldo awal dimuat pada Jumat 1 Jan 2027, lalu dari laci atau rekening Toko "
             "kedua), tidak pernah dari laci atau rekening CV. Blok Status di atas menjumlahkan baris itu tersendiri.",
             "Kapan: draf paling lambat Minggu 27 Des 2026. Daftar final: setelah tutup toko pada hari jual terakhir "
-            "di Toqoo, Kamis 31 Des 2026. Baris 'Toko kedua': final sebelum saldo awal Toko kedua dimuat pada "
-            "Minggu 31 Jan 2027.",
-            "Utang ke supplier untuk pembelian CV mulai Januari 2027 tidak ditulis di sini (aplikasi mencatatnya). "
-            "Toko kedua: utang untuk barang yang diterima lewat Toqoo sampai 31 Jan 2027 dan belum lunas saat Toko "
-            "kedua mulai di aplikasi ditulis di sini, dengan 'Toko kedua' di Catatan.",
+            "di Toqoo, Kamis 31 Des 2026. Baris 'Toko kedua' juga final saat itu: kedua toko dimuat "
+            "pada Jumat 1 Jan 2027 dan mulai berjualan Minggu 3 Jan 2027.",
+            "Utang ke supplier untuk pembelian mulai Januari 2027, CV maupun Toko kedua, tidak ditulis di sini "
+            "(aplikasi mencatatnya). Utang Toko kedua untuk barang yang diterima sampai 31 Des 2026 dan belum lunas "
+            "ditulis di sini, dengan 'Toko kedua' di Catatan.",
         ]),
     ]
     table = ([("Barang", c) for c in bcols] + [("Satuan & Harga", c) for c in scols]
@@ -1412,7 +1416,7 @@ def pelanggan_columns():
                      prompt="Ya or Tidak. Ya needs a 16-digit NIK or NPWP.", error="Choose Ya or Tidak.")),
     ]
     for store, letters in (("CV", "JKLM"), ("Toko kedua", "NOPQ")):
-        when = "" if store == "CV" else " Used from Mon 1 Feb 2027."
+        when = "" if store == "CV" else " Used from Sun 3 Jan 2027, the same first selling day as the CV."
         t, tb, lim, days = letters
         cols += [
             dict(h=f"{store} - Tingkat harga", kind="opt", w=15, req_text="No (empty = Standar)",
@@ -1683,7 +1687,7 @@ def build_pelanggan(path):
             "Terima komisi = Ya needs a 16-digit NIK or NPWP.",
             "Price tier and tempo are set per store (per toko), because the two stores are separate legal entities: "
             "fill the 'CV - ...' columns for customers of the CV, and the 'Toko kedua - ...' columns for customers of "
-            "the second store (used from Mon 1 Feb 2027).",
+            "the second store (both stores start on Sun 3 Jan 2027).",
             "Tingkat harga empty = Standar. Tempo boleh = Ya needs Limit (Rp) and Lama tempo (hari); an empty limit "
             "or empty days means no tempo until you fill them in.",
             "Only you set price tier, tempo and commission (terima komisi). If someone helps you fill this file, check "
@@ -1714,13 +1718,13 @@ def build_pelanggan(path):
             "Kode pelanggan: harus sudah ada di sheet 'Pelanggan'. Nama pelanggan muncul sendiri. Pelanggan yang "
             "belum ada: tambahkan dulu di sheet 'Pelanggan'.",
             "Toko: piutang dari penjualan tahun 2026 ditulis CV (keputusan sementara, sampai konsultan pajak "
-            "menjawab pertanyaan 11: piutang ini milik siapa). Toko kedua: hanya nota Toko kedua dari Januari 2027, "
-            "saat Toko kedua masih memakai Toqoo.",
+            "menjawab pertanyaan 11: piutang ini milik siapa). Toko kedua tidak punya piutang dari 2026: "
+            "barisnya tidak diharapkan dan tidak dimuat, jadi biarkan kosong.",
             "Nomor nota / catatan: nomor nota kertas, atau halaman buku catatan ('Buku hal. 12'). Boleh kosong: "
             "aplikasi membuat nomor sendiri (AWAL-kode-1, AWAL-kode-2, ...). Nomor yang sama tidak boleh dua kali di "
             "satu toko.",
             "Tanggal jual: tanggal nota; kira-kira boleh. Jatuh tempo: boleh kosong; kosong berarti jatuh tempo pada "
-            "hari jual pertama toko di aplikasi (CV: Minggu 3 Jan 2027; Toko kedua: Senin 1 Feb 2027). Ketik tanggal "
+            "hari jual pertama toko di aplikasi (Minggu 3 Jan 2027, sama untuk CV dan Toko kedua). Ketik tanggal "
             "seperti biasa di Excel Anda, lalu lihat apakah bulannya benar.",
             "Sisa yang masih harus dibayar: rupiah, sesudah dikurangi cicilan yang sudah masuk. Angka saja (ketik "
             "2500000, tanpa 'Rp', titik atau koma).",
@@ -1731,10 +1735,9 @@ def build_pelanggan(path):
             "seperlunya):",
             WA_TEMPLATE,
             WA_TEMPLATE_TOTAL,
-            "Kapan: draf paling lambat Minggu 27 Des 2026. Daftar final CV: setelah tutup toko pada hari jual terakhir "
-            "di Toqoo (Kamis 31 Des 2026), sebelum saldo awal CV dimuat pada Jumat 1 Jan 2027. Baris Toko kedua: "
-            "final setelah tutup toko pada hari terakhir Toko kedua berjualan lewat Toqoo, sebelum saldo awal Toko "
-            "kedua dimuat pada Minggu 31 Jan 2027.",
+            "Kapan: draf paling lambat Minggu 27 Des 2026. Daftar final: setelah tutup toko pada hari jual terakhir "
+            "di Toqoo (Kamis 31 Des 2026), sebelum saldo awal dimuat pada Jumat 1 Jan 2027. Kedua toko mulai "
+            "berjualan di aplikasi pada Minggu 3 Jan 2027.",
             "Periksa daftar final dengan teliti: piutang awal yang sudah dimuat tidak bisa diubah atau dihapus. "
             "Saya mencetak 'Daftar piutang awal' per toko dari aplikasi; totalnya harus sama dengan total di blok "
             "Status di atas, dan Anda menandatanganinya.",
@@ -1743,8 +1746,8 @@ def build_pelanggan(path):
             "ke saya. Jangan kirim lagi piutang yang sudah dimuat, juga kalau sisanya sudah berubah: cicilannya "
             "sudah dicatat di aplikasi. Saya memuatnya sebagai kelompok baru dengan tanggal aslinya; piutang ini "
             "tidak dihitung sebagai penjualan 2027. Total di blok Status harus sama dengan total kelompok baru itu, "
-            "dan Anda menandatangani daftarnya juga. Tanggal jual tetap sebelum toko mulai di aplikasi (CV: paling "
-            "lambat 31 Des 2026; Toko kedua: paling lambat 31 Jan 2027): penjualan sesudahnya selalu nota di "
+            "dan Anda menandatangani daftarnya juga. Tanggal jual tetap sebelum toko mulai di aplikasi (paling "
+            "lambat 31 Des 2026, untuk kedua toko): penjualan sesudahnya selalu nota di "
             "aplikasi.",
             "Daftar ini tidak wajib: kalau tidak ada piutang lama, biarkan sheet ini kosong (cukup hapus baris "
             "contoh). Tidak ada yang dimuat, dan 'Daftar piutang awal' mencetak 'tidak ada'.",

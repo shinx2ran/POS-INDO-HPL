@@ -217,7 +217,6 @@ def main():
     centang(doc, "q01_setuju")                                   # 1: setuju
     centang(doc, "q02a_ya")                                      # 2: dijawab rinci
     ketik(doc, "q02a_tanggal", "1 Januari 2027")
-    centang(doc, "q02b_tidak_boleh")
     centang(doc, "q02c_boleh_syarat")
     ketik(doc, "q02c_catatan", "Laci, rekening dan nomor nota harus benar-benar terpisah.")
     ketik(doc, "q02_catatan", "Toko kedua ikut menjadi PKP.\nDasar hukum menyusul.")
@@ -276,7 +275,7 @@ def main():
         "setuju dengan anggapan sementara; belum dijawab: PKP mulai 1 Januari 2027")
     cek("status 2 (bagian d kosong dan tidak tercakup anggapan)", b["q02"]["status"],
         "dijawab; belum dijawab: (d) Pajang terpisah")
-    cek("2 dicentang", b["q02"]["dicentang"], ["q02a_ya", "q02b_tidak_boleh", "q02c_boleh_syarat"])
+    cek("2 dicentang", b["q02"]["dicentang"], ["q02a_ya", "q02c_boleh_syarat"])
     cek("2 isian", dict(b["q02"]["isian"]), {
         "q02_catatan": "Toko kedua ikut menjadi PKP.\nDasar hukum menyusul.",
         "q02a_tanggal": "1 Januari 2027",
@@ -338,7 +337,7 @@ def main():
     cek("teks biasa: teks mentah nomor 2 memuat centang Ya",
         "☒ Ya" in b2(h2, "q02")["teks_mentah"], True)
     cek("teks biasa: tebakan centang nomor 2", b2(h2, "q02")["tebakan_centang"],
-        ["q02a_ya", "q02b_tidak_boleh", "q02c_boleh_syarat"])
+        ["q02a_ya", "q02c_boleh_syarat"])
     cek("teks biasa: tebakan X nomor 7", b2(h2, "q07")["tebakan_centang"], ["q07_ya"])
     cek("teks biasa: jawaban nomor 15 ada di baris berubah", any("Nota retur" in x for x in b2(h2, "q15")["baris_berubah"]), True)
     cek("teks biasa: identitas dibaca dari tabel", (h2["identitas"]["nama"], h2["identitas"]["tanggal"], h2["identitas"]["kelompok_dikirim"]),
@@ -360,7 +359,7 @@ def main():
     open(os.path.join(OUT, "ringkasan-AB-sebagian.md"), "w", encoding="utf-8").write(teks3)
     cek("sebagian: hanya nomor 13 dibaca sebagai teks (%d control dibuang)" % n3, h3["teks_biasa"], ["13"])
     cek("sebagian: teks mentah 13 memuat jawaban", "Konverter menolak baris PPN 495." in b2(h3, "q13")["teks_mentah"], True)
-    cek("sebagian: nomor lain tetap terbaca", b2(h3, "q02")["dicentang"], ["q02a_ya", "q02b_tidak_boleh", "q02c_boleh_syarat"])
+    cek("sebagian: nomor lain tetap terbaca", b2(h3, "q02")["dicentang"], ["q02a_ya", "q02c_boleh_syarat"])
 
     print("5. Kasus dari pemeriksa (dibuat ulang pada formulir kosong yang baru)")
     kasus_pemeriksa(cek, terisi)
@@ -479,8 +478,8 @@ def kasus_pemeriksa(cek, terisi):
         "belum ditanggapi; tanpa tanggapan berarti tidak ada keberatan"), h["tanpa_tanggapan"]),
         (True, ["Pemberitahuan"]))
     cek("S1: bagian tidak tercakup anggapan dilaporkan", list(h["masih_terbuka"]), ["1", "2", "10", "11", "12", "26"])
-    cek("S1: nomor 2 (b) dan (d) masih terbuka", h["masih_terbuka"]["2"],
-        ["(b) Kasir lama selama Januari", "(d) Pajang terpisah"])
+    cek("S1: nomor 2 (d) masih terbuka", h["masih_terbuka"]["2"],
+        ["(d) Pajang terpisah"])
     # S2: isi kotak "kecuali nomor"
     for i, (isi, harap_kec, harap_ragu) in enumerate([
             ("2 s/d 4", [2, 3, 4], False), ("nomor dua dan empat", [2, 4], False),
@@ -536,21 +535,21 @@ def kasus_pemeriksa(cek, terisi):
     # S4: coret yang tidak perlu / sorot
     d = Salinan()
     d.hapus_label("q02a_tidak")
-    d.format_label("q02b_tidak_boleh", "strike")
+    d.format_label("q02c_tidak_boleh", "strike")
     d.format_label("q02d_ya", "highlight", val="yellow")
     h, _ = baca(d.simpan("S4-tanda-lain.docx"))
     r = h["blok"]["q02"]
     cek("S4: pilihan yang dihapus, dicoret, disorot terbaca", dict(r["pilihan_ditandai"]), {
-        "q02a_tidak": "teks pilihan dihapus", "q02b_tidak_boleh": "dicoret", "q02d_ya": "disorot"})
-    cek("S4: tebakan pilihan dari tanda", r["tebakan_tanda"], ["q02a_ya", "q02b_boleh", "q02d_ya"])
+        "q02a_tidak": "teks pilihan dihapus", "q02c_tidak_boleh": "dicoret", "q02d_ya": "disorot"})
+    cek("S4: tebakan pilihan dari tanda", r["tebakan_tanda"], ["q02a_ya", "q02d_ya"])
     cek("S4: nomor 2 tidak lagi 'belum disentuh'", r["status"].startswith("dijawab"), True)
     # S9: tanda dari papan ketik ponsel
     d = Salinan()
     ketik_di_awal_run_sesudah(d.doc, "q02a_ya", "\u2705")
-    ketik_di_awal_run_sesudah(d.doc, "q02b_boleh", "\u2714\ufe0f")
+    ketik_di_awal_run_sesudah(d.doc, "q02c_boleh", "\u2714\ufe0f")
     h, _ = baca(d.simpan("S9-tanda-hp.docx"))
     cek("S9: ✅ dan ✔️ di samping kotak dihitung centang", sorted(h["blok"]["q02"]["ditandai_tangan"]),
-        ["q02a_ya", "q02b_boleh"])
+        ["q02a_ya", "q02c_boleh"])
     # S10: control dibuang, tab menjadi spasi, ✅ menggantikan ☐
     d = Salinan()
     p07 = sdt(d.doc, "q07_ya").getparent()
@@ -656,7 +655,9 @@ def kasus_pemeriksa(cek, terisi):
         cek("S15: 7 Desember awal: dibandingkan dengan formulir kosong versi itu, tanpa peringatan",
             (bool(h.get("pembanding_kosong_versi")), h["peringatan"]), (True, []))
         cek("S15: kelompok yang dicentang dikirim terbaca", h["identitas"]["kelompok_dikirim"], ["A", "B"])
-        cek("S15: tidak ada tulisan di luar kotak", (h["luar_kotak"], h["luar_kotak_lain"], h["tag_tak_dikenal"]), ([], [], []))
+        # bagian (b) nomor 2 (kasir lama selama Januari) dihapus pada 8 Desember 2026: kotaknya di formulir lama dilaporkan
+        cek("S15: tidak ada tulisan di luar kotak", (h["luar_kotak"], h["luar_kotak_lain"], h["tag_tak_dikenal"]),
+            ([], [], ["q02b_boleh", "q02b_tidak_boleh"]))
         cek("S15: jawaban terbaca", (h["blok"]["q02"]["dicentang"], dict(h["blok"]["q02"]["isian"]),
                                      h["blok"]["q13"]["dicentang"], h["kelompok"]["B"]["kecuali"]),
             (["q02a_ya"], {"q02_catatan": "Dasar hukum menyusul."}, ["q13b_konsep_dihapus"], [13]))
@@ -702,7 +703,7 @@ def kasus_pemeriksa(cek, terisi):
                 cek(".odt: centang dan isian sama dengan .docx", sama, True)
             else:
                 cek(".doc: tebakan centang nomor 2 dari teks", hx["blok"]["q02"].get("tebakan_centang"),
-                    ["q02a_ya", "q02b_tidak_boleh", "q02c_boleh_syarat"])
+                    ["q02a_ya", "q02c_boleh_syarat"])
 
 
 def open_bytes(path):

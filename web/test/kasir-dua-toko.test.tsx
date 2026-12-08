@@ -1028,6 +1028,102 @@ describe("the Kasir screen with items of both stores", () => {
       expect(log(a, "simpan_nota").every((x) => x.kunci === log(a, "simpan_keranjang")[0]!.kunci)).toBe(true);
     }, 60_000);
   });
+
+  describe("leftovers: a part with nothing to pay, a line of a store that does not sell, a tempo approval that outlives the second store", () => {
+    const NOL = (nama: string | null) => `Total nota${nama ? ` ${nama}` : ""} Rp 0: diskon tidak boleh sama dengan jumlah belanja`;
+
+    it("a part whose discount equals its subtotal is stopped on the device with the reason, before the approval dialog and before any send (two stores, then one)", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      pasang(a);
+      await keranjangContoh(u);
+      await tulis2(u, `Diskon nota ${NAMA_CV}`, "185000");
+      await waitFor(() => expect(totalToko(CV)).toBe(0));
+      // the discount is over the free limit, so its approval button is there: it explains instead of opening the dialog
+      await u.click(await screen.findByRole("button", { name: `Diskon ${NAMA_CV}: perlu persetujuan` }));
+      await screen.findByText(NOL(NAMA_CV));
+      expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+      expect(log(a, "minta_persetujuan")).toHaveLength(0);
+      // Simpan says the same and sends nothing
+      await simpan(u);
+      await screen.findByText(NOL(NAMA_CV));
+      expect(log(a, "simpan_keranjang")).toHaveLength(0);
+      // the other store's part is fine: a discount below the subtotal saves
+      await u.clear(screen.getByLabelText(`Diskon nota ${NAMA_CV}`));
+      await waitFor(() => expect(totalToko(CV)).toBe(185_000));
+      await simpan(u);
+      await screen.findByTestId("nomor-nota-2");
+      expect(log(a, "simpan_keranjang")).toHaveLength(1);
+    }, 30_000);
+
+    it("a one-store cart whose discount equals the subtotal is stopped the same way, without a store name, by the approval button", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      pasang(a);
+      await hpl(u);
+      await tulis2(u, "Diskon nota", "185000");
+      await waitFor(() => expect(angkaDari("total")).toBe(0));
+      await u.click(await screen.findByRole("button", { name: "Diskon: perlu persetujuan" }));
+      await screen.findByText(NOL(null));
+      expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+      expect(log(a, "minta_persetujuan")).toHaveLength(0);
+    }, 30_000);
+
+    it("a one-store cart with nothing to pay and no approval needed is stopped by Simpan itself and nothing is sent", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      a.toko[0]!.batasDiskonBebas = 1_000_000;
+      pasang(a);
+      await hpl(u);
+      await tulis2(u, "Diskon nota", "185000");
+      await waitFor(() => expect(angkaDari("total")).toBe(0));
+      await simpan(u);
+      await screen.findByText(NOL(null));
+      expect(log(a, "simpan_nota")).toHaveLength(0);
+    }, 30_000);
+
+    it("a line of a store that has not started selling (a held cart of that store) is named and nothing is sent; removing the line clears it", async () => {
+      const u = userEvent.setup();
+      vi.setSystemTime(new Date("2027-01-15T03:00:00Z"));   // Toko Dua starts on 2027-02-01: only CV sells
+      const a = new AdapterPalsu({ sekarang: () => new Date("2027-01-15T03:00:00Z") });
+      await a.masuk("kasir@contoh.test", "sandi123");
+      await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 500_000 });
+      localStorage.setItem("pos:perangkat", "PC kasir");
+      const c = await satuanDari(a, TOKO2, "CAT-0005");
+      const tahan = { baris: [{ barang_id: c.barangId, satuan_jual_id: c.satuanJualId, qty: "1" }], pembayaran: [{ metode: "tunai" }] };
+      render(
+        <MemoryRouter initialEntries={[{ pathname: "/kasir", state: { keranjang: tahan, toko: TOKO2 } }]}>
+          <PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><App /></PenyediaApp>
+        </MemoryRouter>,
+      );
+      await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+      await simpan(u);
+      await screen.findByText(`Barang dari ${NAMA_T2} milik toko yang belum mulai jual atau bukan toko Anda; hapus barisnya`);
+      expect(log(a, "simpan_nota")).toHaveLength(0);
+      expect(log(a, "simpan_keranjang")).toHaveLength(0);
+      await u.click(screen.getByRole("button", { name: "Hapus baris 1" }));
+      await waitFor(() => expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0));
+    }, 30_000);
+
+    it("a tempo approval held for one store goes with the second store: back at one store and again at two, it is asked for again", async () => {
+      const u = userEvent.setup();
+      const a = await siap();
+      pasang(a);
+      await hpl(u);
+      await cat(u);
+      await pilihAndi(u);
+      await metode(u, "Tempo", NAMA_T2);
+      await u.click(await screen.findByRole("button", { name: `Tempo ${NAMA_T2}: perlu persetujuan` }));
+      await setujuiTempo(u);
+      await waitFor(() => expect(screen.queryByRole("button", { name: `Tempo ${NAMA_T2}: perlu persetujuan` })).toBeNull());
+      // back to one store (CV) and to two again: the approval was for that cart and is gone; no discount or fee was set, so no note
+      await u.click(screen.getByRole("button", { name: "Hapus baris 2" }));
+      await waitFor(() => expect(screen.queryByRole("group", { name: `Toko ${NAMA_CV}` })).toBeNull());
+      expect(screen.queryByText(/dilepas karena keranjang kembali satu toko/)).toBeNull();
+      await cat(u);
+      await screen.findByRole("button", { name: `Tempo ${NAMA_T2}: perlu persetujuan` });
+    }, 30_000);
+  });
 });
 
 describe("the print view of a two-store cart", () => {

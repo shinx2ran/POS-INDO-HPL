@@ -26,6 +26,9 @@ case and spaces, meter with Tidak, meter left empty (yellow since the rev 3.4 re
 number); Isi not whole names Boleh dijual pecahan Ya; Satuan & Harga column G 'Harga modal'
 (text, negative, decimal, above Standar, 0, on two rows of one item, on the dus row only) and the Barang reminder
 'Harga modal empty (by Thu 31 Dec)' with its status lines; Pelanggan without 'Nama di Toqoo'.
+Update 8-9 Dec 2026 (decision 284): Toko kedua follows the CV's dates: Piutang awal rows of Toko kedua dated 1, 2, 3,
+15, 31 Jan and 1 Feb 2027 are red (like a CV row), a 2026 row is red with the 'no debts from 2026' message; Utang lama
+warns for any 2027 date, also when 'Toko kedua' is in Catatan.
 Usage: python3 test_checks.py [folder with the two templates, default: docs/templat]
        (writes test copies and CSVs to tools/templat/test/checks-v2/, which git ignores)
 """
@@ -310,20 +313,23 @@ L_ROWS = [  # (values A..F, expected Cek); supplier names come from U_ROWS (shee
     (dict(A="T Sup OK", B="TK-2", C=D(2026, 12, 6), E=3000, F="plafon, toko KEDUA"), "OK"),  # any case, inside text
 ]
 # checks that only fire in 2027, run in a copy whose Cek formulas read 1 Mar 2027 instead of TODAY()
-U2027 = ("Check: Tanggal in 2027 (CV purchases from 2027 are entered in the app; Toko kedua until 31 Jan: "
-         "write Toko kedua in Catatan)")
+U2027 = "Check: Tanggal in 2027 (purchases from 2027, of both stores, are entered in the app)"
 L_LATER = [
     (dict(A="T Sup OK", B="L-2027", C=D(2027, 1, 10), E=5000), U2027),
     (dict(A="T Sup OK", B="L-2026", C=D(2026, 12, 31), E=5000), "OK"),
-    # store 2's January 2027 bills received in Toqoo: listed with 'Toko kedua' in Catatan, up to its load on 31 Jan
-    (dict(A="T Sup OK", B="L-TK1", C=D(2027, 1, 10), E=5000, F="Toko kedua"), "OK"),
-    (dict(A="T Sup OK", B="L-TK2", C=D(2027, 1, 31), E=5000, F="toko kedua"), "OK"),
+    # decision 284: store 2 buys in the app from its load on 1 Jan like the CV, so 'Toko kedua' in Catatan no longer
+    # excuses a 2027 date (any date in 2027 warns); a 31 Dec 2026 row marked Toko kedua is a normal old debt
+    (dict(A="T Sup OK", B="L-TK1", C=D(2027, 1, 10), E=5000, F="Toko kedua"), U2027),
+    (dict(A="T Sup OK", B="L-TK2", C=D(2027, 1, 2), E=5000, F="toko kedua"), U2027),
     (dict(A="T Sup OK", B="L-TK3", C=D(2027, 2, 1), E=5000, F="Toko kedua"), U2027),
+    (dict(A="T Sup OK", B="L-TK4", C=D(2026, 12, 31), E=5000, F="Toko kedua"), "OK"),
 ]
 
 # ---------------------------------------------------------------- piutang awal (rows from 5; examples are rows 2-4)
 BELUM = "Belum dicek dengan pelanggan"
-TK2026 = "Toko kedua: a 2026 debt cannot be loaded until consultant question 11 is answered; write it under CV"
+TK2026 = ("Toko kedua has no debts from 2026 (the load ignores this row): delete it, "
+          "or write it under CV if it is a CV debt")
+TK2027 = "Toko kedua: Tanggal jual in 2027 (sales from 1 Jan 2027 are notas in the app)"
 A_ROWS = [  # (values A..I, expected Cek, expected Nama pelanggan (otomatis) or None); codes come from P_ROWS
     (dict(A="P0123", C="CV", D="Nota 0457", E=D(2026, 11, 14), F=D(2026, 12, 14), G=2500000, H="Ya"), "OK",
      "T ok paspor"),
@@ -380,10 +386,15 @@ A_LATER = [  # in a copy whose Cek formulas read 1 Mar 2027 instead of TODAY()
     (dict(A="P0123", C="CV", E=D(2027, 1, 2), G=5000, H="Ya"), CV2027, None),
     (dict(A="P0123", C="CV", E=D(2027, 1, 1), G=5000, H="Ya"), CV2027, None),  # 1 Jan is the CV's mulai_jual
     (dict(A="P0123", C="CV", E=D(2026, 12, 31), G=5000, H="Ya"), "OK", None),
-    (dict(A="P0123", C="Toko kedua", E=D(2027, 1, 15), G=5000, H="Ya"), "OK", None),
-    (dict(A="P0123", C="Toko kedua", E=D(2027, 1, 31), G=5000, H="Ya"), "OK", None),
-    (dict(A="P0123", C="Toko kedua", E=D(2027, 2, 1), G=5000, H="Ya"),
-     "Toko kedua: Tanggal jual after its load date (31 Jan 2027)", None),
+    # decision 284: Toko kedua follows the CV's dates, so a January 2027 row (1 Jan, 2 Jan, 15 Jan, 31 Jan) is red
+    # like a CV row; its first selling day is the CV's, Sun 3 Jan
+    (dict(A="P0123", C="Toko kedua", E=D(2027, 1, 1), G=5000, H="Ya"), TK2027, None),
+    (dict(A="P0123", C="Toko kedua", E=D(2027, 1, 2), G=5000, H="Ya"), TK2027, None),
+    (dict(A="P0123", C="Toko kedua", E=D(2027, 1, 3), G=5000, H="Ya"), TK2027, None),
+    (dict(A="P0123", C="Toko kedua", E=D(2027, 1, 15), G=5000, H="Ya"), TK2027, None),
+    (dict(A="P0123", C="Toko kedua", E=D(2027, 1, 31), G=5000, H="Ya"), TK2027, None),
+    (dict(A="P0123", C="Toko kedua", E=D(2027, 2, 1), G=5000, H="Ya"), TK2027, None),
+    (dict(A="P0123", C="Toko kedua", E=D(2026, 12, 31), G=5100, H="Ya"), TK2026, None),
     (dict(A="P0123", C="Toko kedua", E=D(2026, 12, 30), G=5000, H="Ya"), TK2026, None),
 ]
 

@@ -233,6 +233,10 @@ export function pecahKeranjang(k: Keranjang, satuan: (id: string) => BarisKatalo
 /** True when a store's part holds a discount or delivery fee of its own (what a cart back at one store would lose). */
 export const adaIsianBagian = (k: Pick<Keranjang, "bayarToko">): boolean => Object.values(k.bayarToko).some((b) => b.diskon > 0 || b.ongkir > 0);
 
+/** True when a store's part holds any approval (discount, delivery fee or tempo): it was asked for that part of that cart and must not outlive it. */
+export const adaPersetujuanBagian = (k: Pick<Keranjang, "bayarToko">): boolean =>
+  Object.values(k.bayarToko).some((b) => b.persetujuanDiskonId || b.persetujuanOngkirId || b.persetujuanTempoId);
+
 /** The cart without the stores' own discounts and delivery fees and all their approvals, tempo included (the methods stay). */
 export const tanpaIsianBagian = (k: Keranjang): Keranjang => ({
   ...k, bayarToko: Object.fromEntries(Object.entries(k.bayarToko).map(([t, b]) => [t, { ...b, persetujuanTempoId: null, diskon: 0, persetujuanDiskonId: null, ongkir: 0, persetujuanOngkirId: null }])),

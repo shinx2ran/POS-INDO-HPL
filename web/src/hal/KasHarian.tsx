@@ -14,7 +14,7 @@ import { useNavigate } from "react-router";
 import type { KeadaanLaci } from "../data/jenis.ts";
 import { rupiah, waktuTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
-import { type HasilTulis, useNiat } from "../komponen/niat.ts";
+import { type HasilTulis, useAdaNiatTerbuka, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -40,7 +40,7 @@ export function KasHarian() {
 }
 
 function KasHarianToko({ toko }: { toko: string }) {
-  const { adapter, perangkat, aturCetakan } = useApp();
+  const { adapter, perangkat, aturCetakan, tokoJual, pilihToko } = useApp();
   const baca = useBaca();
   const navigate = useNavigate();
   const niat = useNiat(toko, { simpan: "kas" });
@@ -59,11 +59,27 @@ function KasHarianToko({ toko }: { toko: string }) {
   const [referensi, setReferensi] = useState(pulih?.referensi ?? "");
   const [minta, setMinta] = useState(false);
 
+  // A user who sells in two stores sees both drawers side by side (summary "Kas per toko"). The other stores' drawers are read with the
+  // same read as this one (the user's own right in that store; a store that refuses is left out, nothing of it shown). Nothing is
+  // computed here beyond the sum of the expected amounts; every action still belongs to this store alone.
+  const tokoLainId = tokoJual.some((t) => t.toko.id === toko) ? tokoJual.filter((t) => t.toko.id !== toko).map((t) => t.toko.id) : [];
+  const kunciLain = tokoLainId.join("|");
+  const [lain, setLain] = useState<Record<string, KeadaanLaci>>({});
+  const muatLain = useCallback(async () => {
+    const hasil: Record<string, KeadaanLaci> = {};
+    for (const t of kunciLain ? kunciLain.split("|") : []) {
+      const h = await baca(() => adapter.sesiKasAktif(t));
+      if (h.ok) hasil[t] = h.nilai;
+    }
+    setLain(hasil);
+  }, [adapter, baca, kunciLain]);
+
   const muat = useCallback(async () => {
+    void muatLain();
     const h = await baca(() => adapter.sesiKasAktif(toko));
     if (h.ok) setLaci(h.nilai);
     else setPesan(h.pesan);
-  }, [adapter, baca, toko]);
+  }, [adapter, baca, toko, muatLain]);
   useEffect(() => { void muat(); }, [muat]);
 
   const ulang = (f: Form) => {
@@ -163,9 +179,14 @@ function KasHarianToko({ toko }: { toko: string }) {
   };
 
   const s = laci?.sesi ?? null;
+  // the cards: this store from this screen's own read, the others from theirs; a store whose read did not come is not shown
+  const kartu = laci ? tokoJual.map((t) => ({ toko: t.toko, laci: t.toko.id === toko ? laci : (lain[t.toko.id] ?? null) })).filter((x): x is { toko: typeof x.toko; laci: KeadaanLaci } => x.laci !== null) : [];
+  const duaToko = tokoLainId.length > 0 && kartu.length === tokoJual.length;
+  const lainBuka = kartu.filter((x) => x.toko.id !== toko && x.laci.sesi);
   return (
     <div className="max-w-3xl">
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Kas harian</Judul>
+      {duaToko ? <KasPerToko kartu={kartu} aktif={toko} pindah={pilihToko} /> : null}
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       <PesanTolak jawaban={tolak} />
       {beku ? (
@@ -221,6 +242,9 @@ function KasHarianToko({ toko }: { toko: string }) {
               {form === "setor" ? <label className="text-sm">Referensi <input aria-label="Referensi setor" disabled={kunciForm} maxLength={100} className="w-full rounded border px-2 py-1" value={referensi} onChange={(e) => setReferensi(e.target.value)} /></label> : null}
               <label className="text-sm">Catatan <input aria-label="Catatan kas" disabled={kunciForm} maxLength={200} className="w-full rounded border px-2 py-1" value={catatan} onChange={(e) => setCatatan(e.target.value)} /></label>
               {form === "tutup" ? <p className="text-sm">Selisih: <b>{rupiah(jumlah - s.uangSeharusnya)}</b></p> : null}
+              {form === "tutup" && duaToko ? lainBuka.map((x) => (
+                <p key={x.toko.id} className="text-sm text-slate-600" data-testid="uang-toko-lain">Uang toko lain yang seharusnya ada: <b>{rupiah(x.laci.sesi!.uangSeharusnya)}</b> ({x.toko.nama})</p>
+              )) : null}
               <div className="flex gap-2">
                 <Tombol disabled={kunciForm} onClick={() => {
                   if (form === "masuk") void kirimLaci("masuk", "catat_kas_masuk", { jenis: "kas_masuk_lain", jumlah, catatan: catatan.trim() }, { label: `Kas masuk ${rupiah(jumlah)}` });
@@ -247,5 +271,46 @@ function KasHarianToko({ toko }: { toko: string }) {
           onDisetujui={(id) => void keluar(id)} onTutup={() => setMinta(false)} />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * "Kas per toko": one card per selling store with that store's own drawer figures (as the screen shows them for one store) and the sum
+ * of the expected amounts, the cash that should be in the till when both stores share one drawer. Each card's button switches the screen
+ * to that store (open, close, cash in and out stay one store at a time); it is off while an entry is open (the top bar's rule).
+ */
+function KasPerToko({ kartu, aktif, pindah }: { kartu: { toko: { id: string; nama: string }; laci: KeadaanLaci }[]; aktif: string; pindah: (id: string) => void }) {
+  const terkunci = useAdaNiatTerbuka();
+  const jumlahSeharusnya = kartu.reduce((a, x) => a + (x.laci.sesi?.uangSeharusnya ?? 0), 0);
+  return (
+    <section className="mt-2 rounded bg-white p-4" aria-label="Kas per toko">
+      <h2 className="font-semibold">Kas per toko</h2>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        {kartu.map(({ toko, laci }) => {
+          const x = laci.sesi;
+          return (
+            <div key={toko.id} role="group" aria-label={`Kas ${toko.nama}`} className={`rounded border p-3 text-sm ${toko.id === aktif ? "border-blue-700" : "border-slate-200"}`}>
+              <div className="font-semibold">{toko.nama}</div>
+              {x ? (
+                <>
+                  <div className="text-slate-600">Dibuka sejak {waktuTampil(x.dibukaPada)}</div>
+                  <div>Modal awal <b>{rupiah(x.modalAwal)}</b></div>
+                  <div>Penjualan tunai <b>{rupiah(x.penjualanTunai)}</b></div>
+                  <div>Pelunasan tunai <b>{rupiah(x.pelunasan)}</b></div>
+                  <div>Kas masuk <b>{rupiah(x.kasMasuk)}</b></div>
+                  <div>Kas keluar <b>{rupiah(x.kasKeluar)}</b></div>
+                  <div>Setor bank <b>{rupiah(x.setorBank)}</b></div>
+                  <div className="text-base">Uang seharusnya <b data-testid={`seharusnya-${toko.id}`}>{rupiah(x.uangSeharusnya)}</b></div>
+                </>
+              ) : <div className="text-slate-600">Laci belum dibuka hari ini</div>}
+              {toko.id === aktif ? <div className="mt-2 text-xs font-semibold text-blue-800">Toko yang sedang dibuka</div>
+                : <Tombol varian="kedua" className="mt-2" disabled={terkunci} aria-label={`Buka kas ${toko.nama}`} onClick={() => pindah(toko.id)}>Buka kas toko ini</Tombol>}
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-2 text-base">Total uang di laci (dua toko) <b data-testid="total-laci">{rupiah(jumlahSeharusnya)}</b></div>
+      {kartu.some((x) => !x.laci.sesi) ? <div className="text-xs text-slate-600">Laci yang belum dibuka tidak dihitung.</div> : null}
+    </section>
   );
 }
