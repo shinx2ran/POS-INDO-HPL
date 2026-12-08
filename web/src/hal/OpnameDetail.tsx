@@ -177,7 +177,8 @@ function Detail({ toko, id }: { toko: string; id: string }) {
     const dikirim = { ...(n.muatan as Omit<MasukanBuatTautan, "toko" | "kunci">), toko, kunci: n.kunci };
     const h = await niat.jaga(() => kirimBuatTautan(adapter, dikirim, pengaturanKirim.opsi));
     if (h === "sibuk") return;
-    if (h.jenis === "masuk_ulang") return setInfo("Masuk ulang");
+    // an earlier try may have arrived: the request stays frozen until "Kirim ulang" or "Periksa" settles it (as niat.kirimNiat)
+    if (h.jenis === "masuk_ulang") { niat.tandai("buat", true); return setInfo("Masuk ulang"); }
     if (h.jenis === "periksa") return niat.tandai("buat", true);
     niat.tandai("buat", false);
     if (h.jenis === "ditolak") return setTolakTautan(h.jawaban);

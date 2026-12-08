@@ -918,6 +918,30 @@ describe("after the review: stale choices, Periksa, polling, expiry, late answer
     expect(berlakuSudahLewat(waktuBerlakuSampai("10:16", SEKARANG) as string, SEKARANG)).toBe(true);
   });
 
+  it("a link request answered 'Masuk ulang' after a lost try stays frozen: the form cannot change what goes under its key", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/opname");
+    await mulai(u);
+    await screen.findByTestId("status-opname");
+    let mode: "hilang" | "masuk" | "biasa" = "hilang";
+    const asli = a.buatTautanHitung.bind(a);
+    vi.spyOn(a, "buatTautanHitung").mockImplementation(async (m) => {
+      if (mode === "masuk") throw new GalatTransport("unauthenticated", "unauthenticated", 401);
+      const h = await asli(m);                                          // the first try made the link; its answer is lost
+      if (mode === "hilang") { mode = "masuk"; throw new GalatTransport("Failed to fetch"); }
+      return h;
+    });
+    await buatTautan(u, "Pak Contoh", ["Gudang"]);
+    await screen.findByText("Masuk ulang");
+    expect(screen.getByText(/Pengiriman belum pasti: isian dikunci/)).toBeTruthy();
+    mode = "biasa";
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await u.click(await screen.findByRole("button", { name: "Tarik & buat ulang" }));
+    await urlTampil("Pak Contoh");
+    const l = aksiLog(a, "buat_tautan_hitung");
+    expect(new Set(l.slice(0, 2).map((x) => x.kunci)).size).toBe(1);
+  });
+
   it("a start whose answer comes after the owner has left the page does not pull the owner back", async () => {
     const u = userEvent.setup();
     const a = await siap("pemilik@contoh.test", "/opname");

@@ -1,6 +1,6 @@
 // One request key per user intent (6.3, and "Why only ok is final", 4.2): a key is made the first time an intent
 // is sent and kept until the database answers ok. A refusal leaves nothing behind, so the same key may go again
-// (with a changed payload if need be). When the outcome is unknown (every resend failed) the payload is FROZEN with
+// (with a changed payload if need be). When the outcome is unknown (every resend failed, a sign-in-again answer came, or the key is said to be used by another payload) the payload is FROZEN with
 // its key: the only thing the screen may send is that same request again, or ask the database what became of it
 // (JawabanAksi). A changed payload under a key that may already have been used would be KUNCI_SUDAH_DIPAKAI, or
 // worse, a second write; the stock-count screens never let that happen.
@@ -44,8 +44,9 @@ export type HasilTulis<T> =
   | { jenis: "ok"; jawaban: Jawaban<T> }
   /** ok:false: the database refused; nothing was written; the key is kept for the same intent */
   | { jenis: "tolak"; jawaban: Jawaban<T> }
-  /** the outcome is unknown: the request and its key are kept, "Kirim ulang" sends the same ones */
+  /** the outcome is unknown: the request and its key are kept, "Kirim ulang" sends the same ones. A KUNCI_SUDAH_DIPAKAI answer is reported as this too. */
   | { jenis: "periksa" }
+  /** sign in again (401/403): the intent is frozen as well, since an earlier try may have arrived; the screen shows both */
   | { jenis: "masuk_ulang" }
   /** another request of this screen is still on its way */
   | { jenis: "sibuk" };
@@ -155,6 +156,13 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     if (!n) return { jenis: "sibuk" };
     const h = await jaga(() => kirim<T>(aksi, toko, n.kunci, n.muatan));
     if (h === "sibuk") return { jenis: "sibuk" };
+    if (h.jenis === "jawaban" && !h.jawaban.ok && h.jawaban.kode === "KUNCI_SUDAH_DIPAKAI") {
+      // the key is already used by another payload: an earlier try of this intent may have arrived, so this is not
+      // a refusal that wrote nothing. Frozen, the copy kept: Periksa settles it
+      n.tidakPasti = true;
+      segarkan();
+      return { jenis: "periksa" };
+    }
     if (h.jenis === "jawaban") {
       n.tidakPasti = false;
       // a definite answer (ok or a refusal, which wrote nothing): nothing is left to restore
@@ -162,11 +170,11 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
       // 6.3 rule 4: an `ulangan` answer is the original one and counts as ok
       return h.jawaban.ok ? { jenis: "ok", jawaban: h.jawaban } : { jenis: "tolak", jawaban: h.jawaban };
     }
-    if (h.jenis === "periksa") {
-      n.tidakPasti = true;
-      return { jenis: "periksa" };
-    }
-    return { jenis: "masuk_ulang" };
+    // every other end leaves the outcome unknown: an earlier try may have arrived before the sign-in was asked for
+    // again, so the intent stays frozen with its copy; the screen may also tell the user to sign in again
+    n.tidakPasti = true;
+    segarkan();
+    return h.jenis === "periksa" ? { jenis: "periksa" } : { jenis: "masuk_ulang" };
   }, [jaga, kirim, toko, hapusSimpan]);
 
   const tulis = useCallback(async <T,>(nama: string, aksi: Aksi, muatan: M, tampil?: unknown): Promise<HasilTulis<T>> => {
