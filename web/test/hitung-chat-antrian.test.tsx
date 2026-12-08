@@ -1,7 +1,7 @@
 // The count page's chat, review fixes of decisions 277-279 ([rev 3.13 review]): an entry queued behind the question
 // "same item twice" is not shown as entered, and comes back after a reload; an answer of the assistant that arrives
 // after the list was sent writes nothing. Fake backend only; every name is invented.
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -116,5 +116,41 @@ describe("an answer of the assistant after the list was sent", () => {
     tolak(new Error("jaringan"));
     await new Promise((r) => setTimeout(r, 30));
     expect(localStorage.getItem(kunciSimpanan(KODE_HITUNG_PALSU))).toBeNull();
+  });
+});
+
+describe("a code with a size in it that is also read as code + quantity (decision 277, [rev 3.13 review])", () => {
+  const barangUji = (n: string, kode: string, nama: string) => ({ barang_id: `uji-${n}`, kode, nama, kategori: "uji", pecahan_boleh: false,
+    satuan: [{ satuan_jual_id: `uji-s-${n}`, satuan: "lembar", isi: 1 }] });
+  const dengan = () => {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const asli = a.bukaTautanHitung.bind(a);
+    vi.spyOn(a, "bukaTautanHitung").mockImplementation(async (k, p) => {
+      const h = await asli(k, p);
+      return { ...h, barang: [...(h.barang ?? []), barangUji("4", "UJI 4", "Papan Empat"), barangUji("48", "UJI 4X8", "Papan Empat Delapan")] };
+    });
+    return a;
+  };
+  it("asks with two buttons and puts nothing in the list; the quantity button enters the shorter code with the number", async () => {
+    const u = user();
+    halaman(dengan());
+    await keChat(u);
+    await tulis(u, "toko\nUJI 4X8");
+    const tanya = await screen.findByRole("group", { name: "UJI 4X8 yang mana?" });
+    expect(within(tanya).getAllByRole("button").map((x) => x.textContent)).toEqual(["UJI 4 jumlah 8Papan Empat", "UJI 4X8 (jumlah belum ditulis)Papan Empat Delapan"]);
+    expect(teksIsian()).toEqual({});
+    await u.click(within(tanya).getByRole("button", { name: /^UJI 4 jumlah 8/ }));
+    await waitFor(() => expect(teksIsian()).toEqual({ "Toko|Papan Empat": "8" }));
+  });
+  it("the no-quantity button leaves the list as it is and says what is missing", async () => {
+    const u = user();
+    halaman(dengan());
+    await keChat(u);
+    await tulis(u, "toko\nUJI 4X8");
+    const tanya = await screen.findByRole("group", { name: "UJI 4X8 yang mana?" });
+    await u.click(within(tanya).getByRole("button", { name: /^UJI 4X8 \(jumlah belum ditulis\)/ }));
+    expect(await screen.findByText("Jumlah belum ditulis untuk UJI 4X8")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "UJI 4X8 yang mana?" })).toBeNull();
+    expect(teksIsian()).toEqual({});
   });
 });
