@@ -60,6 +60,17 @@ interface PelangganPalsu {
 
 type NotaPalsu = NotaLengkap & { kunci: string; status: BarisRiwayat["status"]; penggantiId?: string | null };
 
+/** What simpan_nota_kertas hands to the sale's save (4.5 "Paper nota"): the paper's number and date, and its approval. */
+interface KertasPalsu {
+  nomor: string;
+  tanggal: string;
+  persetujuanId: string;
+}
+
+/** The number prefix of a store's own nota numbers (awalan_nota). */
+const awalanNota = (toko: string): string => (toko === CV ? "INV" : "TK2");
+const TANGGAL = /^\d{4}-\d{2}-\d{2}$/;
+
 /** What koreksi_nota hands to the replacement's save (4.5 "Koreksi money"). */
 interface KoreksiPalsu {
   lama: NotaPalsu;
@@ -620,7 +631,7 @@ export class AdapterPalsu implements Adapter {
     this.jaringan();
     this.anggota(toko);
     const kini = this.sekarang().getTime();
-    return this.menunggu(toko, kini, JENIS_PERSETUJUAN_KASIR);
+    return this.menunggu(toko, kini, [...JENIS_PERSETUJUAN_KASIR, "nota_kertas"]);   // [rev 3.9] the counter's kinds, and the paper nota (8.1 (c))
   }
   /** PersetujuanMenungguPemilik (class pemilik): the kinds only the owner decides (the purchase kinds and penyesuaian_stok) */
   async persetujuanMenungguPemilik(toko: string): Promise<Persetujuan[]> {
@@ -877,6 +888,8 @@ export class AdapterPalsu implements Adapter {
     switch (aksi) {
       case "simpan_nota":
         return { data: this.simpanNota(c, m, per), peringatan };
+      case "simpan_nota_kertas":
+        return { data: this.simpanNotaKertas(c, m, per), peringatan };
       case "buka_sesi_kas": {
         if (this.sesiTerbuka(c.toko)) throw new Tolak("SESI_SUDAH_DIBUKA");
         const s: SesiPalsu = {
@@ -974,7 +987,7 @@ export class AdapterPalsu implements Adapter {
         const r = { ...((m.rincian ?? {}) as M) };
         // [rev 3.6] As the database: each cart kind names the figure it approves
         const wajib: Record<string, string[]> = { diskon: ["jumlah"], ongkir: ["ongkir"], harga_manual: ["satuan_jual_id", "harga"],
-          tingkat_murah: ["tingkat_harga"], tempo_lewat: ["pelanggan_id"] };
+          tingkat_murah: ["tingkat_harga"], tempo_lewat: ["pelanggan_id"], nota_kertas: [] };
         if (String(m.jenis_aksi) in wajib && !(typeof r.total_tampil === "number" && r.total_tampil >= 1)) {
           throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "rincian.total_tampil" });
         }
@@ -985,6 +998,14 @@ export class AdapterPalsu implements Adapter {
           if (r.pelanggan_id != null && typeof r.pelanggan_id !== "string") throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "rincian.pelanggan_id" });
           r.kunci_perangkat = String(r.kunci_perangkat).toLowerCase();
           r.pelanggan_id = r.pelanggan_id ?? PELANGGAN_UMUM_ID;
+        }
+        // [rev 3.9] (decision 228) the paper nota: no nota_id, its number (stored trimmed) and its paper date
+        if (m.jenis_aksi === "nota_kertas") {
+          if (m.nota_id != null) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "nota_id" });
+          const nomor = typeof r.nomor_kertas === "string" ? r.nomor_kertas.trim() : "";
+          if (!nomor || nomor.length > 40) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "rincian.nomor_kertas" });
+          if (typeof r.tanggal_kertas !== "string" || !TANGGAL.test(r.tanggal_kertas)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "rincian.tanggal_kertas" });
+          r.nomor_kertas = nomor;
         }
         if ((m.jenis_aksi === "koreksi" || m.jenis_aksi === "batalkan") && !nota) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "nota_id" });
         if (nota && nota.status !== "aktif") throw new Tolak("NOTA_SUDAH_BERAKHIR", { nota_id: nota.id, nomor: nota.nomor });
@@ -1082,6 +1103,9 @@ export class AdapterPalsu implements Adapter {
     for (const b of baris) {
       if (b.satuan_jual_id !== r.satuan_jual_id || !(b.harga >= Number(r.harga))) throw tidak("harga", b, { satuan_jual_id: r.satuan_jual_id, harga: r.harga });
     }
+    // [rev 3.9] (decision 228) the paper nota approved: its number and the date written on the paper
+    if ("nomor_kertas" in cocok && cocok.nomor_kertas !== r.nomor_kertas) throw tidak("nomor_kertas", cocok.nomor_kertas, r.nomor_kertas ?? null);
+    if ("tanggal_kertas" in cocok && cocok.tanggal_kertas !== r.tanggal_kertas) throw tidak("tanggal_kertas", cocok.tanggal_kertas, r.tanggal_kertas ?? null);
     // [rev 3.8] the purchase kinds: the document reversed, the senior's whole payload, Koreksi's whole replacement
     if ("rujukan_id" in cocok && cocok.rujukan_id !== x.rujukanId) throw tidak("rujukan_id", cocok.rujukan_id, x.rujukanId);
     if ("muatan" in cocok) {
@@ -1190,7 +1214,33 @@ export class AdapterPalsu implements Adapter {
     return { harga: s.harga.standar, standar: t !== "standar" };
   }
 
-  private simpanNota(c: Ctx, m: M, per: (k: string, r?: unknown) => void, kor: KoreksiPalsu | null = null) {
+  /**
+   * simpan_nota_kertas (4.5 "Paper nota"): the paper's number and date, the checks in the database's order (pattern of
+   * the till's own numbers, date range, number free in the store without case or outer spaces), then the nota part
+   * saved as a sale of the paper date. [Builder decision] The fake has no price history: the prices are today's.
+   */
+  private simpanNotaKertas(c: Ctx, m: M, per: (k: string, r?: unknown) => void) {
+    const nomor = typeof m.nomor_kertas === "string" ? m.nomor_kertas.trim() : "";
+    if (!nomor || nomor.length > 40) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "nomor_kertas" });
+    const tanggal = m.tanggal_kertas;
+    if (typeof tanggal !== "string" || !TANGGAL.test(tanggal)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "tanggal_kertas" });
+    if (typeof m.persetujuan_id !== "string" || !UUID.test(m.persetujuan_id)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "persetujuan_id" });
+    if (typeof m.nota !== "object" || m.nota === null || Array.isArray(m.nota)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "nota" });
+    const toko = this.tokoDari(c.toko);
+    // [rev 3.9] (decision 232) never a number of the till's own pattern
+    if (new RegExp(`^${awalanNota(c.toko)}-[0-9]{6}-[0-9]+(-K[0-9]*)?$`, "i").test(nomor)) {
+      throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "nomor_kertas", sebab: "pola_mesin" });
+    }
+    if (tanggal > c.tanggal || tanggal < toko.mulaiJual) {
+      throw new Tolak("TANGGAL_KERTAS_TIDAK_VALID", { tanggal_kertas: tanggal, mulai_jual: toko.mulaiJual, hari_ini: c.tanggal });
+    }
+    // [rev 3.9] (decision 233) one paper number per store, over every nota of the store
+    const ada = this.nota.find((n) => n.toko_id === c.toko && n.nomor.trim().toLowerCase() === nomor.toLowerCase());
+    if (ada) throw new Tolak("NOMOR_KERTAS_SUDAH_ADA", { nomor_kertas: nomor, nota_id: ada.id });
+    return this.simpanNota(c, { ...(m.nota as M), versi: 1 }, per, null, { nomor, tanggal, persetujuanId: m.persetujuan_id });
+  }
+
+  private simpanNota(c: Ctx, m: M, per: (k: string, r?: unknown) => void, kor: KoreksiPalsu | null = null, kertas: KertasPalsu | null = null) {
     const toko = this.tokoDari(c.toko);
     if (c.tanggal < toko.mulaiJual) throw new Tolak("BELUM_MULAI_JUAL", { mulai_jual: toko.mulaiJual });
     const pel = this.pelanggan.find((p) => p.id === ((m.pelanggan_id as string | null) ?? PELANGGAN_UMUM_ID));
@@ -1294,7 +1344,8 @@ export class AdapterPalsu implements Adapter {
         if (lewat > 0) throw new Tolak("TEMPO_JATUH_TEMPO", { saldo_lewat: lewat });
         if (saldo + p0.jumlah > syarat.limit) throw new Tolak("TEMPO_LEWAT_LIMIT", { limit: syarat.limit, saldo, jumlah: p0.jumlah });
       }
-      const d = new Date(`${c.tanggal}T00:00:00Z`);
+      // a paper nota: the due date runs from the paper date; the overdue and limit checks above are as of today
+      const d = new Date(`${kertas?.tanggal ?? c.tanggal}T00:00:00Z`);
       d.setUTCDate(d.getUTCDate() + (syarat?.hari ?? 0));
       jatuhTempo = d.toISOString().slice(0, 10);
     }
@@ -1309,9 +1360,16 @@ export class AdapterPalsu implements Adapter {
     if (dn?.persetujuan_id) this.pakai(c, dn.persetujuan_id, "diskon", h.total, { ...baru, diskon });
     if (m.persetujuan_ongkir_id) this.pakai(c, String(m.persetujuan_ongkir_id), "ongkir", h.total, { ...baru, ongkir });
     if (m.persetujuan_tempo_id) this.pakai(c, String(m.persetujuan_tempo_id), "tempo_lewat", h.total, baru);
+    // [rev 3.9] (decision 228) the paper nota's own approval, bound to this entry (no nota_id, this key and customer, number, date)
+    if (kertas) {
+      this.pakai(c, kertas.persetujuanId, "nota_kertas", h.total,
+        { ...baru, nomor_kertas: kertas.nomor, tanggal_kertas: kertas.tanggal });
+    }
     // number
     let nomor: string;
-    if (kor) {
+    if (kertas) {
+      nomor = kertas.nomor;   // no counter number is used
+    } else if (kor) {
       // <old base>-K, then -K2, -K3 (a replacement of a replacement continues the chain)
       const dasar = kor.lama.nomor.replace(/-K[0-9]*$/, "");
       let i = 1;
@@ -1321,7 +1379,7 @@ export class AdapterPalsu implements Adapter {
       const kunciHit = `${c.toko}|${c.tanggal}`;
       const urut = (this.penghitung.get(kunciHit) ?? 0) + 1;
       this.penghitung.set(kunciHit, urut);
-      nomor = `${c.toko === CV ? "INV" : "TK2"}-${yymmdd}-${String(urut).padStart(3, "0")}`;
+      nomor = `${awalanNota(c.toko)}-${yymmdd}-${String(urut).padStart(3, "0")}`;
     }
     for (const b of baris) {
       b.br.stokMilli -= b.dasar / 1000n;
@@ -1346,8 +1404,9 @@ export class AdapterPalsu implements Adapter {
     if (sesi && p0) this.mutasi.push({ tokoId: c.toko, tempat: "laci", sesiId: sesi.id, jenis: "penjualan", jumlah: p0.jumlah, catatan: nomor, waktu: c.waktu, dibuatOleh: c.nama });
     if (p0?.metode === "transfer") this.mutasi.push({ tokoId: c.toko, tempat: "rekening", sesiId: null, jenis: "penjualan", jumlah: p0.jumlah, catatan: nomor, waktu: c.waktu, dibuatOleh: c.nama });
     const nota: NotaLengkap = {
-      id: idNota, nomor, tanggal: c.tanggal, waktu: c.waktu, toko_id: c.toko, asal: kor ? "pengganti" : "kasir", jenis_nota: m.jenis_nota as NotaLengkap["jenis_nota"],
-      kode_transaksi: pajak.pkp ? "04" : null, nomor_kertas: null, tanggal_dimasukkan: null, mengganti_nota_id: kor ? kor.lama.id : null, kasir_uid: c.uid, kasir_nama: c.nama,
+      id: idNota, nomor, tanggal: kertas?.tanggal ?? c.tanggal, waktu: c.waktu, toko_id: c.toko, asal: kertas ? "kertas" : kor ? "pengganti" : "kasir",
+      jenis_nota: m.jenis_nota as NotaLengkap["jenis_nota"],
+      kode_transaksi: pajak.pkp ? "04" : null, nomor_kertas: kertas?.nomor ?? null, tanggal_dimasukkan: kertas ? c.tanggal : null, mengganti_nota_id: kor ? kor.lama.id : null, kasir_uid: c.uid, kasir_nama: c.nama,
       toko: { nama_nota: toko.namaNota, alamat: "Jl. Contoh Raya No. 10, Kota Contoh", npwp: pajak.pkp ? "0000000000000000" : null, telepon: "0800-0000-000", rekening_bank: "Bank Contoh 000-000-0000 a.n. " + toko.nama, pkp: pajak.pkp },
       pelanggan_id: pel.id,
       pembeli: pel.id === PELANGGAN_UMUM_ID ? { nama: "Umum", alamat: null, jenis_identitas: null, nomor_identitas: null } : { nama: pel.nama, alamat: pel.alamat, jenis_identitas: pel.jenisIdentitas, nomor_identitas: pel.nomorIdentitas },

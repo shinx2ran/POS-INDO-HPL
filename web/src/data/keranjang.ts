@@ -172,6 +172,41 @@ export function muatanNota(k: Keranjang, h: Hitungan, opsi: { mintaCetak: boolea
   };
 }
 
+/** The paper nota being entered: its number and date as written on the paper (4.5 simpan_nota_kertas). */
+export interface IsianKertas {
+  nomor: string;
+  /** YYYY-MM-DD, empty until typed */
+  tanggal: string;
+}
+
+/**
+ * [rev 3.13] (decision 282) The simpan_nota_kertas payload of the cart: the paper's number (trimmed) and date, the
+ * approval, and the cart as a simpan_nota payload without versi. The till never asks to print it (minta_cetak false):
+ * the customer already holds the paper.
+ */
+export function muatanNotaKertas(k: Keranjang, h: Hitungan, perangkat: string | null, kertas: IsianKertas, persetujuanId: string) {
+  const { versi: _versi, ...nota } = muatanNota(k, h, { mintaCetak: false, perangkat });
+  return { versi: 1 as const, nomor_kertas: kertas.nomor.trim(), tanggal_kertas: kertas.tanggal, persetujuan_id: persetujuanId, nota };
+}
+
+/**
+ * The `rincian` of the nota_kertas approval (decision 228): the number, the paper date and the total the approver
+ * saw. The cart's save key and customer are added by the approval dialog, as for every cart approval.
+ */
+export const rincianNotaKertas = (h: Hitungan, kertas: IsianKertas): Record<string, unknown> => ({
+  total_tampil: h.total, nomor_kertas: kertas.nomor.trim(), tanggal_kertas: kertas.tanggal,
+});
+
+/**
+ * What a nota_kertas approval was given for: the cart's save key and customer, the paper's number and date (the
+ * database binds these and the total, decision 228) and the lines and method the approver saw. Any change gives a
+ * different text, so the approval is dropped and asked again.
+ */
+export const sidikNotaKertas = (k: Keranjang, h: Hitungan, kertas: IsianKertas): string => JSON.stringify([
+  k.kunci, k.pelanggan?.pelangganId ?? null, kertas.nomor.trim(), kertas.tanggal, h.total, k.metode,
+  k.baris.map((b) => [b.barangId, b.satuanJualId, b.qty, b.hargaManual?.harga ?? null]),
+]);
+
 /** A held cart (tahan_nota's keranjang) back into the screen's cart; prices are re-read from the copy. */
 export function dariMuatan(m: Record<string, unknown>, kunci: string, toko: string): Keranjang {
   const k = keranjangKosong(kunci);

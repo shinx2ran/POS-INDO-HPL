@@ -156,7 +156,7 @@ export function Riwayat() {
         <tbody>
           {daftar?.map((r) => (
             <tr key={r.notaId} className={`cursor-pointer border-b hover:bg-blue-50 ${r.status !== "aktif" ? "text-slate-400 line-through" : ""}`} onClick={() => setBuka(r.notaId)}>
-              <td className="font-mono">{r.nomor}</td><td>{waktuTampil(r.waktu)}</td><td>{r.pembeliNama}</td><td>{r.kasirNama}</td>
+              <td className="font-mono">{r.nomor}{r.asal === "kertas" ? <span className="ml-1 rounded bg-yellow-200 px-1 font-sans text-xs text-yellow-950" title="Nota kertas">kertas</span> : null}</td><td>{waktuTampil(r.waktu)}</td><td>{r.pembeliNama}</td><td>{r.kasirNama}</td>
               <td>{r.metode}{r.sisaTempo > 0 ? ` (sisa ${rupiah(r.sisaTempo)})` : ""}</td><td className="text-right">{rupiah(r.total)}</td><td className="text-xs">{STATUS[r.status]}</td>
             </tr>
           ))}

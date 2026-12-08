@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Jawaban } from "@pos/kontrak";
 import type { Persetujuan as P } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
-import { rupiah, waktuTampil } from "../data/waktu.ts";
+import { rupiah, tanggalTampil, waktuTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
 import { FormPin, JUDUL_JENIS } from "../komponen/Persetujuan.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
@@ -16,6 +16,10 @@ const PERAN_PENYETUJU = new Set(["kasir_senior", "pemilik"]);
 function RincianPembelian({ p }: { p: P }) {
   const r = (p.rincian ?? {}) as Record<string, unknown>;
   const pg = (r.pengganti ?? null) as Record<string, unknown> | null;
+  // [rev 3.13] a paper nota: the approver sees the number and the date written on the paper (decision 228 binds both)
+  if (p.jenisAksi === "nota_kertas" && typeof r.nomor_kertas === "string") {
+    return <div className="text-xs text-slate-600">Nomor nota kertas {r.nomor_kertas} · tanggal {tanggalTampil(String(r.tanggal_kertas ?? ""))}</div>;
+  }
   const nomor = (r.nomor_nota ?? r.nomor_tagihan ?? pg?.nomor_nota ?? null) as string | null;
   const baris = (r.baris ?? pg?.baris ?? null) as unknown[] | null;
   const alokasi = (r.alokasi ?? null) as unknown[] | null;
