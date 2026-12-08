@@ -3,8 +3,11 @@
 // Calls the deployed public function tautanHitung 21 times with a made-up code (each call a different, made-up
 // leftmost X-Forwarded-For entry) and reports whether the 21st call is refused SIBUK. SIBUK shows that the
 // throttle keyed every call on the same address, so the spoofed leftmost entries were ignored. Then, from
-// another network (a phone hotspot, say) within 15 minutes, `--satu` makes one call: it must NOT be SIBUK,
-// which shows the key is the client's address and not a proxy's or a load balancer's shared one.
+// another network (a phone hotspot, say), `--satu` makes one call, which should not be SIBUK (the key is the
+// client's address, not a proxy's or a load balancer's shared one). [rev 3.10] One such call proves nothing on
+// its own: the throttle is per instance and there may be 2, so the call may have reached the instance that
+// never saw the 21 calls. The pair is run within the same minute, 3 times; 12.3 #17 is settled only if all 3
+// pairs are ok.
 //
 //   node tools/uji-coba/tautan.mjs https://asia-southeast2-<project>.cloudfunctions.net/tautanHitung
 //   node tools/uji-coba/tautan.mjs <the same URL> --satu
@@ -66,7 +69,8 @@ export async function utama(argv, { fetchFn = fetch, tulis = (s) => process.stdo
   if (lain.includes("--satu")) {
     const h = await panggil(url, fetchFn, ipPalsu(0));
     if (h.kode === "TAUTAN_TIDAK_BERLAKU") {
-      tulis("OK: this network is not blocked, so the throttle key is the client's own address (12.3 #17 settled).");
+      tulis("INCONCLUSIVE: ok on this call; run the 21-call step and --satu within the same minute, 3 times; settled only if all 3 are ok"
+        + " (with 2 instances this call may have reached the one that never saw the 21 calls).");
       return 0;
     }
     tulis(`NOT OK: the call answered ${h.kode ?? `HTTP ${h.http}`}. If SIBUK, every client shares one key (a proxy's address).`);
@@ -76,7 +80,8 @@ export async function utama(argv, { fetchFn = fetch, tulis = (s) => process.stdo
   hasil.forEach((h, i) => tulis(`call ${String(i + 1).padStart(2)}: HTTP ${h.http} ${h.kode ?? "(no code)"}`));
   if (ok) {
     tulis("OK: the 21st call is SIBUK although every call sent another leftmost X-Forwarded-For entry: the spoofed entry is ignored.");
-    tulis("Next, within 15 minutes, from another network: node tools/uji-coba/tautan.mjs <the same URL> --satu");
+    tulis("Next, within the same minute, from another network: node tools/uji-coba/tautan.mjs <the same URL> --satu"
+      + " (do the pair 3 times; settled only if all 3 are ok).");
     return 0;
   }
   tulis("NOT OK: the 21st call is not SIBUK (or an earlier call was refused). Either the throttle keys on the spoofed entry,"

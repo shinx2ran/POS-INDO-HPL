@@ -494,6 +494,25 @@ describe("[rev 3.10] the throttle (decision 243), the client IP (decision 246) a
     expect((await tanganiTautan({ data: { metode: "buka", kode: t.kode, perangkat }, rawRequest: { ip: "198.51.100.80" } } as PermintaanTautan,
       portal, PEPPER, { pembatas, env: ENV })).jawaban.ok).toBe(true);
   }, 3000);
+  it("(decision 249) an IPv6 client is keyed by its /64: 20 failures over 20 addresses of one /64 block it; another /64 still answers", async () => {
+    const pembatas = new PembatasTautan();
+    for (let i = 1; i <= 20; i++) {
+      expect((await minta(salah(), { pembatas, ip: `2001:db8:aa:1::${i.toString(16)}` })).jawaban.kode).toBe("TAUTAN_TIDAK_BERLAKU");
+    }
+    await expect(minta(salah(), { pembatas, ip: "2001:db8:aa:1:ffff:1:2:3" })).rejects.toMatchObject({ message: "SIBUK" });
+    expect((await minta(salah(), { pembatas, ip: "2001:db8:aa:2::1" })).jawaban.kode).toBe("TAUTAN_TIDAK_BERLAKU");
+  });
+  it("(decision 249) the key: IPv6 normalised to its /64, IPv4-mapped as IPv4, IPv4 whole, anything else as sent", () => {
+    expect(ipKlien({ ip: "2001:DB8:0:1::5" })).toBe("2001:db8:0:1::/64");
+    expect(ipKlien({ ip: "2001:db8:0000:0001:0:0:0:9" })).toBe("2001:db8:0:1::/64");
+    expect(ipKlien({ ip: "2001:db8::1" })).toBe("2001:db8:0:0::/64");
+    expect(ipKlien({ ip: "::" })).toBe("0:0:0:0::/64");
+    expect(ipKlien({ headers: { "x-forwarded-for": "9.9.9.9, 2001:db8:5:6:7::8" } })).toBe("2001:db8:5:6::/64");
+    expect(ipKlien({ ip: "::ffff:198.51.100.9" })).toBe("198.51.100.9");
+    expect(ipKlien({ ip: "::FFFF:198.51.100.9" })).toBe(ipKlien({ ip: "198.51.100.9" }));
+    expect(ipKlien({ ip: "198.51.100.9" })).toBe("198.51.100.9");
+    for (const x of ["2001:db8::1::2", "2001:db8:zz::1", "1:2:3:4:5:6:7:8:9", "bukan-alamat", "::ffff:300.1.1.1"]) expect(ipKlien({ ip: x })).toBe(x);
+  });
   // last: it ends this file's count
   it("a link of an ended count is not found: no database row", async () => {
     const t = await tautanBaru();

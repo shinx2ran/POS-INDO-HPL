@@ -33,6 +33,7 @@ describe("tools/uji-coba/tautan.mjs", () => {
       assert.match(p.body.data.kode, /^[A-Za-z0-9_-]{43}$/);
     }
     assert.match(keluar.at(-2), /^OK: the 21st call is SIBUK/);
+    assert.match(keluar.at(-1), /within the same minute.*3 times; settled only if all 3 are ok/);
   });
   it("a function keyed on the spoofed leftmost entry never blocks: NOT OK, exit 1", async () => {
     const f = fungsiPalsu((xff) => xff);
@@ -40,8 +41,12 @@ describe("tools/uji-coba/tautan.mjs", () => {
     assert.equal(await utama([URL_UJI], { fetchFn: f.fetchFn, tulis: (s) => keluar.push(s) }), 1);
     assert.match(keluar.at(-1), /^NOT OK/);
   });
-  it("--satu: one call; not blocked → OK, SIBUK → NOT OK", async () => {
-    assert.equal(await utama([URL_UJI, "--satu"], { fetchFn: fungsiPalsu(() => "x").fetchFn, tulis: () => {} }), 0);
+  it("--satu: one call; not blocked → INCONCLUSIVE alone (the call may have reached the other instance), SIBUK → NOT OK", async () => {
+    const satu = [];
+    assert.equal(await utama([URL_UJI, "--satu"], { fetchFn: fungsiPalsu(() => "x").fetchFn, tulis: (s) => satu.push(s) }), 0);
+    assert.equal(satu.length, 1);
+    assert.match(satu[0], /^INCONCLUSIVE: ok on this call; run the 21-call step and --satu within the same minute, 3 times; settled only if all 3 are ok/);
+    assert.doesNotMatch(satu[0], /settled\)|^OK/);
     const diblok = async () => new Response(JSON.stringify({ error: { message: "SIBUK" } }), { status: 429 });
     const keluar = [];
     assert.equal(await utama([URL_UJI, "--satu"], { fetchFn: diblok, tulis: (s) => keluar.push(s) }), 1);

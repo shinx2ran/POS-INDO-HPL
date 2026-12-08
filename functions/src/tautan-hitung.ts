@@ -25,7 +25,8 @@
 // on timeout), so a call that never answers cannot hold its slots.
 // [rev 3.10] (decision 244) CariTautan finds only a live link (not withdrawn, not past kedaluwarsa_pada at the
 // function's clock, its count not ended); any other code is answered like an unknown one, with no database row.
-// [rev 3.10] (decision 246) The client IP is ipKlien's: never the leftmost X-Forwarded-For entry.
+// [rev 3.10] (decision 246) The client IP is ipKlien's: never the leftmost X-Forwarded-For entry; (decision 249)
+// an IPv6 client is keyed by its /64, so one /64 cannot fill the IP map with 10,000 keys.
 //
 // Builder decisions:
 //   * a body that fails the schema (invalid-argument) also counts as a non-ok answer for its IP;
@@ -158,7 +159,49 @@ export function ipKlien(raw: { ip?: string; headers?: Record<string, unknown> } 
   const h = raw?.headers?.["x-forwarded-for"];
   const teks = Array.isArray(h) ? h.filter((x) => typeof x === "string").join(",") : typeof h === "string" ? h : "";
   const bagian = teks.split(",").map((x) => x.trim()).filter((x) => x !== "");
-  return bagian.at(-1) ?? (raw?.ip || "?");
+  return kunciIp(bagian.at(-1) ?? (raw?.ip || "?"));
+}
+
+const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+const ipv4Sah = (a: string) => {
+  const m = IPV4.exec(a);
+  return m !== null && m.slice(1).every((x) => Number(x) <= 255);
+};
+
+/** [rev 3.10] (decision 249) The throttle key of an address. One IPv6 client usually holds a whole /64, so an
+ *  IPv6 address is keyed by its /64: '::' expanded, lower case, the first 4 hextets without leading zeros, as
+ *  "a:b:c:d::/64". The IPv4-mapped form (::ffff:1.2.3.4) is its IPv4 address; IPv4 is the whole address.
+ *  Anything malformed is keyed as sent. */
+export function kunciIp(alamat: string): string {
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(alamat);
+  if (mapped && ipv4Sah(mapped[1]!)) return mapped[1]!;
+  if (ipv4Sah(alamat) || !alamat.includes(":")) return alamat;
+  const potong = alamat.split("::");
+  if (potong.length > 2) return alamat;
+  const hextet = (bagian: string): number[] | null => {
+    if (bagian === "") return [];
+    const hasil: number[] = [];
+    const xs = bagian.split(":");
+    for (let i = 0; i < xs.length; i++) {
+      const x = xs[i]!;
+      if (i === xs.length - 1 && x.includes(".")) {     // an embedded IPv4 tail: two hextets
+        if (!ipv4Sah(x)) return null;
+        const o = x.split(".").map(Number);
+        hasil.push(o[0]! * 256 + o[1]!, o[2]! * 256 + o[3]!);
+      } else {
+        if (!/^[0-9a-fA-F]{1,4}$/.test(x)) return null;
+        hasil.push(parseInt(x, 16));
+      }
+    }
+    return hasil;
+  };
+  const kiri = hextet(potong[0]!);
+  const kanan = potong.length === 2 ? hextet(potong[1]!) : [];
+  if (!kiri || !kanan) return alamat;
+  const isi = kiri.length + kanan.length;
+  if (potong.length === 2 ? isi > 7 : isi !== 8) return alamat;
+  const penuh = [...kiri, ...Array<number>(8 - isi).fill(0), ...kanan];
+  return `${penuh.slice(0, 4).map((x) => x.toString(16)).join(":")}::/64`;
 }
 
 /** One key's state: failures and successes in the window, devices seen, blocked until, calls in flight. */

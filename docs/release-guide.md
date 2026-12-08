@@ -108,7 +108,7 @@ The release checks all of this in its first step ("prasyarat") and stops with a 
 6. A green tick means the practice copy is updated and passed its checks. The app is then at `https://indo-hpl-pos-latihan.web.app`.
 7. Once, after the first practice release (only when I ask you to; it needs no secret): in Cloud Shell, in the project folder, run
    `node tools/uji-coba/tautan.mjs https://asia-southeast2-indo-hpl-pos-latihan.cloudfunctions.net/tautanHitung`.
-   It should end with `OK`. Then, within 15 minutes and from another network (for example a phone hotspot), run the same line with ` --satu` at the end; it should also say `OK`. Send me both outputs. (This checks how the count-link function sees the caller's address, 12.3 #17.)
+   It should end with `OK`. Then, within the same minute and from another network (for example a phone hotspot), run the same line with ` --satu` at the end; it should say `INCONCLUSIVE: ok on this call`. Do this pair three times, 15 minutes apart (the block lasts 15 minutes). It is settled only if all three pairs are ok. Send me all the outputs. (This checks how the count-link function sees the caller's address, 12.3 #17.)
 
 ---
 
