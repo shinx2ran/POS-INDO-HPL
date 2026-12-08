@@ -592,3 +592,77 @@ query HasilHitungAwal($toko: UUID!, $opname: UUID!)
     qtyHitung waktuAcuan penghitung
   }
 }
+
+# ---------------------------------------------------------------------------------------------------------
+# Laporan stok (8.4, phase R1): the stock now and at past month ends (class laporan: every member on a store
+# whose laporan_pemilik_saja is off, the owner only where it is on), and their value twins (class pemilik).
+# Filters (8.4): kategori, supplier utama, di_bawah_minimum, ada_stok_minus, aktif. [Builder decision] Each filter
+# variable is optional: left out, its condition is dropped and every row of the store is read. The month reads take
+# a range of month ends ($dari..$sampai on akhirBulan), kategori and aktif. Paged by $batas (the screen asks 5000,
+# 8.2) and $lewati, in a stable order.
+
+# laporan. The stock now, per item, without cost or value.
+query LaporanStok($toko: UUID!, $kategori: String, $supplierUtama: UUID, $diBawahMinimum: Boolean, $adaStokMinus: Boolean,
+  $aktif: Boolean, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { laporanPemilikSaja } }
+  vLaporanStoks(where: { tokoId: { eq: $toko }, kategori: { eq: $kategori }, supplierUtamaId: { eq: $supplierUtama },
+      diBawahMinimum: { eq: $diBawahMinimum }, adaStokMinus: { eq: $adaStokMinus }, aktif: { eq: $aktif } },
+    orderBy: [{ kategori: ASC }, { kode: ASC }], limit: $batas, offset: $lewati) {
+    barangId kode nama kategori satuanDasar aktif stok stokMinimum diBawahMinimum qtyTerbuka adaStokMinus
+    supplierUtamaId supplierUtama supplierUtamaTertunda
+  }
+}
+
+# pemilik. The stock now with its value: ledger value, layers' value, the open part at its provisional cost, last cost.
+query LaporanStokNilai($toko: UUID!, $kategori: String, $supplierUtama: UUID, $diBawahMinimum: Boolean, $adaStokMinus: Boolean,
+  $aktif: Boolean, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vLaporanStokNilais(where: { tokoId: { eq: $toko }, kategori: { eq: $kategori }, supplierUtamaId: { eq: $supplierUtama },
+      diBawahMinimum: { eq: $diBawahMinimum }, adaStokMinus: { eq: $adaStokMinus }, aktif: { eq: $aktif } },
+    orderBy: [{ kategori: ASC }, { kode: ASC }], limit: $batas, offset: $lewati) {
+    barangId kode nama kategori satuanDasar aktif stok stokMinimum diBawahMinimum qtyTerbuka adaStokMinus
+    supplierUtamaId supplierUtama supplierUtamaTertunda nilaiStok nilaiLapisan nilaiTerbukaSementara biayaTerakhir
+  }
+}
+
+# laporan. The stock at each month end in the range, per item.
+query StokAkhirBulan($toko: UUID!, $dari: Date!, $sampai: Date!, $kategori: String, $aktif: Boolean, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { laporanPemilikSaja } }
+  vStokAkhirBulans(where: { tokoId: { eq: $toko }, akhirBulan: { ge: $dari, le: $sampai }, kategori: { eq: $kategori },
+      aktif: { eq: $aktif } },
+    orderBy: [{ kode: ASC }, { akhirBulan: ASC }], limit: $batas, offset: $lewati) {
+    barangId kode nama kategori satuanDasar aktif bulan akhirBulan stokAkhir
+  }
+}
+
+# pemilik. The stock and its ledger value at each month end in the range, per item.
+query StokAkhirBulanNilai($toko: UUID!, $dari: Date!, $sampai: Date!, $kategori: String, $aktif: Boolean, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vStokAkhirBulanNilais(where: { tokoId: { eq: $toko }, akhirBulan: { ge: $dari, le: $sampai }, kategori: { eq: $kategori },
+      aktif: { eq: $aktif } },
+    orderBy: [{ kode: ASC }, { akhirBulan: ASC }], limit: $batas, offset: $lewati) {
+    barangId kode nama kategori satuanDasar aktif bulan akhirBulan stokAkhir nilaiAkhir
+  }
+}
