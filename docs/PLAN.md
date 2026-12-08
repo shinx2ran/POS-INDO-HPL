@@ -42,3 +42,19 @@ Rules for every phase: whole rupiah as integers, no float; no view reads a mutab
 - **PDF:** the browser's print to PDF (`window.print()`, `@page { size: A4 }`, `thead { display:
   table-header-group }`), as the nota print already does. Revisit with jsPDF (lazy-loaded) only if reliable
   "page X of Y" on phones is required.
+
+## Added on 8 Dec 2026 (after the planned phases)
+
+| Addition | State | Where |
+|---|---|---|
+| Paper nota mode in the till (decision 282) | Built; reviewed on Opus in five rounds, every confirmed finding fixed with a test | `web/src/hal/Kasir.tsx`, `web/src/data/keranjang.ts`, `0400_aksi_nota.sql` (`simpan_nota_kertas`), `web/test/nota-kertas.test.tsx` |
+| Store brand and per-store nota message (decision 283) | Built; Opus review found no bug | `toko.merek_cetak` / `toko.pesan_nota`, snapshot on each nota, `packages/kontrak/src/cetak.ts`, `web/src/hal/PengaturanNota.tsx` |
+| Money-screen safety round (decision 281) | Signed off | `web/src/komponen/niat.ts` and the screens that use it |
+
+Open follow-ups:
+- Print the brand font on the real 80 mm printer during the Google trial (21 to 23 Dec).
+- The fake backend keys saved actions by store and key, the database by key alone: a same-key save in another
+  store cannot be tested against the fake.
+- Paper mode: the device's tier and discount checks use today's prices (the database decides at the paper date).
+- `_aksi_tarik_tautan_hitung` has no status check.
+- Live Claude call test for the chat count during the Google trial.
