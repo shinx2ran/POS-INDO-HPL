@@ -341,7 +341,7 @@ export interface OpsiTautan {
 /** [rev 3.10] (decision 249) A server operation raced against a timer: a call that never answers would hold its
  *  IP and link slots for the instance's life. On timeout the caller's finally releases them once; a late answer
  *  settles nothing (the race is over) and is dropped. */
-async function dalamTenggat<T>(janji: Promise<T>, ms: number): Promise<T> {
+export async function dalamTenggat<T>(janji: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const habis = new Promise<never>((_r, tolak) => {
     timer = setTimeout(() => tolak(new Error(`server operation over ${ms} ms`)), ms);

@@ -579,6 +579,21 @@ query TautanOpname($toko: UUID!, $opname: UUID!)
   }
 }
 
+# pemilik. [rev 3.13] (decision 280) The stock history of each item of one count's review since its base (the last
+# approved count's result, else the opening load): the movements by kind, the system stock and whether they add up.
+query RiwayatStokOpname($toko: UUID!, $opname: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vRiwayatStokOpnames(where: { tokoId: { eq: $toko }, stokOpnameId: { eq: $opname } }, orderBy: [{ barangId: ASC }], limit: 5000) {
+    barangId kode nama satuanDasar dasarJenis dasarStokOpnameId dasarJudul dasarWaktu dasarQty pembelian pembalikanPembelian
+    penjualan kembaliNota penyesuaian opname lain stokSistem cocok
+  }
+}
+
 # pemilik. [rev 3] An approved opening count, per item, for the opening-load Excel (4.9).
 query HasilHitungAwal($toko: UUID!, $opname: UUID!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {

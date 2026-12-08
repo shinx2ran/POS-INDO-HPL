@@ -12,6 +12,7 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.18.0",
     "@google-cloud/cloud-sql-connector": "1.13.1",
     "@pos/kontrak": "0.0.0",
     "firebase-admin": "14.5.1",

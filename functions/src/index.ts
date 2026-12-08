@@ -3,6 +3,7 @@
 import { onCall } from "firebase-functions/https";
 import { defineSecret } from "firebase-functions/params";
 import { tanganiAksiPos } from "./aksi-pos.ts";
+import { tanganiBacaBaris } from "./baca-baris-hitung.ts";
 import { ambilPool } from "./db.ts";
 import { bacaPepper, portalDataConnect, tanganiPin } from "./pin.ts";
 import { portalDataConnectBuatTautan, tanganiBuatTautan } from "./tautan-buat.ts";
@@ -36,3 +37,19 @@ export const tautanHitung = onCall({ region: "asia-southeast2", serviceAccount: 
 export const buatTautanHitung = onCall({ region: "asia-southeast2", serviceAccount: AKUN, timeoutSeconds: 30, maxInstances: 2,
   secrets: [PEPPER_TAUTAN], cors: true },
   (req) => tanganiBuatTautan(req, portalDataConnectBuatTautan(), bacaPepperTautan(PEPPER_TAUTAN.value())));
+
+// The count assistant (4.9, decisions 277 and 278): a public callable like tautanHitung (the link is the permission,
+// same options, the same pepper) that reads the lines the phone could not read, through Claude. The key is the
+// secret ANTHROPIC_API_KEY, set by the owner and read inside the handler; a secret that is missing or empty makes the
+// function answer ASISTEN_TIDAK_TERSEDIA without calling anything, so the page falls back to "belum terbaca".
+const ANTHROPIC_API_KEY = defineSecret("ANTHROPIC_API_KEY");
+const kunciAnthropic = (): string => {
+  try {
+    return ANTHROPIC_API_KEY.value();
+  } catch {
+    return "";
+  }
+};
+export const bacaBarisHitung = onCall({ region: "asia-southeast2", serviceAccount: AKUN, timeoutSeconds: 30, maxInstances: 2,
+  secrets: [PEPPER_TAUTAN, ANTHROPIC_API_KEY], cors: true },
+  (req) => tanganiBacaBaris(req, portalDataConnectTautan(), bacaPepperTautan(PEPPER_TAUTAN.value()), kunciAnthropic()));
