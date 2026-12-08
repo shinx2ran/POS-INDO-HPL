@@ -437,7 +437,9 @@ export function Kasir() {
     if (hsl.jenis === "periksa") return setPeriksa(true);
     const j = hsl.jawaban;
     if (j.ok && j.data) return selesai(j.data.nota, j.peringatan);
-    setPeriksa(false);   // a definite answer
+    // a definite answer ends the doubt, except "key already used": an earlier send of this key did land, so the
+    // way to its nota (Periksa nota ini) must stay
+    setPeriksa(j.kode === "KUNCI_SUDAH_DIPAKAI");
     setTolak(j);
     await sesudahTolak(j, anggotaCart.toko.id);
   };
@@ -507,6 +509,12 @@ export function Kasir() {
     }
     const j = hsl.jawaban;
     if (j.ok && j.data) return selesai(j.data.nota, j.peringatan);
+    if (j.kode === "KUNCI_SUDAH_DIPAKAI") {
+      // an earlier send of this key landed (other content or another caller): still in doubt, locked, Periksa finds the nota
+      setTolak(j);
+      if (!terkirimKertas) setTerkirimKertas({ m, id: persetujuanId, sidik, hargaLama: hargaKertas });
+      return setPeriksa(true);
+    }
     setTerkirimKertas(null);   // a definite answer: the lock, its banner and the prices frozen for it go
     setPeriksa(false);
     if (terkirimKertas) setHargaKertas(terkirimKertas.hargaLama);

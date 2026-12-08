@@ -1091,3 +1091,34 @@ describe("paper nota: locked from the start of the send (review 4)", () => {
     expect(screen.queryAllByTestId("harga-tanggal-kertas")).toHaveLength(0);   // the frozen prices went with the lock
   }, 60_000);
 });
+
+describe("paper nota: 'key already used' is not a way out of the lock (review 5)", () => {
+  it("KUNCI_SUDAH_DIPAKAI on the resend keeps the lock and the Periksa banner", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ jam: true });
+    const asli = a.aksiSekali.bind(a);
+    let putus = true;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === "simpan_nota_kertas") {
+        if (putus) throw new GalatTransport("Failed to fetch");
+        return { ok: false, kode: "KUNCI_SUDAH_DIPAKAI", pesan: "KUNCI_SUDAH_DIPAKAI", aksi: ak, kunci, ulangan: false, ref_galat: null, data: null, rincian: null, peringatan: [] } as never;
+      }
+      return asli(ak, toko, kunci, muatan);
+    });
+    pasang(a);
+    await lem(u);
+    await nyalakan(u);
+    await isiKertas(u, "PK-0955", "2026-12-03");
+    await simpanKertas(u);
+    await setujui(u);
+    await screen.findByText(/Hasil simpan belum diketahui/);
+    putus = false;
+    await simpanKertas(u);
+    await screen.findByText(PESAN_KODE.KUNCI_SUDAH_DIPAKAI!);
+    expect(screen.queryByText(/Hasil simpan belum diketahui/)).not.toBeNull();
+    expect(screen.queryByText(/Isi nota dikunci/)).not.toBeNull();
+    expect(dis(screen.getByRole("button", { name: "Batal nota kertas" }))).toBe(true);
+    expect(dis(screen.getByLabelText("Qty baris 1"))).toBe(true);
+    expect(screen.getByRole("button", { name: "Periksa nota ini" })).toBeTruthy();
+  }, 60_000);
+});

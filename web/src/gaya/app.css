@@ -15,9 +15,11 @@
   color: #000;
   background: #fff;
   padding: 2mm 0 6mm;
+  /* a long unbroken word (a web address in the store's message) wraps instead of running off the paper */
+  overflow-wrap: anywhere;
 }
 .kertas-nota .merek-cetak {
-  /* [rev 3.13] the store's brand (toko.merek_cetak): about 2.4 times the body size, one line */
+  /* [rev 3.13] the store's brand (toko.merek_cetak): about 2.4 times the body size; a long brand wraps to a second line (the settings preview shows it) */
   font-family: "Racing Sans One", ui-sans-serif, system-ui, sans-serif;
   font-size: 2.4em;
   line-height: 1.1;
