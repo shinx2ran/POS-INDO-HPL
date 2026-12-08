@@ -190,3 +190,348 @@ export interface BarisPiutang {
   dimuatPada: string | null;
   dimuatKemudian: boolean;
 }
+
+// ---------------------------------------------------------------------------------------------- R6b
+
+/** status_ppn_masukan, as the views write it (8.4, decisions 263, 268, 274). */
+export type StatusPpnMasukan = "dikreditkan" | "menunggu_faktur" | "dibebankan" | "biaya" | "tanpa_ppn" | "dibalik" | string;
+export const STATUS_PPN_MASUKAN = ["dikreditkan", "menunggu_faktur", "dibebankan", "biaya", "tanpa_ppn", "dibalik"] as const;
+
+export interface FilterPembelian {
+  /** the posting date (tanggal) */
+  dari: string;
+  sampai: string;
+  /** the document date (tanggal_nota) */
+  dokumenDari?: string | null;
+  dokumenSampai?: string | null;
+  supplier?: string | null;
+  fakturDiterima?: boolean;
+  status?: string | null;
+  statusPpn?: string | null;
+}
+
+export interface FilterPembelianBaris {
+  dari: string;
+  sampai: string;
+  dokumenDari?: string | null;
+  dokumenSampai?: string | null;
+  supplier?: string | null;
+  barang?: string | null;
+  fakturDiterima?: boolean;
+  status?: string | null;
+}
+
+export interface FilterOngkir extends FilterPembelianBaris {
+  statusPpn?: string | null;
+}
+
+export interface FilterKeputusanPpn {
+  dari: string;
+  sampai: string;
+}
+
+export interface FilterPpnMasukan {
+  /** tanggal_nota (tanggal_tagihan of a freight bill) */
+  dari: string;
+  sampai: string;
+  fakturDari?: string | null;
+  fakturSampai?: string | null;
+  statusPpn?: string | null;
+}
+
+export interface FilterPengeluaran {
+  dari: string;
+  sampai: string;
+  jenis?: string | null;
+  kategori?: string | null;
+}
+
+export interface FilterPengeluaranNilai extends FilterPengeluaran {
+  tempat?: string | null;
+}
+
+export interface FilterOpname {
+  /** the count's own date (tanggal) */
+  dari: string;
+  sampai: string;
+  status?: string | null;
+  jenis?: string | null;
+}
+
+export interface FilterOpnameBaris {
+  /** tanggal_disetujui */
+  dari: string;
+  sampai: string;
+  opname?: string | null;
+  barang?: string | null;
+  kategori?: string | null;
+  sumber?: string | null;
+  adaSelisih?: boolean;
+}
+
+/** The PPN state columns shared by the purchase and freight rows (decisions 263, 274). */
+export interface KeadaanPpn {
+  fakturDiterima: boolean;
+  nomorFaktur: string | null;
+  tanggalFaktur: string | null;
+  kreditEfektif: boolean;
+  statusPpnMasukan: StatusPpnMasukan;
+  keputusanPpn: string | null;
+  keputusanPpnJumlah: bigint | null;
+  keputusanPpnTanggal: string | null;
+  keputusanPpnAlasan: string | null;
+  bedaPkp: boolean;
+  umurHari: number | null;
+  perluKeputusan: boolean;
+}
+
+/** VLaporanPembelian: one row per purchase row (both jenis). */
+export interface BarisPembelian extends KeadaanPpn {
+  pembelianId: string;
+  jenis: "pembelian" | "pembalikan";
+  status: string;
+  supplierId: string;
+  supplierNama: string;
+  nomorNota: string;
+  tanggalNota: string;
+  tanggalTerima: string;
+  tanggal: string;
+  caraBayar: string;
+  jatuhTempo: string | null;
+  hargaJual: bigint;
+  dppNilaiLain: bigint;
+  ppn: bigint;
+  pembulatanPajak: bigint;
+  total: bigint;
+  dasarBiaya: bigint;
+  ongkir: bigint;
+  pembulatanNilai: bigint;
+  ppnDapatDikreditkan: boolean;
+  fakturDapatDikreditkan: boolean | null;
+  sisaUtang: bigint | null;
+  membalikPembelianId: string | null;
+  menggantiPembelianId: string | null;
+}
+
+/** VLaporanPembelianBaris: one row per purchase line. */
+export interface BarisPembelianBaris {
+  pembelianId: string;
+  barisPembelianId: string;
+  noBaris: number;
+  status: string;
+  supplierId: string;
+  supplierNama: string;
+  nomorNota: string;
+  tanggalNota: string;
+  tanggal: string;
+  fakturDiterima: boolean;
+  barangId: string;
+  kodeBarang: string;
+  namaBarang: string;
+  kategori: string | null;
+  satuan: string;
+  isi: string;
+  qty: string;
+  qtyDasar: string;
+  hargaSatuan: bigint;
+  jumlah: bigint;
+  hargaJual: bigint;
+  dppNilaiLain: bigint;
+  ppn: bigint;
+  pembulatan: bigint;
+  dasarBiaya: bigint;
+  biayaSatuan: bigint;
+  ongkirSatuan: bigint;
+  modal: bigint;
+  ongkir: bigint;
+  pembulatanNilai: bigint;
+  lapisanStokId: string | null;
+  qtySisa: string;
+}
+
+/** VLaporanOngkir: one row per freight bill row and line (a bill's totals: barisKe 1). */
+export interface BarisOngkir extends KeadaanPpn {
+  pembagianOngkirId: string;
+  jenis: string;
+  status: string;
+  supplierId: string;
+  supplierNama: string;
+  nomorTagihan: string;
+  tanggalTagihan: string;
+  tanggal: string;
+  caraBayar: string;
+  jatuhTempo: string | null;
+  jumlah: bigint;
+  ppnTertera: bigint;
+  ppnDikreditkan: boolean;
+  nilaiDibagi: bigint;
+  metode: string;
+  pembulatanNilai: bigint;
+  fakturDapatDikreditkan: boolean | null;
+  sisaUtang: bigint | null;
+  membalikPembagianId: string | null;
+  barisKe: number;
+  barisPembagianOngkirId: string | null;
+  barisPembelianId: string | null;
+  pembelianId: string | null;
+  nomorNota: string | null;
+  noBaris: number | null;
+  barangId: string | null;
+  kodeBarang: string | null;
+  namaBarang: string | null;
+  qtyDasar: string | null;
+  bobot: string | null;
+  bagian: bigint;
+  ongkirSatuan: bigint;
+  pembulatanNilaiBaris: bigint;
+  lapisanStokId: string | null;
+}
+
+/** VKeputusanPpn: the input-PPN decisions as cost rows (decision 264): biaya is + for dibebankan, - for dikreditkan. */
+export interface BarisKeputusanPpn {
+  keputusanId: string;
+  tanggal: string;
+  waktu: string;
+  jenis: string;
+  jenisDokumen: string;
+  dokumenId: string;
+  nomor: string;
+  supplierId: string;
+  supplierNama: string;
+  jumlah: bigint;
+  biaya: bigint;
+  alasan: string | null;
+  membalikKeputusanId: string | null;
+  dibuatOleh: string;
+}
+
+/** VPpnMasukan (class pajak): no cost, stock value or freight share. */
+export interface BarisPpnMasukan {
+  jenisDokumen: "pembelian" | "ongkir";
+  dokumenId: string;
+  supplierId: string;
+  supplierNama: string;
+  supplierNpwp: string | null;
+  nomorNota: string;
+  tanggalNota: string;
+  tanggal: string;
+  nomorFaktur: string | null;
+  tanggalFaktur: string | null;
+  dppFaktur: bigint | null;
+  ppnFaktur: bigint | null;
+  ppnDihitung: bigint | null;
+  fakturDiterima: boolean;
+  statusPpnMasukan: StatusPpnMasukan;
+  keputusanPpn: string | null;
+  keputusanPpnJumlah: bigint | null;
+  keputusanPpnTanggal: string | null;
+  keputusanPpnAlasan: string | null;
+  umurHari: number | null;
+  perluKeputusan: boolean;
+}
+
+/** PerluKeputusanPpn (pemilik): a purchase or freight bill the owner must decide, in one list. */
+export interface BarisPerluKeputusan {
+  jenisDokumen: "pembelian" | "ongkir";
+  dokumenId: string;
+  supplierNama: string;
+  nomor: string;
+  tanggalNota: string;
+  tanggal: string;
+  /** the purchase's ppn, or the freight bill's ppn_tertera */
+  ppn: bigint;
+  ppnDapatDikreditkan: boolean;
+  fakturDiterima: boolean;
+  nomorFaktur: string | null;
+  tanggalFaktur: string | null;
+  kreditEfektif: boolean;
+  statusPpnMasukan: StatusPpnMasukan;
+  bedaPkp: boolean;
+  umurHari: number | null;
+}
+
+/** VLaporanPengeluaran(Nilai): jumlah is the amount out (a reversed supplier payment is negative). supplierNama only in the owner's view. */
+export interface BarisPengeluaran {
+  mutasiUangId: string;
+  tanggal: string;
+  waktu: string;
+  tempat: string;
+  sesiKasId: string | null;
+  jenis: string;
+  jumlah: bigint;
+  catatan: string | null;
+  dibuatOleh: string;
+  persetujuanId: string | null;
+  returToqoo: boolean;
+  utangSupplierLama: boolean;
+  notaId: string | null;
+  nomorNota: string | null;
+  kategoriBiayaId: string | null;
+  kategoriBiaya: string | null;
+  supplierNama: string | null;
+}
+
+/** VLaporanOpname: one count. jumlahBarang and jumlahSelisih are null until approved. */
+export interface BarisOpname {
+  stokOpnameId: string;
+  judul: string;
+  jenis: string;
+  lengkap: boolean;
+  area: string | null;
+  catatan: string | null;
+  tanggal: string;
+  status: string;
+  dimulaiOleh: string;
+  dimulaiOlehNama: string;
+  dimulaiPada: string;
+  ditutupPada: string | null;
+  disetujuiOleh: string | null;
+  disetujuiOlehNama: string | null;
+  disetujuiPada: string | null;
+  tanggalDisetujui: string | null;
+  dibatalkanPada: string | null;
+  alasanDibatalkan: string | null;
+  jumlahBarang: number | null;
+  jumlahSelisih: number | null;
+}
+
+/** One entry of rincian_area (decision 275), as the approval wrote it. */
+export interface RincianArea {
+  area: string;
+  qty: string;
+  penghitung: string | null;
+  diterimaPada: string | null;
+}
+
+/** VLaporanOpnameBaris: one approved item (hasil_opname as written). */
+export interface BarisOpnameBaris {
+  stokOpnameId: string;
+  judul: string;
+  jenis: string;
+  tanggalDisetujui: string;
+  disetujuiPada: string;
+  hasilOpnameId: string;
+  barangId: string;
+  kode: string;
+  nama: string;
+  kategori: string | null;
+  satuanDasar: string;
+  sumber: string;
+  qtyHitung: string;
+  waktuAcuan: string | null;
+  qtySistem: string | null;
+  selisih: string | null;
+  adaSelisih: boolean | null;
+  penghitung: string | null;
+  area: string | null;
+  diterimaPada: string | null;
+  rincianArea: RincianArea[];
+}
+
+/** VLaporanOpnameNilai (owner only): the item's value and the count's totals, repeated on each row of the count. */
+export interface BarisOpnameNilai extends BarisOpnameBaris {
+  nilaiSelisih: bigint | null;
+  nilaiPlus: bigint | null;
+  nilaiMinus: bigint | null;
+  nilaiSelisihOpname: bigint | null;
+}

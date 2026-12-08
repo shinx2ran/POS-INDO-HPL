@@ -19,6 +19,25 @@ import type {
   FilterPiutang,
   FilterStok,
   FilterStokBulan,
+  BarisKeputusanPpn,
+  BarisOngkir,
+  BarisOpname,
+  BarisOpnameBaris,
+  BarisOpnameNilai,
+  BarisPembelian,
+  BarisPembelianBaris,
+  BarisPengeluaran,
+  BarisPerluKeputusan,
+  BarisPpnMasukan,
+  FilterKeputusanPpn,
+  FilterOngkir,
+  FilterOpname,
+  FilterOpnameBaris,
+  FilterPembelian,
+  FilterPembelianBaris,
+  FilterPengeluaran,
+  FilterPengeluaranNilai,
+  FilterPpnMasukan,
 } from "./jenis-laporan.ts";
 import type {
   AntrianCetak,
@@ -147,6 +166,21 @@ export interface Adapter {
   penjualanHarian(toko: string, f: FilterHarian, batas: number, lewati: number): Promise<BarisHarian[]>;
   penjualanMargin(toko: string, f: FilterMargin, batas: number, lewati: number): Promise<BarisMargin[]>;
   piutangUmur(toko: string, f: FilterPiutang, batas: number, lewati: number): Promise<BarisPiutang[]>;
+  // Reports, second half (8.4). Class pembelian (pemilik; kasir_senior while pembelianOlehSenior): the purchase reads.
+  // Class pajak (pemilik; konsultan while the store is not laporanPemilikSaja): ppnMasukan. Class laporan: the
+  // staff pengeluaran and opname reads. Owner only: perluKeputusanPpn, laporanPengeluaranNilai, laporanOpnameNilai.
+  laporanPembelian(toko: string, f: FilterPembelian, batas: number, lewati: number): Promise<BarisPembelian[]>;
+  laporanPembelianBaris(toko: string, f: FilterPembelianBaris, batas: number, lewati: number): Promise<BarisPembelianBaris[]>;
+  laporanOngkir(toko: string, f: FilterOngkir, batas: number, lewati: number): Promise<BarisOngkir[]>;
+  laporanKeputusanPpn(toko: string, f: FilterKeputusanPpn, batas: number, lewati: number): Promise<BarisKeputusanPpn[]>;
+  ppnMasukan(toko: string, f: FilterPpnMasukan, batas: number, lewati: number): Promise<BarisPpnMasukan[]>;
+  /** Purchases and freight bills together, at most 500 of each (the query has no paging). */
+  perluKeputusanPpn(toko: string): Promise<BarisPerluKeputusan[]>;
+  laporanPengeluaran(toko: string, f: FilterPengeluaran, batas: number, lewati: number): Promise<BarisPengeluaran[]>;
+  laporanPengeluaranNilai(toko: string, f: FilterPengeluaranNilai, batas: number, lewati: number): Promise<BarisPengeluaran[]>;
+  laporanOpname(toko: string, f: FilterOpname, batas: number, lewati: number): Promise<BarisOpname[]>;
+  laporanOpnameBaris(toko: string, f: FilterOpnameBaris, batas: number, lewati: number): Promise<BarisOpnameBaris[]>;
+  laporanOpnameNilai(toko: string, f: FilterOpnameBaris, batas: number, lewati: number): Promise<BarisOpnameNilai[]>;
   // Writes: one transport call, no retry (kirim.ts retries). Throws GalatTransport when the outcome is unknown.
   aksiSekali(aksi: string, toko: string, kunci: string, muatan: Record<string, unknown>): Promise<Jawaban>;
   /** The PIN function (pinPos): decides an approval request after checking the approver (7.4). */

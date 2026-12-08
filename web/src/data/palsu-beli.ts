@@ -489,7 +489,7 @@ export class PembelianPalsu {
   }
 
   /** _faktur_berlaku */
-  private fakturBerlaku(d: Dok): FakturPalsu | null {
+  fakturBerlaku(d: Dok): FakturPalsu | null {
     const fs = this.faktur.filter((f) => f.pembelianId === d.pembelian_id && f.ongkirId === d.pembagian_ongkir_id);
     if (fs.filter((f) => f.jenis === "diterima").length <= fs.filter((f) => f.jenis === "dibatalkan").length) return null;
     return fs.filter((f) => f.jenis === "diterima").sort((a, b) => b.urut - a.urut)[0] ?? null;
