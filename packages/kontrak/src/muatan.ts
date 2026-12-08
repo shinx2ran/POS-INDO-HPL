@@ -40,10 +40,33 @@ export const MuatanBukaSesiKas = z.object({
   versi: Versi, modal_awal: Uang.max(100_000_000), catatan: TeksNull(200).optional(),
 });
 
+/** [rev 3.13] Limits of the owner's printed texts (toko.merek_cetak, toko.pesan_nota; 0040_cek.sql). */
+export const MEREK_CETAK_MAKS = 30;
+export const PESAN_NOTA_MAKS = 300;
+export const PESAN_NOTA_BARIS = 5;
+/**
+ * [rev 3.13] A printed text as simpan_toko stores it (SQL _rapikan_teks_cetak): split at any line break,
+ * each line trimmed of spaces and tabs, empty lines dropped, joined by "\n"; null when nothing is left.
+ */
+export function rapikanTeksCetak(s: string): string | null {
+  const t = s.split(/\r\n|\r|\n/).map((b) => b.replace(/^[ \t]+|[ \t]+$/g, "")).filter((b) => b !== "").join("\n");
+  return t === "" ? null : t;
+}
+/** Characters as PostgreSQL char_length counts them (code points, not UTF-16 units). */
+export const panjangTeks = (s: string): number => [...s].length;
+/** A tidied printed text within maks characters (line feeds counted) and baris lines; null is always within. */
+export function teksCetakSah(s: string | null, maks: number, baris: number): boolean {
+  const t = s === null ? null : rapikanTeksCetak(s);
+  return t === null || (panjangTeks(t) <= maks && t.split("\n").length <= baris);
+}
+const TeksCetak = (maks: number, baris: number) =>
+  z.union([z.string().refine((s) => teksCetakSah(s, maks, baris)), z.null()]);
+
 export const MuatanSimpanToko = z.object({
   versi: Versi,
   nama: Teks(100), nama_nota: Teks(100), npwp: z.union([z.string().regex(/^[0-9]{16}$/), z.null()]),
   alamat: TeksNull(250), telepon: TeksNull(40), rekening_bank: TeksNull(200),
+  merek_cetak: TeksCetak(MEREK_CETAK_MAKS, 1), pesan_nota: TeksCetak(PESAN_NOTA_MAKS, PESAN_NOTA_BARIS),
   awalan_nota: z.string().regex(/^[A-Z0-9]{2,5}$/), mulai_jual: Tanggal,
   modal_awal_default: Uang.max(100_000_000), batas_persetujuan_senior: Uang, batas_kas_keluar_bebas: Uang,
   batas_diskon_bebas: Uang, batas_diskon_bebas_persen: z.number().int().min(0).max(100),

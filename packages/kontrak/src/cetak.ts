@@ -77,6 +77,9 @@ export interface NotaBaca {
   tokoNpwp: string | null;
   tokoTelepon: string | null;
   tokoRekeningBank: string | null;
+  /** [rev 3.13] snapshot of the store's brand and nota message (absent in a read made before them: none) */
+  tokoMerek?: string | null;
+  tokoPesanNota?: string | null;
   pembeliNama: string;
   pembeliAlamat: string | null;
   pembeliJenisIdentitas: string | null;
@@ -129,7 +132,7 @@ export function notaDariBaris(r: NotaBaca): NotaLengkap {
     tanggal_dimasukkan: r.tanggalDimasukkan, mengganti_nota_id: idNull(r.menggantiNotaId),
     kasir_uid: r.kasirUid, kasir_nama: r.kasirNama,
     toko: { nama_nota: r.tokoNamaNota, alamat: r.tokoAlamat, npwp: r.tokoNpwp, telepon: r.tokoTelepon,
-      rekening_bank: r.tokoRekeningBank, pkp: r.pkp },
+      rekening_bank: r.tokoRekeningBank, pkp: r.pkp, merek: r.tokoMerek ?? null, pesan_nota: r.tokoPesanNota ?? null },
     pelanggan_id: id(r.pelangganId),
     pembeli: { nama: r.pembeliNama, alamat: r.pembeliAlamat, jenis_identitas: r.pembeliJenisIdentitas,
       nomor_identitas: r.pembeliNomorIdentitas },
@@ -184,6 +187,8 @@ export interface PasanganCetak {
   nilai: string;
 }
 export interface NotaCetak {
+  /** [rev 3.13] the store's brand, printed large above kepala in the brand font; null = none */
+  merek: string | null;
   kepala: string[];
   judul: string;
   info: PasanganCetak[];
@@ -206,6 +211,9 @@ const METODE: Record<string, string> = { tunai: "Tunai", transfer: "Transfer", t
  * an item line: the item lines then add up to the printed Subtotal (review of the cashier core). The title
  * says NOTA PENGGANTI on a Koreksi replacement and (FAKTUR PAJAK) on a faktur nota; a faktur nota of a PKP
  * store says the faktur follows from Coretax.
+ * [rev 3.13] The store's brand (merek, from the snapshot) is its own field above kepala, so the renderer can
+ * style it; the store's nota message (pesan_nota) is printed line by line in kaki, after the other footer
+ * lines and before "Terima kasih".
  */
 export function notaUntukCetak(n: NotaLengkap): NotaCetak {
   const kepala = [n.toko.nama_nota];
@@ -260,13 +268,16 @@ export function notaUntukCetak(n: NotaLengkap): NotaCetak {
   if (n.toko.rekening_bank && n.pembayaran.some((p) => p.metode === "transfer" || p.metode === "tempo")) {
     kaki.push(`Transfer ke ${n.toko.rekening_bank}`);
   }
+  if (n.toko.pesan_nota) kaki.push(...n.toko.pesan_nota.split("\n"));
   kaki.push("Terima kasih");
 
   const judul = `${n.mengganti_nota_id ? "NOTA PENGGANTI" : "NOTA"}${n.jenis_nota === "faktur_pajak" ? " (FAKTUR PAJAK)" : ""}`;
-  return { kepala, judul, info, pembeli, baris, ringkasan, pajak, pembayaran, kaki };
+  return { merek: n.toko.merek ?? null, kepala, judul, info, pembeli, baris, ringkasan, pajak, pembayaran, kaki };
 }
 
 export interface KwitansiCetak {
+  /** [rev 3.13] the store's brand, printed large above kepala; null = none */
+  merek: string | null;
   kepala: string[];
   judul: string;
   info: PasanganCetak[];
@@ -296,7 +307,7 @@ export function kwitansiUntukCetak(k: Kwitansi): KwitansiCetak {
   }
   if (k.referensi) rincian.push({ label: "Ref.", nilai: k.referensi });
   rincian.push({ label: "Sisa", nilai: rupiah(k.sisa_sesudah) });
-  return { kepala, judul: "KWITANSI", info, rincian, kaki: [k.sisa_sesudah === 0 ? "LUNAS" : "Terima kasih"] };
+  return { merek: k.toko.merek ?? null, kepala, judul: "KWITANSI", info, rincian, kaki: [k.sisa_sesudah === 0 ? "LUNAS" : "Terima kasih"] };
 }
 
 // ---- [rev 3.7] A kwitansi from a payment read (the print list), the same Kwitansi as the answer's.
@@ -327,13 +338,15 @@ export interface PembayaranKwitansiBaca {
   nota?: {
     nomor: string; tanggal: string; jatuhTempo: string | null; pelangganId: string; pembeliNama: string;
     tokoNamaNota: string; tokoAlamat: string | null; tokoNpwp: string | null; tokoTelepon: string | null; tokoRekeningBank: string | null;
+    tokoMerek?: string | null;
     pembayarans_on_nota: PelunasanBaca[];
   } | null;
   piutangAwal?: {
     nomorAsal: string; tanggalAsal: string; jatuhTempo: string; jumlah: Int64; pelangganId: string; pelanggan?: { nama: string } | null;
     pembayarans_on_piutangAwal: PelunasanBaca[];
   } | null;
-  toko?: { id?: string; namaNota: string; alamat: string | null; npwp: string | null; telepon: string | null; rekeningBank: string | null } | null;
+  toko?: { id?: string; namaNota: string; alamat: string | null; npwp: string | null; telepon: string | null; rekeningBank: string | null;
+    merekCetak?: string | null } | null;
   [lain: string]: unknown;
 }
 
@@ -375,8 +388,10 @@ export function kwitansiDariBaca(p: PembayaranKwitansiBaca): Kwitansi {
     nomor: n ? n.nomor : a!.nomorAsal, tanggal_dokumen: n ? n.tanggal : a!.tanggalAsal, jatuh_tempo: n ? n.jatuhTempo : a!.jatuhTempo,
     pelanggan_id: id(n ? n.pelangganId : a!.pelangganId), pembeli_nama: n ? n.pembeliNama : (a!.pelanggan?.nama ?? ""),
     toko: n
-      ? { nama_nota: n.tokoNamaNota, alamat: n.tokoAlamat, npwp: n.tokoNpwp, telepon: n.tokoTelepon, rekening_bank: n.tokoRekeningBank }
-      : { nama_nota: t?.namaNota ?? "", alamat: t?.alamat ?? null, npwp: t?.npwp ?? null, telepon: t?.telepon ?? null, rekening_bank: t?.rekeningBank ?? null },
+      ? { nama_nota: n.tokoNamaNota, alamat: n.tokoAlamat, npwp: n.tokoNpwp, telepon: n.tokoTelepon, rekening_bank: n.tokoRekeningBank,
+          merek: n.tokoMerek ?? null }
+      : { nama_nota: t?.namaNota ?? "", alamat: t?.alamat ?? null, npwp: t?.npwp ?? null, telepon: t?.telepon ?? null, rekening_bank: t?.rekeningBank ?? null,
+          merek: t?.merekCetak ?? null },
     tagihan, sisa_sebelum: tagihan - dibayarSebelum, sisa_sesudah: tagihan - dibayarSebelum - jumlah,
   };
 }

@@ -22,6 +22,9 @@ export interface Toko {
   ongkirCepat: number;
   /** [rev 3.8] 4.6 Roles: a kasir_senior may enter purchases (with the owner's approval) while this is on */
   pembelianOlehSenior: boolean;
+  /** [rev 3.13] the brand printed large above the store name, and the nota's own message (null = none; set by pemilik) */
+  merekCetak: string | null;
+  pesanNota: string | null;
   aktif: boolean;
 }
 
@@ -141,7 +144,9 @@ export interface NotaLengkap {
   mengganti_nota_id: string | null;
   kasir_uid: string;
   kasir_nama: string;
-  toko: { nama_nota: string; alamat: string | null; npwp: string | null; telepon: string | null; rekening_bank: string | null; pkp: boolean };
+  /** [rev 3.13] merek and pesan_nota: the store's brand and nota message as saved with the nota (null = none) */
+  toko: { nama_nota: string; alamat: string | null; npwp: string | null; telepon: string | null; rekening_bank: string | null; pkp: boolean;
+    merek: string | null; pesan_nota: string | null };
   pelanggan_id: string;
   pembeli: { nama: string; alamat: string | null; jenis_identitas: string | null; nomor_identitas: string | null };
   tingkat_harga: string | null;

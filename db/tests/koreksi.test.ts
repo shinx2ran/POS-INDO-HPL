@@ -476,3 +476,17 @@ describe("sales below zero (4.7): reversal of an open movement and settlement", 
     expect(await hpp(j.data.nota_baru.id) + await hpp(y.id) + await hpp(x.id)).toBe(5 * 1500);
   });
 });
+
+describe("[rev 3.13] the replacement keeps the store's brand and message of the Koreksi's moment", () => {
+  it("the old nota keeps its own; the replacement takes the store's values when it is saved", async () => {
+    await aksiOk(k, PEMILIK, CV, "simpan_toko", { versi: 1, merek_cetak: "Contoh HPL", pesan_nota: "Pesan lama" }, o1);
+    const lama = await jual({ baris: [trip("1")] });
+    expect(lama.toko).toMatchObject({ merek: "Contoh HPL", pesan_nota: "Pesan lama" });
+    await aksiOk(k, PEMILIK, CV, "simpan_toko", { versi: 1, merek_cetak: null, pesan_nota: "Pesan baru\nBaris dua" }, o1);
+    const j = await koreksi(lama.id, { baris: [trip("1"), kabel("1")] }, { metode: "tunai", uang_diterima: 100000 });
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    expect(j.data.nota_baru.toko).toMatchObject({ merek: null, pesan_nota: "Pesan baru\nBaris dua" });
+    expect((await k.query("SELECT _nota_json($1) AS j", [lama.id])).rows[0].j.toko).toMatchObject({ merek: "Contoh HPL", pesan_nota: "Pesan lama" });
+    await aksiOk(k, PEMILIK, CV, "simpan_toko", { versi: 1, merek_cetak: null, pesan_nota: null }, o1);
+  });
+});

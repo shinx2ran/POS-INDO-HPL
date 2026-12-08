@@ -212,9 +212,9 @@ async function isiKertas(u: U, nomor: string, tanggal: string) {
 }
 const simpanKertas = (u: U) => u.click(screen.getByRole("button", { name: /Simpan nota kertas/ }));
 /** The approval dialog: the reason, the request, an approver's PIN at the till. */
-async function setujui(u: U, uid = "uid-senior-1", pin = "111111", tahan = false) {
+async function setujui(u: U, uid = "uid-senior-1", pin = "111111", tahan = false, jenis = /Nota kertas/) {
   const d = await screen.findByRole("dialog", { name: "Persetujuan" });
-  expect(within(d).getByText(/Perlu persetujuan: Nota kertas/)).toBeTruthy();
+  expect(within(d).getByText(new RegExp(`Perlu persetujuan: ${jenis.source}`))).toBeTruthy();
   await u.type(within(d).getByLabelText("Alasan"), "aplikasi mati");
   await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
   const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
@@ -578,7 +578,6 @@ describe("the paper mode of the till", () => {
   });
 
   it.each([
-    ["the quantity", async (u: U) => { await ubahQty(u, "2"); }, 120_000],
     ["the paper date", async () => { fireEvent.change(tanggalKertas(), { target: { value: "2026-12-04" } }); }, 60_000],
     ["the customer", async (u: U) => { await pilihPelanggan(u, "Andi", /Pak Andi Tukang/); }, 50_000],
     ["the mode (Batal nota kertas)", async (u: U) => { await u.click(screen.getByRole("button", { name: "Batal nota kertas" })); }, 60_000],
@@ -651,7 +650,7 @@ describe("the paper mode of the till", () => {
     putus = false;
     await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
     await screen.findByText("Nota belum tersimpan. Tekan Simpan lagi (kunci yang sama).");
-    expect(dis(nomorKertas())).toBe(false);
+    expect(dis(nomorKertas())).toBe(true);     // the entry is still in doubt
     // [rev 3.13 review] the key may still land late: the mode cannot be turned off, nor the cart emptied, until it is settled
     expect(dis(tombolKertas())).toBe(true);
     expect(dis(screen.getByRole("button", { name: "Batal nota kertas" }))).toBe(true);
@@ -662,6 +661,130 @@ describe("the paper mode of the till", () => {
     expect(kunciUnik(a, "simpan_nota_kertas")).toBe(1);
     expect(new Set(log(a, "simpan_nota_kertas").map((l) => l.muatan.persetujuan_id)).size).toBe(1);
     expect((await a.riwayat(CV, "2026-12-01", HARI_INI, 50, 0)).filter((r) => r.asal === "kertas")).toHaveLength(1);
+  });
+
+  it("the paper-date prices are per sales unit: a quantity change, a second item, the same item again and a manual price keep them", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    a.ubahHarga("LEM-0001", 60_000, new Date("2026-12-05T05:00:00Z"));   // 52,000 until 5 Dec, then 60,000
+    const prompt = vi.spyOn(window, "prompt").mockReturnValue("45000");
+    pasang(a);
+    await lem(u);
+    await nyalakan(u);
+    await isiKertas(u, "PK-72", "2026-12-03");
+    await simpanKertas(u);
+    await setujui(u);
+    await screen.findByText(/Harga disesuaikan/);
+    await waitFor(() => expect(total()).toBe(52_000));
+    // a quantity change keeps the paper-date price of the unit (it was asked as 60,000 a unit today)
+    await ubahQty(u, "3");
+    await waitFor(() => expect(total()).toBe(156_000));
+    expect(screen.getByTestId("harga-tanggal-kertas")).toBeTruthy();
+    // another item has no entry: the catalog's price, no note on it
+    await tambah(u, "HPL-0001", /HPL Putih/);
+    await waitFor(() => expect(total()).toBe(156_000 + 185_000));
+    expect(screen.getAllByTestId("harga-tanggal-kertas")).toHaveLength(1);
+    // the same item again joins its line
+    await lem(u);
+    await waitFor(() => expect(total()).toBe(208_000 + 185_000));       // 4 x 52,000 + 185,000
+    expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(2);
+    // a manual price on a line is its own; a new line of the unit (the manual line does not take it) is at the paper date's price
+    await u.click(within(screen.getAllByTestId("baris-keranjang")[0]!).getByTitle("Harga manual (perlu persetujuan)"));
+    expect(prompt).toHaveBeenCalled();
+    await waitFor(() => expect(total()).toBe(4 * 45_000 + 185_000));
+    await lem(u);
+    await waitFor(() => expect(total()).toBe(4 * 45_000 + 185_000 + 52_000));
+    expect(screen.getAllByTestId("harga-tanggal-kertas")).toHaveLength(1);   // the new line only
+    expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(3);
+  });
+
+  it("the paper-date price survives a quantity change all the way to the save: the approval is asked at the total the cart shows, saved with no second refusal", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    a.ubahHarga("LEM-0001", 60_000, new Date("2026-12-05T05:00:00Z"));
+    pasang(a);
+    await lem(u);
+    await nyalakan(u);
+    await isiKertas(u, "PK-73", "2026-12-03");
+    await simpanKertas(u);
+    await setujui(u);
+    await screen.findByText(/Harga disesuaikan/);
+    await ubahQty(u, "3");
+    await tambah(u, "HPL-0001", /HPL Putih/);
+    await waitFor(() => expect(total()).toBe(341_000));
+    await simpanKertas(u);
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    expect(d.textContent).toContain("total Rp 341.000");
+    await setujui(u);
+    await sudahTersimpan("PK-73");
+    expect(log(a, "minta_persetujuan").map((m) => (m.muatan.rincian as M).total_tampil)).toEqual([60_000, 341_000]);
+    expect(log(a, "simpan_nota_kertas").map((l) => (l.muatan.nota as M).total_tampil)).toEqual([60_000, 341_000]);
+    expect((await a.notaByKunci(CV, log(a, "simpan_nota_kertas")[0]!.kunci))[0]).toMatchObject({ total: 341_000, asal: "kertas" });
+  });
+
+  it("prices adopted at a higher total than a cart approval was given for: that approval is asked again once, then the paper one; no endless loop", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    a.ubahHarga("LEM-0001", 40_000, new Date("2026-12-05T05:00:00Z"));   // 52,000 until 5 Dec, 40,000 today
+    pasang(a);
+    await lem(u);
+    await waitFor(() => expect(total()).toBe(40_000));
+    await u.type(screen.getByLabelText("Diskon nota"), "6000");                       // 15% of 40,000: needs the approval
+    await waitFor(() => expect(total()).toBe(34_000));
+    await u.click(await screen.findByRole("button", { name: "Diskon: perlu persetujuan" }));
+    await setujui(u, "uid-senior-1", "111111", false, /Diskon nota/);
+    await screen.findByText("Diskon disetujui");
+    await nyalakan(u);
+    await isiKertas(u, "PK-90", "2026-12-03");
+    await simpanKertas(u);
+    await setujui(u);                                                               // paper approval #1 at 34,000
+    // the database prices the paper date at 52,000: 52,000 - 6,000 = 46,000 > 34,000. The discount approval is for less.
+    await screen.findByText(/Persetujuan yang diberikan untuk total yang lebih rendah perlu diminta lagi/);
+    await waitFor(() => expect(total()).toBe(46_000));
+    expect(screen.queryByText("Diskon disetujui")).toBeNull();
+    expect(dis(screen.getByRole("button", { name: /Simpan nota kertas/ }))).toBe(true);        // the discount first
+    await u.click(screen.getByRole("button", { name: "Diskon: perlu persetujuan" }));          // 6,000 of 52,000 is still above the limit
+    await setujui(u, "uid-senior-1", "111111", false, /Diskon nota/);                           // discount approval #2 at 46,000
+    await screen.findByText("Diskon disetujui");
+    await simpanKertas(u);
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    expect(d.textContent).toContain("total Rp 46.000");
+    await setujui(u);                                                               // paper approval #2 at 46,000
+    await sudahTersimpan("PK-90");
+    expect(log(a, "minta_persetujuan").map((m) => [m.muatan.jenis_aksi, (m.muatan.rincian as M).total_tampil])).toEqual([
+      ["diskon", 34_000], ["nota_kertas", 34_000], ["diskon", 46_000], ["nota_kertas", 46_000]]);
+    const kirim = log(a, "simpan_nota_kertas");
+    expect(kirim.map((l) => (l.muatan.nota as M).total_tampil)).toEqual([34_000, 46_000]);
+    expect(kunciUnik(a, "simpan_nota_kertas")).toBe(1);
+    expect((await a.notaByKunci(CV, kirim[0]!.kunci))[0]).toMatchObject({ asal: "kertas", total: 46_000, diskon: 6_000 });
+  });
+
+  it("a refusal about a cart approval names that approval, drops it (not the paper one) and the paper approval is reused", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    pasang(a);
+    await lem(u);
+    await u.type(screen.getByLabelText("Diskon nota"), "12000");                      // 23% of 52,000: needs the approval (still 11.5% at two units)
+    await u.click(await screen.findByRole("button", { name: "Diskon: perlu persetujuan" }));
+    await setujui(u, "uid-senior-1", "111111", false, /Diskon nota/);                   // approved at 40,000
+    await screen.findByText("Diskon disetujui");
+    await nyalakan(u);
+    await isiKertas(u, "PK-91", HARI_INI);
+    await ubahQty(u, "2");                          // 92,000: more than the discount's approval saw (40,000); the screen does not notice
+    await waitFor(() => expect(total()).toBe(92_000));
+    await simpanKertas(u);
+    await setujui(u);                               // paper approval at 92,000
+    const alarm = await screen.findByRole("alert");
+    expect(alarm.textContent).toContain("PERSETUJUAN_TIDAK_COCOK");
+    expect(alarm.textContent).toContain("Persetujuan diskon tidak berlaku lagi untuk total ini");
+    expect(alarm.textContent).not.toContain("nota kertas tidak berlaku");
+    expect(screen.getByTestId("kertas-disetujui")).toBeTruthy();                       // the paper approval still holds
+    await u.click(screen.getByRole("button", { name: "Diskon: perlu persetujuan" }));
+    await setujui(u, "uid-senior-1", "111111", false, /Diskon nota/);
+    await simpanKertas(u);                          // no second paper dialog
+    await sudahTersimpan("PK-91");
+    expect(log(a, "minta_persetujuan").map((m) => m.muatan.jenis_aksi)).toEqual(["diskon", "nota_kertas", "diskon"]);
+    expect(kunciUnik(a, "simpan_nota_kertas")).toBe(1);
   });
 
   it("a definite refusal of the resend settles the unknown outcome: the mode can be turned off again", async () => {
@@ -684,9 +807,20 @@ describe("the paper mode of the till", () => {
     await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
     await screen.findByText("Nota belum tersimpan. Tekan Simpan lagi (kunci yang sama).");
     expect(dis(screen.getByRole("button", { name: "Batal nota kertas" }))).toBe(true);
+    // the entry is in doubt: no line removed, no quantity changed, nothing added, no other customer, no number or date edit
+    const dikunci = () => [screen.getByRole("button", { name: "Hapus baris 1" }), screen.getByLabelText("Qty baris 1"), screen.getByLabelText("Satuan baris 1"),
+      screen.getByRole("textbox", { name: "Cari barang" }), screen.getByRole("button", { name: "Ganti" }), screen.getByLabelText("Diskon nota"),
+      screen.getByRole("button", { name: "Transfer" }), nomorKertas(), tanggalKertas()];
+    expect(dikunci().map(dis)).toEqual(dikunci().map(() => true));
+    expect(screen.getByText(/Isi nota dikunci/)).toBeTruthy();
+    expect(dis(screen.getByRole("button", { name: /Simpan nota kertas/ }))).toBe(false);   // Simpan lagi stays possible
     await simpanKertas(u);                         // the drawer is not open: a definite refusal
     expect((await screen.findByRole("alert")).textContent).toContain(PESAN_KODE.SESI_KAS_BELUM_DIBUKA);
-    expect(dis(screen.getByRole("button", { name: "Batal nota kertas" }))).toBe(false);
+    // a definite answer reopens everything
+    expect(dikunci().map(dis)).toEqual(dikunci().map(() => false));
+    expect(screen.queryByText(/Isi nota dikunci/)).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Hapus baris 1" }));
+    expect(screen.getByText("Keranjang kosong")).toBeTruthy();
     await u.click(screen.getByRole("button", { name: "Batal nota kertas" }));
     expect(screen.queryByRole("region", { name: "Mode nota kertas" })).toBeNull();
   });

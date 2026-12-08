@@ -23,7 +23,8 @@ export function notaDariBaca(r: R): NotaLengkap {
     tingkatHarga: isi("tingkatHarga", null), jatuhTempo: isi("jatuhTempo", null), komisiPenerimaId: isi("komisiPenerimaId", null),
     komisiJumlah: isi("komisiJumlah", null), menggantiNotaId: isi("menggantiNotaId", null), pkp: r.pkp === true,
     tokoAlamat: isi("tokoAlamat", null), tokoNpwp: isi("tokoNpwp", null), tokoTelepon: isi("tokoTelepon", null),
-    tokoRekeningBank: isi("tokoRekeningBank", null), pembeliAlamat: isi("pembeliAlamat", null),
+    tokoRekeningBank: isi("tokoRekeningBank", null), tokoMerek: isi("tokoMerek", null), tokoPesanNota: isi("tokoPesanNota", null),
+    pembeliAlamat: isi("pembeliAlamat", null),
     pembeliJenisIdentitas: isi("pembeliJenisIdentitas", null), pembeliNomorIdentitas: isi("pembeliNomorIdentitas", null),
     barisNotas_on_nota: ((r.barisNotas_on_nota as R[] | undefined) ?? []).map((b) => ({
       barangId: null, satuanJualId: null, tingkatDipakai: null, kodeBarang: null, satuan: null, isi: null, ...b,

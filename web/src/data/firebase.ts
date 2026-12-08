@@ -289,7 +289,9 @@ export class AdapterFirebase implements Adapter {
             salinanCetak: n(t.salinanCetak), kunciLayarMenit: n(t.kunciLayarMenit), stokMinus: t.stokMinus === "blokir" ? "blokir" : "peringatan",
             transferAktif: t.transferAktif === true, tempoAktif: t.tempoAktif === true, laporanPemilikSaja: t.laporanPemilikSaja === true,
             batasDiskonBebas: n(t.batasDiskonBebas), batasDiskonBebasPersen: n(t.batasDiskonBebasPersen), batasOngkirBebas: n(t.batasOngkirBebas),
-            ongkirCepat: n(t.ongkirCepat), pembelianOlehSenior: t.pembelianOlehSenior === true, aktif: t.aktif === true,
+            ongkirCepat: n(t.ongkirCepat), pembelianOlehSenior: t.pembelianOlehSenior === true,
+            merekCetak: typeof t.merekCetak === "string" ? t.merekCetak : null, pesanNota: typeof t.pesanNota === "string" ? t.pesanNota : null,
+            aktif: t.aktif === true,
           },
         };
       }),

@@ -595,6 +595,33 @@ describe("cetak.ts: the printed layout", () => {
       { label: "Dibayar (Tunai)", nilai: "50.000" }, { label: "Diterima", nilai: "100.000" }, { label: "Kembali", nilai: "50.000" },
       { label: "Sisa", nilai: "70.000" }]);
     expect(c.kaki).toEqual(["Terima kasih"]);
+    expect(c.merek).toBeNull();
+  });
+  it("[rev 3.13] the store's brand is its own field above kepala; the message prints in kaki after the other lines, before Terima kasih", () => {
+    const n = notaTunai.nota;
+    expect(n.toko).toMatchObject({ merek: null, pesan_nota: null });
+    const tanpa = notaUntukCetak(n);
+    expect(tanpa.merek).toBeNull();
+    expect(tanpa.kaki).toEqual(["Harga sudah termasuk PPN", "Terima kasih"]);
+    const dengan = { ...n, jenis_nota: "faktur_pajak",
+      toko: { ...n.toko, merek: "Contoh HPL", pesan_nota: "Barang yang sudah dibeli\ntidak dapat dikembalikan", rekening_bank: "Bank Contoh 123" },
+      pembayaran: [{ ...n.pembayaran[0]!, metode: "transfer", uang_diterima: null, kembalian: null, referensi: "TRF-1" }] };
+    const c = notaUntukCetak(dengan);
+    expect(c.merek).toBe("Contoh HPL");
+    expect(c.kepala).toEqual(tanpa.kepala); // the store name stays the first header line
+    expect(c.kaki).toEqual(["Harga sudah termasuk PPN", "Faktur pajak menyusul dari Coretax", "Transfer ke Bank Contoh 123",
+      "Barang yang sudah dibeli", "tidak dapat dikembalikan", "Terima kasih"]);
+    // two equal message lines are both printed
+    expect(notaUntukCetak({ ...n, toko: { ...n.toko, pesan_nota: "Promo\nPromo" } }).kaki)
+      .toEqual(["Harga sudah termasuk PPN", "Promo", "Promo", "Terima kasih"]);
+    // a nota object from before rev 3.13 (no keys at all) prints as before
+    const { merek: _m, pesan_nota: _p, ...lama } = n.toko;
+    expect(notaUntukCetak({ ...n, toko: lama as typeof n.toko })).toEqual(tanpa);
+    // the kwitansi: the brand only, never the nota message
+    const kw = kwitansiUntukCetak({ ...bayarTempo.kwitansi, toko: { ...bayarTempo.kwitansi.toko, merek: "Contoh HPL" } });
+    expect(kw.merek).toBe("Contoh HPL");
+    expect(kw.kepala).toEqual(kwitansiUntukCetak(bayarTempo.kwitansi).kepala);
+    expect(kw.kaki).toEqual(["Terima kasih"]);
   });
   it("[rev 3.7] kwitansiDariBaca: the print list's payment read gives the answer's Kwitansi again (one mapper, 1.6)", async () => {
     // the AntrianCetak selection `pembayaran { … }` (8.2) as SQL Connect returns it: camelCase, ids without dashes,
@@ -603,7 +630,8 @@ describe("cetak.ts: the printed layout", () => {
     const w = (col: string) => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
     const b = (await k.query(`SELECT b.id::text, b.toko_id::text, b.tanggal::text, ${w("b.waktu")} AS waktu, b.kasir_uid, b.kasir_nama, b.metode,
         b.jumlah::text, b.uang_diterima::text, b.kembalian::text, b.referensi, b.nota_id::text, n.nomor, n.tanggal::text AS n_tanggal,
-        n.jatuh_tempo::text, n.pelanggan_id::text, n.pembeli_nama, n.toko_nama_nota, n.toko_alamat, n.toko_npwp, n.toko_telepon, n.toko_rekening_bank
+        n.jatuh_tempo::text, n.pelanggan_id::text, n.pembeli_nama, n.toko_nama_nota, n.toko_alamat, n.toko_npwp, n.toko_telepon, n.toko_rekening_bank,
+        n.toko_merek
       FROM pembayaran b JOIN nota n ON n.id = b.nota_id WHERE b.id = $1`, [bayarTempo.pembayaran.id])).rows[0];
     const rows = (await k.query(`SELECT id::text, jenis, metode, jumlah::text, ${w("waktu")} AS waktu FROM pembayaran WHERE nota_id = $1`,
       [b.nota_id])).rows.map((r) => ({ ...r, id: tanpa(r.id) }));
@@ -612,7 +640,7 @@ describe("cetak.ts: the printed layout", () => {
       jumlah: b.jumlah, uangDiterima: b.uang_diterima, kembalian: b.kembalian, referensi: b.referensi, notaId: tanpa(b.nota_id), piutangAwalId: null,
       nota: { nomor: b.nomor, tanggal: b.n_tanggal, jatuhTempo: b.jatuh_tempo, pelangganId: tanpa(b.pelanggan_id), pembeliNama: b.pembeli_nama,
         tokoNamaNota: b.toko_nama_nota, tokoAlamat: b.toko_alamat, tokoNpwp: b.toko_npwp, tokoTelepon: b.toko_telepon,
-        tokoRekeningBank: b.toko_rekening_bank, pembayarans_on_nota: rows },
+        tokoRekeningBank: b.toko_rekening_bank, tokoMerek: b.toko_merek, pembayarans_on_nota: rows },
       piutangAwal: null,
     });
     expect(kw).toEqual(bayarTempo.kwitansi);

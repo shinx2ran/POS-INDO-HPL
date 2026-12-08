@@ -4,7 +4,10 @@
 // of 5.3 that a cashier meets), but it is NOT the authority: the real rules live in the database.
 // All data here is invented (no real item, customer or user).
 import { hitungNota, type PajakHitungNota } from "@pos/hitung";
-import { JENIS_PERSETUJUAN_KASIR, JENIS_PERSETUJUAN_PEMBELIAN, type Jawaban, type Kwitansi, PESAN_KODE, type Peran } from "@pos/kontrak";
+import {
+  JENIS_PERSETUJUAN_KASIR, JENIS_PERSETUJUAN_PEMBELIAN, type Jawaban, type Kwitansi, MEREK_CETAK_MAKS, PESAN_KODE, PESAN_NOTA_BARIS, PESAN_NOTA_MAKS, type Peran,
+  rapikanTeksCetak, teksCetakSah,
+} from "@pos/kontrak";
 import { type Adapter, GalatMasuk, GalatTransport, type MasukanPutusan, type PenggunaAuth } from "./adapter.ts";
 import {
   type AntrianCetak,
@@ -163,7 +166,8 @@ const BATAS_KAS_KELUAR_BEBAS = 200_000;
 function tokoAwal(): Toko[] {
   const dasar = {
     salinanCetak: 1, kunciLayarMenit: 5, stokMinus: "peringatan" as const, transferAktif: true, tempoAktif: true,
-    batasDiskonBebas: 0, batasDiskonBebasPersen: 10, batasOngkirBebas: 500_000, ongkirCepat: 50_000, pembelianOlehSenior: false, aktif: true,
+    batasDiskonBebas: 0, batasDiskonBebasPersen: 10, batasOngkirBebas: 500_000, ongkirCepat: 50_000, pembelianOlehSenior: false,
+    merekCetak: null, pesanNota: null, aktif: true,
   };
   return [
     { ...dasar, id: CV, kode: "CV", nama: "CV Contoh Jaya", namaNota: "CV CONTOH JAYA", mulaiJual: "2026-12-01", laporanPemilikSaja: false },
@@ -769,6 +773,27 @@ export class AdapterPalsu implements Adapter {
     this.pembeli(toko);
     return this.beli.daftarPembayaranSupplier(toko, dari);
   }
+  /**
+   * simpan_toko, [rev 3.13] the printed texts only (merek_cetak, pesan_nota): pemilik only; a key present is
+   * tidied and checked as the database does (_m_teks_cetak; kontrak rapikanTeksCetak), an absent key keeps
+   * the stored value. Every other settings key is ignored here (no screen sends one).
+   */
+  private simpanToko(c: Ctx, m: M) {
+    if (c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { aksi: "simpan_toko", peran: c.peran });
+    const baca = (k: string, maks: number, baris: number): string | null => {
+      const v = m[k];
+      if (v !== null && typeof v !== "string") throw new Tolak("MUATAN_TIDAK_VALID", { kolom: k });
+      if (!teksCetakSah(v, maks, baris)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: k });
+      return v === null ? null : rapikanTeksCetak(v);
+    };
+    const t = this.tokoDari(c.toko);
+    const merek = "merek_cetak" in m ? baca("merek_cetak", MEREK_CETAK_MAKS, 1) : t.merekCetak;
+    const pesan = "pesan_nota" in m ? baca("pesan_nota", PESAN_NOTA_MAKS, PESAN_NOTA_BARIS) : t.pesanNota;
+    t.merekCetak = merek;
+    t.pesanNota = pesan;
+    return { toko: { id: t.id, kode: t.kode, nama: t.nama, nama_nota: t.namaNota, merek_cetak: t.merekCetak, pesan_nota: t.pesanNota } };
+  }
+
   /** test helper: the owner switches toko.pembelian_oleh_senior (simpan_toko) */
   aturPembelianOlehSenior(toko: string, nyala: boolean): void {
     this.tokoDari(toko).pembelianOlehSenior = nyala;
@@ -1031,6 +1056,8 @@ export class AdapterPalsu implements Adapter {
       }
       case "koreksi_nota":
         return { data: this.koreksiNota(c, m, per), peringatan };
+      case "simpan_toko":
+        return { data: this.simpanToko(c, m), peringatan };
       case "batalkan_nota": {
         const n = this.nota.find((x) => x.id === m.nota_id && x.toko_id === c.toko);
         if (!n) throw new Tolak("NOTA_TIDAK_DITEMUKAN");
@@ -1420,7 +1447,8 @@ export class AdapterPalsu implements Adapter {
       id: idNota, nomor, tanggal: kertas?.tanggal ?? c.tanggal, waktu: c.waktu, toko_id: c.toko, asal: kertas ? "kertas" : kor ? "pengganti" : "kasir",
       jenis_nota: m.jenis_nota as NotaLengkap["jenis_nota"],
       kode_transaksi: pajak.pkp ? "04" : null, nomor_kertas: kertas?.nomor ?? null, tanggal_dimasukkan: kertas ? c.tanggal : null, mengganti_nota_id: kor ? kor.lama.id : null, kasir_uid: c.uid, kasir_nama: c.nama,
-      toko: { nama_nota: toko.namaNota, alamat: "Jl. Contoh Raya No. 10, Kota Contoh", npwp: pajak.pkp ? "0000000000000000" : null, telepon: "0800-0000-000", rekening_bank: "Bank Contoh 000-000-0000 a.n. " + toko.nama, pkp: pajak.pkp },
+      toko: { nama_nota: toko.namaNota, alamat: "Jl. Contoh Raya No. 10, Kota Contoh", npwp: pajak.pkp ? "0000000000000000" : null, telepon: "0800-0000-000", rekening_bank: "Bank Contoh 000-000-0000 a.n. " + toko.nama, pkp: pajak.pkp,
+        merek: toko.merekCetak, pesan_nota: toko.pesanNota },
       pelanggan_id: pel.id,
       pembeli: pel.id === PELANGGAN_UMUM_ID ? { nama: "Umum", alamat: null, jenis_identitas: null, nomor_identitas: null } : { nama: pel.nama, alamat: pel.alamat, jenis_identitas: pel.jenisIdentitas, nomor_identitas: pel.nomorIdentitas },
       tingkat_harga: tingkat, subtotal: h.subtotal, diskon: h.diskon, ongkir: h.ongkir, total: h.total, harga_jual: h.harga_jual,
@@ -1475,12 +1503,12 @@ export class AdapterPalsu implements Adapter {
     if (!p || !n) return null;
     const tagihan = n.pembayaran.filter((x) => x.jenis === "pada_nota" && x.metode === "tempo").reduce((a, x) => a + x.jumlah, 0);
     const sebelum = this.pelunasan.slice(0, this.pelunasan.indexOf(p)).filter((x) => x.notaId === n.id).reduce((a, x) => a + x.jumlah, 0);
-    const { nama_nota, alamat, npwp, telepon, rekening_bank } = n.toko;
+    const { nama_nota, alamat, npwp, telepon, rekening_bank, merek } = n.toko;
     return {
       pembayaran_id: p.id, toko_id: p.tokoId, tanggal: p.tanggal, waktu: p.waktu, kasir_uid: p.kasirUid, kasir_nama: p.kasirNama,
       metode: p.metode, jumlah: p.jumlah, uang_diterima: p.uangDiterima, kembalian: p.kembalian, referensi: p.referensi,
       nota_id: n.id, piutang_awal_id: null, nomor: n.nomor, tanggal_dokumen: n.tanggal, jatuh_tempo: n.jatuh_tempo,
-      pelanggan_id: n.pelanggan_id, pembeli_nama: n.pembeli.nama, toko: { nama_nota, alamat, npwp, telepon, rekening_bank },
+      pelanggan_id: n.pelanggan_id, pembeli_nama: n.pembeli.nama, toko: { nama_nota, alamat, npwp, telepon, rekening_bank, merek: merek ?? null },
       tagihan, sisa_sebelum: tagihan - sebelum, sisa_sesudah: tagihan - sebelum - p.jumlah,
     };
   }

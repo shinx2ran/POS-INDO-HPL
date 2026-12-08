@@ -11,6 +11,7 @@ import {
   dariMuatan,
   hitungKeranjang,
   type IsianKertas,
+  namaPersetujuanKeranjang,
   keranjangDariNota,
   type Keranjang,
   keranjangKosong,
@@ -23,6 +24,7 @@ import {
   sidikHargaKertas,
   sidikNotaKertas,
   tambahBaris,
+  tanpaPersetujuan,
   tingkatDipakai,
   tingkatSendiri,
 } from "../data/keranjang.ts";
@@ -157,10 +159,13 @@ export function Kasir() {
   const [galatKertas, setGalatKertas] = useState<{ nomor?: string; tanggal?: string }>({});
   const [tersimpan, setTersimpan] = useState<string | null>(null);
   /**
-   * [rev 3.13 review] The unit price of each line at the paper date, as the database answered HARGA_BERUBAH; it prices the
-   * lines (not a manual price) while the lines, paper date, customer and tier are the ones it was given for.
+   * [rev 3.13 review] The unit price at the paper date of each sales unit (`satuanJualId`), as the database answered
+   * HARGA_BERUBAH; it prices the lines of that unit (not a manual price) while the paper date, customer and tier are the
+   * ones it was given for. A change of quantity or of the lines keeps it; a unit without an entry uses the catalog's price.
    */
-  const [hargaKertas, setHargaKertas] = useState<{ sidik: string; harga: (number | null)[] } | null>(null);
+  const [hargaKertas, setHargaKertas] = useState<{ sidik: string; harga: Record<string, number> } | null>(null);
+  /** What a PERSETUJUAN_* refusal of the paper save was about, in words (the approval that no longer holds). */
+  const [ketSetuju, setKetSetuju] = useState<string | null>(null);
   /** A paper send of this cart's key whose outcome is unknown: the mode cannot be turned off until it is settled. */
   const [kertasTakPasti, setKertasTakPasti] = useState(false);
 
@@ -454,16 +459,30 @@ export function Kasir() {
   const adopsiHargaKertas = (j: Jawaban): boolean => {
     if (!kertas) return false;
     const r = (j.rincian ?? {}) as { baris?: { no_baris: number; harga_satuan: number }[] };
-    const harga = k.baris.map((_, i) => r.baris?.find((x) => x.no_baris === i + 1)?.harga_satuan ?? null);
-    if (!harga.some((p, i) => p !== null && !k.baris[i]!.hargaManual && p !== h.harga[i]?.harga)) return false;
-    setHargaKertas({ sidik: sidikHargaKertas(k, kertas), harga });
-    setInfo("Harga disesuaikan ke harga yang berlaku pada tanggal nota kertas. Periksa total, lalu simpan lagi.");
+    const baru: Record<string, number> = { ...(hargaTetap ?? {}) };
+    let beda = false;
+    k.baris.forEach((b, i) => {
+      const p = r.baris?.find((x) => x.no_baris === i + 1)?.harga_satuan;
+      if (p === undefined || b.hargaManual) return;
+      baru[b.satuanJualId] = p;
+      if (p !== h.harga[i]?.harga) beda = true;
+    });
+    if (!beda) return false;
+    setHargaKertas({ sidik: sidikHargaKertas(k, kertas), harga: baru });
+    let pesan = "Harga disesuaikan ke harga yang berlaku pada tanggal nota kertas. Periksa total, lalu simpan lagi.";
+    // the cart's approvals were given for a total: a higher one needs them asked again (else the database refuses them for good)
+    if (hitungKeranjang(k, satuanDari, baru).total > h.total && namaPersetujuanKeranjang(k, null).length) {
+      setK((x) => tanpaPersetujuan(x, null));
+      pesan += " Persetujuan yang diberikan untuk total yang lebih rendah perlu diminta lagi.";
+    }
+    setInfo(pesan);
     return true;
   };
 
   const kirimKertas = async (persetujuanId: string, sidik: string) => {
     if (!kertas || !anggotaCart) return;
     setSetujuKertas({ id: persetujuanId, sidik });
+    setKetSetuju(null);
     setSibuk(true);
     const m = muatanNotaKertas(k, h, perangkat, kertas, persetujuanId);
     const hsl = await kirim<{ nota: NotaLengkap; antrian_cetak_id: string | null }>("simpan_nota_kertas", anggotaCart.toko.id, k.kunci, m);
@@ -485,8 +504,16 @@ export function Kasir() {
       return setGalatKertas({ nomor: "Nomor ini seperti nomor nota dari aplikasi. Pakai nomor yang tertulis di nota kertas." });
     }
     setTolak(j);
-    if (j.kode.startsWith("PERSETUJUAN_")) setSetujuKertas(null);
-    else await sesudahTolak(j, anggotaCart.toko.id);
+    if (j.kode.startsWith("PERSETUJUAN_")) {
+      // the refusal names the approval it is about: the paper one, or one of the cart's (which is then asked again at this total)
+      const id = ((j.rincian ?? {}) as { persetujuan_id?: string }).persetujuan_id ?? null;
+      const nama = id && id !== persetujuanId ? namaPersetujuanKeranjang(k, id) : [];
+      if (!id || id === persetujuanId || !nama.length) setSetujuKertas(null);
+      if (!id) setK((x) => tanpaPersetujuan(x, null));
+      else if (nama.length) setK((x) => tanpaPersetujuan(x, id));
+      setKetSetuju(nama.length ? `Persetujuan ${nama.join(" dan ")} tidak berlaku lagi untuk total ini. Bila diminta, minta persetujuannya lagi, lalu tekan Simpan.`
+        : "Persetujuan nota kertas tidak berlaku lagi. Tekan Simpan untuk minta persetujuan baru.");
+    } else await sesudahTolak(j, anggotaCart.toko.id);
   };
 
   /** Simpan in the paper mode: the local checks, then the nota_kertas approval (always), then kirimKertas. */
@@ -602,7 +629,10 @@ export function Kasir() {
       <div className="flex min-h-0 flex-col gap-2">
         {memuat ? <PesanInfo>Memuat katalog…</PesanInfo> : null}
         {galatKatalog ? <PesanInfo warna="kuning">{galatKatalog}</PesanInfo> : null}
-        <CariBarang ref={cariRef} uid={uid} tingkat={tingkat} tokoDicari={koreksi ? [koreksi.nota.toko_id] : tokoIds} tokoBadge={badge} onPilih={pilih} riwayat={riwayat} ubahRiwayat={setRiwayat} />
+        {/* [rev 3.13 review] a paper send of unknown outcome: the entry is in doubt, nothing is added to it */}
+        <fieldset disabled={kertasTakPasti} className="contents">
+          <CariBarang ref={cariRef} uid={uid} tingkat={tingkat} tokoDicari={koreksi ? [koreksi.nota.toko_id] : tokoIds} tokoBadge={badge} onPilih={pilih} riwayat={riwayat} ubahRiwayat={setRiwayat} />
+        </fieldset>
         <div><Tombol varian="kedua" className="text-xs" onClick={() => segarkan(true)}>Muat ulang katalog</Tombol></div>
       </div>
 
@@ -626,12 +656,12 @@ export function Kasir() {
             </div>
             <div className="flex flex-wrap items-start gap-3">
               <label className="flex flex-col">Nomor nota kertas
-                <input aria-label="Nomor nota kertas" maxLength={40} disabled={kunciKertas} className="rounded border border-yellow-700 bg-white px-2 py-1"
+                <input aria-label="Nomor nota kertas" maxLength={40} disabled={kunciKertas || kertasTakPasti} className="rounded border border-yellow-700 bg-white px-2 py-1"
                   value={kertas.nomor} onChange={(e) => { setKertas({ ...kertas, nomor: e.target.value }); setGalatKertas((g) => ({ ...g, nomor: undefined })); setTolak(null); }} />
                 {galatKertas.nomor ? <span className="max-w-xs text-xs font-semibold text-red-800" data-testid="galat-nomor-kertas">{galatKertas.nomor}</span> : null}
               </label>
               <label className="flex flex-col">Tanggal nota kertas
-                <input aria-label="Tanggal nota kertas" type="date" max={hariIni} disabled={kunciKertas} className="rounded border border-yellow-700 bg-white px-2 py-1"
+                <input aria-label="Tanggal nota kertas" type="date" max={hariIni} disabled={kunciKertas || kertasTakPasti} className="rounded border border-yellow-700 bg-white px-2 py-1"
                   value={kertas.tanggal} onChange={(e) => { setKertas({ ...kertas, tanggal: e.target.value }); setGalatKertas((g) => ({ ...g, tanggal: undefined })); setTolak(null); }} />
                 {galatKertas.tanggal ? <span className="text-xs font-semibold text-red-800" data-testid="galat-tanggal-kertas">{galatKertas.tanggal}</span> : null}
               </label>
@@ -640,6 +670,7 @@ export function Kasir() {
             <div className="text-xs">Nota kertas selalu perlu persetujuan, tidak dicetak, dan tidak bisa ditahan. Setelah tersimpan, mode ini mati.</div>
           </div>
         ) : null}
+        <fieldset disabled={kertasTakPasti} className="contents">
         {anggotaCart ? <PilihPelanggan toko={anggotaCart.toko.id} pelanggan={k.pelanggan} ubah={(p) => {
           // [rev 3.7] every cart approval names the customer it was asked for: another customer needs new ones
           lepasMuatPelanggan();
@@ -685,7 +716,7 @@ export function Kasir() {
                       <div>{barang?.nama ?? s?.nama ?? "?"}</div>
                       {g ? <div className="text-xs text-red-600">{PESAN_QTY[g] ?? PESAN_KODE[g] ?? g}</div> : null}
                       {berubah.has(i) ? <div className="text-xs text-amber-700">harga berubah</div> : null}
-                      {kertas && hargaTetap?.[i] != null && !b.hargaManual ? <div className="text-xs text-amber-800" data-testid="harga-tanggal-kertas">harga tanggal {tanggalTampil(kertas.tanggal)}</div> : null}
+                      {kertas && hargaTetap?.[b.satuanJualId] !== undefined && !b.hargaManual ? <div className="text-xs text-amber-800" data-testid="harga-tanggal-kertas">harga tanggal {tanggalTampil(kertas.tanggal)}</div> : null}
                       {b.hargaManual && !b.hargaManual.persetujuanId ? (
                         <button type="button" className="text-xs text-blue-700 underline" onClick={() => setDialog({ jenis: "harga_manual", baris: i, rincian: { total_tampil: h.total, baris: i + 1, barang_id: b.barangId, satuan_jual_id: b.satuanJualId, harga: b.hargaManual!.harga }, ket: `Harga manual ${rupiah(b.hargaManual!.harga)}` })}>Harga manual: perlu persetujuan</button>
                       ) : null}
@@ -772,6 +803,8 @@ export function Kasir() {
         </div>
 
         <label className="text-sm">Catatan <input aria-label="Catatan nota" maxLength={200} className="w-full rounded border border-slate-300 px-2 py-1" value={k.catatan} onChange={(e) => ubahK((x) => ({ ...x, catatan: e.target.value }))} /></label>
+        </fieldset>
+        {kertasTakPasti ? <PesanInfo warna="kuning">Isi nota dikunci sampai hasil simpan nota kertas jelas: tekan Periksa nota ini bila ada, atau Simpan lagi (kunci yang sama).</PesanInfo> : null}
 
         {info ? <PesanInfo warna="kuning">{info}</PesanInfo> : null}
         {tersimpan ? <PesanInfo warna="hijau">{tersimpan}</PesanInfo> : null}
@@ -780,7 +813,7 @@ export function Kasir() {
             ? <div className="text-sm">Tanggal yang boleh: {tanggalTampil(String(rinciTolak.mulai_jual ?? ""))} sampai {tanggalTampil(String(rinciTolak.hari_ini ?? ""))}</div> : null}
           {tolak?.kode === "NOMOR_KERTAS_SUDAH_ADA"
             ? <div className="text-sm">Nomor {String(rinciTolak.nomor_kertas ?? "")} sudah dipakai nota lain di toko ini. Cari nota itu di Riwayat, atau ganti nomornya.</div> : null}
-          {tolak?.kode.startsWith("PERSETUJUAN_") && kertas ? <div className="text-sm">Persetujuan nota kertas tidak berlaku lagi. Tekan Simpan untuk minta persetujuan baru.</div> : null}
+          {tolak?.kode.startsWith("PERSETUJUAN_") && kertas && ketSetuju ? <div className="text-sm">{ketSetuju}</div> : null}
         </PesanTolak>
         {periksa ? (
           <PesanInfo warna="kuning">

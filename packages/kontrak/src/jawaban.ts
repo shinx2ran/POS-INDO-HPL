@@ -113,7 +113,9 @@ export interface NotaLengkap {
   mengganti_nota_id: string | null;
   kasir_uid: string;
   kasir_nama: string;
-  toko: { nama_nota: string; alamat: string | null; npwp: string | null; telepon: string | null; rekening_bank: string | null; pkp: boolean };
+  /** [rev 3.13] merek and pesan_nota: the store's brand and nota message as saved with the nota (NULL = none) */
+  toko: { nama_nota: string; alamat: string | null; npwp: string | null; telepon: string | null; rekening_bank: string | null; pkp: boolean;
+    merek: string | null; pesan_nota: string | null };
   pelanggan_id: string;
   pembeli: { nama: string; alamat: string | null; jenis_identitas: string | null; nomor_identitas: string | null };
   tingkat_harga: string;
@@ -239,7 +241,9 @@ export interface Kwitansi {
   pelanggan_id: string;
   pembeli_nama: string;
   /** from the nota's snapshot; for Piutang awal, the store row at print time */
-  toko: { nama_nota: string; alamat: string | null; npwp: string | null; telepon: string | null; rekening_bank: string | null };
+  toko: { nama_nota: string; alamat: string | null; npwp: string | null; telepon: string | null; rekening_bank: string | null;
+    /** [rev 3.13] the brand printed above the store name (NULL = none) */
+    merek: string | null };
   /** what the bill was at the start (the nota's tempo part, or the Piutang awal amount) */
   tagihan: number;
   sisa_sebelum: number;

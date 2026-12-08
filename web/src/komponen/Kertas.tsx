@@ -1,10 +1,18 @@
 // The printed page: an 80 mm thermal nota (proposal: printer 80 mm on the counter PC, printed through the
 // Windows driver). Drawn only from kontrak's notaUntukCetak / kwitansiUntukCetak (1.6), so a reprint is the
 // same nota and kontrak's tests cover what the customer receives.
+// [rev 3.13] The store's brand (merek), when set, is the first line, centred, in the brand font (Racing Sans
+// One, bundled through @fontsource and imported once in main.tsx; class merek-cetak in app.css). Footer lines
+// are keyed by position: the owner's message may hold two equal lines.
 import type { KwitansiCetak, NotaCetak } from "../data/cetak.ts";
 
 type Pasangan = { label: string; nilai: string };
 const TEBAL = new Set(["TOTAL", "JUMLAH", "Sisa"]);
+
+/** The brand line above the store header; nothing when the store has none. */
+function Merek({ teks }: { teks: string | null }) {
+  return teks ? <div className="merek-cetak" data-testid="merek-cetak">{teks}</div> : null;
+}
 
 function Tabel({ isi }: { isi: Pasangan[] }) {
   return (
@@ -22,6 +30,7 @@ export function Kertas({ c }: { c: NotaCetak }) {
   return (
     <article className="kertas-nota" data-testid="kertas-nota">
       <header className="text-center">
+        <Merek teks={c.merek ?? null} />
         {c.kepala.map((k, i) => <div key={i} className={i === 0 ? "font-bold" : ""}>{k}</div>)}
         <div className="garis" />
         <div className="font-bold" data-testid="judul-nota">{c.judul}</div>
@@ -40,7 +49,7 @@ export function Kertas({ c }: { c: NotaCetak }) {
       {c.pajak.length ? <><div className="garis" /><Tabel isi={c.pajak} /></> : null}
       {c.pembayaran.length ? <><div className="garis" /><Tabel isi={c.pembayaran} /></> : null}
       <div className="garis" />
-      {c.kaki.map((k) => <div key={k} className="text-center">{k}</div>)}
+      {c.kaki.map((k, i) => <div key={i} className="text-center" data-testid="kaki-cetak">{k}</div>)}
     </article>
   );
 }
@@ -50,6 +59,7 @@ export function KertasKwitansi({ c }: { c: KwitansiCetak }) {
   return (
     <article className="kertas-nota" data-testid="kertas-kwitansi">
       <header className="text-center">
+        <Merek teks={c.merek ?? null} />
         {c.kepala.map((k, i) => <div key={i} className={i === 0 ? "font-bold" : ""}>{k}</div>)}
         <div className="garis" />
         <div className="font-bold" data-testid="judul-kwitansi">{c.judul}</div>
@@ -58,7 +68,7 @@ export function KertasKwitansi({ c }: { c: KwitansiCetak }) {
       <div className="garis" />
       <Tabel isi={c.rincian} />
       <div className="garis" />
-      {c.kaki.map((k) => <div key={k} className="text-center">{k}</div>)}
+      {c.kaki.map((k, i) => <div key={i} className="text-center" data-testid="kaki-cetak">{k}</div>)}
     </article>
   );
 }

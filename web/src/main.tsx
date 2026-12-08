@@ -8,6 +8,8 @@ import { Akar } from "./App.tsx";
 import type { Adapter } from "./data/adapter.ts";
 import { AdapterFirebase, konfigDariEnv } from "./data/firebase.ts";
 import { AdapterPalsu } from "./data/palsu.ts";
+// [rev 3.13] The brand font of the printed nota (OFL), bundled with the app and precached by the service worker
+import "@fontsource/racing-sans-one/latin-400.css";
 import "./gaya/app.css";
 
 const env = import.meta.env as unknown as Record<string, string | undefined>;

@@ -339,3 +339,15 @@ describe("packages/kontrak", () => {
     expect(z.aksi).toEqual(["minta_persetujuan", "simpan_nota_kertas"]);
   });
 });
+
+describe("[rev 3.13] the store's brand and message", () => {
+  it("a paper nota keeps the store's brand and message as they are when it is entered", async () => {
+    await aksiOk(k, PEMILIK, CV, "simpan_toko", { versi: 1, merek_cetak: "Contoh HPL", pesan_nota: "Pesan kertas" }, { waktu: W1 });
+    const j = await simpanKertas({ nomor: "M-313", tanggal: "2027-01-04" });
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    expect(j.data.nota.toko).toMatchObject({ merek: "Contoh HPL", pesan_nota: "Pesan kertas" });
+    await aksiOk(k, PEMILIK, CV, "simpan_toko", { versi: 1, merek_cetak: null, pesan_nota: null }, { waktu: W1 });
+    expect((await k.query("SELECT toko_merek, toko_pesan_nota FROM nota WHERE id = $1", [j.data.nota.id])).rows[0])
+      .toEqual({ toko_merek: "Contoh HPL", toko_pesan_nota: "Pesan kertas" });
+  });
+});

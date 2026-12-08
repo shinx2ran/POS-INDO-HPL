@@ -16,6 +16,14 @@
   background: #fff;
   padding: 2mm 0 6mm;
 }
+.kertas-nota .merek-cetak {
+  /* [rev 3.13] the store's brand (toko.merek_cetak): about 2.4 times the body size, one line */
+  font-family: "Racing Sans One", ui-sans-serif, system-ui, sans-serif;
+  font-size: 2.4em;
+  line-height: 1.1;
+  margin-bottom: 1mm;
+  overflow-wrap: anywhere;
+}
 .kertas-nota .garis {
   border-top: 1px dashed #000;
   margin: 1.5mm 0;

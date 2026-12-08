@@ -89,15 +89,16 @@ export interface Hitungan {
 }
 
 /**
- * `hargaTetap` (paper nota only, [rev 3.13 review]): the unit price of each line at the paper date, as the database answered
- * HARGA_BERUBAH; it replaces the catalog's price of a non-manual line (a manual price keeps its own).
+ * `hargaTetap` (paper nota only, [rev 3.13 review]): the unit price at the paper date of each sales unit (`satuanJualId`) the
+ * database priced in a HARGA_BERUBAH answer; it replaces the catalog's price of a non-manual line of that unit (a manual
+ * price keeps its own, a unit without an entry keeps the catalog's).
  */
-export function hitungKeranjang(k: Keranjang, satuan: (id: string) => BarisKatalog | null, hargaTetap?: readonly (number | null)[] | null): Hitungan {
+export function hitungKeranjang(k: Keranjang, satuan: (id: string) => BarisKatalog | null, hargaTetap?: Readonly<Record<string, number>> | null): Hitungan {
   const t = tingkatDipakai(k);
-  const harga = k.baris.map((b, i) => {
+  const harga = k.baris.map((b) => {
     if (b.hargaManual) return { harga: b.hargaManual.harga, standar: false };
-    const tetap = hargaTetap?.[i];
-    if (tetap !== undefined && tetap !== null) return { harga: tetap, standar: false };
+    const tetap = hargaTetap?.[b.satuanJualId];
+    if (tetap !== undefined) return { harga: tetap, standar: false };
     const s = satuan(b.satuanJualId);
     const h = s ? hargaUntuk(s, t) : { harga: null, standar: false };
     return { harga: h.harga ?? 0, standar: h.standar };
@@ -196,11 +197,11 @@ export function muatanNotaKertas(k: Keranjang, h: Hitungan, perangkat: string | 
 }
 
 /**
- * [rev 3.13 review] What a paper-date price override (HARGA_BERUBAH's line prices) was given for: the lines (item, unit,
- * quantity), the paper date, the customer and the tier. Another text drops the override.
+ * [rev 3.13 review] What the paper-date unit prices (HARGA_BERUBAH's answers, per sales unit) hold for: the paper date, the
+ * customer and the tier. Another text drops them; a change of quantity or of the lines does not.
  */
 export const sidikHargaKertas = (k: Keranjang, kertas: IsianKertas): string => JSON.stringify([
-  k.baris.map((b) => [b.barangId, b.satuanJualId, b.qty]), kertas.tanggal, k.pelanggan?.pelangganId ?? null, tingkatDipakai(k),
+  kertas.tanggal, k.pelanggan?.pelangganId ?? null, tingkatDipakai(k),
 ]);
 
 /**
@@ -220,6 +221,34 @@ export const sidikNotaKertas = (k: Keranjang, h: Hitungan, kertas: IsianKertas):
   k.kunci, k.pelanggan?.pelangganId ?? null, kertas.nomor.trim(), kertas.tanggal, h.total, k.metode,
   k.baris.map((b) => [b.barangId, b.satuanJualId, b.qty, b.hargaManual?.harga ?? null]),
 ]);
+
+/**
+ * [rev 3.13 review] The cart's own approvals (discount, delivery fee, tier, tempo, manual prices) with their names; `id` picks
+ * one approval, null every one. They are bound to a total, so a paper nota whose total rose has to ask them again.
+ */
+export function namaPersetujuanKeranjang(k: Keranjang, id: string | null): string[] {
+  const cocok = (v: string | null | undefined): boolean => !!v && (id === null || v === id);
+  const nama: string[] = [];
+  if (cocok(k.persetujuanDiskonId)) nama.push("diskon");
+  if (cocok(k.persetujuanOngkirId)) nama.push("ongkos kirim");
+  if (cocok(k.persetujuanTingkatId)) nama.push("tingkat harga");
+  if (cocok(k.persetujuanTempoId)) nama.push("tempo");
+  if (k.baris.some((b) => cocok(b.hargaManual?.persetujuanId))) nama.push("harga manual");
+  return nama;
+}
+
+/** The cart without the approval `id` (null: without any of them); the buttons "... perlu persetujuan" come back where needed. */
+export function tanpaPersetujuan(k: Keranjang, id: string | null): Keranjang {
+  const cocok = (v: string | null | undefined): boolean => !!v && (id === null || v === id);
+  return {
+    ...k,
+    persetujuanDiskonId: cocok(k.persetujuanDiskonId) ? null : k.persetujuanDiskonId,
+    persetujuanOngkirId: cocok(k.persetujuanOngkirId) ? null : k.persetujuanOngkirId,
+    persetujuanTingkatId: cocok(k.persetujuanTingkatId) ? null : k.persetujuanTingkatId,
+    persetujuanTempoId: cocok(k.persetujuanTempoId) ? null : k.persetujuanTempoId,
+    baris: k.baris.map((b) => (b.hargaManual && cocok(b.hargaManual.persetujuanId) ? { ...b, hargaManual: { ...b.hargaManual, persetujuanId: null } } : b)),
+  };
+}
 
 /** A held cart (tahan_nota's keranjang) back into the screen's cart; prices are re-read from the copy. */
 export function dariMuatan(m: Record<string, unknown>, kunci: string, toko: string): Keranjang {

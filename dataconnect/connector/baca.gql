@@ -9,7 +9,9 @@
 # [Builder decision] "Every nota column" less nomorUrut, keranjangId and permintaanAksiId: SQL Connect builds one
 # jsonb_build_object per object and PostgreSQL takes at most 100 arguments (50 keys); all 48 columns plus the
 # four nested fields failed with "cannot pass more than 100 arguments" (54023). The three left out are internal
-# (nomorUrut is in nomor); 45 columns + 4 = 49 keys.
+# (nomorUrut is in nomor); 45 columns + 4 = 49 keys. [rev 3.13] The snapshot columns tokoMerek and tokoPesanNota
+# came in, and diskonPersetujuanId and pengaturanPajakId (internal links that no reader maps or prints) went
+# out to stay at 49 keys: 50 columns, 45 selected.
 
 query SiapaSaya @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   pengguna(key: { uid_expr: "auth.uid" }) {
@@ -19,7 +21,7 @@ query SiapaSaya @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggo
       toko {
         id kode nama namaNota mulaiJual salinanCetak kunciLayarMenit stokMinus transferAktif tempoAktif
         laporanPemilikSaja batasDiskonBebas batasDiskonBebasPersen batasOngkirBebas ongkirCepat aktif
-        pembelianOlehSenior
+        pembelianOlehSenior merekCetak pesanNota
       }
     }
   }
@@ -86,10 +88,10 @@ query NotaByKunci($toko: UUID!, $kunci: UUID!)
     @redact { aktif peran pengguna { aktif } }
   notas(where: { tokoId: { eq: $toko }, kunciPerangkat: { eq: $kunci } }, limit: 2) {
       id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
-      jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon diskonPersetujuanId ongkir total hargaJual dppNilaiLain
-      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pengaturanPajakId pkp aturanPembulatan tarifPpnBp
-      tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank pembeliNama pembeliAlamat pembeliOrangBadan
-      pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
+      jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon ongkir total hargaJual dppNilaiLain
+      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pkp aturanPembulatan tarifPpnBp
+      tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank tokoMerek tokoPesanNota pembeliNama pembeliAlamat
+      pembeliOrangBadan pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
       barisNotas_on_nota(orderBy: [{ noBaris: ASC }], limit: 200) {
         id noBaris jenisBaris barangId satuanJualId kodeBarang namaBarang satuan isi qty qtyDasar hargaSatuan sumberHarga
         tingkatDipakai hargaPersetujuanId bruto diskonBagian jumlah hargaJual dppNilaiLain ppn pembulatan kodeBarangDjp
@@ -115,10 +117,10 @@ query NotaById($toko: UUID!, $id: UUID!)
     @redact { aktif peran pengguna { aktif } }
   notas(where: { tokoId: { eq: $toko }, id: { eq: $id } }, limit: 1) {
       id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
-      jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon diskonPersetujuanId ongkir total hargaJual dppNilaiLain
-      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pengaturanPajakId pkp aturanPembulatan tarifPpnBp
-      tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank pembeliNama pembeliAlamat pembeliOrangBadan
-      pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
+      jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon ongkir total hargaJual dppNilaiLain
+      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pkp aturanPembulatan tarifPpnBp
+      tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank tokoMerek tokoPesanNota pembeliNama pembeliAlamat
+      pembeliOrangBadan pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
       barisNotas_on_nota(orderBy: [{ noBaris: ASC }], limit: 200) {
         id noBaris jenisBaris barangId satuanJualId kodeBarang namaBarang satuan isi qty qtyDasar hargaSatuan sumberHarga
         tingkatDipakai hargaPersetujuanId bruto diskonBagian jumlah hargaJual dppNilaiLain ppn pembulatan kodeBarangDjp
@@ -144,10 +146,10 @@ query NotaByNomor($toko: UUID!, $nomor: String!)
     @redact { aktif peran pengguna { aktif } }
   notas(where: { tokoId: { eq: $toko }, nomor: { eq: $nomor } }, limit: 1) {
       id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
-      jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon diskonPersetujuanId ongkir total hargaJual dppNilaiLain
-      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pengaturanPajakId pkp aturanPembulatan tarifPpnBp
-      tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank pembeliNama pembeliAlamat pembeliOrangBadan
-      pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
+      jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon ongkir total hargaJual dppNilaiLain
+      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pkp aturanPembulatan tarifPpnBp
+      tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank tokoMerek tokoPesanNota pembeliNama pembeliAlamat
+      pembeliOrangBadan pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
       barisNotas_on_nota(orderBy: [{ noBaris: ASC }], limit: 200) {
         id noBaris jenisBaris barangId satuanJualId kodeBarang namaBarang satuan isi qty qtyDasar hargaSatuan sumberHarga
         tingkatDipakai hargaPersetujuanId bruto diskonBagian jumlah hargaJual dppNilaiLain ppn pembulatan kodeBarangDjp
@@ -216,10 +218,10 @@ query AntrianCetak($toko: UUID!)
     id jenisDokumen salinan cetakUlang perangkat dimintaPada dimintaOleh
     nota {
       id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
-      jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon diskonPersetujuanId ongkir total hargaJual dppNilaiLain
-      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pengaturanPajakId pkp aturanPembulatan tarifPpnBp
-      tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank pembeliNama pembeliAlamat pembeliOrangBadan
-      pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
+      jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon ongkir total hargaJual dppNilaiLain
+      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pkp aturanPembulatan tarifPpnBp
+      tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank tokoMerek tokoPesanNota pembeliNama pembeliAlamat
+      pembeliOrangBadan pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
       barisNotas_on_nota(orderBy: [{ noBaris: ASC }], limit: 200) {
         id noBaris jenisBaris barangId satuanJualId kodeBarang namaBarang satuan isi qty qtyDasar hargaSatuan sumberHarga
         tingkatDipakai hargaPersetujuanId bruto diskonBagian jumlah hargaJual dppNilaiLain ppn pembulatan kodeBarangDjp
@@ -240,14 +242,14 @@ query AntrianCetak($toko: UUID!)
     pembayaran {
       id jenis metode jumlah uangDiterima kembalian referensi notaId piutangAwalId tanggal waktu kasirUid kasirNama tokoId
       nota {
-        nomor tanggal jatuhTempo pelangganId pembeliNama tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank
+        nomor tanggal jatuhTempo pelangganId pembeliNama tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank tokoMerek
         pembayarans_on_nota(limit: 500) { id jenis metode jumlah waktu }
       }
       piutangAwal {
         nomorAsal tanggalAsal jatuhTempo jumlah pelangganId pelanggan { nama }
         pembayarans_on_piutangAwal(limit: 500) { id jenis metode jumlah waktu }
       }
-      toko { id namaNota alamat npwp telepon rekeningBank }
+      toko { id namaNota alamat npwp telepon rekeningBank merekCetak }
     }
     sesiKasId
   }
