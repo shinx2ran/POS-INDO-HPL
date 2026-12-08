@@ -33,6 +33,8 @@ import {
 import { connectFunctionsEmulator, type Functions, getFunctions, httpsCallable } from "firebase/functions";
 import { type Adapter, GalatMasuk, GalatTransport, type MasukanPutusan, type PenggunaAuth } from "./adapter.ts";
 import { notaDariBaca } from "./cetak.ts";
+import type { FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
+import { peta, tanpaKosong } from "./laporan-peta.ts";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import type {
   AntrianCetak,
@@ -409,6 +411,31 @@ export class AdapterFirebase implements Adapter {
         pembelianId: uN(a.pembelianId), pembagianOngkirId: uN(a.pembagianOngkirId), jumlah: n(a.jumlah),
       })),
     }));
+  }
+  // ---- reports (8.4) ----
+  async laporanStok(toko: string, f: FilterStok, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("LaporanStok", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vLaporanStoks").map(peta.stok);
+  }
+  async laporanStokNilai(toko: string, f: FilterStok, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("LaporanStokNilai", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vLaporanStokNilais").map(peta.stokNilai);
+  }
+  async stokAkhirBulan(toko: string, f: FilterStokBulan, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("StokAkhirBulan", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vStokAkhirBulans").map(peta.stokBulan);
+  }
+  async stokAkhirBulanNilai(toko: string, f: FilterStokBulan, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("StokAkhirBulanNilai", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vStokAkhirBulanNilais").map(peta.stokBulanNilai);
+  }
+  async laporanPenjualan(toko: string, f: FilterPenjualan, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("LaporanPenjualan", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vLaporanPenjualans").map(peta.penjualan);
+  }
+  async penjualanHarian(toko: string, f: FilterHarian, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("PenjualanHarian", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vPenjualanHarians").map(peta.harian);
+  }
+  async penjualanMargin(toko: string, f: FilterMargin, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("PenjualanMargin", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vPenjualanMargins").map(peta.margin);
+  }
+  async piutangUmur(toko: string, f: FilterPiutang, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("PiutangUmur", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vPiutangUmurs").map(peta.piutang);
   }
   /** [Builder decision] `PenyetujuToko($toko)` (operasional, baca.gql): the active kasir_senior and pemilik
    *  of the store with their names, so the PIN dialog can name the approver. Not in 8.2. */

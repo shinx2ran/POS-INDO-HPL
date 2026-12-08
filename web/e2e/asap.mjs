@@ -3,7 +3,7 @@
 // nota (senior PIN at the counter, NOTA PENGGANTI) -> a faktur tempo sale (NOTA (FAKTUR PAJAK)) -> Bayar tempo
 // (KWITANSI) -> Daftar cetak (a tablet's kwitansi request, printed through kontrak's mapper) -> Ditahan
 // (Tahan, Lanjutkan) -> Persetujuan (a waiting request decided with a PIN) -> [rev 3.8] the owner's purchase with
-// PPN -> Utang supplier paid off -> the count-link phone page at /hitung#k=... without a sign-in. Invented data only.
+// PPN -> Utang supplier paid off -> [8.4] Laporan > Penjualan (table, Excel) -> the count-link phone page at /hitung#k=... without a sign-in. Invented data only.
 // Run with `npm run uji:web` (builds first). Chromium comes from the global Playwright install.
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -213,6 +213,16 @@ try {
   await page.getByRole("button", { name: "Bayar Rp 1.665.000" }).click();
   await page.getByText("Tidak ada utang supplier").waitFor();
   ok("Utang supplier: the debt shown and paid off");
+
+  // [8.4] Laporan > Penjualan as the owner: the day's sale lines in a table, the owner's Margin tab, the Excel download
+  await page.getByRole("link", { name: "Laporan", exact: true }).click();
+  await page.getByRole("link", { name: "Penjualan", exact: true }).click();
+  await page.getByRole("tab", { name: "Margin" }).waitFor();
+  await page.getByRole("button", { name: "Muat", exact: true }).click();
+  await page.getByRole("table", { name: "Laporan penjualan" }).getByText(nomor).first().waitFor();
+  const [unduhan] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Unduh Excel" }).click()]);
+  if (!/^laporan-penjualan_cv_\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}\.xlsx$/.test(unduhan.suggestedFilename())) throw new Error(`excel file name ${unduhan.suggestedFilename()}`);
+  ok("Laporan > Penjualan: the sale lines in a table and the Excel download");
 
   // [rev 3 count links] the phone page, in a fresh browser context (no sign-in, no session) on a 360 px screen
   const ponsel = await browser.newContext({ viewport: { width: 360, height: 640 } });

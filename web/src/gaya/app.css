@@ -38,3 +38,51 @@
     box-shadow: none;
   }
 }
+
+/* The A4 report print (8.4). It applies only while a report prints: laporan.ts adds the class on <html> and an
+   A4 @page rule around window.print() and removes both after, so the 80 mm nota print above is untouched. */
+.kepala-cetak {
+  display: none;
+}
+
+@media print {
+  html.cetak-laporan,
+  html.cetak-laporan body {
+    width: auto;
+    background: #fff;
+    color: #000;
+  }
+  html.cetak-laporan .kepala-cetak {
+    display: block;
+    margin-bottom: 4mm;
+    border-bottom: 1px solid #000;
+    padding-bottom: 2mm;
+    font-size: 10px;
+  }
+  html.cetak-laporan main {
+    padding: 0;
+  }
+  html.cetak-laporan .overflow-x-auto {
+    overflow: visible;
+  }
+  html.cetak-laporan table.tabel-laporan {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 9px;
+  }
+  html.cetak-laporan table.tabel-laporan thead {
+    display: table-header-group;
+  }
+  html.cetak-laporan table.tabel-laporan tr {
+    break-inside: avoid;
+  }
+  html.cetak-laporan table.tabel-laporan th,
+  html.cetak-laporan table.tabel-laporan td {
+    padding: 0.5mm 1mm;
+    border-bottom: 0.2mm solid #999;
+  }
+  html.cetak-laporan .ringkasan-laporan {
+    break-inside: avoid;
+    font-size: 10px;
+  }
+}

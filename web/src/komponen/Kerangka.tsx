@@ -34,7 +34,12 @@ export function bolehPembelian(k: { peran: string; toko: { pembelianOlehSenior: 
   return !!k && (k.peran === "pemilik" || (k.peran === "kasir_senior" && k.toko.pembelianOlehSenior));
 }
 
-const MENU: { ke: string; teks: string; peran?: string[]; pembelian?: boolean }[] = [
+/** 8.1 class laporan: the owner, and every member of a store whose laporanPemilikSaja is false (the server refuses anyone else). */
+export function bolehLaporan(k: { peran: string; toko: { laporanPemilikSaja: boolean } } | null | undefined): boolean {
+  return !!k && (k.peran === "pemilik" || !k.toko.laporanPemilikSaja);
+}
+
+const MENU: { ke: string; teks: string; peran?: string[]; pembelian?: boolean; laporan?: boolean }[] = [
   { ke: "/kasir", teks: "Kasir" },
   { ke: "/riwayat", teks: "Riwayat" },
   { ke: "/kas", teks: "Kas harian" },
@@ -45,6 +50,7 @@ const MENU: { ke: string; teks: string; peran?: string[]; pembelian?: boolean }[
   { ke: "/pembelian", teks: "Pembelian", pembelian: true },
   { ke: "/utang", teks: "Utang supplier", pembelian: true },
   { ke: "/supplier", teks: "Supplier", pembelian: true },
+  { ke: "/laporan", teks: "Laporan", laporan: true },
   { ke: "/galat", teks: "Galat", peran: ["pemilik"] },
 ];
 
@@ -59,7 +65,7 @@ export function Kerangka() {
           {anggota.map((k) => <option key={k.toko.id} value={k.toko.id}>{k.toko.nama}</option>)}
         </select>
         <nav className="flex flex-wrap gap-1">
-          {MENU.filter((m) => (!m.peran || m.peran.includes(tokoAktif?.peran ?? "")) && (!m.pembelian || bolehPembelian(tokoAktif))).map((m) => (
+          {MENU.filter((m) => (!m.peran || m.peran.includes(tokoAktif?.peran ?? "")) && (!m.pembelian || bolehPembelian(tokoAktif)) && (!m.laporan || bolehLaporan(tokoAktif))).map((m) => (
             <NavLink key={m.ke} to={m.ke} className={({ isActive }) => `rounded px-2 py-1 text-sm ${isActive ? "bg-white text-blue-900" : "hover:bg-blue-800"}`}>{m.teks}</NavLink>
           ))}
         </nav>

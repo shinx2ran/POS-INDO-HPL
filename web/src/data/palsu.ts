@@ -22,6 +22,8 @@ import {
   type TingkatHarga,
   type Toko,
 } from "./jenis.ts";
+import * as lap from "./palsu-laporan.ts";
+import type { FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { type BarangPalsu, bb, type Ctx, id, kanon, type M, milli, type MutasiPalsu, type SatuanPalsu, teksQty, Tolak, UUID } from "./palsu-dasar.ts";
 import { PembelianPalsu } from "./palsu-beli.ts";
 import { HitungPalsu } from "./palsu-hitung.ts";
@@ -445,6 +447,41 @@ export class AdapterPalsu implements Adapter {
     const hari = this.tanggal();
     return this.nota.filter((n) => n.toko_id === toko && n.tanggal === hari)
       .sort((a, b) => b.waktu.localeCompare(a.waktu)).slice(lewati, lewati + batas).map((n) => this.riwayatBaris(n));
+  }
+  // ---- reports (8.4) ----
+  /** The class rules of the report reads: laporan (pemilik, or any member of a store whose laporanPemilikSaja is false) and, for the cost reads, pemilik. */
+  private bacaLaporan(toko: string, pemilikSaja: boolean): lap.DataLaporan {
+    this.jaringan();
+    const peran = this.anggota(toko);
+    if (peran !== "pemilik" && (pemilikSaja || this.tokoDari(toko).laporanPemilikSaja)) throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
+    return {
+      toko, hari: this.tanggal(), tetap: toko === CV, barang: this.barang, nota: this.nota, pelunasan: this.pelunasan,
+      pelanggan: this.pelanggan.map((p) => ({ id: p.id, kode: p.kode, nama: p.nama })),
+    };
+  }
+  async laporanStok(toko: string, f: FilterStok, batas: number, lewati: number) {
+    return lap.laporanStok(this.bacaLaporan(toko, false), f).slice(lewati, lewati + batas);
+  }
+  async laporanStokNilai(toko: string, f: FilterStok, batas: number, lewati: number) {
+    return lap.laporanStokNilai(this.bacaLaporan(toko, true), f).slice(lewati, lewati + batas);
+  }
+  async stokAkhirBulan(toko: string, f: FilterStokBulan, batas: number, lewati: number) {
+    return lap.stokAkhirBulan(this.bacaLaporan(toko, false), f).slice(lewati, lewati + batas);
+  }
+  async stokAkhirBulanNilai(toko: string, f: FilterStokBulan, batas: number, lewati: number) {
+    return lap.stokAkhirBulanNilai(this.bacaLaporan(toko, true), f).slice(lewati, lewati + batas);
+  }
+  async laporanPenjualan(toko: string, f: FilterPenjualan, batas: number, lewati: number) {
+    return lap.laporanPenjualan(this.bacaLaporan(toko, false), f).slice(lewati, lewati + batas);
+  }
+  async penjualanHarian(toko: string, f: FilterHarian, batas: number, lewati: number) {
+    return lap.penjualanHarian(this.bacaLaporan(toko, false), f).slice(lewati, lewati + batas);
+  }
+  async penjualanMargin(toko: string, f: FilterMargin, batas: number, lewati: number) {
+    return lap.penjualanMargin(this.bacaLaporan(toko, true), f).slice(lewati, lewati + batas);
+  }
+  async piutangUmur(toko: string, f: FilterPiutang, batas: number, lewati: number) {
+    return lap.piutangUmur(this.bacaLaporan(toko, false), f).slice(lewati, lewati + batas);
   }
   async tagihanPelanggan(toko: string, pelanggan: string): Promise<Tagihan[]> {
     this.jaringan();

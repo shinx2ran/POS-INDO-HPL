@@ -62,3 +62,16 @@ export function tanggalTampil(t: string | null | undefined): string {
   const [y, m, d] = t.split("-");
   return `${d}-${m}-${y}`;
 }
+
+/** The same as `angka`, for an exact bigint amount (the report screens). */
+export function angkaBesar(n: bigint): string {
+  const neg = n < 0n;
+  return `${neg ? "-" : ""}${(neg ? -n : n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
+}
+
+/** The same as `rupiah`, for an exact bigint amount: "Rp 1.250.000", negative with a minus sign. */
+export function rupiahBesar(n: bigint | null | undefined): string {
+  if (n === null || n === undefined) return "-";
+  const a = angkaBesar(n);
+  return a.startsWith("-") ? `-Rp ${a.slice(1)}` : `Rp ${a}`;
+}

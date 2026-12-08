@@ -10,6 +10,7 @@ import { AntrianCetak } from "./hal/AntrianCetak.tsx";
 import { Cetak } from "./hal/Cetak.tsx";
 import { DaftarGalat } from "./hal/DaftarGalat.tsx";
 import { Ditahan } from "./hal/Ditahan.tsx";
+import { HalLaporan, LaporanPenjualan, LaporanPiutang, LaporanStok } from "./hal/Laporan.tsx";
 import { Hitung } from "./hal/Hitung.tsx";
 import { KasHarian } from "./hal/KasHarian.tsx";
 import { Kasir } from "./hal/Kasir.tsx";
@@ -62,6 +63,12 @@ export function App() {
           <Route path="/pembelian/:id" element={<HalPembelianDetail />} />
           <Route path="/pembelian/:id/koreksi" element={<HalKoreksiPembelian />} />
           <Route path="/utang" element={<HalUtangSupplier />} />
+          <Route path="/laporan" element={<HalLaporan />}>
+            <Route index element={<Navigate to="stok" replace />} />
+            <Route path="stok" element={<LaporanStok />} />
+            <Route path="penjualan" element={<LaporanPenjualan />} />
+            <Route path="piutang" element={<LaporanPiutang />} />
+          </Route>
           <Route path="*" element={<Navigate to="/kasir" replace />} />
         </Route>
       </Routes>

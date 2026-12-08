@@ -5,6 +5,22 @@
 import type { Jawaban } from "@pos/kontrak";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import type {
+  BarisHarian,
+  BarisMargin,
+  BarisPenjualan,
+  BarisPiutang,
+  BarisStok,
+  BarisStokBulan,
+  BarisStokBulanNilai,
+  BarisStokNilai,
+  FilterHarian,
+  FilterMargin,
+  FilterPenjualan,
+  FilterPiutang,
+  FilterStok,
+  FilterStokBulan,
+} from "./jenis-laporan.ts";
+import type {
   AntrianCetak,
   BarisKatalog,
   BarisRiwayat,
@@ -121,6 +137,16 @@ export interface Adapter {
   saldoSupplier(toko: string): Promise<SaldoSupplier[]>;
   /** [rev 3.8] DaftarPembayaranSupplier: payments and reversals from `dari`, newest first. */
   daftarPembayaranSupplier(toko: string, dari: string): Promise<PembayaranSupplierBaris[]>;
+  // Reports (8.4). Class laporan (pemilik, or any member while the store's laporanPemilikSaja is false); the
+  // …Nilai and Margin reads are pemilik only. Paged by batas/lewati; the screen reads 1000 at a time.
+  laporanStok(toko: string, f: FilterStok, batas: number, lewati: number): Promise<BarisStok[]>;
+  laporanStokNilai(toko: string, f: FilterStok, batas: number, lewati: number): Promise<BarisStokNilai[]>;
+  stokAkhirBulan(toko: string, f: FilterStokBulan, batas: number, lewati: number): Promise<BarisStokBulan[]>;
+  stokAkhirBulanNilai(toko: string, f: FilterStokBulan, batas: number, lewati: number): Promise<BarisStokBulanNilai[]>;
+  laporanPenjualan(toko: string, f: FilterPenjualan, batas: number, lewati: number): Promise<BarisPenjualan[]>;
+  penjualanHarian(toko: string, f: FilterHarian, batas: number, lewati: number): Promise<BarisHarian[]>;
+  penjualanMargin(toko: string, f: FilterMargin, batas: number, lewati: number): Promise<BarisMargin[]>;
+  piutangUmur(toko: string, f: FilterPiutang, batas: number, lewati: number): Promise<BarisPiutang[]>;
   // Writes: one transport call, no retry (kirim.ts retries). Throws GalatTransport when the outcome is unknown.
   aksiSekali(aksi: string, toko: string, kunci: string, muatan: Record<string, unknown>): Promise<Jawaban>;
   /** The PIN function (pinPos): decides an approval request after checking the approver (7.4). */

@@ -1,0 +1,164 @@
+// The shared shell of the report screens (8.4): the filters row, the "Muat" step that reads every page of the
+// query (up to 20.000 rows), the table, the totals under it, "Unduh Excel" and "Cetak" (A4). The next reports
+// (pembelian, PPN masukan, pengeluaran, opname) reuse it with their own columns and filters.
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { BATAS_BARIS_LAPORAN, bukuXlsx, type KolomLap, mulaiCetakLaporan, muatSemua, namaBerkas, PESAN_TERLALU_BANYAK, type RingkasanLap, selesaiCetakLaporan, unduhBerkas } from "../data/laporan.ts";
+import { qtyTampil, rupiahBesar, tanggalTampil, waktuTampil } from "../data/waktu.ts";
+import { useApp } from "../konteks.tsx";
+import { useBaca } from "./kirim.ts";
+import { PesanInfo, Tombol } from "./umum.tsx";
+
+/** A tab row (role tab) for the views of one report. */
+export function TabLaporan<K extends string>({ nama, pilihan, nilai, ubah }: { nama: string; pilihan: { kunci: K; teks: string }[]; nilai: K; ubah: (k: K) => void }) {
+  return (
+    <div role="tablist" aria-label={nama} className="jangan-cetak mb-2 flex flex-wrap gap-1 text-sm">
+      {pilihan.map((p) => (
+        <button key={p.kunci} type="button" role="tab" aria-selected={p.kunci === nilai}
+          className={`rounded border px-3 py-1 ${p.kunci === nilai ? "border-blue-800 bg-blue-800 text-white" : "border-slate-300 bg-white hover:bg-slate-100"}`}
+          onClick={() => ubah(p.kunci)}>{p.teks}</button>
+      ))}
+    </div>
+  );
+}
+
+/** A labelled filter box of the filters row. */
+export function IsianLaporan({ label, children }: { label: string; children: ReactNode }) {
+  return <label className="flex flex-col text-sm">{label}{children}</label>;
+}
+
+function teksSel<T>(k: KolomLap<T>, r: T): string {
+  if (k.tampil) return k.tampil(r);
+  const v = k.nilai(r);
+  if (v === null) return "";
+  if (k.jenis === "rupiah") return rupiahBesar(v as bigint);
+  if (k.jenis === "qty") return qtyTampil(v as string);
+  if (k.jenis === "tanggal") return tanggalTampil(v as string);
+  return String(v);
+}
+
+interface Hasil<T> {
+  baris: T[];
+  terlalu: boolean;
+  /** what was asked at "Muat": the header of the print and the name of the file follow it, not the boxes now */
+  judul: string;
+  periode: string;
+  bagian: string[];
+}
+
+export interface PropsLaporan<T> {
+  /** the file name part after "laporan-": "penjualan" */
+  berkas: string;
+  /** the title printed on the page and used as the table's name */
+  judul: string;
+  /** the Excel sheet name of the rows */
+  lembar: string;
+  /** the period line of the printed header ("01-12-2026 s/d 07-12-2026") */
+  periode: string;
+  /** more file name parts (the dates) */
+  bagianBerkas: string[];
+  arah: "tegak" | "datar";
+  kolom: KolomLap<T>[];
+  /** one page of the query as the boxes are now; called at "Muat" */
+  ambil: (batas: number, lewati: number) => Promise<T[]>;
+  ringkasan?: (baris: T[]) => RingkasanLap[];
+  saring?: ReactNode;
+  kosong?: string;
+}
+
+export function PanelLaporan<T>(p: PropsLaporan<T>) {
+  const { tokoAktif } = useApp();
+  const baca = useBaca();
+  const [hasil, setHasil] = useState<Hasil<T> | null>(null);
+  const [memuat, setMemuat] = useState(false);
+  const [pesan, setPesan] = useState<string | null>(null);
+  const [dicetak, setDicetak] = useState("");
+  const toko = tokoAktif?.toko ?? null;
+
+  const muat = useCallback(async () => {
+    setMemuat(true);
+    setPesan(null);
+    const h = await baca(() => muatSemua(p.ambil));
+    setMemuat(false);
+    if (h.ok) setHasil({ ...h.nilai, judul: p.judul, periode: p.periode, bagian: p.bagianBerkas });
+    else setPesan(h.pesan);
+  }, [baca, p.ambil, p.judul, p.periode, p.bagianBerkas]);
+
+  // Ctrl+P on the page prints the report too: the same switch as the Cetak button, undone after the print.
+  useEffect(() => {
+    const sebelum = () => { setDicetak(waktuTampil(new Date().toISOString())); mulaiCetakLaporan(p.arah); };
+    window.addEventListener("beforeprint", sebelum);
+    window.addEventListener("afterprint", selesaiCetakLaporan);
+    return () => { window.removeEventListener("beforeprint", sebelum); window.removeEventListener("afterprint", selesaiCetakLaporan); selesaiCetakLaporan(); };
+  }, [p.arah]);
+
+  if (!toko) return null;
+  const ringkas = hasil && !hasil.terlalu ? (p.ringkasan?.(hasil.baris) ?? []) : [];
+
+  const unduh = () => {
+    if (!hasil) return;
+    try {
+      unduhBerkas(namaBerkas(p.berkas, toko.kode, hasil.bagian), bukuXlsx(p.lembar, p.kolom, hasil.baris, ringkas));
+    } catch {
+      setPesan("Berkas Excel gagal dibuat");
+    }
+  };
+  const cetak = () => {
+    setDicetak(waktuTampil(new Date().toISOString()));
+    mulaiCetakLaporan(p.arah);
+    // let the header text render before the print dialog freezes the page
+    setTimeout(() => { window.print(); selesaiCetakLaporan(); }, 50);
+  };
+
+  return (
+    <section aria-label={p.judul}>
+      <div className="jangan-cetak mb-2 flex flex-wrap items-end gap-2">
+        {p.saring}
+        <Tombol onClick={() => void muat()} disabled={memuat}>{memuat ? "Memuat…" : "Muat"}</Tombol>
+        <span className="ml-auto flex gap-2">
+          <Tombol varian="kedua" disabled={!hasil || hasil.terlalu} onClick={unduh}>Unduh Excel</Tombol>
+          <Tombol varian="kedua" disabled={!hasil || hasil.terlalu} onClick={cetak}>Cetak</Tombol>
+        </span>
+      </div>
+      {pesan ? <div className="jangan-cetak mb-2"><PesanInfo warna="kuning">{pesan}</PesanInfo></div> : null}
+      {hasil?.terlalu ? <div className="jangan-cetak mb-2"><PesanInfo warna="kuning">{PESAN_TERLALU_BANYAK}</PesanInfo></div> : null}
+      {hasil && !hasil.terlalu ? (
+        <div>
+          <div className="kepala-cetak">
+            <div className="text-base font-bold">{toko.nama}</div>
+            <div className="text-sm font-semibold">{hasil.judul}</div>
+            <div>{hasil.periode}</div>
+            <div>Dicetak: {dicetak}</div>
+          </div>
+          <div className="mb-1 text-xs text-slate-500 jangan-cetak">{hasil.baris.length} baris (maksimum {BATAS_BARIS_LAPORAN.toLocaleString("id-ID")})</div>
+          <div className="overflow-x-auto">
+            <table className="tabel-laporan w-full bg-white text-xs" aria-label={hasil.judul}>
+              <thead>
+                <tr className="border-b text-left text-slate-500">
+                  {p.kolom.map((k) => <th key={k.judul} className={k.jenis === "rupiah" || k.jenis === "qty" ? "px-1 text-right" : "px-1"}>{k.judul}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {hasil.baris.map((r, i) => (
+                  <tr key={i} className="border-b">
+                    {p.kolom.map((k) => <td key={k.judul} className={`px-1 ${k.jenis === "rupiah" || k.jenis === "qty" ? "text-right" : ""}`}>{teksSel(k, r)}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {!hasil.baris.length ? <p className="p-4 text-center text-slate-400">{p.kosong ?? "Tidak ada data"}</p> : null}
+          {ringkas.length ? (
+            <dl aria-label={`Total ${hasil.judul}`} className="ringkasan-laporan mt-3 max-w-xl text-sm">
+              {ringkas.map((r) => (
+                <div key={r.label} className="flex justify-between gap-4 border-b py-0.5">
+                  <dt>{r.label}</dt>
+                  <dd className="font-semibold" data-testid={`total-${r.label}`}>{rupiahBesar(r.nilai)}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
