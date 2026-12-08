@@ -54,7 +54,7 @@ Rules for every phase: whole rupiah as integers, no float; no view reads a mutab
 | Emulator dress rehearsal of a full selling day | Built; all figures reconcile | `tests/emu/gladi.test.ts` |
 | Fake backend keys saved actions by key alone, as the database does | Fixed | `web/src/data/palsu.ts` (`kunciTetap`) |
 | Both stores start on Sun 3 Jan 2027; the two-store cart (decision 284): one press, two notas, payment, discount and ongkir per store | Built. Database half: Opus review, no bug. Screen: Opus review found 7 points, all fixed with tests, re-check passed | `0400_aksi_nota.sql` part 4, `db/tests/keranjang.test.ts`, `web/src/hal/Kasir.tsx`, `web/src/data/keranjang.ts`, `web/test/kasir-dua-toko.test.tsx` |
-| First practice release on Google (8 Dec, started early) | Tests green on GitHub (PostgreSQL 16 and 18); database, tables and rules installed on the practice project; deploy step being worked through | `.github/workflows/`, `docs/release-guide.md` (block 3b added) |
+| First practice release on Google (8 Dec, started early) | Green on the 8th run (Rilis #8): tests on PostgreSQL 16 and 18, database, tables, rules, five functions, the app and the smoke test. Next: the owner's trial checks, the count-link check (release guide Part 2 step 7), the production project's setup | `.github/workflows/`, `docs/release-guide.md` (block 3b added) |
 
 Open follow-ups:
 - Two-store cart: faktur pajak type and manual price are single-store only; a part total of 0 gives an unhelpful
