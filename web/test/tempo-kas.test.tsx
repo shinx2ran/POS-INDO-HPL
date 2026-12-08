@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
+import { rupiah } from "../src/data/waktu.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PESAN_KODE } from "@pos/kontrak";
@@ -406,7 +407,7 @@ describe("a frozen request survives a store switch in its own store", () => {
     expect(nonaktif(screen.getByLabelText("Jumlah"))).toBe(true);             // still locked: no new payment can start
     k.putus = false;
     await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
-    await screen.findByText("Kas masuk dicatat");
+    await screen.findByText(/Kas masuk dicatat \(toko CV Contoh Jaya\)/);
     const kirim = log(a, "catat_kas_masuk");
     expect(new Set(kirim.map((x) => x.kunci)).size).toBe(1);
     expect((await a.sesiKasAktif(CV)).sesi?.kasMasuk).toBe(5000);
@@ -417,7 +418,7 @@ describe("a frozen request survives a store switch in its own store", () => {
     const { u, a } = await kasMasukBeku(true);
     await pilihToko(u, TOKO2);
     await u.click(screen.getByRole("button", { name: "Periksa" }));
-    expect(await screen.findByText("Kas masuk dicatat")).toBeTruthy();
+    expect(await screen.findByText(/Kas masuk dicatat \(toko CV Contoh Jaya\)/)).toBeTruthy();
     expect(screen.queryByText(/Belum tercatat di server/)).toBeNull();
     expect((await a.sesiKasAktif(TOKO2)).sesi?.kasMasuk).toBe(0);
   }, 20000);
@@ -453,4 +454,221 @@ describe("a frozen request survives a store switch in its own store", () => {
     expect(kunciUnik(a, "terima_pembayaran_tempo")).toBe(1);
     expect(await sisaTagihan(a, andi.pelangganId)).toBe(nota.total - 10_000);
   }, 20000);
+});
+
+// ---------------------------------------------------------------- the store switch: what the screen shows ([rev 3.13 re-check])
+// The two stores never mix on screen either: after a switch the other store's drawer, customer, bill and approval dialog are
+// gone, and an ok answer for a request of another store says which store it was recorded in.
+describe("a store switch leaves nothing of the other store on screen", () => {
+  const pilihToko = (u: U, id: string) => u.selectOptions(screen.getByRole("combobox", { name: "Toko" }), id);
+  async function siapDuaToko() {
+    const a = await siap();
+    await a.aksiSekali("buka_sesi_kas", TOKO2, kunciBaru(), { versi: 1, modal_awal: 100_000 });
+    return a;
+  }
+  /** every action with its store and answer; `ubah` may rewrite the answer of an action */
+  function rekam(a: AdapterPalsu, ubah?: (aksi: string, j: Awaited<ReturnType<AdapterPalsu["aksiSekali"]>>) => void) {
+    const asli = a.aksiSekali.bind(a);
+    const catatan: { aksi: string; toko: string; kunci: string; muatan: M; ok?: boolean }[] = [];
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      const e = { aksi: ak, toko, kunci, muatan: structuredClone(muatan) as M } as (typeof catatan)[number];
+      catatan.push(e);
+      const j = await asli(ak, toko, kunci, muatan);
+      e.ok = j.ok;
+      ubah?.(ak, j);
+      return j;
+    });
+    return catatan;
+  }
+  /** TOKO2's drawer is asked for but not answered until `lepas()`; CV's is answered at once */
+  function tahanLaciToko2(a: AdapterPalsu) {
+    const asli = a.sesiKasAktif.bind(a);
+    let lepas!: () => void;
+    const tahan = new Promise<void>((r) => { lepas = r; });
+    vi.spyOn(a, "sesiKasAktif").mockImplementation(async (t: string) => {
+      const j = await asli(t);
+      if (t === TOKO2) await tahan;
+      return j;
+    });
+    return lepas;
+  }
+  const uang = () => screen.queryByTestId("uang-seharusnya")?.textContent ?? null;
+
+  it("Kas harian: while the other store's drawer loads, the old drawer is gone and no write button is there; the write goes to the shown store", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    await a.aksiSekali("catat_kas_masuk", CV, kunciBaru(), { versi: 1, jenis: "kas_masuk_lain", jumlah: 33_000, catatan: "beda" });
+    const lepas = tahanLaciToko2(a);
+    pasang(a, "/kas");
+    await waitFor(() => expect(uang()).toContain("133.000"));
+    const kirim = rekam(a);
+    await pilihToko(u, TOKO2);
+    expect(uang()).toBeNull();                                                   // CV's drawer is not shown under TOKO2
+    expect(screen.queryByRole("button", { name: "Kas masuk" })).toBeNull();      // and nothing can be written meanwhile
+    expect(screen.queryByRole("button", { name: "Tutup laci" })).toBeNull();
+    lepas();
+    await waitFor(() => expect(uang()).toContain("100.000"));                    // TOKO2's own drawer
+    expect(kirim.filter((x) => x.aksi === "catat_kas_masuk")).toHaveLength(0);
+    await u.click(screen.getByRole("button", { name: "Kas masuk" }));
+    await u.type(screen.getByLabelText("Jumlah"), "7000");
+    await u.type(screen.getByLabelText("Catatan kas"), "Uang receh");
+    await u.click(screen.getByRole("button", { name: "Simpan" }));
+    await waitFor(() => expect(uang()).toContain("107.000"));
+    expect(kirim.filter((x) => x.aksi === "catat_kas_masuk").map((x) => x.toko)).toEqual([TOKO2]);
+  }, 20000);
+
+  it("Kas harian: a drawer answer that lands after the store was switched again is dropped (CV, TOKO2, CV)", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    await a.aksiSekali("catat_kas_masuk", CV, kunciBaru(), { versi: 1, jenis: "kas_masuk_lain", jumlah: 33_000, catatan: "beda" });
+    const lepas = tahanLaciToko2(a);
+    pasang(a, "/kas");
+    await waitFor(() => expect(uang()).toContain("133.000"));
+    await pilihToko(u, TOKO2);
+    await pilihToko(u, CV);
+    await waitFor(() => expect(uang()).toContain("133.000"));
+    lepas();                                                                      // TOKO2's answer arrives last
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.getByRole("combobox", { name: "Toko" })).toHaveProperty("value", CV);
+    expect(uang()).toContain("133.000");                                          // still CV's: the late answer was dropped
+  }, 20000);
+
+  it("Kas harian: an open form of the old store is closed by a switch", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    pasang(a, "/kas");
+    await screen.findByTestId("uang-seharusnya");
+    await u.click(screen.getByRole("button", { name: "Kas masuk" }));
+    await u.type(screen.getByLabelText("Jumlah"), "7000");
+    await pilihToko(u, TOKO2);
+    await waitFor(() => expect(screen.queryByLabelText("Jumlah")).toBeNull());
+    await screen.findByTestId("uang-seharusnya");
+    expect(screen.queryByLabelText("Jumlah")).toBeNull();
+  }, 20000);
+
+  it("Bayar tempo: the customer and bill of the old store are gone after a switch, and nothing can be paid", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    const { andi, nota } = await jualTempo(a);
+    pasang(a, "/tempo");
+    await u.click(await screen.findByRole("button", { name: new RegExp(andi.nama) }));
+    await u.click(await within(await screen.findByRole("list", { name: "Tagihan" })).findByRole("button", { name: new RegExp(nota.nomor) }));
+    expect(screen.getByRole("button", { name: "Bayar" })).toBeTruthy();
+    const kirim = rekam(a);
+    await pilihToko(u, TOKO2);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(screen.queryByRole("heading", { name: andi.nama })).toBeNull();
+    expect(screen.queryByRole("button", { name: new RegExp(nota.nomor) })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Bayar" })).toBeNull();
+    expect(screen.queryByLabelText("Jumlah dibayar")).toBeNull();
+    expect(screen.getByText("Pilih pelanggan")).toBeTruthy();
+    expect(kirim.filter((x) => x.aksi === "terima_pembayaran_tempo")).toHaveLength(0);
+  }, 20000);
+
+  it("Bayar tempo: a customer list or bill answer of the old store that lands after the switch is dropped", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    const { andi, nota } = await jualTempo(a);
+    pasang(a, "/tempo");
+    const asli = a.tagihanPelanggan.bind(a);
+    let lepas!: () => void;
+    const tahan = new Promise<void>((r) => { lepas = r; });
+    vi.spyOn(a, "tagihanPelanggan").mockImplementation(async (t: string, p: string) => { const j = await asli(t, p); await tahan; return j; });
+    await u.click(await screen.findByRole("button", { name: new RegExp(andi.nama) }));
+    await pilihToko(u, TOKO2);
+    lepas();                                                                      // the CV bills arrive under TOKO2
+    await new Promise((r) => setTimeout(r, 300));
+    expect(screen.queryByRole("button", { name: new RegExp(nota.nomor) })).toBeNull();
+  }, 20000);
+
+  it("Kas harian: the approval dialog is closed by a switch and no approved cash-out goes to the other store", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    pasang(a, "/kas");
+    await screen.findByTestId("uang-seharusnya");
+    const kirim = rekam(a);
+    await u.click(screen.getByRole("button", { name: "Kas keluar" }));
+    await u.type(screen.getByLabelText("Jumlah"), "250000");
+    await u.type(screen.getByLabelText("Catatan kas"), "Beli lem");
+    await u.click(screen.getByRole("button", { name: "Simpan" }));
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    await u.type(within(d).getByLabelText("Alasan"), "stok habis");
+    await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+    await within(d).findByRole("combobox", { name: "Penyetuju" });
+    await pilihToko(u, TOKO2);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull());
+    await screen.findByTestId("uang-seharusnya");
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+    const keluar = kirim.filter((x) => x.aksi === "catat_kas_keluar");
+    expect(keluar.map((x) => x.toko)).toEqual([CV]);                              // the one refused send; nothing went to TOKO2
+    expect(kirim.find((x) => x.aksi === "minta_persetujuan")!.toko).toBe(CV);
+  }, 20000);
+
+  it("Kas harian: an ok for a request of the other store names that store", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    pasang(a, "/kas");
+    await screen.findByTestId("uang-seharusnya");
+    const k = hilangkanJawaban(a, "catat_kas_masuk");
+    k.sampai = false;
+    await u.click(screen.getByRole("button", { name: "Kas masuk" }));
+    await u.type(screen.getByLabelText("Jumlah"), "5000");
+    await u.type(screen.getByLabelText("Catatan kas"), "Uang receh");
+    await u.click(screen.getByRole("button", { name: "Simpan" }));
+    await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 });
+    await pilihToko(u, TOKO2);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    const m = await screen.findByText(/Kas masuk dicatat/);
+    expect(m.textContent).toBe("Kas masuk dicatat (toko CV Contoh Jaya)");
+    expect((await a.sesiKasAktif(CV)).sesi?.kasMasuk).toBe(5000);
+    expect((await a.sesiKasAktif(TOKO2)).sesi?.kasMasuk).toBe(0);
+  }, 30000);
+
+  it("Kas harian: an ok for a request of the shown store names no store", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    pasang(a, "/kas");
+    await screen.findByTestId("uang-seharusnya");
+    const k = hilangkanJawaban(a, "catat_kas_masuk");
+    k.sampai = false;
+    await u.click(screen.getByRole("button", { name: "Kas masuk" }));
+    await u.type(screen.getByLabelText("Jumlah"), "5000");
+    await u.type(screen.getByLabelText("Catatan kas"), "Uang receh");
+    await u.click(screen.getByRole("button", { name: "Simpan" }));
+    await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 });
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    expect((await screen.findByText(/Kas masuk dicatat/)).textContent).toBe("Kas masuk dicatat");
+  }, 30000);
+
+  it("Bayar tempo: an ok for a payment of the other store names that store, and the old store's customer is cleared", async () => {
+    const u = userEvent.setup();
+    const a = await siapDuaToko();
+    const { andi, nota } = await jualTempo(a);
+    pasang(a, "/tempo");
+    await isiTempo(u, andi.nama, nota.nomor, "10000");
+    // every send fails before it is applied, until `putus` is off; then the answer comes without a receipt, so the line is shown
+    const asli = a.aksiSekali.bind(a);
+    let putus = true;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak !== "terima_pembayaran_tempo") return asli(ak, toko, kunci, muatan);
+      if (putus) throw new GalatTransport("Failed to fetch");
+      const j = await asli(ak, toko, kunci, muatan);
+      return { ...j, data: { ...(j.data as M), kwitansi: null } };
+    });
+    await u.click(screen.getByRole("button", { name: "Bayar" }));
+    await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 5000 });
+    await pilihToko(u, TOKO2);
+    expect(screen.getByText(/\(toko CV Contoh Jaya\)/)).toBeTruthy();             // frozen: the form stays as it was sent
+    putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    const m = await screen.findByText(/Pembayaran tersimpan/);
+    expect(m.textContent).toBe(`Pembayaran tersimpan, sisa ${rupiah(nota.total - 10_000)} (toko CV Contoh Jaya)`);
+    expect(kunciUnik(a, "terima_pembayaran_tempo")).toBe(1);
+    expect(await sisaTagihan(a, andi.pelangganId)).toBe(nota.total - 10_000);
+    // the other store's customer and bill do not stay on screen once the request is done
+    expect(screen.queryByRole("heading", { name: andi.nama })).toBeNull();
+    expect(screen.queryByRole("button", { name: new RegExp(nota.nomor) })).toBeNull();
+  }, 30000);
 });

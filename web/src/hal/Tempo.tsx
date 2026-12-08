@@ -4,7 +4,7 @@
 // outcome is unknown the payment is FROZEN with its key: the amount, the bill, the method and the customer cannot change what
 // is sent; only "Kirim ulang" (the same request) or "Periksa" (what the database stored under the key) is possible.
 import type { Jawaban, Kwitansi } from "@pos/kontrak";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import type { PelangganToko, Tagihan } from "../data/jenis.ts";
 import { rupiah, tanggalTampil } from "../data/waktu.ts";
@@ -34,10 +34,31 @@ export function Tempo() {
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
 
+  // The store shown now: an answer asked for another store is dropped when it lands.
+  const tokoKini = useRef(toko?.id ?? null);
+  const kosongkanPilihan = () => {
+    setPelanggan(null);
+    setTagihan(null);
+    setPilih(null);
+    setJumlah(0);
+    setDiterima(0);
+  };
+  // A switch leaves no customer, bill or amount of the other store on screen. A frozen payment keeps its form (it belongs to
+  // the store it was made in; its banner names that store) and is cleared when it ends.
+  useEffect(() => {
+    tokoKini.current = toko?.id ?? null;
+    setDaftar([]);
+    if (niat.tidakPasti(NAMA)) return;
+    kosongkanPilihan();
+    setPesan(null);
+    setTolak(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toko?.id]);
+
   useEffect(() => {
     if (!toko) return;
     const t = setTimeout(() => {
-      void baca(() => adapter.daftarPelanggan(toko.id, cari, 20, 0)).then((h) => h.ok && setDaftar(h.nilai.filter((p) => p.tempoAktif || p.saldoTempo > 0)));
+      void baca(() => adapter.daftarPelanggan(toko.id, cari, 20, 0)).then((h) => h.ok && tokoKini.current === toko.id && setDaftar(h.nilai.filter((p) => p.tempoAktif || p.saldoTempo > 0)));
     }, 150);
     return () => clearTimeout(t);
   }, [adapter, baca, toko, cari]);
@@ -47,18 +68,24 @@ export function Tempo() {
     setPelanggan(p);
     setPilih(null);
     const h = await baca(() => adapter.tagihanPelanggan(toko.id, p.pelangganId));
+    if (tokoKini.current !== toko.id) return;
     if (h.ok) setTagihan(h.nilai);
     else setPesan(h.pesan);
   };
 
   /** The payment is done (the answer is ok, from the send or from Periksa): its key ends here. */
   const selesai = (jawaban: Jawaban<DataBayar>) => {
+    // read before the intent ends; the store shown now is the ref (this closure may be older than a switch)
+    const tokoNiat = niat.tokoNiat(NAMA);
+    const tokoSebut = sebutTokoNiat(tokoNiat, tokoKini.current, saya?.keanggotaan);
     niat.selesai(NAMA);
+    // a payment of the other store is done: its customer and bill do not stay under this store
+    if (tokoNiat !== tokoKini.current) kosongkanPilihan();
     // [rev 3.7] the kwitansi is the answer's own (the database's snapshot, time and number), printed through
     // kontrak's kwitansiUntukCetak like every reprint from the print list (1.6)
     const d = jawaban.data;
     if (!d) return;
-    if (!d.kwitansi) return setPesan(`Pembayaran tersimpan, sisa ${rupiah(d.pembayaran.sisa_sesudah)}`);
+    if (!d.kwitansi) return setPesan(`Pembayaran tersimpan, sisa ${rupiah(d.pembayaran.sisa_sesudah)}${tokoSebut}`);
     aturCetakan({ jenis: "kwitansi", kwitansi: d.kwitansi, salinan: 1, kembaliKe: "/tempo" });
     navigate("/cetak");
   };
@@ -150,6 +177,7 @@ export function Tempo() {
             </PesanInfo>
           </div>
         ) : null}
+        {!pilih && pesan ? <div className="mt-3"><PesanInfo warna="kuning">{pesan}</PesanInfo></div> : null}
         {pilih ? (
           <div className="mt-3 flex flex-col gap-2 border-t pt-2">
             <div className="flex gap-2">

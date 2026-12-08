@@ -5,7 +5,7 @@
 // the database asked for), ended at ok. When the outcome is unknown the entry is FROZEN with its key: the form cannot be
 // edited, closed or switched; only "Kirim ulang" (the same request) or "Periksa" (what the database stored) is possible.
 import type { Aksi, Jawaban } from "@pos/kontrak";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import type { KeadaanLaci } from "../data/jenis.ts";
 import { rupiah, waktuTampil } from "../data/waktu.ts";
@@ -42,9 +42,25 @@ export function KasHarian() {
   const [referensi, setReferensi] = useState("");
   const [minta, setMinta] = useState(false);
 
+  // The store shown now: an answer asked for another store is dropped when it lands (loads may arrive out of order).
+  const tokoKini = useRef(toko);
+  // A switch leaves nothing of the other store on screen: its drawer, the open form, the approval dialog and the last
+  // message go. A frozen entry keeps its form (it belongs to the store it was made in; its banner names that store).
+  useEffect(() => {
+    tokoKini.current = toko;
+    setLaci(null);
+    setMinta(false);
+    if (NAMA_NIAT.some((n) => niat.tidakPasti(n))) return;
+    setForm(null);
+    setPesan(null);
+    setTolak(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toko]);
+
   const muat = useCallback(async () => {
     if (!toko) return;
     const h = await baca(() => adapter.sesiKasAktif(toko));
+    if (tokoKini.current !== toko) return;
     if (h.ok) setLaci(h.nilai);
     else setPesan(h.pesan);
   }, [adapter, baca, toko]);
@@ -66,8 +82,10 @@ export function KasHarian() {
   /** The entry is done (the answer is ok, from the send or from Periksa): its key ends here. */
   const selesai = (nama: Nama, jawaban: Jawaban) => {
     const tampil = niat.tampilnya(nama) as { tanggal?: string } | undefined;
+    // read before the intent ends; the store shown now is the ref (this closure may be older than a switch)
+    const tokoSebut = sebutTokoNiat(niat.tokoNiat(nama), tokoKini.current, saya?.keanggotaan);
     niat.selesai(nama);
-    setPesan(BERHASIL[nama]);
+    setPesan(BERHASIL[nama] + tokoSebut);
     setForm(null);
     void muat();
     if (nama === "tutup" && jawaban.data) {
