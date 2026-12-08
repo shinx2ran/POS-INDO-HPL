@@ -24,6 +24,8 @@ import {
 } from "./jenis.ts";
 import { type BarangPalsu, bb, type Ctx, id, kanon, type M, milli, type MutasiPalsu, type SatuanPalsu, teksQty, Tolak, UUID } from "./palsu-dasar.ts";
 import { PembelianPalsu } from "./palsu-beli.ts";
+import { HitungPalsu } from "./palsu-hitung.ts";
+import type { MasukanKirimTautan } from "./hitung.ts";
 import { tanggalWib } from "./waktu.ts";
 
 interface PenggunaPalsu {
@@ -230,6 +232,8 @@ export class AdapterPalsu implements Adapter {
   private urut = 0;
   /** Supplier and Pembelian (palsu-beli.ts) */
   readonly beli: PembelianPalsu;
+  /** The sample count link (palsu-hitung.ts): the phone page at /hitung#k=KODE_HITUNG_PALSU */
+  readonly hitung: HitungPalsu;
 
   constructor(opsi: OpsiPalsu = {}) {
     this.sekarang = opsi.sekarang ?? (() => new Date());
@@ -247,6 +251,7 @@ export class AdapterPalsu implements Adapter {
       },
       pakai: (c, idP, jenis, nilai, cocok) => induk.pakai(c, idP, jenis, nilai, cocok),
     }, CV, TOKO2, this.waktu());
+    this.hitung = new HitungPalsu({ toko: CV, barang: this.barang, sekarang: this.sekarang, jaringan: () => this.jaringan() });
     if (this.simpanSesi && typeof sessionStorage !== "undefined") this.uid = sessionStorage.getItem(KUNCI_SESI);
   }
 
@@ -1208,6 +1213,14 @@ export class AdapterPalsu implements Adapter {
       pelanggan_id: n.pelanggan_id, pembeli_nama: n.pembeli.nama, toko: { nama_nota, alamat, npwp, telepon, rekening_bank },
       tagihan, sisa_sebelum: tagihan - sebelum, sisa_sesudah: tagihan - sebelum - p.jumlah,
     };
+  }
+
+  /** The count-link function needs no sign-in (7.6): neither call reads the fake's user. */
+  bukaTautanHitung(kode: string, perangkat: string) {
+    return this.hitung.buka(kode, perangkat);
+  }
+  kirimTautanHitung(m: MasukanKirimTautan) {
+    return this.hitung.kirim(m);
   }
 
   async putuskanPersetujuan(x: MasukanPutusan) {

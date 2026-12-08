@@ -33,6 +33,7 @@ import {
 import { connectFunctionsEmulator, type Functions, getFunctions, httpsCallable } from "firebase/functions";
 import { type Adapter, GalatMasuk, GalatTransport, type MasukanPutusan, type PenggunaAuth } from "./adapter.ts";
 import { notaDariBaca } from "./cetak.ts";
+import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import type {
   AntrianCetak,
   BarisKatalog,
@@ -461,6 +462,24 @@ export class AdapterFirebase implements Adapter {
   async putuskanPersetujuan(m: MasukanPutusan) {
     try {
       const r = await httpsCallable<R, Jawaban<never>>(this.fungsi, "pinPos")({ metode: "putuskan", ...m });
+      return r.data;
+    } catch (e) {
+      throw keGalatTransport(e);
+    }
+  }
+  /** The public count-link function: method `buka` (7.6). The code travels in the POST body only. */
+  async bukaTautanHitung(kode: string, perangkat: string): Promise<HasilBukaTautan> {
+    try {
+      const r = await httpsCallable<R, HasilBukaTautan>(this.fungsi, "tautanHitung")({ metode: "buka", kode, perangkat });
+      return r.data;
+    } catch (e) {
+      throw keGalatTransport(e);
+    }
+  }
+  /** The same function, method `kirim`: `kunci` is the phone's own key, kept until an ok answer. */
+  async kirimTautanHitung(m: MasukanKirimTautan): Promise<HasilKirimTautan> {
+    try {
+      const r = await httpsCallable<R, HasilKirimTautan>(this.fungsi, "tautanHitung")({ metode: "kirim", ...m });
       return r.data;
     } catch (e) {
       throw keGalatTransport(e);

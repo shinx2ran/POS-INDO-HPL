@@ -3,6 +3,7 @@
 // the functions aksiPos and pinPos) and `palsu.ts` (an in-memory fake used by the UI tests, the
 // Playwright smoke test and demos). Switching the route (7.5) or the backend changes only this layer.
 import type { Jawaban } from "@pos/kontrak";
+import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import type {
   AntrianCetak,
   BarisKatalog,
@@ -124,4 +125,10 @@ export interface Adapter {
   aksiSekali(aksi: string, toko: string, kunci: string, muatan: Record<string, unknown>): Promise<Jawaban>;
   /** The PIN function (pinPos): decides an approval request after checking the approver (7.4). */
   putuskanPersetujuan(m: MasukanPutusan): Promise<Jawaban<{ putusan?: { id: string; sendiri: boolean }; terkunci?: boolean; cocok?: boolean }>>;
+  // The count-link function (tautanHitung, 7.6): the one door without a sign-in, so neither call needs a user.
+  // One transport call each, no retry (the page resends with the same key). A refusal comes back as a Jawaban;
+  // throws GalatTransport when the outcome is unknown, and GalatTransport(kode "resource-exhausted", "SIBUK")
+  // when the function's throttle says wait.
+  bukaTautanHitung(kode: string, perangkat: string): Promise<HasilBukaTautan>;
+  kirimTautanHitung(m: MasukanKirimTautan): Promise<HasilKirimTautan>;
 }

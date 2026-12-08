@@ -1,0 +1,111 @@
+// The fake backend's count-link part (4.9, 7.6): one sample link of the CV's store, so `npm run web:dev -- --mode palsu`
+// and the tests can drive the phone page at /hitung#k=<KODE_HITUNG_PALSU>. It follows the function's answers and
+// the routine's checks that the page meets (link state, replay of a send by its key, the row checks in their
+// order, the phone-time warning). It is NOT the authority; the database is. All data here is invented.
+import { type DataBukaTautanHitung, type DataKirimHitung, type Jawaban, PESAN_KODE } from "@pos/kontrak";
+import type { BarangTautanHitung, HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
+import { type BarangPalsu, id, type M } from "./palsu-dasar.ts";
+
+/** The sample link's code (43 base64url characters; invented). */
+export const KODE_HITUNG_PALSU = "ContohKodeTautanHitungUntukDemoSaja0123456";
+export const AREA_HITUNG_PALSU = ["Gudang", "Toko"] as const;
+
+interface BarisSimpan { barang_id: string; satuan_jual_id: string; qty: string; area: string }
+
+export class HitungPalsu {
+  readonly tautanId = id(1, "7a");
+  /** the sends the fake received (tests read it) */
+  readonly kiriman: MasukanKirimTautan[] = [];
+  /** the opens the fake received (tests read it) */
+  readonly pembukaan: { kode: string; perangkat: string }[] = [];
+  /** the rows accepted from the sample link */
+  barisTerima: BarisSimpan[] = [];
+  /** "Tautan sudah dipakai": the sample link has had its count sent */
+  private dipakai: { kunci: string; sidik: string; jawaban: Jawaban<DataKirimHitung> } | null = null;
+  private readonly toko: string;
+  private readonly barang: BarangPalsu[];
+  private readonly sekarang: () => Date;
+  private readonly jaringan: () => void;
+
+  constructor(o: { toko: string; barang: BarangPalsu[]; sekarang: () => Date; jaringan: () => void }) {
+    this.toko = o.toko;
+    this.barang = o.barang;
+    this.sekarang = o.sekarang;
+    this.jaringan = o.jaringan;
+  }
+
+  private amplop(aksi: string, kunci: string, ok: boolean, kode: string, data: unknown, rincian: M | null = null,
+    peringatan: Jawaban["peringatan"] = []): Jawaban<never> {
+    return { ok, kode, pesan: PESAN_KODE[kode] ?? kode, aksi, kunci, ulangan: false, ref_galat: null, data: data as never, rincian, peringatan };
+  }
+
+  private daftar(): BarangTautanHitung[] {
+    return this.barang.filter((b) => b.tokoId === this.toko && b.aktif).map((b) => ({
+      barang_id: b.id, kode: b.kode, nama: b.nama, kategori: b.kategori,
+      satuan: b.satuan.filter((s) => s.aktif).map((s) => ({ satuan_jual_id: s.id, satuan: s.satuan, isi: Number(s.isi) })),
+      nama_toqoo: b.namaToqoo, pecahan_boleh: b.qtyPecahanBoleh,
+    }));
+  }
+
+  async buka(kode: string, perangkat: string): Promise<HasilBukaTautan> {
+    this.jaringan();
+    this.pembukaan.push({ kode, perangkat });
+    if (kode !== KODE_HITUNG_PALSU) return { jawaban: this.amplop("buka_tautan_hitung", "", false, "TAUTAN_TIDAK_BERLAKU", null) };
+    if (this.dipakai) return { jawaban: this.amplop("buka_tautan_hitung", "", false, "TAUTAN_SUDAH_DIPAKAI", null) };
+    const data: DataBukaTautanHitung = {
+      tautan: {
+        id: this.tautanId, nama_penghitung: "Pak Contoh", area: [...AREA_HITUNG_PALSU],
+        kedaluwarsa_pada: new Date(this.sekarang().getTime() + 8 * 3_600_000).toISOString(),
+        toko_nama: "CV Contoh Jaya", judul: "Hitung contoh akhir tahun",
+      },
+    };
+    return { jawaban: this.amplop("buka_tautan_hitung", "fresh", true, "OK", data), barang: this.daftar() };
+  }
+
+  async kirim(m: MasukanKirimTautan): Promise<HasilKirimTautan> {
+    this.jaringan();
+    this.kiriman.push(structuredClone(m));
+    const aksi = "kirim_hitung";
+    if (m.kode !== KODE_HITUNG_PALSU) return { jawaban: this.amplop(aksi, m.kunci, false, "TAUTAN_TIDAK_BERLAKU", null) };
+    const sidik = JSON.stringify([m.waktu_kirim_ponsel, m.baris]);
+    // a send replays by its key (4.2): the stored answer; another key after use is TAUTAN_SUDAH_DIPAKAI
+    if (this.dipakai) {
+      if (this.dipakai.kunci === m.kunci) {
+        if (this.dipakai.sidik === sidik) return { jawaban: { ...structuredClone(this.dipakai.jawaban), ulangan: true } };
+        return { jawaban: this.amplop(aksi, m.kunci, false, "KUNCI_SUDAH_DIPAKAI", null) };
+      }
+      return { jawaban: this.amplop(aksi, m.kunci, false, "TAUTAN_SUDAH_DIPAKAI", null) };
+    }
+    if (m.baris.length > 1500) return { jawaban: this.amplop(aksi, m.kunci, false, "BARIS_HITUNG_TERLALU_BANYAK", { jumlah: m.baris.length, batas: 1500 }) };
+    // the row checks of step 3, each bad row with its first failing check; the first bad row's code answers
+    const salah: { indeks: number; kode: string; barang_id: string }[] = [];
+    m.baris.forEach((r, i) => {
+      const b = this.barang.find((x) => x.id === r.barang_id && x.tokoId === this.toko);
+      const s = b?.satuan.find((x) => x.id === r.satuan_jual_id);
+      const q = Number(r.qty);
+      const isi = Number(s?.isi ?? 1);
+      let kode: string | null = null;
+      if (!b) kode = "BARANG_TOKO_LAIN";
+      else if (!s) kode = "SATUAN_TIDAK_VALID";
+      else if (!(AREA_HITUNG_PALSU as readonly string[]).includes(r.area.trim())) kode = "BARIS_HITUNG_AREA_LAIN";
+      else if (!b.qtyPecahanBoleh && (q !== Math.trunc(q) || Math.round(q * isi * 1000) % 1000 !== 0)) kode = "QTY_HARUS_BULAT";
+      else if (Math.round(q * 10) !== q * 10 && Math.abs(q * 10 - Math.round(q * 10)) > 1e-9) kode = "QTY_PECAHAN_TIDAK_VALID";
+      if (kode) salah.push({ indeks: i + 1, kode, barang_id: r.barang_id });
+    });
+    if (salah.length > 0) {
+      // a refusal binds nothing: the same key may be sent again
+      return { jawaban: this.amplop(aksi, m.kunci, false, salah[0]!.kode, null, { indeks: salah[0]!.indeks, baris: salah }) };
+    }
+    // a phone clock more than 2 minutes off the fake's clock: every row is flagged (the routine clamps only
+    // the rows that fall outside the link's window; the fake does not model the window)
+    const geser = Math.abs(this.sekarang().getTime() - Date.parse(m.waktu_kirim_ponsel));
+    const peringatan: Jawaban["peringatan"] = geser > 120_000
+      ? [{ kode: "WAKTU_PONSEL_DISESUAIKAN", pesan: PESAN_KODE.WAKTU_PONSEL_DISESUAIKAN ?? "", rincian: { jumlah_baris: m.baris.length } }]
+      : [];
+    this.barisTerima = m.baris.map((r) => ({ barang_id: r.barang_id, satuan_jual_id: r.satuan_jual_id, qty: r.qty, area: r.area.trim() }));
+    const data: DataKirimHitung = { tautan_hitung_id: this.tautanId, jumlah_baris: m.baris.length, diterima_pada: this.sekarang().toISOString() };
+    const j = this.amplop(aksi, m.kunci, true, "OK", data, null, peringatan);
+    this.dipakai = { kunci: m.kunci, sidik, jawaban: j };
+    return { jawaban: j };
+  }
+}
