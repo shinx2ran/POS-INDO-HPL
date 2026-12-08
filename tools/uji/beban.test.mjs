@@ -66,6 +66,12 @@ describe("beban.mjs", () => {
     assert.match(teks.stdout, /VTagihanTerbuka\s+[\d.]+\s+\d+\s+\d+\s+PASS/);
   });
 
+  it("isi refuses to drop a database that is not a load-test one", () => {
+    const r = jalankanSkrip(["isi", "--hari", "1", "--skala", "0.01", "--db", "postgres"]);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr + r.stdout, /--db harus diawali pos_beban/);
+  });
+
   it("the budget check marks a slow fake result FAIL and exits 1", () => {
     const hasil = nilaiAnggaran([{ view: "VCepat", ms: 12.5 }, { view: "VLambat", ms: 2500 }, { view: "VBatas", ms: 2000 },
       { view: "VGalat", ms: Infinity, galat: "x" }]);

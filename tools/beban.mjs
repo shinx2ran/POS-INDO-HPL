@@ -159,6 +159,8 @@ const wib = (tanggal, jam, menit = 0) => new Date(Date.parse(`${tanggal}T00:00:0
 const tambahHari = (tanggal, n) => new Date(Date.parse(`${tanggal}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
 async function siapkanDatabase(db) {
+  // this drops and recreates the database: only ever a load-test one, never the test or another database
+  if (!/^(pos_beban|uji_alat_beban)[a-z0-9_]*$/.test(db)) throw new Error(`--db harus diawali pos_beban (diberi: ${db})`);
   const server = urlDb("postgres");
   const siapkan = await import("../db/tests/siapkan-global.ts");
   await siapkan.default(); // starts local PG if needed, creates the test roles
