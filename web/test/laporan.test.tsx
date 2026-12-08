@@ -255,7 +255,7 @@ describe("Excel and print", () => {
     await u.click(screen.getByRole("button", { name: "Muat" }));
     await screen.findByRole("table", { name: "Laporan penjualan" });
     // the print header: store, title, period, print time
-    const kepala = document.querySelector(".kepala-cetak")!;
+    const kepala = document.querySelector("table[aria-label='Laporan penjualan'] thead")!;
     expect(kepala.textContent).toContain("CV Contoh Jaya");
     expect(kepala.textContent).toContain("Laporan penjualan");
     expect(kepala.textContent).toContain("07-12-2026 s/d 07-12-2026");
@@ -338,5 +338,73 @@ describe("Rows on the screen", () => {
     expect(dalamCetak).toEqual([1500]);
     await waitFor(() => expect(within(screen.getByRole("table", { name: "Laporan penjualan" })).getAllByRole("row").length).toBe(1001));
     expect(screen.getByTestId("catatan-tampil")).toBeTruthy();
+  });
+});
+
+describe("Review fixes of the shared shell", () => {
+  it("switching the store drops the loaded rows (no old rows under the new store's name) and an answer still on its way", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/laporan/penjualan");
+    await jualLem(a);
+    await tanggal("Dari", HARI);
+    await tanggal("Sampai", HARI);
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    const tabel = await screen.findByRole("table", { name: "Laporan penjualan" });
+    expect(tabel.querySelector("thead")!.textContent).toContain("CV Contoh Jaya");
+    await u.selectOptions(screen.getByLabelText("Toko"), TOKO2);
+    await waitFor(() => expect(screen.queryByRole("table", { name: "Laporan penjualan" })).toBeNull());
+    expect((screen.getByRole("button", { name: "Unduh Excel" }) as HTMLButtonElement).disabled).toBe(true);
+    // a read of the other store still running when the store changes is ignored
+    await u.selectOptions(screen.getByLabelText("Toko"), CV);
+    const asli = a.laporanPenjualan.bind(a);
+    let lepas!: () => void;
+    const tahan = new Promise<void>((r) => { lepas = r; });
+    a.laporanPenjualan = async (...arg) => { const h = await asli(...arg); await tahan; return h; };
+    await u.click(await screen.findByRole("button", { name: "Muat" }));
+    await u.selectOptions(screen.getByLabelText("Toko"), TOKO2);
+    lepas();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("table", { name: "Laporan penjualan" })).toBeNull();
+  });
+
+  it("a cleared date keeps Muat off with a hint and never breaks the page (month view included)", async () => {
+    const u = userEvent.setup();
+    await siap("kasir@contoh.test", "/laporan/penjualan");
+    await tanggal("Dari", "");
+    expect(screen.getByText("Isi tanggal dulu")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Muat" }) as HTMLButtonElement).disabled).toBe(true);
+    await tanggal("Dari", HARI);
+    await tanggal("Sampai", "2026-12-01");
+    expect(screen.getByText("Tanggal awal harus sebelum tanggal akhir")).toBeTruthy();
+    await tanggal("Sampai", HARI);
+    expect((screen.getByRole("button", { name: "Muat" }) as HTMLButtonElement).disabled).toBe(false);
+    await u.click(screen.getByRole("link", { name: "Stok" }));
+    await u.click(await screen.findByRole("tab", { name: "Stok akhir bulan" }));
+    await tanggal("Sampai bulan", "");
+    expect(screen.getByText("Isi tanggal dulu")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Muat" }) as HTMLButtonElement).disabled).toBe(true);
+    await tanggal("Dari bulan", "");
+    expect((screen.getByRole("button", { name: "Muat" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("supplierUtamaTertunda accepts true and the text 'true'", async () => {
+    const { peta } = await import("../src/data/laporan-peta.ts");
+    const dasar = { barangId: "0c0f0000-0000-4000-8000-000000000001", kode: "X", nama: "Y", satuanDasar: "pcs" };
+    expect(peta.stok({ ...dasar, supplierUtamaTertunda: true }).supplierUtamaTertunda).toBe(true);
+    expect(peta.stok({ ...dasar, supplierUtamaTertunda: "true" }).supplierUtamaTertunda).toBe(true);
+    expect(peta.stok({ ...dasar, supplierUtamaTertunda: "false" }).supplierUtamaTertunda).toBe(false);
+    expect(peta.stok({ ...dasar, supplierUtamaTertunda: null }).supplierUtamaTertunda).toBe(false);
+  });
+
+  it("the print header is in the table head, so every printed page repeats it", async () => {
+    const u = userEvent.setup();
+    await siap("kasir@contoh.test", "/laporan/piutang");
+    await u.click(await screen.findByRole("button", { name: "Muat" }));
+    const tabel = await screen.findByRole("table", { name: "Laporan piutang (umur)" });
+    const kepala = [...tabel.querySelectorAll("thead .kepala-cetak-baris")].map((x) => x.textContent);
+    expect(kepala.length).toBe(4);
+    expect(kepala[0]).toBe("CV Contoh Jaya");
+    expect(kepala[1]).toBe("Laporan piutang (umur)");
+    expect(kepala[2]!.startsWith("Per ")).toBe(true);
   });
 });

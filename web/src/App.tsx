@@ -10,7 +10,8 @@ import { AntrianCetak } from "./hal/AntrianCetak.tsx";
 import { Cetak } from "./hal/Cetak.tsx";
 import { DaftarGalat } from "./hal/DaftarGalat.tsx";
 import { Ditahan } from "./hal/Ditahan.tsx";
-import { HalLaporan, LaporanPenjualan, LaporanPiutang, LaporanStok } from "./hal/Laporan.tsx";
+import { AwalLaporan, HalLaporan, LaporanPenjualan, LaporanPiutang, LaporanStok } from "./hal/Laporan.tsx";
+import { LaporanOpname, LaporanPembelian, LaporanPengeluaran, LaporanPpn } from "./hal/Laporan2.tsx";
 import { Hitung } from "./hal/Hitung.tsx";
 import { KasHarian } from "./hal/KasHarian.tsx";
 import { Kasir } from "./hal/Kasir.tsx";
@@ -64,10 +65,14 @@ export function App() {
           <Route path="/pembelian/:id/koreksi" element={<HalKoreksiPembelian />} />
           <Route path="/utang" element={<HalUtangSupplier />} />
           <Route path="/laporan" element={<HalLaporan />}>
-            <Route index element={<Navigate to="stok" replace />} />
+            <Route index element={<AwalLaporan />} />
             <Route path="stok" element={<LaporanStok />} />
             <Route path="penjualan" element={<LaporanPenjualan />} />
             <Route path="piutang" element={<LaporanPiutang />} />
+            <Route path="pembelian" element={<LaporanPembelian />} />
+            <Route path="ppn" element={<LaporanPpn />} />
+            <Route path="pengeluaran" element={<LaporanPengeluaran />} />
+            <Route path="opname" element={<LaporanOpname />} />
           </Route>
           <Route path="*" element={<Navigate to="/kasir" replace />} />
         </Route>

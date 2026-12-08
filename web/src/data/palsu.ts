@@ -23,6 +23,9 @@ import {
   type Toko,
 } from "./jenis.ts";
 import * as lap from "./palsu-laporan.ts";
+import * as lapBeli from "./palsu-laporan-beli.ts";
+import * as lapLain from "./palsu-laporan-lain.ts";
+import type { FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan } from "./jenis-laporan.ts";
 import type { FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { type BarangPalsu, bb, type Ctx, id, kanon, type M, milli, type MutasiPalsu, type SatuanPalsu, teksQty, Tolak, UUID } from "./palsu-dasar.ts";
 import { PembelianPalsu } from "./palsu-beli.ts";
@@ -196,6 +199,7 @@ function penggunaAwal(): PenggunaPalsu[] {
   return [
     { uid: "uid-kasir-1", email: "kasir@contoh.test", sandi: "sandi123", nama: "Sari Kasir", pin: "333333", peran: { [CV]: "kasir", [TOKO2]: "kasir" } },
     { uid: "uid-senior-1", email: "senior@contoh.test", sandi: "sandi123", nama: "Budi Senior", pin: "111111", peran: { [CV]: "kasir_senior", [TOKO2]: "kasir_senior" } },
+    { uid: "uid-konsultan-1", email: "konsultan@contoh.test", sandi: "sandi123", nama: "Citra Konsultan", pin: null, peran: { [CV]: "konsultan", [TOKO2]: "konsultan" } },
     { uid: "uid-pemilik-1", email: "pemilik@contoh.test", sandi: "sandi123", nama: "Pemilik Contoh", pin: "222222", peran: { [CV]: "pemilik", [TOKO2]: "pemilik" } },
   ];
 }
@@ -482,6 +486,66 @@ export class AdapterPalsu implements Adapter {
   }
   async piutangUmur(toko: string, f: FilterPiutang, batas: number, lewati: number) {
     return lap.piutangUmur(this.bacaLaporan(toko, false), f).slice(lewati, lewati + batas);
+  }
+  /** Class pembelian (as bolehPembelian), pajak (pemilik; konsultan while the store is not laporanPemilikSaja) and pemilik for the owner-only reads. */
+  private bacaKelas(toko: string, kelas: "pembelian" | "pajak" | "pemilik"): void {
+    this.jaringan();
+    const peran = this.anggota(toko);
+    const t = this.tokoDari(toko);
+    const boleh = peran === "pemilik"
+      || (kelas === "pembelian" && peran === "kasir_senior" && t.pembelianOlehSenior)
+      || (kelas === "pajak" && peran === "konsultan" && !t.laporanPemilikSaja);
+    if (!boleh) throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
+  }
+  private dataBeli(toko: string): lapBeli.DataBeli {
+    return { toko, hari: this.tanggal(), tetap: toko === CV, beli: this.beli, barang: this.barang };
+  }
+  async laporanPembelian(toko: string, f: FilterPembelian, batas: number, lewati: number) {
+    this.bacaKelas(toko, "pembelian");
+    return lapBeli.laporanPembelian(this.dataBeli(toko), f).slice(lewati, lewati + batas);
+  }
+  async laporanPembelianBaris(toko: string, f: FilterPembelianBaris, batas: number, lewati: number) {
+    this.bacaKelas(toko, "pembelian");
+    return lapBeli.laporanPembelianBaris(this.dataBeli(toko), f).slice(lewati, lewati + batas);
+  }
+  async laporanOngkir(toko: string, f: FilterOngkir, batas: number, lewati: number) {
+    this.bacaKelas(toko, "pembelian");
+    return lapBeli.laporanOngkir(this.dataBeli(toko), f).slice(lewati, lewati + batas);
+  }
+  async laporanKeputusanPpn(toko: string, f: FilterKeputusanPpn, batas: number, lewati: number) {
+    this.bacaKelas(toko, "pembelian");
+    return lapBeli.laporanKeputusanPpn(this.dataBeli(toko), f).slice(lewati, lewati + batas);
+  }
+  async ppnMasukan(toko: string, f: FilterPpnMasukan, batas: number, lewati: number) {
+    this.bacaKelas(toko, "pajak");
+    return lapBeli.ppnMasukan(this.dataBeli(toko), f).slice(lewati, lewati + batas);
+  }
+  async perluKeputusanPpn(toko: string) {
+    this.bacaKelas(toko, "pemilik");
+    return lapBeli.perluKeputusanPpn(this.dataBeli(toko));
+  }
+  async laporanPengeluaran(toko: string, f: FilterPengeluaran, batas: number, lewati: number) {
+    this.bacaLaporan(toko, false);
+    return lapLain.laporanPengeluaran({ toko, mutasi: this.mutasi }, f).slice(lewati, lewati + batas);
+  }
+  async laporanPengeluaranNilai(toko: string, f: FilterPengeluaranNilai, batas: number, lewati: number) {
+    this.bacaLaporan(toko, true);
+    return lapLain.laporanPengeluaranNilai({ toko, mutasi: this.mutasi }, f).slice(lewati, lewati + batas);
+  }
+  private dataOpname(toko: string): lapLain.DataOpname {
+    return { toko, hari: this.tanggal(), tetap: toko === CV, barang: this.barang };
+  }
+  async laporanOpname(toko: string, f: FilterOpname, batas: number, lewati: number) {
+    const d = this.bacaLaporan(toko, false);
+    return lapLain.laporanOpname(this.dataOpname(d.toko), f).slice(lewati, lewati + batas);
+  }
+  async laporanOpnameBaris(toko: string, f: FilterOpnameBaris, batas: number, lewati: number) {
+    this.bacaLaporan(toko, false);
+    return lapLain.laporanOpnameBaris(this.dataOpname(toko), f).slice(lewati, lewati + batas);
+  }
+  async laporanOpnameNilai(toko: string, f: FilterOpnameBaris, batas: number, lewati: number) {
+    this.bacaLaporan(toko, true);
+    return lapLain.laporanOpnameNilai(this.dataOpname(toko), f).slice(lewati, lewati + batas);
   }
   async tagihanPelanggan(toko: string, pelanggan: string): Promise<Tagihan[]> {
     this.jaringan();

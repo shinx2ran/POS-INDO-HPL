@@ -1,7 +1,7 @@
 // The shared shell of the report screens (8.4): the filters row, the "Muat" step that reads every page of the
 // query (up to 20.000 rows), the table, the totals under it, "Unduh Excel" and "Cetak" (A4). The next reports
 // (pembelian, PPN masukan, pengeluaran, opname) reuse it with their own columns and filters.
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { BATAS_BARIS_LAPORAN, BATAS_TAMPIL_LAPORAN, bukuXlsx, type KolomLap, mulaiCetakLaporan, muatSemua, namaBerkas, PESAN_TERLALU_BANYAK, type RingkasanLap, selesaiCetakLaporan, unduhBerkas } from "../data/laporan.ts";
 import { angka, qtyTampil, rupiahBesar, tanggalTampil, waktuTampil } from "../data/waktu.ts";
@@ -38,6 +38,10 @@ function teksSel<T>(k: KolomLap<T>, r: T): string {
 }
 
 interface Hasil<T> {
+  /** the store the rows were read for: the header and the file name follow it, never the store chosen since */
+  tokoId: string;
+  tokoNama: string;
+  tokoKode: string;
   baris: T[];
   terlalu: boolean;
   /** what was asked at "Muat": the header of the print and the name of the file follow it, not the boxes now */
@@ -64,6 +68,10 @@ export interface PropsLaporan<T> {
   ringkasan?: (baris: T[]) => RingkasanLap[];
   saring?: ReactNode;
   kosong?: string;
+  /** printed after the table only (the opname report: the approver and the signature line) */
+  kaki?: ReactNode;
+  /** a short hint while a required box (a date, a month) is empty or not valid: "Muat" stays disabled */
+  belumSiap?: string | null;
 }
 
 export function PanelLaporan<T>(p: PropsLaporan<T>) {
@@ -76,15 +84,23 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
   // The screen shows the first rows only (a table of 20.000 rows is slow on the till PC); a print shows them all.
   const [semuaBaris, setSemuaBaris] = useState(false);
   const toko = tokoAktif?.toko ?? null;
+  const tokoId = toko?.id ?? "";
+  // The store now chosen: an answer that arrives after the store changed is dropped, and the rows of the old store go.
+  const tokoSekarang = useRef(tokoId);
+  tokoSekarang.current = tokoId;
+  useEffect(() => { setHasil(null); setPesan(null); setMemuat(false); }, [tokoId]);
 
   const muat = useCallback(async () => {
+    if (!toko) return;
+    const { id, nama, kode } = toko;
     setMemuat(true);
     setPesan(null);
     const h = await baca(() => muatSemua(p.ambil));
+    if (tokoSekarang.current !== id) return;
     setMemuat(false);
-    if (h.ok) setHasil({ ...h.nilai, judul: p.judul, periode: p.periode, bagian: p.bagianBerkas });
+    if (h.ok) setHasil({ ...h.nilai, tokoId: id, tokoNama: nama, tokoKode: kode, judul: p.judul, periode: p.periode, bagian: p.bagianBerkas });
     else setPesan(h.pesan);
-  }, [baca, p.ambil, p.judul, p.periode, p.bagianBerkas]);
+  }, [baca, toko, p.ambil, p.judul, p.periode, p.bagianBerkas]);
 
   // Ctrl+P on the page prints the report too: the same switch as the Cetak button, undone after the print.
   useEffect(() => {
@@ -101,7 +117,7 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
   const unduh = () => {
     if (!hasil) return;
     try {
-      unduhBerkas(namaBerkas(p.berkas, toko.kode, hasil.bagian), bukuXlsx(p.lembar, p.kolom, hasil.baris, ringkas));
+      unduhBerkas(namaBerkas(p.berkas, hasil.tokoKode, hasil.bagian), bukuXlsx(p.lembar, p.kolom, hasil.baris, ringkas));
     } catch {
       setPesan("Berkas Excel gagal dibuat");
     }
@@ -117,7 +133,8 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
     <section aria-label={p.judul}>
       <div className="jangan-cetak mb-2 flex flex-wrap items-end gap-2">
         {p.saring}
-        <Tombol onClick={() => void muat()} disabled={memuat}>{memuat ? "Memuat…" : "Muat"}</Tombol>
+        <Tombol onClick={() => void muat()} disabled={memuat || !!p.belumSiap}>{memuat ? "Memuat…" : "Muat"}</Tombol>
+        {p.belumSiap ? <span className="text-sm text-amber-700">{p.belumSiap}</span> : null}
         <span className="ml-auto flex gap-2">
           <Tombol varian="kedua" disabled={!hasil || hasil.terlalu} onClick={unduh}>Unduh Excel</Tombol>
           <Tombol varian="kedua" disabled={!hasil || hasil.terlalu} onClick={cetak}>Cetak</Tombol>
@@ -127,16 +144,15 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
       {hasil?.terlalu ? <div className="jangan-cetak mb-2"><PesanInfo warna="kuning">{PESAN_TERLALU_BANYAK}</PesanInfo></div> : null}
       {hasil && !hasil.terlalu ? (
         <div>
-          <div className="kepala-cetak">
-            <div className="text-base font-bold">{toko.nama}</div>
-            <div className="text-sm font-semibold">{hasil.judul}</div>
-            <div>{hasil.periode}</div>
-            <div>Dicetak: {dicetak}</div>
-          </div>
           <div className="mb-1 text-xs text-slate-500 jangan-cetak">{angka(hasil.baris.length)} baris (maksimum {angka(BATAS_BARIS_LAPORAN)})</div>
           <div className="overflow-x-auto">
             <table className="tabel-laporan w-full bg-white text-xs" aria-label={hasil.judul}>
               <thead>
+                {/* the print header: rows of the thead repeat on every printed page */}
+                <tr className="kepala-cetak-baris" aria-hidden="true"><th colSpan={p.kolom.length} className="text-left text-base font-bold">{hasil.tokoNama}</th></tr>
+                <tr className="kepala-cetak-baris" aria-hidden="true"><th colSpan={p.kolom.length} className="text-left font-semibold">{hasil.judul}</th></tr>
+                <tr className="kepala-cetak-baris" aria-hidden="true"><th colSpan={p.kolom.length} className="text-left font-normal">{hasil.periode}</th></tr>
+                <tr className="kepala-cetak-baris" aria-hidden="true"><th colSpan={p.kolom.length} className="text-left font-normal">Dicetak: {dicetak}</th></tr>
                 <tr className="border-b text-left text-slate-500">
                   {p.kolom.map((k) => <th key={k.judul} className={k.jenis === "rupiah" || k.jenis === "qty" ? "px-1 text-right" : "px-1"}>{k.judul}</th>)}
                 </tr>
@@ -156,6 +172,7 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
             </p>
           ) : null}
           {!hasil.baris.length ? <p className="p-4 text-center text-slate-400">{p.kosong ?? "Tidak ada data"}</p> : null}
+          {p.kaki ? <div className="kaki-cetak">{p.kaki}</div> : null}
           {ringkas.length ? (
             <dl aria-label={`Total ${hasil.judul}`} className="ringkasan-laporan mt-3 max-w-xl text-sm">
               {ringkas.map((r) => (

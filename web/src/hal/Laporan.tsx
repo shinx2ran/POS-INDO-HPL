@@ -3,46 +3,73 @@
 // server refuses it for anyone else anyway (8.1 class pemilik). The reads, the paging, the totals' layout, the
 // Excel export and the A4 print are the shared pieces in komponen/Laporan.tsx and data/laporan.ts.
 import { type ReactNode, useState } from "react";
-import { NavLink, Outlet } from "react-router";
+import { Navigate, NavLink, Outlet, useLocation } from "react-router";
 import type { BarisHarian, BarisMargin, BarisPenjualan, BarisPiutang, BarisStok, BarisStokBulan, BarisStokBulanNilai, BarisStokNilai, KelompokUmur } from "../data/jenis-laporan.ts";
 import { KELOMPOK_UMUR } from "../data/jenis-laporan.ts";
 import type { KolomLap, RingkasanLap } from "../data/laporan.ts";
 import { tanggalTampil, tanggalWib, waktuTampil } from "../data/waktu.ts";
-import { bolehLaporan } from "../komponen/Kerangka.tsx";
+import { bolehAdaLaporan, bolehLaporan, bolehPajak, bolehPembelian } from "../komponen/Kerangka.tsx";
 import { IsianLaporan, PanelLaporan, TabLaporan } from "../komponen/Laporan.tsx";
 import { Judul, PesanInfo } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
-const jumlah = <T,>(baris: T[], f: (r: T) => bigint): bigint => baris.reduce((a, r) => a + f(r), 0n);
+export const jumlah = <T,>(baris: T[], f: (r: T) => bigint): bigint => baris.reduce((a, r) => a + f(r), 0n);
 
-/** The frame of /laporan/*: the gate (the same rule the server applies) and the sub-navigation. */
+type KelasLaporan = "laporan" | "pembelian" | "pajak";
+
+/** The report groups of /laporan/*, each with the read class that decides who sees it (8.1; the server refuses the rest). */
+const BAGIAN: { ke: string; teks: string; kelas: KelasLaporan }[] = [
+  { ke: "stok", teks: "Stok", kelas: "laporan" },
+  { ke: "penjualan", teks: "Penjualan", kelas: "laporan" },
+  { ke: "piutang", teks: "Piutang", kelas: "laporan" },
+  { ke: "pembelian", teks: "Pembelian", kelas: "pembelian" },
+  { ke: "ppn", teks: "PPN masukan", kelas: "pajak" },
+  { ke: "pengeluaran", teks: "Pengeluaran", kelas: "laporan" },
+  { ke: "opname", teks: "Opname", kelas: "laporan" },
+];
+
+type Anggota = Parameters<typeof bolehAdaLaporan>[0];
+const bolehKelas = (k: Anggota, kelas: KelasLaporan): boolean => (kelas === "laporan" ? bolehLaporan(k) : kelas === "pembelian" ? bolehPembelian(k) : bolehPajak(k));
+
+/** /laporan: the first group the role may read. */
+export function AwalLaporan() {
+  const { tokoAktif } = useApp();
+  const b = BAGIAN.find((x) => bolehKelas(tokoAktif, x.kelas));
+  return b ? <Navigate to={b.ke} replace /> : null;
+}
+
+/** The frame of /laporan/*: the gate (the same rule the server applies, per group) and the sub-navigation. */
 export function HalLaporan() {
   const { tokoAktif } = useApp();
+  const { pathname } = useLocation();
   if (!tokoAktif) return null;
-  if (!bolehLaporan(tokoAktif)) return <PesanInfo warna="kuning">Laporan hanya untuk pemilik.</PesanInfo>;
+  const boleh = BAGIAN.filter((b) => bolehKelas(tokoAktif, b.kelas));
+  if (!boleh.length) return <PesanInfo warna="kuning">Laporan hanya untuk pemilik.</PesanInfo>;
+  const sekarang = BAGIAN.find((b) => b.ke === pathname.split("/")[2]);
+  const ditolak = sekarang && !bolehKelas(tokoAktif, sekarang.kelas);
   return (
     <div>
       <div className="jangan-cetak">
         <Judul>Laporan</Judul>
-        <nav aria-label="Jenis laporan" className="mb-3 flex gap-1 border-b text-sm">
-          {[["stok", "Stok"], ["penjualan", "Penjualan"], ["piutang", "Piutang"]].map(([ke, teks]) => (
-            <NavLink key={ke} to={ke!} className={({ isActive }) => `rounded-t px-3 py-1 ${isActive ? "bg-white font-semibold text-blue-900" : "hover:bg-slate-200"}`}>{teks}</NavLink>
+        <nav aria-label="Jenis laporan" className="mb-3 flex flex-wrap gap-1 border-b text-sm">
+          {boleh.map((b) => (
+            <NavLink key={b.ke} to={b.ke} className={({ isActive }) => `rounded-t px-3 py-1 ${isActive ? "bg-white font-semibold text-blue-900" : "hover:bg-slate-200"}`}>{b.teks}</NavLink>
           ))}
         </nav>
       </div>
-      <Outlet />
+      {ditolak ? <PesanInfo warna="kuning">Laporan ini tidak boleh dibuka oleh peran Anda.</PesanInfo> : <Outlet key={tokoAktif.toko.id} />}
     </div>
   );
 }
 
-const kotak = "rounded border border-slate-300 bg-white px-1 py-0.5";
+export const kotak = "rounded border border-slate-300 bg-white px-1 py-0.5";
 
-function useToko() {
+export function useToko() {
   const { adapter, tokoAktif } = useApp();
   return { adapter, toko: tokoAktif!.toko.id, pemilik: tokoAktif!.peran === "pemilik" };
 }
 
-function Periode({ dari, sampai, setDari, setSampai }: { dari: string; sampai: string; setDari: (s: string) => void; setSampai: (s: string) => void }) {
+export function Periode({ dari, sampai, setDari, setSampai }: { dari: string; sampai: string; setDari: (s: string) => void; setSampai: (s: string) => void }) {
   return (
     <>
       <IsianLaporan label="Dari"><input type="date" aria-label="Dari" className={kotak} value={dari} onChange={(e) => setDari(e.target.value)} /></IsianLaporan>
@@ -51,8 +78,21 @@ function Periode({ dari, sampai, setDari, setSampai }: { dari: string; sampai: s
   );
 }
 
-const periodeTeks = (dari: string, sampai: string) => `${tanggalTampil(dari)} s/d ${tanggalTampil(sampai)}`;
+export const periodeTeks = (dari: string, sampai: string) => `${tanggalTampil(dari)} s/d ${tanggalTampil(sampai)}`;
 const awalBulan = (hari: string) => `${hari.slice(0, 7)}-01`;
+
+const HINT_TANGGAL = "Isi tanggal dulu";
+const HINT_URUTAN = "Tanggal awal harus sebelum tanggal akhir";
+/** A real calendar date "YYYY-MM-DD" (a cleared or half-typed box is not). */
+export function tanggalSah(s: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.toISOString().slice(0, 10) === s;
+}
+export const bulanSah = (s: string): boolean => /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+/** The hint that keeps "Muat" off while a required date is empty or the range is backwards; null when ready. */
+const hintRentang = (dari: string, sampai: string): string | null => (!tanggalSah(dari) || !tanggalSah(sampai) ? HINT_TANGGAL : dari > sampai ? HINT_URUTAN : null);
 
 /** "YYYY-MM" n months before the given one. */
 function bulanLalu(ym: string, n: number): string {
@@ -163,7 +203,9 @@ function StokBulan({ nilai }: { nilai: boolean }) {
   const [sampai, setSampai] = useState(bulanIni);
   const [kategori, setKategori] = useState("");
   const [aktif, setAktif] = useState<"" | "ya" | "tidak">("");
-  const filter = { dari: `${dari}-01`, sampai: akhirBulan(sampai), kategori: kategori.trim() || null, aktif: aktif === "" ? undefined : aktif === "ya" };
+  const siapBulan = bulanSah(dari) && bulanSah(sampai);
+  const belumSiap = !siapBulan ? HINT_TANGGAL : dari > sampai ? HINT_URUTAN : null;
+  const filter = { dari: siapBulan ? `${dari}-01` : "", sampai: siapBulan ? akhirBulan(sampai) : "", kategori: kategori.trim() || null, aktif: aktif === "" ? undefined : aktif === "ya" };
   const saring: ReactNode = (
     <>
       <IsianLaporan label="Dari bulan"><input type="month" aria-label="Dari bulan" className={kotak} value={dari} onChange={(e) => setDari(e.target.value)} /></IsianLaporan>
@@ -176,7 +218,7 @@ function StokBulan({ nilai }: { nilai: boolean }) {
       </IsianLaporan>
     </>
   );
-  const umum = { arah: (nilai ? "datar" : "tegak") as "datar" | "tegak", periode: periodeTeks(filter.dari, filter.sampai), bagianBerkas: [dari, sampai], saring, kosong: "Tidak ada data" };
+  const umum = { arah: (nilai ? "datar" : "tegak") as "datar" | "tegak", periode: periodeTeks(filter.dari, filter.sampai), bagianBerkas: [dari, sampai], saring, kosong: "Tidak ada data", belumSiap };
   return nilai ? (
     <PanelLaporan<BarisStokBulanNilai> {...umum} berkas="nilai-akhir-bulan" judul="Laporan nilai stok akhir bulan" lembar="Nilai akhir bulan" kolom={KOLOM_BULAN_NILAI}
       ambil={(b, l) => adapter.stokAkhirBulanNilai(toko, filter, b, l)} />
@@ -253,11 +295,11 @@ export function LaporanPenjualan() {
   );
 }
 
-function useRentang() {
+export function useRentang() {
   const hari = tanggalWib(new Date());
   const [dari, setDari] = useState(awalBulan(hari));
   const [sampai, setSampai] = useState(hari);
-  return { dari, sampai, setDari, setSampai, periode: periodeTeks(dari, sampai), bagian: [dari, sampai] };
+  return { dari, sampai, setDari, setSampai, periode: periodeTeks(dari, sampai), bagian: [dari, sampai], belumSiap: hintRentang(dari, sampai) };
 }
 
 function PenjualanBaris() {
@@ -269,7 +311,7 @@ function PenjualanBaris() {
   const filter = { dari: rt.dari, sampai: rt.sampai, metode: metode || null, jenisNota: jenisNota || null, kategori: kategori.trim() || null };
   const saring: ReactNode = (
     <>
-      <Periode {...rt} />
+      <Periode dari={rt.dari} sampai={rt.sampai} setDari={rt.setDari} setSampai={rt.setSampai} />
       <IsianLaporan label="Metode">
         <select aria-label="Metode" className={kotak} value={metode} onChange={(e) => setMetode(e.target.value)}>
           <option value="">Semua</option><option value="tunai">Tunai</option><option value="transfer">Transfer</option><option value="tempo">Tempo</option>
@@ -284,7 +326,7 @@ function PenjualanBaris() {
     </>
   );
   return (
-    <PanelLaporan<BarisPenjualan> berkas="penjualan" judul="Laporan penjualan" lembar="Penjualan" periode={rt.periode} bagianBerkas={rt.bagian} arah="datar"
+    <PanelLaporan<BarisPenjualan> berkas="penjualan" judul="Laporan penjualan" lembar="Penjualan" periode={rt.periode} bagianBerkas={rt.bagian} belumSiap={rt.belumSiap} arah="datar"
       kolom={KOLOM_JUAL} saring={saring} kosong="Tidak ada penjualan" ambil={(b, l) => adapter.laporanPenjualan(toko, filter, b, l)}
       ringkasan={(r): RingkasanLap[] => [
         { label: "Harga jual", nilai: jumlah(r, (x) => x.hargaJual) },
@@ -315,7 +357,7 @@ function PenjualanHarian() {
   const filter = { dari: rt.dari, sampai: rt.sampai, metode: metode || null };
   const saring: ReactNode = (
     <>
-      <Periode {...rt} />
+      <Periode dari={rt.dari} sampai={rt.sampai} setDari={rt.setDari} setSampai={rt.setSampai} />
       <IsianLaporan label="Metode">
         <select aria-label="Metode" className={kotak} value={metode} onChange={(e) => setMetode(e.target.value)}>
           <option value="">Semua</option><option value="tunai">Tunai</option><option value="transfer">Transfer</option><option value="tempo">Tempo</option>
@@ -325,7 +367,7 @@ function PenjualanHarian() {
     </>
   );
   return (
-    <PanelLaporan<BarisHarian> berkas="penjualan-harian" judul="Laporan penjualan harian" lembar="Harian" periode={rt.periode} bagianBerkas={rt.bagian} arah="tegak"
+    <PanelLaporan<BarisHarian> berkas="penjualan-harian" judul="Laporan penjualan harian" lembar="Harian" periode={rt.periode} bagianBerkas={rt.bagian} belumSiap={rt.belumSiap} arah="tegak"
       kolom={KOLOM_HARIAN} saring={saring} kosong="Tidak ada penjualan" ambil={(b, l) => adapter.penjualanHarian(toko, filter, b, l)} ringkasan={ringkasanHarian} />
   );
 }
@@ -352,12 +394,12 @@ function PenjualanMargin() {
   const filter = { dari: rt.dari, sampai: rt.sampai, kategori: kategori.trim() || null };
   const saring: ReactNode = (
     <>
-      <Periode {...rt} />
+      <Periode dari={rt.dari} sampai={rt.sampai} setDari={rt.setDari} setSampai={rt.setSampai} />
       <IsianLaporan label="Kategori"><input aria-label="Kategori" className={kotak} value={kategori} onChange={(e) => setKategori(e.target.value)} /></IsianLaporan>
     </>
   );
   return (
-    <PanelLaporan<BarisMargin> berkas="margin" judul="Laporan margin penjualan" lembar="Margin" periode={rt.periode} bagianBerkas={rt.bagian} arah="datar"
+    <PanelLaporan<BarisMargin> berkas="margin" judul="Laporan margin penjualan" lembar="Margin" periode={rt.periode} bagianBerkas={rt.bagian} belumSiap={rt.belumSiap} arah="datar"
       kolom={KOLOM_MARGIN} saring={saring} kosong="Tidak ada penjualan" ambil={(b, l) => adapter.penjualanMargin(toko, filter, b, l)} ringkasan={ringkasanMargin} />
   );
 }

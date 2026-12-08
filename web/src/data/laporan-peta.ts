@@ -60,7 +60,7 @@ export const peta = {
   stok: (r: R): BarisStok => ({
     barangId: u(r.barangId), kode: t(r.kode), nama: t(r.nama), kategori: s(r.kategori), satuanDasar: t(r.satuanDasar), aktif: r.aktif !== false,
     stok: q(r.stok), stokMinimum: s(r.stokMinimum), diBawahMinimum: b(r.diBawahMinimum), qtyTerbuka: q(r.qtyTerbuka), adaStokMinus: b(r.adaStokMinus),
-    supplierUtamaId: uN(r.supplierUtamaId), supplierUtama: s(r.supplierUtama), supplierUtamaTertunda: b(r.supplierUtamaTertunda),
+    supplierUtamaId: uN(r.supplierUtamaId), supplierUtama: s(r.supplierUtama), supplierUtamaTertunda: r.supplierUtamaTertunda === true || r.supplierUtamaTertunda === "true",
   }),
   stokNilai: (r: R): BarisStokNilai => ({
     ...peta.stok(r), nilaiStok: big(r.nilaiStok), nilaiLapisan: big(r.nilaiLapisan), nilaiTerbukaSementara: big(r.nilaiTerbukaSementara),

@@ -49,7 +49,7 @@ export function qty3(m: bigint): string {
 }
 
 /** The invented cost per base unit of an item. */
-function biaya(b: BarangPalsu): bigint {
+export function biaya(b: BarangPalsu): bigint {
   const h = b.satuan[0]?.harga.standar ?? 0;
   return BigInt(Math.floor((h * 70) / 100));
 }

@@ -39,6 +39,16 @@ export function bolehLaporan(k: { peran: string; toko: { laporanPemilikSaja: boo
   return !!k && (k.peran === "pemilik" || !k.toko.laporanPemilikSaja);
 }
 
+/** 8.1 class pajak (PpnMasukan): the owner, and the konsultan of a store that is not laporanPemilikSaja. */
+export function bolehPajak(k: { peran: string; toko: { laporanPemilikSaja: boolean } } | null | undefined): boolean {
+  return !!k && (k.peran === "pemilik" || (k.peran === "konsultan" && !k.toko.laporanPemilikSaja));
+}
+
+/** The Laporan entry shows when any of its reports may be read by the role (laporan, pembelian or pajak class). */
+export function bolehAdaLaporan(k: { peran: string; toko: { laporanPemilikSaja: boolean; pembelianOlehSenior: boolean } } | null | undefined): boolean {
+  return bolehLaporan(k) || bolehPembelian(k) || bolehPajak(k);
+}
+
 const MENU: { ke: string; teks: string; peran?: string[]; pembelian?: boolean; laporan?: boolean }[] = [
   { ke: "/kasir", teks: "Kasir" },
   { ke: "/riwayat", teks: "Riwayat" },
@@ -65,7 +75,7 @@ export function Kerangka() {
           {anggota.map((k) => <option key={k.toko.id} value={k.toko.id}>{k.toko.nama}</option>)}
         </select>
         <nav className="flex flex-wrap gap-1">
-          {MENU.filter((m) => (!m.peran || m.peran.includes(tokoAktif?.peran ?? "")) && (!m.pembelian || bolehPembelian(tokoAktif)) && (!m.laporan || bolehLaporan(tokoAktif))).map((m) => (
+          {MENU.filter((m) => (!m.peran || m.peran.includes(tokoAktif?.peran ?? "")) && (!m.pembelian || bolehPembelian(tokoAktif)) && (!m.laporan || bolehAdaLaporan(tokoAktif))).map((m) => (
             <NavLink key={m.ke} to={m.ke} className={({ isActive }) => `rounded px-2 py-1 text-sm ${isActive ? "bg-white text-blue-900" : "hover:bg-blue-800"}`}>{m.teks}</NavLink>
           ))}
         </nav>

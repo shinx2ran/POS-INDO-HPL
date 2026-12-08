@@ -224,6 +224,18 @@ try {
   if (!/^laporan-penjualan_cv_\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}\.xlsx$/.test(unduhan.suggestedFilename())) throw new Error(`excel file name ${unduhan.suggestedFilename()}`);
   ok("Laporan > Penjualan: the sale lines in a table and the Excel download");
 
+  // [8.4, second half] Laporan > Pembelian (the purchase just entered, its PPN state) and > Opname (the approved count)
+  await page.getByRole("navigation", { name: "Jenis laporan" }).getByRole("link", { name: "Pembelian", exact: true }).click();
+  await page.getByRole("button", { name: "Muat", exact: true }).click();
+  await page.getByRole("table", { name: "Laporan pembelian" }).getByText("INV-ASAP-1").waitFor();
+  await page.getByTestId("total-Total pembelian").waitFor();
+  await page.getByRole("navigation", { name: "Jenis laporan" }).getByRole("link", { name: "Opname", exact: true }).click();
+  await page.getByLabel("Dari").fill("2026-12-01");
+  await page.getByLabel("Sampai").fill("2026-12-31");
+  await page.getByRole("button", { name: "Muat", exact: true }).click();
+  await page.getByRole("table", { name: "Laporan stok opname" }).getByText("Opname contoh gudang").waitFor();
+  ok("Laporan > Pembelian and Opname: the rows and totals shown");
+
   // [rev 3 count links] the phone page, in a fresh browser context (no sign-in, no session) on a 360 px screen
   const ponsel = await browser.newContext({ viewport: { width: 360, height: 640 } });
   const hal = await ponsel.newPage();
