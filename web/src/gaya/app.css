@@ -1,5 +1,36 @@
 @import "tailwindcss";
 
+/* Colour scheme: a soft, light green. The screens were written with Tailwind's blue-* classes; the blue scale is
+   redefined here as green, so every old blue (buttons, links, badges, the lock screen) follows the palette below
+   without touching the screens. Contrast (WCAG AA, 4.5:1 for text): white on 800 5.35, white on 900 6.14,
+   700 on page background 5.11, sidebar text on sidebar 9.85, on the active item 7.88. */
+@theme {
+  --color-blue-50: #f0f9f2;
+  --color-blue-100: #d8f3dc;
+  --color-blue-300: #95d5b2;
+  --color-blue-700: #1f7a45;
+  --color-blue-800: #1f7a45;
+  --color-blue-900: #18703c;
+  --color-blue-950: #0f3d24;
+}
+:root {
+  --sisi-latar: #e8f5e9;
+  --sisi-teks: #1b4332;
+  --sisi-aktif: #b7e4c7;
+  --sisi-hover: #d3ecd8;
+  --utama: #1f7a45;
+  --utama-hover: #18703c;
+  --latar: #f6fbf7;
+  --cincin: #40916c;
+}
+body {
+  background: var(--latar);
+}
+:focus-visible {
+  outline: 2px solid var(--cincin);
+  outline-offset: 2px;
+}
+
 /* The printed nota: 80 mm thermal paper (proposal: printer 80 mm). The printable width of an 80 mm head
    is about 72 mm; the page is 80 mm wide with 4 mm side margins and grows with the content. */
 @page {
@@ -315,5 +346,228 @@
   .dialog-panel-sisi,
   .kertas-nota {
     animation: none !important;
+  }
+}
+
+/* The frame: a left sidebar (full 220px, or 56px on a PC, remembered in localStorage "pos:menu:ciut"; an off-canvas
+   drawer under 800px) beside the content column. Same timing as Woombad's chrome: about 200ms. */
+.app-rangka {
+  display: flex;
+  min-height: 100vh;
+  overflow-x: clip;
+  background: var(--latar);
+}
+.app-kolom {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.app-sisi {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100dvh;
+  width: 220px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: hidden;
+  padding: 8px;
+  background: var(--sisi-latar);
+  color: var(--sisi-teks);
+  border-right: 1px solid #c5e3cc;
+  transition: width 200ms ease;
+}
+.app-sisi-kepala {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+}
+.app-sisi-toko {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  border-radius: 6px;
+  border: 1px solid #95d5b2;
+  background: #fff;
+  color: var(--sisi-teks);
+  padding: 0 6px;
+  font-weight: 600;
+}
+.app-sisi-ubah,
+.app-sisi-tanda {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--sisi-teks);
+  display: grid;
+  place-items: center;
+}
+.app-sisi-tanda {
+  background: var(--sisi-aktif);
+  font-size: 15px;
+}
+.app-sisi-ubah:hover,
+.app-sisi-tanda:hover,
+.app-sisi-tautan:hover,
+.app-sisi-keluar:hover {
+  background: var(--sisi-hover);
+}
+.app-sisi-catatan {
+  font-size: 12px;
+  color: #7a4a00;
+  padding: 0 4px;
+}
+.app-sisi-menu {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
+}
+.app-sisi-tautan,
+.app-sisi-keluar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 14px;
+  color: var(--sisi-teks);
+  white-space: nowrap;
+  text-align: left;
+}
+.app-sisi-tautan.aktif {
+  background: var(--sisi-aktif);
+  font-weight: 700;
+}
+.app-sisi-ikon {
+  flex: none;
+  width: 24px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.app-sisi-teks {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app-sisi-kaki {
+  border-top: 1px solid #c5e3cc;
+  padding-top: 6px;
+}
+.app-sisi-pengguna {
+  display: block;
+  padding: 0 8px 4px;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-sisi-keluar {
+  width: 100%;
+  height: 36px;
+  border: 1px solid #95d5b2;
+}
+.app-strip,
+.app-latar {
+  display: none;
+}
+.app-strip {
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--sisi-latar);
+  color: var(--sisi-teks);
+  border-bottom: 1px solid #c5e3cc;
+}
+.app-strip-toko {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* PC, narrow: marks only; the full labels stay readable to screen readers */
+@media (min-width: 800px) {
+  .app-rangka[data-ciut] .app-sisi {
+    width: 56px;
+  }
+  .app-rangka[data-ciut] .app-sisi-kepala {
+    flex-direction: column;
+  }
+  .app-rangka[data-ciut] .app-sisi-teks,
+  .app-rangka[data-ciut] .app-sisi-pengguna,
+  .app-rangka[data-ciut] .app-sisi-catatan {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .app-rangka[data-ciut] .app-sisi-keluar {
+    padding: 0 7px;
+  }
+}
+
+/* Phone: the sidebar is a drawer over the content, with a dim backdrop; a top strip holds the toggle and the store */
+@media (max-width: 799px) {
+  .app-sisi {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 40;
+    width: min(260px, 82vw);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform 200ms ease, visibility 0s linear 200ms;
+  }
+  .app-rangka[data-buka] .app-sisi {
+    transform: none;
+    visibility: visible;
+    transition: transform 200ms ease;
+  }
+  .app-strip {
+    display: flex;
+    position: sticky;
+    top: 0;
+    z-index: 30;
+  }
+  .app-rangka[data-buka] .app-latar {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    background: rgba(15, 40, 28, 0.45);
+    animation: 200ms ease backwards gerak-muncul;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-sisi,
+  .app-rangka[data-buka] .app-sisi,
+  .app-rangka[data-buka] .app-latar {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+@media print {
+  .app-sisi,
+  .app-strip,
+  .app-latar {
+    display: none !important;
+  }
+  .app-rangka {
+    display: block;
   }
 }
