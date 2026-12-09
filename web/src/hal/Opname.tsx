@@ -29,6 +29,8 @@ export function HalOpname() {
 }
 
 const NAMA = "mulai";
+/** The most rows one read of the list brings (the read and the "Hanya N baris" note both use it). */
+export const BATAS_OPNAME = 200;
 
 /** What the search box looks at in a count row: the title, kind, status, areas, the note and the dates. */
 const bidangOpname = (o: OpnameRingkas) => [
@@ -63,7 +65,7 @@ function DaftarOpname({ toko }: { toko: string }) {
   const [cari, setCari] = useState("");
 
   const muat = useCallback(async () => {
-    const h = await baca(() => adapter.daftarOpname(toko, 200, 0));
+    const h = await baca(() => adapter.daftarOpname(toko, BATAS_OPNAME, 0));
     if (h.ok) { setDaftar(h.nilai); setPesan(null); } else setPesan(h.pesan);
   }, [adapter, baca, toko]);
   useEffect(() => { void muat(); }, [muat]);
@@ -164,6 +166,7 @@ function DaftarOpname({ toko }: { toko: string }) {
         </section>
       ) : null}
 
+      {daftar && daftar.length >= BATAS_OPNAME ? <PesanInfo warna="kuning">Hanya {daftar.length} baris terbaru yang dimuat.</PesanInfo> : null}
       {daftar === null && !pesan ? <p className="text-slate-500">Memuat…</p> : null}
       {daftar && daftar.length === 0 ? <p className="text-slate-500">Belum ada stok opname</p> : null}
       {daftar && daftar.length > 0 ? (

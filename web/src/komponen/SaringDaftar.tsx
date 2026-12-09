@@ -7,6 +7,7 @@ import { tanggalWib } from "../data/waktu.ts";
 import { Tombol } from "./umum.tsx";
 
 const KOTAK = "rounded border border-slate-300 px-2 py-1";
+const TOMBOL_CEPAT = "rounded border border-slate-300 bg-white px-3 py-1 text-sm font-semibold text-slate-800 hover:bg-slate-100";
 const TUNDA_MS = 150;
 
 export interface TanggalSaring {
@@ -111,9 +112,10 @@ export function SaringDaftar({ nilai, ubah, placeholder, tanggal, status, hasil,
             <label className="flex flex-col">Dari<input type="date" aria-label={tanggal.ariaDari ?? "Dari"} className={KOTAK} value={tanggal.dari} onChange={(e) => tanggal.ubahDari(e.target.value)} /></label>
             <label className="flex flex-col">Sampai<input type="date" aria-label={tanggal.ariaSampai ?? "Sampai"} className={KOTAK} value={tanggal.sampai} onChange={(e) => tanggal.ubahSampai(e.target.value)} /></label>
             <div className="flex gap-1">
-              <Tombol varian="kedua" onClick={() => cepat("hari")}>Hari ini</Tombol>
-              <Tombol varian="kedua" onClick={() => cepat("tujuh")}>7 hari</Tombol>
-              <Tombol varian="kedua" onClick={() => cepat("bulan")}>Bulan ini</Tombol>
+              {/* the same height as the inputs: py-1 like KOTAK, not the larger Tombol padding */}
+              <button type="button" className={TOMBOL_CEPAT} onClick={() => cepat("hari")}>Hari ini</button>
+              <button type="button" className={TOMBOL_CEPAT} onClick={() => cepat("tujuh")}>7 hari</button>
+              <button type="button" className={TOMBOL_CEPAT} onClick={() => cepat("bulan")}>Bulan ini</button>
             </div>
           </>
         ) : null}

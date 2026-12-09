@@ -33,6 +33,9 @@ export function HalPembelian() {
 const NAMA_BATAL_ONGKIR = "batal";
 interface TampilOngkir { label: string; nomor: string }
 
+/** The most rows one read of the list brings (the read and the "Hanya N baris" note both use it). */
+export const BATAS_PEMBELIAN = 500;
+
 /** What the search box looks at in a bill row: what the table shows (dates in both styles) and the plain kind. */
 const bidangTagihan = (t: TagihanSupplier) => [
   ...bidangTanggal(t.tanggalDokumen), t.jenis === "pembelian" ? "Pembelian" : "Ongkir", t.nomor, t.supplierNama, t.total, t.sisa,
@@ -57,7 +60,7 @@ function DaftarBeli() {
   const [hasil, setHasil] = useState<{ teks: string; peringatan: Peringatan } | null>(null);
 
   const muat = useCallback(async () => {
-    const h = await baca(() => adapter.daftarPembelian(toko, dari, sampai, 500, 0));
+    const h = await baca(() => adapter.daftarPembelian(toko, dari, sampai, BATAS_PEMBELIAN, 0));
     if (h.ok) setDaftar(h.nilai);
     else setPesan(h.pesan);
   }, [adapter, baca, toko, dari, sampai]);
@@ -131,6 +134,7 @@ function DaftarBeli() {
         tanggal={{ dari, sampai, ubahDari: setDari, ubahSampai: setSampai, ariaDari: "Dari tanggal", ariaSampai: "Sampai tanggal" }}
         hasil={{ tampil: tampil.length, total: daftar?.length ?? 0 }} />
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
+      {daftar && daftar.length >= BATAS_PEMBELIAN ? <PesanInfo warna="kuning">Hanya {daftar.length} baris pertama yang dimuat. Persempit tanggal untuk melihat sisanya.</PesanInfo> : null}
       {hasil ? <div className="mb-2"><PesanInfo warna="hijau">{hasil.teks}</PesanInfo><DaftarPeringatan peringatan={hasil.peringatan} /></div> : null}
       {beku ? (
         <BannerBelumPasti label={(niat.tampilnya(NAMA_BATAL_ONGKIR) as TampilOngkir | undefined)?.label} sebutan="pembatalan tagihan ongkir" sibuk={niat.sibuk}

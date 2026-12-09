@@ -13,6 +13,9 @@ import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import type { OpnameRingkas } from "../src/data/opname.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
+import { BATAS_OPNAME } from "../src/hal/Opname.tsx";
+import { BATAS_PEMBELIAN } from "../src/hal/Pembelian.tsx";
+import { BATAS_RIWAYAT } from "../src/hal/Riwayat.tsx";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, SEKARANG, muatanTunai, satuanDari } from "./bantu.ts";
 
@@ -263,12 +266,13 @@ describe("the other list screens: typing filters the loaded rows, clearing resto
     await waitFor(() => expect(baru()).toBe(1));
     expect(hasil()).toBe("1 dari 2 baris");
     await ketik(u, "750.000");
-    await waitFor(() => expect(within(tabel).getByText("Supplier Contoh Satu")).toBeTruthy());
-    expect(baru()).toBe(1);
+    await waitFor(() => expect(within(tabel).queryByText("Supplier Contoh Dua")).toBeNull());
+    expect(within(tabel).getByText("Supplier Contoh Satu")).toBeTruthy();
     await ketik(u, "15-01-2027");
-    await waitFor(() => expect(within(tabel).getByText("Supplier Contoh Dua")).toBeTruthy());
+    await waitFor(() => expect(within(tabel).queryByText("Supplier Contoh Satu")).toBeNull());
+    expect(within(tabel).getByText("Supplier Contoh Dua")).toBeTruthy();
     await ketik(u, "lunas");
-    await waitFor(() => expect(within(tabel).getByText("Supplier Contoh Dua")).toBeTruthy());
+    await waitFor(() => expect(within(tabel).queryByText("Supplier Contoh Satu")).toBeNull());
     expect(baru()).toBe(1);
     await ketik(u, "tidak ada");
     await u.click((await screen.findAllByRole("button", { name: "Hapus pencarian" })).at(-1)!);
@@ -292,7 +296,8 @@ describe("the other list screens: typing filters the loaded rows, clearing resto
     await waitFor(() => expect(within(tabel).queryAllByRole("row")).toHaveLength(2));
     expect(within(tabel).getByText("Hitung gudang belakang")).toBeTruthy();
     await ketik(u, "disetujui");
-    await waitFor(() => expect(within(tabel).getByText("Stok awal toko")).toBeTruthy());
+    await waitFor(() => expect(within(tabel).queryByText("Hitung gudang belakang")).toBeNull());
+    expect(within(tabel).getByText("Stok awal toko")).toBeTruthy();
     await u.click(screen.getByRole("button", { name: "Hapus pencarian" }));
     await waitFor(() => expect(within(tabel).queryAllByRole("row")).toHaveLength(3));
   });
@@ -310,8 +315,8 @@ describe("the other list screens: typing filters the loaded rows, clearing resto
     await ketik(u, "dua");
     await waitFor(() => expect(within(tabel).queryAllByRole("row")).toHaveLength(2));
     await ketik(u, "750000");
-    await waitFor(() => expect(within(tabel).getByText("Supplier Contoh Satu")).toBeTruthy());
-    expect(within(tabel).queryByText("Supplier Contoh Dua")).toBeNull();
+    await waitFor(() => expect(within(tabel).queryByText("Supplier Contoh Dua")).toBeNull());
+    expect(within(tabel).getByText("Supplier Contoh Satu")).toBeTruthy();
     await u.click(screen.getByRole("button", { name: "Hapus pencarian" }));
     await waitFor(() => expect(within(tabel).queryAllByRole("row")).toHaveLength(3));
   });
@@ -366,7 +371,8 @@ describe("the other list screens: typing filters the loaded rows, clearing resto
     await waitFor(() => expect(within(daftar).getAllByRole("listitem")).toHaveLength(1));
     expect(within(daftar).getByText(/Batalkan nota/)).toBeTruthy();
     await ketik(u, "kasir lain");
-    await waitFor(() => expect(within(daftar).getByText(/Diskon nota/)).toBeTruthy());
+    await waitFor(() => expect(within(daftar).queryByText(/Batalkan nota/)).toBeNull());
+    expect(within(daftar).getByText(/Diskon nota/)).toBeTruthy();
     await u.click(screen.getByRole("button", { name: "Hapus pencarian" }));
     await waitFor(() => expect(within(daftar).getAllByRole("listitem")).toHaveLength(2));
   });
@@ -391,7 +397,8 @@ describe("the other list screens: typing filters the loaded rows, clearing resto
     await ketik(u, "lakban");
     await waitFor(() => expect(within(tabel).getAllByRole("row")).toHaveLength(1));
     await ketik(u, "bayar supplier");
-    await waitFor(() => expect(within(tabel).getByText("cicilan lem")).toBeTruthy());
+    await waitFor(() => expect(within(tabel).queryByText("beli lakban")).toBeNull());
+    expect(within(tabel).getByText("cicilan lem")).toBeTruthy();
     expect(within(sesi).getByTestId("uang-seharusnya").textContent).toBe("Rp 725.000");
     await u.click(screen.getByRole("button", { name: "Hapus pencarian" }));
     await waitFor(() => expect(within(tabel).getAllByRole("row")).toHaveLength(2));
@@ -430,5 +437,51 @@ describe("the other list screens: typing filters the loaded rows, clearing resto
     expect(screen.queryByText(/yang sudah dimuat/)).toBeNull();
     await ketik(u, "barang 17");
     expect(await screen.findByText("Mencari di 200 baris yang sudah dimuat")).toBeTruthy();
+  });
+});
+
+describe("a read that returns exactly its cap says so", () => {
+  const catatan = (n: number) => `Hanya ${n} baris pertama yang dimuat. Persempit tanggal untuk melihat sisanya.`;
+  const banyakNota = (n: number) => Array.from({ length: n }, (_, i) => baris({ notaId: `n${i}`, nomor: `INV-261207-${String(i + 1).padStart(3, "0")}` }));
+  const banyakTagihan = (n: number): TagihanSupplier[] => Array.from({ length: n }, (_, i) => ({
+    supplierId: "s1", supplierNama: "Supplier Contoh", jenis: "pembelian", tagihanId: `t${i}`, pembelianId: `t${i}`, pembagianOngkirId: null, nomor: `INV/${i}`,
+    tanggalDokumen: "2026-12-03", jatuhTempo: null, total: 1000, dibalik: false, dibayar: 0, sisa: 1000, lewat: false, umurHari: 1,
+  }));
+  const banyakOpname = (n: number): OpnameRingkas[] => Array.from({ length: n }, (_, i) => ({
+    stokOpnameId: `o${i}`, jenis: "stok", lengkap: false, area: ["Rak A"], judul: `Hitung ${i}`, catatan: null, tanggal: "2026-12-05", dimulaiPada: "2026-12-05T03:00:00Z",
+    dimulaiOleh: "uid-pemilik-1", status: "dibuka", selesaiPada: null, jumlahTautan: 0, jumlahBaris: 0,
+  }));
+
+  it("Riwayat: the note at the cap (with the count), none one below", async () => {
+    await pasang("kasir@contoh.test", "/riwayat", (a) => { vi.spyOn(a, "riwayatHariIni").mockResolvedValue(banyakNota(BATAS_RIWAYAT)); });
+    expect(await screen.findByText(catatan(BATAS_RIWAYAT))).toBeTruthy();
+  });
+  it("Riwayat: one row below the cap shows no note", async () => {
+    await pasang("kasir@contoh.test", "/riwayat", (a) => { vi.spyOn(a, "riwayatHariIni").mockResolvedValue(banyakNota(BATAS_RIWAYAT - 1)); });
+    await waitFor(async () => expect(await nomorDiTabel()).toHaveLength(BATAS_RIWAYAT - 1));
+    expect(screen.queryByText(/Hanya .* baris pertama/)).toBeNull();
+  });
+  it("Riwayat: the read asks for exactly the constant", async () => {
+    const a = await pasang("kasir@contoh.test", "/riwayat", (x) => { vi.spyOn(x, "riwayatHariIni").mockResolvedValue([]); });
+    await waitFor(() => expect(a.riwayatHariIni).toHaveBeenCalledWith(CV, BATAS_RIWAYAT, 0));
+  });
+  it("Pembelian: the note at the cap, none one below", async () => {
+    await pasang("pemilik@contoh.test", "/pembelian", (a) => { vi.spyOn(a, "daftarPembelian").mockResolvedValue(banyakTagihan(BATAS_PEMBELIAN)); });
+    expect(await screen.findByText(catatan(BATAS_PEMBELIAN))).toBeTruthy();
+  });
+  it("Pembelian: one row below the cap shows no note", async () => {
+    await pasang("pemilik@contoh.test", "/pembelian", (a) => { vi.spyOn(a, "daftarPembelian").mockResolvedValue(banyakTagihan(BATAS_PEMBELIAN - 1)); });
+    const tabel = await screen.findByRole("table", { name: "Daftar pembelian" });
+    await waitFor(() => expect(within(tabel).getAllByRole("row")).toHaveLength(BATAS_PEMBELIAN));
+    expect(screen.queryByText(/Hanya .* baris pertama/)).toBeNull();
+  });
+  it("Opname (no dates): the note says terbaru at the cap, none one below", async () => {
+    await pasang("pemilik@contoh.test", "/opname", (a) => { vi.spyOn(a, "daftarOpname").mockResolvedValue(banyakOpname(BATAS_OPNAME)); });
+    expect(await screen.findByText(`Hanya ${BATAS_OPNAME} baris terbaru yang dimuat.`)).toBeTruthy();
+  });
+  it("Opname: one row below the cap shows no note", async () => {
+    await pasang("pemilik@contoh.test", "/opname", (a) => { vi.spyOn(a, "daftarOpname").mockResolvedValue(banyakOpname(BATAS_OPNAME - 1)); });
+    await screen.findByRole("table", { name: "Daftar stok opname" });
+    expect(screen.queryByText(/Hanya .* baris terbaru/)).toBeNull();
   });
 });

@@ -18,6 +18,8 @@ import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 import type { ModeKoreksi } from "./Kasir.tsx";
 
+/** The most rows one read of the list brings (the read and the "Hanya N baris" note both use it). */
+export const BATAS_RIWAYAT = 200;
 const STATUS: Record<string, string> = { aktif: "", diganti: "diganti", dibatalkan: "dibatalkan" };
 const PILIHAN_STATUS = [
   { nilai: "", label: "Semua" }, { nilai: "aktif", label: "Aktif" }, { nilai: "dibatalkan", label: "Dibatalkan" }, { nilai: "diganti", label: "Diganti" },
@@ -160,7 +162,7 @@ export function Riwayat() {
   const muat = useCallback(async () => {
     if (!toko) return;
     setPesan(null);
-    const h = await baca(() => (dari === hari && sampai === hari ? adapter.riwayatHariIni(toko, 200, 0) : adapter.riwayat(toko, dari, sampai, 200, 0)));
+    const h = await baca(() => (dari === hari && sampai === hari ? adapter.riwayatHariIni(toko, BATAS_RIWAYAT, 0) : adapter.riwayat(toko, dari, sampai, BATAS_RIWAYAT, 0)));
     if (h.ok) setDaftar(h.nilai);
     else setPesan(h.pesan);
   }, [adapter, baca, toko, dari, sampai, hari]);
@@ -214,6 +216,7 @@ export function Riwayat() {
         <span>{filterAktif ? "Jumlah yang tampil: " : ""}{aktif.length} nota · {rupiah(aktif.reduce((a, r) => a + r.total, 0))}</span>
       </div>
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
+      {daftar && daftar.length >= BATAS_RIWAYAT ? <PesanInfo warna="kuning">Hanya {daftar.length} baris pertama yang dimuat. Persempit tanggal untuk melihat sisanya.</PesanInfo> : null}
       <div className="overflow-x-auto rounded bg-white">
         <table className="tabel-daftar w-full text-sm" aria-label="Daftar nota">
           <thead><tr className="border-b text-left text-xs text-slate-500"><th>Nomor</th><th>Waktu</th><th>Pembeli</th><th>Kasir</th><th>Bayar</th><th className="text-right">Total</th><th>Status</th></tr></thead>
@@ -222,7 +225,7 @@ export function Riwayat() {
               <tr key={r.notaId} className={`cursor-pointer border-b hover:bg-blue-50 ${r.status !== "aktif" ? "text-slate-400 line-through" : ""}`} onClick={() => setBuka(r.notaId)}>
                 <td className="whitespace-nowrap font-mono">{r.nomor}{r.asal === "kertas" ? <span className="ml-1 rounded bg-yellow-200 px-1 font-sans text-xs text-yellow-950" title="Nota kertas">kertas</span> : null}</td>
                 <td className="whitespace-nowrap">{waktuTampil(r.waktu)}</td><td>{r.pembeliNama}</td><td>{r.kasirNama}</td>
-                <td>{metodeTampil(r.metode)}{r.sisaTempo > 0 ? ` (sisa ${rupiah(r.sisaTempo)})` : ""}</td>
+                <td className="capitalize">{metodeTampil(r.metode)}{r.sisaTempo > 0 ? ` (sisa ${rupiah(r.sisaTempo)})` : ""}</td>
                 <td className="whitespace-nowrap text-right">{rupiah(r.total)}</td><td className="text-xs">{STATUS[r.status]}</td>
               </tr>
             ))}
