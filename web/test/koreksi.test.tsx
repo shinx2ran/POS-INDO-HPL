@@ -106,6 +106,22 @@ describe("Koreksi from Riwayat", () => {
     expect(r.find((x) => x.nomor === `${lama.nomor}-K`)).toMatchObject({ status: "aktif", total: lama.total * 2, kunciPerangkat: kirim[0]!.kunci });
   });
 
+  it("more to pay in cash with change: the print bar shows the change after the Koreksi (it goes back to Riwayat, but was just paid)", async () => {
+    const u = userEvent.setup();
+    const a = await masukDanBuka();
+    const lama = await jual(a, "1");
+    pasang(a);
+    await bukaKoreksi(u, lama.nomor);
+    await ubahQty(u, "2");
+    await waitFor(() => expect(screen.getByTestId("selisih-koreksi").textContent).toMatch(/Kurang bayar/));
+    await u.type(screen.getByLabelText("Uang diterima"), String(lama.total + 7000));
+    await u.type(screen.getByLabelText("Alasan koreksi"), "salah qty");
+    await setujuiKoreksi(u, "uid-senior-1", "111111");
+    await screen.findByTestId("kertas-nota");
+    expect(screen.getByTestId("kertas-nota").textContent).toContain("Kembali");
+    expect(screen.getByTestId("kembali-cetak").textContent).toBe("Kembali Rp 7.000");
+  });
+
   it("money back by transfer: a unit less, the refund method chosen on the screen, the owner approves", async () => {
     const u = userEvent.setup();
     const a = await masukDanBuka();

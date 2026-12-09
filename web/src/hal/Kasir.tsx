@@ -426,7 +426,7 @@ export function Kasir() {
       if (pcs) setInfo(pcs);
       return;
     }
-    aturCetakan({ jenis: "nota", nota, salinan: anggotaCart?.toko.salinanCetak ?? 1, kembaliKe: koreksi ? "/riwayat" : "/kasir" });
+    aturCetakan({ jenis: "nota", nota, salinan: anggotaCart?.toko.salinanCetak ?? 1, kembaliKe: koreksi ? "/riwayat" : "/kasir", baruDibayar: true });
     bersih();
     if (pcs) setInfo(pcs);
     navigate("/cetak");
@@ -606,7 +606,7 @@ export function Kasir() {
     const [n1, n2] = [...notas].sort((a, b) => (a.toko_id < b.toko_id ? -1 : 1));
     if (!n1) return;
     const salinan = (n: NotaLengkap) => tokoJual.find((t) => t.toko.id === n.toko_id)?.toko.salinanCetak ?? 1;
-    aturCetakan({ jenis: "nota", nota: n1, salinan: salinan(n1), ...(n2 ? { lain: { nota: n2, salinan: salinan(n2) } } : {}), kembaliKe: "/kasir" });
+    aturCetakan({ jenis: "nota", nota: n1, salinan: salinan(n1), ...(n2 ? { lain: { nota: n2, salinan: salinan(n2) } } : {}), kembaliKe: "/kasir", baruDibayar: true });
     bersih();
     if (pcs) setInfo(pcs);
     navigate("/cetak");
