@@ -1,0 +1,125 @@
+// Sample data for the practice ("latihan") database, so the owner can try selling right after the first sign-in.
+// Everything here is INVENTED: item and customer names start with "Contoh", codes are CTH-/CTD-/CTP-, and the
+// tax number is made of obviously fake digits. Nothing real may ever be added to this file.
+//
+// Every write is an action sent through jalankan_aksi_pipa (jalur T), as the owner; no table is written directly.
+// All actions used accept jalur T: simpan_barang, ubah_harga, simpan_pelanggan, simpan_syarat_pelanggan,
+// tambah_pengaturan_pajak (A, B, C, T) and muat_saldo_awal (T only).
+// The whole load runs in one transaction: a refusal rolls everything back, so a failed run leaves nothing behind
+// and can be run again.
+import crypto from "node:crypto";
+
+/**
+ * Items: [code number, name, category, base unit, second unit {satuan, isi, harga: its Standar price}, thickness mm or
+ * null, Standar price per base unit, cost per base unit, opening quantity (whole base units)]. The same list is created in both stores (an item belongs
+ * to one store), with codes CTH-nnn in the CV and CTD-nnn in TOKO2 (item codes are unique across stores).
+ */
+const BARANG = [
+  [1, "Contoh Triplek 9 mm", "Triplek", "lembar", { satuan: "ikat", isi: 10, harga: 1_300_000 }, 9, 135_000, 105_000, 80],
+  [2, "Contoh Triplek 12 mm", "Triplek", "lembar", { satuan: "ikat", isi: 10, harga: 1_720_000 }, 12, 178_000, 140_000, 60],
+  [3, "Contoh HPL Motif Kayu", "HPL", "lembar", { satuan: "ikat", isi: 10, harga: 2_250_000 }, 1, 235_000, 178_000, 40],
+  [4, "Contoh HPL Putih Polos", "HPL", "lembar", { satuan: "ikat", isi: 10, harga: 1_900_000 }, 1, 198_000, 150_000, 40],
+  [5, "Contoh Lem Kayu 1 kg", "Lem", "kaleng", { satuan: "dus", isi: 12, harga: 440_000 }, null, 38_000, 29_000, 48],
+  [6, "Contoh Lem Kuning 650 g", "Lem", "kaleng", { satuan: "dus", isi: 24, harga: 720_000 }, null, 32_000, 24_000, 72],
+  [7, "Contoh Sekrup 1 inci", "Sekrup", "pak", { satuan: "dus", isi: 20, harga: 230_000 }, null, 12_000, 8_500, 100],
+  [8, "Contoh Sekrup 2 inci", "Sekrup", "pak", { satuan: "dus", isi: 20, harga: 290_000 }, null, 15_000, 10_500, 100],
+  [9, "Contoh Cat Tembok Putih 5 kg", "Cat", "kaleng", { satuan: "dus", isi: 4, harga: 520_000 }, null, 135_000, 105_000, 24],
+  [10, "Contoh Cat Kayu Natural 1 kg", "Cat", "kaleng", { satuan: "dus", isi: 6, harga: 375_000 }, null, 65_000, 49_000, 36],
+  [11, "Contoh Edging PVC 22 mm", "Edging", "meter", { satuan: "rol", isi: 100, harga: 320_000 }, null, 3_500, 2_500, 500],
+  [12, "Contoh Edging PVC 45 mm", "Edging", "meter", { satuan: "rol", isi: 50, harga: 260_000 }, null, 5_500, 3_900, 300],
+];
+
+/** Customers (global rows). `syarat` lists the per-store terms to save: [store, terms]. */
+const PELANGGAN = [
+  { kode: "CTP-001", nama: "Contoh Pembeli Harian", jenis: "langganan", orang_badan: "orang_pribadi", syarat: [] },
+  { kode: "CTP-002", nama: "Contoh CV Bangun Jaya", jenis: "kontraktor", orang_badan: "badan", telepon: "081200000002",
+    syarat: [["CV", { tingkat_harga: "langganan", tempo_boleh: true, limit_tempo: 10_000_000, lama_tempo_hari: 30 }]] },
+  // 9999999999999999 is an invented 16-digit number, not a real NPWP.
+  { kode: "CTP-003", nama: "Contoh PT Mebel Nusantara", jenis: "langganan", orang_badan: "badan", jenis_identitas: "npwp",
+    nomor_identitas: "9999999999999999", alamat: "Jl. Contoh Raya No. 1, Kota Contoh", syarat: [] },
+  { kode: "CTP-004", nama: "Contoh Tukang Budi", jenis: "tukang", orang_badan: "orang_pribadi", telepon: "081200000004",
+    syarat: [["CV", { tingkat_harga: "tukang", tempo_boleh: false }], ["TOKO2", { tingkat_harga: "tukang", tempo_boleh: false }]] },
+];
+
+const BATCH = "CONTOH-1";
+const PKP_DARI = "2026-12-01";
+const bulat500 = (x) => Math.round(x / 500) * 500;
+
+/** Sends one action through jalur T and throws unless the envelope answer is ok. */
+async function panggil(klien, aksi, uid, tokoId, muatan) {
+  const r = await klien.query("SELECT jalankan_aksi_pipa($1, $2, $3::uuid, $4::uuid, $5::jsonb) AS j",
+    [aksi, uid, tokoId, crypto.randomUUID(), JSON.stringify(muatan)]);
+  const j = r.rows[0]?.j;
+  if (!j || j.ok !== true) {
+    throw new Error(`${aksi}: ${j?.kode ?? "no answer"} ${JSON.stringify(j?.rincian ?? null)}`);
+  }
+  return j;
+}
+
+/**
+ * Loads the sample set once into an empty practice database. Does nothing (returns `{ dilewati: true }`) when the
+ * database already has any item.
+ * @param {import("pg").Client} klien a connected client in the owner role
+ * @param {{ uid: string, toko: { CV: string, TOKO2: string } }} o the owner's uid and the two store ids
+ * @returns {Promise<{ dilewati: true } | { dilewati: false, barang: number, pelanggan: number, stok: number }>}
+ *   barang and stok count rows over both stores (every sample item exists once per store)
+ */
+export async function muatContoh(klien, { uid, toko }) {
+  if ((await klien.query("SELECT 1 FROM barang LIMIT 1")).rowCount > 0) return { dilewati: true };
+  const { CV, TOKO2 } = toko;
+  const dua = [["CV", CV, "CTH"], ["TOKO2", TOKO2, "CTD"]];
+
+  await klien.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+  try {
+    // A tax row cannot be dated before today (TANGGAL_BERLAKU_LAMPAU), so the CV is PKP from 2026-12-01 or from today, if later.
+    const hariIni = (await klien.query("SELECT tanggal_wib(now())::text AS t")).rows[0].t;
+    const berlakuMulai = hariIni > PKP_DARI ? hariIni : PKP_DARI;
+
+    await panggil(klien, "tambah_pengaturan_pajak", uid, CV, { versi: 1, berlaku_mulai: berlakuMulai, pkp: true });
+    await panggil(klien, "tambah_pengaturan_pajak", uid, TOKO2, { versi: 1, berlaku_mulai: berlakuMulai, pkp: false });
+
+    let jumlahBarang = 0;
+    let jumlahStok = 0;
+    for (const [, tokoId, awalan] of dua) {
+      const harga = [];
+      const baris = [];
+      let nilai = 0;
+      for (const [no, nama, kategori, dasar, kedua, tebal, hargaDasar, biaya, qty] of BARANG) {
+        const kode = `${awalan}-${String(no).padStart(3, "0")}`;
+        const barang = { id: null, kode, nama, kategori, satuan_dasar: dasar };
+        if (tebal !== null) Object.assign(barang, { tebal_mm: tebal, ukuran_lembar: "122 x 244 cm" });
+        const j = await panggil(klien, "simpan_barang", uid, tokoId, { versi: 1, barang,
+          satuan: [{ id: null, satuan: dasar, isi: "1" }, { id: null, satuan: kedua.satuan, isi: String(kedua.isi) }] });
+        jumlahBarang++;
+        const idSatuan = (s) => j.data.satuan.find((x) => x.satuan === s).id;
+        for (const [satuan, standar] of [[dasar, hargaDasar], [kedua.satuan, kedua.harga]]) {
+          harga.push({ satuan_jual_id: idSatuan(satuan), tingkat: "standar", harga: standar },
+            { satuan_jual_id: idSatuan(satuan), tingkat: "tukang", harga: bulat500(standar * 0.96) },
+            { satuan_jual_id: idSatuan(satuan), tingkat: "langganan", harga: bulat500(standar * 0.93) });
+        }
+        baris.push({ no: baris.length + 1, kode_barang: kode, qty: String(qty), biaya_satuan: biaya });
+        nilai += qty * biaya;
+      }
+      await panggil(klien, "ubah_harga", uid, tokoId, { versi: 1, harga });
+      // The opening stock: one batch per store, one layer per item (all quantities are whole base units).
+      await panggil(klien, "muat_saldo_awal", uid, tokoId, { versi: 1, jenis: "stok", nomor_batch: BATCH,
+        berkas_sha256: crypto.createHash("sha256").update(`contoh-latihan:${awalan}:${BATCH}`).digest("hex"),
+        tanggal: hariIni, jumlah_baris: baris.length, total_nilai: nilai, baris });
+      jumlahStok += baris.length;
+    }
+
+    const idToko = { CV, TOKO2 };
+    for (const p of PELANGGAN) {
+      const { syarat, ...pelanggan } = p;
+      const j = await panggil(klien, "simpan_pelanggan", uid, CV, { versi: 1, pelanggan: { id: null, ...pelanggan } });
+      for (const [kodeToko, s] of syarat) {
+        await panggil(klien, "simpan_syarat_pelanggan", uid, idToko[kodeToko], { versi: 1, pelanggan_id: j.data.pelanggan.id, ...s });
+      }
+    }
+    await klien.query("COMMIT");
+    return { dilewati: false, barang: jumlahBarang, pelanggan: PELANGGAN.length, stok: jumlahStok };
+  } catch (e) {
+    await klien.query("ROLLBACK").catch(() => {});
+    throw e;
+  }
+}
