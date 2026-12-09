@@ -65,6 +65,26 @@ describe("cetak", () => {
     expect(n.pembayaran[0]!.metode).toBe("tunai");
   });
 
+  it("[rev 3.17] a mixed nota read back prints Tunai before Transfer, whatever the rows' ids (decision 287)", () => {
+    const r = {
+      id: "AAAAAAAA-0000-4000-8000-000000000002", nomor: "INV-261207-010", tanggal: "2026-12-07", waktu: "2026-12-07T03:00:00Z", tokoId: CV, asal: "kasir",
+      jenisNota: "eceran", kasirUid: "u", kasirNama: "Sari", subtotal: 185000, diskon: 0, ongkir: 0, total: 185000, hargaJual: 166667, dppNilaiLain: 152778, ppn: 18333, pembulatan: 0,
+      tokoNamaNota: "CV CONTOH JAYA", pembeliNama: "Umum", pelangganId: "00000000-0000-0000-0000-000000000001",
+      barisNotas_on_nota: [{ noBaris: 1, jenisBaris: "barang", kodeBarang: "HPL-0001", namaBarang: "HPL", satuan: "lembar", isi: 1, qty: "1", hargaSatuan: 185000, sumberHarga: "tingkat", bruto: 185000, diskonBagian: 0, jumlah: 185000, hargaJual: 166667, dppNilaiLain: 152778, ppn: 18333, pembulatan: 0 }],
+      // the transfer row has the lower id, and comes first in the read
+      pembayarans_on_nota: [
+        { id: "B0000000-0000-4000-8000-000000000001", jenis: "pada_nota", metode: "transfer", jumlah: 135000, referensi: "TRF-CONTOH-1", waktu: "2026-12-07T03:00:00Z" },
+        { id: "B0000000-0000-4000-8000-000000000002", jenis: "pada_nota", metode: "tunai", jumlah: 50000, uangDiterima: 50000, kembalian: 0, waktu: "2026-12-07T03:00:00Z" },
+      ],
+    };
+    const n = notaDariBaca(r);
+    expect(n.pembayaran.map((p) => p.metode)).toEqual(["tunai", "transfer"]);
+    expect(notaUntukCetak(n).pembayaran).toEqual([
+      { label: "Tunai", nilai: "50.000" }, { label: "Diterima", nilai: "50.000" }, { label: "Kembali", nilai: "0" },
+      { label: "Transfer", nilai: "135.000" }, { label: "Ref.", nilai: "TRF-CONTOH-1" },
+    ]);
+  });
+
   it("kwitansi of a tempo payment: a payment read through kontrak's kwitansiDariBaca prints through kwitansiUntukCetak", () => {
     const nota = {
       nomor: "INV-261201-004", tanggal: "2026-12-01", jatuhTempo: "2026-12-31", pelangganId: "0C0F0000-0000-4000-8000-000000000777",

@@ -1542,6 +1542,8 @@ export class AdapterPalsu implements Adapter {
       // every row's method must be on and the rows must add up to the total
       bayarList = m.pembayaran as Bayar[];
       if (bayarList.length > 1 && !toko.bayarCampurBoleh) throw new Tolak("BAYAR_CAMPUR_BELUM");
+      // only exactly one tunai row and one transfer row
+      if (bayarList.length > 1 && bayarList.map((p) => p.metode).sort().join(",") !== "transfer,tunai") throw new Tolak("BAYAR_CAMPUR_BELUM", { sebab: "kombinasi" });
     }
     for (const p of bayarList) {
       if ((p.metode === "transfer" && !toko.transferAktif) || (p.metode === "tempo" && !toko.tempoAktif)) throw new Tolak("METODE_TIDAK_AKTIF", { metode: p.metode });
@@ -1630,8 +1632,10 @@ export class AdapterPalsu implements Adapter {
     if (pindahan > 0) {
       pbs.push({ id: this.idBaru("bb"), jenis: "pindahan", metode: "pindahan", jumlah: pindahan, uang_diterima: null, kembalian: null, referensi: null, nota_asal_id: kor!.lama.id });
     }
-    // one row per payment, and its money: a cash row into the drawer, a transfer row into the account (5.3 step 20)
-    for (const p of bayarList) {
+    // one row per payment, and its money: a cash row into the drawer, a transfer row into the account (5.3 step 20);
+    // [rev 3.17] in _nota_json's order: tunai, transfer, tempo, then the carried part (pindahan), set on the nota below
+    const urutMetode = (m: string) => ({ tunai: 0, transfer: 1, tempo: 2 } as Record<string, number>)[m] ?? 3;
+    for (const p of [...bayarList].sort((x, y) => urutMetode(x.metode) - urutMetode(y.metode))) {
       const terima = p.metode === "tunai" ? (p.uang_diterima ?? p.jumlah) : null;
       pbs.push({
         id: this.idBaru("bb"), jenis: "pada_nota", metode: p.metode as PembayaranNota["metode"], jumlah: p.jumlah,
@@ -1649,7 +1653,7 @@ export class AdapterPalsu implements Adapter {
       pelanggan_id: pel.id,
       pembeli: pel.id === PELANGGAN_UMUM_ID ? { nama: "Umum", alamat: null, jenis_identitas: null, nomor_identitas: null } : { nama: pel.nama, alamat: pel.alamat, jenis_identitas: pel.jenisIdentitas, nomor_identitas: pel.nomorIdentitas },
       tingkat_harga: tingkat, subtotal: h.subtotal, diskon: h.diskon, ongkir: h.ongkir, total: h.total, harga_jual: h.harga_jual,
-      dpp_nilai_lain: h.dpp_nilai_lain, ppn: h.ppn, pembulatan: h.pembulatan, jatuh_tempo: jatuhTempo, pembayaran: pbs,
+      dpp_nilai_lain: h.dpp_nilai_lain, ppn: h.ppn, pembulatan: h.pembulatan, jatuh_tempo: jatuhTempo, pembayaran: [...pbs].sort((x, y) => urutMetode(x.metode) - urutMetode(y.metode)),
       komisi: (m.komisi as NotaLengkap["komisi"]) ?? null,
       baris: h.baris.map((x) => {
         const b = x.jenis_baris === "barang" ? baris[x.no_baris - 1]! : null;

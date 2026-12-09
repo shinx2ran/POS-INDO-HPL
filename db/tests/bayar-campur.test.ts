@@ -241,29 +241,58 @@ describe("simpan_nota: refusals of a mixed payment write nothing", () => {
   });
 });
 
-// [Documents current behaviour, for the owner's decision] The switch counts the rows that are not 'pindahan'
-// (5.3 step 13) and checks nothing about their methods: with it on, two cash rows, two transfer rows, or cash
-// + tempo are taken too. Decision 287 asks only for tunai + transfer; nothing here was changed.
-describe("simpan_nota with the switch on: other combinations the database takes today", () => {
-  it("two tunai rows: two cash rows, both into the drawer", async () => {
-    const sebelum = await laci();
-    const n = await jual({ ...campur(), bayar: [{ metode: "tunai", jumlah: 300000 }, { metode: "tunai", jumlah: 322500 }] });
-    expect((await bayarDb(n.id)).map((x) => [x.metode, x.jumlah])).toEqual([["tunai", 300000], ["tunai", 322500]]);
-    expect(await laci()).toBe(sebelum + TOTAL);
+// Decision 287 asks for cash + transfer only: with the switch on, more than one row is taken only as exactly one
+// tunai row and one transfer row (5.3 step 13). Any other combination is BAYAR_CAMPUR_BELUM {sebab: 'kombinasi'};
+// a Koreksi's carried 'pindahan' row is not counted (its replacement has at most one row of its own).
+describe("simpan_nota with the switch on: only one tunai row + one transfer row", () => {
+  const kombinasi = async (n: NotaUji) => {
+    const sebelum = await jejak();
+    const j = await simpanNota(k, KASIR, CV, n, o1);
+    expect(await jejak()).toEqual(sebelum);
+    return j;
+  };
+  it.each([
+    ["two tunai rows", [{ metode: "tunai", jumlah: 300000 }, { metode: "tunai", jumlah: 322500 }]],
+    ["two transfer rows", [{ metode: "transfer", jumlah: 300000, referensi: "A" }, { metode: "transfer", jumlah: 322500, referensi: "B" }]],
+    ["three rows (tunai + two transfers)", [{ metode: "tunai", jumlah: 222500 }, { metode: "transfer", jumlah: 200000 },
+      { metode: "transfer", jumlah: 200000 }]],
+    ["three rows (two tunai + transfer)", [{ metode: "tunai", jumlah: 122500 }, { metode: "tunai", jumlah: 100000 },
+      { metode: "transfer", jumlah: 400000 }]],
+  ])("%s: BAYAR_CAMPUR_BELUM {sebab: 'kombinasi'}, nothing written", async (_n, bayar) => {
+    expect(await kombinasi({ ...campur(), bayar })).toMatchObject({ ok: false, kode: "BAYAR_CAMPUR_BELUM", rincian: { sebab: "kombinasi" } });
   });
-  it("two transfer rows with their own references", async () => {
-    const n = await jual({ ...campur(), bayar: [{ metode: "transfer", jumlah: 300000, referensi: "A" }, { metode: "transfer", jumlah: 322500, referensi: "B" }] });
-    expect((await bayarDb(n.id)).map((x) => [x.metode, x.jumlah, x.referensi])).toEqual([["transfer", 300000, "A"], ["transfer", 322500, "B"]]);
-  });
-  it("tunai + tempo for a customer with terms", async () => {
+  it("any combination with tempo, for a customer with terms: BAYAR_CAMPUR_BELUM {sebab: 'kombinasi'}", async () => {
     // the total from the HARGA_BERUBAH answer (the customer's own tier), nothing written
     const r = await aksi(k, KASIR, CV, "simpan_nota", muatanNota({ pelanggan_id: PLG1, baris: [trip("1")] }, 1), o1);
     expect(r.kode).toBe("HARGA_BERUBAH");
     const total = r.rincian.total as number;
-    const n = await jual({ pelanggan_id: PLG1, baris: [trip("1")], total_tampil: total,
-      bayar: [{ metode: "tunai", jumlah: 10000 }, { metode: "tempo", jumlah: total - 10000 }] });
-    expect((await bayarDb(n.id)).map((x) => [x.metode, x.jumlah])).toEqual([["tempo", total - 10000], ["tunai", 10000]]);
-    expect(n.jatuh_tempo).not.toBeNull();
+    for (const lain of ["tunai", "transfer"]) {
+      expect(await kombinasi({ pelanggan_id: PLG1, baris: [trip("1")], total_tampil: total,
+        bayar: [{ metode: lain, jumlah: 10000 }, { metode: "tempo", jumlah: total - 10000 }] }))
+        .toMatchObject({ ok: false, kode: "BAYAR_CAMPUR_BELUM", rincian: { sebab: "kombinasi" } });
+    }
+    expect(await kombinasi({ pelanggan_id: PLG1, baris: [trip("1")], total_tampil: total,
+      bayar: [{ metode: "tunai", jumlah: 10000 }, { metode: "transfer", jumlah: 10000 }, { metode: "tempo", jumlah: total - 20000 }] }))
+      .toMatchObject({ ok: false, kode: "BAYAR_CAMPUR_BELUM", rincian: { sebab: "kombinasi" } });
+    // one method alone is unchanged
+    expect((await simpanNota(k, KASIR, CV, { pelanggan_id: PLG1, baris: [trip("1")], bayar: "tempo" }, o1)).ok).toBe(true);
+  });
+  it("the transfer row first in the payload is taken too", async () => {
+    const n = await jual({ ...campur(), bayar: [{ metode: "transfer", jumlah: TRANSFER, referensi: "TRF-UJI-03" }, { metode: "tunai", jumlah: TUNAI }] });
+    expect((await bayarDb(n.id)).map((x) => [x.metode, x.jumlah])).toEqual([["transfer", TRANSFER], ["tunai", TUNAI]]);
+  });
+});
+
+describe("the order of a nota's payment rows (print and display)", () => {
+  it("_nota_json gives tunai before transfer, whatever the payload order and the rows' ids", async () => {
+    // ids are random: eight notas, half sent transfer-first, all must read tunai first
+    for (let i = 0; i < 8; i++) {
+      const bayar = [{ metode: "tunai", jumlah: TUNAI }, { metode: "transfer", jumlah: TRANSFER, referensi: `TRF-URUT-${i}` }];
+      const n = await jual({ ...campur(), bayar: i % 2 ? bayar.reverse() : bayar });
+      expect(n.pembayaran.map((p: J) => p.metode)).toEqual(["tunai", "transfer"]);
+      const r = await k.query("SELECT _nota_json($1) -> 'pembayaran' AS p", [n.id]);
+      expect(r.rows[0].p.map((p: J) => p.metode)).toEqual(["tunai", "transfer"]);
+    }
   });
 });
 

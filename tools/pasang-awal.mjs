@@ -110,6 +110,8 @@ export async function pasang({ auth, klien, nama, muatContoh = null, kasir = fal
   await aturKlaim(auth, uid, true);
   const t = await klien.query("SELECT id, kode FROM toko ORDER BY kode");
   const toko = Object.fromEntries(t.rows.map((r) => [r.kode, r.id]));
+  // [rev 3.17] the practice stores take cash + transfer on one nota (decision 287); setting it again changes nothing
+  for (const id of Object.values(toko)) await aksiPipa(klien, "simpan_toko", uid, id, { versi: 1, bayar_campur_boleh: true });
   const contoh = muatContoh ? await muatContoh(klien, { uid, toko }) : null;
   const kasirBaru = kasir ? await tambahKasir({ auth, klien, uidPemilik: uid, toko }) : null;
   return { baru: !sudah, toko: Object.keys(toko), contoh, kasirBaru };

@@ -72,6 +72,7 @@ describe("pasang", () => {
     const p = await k.query("SELECT p.nama, a.peran, a.aktif, t.kode, t.nama_nota FROM keanggotaan_toko a JOIN pengguna p ON p.uid = a.pengguna_uid JOIN toko t ON t.id = a.toko_id ORDER BY t.kode");
     assert.deepEqual(p.rows.map((r) => [r.nama, r.peran, r.aktif, r.kode, r.nama_nota]),
       TOKO_LATIHAN.map((t) => ["Pemilik Uji", "pemilik", true, t.kode, t.nama_nota]));
+    assert.deepEqual((await k.query("SELECT bayar_campur_boleh AS b FROM toko ORDER BY kode")).rows.map((r) => r.b), [true, true]);
     assert.equal(dipanggil.uid, "u1");
     assert.deepEqual(Object.keys(dipanggil.toko), ["CV", "TOKO2"]);
   });

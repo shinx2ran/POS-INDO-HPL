@@ -109,16 +109,23 @@ const qty3 = (x: number | string): string => {
 /** _iso: UTC with milliseconds and Z */
 const iso = (x: string): string => new Date(x).toISOString();
 
+/** The rank of a payment method in a nota's payment list (_nota_json); any other (pindahan) after these. */
+const URUT_METODE: Record<string, number> = { tunai: 0, transfer: 1, tempo: 2 };
+
 /** One read nota in the 5.4 shape (the same object as data.nota of simpan_nota). */
 export function notaDariBaris(r: NotaBaca): NotaLengkap {
+  // [rev 3.17] _nota_json orders by method (tunai, transfer, tempo, then pindahan), then waktu, then id (uuid order =
+  // the order of the dashed lower-case text), so a mixed nota prints Tunai before Transfer (decision 287)
+  const urut = (b: PembayaranBaca): [number, number, string] => [URUT_METODE[b.metode] ?? 3,
+    typeof b.waktu === "string" ? new Date(b.waktu).getTime() || 0 : 0, id(b.id)];
   const pembayaran: PembayaranNota[] = r.pembayarans_on_nota
     .filter((b) => b.jenis === "pada_nota" || b.jenis === "pindahan")
-    .map((b) => ({
+    .map((b) => ({ b, k: urut(b) }))
+    .sort((x, y) => x.k[0] - y.k[0] || x.k[1] - y.k[1] || (x.k[2] < y.k[2] ? -1 : x.k[2] > y.k[2] ? 1 : 0))
+    .map(({ b }) => ({
       id: id(b.id), jenis: b.jenis, metode: b.metode, jumlah: uang(b.jumlah), uang_diterima: uangNull(b.uangDiterima),
       kembalian: uangNull(b.kembalian), referensi: b.referensi, nota_asal_id: idNull(b.notaAsalId),
-    }))
-    // _nota_json orders by id (uuid order = the order of the dashed lower-case text)
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    }));
   const baris: BarisNotaLengkap[] = [...r.barisNotas_on_nota].sort((a, b) => a.noBaris - b.noBaris).map((x) => ({
     no_baris: x.noBaris, jenis_baris: x.jenisBaris, barang_id: idNull(x.barangId), satuan_jual_id: idNull(x.satuanJualId),
     kode_barang: x.kodeBarang, nama_barang: x.namaBarang, satuan: x.satuan, isi: x.isi === null ? null : qty3(x.isi),

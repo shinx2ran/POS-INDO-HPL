@@ -6,6 +6,7 @@ import { type ReactNode, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation } from "react-router";
 import type { BarisHarian, BarisMargin, BarisPenjualan, BarisPiutang, BarisStok, BarisStokBulan, BarisStokBulanNilai, BarisStokNilai, KelompokUmur } from "../data/jenis-laporan.ts";
 import { KELOMPOK_UMUR } from "../data/jenis-laporan.ts";
+import { metodeGanda, metodeTampil } from "../data/metode.ts";
 import type { KolomLap, RingkasanLap } from "../data/laporan.ts";
 import { tanggalTampil, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { bolehAdaLaporan, bolehLaporan, bolehPajak, bolehPembelian } from "../komponen/Kerangka.tsx";
@@ -240,7 +241,7 @@ const KOLOM_JUAL: KolomLap<BarisPenjualan>[] = [
   { judul: "Arah", jenis: "teks", nilai: (r) => ARAH_JUAL[r.arah] ?? r.arah, lebar: 8 },
   { judul: "Kasir", jenis: "teks", nilai: (r) => r.kasirNama, lebar: 18 },
   { judul: "Pembeli", jenis: "teks", nilai: (r) => r.pembeliNama, lebar: 24 },
-  { judul: "Metode", jenis: "teks", nilai: (r) => r.metode, lebar: 16 },
+  { judul: "Metode", jenis: "teks", nilai: (r) => metodeTampil(r.metode), lebar: 16 },
   { judul: "Kode", jenis: "teks", nilai: (r) => r.kodeBarang, lebar: 14 },
   { judul: "Barang", jenis: "teks", nilai: (r) => r.namaBarang, lebar: 32 },
   { judul: "Qty", jenis: "qty", nilai: (r) => r.qty },
@@ -328,6 +329,12 @@ function PenjualanBaris() {
   return (
     <PanelLaporan<BarisPenjualan> berkas="penjualan" judul="Laporan penjualan" lembar="Penjualan" periode={rt.periode} bagianBerkas={rt.bagian} belumSiap={rt.belumSiap} arah="datar"
       kolom={KOLOM_JUAL} saring={saring} kosong="Tidak ada penjualan" ambil={(b, l) => adapter.laporanPenjualan(toko, filter, b, l)}
+      catatan={(r) => (r.some((x) => metodeGanda(x.metode)) ? (
+        // [rev 3.17] (decision 287) a line row carries its whole nota: a nota paid in more than one way is not split by method
+        <p className="mt-1 text-xs text-slate-600" data-testid="catatan-campur">
+          Nota dengan lebih dari satu cara bayar (mis. Tunai + Transfer) tampil dengan jumlah seluruh nota, juga saat disaring per cara bayar.
+          Uang masuk per cara bayar ada di tab Harian.
+        </p>) : null)}
       ringkasan={(r): RingkasanLap[] => [
         { label: "Harga jual", nilai: jumlah(r, (x) => x.hargaJual) },
         { label: "DPP nilai lain", nilai: jumlah(r, (x) => x.dppNilaiLain) },

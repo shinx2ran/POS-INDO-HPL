@@ -2,7 +2,7 @@
 // transfer with its reference), the fake backend's rows, refusals and drawer (it mirrors simpan_nota step 13 and 20), the
 // print layout's two lines, the Kasir screen (offered only where the store allows it, blocked until the cash part is above 0 and
 // below the total) and Riwayat's method column. Every name and number is invented.
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
@@ -38,10 +38,14 @@ function pasang(a: AdapterPalsu, jalur = "/kasir") {
 const log = (a: AdapterPalsu, aksi: string) => a.log.filter((l) => l.aksi === aksi);
 
 /** One HPL-0001 (185.000 in the fake) paid `tunai` in cash and the rest by transfer, through the adapter. */
-async function jualCampur(a: AdapterPalsu, tunai: number, bayar?: M[]) {
+async function jualCampur(a: AdapterPalsu, tunai: number, bayar?: M[], transferDulu = false) {
   const s = await satuanDari(a, CV, "HPL-0001");
   const kunci = kunciBaru();
-  const muat = (total: number) => muatanTunai(s, "1", total, { pembayaran: bayar ?? bayarCampur(tunai, total, "TRF-CONTOH-1") });
+  const baku = (total: number) => {
+    const b = bayarCampur(transferDulu ? 50_000 : tunai, total, "TRF-CONTOH-1");
+    return transferDulu ? [...b].reverse() : b;
+  };
+  const muat = (total: number) => muatanTunai(s, "1", total, { pembayaran: bayar ?? baku(total) });
   const j1 = await a.aksiSekali("simpan_nota", CV, kunci, muat(1));
   expect(j1.kode).toBe("HARGA_BERUBAH");
   return { kunci, total: (j1.rincian as { total: number }).total, j: await a.aksiSekali("simpan_nota", CV, kunci, muat((j1.rincian as { total: number }).total)) };
@@ -110,6 +114,23 @@ describe("the fake backend takes several rows as simpan_nota does", () => {
     a.toko.find((t) => t.id === CV)!.transferAktif = false;
     expect((await jualCampur(a, 50_000)).j).toMatchObject({ kode: "METODE_TIDAK_AKTIF", rincian: { metode: "transfer" } });
     expect((await a.sesiKasAktif(CV)).sesi).toMatchObject({ penjualanTunai: 0, uangSeharusnya: 100_000 });
+  });
+  it("the rows come back tunai first even when the payload sends the transfer first (as _nota_json orders them)", async () => {
+    const a = await siap();
+    const { j } = await jualCampur(a, 0, undefined, true);
+    expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+    const n = (j.data as { nota: NotaLengkap }).nota;
+    expect(n.pembayaran.map((p) => p.metode)).toEqual(["tunai", "transfer"]);
+    expect(notaUntukCetak(n).pembayaran[0]).toEqual({ label: "Tunai", nilai: "50.000" });
+  });
+  it("only one tunai row + one transfer row: two of one method, tempo with anything, three rows are BAYAR_CAMPUR_BELUM {sebab: 'kombinasi'}", async () => {
+    const a = await siap();
+    const r = (metode: string, jumlah: number) => ({ metode, jumlah, uang_diterima: null, referensi: null });
+    for (const bayar of [[r("tunai", 85_000), r("tunai", 100_000)], [r("transfer", 85_000), r("transfer", 100_000)],
+      [r("tunai", 85_000), r("tempo", 100_000)], [r("tunai", 50_000), r("transfer", 35_000), r("transfer", 100_000)]]) {
+      expect((await jualCampur(a, 0, bayar)).j).toMatchObject({ kode: "BAYAR_CAMPUR_BELUM", rincian: { sebab: "kombinasi" } });
+    }
+    expect((await a.sesiKasAktif(CV)).sesi).toMatchObject({ penjualanTunai: 0 });
   });
   it("the print layout has both lines: the cash part (received, change 0) and the transfer part with its reference", async () => {
     const a = await siap();
@@ -197,5 +218,35 @@ describe("Riwayat", () => {
     await waitFor(() => expect(within(tabel).getByText(n.nomor)).toBeTruthy());
     expect(within(baris(n.nomor)).getByText("Tunai + Transfer")).toBeTruthy();
     expect(within(baris(satu.nomor)).getByText("tunai")).toBeTruthy();
+  });
+});
+
+describe("Laporan penjualan with a method filter", () => {
+  it("a mixed nota's lines are marked 'Tunai + Transfer' with a note that they carry the whole nota; Harian gives each part under its own method", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const n = ((await jualCampur(a, 50_000)).j.data as { nota: NotaLengkap }).nota;
+    pasang(a, "/laporan/penjualan");
+    const tanggal = async (label: string) => fireEvent.change(await screen.findByLabelText(label), { target: { value: "2026-12-07" } });
+    await tanggal("Dari");
+    await tanggal("Sampai");
+    await u.selectOptions(screen.getByLabelText("Metode"), "tunai");
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    const tabel = await screen.findByRole("table", { name: "Laporan penjualan" });
+    const baris = within(tabel).getByText(n.nomor).closest("tr")!;
+    expect(within(baris).getByText("Tunai + Transfer")).toBeTruthy();
+    expect(screen.getByTestId("catatan-campur").textContent).toContain("jumlah seluruh nota");
+    // the whole nota once (not split): its full amount
+    expect(screen.getByTestId("total-Jumlah penjualan").textContent).toBe("Rp 185.000");
+    // the money per method is in Harian: 50.000 tunai and 135.000 transfer, 185.000 in all
+    await u.click(screen.getByRole("tab", { name: "Harian" }));
+    await tanggal("Dari");
+    await tanggal("Sampai");
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    const harian = await screen.findByRole("table", { name: "Laporan penjualan harian" });
+    const masuk = (m: string) => within(within(harian).getByText(m).closest("tr")!).getAllByText(/Rp/)[0]!.textContent;
+    expect(masuk("tunai")).toBe("Rp 50.000");
+    expect(masuk("transfer")).toBe("Rp 135.000");
+    expect(screen.getByTestId("total-Uang masuk (tunai + transfer)").textContent).toBe("Rp 185.000");
   });
 });

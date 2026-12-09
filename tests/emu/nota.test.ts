@@ -221,6 +221,9 @@ describe("[rev 3.17] tunai + transfer on one nota through the connector (decisio
     expect(total).toBe(262_500);
     expect((await langsung(kasir, "simpan_nota", campur(total, 100_000), kunci)).kode).toBe("BAYAR_CAMPUR_BELUM");
     expect((await setel(true)).ok).toBe(true);
+    // only one tunai row + one transfer row
+    expect(await langsung(kasir, "simpan_nota", { ...campur(total, 100_000), pembayaran: [{ metode: "tunai", jumlah: 100_000 },
+      { metode: "tunai", jumlah: total - 100_000 }] }, kunci)).toMatchObject({ ok: false, kode: "BAYAR_CAMPUR_BELUM", rincian: { sebab: "kombinasi" } });
     expect((await langsung(kasir, "simpan_toko", { versi: 1, bayar_campur_boleh: false })).kode).toBe("PERAN_TIDAK_BOLEH");
     const d = await kueri<{ pengguna: J }>(kasir.dc, "SiapaSaya");
     const t = (d.pengguna.keanggotaanTokos_on_pengguna as J[]).map((x) => x.toko).find((x) => normalUuid(x.id) === CV)!;
@@ -229,9 +232,9 @@ describe("[rev 3.17] tunai + transfer on one nota through the connector (decisio
     const j = await langsung(kasir, "simpan_nota", campur(total, 100_000), kunci);
     expect(j.ok, JSON.stringify(j)).toBe(true);
     const nota = j.data.nota as DataSimpanNota["nota"];
-    // _nota_json orders the rows by id (random), so they are compared sorted
-    expect(nota.pembayaran.map((p) => [p.metode, p.jumlah, p.uang_diterima, p.kembalian, p.referensi]).sort()).toEqual([
-      ["transfer", 162_500, null, null, "TRF-EMU-1"], ["tunai", 100_000, 100_000, 0, null]]);
+    // _nota_json and the read give tunai first, then transfer (rev 3.17)
+    expect(nota.pembayaran.map((p) => [p.metode, p.jumlah, p.uang_diterima, p.kembalian, p.referensi])).toEqual([
+      ["tunai", 100_000, 100_000, 0, null], ["transfer", 162_500, null, null, "TRF-EMU-1"]]);
     expect(notaDariBaca(await kueri<HasilNotaById>(kasir.dc, "NotaById", { toko: CV, id: nota.id }))).toEqual(nota);
     expect(await laci()).toBe(sebelum + 100_000);
     const h = await kueri<{ vRiwayatNotas: J[] }>(kasir.dc, "RiwayatHariIni", { toko: CV, batas: 500, lewati: 0 });

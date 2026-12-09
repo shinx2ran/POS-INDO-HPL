@@ -288,9 +288,17 @@ BEGIN
   ELSE
     v_bayar := coalesce(p_opsi -> 'pembayaran_tetap', p_n -> 'pembayaran');
   END IF;
-  IF (SELECT count(*) FROM jsonb_array_elements(v_bayar) x WHERE x ->> 'metode' <> 'pindahan') > 1
-     AND NOT v_t.bayar_campur_boleh THEN
-    PERFORM _tolak('BAYAR_CAMPUR_BELUM');
+  -- [rev 3.17] (decision 287) With the store's bayar_campur_boleh on, more than one such row is taken only as
+  -- exactly one tunai row and one transfer row (cash first, the rest by transfer); any other combination (two of
+  -- one method, tempo with anything, three rows) is BAYAR_CAMPUR_BELUM {sebab: 'kombinasi'}.
+  IF (SELECT count(*) FROM jsonb_array_elements(v_bayar) x WHERE x ->> 'metode' <> 'pindahan') > 1 THEN
+    IF NOT v_t.bayar_campur_boleh THEN
+      PERFORM _tolak('BAYAR_CAMPUR_BELUM');
+    END IF;
+    IF (SELECT array_agg(x ->> 'metode' ORDER BY x ->> 'metode') FROM jsonb_array_elements(v_bayar) x
+         WHERE x ->> 'metode' <> 'pindahan') IS DISTINCT FROM ARRAY['transfer', 'tunai'] THEN
+      PERFORM _tolak('BAYAR_CAMPUR_BELUM', jsonb_build_object('sebab', 'kombinasi'));
+    END IF;
   END IF;
   FOR v_e IN SELECT value FROM jsonb_array_elements(v_bayar) LOOP
     v_metode := v_e ->> 'metode';
@@ -501,6 +509,8 @@ END $$;
 -- The 5.4 nota object, from the snapshot columns only. Quantities as strings with 3 decimals, instants
 -- through _iso, money as JSON integers. [Builder decision] pembayaran is ordered by id, so a reprint read
 -- (notaDariBaca, packages/kontrak cetak.ts) can order it the same way without a sort key of its own.
+-- [rev 3.17] (decision 287) ordered by method first (tunai, transfer, tempo, then pindahan), then waktu, then id,
+-- so a mixed nota always prints Tunai before Transfer; notaDariBaris sorts the same way.
 CREATE OR REPLACE FUNCTION _nota_json(p_nota uuid) RETURNS jsonb
 LANGUAGE sql STABLE AS $$
   SELECT jsonb_build_object(
@@ -520,7 +530,9 @@ LANGUAGE sql STABLE AS $$
     'jatuh_tempo', n.jatuh_tempo,
     'pembayaran', coalesce((SELECT jsonb_agg(jsonb_build_object('id', b.id, 'jenis', b.jenis, 'metode', b.metode,
                               'jumlah', b.jumlah, 'uang_diterima', b.uang_diterima, 'kembalian', b.kembalian,
-                              'referensi', b.referensi, 'nota_asal_id', b.nota_asal_id) ORDER BY b.id)
+                              'referensi', b.referensi, 'nota_asal_id', b.nota_asal_id)
+                              ORDER BY CASE b.metode WHEN 'tunai' THEN 0 WHEN 'transfer' THEN 1 WHEN 'tempo' THEN 2 ELSE 3 END,
+                                       b.waktu, b.id)
                               FROM pembayaran b WHERE b.nota_id = n.id AND b.jenis IN ('pada_nota', 'pindahan')), '[]'::jsonb),
     'komisi', CASE WHEN n.komisi_penerima_id IS NULL THEN NULL
                    ELSE jsonb_build_object('penerima_id', n.komisi_penerima_id, 'jumlah', n.komisi_jumlah) END,
