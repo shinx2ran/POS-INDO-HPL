@@ -6,20 +6,43 @@ export function KertasSuratJalan({ c, ukuran }: { c: SuratJalanCetak; ukuran: Uk
   const a5 = ukuran === "a5";
   return (
     <article className={`surat-jalan ${a5 ? "kertas-a5" : "kertas-nota"}`} data-testid="kertas-surat-jalan" data-ukuran={ukuran}>
-      <header className="text-center">
-        {c.merek ? <div className="merek-cetak" data-testid="merek-cetak">{c.merek}</div> : null}
-        {c.kepala.map((k, i) => <div key={i} className={i === 0 ? "font-bold" : ""}>{k}</div>)}
-        <div className="garis" />
-        <div className={a5 ? "text-lg font-bold" : "font-bold"} data-testid="judul-surat-jalan">{c.judul}</div>
-      </header>
-      <table className="w-full">
-        <tbody>
-          {c.info.map((p, i) => <tr key={i}><td className="pr-1 align-top">{p.label}</td><td className="text-right">{p.nilai}</td></tr>)}
-        </tbody>
-      </table>
+      {a5 ? (
+        // A5: store block left, document block right, to save height
+        <div className="sj-kepala">
+          <header className="sj-toko">
+            {c.merek ? <div className="merek-cetak" data-testid="merek-cetak">{c.merek}</div> : null}
+            {c.kepala.map((k, i) => <div key={i} className={i === 0 ? "font-bold" : ""}>{k}</div>)}
+          </header>
+          <div className="sj-dok">
+            <div className="text-lg font-bold text-right" data-testid="judul-surat-jalan">{c.judul}</div>
+            <table className="w-full">
+              <tbody>
+                {c.info.map((p, i) => <tr key={i}><td className="pr-1 align-top">{p.label}</td><td className="text-right">{p.nilai}</td></tr>)}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <>
+          <header className="text-center">
+            {c.merek ? <div className="merek-cetak" data-testid="merek-cetak">{c.merek}</div> : null}
+            {c.kepala.map((k, i) => <div key={i} className={i === 0 ? "font-bold" : ""}>{k}</div>)}
+            <div className="garis" />
+            <div className="font-bold" data-testid="judul-surat-jalan">{c.judul}</div>
+          </header>
+          <table className="w-full">
+            <tbody>
+              {c.info.map((p, i) => <tr key={i}><td className="pr-1 align-top">{p.label}</td><td className="text-right">{p.nilai}</td></tr>)}
+            </tbody>
+          </table>
+        </>
+      )}
+      {a5 ? <div className="garis" /> : null}
       <div>Pelanggan: {c.pelanggan}</div>
-      <div>Alamat kirim:</div>
-      <div className="isian-cetak" data-testid="alamat-kirim-cetak">{c.alamatKirim}</div>
+      <div className={a5 ? "sj-baris" : undefined}>
+        <div>Alamat kirim:</div>
+        <div className="isian-cetak" data-testid="alamat-kirim-cetak">{c.alamatKirim}</div>
+      </div>
       <div className="garis" />
       <table className="w-full" aria-label="Barang">
         <thead><tr className="text-left"><th>Barang</th><th className="sj-sempit text-right">Jumlah</th><th className="sj-sempit pl-1">Satuan</th></tr></thead>
@@ -30,9 +53,11 @@ export function KertasSuratJalan({ c, ukuran }: { c: SuratJalanCetak; ukuran: Uk
         </tbody>
       </table>
       <div className="sj-penutup">
-      <div className="garis" />
-      <div>Catatan:</div>
-      <div className="isian-cetak" data-testid="catatan-cetak">{c.catatan}</div>
+      {a5 ? null : <div className="garis" />}
+      <div className={a5 ? "sj-baris" : undefined}>
+        <div>Catatan:</div>
+        <div className="isian-cetak" data-testid="catatan-cetak">{c.catatan}</div>
+      </div>
       <div className="tanda-tangan">
         {c.tandaTangan.map((t) => (
           <div key={t} className="kotak-tanda-tangan" data-testid="kotak-tanda-tangan">
@@ -43,7 +68,7 @@ export function KertasSuratJalan({ c, ukuran }: { c: SuratJalanCetak; ukuran: Uk
           </div>
         ))}
       </div>
-      <div className="mt-1 text-center text-[0.85em]" data-testid="lembar-surat-jalan">{c.lembar}</div>
+      <div className="mt-0.5 text-center text-[0.85em]" data-testid="lembar-surat-jalan">{c.lembar}</div>
       </div>
     </article>
   );

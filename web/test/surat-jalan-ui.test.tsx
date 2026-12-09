@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 // The "Surat jalan" button and print view: shown for a saved nota (after a save and in Riwayat), hidden for a
 // cancelled one, the size switch (Thermal / A5, remembered), the typed address shown in the printout, and one
 // surat jalan per nota of a two-store cart. Display-only: no write is sent. Every name is invented.
@@ -97,7 +98,25 @@ describe("Surat jalan button and print view", () => {
     await u.selectOptions(pilih, "A5");
     expect(screen.getAllByTestId("kertas-surat-jalan")[0]!.className).toBe("surat-jalan kertas-a5");
     expect(screen.getByTestId("gaya-a5").textContent).toContain("size: A5 portrait");
+    expect(screen.getByTestId("gaya-a5").textContent).toContain("margin: 6mm");
     expect(localStorage.getItem("pos:surat-jalan:ukuran")).toBe("a5");
+  });
+
+  it("A5 copies share paper: no forced page break class or style on the sheets, and the CSS has none between copies", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    pasangCetak(a, await jual(a), undefined, "/surat-jalan");
+    await u.selectOptions(await screen.findByLabelText("Ukuran"), "A5");
+    const lembar = screen.getAllByTestId("kertas-surat-jalan");
+    expect(lembar).toHaveLength(2);
+    for (const x of lembar) {
+      expect(x.className).toBe("surat-jalan kertas-a5");
+      expect(x.getAttribute("style") ?? "").not.toMatch(/break|page-break/);
+      expect(x.querySelectorAll("[style*='break']")).toHaveLength(0);
+    }
+    const css = readFileSync(existsSync("web/src/gaya/app.css") ? "web/src/gaya/app.css" : "src/gaya/app.css", "utf8");
+    expect(css).not.toMatch(/\.kertas-a5\s*\+\s*\.kertas-a5\s*\{[^}]*break-before/);
+    expect(css).toMatch(/\.kertas-a5\s*\{[^}]*break-inside:\s*avoid/);
   });
 
   it("starts on the remembered size", async () => {

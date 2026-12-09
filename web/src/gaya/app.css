@@ -37,42 +37,78 @@
 /* The surat jalan (delivery note). Thermal reuses .kertas-nota above; A5 is a full page whose @page rule is
    added by the print view only while A5 is chosen, so the nota's 80 mm page is untouched. */
 .kertas-a5 {
-  width: 128mm;
+  width: 136mm;
   font-family: ui-sans-serif, system-ui, sans-serif;
-  font-size: 12px;
-  line-height: 1.35;
+  font-size: 9.5pt;
+  line-height: 1.2;
   color: #000;
   background: #fff;
   /* a frame with room inside it: nothing touches the paper's edge, and every rule is a solid line a laser or inkjet prints */
   border: 0.4mm solid #000;
-  padding: 5mm 6mm;
+  padding: 2.5mm 4mm;
   box-sizing: border-box;
   overflow-wrap: anywhere;
+  /* paper saving: a copy never splits across pages, and copies share a page when they fit (no forced break) */
+  break-inside: avoid;
+  position: relative;
 }
 .kertas-a5 + .kertas-a5 {
-  break-before: page;
+  margin-top: 4mm;
+}
+/* the dashed cut line sits in the 4 mm gap above the next copy */
+.kertas-a5 + .kertas-a5::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -2.2mm;
+  border-top: 0.3mm dashed #000;
+}
+.kertas-a5 .sj-kepala {
+  display: flex;
+  justify-content: space-between;
+  gap: 4mm;
+  align-items: flex-start;
+}
+.kertas-a5 .sj-toko {
+  flex: 1;
+  min-width: 0;
+}
+/* label and the ruled value share one line */
+.kertas-a5 .sj-baris {
+  display: flex;
+  gap: 1.5mm;
+  align-items: flex-end;
+}
+.kertas-a5 .sj-baris .isian-cetak {
+  flex: 1;
+  min-width: 0;
+}
+.kertas-a5 .sj-dok {
+  flex: none;
+  max-width: 52mm;
 }
 .kertas-a5 .merek-cetak {
   font-family: "Racing Sans One", ui-sans-serif, system-ui, sans-serif;
-  font-size: 2.4em;
+  font-size: 1.8em;
   line-height: 1.1;
-  margin-bottom: 1mm;
+  margin-bottom: 0.5mm;
   overflow-wrap: anywhere;
 }
 .kertas-a5 .garis {
   border-top: 0.3mm solid #000;
-  margin: 2.5mm 0;
+  margin: 1.2mm 0;
 }
 /* the item table of the A5 sheet is ruled: a box, a line under the heading and between rows, and column lines */
 .kertas-a5 table[aria-label="Barang"] {
   border-collapse: collapse;
   border: 0.3mm solid #000;
-  margin-top: 1mm;
+  margin: 0 0 1mm;
 }
 .kertas-a5 table[aria-label="Barang"] th,
 .kertas-a5 table[aria-label="Barang"] td {
   border: 0.2mm solid #000;
-  padding: 1mm 1.5mm;
+  padding: 0.4mm 1.5mm;
 }
 .kertas-a5 table[aria-label="Barang"] th {
   background: #eee;
@@ -80,7 +116,7 @@
   print-color-adjust: exact;
 }
 .kertas-a5 .isian-cetak {
-  margin-bottom: 1.5mm;
+  margin-bottom: 0.8mm;
 }
 .kertas-nota .isian-cetak,
 .kertas-a5 .isian-cetak {
@@ -93,6 +129,12 @@
   display: flex;
   gap: 2mm;
   margin-top: 3mm;
+}
+.kertas-a5 .tanda-tangan {
+  margin-top: 1mm;
+}
+.kertas-a5 .garis {
+  margin: 1mm 0;
 }
 .kertas-nota .kotak-tanda-tangan,
 .kertas-a5 .kotak-tanda-tangan {
@@ -112,11 +154,15 @@
 .surat-jalan .sj-penutup {
   break-inside: avoid;
 }
+/* the last item rows stay with the closing block, so the signatures never sit alone on a page */
+.kertas-a5 table[aria-label="Barang"] tbody tr:nth-last-child(-n + 2) {
+  break-after: avoid;
+}
 .kertas-nota .ruang-tanda-tangan {
   height: 12mm;
 }
 .kertas-a5 .ruang-tanda-tangan {
-  height: 22mm;
+  height: 12mm;
 }
 
 @media print {

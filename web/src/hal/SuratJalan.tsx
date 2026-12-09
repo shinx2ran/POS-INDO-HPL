@@ -40,7 +40,7 @@ export function SuratJalan() {
   return (
     <div className="flex flex-col items-center gap-3">
       {/* A5 prints on an A5 portrait page; thermal keeps the nota's page rule from app.css */}
-      {ukuran === "a5" ? <style data-testid="gaya-a5">{"@page { size: A5 portrait; margin: 10mm; } @media print { html, body { width: auto !important; } }"}</style> : null}
+      {ukuran === "a5" ? <style data-testid="gaya-a5">{"@page { size: A5 portrait; margin: 6mm; } @media print { html, body { width: auto !important; } }"}</style> : null}
       <div className="jangan-cetak flex w-full max-w-2xl flex-col gap-2 rounded border bg-white p-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold">Surat jalan</span>
