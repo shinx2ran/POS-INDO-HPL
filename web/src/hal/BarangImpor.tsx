@@ -5,11 +5,13 @@
 // which is what the owner does after a reload. [Builder decision] Every part is sent in the envelope of the store in the top bar: the
 // action puts each row in the store named by its column E (and checks pemilik of that store), not in the envelope's store, so a
 // part holds one store's items and its answer says so. Harga modal (Satuan & Harga G) is never sent: no action takes it on this
-// route; it comes with the opening stock (spec 4.5).
+// route; it comes with the opening stock (spec 4.5). Before "Muat" the file is also compared, price by price, with the device's copy of
+// the catalogue: an OLD copy of the file would silently put old prices back, so every price that would change is listed and the owner
+// ticks that the list was looked at. A store whose catalogue the device does not hold is said to be unchecked, never "no changes".
 import type { Aksi, DataImporBarang, Jawaban } from "@pos/kontrak";
 import { useRef, useState } from "react";
-import { type Bagian, bagiBagian, cekBarang, type HasilCek, JUDUL_BARANG, JUDUL_HARGA, LEMBAR_BARANG, LEMBAR_DAFTAR, LEMBAR_HARGA, muatanBagian, pengaturanImporBarang, periksaJudul } from "../data/barang-impor.ts";
-import { tanggalWib } from "../data/waktu.ts";
+import { type Bagian, bagiBagian, bandingkanHarga, cekBarang, type HasilBanding, type HasilCek, JUDUL_BARANG, JUDUL_HARGA, type KatalogDikenal, LEMBAR_BARANG, LEMBAR_DAFTAR, LEMBAR_HARGA, muatanBagian, pengaturanImporBarang, periksaJudul } from "../data/barang-impor.ts";
+import { angka, tanggalWib } from "../data/waktu.ts";
 import { BATAS_BERKAS_BYTE, bacaXlsx, GalatXlsx } from "../data/xlsx.ts";
 import { BannerBelumPasti, periksaNiat } from "../komponen/beli.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
@@ -24,10 +26,14 @@ interface Rencana {
   batch: string;
   hasil: HasilCek;
   bagian: Bagian[];
+  /** the file against the catalogue as it was when the file was checked (not read again while the parts load) */
+  banding: HasilBanding;
 }
 const nama = (i: number) => `bagian-${i + 1}`;
 /** How many rows of the problem list are drawn (the rest is counted). */
 const TAMPIL_MASALAH = 200;
+/** How many of the price changes are listed (the rest is counted). */
+const TAMPIL_PERUBAHAN = 50;
 
 export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik: Record<string, string>; namaToko: Record<string, string> }) {
   const { saya, katalog } = useApp();
@@ -39,6 +45,7 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
   const [memeriksa, setMemeriksa] = useState(false);
   const [jalan, setJalan] = useState(false);
   const [mulai, setMulai] = useState(false);
+  const [centang, setCentang] = useState(false);
   const berjalan = useRef(false);
 
   const atur = (i: number, s: Status) => {
@@ -56,6 +63,7 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
   const pilih = async (f: File | undefined) => {
     setPesan(null);
     setRencana(null);
+    setCentang(false);
     lepaskan();
     if (!f) return;
     if (f.size > BATAS_BERKAS_BYTE) return setPesan("Berkas lebih dari 10 MB: pakai templat barang yang asli");
@@ -66,12 +74,18 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
       const harga = lembar.get(LEMBAR_HARGA)!;
       const salah = periksaJudul(barang, JUDUL_BARANG, LEMBAR_BARANG) ?? periksaJudul(harga, JUDUL_HARGA, LEMBAR_HARGA);
       if (salah) return setPesan(salah);
-      const hasil = cekBarang(barang, harga, pemilik, lembar.get(LEMBAR_DAFTAR) ?? null);
+      // what the device knows of each store's catalogue: a copy it holds is brought up to date first (best effort), one it does not hold is unknown
+      const anggota = (saya?.keanggotaan ?? []).filter((k) => k.toko.aktif);
+      await Promise.all(anggota.filter((k) => katalog.adaSalinan(k.toko.id)).map((k) => katalog.segarkan(k.toko.id).catch(() => undefined)));
+      const dikenal: Record<string, KatalogDikenal[string]> = {};
+      for (const k of anggota) dikenal[k.toko.kode] = katalog.adaSalinan(k.toko.id) ? katalog.semuaBaris(k.toko.id) : null;
+      const hasil = cekBarang(barang, harga, pemilik, lembar.get(LEMBAR_DAFTAR) ?? null, dikenal);
+      const banding = bandingkanHarga(hasil.grup, dikenal);
       const bagian = bagiBagian(hasil.grup, pengaturanImporBarang.batasByte);
       const awal = bagian.map((): Status => ({ s: "menunggu" }));
       statusRef.current = awal;
       setStatusState(awal);
-      setRencana({ nama: f.name, batch: `${f.name.slice(0, 60)} ${tanggalWib(new Date())}`, hasil, bagian });
+      setRencana({ nama: f.name, batch: `${f.name.slice(0, 60)} ${tanggalWib(new Date())}`, hasil, bagian, banding });
     } catch (e) {
       setPesan(e instanceof GalatXlsx ? e.message : "Berkas tidak bisa dibaca");
     } finally {
@@ -146,6 +160,8 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
   const jumlah = (f: (l: Laporan) => number) => ok.reduce((a, x) => a + f(x.laporan), 0);
   const selesai = rencana !== null && bagian.length > 0 && sisa === 0;
   const h = rencana?.hasil;
+  const banding = rencana?.banding;
+  const nUbah = banding?.perubahan.length ?? 0;
   const belumCocok = ok.flatMap((x) => x.laporan.supplier_belum_cocok);
   const catatan = ok.flatMap((x) => x.laporan.peringatan);
 
@@ -154,7 +170,7 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
       <h2 className="font-semibold">Impor dari templat (lembar “Barang” dan “Satuan &amp; Harga”)</h2>
       <p className="text-xs text-slate-500">
         Pilih templat barang versi 5 yang sudah diisi. Berkas diperiksa dulu di sini dan belum ada yang disimpan. Baris yang bermasalah dilewati, sisanya dimuat
-        per bagian. Aman diulang: barang, satuan, dan harga yang sama tidak dimuat dua kali. Harga modal dimuat bersama stok awal, bukan di sini.
+        per bagian. Berkas yang sama aman dikirim ulang. Berkas lama akan mengembalikan harga lama. Harga modal dimuat bersama stok awal, bukan di sini.
       </p>
       <input aria-label="Berkas templat barang" type="file" accept=".xlsx" disabled={jalan || beku >= 0} onChange={(e) => void pilih(e.target.files?.[0])} />
       {memeriksa ? <p className="text-sm text-slate-500">Memeriksa berkas…</p> : null}
@@ -179,6 +195,51 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
           <p className="text-sm font-semibold" data-testid="ringkas-cek">
             Akan dimuat: {h.grup.length} barang dalam {bagian.length} bagian. Dilewati: {h.dilewati.barang} baris barang, {h.dilewati.satuan} baris satuan &amp; harga.
           </p>
+          {banding && h.grup.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              <table className="w-full max-w-2xl text-sm" aria-label="Dibanding katalog">
+                <thead>
+                  <tr className="border-b text-left">
+                    <th className="p-1">Toko</th><th className="text-right">Barang baru</th><th className="text-right">Satuan baru</th><th className="text-right">Harga baru</th>
+                    <th className="text-right">Harga berubah</th><th className="text-right">Harga sama</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(banding.perToko).map(([kode, t]) => (
+                    <tr key={kode} className="border-b">
+                      <td className="p-1">{namaToko[kode] ?? kode}</td>
+                      {t.tersedia ? (
+                        <><td className="text-right">{t.barangBaru}</td><td className="text-right">{t.satuanBaru}</td><td className="text-right">{t.hargaBaru}</td><td className="text-right">{t.hargaBerubah}</td><td className="text-right">{t.hargaSama}</td></>
+                      ) : (
+                        <td colSpan={5} className="text-amber-900">Perubahan harga untuk {namaToko[kode] ?? kode} tidak bisa diperiksa di perangkat ini</td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {nUbah > 0 ? (
+                <div className="rounded border border-amber-300 bg-amber-50 p-2">
+                  <p className="mb-1 text-sm font-semibold">Harga yang akan berubah ({nUbah})</p>
+                  <table className="w-full text-sm" aria-label="Perubahan harga">
+                    <thead><tr className="border-b text-left"><th className="p-1">Toko</th><th>Kode</th><th>Nama</th><th>Satuan</th><th>Tingkat</th><th>Harga lama → baru</th></tr></thead>
+                    <tbody>
+                      {banding.perubahan.slice(0, TAMPIL_PERUBAHAN).map((x, i) => (
+                        <tr key={i} className="border-b align-top">
+                          <td className="p-1">{namaToko[x.toko] ?? x.toko}</td><td className="font-mono text-xs">{x.kode}</td><td>{x.nama}</td><td>{x.satuan}</td><td>{x.tingkat}</td>
+                          <td>{angka(x.lama)} → {angka(x.baru)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {nUbah > TAMPIL_PERUBAHAN ? <p className="text-xs">{TAMPIL_PERUBAHAN} perubahan pertama ditampilkan, dan {nUbah - TAMPIL_PERUBAHAN} lainnya.</p> : null}
+                  <label className="mt-2 flex items-center gap-2 text-sm font-semibold">
+                    <input type="checkbox" checked={centang} onChange={(e) => setCentang(e.target.checked)} />
+                    Saya sudah memeriksa {nUbah} perubahan harga
+                  </label>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {h.peringatan.length ? <ul aria-label="Catatan pemeriksaan" className="list-disc rounded border border-amber-300 bg-amber-50 py-2 pl-6 pr-2 text-sm text-amber-900">{h.peringatan.map((p, i) => <li key={i}>{p}</li>)}</ul> : null}
           {h.masalah.length ? (
             <div>
@@ -250,7 +311,7 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
             </PesanInfo>
           ) : null}
           <div className="flex gap-2">
-            <Tombol disabled={jalan || selesai || niat.sibuk} onClick={() => void muat()}>{mulai ? "Lanjutkan" : "Muat"}</Tombol>
+            <Tombol disabled={jalan || selesai || niat.sibuk || (nUbah > 0 && !centang)} onClick={() => void muat()}>{mulai ? "Lanjutkan" : "Muat"}</Tombol>
           </div>
         </div>
       ) : h ? <PesanInfo warna="kuning">Tidak ada baris yang bisa dimuat dari berkas ini.</PesanInfo> : null}

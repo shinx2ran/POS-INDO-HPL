@@ -8,12 +8,13 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
-import { BATAS_BYTE_BAGIAN, pengaturanImporBarang } from "../src/data/barang-impor.ts";
+import { BATAS_BYTE_BAGIAN, JUDUL_BARANG, JUDUL_HARGA, pengaturanImporBarang } from "../src/data/barang-impor.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { barang, berkasBarang, type Isi, satuan } from "./barang-bantu.ts";
 import { CV, SEKARANG, TOKO2 } from "./bantu.ts";
+import { xlsxDuaLembar } from "./xlsx-bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
 const log = (a: AdapterPalsu) => a.log.filter((l) => l.aksi === "impor_barang");
@@ -105,6 +106,20 @@ describe("Barang: check, load, list, load again", () => {
     expect(screen.getByTestId("ringkas-cek").textContent).toBe("Akan dimuat: 4 barang dalam 2 bagian. Dilewati: 1 baris barang, 2 baris satuan & harga.");
     expect(screen.getByText(/Baris contoh \(CONTOH\) dilewati: 1 di Barang, 1 di Satuan & Harga\./)).toBeTruthy();
     expect(screen.getByText(/Harga modal dimuat bersama stok awal/)).toBeTruthy();
+    expect(screen.getByText(/Berkas yang sama aman dikirim ulang\. Berkas lama akan mengembalikan harga lama\./)).toBeTruthy();
+    expect(screen.queryByText(/Aman diulang/)).toBeNull();
+    // the file against the catalogue: CV's copy is on the device (2 new items, 5 new prices; HPL-0001's Standar changes, its other two stay);
+    // Toko kedua has no copy here, so it says so instead of "no changes"
+    const banding = within(screen.getByRole("table", { name: "Dibanding katalog" }));
+    expect(banding.getByText("CV Contoh Jaya").closest("tr")!.textContent).toBe("CV Contoh Jaya20512");
+    expect(banding.getByText("Perubahan harga untuk Toko Contoh Dua tidak bisa diperiksa di perangkat ini")).toBeTruthy();
+    const ubah = within(screen.getByRole("table", { name: "Perubahan harga" })).getAllByRole("row").slice(1).map((r) => [...r.querySelectorAll("td")].map((td) => td.textContent));
+    expect(ubah).toEqual([["CV Contoh Jaya", "HPL-0001", "HPL Putih Doff 0,8mm", "lembar", "Standar", "185.000 → 190.000"]]);
+    // "Muat" waits for the tick
+    const muatTombol = () => screen.getByRole("button", { name: "Muat" }) as HTMLButtonElement;
+    expect(muatTombol().disabled).toBe(true);
+    await u.click(screen.getByRole("checkbox", { name: "Saya sudah memeriksa 1 perubahan harga" }));
+    expect(muatTombol().disabled).toBe(false);
     const salah = within(screen.getByRole("table", { name: "Baris dilewati" }));
     const baris = salah.getAllByRole("row").slice(1).map((r) => [...r.querySelectorAll("td")].map((td) => td.textContent));
     expect(baris).toEqual([
@@ -156,6 +171,10 @@ describe("Barang: check, load, list, load again", () => {
     await unggah(u, berkasCampur());
     await screen.findByRole("table", { name: "Akan dimuat" });
     expect(screen.queryByText(/Selesai:/)).toBeNull();
+    // the catalogue now has the new prices: nothing changes, so there is no list and no tick box
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("table", { name: "Perubahan harga" })).toBeNull();
+    expect(within(screen.getByRole("table", { name: "Dibanding katalog" })).getByText("CV Contoh Jaya").closest("tr")!.textContent).toBe("CV Contoh Jaya00008");
     await u.click(screen.getByRole("button", { name: "Muat" }));
     await screen.findByText(/Selesai: 2 bagian dimuat\. Barang baru 0, diubah 0, satuan baru 0, harga baru 0\./);
     expect(log(a)).toHaveLength(4);
@@ -188,6 +207,159 @@ describe("Barang: check, load, list, load again", () => {
     expect(await screen.findByText("Berkas bukan .xlsx")).toBeTruthy();
     expect(screen.queryByRole("table", { name: "Akan dimuat" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Muat" })).toBeNull();
+  });
+});
+
+describe("Barang: an old file must not put old prices back unseen", () => {
+  const enamPuluh = (harga: (i: number) => number) => berkasBarang(
+    Array.from({ length: 60 }, (_, i) => barang(`ZZ-${String(i + 1).padStart(2, "0")}`, { nama: `Barang Contoh ${i + 1}` })),
+    Array.from({ length: 60 }, (_, i) => satuan(`ZZ-${String(i + 1).padStart(2, "0")}`, "lembar", { standar: harga(i + 1) })),
+  );
+
+  it("lists the first 50 changed prices and the rest as a count, and keeps Muat off until the owner ticks that the changes were checked; a new file asks again", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    await screen.findByRole("table", { name: "Daftar barang" });
+    // 60 new items: no price changes, so no tick box
+    await unggah(u, enamPuluh((i) => 10_000 + i));
+    await screen.findByRole("table", { name: "Akan dimuat" });
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await screen.findByText(/Selesai: 1 bagian dimuat\. Barang baru 60/);
+
+    // the file again with every price different (an old copy of the file would look like this): 60 changes
+    await unggah(u, enamPuluh((i) => 20_000 + i));
+    await screen.findByRole("table", { name: "Akan dimuat" });
+    const dibanding = within(screen.getByRole("table", { name: "Dibanding katalog" })).getByText("CV Contoh Jaya").closest("tr")!.textContent;
+    expect(dibanding).toBe("CV Contoh Jaya000600");
+    const tabel = within(screen.getByRole("table", { name: "Perubahan harga" }));
+    const baris = tabel.getAllByRole("row").slice(1).map((r) => [...r.querySelectorAll("td")].map((td) => td.textContent));
+    expect(baris).toHaveLength(50);
+    expect(baris[0]).toEqual(["CV Contoh Jaya", "ZZ-01", "Barang Contoh 1", "lembar", "Standar", "10.001 → 20.001"]);
+    expect(baris[49]![1]).toBe("ZZ-50");
+    expect(screen.getByText("50 perubahan pertama ditampilkan, dan 10 lainnya.")).toBeTruthy();
+    expect(screen.getByText("Harga yang akan berubah (60)")).toBeTruthy();
+    const muat = () => screen.getByRole("button", { name: "Muat" }) as HTMLButtonElement;
+    const tanda = () => screen.getByRole("checkbox", { name: "Saya sudah memeriksa 60 perubahan harga" }) as HTMLInputElement;
+    expect(tanda().checked).toBe(false);
+    expect(muat().disabled).toBe(true);
+    await u.click(muat());
+    expect(log(a)).toHaveLength(1);   // nothing was sent
+    await u.click(tanda());
+    expect(muat().disabled).toBe(false);
+    await u.click(tanda());
+    expect(muat().disabled).toBe(true);
+
+    // a file picked again starts unticked
+    await u.click(tanda());
+    await unggah(u, enamPuluh((i) => 30_000 + i));
+    await screen.findByText("Harga yang akan berubah (60)");
+    expect(tanda().checked).toBe(false);
+    expect(muat().disabled).toBe(true);
+    await u.click(tanda());
+    await u.click(muat());
+    await screen.findByText(/Selesai: 1 bagian dimuat\./);
+    expect(log(a)).toHaveLength(2);
+    expect((await katalog(a, CV)).filter((r) => r.kode === "ZZ-07").map((r) => r.hargaStandar)).toEqual([30_007]);
+  });
+
+  it("says a store's changes cannot be checked when the device holds no copy of its catalogue (never 'no changes'), and checks it once the copy is there", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    await screen.findByRole("table", { name: "Daftar barang" });
+    const toko2 = [barang("ZZ-T1", { toko: "Toko kedua" })];
+    const harga2 = [satuan("ZZ-T1", "lembar", { standar: 5000 })];
+    await unggah(u, berkasBarang(toko2, harga2));
+    const tak = await screen.findByText("Perubahan harga untuk Toko Contoh Dua tidak bisa diperiksa di perangkat ini");
+    expect(tak.closest("tr")!.textContent).toBe("Toko Contoh DuaPerubahan harga untuk Toko Contoh Dua tidak bisa diperiksa di perangkat ini");
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    // loading it brings the copy of that store to the device
+    const asli = a.katalogKasir.bind(a);
+    const dimuat: Promise<unknown>[] = [];
+    vi.spyOn(a, "katalogKasir").mockImplementation((toko, ...r) => { const p = asli(toko, ...r); if (toko === TOKO2) dimuat.push(p); return p; });
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await screen.findByText(/Selesai: 1 bagian dimuat\./);
+    await waitFor(() => expect(dimuat.length).toBeGreaterThan(0));
+    await Promise.all(dimuat);
+    await new Promise((r) => setTimeout(r, 20));
+    await unggah(u, berkasBarang(toko2, [satuan("ZZ-T1", "lembar", { standar: 6000 })]));
+    await screen.findByText("Harga yang akan berubah (1)");
+    expect(screen.queryByText(/tidak bisa diperiksa di perangkat ini/)).toBeNull();
+    expect(screen.getByText("5.000 → 6.000")).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Saya sudah memeriksa 1 perubahan harga" })).toBeTruthy();
+  });
+
+  it("leaves out an item the device knows in the other store (from its copy of that store), and does not send it", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    await screen.findByRole("table", { name: "Daftar barang" });
+    const asli = a.katalogKasir.bind(a);
+    const dimuat: Promise<unknown>[] = [];
+    vi.spyOn(a, "katalogKasir").mockImplementation((toko, ...r) => { const p = asli(toko, ...r); if (toko === TOKO2) dimuat.push(p); return p; });
+    await unggah(u, berkasBarang([barang("ZZ-T1", { toko: "Toko kedua" })], [satuan("ZZ-T1", "lembar")]));
+    await u.click(await screen.findByRole("button", { name: "Muat" }));
+    await screen.findByText(/Selesai: 1 bagian dimuat\./);
+    await waitFor(() => expect(dimuat.length).toBeGreaterThan(0));
+    await Promise.all(dimuat);
+    await new Promise((r) => setTimeout(r, 20));
+
+    // CAT-0005 is an item of Toko kedua; the file says CV: the check leaves it out, the other row loads, the database is not asked about it
+    const n = log(a).length;
+    await unggah(u, berkasBarang([barang("CAT-0005", { nama: "Cat Tembok Putih 5 kg", kategori: "Cat", dasar: "galon" }), barang("ZZ-OK")], [satuan("CAT-0005", "galon"), satuan("ZZ-OK", "lembar")]));
+    const salah = within(await screen.findByRole("table", { name: "Baris dilewati" }));
+    const isi = salah.getAllByRole("row").slice(1).map((r) => [...r.querySelectorAll("td")].map((td) => td.textContent));
+    expect(isi).toEqual([
+      ["Barang", "2", "E", "Barang sudah ada di toko lain; toko tidak bisa diubah"],
+      ["Satuan & Harga", "2", "A", 'Barang "CAT-0005" tidak dimuat karena barang sudah ada di toko lain'],
+    ]);
+    expect(screen.getByTestId("ringkas-cek").textContent).toBe("Akan dimuat: 1 barang dalam 1 bagian. Dilewati: 1 baris barang, 1 baris satuan & harga.");
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await screen.findByText(/Selesai: 1 bagian dimuat\./);
+    expect(log(a).length - n).toBe(1);
+    expect(JSON.stringify(log(a).at(-1)!.muatan)).not.toContain("CAT-0005");
+    expect((await katalog(a, TOKO2)).filter((r) => r.kode === "CAT-0005").map((r) => r.hargaStandar)).toEqual([95000]);
+  });
+});
+
+describe("Barang: cells that are not plain values (an .xlsx made by hand)", () => {
+  const teks = (r: string, v: string) => `<c r="${r}" t="inlineStr"><is><t>${v}</t></is></c>`;
+  const num = (r: string, v: number, s?: number) => `<c r="${r}"${s ? ` s="${s}"` : ""}><v>${v}</v></c>`;
+  const galat = (r: string, v: string) => `<c r="${r}" t="e"><v>${v}</v></c>`;
+  const kepala = (j: readonly string[]) => `<row r="1">${j.map((x, i) => teks(`${"ABCDEFGHIJKLMN"[i]}1`, x)).join("")}</row>`;
+  const gaya = `<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs>`;
+  const bukaBarang = (kode: string, n: number, nama: string) => `<row r="${n}">${teks(`A${n}`, kode)}${nama.startsWith("#") ? galat(`B${n}`, nama) : teks(`B${n}`, nama)}${teks(`D${n}`, "HPL")}${teks(`E${n}`, "CV")}${teks(`F${n}`, "lembar")}</row>`;
+
+  it("refuses a formula error and a date in a price cell on their rows, with the reason, and loads the rest", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    await screen.findByRole("table", { name: "Daftar barang" });
+    const b = xlsxDuaLembar({
+      gaya, deflate: true,
+      barang: kepala(JUDUL_BARANG) + bukaBarang("ZZ-A", 2, "Papan Contoh") + bukaBarang("ZZ-B", 3, "#N/A"),
+      harga: kepala(JUDUL_HARGA)
+        + `<row r="2">${teks("A2", "ZZ-A")}${teks("B2", "lembar")}${num("C2", 1)}${num("D2", 1000)}</row>`
+        + `<row r="3">${teks("A3", "ZZ-A")}${teks("B3", "dus")}${num("C3", 12)}${num("D3", 46000, 1)}</row>`
+        + `<row r="4">${teks("A4", "ZZ-B")}${teks("B4", "lembar")}${num("C4", 1)}${num("D4", 2000)}</row>`,
+    });
+    await unggah(u, b);
+    const salah = within(await screen.findByRole("table", { name: "Baris dilewati" }));
+    expect(salah.getAllByRole("row").slice(1).map((r) => [...r.querySelectorAll("td")].map((td) => td.textContent))).toEqual([
+      ["Barang", "3", "B", "Sel berisi galat rumus (#N/A)"],
+      ["Satuan & Harga", "3", "D", "Sel harga berisi tanggal"],
+      ["Satuan & Harga", "4", "A", 'Barang "ZZ-B" tidak dimuat karena barisnya bermasalah'],
+    ]);
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await screen.findByText(/Selesai: 1 bagian dimuat\. Barang baru 1, diubah 0, satuan baru 1, harga baru 1\./);
+    expect((await katalog(a, CV)).filter((r) => r.kode.startsWith("ZZ-")).map((r) => [r.kode, r.satuan, r.hargaStandar])).toEqual([["ZZ-A", "lembar", 1000]]);
+  });
+
+  it("says so when a zip inflates into more than it may", async () => {
+    const u = userEvent.setup();
+    await siap("pemilik@contoh.test");
+    await screen.findByRole("table", { name: "Daftar barang" });
+    await unggah(u, xlsxDuaLembar({ tambahan: [{ nama: "xl/besar.bin", isi: "x", tak: 101 * 1024 * 1024 }] }));
+    expect(await screen.findByText("Berkas terlalu besar setelah dibuka")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Akan dimuat" })).toBeNull();
   });
 });
 

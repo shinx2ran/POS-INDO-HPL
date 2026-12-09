@@ -2,9 +2,11 @@
 // reason, the example rows, the store the user is not pemilik of, and the parts. Every item, code and number is invented.
 import { describe, expect, it } from "vitest";
 import {
-  bagiBagian, BATAS_BYTE_BAGIAN, cekBarang, desimalTeks, type GrupItem, JUDUL_BARANG, JUDUL_HARGA, kodeTokoDariLabel, LEMBAR_BARANG, LEMBAR_HARGA, muatanBagian,
+  ALASAN_TOKO_LAIN, bagiBagian, bandingkanHarga, BATAS_BYTE_BAGIAN, cekBarang, desimalTeks, type GrupItem, JUDUL_BARANG, JUDUL_HARGA, type KatalogDikenal, kodeTokoDariLabel, LEMBAR_BARANG,
+  LEMBAR_HARGA, muatanBagian,
 } from "../src/data/barang-impor.ts";
-import type { Sel } from "../src/data/xlsx.ts";
+import type { BarisKatalog } from "../src/data/jenis.ts";
+import { type Sel, SelTandai } from "../src/data/xlsx.ts";
 import { barang, type Isi, satuan } from "./barang-bantu.ts";
 
 const SEMUA = { CV: "CV Contoh Jaya", TOKO2: "Toko Contoh Dua" };
@@ -53,6 +55,24 @@ describe("the check: good rows", () => {
     expect(["CV", " cv", "Toko kedua", "TOKO  KEDUA", "toko kedua"].map((x) => kodeTokoDariLabel(x.trim()))).toEqual(["CV", "CV", "TOKO2", "TOKO2", "TOKO2"]);
     expect(kodeTokoDariLabel("Toko ketiga")).toBeNull();
     expect(kodeTokoDariLabel("")).toBeNull();
+  });
+
+  it("collapses exactly the whitespace of the database's \\s: a no-break space inside the label is NOT a space there, so the label is unknown", () => {
+    // PostgreSQL's \s (checked on the local cluster): tab, LF, VT, FF, CR, space, U+1680, U+2000-2006, U+2008-200A, U+2028, U+2029, U+205F, U+3000
+    for (const c of ["\t", "\n", "\v", "\f", "\r", " ", "\u1680", "\u2000", "\u2003", "\u2006", "\u2008", "\u200a", "\u2028", "\u2029", "\u205f", "\u3000"]) {
+      expect(kodeTokoDariLabel(`Toko${c}kedua`), JSON.stringify(c)).toBe("TOKO2");
+      expect(kodeTokoDariLabel(`Toko${c}${c}kedua`), JSON.stringify(c)).toBe("TOKO2");
+    }
+    // not whitespace to PostgreSQL, though JavaScript's \s takes them
+    for (const c of ["\u00a0", "\u2007", "\u202f", "\ufeff"]) expect(kodeTokoDariLabel(`Toko${c}kedua`), JSON.stringify(c)).toBeNull();
+  });
+
+  it("refuses a row whose store label has a no-break space inside, with a reason on column E, and loads the other rows", () => {
+    const r = cek([barang("NB-1", { toko: "Toko\u00a0kedua" }), barang("NB-2", { toko: "Toko\u3000kedua" })], [satuan("NB-1", "lembar"), satuan("NB-2", "lembar")]);
+    expect(alasan(r, LEMBAR_BARANG, 2)[0]).toMatchObject({ kolom: "E", jenis: "salah" });
+    expect(alasan(r, LEMBAR_BARANG, 2)[0]!.alasan).toMatch(/tidak dikenal/);
+    expect(alasan(r, LEMBAR_HARGA, 2)[0]).toMatchObject({ jenis: "turunan" });
+    expect(r.grup.map((g) => [g.kode, g.toko])).toEqual([["NB-2", "TOKO2"]]);
   });
 
   it("takes a number cell and a text cell alike (Excel writes numbers, a copy from the web gives text)", () => {
@@ -150,7 +170,9 @@ describe("the check: a bad Satuan & Harga row is left out with its reason", () =
     ["a negative price", satuan("S-1", "dus", { standar: "-1" }), "D", /rupiah bulat/],
   ];
   it.each(kasus)("%s", (_nama, baris, kolom, teks) => {
-    const r = cek([dasar], [satuan("S-1", "lembar"), baris]);
+    // the good row is another unit than the bad one (a unit twice leaves out both rows)
+    const baik = String(baris[1]).toLowerCase() === "lembar" ? satuan("S-1", "dus", { isi: 12 }) : satuan("S-1", "lembar");
+    const r = cek([dasar], [baik, baris]);
     const m = alasan(r, LEMBAR_HARGA, 3);
     expect(m.map((x) => x.kolom)).toContain(kolom);
     expect(m.find((x) => x.kolom === kolom)!.alasan).toMatch(teks);
@@ -159,10 +181,27 @@ describe("the check: a bad Satuan & Harga row is left out with its reason", () =
     expect(r.dilewati).toEqual({ barang: 0, satuan: 1 });
   });
 
-  it("a unit twice for one item (without case) is left out on the second row", () => {
-    const r = cek([dasar], [satuan("S-1", "lembar"), satuan("S-1", "dus", { isi: 12 }), satuan("s-1", "DUS", { isi: 12 })]);
-    expect(alasan(r, LEMBAR_HARGA, 4)[0]!.alasan).toMatch(/Satuan "DUS" dobel untuk barang s-1/);
-    expect(r.grup[0]!.satuan.map((s) => s.baris)).toEqual([2, 3]);
+  it("a unit twice for one item (without case): BOTH rows are left out, each saying so, and the item keeps its other units", () => {
+    const r = cek([dasar], [satuan("S-1", "lembar"), satuan("S-1", "dus", { isi: 12, standar: 600000 }), satuan("s-1", "DUS", { isi: 12, standar: 900000 })]);
+    expect(alasan(r, LEMBAR_HARGA, 3)[0]).toMatchObject({ kolom: "B", jenis: "salah" });
+    expect(alasan(r, LEMBAR_HARGA, 3)[0]!.alasan).toMatch(/Satuan "dus" dobel untuk barang S-1 \(baris 3 dan 4\)/);
+    expect(alasan(r, LEMBAR_HARGA, 4)[0]!.alasan).toMatch(/Satuan "DUS" dobel untuk barang s-1 \(baris 3 dan 4\)/);
+    expect(r.grup[0]!.satuan.map((s) => s.baris)).toEqual([2]);
+    expect(r.dilewati).toEqual({ barang: 0, satuan: 2 });
+  });
+
+  it("a unit twice with the same prices is left out on both rows too, and an item whose only unit is twice is not loaded", () => {
+    const r = cek([dasar, barang("S-2")], [satuan("S-1", "lembar"), satuan("S-1", "lembar"), satuan("S-2", "lembar")]);
+    expect(alasan(r, LEMBAR_HARGA, 2)[0]!.alasan).toMatch(/dobel untuk barang S-1 \(baris 2 dan 3\)/);
+    expect(alasan(r, LEMBAR_HARGA, 3)[0]!.alasan).toMatch(/dobel untuk barang S-1 \(baris 2 dan 3\)/);
+    expect(r.grup.map((g) => g.kode)).toEqual(["S-2"]);
+    expect(alasan(r, LEMBAR_BARANG, 2)[0]!.alasan).toMatch(/tidak ada satu pun baris Satuan & Harga yang benar/);
+  });
+
+  it("the same unit name under two different items is not a duplicate", () => {
+    const r = cek([dasar, barang("S-2")], [satuan("S-1", "lembar"), satuan("S-2", "lembar")]);
+    expect(r.masalah).toEqual([]);
+    expect(r.grup).toHaveLength(2);
   });
 
   it("an item whose every unit row is bad is not loaded, and says so on its Barang row", () => {
@@ -282,5 +321,163 @@ describe("the parts", () => {
     expect(String(m.batch_impor).length).toBeLessThanOrEqual(100);
     expect(m.versi).toBe(1);
     expect(Object.keys(m).sort()).toEqual(["barang", "batch_impor", "satuan_harga", "versi"]);
+  });
+});
+
+describe("the check: formula errors and dates are refused with a clear reason", () => {
+  const ganti = (b: Isi[], i: number, v: unknown): Isi[] => b.map((x, k) => (k === i ? (v as Isi) : x));
+  const GALAT = ["#N/A", "#REF!", "#VALUE!", "#DIV/0!", "#NAME?", "#NULL!", "#NUM!"];
+  const kolomBarang: [number, string][] = [[0, "A"], [1, "B"], [3, "D"], [4, "E"], [5, "F"]];
+
+  it.each(GALAT)("text %s in the code, name, category, store or base unit of a Barang row is refused on that column", (lit) => {
+    for (const [i, kolom] of kolomBarang) {
+      const r = cek([ganti(barang("G-1"), i, lit), barang("G-2")], [satuan("G-1", "lembar"), satuan("G-2", "lembar")]);
+      const m = alasan(r, LEMBAR_BARANG, 2);
+      expect(m.filter((x) => x.kolom === kolom).map((x) => x.alasan), `${kolom} ${lit}`).toEqual([`Sel berisi galat rumus (${lit})`]);
+      expect(r.grup.map((g) => g.kode)).toEqual(["G-2"]);
+      expect(r.dilewati.barang).toBe(1);
+    }
+  });
+
+  it("a cell of type error (marked by the reader) is refused in any column that is sent, and a Catatan that is not sent does not matter", () => {
+    const galat = new SelTandai("galat", "#N/A");
+    for (const [i, kolom] of [[0, "A"], [1, "B"], [2, "C"], [3, "D"], [4, "E"], [5, "F"], [6, "G"], [7, "H"], [8, "I"], [9, "J"], [10, "K"], [12, "M"]] as [number, string][]) {
+      const r = cek([ganti(barang("E-1"), i, galat)], [satuan("E-1", "lembar")]);
+      expect(alasan(r, LEMBAR_BARANG, 2).filter((x) => x.kolom === kolom).map((x) => x.alasan), kolom).toEqual(["Sel berisi galat rumus (#N/A)"]);
+      expect(r.grup).toEqual([]);
+    }
+    const catatan = cek([ganti(barang("E-2"), 11, galat)], [satuan("E-2", "lembar")]);
+    expect(catatan.masalah).toEqual([]);
+    expect(catatan.grup).toHaveLength(1);
+  });
+
+  it("says the error once for a column, not also 'unknown store' or 'empty name'", () => {
+    const r = cek([ganti(ganti(barang("E-3"), 4, new SelTandai("galat", "#REF!")), 1, new SelTandai("galat", "#N/A"))], [satuan("E-3", "lembar")]);
+    expect(alasan(r, LEMBAR_BARANG, 2).map((x) => [x.kolom, x.alasan]).sort()).toEqual([["B", "Sel berisi galat rumus (#N/A)"], ["E", "Sel berisi galat rumus (#REF!)"]]);
+  });
+
+  it("an error in the code of a Satuan & Harga row, its unit or a price is refused on that row; the item keeps its good rows", () => {
+    const galat = new SelTandai("galat", "#N/A");
+    const kasus: [string, Isi[], string][] = [
+      ["code as text", ganti(satuan("S-1", "dus"), 0, "#REF!"), "A"],
+      ["unit as text", ganti(satuan("S-1", "dus"), 1, "#N/A"), "B"],
+      ["unit marked", ganti(satuan("S-1", "dus"), 1, galat), "B"],
+      ["isi marked", ganti(satuan("S-1", "dus"), 2, galat), "C"],
+      ["Standar marked", ganti(satuan("S-1", "dus"), 3, galat), "D"],
+      ["Tukang as text", ganti(satuan("S-1", "dus", { tukang: 1 }), 4, "#VALUE!"), "E"],
+      ["Langganan marked", ganti(satuan("S-1", "dus"), 5, galat), "F"],
+    ];
+    for (const [nama, baris, kolom] of kasus) {
+      const r = cek([barang("S-1")], [satuan("S-1", "lembar"), baris]);
+      const m = alasan(r, LEMBAR_HARGA, 3).filter((x) => x.kolom === kolom);
+      expect(m.map((x) => x.alasan.startsWith("Sel berisi galat rumus (#")), nama).toEqual([true]);
+      expect(r.grup.map((g) => [g.kode, g.satuan.length]), nama).toEqual([["S-1", 1]]);
+    }
+    // the Harga modal and Catatan columns are not sent, so an error there is no reason
+    const r = cek([barang("S-1")], [ganti(ganti(satuan("S-1", "lembar"), 6, galat), 7, "#N/A")]);
+    expect(r.masalah).toEqual([]);
+  });
+
+  it("a date in a price cell is refused as 'Sel harga berisi tanggal', in another number cell as 'Sel berisi tanggal'", () => {
+    const tgl = new SelTandai("tanggal", "46000");
+    for (const [i, kolom] of [[3, "D"], [4, "E"], [5, "F"]] as [number, string][]) {
+      const r = cek([barang("T-1")], [satuan("T-1", "lembar"), ganti(satuan("T-1", "dus", { tukang: 1, langganan: 1 }), i, tgl)]);
+      expect(alasan(r, LEMBAR_HARGA, 3).filter((x) => x.kolom === kolom).map((x) => x.alasan)).toEqual(["Sel harga berisi tanggal"]);
+      expect(r.grup[0]!.satuan).toHaveLength(1);
+    }
+    const isi = cek([barang("T-1")], [ganti(satuan("T-1", "lembar"), 2, tgl)]);
+    expect(alasan(isi, LEMBAR_HARGA, 2).find((x) => x.kolom === "C")!.alasan).toBe("Sel berisi tanggal");
+    const tebal = cek([ganti(barang("T-2"), 6, tgl)], [satuan("T-2", "lembar")]);
+    expect(alasan(tebal, LEMBAR_BARANG, 2).find((x) => x.kolom === "G")!.alasan).toBe("Sel berisi tanggal");
+  });
+
+  it("an example row with errors is still just an example, and desimalTeks never reads a marked cell as a number", () => {
+    const r = cek([ganti(barang("CONTOH-1"), 1, "#N/A")], [satuan("CONTOH-1", "lembar")]);
+    expect(r.masalah).toEqual([]);
+    expect(r.contoh).toEqual({ barang: 1, satuan: 1 });
+    expect(desimalTeks(new SelTandai("tanggal", "46000"), 0, 0, 9e12)).toBeNull();
+  });
+});
+
+describe("the check: an item the device already knows in another store", () => {
+  const rk = (kode: string, o: Partial<BarisKatalog> = {}): BarisKatalog => ({
+    barangId: `id-${kode}`, satuanJualId: `sj-${kode}-${o.satuan ?? "lembar"}`, kode, nama: `Barang Katalog ${kode}`, kategori: "HPL", satuanDasar: "lembar", tebalMm: null, ukuranLembar: null,
+    satuan: "lembar", isi: "1", urutan: 1, aktif: true, hargaStandar: 100000, hargaTukang: null, hargaLangganan: null, stokDasar: "0", stokMinimum: null, qtyPecahanBoleh: false,
+    kodeToqoo: null, namaToqoo: null, diubahTerakhir: "2026-12-01T00:00:00.000Z", ...o,
+  });
+  const b = [barang("ZZ-A"), barang("ZZ-B"), barang("ZZ-C", { toko: "Toko kedua" })];
+  const h = [satuan("ZZ-A", "lembar"), satuan("ZZ-B", "lembar"), satuan("ZZ-C", "lembar")];
+
+  it("leaves out an item whose code the catalogue has in the other store (any case), with the reason on column E, and its unit rows", () => {
+    const katalog: KatalogDikenal = { CV: [rk("ZZ-B")], TOKO2: [rk("zz-a")] };
+    const r = cekBarang(sheetB(...b), sheetH(...h), SEMUA, null, katalog);
+    expect(alasan(r, LEMBAR_BARANG, 2)).toEqual([{ lembar: LEMBAR_BARANG, baris: 2, kolom: "E", alasan: "Barang sudah ada di toko lain; toko tidak bisa diubah", jenis: "salah" }]);
+    expect(ALASAN_TOKO_LAIN).toBe("Barang sudah ada di toko lain; toko tidak bisa diubah");
+    expect(alasan(r, LEMBAR_HARGA, 2)[0]).toMatchObject({ jenis: "turunan" });
+    expect(alasan(r, LEMBAR_HARGA, 2)[0]!.alasan).toMatch(/Barang "ZZ-A" tidak dimuat karena barang sudah ada di toko lain/);
+    // ZZ-B is in CV and says CV; ZZ-C is new: both load
+    expect(r.grup.map((g) => [g.toko, g.kode])).toEqual([["CV", "ZZ-B"], ["TOKO2", "ZZ-C"]]);
+    expect(r.dilewati).toEqual({ barang: 1, satuan: 1 });
+  });
+
+  it("leaves it to the database when the device cannot tell: no copy of the other store, or no catalogue at all", () => {
+    for (const katalog of [{ CV: [rk("ZZ-B")], TOKO2: null }, { CV: [rk("ZZ-B")] }, {}] as KatalogDikenal[]) {
+      const r = cekBarang(sheetB(...b), sheetH(...h), SEMUA, null, katalog);
+      expect(r.grup.map((g) => g.kode)).toEqual(["ZZ-A", "ZZ-B", "ZZ-C"]);
+      expect(r.masalah).toEqual([]);
+    }
+    expect(cek(b, h).grup).toHaveLength(3);
+  });
+});
+
+describe("the file against the catalogue (bandingkanHarga)", () => {
+  const rk = (kode: string, satuan: string, o: Partial<BarisKatalog> = {}): BarisKatalog => ({
+    barangId: `id-${kode}`, satuanJualId: `sj-${kode}-${satuan}`, kode, nama: `Barang Katalog ${kode}`, kategori: "HPL", satuanDasar: "lembar", tebalMm: null, ukuranLembar: null,
+    satuan, isi: "1", urutan: 1, aktif: true, hargaStandar: 100000, hargaTukang: null, hargaLangganan: null, stokDasar: "0", stokMinimum: null, qtyPecahanBoleh: false,
+    kodeToqoo: null, namaToqoo: null, diubahTerakhir: "2026-12-01T00:00:00.000Z", ...o,
+  });
+  const katalog: KatalogDikenal = {
+    CV: [rk("ZZ-A", "lembar", { hargaTukang: 90000 }), rk("ZZ-A", "dus", { isi: "12", hargaStandar: 1100000 }), rk("ZZ-B", "kaleng", { hargaStandar: 50000 })],
+    TOKO2: null,
+  };
+  const grupDari = (b: Isi[][], h: Isi[][]) => cek(b, h).grup;
+
+  it("counts new items, new units, new prices, changed prices and prices that stay, per store, and lists each change", () => {
+    const g = grupDari(
+      [barang("zz-a", { nama: "Nama Lain" }), barang("ZZ-B"), barang("ZZ-N"), barang("ZZ-T", { toko: "Toko kedua" })],
+      [
+        satuan("ZZ-A", "LEMBAR", { standar: "100000", tukang: 95000, langganan: 80000 }),   // Standar same, Tukang 90000 -> 95000, Langganan new
+        satuan("ZZ-A", "ikat", { isi: 5, standar: 7000 }),                                  // a new unit
+        satuan("ZZ-A", "dus", { isi: 12, standar: 1000000 }),                               // Standar 1,100,000 -> 1,000,000
+        satuan("ZZ-B", "kaleng", { standar: 50000, tukang: null }),                         // the same; an empty cell keeps the stored price
+        satuan("ZZ-N", "lembar", { standar: 1000, tukang: 900 }),                           // a new item
+        satuan("ZZ-T", "lembar", { standar: 2000 }),                                        // a store the device has no copy of
+      ],
+    );
+    const x = bandingkanHarga(g, katalog);
+    expect(x.perToko).toEqual({
+      CV: { tersedia: true, barangBaru: 1, satuanBaru: 1, hargaBaru: 4, hargaBerubah: 2, hargaSama: 2 },
+      TOKO2: { tersedia: false, barangBaru: 0, satuanBaru: 0, hargaBaru: 0, hargaBerubah: 0, hargaSama: 0 },
+    });
+    expect(x.perubahan).toEqual([
+      { toko: "CV", kode: "ZZ-A", nama: "Barang Katalog ZZ-A", satuan: "lembar", tingkat: "Tukang", lama: 90000, baru: 95000 },
+      { toko: "CV", kode: "ZZ-A", nama: "Barang Katalog ZZ-A", satuan: "dus", tingkat: "Standar", lama: 1100000, baru: 1000000 },
+    ]);
+  });
+
+  it("counts a change to 0 and a price in an inactive unit, and an older file shows the old prices coming back", () => {
+    const k: KatalogDikenal = { CV: [rk("ZZ-A", "lembar", { hargaStandar: 150000, aktif: false })] };
+    const lama = bandingkanHarga(grupDari([barang("ZZ-A")], [satuan("ZZ-A", "lembar", { standar: 100000 })]), k);
+    expect(lama.perubahan.map((p) => [p.lama, p.baru])).toEqual([[150000, 100000]]);
+    const nol = bandingkanHarga(grupDari([barang("ZZ-A")], [satuan("ZZ-A", "lembar", { standar: 0 })]), k);
+    expect(nol.perubahan.map((p) => [p.lama, p.baru])).toEqual([[150000, 0]]);
+  });
+
+  it("is quiet for a file with no change, and knows nothing about a store without a catalogue", () => {
+    const g = grupDari([barang("ZZ-B")], [satuan("ZZ-B", "kaleng", { standar: 50000 })]);
+    expect(bandingkanHarga(g, katalog).perubahan).toEqual([]);
+    expect(bandingkanHarga(g, katalog).perToko.CV).toMatchObject({ hargaBerubah: 0, hargaSama: 1 });
+    expect(bandingkanHarga(g, {}).perToko.CV).toMatchObject({ tersedia: false, hargaSama: 0, hargaBaru: 0 });
+    expect(bandingkanHarga([], katalog)).toEqual({ perToko: {}, perubahan: [] });
   });
 });
