@@ -15,13 +15,17 @@ const bacaUkuran = (): UkuranSuratJalan => {
 };
 
 export function SuratJalan() {
-  const { cetakan } = useApp();
+  const { cetakan, perangkat } = useApp();
   const navigate = useNavigate();
   const [ukuran, setUkuran] = useState<UkuranSuratJalan>(bacaUkuran);
   // typed on this page only, by nota index; undefined = the starting value
   const [alamat, setAlamat] = useState<Record<number, string>>({});
   const [catatan, setCatatan] = useState<Record<number, string>>({});
 
+  // [owner, 9 Dec] a surat jalan, like a nota, is printed from the till's PC only, never from a phone
+  if (perangkat !== "PC kasir") {
+    return <PesanInfo>Surat jalan hanya dicetak dari PC kasir. <Tombol varian="kedua" onClick={() => navigate("/riwayat")}>Kembali</Tombol></PesanInfo>;
+  }
   if (!cetakan || cetakan.jenis !== "nota") {
     return <PesanInfo>Tidak ada nota untuk surat jalan. <Tombol varian="kedua" onClick={() => navigate("/riwayat")}>Kembali</Tombol></PesanInfo>;
   }

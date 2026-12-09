@@ -76,6 +76,15 @@ describe("Surat jalan button and print view", () => {
     expect(a.log.filter((x) => x.aksi !== "buka_sesi_kas" && x.aksi !== "simpan_nota")).toEqual([]);
   });
 
+  it("is offered on the till's PC only: a phone sees no Surat jalan button on the print page", async () => {
+    const a = await masuk();
+    const n = await jual(a);
+    localStorage.setItem("pos:perangkat", "Ponsel");
+    pasangCetak(a, n);
+    await screen.findAllByTestId("kertas-nota");
+    expect(screen.queryByRole("button", { name: "Surat jalan" })).toBeNull();
+  });
+
   it("the size switch changes the paper and is remembered on the device; the default is Thermal", async () => {
     const u = userEvent.setup();
     const a = await masuk();

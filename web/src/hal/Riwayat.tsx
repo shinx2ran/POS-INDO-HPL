@@ -89,7 +89,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
         <div className="flex gap-2">
           <Tombol varian="kedua" onClick={tutup}>Tutup</Tombol>
           <Tombol disabled={!nota} onClick={cetakUlang}>Cetak ulang</Tombol>
-          {baris.status === "aktif" ? <Tombol varian="kedua" disabled={!nota} onClick={suratJalan}>Surat jalan</Tombol> : null}
+          {baris.status === "aktif" && perangkat === "PC kasir" ? <Tombol varian="kedua" disabled={!nota} onClick={suratJalan}>Surat jalan</Tombol> : null}
         </div>
         {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
         <PesanTolak jawaban={tolak} />
