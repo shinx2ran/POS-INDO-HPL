@@ -204,6 +204,9 @@ export function Kasir() {
   const [pelLain, setPelLain] = useState<{ kunci: string; status: "memuat" | "ada" | "gagal"; p: PelangganToko | null } | null>(null);
   /** The stores of a two-store save whose outcome was unknown: Periksa reads the notas of both (the cart may have changed since). */
   const [periksaToko, setPeriksaToko] = useState<string[]>([]);
+  /** Display only: the messages' box (a refusal, a note, "Periksa nota ini") and a count of Simpan presses, so a message is scrolled into view */
+  const kotakPesan = useRef<HTMLDivElement>(null);
+  const [tekanSimpan, setTekanSimpan] = useState(0);
 
   const tokoIds = useMemo(() => tokoJual.map((t) => t.toko.id), [tokoJual]);
   const tokoCart = koreksi?.nota.toko_id ?? k.baris[0]?.tokoId ?? tokoIds[0] ?? null;
@@ -513,6 +516,7 @@ export function Kasir() {
 
   const simpan = async () => {
     if (!k.baris.length || sibuk) return;
+    setTekanSimpan((n) => n + 1);   // display only: the answer to this press is brought into view (effect below)
     // a line of a store that is not one of this user's selling stores (a held cart of a store that has not started selling) cannot be saved
     const asing = k.baris.find((b) => !tokoIds.includes(b.tokoId));
     if (asing) {
@@ -832,15 +836,27 @@ export function Kasir() {
     else setInfo("Tidak ada koneksi");
   };
 
+  // A message that appears or changes (after Simpan or F9, from this screen or from the server) is brought into view inside the panel.
+  useEffect(() => {
+    kotakPesan.current?.scrollIntoView?.({ block: "nearest" });
+  }, [info, tolak, tersimpan, periksa, kertasTakPasti, ketSetuju, tekanSimpan]);
+
   // F9 saves, F8 holds, F4 goes to "Uang diterima" (keyboard only, 8.5.5); Escape returns to the search box.
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       if (dialog) return;
-      if (e.key === "F9") { e.preventDefault(); void simpan(); }
-      else if (e.key === "F4") {
-        // F4: the "Uang diterima" box, only where the screen shows it (cash payment) and it can be typed in
+      // Ctrl, Alt or Meta with F4 / F9 keep their system meaning (Alt+F4 closes the window)
+      const sistem = e.ctrlKey || e.altKey || e.metaKey;
+      if (e.key === "F9" && !sistem) { e.preventDefault(); void simpan(); }
+      else if (e.key === "F4" && !sistem) {
+        // F4: the "Uang diterima" box, only where the screen shows it (cash payment) and it can be typed in; brought into view too
         const kotak = document.getElementById("diterima");
-        if (kotak instanceof HTMLInputElement && !kotak.disabled) { e.preventDefault(); kotak.focus(); kotak.select(); }
+        if (kotak instanceof HTMLInputElement && !kotak.disabled) {
+          e.preventDefault();
+          kotak.focus();
+          kotak.select();
+          kotak.scrollIntoView?.({ block: "center" });
+        }
       }
       else if (e.key === "Escape" && !(e.target instanceof HTMLInputElement && e.target.getAttribute("aria-label") === "Cari barang")) cariRef.current?.fokus();
     };
@@ -1195,25 +1211,27 @@ export function Kasir() {
 
         <label className="flex items-center gap-2 text-sm">Catatan <input aria-label="Catatan nota" maxLength={200} className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-1" value={k.catatan} onChange={(e) => ubahK((x) => ({ ...x, catatan: e.target.value }))} /></label>
         </fieldset>
-        {kertasTakPasti ? <PesanInfo warna="kuning">Isi nota dikunci sampai hasil simpan nota kertas jelas: tekan Periksa nota ini bila ada, atau Simpan lagi (kunci yang sama).</PesanInfo> : null}
-
-        {info ? <PesanInfo warna="kuning">{info}</PesanInfo> : null}
-        {tersimpan ? <PesanInfo warna="hijau">{tersimpan}</PesanInfo> : null}
-        <PesanTolak jawaban={tolak}>
-          {tolak?.kode === "TANGGAL_KERTAS_TIDAK_VALID"
-            ? <div className="text-sm">Tanggal yang boleh: {tanggalTampil(String(rinciTolak.mulai_jual ?? ""))} sampai {tanggalTampil(String(rinciTolak.hari_ini ?? ""))}</div> : null}
-          {tolak?.kode === "NOMOR_KERTAS_SUDAH_ADA"
-            ? <div className="text-sm">Nomor {String(rinciTolak.nomor_kertas ?? "")} sudah dipakai nota lain di toko ini. Cari nota itu di Riwayat, atau ganti nomornya.</div> : null}
-          {typeof rinciTolak.toko_id === "string" ? <div className="text-sm" data-testid="tolak-toko">Toko: {namaToko(rinciTolak.toko_id.toLowerCase())}</div> : null}
-          {tolak?.kode.startsWith("PERSETUJUAN_") && kertas && ketSetuju ? <div className="text-sm">{ketSetuju}</div> : null}
-        </PesanTolak>
-        {periksa ? (
-          <PesanInfo warna="kuning">
-            Hasil simpan belum diketahui. <Tombol onClick={periksaNota}>Periksa nota ini</Tombol>
-          </PesanInfo>
+        {info || tersimpan || tolak || periksa || kertasTakPasti ? (
+          <div ref={kotakPesan} className="flex flex-col gap-2">
+            {kertasTakPasti ? <PesanInfo warna="kuning">Isi nota dikunci sampai hasil simpan nota kertas jelas: tekan Periksa nota ini bila ada, atau Simpan lagi (kunci yang sama).</PesanInfo> : null}
+            {info ? <PesanInfo warna="kuning">{info}</PesanInfo> : null}
+            {tersimpan ? <PesanInfo warna="hijau">{tersimpan}</PesanInfo> : null}
+            <PesanTolak jawaban={tolak}>
+              {tolak?.kode === "TANGGAL_KERTAS_TIDAK_VALID"
+                ? <div className="text-sm">Tanggal yang boleh: {tanggalTampil(String(rinciTolak.mulai_jual ?? ""))} sampai {tanggalTampil(String(rinciTolak.hari_ini ?? ""))}</div> : null}
+              {tolak?.kode === "NOMOR_KERTAS_SUDAH_ADA"
+                ? <div className="text-sm">Nomor {String(rinciTolak.nomor_kertas ?? "")} sudah dipakai nota lain di toko ini. Cari nota itu di Riwayat, atau ganti nomornya.</div> : null}
+              {typeof rinciTolak.toko_id === "string" ? <div className="text-sm" data-testid="tolak-toko">Toko: {namaToko(rinciTolak.toko_id.toLowerCase())}</div> : null}
+              {tolak?.kode.startsWith("PERSETUJUAN_") && kertas && ketSetuju ? <div className="text-sm">{ketSetuju}</div> : null}
+            </PesanTolak>
+            {periksa ? (
+              <PesanInfo warna="kuning">
+                Hasil simpan belum diketahui. <Tombol onClick={periksaNota}>Periksa nota ini</Tombol>
+              </PesanInfo>
+            ) : null}
+          </div>
         ) : null}
-        {/* stays in view while the panel scrolls (a short window with the paper-nota banner open) */}
-        <div className="sticky -bottom-3 -mx-3 -mb-3 flex gap-2 border-t border-slate-200 bg-white px-3 pb-3 pt-2">
+        <div className="flex gap-2">
           <Tombol className="flex-1 py-3 text-lg" disabled={!bisaSimpan} onClick={simpan}>{sibuk ? "Menyimpan…" : koreksi ? "Simpan koreksi (F9)" : kertas ? "Simpan nota kertas (F9)" : "Simpan (F9)"}</Tombol>
           <Tombol varian="kedua" disabled={!k.baris.length || putus || !!koreksi || !!kertas || cartDuaToko} title={kertas ? "Nota kertas tidak bisa ditahan" : cartDuaToko ? CATATAN_DUA_TOKO : undefined} onClick={tahan}>Tahan</Tombol>
           <Tombol varian="kedua" disabled={!!kertas && kunciBatal} onClick={bersih}>Kosongkan</Tombol>

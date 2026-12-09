@@ -50,8 +50,11 @@ export function Cetak() {
     const nLain = Math.max(1, Math.min(5, lain.salinan));
     for (let i = 0; i < nLain; i++) halaman.push(<Kertas key={`lain-${i}`} c={notaUntukCetak(lain.nota)} />);
   }
-  const kembali1 = cetakan.jenis === "nota" ? kembaliCetak(notaUntukCetak(cetakan.nota)) : null;
-  const kembali2 = cetakan.jenis === "nota" && cetakan.lain ? kembaliCetak(notaUntukCetak(cetakan.lain.nota)) : null;
+  // The change is shown only right after a sale was saved at the till (Kasir sends the cashier back to "/kasir"); a reprint from
+  // Riwayat (back to "/riwayat", also a Koreksi's) must not look as if change were still owed.
+  const baruDisimpan = cetakan.kembaliKe === "/kasir";
+  const kembali1 = baruDisimpan && cetakan.jenis === "nota" ? kembaliCetak(notaUntukCetak(cetakan.nota)) : null;
+  const kembali2 = baruDisimpan && cetakan.jenis === "nota" && cetakan.lain ? kembaliCetak(notaUntukCetak(cetakan.lain.nota)) : null;
   return (
     <div className="flex flex-col items-center gap-3">
       <div className="jangan-cetak flex flex-wrap items-center justify-center gap-2">

@@ -846,6 +846,14 @@ body {
   .tombol-pilih:hover:not(:disabled) {
     background-color: #c3ecd0;
   }
+  /* a chosen option that is switched off looks switched off, the tick stays */
+  .tombol-pilih:disabled {
+    border-color: #c7c7cc;
+    box-shadow: none;
+    background-color: #e5e5ea;
+    color: #8e8e93;
+    cursor: not-allowed;
+  }
 
   /* Kasir cart panel: the money boxes are 40px high; the row controls (.kontrol-baris) are sized in the markup (36px, 44px on a phone) */
   .kasir-panel input:not([type="checkbox"]):not([type="radio"]):not(.kontrol-baris) {
