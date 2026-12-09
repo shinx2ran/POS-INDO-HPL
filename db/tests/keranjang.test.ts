@@ -323,6 +323,21 @@ describe("approvals belong to their own store (decision 182: bound to the cart's
       [[setujuCv, setujuT2]]);
     expect(p.rows).toEqual([{ toko_id: CV, kunci_pakai: setujuCv }, { toko_id: TOKO2, kunci_pakai: setujuT2 }]);
   });
+
+  it("[rev 3.16] a manual price needs no approval in either part (decision 286); each line stays on its own store", async () => {
+    const kunci = kunciBaru();
+    const bagian: Bagian[] = [
+      { toko: CV, n: { baris: [{ ...trip("1"), harga_manual: { harga: 100000 } }], bayar: "transfer" }, total: 100000 },
+      { toko: TOKO2, n: { baris: [{ ...cat("1"), harga_manual: { harga: 200000 } }], bayar: "transfer" }, total: 200000 }];
+    const j = await kirim(KASIR, CV, muatanKeranjang(bagian), { ...jam(32), kunci });
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    const [a, b] = j.data.nota;
+    expect([a.toko_id, a.total, b.toko_id, b.total, b.ppn]).toEqual([CV, 100000, TOKO2, 200000, 0]);
+    expect([a.baris[0], b.baris[0]]).toMatchObject([{ harga_satuan: 100000, sumber_harga: "manual", tingkat_dipakai: null },
+      { harga_satuan: 200000, sumber_harga: "manual", tingkat_dipakai: null }]);
+    const r = await k.query("SELECT r.toko_id, r.harga_persetujuan_id FROM baris_nota r WHERE r.nota_id = ANY($1::uuid[]) ORDER BY r.toko_id", [[a.id, b.id]]);
+    expect(r.rows).toEqual([{ toko_id: CV, harga_persetujuan_id: null }, { toko_id: TOKO2, harga_persetujuan_id: null }]);
+  });
 });
 
 describe("two connections at once (4.3 lock order: both store locks ascending)", () => {

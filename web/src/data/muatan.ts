@@ -15,7 +15,7 @@ const BarisNota = z.object({
   barang_id: Id,
   satuan_jual_id: Id,
   qty: Qty,
-  harga_manual: z.union([z.null(), z.object({ harga: Uang, persetujuan_id: IdAtauNull })]).optional(),
+  harga_manual: z.union([z.null(), z.object({ harga: Uang, persetujuan_id: IdAtauNull.optional() })]).optional(),
 });
 const Pembayaran = z.object({
   metode: z.enum(["tunai", "transfer", "tempo"]),

@@ -105,7 +105,7 @@ export interface NotaUji {
   pelanggan_id?: string | null;
   tingkat_harga?: string | null;
   persetujuan_tingkat_id?: string | null;
-  baris: { barang_id: string; satuan_jual_id: string; qty: string; harga_manual?: { harga: number; persetujuan_id: string | null } | null }[];
+  baris: { barang_id: string; satuan_jual_id: string; qty: string; harga_manual?: { harga: number; persetujuan_id?: string | null } | null }[];
   diskon_nota?: { jumlah: number; persetujuan_id: string | null } | null;
   ongkir?: number;
   persetujuan_ongkir_id?: string | null;

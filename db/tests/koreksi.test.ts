@@ -230,6 +230,24 @@ describe("koreksi_nota: money back and the direction checks", () => {
     expect(j).toMatchObject({ ok: true, data: { nota_baru: { tanggal: "2027-01-06" }, selisih: { arah: "kembali" } } });
     expect((await kejadian(lama.id))[0]).toMatchObject({ jenis: "diganti" });
   });
+
+  it("[rev 3.16] a replacement line with a manual price needs only the Koreksi approval, no manual-price approval", async () => {
+    // old: 2 lembar at 120,000 = 240,000 paid in cash; new: 2 lembar at a typed 95,000 = 190,000, 50,000 back in cash
+    const lama = await jual({ baris: [trip("2")] });
+    const sebelum = await laci();
+    const j = await koreksi(lama.id, { baris: [{ ...trip("2"), harga_manual: { harga: 95000 } }] }, { metode: "tunai" });
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    expect(j.data.nota_baru).toMatchObject({ subtotal: 190000, total: 190000, mengganti_nota_id: lama.id, kasir_uid: KASIR });
+    expect(j.data.nota_baru.baris[0]).toMatchObject({ harga_satuan: 95000, sumber_harga: "manual", tingkat_dipakai: null });
+    expect(j.data).toMatchObject({ pindahan: { jumlah: 190000 }, selisih: { arah: "kembali", jumlah: 50000 } });
+    expect(await laci()).toBe(sebelum - 50000);
+    const r = await k.query("SELECT harga_persetujuan_id FROM baris_nota WHERE nota_id = $1", [j.data.nota_baru.id]);
+    expect(r.rows).toEqual([{ harga_persetujuan_id: null }]);
+    // only the koreksi approval was used by this save
+    const d = await k.query(`SELECT jenis_aksi FROM permintaan_persetujuan WHERE jenis_baris = 'dipakai'
+      AND permintaan_aksi_id = (SELECT permintaan_aksi_id FROM nota WHERE id = $1)`, [j.data.nota_baru.id]);
+    expect(d.rows).toEqual([{ jenis_aksi: "koreksi" }]);
+  });
 });
 
 describe("koreksi_nota: tempo", () => {

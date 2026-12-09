@@ -349,7 +349,7 @@ describe("the Kasir screen with items of both stores", () => {
     expect((await a.sesiKasAktif(TOKO2)).sesi).toMatchObject({ penjualanTunai: 190_000 });
   }, 30_000);
 
-  it("faktur, paper mode, hold and manual price are off in a two-store cart, with the note; the discount and delivery fee become one box per store; all as before in a one-store cart", async () => {
+  it("faktur, paper mode and hold are off in a two-store cart, with the note; the discount and delivery fee become one box per store; all as before in a one-store cart", async () => {
     const u = userEvent.setup();
     const a = await siap();
     pasang(a);
@@ -373,7 +373,8 @@ describe("the Kasir screen with items of both stores", () => {
     expect(dis(screen.getByRole("checkbox", { name: "Faktur pajak" }))).toBe(true);
     expect(dis(screen.getByRole("button", { name: "Nota kertas" }))).toBe(true);
     expect(dis(screen.getByRole("button", { name: "Tahan" }))).toBe(true);
-    expect(dis(screen.getAllByRole("button", { name: /^\d/ })[0]!)).toBe(true);   // the price of a line: no manual price
+    // [rev 3.16] the price of a line: a manual price needs no approval (decision 286), so it stays on in a two-store cart
+    expect(dis(screen.getAllByRole("button", { name: /^\d/ })[0]!)).toBe(false);
     expect(screen.getByTestId("catatan-dua-toko").textContent).toContain("Untuk keranjang dua toko: simpan per toko");
     // back to one store: they are on again
     await u.click(screen.getByRole("button", { name: "Hapus baris 2" }));
@@ -381,6 +382,30 @@ describe("the Kasir screen with items of both stores", () => {
     expect(dis(screen.getByLabelText("Diskon nota"))).toBe(false);
     expect(dis(screen.getByRole("button", { name: "Tahan" }))).toBe(false);
     expect(screen.queryByRole("group", { name: `Toko ${NAMA_CV}` })).toBeNull();
+  }, 30_000);
+
+  it("[rev 3.16] a manual price in a two-store cart: no approval, marked on its line, sent in its own store's part only", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    pasang(a);
+    await keranjangContoh(u);
+    // the CAT line (Toko Dua, 2 x 95.000) gets a typed 90.000
+    vi.spyOn(window, "prompt").mockReturnValue("90000");
+    await u.click(within(screen.getAllByTestId("baris-keranjang")[1]!).getByTitle("Harga manual"));
+    await waitFor(() => expect(totalToko(TOKO2)).toBe(180_000));
+    expect(totalToko(CV)).toBe(185_000);
+    expect(within(screen.getAllByTestId("baris-keranjang")[1]!).getByTestId("harga-manual").textContent).toBe("harga manual");
+    expect(within(screen.getAllByTestId("baris-keranjang")[0]!).queryByTestId("harga-manual")).toBeNull();
+    expect(screen.queryByRole("button", { name: /perlu persetujuan/ })).toBeNull();
+    await simpan(u);
+    await screen.findByTestId("nomor-nota-2");
+    expect(log(a, "minta_persetujuan")).toHaveLength(0);
+    const [pCv, pT2] = bagianDari(terakhir(a));
+    expect((pCv!.baris as M[])[0]!.harga_manual).toBeNull();
+    expect((pT2!.baris as M[])[0]!.harga_manual).toEqual({ harga: 90_000 });
+    expect(pT2!.total_tampil).toBe(180_000);
+    const [nT2] = await a.notaByKunci(TOKO2, terakhir(a).kunci);
+    expect(nT2!.baris[0]).toMatchObject({ harga_satuan: 90_000, sumber_harga: "manual", tingkat_dipakai: null });
   }, 30_000);
 
   it("a discount and a delivery fee set before the second store's item came block the save, named; nothing is dropped; removing them saves", async () => {
@@ -1088,12 +1113,14 @@ describe("the Kasir screen with items of both stores", () => {
       pasang(a);
       await hpl(u);
       vi.spyOn(window, "prompt").mockReturnValue("0");
-      await u.click(screen.getByTitle("Harga manual (perlu persetujuan)"));
+      await u.click(screen.getByTitle("Harga manual"));
       await waitFor(() => expect(angkaDari("total")).toBe(0));
-      await u.click(await screen.findByRole("button", { name: "Harga manual: perlu persetujuan" }));
+      // [rev 3.16] no approval to ask (decision 286): Simpan itself stops it and nothing is sent
+      await simpan(u);
       await screen.findByText("Total nota Rp 0: harga barang masih nol");
       expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
       expect(log(a, "minta_persetujuan")).toHaveLength(0);
+      expect(log(a, "simpan_nota")).toHaveLength(0);
     }, 30_000);
 
     it("a one-store cart with nothing to pay and no approval needed is stopped by Simpan itself and nothing is sent", async () => {

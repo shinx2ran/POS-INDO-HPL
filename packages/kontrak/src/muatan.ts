@@ -179,6 +179,7 @@ export const MuatanCatatCobaPin = z.object({
 const Tingkat = z.enum(["standar", "tukang", "langganan"]);
 export const BarisNotaMuatan = z.object({
   barang_id: Id, satuan_jual_id: Id, qty: Qty,
+  // [rev 3.16] persetujuan_id no longer required (decision 286); one still sent is checked and used as before
   harga_manual: z.union([z.object({ harga: Uang, persetujuan_id: IdAtauNull.optional() }), z.null()]).optional(),
 });
 export const PembayaranNotaMuatan = z.object({
@@ -187,7 +188,7 @@ export const PembayaranNotaMuatan = z.object({
 }).refine((p) => p.metode === "tunai" || p.uang_diterima == null, { path: ["uang_diterima"] })
   .refine((p) => p.metode === "transfer" || p.referensi == null, { path: ["referensi"] });
 
-/** simpan_nota (5.1). The device never sends a price (except an approved manual one), tax, cost, number, date or time. */
+/** simpan_nota (5.1). The device never sends a price (except a manual one), tax, cost, number, date or time. */
 export const MuatanSimpanNota = z.object({
   versi: Versi,
   jenis_nota: z.enum(["eceran", "faktur_pajak"]),

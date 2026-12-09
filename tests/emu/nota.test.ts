@@ -125,6 +125,19 @@ describe("simpan_nota through the connector, read back through NotaById", () => 
   });
 });
 
+describe("[rev 3.16] a manual price through the connector, with no approval (decision 286)", () => {
+  it("route A saves it as 'manual' at the typed price, and NotaById reads it back the same", async () => {
+    const a = await simpan(langsung, kasir, { baris: [{ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "2", harga_manual: { harga: 95_000 } }] });
+    expect(a, JSON.stringify(a)).toMatchObject({ ok: true, kode: "OK" });
+    const n = a.data.nota;
+    expect(n.total).toBe(190_000);
+    expect(n.baris[0]).toMatchObject({ harga_satuan: 95_000, sumber_harga: "manual", tingkat_dipakai: null });
+    expect(notaDariBaca(await kueri<HasilNotaById>(kasir.dc, "NotaById", { toko: CV, id: n.id }))).toEqual(n);
+    const r = await k.query("SELECT harga_persetujuan_id FROM baris_nota WHERE nota_id = $1", [n.id]);
+    expect(r.rows).toEqual([{ harga_persetujuan_id: null }]);
+  });
+});
+
 describe("route B, tempo and its payment", () => {
   it("a tempo nota through AjukanAksi shows in TagihanPelanggan; terima_pembayaran_tempo pays it off", async () => {
     const a = await simpan(ajukan, kasir, { pelanggan_id: PLG1, metode: "tempo",

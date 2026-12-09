@@ -1472,15 +1472,14 @@ export class AdapterPalsu implements Adapter {
       const dasar = q * milli(s.isi);
       if (!br.qtyPecahanBoleh && (q % 1000n !== 0n || dasar % 1_000_000n !== 0n)) throw new Tolak("QTY_HARUS_BULAT", { baris: i + 1 });
       if (q % 100n !== 0n) throw new Tolak("QTY_PECAHAN_TIDAK_VALID", { baris: i + 1 });
-      let { harga, standar } = this.harga(s, tingkat, pw);
+      const hm = b.harga_manual as { harga: number; persetujuan_id?: string | null } | null | undefined;
+      // [rev 3.16] a manual price needs no approval (decision 286); one still sent is used as before (below).
+      // As the database: no tier price, no HARGA_STANDAR_DIPAKAI and no cheaper-tier check for a manual line.
+      if (hm) return { br, s, qty: String(b.qty), harga: hm.harga, dasar, hm };
+      const { harga, standar } = this.harga(s, tingkat, pw);
       if (standar) per("HARGA_STANDAR_DIPAKAI", { baris: i + 1 });
       if (tingkat !== sendiri && harga < this.harga(s, sendiri, pw).harga && !m.persetujuan_tingkat_id) {
         throw new Tolak("TINGKAT_PERLU_PERSETUJUAN", { baris: i + 1, harga_tingkat: harga, harga_sendiri: this.harga(s, sendiri, pw).harga });
-      }
-      const hm = b.harga_manual as { harga: number; persetujuan_id: string | null } | null | undefined;
-      if (hm) {
-        if (!hm.persetujuan_id) throw new Tolak("HARGA_MANUAL_PERLU_PERSETUJUAN", { baris: i + 1 });
-        harga = hm.harga;
       }
       return { br, s, qty: String(b.qty), harga, dasar, hm };
     });
@@ -1625,7 +1624,7 @@ export class AdapterPalsu implements Adapter {
         return {
           no_baris: x.no_baris, jenis_baris: x.jenis_baris, barang_id: b?.br.id ?? null, satuan_jual_id: b?.s.id ?? null, kode_barang: b?.br.kode ?? null,
           nama_barang: b ? b.br.nama : "Ongkos kirim", satuan: b?.s.satuan ?? null, isi: b ? teksTanpa(b.s.isi) : null, qty: x.qty, harga_satuan: x.harga_satuan,
-          sumber_harga: b ? (b.hm ? "manual" : "tingkat") : "ongkir", tingkat_dipakai: b ? tingkat : null, bruto: x.bruto, diskon_bagian: x.diskon_bagian,
+          sumber_harga: b ? (b.hm ? "manual" : "tingkat") : "ongkir", tingkat_dipakai: b && !b.hm ? tingkat : null, bruto: x.bruto, diskon_bagian: x.diskon_bagian,
           jumlah: x.jumlah, harga_jual: x.harga_jual, dpp_nilai_lain: x.dpp_nilai_lain, ppn: x.ppn, pembulatan: x.pembulatan,
         };
       }),

@@ -150,9 +150,58 @@ describe("simpan_nota: prices, tiers, discount, fee, approvals", () => {
     expect(j.data.nota.total).toBe(120000);
   });
 
-  it("a manual price always needs an approval, and is saved as 'manual'", async () => {
-    const j = await simpanNota(k, KASIR, CV, { baris: [{ ...trip("1"), harga_manual: { harga: 100000, persetujuan_id: null } }] }, o1);
-    expect(j).toMatchObject({ ok: false, kode: "HARGA_MANUAL_PERLU_PERSETUJUAN", rincian: { baris: 1 } });
+  // [rev 3.16] (decision 286) a manual price needs no approval. Worked example, CV (PKP from 2026-12-01; defaults
+  // urutan_coretax, tarif 12.00 %, DPP 11/12, eceran on the total), Triplek Uji 2 lembar at a typed Rp 95,000
+  // (its Standar price is Rp 120,000):
+  //   bruto = subtotal = total = 2 x 95,000 = 190,000 (no discount, no fee)
+  //   harga_jual = bb(190,000 x 12 x 10,000 / (12 x 10,000 + 11 x 1,200)) = bb(22,800,000,000 / 133,200) = bb(171,171.17) = 171,171
+  //   dpp_nilai_lain = bb(171,171 x 11 / 12) = bb(156,906.75) = 156,907
+  //   ppn = bb(156,907 x 1,200 / 10,000) = bb(18,828.84) = 18,829
+  //   pembulatan = 190,000 - 171,171 - 18,829 = 0
+  it("[rev 3.16] a kasir saves a manual price with no approval: sumber 'manual', the typed price, the tax of hitung", async () => {
+    const j = await simpanNota(k, KASIR, CV, { baris: [{ ...trip("2"), harga_manual: { harga: 95000 } }] }, o1);
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    const n = j.data.nota;
+    expect(n).toMatchObject({ subtotal: 190000, diskon: 0, ongkir: 0, total: 190000, harga_jual: 171171, dpp_nilai_lain: 156907,
+      ppn: 18829, pembulatan: 0, kasir_uid: KASIR, toko: { pkp: true } });
+    expect(n.baris).toHaveLength(1);
+    expect(n.baris[0]).toMatchObject({ qty: "2.000", harga_satuan: 95000, sumber_harga: "manual", tingkat_dipakai: null, bruto: 190000,
+      jumlah: 190000, harga_jual: 171171, dpp_nilai_lain: 156907, ppn: 18829, pembulatan: 0 });
+    // the same figures as packages/hitung for that price
+    const h = hitungNota({ pajak: PAJAK_CV, jenis_nota: "eceran", baris: [{ qty: "2", harga_satuan: 95000 }], diskon: 0, ongkir: 0 });
+    expect({ subtotal: n.subtotal, total: n.total, harga_jual: n.harga_jual, dpp_nilai_lain: n.dpp_nilai_lain, ppn: n.ppn, pembulatan: n.pembulatan })
+      .toEqual({ subtotal: h.subtotal, total: h.total, harga_jual: h.harga_jual, dpp_nilai_lain: h.dpp_nilai_lain, ppn: h.ppn, pembulatan: h.pembulatan });
+    // no approval is referenced or used; the stock is taken as for any line
+    const r = await k.query("SELECT harga_persetujuan_id FROM baris_nota WHERE nota_id = $1", [n.id]);
+    expect(r.rows).toEqual([{ harga_persetujuan_id: null }]);
+    expect(await hitungBaris(k, "permintaan_persetujuan", `permintaan_aksi_id = (SELECT permintaan_aksi_id FROM nota WHERE id = '${n.id}')`)).toBe(0);
+    const ms = await k.query("SELECT qty::text FROM mutasi_stok WHERE nota_id = $1 AND jenis = 'penjualan'", [n.id]);
+    expect(ms.rows.map((x) => x.qty)).toEqual(["-2.000"]);
+  });
+
+  it("[rev 3.16] who typed a manual price stays recorded: the nota's kasir, the line's sumber 'manual', the audit row's user", async () => {
+    const kunci = kunciBaru();
+    const j = await simpanNota(k, KASIR, CV, { baris: [trip("1"), { ...trip("1"), harga_manual: { harga: 99000 } }] }, { ...o1, kunci });
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    const n = (await k.query("SELECT kasir_uid, kasir_nama, kunci_perangkat FROM nota WHERE id = $1", [j.data.nota.id])).rows[0];
+    expect(n).toMatchObject({ kasir_uid: KASIR, kunci_perangkat: kunci });
+    expect(n.kasir_nama).toEqual(expect.any(String));
+    const b = await k.query("SELECT no_baris, harga_satuan::int, sumber_harga, harga_persetujuan_id FROM baris_nota WHERE nota_id = $1 ORDER BY no_baris",
+      [j.data.nota.id]);
+    expect(b.rows).toEqual([{ no_baris: 1, harga_satuan: 120000, sumber_harga: "tingkat", harga_persetujuan_id: null },
+      { no_baris: 2, harga_satuan: 99000, sumber_harga: "manual", harga_persetujuan_id: null }]);
+    const a = await k.query("SELECT uid, aksi, kunci FROM log_audit WHERE tabel = 'nota' AND rekaman_id = $1", [j.data.nota.id]);
+    expect(a.rows).toEqual([{ uid: KASIR, aksi: "simpan_nota", kunci }]);
+  });
+
+  it("[rev 3.16] a manual price that makes the total Rp 0 is still refused (TOTAL_TIDAK_VALID), nothing written", async () => {
+    const nota = await hitungBaris(k, "nota");
+    const j = await simpanNota(k, KASIR, CV, { baris: [{ ...trip("1"), harga_manual: { harga: 0 } }] }, o1);
+    expect(j).toMatchObject({ ok: false, kode: "TOTAL_TIDAK_VALID" });
+    expect(await hitungBaris(k, "nota")).toBe(nota);
+  });
+
+  it("a manual price that still carries an approval (an older device) is checked and used as before", async () => {
     const kunci = kunciBaru();
     const id = await buatPersetujuan(k, "harga_manual", { rincian: { satuan_jual_id: SJ.trip_lembar, harga: 100000, kunci_perangkat: kunci } });
     const ok = await simpanNota(k, KASIR, CV, { baris: [{ ...trip("1"), harga_manual: { harga: 100000, persetujuan_id: id } }, trip("1")] }, { ...o1, kunci });
@@ -200,6 +249,20 @@ describe("simpan_nota: prices, tiers, discount, fee, approvals", () => {
     // a discount above the goods is hitung's DISKON_TIDAK_VALID (an approval does not change that)
     const terlalu = await simpanNota(k, KASIR, CV, { baris: [trip("1")], diskon_nota: { jumlah: 120001, persetujuan_id: await buatPersetujuan(k, "diskon", { rincian: { jumlah: 120001 } }) } }, o1);
     expect(terlalu.kode).toBe("DISKON_TIDAK_VALID");
+  });
+
+  it("[rev 3.16] a manual price with a discount above the free limit still needs the discount approval", async () => {
+    // subtotal 2 x 95,000 = 190,000; the free limit is 10 % = 19,000, so 19,001 needs an approval
+    const m = (id: string | null) => ({ baris: [{ ...trip("2"), harga_manual: { harga: 95000 } }], diskon_nota: { jumlah: 19001, persetujuan_id: id } });
+    expect(await simpanNota(k, KASIR, CV, m(null), o1)).toMatchObject({ ok: false, kode: "DISKON_PERLU_PERSETUJUAN",
+      rincian: { batas: 0, batas_persen: 10, subtotal: 190000 } });
+    const kunci = kunciBaru();
+    const id = await buatPersetujuan(k, "diskon", { rincian: { jumlah: 19001, kunci_perangkat: kunci } });
+    const ok = await simpanNota(k, KASIR, CV, m(id), { ...o1, kunci });
+    expect(ok.ok, JSON.stringify(ok)).toBe(true);
+    expect(ok.data.nota).toMatchObject({ subtotal: 190000, diskon: 19001, total: 170999 });
+    expect(ok.data.nota.baris[0]).toMatchObject({ harga_satuan: 95000, sumber_harga: "manual" });
+    expect(await hitungBaris(k, "permintaan_persetujuan", `jenis_baris = 'dipakai' AND permintaan_id = '${id}'`)).toBe(1);
   });
 
   it("a delivery fee: a last line 'Ongkos kirim'; above the free limit needs an approval; outside 0..100,000,000 is refused", async () => {

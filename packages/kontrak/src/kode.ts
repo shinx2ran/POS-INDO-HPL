@@ -42,6 +42,7 @@ export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   QTY_PECAHAN_TIDAK_VALID: "Pecahan paling kecil 0,1 (satu angka di belakang koma)",
   HARGA_TIDAK_ADA: "Harga barang belum diisi",
   HARGA_TIDAK_VALID: "Harga tidak valid",
+  // [rev 3.16] no longer raised (decision 286); kept for old answers
   HARGA_MANUAL_PERLU_PERSETUJUAN: "Harga manual perlu persetujuan",
   TINGKAT_PERLU_PERSETUJUAN: "Tingkat harga lebih murah perlu persetujuan",
   DISKON_TIDAK_VALID: "Diskon tidak valid",

@@ -10,7 +10,8 @@ export interface BarisKeranjang {
   tokoId: string;
   /** payload form ("2", "0.5") */
   qty: string;
-  hargaManual: { harga: number; persetujuanId: string | null } | null;
+  /** [rev 3.16] a typed price; it needs no approval (decision 286) */
+  hargaManual: { harga: number } | null;
 }
 
 export type Metode = "tunai" | "transfer" | "tempo";
@@ -139,7 +140,6 @@ export interface Perlu {
   ongkir: boolean;
   tingkat: boolean;
   tempo: "TEMPO_PERLU_PELANGGAN" | "TEMPO_TIDAK_DIIZINKAN" | "TEMPO_JATUH_TEMPO" | "TEMPO_LEWAT_LIMIT" | null;
-  hargaManual: number[];
 }
 
 /** What needs an approval before sending ("perlu persetujuan", SiapaSaya limits, 8.2). */
@@ -162,10 +162,10 @@ export function periksaPersetujuan(k: Keranjang, toko: Toko, h: Hitungan, satuan
     else if (p.saldoLewat > 0) tempo = "TEMPO_JATUH_TEMPO";
     else if (p.saldoTempo + h.total > (p.limitTempo ?? 0)) tempo = "TEMPO_LEWAT_LIMIT";
   }
-  const hargaManual = k.baris.map((b, i) => (b.hargaManual && !b.hargaManual.persetujuanId ? i : -1)).filter((i) => i >= 0);
+  // [rev 3.16] a manual price needs no approval (decision 286)
   return {
     diskon: diskon && !k.persetujuanDiskonId, ongkir: ongkir && !k.persetujuanOngkirId, tingkat: tingkat && !k.persetujuanTingkatId,
-    tempo: tempo && tempo !== "TEMPO_PERLU_PELANGGAN" && k.persetujuanTempoId ? null : tempo, hargaManual,
+    tempo: tempo && tempo !== "TEMPO_PERLU_PELANGGAN" && k.persetujuanTempoId ? null : tempo,
   };
 }
 
@@ -180,7 +180,7 @@ export function muatanNota(k: Keranjang, h: Hitungan, opsi: { mintaCetak: boolea
     persetujuan_tingkat_id: k.persetujuanTingkatId,
     baris: k.baris.map((b) => ({
       barang_id: b.barangId, satuan_jual_id: b.satuanJualId, qty: b.qty,
-      harga_manual: b.hargaManual ? { harga: b.hargaManual.harga, persetujuan_id: b.hargaManual.persetujuanId } : null,
+      harga_manual: b.hargaManual ? { harga: b.hargaManual.harga } : null,
     })),
     diskon_nota: k.diskon > 0 ? { jumlah: k.diskon, persetujuan_id: k.persetujuanDiskonId } : null,
     ongkir: k.ongkir,
@@ -248,7 +248,6 @@ export function fiturTerpasang(k: Keranjang): string[] {
   if (k.diskon > 0) nama.push("diskon nota");
   if (k.ongkir > 0) nama.push("ongkos kirim");
   if (k.jenisNota === "faktur_pajak") nama.push("faktur pajak");
-  if (k.baris.some((b) => b.hargaManual)) nama.push("harga manual");
   return nama;
 }
 
@@ -329,7 +328,7 @@ export const sidikNotaKertas = (k: Keranjang, h: Hitungan, kertas: IsianKertas):
 ]);
 
 /**
- * [rev 3.13 review] The cart's own approvals (discount, delivery fee, tier, tempo, manual prices) with their names; `id` picks
+ * [rev 3.13 review] The cart's own approvals (discount, delivery fee, tier, tempo) with their names; `id` picks
  * one approval, null every one. They are bound to a total, so a paper nota whose total rose has to ask them again.
  */
 export function namaPersetujuanKeranjang(k: Keranjang, id: string | null): string[] {
@@ -339,7 +338,6 @@ export function namaPersetujuanKeranjang(k: Keranjang, id: string | null): strin
   if (cocok(k.persetujuanOngkirId)) nama.push("ongkos kirim");
   if (cocok(k.persetujuanTingkatId)) nama.push("tingkat harga");
   if (cocok(k.persetujuanTempoId)) nama.push("tempo");
-  if (k.baris.some((b) => cocok(b.hargaManual?.persetujuanId))) nama.push("harga manual");
   return nama;
 }
 
@@ -373,7 +371,6 @@ export function tanpaPersetujuan(k: Keranjang, id: string | null): Keranjang {
     persetujuanOngkirId: cocok(k.persetujuanOngkirId) ? null : k.persetujuanOngkirId,
     persetujuanTingkatId: cocok(k.persetujuanTingkatId) ? null : k.persetujuanTingkatId,
     persetujuanTempoId: cocok(k.persetujuanTempoId) ? null : k.persetujuanTempoId,
-    baris: k.baris.map((b) => (b.hargaManual && cocok(b.hargaManual.persetujuanId) ? { ...b, hargaManual: { ...b.hargaManual, persetujuanId: null } } : b)),
   };
 }
 
@@ -398,13 +395,13 @@ export function dariMuatan(m: Record<string, unknown>, kunci: string, toko: stri
 
 /**
  * [rev 3.7] A Koreksi starts from the old nota: its item lines (the units, quantities and a manual price,
- * which needs a new approval), customer tier, discount and delivery fee; prices are re-read from the copy.
+ * which needs no approval since rev 3.16), customer tier, discount and delivery fee; prices are re-read from the copy.
  */
 export function keranjangDariNota(n: NotaLengkap, kunci: string): Keranjang {
   const k = keranjangKosong(kunci);
   k.baris = n.baris.filter((b) => b.jenis_baris === "barang" && b.barang_id && b.satuan_jual_id).map((b) => ({
     barangId: b.barang_id!, satuanJualId: b.satuan_jual_id!, tokoId: n.toko_id, qty: qtyPendek(b.qty),
-    hargaManual: b.sumber_harga === "manual" ? { harga: b.harga_satuan, persetujuanId: null } : null,
+    hargaManual: b.sumber_harga === "manual" ? { harga: b.harga_satuan } : null,
   }));
   k.jenisNota = n.jenis_nota;
   k.tingkat = (n.tingkat_harga as TingkatHarga | null) ?? null;

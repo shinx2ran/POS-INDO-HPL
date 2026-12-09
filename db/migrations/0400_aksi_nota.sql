@@ -15,9 +15,10 @@
 -- nota total for every kind of a nota (4.5 "The senior limit"; for ongkir, which that list does not name,
 -- the total too). [rev 3.6] Each use is also bound to the entry: the request's nota_id must be the nota being
 -- replaced (NULL for a new sale), and the approved figure of rincian limits the option (_pakai_persetujuan).
--- [Builder decision] A line with an approved manual price records sumber_harga 'manual',
--- harga_persetujuan_id and tingkat_dipakai NULL; no tier price is looked up for it, and the cheaper-tier
--- check (step 9) does not apply to it.
+-- [Builder decision] A line with a manual price records sumber_harga 'manual', harga_persetujuan_id (the
+-- approval it carries, NULL without one) and tingkat_dipakai NULL; no tier price is looked up for it, and
+-- the cheaper-tier check (step 9) does not apply to it. [rev 3.16] The approval is no longer required
+-- (decision 286); one that is still sent is used as before.
 
 CREATE OR REPLACE FUNCTION _baca_muatan_nota(m jsonb, p_opsi jsonb DEFAULT '{}') RETURNS jsonb
 LANGUAGE plpgsql AS $$
@@ -203,11 +204,15 @@ BEGIN
     IF v_qd <> round(v_qd, 3) OR v_qd > 99999999999.999 THEN PERFORM _tolak('QTY_TIDAK_VALID', jsonb_build_object('baris', i)); END IF;
     v_setuju_harga := NULL;
     IF jsonb_typeof(v_bn -> 'harga_manual') = 'object' THEN
+      -- [rev 3.16] A manual price no longer needs an approval (decision 286): HARGA_MANUAL_PERLU_PERSETUJUAN
+      -- is no longer raised. A line that still carries an approval id (an older device, a held cart) is
+      -- checked and used as before.
       v_setuju_harga := (v_bn -> 'harga_manual' ->> 'persetujuan_id')::uuid;
-      IF v_setuju_harga IS NULL THEN PERFORM _tolak('HARGA_MANUAL_PERLU_PERSETUJUAN', jsonb_build_object('baris', i)); END IF;
       v_harga := (v_bn -> 'harga_manual' ->> 'harga')::bigint;
       v_sumber := 'manual'; v_tingkat_dipakai := NULL;
-      v_pakai := v_pakai || jsonb_build_array(jsonb_build_object('id', v_setuju_harga, 'jenis', 'harga_manual'));
+      IF v_setuju_harga IS NOT NULL THEN
+        v_pakai := v_pakai || jsonb_build_array(jsonb_build_object('id', v_setuju_harga, 'jenis', 'harga_manual'));
+      END IF;
     ELSE
       v_hb := _harga_berlaku(v_sj.id, v_tingkat, v_waktu_harga);
       v_harga := (v_hb ->> 'harga')::bigint;

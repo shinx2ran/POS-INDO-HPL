@@ -552,7 +552,7 @@ describe("the paper mode of the till", () => {
     expect(screen.getByTestId("harga-tanggal-kertas").textContent).toBe("harga tanggal 03-12-2026");
     expect(screen.getByTestId("kembalian").textContent).toBe("Rp 46.000");
     expect(screen.queryByTestId("kertas-disetujui")).toBeNull();   // the approval was asked at 120,000
-    expect(screen.queryByRole("button", { name: "Harga manual: perlu persetujuan" })).toBeNull();
+    expect(screen.queryByTestId("harga-manual")).toBeNull();   // the paper date's prices are not a manual price
     await simpanKertas(u);
     const d = await screen.findByRole("dialog", { name: "Persetujuan" });
     expect(d.textContent).toContain("total Rp 104.000");
@@ -689,7 +689,7 @@ describe("the paper mode of the till", () => {
     await waitFor(() => expect(total()).toBe(208_000 + 185_000));       // 4 x 52,000 + 185,000
     expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(2);
     // a manual price on a line is its own; a new line of the unit (the manual line does not take it) is at the paper date's price
-    await u.click(within(screen.getAllByTestId("baris-keranjang")[0]!).getByTitle("Harga manual (perlu persetujuan)"));
+    await u.click(within(screen.getAllByTestId("baris-keranjang")[0]!).getByTitle("Harga manual"));
     expect(prompt).toHaveBeenCalled();
     await waitFor(() => expect(total()).toBe(4 * 45_000 + 185_000));
     await lem(u);

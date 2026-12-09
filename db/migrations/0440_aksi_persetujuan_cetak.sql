@@ -330,6 +330,7 @@ DECLARE
 BEGIN
   v_peran := _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
+  -- [rev 3.16] harga_manual is no longer required by any save (decision 286); asking for one stays possible
   v_jenis := _m_pilihan(m, 'jenis_aksi', true, 'jenis_aksi', ARRAY['koreksi', 'batalkan', 'harga_manual', 'diskon', 'ongkir',
     'tingkat_murah', 'tempo_lewat', 'kas_keluar', 'nota_kertas', 'penyesuaian_stok', 'koreksi_pembelian', 'batalkan_pembelian',
     'batalkan_pembagian_ongkir', 'batalkan_pembayaran_supplier', 'pembelian', 'pembagian_ongkir', 'bayar_supplier', 'pajak_surut']);

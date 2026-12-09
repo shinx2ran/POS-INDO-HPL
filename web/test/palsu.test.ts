@@ -176,6 +176,25 @@ describe("AdapterPalsu: approvals as the database", () => {
     expect((await a.aksiSekali("simpan_nota", CV, k1, muatanTunai(s, "1", 150_000, { diskon_nota: { jumlah: 35_000, persetujuan_id: d } }))).ok).toBe(true);
   });
 
+  it("[rev 3.16] a manual price needs no approval (decision 286); the other limits still apply; a cheaper tier is not judged on it", async () => {
+    const a = await palsuMasuk();
+    await buka(a);
+    const s = await satuanDari(a, CV, "HPL-0001");
+    const manual = (harga: number) => ({ baris: [{ barang_id: s.barangId, satuan_jual_id: s.satuanJualId, qty: "2", harga_manual: { harga } }] });
+    const j = await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "2", 300_000, manual(150_000)));
+    expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+    const n = (j.data as { nota: { total: number; baris: Record<string, unknown>[] } }).nota;
+    expect(n.total).toBe(300_000);
+    expect(n.baris[0]).toMatchObject({ harga_satuan: 150_000, sumber_harga: "manual", tingkat_dipakai: null });
+    // a discount above the free limit on that subtotal still needs its approval
+    expect(await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "2", 200_000, { ...manual(150_000), diskon_nota: { jumlah: 100_000, persetujuan_id: null } })))
+      .toMatchObject({ ok: false, kode: "DISKON_PERLU_PERSETUJUAN" });
+    // a total of Rp 0 is still refused
+    expect(await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "2", 0, manual(0)))).toMatchObject({ ok: false });
+    // a cheaper tier than the customer's own is not judged on a manual line (as the database, step 9)
+    expect((await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "2", 300_000, { ...manual(150_000), tingkat_harga: "tukang" }))).ok).toBe(true);
+  });
+
   it("the senior limit and the senior's own approvals: above the limit, own kas keluar above the free limit, own from the phone", async () => {
     const a = await palsuMasuk();
     const besar = await minta(a, "kas_keluar", { jumlah: 3_000_001 });

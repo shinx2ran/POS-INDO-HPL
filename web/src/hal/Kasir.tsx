@@ -66,7 +66,6 @@ const PESAN_QTY: Record<string, string> = {
 type Dialog =
   /** `tokoId`: a two-store cart's tempo approval is asked in that store (an approval belongs to its own store) */
   | { jenis: "diskon" | "ongkir" | "tingkat_murah" | "tempo_lewat"; rincian: Record<string, unknown>; ket: string; tokoId?: string }
-  | { jenis: "harga_manual"; baris: number; rincian: Record<string, unknown>; ket: string }
   | { jenis: "nota_kertas"; rincian: Record<string, unknown>; ket: string; sidik: string }
   | { jenis: "koreksi"; rincian: Record<string, unknown>; ket: string; sidik: string; kembali: number };
 
@@ -136,7 +135,6 @@ const gantiPelanggan = (x: Keranjang, p: PelangganToko | null): Keranjang => ({
   ...x, pelanggan: p, tingkat: null, persetujuanTingkatId: null, persetujuanTempoId: null, jenisNota: p?.jenisNotaBiasa ?? "eceran",
   persetujuanDiskonId: null, persetujuanOngkirId: null,
   bayarToko: Object.fromEntries(Object.entries(x.bayarToko).map(([t, b]) => [t, { ...b, persetujuanTempoId: null, persetujuanDiskonId: null, persetujuanOngkirId: null }])),
-  baris: x.baris.map((b) => (b.hargaManual?.persetujuanId ? { ...b, hargaManual: { ...b.hargaManual, persetujuanId: null } } : b)),
 });
 
 export function Kasir() {
@@ -867,15 +865,11 @@ export function Kasir() {
       const t = d.tokoId;
       ubahK((x) => ({ ...x, bayarToko: { ...x.bayarToko, [t]: { ...(x.bayarToko[t] ?? BAYAR_AWAL), persetujuanTempoId: id } } }));
     } else if (d.jenis === "tempo_lewat") ubahK((x) => ({ ...x, persetujuanTempoId: id }));
-    else if (d.jenis === "harga_manual") {
-      const no = d.baris;
-      ubahK((x) => ({ ...x, baris: x.baris.map((b, i) => (i === no && b.hargaManual ? { ...b, hargaManual: { ...b.hargaManual, persetujuanId: id } } : b)) }));
-    }
     setDialog(null);
     cariRef.current?.fokus();
   };
 
-  const masihPerlu = perlu && (perlu.diskon || perlu.ongkir || perlu.tingkat || (perlu.tempo && perlu.tempo !== "TEMPO_PERLU_PELANGGAN") || perlu.hargaManual.length > 0);
+  const masihPerlu = perlu && (perlu.diskon || perlu.ongkir || perlu.tingkat || (perlu.tempo && perlu.tempo !== "TEMPO_PERLU_PELANGGAN"));
   const metodeTampil: Metode[] = !koreksi || arah === "tambah" ? ["tunai", "transfer", "tempo"] : arah === "kembali" ? ["tunai", "transfer"] : [];
   const bisaSimpan = !!k.baris.length && !sibuk && !putus && (kertasTakPasti || (!masihPerlu && perlu?.tempo !== "TEMPO_PERLU_PELANGGAN"));
   // [rev 3.13] while a paper nota is being sent or its outcome is unknown, its number, date and the mode itself are locked
@@ -989,9 +983,8 @@ export function Kasir() {
                       {g ? <div className="text-xs text-red-600">{PESAN_QTY[g] ?? PESAN_KODE[g] ?? g}</div> : null}
                       {berubah.has(i) ? <div className="text-xs text-amber-700">harga berubah</div> : null}
                       {kertas && hargaTetap?.[b.satuanJualId] !== undefined && !b.hargaManual ? <div className="text-xs text-amber-800" data-testid="harga-tanggal-kertas">harga tanggal {tanggalTampil(kertas.tanggal)}</div> : null}
-                      {b.hargaManual && !b.hargaManual.persetujuanId && !cartDuaToko ? (
-                        <button type="button" className="text-xs text-blue-700 underline" onClick={() => mintaSetuju({ jenis: "harga_manual", baris: i, rincian: { total_tampil: h.total, baris: i + 1, barang_id: b.barangId, satuan_jual_id: b.satuanJualId, harga: b.hargaManual!.harga }, ket: `Harga manual ${rupiah(b.hargaManual!.harga)}` }, h, null)}>Harga manual: perlu persetujuan</button>
-                      ) : null}
+                      {/* [rev 3.16] a manual price needs no approval (decision 286); the line stays marked */}
+                      {b.hargaManual ? <div className="text-xs text-blue-700" data-testid="harga-manual">harga manual</div> : null}
                     </td>
                     <td>
                       <input aria-label={`Qty baris ${i + 1}`} className={`w-16 rounded border px-1 text-right ${g ? "border-red-500" : "border-slate-300"}`}
@@ -1010,10 +1003,10 @@ export function Kasir() {
                       </select>
                     </td>
                     <td className="text-right">
-                      <button type="button" title={cartDuaToko ? CATATAN_DUA_TOKO : "Harga manual (perlu persetujuan)"} disabled={cartDuaToko} className="hover:underline" onClick={() => {
-                        const t = window.prompt("Harga manual per satuan (perlu persetujuan)", String(hg.harga));
+                      <button type="button" title="Harga manual" className="hover:underline" onClick={() => {
+                        const t = window.prompt("Harga manual per satuan", String(hg.harga));
                         const n = t === null ? null : Number(t.replace(/\./g, ""));
-                        if (n !== null && Number.isSafeInteger(n) && n >= 0) ubahK((x) => ({ ...x, baris: x.baris.map((y, j) => (j === i ? { ...y, hargaManual: { harga: n, persetujuanId: null } } : y)) }));
+                        if (n !== null && Number.isSafeInteger(n) && n >= 0) ubahK((x) => ({ ...x, baris: x.baris.map((y, j) => (j === i ? { ...y, hargaManual: { harga: n } } : y)) }));
                       }}>{angka(hg.harga)}</button>
                       {hg.standar ? <span className="ml-1 text-xs text-slate-500">std</span> : null}
                     </td>
