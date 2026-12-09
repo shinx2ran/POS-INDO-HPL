@@ -21,7 +21,7 @@ describe("pasang_awal", () => {
   it("made the owner, both stores with the 2.3.1 defaults, pemilik memberships and one audit row per store", async () => {
     const cv = await toko(CV);
     expect(cv).toMatchObject({ kode: "CV", awalan_nota: "CV", modal_awal_default: "300000", batas_diskon_bebas_persen: 10,
-      batas_ongkir_bebas: "500000", ongkir_cepat: "30000", stok_minus: "peringatan", salinan_cetak: 2, kunci_layar_menit: 5,
+      batas_ongkir_bebas: "500000", ongkir_cepat: "30000", stok_minus: "peringatan", salinan_cetak: 1, kunci_layar_menit: 5,
       bayar_campur_boleh: false, transfer_aktif: true, tempo_aktif: true, laporan_pemilik_saja: false, aktif: true });
     expect((await toko(TOKO2)).laporan_pemilik_saja).toBe(true);
     expect(await hitungBaris(k, "keanggotaan_toko", "pengguna_uid = $1 AND peran = 'pemilik'", [PEMILIK])).toBe(2);

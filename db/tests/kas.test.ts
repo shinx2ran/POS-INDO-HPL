@@ -108,7 +108,7 @@ describe("terima_pembayaran_tempo (with kwitansi)", () => {
     const u = await k.query("SELECT jenis, tempat, jumlah::int, sesi_kas_id FROM mutasi_uang WHERE pembayaran_id = $1", [j.data.pembayaran.id]);
     expect(u.rows).toEqual([{ jenis: "pelunasan_tempo", tempat: "laci", jumlah: 160000, sesi_kas_id: SESI }]);
     const a = await k.query("SELECT jenis_dokumen, pembayaran_id, salinan FROM antrian_cetak WHERE id = $1", [j.data.antrian_cetak_id]);
-    expect(a.rows[0]).toEqual({ jenis_dokumen: "kwitansi", pembayaran_id: j.data.pembayaran.id, salinan: 2 });
+    expect(a.rows[0]).toEqual({ jenis_dokumen: "kwitansi", pembayaran_id: j.data.pembayaran.id, salinan: 1 });
     const r = await k.query("SELECT _kwitansi_json($1) AS j", [j.data.pembayaran.id]);
     expect(r.rows[0].j).toEqual(j.data.kwitansi);
   });
@@ -202,11 +202,11 @@ describe("tutup_sesi_kas", () => {
 
 describe("minta_cetak and tandai_cetak", () => {
   it("a reprint of a nota, a kwitansi and a ringkasan; DOKUMEN_TIDAK_DITEMUKAN for anything else", async () => {
-    const j = await aksiOk(k, KASIR, CV, "minta_cetak", { versi: 1, jenis_dokumen: "nota", nota_id: NOTA_TEMPO, salinan: 1, perangkat: "PC Uji" }, o1);
-    expect(j.data.antrian_cetak).toMatchObject({ jenis_dokumen: "nota", nota_id: NOTA_TEMPO, cetak_ulang: true, salinan: 1, status: "menunggu",
+    const j = await aksiOk(k, KASIR, CV, "minta_cetak", { versi: 1, jenis_dokumen: "nota", nota_id: NOTA_TEMPO, salinan: 2, perangkat: "PC Uji" }, o1);
+    expect(j.data.antrian_cetak).toMatchObject({ jenis_dokumen: "nota", nota_id: NOTA_TEMPO, cetak_ulang: true, salinan: 2, status: "menunggu",
       diminta_oleh: KASIR, diminta_pada: W1 });
     const r = await aksiOk(k, KASIR, CV, "minta_cetak", { versi: 1, jenis_dokumen: "ringkasan_kas", sesi_kas_id: SESI }, o1);
-    expect(r.data.antrian_cetak.salinan).toBe(2);
+    expect(r.data.antrian_cetak.salinan).toBe(1); // the store default, one copy [rev 3.18]
     const d = await aksiOk(k, KASIR, CV, "minta_cetak", { versi: 1, jenis_dokumen: "daftar_harga" }, o1);
     expect(d.data.antrian_cetak.cetak_ulang).toBe(false);
     const p = (await k.query("SELECT id FROM pembayaran WHERE jenis = 'pelunasan' LIMIT 1")).rows[0].id;

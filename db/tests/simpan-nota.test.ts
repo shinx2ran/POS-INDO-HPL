@@ -542,10 +542,10 @@ describe("simpan_nota: the print list", () => {
     const j = await simpanNota(k, KASIR, CV, { baris: [trip("1")], minta_cetak: true, perangkat: "HP Uji" }, o1);
     expect(j.ok).toBe(true);
     const a = await k.query("SELECT * FROM antrian_cetak WHERE id = $1", [j.data.antrian_cetak_id]);
-    expect(a.rows[0]).toMatchObject({ jenis_dokumen: "nota", nota_id: j.data.nota.id, salinan: 2, cetak_ulang: false, status: "menunggu",
+    expect(a.rows[0]).toMatchObject({ jenis_dokumen: "nota", nota_id: j.data.nota.id, salinan: 1, cetak_ulang: false, status: "menunggu",
       perangkat: "HP Uji", diminta_oleh: KASIR });
-    const b = await simpanNota(k, KASIR, CV, { baris: [trip("1")], minta_cetak: true, salinan: 1 }, o1);
-    expect((await k.query("SELECT salinan FROM antrian_cetak WHERE id = $1", [b.data.antrian_cetak_id])).rows[0].salinan).toBe(1);
+    const b = await simpanNota(k, KASIR, CV, { baris: [trip("1")], minta_cetak: true, salinan: 2 }, o1);
+    expect((await k.query("SELECT salinan FROM antrian_cetak WHERE id = $1", [b.data.antrian_cetak_id])).rows[0].salinan).toBe(2);
   });
 });
 
