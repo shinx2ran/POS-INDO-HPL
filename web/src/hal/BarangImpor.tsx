@@ -46,6 +46,10 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
   const [jalan, setJalan] = useState(false);
   const [mulai, setMulai] = useState(false);
   const [centang, setCentang] = useState(false);
+  /** ticked: the owner knows the price changes of the stores that could not be checked are not shown */
+  const [paham, setPaham] = useState(false);
+  /** the number of the latest file picked: the result of an earlier, slower check is thrown away */
+  const pilihKe = useRef(0);
   const berjalan = useRef(false);
 
   const atur = (i: number, s: Status) => {
@@ -61,24 +65,36 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
   };
 
   const pilih = async (f: File | undefined) => {
+    const nomor = ++pilihKe.current;
+    const terbaru = () => nomor === pilihKe.current;
     setPesan(null);
     setRencana(null);
     setCentang(false);
+    setPaham(false);
     lepaskan();
-    if (!f) return;
-    if (f.size > BATAS_BERKAS_BYTE) return setPesan("Berkas lebih dari 10 MB: pakai templat barang yang asli");
+    if (!f) return setMemeriksa(false);
+    if (f.size > BATAS_BERKAS_BYTE) { setMemeriksa(false); return setPesan("Berkas lebih dari 10 MB: pakai templat barang yang asli"); }
     setMemeriksa(true);
     try {
       const lembar = await bacaXlsx(await f.arrayBuffer(), [LEMBAR_BARANG, LEMBAR_HARGA], [LEMBAR_DAFTAR]);
+      if (!terbaru()) return;
       const barang = lembar.get(LEMBAR_BARANG)!;
       const harga = lembar.get(LEMBAR_HARGA)!;
       const salah = periksaJudul(barang, JUDUL_BARANG, LEMBAR_BARANG) ?? periksaJudul(harga, JUDUL_HARGA, LEMBAR_HARGA);
       if (salah) return setPesan(salah);
-      // what the device knows of each store's catalogue: a copy it holds is brought up to date first (best effort), one it does not hold is unknown
-      const anggota = (saya?.keanggotaan ?? []).filter((k) => k.toko.aktif);
-      await Promise.all(anggota.filter((k) => katalog.adaSalinan(k.toko.id)).map((k) => katalog.segarkan(k.toko.id).catch(() => undefined)));
+      // what the device knows of the catalogue of each store the user owns: its copy is loaded or brought up to date just now; a store
+      // whose copy could not be loaded or refreshed is unknown (null), never compared against a copy that may be old
+      const anggota = (saya?.keanggotaan ?? []).filter((k) => k.toko.aktif && k.peran === "pemilik");
       const dikenal: Record<string, KatalogDikenal[string]> = {};
-      for (const k of anggota) dikenal[k.toko.kode] = katalog.adaSalinan(k.toko.id) ? katalog.semuaBaris(k.toko.id) : null;
+      await Promise.all(anggota.map(async (k) => {
+        try {
+          await katalog.pastikan(k.toko.id);
+          dikenal[k.toko.kode] = katalog.adaSalinan(k.toko.id) ? katalog.semuaBaris(k.toko.id) : null;
+        } catch {
+          dikenal[k.toko.kode] = null;
+        }
+      }));
+      if (!terbaru()) return;
       const hasil = cekBarang(barang, harga, pemilik, lembar.get(LEMBAR_DAFTAR) ?? null, dikenal);
       const banding = bandingkanHarga(hasil.grup, dikenal);
       const bagian = bagiBagian(hasil.grup, pengaturanImporBarang.batasByte);
@@ -87,9 +103,9 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
       setStatusState(awal);
       setRencana({ nama: f.name, batch: `${f.name.slice(0, 60)} ${tanggalWib(new Date())}`, hasil, bagian, banding });
     } catch (e) {
-      setPesan(e instanceof GalatXlsx ? e.message : "Berkas tidak bisa dibaca");
+      if (terbaru()) setPesan(e instanceof GalatXlsx ? e.message : "Berkas tidak bisa dibaca");
     } finally {
-      setMemeriksa(false);
+      if (terbaru()) setMemeriksa(false);
     }
   };
 
@@ -162,6 +178,8 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
   const h = rencana?.hasil;
   const banding = rencana?.banding;
   const nUbah = banding?.perubahan.length ?? 0;
+  /** the stores of the file whose price changes could not be checked on this device */
+  const takDiperiksa = Object.entries(banding?.perToko ?? {}).filter(([, t]) => !t.tersedia).map(([kode]) => namaToko[kode] ?? kode);
   const belumCocok = ok.flatMap((x) => x.laporan.supplier_belum_cocok);
   const catatan = ok.flatMap((x) => x.laporan.peringatan);
 
@@ -172,7 +190,7 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
         Pilih templat barang versi 5 yang sudah diisi. Berkas diperiksa dulu di sini dan belum ada yang disimpan. Baris yang bermasalah dilewati, sisanya dimuat
         per bagian. Berkas yang sama aman dikirim ulang. Berkas lama akan mengembalikan harga lama. Harga modal dimuat bersama stok awal, bukan di sini.
       </p>
-      <input aria-label="Berkas templat barang" type="file" accept=".xlsx" disabled={jalan || beku >= 0} onChange={(e) => void pilih(e.target.files?.[0])} />
+      <input aria-label="Berkas templat barang" type="file" accept=".xlsx" disabled={jalan || memeriksa || beku >= 0} onChange={(e) => void pilih(e.target.files?.[0])} />
       {memeriksa ? <p className="text-sm text-slate-500">Memeriksa berkas…</p> : null}
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
 
@@ -217,6 +235,12 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
                   ))}
                 </tbody>
               </table>
+              {takDiperiksa.length > 0 ? (
+                <label className="flex items-center gap-2 text-sm font-semibold">
+                  <input type="checkbox" checked={paham} onChange={(e) => setPaham(e.target.checked)} />
+                  Saya paham perubahan harga untuk {takDiperiksa.join(", ")} tidak diperiksa
+                </label>
+              ) : null}
               {nUbah > 0 ? (
                 <div className="rounded border border-amber-300 bg-amber-50 p-2">
                   <p className="mb-1 text-sm font-semibold">Harga yang akan berubah ({nUbah})</p>
@@ -311,7 +335,7 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
             </PesanInfo>
           ) : null}
           <div className="flex gap-2">
-            <Tombol disabled={jalan || selesai || niat.sibuk || (nUbah > 0 && !centang)} onClick={() => void muat()}>{mulai ? "Lanjutkan" : "Muat"}</Tombol>
+            <Tombol disabled={jalan || selesai || niat.sibuk || (nUbah > 0 && !centang) || (takDiperiksa.length > 0 && !paham)} onClick={() => void muat()}>{mulai ? "Lanjutkan" : "Muat"}</Tombol>
           </div>
         </div>
       ) : h ? <PesanInfo warna="kuning">Tidak ada baris yang bisa dimuat dari berkas ini.</PesanInfo> : null}

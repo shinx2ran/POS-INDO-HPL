@@ -326,7 +326,10 @@ describe("the parts", () => {
 
 describe("the check: formula errors and dates are refused with a clear reason", () => {
   const ganti = (b: Isi[], i: number, v: unknown): Isi[] => b.map((x, k) => (k === i ? (v as Isi) : x));
-  const GALAT = ["#N/A", "#REF!", "#VALUE!", "#DIV/0!", "#NAME?", "#NULL!", "#NUM!"];
+  const GALAT = [
+    "#N/A", "#REF!", "#VALUE!", "#DIV/0!", "#NAME?", "#NULL!", "#NUM!",
+    "#SPILL!", "#CALC!", "#GETTING_DATA", "#FIELD!", "#BLOCKED!", "#CONNECT!", "#UNKNOWN!", "#BUSY!",   // the newer Excel errors
+  ];
   const kolomBarang: [number, string][] = [[0, "A"], [1, "B"], [3, "D"], [4, "E"], [5, "F"]];
 
   it.each(GALAT)("text %s in the code, name, category, store or base unit of a Barang row is refused on that column", (lit) => {
@@ -471,6 +474,15 @@ describe("the file against the catalogue (bandingkanHarga)", () => {
     expect(lama.perubahan.map((p) => [p.lama, p.baru])).toEqual([[150000, 100000]]);
     const nol = bandingkanHarga(grupDari([barang("ZZ-A")], [satuan("ZZ-A", "lembar", { standar: 0 })]), k);
     expect(nol.perubahan.map((p) => [p.lama, p.baru])).toEqual([[150000, 0]]);
+  });
+
+  it("reads the catalogue's unit name with the same trim as the file's cells (spaces, tabs, line breaks, U+00A0), not JavaScript's", () => {
+    const g = grupDari([barang("ZZ-A")], [satuan("ZZ-A", "lembar", { standar: 90000 }), satuan("ZZ-A", "dus", { isi: 12, standar: 1000 })]);
+    // "dus" + NBSP is "dus" to the database; "lembar" + EM SPACE is NOT "lembar" to it (JavaScript's trim() would call it so)
+    const k: KatalogDikenal = { CV: [rk("ZZ-A", "lembar\u2003"), rk("ZZ-A", "\u00a0Dus\t", { isi: "12", hargaStandar: 1000 })] };
+    const x = bandingkanHarga(g, k);
+    expect(x.perToko.CV).toMatchObject({ satuanBaru: 1, hargaBaru: 1, hargaSama: 1, hargaBerubah: 0 });
+    expect(x.perubahan).toEqual([]);
   });
 
   it("is quiet for a file with no change, and knows nothing about a store without a catalogue", () => {

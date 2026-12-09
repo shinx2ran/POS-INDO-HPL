@@ -100,7 +100,10 @@ const adalahContoh = (kode: string | null, nama: string | null, catatan: string 
 // ---------------------------------------------------------------- cells that are not plain values
 
 /** What Excel shows for a formula that failed. A file can also cache one as plain text. */
-const GALAT_EXCEL = new Set(["#N/A", "#REF!", "#VALUE!", "#DIV/0!", "#NAME?", "#NULL!", "#NUM!"]);
+const GALAT_EXCEL = new Set([
+  "#N/A", "#REF!", "#VALUE!", "#DIV/0!", "#NAME?", "#NULL!", "#NUM!",
+  "#SPILL!", "#CALC!", "#GETTING_DATA", "#FIELD!", "#BLOCKED!", "#CONNECT!", "#UNKNOWN!", "#BUSY!",
+]);
 
 /** Why a cell is refused when it is a formula error or a date (marked by bacaXlsx), or text that is an Excel error; null when it is neither. */
 function sebabSel(v: SelBaca | undefined, harga: boolean): string | null {
@@ -486,7 +489,7 @@ export function bandingkanHarga(grup: readonly GrupItem[], katalog: KatalogDiken
     for (const x of rows) {
       const kk = x.kode.toLowerCase();
       if (!perKode.has(kk)) perKode.set(kk, new Map());
-      perKode.get(kk)!.set(x.satuan.trim().toLowerCase(), x);
+      perKode.get(kk)!.set(teksSatuan(x.satuan), x);
     }
     indeks.set(tk, perKode);
   }
