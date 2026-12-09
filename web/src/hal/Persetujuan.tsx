@@ -4,9 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import type { Jawaban } from "@pos/kontrak";
 import type { Persetujuan as P } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
+import { saring } from "../data/saring.ts";
 import { rupiah, tanggalTampil, waktuTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
 import { FormPin, JUDUL_JENIS } from "../komponen/Persetujuan.tsx";
+import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
@@ -32,6 +34,14 @@ function RincianPembelian({ p }: { p: P }) {
   );
 }
 
+/** The document number a request names in its rincian (the same fields RincianPembelian shows). */
+function nomorRincian(p: P): string | null {
+  const r = (p.rincian ?? {}) as Record<string, unknown>;
+  const pg = (r.pengganti ?? null) as Record<string, unknown> | null;
+  const n = r.nomor_kertas ?? r.nomor_nota ?? r.nomor_tagihan ?? r.nomor ?? pg?.nomor_nota ?? null;
+  return typeof n === "string" ? n : null;
+}
+
 export function HalPersetujuan() {
   const { adapter, tokoAktif, saya, tandaiKoneksi } = useApp();
   const baca = useBaca();
@@ -41,6 +51,7 @@ export function HalPersetujuan() {
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [pin, setPin] = useState<string | null>(null);
   const [catatan, setCatatan] = useState("");
+  const [cari, setCari] = useState("");
 
   const pemilik = tokoAktif?.peran === "pemilik";
   const muat = useCallback(async () => {
@@ -78,14 +89,17 @@ export function HalPersetujuan() {
 
   if (!toko) return null;
   const bolehPutus = PERAN_PENYETUJU.has(tokoAktif?.peran ?? "");
+  const tampil = saring(daftar ?? [], cari, (p) => [JUDUL_JENIS[p.jenisAksi] ?? p.jenisAksi, p.notaNomor, nomorRincian(p), p.nilaiBanding, p.alasan, p.dimintaOlehNama, waktuTampil(p.dibuatPada)]);
   return (
     <div className="max-w-5xl">
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Persetujuan</Judul>
       {pesan ? <PesanInfo>{pesan}</PesanInfo> : null}
       <PesanTolak jawaban={tolak} />
+      {daftar?.length ? <SaringDaftar nilai={cari} ubah={setCari} placeholder="Cari jenis, nomor, jumlah, alasan, peminta" hasil={{ tampil: tampil.length, total: daftar.length }} /> : null}
       {daftar?.length === 0 ? <p className="text-slate-400">Tidak ada permintaan</p> : null}
+      {!!daftar?.length && !tampil.length ? <TidakCocok onHapus={() => setCari("")} /> : null}
       <ul className="flex flex-col gap-2" aria-label="Permintaan persetujuan">
-        {daftar?.map((p) => (
+        {tampil.map((p) => (
           <li key={p.id} className="rounded bg-white p-3">
             <div className="flex justify-between">
               <b>{JUDUL_JENIS[p.jenisAksi] ?? p.jenisAksi}{p.notaNomor ? ` · ${p.notaNomor}` : ""}</b>

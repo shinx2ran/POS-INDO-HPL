@@ -5,9 +5,11 @@ import { useCallback, useEffect, useState } from "react";
 import { kwitansiUntukCetak, notaUntukCetak } from "../data/cetak.ts";
 import type { AntrianCetak as A } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
+import { saring } from "../data/saring.ts";
 import { waktuTampil } from "../data/waktu.ts";
 import { fontMerekSiap, Kertas, KertasKwitansi } from "../komponen/Kertas.tsx";
 import { useBaca, useKirim } from "../komponen/kirim.ts";
+import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
@@ -20,6 +22,7 @@ export function AntrianCetak() {
   const [cetak, setCetak] = useState<A | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  const [cari, setCari] = useState("");
 
   const muat = useCallback(async () => {
     if (!toko) return;
@@ -46,15 +49,18 @@ export function AntrianCetak() {
   const merekDari = (a: A) => a.nota?.toko.merek ?? a.kwitansi?.toko.merek ?? null;
   const isi = (a: A) => a.nota ? Array.from({ length: a.salinan }, (_, i) => <Kertas key={i} c={notaUntukCetak(a.nota!)} />)
     : a.kwitansi ? <KertasKwitansi c={kwitansiUntukCetak(a.kwitansi)} /> : <p>Ringkasan kas: buka Kas harian untuk cetak.</p>;
+  const tampil = saring(daftar ?? [], cari, (a) => [a.jenisDokumen, a.nota?.nomor ?? a.kwitansi?.nomor, a.cetakUlang ? "cetak ulang" : null, a.perangkat, waktuTampil(a.dimintaPada), `${a.salinan} salinan`]);
   return (
     <div>
       <div className="jangan-cetak">
         <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Daftar cetak</Judul>
         {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
         <PesanTolak jawaban={tolak} />
+        {daftar?.length ? <SaringDaftar nilai={cari} ubah={setCari} placeholder="Cari jenis, nomor, perangkat, waktu" hasil={{ tampil: tampil.length, total: daftar.length }} /> : null}
         {daftar?.length === 0 ? <p className="text-slate-400">Daftar cetak kosong</p> : null}
+        {!!daftar?.length && !tampil.length ? <TidakCocok onHapus={() => setCari("")} /> : null}
         <ul className="flex flex-col gap-2">
-          {daftar?.map((a) => (
+          {tampil.map((a) => (
             <li key={a.id} className="flex items-center gap-2 rounded bg-white p-2">
               <div className="flex-1">
                 <b>{a.jenisDokumen}</b> {a.nota?.nomor ?? a.kwitansi?.nomor ?? ""} {a.cetakUlang ? "(cetak ulang)" : ""}

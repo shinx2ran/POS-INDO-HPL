@@ -12,10 +12,12 @@ import type { Aksi, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import type { KeadaanLaci } from "../data/jenis.ts";
+import { saring } from "../data/saring.ts";
 import { rupiah, waktuTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useAdaNiatTerbuka, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
+import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
@@ -48,6 +50,7 @@ function KasHarianToko({ toko }: { toko: string }) {
   const navigate = useNavigate();
   const niat = useNiat(toko, { simpan: "kas" });
   const [laci, setLaci] = useState<KeadaanLaci | null>(null);
+  const [cariMutasi, setCariMutasi] = useState("");
   const [pesan, setPesan0] = useState<string | null>(null);
   // a finished entry ("Laci dibuka") is a green success notice; every other message stays yellow
   const [pesanOk, setPesanOk] = useState(false);
@@ -198,6 +201,9 @@ function KasHarianToko({ toko }: { toko: string }) {
   const kartu = ringkas ? tokoJual.flatMap((t) => { const l = ringkas[t.toko.id]; return l ? [{ toko: t.toko, laci: l }] : []; }) : [];
   const duaToko = ringkas !== null && kartu.length === tokoJual.length && kartu.length > 1;
   const lainBuka = kartu.filter((x) => x.toko.id !== toko && x.laci.sesi);
+  const mutasiTampil = saring(laci?.mutasi ?? [], cariMutasi, (m) => [
+    waktuTampil(m.waktu), m.jenis === "bayar_supplier" ? "Bayar supplier" : m.jenis.replaceAll("_", " "), m.jenis, m.catatan, m.dibuatOleh, m.jumlah,
+  ]);
   return (
     <div className="max-w-5xl">
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Kas harian</Judul>
@@ -272,10 +278,12 @@ function KasHarianToko({ toko }: { toko: string }) {
             </div>
           ) : null}
           <h2 className="mt-4 font-semibold">Mutasi laci</h2>
+          <SaringDaftar nilai={cariMutasi} ubah={setCariMutasi} placeholder="Cari jenis, catatan, petugas, jumlah, waktu" hasil={{ tampil: mutasiTampil.length, total: laci!.mutasi.length }} />
+          {laci!.mutasi.length > 0 && !mutasiTampil.length ? <TidakCocok onHapus={() => setCariMutasi("")} /> : null}
           <div className="overflow-x-auto">
             <table className="tabel-daftar w-full text-sm">
               <tbody>
-                {laci!.mutasi.map((m, i) => (
+                {mutasiTampil.map((m, i) => (
                   <tr key={i} className="border-b"><td className="whitespace-nowrap">{waktuTampil(m.waktu)}</td><td>{m.jenis === "bayar_supplier" ? "Bayar supplier" : m.jenis.replaceAll("_", " ")}</td><td>{m.catatan}</td><td>{m.dibuatOleh}</td><td className="whitespace-nowrap text-right">{rupiah(m.jumlah)}</td></tr>
                 ))}
               </tbody>

@@ -15,11 +15,13 @@ import type { Aksi, DataBayarSupplier, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PembayaranSupplierBaris, SaldoSupplier, TagihanSupplier } from "../data/jenis.ts";
 import { dokTagihan, usulTarik } from "../data/pembelian.ts";
+import { bidangTanggal, saring } from "../data/saring.ts";
 import { rupiah, tanggalTampil, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, periksaNiat, statusTagihan } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
+import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
@@ -85,6 +87,7 @@ function IsiUtang() {
   const [referensi, setReferensi] = useState(pulih?.referensi ?? "");
   const [catatan, setCatatan] = useState(pulih?.catatan ?? "");
   const [kredit, setKredit] = useState<Kredit>(pulih?.kredit ?? KREDIT_KOSONG);
+  const [cari, setCari] = useState("");
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [hasil, setHasil] = useState<{ teks: string; peringatan: Jawaban["peringatan"] } | null>(null);
@@ -233,6 +236,7 @@ function IsiUtang() {
   };
 
   const sup = saldo?.find((s) => s.supplierId === pilih);
+  const tampilSaldo = saring(saldo ?? [], cari, (x) => [x.supplierNama, x.utang, x.kredit || null, x.lewat || null, x.jumlahTagihan, ...bidangTanggal(x.jatuhTempoTerdekat)]);
   return (
     <div className="flex max-w-6xl flex-col gap-3">
       <Judul>Utang supplier</Judul>
@@ -242,10 +246,11 @@ function IsiUtang() {
         <BannerBelumPasti label={(niat.tampilnya(beku) as Tampil | undefined)?.label} sebutan={SEBUTAN[beku]} sibuk={niat.sibuk}
           onUlang={() => void ulangKirim()} onPeriksa={() => void periksa()} />
       ) : null}
+      {saldo?.length ? <SaringDaftar nilai={cari} ubah={setCari} placeholder="Cari supplier, jumlah, jatuh tempo" hasil={{ tampil: tampilSaldo.length, total: saldo.length }} /> : null}
       <table className="w-full bg-white text-sm" aria-label="Saldo supplier">
         <thead><tr className="border-b text-left"><th className="p-1">Supplier</th><th className="text-right">Utang</th><th className="text-right">Kredit</th><th className="text-right">Lewat jatuh tempo</th><th>Tagihan</th><th>Jatuh tempo terdekat</th><th /></tr></thead>
         <tbody>
-          {saldo?.map((s) => (
+          {tampilSaldo.map((s) => (
             <tr key={s.supplierId} className={`border-b ${s.supplierId === pilih ? "bg-blue-50" : ""}`}>
               <td className="p-1">{s.supplierNama}</td>
               <td className="text-right" data-testid={`utang-${s.supplierNama}`}>{rupiah(s.utang)}</td>
@@ -265,6 +270,7 @@ function IsiUtang() {
         </tbody>
       </table>
       {saldo?.length === 0 ? <p className="text-slate-400">Tidak ada utang supplier</p> : null}
+      {!!saldo?.length && !tampilSaldo.length ? <TidakCocok onHapus={() => setCari("")} /> : null}
 
       {pilih ? (
         <section aria-label="Tagihan supplier" className="rounded bg-white p-3 text-sm">

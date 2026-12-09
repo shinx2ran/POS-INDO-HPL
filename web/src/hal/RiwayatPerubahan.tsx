@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BarisAudit } from "../data/jenis.ts";
 import { JENIS_AUDIT, labelAksi, labelTabel, penandaRekaman, rentangWib, ringkasPerubahan, rincianLengkap, tabelUntuk, waktuDetik } from "../data/log-audit.ts";
+import { saring } from "../data/saring.ts";
 import { tanggalWib } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
+import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { Judul, PesanInfo, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
@@ -34,6 +36,7 @@ export function RiwayatPerubahan() {
   const [sampai, setSampai] = useState(hari);
   const [jenis, setJenis] = useState("");
   const [pengguna, setPengguna] = useState("");
+  const [cari, setCari] = useState("");
   const [baris, setBaris] = useState<BarisAudit[] | null>(null);
   const [adaLagi, setAdaLagi] = useState(false);
   const [pesan, setPesan] = useState<string | null>(null);
@@ -95,29 +98,38 @@ export function RiwayatPerubahan() {
   const namaDari = (uid: string | null) => (uid ? nama[uid] ?? (uid.startsWith("tautan:") ? "Tautan hitung" : uid) : "-");
   // the chosen user stays in the list even when the rows now loaded have none of his, so the choice stays visible
   const uidAda = useMemo(() => [...new Set([...(baris ?? []).map((r) => r.uid), pengguna].filter((x): x is string => !!x))], [baris, pengguna]);
-  const tampil = useMemo(() => (baris ?? []).filter((r) => !pengguna || r.uid === pengguna), [baris, pengguna]);
+  const tampilPengguna = useMemo(() => (baris ?? []).filter((r) => !pengguna || r.uid === pengguna), [baris, pengguna]);
+  // the search looks at what the row shows: time, user, action, data and the changed values
+  const tampil = useMemo(() => saring(tampilPengguna, cari, (r) => {
+    const p = ringkasPerubahan(r.tabel, r.sebelum, r.sesudah);
+    const tanda = penandaRekaman(r.sebelum, r.sesudah);
+    return [waktuDetik(r.waktu), namaDari(r.uid), labelAksi(r.aksi), `${labelTabel(r.tabel)}${tanda ? ` ${tanda}` : ""}`, p.teks,
+      ...p.baris.flatMap((x) => [x.label, x.lama, x.baru])];
+  }), [tampilPengguna, cari, nama]);   // eslint-disable-line react-hooks/exhaustive-deps -- namaDari follows `nama`
 
   if (!toko) return null;
   const alih = (id: string) => setTerbuka((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   return (
     <div>
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Riwayat perubahan</Judul>
-      <div className="mb-2 flex flex-wrap items-end gap-2 text-sm">
-        <label className="flex flex-col">Dari<input type="date" aria-label="Dari" className="rounded border px-1" value={dari} onChange={(e) => setDari(e.target.value)} /></label>
-        <label className="flex flex-col">Sampai<input type="date" aria-label="Sampai" className="rounded border px-1" value={sampai} onChange={(e) => setSampai(e.target.value)} /></label>
-        <label className="flex flex-col">Jenis
-          <select aria-label="Jenis" className="rounded border px-1 py-0.5" value={jenis} onChange={(e) => setJenis(e.target.value)}>
-            <option value="">Semua</option>
-            {JENIS_AUDIT.map((j) => <option key={j.kode} value={j.kode}>{j.label}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col">Pengguna (dari baris yang dimuat)
-          <select aria-label="Pengguna (dari baris yang dimuat)" className="rounded border px-1 py-0.5" value={pengguna} onChange={(e) => setPengguna(e.target.value)}>
-            <option value="">Semua</option>
-            {uidAda.map((u) => <option key={u} value={u}>{namaDari(u)}</option>)}
-          </select>
-        </label>
-      </div>
+      <SaringDaftar nilai={cari} ubah={setCari} placeholder="Cari pengguna, aksi, data, nilai"
+        tanggal={{ dari, sampai, ubahDari: setDari, ubahSampai: setSampai }}
+        aktifLain={pengguna !== ""} hasil={{ tampil: tampil.length, total: baris?.length ?? 0 }}
+        catatan={adaLagi && cari.trim() ? `Mencari di ${baris?.length ?? 0} baris yang sudah dimuat` : null}
+        ekstra={<>
+          <label className="flex flex-col">Jenis
+            <select aria-label="Jenis" className="rounded border border-slate-300 px-2 py-1" value={jenis} onChange={(e) => setJenis(e.target.value)}>
+              <option value="">Semua</option>
+              {JENIS_AUDIT.map((j) => <option key={j.kode} value={j.kode}>{j.label}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col">Pengguna (dari baris yang dimuat)
+            <select aria-label="Pengguna (dari baris yang dimuat)" className="rounded border border-slate-300 px-2 py-1" value={pengguna} onChange={(e) => setPengguna(e.target.value)}>
+              <option value="">Semua</option>
+              {uidAda.map((u) => <option key={u} value={u}>{namaDari(u)}</option>)}
+            </select>
+          </label>
+        </>} />
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       <table className="w-full bg-white text-sm" aria-label="Riwayat perubahan">
         <thead><tr className="border-b text-left text-xs text-slate-500"><th>Waktu</th><th>Pengguna</th><th>Aksi</th><th>Data</th><th>Perubahan</th></tr></thead>
@@ -150,7 +162,8 @@ export function RiwayatPerubahan() {
           })}
         </tbody>
       </table>
-      {baris && !tampil.length ? (
+      {baris && tampilPengguna.length > 0 && !tampil.length ? <TidakCocok onHapus={() => setCari("")} /> : null}
+      {baris && !tampilPengguna.length ? (
         <p className="p-4 text-center text-slate-400">{pengguna && adaLagi ? "Belum ada pada baris yang dimuat. Tekan Muat lagi." : "Tidak ada perubahan pada rentang ini"}</p>
       ) : null}
       {adaLagi ? <div className="p-2 text-center"><Tombol varian="kedua" disabled={memuatLagi} onClick={() => void muatLagi()}>Muat lagi</Tombol></div> : null}

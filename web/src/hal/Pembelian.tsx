@@ -12,11 +12,13 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import type { KasPembelianTunai, PembelianDetail, Supplier, TagihanSupplier } from "../data/jenis.ts";
 import type { FakturForm } from "../data/pembelian.ts";
+import { bidangTanggal, saring } from "../data/saring.ts";
 import { qtyTampil, rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
 import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, PilihSupplier, periksaNiat, statusTagihan, uang } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
+import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
@@ -31,6 +33,12 @@ export function HalPembelian() {
 const NAMA_BATAL_ONGKIR = "batal";
 interface TampilOngkir { label: string; nomor: string }
 
+/** What the search box looks at in a bill row: what the table shows (dates in both styles) and the plain kind. */
+const bidangTagihan = (t: TagihanSupplier) => [
+  ...bidangTanggal(t.tanggalDokumen), t.jenis === "pembelian" ? "Pembelian" : "Ongkir", t.nomor, t.supplierNama, t.total, t.sisa,
+  ...bidangTanggal(t.jatuhTempo), statusTagihan(t),
+];
+
 function DaftarBeli() {
   const { adapter, tokoAktif } = useApp();
   const baca = useBaca();
@@ -42,6 +50,7 @@ function DaftarBeli() {
   const [dari, setDari] = useState(`${hari.slice(0, 8)}01`);
   const [sampai, setSampai] = useState(hari);
   const [daftar, setDaftar] = useState<TagihanSupplier[] | null>(null);
+  const [cari, setCari] = useState("");
   const [pesan, setPesan] = useState<string | null>(null);
   const [batal, setBatal] = useState<{ t: TagihanSupplier; alasan: string; minta: boolean; kirim?: boolean } | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
@@ -110,6 +119,7 @@ function DaftarBeli() {
   };
   const beku = niat.tidakPasti(NAMA_BATAL_ONGKIR);
   const kunciForm = beku || niat.sibuk;
+  const tampil = saring(daftar ?? [], cari, bidangTagihan);
 
   return (
     <div className="max-w-6xl">
@@ -117,10 +127,9 @@ function DaftarBeli() {
         <Tombol onClick={() => navigate("/pembelian/baru")}>Pembelian baru</Tombol>
         <Tombol varian="kedua" onClick={() => navigate("/pembelian/ongkir")}>Tagihan ongkir baru</Tombol>
       </div>}>Pembelian</Judul>
-      <div className="mb-2 flex items-end gap-2 text-sm">
-        <label className="flex flex-col">Dari<input aria-label="Dari tanggal" type="date" className="rounded border px-2 py-1" value={dari} onChange={(e) => setDari(e.target.value)} /></label>
-        <label className="flex flex-col">Sampai<input aria-label="Sampai tanggal" type="date" className="rounded border px-2 py-1" value={sampai} onChange={(e) => setSampai(e.target.value)} /></label>
-      </div>
+      <SaringDaftar nilai={cari} ubah={setCari} placeholder="Cari nomor, supplier, jumlah, status, jatuh tempo"
+        tanggal={{ dari, sampai, ubahDari: setDari, ubahSampai: setSampai, ariaDari: "Dari tanggal", ariaSampai: "Sampai tanggal" }}
+        hasil={{ tampil: tampil.length, total: daftar?.length ?? 0 }} />
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {hasil ? <div className="mb-2"><PesanInfo warna="hijau">{hasil.teks}</PesanInfo><DaftarPeringatan peringatan={hasil.peringatan} /></div> : null}
       {beku ? (
@@ -132,7 +141,7 @@ function DaftarBeli() {
         <table className="tabel-daftar w-full text-sm" aria-label="Daftar pembelian">
           <thead><tr className="border-b text-left"><th>Tanggal</th><th>Jenis</th><th>Nomor</th><th>Supplier</th><th className="text-right">Total</th><th className="text-right">Sisa</th><th>Jatuh tempo</th><th>Status</th><th /></tr></thead>
           <tbody>
-            {daftar?.map((t) => (
+            {tampil.map((t) => (
               <tr key={t.tagihanId} className="border-b">
                 <td className="whitespace-nowrap">{tanggalTampil(t.tanggalDokumen)}</td>
                 <td>{t.jenis === "pembelian" ? "Pembelian" : "Ongkir"}</td>
@@ -149,6 +158,7 @@ function DaftarBeli() {
         </table>
       </div>
       {daftar?.length === 0 ? <p className="text-slate-400">Tidak ada pembelian pada tanggal ini</p> : null}
+      {!!daftar?.length && !tampil.length ? <TidakCocok onHapus={() => setCari("")} /> : null}
       {batal && !batal.minta && !batal.kirim ? (
         <section aria-label="Batalkan tagihan ongkir" className="mt-3 flex items-end gap-2 rounded bg-white p-3">
           <label className="flex flex-col text-sm">Alasan membatalkan ongkir {batal.t.nomor}<input aria-label="Alasan batal ongkir" maxLength={200} className="rounded border px-2 py-1" value={batal.alasan} onChange={(e) => setBatal({ ...batal, alasan: e.target.value })} /></label>

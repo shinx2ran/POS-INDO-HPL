@@ -8,15 +8,25 @@ import type { BarisRiwayat, NotaLengkap } from "../data/jenis.ts";
 import { dibayarNota } from "../data/keranjang.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { metodeTampil } from "../data/metode.ts";
+import { bidangTanggal, miripNomorNota, saring } from "../data/saring.ts";
 import { rupiah, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { Kertas } from "../komponen/Kertas.tsx";
 import { useBaca, useKirim } from "../komponen/kirim.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
+import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 import type { ModeKoreksi } from "./Kasir.tsx";
 
 const STATUS: Record<string, string> = { aktif: "", diganti: "diganti", dibatalkan: "dibatalkan" };
+const PILIHAN_STATUS = [
+  { nilai: "", label: "Semua" }, { nilai: "aktif", label: "Aktif" }, { nilai: "dibatalkan", label: "Dibatalkan" }, { nilai: "diganti", label: "Diganti" },
+] as const;
+/** What the search box looks at in a row: what the table shows, plus the plain status word and the date. */
+const bidangRiwayat = (r: BarisRiwayat) => [
+  r.nomor, r.pembeliNama, r.kasirNama, r.total, r.metode, metodeTampil(r.metode), r.status, r.asal === "kertas" ? "kertas" : null,
+  r.sisaTempo > 0 ? r.sisaTempo : null, waktuTampil(r.waktu), ...bidangTanggal(r.tanggal),
+];
 
 function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: BarisRiwayat; tutup: () => void; muatUlang: () => void }) {
   const notaId = baris.notaId;
@@ -139,6 +149,12 @@ export function Riwayat() {
   const [daftar, setDaftar] = useState<BarisRiwayat[] | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [buka, setBuka] = useState<string | null>(null);
+  const [cari, setCari] = useState("");
+  const [status, setStatus] = useState("");
+  /** a nota found by its number on another date: not in `daftar`, but opened like one */
+  const [luar, setLuar] = useState<BarisRiwayat | null>(null);
+  const [infoCari, setInfoCari] = useState<string | null>(null);
+  const [mencari, setMencari] = useState(false);
   const toko = tokoAktif?.toko.id ?? null;
 
   const muat = useCallback(async () => {
@@ -150,24 +166,59 @@ export function Riwayat() {
   }, [adapter, baca, toko, dari, sampai, hari]);
   useEffect(() => { void muat(); }, [muat]);
 
+  /** The list row of a nota (status and what is left to pay): the same reads as the list above, for the nota's own date. */
+  const barisNota = async (notaId: string, tanggal: string) => {
+    if (!toko) return null;
+    return baca(() => (tanggal === hari ? adapter.riwayatHariIni(toko, 200, 0) : adapter.riwayat(toko, tanggal, tanggal, 500, 0)))
+      .then((h) => (h.ok ? { baris: h.nilai.find((r) => r.notaId === notaId) ?? null } : { pesan: h.pesan }));
+  };
+  /** "Cari nomor ini di semua tanggal": the nota with exactly this number on any date, opened in the detail dialog. */
+  const cariSemuaTanggal = async () => {
+    if (!toko) return;
+    const nomor = cari.trim();
+    setInfoCari(null);
+    setMencari(true);
+    try {
+      const h = await baca(async () => (await adapter.notaByNomor(toko, nomor)) ?? (nomor !== nomor.toUpperCase() ? adapter.notaByNomor(toko, nomor.toUpperCase()) : null));
+      if (!h.ok) return setInfoCari(h.pesan);
+      if (!h.nilai) return setInfoCari("Nota tidak ditemukan");
+      const r = await barisNota(h.nilai.id, h.nilai.tanggal);
+      if (r && "pesan" in r) return setInfoCari(r.pesan ?? null);
+      if (!r?.baris) return setInfoCari("Nota tidak ditemukan");
+      setLuar(r.baris);
+      setBuka(r.baris.notaId);
+    } finally {
+      setMencari(false);
+    }
+  };
+  /** After a cancel in the dialog of a nota found by number: read its row again so the dialog shows its new status. */
+  const muatUlangLuar = async (b: BarisRiwayat) => {
+    const r = await barisNota(b.notaId, b.tanggal);
+    if (r && "baris" in r && r.baris) setLuar(r.baris);
+  };
+
   if (!toko) return null;
-  const aktif = daftar?.filter((r) => r.status === "aktif") ?? [];
-  const bukaBaris = daftar?.find((r) => r.notaId === buka) ?? null;
+  const ubahCari = (t: string) => { setCari(t); setInfoCari(null); };
+  const tampil = saring((daftar ?? []).filter((r) => !status || r.status === status), cari, bidangRiwayat);
+  const filterAktif = cari.trim() !== "" || status !== "";
+  const aktif = tampil.filter((r) => r.status === "aktif");
+  const bukaBaris = daftar?.find((r) => r.notaId === buka) ?? (luar && luar.notaId === buka ? luar : null);
   return (
     <div className="max-w-5xl">
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Riwayat</Judul>
-      <div className="mb-2 flex flex-wrap items-end gap-2 text-sm">
-        <label className="flex flex-col">Dari<input type="date" aria-label="Dari" className="rounded border px-1" value={dari} onChange={(e) => setDari(e.target.value)} /></label>
-        <label className="flex flex-col">Sampai<input type="date" aria-label="Sampai" className="rounded border px-1" value={sampai} onChange={(e) => setSampai(e.target.value)} /></label>
-        <Tombol varian="kedua" onClick={() => { setDari(hari); setSampai(hari); }}>Hari ini</Tombol>
-        <span className="ml-auto">{aktif.length} nota · {rupiah(aktif.reduce((a, r) => a + r.total, 0))}</span>
+      <SaringDaftar nilai={cari} ubah={ubahCari} placeholder="Cari nomor, pembeli, kasir, jumlah, status"
+        tanggal={{ dari, sampai, ubahDari: setDari, ubahSampai: setSampai }}
+        status={{ label: "Status", nilai: status, ubah: setStatus, pilihan: PILIHAN_STATUS }}
+        hasil={{ tampil: tampil.length, total: daftar?.length ?? 0 }} />
+      <div className="mb-2 flex justify-end text-sm">
+        <span>{filterAktif ? "Jumlah yang tampil: " : ""}{aktif.length} nota · {rupiah(aktif.reduce((a, r) => a + r.total, 0))}</span>
       </div>
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       <div className="overflow-x-auto rounded bg-white">
         <table className="tabel-daftar w-full text-sm" aria-label="Daftar nota">
           <thead><tr className="border-b text-left text-xs text-slate-500"><th>Nomor</th><th>Waktu</th><th>Pembeli</th><th>Kasir</th><th>Bayar</th><th className="text-right">Total</th><th>Status</th></tr></thead>
           <tbody>
-            {daftar?.map((r) => (
+            {tampil.map((r) => (
               <tr key={r.notaId} className={`cursor-pointer border-b hover:bg-blue-50 ${r.status !== "aktif" ? "text-slate-400 line-through" : ""}`} onClick={() => setBuka(r.notaId)}>
                 <td className="whitespace-nowrap font-mono">{r.nomor}{r.asal === "kertas" ? <span className="ml-1 rounded bg-yellow-200 px-1 font-sans text-xs text-yellow-950" title="Nota kertas">kertas</span> : null}</td>
                 <td className="whitespace-nowrap">{waktuTampil(r.waktu)}</td><td>{r.pembeliNama}</td><td>{r.kasirNama}</td>
@@ -179,7 +230,14 @@ export function Riwayat() {
         </table>
       </div>
       {daftar && !daftar.length ? <p className="p-4 text-center text-slate-400">Belum ada nota</p> : null}
-      {bukaBaris ? <DetailNota key={bukaBaris.notaId} toko={toko} baris={bukaBaris} tutup={() => setBuka(null)} muatUlang={() => void muat()} /> : null}
+      {!!daftar?.length && !tampil.length ? <TidakCocok onHapus={() => { setCari(""); setStatus(""); setInfoCari(null); }} /> : null}
+      {daftar && !tampil.length && cari.trim() && miripNomorNota(cari) ? (
+        <div className="flex flex-col items-center gap-2 p-2">
+          <Tombol disabled={mencari} onClick={() => void cariSemuaTanggal()}>Cari nomor ini di semua tanggal</Tombol>
+          {infoCari ? <PesanInfo warna="kuning">{infoCari}</PesanInfo> : null}
+        </div>
+      ) : null}
+      {bukaBaris ? <DetailNota key={bukaBaris.notaId} toko={toko} baris={bukaBaris} tutup={() => setBuka(null)} muatUlang={() => { void muat(); if (!daftar?.some((r) => r.notaId === bukaBaris.notaId)) void muatUlangLuar(bukaBaris); }} /> : null}
     </div>
   );
 }

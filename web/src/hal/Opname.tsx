@@ -7,9 +7,11 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { Link, useNavigate } from "react-router";
 import { labelJenisOpname, labelStatusOpname } from "../data/label-laporan.ts";
 import { areaBawaan, bacaAreaBaris, type OpnameRingkas } from "../data/opname.ts";
+import { bidangTanggal, saring } from "../data/saring.ts";
 import { tanggalTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
+import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
@@ -27,6 +29,12 @@ export function HalOpname() {
 }
 
 const NAMA = "mulai";
+
+/** What the search box looks at in a count row: the title, kind, status, areas, the note and the dates. */
+const bidangOpname = (o: OpnameRingkas) => [
+  o.judul, labelJenisOpname(o.jenis), o.jenis, o.lengkap ? "lengkap" : null, labelStatusOpname(o.status), o.status, o.catatan, o.dimulaiOleh,
+  o.area.join(" "), o.area.length, ...bidangTanggal(o.tanggal), ...bidangTanggal(o.selesaiPada?.slice(0, 10)),
+];
 
 function DaftarOpname({ toko }: { toko: string }) {
   const { adapter } = useApp();
@@ -52,6 +60,7 @@ function DaftarOpname({ toko }: { toko: string }) {
   const [areaDiubah, setAreaDiubah] = useState(false);
   const [lengkap, setLengkap] = useState(false);
   const [catatan, setCatatan] = useState("");
+  const [cari, setCari] = useState("");
 
   const muat = useCallback(async () => {
     const h = await baca(() => adapter.daftarOpname(toko, 200, 0));
@@ -100,6 +109,7 @@ function DaftarOpname({ toko }: { toko: string }) {
     }
   };
 
+  const tampil = saring(daftar ?? [], cari, bidangOpname);
   const terbuka = tolak?.kode === "OPNAME_MASIH_TERBUKA" ? (tolak.rincian as { stok_opname_id?: string; judul?: string } | null) : null;
 
   return (
@@ -157,10 +167,14 @@ function DaftarOpname({ toko }: { toko: string }) {
       {daftar === null && !pesan ? <p className="text-slate-500">Memuat…</p> : null}
       {daftar && daftar.length === 0 ? <p className="text-slate-500">Belum ada stok opname</p> : null}
       {daftar && daftar.length > 0 ? (
+        <SaringDaftar nilai={cari} ubah={setCari} placeholder="Cari judul, jenis, status, tanggal" hasil={{ tampil: tampil.length, total: daftar.length }} />
+      ) : null}
+      {daftar && daftar.length > 0 && tampil.length === 0 ? <TidakCocok onHapus={() => setCari("")} /> : null}
+      {daftar && tampil.length > 0 ? (
         <table aria-label="Daftar stok opname" className="w-full rounded bg-white text-sm">
           <thead><tr className="border-b text-left"><th className="p-2">Tanggal</th><th>Judul</th><th>Jenis</th><th>Area</th><th>Status</th><th>Tautan</th><th /></tr></thead>
           <tbody>
-            {daftar.map((o) => (
+            {tampil.map((o) => (
               <tr key={o.stokOpnameId} className="border-b">
                 <td className="p-2">{tanggalTampil(o.tanggal)}</td>
                 <td>{o.judul}</td>
