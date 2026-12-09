@@ -311,7 +311,7 @@ BEGIN
             coalesce((v_t ->> 'batas_ongkir_bebas')::bigint, 500000),
             coalesce((v_t ->> 'ongkir_cepat')::bigint, 30000),
             coalesce(v_t ->> 'stok_minus', 'peringatan'),
-            coalesce((v_t ->> 'salinan_cetak')::int, 2),
+            coalesce((v_t ->> 'salinan_cetak')::int, 1),  -- [rev 3.18] one copy unless the owner asks for more (decision 288)
             coalesce((v_t ->> 'kunci_layar_menit')::int, 5),
             false,
             coalesce((v_t ->> 'transfer_aktif')::boolean, true),

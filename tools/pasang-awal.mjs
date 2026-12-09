@@ -2,7 +2,7 @@
 // First setup of the PRACTICE copy (spec 4.5 "pasang_awal", 7.1, 11.2 step 1): makes the one sign-in account
 // the owner added in the Firebase console the owner (pemilik) of both stores, and loads invented sample data.
 //
-//   node tools/pasang-awal.mjs --cloud --lingkungan latihan [--nama "Pemilik"] [--tanpa-contoh] [--tambah-kasir]
+//   node tools/pasang-awal.mjs --cloud --lingkungan latihan [--nama "Pemilik"] [--tanpa-contoh] [--tambah-kasir] [--salinan-satu]
 //   node tools/pasang-awal.mjs --url <pg url> --lingkungan lokal       (tests; Auth emulator through
 //                                                                       FIREBASE_AUTH_EMULATOR_HOST)
 //
@@ -88,7 +88,7 @@ export async function tambahKasir({ auth, klien, uidPemilik, toko }) {
  *           muatContoh?: null | ((klien: import("pg").Client, o: { uid: string, toko: Record<string, string> }) => Promise<any>) }} o
  * @returns {Promise<{ baru: boolean, toko: string[], contoh: any }>} `baru` false: the database was set up before
  */
-export async function pasang({ auth, klien, nama, muatContoh = null, kasir = false }) {
+export async function pasang({ auth, klien, nama, muatContoh = null, kasir = false, salinanSatu = false }) {
   const namaBersih = String(nama ?? "").trim();
   if (!namaBersih || namaBersih.length > 60) throw new Error("--nama must be 1 to 60 characters");
   const sudah = (await klien.query("SELECT count(*)::int AS n FROM pengguna")).rows[0].n > 0;
@@ -112,6 +112,8 @@ export async function pasang({ auth, klien, nama, muatContoh = null, kasir = fal
   const toko = Object.fromEntries(t.rows.map((r) => [r.kode, r.id]));
   // [rev 3.17] the practice stores take cash + transfer on one nota (decision 287); setting it again changes nothing
   for (const id of Object.values(toko)) await aksiPipa(klien, "simpan_toko", uid, id, { versi: 1, bayar_campur_boleh: true });
+  // [rev 3.18] --salinan-satu: one printed copy per document (decision 288), for practice stores made when the default was two
+  if (salinanSatu) for (const id of Object.values(toko)) await aksiPipa(klien, "simpan_toko", uid, id, { versi: 1, salinan_cetak: 1 });
   const contoh = muatContoh ? await muatContoh(klien, { uid, toko }) : null;
   const kasirBaru = kasir ? await tambahKasir({ auth, klien, uidPemilik: uid, toko }) : null;
   return { baru: !sudah, toko: Object.keys(toko), contoh, kasirBaru };
@@ -123,6 +125,7 @@ async function utama() {
       nama: { type: "string", default: "Pemilik" },
       "tanpa-contoh": { type: "boolean", default: false },
       "tambah-kasir": { type: "boolean", default: false },
+      "salinan-satu": { type: "boolean", default: false },
       url: { type: "string" },
       cloud: { type: "boolean", default: false },
       lingkungan: { type: "string" },
@@ -141,7 +144,7 @@ async function utama() {
   const muatContoh = a["tanpa-contoh"] ? null : (await import("./lib/contoh-latihan.mjs")).muatContoh;
   const { klien, tutup, label } = await bukaSesuaiLingkungan(a);
   try {
-    const h = await pasang({ auth, klien, nama: a.nama, muatContoh, kasir: a["tambah-kasir"] });
+    const h = await pasang({ auth, klien, nama: a.nama, muatContoh, kasir: a["tambah-kasir"], salinanSatu: a["salinan-satu"] });
     console.log(`pasang-awal on ${label}:`);
     console.log(h.baru ? `  owner and stores created: ${h.toko.join(", ")}` : `  already set up before (stores ${h.toko.join(", ")}); the sign-in claim was set again`);
     if (h.contoh) console.log(h.contoh.dilewati ? "  sample data: items already exist, nothing loaded" : `  sample data loaded: ${JSON.stringify(h.contoh)}`);

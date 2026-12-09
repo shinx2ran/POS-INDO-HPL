@@ -45,7 +45,7 @@ type Toko @table(name: "toko") {
   batasOngkirBebas: Int64!                   # batas_ongkir_bebas 0..100000000 (500000): a typed delivery fee above it needs approval
   ongkirCepat: Int64!                        # ongkir_cepat 0..100000000 (30000): the delivery fee the Kasir's one-tap button fills in; 0 = no button [rev 3.4; owner-pending, 12.5 #12]
   stokMinus: String!                         # stok_minus 'peringatan'|'blokir' ('peringatan')
-  salinanCetak: Int!                         # salinan_cetak 1..5 (2)
+  salinanCetak: Int!                         # salinan_cetak 1..5 (1) [rev 3.18]
   kunciLayarMenit: Int!                      # kunci_layar_menit 1..60 (5)
   bayarCampurBoleh: Boolean!                 # bayar_campur_boleh (false; Phase 1 = one method per nota)
   transferAktif: Boolean!                    # transfer_aktif (true): payment method Transfer offered in this store

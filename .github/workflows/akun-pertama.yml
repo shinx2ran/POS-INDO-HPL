@@ -21,6 +21,10 @@ on:
         description: "Also make every other account you added in the Firebase console a cashier (kasir) of both practice stores"
         type: boolean
         default: false
+      salinan_satu:
+        description: "Set both practice stores to print one copy of each document"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -43,6 +47,7 @@ jobs:
     env:
       NAMA: ${{ inputs.nama }}
       TAMBAH_KASIR: ${{ inputs.tambah_kasir }}
+      SALINAN_SATU: ${{ inputs.salinan_satu }}
     steps:
       - name: Check the request (no Google access)
         env:
@@ -85,6 +90,7 @@ jobs:
           set +e
           KASIR=()
           if [ "$TAMBAH_KASIR" = "true" ]; then KASIR=(--tambah-kasir); fi
+          if [ "$SALINAN_SATU" = "true" ]; then KASIR+=(--salinan-satu); fi
           node tools/pasang-awal.mjs --cloud --lingkungan latihan --nama "$NAMA" "${KASIR[@]}" > "$RUNNER_TEMP/hasil.txt" 2>&1
           KODE=$?
           cat "$RUNNER_TEMP/hasil.txt"
