@@ -168,7 +168,7 @@ const BATAS_KAS_KELUAR_BEBAS = 200_000;
 /** Invented store data (two legal entities that never mix: the CV and the owner's second store). */
 function tokoAwal(): Toko[] {
   const dasar = {
-    salinanCetak: 1, kunciLayarMenit: 5, stokMinus: "peringatan" as const, transferAktif: true, tempoAktif: true,
+    salinanCetak: 1, kunciLayarMenit: 5, stokMinus: "peringatan" as const, transferAktif: true, tempoAktif: true, bayarCampurBoleh: false,
     batasDiskonBebas: 0, batasDiskonBebasPersen: 10, batasOngkirBebas: 500_000, ongkirCepat: 50_000, pembelianOlehSenior: false,
     merekCetak: null, pesanNota: null, aktif: true,
   };
@@ -492,7 +492,7 @@ export class AdapterPalsu implements Adapter {
     return {
       tokoId: n.toko_id, notaId: n.id, nomor: n.nomor, tanggal: n.tanggal, hariIni: n.tanggal === this.tanggal(), waktu: n.waktu,
       asal: n.asal, jenisNota: n.jenis_nota, pelangganId: n.pelanggan_id, pembeliNama: n.pembeli.nama, kasirUid: n.kasir_uid,
-      kasirNama: n.kasir_nama, total: n.total, ppn: n.ppn, metode: [...new Set(n.pembayaran.map((p) => p.metode))].join(","),
+      kasirNama: n.kasir_nama, total: n.total, ppn: n.ppn, metode: [...new Set(n.pembayaran.filter((p) => p.jenis === "pada_nota" || p.jenis === "pindahan").map((p) => p.metode))].sort().join(","),
       status: n.status, notaPenggantiId: n.penggantiId ?? null, sisaTempo: this.sisaTempo(n), kunciPerangkat: n.kunci,
     };
   }
@@ -856,9 +856,16 @@ export class AdapterPalsu implements Adapter {
     const t = this.tokoDari(c.toko);
     const merek = "merek_cetak" in m ? baca("merek_cetak", MEREK_CETAK_MAKS, 1) : t.merekCetak;
     const pesan = "pesan_nota" in m ? baca("pesan_nota", PESAN_NOTA_MAKS, PESAN_NOTA_BARIS) : t.pesanNota;
+    if ("bayar_campur_boleh" in m && typeof m.bayar_campur_boleh !== "boolean") throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "bayar_campur_boleh" });
     t.merekCetak = merek;
     t.pesanNota = pesan;
+    if (typeof m.bayar_campur_boleh === "boolean") t.bayarCampurBoleh = m.bayar_campur_boleh;
     return { toko: { id: t.id, kode: t.kode, nama: t.nama, nama_nota: t.namaNota, merek_cetak: t.merekCetak, pesan_nota: t.pesanNota } };
+  }
+
+  /** test helper: the owner switches toko.bayar_campur_boleh (simpan_toko; decision 287) */
+  aturBayarCampur(toko: string, nyala: boolean): void {
+    this.tokoDari(toko).bayarCampurBoleh = nyala;
   }
 
   /** test helper: the owner switches toko.pembelian_oleh_senior (simpan_toko) */
@@ -1511,7 +1518,8 @@ export class AdapterPalsu implements Adapter {
     }
     type Bayar = { metode: string; jumlah: number; uang_diterima?: number | null; referensi?: string | null };
     let pindahan = 0;
-    let p0: Bayar | null;
+    /** the payment rows besides a Koreksi's carried part (5.3 step 13) */
+    let bayarList: Bayar[];
     if (kor) {
       // 4.5 "Koreksi money": the carried part least(P, T), the difference T - P on the new nota; money back
       // (P > T) is booked on the old nota by koreksi_nota. The selisih must match the direction.
@@ -1521,31 +1529,45 @@ export class AdapterPalsu implements Adapter {
       pindahan = Math.min(pd, t);
       if (t > pd) {
         if (!kor.selisih) throw new Tolak("KOREKSI_SELISIH_TIDAK_VALID", { arah: "tambah", jumlah: t - pd });
-        p0 = { metode: kor.selisih.metode, jumlah: t - pd, uang_diterima: kor.selisih.uang_diterima, referensi: kor.selisih.referensi };
+        bayarList = [{ metode: kor.selisih.metode, jumlah: t - pd, uang_diterima: kor.selisih.uang_diterima, referensi: kor.selisih.referensi }];
       } else if (pd > t) {
         if (!kor.selisih || !["tunai", "transfer"].includes(kor.selisih.metode)) throw new Tolak("KOREKSI_SELISIH_TIDAK_VALID", { arah: "kembali", jumlah: pd - t });
-        p0 = null;
+        bayarList = [];
       } else {
         if (kor.selisih) throw new Tolak("KOREKSI_SELISIH_TIDAK_VALID", { arah: "nol", jumlah: 0 });
-        p0 = null;
+        bayarList = [];
       }
     } else {
-      const bayar = m.pembayaran as Bayar[];
-      if (bayar.length > 1) throw new Tolak("BAYAR_CAMPUR_BELUM");
-      p0 = bayar[0]!;
-      if (p0.jumlah !== h.total) throw new Tolak("BAYAR_TIDAK_SAMA_TOTAL", { total: h.total, dibayar: p0.jumlah });
+      // [rev 3.17] (decision 287) more than one row only while the store's switch is on; then, as the database does,
+      // every row's method must be on and the rows must add up to the total
+      bayarList = m.pembayaran as Bayar[];
+      if (bayarList.length > 1 && !toko.bayarCampurBoleh) throw new Tolak("BAYAR_CAMPUR_BELUM");
     }
-    if (p0 && ((p0.metode === "transfer" && !toko.transferAktif) || (p0.metode === "tempo" && !toko.tempoAktif))) throw new Tolak("METODE_TIDAK_AKTIF", { metode: p0.metode });
+    for (const p of bayarList) {
+      if ((p.metode === "transfer" && !toko.transferAktif) || (p.metode === "tempo" && !toko.tempoAktif)) throw new Tolak("METODE_TIDAK_AKTIF", { metode: p.metode });
+    }
+    if (!kor) {
+      const dibayar = bayarList.reduce((a, p) => a + p.jumlah, 0);
+      if (dibayar !== h.total) throw new Tolak("BAYAR_TIDAK_SAMA_TOTAL", { total: h.total, dibayar });
+    }
     let sesi: SesiPalsu | undefined;
     let jatuhTempo: string | null = null;
-    if (p0?.metode === "tunai") {
-      const terima = p0.uang_diterima ?? p0.jumlah;
-      if (terima < p0.jumlah) throw new Tolak("UANG_KURANG");
-      sesi = this.sesiTerbuka(c.toko);
-      if (!sesi) throw new Tolak("SESI_KAS_BELUM_DIBUKA");
-      if (sesi.tanggal < c.tanggal) throw new Tolak("SESI_KAS_HARI_LALU", { tanggal: sesi.tanggal });
+    let tempoJumlah = 0;
+    for (const p of bayarList) {
+      if (p.metode === "tunai") {
+        const terima = p.uang_diterima ?? p.jumlah;
+        if (terima < p.jumlah) throw new Tolak("UANG_KURANG", { jumlah: p.jumlah, uang_diterima: p.uang_diterima ?? null });
+        if (!sesi) {
+          sesi = this.sesiTerbuka(c.toko);
+          if (!sesi) throw new Tolak("SESI_KAS_BELUM_DIBUKA");
+          if (sesi.tanggal < c.tanggal) throw new Tolak("SESI_KAS_HARI_LALU", { tanggal: sesi.tanggal });
+        }
+      } else if (p.metode === "tempo") {
+        if (pel.id === PELANGGAN_UMUM_ID) throw new Tolak("TEMPO_PERLU_PELANGGAN");
+        tempoJumlah += p.jumlah;
+      }
     }
-    if (p0?.metode === "tempo") {
+    if (bayarList.some((p) => p.metode === "tempo")) {
       if (pel.id === PELANGGAN_UMUM_ID) throw new Tolak("TEMPO_PERLU_PELANGGAN");
       // a Koreksi: the old nota's own tempo is not counted twice (_saldo_tempo p_kecuali)
       const sendiriLama = kor && kor.lama.pelanggan_id === pel.id ? this.sisaTempo(kor.lama) : 0;
@@ -1556,7 +1578,7 @@ export class AdapterPalsu implements Adapter {
       if (!m.persetujuan_tempo_id) {
         if (!syarat?.tempoBoleh) throw new Tolak("TEMPO_TIDAK_DIIZINKAN");
         if (lewat > 0) throw new Tolak("TEMPO_JATUH_TEMPO", { saldo_lewat: lewat });
-        if (saldo + p0.jumlah > syarat.limit) throw new Tolak("TEMPO_LEWAT_LIMIT", { limit: syarat.limit, saldo, jumlah: p0.jumlah });
+        if (saldo + tempoJumlah > syarat.limit) throw new Tolak("TEMPO_LEWAT_LIMIT", { limit: syarat.limit, saldo, jumlah: tempoJumlah });
       }
       // a paper nota: the due date runs from the paper date; the overdue and limit checks above are as of today
       const d = new Date(`${kertas?.tanggal ?? c.tanggal}T00:00:00Z`);
@@ -1608,15 +1630,16 @@ export class AdapterPalsu implements Adapter {
     if (pindahan > 0) {
       pbs.push({ id: this.idBaru("bb"), jenis: "pindahan", metode: "pindahan", jumlah: pindahan, uang_diterima: null, kembalian: null, referensi: null, nota_asal_id: kor!.lama.id });
     }
-    if (p0) {
-      const terima = p0.metode === "tunai" ? (p0.uang_diterima ?? p0.jumlah) : null;
+    // one row per payment, and its money: a cash row into the drawer, a transfer row into the account (5.3 step 20)
+    for (const p of bayarList) {
+      const terima = p.metode === "tunai" ? (p.uang_diterima ?? p.jumlah) : null;
       pbs.push({
-        id: this.idBaru("bb"), jenis: "pada_nota", metode: p0.metode as PembayaranNota["metode"], jumlah: p0.jumlah,
-        uang_diterima: terima, kembalian: terima === null ? null : terima - p0.jumlah, referensi: p0.metode === "transfer" ? (p0.referensi ?? null) : null, nota_asal_id: null,
+        id: this.idBaru("bb"), jenis: "pada_nota", metode: p.metode as PembayaranNota["metode"], jumlah: p.jumlah,
+        uang_diterima: terima, kembalian: terima === null ? null : terima - p.jumlah, referensi: p.metode === "transfer" ? (p.referensi ?? null) : null, nota_asal_id: null,
       });
+      if (p.metode === "tunai") this.mutasi.push({ tokoId: c.toko, tempat: "laci", sesiId: sesi!.id, jenis: "penjualan", jumlah: p.jumlah, catatan: nomor, waktu: c.waktu, dibuatOleh: c.nama });
+      if (p.metode === "transfer") this.mutasi.push({ tokoId: c.toko, tempat: "rekening", sesiId: null, jenis: "penjualan", jumlah: p.jumlah, catatan: nomor, waktu: c.waktu, dibuatOleh: c.nama });
     }
-    if (sesi && p0) this.mutasi.push({ tokoId: c.toko, tempat: "laci", sesiId: sesi.id, jenis: "penjualan", jumlah: p0.jumlah, catatan: nomor, waktu: c.waktu, dibuatOleh: c.nama });
-    if (p0?.metode === "transfer") this.mutasi.push({ tokoId: c.toko, tempat: "rekening", sesiId: null, jenis: "penjualan", jumlah: p0.jumlah, catatan: nomor, waktu: c.waktu, dibuatOleh: c.nama });
     const nota: NotaLengkap = {
       id: idNota, nomor, tanggal: kertas?.tanggal ?? c.tanggal, waktu: c.waktu, toko_id: c.toko, asal: kertas ? "kertas" : kor ? "pengganti" : "kasir",
       jenis_nota: m.jenis_nota as NotaLengkap["jenis_nota"],

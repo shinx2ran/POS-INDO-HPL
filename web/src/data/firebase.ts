@@ -288,7 +288,8 @@ export class AdapterFirebase implements Adapter {
           toko: {
             id: u(t.id), kode: String(t.kode), nama: String(t.nama), namaNota: String(t.namaNota), mulaiJual: String(t.mulaiJual),
             salinanCetak: n(t.salinanCetak), kunciLayarMenit: n(t.kunciLayarMenit), stokMinus: t.stokMinus === "blokir" ? "blokir" : "peringatan",
-            transferAktif: t.transferAktif === true, tempoAktif: t.tempoAktif === true, laporanPemilikSaja: t.laporanPemilikSaja === true,
+            transferAktif: t.transferAktif === true, tempoAktif: t.tempoAktif === true, bayarCampurBoleh: t.bayarCampurBoleh === true,
+            laporanPemilikSaja: t.laporanPemilikSaja === true,
             batasDiskonBebas: n(t.batasDiskonBebas), batasDiskonBebasPersen: n(t.batasDiskonBebasPersen), batasOngkirBebas: n(t.batasOngkirBebas),
             ongkirCepat: n(t.ongkirCepat), pembelianOlehSenior: t.pembelianOlehSenior === true,
             merekCetak: typeof t.merekCetak === "string" ? t.merekCetak : null, pesanNota: typeof t.pesanNota === "string" ? t.pesanNota : null,

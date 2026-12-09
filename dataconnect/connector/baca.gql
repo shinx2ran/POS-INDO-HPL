@@ -21,7 +21,7 @@ query SiapaSaya @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggo
       toko {
         id kode nama namaNota mulaiJual salinanCetak kunciLayarMenit stokMinus transferAktif tempoAktif
         laporanPemilikSaja batasDiskonBebas batasDiskonBebasPersen batasOngkirBebas ongkirCepat aktif
-        pembelianOlehSenior merekCetak pesanNota
+        pembelianOlehSenior merekCetak pesanNota bayarCampurBoleh
       }
     }
   }

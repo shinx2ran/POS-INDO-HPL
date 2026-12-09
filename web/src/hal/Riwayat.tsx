@@ -17,6 +17,19 @@ import type { ModeKoreksi } from "./Kasir.tsx";
 
 const STATUS: Record<string, string> = { aktif: "", diganti: "diganti", dibatalkan: "dibatalkan" };
 
+/**
+ * [rev 3.17] (decision 287) VRiwayatNota's metode is the nota's methods as a sorted comma list ("transfer,tunai"). One method is
+ * shown as it comes; several are named and joined, cash first ("Tunai + Transfer").
+ */
+const URUT_METODE = ["tunai", "transfer", "tempo", "pindahan"];
+const NAMA_METODE: Record<string, string> = { tunai: "Tunai", transfer: "Transfer", tempo: "Tempo", pindahan: "Pindahan" };
+function metodeRiwayat(metode: string): string {
+  const m = metode.split(",").filter(Boolean);
+  if (m.length < 2) return metode;
+  const urut = (x: string) => { const i = URUT_METODE.indexOf(x); return i < 0 ? URUT_METODE.length : i; };
+  return m.sort((a, b) => urut(a) - urut(b)).map((x) => NAMA_METODE[x] ?? x).join(" + ");
+}
+
 function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: BarisRiwayat; tutup: () => void; muatUlang: () => void }) {
   const notaId = baris.notaId;
   const { adapter, aturCetakan, perangkat, tokoAktif } = useApp();
@@ -165,7 +178,7 @@ export function Riwayat() {
           {daftar?.map((r) => (
             <tr key={r.notaId} className={`cursor-pointer border-b hover:bg-blue-50 ${r.status !== "aktif" ? "text-slate-400 line-through" : ""}`} onClick={() => setBuka(r.notaId)}>
               <td className="font-mono">{r.nomor}{r.asal === "kertas" ? <span className="ml-1 rounded bg-yellow-200 px-1 font-sans text-xs text-yellow-950" title="Nota kertas">kertas</span> : null}</td><td>{waktuTampil(r.waktu)}</td><td>{r.pembeliNama}</td><td>{r.kasirNama}</td>
-              <td>{r.metode}{r.sisaTempo > 0 ? ` (sisa ${rupiah(r.sisaTempo)})` : ""}</td><td className="text-right">{rupiah(r.total)}</td><td className="text-xs">{STATUS[r.status]}</td>
+              <td>{metodeRiwayat(r.metode)}{r.sisaTempo > 0 ? ` (sisa ${rupiah(r.sisaTempo)})` : ""}</td><td className="text-right">{rupiah(r.total)}</td><td className="text-xs">{STATUS[r.status]}</td>
             </tr>
           ))}
         </tbody>

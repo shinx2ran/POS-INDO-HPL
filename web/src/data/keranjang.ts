@@ -15,6 +15,11 @@ export interface BarisKeranjang {
 }
 
 export type Metode = "tunai" | "transfer" | "tempo";
+/**
+ * [rev 3.17] (decision 287) The single-store cart's choice: one method, or "campur": part in cash (`tunaiCampur`) and the rest by
+ * transfer (with `referensi`), while the store allows it. A two-store cart keeps one method per store.
+ */
+export type MetodeKasir = Metode | "campur";
 
 /**
  * One store's own part of a two-store cart that is not a line: its payment (one method per part, no mixed payment inside a nota,
@@ -48,8 +53,10 @@ export interface Keranjang {
   persetujuanDiskonId: string | null;
   ongkir: number;
   persetujuanOngkirId: string | null;
-  metode: Metode;
+  metode: MetodeKasir;
   uangDiterima: number | null;
+  /** [rev 3.17] the cash part of "Tunai + Transfer" (whole rupiah; no change is given in this mode) */
+  tunaiCampur: number | null;
   referensi: string;
   persetujuanTempoId: string | null;
   catatan: string;
@@ -58,7 +65,7 @@ export interface Keranjang {
 export function keranjangKosong(kunci: string, keranjangId: string = crypto.randomUUID()): Keranjang {
   return {
     kunci, keranjangId, bayarToko: {}, baris: [], pelanggan: null, jenisNota: "eceran", tingkat: null, persetujuanTingkatId: null, diskon: 0, persetujuanDiskonId: null,
-    ongkir: 0, persetujuanOngkirId: null, metode: "tunai", uangDiterima: null, referensi: "", persetujuanTempoId: null, catatan: "",
+    ongkir: 0, persetujuanOngkirId: null, metode: "tunai", uangDiterima: null, tunaiCampur: null, referensi: "", persetujuanTempoId: null, catatan: "",
   };
 }
 
@@ -169,9 +176,26 @@ export function periksaPersetujuan(k: Keranjang, toko: Toko, h: Hitungan, satuan
   };
 }
 
+/** [rev 3.17] Why a "Tunai + Transfer" cart cannot be saved yet (the cash part must be above 0 and below the total), or null. */
+export function galatCampur(tunai: number | null, total: number): string | null {
+  return tunai === null || !Number.isSafeInteger(tunai) || tunai <= 0 || tunai >= total ? "Tunai harus lebih kecil dari total; sisanya transfer" : null;
+}
+
+/**
+ * [rev 3.17] (decision 287) The two payment rows of "Tunai + Transfer": the cash part with no change (uang_diterima is the part
+ * itself) and the rest of the total by transfer with its reference. The database checks again that they add up to the total.
+ */
+export function bayarCampur(tunai: number, total: number, referensi: string): IsiNotaT["pembayaran"] {
+  return [
+    { metode: "tunai", jumlah: tunai, uang_diterima: tunai, referensi: null },
+    { metode: "transfer", jumlah: total - tunai, uang_diterima: null, referensi: referensi.trim() || null },
+  ];
+}
+
 /** The simpan_nota payload (5.1) of the cart. */
 export function muatanNota(k: Keranjang, h: Hitungan, opsi: { mintaCetak: boolean; perangkat: string | null }): IsiNotaT & { versi: 1 } {
   const tunai = k.metode === "tunai";
+  const metode = k.metode;
   return {
     versi: 1,
     jenis_nota: k.jenisNota,
@@ -185,10 +209,10 @@ export function muatanNota(k: Keranjang, h: Hitungan, opsi: { mintaCetak: boolea
     diskon_nota: k.diskon > 0 ? { jumlah: k.diskon, persetujuan_id: k.persetujuanDiskonId } : null,
     ongkir: k.ongkir,
     persetujuan_ongkir_id: k.ongkir > 0 ? k.persetujuanOngkirId : null,
-    pembayaran: [{
-      metode: k.metode, jumlah: h.total,
+    pembayaran: metode === "campur" ? bayarCampur(k.tunaiCampur ?? 0, h.total, k.referensi) : [{
+      metode, jumlah: h.total,
       uang_diterima: tunai ? (k.uangDiterima ?? h.total) : null,
-      referensi: k.metode === "transfer" ? (k.referensi.trim() || null) : null,
+      referensi: metode === "transfer" ? (k.referensi.trim() || null) : null,
     }],
     persetujuan_tempo_id: k.metode === "tempo" ? k.persetujuanTempoId : null,
     komisi: null,

@@ -202,6 +202,43 @@ describe("[rev 3.13] the store's brand and nota message through the connector", 
   });
 });
 
+describe("[rev 3.17] tunai + transfer on one nota through the connector (decision 287)", () => {
+  const setel = (nyala: boolean) => langsung(pemilik, "simpan_toko", { versi: 1, bayar_campur_boleh: nyala });
+  // posdb keeps its rows between runs: the CV goes back to one method per nota
+  afterAll(async () => { await setel(false); });
+  const laci = async () => Number((await k.query(`SELECT s.modal_awal + coalesce((SELECT sum(u.jumlah) FROM mutasi_uang u
+      WHERE u.sesi_kas_id = s.id AND u.tempat = 'laci'), 0) AS j FROM sesi_kas s WHERE s.toko_terbuka = $1`, [CV])).rows[0].j);
+  const campur = (total: number, tunai: number) => ({ ...muatanNota({ baris: baris() }, total),
+    pembayaran: [{ metode: "tunai", jumlah: tunai, uang_diterima: tunai, referensi: null },
+      { metode: "transfer", jumlah: total - tunai, uang_diterima: null, referensi: "TRF-EMU-1" }] });
+
+  it("refused while off; the owner switches it on and SiapaSaya shows it; the nota reads back with both rows; the drawer takes the cash part", async () => {
+    expect((await setel(false)).ok).toBe(true);
+    const kunci = randomUUID();
+    const a = await langsung(kasir, "simpan_nota", campur(2, 1), kunci);
+    expect(a.kode).toBe("HARGA_BERUBAH");
+    const total = a.rincian.total as number;
+    expect(total).toBe(262_500);
+    expect((await langsung(kasir, "simpan_nota", campur(total, 100_000), kunci)).kode).toBe("BAYAR_CAMPUR_BELUM");
+    expect((await setel(true)).ok).toBe(true);
+    expect((await langsung(kasir, "simpan_toko", { versi: 1, bayar_campur_boleh: false })).kode).toBe("PERAN_TIDAK_BOLEH");
+    const d = await kueri<{ pengguna: J }>(kasir.dc, "SiapaSaya");
+    const t = (d.pengguna.keanggotaanTokos_on_pengguna as J[]).map((x) => x.toko).find((x) => normalUuid(x.id) === CV)!;
+    expect(t.bayarCampurBoleh).toBe(true);
+    const sebelum = await laci();
+    const j = await langsung(kasir, "simpan_nota", campur(total, 100_000), kunci);
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    const nota = j.data.nota as DataSimpanNota["nota"];
+    // _nota_json orders the rows by id (random), so they are compared sorted
+    expect(nota.pembayaran.map((p) => [p.metode, p.jumlah, p.uang_diterima, p.kembalian, p.referensi]).sort()).toEqual([
+      ["transfer", 162_500, null, null, "TRF-EMU-1"], ["tunai", 100_000, 100_000, 0, null]]);
+    expect(notaDariBaca(await kueri<HasilNotaById>(kasir.dc, "NotaById", { toko: CV, id: nota.id }))).toEqual(nota);
+    expect(await laci()).toBe(sebelum + 100_000);
+    const h = await kueri<{ vRiwayatNotas: J[] }>(kasir.dc, "RiwayatHariIni", { toko: CV, batas: 500, lewati: 0 });
+    expect(h.vRiwayatNotas.find((r) => r.nomor === nota.nomor)).toMatchObject({ metode: "transfer,tunai" });
+  });
+});
+
 describe("the catalogue and the customer list", () => {
   it("KatalogKasir rows hold exactly the 21 fields; the selling units of the seeded items are there", async () => {
     const r = await kueri<{ vKatalogs: J[] }>(kasir.dc, "KatalogKasir", { toko: CV, batas: 1000, lewati: 0 });

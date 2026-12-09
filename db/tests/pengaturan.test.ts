@@ -60,10 +60,25 @@ describe("simpan_toko", () => {
     [{ batas_diskon_bebas_persen: 101 }, "MUATAN_TIDAK_VALID"],
     [{ stok_minus: "bebas" }, "MUATAN_TIDAK_VALID"],
     [{ salinan_cetak: 0 }, "MUATAN_TIDAK_VALID"],
-    [{ bayar_campur_boleh: true }, "MUATAN_TIDAK_VALID"],
+    [{ bayar_campur_boleh: "ya" }, "MUATAN_TIDAK_VALID"],
     [{ mulai_jual: "2027-13-01" }, "MUATAN_TIDAK_VALID"],
   ])("%j gives %s", async (ubah, kode) => {
     expect((await aksi(k, PEMILIK, CV, "simpan_toko", { versi: 1, ...ubah })).kode).toBe(kode);
+  });
+  it("[rev 3.17] bayar_campur_boleh switches on and off (decision 287), with an audit row; absent keeps it", async () => {
+    await aksiOk(k, PEMILIK, CV, "simpan_toko", { versi: 1, bayar_campur_boleh: true });
+    expect((await toko(CV)).bayar_campur_boleh).toBe(true);
+    const a = await k.query("SELECT sebelum, sesudah FROM log_audit WHERE tabel = 'toko' AND aksi = 'simpan_toko' ORDER BY waktu DESC LIMIT 1");
+    expect([a.rows[0].sebelum.bayar_campur_boleh, a.rows[0].sesudah.bayar_campur_boleh]).toEqual([false, true]);
+    await aksiOk(k, PEMILIK, CV, "simpan_toko", { versi: 1, telepon: "021-555-0102" });
+    expect((await toko(CV)).bayar_campur_boleh).toBe(true);
+    // the other store keeps its own setting
+    expect((await toko(TOKO2)).bayar_campur_boleh).toBe(false);
+    await aksiOk(k, PEMILIK, CV, "simpan_toko", { versi: 1, bayar_campur_boleh: false });
+    expect((await toko(CV)).bayar_campur_boleh).toBe(false);
+    expect((await aksi(k, KASIR, CV, "simpan_toko", { versi: 1, bayar_campur_boleh: true })).kode).toBe("PERAN_TIDAK_BOLEH");
+    expect((await aksi(k, SENIOR, CV, "simpan_toko", { versi: 1, bayar_campur_boleh: true })).kode).toBe("PERAN_TIDAK_BOLEH");
+    expect((await toko(CV)).bayar_campur_boleh).toBe(false);
   });
   it("kode and aktif are not taken from the payload", async () => {
     await aksiOk(k, PEMILIK, TOKO2, "simpan_toko", { versi: 1, kode: "LAIN", aktif: false });

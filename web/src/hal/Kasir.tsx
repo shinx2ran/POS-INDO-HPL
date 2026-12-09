@@ -19,6 +19,7 @@ import {
   dariMuatan,
   HARGA_MANUAL_MAKS,
   fiturTerpasang,
+  galatCampur,
   hitungKeranjang,
   type IsianKertas,
   namaPersetujuanKeranjang,
@@ -539,6 +540,13 @@ export function Kasir() {
     if (kertas) return simpanKertas();
     if (k.metode === "tunai" && k.uangDiterima !== null && k.uangDiterima < h.total) return setInfo(PESAN_KODE.UANG_KURANG ?? "Uang kurang");
     if (k.metode === "transfer" && !k.referensi.trim()) return setInfo("Isi referensi transfer");
+    if (k.metode === "campur") {
+      // [rev 3.17] (decision 287) the store's switch, a cash part above 0 and below the total, and the transfer's reference
+      if (!anggotaCart.toko.bayarCampurBoleh) return setInfo("Toko ini tidak menerima bayar campur; pilih satu cara bayar");
+      const g = galatCampur(k.tunaiCampur, h.total);
+      if (g) return setInfo(g);
+      if (!k.referensi.trim()) return setInfo("Isi referensi transfer");
+    }
     setSibuk(true);
     // a phone or tablet puts the nota on the PC's print list; the PC prints directly (5.1 minta_cetak)
     const mintaCetak = perangkat !== "PC kasir";
@@ -772,6 +780,7 @@ export function Kasir() {
     else if (kertas.tanggal > hari) g.tanggal = "Tanggal nota kertas tidak boleh setelah hari ini";
     setGalatKertas(g);
     if (g.nomor || g.tanggal) return;
+    if (k.metode === "campur") return setInfo("Nota kertas: pilih satu cara bayar (Tunai, Transfer atau Tempo)");
     if (k.metode === "tunai" && k.uangDiterima !== null && k.uangDiterima < h.total) return setInfo(PESAN_KODE.UANG_KURANG ?? "Uang kurang");
     if (k.metode === "transfer" && !k.referensi.trim()) return setInfo("Isi referensi transfer");
     const sidik = sidikNotaKertas(k, h, kertas);
@@ -872,6 +881,11 @@ export function Kasir() {
 
   const masihPerlu = perlu && (perlu.diskon || perlu.ongkir || perlu.tingkat || (perlu.tempo && perlu.tempo !== "TEMPO_PERLU_PELANGGAN"));
   const metodeTampil: Metode[] = !koreksi || arah === "tambah" ? ["tunai", "transfer", "tempo"] : arah === "kembali" ? ["tunai", "transfer"] : [];
+  // [rev 3.17] (decision 287) "Tunai + Transfer": a single-store sale of a store that allows it (not a Koreksi or a paper nota);
+  // still shown, switched off, while chosen where it is not allowed, so the cashier sees why Simpan refuses it
+  const campurBoleh = !!anggotaCart?.toko.bayarCampurBoleh && !!anggotaCart.toko.transferAktif && !koreksi && !kertas;
+  const sisaTransfer = k.metode === "campur" && k.tunaiCampur !== null ? h.total - k.tunaiCampur : null;
+  const galatTunaiCampur = k.metode === "campur" && k.tunaiCampur !== null ? galatCampur(k.tunaiCampur, h.total) : null;
   const bisaSimpan = !!k.baris.length && !sibuk && !putus && (kertasTakPasti || (!masihPerlu && perlu?.tempo !== "TEMPO_PERLU_PELANGGAN"));
   // [rev 3.13] while a paper nota is being sent or its outcome is unknown, its number, date and the mode itself are locked
   const kunciKertas = sibuk || periksa;
@@ -1134,6 +1148,20 @@ export function Kasir() {
             const mati = (m === "transfer" && !anggotaCart?.toko.transferAktif) || (m === "tempo" && !anggotaCart?.toko.tempoAktif);
             return <Tombol key={m} varian={k.metode === m ? "utama" : "kedua"} disabled={mati} onClick={() => ubahK((x) => ({ ...x, metode: m }))}>{m === "tunai" ? "Tunai" : m === "transfer" ? "Transfer" : "Tempo"}</Tombol>;
           })}
+          {campurBoleh || k.metode === "campur" ? (
+            <Tombol varian={k.metode === "campur" ? "utama" : "kedua"} disabled={!campurBoleh} aria-pressed={k.metode === "campur"}
+              onClick={() => ubahK((x) => ({ ...x, metode: "campur" }))}>Tunai + Transfer</Tombol>
+          ) : null}
+          {k.metode === "campur" ? (
+            <div className="flex flex-wrap items-end gap-2" data-testid="bayar-campur">
+              <InputUang id="tunai-campur" label="Tunai" nilai={k.tunaiCampur ?? 0} ubah={(n) => ubahK((x) => ({ ...x, tunaiCampur: n || null }))} />
+              <div className="text-sm">Transfer <b data-testid="transfer-campur">{sisaTransfer !== null && !galatTunaiCampur ? rupiah(sisaTransfer) : "-"}</b></div>
+              <label className="flex flex-col text-sm">Referensi
+                <input aria-label="Referensi transfer" maxLength={100} className="rounded border border-slate-300 px-2 py-1" value={k.referensi} onChange={(e) => ubahK((x) => ({ ...x, referensi: e.target.value }))} />
+              </label>
+              {galatTunaiCampur ? <span className="text-sm text-red-600">{galatTunaiCampur}</span> : null}
+            </div>
+          ) : null}
           {k.metode === "tunai" && (!koreksi || arah === "tambah") ? (
             <div className="flex items-end gap-2">
               <InputUang id="diterima" label="Uang diterima" nilai={k.uangDiterima ?? 0} ubah={(n) => ubahK((x) => ({ ...x, uangDiterima: n || null }))} />

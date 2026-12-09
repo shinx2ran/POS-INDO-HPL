@@ -72,7 +72,7 @@ export const MuatanSimpanToko = z.object({
   batas_diskon_bebas: Uang, batas_diskon_bebas_persen: z.number().int().min(0).max(100),
   batas_ongkir_bebas: Uang.max(100_000_000), ongkir_cepat: Uang.max(100_000_000),
   stok_minus: z.enum(["peringatan", "blokir"]), salinan_cetak: z.number().int().min(1).max(5),
-  kunci_layar_menit: z.number().int().min(1).max(60), bayar_campur_boleh: z.literal(false),
+  kunci_layar_menit: z.number().int().min(1).max(60), bayar_campur_boleh: z.boolean(),
   transfer_aktif: z.boolean(), tempo_aktif: z.boolean(), laporan_pemilik_saja: z.boolean(),
   pembelian_oleh_senior: z.boolean(),
 }).partial().required({ versi: true });

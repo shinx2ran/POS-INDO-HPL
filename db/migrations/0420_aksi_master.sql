@@ -160,7 +160,8 @@ END $$;
 -- Payload {versi, <toko fields of 2.3.1 except kode>}, each optional (absent keeps the stored value).
 -- [Builder decisions] kode and aktif are not taken: kode is immutable, and a store switched off answers
 -- TOKO_NONAKTIF to every action, so it could not be switched on again from the app (a pipeline step).
--- bayar_campur_boleh accepts only false (Phase 1: one method per nota, 2.3.1). awalan_nota changed while
+-- [rev 3.17] (decision 287) bayar_campur_boleh is taken as sent, true or false (it was false only: one method
+-- per nota); while it is true simpan_nota takes a nota paid part in cash and the rest by transfer. awalan_nota changed while
 -- the store has a nota, or mulai_jual moved past a saved nota, is MUATAN_TIDAK_VALID {kolom, sebab}
 -- (no Appendix A code exists for them; the row rule is the backstop).
 CREATE OR REPLACE FUNCTION _aksi_simpan_toko(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
@@ -214,9 +215,7 @@ BEGIN
   IF m ? 'stok_minus' THEN v_baru.stok_minus := _m_pilihan(m, 'stok_minus', true, 'stok_minus', '{peringatan,blokir}'); END IF;
   IF m ? 'salinan_cetak' THEN v_baru.salinan_cetak := _m_int(m, 'salinan_cetak', true, 'salinan_cetak', 1, 5); END IF;
   IF m ? 'kunci_layar_menit' THEN v_baru.kunci_layar_menit := _m_int(m, 'kunci_layar_menit', true, 'kunci_layar_menit', 1, 60); END IF;
-  IF m ? 'bayar_campur_boleh' AND _m_bool(m, 'bayar_campur_boleh', 'bayar_campur_boleh', false) THEN
-    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'bayar_campur_boleh'));
-  END IF;
+  v_baru.bayar_campur_boleh := _m_bool(m, 'bayar_campur_boleh', 'bayar_campur_boleh', v_lama.bayar_campur_boleh);
   v_baru.transfer_aktif := _m_bool(m, 'transfer_aktif', 'transfer_aktif', v_lama.transfer_aktif);
   v_baru.tempo_aktif := _m_bool(m, 'tempo_aktif', 'tempo_aktif', v_lama.tempo_aktif);
   v_baru.laporan_pemilik_saja := _m_bool(m, 'laporan_pemilik_saja', 'laporan_pemilik_saja', v_lama.laporan_pemilik_saja);
@@ -231,7 +230,7 @@ BEGIN
         batas_diskon_bebas = v_baru.batas_diskon_bebas, batas_diskon_bebas_persen = v_baru.batas_diskon_bebas_persen,
         batas_ongkir_bebas = v_baru.batas_ongkir_bebas, ongkir_cepat = v_baru.ongkir_cepat, stok_minus = v_baru.stok_minus,
         salinan_cetak = v_baru.salinan_cetak, kunci_layar_menit = v_baru.kunci_layar_menit,
-        transfer_aktif = v_baru.transfer_aktif, tempo_aktif = v_baru.tempo_aktif,
+        bayar_campur_boleh = v_baru.bayar_campur_boleh, transfer_aktif = v_baru.transfer_aktif, tempo_aktif = v_baru.tempo_aktif,
         laporan_pemilik_saja = v_baru.laporan_pemilik_saja, pembelian_oleh_senior = v_baru.pembelian_oleh_senior,
         diubah_pada = v_waktu, diubah_oleh = ctx ->> 'uid'
      WHERE id = v_toko RETURNING * INTO v_baru;

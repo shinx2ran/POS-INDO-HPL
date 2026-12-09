@@ -15,6 +15,8 @@ export interface Toko {
   stokMinus: "peringatan" | "blokir";
   transferAktif: boolean;
   tempoAktif: boolean;
+  /** [rev 3.17] (decision 287) one nota may be paid part in cash and the rest by transfer (set by pemilik) */
+  bayarCampurBoleh: boolean;
   laporanPemilikSaja: boolean;
   batasDiskonBebas: number;
   batasDiskonBebasPersen: number;
