@@ -1,0 +1,259 @@
+// Barang, the import of the item template (impor_barang, spec 4.5): the file is read and CHECKED on this device first (nothing is
+// saved), the rows that are fine go to the database in parts, one request key per part (useNiat), one part at a time. When a part is
+// refused or the connection breaks the screen stops, says what is loaded and what is left, and "Lanjutkan" sends the rest; a part
+// that was sent twice is harmless (same key = replay), and so is a whole file sent twice (every rule of the action is a re-run rule),
+// which is what the owner does after a reload. [Builder decision] Every part is sent in the envelope of the store in the top bar: the
+// action puts each row in the store named by its column E (and checks pemilik of that store), not in the envelope's store, so a
+// part holds one store's items and its answer says so. Harga modal (Satuan & Harga G) is never sent: no action takes it on this
+// route; it comes with the opening stock (spec 4.5).
+import type { Aksi, DataImporBarang, Jawaban } from "@pos/kontrak";
+import { useRef, useState } from "react";
+import { type Bagian, bagiBagian, cekBarang, type HasilCek, JUDUL_BARANG, JUDUL_HARGA, LEMBAR_BARANG, LEMBAR_DAFTAR, LEMBAR_HARGA, muatanBagian, pengaturanImporBarang, periksaJudul } from "../data/barang-impor.ts";
+import { tanggalWib } from "../data/waktu.ts";
+import { BATAS_BERKAS_BYTE, bacaXlsx, GalatXlsx } from "../data/xlsx.ts";
+import { BannerBelumPasti, periksaNiat } from "../komponen/beli.tsx";
+import { type HasilTulis, useNiat } from "../komponen/niat.ts";
+import { PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
+import { useApp } from "../konteks.tsx";
+
+const AKSI: Aksi = "impor_barang";
+type Laporan = DataImporBarang["laporan"];
+type Status = { s: "menunggu" } | { s: "kirim" } | { s: "ok"; laporan: Laporan } | { s: "tolak"; jawaban: Jawaban } | { s: "beku" };
+interface Rencana {
+  nama: string;
+  batch: string;
+  hasil: HasilCek;
+  bagian: Bagian[];
+}
+const nama = (i: number) => `bagian-${i + 1}`;
+/** How many rows of the problem list are drawn (the rest is counted). */
+const TAMPIL_MASALAH = 200;
+
+export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik: Record<string, string>; namaToko: Record<string, string> }) {
+  const { saya, katalog } = useApp();
+  const niat = useNiat(toko);
+  const [rencana, setRencana] = useState<Rencana | null>(null);
+  const [status, setStatusState] = useState<Status[]>([]);
+  const statusRef = useRef<Status[]>([]);
+  const [pesan, setPesan] = useState<string | null>(null);
+  const [memeriksa, setMemeriksa] = useState(false);
+  const [jalan, setJalan] = useState(false);
+  const [mulai, setMulai] = useState(false);
+  const berjalan = useRef(false);
+
+  const atur = (i: number, s: Status) => {
+    statusRef.current = statusRef.current.map((x, k) => (k === i ? s : x));
+    setStatusState(statusRef.current);
+  };
+  const lepaskan = () => {
+    // a new file is a new load: its parts get new keys
+    for (let i = 0; i < statusRef.current.length; i++) niat.selesai(nama(i));
+    statusRef.current = [];
+    setStatusState([]);
+    setMulai(false);
+  };
+
+  const pilih = async (f: File | undefined) => {
+    setPesan(null);
+    setRencana(null);
+    lepaskan();
+    if (!f) return;
+    if (f.size > BATAS_BERKAS_BYTE) return setPesan("Berkas lebih dari 10 MB: pakai templat barang yang asli");
+    setMemeriksa(true);
+    try {
+      const lembar = await bacaXlsx(await f.arrayBuffer(), [LEMBAR_BARANG, LEMBAR_HARGA], [LEMBAR_DAFTAR]);
+      const barang = lembar.get(LEMBAR_BARANG)!;
+      const harga = lembar.get(LEMBAR_HARGA)!;
+      const salah = periksaJudul(barang, JUDUL_BARANG, LEMBAR_BARANG) ?? periksaJudul(harga, JUDUL_HARGA, LEMBAR_HARGA);
+      if (salah) return setPesan(salah);
+      const hasil = cekBarang(barang, harga, pemilik, lembar.get(LEMBAR_DAFTAR) ?? null);
+      const bagian = bagiBagian(hasil.grup, pengaturanImporBarang.batasByte);
+      const awal = bagian.map((): Status => ({ s: "menunggu" }));
+      statusRef.current = awal;
+      setStatusState(awal);
+      setRencana({ nama: f.name, batch: `${f.name.slice(0, 60)} ${tanggalWib(new Date())}`, hasil, bagian });
+    } catch (e) {
+      setPesan(e instanceof GalatXlsx ? e.message : "Berkas tidak bisa dibaca");
+    } finally {
+      setMemeriksa(false);
+    }
+  };
+
+  /** The store ids whose device copy of the catalogue is brought up to date after a load (the envelope's own is refreshed by the send). */
+  const segarkanKatalog = (bagian: Bagian[], status: Status[]) => {
+    const kode = new Set(bagian.filter((_, i) => status[i]?.s === "ok").map((b) => b.toko));
+    for (const k of saya?.keanggotaan ?? []) if (kode.has(k.toko.kode) && k.toko.id !== toko) void katalog.segarkan(k.toko.id).catch(() => undefined);
+  };
+
+  /** Send the parts that are not loaded yet, in order, and stop at the first one that is refused or whose outcome is unknown. */
+  const muat = async () => {
+    if (!rencana || berjalan.current) return;
+    berjalan.current = true;
+    setJalan(true);
+    setMulai(true);
+    setPesan(null);
+    try {
+      for (let i = 0; i < rencana.bagian.length; i++) {
+        if (statusRef.current[i]!.s === "ok") continue;
+        const b = rencana.bagian[i]!;
+        atur(i, { s: "kirim" });
+        const n = nama(i);
+        const tampil = { label: `Bagian ${i + 1} dari ${rencana.bagian.length}: ${b.jumlah.barang} barang ${namaToko[b.toko] ?? b.toko}` };
+        const h: HasilTulis<DataImporBarang> = niat.tidakPasti(n)
+          ? await niat.ulang<DataImporBarang>(n, AKSI)
+          : await niat.tulis<DataImporBarang>(n, AKSI, muatanBagian(b, rencana.batch, i + 1), tampil);
+        if (h.jenis === "ok") {
+          niat.selesai(n);
+          atur(i, { s: "ok", laporan: h.jawaban.data!.laporan });
+        } else if (h.jenis === "tolak") {
+          atur(i, { s: "tolak", jawaban: h.jawaban });
+          return;
+        } else if (h.jenis === "periksa" || h.jenis === "masuk_ulang") {
+          atur(i, { s: "beku" });
+          if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
+          return;
+        } else {
+          // sibuk / tertunda: this screen was left or another send holds the key: nothing was sent from here
+          atur(i, { s: "menunggu" });
+          return;
+        }
+      }
+    } finally {
+      berjalan.current = false;
+      setJalan(false);
+      if (rencana) segarkanKatalog(rencana.bagian, statusRef.current);
+    }
+  };
+
+  /** After an unknown outcome: what the database stored under the part's key (only an ok answer counts as arrived). */
+  const periksa = async (i: number) => {
+    setPesan(null);
+    const j = await periksaNiat(niat, nama(i));
+    if (j === null) return;
+    if (typeof j === "string") return setPesan(j);
+    niat.selesai(nama(i));
+    atur(i, { s: "ok", laporan: (j.data as DataImporBarang).laporan });
+  };
+
+  const bagian = rencana?.bagian ?? [];
+  const ok = status.filter((x): x is Extract<Status, { s: "ok" }> => x.s === "ok");
+  const sisa = bagian.length - ok.length;
+  const kirim = status.findIndex((x) => x.s === "kirim");
+  const beku = status.findIndex((x) => x.s === "beku");
+  const ditolak = status.findIndex((x) => x.s === "tolak");
+  const tolak = ditolak >= 0 ? (status[ditolak] as Extract<Status, { s: "tolak" }>).jawaban : null;
+  const galat = tolak?.kode === "IMPOR_ADA_GALAT" ? ((tolak.rincian?.baris ?? []) as { lembar: string; baris: number; kolom: string; kode: string; pesan: string }[]) : [];
+  const jumlah = (f: (l: Laporan) => number) => ok.reduce((a, x) => a + f(x.laporan), 0);
+  const selesai = rencana !== null && bagian.length > 0 && sisa === 0;
+  const h = rencana?.hasil;
+  const belumCocok = ok.flatMap((x) => x.laporan.supplier_belum_cocok);
+  const catatan = ok.flatMap((x) => x.laporan.peringatan);
+
+  return (
+    <section aria-label="Impor barang" className="mt-6 flex flex-col gap-2 rounded bg-white p-4">
+      <h2 className="font-semibold">Impor dari templat (lembar “Barang” dan “Satuan &amp; Harga”)</h2>
+      <p className="text-xs text-slate-500">
+        Pilih templat barang versi 5 yang sudah diisi. Berkas diperiksa dulu di sini dan belum ada yang disimpan. Baris yang bermasalah dilewati, sisanya dimuat
+        per bagian. Aman diulang: barang, satuan, dan harga yang sama tidak dimuat dua kali. Harga modal dimuat bersama stok awal, bukan di sini.
+      </p>
+      <input aria-label="Berkas templat barang" type="file" accept=".xlsx" disabled={jalan || beku >= 0} onChange={(e) => void pilih(e.target.files?.[0])} />
+      {memeriksa ? <p className="text-sm text-slate-500">Memeriksa berkas…</p> : null}
+      {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
+
+      {h ? (
+        <div aria-label="Hasil pemeriksaan" role="group" className="flex flex-col gap-2">
+          <p className="text-sm">
+            {h.dibaca.barang} baris barang dan {h.dibaca.satuan} baris satuan &amp; harga dibaca di “{rencana!.nama}”. Belum ada yang disimpan.
+          </p>
+          {h.contoh.barang + h.contoh.satuan > 0 ? (
+            <p className="text-sm text-slate-600">Baris contoh (CONTOH) dilewati: {h.contoh.barang} di Barang, {h.contoh.satuan} di Satuan &amp; Harga.</p>
+          ) : null}
+          <table className="w-full max-w-xl text-sm" aria-label="Akan dimuat">
+            <thead><tr className="border-b text-left"><th className="p-1">Toko</th><th className="text-right">Barang</th><th className="text-right">Satuan jual</th><th className="text-right">Harga</th></tr></thead>
+            <tbody>
+              {Object.entries(h.perToko).map(([kode, t]) => (
+                <tr key={kode} className="border-b"><td className="p-1">{namaToko[kode] ?? kode}</td><td className="text-right">{t.barang}</td><td className="text-right">{t.satuan}</td><td className="text-right">{t.harga}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="text-sm font-semibold" data-testid="ringkas-cek">
+            Akan dimuat: {h.grup.length} barang dalam {bagian.length} bagian. Dilewati: {h.dilewati.barang} baris barang, {h.dilewati.satuan} baris satuan &amp; harga.
+          </p>
+          {h.peringatan.length ? <ul aria-label="Catatan pemeriksaan" className="list-disc rounded border border-amber-300 bg-amber-50 py-2 pl-6 pr-2 text-sm text-amber-900">{h.peringatan.map((p, i) => <li key={i}>{p}</li>)}</ul> : null}
+          {h.masalah.length ? (
+            <div>
+              <p className="mb-1 text-sm font-semibold">Baris yang dilewati ({h.masalah.length} masalah)</p>
+              <table className="w-full text-sm" aria-label="Baris dilewati">
+                <thead><tr className="border-b text-left"><th className="p-1">Lembar</th><th>Baris</th><th>Kolom</th><th>Alasan</th></tr></thead>
+                <tbody>
+                  {h.masalah.slice(0, TAMPIL_MASALAH).map((m, i) => (
+                    <tr key={i} className="border-b align-top"><td className="p-1">{m.lembar}</td><td>{m.baris}</td><td>{m.kolom}</td><td>{m.alasan}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+              {h.masalah.length > TAMPIL_MASALAH ? <p className="text-xs text-slate-500">Dan {h.masalah.length - TAMPIL_MASALAH} masalah lain. Perbaiki yang di atas dulu, lalu pilih berkas lagi.</p> : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {bagian.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          <table className="w-full text-sm" aria-label="Bagian impor">
+            <thead><tr className="border-b text-left"><th className="p-1">Bagian</th><th>Toko</th><th className="text-right">Barang</th><th className="text-right">Satuan</th><th className="pl-3">Status</th></tr></thead>
+            <tbody>
+              {bagian.map((b, i) => {
+                const s = status[i] ?? { s: "menunggu" as const };
+                return (
+                  <tr key={i} className="border-b align-top">
+                    <td className="p-1">{i + 1} dari {bagian.length}</td><td>{namaToko[b.toko] ?? b.toko}</td>
+                    <td className="text-right">{b.jumlah.barang}</td><td className="text-right">{b.satuan_harga.length}</td>
+                    <td className="pl-3">
+                      {s.s === "ok" ? `Dimuat: ${s.laporan.barang_baru} barang baru, ${s.laporan.barang_diubah} diubah, ${s.laporan.satuan_baru} satuan baru, ${s.laporan.harga_baru} harga baru`
+                        : s.s === "kirim" ? "Mengirim…"
+                          : s.s === "tolak" ? "Ditolak, tidak ada yang disimpan di bagian ini"
+                            : s.s === "beku" ? "Belum pasti: koneksi putus atau jawaban tidak sampai"
+                              : "Belum dikirim"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {mulai ? <p role="status" className="text-sm font-semibold">Dimuat {ok.length} dari {bagian.length} bagian{kirim >= 0 ? `, mengirim bagian ${kirim + 1}…` : ""}</p> : null}
+          {mulai && kirim < 0 && !selesai ? (
+            <PesanInfo warna="kuning">
+              {ok.length} dari {bagian.length} bagian sudah dimuat, {sisa} belum. Yang sudah dimuat tidak akan dimuat dua kali. Tekan Lanjutkan untuk meneruskan.
+            </PesanInfo>
+          ) : null}
+          {beku >= 0 ? (
+            <BannerBelumPasti label={(niat.tampilnya(nama(beku)) as { label: string } | undefined)?.label} sebutan="bagian impor ini" sibuk={niat.sibuk}
+              onUlang={() => void muat()} onPeriksa={() => void periksa(beku)} />
+          ) : null}
+          <PesanTolak jawaban={tolak} />
+          {galat.length ? (
+            <div>
+              <p className="mb-1 text-sm">Perbaiki baris ini di berkas, lalu pilih berkas lagi (bagian yang sudah dimuat tidak akan dimuat dua kali).</p>
+              <table className="text-sm" aria-label="Baris salah">
+                <thead><tr className="text-left"><th className="pr-3">Lembar</th><th className="pr-3">Baris</th><th className="pr-3">Kolom</th><th>Masalah</th></tr></thead>
+                <tbody>{galat.slice(0, TAMPIL_MASALAH).map((g, i) => <tr key={i}><td className="pr-3">{g.lembar}</td><td className="pr-3">{g.baris}</td><td className="pr-3">{g.kolom}</td><td>{g.pesan} <span className="font-mono text-xs">({g.kode})</span></td></tr>)}</tbody>
+              </table>
+            </div>
+          ) : null}
+          {selesai ? (
+            <PesanInfo warna="hijau">
+              <div>
+                Selesai: {bagian.length} bagian dimuat. Barang baru {jumlah((l) => l.barang_baru)}, diubah {jumlah((l) => l.barang_diubah)}, satuan baru {jumlah((l) => l.satuan_baru)}, harga baru {jumlah((l) => l.harga_baru)}.
+              </div>
+              {belumCocok.length ? <div>Supplier utama yang belum cocok dengan daftar supplier ({belumCocok.length} barang): nama disimpan, dan ditautkan saat supplier itu dimuat.</div> : null}
+              {catatan.length ? <ul className="list-disc pl-5">{catatan.slice(0, 20).map((c, i) => <li key={i}>{c.lembar ? `${c.lembar} ` : ""}baris {c.baris}: {c.pesan}</li>)}</ul> : null}
+            </PesanInfo>
+          ) : null}
+          <div className="flex gap-2">
+            <Tombol disabled={jalan || selesai || niat.sibuk} onClick={() => void muat()}>{mulai ? "Lanjutkan" : "Muat"}</Tombol>
+          </div>
+        </div>
+      ) : h ? <PesanInfo warna="kuning">Tidak ada baris yang bisa dimuat dari berkas ini.</PesanInfo> : null}
+    </section>
+  );
+}

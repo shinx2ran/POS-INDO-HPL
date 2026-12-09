@@ -1,0 +1,393 @@
+// The item master import (4.5 impor_barang) on the device: the template's two sheets "Barang" and "Satuan & Harga" are CHECKED here first
+// (nothing is sent), the rows that are fine are grouped into parts, and each part is one impor_barang call. [Builder decision]
+//   * The database decides (all or nothing per call, IMPOR_ADA_GALAT lists every bad row); this module only keeps a bad row out of a
+//     part so one typo does not stop the other 1,999 items. Every rule below is the SQL's (_aksi_impor_barang 0420_aksi_master.sql,
+//     _desimal_teks 0010_dasar.sql) or the template's own Cek rule, and a row it lets through that the database still refuses only
+//     costs a refused part, never a wrong value: the cells go to the database as they are in the file.
+//   * Cells are sent by column letter (a..m of Barang, a..f of Satuan & Harga) with the sheet row number in `baris`. Harga modal
+//     (column G of Satuan & Harga) is NEVER sent (rev 3.4: the database refuses a row that carries it); Catatan (L, H) is read here for
+//     the CONTOH marker only and is not sent.
+//   * A part holds whole items (the Barang row with its own unit rows): a new item needs a unit row in the same call (4.5 "Size of a
+//     call"), and a part is at most 200 KiB so it stays under the 256 KiB the envelope accepts. Parts are per store, in file order.
+//   * Re-running is safe (every rule of the action is a re-run rule: an empty cell keeps the stored value, a price row is added only
+//     when the price differs, a unit only when missing), which is also what makes "Lanjutkan" after a break safe.
+import { KODE_POLA } from "@pos/kontrak";
+import type { Sel } from "./xlsx.ts";
+
+export const LEMBAR_BARANG = "Barang";
+export const LEMBAR_HARGA = "Satuan & Harga";
+export const LEMBAR_DAFTAR = "Daftar";
+
+/** The headers of templat-barang version 5, columns A.. of each sheet (row 1). */
+export const JUDUL_BARANG = [
+  "Kode barang", "Nama barang", "ID/Kode SKU Toqoo", "Kategori", "Toko pemilik", "Satuan dasar", "Tebal (mm)", "Ukuran lembar",
+  "Volume per satuan dasar (m3)", "Stok minimum", "Supplier utama", "Catatan", "Boleh dijual pecahan",
+] as const;
+export const JUDUL_HARGA = [
+  "Kode barang", "Satuan jual", "Isi (berapa satuan dasar)", "Harga Standar", "Harga Tukang", "Harga Langganan", "Harga modal", "Catatan",
+] as const;
+
+/** A part is at most this many bytes of payload (spec 4.5 "Size of a call": 200 KiB under the envelope's 262,144). */
+export const BATAS_BYTE_BAGIAN = 200 * 1024;
+/** Tests make the parts small (and so many); the screen reads it when a file is checked. */
+export const pengaturanImporBarang: { batasByte: number } = { batasByte: BATAS_BYTE_BAGIAN };
+
+type Rec = Record<string, Sel>;
+type Baris = readonly (Sel | undefined)[];
+
+const huruf = (i: number) => String.fromCharCode(65 + i);
+const rapi = (s: Sel | undefined) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+
+/** Row 1 must carry the template's headers: null when it does, else a sentence for the owner. */
+export function periksaJudul(baris: readonly Baris[], judul: readonly string[], lembar: string): string | null {
+  const kepala = baris[0] ?? [];
+  for (let i = 0; i < judul.length; i++) {
+    if (rapi(kepala[i]) !== rapi(judul[i])) {
+      return `Lembar "${lembar}": kolom ${huruf(i)} harus berjudul "${judul[i]}" (ditemukan: "${String(kepala[i] ?? "").trim()}"). Pakai templat barang versi 5, yang punya kolom "Boleh dijual pecahan" dan "Harga modal".`;
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- cell readers (the SQL's)
+
+/** _sel: a cell as text trimmed of spaces, tabs, line breaks and U+00A0; null when blank. */
+export function sel(v: Sel | undefined): string | null {
+  if (v === null || v === undefined) return null;
+  const t = String(v).replace(/^[ \t\r\n ]+|[ \t\r\n ]+$/g, "");
+  return t === "" ? null : t;
+}
+
+/**
+ * _desimal_teks: the decimal in a number cell or a text cell (point or comma), at most `skala` decimals, min <= x <= maks; null when it is
+ * not one. With skala 0 a text cell must be digits only ('350.000' is refused, never read as 350).
+ */
+export function desimalTeks(v: Sel | undefined, skala: number, min: number, maks: number): number | null {
+  if (v === null || v === undefined) return null;
+  const t0 = String(v).replace(/^[  ]+|[  ]+$/g, "");
+  if (skala === 0 && typeof v === "string" && !/^[0-9]{1,15}$/.test(t0)) return null;
+  const t = t0.replaceAll(",", ".");
+  if (!/^[0-9]{1,15}(\.[0-9]+)?$/.test(t)) return null;
+  if ((t.split(".")[1] ?? "").replace(/0+$/, "").length > skala) return null;
+  const n = Number(t);
+  return n < min || n > maks ? null : n;
+}
+
+/** _ya_tidak: true for Ya, false for Tidak (without case), undefined for another word. */
+const yaTidak = (t: string): boolean | undefined => (t.toLowerCase() === "ya" ? true : t.toLowerCase() === "tidak" ? false : undefined);
+
+/** _kode_toko_label: "CV" -> CV, "Toko kedua" -> TOKO2 (without case, runs of spaces as one). */
+export function kodeTokoDariLabel(label: string): string | null {
+  const x = label.replace(/\s+/g, " ").toLowerCase();
+  return x === "cv" ? "CV" : x === "toko kedua" ? "TOKO2" : null;
+}
+
+const MARKA_CONTOH = "CONTOH - hapus";
+/** _contoh: a code or name that starts with CONTOH (without case), or a note holding the exact marker. */
+const adalahContoh = (kode: string | null, nama: string | null, catatan: string | null) =>
+  (kode ?? "").toUpperCase().startsWith("CONTOH") || (nama ?? "").toUpperCase().startsWith("CONTOH") || (catatan ?? "").includes(MARKA_CONTOH);
+
+// ---------------------------------------------------------------- the check
+
+export interface MasalahBaris {
+  lembar: typeof LEMBAR_BARANG | typeof LEMBAR_HARGA;
+  /** the row number in the sheet (as Excel shows it) */
+  baris: number;
+  /** the column letter, or "" for a whole row */
+  kolom: string;
+  alasan: string;
+  /** salah: the row itself is wrong; turunan: the row is fine but its item or unit is skipped; toko: the user is not pemilik of its store */
+  jenis: "salah" | "turunan" | "toko";
+}
+
+/** One item with its units, as it goes to the database. */
+export interface GrupItem {
+  /** the store's kode (CV, TOKO2) */
+  toko: string;
+  kode: string;
+  barang: Rec;
+  satuan: Rec[];
+  /** price cells held by the unit rows (Standar, Tukang, Langganan) */
+  harga: number;
+}
+
+export interface RingkasToko {
+  barang: number;
+  satuan: number;
+  harga: number;
+}
+
+export interface HasilCek {
+  grup: GrupItem[];
+  masalah: MasalahBaris[];
+  /** rows of the examples (CONTOH) left out, as the template's Cek and the database refuse them */
+  contoh: { barang: number; satuan: number };
+  /** rows with something in them, examples apart */
+  dibaca: { barang: number; satuan: number };
+  /** rows that will not be sent (a row counted once however many reasons it has) */
+  dilewati: { barang: number; satuan: number };
+  perToko: Record<string, RingkasToko>;
+  /** notes that stop nothing */
+  peringatan: string[];
+}
+
+interface DataBarang {
+  baris: number;
+  kode: string;
+  kunci: string;
+  c: (string | null)[];
+  mentah: Baris;
+}
+
+/** The sheet's data rows: row number (Excel's) and the cells, blank rows dropped. `lebar` is how many columns are read. */
+function barisIsi(sheet: readonly Baris[], lebar: number): { baris: number; mentah: Baris; c: (string | null)[] }[] {
+  const hasil: { baris: number; mentah: Baris; c: (string | null)[] }[] = [];
+  for (let i = 1; i < sheet.length; i++) {
+    const mentah = sheet[i] ?? [];
+    const c = Array.from({ length: lebar }, (_, k) => sel(mentah[k]));
+    if (c.every((x) => x === null)) continue;
+    hasil.push({ baris: i + 1, mentah, c });
+  }
+  return hasil;
+}
+
+const HURUF_BARANG = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "m"] as const;
+
+/**
+ * Check the two sheets (the rows as bacaXlsx gives them, row 1 the header). `daftar` is the template's sheet "Daftar" when the file has
+ * it (only for notes). `pemilik` maps the kode of every store the user is pemilik of to its name: rows of another store are left out
+ * with the reason. Never throws.
+ */
+export function cekBarang(
+  barang: readonly Baris[],
+  harga: readonly Baris[],
+  pemilik: Readonly<Record<string, string>>,
+  daftar: readonly Baris[] | null = null,
+): HasilCek {
+  const masalah: MasalahBaris[] = [];
+  const baris = { b: new Set<number>(), s: new Set<number>() };
+  const tolak = (lembar: MasalahBaris["lembar"], n: number, kolom: string, alasan: string, jenis: MasalahBaris["jenis"] = "salah") => {
+    masalah.push({ lembar, baris: n, kolom, alasan, jenis });
+    (lembar === LEMBAR_BARANG ? baris.b : baris.s).add(n);
+  };
+  const contoh = { barang: 0, satuan: 0 };
+  const dibaca = { barang: 0, satuan: 0 };
+
+  // ---- sheet Barang: the rows, then the codes that occur twice
+  type Entri = DataBarang & { contoh: boolean };
+  const entri: Entri[] = [];
+  for (const r of barisIsi(barang, 13)) {
+    const kode = r.c[0];
+    const ct = adalahContoh(kode, r.c[1], r.c[11]);
+    if (ct) { contoh.barang += 1; if (kode) entri.push({ baris: r.baris, kode, kunci: kode.toLowerCase(), c: r.c, mentah: r.mentah, contoh: true }); continue; }
+    dibaca.barang += 1;
+    const sah = kode !== null && KODE_POLA.test(kode);
+    if (!sah) { tolak(LEMBAR_BARANG, r.baris, "A", "Kode barang kosong, lebih dari 20 karakter, atau berisi spasi atau karakter yang tidak boleh"); continue; }
+    entri.push({ baris: r.baris, kode, kunci: kode.toLowerCase(), c: r.c, mentah: r.mentah, contoh: false });
+  }
+  const perKunci = new Map<string, Entri[]>();
+  for (const e of entri) if (!e.contoh) perKunci.set(e.kunci, [...(perKunci.get(e.kunci) ?? []), e]);
+  /** why a code's rows of Satuan & Harga are left out, by code (an item that is not loaded) */
+  const alasanItem = new Map<string, string>();
+  const contohKunci = new Set(entri.filter((e) => e.contoh).map((e) => e.kunci));
+
+  const toqooDilihat = new Map<string, number>();
+  const unitItem = new Map<string, Entri>();
+  const dasarItem = new Map<string, string>();
+  const tokoItem = new Map<string, string>();
+  const payloadItem = new Map<string, Rec>();
+  const kategoriTak: Map<string, number> = new Map();
+  const dasarTak: Map<string, number> = new Map();
+  const daftarKat = new Set<string>();
+  const daftarSat = new Set<string>();
+  if (daftar) {
+    for (let i = 1; i < daftar.length; i++) {
+      const k = sel(daftar[i]?.[1]);
+      const s = sel(daftar[i]?.[2]);
+      if (k) daftarKat.add(k.toLowerCase());
+      if (s) daftarSat.add(s.toLowerCase());
+    }
+  }
+
+  for (const e of entri) {
+    if (e.contoh) continue;
+    const dobel = perKunci.get(e.kunci)!;
+    if (dobel.length > 1) {
+      tolak(LEMBAR_BARANG, e.baris, "A", `Kode barang "${e.kode}" dobel di lembar Barang (baris ${dobel.map((x) => x.baris).join(" dan ")})`);
+      alasanItem.set(e.kunci, "kode barangnya dobel di lembar Barang");
+      continue;
+    }
+    const [, nama, toqoo, kategori, tokoLabel, dasar, tebal, ukuran, volume, stok, supplier, , pecahan] = e.c;
+    const m = e.mentah;
+    const salah: { kolom: string; alasan: string }[] = [];
+    const s = (kolom: string, alasan: string) => salah.push({ kolom, alasan });
+    let toko: string | null = null;
+    if (tokoLabel === null) s("E", "Toko pemilik kosong: isi CV atau Toko kedua");
+    else if ((toko = kodeTokoDariLabel(tokoLabel)) === null) s("E", `Toko pemilik "${tokoLabel}" tidak dikenal: isi CV atau Toko kedua`);
+    if (nama === null || [...nama].length > 100) s("B", "Nama barang kosong atau lebih dari 100 karakter");
+    if (kategori === null || [...kategori].length > 40) s("D", "Kategori kosong atau lebih dari 40 karakter");
+    if (dasar === null || [...dasar].length > 20) s("F", "Satuan dasar kosong atau lebih dari 20 karakter");
+    if (tebal !== null && desimalTeks(m[6], 2, 0, 200) === null) s("G", "Tebal (mm) harus angka 0 sampai 200, paling banyak 2 desimal");
+    if (ukuran !== null && [...ukuran].length > 40) s("H", "Ukuran lembar lebih dari 40 karakter");
+    if (volume !== null) { const v = desimalTeks(m[8], 5, 0, 9.99999); if (v === null || v === 0) s("I", "Volume harus angka lebih dari 0 dan kurang dari 10, paling banyak 5 desimal"); }
+    if (stok !== null && desimalTeks(m[9], 0, 0, 99999999999) === null) s("J", "Stok minimum harus bilangan bulat 0 atau lebih, tanpa titik atau koma");
+    if (supplier !== null && [...supplier.replace(/ {2,}/g, " ")].length > 100) s("K", "Supplier utama lebih dari 100 karakter");
+    if (pecahan !== null && yaTidak(pecahan) === undefined) s("M", "Boleh dijual pecahan harus Ya atau Tidak");
+    const idBaru: string[] = [];
+    for (const x of (toqoo ?? "").split(",").map((t) => t.replace(/^[ \t\r\n ]+|[ \t\r\n ]+$/g, "")).filter((t) => t !== "")) {
+      const kx = x.toLowerCase();
+      if ([...x].length > 100) s("C", "ID Toqoo lebih dari 100 karakter");
+      else if (toqooDilihat.has(kx) || idBaru.includes(kx)) s("C", `ID Toqoo "${x}" dipakai lebih dari sekali (baris ${toqooDilihat.get(kx) ?? e.baris} dan ${e.baris})`);
+      else idBaru.push(kx);
+    }
+    if (salah.length) {
+      for (const x of salah) tolak(LEMBAR_BARANG, e.baris, x.kolom, x.alasan);
+      alasanItem.set(e.kunci, "barisnya bermasalah");
+      continue;
+    }
+    for (const kx of idBaru) toqooDilihat.set(kx, e.baris);
+    if (!pemilik[toko!]) {
+      tolak(LEMBAR_BARANG, e.baris, "E", `Anda bukan pemilik toko "${tokoLabel}": barang tidak dimuat`, "toko");
+      alasanItem.set(e.kunci, `Anda bukan pemilik toko "${tokoLabel}"`);
+      continue;
+    }
+    const p: Rec = { baris: e.baris };
+    HURUF_BARANG.forEach((h, k) => {
+      const v = m[k === 11 ? 12 : k];
+      if (v !== null && v !== undefined && !(typeof v === "string" && sel(v) === null)) p[h] = v;
+    });
+    unitItem.set(e.kunci, e);
+    dasarItem.set(e.kunci, dasar!.toLowerCase());
+    tokoItem.set(e.kunci, toko!);
+    payloadItem.set(e.kunci, p);
+    if (daftarKat.size && !daftarKat.has(kategori!.toLowerCase())) kategoriTak.set(kategori!, (kategoriTak.get(kategori!) ?? 0) + 1);
+    if (daftarSat.size && !daftarSat.has(dasar!.toLowerCase())) dasarTak.set(dasar!, (dasarTak.get(dasar!) ?? 0) + 1);
+  }
+
+  // ---- sheet Satuan & Harga
+  const satuanItem = new Map<string, Rec[]>();
+  const hargaItem = new Map<string, number>();
+  const unitDilihat = new Set<string>();
+  const unitSalah = new Map<string, number[]>();
+  const satuanTak = new Map<string, number>();
+  for (const r of barisIsi(harga, 8)) {
+    const [kode, satuan, isi, standar, tukang, langganan, , catatan] = r.c;
+    if (adalahContoh(kode, null, catatan) || (kode !== null && contohKunci.has(kode.toLowerCase()))) { contoh.satuan += 1; continue; }
+    dibaca.satuan += 1;
+    if (kode === null) { tolak(LEMBAR_HARGA, r.baris, "A", "Kode barang kosong"); continue; }
+    const kunci = kode.toLowerCase();
+    if (!perKunci.has(kunci)) { tolak(LEMBAR_HARGA, r.baris, "A", `Kode barang "${kode}" tidak ada di lembar Barang: tambahkan barangnya di sana`); continue; }
+    const item = unitItem.get(kunci);
+    if (!item) { tolak(LEMBAR_HARGA, r.baris, "A", `Barang "${kode}" tidak dimuat karena ${alasanItem.get(kunci) ?? "barisnya bermasalah"}`, "turunan"); continue; }
+    const salah: { kolom: string; alasan: string }[] = [];
+    const s = (kolom: string, alasan: string) => salah.push({ kolom, alasan });
+    if (satuan === null || [...satuan].length > 20) s("B", "Satuan jual kosong atau lebih dari 20 karakter");
+    else {
+      const ku = `${kunci}/${satuan.toLowerCase()}`;
+      if (unitDilihat.has(ku)) s("B", `Satuan "${satuan}" dobel untuk barang ${kode}`);
+      unitDilihat.add(ku);
+    }
+    const nIsi = desimalTeks(r.mentah[2], 3, 0.001, 99999999999.999);
+    if (typeof r.mentah[2] === "string" && isi !== null && /^[1-9][0-9]{0,2}([.,][0-9]{3})+$/.test(isi)) s("C", `Isi "${isi}" bisa dibaca ribuan atau desimal: ketik sebagai angka`);
+    else if (nIsi === null) s("C", "Isi harus angka lebih dari 0, paling banyak 3 desimal");
+    else if (satuan !== null && satuan.toLowerCase() === dasarItem.get(kunci) && nIsi !== 1) s("C", `Satuan dasar "${satuan}" harus berisi 1`);
+    const nama = ["Standar", "Tukang", "Langganan"];
+    [standar, tukang, langganan].forEach((v, k) => {
+      if (v !== null && desimalTeks(r.mentah[3 + k], 0, 0, 9_000_000_000_000) === null) s(huruf(3 + k), `Harga ${nama[k]} harus rupiah bulat: angka saja, tanpa titik, koma atau Rp`);
+    });
+    if (standar === null) s("D", "Harga Standar wajib diisi");
+    if (salah.length) {
+      for (const x of salah) tolak(LEMBAR_HARGA, r.baris, x.kolom, x.alasan);
+      unitSalah.set(kunci, [...(unitSalah.get(kunci) ?? []), r.baris]);
+      continue;
+    }
+    const p: Rec = { baris: r.baris };
+    (["a", "b", "c", "d", "e", "f"] as const).forEach((h, k) => {
+      const v = r.mentah[k];
+      if (v !== null && v !== undefined && !(typeof v === "string" && sel(v) === null)) p[h] = v;
+    });
+    satuanItem.set(kunci, [...(satuanItem.get(kunci) ?? []), p]);
+    hargaItem.set(kunci, (hargaItem.get(kunci) ?? 0) + [standar, tukang, langganan].filter((v) => v !== null).length);
+    if (daftarSat.size && !daftarSat.has(satuan!.toLowerCase())) satuanTak.set(satuan!, (satuanTak.get(satuan!) ?? 0) + 1);
+  }
+
+  // ---- whole-item rule: a new item needs a unit row, and the file's order is kept
+  const grup: GrupItem[] = [];
+  for (const e of entri) {
+    if (e.contoh || !unitItem.has(e.kunci)) continue;
+    const unit = satuanItem.get(e.kunci);
+    if (!unit?.length) {
+      tolak(LEMBAR_BARANG, e.baris, "A", unitSalah.has(e.kunci)
+        ? "Barang tidak dimuat: tidak ada satu pun baris Satuan & Harga yang benar (lihat barisnya di lembar Satuan & Harga)"
+        : "Barang tidak dimuat: belum punya baris di lembar Satuan & Harga");
+      continue;
+    }
+    grup.push({ toko: tokoItem.get(e.kunci)!, kode: e.kode, barang: payloadItem.get(e.kunci)!, satuan: unit, harga: hargaItem.get(e.kunci) ?? 0 });
+  }
+
+  const perToko: Record<string, RingkasToko> = {};
+  for (const g of grup) {
+    const t = (perToko[g.toko] ??= { barang: 0, satuan: 0, harga: 0 });
+    t.barang += 1;
+    t.satuan += g.satuan.length;
+    t.harga += g.harga;
+  }
+  masalah.sort((x, y) => (x.lembar === y.lembar ? 0 : x.lembar === LEMBAR_BARANG ? -1 : 1) || x.baris - y.baris || x.kolom.localeCompare(y.kolom));
+  const peringatan: string[] = [];
+  const catat = (apa: string, m: Map<string, number>) => {
+    if (m.size) peringatan.push(`${apa} yang tidak ada di lembar Daftar (tetap dimuat): ${[...m].slice(0, 10).map(([k, n]) => `${k} (${n})`).join(", ")}${m.size > 10 ? ", ..." : ""}`);
+  };
+  catat("Kategori", kategoriTak);
+  catat("Satuan dasar", dasarTak);
+  catat("Satuan jual", satuanTak);
+  return { grup, masalah, contoh, dibaca, dilewati: { barang: baris.b.size, satuan: baris.s.size }, perToko, peringatan };
+}
+
+// ---------------------------------------------------------------- the parts
+
+export interface Bagian {
+  /** the store's kode */
+  toko: string;
+  barang: Rec[];
+  satuan_harga: Rec[];
+  jumlah: { barang: number; satuan: number; harga: number };
+}
+
+const enc = new TextEncoder();
+/** The size of a row as PostgreSQL prints the payload (jsonb text puts a space after each ':' and ','), a little over. */
+function ukuranBaris(r: Rec): number {
+  return enc.encode(JSON.stringify(r)).length + 2 * Object.keys(r).length + 2;
+}
+
+/**
+ * The checked items as parts: items of one store together, in file order, a part closed when the next item would take it over
+ * `batas` bytes. An item is never split (its unit rows go with it).
+ */
+export function bagiBagian(grup: readonly GrupItem[], batas: number = BATAS_BYTE_BAGIAN): Bagian[] {
+  const hasil: Bagian[] = [];
+  const tokoUrut = [...new Set(grup.map((g) => g.toko))].sort();
+  for (const toko of tokoUrut) {
+    let kini: Bagian | null = null;
+    let ukuran = 0;
+    for (const g of grup.filter((x) => x.toko === toko)) {
+      const u = ukuranBaris(g.barang) + g.satuan.reduce((a, r) => a + ukuranBaris(r), 0);
+      if (!kini || (ukuran + u > batas && kini.barang.length > 0)) {
+        kini = { toko, barang: [], satuan_harga: [], jumlah: { barang: 0, satuan: 0, harga: 0 } };
+        hasil.push(kini);
+        ukuran = 0;
+      }
+      kini.barang.push(g.barang);
+      kini.satuan_harga.push(...g.satuan);
+      kini.jumlah.barang += 1;
+      kini.jumlah.satuan += g.satuan.length;
+      kini.jumlah.harga += g.harga;
+      ukuran += u;
+    }
+  }
+  return hasil;
+}
+
+/** The payload of one part. `batch` is the label of this file's load; the part number is added to it (spec 4.5: "…-1", "…-2"). */
+export function muatanBagian(b: Bagian, batch: string, nomor: number): Record<string, unknown> {
+  return { versi: 1, batch_impor: `${batch.slice(0, 90)}-${nomor}`, barang: b.barang, satuan_harga: b.satuan_harga };
+}

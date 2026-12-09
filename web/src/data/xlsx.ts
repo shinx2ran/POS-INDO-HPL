@@ -52,7 +52,8 @@ async function bacaEntri(b: Uint8Array, e: Entri): Promise<string> {
   if (e.metode === 0) return new TextDecoder().decode(data);
   if (e.metode !== 8) throw new GalatXlsx("Kompresi .xlsx tidak dikenal");
   const ds = new DecompressionStream("deflate-raw");
-  const keluar = new Blob([data.slice()]).stream().pipeThrough(ds);
+  // a Response body, not Blob.stream(): the same in a browser and in the test environment (jsdom's Blob has no stream())
+  const keluar = new Response(data.slice()).body!.pipeThrough(ds);
   return await new Response(keluar).text();
 }
 
@@ -77,23 +78,26 @@ export async function namaLembar(berkas: ArrayBuffer): Promise<string[]> {
   return el(xml(await bacaEntri(b, wb)), "sheet").map((s) => s.getAttribute("name") ?? "");
 }
 
-/** The rows of the named sheet (row 1 first), each an array of cells from column A. Missing rows are empty arrays. */
-export async function bacaLembar(berkas: ArrayBuffer, lembar: string): Promise<Sel[][]> {
-  const b = new Uint8Array(berkas);
-  const z = daftarZip(b);
-  const wb = z.get("xl/workbook.xml");
-  const rels = z.get("xl/_rels/workbook.xml.rels");
-  if (!wb || !rels) throw new GalatXlsx("Berkas bukan .xlsx");
-  const sheet = el(xml(await bacaEntri(b, wb)), "sheet").find((s) => s.getAttribute("name") === lembar);
+/** The largest file the web reads (the item template is about 1.5 MB with its prepared rows). */
+export const BATAS_BERKAS_BYTE = 10 * 1024 * 1024;
+
+type Zip = Map<string, Entri>;
+
+async function bacaBersama(b: Uint8Array, z: Zip): Promise<string[]> {
+  const ss = z.get("xl/sharedStrings.xml");
+  return ss ? el(xml(await bacaEntri(b, ss)), "si").map((si) => el(si, "t").map((t) => t.textContent ?? "").join("")) : [];
+}
+
+/** The rows of one sheet part: each row an array of cells from column A; missing rows are empty arrays. */
+async function bacaBagianLembar(b: Uint8Array, z: Zip, wbXml: Document, rels: Document, lembar: string, bersama: readonly string[]): Promise<Sel[][]> {
+  const sheet = el(wbXml, "sheet").find((s) => s.getAttribute("name") === lembar);
   if (!sheet) throw new GalatXlsx(`Lembar "${lembar}" tidak ada di berkas`);
   const rid = sheet.getAttribute("r:id") ?? [...sheet.attributes].find((a) => a.localName === "id")?.value;
-  const rel = el(xml(await bacaEntri(b, rels)), "Relationship").find((r) => r.getAttribute("Id") === rid);
+  const rel = el(rels, "Relationship").find((r) => r.getAttribute("Id") === rid);
   const target = rel?.getAttribute("Target") ?? "";
   const jalur = target.startsWith("/") ? target.slice(1) : `xl/${target}`;
   const part = z.get(jalur);
   if (!part) throw new GalatXlsx("Berkas .xlsx rusak");
-  const ss = z.get("xl/sharedStrings.xml");
-  const bersama = ss ? el(xml(await bacaEntri(b, ss)), "si").map((si) => el(si, "t").map((t) => t.textContent ?? "").join("")) : [];
   const baris: Sel[][] = [];
   for (const r of el(xml(await bacaEntri(b, part)), "row")) {
     const nr = Number(r.getAttribute("r") ?? baris.length + 1);
@@ -119,4 +123,41 @@ export async function bacaLembar(berkas: ArrayBuffer, lembar: string): Promise<S
     baris[nr - 1] = isi;
   }
   return baris;
+}
+
+/** The rows of the named sheet (row 1 first), each an array of cells from column A. Missing rows are empty arrays. */
+export async function bacaLembar(berkas: ArrayBuffer, lembar: string): Promise<Sel[][]> {
+  const b = new Uint8Array(berkas);
+  const z = daftarZip(b);
+  const wb = z.get("xl/workbook.xml");
+  const rels = z.get("xl/_rels/workbook.xml.rels");
+  if (!wb || !rels) throw new GalatXlsx("Berkas bukan .xlsx");
+  const wbXml = xml(await bacaEntri(b, wb));
+  // the sheet is looked up before the shared strings are read, so a wrong name is the first thing said
+  if (!el(wbXml, "sheet").some((s) => s.getAttribute("name") === lembar)) throw new GalatXlsx(`Lembar "${lembar}" tidak ada di berkas`);
+  return bacaBagianLembar(b, z, wbXml, xml(await bacaEntri(b, rels)), lembar, await bacaBersama(b, z));
+}
+
+/**
+ * Several sheets of one workbook in one pass (the zip directory, the workbook and the shared strings are read once): sheet name ->
+ * rows, as bacaLembar gives them. A pure function of the bytes; nothing is executed. A file over 10 MB, one that is not a zip, one
+ * without a workbook, or a required sheet that is not there is refused with a message for the owner (GalatXlsx).
+ */
+export async function bacaXlsx(berkas: ArrayBuffer, lembar: readonly string[], pilihan: readonly string[] = []): Promise<Map<string, Sel[][]>> {
+  if (berkas.byteLength > BATAS_BERKAS_BYTE) throw new GalatXlsx("Berkas lebih dari 10 MB: pakai templat barang yang asli");
+  const b = new Uint8Array(berkas);
+  const z = daftarZip(b);
+  const wb = z.get("xl/workbook.xml");
+  const rels = z.get("xl/_rels/workbook.xml.rels");
+  if (!wb || !rels) throw new GalatXlsx("Berkas bukan .xlsx");
+  const wbXml = xml(await bacaEntri(b, wb));
+  const ada = el(wbXml, "sheet").map((s) => s.getAttribute("name") ?? "");
+  for (const l of lembar) if (!ada.includes(l)) throw new GalatXlsx(`Lembar "${l}" tidak ada di berkas`);
+  const relsXml = xml(await bacaEntri(b, rels));
+  const bersama = await bacaBersama(b, z);
+  const hasil = new Map<string, Sel[][]>();
+  for (const l of lembar) hasil.set(l, await bacaBagianLembar(b, z, wbXml, relsXml, l, bersama));
+  // `pilihan`: sheets that are read when the file has them and left out of the answer when it does not
+  for (const l of pilihan) if (ada.includes(l)) hasil.set(l, await bacaBagianLembar(b, z, wbXml, relsXml, l, bersama));
+  return hasil;
 }

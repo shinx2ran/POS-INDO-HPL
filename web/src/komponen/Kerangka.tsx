@@ -62,6 +62,7 @@ const MENU: { ke: string; tanda: string; teks: string; peran?: string[]; pembeli
   { ke: "/pembelian", tanda: "Pb", teks: "Pembelian", pembelian: true },
   { ke: "/utang", tanda: "US", teks: "Utang supplier", pembelian: true },
   { ke: "/supplier", tanda: "Sp", teks: "Supplier", pembelian: true },
+  { ke: "/barang", tanda: "Br", teks: "Barang", peran: ["pemilik"] },
   { ke: "/opname", tanda: "SO", teks: "Stok opname", peran: ["pemilik"] },
   { ke: "/stok/penyesuaian", tanda: "Py", teks: "Penyesuaian stok", peran: ["kasir_senior", "pemilik"] },
   { ke: "/laporan", tanda: "Lp", teks: "Laporan", laporan: true },

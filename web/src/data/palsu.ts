@@ -32,6 +32,7 @@ import * as lapLain from "./palsu-laporan-lain.ts";
 import type { FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan } from "./jenis-laporan.ts";
 import type { FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { type BarangPalsu, bb, type Ctx, id, kanon, type M, milli, type MutasiPalsu, type MutasiStokPalsu, type SatuanPalsu, teksQty, Tolak, UUID } from "./palsu-dasar.ts";
+import { BarangMasterPalsu } from "./palsu-barang.ts";
 import { PembelianPalsu } from "./palsu-beli.ts";
 import { HitungPalsu } from "./palsu-hitung.ts";
 import { OpnamePalsu } from "./palsu-opname.ts";
@@ -276,6 +277,8 @@ export class AdapterPalsu implements Adapter {
   readonly opname: OpnamePalsu;
   /** The stock adjustment and its layers (palsu-stok.ts) */
   readonly stok: StokPalsu;
+  /** The item-master import (palsu-barang.ts) */
+  readonly master: BarangMasterPalsu;
 
   constructor(opsi: OpsiPalsu = {}) {
     this.sekarang = opsi.sekarang ?? (() => new Date());
@@ -305,6 +308,7 @@ export class AdapterPalsu implements Adapter {
       pakai: (c, idP, jenis, nilai, cocok) => induk.pakai(c, idP, jenis, nilai, cocok),
       catatStok,
     });
+    this.master = new BarangMasterPalsu({ toko: this.toko, barang: this.barang, idBaru: (awal) => induk.idBaru(awal), peranDi: (t) => induk.saya().peran[t] });
     this.hitung = new HitungPalsu({ toko: CV, barang: this.barang, sekarang: this.sekarang, jaringan: () => this.jaringan() });
     this.opname = new OpnamePalsu({
       toko: this.toko, barang: this.barang, sekarang: this.sekarang, idBaru: (awal) => induk.idBaru(awal),
@@ -973,7 +977,7 @@ export class AdapterPalsu implements Adapter {
 
   /** A copy of the mutable state; the function puts it back (a refused action leaves no trace). */
   private cadangkan(): () => void {
-    const daftar = [this.barang, this.nota, this.sesi, this.mutasi, this.mutasiStok, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar()] as unknown[][];
+    const daftar = [this.barang, this.nota, this.sesi, this.mutasi, this.mutasiStok, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar(), ...this.master.daftar()] as unknown[][];
     const salinan = daftar.map((d) => structuredClone(d));
     const hitung = new Map(this.penghitung);
     return () => {
@@ -992,6 +996,8 @@ export class AdapterPalsu implements Adapter {
     if (opn !== null) return { data: opn, peringatan };
     const stk = this.stok.jalankan(aksi, c, m, per);
     if (stk !== null) return { data: stk, peringatan };
+    const mst = this.master.jalankan(aksi, c, m, per);
+    if (mst !== null) return { data: mst, peringatan };
     switch (aksi) {
       case "simpan_nota":
         return { data: this.simpanNota(c, m, per), peringatan };

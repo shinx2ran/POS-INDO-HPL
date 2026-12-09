@@ -289,6 +289,10 @@ export class Katalog {
     }
     return null;
   }
+  /** Every row of a store's copy, units active or not (the owner's item list); empty while the store has no copy. */
+  semuaBaris(toko: string): BarisKatalog[] {
+    return [...(this.salinan.get(toko)?.baris.values() ?? [])];
+  }
   barang(barangId: string): ItemKatalog | null {
     return this.item.get(barangId) ?? null;
   }
