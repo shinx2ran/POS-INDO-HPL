@@ -207,7 +207,7 @@ export const CariBarang = forwardRef<CariBarangRef, {
       ) : null}
       {hasil.jumlahCocok > hasil.hasil.length ? <div className="text-xs text-slate-500">{hasil.hasil.length} dari {hasil.jumlahCocok}</div> : null}
       {teksCari.trim() && hasil.hasil.length === 0 ? <div className="p-3 text-slate-600">Tidak ada barang yang cocok</div> : null}
-      <ul role="listbox" aria-label="Hasil cari" className="min-h-0 flex-1 overflow-auto rounded border border-slate-200">
+      <ul role="listbox" aria-label="Hasil cari" className="max-h-72 min-h-0 flex-1 overflow-auto rounded border border-slate-200 lg:max-h-none">
         {hasil.perkiraan && !tutup ? <li className="bg-slate-50 px-2 py-1 text-xs text-slate-500">Mungkin maksud:</li> : null}
         {(tutup ? [] : hasil.hasil).map((h, i) => {
           const satuan = katalog.satuan(h.item.id);
@@ -228,7 +228,7 @@ export const CariBarang = forwardRef<CariBarangRef, {
               onClick={() => tambah(h)}
               onMouseMove={() => { if (i !== sorotan) { setSorotan(i); setDipindah(true); } }}
             >
-              <button type="button" aria-label={h.favorit ? "Hapus favorit" : "Jadikan favorit"} className="text-lg text-amber-500"
+              <button type="button" tabIndex={-1} aria-label={h.favorit ? "Hapus favorit" : "Jadikan favorit"} className="text-lg text-amber-500"
                 onClick={(e) => { e.stopPropagation(); bintang(h.item.id); }}>{h.favorit ? "★" : "☆"}</button>
               <div className="min-w-0 flex-1">
                 <div className="truncate"><Sorot teks={h.item.nama} rentang={sorotNama} />
@@ -243,7 +243,7 @@ export const CariBarang = forwardRef<CariBarangRef, {
                   <div className="mt-0.5 flex flex-wrap gap-1">
                     {satuan.slice(1).map((s) => {
                       const hs = hargaUntuk(s, tingkat);
-                      return <button key={s.satuanJualId} type="button" className="rounded border border-slate-300 px-1 text-xs hover:bg-blue-50"
+                      return <button key={s.satuanJualId} type="button" tabIndex={-1} className="rounded border border-slate-300 px-1 text-xs hover:bg-blue-50"
                         onClick={(e) => { e.stopPropagation(); tambah(h, s); }}>{s.satuan} {hs.harga !== null ? angka(hs.harga) : "-"}</button>;
                     })}
                   </div>

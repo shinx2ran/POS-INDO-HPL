@@ -2,7 +2,7 @@
 // (Windows driver of the thermal printer). `salinan` copies are laid out one per page.
 import { useEffect } from "react";
 import { useNavigate } from "react-router";
-import { kwitansiUntukCetak, notaUntukCetak } from "../data/cetak.ts";
+import { kwitansiUntukCetak, notaUntukCetak, type NotaCetak } from "../data/cetak.ts";
 import { fontMerekSiap, Kertas, KertasKwitansi, KertasRingkasan } from "../komponen/Kertas.tsx";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -14,6 +14,12 @@ export const cetakOtomatis = (): boolean => import.meta.env.VITE_CETAK_OTOMATIS 
 /** The cetakan objects whose print dialog already opened by itself. Module level, so it survives the remount when the
  *  cashier goes Cetak → Surat jalan → Back; a new cetakan is a new object and prints by itself again. */
 const sudahOtomatis = new WeakSet<object>();
+
+/** The change as the paper nota prints it ("Kembali"), read from the printed layout: nothing is computed here. Null for a nota without one. */
+const kembaliCetak = (c: NotaCetak): string | null => {
+  const p = c.pembayaran.find((x) => x.label === "Kembali");
+  return p ? `Rp ${p.nilai}` : null;
+};
 
 export function Cetak() {
   const { cetakan, perangkat } = useApp();
@@ -44,11 +50,15 @@ export function Cetak() {
     const nLain = Math.max(1, Math.min(5, lain.salinan));
     for (let i = 0; i < nLain; i++) halaman.push(<Kertas key={`lain-${i}`} c={notaUntukCetak(lain.nota)} />);
   }
+  const kembali1 = cetakan.jenis === "nota" ? kembaliCetak(notaUntukCetak(cetakan.nota)) : null;
+  const kembali2 = cetakan.jenis === "nota" && cetakan.lain ? kembaliCetak(notaUntukCetak(cetakan.lain.nota)) : null;
   return (
     <div className="flex flex-col items-center gap-3">
-      <div className="jangan-cetak flex items-center gap-2">
+      <div className="jangan-cetak flex flex-wrap items-center justify-center gap-2">
         {cetakan.jenis === "nota" ? <span className="font-semibold" data-testid="nomor-nota">{cetakan.lain ? `${cetakan.nota.toko.nama_nota}: ` : ""}{cetakan.nota.nomor}</span> : null}
         {cetakan.jenis === "nota" && cetakan.lain ? <span className="font-semibold" data-testid="nomor-nota-2">{cetakan.lain.nota.toko.nama_nota}: {cetakan.lain.nota.nomor}</span> : null}
+        {cetakan.jenis === "nota" && kembali1 ? <span className="text-lg font-bold tabular-nums" data-testid="kembali-cetak">{cetakan.lain ? `${cetakan.nota.toko.nama_nota}: ` : ""}Kembali {kembali1}</span> : null}
+        {cetakan.jenis === "nota" && cetakan.lain && kembali2 ? <span className="text-lg font-bold tabular-nums" data-testid="kembali-cetak-2">{cetakan.lain.nota.toko.nama_nota}: Kembali {kembali2}</span> : null}
         <Tombol onClick={() => void Promise.all([fontMerekSiap(merek), fontMerekSiap(merekLain)]).then(() => window.print())}>Cetak</Tombol>
         {cetakan.jenis === "nota" && perangkat === "PC kasir" ? <Tombol varian="kedua" onClick={() => navigate("/surat-jalan")}>Surat jalan</Tombol> : null}
         <Tombol varian="kedua" autoFocus onClick={() => navigate(cetakan.kembaliKe)}>Kembali</Tombol>

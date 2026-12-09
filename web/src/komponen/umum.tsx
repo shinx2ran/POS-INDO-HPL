@@ -36,13 +36,23 @@ export function PesanInfo({ children, warna = "biru" }: { children: ReactNode; w
   return <div role="status" className={`rounded border p-3 ${k}`}>{children}</div>;
 }
 
-export function Tombol({ children, varian = "utama", className = "", ...p }: React.ButtonHTMLAttributes<HTMLButtonElement> & { varian?: "utama" | "kedua" | "bahaya" }) {
+/**
+ * `pilih` is a chosen option of a group (Tunai / Transfer / Tempo, "Nota kertas" while on): a green tint, a green border, dark
+ * green text and a check mark (hidden from screen readers; `aria-pressed` says it). The solid `utama` is for the one main action.
+ */
+export function Tombol({ children, varian = "utama", className = "", ...p }: React.ButtonHTMLAttributes<HTMLButtonElement> & { varian?: "utama" | "kedua" | "bahaya" | "pilih" }) {
   const v = {
     utama: "bg-blue-800 text-white hover:bg-blue-900 disabled:bg-slate-400",
     kedua: "border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 disabled:text-slate-400",
     bahaya: "bg-red-700 text-white hover:bg-red-800 disabled:bg-slate-400",
+    pilih: "tombol-pilih bg-blue-100 text-blue-950 hover:bg-blue-300 disabled:opacity-60",
   }[varian];
-  return <button type="button" className={`rounded px-3 py-2 text-sm font-semibold ${v} ${className}`} {...p}>{children}</button>;
+  return (
+    <button type="button" className={`rounded px-3 py-2 text-sm font-semibold ${v} ${className}`} {...p}>
+      {varian === "pilih" ? <span aria-hidden="true" className="mr-1">{"\u2713"}</span> : null}
+      {children}
+    </button>
+  );
 }
 
 /** A money box that takes "1.250.000" or "1250000" and shows thousands dots after leaving it. */

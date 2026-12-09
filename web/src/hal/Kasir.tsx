@@ -832,11 +832,16 @@ export function Kasir() {
     else setInfo("Tidak ada koneksi");
   };
 
-  // F9 saves, F8 holds (keyboard only, 8.5.5); Escape returns to the search box.
+  // F9 saves, F8 holds, F4 goes to "Uang diterima" (keyboard only, 8.5.5); Escape returns to the search box.
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       if (dialog) return;
       if (e.key === "F9") { e.preventDefault(); void simpan(); }
+      else if (e.key === "F4") {
+        // F4: the "Uang diterima" box, only where the screen shows it (cash payment) and it can be typed in
+        const kotak = document.getElementById("diterima");
+        if (kotak instanceof HTMLInputElement && !kotak.disabled) { e.preventDefault(); kotak.focus(); kotak.select(); }
+      }
       else if (e.key === "Escape" && !(e.target instanceof HTMLInputElement && e.target.getAttribute("aria-label") === "Cari barang")) cariRef.current?.fokus();
     };
     window.addEventListener("keydown", f);
@@ -897,7 +902,7 @@ export function Kasir() {
   const sidikKini = kertas ? sidikNotaKertas(k, h, kertas) : null;
 
   return (
-    <div className="grid h-[calc(100vh-7rem)] grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+    <div className="grid grid-cols-1 gap-3 lg:h-[calc(100dvh-1.5rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:grid-rows-[minmax(0,1fr)]">
       <div className="flex min-h-0 flex-col gap-2">
         {memuat ? <PesanInfo>Memuat katalog…</PesanInfo> : null}
         {galatKatalog ? <PesanInfo warna="kuning">{galatKatalog}</PesanInfo> : null}
@@ -908,7 +913,7 @@ export function Kasir() {
         <div><Tombol varian="kedua" className="text-xs" onClick={() => segarkan(true)}>Muat ulang katalog</Tombol></div>
       </div>
 
-      <section aria-label="Keranjang" className="flex min-h-0 flex-col gap-2 rounded border border-slate-200 bg-white p-3">
+      <section aria-label="Keranjang" className="kasir-panel flex min-h-0 flex-col gap-2 rounded border border-slate-200 bg-white p-3 lg:overflow-y-auto">
         {koreksi ? (
           <div role="region" aria-label="Koreksi nota" className="flex flex-col gap-1 rounded border border-amber-400 bg-amber-50 p-2 text-sm">
             <div className="flex items-center gap-2">
@@ -970,7 +975,7 @@ export function Kasir() {
             Faktur pajak
           </label>
           {!koreksi ? (
-            <Tombol varian={kertas ? "utama" : "kedua"} className="px-2 py-1" aria-pressed={!!kertas} disabled={kunciBatal || (cartDuaToko && !kertas)} title={cartDuaToko ? CATATAN_DUA_TOKO : undefined}
+            <Tombol varian={kertas ? "pilih" : "kedua"} className="px-2 py-1" aria-pressed={!!kertas} disabled={kunciBatal || (cartDuaToko && !kertas)} title={cartDuaToko ? CATATAN_DUA_TOKO : undefined}
               onClick={() => { if (kertas) matikanKertas(); else { setKertas({ nomor: "", tanggal: "" }); setTolak(null); setInfo(null); } }}>Nota kertas</Tombol>
           ) : null}
           {perlu?.tingkat ? <Tombol varian="kedua" className="px-2 py-1" onClick={() => mintaSetuju({ jenis: "tingkat_murah", rincian: { total_tampil: h.total, tingkat_harga: k.tingkat }, ket: `Tingkat ${k.tingkat} lebih murah dari tingkat pelanggan` }, h, null)}>Tingkat: perlu persetujuan</Tombol> : null}
@@ -981,8 +986,8 @@ export function Kasir() {
           </div>
         ) : null}
 
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full text-sm">
+        <div className="min-h-[10.5rem] flex-1 overflow-auto" data-testid="daftar-keranjang">
+          <table className="keranjang-tabel w-full text-sm">
             <thead><tr className="border-b text-left text-xs text-slate-500"><th>Barang</th><th className="w-20">Qty</th><th>Satuan</th><th className="text-right">Harga</th><th className="text-right">Jumlah</th><th /></tr></thead>
             <tbody>
               {k.baris.map((b, i) => {
@@ -993,7 +998,7 @@ export function Kasir() {
                 const g = galatBaris[i];
                 return (
                   <tr key={`${b.satuanJualId}-${i}`} className={`border-b ${berubah.has(i) ? "bg-amber-50" : ""}`} data-testid="baris-keranjang">
-                    <td className="py-1">
+                    <td className="kb-nama py-1 pr-2">
                       <div>{barang?.nama ?? s?.nama ?? "?"}{cartDuaToko && badge ? <span className="ml-1 rounded bg-slate-100 px-1 text-xs text-slate-600" data-testid="toko-baris">{badge[b.tokoId]}</span> : null}</div>
                       {g ? <div className="text-xs text-red-600">{PESAN_QTY[g] ?? PESAN_KODE[g] ?? g}</div> : null}
                       {berubah.has(i) ? <div className="text-xs text-amber-700">harga berubah</div> : null}
@@ -1001,8 +1006,8 @@ export function Kasir() {
                       {/* [rev 3.16] a manual price needs no approval (decision 286); the line stays marked */}
                       {b.hargaManual ? <div className="text-xs text-blue-700" data-testid="harga-manual">harga manual</div> : null}
                     </td>
-                    <td>
-                      <input aria-label={`Qty baris ${i + 1}`} className={`w-16 rounded border px-1 text-right ${g ? "border-red-500" : "border-slate-300"}`}
+                    <td className="kb-qty">
+                      <input aria-label={`Qty baris ${i + 1}`} className={`kontrol-baris h-9 w-16 rounded border px-1 text-right max-[799px]:h-11 ${g ? "border-red-500" : "border-slate-300"}`}
                         defaultValue={qtyTampil(b.qty)} key={b.qty}
                         onBlur={(e) => {
                           const q = qtyMasukan(e.target.value);
@@ -1011,14 +1016,14 @@ export function Kasir() {
                         }}
                         onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
                     </td>
-                    <td>
-                      <select aria-label={`Satuan baris ${i + 1}`} className="rounded border border-slate-300" value={b.satuanJualId}
+                    <td className="kb-sat px-1">
+                      <select aria-label={`Satuan baris ${i + 1}`} className="kontrol-baris h-9 rounded border border-slate-300 px-1 max-[799px]:h-11 max-[799px]:w-full" value={b.satuanJualId}
                         onChange={(e) => ubahK((x) => ({ ...x, baris: x.baris.map((y, j) => (j === i ? { ...y, satuanJualId: e.target.value } : y)) }))}>
                         {semua.map((u) => <option key={u.satuanJualId} value={u.satuanJualId}>{u.satuan}</option>)}
                       </select>
                     </td>
-                    <td className="text-right">
-                      <button type="button" title="Harga manual" className="hover:underline" onClick={() => {
+                    <td className="kb-harga pr-1 text-right">
+                      <button type="button" title="Harga manual" className="harga-ubah h-9 rounded px-2 tabular-nums max-[799px]:h-11" onClick={() => {
                         const t = window.prompt("Harga manual per satuan", String(hg.harga));
                         // an empty box is a cancel, never a price of 0: nothing asks for an approval any more (decision 286)
                         const n = t === null || t.trim() === "" ? null : Number(t.replace(/\./g, ""));
@@ -1027,8 +1032,8 @@ export function Kasir() {
                       }}>{angka(hg.harga)}</button>
                       {hg.standar ? <span className="ml-1 text-xs text-slate-500">std</span> : null}
                     </td>
-                    <td className="text-right">{angka(Number((BigInt(Math.round(Number(b.qty) * 1000)) * BigInt(hg.harga) + 500n) / 1000n))}</td>
-                    <td><button type="button" aria-label={`Hapus baris ${i + 1}`} className="px-1 text-red-600" onClick={() => ubahK((x) => ({ ...x, baris: x.baris.filter((_, j) => j !== i) }))}>✕</button></td>
+                    <td className="kb-jumlah px-1 text-right tabular-nums">{angka(Number((BigInt(Math.round(Number(b.qty) * 1000)) * BigInt(hg.harga) + 500n) / 1000n))}</td>
+                    <td className="kb-hapus pl-2"><button type="button" aria-label={`Hapus baris ${i + 1}`} className="hapus-baris h-9 w-9 rounded text-red-600 hover:bg-red-50 max-[799px]:h-11 max-[799px]:w-11" onClick={() => ubahK((x) => ({ ...x, baris: x.baris.filter((_, j) => j !== i) }))}>✕</button></td>
                   </tr>
                 );
               })}
@@ -1085,12 +1090,12 @@ export function Kasir() {
                 </div>
               );
             })}
-            <div className="text-right text-2xl font-bold" data-testid="total">Total {rupiah(totalSemua)}</div>
+            <div className="text-right text-2xl font-bold tabular-nums" data-testid="total">Total {rupiah(totalSemua)}</div>
           </div>
         ) : (
           <div className="flex items-baseline justify-between border-t pt-2">
             <span className="text-sm text-slate-600">Subtotal {rupiah(h.subtotal)}</span>
-            <span className="text-2xl font-bold" data-testid="total">Total {rupiah(h.total)}</span>
+            <span className="text-2xl font-bold tabular-nums" data-testid="total">Total {rupiah(h.total)}</span>
           </div>
         )}
 
@@ -1114,7 +1119,7 @@ export function Kasir() {
                   {(["tunai", "transfer", "tempo"] as Metode[]).map((m) => {
                     const mati = (m === "transfer" && !a?.toko.transferAktif) || (m === "tempo" && !a?.toko.tempoAktif);
                     const label = m === "tunai" ? "Tunai" : m === "transfer" ? "Transfer" : "Tempo";
-                    return <Tombol key={m} varian={p.sub.metode === m ? "utama" : "kedua"} disabled={mati} aria-label={`${label} ${nama}`} aria-pressed={p.sub.metode === m} onClick={() => ubahBayar({ metode: m })}>{label}</Tombol>;
+                    return <Tombol key={m} varian={p.sub.metode === m ? "pilih" : "kedua"} disabled={mati} aria-label={`${label} ${nama}`} aria-pressed={p.sub.metode === m} onClick={() => ubahBayar({ metode: m })}>{label}</Tombol>;
                   })}
                   {p.sub.metode === "transfer" ? (
                     <label className="flex flex-col text-sm">Referensi ({rupiah(p.h.total)})
@@ -1136,9 +1141,13 @@ export function Kasir() {
               </div>
             ) : null}
             {adaTunaiDua ? (
-              <div className="flex items-end gap-2">
-                <InputUang id="diterima" label="Uang diterima" nilai={k.uangDiterima ?? 0} ubah={(n) => ubahK((x) => ({ ...x, uangDiterima: n || null }))} />
-                <div className="text-sm">Tunai {rupiah(tunaiDua)} · Kembali <b data-testid="kembalian">{kembalianDua !== null ? rupiah(kembalianDua) : "-"}</b></div>
+              <div className="flex w-full flex-col gap-1">
+                <div className="flex items-end gap-2">
+                  <div className="w-56 max-w-full"><InputUang id="diterima" label="Uang diterima" nilai={k.uangDiterima ?? 0} ubah={(n) => ubahK((x) => ({ ...x, uangDiterima: n || null }))} /></div>
+                  <span className="pb-2 text-xs text-slate-500" title="Tekan F4 untuk mengisi uang diterima">F4</span>
+                  <span className="pb-2 text-sm">Tunai {rupiah(tunaiDua)}</span>
+                </div>
+                <div className="text-right text-2xl font-bold tabular-nums">Kembali <b data-testid="kembalian">{kembalianDua !== null ? rupiah(kembalianDua) : "-"}</b></div>
               </div>
             ) : null}
           </div>
@@ -1146,10 +1155,10 @@ export function Kasir() {
         <div className="flex flex-wrap items-end gap-2">
           {metodeTampil.map((m) => {
             const mati = (m === "transfer" && !anggotaCart?.toko.transferAktif) || (m === "tempo" && !anggotaCart?.toko.tempoAktif);
-            return <Tombol key={m} varian={k.metode === m ? "utama" : "kedua"} disabled={mati} onClick={() => ubahK((x) => ({ ...x, metode: m }))}>{m === "tunai" ? "Tunai" : m === "transfer" ? "Transfer" : "Tempo"}</Tombol>;
+            return <Tombol key={m} varian={k.metode === m ? "pilih" : "kedua"} aria-pressed={k.metode === m} disabled={mati} onClick={() => ubahK((x) => ({ ...x, metode: m }))}>{m === "tunai" ? "Tunai" : m === "transfer" ? "Transfer" : "Tempo"}</Tombol>;
           })}
           {campurBoleh || k.metode === "campur" ? (
-            <Tombol varian={k.metode === "campur" ? "utama" : "kedua"} disabled={!campurBoleh} aria-pressed={k.metode === "campur"}
+            <Tombol varian={k.metode === "campur" ? "pilih" : "kedua"} disabled={!campurBoleh} aria-pressed={k.metode === "campur"}
               onClick={() => ubahK((x) => ({ ...x, metode: "campur" }))}>Tunai + Transfer</Tombol>
           ) : null}
           {k.metode === "campur" ? (
@@ -1163,9 +1172,13 @@ export function Kasir() {
             </div>
           ) : null}
           {k.metode === "tunai" && (!koreksi || arah === "tambah") ? (
-            <div className="flex items-end gap-2">
-              <InputUang id="diterima" label="Uang diterima" nilai={k.uangDiterima ?? 0} ubah={(n) => ubahK((x) => ({ ...x, uangDiterima: n || null }))} />
-              <div className="text-sm">Kembali <b data-testid="kembalian">{kembalian !== null ? rupiah(kembalian) : "-"}</b></div>
+            <div className="flex w-full flex-col gap-1">
+              <div className="flex items-end gap-2">
+                <div className="w-56 max-w-full"><InputUang id="diterima" label="Uang diterima" nilai={k.uangDiterima ?? 0} ubah={(n) => ubahK((x) => ({ ...x, uangDiterima: n || null }))} /></div>
+                <span className="pb-2 text-xs text-slate-500" title="Tekan F4 untuk mengisi uang diterima">F4</span>
+              </div>
+              {/* the change is as prominent as the Total: same size and weight, on its own line */}
+              <div className="text-right text-2xl font-bold tabular-nums">Kembali <b data-testid="kembalian">{kembalian !== null ? rupiah(kembalian) : "-"}</b></div>
             </div>
           ) : null}
           {k.metode === "transfer" && (!koreksi || arah !== "nol") ? (
@@ -1180,7 +1193,7 @@ export function Kasir() {
         </div>
         )}
 
-        <label className="text-sm">Catatan <input aria-label="Catatan nota" maxLength={200} className="w-full rounded border border-slate-300 px-2 py-1" value={k.catatan} onChange={(e) => ubahK((x) => ({ ...x, catatan: e.target.value }))} /></label>
+        <label className="flex items-center gap-2 text-sm">Catatan <input aria-label="Catatan nota" maxLength={200} className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-1" value={k.catatan} onChange={(e) => ubahK((x) => ({ ...x, catatan: e.target.value }))} /></label>
         </fieldset>
         {kertasTakPasti ? <PesanInfo warna="kuning">Isi nota dikunci sampai hasil simpan nota kertas jelas: tekan Periksa nota ini bila ada, atau Simpan lagi (kunci yang sama).</PesanInfo> : null}
 
@@ -1199,7 +1212,8 @@ export function Kasir() {
             Hasil simpan belum diketahui. <Tombol onClick={periksaNota}>Periksa nota ini</Tombol>
           </PesanInfo>
         ) : null}
-        <div className="flex gap-2">
+        {/* stays in view while the panel scrolls (a short window with the paper-nota banner open) */}
+        <div className="sticky -bottom-3 -mx-3 -mb-3 flex gap-2 border-t border-slate-200 bg-white px-3 pb-3 pt-2">
           <Tombol className="flex-1 py-3 text-lg" disabled={!bisaSimpan} onClick={simpan}>{sibuk ? "Menyimpan…" : koreksi ? "Simpan koreksi (F9)" : kertas ? "Simpan nota kertas (F9)" : "Simpan (F9)"}</Tombol>
           <Tombol varian="kedua" disabled={!k.baris.length || putus || !!koreksi || !!kertas || cartDuaToko} title={kertas ? "Nota kertas tidak bisa ditahan" : cartDuaToko ? CATATAN_DUA_TOKO : undefined} onClick={tahan}>Tahan</Tombol>
           <Tombol varian="kedua" disabled={!!kertas && kunciBatal} onClick={bersih}>Kosongkan</Tombol>
