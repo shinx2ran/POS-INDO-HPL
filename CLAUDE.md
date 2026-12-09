@@ -56,6 +56,7 @@ The full design is `docs/spec/phase1-spec.md` (the source of truth; build order 
 - Dates: WIB; the database clock is read only at the allowed entry points (spec section 9).
 - Spec changes only where it is silent or contradictory: mark the text with the revision and add a decision row.
 - Git: work on `claude/new-session-8qr4vb`; no pull requests unless the owner asks.
+- Replies to the owner: keep two clearly separate sections under their own headings, in this order: **What you need to do** (the owner's steps, numbered, or "Nothing" when there are none) and **What I did / am doing** (Claude's work and its status). Never mix the owner's steps into the account of Claude's work. Short paragraphs, one topic each.
 
 ## Done means
 
