@@ -1,6 +1,6 @@
 // The print view: the 80 mm nota / kwitansi / closing summary, printed with the browser's print dialog
 // (Windows driver of the thermal printer). `salinan` copies are laid out one per page.
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useNavigate } from "react-router";
 import { kwitansiUntukCetak, notaUntukCetak } from "../data/cetak.ts";
 import { fontMerekSiap, Kertas, KertasKwitansi, KertasRingkasan } from "../komponen/Kertas.tsx";
@@ -11,18 +11,24 @@ import { useApp } from "../konteks.tsx";
  *  (the smoke test and demos turn it off). */
 export const cetakOtomatis = (): boolean => import.meta.env.VITE_CETAK_OTOMATIS !== "0" && import.meta.env.MODE !== "test";
 
+/** The cetakan objects whose print dialog already opened by itself. Module level, so it survives the remount when the
+ *  cashier goes Cetak → Surat jalan → Back; a new cetakan is a new object and prints by itself again. */
+const sudahOtomatis = new WeakSet<object>();
+
 export function Cetak() {
   const { cetakan, perangkat } = useApp();
   const navigate = useNavigate();
-  const sudah = useRef(false);
   const merek = cetakan?.jenis === "nota" ? cetakan.nota.toko.merek : cetakan?.jenis === "kwitansi" ? cetakan.kwitansi.toko.merek : null;
   const merekLain = cetakan?.jenis === "nota" ? (cetakan.lain?.nota.toko.merek ?? null) : null;
   useEffect(() => {
-    if (!cetakan || sudah.current || !cetakOtomatis()) return;
-    sudah.current = true;
+    if (!cetakan || sudahOtomatis.has(cetakan) || !cetakOtomatis()) return;
     let batal = false;
     // [rev 3.13] with a brand, the print waits for its font as well
-    const t = setTimeout(() => void Promise.all([fontMerekSiap(merek), fontMerekSiap(merekLain)]).then(() => { if (!batal) window.print(); }), 300);
+    const t = setTimeout(() => void Promise.all([fontMerekSiap(merek), fontMerekSiap(merekLain)]).then(() => {
+      if (batal || sudahOtomatis.has(cetakan)) return;
+      sudahOtomatis.add(cetakan);
+      window.print();
+    }), 300);
     return () => { batal = true; clearTimeout(t); };
   }, [cetakan, merek, merekLain]);
 

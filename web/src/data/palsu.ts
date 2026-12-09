@@ -845,7 +845,7 @@ export class AdapterPalsu implements Adapter {
     return this.beli.daftarPembayaranSupplier(toko, dari);
   }
   /**
-   * simpan_toko, [rev 3.13] the printed texts only (merek_cetak, pesan_nota): pemilik only; a key present is
+   * simpan_toko, [rev 3.13] the printed texts (merek_cetak, pesan_nota) and [rev 3.18] salinan_cetak (1 to 5): pemilik only; a key present is
    * tidied and checked as the database does (_m_teks_cetak; kontrak rapikanTeksCetak), an absent key keeps
    * the stored value. Every other settings key is ignored here (no screen sends one).
    */
@@ -861,8 +861,12 @@ export class AdapterPalsu implements Adapter {
     const merek = "merek_cetak" in m ? baca("merek_cetak", MEREK_CETAK_MAKS, 1) : t.merekCetak;
     const pesan = "pesan_nota" in m ? baca("pesan_nota", PESAN_NOTA_MAKS, PESAN_NOTA_BARIS) : t.pesanNota;
     if ("bayar_campur_boleh" in m && typeof m.bayar_campur_boleh !== "boolean") throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "bayar_campur_boleh" });
+    if ("salinan_cetak" in m && !(Number.isInteger(m.salinan_cetak) && (m.salinan_cetak as number) >= 1 && (m.salinan_cetak as number) <= 5)) {
+      throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "salinan_cetak" });
+    }
     t.merekCetak = merek;
     t.pesanNota = pesan;
+    if ("salinan_cetak" in m) t.salinanCetak = m.salinan_cetak as number;
     if (typeof m.bayar_campur_boleh === "boolean") t.bayarCampurBoleh = m.bayar_campur_boleh;
     return { toko: { id: t.id, kode: t.kode, nama: t.nama, nama_nota: t.namaNota, merek_cetak: t.merekCetak, pesan_nota: t.pesanNota } };
   }

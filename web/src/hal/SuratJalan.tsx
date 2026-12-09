@@ -1,9 +1,9 @@
 // Surat jalan (delivery note) print view: one surat jalan per nota (a two-store cart: two, each under its own
-// store), two copies each. Display-only: nothing is written; the address and note typed here are not saved.
-// The size ("Thermal" 80 mm like the nota, or "A5") is remembered on this device (localStorage).
+// store), one copy each unless "Rangkap dua" is ticked (two copies each, decision 288). Display-only: nothing is written; the address and note typed here are not saved.
+// The size ("Thermal" 80 mm like the nota, or "A5") and the copies tick are remembered on this device (localStorage).
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { alamatKirimAwal, suratJalanLembar, type NotaLengkapKontrak, type UkuranSuratJalan } from "../data/cetak.ts";
+import { alamatKirimAwal, suratJalanLembar, suratJalanUntukCetak, type NotaLengkapKontrak, type UkuranSuratJalan } from "../data/cetak.ts";
 import { fontMerekSiap } from "../komponen/Kertas.tsx";
 import { KertasSuratJalan } from "../komponen/KertasSuratJalan.tsx";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
@@ -14,10 +14,17 @@ const bacaUkuran = (): UkuranSuratJalan => {
   try { return typeof localStorage !== "undefined" && localStorage.getItem(KUNCI_UKURAN_SURAT_JALAN) === "a5" ? "a5" : "thermal"; } catch { return "thermal"; }
 };
 
+/** "1" or "2" copies; unreadable or missing means 1. */
+export const KUNCI_RANGKAP_SURAT_JALAN = "pos:sj:rangkap";
+const bacaRangkap = (): boolean => {
+  try { return typeof localStorage !== "undefined" && localStorage.getItem(KUNCI_RANGKAP_SURAT_JALAN) === "2"; } catch { return false; }
+};
+
 export function SuratJalan() {
   const { cetakan, perangkat } = useApp();
   const navigate = useNavigate();
   const [ukuran, setUkuran] = useState<UkuranSuratJalan>(bacaUkuran);
+  const [rangkap, setRangkap] = useState<boolean>(bacaRangkap);
   // typed on this page only, by nota index; undefined = the starting value
   const [alamat, setAlamat] = useState<Record<number, string>>({});
   const [catatan, setCatatan] = useState<Record<number, string>>({});
@@ -34,9 +41,16 @@ export function SuratJalan() {
     setUkuran(u);
     try { localStorage.setItem(KUNCI_UKURAN_SURAT_JALAN, u); } catch { /* a device without storage keeps the choice for this page only */ }
   };
+  const pilihRangkap = (b: boolean) => {
+    setRangkap(b);
+    try { localStorage.setItem(KUNCI_RANGKAP_SURAT_JALAN, b ? "2" : "1"); } catch { /* a device without storage keeps the choice for this page only */ }
+  };
   const merek = notas.map((n) => n.toko.merek ?? null);
   const cetak = () => void Promise.all(merek.map((m) => fontMerekSiap(m))).then(() => window.print());
-  const lembar = notas.flatMap((n, i) => suratJalanLembar(n, { alamatKirim: alamat[i] ?? alamatKirimAwal(n), catatan: catatan[i] ?? "" }));
+  const lembar = notas.flatMap((n, i) => {
+    const opsi = { alamatKirim: alamat[i] ?? alamatKirimAwal(n), catatan: catatan[i] ?? "" };
+    return rangkap ? suratJalanLembar(n, opsi) : [suratJalanUntukCetak(n, opsi, 1)];
+  });
   return (
     <div className="flex flex-col items-center gap-3">
       {/* A5 prints on an A5 portrait page; thermal keeps the nota's page rule from app.css */}
@@ -53,6 +67,9 @@ export function SuratJalan() {
             <option value="thermal">Thermal</option><option value="a5">A5</option>
           </select>
         </label>
+        <label className="text-sm">
+          <input type="checkbox" className="mr-2" checked={rangkap} onChange={(e) => pilihRangkap(e.target.checked)} />Rangkap dua
+        </label>
         {notas.map((n, i) => (
           <div key={i} className="flex flex-col gap-1 border-t pt-2">
             {notas.length > 1 ? <div className="text-sm font-semibold">{n.toko.nama_nota}: {n.nomor}</div> : null}
@@ -68,7 +85,7 @@ export function SuratJalan() {
         ))}
       </div>
       <div className="bg-white shadow print:shadow-none">
-        {lembar.map((c, i) => <KertasSuratJalan key={i} c={c} ukuran={ukuran} />)}
+        {lembar.map((c, i) => <KertasSuratJalan key={i} c={c} ukuran={ukuran} tunggal={!rangkap} />)}
       </div>
     </div>
   );

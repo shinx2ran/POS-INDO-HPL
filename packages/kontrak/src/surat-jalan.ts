@@ -1,4 +1,4 @@
-// The printed delivery note (Surat jalan): one per nota, two copies (one stays with the store). Display-only:
+// The printed delivery note (Surat jalan): one per nota, one copy or (when the screen's "Rangkap dua" is ticked) two copies, one of which stays with the store. Display-only:
 // it is laid out from the 5.4 nota object alone and writes nothing. It carries NO prices, discounts, totals or
 // tax, only what goes on the truck: the item names, quantities and units. The header (brand and store lines)
 // is the one the nota prints for that nota's store, taken from notaUntukCetak so the two never drift apart.

@@ -2,10 +2,11 @@
 // "thermal" reuses the nota's 72 mm width rules (class kertas-nota); "a5" is a full page (class kertas-a5).
 import type { SuratJalanCetak, UkuranSuratJalan } from "../data/cetak.ts";
 
-export function KertasSuratJalan({ c, ukuran }: { c: SuratJalanCetak; ukuran: UkuranSuratJalan }) {
+/** `tunggal`: the only copy of its nota (no "Lembar 1 dari 2" line, and no cut line above it). */
+export function KertasSuratJalan({ c, ukuran, tunggal = false }: { c: SuratJalanCetak; ukuran: UkuranSuratJalan; tunggal?: boolean }) {
   const a5 = ukuran === "a5";
   return (
-    <article className={`surat-jalan ${a5 ? "kertas-a5" : "kertas-nota"}`} data-testid="kertas-surat-jalan" data-ukuran={ukuran}>
+    <article className={`surat-jalan ${a5 ? "kertas-a5" : "kertas-nota"}`} data-testid="kertas-surat-jalan" data-ukuran={ukuran} {...(tunggal ? { "data-tunggal": "" } : {})}>
       {a5 ? (
         // A5: store block left, document block right, to save height
         <div className="sj-kepala">
@@ -68,7 +69,7 @@ export function KertasSuratJalan({ c, ukuran }: { c: SuratJalanCetak; ukuran: Uk
           </div>
         ))}
       </div>
-      <div className="mt-0.5 text-center text-[0.85em]" data-testid="lembar-surat-jalan">{c.lembar}</div>
+      {tunggal ? null : <div className="mt-0.5 text-center text-[0.85em]" data-testid="lembar-surat-jalan">{c.lembar}</div>}
       </div>
     </article>
   );

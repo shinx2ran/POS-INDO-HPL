@@ -106,6 +106,10 @@ body {
   top: -2.2mm;
   border-top: 0.3mm dashed #000;
 }
+/* a sheet that is the only copy of its nota has no cut line above it (surat jalan "Rangkap dua" off) */
+.kertas-a5[data-tunggal]::before {
+  content: none;
+}
 .kertas-a5 .sj-kepala {
   display: flex;
   justify-content: space-between;

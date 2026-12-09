@@ -58,11 +58,15 @@ function pasangApp(a: AdapterPalsu) {
   );
 }
 
-beforeEach(() => localStorage.removeItem("pos:surat-jalan:ukuran"));
+beforeEach(() => { localStorage.removeItem("pos:surat-jalan:ukuran"); localStorage.removeItem("pos:sj:rangkap"); });
+
+/** The surat jalan screen with "Rangkap dua" ticked, as the owner's cashier would have it on this device. */
+const rangkap = () => localStorage.setItem("pos:sj:rangkap", "2");
 
 describe("Surat jalan button and print view", () => {
-  it("shows next to Cetak after a save and opens one surat jalan of two sheets", async () => {
+  it("shows next to Cetak after a save and opens one surat jalan of two sheets when Rangkap dua is on", async () => {
     const u = userEvent.setup();
+    rangkap();
     const a = await masuk();
     const n = await jual(a);
     pasangCetak(a, n);
@@ -75,6 +79,63 @@ describe("Surat jalan button and print view", () => {
     expect(baris[0]!.textContent).toContain("2");
     // no write was sent by opening it
     expect(a.log.filter((x) => x.aksi !== "buka_sesi_kas" && x.aksi !== "simpan_nota")).toEqual([]);
+  });
+
+  it("prints one copy by default: one sheet, no Lembar line, no cut line, and nothing reserved for a second", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    pasangCetak(a, await jual(a), undefined, "/surat-jalan");
+    expect(await screen.findAllByTestId("kertas-surat-jalan")).toHaveLength(1);
+    expect(screen.queryByTestId("lembar-surat-jalan")).toBeNull();
+    expect((screen.getByLabelText("Rangkap dua") as HTMLInputElement).checked).toBe(false);
+    await u.selectOptions(screen.getByLabelText("Ukuran"), "A5");
+    expect(screen.getByTestId("kertas-surat-jalan").hasAttribute("data-tunggal")).toBe(true);
+    const css = readFileSync(existsSync("web/src/gaya/app.css") ? "web/src/gaya/app.css" : "src/gaya/app.css", "utf8");
+    expect(css).toMatch(/\.kertas-a5\[data-tunggal\]::before\s*\{\s*content:\s*none/);
+  });
+
+  it("ticking Rangkap dua restores the two-copy layout and is remembered across a remount; unticking goes back to one", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    const n = await jual(a);
+    const { unmount } = pasangCetak(a, n, undefined, "/surat-jalan");
+    await u.click(await screen.findByLabelText("Rangkap dua"));
+    expect(screen.getAllByTestId("kertas-surat-jalan")).toHaveLength(2);
+    expect(screen.getAllByTestId("lembar-surat-jalan").map((l) => l.textContent)).toEqual(["Lembar 1 dari 2", "Lembar 2 dari 2"]);
+    expect(screen.getAllByTestId("kertas-surat-jalan").every((e) => !e.hasAttribute("data-tunggal"))).toBe(true);
+    expect(localStorage.getItem("pos:sj:rangkap")).toBe("2");
+    unmount();
+    pasangCetak(a, n, undefined, "/surat-jalan");
+    expect(((await screen.findByLabelText("Rangkap dua")) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getAllByTestId("kertas-surat-jalan")).toHaveLength(2);
+    await u.click(screen.getByLabelText("Rangkap dua"));
+    expect(screen.getAllByTestId("kertas-surat-jalan")).toHaveLength(1);
+    expect(localStorage.getItem("pos:sj:rangkap")).toBe("1");
+  });
+
+  it("an unreadable stored value means one copy", async () => {
+    localStorage.setItem("pos:sj:rangkap", "banyak");
+    const a = await masuk();
+    pasangCetak(a, await jual(a), undefined, "/surat-jalan");
+    expect(await screen.findAllByTestId("kertas-surat-jalan")).toHaveLength(1);
+  });
+
+  it("a two-store cart keeps one surat jalan per store with one copy, and two each with the tick", async () => {
+    const u = userEvent.setup();
+    const a = await masuk(FEB);
+    const h = await satuanDari(a, CV, "HPL-0001");
+    const c = await satuanDari(a, TOKO2, "CAT-0005");
+    const { versi: _v, ...nCv } = muatanTunai(h, "1", 185_000);
+    const { versi: _w, ...nT2 } = muatanTunai(c, "2", 190_000);
+    const j = await a.aksiSekali("simpan_keranjang", CV, kunciBaru(), { versi: 1, keranjang_id: crypto.randomUUID(), bagian: [{ toko_id: CV, ...nCv }, { toko_id: TOKO2, ...nT2 }] });
+    const [n1, n2] = [...(j.data as { nota: NotaLengkap[] }).nota].sort((x, y) => (x.toko_id < y.toko_id ? -1 : 1));
+    pasangCetak(a, n1!, n2!, "/surat-jalan");
+    const satu = await screen.findAllByTestId("kertas-surat-jalan");
+    expect(satu).toHaveLength(2);
+    expect(satu[0]!.textContent).toContain(n1!.nomor);
+    expect(satu[1]!.textContent).toContain(n2!.nomor);
+    await u.click(screen.getByLabelText("Rangkap dua"));
+    expect(screen.getAllByTestId("kertas-surat-jalan")).toHaveLength(4);
   });
 
   it("is offered on the till's PC only: a phone sees no Surat jalan button on the print page", async () => {
@@ -104,6 +165,7 @@ describe("Surat jalan button and print view", () => {
 
   it("A5 copies share paper: no forced page break class or style on the sheets, and the CSS has none between copies", async () => {
     const u = userEvent.setup();
+    rangkap();
     const a = await masuk();
     pasangCetak(a, await jual(a), undefined, "/surat-jalan");
     await u.selectOptions(await screen.findByLabelText("Ukuran"), "A5");
@@ -152,6 +214,7 @@ describe("Surat jalan button and print view", () => {
 
   it("a two-store cart gives one surat jalan per nota, each under its own store and number, with no price", async () => {
     const u = userEvent.setup();
+    rangkap();
     const a = await masuk(FEB);
     const h = await satuanDari(a, CV, "HPL-0001");
     const c = await satuanDari(a, TOKO2, "CAT-0005");
@@ -185,7 +248,7 @@ describe("Surat jalan button and print view", () => {
     await u.click(await within(tabel).findByText(aktif.nomor));
     const detail = await screen.findByRole("dialog", { name: "Detail nota" });
     await u.click(await within(detail).findByRole("button", { name: "Surat jalan" }));
-    expect((await screen.findAllByTestId("kertas-surat-jalan")).length).toBe(2);
+    expect((await screen.findAllByTestId("kertas-surat-jalan")).length).toBe(1);
     await u.click(screen.getByRole("button", { name: "Kembali" }));
 
     // cancel the second nota (the owner's approval at the counter), then its detail has no Surat jalan button
