@@ -96,29 +96,31 @@ function IsiBarang() {
           onChange={(e) => { setCari(e.target.value); setBanyak(HALAMAN); }} />
         <span className="text-sm text-slate-500" data-testid="jumlah-barang">{memuat ? "Memuat…" : `${cocok.length} barang di ${tokoAktif!.toko.nama}`}</span>
       </div>
-      <table className="w-full bg-white text-sm" aria-label="Daftar barang">
-        <thead>
-          <tr className="border-b text-left"><th className="p-1">Kode</th><th>Nama</th><th>Kategori</th><th>Satuan dasar</th><th>Satuan jual dan harga (Standar / Tukang / Langganan)</th><th>Status</th></tr>
-        </thead>
-        <tbody>
-          {tampil.map((x) => (
-            <tr key={x.id} className="border-b align-top" data-testid={`barang-${x.kode}`}>
-              <td className="p-1 font-mono text-xs">{x.kode}</td>
-              <td>{x.nama}</td>
-              <td>{x.kategori || "–"}</td>
-              <td>{x.satuanDasar}</td>
-              <td>
-                {x.satuan.map((s) => (
-                  <div key={s.satuanJualId}>
-                    {s.satuan}{s.isi !== "1" ? ` (isi ${s.isi})` : ""}{s.aktif ? "" : " (nonaktif)"}: {harga(s.hargaStandar)} / {harga(s.hargaTukang)} / {harga(s.hargaLangganan)}
-                  </div>
-                ))}
-              </td>
-              <td>{x.aktif ? "Aktif" : "Nonaktif"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto rounded bg-white">
+        <table className="tabel-daftar w-full text-sm" aria-label="Daftar barang">
+          <thead>
+            <tr className="border-b text-left"><th>Kode</th><th>Nama</th><th>Kategori</th><th>Satuan dasar</th><th className="min-w-64">Satuan jual dan harga (Standar / Tukang / Langganan)</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            {tampil.map((x) => (
+              <tr key={x.id} className="border-b align-top" data-testid={`barang-${x.kode}`}>
+                <td className="whitespace-nowrap font-mono text-xs">{x.kode}</td>
+                <td>{x.nama}</td>
+                <td>{x.kategori || "–"}</td>
+                <td>{x.satuanDasar}</td>
+                <td>
+                  {x.satuan.map((s) => (
+                    <div key={s.satuanJualId}>
+                      {s.satuan}{s.isi !== "1" ? ` (isi ${s.isi})` : ""}{s.aktif ? "" : " (nonaktif)"}: {harga(s.hargaStandar)} / {harga(s.hargaTukang)} / {harga(s.hargaLangganan)}
+                    </div>
+                  ))}
+                </td>
+                <td>{x.aktif ? "Aktif" : "Nonaktif"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {!memuat && cocok.length === 0 ? <p className="text-slate-400">{semua.length === 0 ? "Belum ada barang" : "Tidak ada barang yang cocok"}</p> : null}
       {cocok.length > tampil.length ? (
         <p className="mt-1 text-sm text-slate-500">

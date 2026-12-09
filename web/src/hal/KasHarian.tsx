@@ -19,6 +19,9 @@ import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
+/** "2026-12-09" -> "09 Des 2026": the app's date style (waktuTampil), display only. */
+const tanggalPanjang = (t: string) => waktuTampil(`${t}T00:00:00+07:00`).slice(0, 11);
+
 const JENIS_KELUAR = [
   ["biaya", "Biaya"], ["pembelian_tunai", "Pembelian tunai"], ["prive", "Prive"], ["komisi_dibayar", "Komisi dibayar"], ["kas_keluar_lain", "Lainnya"],
 ] as const;
@@ -45,7 +48,10 @@ function KasHarianToko({ toko }: { toko: string }) {
   const navigate = useNavigate();
   const niat = useNiat(toko, { simpan: "kas" });
   const [laci, setLaci] = useState<KeadaanLaci | null>(null);
-  const [pesan, setPesan] = useState<string | null>(null);
+  const [pesan, setPesan0] = useState<string | null>(null);
+  // a finished entry ("Laci dibuka") is a green success notice; every other message stays yellow
+  const [pesanOk, setPesanOk] = useState(false);
+  const setPesan = (teks: string | null, ok = false) => { setPesan0(teks); setPesanOk(ok); };
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   // an entry restored frozen (this screen was left and opened again) shows its form, locked, as it was sent
   const [pulih] = useState<Tampil | null>(() => {
@@ -106,7 +112,7 @@ function KasHarianToko({ toko }: { toko: string }) {
 
   /** Show the ok answer of an entry (also one that landed while this screen was closed). */
   const tampilkanHasil = (nama: Nama, jawaban: Jawaban, tampil: Tampil | undefined) => {
-    setPesan(BERHASIL[nama]);
+    setPesan(BERHASIL[nama], true);
     setForm(null);
     void muat();
     if (nama === "tutup" && jawaban.data) {
@@ -193,10 +199,10 @@ function KasHarianToko({ toko }: { toko: string }) {
   const duaToko = ringkas !== null && kartu.length === tokoJual.length && kartu.length > 1;
   const lainBuka = kartu.filter((x) => x.toko.id !== toko && x.laci.sesi);
   return (
-    <div className="max-w-3xl">
+    <div className="max-w-5xl">
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Kas harian</Judul>
       {duaToko ? <KasPerToko kartu={kartu} aktif={toko} pindah={pilihToko} /> : null}
-      {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
+      {pesan ? <PesanInfo warna={pesanOk ? "hijau" : "kuning"}>{pesan}</PesanInfo> : null}
       <PesanTolak jawaban={tolak} />
       {beku ? (
         <div className="mt-2">
@@ -222,7 +228,7 @@ function KasHarianToko({ toko }: { toko: string }) {
       {s ? (
         <section className="mt-2 rounded bg-white p-4" aria-label="Sesi kas">
           <div className="grid grid-cols-2 gap-1 text-sm sm:grid-cols-3">
-            <div>Tanggal <b>{s.tanggal}</b></div>
+            <div>Tanggal <b>{tanggalPanjang(s.tanggal)}</b></div>
             <div>Dibuka {s.dibukaOleh} {waktuTampil(s.dibukaPada)}</div>
             <div>Modal awal <b>{rupiah(s.modalAwal)}</b></div>
             <div>Penjualan tunai <b>{rupiah(s.penjualanTunai)}</b></div>
@@ -232,11 +238,11 @@ function KasHarianToko({ toko }: { toko: string }) {
             <div>Setor bank <b>{rupiah(s.setorBank)}</b></div>
             <div className="text-lg">Uang seharusnya <b data-testid="uang-seharusnya">{rupiah(s.uangSeharusnya)}</b></div>
           </div>
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <Tombol varian="kedua" disabled={kunciForm} onClick={() => ulang("masuk")}>Kas masuk</Tombol>
             <Tombol varian="kedua" disabled={kunciForm} onClick={() => ulang("keluar")}>Kas keluar</Tombol>
             <Tombol varian="kedua" disabled={kunciForm} onClick={() => ulang("setor")}>Setor bank</Tombol>
-            <Tombol varian="bahaya" disabled={kunciForm} onClick={() => ulang("tutup")}>Tutup laci</Tombol>
+            <Tombol varian="bahaya" className="tombol-bahaya-garis ml-auto" disabled={kunciForm} onClick={() => ulang("tutup")}>Tutup laci</Tombol>
           </div>
           {form ? (
             <div className="mt-3 flex flex-col gap-2 border-t pt-3" aria-label="Form kas">
@@ -266,13 +272,15 @@ function KasHarianToko({ toko }: { toko: string }) {
             </div>
           ) : null}
           <h2 className="mt-4 font-semibold">Mutasi laci</h2>
-          <table className="w-full text-sm">
-            <tbody>
-              {laci!.mutasi.map((m, i) => (
-                <tr key={i} className="border-b"><td>{waktuTampil(m.waktu)}</td><td>{m.jenis === "bayar_supplier" ? "Bayar supplier" : m.jenis.replaceAll("_", " ")}</td><td>{m.catatan}</td><td>{m.dibuatOleh}</td><td className="text-right">{rupiah(m.jumlah)}</td></tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="tabel-daftar w-full text-sm">
+              <tbody>
+                {laci!.mutasi.map((m, i) => (
+                  <tr key={i} className="border-b"><td className="whitespace-nowrap">{waktuTampil(m.waktu)}</td><td>{m.jenis === "bayar_supplier" ? "Bayar supplier" : m.jenis.replaceAll("_", " ")}</td><td>{m.catatan}</td><td>{m.dibuatOleh}</td><td className="whitespace-nowrap text-right">{rupiah(m.jumlah)}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       ) : null}
       {minta ? (

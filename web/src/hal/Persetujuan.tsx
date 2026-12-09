@@ -79,7 +79,7 @@ export function HalPersetujuan() {
   if (!toko) return null;
   const bolehPutus = PERAN_PENYETUJU.has(tokoAktif?.peran ?? "");
   return (
-    <div className="max-w-3xl">
+    <div className="max-w-5xl">
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Persetujuan</Judul>
       {pesan ? <PesanInfo>{pesan}</PesanInfo> : null}
       <PesanTolak jawaban={tolak} />

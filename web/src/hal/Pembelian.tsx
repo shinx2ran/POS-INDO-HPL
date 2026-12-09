@@ -128,24 +128,26 @@ function DaftarBeli() {
           onUlang={() => void ulang()} onPeriksa={() => void periksa()} />
       ) : null}
       <PesanTolak jawaban={tolak} />
-      <table className="w-full bg-white text-sm" aria-label="Daftar pembelian">
-        <thead><tr className="border-b text-left"><th className="p-1">Tanggal</th><th>Jenis</th><th>Nomor</th><th>Supplier</th><th className="text-right">Total</th><th className="text-right">Sisa</th><th>Jatuh tempo</th><th>Status</th><th /></tr></thead>
-        <tbody>
-          {daftar?.map((t) => (
-            <tr key={t.tagihanId} className="border-b">
-              <td className="p-1">{tanggalTampil(t.tanggalDokumen)}</td>
-              <td>{t.jenis === "pembelian" ? "Pembelian" : "Ongkir"}</td>
-              <td>{t.pembelianId ? <Link className="text-blue-700 underline" to={`/pembelian/${t.pembelianId}`}>{t.nomor}</Link> : t.nomor}</td>
-              <td>{t.supplierNama}</td>
-              <td className="text-right">{rupiah(t.total)}</td>
-              <td className="text-right">{rupiah(t.sisa)}</td>
-              <td>{tanggalTampil(t.jatuhTempo)}</td>
-              <td>{statusTagihan(t)}</td>
-              <td>{pemilik && t.pembagianOngkirId && !t.dibalik ? <Tombol varian="bahaya" disabled={kunciForm} onClick={() => { setTolak(null); niat.selesai(NAMA_BATAL_ONGKIR); setBatal({ t, alasan: "", minta: false }); }}>Batalkan</Tombol> : null}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto rounded bg-white">
+        <table className="tabel-daftar w-full text-sm" aria-label="Daftar pembelian">
+          <thead><tr className="border-b text-left"><th>Tanggal</th><th>Jenis</th><th>Nomor</th><th>Supplier</th><th className="text-right">Total</th><th className="text-right">Sisa</th><th>Jatuh tempo</th><th>Status</th><th /></tr></thead>
+          <tbody>
+            {daftar?.map((t) => (
+              <tr key={t.tagihanId} className="border-b">
+                <td className="whitespace-nowrap">{tanggalTampil(t.tanggalDokumen)}</td>
+                <td>{t.jenis === "pembelian" ? "Pembelian" : "Ongkir"}</td>
+                <td className="whitespace-nowrap">{t.pembelianId ? <Link className="text-blue-700 underline" to={`/pembelian/${t.pembelianId}`}>{t.nomor}</Link> : t.nomor}</td>
+                <td>{t.supplierNama}</td>
+                <td className="whitespace-nowrap text-right">{rupiah(t.total)}</td>
+                <td className="whitespace-nowrap text-right">{rupiah(t.sisa)}</td>
+                <td className="whitespace-nowrap">{tanggalTampil(t.jatuhTempo)}</td>
+                <td>{statusTagihan(t)}</td>
+                <td>{pemilik && t.pembagianOngkirId && !t.dibalik ? <Tombol varian="bahaya" disabled={kunciForm} onClick={() => { setTolak(null); niat.selesai(NAMA_BATAL_ONGKIR); setBatal({ t, alasan: "", minta: false }); }}>Batalkan</Tombol> : null}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {daftar?.length === 0 ? <p className="text-slate-400">Tidak ada pembelian pada tanggal ini</p> : null}
       {batal && !batal.minta && !batal.kirim ? (
         <section aria-label="Batalkan tagihan ongkir" className="mt-3 flex items-end gap-2 rounded bg-white p-3">
@@ -321,23 +323,25 @@ function DetailBeli() {
         {p.menggantiPembelianId ? <div className="sm:col-span-4">Pengganti dari <Link className="text-blue-700 underline" to={`/pembelian/${p.menggantiPembelianId}`}>pembelian lama</Link></div> : null}
         {p.catatan ? <div className="sm:col-span-4">Catatan: {p.catatan}</div> : null}
       </section>
-      <table className="w-full bg-white text-sm" aria-label="Baris pembelian">
-        <thead><tr className="border-b text-left"><th className="p-1">#</th><th>Barang</th><th>Qty</th><th className="text-right">Harga</th><th className="text-right">Jumlah</th><th className="text-right">PPN</th><th className="text-right">Modal / {""}satuan dasar</th><th>Ongkir</th></tr></thead>
-        <tbody>
-          {p.baris.map((b) => (
-            <tr key={b.id} className="border-b align-top">
-              <td className="p-1">{b.noBaris}</td>
-              <td>{b.kodeBarang} · {b.namaBarang}</td>
-              <td>{qtyTampil(b.qty)} {b.satuan}</td>
-              <td className="text-right">{rupiah(b.hargaSatuan)}</td>
-              <td className="text-right">{rupiah(b.jumlah)}</td>
-              <td className="text-right">{rupiah(b.ppn)}</td>
-              <td className="text-right">{rupiah(b.biayaSatuan)}</td>
-              <td className="text-xs">{b.ongkir.map((o) => `${o.nomorTagihan}${o.jenis === "pembalikan" ? " (dibalik)" : ""}: ${rupiah(o.bagian)}`).join("; ")}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto rounded bg-white">
+        <table className="tabel-daftar w-full text-sm" aria-label="Baris pembelian">
+          <thead><tr className="border-b text-left"><th>#</th><th>Barang</th><th>Qty</th><th className="text-right">Harga</th><th className="text-right">Jumlah</th><th className="text-right">PPN</th><th className="text-right">Modal / {""}satuan dasar</th><th>Ongkir</th></tr></thead>
+          <tbody>
+            {p.baris.map((b) => (
+              <tr key={b.id} className="border-b align-top">
+                <td>{b.noBaris}</td>
+                <td>{b.kodeBarang} · {b.namaBarang}</td>
+                <td className="whitespace-nowrap">{qtyTampil(b.qty)} {b.satuan}</td>
+                <td className="whitespace-nowrap text-right">{rupiah(b.hargaSatuan)}</td>
+                <td className="whitespace-nowrap text-right">{rupiah(b.jumlah)}</td>
+                <td className="whitespace-nowrap text-right">{rupiah(b.ppn)}</td>
+                <td className="whitespace-nowrap text-right">{rupiah(b.biayaSatuan)}</td>
+                <td className="text-xs">{b.ongkir.map((o) => `${o.nomorTagihan}${o.jenis === "pembalikan" ? " (dibalik)" : ""}: ${rupiah(o.bagian)}`).join("; ")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
       <fieldset disabled={kunciForm} className="flex flex-col gap-3">
         <section aria-label="Faktur masukan" className="flex flex-col gap-2 rounded bg-white p-3 text-sm">

@@ -41,7 +41,7 @@ export function Ditahan() {
 
   if (!toko) return null;
   return (
-    <div className="max-w-3xl">
+    <div className="max-w-5xl">
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Nota ditahan</Judul>
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       <PesanTolak jawaban={tolak} />

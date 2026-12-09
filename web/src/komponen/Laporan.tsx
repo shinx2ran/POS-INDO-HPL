@@ -15,7 +15,7 @@ export function TabLaporan<K extends string>({ nama, pilihan, nilai, ubah }: { n
     <div role="tablist" aria-label={nama} className="jangan-cetak mb-2 flex flex-wrap gap-1 text-sm">
       {pilihan.map((p) => (
         <button key={p.kunci} type="button" role="tab" aria-selected={p.kunci === nilai}
-          className={`rounded border px-3 py-1 ${p.kunci === nilai ? "border-blue-800 bg-blue-800 text-white" : "border-slate-300 bg-white hover:bg-slate-100"}`}
+          className={`pil-laporan rounded border px-3 py-1 ${p.kunci === nilai ? "border-blue-700 bg-blue-100 font-semibold text-blue-950" : "border-slate-300 bg-white hover:bg-slate-100"}`}
           onClick={() => ubah(p.kunci)}>{p.teks}</button>
       ))}
     </div>

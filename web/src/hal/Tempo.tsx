@@ -130,9 +130,10 @@ function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
   const kunciForm = beku || niat.sibuk;
 
   return (
-    <div className="grid max-w-5xl gap-4 md:grid-cols-2">
+    <div className="max-w-5xl">
+      <Judul>Bayar tempo</Judul>
+      <div className="grid gap-4 md:grid-cols-2">
       <section className="rounded bg-white p-3">
-        <Judul>Bayar tempo</Judul>
         <input aria-label="Cari pelanggan" placeholder="Cari pelanggan" className="mb-2 w-full rounded border px-2 py-1" value={cari} onChange={(e) => setCari(e.target.value)} />
         <ul>
           {daftar.map((p) => (
@@ -189,6 +190,7 @@ function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
           </div>
         ) : null}
       </section>
+      </div>
     </div>
   );
 }

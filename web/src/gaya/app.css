@@ -707,6 +707,56 @@ body {
     border-color: var(--garis);
   }
 
+  /* list tables (Riwayat, Barang, Pembelian, Kas harian): rows at least 36px high, room to breathe; the screen wraps the table in
+     an overflow-x-auto white card, so on a phone it scrolls sideways */
+  .tabel-daftar {
+    min-width: 720px;
+  }
+  .tabel-daftar th,
+  .tabel-daftar td {
+    padding: 8px 12px;
+    vertical-align: middle;
+  }
+  .tabel-daftar tbody tr {
+    min-height: 36px;
+  }
+  .tabel-daftar tbody td {
+    line-height: 20px;
+  }
+  .tabel-daftar td.align-top,
+  .tabel-daftar tr.align-top td {
+    vertical-align: top;
+  }
+
+  /* a dangerous button (Batalkan nota, Tutup laci): red outline, solid red only on hover or focus; goes with Tombol varian="bahaya" */
+  button.tombol-bahaya-garis {
+    background-color: #fff;
+    background-image: none;
+    color: #b91c1c;
+    border: 1px solid #b91c1c;
+    box-shadow: none;
+  }
+  button.tombol-bahaya-garis:hover:not(:disabled),
+  button.tombol-bahaya-garis:focus-visible:not(:disabled) {
+    background-color: #b91c1c;
+    color: #fff;
+  }
+  button.tombol-bahaya-garis:focus-visible {
+    box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.3);
+  }
+  button.tombol-bahaya-garis:disabled {
+    background-color: #fff;
+    color: #94a3b8;
+    border-color: #cbd5e1;
+  }
+
+  /* the Laporan sub-tabs: the active pill is a green tint, so solid green stays for the action button "Muat" */
+  button.pil-laporan[aria-selected="true"] {
+    background-color: var(--color-blue-100);
+    border-color: var(--utama);
+    color: var(--color-blue-950);
+  }
+
   /* dialogs */
   .dialog-latar {
     background: rgba(0, 0, 0, 0.32);
@@ -784,6 +834,91 @@ body {
     white-space: nowrap;
     font-size: 14px;
     color: #55555a;
+  }
+
+  /* Kasir: a chosen option (Tunai / Transfer / Tempo, Nota kertas on) is a green tint with a border, never the solid green of Simpan */
+  .tombol-pilih {
+    border: 1px solid var(--utama);
+    box-shadow: inset 0 0 0 1px var(--utama);
+    background-color: #d8f3dc;
+    color: #0f3d24;
+  }
+  .tombol-pilih:hover:not(:disabled) {
+    background-color: #c3ecd0;
+  }
+
+  /* Kasir cart panel: the money boxes are 40px high; the row controls (.kontrol-baris) are sized in the markup (36px, 44px on a phone) */
+  .kasir-panel input:not([type="checkbox"]):not([type="radio"]):not(.kontrol-baris) {
+    min-height: 40px;
+  }
+  .keranjang-tabel td {
+    padding-top: 4px;
+    padding-bottom: 4px;
+    vertical-align: middle;
+  }
+  /* the click-to-edit price reads as an editable box */
+  button.harga-ubah {
+    min-width: 5.5rem;
+    border: 1px solid #7d7d85;
+    background-color: #fff;
+    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.06);
+  }
+  button.harga-ubah:hover {
+    border-color: var(--utama);
+    background-color: #f0f9f2;
+  }
+  button.hapus-baris {
+    font-size: 16px;
+    line-height: 1;
+  }
+
+  /* Phone: a cart line is two rows (name and delete, then qty, unit, price, amount) instead of a table too wide for 390px */
+  @media (max-width: 799px) {
+    .keranjang-tabel,
+    .keranjang-tabel tbody {
+      display: block;
+    }
+    .keranjang-tabel thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .keranjang-tabel tr {
+      display: grid;
+      grid-template-columns: 4.5rem minmax(0, 1fr) auto auto;
+      align-items: center;
+      gap: 2px 6px;
+      padding: 6px 0;
+    }
+    .keranjang-tabel td {
+      padding: 0;
+    }
+    .keranjang-tabel .kb-nama {
+      grid-column: 1 / 4;
+    }
+    .keranjang-tabel .kb-hapus {
+      grid-column: 4;
+      grid-row: 1;
+      justify-self: end;
+    }
+    .keranjang-tabel .kb-qty {
+      grid-row: 2;
+      grid-column: 1;
+    }
+    .keranjang-tabel .kb-sat {
+      grid-row: 2;
+      grid-column: 2;
+    }
+    .keranjang-tabel .kb-harga {
+      grid-row: 2;
+      grid-column: 3;
+    }
+    .keranjang-tabel .kb-jumlah {
+      grid-row: 2;
+      grid-column: 4;
+    }
   }
 }
 @media (prefers-reduced-motion: reduce) {

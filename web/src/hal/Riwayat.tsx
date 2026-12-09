@@ -26,6 +26,8 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   const navigate = useNavigate();
   const [nota, setNota] = useState<NotaLengkap | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
+  // success notices (reprint queued, nota cancelled) are green; "Masuk ulang" and the like stay yellow
+  const [pesanOk, setPesanOk] = useState(false);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [minta, setMinta] = useState(false);
   const [alasan, setAlasan] = useState("");
@@ -46,9 +48,9 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
     }
     // a phone or tablet puts the reprint on the PC's print list (minta_cetak, cetak_ulang)
     const h = await kirim("minta_cetak", toko, kunciBaru(), { versi: 1, jenis_dokumen: "nota", nota_id: nota.id, salinan: 1, perangkat });
-    if (h.jenis === "jawaban" && h.jawaban.ok) setPesan("Masuk daftar cetak PC kasir");
+    if (h.jenis === "jawaban" && h.jawaban.ok) { setPesan("Masuk daftar cetak PC kasir"); setPesanOk(true); }
     else if (h.jenis === "jawaban") setTolak(h.jawaban);
-    else setPesan("Tidak ada koneksi");
+    else { setPesan("Tidak ada koneksi"); setPesanOk(false); }
   };
 
   /** Display-only: the surat jalan of this nota's current lines (a Koreksi replacement is the current nota). */
@@ -79,9 +81,10 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
     }
     if (h.jenis === "jawaban" && h.jawaban.ok) {
       setPesan(`Nota ${nota.nomor} dibatalkan`);
+      setPesanOk(true);
       muatUlang();
     } else if (h.jenis === "jawaban") setTolak(h.jawaban);
-    else setPesan(h.jenis === "masuk_ulang" ? "Masuk ulang" : "Periksa nota ini");
+    else { setPesan(h.jenis === "masuk_ulang" ? "Masuk ulang" : "Periksa nota ini"); setPesanOk(false); }
   };
 
   return (
@@ -92,7 +95,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
           <Tombol disabled={!nota} onClick={cetakUlang}>Cetak ulang</Tombol>
           {baris.status === "aktif" && perangkat === "PC kasir" ? <Tombol varian="kedua" disabled={!nota} onClick={suratJalan}>Surat jalan</Tombol> : null}
         </div>
-        {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
+        {pesan ? <PesanInfo warna={pesanOk ? "hijau" : "kuning"}>{pesan}</PesanInfo> : null}
         <PesanTolak jawaban={tolak} />
         {nota ? <div className="self-center border"><Kertas c={notaUntukCetak(nota)} /></div> : null}
         {nota && baris.status === "aktif" && tokoAktif && tokoAktif.peran !== "konsultan" ? (
@@ -104,7 +107,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
         ) : null}
         {nota && baris.status !== "aktif" ? <PesanInfo>Nota ini sudah {baris.status}.</PesanInfo> : null}
         {nota && baris.status === "aktif" && tokoAktif && tokoAktif.peran !== "konsultan" ? (
-          <div className="flex flex-col gap-1 border-t pt-2">
+          <div className="mt-4 flex flex-col gap-1 border-t pt-4">
             <label className="text-sm">Alasan batal <input aria-label="Alasan batal" maxLength={200} className="w-full rounded border border-slate-300 px-2 py-1" value={alasan} onChange={(e) => setAlasan(e.target.value)} /></label>
             <label className="text-sm">Uang dikembalikan lewat (bila sudah dibayar)
               <select aria-label="Cara pengembalian" className="ml-2 rounded border border-slate-300 px-1" value={caraKembali}
@@ -115,7 +118,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
             {caraKembali === "transfer" ? (
               <label className="text-sm">Referensi transfer <input aria-label="Referensi pengembalian" maxLength={100} className="w-full rounded border border-slate-300 px-2 py-1" value={refKembali} onChange={(e) => setRefKembali(e.target.value)} /></label>
             ) : null}
-            <Tombol varian="bahaya" disabled={!alasan.trim()} onClick={() => setMinta(true)}>Batalkan nota</Tombol>
+            <Tombol varian="bahaya" className="tombol-bahaya-garis mt-2" disabled={!alasan.trim()} onClick={() => setMinta(true)}>Batalkan nota</Tombol>
           </div>
         ) : null}
         {minta && nota ? (
@@ -151,7 +154,7 @@ export function Riwayat() {
   const aktif = daftar?.filter((r) => r.status === "aktif") ?? [];
   const bukaBaris = daftar?.find((r) => r.notaId === buka) ?? null;
   return (
-    <div>
+    <div className="max-w-5xl">
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Riwayat</Judul>
       <div className="mb-2 flex flex-wrap items-end gap-2 text-sm">
         <label className="flex flex-col">Dari<input type="date" aria-label="Dari" className="rounded border px-1" value={dari} onChange={(e) => setDari(e.target.value)} /></label>
@@ -160,17 +163,21 @@ export function Riwayat() {
         <span className="ml-auto">{aktif.length} nota · {rupiah(aktif.reduce((a, r) => a + r.total, 0))}</span>
       </div>
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
-      <table className="w-full bg-white text-sm" aria-label="Daftar nota">
-        <thead><tr className="border-b text-left text-xs text-slate-500"><th>Nomor</th><th>Waktu</th><th>Pembeli</th><th>Kasir</th><th>Bayar</th><th className="text-right">Total</th><th /></tr></thead>
-        <tbody>
-          {daftar?.map((r) => (
-            <tr key={r.notaId} className={`cursor-pointer border-b hover:bg-blue-50 ${r.status !== "aktif" ? "text-slate-400 line-through" : ""}`} onClick={() => setBuka(r.notaId)}>
-              <td className="font-mono">{r.nomor}{r.asal === "kertas" ? <span className="ml-1 rounded bg-yellow-200 px-1 font-sans text-xs text-yellow-950" title="Nota kertas">kertas</span> : null}</td><td>{waktuTampil(r.waktu)}</td><td>{r.pembeliNama}</td><td>{r.kasirNama}</td>
-              <td>{metodeTampil(r.metode)}{r.sisaTempo > 0 ? ` (sisa ${rupiah(r.sisaTempo)})` : ""}</td><td className="text-right">{rupiah(r.total)}</td><td className="text-xs">{STATUS[r.status]}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto rounded bg-white">
+        <table className="tabel-daftar w-full text-sm" aria-label="Daftar nota">
+          <thead><tr className="border-b text-left text-xs text-slate-500"><th>Nomor</th><th>Waktu</th><th>Pembeli</th><th>Kasir</th><th>Bayar</th><th className="text-right">Total</th><th>Status</th></tr></thead>
+          <tbody>
+            {daftar?.map((r) => (
+              <tr key={r.notaId} className={`cursor-pointer border-b hover:bg-blue-50 ${r.status !== "aktif" ? "text-slate-400 line-through" : ""}`} onClick={() => setBuka(r.notaId)}>
+                <td className="whitespace-nowrap font-mono">{r.nomor}{r.asal === "kertas" ? <span className="ml-1 rounded bg-yellow-200 px-1 font-sans text-xs text-yellow-950" title="Nota kertas">kertas</span> : null}</td>
+                <td className="whitespace-nowrap">{waktuTampil(r.waktu)}</td><td>{r.pembeliNama}</td><td>{r.kasirNama}</td>
+                <td>{metodeTampil(r.metode)}{r.sisaTempo > 0 ? ` (sisa ${rupiah(r.sisaTempo)})` : ""}</td>
+                <td className="whitespace-nowrap text-right">{rupiah(r.total)}</td><td className="text-xs">{STATUS[r.status]}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {daftar && !daftar.length ? <p className="p-4 text-center text-slate-400">Belum ada nota</p> : null}
       {bukaBaris ? <DetailNota key={bukaBaris.notaId} toko={toko} baris={bukaBaris} tutup={() => setBuka(null)} muatUlang={() => void muat()} /> : null}
     </div>
