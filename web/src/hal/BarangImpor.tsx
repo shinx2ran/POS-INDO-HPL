@@ -13,6 +13,7 @@ import { useRef, useState } from "react";
 import { type Bagian, bagiBagian, bandingkanHarga, cekBarang, type HasilBanding, type HasilCek, JUDUL_BARANG, JUDUL_HARGA, type KatalogDikenal, LEMBAR_BARANG, LEMBAR_DAFTAR, LEMBAR_HARGA, muatanBagian, pengaturanImporBarang, periksaJudul } from "../data/barang-impor.ts";
 import { angka, tanggalWib } from "../data/waktu.ts";
 import { BATAS_BERKAS_BYTE, bacaXlsx, GalatXlsx } from "../data/xlsx.ts";
+import { PilihBerkas } from "../komponen/PilihBerkas.tsx";
 import { BannerBelumPasti, periksaNiat } from "../komponen/beli.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
@@ -190,7 +191,7 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
         Pilih templat barang versi 5 yang sudah diisi. Berkas diperiksa dulu di sini dan belum ada yang disimpan. Baris yang bermasalah dilewati, sisanya dimuat
         per bagian. Berkas yang sama aman dikirim ulang. Berkas lama akan mengembalikan harga lama. Harga modal dimuat bersama stok awal, bukan di sini.
       </p>
-      <input aria-label="Berkas templat barang" type="file" accept=".xlsx" disabled={jalan || memeriksa || beku >= 0} onChange={(e) => void pilih(e.target.files?.[0])} />
+      <PilihBerkas label="Berkas templat barang" accept=".xlsx" disabled={jalan || memeriksa || beku >= 0} onPilih={(b) => void pilih(b)} />
       {memeriksa ? <p className="text-sm text-slate-500">Memeriksa berkas…</p> : null}
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
 

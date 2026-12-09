@@ -14,17 +14,28 @@
   --color-blue-950: #0f3d24;
 }
 :root {
-  --sisi-latar: #e8f5e9;
-  --sisi-teks: #1b4332;
-  --sisi-aktif: #b7e4c7;
-  --sisi-hover: #d3ecd8;
+  /* macOS-like surfaces: translucent light-grey sidebar, grey window, white cards. The green accent is unchanged. */
+  --sisi-latar: rgba(236, 236, 240, 0.78);
+  --sisi-latar-padat: #ececf0;
+  --sisi-teks: #1d1d1f;
+  --sisi-aktif: rgba(31, 122, 69, 0.16);
+  --sisi-hover: rgba(0, 0, 0, 0.06);
+  --sisi-garis: rgba(0, 0, 0, 0.1);
   --utama: #1f7a45;
   --utama-hover: #18703c;
-  --latar: #f6fbf7;
-  --cincin: #40916c;
+  --latar: #f5f5f7;
+  --cincin: #1f7a45;
+  --cincin-lembut: rgba(31, 122, 69, 0.35);
+  --garis: rgba(0, 0, 0, 0.12);
+  --garis-tipis: rgba(0, 0, 0, 0.08);
+  --bayang-kartu: 0 1px 2px rgba(0, 0, 0, 0.05), 0 1px 1px rgba(0, 0, 0, 0.03);
+  --bayang-dialog: 0 24px 60px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(0, 0, 0, 0.08);
 }
 body {
   background: var(--latar);
+  color: #1d1d1f;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 :focus-visible {
   outline: 2px solid var(--cincin);
@@ -375,9 +386,9 @@ body {
   gap: 4px;
   overflow: hidden;
   padding: 8px;
-  background: var(--sisi-latar);
+  background: var(--sisi-latar-padat);
   color: var(--sisi-teks);
-  border-right: 1px solid #c5e3cc;
+  border-right: 1px solid var(--sisi-garis);
   transition: width 200ms ease;
 }
 .app-sisi-kepala {
@@ -390,8 +401,8 @@ body {
   flex: 1;
   min-width: 0;
   height: 36px;
-  border-radius: 6px;
-  border: 1px solid #95d5b2;
+  border-radius: 8px;
+  border: 1px solid var(--garis);
   background: #fff;
   color: var(--sisi-teks);
   padding: 0 6px;
@@ -402,7 +413,7 @@ body {
   flex: none;
   width: 36px;
   height: 36px;
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 18px;
   font-weight: 700;
   line-height: 1;
@@ -441,7 +452,7 @@ body {
   gap: 10px;
   height: 40px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 14px;
   color: var(--sisi-teks);
   white-space: nowrap;
@@ -449,22 +460,32 @@ body {
 }
 .app-sisi-tautan.aktif {
   background: var(--sisi-aktif);
-  font-weight: 700;
+  font-weight: 600;
+  color: #14532d;
 }
 .app-sisi-ikon {
   flex: none;
   width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.07);
   text-align: center;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: -0.02em;
+}
+.app-sisi-tautan.aktif .app-sisi-ikon {
+  background: var(--utama);
+  color: #fff;
 }
 .app-sisi-teks {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .app-sisi-kaki {
-  border-top: 1px solid #c5e3cc;
+  border-top: 1px solid var(--sisi-garis);
   padding-top: 6px;
 }
 .app-sisi-pengguna {
@@ -478,7 +499,8 @@ body {
 .app-sisi-keluar {
   width: 100%;
   height: 36px;
-  border: 1px solid #95d5b2;
+  border: 1px solid var(--garis);
+  background: rgba(255, 255, 255, 0.7);
 }
 .app-strip,
 .app-latar {
@@ -488,9 +510,9 @@ body {
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  background: var(--sisi-latar);
+  background: var(--sisi-latar-padat);
   color: var(--sisi-teks);
-  border-bottom: 1px solid #c5e3cc;
+  border-bottom: 1px solid var(--sisi-garis);
 }
 .app-strip-toko {
   font-weight: 600;
@@ -549,7 +571,7 @@ body {
     position: fixed;
     inset: 0;
     z-index: 35;
-    background: rgba(15, 40, 28, 0.45);
+    background: rgba(0, 0, 0, 0.35);
     animation: 200ms ease backwards gerak-muncul;
   }
 }
@@ -569,5 +591,202 @@ body {
   }
   .app-rangka {
     display: block;
+  }
+}
+
+/* macOS look. Screen only: everything below sits in @media screen, so no background, shadow or blur reaches a print. */
+@media screen {
+  /* vibrancy where supported, the solid colour above elsewhere */
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .app-sisi,
+    .app-strip {
+      background: var(--sisi-latar);
+      -webkit-backdrop-filter: saturate(180%) blur(24px);
+      backdrop-filter: saturate(180%) blur(24px);
+    }
+  }
+  @media (max-width: 799px) {
+    .app-rangka[data-buka] .app-sisi {
+      box-shadow: 8px 0 40px rgba(0, 0, 0, 0.2);
+    }
+  }
+
+  /* controls */
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+  button:not(.app-sisi-tautan):not(.app-sisi-keluar):not(.app-sisi-ubah):not(.app-sisi-tanda) {
+    border-radius: 7px;
+  }
+  button.bg-blue-800 {
+    background-image: linear-gradient(to bottom, #228048, #1b6e3d);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 1px rgba(0, 0, 0, 0.08);
+  }
+  button.bg-blue-800:hover:not(:disabled) {
+    background-image: linear-gradient(to bottom, #1f7a45, #18703c);
+  }
+  button.bg-blue-800:active:not(:disabled) {
+    background-image: linear-gradient(to bottom, #18703c, #14602f);
+  }
+  button.bg-blue-800:disabled {
+    background-image: none;
+    box-shadow: none;
+  }
+  button.border,
+  button.border-slate-300 {
+    background-color: #fff;
+    border-color: var(--garis);
+    box-shadow: 0 1px 1px rgba(0, 0, 0, 0.05);
+  }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select,
+  textarea {
+    background-color: #fff;
+    border-color: var(--garis);
+    border-radius: 7px;
+  }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: none;
+    border-color: var(--utama);
+    box-shadow: 0 0 0 3px var(--cincin-lembut);
+  }
+  button:focus-visible,
+  a:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px var(--cincin-lembut);
+  }
+  .app-sisi-tautan:focus-visible,
+  .app-sisi-keluar:focus-visible,
+  .app-sisi-ubah:focus-visible,
+  .app-sisi-tanda:focus-visible {
+    box-shadow: 0 0 0 2px var(--cincin);
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--utama);
+  }
+
+  /* cards: the white panels of the screens */
+  :where(div, section, article, form, aside).bg-white.rounded,
+  :where(div, section, article, form).bg-white.rounded-lg {
+    border-radius: 12px;
+    border: 1px solid var(--garis-tipis);
+    box-shadow: var(--bayang-kartu);
+  }
+
+  /* tables: hairline separators, a light grey heading that stays in view inside a scrolling box */
+  table {
+    border-collapse: collapse;
+  }
+  thead th {
+    background: #f0f0f2;
+    color: #3a3a3c;
+    font-weight: 600;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+  thead tr.border-b,
+  tbody tr.border-b,
+  tr.border-b {
+    border-color: var(--garis-tipis);
+  }
+  .border-b {
+    border-bottom-color: var(--garis-tipis);
+  }
+  .border-slate-300 {
+    border-color: var(--garis);
+  }
+
+  /* dialogs */
+  .dialog-latar {
+    background: rgba(0, 0, 0, 0.32);
+  }
+  .dialog-panel {
+    border-radius: 12px;
+    box-shadow: var(--bayang-dialog);
+  }
+  .dialog-panel-sisi {
+    box-shadow: -12px 0 40px rgba(0, 0, 0, 0.2);
+  }
+
+  /* thin overlay scrollbars where supported */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(0, 0, 0, 0.3) transparent;
+  }
+
+  /* the file picker (PilihBerkas): the input is visually hidden but focusable; the button below it is what people see */
+  .pilih-berkas {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .pilih-berkas-input {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .pilih-berkas-tombol {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 7px;
+    border: 1px solid var(--garis);
+    background: #fff;
+    box-shadow: 0 1px 1px rgba(0, 0, 0, 0.05);
+    font-size: 14px;
+    color: #1d1d1f;
+    cursor: pointer;
+    user-select: none;
+  }
+  .pilih-berkas-tombol svg {
+    color: var(--utama);
+  }
+  .pilih-berkas:hover .pilih-berkas-input:not(:disabled) + .pilih-berkas-tombol {
+    background: #f5f5f7;
+  }
+  .pilih-berkas-input:focus-visible + .pilih-berkas-tombol {
+    border-color: var(--utama);
+    box-shadow: 0 0 0 3px var(--cincin-lembut);
+  }
+  .pilih-berkas-tombol[data-mati] {
+    background: #f0f0f2;
+    color: #6b6b70;
+    cursor: not-allowed;
+    box-shadow: none;
+  }
+  .pilih-berkas-tombol[data-mati] svg {
+    color: #8e8e93;
+  }
+  .pilih-berkas-nama {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    color: #55555a;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
   }
 }

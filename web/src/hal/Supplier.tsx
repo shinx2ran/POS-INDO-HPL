@@ -13,6 +13,7 @@ import { tanggalWib } from "../data/waktu.ts";
 import { bacaLembar, GalatXlsx } from "../data/xlsx.ts";
 import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, periksaNiat } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
+import { PilihBerkas } from "../komponen/PilihBerkas.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -330,7 +331,7 @@ function ImporSupplier({ toko, selesai }: { toko: string; selesai: () => void })
     <section aria-label="Impor supplier" className="mt-6 flex flex-col gap-2 rounded bg-white p-4">
       <h2 className="font-semibold">Impor dari templat (lembar “Supplier”)</h2>
       <p className="text-xs text-slate-500">Baris 1 judul, data mulai baris 2. Kolom A Nama, B NPWP (ketik sebagai teks), C PKP Ya/Tidak, D Alamat, E Telepon, F Tempo, G Harga sudah termasuk PPN, H Ekspedisi, I Catatan. Semua baris benar atau tidak ada yang disimpan.</p>
-      <input aria-label="Berkas templat" type="file" accept=".xlsx" disabled={kunciForm} onChange={(e) => void pilih(e.target.files?.[0])} />
+      <PilihBerkas label="Berkas templat" accept=".xlsx" disabled={kunciForm} onPilih={(b) => void pilih(b)} />
       {berkas ? <p className="text-sm">{berkas.baris.length} baris berisi di “{berkas.nama}”.</p> : null}
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {beku ? (
