@@ -449,6 +449,9 @@ body {
   gap: 2px;
   padding: 4px 0;
 }
+.app-sisi-menu > * {
+  flex: none;
+}
 .app-sisi-tautan,
 .app-sisi-keluar {
   display: flex;
@@ -473,22 +476,68 @@ body {
   height: 24px;
   display: grid;
   place-items: center;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.07);
-  text-align: center;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
 }
 .app-sisi-tautan.aktif .app-sisi-ikon {
-  background: var(--utama);
-  color: #fff;
+  color: var(--utama);
 }
 .app-sisi-teks {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* groups: a row with the icon, the small spaced capitals and an arrow that turns when open; the links sit indented below */
+.app-sisi-grup-tombol {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 38px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: #4b4b52;
+  white-space: nowrap;
+  text-align: left;
+}
+.app-sisi-grup-tombol:hover {
+  background: var(--sisi-hover);
+}
+.app-sisi-grup-teks {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+.app-sisi-panah {
+  flex: none;
+  display: grid;
+  place-items: center;
+  opacity: 0.7;
+}
+.app-sisi-grup-tombol[aria-expanded="true"] .app-sisi-panah {
+  transform: rotate(90deg);
+}
+/* the page is in a group the user has closed: a subtle tint */
+.app-sisi-grup-tombol.berisi-aktif[aria-expanded="false"] {
+  background: rgba(31, 122, 69, 0.08);
+  color: #14532d;
+}
+.app-sisi-grup-dalam {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow: hidden;
+  padding: 2px 0 4px 12px;
+}
+.app-sisi-sub {
+  height: 36px;
+}
+.app-sisi-grup-gerak {
+  display: grid;
+  grid-template-rows: 1fr;
+}
 .app-sisi-kaki {
+  flex: none;
   border-top: 1px solid var(--sisi-garis);
   padding-top: 6px;
 }
@@ -544,6 +593,15 @@ body {
     white-space: nowrap;
   }
   .app-rangka[data-ciut] .app-sisi-keluar {
+    padding: 0 7px;
+  }
+  .app-rangka[data-ciut] .app-sisi-panah {
+    display: none;
+  }
+  .app-rangka[data-ciut] .app-sisi-grup-tombol {
+    padding: 0 7px;
+  }
+  .app-rangka[data-ciut] .app-sisi-tautan {
     padding: 0 7px;
   }
 }
@@ -615,6 +673,26 @@ body {
     }
   }
 
+  /* a group opens with a short height and fade; none under reduced motion */
+  @media (prefers-reduced-motion: no-preference) {
+    .app-sisi-grup-gerak {
+      animation: 180ms ease backwards gerak-grup;
+    }
+    .app-sisi-panah {
+      transition: transform 160ms ease;
+    }
+  }
+  @keyframes gerak-grup {
+    from {
+      grid-template-rows: 0fr;
+      opacity: 0;
+    }
+    to {
+      grid-template-rows: 1fr;
+      opacity: 1;
+    }
+  }
+
   /* controls */
   button,
   input,
@@ -622,7 +700,7 @@ body {
   textarea {
     font-family: inherit;
   }
-  button:not(.app-sisi-tautan):not(.app-sisi-keluar):not(.app-sisi-ubah):not(.app-sisi-tanda) {
+  button:not(.app-sisi-tautan):not(.app-sisi-keluar):not(.app-sisi-grup-tombol):not(.app-sisi-ubah):not(.app-sisi-tanda) {
     border-radius: 7px;
   }
   button.bg-blue-800 {
@@ -666,6 +744,7 @@ body {
   }
   .app-sisi-tautan:focus-visible,
   .app-sisi-keluar:focus-visible,
+  .app-sisi-grup-tombol:focus-visible,
   .app-sisi-ubah:focus-visible,
   .app-sisi-tanda:focus-visible {
     box-shadow: 0 0 0 2px var(--cincin);

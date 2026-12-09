@@ -34,6 +34,12 @@ async function tunggu() {
   throw new Error(`preview did not start:\n${log}`);
 }
 
+/** Opens a sidebar group (a button with aria-expanded) unless it is open already. */
+const bukaGrup = async (page, nama) => {
+  const g = page.getByRole("button", { name: nama, exact: true });
+  if ((await g.getAttribute("aria-expanded")) !== "true") await g.click();
+};
+
 let langkah = 0;
 const ok = (teks) => console.log(`ok ${++langkah} - ${teks}`);
 
@@ -191,6 +197,7 @@ try {
   await page.getByLabel("Email").fill("pemilik@contoh.test");
   await page.getByLabel("Sandi").fill("sandi123");
   await page.getByRole("button", { name: "Masuk", exact: true }).click();
+  await bukaGrup(page, "PEMBELIAN");
   await page.getByRole("link", { name: "Pembelian", exact: true }).click();
   await page.getByRole("button", { name: "Pembelian baru" }).click();
   await page.getByRole("combobox", { name: "Supplier" }).selectOption({ label: "PT Contoh Laminasi" });
@@ -239,6 +246,7 @@ try {
   // [4.9] Stok opname: the owner starts a count and makes a link; the counter's phone page (the same app, the fake keeps
   // its state in memory, so the link is opened by a client-side move to /hitung) sends a count; the area turns "Sudah
   // dihitung"; counting is closed and the count approved with the other area declared empty
+  await bukaGrup(page, "BARANG & STOK");
   await page.getByRole("link", { name: "Stok opname" }).click();
   await page.getByRole("button", { name: "Mulai opname" }).click();
   await page.getByLabel("Judul opname").fill("Opname uji asap");

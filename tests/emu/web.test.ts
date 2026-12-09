@@ -245,6 +245,9 @@ describe("[rev 3.8] the owner's purchase and supplier payment in the PWA", () =>
     await page.getByLabel("Email").fill(`${PEMILIK}@uji.invalid`);
     await page.getByLabel("Sandi").fill("sandi-uji-rahasia");
     await page.getByRole("button", { name: "Masuk", exact: true }).click();
+    // the sidebar groups its links; PEMBELIAN is closed until opened once
+    const grupBeli = page.getByRole("button", { name: "PEMBELIAN", exact: true });
+    if ((await grupBeli.getAttribute("aria-expanded")) !== "true") await grupBeli.click();
     await page.getByRole("link", { name: "Pembelian", exact: true }).click();
     await page.getByRole("button", { name: "Pembelian baru" }).click();
     await page.getByRole("combobox", { name: "Supplier" }).selectOption({ label: nama });
