@@ -17,6 +17,7 @@ import {
   adaIsianBagian,
   adaPersetujuanBagian,
   dariMuatan,
+  HARGA_MANUAL_MAKS,
   fiturTerpasang,
   hitungKeranjang,
   type IsianKertas,
@@ -962,7 +963,7 @@ export function Kasir() {
         </div>
         {cartDuaToko ? (
           <div className="rounded border border-blue-300 bg-blue-50 px-2 py-1 text-xs text-blue-900" data-testid="catatan-dua-toko">
-            {CATATAN_DUA_TOKO}. Dimatikan: faktur pajak, harga manual, nota kertas, tahan. Diskon nota dan ongkos kirim diisi per toko.
+            {CATATAN_DUA_TOKO}. Dimatikan: faktur pajak, nota kertas, tahan. Diskon nota dan ongkos kirim diisi per toko.
           </div>
         ) : null}
 
@@ -1005,8 +1006,10 @@ export function Kasir() {
                     <td className="text-right">
                       <button type="button" title="Harga manual" className="hover:underline" onClick={() => {
                         const t = window.prompt("Harga manual per satuan", String(hg.harga));
-                        const n = t === null ? null : Number(t.replace(/\./g, ""));
-                        if (n !== null && Number.isSafeInteger(n) && n >= 0) ubahK((x) => ({ ...x, baris: x.baris.map((y, j) => (j === i ? { ...y, hargaManual: { harga: n } } : y)) }));
+                        // an empty box is a cancel, never a price of 0: nothing asks for an approval any more (decision 286)
+                        const n = t === null || t.trim() === "" ? null : Number(t.replace(/\./g, ""));
+                        if (n !== null && !(Number.isSafeInteger(n) && n >= 0 && n <= HARGA_MANUAL_MAKS)) setInfo(PESAN_KODE.HARGA_TIDAK_VALID ?? "Harga tidak valid");
+                        else if (n !== null) ubahK((x) => ({ ...x, baris: x.baris.map((y, j) => (j === i ? { ...y, hargaManual: { harga: n } } : y)) }));
                       }}>{angka(hg.harga)}</button>
                       {hg.standar ? <span className="ml-1 text-xs text-slate-500">std</span> : null}
                     </td>

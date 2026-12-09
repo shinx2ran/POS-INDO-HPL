@@ -1,7 +1,7 @@
 // The cart: quantity rule, tiers, total via packages/hitung, approval needs and the simpan_nota payload.
 import { describe, expect, it } from "vitest";
 import type { BarisKatalog, PelangganToko, Toko } from "../src/data/jenis.ts";
-import { hitungKeranjang, keranjangKosong, muatanNota, periksaPersetujuan, periksaQty, tambahBaris, type Keranjang } from "../src/data/keranjang.ts";
+import { dariMuatan, hitungKeranjang, keranjangKosong, muatanNota, periksaPersetujuan, periksaQty, tambahBaris, type Keranjang } from "../src/data/keranjang.ts";
 import { MuatanSimpanNota } from "../src/data/muatan.ts";
 import { CV, palsuMasuk, satuanDari } from "./bantu.ts";
 
@@ -76,5 +76,24 @@ describe("keranjang", () => {
     expect(MuatanSimpanNota.safeParse(m).success).toBe(true);
     expect(m.total_tampil).toBe(370_000);
     expect(m.pembayaran).toEqual([{ metode: "tunai", jumlah: 370_000, uang_diterima: 400_000, referensi: null }]);
+  });
+});
+
+describe("dariMuatan: a typed price of a held line", () => {
+  const baris = (hm: unknown) => ({ baris: [{ barang_id: "b1", satuan_jual_id: "s1", qty: "2", harga_manual: hm }] });
+  const hargaDari = (hm: unknown) => dariMuatan(baris(hm), kunci, CV).baris[0]!.hargaManual;
+
+  it("keeps harga_manual {harga} (decision 286: no approval); a line without one has none", () => {
+    expect(hargaDari({ harga: 90_000 })).toEqual({ harga: 90_000 });
+    expect(hargaDari({ harga: 0 })).toEqual({ harga: 0 });
+    expect(hargaDari({ harga: 9_000_000_000_000 })).toEqual({ harga: 9_000_000_000_000 });
+    expect(hargaDari({ harga: 90_000, persetujuan_id: "x" })).toEqual({ harga: 90_000 });
+    expect(hargaDari(null)).toBeNull();
+    expect(dariMuatan({ baris: [{ barang_id: "b1", satuan_jual_id: "s1", qty: "2" }] }, kunci, CV).baris[0]!.hargaManual).toBeNull();
+  });
+
+  it("anything but a whole price in 0..9.000.000.000.000 becomes no typed price", () => {
+    for (const v of [{ harga: -1 }, { harga: 1.5 }, { harga: "95000" }, { harga: 9_000_000_000_001 }, { harga: Number.MAX_SAFE_INTEGER + 1 }, { harga: null }, {}, "95000", 95_000, [95_000], true])
+      expect(hargaDari(v), JSON.stringify(v)).toBeNull();
   });
 });

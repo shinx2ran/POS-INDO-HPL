@@ -195,6 +195,35 @@ describe("AdapterPalsu: approvals as the database", () => {
     expect((await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "2", 300_000, { ...manual(150_000), tingkat_harga: "tukang" }))).ok).toBe(true);
   });
 
+  it("a bad manual price is MUATAN_TIDAK_VALID naming baris[n].harga_manual.harga, as the database's reader; never HARGA_TIDAK_VALID or a thrown error", async () => {
+    const a = await palsuMasuk();
+    await buka(a);
+    const s = await satuanDari(a, CV, "HPL-0001");
+    const baris = (harga: unknown, n = 1) => ({
+      baris: [...Array.from({ length: n - 1 }, () => ({ barang_id: s.barangId, satuan_jual_id: s.satuanJualId, qty: "1", harga_manual: null })),
+        { barang_id: s.barangId, satuan_jual_id: s.satuanJualId, qty: "1", harga_manual: { harga } }],
+    });
+    for (const harga of [-1, 1.5, "95000", 9_000_000_000_001, null]) {
+      const j = await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "1", 95_000, baris(harga)));
+      expect(j, JSON.stringify(harga)).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "baris[1].harga_manual.harga" } });
+    }
+    // 1-based, as the SQL's 'baris[' || i || ']'
+    expect(await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "2", 190_000, baris(-1, 2))))
+      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "baris[2].harga_manual.harga" } });
+    // harga_manual itself not an object
+    expect(await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "1", 95_000, { baris: [{ barang_id: s.barangId, satuan_jual_id: s.satuanJualId, qty: "1", harga_manual: 95_000 }] })))
+      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "baris[1].harga_manual" } });
+  });
+
+  it("a manual price of exactly 9.000.000.000.000 passes the reader; the existing total rule may still refuse the total", async () => {
+    const a = await palsuMasuk();
+    await buka(a);
+    const s = await satuanDari(a, CV, "HPL-0001");
+    const j = await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "1", 9_000_000_000_000, { baris: [{ barang_id: s.barangId, satuan_jual_id: s.satuanJualId, qty: "1", harga_manual: { harga: 9_000_000_000_000 } }] }));
+    expect(j.kode).not.toBe("MUATAN_TIDAK_VALID");
+    expect(j.kode).not.toBe("HARGA_TIDAK_VALID");
+  });
+
   it("the senior limit and the senior's own approvals: above the limit, own kas keluar above the free limit, own from the phone", async () => {
     const a = await palsuMasuk();
     const besar = await minta(a, "kas_keluar", { jumlah: 3_000_001 });

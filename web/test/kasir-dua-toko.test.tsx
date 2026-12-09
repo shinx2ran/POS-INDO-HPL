@@ -4,6 +4,7 @@
 // and number is invented.
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { PESAN_KODE } from "@pos/kontrak";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
@@ -376,6 +377,9 @@ describe("the Kasir screen with items of both stores", () => {
     // [rev 3.16] the price of a line: a manual price needs no approval (decision 286), so it stays on in a two-store cart
     expect(dis(screen.getAllByRole("button", { name: /^\d/ })[0]!)).toBe(false);
     expect(screen.getByTestId("catatan-dua-toko").textContent).toContain("Untuk keranjang dua toko: simpan per toko");
+    // the note names what is still off; a manual price is no longer one of them
+    expect(screen.getByTestId("catatan-dua-toko").textContent).toContain("Dimatikan: faktur pajak, nota kertas, tahan.");
+    expect(screen.getByTestId("catatan-dua-toko").textContent).not.toContain("harga manual");
     // back to one store: they are on again
     await u.click(screen.getByRole("button", { name: "Hapus baris 2" }));
     await waitFor(() => expect(screen.queryByTestId("catatan-dua-toko")).toBeNull());
@@ -406,6 +410,49 @@ describe("the Kasir screen with items of both stores", () => {
     expect(pT2!.total_tampil).toBe(180_000);
     const [nT2] = await a.notaByKunci(TOKO2, terakhir(a).kunci);
     expect(nT2!.baris[0]).toMatchObject({ harga_satuan: 90_000, sumber_harga: "manual", tingkat_dipakai: null });
+  }, 30_000);
+
+  it("[rev 3.16] a held cart keeps a typed price: Tahan, Ditahan, Lanjutkan shows it with its mark and saves it as harga_manual", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    pasang(a);
+    await hpl(u);
+    // HPL-0001 is 185.000 in the catalogue; the cashier types 170.000, then holds the cart under a name
+    const prompt = vi.spyOn(window, "prompt").mockReturnValueOnce("170000").mockReturnValueOnce("Pak Contoh");
+    await u.click(within(screen.getAllByTestId("baris-keranjang")[0]!).getByTitle("Harga manual"));
+    await waitFor(() => expect(angkaDari("total")).toBe(170_000));
+    await u.click(screen.getByRole("button", { name: "Tahan" }));
+    await waitFor(() => expect(log(a, "tahan_nota")).toHaveLength(1));
+    expect(((log(a, "tahan_nota")[0]!.muatan.keranjang as M).baris as M[])[0]!.harga_manual).toEqual({ harga: 170_000 });
+    expect(prompt).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0));
+    await u.click(screen.getByRole("link", { name: /Ditahan/ }));
+    await u.click(await screen.findByRole("button", { name: "Lanjutkan" }));
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+    const baris = screen.getAllByTestId("baris-keranjang")[0]!;
+    expect(within(baris).getByTestId("harga-manual").textContent).toBe("harga manual");
+    expect(within(baris).getByTitle("Harga manual").textContent).toBe("170.000");
+    await waitFor(() => expect(angkaDari("total")).toBe(170_000));
+    await simpan(u);
+    await screen.findByTestId("nomor-nota");
+    const kirim = log(a, "simpan_nota").at(-1)!;
+    expect((kirim.muatan.baris as M[])[0]!.harga_manual).toEqual({ harga: 170_000 });
+    expect(kirim.muatan.total_tampil).toBe(170_000);
+  }, 30_000);
+
+  it("the till refuses a typed price the database refuses (over 9.000.000.000.000, 1,5, negative): the invalid-price message, the line is unchanged", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    pasang(a);
+    await hpl(u);
+    const harga = within(screen.getAllByTestId("baris-keranjang")[0]!).getByTitle("Harga manual");
+    for (const t of ["9000000000001", "1,5", "-1"]) {
+      vi.spyOn(window, "prompt").mockReturnValue(t);
+      await u.click(harga);
+      await screen.findByText(PESAN_KODE.HARGA_TIDAK_VALID!);
+      expect(screen.queryByTestId("harga-manual")).toBeNull();
+      expect(angkaDari("total")).toBe(185_000);
+    }
   }, 30_000);
 
   it("a discount and a delivery fee set before the second store's item came block the save, named; nothing is dropped; removing them saves", async () => {

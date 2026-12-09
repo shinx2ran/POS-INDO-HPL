@@ -1461,6 +1461,15 @@ export class AdapterPalsu implements Adapter {
       if (!pel.nomorIdentitas || !/^[0-9]{16}$/.test(pel.nomorIdentitas)) throw new Tolak("FAKTUR_IDENTITAS_KURANG");
       if (!pel.alamat) throw new Tolak("FAKTUR_ALAMAT_KURANG");
     }
+    // as the database's reader (_m_uang, 0..9e12): a bad manual price is a bad payload, named by its 1-based line
+    (m.baris as M[]).forEach((b, i) => {
+      const hm = b.harga_manual;
+      if (hm === undefined || hm === null) return;
+      const kolom = `baris[${i + 1}].harga_manual`;
+      if (typeof hm !== "object" || Array.isArray(hm)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom });
+      const h = (hm as { harga?: unknown }).harga;
+      if (typeof h !== "number" || !Number.isInteger(h) || h < 0 || h > 9_000_000_000_000) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `${kolom}.harga` });
+    });
     const baris = (m.baris as M[]).map((b, i) => {
       const br = this.barang.find((x) => x.id === b.barang_id);
       if (!br) throw new Tolak("BARANG_TIDAK_DITEMUKAN", { baris: i + 1 });

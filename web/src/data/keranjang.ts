@@ -374,13 +374,26 @@ export function tanpaPersetujuan(k: Keranjang, id: string | null): Keranjang {
   };
 }
 
-/** A held cart (tahan_nota's keranjang) back into the screen's cart; prices are re-read from the copy. */
+/** The database's limit of a typed (manual) unit price: `_m_uang(..., 0, 9000000000000)`. */
+export const HARGA_MANUAL_MAKS = 9_000_000_000_000;
+
+/** A held line's `harga_manual {harga}` back to the cart's form; anything but a whole price in 0..HARGA_MANUAL_MAKS is dropped. */
+function hargaManualDariMuatan(v: unknown): { harga: number } | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const h = (v as { harga?: unknown }).harga;
+  return typeof h === "number" && Number.isSafeInteger(h) && h >= 0 && h <= HARGA_MANUAL_MAKS ? { harga: h } : null;
+}
+
+/**
+ * A held cart (tahan_nota's keranjang) back into the screen's cart; prices are re-read from the copy, except a typed
+ * (manual) price, which needs no approval (decision 286) and is kept as typed.
+ */
 export function dariMuatan(m: Record<string, unknown>, kunci: string, toko: string): Keranjang {
   const k = keranjangKosong(kunci);
   const baris = (Array.isArray(m.baris) ? m.baris : []) as Record<string, unknown>[];
   k.baris = baris.map((b) => ({
     barangId: String(b.barang_id), satuanJualId: String(b.satuan_jual_id), qty: String(b.qty),
-    tokoId: toko, hargaManual: null,
+    tokoId: toko, hargaManual: hargaManualDariMuatan(b.harga_manual),
   }));
   k.jenisNota = m.jenis_nota === "faktur_pajak" ? "faktur_pajak" : "eceran";
   k.tingkat = (m.tingkat_harga as TingkatHarga | null) ?? null;
