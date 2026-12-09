@@ -1,0 +1,95 @@
+# Akun pertama (latihan): the first setup of the PRACTICE copy. Makes the one sign-in account the owner added
+# in the Firebase console the owner of both practice stores, and loads invented sample items and customers.
+# Tool: tools/pasang-awal.mjs (read its header). Owner's steps: docs/start-checklist.md, "First sign-in".
+#
+# Started only by hand: Actions -> Akun pertama (latihan) -> Run workflow, from the default branch.
+# It takes no e-mail address and prints none: this repository and its logs are public. It never touches
+# production (the tool refuses it, and this file signs in to the practice project only).
+# Same sign-in as the practice release (workload identity, no key, no secret), and the same concurrency group,
+# so it never runs at the same time as a release. Safe to run again: a second run changes nothing.
+name: Akun pertama (latihan)
+run-name: "Akun pertama latihan (${{ github.ref_name }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      nama:
+        description: "Name shown in the app for the owner (not your e-mail; this page is public)"
+        type: string
+        default: "Pemilik"
+
+permissions: {}
+
+concurrency:
+  group: rilis
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  akun-pertama:
+    name: "latihan (indo-hpl-pos-latihan)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      NAMA: ${{ inputs.nama }}
+    steps:
+      - name: Check the request (no Google access)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] || [ -z "$DEFAULT_BRANCH" ] || [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error title=Refused::Started from $REF. Leave \"Use workflow from\" on the default branch and press Run workflow again."
+            exit 1
+          fi
+          case "$NAMA" in
+            *@*) echo "::error title=Refused::The name box holds an e-mail address. This page is public: type a name only, such as Pemilik."; exit 1 ;;
+          esac
+
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Sign in to Google
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: indo-hpl-pos-latihan
+          workload_identity_provider: projects/438077257381/locations/global/workloadIdentityPools/github-actions/providers/pos-indo-hpl
+          service_account: github-deploy@indo-hpl-pos-latihan.iam.gserviceaccount.com
+
+      - name: "Owner, stores and sample data (pasang-awal)"
+        run: |
+          set +e
+          node tools/pasang-awal.mjs --cloud --lingkungan latihan --nama "$NAMA" > "$RUNNER_TEMP/hasil.txt" 2>&1
+          KODE=$?
+          cat "$RUNNER_TEMP/hasil.txt"
+          {
+            echo "## Akun pertama (latihan)"
+            echo '```'
+            cat "$RUNNER_TEMP/hasil.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$KODE"
+
+      - name: Explain a refused sign-in
+        if: failure() && steps.auth.outcome == 'failure'
+        run: |
+          echo "## Akun pertama: Google refused the sign-in. Run Cek kesehatan (Actions -> Cek kesehatan) and send the agent its tables." >> "$GITHUB_STEP_SUMMARY"

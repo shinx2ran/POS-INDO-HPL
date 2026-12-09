@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+// First setup of the PRACTICE copy (spec 4.5 "pasang_awal", 7.1, 11.2 step 1): makes the one sign-in account
+// the owner added in the Firebase console the owner (pemilik) of both stores, and loads invented sample data.
+//
+//   node tools/pasang-awal.mjs --cloud --lingkungan latihan [--nama "Pemilik"] [--tanpa-contoh]
+//   node tools/pasang-awal.mjs --url <pg url> --lingkungan lokal       (tests; Auth emulator through
+//                                                                       FIREBASE_AUTH_EMULATOR_HOST)
+//
+// [Builder decision] The repository and its Actions logs are public, so this tool takes NO e-mail address and
+// prints none, and no uid either. The owner adds their own account in the Firebase console (Authentication ->
+// Users -> Add user), typing the e-mail and a password only they know. The tool then accepts the project only
+// when it holds EXACTLY ONE enabled account with an e-mail: that account becomes the owner. Zero accounts, or
+// more than one, is refused with nothing written.
+// [Builder decision] Practice only for now. Production needs the real store identity (names, NPWP, address),
+// which must not sit in a public repository; that path is built with the owner-only store settings screen.
+// Running it again is safe: pasang_awal refuses a second run, so the tool only repairs the claim and loads the
+// sample data when the item list is still empty.
+import { parseArgs } from "node:util";
+import { initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+import { adalahSkripUtama } from "./lib/koneksi.mjs";
+import { bukaSesuaiLingkungan, periksaPilihan } from "./lib/lingkungan.mjs";
+import { aturKlaim, daftarPengguna } from "./pengguna.mjs";
+
+/** The two practice stores. Invented names; the nota header says plainly that it is not a real nota. */
+export const TOKO_LATIHAN = [
+  { kode: "CV", nama: "CV Latihan", nama_nota: "LATIHAN - BUKAN NOTA ASLI", awalan_nota: "CV", mulai_jual: "2026-12-01" },
+  { kode: "TOKO2", nama: "Toko Kedua Latihan", nama_nota: "LATIHAN - BUKAN NOTA ASLI", awalan_nota: "TD", mulai_jual: "2026-12-01" },
+];
+
+export const PESAN_TIDAK_ADA_AKUN =
+  "No sign-in account exists yet. Add yours first: Firebase console -> the practice project -> Authentication -> Users -> Add user (your e-mail and a password only you know). Then run this again.";
+export const PESAN_BANYAK_AKUN =
+  "More than one sign-in account exists, so the tool cannot tell which one is the owner. Nothing was changed. Tell the agent.";
+
+/**
+ * The one account that becomes the owner. Disabled accounts and accounts without an e-mail do not count.
+ * @param {{ uid: string, email: string | null, nonaktif: boolean }[]} daftar
+ */
+export function pilihAkun(daftar) {
+  const calon = daftar.filter((u) => !u.nonaktif && u.email);
+  if (calon.length === 0) throw new Error(PESAN_TIDAK_ADA_AKUN);
+  if (calon.length > 1) throw new Error(PESAN_BANYAK_AKUN);
+  return calon[0].uid;
+}
+
+/**
+ * @param {{ auth: import("firebase-admin/auth").Auth, klien: import("pg").Client, nama: string,
+ *           muatContoh?: null | ((klien: import("pg").Client, o: { uid: string, toko: Record<string, string> }) => Promise<any>) }} o
+ * @returns {Promise<{ baru: boolean, toko: string[], contoh: any }>} `baru` false: the database was set up before
+ */
+export async function pasang({ auth, klien, nama, muatContoh = null }) {
+  const namaBersih = String(nama ?? "").trim();
+  if (!namaBersih || namaBersih.length > 60) throw new Error("--nama must be 1 to 60 characters");
+  const sudah = (await klien.query("SELECT count(*)::int AS n FROM pengguna")).rows[0].n > 0;
+  let uid;
+  if (sudah) {
+    // set up before: the owner is the active pemilik of the stores; anything else is not for this tool
+    const p = await klien.query("SELECT DISTINCT pengguna_uid AS uid FROM keanggotaan_toko WHERE peran = 'pemilik' AND aktif");
+    if (p.rows.length !== 1) throw new Error("The database is already set up, with no single owner. Nothing was changed. Tell the agent.");
+    uid = p.rows[0].uid;
+    const akun = await daftarPengguna(auth);
+    if (!akun.some((u) => u.uid === uid && !u.nonaktif)) {
+      throw new Error("The database is already set up, but its owner's sign-in account no longer exists or is disabled. Nothing was changed. Tell the agent.");
+    }
+  } else {
+    uid = pilihAkun(await daftarPengguna(auth));
+    await klien.query("SELECT pasang_awal($1, $2, $3::jsonb)", [uid, namaBersih, JSON.stringify(TOKO_LATIHAN)]);
+  }
+  // the claim every operation's @auth asks for; setting it again changes nothing
+  await aturKlaim(auth, uid, true);
+  const t = await klien.query("SELECT id, kode FROM toko ORDER BY kode");
+  const toko = Object.fromEntries(t.rows.map((r) => [r.kode, r.id]));
+  const contoh = muatContoh ? await muatContoh(klien, { uid, toko }) : null;
+  return { baru: !sudah, toko: Object.keys(toko), contoh };
+}
+
+async function utama() {
+  const { values: a } = parseArgs({
+    options: {
+      nama: { type: "string", default: "Pemilik" },
+      "tanpa-contoh": { type: "boolean", default: false },
+      url: { type: "string" },
+      cloud: { type: "boolean", default: false },
+      lingkungan: { type: "string" },
+      instance: { type: "string" },
+      pengguna: { type: "string" },
+      peran: { type: "string" },
+    },
+    strict: true,
+  });
+  const { lingkungan, proyek } = periksaPilihan(a);
+  if (lingkungan === "produksi") {
+    throw new Error("pasang-awal is for the practice copy only for now (production needs the real store identity, which is not built yet)");
+  }
+  const projectId = proyek ?? process.env.GCLOUD_PROJECT ?? process.env.POS_PROYEK_EMU;
+  const auth = getAuth(initializeApp(projectId ? { projectId } : undefined));
+  const muatContoh = a["tanpa-contoh"] ? null : (await import("./lib/contoh-latihan.mjs")).muatContoh;
+  const { klien, tutup, label } = await bukaSesuaiLingkungan(a);
+  try {
+    const h = await pasang({ auth, klien, nama: a.nama, muatContoh });
+    console.log(`pasang-awal on ${label}:`);
+    console.log(h.baru ? `  owner and stores created: ${h.toko.join(", ")}` : `  already set up before (stores ${h.toko.join(", ")}); the sign-in claim was set again`);
+    if (h.contoh) console.log(h.contoh.dilewati ? "  sample data: items already exist, nothing loaded" : `  sample data loaded: ${JSON.stringify(h.contoh)}`);
+    console.log("  The owner can now sign in to the practice app with the e-mail and password they typed in the Firebase console.");
+    return 0;
+  } finally {
+    await tutup();
+  }
+}
+
+if (adalahSkripUtama(import.meta.url)) {
+  utama().then(
+    (kode) => process.exit(kode),
+    (err) => {
+      console.error(`pasang-awal: ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    },
+  );
+}

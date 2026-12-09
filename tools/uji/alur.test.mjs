@@ -13,7 +13,7 @@ import { AKAR } from "./bantu.mjs";
 
 const baca = (n) => YAML.parse(fs.readFileSync(path.join(AKAR, ".github", "workflows", n), "utf8"));
 const teks = (n) => fs.readFileSync(path.join(AKAR, ".github", "workflows", n), "utf8");
-const ALUR = ["rilis.yml", "uji.yml", "periksa.yml", "kosongkan.yml"];
+const ALUR = ["rilis.yml", "uji.yml", "periksa.yml", "kosongkan.yml", "akun-pertama.yml"];
 const rilis = baca("rilis.yml");
 const periksa = baca("periksa.yml");
 const kosongkan = baca("kosongkan.yml");
