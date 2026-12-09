@@ -88,6 +88,42 @@ describe("pasang", () => {
   });
 });
 
+describe("pasang with --tambah-kasir", () => {
+  let db, k;
+  before(async () => {
+    await siapkanServer();
+    db = await dbBaru("pasang_kasir");
+    k = await bukaKlien(db.url);
+    await k.query(`SET ROLE ${PEMILIK_UJI}`);
+    await terapkanSql(k, { lingkungan: "lokal", cetak: () => {} });
+  });
+  after(async () => {
+    await k?.end();
+    await db?.hapus();
+  });
+
+  it("other accounts become kasir of both stores with the claim; disabled ones and a second run add nothing", async () => {
+    const auth = authPalsu([{ uid: "u1", email: "satu@contoh.test" }]);
+    await pasang({ auth, klien: k, nama: "Pemilik Uji" });
+    auth.akun.push({ uid: "k1", email: "kasir@contoh.test" }, { uid: "k2", email: "mati@contoh.test", nonaktif: true }, { uid: "k3", email: null });
+    const tanpa = await pasang({ auth, klien: k, nama: "Pemilik Uji" });
+    assert.equal(tanpa.kasirBaru, null, "without the flag nobody is added");
+    assert.equal(auth.akun[1].klaim, undefined);
+    const h = await pasang({ auth, klien: k, nama: "Pemilik Uji", kasir: true });
+    assert.equal(h.kasirBaru, 1);
+    assert.deepEqual(auth.akun[1].klaim, { pos_anggota: true });
+    assert.equal(auth.akun[2].klaim, undefined);
+    assert.equal(auth.akun[3].klaim, undefined);
+    const a = await k.query("SELECT p.nama, a.peran, a.aktif, t.kode FROM keanggotaan_toko a JOIN pengguna p ON p.uid = a.pengguna_uid JOIN toko t ON t.id = a.toko_id WHERE p.uid = 'k1' ORDER BY t.kode");
+    assert.deepEqual(a.rows.map((r) => [r.nama, r.peran, r.aktif, r.kode]), [["Kasir 1", "kasir", true, "CV"], ["Kasir 1", "kasir", true, "TOKO2"]]);
+    const lagi = await pasang({ auth, klien: k, nama: "Pemilik Uji", kasir: true });
+    assert.equal(lagi.kasirBaru, 0);
+    assert.deepEqual(await hitung(k), { pengguna: 2, toko: 2, anggota: 4 });
+    // the owner is still the only pemilik
+    assert.equal((await k.query("SELECT count(DISTINCT pengguna_uid)::int AS n FROM keanggotaan_toko WHERE peran = 'pemilik' AND aktif")).rows[0].n, 1);
+  });
+});
+
 describe("pasang-awal.mjs (command line)", () => {
   it("refuses production, and practice without --cloud, before any connection", () => {
     const a = jalankanAlat("tools/pasang-awal.mjs", ["--cloud", "--lingkungan", "produksi"]);

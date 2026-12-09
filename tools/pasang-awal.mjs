@@ -2,7 +2,7 @@
 // First setup of the PRACTICE copy (spec 4.5 "pasang_awal", 7.1, 11.2 step 1): makes the one sign-in account
 // the owner added in the Firebase console the owner (pemilik) of both stores, and loads invented sample data.
 //
-//   node tools/pasang-awal.mjs --cloud --lingkungan latihan [--nama "Pemilik"] [--tanpa-contoh]
+//   node tools/pasang-awal.mjs --cloud --lingkungan latihan [--nama "Pemilik"] [--tanpa-contoh] [--tambah-kasir]
 //   node tools/pasang-awal.mjs --url <pg url> --lingkungan lokal       (tests; Auth emulator through
 //                                                                       FIREBASE_AUTH_EMULATOR_HOST)
 //
@@ -13,6 +13,10 @@
 // more than one, is refused with nothing written.
 // [Builder decision] Practice only for now. Production needs the real store identity (names, NPWP, address),
 // which must not sit in a public repository; that path is built with the owner-only store settings screen.
+// [Builder decision] --tambah-kasir (practice only, like the whole tool): every OTHER enabled account with an
+// e-mail that the owner added in the console and that has no pengguna row yet becomes "Kasir <n>" with role kasir
+// in both stores, through simpan_pengguna and ubah_keanggotaan on the pipeline route, and gets the claim. Until
+// the staff screen exists this is how a cashier tries the practice app with their own sign-in.
 // Running it again is safe: pasang_awal refuses a second run, so the tool only repairs the claim and loads the
 // sample data when the item list is still empty.
 import { parseArgs } from "node:util";
@@ -44,12 +48,47 @@ export function pilihAkun(daftar) {
   return calon[0].uid;
 }
 
+/** One action on the pipeline route (jalur T); a refusal throws with its code. */
+async function aksiPipa(klien, aksi, uid, tokoId, muatan) {
+  const r = await klien.query("SELECT jalankan_aksi_pipa($1, $2, $3::uuid, gen_random_uuid(), $4::jsonb) AS j", [aksi, uid, tokoId, JSON.stringify(muatan)]);
+  const j = r.rows[0].j;
+  if (!j?.ok) throw new Error(`${aksi}: ${j?.kode ?? "refused"}`);
+  return j;
+}
+
 /**
- * @param {{ auth: import("firebase-admin/auth").Auth, klien: import("pg").Client, nama: string,
+ * Makes every enabled e-mail account without a pengguna row a kasir of every store. All or nothing per run.
+ * @returns {Promise<number>} how many were added
+ */
+export async function tambahKasir({ auth, klien, uidPemilik, toko }) {
+  const kenal = new Set((await klien.query("SELECT uid FROM pengguna")).rows.map((r) => r.uid));
+  const baru = (await daftarPengguna(auth)).filter((u) => !u.nonaktif && u.email && !kenal.has(u.uid));
+  if (baru.length === 0) return 0;
+  const idToko = Object.values(toko);
+  let n = (await klien.query("SELECT count(*)::int AS n FROM pengguna WHERE nama ~ '^Kasir [0-9]+$'")).rows[0].n;
+  await klien.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+  try {
+    for (const u of baru) {
+      n += 1;
+      await aksiPipa(klien, "simpan_pengguna", uidPemilik, idToko[0], { versi: 1, uid: u.uid, nama: `Kasir ${n}` });
+      for (const t of idToko) await aksiPipa(klien, "ubah_keanggotaan", uidPemilik, t, { versi: 1, pengguna_uid: u.uid, peran: "kasir" });
+    }
+    await klien.query("COMMIT");
+  } catch (err) {
+    await klien.query("ROLLBACK").catch(() => {});
+    throw err;
+  }
+  // the claim only after the rows exist: an account with the claim and no membership can do nothing anyway
+  for (const u of baru) await aturKlaim(auth, u.uid, true);
+  return baru.length;
+}
+
+/**
+ * @param {{ auth: import("firebase-admin/auth").Auth, klien: import("pg").Client, nama: string, kasir?: boolean,
  *           muatContoh?: null | ((klien: import("pg").Client, o: { uid: string, toko: Record<string, string> }) => Promise<any>) }} o
  * @returns {Promise<{ baru: boolean, toko: string[], contoh: any }>} `baru` false: the database was set up before
  */
-export async function pasang({ auth, klien, nama, muatContoh = null }) {
+export async function pasang({ auth, klien, nama, muatContoh = null, kasir = false }) {
   const namaBersih = String(nama ?? "").trim();
   if (!namaBersih || namaBersih.length > 60) throw new Error("--nama must be 1 to 60 characters");
   const sudah = (await klien.query("SELECT count(*)::int AS n FROM pengguna")).rows[0].n > 0;
@@ -72,7 +111,8 @@ export async function pasang({ auth, klien, nama, muatContoh = null }) {
   const t = await klien.query("SELECT id, kode FROM toko ORDER BY kode");
   const toko = Object.fromEntries(t.rows.map((r) => [r.kode, r.id]));
   const contoh = muatContoh ? await muatContoh(klien, { uid, toko }) : null;
-  return { baru: !sudah, toko: Object.keys(toko), contoh };
+  const kasirBaru = kasir ? await tambahKasir({ auth, klien, uidPemilik: uid, toko }) : null;
+  return { baru: !sudah, toko: Object.keys(toko), contoh, kasirBaru };
 }
 
 async function utama() {
@@ -80,6 +120,7 @@ async function utama() {
     options: {
       nama: { type: "string", default: "Pemilik" },
       "tanpa-contoh": { type: "boolean", default: false },
+      "tambah-kasir": { type: "boolean", default: false },
       url: { type: "string" },
       cloud: { type: "boolean", default: false },
       lingkungan: { type: "string" },
@@ -98,10 +139,11 @@ async function utama() {
   const muatContoh = a["tanpa-contoh"] ? null : (await import("./lib/contoh-latihan.mjs")).muatContoh;
   const { klien, tutup, label } = await bukaSesuaiLingkungan(a);
   try {
-    const h = await pasang({ auth, klien, nama: a.nama, muatContoh });
+    const h = await pasang({ auth, klien, nama: a.nama, muatContoh, kasir: a["tambah-kasir"] });
     console.log(`pasang-awal on ${label}:`);
     console.log(h.baru ? `  owner and stores created: ${h.toko.join(", ")}` : `  already set up before (stores ${h.toko.join(", ")}); the sign-in claim was set again`);
     if (h.contoh) console.log(h.contoh.dilewati ? "  sample data: items already exist, nothing loaded" : `  sample data loaded: ${JSON.stringify(h.contoh)}`);
+    if (h.kasirBaru !== null) console.log(`  cashier accounts added: ${h.kasirBaru}`);
     console.log("  The owner can now sign in to the practice app with the e-mail and password they typed in the Firebase console.");
     return 0;
   } finally {

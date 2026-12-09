@@ -17,6 +17,10 @@ on:
         description: "Name shown in the app for the owner (not your e-mail; this page is public)"
         type: string
         default: "Pemilik"
+      tambah_kasir:
+        description: "Also make every other account you added in the Firebase console a cashier (kasir) of both practice stores"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -38,6 +42,7 @@ jobs:
       id-token: write
     env:
       NAMA: ${{ inputs.nama }}
+      TAMBAH_KASIR: ${{ inputs.tambah_kasir }}
     steps:
       - name: Check the request (no Google access)
         env:
@@ -78,7 +83,9 @@ jobs:
       - name: "Owner, stores and sample data (pasang-awal)"
         run: |
           set +e
-          node tools/pasang-awal.mjs --cloud --lingkungan latihan --nama "$NAMA" > "$RUNNER_TEMP/hasil.txt" 2>&1
+          KASIR=()
+          if [ "$TAMBAH_KASIR" = "true" ]; then KASIR=(--tambah-kasir); fi
+          node tools/pasang-awal.mjs --cloud --lingkungan latihan --nama "$NAMA" "${KASIR[@]}" > "$RUNNER_TEMP/hasil.txt" 2>&1
           KODE=$?
           cat "$RUNNER_TEMP/hasil.txt"
           {
