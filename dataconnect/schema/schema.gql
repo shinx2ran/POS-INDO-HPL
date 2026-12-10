@@ -1516,8 +1516,9 @@ type VLaporanStokNilai @view(sql: """
 }
 
 # VBiayaTerakhirBarang (pemilik) [rev 3.19] (decision 289): per item, its newest stock layer (used-up layers count; the
-# layer of a reversed purchase line does not, as _biaya_terakhir) in the layers' FIFO order read backwards
-# (tanggal_masuk, dibuat_pada, id: the creation order, every layer being dated ctx.tanggal): biaya_satuan, biaya_tambahan
+# layer of a reversed purchase line does not, as _biaya_terakhir) by tanggal_masuk DESC, dibuat_pada DESC (the creation
+# order, every layer being dated ctx.tanggal), then [rev 3.20] (decision 290) among layers tied on both (the lines of one
+# purchase) the highest biaya_satuan + biaya_tambahan, then id DESC (exactly _biaya_terakhir's order): biaya_satuan, biaya_tambahan
 # (Σ ongkir_satuan of its active freight rows, 2.3.19) and their sum biaya_terakhir = the layer's effective cost per base
 # unit in whole rupiah (3.7 "Modal"), = _biaya_terakhir(barang_id); tanggal_masuk is that layer's date. An item with no
 # layer has no row. Read only by BiayaTerakhirBarang (baca.gql) for the Barang screen; no item action writes a cost.
@@ -1529,7 +1530,7 @@ type VBiayaTerakhirBarang @view(sql: """
                    WHERE x.barang_id = b.id AND x.toko_id = b.toko_id
                      AND NOT EXISTS (SELECT 1 FROM baris_pembelian bp JOIN pembelian r ON r.membalik_pembelian_id = bp.pembelian_id
                                       WHERE bp.lapisan_stok_id = x.id)
-                   ORDER BY x.tanggal_masuk DESC, x.dibuat_pada DESC, x.id DESC LIMIT 1) l ON true
+                   ORDER BY x.tanggal_masuk DESC, x.dibuat_pada DESC, x.biaya_satuan + x.biaya_tambahan DESC, x.id DESC LIMIT 1) l ON true
 """) {
   tokoId: UUID  barangId: UUID  biayaSatuan: Int64  biayaTambahan: Int64  biayaTerakhir: Int64  tanggalMasuk: Date
 }

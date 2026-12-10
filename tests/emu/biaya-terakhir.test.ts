@@ -40,7 +40,7 @@ describe("BiayaTerakhirBarang", () => {
     const r = (await kueri<J>(pemilik.dc, "BiayaTerakhirBarang", v(CV))).vBiayaTerakhirBarangs as J[];
     const x = r.find((y) => id(y.barangId) === BRG.trip)!;
     const db = (await k.query(`SELECT _biaya_terakhir($1)::bigint AS b, (SELECT to_char(l.tanggal_masuk, 'YYYY-MM-DD') FROM lapisan_stok l
-        WHERE l.barang_id = $1 ORDER BY l.tanggal_masuk DESC, l.dibuat_pada DESC, l.id DESC LIMIT 1) AS t`, [BRG.trip])).rows[0];
+        WHERE l.barang_id = $1 ORDER BY l.tanggal_masuk DESC, l.dibuat_pada DESC, l.biaya_satuan + l.biaya_tambahan DESC, l.id DESC LIMIT 1) AS t`, [BRG.trip])).rows[0];
     expect(Number(x.biayaTerakhir)).toBe(Number(db.b));
     expect(Number(x.biayaSatuan) + Number(x.biayaTambahan)).toBe(Number(x.biayaTerakhir));
     expect(x.tanggalMasuk).toBe(db.t);

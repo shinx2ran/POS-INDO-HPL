@@ -337,13 +337,15 @@ $$;
 -- purchase line [rev 3.1, review R-E19], NULL when none (4.7). The provisional cost of an open movement
 -- (_ambil_stok_fifo) and of found goods in a count (4.9). On the writer's allowlist (view SQL): STABLE,
 -- SECURITY INVOKER, read-only, no lock, plain tables only.
+-- [rev 3.20] (decision 290) Layers tied on (tanggal_masuk, dibuat_pada), as the lines of one purchase are, give the
+-- one with the highest effective cost; id is only the last tie-break. VBiayaTerakhirBarang orders the same way.
 CREATE OR REPLACE FUNCTION _biaya_terakhir(p_barang uuid) RETURNS bigint
 LANGUAGE sql STABLE AS $$
   SELECT l.biaya_satuan + l.biaya_tambahan FROM lapisan_stok l
    WHERE l.barang_id = p_barang
      AND NOT EXISTS (SELECT 1 FROM baris_pembelian bp JOIN pembelian r ON r.membalik_pembelian_id = bp.pembelian_id
                       WHERE bp.lapisan_stok_id = l.id)
-   ORDER BY l.tanggal_masuk DESC, l.dibuat_pada DESC, l.id DESC LIMIT 1
+   ORDER BY l.tanggal_masuk DESC, l.dibuat_pada DESC, l.biaya_satuan + l.biaya_tambahan DESC, l.id DESC LIMIT 1
 $$;
 
 -- The stock of an item at an instant (4.7, 4.9 step 5): Σ mutasi_stok.qty with waktu <= p_waktu, 0 when none.
