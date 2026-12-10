@@ -13,13 +13,14 @@ import { Link, useNavigate, useParams } from "react-router";
 import type { KasPembelianTunai, PembelianDetail, Supplier, TagihanSupplier } from "../data/jenis.ts";
 import type { FakturForm } from "../data/pembelian.ts";
 import { bidangTanggal, saring } from "../data/saring.ts";
-import { qtyTampil, rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
+import { angka, qtyTampil, rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
 import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, PILIHAN_STATUS_TAGIHAN, PilihSupplier, cocokStatusTagihan, periksaNiat, statusTagihan, uang } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
+import { KotakUang } from "../komponen/KotakUang.tsx";
 import { useApp } from "../konteks.tsx";
 
 type Peringatan = Jawaban["peringatan"];
@@ -587,8 +588,8 @@ function FormOngkir() {
           <label className="flex flex-col text-sm">Nomor tagihan<input aria-label="Nomor tagihan" maxLength={60} className="rounded border px-2 py-1" value={f.nomor} onChange={(e) => setF({ ...f, nomor: e.target.value })} /></label>
           <label className="flex flex-col text-sm">Tanggal tagihan<input aria-label="Tanggal tagihan" type="date" max={hari} className="rounded border px-2 py-1" value={f.tanggal} onChange={(e) => setF({ ...f, tanggal: e.target.value })} /></label>
           <InputUang id="jumlah-ongkir" label="Jumlah tagihan" nilai={f.jumlah} ubah={(n) => setF({ ...f, jumlah: n })} />
-          <label className="flex flex-col text-sm">PPN tertera (kosong bila tidak ada)<input aria-label="PPN tertera" inputMode="numeric" className="rounded border px-2 py-1" value={f.ppn === "" ? "" : String(f.ppn)}
-            onChange={(e) => { const v = e.target.value.replace(/\D/g, ""); setF({ ...f, ppn: v === "" ? "" : Number(v) }); }} /></label>
+          <label className="flex flex-col text-sm">PPN tertera (kosong bila tidak ada)<KotakUang aria-label="PPN tertera" longgar className="rounded border px-2 py-1" value={f.ppn === "" ? "" : angka(f.ppn)}
+            onTeks={(t) => { const v = t.replace(/\D/g, ""); setF({ ...f, ppn: v === "" ? "" : Number(v) }); }} /></label>
           <label className="flex flex-col text-sm">Dibagi menurut
             <select aria-label="Metode bagi" className="rounded border px-2 py-1" value={f.metode} onChange={(e) => setF({ ...f, metode: e.target.value as typeof f.metode })}>
               <option value="">Otomatis (volume bila lengkap)</option><option value="volume">Volume</option><option value="nilai">Nilai barang</option><option value="qty">Jumlah barang</option>

@@ -132,6 +132,7 @@ describe("tambah by the owner", () => {
     expect(screen.getByText("Kosongkan untuk memakai biaya terakhir")).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: /Retur penjualan Toqoo \(sebelum 3 Jan 2027\)/ })).not.toBeNull();
     await isi(u, { qty: "3", biaya: "120000" });
+    expect((screen.getByLabelText("Biaya per satuan") as HTMLInputElement).value).toBe("120.000");   // dots while typing, the same cost is sent
     await mintaDanSetujui(u);
     const hasil = await screen.findByRole("region", { name: "Hasil penyesuaian" });
     const id = (await a.katalogKasir(CV, 10, 0))[0]!.barangId;

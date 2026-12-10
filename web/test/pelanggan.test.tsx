@@ -302,7 +302,8 @@ describe("Pelanggan: the store's terms (simpan_syarat_pelanggan)", () => {
     const bagian = within(d).getByRole("region", { name: "Syarat pelanggan" });
     await u.selectOptions(within(bagian).getByLabelText("Tingkat harga"), "tukang");
     await u.click(within(bagian).getByLabelText("Tempo boleh"));
-    await u.type(within(bagian).getByLabelText("Limit tempo"), "5.000.000");
+    await u.type(within(bagian).getByLabelText("Limit tempo"), "5000000");
+    expect((within(bagian).getByLabelText("Limit tempo") as HTMLInputElement).value).toBe("5.000.000");   // typed without dots, shown with them
     await u.type(within(bagian).getByLabelText("Lama tempo"), "30");
     await u.click(within(bagian).getByRole("button", { name: "Simpan syarat" }));
     expect(await screen.findByText("Syarat pelanggan UJI-9 disimpan")).toBeTruthy();

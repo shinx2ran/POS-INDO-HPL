@@ -187,6 +187,23 @@ describe("the list", () => {
   });
 });
 
+describe("the default range", () => {
+  it("is the last 30 days in WIB, today included: at 03:00 WIB on 8 Dec (still 7 Dec in UTC) it is 9 Nov to 8 Dec", async () => {
+    // 9..30 Nov is 22 days and 1..8 Dec is 8 days: 30 days with both ends
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-07T20:00:00Z"), shouldAdvanceTime: true });
+    try {
+      const { a } = await siap();
+      const baca = vi.spyOn(a, "sesiKasTutup");
+      pasang(a);
+      expect(((await screen.findByLabelText("Dari")) as HTMLInputElement).value).toBe("2026-11-09");
+      expect((screen.getByLabelText("Sampai") as HTMLInputElement).value).toBe("2026-12-08");
+      await waitFor(() => expect(baca).toHaveBeenCalledWith(CV, "2026-11-09", "2026-12-08", 100, 0));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("paging", () => {
   it("'Muat lagi' appends the next page without a repeat; the totals say they are only from the rows loaded while more can be loaded", async () => {
     const { a } = await siap();

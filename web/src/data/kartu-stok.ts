@@ -44,14 +44,17 @@ const LABEL_JENIS: Record<string, string> = {
 export const labelJenisStok = (jenis: string): string => LABEL_JENIS[jenis] ?? jenis.replaceAll("_", " ");
 
 /**
- * The balance after each row. `baris` is the loaded part of the card, newest first, with no gap from the newest row: the balance after the
- * newest row is the stock now, and each older row's balance is the newer row's balance minus the newer row's quantity.
+ * The balance after each row, and the balance before the oldest loaded row (`sisa`). `baris` is the loaded part of the card, newest first, with
+ * no gap from the newest row: the balance after the newest row is the stock now, and each older row's balance is the newer row's balance minus
+ * the newer row's quantity. When ALL the rows of the item are loaded `sisa` must be 0 (nothing was there before the first movement); when it is
+ * not, the stock and the rows were not read at the same moment (or a movement is missing) and the balances cannot be trusted.
  */
-export function saldoMundur(baris: readonly KartuStokBaris[], stokSekarangMilli: bigint): bigint[] {
+export function saldoMundur(baris: readonly KartuStokBaris[], stokSekarangMilli: bigint): { saldo: bigint[]; sisa: bigint } {
   let s = stokSekarangMilli;
-  return baris.map((b) => {
+  const saldo = baris.map((b) => {
     const sesudah = s;
     s -= b.qtyMilli;
     return sesudah;
   });
+  return { saldo, sisa: s };
 }

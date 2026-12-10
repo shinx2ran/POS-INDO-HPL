@@ -6,6 +6,7 @@ import {
 } from "../data/barang-form.ts";
 import type { TingkatHarga } from "../data/jenis.ts";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
+import { KotakUang } from "../komponen/KotakUang.tsx";
 
 /** Above the confirmation when a price listed there was changed from somewhere else while the grid was open. */
 export const PESAN_DIUBAH_LUAR = "Harga berikut baru saja diubah dari tempat lain. Periksa lagi sebelum menyimpan.";
@@ -205,8 +206,8 @@ function SelHarga({ s, tingkat, nama, teks, ubahTeks }: { s: SatuanHarga; tingka
   const salah = baca === "salah" || baca === "nol";
   return (
     <td className="py-1 pl-2">
-      <input aria-label={`${nama} ${s.satuan}`} inputMode="numeric" aria-invalid={salah} title={baca === "nol" ? PESAN_HARGA_NOL : undefined} className={`w-full rounded border px-2 py-1 text-right ${salah ? "border-red-500" : "border-slate-300"}`}
-        value={nilai} onChange={(e) => ubahTeks(kunci, e.target.value)}
+      <KotakUang aria-label={`${nama} ${s.satuan}`} terima={(t) => bacaHarga(t) !== "salah"} aria-invalid={salah} title={baca === "nol" ? PESAN_HARGA_NOL : undefined} className={`w-full rounded border px-2 py-1 text-right ${salah ? "border-red-500" : "border-slate-300"}`}
+        value={nilai} onTeks={(t) => ubahTeks(kunci, t)}
         onBlur={() => { const v = bacaHarga(nilai); if (v !== "salah" && v !== "nol") ubahTeks(kunci, teksHarga(v)); }} />
     </td>
   );

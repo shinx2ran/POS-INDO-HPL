@@ -58,15 +58,25 @@ function KartuStokToko({ toko }: { toko: string }) {
     if (!barangId) { setMemuat(false); return; }
     const item = katalog.barang(barangId);
     if (!item || item.tokoId !== toko) { setTidakAda(true); setMemuat(false); return; }
-    const stok = katalog.semuaBaris(toko).find((b) => b.barangId === barangId)?.stokDasar;
-    const h = await baca(() => adapter.kartuStok(toko, barangId, HALAMAN_STOK, 0));
-    if (n !== minta.current) return;
-    setMemuat(false);
-    if (!h.ok) { setPesan(h.pesan); return; }
-    setKartu({
-      barang: { id: item.id, kode: item.kode, nama: item.nama, satuanDasar: item.satuanDasar }, baris: h.nilai,
-      stokMilli: stok === undefined ? null : qtyKeMilli(stok), adaLagi: h.nilai.length >= HALAMAN_STOK,
-    });
+    // The stock (catalogue) and the movements are two reads: a movement committed between them is in the rows but not in the stock. When
+    // the whole card fits the first page the balance before the oldest row must be 0; when it is not, the stock and the first page are
+    // read once more (the screen then shows the notice if they still do not agree).
+    for (let kali = 0; kali < 2; kali++) {
+      const stok = katalog.semuaBaris(toko).find((b) => b.barangId === barangId)?.stokDasar;
+      const h = await baca(() => adapter.kartuStok(toko, barangId, HALAMAN_STOK, 0));
+      if (n !== minta.current) return;
+      if (!h.ok) { setMemuat(false); setPesan(h.pesan); return; }
+      const stokMilli = stok === undefined ? null : qtyKeMilli(stok);
+      const lengkap = h.nilai.length < HALAMAN_STOK;
+      const cocok = stokMilli === null || !lengkap || saldoMundur(h.nilai, stokMilli).sisa === 0n;
+      if (cocok || kali === 1) {
+        setMemuat(false);
+        setKartu({ barang: { id: item.id, kode: item.kode, nama: item.nama, satuanDasar: item.satuanDasar }, baris: h.nilai, stokMilli, adaLagi: !lengkap });
+        return;
+      }
+      try { await katalog.pastikan(toko); } catch { /* the second read then runs on the same stock and the notice follows */ }
+      if (n !== minta.current) return;
+    }
   }, [adapter, baca, katalog, toko, barangId]);
   useEffect(() => { void muat(); }, [muat]);
 
@@ -80,11 +90,20 @@ function KartuStokToko({ toko }: { toko: string }) {
     if (!h.ok) { setPesan(h.pesan); return; }
     setPesan(null);
     // a movement that arrived meanwhile shifts the next page by one: the row seen twice is left out, the order stays gapless
-    setKartu((k) => {
-      if (!k) return k;
-      const ada = new Set(k.baris.map((x) => x.id));
-      return { ...k, baris: [...k.baris, ...h.nilai.filter((x) => !ada.has(x.id))], adaLagi: h.nilai.length >= HALAMAN_STOK };
-    });
+    const dari = kartu;
+    const baris = [...dari.baris, ...h.nilai.filter((x) => !new Set(dari.baris.map((y) => y.id)).has(x.id))];
+    const adaLagi = h.nilai.length >= HALAMAN_STOK;
+    let stokMilli = dari.stokMilli;
+    // the card is complete now: the balance before the oldest row must be 0; if not, the stock is read again before judging
+    if (!adaLagi && stokMilli !== null && saldoMundur(baris, stokMilli).sisa !== 0n) {
+      try {
+        await katalog.pastikan(toko);
+        const stok = katalog.semuaBaris(toko).find((b) => b.barangId === dari.barang.id)?.stokDasar;
+        if (stok !== undefined) stokMilli = qtyKeMilli(stok);
+      } catch { /* the notice follows */ }
+      if (n !== minta.current) return;
+    }
+    setKartu((k) => (k ? { ...k, baris, stokMilli, adaLagi } : k));
   };
 
   const pilihBarang = (p: PilihanBarang) => {
@@ -94,7 +113,10 @@ function KartuStokToko({ toko }: { toko: string }) {
     setParam({ barang: p.item.id });
   };
 
-  const saldo = useMemo(() => (kartu && kartu.stokMilli !== null ? saldoMundur(kartu.baris, kartu.stokMilli) : null), [kartu]);
+  const hitung = useMemo(() => (kartu && kartu.stokMilli !== null ? saldoMundur(kartu.baris, kartu.stokMilli) : null), [kartu]);
+  // with every row loaded the balance before the oldest one must be 0; if not, the balances are not shown as fact
+  const sisa = hitung && kartu && !kartu.adaLagi ? hitung.sisa : 0n;
+  const saldo = hitung && sisa === 0n ? hitung.saldo : null;
   const satuan = kartu?.barang.satuanDasar ?? "";
   const qty = (m: bigint) => `${qtyTampil(milliKeTeks(m))} ${satuan}`;
 
@@ -122,6 +144,7 @@ function KartuStokToko({ toko }: { toko: string }) {
             <Tombol varian="kedua" onClick={() => setParam({})}>Ganti barang</Tombol>
           </div>
           {kartu.stokMilli === null ? <PesanInfo warna="kuning">Stok sekarang tidak bisa dibaca, jadi saldo tidak ditampilkan.</PesanInfo> : null}
+          {sisa !== 0n ? <div data-testid="saldo-tidak-cocok"><PesanInfo warna="kuning">Saldo tidak cocok dengan stok sekarang: selisih {qty(sisa)}. Tekan Muat ulang.</PesanInfo></div> : null}
           <div className="overflow-x-auto">
             <table className="tabel-daftar w-full text-sm" aria-label="Kartu stok">
               <thead>

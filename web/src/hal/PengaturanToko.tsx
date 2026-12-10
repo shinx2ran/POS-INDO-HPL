@@ -7,10 +7,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PengaturanTokoBaris } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { analisisToko, BAGIAN_TOKO, BIDANG_TOKO, type BidangToko, type FormToko, formToko, PILIHAN_STOK_MINUS, terapkanUbah } from "../data/pengaturan.ts";
+import { bacaLimit } from "../data/pelanggan-form.ts";
 import { tanggalTampil } from "../data/waktu.ts";
 import { Konfirmasi } from "../komponen/Konfirmasi.tsx";
 import { useBaca, useKirim } from "../komponen/kirim.ts";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
+import { KotakUang } from "../komponen/KotakUang.tsx";
 import { useApp } from "../konteks.tsx";
 
 const kotak = "rounded border border-slate-300 px-2 py-1";
@@ -122,9 +124,14 @@ function FormPengaturanToko({ tokoId, namaToko }: { tokoId: string; namaToko: st
           </select>
         ) : (
           <div className="flex items-center gap-2">
-            <input id={id} className={`${kotak} ${galat ? "border-red-500" : ""} ${b.jenis === "uang" || b.jenis === "bulat" ? "text-right" : "flex-1"}`}
-              inputMode={b.jenis === "uang" || b.jenis === "bulat" ? "numeric" : undefined} aria-invalid={galat ? true : undefined} aria-describedby={desc}
-              value={v as string} onChange={(e) => set(b, e.target.value)} />
+            {b.jenis === "uang" ? (
+              <KotakUang id={id} terima={(t) => bacaLimit(t) !== "salah"} className={`${kotak} ${galat ? "border-red-500" : ""} text-right`} aria-invalid={galat ? true : undefined} aria-describedby={desc}
+                value={v as string} onTeks={(t) => set(b, t)} />
+            ) : (
+              <input id={id} className={`${kotak} ${galat ? "border-red-500" : ""} ${b.jenis === "bulat" ? "text-right" : "flex-1"}`}
+                inputMode={b.jenis === "bulat" ? "numeric" : undefined} aria-invalid={galat ? true : undefined} aria-describedby={desc}
+                value={v as string} onChange={(e) => set(b, e.target.value)} />
+            )}
             {b.satuan ? <span className="text-slate-600">{b.satuan}</span> : null}
           </div>
         )}

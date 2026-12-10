@@ -23,6 +23,7 @@ import { bacaRiwayatLokal, CariBarang, type PilihanBarang, simpanRiwayatLokal } 
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
+import { KotakUang } from "../komponen/KotakUang.tsx";
 import { useApp } from "../konteks.tsx";
 
 const NAMA = "sesuaikan";
@@ -313,8 +314,8 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
           ) : null}
           {pemilik && arah === "tambah" ? (
             <label className="flex flex-col text-sm sm:col-span-2">Biaya per satuan (Rp)
-              <input aria-label="Biaya per satuan" inputMode="numeric" className="rounded border border-slate-300 px-2 py-1 text-right" value={biayaTeks}
-                onChange={(e) => { setBiayaTeks(e.target.value); ubahBentuk(); }} />
+              <KotakUang aria-label="Biaya per satuan" className="rounded border border-slate-300 px-2 py-1 text-right" value={biayaTeks}
+                onTeks={(t) => { setBiayaTeks(t); ubahBentuk(); }} />
               <span className="text-xs text-slate-500">Kosongkan untuk memakai biaya terakhir</span>
             </label>
           ) : null}

@@ -92,16 +92,25 @@ describe("saldoMundur", () => {
     // stock now 10.375; newest first: adjustment -0.125, purchase +10, sale -2.5, opening +3 (balance before: 0)
     // after adjustment 10.375; after purchase 10.375 + 0.125 = 10.5; after sale 10.5 - 10 = 0.5; after opening 0.5 + 2.5 = 3
     const b = baris(-125n, 10_000n, -2_500n, 3_000n);
-    expect(saldoMundur(b, 10_375n)).toEqual([10_375n, 10_500n, 500n, 3_000n]);
-    expect(saldoMundur(b, 10_375n).map(milliKeTeks)).toEqual(["10.375", "10.5", "0.5", "3"]);
-    // the balance before the oldest row is 3 - 3 = 0
-    expect(saldoMundur(b, 10_375n).at(-1)! - b.at(-1)!.qtyMilli).toBe(0n);
+    const { saldo, sisa } = saldoMundur(b, 10_375n);
+    expect(saldo).toEqual([10_375n, 10_500n, 500n, 3_000n]);
+    expect(saldo.map(milliKeTeks)).toEqual(["10.375", "10.5", "0.5", "3"]);
+    // the balance before the oldest row is 3 - 3 = 0: the history is complete and agrees with the stock
+    expect(sisa).toBe(0n);
+  });
+  it("returns the balance before the oldest loaded row: not 0 when the stock and the rows were read at different moments", () => {
+    // a sale of 1 landed between the two reads: it is in the rows (-1 first) but not in the stock 10,375 that was read before it
+    const b = baris(-1_000n, -125n, -2_500n, 10_000n, 3_000n);
+    expect(saldoMundur(b, 10_375n).sisa).toBe(1_000n);
+    // stock read after the sale: 9,375
+    expect(saldoMundur(b, 9_375n).sisa).toBe(0n);
+    expect(saldoMundur(b, 9_375n).saldo.map(milliKeTeks)).toEqual(["9.375", "10.375", "10.5", "13", "3"]);
   });
   it("keeps the exact thousandths where floats would drift", () => {
     const b = baris(...Array.from({ length: 10 }, () => -100n));
-    expect(saldoMundur(b, 0n).at(-1)).toBe(900n);   // 0.9, not 0.8999999999999999
+    expect(saldoMundur(b, 0n).saldo.at(-1)).toBe(900n);   // 0.9, not 0.8999999999999999
   });
-  it("gives nothing for no rows", () => { expect(saldoMundur([], 5n)).toEqual([]); });
+  it("gives nothing for no rows, and the whole stock as the balance before", () => { expect(saldoMundur([], 5n)).toEqual({ saldo: [], sisa: 5n }); });
 });
 
 describe("sesi kas figures", () => {

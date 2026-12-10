@@ -1,0 +1,221 @@
+// Thousands dots while typing in the money boxes (InputUang / KotakUang): the caret and the value sent, in the box itself and on the
+// screens that take money (Kasir, Kas harian, Pembelian). The other converted fields are checked in their own screen's test file.
+// Every name and number is invented.
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { MemoryRouter } from "react-router";
+import { describe, expect, it } from "vitest";
+import { App } from "../src/App.tsx";
+import { PenyimpanMemori } from "../src/data/katalog.ts";
+import { kunciBaru } from "../src/data/kirim.ts";
+import { AdapterPalsu } from "../src/data/palsu.ts";
+import { InputUang } from "../src/komponen/umum.tsx";
+import { PenyediaApp } from "../src/konteks.tsx";
+import { CV, palsuMasuk, SEKARANG } from "./bantu.ts";
+
+let terakhir = -1;
+function Kotak({ awal = 0 }: { awal?: number }) {
+  const [n, setN] = useState(awal);
+  terakhir = n;
+  return <InputUang id="uji" label="Jumlah uji" nilai={n} ubah={setN} />;
+}
+const kotak = () => screen.getByLabelText("Jumlah uji") as HTMLInputElement;
+const caret = () => kotak().selectionStart;
+type U = ReturnType<typeof userEvent.setup>;
+async function ketik(u: U, teks: string, awal?: number) {
+  const k = kotak();
+  await u.type(k, teks, awal === undefined ? undefined : { initialSelectionStart: awal, initialSelectionEnd: awal });
+}
+
+describe("InputUang: typing", () => {
+  it("shows the dots after every keystroke and hands up the number", async () => {
+    terakhir = -1;
+    const u = userEvent.setup();
+    render(<Kotak />);
+    for (const [teks, tampil, nilai] of [["1", "1", 1], ["2", "12", 12], ["5", "125", 125], ["0", "1.250", 1250], ["0", "12.500", 12_500]] as const) {
+      await u.type(kotak(), teks);
+      expect(kotak().value).toBe(tampil);
+      expect(terakhir).toBe(nilai);
+    }
+    expect(kotak().inputMode).toBe("numeric");
+    expect(caret()).toBe(6);
+  });
+
+  it("typing in the middle keeps the caret on the digit being typed", async () => {
+    const u = userEvent.setup();
+    render(<Kotak awal={1_250_000} />);
+    // "1.250.000": click after "1.2" (caret 3) and type 9 -> 12.950.000 (digits 1,2,9,5,0,0,0,0), caret right after the 9
+    kotak().focus();
+    kotak().setSelectionRange(3, 3);
+    await u.keyboard("9");
+    expect(kotak().value).toBe("12.950.000");
+    expect(caret()).toBe(4);
+    expect(terakhir).toBe(12_950_000);
+    await u.keyboard("7");   // 1,2,9,7,5,0,0,0,0
+    expect(kotak().value).toBe("129.750.000");
+    expect(caret()).toBe(5);
+    expect(terakhir).toBe(129_750_000);
+  });
+
+  it("Backspace removes a digit and keeps the caret; across a dot it removes the digit before the dot", async () => {
+    const u = userEvent.setup();
+    render(<Kotak awal={1_250_000} />);
+    kotak().focus();
+    kotak().setSelectionRange(4, 4);   // "1.25|0.000"
+    await u.keyboard("{Backspace}");
+    expect(kotak().value).toBe("120.000");
+    expect(terakhir).toBe(120_000);
+    expect(caret()).toBe(2);
+    // "12|0.000": move to just after the dot of "120.000"? (caret 4 is after the dot): Backspace takes the 0 before it
+    kotak().setSelectionRange(4, 4);
+    await u.keyboard("{Backspace}");
+    expect(kotak().value).toBe("12.000");
+    expect(terakhir).toBe(12_000);
+    expect(caret()).toBe(2);
+  });
+
+  it("Delete before a dot removes the digit after it", async () => {
+    const u = userEvent.setup();
+    render(<Kotak awal={1_250_000} />);
+    kotak().focus();
+    kotak().setSelectionRange(1, 1);   // "1|.250.000"
+    await u.keyboard("{Delete}");
+    expect(kotak().value).toBe("150.000");
+    expect(terakhir).toBe(150_000);
+    expect(caret()).toBe(1);
+  });
+
+  it("emptying the box leaves it empty and sends 0; leading zeros are dropped", async () => {
+    const u = userEvent.setup();
+    render(<Kotak />);
+    await u.type(kotak(), "0012");
+    expect(kotak().value).toBe("12");
+    expect(terakhir).toBe(12);
+    await u.clear(kotak());
+    expect(kotak().value).toBe("");
+    expect(terakhir).toBe(0);
+  });
+
+  it.each([["1.250.000"], ["1250000"], ["Rp 1.250.000"], [" 1250000 "]])("pasting %s shows 1.250.000 and sends 1250000", async (teks) => {
+    const u = userEvent.setup();
+    render(<Kotak />);
+    kotak().focus();
+    await u.paste(teks);
+    expect(kotak().value).toBe("1.250.000");
+    expect(terakhir).toBe(1_250_000);
+    expect(caret()).toBe(9);
+  });
+
+  it("what the parser refuses is shown as typed, red, and not sent (as before)", async () => {
+    const u = userEvent.setup();
+    render(<Kotak awal={500} />);
+    kotak().focus();
+    await u.clear(kotak());
+    await u.paste("1 250 000");
+    expect(kotak().value).toBe("1 250 000");
+    expect(kotak().className).toContain("border-red-500");
+    expect(terakhir).toBe(0);   // the last accepted value (the cleared box)
+    await u.clear(kotak());
+    await u.type(kotak(), "12a");
+    expect(kotak().className).toContain("border-red-500");
+    expect(kotak().value).toBe("12a");
+  });
+
+  it("while an IME composes nothing is reformatted and the caret is left alone; the composed text is formatted at its end", () => {
+    render(<Kotak />);
+    const k = kotak();
+    k.focus();
+    fireEvent.compositionStart(k);
+    fireEvent.change(k, { target: { value: "12345" } });
+    expect(k.value).toBe("12345");
+    fireEvent.compositionEnd(k);
+    expect(k.value).toBe("12.345");
+    expect(terakhir).toBe(12_345);
+  });
+
+  it("leaving the box shows the stored amount with dots, and an empty one for 0", async () => {
+    const u = userEvent.setup();
+    render(<><Kotak /><button>lain</button></>);
+    await u.type(kotak(), "1250");
+    await u.click(screen.getByRole("button", { name: "lain" }));
+    expect(kotak().value).toBe("1.250");
+  });
+});
+
+function pasang(a: AdapterPalsu, jalur: string) {
+  localStorage.setItem("pos:perangkat", "PC kasir");
+  return render(
+    <MemoryRouter initialEntries={[jalur]}>
+      <PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><App /></PenyediaApp>
+    </MemoryRouter>,
+  );
+}
+
+describe("Kasir", () => {
+  it("the paid amount shows dots while typed; total 185.000, paid 200000: kembalian Rp 15.000 and the saved payload is unchanged", async () => {
+    const u = userEvent.setup();
+    const a = await palsuMasuk("kasir@contoh.test");
+    await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 100_000 });
+    pasang(a, "/kasir");
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    await u.type(await screen.findByRole("textbox", { name: "Cari barang" }), "hpl putih");
+    await screen.findAllByRole("option", { name: /hpl putih/i });
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+    expect(screen.getByTestId("total").textContent).toContain("Rp 185.000");
+    const diterima = screen.getByLabelText("Uang diterima") as HTMLInputElement;
+    await u.type(diterima, "200000");
+    expect(diterima.value).toBe("200.000");
+    expect(screen.getByTestId("kembalian").textContent).toBe("Rp 15.000");
+    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await screen.findByTestId("nomor-nota");
+    const jual = a.log.filter((x) => x.aksi === "simpan_nota");
+    expect(jual).toHaveLength(1);
+    expect((jual[0]!.muatan.pembayaran as Record<string, unknown>[])[0]).toMatchObject({ metode: "tunai", jumlah: 185_000, uang_diterima: 200_000 });
+  });
+});
+
+describe("Kas harian", () => {
+  it("the float and a cash-in show dots while typed and send the same numbers", async () => {
+    const u = userEvent.setup();
+    const a = await palsuMasuk("kasir@contoh.test");
+    pasang(a, "/kas");
+    const modal = (await screen.findByLabelText("Modal awal (uang di laci)")) as HTMLInputElement;
+    await u.type(modal, "500000");
+    expect(modal.value).toBe("500.000");
+    await u.click(screen.getByRole("button", { name: "Buka laci" }));
+    await screen.findByText("Laci dibuka");
+    expect(a.log.find((x) => x.aksi === "buka_sesi_kas")!.muatan).toMatchObject({ modal_awal: 500_000 });
+    await u.click(await screen.findByRole("button", { name: "Kas masuk" }));
+    const jumlah = (await screen.findByLabelText("Jumlah")) as HTMLInputElement;
+    await u.type(jumlah, "20000");
+    expect(jumlah.value).toBe("20.000");
+    await u.type(screen.getByLabelText("Catatan kas"), "Uang receh");
+    await u.click(screen.getByRole("button", { name: "Simpan" }));
+    await waitFor(() => expect(a.log.filter((x) => x.aksi === "catat_kas_masuk")).toHaveLength(1));
+    expect(a.log.find((x) => x.aksi === "catat_kas_masuk")!.muatan).toMatchObject({ jumlah: 20_000 });
+  });
+});
+
+describe("Pembelian: tagihan ongkir, PPN tertera", () => {
+  it("shows dots while typed; the box keeps digits only and empty means none", async () => {
+    const u = userEvent.setup();
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    pasang(a, "/pembelian/ongkir");
+    const ppn = (await screen.findByLabelText("PPN tertera")) as HTMLInputElement;
+    await u.type(ppn, "5500");
+    expect(ppn.value).toBe("5.500");
+    await u.type(ppn, "{Backspace}");
+    expect(ppn.value).toBe("550");
+    await u.clear(ppn);
+    expect(ppn.value).toBe("");
+    await u.type(ppn, "0007");
+    expect(ppn.value).toBe("7");
+    const jumlah = screen.getByLabelText("Jumlah tagihan") as HTMLInputElement;
+    await u.type(jumlah, "1250000");
+    expect(jumlah.value).toBe("1.250.000");
+    expect(within(jumlah.closest("label")!).getByText("Jumlah tagihan")).toBeTruthy();
+  });
+});

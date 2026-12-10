@@ -844,6 +844,7 @@ describe("Koreksi and Tagihan ongkir: one key per intent", () => {
     await u.type(screen.getByLabelText("Nomor tagihan"), "ONG-451");
     tanggal("Tanggal tagihan", "2026-12-06");
     await u.type(screen.getByLabelText("Jumlah tagihan"), "50000");
+    expect((screen.getByLabelText("Jumlah tagihan") as HTMLInputElement).value).toBe("50.000");
     await u.click(await screen.findByRole("checkbox", { name: "Angkut INV-LAM-451" }));
     const k = putusAksi(a, "simpan_pembagian_ongkir");
     k.sampai = false;

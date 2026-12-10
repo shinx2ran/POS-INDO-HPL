@@ -224,6 +224,7 @@ describe("Barang: add one item (simpan_barang)", () => {
     await u.click(screen.getByRole("button", { name: "Isi harga" }));
     const g = await screen.findByRole("region", { name: "Ubah harga" });
     await u.type(within(g).getByLabelText("Standar lembar"), "100000");
+    expect((within(g).getByLabelText("Standar lembar") as HTMLInputElement).value).toBe("100.000");
     await u.type(within(g).getByLabelText("Standar dus"), "1.100.000");
     await u.click(within(g).getByRole("button", { name: "Tinjau perubahan" }));
     expect(within(g).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Standar · lembar: – → Rp 100.000", "Standar · dus: – → Rp 1.100.000"]);

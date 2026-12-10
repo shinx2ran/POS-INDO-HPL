@@ -126,6 +126,7 @@ describe("saving", () => {
     const modal = await kotak("Modal awal laci");
     await u.clear(modal);
     await u.type(modal, "250000");
+    expect(modal.value).toBe("250.000");   // the dots appear while typing; the payload below is unchanged
     await u.selectOptions(screen.getByLabelText("Stok minus"), "blokir");
     await u.click(screen.getByLabelText("Transfer"));
     await u.click(screen.getByLabelText("Bayar campur"));

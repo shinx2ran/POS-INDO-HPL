@@ -8,6 +8,7 @@ import {
 import type { TingkatHarga } from "../data/jenis.ts";
 import { rupiah } from "../data/waktu.ts";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
+import { KotakUang } from "../komponen/KotakUang.tsx";
 
 const kotak = "rounded border border-slate-300 px-2 py-1";
 
@@ -156,8 +157,8 @@ function BagianSyarat({ syarat: s, ubah, kunci, pemilik, namaToko, tempoTokoMati
           <label className="flex items-center gap-2 pb-1 text-sm"><input type="checkbox" aria-label="Tempo boleh" checked={s.tempoBoleh} onChange={(e) => set({ tempoBoleh: e.target.checked })} />Tempo boleh</label>
         </div>
         <label className="flex flex-col text-sm">Limit tempo (rupiah)
-          <input aria-label="Limit tempo" inputMode="numeric" aria-invalid={salahLimit} className={`${kotak} text-right ${salahLimit ? "border-red-500" : ""}`} value={s.limit}
-            onChange={(e) => set({ limit: e.target.value })} />
+          <KotakUang aria-label="Limit tempo" terima={(t) => bacaLimit(t) !== "salah"} aria-invalid={salahLimit} className={`${kotak} text-right ${salahLimit ? "border-red-500" : ""}`} value={s.limit}
+            onTeks={(t) => set({ limit: t })} />
           <span className="text-xs text-slate-500">Rupiah bulat, tanpa pecahan. Kosong = tempo tidak bisa dipakai tanpa persetujuan.</span>
         </label>
         <label className="flex flex-col text-sm">Lama tempo (hari)

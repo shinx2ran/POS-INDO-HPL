@@ -155,22 +155,78 @@ describe("paging", () => {
     expect(screen.queryByRole("button", { name: "Muat lagi" })).toBeNull();
   });
 
-  it("a row that shifted into the next page (a movement arrived meanwhile) is shown once and the balance goes on without a gap", async () => {
+  it("a movement that really arrives between two pages shifts the next page by one: the repeated row is shown once and the balance goes on without a gap", async () => {
     const a = await dunia();
     const baris = Array.from({ length: 120 }, (_, i) => ({ jenis: "penyesuaian" as const, waktu: new Date(Date.UTC(2026, 11, 1) + i * 60_000).toISOString(), qtyMilli: 1000n }));
     const id = isiStok(a, CV, "LEM-0001", baris);
-    const asli = a.kartuStok.bind(a);
-    let n = 0;
-    // the second page is read after one more movement arrived: its first row is the last row of page 1 again
-    vi.spyOn(a, "kartuStok").mockImplementation(async (t, b, batas, lewati) => (++n === 1 ? asli(t, b, batas, lewati) : asli(t, b, batas, lewati - 1)));
     pasang(a, `/kartu-stok?barang=${id}`);
     await waitFor(async () => expect(await jumlahBaris()).toBe(100));
+    // one more movement is written now (the newest): the fake's second page (offset 100) starts with the last row of the first page again
+    const d = a as unknown as Dalam;
+    const b = d.barang.find((x) => x.id === id)!;
+    d.mutasiStok.push({ tokoId: CV, barangId: id, hasilOpnameId: null, jenis: "penyesuaian", waktu: "2026-12-06T00:00:00.000Z", qtyMilli: 1000n });
+    b.stokMilli += 1000n;
     await userEvent.setup().click(screen.getByRole("button", { name: "Muat lagi" }));
     await waitFor(async () => expect(await jumlahBaris()).toBe(120));
-    // stock 120; row k has balance 120 - k
+    // the balances are those of the stock read at the start (120): row k has 120 - k; the new row is not on the card until "Muat ulang"
     expect(screen.getByTestId("saldo-99").textContent).toBe("21 kaleng");
     expect(screen.getByTestId("saldo-100").textContent).toBe("20 kaleng");
     expect(screen.getByTestId("saldo-119").textContent).toBe("1 kaleng");
+    expect(screen.queryByTestId("saldo-tidak-cocok")).toBeNull();
+  });
+});
+
+describe("a stock and rows that were read at different moments", () => {
+  it("a sale that lands inside the first read: the stock is read again and the balances come out right", async () => {
+    const a = await dunia();
+    const id = isiStok(a, CV, "HPL-0001", [AWAL, BELI, JUAL, SESUAI]);
+    const s = await satuanDari(a, CV, "HPL-0001");
+    const asli = a.kartuStok.bind(a);
+    let n = 0;
+    const baca = vi.spyOn(a, "kartuStok").mockImplementation(async (t, b, batas, lewati) => {
+      if (++n === 1) {
+        // the catalogue (10,375) is already read; now the sale of 1 is committed, and the rows are read with it
+        await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 100_000 });
+        const j = await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "1", 185_000));
+        expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+      }
+      return asli(t, b, batas, lewati);
+    });
+    pasang(a, `/kartu-stok?barang=${id}`);
+    await waitFor(async () => expect(await jumlahBaris()).toBe(5));
+    expect(baca).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("stok-sekarang").textContent).toBe("9,375 lembar");
+    expect([0, 1, 2, 3, 4].map((i) => screen.getByTestId(`saldo-${i}`).textContent)).toEqual(["9,375 lembar", "10,375 lembar", "10,5 lembar", "13 lembar", "3 lembar"]);
+    expect(screen.queryByTestId("saldo-tidak-cocok")).toBeNull();
+  });
+
+  it("a stock that never agrees with the rows shows the notice with the difference and no balances as fact", async () => {
+    const a = await dunia();
+    const id = isiStok(a, CV, "LEM-0001", [AWAL, BELI]);
+    // the stock is 0,5 more than the movements add up to (a movement missing from the card)
+    (a as unknown as Dalam).barang.find((x) => x.id === id)!.stokMilli += 500n;
+    const baca = vi.spyOn(a, "kartuStok");
+    pasang(a, `/kartu-stok?barang=${id}`);
+    const n = await screen.findByTestId("saldo-tidak-cocok");
+    expect(n.textContent).toBe("Saldo tidak cocok dengan stok sekarang: selisih 0,5 kaleng. Tekan Muat ulang.");
+    expect(baca).toHaveBeenCalledTimes(2);   // read once, then once again, then the notice
+    expect(screen.getByTestId("saldo-0").textContent).toBe("-");
+    expect(screen.getByTestId("saldo-1").textContent).toBe("-");
+    expect(screen.getByTestId("stok-sekarang").textContent).toBe("13,5 kaleng");
+  });
+
+  it("while more pages remain the check cannot be made: no notice, the balances are shown", async () => {
+    const a = await dunia();
+    const baris = Array.from({ length: 150 }, (_, i) => ({ jenis: "penyesuaian" as const, waktu: new Date(Date.UTC(2026, 11, 1) + i * 60_000).toISOString(), qtyMilli: 1000n }));
+    const id = isiStok(a, CV, "LEM-0001", baris);
+    (a as unknown as Dalam).barang.find((x) => x.id === id)!.stokMilli += 500n;
+    pasang(a, `/kartu-stok?barang=${id}`);
+    await waitFor(async () => expect(await jumlahBaris()).toBe(100));
+    expect(screen.queryByTestId("saldo-tidak-cocok")).toBeNull();
+    expect(screen.getByTestId("saldo-0").textContent).toBe("150,5 kaleng");
+    // the last page makes the card complete: now the 0,5 shows
+    await userEvent.setup().click(screen.getByRole("button", { name: "Muat lagi" }));
+    expect((await screen.findByTestId("saldo-tidak-cocok")).textContent).toContain("selisih 0,5 kaleng");
   });
 });
 

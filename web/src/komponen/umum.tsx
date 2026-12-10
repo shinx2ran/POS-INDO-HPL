@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react";
 import { pesanJawaban } from "../data/kirim.ts";
 import { angka, uangMasukan } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
+import { KotakUang } from "./KotakUang.tsx";
 
 /** "Tidak ada koneksi" (proposal: a clear state; no offline selling). */
 export function BannerKoneksi() {
@@ -56,7 +57,7 @@ export function Tombol({ children, varian = "utama", className = "", ...p }: Rea
   );
 }
 
-/** A money box that takes "1.250.000" or "1250000" and shows thousands dots after leaving it. */
+/** A money box that takes "1.250.000" or "1250000" and shows the thousands dots while typing (KotakUang). */
 export function InputUang({ nilai, ubah, label, id, disabled, autoFocus }: { nilai: number; ubah: (n: number) => void; label: string; id: string; disabled?: boolean; autoFocus?: boolean }) {
   const [teks, setTeks] = useState<string | null>(null);
   const tampil = teks ?? (nilai ? angka(nilai) : "");
@@ -64,16 +65,15 @@ export function InputUang({ nilai, ubah, label, id, disabled, autoFocus }: { nil
   return (
     <label htmlFor={id} className="flex flex-col gap-1 text-sm">
       <span>{label}</span>
-      <input
+      <KotakUang
         id={id}
-        inputMode="numeric"
         autoFocus={autoFocus}
         disabled={disabled}
         className={`rounded border px-2 py-1 text-right ${salah ? "border-red-500" : "border-slate-300"}`}
         value={tampil}
-        onChange={(e) => {
-          setTeks(e.target.value);
-          const n = uangMasukan(e.target.value);
+        onTeks={(t) => {
+          setTeks(t);
+          const n = uangMasukan(t);
           if (n !== null) ubah(n);
         }}
         onBlur={() => setTeks(null)}

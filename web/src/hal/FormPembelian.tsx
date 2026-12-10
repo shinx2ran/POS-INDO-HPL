@@ -10,7 +10,8 @@
 // or "Periksa" (what the database stored) is possible. It comes back frozen after leaving the screen (the whole form is kept in the
 // intent's display copy), and an ok that landed meanwhile is shown once on return. An approval decided after the screen was left sends nothing.
 import { type DataKoreksiPembelian, type DataSimpanPembelian, type Jawaban, PESAN_KODE } from "@pos/kontrak";
-import { useEffect, useMemo, useState } from "react";
+import { cari as cariBarang } from "@pos/cari";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import type { BarisKatalog, KasPembelianTunai, PembelianDetail, PengaturanPajakBaris, Supplier } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
@@ -64,10 +65,12 @@ interface Hasil {
 
 /** The one intent of this form. Its display copy is the banner's label and the form as it was sent. */
 const NAMA = "simpan";
+/** Items the picker lists at most (each with its units); the rest is counted ("dan N lainnya"). */
+const BATAS_PILIHAN = 15;
 interface Tampil { label: string; f: FormBeli; alasan: string }
 
 function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
-  const { adapter, tokoAktif } = useApp();
+  const { adapter, tokoAktif, katalog: kat, saya } = useApp();
   const baca = useBaca();
   const navigate = useNavigate();
   const toko = tokoAktif!.toko.id;
@@ -77,7 +80,10 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
   const hari = tanggalWib(new Date());
   const [supplier, setSupplier] = useState<Supplier[]>([]);
   const [pajak, setPajak] = useState<PengaturanPajakBaris[]>([]);
-  const [katalog, setKatalog] = useState<BarisKatalog[]>([]);
+  // the item picker uses the device catalogue and the search of the Kasir screen (see `Barang dibeli`), not a read of its own
+  useSyncExternalStore((f) => kat.dengar(f), () => kat.nomorVersi);
+  const [katMuat, setKatMuat] = useState<"memuat" | "siap" | "gagal">("memuat");
+  const [katUlang, setKatUlang] = useState(0);
   const [kas, setKas] = useState<KasPembelianTunai[]>([]);
   const [pesan, setPesan] = useState<string | null>(null);
   // a purchase restored frozen (this screen was left and opened again) shows its form, locked, as it was sent
@@ -94,26 +100,53 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
 
   useEffect(() => {
     void (async () => {
-      const h = await baca(() => Promise.all([adapter.daftarSupplier(toko, "", 500, 0), adapter.pengaturanPajak(toko), adapter.katalogKasir(toko, 5000, 0),
-        adapter.kasPembelianTunai(toko, geserHari(hari, -31))]));
+      const h = await baca(() => Promise.all([adapter.daftarSupplier(toko, "", 500, 0), adapter.pengaturanPajak(toko), adapter.kasPembelianTunai(toko, geserHari(hari, -31))]));
       if (!h.ok) return setPesan(h.pesan);
-      const [s, p, k, ks] = h.nilai;
+      const [s, p, ks] = h.nilai;
       setSupplier(s);
       setPajak(p);
-      setKatalog(k.filter((b) => b.aktif));
       setKas(ks.filter((x) => x.sisa > 0));
     })();
   }, [adapter, baca, toko, hari]);
+  // the catalogue copy of this store, brought up to date (paged by the shared catalogue, not one read of a fixed size)
+  useEffect(() => {
+    let batal = false;
+    setKatMuat("memuat");
+    kat.pastikan(toko).then(() => {
+      if (batal) return;
+      setKatMuat("siap");
+      // only for the "ada di <toko>" hint: the other stores' copies, best effort; their items are never offered here
+      for (const k of saya?.keanggotaan ?? []) if (k.toko.id !== toko) kat.pastikan(k.toko.id).catch(() => undefined);
+    }, () => { if (!batal) setKatMuat("gagal"); });
+    return () => { batal = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kat, toko, katUlang]);
 
   const sup = supplier.find((s) => s.id === f.supplierId) ?? null;
   const pkpEfektif = sup ? (sup.pkp ?? f.supplierPkp) : null;
   const pratinjau = useMemo(() => (f.baris.length && sup ? pratinjauPembelian(pajak, f, pkpEfektif) : null), [pajak, f, sup, pkpEfektif]);
   const total = pratinjau?.ok ? pratinjau.hasil.total : 0;
-  const cocok = useMemo(() => {
-    const q = cari.trim().toLowerCase();
-    if (!q) return [];
-    return katalog.filter((b) => `${b.kode} ${b.nama}`.toLowerCase().includes(q)).slice(0, 15);
-  }, [katalog, cari]);
+  // the shared search (packages/cari), as Kasir and Penyesuaian call it: this store's active items, by code, name, words in any order and the
+  // old Toqoo name; one entry per active selling unit of each item found, as the list always had
+  const versiKat = kat.nomorVersi;
+  const teksCari = cari.trim();
+  const hasilCari = useMemo(
+    () => (teksCari && katMuat === "siap" ? cariBarang(kat.indeksCari, teksCari, { batas: BATAS_PILIHAN, toko: [toko] }) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [kat, versiKat, teksCari, toko, katMuat],
+  );
+  const cocok = useMemo(
+    () => (hasilCari?.hasil ?? []).map((h) => ({ h, satuan: kat.satuan(h.item.id) })).filter((x) => x.satuan.length),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [hasilCari, versiKat],
+  );
+  const lainnya = hasilCari ? Math.max(0, hasilCari.jumlahCocok - hasilCari.hasil.length) : 0;
+  // nothing found here: say so, and name the store whose (already loaded) catalogue has it; the item is never taken from there
+  const tokoLain = useMemo(() => {
+    if (!hasilCari || cocok.length || !teksCari) return [];
+    return (saya?.keanggotaan ?? []).filter((k) => k.toko.id !== toko && kat.adaSalinan(k.toko.id) && cariBarang(kat.indeksCari, teksCari, { batas: 1, toko: [k.toko.id] }).hasil.length > 0).map((k) => k.toko.nama);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasilCari, cocok, teksCari, saya, toko, versiKat]);
 
   const ubah = (p: Partial<FormBeli>) => { setF((x) => ({ ...x, ...p })); setTolak(null); };
   const pilihSupplier = (idS: string) => {
@@ -276,15 +309,37 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
 
         <section aria-label="Barang dibeli" className="rounded bg-white p-3">
           <div className="relative mb-2 w-96">
-            <input aria-label="Cari barang" placeholder="Cari kode atau nama barang toko ini" className="w-full rounded border px-2 py-1" value={cari} onChange={(e) => setCari(e.target.value)} />
+            {katMuat === "gagal" ? (
+              <PesanInfo warna="kuning">
+                <div>Katalog barang tidak bisa dimuat, jadi barang belum bisa dicari.</div>
+                <Tombol varian="kedua" className="mt-1" onClick={() => setKatUlang((x) => x + 1)}>Coba lagi</Tombol>
+              </PesanInfo>
+            ) : (
+              <>
+                <input aria-label="Cari barang" placeholder="Cari kode atau nama barang toko ini" autoComplete="off" className="w-full rounded border px-2 py-1" value={cari} onChange={(e) => setCari(e.target.value)} />
+                {katMuat === "memuat" ? <div className="text-xs text-slate-500">Memuat katalog…</div> : null}
+              </>
+            )}
             {cocok.length ? (
-              <ul className="absolute z-10 w-full rounded border bg-white shadow" aria-label="Pilihan barang">
-                {cocok.map((b) => (
-                  <li key={b.satuanJualId}><button type="button" className="w-full px-2 py-1 text-left text-sm hover:bg-slate-100" onClick={() => tambahBaris(b)}>
-                    {b.kode} · {b.nama} · {b.satuan}{Number(b.isi) !== 1 ? ` (isi ${qtyTampil(b.isi)} ${b.satuanDasar})` : ""}
-                  </button></li>
+              <ul className="absolute z-10 max-h-96 w-full overflow-auto rounded border bg-white shadow" aria-label="Pilihan barang">
+                {hasilCari?.perkiraan ? <li className="px-2 py-1 text-xs text-slate-500">Mungkin maksud:</li> : null}
+                {cocok.map(({ h, satuan }) => (
+                  <li key={h.item.id}>
+                    {satuan.map((b) => (
+                      <button key={b.satuanJualId} type="button" className="block w-full px-2 py-1 text-left text-sm hover:bg-slate-100" onClick={() => tambahBaris(b)}>
+                        {b.kode} · {b.nama} · {b.satuan}{Number(b.isi) !== 1 ? ` (isi ${qtyTampil(b.isi)} ${b.satuanDasar})` : ""}
+                      </button>
+                    ))}
+                    {h.bidangLain.includes("namaLain") && h.item.namaLain?.length ? <div className="px-2 pb-1 text-xs text-slate-500">Nama di Toqoo: {h.item.namaLain.join(", ")}</div> : null}
+                  </li>
                 ))}
+                {lainnya > 0 ? <li className="px-2 py-1 text-xs text-slate-500">… dan {lainnya} lainnya, ketik lebih lengkap</li> : null}
               </ul>
+            ) : null}
+            {hasilCari && !cocok.length ? (
+              <div className="mt-1 text-sm text-slate-600" role="status">
+                Barang tidak ditemukan di toko ini{tokoLain.length ? ` (ada di ${tokoLain.join(", ")})` : ""}
+              </div>
             ) : null}
           </div>
           <table className="w-full text-sm" aria-label="Baris pembelian">
