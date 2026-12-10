@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
-import { bacaDrafLengkap, drafDariKiriman, kirimanBerlaku, type KirimanUrut, kotakBarang, kunciDraf, perluBelum, qtyDasarKeTeks, susunBarisPc, totalDasarPc } from "../src/data/hitung-pc.ts";
+import { bacaDrafLengkap, bacaKotak, drafDariKiriman, kirimanBerlaku, type KirimanUrut, kotakBarang, kunciDraf, perluBelum, qtyDasarKeTeks, susunBarisPc, tidakDihitung, totalDasarPc } from "../src/data/hitung-pc.ts";
 import { rahasiaBaru } from "../src/data/hitung.ts";
 import type { BarangHitungPc, BarisKirimanPc } from "../src/data/opname.ts";
 import type { BarangPalsu } from "../src/data/palsu-dasar.ts";
@@ -789,6 +789,67 @@ describe("a count that changed while the sheet was open (reload before the send)
     expect(await screen.findByRole("dialog", { name: BENTROK })).toBeTruthy();
   });
 
+  it("the count the sheet started from was withdrawn: nothing applies now, so the dialog says the figures would be counted again", async () => {
+    const { a, id, tik } = await duniaTik();
+    const x = await kirimPc(a, EMAIL.senior, id, "Gudang", [["HPL-0001", "12"], ["PLY-0009", "4"]]);
+    tik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("12"));
+    await a.masuk(EMAIL.pemilik, "sandi123");
+    expect((await a.aksiSekali("tarik_tautan_hitung", CV, crypto.randomUUID(), { versi: 1, tautan_hitung_id: x })).ok).toBe(true);
+    await a.masuk(EMAIL.kasir, "sandi123");
+    tik();
+    const u = userEvent.setup();
+    await klikKirim(u);
+    const d = await screen.findByRole("dialog", { name: BENTROK });
+    expect(d.textContent).toMatch(/Hitungan yang menjadi dasar lembar ini \(oleh Budi Senior, \d\d \w{3} 2026 \d\d:\d\d\) sudah ditarik pemilik\. Kalau Anda mengirim isian ini, isinya dihitung lagi\./);
+    expect(screen.queryByRole("dialog", { name: "Kirim hitungan area ini?" })).toBeNull();
+    expect(aksiLog(a)).toHaveLength(1);   // the senior's call only
+    // Muat hitungan terbaru: nothing counts for the area, so the sheet is empty
+    await u.click(within(d).getByRole("button", { name: "Muat hitungan terbaru" }));
+    await waitFor(() => expect(nilai(HPL)).toBe(""));
+    expect(nilai(PLY)).toBe("");
+    expect(screen.queryByText(/^Isian diambil dari hitungan terakhir/)).toBeNull();
+    expect(draf()).toHaveLength(0);
+  });
+
+  it("the withdrawn start: Tetap kirim isian saya leads to the confirmation, which names no count to replace, and sends", async () => {
+    const { a, id, tik } = await duniaTik();
+    const x = await kirimPc(a, EMAIL.senior, id, "Gudang", [["HPL-0001", "12"]]);
+    tik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("12"));
+    await a.masuk(EMAIL.pemilik, "sandi123");
+    await a.aksiSekali("tarik_tautan_hitung", CV, crypto.randomUUID(), { versi: 1, tautan_hitung_id: x });
+    await a.masuk(EMAIL.kasir, "sandi123");
+    const u = userEvent.setup();
+    await klikKirim(u);
+    await u.click(within(await screen.findByRole("dialog", { name: BENTROK })).getByRole("button", { name: "Tetap kirim isian saya" }));
+    const k = await screen.findByRole("dialog", { name: "Kirim hitungan area ini?" });
+    expect(k.textContent).not.toContain("sudah dihitung oleh");
+    await u.click(within(k).getByRole("button", { name: "Kirim" }));
+    await screen.findByText("Hitungan area Gudang terkirim (1 barang). Menunggu persetujuan pemilik.");
+    expect(aksiLog(a)).toHaveLength(2);
+  });
+
+  it("the start was withdrawn and another count applies now: the ordinary dialog names that count", async () => {
+    const { a, id, tik } = await duniaTik();
+    const x = await kirimPc(a, EMAIL.senior, id, "Gudang", [["HPL-0001", "12"]]);
+    tik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("12"));
+    await a.masuk(EMAIL.pemilik, "sandi123");
+    await a.aksiSekali("tarik_tautan_hitung", CV, crypto.randomUUID(), { versi: 1, tautan_hitung_id: x });
+    tik();
+    await kirimPc(a, EMAIL.pemilik, id, "Gudang", [["HPL-0001", "7"]]);
+    await a.masuk(EMAIL.kasir, "sandi123");
+    const u = userEvent.setup();
+    await klikKirim(u);
+    const d = await screen.findByRole("dialog", { name: BENTROK });
+    expect(d.textContent).toContain("sudah dihitung oleh Pemilik Contoh");
+    expect(d.textContent).not.toContain("sudah ditarik pemilik");
+  });
+
   it("a failed reload blocks the send: the read error shows, no confirmation, nothing sent", async () => {
     const { a, id } = await duniaTik();
     await bukaSebagai(a, EMAIL.kasir, id);
@@ -992,15 +1053,66 @@ describe("items counted in selling units (decision 292: no selling unit in the b
     expect(kirimBtn().disabled).toBe(false);
     await u.clear(screen.getByLabelText(`Jumlah ${BAUT} dus`));
     expect(kirimBtn().disabled).toBe(true);
-    // ticking it leaves the item out of the send
+    // ticking it leaves the item out of the send, and says what that means
+    const TIDAK_IKUT = "Barang ini tidak ikut dikirim; hitungan sebelumnya untuk barang ini di area ini tidak dipakai lagi.";
+    expect(screen.queryByText(TIDAK_IKUT)).toBeNull();
     await u.click(screen.getByRole("checkbox", { name: `Tidak dihitung ulang ${BAUT}` }));
     expect(kirimBtn().disabled).toBe(false);
+    expect(screen.getByText(TIDAK_IKUT)).toBeTruthy();
+    await u.type(screen.getByLabelText(`Jumlah ${BAUT} dus`), "1");   // typed after all: the item is sent, so the sentence goes
+    expect(screen.queryByText(TIDAK_IKUT)).toBeNull();
+    await u.clear(screen.getByLabelText(`Jumlah ${BAUT} dus`));
+    expect(screen.getByText(TIDAK_IKUT)).toBeTruthy();
     // the tick is kept with the draft
     const kunci = Object.keys(localStorage).filter((k) => k.startsWith("pos:hitungpc:"));
     expect(kunci).toHaveLength(1);
-    await kirimArea(u);
+    await u.click(kirimBtn());
+    const dk = await screen.findByRole("dialog", { name: "Kirim hitungan area ini?" });
+    expect(dk.textContent).toContain("1 barang dari hitungan sebelumnya tidak dihitung ulang.");
+    await u.click(within(dk).getByRole("button", { name: "Kirim" }));
     await screen.findByText("Hitungan area Gudang terkirim (1 barang). Menunggu persetujuan pemilik.");
     expect((aksiLog(a)[0]!.muatan as { baris: { barang_id: string }[] }).baris).toHaveLength(1);
+  });
+
+  it("an item whose earlier count is only partly placeable gets no box at all: the whole earlier total waits to be typed again", async () => {
+    const { a, id, tik } = await duniaTik();
+    const url = await buatPonsel(a, id, "Pak Contoh", "Gudang");
+    tik();
+    await kirimPonsel(a, url, "Gudang", [{ kode: "BTL-0030", qty: "2", satuan: "dus" }, { kode: "BTL-0030", qty: "3", satuan: "pak" }, { kode: "HPL-0001", qty: "3" }]);   // 20 + 12 pcs
+    satuanBaut(a, "pak").aktif = false;   // the 12 pcs are not a whole number of dus
+    tik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("3"));
+    expect(nilai(`${BAUT} dus`)).toBe("");   // not 2: that would send 20 and lose 12 unseen
+    expect(screen.getByText("Hitungan sebelumnya 32 pcs tidak bisa diisi otomatis. Isi ulang.")).toBeTruthy();
+    expect(kirimBtn().disabled).toBe(true);
+  });
+
+  it("a unit that was resized: the earlier rows are not read in the new size; an exact conversion is used, otherwise the item waits", async () => {
+    const { a, id, tik } = await duniaTik();
+    const url = await buatPonsel(a, id, "Pak Contoh", "Gudang");
+    tik();
+    await kirimPonsel(a, url, "Gudang", [{ kode: "BTL-0030", qty: "3", satuan: "dus" }, { kode: "HPL-0001", qty: "3" }]);   // 30 pcs at isi 10
+    satuanBaut(a, "dus").isi = "12";   // 3 dus would read as 36 pcs
+    tik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("3"));
+    expect(nilai(`${BAUT} dus`)).toBe("");
+    expect(screen.getByText("Hitungan sebelumnya 30 pcs tidak bisa diisi otomatis. Isi ulang.")).toBeTruthy();
+    expect(kirimBtn().disabled).toBe(true);
+  });
+
+  it("a quantity whose base total has more than 3 decimals or is too large is refused on the device, with the phone page's message", async () => {
+    const { a, id } = await duniaTik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    const u = userEvent.setup();
+    await u.type(screen.getByLabelText(`Jumlah ${BAUT} dus`), "99999999999");   // x 10 is over 99,999,999,999.999
+    expect((await screen.findAllByRole("alert")).some((e) => e.textContent === PESAN_KODE.QTY_TIDAK_VALID)).toBe(true);
+    expect(kirimBtn().disabled).toBe(true);
+    await u.clear(screen.getByLabelText(`Jumlah ${BAUT} dus`));
+    await u.type(screen.getByLabelText(`Jumlah ${BAUT} dus`), "9999999999");   // 99,999,999,990 is within it
+    expect(screen.queryAllByRole("alert")).toHaveLength(0);
+    expect(screen.getByText("= 99999999990 pcs")).toBeTruthy();
   });
 
   it("the tick survives opening the page again", async () => {
@@ -1042,6 +1154,7 @@ describe("the helpers of the unit boxes", () => {
   const dus = { id: "u-dus", satuan: "dus", isi: "10", aktif: true };
   const pak = { id: "u-pak", satuan: "pak", isi: "4", aktif: true };
   const lusin = { id: "u-lusin", satuan: "lusin", isi: "12", aktif: false };
+  const dus0 = () => dus;
   const satuanItem = (o: Partial<BarangHitungPc> = {}) => barangUji("x", { satuan: [dus, pak, lusin], ...o });
 
   it("kotakBarang: a base-unit selling unit gives one base box; otherwise one box per active unit, labelled with isi; none active gives none", () => {
@@ -1093,6 +1206,52 @@ describe("the helpers of the unit boxes", () => {
     expect(drafDariKiriman([lama("24.000", "2.000")], "Gudang", [satuanItem({ satuan: [lusin] })]).perlu).toEqual({ x: { dasar: "24", lewati: false } });
     // a row of 0 in a unit that is gone still counts as seen: the box holds 0
     expect(drafDariKiriman([lama("0.000", "0.000")], "Gudang", [b]).draf.x!.jumlah).toEqual({ "u-pak": "0" });
+  });
+
+  it("drafDariKiriman: a part that cannot be placed leaves no box filled: the whole earlier total goes to perlu", () => {
+    const b = satuanItem();   // dus isi 10 and pak isi 4 active, lusin isi 12 inactive
+    const d = drafDariKiriman([
+      baris(1, "x", "Gudang", "20.000", "nota", { id: "u-dus", satuan: "dus", isi: "10.000", qty: "2.000" }),
+      baris(2, "x", "Gudang", "36.000", null, { id: "u-lusin", satuan: "lusin", isi: "12.000", qty: "3.000" }),   // 36 pcs = 9 pak: exact
+    ], "Gudang", [b]);
+    expect(d.draf.x!.jumlah).toEqual({ "u-dus": "2", "u-pak": "9" });
+    const dus = { ...dus0(), aktif: true };
+    const c = satuanItem({ satuan: [dus, { ...lusin }] });   // only dus (isi 10) is active; 12 pcs of lusin is 1,2 dus
+    const e = drafDariKiriman([
+      baris(1, "x", "Gudang", "20.000", "nota", { id: "u-dus", satuan: "dus", isi: "10.000", qty: "2.000" }),
+      baris(2, "x", "Gudang", "12.000", null, { id: "u-lusin", satuan: "lusin", isi: "12.000", qty: "1.000" }),
+    ], "Gudang", [c]);
+    expect(e.draf).toEqual({ x: { jumlah: {}, catatan: "nota" } });   // the note is kept, no quantity box
+    expect(e.perlu).toEqual({ x: { dasar: "32", lewati: false } });
+  });
+
+  it("drafDariKiriman: a row stored at another isi than the unit has now is not read in that unit", () => {
+    const b = barangUji("x", { satuan: [{ id: "u-dus", satuan: "dus", isi: "12", aktif: true }] });
+    const dus = (qtyDasar: string, qty: string, isi: string | null) => baris(1, "x", "Gudang", qtyDasar, null, { id: "u-dus", satuan: "dus", isi: isi as string, qty });
+    expect(drafDariKiriman([dus("36.000", "3.000", "12.000")], "Gudang", [b])).toEqual({ draf: { x: { jumlah: { "u-dus": "3" }, catatan: "" } }, perlu: {} });   // same size: as typed
+    expect(drafDariKiriman([dus("60.000", "6.000", "10.000")], "Gudang", [b])).toEqual({ draf: { x: { jumlah: { "u-dus": "5" }, catatan: "" } }, perlu: {} });   // resized: 60 pcs = 5 dus, not 6
+    expect(drafDariKiriman([dus("30.000", "3.000", "10.000")], "Gudang", [b])).toEqual({ draf: {}, perlu: { x: { dasar: "30", lewati: false } } });   // 2,5 dus
+    expect(drafDariKiriman([{ ...dus("36.000", "3.000", "12.000"), isi: null }], "Gudang", [b]).draf.x!.jumlah).toEqual({ "u-dus": "3" });   // the size unknown: converted from the base quantity (36 / 12)
+  });
+
+  it("tidakDihitung: the ticked items with no quantity typed", () => {
+    const b = satuanItem();
+    expect(tidakDihitung([b], {}, { x: { dasar: "12", lewati: true } })).toEqual(["x"]);
+    expect(tidakDihitung([b], { x: { jumlah: { "u-dus": "1" }, catatan: "" } }, { x: { dasar: "12", lewati: true } })).toEqual([]);
+    expect(tidakDihitung([b], {}, { x: { dasar: "12", lewati: false } })).toEqual([]);
+  });
+
+  it("bacaKotak: qty x isi must have at most 3 decimals and fit 99,999,999,999.999, in exact arithmetic", () => {
+    const k = (isi: string) => barangUji("y", { satuan: [{ id: "u", satuan: "bal", isi, aktif: true }], satuanDasar: "pcs", qtyPecahanBoleh: true });
+    const ada = (isi: string, teks: string) => { const b = k(isi); return bacaKotak(b, kotakBarang(b).kotak[0]!, teks); };
+    expect(ada("0.025", "0,1")).toEqual({ jenis: "salah", kode: "QTY_TIDAK_VALID" });   // 0,0025: four decimals
+    expect(ada("0.125", "8")).toMatchObject({ jenis: "ok", qty: "8" });   // 1
+    expect(ada("0.125", "0,1")).toEqual({ jenis: "salah", kode: "QTY_TIDAK_VALID" });   // 0,0125
+    expect(ada("10", "99999999999")).toEqual({ jenis: "salah", kode: "QTY_TIDAK_VALID" });
+    expect(ada("1", "99999999999")).toMatchObject({ jenis: "ok" });   // the largest allowed
+    expect(ada("0.0005", "1")).toEqual({ jenis: "salah", kode: "QTY_TIDAK_VALID" });   // an isi the database could not have
+    const b = k("0.125");
+    expect(totalDasarPc(b, { jumlah: { u: "3" }, catatan: "" })).toBe("0,375");   // not truncated
   });
 
   it("drafDariKiriman: a base-unit item sums the base quantity whatever unit it was typed in", () => {

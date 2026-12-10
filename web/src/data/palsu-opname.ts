@@ -46,7 +46,8 @@ interface OpnameRow {
 
 interface HasilRow { id: string; barangId: string; qtyHitung: bigint; waktuAcuan: string }
 
-interface BarisHitungRow { catatan?: string | null; barang_id: string; satuan_jual_id: string; qty: string; area: string; diketik_pada: string; qtyDasar: bigint; disesuaikan: boolean }
+/** `isi` is the unit's size when the row was written (the database keeps it on the row: a unit may be resized later) */
+interface BarisHitungRow { catatan?: string | null; barang_id: string; satuan_jual_id: string; qty: string; area: string; diketik_pada: string; qtyDasar: bigint; disesuaikan: boolean; isi?: string }
 
 interface TautanRow {
   id: string;
@@ -207,7 +208,7 @@ export class OpnamePalsu implements TautanDinamis {
           dipakaiPada: t.dipakai, ditarikPada: t.ditarik,
           baris: t.baris.map((r, i) => {
             const x = this.o.barang.find((c) => c.id === r.barang_id)?.satuan.find((c) => c.id === r.satuan_jual_id);
-            return { noBaris: i + 1, barangId: r.barang_id, satuanJualId: x ? x.id : null, satuan: x?.satuan ?? null, isi: x?.isi ?? null, qty: r.qty, area: r.area, qtyDasar: tiga(r.qtyDasar), catatan: r.catatan ?? null };
+            return { noBaris: i + 1, barangId: r.barang_id, satuanJualId: x ? x.id : null, satuan: x?.satuan ?? null, isi: r.isi ?? x?.isi ?? null, qty: r.qty, area: r.area, qtyDasar: tiga(r.qtyDasar), catatan: r.catatan ?? null };
           }),
         })),
     };
@@ -404,7 +405,7 @@ export class OpnamePalsu implements TautanDinamis {
       baris: baris.map((r) => {
         const su = satuanBaris(r, this.o.barang.find((x) => x.id === String(r.barang_id) && x.tokoId === c.toko))!;   // checked above
         return { barang_id: String(r.barang_id), satuan_jual_id: su.id, qty: String(r.qty), area: String(r.area).trim(), diketik_pada: c.waktu,
-          qtyDasar: (milli(String(r.qty)) * milli(su.isi)) / 1000n, disesuaikan: false, catatan: typeof r.catatan === "string" && r.catatan.trim() ? r.catatan.trim() : null };
+          qtyDasar: (milli(String(r.qty)) * milli(su.isi)) / 1000n, disesuaikan: false, isi: su.isi, catatan: typeof r.catatan === "string" && r.catatan.trim() ? r.catatan.trim() : null };
       }),
     };
     this.tautan.push(t);
@@ -649,7 +650,7 @@ export class OpnamePalsu implements TautanDinamis {
       if (kena) disesuaikan += 1;
       w = jepit;
       return { barang_id: r.barang_id, satuan_jual_id: r.satuan_jual_id, qty: r.qty, area: r.area.trim(), diketik_pada: new Date(w).toISOString(),
-        qtyDasar: (milli(r.qty) * milli(s.isi)) / 1000n, disesuaikan: kena };
+        qtyDasar: (milli(r.qty) * milli(s.isi)) / 1000n, disesuaikan: kena, isi: s.isi };
     });
     t.baris = baris;
     t.dipakai = this.waktu();

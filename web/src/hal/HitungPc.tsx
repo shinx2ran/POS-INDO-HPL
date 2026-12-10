@@ -12,7 +12,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
   BATAS_CATATAN_PC, type DrafPc, type IsianPc, type PerluPc, bacaDrafLengkap, bacaKotak, cocokBarangPc, drafDariKiriman, hapusDraf, jumlahBarangPc, kirimanBerlaku, kotakBarang, kunciDraf,
-  perluBelum, susunBarisPc, totalDasarPc, tulisDraf, type BarisPc,
+  perluBelum, susunBarisPc, tidakDihitung, totalDasarPc, tulisDraf, type BarisPc,
 } from "../data/hitung-pc.ts";
 import { pesanTerlaluBanyak } from "../data/hitung.ts";
 import { type BarangHitungPc, type DataHitungPc, type KirimanPc, type OpnameRingkas } from "../data/opname.ts";
@@ -31,11 +31,14 @@ const teksQtySalah = (q: { kode: string; pesan?: string }): string =>
 
 /** What a kept send shows beside its frozen banner. */
 interface Tampil { opname: string; area: string; jumlah: number }
-interface Rencana { opname: string; area: string; baris: BarisPc[]; kiriman: KirimanPc | null }
+interface Rencana { opname: string; area: string; baris: BarisPc[]; kiriman: KirimanPc | null; tidakDihitung: number }
 /** What the sheet hands over at "Kirim hitungan area ini": the rows, the whole draft, and the count the sheet was started against. */
-interface Ajuan { baris: BarisPc[]; draf: DrafPc; perlu: PerluPc; awalId: string | null }
-/** The area was counted by someone else since the sheet was opened: the reload that showed it, and what the user was about to send. */
-interface Bentrok { opname: string; area: string; ajuan: Ajuan; kiriman: KirimanPc; segar: DataHitungPc }
+interface Ajuan { baris: BarisPc[]; draf: DrafPc; perlu: PerluPc; awalId: string | null; tidakDihitung: number }
+/**
+ * The count the sheet started from no longer applies since the sheet was opened: the reload that showed it, and what the user was about to send.
+ * `kiriman` is the count that applies now (someone else's); null when none does, because `awal` (the count the sheet started from) was withdrawn.
+ */
+interface Bentrok { opname: string; area: string; ajuan: Ajuan; kiriman: KirimanPc | null; awal: KirimanPc | null; segar: DataHitungPc }
 
 /** The screen is for kasir, kasir_senior and pemilik (4.5: the roles of kirim_hitung_pc); the database refuses anyone else as well. */
 export function HalHitungPc() {
@@ -133,11 +136,14 @@ function HitungPc({ toko }: { toko: string }) {
     if (!h.ok) { setPesan(h.pesan); return; }
     setPesan(null);
     const segar = h.nilai;
-    const sekarang = kirimanBerlaku(segar.kiriman.filter((k) => k.stokOpnameId === opnameId), a);
-    // a count that no longer applies (withdrawn) leaves nothing to overwrite: the normal confirmation
-    if (sekarang && sekarang.id !== ajuan.awalId) { setBentrok({ opname: opnameId, area: a, ajuan, kiriman: sekarang, segar }); return; }
+    const semua = segar.kiriman.filter((k) => k.stokOpnameId === opnameId);
+    const sekarang = kirimanBerlaku(semua, a);
+    if (sekarang && sekarang.id !== ajuan.awalId) { setBentrok({ opname: opnameId, area: a, ajuan, kiriman: sekarang, awal: null, segar }); return; }
+    // nothing applies now, but the count the sheet started from was withdrawn: its figures would be counted again by this send
+    const awalTarik = !sekarang && ajuan.awalId !== null ? semua.find((k) => k.id === ajuan.awalId && k.ditarikPada !== null) ?? null : null;
+    if (awalTarik) { setBentrok({ opname: opnameId, area: a, ajuan, kiriman: null, awal: awalTarik, segar }); return; }
     setData(segar);
-    setRencana({ opname: opnameId, area: a, baris: ajuan.baris, kiriman: sekarang });
+    setRencana({ opname: opnameId, area: a, baris: ajuan.baris, kiriman: sekarang, tidakDihitung: ajuan.tidakDihitung });
   };
   const muatTerbaru = (b: Bentrok) => {
     hapusDraf(kunciDraf(uid, toko, b.opname, b.area));
@@ -148,10 +154,10 @@ function HitungPc({ toko }: { toko: string }) {
   };
   const tetapKirim = (b: Bentrok) => {
     // the typing is kept with the count it now knows, so that backing out of the confirmation does not ask again
-    tulisDraf(kunciDraf(uid, toko, b.opname, b.area), b.ajuan.draf, b.kiriman.id, b.ajuan.perlu);
+    tulisDraf(kunciDraf(uid, toko, b.opname, b.area), b.ajuan.draf, b.kiriman?.id ?? null, b.ajuan.perlu);
     setBentrok(null);
     setData(b.segar);
-    setRencana({ opname: b.opname, area: b.area, baris: b.ajuan.baris, kiriman: b.kiriman });
+    setRencana({ opname: b.opname, area: b.area, baris: b.ajuan.baris, kiriman: b.kiriman, tidakDihitung: b.ajuan.tidakDihitung });
   };
 
   const kirim = async (r: Rencana) => {
@@ -247,7 +253,11 @@ function HitungPc({ toko }: { toko: string }) {
       {bentrok ? (
         <Konfirmasi judul="Area ini sudah dihitung orang lain" ya="Muat hitungan terbaru" onYa={() => muatTerbaru(bentrok)} onBatal={() => setBentrok(null)}
           lain={{ label: "Tetap kirim isian saya", onKlik: () => tetapKirim(bentrok) }}>
-          <p>Area {bentrok.area} sudah dihitung oleh {bentrok.kiriman.namaPenghitung} ({waktuTampil(bentrok.kiriman.dipakaiPada)}) sejak lembar ini dibuka. Kalau Anda mengirim isian ini, hitungan itu diganti seluruhnya.</p>
+          {bentrok.kiriman ? (
+            <p>Area {bentrok.area} sudah dihitung oleh {bentrok.kiriman.namaPenghitung} ({waktuTampil(bentrok.kiriman.dipakaiPada)}) sejak lembar ini dibuka. Kalau Anda mengirim isian ini, hitungan itu diganti seluruhnya.</p>
+          ) : (
+            <p>Hitungan yang menjadi dasar lembar ini (oleh {bentrok.awal?.namaPenghitung}, {waktuTampil(bentrok.awal?.dipakaiPada)}) sudah ditarik pemilik. Kalau Anda mengirim isian ini, isinya dihitung lagi.</p>
+          )}
         </Konfirmasi>
       ) : null}
 
@@ -257,6 +267,7 @@ function HitungPc({ toko }: { toko: string }) {
           {rencana.kiriman ? (
             <p className="font-semibold text-amber-800">Area ini sudah dihitung oleh {rencana.kiriman.namaPenghitung} ({waktuTampil(rencana.kiriman.dipakaiPada)}). Kiriman baru menggantikan hitungan itu untuk area ini.</p>
           ) : null}
+          {rencana.tidakDihitung > 0 ? <p>{rencana.tidakDihitung} barang dari hitungan sebelumnya tidak dihitung ulang.</p> : null}
         </Konfirmasi>
       ) : null}
     </div>
@@ -359,7 +370,7 @@ function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: 
         </div>
       ) : null}
       <div className="flex flex-wrap items-center gap-3">
-        <Tombol disabled={terkunci || baris.length === 0 || salah.length > 0 || terlaluBanyak || belum.length > 0 || (hilang.length > 0 && !mengerti)} onClick={() => onKirim({ baris, draf, perlu, awalId: mulai.awalId })}>Kirim hitungan area ini</Tombol>
+        <Tombol disabled={terkunci || baris.length === 0 || salah.length > 0 || terlaluBanyak || belum.length > 0 || (hilang.length > 0 && !mengerti)} onClick={() => onKirim({ baris, draf, perlu, awalId: mulai.awalId, tidakDihitung: tidakDihitung(barang, draf, perlu).length })}>Kirim hitungan area ini</Tombol>
         {adaDraf ? <span className="text-xs text-slate-500">Draf tersimpan di perangkat ini</span> : null}
       </div>
     </section>
@@ -405,6 +416,9 @@ const BarisBarang = memo(function BarisBarang({ b, isian, perlu, ubahJumlah, uba
           <label className="flex items-center gap-1">
             <input type="checkbox" aria-label={`Tidak dihitung ulang ${b.nama}`} checked={perlu.lewati} onChange={(e) => ubahLewati(b.id, e.target.checked)} />Tidak dihitung ulang
           </label>
+          {perlu.lewati && !Object.values(isian?.jumlah ?? {}).some((t) => t.trim()) ? (
+            <span className="text-slate-700">Barang ini tidak ikut dikirim; hitungan sebelumnya untuk barang ini di area ini tidak dipakai lagi.</span>
+          ) : null}
         </div>
       ) : null}
       {pertamaSalah?.jenis === "salah" ? <p role="alert" className="text-sm font-semibold text-red-700">{teksQtySalah(pertamaSalah)}</p> : null}

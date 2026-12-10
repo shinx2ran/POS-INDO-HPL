@@ -100,8 +100,23 @@ export function kotakBarang(b: BarangHitungPc): { dasar: boolean; kotak: KotakPc
 
 const isiAngka = (isi: string): number => { const n = Number(isi); return Number.isFinite(n) && n > 0 ? n : 1; };
 
-/** What `bacaQty` says of one box of an item: the quantity is read in the box's unit, as the phone page does. */
-export const bacaKotak = (b: BarangHitungPc, k: KotakPc, teks: string) => bacaQty(teks, b.qtyPecahanBoleh, isiAngka(k.isi));
+/** The most base units one row may hold (`qty x isi`): 99,999,999,999.999 in thousandths, as the database's QTY_TIDAK_VALID. */
+const MAKS_DASAR_MILI = 99_999_999_999_999n;
+
+/**
+ * What `bacaQty` says of one box of an item: the quantity is read in the box's unit, as the phone page does. Then, as the database's
+ * QTY_TIDAK_VALID, `qty x isi` (exact, in thousandths: no float) must have at most 3 decimals and stay within `MAKS_DASAR_MILI`.
+ */
+export function bacaKotak(b: BarangHitungPc, k: KotakPc, teks: string): ReturnType<typeof bacaQty> {
+  const q = bacaQty(teks, b.qtyPecahanBoleh, isiAngka(k.isi));
+  if (q.jenis !== "ok") return q;
+  const qm = milliDariDasar(q.qty);
+  const im = milliDariDasar(k.isi);
+  if (qm === null || im === null) return { jenis: "salah", kode: "QTY_TIDAK_VALID" };
+  const dasar = qm * im;   // millionths of a base unit
+  if (dasar % 1000n !== 0n || dasar / 1000n > MAKS_DASAR_MILI) return { jenis: "salah", kode: "QTY_TIDAK_VALID" };
+  return q;
+}
 
 /** The distinct items in the rows (a unit-typed item can have several rows in one area). */
 export const jumlahBarangPc = (baris: readonly BarisPc[]): number => new Set(baris.map((r) => r.barang_id)).size;
@@ -122,7 +137,7 @@ export function totalDasarPc(b: BarangHitungPc, isian: IsianPc | undefined): str
     const qm = milliDariDasar(q.qty);
     const im = milliDariDasar(k.isi);
     if (qm === null || im === null) return null;
-    total += (qm * im) / 1000n;
+    total += (qm * im) / 1000n;   // exact: `bacaKotak` has refused a product with more than 3 decimals
     ada = true;
   }
   return ada ? tulisMilli(total) : null;
@@ -132,6 +147,12 @@ export function totalDasarPc(b: BarangHitungPc, isian: IsianPc | undefined): str
 export function perluBelum(barang: readonly BarangHitungPc[], draf: DrafPc, perlu: PerluPc): string[] {
   const ada = new Set(barang.map((b) => b.id));
   return Object.entries(perlu).filter(([id, p]) => ada.has(id) && !p.lewati && !(draf[id] && adaIsi(draf[id]!))).map(([id]) => id);
+}
+
+/** The items ticked "Tidak dihitung ulang" that still have no quantity typed: left out of the send, their earlier count no longer used. */
+export function tidakDihitung(barang: readonly BarangHitungPc[], draf: DrafPc, perlu: PerluPc): string[] {
+  const ada = new Set(barang.map((b) => b.id));
+  return Object.entries(perlu).filter(([id, p]) => ada.has(id) && p.lewati && !(draf[id] && adaIsi(draf[id]!))).map(([id]) => id);
 }
 
 /**
@@ -216,9 +237,10 @@ export function kirimanBerlaku<T extends KirimanUrut>(kiriman: readonly T[], are
  * the first non-empty one; an item in several rows is added (exact, in thousandths).
  *   * An item with a base-unit selling unit (or one the list lacks): the sum of the rows' base quantity into the base-unit box.
  *   * An item without one: the rows' typed quantities (`qty`) per selling unit into that unit's box when the unit is still active. Rows whose
- *     unit is inactive, gone or unknown cannot be entered as they were: their base quantity is put into the active unit with the smallest
- *     `isi` when it divides exactly (at most 3 decimals) and the box then passes that unit's quantity rule; otherwise the item is left out of
- *     the boxes and returned in `perlu` with that base quantity (the screen asks to type it again or to tick "Tidak dihitung ulang").
+ *     unit is inactive, gone or unknown, or whose stored `isi` is not the unit's `isi` now (the unit was resized), cannot be entered as they
+ *     were: their base quantity is put into the active unit with the smallest `isi` when it divides exactly (at most 3 decimals) and the box
+ *     then passes that unit's quantity rule. Otherwise NO box of the item is filled and the item's whole earlier total (base units) is returned in
+ *     `perlu` (the screen asks to type it again or to tick "Tidak dihitung ulang"), so no part of the count is lost unseen.
  * Nothing is written to the device from here.
  */
 export function drafDariKiriman(baris: readonly BarisKirimanPc[], area: string, barang: readonly BarangHitungPc[] = []): { draf: DrafPc; perlu: PerluPc } {
@@ -248,11 +270,16 @@ export function drafDariKiriman(baris: readonly BarisKirimanPc[], area: string, 
       const aktif = new Map(cara.kotak.map((k) => [k.kunci, k]));
       const perSatuan = new Map<string, bigint>();
       let sisa = 0n;
+      let jumlahSemua = 0n;
       let adaSisa = false;
       for (const r of rows) {
         const qd = milliDariDasar(r.qtyDasar);
         const qs = r.qty === null ? null : milliDariDasar(r.qty);
-        if (r.satuanJualId !== null && aktif.has(r.satuanJualId) && qs !== null) perSatuan.set(r.satuanJualId, (perSatuan.get(r.satuanJualId) ?? 0n) + qs);
+        const unit = r.satuanJualId === null ? undefined : aktif.get(r.satuanJualId);
+        const isiLama = r.isi === null ? null : milliDariDasar(r.isi);
+        const sama = unit !== undefined && isiLama !== null && isiLama === milliDariDasar(unit.isi);
+        if (qd !== null) jumlahSemua += qd;
+        if (unit && sama && qs !== null) perSatuan.set(unit.kunci, (perSatuan.get(unit.kunci) ?? 0n) + qs);
         else if (qd !== null) { sisa += qd; adaSisa = true; }
       }
       for (const [k, m] of perSatuan) jumlah[k] = tulisMilli(m);
@@ -265,7 +292,10 @@ export function drafDariKiriman(baris: readonly BarisKirimanPc[], area: string, 
           const teks = tulisMilli(total);
           if (bacaKotak(b, kecil, teks).jenis === "ok") { jumlah[kecil.kunci] = teks; ok = true; }
         }
-        if (!ok) perlu[id] = { dasar: tulisMilli(sisa), lewati: false };
+        if (!ok) {
+          for (const k of Object.keys(jumlah)) delete jumlah[k];
+          perlu[id] = { dasar: tulisMilli(jumlahSemua), lewati: false };
+        }
       }
     }
     if (Object.keys(jumlah).length > 0 || catatan) draf[id] = { jumlah, catatan };
