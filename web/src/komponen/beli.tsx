@@ -65,6 +65,15 @@ export function statusTagihan(t: Pick<TagihanSupplier, "dibalik" | "sisa" | "lew
   return t.lewat ? "Lewat jatuh tempo" : "Utang";
 }
 
+/** The status choices of the Pembelian filter: the words of the Status column ("Dibalik" covers "Dibalik · kredit" too). */
+export const PILIHAN_STATUS_TAGIHAN = [
+  { nilai: "", label: "Semua" }, { nilai: "Lunas", label: "Lunas" }, { nilai: "Utang", label: "Utang" },
+  { nilai: "Lewat jatuh tempo", label: "Lewat jatuh tempo" }, { nilai: "Lebih bayar", label: "Lebih bayar" }, { nilai: "Dibalik", label: "Dibalik" },
+] as const;
+/** Does the bill have this status choice? Uses the same function as the column. */
+export const cocokStatusTagihan = (t: Pick<TagihanSupplier, "dibalik" | "sisa" | "lewat">, pilih: string): boolean =>
+  !pilih || (pilih === "Dibalik" ? t.dibalik : statusTagihan(t) === pilih);
+
 /** "Rp x" or "−" for a missing amount. */
 export const uang = (n: number | null | undefined) => (n === null || n === undefined ? "–" : rupiah(n));
 

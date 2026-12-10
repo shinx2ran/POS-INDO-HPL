@@ -35,6 +35,11 @@ export interface SaringProps {
   placeholder: string;
   tanggal?: TanggalSaring;
   status?: StatusSaring;
+  /**
+   * Several selects (each "Semua" first, "" = everything), shown after the dates. When given, a "Hapus saringan" button
+   * appears while the search or one of them is not at its default and resets them (not the dates).
+   */
+  saringan?: readonly StatusSaring[];
   /** "N dari M baris" is shown while a filter is on */
   hasil?: { tampil: number; total: number };
   /** another filter of the screen is on (counts as "a filter is on" for the result line) */
@@ -51,7 +56,7 @@ function sedangMengetik(e: EventTarget | null): boolean {
   return e.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(e.tagName);
 }
 
-export function SaringDaftar({ nilai, ubah, placeholder, tanggal, status, hasil, aktifLain = false, ekstra, catatan }: SaringProps) {
+export function SaringDaftar({ nilai, ubah, placeholder, tanggal, status, saringan, hasil, aktifLain = false, ekstra, catatan }: SaringProps) {
   const [teks, setTeks] = useState(nilai);
   const kotak = useRef<HTMLInputElement>(null);
   const tunda = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -90,7 +95,14 @@ export function SaringDaftar({ nilai, ubah, placeholder, tanggal, status, hasil,
     tanggal.ubahSampai(r.sampai);
   };
 
-  const aktif = nilai.trim() !== "" || (status?.nilai ?? "") !== "" || aktifLain;
+  const saringanAktif = (saringan ?? []).some((x) => x.nilai !== "");
+  const aktif = nilai.trim() !== "" || (status?.nilai ?? "") !== "" || saringanAktif || aktifLain;
+  const hapusSaringan = () => {
+    clearTimeout(tunda.current);
+    setTeks("");
+    ubah("");
+    saringan?.forEach((x) => { if (x.nilai !== "") x.ubah(""); });
+  };
   return (
     <div className="mb-2 flex flex-col gap-1">
       <div role="search" aria-label="Saring daftar" className="flex flex-wrap items-end gap-2 rounded bg-white p-2 text-sm">
@@ -125,6 +137,18 @@ export function SaringDaftar({ nilai, ubah, placeholder, tanggal, status, hasil,
               {status.pilihan.map((p) => <option key={p.nilai} value={p.nilai}>{p.label}</option>)}
             </select>
           </label>
+        ) : null}
+        {saringan?.length ? (
+          <div className="flex flex-wrap items-end gap-2 max-sm:w-full">
+            {saringan.map((x) => (
+              <label key={x.label} className="flex flex-col">{x.label}
+                <select aria-label={x.label} className={KOTAK} value={x.nilai} onChange={(e) => x.ubah(e.target.value)}>
+                  {x.pilihan.map((p) => <option key={p.nilai} value={p.nilai}>{p.label}</option>)}
+                </select>
+              </label>
+            ))}
+            {nilai.trim() !== "" || saringanAktif ? <button type="button" className={TOMBOL_CEPAT} onClick={hapusSaringan}>Hapus saringan</button> : null}
+          </div>
         ) : null}
         {ekstra}
         {aktif && hasil ? <span className="ml-auto text-slate-600" aria-live="polite" data-testid="hasil-saring">{hasil.tampil} dari {hasil.total} baris</span> : null}

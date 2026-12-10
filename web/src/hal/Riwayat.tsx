@@ -31,6 +31,8 @@ const bidangRiwayat = (r: BarisRiwayat) => [
   r.sisaTempo > 0 ? r.sisaTempo : null, waktuTampil(r.waktu), ...bidangTanggal(r.tanggal),
 ];
 
+const awalBesar = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
 function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: BarisRiwayat; tutup: () => void; muatUlang: () => void }) {
   const notaId = baris.notaId;
   const { adapter, aturCetakan, perangkat, tokoAktif } = useApp();
@@ -160,6 +162,9 @@ export function Riwayat() {
   const [buka, setBuka] = useState<string | null>(null);
   const [cari, setCari] = useState("");
   const [status, setStatus] = useState("");
+  const [bayar, setBayar] = useState("");
+  const [kasirPilih, setKasirPilih] = useState("");
+  const [tempo, setTempo] = useState("");
   /** a nota found by its number on another date: not in `daftar`, but opened like one */
   const [luar, setLuar] = useState<BarisRiwayat | null>(null);
   const [infoCari, setInfoCari] = useState<string | null>(null);
@@ -208,8 +213,24 @@ export function Riwayat() {
 
   if (!toko) return null;
   const ubahCari = (t: string) => { setCari(t); setInfoCari(null); };
-  const tampil = saring((daftar ?? []).filter((r) => !status || r.status === status), cari, bidangRiwayat);
-  const filterAktif = cari.trim() !== "" || status !== "";
+  // options come from the loaded rows; a chosen value that no longer occurs (after a reload) counts as "Semua"
+  const muatan = daftar ?? [];
+  const caraBayar = [...new Set(muatan.map((r) => r.metode).filter((m): m is string => !!m))]
+    .map((m) => ({ nilai: m, label: awalBesar(metodeTampil(m)) })).sort((a, b) => a.label.localeCompare(b.label, "id"));
+  const kasirAda = [...new Map(muatan.map((r) => [r.kasirUid, r.kasirNama])).entries()].sort((a, b) => a[1].localeCompare(b[1], "id"));
+  const adaTempo = muatan.some((r) => r.sisaTempo > 0);
+  const bayarEf = caraBayar.some((c) => c.nilai === bayar) ? bayar : "";
+  const kasirEf = kasirAda.length > 1 && kasirAda.some(([uid]) => uid === kasirPilih) ? kasirPilih : "";
+  const tempoEf = adaTempo ? tempo : "";
+  const saringan = [
+    { label: "Status", nilai: status, ubah: setStatus, pilihan: PILIHAN_STATUS },
+    { label: "Bayar", nilai: bayarEf, ubah: setBayar, pilihan: [{ nilai: "", label: "Semua" }, ...caraBayar] },
+    ...(kasirAda.length > 1 ? [{ label: "Kasir", nilai: kasirEf, ubah: setKasirPilih, pilihan: [{ nilai: "", label: "Semua" }, ...kasirAda.map(([uid, nama]) => ({ nilai: uid, label: nama }))] }] : []),
+    ...(adaTempo ? [{ label: "Tempo", nilai: tempoEf, ubah: setTempo, pilihan: [{ nilai: "", label: "Semua" }, { nilai: "belum", label: "Belum lunas" }] }] : []),
+  ];
+  const tampil = saring(muatan.filter((r) => (!status || r.status === status) && (!bayarEf || r.metode === bayarEf) && (!kasirEf || r.kasirUid === kasirEf)
+    && (!tempoEf || (r.sisaTempo > 0 && r.status === "aktif"))), cari, bidangRiwayat);
+  const filterAktif = cari.trim() !== "" || status !== "" || bayarEf !== "" || kasirEf !== "" || tempoEf !== "";
   const aktif = tampil.filter((r) => r.status === "aktif");
   const bukaBaris = daftar?.find((r) => r.notaId === buka) ?? (luar && luar.notaId === buka ? luar : null);
   return (
@@ -217,10 +238,10 @@ export function Riwayat() {
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Riwayat</Judul>
       <SaringDaftar nilai={cari} ubah={ubahCari} placeholder="Cari nomor, pembeli, kasir, jumlah, status"
         tanggal={{ dari, sampai, ubahDari: setDari, ubahSampai: setSampai }}
-        status={{ label: "Status", nilai: status, ubah: setStatus, pilihan: PILIHAN_STATUS }}
+        saringan={saringan}
         hasil={{ tampil: tampil.length, total: daftar?.length ?? 0 }} />
       <div className="mb-2 flex justify-end text-sm">
-        <span>{filterAktif ? "Jumlah yang tampil: " : ""}{aktif.length} nota · {rupiah(aktif.reduce((a, r) => a + r.total, 0))}</span>
+        <span>{filterAktif ? "Jumlah yang tampil: " : ""}{aktif.length} nota · {rupiah(aktif.reduce((a, r) => a + r.total, 0))}{daftar && daftar.length >= BATAS_RIWAYAT ? " (hanya dari baris yang dimuat)" : ""}</span>
       </div>
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {daftar && daftar.length >= BATAS_RIWAYAT ? <PesanInfo warna="kuning">Hanya {daftar.length} baris pertama yang dimuat. Persempit tanggal untuk melihat sisanya.</PesanInfo> : null}
@@ -240,7 +261,7 @@ export function Riwayat() {
         </table>
       </div>
       {daftar && !daftar.length ? <p className="p-4 text-center text-slate-400">Belum ada nota</p> : null}
-      {!!daftar?.length && !tampil.length ? <TidakCocok onHapus={() => { setCari(""); setStatus(""); setInfoCari(null); }} /> : null}
+      {!!daftar?.length && !tampil.length ? <TidakCocok onHapus={() => { setCari(""); setStatus(""); setBayar(""); setKasirPilih(""); setTempo(""); setInfoCari(null); }} /> : null}
       {daftar && !tampil.length && cari.trim() && miripNomorNota(cari) ? (
         <div className="flex flex-col items-center gap-2 p-2">
           <Tombol disabled={mencari} onClick={() => void cariSemuaTanggal()}>Cari nomor ini di semua tanggal</Tombol>

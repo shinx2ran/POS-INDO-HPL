@@ -14,7 +14,7 @@ import type { KasPembelianTunai, PembelianDetail, Supplier, TagihanSupplier } fr
 import type { FakturForm } from "../data/pembelian.ts";
 import { bidangTanggal, saring } from "../data/saring.ts";
 import { qtyTampil, rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
-import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, PilihSupplier, periksaNiat, statusTagihan, uang } from "../komponen/beli.tsx";
+import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, PILIHAN_STATUS_TAGIHAN, PilihSupplier, cocokStatusTagihan, periksaNiat, statusTagihan, uang } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
@@ -54,6 +54,9 @@ function DaftarBeli() {
   const [sampai, setSampai] = useState(hari);
   const [daftar, setDaftar] = useState<TagihanSupplier[] | null>(null);
   const [cari, setCari] = useState("");
+  const [statusPilih, setStatusPilih] = useState("");
+  const [jenisPilih, setJenisPilih] = useState("");
+  const [supplierPilih, setSupplierPilih] = useState("");
   const [pesan, setPesan] = useState<string | null>(null);
   const [batal, setBatal] = useState<{ t: TagihanSupplier; alasan: string; minta: boolean; kirim?: boolean } | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
@@ -122,7 +125,19 @@ function DaftarBeli() {
   };
   const beku = niat.tidakPasti(NAMA_BATAL_ONGKIR);
   const kunciForm = beku || niat.sibuk;
-  const tampil = saring(daftar ?? [], cari, bidangTagihan);
+  // suppliers named in the loaded rows; a chosen one that no longer occurs (after a reload) counts as "Semua"
+  const pemasok = [...new Map((daftar ?? []).map((t) => [t.supplierId, t.supplierNama])).entries()].sort((a, b) => a[1].localeCompare(b[1], "id"));
+  const adaPemasok = pemasok.length > 1;
+  const supplierEf = adaPemasok && pemasok.some(([id]) => id === supplierPilih) ? supplierPilih : "";
+  const tampil = saring((daftar ?? []).filter((t) => cocokStatusTagihan(t, statusPilih) && (!jenisPilih || t.jenis === jenisPilih) && (!supplierEf || t.supplierId === supplierEf)), cari, bidangTagihan);
+  // totals leave out reversed bills (dibalik)
+  const dihitung = tampil.filter((t) => !t.dibalik);
+  const jumlahDibalik = tampil.length - dihitung.length;
+  const saringan = [
+    { label: "Status", nilai: statusPilih, ubah: setStatusPilih, pilihan: PILIHAN_STATUS_TAGIHAN },
+    { label: "Jenis", nilai: jenisPilih, ubah: setJenisPilih, pilihan: [{ nilai: "", label: "Semua" }, { nilai: "pembelian", label: "Pembelian" }, { nilai: "ongkir", label: "Ongkir" }] },
+    ...(adaPemasok ? [{ label: "Supplier", nilai: supplierEf, ubah: setSupplierPilih, pilihan: [{ nilai: "", label: "Semua" }, ...pemasok.map(([id, nama]) => ({ nilai: id, label: nama }))] }] : []),
+  ];
 
   return (
     <div className="max-w-6xl">
@@ -132,7 +147,7 @@ function DaftarBeli() {
       </div>}>Pembelian</Judul>
       <SaringDaftar nilai={cari} ubah={setCari} placeholder="Cari nomor, supplier, jumlah, status, jatuh tempo"
         tanggal={{ dari, sampai, ubahDari: setDari, ubahSampai: setSampai, ariaDari: "Dari tanggal", ariaSampai: "Sampai tanggal" }}
-        hasil={{ tampil: tampil.length, total: daftar?.length ?? 0 }} />
+        saringan={saringan} hasil={{ tampil: tampil.length, total: daftar?.length ?? 0 }} />
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {daftar && daftar.length >= BATAS_PEMBELIAN ? <PesanInfo warna="kuning">Hanya {daftar.length} baris pertama yang dimuat. Persempit tanggal untuk melihat sisanya.</PesanInfo> : null}
       {hasil ? <div className="mb-2"><PesanInfo warna="hijau">{hasil.teks}</PesanInfo><DaftarPeringatan peringatan={hasil.peringatan} /></div> : null}
@@ -161,8 +176,15 @@ function DaftarBeli() {
           </tbody>
         </table>
       </div>
+      {tampil.length ? (
+        <p className="mt-1 text-right text-sm" data-testid="jumlah-tagihan">
+          {dihitung.length} tagihan · Total {rupiah(dihitung.reduce((a, t) => a + t.total, 0))} · Sisa {rupiah(dihitung.reduce((a, t) => a + t.sisa, 0))}
+          {jumlahDibalik ? ` · ${jumlahDibalik} dibalik tidak dihitung` : ""}
+          {daftar && daftar.length >= BATAS_PEMBELIAN ? " · hanya dari baris yang dimuat" : ""}
+        </p>
+      ) : null}
       {daftar?.length === 0 ? <p className="text-slate-400">Tidak ada pembelian pada tanggal ini</p> : null}
-      {!!daftar?.length && !tampil.length ? <TidakCocok onHapus={() => setCari("")} /> : null}
+      {!!daftar?.length && !tampil.length ? <TidakCocok onHapus={() => { setCari(""); setStatusPilih(""); setJenisPilih(""); setSupplierPilih(""); }} /> : null}
       {batal && !batal.minta && !batal.kirim ? (
         <section aria-label="Batalkan tagihan ongkir" className="mt-3 flex items-end gap-2 rounded bg-white p-3">
           <label className="flex flex-col text-sm">Alasan membatalkan ongkir {batal.t.nomor}<input aria-label="Alasan batal ongkir" maxLength={200} className="rounded border px-2 py-1" value={batal.alasan} onChange={(e) => setBatal({ ...batal, alasan: e.target.value })} /></label>
