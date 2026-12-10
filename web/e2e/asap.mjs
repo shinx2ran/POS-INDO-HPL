@@ -211,6 +211,34 @@ try {
   await page.getByTestId("baris-keranjang").first().waitFor();
   ok("Ditahan: held and continued");
 
+  // Lanjutkan uses the held cart up before it reaches Kasir: while that request is on its way Kasir is reserved (inert), so nothing
+  // can be added to it by hand, and the cart then lands in an empty Kasir
+  await page.getByRole("link", { name: "Kasir" }).click();
+  await page.getByRole("button", { name: "Kosongkan" }).click();
+  await cari.fill("hpl putih");
+  await page.getByRole("listbox", { name: "Hasil cari" }).getByRole("option").first().waitFor();
+  await cari.press("Enter");
+  await page.getByTestId("baris-keranjang").first().waitFor();
+  page.once("dialog", (d) => d.accept("Pak Uji Dua"));
+  await page.getByRole("button", { name: "Tahan" }).click();
+  await page.getByRole("link", { name: "Ditahan" }).click();
+  await page.getByText("Pak Uji Dua").waitFor();
+  await page.evaluate(() => {
+    const a = window.__palsu;
+    const asli = a.aksiSekali.bind(a);
+    const tahanan = new Promise((r) => { window.__lepasLanjutkan = r; });
+    a.aksiSekali = async (...x) => { if (x[0] === "lanjutkan_nota_ditahan") await tahanan; return asli(...x); };
+  });
+  await page.getByRole("button", { name: "Lanjutkan" }).click();
+  await page.getByRole("link", { name: "Kasir" }).click();
+  let bisaDiisi = true;
+  try { await cari.click({ timeout: 1500 }); } catch { bisaDiisi = false; }   // an inert box takes no pointer events
+  if (bisaDiisi) throw new Error("Kasir took input while Lanjutkan was reserving it");
+  await page.evaluate(() => window.__lepasLanjutkan());
+  await page.getByTestId("baris-keranjang").first().waitFor();
+  if ((await page.getByTestId("baris-keranjang").count()) !== 1) throw new Error("the held cart did not land in Kasir");
+  ok("Lanjutkan reserves Kasir while its request runs; the held cart lands in an empty Kasir");
+
   // Persetujuan: a discount request left waiting, decided on the Persetujuan screen with the senior's PIN
   await page.getByLabel("Diskon nota").fill("50000");
   await page.getByRole("button", { name: "Diskon: perlu persetujuan" }).click();

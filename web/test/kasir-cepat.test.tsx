@@ -343,7 +343,10 @@ describe("the screen lock", () => {
 // work. Then NOTHING changes (in Kasir or at the source) and the cashier is told; when Kasir is free the arrival starts from a full
 // reset (bersih), so nothing of an earlier Koreksi or message leaks into the new cart.
 // ---------------------------------------------------------------------------------------------------------------------------
-const PESAN_PENUH = "Kasir masih berisi pekerjaan yang belum selesai. Simpan, tahan, atau kosongkan dulu.";
+const PESAN_PENUH = "Kasir masih berisi pekerjaan yang belum selesai. Simpan, tahan, atau kosongkan dulu.";   // a cart with lines
+const PESAN_KOREKSI = "Kasir masih berisi pekerjaan yang belum selesai. Simpan atau batalkan koreksi dulu.";
+const PESAN_MENUNGGU = "Kasir masih menunggu kepastian satu nota. Buka Kasir, lalu tekan Periksa nota ini.";
+const CATATAN_TUNGGU = "Tunggu sampai nota ini pasti tersimpan atau tidak (tekan Periksa nota ini).";
 const lanjutkanLog = (a: AdapterPalsu) => a.log.filter((x) => x.aksi === "lanjutkan_nota_ditahan");
 const koreksiLog = (a: AdapterPalsu) => a.log.filter((x) => x.aksi === "koreksi_nota");
 const region = () => screen.queryByRole("region", { name: "Koreksi nota" });
@@ -401,7 +404,7 @@ describe("a held cart or a Koreksi arriving while Kasir still holds work", () =>
     await screen.findByRole("region", { name: "Koreksi nota" });
     await keDitahan(u);
     await u.click(screen.getByRole("button", { name: "Lanjutkan" }));
-    expect(await screen.findByText(PESAN_PENUH)).toBeTruthy();
+    expect(await screen.findByText(PESAN_KOREKSI)).toBeTruthy();
     tahananUtuh(a);
     // "Buka Kasir" opens the quick-Kasir panel, where the Koreksi is still exactly as it was
     await u.click(screen.getByRole("button", { name: "Buka Kasir" }));
@@ -413,7 +416,7 @@ describe("a held cart or a Koreksi arriving while Kasir still holds work", () =>
     expect(region()).toBeNull();
     expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0);
     await u.click(within(p).getByRole("button", { name: "Tutup" }));
-    expect(screen.queryByText(PESAN_PENUH)).toBeNull();
+    expect(screen.queryByText(PESAN_KOREKSI)).toBeNull();
     await u.click(screen.getByRole("button", { name: "Lanjutkan" }));
     await waitFor(() => expect(lokasi()).toBe("/kasir"));
     await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(2));
@@ -470,7 +473,7 @@ describe("a held cart or a Koreksi arriving while Kasir still holds work", () =>
     await screen.findByRole("region", { name: "Koreksi nota" });
     await u.type(screen.getByLabelText("Alasan koreksi"), "salah harga");
     const detail = await koreksiNota(u, nomor);
-    expect(await within(detail).findByText(PESAN_PENUH)).toBeTruthy();
+    expect(await within(detail).findByText(PESAN_KOREKSI)).toBeTruthy();
     expect(lokasi()).toBe("/riwayat");
     await u.click(within(detail).getByRole("button", { name: "Buka Kasir" }));
     await screen.findByRole("dialog", { name: "Kasir cepat" });
@@ -496,7 +499,7 @@ describe("a held cart or a Koreksi arriving while Kasir still holds work", () =>
     await u.click(within(p).getByLabelText("Hapus baris 1"));   // no line left, the doubt is not
     await u.click(within(p).getByRole("button", { name: "Tutup" }));
     await u.click(screen.getByRole("button", { name: "Lanjutkan" }));
-    expect(await screen.findByText(PESAN_PENUH)).toBeTruthy();
+    expect(await screen.findByText(PESAN_MENUNGGU)).toBeTruthy();
     tahananUtuh(a);
     await bukaPanel(u);
     expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0);
@@ -521,7 +524,7 @@ describe("a held cart or a Koreksi arriving while Kasir still holds work", () =>
     await u.keyboard("{F9}");
     await u.click(within(p).getByRole("button", { name: "Tutup" }));
     await u.click(screen.getByRole("button", { name: "Lanjutkan" }));
-    expect(await screen.findByText(PESAN_PENUH)).toBeTruthy();
+    expect(await screen.findByText(PESAN_MENUNGGU)).toBeTruthy();
     tahananUtuh(a);
     lepas();
     await screen.findByTestId("nomor-nota");
@@ -587,4 +590,234 @@ describe("a held cart or a Koreksi arriving while Kasir still holds work", () =>
     expect(screen.queryByText(PESAN_PENUH)).toBeNull();
     expect(lanjutkanLog(a)).toHaveLength(1);
   }, 60_000);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Lanjutkan uses the held cart up on the server before it reaches Kasir, so Kasir is reserved for the length of that request.
+// ---------------------------------------------------------------------------------------------------------------------------
+/** Delays the answer of one action until `lepas()`; the call itself is made as usual. */
+function tahanJawaban(a: AdapterPalsu, aksi: string) {
+  let lepas!: () => void;
+  const tahanan = new Promise<void>((r) => { lepas = r; });
+  const asli = a.aksiSekali.bind(a);
+  a.aksiSekali = async (...x) => {
+    if (x[0] === aksi) await tahanan;
+    return asli(...x);
+  };
+  return lepas;
+}
+const tempatKasir = () => document.querySelector(".kasir-tempat") as HTMLElement;
+const tombolLanjutkan = () => screen.getByRole("button", { name: "Lanjutkan" }) as HTMLButtonElement;
+
+describe("Lanjutkan reserves Kasir while its request is on its way", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("F7 and the floating button do nothing, Kasir's place is inert and the buttons are off; the held cart lands in an empty Kasir", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    await siapkan(u, a);
+    const lepas = tahanJawaban(a, "lanjutkan_nota_ditahan");
+    await keDitahan(u);
+    await u.click(tombolLanjutkan());
+    await waitFor(() => expect(tombolLanjutkan().disabled).toBe(true));
+    expect((screen.getByRole("button", { name: "Buang" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((tombol() as HTMLButtonElement).disabled).toBe(true);
+    expect(tempatKasir().hasAttribute("inert")).toBe(true);
+    await u.keyboard("{F7}");
+    expect(panel()).toBeNull();
+    lepas();
+    await waitFor(() => expect(lokasi()).toBe("/kasir"));
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(2));
+    await waitFor(() => expect(tempatKasir().hasAttribute("inert")).toBe(false));   // released once the cart was taken
+    expect(screen.queryByText(/Kasir masih/)).toBeNull();
+    expect(lanjutkanLog(a)).toHaveLength(1);
+    await u.type(screen.getByLabelText("Uang diterima"), "5000000");
+    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await screen.findByTestId("nomor-nota");
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(2);
+  }, 40_000);
+
+  it("going to Kasir by the sidebar meanwhile finds it inert; the held cart still arrives and is not refused", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    await siapkan(u, a);
+    const lepas = tahanJawaban(a, "lanjutkan_nota_ditahan");
+    await keDitahan(u);
+    await u.click(tombolLanjutkan());
+    await waitFor(() => expect(tombolLanjutkan().disabled).toBe(true));
+    await u.click(screen.getByRole("link", { name: "Kasir" }));
+    await waitFor(() => expect(lokasi()).toBe("/kasir"));
+    expect(tempatKasir().hasAttribute("inert")).toBe(true);   // nothing can be typed or added there while the request runs
+    await u.keyboard("{F9}");   // and its keys are off
+    lepas();
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(2));
+    expect(screen.queryByText(/Kasir masih/)).toBeNull();
+    await waitFor(() => expect(tempatKasir().hasAttribute("inert")).toBe(false));
+    expect(lanjutkanLog(a)).toHaveLength(1);
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(1);   // only the first sale: F9 did nothing
+  }, 40_000);
+
+  it("a refused request releases Kasir and the held cart is still listed", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    await siapkan(u, a);
+    const lepas = tahanJawaban(a, "lanjutkan_nota_ditahan");
+    await keDitahan(u);
+    (a as unknown as { ditahan: { status: string }[] }).ditahan[0]!.status = "dibuang";   // used elsewhere meanwhile: the database refuses
+    await u.click(tombolLanjutkan());
+    await waitFor(() => expect(tombolLanjutkan().disabled).toBe(true));
+    expect((tombol() as HTMLButtonElement).disabled).toBe(true);
+    lepas();
+    await waitFor(() => expect(tombolLanjutkan().disabled).toBe(false));
+    expect((tombol() as HTMLButtonElement).disabled).toBe(false);
+    expect(tempatKasir().hasAttribute("inert")).toBe(false);
+    expect(lokasi()).toBe("/ditahan");
+    expect(screen.getByText("Pak Contoh")).toBeTruthy();
+    await u.keyboard("{F7}");
+    expect(await screen.findByRole("dialog", { name: "Kasir cepat" })).toBeTruthy();
+  }, 40_000);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// While a save is in flight or its outcome is unknown, the cart and its key must stay: nothing may reset, replace or hold the cart.
+// ---------------------------------------------------------------------------------------------------------------------------
+describe("Kosongkan, Tahan and Batal koreksi wait for a save to be settled", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const kos = () => screen.getByRole("button", { name: "Kosongkan" }) as HTMLButtonElement;
+  const tah = () => screen.getByRole("button", { name: "Tahan" }) as HTMLButtonElement;
+  /** The first answer of simpan_nota is lost: after the sale was written (`sesudah`), or before it was. */
+  const jawabanHilang = (a: AdapterPalsu, sesudah: boolean) => {
+    const asli = a.aksiSekali.bind(a);
+    a.aksiSekali = async (...x) => {
+      if (x[0] !== "simpan_nota") return asli(...x);
+      if (sesudah) await asli(...x);
+      throw new Error("network lost");
+    };
+  };
+
+  it("unknown outcome (answer lost after the sale was written): Kosongkan and Tahan are off, Periksa finds the one nota", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    pasang(a, "/kasir");
+    jawabanHilang(a, true);
+    await tambah(u, "hpl putih", 1);
+    await u.type(screen.getByLabelText("Uang diterima"), "200000");
+    await u.keyboard("{F9}");
+    await screen.findByRole("button", { name: "Periksa nota ini" });
+    expect(kos().disabled).toBe(true);
+    expect(kos().title).toBe(CATATAN_TUNGGU);
+    expect(tah().disabled).toBe(true);
+    expect(tah().title).toBe(CATATAN_TUNGGU);
+    await u.click(kos());   // a press does nothing: the cart and its key stay
+    expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1);
+    await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
+    await screen.findByTestId("nomor-nota");
+    expect(await a.riwayatHariIni(CV, 100, 0)).toHaveLength(1);   // one nota written (the lost answer was resent under its one key)
+    expect(new Set(saves(a).map((x) => x.kunci)).size).toBe(1);
+  }, 40_000);
+
+  it("the way out after Periksa: the nota was never written, Periksa says so, then Kosongkan works", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    pasang(a, "/kasir");
+    jawabanHilang(a, false);
+    await tambah(u, "hpl putih", 1);
+    await u.type(screen.getByLabelText("Uang diterima"), "200000");
+    await u.keyboard("{F9}");
+    await u.click(await screen.findByRole("button", { name: "Periksa nota ini" }));
+    expect(await screen.findByText(/Nota belum tersimpan/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Periksa nota ini" })).toBeNull();
+    await waitFor(() => expect(kos().disabled).toBe(false));
+    expect(tah().disabled).toBe(false);
+    await u.click(kos());
+    await waitFor(() => expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0));
+    expect(saves(a)).toHaveLength(0);
+  }, 40_000);
+
+  it("a save in flight: Kosongkan and Tahan are off, so the cart cannot be emptied and entered again; the one save completes", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    pasang(a, "/kasir");
+    const lepas = tahanJawaban(a, "simpan_nota");
+    await tambah(u, "hpl putih", 1);
+    await u.type(screen.getByLabelText("Uang diterima"), "200000");
+    await u.keyboard("{F9}");
+    await screen.findByRole("button", { name: "Menyimpan…" });
+    expect(kos().disabled).toBe(true);
+    expect(kos().title).toBe(CATATAN_TUNGGU);
+    expect(tah().disabled).toBe(true);
+    await u.click(kos());
+    expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1);
+    lepas();
+    await screen.findByTestId("nomor-nota");
+    expect(saves(a)).toHaveLength(1);
+  }, 40_000);
+
+  it("a Koreksi whose save is in flight: Batal koreksi is off until the answer is in", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    const nomor = await siapkan(u, a);
+    const lepas = tahanJawaban(a, "koreksi_nota");
+    await koreksiNota(u, nomor);
+    await screen.findByRole("region", { name: "Koreksi nota" });
+    await u.type(screen.getByLabelText("Alasan koreksi"), "salah harga");
+    await u.click(screen.getByRole("button", { name: /Simpan koreksi/ }));
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+    const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
+    await waitFor(() => expect(within(pilih).getAllByRole("option").length).toBeGreaterThan(1));
+    await u.selectOptions(pilih, "uid-senior-1");
+    await u.type(within(d).getByLabelText("PIN penyetuju"), "111111");
+    await u.click(within(d).getByRole("button", { name: "Setujui" }));
+    await screen.findByRole("button", { name: "Menyimpan…" });
+    const batal = screen.getByRole("button", { name: "Batal koreksi" }) as HTMLButtonElement;
+    expect(batal.disabled).toBe(true);
+    expect(batal.title).toBe(CATATAN_TUNGGU);
+    expect(kos().disabled).toBe(true);
+    lepas();
+    await screen.findByTestId("kertas-nota");
+    expect(koreksiLog(a)).toHaveLength(1);
+  }, 40_000);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// The refusal fits the cause, and goes when Kasir is free; it does not come back by itself.
+// ---------------------------------------------------------------------------------------------------------------------------
+describe("the refusal message", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("Ditahan: it goes when Kasir is emptied and does not return when Kasir gets work again", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    await siapkan(u, a);
+    await keDitahan(u);
+    await isiKeranjangCepat(u);
+    await u.click(tombolLanjutkan());
+    expect(await screen.findByText(PESAN_PENUH)).toBeTruthy();
+    const p = await bukaPanel(u);
+    await u.click(within(p).getByRole("button", { name: "Kosongkan" }));
+    await u.click(within(p).getByRole("button", { name: "Tutup" }));
+    expect(screen.queryByText(PESAN_PENUH)).toBeNull();
+    await isiKeranjangCepat(u);   // work again, nothing was pressed on the page
+    expect(screen.queryByText(PESAN_PENUH)).toBeNull();
+    expect(lanjutkanLog(a)).toHaveLength(0);
+  }, 40_000);
+
+  it("Riwayat: the same inside one open detail", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    const nomor = await siapkan(u, a);
+    await u.click(screen.getByRole("link", { name: "Riwayat" }));
+    await screen.findByRole("table", { name: "Daftar nota" });
+    await isiKeranjangCepat(u);
+    const detail = await koreksiNota(u, nomor);
+    expect(await within(detail).findByText(PESAN_PENUH)).toBeTruthy();
+    await u.click(within(detail).getByRole("button", { name: "Buka Kasir" }));
+    const p = await screen.findByRole("dialog", { name: "Kasir cepat" });
+    await u.click(within(p).getByRole("button", { name: "Kosongkan" }));
+    await u.click(within(p).getByRole("button", { name: "Tutup" }));
+    expect(within(detail).queryByText(PESAN_PENUH)).toBeNull();
+    await isiKeranjangCepat(u);
+    expect(within(detail).queryByText(PESAN_PENUH)).toBeNull();
+  }, 40_000);
 });

@@ -56,8 +56,18 @@ import { PESAN_KODE } from "@pos/kontrak";
 /** The answer of the two-store save, with the screen's nota type (the notas in ascending store id). */
 type DataKeranjang = Omit<DataSimpanKeranjang, "nota"> & { nota: NotaLengkap[] };
 
+/**
+ * Why Kasir still holds work (what a held cart or a Koreksi arriving would destroy): `menunggu` a save in flight or of unknown outcome,
+ * `koreksi` an active Koreksi, `isi` a cart with lines. The first that holds, in that order; the advice differs.
+ */
+export type SebabKasir = "isi" | "koreksi" | "menunggu";
 /** Said where a held cart (Ditahan) or a Koreksi (Riwayat) was asked for while Kasir still holds work: nothing is loaded and nothing is lost. */
 export const PESAN_KASIR_BELUM_SELESAI = "Kasir masih berisi pekerjaan yang belum selesai. Simpan, tahan, atau kosongkan dulu.";
+export const PESAN_KASIR_KOREKSI = "Kasir masih berisi pekerjaan yang belum selesai. Simpan atau batalkan koreksi dulu.";
+export const PESAN_KASIR_MENUNGGU = "Kasir masih menunggu kepastian satu nota. Buka Kasir, lalu tekan Periksa nota ini.";
+export const pesanKasirPenuh = (s: SebabKasir): string => (s === "menunggu" ? PESAN_KASIR_MENUNGGU : s === "koreksi" ? PESAN_KASIR_KOREKSI : PESAN_KASIR_BELUM_SELESAI);
+/** The title of Kosongkan, Batal koreksi and Tahan while a save is in flight or of unknown outcome (the cart and its key must stay). */
+const CATATAN_TUNGGU = "Tunggu sampai nota ini pasti tersimpan atau tidak (tekan Periksa nota ini).";
 
 /** The note beside the options a two-store cart cannot carry (they belong to one nota and have no owner among two). */
 const CATATAN_DUA_TOKO = "Untuk keranjang dua toko: simpan per toko";
@@ -146,11 +156,11 @@ const gantiPelanggan = (x: Keranjang, p: PelangganToko | null): Keranjang => ({
  * `aktif`: the screen is on show (the Kasir page, or the quick-Kasir panel while open). Kerangka keeps ONE instance mounted while
  * the cashier moves between pages (so the cart is the same in the panel and on /kasir) and hides it when it is not on show; F9, F4
  * and Escape then do nothing. `kembaliKe`: where "Kembali" of the print view goes after a save made in the panel (the page under
- * it); without it, /kasir. `onBaris`: told the number of cart lines (the badge of the quick-Kasir button). `onBelumSelesai`: told
- * whether Kasir still holds work (a line, a Koreksi, a save in flight or of unknown outcome): the pages that would send a held cart
- * or a Koreksi here refuse first while it is true. None of them touches how a sale is built, saved, retried or keyed.
+ * it); without it, /kasir. `onBaris`: told the number of cart lines (the badge of the quick-Kasir button). `onSebab`: told
+ * why Kasir still holds work (a line, a Koreksi, a save in flight or of unknown outcome), null when it is free: the pages that would
+ * send a held cart or a Koreksi here refuse first, with words that fit the cause. None of them touches how a sale is built, saved, retried or keyed.
  */
-export function Kasir({ aktif = true, kembaliKe, onBaris, onBelumSelesai }: { aktif?: boolean; kembaliKe?: string; onBaris?: (n: number) => void; onBelumSelesai?: (b: boolean) => void }) {
+export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: boolean; kembaliKe?: string; onBaris?: (n: number) => void; onSebab?: (s: SebabKasir | null) => void }) {
   const { katalog, saya, tokoJual, putus, aturCetakan, perangkat, adapter, tandaiKoneksi } = useApp();
   const kirim = useKirim();
   const navigate = useNavigate();
@@ -292,12 +302,13 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onBelumSelesai }: { ak
   };
 
   // Kasir still holds work: a line, a Koreksi, a save in flight or one whose outcome is unknown (what a cashier would lose by a reset)
-  const belumSelesai = k.baris.length > 0 || koreksi !== null || sibuk || periksa;
+  const sebab: SebabKasir | null = sibuk || periksa ? "menunggu" : koreksi !== null ? "koreksi" : k.baris.length > 0 ? "isi" : null;
+  const belumSelesai = sebab !== null;
   const belumSelesaiRef = useRef(belumSelesai);
   belumSelesaiRef.current = belumSelesai;
   const bersihRef = useRef(bersih);
   bersihRef.current = bersih;
-  useEffect(() => { onBelumSelesai?.(belumSelesai); }, [belumSelesai, onBelumSelesai]);
+  useEffect(() => { onSebab?.(sebab); }, [sebab, onSebab]);
   useEffect(() => { if (!belumSelesai) setKasirPenuh(false); }, [belumSelesai]);
 
   // Load the copies (8.5.1) and poll KatalogKasirSejak every 60 s while visible and online (8.5.2).
@@ -843,7 +854,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onBelumSelesai }: { ak
   };
 
   const tahan = async () => {
-    if (!anggotaCart || !k.baris.length || kertas || cartDuaToko) return;
+    if (!anggotaCart || !k.baris.length || kertas || cartDuaToko || sibuk || periksa) return;   // never while a save's key is in doubt
     const nama = window.prompt("Nama untuk nota ditahan (mis. nama pembeli)", k.pelanggan?.nama ?? "")?.trim();
     if (!nama) return;
     const m = { ...muatanNota(k, h, { mintaCetak: false, perangkat }) } as Record<string, unknown>;
@@ -956,7 +967,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onBelumSelesai }: { ak
             <div className="flex items-center gap-2">
               <b>Koreksi nota {koreksi.nota.nomor}</b>
               <span className="text-slate-600">total lama {rupiah(koreksi.nota.total)} · sudah dibayar {rupiah(koreksi.dibayar)}</span>
-              <Tombol varian="kedua" className="ml-auto px-2 py-1" onClick={bersih}>Batal koreksi</Tombol>
+              <Tombol varian="kedua" className="ml-auto px-2 py-1" disabled={kunciBatal} title={kunciBatal ? CATATAN_TUNGGU : undefined} onClick={bersih}>Batal koreksi</Tombol>
             </div>
             <label>Alasan koreksi <input aria-label="Alasan koreksi" maxLength={200} className="w-full rounded border border-slate-300 px-2 py-1"
               value={alasanKoreksi} onChange={(e) => setAlasanKoreksi(e.target.value)} /></label>
@@ -1235,7 +1246,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onBelumSelesai }: { ak
         {info || tersimpan || tolak || periksa || kertasTakPasti || kasirPenuh ? (
           <div ref={kotakPesan} className="flex flex-col gap-2">
             {kertasTakPasti ? <PesanInfo warna="kuning">Isi nota dikunci sampai hasil simpan nota kertas jelas: tekan Periksa nota ini bila ada, atau Simpan lagi (kunci yang sama).</PesanInfo> : null}
-            {kasirPenuh ? <PesanInfo warna="kuning">{PESAN_KASIR_BELUM_SELESAI}</PesanInfo> : null}
+            {kasirPenuh && sebab ? <PesanInfo warna="kuning">{pesanKasirPenuh(sebab)}</PesanInfo> : null}
             {info ? <PesanInfo warna="kuning">{info}</PesanInfo> : null}
             {tersimpan ? <PesanInfo warna="hijau">{tersimpan}</PesanInfo> : null}
             <PesanTolak jawaban={tolak}>
@@ -1255,8 +1266,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onBelumSelesai }: { ak
         ) : null}
         <div className="flex gap-2">
           <Tombol className="flex-1 py-3 text-lg" disabled={!bisaSimpan} onClick={simpan}>{sibuk ? "Menyimpan…" : koreksi ? "Simpan koreksi (F9)" : kertas ? "Simpan nota kertas (F9)" : "Simpan (F9)"}</Tombol>
-          <Tombol varian="kedua" disabled={!k.baris.length || putus || !!koreksi || !!kertas || cartDuaToko} title={kertas ? "Nota kertas tidak bisa ditahan" : cartDuaToko ? CATATAN_DUA_TOKO : undefined} onClick={tahan}>Tahan</Tombol>
-          <Tombol varian="kedua" disabled={!!kertas && kunciBatal} onClick={bersih}>Kosongkan</Tombol>
+          <Tombol varian="kedua" disabled={!k.baris.length || putus || !!koreksi || !!kertas || cartDuaToko || sibuk || periksa} title={sibuk || periksa ? CATATAN_TUNGGU : kertas ? "Nota kertas tidak bisa ditahan" : cartDuaToko ? CATATAN_DUA_TOKO : undefined} onClick={tahan}>Tahan</Tombol>
+          <Tombol varian="kedua" disabled={kunciBatal} title={kunciBatal ? CATATAN_TUNGGU : undefined} onClick={bersih}>Kosongkan</Tombol>
         </div>
       </section>
 

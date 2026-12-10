@@ -11,7 +11,7 @@ import { metodeTampil } from "../data/metode.ts";
 import { bidangTanggal, miripNomorNota, saring } from "../data/saring.ts";
 import { rupiah, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { Kertas } from "../komponen/Kertas.tsx";
-import { PesanKasirPenuh, useKasirUntukHalaman } from "../komponen/Kerangka.tsx";
+import { PesanKasirPenuh, usePenolakanKasir } from "../komponen/Kerangka.tsx";
 import { useBaca, useKirim } from "../komponen/kirim.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
@@ -36,9 +36,8 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   const { adapter, aturCetakan, perangkat, tokoAktif } = useApp();
   const baca = useBaca();
   const kirim = useKirim();
-  const kasir = useKasirUntukHalaman();
+  const { kasir, penuh: kasirPenuh, setPenuh: setKasirPenuh } = usePenolakanKasir();
   const navigate = useNavigate();
-  const [kasirPenuh, setKasirPenuh] = useState(false);
   const [nota, setNota] = useState<NotaLengkap | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   // success notices (reprint queued, nota cancelled) are green; "Masuk ulang" and the like stay yellow
@@ -116,8 +115,8 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
         {nota && baris.status === "aktif" && tokoAktif && tokoAktif.peran !== "konsultan" ? (
           // [rev 3.7] Koreksi: the replacement is built on the Kasir screen from this nota (4.5 koreksi_nota)
           <div className="flex flex-col gap-1 border-t pt-2">
-            <Tombol varian="kedua" onClick={() => {
-              // Kasir still holds work: nothing is sent to it and this nota is left as it is
+            <Tombol varian="kedua" disabled={kasir.serah} onClick={() => {
+              // (disabled while Ditahan has Kasir reserved for a held cart on its way) Kasir still holds work: nothing is sent to it and this nota is left as it is
               if (kasir.belumSelesai) return setKasirPenuh(true);
               setKasirPenuh(false);
               navigate("/kasir", { state: { koreksi: { nota, dibayar: dibayarNota(nota, baris.sisaTempo), sisaTempo: baris.sisaTempo } satisfies ModeKoreksi } });

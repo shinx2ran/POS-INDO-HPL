@@ -59,7 +59,8 @@ describe("Kasir: the connection comes back", () => {
     a.putus = false;
     act(() => { fireEvent(window, new Event("online")); });
     await waitFor(() => expect(tombolSimpan().disabled).toBe(false));
-    expect((screen.getByRole("button", { name: "Tahan" }) as HTMLButtonElement).disabled).toBe(false);
+    // the outcome is still unknown (Periksa nota ini is still there): holding the cart would drop its key, so Tahan waits
+    expect((screen.getByRole("button", { name: "Tahan" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("Periksa nota ini that reads 'not saved' leaves Simpan usable (same key)", async () => {
