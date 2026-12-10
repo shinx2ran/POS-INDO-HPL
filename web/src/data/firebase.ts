@@ -48,7 +48,9 @@ import type {
   BarisAudit,
   Galat,
   KasPembelianTunai,
+  CatatanCoretax,
   KartuStokBaris,
+  TugasCoretax,
   KeadaanLaci,
   MutasiSesiKasBaris,
   SesiKasTutup,
@@ -371,6 +373,22 @@ export class AdapterFirebase implements Adapter {
   }
   async mutasiSesiKas(toko: string, sesi: string): Promise<MutasiSesiKasBaris[]> {
     return ambilDaftar(await this.baca("MutasiSesiKas", { toko, sesi }), "mutasiUangs").map(keMutasiSesiKas);
+  }
+  async catatanCoretax(toko: string, notaId: string): Promise<CatatanCoretax[]> {
+    const nota = ambilDaftar(await this.baca("NotaById", { toko, id: notaId }), "notas")[0];
+    return ((nota?.kejadianNotas_on_nota as R[] | undefined) ?? []).filter((k) => k.jenis === "coretax").map((k) => ({
+      id: u(k.id), nomor: String(k.coretaxNomor ?? ""), tanggal: String(k.coretaxTanggal ?? ""), status: String(k.coretaxStatus ?? ""),
+      dibuatPada: String(k.dibuatPada ?? k.waktu ?? ""), dibuatOleh: String(k.dibuatOleh ?? ""),
+    })).sort((x, y) => y.dibuatPada.localeCompare(x.dibuatPada) || y.id.localeCompare(x.id));
+  }
+  async tugasCoretax(toko: string, selesai: boolean | null, batas: number, lewati: number): Promise<TugasCoretax[]> {
+    return ambilDaftar(await this.baca("TugasCoretax", { toko, selesai, batas, lewati }), "vTugasCoretaxes").map((r) => ({
+      tugasId: u(r.tugasId), notaId: u(r.notaId), nomor: String(r.nomor), tanggal: String(r.tanggal), total: n(r.total), pelangganId: u(r.pelangganId),
+      pembeliNama: String(r.pembeliNama ?? ""), jenisTugas: String(r.jenisTugas ?? ""), jenisEfektif: r.jenisEfektif === "perlu_pengganti" ? "perlu_pengganti" : "perlu_pembatalan",
+      dibukaPada: String(r.dibukaPada), coretaxNomor: s(r.coretaxNomor), coretaxTanggal: s(r.coretaxTanggal), coretaxStatus: s(r.coretaxStatus),
+      notaPenggantiId: uN(r.notaPenggantiId), notaPenggantiNomor: s(r.notaPenggantiNomor), notaTujuanId: uN(r.notaTujuanId), notaTujuanNomor: s(r.notaTujuanNomor),
+      selesai: r.selesai === true, selesaiPada: s(r.selesaiPada),
+    }));
   }
   async kartuStok(toko: string, barang: string, batas: number, lewati: number): Promise<KartuStokBaris[]> {
     return ambilDaftar(await this.baca("KartuStok", { toko, barang, batas, lewati }), "mutasiStoks").map(keKartuStok);

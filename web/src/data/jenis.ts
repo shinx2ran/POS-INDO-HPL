@@ -609,3 +609,40 @@ export interface PembayaranSupplierBaris {
   alasan: string | null;
   alokasi: { pembelianId: string | null; pembagianOngkirId: string | null; jumlah: number }[];
 }
+
+/** [rev 3.27] One Coretax record of a faktur nota (kejadian_nota jenis 'coretax'): what the owner typed back from Coretax. */
+export interface CatatanCoretax {
+  id: string;
+  nomor: string;
+  /** YYYY-MM-DD */
+  tanggal: string;
+  status: string;
+  /** ISO timestamp the record was made (dibuat_pada) */
+  dibuatPada: string;
+  dibuatOleh: string;
+}
+
+/** [rev 3.27] One row of TugasCoretax (VTugasCoretax, pemilik): open or done, and the kind Coretax needs, as the database decided. */
+export interface TugasCoretax {
+  tugasId: string;
+  notaId: string;
+  nomor: string;
+  tanggal: string;
+  total: number;
+  pelangganId: string;
+  pembeliNama: string;
+  jenisTugas: string;
+  jenisEfektif: "perlu_pengganti" | "perlu_pembatalan";
+  dibukaPada: string;
+  /** the old nota's newest Coretax record */
+  coretaxNomor: string | null;
+  coretaxTanggal: string | null;
+  coretaxStatus: string | null;
+  notaPenggantiId: string | null;
+  notaPenggantiNomor: string | null;
+  /** the nota whose Coretax record closes the task */
+  notaTujuanId: string | null;
+  notaTujuanNomor: string | null;
+  selesai: boolean;
+  selesaiPada: string | null;
+}

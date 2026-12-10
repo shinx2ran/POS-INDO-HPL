@@ -67,10 +67,11 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
     if (!tokoKode) return setInfoUnduh("Toko tidak dikenal");
     setMengunduh(true);
     try {
-      try { await katalog.pastikan(toko); } catch { if (!katalog.adaSalinan(toko)) return setInfoUnduh("Katalog tidak bisa dimuat"); }
+      // no file from an old saved copy: prices that may be out of date would be loaded back as new ones
+      try { await katalog.pastikan(toko); } catch { return setInfoUnduh("Katalog tidak bisa dimuat. Periksa koneksi, lalu coba lagi."); }
       const d = buatDaftarHarga(katalog.semuaBaris(toko), tokoKode);
       unduhBerkas(namaDaftarHarga(tokoKode, tanggalWib(new Date())), tulisXlsx(d.lembar));
-      setInfoUnduh(`${angka(d.satuan)} satuan dari ${angka(d.barang)} barang ditulis.${d.tanpaHarga ? ` ${angka(d.tanpaHarga)} satuan tanpa harga Standar tidak ikut.` : ""}`);
+      setInfoUnduh(`${angka(d.satuan)} satuan dari ${angka(d.barang)} barang ditulis.${d.tanpaHarga ? ` ${angka(d.tanpaHarga)} satuan tanpa harga Standar tidak ikut.` : ""}${d.contoh ? ` ${angka(d.contoh)} barang berkode CONTOH tidak akan terbaca saat impor.` : ""}`);
     } catch {
       setInfoUnduh("Berkas tidak bisa dibuat");
     } finally {

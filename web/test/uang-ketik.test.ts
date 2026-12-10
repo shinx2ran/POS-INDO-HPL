@@ -134,4 +134,10 @@ describe("kelompokRibuan", () => {
     // a selection that holds a digit is a normal deletion
     expect(ketikUang("000", 0, "1.000", "mundur", false, undefined, { awal: 0, akhir: 2 }).teks).toBe("0");
   });
+
+  it("a selected comma (or Rp, or a space) is deleted as usual; only selected dots of a tidy number are kept", () => {
+    expect(ketikUang("15", 1, "1,5", "mundur", false, undefined, { awal: 1, akhir: 2 }).teks).toBe("15");
+    expect(ketikUang("15", 1, "1,5", "maju", false, undefined, { awal: 1, akhir: 2 }).teks).not.toBe("1,5");
+    expect(ketikUang("1.000", 1, "1.000", "mundur", false, undefined, { awal: 1, akhir: 2 }).teks).toBe("1.000");
+  });
 });

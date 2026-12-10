@@ -77,6 +77,7 @@ const MENU: Entri[] = [
     { ke: "/tempo", teks: "Bayar tempo", Ikon: IkonTempo },
     { ke: "/utang", teks: "Utang supplier", Ikon: IkonUtang, pembelian: true },
     { ke: "/sesi-kas", teks: "Sesi kas", Ikon: IkonDaftarWaktu, peran: ["pemilik"] },
+    { ke: "/tugas-coretax", teks: "Tugas Coretax", Ikon: IkonNota, peran: ["pemilik"] },
   ] },
   { id: "pembelian", teks: "PEMBELIAN", Ikon: IkonTruk, butir: [
     { ke: "/pembelian", teks: "Pembelian", Ikon: IkonKeranjang, pembelian: true },

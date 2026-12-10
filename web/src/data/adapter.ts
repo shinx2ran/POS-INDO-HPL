@@ -48,7 +48,9 @@ import type {
   BarisAudit,
   Galat,
   KasPembelianTunai,
+  CatatanCoretax,
   KartuStokBaris,
+  TugasCoretax,
   KeadaanLaci,
   MutasiSesiKasBaris,
   SesiKasTutup,
@@ -146,6 +148,10 @@ export interface Adapter {
   sesiKasTutup(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<SesiKasTutup[]>;
   /** [rev 3.25] MutasiSesiKas (pemilik): the drawer rows of one session, in time order. */
   mutasiSesiKas(toko: string, sesi: string): Promise<MutasiSesiKasBaris[]>;
+  /** [rev 3.27] The Coretax records of a nota, newest first (read from the nota's events). */
+  catatanCoretax(toko: string, notaId: string): Promise<CatatanCoretax[]>;
+  /** [rev 3.27] TugasCoretax (pemilik): the Coretax tasks of the store; `selesai` null reads both, open ones first, newest opened first. */
+  tugasCoretax(toko: string, selesai: boolean | null, batas: number, lewati: number): Promise<TugasCoretax[]>;
   /** [rev 3.25] KartuStok (pemilik): the stock movements of one item, newest first. */
   kartuStok(toko: string, barang: string, batas: number, lewati: number): Promise<KartuStokBaris[]>;
   antrianCetak(toko: string): Promise<AntrianCetak[]>;

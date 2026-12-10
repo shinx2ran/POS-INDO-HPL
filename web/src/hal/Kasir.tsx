@@ -177,7 +177,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   const [sibuk, setSibuk] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   // "Harga manual per satuan": the small dialog of one line (the row, the text typed, where the focus returns to)
-  const [hargaManual, setHargaManual] = useState<{ i: number; nama: string; teks: string; dari: HTMLElement | null } | null>(null);
+  const [hargaManual, setHargaManual] = useState<{ i: number; id: { barangId: string; satuanJualId: string; tokoId: string }; nama: string; teks: string; dari: HTMLElement | null } | null>(null);
   const [berubah, setBerubah] = useState<Set<number>>(new Set());
   const [memuat, setMemuat] = useState(true);
   const [galatKatalog, setGalatKatalog] = useState<string | null>(null);
@@ -902,11 +902,12 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   /** Takes the typed price as the prompt did: empty is a cancel, never a price of 0; a bad or too large number says HARGA_TIDAK_VALID. */
   const pakaiHargaManual = () => {
     if (!hargaManual) return;
-    const { i, teks } = hargaManual;
+    const { i, id, teks } = hargaManual;
     const n = teks.trim() === "" ? null : Number(teks.replace(/\./g, ""));
     tutupHargaManual();
     if (n !== null && !(Number.isSafeInteger(n) && n >= 0 && n <= HARGA_MANUAL_MAKS)) setInfo(PESAN_KODE.HARGA_TIDAK_VALID ?? "Harga tidak valid");
-    else if (n !== null) ubahK((x) => ({ ...x, baris: x.baris.map((y, j) => (j === i ? { ...y, hargaManual: { harga: n } } : y)) }));
+    else if (n !== null) // only the line it was opened for: a cart that changed meanwhile never takes the price
+      ubahK((x) => ({ ...x, baris: x.baris.map((y, j) => (j === i && y.barangId === id.barangId && y.satuanJualId === id.satuanJualId && y.tokoId === id.tokoId ? { ...y, hargaManual: { harga: n } } : y)) }));
   };
 
   // F9 saves, F8 holds, F4 goes to "Uang diterima" (keyboard only, 8.5.5); Escape returns to the search box.
@@ -1003,7 +1004,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   return (
     <div onFocusCapture={(e) => { fokusAkhir.current = e.target as HTMLElement; }}
       className="grid grid-cols-1 gap-3 lg:h-[calc(100dvh-1.5rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:grid-rows-[minmax(0,1fr)]">
-      <div className="flex min-h-0 flex-col gap-2">
+      <div inert={hargaManual !== null} className="flex min-h-0 flex-col gap-2">
         {memuat ? <PesanInfo>Memuat katalog…</PesanInfo> : null}
         {galatKatalog ? <PesanInfo warna="kuning">{galatKatalog}</PesanInfo> : null}
         {/* [rev 3.13 review] a paper send of unknown outcome: the entry is in doubt, nothing is added to it */}
@@ -1013,7 +1014,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
         <div><Tombol varian="kedua" className="text-xs" onClick={() => segarkan(true)}>Muat ulang katalog</Tombol></div>
       </div>
 
-      <section aria-label="Keranjang" className="kasir-panel flex min-h-0 flex-col gap-2 rounded border border-slate-200 bg-white p-3 lg:overflow-y-auto">
+      <section aria-label="Keranjang" inert={hargaManual !== null} className="kasir-panel flex min-h-0 flex-col gap-2 rounded border border-slate-200 bg-white p-3 lg:overflow-y-auto">
         {koreksi ? (
           <div role="region" aria-label="Koreksi nota" className="flex flex-col gap-1 rounded border border-amber-400 bg-amber-50 p-2 text-sm">
             <div className="flex items-center gap-2">
@@ -1123,7 +1124,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
                       </select>
                     </td>
                     <td className="kb-harga pr-1 text-right">
-                      <button type="button" title="Harga manual" className="harga-ubah h-9 rounded px-2 tabular-nums max-[799px]:h-11" onClick={(e) => setHargaManual({ i, nama: barang?.nama ?? s?.nama ?? "", teks: angka(hg.harga), dari: e.currentTarget })}>{angka(hg.harga)}</button>
+                      <button type="button" title="Harga manual" className="harga-ubah h-9 rounded px-2 tabular-nums max-[799px]:h-11" onClick={(e) => setHargaManual({ i, id: { barangId: b.barangId, satuanJualId: b.satuanJualId, tokoId: b.tokoId }, nama: barang?.nama ?? s?.nama ?? "", teks: angka(hg.harga), dari: e.currentTarget })}>{angka(hg.harga)}</button>
                       {hg.standar ? <span className="ml-1 text-xs text-slate-500">std</span> : null}
                     </td>
                     <td className="kb-jumlah px-1 text-right tabular-nums">{angka(Number((BigInt(Math.round(Number(b.qty) * 1000)) * BigInt(hg.harga) + 500n) / 1000n))}</td>
@@ -1318,8 +1319,18 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       </section>
 
       {hargaManual ? (
-        <div role="dialog" aria-label="Harga manual" className="dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
-          onKeyDown={(e) => { if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); tutupHargaManual(); } }}>
+        <div role="dialog" aria-modal="true" aria-label="Harga manual" className="dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Escape") { e.preventDefault(); tutupHargaManual(); return; }
+            if (e.key !== "Tab") return;
+            // Tab and Shift+Tab go round inside the dialog
+            const f = [...e.currentTarget.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href]")].filter((x) => !x.matches(":disabled"));
+            const awal = f[0];
+            const akhir = f[f.length - 1];
+            if (e.shiftKey && (document.activeElement === awal || !e.currentTarget.contains(document.activeElement))) { e.preventDefault(); akhir?.focus(); }
+            else if (!e.shiftKey && (document.activeElement === akhir || !e.currentTarget.contains(document.activeElement))) { e.preventDefault(); awal?.focus(); }
+          }}>
           <div className="dialog-panel w-full max-w-sm rounded bg-white p-4 shadow-xl">
             <h2 className="mb-1 text-lg font-bold">Harga manual per satuan</h2>
             {hargaManual.nama ? <p className="mb-2 text-sm text-slate-600">{hargaManual.nama}</p> : null}

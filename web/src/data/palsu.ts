@@ -8,6 +8,7 @@ import {
   JENIS_PERSETUJUAN_KASIR, JENIS_PERSETUJUAN_PEMBELIAN, type Jawaban, type Kwitansi, MEREK_CETAK_MAKS, PESAN_KODE, PESAN_NOTA_BARIS, PESAN_NOTA_MAKS, type Peran,
   rapikanTeksCetak, teksCetakSah,
 } from "@pos/kontrak";
+import { CoretaxPalsu } from "./palsu-coretax.ts";
 import { type Adapter, GalatMasuk, GalatTransport, type MasukanPutusan, type PenggunaAuth } from "./adapter.ts";
 import {
   type AntrianCetak,
@@ -21,7 +22,9 @@ import {
   type PelangganToko,
   type PembayaranNota,
   type Persetujuan,
+  type CatatanCoretax,
   type KartuStokBaris,
+  type TugasCoretax,
   type MutasiSesiKasBaris,
   type SesiKas,
   type SesiKasTutup,
@@ -259,6 +262,7 @@ export class AdapterPalsu implements Adapter {
   private readonly barang: BarangPalsu[];
   private readonly pelanggan = pelangganAwal();
   private readonly nota: NotaPalsu[] = [];
+  private readonly coretax = new CoretaxPalsu((awal) => this.idBaru(awal));
   private readonly penghitung = new Map<string, number>();
   private readonly sesi: SesiPalsu[] = [];
   private readonly mutasi: MutasiPalsu[] = [];
@@ -698,6 +702,18 @@ export class AdapterPalsu implements Adapter {
         const nota = dengarNota.has(x.jenis) ? this.nota.find((n) => n.toko_id === toko && n.nomor === x.catatan) : undefined;
         return { id: x.id ?? `mutasi-${i}`, jenis: x.jenis, jumlah: x.jumlah, catatan: nota ? null : x.catatan, waktu: x.waktu, dibuatOleh: x.dibuatOleh, notaId: nota?.id ?? null, notaNomor: nota?.nomor ?? null };
       });
+  }
+  /** [rev 3.27] The Coretax records of a nota (every role that reads nota details), newest first. */
+  async catatanCoretax(toko: string, notaId: string): Promise<CatatanCoretax[]> {
+    this.jaringan();
+    this.anggota(toko);
+    return this.coretax.catatanNota(toko, notaId);
+  }
+  /** [rev 3.27] TugasCoretax (pemilik). */
+  async tugasCoretax(toko: string, selesai: boolean | null, batas: number, lewati: number): Promise<TugasCoretax[]> {
+    this.jaringan();
+    this.pemilikSaja(toko);
+    return this.coretax.daftar(toko, selesai, batas, lewati, this.nota);
   }
   /** [rev 3.25] KartuStok (pemilik): the stock movements of one item of the store, newest first (the later written first on the same instant). */
   async kartuStok(toko: string, barang: string, batas: number, lewati: number): Promise<KartuStokBaris[]> {
@@ -1318,7 +1334,11 @@ export class AdapterPalsu implements Adapter {
         }
         n.status = "dibatalkan";
         this.stokKembali(c, n, "pembatalan");
-        return { data: { nota: { id: n.id, nomor: n.nomor, status: "dibatalkan" }, pengembalian: idKembali ? { jumlah: dibayar, pembayaran_id: idKembali } : null, tugas_coretax: false }, peringatan };
+        const tugasCoretax = this.coretax.sesudahBerakhir(c, n, null);
+        return { data: { nota: { id: n.id, nomor: n.nomor, status: "dibatalkan" }, pengembalian: idKembali ? { jumlah: dibayar, pembayaran_id: idKembali } : null, tugas_coretax: tugasCoretax }, peringatan };
+      }
+      case "catat_coretax": {
+        return { data: this.coretax.catat(c, m, this.nota), peringatan };
       }
       default:
         throw new Tolak("AKSI_BELUM_TERSEDIA");
@@ -1467,10 +1487,11 @@ export class AdapterPalsu implements Adapter {
     } else selisih = { arah: "nol", jumlah: 0, pembayaran_id: null };
     lama.status = "diganti";
     lama.penggantiId = baru.id;
+    const tugasCoretax = this.coretax.sesudahBerakhir(c, lama, baru);
     const pindah = baru.pembayaran.find((x) => x.jenis === "pindahan");
     return {
       nota_lama: { id: lama.id, nomor: lama.nomor }, nota_baru: baru, antrian_cetak_id: hasil.antrian_cetak_id,
-      pindahan: pindah ? { jumlah: pindah.jumlah, pembayaran_id: pindah.id } : null, selisih, tugas_coretax: false,
+      pindahan: pindah ? { jumlah: pindah.jumlah, pembayaran_id: pindah.id } : null, selisih, tugas_coretax: tugasCoretax,
     };
   }
 

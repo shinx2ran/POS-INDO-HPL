@@ -115,4 +115,35 @@ describe("daftar harga: the button on Barang", () => {
     expect(rows[0]!.textContent).toContain("HPL-0001");
     expect(rows[0]!.textContent).toContain("185.000 → 190.000");
   }, 30_000);
+
+  it("when the catalogue cannot be refreshed no file is written, even with an old copy on the device", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const penyimpan = new PenyimpanMemori();
+    const pasang = () => render(
+      <MemoryRouter initialEntries={["/barang"]}>
+        <PenyediaApp adapter={a} penyimpan={penyimpan} projek="uji"><App /></PenyediaApp>
+      </MemoryRouter>,
+    );
+    const h = pasang();
+    await screen.findByRole("button", { name: "Unduh daftar harga (Excel)" });
+    await waitFor(() => expect(screen.queryByText("Memuat…")).toBeNull());
+    h.unmount();
+    // the connection is down on the next visit: the copy on the device is old
+    vi.spyOn(a, "katalogKasir").mockRejectedValue(new Error("offline"));
+    vi.spyOn(a, "katalogKasirSejak").mockRejectedValue(new Error("offline"));
+    pasang();
+    await waitFor(() => expect(screen.queryByText("Memuat…")).toBeNull());
+    await u.click(await screen.findByRole("button", { name: "Unduh daftar harga (Excel)" }));
+    expect(await screen.findByText("Katalog tidak bisa dimuat. Periksa koneksi, lalu coba lagi.")).toBeTruthy();
+    expect(unduh.berkas).toHaveLength(0);
+  });
+
+  it("counts the items whose code starts with CONTOH (still written)", async () => {
+    const a = await siap();
+    const baris = (await a.katalogKasir(CV, 5000, 0)).map((b, i) => (i === 0 ? { ...b, kode: "CONTOH-1" } : b));
+    const d = buatDaftarHarga(baris, "CV");
+    expect(d.contoh).toBe(1);
+    expect(d.lembar[0]!.baris.some((r) => r[0] === "CONTOH-1")).toBe(true);
+  });
 });

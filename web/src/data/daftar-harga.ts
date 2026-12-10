@@ -32,6 +32,8 @@ export interface DaftarHarga {
   satuan: number;
   /** active units left out because they have no Standar price (the import would refuse their rows) */
   tanpaHarga: number;
+  /** items written whose code starts with CONTOH: the import treats those as example rows and skips them */
+  contoh: number;
 }
 
 /** The two sheets of `baris` (the rows of one store's copy; units of other stores must not be in it). Throws for a store the template does not know. */
@@ -66,6 +68,7 @@ export function buatDaftarHarga(baris: readonly BarisKatalog[], tokoKode: string
     barang: barangRows.length,
     satuan: hargaRows.length,
     tanpaHarga,
+    contoh: barangRows.filter((r) => String(r[0]).toUpperCase().startsWith("CONTOH")).length,
   };
 }
 

@@ -2,14 +2,15 @@
 // a nota opens from NotaById and can be printed again (the same 5.4 object) or cancelled with approval.
 import type { Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { notaUntukCetak } from "../data/cetak.ts";
-import type { BarisRiwayat, NotaLengkap } from "../data/jenis.ts";
+import type { BarisRiwayat, CatatanCoretax, NotaLengkap } from "../data/jenis.ts";
 import { dibayarNota } from "../data/keranjang.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { metodeTampil } from "../data/metode.ts";
 import { bidangTanggal, miripNomorNota, saring } from "../data/saring.ts";
 import { rupiah, tanggalWib, waktuTampil } from "../data/waktu.ts";
+import { CatatCoretax } from "../komponen/CatatCoretax.tsx";
 import { Kertas } from "../komponen/Kertas.tsx";
 import { PesanKasirPenuh, usePenolakanKasir } from "../komponen/Kerangka.tsx";
 import { useBaca, useKirim } from "../komponen/kirim.ts";
@@ -54,6 +55,16 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   useEffect(() => {
     void baca(() => adapter.notaById(toko, notaId)).then((h) => (h.ok ? setNota(h.nilai) : setPesan(h.pesan)));
   }, [adapter, baca, toko, notaId]);
+
+  // the Coretax records of a faktur pajak nota (the owner and the consultant see them; only the owner records)
+  const [coretax, setCoretax] = useState<CatatanCoretax[] | null>(null);
+  const [catatCoretax, setCatatCoretax] = useState(false);
+  const lihatCoretax = nota?.jenis_nota === "faktur_pajak" && (tokoAktif?.peran === "pemilik" || tokoAktif?.peran === "konsultan");
+  const [coretaxUlang, setCoretaxUlang] = useState(0);
+  useEffect(() => {
+    if (!lihatCoretax) return;
+    void baca(() => adapter.catatanCoretax(toko, notaId)).then((h) => (h.ok ? setCoretax(h.nilai) : setCoretax([])));
+  }, [adapter, baca, toko, notaId, lihatCoretax, coretaxUlang]);
 
   const cetakUlang = async () => {
     if (!nota) return;
@@ -114,6 +125,21 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
         {pesan ? <PesanInfo warna={pesanOk ? "hijau" : "kuning"}>{pesan}</PesanInfo> : null}
         <PesanTolak jawaban={tolak} />
         {nota ? <div className="self-center border"><Kertas c={notaUntukCetak(nota)} /></div> : null}
+        {nota && lihatCoretax ? (
+          <section aria-label="Catatan Coretax" className="flex flex-col gap-1 border-t pt-2 text-sm">
+            <h3 className="font-semibold">Catatan Coretax</h3>
+            {coretax === null ? <p className="text-slate-500">Memuat…</p> : coretax.length === 0 ? <p className="text-slate-500">Belum dicatat di Coretax</p> : (
+              <ul className="flex flex-col gap-1">
+                {coretax.map((c) => <li key={c.id} className="rounded bg-slate-50 px-2 py-1"><span className="font-mono">{c.nomor}</span> · {c.tanggal} · {c.status}</li>)}
+              </ul>
+            )}
+            {tokoAktif?.peran === "pemilik" ? <div><Tombol varian="kedua" onClick={() => setCatatCoretax(true)}>Catat Coretax</Tombol></div> : null}
+          </section>
+        ) : null}
+        {catatCoretax && nota ? (
+          <CatatCoretax toko={toko} nota={{ id: nota.id, nomor: nota.nomor, tanggal: nota.tanggal }} onTutup={() => setCatatCoretax(false)}
+            onSelesai={() => { setCatatCoretax(false); setCoretaxUlang((x) => x + 1); setPesan(`Catatan Coretax nota ${nota.nomor} disimpan`); setPesanOk(true); }} />
+        ) : null}
         {nota && baris.status === "aktif" && tokoAktif && tokoAktif.peran !== "konsultan" ? (
           // [rev 3.7] Koreksi: the replacement is built on the Kasir screen from this nota (4.5 koreksi_nota)
           <div className="flex flex-col gap-1 border-t pt-2">
@@ -198,9 +224,9 @@ export function Riwayat() {
       .then((h) => (h.ok ? { baris: h.nilai.find((r) => r.notaId === notaId) ?? null } : { pesan: h.pesan }));
   };
   /** "Cari nomor ini di semua tanggal": the nota with exactly this number on any date, opened in the detail dialog. */
-  const cariSemuaTanggal = async () => {
+  const cariSemuaTanggal = async (nomorLangsung?: string) => {
     if (!toko) return;
-    const nomor = cari.trim();
+    const nomor = (nomorLangsung ?? cari).trim();
     setInfoCari(null);
     setMencari(true);
     try {
@@ -221,6 +247,15 @@ export function Riwayat() {
     const r = await barisNota(b.notaId, b.tanggal);
     if (r && "baris" in r && r.baris) setLuar(r.baris);
   };
+
+  // /riwayat?nota=<nomor>: a link from another screen (Tugas Coretax) opens that nota's detail, whatever its date
+  const [param] = useSearchParams();
+  const notaDiminta = param.get("nota");
+  useEffect(() => {
+    if (notaDiminta && toko) void cariSemuaTanggal(notaDiminta);
+    // once per number asked for
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notaDiminta, toko]);
 
   if (!toko) return null;
   const ubahCari = (t: string) => { setCari(t); setInfoCari(null); };

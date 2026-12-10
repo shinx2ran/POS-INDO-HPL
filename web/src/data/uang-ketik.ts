@@ -49,7 +49,9 @@ function diterima(raw: string, sebelum: string, terima?: (teks: string) => boole
  *                zeros): text it refuses is left as typed, so the field still refuses it
  */
 export function ketikUang(raw: string, caret: number, sebelum: string, hapus: "mundur" | "maju" | null = null, longgar = false, terima?: (teks: string) => boolean, pilihan?: { awal: number; akhir: number }): HasilKetik {
-  if (hapus && pilihan && pilihan.awal !== pilihan.akhir && raw.length < sebelum.length && /\d/.test(sebelum) && raw.replace(/\D/g, "") === sebelum.replace(/\D/g, "")) {
+  // (only a tidy grouped number whose selection held nothing but dots: a selected comma, "Rp" or space is a normal deletion)
+  if (hapus && pilihan && pilihan.awal !== pilihan.akhir && raw.length < sebelum.length && rapi(sebelum) && /\d/.test(sebelum)
+    && /^\.+$/.test(sebelum.slice(pilihan.awal, pilihan.akhir)) && raw === sebelum.slice(0, pilihan.awal) + sebelum.slice(pilihan.akhir)) {
     return { teks: sebelum, caret: pilihan.akhir, sah: true };
   }
   // refused by the field's parser, or no digit at all ("Rp", ".", spaces: the screens judge these themselves): left exactly as typed
@@ -57,7 +59,7 @@ export function ketikUang(raw: string, caret: number, sebelum: string, hapus: "m
   let digit = raw.replace(/\D/g, "");
   let kiri = raw.slice(0, Math.max(0, caret)).replace(/\D/g, "").length;
   // only a dot went: take the neighbouring digit with it
-  if (hapus && raw.length < sebelum.length && digit === sebelum.replace(/\D/g, "") && digit.length > 0) {
+  if (hapus && raw.length < sebelum.length && rapi(sebelum) && digit === sebelum.replace(/\D/g, "") && digit.length > 0) {
     const i = hapus === "mundur" ? kiri - 1 : kiri;
     if (i >= 0 && i < digit.length) {
       digit = digit.slice(0, i) + digit.slice(i + 1);

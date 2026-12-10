@@ -2,7 +2,7 @@
 // one per owning store, both or none. The screen splits the cart by each line's store, shows each store's total, takes each
 // store's own payment (cash shared out so the change is exact), and refuses what one nota carries and two cannot. Every name
 // and number is invented.
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PESAN_KODE } from "@pos/kontrak";
 import { MemoryRouter } from "react-router";
@@ -451,6 +451,39 @@ describe("the Kasir screen with items of both stores", () => {
       expect(screen.queryByTestId("harga-manual")).toBeNull();
       expect(angkaDari("total")).toBe(185_000);
     }
+  }, 30_000);
+
+  it("the manual-price dialog is modal and bound to its line: Tab stays inside it, the cart behind is inert, and a cart that changed meanwhile never takes the price", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    pasang(a);
+    await hpl(u);
+    await cat(u);
+    await lem(u, 3);
+    const harga = (i: number) => within(screen.getAllByTestId("baris-keranjang")[i]!).getByTitle("Harga manual").textContent;
+    const sebelum = [0, 1, 2].map(harga);
+    await u.click(within(screen.getAllByTestId("baris-keranjang")[1]!).getByTitle("Harga manual"));
+    const dialog = await screen.findByRole("dialog", { name: "Harga manual" });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    await u.clear(within(dialog).getByLabelText("Harga manual per satuan"));
+    await u.type(within(dialog).getByLabelText("Harga manual per satuan"), "90000");
+    // Tab and Shift+Tab never leave the dialog
+    for (let n = 0; n < 6; n++) { await u.tab(); expect(dialog.contains(document.activeElement), `Tab ${n}`).toBe(true); }
+    for (let n = 0; n < 6; n++) { await u.tab({ shift: true }); expect(dialog.contains(document.activeElement), `Shift+Tab ${n}`).toBe(true); }
+    // what is behind it is inert
+    expect(screen.getByLabelText("Hapus baris 1", { selector: "button" }).closest("[inert]")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Kosongkan" }).closest("[inert]")).not.toBeNull();
+    // the cart changes behind the dialog (a click that reaches it anyway): line 1 goes, so index 2 is now another line
+    fireEvent.click(screen.getByLabelText("Hapus baris 1", { selector: "button" }));
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(2));
+    const sesudah = [0, 1].map(harga);
+    within(dialog).getByLabelText("Harga manual per satuan").focus();
+    await u.keyboard("{Enter}");
+    expect(screen.queryByRole("dialog", { name: "Harga manual" })).toBeNull();
+    // nothing was changed: no line carries a manual price, every price is as it was
+    expect(screen.queryAllByTestId("harga-manual")).toHaveLength(0);
+    expect([0, 1].map(harga)).toEqual(sesudah);
+    expect(sesudah).toEqual([sebelum[1], sebelum[2]]);
   }, 30_000);
 
   it("a discount and a delivery fee set before the second store's item came block the save, named; nothing is dropped; removing them saves", async () => {
