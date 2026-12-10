@@ -21,6 +21,7 @@ import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianF
 import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
+import { KotakQty } from "../komponen/KotakQty.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
@@ -368,8 +369,8 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
                     <td>{i + 1}</td>
                     <td>{b.kode} · {b.nama}</td>
                     <td>{b.satuan}</td>
-                    <td><input aria-label={`Qty baris ${i + 1}`} inputMode="decimal" className={`w-20 rounded border px-1 ${b.qty === null ? "border-red-500" : ""}`} value={b.qtyTeks}
-                      onChange={(e) => ubahBaris(i, { qtyTeks: e.target.value, qty: qtyMasukan(e.target.value) })} /></td>
+                    <td><KotakQty aria-label={`Qty baris ${i + 1}`} className={`w-20 rounded border px-1 ${b.qty === null ? "border-red-500" : ""}`} value={b.qtyTeks}
+                      onTeks={(t) => ubahBaris(i, { qtyTeks: t, qty: qtyMasukan(t) })} /></td>
                     <td className="w-40"><InputUang id={`harga-${b.kunci}`} label={`Harga baris ${i + 1}`} nilai={b.harga} ubah={(n) => ubahBaris(i, { harga: n })} /></td>
                     <td className="text-right">{hb ? rupiah(hb.jumlah) : "–"}</td>
                     <td className="text-right">{hb ? rupiah(hb.ppn) : "–"}</td>

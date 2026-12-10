@@ -123,6 +123,15 @@ describe("who sees Hitung stok", () => {
 });
 
 describe("the page", () => {
+  it("a count box shows dots while typed: 1250 digit by digit, the decimal comma stays", async () => {
+    const u = userEvent.setup();
+    await lembar(EMAIL.kasir, ["Toko"]);
+    const k = await screen.findByLabelText(/^Jumlah .*HPL/) as HTMLInputElement;
+    const nilai: string[] = [];
+    for (const ch of "1250,5") { await u.type(k, ch); nilai.push(k.value); }
+    expect(nilai).toEqual(["1", "12", "125", "1.250", "1.250,", "1.250,5"]);
+  });
+
   it("says so when no count is running", async () => {
     await siap(EMAIL.kasir, "/opname/hitung");
     expect(await screen.findByText("Belum ada stok opname yang berjalan. Pemilik memulainya dari menu Stok opname.")).toBeTruthy();

@@ -97,6 +97,19 @@ describe("Pembelian screens", () => {
     expect(a.log.find((x) => x.aksi === "bayar_supplier")!.muatan).toMatchObject({ tempat: "rekening", jumlah: 1_665_000, referensi: "TRF-LAM-1" });
   });
 
+  it("the Qty box shows dots while typed: 1250 digit by digit", async () => {
+    const u = userEvent.setup();
+    await siap("pemilik@contoh.test", "/pembelian/baru");
+    await screen.findByRole("combobox", { name: "Supplier" });
+    await u.type(screen.getByLabelText("Cari barang"), "HPL-0001");
+    await u.click(await within(await screen.findByRole("list", { name: "Pilihan barang" })).findByRole("button", { name: /HPL-0001/ }));
+    const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
+    await u.clear(q);
+    const nilai: string[] = [];
+    for (const ch of "1250") { await u.type(q, ch); nilai.push(q.value); }
+    expect(nilai).toEqual(["1", "12", "125", "1.250"]);
+  });
+
   it("[rev 3.8] the preview that cannot compute yet speaks Indonesian (PESAN_KODE), the code only as the small Kode", async () => {
     const u = userEvent.setup();
     await siap("pemilik@contoh.test", "/pembelian/baru");

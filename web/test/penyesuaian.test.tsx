@@ -121,6 +121,16 @@ describe("who may open the screen", () => {
 });
 
 describe("tambah by the owner", () => {
+  it("the Jumlah box shows dots while typed: 1250 digit by digit, and the decimal comma stays", async () => {
+    const u = userEvent.setup();
+    await siap("pemilik@contoh.test");
+    await pilihBarang(u, "HPL-0001");
+    const j = screen.getByLabelText("Jumlah") as HTMLInputElement;
+    const nilai: string[] = [];
+    for (const ch of "1250,5") { await u.type(j, ch); nilai.push(j.value); }
+    expect(nilai).toEqual(["1", "12", "125", "1.250", "1.250,", "1.250,5"]);
+  });
+
   it("shows the item's code, unit and stock; the owner's PIN approves; stock rises; the owner sees biaya and nilai; Penyesuaian baru clears", async () => {
     const u = userEvent.setup();
     const a = await siap("pemilik@contoh.test");

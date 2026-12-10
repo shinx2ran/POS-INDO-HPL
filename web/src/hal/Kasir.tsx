@@ -49,6 +49,7 @@ import { angka, qtyMasukan, qtyTampil, rupiah, tanggalTampil, tanggalWib } from 
 import { bacaRiwayatLokal, CariBarang, type CariBarangRef, type PilihanBarang, simpanRiwayatLokal } from "../komponen/CariBarang.tsx";
 import { useKirim } from "../komponen/kirim.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
+import { KotakQty } from "../komponen/KotakQty.tsx";
 import { KotakUang } from "../komponen/KotakUang.tsx";
 import { jebakTab } from "../komponen/useJebakFokus.ts";
 import { teksSebelumPindaian } from "../data/pindaian.ts";
@@ -154,6 +155,21 @@ const gantiPelanggan = (x: Keranjang, p: PelangganToko | null): Keranjang => ({
   persetujuanDiskonId: null, persetujuanOngkirId: null,
   bayarToko: Object.fromEntries(Object.entries(x.bayarToko).map(([t, b]) => [t, { ...b, persetujuanTempoId: null, persetujuanDiskonId: null, persetujuanOngkirId: null }])),
 });
+
+/** The quantity cell of a cart line: the dots show while typing; the number is taken when the box is left or Enter is pressed (as before). */
+function QtyBaris({ label, salah, qty, pakai }: { label: string; salah: boolean; qty: string; pakai: (q: string) => void }) {
+  const [teks, setTeks] = useState(qtyTampil(qty));
+  return (
+    <KotakQty aria-label={label} className={`kontrol-baris h-9 w-16 rounded border px-1 text-right max-[799px]:h-11 ${salah ? "border-red-500" : "border-slate-300"}`}
+      value={teks} onTeks={setTeks}
+      onBlur={() => {
+        const q = qtyMasukan(teks);
+        if (q) pakai(q);
+        else setTeks(qtyTampil(qty));
+      }}
+      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+  );
+}
 
 /**
  * `aktif`: the screen is on show (the Kasir page, or the quick-Kasir panel while open). Kerangka keeps ONE instance mounted while
@@ -889,12 +905,14 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   };
   /** Gives the focus back to where a dialog was opened from. A browser keeps a node that is still `inert` from taking focus, and the
    *  dialog's cleanup (which lifts that) may run a moment after the close: so it tries again on the next frames until the focus has landed. */
-  const fokusKembali = (dari: HTMLElement) => {
+  const fokusKembali = (dari: HTMLElement, gantinya?: () => HTMLElement | null) => {
     let lagi = 10;
     const coba = () => {
-      if (!dari.isConnected) return;
-      dari.focus();
-      if (document.activeElement !== dari && lagi-- > 0) requestAnimationFrame(coba);
+      // the row may have been drawn again meanwhile: then its new button is where the focus belongs
+      const el = dari.isConnected ? dari : gantinya?.() ?? null;
+      if (!el) return;
+      el.focus();
+      if (document.activeElement !== el && lagi-- > 0) requestAnimationFrame(coba);
     };
     setTimeout(coba, 0);
   };
@@ -902,7 +920,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   const tutupNamaTahan = () => {
     const dari = namaTahan?.dari;
     setNamaTahan(null);
-    if (dari) fokusKembali(dari);
+    if (dari) fokusKembali(dari, () => document.querySelector<HTMLElement>("[data-tahan]"));
   };
   /** The name is given: an empty name holds nothing, as the prompt's empty answer did; a scan's burst before Enter is no name. */
   const pakaiNamaTahan = async () => {
@@ -938,8 +956,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   /** Closes the manual-price dialog and puts the focus back where it was. */
   const tutupHargaManual = () => {
     const dari = hargaManual?.dari;
+    const baris = hargaManual?.i ?? 0;
     setHargaManual(null);
-    if (dari) fokusKembali(dari);
+    if (dari) fokusKembali(dari, () => document.querySelectorAll<HTMLElement>('button[title="Harga manual"]')[baris] ?? null);
   };
   /** Takes the typed price as the prompt did: empty is a cancel, never a price of 0; a bad or too large number says HARGA_TIDAK_VALID. */
   const pakaiHargaManual = () => {
@@ -1158,14 +1177,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
                       {b.hargaManual ? <div className="text-xs text-blue-700" data-testid="harga-manual">harga manual</div> : null}
                     </td>
                     <td className="kb-qty">
-                      <input aria-label={`Qty baris ${i + 1}`} className={`kontrol-baris h-9 w-16 rounded border px-1 text-right max-[799px]:h-11 ${g ? "border-red-500" : "border-slate-300"}`}
-                        defaultValue={qtyTampil(b.qty)} key={b.qty}
-                        onBlur={(e) => {
-                          const q = qtyMasukan(e.target.value);
-                          if (q) ubahK((x) => ({ ...x, baris: x.baris.map((y, j) => (j === i ? { ...y, qty: q } : y)) }));
-                          else e.target.value = qtyTampil(b.qty);
-                        }}
-                        onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+                      <QtyBaris label={`Qty baris ${i + 1}`} salah={!!g} qty={b.qty} key={b.qty}
+                        pakai={(q) => ubahK((x) => ({ ...x, baris: x.baris.map((y, j) => (j === i ? { ...y, qty: q } : y)) }))} />
                     </td>
                     <td className="kb-sat px-1">
                       <select aria-label={`Satuan baris ${i + 1}`} className="kontrol-baris h-9 rounded border border-slate-300 px-1 max-[799px]:h-11 max-[799px]:w-full" value={b.satuanJualId}
@@ -1363,7 +1376,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
         ) : null}
         <div className="flex gap-2">
           <Tombol className="flex-1 py-3 text-lg" disabled={!bisaSimpan} onClick={simpan}>{sibuk ? "Menyimpan…" : koreksi ? "Simpan koreksi (F9)" : kertas ? "Simpan nota kertas (F9)" : "Simpan (F9)"}</Tombol>
-          <Tombol varian="kedua" disabled={!k.baris.length || putus || !!koreksi || !!kertas || cartDuaToko || sibuk || periksa} title={sibuk || periksa ? CATATAN_TUNGGU : kertas ? "Nota kertas tidak bisa ditahan" : cartDuaToko ? CATATAN_DUA_TOKO : undefined} onClick={tahan}>Tahan</Tombol>
+          <Tombol varian="kedua" disabled={!k.baris.length || putus || !!koreksi || !!kertas || cartDuaToko || sibuk || periksa} title={sibuk || periksa ? CATATAN_TUNGGU : kertas ? "Nota kertas tidak bisa ditahan" : cartDuaToko ? CATATAN_DUA_TOKO : undefined} data-tahan onClick={tahan}>Tahan</Tombol>
           <Tombol varian="kedua" disabled={kunciBatal} title={kunciBatal ? CATATAN_TUNGGU : undefined} onClick={bersih}>Kosongkan</Tombol>
         </div>
       </section>

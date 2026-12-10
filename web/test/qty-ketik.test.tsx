@@ -1,0 +1,163 @@
+// Thousands dots while typing in a quantity box (KotakQty, data/qty-ketik.ts): the value after every key, the text handed to the page
+// (canonical, no dots: the parsers read it as they always did), a dot typed by the person (left as typed), the caret, an IME composition.
+// Every number is invented.
+import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { bacaQty } from "@pos/kontrak";
+import { useState } from "react";
+import { describe, expect, it } from "vitest";
+import { ketikQty, tampilQty } from "../src/data/qty-ketik.ts";
+import { qtyMasukan } from "../src/data/waktu.ts";
+import { KotakQty } from "../src/komponen/KotakQty.tsx";
+
+let tersimpan = "";
+function Kotak({ awal = "" }: { awal?: string }) {
+  const [t, setT] = useState(awal);
+  tersimpan = t;
+  return <KotakQty aria-label="Qty uji" value={t} onTeks={setT} />;
+}
+const kotak = () => screen.getByLabelText("Qty uji") as HTMLInputElement;
+/** Types the text key by key; the box's value after every key. */
+async function ketikSatu(u: ReturnType<typeof userEvent.setup>, teks: string): Promise<string[]> {
+  const nilai: string[] = [];
+  for (const ch of teks) { await u.type(kotak(), ch); nilai.push(kotak().value); }
+  return nilai;
+}
+
+describe("KotakQty: the dots show while typing", () => {
+  it("1250000 typed digit by digit is grouped after every key; the page holds the digits only", async () => {
+    const u = userEvent.setup();
+    render(<Kotak />);
+    expect(await ketikSatu(u, "1250000")).toEqual(["1", "12", "125", "1.250", "12.500", "125.000", "1.250.000"]);
+    expect(tersimpan).toBe("1250000");
+  });
+
+  it("the decimal comma stays as typed (also a trailing one) and the decimals are not grouped", async () => {
+    const u = userEvent.setup();
+    render(<Kotak />);
+    expect(await ketikSatu(u, "1250,5")).toEqual(["1", "12", "125", "1.250", "1.250,", "1.250,5"]);
+    expect(tersimpan).toBe("1250,5");
+    await u.type(kotak(), "25");
+    expect(kotak().value).toBe("1.250,525");
+    expect(tersimpan).toBe("1250,525");
+  });
+
+  it("a value set from outside is shown grouped, and zeros in front are dropped while typing", async () => {
+    const u = userEvent.setup();
+    render(<Kotak awal="12000,5" />);
+    expect(kotak().value).toBe("12.000,5");
+    await u.clear(kotak());
+    expect(await ketikSatu(u, "007")).toEqual(["0", "0", "7"]);
+    expect(tersimpan).toBe("7");
+    await u.clear(kotak());
+    expect(await ketikSatu(u, "0,5")).toEqual(["0", "0,", "0,5"]);
+  });
+
+  it("Backspace right after one of our dots takes the digit before it; Delete before a dot takes the one after", async () => {
+    const u = userEvent.setup();
+    render(<Kotak awal="1250" />);
+    kotak().focus();
+    kotak().setSelectionRange(2, 2);   // "1.|250"
+    await u.keyboard("{Backspace}");
+    expect(kotak().value).toBe("250");
+    expect(tersimpan).toBe("250");
+  });
+
+  it("typing in the middle keeps the caret on the digit being typed", async () => {
+    const u = userEvent.setup();
+    render(<Kotak awal="1250" />);
+    kotak().focus();
+    kotak().setSelectionRange(1, 1);   // "1|.250"
+    await u.keyboard("9");
+    expect(kotak().value).toBe("19.250");
+    expect(kotak().selectionStart).toBe(2);   // right after the typed 9: "19|.250"
+    await u.keyboard("8");
+    expect(kotak().value).toBe("198.250");
+    expect(kotak().selectionStart).toBe(3);
+  });
+});
+
+describe("KotakQty: what the parsers get is what they always got", () => {
+  it("the same intended number gives the same payload text as before: 1250,5 and 1250 (qtyMasukan and bacaQty)", async () => {
+    const u = userEvent.setup();
+    render(<Kotak />);
+    await ketikSatu(u, "1250,5");
+    expect(qtyMasukan(tersimpan)).toBe(qtyMasukan("1250,5"));
+    expect(qtyMasukan(tersimpan)).toBe("1250.5");
+    expect(bacaQty(tersimpan, true)).toEqual(bacaQty("1250,5", true));
+    expect(bacaQty(tersimpan, true)).toEqual({ jenis: "ok", qty: "1250.5" });
+    await u.clear(kotak());
+    await ketikSatu(u, "1250");
+    expect(qtyMasukan(tersimpan)).toBe("1250");
+    expect(bacaQty(tersimpan, false)).toEqual({ jenis: "ok", qty: "1250" });
+  });
+
+  it("a dot the person types is never a thousands dot: the text is shown and handed up as typed, so each parser judges it as before", async () => {
+    const u = userEvent.setup();
+    render(<Kotak />);
+    expect(await ketikSatu(u, "2.5")).toEqual(["2", "2.", "2.5"]);
+    expect(tersimpan).toBe("2.5");
+    expect(qtyMasukan(tersimpan)).toBe("2.5");                       // qtyMasukan: a dot is a decimal point
+    expect(bacaQty(tersimpan, true)).toEqual({ jenis: "ok", qty: "2.5" });
+    await u.clear(kotak());
+    expect(await ketikSatu(u, "1.000")).toEqual(["1", "1.", "1.0", "1.00", "1.000"]);
+    expect(tersimpan).toBe("1.000");
+    expect(bacaQty(tersimpan, true)).toMatchObject({ jenis: "salah", kode: "TITIK_RIBUAN" });   // still refused as ambiguous, never read as 1000 or 1
+    expect(qtyMasukan(tersimpan)).toBe("1");                         // (qtyMasukan's own old reading of "1.000", unchanged)
+  });
+
+  it("a pasted text with dots is left as typed; text with letters is left as typed", async () => {
+    const u = userEvent.setup();
+    render(<Kotak />);
+    await u.click(kotak());
+    await u.paste("1.250");
+    expect(kotak().value).toBe("1.250");
+    expect(tersimpan).toBe("1.250");
+    await u.type(kotak(), "7");
+    expect(tersimpan).toBe("1.2507");   // not mistaken for our own dots
+    await u.clear(kotak());
+    await u.type(kotak(), "12x");
+    expect(kotak().value).toBe("12x");
+  });
+
+  it("after the typed dot is gone the digits are grouped again", async () => {
+    const u = userEvent.setup();
+    render(<Kotak />);
+    await ketikSatu(u, "12.5");
+    await u.type(kotak(), "{Backspace}{Backspace}");   // "12"
+    await ketikSatu(u, "345");
+    expect(kotak().value).toBe("12.345");
+    expect(tersimpan).toBe("12345");
+  });
+});
+
+describe("KotakQty: an IME composition that stays open", () => {
+  it("digits are grouped after every input, without compositionend", () => {
+    render(<Kotak />);
+    const k = kotak();
+    k.focus();
+    fireEvent.compositionStart(k);
+    for (const [teks, tampil] of [["1", "1"], ["12", "12"], ["123", "123"], ["1234", "1.234"], ["1.2345", "12.345"], ["12.3456", "123.456"], ["1234567", "1.234.567"], ["1.234.567,", "1.234.567,"], ["1.234.567,5", "1.234.567,5"]] as const) {
+      fireEvent.change(k, { target: { value: teks } });
+      expect(k.value).toBe(tampil);
+    }
+    expect(tersimpan).toBe("1234567,5");
+    fireEvent.change(k, { target: { value: "12 ab" } });   // other characters: hands off
+    expect(k.value).toBe("12 ab");
+  });
+});
+
+describe("ketikQty (the rule)", () => {
+  it("tampilQty groups only plain canonical text", () => {
+    expect(tampilQty("1250000")).toBe("1.250.000");
+    expect(tampilQty("1250,5")).toBe("1.250,5");
+    expect(tampilQty("1250,")).toBe("1.250,");
+    expect(tampilQty("2.5")).toBe("2.5");
+    expect(tampilQty("abc")).toBe("abc");
+    expect(tampilQty("")).toBe("");
+  });
+  it("a dot typed into tidy text turns the whole text into as-typed", () => {
+    const h = ketikQty("1.250.", 6, "1.250", null, false);
+    expect(h).toMatchObject({ tampil: "1.250.", kanonik: "1.250.", asing: true });
+  });
+});

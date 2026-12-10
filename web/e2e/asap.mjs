@@ -404,7 +404,10 @@ try {
   await hm.waitFor();
   await page.keyboard.press("Escape");
   await hm.waitFor({ state: "hidden" });
-  if (!(await hargaTombol.evaluate((e) => e === document.activeElement))) throw new Error("focus did not return to the price button: " + await page.evaluate(() => { const a = document.activeElement; return a?.tagName + " " + (a?.getAttribute("title") ?? a?.getAttribute("aria-label") ?? "") + " inert=" + !!a?.closest("[inert]"); }));
+  // (the focus is given back a moment after the dialog is gone: wait for it, then say where it went if it never came)
+  await page.waitForFunction(() => document.activeElement?.getAttribute("title") === "Harga manual", null, { timeout: 3000 }).catch(async () => {
+    throw new Error("focus did not return to the price button: " + await page.evaluate(() => { const a = document.activeElement; return a?.tagName + " " + (a?.getAttribute("title") ?? a?.getAttribute("aria-label") ?? ""); }));
+  });
   ok("Harga manual (real browser): Tab and Shift+Tab stay inside, a click behind does nothing, Escape returns the focus");
 
   // 2. the scanner guard and a slowly typed price
@@ -483,6 +486,31 @@ try {
   await page.waitForURL(/\/kasir/);
   ok("modal form (real browser): the side menu is not inert; a click on its link navigates (the backdrop covers it while the form is open)");
   if (asli.length) throw new Error(`a native browser dialog appeared: ${asli.join("; ")}`);
+
+  // [real browser] thousands dots appear WHILE typing (no leaving of the field): 1250000 typed key by key into Kas harian and a Kasir qty box
+  const ketikLambat = async (kotak, teks) => {
+    await kotak.click();
+    await kotak.press("Control+A");
+    await kotak.press("Delete");
+    const nilai = [];
+    for (const ch of teks) { await page.keyboard.type(ch, { delay: 60 }); nilai.push(await kotak.inputValue()); }
+    return nilai;
+  };
+  await page.getByRole("link", { name: "Kas harian" }).click();
+  await page.getByRole("button", { name: /Tutup laci/i }).first().click();
+  const kotakKas = await ketikLambat(page.getByLabel("Uang dihitung di laci"), "1250000");
+  if (kotakKas[3] !== "1.250" || kotakKas.at(-1) !== "1.250.000") throw new Error(`Kas harian does not group while typing: ${kotakKas.join(" | ")}`);
+  await page.getByRole("button", { name: /Batal/ }).first().click();
+  await page.getByRole("link", { name: "Kasir", exact: true }).click();
+  await page.getByLabel("Cari barang").fill("hpl putih");
+  await page.getByRole("listbox", { name: "Hasil cari" }).getByRole("option").first().waitFor();
+  await page.getByLabel("Cari barang").press("Enter");
+  await page.getByTestId("baris-keranjang").first().waitFor();
+  const kotakQty = await ketikLambat(page.getByLabel("Qty baris 1"), "1250000");
+  if (kotakQty[3] !== "1.250" || kotakQty.at(-1) !== "1.250.000") throw new Error(`the Kasir qty box does not group while typing: ${kotakQty.join(" | ")}`);
+  await page.getByLabel("Qty baris 1").press("Escape");
+  await page.getByRole("button", { name: "Kosongkan" }).click();
+  ok("separators appear while typing (real browser): Kas harian and a Kasir qty box, 1250000 key by key");
 
   // [rev 3 count links] the phone page, in a fresh browser context (no sign-in, no session) on a 360 px screen
   const ponsel = await browser.newContext({ viewport: { width: 360, height: 640 } });

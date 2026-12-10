@@ -141,13 +141,20 @@ describe("InputUang: typing", () => {
     expect(kotak().value).toBe("12a");
   });
 
-  it("while an IME composes nothing is reformatted and the caret is left alone; the composed text is formatted at its end", () => {
+  it("while an IME composes text with letters or signs nothing is reformatted; digits are formatted at once, composition open or not (some keyboards never close it)", () => {
     render(<Kotak />);
     const k = kotak();
     k.focus();
     fireEvent.compositionStart(k);
-    fireEvent.change(k, { target: { value: "12345" } });
-    expect(k.value).toBe("12345");
+    // digits typed into a composition that stays open: grouped after every input, no compositionend
+    for (const [teks, tampil] of [["1", "1"], ["12", "12"], ["123", "123"], ["1234", "1.234"], ["1.2345", "12.345"], ["12.3456", "123.456"], ["1234567", "1.234.567"]] as const) {
+      fireEvent.change(k, { target: { value: teks } });
+      expect(k.value).toBe(tampil);
+    }
+    expect(terakhir).toBe(1_234_567);
+    // letters inside the composition: hands off until it ends
+    fireEvent.change(k, { target: { value: "Rp 12345" } });
+    expect(k.value).toBe("Rp 12345");
     fireEvent.compositionEnd(k);
     expect(k.value).toBe("12.345");
     expect(terakhir).toBe(12_345);
@@ -192,6 +199,28 @@ describe("Kasir", () => {
     const jual = a.log.filter((x) => x.aksi === "simpan_nota");
     expect(jual).toHaveLength(1);
     expect((jual[0]!.muatan.pembayaran as Record<string, unknown>[])[0]).toMatchObject({ metode: "tunai", jumlah: 185_000, uang_diterima: 200_000 });
+  });
+});
+
+describe("Kasir: the quantity cell shows dots while typed", () => {
+  it("1250 typed digit by digit shows 1.250 after the 4th key; leaving the cell takes the number (total 1250 x 185.000) and the cell keeps the dots", async () => {
+    const u = userEvent.setup();
+    const a = await palsuMasuk("kasir@contoh.test");
+    await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 100_000 });
+    pasang(a, "/kasir");
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    await u.type(await screen.findByRole("textbox", { name: "Cari barang" }), "hpl putih");
+    await screen.findAllByRole("option", { name: /hpl putih/i });
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+    const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
+    await u.clear(q);
+    const nilai: string[] = [];
+    for (const ch of "1250") { await u.type(q, ch); nilai.push(q.value); }
+    expect(nilai).toEqual(["1", "12", "125", "1.250"]);
+    await u.keyboard("{Enter}");   // leaves the cell, as before
+    await waitFor(() => expect(screen.getByTestId("total").textContent).toContain("Rp 231.250.000"));
+    expect((screen.getByLabelText("Qty baris 1") as HTMLInputElement).value).toBe("1.250");
   });
 });
 

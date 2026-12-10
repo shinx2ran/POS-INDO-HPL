@@ -23,6 +23,7 @@ import { bacaRiwayatLokal, CariBarang, type PilihanBarang, simpanRiwayatLokal } 
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
+import { KotakQty } from "../komponen/KotakQty.tsx";
 import { KotakUang } from "../komponen/KotakUang.tsx";
 import { useApp } from "../konteks.tsx";
 
@@ -299,8 +300,8 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
             </label>
           </fieldset>
           <label className="flex flex-col text-sm">Jumlah{item ? ` (${item.satuanDasar})` : ""}
-            <input aria-label="Jumlah" inputMode="decimal" className="rounded border border-slate-300 px-2 py-1 text-right" value={qtyTeks}
-              onChange={(e) => { setQtyTeks(e.target.value); ubahBentuk(); }} />
+            <KotakQty aria-label="Jumlah" className="rounded border border-slate-300 px-2 py-1 text-right" value={qtyTeks}
+              onTeks={(t) => { setQtyTeks(t); ubahBentuk(); }} />
           </label>
           <label className="flex flex-col text-sm">Alasan
             <input aria-label="Alasan penyesuaian" maxLength={200} className="rounded border border-slate-300 px-2 py-1" value={alasan}

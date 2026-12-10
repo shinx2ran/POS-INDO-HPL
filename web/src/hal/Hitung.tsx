@@ -18,6 +18,7 @@ import {
   type MetaTautan, pengaturanHitung, perangkatHitung, pesanHilang, pesanTerlaluBanyak, pisahHilang, satuanAwal, simpanKode, type Simpanan,
   simpananKosong, susunBaris, tolakTawaran, tulisKunci, tulisSimpanan,
 } from "../data/hitung.ts";
+import { KotakQty } from "../komponen/KotakQty.tsx";
 import { denganBatas, kunciBaru } from "../data/kirim.ts";
 import { PanelChat, PertanyaanGanda, useObrolan } from "./HitungChat.tsx";
 import { Besar, Kotak } from "./hitung-ui.tsx";
@@ -517,9 +518,9 @@ const BarisBarang = memo(function BarisBarang({ b, area, isian, ubah }: {
       </div>
       {b.nama_toqoo ? <div className="text-xs text-slate-500">Nama lama: {b.nama_toqoo}</div> : null}
       <div className="mt-2 flex items-stretch gap-2">
-        <input
-          id={idInput} aria-label={`Jumlah ${b.nama}`} inputMode="decimal" autoComplete="off" placeholder="Jumlah"
-          value={isian?.teks ?? ""} onChange={(e) => ubah(area, b, e.target.value)}
+        <KotakQty
+          id={idInput} aria-label={`Jumlah ${b.nama}`} autoComplete="off" placeholder="Jumlah"
+          value={isian?.teks ?? ""} onTeks={(t) => ubah(area, b, t)}
           aria-invalid={hasil?.jenis === "salah"}
           className={`min-h-12 w-full min-w-0 flex-1 rounded border px-3 text-right text-xl ${hasil?.jenis === "salah" ? "border-red-600" : "border-slate-400"}`}
         />

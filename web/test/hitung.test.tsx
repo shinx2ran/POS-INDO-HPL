@@ -57,6 +57,21 @@ async function keRingkasan(u: ReturnType<typeof userEvent.setup>) {
   await screen.findByRole("heading", { name: "Periksa hitungan" });
 }
 
+describe("the phone count box shows dots while typed", () => {
+  it("1250 digit by digit shows 1.250 after the 4th key; a typed dot is left as typed and still refused as ambiguous", async () => {
+    const u = userEvent.setup();
+    halaman();
+    const k = await jumlah(HPL) as HTMLInputElement;
+    const nilai: string[] = [];
+    for (const ch of "1250,5") { await u.type(k, ch); nilai.push(k.value); }
+    expect(nilai).toEqual(["1", "12", "125", "1.250", "1.250,", "1.250,5"]);
+    await u.clear(k);
+    for (const ch of "1.000") await u.type(k, ch);
+    expect(k.value).toBe("1.000");
+    expect(k.getAttribute("aria-invalid")).toBe("true");
+  });
+});
+
 describe("without a sign-in", () => {
   it("renders the count page through the root without watching the sign-in or reading the user", async () => {
     const a = new AdapterPalsu({ sekarang: () => SEKARANG });

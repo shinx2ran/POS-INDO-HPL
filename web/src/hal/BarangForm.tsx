@@ -6,6 +6,7 @@ import {
 } from "../data/barang-form.ts";
 import type { TingkatHarga } from "../data/jenis.ts";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
+import { KotakQty } from "../komponen/KotakQty.tsx";
 import { KotakUang } from "../komponen/KotakUang.tsx";
 
 /** Above the confirmation when a price listed there was changed from somewhere else while the grid was open. */
@@ -66,7 +67,7 @@ export function FormBarangUI({ form: f, ubah, kunci, dasarTerkunci, namaToko, su
           {dasarTerkunci ? <span className="text-xs text-slate-500">Satuan dasar tidak bisa diubah, sudah ada mutasi stok.</span> : null}
         </label>
         <label className="flex flex-col text-sm">Stok minimum (satuan dasar)
-          <input aria-label="Stok minimum" inputMode="numeric" className={`${kotak} text-right`} value={f.stokMinimum} onChange={(e) => set({ stokMinimum: e.target.value.replace(/\D/g, "") })} />
+          <KotakQty aria-label="Stok minimum" className={`${kotak} text-right`} value={f.stokMinimum} onTeks={(t) => set({ stokMinimum: t.replace(/\D/g, "") })} />
         </label>
         <label className="flex flex-col text-sm">Supplier utama
           <select aria-label="Supplier utama" className={kotak} value={f.supplier} onChange={(e) => set({ supplier: e.target.value })}>
@@ -103,8 +104,8 @@ export function FormBarangUI({ form: f, ubah, kunci, dasarTerkunci, namaToko, su
                       value={dasarDipakai(i) ? f.satuanDasar : s.satuan} onChange={(e) => setSatuan(i, { satuan: e.target.value })} />
                   </td>
                   <td>
-                    <input aria-label={`Isi ${i + 1}`} inputMode="decimal" readOnly={dasarDipakai(i)} className={`${kotak} w-28 text-right ${dasarDipakai(i) ? "bg-slate-100 text-slate-600" : ""}`}
-                      value={dasarDipakai(i) ? "1" : s.isi} onChange={(e) => setSatuan(i, { isi: e.target.value })} />
+                    <KotakQty aria-label={`Isi ${i + 1}`} readOnly={dasarDipakai(i)} className={`${kotak} w-28 text-right ${dasarDipakai(i) ? "bg-slate-100 text-slate-600" : ""}`}
+                      value={dasarDipakai(i) ? "1" : s.isi} onTeks={(t) => setSatuan(i, { isi: t })} />
                   </td>
                   <td>
                     {f.aktifTidakPasti && s.id !== null

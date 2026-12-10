@@ -17,6 +17,7 @@ import {
 import { pesanTerlaluBanyak } from "../data/hitung.ts";
 import { type BarangHitungPc, type DataHitungPc, type KirimanPc, type OpnameRingkas } from "../data/opname.ts";
 import { qtyTampil, waktuTampil } from "../data/waktu.ts";
+import { KotakQty } from "../komponen/KotakQty.tsx";
 import { Konfirmasi } from "../komponen/Konfirmasi.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
@@ -422,8 +423,8 @@ const BarisBarang = memo(function BarisBarang({ b, isian, perlu, ubahJumlah, uba
         <div className="flex flex-col items-end gap-1">
           {hasil.map(({ k, h }) => (
             <div key={k.kunci} className="flex items-center gap-2">
-              <input data-qty aria-label={dasar ? `Jumlah ${b.nama}` : `Jumlah ${b.nama} ${k.satuan}`} inputMode="decimal" autoComplete="off" placeholder="Jumlah" value={isian?.jumlah[k.kunci] ?? ""}
-                onChange={(e) => ubahJumlah(b.id, k.kunci, e.target.value)} onKeyDown={ke} aria-invalid={h.jenis === "salah"}
+              <KotakQty data-qty aria-label={dasar ? `Jumlah ${b.nama}` : `Jumlah ${b.nama} ${k.satuan}`} autoComplete="off" placeholder="Jumlah" value={isian?.jumlah[k.kunci] ?? ""}
+                onTeks={(t) => ubahJumlah(b.id, k.kunci, t)} onKeyDown={ke} aria-invalid={h.jenis === "salah"}
                 className={`w-28 rounded border px-2 py-1 text-right ${h.jenis === "salah" ? "border-red-600" : "border-slate-400"}`} />
               <span className={`${dasar ? "w-12" : "w-28"} text-sm font-semibold`}>{k.label}</span>
             </div>

@@ -772,3 +772,24 @@ describe("Barang: a refused base unit", () => {
     expect(dikirim[0]!.barang).toEqual({ id: expect.any(String), nama: "Sekrup Nama Baru" });
   });
 });
+
+describe("Barang form: the quantity boxes show dots while typed", () => {
+  it("Isi and Stok minimum: 1250 typed digit by digit shows 1.250 after the 4th key (Stok minimum keeps whole numbers)", async () => {
+    const u = userEvent.setup();
+    await siap("pemilik@contoh.test");
+    await isiBarangBaru(u);
+    for (const label of ["Isi 2", "Stok minimum"]) {
+      const e = screen.getByLabelText(label) as HTMLInputElement;
+      await u.clear(e);
+      const nilai: string[] = [];
+      for (const ch of "1250") { await u.type(e, ch); nilai.push(e.value); }
+      expect(nilai, label).toEqual(["1", "12", "125", "1.250"]);
+    }
+    const isi = screen.getByLabelText("Isi 2") as HTMLInputElement;
+    await u.clear(isi);
+    for (const ch of "0,5") await u.type(isi, ch);
+    expect(isi.value).toBe("0,5");   // a decimal isi is as before
+    await u.type(screen.getByLabelText("Stok minimum"), ",7");
+    expect((screen.getByLabelText("Stok minimum") as HTMLInputElement).value).toBe("12.507");   // the comma never reaches a whole-number field
+  });
+});
