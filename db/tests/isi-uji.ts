@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 // The seeded world of the action tests (spec 10.2 "db/tests/isi-uji.ts"), built only through pasang_awal and
 // actions, never by hand:
 //   * two stores, CV (mulai_jual 2026-12-01, laporan_pemilik_saja false) and TOKO2 (2027-02-01, true);
@@ -46,8 +47,12 @@ export interface OpsiAksi {
 }
 
 let urutKunci = 0;
-/** A fresh idempotency key, unique within the run. */
-export const kunciBaru = () => `10000000-0000-4000-8000-${String(process.pid % 100000).padStart(5, "0")}${String(++urutKunci).padStart(7, "0")}`;
+// A random prefix per process, not the pid: the local database outlives a run, and after a container restart
+// the same small pid came back, so a key of an earlier run was sent again with another payload
+// (KUNCI_SUDAH_DIPAKAI in whichever test drew it).
+const awalKunci = randomBytes(3).toString("hex");
+/** A fresh idempotency key, unique within the run and, in practice, across runs on one database. */
+export const kunciBaru = () => `10000000-0000-4000-8000-${awalKunci}${(++urutKunci).toString(16).padStart(6, "0")}`;
 
 /** Runs one action through an entry point as the client's role; returns the 4.2 envelope. */
 export async function aksi(k: pg.Client, uid: string, toko: string | null, nama: string, muatan: unknown,
