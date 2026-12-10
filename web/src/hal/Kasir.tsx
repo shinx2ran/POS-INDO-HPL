@@ -157,27 +157,32 @@ const gantiPelanggan = (x: Keranjang, p: PelangganToko | null): Keranjang => ({
   bayarToko: Object.fromEntries(Object.entries(x.bayarToko).map(([t, b]) => [t, { ...b, persetujuanTempoId: null, persetujuanDiskonId: null, persetujuanOngkirId: null }])),
 });
 
+/** The quantity cell being typed in: what F9 takes first (`komit`), and whether an IME is composing in it. */
+interface SedangDiisi { komit: () => "salah" | "sama" | "ubah"; menyusun: () => boolean }
+
 /** The quantity cell of a cart line: the dots show while typing; the number is taken when the box is left or Enter is pressed (as before). */
-function QtyBaris({ label, salah, qty, pakai, sedangDiisi }: { label: string; salah: boolean; qty: string; pakai: (q: string) => void; sedangDiisi: { current: (() => boolean) | null } }) {
+function QtyBaris({ label, salah, qty, pakai, sedangDiisi }: { label: string; salah: boolean; qty: string; pakai: (q: string) => void; sedangDiisi: { current: SedangDiisi | null } }) {
   const [teks, setTeks] = useState(qtyTampil(qty));
   const [cacat, setCacat] = useState(false);
   /** Takes the typed number now (a keyboard save does not leave the cell first): false when it is not a quantity */
-  const komit = () => {
+  const komit = (): "salah" | "sama" | "ubah" => {
     const q = qtyMasukan(teks);
-    if (!q) { setCacat(true); return false; }
+    if (!q) { setCacat(true); return "salah"; }
     pakai(q);
-    return true;
+    return q === qty ? "sama" : "ubah";
   };
+  const menyusun = useRef(false);
   const komitRef = useRef(komit);
   komitRef.current = komit;
   // this cell's own entry in `sedangDiisi`: taken back when the cell is left OR redrawn (a commit changes its key, and a removed
   // input gets no blur), so a later F9 never runs a cell that is gone and puts an old number back
-  const milik = useRef<(() => boolean) | null>(null);
+  const milik = useRef<SedangDiisi | null>(null);
   useEffect(() => () => { if (milik.current && sedangDiisi.current === milik.current) sedangDiisi.current = null; }, [sedangDiisi]);
   return (
     <KotakQty titikKoma aria-label={label} aria-invalid={cacat || undefined} className={`kontrol-baris h-9 w-16 rounded border px-1 text-right max-[799px]:h-11 ${salah || cacat ? "border-red-500" : "border-slate-300"}`}
       value={teks} onTeks={(t) => { setCacat(false); setTeks(t); }}
-      onFocus={() => { milik.current = () => komitRef.current(); sedangDiisi.current = milik.current; }}
+      onFocus={() => { milik.current = { komit: () => komitRef.current(), menyusun: () => menyusun.current }; sedangDiisi.current = milik.current; }}
+      onSusun={(b) => { menyusun.current = b; }}
       onBlur={() => {
         if (sedangDiisi.current === milik.current) sedangDiisi.current = null;
         const q = qtyMasukan(teks);
@@ -600,7 +605,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     else setDialog(d);
   };
 
-  const qtySedangDiisi = useRef<(() => boolean) | null>(null);
+  const qtySedangDiisi = useRef<SedangDiisi | null>(null);
+  /** Why F9 must not send now (the same reasons the Simpan button is off), or null: set on every render once the button's state is known */
+  const gerbangF9 = useRef<() => string | null>(() => null);
   const simpanRef = useRef<() => Promise<void>>(async () => {});
   const simpan = async () => {
     if (!k.baris.length || sibuk) return;
@@ -999,7 +1006,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   };
 
   simpanRef.current = simpan;   // the newest save (the one that sees the cart after a quantity cell was just taken)
-  // F9 saves, F8 holds, F4 goes to "Uang diterima" (keyboard only, 8.5.5); Escape returns to the search box.
+  // F9 saves, F4 goes to "Uang diterima" (keyboard only, 8.5.5); Escape returns to the search box.
   useEffect(() => {
     if (!aktif) return;   // hidden under another page: no key of the till may act there
     const f = (e: KeyboardEvent) => {
@@ -1008,13 +1015,20 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       const sistem = e.ctrlKey || e.altKey || e.metaKey;
       if (e.key === "F9" && !sistem) {
         e.preventDefault();
-        // the cell the cashier is typing in is taken first (it commits only when left): the save must carry what the screen shows
-        const komit = qtySedangDiisi.current;
-        if (komit) {
-          let sah = true;
-          flushSync(() => { sah = komit(); });
-          if (!sah) { setInfo("Jumlah barang tidak valid."); return; }
+        // an IME is still composing (this key may be its own): the cashier ends the composition first
+        if (e.isComposing || e.keyCode === 229 || qtySedangDiisi.current?.menyusun()) return;
+        // the cell the cashier is typing in is taken first (it commits only when left)
+        const sel = qtySedangDiisi.current;
+        if (sel) {
+          let hasil = "sama" as "salah" | "sama" | "ubah";
+          flushSync(() => { hasil = sel.komit(); });
+          if (hasil === "salah") { setInfo("Jumlah barang tidak valid."); return; }
+          // the quantity changed: the cashier sees the new total before the nota is recorded; the next F9 saves
+          if (hasil === "ubah") { setInfo("Jumlah diubah. Periksa total, lalu tekan F9 lagi."); return; }
         }
+        // never where the Simpan button is off
+        const sebab = gerbangF9.current();
+        if (sebab) { setInfo(sebab); return; }
         void simpanRef.current();
       }
       else if (e.key === "F4" && !sistem) {
@@ -1093,6 +1107,16 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   const sisaTransfer = k.metode === "campur" && k.tunaiCampur !== null ? h.total - k.tunaiCampur : null;
   const galatTunaiCampur = k.metode === "campur" && k.tunaiCampur !== null ? galatCampur(k.tunaiCampur, h.total) : null;
   const bisaSimpan = !!k.baris.length && !sibuk && !putus && (kertasTakPasti || (!masihPerlu && perlu?.tempo !== "TEMPO_PERLU_PELANGGAN"));
+  gerbangF9.current = () => {
+    if (bisaSimpan || !k.baris.length || sibuk) return null;   // (no lines or a send under way: simpan() itself does nothing)
+    if (putus) return "Tidak ada koneksi";
+    if (perlu?.diskon) return "Diskon melewati batas bebas: minta persetujuannya di kotak diskon";
+    if (perlu?.ongkir) return "Ongkos kirim melewati batas bebas: minta persetujuannya di kotak ongkos kirim";
+    if (perlu?.tingkat) return "Tingkat harga lebih murah dari tingkat pelanggan perlu persetujuan: minta persetujuannya di Tingkat harga";
+    if (perlu?.tempo === "TEMPO_PERLU_PELANGGAN") return PESAN_KODE.TEMPO_PERLU_PELANGGAN ?? "Tempo perlu pelanggan";
+    if (perlu?.tempo) return "Tempo perlu persetujuan: minta persetujuannya di pembayaran";
+    return null;
+  };
   // [rev 3.13] while a paper nota is being sent or its outcome is unknown, its number, date and the mode itself are locked
   const kunciKertas = sibuk || periksa;
   const kunciBatal = kunciKertas || kertasTakPasti;

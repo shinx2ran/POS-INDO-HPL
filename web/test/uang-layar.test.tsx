@@ -249,18 +249,52 @@ describe("Kasir: F9 saves what the screen shows", () => {
     return { a, u };
   }
 
-  it("a quantity typed in the cell and F9 pressed without leaving it: the payload carries the typed quantity and its total", async () => {
+  it("a quantity typed in the cell and F9 pressed without leaving it: the first F9 only takes it (new total, a message, nothing sent); the next F9 saves it", async () => {
     const { a, u } = await siapKasir();
     const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
     await u.clear(q);
     await u.type(q, "3");
     expect(document.activeElement).toBe(q);
     await u.keyboard("{F9}");
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
+    expect(await screen.findByText("Jumlah diubah. Periksa total, lalu tekan F9 lagi.")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("total").textContent).toContain("Rp 555.000"));
+    await u.keyboard("{F9}");
     await screen.findByTestId("nomor-nota");
     const jual = a.log.filter((x) => x.aksi === "simpan_nota");
     expect(jual).toHaveLength(1);
     expect((jual[0]!.muatan.baris as { qty: string }[])[0]!.qty).toBe("3");
     expect((jual[0]!.muatan.pembayaran as { jumlah: number }[])[0]!.jumlah).toBe(555_000);   // 3 x 185.000
+  });
+
+  it("a focused cell whose number is unchanged: F9 saves at once", async () => {
+    const { a, u } = await siapKasir();
+    await u.click(screen.getByLabelText("Qty baris 1"));
+    await u.keyboard("{F9}");
+    await screen.findByTestId("nomor-nota");
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(1);
+  });
+
+  it("F9 never sends where the Simpan button is off: a discount that needs approval says so and nothing is sent", async () => {
+    const { a, u } = await siapKasir();
+    await u.type(screen.getByLabelText("Diskon nota"), "50000");
+    expect((screen.getByRole("button", { name: /Simpan/ }) as HTMLButtonElement).disabled).toBe(true);
+    await u.keyboard("{F9}");
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
+    expect(await screen.findByText(/Diskon melewati batas bebas/)).toBeTruthy();
+  });
+
+  it("while an IME composes in the quantity cell (or the key says so) F9 does nothing", async () => {
+    const { a, u } = await siapKasir();
+    const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
+    await u.click(q);
+    fireEvent.compositionStart(q);
+    await u.keyboard("{F9}");
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
+    expect(screen.queryByText("Jumlah diubah. Periksa total, lalu tekan F9 lagi.")).toBeNull();
+    fireEvent.compositionEnd(q);
+    fireEvent.keyDown(window, { key: "F9", isComposing: true });
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
   });
 
   it("a quantity that is not a number: F9 sends nothing, the focus stays in the cell and it says so", async () => {
@@ -282,7 +316,9 @@ describe("Kasir: F9 saves what the screen shows", () => {
     const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
     await u.clear(q);
     await u.type(q, "3");
-    await u.keyboard("{F9}");   // takes the cell's 3 (the cell is redrawn: its key is the quantity), then the save is refused
+    await u.keyboard("{F9}");   // takes the cell's 3 (the cell is redrawn: its key is the quantity); nothing is saved yet
+    await waitFor(() => expect((screen.getByLabelText("Qty baris 1") as HTMLInputElement).value).toBe("3"));
+    await u.keyboard("{F9}");   // the save itself: refused, the cash is too little
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
     await waitFor(() => expect((screen.getByLabelText("Qty baris 1") as HTMLInputElement).value).toBe("3"));
     // the quantity changes by another route, without focusing the cell: the same item added again makes the line 4
