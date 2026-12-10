@@ -767,3 +767,28 @@ describe("Kasir: the Simpan button follows the same quantity rule as F9", () => 
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(1);
   });
 });
+
+describe("Kasir: the focus given back after a dialog does not pull the cashier out of another box", () => {
+  it("the Tahan dialog is cancelled and the quantity cell is focused at once: the cell keeps the focus and what is typed", async () => {
+    const u = userEvent.setup();
+    const a = await palsuMasuk("kasir@contoh.test");
+    await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 100_000 });
+    pasang(a, "/kasir");
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    await u.type(await screen.findByRole("textbox", { name: "Cari barang" }), "hpl putih");
+    await screen.findAllByRole("option", { name: /hpl putih/i });
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+    await u.click(screen.getByRole("button", { name: "Tahan" }));
+    const dialog = await screen.findByRole("dialog");
+    // cancelled and the cell focused in the same turn, before the timer that gives the focus back has run
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batal" }));
+    const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
+    act(() => { q.focus(); });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(document.activeElement).toBe(q);
+    await u.clear(q);
+    await u.type(q, "7");
+    expect(q.value).toBe("7");
+  });
+});

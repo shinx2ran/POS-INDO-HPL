@@ -937,6 +937,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       // the row may have been drawn again meanwhile: then its new button is where the focus belongs
       const el = dari.isConnected ? dari : gantinya?.() ?? null;
       if (!el) return;
+      // the cashier is already somewhere else (clicked a quantity cell, the search box): the focus is theirs, it is not pulled back
+      const kini = document.activeElement;
+      if (kini instanceof HTMLElement && kini !== document.body && kini !== el && kini.isConnected) return;
       el.focus();
       if (document.activeElement !== el && lagi-- > 0) requestAnimationFrame(coba);
     };
