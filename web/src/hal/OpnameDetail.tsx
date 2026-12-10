@@ -88,7 +88,8 @@ function Detail({ toko, id }: { toko: string; id: string }) {
     setPesan(null);
     halaman.current = h.nilai.lewati;
     setOpname(h.nilai.o);
-    setTautan(h.nilai.t);
+    // oldest first, explicitly: the list read may come newest first
+    setTautan([...h.nilai.t].sort((a, b) => a.dibuatPada.localeCompare(b.dibuatPada) || a.tautanHitungId.localeCompare(b.tautanHitungId)));
     const o = h.nilai.o;
     if (!o || o.status === "disetujui" || o.status === "dibatalkan") return;
     const sidik = `${o.status}|${h.nilai.t.map((x) => `${x.tautanHitungId}:${x.dibukaPada ?? ""}:${x.dipakaiPada ?? ""}:${x.ditarikPada ?? ""}:${x.jumlahBaris}`).join(",")}`;
@@ -319,6 +320,7 @@ function Detail({ toko, id }: { toko: string; id: string }) {
       {berjalan ? (
         <>
           <div className="flex flex-wrap gap-2">
+            {dibuka ? <Link className="rounded border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100" to={`/opname/hitung?opname=${id}`}>Hitung di PC ini</Link> : null}
             {dibuka ? <Tombol disabled={niat.sibuk} onClick={() => setDialog({ jenis: "tutup" })}>Tutup penghitungan</Tombol> : null}
             {ditutup ? <Tombol varian="kedua" disabled={niat.sibuk || bekuSetujui} onClick={() => void tutup(true)}>Buka lagi penghitungan</Tombol> : null}
             <Tombol varian="bahaya" disabled={niat.sibuk || bekuSetujui} onClick={() => setDialog({ jenis: "batalkan" })}>Batalkan opname</Tombol>
@@ -431,7 +433,7 @@ function Detail({ toko, id }: { toko: string; id: string }) {
                         <tr key={t.tautanHitungId} className="border-b align-top">
                           <td className="p-1">{t.namaPenghitung}</td>
                           <td>{t.area.join(", ")}</td>
-                          <td>{t.hitungUlang ? "Hitung ulang" : "Biasa"}</td>
+                          <td>{t.diketikDiPc ? <span className="font-semibold">Diketik di PC</span> : t.hitungUlang ? "Hitung ulang" : "Biasa"}</td>
                           <td>
                             <div data-testid={`status-tautan-${t.namaPenghitung}`}>{LABEL_STATUS_TAUTAN[st]}</div>
                             {t.ikatPonsel ? <div className="text-xs text-slate-600">hanya ponsel pertama</div> : null}
@@ -441,7 +443,7 @@ function Detail({ toko, id }: { toko: string; id: string }) {
                           <td>{t.dibukaPada ? waktuTampil(t.dibukaPada) : "–"}</td>
                           <td>{t.dipakaiPada ? waktuTampil(t.dipakaiPada) : "–"}</td>
                           <td className="text-right">{t.jumlahBaris}</td>
-                          <td>{waktuTampil(t.kedaluwarsaPada)}</td>
+                          <td>{t.diketikDiPc ? "–" : waktuTampil(t.kedaluwarsaPada)}</td>
                           <td className="whitespace-nowrap text-right">
                             {(st === "berlaku" || st === "dikirim") && !bekuNama(`tarik:${t.tautanHitungId}`) ? (
                               <Tombol varian="kedua" disabled={niat.sibuk} aria-label={`Tarik tautan ${t.namaPenghitung}`} onClick={() => setDialog({ jenis: "tarik", tautan: t, ulang: false })}>Tarik tautan</Tombol>

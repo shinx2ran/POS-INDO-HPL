@@ -98,8 +98,9 @@ describe("menu groups", () => {
   it("hides a group with no item for the role, and shows a one-item group as a plain link", async () => {
     await pasang("senior@contoh.test");
     expect(await screen.findByRole("link", { name: "Kasir" })).toBeTruthy();
-    for (const g of ["PEMBELIAN", "BARANG & STOK", "PENGATURAN"]) expect(screen.queryByRole("button", { name: g })).toBeNull();
-    expect(ADA("Penyesuaian stok")).not.toBeNull(); // the senior's only stock item: a link, with no group row
+    for (const g of ["PEMBELIAN", "PENGATURAN"]) expect(screen.queryByRole("button", { name: g })).toBeNull();
+    // the senior's stock items are Penyesuaian stok and (since the PC count) Hitung stok: a group again
+    expect(screen.getByRole("button", { name: "BARANG & STOK" })).toBeTruthy();
     expect(ADA("Barang")).toBeNull();
     expect(ADA("Galat")).toBeNull();
     expect(screen.getByRole("button", { name: "KEUANGAN" })).toBeTruthy(); // Kas harian and Bayar tempo: still a group

@@ -510,7 +510,7 @@ export const KASUS: Kasus[] = [
   k("BH1", "catatan", { catatan: "Rak atas" }),
   k("BH3", "catatan", { catatan: " Rak bawah" }),
   k("BH3", "catatan", { catatan: "" }),
-  k("BH3", "catatan", { catatan: PANJANG(201) }),
+  k("BH3", "catatan", { catatan: PANJANG(81) }),
   k("BH3", "pc", { waktu_disesuaikan: true }),
   k("BH3", "pc", { diketik_pada: W2 }),
   k("BH3", "pc", { satuan_jual_id: SJ5, satuan: "roll", isi: 25, qty: 1, qty_dasar: 25 }),
@@ -743,7 +743,7 @@ describe("each limit itself is accepted", () => {
     ["TH1", { id: id(619), kode_hash: HEX("9"), kedaluwarsa_pada: "2027-01-05T17:00:00.000Z", nama_penghitung: P(40) }],
     ["KP1", { id: id(620), alasan: P(200), membalik_keputusan_id: null }],
     // [rev 3.21] (decision 291) a PC row's note of exactly 200 characters, and none
-    ["BH3", { id: id(623), no_baris: 2, catatan: P(200) }],
+    ["BH3", { id: id(623), no_baris: 2, catatan: P(80) }],
     ["BH3", { id: id(624), no_baris: 3, catatan: null }],
   ];
   it.each(batas.map(([n, ubah, update]) => [`${n} ${update ? "UPDATE" : "INSERT"} ${Object.keys(ubah).join(",")}`, n, ubah, update] as const))(

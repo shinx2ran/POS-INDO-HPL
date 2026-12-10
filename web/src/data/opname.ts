@@ -118,7 +118,54 @@ export interface TautanOpnameBaris {
   /** the `_cek_tautan` conditions on the row, at the server's now (VTautanHitung.berlaku) */
   berlaku: boolean;
   dikirimDariPonselLain: boolean;
+  /** [rev 3.21] (decision 291) a count typed on the PC (kirim_hitung_pc): `namaPenghitung` is the user's name; no code, no phone */
+  diketikDiPc: boolean;
 }
+
+// ---- counting on the PC (4.9 kirim_hitung_pc, decision 291; the read HitungPc) ----
+
+/** One item of the PC count sheet: what the phone list gives, never a stock, price or cost. */
+export interface BarangHitungPc {
+  id: string;
+  kode: string;
+  nama: string;
+  kategori: string | null;
+  merek: string | null;
+  satuanDasar: string;
+  qtyPecahanBoleh: boolean;
+  /** the item's old Toqoo names (search only) */
+  namaToqoo: string[];
+}
+
+/** One row of a PC call, in base units (`qtyDasar` is the database's text, up to 3 decimals). */
+export interface BarisKirimanPc {
+  noBaris: number;
+  barangId: string;
+  area: string;
+  qtyDasar: string;
+  catatan: string | null;
+}
+
+/** One PC call of the caller's own (an internal count link: sent once, whole). */
+export interface KirimanPc {
+  id: string;
+  stokOpnameId: string;
+  area: string[];
+  dipakaiPada: string | null;
+  /** the owner withdrew it: its rows no longer count */
+  ditarikPada: string | null;
+  baris: BarisKirimanPc[];
+}
+
+/** HitungPc: the store's counts that have not ended (the database gives the newest one), the items, and the caller's own PC calls. */
+export interface DataHitungPc {
+  opname: OpnameRingkas[];
+  barang: BarangHitungPc[];
+  kiriman: KirimanPc[];
+}
+
+/** The rows kirim_hitung_pc takes, 1..1,500 (`BATAS_BARIS_KIRIM` of the phone page is the same number). */
+export const BATAS_BARIS_PC = 1500;
 
 // ---- the signed-in function buatTautanHitung (7.6) ----
 
@@ -245,7 +292,24 @@ export const petaOpname = {
     tautanHitungId: u(r.tautanHitungId), namaPenghitung: String(r.namaPenghitung ?? ""), area: daftarTeks(r.area), hitungUlang: r.hitungUlang === true,
     ikatPonsel: r.ikatPonsel === true, dibuatPada: String(r.dibuatPada ?? ""), dibukaPada: s(r.dibukaPada), dipakaiPada: s(r.dipakaiPada),
     ditarikPada: s(r.ditarikPada), kedaluwarsaPada: String(r.kedaluwarsaPada ?? ""), jumlahBaris: n(r.jumlahBaris), berlaku: r.berlaku === true,
-    dikirimDariPonselLain: r.dikirimDariPonselLain === true,
+    dikirimDariPonselLain: r.dikirimDariPonselLain === true, diketikDiPc: r.diketikDiPc === true,
+  }),
+  /** HitungPc `vStokOpnames`: the same shape as DaftarOpname with what the PC read does not give left empty. */
+  opnamePc: (r: R): OpnameRingkas => ({
+    stokOpnameId: u(r.stokOpnameId), jenis: r.jenis === "awal" ? "awal" : "stok", lengkap: r.lengkap === true, area: daftarTeks(r.area),
+    judul: String(r.judul ?? ""), catatan: null, tanggal: String(r.tanggal ?? ""), dimulaiPada: "", dimulaiOleh: "",
+    status: r.status === "ditutup" ? "ditutup" : "dibuka", selesaiPada: null, jumlahTautan: 0, jumlahBaris: 0,
+  }),
+  barangPc: (r: R): BarangHitungPc => ({
+    id: u(r.id), kode: String(r.kode ?? ""), nama: String(r.nama ?? ""), kategori: s(r.kategori), merek: s(r.merek), satuanDasar: String(r.satuanDasar ?? ""),
+    qtyPecahanBoleh: r.qtyPecahanBoleh === true,
+    namaToqoo: (Array.isArray(r.barangToqoos_on_barang) ? (r.barangToqoos_on_barang as R[]) : []).map((x) => String(x.namaToqoo ?? "")).filter(Boolean),
+  }),
+  kirimanPc: (r: R): KirimanPc => ({
+    id: u(r.id), stokOpnameId: u(r.stokOpnameId), area: daftarTeks(r.area), dipakaiPada: s(r.dipakaiPada), ditarikPada: s(r.ditarikPada),
+    baris: (Array.isArray(r.barisHitungs_on_tautanHitung) ? (r.barisHitungs_on_tautanHitung as R[]) : []).map((x) => ({
+      noBaris: n(x.noBaris), barangId: u(x.barangId), area: String(x.area ?? ""), qtyDasar: String(x.qtyDasar ?? "0"), catatan: s(x.catatan),
+    })),
   }),
 };
 

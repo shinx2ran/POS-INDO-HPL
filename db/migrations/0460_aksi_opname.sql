@@ -426,13 +426,21 @@ END $$;
 -- areas, or twice in one area of one call, add up. Nothing changes stock before setujui_opname.
 -- 1. _cek_pemanggil (J). 2. Readers: baris 1..1,500 as kirim_hitung (BARIS_HITUNG_TERLALU_BANYAK above; an empty list
 --    or a wrong JSON type MUATAN_TIDAK_VALID {kolom}); qty "^[0-9]{1,11}(\.[0-9]{1,3})?$" text, "0" allowed, in the
---    item's base unit; area 1..200 after trimming; catatan optional, trimmed, up to 200 characters (blank = none).
+--    item's base unit; area 1..200 after trimming; catatan optional, trimmed, up to 80 characters (blank = none;
+--    [rev 3.21 review] 80, so 1,500 rows with full notes fit the 384 KiB envelope cap this action shares with kirim_hitung).
 -- 3. Store lock. 4. The count is of this store (OPNAME_TIDAK_DITEMUKAN) and 'dibuka' (OPNAME_TIDAK_TERBUKA
---    {stok_opname_id, status}), as buat_tautan_hitung step 4.
+--    {stok_opname_id, status}), as buat_tautan_hitung step 4. [rev 3.21 review] At most 100 PC calls per count, withdrawn
+--    ones included (TAUTAN_TERLALU_BANYAK {stok_opname_id, batas: 100}, the code of the 30-link cap), so the owner's links
+--    list (TautanOpname, 200 newest) always holds every PC call and every link.
 -- 5. Row checks over every row, kirim_hitung's step 3 in its order and with its rincian: BARANG_TOKO_LAIN (no item of
 --    this store; active or not), SATUAN_TIDAK_VALID (the item has no selling unit named as its satuan_dasar, whose isi
 --    is 1 by 2.3.9), BARIS_HITUNG_AREA_LAIN (not one of the count's areas), QTY_HARUS_BULAT, QTY_PECAHAN_TIDAK_VALID,
 --    QTY_TIDAK_VALID. Nothing is written before they pass.
+-- 5b. [rev 3.21 review] A non-owner replaces only their own count of an area: for each area of the call in the count's
+--    order, when its effective rows (_baris_hitung_berlaku) come from a link that is not the caller's own PC call
+--    (another user's PC call, a used phone link or a recount link), a caller who is not pemilik is refused
+--    TAUTAN_AREA_BENTROK {area, nama_penghitung} (that link's name), as buat_tautan_hitung step 5 answers. The owner may
+--    replace anyone's; an area counted by someone else is free again once the owner withdraws that count.
 -- 6. The link, then its rows, then the link used (the order kirim_hitung writes in).
 -- [Builder decision] The link's fields: area = the rows' areas in the count's order; nama_penghitung = the user's name
 -- (first 40 characters); kode_hash = sha256('pc:' || id) in hex (no code exists; CariTautan can never match it, and a
@@ -446,9 +454,9 @@ DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_pid uuid := (ctx ->> 'permintaan_id')::uuid;
   v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz; v_uid text := ctx ->> 'uid';
   v_opname uuid; v_n int; v_o jsonb; v_l text; v_galat jsonb; v_jumlah int; v_status text; v_op stok_opname;
-  v_area jsonb; v_nama text; v_id uuid := gen_random_uuid();
+  v_area jsonb; v_nama text; v_id uuid := gen_random_uuid(); v_peran text; v_lain record;
 BEGIN
-  PERFORM _cek_pemanggil(ctx);                                                             -- 1
+  v_peran := _cek_pemanggil(ctx);                                                          -- 1
   PERFORM _m_versi(m, 1);                                                                  -- 2
   v_opname := _m_uuid(m, 'stok_opname_id', true, 'stok_opname_id');
   IF _m_jenis(m, 'baris') IS DISTINCT FROM 'array' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'baris')); END IF;
@@ -464,7 +472,7 @@ BEGIN
       PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', v_l || '.qty'));
     END IF;
     PERFORM _m_teks(v_o, 'area', true, v_l || '.area', 200);
-    PERFORM _m_teks(v_o, 'catatan', false, v_l || '.catatan', 200);
+    PERFORM _m_teks(v_o, 'catatan', false, v_l || '.catatan', 80);
   END LOOP;
   PERFORM _kunci_toko(v_toko);                                                             -- 3
   SELECT * INTO v_op FROM stok_opname WHERE id = v_opname AND toko_id = v_toko;             -- 4
@@ -472,6 +480,9 @@ BEGIN
   v_status := _status_opname(v_opname);
   IF v_status <> 'dibuka' THEN
     PERFORM _tolak('OPNAME_TIDAK_TERBUKA', jsonb_build_object('stok_opname_id', v_opname, 'status', v_status));
+  END IF;
+  IF (SELECT count(*) FROM tautan_hitung t WHERE t.stok_opname_id = v_opname AND t.penghitung_uid IS NOT NULL) >= 100 THEN
+    PERFORM _tolak('TAUTAN_TERLALU_BANYAK', jsonb_build_object('stok_opname_id', v_opname, 'batas', 100));
   END IF;
   -- 5. row checks over every row, nothing written before they pass
   SELECT jsonb_agg(jsonb_build_object('indeks', g.i, 'kode', g.kode, 'barang_id', g.barang_id) ORDER BY g.i) INTO v_galat
@@ -495,6 +506,18 @@ BEGIN
            ORDER BY x.i, c.urut) g;
   IF v_galat IS NOT NULL THEN
     PERFORM _tolak(v_galat -> 0 ->> 'kode', jsonb_build_object('indeks', (v_galat -> 0 ->> 'indeks')::int, 'baris', v_galat));
+  END IF;
+  IF v_peran <> 'pemilik' THEN                                                             -- 5b
+    SELECT a.area, t.nama_penghitung INTO v_lain
+      FROM jsonb_array_elements_text(v_op.area) WITH ORDINALITY a(area, urut)
+      JOIN (SELECT DISTINCT b.area, b.tautan_hitung_id FROM _baris_hitung_berlaku(v_opname) b) e ON e.area = a.area
+      JOIN tautan_hitung t ON t.id = e.tautan_hitung_id
+     WHERE t.penghitung_uid IS DISTINCT FROM v_uid
+       AND EXISTS (SELECT 1 FROM jsonb_array_elements(m -> 'baris') x WHERE btrim(x ->> 'area') = a.area)
+     ORDER BY a.urut LIMIT 1;
+    IF FOUND THEN
+      PERFORM _tolak('TAUTAN_AREA_BENTROK', jsonb_build_object('area', v_lain.area, 'nama_penghitung', v_lain.nama_penghitung));
+    END IF;
   END IF;
   -- 6. the link, its rows, the link used
   SELECT jsonb_agg(a.area ORDER BY a.n) INTO v_area

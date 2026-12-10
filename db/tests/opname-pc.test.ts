@@ -2,19 +2,17 @@
 // the store (kasir, kasir_senior, pemilik) types counts for a running count; only the owner closes and approves; stock
 // changes only at setujui_opname. Covered: who may count (roles, other store, deactivated member or user), the count's
 // state (closed, cancelled, approved), the row checks of kirim_hitung (item of the store, base unit, area, the quantity
-// rule), replay, the existing rule for an item counted twice (per area the most recently used link wins, recount links
-// first; rows add up across areas and within one call), two users racing on one area, the owner's review, the 30-link
-// cap, direct writes refused, and a twin count: the same numbers through PC calls on the CV and through phone links on
-// TOKO2 approve to the same hasil_opname, movements and layers. Every name and figure here is invented.
-//
-// The action's dispatch line lives in 0300_amplop.sql (_jalankan_badan), which this change does not edit: until it is
-// there the action answers AKSI_BELUM_TERSEDIA after the caller check, and the tests that need the body are skipped
-// with that reason (the first describe checks the not-yet-registered state instead).
+// rule), replay, the rule for an item counted twice (per area the most recently used link wins, recount links first;
+// rows add up across areas and within one call), [rev 3.21 review] a non-owner replaces only their own count of an
+// area (TAUTAN_AREA_BENTROK otherwise; the owner may replace anyone's and withdraw a call), two users racing on one
+// area, the owner's review, the 30-link cap and the cap of 100 PC calls, the envelope with 1,500 full rows, direct writes
+// refused, and a twin count: the same numbers through PC calls on the CV and through phone links on TOKO2 approve to
+// the same hasil_opname, movements and layers. Every name and figure here is invented.
 import { createHash } from "node:crypto";
 import { setTimeout as tidur } from "node:timers/promises";
 import type pg from "pg";
-import { type TestContext, afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MUATAN } from "../../packages/kontrak/src/index.ts";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CATATAN_HITUNG_PC_MAKS, MUATAN } from "../../packages/kontrak/src/index.ts";
 import { type DbUji, PERAN_PENULIS_UJI, galatDari } from "./hitung-bantu.ts";
 import { CV, type Jawaban, KASIR, KONSULTAN, LUAR, PEMILIK, SENIOR, TOKO2, aksi, aksiOk, isiUji, kunciBaru } from "./isi-uji.ts";
 import { isiStok } from "./jual-bantu.ts";
@@ -24,10 +22,6 @@ import { WIB, batalkan, buatTautan, buatTautanOk, jejakOpname, kirimOk, mulaiOk,
 
 let db: DbUji;
 let k: pg.Client;
-/** true once 0300_amplop.sql's _jalankan_badan sends kirim_hitung_pc to its body */
-let terdaftar = false;
-const BELUM = "0300_amplop.sql: _jalankan_badan has no WHEN 'kirim_hitung_pc' yet (the action answers AKSI_BELUM_TERSEDIA)";
-const perlu = (c: TestContext) => c.skip(!terdaftar, BELUM);
 
 const D1 = "2027-01-05", D2 = "2027-01-06";
 type Brg = { id: string; sj: string };
@@ -57,8 +51,6 @@ const stokSemua = async () => {
 beforeAll(async () => {
   db = await isiUji("opnamepc");
   k = db.klien;
-  terdaftar = (await k.query("SELECT strpos(prosrc, '_aksi_kirim_hitung_pc') > 0 AS ada FROM pg_proc WHERE oid = '_jalankan_badan(jsonb,jsonb)'::regprocedure"))
-    .rows[0].ada;
   for (const [toko, peta] of [[CV, B], [TOKO2, T2]] as const) {
     peta.X = await barangBaru(k, toko, { harga: 20000 });
     peta.M = await barangBaru(k, toko, { satuan: "meter", pecahan: true, harga: 9000 });
@@ -77,30 +69,17 @@ afterAll(async () => {
   await db?.tutup();
 });
 
-describe("before 0300_amplop.sql registers the action", () => {
-  it("the matrix knows kirim_hitung_pc (J, jalur D); the caller check answers, then AKSI_BELUM_TERSEDIA", async (c) => {
-    c.skip(terdaftar, "registered: the describes below run the body");
-    expect((await k.query("SELECT _peran_boleh('kirim_hitung_pc') AS p, _jalur_boleh('kirim_hitung_pc') AS j")).rows[0])
-      .toEqual({ p: ["kasir", "kasir_senior", "pemilik"], j: ["A", "B", "C", "T"] });
-    const m = { versi: 1, stok_opname_id: kunciBaru(), baris: [{ barang_id: B.X.id, qty: "1", area: "Gudang" }] };
-    expect((await aksi(k, KASIR, CV, "kirim_hitung_pc", m)).kode).toBe("AKSI_BELUM_TERSEDIA");
-    expect((await aksi(k, LUAR, CV, "kirim_hitung_pc", m)).kode).toBe("BUKAN_ANGGOTA");
-    expect((await aksi(k, KONSULTAN, CV, "kirim_hitung_pc", m)).kode).toBe("PERAN_TIDAK_BOLEH");
-  });
-});
-
-describe("count A on the CV (partial; Gudang, Toko, Kantor): who counts, what is checked, which rows count", () => {
+describe("count A on the CV (partial; Gudang, Toko, Kantor, Rak): who counts, what is checked, which rows count", () => {
   let op = "";
   let awal: string[] = [];
   let jejakAwal: Record<string, number> = {};
   beforeAll(async () => {
     awal = await stokSemua();
-    op = await mulaiOk(k, CV, { area: ["Gudang", "Toko", "Kantor"], judul: "Opname PC uji" }, { waktu: WIB("07:30", D1) });
+    op = await mulaiOk(k, CV, { area: ["Gudang", "Toko", "Kantor", "Rak"], judul: "Opname PC uji" }, { waktu: WIB("07:30", D1) });
     jejakAwal = await jejakOpname(k);
   });
 
-  it("a kasir, a kasir_senior and the owner record; each call is one link of its counter; the answer holds no stock", async (c) => {
-    perlu(c);
+  it("a kasir, a kasir_senior and the owner record; each call is one link of its counter; the answer holds no stock", async () => {
     const j = await pcOk(KASIR, op, [r(B.X, "2", "Gudang", "  rak atas  ")], "08:00");
     expect(Object.keys(j.data).sort()).toEqual(["area", "diterima_pada", "jumlah_baris", "stok_opname_id", "tautan_hitung_id"]);
     expect(j.data).toMatchObject({ stok_opname_id: op, area: ["Gudang"], jumlah_baris: 1, diterima_pada: WIB("08:00") });
@@ -136,8 +115,7 @@ describe("count A on the CV (partial; Gudang, Toko, Kantor): who counts, what is
     expect([j2.mutasi_stok, j2.lapisan_stok, j2.hasil_opname]).toEqual([jejakAwal.mutasi_stok, jejakAwal.lapisan_stok, jejakAwal.hasil_opname]);
   });
 
-  it("refused: a konsultan PERAN_TIDAK_BOLEH; a stranger, a CV cashier on TOKO2 and a switched-off member BUKAN_ANGGOTA; a switched-off user PENGGUNA_TIDAK_DIKENAL; nothing written", async (c) => {
-    perlu(c);
+  it("refused: a konsultan PERAN_TIDAK_BOLEH; a stranger, a CV cashier on TOKO2 and a switched-off member BUKAN_ANGGOTA; a switched-off user PENGGUNA_TIDAK_DIKENAL; nothing written", async () => {
     const a = await jejakOpname(k);
     const baris = [r(B.X, "1", "Gudang")];
     expect((await pc(KONSULTAN, op, baris, "08:05")).kode).toBe("PERAN_TIDAK_BOLEH");
@@ -153,8 +131,7 @@ describe("count A on the CV (partial; Gudang, Toko, Kantor): who counts, what is
     expect([b.tautan_hitung, b.baris_hitung]).toEqual([a.tautan_hitung, a.baris_hitung]);
   });
 
-  it("the two stores apart: another store's count is OPNAME_TIDAK_DITEMUKAN, another store's item BARANG_TOKO_LAIN", async (c) => {
-    perlu(c);
+  it("the two stores apart: another store's count is OPNAME_TIDAK_DITEMUKAN, another store's item BARANG_TOKO_LAIN", async () => {
     const op2 = await mulaiOk(k, TOKO2, { area: ["Rak"], judul: "Opname PC toko dua" }, { waktu: WIB("08:08", D1) });
     const a = await jejakOpname(k);
     expect(await pc(PEMILIK, op2, [r(B.X, "1", "Rak")], "08:09"))
@@ -167,8 +144,7 @@ describe("count A on the CV (partial; Gudang, Toko, Kantor): who counts, what is
     expect((await batalkan(k, TOKO2, op2, { waktu: WIB("08:09", D1) })).ok).toBe(true);
   });
 
-  it("the row checks of kirim_hitung, every bad row listed in order; nothing written; 12.5 m of a meter item accepted", async (c) => {
-    perlu(c);
+  it("the row checks of kirim_hitung, every bad row listed in order; nothing written; 12.5 m of a meter item accepted", async () => {
     const a = await jejakOpname(k);
     const j = await pc(KASIR, op, [r(B.M, "12.5", "Gudang"), r(T2.X, "1", "Gudang"), r(B.N, "1", "Gudang"), r(B.X, "1", "Gudang belakang"),
       r(B.X, "0.5", "Gudang"), r(B.M, "12.25", "Gudang"), r(B.X, "2", " Gudang ")], "08:10");
@@ -189,7 +165,7 @@ describe("count A on the CV (partial; Gudang, Toko, Kantor): who counts, what is
     ["a negative qty", { versi: 1, stok_opname_id: "OP", baris: [{ barang_id: "BRG", qty: "-1", area: "Gudang" }] }, "MUATAN_TIDAK_VALID", { kolom: "baris[1].qty" }],
     ["four decimals", { versi: 1, stok_opname_id: "OP", baris: [{ barang_id: "BRG", qty: "1.0000", area: "Gudang" }] }, "MUATAN_TIDAK_VALID", { kolom: "baris[1].qty" }],
     ["a blank area", { versi: 1, stok_opname_id: "OP", baris: [{ barang_id: "BRG", qty: "1", area: " " }] }, "MUATAN_TIDAK_VALID", { kolom: "baris[1].area" }],
-    ["a catatan of 201 characters", { versi: 1, stok_opname_id: "OP", baris: [{ barang_id: "BRG", qty: "1", area: "Gudang", catatan: "c".repeat(201) }] },
+    ["a catatan of 81 characters", { versi: 1, stok_opname_id: "OP", baris: [{ barang_id: "BRG", qty: "1", area: "Gudang", catatan: "c".repeat(81) }] },
       "MUATAN_TIDAK_VALID", { kolom: "baris[1].catatan" }],
     ["a numeric catatan", { versi: 1, stok_opname_id: "OP", baris: [{ barang_id: "BRG", qty: "1", area: "Gudang", catatan: 5 }] },
       "MUATAN_TIDAK_VALID", { kolom: "baris[1].catatan" }],
@@ -198,8 +174,7 @@ describe("count A on the CV (partial; Gudang, Toko, Kantor): who counts, what is
     ["1,501 rows", { versi: 1, stok_opname_id: "OP", baris: Array.from({ length: 1501 }, () => ({ barang_id: "BRG", qty: "1", area: "Gudang" })) },
       "BARIS_HITUNG_TERLALU_BANYAK", { jumlah: 1501, batas: 1500 }],
     ["versi 2", { versi: 2, stok_opname_id: "OP", baris: [{ barang_id: "BRG", qty: "1", area: "Gudang" }] }, "VERSI_MUATAN_TIDAK_DIDUKUNG", undefined],
-  ] as const)("readers: %s is %s; zod refuses it too", async ([_n, m0, kode, rincian], c) => {
-    perlu(c);
+  ] as const)("readers: %s is %s; zod refuses it too", async ([_n, m0, kode, rincian]) => {
     const m = JSON.parse(JSON.stringify(m0).replaceAll('"OP"', `"${op}"`).replaceAll('"BRG"', `"${B.X.id}"`));
     const j = await aksi(k, KASIR, CV, "kirim_hitung_pc", m, { waktu: WIB("08:11", D1) });
     expect(j.kode).toBe(kode);
@@ -207,8 +182,7 @@ describe("count A on the CV (partial; Gudang, Toko, Kantor): who counts, what is
     expect(MUATAN.kirim_hitung_pc!.safeParse(m).success).toBe(false);
   });
 
-  it("replay: the same key and payload answer ulangan with the stored answer, written once; another payload is KUNCI_SUDAH_DIPAKAI", async (c) => {
-    perlu(c);
+  it("replay: the same key and payload answer ulangan with the stored answer, written once; another payload is KUNCI_SUDAH_DIPAKAI", async () => {
     const kunci = kunciBaru();
     const a = await jejakOpname(k);
     const j1 = await pcOk(KASIR, op, [r(B.X, "3", "Gudang")], "08:12", { kunci });
@@ -220,8 +194,7 @@ describe("count A on the CV (partial; Gudang, Toko, Kantor): who counts, what is
     expect(await berlaku(op)).toContainEqual({ area: "Gudang", barang_id: B.X.id, qty: "3.000", nama: "Kasir Uji" });
   });
 
-  it("an item counted twice follows 4.9: a later call for an area replaces that area's rows, whoever sent them; rows add up within a call and across areas", async (c) => {
-    perlu(c);
+  it("an item counted twice follows 4.9: a counter's later call for an area replaces their own rows there; rows add up within a call and across areas", async () => {
     await pcOk(KASIR, op, [r(B.X, "1", "Gudang"), r(B.X, "1", "Gudang"), r(B.M, "2.5", "Gudang")], "08:20");
     await pcOk(SENIOR, op, [r(B.X, "1", "Toko")], "08:21"); // replaces the senior's Toko call of 08:01 (Y 5)
     expect(await berlaku(op)).toEqual([
@@ -235,30 +208,44 @@ describe("count A on the CV (partial; Gudang, Toko, Kantor): who counts, what is
     expect([x.qty_hitung, x.area, x.penghitung, x.waktu_acuan]).toEqual(["3.000", "Gudang, Toko", "Kasir Uji, Senior Uji", new Date(WIB("08:21"))]);
     expect(v.find((y) => y.barang_id === B.M.id)).toMatchObject({ qty_hitung: "4.000", penghitung: "Kasir Uji, Pemilik Uji" });
     expect(v.find((y) => y.barang_id === B.Y.id)).toMatchObject({ qty_hitung: "0.000", area: "Kantor" });
-    expect(v[0].status_area).toEqual([{ area: "Gudang", status: "dihitung" }, { area: "Toko", status: "dihitung" }, { area: "Kantor", status: "dihitung" }]);
+    expect(v[0].status_area).toEqual([{ area: "Gudang", status: "dihitung" }, { area: "Toko", status: "dihitung" }, { area: "Kantor", status: "dihitung" }, { area: "Rak", status: "belum" }]);
     // the links list marks the PC calls
     const t = await bacaView(k, "VTautanHitung", "stok_opname_id = $1", [op]);
     expect(t.every((y) => y.diketik_di_pc === true && y.berlaku === false && y.dikirim_dari_ponsel_lain === false)).toBe(true);
   });
 
-  it("two users racing on one area: both answer ok; the later request time counts, whatever the commit order", async (c) => {
-    perlu(c);
+  it("[rev 3.21 review] a non-owner never replaces another's count of an area: TAUTAN_AREA_BENTROK, nothing written; the owner replaces anyone's", async () => {
+    const a = await jejakOpname(k);
+    const bentrok = (area: string, nama: string) => ({ ok: false, kode: "TAUTAN_AREA_BENTROK", rincian: { area, nama_penghitung: nama } });
+    expect(await pc(KASIR, op, [r(B.X, "9", "Toko")], "08:22")).toMatchObject(bentrok("Toko", "Senior Uji"));
+    expect(await pc(SENIOR, op, [r(B.X, "9", "Gudang")], "08:22")).toMatchObject(bentrok("Gudang", "Kasir Uji"));
+    // one own area and one of another counter: the whole call is refused, at the first area in the count's order
+    expect(await pc(KASIR, op, [r(B.X, "9", "Kantor"), r(B.X, "9", "Gudang")], "08:22")).toMatchObject(bentrok("Kantor", "Pemilik Uji"));
+    expect(await jejakOpname(k)).toMatchObject({ tautan_hitung: a.tautan_hitung, baris_hitung: a.baris_hitung });
+    // the review's reproduction: the owner holds X 5, Y 5, M 5 in Toko; a kasir's single row M 0 must not wipe X and Y
+    await pcOk(PEMILIK, op, [r(B.X, "5", "Toko"), r(B.Y, "5", "Toko"), r(B.M, "5", "Toko")], "08:23");
+    expect(await pc(KASIR, op, [r(B.M, "0", "Toko")], "08:24")).toMatchObject(bentrok("Toko", "Pemilik Uji"));
+    expect(await pc(SENIOR, op, [r(B.M, "0", "Toko")], "08:24")).toMatchObject(bentrok("Toko", "Pemilik Uji"));
+    expect((await berlaku(op)).filter((x) => x.area === "Toko").map((x) => [x.barang_id, x.qty, x.nama])).toEqual([
+      [B.X.id, "5.000", "Pemilik Uji"], [B.Y.id, "5.000", "Pemilik Uji"], [B.M.id, "5.000", "Pemilik Uji"]]);
+  });
+
+  let rakKasir = "";
+  it("two users racing on one free area: the first to take the store lock counts, the other is TAUTAN_AREA_BENTROK, whatever their request times", async () => {
     const [k1, k2] = [await db.bukaLagi(), await db.bukaLagi()];
     await k1.query("BEGIN");
-    const j1 = await pc(KASIR, op, [r(B.M, "7", "Kantor")], "08:30:05", { klien: k1 }); // holds the store lock until COMMIT
-    const p2 = pc(SENIOR, op, [r(B.M, "9", "Kantor")], "08:30:00", { klien: k2 }); // waits for it
+    const j1 = await pc(KASIR, op, [r(B.M, "7", "Rak")], "08:30:05", { klien: k1 }); // holds the store lock until COMMIT
+    const p2 = pc(SENIOR, op, [r(B.M, "9", "Rak")], "08:30:00", { klien: k2 }); // waits for it
     await tidur(300);
     await k1.query("COMMIT");
     const j2 = await p2;
-    expect([j1.ok, j2.ok]).toEqual([true, true]);
-    const ada = (await k.query("SELECT tautan_hitung_id FROM baris_hitung WHERE tautan_hitung_id = ANY ($1)",
-      [[j1.data.tautan_hitung_id, j2.data.tautan_hitung_id]])).rows.length;
-    expect(ada).toBe(2);
-    expect((await berlaku(op)).filter((x) => x.area === "Kantor")).toEqual([{ area: "Kantor", barang_id: B.M.id, qty: "7.000", nama: "Kasir Uji" }]);
+    expect(j1.ok).toBe(true);
+    expect(j2).toMatchObject({ ok: false, kode: "TAUTAN_AREA_BENTROK", rincian: { area: "Rak", nama_penghitung: "Kasir Uji" } });
+    rakKasir = j1.data.tautan_hitung_id;
+    expect((await berlaku(op)).filter((x) => x.area === "Rak")).toEqual([{ area: "Rak", barang_id: B.M.id, qty: "7.000", nama: "Kasir Uji" }]);
   });
 
-  it("a phone link on a PC-counted area: a regular one is TAUTAN_AREA_BENTROK; a recount link comes first; withdrawing a call (link or PC) gives the area back", async (c) => {
-    perlu(c);
+  it("a phone link on a PC-counted area: a regular one is TAUTAN_AREA_BENTROK; a recount link comes first, also over a non-owner; withdrawing gives the area back", async () => {
     const o = (jam: string) => ({ waktu: WIB(jam, D1) });
     expect(await buatTautan(k, CV, op, { area: ["Kantor"], hitung_ulang: false }, o("08:40")))
       .toMatchObject({ ok: false, kode: "TAUTAN_AREA_BENTROK", rincian: { area: "Kantor", nama_penghitung: "Pemilik Uji" } });
@@ -266,18 +253,37 @@ describe("count A on the CV (partial; Gudang, Toko, Kantor): who counts, what is
     await kirimOk(k, CV, ulang, [{ barang_id: B.M.id, satuan_jual_id: B.M.sj, qty: "8", area: "Kantor", diketik_pada: WIB("08:44", D1) }], o("08:45"));
     const kantor = async () => (await berlaku(op)).filter((x) => x.area === "Kantor").map((x) => [x.qty, x.nama]);
     expect(await kantor()).toEqual([["8.000", "Penghitung Ulang"]]);
-    const later = await pcOk(KASIR, op, [r(B.M, "6", "Kantor")], "08:50");
+    expect(await pc(KASIR, op, [r(B.M, "6", "Kantor")], "08:50"))
+      .toMatchObject({ ok: false, kode: "TAUTAN_AREA_BENTROK", rincian: { area: "Kantor", nama_penghitung: "Penghitung Ulang" } });
+    const later = await pcOk(PEMILIK, op, [r(B.M, "6", "Kantor")], "08:50");
     expect(await kantor()).toEqual([["8.000", "Penghitung Ulang"]]); // a recount link before a later regular call
     expect((await tarik(k, CV, ulang, o("08:55"))).ok).toBe(true);
-    expect(await kantor()).toEqual([["6.000", "Kasir Uji"]]);
-    expect((await tarik(k, CV, later.data.tautan_hitung_id, o("08:56"))).ok).toBe(true); // the owner rejects a PC call
-    expect(await kantor()).toEqual([["7.000", "Kasir Uji"]]); // the race winner of 08:30:05 again
+    expect(await kantor()).toEqual([["6.000", "Pemilik Uji"]]);
+    expect((await tarik(k, CV, later.data.tautan_hitung_id, o("08:56"))).ok).toBe(true); // the owner withdraws a PC call
+    expect(await kantor()).toEqual([["1.500", "Pemilik Uji"], ["0.000", "Pemilik Uji"]]); // the owner's call of 08:02 again
     const t = await bacaView(k, "VTautanHitung", "tautan_hitung_id = $1", [ulang]);
     expect(t[0]).toMatchObject({ diketik_di_pc: false });
   });
 
-  it("PC calls are not among the 30 links of a count (buat_tautan_hitung step 7)", async (c) => {
-    perlu(c);
+  it("the owner withdraws another counter's PC call with tarik_tautan_hitung: the area is free for a phone link, then for another counter", async () => {
+    const o = (jam: string) => ({ waktu: WIB(jam, D1) });
+    expect(await buatTautan(k, CV, op, { area: ["Rak"], hitung_ulang: false }, o("08:56")))
+      .toMatchObject({ ok: false, kode: "TAUTAN_AREA_BENTROK", rincian: { area: "Rak", nama_penghitung: "Kasir Uji" } });
+    expect(await tarik(k, CV, rakKasir, o("08:56"))).toMatchObject({ ok: true, data: { tautan_hitung: { id: rakKasir } } });
+    expect((await tarik(k, CV, rakKasir, o("08:56"))).kode).toBe("TAUTAN_SUDAH_DITARIK");
+    expect((await berlaku(op)).filter((x) => x.area === "Rak")).toEqual([]);
+    expect((await bacaView(k, "VTautanHitung", "tautan_hitung_id = $1", [rakKasir]))[0]).toMatchObject({ diketik_di_pc: true, ditarik_pada: new Date(WIB("08:56")) });
+    // free for a phone link (made, then withdrawn unused) ...
+    const telepon = await buatTautanOk(k, CV, op, { area: ["Rak"], hitung_ulang: false, nama_penghitung: "Penghitung Rak" }, o("08:56"));
+    expect((await tarik(k, CV, telepon, o("08:56"))).ok).toBe(true);
+    // ... and for another counter, whose count then holds the area against the first one
+    await pcOk(SENIOR, op, [r(B.M, "9", "Rak")], "08:57");
+    expect((await berlaku(op)).filter((x) => x.area === "Rak")).toEqual([{ area: "Rak", barang_id: B.M.id, qty: "9.000", nama: "Senior Uji" }]);
+    expect(await pc(KASIR, op, [r(B.M, "7", "Rak")], "08:57"))
+      .toMatchObject({ ok: false, kode: "TAUTAN_AREA_BENTROK", rincian: { area: "Rak", nama_penghitung: "Senior Uji" } });
+  });
+
+  it("PC calls are not among the 30 links of a count (buat_tautan_hitung step 7)", async () => {
     const o = { waktu: WIB("08:57", D1) };
     const lain = Number((await k.query("SELECT count(*) FILTER (WHERE penghitung_uid IS NULL) AS n FROM tautan_hitung WHERE stok_opname_id = $1", [op])).rows[0].n);
     for (let i = lain; i < 30; i++) await buatTautanOk(k, CV, op, { area: ["Toko"], hitung_ulang: true, nama_penghitung: `Ulang ${i}` }, o);
@@ -286,8 +292,7 @@ describe("count A on the CV (partial; Gudang, Toko, Kantor): who counts, what is
     expect(n).toBeGreaterThan(30);
   });
 
-  it("a direct write is refused: the writer's INSERT into baris_hitung or tautan_hitung, and in a routine an UPDATE of penghitung_uid or catatan", async (c) => {
-    perlu(c);
+  it("a direct write is refused: the writer's INSERT into baris_hitung or tautan_hitung, and in a routine an UPDATE of penghitung_uid or catatan", async () => {
     const penulis = await db.bukaSebagai(PERAN_PENULIS_UJI);
     const b = (await k.query("SELECT b.id, b.tautan_hitung_id FROM baris_hitung b JOIN tautan_hitung t ON t.id = b.tautan_hitung_id WHERE t.penghitung_uid IS NOT NULL LIMIT 1")).rows[0];
     expect(await galatDari(penulis, "INSERT INTO baris_hitung SELECT (jsonb_populate_record(b, jsonb_build_object('id', gen_random_uuid(), 'no_baris', 99))).* FROM baris_hitung b WHERE b.id = $1", [b.id]))
@@ -312,8 +317,7 @@ describe("count A on the CV (partial; Gudang, Toko, Kantor): who counts, what is
     expect(await dalamRutin("UPDATE baris_hitung SET catatan = 'lain' WHERE id = $1", [b.id])).toBe("PT422:HANYA_TAMBAH: baris_hitung");
   });
 
-  it("the count's state: closed OPNAME_TIDAK_TERBUKA {status: 'ditutup'}; reopened, counting works again; cancelled {status: 'dibatalkan'}; stock never moved", async (c) => {
-    perlu(c);
+  it("the count's state: closed OPNAME_TIDAK_TERBUKA {status: 'ditutup'}; reopened, counting works again; cancelled {status: 'dibatalkan'}; stock never moved", async () => {
     expect((await tutup(k, CV, op, { waktu: WIB("09:00", D1) })).ok).toBe(true);
     expect(await pc(KASIR, op, [r(B.X, "1", "Gudang")], "09:01"))
       .toMatchObject({ ok: false, kode: "OPNAME_TIDAK_TERBUKA", rincian: { stok_opname_id: op, status: "ditutup" } });
@@ -347,8 +351,7 @@ describe("twin counts: PC calls on the CV and phone links on TOKO2 with the same
     return hasil;
   };
 
-  it("the same counts, sent at the same times, give the same hasil_opname, movements, layers and answer", async (c) => {
-    perlu(c);
+  it("the same counts, sent at the same times, give the same hasil_opname, movements, layers and answer", async () => {
     opCv = await mulaiOk(k, CV, { area: ["Gudang", "Toko"], judul: "Kembar PC" }, o("09:00"));
     opT2 = await mulaiOk(k, TOKO2, { area: ["Gudang", "Toko"], judul: "Kembar tautan" }, o("09:00"));
     // the CV: two counters on the PC
@@ -382,16 +385,53 @@ describe("twin counts: PC calls on the CV and phone links on TOKO2 with the same
     expect(a[0]!.l.map((x) => x.qty_sisa)).toEqual(["0.000", "4.000"]);
   });
 
-  it("an approved count takes no more: OPNAME_TIDAK_TERBUKA {status: 'disetujui'}", async (c) => {
-    perlu(c);
+  it("an approved count takes no more: OPNAME_TIDAK_TERBUKA {status: 'disetujui'}", async () => {
     expect(await pc(KASIR, opCv, [r(B.X, "1", "Gudang")], "11:05", { tgl: D2 }))
       .toMatchObject({ ok: false, kode: "OPNAME_TIDAK_TERBUKA", rincian: { status: "disetujui" } });
   });
 });
 
+describe("[rev 3.21 review] limits, on TOKO2: 100 PC calls per count; 1,500 rows with full notes fit the envelope", () => {
+  const o = (jam: string) => ({ waktu: WIB(jam, D2) });
+  it("the 101st PC call of a count is TAUTAN_TERLALU_BANYAK {stok_opname_id, batas: 100}; nothing written; phone links keep their own 30", async () => {
+    const op = await mulaiOk(k, TOKO2, { area: ["Gudang"], judul: "Batas PC" }, o("12:00"));
+    for (let i = 0; i < 100; i++) await pcOk(PEMILIK, op, [r(T2.X!, String(i), "Gudang")], "12:01", { toko: TOKO2, tgl: D2 });
+    const a = await jejakOpname(k);
+    expect(await pc(PEMILIK, op, [r(T2.X!, "1", "Gudang")], "12:02", { toko: TOKO2, tgl: D2 }))
+      .toMatchObject({ ok: false, kode: "TAUTAN_TERLALU_BANYAK", rincian: { stok_opname_id: op, batas: 100 } });
+    expect(await jejakOpname(k)).toMatchObject({ tautan_hitung: a.tautan_hitung, baris_hitung: a.baris_hitung });
+    expect((await buatTautan(k, TOKO2, op, { area: ["Gudang"], hitung_ulang: true }, o("12:02"))).ok).toBe(true);
+    expect((await batalkan(k, TOKO2, op, o("12:03"))).ok).toBe(true);
+  });
+
+  it(`1,500 rows with ${CATATAN_HITUNG_PC_MAKS}-character notes and the longest quantity and area are accepted; one byte over the envelope is MUATAN_TERLALU_BESAR`, async () => {
+    expect(CATATAN_HITUNG_PC_MAKS).toBe(80);
+    const area = "Gudang belakang dekat pintu samping kiri";
+    expect(area).toHaveLength(40);
+    const op = await mulaiOk(k, TOKO2, { area: [area], judul: "Batas ukuran" }, o("12:10"));
+    const baris = Array.from({ length: 1500 }, (_x, i) => r(T2.M!, "99999999999.5", area, `${String(i).padStart(4, "0")} `.padEnd(80, "c")));
+    const m = { versi: 1, stok_opname_id: op, baris };
+    expect(MUATAN.kirim_hitung_pc!.safeParse(m).success).toBe(true);
+    const ukuran = async (x: unknown) => Number((await k.query("SELECT octet_length($1::jsonb::text) AS n", [JSON.stringify(x)])).rows[0].n);
+    const n = await ukuran(m);
+    expect(n).toBeGreaterThan(262144); // more than any other action may carry ...
+    expect(n).toBeLessThanOrEqual(393216); // ... within kirim_hitung's cap
+    const kirim = (x: unknown, jam: string) => aksi(k, PEMILIK, TOKO2, "kirim_hitung_pc", x, { waktu: WIB(jam, D2) });
+    const j = await kirim(m, "12:11");
+    expect(j.ok, JSON.stringify(j.rincian)).toBe(true);
+    expect(j.data.jumlah_baris).toBe(1500);
+    // padded with an extra key to exactly the cap, then one byte more
+    const isi = (L: number) => ({ ...m, isi: "p".repeat(L) });
+    const L = 393216 - (await ukuran(isi(0)));
+    expect(await ukuran(isi(L))).toBe(393216);
+    expect((await kirim(isi(L + 1), "12:12")).kode).toBe("MUATAN_TERLALU_BESAR");
+    expect((await kirim(isi(L), "12:12")).kode).not.toBe("MUATAN_TERLALU_BESAR");
+    expect((await batalkan(k, TOKO2, op, o("12:13"))).ok).toBe(true);
+  });
+});
+
 describe("packages/kontrak", () => {
-  it("every accepted kirim_hitung_pc payload parses with MUATAN.kirim_hitung_pc", async (c) => {
-    perlu(c);
+  it("every accepted kirim_hitung_pc payload parses with MUATAN.kirim_hitung_pc", async () => {
     const m = (await k.query("SELECT muatan FROM permintaan_aksi WHERE aksi = 'kirim_hitung_pc' AND hasil = 'ok'")).rows;
     expect(m.length).toBeGreaterThan(10);
     expect(m.filter((x) => !MUATAN.kirim_hitung_pc!.safeParse(x.muatan).success)).toEqual([]);

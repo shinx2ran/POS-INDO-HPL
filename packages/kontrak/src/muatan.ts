@@ -578,11 +578,13 @@ export const MuatanKirimHitung = z.object({
 });
 
 /** [rev 3.21] (decision 291) kirim_hitung_pc (J, jalur D): counts typed on the PC by a member of the store, for one
- *  count that is 'dibuka'. qty in the item's base unit; area one of the count's areas; catatan trimmed, up to 200
+ *  count that is 'dibuka'. qty in the item's base unit; area one of the count's areas; catatan trimmed, up to 80
  *  characters (blank or null = none). 1..1,500 rows. */
+/** [rev 3.21] (decision 291) The longest note of a row counted on the PC (kirim_hitung_pc), in characters after trimming. */
+export const CATATAN_HITUNG_PC_MAKS = 80;
 export const BarisHitungPcMuatan = z.object({
   barang_id: Id, qty: QtyHitung, area: TeksIsi(200),
-  catatan: z.union([z.string().refine((s) => [...s.trim()].length <= 200), z.null()]).optional(),
+  catatan: z.union([z.string().refine((s) => [...s.trim()].length <= CATATAN_HITUNG_PC_MAKS), z.null()]).optional(),
 });
 export const MuatanKirimHitungPc = z.object({
   versi: Versi, stok_opname_id: Id, baris: z.array(BarisHitungPcMuatan).min(1).max(1500),

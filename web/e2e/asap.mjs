@@ -330,6 +330,15 @@ try {
   await gerak(`/opname/${idOpname}`);
   await page.getByText("Sudah dihitung", { exact: true }).first().waitFor();
   if ((await page.getByTestId("status-area-Toko").textContent())?.trim() !== "Belum dihitung") throw new Error("Toko should still be belum");
+  // [4.9 kirim_hitung_pc] the owner counts Gudang again on the PC (replaces the phone count of that area), then comes back to the count
+  await page.getByRole("link", { name: "Hitung di PC ini" }).click();
+  await page.getByLabel("Jumlah HPL Putih Doff 0,8mm").fill("6");
+  await page.getByRole("button", { name: "Kirim hitungan area ini" }).click();
+  await page.getByRole("dialog", { name: "Kirim hitungan area ini?" }).getByRole("button", { name: "Kirim", exact: true }).click();
+  await page.getByText("Hitungan area Gudang terkirim (1 barang). Menunggu persetujuan pemilik.").waitFor();
+  await gerak(`/opname/${idOpname}`);
+  await page.getByText("Diketik di PC", { exact: true }).waitFor();
+  ok("Hitung stok: a count typed on the PC, sent, shown to the owner as 'Diketik di PC'");
   await page.getByRole("button", { name: "Tutup penghitungan" }).click();
   await page.getByRole("dialog", { name: "Tutup penghitungan?" }).getByRole("button", { name: "Tutup penghitungan" }).click();
   await page.getByLabel("Area kosong Toko", { exact: true }).check();

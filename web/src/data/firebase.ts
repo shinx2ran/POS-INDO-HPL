@@ -36,7 +36,7 @@ import { notaDariBaca } from "./cetak.ts";
 import type { FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan, FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { peta, tanpaKosong } from "./laporan-peta.ts";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
-import { type HasilBuatTautan, type MasukanBuatTautan, petaOpname } from "./opname.ts";
+import { type DataHitungPc, type HasilBuatTautan, type MasukanBuatTautan, petaOpname } from "./opname.ts";
 import type {
   AntrianCetak,
   BarisKatalog,
@@ -532,6 +532,13 @@ export class AdapterFirebase implements Adapter {
   }
   async tautanOpname(toko: string, opname: string) {
     return ambilDaftar(await this.baca("TautanOpname", { toko, opname }), "vTautanHitungs").map(petaOpname.tautan);
+  }
+  async hitungPc(toko: string): Promise<DataHitungPc> {
+    const d = await this.baca("HitungPc", { toko });
+    return {
+      opname: ambilDaftar(d, "vStokOpnames").map(petaOpname.opnamePc), barang: ambilDaftar(d, "barangs").map(petaOpname.barangPc),
+      kiriman: ambilDaftar(d, "tautanHitungs").map(petaOpname.kirimanPc),
+    };
   }
   async riwayatStokOpname(toko: string, opname: string) {
     return ambilDaftar(await this.baca("RiwayatStokOpname", { toko, opname }), "vRiwayatStokOpnames").map(petaOpname.riwayat);

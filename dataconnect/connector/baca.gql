@@ -644,7 +644,9 @@ query TinjauOpname($toko: UUID!, $opname: UUID!)
 }
 
 # pemilik. [rev 3] The links of one count (7.6). No hash column: VTautanHitung has none. [rev 3.21] (decision 291)
-# diketikDiPc: a call of kirim_hitung_pc (counts typed on the PC; namaPenghitung is the user's name).
+# diketikDiPc: a call of kirim_hitung_pc (counts typed on the PC; namaPenghitung is the user's name). [rev 3.21 review]
+# Newest first, 200 rows: a count has at most 30 links and 100 PC calls, so every one is listed (the newest calls decide
+# each area) and the owner can withdraw any of them.
 query TautanOpname($toko: UUID!, $opname: UUID!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
@@ -652,7 +654,8 @@ query TautanOpname($toko: UUID!, $opname: UUID!)
     @redact { aktif peran pengguna { aktif } }
   wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
-  vTautanHitungs(where: { tokoId: { eq: $toko }, stokOpnameId: { eq: $opname } }, orderBy: [{ dibuatPada: ASC }], limit: 50) {
+  vTautanHitungs(where: { tokoId: { eq: $toko }, stokOpnameId: { eq: $opname } },
+      orderBy: [{ dibuatPada: DESC }, { tautanHitungId: DESC }], limit: 200) {
     tautanHitungId namaPenghitung area hitungUlang ikatPonsel dibuatPada dibukaPada dipakaiPada ditarikPada kedaluwarsaPada
     jumlahBaris berlaku dikirimDariPonselLain diketikDiPc
   }

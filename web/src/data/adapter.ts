@@ -4,7 +4,7 @@
 // Playwright smoke test and demos). Switching the route (7.5) or the backend changes only this layer.
 import type { HasilBacaBaris, Jawaban } from "@pos/kontrak";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
-import type { BarisRiwayatStok, BarisTinjau, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
+import type { BarisRiwayatStok, BarisTinjau, DataHitungPc, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
 import type {
   BarisHarian,
   BarisMargin,
@@ -196,6 +196,8 @@ export interface Adapter {
   /** [rev 3.13] (decision 280) Each review item's stock history since its base (pemilik), ascending barangId. */
   riwayatStokOpname(toko: string, opname: string): Promise<BarisRiwayatStok[]>;
   tautanOpname(toko: string, opname: string): Promise<TautanOpnameBaris[]>;
+  /** [rev 3.21] (decision 291) HitungPc (any member): the running count, the items to count (never a stock or a cost) and the caller's own PC calls. */
+  hitungPc(toko: string): Promise<DataHitungPc>;
   // Writes: one transport call, no retry (kirim.ts retries). Throws GalatTransport when the outcome is unknown.
   aksiSekali(aksi: string, toko: string, kunci: string, muatan: Record<string, unknown>): Promise<Jawaban>;
   /** The PIN function (pinPos): decides an approval request after checking the approver (7.4). */

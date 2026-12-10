@@ -37,7 +37,7 @@ import { PembelianPalsu } from "./palsu-beli.ts";
 import { HitungPalsu } from "./palsu-hitung.ts";
 import { OpnamePalsu } from "./palsu-opname.ts";
 import { rincianPenyesuaian, StokPalsu } from "./palsu-stok.ts";
-import type { BarisRiwayatStok, BarisTinjau, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
+import type { BarisRiwayatStok, BarisTinjau, DataHitungPc, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
 import type { MasukanKirimTautan } from "./hitung.ts";
 import { tanggalWib } from "./waktu.ts";
 
@@ -781,6 +781,11 @@ export class AdapterPalsu implements Adapter {
   async tautanOpname(toko: string, opname: string): Promise<TautanOpnameBaris[]> {
     this.bacaKelas(toko, "pemilik");
     return this.opname.tautanOpname(toko, opname);
+  }
+  async hitungPc(toko: string): Promise<DataHitungPc> {
+    this.jaringan();
+    this.anggota(toko);
+    return this.opname.hitungPc(toko, this.saya().uid);
   }
   async riwayatStokOpname(toko: string, opname: string): Promise<BarisRiwayatStok[]> {
     this.bacaKelas(toko, "pemilik");

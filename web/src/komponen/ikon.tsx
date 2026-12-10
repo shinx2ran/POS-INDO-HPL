@@ -75,6 +75,10 @@ export const IkonLabel: Ikon = () => (
 export const IkonOpname: Ikon = () => (
   <Svg><rect x="5" y="4.5" width="14" height="16.5" rx="2" /><rect x="9" y="2.8" width="6" height="3.4" rx="1" /><path d="M8.8 13.5l2.2 2.2 4.2-4.6" /></Svg>
 );
+/** Hitung stok: a clipboard with a pencil. */
+export const IkonHitungStok: Ikon = () => (
+  <Svg><rect x="5" y="4.5" width="14" height="16.5" rx="2" /><rect x="9" y="2.8" width="6" height="3.4" rx="1" /><path d="M8.5 17.5l.6-2.4 5.2-5.2 1.8 1.8-5.2 5.2z" /></Svg>
+);
 /** Penyesuaian stok: sliders. */
 export const IkonPenyesuaian: Ikon = () => (
   <Svg><path d="M4 8h9M17 8h3M4 16h3M11 16h9" /><circle cx="15" cy="8" r="2" /><circle cx="9" cy="16" r="2" /></Svg>

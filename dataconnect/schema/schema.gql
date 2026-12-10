@@ -873,7 +873,7 @@ type BarisHitung @table(name: "baris_hitung")
   diketikPada: Timestamp!                    # the phone's time of typing, clamped (4.9 step 7)
   waktuDisesuaikan: Boolean!                 # true when the phone's time was outside the allowed window and was clamped
   diterimaPada: Timestamp!                   # ctx.waktu
-  catatan: String                            # [rev 3.21] (decision 291) a PC row's optional note (kirim_hitung_pc), trimmed, 1..200; NULL on a phone link's rows
+  catatan: String                            # [rev 3.21] (decision 291) a PC row's optional note (kirim_hitung_pc), trimmed, 1..80; NULL on a phone link's rows
   permintaanAksiId: UUID!
   dibuatPada: Timestamp!
 }

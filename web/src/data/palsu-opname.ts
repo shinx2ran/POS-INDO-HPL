@@ -18,7 +18,7 @@ import { PESAN_KODE } from "@pos/kontrak";
 import type { BarangTautanHitung, HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import { rahasiaBaru } from "./hitung.ts";
 import type { Toko } from "./jenis.ts";
-import type { BarisRiwayatStok, BarisTinjau, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, StatusAreaBaris, TautanOpnameBaris } from "./opname.ts";
+import type { BarisRiwayatStok, BarisTinjau, DataHitungPc, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, StatusAreaBaris, TautanOpnameBaris } from "./opname.ts";
 import { amplopHitung, salahBarisHitung, type TautanDinamis } from "./palsu-hitung.ts";
 import { type BarangPalsu, type Ctx, type M, milli, type MutasiStokPalsu, tambahHari, teksQty, Tolak } from "./palsu-dasar.ts";
 
@@ -46,7 +46,7 @@ interface OpnameRow {
 
 interface HasilRow { id: string; barangId: string; qtyHitung: bigint; waktuAcuan: string }
 
-interface BarisHitungRow { barang_id: string; satuan_jual_id: string; qty: string; area: string; diketik_pada: string; qtyDasar: bigint; disesuaikan: boolean }
+interface BarisHitungRow { catatan?: string | null; barang_id: string; satuan_jual_id: string; qty: string; area: string; diketik_pada: string; qtyDasar: bigint; disesuaikan: boolean }
 
 interface TautanRow {
   id: string;
@@ -66,6 +66,8 @@ interface TautanRow {
   dipakai: string | null;
   ditarik: string | null;
   baris: BarisHitungRow[];
+  /** [rev 3.21] a PC call (kirim_hitung_pc): the caller's uid; null for a phone link */
+  penghitungUid?: string | null;
   kirim: { kunci: string; sidik: string; jawaban: Jawaban<DataKirimHitung> } | null;
 }
 
@@ -148,7 +150,7 @@ export class OpnamePalsu implements TautanDinamis {
     const hasil: { t: TautanRow; r: BarisHitungRow }[] = [];
     for (const a of o.area) {
       const calon = this.tautanDari(o).filter((t) => t.dipakai && !t.ditarik && t.baris.some((r) => r.area === a))
-        .sort((x, y) => Number(y.hitungUlang) - Number(x.hitungUlang) || (y.dipakai ?? "").localeCompare(x.dipakai ?? ""));
+        .sort((x, y) => Number(y.hitungUlang) - Number(x.hitungUlang) || (y.dipakai ?? "").localeCompare(x.dipakai ?? "") || this.tautan.indexOf(y) - this.tautan.indexOf(x));
       const t = calon[0];
       if (t) for (const r of t.baris) if (r.area === a) hasil.push({ t, r });
     }
@@ -179,11 +181,31 @@ export class OpnamePalsu implements TautanDinamis {
   tautanOpname(toko: string, idO: string): TautanOpnameBaris[] {
     const o = this.opname.find((r) => r.tokoId === toko && r.id === idO);
     if (!o) return [];
-    return this.tautanDari(o).sort((a, b) => a.dibuat.localeCompare(b.dibuat)).slice(0, 50).map((t) => ({
+    return this.tautanDari(o).sort((a, b) => b.dibuat.localeCompare(a.dibuat)).slice(0, 200).map((t) => ({
       tautanHitungId: t.id, namaPenghitung: t.nama, area: [...t.area], hitungUlang: t.hitungUlang, ikatPonsel: t.ikatPonsel, dibuatPada: t.dibuat,
       dibukaPada: t.dibuka, dipakaiPada: t.dipakai, ditarikPada: t.ditarik, kedaluwarsaPada: t.kedaluwarsa, jumlahBaris: t.baris.length,
       berlaku: this.hidup(o, t) && !t.dipakai, dikirimDariPonselLain: t.perangkatKirim !== null && t.perangkatKirim !== t.perangkat,
+      diketikDiPc: (t.penghitungUid ?? null) !== null,
     }));
+  }
+
+  /** HitungPc (any member): the newest count not ended, the items (no stock, no cost) and the caller's own PC calls of counts not ended. */
+  hitungPc(toko: string, uid: string): DataHitungPc {
+    const o = this.opname.filter((r) => r.tokoId === toko && !this.selesai(r)).sort((a, b) => b.dimulaiPada.localeCompare(a.dimulaiPada) || b.id.localeCompare(a.id))[0];
+    const aktif = (id: string) => { const x = this.opname.find((r) => r.id === id); return !!x && !this.selesai(x); };
+    return {
+      opname: o ? [{ stokOpnameId: o.id, jenis: o.jenis, lengkap: o.lengkap, area: [...o.area], judul: o.judul, catatan: null, tanggal: o.tanggal, dimulaiPada: "",
+        dimulaiOleh: "", status: this.status(o), selesaiPada: null, jumlahTautan: 0, jumlahBaris: 0 }] : [],
+      barang: this.o.barang.filter((b) => b.tokoId === toko && b.aktif).sort((a, b) => a.kategori.localeCompare(b.kategori) || a.kode.localeCompare(b.kode)).map((b) => ({
+        id: b.id, kode: b.kode, nama: b.nama, kategori: b.kategori, merek: b.merek ?? null, satuanDasar: b.satuanDasar, qtyPecahanBoleh: b.qtyPecahanBoleh,
+        namaToqoo: b.namaToqoo ? [b.namaToqoo] : [],
+      })),
+      kiriman: this.tautan.filter((t) => t.tokoId === toko && t.penghitungUid === uid && aktif(t.opnameId))
+        .sort((a, b) => (b.dipakai ?? "").localeCompare(a.dipakai ?? "") || this.tautan.indexOf(b) - this.tautan.indexOf(a)).map((t) => ({
+          id: t.id, stokOpnameId: t.opnameId, area: [...t.area], dipakaiPada: t.dipakai, ditarikPada: t.ditarik,
+          baris: t.baris.map((r, i) => ({ noBaris: i + 1, barangId: r.barang_id, area: r.area, qtyDasar: tiga(r.qtyDasar), catatan: r.catatan ?? null })),
+        })),
+    };
   }
 
   tinjauOpname(toko: string, idO: string): BarisTinjau[] {
@@ -294,6 +316,7 @@ export class OpnamePalsu implements TautanDinamis {
   jalankan(aksi: string, c: Ctx, m: M, per: Peringatan): unknown | null {
     switch (aksi) {
       case "mulai_opname": return this.mulai(c, m);
+      case "kirim_hitung_pc": return this.kirimPc(c, m);
       case "tarik_tautan_hitung": return this.tarik(c, m);
       case "tutup_hitung_opname": return this.tutup(c, m);
       case "setujui_opname": return this.setujui(c, m, per);
@@ -325,6 +348,46 @@ export class OpnamePalsu implements TautanDinamis {
     };
     this.opname.push(x);
     return { stok_opname: { id: x.id, jenis: x.jenis, lengkap: x.lengkap, area: [...x.area], judul: x.judul, tanggal: x.tanggal } };
+  }
+
+  /** kirim_hitung_pc: one call = one internal used link; the rows count like a phone link's (per area the newest call wins). */
+  private kirimPc(c: Ctx, m: M) {
+    if (c.peran !== "kasir" && c.peran !== "kasir_senior" && c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { aksi: "kirim_hitung_pc", peran: c.peran, toko_id: c.toko });
+    const baris = Array.isArray(m.baris) ? (m.baris as M[]) : null;
+    if (!baris || baris.length === 0) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "baris" });
+    if (baris.length > 1500) throw new Tolak("BARIS_HITUNG_TERLALU_BANYAK", { jumlah: baris.length, batas: 1500 });
+    const o = this.cariOpname(c.toko, m.stok_opname_id);
+    const st = this.status(o);
+    if (st !== "dibuka") throw new Tolak("OPNAME_TIDAK_TERBUKA", { stok_opname_id: o.id, status: st });
+    const salah: { indeks: number; kode: string; barang_id: string }[] = [];
+    baris.forEach((r, i) => {
+      const b = this.o.barang.find((x) => x.id === String(r.barang_id) && x.tokoId === c.toko);
+      const q = Number(r.qty);
+      let kode: string | null = null;
+      if (!b) kode = "BARANG_TOKO_LAIN";
+      else if (!o.area.includes(String(r.area).trim())) kode = "BARIS_HITUNG_AREA_LAIN";
+      else if (!b.qtyPecahanBoleh && q !== Math.trunc(q)) kode = "QTY_HARUS_BULAT";
+      else if (Math.abs(q * 10 - Math.round(q * 10)) > 1e-9) kode = "QTY_PECAHAN_TIDAK_VALID";
+      if (kode) salah.push({ indeks: i + 1, kode, barang_id: String(r.barang_id) });
+    });
+    if (salah.length) throw new Tolak(salah[0]!.kode, { indeks: salah[0]!.indeks, baris: salah });
+    const area = o.area.filter((a) => baris.some((r) => String(r.area).trim() === a));
+    // a non-owner replaces only their own earlier send of an area: the area's current count of someone else is refused
+    if (c.peran !== "pemilik") {
+      for (const x of this.efektif(o)) {
+        if (area.includes(x.r.area) && x.t.penghitungUid !== c.uid) throw new Tolak("TAUTAN_AREA_BENTROK", { area: x.r.area, nama_penghitung: x.t.nama });
+      }
+    }
+    // at most 100 PC sends per count
+    if (this.tautanDari(o).filter((x) => (x.penghitungUid ?? null) !== null).length >= 100) throw new Tolak("TAUTAN_TERLALU_BANYAK");
+    const t: TautanRow = {
+      id: this.o.idBaru("7d"), kode: `pc:${c.kunci}`, tokoId: c.toko, opnameId: o.id, nama: c.nama.slice(0, 40), area, hitungUlang: false, ikatPonsel: false,
+      dibuat: c.waktu, kedaluwarsa: c.waktu, dibuka: null, perangkat: null, perangkatKirim: null, dipakai: c.waktu, ditarik: null, penghitungUid: c.uid, kirim: null,
+      baris: baris.map((r) => ({ barang_id: String(r.barang_id), satuan_jual_id: "", qty: String(r.qty), area: String(r.area).trim(), diketik_pada: c.waktu,
+        qtyDasar: milli(String(r.qty)), disesuaikan: false, catatan: typeof r.catatan === "string" && r.catatan.trim() ? r.catatan.trim() : null })),
+    };
+    this.tautan.push(t);
+    return { tautan_hitung_id: t.id, stok_opname_id: o.id, area: [...area], jumlah_baris: baris.length, diterima_pada: c.waktu };
   }
 
   private tarik(c: Ctx, m: M) {
