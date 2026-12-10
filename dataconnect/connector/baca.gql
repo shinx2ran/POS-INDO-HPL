@@ -370,6 +370,23 @@ query NamaAnggota($toko: UUID!)
   }
 }
 
+# pemilik. [rev 3.23] The store's own settings row for the "Pengaturan toko" screen: the fields simpan_toko
+# takes that SiapaSaya does not return (identity, limits), with the ones it does, so the form shows what is
+# stored. Owner only; the store row holds no secret.
+query PengaturanToko($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  toko(id: $toko) {
+    id kode nama namaNota npwp alamat telepon rekeningBank awalanNota mulaiJual modalAwalDefault
+    batasPersetujuanSenior batasKasKeluarBebas batasDiskonBebas batasDiskonBebasPersen batasOngkirBebas ongkirCepat
+    stokMinus kunciLayarMenit bayarCampurBoleh transferAktif tempoAktif laporanPemilikSaja pembelianOlehSenior diubahPada
+  }
+}
+
 # operasional. The approvers of the store for the PIN dialog at the till (7.4 cara 'pin_di_kasir'): the active
 # kasir_senior and pemilik memberships with the user's name. [Builder decision] The spec names no read for this;
 # it selects no PIN, hash or contact field, only uid, nama and peran.
@@ -521,6 +538,9 @@ query PengaturanPajakToko($toko: UUID!)
     @redact { peran toko { pembelianOlehSenior } }
   pengaturanPajaks(where: { tokoId: { eq: $toko } }, orderBy: [{ berlakuMulai: ASC }, { dibuatPada: ASC }], limit: 100) {
     id berlakuMulai pkp tarifPpnBp dppPembilang dppPenyebut aturanPembulatan ppnOngkirDikreditkan dibuatPada
+    # [rev 3.23] the rest of the row, so the "Pengaturan pajak" screen carries every parameter into a new row
+    hargaTermasukPpn dasarPpnFaktur dasarPpnEceran koreksiBulanLaluKurangiPpn komisiDasarPersen komisiTarifBp
+    komisiKodeObjek kodeTransaksiDefault catatan berlakuSurut
   }
 }
 

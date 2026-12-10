@@ -66,3 +66,18 @@ Open follow-ups:
 - Paper mode: the device's tier and discount checks use today's prices (the database decides at the paper date).
 - `_aksi_tarik_tautan_hitung` has no status check.
 - Live Claude call test for the chat count during the Google trial.
+
+## Added on 9 and 10 Dec 2026
+
+| Addition | State | Where |
+|---|---|---|
+| Grouped sidebar, price tiers, brand, harga modal, ekspedisi, FIFO for both stores, Barang screen, quick Kasir bar | Built and reviewed (see the decision rows up to 290) | spec decisions 286 to 290 |
+| Stock count typed on the PC, without phone links (decisions 291, 292): any counter may revise any area, selling units, the database refuses a send based on an outdated count | Built; three Opus reviews, findings fixed with tests; the last two commits tested, not re-reviewed | `0460_aksi_opname.sql` (`kirim_hitung_pc`), `web/src/hal/HitungPc.tsx` |
+| Kasir: entry locked while a send is in doubt; "Periksa" remembers the store of the send | Built; Opus re-check found one bug of mine (hook order), fixed with a test | `web/src/hal/Kasir.tsx` |
+| Pelanggan screen (list, add, edit, owner's terms) | Built; Sonnet review, findings fixed | `web/src/hal/Pelanggan.tsx`, `PelangganForm.tsx` |
+| Practice release of 10 Dec | Green (82c98e6). A removed connector field failed one run: released operations only gain fields, old ones are `@retired` (rule in `CLAUDE.md`) | `rilis.yml` |
+| Owner screens "Pengaturan toko" and "Pengaturan pajak" (decision 293) | In progress | `web/src/hal/` |
+
+Queue, in order: staff, roles and PIN screen; customer import; list filters for Penjualan and Pembelian; opening stock
+with cost (waits for the owner's yes); bulk price update by Excel; closed cash sessions; `catat_coretax` and the PPN
+masukan decision; kartu stok.
