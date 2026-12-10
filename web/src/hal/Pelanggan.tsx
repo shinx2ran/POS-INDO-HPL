@@ -9,10 +9,11 @@
 // every confirmed save.
 import type { Aksi, Jawaban } from "@pos/kontrak";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { formBaru, formDari, formSyaratDari, muatanPelanggan, muatanSyarat, namaTingkat } from "../data/pelanggan-form.ts";
+import { formBaru, formBerubah, formDari, formSyaratDari, muatanPelanggan, muatanSyarat, namaTingkat, setelahSimpanPelanggan, setelahSimpanSyarat, syaratBerubah, syaratKosong } from "../data/pelanggan-form.ts";
 import { PELANGGAN_UMUM_ID, type PelangganToko, type TingkatHarga } from "../data/jenis.ts";
 import { rupiah } from "../data/waktu.ts";
 import { BannerBelumPasti, periksaNiat } from "../komponen/beli.tsx";
+import { Konfirmasi } from "../komponen/Konfirmasi.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
@@ -59,6 +60,8 @@ function IsiPelanggan() {
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [hasil, setHasil] = useState<string | null>(null);
+  /** "Tutup" was pressed with unsaved edits */
+  const [tanyaTutup, setTanyaTutup] = useState(false);
   // a save restored frozen (this screen was left and opened again) shows its dialog, locked, as it was sent
   const [pulih] = useState<Tampil | null>(() => {
     const n = NAMA_NIAT.find((x) => niat.tidakPasti(x));
@@ -108,16 +111,31 @@ function IsiPelanggan() {
     setTolak(null);
     setPesan(null);
     setHasil(null);
+    setTanyaTutup(false);
   };
   const bukaBaru = () => { tutupSemua(); setDlg({ form: formBaru(), syarat: null }); };
   const bukaUbah = (p: PelangganToko) => { tutupSemua(); setDlg({ form: formDari(p), syarat: formSyaratDari(p) }); };
 
   // ---- the answers
   const tampilkanHasil = (nama: Nama, jawaban: Jawaban, t: Tampil | undefined) => {
-    const d = jawaban.data as { pelanggan?: { kode?: string } } | null;
+    const d = jawaban.data as { pelanggan?: { id?: string; kode?: string } } | null;
     const kode = d?.pelanggan?.kode ?? t?.kode ?? "";
     setHasil(nama === "simpan" ? `Pelanggan ${kode} disimpan` : `Syarat pelanggan ${kode} disimpan`);
-    setDlg(null);
+    setTolak(null);
+    setPesan(null);
+    // the dialog stays open: the saved section becomes the stored state, the other section keeps whatever was typed in it
+    const kirim = t?.isi;
+    if (kirim) {
+      setDlg((kini) => {
+        const dasar = kini ?? kirim;
+        if (nama === "simpan") {
+          const id = kirim.form.id ?? d?.pelanggan?.id ?? null;
+          if (id === null) return kini;
+          return { form: setelahSimpanPelanggan(kirim.form, id), syarat: dasar.syarat ?? syaratKosong(id) };
+        }
+        return { form: dasar.form, syarat: kirim.syarat ? setelahSimpanSyarat(kirim.syarat) : dasar.syarat };
+      });
+    } else setDlg(null);
     setUlangBaca((n) => n + 1);
   };
   /** The save is done (the answer is ok, from the send or from Periksa): its key ends here. */
@@ -155,7 +173,7 @@ function IsiPelanggan() {
     urus("simpan", await niat.tulis("simpan", AKSI_NIAT.simpan, m.muatan, { label: `Pelanggan ${dlg.form.kode.trim()} ${dlg.form.nama.trim()}`, kode: dlg.form.kode.trim(), isi: dlg } satisfies Tampil));
   };
   const simpanSyarat = async () => {
-    if (!dlg?.syarat || !pemilik || kunciForm) return;
+    if (!dlg?.syarat || !pemilik || kunciForm || !tokoAktif!.toko.tempoAktif) return;
     setTolak(null);
     setPesan(null);
     const m = muatanSyarat(dlg.syarat);
@@ -180,8 +198,11 @@ function IsiPelanggan() {
     selesai(beku, j);
   };
 
+  const tutupDialog = () => { niat.selesai("simpan"); niat.selesai("syarat"); setDlg(null); setTolak(null); setPesan(null); setHasil(null); setTanyaTutup(false); };
+  const kotor = dlg !== null && (formBerubah(dlg.form) || (dlg.syarat !== null && syaratBerubah(dlg.syarat)));
   const atas = (
     <>
+      {hasil ? <PesanInfo warna="hijau">{hasil}</PesanInfo> : null}
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {beku ? (
         <BannerBelumPasti label={(niat.tampilnya(beku) as Tampil | undefined)?.label} sebutan={SEBUTAN[beku]} sibuk={niat.sibuk}
@@ -200,10 +221,15 @@ function IsiPelanggan() {
     <div className="max-w-6xl">
       <Judul kanan={<Tombol disabled={kunciForm} onClick={bukaBaru}>Tambah pelanggan</Tombol>}>Pelanggan</Judul>
       {galat ? <PesanInfo warna="kuning">{galat}</PesanInfo> : null}
-      {hasil ? <PesanInfo warna="hijau">{hasil}</PesanInfo> : null}
+      {hasil && !dlg ? <PesanInfo warna="hijau">{hasil}</PesanInfo> : null}
       {dlg ? (
         <DialogPelanggan isi={dlg} ubah={setDlg} kunci={kunciForm} pemilik={pemilik} namaToko={tokoAktif!.toko.nama} tempoTokoMati={!tokoAktif!.toko.tempoAktif} atas={atas}
-          onSimpan={() => void simpan()} onSimpanSyarat={() => void simpanSyarat()} onBatal={() => { niat.selesai("simpan"); niat.selesai("syarat"); setDlg(null); setTolak(null); setPesan(null); }} />
+          onSimpan={() => void simpan()} onSimpanSyarat={() => void simpanSyarat()} onBatal={() => (kotor ? setTanyaTutup(true) : tutupDialog())} />
+      ) : null}
+      {dlg && tanyaTutup ? (
+        <Konfirmasi judul="Ada perubahan yang belum disimpan. Tutup?" ya="Tutup" bahaya onYa={tutupDialog} onBatal={() => setTanyaTutup(false)}>
+          <p>Isian yang belum disimpan akan hilang.</p>
+        </Konfirmasi>
       ) : null}
       <div className="mb-2 flex flex-wrap items-center gap-3">
         <input aria-label="Cari pelanggan" placeholder="Cari kode, nama, telepon" className="w-80 rounded border px-2 py-1" value={cari}
@@ -236,7 +262,7 @@ function IsiPelanggan() {
                 <td className="whitespace-nowrap">{p.telepon || "–"}</td>
                 <td>{namaTingkat(p.tingkatHarga)}</td>
                 <td className="whitespace-nowrap" data-testid={`tempo-${p.kode}`}>
-                  {p.tempoAktif ? `${p.limitTempo === null ? "tanpa limit" : rupiah(p.limitTempo)} · ${p.lamaTempoHari === null ? "–" : `${p.lamaTempoHari} hari`}` : "–"}
+                  {p.tempoAktif ? (p.limitTempo === null || p.lamaTempoHari === null ? "belum lengkap" : `${rupiah(p.limitTempo)} · ${p.lamaTempoHari} hari`) : "–"}
                 </td>
                 <td className="whitespace-nowrap text-right" data-testid={`saldo-${p.kode}`}>
                   {rupiah(p.saldoTempo)}

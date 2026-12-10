@@ -773,7 +773,7 @@ export class AdapterPalsu implements Adapter {
   async hitungPc(toko: string): Promise<DataHitungPc> {
     this.jaringan();
     this.anggota(toko);
-    return this.opname.hitungPc(toko, this.saya().uid);
+    return this.opname.hitungPc(toko);
   }
   async riwayatStokOpname(toko: string, opname: string): Promise<BarisRiwayatStok[]> {
     this.bacaKelas(toko, "pemilik");
@@ -1597,19 +1597,21 @@ export class AdapterPalsu implements Adapter {
       if (pel.id === PELANGGAN_UMUM_ID) throw new Tolak("TEMPO_PERLU_PELANGGAN");
       // a Koreksi: the old nota's own tempo is not counted twice (_saldo_tempo p_kecuali)
       const sendiriLama = kor && kor.lama.pelanggan_id === pel.id ? this.sisaTempo(kor.lama) : 0;
+      // 0400_aksi_nota.sql: tempo is usable only with tempo_boleh AND a limit AND a number of days; otherwise limit 0 and due the same day (with an approval)
+      const pakaiTempo = !!syarat && syarat.tempoBoleh && syarat.limit !== null && syarat.hari !== null;
+      const batasTempo = pakaiTempo ? syarat!.limit! : 0;
       const st = this.saldoTempo(c.toko, pel.id);
       const saldo = st.saldo - sendiriLama;
       // [rev 3.6] the old nota's overdue balance still counts (decision 179)
       const lewat = st.lewat;
       if (!m.persetujuan_tempo_id) {
-        if (!syarat?.tempoBoleh) throw new Tolak("TEMPO_TIDAK_DIIZINKAN");
+        if (!pakaiTempo) throw new Tolak("TEMPO_TIDAK_DIIZINKAN");
         if (lewat > 0) throw new Tolak("TEMPO_JATUH_TEMPO", { saldo_lewat: lewat });
-        const batas = syarat.limit ?? 0;   // terms without a limit count as a limit of 0 (2.3.12)
-        if (saldo + tempoJumlah > batas) throw new Tolak("TEMPO_LEWAT_LIMIT", { limit: batas, saldo, jumlah: tempoJumlah });
+        if (saldo + tempoJumlah > batasTempo) throw new Tolak("TEMPO_LEWAT_LIMIT", { limit: batasTempo, saldo, jumlah: tempoJumlah });
       }
       // a paper nota: the due date runs from the paper date; the overdue and limit checks above are as of today
       const d = new Date(`${kertas?.tanggal ?? c.tanggal}T00:00:00Z`);
-      d.setUTCDate(d.getUTCDate() + (syarat?.hari ?? 0));
+      d.setUTCDate(d.getUTCDate() + (pakaiTempo ? syarat!.hari! : 0));
       jatuhTempo = d.toISOString().slice(0, 10);
     }
     // approvals are used only after every check passed (5.3 step 7 from the approval build)

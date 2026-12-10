@@ -12,7 +12,7 @@ import { kunciBaru } from "../src/data/kirim.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
-import { CV, SEKARANG, TOKO2 } from "./bantu.ts";
+import { CV, muatanTunai, SEKARANG, satuanDari, TOKO2 } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
 type M = Record<string, unknown>;
@@ -158,7 +158,10 @@ describe("Pelanggan: add one customer (simpan_pelanggan)", () => {
     expect(log(a, "simpan_pelanggan")).toHaveLength(1);
     expect(log(a, "simpan_pelanggan")[0]!.muatan).toEqual({ versi: 1, pelanggan: { id: null, kode: "UJI-1", nama: "Bu Uji Satu", jenis: "tukang", orang_badan: "orang_pribadi", telepon: "0811-1111" } });
     expect((await baris("UJI-1")).textContent).toContain("Bu Uji Satu");
-    expect(screen.queryByRole("dialog", { name: "Form pelanggan" })).toBeNull();
+    // the dialog stays open as the change form of the saved customer, with the confirmation inside it
+    const d = await dialog();
+    expect(within(d).getByText("Pelanggan UJI-1 disimpan")).toBeTruthy();
+    expect(within(d).getByText("Ubah pelanggan UJI-1")).toBeTruthy();
     expect(log(a, "simpan_syarat_pelanggan")).toHaveLength(0);
   });
 
@@ -258,15 +261,25 @@ describe("Pelanggan: change one customer", () => {
     expect((await baris("UJI-8")).textContent).not.toContain("0888-8");
   });
 
-  it("a cashier changing the name of a faktur customer is refused (UBAH_KHUSUS_PEMILIK) and the name is not changed", async () => {
+  it("a cashier cannot edit the name or identity of a faktur customer (the boxes are locked); the database refuses it too", async () => {
     const u = userEvent.setup();
     const a = await siap(KASIR);
-    await bukaUbah(u, "P-002");
-    await ketik(u, "Nama pelanggan", "CV Contoh Baru");
-    await u.click(screen.getByRole("button", { name: "Simpan pelanggan" }));
-    const d = await dialog();
-    expect(await within(d).findByText("UBAH_KHUSUS_PEMILIK")).toBeTruthy();
-    expect((await a.daftarPelanggan(CV, "", 10, 0)).find((p) => p.kode === "P-002")!.nama).toBe("CV Contoh Interior");
+    const d = await bukaUbah(u, "P-002");
+    for (const l of ["Nama pelanggan", "Orang pribadi atau badan", "Jenis identitas", "Nomor identitas", "Jenis nota biasa"]) expect(within(d).getByLabelText(l).matches(":disabled")).toBe(true);
+    expect(within(d).getByText("Hanya pemilik yang bisa mengubah bagian ini untuk pelanggan komisi atau faktur pajak.")).toBeTruthy();
+    expect(within(d).getByLabelText("Telepon").matches(":disabled")).toBe(false);
+    const p = (await a.daftarPelanggan(CV, "", 10, 0)).find((x) => x.kode === "P-002")!;
+    const j = await a.aksiSekali("simpan_pelanggan", CV, kunciBaru(), { versi: 1, pelanggan: { id: p.pelangganId, nama: "CV Contoh Baru" } });
+    expect(j.kode).toBe("UBAH_KHUSUS_PEMILIK");
+    expect((await a.daftarPelanggan(CV, "", 10, 0)).find((x) => x.kode === "P-002")!.nama).toBe("CV Contoh Interior");
+  });
+
+  it("the owner can edit the same boxes, and a cashier can edit a plain customer fully", async () => {
+    const u = userEvent.setup();
+    await siap(PEMILIK);
+    const d = await bukaUbah(u, "P-002");
+    expect(within(d).getByLabelText("Nama pelanggan").matches(":disabled")).toBe(false);
+    expect(within(d).queryByTestId("catatan-kunci-pemilik")).toBeNull();
   });
 
   it("an inactive customer leaves the list", async () => {
@@ -466,5 +479,121 @@ describe("Pelanggan: who may open it", () => {
   it("a consultant gets a notice, not the screen", async () => {
     await siap("konsultan@contoh.test");
     expect(await screen.findByText(/hanya untuk kasir, kasir senior dan pemilik/)).toBeTruthy();
+  });
+});
+
+describe("Pelanggan: the store's tempo switch is off", () => {
+  const matikan = (a: AdapterPalsu) => { for (const t of a.toko) if (t.id === CV) t.tempoAktif = false; };
+
+  it("the owner cannot save terms: the button is off, the notice is shown and nothing is sent", async () => {
+    const u = userEvent.setup();
+    const a = await siap(PEMILIK, matikan);
+    const d = await bukaUbah(u, "P-001");
+    expect(within(d).getByText("Tempo toko sedang dimatikan. Nyalakan tempo toko dulu sebelum mengubah syarat pelanggan.")).toBeTruthy();
+    const tombol = within(d).getByRole("button", { name: "Simpan syarat" });
+    expect(tombol.matches(":disabled")).toBe(true);
+    await u.click(tombol);
+    expect(log(a, "simpan_syarat_pelanggan")).toHaveLength(0);
+  });
+
+  it("a cashier reads 'Tempo toko sedang dimatikan', not 'Tempo boleh: Tidak'", async () => {
+    const u = userEvent.setup();
+    await siap(KASIR, matikan);
+    const d = await bukaUbah(u, "P-001");
+    const bagian = within(d).getByRole("region", { name: "Syarat pelanggan" });
+    expect(bagian.textContent).toContain("Tempo toko sedang dimatikan");
+    expect(bagian.textContent).not.toContain("Tidak");
+  });
+});
+
+describe("Pelanggan: tempo terms that are not complete", () => {
+  it("the list says 'belum lengkap' for tempo allowed with a blank limit or blank days", async () => {
+    await siap(PEMILIK, async (x) => {
+      const a1 = await buat(x, { kode: "UJI-L", nama: "Bu Uji Limit" });
+      await syarat(x, a1, { tempo_boleh: true, lama_tempo_hari: 14 });
+      const a2 = await buat(x, { kode: "UJI-H", nama: "Bu Uji Hari" });
+      await syarat(x, a2, { tempo_boleh: true, limit_tempo: 1_000_000 });
+    });
+    await daftarSiap();
+    expect(screen.getByTestId("tempo-UJI-L").textContent).toBe("belum lengkap");
+    expect(screen.getByTestId("tempo-UJI-H").textContent).toBe("belum lengkap");
+    expect(screen.getByTestId("tempo-P-001").textContent).toBe("Rp 5.000.000 · 30 hari");
+  });
+
+  it("the hints say a blank limit or days means tempo needs an approval", async () => {
+    const u = userEvent.setup();
+    await siap();
+    const d = await bukaUbah(u, "P-001");
+    expect(within(d).getAllByText("Rupiah bulat, tanpa pecahan. Kosong = tempo tidak bisa dipakai tanpa persetujuan.")).toHaveLength(1);
+    expect(within(d).getAllByText("1 sampai 365 hari. Kosong = tempo tidak bisa dipakai tanpa persetujuan.")).toHaveLength(1);
+  });
+
+  it("the fake sale refuses tempo without approval (TEMPO_TIDAK_DIIZINKAN) when allowed but the limit is blank, or the days are blank", async () => {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    await a.masuk(PEMILIK, "sandi123");
+    const s = await satuanDari(a, CV, "LEM-0001", "kaleng");
+    const tempo = (id: string) => muatanTunai(s, "1", 52_000, { pelanggan_id: id, pembayaran: [{ metode: "tempo", jumlah: 52_000, uang_diterima: null, referensi: null }] });
+    const sendiri = await buat(a, { kode: "UJI-T1", nama: "Bu Uji T1" });
+    await syarat(a, sendiri, { tempo_boleh: true, lama_tempo_hari: 14 });
+    expect((await a.aksiSekali("simpan_nota", CV, kunciBaru(), tempo(sendiri))).kode).toBe("TEMPO_TIDAK_DIIZINKAN");
+    const dua = await buat(a, { kode: "UJI-T2", nama: "Bu Uji T2" });
+    await syarat(a, dua, { tempo_boleh: true, limit_tempo: 5_000_000 });
+    expect((await a.aksiSekali("simpan_nota", CV, kunciBaru(), tempo(dua))).kode).toBe("TEMPO_TIDAK_DIIZINKAN");
+    // complete terms: allowed
+    await syarat(a, dua, { tempo_boleh: true, limit_tempo: 5_000_000, lama_tempo_hari: 7 });
+    expect((await a.aksiSekali("simpan_nota", CV, kunciBaru(), tempo(dua))).ok).toBe(true);
+  });
+});
+
+describe("Pelanggan: the two sections keep each other's edits", () => {
+  it("saving the customer keeps unsaved terms edits, and saving the terms keeps unsaved customer edits; the confirmation is inside the dialog", async () => {
+    const u = userEvent.setup();
+    const a = await siap(PEMILIK, async (x) => { await buat(x, { kode: "UJI-K", nama: "Bu Uji K" }); });
+    const d = await bukaUbah(u, "UJI-K");
+    const bagian = within(d).getByRole("region", { name: "Syarat pelanggan" });
+    await u.type(within(bagian).getByLabelText("Limit tempo"), "2.000.000");
+    await ketik(u, "Telepon", "0822-2");
+    await u.click(within(d).getByRole("button", { name: "Simpan pelanggan" }));
+    expect(await within(d).findByText("Pelanggan UJI-K disimpan")).toBeTruthy();
+    expect((within(bagian).getByLabelText("Limit tempo") as HTMLInputElement).value).toBe("2.000.000");
+    // the saved section is now the stored state: saving it again says nothing changed
+    await u.click(within(d).getByRole("button", { name: "Simpan pelanggan" }));
+    expect(await within(d).findByText("Tidak ada yang berubah")).toBeTruthy();
+    expect(log(a, "simpan_pelanggan")).toHaveLength(2);   // the setup and the one save
+    await ketik(u, "Catatan kasir", "bayar tunai");
+    await u.click(within(bagian).getByRole("button", { name: "Simpan syarat" }));
+    expect(await within(d).findByText("Syarat pelanggan UJI-K disimpan")).toBeTruthy();
+    expect((within(d).getByLabelText("Catatan kasir") as HTMLInputElement).value).toBe("bayar tunai");
+    expect(log(a, "simpan_pelanggan")).toHaveLength(2);
+    // and now the customer save sends the note only
+    await u.click(within(d).getByRole("button", { name: "Simpan pelanggan" }));
+    await waitFor(() => expect(log(a, "simpan_pelanggan")).toHaveLength(3));
+    expect(log(a, "simpan_pelanggan")[2]!.muatan).toMatchObject({ pelanggan: { catatan_kasir: "bayar tunai" } });
+    expect(Object.keys((log(a, "simpan_pelanggan")[2]!.muatan.pelanggan as M))).toEqual(["id", "catatan_kasir"]);
+  });
+
+  it("'Tutup' with unsaved edits asks first; 'Kembali' keeps the dialog, 'Tutup' in the question closes it; without edits it closes at once", async () => {
+    const u = userEvent.setup();
+    await siap();
+    let d = await bukaUbah(u, "P-001");
+    await u.click(within(d).getByRole("button", { name: "Tutup" }));
+    expect(screen.queryByRole("dialog", { name: "Form pelanggan" })).toBeNull();
+    d = await bukaUbah(u, "P-001");
+    await ketik(u, "Telepon", "0800-9");
+    await u.click(within(d).getByRole("button", { name: "Tutup" }));
+    const tanya = await screen.findByRole("dialog", { name: "Ada perubahan yang belum disimpan. Tutup?" });
+    await u.click(within(tanya).getByRole("button", { name: "Kembali" }));
+    expect(screen.queryByRole("dialog", { name: "Ada perubahan yang belum disimpan. Tutup?" })).toBeNull();
+    expect((screen.getByLabelText("Telepon") as HTMLInputElement).value).toBe("0800-9");
+    await u.click(within(d).getByRole("button", { name: "Tutup" }));
+    await u.click(within(await screen.findByRole("dialog", { name: "Ada perubahan yang belum disimpan. Tutup?" })).getByRole("button", { name: "Tutup" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Form pelanggan" })).toBeNull());
+  });
+
+  it("the identity hint says the type 'tanpa identitas' also removes the number", async () => {
+    const u = userEvent.setup();
+    await siap();
+    const d = await bukaUbah(u, "P-002");
+    expect(d.textContent).toContain("Memilih 'tanpa identitas' juga menghapus nomornya.");
   });
 });

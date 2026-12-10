@@ -220,3 +220,44 @@ export function muatanSyarat(f: FormSyarat): HasilMuatan {
   if (f.tingkat === a.tingkat && f.tempoBoleh === a.tempoBoleh && limit === a.limit && hari === a.hari) return { muatan: null, masalah: "Tidak ada yang berubah" };
   return { muatan: { versi: 1, pelanggan_id: f.pelangganId, tingkat_harga: f.tingkat, tempo_boleh: f.tempoBoleh, limit_tempo: limit, lama_tempo_hari: hari }, masalah: null };
 }
+
+// ---------------------------------------------------------------- what is unsaved, and the form after a confirmed save
+
+/** Whether the customer part of the dialog differs from what is saved (a new customer: from the empty form). */
+export function formBerubah(f: FormPelanggan): boolean {
+  const a = f.awal ?? { nama: "", telepon: "", alamat: "", jenis: "langganan", orangBadan: "orang_pribadi", jenisIdentitas: "", jenisNotaBiasa: "eceran" as const, terimaKomisi: false, catatan: "", aktif: true };
+  return (f.id === null && rapiTeks(f.kode) !== "") || rapiTeks(f.nama) !== a.nama || rapiTeks(f.telepon) !== a.telepon || rapiTeks(f.alamat) !== a.alamat || f.jenis !== a.jenis
+    || f.orangBadan !== a.orangBadan || f.jenisIdentitas !== a.jenisIdentitas || rapiTeks(f.nomorIdentitas) !== "" || f.jenisNotaBiasa !== a.jenisNotaBiasa
+    || f.terimaKomisi !== a.terimaKomisi || rapiTeks(f.catatan) !== a.catatan || f.aktif !== a.aktif;
+}
+
+/** Whether the terms part differs from what is saved (a box that cannot be read counts as changed). */
+export function syaratBerubah(s: FormSyarat): boolean {
+  const limit = bacaLimit(s.limit);
+  const hari = bacaHari(s.hari);
+  return s.tingkat !== s.awal.tingkat || s.tempoBoleh !== s.awal.tempoBoleh || limit === "salah" || limit !== s.awal.limit || hari === "salah" || hari !== s.awal.hari;
+}
+
+/** The customer part after its save was confirmed: what was sent is now the stored state (a typed identity number is not readable again, only its last 4 digits). */
+export function setelahSimpanPelanggan(f: FormPelanggan, id: string): FormPelanggan {
+  const nomor = rapiTeks(f.nomorIdentitas);
+  const awal: AwalPelanggan = {
+    nama: rapiTeks(f.nama), telepon: rapiTeks(f.telepon), alamat: rapiTeks(f.alamat), jenis: f.jenis, orangBadan: f.orangBadan, jenisIdentitas: f.jenisIdentitas,
+    jenisNotaBiasa: f.jenisNotaBiasa, terimaKomisi: f.terimaKomisi, catatan: rapiTeks(f.catatan), aktif: f.aktif,
+  };
+  const akhir = f.jenisIdentitas === "" ? null : nomor !== "" ? nomor.slice(-4) : f.identitasAkhir;
+  return { ...f, id, kode: rapiTeks(f.kode), nama: awal.nama, telepon: awal.telepon, alamat: awal.alamat, catatan: awal.catatan, nomorIdentitas: "", identitasAkhir: akhir, awal };
+}
+
+/** The terms part after its save was confirmed. */
+export function setelahSimpanSyarat(s: FormSyarat): FormSyarat {
+  const limit = bacaLimit(s.limit);
+  const hari = bacaHari(s.hari);
+  return { ...s, awal: { tingkat: s.tingkat, tempoBoleh: s.tempoBoleh, limit: limit === "salah" ? s.awal.limit : limit, hari: hari === "salah" ? s.awal.hari : hari } };
+}
+
+/** The terms of a customer that has none in this store yet: Standar and no tempo. */
+export const syaratKosong = (pelangganId: string): FormSyarat => ({ pelangganId, tingkat: "standar", tempoBoleh: false, limit: "", hari: "", awal: { tingkat: "standar", tempoBoleh: false, limit: null, hari: null } });
+
+/** An existing customer whose tax identity and faktur status only the owner may change for a non-owner (0420: komisi or faktur_pajak, stored). */
+export const dikunciPemilik = (f: FormPelanggan, pemilik: boolean): boolean => !pemilik && f.awal !== null && (f.awal.terimaKomisi || f.awal.jenisNotaBiasa === "faktur_pajak");

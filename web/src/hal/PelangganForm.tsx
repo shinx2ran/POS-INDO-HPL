@@ -3,7 +3,7 @@
 // and edits their text. Everything here is for the active store only: the terms are those of `namaToko`.
 import type { ReactNode } from "react";
 import {
-  bacaHari, bacaLimit, type FormPelanggan, type FormSyarat, JENIS_IDENTITAS, JENIS_PELANGGAN, ORANG_BADAN, TINGKAT_PELANGGAN,
+  bacaHari, bacaLimit, dikunciPemilik, type FormPelanggan, type FormSyarat, JENIS_IDENTITAS, JENIS_PELANGGAN, ORANG_BADAN, TINGKAT_PELANGGAN,
 } from "../data/pelanggan-form.ts";
 import type { TingkatHarga } from "../data/jenis.ts";
 import { rupiah } from "../data/waktu.ts";
@@ -37,6 +37,8 @@ export function DialogPelanggan({ isi, ubah, kunci, pemilik, namaToko, tempoToko
   const f = isi.form;
   const baru = f.id === null;
   const set = (p: Partial<FormPelanggan>) => ubah({ ...isi, form: { ...f, ...p } });
+  const kunciKhusus = dikunciPemilik(f, pemilik);
+  const fakturAwal = f.awal?.jenisNotaBiasa === "faktur_pajak";
   const judul = baru ? "Tambah pelanggan" : `Ubah pelanggan ${f.kode}`;
   return (
     <div role="dialog" aria-modal="true" aria-label="Form pelanggan" className="jangan-cetak dialog-latar fixed inset-0 z-40 flex items-start justify-center overflow-auto bg-black/40 p-4">
@@ -49,7 +51,7 @@ export function DialogPelanggan({ isi, ubah, kunci, pemilik, namaToko, tempoToko
             {baru ? null : <span className="text-xs text-slate-500">Kode tidak bisa diubah setelah pelanggan dibuat.</span>}
           </label>
           <label className="flex flex-col text-sm">Nama pelanggan
-            <input aria-label="Nama pelanggan" maxLength={100} className={kotak} value={f.nama} onChange={(e) => set({ nama: e.target.value })} />
+            <input aria-label="Nama pelanggan" maxLength={100} disabled={kunciKhusus} className={kotak} value={f.nama} onChange={(e) => set({ nama: e.target.value })} />
           </label>
           <label className="flex flex-col text-sm">Telepon
             <input aria-label="Telepon" maxLength={40} inputMode="tel" className={kotak} value={f.telepon} onChange={(e) => set({ telepon: e.target.value })} />
@@ -63,25 +65,25 @@ export function DialogPelanggan({ isi, ubah, kunci, pemilik, namaToko, tempoToko
             </select>
           </label>
           <label className="flex flex-col text-sm">Orang pribadi atau badan
-            <select aria-label="Orang pribadi atau badan" className={kotak} value={f.orangBadan} onChange={(e) => set({ orangBadan: e.target.value })}>
+            <select aria-label="Orang pribadi atau badan" disabled={kunciKhusus} className={kotak} value={f.orangBadan} onChange={(e) => set({ orangBadan: e.target.value })}>
               {ORANG_BADAN.map((j) => <option key={j.kunci} value={j.kunci}>{j.nama}</option>)}
             </select>
           </label>
           <label className="flex flex-col text-sm">Jenis identitas
-            <select aria-label="Jenis identitas" className={kotak} value={f.jenisIdentitas} onChange={(e) => set({ jenisIdentitas: e.target.value })}>
+            <select aria-label="Jenis identitas" disabled={kunciKhusus} className={kotak} value={f.jenisIdentitas} onChange={(e) => set({ jenisIdentitas: e.target.value })}>
               <option value="">– tanpa identitas –</option>
               {JENIS_IDENTITAS.map((j) => <option key={j.kunci} value={j.kunci}>{j.nama}</option>)}
             </select>
           </label>
           <label className="flex flex-col text-sm">Nomor identitas
-            <input aria-label="Nomor identitas" maxLength={40} inputMode="numeric" className={kotak} value={f.nomorIdentitas} onChange={(e) => set({ nomorIdentitas: e.target.value })}
+            <input aria-label="Nomor identitas" maxLength={40} disabled={kunciKhusus} inputMode="numeric" className={kotak} value={f.nomorIdentitas} onChange={(e) => set({ nomorIdentitas: e.target.value })}
               placeholder={f.identitasAkhir ? `tersimpan, berakhir ${f.identitasAkhir}` : undefined} />
             <span className="text-xs text-slate-500">
-              {baru ? "NPWP dan NIK: 16 angka." : "Kosongkan bila nomor tidak diubah (hanya 4 angka terakhir yang bisa dilihat). NPWP dan NIK: 16 angka."}
+              {baru ? "NPWP dan NIK: 16 angka." : "Kosongkan bila nomor tidak diubah (hanya 4 angka terakhir yang bisa dilihat). NPWP dan NIK: 16 angka."} Memilih 'tanpa identitas' juga menghapus nomornya.
             </span>
           </label>
           <label className="flex flex-col text-sm">Jenis nota biasa
-            <select aria-label="Jenis nota biasa" className={kotak} value={f.jenisNotaBiasa} onChange={(e) => set({ jenisNotaBiasa: e.target.value === "faktur_pajak" ? "faktur_pajak" : "eceran" })}>
+            <select aria-label="Jenis nota biasa" disabled={kunciKhusus && fakturAwal} className={kotak} value={f.jenisNotaBiasa} onChange={(e) => set({ jenisNotaBiasa: e.target.value === "faktur_pajak" ? "faktur_pajak" : "eceran" })}>
               <option value="eceran">Eceran</option>
               <option value="faktur_pajak">Faktur pajak</option>
             </select>
@@ -102,6 +104,7 @@ export function DialogPelanggan({ isi, ubah, kunci, pemilik, namaToko, tempoToko
               </label>
             )}
           </div>
+          {kunciKhusus ? <p className="text-xs text-amber-800 sm:col-span-2" data-testid="catatan-kunci-pemilik">Hanya pemilik yang bisa mengubah bagian ini untuk pelanggan komisi atau faktur pajak.</p> : null}
           <div className="flex flex-wrap gap-2 sm:col-span-2">
             <Tombol onClick={onSimpan}>Simpan pelanggan</Tombol>
             <Tombol varian="kedua" onClick={onBatal}>{baru ? "Batal" : "Tutup"}</Tombol>
@@ -130,7 +133,7 @@ function BagianSyarat({ syarat: s, ubah, kunci, pemilik, namaToko, tempoTokoMati
         <h3 className="mb-1 font-semibold">Syarat di {namaToko}</h3>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
           <div><dt className="text-slate-500">Tingkat harga</dt><dd>{TINGKAT_PELANGGAN.find((t) => t.kunci === a.tingkat)?.nama}</dd></div>
-          <div><dt className="text-slate-500">Tempo boleh</dt><dd>{a.tempoBoleh ? "Ya" : "Tidak"}</dd></div>
+          <div><dt className="text-slate-500">Tempo boleh</dt><dd>{tempoTokoMati ? "Tempo toko sedang dimatikan" : a.tempoBoleh ? "Ya" : "Tidak"}</dd></div>
           <div><dt className="text-slate-500">Limit tempo</dt><dd>{a.limit === null ? "–" : rupiah(a.limit)}</dd></div>
           <div><dt className="text-slate-500">Lama tempo</dt><dd>{a.hari === null ? "–" : `${a.hari} hari`}</dd></div>
         </dl>
@@ -142,7 +145,7 @@ function BagianSyarat({ syarat: s, ubah, kunci, pemilik, namaToko, tempoTokoMati
     <section aria-label="Syarat pelanggan" className="rounded border border-slate-200 p-3">
       <h3 className="mb-1 font-semibold">Syarat di {namaToko}</h3>
       <p className="mb-2 text-xs text-slate-500">Berlaku hanya untuk toko ini. Disimpan sendiri, terpisah dari data pelanggan di atas.</p>
-      {tempoTokoMati ? <PesanInfo warna="kuning">Tempo sedang dimatikan untuk toko ini, jadi kotak “Tempo boleh” selalu tampak kosong. Menyimpan syarat di sini akan menyimpan “Tempo boleh” sebagai tidak.</PesanInfo> : null}
+      {tempoTokoMati ? <PesanInfo warna="kuning">Tempo toko sedang dimatikan. Nyalakan tempo toko dulu sebelum mengubah syarat pelanggan.</PesanInfo> : null}
       <fieldset disabled={kunci} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <label className="flex flex-col text-sm">Tingkat harga
           <select aria-label="Tingkat harga" className={kotak} value={s.tingkat} onChange={(e) => set({ tingkat: e.target.value as TingkatHarga })}>
@@ -155,16 +158,16 @@ function BagianSyarat({ syarat: s, ubah, kunci, pemilik, namaToko, tempoTokoMati
         <label className="flex flex-col text-sm">Limit tempo (rupiah)
           <input aria-label="Limit tempo" inputMode="numeric" aria-invalid={salahLimit} className={`${kotak} text-right ${salahLimit ? "border-red-500" : ""}`} value={s.limit}
             onChange={(e) => set({ limit: e.target.value })} />
-          <span className="text-xs text-slate-500">Rupiah bulat, tanpa pecahan. Kosong = tanpa limit.</span>
+          <span className="text-xs text-slate-500">Rupiah bulat, tanpa pecahan. Kosong = tempo tidak bisa dipakai tanpa persetujuan.</span>
         </label>
         <label className="flex flex-col text-sm">Lama tempo (hari)
           <input aria-label="Lama tempo" inputMode="numeric" aria-invalid={salahHari} className={`${kotak} text-right ${salahHari ? "border-red-500" : ""}`} value={s.hari}
             onChange={(e) => set({ hari: e.target.value })} />
-          <span className="text-xs text-slate-500">1 sampai 365 hari. Kosong = tidak ada.</span>
+          <span className="text-xs text-slate-500">1 sampai 365 hari. Kosong = tempo tidak bisa dipakai tanpa persetujuan.</span>
         </label>
         <p className="text-xs text-slate-500 sm:col-span-2">Tempo bisa dipakai tanpa persetujuan hanya bila “Tempo boleh” dicentang dan limit serta lama tempo terisi.</p>
         <div className="flex gap-2 sm:col-span-2">
-          <Tombol onClick={onSimpan}>Simpan syarat</Tombol>
+          <Tombol disabled={tempoTokoMati} onClick={onSimpan}>Simpan syarat</Tombol>
         </div>
       </fieldset>
     </section>
