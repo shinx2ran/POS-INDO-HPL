@@ -31,7 +31,8 @@ const teksQtySalah = (q: { kode: string; pesan?: string }): string =>
 
 /** What a kept send shows beside its frozen banner. */
 interface Tampil { opname: string; area: string; jumlah: number }
-interface Rencana { opname: string; area: string; baris: BarisPc[]; kiriman: KirimanPc | null; tidakDihitung: number }
+/** What the confirmation is about: `kiriman` is the count the user accepted to replace (null when none applies): the send states it as `berlaku_sebelum`. */
+interface Rencana { opname: string; area: string; ajuan: Ajuan; kiriman: KirimanPc | null }
 /** What the sheet hands over at "Kirim hitungan area ini": the rows, the whole draft, and the count the sheet was started against. */
 interface Ajuan { baris: BarisPc[]; draf: DrafPc; perlu: PerluPc; awalId: string | null; tidakDihitung: number }
 /**
@@ -143,7 +144,7 @@ function HitungPc({ toko }: { toko: string }) {
     const awalTarik = !sekarang && ajuan.awalId !== null ? semua.find((k) => k.id === ajuan.awalId && k.ditarikPada !== null) ?? null : null;
     if (awalTarik) { setBentrok({ opname: opnameId, area: a, ajuan, kiriman: null, awal: awalTarik, segar }); return; }
     setData(segar);
-    setRencana({ opname: opnameId, area: a, baris: ajuan.baris, kiriman: sekarang, tidakDihitung: ajuan.tidakDihitung });
+    setRencana({ opname: opnameId, area: a, ajuan, kiriman: sekarang });
   };
   const muatTerbaru = (b: Bentrok) => {
     hapusDraf(kunciDraf(uid, toko, b.opname, b.area));
@@ -157,7 +158,7 @@ function HitungPc({ toko }: { toko: string }) {
     tulisDraf(kunciDraf(uid, toko, b.opname, b.area), b.ajuan.draf, b.kiriman?.id ?? null, b.ajuan.perlu);
     setBentrok(null);
     setData(b.segar);
-    setRencana({ opname: b.opname, area: b.area, baris: b.ajuan.baris, kiriman: b.kiriman, tidakDihitung: b.ajuan.tidakDihitung });
+    setRencana({ opname: b.opname, area: b.area, ajuan: b.ajuan, kiriman: b.kiriman });
   };
 
   const kirim = async (r: Rencana) => {
@@ -165,8 +166,32 @@ function HitungPc({ toko }: { toko: string }) {
     setTolak(null);
     setInfo(null);
     setBerhasil(null);
-    const t: Tampil = { opname: r.opname, area: r.area, jumlah: jumlahBarangPc(r.baris) };
-    urus(await niat.tulis(nama(r.opname, r.area), "kirim_hitung_pc", { versi: 1, stok_opname_id: r.opname, baris: r.baris }, t), t);
+    const t: Tampil = { opname: r.opname, area: r.area, jumlah: jumlahBarangPc(r.ajuan.baris) };
+    // `berlaku_sebelum`: the count this send replaces, as the user accepted it; the database refuses the send when the area has another count by then
+    const muatan = { versi: 1, stok_opname_id: r.opname, baris: r.ajuan.baris, berlaku_sebelum: { [r.area]: r.kiriman?.id ?? null } };
+    const h = await niat.tulis(nama(r.opname, r.area), "kirim_hitung_pc", muatan, t);
+    if (h.jenis === "tolak" && h.jawaban.kode === "TAUTAN_AREA_BENTROK") { await bentrokDariDatabase(r, h.jawaban); return; }
+    urus(h, t);
+  };
+  /**
+   * The database refused the send: the area was counted again after the pre-check (or the accepted count was withdrawn). Nothing was written and
+   * the request key is free (a definite refusal: the same key may go again with another payload, komponen/niat.ts). Read the counts again and
+   * ask the same question as before the confirmation; a new choice makes a new `berlaku_sebelum` with the newly loaded count.
+   */
+  const bentrokDariDatabase = async (r: Rencana, jawaban: Jawaban) => {
+    setMemeriksa(true);
+    const h = await baca(() => adapter.hitungPc(toko));
+    if (!hidup.current) return;
+    setMemeriksa(false);
+    if (!h.ok) { setPesan(h.pesan); setTolak(jawaban); return; }
+    setPesan(null);
+    const segar = h.nilai;
+    const semua = segar.kiriman.filter((k) => k.stokOpnameId === r.opname);
+    const sekarang = kirimanBerlaku(semua, r.area);
+    const diterima = r.kiriman?.id ?? null;
+    const awal = !sekarang && diterima !== null ? semua.find((k) => k.id === diterima) ?? null : null;
+    if (!sekarang && !awal) { setData(segar); setTolak(jawaban); return; }   // nobody to name: the refusal as it is
+    setBentrok({ opname: r.opname, area: r.area, ajuan: { ...r.ajuan, awalId: diterima }, kiriman: sekarang, awal, segar });
   };
   const ulang = async (a: string) => {
     if (!opname) return;
@@ -263,11 +288,11 @@ function HitungPc({ toko }: { toko: string }) {
 
       {rencana ? (
         <Konfirmasi judul="Kirim hitungan area ini?" ya="Kirim" onYa={() => void kirim(rencana)} onBatal={() => setRencana(null)} nonaktif={niat.sibuk}>
-          <p>Kirim {jumlahBarangPc(rencana.baris)} barang untuk area {rencana.area}? Setelah dikirim, hitungan area ini menunggu persetujuan pemilik.</p>
+          <p>Kirim {jumlahBarangPc(rencana.ajuan.baris)} barang untuk area {rencana.area}? Setelah dikirim, hitungan area ini menunggu persetujuan pemilik.</p>
           {rencana.kiriman ? (
             <p className="font-semibold text-amber-800">Area ini sudah dihitung oleh {rencana.kiriman.namaPenghitung} ({waktuTampil(rencana.kiriman.dipakaiPada)}). Kiriman baru menggantikan hitungan itu untuk area ini.</p>
           ) : null}
-          {rencana.tidakDihitung > 0 ? <p>{rencana.tidakDihitung} barang dari hitungan sebelumnya tidak dihitung ulang.</p> : null}
+          {rencana.ajuan.tidakDihitung > 0 ? <p>{rencana.ajuan.tidakDihitung} barang dari hitungan sebelumnya tidak dihitung ulang.</p> : null}
         </Konfirmasi>
       ) : null}
     </div>

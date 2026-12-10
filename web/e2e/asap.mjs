@@ -356,6 +356,8 @@ try {
   await dialogKirim.getByText(/Area ini sudah dihitung oleh Pak Uji \(.+\)\. Kiriman baru menggantikan hitungan itu untuk area ini\./).waitFor();
   await dialogKirim.getByRole("button", { name: "Kirim", exact: true }).click();
   await page.getByText("Hitungan area Gudang terkirim (1 barang). Menunggu persetujuan pemilik.").waitFor();
+  // the send states the count it replaces (berlaku_sebelum) and the database accepted it: no "counted by someone else" dialog came up
+  if ((await page.getByRole("dialog", { name: "Area ini sudah dihitung orang lain" }).count()) !== 0) throw new Error("the PC send was refused as outdated");
   await page.getByRole("region", { name: "Kiriman hitungan" }).getByText("Diganti hitungan lain", { exact: true }).waitFor();   // the phone count is replaced by the PC call
   await gerak(`/opname/${idOpname}`);
   await page.getByText("Diketik di PC", { exact: true }).waitFor();

@@ -372,6 +372,25 @@ export class OpnamePalsu implements TautanDinamis {
         throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `baris[${i + 1}].satuan_jual_id` });
       }
     });
+    // [rev 3.22] berlaku_sebelum (optional; an absent key is no check): an object, a link id or null per key, keys exactly the call's areas (the rows' trimmed areas)
+    const sebelum = m.berlaku_sebelum === undefined ? null : m.berlaku_sebelum;
+    const adaSebelum = m.berlaku_sebelum !== undefined;
+    let berlakuSebelum: Record<string, string | null> | null = null;
+    if (adaSebelum) {
+      if (typeof sebelum !== "object" || sebelum === null || Array.isArray(sebelum)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "berlaku_sebelum" });
+      const peta = sebelum as Record<string, unknown>;
+      for (const k of Object.keys(peta).sort()) {
+        const v = peta[k];
+        if (v !== null && (typeof v !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v))) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `berlaku_sebelum.${k}` });
+      }
+      const areaBaris: string[] = [];
+      for (const r of baris) { const a = String(r.area).trim(); if (!areaBaris.includes(a)) areaBaris.push(a); }
+      const kurang = areaBaris.find((a) => !Object.hasOwn(peta, a));
+      if (kurang !== undefined) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `berlaku_sebelum.${kurang}` });
+      const lebih = Object.keys(peta).sort().find((k) => !areaBaris.includes(k));
+      if (lebih !== undefined) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `berlaku_sebelum.${lebih}` });
+      berlakuSebelum = Object.fromEntries(Object.entries(peta).map(([k, v]) => [k, v === null ? null : String(v).toLowerCase()]));
+    }
     const o = this.cariOpname(c.toko, m.stok_opname_id);
     const st = this.status(o);
     if (st !== "dibuka") throw new Tolak("OPNAME_TIDAK_TERBUKA", { stok_opname_id: o.id, status: st });
@@ -398,6 +417,17 @@ export class OpnamePalsu implements TautanDinamis {
       if (kode) salah.push({ indeks: i + 1, kode, barang_id: String(r.barang_id) });
     });
     if (salah.length) throw new Tolak(salah[0]!.kode, { indeks: salah[0]!.indeks, baris: salah });
+    // the count the call replaces: per area in the count's order, the link whose rows count for it now (the pick the review uses) must be the stated one
+    if (berlakuSebelum) {
+      const eff = this.efektif(o);
+      for (const a of o.area) {
+        if (!Object.hasOwn(berlakuSebelum, a)) continue;
+        const t = eff.find((e) => e.r.area === a)?.t ?? null;
+        if ((t?.id ?? null) !== berlakuSebelum[a]) {
+          throw new Tolak("TAUTAN_AREA_BENTROK", { area: a, nama_penghitung: t?.nama ?? null, tautan_hitung_id: t?.id ?? null, dipakai_pada: t?.dipakai ?? null });
+        }
+      }
+    }
     const area = o.area.filter((a) => baris.some((r) => String(r.area).trim() === a));
     const t: TautanRow = {
       id: this.o.idBaru("7d"), kode: `pc:${c.kunci}`, tokoId: c.toko, opnameId: o.id, nama: c.nama.slice(0, 40), area, hitungUlang: false, ikatPonsel: false,

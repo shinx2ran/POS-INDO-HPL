@@ -244,6 +244,7 @@ describe("sending", () => {
     expect(aksiLog(a)[0]!.muatan).toEqual({
       versi: 1, stok_opname_id: id,
       baris: [{ barang_id: edg.barangId, qty: "2.5", area: "Gudang", catatan: "sisa roll" }, { barang_id: hpl.barangId, qty: "12", area: "Gudang" }],
+      berlaku_sebelum: { Gudang: null },   // no count of the area when the sheet was opened
     });
   });
 
@@ -285,10 +286,12 @@ describe("sending", () => {
     const u = userEvent.setup();
     const asli = a.aksiSekali.bind(a);
     const kunci: string[] = [];
+    const muatans: string[] = [];
     let putus = true;
     vi.spyOn(a, "aksiSekali").mockImplementation(async (aksi, toko, k, muatan) => {
       if (aksi !== "kirim_hitung_pc") return asli(aksi, toko, k, muatan);
       kunci.push(k);
+      muatans.push(JSON.stringify(muatan));
       if (putus) throw new GalatTransport("Failed to fetch");
       return asli(aksi, toko, k, muatan);
     });
@@ -302,6 +305,10 @@ describe("sending", () => {
     await screen.findByText("Hitungan area Gudang terkirim (1 barang). Menunggu persetujuan pemilik.");
     expect(new Set(kunci).size).toBe(1);
     expect(aksiLog(a)).toHaveLength(1);
+    // the frozen request goes again exactly as it was, with its berlaku_sebelum
+    expect(muatans.length).toBeGreaterThan(1);
+    expect(new Set(muatans).size).toBe(1);
+    expect(JSON.parse(muatans[0]!).berlaku_sebelum).toEqual({ Gudang: null });
     const kiriman = screen.getByRole("region", { name: "Kiriman hitungan" });
     expect(kiriman.querySelectorAll("details")).toHaveLength(1);
   });
@@ -1277,6 +1284,177 @@ describe("the helpers of the unit boxes", () => {
     expect(bacaDrafLengkap(k)).toEqual({ draf: { x: { jumlah: { "u-dus": "2" }, catatan: "" } }, awal: "abc", perlu: { y: { dasar: "12", lewati: true } }, ada: true });
     localStorage.removeItem(k);
     expect(bacaDrafLengkap(k).ada).toBe(false);
+  });
+});
+
+describe("the database's check of the replaced count (berlaku_sebelum)", () => {
+  const nilai = (nama: string) => (screen.getByLabelText(`Jumlah ${nama}`) as HTMLInputElement).value;
+  const bukaSebagai = async (a: AdapterPalsu, email: string, id: string) => {
+    await a.masuk(email, "sandi123");
+    await siap(email, `/opname/hitung?opname=${id}`, a);
+    await screen.findByRole("region", { name: "Lembar hitung" });
+  };
+  const BENTROK = "Area ini sudah dihitung orang lain";
+  const KONFIRMASI = "Kirim hitungan area ini?";
+  const kirimLog = (a: AdapterPalsu) => aksiLog(a).map((l) => ({ kunci: l.kunci, muatan: l.muatan as { baris: unknown[]; berlaku_sebelum: Record<string, string | null> } }));
+  /** the cashier opened Gudang counted by the senior (X) and has the confirmation open; then `selaKirim` happens before "Kirim" is pressed */
+  const sampaiKonfirmasi = async () => {
+    const d = await duniaTik();
+    const x = await kirimPc(d.a, EMAIL.senior, d.id, "Gudang", [["HPL-0001", "12"], ["PLY-0009", "4"]]);
+    d.tik();
+    await bukaSebagai(d.a, EMAIL.kasir, d.id);
+    await waitFor(() => expect(nilai(HPL)).toBe("12"));
+    const u = userEvent.setup();
+    await u.clear(screen.getByLabelText(`Jumlah ${PLY}`));
+    await isi(u, PLY, "8");
+    await u.click(screen.getByRole("button", { name: "Kirim hitungan area ini" }));
+    const konf = await screen.findByRole("dialog", { name: KONFIRMASI });
+    return { ...d, x, u, konf };
+  };
+
+  it("another user sends after the confirmation opened: the database refuses, the dialog opens, Tetap kirim sends with the new id under the same key", async () => {
+    const { a, id, x, tik, u, konf } = await sampaiKonfirmasi();
+    tik();
+    const y = await kirimPc(a, EMAIL.pemilik, id, "Gudang", [["HPL-0001", "20"]]);   // the pre-check was done: only the database can see it
+    await a.masuk(EMAIL.kasir, "sandi123");
+    await u.click(within(konf).getByRole("button", { name: "Kirim" }));
+    const d = await screen.findByRole("dialog", { name: BENTROK });
+    expect(d.textContent).toMatch(/Area Gudang sudah dihitung oleh Pemilik Contoh \(\d\d \w{3} 2026 \d\d:\d\d\) sejak lembar ini dibuka\./);
+    expect(screen.queryByRole("dialog", { name: KONFIRMASI })).toBeNull();
+    let l = kirimLog(a);
+    expect(l).toHaveLength(3);   // the senior's call, the owner's, the cashier's refused one
+    expect(l[2]!.muatan.berlaku_sebelum).toEqual({ Gudang: x });
+    await u.click(within(d).getByRole("button", { name: "Tetap kirim isian saya" }));
+    const k2 = await screen.findByRole("dialog", { name: KONFIRMASI });
+    expect(k2.textContent).toContain("Area ini sudah dihitung oleh Pemilik Contoh");
+    await u.click(within(k2).getByRole("button", { name: "Kirim" }));
+    await screen.findByText("Hitungan area Gudang terkirim (2 barang). Menunggu persetujuan pemilik.");
+    l = kirimLog(a);
+    expect(l).toHaveLength(4);
+    expect(l[3]!.muatan.berlaku_sebelum).toEqual({ Gudang: y });   // the newly loaded count
+    expect(l[3]!.kunci).toBe(l[2]!.kunci);   // a refusal wrote nothing: the intent keeps its key
+    expect(l[3]!.muatan.baris).toHaveLength(2);
+    await a.masuk(EMAIL.pemilik, "sandi123");
+    expect((await a.tinjauOpname(CV, id)).find((r) => r.kode === "PLY-0009")!.qtyHitung).toBe("8.000");
+  });
+
+  it("the same refusal: Muat hitungan terbaru refills the sheet with the other user's rows and nothing of the cashier was written", async () => {
+    const { a, id, tik, u, konf } = await sampaiKonfirmasi();
+    tik();
+    await kirimPc(a, EMAIL.pemilik, id, "Gudang", [["HPL-0001", "20"], ["EDG-0022", "2.5"]]);
+    await a.masuk(EMAIL.kasir, "sandi123");
+    await u.click(within(konf).getByRole("button", { name: "Kirim" }));
+    const d = await screen.findByRole("dialog", { name: BENTROK });
+    await u.click(within(d).getByRole("button", { name: "Muat hitungan terbaru" }));
+    await waitFor(() => expect(nilai(HPL)).toBe("20"));
+    expect(nilai(EDGING)).toBe("2,5");
+    expect(nilai(PLY)).toBe("");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await a.masuk(EMAIL.pemilik, "sandi123");
+    expect((await a.tinjauOpname(CV, id)).find((r) => r.kode === "HPL-0001")!.qtyHitung).toBe("20.000");
+  });
+
+  it("the accepted count was withdrawn after the pre-check: the dialog says so; Tetap kirim then names no count and states null", async () => {
+    const { a, x, id, u, konf } = await sampaiKonfirmasi();
+    await a.masuk(EMAIL.pemilik, "sandi123");
+    expect((await a.aksiSekali("tarik_tautan_hitung", CV, crypto.randomUUID(), { versi: 1, tautan_hitung_id: x })).ok).toBe(true);
+    await a.masuk(EMAIL.kasir, "sandi123");
+    await u.click(within(konf).getByRole("button", { name: "Kirim" }));
+    const d = await screen.findByRole("dialog", { name: BENTROK });
+    expect(d.textContent).toMatch(/Hitungan yang menjadi dasar lembar ini \(oleh Budi Senior, .+\) sudah ditarik pemilik\. Kalau Anda mengirim isian ini, isinya dihitung lagi\./);
+    await u.click(within(d).getByRole("button", { name: "Tetap kirim isian saya" }));
+    const k2 = await screen.findByRole("dialog", { name: KONFIRMASI });
+    expect(k2.textContent).not.toContain("sudah dihitung oleh");
+    await u.click(within(k2).getByRole("button", { name: "Kirim" }));
+    await screen.findByText(/Hitungan area Gudang terkirim/);
+    const l = kirimLog(a);
+    expect(l[l.length - 1]!.muatan.berlaku_sebelum).toEqual({ Gudang: null });
+    expect(id).toBeTruthy();
+  });
+
+  it("Kembali on the database's dialog sends nothing more", async () => {
+    const { a, id, tik, u, konf } = await sampaiKonfirmasi();
+    tik();
+    await kirimPc(a, EMAIL.pemilik, id, "Gudang", [["HPL-0001", "20"]]);
+    await a.masuk(EMAIL.kasir, "sandi123");
+    await u.click(within(konf).getByRole("button", { name: "Kirim" }));
+    await u.click(within(await screen.findByRole("dialog", { name: BENTROK })).getByRole("button", { name: "Kembali" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(kirimLog(a)).toHaveLength(3);
+    expect(nilai(PLY)).toBe("8");   // the typing stays
+  });
+
+  it("the payload always carries berlaku_sebelum with the one area: null for an empty area, the count's id after a count", async () => {
+    const { a, id } = await duniaTik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    const u = userEvent.setup();
+    await isi(u, HPL, "3");
+    await kirimArea(u);
+    await screen.findByText(/Hitungan area Gudang terkirim/);
+    await u.click(screen.getByRole("button", { name: /^Toko/ }));
+    await isi(u, HPL, "2");
+    await kirimArea(u);
+    await screen.findByText(/Hitungan area Toko terkirim/);
+    const l = kirimLog(a);
+    expect(l[0]!.muatan.berlaku_sebelum).toEqual({ Gudang: null });
+    expect(l[1]!.muatan.berlaku_sebelum).toEqual({ Toko: null });
+    // revising Gudang states the send it replaces
+    await u.click(screen.getByRole("button", { name: /^Gudang/ }));
+    await waitFor(() => expect(nilai(HPL)).toBe("3"));
+    await u.clear(screen.getByLabelText(`Jumlah ${HPL}`));
+    await isi(u, HPL, "9");
+    await kirimArea(u);
+    await waitFor(() => expect(kirimLog(a)).toHaveLength(3));
+    const idPertama = (await a.hitungPc(CV)).kiriman.find((k) => k.baris.some((r) => r.area === "Gudang" && r.qtyDasar === "3.000"))!.id;
+    expect(kirimLog(a)[2]!.muatan.berlaku_sebelum).toEqual({ Gudang: idPertama });
+  });
+
+  describe("the fake follows the database's shape rules", () => {
+    const siapkan = async () => {
+      const d = await duniaTik();
+      const hpl = (await satuanDari(d.a, CV, "HPL-0001")).barangId;
+      const ply = (await satuanDari(d.a, CV, "PLY-0009")).barangId;
+      await d.a.masuk(EMAIL.kasir, "sandi123");
+      const kirim = (baris: unknown[], sebelum?: unknown) => d.a.aksiSekali("kirim_hitung_pc", CV, crypto.randomUUID(), { versi: 1, stok_opname_id: d.id, baris, ...(sebelum === undefined ? {} : { berlaku_sebelum: sebelum }) });
+      return { ...d, hpl, ply, kirim };
+    };
+    const U1 = "0c0f0000-0000-4000-8000-0000000000a1";
+
+    it("not an object, a bad value, a missing area, an extra key: MUATAN_TIDAK_VALID with the column; an absent key is no check", async () => {
+      const { hpl, ply, kirim } = await siapkan();
+      const g = { barang_id: hpl, qty: "1", area: " Gudang " };   // the area is trimmed
+      const t = { barang_id: ply, qty: "1", area: "Toko" };
+      for (const salah of ["x", null, [], 5]) expect(await kirim([g], salah)).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "berlaku_sebelum" } });
+      expect(await kirim([g], { Gudang: "bukan-uuid" })).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "berlaku_sebelum.Gudang" } });
+      expect(await kirim([g], { Gudang: 5 })).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "berlaku_sebelum.Gudang" } });
+      expect(await kirim([g], {})).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "berlaku_sebelum.Gudang" } });   // a missing area
+      expect(await kirim([g, t], { Toko: null })).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "berlaku_sebelum.Gudang" } });
+      expect(await kirim([g], { Gudang: null, Toko: null })).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "berlaku_sebelum.Toko" } });   // an extra key
+      expect(await kirim([g], { Gudang: null, " Gudang ": null })).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "berlaku_sebelum. Gudang " } });
+      expect(await kirim([g], { Gudang: null })).toMatchObject({ ok: true });   // null: no count of the area
+      expect(await kirim([g, t], { Gudang: null, Toko: null })).toMatchObject({ ok: false, kode: "TAUTAN_AREA_BENTROK" });   // Gudang has a count by now: the check is after the rows
+    });
+
+    it("the check comes after the row checks and names the current count: all null when the area has none now", async () => {
+      const { a, id, hpl, kirim } = await siapkan();
+      const g = { barang_id: hpl, qty: "1", area: "Gudang" };
+      // a wrong row and a wrong claim together: the row answers first
+      expect(await kirim([{ ...g, area: "Gudang" }, { barang_id: hpl, qty: "1", area: "Tidak ada" }], { Gudang: U1, "Tidak ada": null })).toMatchObject({ ok: false, kode: "BARIS_HITUNG_AREA_LAIN" });
+      // no count, a count claimed: refused with nulls
+      expect(await kirim([g], { Gudang: U1 })).toMatchObject({ ok: false, kode: "TAUTAN_AREA_BENTROK", rincian: { area: "Gudang", nama_penghitung: null, tautan_hitung_id: null, dipakai_pada: null } });
+      const j = await kirim([g], { Gudang: null });
+      expect(j.ok).toBe(true);
+      const x = (j.data as { tautan_hitung_id: string }).tautan_hitung_id;
+      // a count exists: null claimed, refused with that count
+      const r = await kirim([g], { Gudang: null });
+      expect(r).toMatchObject({ ok: false, kode: "TAUTAN_AREA_BENTROK", rincian: { area: "Gudang", nama_penghitung: "Sari Kasir", tautan_hitung_id: x } });
+      expect((r.rincian as { dipakai_pada: string }).dipakai_pada).toMatch(/^2026-12-07T/);
+      // the right claim (upper case ids too) goes through; the effective pick is the review's, so after a withdrawal nothing counts
+      expect(await kirim([g], { Gudang: x.toUpperCase() })).toMatchObject({ ok: true });
+      await a.masuk(EMAIL.pemilik, "sandi123");
+      const tinjau = await a.tinjauOpname(CV, id);
+      expect(tinjau.find((q) => q.kode === "HPL-0001")!.qtyHitung).toBe("1.000");
+    });
   });
 });
 
