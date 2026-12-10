@@ -1089,7 +1089,7 @@ export class AdapterPalsu implements Adapter {
     if (stk !== null) return { data: stk, peringatan };
     const mst = this.master.jalankan(aksi, c, m, per);
     if (mst !== null) return { data: mst, peringatan };
-    const plg = jalankanPelanggan({ pelanggan: this.pelanggan, idBaru: (awal) => this.idBaru(awal) }, aksi, c, m);
+    const plg = jalankanPelanggan({ pelanggan: this.pelanggan, idBaru: (awal) => this.idBaru(awal), toko: this.toko, peranDi: (t) => this.saya().peran[t] }, aksi, c, m);
     if (plg !== null) return { data: plg, peringatan };
     switch (aksi) {
       case "simpan_nota":

@@ -1,6 +1,7 @@
 // Pelanggan (customers, spec 2.3.11 and 2.3.12): the active store's customer list (DaftarPelanggan, with the store's terms and tempo balance), searched
 // by code, name or phone and filtered by tempo, overdue balance and price tier; the add and change of one customer (simpan_pelanggan, any selling role)
-// and, for the owner only, the store's terms in the same dialog as a separate section (simpan_syarat_pelanggan). Nothing is ever deleted (a customer that
+// and, for the owner only, the store's terms in the same dialog as a separate section (simpan_syarat_pelanggan) and the button "Impor dari templat"
+// to /pelanggan/impor (PelangganImpor.tsx, impor_pelanggan). Nothing is ever deleted (a customer that
 // should go is made inactive and leaves this list). Umum is not a customer to edit and is not listed. Everything is for the active store: the terms and the
 // balances shown and written are those of that store only, and a store switch reopens the screen empty (keyed by store).
 // The saves keep one request key per intent as Barang.tsx does (useNiat, storage name `pelanggan`, intents `simpan` and `syarat`): kept after a refusal,
@@ -9,6 +10,7 @@
 // every confirmed save.
 import type { Aksi, Jawaban } from "@pos/kontrak";
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router";
 import { formBaru, formBerubah, formDari, formSyaratDari, muatanPelanggan, muatanSyarat, namaTingkat, setelahSimpanPelanggan, setelahSimpanSyarat, syaratBerubah, syaratKosong } from "../data/pelanggan-form.ts";
 import { PELANGGAN_UMUM_ID, type PelangganToko, type TingkatHarga } from "../data/jenis.ts";
 import { rupiah } from "../data/waktu.ts";
@@ -46,6 +48,7 @@ type Saring = "semua" | "tempo" | "tunggakan";
 function IsiPelanggan() {
   const { adapter, tokoAktif } = useApp();
   const baca = useBaca();
+  const navigate = useNavigate();
   const toko = tokoAktif!.toko.id;
   const pemilik = tokoAktif!.peran === "pemilik";
   const niat = useNiat(toko, { simpan: "pelanggan" });
@@ -219,7 +222,12 @@ function IsiPelanggan() {
 
   return (
     <div className="max-w-6xl">
-      <Judul kanan={<Tombol disabled={kunciForm} onClick={bukaBaru}>Tambah pelanggan</Tombol>}>Pelanggan</Judul>
+      <Judul kanan={(
+        <div className="flex gap-2">
+          {pemilik ? <Tombol varian="kedua" disabled={kunciForm} onClick={() => navigate("/pelanggan/impor")}>Impor dari templat</Tombol> : null}
+          <Tombol disabled={kunciForm} onClick={bukaBaru}>Tambah pelanggan</Tombol>
+        </div>
+      )}>Pelanggan</Judul>
       {galat ? <PesanInfo warna="kuning">{galat}</PesanInfo> : null}
       {hasil && !dlg ? <PesanInfo warna="hijau">{hasil}</PesanInfo> : null}
       {dlg ? (

@@ -20,6 +20,7 @@ import { KasHarian } from "./hal/KasHarian.tsx";
 import { Masuk } from "./hal/Masuk.tsx";
 import { HalKoreksiPembelian, HalPembelianBaru } from "./hal/FormPembelian.tsx";
 import { HalPelanggan } from "./hal/Pelanggan.tsx";
+import { HalPelangganImpor } from "./hal/PelangganImpor.tsx";
 import { HalOpname } from "./hal/Opname.tsx";
 import { HalOpnameDetail } from "./hal/OpnameDetail.tsx";
 import { HalHitungPc } from "./hal/HitungPc.tsx";
@@ -79,6 +80,7 @@ export function App() {
           <Route path="/pengaturan-nota" element={<PengaturanNota />} />
           <Route path="/supplier" element={<HalSupplier />} />
           <Route path="/pelanggan" element={<HalPelanggan />} />
+          <Route path="/pelanggan/impor" element={<HalPelangganImpor />} />
           <Route path="/barang" element={<HalBarang />} />
           <Route path="/pembelian" element={<HalPembelian />} />
           <Route path="/pembelian/baru" element={<HalPembelianBaru />} />

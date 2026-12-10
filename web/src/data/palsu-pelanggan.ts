@@ -1,9 +1,12 @@
-// The customer master of the fake backend (spec 4.5: simpan_pelanggan, simpan_syarat_pelanggan), written to the order and the refusals of
-// `_aksi_simpan_pelanggan` and `_aksi_simpan_syarat_pelanggan` (db/migrations/0420_aksi_master.sql). [Builder decision] The fake is not the
-// authority; it has no audit rows and no store locks (a refused action is rolled back by the adapter, as the database does). All data is invented.
-import { KODE_POLA, PERAN_AKSI } from "@pos/kontrak";
+// The customer master of the fake backend (spec 4.5: simpan_pelanggan, simpan_syarat_pelanggan, impor_pelanggan), written to the order and the
+// refusals of `_aksi_simpan_pelanggan`, `_aksi_simpan_syarat_pelanggan` and `_aksi_impor_pelanggan` (db/migrations/0420_aksi_master.sql).
+// [Builder decision] The fake is not the authority; it has no audit rows and no store locks (a refused action is rolled back by the adapter,
+// as the database does). Where `impor_pelanggan` is looser than the database it says so there. All data is invented.
+import { KODE_POLA, PERAN_AKSI, PESAN_KODE } from "@pos/kontrak";
+import { desimalTeks, sel as selCell } from "./barang-impor.ts";
+import type { Sel } from "./xlsx.ts";
 import { type Ctx, type M, Tolak, UUID } from "./palsu-dasar.ts";
-import { PELANGGAN_UMUM_ID, type TingkatHarga } from "./jenis.ts";
+import { PELANGGAN_UMUM_ID, type TingkatHarga, type Toko } from "./jenis.ts";
 
 /** One customer (a global row) with its terms per store. */
 export interface PelangganPalsu {
@@ -69,13 +72,16 @@ function baris(p: PelangganPalsu): M {
 export interface IndukPelanggan {
   pelanggan: PelangganPalsu[];
   idBaru: (awal: string) => string;
+  toko: readonly Toko[];
+  /** the signed-in user's role in a store, undefined when not a member */
+  peranDi: (toko: string) => string | undefined;
 }
 
 /** The body of one action; null when the action is not one of the customer master's. */
 export function jalankanPelanggan(i: IndukPelanggan, aksi: string, c: Ctx, m: M): unknown {
-  if (aksi !== "simpan_pelanggan" && aksi !== "simpan_syarat_pelanggan") return null;
+  if (aksi !== "simpan_pelanggan" && aksi !== "simpan_syarat_pelanggan" && aksi !== "impor_pelanggan") return null;
   if (!PERAN_AKSI[aksi].includes(c.peran)) throw new Tolak("PERAN_TIDAK_BOLEH", { peran: c.peran, aksi });
-  return aksi === "simpan_pelanggan" ? simpanPelanggan(i, c, m) : simpanSyarat(i, c, m);
+  return aksi === "simpan_pelanggan" ? simpanPelanggan(i, c, m) : aksi === "simpan_syarat_pelanggan" ? simpanSyarat(i, c, m) : imporPelanggan(i, m);
 }
 
 function simpanPelanggan(i: IndukPelanggan, c: Ctx, m: M) {
@@ -148,4 +154,190 @@ function simpanSyarat(i: IndukPelanggan, c: Ctx, m: M) {
   const hari = bilangan(m, "lama_tempo_hari", "lama_tempo_hari", 1, 365);
   p.syarat[c.toko] = { tingkat, tempoBoleh, limit, hari };
   return { syarat: { pelanggan_id: p.id, toko_id: c.toko, tingkat_harga: tingkat, tempo_boleh: tempoBoleh, limit_tempo: limit, lama_tempo_hari: hari } };
+}
+
+// ---------------------------------------------------------------- impor_pelanggan
+
+const sel = (v: unknown) => selCell(v as Sel);
+/** _sel: a cell as trimmed text; null when blank, and for anything that is not a string, number or boolean. */
+const selR = (r: M, k: string): string | null => (typeof r[k] === "string" || typeof r[k] === "number" || typeof r[k] === "boolean" ? sel(r[k]) : null);
+const yaTidak = (t: string | null): boolean | null => (t === null ? null : t.toLowerCase() === "ya" ? true : t.toLowerCase() === "tidak" ? false : null);
+const pilih = <T extends string>(t: string | null, daftar: readonly T[]): T | null => (t === null ? null : daftar.find((x) => x === t.toLowerCase()) ?? null);
+/** The Orang/Badan and Jenis nota biasa cells: runs of whitespace and underscores read as one space, without case. */
+const kata = (t: string | null) => (t ?? "").replace(/[\s_]+/g, " ").toLowerCase();
+
+interface Gabung {
+  baru: PelangganPalsu;
+  galat: M[];
+  turun: M[];
+}
+
+/** _impor_pelanggan_gabung: one row of the file merged onto the stored customer (null for a new code): the cells' errors and the faktur/komisi downgrade. */
+function gabungBaris(r: M, lama: PelangganPalsu | null, baris: number): Gabung {
+  const ada = lama !== null;
+  const s = selR(r, "s")!;
+  const baru: PelangganPalsu = lama ? { ...lama, syarat: lama.syarat } : {
+    id: "", kode: s, nama: "", alamat: null, telepon: null, jenis: "", orangBadan: "", jenisIdentitas: null, nomorIdentitas: null,
+    jenisNotaBiasa: "eceran", terimaKomisi: false, catatanKasir: null, aktif: true, syarat: {},
+  };
+  const galat: M[] = [];
+  const turun: M[] = [];
+  const g = (kolom: string, kode: string, sebab?: string) => galat.push({ lembar: "Pelanggan", baris, kolom, kode, pesan: (PESAN_KODE[kode] ?? kode) + (sebab ? ` (${sebab})` : "") });
+  const panjang = (t: string | null) => (t === null ? 0 : [...t].length);
+  const a = selR(r, "a");
+  if ((a === null && !ada) || panjang(a) > 100) g("A", "BARIS_TIDAK_VALID", "Nama");
+  baru.nama = a ?? baru.nama;
+  const b = selR(r, "b");
+  if (typeof r.b === "number") g("B", "BARIS_TIDAK_VALID", "Telepon tersimpan sebagai angka");
+  else if (panjang(b) > 40) g("B", "BARIS_TIDAK_VALID", "Telepon");
+  baru.telepon = b ?? baru.telepon;
+  const c = selR(r, "c");
+  if (panjang(c) > 250) g("C", "BARIS_TIDAK_VALID", "Alamat");
+  baru.alamat = c ?? baru.alamat;
+  const d = selR(r, "d");
+  const jenis = pilih(d, ["langganan", "tukang", "kontraktor", "internal"] as const);
+  if ((d !== null && jenis === null) || (d === null && !ada)) g("D", "BARIS_TIDAK_VALID", "Jenis");
+  baru.jenis = jenis ?? baru.jenis;
+  const e = selR(r, "e");
+  const ob = kata(e) === "orang pribadi" ? "orang_pribadi" : kata(e) === "badan" ? "badan" : null;
+  if ((e !== null && ob === null) || (e === null && !ada)) g("E", "BARIS_TIDAK_VALID", "Orang/Badan");
+  baru.orangBadan = ob ?? baru.orangBadan;
+  const f = selR(r, "f");
+  const ji = pilih(f, ["npwp", "nik", "paspor", "lainnya"] as const);
+  if (f !== null && ji === null) g("F", "BARIS_TIDAK_VALID", "Jenis identitas");
+  baru.jenisIdentitas = ji ?? baru.jenisIdentitas;
+  if (typeof r.g === "number") g("G", "IDENTITAS_TIDAK_VALID", "tersimpan sebagai angka");
+  baru.nomorIdentitas = selR(r, "g") ?? baru.nomorIdentitas;
+  if (baru.nomorIdentitas !== null && (baru.jenisIdentitas === null || ((baru.jenisIdentitas === "npwp" || baru.jenisIdentitas === "nik") && !/^[0-9]{16}$/.test(baru.nomorIdentitas)) || panjang(baru.nomorIdentitas) > 40)) {
+    g("G", "IDENTITAS_TIDAK_VALID");
+  }
+  const h = selR(r, "h");
+  const jn = kata(h) === "eceran" ? "eceran" : kata(h) === "faktur pajak" ? "faktur_pajak" : null;
+  if (h !== null && jn === null) g("H", "BARIS_TIDAK_VALID", "Jenis nota biasa");
+  baru.jenisNotaBiasa = jn ?? baru.jenisNotaBiasa;
+  const ik = selR(r, "i");
+  const tk = yaTidak(ik);
+  if (ik !== null && tk === null) g("I", "BARIS_TIDAK_VALID", "Ya atau Tidak");
+  baru.terimaKomisi = tk ?? baru.terimaKomisi;
+  const cr = selR(r, "r");
+  if (panjang(cr) > 200) g("R", "BARIS_TIDAK_VALID", "Catatan kasir");
+  baru.catatanKasir = cr ?? baru.catatanKasir;
+  // the downgrade (templates note: the copy sent without identity numbers)
+  if (baru.jenisNotaBiasa === "faktur_pajak" && !(id16(baru.jenisIdentitas, baru.nomorIdentitas) && (baru.alamat ?? "").trim() !== "")) {
+    baru.jenisNotaBiasa = "eceran";
+    turun.push({ baris, kode: s, kolom: "H", dari: "faktur_pajak", ke: "eceran" });
+  }
+  if (baru.terimaKomisi && !id16(baru.jenisIdentitas, baru.nomorIdentitas)) {
+    baru.terimaKomisi = false;
+    turun.push({ baris, kode: s, kolom: "I", dari: true, ke: false });
+  }
+  return { baru, galat, turun };
+}
+
+/** One store's terms of a row: the store's four columns (J-M, N-Q). A value that is null is not in the row (the stored one stays). */
+interface SyaratBaris {
+  tokoId: string;
+  tingkat: TingkatHarga | null;
+  tempoBoleh: boolean | null;
+  limit: number | null;
+  hari: number | null;
+}
+
+/**
+ * impor_pelanggan (_aksi_impor_pelanggan): the payload checks, every row error collected (IMPOR_ADA_GALAT, nothing saved), then the apply
+ * (new customers, changed fields, terms per store). [Builder decision] No store locks, no audit rows, and the "merged again at write time"
+ * step is the one merge of the check (nothing runs between the two in the fake).
+ */
+function imporPelanggan(i: IndukPelanggan, m: M) {
+  teks(m, "batch_impor", true, "batch_impor", 100);
+  const daftar = m.pelanggan ?? [];
+  const huruf = "abcdefghijklmnopqrs".split("");
+  if (!Array.isArray(daftar) || daftar.some((e) => typeof e !== "object" || e === null || Array.isArray(e)
+    || typeof (e as M).baris !== "number" || !Number.isInteger((e as M).baris) || ((e as M).baris as number) < 1 || ((e as M).baris as number) > 1_000_000
+    || huruf.some((k) => typeof (e as M)[k] === "object" && (e as M)[k] !== null))) throw salah("pelanggan");
+  const rows = daftar as M[];
+  if (rows.some((e) => "t" in e)) throw salah("pelanggan.t");
+
+  const pemilik = new Set(i.toko.filter((t) => i.peranDi(t.id) === "pemilik").map((t) => t.id));
+  const galat: M[] = [];
+  const g = (baris: number, kolom: string, kode: string, sebab?: string) =>
+    galat.push({ lembar: "Pelanggan", baris, kolom, kode, pesan: (PESAN_KODE[kode] ?? kode) + (sebab ? ` (${sebab})` : "") });
+
+  // 1. check every row and plan the merge
+  interface Rencana { baris: number; kunci: string; kode: string; baru: PelangganPalsu; lama: PelangganPalsu | null; syarat: SyaratBaris[] }
+  const rencana: Rencana[] = [];
+  const dilihat = new Set<string>();
+  const turun: M[] = [];
+  for (const r of rows) {
+    const baris = r.baris as number;
+    if (huruf.every((k) => selR(r, k) === null)) continue;
+    const s = selR(r, "s");
+    const a = selR(r, "a");
+    if ((s ?? "").toUpperCase().startsWith("CONTOH") || (a ?? "").toUpperCase().startsWith("CONTOH") || (selR(r, "r") ?? "").includes("CONTOH - hapus")) {
+      g(baris, (s ?? "").toUpperCase().startsWith("CONTOH") ? "S" : (a ?? "").toUpperCase().startsWith("CONTOH") ? "A" : "R", "BARIS_CONTOH");
+      continue;
+    }
+    if (s === null || !KODE_POLA.test(s) || s.toLowerCase() === "umum") { g(baris, "S", "BARIS_TIDAK_VALID", "Kode pelanggan"); continue; }
+    const kunci = s.toLowerCase();
+    if (dilihat.has(kunci)) { g(baris, "S", "KODE_SUDAH_DIPAKAI", "dua kali di berkas"); continue; }
+    dilihat.add(kunci);
+    const lama = i.pelanggan.find((x) => x.kode.toLowerCase() === kunci) ?? null;
+    const gb = gabungBaris(r, lama, baris);
+    galat.push(...gb.galat);
+    turun.push(...gb.turun);
+    // terms per store
+    const syarat: SyaratBaris[] = [];
+    for (const [kodeToko, kolom] of [["CV", ["j", "k", "l", "m"]], ["TOKO2", ["n", "o", "p", "q"]]] as const) {
+      if (kolom.every((k) => selR(r, k) === null)) continue;
+      const huruf0 = kolom[0].toUpperCase();
+      const toko = i.toko.find((t) => t.kode === kodeToko);
+      if (!toko) { g(baris, huruf0, "TOKO_TIDAK_DIKENAL", kodeToko); continue; }
+      if (!pemilik.has(toko.id)) { g(baris, huruf0, "PERAN_TIDAK_BOLEH"); continue; }
+      const t = selR(r, kolom[0]);
+      const tingkat = pilih(t, ["standar", "tukang", "langganan"] as const);
+      if (t !== null && tingkat === null) g(baris, huruf0, "BARIS_TIDAK_VALID", "Tingkat harga");
+      const tbT = selR(r, kolom[1]);
+      const tb = yaTidak(tbT);
+      if (tbT !== null && tb === null) g(baris, kolom[1].toUpperCase(), "BARIS_TIDAK_VALID", "Ya atau Tidak");
+      const limit = desimalTeks(r[kolom[2]] as Sel, 0, 0, 9_000_000_000_000);
+      if (selR(r, kolom[2]) !== null && limit === null) g(baris, kolom[2].toUpperCase(), "BARIS_TIDAK_VALID", "Limit bilangan bulat");
+      const hari = desimalTeks(r[kolom[3]] as Sel, 0, 1, 365);
+      if (selR(r, kolom[3]) !== null && hari === null) g(baris, kolom[3].toUpperCase(), "BARIS_TIDAK_VALID", "Lama tempo 1-365 hari");
+      syarat.push({ tokoId: toko.id, tingkat, tempoBoleh: tb, limit, hari });
+    }
+    rencana.push({ baris, kunci, kode: s, baru: gb.baru, lama, syarat });
+  }
+  if (galat.length) {
+    throw new Tolak("IMPOR_ADA_GALAT", {
+      baris: galat.sort((x, y) => Number(x.baris) - Number(y.baris) || (String(x.kolom) < String(y.kolom) ? -1 : String(x.kolom) > String(y.kolom) ? 1 : 0)),
+    });
+  }
+
+  // 2. apply
+  let baruN = 0, ubahN = 0, syaratBaru = 0, syaratUbah = 0;
+  const sama = (x: PelangganPalsu, y: PelangganPalsu) => (["nama", "telepon", "alamat", "jenis", "orangBadan", "jenisIdentitas", "nomorIdentitas", "jenisNotaBiasa", "terimaKomisi", "catatanKasir"] as const)
+    .every((k) => x[k] === y[k]);
+  for (const p of rencana) {
+    let kini: PelangganPalsu;
+    if (!p.lama) {
+      kini = { ...p.baru, id: i.idBaru("c9"), aktif: true, syarat: {} };
+      i.pelanggan.push(kini);
+      baruN += 1;
+    } else {
+      kini = p.lama;
+      if (!sama(p.baru, p.lama)) {
+        Object.assign(kini, { nama: p.baru.nama, telepon: p.baru.telepon, alamat: p.baru.alamat, jenis: p.baru.jenis, orangBadan: p.baru.orangBadan,
+          jenisIdentitas: p.baru.jenisIdentitas, nomorIdentitas: p.baru.nomorIdentitas, jenisNotaBiasa: p.baru.jenisNotaBiasa, terimaKomisi: p.baru.terimaKomisi,
+          catatanKasir: p.baru.catatanKasir });
+        ubahN += 1;
+      }
+    }
+    for (const x of p.syarat) {
+      const st = kini.syarat[x.tokoId];
+      const sb = { tingkat: x.tingkat ?? st?.tingkat ?? "standar", tempoBoleh: x.tempoBoleh ?? st?.tempoBoleh ?? false, limit: x.limit ?? st?.limit ?? null, hari: x.hari ?? st?.hari ?? null };
+      if (!st) { kini.syarat[x.tokoId] = sb; syaratBaru += 1; }
+      else if (sb.tingkat !== st.tingkat || sb.tempoBoleh !== st.tempoBoleh || sb.limit !== st.limit || sb.hari !== st.hari) { kini.syarat[x.tokoId] = sb; syaratUbah += 1; }
+    }
+  }
+  return { laporan: { pelanggan_baru: baruN, pelanggan_diubah: ubahN, syarat_baru: syaratBaru, syarat_diubah: syaratUbah, diturunkan: turun, peringatan: [] } };
 }
