@@ -1,7 +1,7 @@
 // Thousands dots while typing in the money boxes (InputUang / KotakUang): the caret and the value sent, in the box itself and on the
 // screens that take money (Kasir, Kas harian, Pembelian). The other converted fields are checked in their own screen's test file.
 // Every name and number is invented.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { MemoryRouter } from "react-router";
@@ -688,7 +688,51 @@ describe("Kasir: the Simpan button follows the same quantity rule as F9", () => 
     await u.clear(q);
     await u.type(q, "0");
     await u.click(screen.getByRole("button", { name: /Simpan/ }));
-    expect(await screen.findByText("Jumlah barang tidak valid.")).toBeTruthy();
+    expect(await screen.findByText("Jumlah barang tidak valid; jumlah lama dikembalikan. Periksa, lalu tekan Simpan lagi.")).toBeTruthy();
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
+  });
+
+  it("a double-click on Simpan after a changed quantity: the second click of the pair does not save either", async () => {
+    const { a, u } = await siapKasir();
+    const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
+    await u.clear(q);
+    await u.type(q, "3");
+    await u.dblClick(screen.getByRole("button", { name: /Simpan/ }));
+    expect(await screen.findByText("Jumlah diubah. Periksa total, lalu tekan Simpan lagi.")).toBeTruthy();
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
+    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await screen.findByTestId("nomor-nota");
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(1);
+  });
+
+  it("an IME still composing in the cell when Simpan is pressed: the quantity the blur takes is shown first, not saved by that click", async () => {
+    const { a } = await siapKasir();
+    const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
+    const tombol = screen.getByRole("button", { name: /Simpan/ });
+    q.focus();
+    fireEvent.compositionStart(q);
+    fireEvent.change(q, { target: { value: "3" } });
+    fireEvent.pointerDown(tombol);
+    fireEvent.mouseDown(tombol);
+    fireEvent.compositionEnd(q);
+    act(() => { tombol.focus(); });
+    fireEvent.mouseUp(tombol);
+    fireEvent.click(tombol, { detail: 1 });
+    expect(await screen.findByText("Jumlah diubah. Periksa total, lalu tekan Simpan lagi.")).toBeTruthy();
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
+    await waitFor(() => expect(screen.getByTestId("total").textContent).toContain("Rp 555.000"));
+  });
+
+  it("a press on Simpan while it is off (approval needed) does not ask for a second press", async () => {
+    const { a, u } = await siapKasir();
+    await u.type(screen.getByLabelText("Diskon nota"), "50000");
+    const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
+    await u.clear(q);
+    await u.type(q, "3");
+    const tombol = screen.getByRole("button", { name: /Simpan/ }) as HTMLButtonElement;
+    expect(tombol.disabled).toBe(true);
+    fireEvent.pointerDown(tombol);
+    expect(screen.queryByText("Jumlah diubah. Periksa total, lalu tekan Simpan lagi.")).toBeNull();
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
   });
 
