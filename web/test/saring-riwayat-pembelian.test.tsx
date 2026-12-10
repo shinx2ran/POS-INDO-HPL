@@ -116,6 +116,35 @@ describe("Riwayat: Bayar, Kasir and Tempo", () => {
     expect(screen.queryByRole("button", { name: "Hapus saringan" })).toBeNull();
   });
 
+  it("a stale choice does not come back when a later reload brings the option back, and Hapus saringan clears it", async () => {
+    const u = userEvent.setup();
+    const spy = await siapRiwayat();
+    await u.selectOptions(pilih("Kasir")!, "uid-budi");
+    await waitFor(async () => expect(await nomor()).toHaveLength(2));
+    spy.mockResolvedValue([nota({ notaId: "x", nomor: "INV-261207-009" }), nota({ notaId: "y", nomor: "INV-261207-010", kasirUid: "uid-citra", kasirNama: "Citra Contoh" })]);
+    await u.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(async () => expect(await nomor()).toHaveLength(2));
+    await u.selectOptions(pilih("Status")!, "aktif");
+    await u.click(screen.getByRole("button", { name: "Hapus saringan" }));
+    spy.mockResolvedValue(DATA);
+    await u.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(async () => expect(await nomor()).toHaveLength(4));
+    expect(pilih("Kasir")!.value).toBe("");
+  });
+
+  it("a stale choice does not return even without pressing Hapus saringan", async () => {
+    const u = userEvent.setup();
+    const spy = await siapRiwayat();
+    await u.selectOptions(pilih("Kasir")!, "uid-budi");
+    spy.mockResolvedValue([nota({ notaId: "x", nomor: "INV-261207-009" }), nota({ notaId: "y", nomor: "INV-261207-010", kasirUid: "uid-citra", kasirNama: "Citra Contoh" })]);
+    await u.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(async () => expect(await nomor()).toHaveLength(2));
+    spy.mockResolvedValue(DATA);
+    await u.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(async () => expect(await nomor()).toHaveLength(4));
+    expect(pilih("Kasir")!.value).toBe("");
+  });
+
   it("the total says it covers the loaded rows only when the cap is reached", async () => {
     await siapRiwayat(Array.from({ length: BATAS_RIWAYAT }, (_, i) => nota({ notaId: `n${i}`, nomor: `INV-261207-${String(i).padStart(3, "0")}`, total: 1_000 })));
     expect(screen.getByText(/Hanya 200 baris pertama/)).toBeTruthy();
@@ -202,6 +231,31 @@ describe("Pembelian: Status, Jenis and Supplier", () => {
     await waitFor(() => expect(nomorBeli()).toEqual(["INV/LAM/0009"]));
     expect(pilih("Supplier")).toBeNull();
     expect(screen.queryByRole("button", { name: "Hapus saringan" })).toBeNull();
+  });
+
+  it("a vanished supplier does not return after a reload that brings it back", async () => {
+    const u = userEvent.setup();
+    const spy = await siapBeli();
+    await u.selectOptions(pilih("Supplier")!, "s2");
+    await waitFor(() => expect(nomorBeli()).toHaveLength(2));
+    spy.mockResolvedValue([tagihan({ tagihanId: "t9", nomor: "INV/LAM/0009" })]);
+    await u.clear(screen.getByLabelText("Dari tanggal"));
+    await u.type(screen.getByLabelText("Dari tanggal"), "2026-12-02");
+    await waitFor(() => expect(nomorBeli()).toEqual(["INV/LAM/0009"]));
+    spy.mockResolvedValue(TAGIHAN);
+    await u.clear(screen.getByLabelText("Dari tanggal"));
+    await u.type(screen.getByLabelText("Dari tanggal"), "2026-12-01");
+    await waitFor(() => expect(nomorBeli()).toHaveLength(4));
+    expect(pilih("Supplier")!.value).toBe("");
+  });
+
+  it("overpaid bills are not netted against what is owed", async () => {
+    await siapBeli([
+      tagihan({ tagihanId: "a", nomor: "A", total: 500_000, sisa: 500_000 }),
+      tagihan({ tagihanId: "b", nomor: "B", total: 200_000, sisa: 0 }),
+      tagihan({ tagihanId: "c", nomor: "C", total: 300_000, sisa: -100_000 }),
+    ]);
+    expect(totalBeli()).toBe("3 tagihan · Total Rp 1.000.000 · Sisa Rp 500.000 · Lebih bayar Rp 100.000");
   });
 
   it("the totals say they cover the loaded rows only at the cap", async () => {

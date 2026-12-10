@@ -62,6 +62,13 @@ function DaftarBeli() {
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [hasil, setHasil] = useState<{ teks: string; peringatan: Peringatan } | null>(null);
 
+  // a chosen supplier that no longer occurs in the loaded rows is cleared for good, so it cannot come back with a later reload
+  useEffect(() => {
+    if (!daftar) return;
+    const ids = new Set(daftar.map((t) => t.supplierId));
+    setSupplierPilih((s) => (s === "" || (ids.size > 1 && ids.has(s)) ? s : ""));
+  }, [daftar]);
+
   const muat = useCallback(async () => {
     const h = await baca(() => adapter.daftarPembelian(toko, dari, sampai, BATAS_PEMBELIAN, 0));
     if (h.ok) setDaftar(h.nilai);
@@ -147,7 +154,7 @@ function DaftarBeli() {
       </div>}>Pembelian</Judul>
       <SaringDaftar nilai={cari} ubah={setCari} placeholder="Cari nomor, supplier, jumlah, status, jatuh tempo"
         tanggal={{ dari, sampai, ubahDari: setDari, ubahSampai: setSampai, ariaDari: "Dari tanggal", ariaSampai: "Sampai tanggal" }}
-        saringan={saringan} hasil={{ tampil: tampil.length, total: daftar?.length ?? 0 }} />
+        saringan={saringan} sesudahHapus={() => { setStatusPilih(""); setJenisPilih(""); setSupplierPilih(""); }} hasil={{ tampil: tampil.length, total: daftar?.length ?? 0 }} />
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {daftar && daftar.length >= BATAS_PEMBELIAN ? <PesanInfo warna="kuning">Hanya {daftar.length} baris pertama yang dimuat. Persempit tanggal untuk melihat sisanya.</PesanInfo> : null}
       {hasil ? <div className="mb-2"><PesanInfo warna="hijau">{hasil.teks}</PesanInfo><DaftarPeringatan peringatan={hasil.peringatan} /></div> : null}
@@ -178,7 +185,8 @@ function DaftarBeli() {
       </div>
       {tampil.length ? (
         <p className="mt-1 text-right text-sm" data-testid="jumlah-tagihan">
-          {dihitung.length} tagihan · Total {rupiah(dihitung.reduce((a, t) => a + t.total, 0))} · Sisa {rupiah(dihitung.reduce((a, t) => a + t.sisa, 0))}
+          {dihitung.length} tagihan · Total {rupiah(dihitung.reduce((a, t) => a + t.total, 0))} · Sisa {rupiah(dihitung.reduce((a, t) => a + Math.max(t.sisa, 0), 0))}
+          {dihitung.some((t) => t.sisa < 0) ? ` · Lebih bayar ${rupiah(dihitung.reduce((a, t) => a + Math.max(-t.sisa, 0), 0))}` : ""}
           {jumlahDibalik ? ` · ${jumlahDibalik} dibalik tidak dihitung` : ""}
           {daftar && daftar.length >= BATAS_PEMBELIAN ? " · hanya dari baris yang dimuat" : ""}
         </p>

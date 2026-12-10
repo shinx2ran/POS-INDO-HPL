@@ -40,6 +40,8 @@ export interface SaringProps {
    * appears while the search or one of them is not at its default and resets them (not the dates).
    */
   saringan?: readonly StatusSaring[];
+  /** called by "Hapus saringan" after the resets, so the screen can also clear choices of selects that are hidden right now */
+  sesudahHapus?: () => void;
   /** "N dari M baris" is shown while a filter is on */
   hasil?: { tampil: number; total: number };
   /** another filter of the screen is on (counts as "a filter is on" for the result line) */
@@ -56,7 +58,7 @@ function sedangMengetik(e: EventTarget | null): boolean {
   return e.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(e.tagName);
 }
 
-export function SaringDaftar({ nilai, ubah, placeholder, tanggal, status, saringan, hasil, aktifLain = false, ekstra, catatan }: SaringProps) {
+export function SaringDaftar({ nilai, ubah, placeholder, tanggal, status, saringan, sesudahHapus, hasil, aktifLain = false, ekstra, catatan }: SaringProps) {
   const [teks, setTeks] = useState(nilai);
   const kotak = useRef<HTMLInputElement>(null);
   const tunda = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -101,7 +103,8 @@ export function SaringDaftar({ nilai, ubah, placeholder, tanggal, status, saring
     clearTimeout(tunda.current);
     setTeks("");
     ubah("");
-    saringan?.forEach((x) => { if (x.nilai !== "") x.ubah(""); });
+    saringan?.forEach((x) => x.ubah(""));
+    sesudahHapus?.();
   };
   return (
     <div className="mb-2 flex flex-col gap-1">

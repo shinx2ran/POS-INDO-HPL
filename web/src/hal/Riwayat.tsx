@@ -171,6 +171,17 @@ export function Riwayat() {
   const [mencari, setMencari] = useState(false);
   const toko = tokoAktif?.toko.id ?? null;
 
+  // a chosen value that no longer occurs in the loaded rows is cleared for good, so it cannot come back with a later reload
+  useEffect(() => {
+    if (!daftar) return;
+    const ada = (f: (r: BarisRiwayat) => string | null | undefined) => new Set(daftar.map(f));
+    const metodeAda = ada((r) => r.metode);
+    const uidAda = ada((r) => r.kasirUid);
+    setBayar((b) => (b === "" || metodeAda.has(b) ? b : ""));
+    setKasirPilih((k) => (k === "" || (uidAda.size > 1 && uidAda.has(k)) ? k : ""));
+    if (!daftar.some((r) => r.sisaTempo > 0)) setTempo("");
+  }, [daftar]);
+
   const muat = useCallback(async () => {
     if (!toko) return;
     setPesan(null);
@@ -238,7 +249,7 @@ export function Riwayat() {
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Riwayat</Judul>
       <SaringDaftar nilai={cari} ubah={ubahCari} placeholder="Cari nomor, pembeli, kasir, jumlah, status"
         tanggal={{ dari, sampai, ubahDari: setDari, ubahSampai: setSampai }}
-        saringan={saringan}
+        saringan={saringan} sesudahHapus={() => { setStatus(""); setBayar(""); setKasirPilih(""); setTempo(""); }}
         hasil={{ tampil: tampil.length, total: daftar?.length ?? 0 }} />
       <div className="mb-2 flex justify-end text-sm">
         <span>{filterAktif ? "Jumlah yang tampil: " : ""}{aktif.length} nota · {rupiah(aktif.reduce((a, r) => a + r.total, 0))}{daftar && daftar.length >= BATAS_RIWAYAT ? " (hanya dari baris yang dimuat)" : ""}</span>
