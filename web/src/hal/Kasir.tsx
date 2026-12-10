@@ -160,7 +160,7 @@ const gantiPelanggan = (x: Keranjang, p: PelangganToko | null): Keranjang => ({
 function QtyBaris({ label, salah, qty, pakai }: { label: string; salah: boolean; qty: string; pakai: (q: string) => void }) {
   const [teks, setTeks] = useState(qtyTampil(qty));
   return (
-    <KotakQty aria-label={label} className={`kontrol-baris h-9 w-16 rounded border px-1 text-right max-[799px]:h-11 ${salah ? "border-red-500" : "border-slate-300"}`}
+    <KotakQty titikKoma aria-label={label} className={`kontrol-baris h-9 w-16 rounded border px-1 text-right max-[799px]:h-11 ${salah ? "border-red-500" : "border-slate-300"}`}
       value={teks} onTeks={setTeks}
       onBlur={() => {
         const q = qtyMasukan(teks);

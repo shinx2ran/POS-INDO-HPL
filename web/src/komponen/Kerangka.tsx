@@ -8,6 +8,8 @@ import { NavLink, Outlet, useLocation, useOutletContext } from "react-router";
 import { useApp } from "../konteks.tsx";
 import { Kasir, pesanKasirPenuh, type SebabKasir } from "../hal/Kasir.tsx";
 import { adaNiatTerbuka, useAdaNiatTerbuka } from "./niat.ts";
+import { BannerVersi } from "./BannerVersi.tsx";
+import { teksVersi } from "../data/versi.ts";
 import { KunciLayar } from "./KunciLayar.tsx";
 import { useGerak } from "./useGerak.ts";
 import { BannerKoneksi, PesanInfo, Tombol } from "./umum.tsx";
@@ -387,10 +389,12 @@ export function Kerangka() {
             <span className="app-sisi-ikon" aria-hidden="true"><IkonKeluar /></span>
             <span className="app-sisi-teks">Keluar</span>
           </button>
+          {ciut ? null : <span className="app-sisi-versi block px-2 text-xs opacity-60" data-testid="teks-versi">{teksVersi()}</span>}
         </div>
       </aside>
       <div className="app-latar jangan-cetak" aria-hidden="true" onClick={() => setBukaHp(false)} />
       <div className="app-kolom">
+        <BannerVersi />
         <div className="app-strip jangan-cetak" inert={cepat}>
           {sempit ? tombol("app-sisi-ubah") : null}
           <span className="app-strip-toko">{namaToko}</span>

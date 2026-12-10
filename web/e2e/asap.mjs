@@ -512,6 +512,14 @@ try {
   await page.getByRole("button", { name: "Kosongkan" }).click();
   ok("separators appear while typing (real browser): Kas harian and a Kasir qty box, 1250000 key by key");
 
+  // [release prompt] the build is served with a service worker in "prompt" mode; the shell shows the version line and no banner until a new version waits
+  const swAda = await page.evaluate(async () => { const r = await navigator.serviceWorker?.getRegistration(); return !!r; });
+  if (!swAda) throw new Error("no service worker registration on the preview build");
+  const garisVersi = (await page.getByTestId("teks-versi").textContent())?.trim() ?? "";
+  if (!/^Versi \S+/.test(garisVersi)) throw new Error(`version line: ${garisVersi}`);
+  if (await page.getByTestId("banner-versi").count()) throw new Error("the new-version banner showed without a new version");
+  ok(`service worker registered (prompt mode); ${garisVersi}; no banner without a new version`);
+
   // [rev 3 count links] the phone page, in a fresh browser context (no sign-in, no session) on a 360 px screen
   const ponsel = await browser.newContext({ viewport: { width: 360, height: 640 } });
   const hal = await ponsel.newPage();

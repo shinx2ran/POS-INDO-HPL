@@ -35,7 +35,37 @@ export const hanyaAngka = (teks: string): boolean => /^[\d.,]*$/.test(teks);
  * @param hapus   "mundur" (Backspace) or "maju" (Delete) when the keystroke was a one-key deletion
  * @param asing   the box already holds a typed or pasted dot (see above)
  */
-export function ketikQty(raw: string, caret: number, sebelum: string, hapus: "mundur" | "maju" | null, asing: boolean): HasilQty {
+export interface OpsiQty {
+  /** a typed or pasted dot becomes the decimal comma (or goes, when a comma is there): what is shown is what the field's parser reads */
+  titikKoma?: boolean;
+  /** a whole-number field: neither a dot nor a comma is accepted */
+  bulat?: boolean;
+}
+
+export function ketikQty(raw: string, caret: number, sebelum: string, hapus: "mundur" | "maju" | null, asing: boolean, opsi: OpsiQty = {}): HasilQty {
+  if (opsi.bulat && /,/.test(raw)) {
+    // a whole-number field takes no decimal mark: the comma is not accepted (a dot typed is dealt with below)
+    caret -= (raw.slice(0, Math.max(0, caret)).match(/,/g) ?? []).length;
+    raw = raw.replace(/,/g, "");
+  }
+  if (opsi.titikKoma || opsi.bulat) {
+    // what the keystroke put in (between the common beginning and the common end); the dots of the rest are the box's own
+    let p = 0;
+    while (p < raw.length && p < sebelum.length && raw[p] === sebelum[p]) p++;
+    let e = 0;
+    while (e < raw.length - p && e < sebelum.length - p && raw[raw.length - 1 - e] === sebelum[sebelum.length - 1 - e]) e++;
+    const masuk = raw.slice(p, raw.length - e);
+    if (masuk.includes(".")) {
+      const lain = raw.slice(0, p) + raw.slice(raw.length - e);
+      let baru: string;
+      if (opsi.bulat) baru = masuk.replace(/\./g, "");
+      else if (lain.includes(",") || masuk.includes(",")) baru = masuk.replace(/\./g, "");   // "1.250,5": the dots are thousands
+      else { const i = masuk.indexOf("."); baru = masuk.slice(0, i).replace(/\./g, "") + "," + masuk.slice(i + 1).replace(/\./g, ""); }   // the first dot is a decimal mark; the rest go
+      caret -= masuk.length - baru.length;
+      raw = raw.slice(0, p) + baru + raw.slice(raw.length - e);
+    }
+    asing = false;
+  }
   const apaAdanya = (): HasilQty => ({ tampil: raw, kanonik: raw, caret, asing: raw.includes(".") });
   if (raw.includes(".")) {
     if (asing) return apaAdanya();

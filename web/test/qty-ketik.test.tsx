@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { bacaQty } from "@pos/kontrak";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
+import { isiMasukan } from "../src/data/barang-form.ts";
 import { ketikQty, tampilQty } from "../src/data/qty-ketik.ts";
 import { qtyMasukan } from "../src/data/waktu.ts";
 import { KotakQty } from "../src/komponen/KotakQty.tsx";
@@ -159,5 +160,59 @@ describe("ketikQty (the rule)", () => {
   it("a dot typed into tidy text turns the whole text into as-typed", () => {
     const h = ketikQty("1.250.", 6, "1.250", null, false);
     expect(h).toMatchObject({ tampil: "1.250.", kanonik: "1.250.", asing: true });
+  });
+});
+
+// the fields whose parser reads a typed dot as a decimal point (Kasir, Pembelian, Penyesuaian, Barang Isi): a dot is never left in the box
+let simpanKoma = "";
+function KotakKoma({ bulat = false }: { bulat?: boolean }) {
+  const [t, setT] = useState("");
+  simpanKoma = t;
+  return <KotakQty aria-label="Qty koma" value={t} onTeks={setT} titikKoma={!bulat} bulat={bulat} />;
+}
+const kotakKoma = () => screen.getByLabelText("Qty koma") as HTMLInputElement;
+
+describe("KotakQty titikKoma: what is shown is what is read", () => {
+  it.each([["2.5", "2,5"], ["1.250", "1,250"], ["0.125", "0,125"], ["10.5", "10,5"], [".5", ",5"]])("typing %s: the box shows %s and the parsers read it as they read the dotted text before", async (diketik, harus) => {
+    const u = userEvent.setup();
+    render(<KotakKoma />);
+    await u.type(kotakKoma(), diketik);
+    expect(kotakKoma().value).toBe(harus);
+    expect(simpanKoma).toBe(harus);
+    expect(qtyMasukan(simpanKoma)).toBe(qtyMasukan(diketik));   // 2.5 -> 2.5, 1.250 -> 1.25, 0.125 -> 0.125, 10.5 -> 10.5, .5 -> null (both)
+    expect(isiMasukan(simpanKoma)).toBe(isiMasukan(diketik));
+  });
+
+  it("1250 then a typed dot then 5: grouped digits, the dot becomes the decimal comma", async () => {
+    const u = userEvent.setup();
+    render(<KotakKoma />);
+    const nilai: string[] = [];
+    for (const ch of "1250.5") { await u.type(kotakKoma(), ch); nilai.push(kotakKoma().value); }
+    expect(nilai).toEqual(["1", "12", "125", "1.250", "1.250,", "1.250,5"]);
+    expect(qtyMasukan(simpanKoma)).toBe("1250.5");
+    await u.type(kotakKoma(), ".");   // a second decimal mark: dropped
+    expect(kotakKoma().value).toBe("1.250,5");
+  });
+
+  it("a pasted text: dots and a comma together are thousands; dots alone are one decimal mark and the rest go", async () => {
+    const u = userEvent.setup();
+    render(<KotakKoma />);
+    await u.click(kotakKoma());
+    await u.paste("1.250,5");
+    expect(kotakKoma().value).toBe("1.250,5");
+    expect(simpanKoma).toBe("1250,5");
+    expect(qtyMasukan(simpanKoma)).toBe("1250.5");
+    await u.clear(kotakKoma());
+    await u.paste("1.2.3");
+    expect(simpanKoma).toBe("1,23");   // (the old parser refused "1.2.3"; now it reads 1,23 and the box says so)
+    expect(kotakKoma().value).toBe("1,23");
+  });
+
+  it("whole-number box: neither a dot nor a comma is accepted", async () => {
+    const u = userEvent.setup();
+    render(<KotakKoma bulat />);
+    for (const ch of "1.2,50") await u.type(kotakKoma(), ch);
+    expect(kotakKoma().value).toBe("1.250");
+    expect(simpanKoma).toBe("1250");
   });
 });

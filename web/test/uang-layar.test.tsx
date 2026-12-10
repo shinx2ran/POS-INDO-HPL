@@ -222,6 +222,24 @@ describe("Kasir: the quantity cell shows dots while typed", () => {
     await waitFor(() => expect(screen.getByTestId("total").textContent).toContain("Rp 231.250.000"));
     expect((screen.getByLabelText("Qty baris 1") as HTMLInputElement).value).toBe("1.250");
   });
+
+  it("a typed dot is a decimal comma: 12.5 shows 12,5 and the line total is 12,5 x 185.000 as before", async () => {
+    const u = userEvent.setup();
+    const a = await palsuMasuk("kasir@contoh.test");
+    await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 100_000 });
+    pasang(a, "/kasir");
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    await u.type(await screen.findByRole("textbox", { name: "Cari barang" }), "hpl putih");
+    await screen.findAllByRole("option", { name: /hpl putih/i });
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+    const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
+    await u.clear(q);
+    await u.type(q, "12.5");
+    expect(q.value).toBe("12,5");
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByTestId("total").textContent).toContain("Rp 2.312.500"));
+  });
 });
 
 describe("Kasir: harga manual per satuan (a dialog, no longer window.prompt)", () => {

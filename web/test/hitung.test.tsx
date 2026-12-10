@@ -69,6 +69,14 @@ describe("the phone count box shows dots while typed", () => {
     for (const ch of "1.000") await u.type(k, ch);
     expect(k.value).toBe("1.000");
     expect(k.getAttribute("aria-invalid")).toBe("true");
+    await u.clear(k);
+    for (const ch of "1.250") await u.type(k, ch);
+    expect(k.value).toBe("1.250");   // a typed dot stays a typed dot here (not grouped, not turned into a comma)
+    expect(k.getAttribute("aria-invalid")).toBe("true");   // refused as ambiguous (TITIK_RIBUAN), never read as 1250 or 1,25
+    await u.clear(k);
+    for (const ch of "1250") await u.type(k, ch);
+    expect(k.value).toBe("1.250");
+    expect(k.getAttribute("aria-invalid")).not.toBe("true");   // the same digits typed without a dot count 1250
   });
 });
 

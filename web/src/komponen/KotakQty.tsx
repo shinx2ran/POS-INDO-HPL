@@ -1,12 +1,13 @@
 // The quantity text box: shows thousands dots in the whole part while the person types ("1.250,5"), the decimal comma as typed, and hands
 // the page the CANONICAL text (no dots: "1250,5"), which the field's parser always read. The rule is in data/qty-ketik.ts; this is the twin
-// of KotakUang (caret kept on the digit being typed, an IME composition of digits is formatted too).
+// of KotakUang. `titikKoma`: a typed dot becomes the decimal comma (for fields whose parser reads a dot as a decimal point, so that a dot
+// shown is always a thousands dot of the box's own); `bulat`: no dot and no comma at all. Without them a typed dot is left as typed. (caret kept on the digit being typed, an IME composition of digits is formatted too).
 import { type InputHTMLAttributes, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { hanyaAngka, ketikQty, tampilQty } from "../data/qty-ketik.ts";
 
 type Sifat = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "inputMode" | "type">;
 
-export function KotakQty({ value, onTeks, ...sifat }: Sifat & { value: string; onTeks: (teks: string) => void }) {
+export function KotakQty({ value, onTeks, titikKoma = false, bulat = false, ...sifat }: Sifat & { value: string; onTeks: (teks: string) => void; titikKoma?: boolean; bulat?: boolean }) {
   const kotak = useRef<HTMLInputElement>(null);
   const caret = useRef<number | null>(null);
   const menyusun = useRef(false);
@@ -24,7 +25,7 @@ export function KotakQty({ value, onTeks, ...sifat }: Sifat & { value: string; o
   useEffect(() => { if (!value.includes(".")) asing.current = false; }, [value]);
 
   const olah = (el: HTMLInputElement, arah: "mundur" | "maju" | null) => {
-    const h = ketikQty(el.value, el.selectionStart ?? el.value.length, tampil, arah, asing.current);
+    const h = ketikQty(el.value, el.selectionStart ?? el.value.length, tampil, arah, asing.current, { titikKoma, bulat });
     asing.current = h.asing;
     caret.current = h.caret;
     onTeks(h.kanonik);

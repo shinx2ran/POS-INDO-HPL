@@ -2,15 +2,28 @@
 // `vite build --mode palsu` makes the fake-backend build used by the Playwright smoke test (dist-palsu/).
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { execSync } from "node:child_process";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
+/** The build stamp shown under the side menu: the first 7 characters of the commit (CI, else git, else "lokal") and the build day in WIB. */
+function capVersi(): { sha: string; tanggal: string } {
+  let sha = (process.env.GITHUB_SHA ?? "").slice(0, 7);
+  if (!sha) {
+    try { sha = execSync("git rev-parse --short=7 HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { sha = ""; }
+  }
+  const tanggal = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Jakarta", dateStyle: "short", timeStyle: "short" }).format(new Date());
+  return { sha: sha || "lokal", tanggal };
+}
+
 export default defineConfig(({ mode }) => ({
+  define: { __VERSI__: JSON.stringify(capVersi()) },
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: "autoUpdate",
+      // "prompt": a new version waits until the cashier taps "Muat ulang sekarang" (a till is never reloaded under a sale); see main.tsx
+      registerType: "prompt",
       // The app shell only. No API answer is ever cached: the app needs a connection to save a nota
       // and shows "Tidak ada koneksi" without one (proposal: no offline selling is built).
       workbox: {

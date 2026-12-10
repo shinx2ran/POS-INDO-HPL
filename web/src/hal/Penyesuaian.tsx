@@ -300,7 +300,7 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
             </label>
           </fieldset>
           <label className="flex flex-col text-sm">Jumlah{item ? ` (${item.satuanDasar})` : ""}
-            <KotakQty aria-label="Jumlah" className="rounded border border-slate-300 px-2 py-1 text-right" value={qtyTeks}
+            <KotakQty titikKoma aria-label="Jumlah" className="rounded border border-slate-300 px-2 py-1 text-right" value={qtyTeks}
               onTeks={(t) => { setQtyTeks(t); ubahBentuk(); }} />
           </label>
           <label className="flex flex-col text-sm">Alasan
