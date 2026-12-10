@@ -138,7 +138,8 @@ function cleanupRender() {
 describe("Laporan pembelian and PPN masukan", () => {
   it("the owner reads the purchase with its PPN state and the three PPN totals; the decision rows are the cost rows", async () => {
     const u = userEvent.setup();
-    await siap("pemilik@contoh.test", "/laporan/pembelian", async (a) => { await beliLam(a, "INV-LAP-1", "2026-12-05", "2026-12-06"); });
+    let idBeli = "";
+    const a = await siap("pemilik@contoh.test", "/laporan/pembelian", async (x) => { idBeli = await beliLam(x, "INV-LAP-1", "2026-12-05", "2026-12-06"); });
     await tanggal("Dari", "2026-12-01");
     await tanggal("Sampai", "2026-12-07");
     await u.click(screen.getByRole("button", { name: "Muat" }));
@@ -163,14 +164,19 @@ describe("Laporan pembelian and PPN masukan", () => {
     expect(within(baris).getByText("HPL-0001")).toBeTruthy();
     expect(total("Jumlah baris")).toBe("Rp 1.500.000");
 
+    // the owner charges the PPN to cost, then undoes it: a cost row of +165.000 and the opposite row (decision 264)
+    const j = await a.aksiSekali("putuskan_ppn_masukan", CV, kunciBaru(), { versi: 1, pembelian_id: idBeli, jenis: "dibebankan", alasan: "uji" });
+    expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+    const kid = (j.data as { keputusan_ppn_masukan: { id: string } }).keputusan_ppn_masukan.id;
+    expect((await a.aksiSekali("putuskan_ppn_masukan", CV, kunciBaru(), { versi: 1, pembelian_id: idBeli, jenis: "pembalikan", keputusan_id: kid, alasan: "uji" })).ok).toBe(true);
     await u.click(screen.getByRole("tab", { name: "Keputusan PPN" }));
     await tanggal("Dari", "2026-12-07");
     await tanggal("Sampai", "2026-12-07");
     await u.click(screen.getByRole("button", { name: "Muat" }));
     await screen.findByRole("table", { name: "Laporan keputusan PPN masukan" });
-    expect(total("PPN masukan dibebankan")).toBe("Rp 12.000");
-    expect(total("PPN masukan dikreditkan kemudian")).toBe("-Rp 5.000");
-    expect(total("Biaya PPN masukan bersih")).toBe("Rp 7.000");
+    expect(total("PPN masukan dibebankan")).toBe("Rp 165.000");
+    expect(total("PPN masukan dikreditkan kemudian")).toBe("-Rp 165.000");
+    expect(total("Biaya PPN masukan bersih")).toBe("Rp 0");
   });
 
   it("PPN masukan: the konsultan reads the list without Perlu keputusan; the owner's Perlu keputusan lists a faktur awaited over 60 days", async () => {

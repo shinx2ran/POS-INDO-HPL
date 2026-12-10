@@ -1,8 +1,10 @@
 // The fake backend's purchase and input-PPN report reads (8.4, class pembelian and pajak), computed from the
 // purchases, lines, freight bills, fakturs and payments the fake keeps (palsu-beli.ts). The fake has no PPN
-// decisions (putuskan_ppn_masukan is not written), so statuses are dikreditkan, menunggu_faktur, biaya, tanpa_ppn
-// and dibalik; `perlu_keputusan` is "waiting for the faktur for more than 60 days"; no row says PKP differs. The cost
-// rows of the decisions are two fixed invented rows. NOT the authority. All data is invented.
+// decisions (putuskan_ppn_masukan, palsu-beli.ts) are read here: an active decision sets the status (dibebankan, or its
+// verdict on the credit), `perlu_keputusan` is "waiting for the faktur for more than 60 days, no decision" or "a decision
+// on a document whose PPN is now 0"; beda_pkp is only its first clause (the standing faktur's day has another PKP than the document's). The cost rows of the decisions are
+// the decisions kept; a store that has no purchase, freight bill or decision at all gets two fixed invented rows (the report
+// screens' sample). NOT the authority. All data is invented.
 import type {
   BarisKeputusanPpn,
   BarisOngkir,
@@ -35,15 +37,20 @@ type Ongkir = PembelianPalsu["ongkir"][number];
 
 const big = (n: number): bigint => BigInt(n);
 
-function keadaan(d: DataBeli, dok: { pembelian_id: string | null; pembagian_ongkir_id: string | null }, ppnDok: number, kredit: boolean, tanggalNota: string, dibalik: boolean): KeadaanPpn {
+function keadaan(d: DataBeli, dok: { pembelian_id: string | null; pembagian_ongkir_id: string | null }, ppnDok: number, kredit: boolean, tanggalNota: string, dibalik: boolean, pkpDok: boolean): KeadaanPpn {
   const faktur = d.beli.fakturBerlaku(dok);
   const ppn = faktur?.ppn ?? ppnDok;
-  const status = dibalik ? "dibalik" : ppn === 0 ? "tanpa_ppn" : !kredit ? "biaya" : faktur ? "dikreditkan" : "menunggu_faktur";
+  const k = d.beli.keputusanAktif(dok);
+  const kreditEfektif = k ? k.jenis === "dikreditkan" : kredit;
+  const status = dibalik ? "dibalik" : ppn === 0 ? (k?.jenis ?? "tanpa_ppn") : k?.jenis === "dibebankan" ? "dibebankan" : !kreditEfektif ? "biaya" : faktur ? "dikreditkan" : "menunggu_faktur";
   const umur = status === "menunggu_faktur" ? selisihHari(tanggalNota, d.hari) : null;
+  // beda_pkp, its first clause: the standing faktur's day has another PKP than the document's (PKP_TANGGAL_BEDA)
+  const bedaPkp = !!faktur && (d.beli.berlaku(d.toko, faktur.tanggalFaktur ?? "")?.pkp ?? false) !== pkpDok;
   return {
-    fakturDiterima: !!faktur, nomorFaktur: faktur?.nomorFaktur ?? null, tanggalFaktur: faktur?.tanggalFaktur ?? null, kreditEfektif: kredit, statusPpnMasukan: status,
-    keputusanPpn: null, keputusanPpnJumlah: null, keputusanPpnTanggal: null, keputusanPpnAlasan: null, bedaPkp: false, umurHari: umur,
-    perluKeputusan: umur !== null && umur > 60,
+    fakturDiterima: !!faktur, nomorFaktur: faktur?.nomorFaktur ?? null, tanggalFaktur: faktur?.tanggalFaktur ?? null, kreditEfektif, statusPpnMasukan: status,
+    keputusanPpn: k?.jenis ?? null, keputusanPpnJumlah: k ? big(k.jumlah) : null, keputusanPpnTanggal: k?.tanggal ?? null, keputusanPpnAlasan: k?.alasan ?? null,
+    bedaPkp, umurHari: umur,
+    perluKeputusan: status !== "dibalik" && status !== "tanpa_ppn" && ((!k && (bedaPkp || (umur !== null && umur > 60))) || (!!k && ppn === 0)),
   };
 }
 
@@ -80,7 +87,7 @@ export function laporanPembelian(d: DataBeli, f: FilterPembelian): BarisPembelia
     const ids = new Set(b.baris.map((x) => x.id));
     const ongkir = b.jenis === "pembelian" ? ongkirAktif(d).flatMap((o) => o.baris).filter((x) => ids.has(x.barisPembelianId)).reduce((a, x) => a + x.bagian, 0) : 0;
     return {
-      ...keadaan(d, dok, b.ppn, b.ppnDapatDikreditkan, b.tanggalNota, balik), pembelianId: b.id, jenis: b.jenis, status: balik ? "dibalik" : b.menggantiId ? "pengganti" : "aktif",
+      ...keadaan(d, dok, b.ppn, b.ppnDapatDikreditkan, b.tanggalNota, balik, b.pkpPembeli), pembelianId: b.id, jenis: b.jenis, status: balik ? "dibalik" : b.menggantiId ? "pengganti" : "aktif",
       supplierId: b.supplierId, supplierNama: supNama(d, b.supplierId), nomorNota: b.nomorNota, tanggalNota: b.tanggalNota, tanggalTerima: b.tanggalTerima, tanggal: b.tanggal,
       caraBayar: b.caraBayar, jatuhTempo: b.jatuhTempo, hargaJual: big(b.hargaJual), dppNilaiLain: 0n, ppn: big(b.ppn), pembulatanPajak: big(b.pembulatanPajak),
       total: big(b.total), dasarBiaya: big(b.dasarBiaya), ongkir: big(ongkir), pembulatanNilai: big(b.pembulatanNilai), ppnDapatDikreditkan: b.ppnDapatDikreditkan,
@@ -127,7 +134,7 @@ export function laporanOngkir(d: DataBeli, f: FilterOngkir): BarisOngkir[] {
     barisFix.forEach((x, i) => {
       const bl = x ? d.beli.pembelian.flatMap((b) => b.baris.map((y) => ({ b, y }))).find((e) => e.y.id === x.barisPembelianId) : undefined;
       hasil.push({
-        ...keadaan(d, dok, o.ppnTertera, o.ppnDikreditkan, o.tanggalTagihan, balik), pembagianOngkirId: o.id, jenis: o.jenis, status: balik ? "dibalik" : "aktif", supplierId: o.supplierId,
+        ...keadaan(d, dok, o.ppnTertera, o.ppnDikreditkan, o.tanggalTagihan, balik, d.beli.berlaku(d.toko, o.tanggalTagihan)?.pkp ?? false), pembagianOngkirId: o.id, jenis: o.jenis, status: balik ? "dibalik" : "aktif", supplierId: o.supplierId,
         supplierNama: supNama(d, o.supplierId), nomorTagihan: o.nomorTagihan, tanggalTagihan: o.tanggalTagihan, tanggal: o.tanggal, caraBayar: o.caraBayar, jatuhTempo: o.jatuhTempo,
         jumlah: big(o.jumlah), ppnTertera: big(o.ppnTertera), ppnDikreditkan: o.ppnDikreditkan, nilaiDibagi: big(o.nilaiDibagi), metode: "nilai", pembulatanNilai: 0n,
         ppnFaktur: faktur(d, dok), fakturDapatDikreditkan: d.beli.fakturBerlaku(dok)?.dapatDikreditkan ?? null, sisaUtang: o.jenis === "ongkir" ? big(d.beli.sisa(dok)) : null, membalikPembagianId: o.membalikId,
@@ -143,8 +150,28 @@ export function laporanOngkir(d: DataBeli, f: FilterOngkir): BarisOngkir[] {
   (r) => r.tanggal, (r) => r.nomorTagihan, (r) => r.jenis, (r) => r.pembagianOngkirId, (r) => String(r.barisKe).padStart(5, "0"));
 }
 
-/** Two fixed invented decision rows for the CV, dated today: a charge to cost (+12.000) and a later credit (-5.000). */
+/** The cost sign of a decision row (decision 264): + for dibebankan, - for dikreditkan, and an undone decision the opposite. */
+const tandaBiaya = (jenis: string, jumlah: number): number => (jenis === "dibebankan" ? jumlah : jenis === "dikreditkan" ? -jumlah : 0);
+
+/**
+ * The decisions kept, oldest first (VKeputusanPpn: tanggal, waktu). A store with no purchase, freight bill or decision at all gets two fixed
+ * invented rows for the CV, dated today: a charge to cost (+12.000) and a later credit (-5.000).
+ */
 export function laporanKeputusanPpn(d: DataBeli, f: FilterKeputusanPpn): BarisKeputusanPpn[] {
+  const milik = d.beli.keputusan.filter((k) => k.tokoId === d.toko);
+  if (milik.length || d.beli.pembelian.some((b) => b.tokoId === d.toko) || d.beli.ongkir.some((o) => o.tokoId === d.toko)) {
+    return milik.filter((k) => k.tanggal >= f.dari && k.tanggal <= f.sampai).sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.waktu.localeCompare(b.waktu) || a.urut - b.urut).map((k): BarisKeputusanPpn => {
+      const asli = k.jenis === "pembalikan" ? d.beli.keputusan.find((x) => x.id === k.membalikId) : undefined;
+      const beli = k.pembelianId ? d.beli.pembelian.find((b) => b.id === k.pembelianId) : undefined;
+      const ongkir = k.ongkirId ? d.beli.ongkir.find((o) => o.id === k.ongkirId) : undefined;
+      const supplierId = beli?.supplierId ?? ongkir?.supplierId ?? "";
+      return {
+        keputusanId: k.id, tanggal: k.tanggal, waktu: k.waktu, jenis: k.jenis, jenisDokumen: k.pembelianId ? "pembelian" : "ongkir", dokumenId: k.pembelianId ?? k.ongkirId ?? "",
+        nomor: beli?.nomorNota ?? ongkir?.nomorTagihan ?? "", supplierId, supplierNama: supNama(d, supplierId), jumlah: big(k.jumlah),
+        biaya: big(asli ? -tandaBiaya(asli.jenis, k.jumlah) : tandaBiaya(k.jenis, k.jumlah)), alasan: k.alasan, membalikKeputusanId: k.membalikId, dibuatOleh: k.dibuatOleh,
+      };
+    });
+  }
   if (!d.tetap || d.hari < f.dari || d.hari > f.sampai) return [];
   const sup = d.beli.supplier[0]!;
   const baris = (n: number, jenis: string, jumlah: bigint, biaya: bigint, alasan: string): BarisKeputusanPpn => ({
@@ -165,15 +192,16 @@ interface Dokumen {
   ppn: number;
   kredit: boolean;
   dibalik: boolean;
+  pkp: boolean;
 }
 
 function dokumen(d: DataBeli): Dokumen[] {
   return [
     ...d.beli.pembelian.filter((b) => b.tokoId === d.toko && b.jenis === "pembelian").map((b): Dokumen => ({
-      jenisDokumen: "pembelian", id: b.id, supplierId: b.supplierId, nomor: b.nomorNota, tanggalNota: b.tanggalNota, tanggal: b.tanggal, ppn: b.ppn, kredit: b.ppnDapatDikreditkan, dibalik: dibalikBeli(d, b),
+      jenisDokumen: "pembelian", id: b.id, supplierId: b.supplierId, nomor: b.nomorNota, tanggalNota: b.tanggalNota, tanggal: b.tanggal, ppn: b.ppn, kredit: b.ppnDapatDikreditkan, dibalik: dibalikBeli(d, b), pkp: b.pkpPembeli,
     })),
     ...d.beli.ongkir.filter((o) => o.tokoId === d.toko && o.jenis === "ongkir").map((o): Dokumen => ({
-      jenisDokumen: "ongkir", id: o.id, supplierId: o.supplierId, nomor: o.nomorTagihan, tanggalNota: o.tanggalTagihan, tanggal: o.tanggal, ppn: o.ppnTertera, kredit: o.ppnDikreditkan, dibalik: dibalikOngkir(d, o),
+      jenisDokumen: "ongkir", id: o.id, supplierId: o.supplierId, nomor: o.nomorTagihan, tanggalNota: o.tanggalTagihan, tanggal: o.tanggal, ppn: o.ppnTertera, kredit: o.ppnDikreditkan, dibalik: dibalikOngkir(d, o), pkp: d.beli.berlaku(d.toko, o.tanggalTagihan)?.pkp ?? false,
     })),
   ];
 }
@@ -182,7 +210,7 @@ const dokKunci = (x: Dokumen) => ({ pembelian_id: x.jenisDokumen === "pembelian"
 
 export function ppnMasukan(d: DataBeli, f: FilterPpnMasukan): BarisPpnMasukan[] {
   const hasil = dokumen(d).map((x): BarisPpnMasukan => {
-    const k = keadaan(d, dokKunci(x), x.ppn, x.kredit, x.tanggalNota, x.dibalik);
+    const k = keadaan(d, dokKunci(x), x.ppn, x.kredit, x.tanggalNota, x.dibalik, x.pkp);
     const faktur = d.beli.fakturBerlaku(dokKunci(x));
     return {
       jenisDokumen: x.jenisDokumen, dokumenId: x.id, supplierId: x.supplierId, supplierNama: supNama(d, x.supplierId), supplierNpwp: d.beli.supplier.find((s) => s.id === x.supplierId)?.npwp ?? null,
@@ -198,7 +226,7 @@ export function ppnMasukan(d: DataBeli, f: FilterPpnMasukan): BarisPpnMasukan[] 
 
 export function perluKeputusanPpn(d: DataBeli): BarisPerluKeputusan[] {
   return dokumen(d).flatMap((x): BarisPerluKeputusan[] => {
-    const k = keadaan(d, dokKunci(x), x.ppn, x.kredit, x.tanggalNota, x.dibalik);
+    const k = keadaan(d, dokKunci(x), x.ppn, x.kredit, x.tanggalNota, x.dibalik, x.pkp);
     if (!k.perluKeputusan) return [];
     return [{
       jenisDokumen: x.jenisDokumen, dokumenId: x.id, supplierNama: supNama(d, x.supplierId), nomor: x.nomor, tanggalNota: x.tanggalNota, tanggal: x.tanggal, ppn: big(x.ppn),

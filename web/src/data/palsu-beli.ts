@@ -169,6 +169,22 @@ interface FakturPalsu {
   urut: number;
 }
 
+/** One keputusan_ppn_masukan row (2.3.46): a decision, or the 'pembalikan' row that undoes one. */
+export interface KeputusanPalsu {
+  id: string;
+  tokoId: string;
+  pembelianId: string | null;
+  ongkirId: string | null;
+  jenis: "dibebankan" | "dikreditkan" | "pembalikan";
+  jumlah: number;
+  alasan: string;
+  membalikId: string | null;
+  tanggal: string;
+  waktu: string;
+  dibuatOleh: string;
+  urut: number;
+}
+
 /** A bill: a purchase or a freight bill. */
 interface Dok {
   pembelian_id: string | null;
@@ -192,7 +208,7 @@ export interface IndukBeli {
 /** The actions this part answers. */
 export const AKSI_BELI = ["simpan_supplier", "simpan_syarat_supplier", "impor_supplier", "simpan_pembelian", "catat_faktur_masukan",
   "koreksi_pembelian", "batalkan_pembelian", "simpan_pembagian_ongkir", "batalkan_pembagian_ongkir", "kaitkan_kas_pembelian",
-  "bayar_supplier", "batalkan_pembayaran_supplier"] as const;
+  "bayar_supplier", "batalkan_pembayaran_supplier", "putuskan_ppn_masukan"] as const;
 
 const namaSupplier = (s: string) => s.replace(/^ +| +$/g, "").replace(/ {2,}/g, " ");
 const namaKunci = (s: string) => namaSupplier(s).toLowerCase();
@@ -230,10 +246,13 @@ export class PembelianPalsu {
   readonly bayar: BayarPalsu[] = [];
   readonly alokasi: AlokasiPalsu[] = [];
   readonly faktur: FakturPalsu[] = [];
+  /** [rev 3.1] the input-PPN decisions (keputusan_ppn_masukan), oldest first */
+  readonly keputusan: KeputusanPalsu[] = [];
   readonly pajak: Record<string, PengaturanPajakBaris[]>;
   /** the stores whose opening stock is loaded (batch_saldo_awal jenis 'stok') */
   readonly stokAwal: string[];
   private urutFaktur = 0;
+  private urutKeputusan = 0;
 
   private readonly i: IndukBeli;
 
@@ -245,7 +264,7 @@ export class PembelianPalsu {
 
   /** the mutable arrays (the adapter's cadangkan() copies and restores them) */
   daftar(): unknown[][] {
-    return [this.supplier, this.pembelian, this.ongkir, this.bayar, this.alokasi, this.faktur];
+    return [this.supplier, this.pembelian, this.ongkir, this.bayar, this.alokasi, this.faktur, this.keputusan];
   }
 
   // ---------------------------------------------------------------- reads (class pembelian)
@@ -495,6 +514,30 @@ export class PembelianPalsu {
       .sort((a, b) => b.berlakuMulai.localeCompare(a.berlakuMulai) || b.dibuatPada.localeCompare(a.dibuatPada))[0] ?? null;
   }
 
+  /** _keputusan_ppn_aktif: the newest decision of a document that is not a 'pembalikan' and not undone, or null */
+  keputusanAktif(d: Dok): KeputusanPalsu | null {
+    return this.keputusan.filter((k) => k.jenis !== "pembalikan" && k.pembelianId === d.pembelian_id && k.ongkirId === d.pembagian_ongkir_id
+      && !this.keputusan.some((r) => r.membalikId === k.id)).sort((a, b) => b.waktu.localeCompare(a.waktu) || b.urut - a.urut)[0] ?? null;
+  }
+  /** _tulis_keputusan_ppn (the audit row aside) */
+  private tulisKeputusan(c: Ctx, d: Dok, jenis: KeputusanPalsu["jenis"], jumlah: number, alasan: string, membalik: string | null): string {
+    const idK = this.i.idBaru("0c");
+    this.urutKeputusan += 1;
+    this.keputusan.push({ id: idK, tokoId: c.toko, pembelianId: d.pembelian_id, ongkirId: d.pembagian_ongkir_id, jenis, jumlah, alasan,
+      membalikId: jenis === "pembalikan" ? membalik : null, tanggal: c.tanggal, waktu: c.waktu, dibuatOleh: c.nama, urut: this.urutKeputusan });
+    return idK;
+  }
+  /** _balik_keputusan_ppn: a reversed document keeps no active decision (decision 270) */
+  private balikKeputusan(c: Ctx, d: Dok, alasan: string): void {
+    const k = this.keputusanAktif(d);
+    if (k) this.tulisKeputusan(c, d, "pembalikan", k.jumlah, alasan, k.id);
+  }
+  /** _kredit_ppn_efektif: the active decision's verdict, else the document's own flag */
+  private kreditEfektif(d: Dok, flag: boolean): boolean {
+    const k = this.keputusanAktif(d);
+    return k ? k.jenis === "dikreditkan" : flag;
+  }
+
   /** _faktur_berlaku */
   fakturBerlaku(d: Dok): FakturPalsu | null {
     const fs = this.faktur.filter((f) => f.pembelianId === d.pembelian_id && f.ongkirId === d.pembagian_ongkir_id);
@@ -699,6 +742,7 @@ export class PembelianPalsu {
     const d: Dok = { pembelian_id: b.id, pembagian_ongkir_id: null };
     const f = this.fakturBerlaku(d);
     if (f) this.catatFaktur(c, d, { jenis: "dibatalkan", alasan: "pembelian dibalik" }, () => {});
+    this.balikKeputusan(c, d, "pembelian dibalik");
     return { pembalikanId: idR, dibayar: this.alokasi.filter((a) => a.pembelianId === b.id).reduce((a, x) => a + x.jumlah, 0), faktur: f, lama: b };
   }
 
@@ -732,9 +776,9 @@ export class PembelianPalsu {
         const d = this.dok(m);
         this.tagihanAda(c, d);
         const r = this.catatFaktur(c, d, m, per);
-        // _kredit_ppn_efektif: no putuskan_ppn_masukan in this fake, so the document's own flag
+        // _kredit_ppn_efektif: the active decision's verdict, else the document's own flag
         const flag = d.pembelian_id ? this.pembelian.find((b) => b.id === d.pembelian_id)!.ppnDapatDikreditkan : this.ongkir.find((o) => o.id === d.pembagian_ongkir_id)!.ppnDikreditkan;
-        return { faktur_masukan: { id: r.id, jenis: m.jenis, dapat_dikreditkan: r.dapat, kredit_efektif: flag } };
+        return { faktur_masukan: { id: r.id, jenis: m.jenis, dapat_dikreditkan: r.dapat, kredit_efektif: this.kreditEfektif(d, flag) } };
       }
       case "batalkan_pembelian": {
         const alasan = this.alasan(m);
@@ -784,6 +828,7 @@ export class PembelianPalsu {
           ppnTertera: -o.ppnTertera, nilaiDibagi: -o.nilaiDibagi, membalikId: idO, baris: [] });
         const d: Dok = { pembelian_id: null, pembagian_ongkir_id: idO };
         if (this.fakturBerlaku(d)) this.catatFaktur(c, d, { jenis: "dibatalkan", alasan: "pembagian ongkir dibalik" }, () => {});
+        this.balikKeputusan(c, d, "pembagian ongkir dibalik");
         const dibayar = this.alokasi.filter((a) => a.ongkirId === idO).reduce((a, x) => a + x.jumlah, 0);
         if (dibayar > 0) per("LEBIH_BAYAR_SUPPLIER", { jumlah: dibayar });
         return { pembagian_ongkir: { id: idO, status: "dibalik" }, pembalikan_id: idR, kredit_supplier: dibayar };
@@ -799,8 +844,54 @@ export class PembelianPalsu {
       }
       case "bayar_supplier": return this.bayarSupplier(c, m);
       case "batalkan_pembayaran_supplier": return this.batalkanBayar(c, m);
+      case "putuskan_ppn_masukan": return this.putuskanPpn(c, m);
     }
     return null;
+  }
+
+  /**
+   * putuskan_ppn_masukan (4.6): the refusals in the SQL's order, then one decision row. Not mirrored: the audit row; the closed-period check is
+   * empty in the SQL too. The buyer's PKP is read from the pengaturan_pajak rows the fake keeps.
+   */
+  private putuskanPpn(c: Ctx, m: M) {
+    const salah = (kolom: string) => new Tolak("MUATAN_TIDAK_VALID", { kolom });
+    if (m.versi !== 1) throw salah("versi");
+    const d = this.dok(m);
+    const jenis = m.jenis;
+    if (jenis !== "dibebankan" && jenis !== "dikreditkan" && jenis !== "pembalikan") throw salah("jenis");
+    const kid = typeof m.keputusan_id === "string" ? m.keputusan_id.toLowerCase() : null;
+    if (jenis === "pembalikan" && kid === null) throw salah("keputusan_id");
+    const alasan = this.alasan(m);
+    if ([...alasan].length > 200) throw salah("alasan");
+    this.tagihanAda(c, d);
+    let flag: boolean, supPkp: boolean, ppn: number, tglDok: string;
+    if (d.pembelian_id) {
+      const b = this.pembelian.find((x) => x.id === d.pembelian_id)!;
+      flag = b.ppnDapatDikreditkan; supPkp = b.supplierPkp === true; ppn = b.ppn; tglDok = b.tanggalNota;
+    } else {
+      const o = this.ongkir.find((x) => x.id === d.pembagian_ongkir_id)!;
+      flag = o.ppnDikreditkan; supPkp = this.supplier.find((s) => s.id === o.supplierId)?.pkp === true; ppn = o.ppnTertera; tglDok = o.tanggalTagihan;
+    }
+    const aktif = this.keputusanAktif(d);
+    let jumlah: number;
+    if (jenis === "pembalikan") {
+      if (!aktif || aktif.id !== kid) throw new Tolak("KEPUTUSAN_TIDAK_DITEMUKAN", { keputusan_id: kid });
+      jumlah = aktif.jumlah;
+    } else {
+      if (aktif) throw new Tolak("KEPUTUSAN_PPN_SUDAH_ADA", { keputusan_id: aktif.id, jenis: aktif.jenis });
+      if ((jenis === "dibebankan" && !flag) || (jenis === "dikreditkan" && (flag || !supPkp))) {
+        throw new Tolak("KEPUTUSAN_PPN_TIDAK_SESUAI", { jenis, ppn_dapat_dikreditkan: flag, supplier_pkp: supPkp });
+      }
+      const f = this.fakturBerlaku(d);
+      // [rev 3.8] (decision 220) a credit needs a PKP buyer: the standing faktur's day, else the document's own day
+      if (jenis === "dikreditkan" && !(this.berlaku(c.toko, f ? f.tanggalFaktur! : tglDok)?.pkp ?? false)) {
+        throw new Tolak("KEPUTUSAN_PPN_TIDAK_SESUAI", { jenis, sebab: "pembeli_non_pkp" });
+      }
+      jumlah = f?.ppn ?? ppn;
+      if (jumlah < 1) throw new Tolak("KEPUTUSAN_PPN_TIDAK_SESUAI", { jenis, sebab: "ppn_nol" });
+    }
+    const idK = this.tulisKeputusan(c, d, jenis, jumlah, alasan, kid);
+    return { keputusan_ppn_masukan: { id: idK, jenis, jumlah, kredit_efektif: this.kreditEfektif(d, flag) } };
   }
 
   private simpanSupplier(c: Ctx, m: M, per: Peringatan) {
