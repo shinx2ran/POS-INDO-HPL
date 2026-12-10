@@ -128,10 +128,13 @@ describe("VTugasCoretax: one row per task, its columns", () => {
     await catat(n.id, jam("09:04"), { coretax_status: "DIBATALKAN" });
     expect(await pakai()).toEqual([{ ...harap, coretax_nomor: "04002700000001", coretax_status: "dibatalkan", selesai: true,
       selesai_pada: saat("09:04") }]);
-    // a later record after it changes the newest row, not the done state
+    // [rev 3.27] (decision 299) the newest row decides: a later record with another status reopens it (the owner's
+    // correction of a wrongly typed 'dibatalkan'), and a later 'dibatalkan' closes it again at that row's time
     await catat(n.id, jam("09:05"), { coretax_status: "Approved" });
-    expect(await pakai()).toEqual([{ ...harap, coretax_nomor: "04002700000001", coretax_status: "Approved", selesai: true,
-      selesai_pada: saat("09:04") }]);
+    expect(await pakai()).toEqual([{ ...harap, coretax_nomor: "04002700000001", coretax_status: "Approved" }]);
+    await catat(n.id, jam("09:06"), { coretax_status: "dibatalkan" });
+    expect(await pakai()).toEqual([{ ...harap, coretax_nomor: "04002700000001", coretax_status: "dibatalkan", selesai: true,
+      selesai_pada: saat("09:06") }]);
   });
 
   it("the newest 'coretax' row is by dibuat_pada, then by id when two share the time", async () => {
@@ -210,6 +213,26 @@ describe("VTugasCoretax: the kinds and when each is done", () => {
     await catat(n.id, jam("10:42"));
     expect(await satu(n.id)).toEqual({ jenis_tugas: "perlu_pembatalan", jenis_efektif: "perlu_pembatalan", tujuan: n.id, pengganti: n1.id,
       selesai: false, selesai_pada: null });
+  });
+
+  it("perlu_pembatalan: the newest 'coretax' row of the old nota decides (by dibuat_pada, then id), not any 'dibatalkan' row", async () => {
+    const n = await jual("faktur_pajak", jam("10:45"));
+    await catat(n.id, jam("10:46"));
+    await batalkan(n, jam("10:47"));
+    await catat(n.id, jam("10:48"), { coretax_status: "dibatalkan" });
+    const tutup = { jenis_tugas: "perlu_pembatalan", jenis_efektif: "perlu_pembatalan", tujuan: n.id, pengganti: null, selesai: true,
+      selesai_pada: saat("10:48") };
+    expect(await satu(n.id)).toEqual(tutup);
+    // the owner corrects a wrongly typed 'dibatalkan': open again
+    await catat(n.id, jam("10:49"), { coretax_status: "Approved" });
+    expect(await satu(n.id)).toEqual({ ...tutup, selesai: false, selesai_pada: null });
+    // two rows at the same time: the larger id is the newer one
+    const x = await catat(n.id, jam("10:50"), { coretax_status: "dibatalkan" });
+    const y = await catat(n.id, jam("10:50"), { coretax_status: "Menunggu" });
+    const baru = [x, y].map((r) => r.data.kejadian_nota.id as string).sort().at(-1) === x.data.kejadian_nota.id ? "dibatalkan" : "Menunggu";
+    expect(await satu(n.id)).toEqual(baru === "dibatalkan" ? { ...tutup, selesai_pada: saat("10:50") } : { ...tutup, selesai: false,
+      selesai_pada: null });
+    expect((await baris(n.id))[0]!.coretax_status).toBe(baru);
   });
 
   it("a 'dibatalkan' row recorded before the nota ended still counts: the state decides, not the order", async () => {

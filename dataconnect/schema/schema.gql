@@ -2241,10 +2241,12 @@ type VLaporanOpnameNilai @view(sql: """
 #   * nota_tujuan_id / nota_tujuan_nomor: the nota whose 'coretax' row closes the task (the chain's last nota
 #     for 'perlu_pengganti', the old nota for 'perlu_pembatalan'). nota_pengganti_id / nota_pengganti_nomor: the
 #     old nota's own replacement (NULL when it was cancelled).
-#   * selesai: 'perlu_pengganti' when nota_tujuan has a 'coretax' row (any status); 'perlu_pembatalan' when the
-#     old nota has a 'coretax' row with status exactly 'dibatalkan' (catat_coretax stores that one spelling,
-#     decision 298). selesai_pada: the dibuat_pada of the earliest such row (it may precede dibuka_pada: the state
-#     decides, not the order).
+#   * selesai: 'perlu_pengganti' when nota_tujuan has a 'coretax' row (any status), selesai_pada the dibuat_pada of
+#     its earliest one; 'perlu_pembatalan' when the old nota's NEWEST 'coretax' row (the one shown above, a later
+#     row supersedes) has status exactly 'dibatalkan' (catat_coretax stores that one spelling, decision 298),
+#     selesai_pada that row's dibuat_pada. So a later record with another status reopens a done pembatalan task:
+#     the owner's correction of a wrongly typed 'dibatalkan'. selesai_pada may precede dibuka_pada: the rows that
+#     exist decide, not the order of task and record.
 type VTugasCoretax @view(sql: """
   WITH RECURSIVE rantai AS (
     SELECT t.id AS tugas_id, 1 AS langkah, k.nota_pengganti_id AS nota_id
@@ -2282,13 +2284,13 @@ type VTugasCoretax @view(sql: """
     LEFT JOIN nota pg ON pg.id = ak.nota_pengganti_id
     LEFT JOIN nota tj ON tj.id = CASE WHEN e.jenis_efektif = 'perlu_pengganti' THEN e.ujung_id ELSE n.id END
     LEFT JOIN LATERAL (
-      SELECT x.coretax_nomor, x.coretax_tanggal, x.coretax_status FROM kejadian_nota x
+      SELECT x.coretax_nomor, x.coretax_tanggal, x.coretax_status, x.dibuat_pada FROM kejadian_nota x
        WHERE x.nota_id = n.id AND x.jenis = 'coretax' ORDER BY x.dibuat_pada DESC, x.id DESC LIMIT 1
     ) c ON true
     CROSS JOIN LATERAL (
-      SELECT min(x.dibuat_pada) AS selesai_pada FROM kejadian_nota x
-       WHERE x.jenis = 'coretax' AND x.nota_id = tj.id
-         AND (e.jenis_efektif = 'perlu_pengganti' OR x.coretax_status = 'dibatalkan')
+      SELECT CASE WHEN e.jenis_efektif = 'perlu_pengganti'
+                  THEN (SELECT min(x.dibuat_pada) FROM kejadian_nota x WHERE x.jenis = 'coretax' AND x.nota_id = tj.id)
+                  WHEN c.coretax_status = 'dibatalkan' THEN c.dibuat_pada END AS selesai_pada
     ) s
    WHERE t.jenis = 'tugas_coretax'
 """) {
