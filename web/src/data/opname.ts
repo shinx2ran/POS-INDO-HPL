@@ -146,18 +146,26 @@ export interface BarisKirimanPc {
   catatan: string | null;
 }
 
-/** One PC call of the caller's own (an internal count link: sent once, whole). */
+/**
+ * One send of a count, from any counter [rev 3.22] (decision 292): a PC call (an internal count link: sent once, whole;
+ * `diketikDiPc`) or a used phone link. The read gives no uid, so whose it is is known only by `namaPenghitung`.
+ */
 export interface KirimanPc {
   id: string;
   stokOpnameId: string;
   area: string[];
+  namaPenghitung: string;
+  /** a recount link: it ranks with the PC calls */
+  hitungUlang: boolean;
+  /** typed on the PC (the read's `pcs`), not sent from a phone link (`ponsels`) */
+  diketikDiPc: boolean;
   dipakaiPada: string | null;
   /** the owner withdrew it: its rows no longer count */
   ditarikPada: string | null;
   baris: BarisKirimanPc[];
 }
 
-/** HitungPc: the store's counts that have not ended (the database gives the newest one), the items, and the caller's own PC calls. */
+/** HitungPc: the store's counts that have not ended (the database gives the newest one), the items, and every send of those counts (withdrawn ones too), newest first. */
 export interface DataHitungPc {
   opname: OpnameRingkas[];
   barang: BarangHitungPc[];
@@ -305,8 +313,10 @@ export const petaOpname = {
     qtyPecahanBoleh: r.qtyPecahanBoleh === true,
     namaToqoo: (Array.isArray(r.barangToqoos_on_barang) ? (r.barangToqoos_on_barang as R[]) : []).map((x) => String(x.namaToqoo ?? "")).filter(Boolean),
   }),
-  kirimanPc: (r: R): KirimanPc => ({
-    id: u(r.id), stokOpnameId: u(r.stokOpnameId), area: daftarTeks(r.area), dipakaiPada: s(r.dipakaiPada), ditarikPada: s(r.ditarikPada),
+  /** HitungPc `pcs` (`diketikDiPc` true) and `ponsels` (false): the same fields. */
+  kirimanPc: (r: R, diketikDiPc: boolean): KirimanPc => ({
+    id: u(r.id), stokOpnameId: u(r.stokOpnameId), area: daftarTeks(r.area), namaPenghitung: String(r.namaPenghitung ?? ""), hitungUlang: r.hitungUlang === true,
+    diketikDiPc, dipakaiPada: s(r.dipakaiPada), ditarikPada: s(r.ditarikPada),
     baris: (Array.isArray(r.barisHitungs_on_tautanHitung) ? (r.barisHitungs_on_tautanHitung as R[]) : []).map((x) => ({
       noBaris: n(x.noBaris), barangId: u(x.barangId), area: String(x.area ?? ""), qtyDasar: String(x.qtyDasar ?? "0"), catatan: s(x.catatan),
     })),

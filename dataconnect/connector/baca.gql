@@ -574,10 +574,14 @@ query LembarHitung($toko: UUID!)
 # operasional. [rev 3.21] (decision 291) Counting on the PC (4.9 kirim_hitung_pc): the store's running count (not ended:
 # 'dibuka' takes counts, 'ditutup' is under review), the items to count with what the phone list (server.gql
 # DaftarBarangTautan) gives (id, code, name, category, brand, base unit, fraction rule, old Toqoo names) and never a
-# stock, price or cost, and the caller's own PC counts of counts that have not ended (each call one link: its areas,
-# when it was sent, whether the owner withdrew it, and its rows in base units). Another counter's rows are never
-# listed: a counter sees only their own count, as a phone link does. The screen keeps, per area, the newest call
-# that is not withdrawn: that is what the review uses from this counter (a later call for an area replaces it).
+# stock, price or cost. [rev 3.22] (decision 292) Any counter may revise any area, so the screen fills an area's sheet
+# with the area's current count, whoever typed it: every USED link of the counts that have not ended, withdrawn ones
+# too (ditarikPada), each with its name, areas, recount flag, when it was sent and its rows in base units (qtyDasar:
+# a phone row typed in another unit is stored as qty x isi). Two lists, so a PC call is told from a phone link without
+# selecting penghitungUid (another user's uid) or any hash: pcs = the PC calls (kirim_hitung_pc; at most 100 per count,
+# withdrawn included), ponsels = the used phone links (at most 30 links per count). One count runs per store at a time.
+# The screen picks per area what _baris_hitung_berlaku picks: among the links not withdrawn that sent rows for the area,
+# PC calls and recount links (hitungUlang) first, then the newest dipakaiPada.
 query HitungPc($toko: UUID!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
@@ -590,10 +594,16 @@ query HitungPc($toko: UUID!)
     id kode nama kategori merek satuanDasar qtyPecahanBoleh
     barangToqoos_on_barang(orderBy: [{ namaToqoo: ASC }], limit: 20) { namaToqoo }
   }
-  tautanHitungs(where: { tokoId: { eq: $toko }, penghitungUid: { eq_expr: "auth.uid" },
+  pcs: tautanHitungs(where: { tokoId: { eq: $toko }, penghitungUid: { isNull: false }, dipakaiPada: { isNull: false },
       stokOpname: { kejadianOpnames_on_stokOpname: { exist: { opnameAkhir: { isNull: false } }, count: { eq: 0 } } } },
-    orderBy: [{ dipakaiPada: DESC }], limit: 100) {
-    id stokOpnameId area dipakaiPada ditarikPada
+    orderBy: [{ dipakaiPada: DESC }, { id: DESC }], limit: 100) {
+    id stokOpnameId area namaPenghitung hitungUlang dipakaiPada ditarikPada
+    barisHitungs_on_tautanHitung(orderBy: [{ noBaris: ASC }], limit: 1500) { noBaris barangId area qtyDasar catatan }
+  }
+  ponsels: tautanHitungs(where: { tokoId: { eq: $toko }, penghitungUid: { isNull: true }, dipakaiPada: { isNull: false },
+      stokOpname: { kejadianOpnames_on_stokOpname: { exist: { opnameAkhir: { isNull: false } }, count: { eq: 0 } } } },
+    orderBy: [{ dipakaiPada: DESC }, { id: DESC }], limit: 30) {
+    id stokOpnameId area namaPenghitung hitungUlang dipakaiPada ditarikPada
     barisHitungs_on_tautanHitung(orderBy: [{ noBaris: ASC }], limit: 1500) { noBaris barangId area qtyDasar catatan }
   }
 }

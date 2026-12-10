@@ -97,6 +97,12 @@ const nN = (v: unknown): number | null => (v === null || v === undefined ? null 
 const s = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
 const PEMERIKSA = new Set(["anggota", "wewenang", "laporan", "pembeli", "pajak"]);
 
+/** The list `data[nama]` only: nothing when it is missing (a read with two aliased lists must never take the other one). */
+const daftarPersis = (data: unknown, nama: string): R[] => {
+  const x = ((data ?? {}) as R)[nama];
+  return Array.isArray(x) ? (x as R[]) : [];
+};
+
 /** The list a read answered with: `data[nama]`, or the first array field that is not a membership check. */
 export function ambilDaftar(data: unknown, nama: string): R[] {
   const d = (data ?? {}) as R;
@@ -537,7 +543,9 @@ export class AdapterFirebase implements Adapter {
     const d = await this.baca("HitungPc", { toko });
     return {
       opname: ambilDaftar(d, "vStokOpnames").map(petaOpname.opnamePc), barang: ambilDaftar(d, "barangs").map(petaOpname.barangPc),
-      kiriman: ambilDaftar(d, "tautanHitungs").map(petaOpname.kirimanPc),
+      // read by exact name: ambilDaftar falls back to any list when its name is missing, which would show another list as the sends
+      kiriman: [...daftarPersis(d, "pcs").map((r) => petaOpname.kirimanPc(r, true)), ...daftarPersis(d, "ponsels").map((r) => petaOpname.kirimanPc(r, false))]
+        .sort((x, y) => (y.dipakaiPada ?? "").localeCompare(x.dipakaiPada ?? "") || y.id.localeCompare(x.id)),
     };
   }
   async riwayatStokOpname(toko: string, opname: string) {

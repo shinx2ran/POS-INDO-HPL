@@ -208,6 +208,7 @@ try {
   await page.getByText("Pelanggan UJI-1 disimpan").waitFor();
   const barisUji = await page.getByTestId("pelanggan-UJI-1").textContent();
   if (!/Bu Uji Satu/.test(barisUji ?? "") || !/0811-1111/.test(barisUji ?? "")) throw new Error(`pelanggan row ${barisUji}`);
+  await page.getByRole("dialog", { name: "Form pelanggan" }).getByRole("button", { name: "Tutup" }).click();
   ok("Pelanggan: a customer added by the cashier and listed");
 
   // Ditahan: a cart held under a name, then continued on the Kasir screen
@@ -345,10 +346,17 @@ try {
   if ((await page.getByTestId("status-area-Toko").textContent())?.trim() !== "Belum dihitung") throw new Error("Toko should still be belum");
   // [4.9 kirim_hitung_pc] the owner counts Gudang again on the PC (replaces the phone count of that area), then comes back to the count
   await page.getByRole("link", { name: "Hitung di PC ini" }).click();
+  // [rev 3.22] the sheet starts from the phone count of the area, whoever typed it, and the send says it replaces that count
+  await page.getByText(/Isian diambil dari hitungan terakhir area ini \(oleh Pak Uji, /).waitFor();
+  if ((await page.getByLabel("Jumlah HPL Putih Doff 0,8mm").inputValue()) !== "4") throw new Error("the PC sheet should start from the phone count (4)");
+  await page.getByRole("button", { name: /^Gudang \(sudah dihitung\)$/ }).waitFor();
   await page.getByLabel("Jumlah HPL Putih Doff 0,8mm").fill("6");
   await page.getByRole("button", { name: "Kirim hitungan area ini" }).click();
-  await page.getByRole("dialog", { name: "Kirim hitungan area ini?" }).getByRole("button", { name: "Kirim", exact: true }).click();
+  const dialogKirim = page.getByRole("dialog", { name: "Kirim hitungan area ini?" });
+  await dialogKirim.getByText(/Area ini sudah dihitung oleh Pak Uji \(.+\)\. Kiriman baru menggantikan hitungan itu untuk area ini\./).waitFor();
+  await dialogKirim.getByRole("button", { name: "Kirim", exact: true }).click();
   await page.getByText("Hitungan area Gudang terkirim (1 barang). Menunggu persetujuan pemilik.").waitFor();
+  await page.getByRole("region", { name: "Kiriman hitungan" }).getByText("Diganti hitungan lain", { exact: true }).waitFor();   // the phone count is replaced by the PC call
   await gerak(`/opname/${idOpname}`);
   await page.getByText("Diketik di PC", { exact: true }).waitFor();
   ok("Hitung stok: a count typed on the PC, sent, shown to the owner as 'Diketik di PC'");

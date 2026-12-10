@@ -14,7 +14,7 @@
 // (riwayatStokOpname) follows VRiwayatStokOpname's rules on the same list, split at the item's count time.
 // All data here is invented.
 import type { DataBukaTautanHitung, DataKirimHitung, DataSetujuiOpname, Jawaban } from "@pos/kontrak";
-import { PESAN_KODE } from "@pos/kontrak";
+import { CATATAN_HITUNG_PC_MAKS, PESAN_KODE } from "@pos/kontrak";
 import type { BarangTautanHitung, HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import { rahasiaBaru } from "./hitung.ts";
 import type { Toko } from "./jenis.ts";
@@ -143,14 +143,14 @@ export class OpnamePalsu implements TautanDinamis {
   }
 
   /**
-   * `_baris_hitung_berlaku`: per area, the rows of the most recently used, unwithdrawn link that sent a row for that
-   * area, recount links first (4.9).
+   * `_baris_hitung_berlaku`: per area, the rows of one unwithdrawn, used link that sent a row for that area: PC calls and
+   * recount links first (4.9 [rev 3.22], decision 292), then the most recently used (then the later made).
    */
   private efektif(o: OpnameRow): { t: TautanRow; r: BarisHitungRow }[] {
     const hasil: { t: TautanRow; r: BarisHitungRow }[] = [];
     for (const a of o.area) {
       const calon = this.tautanDari(o).filter((t) => t.dipakai && !t.ditarik && t.baris.some((r) => r.area === a))
-        .sort((x, y) => Number(y.hitungUlang) - Number(x.hitungUlang) || (y.dipakai ?? "").localeCompare(x.dipakai ?? "") || this.tautan.indexOf(y) - this.tautan.indexOf(x));
+        .sort((x, y) => Number(y.hitungUlang || (y.penghitungUid ?? null) !== null) - Number(x.hitungUlang || (x.penghitungUid ?? null) !== null) || (y.dipakai ?? "").localeCompare(x.dipakai ?? "") || this.tautan.indexOf(y) - this.tautan.indexOf(x));
       const t = calon[0];
       if (t) for (const r of t.baris) if (r.area === a) hasil.push({ t, r });
     }
@@ -189,8 +189,8 @@ export class OpnamePalsu implements TautanDinamis {
     }));
   }
 
-  /** HitungPc (any member): the newest count not ended, the items (no stock, no cost) and the caller's own PC calls of counts not ended. */
-  hitungPc(toko: string, uid: string): DataHitungPc {
+  /** HitungPc (any member): the newest count not ended, the items (no stock, no cost) and every used link of the counts not ended (PC calls and phone links, withdrawn too), newest first. */
+  hitungPc(toko: string): DataHitungPc {
     const o = this.opname.filter((r) => r.tokoId === toko && !this.selesai(r)).sort((a, b) => b.dimulaiPada.localeCompare(a.dimulaiPada) || b.id.localeCompare(a.id))[0];
     const aktif = (id: string) => { const x = this.opname.find((r) => r.id === id); return !!x && !this.selesai(x); };
     return {
@@ -200,9 +200,10 @@ export class OpnamePalsu implements TautanDinamis {
         id: b.id, kode: b.kode, nama: b.nama, kategori: b.kategori, merek: b.merek ?? null, satuanDasar: b.satuanDasar, qtyPecahanBoleh: b.qtyPecahanBoleh,
         namaToqoo: b.namaToqoo ? [b.namaToqoo] : [],
       })),
-      kiriman: this.tautan.filter((t) => t.tokoId === toko && t.penghitungUid === uid && aktif(t.opnameId))
+      kiriman: this.tautan.filter((t) => t.tokoId === toko && t.dipakai !== null && aktif(t.opnameId))
         .sort((a, b) => (b.dipakai ?? "").localeCompare(a.dipakai ?? "") || this.tautan.indexOf(b) - this.tautan.indexOf(a)).map((t) => ({
-          id: t.id, stokOpnameId: t.opnameId, area: [...t.area], dipakaiPada: t.dipakai, ditarikPada: t.ditarik,
+          id: t.id, stokOpnameId: t.opnameId, area: [...t.area], namaPenghitung: t.nama, hitungUlang: t.hitungUlang, diketikDiPc: (t.penghitungUid ?? null) !== null,
+          dipakaiPada: t.dipakai, ditarikPada: t.ditarik,
           baris: t.baris.map((r, i) => ({ noBaris: i + 1, barangId: r.barang_id, area: r.area, qtyDasar: tiga(r.qtyDasar), catatan: r.catatan ?? null })),
         })),
     };
@@ -350,15 +351,21 @@ export class OpnamePalsu implements TautanDinamis {
     return { stok_opname: { id: x.id, jenis: x.jenis, lengkap: x.lengkap, area: [...x.area], judul: x.judul, tanggal: x.tanggal } };
   }
 
-  /** kirim_hitung_pc: one call = one internal used link; the rows count like a phone link's (per area the newest call wins). */
+  /** kirim_hitung_pc: one call = one internal used link; any counter may replace any area (decision 292): per area a PC call or recount link counts before a phone link, the newest first. */
   private kirimPc(c: Ctx, m: M) {
     if (c.peran !== "kasir" && c.peran !== "kasir_senior" && c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { aksi: "kirim_hitung_pc", peran: c.peran, toko_id: c.toko });
     const baris = Array.isArray(m.baris) ? (m.baris as M[]) : null;
-    if (!baris || baris.length === 0) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "baris" });
+    if (!baris) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "baris" });
     if (baris.length > 1500) throw new Tolak("BARIS_HITUNG_TERLALU_BANYAK", { jumlah: baris.length, batas: 1500 });
+    if (baris.length === 0) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "baris" });
+    baris.forEach((r, i) => {
+      if (typeof r.catatan === "string" && [...r.catatan.trim()].length > CATATAN_HITUNG_PC_MAKS) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `baris[${i + 1}].catatan` });
+    });
     const o = this.cariOpname(c.toko, m.stok_opname_id);
     const st = this.status(o);
     if (st !== "dibuka") throw new Tolak("OPNAME_TIDAK_TERBUKA", { stok_opname_id: o.id, status: st });
+    // at most 100 PC sends per count (before the row checks, as the database)
+    if (this.tautanDari(o).filter((x) => (x.penghitungUid ?? null) !== null).length >= 100) throw new Tolak("TAUTAN_TERLALU_BANYAK", { stok_opname_id: o.id, batas: 100 });
     const salah: { indeks: number; kode: string; barang_id: string }[] = [];
     baris.forEach((r, i) => {
       const b = this.o.barang.find((x) => x.id === String(r.barang_id) && x.tokoId === c.toko);
@@ -372,14 +379,6 @@ export class OpnamePalsu implements TautanDinamis {
     });
     if (salah.length) throw new Tolak(salah[0]!.kode, { indeks: salah[0]!.indeks, baris: salah });
     const area = o.area.filter((a) => baris.some((r) => String(r.area).trim() === a));
-    // a non-owner replaces only their own earlier send of an area: the area's current count of someone else is refused
-    if (c.peran !== "pemilik") {
-      for (const x of this.efektif(o)) {
-        if (area.includes(x.r.area) && x.t.penghitungUid !== c.uid) throw new Tolak("TAUTAN_AREA_BENTROK", { area: x.r.area, nama_penghitung: x.t.nama });
-      }
-    }
-    // at most 100 PC sends per count
-    if (this.tautanDari(o).filter((x) => (x.penghitungUid ?? null) !== null).length >= 100) throw new Tolak("TAUTAN_TERLALU_BANYAK");
     const t: TautanRow = {
       id: this.o.idBaru("7d"), kode: `pc:${c.kunci}`, tokoId: c.toko, opnameId: o.id, nama: c.nama.slice(0, 40), area, hitungUlang: false, ikatPonsel: false,
       dibuat: c.waktu, kedaluwarsa: c.waktu, dibuka: null, perangkat: null, perangkatKirim: null, dipakai: c.waktu, ditarik: null, penghitungUid: c.uid, kirim: null,

@@ -2,7 +2,7 @@
 // item list, and the rows of the payload. The quantity rule is the phone page's (`bacaQty` of kontrak). The database decides every
 // rule again; nothing here knows a stock or a cost (the read HitungPc gives none).
 import { bacaQty, CATATAN_HITUNG_PC_MAKS } from "@pos/kontrak";
-import { BATAS_BARIS_PC, type BarangHitungPc, type BarisKirimanPc } from "./opname.ts";
+import { BATAS_BARIS_PC, type BarangHitungPc, type BarisKirimanPc, type KirimanPc } from "./opname.ts";
 
 /** What is typed for one item: the count as text and an optional short note. */
 export interface IsianPc { teks: string; catatan: string }
@@ -90,8 +90,32 @@ export const qtyDasarKeTeks = (qtyDasar: string): string | null => {
   return m === null ? null : tulisMilli(m);
 };
 
+/** What `kirimanBerlaku` reads of a send. */
+export type KirimanUrut = Pick<KirimanPc, "id" | "hitungUlang" | "diketikDiPc" | "dipakaiPada" | "ditarikPada"> & { baris: readonly Pick<BarisKirimanPc, "area">[] };
+
+const waktuMs = (t: string | null): number => (t ? Date.parse(t) : Number.NEGATIVE_INFINITY);
+
 /**
- * The sheet of an area from the rows of the user's own newest send of it: rows of this area only; an item in several rows is added
+ * The send whose rows count for an area: the twin of the database's `_baris_hitung_berlaku` (4.9 [rev 3.22], decision 292). Among the
+ * sends that are used, not withdrawn and have a row for the area, PC calls and recount links rank first, then the newest `dipakaiPada`
+ * (a tie goes to the larger id: the read does not give the creation time the database breaks it with). So a PC call or a recount link
+ * always beats a regular phone link, and among those two kinds the newest counts. Null when no send counts for the area.
+ */
+export function kirimanBerlaku<T extends KirimanUrut>(kiriman: readonly T[], area: string): T | null {
+  const kelas = (k: T) => (k.hitungUlang || k.diketikDiPc ? 1 : 0);
+  let menang: T | null = null;
+  for (const k of kiriman) {
+    if (k.ditarikPada !== null || k.dipakaiPada === null || !k.baris.some((r) => r.area === area)) continue;
+    if (menang === null) { menang = k; continue; }
+    const selisih = kelas(k) - kelas(menang) || waktuMs(k.dipakaiPada) - waktuMs(menang.dipakaiPada) || ((k.dipakaiPada ?? "").localeCompare(menang.dipakaiPada ?? ""))
+      || k.id.localeCompare(menang.id);
+    if (selisih > 0) menang = k;
+  }
+  return menang;
+}
+
+/**
+ * The sheet of an area from the rows of the send that counts for it (`kirimanBerlaku`), whoever typed them: rows of this area only; an item in several rows is added
  * (exact, in thousandths); the note is the first non-empty one. Nothing is written to the device from here.
  */
 export function drafDariKiriman(baris: readonly BarisKirimanPc[], area: string): DrafPc {

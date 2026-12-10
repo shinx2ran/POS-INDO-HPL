@@ -37,17 +37,21 @@ $$;
 -- [Builder decision] "recount links before regular ones" is read as a priority, not a tie-break: a recount
 -- replaces an area's regular rows even if a regular link of that area was used after it (a regular link can
 -- only take a used area after the earlier one is withdrawn, step 5 of buat_tautan_hitung).
+-- [rev 3.22] (decision 292) A PC call (penghitung_uid set, kirim_hitung_pc) ranks in the same class as a recount link:
+-- among the PC calls and recount links of an area the newest send counts, and any of them beats a regular phone link
+-- whenever that link sends; among regular phone links only, the newest as before. This is the only place the order
+-- lives: VTinjauOpname (status_area included), VRiwayatStokOpname and setujui_opname read this function.
 -- On the writer's allowlist (VTinjauOpname): STABLE, SECURITY INVOKER, read-only, no lock.
 CREATE OR REPLACE FUNCTION _baris_hitung_berlaku(p_opname uuid) RETURNS SETOF baris_hitung
 LANGUAGE sql STABLE AS $$
   WITH t AS (
-    SELECT t.id, t.hitung_ulang, t.dipakai_pada, t.dibuat_pada FROM tautan_hitung t
+    SELECT t.id, t.hitung_ulang, t.penghitung_uid, t.dipakai_pada, t.dibuat_pada FROM tautan_hitung t
      WHERE t.stok_opname_id = p_opname AND t.dipakai_pada IS NOT NULL AND t.ditarik_pada IS NULL
   ), pilih AS (
     SELECT DISTINCT ON (b.area) b.area, b.tautan_hitung_id
       FROM baris_hitung b JOIN t ON t.id = b.tautan_hitung_id
      WHERE b.stok_opname_id = p_opname
-     ORDER BY b.area, t.hitung_ulang DESC, t.dipakai_pada DESC, t.dibuat_pada DESC, t.id DESC
+     ORDER BY b.area, (t.hitung_ulang OR t.penghitung_uid IS NOT NULL) DESC, t.dipakai_pada DESC, t.dibuat_pada DESC, t.id DESC
   )
   SELECT b.* FROM baris_hitung b JOIN pilih p ON p.area = b.area AND p.tautan_hitung_id = b.tautan_hitung_id
    WHERE b.stok_opname_id = p_opname
@@ -421,9 +425,9 @@ END $$;
 -- ctx.uid, hitung_ulang false, no code holder and no device. Its rows are then ordinary count rows: they reach
 -- _baris_hitung_berlaku, VTinjauOpname, tutup_hitung_opname and setujui_opname exactly as a phone link's rows, with
 -- no special case. So the rule for an item counted twice is the existing one (4.9 "Effective count rows"): per area,
--- the rows of the most recently used link that sent rows for that area count (recount links first), so a later call
--- for an area replaces that whole area's earlier rows, from the PC or from a regular link; an item's rows in two
--- areas, or twice in one area of one call, add up. Nothing changes stock before setujui_opname.
+-- the rows of one link count; [rev 3.22] (decision 292) a PC call ranks with recount links, so a later call for an area
+-- replaces that whole area's earlier rows, from the PC, a recount link or a regular link, and no regular phone link
+-- replaces a call; an item's rows in two areas, or twice in one area of one call, add up. Nothing changes stock before setujui_opname.
 -- 1. _cek_pemanggil (J). 2. Readers: baris 1..1,500 as kirim_hitung (BARIS_HITUNG_TERLALU_BANYAK above; an empty list
 --    or a wrong JSON type MUATAN_TIDAK_VALID {kolom}); qty "^[0-9]{1,11}(\.[0-9]{1,3})?$" text, "0" allowed, in the
 --    item's base unit; area 1..200 after trimming; catatan optional, trimmed, up to 80 characters (blank = none;
@@ -436,11 +440,9 @@ END $$;
 --    this store; active or not), SATUAN_TIDAK_VALID (the item has no selling unit named as its satuan_dasar, whose isi
 --    is 1 by 2.3.9), BARIS_HITUNG_AREA_LAIN (not one of the count's areas), QTY_HARUS_BULAT, QTY_PECAHAN_TIDAK_VALID,
 --    QTY_TIDAK_VALID. Nothing is written before they pass.
--- 5b. [rev 3.21 review] A non-owner replaces only their own count of an area: for each area of the call in the count's
---    order, when its effective rows (_baris_hitung_berlaku) come from a link that is not the caller's own PC call
---    (another user's PC call, a used phone link or a recount link), a caller who is not pemilik is refused
---    TAUTAN_AREA_BENTROK {area, nama_penghitung} (that link's name), as buat_tautan_hitung step 5 answers. The owner may
---    replace anyone's; an area counted by someone else is free again once the owner withdraws that count.
+-- [rev 3.22] (decision 292) Any caller of this action may replace the count of any area, whoever counted it before (another
+--    user's PC call, a used phone link, a recount link): the rule for an item counted twice above decides which send
+--    counts (the newest PC call or recount link; a regular phone link never beats them). The own-count-only refusal (TAUTAN_AREA_BENTROK for a non-owner) of the rev 3.21 review is gone.
 -- 6. The link, then its rows, then the link used (the order kirim_hitung writes in).
 -- [Builder decision] The link's fields: area = the rows' areas in the count's order; nama_penghitung = the user's name
 -- (first 40 characters); kode_hash = sha256('pc:' || id) in hex (no code exists; CariTautan can never match it, and a
@@ -454,9 +456,9 @@ DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_pid uuid := (ctx ->> 'permintaan_id')::uuid;
   v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz; v_uid text := ctx ->> 'uid';
   v_opname uuid; v_n int; v_o jsonb; v_l text; v_galat jsonb; v_jumlah int; v_status text; v_op stok_opname;
-  v_area jsonb; v_nama text; v_id uuid := gen_random_uuid(); v_peran text; v_lain record;
+  v_area jsonb; v_nama text; v_id uuid := gen_random_uuid();
 BEGIN
-  v_peran := _cek_pemanggil(ctx);                                                          -- 1
+  PERFORM _cek_pemanggil(ctx);                                                             -- 1
   PERFORM _m_versi(m, 1);                                                                  -- 2
   v_opname := _m_uuid(m, 'stok_opname_id', true, 'stok_opname_id');
   IF _m_jenis(m, 'baris') IS DISTINCT FROM 'array' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'baris')); END IF;
@@ -506,18 +508,6 @@ BEGIN
            ORDER BY x.i, c.urut) g;
   IF v_galat IS NOT NULL THEN
     PERFORM _tolak(v_galat -> 0 ->> 'kode', jsonb_build_object('indeks', (v_galat -> 0 ->> 'indeks')::int, 'baris', v_galat));
-  END IF;
-  IF v_peran <> 'pemilik' THEN                                                             -- 5b
-    SELECT a.area, t.nama_penghitung INTO v_lain
-      FROM jsonb_array_elements_text(v_op.area) WITH ORDINALITY a(area, urut)
-      JOIN (SELECT DISTINCT b.area, b.tautan_hitung_id FROM _baris_hitung_berlaku(v_opname) b) e ON e.area = a.area
-      JOIN tautan_hitung t ON t.id = e.tautan_hitung_id
-     WHERE t.penghitung_uid IS DISTINCT FROM v_uid
-       AND EXISTS (SELECT 1 FROM jsonb_array_elements(m -> 'baris') x WHERE btrim(x ->> 'area') = a.area)
-     ORDER BY a.urut LIMIT 1;
-    IF FOUND THEN
-      PERFORM _tolak('TAUTAN_AREA_BENTROK', jsonb_build_object('area', v_lain.area, 'nama_penghitung', v_lain.nama_penghitung));
-    END IF;
   END IF;
   -- 6. the link, its rows, the link used
   SELECT jsonb_agg(a.area ORDER BY a.n) INTO v_area

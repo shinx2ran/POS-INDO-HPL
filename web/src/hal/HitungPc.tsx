@@ -3,15 +3,16 @@
 //   * the typed quantities of (user, store, count, area) are kept in localStorage as they are typed (data/hitung-pc.ts) and
 //     removed only after a confirmed send;
 //   * an area is sent once, when finished, under ONE request key per intent (komponen/niat.ts: the key is kept after a refusal,
-//     frozen with its payload when the outcome is unknown, ended at ok); a later send of the same area replaces the earlier one in the
-//     owner's review, so the confirmation says so;
+//     frozen with its payload when the outcome is unknown, ended at ok); [rev 3.22] (decision 292) any counter may revise any area, whoever
+//     counted it: the sheet starts from the area's count that the review uses (data/hitung-pc.ts kirimanBerlaku, the twin of
+//     _baris_hitung_berlaku) and a later send replaces it, so the confirmation says so;
 //   * stock changes only when the owner approves the count (setujui_opname), never here.
 import { bacaQty, type Jawaban, PESAN_KODE } from "@pos/kontrak";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
-import { BATAS_CATATAN_PC, type DrafPc, bacaDraf, cocokBarangPc, drafDariKiriman, hapusDraf, kunciDraf, susunBarisPc, tulisDraf, type BarisPc } from "../data/hitung-pc.ts";
+import { BATAS_CATATAN_PC, type DrafPc, bacaDraf, cocokBarangPc, drafDariKiriman, hapusDraf, kirimanBerlaku, kunciDraf, susunBarisPc, tulisDraf, type BarisPc } from "../data/hitung-pc.ts";
 import { pesanTerlaluBanyak } from "../data/hitung.ts";
-import { type BarangHitungPc, type BarisKirimanPc, type DataHitungPc, type KirimanPc, type OpnameRingkas } from "../data/opname.ts";
+import { type BarangHitungPc, type DataHitungPc, type KirimanPc, type OpnameRingkas } from "../data/opname.ts";
 import { qtyTampil, waktuTampil } from "../data/waktu.ts";
 import { Konfirmasi } from "../komponen/Konfirmasi.tsx";
 import { useBaca } from "../komponen/kirim.ts";
@@ -149,9 +150,9 @@ function HitungPc({ toko }: { toko: string }) {
     );
   }
   const dibuka = opname.status === "dibuka";
-  const berisi = (a: string) => kirimanOpname.some((k) => k.ditarikPada === null && k.area.includes(a));
+  const berisi = (a: string) => kirimanBerlaku(kirimanOpname, a) !== null;
   const bekuArea = beku(area);
-  const kirimanArea = kirimanOpname.filter((k) => k.ditarikPada === null && k.area.includes(area)).sort((x, y) => (y.dipakaiPada ?? "").localeCompare(x.dipakaiPada ?? ""))[0] ?? null;
+  const kirimanArea = kirimanBerlaku(kirimanOpname, area);
 
   return (
     <div className="flex max-w-4xl flex-col gap-3">
@@ -180,35 +181,30 @@ function HitungPc({ toko }: { toko: string }) {
         </PesanInfo>
       ))}
       {berhasil ? <PesanInfo warna="hijau">Hitungan area {berhasil.area} terkirim ({berhasil.jumlah} barang). Menunggu persetujuan pemilik.</PesanInfo> : null}
-      {tolak?.kode === "TAUTAN_AREA_BENTROK" ? (
-        <div role="alert" className="rounded border border-red-300 bg-red-50 p-3 text-red-900">
-          <div className="font-semibold">Area {String((tolak.rincian as { area?: string } | null)?.area ?? area)} sudah dihitung oleh {String((tolak.rincian as { nama_penghitung?: string } | null)?.nama_penghitung ?? "")}. Minta pemilik menarik hitungan itu dulu bila ingin menghitung ulang.</div>
-          <div className="text-xs text-red-700">Kode: <span className="font-mono">{tolak.kode}</span></div>
-        </div>
-      ) : <PesanTolak jawaban={tolak} />}
+      <PesanTolak jawaban={tolak} />
 
       {opname.area.length > 1 ? (
         <div role="group" aria-label="Area" className="flex flex-wrap gap-2">
           {opname.area.map((a) => (
             <Tombol key={a} varian={a === area ? "pilih" : "kedua"} aria-pressed={a === area} onClick={() => { setAreaPilih(a); setTolak(null); setBerhasil(null); }}>
-              {a}{berisi(a) ? " (terkirim)" : ""}
+              {a}{berisi(a) ? " (sudah dihitung)" : ""}
             </Tombol>
           ))}
         </div>
       ) : <p className="text-sm">Area: <span className="font-semibold">{area}</span></p>}
 
       {dibuka ? (
-        <Lembar key={`${opname.stokOpnameId}/${area}/${versi}/${kirimanArea?.id ?? ""}`} awal={kirimanArea?.baris ?? null} uid={uid} toko={toko} opnameId={opname.stokOpnameId} area={area} barang={data.barang}
+        <Lembar key={`${opname.stokOpnameId}/${area}/${versi}/${kirimanArea?.id ?? ""}`} awal={kirimanArea} uid={uid} toko={toko} opnameId={opname.stokOpnameId} area={area} barang={data.barang}
           terkunci={bekuArea || niat.sibuk} onKirim={(baris) => setRencana({ opname: opname.stokOpnameId, area, baris, kiriman: kirimanArea })} />
       ) : null}
 
-      <KirimanSaya kiriman={kirimanOpname} barang={barangPeta} />
+      <DaftarKiriman kiriman={kirimanOpname} area={opname.area} barang={barangPeta} />
 
       {rencana ? (
         <Konfirmasi judul="Kirim hitungan area ini?" ya="Kirim" onYa={() => void kirim(rencana)} onBatal={() => setRencana(null)} nonaktif={niat.sibuk}>
           <p>Kirim {rencana.baris.length} barang untuk area {rencana.area}? Setelah dikirim, hitungan area ini menunggu persetujuan pemilik.</p>
           {rencana.kiriman ? (
-            <p className="font-semibold text-amber-800">Area ini sudah pernah Anda kirim ({waktuTampil(rencana.kiriman.dipakaiPada)}). Kiriman baru menggantikan kiriman lama untuk area ini.</p>
+            <p className="font-semibold text-amber-800">Area ini sudah dihitung oleh {rencana.kiriman.namaPenghitung} ({waktuTampil(rencana.kiriman.dipakaiPada)}). Kiriman baru menggantikan hitungan itu untuk area ini.</p>
           ) : null}
         </Konfirmasi>
       ) : null}
@@ -218,15 +214,15 @@ function HitungPc({ toko }: { toko: string }) {
 
 /** The count sheet of one area: search, the items with a quantity box and a note, the running summary and the send button. */
 function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: {
-  awal: BarisKirimanPc[] | null; uid: string; toko: string; opnameId: string; area: string; barang: BarangHitungPc[]; terkunci: boolean; onKirim: (baris: BarisPc[]) => void;
+  awal: KirimanPc | null; uid: string; toko: string; opnameId: string; area: string; barang: BarangHitungPc[]; terkunci: boolean; onKirim: (baris: BarisPc[]) => void;
 }) {
   const kunci = kunciDraf(uid, toko, opnameId, area);
-  // a stored draft always wins; with none, the sheet starts from the rows of the user's own latest send of this area (kept in memory
-  // only: it is written to the device by the first edit)
+  // a stored draft always wins; with none, the sheet starts from the rows of the send that counts for this area, whoever typed them
+  // (kept in memory only: it is written to the device by the first edit)
   const [mulai] = useState(() => {
     const simpan = bacaDraf(kunci);
     if (Object.keys(simpan).length > 0 || !awal) return { draf: simpan, diambil: false };
-    const dari = drafDariKiriman(awal, area);
+    const dari = drafDariKiriman(awal.baris, area);
     return { draf: dari, diambil: Object.keys(dari).length > 0 };
   });
   const [draf, setDraf] = useState<DrafPc>(mulai.draf);
@@ -270,7 +266,7 @@ function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: 
             className={`rounded border px-3 py-1 font-semibold ${hanyaIsi ? "border-blue-800 bg-blue-100" : "border-slate-300 bg-white"}`}>Sudah diisi</button>
         </div>
         <p className="text-xs text-slate-600">Barang yang jumlahnya dikosongkan tidak ikut dikirim. Tulis 0 bila barang sudah dilihat dan ternyata tidak ada. Satuan: satuan dasar barang.</p>
-        {mulai.diambil ? <p className="text-xs text-blue-800">Isian diambil dari kiriman terakhir Anda untuk area ini. Ubah yang perlu, lalu kirim lagi.</p> : null}
+        {mulai.diambil && awal ? <p className="text-xs text-blue-800">Isian diambil dari hitungan terakhir area ini (oleh {awal.namaPenghitung}, {waktuTampil(awal.dipakaiPada)}). Ubah yang perlu, lalu kirim lagi.</p> : null}
         <ul aria-label="Daftar barang" className="flex flex-col divide-y divide-slate-200">
           {cocok.slice(0, tampil).map((b) => <BarisBarang key={b.id} b={b} isian={draf[b.id]} ubah={ubah} ke={ke} />)}
         </ul>
@@ -314,19 +310,38 @@ const BarisBarang = memo(function BarisBarang({ b, isian, ubah, ke }: {
   );
 });
 
-/** The caller's own sends of this count, newest first; each opens read-only. A send is "diganti" when a newer one of theirs covers its areas. */
-function KirimanSaya({ kiriman, barang }: { kiriman: KirimanPc[]; barang: Map<string, BarangHitungPc> }) {
+/**
+ * Every send of this count (PC calls of every user and used phone links), newest first; each opens read-only. Per area, the send
+ * `kirimanBerlaku` picks is "Dipakai", the others "Diganti hitungan lain"; a withdrawn one counts for nothing. A send of two areas can
+ * be used for one and replaced for the other, so that is told per area.
+ */
+function DaftarKiriman({ kiriman, area, barang }: { kiriman: KirimanPc[]; area: string[]; barang: Map<string, BarangHitungPc> }) {
   const urut = [...kiriman].sort((x, y) => (y.dipakaiPada ?? "").localeCompare(x.dipakaiPada ?? ""));
-  const diganti = (k: KirimanPc, i: number) => k.ditarikPada === null && k.area.every((a) => urut.slice(0, i).some((n) => n.ditarikPada === null && n.area.includes(a)));
+  const dipakai = new Map(area.map((a) => [a, kirimanBerlaku(kiriman, a)?.id ?? null]));
+  /** the areas this send has rows for, in the count's order, split by whether it is the one that counts */
+  const status = (k: KirimanPc) => {
+    const ada = area.filter((a) => k.baris.some((r) => r.area === a));
+    return { dipakai: ada.filter((a) => dipakai.get(a) === k.id), diganti: ada.filter((a) => dipakai.get(a) !== k.id) };
+  };
+  const tanda = (k: KirimanPc) => {
+    if (k.ditarikPada) return [<span key="t" className="ml-2 text-amber-800">Ditarik pemilik, tidak dihitung</span>];
+    const { dipakai: pakai, diganti } = status(k);
+    const satu = pakai.length === 0 || diganti.length === 0;
+    return [
+      pakai.length ? <span key="p" className="ml-2 text-green-800">{satu ? "Dipakai" : `Dipakai: ${pakai.join(", ")}`}</span> : null,
+      diganti.length ? <span key="d" className="ml-2 text-slate-600">{satu ? "Diganti hitungan lain" : `Diganti hitungan lain: ${diganti.join(", ")}`}</span> : null,
+    ];
+  };
   return (
-    <section aria-label="Kiriman saya" className="flex flex-col gap-2 rounded bg-white p-3">
-      <h2 className="font-semibold">Kiriman saya</h2>
-      {urut.length === 0 ? <p className="text-sm text-slate-500">Belum ada kiriman.</p> : urut.map((k, i) => (
+    <section aria-label="Kiriman hitungan" className="flex flex-col gap-2 rounded bg-white p-3">
+      <h2 className="font-semibold">Kiriman hitungan</h2>
+      {urut.length === 0 ? <p className="text-sm text-slate-500">Belum ada kiriman.</p> : urut.map((k) => (
         <details key={k.id} className="rounded border border-slate-200 p-2">
           <summary className="cursor-pointer text-sm">
-            <span className="font-semibold">{k.area.join(", ")}</span> · {waktuTampil(k.dipakaiPada)} · {k.baris.length} barang
-            {k.ditarikPada ? <span className="ml-2 text-amber-800">Ditarik pemilik, tidak dihitung</span>
-              : diganti(k, i) ? <span className="ml-2 text-slate-600">Diganti kiriman yang lebih baru</span> : null}
+            <span className="font-semibold">{k.namaPenghitung}</span> · <span className="font-semibold">{k.area.join(", ")}</span> · {waktuTampil(k.dipakaiPada)} · {k.baris.length} barang
+            <span className="ml-2 text-slate-600">{k.diketikDiPc ? "Diketik di PC" : "Dari ponsel"}</span>
+            {k.hitungUlang ? <span className="ml-2 text-slate-600">Hitung ulang</span> : null}
+            {tanda(k)}
           </summary>
           <table aria-label={`Isi kiriman ${k.area.join(", ")}`} className="mt-2 w-full text-sm">
             <thead><tr className="border-b text-left"><th className="p-1">Barang</th><th>Area</th><th className="text-right">Jumlah</th><th className="pl-3">Catatan</th></tr></thead>
