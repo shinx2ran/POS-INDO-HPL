@@ -1,17 +1,21 @@
 // "Anggota toko" on the fake adapter (decision 295): owner only, the list with roles and states, the own row locked,
 // a role change and a switch off/on each after a confirmation with the exact ubah_keanggotaan payload, the last-owner
-// refusal, a lost answer, and the two stores kept apart. Every name is invented.
+// refusal, a lost answer (list reloaded or not), a refused sign-in, an account that is switched off, and the read
+// mapping of the real adapter. Every name is invented.
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
+import { GalatTransport } from "../src/data/adapter.ts";
+import { keAnggotaToko } from "../src/data/anggota.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import type { AdapterPalsu } from "../src/data/palsu.ts";
+import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, palsuMasuk, TOKO2 } from "./bantu.ts";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); pengaturanKirim.opsi = {}; });
 
 function pasang(a: AdapterPalsu) {
   return render(
@@ -53,7 +57,8 @@ describe("changing a member", () => {
     const kasir = await baris("uid-kasir-1");
     await u.selectOptions(kasir.getByLabelText("Peran Sari Kasir"), "kasir_senior");
     const d = dialog(/Ubah peran Sari Kasir/);
-    expect(d.getByText(/Kasir senior menjual seperti kasir/)).toBeTruthy();
+    // the confirmation names every power the role brings (kontrak aksi.ts: sesuaikan_stok; purchases by the store setting)
+    expect(d.getByText(/Kasir senior menjual seperti kasir.*menyetujui.*menyesuaikan stok.*mencatat pembelian dan membayar supplier/)).toBeTruthy();
     expect(kiriman(a)).toHaveLength(0);
     await u.click(d.getByRole("button", { name: "Kembali" }));
     expect(kiriman(a)).toHaveLength(0);
@@ -89,7 +94,7 @@ describe("changing a member", () => {
     expect((await a.anggotaToko(CV)).find((x) => x.uid === "uid-senior-1")).toMatchObject({ peran: "kasir_senior", aktif: true });
   });
 
-  it("a refusal is shown and the list is read again; a lost answer says the change may not be saved", async () => {
+  it("a refusal is shown and the list is read again", async () => {
     const a = await palsuMasuk("pemilik@contoh.test");
     pasang(a);
     const u = userEvent.setup();
@@ -104,6 +109,72 @@ describe("changing a member", () => {
     expect(await screen.findByText(/Tidak bisa mencabut Pemilik terakhir/)).toBeTruthy();
     await waitFor(() => expect(baca.mock.calls.length).toBe(n + 1));
     expect((await baris("uid-kasir-1")).getByText("Aktif")).toBeTruthy();
+  });
+
+  it("a lost answer: with the list read again the message points at it; with the list unreadable it says so", async () => {
+    pengaturanKirim.opsi = { jeda: [0, 0, 0], acak: () => 0 };
+    const a = await palsuMasuk("pemilik@contoh.test");
+    pasang(a);
+    const u = userEvent.setup();
+    const kirim = vi.spyOn(a, "aksiSekali").mockRejectedValue(new GalatTransport("putus", "unavailable", null));
+    await u.click((await baris("uid-kasir-1")).getByRole("button", { name: "Nonaktifkan Sari Kasir" }));
+    await u.click(dialog(/Nonaktifkan Sari Kasir/).getByRole("button", { name: "Ya, nonaktifkan" }));
+    expect(await screen.findByText(/Tidak ada koneksi saat mengirim\. Perubahan belum tentu tersimpan: lihat daftar di bawah/)).toBeTruthy();
+    expect(kirim.mock.calls.length).toBeGreaterThan(1);
+    expect(new Set(kirim.mock.calls.map((c) => c[2])).size).toBe(1);   // every resend under one key
+    // now the reload fails too: the hint must not point at a list that was not refreshed
+    vi.spyOn(a, "anggotaToko").mockRejectedValue(new GalatTransport("putus", "unavailable", null));
+    await u.click((await baris("uid-kasir-1")).getByRole("button", { name: "Nonaktifkan Sari Kasir" }));
+    await u.click(dialog(/Nonaktifkan Sari Kasir/).getByRole("button", { name: "Ya, nonaktifkan" }));
+    expect(await screen.findByText(/daftar di bawah belum diperbarui: tekan Coba lagi/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Coba lagi" })).toBeTruthy();
+  });
+
+  it("a refused sign-in says so once: no reload, no lost-connection message", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    pasang(a);
+    const u = userEvent.setup();
+    await baris("uid-kasir-1");
+    vi.spyOn(a, "aksiSekali").mockRejectedValue(new GalatTransport("unauthenticated", "unauthenticated", 401));
+    const baca = vi.spyOn(a, "anggotaToko").mockRejectedValue(new GalatTransport("unauthenticated", "unauthenticated", 401));
+    await u.click((await baris("uid-kasir-1")).getByRole("button", { name: "Nonaktifkan Sari Kasir" }));
+    await u.click(dialog(/Nonaktifkan Sari Kasir/).getByRole("button", { name: "Ya, nonaktifkan" }));
+    expect(await screen.findByText("Sesi masuk tidak berlaku lagi. Keluar lalu masuk lagi. Perubahan tidak tersimpan.")).toBeTruthy();
+    expect(baca).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Tidak ada koneksi/)).toBeNull();
+    await waitFor(() => expect((screen.getByRole("button", { name: "Nonaktifkan Sari Kasir" }) as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it("a member whose account is switched off is shown and cannot be edited; not counted as an active owner", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    const asli = a.anggotaToko.bind(a);
+    vi.spyOn(a, "anggotaToko").mockImplementation(async (t) => [...(await asli(t)).map((x) => x.uid === "uid-kasir-1" ? { ...x, penggunaAktif: false } : x),
+      { uid: "uid-lama", nama: "Tono Lama", peran: "pemilik" as const, aktif: true, penggunaAktif: false }]);
+    pasang(a);
+    for (const uid of ["uid-kasir-1", "uid-lama"]) {
+      const b = await baris(uid);
+      expect(b.getByText("Akun dimatikan")).toBeTruthy();
+      expect(b.queryByRole("combobox")).toBeNull();
+      expect(b.queryByRole("button")).toBeNull();
+    }
+    expect(screen.getByText(/Pemilik aktif toko ini: 1\./)).toBeTruthy();
+  });
+});
+
+describe("the read", () => {
+  it("the real adapter's mapping: aktif is the membership, penggunaAktif the user row", () => {
+    expect(keAnggotaToko({ peran: "kasir", aktif: false, pengguna: { uid: "u1", nama: "Sari Kasir", aktif: true } }))
+      .toEqual({ uid: "u1", nama: "Sari Kasir", peran: "kasir", aktif: false, penggunaAktif: true });
+    expect(keAnggotaToko({ peran: "pemilik", aktif: true, pengguna: { uid: "u2", nama: "Tono Lama", aktif: false } }))
+      .toEqual({ uid: "u2", nama: "Tono Lama", peran: "pemilik", aktif: true, penggunaAktif: false });
+    expect(keAnggotaToko({ peran: "kasir" })).toMatchObject({ uid: "", aktif: false, penggunaAktif: false });   // nothing missing reads as on
+  });
+
+  it("the fake's names for the audit log keep a switched-off member, as the real read does", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    const j = await a.aksiSekali("ubah_keanggotaan", CV, crypto.randomUUID(), { versi: 1, pengguna_uid: "uid-senior-1", aktif: false });
+    expect(j.ok).toBe(true);
+    expect((await a.namaAnggota(CV)).some((x) => x.uid === "uid-senior-1")).toBe(true);
   });
 });
 

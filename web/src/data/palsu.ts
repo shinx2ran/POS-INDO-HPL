@@ -703,7 +703,7 @@ export class AdapterPalsu implements Adapter {
   async namaAnggota(toko: string) {
     this.jaringan();
     if (this.anggota(toko) !== "pemilik") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
-    return this.pengguna.filter((u) => u.peran[toko]).map((u) => ({ uid: u.uid, nama: u.nama }));
+    return this.pengguna.filter((u) => u.peran[toko] || u.mati?.[toko]).map((u) => ({ uid: u.uid, nama: u.nama }));   // switched-off members too, as the read
   }
   async anggotaToko(toko: string): Promise<AnggotaToko[]> {
     this.jaringan();

@@ -76,8 +76,17 @@ Open follow-ups:
 | Kasir: entry locked while a send is in doubt; "Periksa" remembers the store of the send | Built; Opus re-check found one bug of mine (hook order), fixed with a test | `web/src/hal/Kasir.tsx` |
 | Pelanggan screen (list, add, edit, owner's terms) | Built; Sonnet review, findings fixed | `web/src/hal/Pelanggan.tsx`, `PelangganForm.tsx` |
 | Practice release of 10 Dec | Green (82c98e6). A removed connector field failed one run: released operations only gain fields, old ones are `@retired` (rule in `CLAUDE.md`) | `rilis.yml` |
-| Owner screens "Pengaturan toko" and "Pengaturan pajak" (decision 293) | In progress | `web/src/hal/` |
+| Owner screens "Pengaturan toko" and "Pengaturan pajak" (decision 293) | Built; Opus review, findings fixed with tests; on the practice app | `web/src/hal/PengaturanToko.tsx`, `PengaturanPajak.tsx` |
+| "PIN" screen and the 5-minute sign-in rule for setting a PIN (decision 294) | Built; Opus review and re-check, signed off; on the practice app | `web/src/hal/Pin.tsx`, `functions/src/pin.ts` |
+| Filters on Riwayat and Pembelian | Built; Sonnet review, findings fixed; on the practice app | `web/src/komponen/SaringDaftar.tsx` |
+| Owner screen "Anggota toko" (decision 295): role change, switch off/on | Built; Opus review, findings fixed with tests | `web/src/hal/Anggota.tsx` |
+| Customer import screen (`impor_pelanggan`) | In progress | `web/src/hal/PelangganImpor.tsx` |
 
-Queue, in order: staff, roles and PIN screen; customer import; list filters for Penjualan and Pembelian; opening stock
+Known and left as is: `_cek_pemanggil` reads the caller's membership before the store lock and does not lock it, so
+an owner action already under way when another owner demotes that caller can still complete (a window of
+milliseconds; the same result as if it had arrived just before). Reported by the review of decision 295, not
+reproduced; it holds for every action, not only `ubah_keanggotaan`.
+
+Queue, in order: customer import; opening stock
 with cost (waits for the owner's yes); bulk price update by Excel; closed cash sessions; `catat_coretax` and the PPN
 masukan decision; kartu stok.

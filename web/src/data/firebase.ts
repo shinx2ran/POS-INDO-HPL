@@ -34,6 +34,7 @@ import { connectFunctionsEmulator, type Functions, getFunctions, httpsCallable }
 import { type Adapter, GalatMasuk, GalatTransport, type MasukanPutusan, type PenggunaAuth } from "./adapter.ts";
 import { notaDariBaca } from "./cetak.ts";
 import type { FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan, FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
+import { keAnggotaToko } from "./anggota.ts";
 import { peta, tanpaKosong } from "./laporan-peta.ts";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import { type DataHitungPc, type HasilBuatTautan, type MasukanBuatTautan, petaOpname } from "./opname.ts";
@@ -515,10 +516,7 @@ export class AdapterFirebase implements Adapter {
   }
   async anggotaToko(toko: string): Promise<AnggotaToko[]> {
     return ambilDaftar(await this.baca("NamaAnggota", { toko }), "keanggotaanTokos")
-      .map((r) => {
-        const p = (r.pengguna ?? {}) as R;
-        return { uid: String(p.uid ?? ""), nama: String(p.nama ?? ""), peran: String(r.peran) as AnggotaToko["peran"], aktif: r.aktif === true, penggunaAktif: p.aktif === true };
-      })
+      .map(keAnggotaToko)
       .filter((x) => x.uid);
   }
   /** [Builder decision] `PenyetujuToko($toko)` (operasional, baca.gql): the active kasir_senior and pemilik

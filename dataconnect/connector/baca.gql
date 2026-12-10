@@ -356,7 +356,8 @@ query NotaDitahan($toko: UUID!)
 }
 
 # pemilik. The names of the store's members, active or not, so the audit log ("Riwayat perubahan") can show who
-# acted by name. [rev 3.15, decision 285] It selects uid, nama and peran only: no PIN, hash or contact field.
+# acted by name. [rev 3.15, decision 285] It selects uid, nama and peran, and [rev 3.24, decision 295] the two
+# aktif flags (membership, user) for the "Anggota toko" screen: no PIN, hash or contact field.
 query NamaAnggota($toko: UUID!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })

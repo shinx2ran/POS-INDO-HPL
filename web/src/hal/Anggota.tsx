@@ -20,9 +20,9 @@ const URUT_PERAN: Peran[] = ["pemilik", "kasir_senior", "kasir", "konsultan"];
 /** What the role may do, said in the confirmation so a role is not given by guesswork. */
 export const ARTI_PERAN: Record<Peran, string> = {
   pemilik: "Pemilik boleh semuanya: melihat harga modal dan laporan, menyetujui, mengubah pengaturan, harga, dan anggota toko.",
-  kasir_senior: "Kasir senior menjual seperti kasir dan boleh menyetujui permintaan kasir dengan PIN sampai batas yang Anda atur.",
+  kasir_senior: "Kasir senior menjual seperti kasir, boleh menyetujui permintaan kasir dengan PIN sampai batas yang Anda atur, dan boleh menyesuaikan stok. Bila \"Pembelian oleh kasir senior\" menyala di Pengaturan toko, ia juga boleh mencatat pembelian dan membayar supplier.",
   kasir: "Kasir menjual, menerima pembayaran dan mengelola laci kas. Diskon besar, koreksi dan pembatalan perlu persetujuan.",
-  konsultan: "Konsultan hanya melihat data pajak dan laporan yang diizinkan. Tidak bisa menjual atau mengubah apa pun.",
+  konsultan: "Konsultan hanya melihat: data pajak, rincian nota dan laporan yang diizinkan. Tidak bisa menjual atau mengubah apa pun.",
 };
 
 type Ubah = { a: AnggotaToko; peran: Peran } | { a: AnggotaToko; aktif: boolean };
@@ -49,6 +49,7 @@ function DaftarAnggota({ tokoId, namaToko }: { tokoId: string; namaToko: string 
   const muat = useCallback(async () => {
     const h = await baca(() => adapter.anggotaToko(tokoId));
     if (h.ok) { setDaftar(h.nilai); setGalatMuat(null); } else setGalatMuat(h.pesan);
+    return h.ok;
   }, [adapter, baca, tokoId]);
   useEffect(() => { void muat(); }, [muat]);
 
@@ -64,9 +65,20 @@ function DaftarAnggota({ tokoId, namaToko }: { tokoId: string; namaToko: string 
       if (h.jenis === "jawaban" && h.jawaban.ok) {
         setInfo({ teks: "peran" in u ? `${u.a.nama} sekarang ${NAMA_PERAN[u.peran]}.` : u.aktif ? `${u.a.nama} aktif lagi di toko ini.` : `${u.a.nama} dinonaktifkan di toko ini.`, warna: "hijau" });
       } else if (h.jenis === "jawaban") setTolak(h.jawaban);
-      else if (h.jenis === "masuk_ulang") setInfo({ teks: "Sesi masuk tidak berlaku lagi. Keluar lalu masuk lagi.", warna: "kuning" });
-      else setInfo({ teks: "Tidak ada koneksi. Perubahan belum tentu tersimpan: lihat daftar di bawah, ulangi bila belum berubah.", warna: "kuning" });
-      await muat();
+      else if (h.jenis === "masuk_ulang") {
+        // the sign-in is refused: a reload would fail the same way and be shown as a lost connection, which it is not
+        setInfo({ teks: "Sesi masuk tidak berlaku lagi. Keluar lalu masuk lagi. Perubahan tidak tersimpan.", warna: "kuning" });
+        return;
+      }
+      const termuat = await muat();
+      if (h.jenis === "periksa") {
+        setInfo({
+          teks: termuat
+            ? "Tidak ada koneksi saat mengirim. Perubahan belum tentu tersimpan: lihat daftar di bawah, ulangi bila belum berubah."
+            : "Tidak ada koneksi. Perubahan belum tentu tersimpan, dan daftar di bawah belum diperbarui: tekan Coba lagi, lalu ulangi bila belum berubah.",
+          warna: "kuning",
+        });
+      }
     } finally {
       setSibuk(false);
     }
