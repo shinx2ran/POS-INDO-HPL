@@ -24,6 +24,7 @@ import {
   type SesiKas,
   type Tagihan,
   type TingkatHarga,
+  type PengaturanTokoBaris,
   type Toko,
 } from "./jenis.ts";
 import * as lap from "./palsu-laporan.ts";
@@ -35,6 +36,7 @@ import { type BarangPalsu, bb, type Ctx, id, kanon, type M, milli, type MutasiPa
 import { BarangMasterPalsu } from "./palsu-barang.ts";
 import { jalankanPelanggan, type PelangganPalsu } from "./palsu-pelanggan.ts";
 import { PembelianPalsu } from "./palsu-beli.ts";
+import { bacaBagianToko, bacaTokoLain, tambahPengaturanPajak, type TokoLain } from "./palsu-pengaturan.ts";
 import { HitungPalsu } from "./palsu-hitung.ts";
 import { OpnamePalsu } from "./palsu-opname.ts";
 import { rincianPenyesuaian, StokPalsu } from "./palsu-stok.ts";
@@ -150,7 +152,7 @@ export interface OpsiPalsu {
   contohAudit?: boolean;
 }
 
-/** The stores' approval limits in this fake (pengaturan toko: batas_persetujuan_senior, batas_kas_keluar_bebas). */
+/** The stores' starting approval limits in this fake (pengaturan toko: batas_persetujuan_senior, batas_kas_keluar_bebas); simpan_toko changes them per store. */
 const BATAS_PERSETUJUAN_SENIOR = 3_000_000;
 const BATAS_KAS_KELUAR_BEBAS = 200_000;
 
@@ -165,6 +167,15 @@ function tokoAwal(): Toko[] {
     { ...dasar, id: CV, kode: "CV", nama: "CV Contoh Jaya", namaNota: "CV CONTOH JAYA", mulaiJual: "2026-12-01", laporanPemilikSaja: false },
     { ...dasar, id: TOKO2, kode: "TOKO2", nama: "Toko Contoh Dua", namaNota: "TOKO CONTOH DUA", mulaiJual: "2027-02-01", laporanPemilikSaja: true },
   ];
+}
+
+/** The settings of a store that SiapaSaya does not carry (invented values; the limits are the two constants above). */
+function tokoLainAwal(waktu: string): Record<string, TokoLain> {
+  const dasar = { npwp: null, rekeningBank: null, modalAwalDefault: 300_000, batasPersetujuanSenior: BATAS_PERSETUJUAN_SENIOR, batasKasKeluarBebas: BATAS_KAS_KELUAR_BEBAS, diubahPada: waktu };
+  return {
+    [CV]: { ...dasar, alamat: "Jl. Contoh No. 10", telepon: "0800-0000-010", awalanNota: awalanNota(CV) },
+    [TOKO2]: { ...dasar, alamat: null, telepon: null, awalanNota: awalanNota(TOKO2) },
+  };
 }
 
 function barangAwal(waktu: string): BarangPalsu[] {
@@ -235,6 +246,8 @@ export class AdapterPalsu implements Adapter {
   private readonly sekarang: () => Date;
   private readonly simpanSesi: boolean;
   readonly toko = tokoAwal();
+  /** [rev 3.23] the store settings SiapaSaya does not carry (PengaturanToko), per store */
+  private readonly tokoLain: Record<string, TokoLain>;
   private readonly pengguna = penggunaAwal();
   private readonly barang: BarangPalsu[];
   private readonly pelanggan = pelangganAwal();
@@ -275,6 +288,7 @@ export class AdapterPalsu implements Adapter {
     this.sekarang = opsi.sekarang ?? (() => new Date());
     this.simpanSesi = opsi.simpanSesi ?? false;
     this.barang = barangAwal(this.waktu());
+    this.tokoLain = tokoLainAwal(this.waktu());
     if (opsi.contohAudit) this.contohAudit();
     // the seeded stock is the stores' opening load
     for (const b of this.barang) {
@@ -819,6 +833,20 @@ export class AdapterPalsu implements Adapter {
     this.pembeli(toko);
     return this.beli.pengaturanPajak(toko);
   }
+  /** [rev 3.23] PengaturanToko (class pemilik): the store's settings row. */
+  async pengaturanToko(toko: string): Promise<PengaturanTokoBaris | null> {
+    this.bacaKelas(toko, "pemilik");
+    const t = this.tokoDari(toko);
+    const l = this.tokoLain[toko]!;
+    return {
+      id: t.id, kode: t.kode, nama: t.nama, namaNota: t.namaNota, npwp: l.npwp, alamat: l.alamat, telepon: l.telepon, rekeningBank: l.rekeningBank,
+      awalanNota: l.awalanNota, mulaiJual: t.mulaiJual, modalAwalDefault: l.modalAwalDefault, batasPersetujuanSenior: l.batasPersetujuanSenior,
+      batasKasKeluarBebas: l.batasKasKeluarBebas, batasDiskonBebas: t.batasDiskonBebas, batasDiskonBebasPersen: t.batasDiskonBebasPersen,
+      batasOngkirBebas: t.batasOngkirBebas, ongkirCepat: t.ongkirCepat, stokMinus: t.stokMinus, kunciLayarMenit: t.kunciLayarMenit,
+      bayarCampurBoleh: t.bayarCampurBoleh, transferAktif: t.transferAktif, tempoAktif: t.tempoAktif, laporanPemilikSaja: t.laporanPemilikSaja,
+      pembelianOlehSenior: t.pembelianOlehSenior, diubahPada: l.diubahPada,
+    };
+  }
   async daftarPembelian(toko: string, dari: string, sampai: string, batas: number, lewati: number) {
     this.jaringan();
     this.pembeli(toko);
@@ -860,9 +888,10 @@ export class AdapterPalsu implements Adapter {
     return this.beli.daftarPembayaranSupplier(toko, dari);
   }
   /**
-   * simpan_toko, [rev 3.13] the printed texts (merek_cetak, pesan_nota) and [rev 3.18] salinan_cetak (1 to 5): pemilik only; a key present is
-   * tidied and checked as the database does (_m_teks_cetak; kontrak rapikanTeksCetak), an absent key keeps
-   * the stored value. Every other settings key is ignored here (no screen sends one).
+   * simpan_toko: pemilik only; a key present is read and checked as the database does (0420 _aksi_simpan_toko with the readers of 0010_dasar.sql:
+   * the texts, the money, the percentage, the minutes, stok_minus, the five switches, and the printed texts and salinan_cetak [rev 3.13, 3.18]),
+   * an absent key keeps the stored value, and a refused payload changes nothing. [Builder decision] awalan_nota, mulai_jual, merek and the
+   * other keys no screen sends are not applied here (awalan_nota and mulai_jual have the database's own nota rules, which this fake has no use for).
    */
   private simpanToko(c: Ctx, m: M) {
     if (c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { aksi: "simpan_toko", peran: c.peran });
@@ -875,14 +904,19 @@ export class AdapterPalsu implements Adapter {
     const t = this.tokoDari(c.toko);
     const merek = "merek_cetak" in m ? baca("merek_cetak", MEREK_CETAK_MAKS, 1) : t.merekCetak;
     const pesan = "pesan_nota" in m ? baca("pesan_nota", PESAN_NOTA_MAKS, PESAN_NOTA_BARIS) : t.pesanNota;
-    if ("bayar_campur_boleh" in m && typeof m.bayar_campur_boleh !== "boolean") throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "bayar_campur_boleh" });
     if ("salinan_cetak" in m && !(Number.isInteger(m.salinan_cetak) && (m.salinan_cetak as number) >= 1 && (m.salinan_cetak as number) <= 5)) {
       throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "salinan_cetak" });
     }
+    const bagian = bacaBagianToko(m, t);
+    const lama = this.tokoLain[c.toko]!;
+    const lain = bacaTokoLain(m, lama, c.waktu);
+    const sebelum = JSON.stringify([t, { ...lama, diubahPada: "" }]);
+    Object.assign(t, bagian);
     t.merekCetak = merek;
     t.pesanNota = pesan;
     if ("salinan_cetak" in m) t.salinanCetak = m.salinan_cetak as number;
-    if (typeof m.bayar_campur_boleh === "boolean") t.bayarCampurBoleh = m.bayar_campur_boleh;
+    // the database writes (and stamps diubah_pada) only when the row differs
+    this.tokoLain[c.toko] = JSON.stringify([t, { ...lain, diubahPada: "" }]) === sebelum ? lama : lain;
     return { toko: { id: t.id, kode: t.kode, nama: t.nama, nama_nota: t.namaNota, merek_cetak: t.merekCetak, pesan_nota: t.pesanNota } };
   }
 
@@ -1072,10 +1106,11 @@ export class AdapterPalsu implements Adapter {
         if (!s) throw new Tolak("SESI_KAS_BELUM_DIBUKA");
         if (s.tanggal < c.tanggal) throw new Tolak("SESI_KAS_HARI_LALU", { tanggal: s.tanggal });
         const jumlah = Number(m.jumlah);
-        if (aksi === "catat_kas_keluar" && jumlah > BATAS_KAS_KELUAR_BEBAS) {
-          if (!m.persetujuan_id) throw new Tolak("KAS_KELUAR_PERLU_PERSETUJUAN", { batas: BATAS_KAS_KELUAR_BEBAS });
+        const batasKas = this.tokoLain[c.toko]!.batasKasKeluarBebas;
+        if (aksi === "catat_kas_keluar" && jumlah > batasKas) {
+          if (!m.persetujuan_id) throw new Tolak("KAS_KELUAR_PERLU_PERSETUJUAN", { batas: batasKas });
           // [rev 3.7] own kas_keluar above the limit, judged again at use (decision 190)
-          this.pakai(c, String(m.persetujuan_id), "kas_keluar", jumlah, { kas_keluar: jumlah, batas_bebas: BATAS_KAS_KELUAR_BEBAS });
+          this.pakai(c, String(m.persetujuan_id), "kas_keluar", jumlah, { kas_keluar: jumlah, batas_bebas: batasKas });
         }
         const tambah = (jenis: string, j: number, tempat: "laci" | "rekening") => {
           const x: MutasiPalsu = { id: this.idBaru("f"), tokoId: c.toko, tempat, sesiId: tempat === "laci" ? s.id : null, jenis, jumlah: j, catatan: (m.catatan as string) ?? null, waktu: c.waktu, dibuatOleh: c.nama };
@@ -1165,6 +1200,8 @@ export class AdapterPalsu implements Adapter {
         return { data: this.koreksiNota(c, m, per), peringatan };
       case "simpan_toko":
         return { data: this.simpanToko(c, m), peringatan };
+      case "tambah_pengaturan_pajak":
+        return { data: tambahPengaturanPajak(this.beli.pajak, () => this.idBaru("7f"), c, m), peringatan };
       case "batalkan_nota": {
         const n = this.nota.find((x) => x.id === m.nota_id && x.toko_id === c.toko);
         if (!n) throw new Tolak("NOTA_TIDAK_DITEMUKAN");
@@ -1782,8 +1819,9 @@ export class AdapterPalsu implements Adapter {
     if (x.keputusan === "disetujui") {
       if (r.jenisAksi === "tempo_lewat" && !x.catatan?.trim()) return amplop(false, "ALASAN_WAJIB", null, { kolom: "catatan" });
       // As the database (4.5 putuskan_persetujuan): the senior limit, then the self-approval rules
-      if (peran === "kasir_senior" && (r.nilaiBanding ?? 0) > BATAS_PERSETUJUAN_SENIOR) {
-        return amplop(false, "BATAS_PERSETUJUAN_LEWAT", null, { nilai_banding: r.nilaiBanding, batas: BATAS_PERSETUJUAN_SENIOR });
+      const batasSenior = this.tokoLain[x.toko]!.batasPersetujuanSenior;
+      if (peran === "kasir_senior" && (r.nilaiBanding ?? 0) > batasSenior) {
+        return amplop(false, "BATAS_PERSETUJUAN_LEWAT", null, { nilai_banding: r.nilaiBanding, batas: batasSenior });
       }
       // [rev 3.9] (decision 229) a stock adjustment is decided by the owner only
       if (r.jenisAksi === "penyesuaian_stok" && peran !== "pemilik") return amplop(false, "PERSETUJUAN_SENDIRI_DILARANG", null, { jenis_aksi: r.jenisAksi });
@@ -1792,7 +1830,7 @@ export class AdapterPalsu implements Adapter {
       if (sendiri && peran === "kasir_senior" && (
         (r.jenisAksi === "batalkan" && nota && this.dibayar(nota) > 0)
         || (r.jenisAksi === "koreksi" && nota && tampil - this.dibayar(nota) < 0)
-        || (r.jenisAksi === "kas_keluar" && (r.nilaiBanding ?? 0) > BATAS_KAS_KELUAR_BEBAS))) {
+        || (r.jenisAksi === "kas_keluar" && (r.nilaiBanding ?? 0) > this.tokoLain[x.toko]!.batasKasKeluarBebas))) {
         return amplop(false, "PERSETUJUAN_SENDIRI_DILARANG", null, { jenis_aksi: r.jenisAksi });
       }
       if (sendiri && x.cara === "ponsel") return amplop(false, "PERSETUJUAN_SENDIRI_DILARANG", null, { jenis_aksi: r.jenisAksi, cara: x.cara });

@@ -35,7 +35,7 @@ describe("menu groups", () => {
     expect((await grup("KEUANGAN")).getAttribute("aria-expanded")).toBe("true");
     for (const g of ["PEMBELIAN", "BARANG & STOK", "PENGATURAN"]) expect((await grup(g)).getAttribute("aria-expanded")).toBe("false");
     for (const t of ["Riwayat", "Ditahan", "Daftar cetak", "Pelanggan", "Kas harian", "Bayar tempo", "Utang supplier"]) expect(ADA(t)).not.toBeNull();
-    for (const t of ["Pembelian", "Supplier", "Barang", "Stok opname", "Penyesuaian stok", "Pengaturan nota", "Riwayat perubahan", "Galat"]) expect(ADA(t)).toBeNull();
+    for (const t of ["Pembelian", "Supplier", "Barang", "Stok opname", "Penyesuaian stok", "Pengaturan toko", "Pengaturan pajak", "Pengaturan nota", "Riwayat perubahan", "Galat"]) expect(ADA(t)).toBeNull();
     // the top-level links are always there, in the stated order
     const nama = within(document.querySelector(".app-sisi-menu") as HTMLElement).getAllByRole("link").map((l) => l.textContent);
     expect(nama.slice(0, 2)).toEqual(["Kasir", "Persetujuan"]);

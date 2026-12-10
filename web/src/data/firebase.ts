@@ -52,6 +52,7 @@ import type {
   PembelianDetail,
   PembelianNomor,
   PengaturanPajakBaris,
+  PengaturanTokoBaris,
   Penyetuju,
   Persetujuan,
   SaldoSupplier,
@@ -385,7 +386,24 @@ export class AdapterFirebase implements Adapter {
       id: u(r.id), berlakuMulai: String(r.berlakuMulai), pkp: r.pkp === true, tarifPpnBp: n(r.tarifPpnBp), dppPembilang: n(r.dppPembilang),
       dppPenyebut: n(r.dppPenyebut), aturanPembulatan: r.aturanPembulatan === "urutan_brief" ? "urutan_brief" : "urutan_coretax",
       ppnOngkirDikreditkan: r.ppnOngkirDikreditkan === true, dibuatPada: String(r.dibuatPada ?? ""),
+      hargaTermasukPpn: r.hargaTermasukPpn !== false, dasarPpnFaktur: r.dasarPpnFaktur === "total" ? "total" : "per_baris",
+      dasarPpnEceran: r.dasarPpnEceran === "per_baris" ? "per_baris" : "total", koreksiBulanLaluKurangiPpn: r.koreksiBulanLaluKurangiPpn === true,
+      komisiDasarPersen: n(r.komisiDasarPersen), komisiTarifBp: n(r.komisiTarifBp), komisiKodeObjek: s(r.komisiKodeObjek),
+      kodeTransaksiDefault: String(r.kodeTransaksiDefault ?? "04"), catatan: s(r.catatan), berlakuSurut: r.berlakuSurut === true,
     }));
+  }
+  async pengaturanToko(toko: string): Promise<PengaturanTokoBaris | null> {
+    const t = (await this.baca("PengaturanToko", { toko })).toko as R | null | undefined;
+    if (!t) return null;
+    return {
+      id: u(t.id), kode: String(t.kode), nama: String(t.nama), namaNota: String(t.namaNota), npwp: s(t.npwp), alamat: s(t.alamat), telepon: s(t.telepon),
+      rekeningBank: s(t.rekeningBank), awalanNota: String(t.awalanNota), mulaiJual: String(t.mulaiJual), modalAwalDefault: n(t.modalAwalDefault),
+      batasPersetujuanSenior: n(t.batasPersetujuanSenior), batasKasKeluarBebas: n(t.batasKasKeluarBebas), batasDiskonBebas: n(t.batasDiskonBebas),
+      batasDiskonBebasPersen: n(t.batasDiskonBebasPersen), batasOngkirBebas: n(t.batasOngkirBebas), ongkirCepat: n(t.ongkirCepat),
+      stokMinus: t.stokMinus === "blokir" ? "blokir" : "peringatan", kunciLayarMenit: n(t.kunciLayarMenit), bayarCampurBoleh: t.bayarCampurBoleh === true,
+      transferAktif: t.transferAktif === true, tempoAktif: t.tempoAktif === true, laporanPemilikSaja: t.laporanPemilikSaja === true,
+      pembelianOlehSenior: t.pembelianOlehSenior === true, diubahPada: String(t.diubahPada ?? ""),
+    };
   }
   async daftarPembelian(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<TagihanSupplier[]> {
     return ambilDaftar(await this.baca("DaftarPembelian", { toko, dari, sampai, batas, lewati }), "vUtangSuppliers").map(keTagihanSupplier);

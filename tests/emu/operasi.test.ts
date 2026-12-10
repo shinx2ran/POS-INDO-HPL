@@ -28,7 +28,7 @@ describe("the connector's operations", () => {
       "baca.gql:LaporanKeputusanPpn", "baca.gql:LaporanOngkir", "baca.gql:LaporanOpname", "baca.gql:LaporanOpnameBaris",
       "baca.gql:LaporanOpnameNilai", "baca.gql:LaporanPembelian", "baca.gql:LaporanPembelianBaris",
       "baca.gql:LaporanPengeluaran", "baca.gql:LaporanPengeluaranNilai", "baca.gql:LaporanPenjualan", "baca.gql:LaporanStok", "baca.gql:LaporanStokNilai", "baca.gql:LembarHitung", "baca.gql:LogAudit", "baca.gql:NamaAnggota", "baca.gql:NotaById", "baca.gql:NotaByKunci", "baca.gql:NotaByNomor",
-      "baca.gql:NotaDitahan", "baca.gql:PelangganById", "baca.gql:PembelianById", "baca.gql:PembelianByNomor", "baca.gql:PengaturanPajakToko", "baca.gql:PenjualanHarian", "baca.gql:PenjualanMargin", "baca.gql:PenyetujuToko",
+      "baca.gql:NotaDitahan", "baca.gql:PelangganById", "baca.gql:PembelianById", "baca.gql:PembelianByNomor", "baca.gql:PengaturanPajakToko", "baca.gql:PengaturanToko", "baca.gql:PenjualanHarian", "baca.gql:PenjualanMargin", "baca.gql:PenyetujuToko",
       "baca.gql:PerluKeputusanPpn",
       "baca.gql:PersetujuanMenunggu", "baca.gql:PersetujuanMenungguPemilik", "baca.gql:PiutangUmur", "baca.gql:PpnMasukan", "baca.gql:Riwayat", "baca.gql:RiwayatHariIni", "baca.gql:RiwayatStokOpname",
       "baca.gql:SaldoSupplier", "baca.gql:SesiKasAktif", "baca.gql:SiapaSaya", "baca.gql:StokAkhirBulan", "baca.gql:StokAkhirBulanNilai",
@@ -52,7 +52,7 @@ const KELAS: Record<string, string[]> = {
     "LembarHitung", "HitungPc"],
   laporan: ["Riwayat", "LaporanStok", "StokAkhirBulan", "LaporanPenjualan", "PenjualanHarian", "PiutangUmur", "LaporanPengeluaran",
     "LaporanOpname", "LaporanOpnameBaris"],
-  pemilik: ["DaftarGalat", "LogAudit", "NamaAnggota", "PersetujuanMenungguPemilik", "DaftarOpname", "TinjauOpname", "TautanOpname", "HasilHitungAwal", "RiwayatStokOpname",
+  pemilik: ["DaftarGalat", "LogAudit", "NamaAnggota", "PengaturanToko", "PersetujuanMenungguPemilik", "DaftarOpname", "TinjauOpname", "TautanOpname", "HasilHitungAwal", "RiwayatStokOpname",
     "LaporanStokNilai", "StokAkhirBulanNilai", "PenjualanMargin", "PerluKeputusanPpn",
     "LaporanPengeluaranNilai", "LaporanOpnameNilai", "BiayaTerakhirBarang"],
   // [rev 3.1] 8.1 class pembelian (review R-F4): the owner, and the senior where pembelian_oleh_senior

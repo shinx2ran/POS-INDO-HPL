@@ -56,6 +56,7 @@ import type {
   PembelianDetail,
   PembelianNomor,
   PengaturanPajakBaris,
+  PengaturanTokoBaris,
   Penyetuju,
   Persetujuan,
   SaldoSupplier,
@@ -153,6 +154,8 @@ export interface Adapter {
   daftarSupplier(toko: string, cari: string, batas: number, lewati: number): Promise<Supplier[]>;
   /** [rev 3.8] PengaturanPajakToko: the store's tax rows, oldest first. */
   pengaturanPajak(toko: string): Promise<PengaturanPajakBaris[]>;
+  /** [rev 3.23] PengaturanToko (class pemilik): the store's settings row; null when the store row is not there. */
+  pengaturanToko(toko: string): Promise<PengaturanTokoBaris | null>;
   /** [rev 3.8] DaftarPembelian: every bill of the store whose document date is in [dari, sampai]. */
   daftarPembelian(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<TagihanSupplier[]>;
   pembelianById(toko: string, id: string): Promise<PembelianDetail | null>;

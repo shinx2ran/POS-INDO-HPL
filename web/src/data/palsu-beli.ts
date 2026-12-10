@@ -217,6 +217,8 @@ function pajakAwal(cv: string, toko2: string, waktu: string): Record<string, Pen
   const p = (n: number, pkp: boolean, ongkir: boolean): PengaturanPajakBaris => ({
     id: id(n, "7a"), berlakuMulai: "2026-01-01", pkp, tarifPpnBp: 1200, dppPembilang: 11, dppPenyebut: 12,
     aturanPembulatan: "urutan_coretax", ppnOngkirDikreditkan: ongkir, dibuatPada: waktu,
+    hargaTermasukPpn: true, dasarPpnFaktur: "per_baris", dasarPpnEceran: "total", koreksiBulanLaluKurangiPpn: false, komisiDasarPersen: 50,
+    komisiTarifBp: 500, komisiKodeObjek: null, kodeTransaksiDefault: "04", catatan: null, berlakuSurut: false,
   });
   return { [cv]: [p(1, true, true)], [toko2]: [p(2, false, false)] };
 }
@@ -261,8 +263,10 @@ export class PembelianPalsu {
     return this.supplier.filter((s) => s.nama.includes(cari)).sort((a, b) => a.nama.localeCompare(b.nama))
       .slice(lewati, lewati + batas).map((s) => this.keSupplier(s, toko));
   }
+  /** As PengaturanPajakToko: berlaku_mulai then dibuat_pada, oldest first (rows made at the same instant keep the order they were added in). */
   pengaturanPajak(toko: string): PengaturanPajakBaris[] {
-    return (this.pajak[toko] ?? []).map((p) => ({ ...p }));
+    return (this.pajak[toko] ?? []).map((p) => ({ ...p }))
+      .sort((a, b) => a.berlakuMulai.localeCompare(b.berlakuMulai) || a.dibuatPada.localeCompare(b.dibuatPada));
   }
   /** _sisa_utang */
   sisa(d: Dok): number {

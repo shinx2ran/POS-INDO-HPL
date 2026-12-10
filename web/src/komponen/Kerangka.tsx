@@ -89,6 +89,8 @@ const MENU: Entri[] = [
   ] },
   { ke: "/laporan", teks: "Laporan", Ikon: IkonLaporan, laporan: true },
   { id: "pengaturan", teks: "PENGATURAN", Ikon: IkonGigi, butir: [
+    { ke: "/pengaturan-toko", teks: "Pengaturan toko", Ikon: IkonGedung, peran: ["pemilik"] },
+    { ke: "/pengaturan-pajak", teks: "Pengaturan pajak", Ikon: IkonKeuangan, peran: ["pemilik"] },
     { ke: "/pengaturan-nota", teks: "Pengaturan nota", Ikon: IkonNota, peran: ["pemilik"] },
     { ke: "/riwayat-perubahan", teks: "Riwayat perubahan", Ikon: IkonDaftarWaktu, peran: ["pemilik"] },
     { ke: "/galat", teks: "Galat", Ikon: IkonGalat, peran: ["pemilik"] },

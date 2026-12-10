@@ -370,6 +370,46 @@ export interface PengaturanPajakBaris {
   aturanPembulatan: "urutan_coretax" | "urutan_brief";
   ppnOngkirDikreditkan: boolean;
   dibuatPada: string;
+  // [rev 3.23] the rest of the row, so the "Pengaturan pajak" screen can carry every parameter into a new row
+  hargaTermasukPpn: boolean;
+  dasarPpnFaktur: "per_baris" | "total";
+  dasarPpnEceran: "per_baris" | "total";
+  koreksiBulanLaluKurangiPpn: boolean;
+  komisiDasarPersen: number;
+  komisiTarifBp: number;
+  komisiKodeObjek: string | null;
+  kodeTransaksiDefault: string;
+  catatan: string | null;
+  berlakuSurut: boolean;
+}
+
+/** PengaturanToko [rev 3.23] (class pemilik): the store's own settings row, what the "Pengaturan toko" screen shows and edits. */
+export interface PengaturanTokoBaris {
+  id: string;
+  kode: string;
+  nama: string;
+  namaNota: string;
+  npwp: string | null;
+  alamat: string | null;
+  telepon: string | null;
+  rekeningBank: string | null;
+  awalanNota: string;
+  mulaiJual: string;
+  modalAwalDefault: number;
+  batasPersetujuanSenior: number;
+  batasKasKeluarBebas: number;
+  batasDiskonBebas: number;
+  batasDiskonBebasPersen: number;
+  batasOngkirBebas: number;
+  ongkirCepat: number;
+  stokMinus: "peringatan" | "blokir";
+  kunciLayarMenit: number;
+  bayarCampurBoleh: boolean;
+  transferAktif: boolean;
+  tempoAktif: boolean;
+  laporanPemilikSaja: boolean;
+  pembelianOlehSenior: boolean;
+  diubahPada: string;
 }
 
 /** VUtangSupplier (8.4): one bill (a purchase or a freight bill) with what is left. */

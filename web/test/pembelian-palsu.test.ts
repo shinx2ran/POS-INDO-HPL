@@ -184,7 +184,9 @@ describe("purchases in the fake (4.6-4.8)", () => {
 describe("purchase helpers", () => {
   it("pajakBerlaku takes the row in force, else the earliest row as a non-PKP buyer", () => {
     const r = (berlaku: string, pkp: boolean, dibuat = "2026-01-01T00:00:00Z") => ({ id: berlaku, berlakuMulai: berlaku, pkp, tarifPpnBp: 1200, dppPembilang: 11, dppPenyebut: 12,
-      aturanPembulatan: "urutan_coretax" as const, ppnOngkirDikreditkan: false, dibuatPada: dibuat });
+      aturanPembulatan: "urutan_coretax" as const, ppnOngkirDikreditkan: false, dibuatPada: dibuat, hargaTermasukPpn: true, dasarPpnFaktur: "per_baris" as const,
+      dasarPpnEceran: "total" as const, koreksiBulanLaluKurangiPpn: false, komisiDasarPersen: 50, komisiTarifBp: 500, komisiKodeObjek: null, kodeTransaksiDefault: "04",
+      catatan: null, berlakuSurut: false });
     const d = [r("2026-03-01", true), r("2026-01-01", false)];
     expect(pajakBerlaku(d, "2026-02-01")).toMatchObject({ baris: { id: "2026-01-01" }, pkpPembeli: false });
     expect(pajakBerlaku(d, "2026-03-01")).toMatchObject({ baris: { id: "2026-03-01" }, pkpPembeli: true });
