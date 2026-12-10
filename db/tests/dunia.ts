@@ -3,6 +3,7 @@
 // guard and unique-index tests start from these rows and change one thing at a time.
 // All data is invented (no real business data, spec 10.2): "Toko Uji", "Supplier Uji", 16-digit
 // numbers of zeros and ones.
+import { createHash } from "node:crypto";
 import type pg from "pg";
 
 export type Nilai = string | number | boolean | null | Nilai[] | { [k: string]: Nilai };
@@ -59,8 +60,10 @@ export const MS8 = id(308);
 export const SO1 = id(311), SO2 = id(312);
 export const HO1 = id(321), HO2 = id(322);
 export const KO1 = id(331), KO2 = id(332);
-export const TH1 = id(341), TH2 = id(342);
-export const BH1 = id(351), BH2 = id(352);
+export const TH1 = id(341), TH2 = id(342), TH3 = id(343);
+export const BH1 = id(351), BH2 = id(352), BH3 = id(353);
+/** [rev 3.21] (decision 291) the kode_hash of a count typed on the PC: sha256('pc:' || id) in hex (0040). */
+export const HASH_PC = (x: string) => createHash("sha256").update(`pc:${x}`).digest("hex");
 export const PO1 = id(361), PO2 = id(362), PO3 = id(363), POR = id(364);
 export const FM1 = id(371), FM2 = id(372);
 export const BO1 = id(381), BO3 = id(383);
@@ -374,6 +377,14 @@ export const DUNIA: Langkah[] = [
   r("BH2", "baris_hitung", { id: BH2, barang_id: B3, satuan_jual_id: SJ4, stok_opname_id: SO1, tautan_hitung_id: TH1,
     toko_id: T1, area: "Gudang", dibuat_pada: W, diketik_pada: W, diterima_pada: W, isi: 1, no_baris: 2,
     permintaan_aksi_id: PQ1, qty: 12.5, qty_dasar: 12.5, satuan: "meter", waktu_disesuaikan: false }),
+  // [rev 3.21] (decision 291) a count typed on the PC (kirim_hitung_pc): an internal link made and used in one call by its
+  // counter (no code, no device), and its row in base units at the server's time, with a note
+  r("TH3", "tautan_hitung", tautan({ id: TH3, kode_hash: HASH_PC(TH3), area: ["Depan"], ikat_ponsel: false, penghitung_uid: U1,
+    kedaluwarsa_pada: W, nama_penghitung: "Pengguna Uji" })),
+  r("BH3", "baris_hitung", { id: BH3, barang_id: B3, satuan_jual_id: SJ4, stok_opname_id: SO1, tautan_hitung_id: TH3,
+    toko_id: T1, area: "Depan", dibuat_pada: W, diketik_pada: W, diterima_pada: W, isi: 1, no_baris: 1,
+    permintaan_aksi_id: PQ1, qty: 3, qty_dasar: 3, satuan: "meter", waktu_disesuaikan: false, catatan: "Rak bawah" }),
+  { ubah: "TH3", tabel: "tautan_hitung", set: { dipakai_pada: W } },
   r("PO1", "pembagian_ongkir", ongkir({ id: PO1, nomor_tagihan: "ONG-001", kunci_perangkat: id(931) })),
   r("PO2", "pembagian_ongkir", ongkir({ id: PO2, nomor_tagihan: "ONG-002", kunci_perangkat: id(932) })),
   r("PO3", "pembagian_ongkir", ongkir({ id: PO3, nomor_tagihan: "ONG-003", kunci_perangkat: id(933), metode: "volume" })),

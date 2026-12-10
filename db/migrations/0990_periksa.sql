@@ -155,10 +155,10 @@ DECLARE
     '_baris_hitung_berlaku(uuid)', '_m_waktu(jsonb,text,boolean,text)', '_m_hash(jsonb,text,text)', '_m_area(jsonb,text)',
     '_cek_tautan(jsonb,uuid,text)',
     '_aksi_mulai_opname(jsonb,jsonb)', '_aksi_buat_tautan_hitung(jsonb,jsonb)', '_aksi_tarik_tautan_hitung(jsonb,jsonb)',
-    '_aksi_buka_tautan_hitung(jsonb,jsonb)', '_aksi_kirim_hitung(jsonb,jsonb)', '_aksi_tutup_hitung_opname(jsonb,jsonb)',
+    '_aksi_buka_tautan_hitung(jsonb,jsonb)', '_aksi_kirim_hitung(jsonb,jsonb)', '_aksi_kirim_hitung_pc(jsonb,jsonb)', '_aksi_tutup_hitung_opname(jsonb,jsonb)',
     '_aksi_setujui_opname(jsonb,jsonb)', '_aksi_batalkan_opname(jsonb,jsonb)',
     'mulai_opname(text,uuid,uuid,jsonb)', 'buat_tautan_hitung(text,uuid,uuid,jsonb)', 'tarik_tautan_hitung(text,uuid,uuid,jsonb)',
-    'buka_tautan_hitung(text,uuid,uuid,jsonb)', 'kirim_hitung(text,uuid,uuid,jsonb)', 'tutup_hitung_opname(text,uuid,uuid,jsonb)',
+    'buka_tautan_hitung(text,uuid,uuid,jsonb)', 'kirim_hitung(text,uuid,uuid,jsonb)', 'kirim_hitung_pc(text,uuid,uuid,jsonb)', 'tutup_hitung_opname(text,uuid,uuid,jsonb)',
     'setujui_opname(text,uuid,uuid,jsonb)', 'batalkan_opname(text,uuid,uuid,jsonb)'];
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[

@@ -571,6 +571,33 @@ query LembarHitung($toko: UUID!)
   }
 }
 
+# operasional. [rev 3.21] (decision 291) Counting on the PC (4.9 kirim_hitung_pc): the store's running count (not ended:
+# 'dibuka' takes counts, 'ditutup' is under review), the items to count with what the phone list (server.gql
+# DaftarBarangTautan) gives (id, code, name, category, brand, base unit, fraction rule, old Toqoo names) and never a
+# stock, price or cost, and the caller's own PC counts of counts that have not ended (each call one link: its areas,
+# when it was sent, whether the owner withdrew it, and its rows in base units). Another counter's rows are never
+# listed: a counter sees only their own count, as a phone link does. The screen keeps, per area, the newest call
+# that is not withdrawn: that is what the review uses from this counter (a later call for an area replaces it).
+query HitungPc($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  vStokOpnames(where: { tokoId: { eq: $toko }, status: { in: ["dibuka", "ditutup"] } }, orderBy: [{ dimulaiPada: DESC }], limit: 1) {
+    stokOpnameId jenis lengkap area judul tanggal status
+  }
+  barangs(where: { tokoId: { eq: $toko }, aktif: { eq: true } }, orderBy: [{ kategori: ASC }, { kode: ASC }], limit: 5000) {
+    id kode nama kategori merek satuanDasar qtyPecahanBoleh
+    barangToqoos_on_barang(orderBy: [{ namaToqoo: ASC }], limit: 20) { namaToqoo }
+  }
+  tautanHitungs(where: { tokoId: { eq: $toko }, penghitungUid: { eq_expr: "auth.uid" },
+      stokOpname: { kejadianOpnames_on_stokOpname: { exist: { opnameAkhir: { isNull: false } }, count: { eq: 0 } } } },
+    orderBy: [{ dipakaiPada: DESC }], limit: 100) {
+    id stokOpnameId area dipakaiPada ditarikPada
+    barisHitungs_on_tautanHitung(orderBy: [{ noBaris: ASC }], limit: 1500) { noBaris barangId area qtyDasar catatan }
+  }
+}
+
 # pemilik. [rev 3.19] (decision 289) The latest cost of each item of the store for the Barang screen: its newest stock
 # layer's biaya_satuan + biaya_tambahan per base unit and that layer's date (VBiayaTerakhirBarang); an item with no
 # layer has no row. Read only: a cost changes through Pembelian, the freight split, the opening load and stock
@@ -616,7 +643,8 @@ query TinjauOpname($toko: UUID!, $opname: UUID!)
   }
 }
 
-# pemilik. [rev 3] The links of one count (7.6). No hash column: VTautanHitung has none.
+# pemilik. [rev 3] The links of one count (7.6). No hash column: VTautanHitung has none. [rev 3.21] (decision 291)
+# diketikDiPc: a call of kirim_hitung_pc (counts typed on the PC; namaPenghitung is the user's name).
 query TautanOpname($toko: UUID!, $opname: UUID!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
@@ -626,7 +654,7 @@ query TautanOpname($toko: UUID!, $opname: UUID!)
     @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
   vTautanHitungs(where: { tokoId: { eq: $toko }, stokOpnameId: { eq: $opname } }, orderBy: [{ dibuatPada: ASC }], limit: 50) {
     tautanHitungId namaPenghitung area hitungUlang ikatPonsel dibuatPada dibukaPada dipakaiPada ditarikPada kedaluwarsaPada
-    jumlahBaris berlaku dikirimDariPonselLain
+    jumlahBaris berlaku dikirimDariPonselLain diketikDiPc
   }
 }
 

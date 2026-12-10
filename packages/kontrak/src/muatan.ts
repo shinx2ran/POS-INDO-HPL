@@ -577,6 +577,17 @@ export const MuatanKirimHitung = z.object({
   baris: z.array(BarisHitungMuatan).min(1).max(1500),
 });
 
+/** [rev 3.21] (decision 291) kirim_hitung_pc (J, jalur D): counts typed on the PC by a member of the store, for one
+ *  count that is 'dibuka'. qty in the item's base unit; area one of the count's areas; catatan trimmed, up to 200
+ *  characters (blank or null = none). 1..1,500 rows. */
+export const BarisHitungPcMuatan = z.object({
+  barang_id: Id, qty: QtyHitung, area: TeksIsi(200),
+  catatan: z.union([z.string().refine((s) => [...s.trim()].length <= 200), z.null()]).optional(),
+});
+export const MuatanKirimHitungPc = z.object({
+  versi: Versi, stok_opname_id: Id, baris: z.array(BarisHitungPcMuatan).min(1).max(1500),
+});
+
 export const MuatanTutupHitungOpname = z.object({ versi: Versi, stok_opname_id: Id, buka_lagi: z.boolean().optional() });
 
 /** setujui_opname: tidak_dihitung only on a full stock count, each item once; area_kosong as an area list. */
@@ -642,6 +653,7 @@ export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   tarik_tautan_hitung: MuatanTarikTautanHitung,
   buka_tautan_hitung: MuatanBukaTautanHitung,
   kirim_hitung: MuatanKirimHitung,
+  kirim_hitung_pc: MuatanKirimHitungPc,
   tutup_hitung_opname: MuatanTutupHitungOpname,
   setujui_opname: MuatanSetujuiOpname,
   batalkan_opname: MuatanBatalkanOpname,

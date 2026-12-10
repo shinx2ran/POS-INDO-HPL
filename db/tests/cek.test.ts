@@ -488,6 +488,13 @@ export const KASUS: Kasus[] = [
   k("TH1", "tarik_berpasangan", { ditarik_pada: W2 }),
   k("TH1", "awal", { dibuka_pada: W2, perangkat_hash: HEX("d") }),
   k("TH2", "sekali", { perangkat_hash: HEX("e") }, true),
+  // [rev 3.21] (decision 291) a count typed on the PC: its own counter's, a regular link, no device, the 'pc:' hash, a known user
+  k("TH3", "pc", { dibuat_oleh: "uid-lain" }),
+  k("TH3", "pc", { penghitung_uid: "uid-tidak-ada", dibuat_oleh: "uid-tidak-ada" }),
+  k("TH3", "pc", { hitung_ulang: true }),
+  k("TH3", "pc", { ikat_ponsel: true }),
+  k("TH3", "pc", { perangkat_kirim_hash: HEX("e") }),
+  k("TH3", "pc", { kode_hash: HEX("7") }),
   // baris_hitung
   k("BH1", "tautan", { stok_opname_id: SO2 }),
   k("BH1", "barang_toko", { barang_id: B2 }),
@@ -499,6 +506,14 @@ export const KASUS: Kasus[] = [
   k("BH1", "qty_bulat", { qty: 0.5, qty_dasar: 5 }),
   k("BH1", "qty_bulat", { satuan_jual_id: SJ6, satuan: "setengah", isi: 0.5, qty: 1, qty_dasar: 0.5 }),
   k("BH2", "qty_pecahan", { qty: 12.25, qty_dasar: 12.25 }),
+  // [rev 3.21] (decision 291) catatan only on a PC row, trimmed, 1..200; a PC row in base units at the server's time
+  k("BH1", "catatan", { catatan: "Rak atas" }),
+  k("BH3", "catatan", { catatan: " Rak bawah" }),
+  k("BH3", "catatan", { catatan: "" }),
+  k("BH3", "catatan", { catatan: PANJANG(201) }),
+  k("BH3", "pc", { waktu_disesuaikan: true }),
+  k("BH3", "pc", { diketik_pada: W2 }),
+  k("BH3", "pc", { satuan_jual_id: SJ5, satuan: "roll", isi: 25, qty: 1, qty_dasar: 25 }),
   // hasil_opname
   k("HO1", "toko_opname", { toko_id: T2 }),
   k("HO1", "barang_toko", { barang_id: B2 }),
@@ -727,6 +742,9 @@ describe("each limit itself is accepted", () => {
     // a link may expire exactly at the end of the WIB day it was made (17:00Z), not a second later
     ["TH1", { id: id(619), kode_hash: HEX("9"), kedaluwarsa_pada: "2027-01-05T17:00:00.000Z", nama_penghitung: P(40) }],
     ["KP1", { id: id(620), alasan: P(200), membalik_keputusan_id: null }],
+    // [rev 3.21] (decision 291) a PC row's note of exactly 200 characters, and none
+    ["BH3", { id: id(623), no_baris: 2, catatan: P(200) }],
+    ["BH3", { id: id(624), no_baris: 3, catatan: null }],
   ];
   it.each(batas.map(([n, ubah, update]) => [`${n} ${update ? "UPDATE" : "INSERT"} ${Object.keys(ubah).join(",")}`, n, ubah, update] as const))(
     "%s",

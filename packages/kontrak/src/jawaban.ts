@@ -504,6 +504,16 @@ export interface DataKirimHitung {
   diterima_pada: string;
 }
 
+/** [rev 3.21] (decision 291) data of kirim_hitung_pc: the internal count link of this call (one per call), the
+ *  areas it holds (the rows' areas, in the count's order) and the server's time stamped on every row. No stock. */
+export interface DataKirimHitungPc {
+  tautan_hitung_id: string;
+  stok_opname_id: string;
+  area: string[];
+  jumlah_baris: number;
+  diterima_pada: string;
+}
+
 /** data of tutup_hitung_opname and batalkan_opname. */
 export interface DataStatusOpname {
   stok_opname: { id: string; status: StatusOpname };

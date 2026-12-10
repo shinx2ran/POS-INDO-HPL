@@ -848,6 +848,8 @@ type TautanHitung @table(name: "tautan_hitung") {
   dipakaiPada: Timestamp                     # set once when its count is saved: single use
   ditarikPada: Timestamp                     # set once when the owner withdraws it
   ditarikOleh: String
+  penghitungUid: String                      # [rev 3.21] (decision 291) a count typed on the PC (kirim_hitung_pc, 4.9): the signed-in counter's uid
+                                             # (= dibuat_oleh); NULL for a phone link. Such a row is made and used in one call: no code, no device
   dibuatOleh: String!
   dibuatPada: Timestamp!
   permintaanAksiId: UUID!
@@ -871,6 +873,7 @@ type BarisHitung @table(name: "baris_hitung")
   diketikPada: Timestamp!                    # the phone's time of typing, clamped (4.9 step 7)
   waktuDisesuaikan: Boolean!                 # true when the phone's time was outside the allowed window and was clamped
   diterimaPada: Timestamp!                   # ctx.waktu
+  catatan: String                            # [rev 3.21] (decision 291) a PC row's optional note (kirim_hitung_pc), trimmed, 1..200; NULL on a phone link's rows
   permintaanAksiId: UUID!
   dibuatPada: Timestamp!
 }
@@ -1291,12 +1294,14 @@ type VTautanHitung @view(sql: """
           AND _status_opname(t.stok_opname_id) = 'dibuka'
           AND NOT EXISTS (SELECT 1 FROM kejadian_opname k WHERE k.stok_opname_id = t.stok_opname_id AND k.jenis = 'ditutup'
                              AND k.waktu >= t.dibuat_pada)) AS berlaku,
-         (t.perangkat_kirim_hash IS NOT NULL AND t.perangkat_kirim_hash IS DISTINCT FROM t.perangkat_hash) AS dikirim_dari_ponsel_lain
+         (t.perangkat_kirim_hash IS NOT NULL AND t.perangkat_kirim_hash IS DISTINCT FROM t.perangkat_hash) AS dikirim_dari_ponsel_lain,
+         -- [rev 3.21] (decision 291) a count typed on the PC (kirim_hitung_pc): namaPenghitung is the user's name
+         (t.penghitung_uid IS NOT NULL) AS diketik_di_pc
     FROM tautan_hitung t
 """) {
   tokoId: UUID  stokOpnameId: UUID  tautanHitungId: UUID  namaPenghitung: String  area: String  hitungUlang: Boolean
   ikatPonsel: Boolean  dibuatPada: Timestamp  dibukaPada: Timestamp  dipakaiPada: Timestamp  ditarikPada: Timestamp
-  kedaluwarsaPada: Timestamp  jumlahBaris: Int  berlaku: Boolean  dikirimDariPonselLain: Boolean
+  kedaluwarsaPada: Timestamp  jumlahBaris: Int  berlaku: Boolean  dikirimDariPonselLain: Boolean  diketikDiPc: Boolean
 }
 
 # VRiwayatStokOpname [rev 3.13] (decision 280): per item of a count's review, the stock history since the item's base,

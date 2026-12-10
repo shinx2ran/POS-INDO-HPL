@@ -1217,7 +1217,18 @@ BEGIN
     RAISE EXCEPTION 'ATURAN:tautan_hitung:kedaluwarsa' USING ERRCODE = 'PT422';
   END IF;
   IF (NEW.dibuka_pada IS NULL) <> (NEW.perangkat_hash IS NULL) THEN RAISE EXCEPTION 'ATURAN:tautan_hitung:buka_berpasangan' USING ERRCODE = 'PT422'; END IF;
-  IF (NEW.dipakai_pada IS NULL) <> (NEW.perangkat_kirim_hash IS NULL) THEN RAISE EXCEPTION 'ATURAN:tautan_hitung:pakai_berpasangan' USING ERRCODE = 'PT422'; END IF;
+  -- [rev 3.21] (decision 291) a count typed on the PC (kirim_hitung_pc): made by its own counter (a known user), a
+  -- regular link that no device opens or sends from (used without perangkat_kirim_hash), and its kode_hash is
+  -- sha256('pc:' || id), never a code's keyed hash
+  IF NEW.penghitung_uid IS NOT NULL AND (NEW.penghitung_uid IS DISTINCT FROM NEW.dibuat_oleh OR NEW.hitung_ulang OR NEW.ikat_ponsel
+       OR NEW.dibuka_pada IS NOT NULL OR NEW.perangkat_hash IS NOT NULL OR NEW.perangkat_kirim_hash IS NOT NULL
+       OR NEW.kode_hash IS DISTINCT FROM encode(sha256(convert_to('pc:' || NEW.id::text, 'UTF8')), 'hex')
+       OR NOT EXISTS (SELECT 1 FROM pengguna p WHERE p.uid = NEW.penghitung_uid)) THEN
+    RAISE EXCEPTION 'ATURAN:tautan_hitung:pc' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.penghitung_uid IS NULL AND (NEW.dipakai_pada IS NULL) <> (NEW.perangkat_kirim_hash IS NULL) THEN
+    RAISE EXCEPTION 'ATURAN:tautan_hitung:pakai_berpasangan' USING ERRCODE = 'PT422';
+  END IF;
   IF (NEW.ditarik_pada IS NULL) <> (NEW.ditarik_oleh IS NULL) THEN RAISE EXCEPTION 'ATURAN:tautan_hitung:tarik_berpasangan' USING ERRCODE = 'PT422'; END IF;
   IF TG_OP = 'INSERT' AND (NEW.dibuka_pada IS NOT NULL OR NEW.dipakai_pada IS NOT NULL OR NEW.ditarik_pada IS NOT NULL) THEN
     RAISE EXCEPTION 'ATURAN:tautan_hitung:awal' USING ERRCODE = 'PT422';
@@ -1237,11 +1248,19 @@ END $$;
 
 -- 2.3.42 baris_hitung (append-only)
 CREATE OR REPLACE FUNCTION _cek_baris_hitung() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE v_area jsonb;
+DECLARE v_area jsonb; v_pc boolean;
 BEGIN
   IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
-  SELECT area INTO v_area FROM tautan_hitung t WHERE t.id = NEW.tautan_hitung_id AND t.stok_opname_id = NEW.stok_opname_id AND t.toko_id = NEW.toko_id;
+  SELECT area, penghitung_uid IS NOT NULL INTO v_area, v_pc
+    FROM tautan_hitung t WHERE t.id = NEW.tautan_hitung_id AND t.stok_opname_id = NEW.stok_opname_id AND t.toko_id = NEW.toko_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'ATURAN:baris_hitung:tautan' USING ERRCODE = 'PT422'; END IF;
+  -- [rev 3.21] (decision 291) catatan only on a PC row, trimmed, 1..200; a PC row is in base units at the server's time
+  IF NEW.catatan IS NOT NULL AND (NOT v_pc OR NEW.catatan <> btrim(NEW.catatan) OR NEW.catatan = '' OR char_length(NEW.catatan) > 200) THEN
+    RAISE EXCEPTION 'ATURAN:baris_hitung:catatan' USING ERRCODE = 'PT422';
+  END IF;
+  IF v_pc AND (NEW.isi <> 1 OR NEW.waktu_disesuaikan OR NEW.diketik_pada <> NEW.diterima_pada) THEN
+    RAISE EXCEPTION 'ATURAN:baris_hitung:pc' USING ERRCODE = 'PT422';
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM barang b WHERE b.id = NEW.barang_id AND b.toko_id = NEW.toko_id) THEN
     RAISE EXCEPTION 'ATURAN:baris_hitung:barang_toko' USING ERRCODE = 'PT422';
   END IF;

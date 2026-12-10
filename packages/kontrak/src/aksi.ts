@@ -9,7 +9,7 @@ export type Peran = (typeof PERAN)[number];
 export const JALUR = ["A", "B", "C", "S", "T", "H"] as const;
 export type Jalur = (typeof JALUR)[number];
 
-/** The 4.5 actions (55, with the PIN phase's simpan_pin and catat_coba_pin), in the order of 4.5. */
+/** The 4.5 actions (56: with the PIN phase's simpan_pin and catat_coba_pin, and [rev 3.21] kirim_hitung_pc), in the order of 4.5. */
 export const AKSI = [
   "simpan_nota",
   "buka_sesi_kas",
@@ -58,6 +58,7 @@ export const AKSI = [
   "tarik_tautan_hitung",
   "buka_tautan_hitung",
   "kirim_hitung",
+  "kirim_hitung_pc",
   "tutup_hitung_opname",
   "setujui_opname",
   "batalkan_opname",
@@ -118,6 +119,7 @@ export const PERAN_AKSI: Readonly<Record<Aksi, readonly Peran[]>> = Object.freez
   tarik_tautan_hitung: ["pemilik"],
   buka_tautan_hitung: [],
   kirim_hitung: [],
+  kirim_hitung_pc: ["kasir", "kasir_senior", "pemilik"],
   tutup_hitung_opname: ["pemilik"],
   setujui_opname: ["pemilik"],
   batalkan_opname: ["pemilik"],
@@ -177,6 +179,7 @@ export const JALUR_AKSI: Readonly<Record<Aksi, readonly Jalur[]>> = Object.freez
   tarik_tautan_hitung: ["A", "B", "C", "T"],
   buka_tautan_hitung: ["H", "T"],
   kirim_hitung: ["H", "T"],
+  kirim_hitung_pc: ["A", "B", "C", "T"],
   tutup_hitung_opname: ["A", "B", "C", "T"],
   setujui_opname: ["A", "B", "C", "T"],
   batalkan_opname: ["A", "B", "C", "T"],

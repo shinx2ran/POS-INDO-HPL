@@ -3,7 +3,7 @@
 --   _m_waktu, _m_hash                         two payload readers for the link actions
 --   _cek_tautan                               the caller check of the two jalur H actions
 --   mulai_opname, buat_tautan_hitung, tarik_tautan_hitung, buka_tautan_hitung, kirim_hitung,
---   tutup_hitung_opname, setujui_opname, batalkan_opname
+--   kirim_hitung_pc ([rev 3.21] decision 291), tutup_hitung_opname, setujui_opname, batalkan_opname
 -- Re-runnable: CREATE OR REPLACE FUNCTION only. No body reads the clock: every instant comes from ctx, and the
 -- phone's own times (waktu_kirim_ponsel, diketik_pada) are only stored after the 4.9 step 4 offset and clamp.
 -- Nothing here changes stock except setujui_opname, through _ambil_stok_fifo / _masuk_lapisan (4.7).
@@ -241,7 +241,8 @@ BEGIN
     PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'berlaku_sampai'));
   END IF;
   v_kedaluwarsa := coalesce(v_sampai, v_akhir);
-  IF (SELECT count(*) FROM tautan_hitung t WHERE t.stok_opname_id = v_opname) >= 30 THEN    -- 7
+  -- 7. [rev 3.21] (decision 291) a count typed on the PC (penghitung_uid set) is not one of the 30 links
+  IF (SELECT count(*) FROM tautan_hitung t WHERE t.stok_opname_id = v_opname AND t.penghitung_uid IS NULL) >= 30 THEN
     PERFORM _tolak('TAUTAN_TERLALU_BANYAK', jsonb_build_object('stok_opname_id', v_opname, 'batas', 30));
   END IF;
   INSERT INTO tautan_hitung (id, stok_opname_id, toko_id, area, dibuat_oleh, dibuat_pada, dibuka_pada, dipakai_pada, ditarik_oleh,
@@ -412,6 +413,120 @@ BEGIN
   RETURN jsonb_build_object('data', jsonb_build_object('tautan_hitung_id', v_t.id, 'jumlah_baris', v_n,
       'diterima_pada', _iso(v_waktu)),
     'peringatan', v_peringatan);
+END $$;
+
+-- kirim_hitung_pc (4.9) [rev 3.21] (decision 291): {stok_opname_id, baris: [{barang_id, qty, area, catatan}]}, J, jalur D.
+-- A signed-in member of the store (kasir, kasir_senior or pemilik) types counts on the PC. Each call is recorded as one
+-- internal count link of the count, made and used in this call: tautan_hitung with penghitung_uid = dibuat_oleh =
+-- ctx.uid, hitung_ulang false, no code holder and no device. Its rows are then ordinary count rows: they reach
+-- _baris_hitung_berlaku, VTinjauOpname, tutup_hitung_opname and setujui_opname exactly as a phone link's rows, with
+-- no special case. So the rule for an item counted twice is the existing one (4.9 "Effective count rows"): per area,
+-- the rows of the most recently used link that sent rows for that area count (recount links first), so a later call
+-- for an area replaces that whole area's earlier rows, from the PC or from a regular link; an item's rows in two
+-- areas, or twice in one area of one call, add up. Nothing changes stock before setujui_opname.
+-- 1. _cek_pemanggil (J). 2. Readers: baris 1..1,500 as kirim_hitung (BARIS_HITUNG_TERLALU_BANYAK above; an empty list
+--    or a wrong JSON type MUATAN_TIDAK_VALID {kolom}); qty "^[0-9]{1,11}(\.[0-9]{1,3})?$" text, "0" allowed, in the
+--    item's base unit; area 1..200 after trimming; catatan optional, trimmed, up to 200 characters (blank = none).
+-- 3. Store lock. 4. The count is of this store (OPNAME_TIDAK_DITEMUKAN) and 'dibuka' (OPNAME_TIDAK_TERBUKA
+--    {stok_opname_id, status}), as buat_tautan_hitung step 4.
+-- 5. Row checks over every row, kirim_hitung's step 3 in its order and with its rincian: BARANG_TOKO_LAIN (no item of
+--    this store; active or not), SATUAN_TIDAK_VALID (the item has no selling unit named as its satuan_dasar, whose isi
+--    is 1 by 2.3.9), BARIS_HITUNG_AREA_LAIN (not one of the count's areas), QTY_HARUS_BULAT, QTY_PECAHAN_TIDAK_VALID,
+--    QTY_TIDAK_VALID. Nothing is written before they pass.
+-- 6. The link, then its rows, then the link used (the order kirim_hitung writes in).
+-- [Builder decision] The link's fields: area = the rows' areas in the count's order; nama_penghitung = the user's name
+-- (first 40 characters); kode_hash = sha256('pc:' || id) in hex (no code exists; CariTautan can never match it, and a
+-- used link is refused by _cek_tautan anyway); kedaluwarsa_pada = ctx.waktu; no perangkat_* hash; not one of the 30
+-- links of buat_tautan_hitung step 7. Each row: diketik_pada = diterima_pada = ctx.waktu (the database's time: there is
+-- no device clock to correct), waktu_disesuaikan false, the base unit's satuan_jual (isi 1), no_baris its place in the
+-- list. The answer holds no stock, no cost and nothing of another counter.
+CREATE OR REPLACE FUNCTION _aksi_kirim_hitung_pc(ctx jsonb, m jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_toko uuid := (ctx ->> 'toko_id')::uuid; v_pid uuid := (ctx ->> 'permintaan_id')::uuid;
+  v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz; v_uid text := ctx ->> 'uid';
+  v_opname uuid; v_n int; v_o jsonb; v_l text; v_galat jsonb; v_jumlah int; v_status text; v_op stok_opname;
+  v_area jsonb; v_nama text; v_id uuid := gen_random_uuid();
+BEGIN
+  PERFORM _cek_pemanggil(ctx);                                                             -- 1
+  PERFORM _m_versi(m, 1);                                                                  -- 2
+  v_opname := _m_uuid(m, 'stok_opname_id', true, 'stok_opname_id');
+  IF _m_jenis(m, 'baris') IS DISTINCT FROM 'array' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'baris')); END IF;
+  v_n := jsonb_array_length(m -> 'baris');
+  IF v_n > 1500 THEN PERFORM _tolak('BARIS_HITUNG_TERLALU_BANYAK', jsonb_build_object('jumlah', v_n, 'batas', 1500)); END IF;
+  IF v_n = 0 THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'baris')); END IF;
+  FOR i IN 1..v_n LOOP
+    v_o := m -> 'baris' -> (i - 1);
+    v_l := 'baris[' || i || ']';
+    IF jsonb_typeof(v_o) <> 'object' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', v_l)); END IF;
+    PERFORM _m_uuid(v_o, 'barang_id', true, v_l || '.barang_id');
+    IF _m_jenis(v_o, 'qty') IS DISTINCT FROM 'string' OR (v_o ->> 'qty') !~ '^[0-9]{1,11}(\.[0-9]{1,3})?$' THEN
+      PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', v_l || '.qty'));
+    END IF;
+    PERFORM _m_teks(v_o, 'area', true, v_l || '.area', 200);
+    PERFORM _m_teks(v_o, 'catatan', false, v_l || '.catatan', 200);
+  END LOOP;
+  PERFORM _kunci_toko(v_toko);                                                             -- 3
+  SELECT * INTO v_op FROM stok_opname WHERE id = v_opname AND toko_id = v_toko;             -- 4
+  IF NOT FOUND THEN PERFORM _tolak('OPNAME_TIDAK_DITEMUKAN', jsonb_build_object('stok_opname_id', v_opname)); END IF;
+  v_status := _status_opname(v_opname);
+  IF v_status <> 'dibuka' THEN
+    PERFORM _tolak('OPNAME_TIDAK_TERBUKA', jsonb_build_object('stok_opname_id', v_opname, 'status', v_status));
+  END IF;
+  -- 5. row checks over every row, nothing written before they pass
+  SELECT jsonb_agg(jsonb_build_object('indeks', g.i, 'kode', g.kode, 'barang_id', g.barang_id) ORDER BY g.i) INTO v_galat
+    FROM (SELECT DISTINCT ON (x.i) x.i, c.kode, x.barang_id
+            FROM (SELECT e.i::int AS i, (e.v ->> 'barang_id')::uuid AS barang_id, (e.v ->> 'qty')::numeric AS qty,
+                         btrim(e.v ->> 'area') AS area, b.id AS b_id, b.qty_pecahan_boleh, s.id AS s_id, s.isi
+                    FROM jsonb_array_elements(m -> 'baris') WITH ORDINALITY e(v, i)
+                    LEFT JOIN barang b ON b.id = (e.v ->> 'barang_id')::uuid AND b.toko_id = v_toko
+                    LEFT JOIN satuan_jual s ON s.barang_id = b.id AND s.satuan = b.satuan_dasar) x
+            CROSS JOIN LATERAL (VALUES
+              (1, 'BARANG_TOKO_LAIN', x.b_id IS NULL),
+              (2, 'SATUAN_TIDAK_VALID', x.b_id IS NOT NULL AND x.s_id IS NULL),
+              (3, 'BARIS_HITUNG_AREA_LAIN', NOT (v_op.area ? x.area)),
+              (4, 'QTY_HARUS_BULAT', x.s_id IS NOT NULL AND NOT x.qty_pecahan_boleh
+                                     AND (x.qty <> trunc(x.qty) OR x.qty * x.isi <> trunc(x.qty * x.isi))),
+              (5, 'QTY_PECAHAN_TIDAK_VALID', x.qty * 10 <> trunc(x.qty * 10)),
+              (6, 'QTY_TIDAK_VALID', x.s_id IS NOT NULL
+                                     AND (x.qty * x.isi <> round(x.qty * x.isi, 3) OR x.qty * x.isi > 99999999999.999))
+            ) c(urut, kode, salah)
+           WHERE c.salah
+           ORDER BY x.i, c.urut) g;
+  IF v_galat IS NOT NULL THEN
+    PERFORM _tolak(v_galat -> 0 ->> 'kode', jsonb_build_object('indeks', (v_galat -> 0 ->> 'indeks')::int, 'baris', v_galat));
+  END IF;
+  -- 6. the link, its rows, the link used
+  SELECT jsonb_agg(a.area ORDER BY a.n) INTO v_area
+    FROM jsonb_array_elements_text(v_op.area) WITH ORDINALITY a(area, n)
+   WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(m -> 'baris') e WHERE btrim(e ->> 'area') = a.area);
+  SELECT left(p.nama, 40) INTO v_nama FROM pengguna p WHERE p.uid = v_uid;
+  INSERT INTO tautan_hitung (id, stok_opname_id, toko_id, area, dibuat_oleh, dibuat_pada, dibuka_pada, dipakai_pada, ditarik_oleh,
+                             ditarik_pada, hitung_ulang, ikat_ponsel, kedaluwarsa_pada, kode_hash, nama_penghitung, penghitung_uid,
+                             perangkat_hash, perangkat_kirim_hash, permintaan_aksi_id)
+  VALUES (v_id, v_opname, v_toko, v_area, v_uid, v_waktu, NULL, NULL, NULL,
+          NULL, false, false, v_waktu, encode(sha256(convert_to('pc:' || v_id::text, 'UTF8')), 'hex'), v_nama, v_uid,
+          NULL, NULL, v_pid);
+  INSERT INTO baris_hitung (id, barang_id, satuan_jual_id, stok_opname_id, tautan_hitung_id, toko_id, area, catatan, dibuat_pada,
+                            diketik_pada, diterima_pada, isi, no_baris, permintaan_aksi_id, qty, qty_dasar, satuan, waktu_disesuaikan)
+  SELECT gen_random_uuid(), b.id, s.id, v_opname, v_id, v_toko, btrim(e.v ->> 'area'),
+         CASE WHEN jsonb_typeof(e.v -> 'catatan') = 'string' THEN nullif(btrim(e.v ->> 'catatan'), '') END, v_waktu,
+         v_waktu, v_waktu, s.isi, e.i::int, v_pid, q.qty, q.qty * s.isi, s.satuan, false
+    FROM jsonb_array_elements(m -> 'baris') WITH ORDINALITY e(v, i)
+    JOIN barang b ON b.id = (e.v ->> 'barang_id')::uuid AND b.toko_id = v_toko
+    JOIN satuan_jual s ON s.barang_id = b.id AND s.satuan = b.satuan_dasar
+    CROSS JOIN LATERAL (SELECT (e.v ->> 'qty')::numeric AS qty) q
+   ORDER BY e.i;
+  GET DIAGNOSTICS v_jumlah = ROW_COUNT;
+  IF v_jumlah <> v_n THEN
+    PERFORM _tolak('ATURAN_DILANGGAR', jsonb_build_object('aturan', 'kirim_hitung_pc_baris', 'jumlah', v_jumlah, 'baris', v_n));
+  END IF;
+  UPDATE tautan_hitung SET dipakai_pada = v_waktu WHERE id = v_id;
+  PERFORM _audit(ctx, v_toko, 'tautan_hitung', v_id::text, NULL, jsonb_build_object('stok_opname_id', v_opname,
+    'penghitung_uid', v_uid, 'nama_penghitung', v_nama, 'area', v_area, 'jumlah_baris', v_n, 'dipakai_pada', _iso(v_waktu)));
+  RETURN jsonb_build_object('data', jsonb_build_object('tautan_hitung_id', v_id, 'stok_opname_id', v_opname, 'area', v_area,
+      'jumlah_baris', v_n, 'diterima_pada', _iso(v_waktu)),
+    'peringatan', '[]'::jsonb);
 END $$;
 
 -- tutup_hitung_opname (4.9): {stok_opname_id, buka_lagi (default false)}, P, jalur D. false writes 'ditutup'

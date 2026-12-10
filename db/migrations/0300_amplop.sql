@@ -70,6 +70,7 @@ BEGIN
     WHEN 'tarik_tautan_hitung'          THEN RETURN _aksi_tarik_tautan_hitung(ctx, m);
     WHEN 'buka_tautan_hitung'           THEN RETURN _aksi_buka_tautan_hitung(ctx, m);
     WHEN 'kirim_hitung'                 THEN RETURN _aksi_kirim_hitung(ctx, m);
+    WHEN 'kirim_hitung_pc'              THEN RETURN _aksi_kirim_hitung_pc(ctx, m);   -- [rev 3.21] (decision 291)
     WHEN 'tutup_hitung_opname'          THEN RETURN _aksi_tutup_hitung_opname(ctx, m);
     WHEN 'setujui_opname'               THEN RETURN _aksi_setujui_opname(ctx, m);
     WHEN 'batalkan_opname'              THEN RETURN _aksi_batalkan_opname(ctx, m);
@@ -437,6 +438,9 @@ CREATE OR REPLACE FUNCTION buka_tautan_hitung(p_uid text, p_toko uuid, p_kunci u
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('buka_tautan_hitung', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION kirim_hitung(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('kirim_hitung', p_uid, p_toko, p_kunci, p_muatan) $$;
+-- [rev 3.21] (decision 291) counts typed on the PC by a signed-in member (roles and routes in the matrix, 0200).
+CREATE OR REPLACE FUNCTION kirim_hitung_pc(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('kirim_hitung_pc', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION tutup_hitung_opname(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('tutup_hitung_opname', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION setujui_opname(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb

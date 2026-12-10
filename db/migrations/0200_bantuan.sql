@@ -73,6 +73,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('tarik_tautan_hitung',          '{pemilik}',                    '{A,B,C,T}'),
     ('buka_tautan_hitung',           '{}',                           '{H,T}'),
     ('kirim_hitung',                 '{}',                           '{H,T}'),
+    ('kirim_hitung_pc',              '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),   -- [rev 3.21] (decision 291)
     ('tutup_hitung_opname',          '{pemilik}',                    '{A,B,C,T}'),
     ('setujui_opname',               '{pemilik}',                    '{A,B,C,T}'),
     ('batalkan_opname',              '{pemilik}',                    '{A,B,C,T}'),

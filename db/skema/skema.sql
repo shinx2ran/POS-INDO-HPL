@@ -82,6 +82,7 @@ CREATE TABLE public.baris_hitung (
     tautan_hitung_id uuid NOT NULL,
     toko_id uuid NOT NULL,
     area text NOT NULL,
+    catatan text,
     dibuat_pada timestamp with time zone NOT NULL,
     diketik_pada timestamp with time zone NOT NULL,
     diterima_pada timestamp with time zone NOT NULL,
@@ -815,6 +816,7 @@ CREATE TABLE public.tautan_hitung (
     kedaluwarsa_pada timestamp with time zone NOT NULL,
     kode_hash text NOT NULL,
     nama_penghitung text NOT NULL,
+    penghitung_uid text,
     perangkat_hash text,
     perangkat_kirim_hash text,
     permintaan_aksi_id uuid NOT NULL
