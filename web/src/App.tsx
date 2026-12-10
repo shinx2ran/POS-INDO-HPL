@@ -17,7 +17,6 @@ import { AwalLaporan, HalLaporan, LaporanPenjualan, LaporanPiutang, LaporanStok 
 import { LaporanOpname, LaporanPembelian, LaporanPengeluaran, LaporanPpn } from "./hal/Laporan2.tsx";
 import { Hitung } from "./hal/Hitung.tsx";
 import { KasHarian } from "./hal/KasHarian.tsx";
-import { Kasir } from "./hal/Kasir.tsx";
 import { Masuk } from "./hal/Masuk.tsx";
 import { HalKoreksiPembelian, HalPembelianBaru } from "./hal/FormPembelian.tsx";
 import { HalOpname } from "./hal/Opname.tsx";
@@ -55,7 +54,8 @@ export function App() {
     <Gerbang>
       <Routes>
         <Route element={<Kerangka />}>
-          <Route path="/kasir" element={<Kasir />} />
+          {/* Kasir itself is mounted by Kerangka (one instance for the page and the quick-Kasir panel), not here */}
+          <Route path="/kasir" element={null} />
           <Route path="/cetak" element={<Cetak />} />
           <Route path="/surat-jalan" element={<SuratJalan />} />
           <Route path="/riwayat" element={<Riwayat />} />

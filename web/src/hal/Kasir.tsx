@@ -139,7 +139,14 @@ const gantiPelanggan = (x: Keranjang, p: PelangganToko | null): Keranjang => ({
   bayarToko: Object.fromEntries(Object.entries(x.bayarToko).map(([t, b]) => [t, { ...b, persetujuanTempoId: null, persetujuanDiskonId: null, persetujuanOngkirId: null }])),
 });
 
-export function Kasir() {
+/**
+ * `aktif`: the screen is on show (the Kasir page, or the quick-Kasir panel while open). Kerangka keeps ONE instance mounted while
+ * the cashier moves between pages (so the cart is the same in the panel and on /kasir) and hides it when it is not on show; F9, F4
+ * and Escape then do nothing. `kembaliKe`: where "Kembali" of the print view goes after a save made in the panel (the page under
+ * it); without it, /kasir. `onBaris`: told the number of cart lines (the badge of the quick-Kasir button). None of them touches how
+ * a sale is built, saved, retried or keyed.
+ */
+export function Kasir({ aktif = true, kembaliKe, onBaris }: { aktif?: boolean; kembaliKe?: string; onBaris?: (n: number) => void }) {
   const { katalog, saya, tokoJual, putus, aturCetakan, perangkat, adapter, tandaiKoneksi } = useApp();
   const kirim = useKirim();
   const navigate = useNavigate();
@@ -305,7 +312,7 @@ export function Kasir() {
       setInfo(null);
       if (n.pelanggan_id !== PELANGGAN_UMUM_ID) muatPelangganCart(n.toko_id, n.pelanggan_id, n.pembeli.nama, false);
       else lepasMuatPelanggan();
-      navigate(".", { replace: true, state: null });
+      navigate(lokasi.pathname, { replace: true, state: null });
       return;
     }
     if (st?.keranjang && st.toko) {
@@ -315,9 +322,11 @@ export function Kasir() {
       matikanKertas();   // a held cart is an ordinary cart (decision 282)
       if (pid && pid !== PELANGGAN_UMUM_ID) muatPelangganCart(st.toko, pid, "", false);
       else lepasMuatPelanggan();
-      navigate(".", { replace: true, state: null });
+      navigate(lokasi.pathname, { replace: true, state: null });
     }
-  }, [lokasi.state, navigate, muatPelangganCart, matikanKertas]);
+  }, [lokasi.state, lokasi.pathname, navigate, muatPelangganCart, matikanKertas]);
+
+  useEffect(() => { onBaris?.(k.baris.length); }, [k.baris.length, onBaris]);
 
   useEffect(() => {
     if (!kunciPelLain) { setPelLain(null); return; }
@@ -426,7 +435,7 @@ export function Kasir() {
       if (pcs) setInfo(pcs);
       return;
     }
-    aturCetakan({ jenis: "nota", nota, salinan: anggotaCart?.toko.salinanCetak ?? 1, kembaliKe: koreksi ? "/riwayat" : "/kasir", baruDibayar: true });
+    aturCetakan({ jenis: "nota", nota, salinan: anggotaCart?.toko.salinanCetak ?? 1, kembaliKe: koreksi ? "/riwayat" : (kembaliKe ?? "/kasir"), baruDibayar: true });
     bersih();
     if (pcs) setInfo(pcs);
     navigate("/cetak");
@@ -606,7 +615,7 @@ export function Kasir() {
     const [n1, n2] = [...notas].sort((a, b) => (a.toko_id < b.toko_id ? -1 : 1));
     if (!n1) return;
     const salinan = (n: NotaLengkap) => tokoJual.find((t) => t.toko.id === n.toko_id)?.toko.salinanCetak ?? 1;
-    aturCetakan({ jenis: "nota", nota: n1, salinan: salinan(n1), ...(n2 ? { lain: { nota: n2, salinan: salinan(n2) } } : {}), kembaliKe: "/kasir", baruDibayar: true });
+    aturCetakan({ jenis: "nota", nota: n1, salinan: salinan(n1), ...(n2 ? { lain: { nota: n2, salinan: salinan(n2) } } : {}), kembaliKe: kembaliKe ?? "/kasir", baruDibayar: true });
     bersih();
     if (pcs) setInfo(pcs);
     navigate("/cetak");
@@ -843,6 +852,7 @@ export function Kasir() {
 
   // F9 saves, F8 holds, F4 goes to "Uang diterima" (keyboard only, 8.5.5); Escape returns to the search box.
   useEffect(() => {
+    if (!aktif) return;   // hidden under another page: no key of the till may act there
     const f = (e: KeyboardEvent) => {
       if (dialog) return;
       // Ctrl, Alt or Meta with F4 / F9 keep their system meaning (Alt+F4 closes the window)

@@ -1,12 +1,16 @@
 // The frame around every signed-in screen: the left sidebar (store, the menu by role, user and Keluar; narrow or drawer), the catalogue
 // copy-age badge (8.5.2), "Tidak ada koneksi" and Keluar.
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+// [quick Kasir] The one Kasir lives here, not in a route: on /kasir it is the page, on every other page except the print view it
+// is a slide-over panel opened by the floating "Kasir" button (or F7). One instance only, so the cart is the same in both and
+// survives closing; while it is not on show it is hidden and its keys are off (Kasir's `aktif`).
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import { useApp } from "../konteks.tsx";
+import { Kasir } from "../hal/Kasir.tsx";
 import { adaNiatTerbuka, useAdaNiatTerbuka } from "./niat.ts";
 import { KunciLayar } from "./KunciLayar.tsx";
 import { useGerak } from "./useGerak.ts";
-import { BannerKoneksi } from "./umum.tsx";
+import { BannerKoneksi, Tombol } from "./umum.tsx";
 import {
   type Ikon, IkonCetak, IkonDaftarWaktu, IkonDitahan, IkonGalat, IkonGedung, IkonGigi, IkonKas, IkonKasir, IkonKeluar, IkonKeranjang, IkonKeuangan,
   IkonKotak, IkonLabel, IkonLaporan, IkonNota, IkonOpname, IkonPanah, IkonPenjualan, IkonPenyesuaian, IkonPersetujuan, IkonRiwayat, IkonTempo, IkonTruk, IkonUtang,
@@ -108,6 +112,11 @@ function menuUntuk(k: Keanggotaan): ({ tipe: "tautan"; b: Butir } | { tipe: "gru
 /** The page is the item's, or one below it (as NavLink matches). */
 const dihalaman = (jalur: string, ke: string) => jalur === ke || jalur.startsWith(`${ke}/`);
 
+/** The key that opens the quick Kasir from any page (no other screen of the app uses F7; F2 is the item search's star, F4/F9 are Kasir's). */
+export const KUNCI_KASIR_CEPAT = "F7";
+/** What can take the focus inside the panel (Tab wraps around them). */
+const BISA_FOKUS = 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])';
+
 /** Shown beside the store select, and as its title, while a request of a screen is unknown or on its way. */
 const CATATAN_TOKO = "Selesaikan pengiriman yang belum pasti dulu";
 
@@ -150,18 +159,89 @@ export function Kerangka() {
   // the store cannot be switched while a request is frozen or on its way (komponen/niat.ts): nothing of one store may end in the other
   const tokoTerkunci = useAdaNiatTerbuka();
   const isi = useRef<HTMLElement>(null);
-  useGerak(isi);
   const sempit = useSempit();
   const [ciutPc, setCiutPc] = useState(bacaCiut); // PC: narrow or full sidebar, remembered
   const [bukaHp, setBukaHp] = useState(false); // phone: the drawer is open
   const lokasi = useLocation();
-  useEffect(() => { setBukaHp(false); }, [lokasi.pathname]);
+  const jalur = lokasi.pathname;
+  const halKasir = dihalaman(jalur, "/kasir");
+  const bolehCepat = !halKasir && !dihalaman(jalur, "/cetak");   // the quick Kasir is offered on every other page
+  const [cepatBuka, setCepatBuka] = useState(false);
+  const cepat = cepatBuka && bolehCepat;   // another page (a saved sale goes to the print view) closes it at once
+  const [jumlahBaris, setJumlahBaris] = useState(0);
+  const tombolCepat = useRef<HTMLButtonElement>(null);
+  const tempatKasir = useRef<HTMLDivElement>(null);
+  const balikFokus = useRef(false);
+  const kasirPernah = useRef(false);   // Kasir is mounted the first time it is needed (the page or the panel) and then kept
+  if (halKasir || cepat) kasirPernah.current = true;
+  const bukaCepat = useCallback(() => { setBukaHp(false); setCepatBuka(true); }, []);
+  const tutupCepat = useCallback(() => { balikFokus.current = true; setCepatBuka(false); }, []);
+  useEffect(() => { setCepatBuka(false); }, [jalur]);
+  // the entering animation (useGerak) belongs to the element that is the page: `main`, or Kasir's own place on /kasir
+  const halKasirRef = useRef(halKasir);
+  halKasirRef.current = halKasir;
+  const isiGerak = useMemo(() => ({ get current() { return halKasirRef.current ? tempatKasir.current : isi.current; } }), []);
+  useGerak(isiGerak);
+  useEffect(() => { setBukaHp(false); }, [jalur]);
   useEffect(() => {
     if (!bukaHp) return;
     const h = (e: KeyboardEvent) => { if (e.key === "Escape") setBukaHp(false); };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [bukaHp]);
+  // F7 opens the quick Kasir from any page that offers it (Ctrl, Alt, Meta and Shift keep their own meaning)
+  useEffect(() => {
+    if (!bolehCepat) return;
+    const f = (e: KeyboardEvent) => {
+      if (e.key !== KUNCI_KASIR_CEPAT || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault();
+      if (!cepat) bukaCepat();
+    };
+    window.addEventListener("keydown", f);
+    return () => window.removeEventListener("keydown", f);
+  }, [bolehCepat, cepat, bukaCepat]);
+  // on open the focus goes to the item search; on a close by the cashier it returns to the button
+  useLayoutEffect(() => {
+    if (cepat) tempatKasir.current?.querySelector<HTMLElement>('input[aria-label="Cari barang"]')?.focus();
+    else if (balikFokus.current) { balikFokus.current = false; tombolCepat.current?.focus(); }
+  }, [cepat]);
+  // the focus stays inside the panel (the page under it is inert); a modal above it (the screen lock) keeps the focus it was given
+  useEffect(() => {
+    if (!cepat) return;
+    const f = (e: FocusEvent) => {
+      const p = tempatKasir.current;
+      if (!p || !(e.target instanceof Node) || p.contains(e.target)) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]:not([data-kasir-cepat])')) return;
+      p.querySelector<HTMLElement>('input[aria-label="Cari barang"]')?.focus();
+    };
+    document.addEventListener("focusin", f);
+    return () => document.removeEventListener("focusin", f);
+  }, [cepat]);
+  /**
+   * Keys inside the open panel. Tab wraps around. Escape closes the panel only when nothing inside takes it: an approval dialog, the
+   * customer list, text in the search box, or its list (Escape there clears the text, then closes the list: 8.5.5); anywhere else
+   * Kasir's own Escape returns to the search box first. Decided on the capture phase, before the inner handlers change anything.
+   */
+  const tekanCepat = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const p = e.currentTarget;
+    if (!cepat || e.nativeEvent.isComposing) return;
+    if (e.key === "Tab") {
+      const f = [...p.querySelectorAll<HTMLElement>(BISA_FOKUS)].filter((x) => !x.matches(":disabled") && !x.closest("[hidden]"));
+      const awal = f[0];
+      const akhir = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === awal) { e.preventDefault(); akhir?.focus(); }
+      else if (!e.shiftKey && document.activeElement === akhir) { e.preventDefault(); awal?.focus(); }
+      return;
+    }
+    if (e.key !== "Escape") return;
+    const cari = document.activeElement;
+    const dalamTerbuka = p.querySelector('[role="dialog"], input[aria-label="Cari pelanggan"]') !== null;
+    const cariKosong = cari instanceof HTMLInputElement && cari.getAttribute("aria-label") === "Cari barang" && p.contains(cari) && cari.value === ""
+      && p.querySelector('[role="listbox"] [role="option"]') === null;
+    if (dalamTerbuka || !cariKosong) return;
+    e.preventDefault();
+    tutupCepat();
+  };
   const ciut = !sempit && ciutPc;
   const terbuka = sempit ? bukaHp : !ciutPc;
   const ubah = () => {
@@ -177,7 +257,6 @@ export function Kerangka() {
     try { localStorage.setItem(KUNCI_GRUP, JSON.stringify(baru)); } catch { /* private mode: not remembered */ }
   };
   const entri = menuUntuk(tokoAktif);
-  const jalur = lokasi.pathname;
   let idAktif: string | undefined;
   for (const e of entri) if (e.tipe === "grup" && e.butir.some((b) => dihalaman(jalur, b.ke))) idAktif = e.id;
   // the group of the current page opens on load and when the page changes (a group the user closes meanwhile stays closed)
@@ -208,7 +287,7 @@ export function Kerangka() {
   return (
     <div className="app-rangka" data-ciut={ciut ? "ya" : undefined} data-buka={sempit && bukaHp ? "ya" : undefined}>
       {/* overflow-x-clip (in .app-rangka): a page sliding in (useGerak) never widens the document */}
-      <aside id="menu-samping" className="app-sisi jangan-cetak" aria-label="Menu samping">
+      <aside id="menu-samping" className="app-sisi jangan-cetak" aria-label="Menu samping" inert={cepat}>
         <div className="app-sisi-kepala">
           {ciut ? (
             <button type="button" className="app-sisi-tanda" title={namaToko} aria-label={`Toko: ${namaToko}`} onClick={ubah}>{namaToko.slice(0, 1).toUpperCase()}</button>
@@ -253,14 +332,40 @@ export function Kerangka() {
       </aside>
       <div className="app-latar jangan-cetak" aria-hidden="true" onClick={() => setBukaHp(false)} />
       <div className="app-kolom">
-        <div className="app-strip jangan-cetak">
+        <div className="app-strip jangan-cetak" inert={cepat}>
           {sempit ? tombol("app-sisi-ubah") : null}
           <span className="app-strip-toko">{namaToko}</span>
         </div>
         <BannerKoneksi />
         <LencanaUmur />
-        <main ref={isi} className="flex-1 p-3"><Outlet /></main>
+        {/* on /kasir the page is Kasir's place below; a page of its own has room under it for the quick-Kasir button */}
+        <main ref={isi} hidden={halKasir} inert={cepat} className={`flex-1 p-3${bolehCepat ? " pb-20" : ""}`}><Outlet /></main>
+        {kasirPernah.current ? (
+          <div ref={tempatKasir} data-mode={halKasir ? "halaman" : cepat ? "panel" : "tutup"} hidden={!halKasir && !cepat}
+            className={halKasir ? "kasir-tempat flex-1 p-3" : "kasir-tempat jangan-cetak"} onKeyDownCapture={tekanCepat}
+            {...(cepat ? { role: "dialog", "aria-modal": true, "aria-label": "Kasir cepat", "data-kasir-cepat": "" } : {})}>
+            {cepat ? (
+              <div className="kasir-cepat-kepala">
+                <b>Kasir cepat</b>
+                <span className="kasir-cepat-petunjuk">Esc menutup</span>
+                <Tombol varian="kedua" className="ml-auto" onClick={tutupCepat}>Tutup</Tombol>
+              </div>
+            ) : null}
+            <div className="kasir-tempat-isi"><Kasir key={saya?.uid ?? ""} aktif={halKasir || cepat} kembaliKe={halKasir ? undefined : jalur + lokasi.search} onBaris={setJumlahBaris} /></div>
+          </div>
+        ) : null}
       </div>
+      {bolehCepat ? (
+        <>
+          {cepat ? <div className="kasir-cepat-latar jangan-cetak" aria-hidden="true" onClick={tutupCepat} /> : null}
+          <button ref={tombolCepat} type="button" className="kasir-cepat-tombol jangan-cetak" aria-label="Buka Kasir cepat" inert={cepat}
+            title={`Kasir cepat (${KUNCI_KASIR_CEPAT})${jumlahBaris ? ` · ${jumlahBaris} baris di keranjang` : ""}`} onClick={bukaCepat}>
+            <span aria-hidden="true" className="flex"><IkonKasir /></span>
+            <span aria-hidden="true">Kasir</span>
+            {jumlahBaris ? <span className="kasir-cepat-lencana" data-testid="lencana-kasir-cepat" aria-hidden="true">{jumlahBaris}</span> : null}
+          </button>
+        </>
+      ) : null}
       <KunciLayar key={saya?.uid ?? ""} />
     </div>
   );

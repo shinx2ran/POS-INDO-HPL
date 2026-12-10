@@ -35,6 +35,7 @@ spec 7.5, default B), `VITE_EMULATOR=1` (auth 9099, SQL Connect 9399, functions 
   withdraw count links, the status of each area, the review, approve or cancel. A link made there on the fake backend opens
   on `/hitung` in the same app (`palsu-opname.ts`); there is no QR code (no QR library in the project): the link is shown
   with a copy button and a WhatsApp link.
+- Quick Kasir: `komponen/Kerangka.tsx` mounts the one `Kasir` (not a route): on `/kasir` it is the page, elsewhere (not the print view) a slide-over panel opened by the floating "Kasir" button or **F7**. One instance, so the cart is the same in both and survives closing; hidden, its keys (F4, F9, Esc) are off.
 - `src/komponen/` – the frame, item search (packages/cari), approval dialog, printed paper, shared pieces; `niat.ts` is
   one request key per user intent (kept until ok, frozen with its payload after an unknown outcome), used by the count screens.
 

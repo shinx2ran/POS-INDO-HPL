@@ -86,6 +86,28 @@ try {
   await page.getByRole("table", { name: "Daftar nota" }).getByText(nomor).waitFor();
   ok("Riwayat lists the nota");
 
+  // the quick Kasir: the real Kasir over Riwayat; closing keeps the cart (badge), the page under it is not touched
+  await page.getByRole("button", { name: "Buka Kasir cepat" }).click();
+  const cepat = page.getByRole("dialog", { name: "Kasir cepat" });
+  await cepat.waitFor();
+  const cariCepat = cepat.getByRole("textbox", { name: "Cari barang" });
+  if (!(await cariCepat.evaluate((e) => e === document.activeElement))) throw new Error("the quick Kasir did not focus the item search");
+  await cariCepat.fill("hpl putih");
+  await cepat.getByRole("listbox", { name: "Hasil cari" }).getByRole("option").first().waitFor();
+  await cariCepat.press("Enter");
+  await cepat.getByTestId("baris-keranjang").first().waitFor();
+  await cepat.getByRole("button", { name: "Tutup" }).click();
+  await cepat.waitFor({ state: "hidden" });
+  if ((await page.getByTestId("lencana-kasir-cepat").textContent())?.trim() !== "1") throw new Error("the badge does not show 1 line");
+  await page.getByRole("table", { name: "Daftar nota" }).getByText(nomor).waitFor();
+  await page.getByRole("button", { name: "Buka Kasir cepat" }).click();
+  await cepat.waitFor();
+  if ((await cepat.getByTestId("baris-keranjang").count()) !== 1) throw new Error("the cart did not survive closing the quick Kasir");
+  await cepat.getByRole("button", { name: "Kosongkan" }).click();
+  await cepat.getByRole("button", { name: "Tutup" }).click();
+  await cepat.waitFor({ state: "hidden" });
+  ok("quick Kasir: opens over Riwayat, keeps its cart when closed");
+
   /** The approver's name and PIN at the counter (the fake's invented senior). */
   const pinSenior = async (wadah) => {
     await wadah.getByRole("combobox", { name: "Penyetuju" }).selectOption("uid-senior-1");

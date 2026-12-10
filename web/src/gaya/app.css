@@ -1007,6 +1007,116 @@ body {
       grid-column: 4;
     }
   }
+
+  /* Quick Kasir: a floating button on every page but Kasir and the print view, and the real Kasir screen as a slide-over panel
+     (Kerangka). The panel sits above the page and the phone drawer (z 40) and under the screen lock (z 50). */
+  .kasir-cepat-tombol {
+    position: fixed;
+    right: 16px;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    z-index: 30;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 48px;
+    padding: 0 18px;
+    border-radius: 9999px;
+    background: var(--utama);
+    color: #fff;
+    font-weight: 600;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  }
+  .kasir-cepat-tombol:hover {
+    background: var(--utama-hover);
+  }
+  .kasir-cepat-lencana {
+    position: absolute;
+    top: -6px;
+    right: -4px;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border: 2px solid #fff;
+    border-radius: 9999px;
+    background: #c62828;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+  }
+  .kasir-cepat-latar {
+    position: fixed;
+    inset: 0;
+    z-index: 44;
+    background: rgba(0, 0, 0, 0.4);
+  }
+  .kasir-tempat[data-mode="panel"] {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: 45;
+    display: flex;
+    flex-direction: column;
+    width: min(1100px, 94vw);
+    background: var(--latar);
+    box-shadow: -12px 0 40px rgba(0, 0, 0, 0.28);
+  }
+  .kasir-cepat-kepala {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--garis);
+    background: #fff;
+    font-size: 1.125rem;
+  }
+  .kasir-cepat-petunjuk {
+    color: #5a5a60;
+    font-size: 0.75rem;
+  }
+  .kasir-tempat[data-mode="panel"] .kasir-tempat-isi {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px;
+  }
+  /* wide: Kasir's own two-column grid fills the panel and its cart column scrolls; narrow: the panel scrolls as a whole */
+  @media (min-width: 1024px) {
+    .kasir-tempat[data-mode="panel"] .kasir-tempat-isi > div {
+      height: 100%;
+    }
+  }
+  @media (max-width: 799px) {
+    .kasir-tempat[data-mode="panel"] {
+      width: 100vw;
+    }
+    .kasir-cepat-kepala button {
+      min-height: 44px;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .kasir-tempat[data-mode="panel"] {
+      animation: 240ms var(--ease-ios) backwards gerak-panel-sisi;
+    }
+    .kasir-cepat-latar {
+      animation: 180ms var(--ease-ios) backwards gerak-muncul;
+    }
+  }
+  @keyframes gerak-panel-sisi {
+    from {
+      opacity: 0;
+      transform: translateX(48px);
+    }
+  }
+}
+@media print {
+  .kasir-cepat-tombol,
+  .kasir-cepat-latar,
+  .kasir-tempat[data-mode="panel"],
+  .kasir-tempat[data-mode="tutup"] {
+    display: none !important;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   *,
