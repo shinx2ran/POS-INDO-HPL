@@ -658,8 +658,33 @@ BEGIN
   RETURN v_n;
 END $$;
 
+-- [rev 3.26] (decision 298) The owner's Coretax task of an ended nota (2.3.17): one kejadian_nota row
+-- 'tugas_coretax' whose kind follows what Coretax needs: 'perlu_pengganti' when the nota was replaced by another
+-- faktur_pajak nota, 'perlu_pembatalan' when it was cancelled or replaced by an eceran nota (no replacement faktur
+-- can ever be recorded then). Written by _akhiri_nota (the nota was already recorded in Coretax) and by
+-- catat_coretax (the nota had already ended); the caller holds the store lock and has decided the task is due.
+-- Returns the kind.
+CREATE OR REPLACE FUNCTION _buka_tugas_coretax(ctx jsonb, p_nota nota) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz; v_tanggal date := (ctx ->> 'tanggal')::date;
+  v_jenis text;
+BEGIN
+  SELECT CASE WHEN k.jenis = 'diganti' AND g.jenis_nota = 'faktur_pajak' THEN 'perlu_pengganti' ELSE 'perlu_pembatalan' END
+    INTO v_jenis
+    FROM kejadian_nota k LEFT JOIN nota g ON g.id = k.nota_pengganti_id
+   WHERE k.nota_akhir = p_nota.id;
+  IF NOT FOUND THEN RAISE EXCEPTION '_buka_tugas_coretax: nota % has not ended', p_nota.id; END IF;
+  INSERT INTO kejadian_nota (id, toko_id, nota_id, jenis, nota_akhir, nota_pengganti_id, alasan, persetujuan_id,
+      coretax_nomor, coretax_tanggal, coretax_status, tanggal, waktu, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
+  VALUES (gen_random_uuid(), p_nota.toko_id, p_nota.id, 'tugas_coretax', NULL, NULL, NULL, NULL,
+      NULL, NULL, v_jenis, v_tanggal, v_waktu, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu);
+  RETURN v_jenis;
+END $$;
+
 -- The end of a nota: kejadian_nota 'diganti' / 'dibatalkan' and, when its faktur is already in Coretax (a
--- 'coretax' row), the owner's task row 'tugas_coretax'. Returns whether a task was added.
+-- 'coretax' row), the owner's task row 'tugas_coretax' (_buka_tugas_coretax, [rev 3.26] its kind by the
+-- replacement's jenis_nota). Returns whether a task was added.
 CREATE OR REPLACE FUNCTION _akhiri_nota(ctx jsonb, p_nota nota, p_jenis text, p_pengganti uuid, p_alasan text,
                                         p_persetujuan uuid) RETURNS boolean
 LANGUAGE plpgsql AS $$
@@ -672,11 +697,7 @@ BEGIN
   VALUES (gen_random_uuid(), p_nota.toko_id, p_nota.id, p_jenis, p_nota.id, p_pengganti, p_alasan, p_persetujuan,
       NULL, NULL, NULL, v_tanggal, v_waktu, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu);
   IF v_tugas THEN
-    INSERT INTO kejadian_nota (id, toko_id, nota_id, jenis, nota_akhir, nota_pengganti_id, alasan, persetujuan_id,
-        coretax_nomor, coretax_tanggal, coretax_status, tanggal, waktu, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
-    VALUES (gen_random_uuid(), p_nota.toko_id, p_nota.id, 'tugas_coretax', NULL, NULL, NULL, NULL,
-        NULL, NULL, CASE p_jenis WHEN 'diganti' THEN 'perlu_pengganti' ELSE 'perlu_pembatalan' END,
-        v_tanggal, v_waktu, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu);
+    PERFORM _buka_tugas_coretax(ctx, p_nota);
   END IF;
   RETURN v_tugas;
 END $$;
@@ -1030,30 +1051,61 @@ END $$;
 
 -- catat_coretax: {nota_id, coretax_nomor, coretax_tanggal, coretax_status}, P, jalur D. Writes one kejadian_nota
 -- row jenis 'coretax' with the number, date and status typed from Coretax, on a faktur_pajak nota of the envelope
--- store. A later row supersedes an earlier one (the newest by dibuat_pada is shown, 2.3.17), so a nota may be
--- recorded again; nothing is changed or cleared. The nota row, its lines, payments, stock and cash are untouched.
--- Order: caller; payload (nota_id; coretax_nomor and coretax_status 1..40 characters after trim, the 2.3.17 row
--- rule; coretax_tanggal a calendar date, not after the business date ctx.tanggal); store lock (4.3, so a Koreksi
--- or Batalkan of the same nota sees this row, or this call sees the nota ended, never half of each); the nota of
--- this store (NOTA_TIDAK_DITEMUKAN, also for the other store's nota, before anything about it is told);
--- NOTA_BUKAN_FAKTUR {nota_id, nomor} for an eceran nota.
+-- store. A later row supersedes an earlier one (4.5), so a nota may be recorded again; nothing is changed or
+-- cleared (no read derives "the newest" yet: the nota reads return every kejadian row with its waktu). The nota
+-- row, its lines, payments, stock and cash are untouched.
+-- Order: caller; payload (nota_id; coretax_nomor; coretax_tanggal a calendar date; coretax_status; the date not
+-- after the business date ctx.tanggal); store lock (4.3, so a Koreksi or Batalkan of the same nota sees this row,
+-- or this call sees the nota ended, never half of each); the nota of this store (NOTA_TIDAK_DITEMUKAN, also for
+-- the other store's nota, before anything about it is told); NOTA_BUKAN_FAKTUR {nota_id, nomor} for an eceran
+-- nota; [rev 3.26] the date not before the nota's tanggal.
 -- An ended nota (diganti / dibatalkan) may be recorded: 2.3.17 closes a 'perlu_pembatalan' task with a 'coretax'
 -- row on the old nota itself.
 -- [Builder decision] A coretax_tanggal after ctx.tanggal is MUATAN_TIDAK_VALID {kolom: 'coretax_tanggal', sebab:
 -- 'masa_depan'}: 4.5 gives the rule ("not in the future") but no code of its own.
+-- [rev 3.26] (decision 298):
+--   * coretax_nomor holds no whitespace of any kind, anywhere (it is not trimmed): MUATAN_TIDAK_VALID {kolom:
+--     'coretax_nomor', sebab: 'spasi'}; then 1..40 characters. coretax_status is trimmed of the same whitespace
+--     at both ends, then 1..40 characters; a status that reads 'dibatalkan' in any letter case is stored as
+--     exactly 'dibatalkan'. "Whitespace" is the set below, which is exactly JS's \s (the set
+--     String.prototype.trim removes), and a length counts characters (code points) as zod's MuatanCatatCoretax
+--     does, so the device refuses the same texts (packages/kontrak/src/muatan.ts).
+--   * coretax_tanggal before the nota's tanggal is MUATAN_TIDAK_VALID {kolom: 'coretax_tanggal', sebab:
+--     'sebelum_nota'}, checked once the nota is found and is a faktur.
+--   * The Coretax task in either order: recording, with a status other than 'dibatalkan', a nota that has already
+--     ended and has no 'tugas_coretax' row yet opens the task (_buka_tugas_coretax, the kind _akhiri_nota gives).
+--     The answer's data.tugas_coretax says whether this call opened one.
 CREATE OR REPLACE FUNCTION _aksi_catat_coretax(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
+  c_ruang CONSTANT text := '[\t\n\v\f\r    -     　﻿]';
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_hari_ini date := (ctx ->> 'tanggal')::date;
   v_id uuid; v_nomor text; v_tanggal date; v_status text; v_n nota; v_k uuid := gen_random_uuid();
+  v_tugas boolean := false;
 BEGIN
   PERFORM _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
   v_id := _m_uuid(m, 'nota_id', true, 'nota_id');
-  v_nomor := _m_teks(m, 'coretax_nomor', true, 'coretax_nomor', 40);
+  IF _m_jenis(m, 'coretax_nomor') IS DISTINCT FROM 'string' THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'coretax_nomor'));
+  END IF;
+  v_nomor := m ->> 'coretax_nomor';
+  IF v_nomor ~ c_ruang THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'coretax_nomor', 'sebab', 'spasi'));
+  END IF;
+  IF char_length(v_nomor) NOT BETWEEN 1 AND 40 THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'coretax_nomor'));
+  END IF;
   v_tanggal := _m_tanggal(m, 'coretax_tanggal', true, 'coretax_tanggal');
-  v_status := _m_teks(m, 'coretax_status', true, 'coretax_status', 40);
+  IF _m_jenis(m, 'coretax_status') IS DISTINCT FROM 'string' THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'coretax_status'));
+  END IF;
+  v_status := regexp_replace(m ->> 'coretax_status', '^' || c_ruang || '+|' || c_ruang || '+$', '', 'g');
+  IF char_length(v_status) NOT BETWEEN 1 AND 40 THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'coretax_status'));
+  END IF;
+  IF lower(v_status) = 'dibatalkan' THEN v_status := 'dibatalkan'; END IF;
   IF v_tanggal > v_hari_ini THEN
     PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'coretax_tanggal', 'sebab', 'masa_depan'));
   END IF;
@@ -1063,13 +1115,23 @@ BEGIN
   IF v_n.jenis_nota <> 'faktur_pajak' THEN
     PERFORM _tolak('NOTA_BUKAN_FAKTUR', jsonb_build_object('nota_id', v_n.id, 'nomor', v_n.nomor));
   END IF;
+  IF v_tanggal < v_n.tanggal THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'coretax_tanggal', 'sebab', 'sebelum_nota'));
+  END IF;
   INSERT INTO kejadian_nota (id, toko_id, nota_id, jenis, nota_akhir, nota_pengganti_id, alasan, persetujuan_id,
       coretax_nomor, coretax_tanggal, coretax_status, tanggal, waktu, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
   VALUES (v_k, v_toko, v_n.id, 'coretax', NULL, NULL, NULL, NULL,
       v_nomor, v_tanggal, v_status, v_hari_ini, v_waktu, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu);
+  IF v_status <> 'dibatalkan'
+     AND EXISTS (SELECT 1 FROM kejadian_nota k WHERE k.nota_akhir = v_n.id)
+     AND NOT EXISTS (SELECT 1 FROM kejadian_nota k WHERE k.nota_id = v_n.id AND k.jenis = 'tugas_coretax') THEN
+    PERFORM _buka_tugas_coretax(ctx, v_n);
+    v_tugas := true;
+  END IF;
   PERFORM _audit(ctx, v_toko, 'kejadian_nota', v_n.id::text, NULL, jsonb_build_object('jenis', 'coretax',
     'kejadian_nota_id', v_k, 'nomor', v_n.nomor, 'coretax_nomor', v_nomor, 'coretax_tanggal', v_tanggal,
-    'coretax_status', v_status));
-  RETURN jsonb_build_object('data', jsonb_build_object('kejadian_nota', jsonb_build_object('id', v_k)),
+    'coretax_status', v_status, 'tugas_coretax', v_tugas));
+  RETURN jsonb_build_object('data', jsonb_build_object('kejadian_nota', jsonb_build_object('id', v_k),
+                                                       'tugas_coretax', v_tugas),
                             'peringatan', '[]'::jsonb);
 END $$;

@@ -291,9 +291,11 @@ export interface DataBatalkanNota {
   tugas_coretax: boolean;
 }
 
-/** data of catat_coretax (4.5): the kejadian_nota row jenis 'coretax' it wrote. */
+/** data of catat_coretax (4.5): the kejadian_nota row jenis 'coretax' it wrote, and ([rev 3.26] decision 298)
+ *  whether it also opened the owner's Coretax task (the nota had already ended and had no task yet). */
 export interface DataCatatCoretax {
   kejadian_nota: { id: string };
+  tugas_coretax: boolean;
 }
 
 // ---- Supplier and Pembelian (4.5, 4.6, 4.7, 4.8) ---------------------------------------------------------

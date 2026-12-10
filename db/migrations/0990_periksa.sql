@@ -161,7 +161,7 @@ DECLARE
     'buka_tautan_hitung(text,uuid,uuid,jsonb)', 'kirim_hitung(text,uuid,uuid,jsonb)', 'kirim_hitung_pc(text,uuid,uuid,jsonb)', 'tutup_hitung_opname(text,uuid,uuid,jsonb)',
     'setujui_opname(text,uuid,uuid,jsonb)', 'batalkan_opname(text,uuid,uuid,jsonb)',
     -- the Coretax record of a faktur nota (0400 part 5) and its public entry (0300)
-    '_aksi_catat_coretax(jsonb,jsonb)', 'catat_coretax(text,uuid,uuid,jsonb)'];
+    '_aksi_catat_coretax(jsonb,jsonb)', '_buka_tugas_coretax(jsonb,nota)', 'catat_coretax(text,uuid,uuid,jsonb)'];
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[
     ['permintaan_aksi', 'permintaan_aksi_a_proses',

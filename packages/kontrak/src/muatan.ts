@@ -611,11 +611,27 @@ export const MuatanBatalkanOpname = z.object({ versi: Versi, stok_opname_id: Id,
 
 // ---- the Coretax record of a faktur nota (4.5 row catat_coretax, 2.3.17) ----
 
-/** catat_coretax (P): the faktur number, date and status typed from Coretax, each number and status 1..40
- *  characters after trim. The database also refuses a date after today (MUATAN_TIDAK_VALID {kolom:
- *  'coretax_tanggal', sebab: 'masa_depan'}) and an eceran nota (NOTA_BUKAN_FAKTUR). */
+/** A length in characters (code points), as SQL char_length counts: an emoji is one, not two UTF-16 units. */
+const panjangKarakter = (s: string): number => [...s].length;
+/** [rev 3.26] (decision 298) The Coretax number: no whitespace of any kind anywhere (not trimmed), 1..40
+ *  characters. JS `\s` is the whitespace set the SQL action lists character by character. */
+const NomorCoretax = z.string().refine((s) => !/\s/.test(s) && panjangKarakter(s) >= 1 && panjangKarakter(s) <= 40);
+/** The Coretax status: 1..40 characters after `trim()`, whose set is the same JS `\s` the SQL trims. */
+const StatusCoretax = z.string().refine((s) => { const n = panjangKarakter(s.trim()); return n >= 1 && n <= 40; });
+/** A YYYY-MM-DD date that exists in the calendar (year 0001 or later), as the SQL _m_tanggal round trip. */
+const TanggalKalender = Tanggal.refine((s) => {
+  const [y, m, d] = s.split("-").map(Number) as [number, number, number];
+  const t = new Date(0);
+  t.setUTCFullYear(y, m - 1, d);
+  return y >= 1 && t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+});
+
+/** catat_coretax (P): the faktur number, date and status typed from Coretax. [rev 3.26] (decision 298) zod and the
+ *  database accept the same payload shapes (db/tests/coretax.test.ts checks both). The database alone also refuses
+ *  a date after today (MUATAN_TIDAK_VALID {kolom: 'coretax_tanggal', sebab: 'masa_depan'}) or before the nota's
+ *  date (sebab 'sebelum_nota'), and an eceran nota (NOTA_BUKAN_FAKTUR): the device does not know them. */
 export const MuatanCatatCoretax = z.object({
-  versi: Versi, nota_id: Id, coretax_nomor: TeksIsi(40), coretax_tanggal: Tanggal, coretax_status: TeksIsi(40),
+  versi: Versi, nota_id: Id, coretax_nomor: NomorCoretax, coretax_tanggal: TanggalKalender, coretax_status: StatusCoretax,
 });
 
 /** The schema of each action whose body exists; the others are added with their bodies. */
