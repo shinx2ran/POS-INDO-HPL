@@ -65,6 +65,7 @@ import type {
   Supplier,
   Tagihan,
   TagihanSupplier,
+  AnggotaToko,
 } from "./jenis.ts";
 
 export interface PenggunaAuth {
@@ -143,6 +144,8 @@ export interface Adapter {
   penyetuju(toko: string): Promise<Penyetuju[]>;
   /** NamaAnggota (class pemilik): uid and name of every member of the store, active or not, for the audit log. */
   namaAnggota(toko: string): Promise<{ uid: string; nama: string }[]>;
+  /** [rev 3.24] (decision 295) NamaAnggota with the role and the two active flags (pemilik): the members of the store, on or off. */
+  anggotaToko(toko: string): Promise<AnggotaToko[]>;
   daftarGalat(toko: string, dari: string, sampai: string): Promise<Galat[]>;
   /** LogAudit (class pemilik): audit rows of the store and of no store, newest first, filtered to these tables. */
   logAudit(toko: string, dari: string, sampai: string, tabel: string[], batas: number, lewati: number): Promise<BarisAudit[]>;

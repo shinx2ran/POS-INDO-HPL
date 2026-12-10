@@ -285,6 +285,17 @@ export interface Persetujuan {
 }
 
 /** An approver who may be asked for a PIN at this store's till (kasir_senior or pemilik). */
+/** [rev 3.24] (decision 295) A member of the store for the owner's "Anggota toko" screen (NamaAnggota). */
+export interface AnggotaToko {
+  uid: string;
+  nama: string;
+  peran: Peran;
+  /** the membership in this store is on */
+  aktif: boolean;
+  /** the user account itself is on (switched off only through the owner's tool) */
+  penggunaAktif: boolean;
+}
+
 export interface Penyetuju {
   uid: string;
   nama: string;

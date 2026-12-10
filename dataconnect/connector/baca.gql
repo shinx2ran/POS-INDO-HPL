@@ -366,7 +366,9 @@ query NamaAnggota($toko: UUID!)
     @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
   keanggotaanTokos(where: { tokoId: { eq: $toko } }, orderBy: [{ peran: ASC }], limit: 500) {
     peran
-    pengguna { uid nama }
+    pengguna { uid nama aktif }
+    # [rev 3.24] (decision 295) whether the membership is on, for the owner's "Anggota toko" screen
+    aktif
   }
 }
 

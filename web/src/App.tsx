@@ -24,6 +24,7 @@ import { HalOpname } from "./hal/Opname.tsx";
 import { HalOpnameDetail } from "./hal/OpnameDetail.tsx";
 import { HalHitungPc } from "./hal/HitungPc.tsx";
 import { HalOngkir, HalPembelian, HalPembelianDetail } from "./hal/Pembelian.tsx";
+import { Anggota } from "./hal/Anggota.tsx";
 import { Pin } from "./hal/Pin.tsx";
 import { PengaturanNota } from "./hal/PengaturanNota.tsx";
 import { PengaturanPajak } from "./hal/PengaturanPajak.tsx";
@@ -74,6 +75,7 @@ export function App() {
           <Route path="/pengaturan-toko" element={<PengaturanToko />} />
           <Route path="/pengaturan-pajak" element={<PengaturanPajak />} />
           <Route path="/pin" element={<Pin />} />
+          <Route path="/anggota" element={<Anggota />} />
           <Route path="/pengaturan-nota" element={<PengaturanNota />} />
           <Route path="/supplier" element={<HalSupplier />} />
           <Route path="/pelanggan" element={<HalPelanggan />} />

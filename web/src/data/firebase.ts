@@ -62,6 +62,7 @@ import type {
   Supplier,
   Tagihan,
   TagihanSupplier,
+  AnggotaToko,
 } from "./jenis.ts";
 
 type R = Record<string, unknown>;
@@ -510,6 +511,14 @@ export class AdapterFirebase implements Adapter {
   async namaAnggota(toko: string): Promise<{ uid: string; nama: string }[]> {
     return ambilDaftar(await this.baca("NamaAnggota", { toko }), "keanggotaanTokos")
       .map((r) => ({ uid: String((r.pengguna as R | undefined)?.uid ?? ""), nama: String((r.pengguna as R | undefined)?.nama ?? "") }))
+      .filter((x) => x.uid);
+  }
+  async anggotaToko(toko: string): Promise<AnggotaToko[]> {
+    return ambilDaftar(await this.baca("NamaAnggota", { toko }), "keanggotaanTokos")
+      .map((r) => {
+        const p = (r.pengguna ?? {}) as R;
+        return { uid: String(p.uid ?? ""), nama: String(p.nama ?? ""), peran: String(r.peran) as AnggotaToko["peran"], aktif: r.aktif === true, penggunaAktif: p.aktif === true };
+      })
       .filter((x) => x.uid);
   }
   /** [Builder decision] `PenyetujuToko($toko)` (operasional, baca.gql): the active kasir_senior and pemilik

@@ -82,3 +82,20 @@ describe("PengaturanPajakToko gives the whole row", () => {
     expect((await galat(kueri(kasir.dc, "PengaturanPajakToko", { toko: CV }))).message).toContain("PERAN_TIDAK_BOLEH");
   });
 });
+
+// [rev 3.24] (decision 295) NamaAnggota also answers whether each membership and each user is on, for "Anggota toko".
+describe("NamaAnggota with the active flags", () => {
+  it("the owner reads every member of the store with peran, aktif and the user's aktif, as the database holds them", async () => {
+    const d = await kueri<J>(pemilik.dc, "NamaAnggota", { toko: CV });
+    const db = (await k.query(
+      "SELECT k.pengguna_uid AS uid, k.peran, k.aktif, p.aktif AS pengguna_aktif, p.nama FROM keanggotaan_toko k JOIN pengguna p ON p.uid = k.pengguna_uid WHERE k.toko_id = $1", [CV])).rows;
+    const dapat = (d.keanggotaanTokos as J[]).map((r) => ({ uid: r.pengguna.uid, peran: r.peran, aktif: r.aktif, pengguna_aktif: r.pengguna.aktif, nama: r.pengguna.nama }));
+    const urut = (x: J[]) => [...x].sort((a, b) => String(a.uid).localeCompare(String(b.uid)));
+    expect(urut(dapat)).toEqual(urut(db));
+    expect(dapat.length).toBeGreaterThanOrEqual(4);
+    for (const r of dapat) { expect(typeof r.aktif).toBe("boolean"); expect(typeof r.pengguna_aktif).toBe("boolean"); }
+  });
+  it("a senior, a cashier, a consultant and a stranger are refused", async () => {
+    for (const p of [senior, kasir, konsultan, luar]) await expect(kueri<J>(p.dc, "NamaAnggota", { toko: CV })).rejects.toBeTruthy();
+  });
+});

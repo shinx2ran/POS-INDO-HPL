@@ -26,6 +26,7 @@ import {
   type TingkatHarga,
   type PengaturanTokoBaris,
   type Toko,
+  type AnggotaToko,
 } from "./jenis.ts";
 import * as lap from "./palsu-laporan.ts";
 import * as lapBeli from "./palsu-laporan-beli.ts";
@@ -51,6 +52,8 @@ interface PenggunaPalsu {
   nama: string;
   pin: string | null;
   peran: Record<string, Peran>; // toko id -> peran
+  /** memberships switched off (ubah_keanggotaan aktif false): toko id -> the role kept on the row */
+  mati?: Record<string, Peran>;
 }
 
 type NotaPalsu = NotaLengkap & { kunci: string; status: BarisRiwayat["status"]; penggantiId?: string | null; keranjangId?: string | null };
@@ -702,6 +705,41 @@ export class AdapterPalsu implements Adapter {
     if (this.anggota(toko) !== "pemilik") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
     return this.pengguna.filter((u) => u.peran[toko]).map((u) => ({ uid: u.uid, nama: u.nama }));
   }
+  async anggotaToko(toko: string): Promise<AnggotaToko[]> {
+    this.jaringan();
+    if (this.anggota(toko) !== "pemilik") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
+    const urut = ["kasir", "kasir_senior", "konsultan", "pemilik"];   // the read orders by peran ASC
+    return this.pengguna.flatMap((u): AnggotaToko[] => {
+      const hidup = u.peran[toko];
+      const mati = u.mati?.[toko];
+      return hidup ? [{ uid: u.uid, nama: u.nama, peran: hidup, aktif: true, penggunaAktif: true }]
+        : mati ? [{ uid: u.uid, nama: u.nama, peran: mati, aktif: false, penggunaAktif: true }] : [];
+    }).sort((a, b) => urut.indexOf(a.peran) - urut.indexOf(b.peran));
+  }
+  /** [rev 3.24] ubah_keanggotaan (4.5; _aksi_ubah_keanggotaan): the role and the on/off switch of a user's membership in the
+   *  envelope store. PENGGUNA_TIDAK_DIKENAL for an unknown uid; a new membership needs peran; PEMILIK_TERAKHIR when the
+   *  change would leave the store without an active pemilik. */
+  private ubahKeanggotaan(c: Ctx, m: M) {
+    if (c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { aksi: "ubah_keanggotaan", peran: c.peran });
+    const uid = m.pengguna_uid;
+    if (typeof uid !== "string" || uid === "") throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "pengguna_uid" });
+    const u = this.pengguna.find((x) => x.uid === uid);
+    if (!u) throw new Tolak("PENGGUNA_TIDAK_DIKENAL", { pengguna_uid: uid });
+    const PERAN = ["pemilik", "kasir_senior", "kasir", "konsultan"];
+    if (m.peran !== undefined && (typeof m.peran !== "string" || !PERAN.includes(m.peran))) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "peran" });
+    if (m.aktif !== undefined && typeof m.aktif !== "boolean") throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "aktif" });
+    const lamaPeran = u.peran[c.toko] ?? u.mati?.[c.toko];
+    const lamaAktif = u.peran[c.toko] !== undefined;
+    if (lamaPeran === undefined && m.peran === undefined) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "peran" });
+    const peran = (m.peran ?? lamaPeran) as Peran;
+    const aktif = (m.aktif ?? (lamaPeran === undefined ? true : lamaAktif)) as boolean;
+    if (lamaAktif && lamaPeran === "pemilik" && !(peran === "pemilik" && aktif)
+      && !this.pengguna.some((x) => x.uid !== uid && x.peran[c.toko] === "pemilik")) throw new Tolak("PEMILIK_TERAKHIR", { pengguna_uid: uid });
+    u.mati = { ...(u.mati ?? {}) };
+    if (aktif) { u.peran[c.toko] = peran; delete u.mati[c.toko]; }
+    else { delete u.peran[c.toko]; u.mati[c.toko] = peran; }
+    return { keanggotaan: { pengguna_uid: uid, toko_id: c.toko, peran, aktif } };
+  }
   async penyetuju(toko: string) {
     this.jaringan();
     this.anggota(toko);
@@ -1200,6 +1238,8 @@ export class AdapterPalsu implements Adapter {
         return { data: this.koreksiNota(c, m, per), peringatan };
       case "simpan_toko":
         return { data: this.simpanToko(c, m), peringatan };
+      case "ubah_keanggotaan":
+        return { data: this.ubahKeanggotaan(c, m), peringatan };
       case "tambah_pengaturan_pajak":
         return { data: tambahPengaturanPajak(this.beli.pajak, () => this.idBaru("7f"), c, m), peringatan };
       case "batalkan_nota": {
