@@ -40,7 +40,9 @@ it("ordinary sale: the send landed but its answer was lost, the cart is edited a
   await u.click(screen.getByRole("button", { name: "Simpan (F9)" }));
   await screen.findByText(/Hasil simpan belum diketahui/, {}, { timeout: 25_000 });
   const q = screen.getByLabelText("Qty baris 1");
-  expect(q.matches(":disabled")).toBe(false);   // ordinary mode: entry stays editable
+  expect(q.matches(":disabled")).toBe(true);   // the entry is locked while the outcome is unknown (the cart is what was sent)
+  // defence in depth: should the cart still change (the lock is lifted by hand in the DOM), the database's KUNCI_SUDAH_DIPAKAI still holds
+  q.closest("fieldset")!.removeAttribute("disabled");
   await u.clear(q); await u.type(q, "2{Enter}");
   putus = false;
   await u.click(screen.getByRole("button", { name: "Simpan (F9)" }));

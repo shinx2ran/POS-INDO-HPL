@@ -1080,7 +1080,7 @@ describe("the Kasir screen with items of both stores", () => {
       expect(await a.notaByKunci(TOKO2, kirim[0]!.kunci)).toHaveLength(1);
     }, 60_000);
 
-    it("a landed send and an edited cart (the second store's line removed): Simpan is KUNCI_SUDAH_DIPAKAI, and Periksa still shows both notas", async () => {
+    it("a landed send and an edited cart (lock lifted by hand; the second store's line removed): Simpan is KUNCI_SUDAH_DIPAKAI, and Periksa still shows both notas", async () => {
       const u = userEvent.setup();
       const a = await siap();
       const keadaan = putusKan(a, true);
@@ -1089,7 +1089,12 @@ describe("the Kasir screen with items of both stores", () => {
       await simpan(u);
       await screen.findByText(/Hasil simpan belum diketahui/, {}, { timeout: 25_000 });
       keadaan.putus = false;
-      await u.click(screen.getByRole("button", { name: "Hapus baris 2" }));
+      // the lines are locked while the outcome is unknown; defence in depth: should the cart still change (the lock is lifted by
+      // hand in the DOM), the database's KUNCI_SUDAH_DIPAKAI and Periksa (both stores) still hold
+      const hapus2 = screen.getByRole("button", { name: "Hapus baris 2" });
+      expect(hapus2.matches(":disabled")).toBe(true);
+      hapus2.closest("fieldset")!.removeAttribute("disabled");
+      await u.click(hapus2);
       await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
       await simpan(u);
       const alert = await screen.findByRole("alert");

@@ -496,13 +496,13 @@ describe("a held cart or a Koreksi arriving while Kasir still holds work", () =>
     await u.type(within(p).getByLabelText("Uang diterima"), "200000");
     await u.keyboard("{F9}");
     await within(p).findByRole("button", { name: "Periksa nota ini" });
-    await u.click(within(p).getByLabelText("Hapus baris 1"));   // no line left, the doubt is not
+    expect(within(p).getByLabelText("Hapus baris 1").matches(":disabled")).toBe(true);   // the line stays while the doubt does
     await u.click(within(p).getByRole("button", { name: "Tutup" }));
     await u.click(screen.getByRole("button", { name: "Lanjutkan" }));
     expect(await screen.findByText(PESAN_MENUNGGU)).toBeTruthy();
     tahananUtuh(a);
     await bukaPanel(u);
-    expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0);
+    expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Periksa nota ini" })).toBeTruthy();
   }, 40_000);
 

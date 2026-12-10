@@ -225,8 +225,13 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   /** counted up to read the other store's terms again (Simpan pressed or the customer picked again after a failed read) */
   const [cobaPelLain, setCobaPelLain] = useState(0);
   const [pelLain, setPelLain] = useState<{ kunci: string; status: "memuat" | "ada" | "gagal"; p: PelangganToko | null } | null>(null);
-  /** The stores of a two-store save whose outcome was unknown: Periksa reads the notas of both (the cart may have changed since). */
+  /** The stores the sends of this key whose outcome is unknown went to: Periksa reads them whatever the cart is by then (until a new cart, or until Periksa settles them as not saved). */
   const [periksaToko, setPeriksaToko] = useState<string[]>([]);
+  /** A send of this cart's key went to `toko` and its outcome is unknown (or the key was found used): Periksa reads it too. Added to what is in doubt already. */
+  const catatTokoKirim = (toko: string[]) => setPeriksaToko((p) => [...new Set([...p, ...toko])].sort());
+  /** The entry lock as of the last render, and "focus the search box when it lifts" (asked while the lock still disabled that box). */
+  const kunciIsiRef = useRef(false);
+  const mauFokusCari = useRef(false);
   /** Display only: the messages' box (a refusal, a note, "Periksa nota ini") and a count of Simpan presses, so a message is scrolled into view */
   const kotakPesan = useRef<HTMLDivElement>(null);
   const [tekanSimpan, setTekanSimpan] = useState(0);
@@ -298,6 +303,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     setPeriksa(false);
     setPeriksaToko([]);
     setBerubah(new Set());
+    if (kunciIsiRef.current) mauFokusCari.current = true;   // the search box is still disabled in this render: focused when the lock lifts
     cariRef.current?.fokus();
   };
 
@@ -487,7 +493,10 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     });
     setSibuk(false);
     if (hsl.jenis === "masuk_ulang") return setInfo("Masuk ulang");
-    if (hsl.jenis === "periksa") return setPeriksa(true);
+    if (hsl.jenis === "periksa") {
+      catatTokoKirim([anggotaCart.toko.id]);
+      return setPeriksa(true);
+    }
     const j = hsl.jawaban;
     if (j.ok && j.data) return selesai(j.data.nota_baru, j.peringatan);
     setTolak(j);
@@ -589,13 +598,16 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     const hsl = await kirim<{ nota: NotaLengkap; antrian_cetak_id: string | null }>("simpan_nota", anggotaCart.toko.id, k.kunci, m);
     setSibuk(false);
     if (hsl.jenis === "masuk_ulang") return setInfo("Masuk ulang");
-    if (hsl.jenis === "periksa") return setPeriksa(true);
+    if (hsl.jenis === "periksa") {
+      catatTokoKirim([anggotaCart.toko.id]);   // it may still land in this store: Periksa reads it, not the store of the cart as it is by then
+      return setPeriksa(true);
+    }
     const j = hsl.jawaban;
     if (j.ok && j.data) return selesai(j.data.nota, j.peringatan);
     // a definite answer ends the doubt, except "key already used": an earlier send of this key did land, so the
     // way to its nota (Periksa nota ini) must stay
     // (a payload refused on the device itself was never sent: it says nothing about the earlier send either)
-    if (j.kode === "KUNCI_SUDAH_DIPAKAI") setPeriksa(true);
+    if (j.kode === "KUNCI_SUDAH_DIPAKAI") { catatTokoKirim([anggotaCart.toko.id]); setPeriksa(true); }
     else if (!(j.rincian as { lokal?: unknown } | null)?.lokal) setPeriksa(false);
     setTolak(j);
     lepasPersetujuan(j);
@@ -770,6 +782,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
         setHargaKertas({ sidik: sidikHargaKertas(k, kertas), harga: beku });
       }
       setTerkirimKertas({ m, id: persetujuanId, sidik, hargaLama: terkirimKertas ? terkirimKertas.hargaLama : hargaKertas });
+      catatTokoKirim([anggotaCart.toko.id]);
       return setPeriksa(true);
     }
     const j = hsl.jawaban;
@@ -778,6 +791,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       // an earlier send of this key landed (other content or another caller): still in doubt, locked, Periksa finds the nota
       setTolak(j);
       if (!terkirimKertas) setTerkirimKertas({ m, id: persetujuanId, sidik, hargaLama: hargaKertas });
+      catatTokoKirim([anggotaCart.toko.id]);
       return setPeriksa(true);
     }
     setTerkirimKertas(null);   // a definite answer: the lock, its banner and the prices frozen for it go
@@ -840,6 +854,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       const n = ok?.data?.nota ?? ok?.data?.nota_baru;
       if (ok && n) return Array.isArray(n) ? selesaiDua(n, "") : selesai(n, ok.peringatan);
       setPeriksa(false);
+      setPeriksaToko([]);   // settled as not saved: the stores it was sent to are not read again unless a new send is in doubt
       if (tolak?.kode === "KUNCI_SUDAH_DIPAKAI") {
         // the key holds another save that this store's read does not show: saving again on it can only be refused.
         // The paper lock goes, so the cashier can start over (Kosongkan gives a new key) after looking in Riwayat.
@@ -943,19 +958,33 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   // [rev 3.13] while a paper nota is being sent or its outcome is unknown, its number, date and the mode itself are locked
   const kunciKertas = sibuk || periksa;
   const kunciBatal = kunciKertas || kertasTakPasti;
-  // [rev 3.13 review 4] the entry is locked from the moment a paper send starts: what is resent is what the screen shows
-  const kunciIsiKertas = kertasTakPasti || (!!kertas && sibuk);
+  // The entry is locked from the moment a send starts until its outcome is settled (sent, in doubt, or a paper send's key held):
+  // what is resent and what Periksa looks for is what the screen shows. Simpan, Periksa and the messages are outside the fieldsets.
+  const kunciIsi = kertasTakPasti || sibuk || periksa;
+  // The lock disables the field the cashier was typing in (the browser then drops the focus). When the lock lifts, the focus goes
+  // back to that field, so a refusal such as UANG_KURANG can be corrected from the keyboard.
+  // After a save (a new cart) it goes to the search box instead, as before the lock existed.
+  const fokusAkhir = useRef<HTMLElement | null>(null);
+  kunciIsiRef.current = kunciIsi;
+  useEffect(() => {
+    if (kunciIsi || !aktif) return;
+    if (mauFokusCari.current) { mauFokusCari.current = false; cariRef.current?.fokus(); return; }
+    const el = fokusAkhir.current;
+    const kini = document.activeElement;
+    if (el && el.isConnected && (kini === null || kini === document.body || kini === el)) el.focus();
+  }, [kunciIsi, aktif]);
   const hariIni = tanggalWib(new Date());
   const rinciTolak = (tolak?.rincian ?? {}) as Record<string, unknown>;
   const sidikKini = kertas ? sidikNotaKertas(k, h, kertas) : null;
 
   return (
-    <div className="grid grid-cols-1 gap-3 lg:h-[calc(100dvh-1.5rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:grid-rows-[minmax(0,1fr)]">
+    <div onFocusCapture={(e) => { fokusAkhir.current = e.target as HTMLElement; }}
+      className="grid grid-cols-1 gap-3 lg:h-[calc(100dvh-1.5rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:grid-rows-[minmax(0,1fr)]">
       <div className="flex min-h-0 flex-col gap-2">
         {memuat ? <PesanInfo>Memuat katalog…</PesanInfo> : null}
         {galatKatalog ? <PesanInfo warna="kuning">{galatKatalog}</PesanInfo> : null}
         {/* [rev 3.13 review] a paper send of unknown outcome: the entry is in doubt, nothing is added to it */}
-        <fieldset disabled={kunciIsiKertas} className="contents">
+        <fieldset disabled={kunciIsi} className="contents">
           <CariBarang ref={cariRef} uid={uid} tingkat={tingkat} tokoDicari={koreksi ? [koreksi.nota.toko_id] : tokoIds} tokoBadge={badge} onPilih={pilih} riwayat={riwayat} ubahRiwayat={setRiwayat} />
         </fieldset>
         <div><Tombol varian="kedua" className="text-xs" onClick={() => segarkan(true)}>Muat ulang katalog</Tombol></div>
@@ -995,7 +1024,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
             <div className="text-xs">Nota kertas selalu perlu persetujuan, tidak dicetak, dan tidak bisa ditahan. Setelah tersimpan, mode ini mati.</div>
           </div>
         ) : null}
-        <fieldset disabled={kunciIsiKertas} className="contents">
+        <fieldset disabled={kunciIsi} className="contents">
         {anggotaCart ? <PilihPelanggan toko={anggotaCart.toko.id} pelanggan={k.pelanggan} ubah={(p) => {
           // [rev 3.7] every cart approval names the customer it was asked for: another customer needs new ones
           lepasMuatPelanggan();
