@@ -1,7 +1,8 @@
 -- 0400_aksi_nota.sql: saving a nota (spec 5): _aksi_simpan_nota, _baca_muatan_nota (step 2),
 -- _simpan_satu_nota (steps 4-23) and _nota_json (5.4); then (part 2) held notas, Koreksi and Batalkan
 -- (4.5), which reuse _simpan_satu_nota through p_opsi (5.2); then (part 3) the paper nota, simpan_nota_kertas;
--- then (part 4) the two-store cart, simpan_keranjang.
+-- then (part 4) the two-store cart, simpan_keranjang; then (part 5) the Coretax record of a faktur nota,
+-- catat_coretax.
 -- Re-runnable: CREATE OR REPLACE FUNCTION only. No body reads the clock: every instant comes from ctx.
 --
 -- [Builder decision] Step 2 is its own function, _baca_muatan_nota(m, p_opsi): it reads every field of 5.1
@@ -1022,4 +1023,53 @@ BEGIN
   END LOOP;
   RETURN jsonb_build_object('data', jsonb_build_object('nota', v_nota, 'keranjang_id', v_keranjang, 'bagian', v_bagian),
                             'peringatan', v_peringatan);
+END $$;
+
+-- ---------------------------------------------------------------------------------------------------------
+-- The Coretax record of a faktur nota (4.5 row catat_coretax and "catat_coretax"; 2.3.17).
+
+-- catat_coretax: {nota_id, coretax_nomor, coretax_tanggal, coretax_status}, P, jalur D. Writes one kejadian_nota
+-- row jenis 'coretax' with the number, date and status typed from Coretax, on a faktur_pajak nota of the envelope
+-- store. A later row supersedes an earlier one (the newest by dibuat_pada is shown, 2.3.17), so a nota may be
+-- recorded again; nothing is changed or cleared. The nota row, its lines, payments, stock and cash are untouched.
+-- Order: caller; payload (nota_id; coretax_nomor and coretax_status 1..40 characters after trim, the 2.3.17 row
+-- rule; coretax_tanggal a calendar date, not after the business date ctx.tanggal); store lock (4.3, so a Koreksi
+-- or Batalkan of the same nota sees this row, or this call sees the nota ended, never half of each); the nota of
+-- this store (NOTA_TIDAK_DITEMUKAN, also for the other store's nota, before anything about it is told);
+-- NOTA_BUKAN_FAKTUR {nota_id, nomor} for an eceran nota.
+-- An ended nota (diganti / dibatalkan) may be recorded: 2.3.17 closes a 'perlu_pembatalan' task with a 'coretax'
+-- row on the old nota itself.
+-- [Builder decision] A coretax_tanggal after ctx.tanggal is MUATAN_TIDAK_VALID {kolom: 'coretax_tanggal', sebab:
+-- 'masa_depan'}: 4.5 gives the rule ("not in the future") but no code of its own.
+CREATE OR REPLACE FUNCTION _aksi_catat_coretax(ctx jsonb, m jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
+  v_hari_ini date := (ctx ->> 'tanggal')::date;
+  v_id uuid; v_nomor text; v_tanggal date; v_status text; v_n nota; v_k uuid := gen_random_uuid();
+BEGIN
+  PERFORM _cek_pemanggil(ctx);
+  PERFORM _m_versi(m, 1);
+  v_id := _m_uuid(m, 'nota_id', true, 'nota_id');
+  v_nomor := _m_teks(m, 'coretax_nomor', true, 'coretax_nomor', 40);
+  v_tanggal := _m_tanggal(m, 'coretax_tanggal', true, 'coretax_tanggal');
+  v_status := _m_teks(m, 'coretax_status', true, 'coretax_status', 40);
+  IF v_tanggal > v_hari_ini THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'coretax_tanggal', 'sebab', 'masa_depan'));
+  END IF;
+  PERFORM _kunci_toko(v_toko);
+  SELECT * INTO v_n FROM nota WHERE id = v_id AND toko_id = v_toko;
+  IF NOT FOUND THEN PERFORM _tolak('NOTA_TIDAK_DITEMUKAN', jsonb_build_object('nota_id', v_id)); END IF;
+  IF v_n.jenis_nota <> 'faktur_pajak' THEN
+    PERFORM _tolak('NOTA_BUKAN_FAKTUR', jsonb_build_object('nota_id', v_n.id, 'nomor', v_n.nomor));
+  END IF;
+  INSERT INTO kejadian_nota (id, toko_id, nota_id, jenis, nota_akhir, nota_pengganti_id, alasan, persetujuan_id,
+      coretax_nomor, coretax_tanggal, coretax_status, tanggal, waktu, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
+  VALUES (v_k, v_toko, v_n.id, 'coretax', NULL, NULL, NULL, NULL,
+      v_nomor, v_tanggal, v_status, v_hari_ini, v_waktu, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu);
+  PERFORM _audit(ctx, v_toko, 'kejadian_nota', v_n.id::text, NULL, jsonb_build_object('jenis', 'coretax',
+    'kejadian_nota_id', v_k, 'nomor', v_n.nomor, 'coretax_nomor', v_nomor, 'coretax_tanggal', v_tanggal,
+    'coretax_status', v_status));
+  RETURN jsonb_build_object('data', jsonb_build_object('kejadian_nota', jsonb_build_object('id', v_k)),
+                            'peringatan', '[]'::jsonb);
 END $$;

@@ -609,6 +609,15 @@ export const MuatanSetujuiOpname = z.object({
 
 export const MuatanBatalkanOpname = z.object({ versi: Versi, stok_opname_id: Id, alasan: Alasan });
 
+// ---- the Coretax record of a faktur nota (4.5 row catat_coretax, 2.3.17) ----
+
+/** catat_coretax (P): the faktur number, date and status typed from Coretax, each number and status 1..40
+ *  characters after trim. The database also refuses a date after today (MUATAN_TIDAK_VALID {kolom:
+ *  'coretax_tanggal', sebab: 'masa_depan'}) and an eceran nota (NOTA_BUKAN_FAKTUR). */
+export const MuatanCatatCoretax = z.object({
+  versi: Versi, nota_id: Id, coretax_nomor: TeksIsi(40), coretax_tanggal: Tanggal, coretax_status: TeksIsi(40),
+});
+
 /** The schema of each action whose body exists; the others are added with their bodies. */
 export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   buka_sesi_kas: MuatanBukaSesiKas,
@@ -664,6 +673,7 @@ export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   tutup_hitung_opname: MuatanTutupHitungOpname,
   setujui_opname: MuatanSetujuiOpname,
   batalkan_opname: MuatanBatalkanOpname,
+  catat_coretax: MuatanCatatCoretax,
 };
 
 /** The envelope route C receives (7.3 step 3), for the actions in `aksi`. */

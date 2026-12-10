@@ -113,6 +113,14 @@ beforeAll(async () => {
   const tahan = ok(await aksi(k, KASIR, CV, "tahan_nota", { versi: 1, nama_tahan: "Pak Log Uji", keranjang: { baris: [{ qty: "1" }] } },
     jan("09:20"))).nota_ditahan.id as string;
   ok(await aksi(k, KASIR, CV, "lanjutkan_nota_ditahan", { versi: 1, nota_ditahan_id: tahan, status: "dibuang" }, jan("09:21")));
+  // a faktur nota and its Coretax record (catat_coretax, P)
+  const plgFaktur = ok(await aksi(k, PEMILIK, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: null, kode: "PLG-LA-F",
+    nama: "PT Log Uji Faktur", jenis: "kontraktor", orang_badan: "badan", jenis_identitas: "npwp", nomor_identitas: "0123456789012345",
+    alamat: "Jl. Log Uji 2", jenis_nota_biasa: "faktur_pajak" } }, jan("09:22"))).pelanggan.id as string;
+  const faktur = ok(await simpanNota(k, KASIR, CV, { jenis_nota: "faktur_pajak", pelanggan_id: plgFaktur,
+    baris: [{ barang_id: BRG.kabel, satuan_jual_id: SJ.kabel_meter, qty: "2" }], bayar: "transfer" }, jan("09:23"))).nota as J;
+  ok(await aksi(k, PEMILIK, CV, "catat_coretax", { versi: 1, nota_id: faktur.id, coretax_nomor: "04002700000123", coretax_tanggal: JAN,
+    coretax_status: "Approved" }, jan("09:24")));
   // an approval by PIN at the till: asked by the cashier, decided by the owner (the PIN is checked by the function)
   const setujuNota = async (jenis: string, nota: string, rincian: J | null, jam: string) => {
     const m = ok(await aksi(k, KASIR, CV, "minta_persetujuan", { versi: 1, jenis_aksi: jenis, nota_id: nota, alasan: "Uji log", rincian },
@@ -294,8 +302,8 @@ describe("(a) no secret in the log", () => {
 });
 
 describe("(b) every successful action leaves a trail", () => {
-  it("the dispatcher's list is read from 0300_amplop.sql (52 actions)", () => {
-    expect(AKSI_AMPLOP.length).toBe(52);
+  it("the dispatcher's list is read from 0300_amplop.sql (53 actions)", () => {
+    expect(AKSI_AMPLOP.length).toBe(53);
     expect(AKSI_AMPLOP).toContain("simpan_nota");
   });
 

@@ -74,6 +74,7 @@ BEGIN
     WHEN 'tutup_hitung_opname'          THEN RETURN _aksi_tutup_hitung_opname(ctx, m);
     WHEN 'setujui_opname'               THEN RETURN _aksi_setujui_opname(ctx, m);
     WHEN 'batalkan_opname'              THEN RETURN _aksi_batalkan_opname(ctx, m);
+    WHEN 'catat_coretax'                THEN RETURN _aksi_catat_coretax(ctx, m);
     ELSE
       PERFORM _cek_pemanggil(ctx);
       PERFORM _tolak('AKSI_BELUM_TERSEDIA', jsonb_build_object('aksi', ctx ->> 'aksi'));
@@ -448,3 +449,5 @@ CREATE OR REPLACE FUNCTION setujui_opname(p_uid text, p_toko uuid, p_kunci uuid,
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('setujui_opname', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION batalkan_opname(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('batalkan_opname', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION catat_coretax(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('catat_coretax', p_uid, p_toko, p_kunci, p_muatan) $$;

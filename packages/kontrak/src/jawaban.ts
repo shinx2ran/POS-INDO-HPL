@@ -291,6 +291,11 @@ export interface DataBatalkanNota {
   tugas_coretax: boolean;
 }
 
+/** data of catat_coretax (4.5): the kejadian_nota row jenis 'coretax' it wrote. */
+export interface DataCatatCoretax {
+  kejadian_nota: { id: string };
+}
+
 // ---- Supplier and Pembelian (4.5, 4.6, 4.7, 4.8) ---------------------------------------------------------
 
 /** A supplier row as the actions answer it (2.3, 4.6). */

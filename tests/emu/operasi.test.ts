@@ -24,14 +24,14 @@ describe("the connector's operations", () => {
     expect(ops).toEqual(["aksi.gql:AjukanAksi", "aksi.gql:AksiLangsung", "aksi.gql:AksiLangsungDml", "aksi.gql:JawabanAksi",
       "baca.gql:AntrianCetak", "baca.gql:BiayaTerakhirBarang", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarOpname",
       "baca.gql:DaftarPelanggan", "baca.gql:DaftarPembayaranSupplier", "baca.gql:DaftarPembelian", "baca.gql:DaftarSupplier",
-      "baca.gql:HasilHitungAwal", "baca.gql:HitungPc", "baca.gql:KasPembelianTunai", "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak",
+      "baca.gql:HasilHitungAwal", "baca.gql:HitungPc", "baca.gql:KartuStok", "baca.gql:KasPembelianTunai", "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak",
       "baca.gql:LaporanKeputusanPpn", "baca.gql:LaporanOngkir", "baca.gql:LaporanOpname", "baca.gql:LaporanOpnameBaris",
       "baca.gql:LaporanOpnameNilai", "baca.gql:LaporanPembelian", "baca.gql:LaporanPembelianBaris",
-      "baca.gql:LaporanPengeluaran", "baca.gql:LaporanPengeluaranNilai", "baca.gql:LaporanPenjualan", "baca.gql:LaporanStok", "baca.gql:LaporanStokNilai", "baca.gql:LembarHitung", "baca.gql:LogAudit", "baca.gql:NamaAnggota", "baca.gql:NotaById", "baca.gql:NotaByKunci", "baca.gql:NotaByNomor",
+      "baca.gql:LaporanPengeluaran", "baca.gql:LaporanPengeluaranNilai", "baca.gql:LaporanPenjualan", "baca.gql:LaporanStok", "baca.gql:LaporanStokNilai", "baca.gql:LembarHitung", "baca.gql:LogAudit", "baca.gql:MutasiSesiKas", "baca.gql:NamaAnggota", "baca.gql:NotaById", "baca.gql:NotaByKunci", "baca.gql:NotaByNomor",
       "baca.gql:NotaDitahan", "baca.gql:PelangganById", "baca.gql:PembelianById", "baca.gql:PembelianByNomor", "baca.gql:PengaturanPajakToko", "baca.gql:PengaturanToko", "baca.gql:PenjualanHarian", "baca.gql:PenjualanMargin", "baca.gql:PenyetujuToko",
       "baca.gql:PerluKeputusanPpn",
       "baca.gql:PersetujuanMenunggu", "baca.gql:PersetujuanMenungguPemilik", "baca.gql:PiutangUmur", "baca.gql:PpnMasukan", "baca.gql:Riwayat", "baca.gql:RiwayatHariIni", "baca.gql:RiwayatStokOpname",
-      "baca.gql:SaldoSupplier", "baca.gql:SesiKasAktif", "baca.gql:SiapaSaya", "baca.gql:StokAkhirBulan", "baca.gql:StokAkhirBulanNilai",
+      "baca.gql:SaldoSupplier", "baca.gql:SesiKasAktif", "baca.gql:SesiKasTutup", "baca.gql:SiapaSaya", "baca.gql:StokAkhirBulan", "baca.gql:StokAkhirBulanNilai",
       "baca.gql:TagihanPelanggan", "baca.gql:TagihanSupplier",
       "baca.gql:TagihanSupplierSemua", "baca.gql:TautanOpname", "baca.gql:TinjauOpname",
       "server.gql:AjukanAksiServer", "server.gql:AjukanAksiTautan", "server.gql:AksiLangsungServer", "server.gql:AmbilHashPin",
@@ -54,7 +54,7 @@ const KELAS: Record<string, string[]> = {
     "LaporanOpname", "LaporanOpnameBaris"],
   pemilik: ["DaftarGalat", "LogAudit", "NamaAnggota", "PengaturanToko", "PersetujuanMenungguPemilik", "DaftarOpname", "TinjauOpname", "TautanOpname", "HasilHitungAwal", "RiwayatStokOpname",
     "LaporanStokNilai", "StokAkhirBulanNilai", "PenjualanMargin", "PerluKeputusanPpn",
-    "LaporanPengeluaranNilai", "LaporanOpnameNilai", "BiayaTerakhirBarang"],
+    "LaporanPengeluaranNilai", "LaporanOpnameNilai", "BiayaTerakhirBarang", "SesiKasTutup", "MutasiSesiKas", "KartuStok"],
   // [rev 3.1] 8.1 class pembelian (review R-F4): the owner, and the senior where pembelian_oleh_senior
   pembelian: ["DaftarSupplier", "PembelianById", "PembelianByNomor", "KasPembelianTunai", "TagihanSupplier", "SaldoSupplier",
     "PengaturanPajakToko", "DaftarPembelian", "DaftarPembayaranSupplier", "TagihanSupplierSemua", "LaporanPembelian",
@@ -93,6 +93,7 @@ describe("8.1 checks of the reads", () => {
   const KUNCI_URUT: Record<string, string[]> = {
     PiutangUmur: ["notaId", "piutangAwalId"], LaporanPengeluaran: ["mutasiUangId"], LaporanPengeluaranNilai: ["mutasiUangId"],
     LaporanOpname: ["stokOpnameId"], LaporanOpnameBaris: ["stokOpnameId", "barangId"], LaporanOpnameNilai: ["stokOpnameId", "barangId"],
+    SesiKasTutup: ["sesiKasId"], KartuStok: ["id"],
   };
   it.each(Object.entries(KUNCI_URUT))("%s orders by a unique row key (%j)", (nama, kunci) => {
     const daftar = namaField(ops.get(nama)!.selectionSet).find((f) => f.arguments?.some((a) => a.name.value === "orderBy"))!;

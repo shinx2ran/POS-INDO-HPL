@@ -63,7 +63,7 @@ describe("AjukanAksi", () => {
     expect(lain.permintaanAksis).toEqual([]);
   });
   it("an action of a later milestone answers AKSI_BELUM_TERSEDIA", async () => {
-    // the actions not built yet are all pemilik-only (Biaya screen, Coretax), so the owner asks
+    // the actions not built yet are all pemilik-only (the Biaya screen's), so the owner asks
     const s = await ajukan(pemilik, kunciBaru(), { versi: 1 }, "tandai_kategori_biaya");
     expect(s.jawaban).toMatchObject({ ok: false, kode: "AKSI_BELUM_TERSEDIA" });
   });
