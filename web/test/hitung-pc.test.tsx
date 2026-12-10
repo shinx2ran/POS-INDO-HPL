@@ -11,14 +11,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
-import { drafDariKiriman, kirimanBerlaku, type KirimanUrut, qtyDasarKeTeks, susunBarisPc } from "../src/data/hitung-pc.ts";
+import { bacaDrafLengkap, drafDariKiriman, kirimanBerlaku, type KirimanUrut, kotakBarang, kunciDraf, perluBelum, qtyDasarKeTeks, susunBarisPc, totalDasarPc } from "../src/data/hitung-pc.ts";
 import { rahasiaBaru } from "../src/data/hitung.ts";
-import type { BarangHitungPc } from "../src/data/opname.ts";
+import type { BarangHitungPc, BarisKirimanPc } from "../src/data/opname.ts";
 import type { BarangPalsu } from "../src/data/palsu-dasar.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, SEKARANG, satuanDari } from "./bantu.ts";
+
+/** An item of the PC sheet for the helper tests: base unit pcs with a selling unit named pcs unless `satuan` says otherwise. */
+const barangUji = (id: string, o: Partial<BarangHitungPc> = {}): BarangHitungPc => ({
+  id, kode: id.toUpperCase(), nama: `Barang ${id}`, kategori: null, merek: null, satuanDasar: "pcs", qtyPecahanBoleh: false, namaToqoo: [],
+  satuan: [{ id: `${id}-pcs`, satuan: "pcs", isi: "1", aktif: true }], ...o,
+});
+const isianDasar = (teks: string, catatan = "") => ({ jumlah: { "": teks }, catatan });
+const baris = (noBaris: number, barangId: string, area: string, qtyDasar: string, catatan: string | null = null, satuan: { id: string; satuan: string; isi: string; qty: string } | null = null): BarisKirimanPc => ({
+  noBaris, barangId, satuanJualId: satuan?.id ?? null, satuan: satuan?.satuan ?? null, isi: satuan?.isi ?? null, qty: satuan?.qty ?? null, area, qtyDasar, catatan,
+});
 
 const HPL = "HPL Putih Doff 0,8mm";
 const EDGING = "Edging PVC Putih 22 mm";
@@ -204,8 +214,8 @@ describe("quantities", () => {
   });
 
   it("more than 1,500 rows are blocked with a clear message (the row builder)", () => {
-    const barang: BarangHitungPc[] = Array.from({ length: 1501 }, (_, i) => ({ id: `b${i}`, kode: `K${i}`, nama: `Barang ${i}`, kategori: null, merek: null, satuanDasar: "pcs", qtyPecahanBoleh: false, namaToqoo: [] }));
-    const draf = Object.fromEntries(barang.map((b) => [b.id, { teks: "1", catatan: "" }]));
+    const barang: BarangHitungPc[] = Array.from({ length: 1501 }, (_, i) => barangUji(`b${i}`));
+    const draf = Object.fromEntries(barang.map((b) => [b.id, isianDasar("1")]));
     expect(susunBarisPc(barang, draf, "Gudang").terlaluBanyak).toBe(true);
     expect(susunBarisPc(barang.slice(0, 1500), draf, "Gudang").terlaluBanyak).toBe(false);
   });
@@ -497,10 +507,12 @@ describe("the quantity text of an earlier send", () => {
   });
 
   it("adds the rows of one item exactly, keeps the first non-empty note and only takes the area's rows", () => {
-    const r = (noBaris: number, barangId: string, area: string, qtyDasar: string, catatan: string | null) => ({ noBaris, barangId, area, qtyDasar, catatan });
-    const d = drafDariKiriman([r(1, "a", "Gudang", "1.500", null), r(2, "a", "Gudang", "2.250", "dua"), r(3, "a", "Gudang", "0.100", "tiga"), r(4, "b", "Toko", "5.000", null), r(5, "c", "Gudang", "0.000", null)], "Gudang");
-    expect(d).toEqual({ a: { teks: "3,85", catatan: "dua" }, c: { teks: "0", catatan: "" } });
-    expect(drafDariKiriman([r(1, "a", "Gudang", "1.500", null), r(2, "a", "Gudang", "2.250", null)], "Gudang").a!.teks).toBe("3,75");
+    const r = (noBaris: number, barangId: string, area: string, qtyDasar: string, catatan: string | null) => baris(noBaris, barangId, area, qtyDasar, catatan);
+    const barang = [barangUji("a"), barangUji("c")];
+    const d = drafDariKiriman([r(1, "a", "Gudang", "1.500", null), r(2, "a", "Gudang", "2.250", "dua"), r(3, "a", "Gudang", "0.100", "tiga"), r(4, "b", "Toko", "5.000", null), r(5, "c", "Gudang", "0.000", null)], "Gudang", barang);
+    expect(d.draf).toEqual({ a: isianDasar("3,85", "dua"), c: isianDasar("0") });
+    expect(d.perlu).toEqual({});
+    expect(drafDariKiriman([r(1, "a", "Gudang", "1.500", null), r(2, "a", "Gudang", "2.250", null)], "Gudang", barang).draf.a!.jumlah[""]).toBe("3,75");
   });
 });
 
@@ -844,11 +856,268 @@ describe("a prefilled item that is not in the item list", () => {
   });
 
   it("names at most 5, then 'dan lainnya'; a draft item with no count is not counted as lost", () => {
-    const barang: BarangHitungPc[] = [{ id: "b1", kode: "K1", nama: "Barang 1", kategori: null, merek: null, satuanDasar: "pcs", qtyPecahanBoleh: false, namaToqoo: [] }];
-    const draf = Object.fromEntries([["b1", { teks: "1", catatan: "" }], ...Array.from({ length: 6 }, (_, i) => [`x${i}`, { teks: "2", catatan: "" }]), ["y", { teks: "", catatan: "catatan saja" }]]);
+    const barang: BarangHitungPc[] = [barangUji("b1")];
+    const draf = Object.fromEntries([["b1", isianDasar("1")], ...Array.from({ length: 6 }, (_, i) => [`x${i}`, isianDasar("2")]), ["y", { jumlah: {}, catatan: "catatan saja" }]]);
     const h = susunBarisPc(barang, draf, "Gudang");
     expect(h.baris).toHaveLength(1);
     expect(h.hilang).toEqual(["x0", "x1", "x2", "x3", "x4", "x5"]);
+  });
+});
+
+describe("items counted in selling units (decision 292: no selling unit in the base unit)", () => {
+  const BAUT = "Baut Tertanam Kotak";   // base unit pcs; units dus (isi 10) and pak (isi 4) only
+  const nilai = (nama: string) => (screen.getByLabelText(`Jumlah ${nama}`) as HTMLInputElement).value;
+  const bukaSebagai = async (a: AdapterPalsu, email: string, id: string) => {
+    await a.masuk(email, "sandi123");
+    await siap(email, `/opname/hitung?opname=${id}`, a);
+    await screen.findByRole("region", { name: "Lembar hitung" });
+  };
+  const satuanBaut = (a: AdapterPalsu, satuan: string) => (a as unknown as { barang: BarangPalsu[] }).barang.find((b) => b.tokoId === CV && b.kode === "BTL-0030")!.satuan.find((x) => x.satuan === satuan)!;
+  const kirimBtn = () => screen.getByRole("button", { name: "Kirim hitungan area ini" }) as HTMLButtonElement;
+
+  it("a fresh count of a dus/pak item: one box per active unit, the total in base units, one payload row per filled box", async () => {
+    const { a, id } = await duniaTik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    const u = userEvent.setup();
+    expect(screen.getByText("dus (isi 10)")).toBeTruthy();
+    expect(screen.getByText("pak (isi 4)")).toBeTruthy();
+    expect(screen.queryByLabelText(`Jumlah ${BAUT}`)).toBeNull();   // no base-unit box for this item
+    await u.type(screen.getByLabelText(`Jumlah ${BAUT} dus`), "2");
+    await u.type(screen.getByLabelText(`Jumlah ${BAUT} pak`), "3");
+    expect(screen.getByText("= 32 pcs")).toBeTruthy();   // 2 x 10 + 3 x 4
+    await u.type(screen.getByLabelText(`Catatan ${BAUT}`), "rak baut");
+    await isi(u, HPL, "5");
+    expect(screen.getByTestId("ringkas-isi").textContent).toBe("2 barang diisi");
+    await u.click(kirimBtn());
+    const d = await screen.findByRole("dialog", { name: "Kirim hitungan area ini?" });
+    expect(d.textContent).toContain("Kirim 2 barang untuk area Gudang?");
+    await u.click(within(d).getByRole("button", { name: "Kirim" }));
+    await screen.findByText("Hitungan area Gudang terkirim (2 barang). Menunggu persetujuan pemilik.");
+    const dus = satuanBaut(a, "dus");
+    const pak = satuanBaut(a, "pak");
+    const baut = (await a.katalogKasir(CV, 1000, 0)).find((x) => x.kode === "BTL-0030")!.barangId;
+    const hpl = (await satuanDari(a, CV, "HPL-0001")).barangId;
+    const muatan = aksiLog(a)[0]!.muatan as { baris: Record<string, unknown>[] };
+    expect(muatan.baris).toEqual([
+      { barang_id: baut, satuan_jual_id: dus.id, qty: "2", area: "Gudang", catatan: "rak baut" },
+      { barang_id: baut, satuan_jual_id: pak.id, qty: "3", area: "Gudang" },
+      { barang_id: hpl, qty: "5", area: "Gudang" },
+    ]);
+    expect(muatan.baris[2]).not.toHaveProperty("satuan_jual_id");   // a base-unit item names no unit
+    await a.masuk(EMAIL.pemilik, "sandi123");
+    expect((await a.tinjauOpname(CV, id)).find((r) => r.kode === "BTL-0030")!.qtyHitung).toBe("32.000");
+    // the list tells the unit it was typed in
+    const r = screen.getByRole("region", { name: "Kiriman hitungan" });
+    await waitFor(() => expect(r.textContent).toContain("2 dus = 20 pcs"));
+    expect(r.textContent).toContain("3 pak = 12 pcs");
+    expect(r.textContent).toContain("5 lembar");
+    expect(r.querySelector("details summary")!.textContent).toContain("2 barang");   // three rows, two items
+  });
+
+  it("revising a phone count of 3 dus and another item keeps both: the sheet holds 3 dus, the send is accepted, the review reads 30 and 3", async () => {
+    const { a, id, tik } = await duniaTik();
+    const url = await buatPonsel(a, id, "Pak Contoh", "Gudang");
+    tik();
+    await kirimPonsel(a, url, "Gudang", [{ kode: "BTL-0030", qty: "3", satuan: "dus" }, { kode: "HPL-0001", qty: "3" }]);
+    tik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    await waitFor(() => expect(nilai(`${BAUT} dus`)).toBe("3"));
+    expect(nilai(`${BAUT} pak`)).toBe("");
+    expect(nilai(HPL)).toBe("3");
+    expect(screen.getByText("= 30 pcs")).toBeTruthy();
+    expect(kirimBtn().disabled).toBe(false);
+    const u = userEvent.setup();
+    await kirimArea(u);
+    await screen.findByText("Hitungan area Gudang terkirim (2 barang). Menunggu persetujuan pemilik.");
+    await a.masuk(EMAIL.pemilik, "sandi123");
+    const tinjau = await a.tinjauOpname(CV, id);
+    expect(tinjau.find((r) => r.kode === "BTL-0030")!.qtyHitung).toBe("30.000");
+    expect(tinjau.find((r) => r.kode === "HPL-0001")!.qtyHitung).toBe("3.000");
+  });
+
+  it("a fractional dus is refused on the device with the phone page's message, and the send waits", async () => {
+    const { a, id } = await duniaTik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    const u = userEvent.setup();
+    await u.type(screen.getByLabelText(`Jumlah ${BAUT} dus`), "2,5");
+    expect((await screen.findAllByRole("alert")).some((e) => e.textContent === PESAN_KODE.QTY_HARUS_BULAT)).toBe(true);
+    expect(kirimBtn().disabled).toBe(true);
+    await u.clear(screen.getByLabelText(`Jumlah ${BAUT} dus`));
+    await u.type(screen.getByLabelText(`Jumlah ${BAUT} pak`), "0,5");   // half a pak is 2 pcs, but the quantity itself must be whole
+    expect((await screen.findAllByRole("alert")).some((e) => e.textContent === PESAN_KODE.QTY_HARUS_BULAT)).toBe(true);
+    expect(kirimBtn().disabled).toBe(true);
+  });
+
+  it("an item with no active unit has no box, says so, and cannot be counted", async () => {
+    const { a, id } = await duniaTik();
+    satuanBaut(a, "dus").aktif = false;
+    satuanBaut(a, "pak").aktif = false;
+    await bukaSebagai(a, EMAIL.kasir, id);
+    expect(screen.getByText("Barang ini belum punya satuan aktif. Minta pemilik melengkapi satuannya.")).toBeTruthy();
+    expect(screen.queryByLabelText(`Jumlah ${BAUT} dus`)).toBeNull();
+    expect(screen.queryByLabelText(`Jumlah ${BAUT} pak`)).toBeNull();
+    expect(screen.queryByLabelText(`Catatan ${BAUT}`)).toBeNull();
+  });
+
+  it("an earlier unit that is inactive now: an exact conversion fills the active unit's box", async () => {
+    const { a, id, tik } = await duniaTik();
+    const url = await buatPonsel(a, id, "Pak Contoh", "Gudang");
+    tik();
+    await kirimPonsel(a, url, "Gudang", [{ kode: "BTL-0030", qty: "3", satuan: "dus" }, { kode: "BTL-0030", qty: "5", satuan: "pak" }]);   // 30 + 20 = 50 pcs
+    satuanBaut(a, "pak").aktif = false;   // switched off during the count: the 5 pak (20 pcs) are 2 dus
+    tik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    await waitFor(() => expect(nilai(`${BAUT} dus`)).toBe("5"));   // 3 dus as typed + 2 dus converted
+    expect(screen.queryByLabelText(`Jumlah ${BAUT} pak`)).toBeNull();
+    expect(screen.getByText("= 50 pcs")).toBeTruthy();
+    expect(screen.queryByText(/tidak bisa diisi otomatis/)).toBeNull();
+    expect(kirimBtn().disabled).toBe(false);
+  });
+
+  it("an earlier unit that is inactive now and does not divide: the item is blocked until it is typed again or ticked 'Tidak dihitung ulang'", async () => {
+    const { a, id, tik } = await duniaTik();
+    const url = await buatPonsel(a, id, "Pak Contoh", "Gudang");
+    tik();
+    await kirimPonsel(a, url, "Gudang", [{ kode: "BTL-0030", qty: "3", satuan: "pak" }, { kode: "HPL-0001", qty: "3" }]);   // 12 pcs: not a whole dus
+    satuanBaut(a, "pak").aktif = false;
+    tik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("3"));
+    expect(nilai(`${BAUT} dus`)).toBe("");
+    expect(screen.getByText("Hitungan sebelumnya 12 pcs tidak bisa diisi otomatis. Isi ulang.")).toBeTruthy();
+    expect(kirimBtn().disabled).toBe(true);
+    const u = userEvent.setup();
+    // typing a quantity settles it
+    await u.type(screen.getByLabelText(`Jumlah ${BAUT} dus`), "1");
+    expect(kirimBtn().disabled).toBe(false);
+    await u.clear(screen.getByLabelText(`Jumlah ${BAUT} dus`));
+    expect(kirimBtn().disabled).toBe(true);
+    // ticking it leaves the item out of the send
+    await u.click(screen.getByRole("checkbox", { name: `Tidak dihitung ulang ${BAUT}` }));
+    expect(kirimBtn().disabled).toBe(false);
+    // the tick is kept with the draft
+    const kunci = Object.keys(localStorage).filter((k) => k.startsWith("pos:hitungpc:"));
+    expect(kunci).toHaveLength(1);
+    await kirimArea(u);
+    await screen.findByText("Hitungan area Gudang terkirim (1 barang). Menunggu persetujuan pemilik.");
+    expect((aksiLog(a)[0]!.muatan as { baris: { barang_id: string }[] }).baris).toHaveLength(1);
+  });
+
+  it("the tick survives opening the page again", async () => {
+    const { a, id, tik } = await duniaTik();
+    const url = await buatPonsel(a, id, "Pak Contoh", "Gudang");
+    tik();
+    await kirimPonsel(a, url, "Gudang", [{ kode: "BTL-0030", qty: "3", satuan: "pak" }]);
+    satuanBaut(a, "pak").aktif = false;
+    tik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole("checkbox", { name: `Tidak dihitung ulang ${BAUT}` }));
+    cleanup();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    expect((await screen.findByRole("checkbox", { name: `Tidak dihitung ulang ${BAUT}` }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("the fake answers the database's refusals for a row that names a unit", async () => {
+    const { a, id } = await duniaTik();
+    await a.masuk(EMAIL.kasir, "sandi123");
+    const baut = (await a.katalogKasir(CV, 1000, 0)).find((x) => x.kode === "BTL-0030")!.barangId;
+    const hpl = await satuanDari(a, CV, "HPL-0001");
+    const kirim = (b: Record<string, unknown>) => a.aksiSekali("kirim_hitung_pc", CV, crypto.randomUUID(), { versi: 1, stok_opname_id: id, baris: [b] });
+    const dus = satuanBaut(a, "dus").id;
+    expect(await kirim({ barang_id: baut, qty: "2", area: "Gudang" })).toMatchObject({ ok: false, kode: "SATUAN_TIDAK_VALID" });   // no unit named pcs
+    expect(await kirim({ barang_id: baut, satuan_jual_id: hpl.satuanJualId, qty: "2", area: "Gudang" })).toMatchObject({ ok: false, kode: "SATUAN_TIDAK_VALID" });   // a unit of another item
+    expect(await kirim({ barang_id: baut, satuan_jual_id: "bukan-uuid", qty: "2", area: "Gudang" })).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "baris[1].satuan_jual_id" } });
+    expect(await kirim({ barang_id: baut, satuan_jual_id: dus, qty: "2,5", area: "Gudang" })).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "baris[1].qty" } });
+    expect(await kirim({ barang_id: baut, satuan_jual_id: dus, qty: "2.5", area: "Gudang" })).toMatchObject({ ok: false, kode: "QTY_HARUS_BULAT" });
+    expect(await kirim({ barang_id: baut, satuan_jual_id: dus, qty: "2", area: "Gudang" })).toMatchObject({ ok: true });
+    satuanBaut(a, "dus").aktif = false;   // an inactive unit of the item is still accepted
+    expect(await kirim({ barang_id: baut, satuan_jual_id: dus, qty: "1", area: "Gudang" })).toMatchObject({ ok: true });
+    // a base-unit item may name its own unit, or none
+    expect(await kirim({ barang_id: hpl.barangId, satuan_jual_id: hpl.satuanJualId, qty: "4", area: "Gudang" })).toMatchObject({ ok: true });
+  });
+});
+
+describe("the helpers of the unit boxes", () => {
+  const dus = { id: "u-dus", satuan: "dus", isi: "10", aktif: true };
+  const pak = { id: "u-pak", satuan: "pak", isi: "4", aktif: true };
+  const lusin = { id: "u-lusin", satuan: "lusin", isi: "12", aktif: false };
+  const satuanItem = (o: Partial<BarangHitungPc> = {}) => barangUji("x", { satuan: [dus, pak, lusin], ...o });
+
+  it("kotakBarang: a base-unit selling unit gives one base box; otherwise one box per active unit, labelled with isi; none active gives none", () => {
+    expect(kotakBarang(barangUji("a")).kotak).toEqual([{ kunci: "", label: "pcs", satuan: "pcs", isi: "1" }]);
+    expect(kotakBarang(barangUji("a", { satuan: [{ id: "s", satuan: "pcs", isi: "1", aktif: false }] })).dasar).toBe(true);   // inactive is still the unit the database looks for
+    const k = kotakBarang(satuanItem());
+    expect(k.dasar).toBe(false);
+    expect(k.kotak.map((x) => [x.kunci, x.label])).toEqual([["u-dus", "dus (isi 10)"], ["u-pak", "pak (isi 4)"]]);
+    expect(kotakBarang(satuanItem({ satuan: [{ ...dus, aktif: false }] })).kotak).toEqual([]);
+  });
+
+  it("susunBarisPc: one row per filled unit box with its id, the note on the first, a bad box blocks the item", () => {
+    const b = satuanItem();
+    const h = susunBarisPc([b], { x: { jumlah: { "u-dus": "2", "u-pak": "3" }, catatan: " rak " } }, "Gudang");
+    expect(h.baris).toEqual([{ barang_id: "x", satuan_jual_id: "u-dus", qty: "2", area: "Gudang", catatan: "rak" }, { barang_id: "x", satuan_jual_id: "u-pak", qty: "3", area: "Gudang" }]);
+    expect(susunBarisPc([b], { x: { jumlah: { "u-dus": "2", "u-pak": "1,5" }, catatan: "" } }, "Gudang")).toMatchObject({ baris: [], salah: ["x"] });
+    expect(susunBarisPc([b], { x: { jumlah: { "u-dus": "" }, catatan: "catatan saja" } }, "Gudang").baris).toEqual([]);
+    expect(totalDasarPc(b, { jumlah: { "u-dus": "2", "u-pak": "3" }, catatan: "" })).toBe("32");
+    expect(totalDasarPc(b, { jumlah: {}, catatan: "" })).toBeNull();
+    expect(totalDasarPc(b, { jumlah: { "u-pak": "1,5" }, catatan: "" })).toBeNull();
+  });
+
+  it("drafDariKiriman: rows in an active unit fill that unit's box with the typed quantity, added exactly", () => {
+    const b = satuanItem();
+    const d = drafDariKiriman([
+      baris(1, "x", "Gudang", "30.000", "dus", { id: "u-dus", satuan: "dus", isi: "10.000", qty: "3.000" }),
+      baris(2, "x", "Gudang", "20.000", null, { id: "u-dus", satuan: "dus", isi: "10.000", qty: "2.000" }),
+      baris(3, "x", "Gudang", "12.000", null, { id: "u-pak", satuan: "pak", isi: "4.000", qty: "3.000" }),
+      baris(4, "x", "Toko", "99.000", null, { id: "u-pak", satuan: "pak", isi: "4.000", qty: "99.000" }),
+    ], "Gudang", [b]);
+    expect(d.draf).toEqual({ x: { jumlah: { "u-dus": "5", "u-pak": "3" }, catatan: "dus" } });
+    expect(d.perlu).toEqual({});
+  });
+
+  it("drafDariKiriman: a unit that is inactive or gone is converted into the smallest-isi active unit only when it divides exactly and passes its rule", () => {
+    const b = satuanItem();   // dus isi 10, pak isi 4 active; lusin isi 12 inactive
+    const lama = (qtyDasar: string, qty: string, isi = "12.000", id = "u-lusin", satuan = "lusin") => baris(1, "x", "Gudang", qtyDasar, null, { id, satuan, isi, qty });
+    // 24 pcs = 6 pak (smallest isi 4)
+    expect(drafDariKiriman([lama("24.000", "2.000")], "Gudang", [b])).toEqual({ draf: { x: { jumlah: { "u-pak": "6" }, catatan: "" } }, perlu: {} });
+    // added to what is typed in that unit already
+    expect(drafDariKiriman([lama("24.000", "2.000"), baris(2, "x", "Gudang", "8.000", null, { id: "u-pak", satuan: "pak", isi: "4.000", qty: "2.000" })], "Gudang", [b]).draf.x!.jumlah).toEqual({ "u-pak": "8" });
+    // 6 pcs is 1,5 pak: the item takes no fractions
+    expect(drafDariKiriman([lama("6.000", "0.500")], "Gudang", [b])).toEqual({ draf: {}, perlu: { x: { dasar: "6", lewati: false } } });
+    // a unit that is gone from the list altogether
+    expect(drafDariKiriman([lama("40.000", "1.000", "40.000", "u-hilang", "palet")], "Gudang", [b]).draf.x!.jumlah).toEqual({ "u-pak": "10" });
+    // 1 pcs of an item that takes fractions into pak (isi 4) is 0,25 pak: more than one decimal
+    expect(drafDariKiriman([lama("1.000", "1.000", "1.000", "u-hilang", "biji")], "Gudang", [satuanItem({ qtyPecahanBoleh: true })]).perlu).toEqual({ x: { dasar: "1", lewati: false } });
+    // no active unit left: nothing can be filled
+    expect(drafDariKiriman([lama("24.000", "2.000")], "Gudang", [satuanItem({ satuan: [lusin] })]).perlu).toEqual({ x: { dasar: "24", lewati: false } });
+    // a row of 0 in a unit that is gone still counts as seen: the box holds 0
+    expect(drafDariKiriman([lama("0.000", "0.000")], "Gudang", [b]).draf.x!.jumlah).toEqual({ "u-pak": "0" });
+  });
+
+  it("drafDariKiriman: a base-unit item sums the base quantity whatever unit it was typed in", () => {
+    const d = drafDariKiriman([baris(1, "a", "Gudang", "200.000", null, { id: "u-roll", satuan: "roll", isi: "100.000", qty: "2.000" }), baris(2, "a", "Gudang", "5.000")], "Gudang", [barangUji("a")]);
+    expect(d.draf).toEqual({ a: isianDasar("205") });
+  });
+
+  it("perluBelum: an item to type again is open until it has a quantity or is ticked", () => {
+    const b = satuanItem();
+    const perlu = { x: { dasar: "12", lewati: false } };
+    expect(perluBelum([b], {}, perlu)).toEqual(["x"]);
+    expect(perluBelum([b], { x: { jumlah: { "u-dus": "1" }, catatan: "" } }, perlu)).toEqual([]);
+    expect(perluBelum([b], { x: { jumlah: {}, catatan: "nota" } }, perlu)).toEqual(["x"]);
+    expect(perluBelum([b], {}, { x: { dasar: "12", lewati: true } })).toEqual([]);
+    expect(perluBelum([], {}, perlu)).toEqual([]);   // an item the list no longer has is the 'hilang' notice's business
+  });
+
+  it("an old stored draft (one teks per item) reads as the base-unit box; the new format reads back as written", () => {
+    const k = kunciDraf("u", "t", "o", "Gudang");
+    localStorage.setItem(k, JSON.stringify({ versi: 1, isian: { a: { teks: "3", catatan: "x" }, b: { teks: "", catatan: "" } } }));
+    expect(bacaDrafLengkap(k)).toEqual({ draf: { a: isianDasar("3", "x") }, awal: null, perlu: {}, ada: true });
+    localStorage.setItem(k, JSON.stringify({ versi: 1, isian: { x: { jumlah: { "u-dus": "2", "u-pak": "" }, catatan: "" } }, awal: "abc", perlu: { y: { dasar: "12", lewati: true } } }));
+    expect(bacaDrafLengkap(k)).toEqual({ draf: { x: { jumlah: { "u-dus": "2" }, catatan: "" } }, awal: "abc", perlu: { y: { dasar: "12", lewati: true } }, ada: true });
+    localStorage.removeItem(k);
+    expect(bacaDrafLengkap(k).ada).toBe(false);
   });
 });
 

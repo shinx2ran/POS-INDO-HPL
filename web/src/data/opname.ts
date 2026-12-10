@@ -124,6 +124,14 @@ export interface TautanOpnameBaris {
 
 // ---- counting on the PC (4.9 kirim_hitung_pc, decision 291; the read HitungPc) ----
 
+/** A selling unit of an item as the PC count sheet knows it (never a price): `isi` is the database's number as text (base units per unit). */
+export interface SatuanHitungPc {
+  id: string;
+  satuan: string;
+  isi: string;
+  aktif: boolean;
+}
+
 /** One item of the PC count sheet: what the phone list gives, never a stock, price or cost. */
 export interface BarangHitungPc {
   id: string;
@@ -135,12 +143,21 @@ export interface BarangHitungPc {
   qtyPecahanBoleh: boolean;
   /** the item's old Toqoo names (search only) */
   namaToqoo: string[];
+  /** [rev 3.22] (decision 292) its selling units in the database's order, inactive ones included */
+  satuan: SatuanHitungPc[];
 }
 
-/** One row of a PC call, in base units (`qtyDasar` is the database's text, up to 3 decimals). */
+/**
+ * One row of a send. `qtyDasar` is the database's text in base units (up to 3 decimals); [rev 3.22] `satuanJualId`, `satuan`, `isi` and `qty`
+ * are the unit the row was typed in (null when the read did not give them).
+ */
 export interface BarisKirimanPc {
   noBaris: number;
   barangId: string;
+  satuanJualId: string | null;
+  satuan: string | null;
+  isi: string | null;
+  qty: string | null;
   area: string;
   qtyDasar: string;
   catatan: string | null;
@@ -312,13 +329,17 @@ export const petaOpname = {
     id: u(r.id), kode: String(r.kode ?? ""), nama: String(r.nama ?? ""), kategori: s(r.kategori), merek: s(r.merek), satuanDasar: String(r.satuanDasar ?? ""),
     qtyPecahanBoleh: r.qtyPecahanBoleh === true,
     namaToqoo: (Array.isArray(r.barangToqoos_on_barang) ? (r.barangToqoos_on_barang as R[]) : []).map((x) => String(x.namaToqoo ?? "")).filter(Boolean),
+    satuan: (Array.isArray(r.satuanJuals_on_barang) ? (r.satuanJuals_on_barang as R[]) : []).map((x) => ({
+      id: u(x.id), satuan: String(x.satuan ?? ""), isi: String(x.isi ?? "1"), aktif: x.aktif === true,
+    })),
   }),
   /** HitungPc `pcs` (`diketikDiPc` true) and `ponsels` (false): the same fields. */
   kirimanPc: (r: R, diketikDiPc: boolean): KirimanPc => ({
     id: u(r.id), stokOpnameId: u(r.stokOpnameId), area: daftarTeks(r.area), namaPenghitung: String(r.namaPenghitung ?? ""), hitungUlang: r.hitungUlang === true,
     diketikDiPc, dipakaiPada: s(r.dipakaiPada), ditarikPada: s(r.ditarikPada),
     baris: (Array.isArray(r.barisHitungs_on_tautanHitung) ? (r.barisHitungs_on_tautanHitung as R[]) : []).map((x) => ({
-      noBaris: n(x.noBaris), barangId: u(x.barangId), area: String(x.area ?? ""), qtyDasar: String(x.qtyDasar ?? "0"), catatan: s(x.catatan),
+      noBaris: n(x.noBaris), barangId: u(x.barangId), satuanJualId: x.satuanJualId === null || x.satuanJualId === undefined ? null : u(x.satuanJualId),
+      satuan: s(x.satuan), isi: s(x.isi), qty: s(x.qty), area: String(x.area ?? ""), qtyDasar: String(x.qtyDasar ?? "0"), catatan: s(x.catatan),
     })),
   }),
 };

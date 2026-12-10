@@ -10,7 +10,10 @@
 import { bacaQty, type Jawaban, PESAN_KODE } from "@pos/kontrak";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
-import { BATAS_CATATAN_PC, type DrafPc, bacaDrafLengkap, cocokBarangPc, drafDariKiriman, hapusDraf, kirimanBerlaku, kunciDraf, susunBarisPc, tulisDraf, type BarisPc } from "../data/hitung-pc.ts";
+import {
+  BATAS_CATATAN_PC, type DrafPc, type IsianPc, type PerluPc, bacaDrafLengkap, bacaKotak, cocokBarangPc, drafDariKiriman, hapusDraf, jumlahBarangPc, kirimanBerlaku, kotakBarang, kunciDraf,
+  perluBelum, susunBarisPc, totalDasarPc, tulisDraf, type BarisPc,
+} from "../data/hitung-pc.ts";
 import { pesanTerlaluBanyak } from "../data/hitung.ts";
 import { type BarangHitungPc, type DataHitungPc, type KirimanPc, type OpnameRingkas } from "../data/opname.ts";
 import { qtyTampil, waktuTampil } from "../data/waktu.ts";
@@ -30,7 +33,7 @@ const teksQtySalah = (q: { kode: string; pesan?: string }): string =>
 interface Tampil { opname: string; area: string; jumlah: number }
 interface Rencana { opname: string; area: string; baris: BarisPc[]; kiriman: KirimanPc | null }
 /** What the sheet hands over at "Kirim hitungan area ini": the rows, the whole draft, and the count the sheet was started against. */
-interface Ajuan { baris: BarisPc[]; draf: DrafPc; awalId: string | null }
+interface Ajuan { baris: BarisPc[]; draf: DrafPc; perlu: PerluPc; awalId: string | null }
 /** The area was counted by someone else since the sheet was opened: the reload that showed it, and what the user was about to send. */
 interface Bentrok { opname: string; area: string; ajuan: Ajuan; kiriman: KirimanPc; segar: DataHitungPc }
 
@@ -145,7 +148,7 @@ function HitungPc({ toko }: { toko: string }) {
   };
   const tetapKirim = (b: Bentrok) => {
     // the typing is kept with the count it now knows, so that backing out of the confirmation does not ask again
-    tulisDraf(kunciDraf(uid, toko, b.opname, b.area), b.ajuan.draf, b.kiriman.id);
+    tulisDraf(kunciDraf(uid, toko, b.opname, b.area), b.ajuan.draf, b.kiriman.id, b.ajuan.perlu);
     setBentrok(null);
     setData(b.segar);
     setRencana({ opname: b.opname, area: b.area, baris: b.ajuan.baris, kiriman: b.kiriman });
@@ -156,7 +159,7 @@ function HitungPc({ toko }: { toko: string }) {
     setTolak(null);
     setInfo(null);
     setBerhasil(null);
-    const t: Tampil = { opname: r.opname, area: r.area, jumlah: r.baris.length };
+    const t: Tampil = { opname: r.opname, area: r.area, jumlah: jumlahBarangPc(r.baris) };
     urus(await niat.tulis(nama(r.opname, r.area), "kirim_hitung_pc", { versi: 1, stok_opname_id: r.opname, baris: r.baris }, t), t);
   };
   const ulang = async (a: string) => {
@@ -250,7 +253,7 @@ function HitungPc({ toko }: { toko: string }) {
 
       {rencana ? (
         <Konfirmasi judul="Kirim hitungan area ini?" ya="Kirim" onYa={() => void kirim(rencana)} onBatal={() => setRencana(null)} nonaktif={niat.sibuk}>
-          <p>Kirim {rencana.baris.length} barang untuk area {rencana.area}? Setelah dikirim, hitungan area ini menunggu persetujuan pemilik.</p>
+          <p>Kirim {jumlahBarangPc(rencana.baris)} barang untuk area {rencana.area}? Setelah dikirim, hitungan area ini menunggu persetujuan pemilik.</p>
           {rencana.kiriman ? (
             <p className="font-semibold text-amber-800">Area ini sudah dihitung oleh {rencana.kiriman.namaPenghitung} ({waktuTampil(rencana.kiriman.dipakaiPada)}). Kiriman baru menggantikan hitungan itu untuk area ini.</p>
           ) : null}
@@ -270,31 +273,52 @@ function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: 
   // `awalId` is the count this sheet was started against (kept with the stored draft; null for a sheet that started empty or an old draft)
   const [mulai] = useState(() => {
     const simpan = bacaDrafLengkap(kunci);
-    if (Object.keys(simpan.draf).length > 0) return { draf: simpan.draf, diambil: false, awalId: simpan.awal };
-    if (!awal) return { draf: {}, diambil: false, awalId: null };
-    const dari = drafDariKiriman(awal.baris, area);
-    return { draf: dari, diambil: Object.keys(dari).length > 0, awalId: awal.id };
+    if (simpan.ada) return { draf: simpan.draf, perlu: simpan.perlu, diambil: false, awalId: simpan.awal };
+    if (!awal) return { draf: {} as DrafPc, perlu: {} as PerluPc, diambil: false, awalId: null };
+    const dari = drafDariKiriman(awal.baris, area, barang);
+    return { draf: dari.draf, perlu: dari.perlu, diambil: Object.keys(dari.draf).length > 0 || Object.keys(dari.perlu).length > 0, awalId: awal.id };
   });
   const [mengerti, setMengerti] = useState(false);
   const [draf, setDraf] = useState<DrafPc>(mulai.draf);
+  const [perlu, setPerlu] = useState<PerluPc>(mulai.perlu);
   const drafRef = useRef(draf);
+  const perluRef = useRef(perlu);
   const [cari, setCari] = useState("");
   const [hanyaIsi, setHanyaIsi] = useState(false);
   const [tampil, setTampil] = useState(BATAS_TAMPIL);
 
-  const ubah = useCallback((id: string, bidang: "teks" | "catatan", nilai: string) => {
-    const lama = drafRef.current[id] ?? { teks: "", catatan: "" };
-    const baru = { ...drafRef.current };
-    const x = { ...lama, [bidang]: nilai };
-    if (x.teks === "" && x.catatan === "") delete baru[id]; else baru[id] = x;
-    drafRef.current = baru;
-    tulisDraf(kunci, baru, mulai.awalId);
-    setDraf(baru);
+  const simpan = useCallback((d: DrafPc, p: PerluPc) => {
+    drafRef.current = d;
+    perluRef.current = p;
+    tulisDraf(kunci, d, mulai.awalId, p);
+    setDraf(d);
+    setPerlu(p);
   }, [kunci, mulai.awalId]);
+  const taruh = (d: DrafPc, id: string, x: IsianPc): DrafPc => {
+    const baru = { ...d };
+    if (Object.keys(x.jumlah).length === 0 && x.catatan === "") delete baru[id]; else baru[id] = x;
+    return baru;
+  };
+  /** one box of an item: `kotak` is "" for the base unit, else the selling unit's id */
+  const ubahJumlah = useCallback((id: string, kotak: string, nilai: string) => {
+    const lama = drafRef.current[id] ?? { jumlah: {}, catatan: "" };
+    const jumlah = { ...lama.jumlah };
+    if (nilai === "") delete jumlah[kotak]; else jumlah[kotak] = nilai;
+    simpan(taruh(drafRef.current, id, { jumlah, catatan: lama.catatan }), perluRef.current);
+  }, [simpan]);
+  const ubahCatatan = useCallback((id: string, nilai: string) => {
+    const lama = drafRef.current[id] ?? { jumlah: {}, catatan: "" };
+    simpan(taruh(drafRef.current, id, { jumlah: lama.jumlah, catatan: nilai }), perluRef.current);
+  }, [simpan]);
+  const ubahLewati = useCallback((id: string, nilai: boolean) => {
+    const lama = perluRef.current[id];
+    if (lama) simpan(drafRef.current, { ...perluRef.current, [id]: { ...lama, lewati: nilai } });
+  }, [simpan]);
 
   const { baris, salah, terlaluBanyak, hilang } = useMemo(() => susunBarisPc(barang, draf, area), [barang, draf, area]);
+  const belum = useMemo(() => perluBelum(barang, draf, perlu), [barang, draf, perlu]);
   const cocok = useMemo(() => barang.filter((b) => {
-    if (hanyaIsi && !(draf[b.id]?.teks.trim())) return false;
+    if (hanyaIsi && !Object.values(draf[b.id]?.jumlah ?? {}).some((t) => t.trim())) return false;
     return cocokBarangPc(b, cari);
   }), [barang, draf, cari, hanyaIsi]);
   const adaDraf = Object.keys(draf).length > 0;
@@ -312,14 +336,14 @@ function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: 
         <input type="search" aria-label="Cari barang" placeholder="Cari kode, nama, merek, kategori atau nama lama" autoComplete="off" value={cari}
           onChange={(e) => { setCari(e.target.value); setTampil(BATAS_TAMPIL); }} className="rounded border border-slate-300 px-3 py-2" />
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-          <span data-testid="ringkas-isi">{baris.length} barang diisi</span>
+          <span data-testid="ringkas-isi">{jumlahBarangPc(baris)} barang diisi</span>
           <button type="button" aria-pressed={hanyaIsi} onClick={() => { setHanyaIsi((v) => !v); setTampil(BATAS_TAMPIL); }}
             className={`rounded border px-3 py-1 font-semibold ${hanyaIsi ? "border-blue-800 bg-blue-100" : "border-slate-300 bg-white"}`}>Sudah diisi</button>
         </div>
-        <p className="text-xs text-slate-600">Barang yang jumlahnya dikosongkan tidak ikut dikirim. Tulis 0 bila barang sudah dilihat dan ternyata tidak ada. Satuan: satuan dasar barang.</p>
+        <p className="text-xs text-slate-600">Barang yang jumlahnya dikosongkan tidak ikut dikirim. Tulis 0 bila barang sudah dilihat dan ternyata tidak ada. Satuan: satuan dasar barang, atau satuan jualnya bila tertulis di kotak.</p>
         {mulai.diambil && awal ? <p className="text-xs text-blue-800">Isian diambil dari hitungan terakhir area ini (oleh {awal.namaPenghitung}, {waktuTampil(awal.dipakaiPada)}). Ubah yang perlu, lalu kirim lagi.</p> : null}
         <ul aria-label="Daftar barang" className="flex flex-col divide-y divide-slate-200">
-          {cocok.slice(0, tampil).map((b) => <BarisBarang key={b.id} b={b} isian={draf[b.id]} ubah={ubah} ke={ke} />)}
+          {cocok.slice(0, tampil).map((b) => <BarisBarang key={b.id} b={b} isian={draf[b.id]} perlu={perlu[b.id]} ubahJumlah={ubahJumlah} ubahCatatan={ubahCatatan} ubahLewati={ubahLewati} ke={ke} />)}
         </ul>
         {cocok.length === 0 ? <p className="text-slate-600">Tidak ada barang yang cocok.</p> : null}
         {cocok.length > tampil ? <Tombol varian="kedua" onClick={() => setTampil((n) => n + BATAS_TAMPIL)}>Tampilkan lebih banyak</Tombol> : null}
@@ -335,18 +359,22 @@ function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: 
         </div>
       ) : null}
       <div className="flex flex-wrap items-center gap-3">
-        <Tombol disabled={terkunci || baris.length === 0 || salah.length > 0 || terlaluBanyak || (hilang.length > 0 && !mengerti)} onClick={() => onKirim({ baris, draf, awalId: mulai.awalId })}>Kirim hitungan area ini</Tombol>
+        <Tombol disabled={terkunci || baris.length === 0 || salah.length > 0 || terlaluBanyak || belum.length > 0 || (hilang.length > 0 && !mengerti)} onClick={() => onKirim({ baris, draf, perlu, awalId: mulai.awalId })}>Kirim hitungan area ini</Tombol>
         {adaDraf ? <span className="text-xs text-slate-500">Draf tersimpan di perangkat ini</span> : null}
       </div>
     </section>
   );
 }
 
-const BarisBarang = memo(function BarisBarang({ b, isian, ubah, ke }: {
-  b: BarangHitungPc; isian: { teks: string; catatan: string } | undefined; ubah: (id: string, bidang: "teks" | "catatan", nilai: string) => void;
+const BarisBarang = memo(function BarisBarang({ b, isian, perlu, ubahJumlah, ubahCatatan, ubahLewati, ke }: {
+  b: BarangHitungPc; isian: IsianPc | undefined; perlu: { dasar: string; lewati: boolean } | undefined;
+  ubahJumlah: (id: string, kotak: string, nilai: string) => void; ubahCatatan: (id: string, nilai: string) => void; ubahLewati: (id: string, nilai: boolean) => void;
   ke: (e: React.KeyboardEvent<HTMLInputElement>) => void;
 }) {
-  const hasil = isian ? bacaQty(isian.teks, b.qtyPecahanBoleh, 1) : null;
+  const { dasar, kotak } = kotakBarang(b);
+  const hasil = kotak.map((k) => ({ k, h: bacaKotak(b, k, isian?.jumlah[k.kunci] ?? "") }));
+  const pertamaSalah = hasil.find((x) => x.h.jenis === "salah")?.h;
+  const total = dasar ? null : totalDasarPc(b, isian);
   return (
     <li className="flex flex-col gap-1 py-2">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -355,16 +383,31 @@ const BarisBarang = memo(function BarisBarang({ b, isian, ubah, ke }: {
           <span className="ml-2 text-xs text-slate-600">{b.kode}{b.merek ? ` · ${b.merek}` : ""}{b.qtyPecahanBoleh ? " · boleh pecahan" : ""}</span>
           {b.namaToqoo.length ? <div className="text-xs text-slate-500">Nama lama: {b.namaToqoo.join(", ")}</div> : null}
         </div>
-        <div className="flex items-center gap-2">
-          <input data-qty aria-label={`Jumlah ${b.nama}`} inputMode="decimal" autoComplete="off" placeholder="Jumlah" value={isian?.teks ?? ""}
-            onChange={(e) => ubah(b.id, "teks", e.target.value)} onKeyDown={ke} aria-invalid={hasil?.jenis === "salah"}
-            className={`w-28 rounded border px-2 py-1 text-right ${hasil?.jenis === "salah" ? "border-red-600" : "border-slate-400"}`} />
-          <span className="w-12 text-sm font-semibold">{b.satuanDasar}</span>
+        <div className="flex flex-col items-end gap-1">
+          {hasil.map(({ k, h }) => (
+            <div key={k.kunci} className="flex items-center gap-2">
+              <input data-qty aria-label={dasar ? `Jumlah ${b.nama}` : `Jumlah ${b.nama} ${k.satuan}`} inputMode="decimal" autoComplete="off" placeholder="Jumlah" value={isian?.jumlah[k.kunci] ?? ""}
+                onChange={(e) => ubahJumlah(b.id, k.kunci, e.target.value)} onKeyDown={ke} aria-invalid={h.jenis === "salah"}
+                className={`w-28 rounded border px-2 py-1 text-right ${h.jenis === "salah" ? "border-red-600" : "border-slate-400"}`} />
+              <span className={`${dasar ? "w-12" : "w-28"} text-sm font-semibold`}>{k.label}</span>
+            </div>
+          ))}
+          {total !== null ? <span data-testid={`total-dasar-${b.kode}`} className="text-sm text-slate-700">= {total} {b.satuanDasar}</span> : null}
         </div>
       </div>
-      <input aria-label={`Catatan ${b.nama}`} placeholder="Catatan (boleh kosong)" maxLength={BATAS_CATATAN_PC} value={isian?.catatan ?? ""}
-        onChange={(e) => ubah(b.id, "catatan", e.target.value)} className="rounded border border-slate-200 px-2 py-0.5 text-sm" />
-      {hasil?.jenis === "salah" ? <p role="alert" className="text-sm font-semibold text-red-700">{teksQtySalah(hasil)}</p> : null}
+      {kotak.length === 0 ? <p className="text-sm font-semibold text-amber-800">Barang ini belum punya satuan aktif. Minta pemilik melengkapi satuannya.</p> : (
+        <input aria-label={`Catatan ${b.nama}`} placeholder="Catatan (boleh kosong)" maxLength={BATAS_CATATAN_PC} value={isian?.catatan ?? ""}
+          onChange={(e) => ubahCatatan(b.id, e.target.value)} className="rounded border border-slate-200 px-2 py-0.5 text-sm" />
+      )}
+      {perlu ? (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <span className="font-semibold text-amber-800">Hitungan sebelumnya {perlu.dasar} {b.satuanDasar} tidak bisa diisi otomatis. Isi ulang.</span>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" aria-label={`Tidak dihitung ulang ${b.nama}`} checked={perlu.lewati} onChange={(e) => ubahLewati(b.id, e.target.checked)} />Tidak dihitung ulang
+          </label>
+        </div>
+      ) : null}
+      {pertamaSalah?.jenis === "salah" ? <p role="alert" className="text-sm font-semibold text-red-700">{teksQtySalah(pertamaSalah)}</p> : null}
     </li>
   );
 });
@@ -397,7 +440,7 @@ function DaftarKiriman({ kiriman, area, barang }: { kiriman: KirimanPc[]; area: 
       {urut.length === 0 ? <p className="text-sm text-slate-500">Belum ada kiriman.</p> : urut.map((k) => (
         <details key={k.id} className="rounded border border-slate-200 p-2">
           <summary className="cursor-pointer text-sm">
-            <span className="font-semibold">{k.namaPenghitung}</span> · <span className="font-semibold">{k.area.join(", ")}</span> · {waktuTampil(k.dipakaiPada)} · {k.baris.length} barang
+            <span className="font-semibold">{k.namaPenghitung}</span> · <span className="font-semibold">{k.area.join(", ")}</span> · {waktuTampil(k.dipakaiPada)} · {new Set(k.baris.map((r) => r.barangId)).size} barang
             <span className="ml-2 text-slate-600">{k.diketikDiPc ? "Diketik di PC" : "Dari ponsel"}</span>
             {k.hitungUlang ? <span className="ml-2 text-slate-600">Hitung ulang</span> : null}
             {tanda(k)}
@@ -407,10 +450,12 @@ function DaftarKiriman({ kiriman, area, barang }: { kiriman: KirimanPc[]; area: 
             <tbody>
               {k.baris.map((r) => {
                 const b = barang.get(r.barangId);
+                // typed in a selling unit that is not the base unit: "3 dus = 30 pcs"
+                const dalamSatuan = r.satuan !== null && r.qty !== null && r.satuan !== (b?.satuanDasar ?? r.satuan);
                 return (
                   <tr key={r.noBaris} className="border-b">
                     <td className="p-1">{b?.nama ?? r.barangId.slice(0, 8)}</td><td>{r.area}</td>
-                    <td className="text-right">{qtyTampil(r.qtyDasar)} {b?.satuanDasar ?? ""}</td><td className="pl-3">{r.catatan ?? ""}</td>
+                    <td className="text-right">{dalamSatuan ? `${qtyTampil(r.qty!)} ${r.satuan} = ${qtyTampil(r.qtyDasar)} ${b?.satuanDasar ?? ""}` : `${qtyTampil(r.qtyDasar)} ${b?.satuanDasar ?? ""}`}</td><td className="pl-3">{r.catatan ?? ""}</td>
                   </tr>
                 );
               })}

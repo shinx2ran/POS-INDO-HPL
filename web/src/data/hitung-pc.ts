@@ -2,41 +2,69 @@
 // item list, and the rows of the payload. The quantity rule is the phone page's (`bacaQty` of kontrak). The database decides every
 // rule again; nothing here knows a stock or a cost (the read HitungPc gives none).
 import { bacaQty, CATATAN_HITUNG_PC_MAKS } from "@pos/kontrak";
-import { BATAS_BARIS_PC, type BarangHitungPc, type BarisKirimanPc, type KirimanPc } from "./opname.ts";
+import { BATAS_BARIS_PC, type BarangHitungPc, type BarisKirimanPc, type KirimanPc, type SatuanHitungPc } from "./opname.ts";
 
-/** What is typed for one item: the count as text and an optional short note. */
-export interface IsianPc { teks: string; catatan: string }
+/** The key of the base-unit box in `IsianPc.jumlah`; any other key is a selling unit's id. */
+export const SATUAN_DASAR = "";
+
+/**
+ * What is typed for one item: the count per box as text (`jumlah`, keyed by `SATUAN_DASAR` or by selling unit id; [rev 3.22] an item with no
+ * selling unit in its base unit has one box per active unit) and an optional short note, which is per item.
+ */
+export interface IsianPc { jumlah: Record<string, string>; catatan: string }
 export type DrafPc = Record<string, IsianPc>;
+
+/**
+ * An item the sheet could not fill exactly from the earlier count (`dasar`: the earlier quantity in base units, as text) and whether the user
+ * chose "Tidak dihitung ulang" for it. Kept with the draft.
+ */
+export type PerluPc = Record<string, { dasar: string; lewati: boolean }>;
+
+const adaIsi = (x: IsianPc): boolean => Object.values(x.jumlah).some((t) => t.trim() !== "");
 
 /** One draft per user, store, count and area: another user on the same PC never reads it. */
 export const kunciDraf = (uid: string, toko: string, opname: string, area: string): string => `pos:hitungpc:${uid}:${toko}:${opname}:${area}`;
 
 /**
- * The draft of a sheet and the id of the count it was started against (`awal`: the send whose rows filled the sheet, or null when the sheet
- * started empty). A draft stored before this field existed has none: it reads as null, so a count that exists by then is told to the user
- * at the send rather than overwritten unseen.
+ * The draft of a sheet, the id of the count it was started against (`awal`: the send whose rows filled the sheet, or null when the sheet
+ * started empty) and the items that need typing again (`perlu`). A draft stored before `awal` existed has none: it reads as null, so a count
+ * that exists by then is told to the user at the send rather than overwritten unseen. An older draft with one `teks` per item reads as the
+ * base-unit box. `ada` is false when nothing is stored.
  */
-export function bacaDrafLengkap(kunci: string): { draf: DrafPc; awal: string | null } {
+export function bacaDrafLengkap(kunci: string): { draf: DrafPc; awal: string | null; perlu: PerluPc; ada: boolean } {
+  const kosong = { draf: {}, awal: null, perlu: {}, ada: false };
   try {
     const x: unknown = JSON.parse(localStorage.getItem(kunci) ?? "null");
-    const o = x && typeof x === "object" ? (x as { isian?: unknown; awal?: unknown }) : null;
+    const o = x && typeof x === "object" ? (x as { isian?: unknown; awal?: unknown; perlu?: unknown }) : null;
     const isian = o?.isian;
-    if (!isian || typeof isian !== "object") return { draf: {}, awal: null };
-    const hasil: DrafPc = {};
+    if (!o || !isian || typeof isian !== "object") return kosong;
+    const draf: DrafPc = {};
     for (const [id, v] of Object.entries(isian as Record<string, unknown>)) {
-      const t = (v ?? {}) as { teks?: unknown; catatan?: unknown };
-      if (typeof t.teks === "string" && typeof t.catatan === "string" && (t.teks !== "" || t.catatan !== "")) hasil[id] = { teks: t.teks, catatan: t.catatan };
+      const t = (v ?? {}) as { teks?: unknown; jumlah?: unknown; catatan?: unknown };
+      if (typeof t.catatan !== "string") continue;
+      const jumlah: Record<string, string> = {};
+      if (t.jumlah && typeof t.jumlah === "object") {
+        for (const [k, q] of Object.entries(t.jumlah as Record<string, unknown>)) if (typeof q === "string" && q !== "") jumlah[k] = q;
+      } else if (typeof t.teks === "string" && t.teks !== "") jumlah[SATUAN_DASAR] = t.teks;
+      if (Object.keys(jumlah).length > 0 || t.catatan !== "") draf[id] = { jumlah, catatan: t.catatan };
     }
-    return { draf: hasil, awal: typeof o?.awal === "string" ? o.awal : null };
-  } catch { return { draf: {}, awal: null }; }
+    const perlu: PerluPc = {};
+    if (o.perlu && typeof o.perlu === "object") {
+      for (const [id, v] of Object.entries(o.perlu as Record<string, unknown>)) {
+        const t = (v ?? {}) as { dasar?: unknown; lewati?: unknown };
+        if (typeof t.dasar === "string") perlu[id] = { dasar: t.dasar, lewati: t.lewati === true };
+      }
+    }
+    return { draf, awal: typeof o.awal === "string" ? o.awal : null, perlu, ada: Object.keys(draf).length > 0 || Object.keys(perlu).length > 0 };
+  } catch { return kosong; }
 }
 
 export const bacaDraf = (kunci: string): DrafPc => bacaDrafLengkap(kunci).draf;
 
-export function tulisDraf(kunci: string, d: DrafPc, awal: string | null = null): void {
+export function tulisDraf(kunci: string, d: DrafPc, awal: string | null = null, perlu: PerluPc = {}): void {
   try {
-    if (Object.keys(d).length === 0) localStorage.removeItem(kunci);
-    else localStorage.setItem(kunci, JSON.stringify({ versi: 1, isian: d, awal }));
+    if (Object.keys(d).length === 0 && Object.keys(perlu).length === 0) localStorage.removeItem(kunci);
+    else localStorage.setItem(kunci, JSON.stringify({ versi: 1, isian: d, awal, perlu }));
   } catch { /* storage full or refused: the draft then lives in memory only */ }
 }
 
@@ -55,12 +83,62 @@ export function cocokBarangPc(b: BarangHitungPc, cari: string): boolean {
 /** The longest note per row: the constant of the payload schema (kontrak). */
 export const BATAS_CATATAN_PC = CATATAN_HITUNG_PC_MAKS;
 
-export interface BarisPc { barang_id: string; qty: string; area: string; catatan?: string }
+export interface BarisPc { barang_id: string; satuan_jual_id?: string; qty: string; area: string; catatan?: string }
+
+/** One box of an item's row on the sheet: `kunci` is `SATUAN_DASAR` or the selling unit's id; `isi` is the base units in one. */
+export interface KotakPc { kunci: string; label: string; satuan: string; isi: string }
 
 /**
- * The rows of one area from the draft, in the item list's order. An item with no count typed is left out (with its note);
- * `salah` are the items whose count is not valid yet; `terlaluBanyak` is set over the 1,500 rows one call takes; `hilang` are the draft's
- * item ids that carry a count but are not in the item list (an item switched off during the count): they cannot be sent.
+ * How an item is counted ([rev 3.22], decision 292). With a selling unit named as its base unit (active or not, as the database looks for it): one
+ * box in the base unit and no `satuan_jual_id` is sent. Without one: a box per ACTIVE selling unit (`satuan`); none active: nothing can be
+ * typed (`kotak` is empty).
+ */
+export function kotakBarang(b: BarangHitungPc): { dasar: boolean; kotak: KotakPc[] } {
+  if (b.satuan.some((s) => s.satuan === b.satuanDasar)) return { dasar: true, kotak: [{ kunci: SATUAN_DASAR, label: b.satuanDasar, satuan: b.satuanDasar, isi: "1" }] };
+  return { dasar: false, kotak: b.satuan.filter((s) => s.aktif).map((s) => ({ kunci: s.id, label: `${s.satuan} (isi ${qtyDasarKeTeks(s.isi) ?? s.isi})`, satuan: s.satuan, isi: s.isi })) };
+}
+
+const isiAngka = (isi: string): number => { const n = Number(isi); return Number.isFinite(n) && n > 0 ? n : 1; };
+
+/** What `bacaQty` says of one box of an item: the quantity is read in the box's unit, as the phone page does. */
+export const bacaKotak = (b: BarangHitungPc, k: KotakPc, teks: string) => bacaQty(teks, b.qtyPecahanBoleh, isiAngka(k.isi));
+
+/** The distinct items in the rows (a unit-typed item can have several rows in one area). */
+export const jumlahBarangPc = (baris: readonly BarisPc[]): number => new Set(baris.map((r) => r.barang_id)).size;
+
+/**
+ * The total of an item's boxes in base units, as the text the box shows ("32"), for an item counted in selling units; null when no box holds
+ * a valid quantity, or a box is not valid.
+ */
+export function totalDasarPc(b: BarangHitungPc, isian: IsianPc | undefined): string | null {
+  if (!isian) return null;
+  let total = 0n;
+  let ada = false;
+  for (const k of kotakBarang(b).kotak) {
+    const t = isian.jumlah[k.kunci] ?? "";
+    const q = bacaKotak(b, k, t);
+    if (q.jenis === "kosong") continue;
+    if (q.jenis === "salah") return null;
+    const qm = milliDariDasar(q.qty);
+    const im = milliDariDasar(k.isi);
+    if (qm === null || im === null) return null;
+    total += (qm * im) / 1000n;
+    ada = true;
+  }
+  return ada ? tulisMilli(total) : null;
+}
+
+/** The ids of the items still to be settled: they had an earlier count that the sheet could not fill, and have no quantity typed and no "Tidak dihitung ulang". */
+export function perluBelum(barang: readonly BarangHitungPc[], draf: DrafPc, perlu: PerluPc): string[] {
+  const ada = new Set(barang.map((b) => b.id));
+  return Object.entries(perlu).filter(([id, p]) => ada.has(id) && !p.lewati && !(draf[id] && adaIsi(draf[id]!))).map(([id]) => id);
+}
+
+/**
+ * The rows of one area from the draft, in the item list's order. An item with no count typed is left out (with its note); an item counted in
+ * selling units gives one row per filled box with its `satuan_jual_id`, the note on the first. `salah` are the items with a box that is not valid
+ * yet; `terlaluBanyak` is set over the 1,500 rows one call takes; `hilang` are the draft's item ids that carry a count but are not in the item
+ * list (an item switched off during the count): they cannot be sent.
  */
 export function susunBarisPc(barang: readonly BarangHitungPc[], draf: DrafPc, area: string): { baris: BarisPc[]; salah: string[]; terlaluBanyak: boolean; hilang: string[] } {
   const baris: BarisPc[] = [];
@@ -68,14 +146,22 @@ export function susunBarisPc(barang: readonly BarangHitungPc[], draf: DrafPc, ar
   for (const b of barang) {
     const x = draf[b.id];
     if (!x) continue;
-    const q = bacaQty(x.teks, b.qtyPecahanBoleh, 1);
-    if (q.jenis === "kosong") continue;
-    if (q.jenis === "salah") { salah.push(b.id); continue; }
     const catatan = x.catatan.trim();
-    baris.push(catatan ? { barang_id: b.id, qty: q.qty, area, catatan } : { barang_id: b.id, qty: q.qty, area });
+    const item: BarisPc[] = [];
+    let rusak = false;
+    for (const k of kotakBarang(b).kotak) {
+      const q = bacaKotak(b, k, x.jumlah[k.kunci] ?? "");
+      if (q.jenis === "kosong") continue;
+      if (q.jenis === "salah") { rusak = true; continue; }
+      item.push(k.kunci === SATUAN_DASAR ? { barang_id: b.id, qty: q.qty, area } : { barang_id: b.id, satuan_jual_id: k.kunci, qty: q.qty, area });
+    }
+    if (rusak) { salah.push(b.id); continue; }
+    if (item.length === 0) continue;
+    if (catatan) item[0]!.catatan = catatan;
+    baris.push(...item);
   }
   const ada = new Set(barang.map((b) => b.id));
-  const hilang = Object.entries(draf).filter(([id, x]) => !ada.has(id) && bacaQty(x.teks, true, 1).jenis !== "kosong").map(([id]) => id);
+  const hilang = Object.entries(draf).filter(([id, x]) => !ada.has(id) && Object.values(x.jumlah).some((t) => bacaQty(t, true, 1).jenis !== "kosong")).map(([id]) => id);
   return { baris, salah, terlaluBanyak: baris.length > BATAS_BARIS_PC, hilang };
 }
 
@@ -126,21 +212,63 @@ export function kirimanBerlaku<T extends KirimanUrut>(kiriman: readonly T[], are
 }
 
 /**
- * The sheet of an area from the rows of the send that counts for it (`kirimanBerlaku`), whoever typed them: rows of this area only; an item in several rows is added
- * (exact, in thousandths); the note is the first non-empty one. Nothing is written to the device from here.
+ * The sheet of an area from the rows of the send that counts for it (`kirimanBerlaku`), whoever typed them: rows of this area only; the note is
+ * the first non-empty one; an item in several rows is added (exact, in thousandths).
+ *   * An item with a base-unit selling unit (or one the list lacks): the sum of the rows' base quantity into the base-unit box.
+ *   * An item without one: the rows' typed quantities (`qty`) per selling unit into that unit's box when the unit is still active. Rows whose
+ *     unit is inactive, gone or unknown cannot be entered as they were: their base quantity is put into the active unit with the smallest
+ *     `isi` when it divides exactly (at most 3 decimals) and the box then passes that unit's quantity rule; otherwise the item is left out of
+ *     the boxes and returned in `perlu` with that base quantity (the screen asks to type it again or to tick "Tidak dihitung ulang").
+ * Nothing is written to the device from here.
  */
-export function drafDariKiriman(baris: readonly BarisKirimanPc[], area: string): DrafPc {
-  const jumlah = new Map<string, bigint>();
-  const catatan = new Map<string, string>();
+export function drafDariKiriman(baris: readonly BarisKirimanPc[], area: string, barang: readonly BarangHitungPc[] = []): { draf: DrafPc; perlu: PerluPc } {
+  const peta = new Map(barang.map((b) => [b.id, b]));
+  const urut: string[] = [];
+  const perItem = new Map<string, BarisKirimanPc[]>();
   for (const r of baris) {
     if (r.area !== area) continue;
-    const m = milliDariDasar(r.qtyDasar);
-    if (m === null) continue;
-    jumlah.set(r.barangId, (jumlah.get(r.barangId) ?? 0n) + m);
-    const c = (r.catatan ?? "").trim();
-    if (c && !catatan.has(r.barangId)) catatan.set(r.barangId, c);
+    if (!perItem.has(r.barangId)) { perItem.set(r.barangId, []); urut.push(r.barangId); }
+    perItem.get(r.barangId)!.push(r);
   }
-  const hasil: DrafPc = {};
-  for (const [id, m] of jumlah) hasil[id] = { teks: tulisMilli(m), catatan: catatan.get(id) ?? "" };
-  return hasil;
+  const draf: DrafPc = {};
+  const perlu: PerluPc = {};
+  for (const id of urut) {
+    const rows = perItem.get(id)!;
+    const b = peta.get(id);
+    const jumlah: Record<string, string> = {};
+    let catatan = "";
+    for (const r of rows) { const c = (r.catatan ?? "").trim(); if (c && !catatan) catatan = c; }
+    const cara = b ? kotakBarang(b) : null;
+    if (!b || !cara || cara.dasar) {
+      let m = 0n;
+      let ada = false;
+      for (const r of rows) { const q = milliDariDasar(r.qtyDasar); if (q !== null) { m += q; ada = true; } }
+      if (ada) jumlah[SATUAN_DASAR] = tulisMilli(m);
+    } else {
+      const aktif = new Map(cara.kotak.map((k) => [k.kunci, k]));
+      const perSatuan = new Map<string, bigint>();
+      let sisa = 0n;
+      let adaSisa = false;
+      for (const r of rows) {
+        const qd = milliDariDasar(r.qtyDasar);
+        const qs = r.qty === null ? null : milliDariDasar(r.qty);
+        if (r.satuanJualId !== null && aktif.has(r.satuanJualId) && qs !== null) perSatuan.set(r.satuanJualId, (perSatuan.get(r.satuanJualId) ?? 0n) + qs);
+        else if (qd !== null) { sisa += qd; adaSisa = true; }
+      }
+      for (const [k, m] of perSatuan) jumlah[k] = tulisMilli(m);
+      if (adaSisa) {
+        const kecil = [...cara.kotak].sort((x, y) => isiAngka(x.isi) - isiAngka(y.isi))[0];
+        const im = kecil ? milliDariDasar(kecil.isi) : null;
+        let ok = false;
+        if (kecil && im !== null && im > 0 && (sisa * 1000n) % im === 0n) {
+          const total = (perSatuan.get(kecil.kunci) ?? 0n) + (sisa * 1000n) / im;
+          const teks = tulisMilli(total);
+          if (bacaKotak(b, kecil, teks).jenis === "ok") { jumlah[kecil.kunci] = teks; ok = true; }
+        }
+        if (!ok) perlu[id] = { dasar: tulisMilli(sisa), lewati: false };
+      }
+    }
+    if (Object.keys(jumlah).length > 0 || catatan) draf[id] = { jumlah, catatan };
+  }
+  return { draf, perlu };
 }

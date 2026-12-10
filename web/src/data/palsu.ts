@@ -190,6 +190,9 @@ function barangAwal(waktu: string): BarangPalsu[] {
       [{ satuan: "pasang", isi: "1", urutan: 1, harga: { standar: 25_000 } }], { stokMinimum: "5" }),
     b(6, CV, "SKR-0430", "Sekrup 4x30 isi 100", "Sekrup", "bungkus", "0",
       [{ satuan: "bungkus", isi: "1", urutan: 1, harga: { standar: 15_000 } }]),
+    // [rev 3.22] an item with no selling unit in its base unit (pcs): sold and counted by the dus or the pak only
+    b(8, CV, "BTL-0030", "Baut Tertanam Kotak", "Baut", "pcs", "0",
+      [{ satuan: "dus", isi: "10", urutan: 1, harga: { standar: 90_000 } }, { satuan: "pak", isi: "4", urutan: 2, harga: { standar: 38_000 } }]),
     b(7, TOKO2, "CAT-0005", "Cat Tembok Putih 5 kg", "Cat", "galon", "12",
       [{ satuan: "galon", isi: "1", urutan: 1, harga: { standar: 95_000 } }], { merek: "Warna Ceria" }),
   ];

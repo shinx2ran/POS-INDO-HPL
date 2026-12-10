@@ -199,12 +199,16 @@ export class OpnamePalsu implements TautanDinamis {
       barang: this.o.barang.filter((b) => b.tokoId === toko && b.aktif).sort((a, b) => a.kategori.localeCompare(b.kategori) || a.kode.localeCompare(b.kode)).map((b) => ({
         id: b.id, kode: b.kode, nama: b.nama, kategori: b.kategori, merek: b.merek ?? null, satuanDasar: b.satuanDasar, qtyPecahanBoleh: b.qtyPecahanBoleh,
         namaToqoo: b.namaToqoo ? [b.namaToqoo] : [],
+        satuan: [...b.satuan].sort((x, y) => x.urutan - y.urutan || x.satuan.localeCompare(y.satuan)).map((x) => ({ id: x.id, satuan: x.satuan, isi: x.isi, aktif: x.aktif })),
       })),
       kiriman: this.tautan.filter((t) => t.tokoId === toko && t.dipakai !== null && aktif(t.opnameId))
         .sort((a, b) => (b.dipakai ?? "").localeCompare(a.dipakai ?? "") || this.tautan.indexOf(b) - this.tautan.indexOf(a)).map((t) => ({
           id: t.id, stokOpnameId: t.opnameId, area: [...t.area], namaPenghitung: t.nama, hitungUlang: t.hitungUlang, diketikDiPc: (t.penghitungUid ?? null) !== null,
           dipakaiPada: t.dipakai, ditarikPada: t.ditarik,
-          baris: t.baris.map((r, i) => ({ noBaris: i + 1, barangId: r.barang_id, area: r.area, qtyDasar: tiga(r.qtyDasar), catatan: r.catatan ?? null })),
+          baris: t.baris.map((r, i) => {
+            const x = this.o.barang.find((c) => c.id === r.barang_id)?.satuan.find((c) => c.id === r.satuan_jual_id);
+            return { noBaris: i + 1, barangId: r.barang_id, satuanJualId: x ? x.id : null, satuan: x?.satuan ?? null, isi: x?.isi ?? null, qty: r.qty, area: r.area, qtyDasar: tiga(r.qtyDasar), catatan: r.catatan ?? null };
+          }),
         })),
     };
   }
@@ -358,23 +362,38 @@ export class OpnamePalsu implements TautanDinamis {
     if (!baris) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "baris" });
     if (baris.length > 1500) throw new Tolak("BARIS_HITUNG_TERLALU_BANYAK", { jumlah: baris.length, batas: 1500 });
     if (baris.length === 0) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "baris" });
+    // the readers of the row, in the database's order: qty, note, then [rev 3.22] the optional satuan_jual_id (a uuid)
     baris.forEach((r, i) => {
+      if (typeof r.qty !== "string" || !/^[0-9]{1,11}(\.[0-9]{1,3})?$/.test(r.qty)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `baris[${i + 1}].qty` });
       if (typeof r.catatan === "string" && [...r.catatan.trim()].length > CATATAN_HITUNG_PC_MAKS) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `baris[${i + 1}].catatan` });
+      const su = r.satuan_jual_id;
+      if (su !== undefined && su !== null && (typeof su !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(su))) {
+        throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `baris[${i + 1}].satuan_jual_id` });
+      }
     });
     const o = this.cariOpname(c.toko, m.stok_opname_id);
     const st = this.status(o);
     if (st !== "dibuka") throw new Tolak("OPNAME_TIDAK_TERBUKA", { stok_opname_id: o.id, status: st });
     // at most 100 PC sends per count (before the row checks, as the database)
     if (this.tautanDari(o).filter((x) => (x.penghitungUid ?? null) !== null).length >= 100) throw new Tolak("TAUTAN_TERLALU_BANYAK", { stok_opname_id: o.id, batas: 100 });
+    // the row's unit: the one named (a unit of that item, active or not), else the unit named as the item's base unit
+    const satuanBaris = (r: M, b: BarangPalsu | undefined) => (!b ? undefined
+      : r.satuan_jual_id === undefined || r.satuan_jual_id === null ? b.satuan.find((x) => x.satuan === b.satuanDasar)
+        : b.satuan.find((x) => x.id === String(r.satuan_jual_id).toLowerCase()));
     const salah: { indeks: number; kode: string; barang_id: string }[] = [];
     baris.forEach((r, i) => {
       const b = this.o.barang.find((x) => x.id === String(r.barang_id) && x.tokoId === c.toko);
-      const q = Number(r.qty);
+      const su = satuanBaris(r, b);
+      const qm = milli(String(r.qty));
+      const im = su ? milli(su.isi) : 1000n;
+      const dasar = qm * im;   // millionths of a base unit
       let kode: string | null = null;
       if (!b) kode = "BARANG_TOKO_LAIN";
+      else if (!su) kode = "SATUAN_TIDAK_VALID";
       else if (!o.area.includes(String(r.area).trim())) kode = "BARIS_HITUNG_AREA_LAIN";
-      else if (!b.qtyPecahanBoleh && q !== Math.trunc(q)) kode = "QTY_HARUS_BULAT";
-      else if (Math.abs(q * 10 - Math.round(q * 10)) > 1e-9) kode = "QTY_PECAHAN_TIDAK_VALID";
+      else if (!b.qtyPecahanBoleh && (qm % 1000n !== 0n || dasar % 1_000_000n !== 0n)) kode = "QTY_HARUS_BULAT";
+      else if (qm % 100n !== 0n) kode = "QTY_PECAHAN_TIDAK_VALID";
+      else if (dasar % 1000n !== 0n || dasar / 1000n > 99999999999999n) kode = "QTY_TIDAK_VALID";
       if (kode) salah.push({ indeks: i + 1, kode, barang_id: String(r.barang_id) });
     });
     if (salah.length) throw new Tolak(salah[0]!.kode, { indeks: salah[0]!.indeks, baris: salah });
@@ -382,8 +401,11 @@ export class OpnamePalsu implements TautanDinamis {
     const t: TautanRow = {
       id: this.o.idBaru("7d"), kode: `pc:${c.kunci}`, tokoId: c.toko, opnameId: o.id, nama: c.nama.slice(0, 40), area, hitungUlang: false, ikatPonsel: false,
       dibuat: c.waktu, kedaluwarsa: c.waktu, dibuka: null, perangkat: null, perangkatKirim: null, dipakai: c.waktu, ditarik: null, penghitungUid: c.uid, kirim: null,
-      baris: baris.map((r) => ({ barang_id: String(r.barang_id), satuan_jual_id: "", qty: String(r.qty), area: String(r.area).trim(), diketik_pada: c.waktu,
-        qtyDasar: milli(String(r.qty)), disesuaikan: false, catatan: typeof r.catatan === "string" && r.catatan.trim() ? r.catatan.trim() : null })),
+      baris: baris.map((r) => {
+        const su = satuanBaris(r, this.o.barang.find((x) => x.id === String(r.barang_id) && x.tokoId === c.toko))!;   // checked above
+        return { barang_id: String(r.barang_id), satuan_jual_id: su.id, qty: String(r.qty), area: String(r.area).trim(), diketik_pada: c.waktu,
+          qtyDasar: (milli(String(r.qty)) * milli(su.isi)) / 1000n, disesuaikan: false, catatan: typeof r.catatan === "string" && r.catatan.trim() ? r.catatan.trim() : null };
+      }),
     };
     this.tautan.push(t);
     return { tautan_hitung_id: t.id, stok_opname_id: o.id, area: [...area], jumlah_baris: baris.length, diterima_pada: c.waktu };

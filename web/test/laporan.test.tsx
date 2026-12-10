@@ -136,8 +136,8 @@ describe("Laporan stok", () => {
     await tanggal("Sampai bulan", "2026-12");
     await u.click(screen.getByRole("button", { name: "Muat" }));
     const tabel = await screen.findByRole("table", { name: "Laporan stok akhir bulan" });
-    expect(within(tabel).getAllByRole("row").length).toBe(1 + 6); // header + the six items of the CV
-    expect(within(tabel).getAllByText("31-12-2026").length).toBe(6);
+    expect(within(tabel).getAllByRole("row").length).toBe(1 + 7); // header + the seven items of the CV
+    expect(within(tabel).getAllByText("31-12-2026").length).toBe(7);
     expect(within(tabel).queryByText("30-11-2026")).toBeNull();
   });
 });
