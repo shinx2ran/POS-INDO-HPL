@@ -517,7 +517,7 @@ export class OpnamePalsu implements TautanDinamis {
         if (sel !== 0n) beda += 1;
         if (sel > 0n) plus += sel; else minus -= sel;
         b.stokMilli += sel;
-        if (sel !== 0n) this.o.mutasiStok.push({ tokoId: c.toko, barangId: b.id, waktu: c.waktu, jenis: "opname", qtyMilli: sel, hasilOpnameId: idH });
+        if (sel !== 0n) this.o.mutasiStok.push({ tokoId: c.toko, barangId: b.id, waktu: c.waktu, jenis: "opname", qtyMilli: sel, hasilOpnameId: idH, oleh: c.uid });
         hasil.push({ barang_id: b.id, kode: b.kode, nama: b.nama, qty_hitung: teksQty(hitung), qty_sistem: teksQty(sistem), selisih: teksQty(sel), nilai_selisih: null,
           sumber, waktu_acuan: acuan });
       } else {

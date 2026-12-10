@@ -81,6 +81,13 @@ export interface MutasiStokPalsu {
   jenis: "saldo_awal" | "penjualan" | "koreksi" | "pembatalan" | "pembelian" | "balik_pembelian" | "penyesuaian" | "opname";
   qtyMilli: bigint;
   hasilOpnameId: string | null;
+  /** [rev 3.25] what the owner's Kartu stok shows beside the quantity; absent: no user, no nota, no reason, cost 0 */
+  oleh?: string;
+  notaId?: string | null;
+  notaNomor?: string | null;
+  alasan?: string | null;
+  /** the layer cost per base unit (the fake keeps no layers: set only where a test or an action knows it) */
+  biayaSatuan?: number;
 }
 
 /** Invented ids: valid hex UUIDs, `awal` hex digits then a counter. */

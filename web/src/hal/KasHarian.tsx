@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import type { KeadaanLaci } from "../data/jenis.ts";
 import { saring } from "../data/saring.ts";
+import { labelJenisKas } from "../data/sesi-kas.ts";
 import { rupiah, waktuTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useAdaNiatTerbuka, useNiat } from "../komponen/niat.ts";
@@ -202,7 +203,7 @@ function KasHarianToko({ toko }: { toko: string }) {
   const duaToko = ringkas !== null && kartu.length === tokoJual.length && kartu.length > 1;
   const lainBuka = kartu.filter((x) => x.toko.id !== toko && x.laci.sesi);
   const mutasiTampil = saring(laci?.mutasi ?? [], cariMutasi, (m) => [
-    waktuTampil(m.waktu), m.jenis === "bayar_supplier" ? "Bayar supplier" : m.jenis.replaceAll("_", " "), m.jenis, m.catatan, m.dibuatOleh, m.jumlah,
+    waktuTampil(m.waktu), labelJenisKas(m.jenis), m.jenis, m.catatan, m.dibuatOleh, m.jumlah,
   ]);
   return (
     <div className="max-w-5xl">
@@ -284,7 +285,7 @@ function KasHarianToko({ toko }: { toko: string }) {
             <table className="tabel-daftar w-full text-sm">
               <tbody>
                 {mutasiTampil.map((m, i) => (
-                  <tr key={i} className="border-b"><td className="whitespace-nowrap">{waktuTampil(m.waktu)}</td><td>{m.jenis === "bayar_supplier" ? "Bayar supplier" : m.jenis.replaceAll("_", " ")}</td><td>{m.catatan}</td><td>{m.dibuatOleh}</td><td className="whitespace-nowrap text-right">{rupiah(m.jumlah)}</td></tr>
+                  <tr key={i} className="border-b"><td className="whitespace-nowrap">{waktuTampil(m.waktu)}</td><td>{labelJenisKas(m.jenis)}</td><td>{m.catatan}</td><td>{m.dibuatOleh}</td><td className="whitespace-nowrap text-right">{rupiah(m.jumlah)}</td></tr>
                 ))}
               </tbody>
             </table>

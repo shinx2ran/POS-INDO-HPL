@@ -48,7 +48,10 @@ import type {
   BarisAudit,
   Galat,
   KasPembelianTunai,
+  KartuStokBaris,
   KeadaanLaci,
+  MutasiSesiKasBaris,
+  SesiKasTutup,
   NotaDitahan,
   NotaLengkap,
   PelangganToko,
@@ -139,6 +142,12 @@ export interface Adapter {
   riwayatHariIni(toko: string, batas: number, lewati: number): Promise<BarisRiwayat[]>;
   tagihanPelanggan(toko: string, pelanggan: string): Promise<Tagihan[]>;
   sesiKasAktif(toko: string): Promise<KeadaanLaci>;
+  /** [rev 3.25] SesiKasTutup (pemilik): closed drawer sessions with tanggal in dari..sampai (YYYY-MM-DD, WIB), newest closing first. */
+  sesiKasTutup(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<SesiKasTutup[]>;
+  /** [rev 3.25] MutasiSesiKas (pemilik): the drawer rows of one session, in time order. */
+  mutasiSesiKas(toko: string, sesi: string): Promise<MutasiSesiKasBaris[]>;
+  /** [rev 3.25] KartuStok (pemilik): the stock movements of one item, newest first. */
+  kartuStok(toko: string, barang: string, batas: number, lewati: number): Promise<KartuStokBaris[]>;
   antrianCetak(toko: string): Promise<AntrianCetak[]>;
   persetujuanMenunggu(toko: string): Promise<Persetujuan[]>;
   penyetuju(toko: string): Promise<Penyetuju[]>;

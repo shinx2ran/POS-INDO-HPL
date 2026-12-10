@@ -9,6 +9,7 @@
 // (the same request) or "Periksa" (what the database stored) is possible, also after leaving the screen; an ok that landed meanwhile is shown once on return.
 import type { Aksi, Jawaban } from "@pos/kontrak";
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { Link } from "react-router";
 import {
   type FormBarang, formBaru, formDari, hitungPerubahan, muatanHarga, muatanSimpan, type PerubahanHarga, rapikanGrid, type SatuanHarga, satuanHargaDari,
 } from "../data/barang-form.ts";
@@ -430,7 +431,8 @@ function IsiBarang() {
                   <td>{x.aktif ? "Aktif" : "Nonaktif (barang atau satuannya)"}</td>
                   <td className="whitespace-nowrap">
                     <Tombol varian="kedua" disabled={kunciForm} aria-label={`Ubah ${x.kode}`} onClick={() => bukaUbah(x)}>Ubah</Tombol>{" "}
-                    <Tombol varian="kedua" disabled={kunciForm} aria-label={`Ubah harga ${x.kode}`} onClick={() => bukaHargaDari(x)}>Ubah harga</Tombol>
+                    <Tombol varian="kedua" disabled={kunciForm} aria-label={`Ubah harga ${x.kode}`} onClick={() => bukaHargaDari(x)}>Ubah harga</Tombol>{" "}
+                    <Link className="text-sm text-blue-700 underline" aria-label={`Kartu stok ${x.kode}`} to={`/kartu-stok?barang=${x.id}`}>Kartu stok</Link>
                   </td>
                 </tr>
               );

@@ -76,6 +76,7 @@ const MENU: Entri[] = [
     { ke: "/kas", teks: "Kas harian", Ikon: IkonKas },
     { ke: "/tempo", teks: "Bayar tempo", Ikon: IkonTempo },
     { ke: "/utang", teks: "Utang supplier", Ikon: IkonUtang, pembelian: true },
+    { ke: "/sesi-kas", teks: "Sesi kas", Ikon: IkonDaftarWaktu, peran: ["pemilik"] },
   ] },
   { id: "pembelian", teks: "PEMBELIAN", Ikon: IkonTruk, butir: [
     { ke: "/pembelian", teks: "Pembelian", Ikon: IkonKeranjang, pembelian: true },
@@ -84,6 +85,7 @@ const MENU: Entri[] = [
   { id: "barang", teks: "BARANG & STOK", Ikon: IkonKotak, butir: [
     { ke: "/barang", teks: "Barang", Ikon: IkonLabel, peran: ["pemilik"] },
     { ke: "/opname", teks: "Stok opname", Ikon: IkonOpname, peran: ["pemilik"] },
+    { ke: "/kartu-stok", teks: "Kartu stok", Ikon: IkonDaftarWaktu, peran: ["pemilik"] },
     { ke: "/opname/hitung", teks: "Hitung stok", Ikon: IkonHitungStok, peran: ["kasir", "kasir_senior", "pemilik"] },
     { ke: "/stok/penyesuaian", teks: "Penyesuaian stok", Ikon: IkonPenyesuaian, peran: ["kasir_senior", "pemilik"] },
   ] },

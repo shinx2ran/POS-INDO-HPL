@@ -239,6 +239,58 @@ export interface SesiKas {
   selisih: number | null;
 }
 
+/** [rev 3.25] One closed drawer session as the owner's "Sesi kas" lists it (SesiKasTutup, VSesiKas). Money in whole rupiah; kas keluar and setor bank are signed as stored (negative). */
+export interface SesiKasTutup {
+  sesiKasId: string;
+  tanggal: string;
+  dibukaOleh: string;
+  dibukaPada: string;
+  modalAwal: number;
+  uangSeharusnya: number;
+  penjualanTunai: number;
+  pelunasan: number;
+  kasMasuk: number;
+  kasKeluar: number;
+  setorBank: number;
+  ditutupPada: string | null;
+  ditutupOleh: string | null;
+  uangDihitung: number | null;
+  /** counted minus expected: below zero is a shortage */
+  selisih: number | null;
+  catatanTutup: string | null;
+}
+
+/** [rev 3.25] One drawer row of a session (MutasiSesiKas): `jumlah` is signed as stored. */
+export interface MutasiSesiKasBaris {
+  id: string;
+  jenis: string;
+  jumlah: number;
+  catatan: string | null;
+  waktu: string;
+  dibuatOleh: string;
+  notaId: string | null;
+  notaNomor: string | null;
+}
+
+/** [rev 3.25] One stock movement of an item (KartuStok, owner only): `qtyMilli` is the signed quantity in base units, in thousandths. */
+export interface KartuStokBaris {
+  id: string;
+  tanggal: string;
+  waktu: string;
+  jenis: string;
+  qtyMilli: bigint;
+  biayaSatuan: number;
+  nilai: number;
+  /** out below zero, no layer yet */
+  terbuka: boolean;
+  biayaSementara: boolean;
+  alasan: string | null;
+  returToqoo: boolean;
+  dibuatOleh: string;
+  notaId: string | null;
+  notaNomor: string | null;
+}
+
 export interface MutasiLaci {
   jenis: string;
   jumlah: number;

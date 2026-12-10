@@ -33,6 +33,8 @@ import { PengaturanToko } from "./hal/PengaturanToko.tsx";
 import { HalPenyesuaian } from "./hal/Penyesuaian.tsx";
 import { HalPersetujuan } from "./hal/Persetujuan.tsx";
 import { Riwayat } from "./hal/Riwayat.tsx";
+import { KartuStok } from "./hal/KartuStok.tsx";
+import { SesiKas } from "./hal/SesiKas.tsx";
 import { HalSupplier } from "./hal/Supplier.tsx";
 import { Tempo } from "./hal/Tempo.tsx";
 import { HalUtangSupplier } from "./hal/UtangSupplier.tsx";
@@ -68,6 +70,8 @@ export function App() {
           <Route path="/riwayat" element={<Riwayat />} />
           <Route path="/kas" element={<KasHarian />} />
           <Route path="/tempo" element={<Tempo />} />
+          <Route path="/sesi-kas" element={<SesiKas />} />
+          <Route path="/kartu-stok" element={<KartuStok />} />
           <Route path="/ditahan" element={<Ditahan />} />
           <Route path="/persetujuan" element={<HalPersetujuan />} />
           <Route path="/daftar-cetak" element={<AntrianCetak />} />

@@ -34,8 +34,8 @@ describe("menu groups", () => {
     expect((await grup("PENJUALAN")).getAttribute("aria-expanded")).toBe("true");
     expect((await grup("KEUANGAN")).getAttribute("aria-expanded")).toBe("true");
     for (const g of ["PEMBELIAN", "BARANG & STOK", "PENGATURAN"]) expect((await grup(g)).getAttribute("aria-expanded")).toBe("false");
-    for (const t of ["Riwayat", "Ditahan", "Daftar cetak", "Pelanggan", "Kas harian", "Bayar tempo", "Utang supplier"]) expect(ADA(t)).not.toBeNull();
-    for (const t of ["Pembelian", "Supplier", "Barang", "Stok opname", "Penyesuaian stok", "Pengaturan toko", "Pengaturan pajak", "Pengaturan nota", "Riwayat perubahan", "Galat"]) expect(ADA(t)).toBeNull();
+    for (const t of ["Riwayat", "Ditahan", "Daftar cetak", "Pelanggan", "Kas harian", "Bayar tempo", "Utang supplier", "Sesi kas"]) expect(ADA(t)).not.toBeNull();
+    for (const t of ["Pembelian", "Supplier", "Barang", "Stok opname", "Penyesuaian stok", "Pengaturan toko", "Pengaturan pajak", "Pengaturan nota", "Riwayat perubahan", "Galat", "Kartu stok"]) expect(ADA(t)).toBeNull();
     // the top-level links are always there, in the stated order
     const nama = within(document.querySelector(".app-sisi-menu") as HTMLElement).getAllByRole("link").map((l) => l.textContent);
     expect(nama.slice(0, 2)).toEqual(["Kasir", "Persetujuan"]);
@@ -105,6 +105,22 @@ describe("menu groups", () => {
     expect(ADA("Galat")).toBeNull();
     expect(screen.getByRole("button", { name: "KEUANGAN" })).toBeTruthy(); // Kas harian and Bayar tempo: still a group
     expect(ADA("Utang supplier")).toBeNull();
+  });
+
+  it("shows Sesi kas (KEUANGAN) and Kartu stok (BARANG & STOK) to the owner only", async () => {
+    const u = userEvent.setup();
+    const pemilik = await pasang("pemilik@contoh.test");
+    await u.click(await grup("BARANG & STOK"));
+    expect(ADA("Sesi kas")).not.toBeNull();
+    expect(ADA("Kartu stok")).not.toBeNull();
+    pemilik.unmount();
+    for (const email of ["senior@contoh.test", "kasir@contoh.test", "konsultan@contoh.test"]) {
+      const { unmount } = await pasang(email);
+      await screen.findAllByRole("link", { name: "Kasir" });
+      expect(ADA("Sesi kas")).toBeNull();
+      expect(ADA("Kartu stok")).toBeNull();
+      unmount();
+    }
   });
 
   it("gives the cashier PENJUALAN and KEUANGAN only", async () => {

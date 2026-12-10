@@ -35,6 +35,8 @@ import { type Adapter, GalatMasuk, GalatTransport, type MasukanPutusan, type Pen
 import { notaDariBaca } from "./cetak.ts";
 import type { FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan, FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { keAnggotaToko } from "./anggota.ts";
+import { keKartuStok } from "./kartu-stok.ts";
+import { keMutasiSesiKas, keSesiKasTutup } from "./sesi-kas.ts";
 import { peta, tanpaKosong } from "./laporan-peta.ts";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import { type DataHitungPc, type HasilBuatTautan, type MasukanBuatTautan, petaOpname } from "./opname.ts";
@@ -46,7 +48,10 @@ import type {
   BarisAudit,
   Galat,
   KasPembelianTunai,
+  KartuStokBaris,
   KeadaanLaci,
+  MutasiSesiKasBaris,
+  SesiKasTutup,
   NotaDitahan,
   PelangganToko,
   PembayaranSupplierBaris,
@@ -360,6 +365,15 @@ export class AdapterFirebase implements Adapter {
         jenis: String(m.jenis), jumlah: n(m.jumlah), catatan: s(m.catatan), waktu: String(m.waktu), dibuatOleh: String(m.dibuatOleh ?? ""),
       })),
     };
+  }
+  async sesiKasTutup(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<SesiKasTutup[]> {
+    return ambilDaftar(await this.baca("SesiKasTutup", { toko, dari, sampai, batas, lewati }), "vSesiKases").map(keSesiKasTutup);
+  }
+  async mutasiSesiKas(toko: string, sesi: string): Promise<MutasiSesiKasBaris[]> {
+    return ambilDaftar(await this.baca("MutasiSesiKas", { toko, sesi }), "mutasiUangs").map(keMutasiSesiKas);
+  }
+  async kartuStok(toko: string, barang: string, batas: number, lewati: number): Promise<KartuStokBaris[]> {
+    return ambilDaftar(await this.baca("KartuStok", { toko, barang, batas, lewati }), "mutasiStoks").map(keKartuStok);
   }
   async antrianCetak(toko: string): Promise<AntrianCetak[]> {
     return ambilDaftar(await this.baca("AntrianCetak", { toko }), "antrianCetaks").map((r) => {

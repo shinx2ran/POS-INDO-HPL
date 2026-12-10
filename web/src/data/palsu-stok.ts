@@ -147,7 +147,7 @@ export class StokPalsu {
       const selesai = buka < q ? buka : q;
       this.lapisan.push({ id: this.i.idBaru("a5"), tokoId: c.toko, barangId: b.id, sisa: q - selesai, biaya });
       b.stokMilli += q;
-      this.i.catatStok?.({ tokoId: b.tokoId, barangId: b.id, waktu: c.waktu, jenis: "penyesuaian", qtyMilli: q, hasilOpnameId: null });
+      this.i.catatStok?.({ tokoId: b.tokoId, barangId: b.id, waktu: c.waktu, jenis: "penyesuaian", qtyMilli: q, hasilOpnameId: null, oleh: c.uid, alasan, biayaSatuan: biaya ?? 0 });
       baris(q, biaya);
       if (selesai > 0n) {
         per("STOK_MINUS_DISELESAIKAN", { barang: [{ barang_id: b.id, qty: teks3(selesai), ...(pemilik ? { nilai_hpp: Number(bb(selesai * BigInt(biaya), 1000n)) } : {}) }] });
@@ -167,7 +167,7 @@ export class StokPalsu {
         mutasi.push({ id: this.i.idBaru("a6"), qty: teks3(-ambil), terbuka: false, ...(pemilik ? { biaya_satuan: l.biaya ?? 0, nilai: Number(-nilai) } : {}) });
       }
       b.stokMilli -= q;
-      this.i.catatStok?.({ tokoId: b.tokoId, barangId: b.id, waktu: c.waktu, jenis: "penyesuaian", qtyMilli: -q, hasilOpnameId: null });
+      this.i.catatStok?.({ tokoId: b.tokoId, barangId: b.id, waktu: c.waktu, jenis: "penyesuaian", qtyMilli: -q, hasilOpnameId: null, oleh: c.uid, alasan });
     }
     b.diubah = c.waktu;
     // 8. the approval, bound to this item, direction, quantity and the retur_toqoo flag; the use is the last check

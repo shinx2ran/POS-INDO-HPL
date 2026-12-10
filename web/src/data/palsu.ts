@@ -21,7 +21,10 @@ import {
   type PelangganToko,
   type PembayaranNota,
   type Persetujuan,
+  type KartuStokBaris,
+  type MutasiSesiKasBaris,
   type SesiKas,
+  type SesiKasTutup,
   type Tagihan,
   type TingkatHarga,
   type PengaturanTokoBaris,
@@ -107,6 +110,7 @@ interface SesiPalsu {
   uangDihitung: number | null;
   selisih: number | null;
   uangSeharusnya: number | null;
+  catatanTutup: string | null;
 }
 
 interface PelunasanPalsu {
@@ -669,6 +673,53 @@ export class AdapterPalsu implements Adapter {
     if (!s) return { sesi: null, mutasi: [] };
     return { sesi: this.vSesi(s), mutasi: this.mutasi.filter((x) => x.sesiId === s.id).map(({ jenis, jumlah, catatan, waktu, dibuatOleh }) => ({ jenis, jumlah, catatan, waktu, dibuatOleh })) };
   }
+  /** [rev 3.25] SesiKasTutup (pemilik): the closed sessions of the store with tanggal in dari..sampai, newest closing first. */
+  async sesiKasTutup(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<SesiKasTutup[]> {
+    this.jaringan();
+    this.pemilikSaja(toko);
+    return this.sesi.filter((s) => s.tokoId === toko && s.ditutupPada && s.tanggal >= dari && s.tanggal <= sampai)
+      .sort((x, y) => y.ditutupPada!.localeCompare(x.ditutupPada!) || x.id.localeCompare(y.id))
+      .slice(lewati, lewati + batas)
+      .map((s) => { const v = this.vSesi(s); return {
+        sesiKasId: s.id, tanggal: s.tanggal, dibukaOleh: s.dibukaOleh, dibukaPada: s.dibukaPada, modalAwal: s.modalAwal, uangSeharusnya: s.uangSeharusnya ?? v.uangSeharusnya,
+        penjualanTunai: v.penjualanTunai, pelunasan: v.pelunasan, kasMasuk: v.kasMasuk, kasKeluar: v.kasKeluar, setorBank: v.setorBank,
+        ditutupPada: s.ditutupPada, ditutupOleh: s.ditutupOleh, uangDihitung: s.uangDihitung, selisih: s.selisih, catatanTutup: s.catatanTutup,
+      }; });
+  }
+  /** [rev 3.25] MutasiSesiKas (pemilik): the drawer rows of one session of the store, in time order. */
+  async mutasiSesiKas(toko: string, sesi: string): Promise<MutasiSesiKasBaris[]> {
+    this.jaringan();
+    this.pemilikSaja(toko);
+    const dengarNota = new Set(["penjualan", "pengembalian", "pelunasan_tempo"]);
+    return this.mutasi.map((x, i) => ({ x, i })).filter(({ x }) => x.tokoId === toko && x.tempat === "laci" && x.sesiId === sesi)
+      .sort((p, q) => p.x.waktu.localeCompare(q.x.waktu) || p.i - q.i)
+      .map(({ x, i }) => {
+        // the fake keeps a nota's number in the note of these rows; the database keeps the nota itself
+        const nota = dengarNota.has(x.jenis) ? this.nota.find((n) => n.toko_id === toko && n.nomor === x.catatan) : undefined;
+        return { id: x.id ?? `mutasi-${i}`, jenis: x.jenis, jumlah: x.jumlah, catatan: nota ? null : x.catatan, waktu: x.waktu, dibuatOleh: x.dibuatOleh, notaId: nota?.id ?? null, notaNomor: nota?.nomor ?? null };
+      });
+  }
+  /** [rev 3.25] KartuStok (pemilik): the stock movements of one item of the store, newest first (the later written first on the same instant). */
+  async kartuStok(toko: string, barang: string, batas: number, lewati: number): Promise<KartuStokBaris[]> {
+    this.jaringan();
+    this.pemilikSaja(toko);
+    return this.mutasiStok.map((x, i) => ({ x, i })).filter(({ x }) => x.tokoId === toko && x.barangId === barang)
+      .sort((p, q) => q.x.waktu.localeCompare(p.x.waktu) || q.i - p.i)
+      .slice(lewati, lewati + batas)
+      .map(({ x, i }) => {
+        const biaya = x.biayaSatuan ?? 0;
+        const mutlak = x.qtyMilli < 0n ? -x.qtyMilli : x.qtyMilli;
+        const nilai = Number(bb(mutlak * BigInt(biaya), 1000n)) * (x.qtyMilli < 0n ? -1 : 1);
+        return {
+          id: `stok-${i}`, tanggal: tanggalWib(new Date(x.waktu)), waktu: x.waktu, jenis: x.jenis, qtyMilli: x.qtyMilli, biayaSatuan: biaya, nilai,
+          terbuka: false, biayaSementara: false, alasan: x.alasan ?? null, returToqoo: false, dibuatOleh: x.oleh ?? "", notaId: x.notaId ?? null, notaNomor: x.notaNomor ?? null,
+        };
+      });
+  }
+  /** The owner's reads: the same refusal as the database's PERAN_TIDAK_BOLEH check. */
+  private pemilikSaja(toko: string): void {
+    if (this.anggota(toko) !== "pemilik") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
+  }
   async antrianCetak(toko: string): Promise<AntrianCetak[]> {
     this.jaringan();
     this.anggota(toko);
@@ -1102,7 +1153,7 @@ export class AdapterPalsu implements Adapter {
         if (this.sesiTerbuka(c.toko)) throw new Tolak("SESI_SUDAH_DIBUKA");
         const s: SesiPalsu = {
           id: this.idBaru("d"), tokoId: c.toko, tanggal: c.tanggal, dibukaOleh: c.nama, dibukaPada: c.waktu, modalAwal: Number(m.modal_awal),
-          ditutupPada: null, ditutupOleh: null, uangDihitung: null, selisih: null, uangSeharusnya: null,
+          ditutupPada: null, ditutupOleh: null, uangDihitung: null, selisih: null, uangSeharusnya: null, catatanTutup: null,
         };
         this.sesi.push(s);
         return { data: { sesi_kas: { id: s.id, tanggal: s.tanggal, modal_awal: s.modalAwal } }, peringatan };
@@ -1117,6 +1168,7 @@ export class AdapterPalsu implements Adapter {
         s.selisih = s.uangDihitung - v.uangSeharusnya;
         s.ditutupPada = c.waktu;
         s.ditutupOleh = c.nama;
+        s.catatanTutup = typeof m.catatan === "string" && m.catatan.trim() ? m.catatan.trim() : null;
         const notaHari = this.nota.filter((n) => n.toko_id === c.toko && n.tanggal === s.tanggal);
         const perJenis: Record<string, number> = {};
         for (const x of this.mutasi.filter((x) => x.sesiId === s.id)) perJenis[x.jenis] = (perJenis[x.jenis] ?? 0) + x.jumlah;
@@ -1370,7 +1422,7 @@ export class AdapterPalsu implements Adapter {
         const q = milli(b.qty) * milli(b.isi ?? "1") / 1000n;
         br.stokMilli += q;
         br.diubah = c.waktu;
-        if (q !== 0n) this.mutasiStok.push({ tokoId: br.tokoId, barangId: br.id, waktu: c.waktu, jenis, qtyMilli: q, hasilOpnameId: null });
+        if (q !== 0n) this.mutasiStok.push({ tokoId: br.tokoId, barangId: br.id, waktu: c.waktu, jenis, qtyMilli: q, hasilOpnameId: null, oleh: c.uid, notaId: n.id, notaNomor: n.nomor });
       }
     }
   }
@@ -1726,15 +1778,19 @@ export class AdapterPalsu implements Adapter {
       this.penghitung.set(kunciHit, urut);
       nomor = `${awalanNota(c.toko)}-${yymmdd}-${String(urut).padStart(3, "0")}`;
     }
+    const barisStok: MutasiStokPalsu[] = [];
     for (const b of baris) {
       b.br.stokMilli -= b.dasar / 1000n;
       b.br.diubah = c.waktu;
       if (b.dasar / 1000n !== 0n) {
-        this.mutasiStok.push({ tokoId: b.br.tokoId, barangId: b.br.id, waktu: c.waktu, jenis: "penjualan", qtyMilli: -(b.dasar / 1000n), hasilOpnameId: null });
+        const x: MutasiStokPalsu = { tokoId: b.br.tokoId, barangId: b.br.id, waktu: c.waktu, jenis: "penjualan", qtyMilli: -(b.dasar / 1000n), hasilOpnameId: null, oleh: c.uid };
+        this.mutasiStok.push(x);
+        barisStok.push(x);
       }
       if (b.br.stokMilli < 0n) per("STOK_MINUS", { barang_id: b.br.id, kode: b.br.kode });
     }
     const idNota = this.idBaru("a");
+    for (const x of barisStok) { x.notaId = idNota; x.notaNomor = nomor; }
     const pbs: PembayaranNota[] = [];
     if (pindahan > 0) {
       pbs.push({ id: this.idBaru("bb"), jenis: "pindahan", metode: "pindahan", jumlah: pindahan, uang_diterima: null, kembalian: null, referensi: null, nota_asal_id: kor!.lama.id });
