@@ -139,6 +139,75 @@ describe("setting the own PIN", () => {
   });
 });
 
+describe("definite transport answers are not reported as a lost connection (review)", () => {
+  const tolak = async (kode: string, status: number | null) => {
+    const { GalatTransport } = await import("../src/data/adapter.ts");
+    const a = await palsuMasuk("senior@contoh.test");
+    const kirim = vi.spyOn(a, "aturPin").mockRejectedValue(new GalatTransport(kode, kode, status));
+    pasang(a);
+    const f = await form("PIN saya");
+    const u = await isi(f, "482913", "482913", "sandi123");
+    await u.click(tombol(f));
+    await waitFor(() => expect(kirim).toHaveBeenCalledTimes(1));
+    return f;
+  };
+  it("a rejected sign-in says to sign in again, clears the PIN and shows no offline banner", async () => {
+    for (const [kode, status] of [["unauthenticated", 401], ["permission-denied", 403]] as const) {
+      const f = await tolak(kode, status);
+      expect(await f.findByText("Sesi masuk tidak berlaku lagi. Keluar, masuk lagi, lalu ulangi. PIN tidak diganti.")).toBeTruthy();
+      expect(nilai(f, "PIN baru (6 angka)")).toBe("");
+      expect(screen.queryByText(/Tidak ada koneksi/)).toBeNull();
+      document.body.innerHTML = "";
+    }
+  });
+  it("a refused request says the PIN was not changed; the throttle shows no offline banner", async () => {
+    let f = await tolak("invalid-argument", null);
+    expect(await f.findByText("Permintaan ditolak. PIN tidak diganti.")).toBeTruthy();
+    expect(nilai(f, "PIN baru (6 angka)")).toBe("");
+    expect(screen.queryByText(/Tidak ada koneksi/)).toBeNull();
+    document.body.innerHTML = "";
+    f = await tolak("resource-exhausted", null);
+    expect(await f.findByText("Terlalu sering, tunggu sebentar lalu coba lagi")).toBeTruthy();
+    expect(nilai(f, "PIN baru (6 angka)")).toBe("482913");
+    expect(screen.queryByText(/Tidak ada koneksi/)).toBeNull();
+  });
+});
+
+describe("the owner's list (review)", () => {
+  it("a list that cannot be read says so and can be tried again; a refusal for another member is worded for the owner", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    vi.spyOn(a, "penyetuju").mockRejectedValueOnce(new Error("putus"));
+    pasang(a);
+    expect(await screen.findByText("Daftar penyetuju tidak dapat dimuat.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Coba lagi" }));
+    const f = await form("PIN penyetuju lain");
+    vi.spyOn(a, "aturPin").mockResolvedValue({ ok: false, kode: "BUKAN_ANGGOTA", pesan: "Pengguna bukan anggota toko ini", aksi: "simpan_pin", kunci: "k", ulangan: false, ref_galat: null, data: null as never, rincian: { pengguna_uid: "uid-senior-1" }, peringatan: [] });
+    const u = await isi(f, "905172", "905172", "sandi123");
+    await u.selectOptions(f.getByLabelText("Untuk siapa"), "uid-senior-1");
+    await u.click(tombol(f));
+    expect(await f.findByText(/hanya bisa diganti oleh orangnya sendiri/)).toBeTruthy();
+  });
+  it("the person cannot be changed while an answer is unknown", async () => {
+    const { GalatTransport } = await import("../src/data/adapter.ts");
+    const a = await palsuMasuk("pemilik@contoh.test");
+    vi.spyOn(a, "aturPin").mockRejectedValue(new GalatTransport("putus", "unavailable", null));
+    pasang(a);
+    const f = await form("PIN penyetuju lain");
+    const u = await isi(f, "905172", "905172", "sandi123");
+    await u.selectOptions(f.getByLabelText("Untuk siapa"), "uid-senior-1");
+    await u.click(tombol(f));
+    expect(await f.findByText(/PIN belum tentu tersimpan/)).toBeTruthy();
+    expect((f.getByLabelText("Untuk siapa") as HTMLSelectElement).disabled).toBe(true);
+  });
+  it("the PIN fields do not look like a change-password form to the browser", async () => {
+    const a = await palsuMasuk("kasir@contoh.test");
+    pasang(a);
+    const f = await form("PIN saya");
+    expect(f.getByLabelText("PIN baru (6 angka)").getAttribute("autocomplete")).toBe("off");
+    expect(f.getByLabelText("Ketik PIN baru sekali lagi").getAttribute("autocomplete")).toBe("off");
+  });
+});
+
 describe("the owner sets an approver's PIN", () => {
   it("needs a person, sends pengguna_uid, and leaves the owner's own PIN alone", async () => {
     const a = await palsuMasuk("pemilik@contoh.test");

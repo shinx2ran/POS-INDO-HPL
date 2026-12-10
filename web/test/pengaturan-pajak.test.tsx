@@ -133,8 +133,8 @@ describe("adding a row", () => {
     await u.click(tombolTambah());
     const d = await screen.findByRole("dialog", { name: "Tambah pengaturan pajak?" });
     expect(within(d).getAllByText(/./).map((x) => x.textContent).filter((x) => x && x.length > 25 && !x.includes("Tambah"))).toEqual([
-      "Mulai 20-12-2026, setiap nota CV Contoh Jaya dihitung tanpa PPN (Non-PKP).",
-      "Pengaturan pajak tidak bisa dihapus atau diubah sesudahnya. Kalau salah, tambahkan pengaturan lain untuk memperbaikinya.",
+      "Mulai 20-12-2026, setiap nota baru CV Contoh Jaya dihitung tanpa PPN (Non-PKP).",
+      "Pengaturan pajak tidak bisa dihapus atau diubah sesudahnya, dan nota yang sudah tersimpan tidak ikut berubah. Kalau salah, tambahkan pengaturan baru dengan tanggal yang sama: yang dibuat terakhir yang berlaku.",
     ]);
     expect(tambahPajak(a)).toHaveLength(1); // only the setup row so far
     await u.click(within(d).getByRole("button", { name: "Kembali" }));
@@ -171,7 +171,7 @@ describe("adding a row", () => {
     await u.click(screen.getByLabelText("PKP"));
     await u.click(tombolTambah());
     const d = await screen.findByRole("dialog");
-    expect(within(d).getByText("Mulai 25-12-2026, setiap nota CV Contoh Jaya dihitung sebagai PKP dengan PPN 11% (DPP 1/1).")).toBeTruthy();
+    expect(within(d).getByText("Mulai 25-12-2026, setiap nota baru CV Contoh Jaya dihitung sebagai PKP dengan PPN 11% (DPP 1/1).")).toBeTruthy();
     expect(within(d).getByText("Status tidak berubah: pada tanggal itu CV Contoh Jaya sudah PKP.")).toBeTruthy();
   });
 
@@ -204,7 +204,7 @@ describe("adding a row", () => {
     await u.click(screen.getByLabelText("PKP"));
     await u.click(tombolTambah());
     const d = await screen.findByRole("dialog");
-    expect(within(d).getByText("Mulai 07-12-2026, setiap nota CV Contoh Jaya dihitung sebagai PKP dengan PPN 12% (DPP 11/12).")).toBeTruthy();
+    expect(within(d).getByText("Mulai 07-12-2026, setiap nota baru CV Contoh Jaya dihitung sebagai PKP dengan PPN 12% (DPP 11/12).")).toBeTruthy();
     expect(within(d).queryByText(/Status tidak berubah/)).toBeNull();
     await u.click(within(d).getByRole("button", { name: "Ya, tambahkan" }));
     await screen.findByText("Pengaturan pajak ditambahkan.");

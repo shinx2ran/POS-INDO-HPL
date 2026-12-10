@@ -166,7 +166,7 @@ function IsiPajak({ tokoId, namaToko }: { tokoId: string; namaToko: string }) {
 
       {konfirmasi && hasil.muatan ? (
         <Konfirmasi judul="Tambah pengaturan pajak?" ya="Ya, tambahkan" onYa={() => void tambah()} onBatal={() => setKonfirmasi(false)}>
-          {teksKonfirmasiPajak(namaToko, f, hasil.berlaku).map((t, i) => <p key={i}>{t}</p>)}
+          {teksKonfirmasiPajak(namaToko, f, hasil.berlaku, daftar).map((t, i) => <p key={i}>{t}</p>)}
         </Konfirmasi>
       ) : null}
     </div>

@@ -25,13 +25,17 @@ export function Pin() {
   const toko = tokoAktif?.toko ?? null;
   const peran = tokoAktif?.peran ?? null;
   const [lain, setLain] = useState<Penyetuju[]>([]);
+  const [gagalMuat, setGagalMuat] = useState(false);
+  const [ulangMuat, setUlangMuat] = useState(0);
   useEffect(() => {
     let batal = false;
     setLain([]);
+    setGagalMuat(false);
     if (!toko || peran !== "pemilik" || !saya) return;
-    adapter.penyetuju(toko.id).then((d) => { if (!batal) setLain(d.filter((p) => p.uid !== saya.uid)); }).catch(() => undefined);
+    adapter.penyetuju(toko.id).then((d) => { if (!batal) setLain(d.filter((p) => p.uid !== saya.uid)); })
+      .catch(() => { if (!batal) setGagalMuat(true); });
     return () => { batal = true; };
-  }, [adapter, toko?.id, peran, saya?.uid]);
+  }, [adapter, toko?.id, peran, saya?.uid, ulangMuat]);
 
   if (!toko || !saya) return null;
   if (!peran || !PERAN_PIN.includes(peran)) return <PesanInfo warna="kuning">Peran Anda tidak memakai PIN.</PesanInfo>;
@@ -42,6 +46,12 @@ export function Pin() {
       <FormPin key={`${toko.id}/saya`} tokoId={toko.id} judul="PIN saya" tujuan={null} />
       {peran === "pemilik" && lain.length > 0 ? (
         <FormPin key={`${toko.id}/lain`} tokoId={toko.id} judul="PIN penyetuju lain" tujuan={lain} />
+      ) : null}
+      {gagalMuat ? (
+        <PesanInfo warna="kuning">
+          <span>Daftar penyetuju tidak dapat dimuat.</span>{" "}
+          <Tombol varian="kedua" onClick={() => setUlangMuat((n) => n + 1)}>Coba lagi</Tombol>
+        </PesanInfo>
       ) : null}
     </div>
   );
@@ -58,6 +68,8 @@ function FormPin({ tokoId, judul, tujuan }: { tokoId: string; judul: string; tuj
   const [sibuk, setSibuk] = useState(false);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [info, setInfo] = useState<{ teks: string; warna: "hijau" | "kuning" } | null>(null);
+  // an answer is unknown: the person stays as chosen until it is known (their old PIN may already be replaced)
+  const [menggantung, setMenggantung] = useState(false);
   // the key of the PIN being sent: kept while the same PIN for the same person is resent after an unknown outcome
   const kirimAkhir = useRef<{ kunci: string; uid: string; pin: string } | null>(null);
 
@@ -88,15 +100,36 @@ function FormPin({ tokoId, judul, tujuan }: { tokoId: string; judul: string; tuj
         tandaiKoneksi(false);
       } catch (g) {
         if (!(g instanceof GalatTransport)) throw g;
-        tandaiKoneksi(true);
-        // the outcome is unknown: the PIN stays typed so the same key is resent; only the password is asked again
         setSandi("");
-        setInfo({ teks: g.kode === "resource-exhausted" ? "Terlalu sering, tunggu sebentar lalu coba lagi" : "Tidak ada koneksi. PIN belum tentu tersimpan: tekan Simpan PIN lagi.", warna: "kuning" });
+        // definite answers of the function, not a lost connection: nothing was stored
+        const pasti = g.perluMasukUlang ? "Sesi masuk tidak berlaku lagi. Keluar, masuk lagi, lalu ulangi. PIN tidak diganti."
+          // the function found the sign-in too old although the password was just checked (a slow press): ask again
+          : g.kode === "failed-precondition" ? "Sandi perlu diketik lagi. Ulangi. PIN tidak diganti."
+          : g.kode === "invalid-argument" ? "Permintaan ditolak. PIN tidak diganti." : null;
+        if (pasti) {
+          kirimAkhir.current = null;
+          setMenggantung(false);
+          setPin(""); setUlang("");
+          setInfo({ teks: pasti, warna: "kuning" });
+          return;
+        }
+        // the throttle refused before anything was done: the PIN stays typed, the connection is fine
+        if (g.kode === "resource-exhausted") {
+          setInfo({ teks: "Terlalu sering, tunggu sebentar lalu coba lagi", warna: "kuning" });
+          return;
+        }
+        // the outcome is unknown: the PIN and the person stay so the same key is resent; only the password is asked again
+        tandaiKoneksi(true);
+        setMenggantung(true);
+        setInfo({ teks: "Tidak ada koneksi. PIN belum tentu tersimpan: tekan Simpan PIN lagi.", warna: "kuning" });
         return;
       }
       kirimAkhir.current = null;
+      setMenggantung(false);
       setPin(""); setUlang(""); setSandi("");
       if (j.ok) setInfo({ teks: tujuan ? `PIN ${tujuan.find((p) => p.uid === uid)?.nama ?? ""} tersimpan. Beri tahu orangnya langsung.` : "PIN tersimpan.", warna: "hijau" });
+      // 2.3.5: an owner of this store only may not set the PIN of someone who also works in a store they do not own
+      else if (tujuan && j.kode === "BUKAN_ANGGOTA") setInfo({ teks: "PIN orang ini hanya bisa diganti oleh orangnya sendiri, atau oleh pemilik semua toko tempat ia bekerja.", warna: "kuning" });
       else setTolak(j);
     } finally {
       setSibuk(false);
@@ -111,7 +144,7 @@ function FormPin({ tokoId, judul, tujuan }: { tokoId: string; judul: string; tuj
       {tujuan ? (
         <label className="flex flex-col gap-1 text-sm" htmlFor={`pin-uid-${id}`}>
           <span>Untuk siapa</span>
-          <select id={`pin-uid-${id}`} className="rounded border border-slate-300 px-2 py-1" value={uid} onChange={(e) => setUid(e.target.value)} disabled={sibuk} aria-describedby={`pin-uid-bantu-${id}`}>
+          <select id={`pin-uid-${id}`} className="rounded border border-slate-300 px-2 py-1" value={uid} onChange={(e) => setUid(e.target.value)} disabled={sibuk || menggantung} aria-describedby={`pin-uid-bantu-${id}`}>
             <option value="">Pilih orang…</option>
             {tujuan.map((p) => <option key={p.uid} value={p.uid}>{p.nama} ({NAMA_PERAN[p.peran] ?? p.peran})</option>)}
           </select>
@@ -120,12 +153,12 @@ function FormPin({ tokoId, judul, tujuan }: { tokoId: string; judul: string; tuj
       {tujuan ? <span id={`pin-uid-bantu-${id}`} className="-mt-2 text-xs text-slate-500">Pakai ini bila orangnya lupa PIN. PIN lamanya langsung tidak berlaku.</span> : null}
       <label className="flex flex-col gap-1 text-sm" htmlFor={`pin-baru-${id}`}>
         <span>PIN baru (6 angka)</span>
-        <input id={`pin-baru-${id}`} type="password" inputMode="numeric" autoComplete="new-password" className="w-40 rounded border border-slate-300 px-2 py-1 tracking-widest"
+        <input id={`pin-baru-${id}`} type="password" inputMode="numeric" autoComplete="off" data-1p-ignore data-lpignore="true" className="w-40 rounded border border-slate-300 px-2 py-1 tracking-widest"
           value={pin} onChange={(e) => setPin(angka(e.target.value))} disabled={sibuk} />
       </label>
       <label className="flex flex-col gap-1 text-sm" htmlFor={`pin-ulang-${id}`}>
         <span>Ketik PIN baru sekali lagi</span>
-        <input id={`pin-ulang-${id}`} type="password" inputMode="numeric" autoComplete="new-password" className="w-40 rounded border border-slate-300 px-2 py-1 tracking-widest"
+        <input id={`pin-ulang-${id}`} type="password" inputMode="numeric" autoComplete="off" data-1p-ignore data-lpignore="true" className="w-40 rounded border border-slate-300 px-2 py-1 tracking-widest"
           value={ulang} onChange={(e) => setUlang(angka(e.target.value))} disabled={sibuk} />
       </label>
       {pesan ? <span className="text-xs text-red-700" role="alert">{pesan}</span> : null}

@@ -166,6 +166,9 @@ export interface OpsiPin {
   sekarang?: () => number;
 }
 
+/** [rev 3.23] How old the sign-in (or re-authentication) may be when a PIN is set. */
+export const BATAS_MASUK_ATUR_MS = 5 * 60_000;
+
 /** Margin for the early lock check: the database's clock decides at the edge. */
 const MARGIN_KUNCI_MS = 5_000;
 
@@ -185,6 +188,14 @@ export async function tanganiPin(req: PermintaanPin, portal: PortalServer, peppe
   }
   try {
     if (d.metode === "atur") {
+      // [rev 3.23] (decision 294) A PIN is set only right after the password was typed: the ID token's auth_time
+      // (the last sign-in or re-authentication, seconds) must be recent. The app re-authenticates before it calls;
+      // a session left open at the till, or its stored token used outside the app, cannot replace a PIN.
+      const masuk = Number((req.auth?.token as { auth_time?: unknown } | undefined)?.auth_time);
+      if (!Number.isFinite(masuk) || sekarang - masuk * 1000 > BATAS_MASUK_ATUR_MS) {
+        logger.warn("pin: stale sign-in for atur");
+        throw new HttpsError("failed-precondition", "SANDI_DULU");
+      }
       const pemilikPin = d.pengguna_uid ?? uid;
       const pin_hash = await hashPin(d.pin, pepper, garam(pepper, d.kunci, pemilikPin));
       const muatan: Record<string, unknown> = { versi: 1, pin_hash };

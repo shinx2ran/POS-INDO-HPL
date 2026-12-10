@@ -72,7 +72,7 @@ export const BIDANG_TOKO: readonly BidangToko[] = [
   { field: "batasPersetujuanSenior", kunci: "batas_persetujuan_senior", label: "Batas persetujuan kasir senior", bagian: "batas", jenis: "uang", maks: UANG_MAKS,
     bantu: "Kasir senior tidak bisa menyetujui permintaan bernilai di atas jumlah ini; hanya pemilik yang bisa." },
   { field: "laporanPemilikSaja", kunci: "laporan_pemilik_saja", label: "Laporan hanya untuk pemilik", bagian: "wewenang", jenis: "saklar",
-    bantu: "Hidup: hanya pemilik yang membuka laporan dan nilai stok toko ini. Mati: anggota toko lain juga bisa membuka laporan." },
+    bantu: "Hidup: hanya pemilik yang membuka laporan dan nilai stok toko ini. Mati: semua anggota toko ini juga bisa membuka laporan; konsultan bisa membuka daftar PPN masukan." },
   { field: "pembelianOlehSenior", kunci: "pembelian_oleh_senior", label: "Pembelian oleh kasir senior", bagian: "wewenang", jenis: "saklar",
     bantu: "Hidup: kasir senior boleh memasukkan pembelian, tagihan ongkir dan pembayaran supplier, tetapi setiap pembelian perlu persetujuan pemilik." },
 ];
@@ -306,14 +306,24 @@ export function muatanPajak(daftar: readonly PengaturanPajakBaris[], f: FormPaja
   return { muatan, galat, berlaku };
 }
 
-/** The lines of the confirmation: what will happen from the date, whether the status changes, and that the row cannot be removed. */
-export function teksKonfirmasiPajak(namaToko: string, f: FormPajak, berlaku: PengaturanPajakBaris | null): string[] {
+/**
+ * The lines of the confirmation: what will happen from the date, until when (a row that already exists with a later date still takes over on its
+ * date), whether the status changes, and that the row cannot be removed. `daftar` is the store's rows as read.
+ */
+export function teksKonfirmasiPajak(namaToko: string, f: FormPajak, berlaku: PengaturanPajakBaris | null, daftar: readonly PengaturanPajakBaris[] = []): string[] {
   const p = berlaku ?? PAJAK_BAWAAN;
   const akibat = f.pkp
     ? `sebagai PKP dengan PPN ${persenDariBp(p.tarifPpnBp)}% (DPP ${p.dppPembilang}/${p.dppPenyebut})`
     : "tanpa PPN (Non-PKP)";
-  const baris = [`Mulai ${tanggalTampil(f.berlakuMulai)}, setiap nota ${namaToko} dihitung ${akibat}.`];
+  // the next row by date after the chosen one (urutBaru: newest first, so the last match is the nearest date; of one date the newest-made row comes first)
+  const nanti = urutBaru(daftar).filter((b) => b.berlakuMulai > f.berlakuMulai);
+  const tanggalBerikut = nanti.length > 0 ? nanti[nanti.length - 1]!.berlakuMulai : null;
+  const berikut = tanggalBerikut === null ? null : nanti.find((b) => b.berlakuMulai === tanggalBerikut)!;
+  const baris = [`Mulai ${tanggalTampil(f.berlakuMulai)}, setiap nota baru ${namaToko} dihitung ${akibat}.`];
+  if (berikut) {
+    baris.push(`Tetapi mulai ${tanggalTampil(berikut.berlakuMulai)} berlaku pengaturan yang sudah ada (${berikut.pkp ? `PKP, ${teksPpn(berikut)}` : "Non-PKP"}).`);
+  }
   if (berlaku && berlaku.pkp === f.pkp) baris.push(`Status tidak berubah: pada tanggal itu ${namaToko} sudah ${berlaku.pkp ? "PKP" : "Non-PKP"}.`);
-  baris.push("Pengaturan pajak tidak bisa dihapus atau diubah sesudahnya. Kalau salah, tambahkan pengaturan lain untuk memperbaikinya.");
+  baris.push("Pengaturan pajak tidak bisa dihapus atau diubah sesudahnya, dan nota yang sudah tersimpan tidak ikut berubah. Kalau salah, tambahkan pengaturan baru dengan tanggal yang sama: yang dibuat terakhir yang berlaku.");
   return baris;
 }

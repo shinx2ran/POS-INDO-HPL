@@ -36,7 +36,8 @@ afterAll(async () => {
   await db?.tutup();
 });
 
-const ANGGOTA = (uid: string) => ({ uid, token: { pos_anggota: true } }) as unknown as PermintaanPin["auth"];
+// auth_time: the password was just typed (method atur asks for a recent one, decision 294)
+const ANGGOTA = (uid: string, masukDetik = Math.floor(Date.now() / 1000)) => ({ uid, token: { pos_anggota: true, auth_time: masukDetik } }) as unknown as PermintaanPin["auth"];
 // the tests run many checks per uid: a throttle that never trips (the throttle has its own test)
 const OPSI = { pembatas: new PembatasPin(1e9) };
 const atur = (uid: string, pin: string, lain: Record<string, unknown> = {}) =>
@@ -94,6 +95,22 @@ describe("atur", () => {
     const n = panggilan.length;
     await expect(atur(KASIR, pin as string)).rejects.toMatchObject({ code: "invalid-argument", message: "MUATAN_TIDAK_VALID" });
     expect(panggilan.length).toBe(n);
+  });
+  it("[decision 294] atur needs a recent sign-in: an old or missing auth_time is refused and nothing is filed", async () => {
+    const data = { metode: "atur", toko: CV, kunci: kunciBaru(), pin: "482913" };
+    const kini = Math.floor(Date.now() / 1000);
+    const n = panggilan.length;
+    for (const masuk of [kini - 301, kini - 86_400, undefined, "x"]) {
+      const auth = { uid: KASIR, token: { pos_anggota: true, auth_time: masuk } } as unknown as PermintaanPin["auth"];
+      await expect(tanganiPin({ auth, data }, portal, PEPPER, OPSI)).rejects.toMatchObject({ code: "failed-precondition", message: "SANDI_DULU" });
+    }
+    expect(panggilan.length).toBe(n);
+    // four minutes old is still fine, and the other methods do not ask for it
+    const j = await tanganiPin({ auth: ANGGOTA(KASIR, kini - 240), data }, portal, PEPPER, OPSI);
+    expect(j.ok, j.kode).toBe(true);
+    const lama = { uid: KASIR, token: { pos_anggota: true, auth_time: kini - 86_400 } } as unknown as PermintaanPin["auth"];
+    const c = await tanganiPin({ auth: lama, data: { metode: "periksa", toko: CV, kunci: kunciBaru(), pin: "482913", tujuan_uid: KASIR } }, portal, PEPPER, OPSI);
+    expect(c.aksi).toBe("catat_coba_pin");
   });
   it("no sign-in -> unauthenticated; no claim -> permission-denied", async () => {
     const data = { metode: "atur", toko: CV, kunci: kunciBaru(), pin: "123456" };

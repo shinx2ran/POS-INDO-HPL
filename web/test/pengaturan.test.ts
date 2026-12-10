@@ -212,12 +212,20 @@ describe("the new tax row", () => {
   it("the confirmation names the store, the tax from the date, and that it cannot be removed; it says when the status does not change", () => {
     const kini = pajak("2027-01-01", true, { tarifPpnBp: 1100, dppPembilang: 1, dppPenyebut: 1 });
     expect(teksKonfirmasiPajak("CV Contoh Jaya", kolom({ pkp: true }), kini)).toEqual([
-      "Mulai 10-01-2027, setiap nota CV Contoh Jaya dihitung sebagai PKP dengan PPN 11% (DPP 1/1).",
+      "Mulai 10-01-2027, setiap nota baru CV Contoh Jaya dihitung sebagai PKP dengan PPN 11% (DPP 1/1).",
       "Status tidak berubah: pada tanggal itu CV Contoh Jaya sudah PKP.",
-      "Pengaturan pajak tidak bisa dihapus atau diubah sesudahnya. Kalau salah, tambahkan pengaturan lain untuk memperbaikinya.",
+      "Pengaturan pajak tidak bisa dihapus atau diubah sesudahnya, dan nota yang sudah tersimpan tidak ikut berubah. Kalau salah, tambahkan pengaturan baru dengan tanggal yang sama: yang dibuat terakhir yang berlaku.",
     ]);
-    expect(teksKonfirmasiPajak("Toko Contoh Dua", kolom({ pkp: false }), kini)[0]).toBe("Mulai 10-01-2027, setiap nota Toko Contoh Dua dihitung tanpa PPN (Non-PKP).");
+    expect(teksKonfirmasiPajak("Toko Contoh Dua", kolom({ pkp: false }), kini)[0]).toBe("Mulai 10-01-2027, setiap nota baru Toko Contoh Dua dihitung tanpa PPN (Non-PKP).");
     expect(teksKonfirmasiPajak("Toko Contoh Dua", kolom({ pkp: false }), kini)).toHaveLength(2);
-    expect(teksKonfirmasiPajak("Toko Contoh Dua", kolom({ pkp: true }), null)[0]).toBe("Mulai 10-01-2027, setiap nota Toko Contoh Dua dihitung sebagai PKP dengan PPN 12% (DPP 11/12).");
+    // [review] a row that already exists with a later date still takes over on its date: the dialog says so, naming the
+    // row that will apply then (of two rows on that date, the one made last), and ignores rows on or before the chosen date
+    const daftar = [pajak("2027-01-01", true), pajak("2027-02-01", true), pajak("2027-01-15", true), pajak("2027-01-15", false), pajak("2027-01-10", true)];
+    expect(teksKonfirmasiPajak("CV Contoh Jaya", kolom({ pkp: true }), daftar[0]!, daftar)[1])
+      .toBe("Tetapi mulai 15-01-2027 berlaku pengaturan yang sudah ada (Non-PKP).");
+    expect(teksKonfirmasiPajak("CV Contoh Jaya", kolom({ berlakuMulai: "2027-01-20", pkp: false }), daftar[3]!, daftar)[1])
+      .toBe("Tetapi mulai 01-02-2027 berlaku pengaturan yang sudah ada (PKP, PPN 12% · DPP 11/12).");
+    expect(teksKonfirmasiPajak("CV Contoh Jaya", kolom({ berlakuMulai: "2027-02-01", pkp: false }), daftar[1]!, daftar).join(" ")).not.toContain("Tetapi");
+    expect(teksKonfirmasiPajak("Toko Contoh Dua", kolom({ pkp: true }), null)[0]).toBe("Mulai 10-01-2027, setiap nota baru Toko Contoh Dua dihitung sebagai PKP dengan PPN 12% (DPP 11/12).");
   });
 });
