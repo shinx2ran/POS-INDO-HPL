@@ -1006,6 +1006,22 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   };
 
   simpanRef.current = simpan;   // the newest save (the one that sees the cart after a quantity cell was just taken)
+  /** Set by a press on Simpan that only took a typed quantity (or found it not a quantity): the click of that same press does not save */
+  const tahanKlik = useRef(false);
+  /**
+   * The press on Simpan comes before the quantity cell loses focus: the cell is taken here by the rule of F9 (a number that is not
+   * a quantity is said, not quietly put back; a changed quantity shows its total first), so a click never records what was not on screen.
+   */
+  const tekanTombolSimpan = () => {
+    tahanKlik.current = false;
+    const sel = qtySedangDiisi.current;
+    if (!sel || sel.menyusun()) return;
+    let hasil = "sama" as "salah" | "sama" | "ubah";
+    flushSync(() => { hasil = sel.komit(); });
+    if (hasil === "sama") return;
+    tahanKlik.current = true;
+    setInfo(hasil === "salah" ? "Jumlah barang tidak valid." : "Jumlah diubah. Periksa total, lalu tekan Simpan lagi.");
+  };
   // F9 saves, F4 goes to "Uang diterima" (keyboard only, 8.5.5); Escape returns to the search box.
   useEffect(() => {
     if (!aktif) return;   // hidden under another page: no key of the till may act there
@@ -1429,7 +1445,13 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
           </div>
         ) : null}
         <div className="flex gap-2">
-          <Tombol className="flex-1 py-3 text-lg" disabled={!bisaSimpan} onClick={simpan}>{sibuk ? "Menyimpan…" : koreksi ? "Simpan koreksi (F9)" : kertas ? "Simpan nota kertas (F9)" : "Simpan (F9)"}</Tombol>
+          <Tombol className="flex-1 py-3 text-lg" disabled={!bisaSimpan} onPointerDown={tekanTombolSimpan}
+            onClick={(e) => {
+              // `detail` 0 = Enter or Space on the button: no press came before it, so an old mark of a press let go elsewhere does not count
+              const tahan = tahanKlik.current && e.detail !== 0;
+              tahanKlik.current = false;
+              if (!tahan) void simpan();
+            }}>{sibuk ? "Menyimpan…" : koreksi ? "Simpan koreksi (F9)" : kertas ? "Simpan nota kertas (F9)" : "Simpan (F9)"}</Tombol>
           <Tombol varian="kedua" disabled={!k.baris.length || putus || !!koreksi || !!kertas || cartDuaToko || sibuk || periksa} title={sibuk || periksa ? CATATAN_TUNGGU : kertas ? "Nota kertas tidak bisa ditahan" : cartDuaToko ? CATATAN_DUA_TOKO : undefined} data-tahan onClick={tahan}>Tahan</Tombol>
           <Tombol varian="kedua" disabled={kunciBatal} title={kunciBatal ? CATATAN_TUNGGU : undefined} onClick={bersih}>Kosongkan</Tombol>
         </div>

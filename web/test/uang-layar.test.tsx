@@ -667,3 +667,59 @@ describe("Kasir: holding a cart twice", () => {
     expect(a.log.filter((x) => x.aksi === "tahan_nota")).toHaveLength(1);
   });
 });
+
+describe("Kasir: the Simpan button follows the same quantity rule as F9", () => {
+  async function siapKasir() {
+    const u = userEvent.setup();
+    const a = await palsuMasuk("kasir@contoh.test");
+    await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 100_000 });
+    pasang(a, "/kasir");
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    await u.type(await screen.findByRole("textbox", { name: "Cari barang" }), "hpl putih");
+    await screen.findAllByRole("option", { name: /hpl putih/i });
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+    return { a, u };
+  }
+
+  it("a number that is not a quantity in the cell, then a click on Simpan: nothing is sent and the screen says why", async () => {
+    const { a, u } = await siapKasir();
+    const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
+    await u.clear(q);
+    await u.type(q, "0");
+    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    expect(await screen.findByText("Jumlah barang tidak valid.")).toBeTruthy();
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
+  });
+
+  it("a changed quantity, then a click on Simpan: the first click only takes it (new total, a message); the next click saves it", async () => {
+    const { a, u } = await siapKasir();
+    const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
+    await u.clear(q);
+    await u.type(q, "3");
+    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    expect(await screen.findByText("Jumlah diubah. Periksa total, lalu tekan Simpan lagi.")).toBeTruthy();
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
+    await waitFor(() => expect(screen.getByTestId("total").textContent).toContain("Rp 555.000"));
+    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await screen.findByTestId("nomor-nota");
+    const jual = a.log.filter((x) => x.aksi === "simpan_nota");
+    expect(jual).toHaveLength(1);
+    expect((jual[0]!.muatan.baris as { qty: string }[])[0]!.qty).toBe("3");
+    expect((jual[0]!.muatan.pembayaran as { jumlah: number }[])[0]!.jumlah).toBe(555_000);   // 3 x 185.000
+  });
+
+  it("a press on Simpan that is let go elsewhere does not swallow the next click", async () => {
+    const { a, u } = await siapKasir();
+    const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
+    await u.clear(q);
+    await u.type(q, "3");
+    const tombol = screen.getByRole("button", { name: /Simpan/ });
+    await u.pointer([{ keys: "[MouseLeft>]", target: tombol }, { target: document.body }, { keys: "[/MouseLeft]" }]);
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
+    await waitFor(() => expect(screen.getByTestId("total").textContent).toContain("Rp 555.000"));
+    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await screen.findByTestId("nomor-nota");
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(1);
+  });
+});
