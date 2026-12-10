@@ -61,7 +61,8 @@ function KeputusanToko({ toko }: { toko: string }) {
   const [isian, setIsian] = useState<Isian | null>(tersimpan);
   const minta = useRef(0);
 
-  const muat = useCallback(async (): Promise<{ semua: BarisKeputusanPpn[]; pasti: boolean } | null> => {
+  /** The fresh decisions; "gagal" when a read failed (what the screen shows is then not known to be current); null when a newer reload took over. */
+  const muat = useCallback(async (): Promise<{ semua: BarisKeputusanPpn[]; pasti: boolean } | "gagal" | null> => {
     const n = ++minta.current;
     setPesan(null);
     const [p, r] = await Promise.all([
@@ -81,7 +82,7 @@ function KeputusanToko({ toko }: { toko: string }) {
       // nothing stale stays after a failed read
       setPerlu(null); setRiwayat([]); setPasti(false); setTerpotong(false); setTambahan(new Map());
       setPesan(p.pesan);
-      return null;
+      return "gagal";
     }
     setPerlu(p.nilai);
     if (!r.ok) { setRiwayat([]); setPasti(false); setTerpotong(false); setPesan(r.pesan); } else {
@@ -105,7 +106,7 @@ function KeputusanToko({ toko }: { toko: string }) {
       if (n !== minta.current) return null;
       setTambahan(t.ok ? t.nilai : new Map());
     }
-    return r.ok ? { semua: r.nilai.semua, pasti: !r.nilai.terpotong } : null;
+    return r.ok ? { semua: r.nilai.semua, pasti: !r.nilai.terpotong } : "gagal";
   }, [adapter, baca, toko, hari]);
   useEffect(() => { void muat(); }, [muat]);
 
@@ -202,7 +203,8 @@ function KeputusanToko({ toko }: { toko: string }) {
             const akhir = jenis === "dibebankan" ? "dibebankan ke biaya" : jenis === "dikreditkan" ? "dikreditkan" : "dikembalikan seperti sebelum diputuskan";
             void muat().then((baru) => {
               // a decision answered but no longer the active one of its document (undone meanwhile): not reported as recorded
-              if (jenis !== "pembalikan" && x && baru?.pasti && keputusanAktif(baru.semua).get(d.dokumenId)?.keputusanId !== x.id) {
+              if (baru === "gagal") setInfo("Jawaban diterima, tetapi daftar tidak bisa dimuat ulang. Tekan Muat ulang untuk memastikan keputusan yang berlaku.");
+              else if (jenis !== "pembalikan" && x && baru?.pasti && keputusanAktif(baru.semua).get(d.dokumenId)?.keputusanId !== x.id) {
                 setInfo("Keputusan itu sudah dibatalkan. Tidak ada keputusan yang berlaku untuk dokumen ini.");
               } else setInfo(`Keputusan dicatat: PPN masukan ${NAMA_DOKUMEN[d.jenisDokumen]} ${d.nomor} ${akhir}${x ? `, sebesar ${rupiah(x.jumlah)}` : ""}`);
               // another unsettled intent, if any, comes next

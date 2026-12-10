@@ -51,6 +51,7 @@ import { useKirim } from "../komponen/kirim.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { KotakUang } from "../komponen/KotakUang.tsx";
 import { jebakTab } from "../komponen/useJebakFokus.ts";
+import { teksSebelumPindaian } from "../data/pindaian.ts";
 import { InputUang, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 import { PESAN_KODE } from "@pos/kontrak";
@@ -181,6 +182,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   const [hargaManual, setHargaManual] = useState<{ i: number; id: { barangId: string; satuanJualId: string; tokoId: string }; nama: string; teks: string; dari: HTMLElement | null; info?: string } | null>(null);
   // what the box held and when it changed (ms), to tell a barcode scanner's burst from a person typing
   const riwayatKetik = useRef<{ t: number; teks: string }[]>([]);
+  // "Tahan": the small dialog that asks the name of the held cart (the text typed, where the focus returns to)
+  const [namaTahan, setNamaTahan] = useState<{ teks: string; dari: HTMLElement | null; info?: string } | null>(null);
+  const riwayatNama = useRef<{ t: number; teks: string }[]>([]);
   const [berubah, setBerubah] = useState<Set<number>>(new Set());
   const [memuat, setMemuat] = useState(true);
   const [galatKatalog, setGalatKatalog] = useState<string | null>(null);
@@ -877,10 +881,32 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     }
   };
 
-  const tahan = async () => {
+  const tahan = () => {
     if (!anggotaCart || !k.baris.length || kertas || cartDuaToko || sibuk || periksa) return;   // never while a save's key is in doubt
-    const nama = window.prompt("Nama untuk nota ditahan (mis. nama pembeli)", k.pelanggan?.nama ?? "")?.trim();
+    const awal = k.pelanggan?.nama ?? "";
+    riwayatNama.current = [{ t: Date.now(), teks: awal }];
+    setNamaTahan({ teks: awal, dari: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+  };
+  /** Closes the name dialog (a cancel, as a cancelled prompt was) and puts the focus back. */
+  const tutupNamaTahan = () => {
+    const dari = namaTahan?.dari;
+    setNamaTahan(null);
+    if (dari) setTimeout(() => { if (dari.isConnected) dari.focus(); }, 0);
+  };
+  /** The name is given: an empty name holds nothing, as the prompt's empty answer did; a scan's burst before Enter is no name. */
+  const pakaiNamaTahan = async () => {
+    if (!namaTahan) return;
+    const akhir = Date.now();
+    const lama = teksSebelumPindaian(riwayatNama.current, akhir);
+    if (lama) {
+      setNamaTahan({ ...namaTahan, teks: lama.teks, info: "Terbaca seperti pindaian barcode. Nota tidak ditahan." });
+      riwayatNama.current = [{ t: akhir - 301, teks: lama.teks }];
+      return;
+    }
+    const nama = namaTahan.teks.trim();
+    tutupNamaTahan();
     if (!nama) return;
+    if (!anggotaCart || !k.baris.length || kertas || cartDuaToko || sibuk || periksa) return;
     const m = { ...muatanNota(k, h, { mintaCetak: false, perangkat }) } as Record<string, unknown>;
     delete m.versi;
     const hsl = await kirim("tahan_nota", anggotaCart.toko.id, kunciBaru(), { versi: 1, nama_tahan: nama.slice(0, 40), keranjang: m });
@@ -906,14 +932,10 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   const pakaiHargaManual = () => {
     if (!hargaManual) return;
     const { i, id, teks } = hargaManual;
-    // a barcode scanner types into the focused box and ends with Enter: 8 or more digit-adding changes of the box within 300 ms before this is no
-    // person typing (a paste is one change). Counted by changes, not digits gained: the scan replaces the selected old price.
+    // a barcode scanner types into the focused box and ends with Enter (data/pindaian.ts)
     const akhir = Date.now();
-    const digit = (t: string) => t.replace(/\D/g, "").length;
-    const r = riwayatKetik.current;
-    const tambah = r.filter((x, j) => j > 0 && x.t >= akhir - 300 && digit(x.teks) > digit(r[j - 1]!.teks)).length;
-    if (tambah >= 8) {
-      const lama = [...riwayatKetik.current].reverse().find((x) => x.t < akhir - 300) ?? riwayatKetik.current[0]!;
+    const lama = teksSebelumPindaian(riwayatKetik.current, akhir);
+    if (lama) {
       setHargaManual({ ...hargaManual, teks: lama.teks, info: "Terbaca seperti pindaian barcode. Harga tidak diubah." });
       riwayatKetik.current = [{ t: akhir - 301, teks: lama.teks }];
       return;
@@ -929,7 +951,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   useEffect(() => {
     if (!aktif) return;   // hidden under another page: no key of the till may act there
     const f = (e: KeyboardEvent) => {
-      if (dialog || hargaManual) return;
+      if (dialog || hargaManual || namaTahan) return;
       // Ctrl, Alt or Meta with F4 / F9 keep their system meaning (Alt+F4 closes the window)
       const sistem = e.ctrlKey || e.altKey || e.metaKey;
       if (e.key === "F9" && !sistem) { e.preventDefault(); void simpan(); }
@@ -1019,7 +1041,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   return (
     <div onFocusCapture={(e) => { fokusAkhir.current = e.target as HTMLElement; }}
       className="grid grid-cols-1 gap-3 lg:h-[calc(100dvh-1.5rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:grid-rows-[minmax(0,1fr)]">
-      <div inert={hargaManual !== null} className="flex min-h-0 flex-col gap-2">
+      <div inert={hargaManual !== null || namaTahan !== null} className="flex min-h-0 flex-col gap-2">
         {memuat ? <PesanInfo>Memuat katalog…</PesanInfo> : null}
         {galatKatalog ? <PesanInfo warna="kuning">{galatKatalog}</PesanInfo> : null}
         {/* [rev 3.13 review] a paper send of unknown outcome: the entry is in doubt, nothing is added to it */}
@@ -1029,7 +1051,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
         <div><Tombol varian="kedua" className="text-xs" onClick={() => segarkan(true)}>Muat ulang katalog</Tombol></div>
       </div>
 
-      <section aria-label="Keranjang" inert={hargaManual !== null} className="kasir-panel flex min-h-0 flex-col gap-2 rounded border border-slate-200 bg-white p-3 lg:overflow-y-auto">
+      <section aria-label="Keranjang" inert={hargaManual !== null || namaTahan !== null} className="kasir-panel flex min-h-0 flex-col gap-2 rounded border border-slate-200 bg-white p-3 lg:overflow-y-auto">
         {koreksi ? (
           <div role="region" aria-label="Koreksi nota" className="flex flex-col gap-1 rounded border border-amber-400 bg-amber-50 p-2 text-sm">
             <div className="flex items-center gap-2">
@@ -1332,6 +1354,29 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
           <Tombol varian="kedua" disabled={kunciBatal} title={kunciBatal ? CATATAN_TUNGGU : undefined} onClick={bersih}>Kosongkan</Tombol>
         </div>
       </section>
+
+      {namaTahan ? (
+        <div role="dialog" aria-modal="true" aria-label="Nama nota ditahan" className="dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Escape") { e.preventDefault(); tutupNamaTahan(); return; }
+            jebakTab(e);
+          }}>
+          <div className="dialog-panel w-full max-w-sm rounded bg-white p-4 shadow-xl">
+            <h2 className="mb-1 text-lg font-bold">Tahan nota</h2>
+            <label className="flex flex-col text-sm">Nama untuk nota ditahan (mis. nama pembeli)
+              <input aria-label="Nama untuk nota ditahan (mis. nama pembeli)" autoFocus autoComplete="off" onFocus={(e) => e.currentTarget.select()} className="rounded border border-slate-300 px-2 py-1"
+                value={namaTahan.teks} onChange={(e) => { const t = e.target.value; riwayatNama.current.push({ t: Date.now(), teks: t }); setNamaTahan((x) => (x ? { ...x, teks: t, info: undefined } : x)); }}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void pakaiNamaTahan(); } }} />
+            </label>
+            {namaTahan.info ? <p role="status" className="mt-1 text-sm text-amber-800">{namaTahan.info}</p> : null}
+            <div className="mt-3 flex gap-2">
+              <Tombol onClick={() => void pakaiNamaTahan()}>Tahan</Tombol>
+              <Tombol varian="kedua" onClick={tutupNamaTahan}>Batal</Tombol>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {hargaManual ? (
         <div role="dialog" aria-modal="true" aria-label="Harga manual" className="dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"

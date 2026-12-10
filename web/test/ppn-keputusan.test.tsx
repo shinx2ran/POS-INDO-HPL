@@ -587,3 +587,20 @@ describe("review fixes: a frozen decision is settled first, the active decision 
     expect(screen.queryAllByTestId(/^keputusan-/)).toHaveLength(0);
   });
 });
+
+describe("the reload after an answer", () => {
+  it("when the list cannot be read again, the answer is not told as fact", async () => {
+    const u = userEvent.setup();
+    const a = await palsuMasuk("pemilik@contoh.test");
+    await beli(a, "INV-R-1");
+    pasang(a);
+    await u.click(await screen.findByRole("button", { name: "Bebankan ke biaya INV-R-1" }));
+    await u.type(kotakAlasan(), "uji");
+    await u.click(screen.getByRole("button", { name: "Lanjut" }));
+    vi.spyOn(a, "perluKeputusanPpn").mockRejectedValue(new GalatTransport("Failed to fetch"));
+    await u.click(screen.getByRole("button", { name: "Ya, catat keputusan" }));
+    expect(await screen.findByText("Jawaban diterima, tetapi daftar tidak bisa dimuat ulang. Tekan Muat ulang untuk memastikan keputusan yang berlaku.")).toBeTruthy();
+    expect(screen.queryByText(/Keputusan dicatat/)).toBeNull();
+    expect(kirimanKe(a)).toHaveLength(1);
+  });
+});

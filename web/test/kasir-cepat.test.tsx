@@ -12,7 +12,7 @@ import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import type { ModeKoreksi } from "../src/hal/Kasir.tsx";
-import { CV, SEKARANG } from "./bantu.ts";
+import { CV, SEKARANG, tahanDengan } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
 
@@ -356,8 +356,7 @@ async function siapkan(u: U, a: AdapterPalsu): Promise<string> {
   pasang(a, "/kasir");
   await tambah(u, "lem", 1);
   await tambah(u, "hpl putih", 2);
-  vi.spyOn(window, "prompt").mockReturnValueOnce("Pak Contoh");
-  await u.click(screen.getByRole("button", { name: "Tahan" }));
+  await tahanDengan(u, "Pak Contoh");
   await waitFor(() => expect(a.log.filter((x) => x.aksi === "tahan_nota")).toHaveLength(1));
   await waitFor(() => expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0));
   await tambah(u, "hpl putih", 1);

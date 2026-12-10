@@ -217,8 +217,10 @@ try {
   await page.getByRole("listbox", { name: "Hasil cari" }).getByRole("option").first().waitFor();
   await cari.press("Enter");
   await page.getByTestId("baris-keranjang").first().waitFor();
-  page.once("dialog", (d) => d.accept("Pak Uji Tahan"));
   await page.getByRole("button", { name: "Tahan" }).click();
+  const kotakNama = page.getByRole("dialog", { name: "Nama nota ditahan" }).getByRole("textbox");
+  await kotakNama.fill("Pak Uji Tahan");
+  await kotakNama.press("Enter");
   await page.getByRole("link", { name: "Ditahan" }).click();
   await page.getByText("Pak Uji Tahan", { exact: true }).waitFor();   // exact: the Kasir kept underneath (hidden) says "Nota ditahan: Pak Uji Tahan"
   await page.getByRole("button", { name: "Lanjutkan" }).click();
@@ -233,8 +235,10 @@ try {
   await page.getByRole("listbox", { name: "Hasil cari" }).getByRole("option").first().waitFor();
   await cari.press("Enter");
   await page.getByTestId("baris-keranjang").first().waitFor();
-  page.once("dialog", (d) => d.accept("Pak Uji Dua"));
   await page.getByRole("button", { name: "Tahan" }).click();
+  const kotakNama2 = page.getByRole("dialog", { name: "Nama nota ditahan" }).getByRole("textbox");
+  await kotakNama2.fill("Pak Uji Dua");
+  await kotakNama2.press("Enter");
   await page.getByRole("link", { name: "Ditahan" }).click();
   await page.getByText("Pak Uji Dua", { exact: true }).waitFor();
   await page.evaluate(() => {

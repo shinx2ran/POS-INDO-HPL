@@ -81,12 +81,24 @@ Open follow-ups:
 | Filters on Riwayat and Pembelian | Built; Sonnet review, findings fixed; on the practice app | `web/src/komponen/SaringDaftar.tsx` |
 | Owner screen "Anggota toko" (decision 295): role change, switch off/on | Built; Opus review, findings fixed with tests | `web/src/hal/Anggota.tsx` |
 | Customer import screen (`impor_pelanggan`) | Built; Opus review, findings fixed with tests, fixes not re-reviewed | `web/src/hal/PelangganImpor.tsx` |
+| Owner screens "Sesi kas" and "Kartu stok" | Built; reviewed | `web/src/hal/SesiKas.tsx`, `KartuStok.tsx` |
+| Number separators (thousand dots) in the money fields | Built; reviewed | `web/src/komponen/KotakUang.tsx`, `web/src/data/uang-ketik.ts` |
+| Purchase item picker with search | Built; reviewed | `web/src/hal/FormPembelian.tsx` |
+| Kasir "Harga manual" dialog: modal, bound to its line, scanner guard | Built; reviewed | `web/src/hal/Kasir.tsx`, `web/src/data/pindaian.ts` |
+| Price list download (the bulk price update goes through the Barang import) | Built; reviewed | `web/src/data/daftar-harga.ts`, `web/src/hal/BarangImpor.tsx` |
+| `catat_coretax` action and `VTugasCoretax` (decisions 298, 299) | Built; reviewed | `db/migrations/0400_aksi_nota.sql`, `dataconnect/schema/schema.gql` |
+| Coretax screens: "Catat Coretax" form and owner screen "Tugas Coretax" | Built; reviewed, findings fixed with tests | `web/src/komponen/CatatCoretax.tsx`, `web/src/hal/TugasCoretax.tsx` |
+| Owner screen "Keputusan PPN masukan" (`putuskan_ppn_masukan`) | Built; reviewed, findings fixed with tests | `web/src/hal/KeputusanPpn.tsx`, `web/src/komponen/PutuskanPpn.tsx` |
 
 Known and left as is: `_cek_pemanggil` reads the caller's membership before the store lock and does not lock it, so
 an owner action already under way when another owner demotes that caller can still complete (a window of
 milliseconds; the same result as if it had arrived just before). Reported by the review of decision 295, not
 reproduced; it holds for every action, not only `ubah_keanggotaan`.
 
+Also known and left as is:
+- The Coretax number check lets zero-width characters through in SQL (the screen strips them).
+- `MutasiSesiKas` has a limit of 2000.
+- Coretax form: a kept intent of a nota reopens frozen until it is settled.
+
 Queue, in order: customer import; opening stock
-with cost (waits for the owner's yes); bulk price update by Excel; closed cash sessions; `catat_coretax` and the PPN
-masukan decision; kartu stok.
+with cost (waits for the owner's yes).

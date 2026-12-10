@@ -372,3 +372,88 @@ describe("Pembelian: tagihan ongkir, PPN tertera", () => {
     expect(within(jumlah.closest("label")!).getByText("Jumlah tagihan")).toBeTruthy();
   });
 });
+
+describe("Kasir: the name of a held cart (a dialog, no longer window.prompt)", () => {
+  async function siapKasir() {
+    const a = await palsuMasuk("kasir@contoh.test");
+    await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 100_000 });
+    pasang(a, "/kasir");
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    const u = userEvent.setup();
+    await u.type(await screen.findByRole("textbox", { name: "Cari barang" }), "hpl putih");
+    await screen.findAllByRole("option", { name: /hpl putih/i });
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+    return { a, u };
+  }
+  const NAMA = "Nama untuk nota ditahan (mis. nama pembeli)";
+  const tahanan = (a: AdapterPalsu) => a.log.filter((x) => x.aksi === "tahan_nota");
+  const buka = async (u: ReturnType<typeof userEvent.setup>) => {
+    await u.click(screen.getByRole("button", { name: "Tahan" }));
+    const d = await screen.findByRole("dialog", { name: "Nama nota ditahan" });
+    return { d, kotak: within(d).getByLabelText(NAMA) as HTMLInputElement };
+  };
+
+  it("a modal box with the prompt's label: typing a name and Enter holds the cart with the same payload; no window.prompt", async () => {
+    const { a, u } = await siapKasir();
+    const prompt = vi.spyOn(window, "prompt");
+    const { d, kotak } = await buka(u);
+    expect(d.getAttribute("aria-modal")).toBe("true");
+    expect(document.activeElement).toBe(kotak);
+    expect(kotak.value).toBe("");
+    expect(screen.getByRole("region", { name: "Keranjang" }).closest("[inert]")).not.toBeNull();
+    await u.keyboard("{F9}");                       // the till's keys do not act while it is open
+    expect(screen.getByRole("dialog", { name: "Nama nota ditahan" })).toBeTruthy();
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
+    await u.type(kotak, "  Pak Contoh {Enter}");
+    await waitFor(() => expect(tahanan(a)).toHaveLength(1));
+    expect(prompt).not.toHaveBeenCalled();
+    const m = tahanan(a)[0]!.muatan as Record<string, unknown>;
+    expect(m.versi).toBe(1);
+    expect(m.nama_tahan).toBe("Pak Contoh");
+    expect((m.keranjang as Record<string, unknown>).versi).toBeUndefined();
+    expect(Object.keys(m).sort()).toEqual(["keranjang", "nama_tahan", "versi"]);
+    await waitFor(() => expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0));
+    expect(await screen.findByText("Nota ditahan: Pak Contoh")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Nama nota ditahan" })).toBeNull();
+  });
+
+  it("the name is cut to 40 letters; Escape and Batal cancel as a cancelled prompt did (nothing sent, the cart stays, the focus returns); an empty name holds nothing", async () => {
+    const { a, u } = await siapKasir();
+    const tombol = screen.getByRole("button", { name: "Tahan" });
+    let { kotak } = await buka(u);
+    await u.type(kotak, "x");
+    await u.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Nama nota ditahan" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(tombol));
+    ({ kotak } = await buka(u));
+    await u.click(screen.getByRole("button", { name: "Batal" }));
+    expect(screen.queryByRole("dialog", { name: "Nama nota ditahan" })).toBeNull();
+    ({ kotak } = await buka(u));
+    await u.type(kotak, "   {Enter}");
+    expect(screen.queryByRole("dialog", { name: "Nama nota ditahan" })).toBeNull();
+    expect(tahanan(a)).toHaveLength(0);
+    expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1);
+    ({ kotak } = await buka(u));
+    await u.paste("N".repeat(50));
+    await new Promise((r) => setTimeout(r, 20));
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(tahanan(a)).toHaveLength(1));
+    expect((tahanan(a)[0]!.muatan as { nama_tahan: string }).nama_tahan).toBe("N".repeat(40));
+  });
+
+  it("a barcode scan typed into the open box does not hold the cart", async () => {
+    const { a, u } = await siapKasir();
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-07T03:00:00Z") });
+    try {
+      const { kotak } = await buka(u);
+      await u.type(kotak, "Pak");
+      vi.setSystemTime(new Date("2026-12-07T03:00:01Z"));
+      await u.type(kotak, "8991234567890{Enter}");
+      expect(screen.getByRole("dialog", { name: "Nama nota ditahan" })).toBeTruthy();
+      expect(screen.getByText("Terbaca seperti pindaian barcode. Nota tidak ditahan.")).toBeTruthy();
+      expect(kotak.value).toBe("Pak");
+      expect(tahanan(a)).toHaveLength(0);
+    } finally { vi.useRealTimers(); }
+  });
+});

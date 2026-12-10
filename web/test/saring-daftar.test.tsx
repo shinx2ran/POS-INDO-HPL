@@ -137,8 +137,8 @@ describe("Riwayat: the search bar", () => {
     const u = userEvent.setup();
     await riwayatTersaring();
     await tabelNota();
-    fireEvent.keyDown(document.body, { key: "/" });
-    expect(document.activeElement).toBe(kotak());
+    // the box is on screen a little before its "/" listener is attached (a passive effect): the key is sent again until it is
+    await waitFor(() => { fireEvent.keyDown(document.body, { key: "/" }); expect(document.activeElement).toBe(kotak()); });
     await u.type(kotak(), "rina");
     await waitFor(async () => expect(await nomorDiTabel()).toHaveLength(1));
     await u.keyboard("{Escape}");

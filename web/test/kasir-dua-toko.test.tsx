@@ -15,7 +15,7 @@ import { BAYAR_AWAL, bagiUangDiterima, hitungKeranjang, keranjangKosong, muatanK
 import { skemaMuatan } from "../src/data/muatan.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
-import { CV, TOKO2, hargaManual, muatanTunai, satuanDari } from "./bantu.ts";
+import { CV, TOKO2, hargaManual, muatanTunai, satuanDari, tahanDengan } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
 type M = Record<string, unknown>;
@@ -417,13 +417,13 @@ describe("the Kasir screen with items of both stores", () => {
     pasang(a);
     await hpl(u);
     // HPL-0001 is 185.000 in the catalogue; the cashier types 170.000, then holds the cart under a name
-    const prompt = vi.spyOn(window, "prompt").mockReturnValueOnce("Pak Contoh");
+    const prompt = vi.spyOn(window, "prompt");
     await hargaManual(u, within(screen.getAllByTestId("baris-keranjang")[0]!).getByTitle("Harga manual"), "170000");
     await waitFor(() => expect(angkaDari("total")).toBe(170_000));
-    await u.click(screen.getByRole("button", { name: "Tahan" }));
+    await tahanDengan(u, "Pak Contoh");
     await waitFor(() => expect(log(a, "tahan_nota")).toHaveLength(1));
     expect(((log(a, "tahan_nota")[0]!.muatan.keranjang as M).baris as M[])[0]!.harga_manual).toEqual({ harga: 170_000 });
-    expect(prompt).toHaveBeenCalledTimes(1);   // only the name of the held cart is still a prompt
+    expect(prompt).not.toHaveBeenCalled();   // no window.prompt is left in Kasir
     await waitFor(() => expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0));
     await u.click(screen.getByRole("link", { name: /Ditahan/ }));
     await u.click(await screen.findByRole("button", { name: "Lanjutkan" }));
