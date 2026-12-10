@@ -70,7 +70,7 @@ const BATAS_PILIHAN = 15;
 interface Tampil { label: string; f: FormBeli; alasan: string }
 
 function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
-  const { adapter, tokoAktif, katalog: kat, saya } = useApp();
+  const { adapter, tokoAktif, katalog: kat, tokoJual } = useApp();
   const baca = useBaca();
   const navigate = useNavigate();
   const toko = tokoAktif!.toko.id;
@@ -82,7 +82,9 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
   const [pajak, setPajak] = useState<PengaturanPajakBaris[]>([]);
   // the item picker uses the device catalogue and the search of the Kasir screen (see `Barang dibeli`), not a read of its own
   useSyncExternalStore((f) => kat.dengar(f), () => kat.nomorVersi);
+  // "gagal" = no copy at all; "siap" with `katGalat` = a copy is searched although it could not be brought up to date
   const [katMuat, setKatMuat] = useState<"memuat" | "siap" | "gagal">("memuat");
+  const [katGalat, setKatGalat] = useState<string | null>(null);
   const [katUlang, setKatUlang] = useState(0);
   const [kas, setKas] = useState<KasPembelianTunai[]>([]);
   const [pesan, setPesan] = useState<string | null>(null);
@@ -112,15 +114,23 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
   useEffect(() => {
     let batal = false;
     setKatMuat("memuat");
-    kat.pastikan(toko).then(() => {
+    setKatGalat(null);
+    void baca(() => kat.pastikan(toko)).then((h) => {
       if (batal) return;
-      setKatMuat("siap");
-      // only for the "ada di <toko>" hint: the other stores' copies, best effort; their items are never offered here
-      for (const k of saya?.keanggotaan ?? []) if (k.toko.id !== toko) kat.pastikan(k.toko.id).catch(() => undefined);
-    }, () => { if (!batal) setKatMuat("gagal"); });
+      if (h.ok) {
+        setKatMuat("siap");
+        // only for the "ada di <toko>" hint: the copies of the other stores this person sells in (as Kasir), best effort; their items are never offered here
+        for (const k of tokoJual) if (k.toko.id !== toko) kat.pastikan(k.toko.id).catch(() => undefined);
+        return;
+      }
+      if (h.masukUlang) setPesan("Masuk ulang");
+      setKatGalat(h.pesan);
+      // a copy already in memory or storage keeps being searched (as Kasir does); without any copy the search is hidden
+      setKatMuat(kat.adaSalinan(toko) ? "siap" : "gagal");
+    });
     return () => { batal = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kat, toko, katUlang]);
+  }, [kat, toko, katUlang, baca]);
 
   const sup = supplier.find((s) => s.id === f.supplierId) ?? null;
   const pkpEfektif = sup ? (sup.pkp ?? f.supplierPkp) : null;
@@ -144,9 +154,9 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
   // nothing found here: say so, and name the store whose (already loaded) catalogue has it; the item is never taken from there
   const tokoLain = useMemo(() => {
     if (!hasilCari || cocok.length || !teksCari) return [];
-    return (saya?.keanggotaan ?? []).filter((k) => k.toko.id !== toko && kat.adaSalinan(k.toko.id) && cariBarang(kat.indeksCari, teksCari, { batas: 1, toko: [k.toko.id] }).hasil.length > 0).map((k) => k.toko.nama);
+    return tokoJual.filter((k) => k.toko.id !== toko && kat.adaSalinan(k.toko.id) && cariBarang(kat.indeksCari, teksCari, { batas: 1, toko: [k.toko.id] }).hasil.length > 0).map((k) => k.toko.nama);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasilCari, cocok, teksCari, saya, toko, versiKat]);
+  }, [hasilCari, cocok, teksCari, tokoJual, toko, versiKat]);
 
   const ubah = (p: Partial<FormBeli>) => { setF((x) => ({ ...x, ...p })); setTolak(null); };
   const pilihSupplier = (idS: string) => {
@@ -311,11 +321,17 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
           <div className="relative mb-2 w-96">
             {katMuat === "gagal" ? (
               <PesanInfo warna="kuning">
-                <div>Katalog barang tidak bisa dimuat, jadi barang belum bisa dicari.</div>
+                <div>Katalog barang tidak bisa dimuat, jadi barang belum bisa dicari.{katGalat && katGalat !== "Tidak ada koneksi" ? ` ${katGalat}.` : ""}</div>
                 <Tombol varian="kedua" className="mt-1" onClick={() => setKatUlang((x) => x + 1)}>Coba lagi</Tombol>
               </PesanInfo>
             ) : (
               <>
+                {katGalat ? (
+                  <PesanInfo warna="kuning">
+                    <div>Katalog barang tidak bisa diperbarui; yang dicari adalah salinan terakhir di perangkat.</div>
+                    <Tombol varian="kedua" className="mt-1" onClick={() => setKatUlang((x) => x + 1)}>Coba lagi</Tombol>
+                  </PesanInfo>
+                ) : null}
                 <input aria-label="Cari barang" placeholder="Cari kode atau nama barang toko ini" autoComplete="off" className="w-full rounded border px-2 py-1" value={cari} onChange={(e) => setCari(e.target.value)} />
                 {katMuat === "memuat" ? <div className="text-xs text-slate-500">Memuat katalog…</div> : null}
               </>

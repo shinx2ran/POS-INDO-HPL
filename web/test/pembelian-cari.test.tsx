@@ -163,4 +163,63 @@ describe("what the list says", () => {
     await u.type(await kotak(), "hpl-0001");
     expect(await within(await daftar()).findByRole("button", { name: /HPL-0001/ })).toBeTruthy();
   });
+
+  it("keeps searching the copy already on the device when it cannot be brought up to date, and says so", async () => {
+    const u = userEvent.setup();
+    const penyimpan = new PenyimpanMemori();
+    // first visit: the copy is loaded and kept on the device
+    const a1 = await siap();
+    const h1 = render(
+      <MemoryRouter initialEntries={["/pembelian/baru"]}>
+        <PenyediaApp adapter={a1} penyimpan={penyimpan} projek="uji"><App /></PenyediaApp>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    await screen.findByLabelText("Cari barang");
+    h1.unmount();
+    // second visit, the connection is down
+    const a2 = await siap();
+    vi.spyOn(a2, "katalogKasir").mockRejectedValue(new GalatTransport("Tidak ada koneksi", "unavailable", 503));
+    vi.spyOn(a2, "katalogKasirSejak").mockRejectedValue(new GalatTransport("Tidak ada koneksi", "unavailable", 503));
+    render(
+      <MemoryRouter initialEntries={["/pembelian/baru"]}>
+        <PenyediaApp adapter={a2} penyimpan={penyimpan} projek="uji"><App /></PenyediaApp>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/Katalog barang tidak bisa diperbarui/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Coba lagi" })).toBeTruthy();
+    await u.type(screen.getByLabelText("Cari barang"), "doff putih");
+    expect(await within(await daftar()).findByRole("button", { name: /HPL-0001 · HPL Putih Doff 0,8mm/ })).toBeTruthy();
+  });
+
+  it("names another store only when this person sells in it today", async () => {
+    const u = userEvent.setup();
+    // Dec 2026: the second store does not sell yet, so its catalogue is not offered as a hint
+    pasang(await siap());
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    await u.type(await kotak(), "cat tembok");
+    expect(await screen.findByText("Barang tidak ditemukan di toko ini")).toBeTruthy();
+    expect(screen.queryByText(/ada di/)).toBeNull();
+  });
+
+  it("switching the store gives an empty form: a line of one store is never saved under the other", async () => {
+    const u = userEvent.setup();
+    const a = await siap(FEB);
+    vi.useFakeTimers({ toFake: ["Date"], now: FEB, shouldAdvanceTime: true });
+    try {
+      pasang(a);
+      await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+      await u.type(await kotak(), "hpl-0001");
+      await u.click(await within(await daftar()).findByRole("button", { name: /HPL-0001/ }));
+      expect(screen.getByLabelText("Qty baris 1")).toBeTruthy();
+      const pilih = screen.getByRole("combobox", { name: "Toko" });
+      const lain = within(pilih).getAllByRole("option").find((o) => (o as HTMLOptionElement).value !== CV) as HTMLOptionElement;
+      await u.selectOptions(pilih, lain.value);
+      await waitFor(() => expect(screen.queryByLabelText("Qty baris 1")).toBeNull());
+      expect((await kotak() as HTMLInputElement).value).toBe("");
+      expect(a.log.filter((x) => x.aksi === "simpan_pembelian")).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

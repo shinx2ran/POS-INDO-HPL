@@ -2,7 +2,7 @@
 // the rule is in data/uang-ketik.ts) and hands the formatted text up. Used by InputUang (amount as a number) and directly by the fields
 // that keep the typed text themselves (price cells, limits, cost). Text the field's parser refuses is shown as typed. While an IME composes
 // text nothing is reformatted and the caret is left alone. Quantities, percentages, PINs, phone numbers and days do not use this box.
-import { type InputHTMLAttributes, useLayoutEffect, useRef, useState } from "react";
+import { type InputHTMLAttributes, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ketikUang } from "../data/uang-ketik.ts";
 
 type Sifat = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "inputMode" | "type">;
@@ -11,7 +11,18 @@ export function KotakUang({ value, onTeks, longgar = false, terima, ...sifat }: 
   const kotak = useRef<HTMLInputElement>(null);
   const caret = useRef<number | null>(null);
   const menyusun = useRef(false);
+  const pilihan = useRef<{ awal: number; akhir: number } | null>(null);
   const [, tik] = useState(0);
+
+  // the selection as it was just before a key changes the text (a native beforeinput comes before the change; keydown covers the rest)
+  const catat = (el: HTMLInputElement) => { pilihan.current = { awal: el.selectionStart ?? 0, akhir: el.selectionEnd ?? 0 }; };
+  useEffect(() => {
+    const el = kotak.current;
+    if (!el) return;
+    const f = () => catat(el);
+    el.addEventListener("beforeinput", f);
+    return () => el.removeEventListener("beforeinput", f);
+  }, []);
 
   // the caret goes where the typing was, after the new text is in the box
   useLayoutEffect(() => {
@@ -22,7 +33,8 @@ export function KotakUang({ value, onTeks, longgar = false, terima, ...sifat }: 
   });
 
   const olah = (el: HTMLInputElement, arah: "mundur" | "maju" | null) => {
-    const h = ketikUang(el.value, el.selectionStart ?? el.value.length, value, arah, longgar, terima);
+    const h = ketikUang(el.value, el.selectionStart ?? el.value.length, value, arah, longgar, terima, arah && pilihan.current ? pilihan.current : undefined);
+    pilihan.current = null;
     caret.current = h.sah ? h.caret : null;
     onTeks(h.teks);
     tik((x) => x + 1);   // a render even when the text did not change, so the caret is put back
@@ -34,6 +46,7 @@ export function KotakUang({ value, onTeks, longgar = false, terima, ...sifat }: 
       ref={kotak}
       inputMode="numeric"
       value={value}
+      onKeyDown={(e) => { catat(e.currentTarget); sifat.onKeyDown?.(e); }}
       onCompositionStart={() => { menyusun.current = true; }}
       onCompositionEnd={(e) => { menyusun.current = false; olah(e.currentTarget, null); }}
       onChange={(e) => {

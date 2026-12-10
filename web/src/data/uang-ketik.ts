@@ -43,10 +43,15 @@ function diterima(raw: string, sebelum: string, terima?: (teks: string) => boole
  * @param sebelum what the box showed before the keystroke
  * @param hapus   "mundur" (Backspace) or "maju" (Delete) when the keystroke was a one-key deletion
  * @param longgar the field's own parser keeps every digit and drops everything else (no refusals): format whatever is typed
+ * @param pilihan the selection in the box before the keystroke: a Backspace/Delete over a selection that covers only dots changes nothing
+ *                (the neighbouring-digit rule is for a collapsed caret only)
  * @param terima  what the field's own parser accepts, when it is stricter than `uangMasukan` (limits and prices refuse "1.5" and leading
  *                zeros): text it refuses is left as typed, so the field still refuses it
  */
-export function ketikUang(raw: string, caret: number, sebelum: string, hapus: "mundur" | "maju" | null = null, longgar = false, terima?: (teks: string) => boolean): HasilKetik {
+export function ketikUang(raw: string, caret: number, sebelum: string, hapus: "mundur" | "maju" | null = null, longgar = false, terima?: (teks: string) => boolean, pilihan?: { awal: number; akhir: number }): HasilKetik {
+  if (hapus && pilihan && pilihan.awal !== pilihan.akhir && raw.length < sebelum.length && /\d/.test(sebelum) && raw.replace(/\D/g, "") === sebelum.replace(/\D/g, "")) {
+    return { teks: sebelum, caret: pilihan.akhir, sah: true };
+  }
   // refused by the field's parser, or no digit at all ("Rp", ".", spaces: the screens judge these themselves): left exactly as typed
   if (!longgar && (!diterima(raw, sebelum, terima) || (raw !== "" && !/\d/.test(raw)))) return { teks: raw, caret, sah: false };
   let digit = raw.replace(/\D/g, "");

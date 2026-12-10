@@ -12,7 +12,7 @@ import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { Tombol } from "../src/komponen/umum.tsx";
 import { PenyediaApp } from "../src/konteks.tsx";
-import { CV, SEKARANG } from "./bantu.ts";
+import { CV, SEKARANG, hargaManual } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
 
@@ -78,8 +78,7 @@ describe("A2 row controls and money boxes are big enough to hit", () => {
     expect(kelas(screen.getByTitle("Harga manual"))).toContain("harga-ubah");
     expect(kelas(screen.getByLabelText("Hapus baris 1"))).toContain("w-9");
     // the manual price keeps its mark and behaviour
-    vi.spyOn(window, "prompt").mockReturnValue("170000");
-    await u.click(screen.getByTitle("Harga manual"));
+    await hargaManual(u, screen.getByTitle("Harga manual"), "170000");
     expect((await screen.findByTestId("harga-manual")).textContent).toBe("harga manual");
   });
 });

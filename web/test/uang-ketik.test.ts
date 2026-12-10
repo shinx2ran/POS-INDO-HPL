@@ -125,4 +125,13 @@ describe("kelompokRibuan", () => {
   it("groups by thousands", () => {
     expect([ "", "7", "999", "1000", "1234567", "9999999999999" ].map(kelompokRibuan)).toEqual(["", "7", "999", "1.000", "1.234.567", "9.999.999.999.999"]);
   });
+
+  it("a Backspace or Delete over a selection of only the dot changes nothing; a collapsed caret still takes the neighbouring digit", () => {
+    expect(ketikUang("1000", 1, "1.000", "mundur", false, undefined, { awal: 1, akhir: 2 })).toMatchObject({ teks: "1.000", sah: true });
+    expect(ketikUang("1000", 1, "1.000", "maju", false, undefined, { awal: 1, akhir: 2 })).toMatchObject({ teks: "1.000", sah: true });
+    expect(ketikUang("1000", 1, "1.000", "mundur", false, undefined, { awal: 2, akhir: 2 }).teks).toBe("0");
+    expect(ketikUang("1000", 1, "1.000", "mundur").teks).toBe("0");
+    // a selection that holds a digit is a normal deletion
+    expect(ketikUang("000", 0, "1.000", "mundur", false, undefined, { awal: 0, akhir: 2 }).teks).toBe("0");
+  });
 });

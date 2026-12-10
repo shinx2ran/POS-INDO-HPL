@@ -15,7 +15,7 @@ import { skemaMuatan } from "../src/data/muatan.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PESAN_KODE } from "@pos/kontrak";
 import { PenyediaApp } from "../src/konteks.tsx";
-import { CV, SEKARANG, TOKO2, muatanTunai, satuanDari } from "./bantu.ts";
+import { CV, SEKARANG, TOKO2, hargaManual, muatanTunai, satuanDari } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
 type M = Record<string, unknown>;
@@ -667,7 +667,6 @@ describe("the paper mode of the till", () => {
     const u = userEvent.setup();
     const a = await siap();
     a.ubahHarga("LEM-0001", 60_000, new Date("2026-12-05T05:00:00Z"));   // 52,000 until 5 Dec, then 60,000
-    const prompt = vi.spyOn(window, "prompt").mockReturnValue("45000");
     pasang(a);
     await lem(u);
     await nyalakan(u);
@@ -689,8 +688,7 @@ describe("the paper mode of the till", () => {
     await waitFor(() => expect(total()).toBe(208_000 + 185_000));       // 4 x 52,000 + 185,000
     expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(2);
     // a manual price on a line is its own; a new line of the unit (the manual line does not take it) is at the paper date's price
-    await u.click(within(screen.getAllByTestId("baris-keranjang")[0]!).getByTitle("Harga manual"));
-    expect(prompt).toHaveBeenCalled();
+    await hargaManual(u, within(screen.getAllByTestId("baris-keranjang")[0]!).getByTitle("Harga manual"), "45000");
     await waitFor(() => expect(total()).toBe(4 * 45_000 + 185_000));
     await lem(u);
     await waitFor(() => expect(total()).toBe(4 * 45_000 + 185_000 + 52_000));

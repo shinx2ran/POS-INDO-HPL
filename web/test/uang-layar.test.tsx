@@ -5,7 +5,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { PESAN_KODE } from "@pos/kontrak";
+import { describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
@@ -73,6 +74,24 @@ describe("InputUang: typing", () => {
     expect(kotak().value).toBe("12.000");
     expect(terakhir).toBe(12_000);
     expect(caret()).toBe(2);
+  });
+
+  it("Backspace or Delete over a selection that covers only the dot changes nothing", async () => {
+    const u = userEvent.setup();
+    render(<Kotak awal={1000} />);
+    kotak().focus();
+    kotak().setSelectionRange(1, 2);   // "1[.]000"
+    await u.keyboard("{Backspace}");
+    expect(kotak().value).toBe("1.000");
+    expect(terakhir).toBe(1000);
+    kotak().setSelectionRange(1, 2);
+    await u.keyboard("{Delete}");
+    expect(kotak().value).toBe("1.000");
+    expect(terakhir).toBe(1000);
+    // a selection with a digit in it still deletes that digit
+    kotak().setSelectionRange(0, 2);   // "[1.]000"
+    await u.keyboard("{Backspace}");
+    expect(kotak().value).toBe("0");
   });
 
   it("Delete before a dot removes the digit after it", async () => {
@@ -173,6 +192,81 @@ describe("Kasir", () => {
     const jual = a.log.filter((x) => x.aksi === "simpan_nota");
     expect(jual).toHaveLength(1);
     expect((jual[0]!.muatan.pembayaran as Record<string, unknown>[])[0]).toMatchObject({ metode: "tunai", jumlah: 185_000, uang_diterima: 200_000 });
+  });
+});
+
+describe("Kasir: harga manual per satuan (a dialog, no longer window.prompt)", () => {
+  async function siapKasir() {
+    const a = await palsuMasuk("kasir@contoh.test");
+    await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 100_000 });
+    pasang(a, "/kasir");
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    const u = userEvent.setup();
+    await u.type(await screen.findByRole("textbox", { name: "Cari barang" }), "hpl putih");
+    await screen.findAllByRole("option", { name: /hpl putih/i });
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+    return { a, u };
+  }
+
+  it("typing 125000 shows 125.000, Enter sets the line's price and the saved payload carries it as harga_manual", async () => {
+    const { a, u } = await siapKasir();
+    const prompt = vi.spyOn(window, "prompt");
+    const tombol = screen.getByTitle("Harga manual");
+    await u.click(tombol);
+    const kotak = within(await screen.findByRole("dialog", { name: "Harga manual" })).getByLabelText("Harga manual per satuan") as HTMLInputElement;
+    expect(document.activeElement).toBe(kotak);
+    expect(kotak.value).toBe("185.000");
+    await u.clear(kotak);
+    await u.type(kotak, "125000");
+    expect(kotak.value).toBe("125.000");
+    await u.keyboard("{Enter}");
+    expect(screen.queryByRole("dialog", { name: "Harga manual" })).toBeNull();
+    expect(prompt).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByTestId("total").textContent).toContain("Rp 125.000"));
+    expect(screen.getByTestId("harga-manual").textContent).toBe("harga manual");
+    expect(screen.getByTitle("Harga manual").textContent).toBe("125.000");
+    expect(document.activeElement).toBe(screen.getByTitle("Harga manual"));
+    await u.type(screen.getByLabelText("Uang diterima"), "125000");
+    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await screen.findByTestId("nomor-nota");
+    const kirim = a.log.filter((x) => x.aksi === "simpan_nota");
+    expect(kirim).toHaveLength(1);
+    expect((kirim[0]!.muatan.baris as Record<string, unknown>[])[0]!.harga_manual).toEqual({ harga: 125_000 });
+    expect(kirim[0]!.muatan.total_tampil).toBe(125_000);
+  });
+
+  it("Escape cancels and changes nothing; the till's keys do not act while it is open; the focus returns", async () => {
+    const { u } = await siapKasir();
+    const tombol = screen.getByTitle("Harga manual");
+    await u.click(tombol);
+    const kotak = await within(await screen.findByRole("dialog", { name: "Harga manual" })).findByLabelText("Harga manual per satuan");
+    await u.clear(kotak);
+    await u.type(kotak, "1000");
+    await u.keyboard("{F9}");
+    expect(screen.getByRole("dialog", { name: "Harga manual" })).toBeTruthy();   // F9 did not save
+    await u.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Harga manual" })).toBeNull();
+    expect(screen.getByTestId("total").textContent).toContain("Rp 185.000");
+    expect(screen.queryByTestId("harga-manual")).toBeNull();
+    expect(screen.queryByTestId("nomor-nota")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(tombol));
+  });
+
+  it("an empty box is a cancel, and a price over the limit says the invalid-price message", async () => {
+    const { u } = await siapKasir();
+    await u.click(screen.getByTitle("Harga manual"));
+    const kotak = await within(await screen.findByRole("dialog", { name: "Harga manual" })).findByLabelText("Harga manual per satuan");
+    await u.clear(kotak);
+    await u.keyboard("{Enter}");
+    expect(screen.queryByTestId("harga-manual")).toBeNull();
+    expect(screen.getByTestId("total").textContent).toContain("Rp 185.000");
+    await u.click(screen.getByTitle("Harga manual"));
+    const k2 = await within(await screen.findByRole("dialog", { name: "Harga manual" })).findByLabelText("Harga manual per satuan");
+    await u.clear(k2);
+    await u.type(k2, "9000000000001{Enter}");
+    expect(await screen.findByText(PESAN_KODE.HARGA_TIDAK_VALID!)).toBeTruthy();
+    expect(screen.getByTestId("total").textContent).toContain("Rp 185.000");
   });
 });
 

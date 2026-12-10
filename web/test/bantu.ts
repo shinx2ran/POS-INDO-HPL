@@ -29,3 +29,12 @@ export function muatanTunai(s: BarisKatalog, qty: string, total: number, ekstra:
     ...ekstra,
   };
 }
+
+/** Kasir: opens the "Harga manual per satuan" dialog of a line (its price button), types `teks` and confirms with Enter. */
+export async function hargaManual(u: { click: (e: Element) => Promise<void>; clear: (e: Element) => Promise<void>; type: (e: Element, t: string) => Promise<void> }, tombol: HTMLElement, teks: string): Promise<void> {
+  const { screen } = await import("@testing-library/react");
+  await u.click(tombol);
+  const kotak = (await screen.findByRole("dialog", { name: "Harga manual" })).querySelector("input")!;
+  await u.clear(kotak);
+  await u.type(kotak, teks === "" ? "{Enter}" : `${teks}{Enter}`);
+}

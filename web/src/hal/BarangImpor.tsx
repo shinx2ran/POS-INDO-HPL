@@ -11,8 +11,11 @@
 import type { Aksi, DataImporBarang, Jawaban } from "@pos/kontrak";
 import { useRef, useState } from "react";
 import { type Bagian, bagiBagian, bandingkanHarga, cekBarang, type HasilBanding, type HasilCek, JUDUL_BARANG, JUDUL_HARGA, type KatalogDikenal, LEMBAR_BARANG, LEMBAR_DAFTAR, LEMBAR_HARGA, muatanBagian, pengaturanImporBarang, periksaJudul } from "../data/barang-impor.ts";
+import { buatDaftarHarga, namaDaftarHarga } from "../data/daftar-harga.ts";
+import { unduhBerkas } from "../data/laporan.ts";
 import { angka, tanggalWib } from "../data/waktu.ts";
 import { BATAS_BERKAS_BYTE, bacaXlsx, GalatXlsx } from "../data/xlsx.ts";
+import { tulisXlsx } from "../data/xlsx-tulis.ts";
 import { PilihBerkas } from "../komponen/PilihBerkas.tsx";
 import { BannerBelumPasti, periksaNiat } from "../komponen/beli.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
@@ -54,6 +57,26 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
   /** the number of the latest file picked: the result of an earlier, slower check is thrown away */
   const pilihKe = useRef(0);
   const berjalan = useRef(false);
+  const [mengunduh, setMengunduh] = useState(false);
+  const [infoUnduh, setInfoUnduh] = useState<string | null>(null);
+
+  /** "Unduh daftar harga (Excel)": this store's current items, units and prices as a file this import accepts unchanged. */
+  const unduhHarga = async () => {
+    setInfoUnduh(null);
+    const tokoKode = saya?.keanggotaan.find((k) => k.toko.id === toko)?.toko.kode;
+    if (!tokoKode) return setInfoUnduh("Toko tidak dikenal");
+    setMengunduh(true);
+    try {
+      try { await katalog.pastikan(toko); } catch { if (!katalog.adaSalinan(toko)) return setInfoUnduh("Katalog tidak bisa dimuat"); }
+      const d = buatDaftarHarga(katalog.semuaBaris(toko), tokoKode);
+      unduhBerkas(namaDaftarHarga(tokoKode, tanggalWib(new Date())), tulisXlsx(d.lembar));
+      setInfoUnduh(`${angka(d.satuan)} satuan dari ${angka(d.barang)} barang ditulis.${d.tanpaHarga ? ` ${angka(d.tanpaHarga)} satuan tanpa harga Standar tidak ikut.` : ""}`);
+    } catch {
+      setInfoUnduh("Berkas tidak bisa dibuat");
+    } finally {
+      setMengunduh(false);
+    }
+  };
 
   const atur = (i: number, s: Status) => {
     statusRef.current = statusRef.current.map((x, k) => (k === i ? s : x));
@@ -193,6 +216,13 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
         Pilih templat barang versi 6 yang sudah diisi (versi 5 juga bisa, tanpa kolom Merek). Berkas diperiksa dulu di sini dan belum ada yang disimpan. Baris yang bermasalah dilewati, sisanya dimuat
         per bagian. Berkas yang sama aman dikirim ulang. Berkas lama akan mengembalikan harga lama. Harga modal dimuat bersama stok awal, bukan di sini.
       </p>
+      <div className="flex flex-col gap-1 rounded border border-slate-200 p-2" aria-label="Daftar harga">
+        <div className="flex flex-wrap items-center gap-2">
+          <Tombol varian="kedua" disabled={mengunduh || jalan} onClick={() => void unduhHarga()}>Unduh daftar harga (Excel)</Tombol>
+          <span className="text-xs text-slate-500">Ubah harga di berkas ini, lalu muat lewat Impor barang. Hanya harga yang berubah yang disimpan.</span>
+        </div>
+        {infoUnduh ? <p className="text-xs text-slate-600" role="status">{infoUnduh}</p> : null}
+      </div>
       <PilihBerkas label="Berkas templat barang" accept=".xlsx" disabled={jalan || memeriksa || beku >= 0} onPilih={(b) => void pilih(b)} />
       {memeriksa ? <p className="text-sm text-slate-500">Memeriksa berkas…</p> : null}
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}

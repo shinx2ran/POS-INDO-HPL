@@ -49,6 +49,7 @@ import { angka, qtyMasukan, qtyTampil, rupiah, tanggalTampil, tanggalWib } from 
 import { bacaRiwayatLokal, CariBarang, type CariBarangRef, type PilihanBarang, simpanRiwayatLokal } from "../komponen/CariBarang.tsx";
 import { useKirim } from "../komponen/kirim.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
+import { KotakUang } from "../komponen/KotakUang.tsx";
 import { InputUang, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 import { PESAN_KODE } from "@pos/kontrak";
@@ -175,6 +176,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   const [periksa, setPeriksa] = useState(false);
   const [sibuk, setSibuk] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  // "Harga manual per satuan": the small dialog of one line (the row, the text typed, where the focus returns to)
+  const [hargaManual, setHargaManual] = useState<{ i: number; nama: string; teks: string; dari: HTMLElement | null } | null>(null);
   const [berubah, setBerubah] = useState<Set<number>>(new Set());
   const [memuat, setMemuat] = useState(true);
   const [galatKatalog, setGalatKatalog] = useState<string | null>(null);
@@ -890,11 +893,27 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     kotakPesan.current?.scrollIntoView?.({ block: "nearest" });
   }, [info, tolak, tersimpan, periksa, kertasTakPasti, ketSetuju, tekanSimpan, kasirPenuh]);
 
+  /** Closes the manual-price dialog and puts the focus back where it was. */
+  const tutupHargaManual = () => {
+    const dari = hargaManual?.dari;
+    setHargaManual(null);
+    if (dari) setTimeout(() => { if (dari.isConnected) dari.focus(); }, 0);
+  };
+  /** Takes the typed price as the prompt did: empty is a cancel, never a price of 0; a bad or too large number says HARGA_TIDAK_VALID. */
+  const pakaiHargaManual = () => {
+    if (!hargaManual) return;
+    const { i, teks } = hargaManual;
+    const n = teks.trim() === "" ? null : Number(teks.replace(/\./g, ""));
+    tutupHargaManual();
+    if (n !== null && !(Number.isSafeInteger(n) && n >= 0 && n <= HARGA_MANUAL_MAKS)) setInfo(PESAN_KODE.HARGA_TIDAK_VALID ?? "Harga tidak valid");
+    else if (n !== null) ubahK((x) => ({ ...x, baris: x.baris.map((y, j) => (j === i ? { ...y, hargaManual: { harga: n } } : y)) }));
+  };
+
   // F9 saves, F8 holds, F4 goes to "Uang diterima" (keyboard only, 8.5.5); Escape returns to the search box.
   useEffect(() => {
     if (!aktif) return;   // hidden under another page: no key of the till may act there
     const f = (e: KeyboardEvent) => {
-      if (dialog) return;
+      if (dialog || hargaManual) return;
       // Ctrl, Alt or Meta with F4 / F9 keep their system meaning (Alt+F4 closes the window)
       const sistem = e.ctrlKey || e.altKey || e.metaKey;
       if (e.key === "F9" && !sistem) { e.preventDefault(); void simpan(); }
@@ -1104,13 +1123,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
                       </select>
                     </td>
                     <td className="kb-harga pr-1 text-right">
-                      <button type="button" title="Harga manual" className="harga-ubah h-9 rounded px-2 tabular-nums max-[799px]:h-11" onClick={() => {
-                        const t = window.prompt("Harga manual per satuan", String(hg.harga));
-                        // an empty box is a cancel, never a price of 0: nothing asks for an approval any more (decision 286)
-                        const n = t === null || t.trim() === "" ? null : Number(t.replace(/\./g, ""));
-                        if (n !== null && !(Number.isSafeInteger(n) && n >= 0 && n <= HARGA_MANUAL_MAKS)) setInfo(PESAN_KODE.HARGA_TIDAK_VALID ?? "Harga tidak valid");
-                        else if (n !== null) ubahK((x) => ({ ...x, baris: x.baris.map((y, j) => (j === i ? { ...y, hargaManual: { harga: n } } : y)) }));
-                      }}>{angka(hg.harga)}</button>
+                      <button type="button" title="Harga manual" className="harga-ubah h-9 rounded px-2 tabular-nums max-[799px]:h-11" onClick={(e) => setHargaManual({ i, nama: barang?.nama ?? s?.nama ?? "", teks: angka(hg.harga), dari: e.currentTarget })}>{angka(hg.harga)}</button>
                       {hg.standar ? <span className="ml-1 text-xs text-slate-500">std</span> : null}
                     </td>
                     <td className="kb-jumlah px-1 text-right tabular-nums">{angka(Number((BigInt(Math.round(Number(b.qty) * 1000)) * BigInt(hg.harga) + 500n) / 1000n))}</td>
@@ -1303,6 +1316,25 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
           <Tombol varian="kedua" disabled={kunciBatal} title={kunciBatal ? CATATAN_TUNGGU : undefined} onClick={bersih}>Kosongkan</Tombol>
         </div>
       </section>
+
+      {hargaManual ? (
+        <div role="dialog" aria-label="Harga manual" className="dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+          onKeyDown={(e) => { if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); tutupHargaManual(); } }}>
+          <div className="dialog-panel w-full max-w-sm rounded bg-white p-4 shadow-xl">
+            <h2 className="mb-1 text-lg font-bold">Harga manual per satuan</h2>
+            {hargaManual.nama ? <p className="mb-2 text-sm text-slate-600">{hargaManual.nama}</p> : null}
+            <label className="flex flex-col text-sm">Harga manual per satuan
+              <KotakUang aria-label="Harga manual per satuan" autoFocus onFocus={(e) => e.currentTarget.select()} className="rounded border border-slate-300 px-2 py-1 text-right tabular-nums"
+                value={hargaManual.teks} onTeks={(t) => setHargaManual((x) => (x ? { ...x, teks: t } : x))}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); pakaiHargaManual(); } }} />
+            </label>
+            <div className="mt-3 flex gap-2">
+              <Tombol onClick={pakaiHargaManual}>Pakai harga</Tombol>
+              <Tombol varian="kedua" onClick={tutupHargaManual}>Batal</Tombol>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {dialog && anggotaCart && dialog.jenis === "koreksi" && koreksi ? (
         <DialogPersetujuan toko={anggotaCart.toko.id} jenisAksi="koreksi" notaId={koreksi.nota.id} keterangan={dialog.ket} rincian={dialog.rincian}

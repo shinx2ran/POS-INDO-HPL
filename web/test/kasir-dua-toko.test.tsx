@@ -15,7 +15,7 @@ import { BAYAR_AWAL, bagiUangDiterima, hitungKeranjang, keranjangKosong, muatanK
 import { skemaMuatan } from "../src/data/muatan.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
-import { CV, TOKO2, muatanTunai, satuanDari } from "./bantu.ts";
+import { CV, TOKO2, hargaManual, muatanTunai, satuanDari } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
 type M = Record<string, unknown>;
@@ -394,8 +394,7 @@ describe("the Kasir screen with items of both stores", () => {
     pasang(a);
     await keranjangContoh(u);
     // the CAT line (Toko Dua, 2 x 95.000) gets a typed 90.000
-    vi.spyOn(window, "prompt").mockReturnValue("90000");
-    await u.click(within(screen.getAllByTestId("baris-keranjang")[1]!).getByTitle("Harga manual"));
+    await hargaManual(u, within(screen.getAllByTestId("baris-keranjang")[1]!).getByTitle("Harga manual"), "90000");
     await waitFor(() => expect(totalToko(TOKO2)).toBe(180_000));
     expect(totalToko(CV)).toBe(185_000);
     expect(within(screen.getAllByTestId("baris-keranjang")[1]!).getByTestId("harga-manual").textContent).toBe("harga manual");
@@ -418,13 +417,13 @@ describe("the Kasir screen with items of both stores", () => {
     pasang(a);
     await hpl(u);
     // HPL-0001 is 185.000 in the catalogue; the cashier types 170.000, then holds the cart under a name
-    const prompt = vi.spyOn(window, "prompt").mockReturnValueOnce("170000").mockReturnValueOnce("Pak Contoh");
-    await u.click(within(screen.getAllByTestId("baris-keranjang")[0]!).getByTitle("Harga manual"));
+    const prompt = vi.spyOn(window, "prompt").mockReturnValueOnce("Pak Contoh");
+    await hargaManual(u, within(screen.getAllByTestId("baris-keranjang")[0]!).getByTitle("Harga manual"), "170000");
     await waitFor(() => expect(angkaDari("total")).toBe(170_000));
     await u.click(screen.getByRole("button", { name: "Tahan" }));
     await waitFor(() => expect(log(a, "tahan_nota")).toHaveLength(1));
     expect(((log(a, "tahan_nota")[0]!.muatan.keranjang as M).baris as M[])[0]!.harga_manual).toEqual({ harga: 170_000 });
-    expect(prompt).toHaveBeenCalledTimes(2);
+    expect(prompt).toHaveBeenCalledTimes(1);   // only the name of the held cart is still a prompt
     await waitFor(() => expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0));
     await u.click(screen.getByRole("link", { name: /Ditahan/ }));
     await u.click(await screen.findByRole("button", { name: "Lanjutkan" }));
@@ -447,8 +446,7 @@ describe("the Kasir screen with items of both stores", () => {
     await hpl(u);
     const harga = within(screen.getAllByTestId("baris-keranjang")[0]!).getByTitle("Harga manual");
     for (const t of ["9000000000001", "1,5", "-1"]) {
-      vi.spyOn(window, "prompt").mockReturnValue(t);
-      await u.click(harga);
+      await hargaManual(u, harga, t);
       await screen.findByText(PESAN_KODE.HARGA_TIDAK_VALID!);
       expect(screen.queryByTestId("harga-manual")).toBeNull();
       expect(angkaDari("total")).toBe(185_000);
@@ -1164,8 +1162,7 @@ describe("the Kasir screen with items of both stores", () => {
       const a = await siap();
       pasang(a);
       await hpl(u);
-      vi.spyOn(window, "prompt").mockReturnValue("0");
-      await u.click(screen.getByTitle("Harga manual"));
+      await hargaManual(u, screen.getByTitle("Harga manual"), "0");
       await waitFor(() => expect(angkaDari("total")).toBe(0));
       // [rev 3.16] no approval to ask (decision 286): Simpan itself stops it and nothing is sent
       await simpan(u);
