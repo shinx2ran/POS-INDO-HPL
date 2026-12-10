@@ -580,6 +580,9 @@ query LembarHitung($toko: UUID!)
 # a phone row typed in another unit is stored as qty x isi). Two lists, so a PC call is told from a phone link without
 # selecting penghitungUid (another user's uid) or any hash: pcs = the PC calls (kirim_hitung_pc; at most 100 per count,
 # withdrawn included), ponsels = the used phone links (at most 30 links per count). One count runs per store at a time.
+# [rev 3.22] (decision 292) Each item also gives its selling units (id, satuan, isi, aktif; never a price), so a PC row may
+# name one (an item with no selling unit in its base unit), and each row gives the unit it was typed in (satuanJualId,
+# satuan, isi, qty), so the sheet can open in that unit.
 # The screen picks per area what _baris_hitung_berlaku picks: among the links not withdrawn that sent rows for the area,
 # PC calls and recount links (hitungUlang) first, then the newest dipakaiPada.
 query HitungPc($toko: UUID!)
@@ -592,19 +595,20 @@ query HitungPc($toko: UUID!)
   }
   barangs(where: { tokoId: { eq: $toko }, aktif: { eq: true } }, orderBy: [{ kategori: ASC }, { kode: ASC }], limit: 5000) {
     id kode nama kategori merek satuanDasar qtyPecahanBoleh
+    satuanJuals_on_barang(orderBy: [{ urutan: ASC }, { satuan: ASC }], limit: 20) { id satuan isi aktif }
     barangToqoos_on_barang(orderBy: [{ namaToqoo: ASC }], limit: 20) { namaToqoo }
   }
   pcs: tautanHitungs(where: { tokoId: { eq: $toko }, penghitungUid: { isNull: false }, dipakaiPada: { isNull: false },
       stokOpname: { kejadianOpnames_on_stokOpname: { exist: { opnameAkhir: { isNull: false } }, count: { eq: 0 } } } },
     orderBy: [{ dipakaiPada: DESC }, { id: DESC }], limit: 100) {
     id stokOpnameId area namaPenghitung hitungUlang dipakaiPada ditarikPada
-    barisHitungs_on_tautanHitung(orderBy: [{ noBaris: ASC }], limit: 1500) { noBaris barangId area qtyDasar catatan }
+    barisHitungs_on_tautanHitung(orderBy: [{ noBaris: ASC }], limit: 1500) { noBaris barangId satuanJualId satuan isi qty area qtyDasar catatan }
   }
   ponsels: tautanHitungs(where: { tokoId: { eq: $toko }, penghitungUid: { isNull: true }, dipakaiPada: { isNull: false },
       stokOpname: { kejadianOpnames_on_stokOpname: { exist: { opnameAkhir: { isNull: false } }, count: { eq: 0 } } } },
     orderBy: [{ dipakaiPada: DESC }, { id: DESC }], limit: 30) {
     id stokOpnameId area namaPenghitung hitungUlang dipakaiPada ditarikPada
-    barisHitungs_on_tautanHitung(orderBy: [{ noBaris: ASC }], limit: 1500) { noBaris barangId area qtyDasar catatan }
+    barisHitungs_on_tautanHitung(orderBy: [{ noBaris: ASC }], limit: 1500) { noBaris barangId satuanJualId satuan isi qty area qtyDasar catatan }
   }
 }
 

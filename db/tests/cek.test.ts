@@ -506,14 +506,14 @@ export const KASUS: Kasus[] = [
   k("BH1", "qty_bulat", { qty: 0.5, qty_dasar: 5 }),
   k("BH1", "qty_bulat", { satuan_jual_id: SJ6, satuan: "setengah", isi: 0.5, qty: 1, qty_dasar: 0.5 }),
   k("BH2", "qty_pecahan", { qty: 12.25, qty_dasar: 12.25 }),
-  // [rev 3.21] (decision 291) catatan only on a PC row, trimmed, 1..200; a PC row in base units at the server's time
+  // [rev 3.21] (decision 291) catatan only on a PC row, trimmed, 1..200; a PC row at the server's time ([rev 3.22] (decision
+  // 292) in any unit of its item: a roll of 25 on a PC row is accepted, see opname-pc.test.ts)
   k("BH1", "catatan", { catatan: "Rak atas" }),
   k("BH3", "catatan", { catatan: " Rak bawah" }),
   k("BH3", "catatan", { catatan: "" }),
   k("BH3", "catatan", { catatan: PANJANG(81) }),
   k("BH3", "pc", { waktu_disesuaikan: true }),
   k("BH3", "pc", { diketik_pada: W2 }),
-  k("BH3", "pc", { satuan_jual_id: SJ5, satuan: "roll", isi: 25, qty: 1, qty_dasar: 25 }),
   // hasil_opname
   k("HO1", "toko_opname", { toko_id: T2 }),
   k("HO1", "barang_toko", { barang_id: B2 }),

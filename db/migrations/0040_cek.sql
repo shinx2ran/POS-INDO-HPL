@@ -1254,11 +1254,12 @@ BEGIN
   SELECT area, penghitung_uid IS NOT NULL INTO v_area, v_pc
     FROM tautan_hitung t WHERE t.id = NEW.tautan_hitung_id AND t.stok_opname_id = NEW.stok_opname_id AND t.toko_id = NEW.toko_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'ATURAN:baris_hitung:tautan' USING ERRCODE = 'PT422'; END IF;
-  -- [rev 3.21] (decision 291) catatan only on a PC row, trimmed, 1..80; a PC row is in base units at the server's time
+  -- [rev 3.21] (decision 291) catatan only on a PC row, trimmed, 1..80; a PC row is at the server's time
+  -- ([rev 3.22] (decision 292) in any unit of its item, not only the base unit: the isi = 1 condition is gone)
   IF NEW.catatan IS NOT NULL AND (NOT v_pc OR NEW.catatan <> btrim(NEW.catatan) OR NEW.catatan = '' OR char_length(NEW.catatan) > 80) THEN
     RAISE EXCEPTION 'ATURAN:baris_hitung:catatan' USING ERRCODE = 'PT422';
   END IF;
-  IF v_pc AND (NEW.isi <> 1 OR NEW.waktu_disesuaikan OR NEW.diketik_pada <> NEW.diterima_pada) THEN
+  IF v_pc AND (NEW.waktu_disesuaikan OR NEW.diketik_pada <> NEW.diterima_pada) THEN
     RAISE EXCEPTION 'ATURAN:baris_hitung:pc' USING ERRCODE = 'PT422';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM barang b WHERE b.id = NEW.barang_id AND b.toko_id = NEW.toko_id) THEN

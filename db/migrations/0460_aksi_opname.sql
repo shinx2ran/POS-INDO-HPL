@@ -419,7 +419,7 @@ BEGIN
     'peringatan', v_peringatan);
 END $$;
 
--- kirim_hitung_pc (4.9) [rev 3.21] (decision 291): {stok_opname_id, baris: [{barang_id, qty, area, catatan}]}, J, jalur D.
+-- kirim_hitung_pc (4.9) [rev 3.21] (decision 291): {stok_opname_id, baris: [{barang_id, satuan_jual_id, qty, area, catatan}]}, J, jalur D.
 -- A signed-in member of the store (kasir, kasir_senior or pemilik) types counts on the PC. Each call is recorded as one
 -- internal count link of the count, made and used in this call: tautan_hitung with penghitung_uid = dibuat_oleh =
 -- ctx.uid, hitung_ulang false, no code holder and no device. Its rows are then ordinary count rows: they reach
@@ -430,15 +430,17 @@ END $$;
 -- replaces a call; an item's rows in two areas, or twice in one area of one call, add up. Nothing changes stock before setujui_opname.
 -- 1. _cek_pemanggil (J). 2. Readers: baris 1..1,500 as kirim_hitung (BARIS_HITUNG_TERLALU_BANYAK above; an empty list
 --    or a wrong JSON type MUATAN_TIDAK_VALID {kolom}); qty "^[0-9]{1,11}(\.[0-9]{1,3})?$" text, "0" allowed, in the
---    item's base unit; area 1..200 after trimming; catatan optional, trimmed, up to 80 characters (blank = none;
+--    row's unit; [rev 3.22] (decision 292) satuan_jual_id optional (absent or null: the item's base unit), else a uuid
+--    (MUATAN_TIDAK_VALID {kolom: 'baris[i].satuan_jual_id'}); area 1..200 after trimming; catatan optional, trimmed, up to 80 characters (blank = none;
 --    [rev 3.21 review] 80, so 1,500 rows with full notes fit the 384 KiB envelope cap this action shares with kirim_hitung).
 -- 3. Store lock. 4. The count is of this store (OPNAME_TIDAK_DITEMUKAN) and 'dibuka' (OPNAME_TIDAK_TERBUKA
 --    {stok_opname_id, status}), as buat_tautan_hitung step 4. [rev 3.21 review] At most 100 PC calls per count, withdrawn
 --    ones included (TAUTAN_TERLALU_BANYAK {stok_opname_id, batas: 100}, the code of the 30-link cap), so the owner's links
 --    list (TautanOpname, 200 newest) always holds every PC call and every link.
 -- 5. Row checks over every row, kirim_hitung's step 3 in its order and with its rincian: BARANG_TOKO_LAIN (no item of
---    this store; active or not), SATUAN_TIDAK_VALID (the item has no selling unit named as its satuan_dasar, whose isi
---    is 1 by 2.3.9), BARIS_HITUNG_AREA_LAIN (not one of the count's areas), QTY_HARUS_BULAT, QTY_PECAHAN_TIDAK_VALID,
+--    this store; active or not), SATUAN_TIDAK_VALID (without satuan_jual_id: the item has no selling unit named as its
+--    satuan_dasar, whose isi is 1 by 2.3.9; [rev 3.22] with it: that id is not a unit of that item, active or not, as
+--    kirim_hitung checks it), BARIS_HITUNG_AREA_LAIN (not one of the count's areas), QTY_HARUS_BULAT, QTY_PECAHAN_TIDAK_VALID,
 --    QTY_TIDAK_VALID. Nothing is written before they pass.
 -- [rev 3.22] (decision 292) Any caller of this action may replace the count of any area, whoever counted it before (another
 --    user's PC call, a used phone link, a recount link): the rule for an item counted twice above decides which send
@@ -448,8 +450,9 @@ END $$;
 -- (first 40 characters); kode_hash = sha256('pc:' || id) in hex (no code exists; CariTautan can never match it, and a
 -- used link is refused by _cek_tautan anyway); kedaluwarsa_pada = ctx.waktu; no perangkat_* hash; not one of the 30
 -- links of buat_tautan_hitung step 7. Each row: diketik_pada = diterima_pada = ctx.waktu (the database's time: there is
--- no device clock to correct), waktu_disesuaikan false, the base unit's satuan_jual (isi 1), no_baris its place in the
--- list. The answer holds no stock, no cost and nothing of another counter.
+-- no device clock to correct), waktu_disesuaikan false, no_baris its place in the list; the unit as kirim_hitung stores
+-- it: satuan_jual_id, satuan, isi of the row's unit (the base unit's, isi 1, when none is named), qty in that unit,
+-- qty_dasar = qty x isi ([rev 3.22] decision 292: an item with no selling unit in its base unit can be counted). The answer holds no stock, no cost and nothing of another counter.
 CREATE OR REPLACE FUNCTION _aksi_kirim_hitung_pc(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -475,6 +478,7 @@ BEGIN
     END IF;
     PERFORM _m_teks(v_o, 'area', true, v_l || '.area', 200);
     PERFORM _m_teks(v_o, 'catatan', false, v_l || '.catatan', 80);
+    PERFORM _m_uuid(v_o, 'satuan_jual_id', false, v_l || '.satuan_jual_id');            -- [rev 3.22] optional
   END LOOP;
   PERFORM _kunci_toko(v_toko);                                                             -- 3
   SELECT * INTO v_op FROM stok_opname WHERE id = v_opname AND toko_id = v_toko;             -- 4
@@ -493,7 +497,9 @@ BEGIN
                          btrim(e.v ->> 'area') AS area, b.id AS b_id, b.qty_pecahan_boleh, s.id AS s_id, s.isi
                     FROM jsonb_array_elements(m -> 'baris') WITH ORDINALITY e(v, i)
                     LEFT JOIN barang b ON b.id = (e.v ->> 'barang_id')::uuid AND b.toko_id = v_toko
-                    LEFT JOIN satuan_jual s ON s.barang_id = b.id AND s.satuan = b.satuan_dasar) x
+                    LEFT JOIN satuan_jual s ON s.barang_id = b.id
+                          AND CASE WHEN _m_jenis(e.v, 'satuan_jual_id') IS NULL THEN s.satuan = b.satuan_dasar
+                                   ELSE s.id = (e.v ->> 'satuan_jual_id')::uuid END) x
             CROSS JOIN LATERAL (VALUES
               (1, 'BARANG_TOKO_LAIN', x.b_id IS NULL),
               (2, 'SATUAN_TIDAK_VALID', x.b_id IS NOT NULL AND x.s_id IS NULL),
@@ -527,7 +533,9 @@ BEGIN
          v_waktu, v_waktu, s.isi, e.i::int, v_pid, q.qty, q.qty * s.isi, s.satuan, false
     FROM jsonb_array_elements(m -> 'baris') WITH ORDINALITY e(v, i)
     JOIN barang b ON b.id = (e.v ->> 'barang_id')::uuid AND b.toko_id = v_toko
-    JOIN satuan_jual s ON s.barang_id = b.id AND s.satuan = b.satuan_dasar
+    JOIN satuan_jual s ON s.barang_id = b.id
+         AND CASE WHEN _m_jenis(e.v, 'satuan_jual_id') IS NULL THEN s.satuan = b.satuan_dasar
+                  ELSE s.id = (e.v ->> 'satuan_jual_id')::uuid END
     CROSS JOIN LATERAL (SELECT (e.v ->> 'qty')::numeric AS qty) q
    ORDER BY e.i;
   GET DIAGNOSTICS v_jumlah = ROW_COUNT;

@@ -31,7 +31,7 @@ type Brg = { id: string; sj: string };
 const B: Record<string, Brg> = {};
 const T2: Record<string, Brg> = {};
 
-interface BarisPc { barang_id: string; qty: string; area: string; catatan?: string | null }
+interface BarisPc { barang_id: string; qty: string; area: string; catatan?: string | null; satuan_jual_id?: string | null }
 const pc = (uid: string, opname: string, baris: BarisPc[], jam: string, o: { toko?: string; kunci?: string; tgl?: string; klien?: pg.Client } = {}) =>
   aksi(o.klien ?? k, uid, o.toko ?? CV, "kirim_hitung_pc", { versi: 1, stok_opname_id: opname, baris }, { waktu: WIB(jam, o.tgl ?? D1), kunci: o.kunci });
 const pcOk = async (...a: Parameters<typeof pc>): Promise<Jawaban> => {
@@ -172,6 +172,10 @@ describe("count A on the CV (partial; Gudang, Toko, Kantor, Rak): who counts, wh
     ["a numeric catatan", { versi: 1, stok_opname_id: "OP", baris: [{ barang_id: "BRG", qty: "1", area: "Gudang", catatan: 5 }] },
       "MUATAN_TIDAK_VALID", { kolom: "baris[1].catatan" }],
     ["a bad barang_id", { versi: 1, stok_opname_id: "OP", baris: [{ barang_id: "x", qty: "1", area: "Gudang" }] }, "MUATAN_TIDAK_VALID", { kolom: "baris[1].barang_id" }],
+    ["a bad satuan_jual_id", { versi: 1, stok_opname_id: "OP", baris: [{ barang_id: "BRG", satuan_jual_id: "x", qty: "1", area: "Gudang" }] },
+      "MUATAN_TIDAK_VALID", { kolom: "baris[1].satuan_jual_id" }],
+    ["a numeric satuan_jual_id", { versi: 1, stok_opname_id: "OP", baris: [{ barang_id: "BRG", satuan_jual_id: 5, qty: "1", area: "Gudang" }] },
+      "MUATAN_TIDAK_VALID", { kolom: "baris[1].satuan_jual_id" }],
     ["no stok_opname_id", { versi: 1, baris: [{ barang_id: "BRG", qty: "1", area: "Gudang" }] }, "MUATAN_TIDAK_VALID", { kolom: "stok_opname_id" }],
     ["1,501 rows", { versi: 1, stok_opname_id: "OP", baris: Array.from({ length: 1501 }, () => ({ barang_id: "BRG", qty: "1", area: "Gudang" })) },
       "BARIS_HITUNG_TERLALU_BANYAK", { jumlah: 1501, batas: 1500 }],
@@ -431,6 +435,76 @@ describe("[rev 3.22] (decision 292) a kasir revises any area: over phone links a
     const nilai = (await k.query(`SELECT coalesce(sum(m.nilai), 0)::int AS n FROM mutasi_stok m JOIN hasil_opname h ON h.id = m.hasil_opname_id
        WHERE h.stok_opname_id = $1`, [op])).rows[0].n;
     expect(nilai).toBe(10000 - 7000);
+  });
+});
+
+describe("[rev 3.22] (decision 292) a PC row may name a selling unit: an item with no selling unit in its base unit", () => {
+  const o = (jam: string) => ({ waktu: WIB(jam, D1) });
+  // N2: base unit lembar, sold only by the dus (10 lembar) and the pak (4 lembar); whole quantities. X2: an ordinary whole item.
+  let N2 = { id: "", dus: "", pak: "" };
+  let X2: Brg = { id: "", sj: "" };
+  let op = "";
+  beforeAll(async () => {
+    const n = await aksiOk(k, PEMILIK, CV, "simpan_barang", { versi: 1, barang: { id: null, kode: "UJI-PC-N2", nama: "Barang Uji Dus Pak",
+      kategori: "Uji", satuan_dasar: "lembar" }, satuan: [{ id: null, satuan: "dus", isi: "10" }, { id: null, satuan: "pak", isi: "4" }] },
+    { waktu: "2026-11-20T03:00:00.000Z" });
+    const sj = n.data.satuan as { id: string; satuan: string }[];
+    N2 = { id: n.data.barang.id, dus: sj.find((x) => x.satuan === "dus")!.id, pak: sj.find((x) => x.satuan === "pak")!.id };
+    X2 = await barangBaru(k, CV, { harga: 20000 });
+    await isiStok(k, CV, N2.id, "25", 2000); // 25 lembar at Rp 2,000 a lembar
+    await isiStok(k, CV, X2.id, "5", 8000); // 5 at Rp 8,000
+    op = await mulaiOk(k, CV, { area: ["Gudang"], judul: "Opname satuan PC" }, o("12:00"));
+  });
+  const satu = (kode: string, barang: string) => ({ ok: false, kode, rincian: { indeks: 1, baris: [{ indeks: 1, kode, barang_id: barang }] } });
+
+  it("without a unit: SATUAN_TIDAK_VALID as before; another item's unit SATUAN_TIDAK_VALID; a part of a dus or pak QTY_HARUS_BULAT; nothing written", async () => {
+    const a = await jejakOpname(k);
+    expect(await pc(KASIR, op, [r(N2 as unknown as Brg, "30", "Gudang")], "12:01")).toMatchObject(satu("SATUAN_TIDAK_VALID", N2.id));
+    expect(await pc(KASIR, op, [{ barang_id: N2.id, satuan_jual_id: X2.sj, qty: "3", area: "Gudang" }], "12:01")).toMatchObject(satu("SATUAN_TIDAK_VALID", N2.id));
+    expect(await pc(KASIR, op, [{ barang_id: N2.id, satuan_jual_id: kunciBaru(), qty: "3", area: "Gudang" }], "12:01")).toMatchObject(satu("SATUAN_TIDAK_VALID", N2.id));
+    expect(await pc(KASIR, op, [{ barang_id: N2.id, satuan_jual_id: N2.dus, qty: "0.5", area: "Gudang" }], "12:01")).toMatchObject(satu("QTY_HARUS_BULAT", N2.id));
+    expect(await pc(KASIR, op, [{ barang_id: N2.id, satuan_jual_id: N2.pak, qty: "1.5", area: "Gudang" }], "12:01")).toMatchObject(satu("QTY_HARUS_BULAT", N2.id));
+    expect(await pc(KASIR, op, [{ barang_id: N2.id, satuan_jual_id: N2.dus, qty: "1.25", area: "Gudang" }], "12:01")).toMatchObject(satu("QTY_HARUS_BULAT", N2.id));
+    expect(await jejakOpname(k)).toMatchObject({ tautan_hitung: a.tautan_hitung, baris_hitung: a.baris_hitung });
+  });
+
+  it("the reviewer's sequence: a phone sends N 3 dus + X 2; a kasir resends N 3 dus + X 3 on the PC: accepted, stored as the phone stores it; the review shows N 30, X 3", async () => {
+    const t = await buatTautanOk(k, CV, op, { area: ["Gudang"], nama_penghitung: "Penghitung Gudang" }, o("12:02"));
+    await kirimOk(k, CV, t, [{ barang_id: N2.id, satuan_jual_id: N2.dus, qty: "3", area: "Gudang", diketik_pada: WIB("12:04", D1) },
+      { barang_id: X2.id, satuan_jual_id: X2.sj, qty: "2", area: "Gudang", diketik_pada: WIB("12:04", D1) }], o("12:05"));
+    const j = await pcOk(KASIR, op, [{ barang_id: N2.id, satuan_jual_id: N2.dus, qty: "3", area: "Gudang" }, r(X2, "3", "Gudang")], "12:10");
+    const b = (await k.query(`SELECT barang_id, satuan_jual_id, satuan, isi::text, qty::text, qty_dasar::text FROM baris_hitung
+       WHERE tautan_hitung_id = $1 ORDER BY no_baris`, [j.data.tautan_hitung_id])).rows;
+    expect(b).toEqual([
+      { barang_id: N2.id, satuan_jual_id: N2.dus, satuan: "dus", isi: "10.000", qty: "3.000", qty_dasar: "30.000" },
+      { barang_id: X2.id, satuan_jual_id: X2.sj, satuan: "lembar", isi: "1.000", qty: "3.000", qty_dasar: "3.000" }]);
+    const v = await bacaView(k, "VTinjauOpname", "stok_opname_id = $1", [op]);
+    expect(v.map((y) => [y.barang_id, y.qty_hitung, y.penghitung]).sort()).toEqual([[N2.id, "30.000", "Kasir Uji"], [X2.id, "3.000", "Kasir Uji"]].sort());
+  });
+
+  it("an inactive unit is accepted, as kirim_hitung accepts it; worked example: the approval writes N +7 (+14,000) and X -2 (-16,000)", async () => {
+    // the pak switched off: kirim_hitung checks only that the unit is the item's, active or not; so does kirim_hitung_pc
+    await aksiOk(k, PEMILIK, CV, "simpan_barang", { versi: 1, barang: { id: N2.id, kode: "UJI-PC-N2", nama: "Barang Uji Dus Pak", kategori: "Uji",
+      satuan_dasar: "lembar" }, satuan: [{ id: N2.dus, satuan: "dus", isi: "10" }, { id: N2.pak, satuan: "pak", isi: "4", aktif: false }] }, o("12:11"));
+    expect((await k.query("SELECT aktif FROM satuan_jual WHERE id = $1", [N2.pak])).rows[0].aktif).toBe(false);
+    // the final count of Gudang: N 2 dus + 3 pak (two rows, they add up: 20 + 12 = 32 lembar), X 3
+    await pcOk(SENIOR, op, [{ barang_id: N2.id, satuan_jual_id: N2.dus, qty: "2", area: "Gudang" },
+      { barang_id: N2.id, satuan_jual_id: N2.pak, qty: "3", area: "Gudang" }, r(X2, "3", "Gudang")], "12:15");
+    expect((await tutup(k, CV, op, o("12:20"))).ok).toBe(true);
+    const s = await setujui(k, CV, op, o("12:20"));
+    expect(s.ok, JSON.stringify(s.rincian)).toBe(true);
+    // by hand:
+    //   N: counted 2 x 10 + 3 x 4 = 32 lembar, system 25 -> selisih +7; found goods at the latest cost 2,000: 7 x 2,000 = +14,000
+    //   X: counted 3, system 5 -> selisih -2; from the oldest layer at 8,000: -2 x 8,000 = -16,000
+    //   stock after: N 32, X 3; total value -2,000
+    const h = async (b: string) => (await k.query(`SELECT qty_hitung::text, qty_sistem::text, selisih::text, nilai_selisih::int
+        FROM hasil_opname WHERE stok_opname_id = $1 AND barang_id = $2`, [op, b])).rows;
+    expect(await h(N2.id)).toEqual([{ qty_hitung: "32.000", qty_sistem: "25.000", selisih: "7.000", nilai_selisih: 14000 }]);
+    expect(await h(X2.id)).toEqual([{ qty_hitung: "3.000", qty_sistem: "5.000", selisih: "-2.000", nilai_selisih: -16000 }]);
+    expect([await stok(k, N2.id), await stok(k, X2.id)]).toEqual(["32.000", "3.000"]);
+    const nilai = (await k.query(`SELECT coalesce(sum(m.nilai), 0)::int AS n FROM mutasi_stok m JOIN hasil_opname h ON h.id = m.hasil_opname_id
+       WHERE h.stok_opname_id = $1`, [op])).rows[0].n;
+    expect(nilai).toBe(14000 - 16000);
   });
 });
 

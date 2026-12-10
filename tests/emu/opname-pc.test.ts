@@ -25,8 +25,9 @@ let luar: Perangkat;
 type J = Record<string, any>;
 const TAG = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
 let op = "";
-/** UJI-PC-EMU: an item of the CV made by this file, never stocked, counted at 0 only */
+/** UJI-PC-EMU: an item of the CV made by this file, never stocked, counted at 0 only; EMU_SJ its one unit (lembar, isi 1) */
 let EMU = "";
+let EMU_SJ = "";
 
 const langsung = (p: Perangkat, aksi: string, muatan: unknown, toko = CV) => {
   expect(MUATAN[aksi as keyof typeof MUATAN]?.safeParse(muatan).success, `zod ${aksi}`).toBe(true);
@@ -46,7 +47,9 @@ const kunciSemua = (x: unknown, acc = new Set<string>()): Set<string> => {
 const RAHASIA = /stok(?!_?opname)|sistem|biaya|harga|nilai|hpp|selisih|lapisan|mutasi/i;
 /** [rev 3.22] the keys of a listed link and of its rows: no hash, no code, no uid of another user */
 const KUNCI_TAUTAN = ["area", "barisHitungs_on_tautanHitung", "dipakaiPada", "ditarikPada", "hitungUlang", "id", "namaPenghitung", "stokOpnameId"];
-const KUNCI_BARIS = ["area", "barangId", "catatan", "noBaris", "qtyDasar"];
+const KUNCI_BARIS = ["area", "barangId", "catatan", "isi", "noBaris", "qty", "qtyDasar", "satuan", "satuanJualId"];
+/** [rev 3.22] the keys of an item's selling unit in HitungPc: no price, no cost */
+const KUNCI_SATUAN = ["aktif", "id", "isi", "satuan"];
 
 beforeAll(async () => {
   k = await klienPosdb();
@@ -61,6 +64,7 @@ beforeAll(async () => {
     expect(b.ok, JSON.stringify(b)).toBe(true);
     EMU = String(normalUuid(b.data.barang.id));
   }
+  EMU_SJ = (await k.query("SELECT id::text FROM satuan_jual WHERE barang_id = $1 AND satuan = 'lembar'", [EMU])).rows[0].id;
   // a count left open by an earlier run (or another file) would refuse the start (one open count per store): cancel it
   const lama = await k.query("SELECT o.id FROM stok_opname o WHERE o.toko_id = $1 AND _status_opname(o.id) IN ('dibuka', 'ditutup')", [CV]);
   for (const r of lama.rows) {
@@ -85,6 +89,10 @@ describe("HitungPc (baca.gql, operasional)", () => {
         area: ["Gudang", "Toko"], judul: `Opname PC ${TAG}`, tanggal: expect.any(String), status: "dibuka" }]);
       const b = (d.barangs as J[]).find((x) => x.id === BRG.trip);
       expect(b).toMatchObject({ kode: "UJI-TRP9", satuanDasar: "lembar", qtyPecahanBoleh: expect.any(Boolean) });
+      // [rev 3.22] (decision 292) every item gives its selling units, exactly these keys
+      const emu = (d.barangs as J[]).find((x) => x.id === EMU)!;
+      expect(emu.satuanJuals_on_barang.map((x: J) => ({ ...x, isi: Number(x.isi) }))).toEqual([{ id: EMU_SJ, satuan: "lembar", isi: 1, aktif: true }]);
+      for (const x of d.barangs as J[]) for (const y of x.satuanJuals_on_barang as J[]) expect(Object.keys(y).sort()).toEqual(KUNCI_SATUAN);
       expect((d.barangs as J[]).every((x) => typeof x.id === "string")).toBe(true);
       const rahasia = [...kunciSemua(d)].filter((x) => RAHASIA.test(x));
       expect(rahasia).toEqual([]);
@@ -119,7 +127,10 @@ describe("PC calls recorded through AksiLangsung", () => {
   const hitungPc = async (p: Perangkat) => baca(p, "HitungPc", { toko: CV });
   const milik = async (p: Perangkat, id: string) => ((await hitungPc(p)).pcs as J[]).filter((x) => x.id === id);
   const rapikan = (x: J) => ({ ...x, area: json(x.area),
-    barisHitungs_on_tautanHitung: (x.barisHitungs_on_tautanHitung as J[]).map((y) => ({ ...y, qtyDasar: Number(y.qtyDasar) })) });
+    barisHitungs_on_tautanHitung: (x.barisHitungs_on_tautanHitung as J[]).map((y) => ({ ...y, qtyDasar: Number(y.qtyDasar), qty: Number(y.qty), isi: Number(y.isi) })) });
+  /** a row as HitungPc gives it, of EMU counted at 0 in its one unit */
+  const nol = (noBaris: number, area: string, catatan: string | null) =>
+    ({ noBaris, barangId: EMU, satuanJualId: EMU_SJ, satuan: "lembar", isi: 1, qty: 0, area, qtyDasar: 0, catatan });
 
   it("a kasir's call: the kasir reads back its rows, and so do the senior, the konsultan and the owner ([rev 3.22]); the answer holds no stock", async () => {
     const j = await kirimPc(kasir, op, [{ barang_id: EMU, qty: "0", area: "Gudang", catatan: "Rak uji" }, { barang_id: EMU, qty: "0", area: "Gudang" }]);
@@ -128,14 +139,12 @@ describe("PC calls recorded through AksiLangsung", () => {
     tautan = String(normalUuid(j.data.tautan_hitung_id));
     const harap = [{ id: tautan, stokOpnameId: op, area: ["Gudang"], namaPenghitung: "Kasir Uji", hitungUlang: false, dipakaiPada: expect.any(String),
       ditarikPada: null, barisHitungs_on_tautanHitung: [
-        { noBaris: 1, barangId: EMU, area: "Gudang", qtyDasar: 0, catatan: "Rak uji" },
-        { noBaris: 2, barangId: EMU, area: "Gudang", qtyDasar: 0, catatan: null }] }];
+        nol(1, "Gudang", "Rak uji"), nol(2, "Gudang", null)] }];
     for (const p of [kasir, senior, konsultan, pemilik]) expect((await milik(p, tautan)).map(rapikan)).toEqual(harap);
   });
 
   it("[rev 3.22] a kasir reads another user's PC call and a used phone link of the running count with their rows; no hash or uid field; a stranger gets nothing", async () => {
     // a phone link for Toko (made by buatTautanHitung, opened and sent through tautanHitung); EMU has one unit, lembar (isi 1)
-    const sj = (await k.query("SELECT id::text FROM satuan_jual WHERE barang_id = $1 AND satuan = 'lembar'", [EMU])).rows[0].id;
     const buat = await httpsCallable<J, J>(pemilik.fungsi, "buatTautanHitung")({ toko: CV, kunci: randomUUID(), stok_opname_id: op,
       nama_penghitung: "Penghitung Toko", area: ["Toko"] });
     expect(buat.data.jawaban.ok, JSON.stringify(buat.data)).toBe(true);
@@ -146,10 +155,10 @@ describe("PC calls recorded through AksiLangsung", () => {
     expect((await hitung({ metode: "buka", kode, perangkat })).data.jawaban.ok).toBe(true);
     const t = new Date().toISOString();
     const kirim = await hitung({ metode: "kirim", kode, perangkat, kunci: randomUUID(), waktu_kirim_ponsel: t, baris: [
-      { barang_id: EMU, satuan_jual_id: sj, qty: "0", area: "Toko", diketik_pada: t }] });
+      { barang_id: EMU, satuan_jual_id: EMU_SJ, qty: "0", area: "Toko", diketik_pada: t }] });
     expect(kirim.data.jawaban.ok, JSON.stringify(kirim.data.jawaban)).toBe(true);
     // the senior revises the kasir's Gudang
-    const j = await kirimPc(senior, op, [{ barang_id: EMU, qty: "0", area: "Gudang", catatan: "Revisi" }]);
+    const j = await kirimPc(senior, op, [{ barang_id: EMU, satuan_jual_id: EMU_SJ, qty: "0", area: "Gudang", catatan: "Revisi" }]); // a named unit
     expect(j.ok, JSON.stringify(j)).toBe(true);
     const seniorId = String(normalUuid(j.data.tautan_hitung_id));
     const d = await hitungPc(kasir);
@@ -157,10 +166,10 @@ describe("PC calls recorded through AksiLangsung", () => {
     expect(pcs.map((x) => x.id)).toEqual([seniorId, tautan]); // newest sent first
     expect(rapikan(pcs[0]!)).toEqual({ id: seniorId, stokOpnameId: op, area: ["Gudang"], namaPenghitung: "Senior Uji", hitungUlang: false,
       dipakaiPada: expect.any(String), ditarikPada: null,
-      barisHitungs_on_tautanHitung: [{ noBaris: 1, barangId: EMU, area: "Gudang", qtyDasar: 0, catatan: "Revisi" }] });
+      barisHitungs_on_tautanHitung: [nol(1, "Gudang", "Revisi")] });
     expect(ponsels.map(rapikan)).toEqual([{ id: ponselId, stokOpnameId: op, area: ["Toko"], namaPenghitung: "Penghitung Toko", hitungUlang: false,
       dipakaiPada: expect.any(String), ditarikPada: null,
-      barisHitungs_on_tautanHitung: [{ noBaris: 1, barangId: EMU, area: "Toko", qtyDasar: 0, catatan: null }] }]);
+      barisHitungs_on_tautanHitung: [nol(1, "Toko", null)] }]);
     for (const x of [...pcs, ...ponsels]) {
       expect(Object.keys(x).sort()).toEqual(KUNCI_TAUTAN);
       for (const y of x.barisHitungs_on_tautanHitung as J[]) expect(Object.keys(y).sort()).toEqual(KUNCI_BARIS);
