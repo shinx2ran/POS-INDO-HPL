@@ -199,6 +199,21 @@ describe("the owner's list (review)", () => {
     expect(await f.findByText(/PIN belum tentu tersimpan/)).toBeTruthy();
     expect((f.getByLabelText("Untuk siapa") as HTMLSelectElement).disabled).toBe(true);
   });
+  it("[re-check] a definite refusal after a lost answer does not claim the PIN is unchanged", async () => {
+    const { GalatTransport } = await import("../src/data/adapter.ts");
+    const a = await palsuMasuk("kasir@contoh.test");
+    vi.spyOn(a, "aturPin").mockRejectedValueOnce(new GalatTransport("putus", "unavailable", null))
+      .mockRejectedValueOnce(new GalatTransport("permission-denied", "permission-denied", 403));
+    pasang(a);
+    const f = await form("PIN saya");
+    const u = await isi(f, "482913", "482913", "sandi123");
+    await u.click(tombol(f));
+    expect(await f.findByText(/PIN belum tentu tersimpan: tekan Simpan PIN lagi/)).toBeTruthy();
+    await u.type(f.getByLabelText("Sandi akun Anda"), "sandi123");
+    await u.click(tombol(f));
+    expect(await f.findByText("Sesi masuk tidak berlaku lagi. Keluar, masuk lagi, lalu ulangi. PIN belum tentu tersimpan: periksa dengan mencobanya, atau ganti lagi.")).toBeTruthy();
+    expect(f.queryByText(/PIN tidak diganti/)).toBeNull();
+  });
   it("the PIN fields do not look like a change-password form to the browser", async () => {
     const a = await palsuMasuk("kasir@contoh.test");
     pasang(a);

@@ -107,14 +107,18 @@ function FormPin({ tokoId, judul, tujuan }: { tokoId: string; judul: string; tuj
           : g.kode === "failed-precondition" ? "Sandi perlu diketik lagi. Ulangi. PIN tidak diganti."
           : g.kode === "invalid-argument" ? "Permintaan ditolak. PIN tidak diganti." : null;
         if (pasti) {
+          tandaiKoneksi(false);   // the function answered
+          // after a lost answer the earlier send may have stored the PIN: this refusal says nothing about it
+          const mungkin = menggantung;
           kirimAkhir.current = null;
           setMenggantung(false);
           setPin(""); setUlang("");
-          setInfo({ teks: pasti, warna: "kuning" });
+          setInfo({ teks: mungkin ? pasti.replace("PIN tidak diganti.", "PIN belum tentu tersimpan: periksa dengan mencobanya, atau ganti lagi.") : pasti, warna: "kuning" });
           return;
         }
         // the throttle refused before anything was done: the PIN stays typed, the connection is fine
         if (g.kode === "resource-exhausted") {
+          tandaiKoneksi(false);
           setInfo({ teks: "Terlalu sering, tunggu sebentar lalu coba lagi", warna: "kuning" });
           return;
         }
