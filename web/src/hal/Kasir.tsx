@@ -499,6 +499,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     }
     const j = hsl.jawaban;
     if (j.ok && j.data) return selesai(j.data.nota_baru, j.peringatan);
+    // a definite answer ends the doubt (as in simpan), except "key already used": an earlier send of this key did land, so Periksa stays
+    if (j.kode === "KUNCI_SUDAH_DIPAKAI") { catatTokoKirim([anggotaCart.toko.id]); setPeriksa(true); }
+    else if (!(j.rincian as { lokal?: unknown } | null)?.lokal) setPeriksa(false);
     setTolak(j);
     if (j.kode === "KOREKSI_SELISIH_TIDAK_VALID") {
       // the database's own reading of what was paid: the cashier sees the same direction and amount, then saves again
@@ -911,6 +914,22 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     return () => window.removeEventListener("keydown", f);
   });
 
+  // The entry is locked from the moment a send starts until its outcome is settled (sent, in doubt, or a paper send's key held):
+  // what is resent and what Periksa looks for is what the screen shows. Simpan, Periksa and the messages are outside the fieldsets.
+  const kunciIsi = kertasTakPasti || sibuk || periksa;
+  // The lock disables the field the cashier was typing in (the browser then drops the focus). When the lock lifts, the focus goes
+  // back to that field, so a refusal such as UANG_KURANG can be corrected from the keyboard.
+  // After a save (a new cart) it goes to the search box instead, as before the lock existed.
+  const fokusAkhir = useRef<HTMLElement | null>(null);
+  kunciIsiRef.current = kunciIsi;
+  useEffect(() => {
+    if (kunciIsi || !aktif) return;
+    if (mauFokusCari.current) { mauFokusCari.current = false; cariRef.current?.fokus(); return; }
+    const el = fokusAkhir.current;
+    const kini = document.activeElement;
+    if (el && el.isConnected && (kini === null || kini === document.body || kini === el)) el.focus();
+  }, [kunciIsi, aktif]);
+  // (every hook is above this line: nothing below the early return may be a hook)
   if (!tokoJual.length) {
     return <PesanInfo warna="kuning">Belum ada toko yang mulai berjualan untuk akun ini.</PesanInfo>;
   }
@@ -958,21 +977,6 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   // [rev 3.13] while a paper nota is being sent or its outcome is unknown, its number, date and the mode itself are locked
   const kunciKertas = sibuk || periksa;
   const kunciBatal = kunciKertas || kertasTakPasti;
-  // The entry is locked from the moment a send starts until its outcome is settled (sent, in doubt, or a paper send's key held):
-  // what is resent and what Periksa looks for is what the screen shows. Simpan, Periksa and the messages are outside the fieldsets.
-  const kunciIsi = kertasTakPasti || sibuk || periksa;
-  // The lock disables the field the cashier was typing in (the browser then drops the focus). When the lock lifts, the focus goes
-  // back to that field, so a refusal such as UANG_KURANG can be corrected from the keyboard.
-  // After a save (a new cart) it goes to the search box instead, as before the lock existed.
-  const fokusAkhir = useRef<HTMLElement | null>(null);
-  kunciIsiRef.current = kunciIsi;
-  useEffect(() => {
-    if (kunciIsi || !aktif) return;
-    if (mauFokusCari.current) { mauFokusCari.current = false; cariRef.current?.fokus(); return; }
-    const el = fokusAkhir.current;
-    const kini = document.activeElement;
-    if (el && el.isConnected && (kini === null || kini === document.body || kini === el)) el.focus();
-  }, [kunciIsi, aktif]);
   const hariIni = tanggalWib(new Date());
   const rinciTolak = (tolak?.rincian ?? {}) as Record<string, unknown>;
   const sidikKini = kertas ? sidikNotaKertas(k, h, kertas) : null;

@@ -5,8 +5,9 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
+import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
@@ -252,4 +253,76 @@ describe("Koreksi from Riwayat", () => {
     expect(within(detail).queryByRole("button", { name: "Koreksi nota" })).toBeNull();
     expect(within(detail).queryByRole("button", { name: "Batalkan nota" })).toBeNull();
   });
+});
+
+// A Koreksi whose answer is lost locks the entry (Periksa banner) until its outcome is settled. A definite refusal of the resend
+// settles it (the cart is editable again), except KUNCI_SUDAH_DIPAKAI: an earlier send of the key did land, so Periksa stays.
+describe("Koreksi whose answer is lost", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  /** `mendarat`: the Koreksi is written before its answer is lost; otherwise the send never reaches the database. */
+  async function koreksiHilang(mendarat: boolean) {
+    const u = userEvent.setup();
+    const a = await masukDanBuka();
+    const andi = (await a.daftarPelanggan(CV, "Andi", 10, 0))[0]!;
+    const lama = await jual(a, "1", { pelanggan_id: andi.pelangganId, pembayaran: [{ metode: "tempo", jumlah: 0, uang_diterima: null, referensi: null }] });
+    const asli = a.aksiSekali.bind(a);
+    const keadaan = { putus: true };
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === "koreksi_nota" && keadaan.putus) {
+        if (mendarat) await asli(ak, toko, kunci, muatan);   // written, then the answer is lost
+        throw new GalatTransport("Failed to fetch");
+      }
+      return asli(ak, toko, kunci, muatan);
+    });
+    pasang(a);
+    await bukaKoreksi(u, lama.nomor);
+    await waitFor(() => expect(screen.getByTestId("pelanggan").textContent).toBe(andi.nama));
+    await waitFor(() => expect(screen.getByTestId("selisih-koreksi").textContent).toMatch(/Kurang bayar/));
+    await u.type(screen.getByLabelText("Alasan koreksi"), "salah qty");
+    await setujuiKoreksi(u, "uid-senior-1", "111111");
+    await screen.findByText(/Hasil simpan belum diketahui/, {}, { timeout: 25_000 });
+    // the entry is locked while the outcome is unknown
+    expect((screen.getByLabelText("Qty baris 1") as HTMLInputElement).matches(":disabled")).toBe(true);
+    return { u, a, lama, keadaan };
+  }
+  const terkunci = () => (screen.getByLabelText("Qty baris 1") as HTMLInputElement).matches(":disabled");
+
+  it("answer lost before the write, then the resend is definitely refused (KOREKSI_SELISIH_TIDAK_VALID): the doubt ends, the cart is editable again", async () => {
+    const { u, a, lama, keadaan } = await koreksiHilang(false);
+    keadaan.putus = false;
+    // meanwhile the customer pays the whole bill by transfer at another till: the same Koreksi is now refused
+    await act(async () => {
+      const b = await a.aksiSekali("terima_pembayaran_tempo", CV, kunciBaru(), { versi: 1, nota_id: lama.id, metode: "transfer", jumlah: lama.total,
+        uang_diterima: null, referensi: "TRF-UJI-5", minta_cetak: false, perangkat: "PC kasir" });
+      expect(b.ok).toBe(true);
+    });
+    await u.click(screen.getByRole("button", { name: /Simpan koreksi/ }));
+    expect((await screen.findByRole("alert")).textContent).toContain("KOREKSI_SELISIH_TIDAK_VALID");
+    await waitFor(() => expect(screen.queryByText(/Hasil simpan belum diketahui/)).toBeNull());
+    expect(terkunci()).toBe(false);
+    expect((screen.getByRole("button", { name: "Hapus baris 1" }) as HTMLButtonElement).matches(":disabled")).toBe(false);
+    expect(screen.queryByRole("button", { name: "Periksa nota ini" })).toBeNull();
+    // nothing landed: no replacement nota exists
+    expect((await a.riwayatHariIni(CV, 50, 0)).filter((x) => x.nomor === `${lama.nomor}-K`)).toHaveLength(0);
+  }, 60_000);
+
+  it("answer lost after the write, then Simpan again (the reason edited): KUNCI_SUDAH_DIPAKAI keeps the lock, Periksa finds the one corrected nota", async () => {
+    const { u, a, lama, keadaan } = await koreksiHilang(true);
+    keadaan.putus = false;
+    const kunci = a.log.find((x) => x.aksi === "koreksi_nota")!.kunci;
+    await u.type(screen.getByLabelText("Alasan koreksi"), " dua");   // not locked, and a different payload for the same key
+    await u.click(screen.getByRole("button", { name: /Simpan koreksi/ }));
+    expect((await screen.findByRole("alert")).textContent).toContain("KUNCI_SUDAH_DIPAKAI");
+    // the earlier send did land: still locked, the way to its nota stays
+    expect(screen.queryByText(/Hasil simpan belum diketahui/)).not.toBeNull();
+    expect(terkunci()).toBe(true);
+    await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
+    await screen.findByTestId("kertas-nota");
+    expect(screen.getByTestId("judul-nota").textContent).toBe("NOTA PENGGANTI");
+    expect(screen.getByTestId("nomor-nota").textContent).toBe(`${lama.nomor}-K`);
+    expect(await a.notaByKunci(CV, kunci)).toHaveLength(1);
+    expect((await a.riwayatHariIni(CV, 50, 0)).filter((x) => x.nomor === `${lama.nomor}-K`)).toHaveLength(1);
+    expect(new Set(a.log.filter((x) => x.aksi === "koreksi_nota").map((x) => x.kunci)).size).toBe(1);
+  }, 60_000);
 });
