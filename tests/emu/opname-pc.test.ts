@@ -179,6 +179,17 @@ describe("PC calls recorded through AksiLangsung", () => {
     tambahan = [seniorId, ponselId];
   });
 
+  it("[rev 3.22] berlaku_sebelum through AksiLangsung: a kasir's sheet started on their own call, the senior's call since: TAUTAN_AREA_BENTROK naming it; nothing written", async () => {
+    const [seniorId] = tambahan;
+    const n = async () => Number((await k.query("SELECT count(*) AS n FROM tautan_hitung WHERE stok_opname_id = $1", [op])).rows[0].n);
+    const sebelum = await n();
+    const j = await langsung(kasir, "kirim_hitung_pc", { versi: 1, stok_opname_id: op, baris: [{ barang_id: EMU, qty: "0", area: "Gudang" }],
+      berlaku_sebelum: { Gudang: tautan } });
+    expect({ ok: j.ok, kode: j.kode }).toEqual({ ok: false, kode: "TAUTAN_AREA_BENTROK" });
+    expect(rapi(j.rincian)).toEqual({ area: "Gudang", nama_penghitung: "Senior Uji", tautan_hitung_id: seniorId, dipakai_pada: expect.any(String) });
+    expect(await n()).toBe(sebelum);
+  });
+
   it("the owner's TautanOpname marks it diketikDiPc; a kasir is PERAN_TIDAK_BOLEH there", async () => {
     const t = ((await baca(pemilik, "TautanOpname", { toko: CV, opname: op })).vTautanHitungs as J[]).filter((x) => x.tautanHitungId === tautan)
       .map((x) => ({ ...x, area: json(x.area) }));

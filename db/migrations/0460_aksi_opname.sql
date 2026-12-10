@@ -419,7 +419,8 @@ BEGIN
     'peringatan', v_peringatan);
 END $$;
 
--- kirim_hitung_pc (4.9) [rev 3.21] (decision 291): {stok_opname_id, baris: [{barang_id, satuan_jual_id, qty, area, catatan}]}, J, jalur D.
+-- kirim_hitung_pc (4.9) [rev 3.21] (decision 291): {stok_opname_id, baris: [{barang_id, satuan_jual_id, qty, area, catatan}],
+-- berlaku_sebelum}, J, jalur D.
 -- A signed-in member of the store (kasir, kasir_senior or pemilik) types counts on the PC. Each call is recorded as one
 -- internal count link of the count, made and used in this call: tautan_hitung with penghitung_uid = dibuat_oleh =
 -- ctx.uid, hitung_ulang false, no code holder and no device. Its rows are then ordinary count rows: they reach
@@ -445,6 +446,17 @@ END $$;
 -- [rev 3.22] (decision 292) Any caller of this action may replace the count of any area, whoever counted it before (another
 --    user's PC call, a used phone link, a recount link): the rule for an item counted twice above decides which send
 --    counts (the newest PC call or recount link; a regular phone link never beats them). The own-count-only refusal (TAUTAN_AREA_BENTROK for a non-owner) of the rev 3.21 review is gone.
+-- 5c. [rev 3.22] (decision 292) berlaku_sebelum (optional; absent = no check, as phone and older clients send): the count
+--    the call replaces, {"<area>": "<tautan_hitung id>" | null} for each area of the call, as the screen saw it when the
+--    sheet was started. Readers (before the lock): a JSON object (else MUATAN_TIDAK_VALID {kolom: 'berlaku_sebelum'}; null
+--    too), each value a uuid or null (else {kolom: 'berlaku_sebelum.<key>'}), its keys exactly the call's areas (the rows'
+--    trimmed areas): a missing area, first in row order, or a key that is no area of the call, first by key, is
+--    MUATAN_TIDAK_VALID {kolom: 'berlaku_sebelum.<area or key>'} ([Builder decision] strict: an extra key is refused, not
+--    ignored). After the store lock and the row checks, per area of the call in the count's order, the link whose rows
+--    count for the area now (_baris_hitung_berlaku; none = null) must be the stated one; the first that differs is
+--    TAUTAN_AREA_BENTROK {area, nama_penghitung, tautan_hitung_id, dipakai_pada} of that current link (all three null when
+--    the area has no count now), and nothing is written. Two calls stating the same link race through the store lock: the
+--    first saves, the second finds the first's call and is refused.
 -- 6. The link, then its rows, then the link used (the order kirim_hitung writes in).
 -- [Builder decision] The link's fields: area = the rows' areas in the count's order; nama_penghitung = the user's name
 -- (first 40 characters); kode_hash = sha256('pc:' || id) in hex (no code exists; CariTautan can never match it, and a
@@ -459,7 +471,7 @@ DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_pid uuid := (ctx ->> 'permintaan_id')::uuid;
   v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz; v_uid text := ctx ->> 'uid';
   v_opname uuid; v_n int; v_o jsonb; v_l text; v_galat jsonb; v_jumlah int; v_status text; v_op stok_opname;
-  v_area jsonb; v_nama text; v_id uuid := gen_random_uuid();
+  v_area jsonb; v_nama text; v_id uuid := gen_random_uuid(); v_sebelum jsonb; v_k text; v_lain record;
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                                             -- 1
   PERFORM _m_versi(m, 1);                                                                  -- 2
@@ -480,6 +492,24 @@ BEGIN
     PERFORM _m_teks(v_o, 'catatan', false, v_l || '.catatan', 80);
     PERFORM _m_uuid(v_o, 'satuan_jual_id', false, v_l || '.satuan_jual_id');            -- [rev 3.22] optional
   END LOOP;
+  -- [rev 3.22] (decision 292) berlaku_sebelum, when the key is present: an object whose keys are exactly the call's areas
+  -- (the rows' trimmed areas) and whose values are a link id or null; checked in the payload's order, no clock, no table
+  IF m ? 'berlaku_sebelum' THEN
+    v_sebelum := m -> 'berlaku_sebelum';
+    IF jsonb_typeof(v_sebelum) <> 'object' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'berlaku_sebelum')); END IF;
+    FOR v_k IN SELECT e.key FROM jsonb_each(v_sebelum) e ORDER BY e.key LOOP
+      IF jsonb_typeof(v_sebelum -> v_k) <> 'null' THEN
+        PERFORM _m_uuid(v_sebelum, v_k, true, 'berlaku_sebelum.' || v_k);
+      END IF;
+    END LOOP;
+    SELECT a.area INTO v_k FROM (SELECT btrim(e.v ->> 'area') AS area, min(e.i) AS urut
+                                   FROM jsonb_array_elements(m -> 'baris') WITH ORDINALITY e(v, i) GROUP BY 1) a
+     WHERE NOT (v_sebelum ? a.area) ORDER BY a.urut LIMIT 1;
+    IF FOUND THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'berlaku_sebelum.' || v_k)); END IF;
+    SELECT e.key INTO v_k FROM jsonb_each(v_sebelum) e
+     WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(m -> 'baris') x WHERE btrim(x ->> 'area') = e.key) ORDER BY e.key LIMIT 1;
+    IF FOUND THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'berlaku_sebelum.' || v_k)); END IF;
+  END IF;
   PERFORM _kunci_toko(v_toko);                                                             -- 3
   SELECT * INTO v_op FROM stok_opname WHERE id = v_opname AND toko_id = v_toko;             -- 4
   IF NOT FOUND THEN PERFORM _tolak('OPNAME_TIDAK_DITEMUKAN', jsonb_build_object('stok_opname_id', v_opname)); END IF;
@@ -514,6 +544,21 @@ BEGIN
            ORDER BY x.i, c.urut) g;
   IF v_galat IS NOT NULL THEN
     PERFORM _tolak(v_galat -> 0 ->> 'kode', jsonb_build_object('indeks', (v_galat -> 0 ->> 'indeks')::int, 'baris', v_galat));
+  END IF;
+  -- 5c. [rev 3.22] (decision 292) the count the call replaces: per area of the call in the count's order, the link whose rows
+  -- count for it now (_baris_hitung_berlaku; none = null) must be the one stated, else TAUTAN_AREA_BENTROK with that link
+  IF v_sebelum IS NOT NULL THEN
+    SELECT a.area, e.tautan_hitung_id, t.nama_penghitung, t.dipakai_pada INTO v_lain
+      FROM jsonb_array_elements_text(v_op.area) WITH ORDINALITY a(area, urut)
+      LEFT JOIN (SELECT DISTINCT b.area, b.tautan_hitung_id FROM _baris_hitung_berlaku(v_opname) b) e ON e.area = a.area
+      LEFT JOIN tautan_hitung t ON t.id = e.tautan_hitung_id
+     WHERE v_sebelum ? a.area
+       AND e.tautan_hitung_id IS DISTINCT FROM (CASE WHEN jsonb_typeof(v_sebelum -> a.area) = 'string' THEN (v_sebelum ->> a.area)::uuid END)
+     ORDER BY a.urut LIMIT 1;
+    IF FOUND THEN
+      PERFORM _tolak('TAUTAN_AREA_BENTROK', jsonb_build_object('area', v_lain.area, 'nama_penghitung', v_lain.nama_penghitung,
+        'tautan_hitung_id', v_lain.tautan_hitung_id, 'dipakai_pada', _iso(v_lain.dipakai_pada)));
+    END IF;
   END IF;
   -- 6. the link, its rows, the link used
   SELECT jsonb_agg(a.area ORDER BY a.n) INTO v_area

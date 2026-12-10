@@ -508,6 +508,122 @@ describe("[rev 3.22] (decision 292) a PC row may name a selling unit: an item wi
   });
 });
 
+describe("[rev 3.22] (decision 292) berlaku_sebelum: a PC call states the count it replaces; the database refuses it when the area was counted again meanwhile", () => {
+  const o = (jam: string) => ({ waktu: WIB(jam, D1) });
+  let op = "";
+  type Sebelum = Record<string, string | null>;
+  /** kirim_hitung_pc with berlaku_sebelum (absent when `sebelum` is undefined) */
+  const pcS = (uid: string, baris: BarisPc[], jam: string, sebelum: unknown, opsi: { kunci?: string; klien?: pg.Client } = {}) =>
+    aksi(opsi.klien ?? k, uid, CV, "kirim_hitung_pc", { versi: 1, stok_opname_id: op, baris, ...(sebelum === undefined ? {} : { berlaku_sebelum: sebelum }) },
+      { waktu: WIB(jam, D1), kunci: opsi.kunci });
+  const pcSOk = async (...a: Parameters<typeof pcS>): Promise<string> => {
+    const j = await pcS(...a);
+    if (!j.ok) throw new Error(`kirim_hitung_pc: ${j.kode} ${JSON.stringify(j.rincian)}`);
+    return j.data.tautan_hitung_id;
+  };
+  const bentrok = (area: string, nama: string | null, id: string | null, jam: string | null) => ({ ok: false, kode: "TAUTAN_AREA_BENTROK",
+    rincian: { area, nama_penghitung: nama, tautan_hitung_id: id, dipakai_pada: jam === null ? null : WIB(jam, D1) } });
+  /** a refusal's code and rincian, exactly */
+  const inti = (j: Jawaban) => ({ ok: j.ok, kode: j.kode, rincian: j.rincian });
+  const efektif = async (area: string) => (await k.query("SELECT DISTINCT tautan_hitung_id AS t FROM _baris_hitung_berlaku($1) WHERE area = $2", [op, area])).rows
+    .map((x) => x.t);
+  const ditulis = async () => { const j = await jejakOpname(k); return [j.tautan_hitung, j.baris_hitung]; };
+  let g = ["", "", "", ""];
+
+  beforeAll(async () => {
+    op = await mulaiOk(k, CV, { area: ["Gudang", "Toko", "Rak"], judul: "Opname berlaku sebelum" }, o("13:00"));
+  });
+
+  it("matching: null on an uncounted area, then the current link's id: saved", async () => {
+    g[0] = await pcSOk(KASIR, [r(B.X, "1", "Gudang")], "13:01", { Gudang: null } satisfies Sebelum);
+    g[1] = await pcSOk(KASIR, [r(B.X, "2", "Gudang")], "13:02", { Gudang: g[0] });
+    expect(await efektif("Gudang")).toEqual([g[1]]);
+  });
+
+  it("stale after another user's call: TAUTAN_AREA_BENTROK naming that user's call; nothing written; the same key again gives the same refusal; the current id then saves", async () => {
+    g[2] = await pcSOk(SENIOR, [r(B.X, "3", "Gudang")], "13:03", { Gudang: g[1] }); // the senior revises meanwhile
+    const a = await ditulis();
+    const kunci = kunciBaru();
+    const harap = bentrok("Gudang", "Senior Uji", g[2], "13:03");
+    expect(inti(await pcS(KASIR, [r(B.X, "9", "Gudang")], "13:04", { Gudang: g[1] }, { kunci }))).toEqual(harap);
+    expect(await ditulis()).toEqual(a);
+    // a refusal is not final (4.2): the same key and payload run again and are refused the same way
+    expect(inti(await pcS(KASIR, [r(B.X, "9", "Gudang")], "13:05", { Gudang: g[1] }, { kunci }))).toEqual(harap);
+    expect(await ditulis()).toEqual(a);
+    g[3] = await pcSOk(KASIR, [r(B.X, "9", "Gudang")], "13:06", { Gudang: g[2] });
+    expect(await efektif("Gudang")).toEqual([g[3]]);
+  });
+
+  it("null expected but the area is counted now: TAUTAN_AREA_BENTROK with that count", async () => {
+    const t = await pcSOk(SENIOR, [r(B.Y, "1", "Toko")], "13:07", undefined);
+    expect(inti(await pcS(KASIR, [r(B.Y, "2", "Toko")], "13:08", { Toko: null }))).toEqual(bentrok("Toko", "Senior Uji", t, "13:07"));
+    // the expected link withdrawn: the area has no count now, so the rincian is all null
+    expect((await tarik(k, CV, t, o("13:09"))).ok).toBe(true);
+    expect(inti(await pcS(KASIR, [r(B.Y, "2", "Toko")], "13:10", { Toko: t }))).toEqual(bentrok("Toko", null, null, null));
+    // the expected link withdrawn and the area fallen back to an older link: that older link is named
+    expect((await tarik(k, CV, g[3], o("13:11"))).ok).toBe(true);
+    expect(await efektif("Gudang")).toEqual([g[2]]);
+    expect(inti(await pcS(KASIR, [r(B.X, "9", "Gudang")], "13:12", { Gudang: g[3] }))).toEqual(bentrok("Gudang", "Senior Uji", g[2], "13:03"));
+  });
+
+  it("two areas, only the second stale (in the count's order): refused for that area; nothing written for either", async () => {
+    const rak = await pcSOk(SENIOR, [r(B.M, "1", "Rak")], "13:13", undefined);
+    const a = await ditulis();
+    // payload order Rak, Gudang; the count's order Gudang, Toko, Rak: Gudang matches, Rak is stale
+    expect(inti(await pcS(KASIR, [r(B.M, "2", "Rak"), r(B.X, "4", "Gudang")], "13:14", { Rak: null, Gudang: g[2] })))
+      .toEqual(bentrok("Rak", "Senior Uji", rak, "13:13"));
+    expect(await ditulis()).toEqual(a);
+    // both stale: the first in the count's order is named
+    expect(inti(await pcS(KASIR, [r(B.M, "2", "Rak"), r(B.X, "4", "Gudang")], "13:14", { Rak: null, Gudang: g[1] })))
+      .toEqual(bentrok("Gudang", "Senior Uji", g[2], "13:03"));
+    expect(await ditulis()).toEqual(a);
+  });
+
+  it("two users racing with the same expected id: exactly one saves, the other is TAUTAN_AREA_BENTROK naming it", async () => {
+    const lama = (await efektif("Gudang"))[0];
+    const [k1, k2] = [await db.bukaLagi(), await db.bukaLagi()];
+    await k1.query("BEGIN");
+    const j1 = await pcS(KASIR, [r(B.X, "5", "Gudang")], "13:20:00", { Gudang: lama }, { klien: k1 }); // holds the store lock
+    const p2 = pcS(SENIOR, [r(B.X, "6", "Gudang")], "13:20:01", { Gudang: lama }, { klien: k2 }); // waits for it
+    await tidur(300);
+    await k1.query("COMMIT");
+    const j2 = await p2;
+    expect(j1.ok).toBe(true);
+    expect(inti(j2)).toEqual(bentrok("Gudang", "Kasir Uji", j1.data.tautan_hitung_id, "13:20:00"));
+    expect(await efektif("Gudang")).toEqual([j1.data.tautan_hitung_id]);
+  });
+
+  it("absent: no comparison, as before (phone and older clients)", async () => {
+    const t = await pcSOk(SENIOR, [r(B.X, "7", "Gudang")], "13:21", undefined);
+    expect(await efektif("Gudang")).toEqual([t]);
+  });
+
+  it.for([
+    ["an array", [], "berlaku_sebelum"],
+    ["a string", "x", "berlaku_sebelum"],
+    ["null", null, "berlaku_sebelum"],
+    ["a value that is not a uuid", { Gudang: "abc" }, "berlaku_sebelum.Gudang"],
+    ["a numeric value", { Gudang: 5 }, "berlaku_sebelum.Gudang"],
+    ["an area of the call missing", {}, "berlaku_sebelum.Gudang"],
+    ["an area not in the call", { Gudang: null, Rak: null }, "berlaku_sebelum.Rak"],
+    ["an untrimmed key", { " Gudang": null, Gudang: null }, "berlaku_sebelum. Gudang"],
+  ] as const)("malformed: %s (%j) is MUATAN_TIDAK_VALID {kolom: %s}; nothing written", async ([_n, sebelum, kolom]) => {
+    const a = await ditulis();
+    expect(await pcS(KASIR, [r(B.X, "1", "Gudang")], "13:30", sebelum)).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom } });
+    expect(await ditulis()).toEqual(a);
+  });
+
+  it("zod: berlaku_sebelum an object of uuid or null; an array, null, a string or a bad id refused", () => {
+    const m = (sebelum: unknown) => ({ versi: 1, stok_opname_id: op, baris: [r(B.X, "1", "Gudang")], berlaku_sebelum: sebelum });
+    expect(MUATAN.kirim_hitung_pc!.safeParse(m({ Gudang: null, Toko: kunciBaru() })).success).toBe(true);
+    for (const x of [[], null, "x", { Gudang: "abc" }, { Gudang: 5 }]) expect(MUATAN.kirim_hitung_pc!.safeParse(m(x)).success, JSON.stringify(x)).toBe(false);
+  });
+
+  afterAll(async () => {
+    if (op) await batalkan(k, CV, op, o("13:40"));
+  });
+});
+
 describe("twin counts: PC calls on the CV and phone links on TOKO2 with the same numbers approve to the same figures", () => {
   let opCv = "", opT2 = "";
   const o = (jam: string) => ({ waktu: WIB(jam, D2) });

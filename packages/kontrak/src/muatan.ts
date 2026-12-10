@@ -587,8 +587,12 @@ export const BarisHitungPcMuatan = z.object({
   barang_id: Id, satuan_jual_id: IdAtauNull.optional(), qty: QtyHitung, area: TeksIsi(200),
   catatan: z.union([z.string().refine((s) => [...s.trim()].length <= CATATAN_HITUNG_PC_MAKS), z.null()]).optional(),
 });
+/** [rev 3.22] (decision 292) berlaku_sebelum (optional): per area of the call, the link whose rows counted for it when the
+ *  sheet was started (null = none). The database refuses TAUTAN_AREA_BENTROK when an area was counted again meanwhile;
+ *  its keys must be exactly the call's areas (MUATAN_TIDAK_VALID otherwise, checked by the database). */
 export const MuatanKirimHitungPc = z.object({
   versi: Versi, stok_opname_id: Id, baris: z.array(BarisHitungPcMuatan).min(1).max(1500),
+  berlaku_sebelum: z.record(z.string(), IdAtauNull).optional(),
 });
 
 export const MuatanTutupHitungOpname = z.object({ versi: Versi, stok_opname_id: Id, buka_lagi: z.boolean().optional() });
