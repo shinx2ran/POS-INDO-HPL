@@ -1126,3 +1126,49 @@ query LaporanOpnameNilai($toko: UUID!, $dari: Date!, $sampai: Date!, $opname: UU
     nilaiMinus nilaiSelisihOpname
   }
 }
+
+# pemilik. [rev 3.25] (decision 296) The closed drawer sessions of a date range, newest first, for the owner's screen
+# "Sesi kas": who opened and closed, the float, the drawer sums by kind, what the drawer should hold, what was counted,
+# the difference and the closing note.
+query SesiKasTutup($toko: UUID!, $dari: Date!, $sampai: Date!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vSesiKases(where: { tokoId: { eq: $toko }, terbuka: { eq: false }, tanggal: { ge: $dari, le: $sampai } },
+    orderBy: [{ ditutupPada: DESC }, { sesiKasId: ASC }], limit: $batas, offset: $lewati) {
+    sesiKasId tanggal dibukaOleh dibukaPada modalAwal uangSeharusnya penjualanTunai pelunasan kasMasuk kasKeluar setorBank
+    ditutupPada ditutupOleh uangDihitung selisih catatanTutup
+  }
+}
+
+# pemilik. [rev 3.25] (decision 296) The drawer rows of one session of the store (open or closed), in time order.
+query MutasiSesiKas($toko: UUID!, $sesi: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  mutasiUangs(where: { tokoId: { eq: $toko }, sesiKasId: { eq: $sesi }, tempat: { eq: "laci" } },
+    orderBy: [{ waktu: ASC }, { dibuatPada: ASC }], limit: 2000) {
+    id jenis jumlah catatan waktu dibuatOleh nota { id nomor }
+  }
+}
+
+# pemilik. [rev 3.25] (decision 297) "Kartu stok": the stock movements of one item of the store, newest first, with the
+# cost of each (so owner only). The screen works the balance backwards from the stock now.
+query KartuStok($toko: UUID!, $barang: UUID!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  mutasiStoks(where: { tokoId: { eq: $toko }, barangId: { eq: $barang } },
+    orderBy: [{ waktu: DESC }, { dibuatPada: DESC }, { id: DESC }], limit: $batas, offset: $lewati) {
+    id tanggal waktu jenis qty biayaSatuan nilai terbuka biayaSementara alasan returToqoo dibuatOleh nota { id nomor }
+  }
+}

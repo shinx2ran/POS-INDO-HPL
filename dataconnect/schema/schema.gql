@@ -1060,13 +1060,14 @@ type VSesiKas @view(plural: "vSesiKases", sql: """
          coalesce(sum(u.jumlah) FILTER (WHERE u.jenis IN ('pengembalian', 'biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar',
                                                           'kas_keluar_lain', 'bayar_supplier')), 0)::bigint AS kas_keluar,
          coalesce(sum(u.jumlah) FILTER (WHERE u.jenis = 'setor_bank'), 0)::bigint AS setor_bank,
-         s.ditutup_pada, s.ditutup_oleh, s.uang_dihitung, s.selisih
+         s.ditutup_pada, s.ditutup_oleh, s.uang_dihitung, s.selisih, s.catatan_tutup
     FROM sesi_kas s LEFT JOIN mutasi_uang u ON u.sesi_kas_id = s.id AND u.tempat = 'laci'
    GROUP BY s.id
 """) {
   tokoId: UUID  sesiKasId: UUID  tanggal: Date  terbuka: Boolean  dibukaOleh: String  dibukaPada: Timestamp
   modalAwal: Int64  uangSeharusnya: Int64  penjualanTunai: Int64  pelunasan: Int64  kasMasuk: Int64  kasKeluar: Int64
   setorBank: Int64  ditutupPada: Timestamp  ditutupOleh: String  uangDihitung: Int64  selisih: Int64
+  catatanTutup: String                       # [rev 3.25] the closing note, for the owner's list of closed sessions (decision 296)
 }
 
 # VPersetujuanMenunggu: the approval requests still open (8.2 PersetujuanMenunggu / PersetujuanMenungguPemilik):
