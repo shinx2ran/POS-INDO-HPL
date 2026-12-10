@@ -33,6 +33,7 @@ import type { FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris,
 import type { FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { type BarangPalsu, bb, type Ctx, id, kanon, type M, milli, type MutasiPalsu, type MutasiStokPalsu, type SatuanPalsu, teksQty, Tolak, UUID } from "./palsu-dasar.ts";
 import { BarangMasterPalsu } from "./palsu-barang.ts";
+import { jalankanPelanggan, type PelangganPalsu } from "./palsu-pelanggan.ts";
 import { PembelianPalsu } from "./palsu-beli.ts";
 import { HitungPalsu } from "./palsu-hitung.ts";
 import { OpnamePalsu } from "./palsu-opname.ts";
@@ -48,19 +49,6 @@ interface PenggunaPalsu {
   nama: string;
   pin: string | null;
   peran: Record<string, Peran>; // toko id -> peran
-}
-
-interface PelangganPalsu {
-  id: string;
-  kode: string;
-  nama: string;
-  alamat: string | null;
-  telepon: string | null;
-  jenisIdentitas: string | null;
-  nomorIdentitas: string | null;
-  jenisNotaBiasa: "eceran" | "faktur_pajak";
-  terimaKomisi: boolean;
-  syarat: Record<string, { tingkat: TingkatHarga; tempoBoleh: boolean; limit: number; hari: number }>;
 }
 
 type NotaPalsu = NotaLengkap & { kunci: string; status: BarisRiwayat["status"]; penggantiId?: string | null; keranjangId?: string | null };
@@ -209,10 +197,10 @@ function barangAwal(waktu: string): BarangPalsu[] {
 
 function pelangganAwal(): PelangganPalsu[] {
   return [
-    { id: PELANGGAN_UMUM_ID, kode: "UMUM", nama: "Umum", alamat: null, telepon: null, jenisIdentitas: null, nomorIdentitas: null, jenisNotaBiasa: "eceran", terimaKomisi: false, syarat: {} },
-    { id: id(1, "c"), kode: "P-001", nama: "Pak Andi Tukang", alamat: "Jl. Contoh No. 1", telepon: "0800-0000-001", jenisIdentitas: null, nomorIdentitas: null, jenisNotaBiasa: "eceran", terimaKomisi: true,
+    { id: PELANGGAN_UMUM_ID, kode: "UMUM", nama: "Umum", alamat: null, telepon: null, jenis: "umum", orangBadan: "orang_pribadi", jenisIdentitas: null, nomorIdentitas: null, jenisNotaBiasa: "eceran", terimaKomisi: false, catatanKasir: null, aktif: true, syarat: {} },
+    { id: id(1, "c"), kode: "P-001", nama: "Pak Andi Tukang", alamat: "Jl. Contoh No. 1", telepon: "0800-0000-001", jenis: "tukang", orangBadan: "orang_pribadi", jenisIdentitas: null, nomorIdentitas: null, jenisNotaBiasa: "eceran", terimaKomisi: true, catatanKasir: null, aktif: true,
       syarat: { [CV]: { tingkat: "tukang", tempoBoleh: true, limit: 5_000_000, hari: 30 } } },
-    { id: id(2, "c"), kode: "P-002", nama: "CV Contoh Interior", alamat: "Jl. Percontohan No. 2", telepon: null, jenisIdentitas: "npwp", nomorIdentitas: "0123456789012345", jenisNotaBiasa: "faktur_pajak", terimaKomisi: false,
+    { id: id(2, "c"), kode: "P-002", nama: "CV Contoh Interior", alamat: "Jl. Percontohan No. 2", telepon: null, jenis: "langganan", orangBadan: "badan", jenisIdentitas: "npwp", nomorIdentitas: "0123456789012345", jenisNotaBiasa: "faktur_pajak", terimaKomisi: false, catatanKasir: null, aktif: true,
       syarat: { [CV]: { tingkat: "langganan", tempoBoleh: true, limit: 10_000_000, hari: 14 } } },
   ];
 }
@@ -470,10 +458,10 @@ export class AdapterPalsu implements Adapter {
     const s = p.syarat[toko];
     const { saldo, lewat } = this.saldoTempo(toko, p.id);
     return {
-      tokoId: toko, pelangganId: p.id, kode: p.kode, nama: p.nama, telepon: p.telepon, alamat: p.alamat, jenis: null, orangBadan: null,
+      tokoId: toko, pelangganId: p.id, kode: p.kode, nama: p.nama, telepon: p.telepon, alamat: p.alamat, jenis: p.jenis, orangBadan: p.orangBadan,
       jenisIdentitas: p.jenisIdentitas, identitasAkhir: p.nomorIdentitas ? p.nomorIdentitas.slice(-4) : null,
       identitasLengkap: !!p.nomorIdentitas && /^[0-9]{16}$/.test(p.nomorIdentitas), jenisNotaBiasa: p.jenisNotaBiasa,
-      terimaKomisi: p.terimaKomisi, catatanKasir: null, aktif: true, tingkatHarga: s?.tingkat ?? null, tempoAktif: !!s?.tempoBoleh,
+      terimaKomisi: p.terimaKomisi, catatanKasir: p.catatanKasir, aktif: p.aktif, tingkatHarga: s?.tingkat ?? null, tempoAktif: !!s?.tempoBoleh,
       limitTempo: s ? s.limit : null, lamaTempoHari: s ? s.hari : null, saldoTempo: saldo, saldoLewat: lewat,
     };
   }
@@ -481,7 +469,7 @@ export class AdapterPalsu implements Adapter {
     this.jaringan();
     this.anggota(toko);
     const c = cari.trim().toLowerCase();
-    return this.pelanggan.filter((p) => !c || p.nama.toLowerCase().includes(c) || p.kode.toLowerCase().includes(c))
+    return this.pelanggan.filter((p) => p.aktif && (!c || p.nama.toLowerCase().includes(c) || p.kode.toLowerCase().includes(c)))
       .sort((a, b) => a.nama.localeCompare(b.nama)).slice(lewati, lewati + batas).map((p) => this.pelangganToko(p, toko));
   }
   async pelangganById(toko: string, id: string) {
@@ -1005,7 +993,7 @@ export class AdapterPalsu implements Adapter {
 
   /** A copy of the mutable state; the function puts it back (a refused action leaves no trace). */
   private cadangkan(): () => void {
-    const daftar = [this.barang, this.nota, this.sesi, this.mutasi, this.mutasiStok, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar(), ...this.master.daftar()] as unknown[][];
+    const daftar = [this.barang, this.pelanggan, this.nota, this.sesi, this.mutasi, this.mutasiStok, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar(), ...this.master.daftar()] as unknown[][];
     const salinan = daftar.map((d) => structuredClone(d));
     const hitung = new Map(this.penghitung);
     return () => {
@@ -1026,6 +1014,8 @@ export class AdapterPalsu implements Adapter {
     if (stk !== null) return { data: stk, peringatan };
     const mst = this.master.jalankan(aksi, c, m, per);
     if (mst !== null) return { data: mst, peringatan };
+    const plg = jalankanPelanggan({ pelanggan: this.pelanggan, idBaru: (awal) => this.idBaru(awal) }, aksi, c, m);
+    if (plg !== null) return { data: plg, peringatan };
     switch (aksi) {
       case "simpan_nota":
         return { data: this.simpanNota(c, m, per), peringatan };
@@ -1614,7 +1604,8 @@ export class AdapterPalsu implements Adapter {
       if (!m.persetujuan_tempo_id) {
         if (!syarat?.tempoBoleh) throw new Tolak("TEMPO_TIDAK_DIIZINKAN");
         if (lewat > 0) throw new Tolak("TEMPO_JATUH_TEMPO", { saldo_lewat: lewat });
-        if (saldo + tempoJumlah > syarat.limit) throw new Tolak("TEMPO_LEWAT_LIMIT", { limit: syarat.limit, saldo, jumlah: tempoJumlah });
+        const batas = syarat.limit ?? 0;   // terms without a limit count as a limit of 0 (2.3.12)
+        if (saldo + tempoJumlah > batas) throw new Tolak("TEMPO_LEWAT_LIMIT", { limit: batas, saldo, jumlah: tempoJumlah });
       }
       // a paper nota: the due date runs from the paper date; the overdue and limit checks above are as of today
       const d = new Date(`${kertas?.tanggal ?? c.tanggal}T00:00:00Z`);

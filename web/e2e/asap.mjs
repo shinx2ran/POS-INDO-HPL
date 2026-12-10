@@ -1,7 +1,7 @@
 // Playwright smoke test of the built app with the fake adapter (dist-palsu/, `vite build --mode palsu`):
 // sign in -> open the drawer -> search -> sell for cash -> print view -> Riwayat -> [rev 3.7] Koreksi of that
 // nota (senior PIN at the counter, NOTA PENGGANTI) -> a faktur tempo sale (NOTA (FAKTUR PAJAK)) -> Bayar tempo
-// (KWITANSI) -> Daftar cetak (a tablet's kwitansi request, printed through kontrak's mapper) -> Ditahan
+// (KWITANSI) -> Daftar cetak (a tablet's kwitansi request, printed through kontrak's mapper) -> Pelanggan (add one, see it listed) -> Ditahan
 // (Tahan, Lanjutkan) -> Persetujuan (a waiting request decided with a PIN) -> [rev 3.8] the owner's purchase with
 // PPN -> Utang supplier paid off -> [8.4] Laporan > Penjualan (table, Excel) -> [4.9] Stok opname (start, link, count from the phone page, approve) -> the count-link phone page at /hitung#k=... without a sign-in. Invented data only.
 // Run with `npm run uji:web` (builds first). Chromium comes from the global Playwright install.
@@ -196,6 +196,19 @@ try {
   await page.getByRole("button", { name: "Sudah tercetak" }).click();
   await page.getByText("Daftar cetak kosong").waitFor();
   ok("Daftar cetak prints a tablet's kwitansi and marks it done");
+
+  // Pelanggan: the cashier adds a customer (simpan_pelanggan) and sees it listed
+  await page.getByRole("link", { name: "Pelanggan" }).click();
+  await page.getByTestId("pelanggan-P-001").waitFor();
+  await page.getByRole("button", { name: "Tambah pelanggan" }).click();
+  await page.getByLabel("Kode pelanggan").fill("UJI-1");
+  await page.getByLabel("Nama pelanggan").fill("Bu Uji Satu");
+  await page.getByLabel("Telepon").fill("0811-1111");
+  await page.getByRole("button", { name: "Simpan pelanggan" }).click();
+  await page.getByText("Pelanggan UJI-1 disimpan").waitFor();
+  const barisUji = await page.getByTestId("pelanggan-UJI-1").textContent();
+  if (!/Bu Uji Satu/.test(barisUji ?? "") || !/0811-1111/.test(barisUji ?? "")) throw new Error(`pelanggan row ${barisUji}`);
+  ok("Pelanggan: a customer added by the cashier and listed");
 
   // Ditahan: a cart held under a name, then continued on the Kasir screen
   await page.getByRole("link", { name: "Kasir" }).click();

@@ -35,6 +35,10 @@ export const IkonDitahan: Ikon = () => (
 export const IkonCetak: Ikon = () => (
   <Svg><path d="M7 8V3.5h10V8" /><rect x="3.5" y="8" width="17" height="8.5" rx="2" /><path d="M7 14h10v6.5H7z" /></Svg>
 );
+/** Pelanggan: a person. */
+export const IkonPelanggan: Ikon = () => (
+  <Svg><circle cx="12" cy="8" r="3.5" /><path d="M5 20.5c0-3.6 3-6 7-6s7 2.4 7 6" /></Svg>
+);
 /** KEUANGAN: a wallet. */
 export const IkonKeuangan: Ikon = () => (
   <Svg><rect x="3.5" y="7.5" width="17" height="12" rx="2.5" /><path d="M6 7.5l10-3.5 1.2 3.5M16.5 13.5h4" /><path d="M15 13.5h.01" /></Svg>

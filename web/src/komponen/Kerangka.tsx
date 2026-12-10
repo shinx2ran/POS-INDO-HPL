@@ -13,7 +13,7 @@ import { useGerak } from "./useGerak.ts";
 import { BannerKoneksi, PesanInfo, Tombol } from "./umum.tsx";
 import {
   type Ikon, IkonCetak, IkonDaftarWaktu, IkonDitahan, IkonGalat, IkonGedung, IkonGigi, IkonKas, IkonKasir, IkonKeluar, IkonKeranjang, IkonKeuangan,
-  IkonHitungStok, IkonKotak, IkonLabel, IkonLaporan, IkonNota, IkonOpname, IkonPanah, IkonPenjualan, IkonPenyesuaian, IkonPersetujuan, IkonRiwayat, IkonTempo, IkonTruk, IkonUtang,
+  IkonHitungStok, IkonKotak, IkonLabel, IkonLaporan, IkonNota, IkonOpname, IkonPanah, IkonPelanggan, IkonPenjualan, IkonPenyesuaian, IkonPersetujuan, IkonRiwayat, IkonTempo, IkonTruk, IkonUtang,
 } from "./ikon.tsx";
 
 /** 8.5.2: "Data N mnt lalu" after 3 minutes, "Data lama (N mnt) – harga & stok bisa berubah" after 15. */
@@ -70,6 +70,7 @@ const MENU: Entri[] = [
     { ke: "/riwayat", teks: "Riwayat", Ikon: IkonRiwayat },
     { ke: "/ditahan", teks: "Ditahan", Ikon: IkonDitahan },
     { ke: "/daftar-cetak", teks: "Daftar cetak", Ikon: IkonCetak },
+    { ke: "/pelanggan", teks: "Pelanggan", Ikon: IkonPelanggan, peran: ["kasir", "kasir_senior", "pemilik"] },
   ] },
   { id: "keuangan", teks: "KEUANGAN", Ikon: IkonKeuangan, butir: [
     { ke: "/kas", teks: "Kas harian", Ikon: IkonKas },
