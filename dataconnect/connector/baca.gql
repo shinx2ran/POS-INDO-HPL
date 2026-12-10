@@ -610,6 +610,14 @@ query HitungPc($toko: UUID!)
     id stokOpnameId area namaPenghitung hitungUlang dipakaiPada ditarikPada
     barisHitungs_on_tautanHitung(orderBy: [{ noBaris: ASC }], limit: 1500) { noBaris barangId satuanJualId satuan isi qty area qtyDasar catatan }
   }
+  # Retired, kept for app versions released before rev 3.22 (they read the caller's own PC calls here): removing a field of
+  # a deployed operation breaks those clients, and the deploy refuses it. New clients read pcs and ponsels.
+  tautanHitungs(where: { tokoId: { eq: $toko }, penghitungUid: { eq_expr: "auth.uid" },
+      stokOpname: { kejadianOpnames_on_stokOpname: { exist: { opnameAkhir: { isNull: false } }, count: { eq: 0 } } } },
+    orderBy: [{ dipakaiPada: DESC }], limit: 100) @retired(reason: "rev 3.22: read pcs and ponsels") {
+    id stokOpnameId area dipakaiPada ditarikPada
+    barisHitungs_on_tautanHitung(orderBy: [{ noBaris: ASC }], limit: 1500) { noBaris barangId area qtyDasar catatan }
+  }
 }
 
 # pemilik. [rev 3.19] (decision 289) The latest cost of each item of the store for the Barang screen: its newest stock

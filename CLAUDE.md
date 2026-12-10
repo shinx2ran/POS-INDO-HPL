@@ -54,6 +54,7 @@ The full design is `docs/spec/phase1-spec.md` (the source of truth; build order 
 - Devices ask, the database decides: every write goes through an action in `db/migrations/`; refusal codes are in `pesan_kode` = `PESAN_KODE` = spec Appendix A.
 - UI text: Bahasa Indonesia, exactly as the spec gives it. Code, comments, commits and docs for builders: English.
 - Dates: WIB; the database clock is read only at the allowed entry points (spec section 9).
+- Connector operations already released: never remove or rename a field or variable of an operation in `dataconnect/connector/*.gql`; keep the old one marked `@retired(reason: ...)` and add the new one beside it. The deploy refuses a removal (older app versions still call it), and local checks cannot see this.
 - Spec changes only where it is silent or contradictory: mark the text with the revision and add a decision row.
 - Git: work on `claude/new-session-8qr4vb`; no pull requests unless the owner asks.
 - Replies to the owner: keep two clearly separate sections under their own headings, in this order: **What you need to do** (the owner's steps, numbered, or "Nothing" when there are none) and **What I did / am doing** (Claude's work and its status). Never mix the owner's steps into the account of Claude's work. Short paragraphs, one topic each.
