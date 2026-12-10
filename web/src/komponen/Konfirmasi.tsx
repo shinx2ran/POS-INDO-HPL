@@ -3,13 +3,15 @@
 import type { ReactNode } from "react";
 import { Tombol } from "./umum.tsx";
 
-export function Konfirmasi({ judul, children, ya, onYa, onBatal, bahaya = false, nonaktif = false, yaNonaktif = false }: {
+export function Konfirmasi({ judul, children, ya, onYa, onBatal, lain, bahaya = false, nonaktif = false, yaNonaktif = false }: {
   judul: string;
   children: ReactNode;
   /** the label of the confirming button */
   ya: string;
   onYa: () => void;
   onBatal: () => void;
+  /** an optional third choice, between "Kembali" and the confirming button */
+  lain?: { label: string; onKlik: () => void };
   bahaya?: boolean;
   nonaktif?: boolean;
   /** the confirming button waits for something (a reason that must be typed) */
@@ -22,6 +24,7 @@ export function Konfirmasi({ judul, children, ya, onYa, onBatal, bahaya = false,
         <div className="flex flex-col gap-2 text-sm">{children}</div>
         <div className="flex justify-end gap-2">
           <Tombol varian="kedua" onClick={onBatal} disabled={nonaktif}>Kembali</Tombol>
+          {lain ? <Tombol varian="kedua" onClick={lain.onKlik} disabled={nonaktif}>{lain.label}</Tombol> : null}
           <Tombol varian={bahaya ? "bahaya" : "utama"} onClick={onYa} disabled={nonaktif || yaNonaktif}>{ya}</Tombol>
         </div>
       </div>

@@ -11,24 +11,32 @@ export type DrafPc = Record<string, IsianPc>;
 /** One draft per user, store, count and area: another user on the same PC never reads it. */
 export const kunciDraf = (uid: string, toko: string, opname: string, area: string): string => `pos:hitungpc:${uid}:${toko}:${opname}:${area}`;
 
-export function bacaDraf(kunci: string): DrafPc {
+/**
+ * The draft of a sheet and the id of the count it was started against (`awal`: the send whose rows filled the sheet, or null when the sheet
+ * started empty). A draft stored before this field existed has none: it reads as null, so a count that exists by then is told to the user
+ * at the send rather than overwritten unseen.
+ */
+export function bacaDrafLengkap(kunci: string): { draf: DrafPc; awal: string | null } {
   try {
     const x: unknown = JSON.parse(localStorage.getItem(kunci) ?? "null");
-    const isian = x && typeof x === "object" ? (x as { isian?: unknown }).isian : null;
-    if (!isian || typeof isian !== "object") return {};
+    const o = x && typeof x === "object" ? (x as { isian?: unknown; awal?: unknown }) : null;
+    const isian = o?.isian;
+    if (!isian || typeof isian !== "object") return { draf: {}, awal: null };
     const hasil: DrafPc = {};
     for (const [id, v] of Object.entries(isian as Record<string, unknown>)) {
-      const o = (v ?? {}) as { teks?: unknown; catatan?: unknown };
-      if (typeof o.teks === "string" && typeof o.catatan === "string" && (o.teks !== "" || o.catatan !== "")) hasil[id] = { teks: o.teks, catatan: o.catatan };
+      const t = (v ?? {}) as { teks?: unknown; catatan?: unknown };
+      if (typeof t.teks === "string" && typeof t.catatan === "string" && (t.teks !== "" || t.catatan !== "")) hasil[id] = { teks: t.teks, catatan: t.catatan };
     }
-    return hasil;
-  } catch { return {}; }
+    return { draf: hasil, awal: typeof o?.awal === "string" ? o.awal : null };
+  } catch { return { draf: {}, awal: null }; }
 }
 
-export function tulisDraf(kunci: string, d: DrafPc): void {
+export const bacaDraf = (kunci: string): DrafPc => bacaDrafLengkap(kunci).draf;
+
+export function tulisDraf(kunci: string, d: DrafPc, awal: string | null = null): void {
   try {
     if (Object.keys(d).length === 0) localStorage.removeItem(kunci);
-    else localStorage.setItem(kunci, JSON.stringify({ versi: 1, isian: d }));
+    else localStorage.setItem(kunci, JSON.stringify({ versi: 1, isian: d, awal }));
   } catch { /* storage full or refused: the draft then lives in memory only */ }
 }
 
@@ -51,9 +59,10 @@ export interface BarisPc { barang_id: string; qty: string; area: string; catatan
 
 /**
  * The rows of one area from the draft, in the item list's order. An item with no count typed is left out (with its note);
- * `salah` are the items whose count is not valid yet; `terlaluBanyak` is set over the 1,500 rows one call takes.
+ * `salah` are the items whose count is not valid yet; `terlaluBanyak` is set over the 1,500 rows one call takes; `hilang` are the draft's
+ * item ids that carry a count but are not in the item list (an item switched off during the count): they cannot be sent.
  */
-export function susunBarisPc(barang: readonly BarangHitungPc[], draf: DrafPc, area: string): { baris: BarisPc[]; salah: string[]; terlaluBanyak: boolean } {
+export function susunBarisPc(barang: readonly BarangHitungPc[], draf: DrafPc, area: string): { baris: BarisPc[]; salah: string[]; terlaluBanyak: boolean; hilang: string[] } {
   const baris: BarisPc[] = [];
   const salah: string[] = [];
   for (const b of barang) {
@@ -65,7 +74,9 @@ export function susunBarisPc(barang: readonly BarangHitungPc[], draf: DrafPc, ar
     const catatan = x.catatan.trim();
     baris.push(catatan ? { barang_id: b.id, qty: q.qty, area, catatan } : { barang_id: b.id, qty: q.qty, area });
   }
-  return { baris, salah, terlaluBanyak: baris.length > BATAS_BARIS_PC };
+  const ada = new Set(barang.map((b) => b.id));
+  const hilang = Object.entries(draf).filter(([id, x]) => !ada.has(id) && bacaQty(x.teks, true, 1).jenis !== "kosong").map(([id]) => id);
+  return { baris, salah, terlaluBanyak: baris.length > BATAS_BARIS_PC, hilang };
 }
 
 const MILI = /^(\d+)(?:\.(\d{1,3}))?$/;

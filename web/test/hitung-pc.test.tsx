@@ -663,6 +663,195 @@ describe("any counter revises any area (decision 292)", () => {
   });
 });
 
+describe("a count that changed while the sheet was open (reload before the send)", () => {
+  const nilai = (nama: string) => (screen.getByLabelText(`Jumlah ${nama}`) as HTMLInputElement).value;
+  const bukaSebagai = async (a: AdapterPalsu, email: string, id: string) => {
+    await a.masuk(email, "sandi123");
+    await siap(email, `/opname/hitung?opname=${id}`, a);
+    await screen.findByRole("region", { name: "Lembar hitung" });
+  };
+  const klikKirim = (u: ReturnType<typeof userEvent.setup>) => u.click(screen.getByRole("button", { name: "Kirim hitungan area ini" }));
+  const BENTROK = "Area ini sudah dihitung orang lain";
+  const TEKS = /Area Gudang sudah dihitung oleh Budi Senior \(\d\d \w{3} 2026 \d\d:\d\d\) sejak lembar ini dibuka\. Kalau Anda mengirim isian ini, hitungan itu diganti seluruhnya\./;
+  const draf = () => Object.keys(localStorage).filter((k) => k.startsWith("pos:hitungpc:"));
+  /** the cashier opens an empty Gudang and types HPL 3; then the senior sends three items for Gudang */
+  const kasirKalah = async () => {
+    const d = await duniaTik();
+    await bukaSebagai(d.a, EMAIL.kasir, d.id);
+    const u = userEvent.setup();
+    await isi(u, HPL, "3");
+    d.tik();
+    const idSenior = await kirimPc(d.a, EMAIL.senior, d.id, "Gudang", [["HPL-0001", "12"], ["EDG-0022", "2.5"], ["PLY-0009", "4"]]);
+    await d.a.masuk(EMAIL.kasir, "sandi123");
+    d.tik();
+    return { ...d, u, idSenior };
+  };
+
+  it("a stale sheet is not sent: the dialog names who counted; Muat hitungan terbaru refills the sheet with their 3 items", async () => {
+    const { a, u } = await kasirKalah();
+    await klikKirim(u);
+    const d = await screen.findByRole("dialog", { name: BENTROK });
+    expect(d.textContent).toMatch(TEKS);
+    expect(screen.queryByRole("dialog", { name: "Kirim hitungan area ini?" })).toBeNull();
+    expect(aksiLog(a)).toHaveLength(1);   // only the senior's call: nothing of the cashier was sent
+    await u.click(within(d).getByRole("button", { name: "Muat hitungan terbaru" }));
+    await waitFor(() => expect(nilai(HPL)).toBe("12"));
+    expect(nilai(EDGING)).toBe("2,5");
+    expect(nilai(PLY)).toBe("4");
+    expect(screen.getByText(/^Isian diambil dari hitungan terakhir area ini \(oleh Budi Senior, /)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(draf()).toHaveLength(0);   // the typing for this area was discarded
+    expect(aksiLog(a)).toHaveLength(1);
+  });
+
+  it("Tetap kirim isian saya leads to the normal confirmation that names the count, and then sends", async () => {
+    const { a, id, u } = await kasirKalah();
+    await klikKirim(u);
+    const d = await screen.findByRole("dialog", { name: BENTROK });
+    await u.click(within(d).getByRole("button", { name: "Tetap kirim isian saya" }));
+    const k = await screen.findByRole("dialog", { name: "Kirim hitungan area ini?" });
+    expect(k.textContent).toMatch(/Area ini sudah dihitung oleh Budi Senior \(\d\d \w{3} 2026 \d\d:\d\d\)\. Kiriman baru menggantikan hitungan itu untuk area ini\./);
+    expect(screen.queryByRole("dialog", { name: BENTROK })).toBeNull();
+    await u.click(within(k).getByRole("button", { name: "Kirim" }));
+    await screen.findByText("Hitungan area Gudang terkirim (1 barang). Menunggu persetujuan pemilik.");
+    expect(aksiLog(a)).toHaveLength(2);
+    await a.masuk(EMAIL.pemilik, "sandi123");
+    expect((await a.tinjauOpname(CV, id)).find((r) => r.kode === "HPL-0001")!.qtyHitung).toBe("3.000");
+  });
+
+  it("Kembali closes the dialog and sends nothing; the typing stays", async () => {
+    const { a, u } = await kasirKalah();
+    await klikKirim(u);
+    const d = await screen.findByRole("dialog", { name: BENTROK });
+    await u.click(within(d).getByRole("button", { name: "Kembali" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(nilai(HPL)).toBe("3");
+    expect(aksiLog(a)).toHaveLength(1);
+  });
+
+  it("Tetap kirim then Kembali on the confirmation does not ask again, and the typing is kept", async () => {
+    const { u } = await kasirKalah();
+    await klikKirim(u);
+    await u.click(within(await screen.findByRole("dialog", { name: BENTROK })).getByRole("button", { name: "Tetap kirim isian saya" }));
+    await u.click(within(await screen.findByRole("dialog", { name: "Kirim hitungan area ini?" })).getByRole("button", { name: "Kembali" }));
+    await waitFor(() => expect(nilai(HPL)).toBe("3"));
+    await klikKirim(u);
+    expect(await screen.findByRole("dialog", { name: "Kirim hitungan area ini?" })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: BENTROK })).toBeNull();
+  });
+
+  it("a draft stored against an older count does not win silently: the dialog appears at the send", async () => {
+    const { a, id, tik } = await duniaTik();
+    const x = await kirimPc(a, EMAIL.senior, id, "Gudang", [["HPL-0001", "12"]]);
+    tik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("12"));
+    const u = userEvent.setup();
+    await u.clear(screen.getByLabelText(`Jumlah ${HPL}`));
+    await isi(u, HPL, "3");
+    const kunci = draf();
+    expect(kunci).toHaveLength(1);
+    expect(JSON.parse(localStorage.getItem(kunci[0]!)!).awal).toBe(x);   // the draft remembers the count it started from
+    cleanup();
+    tik();
+    await kirimPc(a, EMAIL.pemilik, id, "Gudang", [["HPL-0001", "20"]]);   // another count meanwhile
+    await bukaSebagai(a, EMAIL.kasir, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("3"));   // the stored draft is shown
+    await klikKirim(u);
+    const d = await screen.findByRole("dialog", { name: BENTROK });
+    expect(d.textContent).toContain("sudah dihitung oleh Pemilik Contoh");
+    expect(aksiLog(a)).toHaveLength(2);
+  });
+
+  it("an old draft without the remembered count counts as started empty: a count that exists asks at the send", async () => {
+    const { a, id, tik } = await duniaTik();
+    await kirimPc(a, EMAIL.senior, id, "Gudang", [["HPL-0001", "12"]]);
+    tik();
+    await a.masuk(EMAIL.kasir, "sandi123");
+    const hpl = (await satuanDari(a, CV, "HPL-0001")).barangId;
+    localStorage.setItem(`pos:hitungpc:uid-kasir-1:${CV}:${id}:Gudang`, JSON.stringify({ versi: 1, isian: { [hpl]: { teks: "3", catatan: "" } } }));
+    await bukaSebagai(a, EMAIL.kasir, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("3"));
+    const u = userEvent.setup();
+    await klikKirim(u);
+    expect(await screen.findByRole("dialog", { name: BENTROK })).toBeTruthy();
+  });
+
+  it("a failed reload blocks the send: the read error shows, no confirmation, nothing sent", async () => {
+    const { a, id } = await duniaTik();
+    await bukaSebagai(a, EMAIL.kasir, id);
+    const u = userEvent.setup();
+    await isi(u, HPL, "3");
+    vi.spyOn(a, "hitungPc").mockRejectedValue(new GalatTransport("Failed to fetch"));
+    await klikKirim(u);
+    expect((await screen.findAllByText("Tidak ada koneksi")).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(aksiLog(a)).toHaveLength(0);
+    expect(nilai(HPL)).toBe("3");
+    expect((screen.getByRole("button", { name: "Kirim hitungan area ini" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("nothing changed: the normal confirmation at once, no conflict dialog, and the typing survives the reload", async () => {
+    const { a, id, tik } = await duniaTik();
+    await kirimPc(a, EMAIL.senior, id, "Gudang", [["HPL-0001", "12"], ["PLY-0009", "4"]]);
+    tik();
+    await a.masuk(EMAIL.kasir, "sandi123");
+    const baca = vi.spyOn(a, "hitungPc");
+    await bukaSebagai(a, EMAIL.kasir, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("12"));
+    const u = userEvent.setup();
+    await u.clear(screen.getByLabelText(`Jumlah ${PLY}`));
+    await isi(u, PLY, "8");
+    await u.type(screen.getByLabelText(`Catatan ${PLY}`), "rak bawah");
+    const sebelum = baca.mock.calls.length;
+    await klikKirim(u);
+    const k = await screen.findByRole("dialog", { name: "Kirim hitungan area ini?" });
+    expect(baca.mock.calls.length).toBe(sebelum + 1);   // the counts were read again
+    expect(screen.queryByRole("dialog", { name: BENTROK })).toBeNull();
+    await u.click(within(k).getByRole("button", { name: "Kembali" }));
+    expect(nilai(HPL)).toBe("12");   // the sheet was not rebuilt
+    expect(nilai(PLY)).toBe("8");
+    expect((screen.getByLabelText(`Catatan ${PLY}`) as HTMLInputElement).value).toBe("rak bawah");
+    // a count of the other area meanwhile does not matter for this one
+    await kirimPc(a, EMAIL.senior, id, "Toko", [["HPL-0001", "1"]]);
+    await a.masuk(EMAIL.kasir, "sandi123");
+    await klikKirim(u);
+    await u.click(within(await screen.findByRole("dialog", { name: "Kirim hitungan area ini?" })).getByRole("button", { name: "Kirim" }));
+    await screen.findByText("Hitungan area Gudang terkirim (2 barang). Menunggu persetujuan pemilik.");
+  });
+});
+
+describe("a prefilled item that is not in the item list", () => {
+  it("is named above the send button, and the send waits for the tick; the rows sent leave it out", async () => {
+    const { a, id, tik } = await duniaTik();
+    await kirimPc(a, EMAIL.senior, id, "Gudang", [["HPL-0001", "12"], ["PLY-0009", "4"]]);
+    tik();
+    const ply = (a as unknown as { barang: BarangPalsu[] }).barang.find((b) => b.tokoId === CV && b.kode === "PLY-0009")!;
+    ply.aktif = false;   // switched off during the count
+    await a.masuk(EMAIL.kasir, "sandi123");
+    await siap(EMAIL.kasir, `/opname/hitung?opname=${id}`, a);
+    await screen.findByRole("region", { name: "Lembar hitung" });
+    await waitFor(() => expect((screen.getByLabelText(`Jumlah ${HPL}`) as HTMLInputElement).value).toBe("12"));
+    expect(screen.getByText(`1 barang dari hitungan sebelumnya tidak ada di daftar barang aktif dan tidak ikut dikirim: ${ply.id.slice(0, 8)}.`)).toBeTruthy();
+    const kirim = screen.getByRole("button", { name: "Kirim hitungan area ini" }) as HTMLButtonElement;
+    expect(kirim.disabled).toBe(true);
+    const u = userEvent.setup();
+    await u.click(screen.getByRole("checkbox", { name: "Saya mengerti, kirim tanpa barang itu" }));
+    expect(kirim.disabled).toBe(false);
+    await kirimArea(u);
+    await screen.findByText("Hitungan area Gudang terkirim (1 barang). Menunggu persetujuan pemilik.");
+    expect((aksiLog(a)[1]!.muatan as { baris: unknown[] }).baris).toHaveLength(1);
+  });
+
+  it("names at most 5, then 'dan lainnya'; a draft item with no count is not counted as lost", () => {
+    const barang: BarangHitungPc[] = [{ id: "b1", kode: "K1", nama: "Barang 1", kategori: null, merek: null, satuanDasar: "pcs", qtyPecahanBoleh: false, namaToqoo: [] }];
+    const draf = Object.fromEntries([["b1", { teks: "1", catatan: "" }], ...Array.from({ length: 6 }, (_, i) => [`x${i}`, { teks: "2", catatan: "" }]), ["y", { teks: "", catatan: "catatan saja" }]]);
+    const h = susunBarisPc(barang, draf, "Gudang");
+    expect(h.baris).toHaveLength(1);
+    expect(h.hilang).toEqual(["x0", "x1", "x2", "x3", "x4", "x5"]);
+  });
+});
+
 describe("kirimanBerlaku: which send counts for an area (the twin of _baris_hitung_berlaku)", () => {
   type K = KirimanUrut & { nama: string };
   let n = 0;

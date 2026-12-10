@@ -10,7 +10,7 @@
 import { bacaQty, type Jawaban, PESAN_KODE } from "@pos/kontrak";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
-import { BATAS_CATATAN_PC, type DrafPc, bacaDraf, cocokBarangPc, drafDariKiriman, hapusDraf, kirimanBerlaku, kunciDraf, susunBarisPc, tulisDraf, type BarisPc } from "../data/hitung-pc.ts";
+import { BATAS_CATATAN_PC, type DrafPc, bacaDrafLengkap, cocokBarangPc, drafDariKiriman, hapusDraf, kirimanBerlaku, kunciDraf, susunBarisPc, tulisDraf, type BarisPc } from "../data/hitung-pc.ts";
 import { pesanTerlaluBanyak } from "../data/hitung.ts";
 import { type BarangHitungPc, type DataHitungPc, type KirimanPc, type OpnameRingkas } from "../data/opname.ts";
 import { qtyTampil, waktuTampil } from "../data/waktu.ts";
@@ -29,6 +29,10 @@ const teksQtySalah = (q: { kode: string; pesan?: string }): string =>
 /** What a kept send shows beside its frozen banner. */
 interface Tampil { opname: string; area: string; jumlah: number }
 interface Rencana { opname: string; area: string; baris: BarisPc[]; kiriman: KirimanPc | null }
+/** What the sheet hands over at "Kirim hitungan area ini": the rows, the whole draft, and the count the sheet was started against. */
+interface Ajuan { baris: BarisPc[]; draf: DrafPc; awalId: string | null }
+/** The area was counted by someone else since the sheet was opened: the reload that showed it, and what the user was about to send. */
+interface Bentrok { opname: string; area: string; ajuan: Ajuan; kiriman: KirimanPc; segar: DataHitungPc }
 
 /** The screen is for kasir, kasir_senior and pemilik (4.5: the roles of kirim_hitung_pc); the database refuses anyone else as well. */
 export function HalHitungPc() {
@@ -54,6 +58,9 @@ function HitungPc({ toko }: { toko: string }) {
   const [areaPilih, setAreaPilih] = useState<string | null>(null);
   const [berhasil, setBerhasil] = useState<Tampil | null>(null);
   const [rencana, setRencana] = useState<Rencana | null>(null);
+  const [bentrok, setBentrok] = useState<Bentrok | null>(null);
+  /** the read before a send is running */
+  const [memeriksa, setMemeriksa] = useState(false);
   /** bumped when a draft was cleared outside the sheet: the sheet starts again from the storage */
   const [versi, setVersi] = useState(0);
   const hidup = useRef(true);
@@ -108,6 +115,40 @@ function HitungPc({ toko }: { toko: string }) {
       if (h.jawaban.kode === "OPNAME_TIDAK_TERBUKA" || h.jawaban.kode === "OPNAME_TIDAK_DITEMUKAN") void muat();
     } else if (h.jenis === "masuk_ulang") setInfo("Masuk ulang");
     // "periksa": frozen; the banner offers the same request again
+  };
+
+  /**
+   * "Kirim hitungan area ini": first read the counts again. When the count that applies to the area is not the one the sheet started from, someone
+   * counted it meanwhile: nothing is sent until the user chooses (a send replaces the area's count whole). A failed read blocks the send.
+   */
+  const periksaDulu = async (opnameId: string, a: string, ajuan: Ajuan) => {
+    setTolak(null);
+    setMemeriksa(true);
+    const h = await baca(() => adapter.hitungPc(toko));
+    if (!hidup.current) return;
+    setMemeriksa(false);
+    if (!h.ok) { setPesan(h.pesan); return; }
+    setPesan(null);
+    const segar = h.nilai;
+    const sekarang = kirimanBerlaku(segar.kiriman.filter((k) => k.stokOpnameId === opnameId), a);
+    // a count that no longer applies (withdrawn) leaves nothing to overwrite: the normal confirmation
+    if (sekarang && sekarang.id !== ajuan.awalId) { setBentrok({ opname: opnameId, area: a, ajuan, kiriman: sekarang, segar }); return; }
+    setData(segar);
+    setRencana({ opname: opnameId, area: a, baris: ajuan.baris, kiriman: sekarang });
+  };
+  const muatTerbaru = (b: Bentrok) => {
+    hapusDraf(kunciDraf(uid, toko, b.opname, b.area));
+    setBentrok(null);
+    setBerhasil(null);
+    setData(b.segar);
+    setVersi((v) => v + 1);
+  };
+  const tetapKirim = (b: Bentrok) => {
+    // the typing is kept with the count it now knows, so that backing out of the confirmation does not ask again
+    tulisDraf(kunciDraf(uid, toko, b.opname, b.area), b.ajuan.draf, b.kiriman.id);
+    setBentrok(null);
+    setData(b.segar);
+    setRencana({ opname: b.opname, area: b.area, baris: b.ajuan.baris, kiriman: b.kiriman });
   };
 
   const kirim = async (r: Rencana) => {
@@ -195,10 +236,17 @@ function HitungPc({ toko }: { toko: string }) {
 
       {dibuka ? (
         <Lembar key={`${opname.stokOpnameId}/${area}/${versi}/${kirimanArea?.id ?? ""}`} awal={kirimanArea} uid={uid} toko={toko} opnameId={opname.stokOpnameId} area={area} barang={data.barang}
-          terkunci={bekuArea || niat.sibuk} onKirim={(baris) => setRencana({ opname: opname.stokOpnameId, area, baris, kiriman: kirimanArea })} />
+          terkunci={bekuArea || niat.sibuk || memeriksa} onKirim={(ajuan) => void periksaDulu(opname.stokOpnameId, area, ajuan)} />
       ) : null}
 
       <DaftarKiriman kiriman={kirimanOpname} area={opname.area} barang={barangPeta} />
+
+      {bentrok ? (
+        <Konfirmasi judul="Area ini sudah dihitung orang lain" ya="Muat hitungan terbaru" onYa={() => muatTerbaru(bentrok)} onBatal={() => setBentrok(null)}
+          lain={{ label: "Tetap kirim isian saya", onKlik: () => tetapKirim(bentrok) }}>
+          <p>Area {bentrok.area} sudah dihitung oleh {bentrok.kiriman.namaPenghitung} ({waktuTampil(bentrok.kiriman.dipakaiPada)}) sejak lembar ini dibuka. Kalau Anda mengirim isian ini, hitungan itu diganti seluruhnya.</p>
+        </Konfirmasi>
+      ) : null}
 
       {rencana ? (
         <Konfirmasi judul="Kirim hitungan area ini?" ya="Kirim" onYa={() => void kirim(rencana)} onBatal={() => setRencana(null)} nonaktif={niat.sibuk}>
@@ -214,17 +262,20 @@ function HitungPc({ toko }: { toko: string }) {
 
 /** The count sheet of one area: search, the items with a quantity box and a note, the running summary and the send button. */
 function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: {
-  awal: KirimanPc | null; uid: string; toko: string; opnameId: string; area: string; barang: BarangHitungPc[]; terkunci: boolean; onKirim: (baris: BarisPc[]) => void;
+  awal: KirimanPc | null; uid: string; toko: string; opnameId: string; area: string; barang: BarangHitungPc[]; terkunci: boolean; onKirim: (ajuan: Ajuan) => void;
 }) {
   const kunci = kunciDraf(uid, toko, opnameId, area);
   // a stored draft always wins; with none, the sheet starts from the rows of the send that counts for this area, whoever typed them
   // (kept in memory only: it is written to the device by the first edit)
+  // `awalId` is the count this sheet was started against (kept with the stored draft; null for a sheet that started empty or an old draft)
   const [mulai] = useState(() => {
-    const simpan = bacaDraf(kunci);
-    if (Object.keys(simpan).length > 0 || !awal) return { draf: simpan, diambil: false };
+    const simpan = bacaDrafLengkap(kunci);
+    if (Object.keys(simpan.draf).length > 0) return { draf: simpan.draf, diambil: false, awalId: simpan.awal };
+    if (!awal) return { draf: {}, diambil: false, awalId: null };
     const dari = drafDariKiriman(awal.baris, area);
-    return { draf: dari, diambil: Object.keys(dari).length > 0 };
+    return { draf: dari, diambil: Object.keys(dari).length > 0, awalId: awal.id };
   });
+  const [mengerti, setMengerti] = useState(false);
   const [draf, setDraf] = useState<DrafPc>(mulai.draf);
   const drafRef = useRef(draf);
   const [cari, setCari] = useState("");
@@ -237,11 +288,11 @@ function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: 
     const x = { ...lama, [bidang]: nilai };
     if (x.teks === "" && x.catatan === "") delete baru[id]; else baru[id] = x;
     drafRef.current = baru;
-    tulisDraf(kunci, baru);
+    tulisDraf(kunci, baru, mulai.awalId);
     setDraf(baru);
-  }, [kunci]);
+  }, [kunci, mulai.awalId]);
 
-  const { baris, salah, terlaluBanyak } = useMemo(() => susunBarisPc(barang, draf, area), [barang, draf, area]);
+  const { baris, salah, terlaluBanyak, hilang } = useMemo(() => susunBarisPc(barang, draf, area), [barang, draf, area]);
   const cocok = useMemo(() => barang.filter((b) => {
     if (hanyaIsi && !(draf[b.id]?.teks.trim())) return false;
     return cocokBarangPc(b, cari);
@@ -275,8 +326,16 @@ function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: 
       </fieldset>
       {salah.length > 0 ? <PesanInfo warna="kuning">Ada {salah.length} isian yang belum benar. Perbaiki dulu.</PesanInfo> : null}
       {terlaluBanyak ? <PesanInfo warna="kuning">{pesanTerlaluBanyak(baris.length)}</PesanInfo> : null}
+      {hilang.length > 0 ? (
+        <div className="flex flex-col gap-1">
+          <PesanInfo warna="kuning">{`${hilang.length} barang dari hitungan sebelumnya tidak ada di daftar barang aktif dan tidak ikut dikirim: ${hilang.slice(0, 5).map((id) => id.slice(0, 8)).join(", ")}${hilang.length > 5 ? ", dan lainnya" : ""}.`}</PesanInfo>
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" checked={mengerti} onChange={(e) => setMengerti(e.target.checked)} />Saya mengerti, kirim tanpa barang itu
+          </label>
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center gap-3">
-        <Tombol disabled={terkunci || baris.length === 0 || salah.length > 0 || terlaluBanyak} onClick={() => onKirim(baris)}>Kirim hitungan area ini</Tombol>
+        <Tombol disabled={terkunci || baris.length === 0 || salah.length > 0 || terlaluBanyak || (hilang.length > 0 && !mengerti)} onClick={() => onKirim({ baris, draf, awalId: mulai.awalId })}>Kirim hitungan area ini</Tombol>
         {adaDraf ? <span className="text-xs text-slate-500">Draf tersimpan di perangkat ini</span> : null}
       </div>
     </section>
