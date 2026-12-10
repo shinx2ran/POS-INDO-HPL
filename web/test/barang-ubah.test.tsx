@@ -583,3 +583,191 @@ describe("Barang: the price grid (ubah_harga)", () => {
     await waitFor(() => expect(katalogApp!.semuaBaris(CV).find((x) => x.kode === "LEM-0001")!.merek).toBe("Merek Baru"));
   });
 });
+
+/** What another device does meanwhile: a Standar price set straight on the fake backend. */
+async function hargaDariLuar(a: AdapterPalsu, kode: string, satuan: string | undefined, tingkat: string, harga: number | null) {
+  const sj = await satuanDari(a, CV, kode, satuan);
+  const j = await a.aksiSekali("ubah_harga", CV, kunciBaru(), { versi: 1, harga: [{ satuan_jual_id: sj.satuanJualId, tingkat, harga }] });
+  expect(j.ok).toBe(true);
+}
+/** A unit or the item switched off straight on the fake backend. */
+async function matikan(a: AdapterPalsu, kode: string, o: { satuan?: string; barang?: boolean }) {
+  const semua = (await a.katalogKasir(CV, 1000, 0)).filter((x) => x.kode === kode);
+  const barang: M = { id: semua[0]!.barangId, ...(o.barang ? { aktif: false } : {}) };
+  const satuan = semua.filter((x) => !o.satuan || x.satuan === o.satuan).map((x) => ({ id: x.satuanJualId, satuan: x.satuan, isi: x.isi, aktif: false }));
+  const j = await a.aksiSekali("simpan_barang", CV, kunciBaru(), { versi: 1, barang, ...(o.satuan !== undefined || !o.barang ? { satuan } : {}) });
+  expect(j.ok, JSON.stringify(j.rincian)).toBe(true);
+}
+
+describe("Barang: 'Periksa' after an unknown outcome refreshes the catalogue copy", () => {
+  it("ubah_harga applied but its answer lost: 'Periksa' says saved and the copy and the list show 190.000, not 185.000", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const k = putusAksi(a, "ubah_harga");     // applied, answer lost
+    const g = await bukaHarga(u, "HPL-0001");
+    await ketik(u, "Standar lembar", "190000");
+    await u.click(within(g).getByRole("button", { name: "Tinjau perubahan" }));
+    await u.click(await within(g).findByRole("button", { name: "Simpan harga" }));
+    expect(await screen.findByText(/Pengiriman belum pasti/)).toBeTruthy();
+    expect(katalogApp!.semuaBaris(CV).find((x) => x.kode === "HPL-0001")!.hargaStandar).toBe(185_000);   // the old copy until the check
+    await u.click(screen.getByRole("button", { name: "Periksa" }));
+    expect(await screen.findByText("Harga HPL-0001 disimpan (1 perubahan)")).toBeTruthy();
+    await waitFor(() => expect(katalogApp!.semuaBaris(CV).find((x) => x.kode === "HPL-0001")!.hargaStandar).toBe(190_000));
+    await waitFor(async () => expect(await teksBaris("HPL-0001")).toContain("lembar: 190.000 / 178.000 / 175.000"));
+    expect(kunciUnik(a, "ubah_harga")).toBe(1);
+    k.putus = false;
+  });
+
+  it("simpan_barang applied but its answer lost: 'Periksa' also brings the new brand into the copy and the list", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    putusAksi(a, "simpan_barang");
+    const f = await bukaUbah(u, "LEM-0001");
+    await ketik(u, "Merek", "Merek Baru");
+    await u.click(within(f).getByRole("button", { name: "Simpan barang" }));
+    expect(await screen.findByText(/Pengiriman belum pasti/)).toBeTruthy();
+    expect(katalogApp!.semuaBaris(CV).find((x) => x.kode === "LEM-0001")!.merek).toBe("Rekat Jaya");
+    await u.click(screen.getByRole("button", { name: "Periksa" }));
+    expect(await screen.findByText("Barang LEM-0001 disimpan")).toBeTruthy();
+    await waitFor(() => expect(katalogApp!.semuaBaris(CV).find((x) => x.kode === "LEM-0001")!.merek).toBe("Merek Baru"));
+    await waitFor(async () => expect(await teksBaris("LEM-0001")).toContain("Merek Baru"));
+  });
+});
+
+describe("Barang: the grid against prices that changed meanwhile", () => {
+  it("another device sets Standar to 200.000 while the grid shows 185.000: the confirmation warns and shows 200.000 as the old price", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const g = await bukaHarga(u, "HPL-0001");
+    expect((within(g).getByLabelText("Standar lembar") as HTMLInputElement).value).toBe("185.000");
+    await hargaDariLuar(a, "HPL-0001", undefined, "standar", 200_000);
+    await ketik(u, "Standar lembar", "190000");
+    await u.click(within(g).getByRole("button", { name: "Tinjau perubahan" }));
+    expect(await screen.findByText("Harga berikut baru saja diubah dari tempat lain. Periksa lagi sebelum menyimpan.")).toBeTruthy();
+    expect(within(g).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Standar · lembar: Rp 200.000 → Rp 190.000"]);
+    await u.click(within(g).getByRole("button", { name: "Simpan harga" }));
+    await screen.findByText("Harga HPL-0001 disimpan (1 perubahan)");
+    const sj = await satuanDari(a, CV, "HPL-0001");
+    expect(log(a, "ubah_harga").at(-1)!.muatan).toEqual({ versi: 1, harga: [{ satuan_jual_id: sj.satuanJualId, tingkat: "standar", harga: 190_000 }] });
+    expect(sj.hargaStandar).toBe(190_000);
+  });
+
+  it("a cell the owner did not edit is never sent: it shows the current price after Tinjau, and no warning is raised", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const g = await bukaHarga(u, "HPL-0001");
+    await hargaDariLuar(a, "HPL-0001", undefined, "tukang", 170_000);   // the grid still shows 178.000
+    await ketik(u, "Standar lembar", "190000");
+    await u.click(within(g).getByRole("button", { name: "Tinjau perubahan" }));
+    expect(await within(g).findByText("1 harga akan berubah:")).toBeTruthy();
+    expect(screen.queryByText(/baru saja diubah dari tempat lain/)).toBeNull();
+    expect(within(g).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Standar · lembar: Rp 185.000 → Rp 190.000"]);
+    await u.click(within(g).getByRole("button", { name: "Batal" }));
+    expect((within(g).getByLabelText("Tukang lembar") as HTMLInputElement).value).toBe("170.000");
+    expect((within(g).getByLabelText("Standar lembar") as HTMLInputElement).value).toBe("190.000");
+  });
+
+  it("the check of the newest prices fails: it is said, the grid stays and nothing is sent", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const g = await bukaHarga(u, "HPL-0001");
+    await ketik(u, "Standar lembar", "190000");
+    vi.spyOn(a, "katalogKasirSejak").mockRejectedValue(new GalatTransport("Failed to fetch"));
+    await u.click(within(g).getByRole("button", { name: "Tinjau perubahan" }));
+    expect(await screen.findByText("Tidak bisa memeriksa harga terbaru. Coba lagi.")).toBeTruthy();
+    expect(within(g).getByRole("button", { name: "Tinjau perubahan" })).toBeTruthy();   // still the grid
+    expect(within(g).queryByText("1 harga akan berubah:")).toBeNull();
+    expect(log(a, "ubah_harga")).toHaveLength(0);
+    // once the connection is back the same grid goes on
+    vi.restoreAllMocks();
+    await u.click(within(g).getByRole("button", { name: "Tinjau perubahan" }));
+    expect(await within(g).findByText("1 harga akan berubah:")).toBeTruthy();
+  });
+
+  it("a unit switched off meanwhile loses its cells and is named; the other unit's change goes on", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const g = await bukaHarga(u, "LEM-0001");
+    await matikan(a, "LEM-0001", { satuan: "dus" });
+    await ketik(u, "Standar kaleng", "55000");
+    await ketik(u, "Standar dus", "650000");
+    await u.click(within(g).getByRole("button", { name: "Tinjau perubahan" }));
+    expect(await within(g).findByText("1 harga akan berubah:")).toBeTruthy();
+    expect(within(g).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Standar · kaleng: Rp 52.000 → Rp 55.000"]);
+    expect(screen.getByText(/Satuan dus tidak aktif lagi atau sudah tidak ada/)).toBeTruthy();
+    await u.click(within(g).getByRole("button", { name: "Simpan harga" }));
+    await screen.findByText("Harga LEM-0001 disimpan (1 perubahan)");
+    expect((await satuanDari(a, CV, "LEM-0001", "dus")).hargaStandar).toBe(600_000);
+  });
+});
+
+describe("Barang: the active flags are shown only as far as the catalogue knows them", () => {
+  it("an active item whose units are all off reads 'Nonaktif (barang atau satuannya)' and its form offers no tick that cannot work", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", (x) => matikan(x, "LEM-0001", {}));
+    expect(await teksBaris("LEM-0001")).toContain("Nonaktif (barang atau satuannya)");
+    const f = await bukaUbah(u, "LEM-0001");
+    expect(within(f).queryByLabelText("Aktif")).toBeNull();
+    expect(within(f).queryByLabelText("Satuan 1 aktif")).toBeNull();
+    expect(within(f).getAllByText("Nonaktif (barang atau satuannya)").length).toBeGreaterThan(0);
+    await u.click(within(f).getByRole("button", { name: "Simpan barang" }));
+    expect(await screen.findByText("Tidak ada yang berubah")).toBeTruthy();
+    expect(log(a, "simpan_barang")).toHaveLength(1);        // only the set-up above
+  });
+
+  it("an inactive item is the same: no unit is shown as individually off, and no tick is offered", async () => {
+    const u = userEvent.setup();
+    await siap("pemilik@contoh.test", (x) => matikan(x, "SKR-0430", { barang: true }));
+    expect(await teksBaris("SKR-0430")).toContain("Nonaktif (barang atau satuannya)");
+    expect(await teksBaris("SKR-0430")).not.toContain("(nonaktif)");
+    const f = await bukaUbah(u, "SKR-0430");
+    expect(within(f).queryByLabelText("Aktif")).toBeNull();
+  });
+
+  it("an item with one active unit is known to be active: its off unit is off by itself and can be ticked", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", (x) => matikan(x, "LEM-0001", { satuan: "dus" }));
+    const t = await teksBaris("LEM-0001");
+    expect(t).toContain("dus (isi 12) (nonaktif)");
+    expect(t).toContain("Aktif");
+    expect(t).not.toContain("Nonaktif");
+    const f = await bukaUbah(u, "LEM-0001");
+    expect((within(f).getByLabelText("Aktif") as HTMLInputElement).checked).toBe(true);
+    expect((within(f).getByLabelText("Satuan 2 aktif") as HTMLInputElement).checked).toBe(false);
+    await u.click(within(f).getByLabelText("Satuan 2 aktif"));
+    await u.click(within(f).getByRole("button", { name: "Simpan barang" }));
+    await screen.findByText("Barang LEM-0001 disimpan");
+    const dus = await satuanDari(a, CV, "LEM-0001", "dus");
+    expect(dus.aktif).toBe(true);
+  });
+});
+
+describe("Barang: a refused base unit", () => {
+  it("shows the action's message, puts the stored unit back and keeps the other edits; the next save sends them without the base unit", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const f = await bukaUbah(u, "SKR-0430");
+    const asli = a.aksiSekali.bind(a);
+    let dikirim: M[] = [];
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak !== "simpan_barang") return asli(ak, toko, kunci, muatan);
+      dikirim.push(muatan);
+      if ((muatan.barang as M).satuan_dasar !== undefined) {
+        return { ok: false, kode: "SATUAN_DASAR_TERKUNCI", pesan: "Satuan dasar tidak bisa diubah, sudah ada mutasi stok", aksi: ak, kunci, ulangan: false, ref_galat: null, data: null, rincian: null, peringatan: [] };
+      }
+      return asli(ak, toko, kunci, muatan);
+    });
+    await ketik(u, "Nama barang", "Sekrup Nama Baru");
+    await ketik(u, "Satuan dasar", "pak");
+    await u.click(within(f).getByRole("button", { name: "Simpan barang" }));
+    expect(await screen.findByText("Satuan dasar tidak bisa diubah, sudah ada mutasi stok")).toBeTruthy();
+    await waitFor(() => expect((screen.getByLabelText("Satuan dasar") as HTMLInputElement).value).toBe("bungkus"));
+    expect((screen.getByLabelText("Nama barang") as HTMLInputElement).value).toBe("Sekrup Nama Baru");
+    expect(await screen.findByText("Satuan dasar tidak bisa diubah, sudah ada mutasi stok.")).toBeTruthy();
+    dikirim = [];
+    await u.click(within(screen.getByRole("region", { name: "Form barang" })).getByRole("button", { name: "Simpan barang" }));
+    expect(await screen.findByText("Barang SKR-0430 disimpan")).toBeTruthy();
+    expect(dikirim).toHaveLength(1);
+    expect(dikirim[0]!.barang).toEqual({ id: expect.any(String), nama: "Sekrup Nama Baru" });
+  });
+});

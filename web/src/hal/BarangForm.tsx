@@ -2,10 +2,13 @@
 // which owns the request keys, the sending and the answers; this file only draws them and edits their text.
 import type { Supplier } from "../data/jenis.ts";
 import {
-  barisKonfirmasi, type FormBarang, isiTampil, kunciSatuanBaru, kunciSel, type PerubahanHarga, type SatuanForm, type SatuanHarga, SUPPLIER_KOSONGKAN, TINGKAT, teksHarga, bacaHarga,
+  barisKonfirmasi, type FormBarang, isiTampil, kunciSatuanBaru, kunciSel, PESAN_HARGA_NOL, type PerubahanHarga, type SatuanForm, type SatuanHarga, SUPPLIER_KOSONGKAN, TINGKAT, teksHarga, bacaHarga,
 } from "../data/barang-form.ts";
 import type { TingkatHarga } from "../data/jenis.ts";
-import { Tombol } from "../komponen/umum.tsx";
+import { PesanInfo, Tombol } from "../komponen/umum.tsx";
+
+/** Above the confirmation when a price listed there was changed from somewhere else while the grid was open. */
+export const PESAN_DIUBAH_LUAR = "Harga berikut baru saja diubah dari tempat lain. Periksa lagi sebelum menyimpan.";
 
 const kotak = "rounded border border-slate-300 px-2 py-1";
 
@@ -74,7 +77,9 @@ export function FormBarangUI({ form: f, ubah, kunci, dasarTerkunci, namaToko, su
         </label>
         <div className="flex flex-col justify-end gap-1">
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Boleh dijual pecahan" checked={pecahan} onChange={(e) => set({ pecahan: e.target.checked })} />Boleh dijual pecahan (mis. 2,5 meter)</label>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Aktif" checked={f.aktif} onChange={(e) => set({ aktif: e.target.checked })} />Aktif (nonaktif: tidak muncul di kasir; barang tidak pernah dihapus)</label>
+          {f.aktifTidakPasti
+            ? <div className="text-sm text-amber-800" data-testid="aktif-tidak-pasti">Nonaktif (barang atau satuannya)</div>
+            : <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Aktif" checked={f.aktif} onChange={(e) => set({ aktif: e.target.checked })} />Aktif (nonaktif: tidak muncul di kasir; barang tidak pernah dihapus)</label>}
         </div>
 
         <div className="sm:col-span-2">
@@ -100,7 +105,11 @@ export function FormBarangUI({ form: f, ubah, kunci, dasarTerkunci, namaToko, su
                     <input aria-label={`Isi ${i + 1}`} inputMode="decimal" readOnly={dasarDipakai(i)} className={`${kotak} w-28 text-right ${dasarDipakai(i) ? "bg-slate-100 text-slate-600" : ""}`}
                       value={dasarDipakai(i) ? "1" : s.isi} onChange={(e) => setSatuan(i, { isi: e.target.value })} />
                   </td>
-                  <td><input type="checkbox" aria-label={`Satuan ${i + 1} aktif`} checked={s.aktif} onChange={(e) => setSatuan(i, { aktif: e.target.checked })} /></td>
+                  <td>
+                    {f.aktifTidakPasti && s.id !== null
+                      ? <span className="text-slate-400">–</span>
+                      : <input type="checkbox" aria-label={`Satuan ${i + 1} aktif`} checked={s.aktif} onChange={(e) => setSatuan(i, { aktif: e.target.checked })} />}
+                  </td>
                   <td>
                     {s.id === null && !dasarDipakai(i)
                       ? <Tombol varian="kedua" onClick={() => ubah({ ...f, satuan: f.satuan.filter((_, k) => k !== i) })}>Hapus baris</Tombol>
@@ -143,12 +152,16 @@ export interface PropsHarga {
   /** back from the confirmation to the grid */
   onKembali: () => void;
   onTutup: () => void;
+  /** notes above the grid (a unit that was dropped because it went off or away while the grid was open) */
+  catatan?: readonly string[];
 }
 
-export function PanelHargaUI({ kode, nama, satuan, teks, ubahTeks, tahap, perubahan, kunci, onTinjau, onSimpan, onKembali, onTutup }: PropsHarga) {
+export function PanelHargaUI({ kode, nama, satuan, teks, ubahTeks, tahap, perubahan, kunci, onTinjau, onSimpan, onKembali, onTutup, catatan = [] }: PropsHarga) {
+  const diluar = perubahan.some((p) => p.diubahLuar);
   return (
     <section aria-label="Ubah harga" className="my-3 rounded bg-white p-4">
       <h2 className="mb-1 font-semibold">Ubah harga {kode} · {nama}</h2>
+      {catatan.map((c) => <PesanInfo key={c} warna="kuning">{c}</PesanInfo>)}
       {tahap === "isi" ? (
         <fieldset disabled={kunci} className="flex flex-col gap-2">
           <p className="text-xs text-slate-500">Rupiah bulat, tanpa pecahan. Kosongkan sebuah kotak untuk mencabut harga tingkat itu. Harga Standar wajib ada.</p>
@@ -170,9 +183,10 @@ export function PanelHargaUI({ kode, nama, satuan, teks, ubahTeks, tahap, peruba
         </fieldset>
       ) : (
         <fieldset disabled={kunci} className="flex flex-col gap-2">
+          {diluar ? <PesanInfo warna="kuning">{PESAN_DIUBAH_LUAR}</PesanInfo> : null}
           <p className="text-sm font-semibold">{perubahan.length} harga akan berubah:</p>
           <ul aria-label="Harga yang berubah" className="list-disc pl-6 text-sm">
-            {perubahan.map((p) => <li key={`${p.satuanJualId}/${p.tingkat}`}>{barisKonfirmasi(p)}</li>)}
+            {perubahan.map((p) => <li key={`${p.satuanJualId}/${p.tingkat}`} className={p.diubahLuar ? "font-semibold text-amber-800" : undefined}>{barisKonfirmasi(p)}</li>)}
           </ul>
           <div className="flex gap-2">
             <Tombol onClick={onSimpan}>Simpan harga</Tombol>
@@ -187,12 +201,13 @@ export function PanelHargaUI({ kode, nama, satuan, teks, ubahTeks, tahap, peruba
 function SelHarga({ s, tingkat, nama, teks, ubahTeks }: { s: SatuanHarga; tingkat: TingkatHarga; nama: string; teks: Readonly<Record<string, string>>; ubahTeks: (kunci: string, teks: string) => void }) {
   const kunci = kunciSel(s.satuanJualId, tingkat);
   const nilai = teks[kunci] ?? teksHarga(s.lama[tingkat]);
-  const salah = bacaHarga(nilai) === "salah";
+  const baca = bacaHarga(nilai);
+  const salah = baca === "salah" || baca === "nol";
   return (
     <td className="py-1 pl-2">
-      <input aria-label={`${nama} ${s.satuan}`} inputMode="numeric" aria-invalid={salah} className={`w-full rounded border px-2 py-1 text-right ${salah ? "border-red-500" : "border-slate-300"}`}
+      <input aria-label={`${nama} ${s.satuan}`} inputMode="numeric" aria-invalid={salah} title={baca === "nol" ? PESAN_HARGA_NOL : undefined} className={`w-full rounded border px-2 py-1 text-right ${salah ? "border-red-500" : "border-slate-300"}`}
         value={nilai} onChange={(e) => ubahTeks(kunci, e.target.value)}
-        onBlur={() => { const v = bacaHarga(nilai); if (v !== "salah") ubahTeks(kunci, teksHarga(v)); }} />
+        onBlur={() => { const v = bacaHarga(nilai); if (v !== "salah" && v !== "nol") ubahTeks(kunci, teksHarga(v)); }} />
     </td>
   );
 }

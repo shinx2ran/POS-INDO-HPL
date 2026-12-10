@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ALASAN_TOKO_LAIN, bagiBagian, bandingkanHarga, BATAS_BYTE_BAGIAN, cekBarang, desimalTeks, type GrupItem, JUDUL_BARANG, JUDUL_HARGA, type KatalogDikenal, kodeTokoDariLabel, LEMBAR_BARANG,
-  LEMBAR_HARGA, muatanBagian,
+  LEMBAR_HARGA, muatanBagian, periksaJudul,
 } from "../src/data/barang-impor.ts";
 import type { BarisKatalog } from "../src/data/jenis.ts";
 import { type Sel, SelTandai } from "../src/data/xlsx.ts";
@@ -491,5 +491,15 @@ describe("the file against the catalogue (bandingkanHarga)", () => {
     expect(bandingkanHarga(g, katalog).perToko.CV).toMatchObject({ hargaBerubah: 0, hargaSama: 1 });
     expect(bandingkanHarga(g, {}).perToko.CV).toMatchObject({ tersedia: false, hargaSama: 0, hargaBaru: 0 });
     expect(bandingkanHarga([], katalog)).toEqual({ perToko: {}, perubahan: [] });
+  });
+});
+
+describe("the header check names the current template", () => {
+  it("a wrong header asks for version 6 and says a version 5 file is accepted too (the same screen accepts both)", () => {
+    const baris = [[...JUDUL_HARGA]];
+    baris[0]![6] = "Catatan";
+    const s = periksaJudul(baris, JUDUL_HARGA, LEMBAR_HARGA)!;
+    expect(s).toMatch(/Pakai templat barang versi 6 \(versi 5 juga bisa\)/);
+    expect(s).not.toMatch(/Pakai templat barang versi 5/);
   });
 });

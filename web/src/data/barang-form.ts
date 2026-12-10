@@ -6,7 +6,7 @@
 //   * ubah_harga: only the cells that changed; an emptied cell is null (the tier is withdrawn), and a unit's Standar can never be emptied.
 import { KODE_POLA, PESAN_KODE } from "@pos/kontrak";
 import type { BarisKatalog, TingkatHarga } from "./jenis.ts";
-import { rupiah, uangMasukan } from "./waktu.ts";
+import { rupiah } from "./waktu.ts";
 
 type M = Record<string, unknown>;
 
@@ -53,6 +53,11 @@ export interface FormBarang {
   /** null: not chosen (a new item then follows the action's default: Ya for the base unit meter) */
   pecahan: boolean | null;
   aktif: boolean;
+  /**
+   * The catalogue only has the COMBINED flag of a unit (the item's flag AND the unit's own). With no active row left, the item's own flag and
+   * each unit's own flag are not known: `aktif` and the units' flags are then placeholders that are never sent, and the form offers no tick.
+   */
+  aktifTidakPasti: boolean;
   satuan: SatuanForm[];
   /** the item as loaded; null for a new item */
   awal: AwalBarang | null;
@@ -83,7 +88,7 @@ const stokTampil = (q: string | null): string => (q === null ? "" : (q.split("."
 /** An empty form for a new item: the first unit is the base unit (its name follows "Satuan dasar", its isi is 1). */
 export function formBaru(): FormBarang {
   return {
-    id: null, kode: "", nama: "", kategori: "", merek: "", satuanDasar: "", stokMinimum: "", supplier: "", pecahan: null, aktif: true,
+    id: null, kode: "", nama: "", kategori: "", merek: "", satuanDasar: "", stokMinimum: "", supplier: "", pecahan: null, aktif: true, aktifTidakPasti: false,
     satuan: [{ kunci: kunciSatuanBaru(), id: null, satuan: "", isi: "1", aktif: true, awal: null }], awal: null,
   };
 }
@@ -92,13 +97,15 @@ export function formBaru(): FormBarang {
 export function formDari(rows: readonly BarisKatalog[]): FormBarang {
   const urutan = [...rows].sort((a, b) => a.urutan - b.urutan);
   const r = urutan[0]!;
+  // one active row proves the item and that unit are active (the row's flag is item AND unit); the other units of the item are then off by themselves.
+  // No active row: either the item or all its units are off, and the catalogue cannot say which.
   const aktif = rows.some((x) => x.aktif);
   const awal: AwalBarang = {
     nama: r.nama, kategori: r.kategori ?? "", merek: r.merek ?? null, satuanDasar: r.satuanDasar, stokMinimum: stokTampil(r.stokMinimum), pecahan: r.qtyPecahanBoleh, aktif,
   };
   return {
     id: r.barangId, kode: r.kode, nama: awal.nama, kategori: awal.kategori, merek: awal.merek ?? "", satuanDasar: awal.satuanDasar, stokMinimum: awal.stokMinimum,
-    supplier: "", pecahan: awal.pecahan, aktif,
+    supplier: "", pecahan: awal.pecahan, aktif, aktifTidakPasti: !aktif,
     satuan: urutan.map((x) => ({ kunci: x.satuanJualId, id: x.satuanJualId, satuan: x.satuan, isi: isiTampil(x.isi), aktif: x.aktif, awal: { isi: isiRapi(x.isi), aktif: x.aktif } })),
     awal,
   };
@@ -210,11 +217,26 @@ export function satuanHargaDari(rows: readonly BarisKatalog[]): SatuanHarga[] {
 export const kunciSel = (satuanJualId: string, tingkat: TingkatHarga) => `${satuanJualId}/${tingkat}`;
 const MAKS_HARGA = 9_000_000_000_000;
 
-/** What is in a price cell: a price (whole rupiah, "1.250.000" or "1250000"), null when empty, or "salah" when it is neither. */
-export function bacaHarga(teks: string): number | null | "salah" {
-  if (teks.trim() === "") return null;
-  const n = uangMasukan(teks);
-  return n === null || n > MAKS_HARGA ? "salah" : n;
+/** An amount as typed: digits only, or dot-separated thousands (the first group 1-3 digits, every later group exactly 3); no leading zero. */
+const POLA_HARGA = /^(?:rp\.?\s*)?(0|[1-9][0-9]*|[1-9][0-9]{0,2}(?:\.[0-9]{3})+)$/i;
+/** The hint of a price of 0. */
+export const PESAN_HARGA_NOL = "Harga harus lebih dari 0. Kosongkan untuk mencabut harga.";
+
+/**
+ * What is in a price cell: a price (whole rupiah: "190000", "190.000", with an optional "Rp" in front), null when empty (the tier is withdrawn),
+ * "nol" for 0, or "salah" for anything else (commas, decimals, a minus, letters, "Rp" or "." alone, grouping that is not thousands, a leading zero,
+ * more than the limit). What is read here is the number that is shown in the confirmation and sent.
+ */
+export function bacaHarga(teks: string): number | null | "salah" | "nol" {
+  const t = teks.trim();
+  if (t === "") return null;
+  const m = POLA_HARGA.exec(t);
+  if (!m) return "salah";
+  const digit = m[1]!.replace(/\./g, "");
+  if (digit.length > 13) return "salah";
+  const n = Number(digit);
+  if (n > MAKS_HARGA) return "salah";
+  return n === 0 ? "nol" : n;
 }
 
 /** The text a price cell starts with. */
@@ -227,25 +249,75 @@ export interface PerubahanHarga {
   lama: number | null;
   /** null: the tier is withdrawn */
   baru: number | null;
+  /** the current price (`lama`) is not the one the grid showed when it opened: another device or an import changed it meanwhile */
+  diubahLuar?: boolean;
 }
 
-/** The changed cells of the grid, in the grid's order (unit by unit, Standar, Tukang, Langganan), or the sentence saying what is wrong. */
-export function hitungPerubahan(satuan: readonly SatuanHarga[], teks: Readonly<Record<string, string>>): { perubahan: PerubahanHarga[]; masalah: string | null } {
-  const perubahan: PerubahanHarga[] = [];
+/** The grid's units with the CURRENT prices: a unit that was active when the grid opened and is now gone or off is dropped (and named). */
+function satuanSekarang(dibuka: readonly SatuanHarga[], kini: readonly SatuanHarga[]): { satuan: SatuanHarga[]; dibuang: string[] } {
+  const peta = new Map(kini.map((s) => [s.satuanJualId, s]));
+  const satuan: SatuanHarga[] = [];
+  const dibuang: string[] = [];
+  for (const s of dibuka) {
+    const c = peta.get(s.satuanJualId);
+    if (!c || (s.aktif && !c.aktif)) dibuang.push(s.satuan);
+    else satuan.push(c);
+  }
+  return { satuan, dibuang };
+}
+
+/** A cell is edited when its text reads as another price than the one the grid showed when it opened (a blur writes the unchanged text too). */
+function disunting(t: string | undefined, dibuka: number | null): boolean {
+  if (t === undefined) return false;
+  const v = bacaHarga(t);
+  return v !== dibuka;
+}
+
+/**
+ * The grid after the catalogue was refreshed: the units with their current prices, and the text map without the cells of dropped units and
+ * without the cells that were not edited (they show the current price).
+ */
+export function rapikanGrid(dibuka: readonly SatuanHarga[], kini: readonly SatuanHarga[], teks: Readonly<Record<string, string>>): { satuan: SatuanHarga[]; teks: Record<string, string>; dibuang: string[] } {
+  const { satuan, dibuang } = satuanSekarang(dibuka, kini);
+  const baru: Record<string, string> = {};
   for (const s of satuan) {
+    const awal = dibuka.find((x) => x.satuanJualId === s.satuanJualId)!;
+    for (const t of TINGKAT) {
+      const k = kunciSel(s.satuanJualId, t.kunci);
+      if (disunting(teks[k], awal.lama[t.kunci])) baru[k] = teks[k]!;
+    }
+  }
+  return { satuan, teks: baru, dibuang };
+}
+
+/**
+ * The changed cells of the grid, in the grid's order (unit by unit, Standar, Tukang, Langganan), or the sentence saying what is wrong.
+ * `satuan` holds the prices as they are NOW; `dibuka` the prices the grid showed when it opened (default: the same). Only edited cells are compared,
+ * against the current price; an edited cell whose current price is not the one that was shown is marked `diubahLuar`.
+ */
+export function hitungPerubahan(satuan: readonly SatuanHarga[], teks: Readonly<Record<string, string>>, dibuka: readonly SatuanHarga[] = satuan): { perubahan: PerubahanHarga[]; masalah: string | null; dibuang: string[] } {
+  const perubahan: PerubahanHarga[] = [];
+  const { satuan: ada, dibuang } = satuanSekarang(dibuka, satuan);
+  for (const s of ada) {
+    const awal = dibuka.find((x) => x.satuanJualId === s.satuanJualId)!;
     const sesudah: Record<TingkatHarga, number | null> = { ...s.lama };
     for (const t of TINGKAT) {
-      const v = bacaHarga(teks[kunciSel(s.satuanJualId, t.kunci)] ?? teksHarga(s.lama[t.kunci]));
-      if (v === "salah") return { perubahan: [], masalah: `Harga ${t.nama} ${s.satuan}: rupiah bulat, angka saja (paling banyak Rp 9.000.000.000.000)` };
+      const teksSel = teks[kunciSel(s.satuanJualId, t.kunci)];
+      const v = teksSel === undefined ? awal.lama[t.kunci] : bacaHarga(teksSel);
+      if (v === "salah") return { perubahan: [], masalah: `Harga ${t.nama} ${s.satuan}: rupiah bulat, angka saja (paling banyak Rp 9.000.000.000.000)`, dibuang: [] };
+      if (v === "nol") return { perubahan: [], masalah: `Harga ${t.nama} ${s.satuan}: ${PESAN_HARGA_NOL}`, dibuang: [] };
+      if (v === awal.lama[t.kunci]) continue;       // not edited: never sent, the current price stays
       sesudah[t.kunci] = v;
-      if (v !== s.lama[t.kunci]) perubahan.push({ satuanJualId: s.satuanJualId, satuan: s.satuan, tingkat: t.kunci, lama: s.lama[t.kunci], baru: v });
+      if (v !== s.lama[t.kunci]) {
+        perubahan.push({ satuanJualId: s.satuanJualId, satuan: s.satuan, tingkat: t.kunci, lama: s.lama[t.kunci], baru: v, ...(s.lama[t.kunci] !== awal.lama[t.kunci] ? { diubahLuar: true } : {}) });
+      }
     }
     // the action refuses a unit that ends without a Standar price (a tier price cannot be a unit's only price)
     if (perubahan.some((p) => p.satuanJualId === s.satuanJualId) && sesudah.standar === null) {
-      return { perubahan: [], masalah: `${PESAN_KODE.HARGA_STANDAR_WAJIB!} (satuan ${s.satuan})` };
+      return { perubahan: [], masalah: `${PESAN_KODE.HARGA_STANDAR_WAJIB!} (satuan ${s.satuan})`, dibuang: [] };
     }
   }
-  return { perubahan, masalah: null };
+  return { perubahan, masalah: null, dibuang };
 }
 
 const namaTingkat = (t: TingkatHarga) => TINGKAT.find((x) => x.kunci === t)!.nama;

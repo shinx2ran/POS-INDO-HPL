@@ -10,7 +10,7 @@
 import type { Aksi, Jawaban } from "@pos/kontrak";
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
-  type FormBarang, formBaru, formDari, hitungPerubahan, muatanHarga, muatanSimpan, type PerubahanHarga, type SatuanHarga, satuanHargaDari,
+  type FormBarang, formBaru, formDari, hitungPerubahan, muatanHarga, muatanSimpan, type PerubahanHarga, rapikanGrid, type SatuanHarga, satuanHargaDari,
 } from "../data/barang-form.ts";
 import type { BarisKatalog, BiayaTerakhirBarang, Supplier } from "../data/jenis.ts";
 import { angka, rupiah, tanggalTampil } from "../data/waktu.ts";
@@ -43,6 +43,7 @@ interface ItemDaftar {
   merek: string;
   satuanDasar: string;
   stokDasar: string;
+  /** some unit is active (the catalogue's flag is the item's AND the unit's): false says only that the item or all its units are off */
   aktif: boolean;
   teks: string;
   satuan: BarisKatalog[];
@@ -82,7 +83,12 @@ interface PanelHarga {
   barangId: string;
   kode: string;
   nama: string;
+  /** the units with the prices as they are now (renewed at "Tinjau") */
   satuan: SatuanHarga[];
+  /** the units with the prices the owner was shown when the grid opened: an edited cell is compared with these (a restored older copy has none) */
+  dibuka?: SatuanHarga[];
+  /** the names of the units dropped at "Tinjau" because they went off or away while the grid was open */
+  dibuang?: string[];
   teks: Record<string, string>;
   tahap: "isi" | "konfirmasi";
   perubahan: PerubahanHarga[];
@@ -121,6 +127,10 @@ function IsiBarang() {
   /** the latest costs by item id: null until loaded; `biayaGalat` after a failed load (then no cost is shown, never a part of them) */
   const [biaya, setBiaya] = useState<Map<string, BiayaTerakhirBarang> | null>(null);
   const [biayaGalat, setBiayaGalat] = useState(false);
+  /** bumped to read the latest costs again (after a save found by "Periksa") */
+  const [biayaUlang, setBiayaUlang] = useState(0);
+  /** "Tinjau" is checking the newest prices */
+  const [meninjau, setMeninjau] = useState(false);
 
   /** The save whose outcome is unknown, if any: while there is one the forms are locked and nothing else may be sent. */
   const beku = NAMA_NIAT.find((n) => niat.tidakPasti(n)) ?? null;
@@ -157,7 +167,7 @@ function IsiBarang() {
       setBiayaGalat(false);
     })();
     return () => { batal = true; };
-  }, [adapter, baca, toko]);
+  }, [adapter, baca, toko, biayaUlang]);
 
   const semua = useMemo(() => kelompok(katalog.semuaBaris(toko)),
     // the copy changes under the same object: `versi` says when to read it again
@@ -207,7 +217,7 @@ function IsiBarang() {
   const bukaUbah = (x: ItemDaftar) => { tutupSemua(); setForm(formDari(x.satuan)); };
   const bukaHarga = (barangId: string, kode: string, nama: string, satuan: SatuanHarga[]) => {
     tutupSemua();
-    setPanel({ barangId, kode, nama, satuan, teks: {}, tahap: "isi", perubahan: [] });
+    setPanel({ barangId, kode, nama, satuan, dibuka: satuan, dibuang: [], teks: {}, tahap: "isi", perubahan: [] });
   };
   const bukaHargaDari = (x: ItemDaftar) => bukaHarga(x.id, x.kode, x.nama, satuanHargaDari(x.satuan));
 
@@ -278,14 +288,34 @@ function IsiBarang() {
     urus("simpan", await niat.tulis("simpan", AKSI_NIAT.simpan, m.muatan, { label: `Barang ${form.kode.trim()} ${form.nama.trim()}`, form } satisfies Tampil));
   };
 
-  const tinjauHarga = () => {
-    if (!panel) return;
+  /**
+   * "Tinjau": the newest prices first (a price may have been changed from another device or an import since the grid opened). The changes are
+   * worked out against the CURRENT prices; an edited cell whose current price is not the one the grid showed is marked, and a cell that was not
+   * edited is never sent. If the newest prices cannot be read, nothing is reviewed.
+   */
+  const tinjauHarga = async () => {
+    if (!panel || meninjau) return;
     setTolak(null);
     setPesan(null);
-    const h = hitungPerubahan(panel.satuan, panel.teks);
-    if (h.masalah) return setPesan(h.masalah);
-    if (h.perubahan.length === 0) return setPesan("Tidak ada harga yang berubah");
-    setPanel({ ...panel, tahap: "konfirmasi", perubahan: h.perubahan });
+    setMeninjau(true);
+    try {
+      try {
+        await katalog.segarkan(toko);
+      } catch {
+        setPesan("Tidak bisa memeriksa harga terbaru. Coba lagi.");
+        return;
+      }
+      const dibuka = panel.dibuka ?? panel.satuan;
+      const kini = satuanHargaDari(katalog.semuaBaris(toko).filter((b) => b.barangId === panel.barangId));
+      const h = hitungPerubahan(kini, panel.teks, dibuka);
+      const r = rapikanGrid(dibuka, kini, panel.teks);
+      const segar = { ...panel, dibuka, satuan: r.satuan, teks: r.teks, dibuang: r.dibuang };
+      if (h.masalah) { setPanel(segar); return setPesan(h.masalah); }
+      if (h.perubahan.length === 0) { setPanel(segar); return setPesan("Tidak ada harga yang berubah"); }
+      setPanel({ ...segar, tahap: "konfirmasi", perubahan: h.perubahan });
+    } finally {
+      setMeninjau(false);
+    }
   };
   const simpanHarga = async () => {
     if (!panel || kunciForm || panel.perubahan.length === 0) return;
@@ -309,6 +339,9 @@ function IsiBarang() {
     if (j === null) return;
     if (typeof j === "string") return setPesan(j);
     selesai(beku, j);
+    // the save landed without its answer, so nothing has refreshed the copy yet (the send path does it at the ok): the list and the costs are read again
+    setBiayaUlang((n) => n + 1);
+    await katalog.segarkan(toko).catch(() => undefined);
   };
 
   // ---- what the form shows
@@ -349,9 +382,10 @@ function IsiBarang() {
           onHarga={itemForm ? () => bukaHargaDari(itemForm) : undefined} />
       ) : null}
       {panel ? (
-        <PanelHargaUI kode={panel.kode} nama={panel.nama} satuan={panel.satuan} teks={panel.teks} tahap={panel.tahap} perubahan={panel.perubahan} kunci={kunciForm}
+        <PanelHargaUI kode={panel.kode} nama={panel.nama} satuan={panel.satuan} teks={panel.teks} tahap={panel.tahap} perubahan={panel.perubahan} kunci={kunciForm || meninjau}
+          catatan={panel.dibuang && panel.dibuang.length > 0 ? [`Satuan ${panel.dibuang.join(", ")} tidak aktif lagi atau sudah tidak ada: harga yang diisi untuk satuan itu tidak dikirim.`] : []}
           ubahTeks={(k, t) => setPanel((p) => (p ? { ...p, teks: { ...p.teks, [k]: t } } : p))}
-          onTinjau={tinjauHarga} onSimpan={() => void simpanHarga()}
+          onTinjau={() => void tinjauHarga()} onSimpan={() => void simpanHarga()}
           onKembali={() => { setTolak(null); setPesan(null); setPanel((p) => (p ? { ...p, tahap: "isi", perubahan: [] } : p)); }}
           onTutup={() => { niat.selesai("harga"); setPanel(null); setTolak(null); setPesan(null); }} />
       ) : null}
@@ -386,14 +420,14 @@ function IsiBarang() {
                   <td>
                     {x.satuan.map((s) => (
                       <div key={s.satuanJualId}>
-                        {s.satuan}{s.isi !== "1" ? ` (isi ${s.isi})` : ""}{s.aktif ? "" : " (nonaktif)"}: {harga(s.hargaStandar)} / {harga(s.hargaTukang)} / {harga(s.hargaLangganan)}
+                        {s.satuan}{s.isi !== "1" ? ` (isi ${s.isi})` : ""}{s.aktif || !x.aktif ? "" : " (nonaktif)"}: {harga(s.hargaStandar)} / {harga(s.hargaTukang)} / {harga(s.hargaLangganan)}
                       </div>
                     ))}
                   </td>
                   <td className="whitespace-nowrap text-right" data-testid={`modal-${x.kode}`} title={b ? judulModal(b) : undefined}>
                     {biaya === null && !biayaGalat ? "…" : b ? rupiah(b.biayaTerakhir) : "–"}
                   </td>
-                  <td>{x.aktif ? "Aktif" : "Nonaktif"}</td>
+                  <td>{x.aktif ? "Aktif" : "Nonaktif (barang atau satuannya)"}</td>
                   <td className="whitespace-nowrap">
                     <Tombol varian="kedua" disabled={kunciForm} aria-label={`Ubah ${x.kode}`} onClick={() => bukaUbah(x)}>Ubah</Tombol>{" "}
                     <Tombol varian="kedua" disabled={kunciForm} aria-label={`Ubah harga ${x.kode}`} onClick={() => bukaHargaDari(x)}>Ubah harga</Tombol>

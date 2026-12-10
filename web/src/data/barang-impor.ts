@@ -55,7 +55,7 @@ export function periksaJudul(baris: readonly Baris[], judul: readonly string[], 
   const kepala = baris[0] ?? [];
   for (let i = 0; i < judul.length; i++) {
     if (rapi(kepala[i]) !== rapi(judul[i])) {
-      return `Lembar "${lembar}": kolom ${huruf(i)} harus berjudul "${judul[i]}" (ditemukan: "${String(kepala[i] ?? "").trim()}"). Pakai templat barang versi 5, yang punya kolom "Boleh dijual pecahan" dan "Harga modal".`;
+      return `Lembar "${lembar}": kolom ${huruf(i)} harus berjudul "${judul[i]}" (ditemukan: "${String(kepala[i] ?? "").trim()}"). Pakai templat barang versi 6 (versi 5 juga bisa), yang punya kolom "Boleh dijual pecahan" dan "Harga modal".`;
     }
   }
   return null;

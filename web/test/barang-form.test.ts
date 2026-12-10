@@ -7,6 +7,7 @@ import {
   bacaHarga, barisKonfirmasi, formBaru, formDari, hitungPerubahan, isiMasukan, isiTampil, muatanHarga, muatanSimpan, type SatuanHarga, SUPPLIER_KOSONGKAN, teksHarga,
 } from "../src/data/barang-form.ts";
 import type { BarisKatalog } from "../src/data/jenis.ts";
+import { rupiah } from "../src/data/waktu.ts";
 
 const ID_B = "0c0f0000-0000-4000-8000-b00000000001";
 const ID_S1 = "0c0f0000-0000-4000-8000-500000000011";
@@ -191,7 +192,7 @@ describe("the price grid", () => {
   });
 
   it("emptying a unit's Standar is refused with the database's message; so is a tier price on a unit with no Standar", () => {
-    expect(hitungPerubahan(satuan(), { [k(ID_S1, "standar")]: "" })).toEqual({ perubahan: [], masalah: "Harga Standar wajib diisi (satuan lembar)" });
+    expect(hitungPerubahan(satuan(), { [k(ID_S1, "standar")]: "" })).toEqual({ perubahan: [], masalah: "Harga Standar wajib diisi (satuan lembar)", dibuang: [] });
     const tanpa = satuan();
     tanpa[0]!.lama.standar = null;
     expect(hitungPerubahan(tanpa, { [k(ID_S1, "tukang")]: "1000" }).masalah).toBe("Harga Standar wajib diisi (satuan lembar)");
@@ -201,7 +202,119 @@ describe("the price grid", () => {
 
   it("a bad cell is named; no change is an empty list", () => {
     expect(hitungPerubahan(satuan(), { [k(ID_S2, "langganan")]: "abc" }).masalah).toMatch(/^Harga Langganan dus: rupiah bulat/);
-    expect(hitungPerubahan(satuan(), {})).toEqual({ perubahan: [], masalah: null });
+    expect(hitungPerubahan(satuan(), {})).toEqual({ perubahan: [], masalah: null, dibuang: [] });
     expect(hitungPerubahan(satuan(), { [k(ID_S1, "standar")]: "250.000" }).perubahan).toEqual([]);
+  });
+});
+
+describe("a price cell (bacaHarga): only a plain whole-rupiah amount", () => {
+  it("accepts digits only, or dot-grouped thousands (first group 1-3 digits, the rest exactly 3), with an optional Rp in front", () => {
+    const sah1: [string, number][] = [
+      ["190000", 190_000], ["190.000", 190_000], ["1.250.000", 1_250_000], ["Rp 190.000", 190_000], ["Rp190000", 190_000], ["rp 190.000", 190_000], ["RP. 190.000", 190_000],
+      ["Rp.190.000", 190_000], ["  Rp 1.250.000  ", 1_250_000], ["5", 5], ["999", 999], ["1.000", 1000], ["9.000.000.000.000", 9_000_000_000_000], ["9000000000000", 9_000_000_000_000],
+    ];
+    for (const [t, n] of sah1) expect(bacaHarga(t), t).toBe(n);
+  });
+
+  it("refuses Rp alone, a lone dot, decimals, bad groups, commas, minus, letters, leading zeros and a space inside", () => {
+    for (const t of ["Rp", "Rp.", "rp ", ".", "Rp .", "190000.50", "190.000,50", "1.90.000", "1.9000", "1234.000", ".190.000", "190.000.", "190..000", "1,5", "190,000", "-190000", "-1", "12a", "abc", "0190000", "00", "010.000", "0.000", "190 000", "Rp Rp 5", "1e5", "9.000.000.000.001", "99999999999999999999"]) {
+      expect(bacaHarga(t), t).toBe("salah");
+    }
+  });
+
+  it("a price of 0 is its own answer (the hint is 'Harga harus lebih dari 0. Kosongkan untuk mencabut harga.'); empty still withdraws", () => {
+    for (const t of ["0", "Rp 0"]) expect(bacaHarga(t), t).toBe("nol");
+    expect(bacaHarga("")).toBeNull();
+    expect(bacaHarga("   ")).toBeNull();
+    const satuanNol: SatuanHarga[] = [{ satuanJualId: ID_S1, satuan: "lembar", isi: "1", aktif: true, lama: { standar: 250_000, tukang: null, langganan: null } }];
+    expect(hitungPerubahan(satuanNol, { [`${ID_S1}/standar`]: "0" })).toEqual({
+      perubahan: [], masalah: "Harga Standar lembar: Harga harus lebih dari 0. Kosongkan untuk mencabut harga.", dibuang: [],
+    });
+  });
+
+  it("the number sent is exactly the number shown in the confirmation, for every accepted form", () => {
+    const dasar = (): SatuanHarga[] => [{ satuanJualId: ID_S1, satuan: "lembar", isi: "1", aktif: true, lama: { standar: 1, tukang: null, langganan: null } }];
+    for (const [t, n] of [["190000", 190_000], ["190.000", 190_000], ["Rp 190.000", 190_000], ["Rp190000", 190_000], ["rp. 1.250.000", 1_250_000], ["999", 999]] as [string, number][]) {
+      const h = hitungPerubahan(dasar(), { [`${ID_S1}/standar`]: t });
+      expect(h.masalah, t).toBeNull();
+      expect(h.perubahan.map((p) => p.baru), t).toEqual([n]);
+      expect(barisKonfirmasi(h.perubahan[0]!), t).toBe(`Standar · lembar: Rp 1 → ${rupiah(n)}`);
+      expect(muatanHarga(h.perubahan), t).toEqual({ versi: 1, harga: [{ satuan_jual_id: ID_S1, tingkat: "standar", harga: n }] });
+      // what the box shows after it loses focus is the same number
+      expect(bacaHarga(teksHarga(n)), t).toBe(n);
+    }
+  });
+
+  it("the cases that used to be read wrongly are now refused: 'Rp', '.', '190000.50' and '1.90.000' never reach a payload", () => {
+    const s = (): SatuanHarga[] => [{ satuanJualId: ID_S1, satuan: "lembar", isi: "1", aktif: true, lama: { standar: 250_000, tukang: 240_000, langganan: null } }];
+    for (const t of ["Rp", "Rp.", ".", "190000.50", "1.90.000"]) {
+      const h = hitungPerubahan(s(), { [`${ID_S1}/tukang`]: t });
+      expect(h.perubahan, t).toEqual([]);
+      expect(h.masalah, t).toMatch(/^Harga Tukang lembar: rupiah bulat/);
+    }
+  });
+});
+
+describe("the price grid against the current prices (a grid that was opened earlier)", () => {
+  const dibuka = (): SatuanHarga[] => [
+    { satuanJualId: ID_S1, satuan: "lembar", isi: "1", aktif: true, lama: { standar: 185_000, tukang: 178_000, langganan: null } },
+    { satuanJualId: ID_S2, satuan: "dus", isi: "12", aktif: true, lama: { standar: 2_000_000, tukang: null, langganan: null } },
+  ];
+  const kini = (): SatuanHarga[] => {
+    const k = dibuka();
+    k[0]!.lama.standar = 200_000;     // changed elsewhere
+    return k;
+  };
+  const k = (id: string, t: string) => `${id}/${t}`;
+
+  it("an edited cell whose price changed meanwhile is listed with the CURRENT price as the old one, and marked", () => {
+    const h = hitungPerubahan(kini(), { [k(ID_S1, "standar")]: "190000" }, dibuka());
+    expect(h.masalah).toBeNull();
+    expect(h.perubahan).toEqual([{ satuanJualId: ID_S1, satuan: "lembar", tingkat: "standar", lama: 200_000, baru: 190_000, diubahLuar: true }]);
+    expect(h.perubahan.map(barisKonfirmasi)).toEqual(["Standar · lembar: Rp 200.000 → Rp 190.000"]);
+    expect(muatanHarga(h.perubahan)).toEqual({ versi: 1, harga: [{ satuan_jual_id: ID_S1, tingkat: "standar", harga: 190_000 }] });
+  });
+
+  it("a cell the owner did not edit is never sent, even when its text sits in the map unchanged (a blur writes it)", () => {
+    const h = hitungPerubahan(kini(), { [k(ID_S1, "standar")]: "185.000", [k(ID_S2, "standar")]: "2.100.000" }, dibuka());
+    expect(h.perubahan).toEqual([{ satuanJualId: ID_S2, satuan: "dus", tingkat: "standar", lama: 2_000_000, baru: 2_100_000 }]);
+    expect(h.perubahan[0]!.diubahLuar).toBeUndefined();
+  });
+
+  it("an edited cell typed to the price somebody else already set is no change", () => {
+    expect(hitungPerubahan(kini(), { [k(ID_S1, "standar")]: "200000" }, dibuka()).perubahan).toEqual([]);
+  });
+
+  it("a unit that is gone or was switched off meanwhile drops its cells and is named", () => {
+    const sekarang = kini();
+    sekarang[1]!.aktif = false;
+    const h = hitungPerubahan(sekarang, { [k(ID_S1, "standar")]: "190000", [k(ID_S2, "standar")]: "2.100.000" }, dibuka());
+    expect(h.perubahan.map((p) => p.satuanJualId)).toEqual([ID_S1]);
+    expect(h.dibuang).toEqual(["dus"]);
+    const hilang = hitungPerubahan([kini()[0]!], { [k(ID_S2, "standar")]: "2.100.000" }, dibuka());
+    expect(hilang.perubahan).toEqual([]);
+    expect(hilang.dibuang).toEqual(["dus"]);
+    // a unit that was already off when the grid opened stays in it
+    const mati = dibuka();
+    mati[1]!.aktif = false;
+    expect(hitungPerubahan(mati, { [k(ID_S2, "standar")]: "2.100.000" }, mati).dibuang).toEqual([]);
+  });
+});
+
+describe("the item form's active flags from the catalogue's combined flag", () => {
+  it("one active unit proves the item is active; a unit that is off then is off by itself", () => {
+    const r = rows();
+    r[1]!.aktif = false;
+    const f = formDari(r);
+    expect(f.aktifTidakPasti).toBe(false);
+    expect([f.aktif, f.satuan.map((s) => s.aktif)]).toEqual([true, [true, false]]);
+  });
+  it("no active row: the item's flag and each unit's flag are unknown (the item or its units are off), so the form does not claim them", () => {
+    const r = rows();
+    for (const x of r) x.aktif = false;
+    const f = formDari(r);
+    expect(f.aktifTidakPasti).toBe(true);
+    // nothing can be sent from flags that are not known: saving with nothing else changed sends nothing
+    expect(muatanSimpan(f)).toEqual({ muatan: null, masalah: "Tidak ada yang berubah" });
   });
 });
