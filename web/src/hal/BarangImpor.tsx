@@ -33,6 +33,8 @@ interface Rencana {
 const nama = (i: number) => `bagian-${i + 1}`;
 /** How many rows of the problem list are drawn (the rest is counted). */
 const TAMPIL_MASALAH = 200;
+/** How many brands of the file are listed in the preview (the rest is dots). */
+const TAMPIL_MEREK = 10;
 /** How many of the price changes are listed (the rest is counted). */
 const TAMPIL_PERUBAHAN = 50;
 
@@ -188,7 +190,7 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
     <section aria-label="Impor barang" className="mt-6 flex flex-col gap-2 rounded bg-white p-4">
       <h2 className="font-semibold">Impor dari templat (lembar “Barang” dan “Satuan &amp; Harga”)</h2>
       <p className="text-xs text-slate-500">
-        Pilih templat barang versi 5 yang sudah diisi. Berkas diperiksa dulu di sini dan belum ada yang disimpan. Baris yang bermasalah dilewati, sisanya dimuat
+        Pilih templat barang versi 6 yang sudah diisi (versi 5 juga bisa, tanpa kolom Merek). Berkas diperiksa dulu di sini dan belum ada yang disimpan. Baris yang bermasalah dilewati, sisanya dimuat
         per bagian. Berkas yang sama aman dikirim ulang. Berkas lama akan mengembalikan harga lama. Harga modal dimuat bersama stok awal, bukan di sini.
       </p>
       <PilihBerkas label="Berkas templat barang" accept=".xlsx" disabled={jalan || memeriksa || beku >= 0} onPilih={(b) => void pilih(b)} />
@@ -214,6 +216,15 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
           <p className="text-sm font-semibold" data-testid="ringkas-cek">
             Akan dimuat: {h.grup.length} barang dalam {bagian.length} bagian. Dilewati: {h.dilewati.barang} baris barang, {h.dilewati.satuan} baris satuan &amp; harga.
           </p>
+          {h.grup.length > 0 ? (
+            <p className="text-sm" data-testid="ringkas-merek">
+              {h.merek.kolom
+                ? (h.merek.jumlah > 0
+                  ? `Merek di berkas: ${h.merek.jumlah} barang bermerek (${h.merek.daftar.slice(0, TAMPIL_MEREK).map((x) => `${x.nama} ×${x.jumlah}`).join(", ")}${h.merek.daftar.length > TAMPIL_MEREK ? ", …" : ""}). Sel Merek yang kosong tidak mengubah merek yang sudah tersimpan.`
+                  : "Kolom Merek ada, tetapi tidak ada barang yang bermerek di berkas ini: merek yang sudah tersimpan tidak berubah.")
+                : "Berkas ini tidak punya kolom Merek (templat versi 5): merek barang tidak diubah."}
+            </p>
+          ) : null}
           {banding && h.grup.length > 0 ? (
             <div className="flex flex-col gap-2">
               <table className="w-full max-w-2xl text-sm" aria-label="Dibanding katalog">

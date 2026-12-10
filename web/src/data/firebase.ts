@@ -40,6 +40,7 @@ import { type HasilBuatTautan, type MasukanBuatTautan, petaOpname } from "./opna
 import type {
   AntrianCetak,
   BarisKatalog,
+  BiayaTerakhirBarang,
   BarisRiwayat,
   BarisAudit,
   Galat,
@@ -115,7 +116,7 @@ export function keGalatTransport(e: unknown): GalatTransport {
 }
 
 const keKatalog = (r: R): BarisKatalog => ({
-  barangId: u(r.barangId), satuanJualId: u(r.satuanJualId), kode: String(r.kode), nama: String(r.nama), kategori: s(r.kategori),
+  barangId: u(r.barangId), satuanJualId: u(r.satuanJualId), kode: String(r.kode), nama: String(r.nama), kategori: s(r.kategori), merek: s(r.merek),
   satuanDasar: String(r.satuanDasar ?? ""), tebalMm: s(r.tebalMm), ukuranLembar: s(r.ukuranLembar), satuan: String(r.satuan ?? ""),
   isi: String(r.isi ?? "1"), urutan: n(r.urutan), aktif: r.aktif === true, hargaStandar: nN(r.hargaStandar), hargaTukang: nN(r.hargaTukang),
   hargaLangganan: nN(r.hargaLangganan), stokDasar: String(r.stokDasar ?? "0"), stokMinimum: s(r.stokMinimum), qtyPecahanBoleh: r.qtyPecahanBoleh === true,
@@ -304,6 +305,11 @@ export class AdapterFirebase implements Adapter {
   }
   async katalogKasirSejak(toko: string, sejak: string, batas: number) {
     return ambilDaftar(await this.baca("KatalogKasirSejak", { toko, sejak, batas }), "vKatalogs").map(keKatalog);
+  }
+  async biayaTerakhirBarang(toko: string, batas: number, lewati: number): Promise<BiayaTerakhirBarang[]> {
+    return ambilDaftar(await this.baca("BiayaTerakhirBarang", { toko, batas, lewati }), "vBiayaTerakhirBarangs").map((r) => ({
+      barangId: u(r.barangId), biayaSatuan: n(r.biayaSatuan), biayaTambahan: n(r.biayaTambahan), biayaTerakhir: n(r.biayaTerakhir), tanggalMasuk: String(r.tanggalMasuk ?? ""),
+    }));
   }
   async daftarPelanggan(toko: string, cari: string, batas: number, lewati: number) {
     return ambilDaftar(await this.baca("DaftarPelanggan", { toko, cari, batas, lewati }), "vPelangganTokos").map((r) => kePelanggan(r, toko));

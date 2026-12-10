@@ -4,7 +4,9 @@
 //     part so one typo does not stop the other 1,999 items. Every rule below is the SQL's (_aksi_impor_barang 0420_aksi_master.sql,
 //     _desimal_teks 0010_dasar.sql) or the template's own Cek rule, and a row it lets through that the database still refuses only
 //     costs a refused part, never a wrong value: the cells go to the database as they are in the file.
-//   * Cells are sent by column letter (a..m of Barang, a..f of Satuan & Harga) with the sheet row number in `baris`. Harga modal
+//   * Cells are sent by column letter (a..m of Barang, a..f of Satuan & Harga) with the sheet row number in `baris`. [rev 3.19] Column N
+//     (Merek) of Barang is read, and sent as key `n`, only when the header of column N says "Merek" (templat-barang version 6). In a version 5
+//     file column N is "Cek (otomatis)", a formula column whose cells must never be taken for a brand: it is not read at all there. Harga modal
 //     (column G of Satuan & Harga) is NEVER sent (rev 3.4: the database refuses a row that carries it); Catatan (L, H) is read here for
 //     the CONTOH marker only and is not sent.
 //   * A part holds whole items (the Barang row with its own unit rows): a new item needs a unit row in the same call (4.5 "Size of a
@@ -29,6 +31,13 @@ export const JUDUL_BARANG = [
 export const JUDUL_HARGA = [
   "Kode barang", "Satuan jual", "Isi (berapa satuan dasar)", "Harga Standar", "Harga Tukang", "Harga Langganan", "Harga modal", "Catatan",
 ] as const;
+
+/** [rev 3.19] The header of column N of Barang in templat-barang version 6 (a version 5 file has "Cek (otomatis)" there). */
+export const JUDUL_MEREK = "Merek";
+/** [rev 3.19] Whether the Barang sheet (row 1 is the header) has the Merek column, by its header in column N and nothing else. */
+export function adaKolomMerek(barang: readonly Baris[]): boolean {
+  return rapi(barang[0]?.[13]) === rapi(JUDUL_MEREK);
+}
 
 /** A part is at most this many bytes of payload (spec 4.5 "Size of a call": 200 KiB under the envelope's 262,144). */
 export const BATAS_BYTE_BAGIAN = 200 * 1024;
@@ -170,6 +179,8 @@ export interface HasilCek {
   perToko: Record<string, RingkasToko>;
   /** notes that stop nothing */
   peringatan: string[];
+  /** [rev 3.19] the brands of the items that will be sent: whether the file has the Merek column, and each brand (without case) with its item count */
+  merek: { kolom: boolean; jumlah: number; daftar: { nama: string; jumlah: number }[] };
 }
 
 interface DataBarang {
@@ -195,6 +206,8 @@ function barisIsi(sheet: readonly Baris[], lebar: number): { baris: number; ment
 }
 
 const HURUF_BARANG = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "m"] as const;
+/** Column N (Merek), index 13, key `n`: only where the header says Merek. */
+const KOLOM_MEREK = 13;
 
 /**
  * What the device knows of the catalogue: by store kode, the rows of that store's copy (every unit, active or not), or null when the
@@ -226,16 +239,19 @@ export function cekBarang(
   };
   const contoh = { barang: 0, satuan: 0 };
   const dibaca = { barang: 0, satuan: 0 };
+  // [rev 3.19] column N is a brand only where its header says so; in a version 5 file it is the Cek formula column and is never read
+  const adaMerek = adaKolomMerek(barang);
+  const kolomBacaBarang = adaMerek ? [...KOLOM_BACA_BARANG, KOLOM_MEREK] : KOLOM_BACA_BARANG;
 
   // ---- sheet Barang: the rows, then the codes that occur twice
   type Entri = DataBarang & { contoh: boolean };
   const entri: Entri[] = [];
-  for (const r of barisIsi(barang, 13)) {
+  for (const r of barisIsi(barang, adaMerek ? 14 : 13)) {
     const kode = r.c[0];
     const ct = adalahContoh(kode, r.c[1], r.c[11]);
     if (ct) { contoh.barang += 1; if (kode) entri.push({ baris: r.baris, kode, kunci: kode.toLowerCase(), c: r.c, mentah: r.mentah, galat: [], contoh: true }); continue; }
     dibaca.barang += 1;
-    const galat = sebabBaris(r.mentah, KOLOM_BACA_BARANG, 99);
+    const galat = sebabBaris(r.mentah, kolomBacaBarang, 99);
     if (galat.some((x) => x.kolom === "A")) { for (const x of galat) tolak(LEMBAR_BARANG, r.baris, x.kolom, x.alasan); continue; }
     const sah = kode !== null && KODE_POLA.test(kode);
     if (!sah) { tolak(LEMBAR_BARANG, r.baris, "A", "Kode barang kosong, lebih dari 20 karakter, atau berisi spasi atau karakter yang tidak boleh"); continue; }
@@ -276,7 +292,7 @@ export function cekBarang(
       alasanItem.set(e.kunci, "kode barangnya dobel di lembar Barang");
       continue;
     }
-    const [, nama, toqoo, kategori, tokoLabel, dasar, tebal, ukuran, volume, stok, supplier, , pecahan] = e.c;
+    const [, nama, toqoo, kategori, tokoLabel, dasar, tebal, ukuran, volume, stok, supplier, , pecahan, merek] = e.c;
     const m = e.mentah;
     const salah: { kolom: string; alasan: string }[] = [];
     const s = (kolom: string, alasan: string) => salah.push({ kolom, alasan });
@@ -292,6 +308,7 @@ export function cekBarang(
     if (stok !== null && desimalTeks(m[9], 0, 0, 99999999999) === null) s("J", "Stok minimum harus bilangan bulat 0 atau lebih, tanpa titik atau koma");
     if (supplier !== null && [...supplier.replace(/ {2,}/g, " ")].length > 100) s("K", "Supplier utama lebih dari 100 karakter");
     if (pecahan !== null && yaTidak(pecahan) === undefined) s("M", "Boleh dijual pecahan harus Ya atau Tidak");
+    if (merek !== null && merek !== undefined && [...merek].length > 40) s("N", "Merek lebih dari 40 karakter");
     const idBaru: string[] = [];
     for (const x of (toqoo ?? "").split(",").map((t) => t.replace(/^[ \t\r\n ]+|[ \t\r\n ]+$/g, "")).filter((t) => t !== "")) {
       const kx = x.toLowerCase();
@@ -327,6 +344,8 @@ export function cekBarang(
       const v = m[k === 11 ? 12 : k];
       if (v !== null && v !== undefined && !(typeof v === "string" && sel(v) === null)) p[h] = v as Sel; // (a marked cell was refused above)
     });
+    // an empty Merek cell sends nothing (the stored brand stays: an import never clears one)
+    if (adaMerek && merek !== null && merek !== undefined) p.n = m[KOLOM_MEREK] as Sel;
     unitItem.set(e.kunci, e);
     dasarItem.set(e.kunci, dasar!.toLowerCase());
     tokoItem.set(e.kunci, toko!);
@@ -430,7 +449,18 @@ export function cekBarang(
   catat("Kategori", kategoriTak);
   catat("Satuan dasar", dasarTak);
   catat("Satuan jual", satuanTak);
-  return { grup, masalah, contoh, dibaca, dilewati: { barang: baris.b.size, satuan: baris.s.size }, perToko, peringatan };
+  // the brands of the items that will be sent, without case (the first spelling in the file is shown)
+  const perMerek = new Map<string, { nama: string; jumlah: number }>();
+  for (const g of grup) {
+    const t = g.barang.n === undefined ? null : sel(g.barang.n as SelBaca);
+    if (t === null) continue;
+    const x = perMerek.get(t.toLowerCase()) ?? { nama: t, jumlah: 0 };
+    x.jumlah += 1;
+    perMerek.set(t.toLowerCase(), x);
+  }
+  const daftarMerek = [...perMerek.values()].sort((x, y) => y.jumlah - x.jumlah || x.nama.localeCompare(y.nama, "id"));
+  const merek = { kolom: adaMerek, jumlah: grup.filter((g) => g.barang.n !== undefined).length, daftar: daftarMerek };
+  return { grup, masalah, contoh, dibaca, dilewati: { barang: baris.b.size, satuan: baris.s.size }, perToko, peringatan, merek };
 }
 
 // ---------------------------------------------------------------- the file against the catalogue

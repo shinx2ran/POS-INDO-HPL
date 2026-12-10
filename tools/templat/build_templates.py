@@ -47,6 +47,10 @@ Sun 3 Jan 2027, opening load Fri 1 Jan. This supersedes the store-2 dates in the
 (validation and Cek), a Toko kedua row dated 1 Jan 2027 or later is red like a CV row, and a Toko kedua row dated 2026
 is red because Toko kedua has no 2026 debts (the load tool lists it and loads it in neither store); Utang lama warns
 for any 2027 date, for both stores. No columns, sheets or cell positions changed.
+Version 6 of templat-barang (Thu 10 Dec 2026): Barang gets column N 'Merek' (optional brand, max 40 characters; an
+empty cell keeps the brand already stored, it never clears it; Cek moves to O, red above 40 characters). The app reads
+the column by its header name and still accepts a version 5 file, where column N is 'Cek (otomatis)' and is never read
+as a brand. No other sheet changed.
 """
 import datetime
 import math
@@ -97,7 +101,7 @@ HEAD_ALIGN = Alignment(wrap_text=True, vertical="center", horizontal="center")
 WRAP_TOP = Alignment(wrap_text=True, vertical="top")
 
 EXAMPLE_NOTE = "CONTOH - hapus"
-VERSION_BARANG = "Template version 5, Mon 7 Dec 2026."
+VERSION_BARANG = "Template version 6, Thu 10 Dec 2026."
 VERSION_PELANGGAN = "Template version 4, Mon 7 Dec 2026."
 
 # First line of both Petunjuk sheets (files from a chat open in Protected View, which does not calculate)
@@ -129,6 +133,7 @@ MODAL_TWICE_MSG = "Harga modal on two rows of this item: keep one"
 MODAL_BAD_MSG = "Harga modal must be whole rupiah, 0 or more"
 MODAL_HIGH_MSG = "Check: Harga modal above Harga Standar"
 PECAHAN_BAD_MSG = "Boleh dijual pecahan must be Ya or Tidak"
+MEREK_LONG_MSG = "Merek longer than 40 characters"
 PECAHAN_METER_MSG = "Check: meter item not sold in fractions (Tidak)"
 PECAHAN_YA_MSG = "Check: sold in fractions, but the base unit is not meter"
 PECAHAN_KOSONG_MSG = "Check: meter item, Boleh dijual pecahan empty (type Ya)"
@@ -463,13 +468,22 @@ def barang_columns():
                      prompt="Ya: sold in tenths (2,5 meter). Tidak: whole units only. Empty: Ya for meter, "
                             "Tidak otherwise, on the first load; later it keeps the loaded value.",
                      error="Choose Ya or Tidak.")),
+        dict(h="Merek", kind="opt", w=18, fmt="@",
+             meaning="The brand of the item (merek), e.g. the HPL or plywood make. Max 40 characters. Empty keeps the "
+                     "brand already stored in the app (an empty cell never clears a brand); on the first load the item "
+                     "then has no brand. Write one brand the same way every time: upper or lower case does not make "
+                     "a brand different in the app's brand filter.",
+             example="Nusa Laminate", feeds="Barang: brand (merek; shown in the item list and its brand filter)",
+             dv=dict(type="textLength", operator="lessThanOrEqual", formula1="40",
+                     prompt_title="Merek", prompt="Optional. The brand, max 40 characters.",
+                     error="Max 40 characters.")),
         dict(h="Cek (otomatis)", kind="auto", w=42,
              meaning="Fills itself: OK, or what is missing. Red: must be fixed before import (example rows too, "
                      "until deleted). Yellow ('Check: ...'): please look, it may be correct. '" + MODAL_MSG + "', "
                      "without colour: only a reminder that the item still has no Harga modal (sheet 'Satuan & Harga').",
              feeds="Not imported",
              formula=(
-                 'IF(COUNTA($A{r}:$M{r})=0,"",'
+                 'IF(COUNTA($A{r}:$N{r})=0,"",'
                  'IF(OR(LEFT($A{r},6)="CONTOH",LEFT($B{r},6)="CONTOH",ISNUMBER(SEARCH("' + EXAMPLE_NOTE + '",$L{r}))),'
                  '"' + EXAMPLE_MSG + '",'
                  'IF($A{r}="","Kode barang missing (wajib)",'
@@ -487,6 +501,7 @@ def barang_columns():
                  'IF(AND($J{r}<>"",OR(NOT(ISNUMBER($J{r})),N($J{r})<0,MOD(N($J{r}),1)<>0)),'
                  '"Stok minimum must be a whole number",'
                  'IF(AND(TRIM($M{r})<>"",SUMPRODUCT(--(DaftarYaTidak=TRIM($M{r})))=0),"' + PECAHAN_BAD_MSG + '",'
+                 'IF(LEN($N{r})>40,"' + MEREK_LONG_MSG + '",'
                  'IF(AND($C{r}<>"",SUMPRODUCT(--(ListToqoo=$C{r}))>1),"Toqoo ID used on two rows",'
                  'IF(COUNTIF(ListKodeSH,$A{r})=0,"No row in Satuan & Harga yet",'
                  'IF(OR(ISNUMBER($A{r}),ISNUMBER($C{r})),"Check: code or Toqoo ID stored as a number (leading 0 lost?)",'
@@ -500,7 +515,7 @@ def barang_columns():
                  'IF(AND(TRIM($F{r})<>"meter",TRIM($M{r})="Ya"),"' + PECAHAN_YA_MSG + '",'
                  'IF(AND(TRIM($F{r})="meter",TRIM($M{r})=""),"' + PECAHAN_KOSONG_MSG + '",'
                  'IF($C{r}="","Check: no Toqoo ID (new item?)",'
-                 'IF(COUNTIFS(ListKodeSH,$A{r},ListModalSH,"<>")=0,"' + MODAL_MSG + '","OK"' + ")" * 25
+                 'IF(COUNTIFS(ListKodeSH,$A{r},ListModalSH,"<>")=0,"' + MODAL_MSG + '","OK"' + ")" * 26
              )),
     ]
 
@@ -1010,6 +1025,7 @@ BARANG_EXAMPLES = [
      "ID/Kode SKU Toqoo": "TQ-CONTOH-1, TQ-CONTOH-2", "Kategori": "Plywood", "Toko pemilik": "CV",
      "Satuan dasar": "lembar", "Tebal (mm)": 18, "Ukuran lembar": "122 x 244 cm",
      "Volume per satuan dasar (m3)": 0.05358, "Stok minimum": 10, "Supplier utama": "CONTOH PT Bahan Interior",
+     "Merek": "CONTOH Merek",
      "Catatan": EXAMPLE_NOTE + " (two Toqoo items became one item)"},
     {"Kode barang": "CONTOH-PLF-PTH", "Nama barang": "CONTOH Plafon PVC putih 20 cm x 4 m",
      "ID/Kode SKU Toqoo": "TQ-CONTOH-3", "Kategori": "Plafon PVC", "Toko pemilik": "Toko kedua",
@@ -1095,7 +1111,7 @@ def build_barang(path):
     build_data_sheet(ws_s, scols, LAST_SATUAN, "B2", SATUAN_EXAMPLES)
     build_data_sheet(ws_u, ucols, LAST_SUPPLIER, "B2", SUPPLIER_EXAMPLES)
     build_data_sheet(ws_l, lcols, LAST_UTANG_LAMA, "B2", UTANG_LAMA_EXAMPLES)
-    add_cek_formatting(ws_b, "N", LAST_BARANG, reminder=MODAL_MSG)
+    add_cek_formatting(ws_b, "O", LAST_BARANG, reminder=MODAL_MSG)
     add_cek_formatting(ws_s, "L", LAST_SATUAN)
     add_cek_formatting(ws_u, "J", LAST_SUPPLIER)
     add_cek_formatting(ws_l, "G", LAST_UTANG_LAMA)
@@ -1176,7 +1192,7 @@ def build_barang(path):
     ws_d.protection.formatColumns = False
 
     # Petunjuk
-    bm = f"Barang!$N$2:$N${LAST_BARANG}"
+    bm = f"Barang!$O$2:$O${LAST_BARANG}"
     be = f"Barang!$E$2:$E${LAST_BARANG}"
     sk = f"'Satuan & Harga'!$L$2:$L${LAST_SATUAN}"
     sj = f"'Satuan & Harga'!$K$2:$K${LAST_SATUAN}"
@@ -1244,7 +1260,9 @@ def build_barang(path):
             "'Copying' under Rules). In 'Satuan & Harga' copy columns A to F the same way; this file has 'Harga "
             "modal' in column G, so the earlier column G (Catatan) goes into column H here. 'Supplier' (columns A to "
             "I) and 'Utang lama' (columns A to F) are unchanged. Pasting over the orange example rows is fine. Or "
-            "send me the earlier file and I move the rows for you.",
+            "send me the earlier file and I move the rows for you. A file of version 5 (it has 'Boleh dijual "
+            "pecahan' in column M and 'Cek (otomatis)' in column N) still loads as it is; it just has no brand. "
+            "To add brands, copy columns A to M into this file the same way and fill column N 'Merek'.",
         ]),
         ("Rules (aturan)", [
             "Kode barang (item code) must be unique (tidak boleh dobel): one code, one item, across both stores. "
@@ -1283,6 +1301,10 @@ def build_barang(path):
             "loaded before, so type Ya or Tidak to change it. Cek shows a yellow 'Check' for a meter item with Tidak "
             "or empty and for Ya on any other unit; Tidak and Ya may be right. In 'Satuan & Harga', an Isi that is "
             "not a whole number (a unit of 2,5 meter) needs Ya: with Tidak the app sells only whole base units.",
+            "Merek (brand, optional, max 40 characters): the make of the item, e.g. of the HPL sheet or the "
+            "plywood. The app shows it in the item list and filters by it. Empty keeps the brand already stored in "
+            "the app: an empty cell never clears a brand (to remove one, use the item screen in the app). Cek is "
+            "red above 40 characters.",
             "CV items: the price is what the customer pays, PPN included (harga sudah termasuk PPN). Toko kedua items: "
             "the price the customer pays; the second store adds no PPN while it is not PKP (consultant question 2).",
             "Satuan dasar (base unit) is the smallest unit the item is counted and sold in; stock is counted in it. "

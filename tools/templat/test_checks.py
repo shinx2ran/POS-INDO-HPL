@@ -29,6 +29,8 @@ number); Isi not whole names Boleh dijual pecahan Ya; Satuan & Harga column G 'H
 Update 8-9 Dec 2026 (decision 284): Toko kedua follows the CV's dates: Piutang awal rows of Toko kedua dated 1, 2, 3,
 15, 31 Jan and 1 Feb 2027 are red (like a CV row), a 2026 row is red with the 'no debts from 2026' message; Utang lama
 warns for any 2027 date, also when 'Toko kedua' is in Catatan.
+Version 6 of templat-barang (Thu 10 Dec 2026): Barang column N 'Merek' (exactly 40 characters OK, 41 red, spaces only OK,
+a long brand wins over the duplicate Toqoo ID message) and Cek moved to column O; the status block still counts it.
 Usage: python3 test_checks.py [folder with the two templates, default: docs/templat]
        (writes test copies and CSVs to tools/templat/test/checks-v2/, which git ignores)
 """
@@ -57,7 +59,8 @@ PECAHAN_BAD = "Boleh dijual pecahan must be Ya or Tidak"
 PECAHAN_METER = "Check: meter item not sold in fractions (Tidak)"
 PECAHAN_YA = "Check: sold in fractions, but the base unit is not meter"
 PECAHAN_KOSONG = "Check: meter item, Boleh dijual pecahan empty (type Ya)"
-B_ROWS = [  # (values A..M, expected Cek)
+MEREK_LONG = "Merek longer than 40 characters"
+B_ROWS = [  # (values A..N, expected Cek)
     (dict(A="T-DUP", B="Dup one", C="X1", D="HPL", E="CV", F="lembar"), "Kode barang used twice (dobel)"),
     (dict(A="t-dup", B="Dup two", C="X2", D="HPL", E="CV", F="lembar"), "Kode barang used twice (dobel)"),
     (dict(A="T 1", B="Space", C="X3", D="HPL", E="CV", F="lembar"), "Kode barang has a space"),
@@ -142,6 +145,13 @@ B_ROWS = [  # (values A..M, expected Cek)
     (dict(A="T-MB5", B="Harga modal 0", C="X74", D="HPL", E="CV", F="lembar"), "OK"),
     (dict(A="T-MB6", B="Harga modal on two rows", C="X75", D="HPL", E="CV", F="lembar"), "OK"),
     (dict(A="T-MB7", B="Harga modal on the dus row only", C="X76", D="HPL", E="CV", F="lembar"), "OK"),
+    # version 6: Merek (column N), max 40 characters; Cek moved to column O
+    (dict(A="T-MRK1", B="Merek given", C="X80", D="HPL", E="CV", F="lembar", N="Nusa Laminate"), "OK"),
+    (dict(A="T-MRK2", B="Merek exactly 40", C="X81", D="HPL", E="CV", F="lembar", N="M" * 40), "OK"),
+    (dict(A="T-MRK3", B="Merek 41", C="X82", D="HPL", E="CV", F="lembar", N="M" * 41), MEREK_LONG),
+    (dict(A="T-MRK4", B="Merek only spaces", C="X83", D="HPL", E="CV", F="lembar", N="   "), "OK"),
+    (dict(A="T-MRK5", B="Merek 41 and a Toqoo ID twice", C="TQ-9", D="HPL", E="CV", F="lembar", N="M" * 41),
+     MEREK_LONG),
 ]
 # Daftar additions: 'Kayu solid' directly below the last category (B11), 'Setelah celah' after a gap (B13),
 # 'ikat' directly below the last unit (C14)

@@ -44,6 +44,8 @@ export interface BarangPalsu {
   kode: string;
   nama: string;
   kategori: string;
+  /** [rev 3.19] the item's brand (barang.merek); absent or null = none */
+  merek?: string | null;
   satuanDasar: string;
   tebalMm: string | null;
   ukuranLembar: string | null;

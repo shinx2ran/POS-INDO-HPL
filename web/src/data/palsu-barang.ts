@@ -1,4 +1,4 @@
-// The item-master import of the fake backend (spec 4.5 impor_barang), written to the order and the refusals of `_aksi_impor_barang`
+// The item master of the fake backend (spec 4.5: simpan_barang, ubah_harga, impor_barang), written to the order and the refusals of `_aksi_impor_barang`
 // (db/migrations/0420_aksi_master.sql): the payload checks, every row error collected (IMPOR_ADA_GALAT, nothing saved), then the
 // apply (new items, changed fields, units, price rows only where the price differs, Toqoo IDs). [Builder decision] The fake is not the
 // authority; where it is looser than the database it says so here: it has no supplier link on an item (every named supplier is
@@ -7,7 +7,7 @@
 import { KODE_POLA, PERAN_AKSI, PESAN_KODE } from "@pos/kontrak";
 import { desimalTeks, kodeTokoDariLabel, sel as selCell } from "./barang-impor.ts";
 import type { Sel } from "./xlsx.ts";
-import { type BarangPalsu, type Ctx, type M, Tolak } from "./palsu-dasar.ts";
+import { type BarangPalsu, type Ctx, type M, type SatuanPalsu, Tolak, UUID } from "./palsu-dasar.ts";
 import type { TingkatHarga, Toko } from "./jenis.ts";
 
 type Peringatan = (kode: string, rincian?: unknown) => void;
@@ -46,11 +46,178 @@ export class BarangMasterPalsu {
     return [this.toqoo];
   }
 
-  /** The body of one action; null when the action is not impor_barang. */
+  /** The body of one action; null when the action is not one of the item master's. */
   jalankan(aksi: string, c: Ctx, m: M, per: Peringatan): unknown {
-    if (aksi !== "impor_barang") return null;
-    if (!PERAN_AKSI.impor_barang.includes(c.peran)) throw new Tolak("PERAN_TIDAK_BOLEH", { peran: c.peran, aksi });
+    if (aksi !== "impor_barang" && aksi !== "simpan_barang" && aksi !== "ubah_harga") return null;
+    if (!PERAN_AKSI[aksi].includes(c.peran)) throw new Tolak("PERAN_TIDAK_BOLEH", { peran: c.peran, aksi });
+    if (aksi === "simpan_barang") return this.simpan(c, m);
+    if (aksi === "ubah_harga") return this.ubahHarga(c, m);
     return this.impor(m, per, c.waktu);
+  }
+
+  /**
+   * simpan_barang (0420_aksi_master.sql _aksi_simpan_barang): one item and the units named in the payload. Absent keys keep what is
+   * stored; `merek` null or blank clears it; a unit not in the payload is left as it is. [Builder decision] No supplier link and no Toqoo
+   * IDs are kept (the fake has neither); their keys are read and checked, then dropped.
+   */
+  private simpan(c: Ctx, m: M) {
+    const salah = (kolom: string, sebab?: string) => new Tolak("MUATAN_TIDAK_VALID", sebab ? { kolom, sebab } : { kolom });
+    const b = m.barang;
+    if (typeof b !== "object" || b === null || Array.isArray(b)) throw salah("barang");
+    const bm = b as M;
+    const daftarSatuan = m.satuan ?? [];
+    if (!Array.isArray(daftarSatuan) || daftarSatuan.some((e) => typeof e !== "object" || e === null || Array.isArray(e))) throw salah("satuan");
+    const daftarToqoo = m.kode_toqoo ?? [];
+    if (!Array.isArray(daftarToqoo) || daftarToqoo.some((e) => typeof e !== "string")) throw salah("kode_toqoo");
+    /** _m_teks: a string, trimmed, 1..maks characters (or null/absent/blank when not required) */
+    const teks = (o: M, k: string, wajib: boolean, label: string, maks: number): string | null => {
+      const v = o[k];
+      if (v === undefined || v === null) { if (wajib) throw salah(label); return null; }
+      if (typeof v !== "string") throw salah(label);
+      const t = v.replace(/^[ \t\r\n\u00a0]+|[ \t\r\n\u00a0]+$/g, "");
+      if (t === "") { if (wajib) throw salah(label); return null; }
+      if ([...t].length > maks) throw salah(label);
+      return t;
+    };
+    const bool = (o: M, k: string, label: string, awal: boolean): boolean => {
+      const v = o[k];
+      if (v === undefined || v === null) return awal;
+      if (typeof v !== "boolean") throw salah(label);
+      return v;
+    };
+    const idAtauNull = (o: M, k: string, label: string): string | null => {
+      const v = o[k];
+      if (v === undefined || v === null) return null;
+      if (typeof v !== "string" || !UUID.test(v)) throw salah(label);
+      return v.toLowerCase();
+    };
+
+    const id = idAtauNull(bm, "id", "barang.id");
+    let lama: BarangPalsu | null = null;
+    if (id !== null) {
+      lama = this.i.barang.find((x) => x.id === id) ?? null;
+      if (!lama) throw new Tolak("BARANG_TIDAK_DITEMUKAN", { barang_id: id });
+      if (lama.tokoId !== c.toko) throw new Tolak("BARANG_TOKO_LAIN", { barang_id: id });
+      if ("kode" in bm && teks(bm, "kode", true, "barang.kode", 20) !== lama.kode) throw salah("barang.kode", "tidak_boleh_berubah");
+    } else {
+      const kode = teks(bm, "kode", true, "barang.kode", 20)!;
+      if (!KODE_POLA.test(kode)) throw salah("barang.kode");
+      if (this.i.barang.some((x) => x.kode.toLowerCase() === kode.toLowerCase())) throw new Tolak("KODE_SUDAH_DIPAKAI", { kode });
+    }
+    const baru: BarangPalsu = lama ? structuredClone(lama) : {
+      id: this.i.idBaru("b9"), tokoId: c.toko, kode: teks(bm, "kode", true, "barang.kode", 20)!, nama: "", kategori: "", merek: null, satuanDasar: "",
+      tebalMm: null, ukuranLembar: null, stokMilli: 0n, stokMinimum: null, qtyPecahanBoleh: false, namaToqoo: null, volumeM3: null, aktif: true, satuan: [], diubah: c.waktu,
+    };
+    if ("nama" in bm || !lama) baru.nama = teks(bm, "nama", true, "barang.nama", 100)!;
+    if ("kategori" in bm || !lama) baru.kategori = teks(bm, "kategori", true, "barang.kategori", 40)!;
+    if ("merek" in bm) baru.merek = teks(bm, "merek", false, "barang.merek", 40);
+    if ("satuan_dasar" in bm || !lama) baru.satuanDasar = teks(bm, "satuan_dasar", true, "barang.satuan_dasar", 20)!.toLowerCase();
+    if ("stok_minimum" in bm) {
+      const v = bm.stok_minimum;
+      if (typeof v === "number") throw salah("barang.stok_minimum");
+      const t = teks(bm, "stok_minimum", false, "barang.stok_minimum", 20);
+      if (t !== null && !/^[0-9]{1,11}$/.test(t)) throw salah("barang.stok_minimum");
+      baru.stokMinimum = t;
+    }
+    if ("supplier_utama_id" in bm) idAtauNull(bm, "supplier_utama_id", "barang.supplier_utama_id");
+    baru.qtyPecahanBoleh = bool(bm, "qty_pecahan_boleh", "barang.qty_pecahan_boleh", lama ? lama.qtyPecahanBoleh : baru.satuanDasar === "meter");
+    baru.aktif = bool(bm, "aktif", "barang.aktif", baru.aktif);
+    if (lama && baru.satuanDasar !== lama.satuanDasar && lama.stokMilli !== 0n) throw new Tolak("SATUAN_DASAR_TERKUNCI", { barang_id: lama.id });
+
+    // the units of the payload: all checked before anything is written
+    const dilihat: string[] = [];
+    const satuanMuatan = (daftarSatuan as M[]).map((u) => {
+      const nama = teks(u, "satuan", true, "satuan.satuan", 20)!.toLowerCase();
+      if (dilihat.includes(nama)) throw salah("satuan.satuan", "ganda");
+      dilihat.push(nama);
+      const isi = u.isi;
+      if (typeof isi !== "string" || !/^[0-9]{1,11}(\.[0-9]{1,3})?$/.test(isi) || Number(isi) <= 0) throw salah("satuan.isi");
+      if (nama === baru.satuanDasar && Number(isi) !== 1) throw new Tolak("SATUAN_DASAR_WAJIB_ISI_1", { satuan: nama });
+      const urutan = u.urutan === undefined || u.urutan === null ? null : u.urutan;
+      if (urutan !== null && (typeof urutan !== "number" || !Number.isInteger(urutan) || urutan < 1 || urutan > 1000)) throw salah("satuan.urutan");
+      const aktif = bool(u, "aktif", "satuan.aktif", true);
+      const sid = idAtauNull(u, "id", "satuan.id");
+      if (sid !== null && !baru.satuan.some((x) => x.id === sid && x.satuan === nama)) throw new Tolak("SATUAN_TIDAK_VALID", { satuan_jual_id: sid });
+      return { nama, isi, urutan, aktif, tentukanAktif: "aktif" in u && u.aktif !== null };
+    });
+    if (!lama && satuanMuatan.length === 0) throw salah("satuan");
+    if (lama && baru.satuan.some((s) => s.satuan === baru.satuanDasar && Number(s.isi) !== 1 && !dilihat.includes(s.satuan))) {
+      throw new Tolak("SATUAN_DASAR_WAJIB_ISI_1", { satuan: baru.satuanDasar });
+    }
+
+    // write
+    let berubah = lama === null;
+    for (const u of satuanMuatan) {
+      const ada = baru.satuan.find((x) => x.satuan === u.nama);
+      if (ada) {
+        const urutan = u.urutan ?? ada.urutan;
+        const aktif = u.tentukanAktif ? u.aktif : ada.aktif;
+        if (Number(ada.isi) !== Number(u.isi) || ada.urutan !== urutan || ada.aktif !== aktif) berubah = true;
+        ada.isi = u.isi;
+        ada.urutan = urutan;
+        ada.aktif = aktif;
+      } else {
+        baru.satuan.push({ id: this.i.idBaru("59"), satuan: u.nama, isi: u.isi, urutan: u.urutan ?? Math.max(0, ...baru.satuan.map((x) => x.urutan)) + 1, harga: {}, aktif: u.aktif });
+        berubah = true;
+      }
+    }
+    const kini = lama ? JSON.stringify({ ...lama, satuan: undefined, diubah: undefined }, (_k, v) => (typeof v === "bigint" ? v.toString() : v)) : "";
+    const sesudah = JSON.stringify({ ...baru, satuan: undefined, diubah: undefined }, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
+    if (kini !== sesudah) berubah = true;
+    if (berubah) baru.diubah = c.waktu;
+    if (lama) this.i.barang.splice(this.i.barang.indexOf(lama), 1, baru);
+    else this.i.barang.push(baru);
+    return {
+      barang: {
+        id: baru.id, toko_id: baru.tokoId, kode: baru.kode, nama: baru.nama, kategori: baru.kategori, merek: baru.merek ?? null, satuan_dasar: baru.satuanDasar,
+        stok_minimum: baru.stokMinimum, qty_pecahan_boleh: baru.qtyPecahanBoleh, aktif: baru.aktif,
+      },
+      satuan: [...baru.satuan].sort((x, y) => x.urutan - y.urutan || x.satuan.localeCompare(y.satuan)).map((s) => ({
+        id: s.id, barang_id: baru.id, satuan: s.satuan, isi: s.isi, urutan: s.urutan, aktif: s.aktif,
+      })),
+      kode_toqoo_dipindah: [],
+    };
+  }
+
+  /**
+   * ubah_harga (_aksi_ubah_harga): a price row is added only where the price differs from the current one; null withdraws a tier; the
+   * Standar of a unit touched must exist after the call (HARGA_STANDAR_WAJIB), so one unit's Standar cannot be withdrawn.
+   */
+  private ubahHarga(c: Ctx, m: M) {
+    const salah = (kolom: string, sebab?: string) => new Tolak("MUATAN_TIDAK_VALID", sebab ? { kolom, sebab } : { kolom });
+    const daftar = m.harga;
+    if (!Array.isArray(daftar) || daftar.length === 0 || daftar.some((e) => typeof e !== "object" || e === null || Array.isArray(e))) throw salah("harga");
+    const dilihat = new Set<string>();
+    const tersentuh: { b: BarangPalsu; sj: SatuanPalsu }[] = [];
+    const hasil: M[] = [];
+    // a refusal part-way leaves no trace: the adapter puts the arrays back (cadangkan)
+    for (const h of daftar as M[]) {
+      const sid = h.satuan_jual_id;
+      if (typeof sid !== "string" || !UUID.test(sid)) throw salah("harga.satuan_jual_id");
+      const tingkat = h.tingkat;
+      if (tingkat !== "standar" && tingkat !== "tukang" && tingkat !== "langganan") throw salah("harga.tingkat");
+      if (!("harga" in h)) throw salah("harga.harga");
+      const nilai = h.harga;
+      if (nilai !== null && (typeof nilai !== "number" || !Number.isInteger(nilai) || nilai < 0 || nilai > 9_000_000_000_000)) throw salah("harga.harga");
+      const b = this.i.barang.find((x) => x.satuan.some((s) => s.id === sid.toLowerCase()));
+      const sj = b?.satuan.find((s) => s.id === sid.toLowerCase());
+      if (!b || !sj || b.tokoId !== c.toko) throw new Tolak("SATUAN_TIDAK_VALID", { satuan_jual_id: sid });
+      if (tingkat === "standar" && nilai === null) throw new Tolak("HARGA_STANDAR_WAJIB", { satuan_jual_id: sid });
+      if (dilihat.has(`${sid}/${tingkat}`)) throw salah("harga", "ganda");
+      dilihat.add(`${sid}/${tingkat}`);
+      if (!tersentuh.some((x) => x.sj === sj)) tersentuh.push({ b, sj });
+      const sekarang = sj.harga[tingkat];
+      if (sekarang === undefined && nilai === null) continue; // withdrawing a tier that has no price
+      if (sekarang === nilai) continue;
+      // the price history (what a paper nota is priced from): the old price holds until now
+      sj.riwayatHarga ??= [{ sejak: Number.NEGATIVE_INFINITY, harga: { ...sj.harga } }];
+      if (nilai === null) delete sj.harga[tingkat]; else sj.harga[tingkat] = nilai;
+      sj.riwayatHarga.push({ sejak: Date.parse(c.waktu), harga: { ...sj.harga } });
+      b.diubah = c.waktu;
+      hasil.push({ id: this.i.idBaru("48"), satuan_jual_id: sj.id, tingkat, harga: nilai });
+    }
+    for (const { sj } of tersentuh) if (sj.harga.standar === undefined) throw new Tolak("HARGA_STANDAR_WAJIB", { satuan_jual_id: sj.id });
+    return { harga: hasil };
   }
 
   private impor(m: M, per: Peringatan, waktu: string) {
@@ -64,7 +231,7 @@ export class BarangMasterPalsu {
       if (salah) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: nama });
       return v as M[];
     };
-    const rBarang = lembar("barang", ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"]).sort((x, y) => Number(x.baris) - Number(y.baris));
+    const rBarang = lembar("barang", ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n"]).sort((x, y) => Number(x.baris) - Number(y.baris));
     const rHarga = lembar("satuan_harga", ["a", "b", "c", "d", "e", "f", "h"]).sort((x, y) => Number(x.baris) - Number(y.baris));
     const rToqoo = lembar("toqoo", ["kode_toqoo", "nama_toqoo"]);
     if (rHarga.some((r) => "g" in r)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "satuan_harga.g" });
@@ -77,14 +244,14 @@ export class BarangMasterPalsu {
       (a ?? "").toUpperCase().startsWith("CONTOH") ? "A" : (b ?? "").toUpperCase().startsWith("CONTOH") ? "B" : (l ?? "").includes("CONTOH - hapus") ? "L" : null;
 
     // 1. sheet Barang
-    interface PB { baris: number; kode: string; id: string | null; tokoId: string | null; nama: string | null; kategori: string | null; dasar: string | null; dasarAkhir: string | null;
+    interface PB { baris: number; kode: string; id: string | null; tokoId: string | null; nama: string | null; kategori: string | null; merek: string | null; dasar: string | null; dasarAkhir: string | null;
       tebal: number | null; ukuran: string | null; volume: number | null; stok: number | null; supplier: string | null; pecahan: boolean | null; toqoo: string[]; lama: BarangPalsu | null }
     const brg = new Map<string, PB>();
     const toqooDilihat: string[] = [];
     for (const r of rBarang) {
       const baris = Number(r.baris);
-      const [a, b, cc, d, e, f, , h, , j, k, l, mm] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"].map((x) => sel(r[x]));
-      if ([a, b, cc, d, e, f, sel(r.g), h, sel(r.i), j, k, l, mm].every((x) => x === null)) continue;
+      const [a, b, cc, d, e, f, , h, , j, k, l, mm, nn] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n"].map((x) => sel(r[x]));
+      if ([a, b, cc, d, e, f, sel(r.g), h, sel(r.i), j, k, l, mm, nn].every((x) => x === null)) continue;
       const ct = marka(a, b, l);
       if (ct) { g("Barang", baris, ct, "BARIS_CONTOH"); continue; }
       if (a === null || !KODE_POLA.test(a)) { g("Barang", baris, "A", "BARIS_TIDAK_VALID", "Kode barang"); continue; }
@@ -116,6 +283,7 @@ export class BarangMasterPalsu {
       if (j !== null && stok === null) g("Barang", baris, "J", "BARIS_TIDAK_VALID", "Stok minimum bilangan bulat, tanpa titik atau koma");
       if ((k?.replace(/ {2,}/g, " ").length ?? 0) > 100) g("Barang", baris, "K", "BARIS_TIDAK_VALID", "Supplier utama");
       if (mm !== null && ya(mm) === undefined) g("Barang", baris, "M", "BARIS_TIDAK_VALID", "Ya atau Tidak");
+      if ((nn !== null && [...nn].length > 40)) g("Barang", baris, "N", "BARIS_TIDAK_VALID", "Merek");
       const ids: string[] = [];
       for (const x of (cc ?? "").split(",").map((t) => t.trim()).filter((t) => t !== "")) {
         if (x.length > 100) g("Barang", baris, "C", "BARIS_TIDAK_VALID", "ID Toqoo terlalu panjang");
@@ -128,8 +296,12 @@ export class BarangMasterPalsu {
           else ids.push(x);
         }
       }
+      // [rev 3.19] Merek keeps the spelling already stored for it among the items of the row's own store (never the other store's)
+      const merekEja = nn === null ? null
+        : (this.i.barang.find((x) => x.tokoId === tokoB && x.merek?.toLowerCase() === nn.toLowerCase())?.merek
+          ?? [...brg.values()].find((x) => x.tokoId === tokoB && x.merek?.toLowerCase() === nn.toLowerCase())?.merek ?? nn);
       brg.set(kunci, {
-        baris, kode: a, id: lama?.id ?? null, tokoId: tokoB, nama: b, kategori: d === null ? null
+        baris, kode: a, id: lama?.id ?? null, tokoId: tokoB, nama: b, merek: merekEja, kategori: d === null ? null
           : (this.i.barang.find((x) => x.kategori.toLowerCase() === d.toLowerCase())?.kategori ?? [...brg.values()].find((x) => x.kategori?.toLowerCase() === d.toLowerCase())?.kategori ?? d),
         dasar: f?.toLowerCase() ?? null, dasarAkhir: f?.toLowerCase() ?? lama?.satuanDasar ?? null, tebal, ukuran: h, volume, stok,
         supplier: k === null ? null : k.replace(/ {2,}/g, " "), pecahan: ya(mm) ?? null, toqoo: ids, lama,
@@ -194,7 +366,7 @@ export class BarangMasterPalsu {
       let b = p.lama;
       if (!b) {
         b = {
-          id: this.i.idBaru("b9"), tokoId: p.tokoId!, kode: p.kode, nama: p.nama!, kategori: p.kategori!, satuanDasar: p.dasar!, tebalMm: p.tebal === null ? null : teksAngka(p.tebal),
+          id: this.i.idBaru("b9"), tokoId: p.tokoId!, kode: p.kode, nama: p.nama!, kategori: p.kategori!, merek: p.merek, satuanDasar: p.dasar!, tebalMm: p.tebal === null ? null : teksAngka(p.tebal),
           ukuranLembar: p.ukuran, stokMilli: 0n, stokMinimum: p.stok === null ? null : teksAngka(p.stok), qtyPecahanBoleh: p.pecahan ?? p.dasar === "meter",
           namaToqoo: null, volumeM3: p.volume === null ? null : teksAngka(p.volume), aktif: true, satuan: [], diubah: waktu,
         };
@@ -204,6 +376,7 @@ export class BarangMasterPalsu {
         const sebelum = JSON.stringify(b, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
         b.nama = p.nama ?? b.nama;
         b.kategori = p.kategori ?? b.kategori;
+        if (p.merek !== null) b.merek = p.merek; // an import never clears a brand
         if (p.tebal !== null) b.tebalMm = teksAngka(p.tebal);
         b.ukuranLembar = p.ukuran ?? b.ukuranLembar;
         if (p.volume !== null) b.volumeM3 = teksAngka(p.volume);

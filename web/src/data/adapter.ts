@@ -43,6 +43,7 @@ import type {
 import type {
   AntrianCetak,
   BarisKatalog,
+  BiayaTerakhirBarang,
   BarisRiwayat,
   BarisAudit,
   Galat,
@@ -124,6 +125,8 @@ export interface Adapter {
   siapaSaya(): Promise<Saya | null>;
   katalogKasir(toko: string, batas: number, lewati: number): Promise<BarisKatalog[]>;
   katalogKasirSejak(toko: string, sejak: string, batas: number): Promise<BarisKatalog[]>;
+  /** [rev 3.19] BiayaTerakhirBarang (class pemilik): each item's latest layer cost, paged in barangId order; an item without a layer has no row. */
+  biayaTerakhirBarang(toko: string, batas: number, lewati: number): Promise<BiayaTerakhirBarang[]>;
   daftarPelanggan(toko: string, cari: string, batas: number, lewati: number): Promise<PelangganToko[]>;
   /** [rev 3.7] One customer of the store by id, active or not (PelangganById); null when the store has none. */
   pelangganById(toko: string, id: string): Promise<PelangganToko | null>;

@@ -189,12 +189,12 @@ function barangAwal(waktu: string): BarangPalsu[] {
   return [
     b(1, CV, "HPL-0001", "HPL Putih Doff 0,8mm", "HPL", "lembar", "40",
       [{ satuan: "lembar", isi: "1", urutan: 1, harga: { standar: 185_000, tukang: 178_000, langganan: 175_000 } }],
-      { ukuranLembar: "122x244", tebalMm: "0.8", namaToqoo: "HPL PTH DOF", volumeM3: "0.00238" }),
+      { ukuranLembar: "122x244", tebalMm: "0.8", namaToqoo: "HPL PTH DOF", volumeM3: "0.00238", merek: "Nusa Laminate" }),
     b(2, CV, "PLY-0009", "Plywood 9 mm Meranti", "Plywood", "lembar", "25",
-      [{ satuan: "lembar", isi: "1", urutan: 1, harga: { standar: 165_000, tukang: 160_000 } }], { tebalMm: "9", ukuranLembar: "122x244", volumeM3: "0.02679" }),
+      [{ satuan: "lembar", isi: "1", urutan: 1, harga: { standar: 165_000, tukang: 160_000 } }], { tebalMm: "9", ukuranLembar: "122x244", volumeM3: "0.02679", merek: "Kayuku" }),
     b(3, CV, "LEM-0001", "Lem Kuning 1 kg", "Lem", "kaleng", "30",
       [{ satuan: "kaleng", isi: "1", urutan: 1, harga: { standar: 52_000, tukang: 50_000, langganan: 49_000 } },
-        { satuan: "dus", isi: "12", urutan: 2, harga: { standar: 600_000 } }], { volumeM3: "0.00150" }),
+        { satuan: "dus", isi: "12", urutan: 2, harga: { standar: 600_000 } }], { volumeM3: "0.00150", merek: "Rekat Jaya" }),
     b(4, CV, "EDG-0022", "Edging PVC Putih 22 mm", "Edging", "meter", "450",
       [{ satuan: "meter", isi: "1", urutan: 1, harga: { standar: 3_500, tukang: 3_200 } },
         { satuan: "roll", isi: "100", urutan: 2, harga: { standar: 300_000 } }], { qtyPecahanBoleh: true }),
@@ -203,7 +203,7 @@ function barangAwal(waktu: string): BarangPalsu[] {
     b(6, CV, "SKR-0430", "Sekrup 4x30 isi 100", "Sekrup", "bungkus", "0",
       [{ satuan: "bungkus", isi: "1", urutan: 1, harga: { standar: 15_000 } }]),
     b(7, TOKO2, "CAT-0005", "Cat Tembok Putih 5 kg", "Cat", "galon", "12",
-      [{ satuan: "galon", isi: "1", urutan: 1, harga: { standar: 95_000 } }]),
+      [{ satuan: "galon", isi: "1", urutan: 1, harga: { standar: 95_000 } }], { merek: "Warna Ceria" }),
   ];
 }
 
@@ -400,7 +400,7 @@ export class AdapterPalsu implements Adapter {
 
   private barisKatalog(b: BarangPalsu): BarisKatalog[] {
     return b.satuan.map((s) => ({
-      barangId: b.id, satuanJualId: s.id, kode: b.kode, nama: b.nama, kategori: b.kategori, satuanDasar: b.satuanDasar,
+      barangId: b.id, satuanJualId: s.id, kode: b.kode, nama: b.nama, kategori: b.kategori, merek: b.merek ?? null, satuanDasar: b.satuanDasar,
       tebalMm: b.tebalMm, ukuranLembar: b.ukuranLembar, satuan: s.satuan, isi: s.isi, urutan: s.urutan, aktif: b.aktif && s.aktif,
       hargaStandar: s.harga.standar ?? null, hargaTukang: s.harga.tukang ?? null, hargaLangganan: s.harga.langganan ?? null,
       stokDasar: teksQty(b.stokMilli), stokMinimum: b.stokMinimum, qtyPecahanBoleh: b.qtyPecahanBoleh, kodeToqoo: null,
@@ -418,6 +418,25 @@ export class AdapterPalsu implements Adapter {
     this.jaringan();
     this.anggota(toko);
     return this.barang.filter((b) => b.tokoId === toko && b.diubah > sejak).flatMap((b) => this.barisKatalog(b)).slice(0, batas);
+  }
+  /**
+   * FAKE ONLY: invented latest costs by item code, as BiayaTerakhirBarang would answer them (the newest stock layer's cost per base unit,
+   * its freight part, and the layer's date); an item that is not listed has no layer and so no row. The fake keeps no layers of its own
+   * for purchases, so a test or a demo sets this directly.
+   */
+  readonly biayaTerakhir = new Map<string, { biayaSatuan: number; biayaTambahan: number; tanggalMasuk: string }>([
+    ["HPL-0001", { biayaSatuan: 140_000, biayaTambahan: 4_000, tanggalMasuk: "2026-12-01" }],
+    ["PLY-0009", { biayaSatuan: 120_000, biayaTambahan: 2_500, tanggalMasuk: "2026-11-28" }],
+    ["LEM-0001", { biayaSatuan: 38_000, biayaTambahan: 0, tanggalMasuk: "2026-12-03" }],
+    ["CAT-0005", { biayaSatuan: 70_000, biayaTambahan: 1_000, tanggalMasuk: "2026-12-02" }],
+  ]);
+  /** BiayaTerakhirBarang: owner only; one row per item of the store that has a cost, by item id */
+  async biayaTerakhirBarang(toko: string, batas: number, lewati: number) {
+    this.jaringan();
+    if (this.anggota(toko) !== "pemilik") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
+    return this.barang.filter((b) => b.tokoId === toko && this.biayaTerakhir.has(b.kode))
+      .map((b) => { const x = this.biayaTerakhir.get(b.kode)!; return { barangId: b.id, ...x, biayaTerakhir: x.biayaSatuan + x.biayaTambahan }; })
+      .sort((a, b) => a.barangId.localeCompare(b.barangId)).slice(lewati, lewati + batas);
   }
   /** test helper: change an item's price as the owner would (ubah_harga), so the device copy is stale */
   ubahHarga(kode: string, harga: number, sejak: Date = this.sekarang()): void {

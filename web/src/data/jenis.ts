@@ -43,13 +43,15 @@ export interface Saya {
   keanggotaan: Keanggotaan[];
 }
 
-/** One row of KatalogKasir / KatalogKasirSejak: exactly the 21 fields of 8.2 (one per selling unit). */
+/** One row of KatalogKasir / KatalogKasirSejak: the 22 fields of 8.2 (one per selling unit). */
 export interface BarisKatalog {
   barangId: string;
   satuanJualId: string;
   kode: string;
   nama: string;
   kategori: string | null;
+  /** [rev 3.19] the item's brand; absent on a device copy stored before the field existed, null when the item has none */
+  merek?: string | null;
   satuanDasar: string;
   tebalMm: string | null;
   ukuranLembar: string | null;
@@ -69,6 +71,18 @@ export interface BarisKatalog {
 }
 
 export type TingkatHarga = "standar" | "tukang" | "langganan";
+
+/** [rev 3.19] One row of BiayaTerakhirBarang (owner only): the newest stock layer's cost per base unit; an item without a layer has no row. */
+export interface BiayaTerakhirBarang {
+  barangId: string;
+  /** whole rupiah per base unit */
+  biayaSatuan: number;
+  biayaTambahan: number;
+  /** biayaSatuan + biayaTambahan */
+  biayaTerakhir: number;
+  /** the layer's date, YYYY-MM-DD */
+  tanggalMasuk: string;
+}
 
 /** VPelangganToko (8.3), as DaftarPelanggan returns it. */
 export interface PelangganToko {
