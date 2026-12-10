@@ -1,20 +1,21 @@
 // The owner's input-PPN decision screen (putuskan_ppn_masukan, 4.6): the payload of each kind and each document kind, the sentences of every
 // refusal, the list and the history it reads, the modal form that belongs to one document, a lost answer, and who may open it.
 // The fake backend stands in for the database. Every name and number is invented.
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
-import type { BarisPerluKeputusan } from "../src/data/jenis-laporan.ts";
+import type { BarisKeputusanPpn, BarisPerluKeputusan } from "../src/data/jenis-laporan.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { type FormBeli, muatanPembelian, pratinjauPembelian } from "../src/data/pembelian.ts";
 import { jenisUntuk, keputusanAktif, kalimatKonfirmasi, muatanKeputusan, periksaAlasan, pesanKeputusan, sebabPerlu } from "../src/data/ppn-keputusan.ts";
 import { pengaturanKirim } from "../src/komponen/kirim.ts";
-import { PenyediaApp } from "../src/konteks.tsx";
+import { PutuskanPpn } from "../src/komponen/PutuskanPpn.tsx";
+import { PenyediaApp, useApp } from "../src/konteks.tsx";
 import { CV, palsuMasuk, SEKARANG, satuanDari } from "./bantu.ts";
 
 // the screens read the device clock, the fake database its own: both say 7 Dec 2026
@@ -432,5 +433,157 @@ describe("the screen", () => {
     pasang(a);
     expect(await screen.findByText("Tidak ada koneksi")).toBeTruthy();
     expect(screen.queryAllByTestId(/^perlu-/)).toHaveLength(0);
+  });
+});
+
+describe("review fixes: a frozen decision is settled first, the active decision is looked up on its own", () => {
+  /** The first document's decision written, its answer lost, the screen left: back on /kas with the intent kept frozen. */
+  async function bekuTertulis(a: AdapterPalsu, nomor: string) {
+    const asli = a.aksiSekali.bind(a);
+    const k = { putus: true };
+    const kunci: string[] = [];
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kc, muatan) => {
+      if (ak === "putuskan_ppn_masukan") {
+        kunci.push(kc);
+        if (k.putus) { await asli(ak, toko, kc, muatan); throw new GalatTransport("Failed to fetch"); }   // written, the answer is lost
+      }
+      return asli(ak, toko, kc, muatan);
+    });
+    const u = userEvent.setup();
+    const h = pasang(a);
+    await u.click(await screen.findByRole("button", { name: `Bebankan ke biaya ${nomor}` }));
+    const f = await screen.findByRole("dialog", { name: "Bebankan PPN masukan ke biaya" });
+    await u.type(kotakAlasan(), "alasan lama");
+    await u.click(within(f).getByRole("button", { name: "Lanjut" }));
+    await u.click(within(f).getByRole("button", { name: "Ya, catat keputusan" }));
+    expect(await within(f).findByText(/Pengiriman belum pasti/, {}, { timeout: 10_000 })).toBeTruthy();
+    await u.click(screen.getByRole("link", { name: "Kas harian", hidden: true }));
+    await waitFor(() => expect(screen.getByTestId("lokasi").textContent).toBe("/kas"));
+    return { u, k, kunci, h };
+  }
+  const kembali = (u: ReturnType<typeof userEvent.setup>) => u.click(screen.getByRole("link", { name: "Keputusan PPN masukan", hidden: true }));
+  const riwayatDb = (a: AdapterPalsu) => a.laporanKeputusanPpn(CV, { dari: "2026-01-01", sampai: "2026-12-31" }, 50, 0);
+
+  it("coming back, the frozen form opens by itself; nothing else can be done until it is settled, and it ends in a true 'Keputusan dicatat'", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    await beli(a, "INV-K-1");
+    await beli(a, "INV-K-2");
+    const { u, k, kunci } = await bekuTertulis(a, "INV-K-1");
+    await kembali(u);
+    const g = await screen.findByRole("dialog");
+    expect(await within(g).findByText(/Pengiriman belum pasti/)).toBeTruthy();
+    expect(kotakAlasan().value).toBe("alasan lama");
+    expect(screen.getByRole("table", { name: "Dokumen perlu keputusan PPN" }).closest("[inert]")).not.toBeNull();
+    k.putus = false;
+    await u.click(within(g).getByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText(/Keputusan dicatat: PPN masukan Pembelian INV-K-1 dibebankan ke biaya/)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((await riwayatDb(a)).filter((x) => x.jenis === "dibebankan")).toHaveLength(1);
+    // undone, then decided again: a new request, and the old one is not replayed
+    await u.click(await screen.findByRole("button", { name: "Batalkan keputusan INV-K-1" }));
+    await u.type(kotakAlasan(), "keliru");
+    await u.click(screen.getByRole("button", { name: "Lanjut" }));
+    await u.click(screen.getByRole("button", { name: "Ya, catat keputusan" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await u.click(await screen.findByRole("button", { name: "Bebankan ke biaya INV-K-1" }));
+    const h = await screen.findByRole("dialog");
+    expect(within(h).queryByText(/Pengiriman belum pasti/)).toBeNull();
+    expect(kotakAlasan().value).toBe("");
+    await u.type(kotakAlasan(), "baru");
+    await u.click(within(h).getByRole("button", { name: "Lanjut" }));
+    await u.click(within(h).getByRole("button", { name: "Ya, catat keputusan" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // the first request, the undo, and the new decision: three keys, the old one not replayed
+    expect(new Set(kunci).size).toBe(3);
+    const db = await riwayatDb(a);
+    expect(db.filter((x) => x.jenis === "dibebankan")).toHaveLength(2);
+  }, 60_000);
+
+  it("a frozen decision that was undone meanwhile ends in 'sudah dibatalkan', never in 'Keputusan dicatat'", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    const { id } = await beli(a, "INV-M-1");
+    const { u, k } = await bekuTertulis(a, "INV-M-1");
+    k.putus = false;
+    const asal = (await riwayatDb(a))[0]!;
+    expect((await a.aksiSekali("putuskan_ppn_masukan", CV, kunciBaru(), { versi: 1, pembelian_id: id, jenis: "pembalikan", keputusan_id: asal.keputusanId, alasan: "uji" })).ok).toBe(true);
+    await kembali(u);
+    const g = await screen.findByRole("dialog");
+    await u.click(await within(g).findByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText("Keputusan itu sudah dibatalkan. Tidak ada keputusan yang berlaku untuk dokumen ini.")).toBeTruthy();
+    expect(screen.queryByText(/Keputusan dicatat/)).toBeNull();
+  }, 40_000);
+
+  it("a successful undo drops the document's leftover intents of the earlier decision", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    const { id } = await beli(a, "INV-N-1");
+    const { h } = await bekuTertulis(a, "INV-N-1");
+    h.unmount();
+    const tersisa = () => Object.keys(sessionStorage).filter((x) => x.includes(`putuskan-pembelian-${id}-`));
+    expect(tersisa()).toHaveLength(1);
+    const asal = (await riwayatDb(a))[0]!;
+    function Pembalik() {
+      const { saya, tokoAktif } = useApp();
+      if (!saya || !tokoAktif) return null;
+      return <PutuskanPpn toko={CV} dokumen={{ jenisDokumen: "pembelian", dokumenId: id, nomor: "INV-N-1", supplierNama: "PT Contoh Laminasi" }} jenis="pembalikan"
+        keputusan={{ id: asal.keputusanId, jenis: "dibebankan" }} onTutup={() => {}} onSelesai={() => {}} />;
+    }
+    vi.mocked(a.aksiSekali).mockRestore();
+    const u = userEvent.setup();
+    render(<PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><Pembalik /></PenyediaApp>);
+    const f = await screen.findByRole("dialog", { name: "Batalkan keputusan PPN masukan" });
+    await u.type(kotakAlasan(), "keliru");
+    await u.click(within(f).getByRole("button", { name: "Lanjut" }));
+    await u.click(within(f).getByRole("button", { name: "Ya, catat keputusan" }));
+    await waitFor(async () => expect((await riwayatDb(a)).map((x) => x.jenis)).toEqual(["dibebankan", "pembalikan"]));
+    await waitFor(() => expect(tersisa()).toHaveLength(0));
+  }, 40_000);
+
+  const baris = (n: number): BarisKeputusanPpn => ({
+    keputusanId: `0c0f0000-0000-4000-8000-${String(n).padStart(12, "0")}`, tanggal: "2026-12-01", waktu: "2026-12-01T03:00:00Z", jenis: "dibebankan", jenisDokumen: "pembelian",
+    dokumenId: ID_X, nomor: "X", supplierId: LAMINASI, supplierNama: "S", jumlah: 1n, biaya: 1n, alasan: null, membalikKeputusanId: null, dibuatOleh: "o",
+  });
+
+  it("the active decision is looked up from a fixed floor whatever the history filter says", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    await beli(a, "INV-O-1");
+    const baca = vi.spyOn(a, "laporanKeputusanPpn");
+    pasang(a);
+    await screen.findByRole("button", { name: "Bebankan ke biaya INV-O-1" });
+    fireEvent.change(screen.getByLabelText("Keputusan dari tanggal"), { target: { value: "2026-12-07" } });
+    await userEvent.setup().click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(() => expect(baca.mock.calls.length).toBeGreaterThanOrEqual(2));
+    for (const c of baca.mock.calls) expect(c[1].dari).toBe("2026-01-01");
+  });
+
+  it("a lookup cut off by the page limit, or failed, offers no decision button and says so", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    await beli(a, "INV-P-1");
+    let n = 0;
+    const baca = vi.spyOn(a, "laporanKeputusanPpn").mockImplementation(async () => Array.from({ length: 200 }, () => baris(++n)));
+    pasang(a);
+    const r = await screen.findByTestId(/^perlu-/);
+    expect(within(r).getByText("Keputusan dokumen ini tidak bisa dipastikan. Muat ulang.")).toBeTruthy();
+    expect(within(r).queryByRole("button")).toBeNull();
+    expect(screen.getByText(/Daftar dibatasi/)).toBeTruthy();
+    baca.mockRejectedValue(new GalatTransport("Failed to fetch"));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(() => expect(screen.queryByText(/Daftar dibatasi/)).toBeNull());
+    const r2 = await screen.findByTestId(/^perlu-/);
+    expect(within(r2).getByText("Keputusan dokumen ini tidak bisa dipastikan. Muat ulang.")).toBeTruthy();
+    expect(within(r2).queryByRole("button")).toBeNull();
+  });
+
+  it("after a failed read nothing stale stays: no 'Daftar dibatasi' banner, no list", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    await beli(a, "INV-Q-1");
+    let n = 0;
+    vi.spyOn(a, "laporanKeputusanPpn").mockImplementation(async () => Array.from({ length: 200 }, () => baris(++n)));
+    pasang(a);
+    expect(await screen.findByText(/Daftar dibatasi/)).toBeTruthy();
+    vi.spyOn(a, "perluKeputusanPpn").mockRejectedValue(new GalatTransport("Failed to fetch"));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Muat ulang" }));
+    expect(await screen.findByText("Tidak ada koneksi")).toBeTruthy();
+    expect(screen.queryByText(/Daftar dibatasi/)).toBeNull();
+    expect(screen.queryAllByTestId(/^keputusan-/)).toHaveLength(0);
   });
 });

@@ -12,7 +12,11 @@ import { jebakTab, useBelakangInert } from "./useJebakFokus.ts";
 
 type M = Record<string, unknown>;
 /** What is kept with the intent: the line of the banner, and the reason as it was sent (a form opened again after an unknown outcome shows it, locked). */
-interface Tampil { label: string; alasan: string }
+export interface TampilPutuskan { label: string; alasan: string; dokumen: DokumenPpn; jenis: JenisKeputusan; keputusan: { id: string; jenis: string } | null }
+type Tampil = TampilPutuskan;
+/** The intent name of one decision on one document (an undo carries the decision it undoes). */
+export const namaNiatPutuskan = (d: Pick<DokumenPpn, "jenisDokumen" | "dokumenId">, jenis: JenisKeputusan, keputusanId?: string | null) =>
+  `putuskan-${d.jenisDokumen}-${d.dokumenId}-${jenis}${jenis === "pembalikan" ? `-${keputusanId ?? ""}` : ""}`;
 
 export function PutuskanPpn({ toko, dokumen, jenis, keputusan = null, onTutup, onSelesai }: {
   toko: string;
@@ -27,7 +31,7 @@ export function PutuskanPpn({ toko, dokumen, jenis, keputusan = null, onTutup, o
   // one intent per document and kind of decision (an undo per decision), kept across leaving the screen: an unknown outcome is not dropped,
   // and the form of that document opened again sends the same request under the same key
   const niat = useNiat(toko, { simpan: "ppn-keputusan" });
-  const NAMA = `putuskan-${dokumen.jenisDokumen}-${dokumen.dokumenId}-${jenis}${jenis === "pembalikan" ? `-${keputusan?.id ?? ""}` : ""}`;
+  const NAMA = namaNiatPutuskan(dokumen, jenis, keputusan?.id);
   const [pulih] = useState<Tampil | null>(() => (niat.tidakPasti(NAMA) ? ((niat.tampilnya(NAMA) as Tampil | undefined) ?? null) : null));
   const [alasan, setAlasan] = useState(pulih?.alasan ?? "");
   const [langkah, setLangkah] = useState<"isi" | "yakin">(pulih ? "yakin" : "isi");
@@ -40,8 +44,18 @@ export function PutuskanPpn({ toko, dokumen, jenis, keputusan = null, onTutup, o
   const kunci = beku || niat.sibuk;
   const teks = TEKS_KEPUTUSAN[jenis];
 
+  /** The intent is finished. An undo that landed proves the document's earlier decision landed too: its leftover intents go as well (they would replay an old answer). */
+  const selesaiNiat = () => {
+    niat.selesai(NAMA);
+    if (jenis !== "pembalikan") return;
+    for (const j of ["dibebankan", "dikreditkan"] as const) {
+      const lain = namaNiatPutuskan(dokumen, j);
+      niat.selesai(lain);
+      niat.buangHasilTertunda(lain);
+    }
+  };
   const urus = (h: HasilTulis<M>) => {
-    if (h.jenis === "ok") { niat.selesai(NAMA); onSelesai(h.jawaban as Jawaban, dokumen, jenis); }
+    if (h.jenis === "ok") { selesaiNiat(); onSelesai(h.jawaban as Jawaban, dokumen, jenis); }
     else if (h.jenis === "tolak") { setTolak(pesanKeputusan(h.jawaban)); setLangkah("isi"); }
     else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
     // "periksa": the form is locked and the banner offers the same request again
@@ -58,7 +72,7 @@ export function PutuskanPpn({ toko, dokumen, jenis, keputusan = null, onTutup, o
     setPesan(null);
     const g = periksaAlasan(alasan);
     if (g) { setGalat(g); setLangkah("isi"); return; }
-    const salinan: Tampil = { label: `${teks.judul}: ${NAMA_DOKUMEN[dokumen.jenisDokumen]} ${dokumen.nomor}`, alasan };
+    const salinan: Tampil = { label: `${teks.judul}: ${NAMA_DOKUMEN[dokumen.jenisDokumen]} ${dokumen.nomor}`, alasan, dokumen, jenis, keputusan };
     urus(await niat.tulis<M>(NAMA, "putuskan_ppn_masukan", muatanKeputusan({ dokumen, jenis, keputusanId: keputusan?.id, alasan }), salinan));
   };
   const ulang = async () => { setPesan(null); setTolak(null); urus(await niat.ulang<M>(NAMA, "putuskan_ppn_masukan")); };
@@ -68,7 +82,7 @@ export function PutuskanPpn({ toko, dokumen, jenis, keputusan = null, onTutup, o
     const j = await periksaNiat(niat, NAMA);
     if (j === null) return;
     if (typeof j === "string") return setPesan(j);
-    niat.selesai(NAMA);
+    selesaiNiat();
     onSelesai(j, dokumen, jenis);
   };
   // an ok answer that arrived while this form was closed (decision 281): shown once as a finished result, then dropped

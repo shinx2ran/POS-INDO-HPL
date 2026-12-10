@@ -95,6 +95,25 @@ export function useAdaNiatTerbuka(): boolean {
 const adaStorage = () => typeof sessionStorage !== "undefined";
 const awalan = (uid: string, toko: string, simpan: string) => `niat:${uid}:${toko}:${simpan}:`;
 
+/**
+ * The intents of a screen that are kept in this tab (frozen ones, and finished results waiting to be shown), by name, with the copy given when they were
+ * made. For a screen that must settle them before anything else (it opens the form each belongs to).
+ */
+export function niatTersimpan(uid: string, toko: string, simpan: string): { nama: string; tampil: unknown }[] {
+  const hasil: { nama: string; tampil: unknown }[] = [];
+  if (!uid || !adaStorage()) return hasil;
+  const a = awalan(uid, toko, simpan);
+  for (let i = 0; i < sessionStorage.length; i++) {
+    const k = sessionStorage.key(i);
+    if (!k || !k.startsWith(a)) continue;
+    try {
+      const x = JSON.parse(sessionStorage.getItem(k) ?? "null") as Simpanan | null;
+      if (x && typeof x.kunci === "string") hasil.push({ nama: k.slice(a.length), tampil: x.tampil });
+    } catch { /* an unreadable entry is ignored */ }
+  }
+  return hasil;
+}
+
 export type HasilTulis<T> =
   | { jenis: "ok"; jawaban: Jawaban<T> }
   /** ok, but this instance's screen was left before it landed: the screen that is open now must not react (no print, no navigation, no state); with `simpan` the finished result waits for the screen to be opened again (`hasilTertunda`) */
