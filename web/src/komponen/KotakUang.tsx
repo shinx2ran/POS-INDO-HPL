@@ -1,8 +1,7 @@
 // The one money text box of the app: shows the digits grouped by dots while the person types (the caret stays on the digit being typed;
 // the rule is in data/uang-ketik.ts) and hands the formatted text up. Used by InputUang (amount as a number) and directly by the fields
 // that keep the typed text themselves (price cells, limits, cost). Text the field's parser refuses is shown as typed. While an IME composes
-// text with letters or signs in it nothing is reformatted and the caret is left alone; digits and dots are formatted at once (some phone
-// keyboards keep a composition open for digits until the field is left). Quantities, percentages, PINs, phone numbers and days do not use this box.
+// text nothing is reformatted and the caret is left alone (the text is formatted when the composition ends). Quantities, percentages, PINs, phone numbers and days do not use this box.
 import { type InputHTMLAttributes, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ketikUang } from "../data/uang-ketik.ts";
 
@@ -51,7 +50,7 @@ export function KotakUang({ value, onTeks, longgar = false, terima, ...sifat }: 
       onCompositionStart={() => { menyusun.current = true; }}
       onCompositionEnd={(e) => { menyusun.current = false; olah(e.currentTarget, null); }}
       onChange={(e) => {
-        if (menyusun.current && !/^[\d.]*$/.test(e.currentTarget.value)) { onTeks(e.currentTarget.value); return; }
+        if (menyusun.current) { onTeks(e.currentTarget.value); return; }
         const jenis = (e.nativeEvent as InputEvent).inputType;
         olah(e.currentTarget, jenis === "deleteContentBackward" ? "mundur" : jenis === "deleteContentForward" ? "maju" : null);
       }}

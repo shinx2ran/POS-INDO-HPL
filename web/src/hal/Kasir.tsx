@@ -8,6 +8,7 @@
 import type { DataSimpanKeranjang, Jawaban } from "@pos/kontrak";
 import { catatPakai, type RiwayatCari } from "@pos/cari";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { useLocation, useNavigate } from "react-router";
 import { type NotaLengkap, PELANGGAN_UMUM_ID, type PelangganToko, type TingkatHarga } from "../data/jenis.ts";
 import {
@@ -157,15 +158,31 @@ const gantiPelanggan = (x: Keranjang, p: PelangganToko | null): Keranjang => ({
 });
 
 /** The quantity cell of a cart line: the dots show while typing; the number is taken when the box is left or Enter is pressed (as before). */
-function QtyBaris({ label, salah, qty, pakai }: { label: string; salah: boolean; qty: string; pakai: (q: string) => void }) {
+function QtyBaris({ label, salah, qty, pakai, sedangDiisi }: { label: string; salah: boolean; qty: string; pakai: (q: string) => void; sedangDiisi: { current: (() => boolean) | null } }) {
   const [teks, setTeks] = useState(qtyTampil(qty));
+  const [cacat, setCacat] = useState(false);
+  /** Takes the typed number now (a keyboard save does not leave the cell first): false when it is not a quantity */
+  const komit = () => {
+    const q = qtyMasukan(teks);
+    if (!q) { setCacat(true); return false; }
+    pakai(q);
+    return true;
+  };
+  const komitRef = useRef(komit);
+  komitRef.current = komit;
+  // this cell's own entry in `sedangDiisi`: taken back when the cell is left OR redrawn (a commit changes its key, and a removed
+  // input gets no blur), so a later F9 never runs a cell that is gone and puts an old number back
+  const milik = useRef<(() => boolean) | null>(null);
+  useEffect(() => () => { if (milik.current && sedangDiisi.current === milik.current) sedangDiisi.current = null; }, [sedangDiisi]);
   return (
-    <KotakQty titikKoma aria-label={label} className={`kontrol-baris h-9 w-16 rounded border px-1 text-right max-[799px]:h-11 ${salah ? "border-red-500" : "border-slate-300"}`}
-      value={teks} onTeks={setTeks}
+    <KotakQty titikKoma aria-label={label} aria-invalid={cacat || undefined} className={`kontrol-baris h-9 w-16 rounded border px-1 text-right max-[799px]:h-11 ${salah || cacat ? "border-red-500" : "border-slate-300"}`}
+      value={teks} onTeks={(t) => { setCacat(false); setTeks(t); }}
+      onFocus={() => { milik.current = () => komitRef.current(); sedangDiisi.current = milik.current; }}
       onBlur={() => {
+        if (sedangDiisi.current === milik.current) sedangDiisi.current = null;
         const q = qtyMasukan(teks);
         if (q) pakai(q);
-        else setTeks(qtyTampil(qty));
+        else { setTeks(qtyTampil(qty)); setCacat(false); }
       }}
       onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
   );
@@ -583,6 +600,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     else setDialog(d);
   };
 
+  const qtySedangDiisi = useRef<(() => boolean) | null>(null);
+  const simpanRef = useRef<() => Promise<void>>(async () => {});
   const simpan = async () => {
     if (!k.baris.length || sibuk) return;
     setTekanSimpan((n) => n + 1);   // display only: the answer to this press is brought into view (effect below)
@@ -979,6 +998,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       ubahK((x) => ({ ...x, baris: x.baris.map((y, j) => (j === i && y.barangId === id.barangId && y.satuanJualId === id.satuanJualId && y.tokoId === id.tokoId ? { ...y, hargaManual: { harga: n } } : y)) }));
   };
 
+  simpanRef.current = simpan;   // the newest save (the one that sees the cart after a quantity cell was just taken)
   // F9 saves, F8 holds, F4 goes to "Uang diterima" (keyboard only, 8.5.5); Escape returns to the search box.
   useEffect(() => {
     if (!aktif) return;   // hidden under another page: no key of the till may act there
@@ -986,7 +1006,17 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       if (dialog || hargaManual || namaTahan) return;
       // Ctrl, Alt or Meta with F4 / F9 keep their system meaning (Alt+F4 closes the window)
       const sistem = e.ctrlKey || e.altKey || e.metaKey;
-      if (e.key === "F9" && !sistem) { e.preventDefault(); void simpan(); }
+      if (e.key === "F9" && !sistem) {
+        e.preventDefault();
+        // the cell the cashier is typing in is taken first (it commits only when left): the save must carry what the screen shows
+        const komit = qtySedangDiisi.current;
+        if (komit) {
+          let sah = true;
+          flushSync(() => { sah = komit(); });
+          if (!sah) { setInfo("Jumlah barang tidak valid."); return; }
+        }
+        void simpanRef.current();
+      }
       else if (e.key === "F4" && !sistem) {
         // F4: the "Uang diterima" box, only where the screen shows it (cash payment) and it can be typed in; brought into view too
         const kotak = document.getElementById("diterima");
@@ -1177,7 +1207,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
                       {b.hargaManual ? <div className="text-xs text-blue-700" data-testid="harga-manual">harga manual</div> : null}
                     </td>
                     <td className="kb-qty">
-                      <QtyBaris label={`Qty baris ${i + 1}`} salah={!!g} qty={b.qty} key={b.qty}
+                      <QtyBaris label={`Qty baris ${i + 1}`} salah={!!g} qty={b.qty} key={b.qty} sedangDiisi={qtySedangDiisi}
                         pakai={(q) => ubahK((x) => ({ ...x, baris: x.baris.map((y, j) => (j === i ? { ...y, qty: q } : y)) }))} />
                     </td>
                     <td className="kb-sat px-1">

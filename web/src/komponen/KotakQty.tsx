@@ -1,9 +1,9 @@
 // The quantity text box: shows thousands dots in the whole part while the person types ("1.250,5"), the decimal comma as typed, and hands
 // the page the CANONICAL text (no dots: "1250,5"), which the field's parser always read. The rule is in data/qty-ketik.ts; this is the twin
-// of KotakUang. `titikKoma`: a typed dot becomes the decimal comma (for fields whose parser reads a dot as a decimal point, so that a dot
-// shown is always a thousands dot of the box's own); `bulat`: no dot and no comma at all. Without them a typed dot is left as typed. (caret kept on the digit being typed, an IME composition of digits is formatted too).
-import { type InputHTMLAttributes, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { hanyaAngka, ketikQty, tampilQty } from "../data/qty-ketik.ts";
+// of KotakUang (an IME composition is left alone until it ends). `titikKoma`: a typed dot becomes the decimal comma (for fields whose parser reads a dot as a decimal point, so that a dot
+// shown is always a thousands dot of the box's own); `bulat`: no dot and no comma at all. Without them a typed dot is left as typed. The caret stays on the digit being typed.
+import { type InputHTMLAttributes, useLayoutEffect, useRef, useState } from "react";
+import { ketikQty, tampilQty } from "../data/qty-ketik.ts";
 
 type Sifat = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "inputMode" | "type">;
 
@@ -11,8 +11,11 @@ export function KotakQty({ value, onTeks, titikKoma = false, bulat = false, ...s
   const kotak = useRef<HTMLInputElement>(null);
   const caret = useRef<number | null>(null);
   const menyusun = useRef(false);
-  const asing = useRef(false);
+  /** the page's text when a composition began: what the composed text is compared with when it ends */
+  const awalSusun = useRef("");
   const [, tik] = useState(0);
+  /** the text as typed while a composition is open (shown as it is, so nothing is rewritten under the IME) */
+  const [susun, setSusun] = useState<string | null>(null);
   const tampil = tampilQty(value);
 
   useLayoutEffect(() => {
@@ -21,12 +24,9 @@ export function KotakQty({ value, onTeks, titikKoma = false, bulat = false, ...s
     const el = kotak.current;
     if (c !== null && el && document.activeElement === el) el.setSelectionRange(c, c);
   });
-  // a text set from outside (a reset, another row) is not the person's typing
-  useEffect(() => { if (!value.includes(".")) asing.current = false; }, [value]);
 
-  const olah = (el: HTMLInputElement, arah: "mundur" | "maju" | null) => {
-    const h = ketikQty(el.value, el.selectionStart ?? el.value.length, tampil, arah, asing.current, { titikKoma, bulat });
-    asing.current = h.asing;
+  const olah = (el: HTMLInputElement, arah: "mundur" | "maju" | null, dari: string) => {
+    const h = ketikQty(el.value, el.selectionStart ?? el.value.length, dari, arah, { titikKoma, bulat });
     caret.current = h.caret;
     onTeks(h.kanonik);
     tik((x) => x + 1);   // a render even when the text did not change, so the caret is put back
@@ -37,14 +37,14 @@ export function KotakQty({ value, onTeks, titikKoma = false, bulat = false, ...s
       {...sifat}
       ref={kotak}
       inputMode="decimal"
-      value={tampil}
-      onCompositionStart={() => { menyusun.current = true; }}
-      onCompositionEnd={(e) => { menyusun.current = false; olah(e.currentTarget, null); }}
+      value={susun ?? tampil}
+      onCompositionStart={() => { menyusun.current = true; awalSusun.current = value; }}
+      onCompositionEnd={(e) => { menyusun.current = false; setSusun(null); olah(e.currentTarget, null, awalSusun.current); }}
       onChange={(e) => {
-        // an IME that keeps a composition open for digits until the field is left: digits never need it, so they are formatted at once
-        if (menyusun.current && !hanyaAngka(e.currentTarget.value)) { onTeks(e.currentTarget.value); return; }
+        // while an IME composes nothing is rewritten under it (it may keep its own string and double digits); the text is formatted when it ends
+        if (menyusun.current) { setSusun(e.currentTarget.value); onTeks(e.currentTarget.value); return; }
         const jenis = (e.nativeEvent as InputEvent).inputType;
-        olah(e.currentTarget, jenis === "deleteContentBackward" ? "mundur" : jenis === "deleteContentForward" ? "maju" : null);
+        olah(e.currentTarget, jenis === "deleteContentBackward" ? "mundur" : jenis === "deleteContentForward" ? "maju" : null, value);
       }}
     />
   );

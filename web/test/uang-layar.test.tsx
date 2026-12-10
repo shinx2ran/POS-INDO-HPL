@@ -141,20 +141,13 @@ describe("InputUang: typing", () => {
     expect(kotak().value).toBe("12a");
   });
 
-  it("while an IME composes text with letters or signs nothing is reformatted; digits are formatted at once, composition open or not (some keyboards never close it)", () => {
+  it("while an IME composes nothing is reformatted and the caret is left alone; the composed text is formatted at its end", () => {
     render(<Kotak />);
     const k = kotak();
     k.focus();
     fireEvent.compositionStart(k);
-    // digits typed into a composition that stays open: grouped after every input, no compositionend
-    for (const [teks, tampil] of [["1", "1"], ["12", "12"], ["123", "123"], ["1234", "1.234"], ["1.2345", "12.345"], ["12.3456", "123.456"], ["1234567", "1.234.567"]] as const) {
-      fireEvent.change(k, { target: { value: teks } });
-      expect(k.value).toBe(tampil);
-    }
-    expect(terakhir).toBe(1_234_567);
-    // letters inside the composition: hands off until it ends
-    fireEvent.change(k, { target: { value: "Rp 12345" } });
-    expect(k.value).toBe("Rp 12345");
+    fireEvent.change(k, { target: { value: "12345" } });
+    expect(k.value).toBe("12345");
     fireEvent.compositionEnd(k);
     expect(k.value).toBe("12.345");
     expect(terakhir).toBe(12_345);
@@ -239,6 +232,81 @@ describe("Kasir: the quantity cell shows dots while typed", () => {
     expect(q.value).toBe("12,5");
     await u.keyboard("{Enter}");
     await waitFor(() => expect(screen.getByTestId("total").textContent).toContain("Rp 2.312.500"));
+  });
+});
+
+describe("Kasir: F9 saves what the screen shows", () => {
+  async function siapKasir() {
+    const u = userEvent.setup();
+    const a = await palsuMasuk("kasir@contoh.test");
+    await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 100_000 });
+    pasang(a, "/kasir");
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    await u.type(await screen.findByRole("textbox", { name: "Cari barang" }), "hpl putih");
+    await screen.findAllByRole("option", { name: /hpl putih/i });
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+    return { a, u };
+  }
+
+  it("a quantity typed in the cell and F9 pressed without leaving it: the payload carries the typed quantity and its total", async () => {
+    const { a, u } = await siapKasir();
+    const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
+    await u.clear(q);
+    await u.type(q, "3");
+    expect(document.activeElement).toBe(q);
+    await u.keyboard("{F9}");
+    await screen.findByTestId("nomor-nota");
+    const jual = a.log.filter((x) => x.aksi === "simpan_nota");
+    expect(jual).toHaveLength(1);
+    expect((jual[0]!.muatan.baris as { qty: string }[])[0]!.qty).toBe("3");
+    expect((jual[0]!.muatan.pembayaran as { jumlah: number }[])[0]!.jumlah).toBe(555_000);   // 3 x 185.000
+  });
+
+  it("a quantity that is not a number: F9 sends nothing, the focus stays in the cell and it says so", async () => {
+    const { a, u } = await siapKasir();
+    const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
+    await u.clear(q);
+    await u.type(q, "abc");
+    await u.keyboard("{F9}");
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
+    expect(document.activeElement).toBe(q);
+    expect(q.value).toBe("abc");
+    expect(await screen.findByText("Jumlah barang tidak valid.")).toBeTruthy();
+    expect(q.getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("a cell that was redrawn by its own commit is forgotten: a later F9 never puts its old number back over a newer quantity", async () => {
+    const { a, u } = await siapKasir();
+    await u.type(screen.getByLabelText("Uang diterima"), "100");   // too little for 3 x 185.000: the save below is refused and the cart stays
+    const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
+    await u.clear(q);
+    await u.type(q, "3");
+    await u.keyboard("{F9}");   // takes the cell's 3 (the cell is redrawn: its key is the quantity), then the save is refused
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
+    await waitFor(() => expect((screen.getByLabelText("Qty baris 1") as HTMLInputElement).value).toBe("3"));
+    // the quantity changes by another route, without focusing the cell: the same item added again makes the line 4
+    await u.type(screen.getByRole("textbox", { name: "Cari barang" }), "hpl putih");
+    await screen.findAllByRole("option", { name: /hpl putih/i });
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect((screen.getByLabelText("Qty baris 1") as HTMLInputElement).value).toBe("4"));
+    const diterima = screen.getByLabelText("Uang diterima") as HTMLInputElement;
+    await u.clear(diterima);
+    await u.type(diterima, "800000");
+    await u.keyboard("{F9}");
+    await screen.findByTestId("nomor-nota");
+    const jual = a.log.filter((x) => x.aksi === "simpan_nota");
+    expect(jual).toHaveLength(1);
+    expect((jual[0]!.muatan.baris as { qty: string }[])[0]!.qty).toBe("4");
+  });
+
+  it("the paid amount is taken on every change: typed and F9 at once, the payload has it", async () => {
+    const { a, u } = await siapKasir();
+    await u.type(screen.getByLabelText("Uang diterima"), "200000");
+    await u.keyboard("{F9}");
+    await screen.findByTestId("nomor-nota");
+    const jual = a.log.filter((x) => x.aksi === "simpan_nota");
+    expect((jual[0]!.muatan.pembayaran as Record<string, unknown>[])[0]).toMatchObject({ jumlah: 185_000, uang_diterima: 200_000 });
   });
 });
 

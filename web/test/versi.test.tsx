@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
-import { aturPembaru, jagaPembaruan, setelUlangVersi, tandaiVersiBaru, teksVersi } from "../src/data/versi.ts";
+import { aturMuatUlang, aturPembaru, jagaPembaruan, muatUlangSekarang, setelUlangVersi, tandaiVersiBaru, teksVersi, versiMengambilAlih } from "../src/data/versi.ts";
 import { BannerVersi } from "../src/komponen/BannerVersi.tsx";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { palsuMasuk } from "./bantu.ts";
@@ -42,6 +42,50 @@ describe("BannerVersi", () => {
     expect(screen.getByText("Selesaikan pengiriman yang belum pasti dulu.")).toBeTruthy();
     await u.click(t);
     expect(pembaru).not.toHaveBeenCalled();
+  });
+});
+
+describe("BannerVersi: the cart and the other tabs", () => {
+  it("while the cart holds lines the button is off (a reload empties the cart) and says what to do", () => {
+    aturPembaru(vi.fn(async () => {}));
+    render(<BannerVersi barisKeranjang={2} />);
+    act(() => tandaiVersiBaru());
+    expect((screen.getByRole("button", { name: "Muat ulang sekarang" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Selesaikan atau tahan nota ini dulu.")).toBeTruthy();
+  });
+
+  it("a tab reloads only when ITS button was pressed; another tab shows a notice and reloads on its own button", async () => {
+    const u = userEvent.setup();
+    const muat = vi.fn();
+    aturMuatUlang(muat);
+    aturPembaru(vi.fn(async () => {}));
+    render(<BannerVersi />);
+    // this tab saw the waiting version, but another tab took it into use: no reload by itself
+    act(() => tandaiVersiBaru());
+    act(() => versiMengambilAlih());
+    expect(muat).not.toHaveBeenCalled();
+    expect(screen.getByText("Versi baru sudah dipasang di tab lain. Muat ulang tab ini bila sudah selesai.")).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: "Muat ulang sekarang" }));
+    expect(muat).toHaveBeenCalledTimes(1);
+  });
+
+  it("the tab whose button was pressed reloads when the new version takes over", () => {
+    const muat = vi.fn();
+    aturMuatUlang(muat);
+    aturPembaru(vi.fn(async () => {}));
+    act(() => tandaiVersiBaru());
+    muatUlangSekarang();
+    expect(muat).not.toHaveBeenCalled();
+    versiMengambilAlih();
+    expect(muat).toHaveBeenCalledTimes(1);
+  });
+
+  it("the notice from another tab is still off while a send is in doubt", () => {
+    tahan.nilai = true;
+    render(<BannerVersi />);
+    act(() => tandaiVersiBaru());
+    act(() => versiMengambilAlih());
+    expect((screen.getByRole("button", { name: "Muat ulang sekarang" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

@@ -394,7 +394,7 @@ export function Kerangka() {
       </aside>
       <div className="app-latar jangan-cetak" aria-hidden="true" onClick={() => setBukaHp(false)} />
       <div className="app-kolom">
-        <BannerVersi />
+        <BannerVersi barisKeranjang={jumlahBaris} />
         <div className="app-strip jangan-cetak" inert={cepat}>
           {sempit ? tombol("app-sisi-ubah") : null}
           <span className="app-strip-toko">{namaToko}</span>

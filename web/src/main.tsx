@@ -8,7 +8,7 @@ import { Akar } from "./App.tsx";
 import type { Adapter } from "./data/adapter.ts";
 import { AdapterFirebase, konfigDariEnv } from "./data/firebase.ts";
 import { AdapterPalsu } from "./data/palsu.ts";
-import { aturPembaru, jagaPembaruan, tandaiVersiBaru } from "./data/versi.ts";
+import { aturPembaru, jagaPembaruan, tandaiVersiBaru, versiMengambilAlih } from "./data/versi.ts";
 // [rev 3.13] The brand font of the printed nota (OFL), bundled with the app and precached by the service worker
 import "@fontsource/racing-sans-one/latin-400.css";
 import "./gaya/app.css";
@@ -22,6 +22,7 @@ if (env.VITE_ADAPTER === "palsu") (window as unknown as { __palsu?: Adapter })._
 const updateSW = registerSW({
   immediate: true,
   onNeedRefresh() { tandaiVersiBaru(); },
+  onNeedReload() { versiMengambilAlih(); },
   onRegisteredSW(swUrl, r) { jagaPembaruan(swUrl, r); },
 });
 aturPembaru(updateSW);

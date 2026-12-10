@@ -132,19 +132,19 @@ describe("KotakQty: what the parsers get is what they always got", () => {
   });
 });
 
-describe("KotakQty: an IME composition that stays open", () => {
-  it("digits are grouped after every input, without compositionend", () => {
+describe("KotakQty: an IME composition", () => {
+  it("nothing is rewritten while it is open; the text is grouped when it ends", () => {
     render(<Kotak />);
     const k = kotak();
     k.focus();
     fireEvent.compositionStart(k);
-    for (const [teks, tampil] of [["1", "1"], ["12", "12"], ["123", "123"], ["1234", "1.234"], ["1.2345", "12.345"], ["12.3456", "123.456"], ["1234567", "1.234.567"], ["1.234.567,", "1.234.567,"], ["1.234.567,5", "1.234.567,5"]] as const) {
+    for (const teks of ["1", "12", "1234", "12345"]) {
       fireEvent.change(k, { target: { value: teks } });
-      expect(k.value).toBe(tampil);
+      expect(k.value).toBe(teks);
     }
-    expect(tersimpan).toBe("1234567,5");
-    fireEvent.change(k, { target: { value: "12 ab" } });   // other characters: hands off
-    expect(k.value).toBe("12 ab");
+    fireEvent.compositionEnd(k);
+    expect(k.value).toBe("12.345");
+    expect(tersimpan).toBe("12345");
   });
 });
 
@@ -158,8 +158,8 @@ describe("ketikQty (the rule)", () => {
     expect(tampilQty("")).toBe("");
   });
   it("a dot typed into tidy text turns the whole text into as-typed", () => {
-    const h = ketikQty("1.250.", 6, "1.250", null, false);
-    expect(h).toMatchObject({ tampil: "1.250.", kanonik: "1.250.", asing: true });
+    const h = ketikQty("1.250.", 6, "1250", null);
+    expect(h).toMatchObject({ tampil: "1250.", kanonik: "1250." });
   });
 });
 
@@ -204,8 +204,9 @@ describe("KotakQty titikKoma: what is shown is what is read", () => {
     expect(qtyMasukan(simpanKoma)).toBe("1250.5");
     await u.clear(kotakKoma());
     await u.paste("1.2.3");
-    expect(simpanKoma).toBe("1,23");   // (the old parser refused "1.2.3"; now it reads 1,23 and the box says so)
-    expect(kotakKoma().value).toBe("1,23");
+    expect(simpanKoma).toBe("1.2.3");   // left as typed: the parser refuses it, as before (never read as 1,23)
+    expect(kotakKoma().value).toBe("1.2.3");
+    expect(qtyMasukan(simpanKoma)).toBeNull();
   });
 
   it("whole-number box: neither a dot nor a comma is accepted", async () => {
@@ -214,5 +215,77 @@ describe("KotakQty titikKoma: what is shown is what is read", () => {
     for (const ch of "1.2,50") await u.type(kotakKoma(), ch);
     expect(kotakKoma().value).toBe("1.250");
     expect(simpanKoma).toBe("1250");
+  });
+});
+
+describe("KotakQty: a dot of the person's is read from the text, not remembered", () => {
+  it("a box drawn again from a stored text with a dot keeps judging that dot as the person's: 1.250 then 0 is 1.2500, never 12.500", async () => {
+    const u = userEvent.setup();
+    render(<Kotak awal="1.250" />);
+    expect(kotak().value).toBe("1.250");
+    await u.type(kotak(), "0");
+    expect(kotak().value).toBe("1.2500");
+    expect(tersimpan).toBe("1.2500");
+    expect(bacaQty(tersimpan, true)).toMatchObject({ jenis: "salah", kode: "TITIK_RIBUAN" });
+  });
+
+  it("the box's own dots and a typed dot never share a text: 1234 . Backspace x3 hands up 1234. then 1234, 123, 12", async () => {
+    const u = userEvent.setup();
+    render(<Kotak />);
+    await u.type(kotak(), "1234");
+    expect(kotak().value).toBe("1.234");
+    const teks: string[] = [];
+    await u.type(kotak(), ".");
+    teks.push(tersimpan);
+    for (let i = 0; i < 3; i++) { await u.keyboard("{Backspace}"); teks.push(tersimpan); }
+    expect(teks).toEqual(["1234.", "1234", "123", "12"]);
+  });
+});
+
+// ---- the property: random key sequences against a model of the box ----
+type Mode = { nama: string; opsi: { titikKoma?: boolean; bulat?: boolean } };
+function acak(benih: number) { let x = benih >>> 0; return () => { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; return x / 2 ** 32; }; }
+
+describe("ketikQty: random key sequences (fixed seed)", () => {
+  const MODE: Mode[] = [{ nama: "Hitung (dot stays as typed)", opsi: {} }, { nama: "titikKoma", opsi: { titikKoma: true } }, { nama: "bulat", opsi: { bulat: true } }];
+  it.each(MODE)("$nama: what the page gets is what is shown without the box's own dots, and no box dot is ever handed up", ({ opsi }) => {
+    const r = acak(20261210);
+    for (let urutan = 0; urutan < 500; urutan++) {
+      let value = "";              // the page's text
+      let caret = 0; let sel = 0;  // the caret and the other end of the selection
+      let diketikTitik = 0;
+      for (let langkah = 0; langkah < 14; langkah++) {
+        const tampil = tampilQty(value);
+        const a = Math.min(caret, sel); const b = Math.max(caret, sel);
+        const pilih = r();
+        let raw: string; let hapus: "mundur" | "maju" | null = null; let kiri: number;
+        const masuk = (t: string) => { raw = tampil.slice(0, a) + t + tampil.slice(b); kiri = a + t.length; };
+        if (pilih < 0.45) { masuk(String(Math.floor(r() * 10))); }
+        else if (pilih < 0.55) { masuk("."); diketikTitik++; }
+        else if (pilih < 0.62) { masuk(","); }
+        else if (pilih < 0.72) { // Backspace
+          if (a !== b) masuk(""); else if (a > 0) { raw = tampil.slice(0, a - 1) + tampil.slice(a); kiri = a - 1; hapus = "mundur"; } else continue;
+        } else if (pilih < 0.8) { // Delete
+          if (a !== b) masuk(""); else if (a < tampil.length) { raw = tampil.slice(0, a) + tampil.slice(a + 1); kiri = a; hapus = "maju"; } else continue;
+        } else if (pilih < 0.88) { const n = 1 + Math.floor(r() * 5); masuk(String(Math.floor(r() * 10 ** n)).padStart(n, "1")); }   // a paste of digits
+        else if (pilih < 0.94) { caret = sel = Math.floor(r() * (tampil.length + 1)); continue; }   // the caret moves
+        else { caret = 0; sel = tampil.length; continue; }   // select all
+        const h = ketikQty(raw!, kiri!, value, hapus, opsi);
+        value = h.kanonik; caret = sel = h.caret;
+        const ditampil = tampilQty(value);
+        expect(h.tampil).toBe(ditampil);
+        if (value.includes(".")) {
+          expect(ditampil, `${urutan}: a text with a person's dot is shown as it is`).toBe(value);
+          expect(opsi.titikKoma || opsi.bulat, "no dot is kept in a field that turns or drops it").toBeFalsy();
+          expect(diketikTitik, "a dot only where one was typed").toBeGreaterThan(0);
+        } else {
+          // only the box's own dots differ: taking them out of what is shown gives what the page holds
+          expect(ditampil.replace(/\./g, ""), `${urutan}`).toBe(value);
+        }
+        if (opsi.bulat) expect(value).toMatch(/^\d*$/);
+        expect(caret).toBeGreaterThanOrEqual(0);
+        expect(caret).toBeLessThanOrEqual(ditampil.length);
+      }
+    }
   });
 });
