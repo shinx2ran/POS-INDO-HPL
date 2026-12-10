@@ -1792,6 +1792,36 @@ export class AdapterPalsu implements Adapter {
     return this.hitung.bacaBaris(kode, perangkat, baris);
   }
 
+  /** [rev 3.23] (decision 294) pinPos `atur` + simpan_pin (2.3.5 "Setting a PIN"): own PIN for kasir, kasir_senior and
+   *  pemilik; another member's only by a pemilik of the envelope store, for an active member of that store, and
+   *  only when the caller is pemilik of every store where the target is a member. Same key = the first answer. */
+  private readonly pinKunci = new Map<string, Jawaban>();
+  async aturPin(x: { toko: string; kunci: string; pin: string; pengguna_uid?: string }): Promise<Jawaban> {
+    this.jaringan();
+    const saya = this.saya();
+    const amplop = (ok: boolean, kode: string, rincian: M | null = null, ulangan = false): Jawaban => ({
+      ok, kode, pesan: PESAN_KODE[kode] ?? kode, aksi: "simpan_pin", kunci: x.kunci, ulangan, ref_galat: null, data: (ok ? { pin: { pengguna_uid: x.pengguna_uid ?? saya.uid } } : null) as never, rincian, peringatan: [],
+    });
+    if (!/^[0-9]{6}$/.test(x.pin)) throw new GalatTransport("MUATAN_TIDAK_VALID", "invalid-argument", null);
+    const lama = this.pinKunci.get(x.kunci);
+    if (lama) return { ...lama, ulangan: true };
+    const peran = saya.peran[x.toko];
+    if (!peran) return amplop(false, "BUKAN_ANGGOTA");
+    if (peran === "konsultan") return amplop(false, "PERAN_TIDAK_BOLEH");
+    let tujuan = saya;
+    if (x.pengguna_uid !== undefined && x.pengguna_uid !== saya.uid) {
+      if (peran !== "pemilik") return amplop(false, "UBAH_KHUSUS_PEMILIK", { kolom: "pengguna_uid" });
+      const t = this.pengguna.find((u) => u.uid === x.pengguna_uid);
+      if (!t || !t.peran[x.toko] || Object.keys(t.peran).some((id) => saya.peran[id] !== "pemilik")) {
+        return amplop(false, "BUKAN_ANGGOTA", { pengguna_uid: x.pengguna_uid });
+      }
+      tujuan = t;
+    }
+    tujuan.pin = x.pin;
+    const j = amplop(true, "OK");
+    this.pinKunci.set(x.kunci, j);
+    return j;
+  }
   async putuskanPersetujuan(x: MasukanPutusan) {
     this.jaringan();
     const asker = this.saya();

@@ -598,6 +598,16 @@ export class AdapterFirebase implements Adapter {
       throw keGalatTransport(e);
     }
   }
+  /** [rev 3.23] (decision 294) Setting a PIN: pinPos method `atur`, which hashes the PIN and files simpan_pin. */
+  async aturPin(m: { toko: string; kunci: string; pin: string; pengguna_uid?: string }): Promise<Jawaban> {
+    try {
+      const r = await httpsCallable<R, Jawaban>(this.fungsi, "pinPos")({ metode: "atur", ...m });
+      if (!r.data) throw new GalatTransport("jawaban kosong", "other", null);
+      return r.data;
+    } catch (e) {
+      throw keGalatTransport(e);
+    }
+  }
   /** The signed-in link maker (7.6): the function makes the code, so the code travels only in its reply. */
   async buatTautanHitung(m: MasukanBuatTautan): Promise<HasilBuatTautan> {
     try {

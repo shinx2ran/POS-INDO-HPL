@@ -107,6 +107,10 @@ export const IkonDaftarWaktu: Ikon = () => (
 export const IkonGalat: Ikon = () => (
   <Svg><path d="M12 3.5l9.5 16.5h-19z" /><path d="M12 10v4.5M12 17.3h.01" /></Svg>
 );
+/** PIN: a padlock. */
+export const IkonGembok: Ikon = () => (
+  <Svg><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5M12 14.5v2" /></Svg>
+);
 /** Keluar: a door with an arrow. */
 export const IkonKeluar: Ikon = () => (
   <Svg><path d="M10 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H10" /><path d="M14 8l4 4-4 4M18 12H9" /></Svg>

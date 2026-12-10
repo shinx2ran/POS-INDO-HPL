@@ -111,13 +111,13 @@ function FormPin({ tokoId, judul, tujuan }: { tokoId: string; judul: string; tuj
       {tujuan ? (
         <label className="flex flex-col gap-1 text-sm" htmlFor={`pin-uid-${id}`}>
           <span>Untuk siapa</span>
-          <select id={`pin-uid-${id}`} className="rounded border border-slate-300 px-2 py-1" value={uid} onChange={(e) => setUid(e.target.value)} disabled={sibuk}>
+          <select id={`pin-uid-${id}`} className="rounded border border-slate-300 px-2 py-1" value={uid} onChange={(e) => setUid(e.target.value)} disabled={sibuk} aria-describedby={`pin-uid-bantu-${id}`}>
             <option value="">Pilih orang…</option>
             {tujuan.map((p) => <option key={p.uid} value={p.uid}>{p.nama} ({NAMA_PERAN[p.peran] ?? p.peran})</option>)}
           </select>
-          <span className="text-xs text-slate-500">Pakai ini bila orangnya lupa PIN. PIN lamanya langsung tidak berlaku.</span>
         </label>
       ) : null}
+      {tujuan ? <span id={`pin-uid-bantu-${id}`} className="-mt-2 text-xs text-slate-500">Pakai ini bila orangnya lupa PIN. PIN lamanya langsung tidak berlaku.</span> : null}
       <label className="flex flex-col gap-1 text-sm" htmlFor={`pin-baru-${id}`}>
         <span>PIN baru (6 angka)</span>
         <input id={`pin-baru-${id}`} type="password" inputMode="numeric" autoComplete="new-password" className="w-40 rounded border border-slate-300 px-2 py-1 tracking-widest"
@@ -132,9 +132,9 @@ function FormPin({ tokoId, judul, tujuan }: { tokoId: string; judul: string; tuj
       <label className="flex flex-col gap-1 text-sm" htmlFor={`pin-sandi-${id}`}>
         <span>Sandi akun Anda</span>
         <input id={`pin-sandi-${id}`} type="password" autoComplete="current-password" className="rounded border border-slate-300 px-2 py-1"
-          value={sandi} onChange={(e) => setSandi(e.target.value)} disabled={sibuk} />
-        <span className="text-xs text-slate-500">Sandi yang Anda pakai untuk masuk, supaya orang lain tidak bisa mengganti PIN dari layar yang terbuka.</span>
+          value={sandi} onChange={(e) => setSandi(e.target.value)} disabled={sibuk} aria-describedby={`pin-sandi-bantu-${id}`} />
       </label>
+      <span id={`pin-sandi-bantu-${id}`} className="-mt-2 text-xs text-slate-500">Sandi yang Anda pakai untuk masuk, supaya orang lain tidak bisa mengganti PIN dari layar yang terbuka.</span>
       <div>
         <Tombol type="submit" disabled={!siap || sibuk}>{sibuk ? "Menyimpan…" : "Simpan PIN"}</Tombol>
       </div>

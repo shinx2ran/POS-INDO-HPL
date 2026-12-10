@@ -12,7 +12,7 @@ import { KunciLayar } from "./KunciLayar.tsx";
 import { useGerak } from "./useGerak.ts";
 import { BannerKoneksi, PesanInfo, Tombol } from "./umum.tsx";
 import {
-  type Ikon, IkonCetak, IkonDaftarWaktu, IkonDitahan, IkonGalat, IkonGedung, IkonGigi, IkonKas, IkonKasir, IkonKeluar, IkonKeranjang, IkonKeuangan,
+  type Ikon, IkonCetak, IkonDaftarWaktu, IkonDitahan, IkonGalat, IkonGedung, IkonGembok, IkonGigi, IkonKas, IkonKasir, IkonKeluar, IkonKeranjang, IkonKeuangan,
   IkonHitungStok, IkonKotak, IkonLabel, IkonLaporan, IkonNota, IkonOpname, IkonPanah, IkonPelanggan, IkonPenjualan, IkonPenyesuaian, IkonPersetujuan, IkonRiwayat, IkonTempo, IkonTruk, IkonUtang,
 } from "./ikon.tsx";
 
@@ -92,6 +92,7 @@ const MENU: Entri[] = [
     { ke: "/pengaturan-toko", teks: "Pengaturan toko", Ikon: IkonGedung, peran: ["pemilik"] },
     { ke: "/pengaturan-pajak", teks: "Pengaturan pajak", Ikon: IkonKeuangan, peran: ["pemilik"] },
     { ke: "/pengaturan-nota", teks: "Pengaturan nota", Ikon: IkonNota, peran: ["pemilik"] },
+    { ke: "/pin", teks: "PIN", Ikon: IkonGembok, peran: ["kasir", "kasir_senior", "pemilik"] },
     { ke: "/riwayat-perubahan", teks: "Riwayat perubahan", Ikon: IkonDaftarWaktu, peran: ["pemilik"] },
     { ke: "/galat", teks: "Galat", Ikon: IkonGalat, peran: ["pemilik"] },
   ] },

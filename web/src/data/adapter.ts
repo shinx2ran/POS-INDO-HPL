@@ -205,6 +205,11 @@ export interface Adapter {
   aksiSekali(aksi: string, toko: string, kunci: string, muatan: Record<string, unknown>): Promise<Jawaban>;
   /** The PIN function (pinPos): decides an approval request after checking the approver (7.4). */
   putuskanPersetujuan(m: MasukanPutusan): Promise<Jawaban<{ putusan?: { id: string; sendiri: boolean }; terkunci?: boolean; cocok?: boolean }>>;
+  /** [rev 3.23] (decision 294) The PIN function's method `atur` (2.3.5 "Setting a PIN"): the caller's own PIN, or with
+   *  pengguna_uid another member's (the database decides who may). One transport call, no retry: the screen
+   *  resends under the same key. Throws GalatTransport when the outcome is unknown (kode "resource-exhausted" =
+   *  the function's throttle). The PIN is never kept or logged by an adapter. */
+  aturPin(m: { toko: string; kunci: string; pin: string; pengguna_uid?: string }): Promise<Jawaban>;
   /** The signed-in function buatTautanHitung (7.6): makes the code, files buat_tautan_hitung with only its hash and
    *  returns the link once. One transport call, no retry (kirimBuatTautan resends the same key). */
   buatTautanHitung(m: MasukanBuatTautan): Promise<HasilBuatTautan>;
