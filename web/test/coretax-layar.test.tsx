@@ -381,6 +381,40 @@ describe("the Coretax form is modal, belongs to one nota and keeps its request a
   }, 40_000);
 });
 
+describe("a frozen Catat Coretax form can be left", () => {
+  it("the button 'Tinggalkan halaman ini' leaves the page; the form of that nota is the frozen one when it is opened again, with the same key", async () => {
+    const u = userEvent.setup();
+    const a = await palsuMasuk("pemilik@contoh.test");
+    const { faktur } = await jual(a);
+    const asli = a.aksiSekali.bind(a);
+    const k = { putus: true };
+    const kunciDilihat: string[] = [];
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === "catat_coretax") { kunciDilihat.push(kunci); if (k.putus) throw new GalatTransport("Failed to fetch"); }
+      return asli(ak, toko, kunci, muatan);
+    });
+    pasang(a, "/riwayat");
+    let d = await bukaDetail(u, faktur.nomor);
+    await u.click(await within(d).findByRole("button", { name: "Catat Coretax" }));
+    let f = await screen.findByRole("dialog", { name: "Catat Coretax" });
+    await u.type(kotak("Nomor Coretax"), "0400000000001");
+    await u.type(kotak("Status Coretax"), "Approved");
+    await u.click(within(f).getByRole("button", { name: "Simpan catatan" }));
+    expect(await within(f).findByText(/Pengiriman belum pasti/, {}, { timeout: 10_000 })).toBeTruthy();
+    await u.click(within(f).getByRole("button", { name: "Tinggalkan halaman ini" }));
+    await waitFor(() => expect(screen.getByTestId("lokasi").textContent).toBe("/kasir"));
+    await u.click(screen.getByRole("link", { name: "Riwayat" }));
+    d = await bukaDetail(u, faktur.nomor);
+    await u.click(await within(d).findByRole("button", { name: "Catat Coretax" }));
+    f = await screen.findByRole("dialog", { name: "Catat Coretax" });
+    expect(await within(f).findByText(/Pengiriman belum pasti/)).toBeTruthy();
+    k.putus = false;
+    await u.click(within(f).getByRole("button", { name: "Kirim ulang" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Catat Coretax" })).toBeNull());
+    expect(new Set(kunciDilihat).size).toBe(1);
+  }, 40_000);
+});
+
 describe("Riwayat?nota=: the link from a task opens that nota", () => {
   it("opens the detail of the nota with that number, whatever its date, and takes the parameter out of the address", async () => {
     const a = await palsuMasuk("pemilik@contoh.test");

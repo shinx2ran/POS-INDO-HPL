@@ -46,10 +46,12 @@ export async function hargaManual(u: { click: (e: Element) => Promise<void>; cle
 }
 
 /** Kasir: presses Tahan and gives the cart's name in the small dialog (Enter holds it). */
-export async function tahanDengan(u: { click: (e: Element) => Promise<void>; clear: (e: Element) => Promise<void>; type: (e: Element, t: string) => Promise<void> }, nama: string): Promise<void> {
+export async function tahanDengan(u: { click: (e: Element) => Promise<void>; clear: (e: Element) => Promise<void>; paste: (t: string) => Promise<void>; keyboard: (t: string) => Promise<void> }, nama: string): Promise<void> {
   const { screen } = await import("@testing-library/react");
   await u.click(screen.getByRole("button", { name: "Tahan" }));
   const kotak = (await screen.findByRole("dialog", { name: "Nama nota ditahan" })).querySelector("input")!;
   await u.clear(kotak);
-  await u.type(kotak, `${nama}{Enter}`);
+  await u.click(kotak);
+  await u.paste(nama);   // one change: typing every letter in a flash would look like a barcode scanner
+  await u.keyboard("{Enter}");
 }

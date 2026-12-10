@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
 import type { BarisKeputusanPpn, BarisPerluKeputusan } from "../src/data/jenis-laporan.ts";
+import { KUNCI_LAYAR, simpanTerkunci } from "../src/data/kunciLayar.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
@@ -529,7 +530,7 @@ describe("review fixes: a frozen decision is settled first, the active decision 
     }
     vi.mocked(a.aksiSekali).mockRestore();
     const u = userEvent.setup();
-    render(<PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><Pembalik /></PenyediaApp>);
+    render(<MemoryRouter><PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><Pembalik /></PenyediaApp></MemoryRouter>);
     const f = await screen.findByRole("dialog", { name: "Batalkan keputusan PPN masukan" });
     await u.type(kotakAlasan(), "keliru");
     await u.click(within(f).getByRole("button", { name: "Lanjut" }));
@@ -603,4 +604,135 @@ describe("the reload after an answer", () => {
     expect(screen.queryByText(/Keputusan dicatat/)).toBeNull();
     expect(kirimanKe(a)).toHaveLength(1);
   });
+});
+
+describe("review round: keys, the lock, and leaving a frozen form", () => {
+  it("F7 does not open the quick Kasir while a form is open", async () => {
+    const u = userEvent.setup();
+    const a = await palsuMasuk("pemilik@contoh.test");
+    await beli(a, "INV-S-1");
+    pasang(a);
+    await u.click(await screen.findByRole("button", { name: "Bebankan ke biaya INV-S-1" }));
+    await screen.findByRole("dialog", { name: "Bebankan PPN masukan ke biaya" });
+    await u.keyboard("{F7}");
+    expect(screen.queryByRole("dialog", { name: "Kasir cepat" })).toBeNull();
+    expect(document.querySelector("[data-kasir-cepat]")).toBeNull();
+  });
+});
+
+describe("review round: the screen lock, a held answer, leaving a frozen form", () => {
+  afterEach(() => simpanTerkunci(null));
+  const UID = "uid-pemilik-1";
+  const siarkan = (nilai: string | null) => window.dispatchEvent(new StorageEvent("storage", { key: KUNCI_LAYAR, newValue: nilai }));
+  const riwayatDb = (a: AdapterPalsu) => a.laporanKeputusanPpn(CV, { dari: "2026-01-01", sampai: "2026-12-31" }, 50, 0);
+
+  it("a form that mounts while the lock shows leaves the lock, its password box and the side menu usable; the page content behind the form is inert", async () => {
+    simpanTerkunci(UID);
+    const a = await palsuMasuk("pemilik@contoh.test");
+    await beli(a, "INV-T-1");
+    pasang(a);
+    const kunci = await screen.findByRole("dialog", { name: "Layar terkunci" });
+    fireEvent.click(await screen.findByRole("button", { name: "Bebankan ke biaya INV-T-1", hidden: true }));
+    await screen.findByRole("dialog", { name: "Bebankan PPN masukan ke biaya", hidden: true });
+    expect(kunci.closest("[inert]")).toBeNull();
+    expect(within(kunci).getByLabelText("Sandi").closest("[inert]")).toBeNull();
+    expect(document.getElementById("menu-samping")!.closest("[inert]")).toBeNull();
+    expect(screen.getByRole("table", { name: "Dokumen perlu keputusan PPN", hidden: true }).closest("[inert]")).not.toBeNull();
+  });
+
+  /** A decision written whose answer was lost, the page left: a frozen intent is kept. */
+  async function bekuHilang(a: AdapterPalsu, nomor: string) {
+    const asli = a.aksiSekali.bind(a);
+    const k = { putus: true };
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kc, muatan) => {
+      if (ak === "putuskan_ppn_masukan" && k.putus) { await asli(ak, toko, kc, muatan); throw new GalatTransport("Failed to fetch"); }
+      return asli(ak, toko, kc, muatan);
+    });
+    const u = userEvent.setup();
+    pasang(a);
+    await u.click(await screen.findByRole("button", { name: `Bebankan ke biaya ${nomor}` }));
+    const f = await screen.findByRole("dialog", { name: "Bebankan PPN masukan ke biaya" });
+    await u.type(kotakAlasan(), "uji");
+    await u.click(within(f).getByRole("button", { name: "Lanjut" }));
+    await u.click(within(f).getByRole("button", { name: "Ya, catat keputusan" }));
+    expect(await within(f).findByText(/Pengiriman belum pasti/, {}, { timeout: 10_000 })).toBeTruthy();
+    return { u, k, f };
+  }
+
+  it("a kept frozen intent does not open its form under the lock; it opens once the screen is unlocked", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    await beli(a, "INV-U-1");
+    const { u } = await bekuHilang(a, "INV-U-1");
+    await u.click(screen.getByRole("link", { name: "Kas harian", hidden: true }));
+    await waitFor(() => expect(screen.getByTestId("lokasi").textContent).toBe("/kas"));
+    simpanTerkunci(UID);
+    siarkan(UID);
+    await screen.findByRole("dialog", { name: "Layar terkunci" });
+    fireEvent.click(screen.getByRole("link", { name: "Keputusan PPN masukan", hidden: true }));
+    await waitFor(() => expect(screen.getByTestId("lokasi").textContent).toBe("/keputusan-ppn"));
+    await screen.findByRole("table", { name: "Dokumen perlu keputusan PPN", hidden: true });
+    expect(screen.queryByRole("dialog", { name: "Bebankan PPN masukan ke biaya", hidden: true })).toBeNull();
+    simpanTerkunci(null);
+    siarkan(null);
+    const f = await screen.findByRole("dialog", { name: "Bebankan PPN masukan ke biaya" });
+    expect(await within(f).findByText(/Pengiriman belum pasti/)).toBeTruthy();
+  }, 40_000);
+
+  it("a held answer that lands while the page is left, the decision undone, then back: 'sudah dibatalkan', never 'Keputusan dicatat'", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    const { id } = await beli(a, "INV-V-1");
+    const asli = a.aksiSekali.bind(a);
+    let lepas: () => void = () => {};
+    const gerbang = new Promise<void>((r) => { lepas = r; });
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kc, muatan) => {
+      if (ak === "putuskan_ppn_masukan") await gerbang;
+      return asli(ak, toko, kc, muatan);
+    });
+    const u = userEvent.setup();
+    pasang(a);
+    await u.click(await screen.findByRole("button", { name: "Bebankan ke biaya INV-V-1" }));
+    const f = await screen.findByRole("dialog", { name: "Bebankan PPN masukan ke biaya" });
+    await u.type(kotakAlasan(), "uji");
+    await u.click(within(f).getByRole("button", { name: "Lanjut" }));
+    await u.click(within(f).getByRole("button", { name: "Ya, catat keputusan" }));
+    await u.click(screen.getByRole("link", { name: "Kas harian", hidden: true }));
+    await waitFor(() => expect(screen.getByTestId("lokasi").textContent).toBe("/kas"));
+    lepas();
+    await waitFor(() => expect(Object.entries(sessionStorage).some(([kk, v]) => kk.includes("ppn-keputusan") && v.includes('"selesai":true'))).toBe(true));
+    const baru = (await riwayatDb(a))[0]!;
+    expect((await a.aksiSekali("putuskan_ppn_masukan", CV, kunciBaru(), { versi: 1, pembelian_id: id, jenis: "pembalikan", keputusan_id: baru.keputusanId, alasan: "uji" })).ok).toBe(true);
+    await u.click(screen.getByRole("link", { name: "Keputusan PPN masukan", hidden: true }));
+    expect(await screen.findByText("Keputusan itu sudah dibatalkan. Tidak ada keputusan yang berlaku untuk dokumen ini.")).toBeTruthy();
+    expect(screen.queryByText(/Keputusan dicatat/)).toBeNull();
+  }, 40_000);
+
+  it("a frozen form can be left with the button; the kept request is the same key when the page is opened again", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    await beli(a, "INV-W-1");
+    const kunci: string[] = [];
+    const asli = a.aksiSekali.bind(a);
+    const k = { putus: true };
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kc, muatan) => {
+      if (ak === "putuskan_ppn_masukan") { kunci.push(kc); if (k.putus) throw new GalatTransport("Failed to fetch"); }
+      return asli(ak, toko, kc, muatan);
+    });
+    const u = userEvent.setup();
+    pasang(a);
+    await u.click(await screen.findByRole("button", { name: "Bebankan ke biaya INV-W-1" }));
+    const f = await screen.findByRole("dialog", { name: "Bebankan PPN masukan ke biaya" });
+    await u.type(kotakAlasan(), "uji");
+    await u.click(within(f).getByRole("button", { name: "Lanjut" }));
+    await u.click(within(f).getByRole("button", { name: "Ya, catat keputusan" }));
+    expect(await within(f).findByText(/Pengiriman belum pasti/, {}, { timeout: 10_000 })).toBeTruthy();
+    await u.click(within(f).getByRole("button", { name: "Tinggalkan halaman ini" }));
+    await waitFor(() => expect(screen.getByTestId("lokasi").textContent).toBe("/kasir"));
+    await u.click(screen.getByRole("link", { name: "Keputusan PPN masukan" }));
+    const g = await screen.findByRole("dialog", { name: "Bebankan PPN masukan ke biaya" });
+    expect(await within(g).findByText(/Pengiriman belum pasti/)).toBeTruthy();
+    k.putus = false;
+    await u.click(within(g).getByRole("button", { name: "Kirim ulang" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(new Set(kunci).size).toBe(1);
+    expect(await screen.findByText(/Keputusan dicatat/)).toBeTruthy();
+  }, 40_000);
 });

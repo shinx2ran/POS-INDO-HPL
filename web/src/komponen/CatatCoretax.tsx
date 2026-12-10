@@ -3,6 +3,7 @@
 // refusal, and when the answer is lost the form is locked and only "Kirim ulang" (the same request) or "Periksa" is possible.
 import type { Jawaban } from "@pos/kontrak";
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { bersihNomor, pesanCatatCoretax, periksaCoretax } from "../data/coretax.ts";
 import { tanggalWib } from "../data/waktu.ts";
 import { BannerBelumPasti, periksaNiat } from "./beli.tsx";
@@ -25,6 +26,7 @@ export function CatatCoretax({ toko, nota, statusAwal = "", onTutup, onSelesai }
 }) {
   // one intent per nota, kept across leaving the screen: an unknown outcome is not dropped, and the form of that nota opened again
   // sends the same request under the same key
+  const navigasi = useNavigate();
   const niat = useNiat(toko, { simpan: "coretax" });
   const NAMA = `catat-${nota.id}`;
   const hari = tanggalWib(new Date());
@@ -105,6 +107,8 @@ export function CatatCoretax({ toko, nota, statusAwal = "", onTutup, onSelesai }
         {tolak ? <div role="alert" className="rounded border border-red-300 bg-red-50 p-2 text-sm text-red-900">{tolak}</div> : null}
         {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
         {beku ? <BannerBelumPasti label={(niat.tampilnya(NAMA) as Tampil | undefined)?.label} sebutan="catatan Coretax ini" sibuk={niat.sibuk} onUlang={() => void ulang()} onPeriksa={() => void periksa()} /> : null}
+        {/* a frozen form cannot be closed: the page itself can be left (the kept request is still here when the form is opened again) */}
+        {beku ? <Tombol varian="kedua" onClick={() => navigasi("/kasir")}>Tinggalkan halaman ini</Tombol> : null}
         <div className="flex justify-end gap-2">
           <Tombol varian="kedua" disabled={kunci} onClick={onTutup}>Batal</Tombol>
           {beku ? null : <Tombol disabled={niat.sibuk} onClick={() => void simpan()}>{niat.sibuk ? "Menyimpan…" : "Simpan catatan"}</Tombol>}

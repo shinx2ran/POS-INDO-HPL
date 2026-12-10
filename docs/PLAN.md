@@ -99,6 +99,7 @@ Also known and left as is:
 - The Coretax number check lets zero-width characters through in SQL (the screen strips them).
 - `MutasiSesiKas` has a limit of 2000.
 - Coretax form: a kept intent of a nota reopens frozen until it is settled.
+- Barcode scanner guard (`web/src/data/pindaian.ts`): a scanner slower than about 37 ms a character, or one that sends no Enter, is not caught.
 
 Queue, in order: customer import; opening stock
 with cost (waits for the owner's yes).

@@ -4,6 +4,7 @@
 // refusal, and when the answer is lost the form is locked and only "Kirim ulang" (the same request) or "Periksa" is possible.
 import type { Jawaban } from "@pos/kontrak";
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { type DokumenPpn, type JenisKeputusan, kalimatKonfirmasi, muatanKeputusan, NAMA_DOKUMEN, periksaAlasan, pesanKeputusan, ALASAN_MAKS, TEKS_KEPUTUSAN } from "../data/ppn-keputusan.ts";
 import { BannerBelumPasti, periksaNiat } from "./beli.tsx";
 import { type HasilTulis, useNiat } from "./niat.ts";
@@ -30,6 +31,7 @@ export function PutuskanPpn({ toko, dokumen, jenis, keputusan = null, onTutup, o
 }) {
   // one intent per document and kind of decision (an undo per decision), kept across leaving the screen: an unknown outcome is not dropped,
   // and the form of that document opened again sends the same request under the same key
+  const navigasi = useNavigate();
   const niat = useNiat(toko, { simpan: "ppn-keputusan" });
   const NAMA = namaNiatPutuskan(dokumen, jenis, keputusan?.id);
   const [pulih] = useState<Tampil | null>(() => (niat.tidakPasti(NAMA) ? ((niat.tampilnya(NAMA) as Tampil | undefined) ?? null) : null));
@@ -114,6 +116,8 @@ export function PutuskanPpn({ toko, dokumen, jenis, keputusan = null, onTutup, o
         {tolak ? <div role="alert" className="rounded border border-red-300 bg-red-50 p-2 text-sm text-red-900">{tolak}</div> : null}
         {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
         {beku ? <BannerBelumPasti label={(niat.tampilnya(NAMA) as Tampil | undefined)?.label} sebutan="keputusan PPN ini" sibuk={niat.sibuk} onUlang={() => void ulang()} onPeriksa={() => void periksa()} /> : null}
+        {/* a frozen form cannot be closed: the page itself can be left (the kept request is still here when the form is opened again) */}
+        {beku ? <Tombol varian="kedua" onClick={() => navigasi("/kasir")}>Tinggalkan halaman ini</Tombol> : null}
         <div className="flex justify-end gap-2">
           <Tombol varian="kedua" disabled={kunci} onClick={langkah === "yakin" ? () => setLangkah("isi") : onTutup}>{langkah === "yakin" ? "Kembali" : "Batal"}</Tombol>
           {beku ? null : langkah === "isi"

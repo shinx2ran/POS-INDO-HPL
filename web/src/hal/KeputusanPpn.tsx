@@ -8,6 +8,7 @@ import { type DokumenPpn, type JenisKeputusan, jenisUntuk, keputusanAktif, NAMA_
 import { rupiah, rupiahBesar, tanggalTampil, tanggalWib } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
 import { niatTersimpan } from "../komponen/niat.ts";
+import { useLayarTerkunci } from "../komponen/useLayarTerkunci.ts";
 import { PutuskanPpn, type TampilPutuskan } from "../komponen/PutuskanPpn.tsx";
 import { Judul, PesanInfo, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -58,12 +59,17 @@ function KeputusanToko({ toko }: { toko: string }) {
     }
     return null;
   };
-  const [isian, setIsian] = useState<Isian | null>(tersimpan);
+  // not while the screen lock shows: the form would sit under it; it opens once the screen is unlocked
+  const terkunci = useLayarTerkunci(saya?.uid ?? null);
+  const [isian, setIsian] = useState<Isian | null>(null);
+  useEffect(() => { if (!terkunci) setIsian((cur) => cur ?? tersimpan()); }, [terkunci]);   // eslint-disable-line react-hooks/exhaustive-deps
   const minta = useRef(0);
+  /** An answer waiting for the newest reload that started after it, and the newest reload's outcome (which load it was, what it read). */
+  const [jawab, setJawab] = useState<{ n: number; id: string | null; jenis: JenisKeputusan; dokumen: DokumenPpn; jumlah: number | null } | null>(null);
+  const [hasilMuat, setHasilMuat] = useState<{ n: number; hasil: { semua: BarisKeputusanPpn[]; pasti: boolean } | "gagal" } | null>(null);
 
   /** The fresh decisions; "gagal" when a read failed (what the screen shows is then not known to be current); null when a newer reload took over. */
-  const muat = useCallback(async (): Promise<{ semua: BarisKeputusanPpn[]; pasti: boolean } | "gagal" | null> => {
-    const n = ++minta.current;
+  const muatIsi = useCallback(async (n: number): Promise<{ semua: BarisKeputusanPpn[]; pasti: boolean } | "gagal" | null> => {
     setPesan(null);
     const [p, r] = await Promise.all([
       baca(() => adapter.perluKeputusanPpn(toko)),
@@ -108,7 +114,28 @@ function KeputusanToko({ toko }: { toko: string }) {
     }
     return r.ok ? { semua: r.nilai.semua, pasti: !r.nilai.terpotong } : "gagal";
   }, [adapter, baca, toko, hari]);
+  /** A reload; only the newest one reports (an older one that a newer took over is "not known" and says nothing). */
+  const muat = useCallback(async () => {
+    const n = ++minta.current;
+    const h = await muatIsi(n);
+    if (h !== null && n === minta.current) setHasilMuat({ n, hasil: h });
+  }, [muatIsi]);
   useEffect(() => { void muat(); }, [muat]);
+  // the line for an answer is decided only when a reload that began after it has arrived: never from a load that was taken over
+  useEffect(() => {
+    if (!jawab || !hasilMuat || hasilMuat.n < jawab.n) return;
+    const { hasil } = hasilMuat;
+    const { dokumen: d, jenis, id, jumlah } = jawab;
+    const akhir = jenis === "dibebankan" ? "dibebankan ke biaya" : jenis === "dikreditkan" ? "dikreditkan" : "dikembalikan seperti sebelum diputuskan";
+    if (hasil === "gagal" || (jenis !== "pembalikan" && !hasil.pasti)) setInfo("Jawaban diterima, tetapi daftar tidak bisa dimuat ulang. Tekan Muat ulang untuk memastikan keputusan yang berlaku.");
+    else if (jenis !== "pembalikan" && id && keputusanAktif(hasil.semua).get(d.dokumenId)?.keputusanId !== id) {
+      // a decision answered but no longer the active one of its document (undone meanwhile): not reported as recorded
+      setInfo("Keputusan itu sudah dibatalkan. Tidak ada keputusan yang berlaku untuk dokumen ini.");
+    } else setInfo(`Keputusan dicatat: PPN masukan ${NAMA_DOKUMEN[d.jenisDokumen]} ${d.nomor} ${akhir}${jumlah !== null ? `, sebesar ${rupiah(jumlah)}` : ""}`);
+    setJawab(null);
+    // another unsettled intent, if any, comes next
+    if (!terkunci) setIsian((cur) => cur ?? tersimpan());
+  }, [jawab, hasilMuat]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const aktif = pasti ? keputusanAktif(riwayat) : new Map<string, BarisKeputusanPpn>();
   const dibalik = new Set(riwayat.map((r) => r.membalikKeputusanId).filter((x): x is string => !!x));
@@ -200,16 +227,9 @@ function KeputusanToko({ toko }: { toko: string }) {
           onSelesai={(j, d, jenis) => {
             setIsian(null);
             const x = (j.data as { keputusan_ppn_masukan?: { id: string; jumlah: number } } | undefined)?.keputusan_ppn_masukan;
-            const akhir = jenis === "dibebankan" ? "dibebankan ke biaya" : jenis === "dikreditkan" ? "dikreditkan" : "dikembalikan seperti sebelum diputuskan";
-            void muat().then((baru) => {
-              // a decision answered but no longer the active one of its document (undone meanwhile): not reported as recorded
-              if (baru === "gagal") setInfo("Jawaban diterima, tetapi daftar tidak bisa dimuat ulang. Tekan Muat ulang untuk memastikan keputusan yang berlaku.");
-              else if (jenis !== "pembalikan" && x && baru?.pasti && keputusanAktif(baru.semua).get(d.dokumenId)?.keputusanId !== x.id) {
-                setInfo("Keputusan itu sudah dibatalkan. Tidak ada keputusan yang berlaku untuk dokumen ini.");
-              } else setInfo(`Keputusan dicatat: PPN masukan ${NAMA_DOKUMEN[d.jenisDokumen]} ${d.nomor} ${akhir}${x ? `, sebesar ${rupiah(x.jumlah)}` : ""}`);
-              // another unsettled intent, if any, comes next
-              setIsian((cur) => cur ?? tersimpan());
-            });
+            setInfo(null);
+            void muat();
+            setJawab({ n: minta.current, id: x?.id ?? null, jenis, dokumen: d, jumlah: x?.jumlah ?? null });
           }} />
       ) : null}
     </div>

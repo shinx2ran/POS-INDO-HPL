@@ -252,6 +252,8 @@ export function Kerangka() {
     const f = (e: KeyboardEvent) => {
       if (e.key !== KUNCI_KASIR_CEPAT || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
       e.preventDefault();
+      // a modal of a page (a form, an approval, the screen lock) is open: the panel would open under it and leave the keyboard stuck
+      if (document.querySelector('[role="dialog"][aria-modal="true"]:not([data-kasir-cepat])')) return;
       if (!cepat && !serahRef.current) bukaCepat();
     };
     window.addEventListener("keydown", f);

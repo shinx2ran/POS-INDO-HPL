@@ -17,22 +17,39 @@ export function jebakTab(e: KeyboardEvent<HTMLElement>): boolean {
   return false;
 }
 
+const MODAL = '[role="dialog"][aria-modal="true"]';
+/** The marker of what a dialog made inert, with the dialog's own token: only that is undone, and only if it is still there. */
+const TANDA = "data-inert-oleh-dialog";
+let nomorToken = 0;
+
 /**
  * While the dialog `ref` is mounted, everything else on the page is `inert` (every sibling of the dialog and of each of its ancestors, up to
- * the page), so nothing behind it can be reached by Tab, click or a screen reader. What was already inert stays so; all is put back at the end.
+ * the page), so nothing behind it can be reached by Tab, click or a screen reader. Never made inert: what was already inert, another modal dialog
+ * (the screen lock, an approval, a sign-in) or what holds one, and the side menu `#menu-samping` (the owner can always leave the page). At the
+ * end only what this dialog marked is put back. Not exact when React itself sets `inert` on an element this dialog marked in the meantime: the
+ * element is then freed with the dialog's marker.
  */
 export function useBelakangInert(ref: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    const token = String(++nomorToken);
     const diubah: Element[] = [];
     for (let n: Element = el; n.parentElement && n.parentElement !== document.documentElement; n = n.parentElement) {
       for (const s of n.parentElement.children) {
         if (s === n || s.tagName === "SCRIPT" || s.hasAttribute("inert")) continue;
+        if (s.matches(MODAL) || s.querySelector(MODAL) || s.matches("#menu-samping") || s.querySelector("#menu-samping")) continue;
         s.setAttribute("inert", "");
+        s.setAttribute(TANDA, token);
         diubah.push(s);
       }
     }
-    return () => { for (const s of diubah) s.removeAttribute("inert"); };
+    return () => {
+      for (const s of diubah) {
+        if (s.getAttribute(TANDA) !== token) continue;
+        s.removeAttribute("inert");
+        s.removeAttribute(TANDA);
+      }
+    };
   }, [ref]);
 }

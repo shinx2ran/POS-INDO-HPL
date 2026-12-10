@@ -909,7 +909,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     if (!anggotaCart || !k.baris.length || kertas || cartDuaToko || sibuk || periksa) return;
     const m = { ...muatanNota(k, h, { mintaCetak: false, perangkat }) } as Record<string, unknown>;
     delete m.versi;
+    setSibuk(true);   // until the answer: a second Tahan cannot hold the same cart again under another key
     const hsl = await kirim("tahan_nota", anggotaCart.toko.id, kunciBaru(), { versi: 1, nama_tahan: nama.slice(0, 40), keranjang: m });
+    setSibuk(false);
     if (hsl.jenis === "jawaban" && hsl.jawaban.ok) {
       bersih();
       setInfo(`Nota ditahan: ${nama}`);

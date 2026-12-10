@@ -285,6 +285,19 @@ describe("Kasir: harga manual per satuan (a dialog, no longer window.prompt)", (
       expect(kotak.value).toBe("250.000");
       expect(screen.getByTestId("total").textContent).toContain("Rp 185.000");
     });
+    it("8 digits scanned over the selected prefilled price are a scan too (the first scanned character replaces the selection)", async () => {
+      const { u } = await siapKasir();
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-07T03:00:00Z") });
+      await u.click(screen.getByTitle("Harga manual"));
+      const kotak = await within(await screen.findByRole("dialog", { name: "Harga manual" })).findByLabelText("Harga manual per satuan") as HTMLInputElement;
+      expect(kotak.value).toBe("185.000");
+      kotak.select();
+      await u.keyboard("12345670{Enter}");
+      expect(screen.getByRole("dialog", { name: "Harga manual" })).toBeTruthy();
+      expect(screen.getByText("Terbaca seperti pindaian barcode. Harga tidak diubah.")).toBeTruthy();
+      expect(kotak.value).toBe("185.000");
+      expect(screen.getByTestId("total").textContent).toContain("Rp 185.000");
+    });
     it("typing at human speed, and a paste followed by a later Enter, still set the price", async () => {
       const { u } = await siapKasir();
       vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-07T03:00:00Z") });
@@ -405,7 +418,9 @@ describe("Kasir: the name of a held cart (a dialog, no longer window.prompt)", (
     await u.keyboard("{F9}");                       // the till's keys do not act while it is open
     expect(screen.getByRole("dialog", { name: "Nama nota ditahan" })).toBeTruthy();
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
-    await u.type(kotak, "  Pak Contoh {Enter}");
+    await u.click(kotak);
+    await u.paste("  Pak Contoh ");               // a paste is one change; typing 13 letters in a flash would look like a scanner
+    await u.keyboard("{Enter}");
     await waitFor(() => expect(tahanan(a)).toHaveLength(1));
     expect(prompt).not.toHaveBeenCalled();
     const m = tahanan(a)[0]!.muatan as Record<string, unknown>;
@@ -455,5 +470,38 @@ describe("Kasir: the name of a held cart (a dialog, no longer window.prompt)", (
       expect(kotak.value).toBe("Pak");
       expect(tahanan(a)).toHaveLength(0);
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("Kasir: holding a cart twice", () => {
+  it("while the hold is on its way, Tahan does nothing; the cart is held once", async () => {
+    const a = await palsuMasuk("kasir@contoh.test");
+    await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 100_000 });
+    pasang(a, "/kasir");
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    const u = userEvent.setup();
+    await u.type(await screen.findByRole("textbox", { name: "Cari barang" }), "hpl putih");
+    await screen.findAllByRole("option", { name: /hpl putih/i });
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+    const asli = a.aksiSekali.bind(a);
+    let lepas: () => void = () => {};
+    const gerbang = new Promise<void>((r) => { lepas = r; });
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === "tahan_nota") await gerbang;
+      return asli(ak, toko, kunci, muatan);
+    });
+    await u.click(screen.getByRole("button", { name: "Tahan" }));
+    const kotak = within(await screen.findByRole("dialog", { name: "Nama nota ditahan" })).getByLabelText("Nama untuk nota ditahan (mis. nama pembeli)");
+    await u.click(kotak);
+    await u.paste("Pak Contoh");
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Nama nota ditahan" })).toBeNull());
+    // the send is waiting: a second press opens nothing
+    await u.click(screen.getByRole("button", { name: "Tahan" }));
+    expect(screen.queryByRole("dialog", { name: "Nama nota ditahan" })).toBeNull();
+    lepas();
+    await waitFor(() => expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0));
+    expect(a.log.filter((x) => x.aksi === "tahan_nota")).toHaveLength(1);
   });
 });
