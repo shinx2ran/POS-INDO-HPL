@@ -101,7 +101,7 @@ query NotaByKunci($toko: UUID!, $kunci: UUID!)
         id jenis metode jumlah uangDiterima kembalian referensi notaAsalId piutangAwalId tanggal waktu sesiKasId kasirUid
         kasirNama permintaanAksiId dibuatPada
       }
-      kejadianNotas_on_nota(limit: 20) {
+      kejadianNotas_on_nota(orderBy: [{ dibuatPada: DESC }, { id: DESC }], limit: 20) {
         id jenis notaAkhir notaPenggantiId tanggal waktu alasan persetujuanId coretaxNomor coretaxTanggal coretaxStatus
         dibuatOleh permintaanAksiId dibuatPada
       }
@@ -130,7 +130,7 @@ query NotaById($toko: UUID!, $id: UUID!)
         id jenis metode jumlah uangDiterima kembalian referensi notaAsalId piutangAwalId tanggal waktu sesiKasId kasirUid
         kasirNama permintaanAksiId dibuatPada
       }
-      kejadianNotas_on_nota(limit: 20) {
+      kejadianNotas_on_nota(orderBy: [{ dibuatPada: DESC }, { id: DESC }], limit: 20) {
         id jenis notaAkhir notaPenggantiId tanggal waktu alasan persetujuanId coretaxNomor coretaxTanggal coretaxStatus
         dibuatOleh permintaanAksiId dibuatPada
       }
@@ -159,7 +159,7 @@ query NotaByNomor($toko: UUID!, $nomor: String!)
         id jenis metode jumlah uangDiterima kembalian referensi notaAsalId piutangAwalId tanggal waktu sesiKasId kasirUid
         kasirNama permintaanAksiId dibuatPada
       }
-      kejadianNotas_on_nota(limit: 20) {
+      kejadianNotas_on_nota(orderBy: [{ dibuatPada: DESC }, { id: DESC }], limit: 20) {
         id jenis notaAkhir notaPenggantiId tanggal waktu alasan persetujuanId coretaxNomor coretaxTanggal coretaxStatus
         dibuatOleh permintaanAksiId dibuatPada
       }
@@ -231,7 +231,7 @@ query AntrianCetak($toko: UUID!)
         id jenis metode jumlah uangDiterima kembalian referensi notaAsalId piutangAwalId tanggal waktu sesiKasId kasirUid
         kasirNama permintaanAksiId dibuatPada
       }
-      kejadianNotas_on_nota(limit: 20) {
+      kejadianNotas_on_nota(orderBy: [{ dibuatPada: DESC }, { id: DESC }], limit: 20) {
         id jenis notaAkhir notaPenggantiId tanggal waktu alasan persetujuanId coretaxNomor coretaxTanggal coretaxStatus
         dibuatOleh permintaanAksiId dibuatPada
       }
