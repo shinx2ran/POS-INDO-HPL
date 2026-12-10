@@ -144,6 +144,7 @@ BEGIN
   IF NEW.kode_kunci IS DISTINCT FROM lower(NEW.kode) THEN RAISE EXCEPTION 'ATURAN:barang:kode_kunci' USING ERRCODE = 'PT422'; END IF;
   IF char_length(NEW.nama) NOT BETWEEN 1 AND 100 THEN RAISE EXCEPTION 'ATURAN:barang:nama' USING ERRCODE = 'PT422'; END IF;
   IF char_length(NEW.kategori) NOT BETWEEN 1 AND 40 THEN RAISE EXCEPTION 'ATURAN:barang:kategori' USING ERRCODE = 'PT422'; END IF;
+  IF char_length(NEW.merek) NOT BETWEEN 1 AND 40 THEN RAISE EXCEPTION 'ATURAN:barang:merek' USING ERRCODE = 'PT422'; END IF;   -- NULL = no brand [rev 3.19]
   IF char_length(NEW.satuan_dasar) NOT BETWEEN 1 AND 20 THEN RAISE EXCEPTION 'ATURAN:barang:satuan_dasar' USING ERRCODE = 'PT422'; END IF;
   IF NEW.tebal_mm NOT BETWEEN 0 AND 200 THEN RAISE EXCEPTION 'ATURAN:barang:tebal_mm' USING ERRCODE = 'PT422'; END IF;
   IF char_length(NEW.ukuran_lembar) > 40 THEN RAISE EXCEPTION 'ATURAN:barang:ukuran_lembar' USING ERRCODE = 'PT422'; END IF;

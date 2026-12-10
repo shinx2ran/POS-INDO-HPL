@@ -56,7 +56,7 @@ const MUTABLE: Record<string, string[]> = {
   keanggotaan_toko: ["peran", "aktif", "diubah_pada", "diubah_oleh"],
   rahasia_pengguna: ["pin_hash", "salah_berturut", "terkunci_sampai", "diubah_pada"],
   penghitung_nota: ["nomor_terakhir", "diubah_pada"],
-  barang: ["nama", "kategori", "satuan_dasar", "tebal_mm", "ukuran_lembar", "volume_m3", "stok_minimum", "supplier_utama_id",
+  barang: ["nama", "kategori", "merek", "satuan_dasar", "tebal_mm", "ukuran_lembar", "volume_m3", "stok_minimum", "supplier_utama_id",
     "supplier_utama_tertunda", "kode_barang_djp", "qty_pecahan_boleh", "aktif", "diubah_pada", "diubah_oleh"],
   barang_toqoo: ["kode_toqoo", "nama_toqoo", "barang_id", "diubah_pada", "diubah_oleh"],
   satuan_jual: ["isi", "kode_satuan_djp", "urutan", "aktif", "diubah_pada", "diubah_oleh"],

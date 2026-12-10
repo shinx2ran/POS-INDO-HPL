@@ -96,8 +96,10 @@ export const MuatanTambahPengaturanPajak = z.object({
   berlaku_surut: z.literal(false).optional(),
 });
 
+/** [rev 3.19] (decision 289) barang.merek: free text like kategori, at most 40 characters after trim; null or blank = none. */
+export const MEREK_MAKS = 40;
 const BarangForm = z.object({
-  id: IdAtauNull, kode: Kode, nama: Teks(100), kategori: Teks(40), satuan_dasar: Teks(20),
+  id: IdAtauNull, kode: Kode, nama: Teks(100), kategori: Teks(40), merek: TeksNull(MEREK_MAKS), satuan_dasar: Teks(20),
   tebal_mm: z.union([Desimal, z.null()]), ukuran_lembar: TeksNull(40), volume_m3: z.union([Desimal, z.null()]),
   stok_minimum: z.union([Bulat, z.null()]), kode_barang_djp: TeksNull(20), supplier_utama_id: IdAtauNull,
   qty_pecahan_boleh: z.boolean(), aktif: z.boolean(),
@@ -128,7 +130,8 @@ const HURUF = (sampai: string) => "abcdefghijklmnopqrstuvwxyz".slice(0, "abcdefg
 
 export const MuatanImporBarang = z.object({
   versi: Versi, batch_impor: Teks(100).min(1),
-  barang: z.array(Baris(HURUF("m"))).optional(),
+  // [rev 3.19] N (Merek) is optional: a version 5 file sends a..m only and keeps the stored brand
+  barang: z.array(Baris(HURUF("n"))).optional(),
   // A..F and H (Catatan, read only for the CONTOH marker); G (Harga modal) is never sent (rev 3.4): the
   // SQL refuses the whole call when a row carries it, and so does this schema
   satuan_harga: z.array(Baris([...HURUF("f"), "h"], { g: z.never().optional() })).optional(),

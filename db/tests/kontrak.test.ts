@@ -182,7 +182,7 @@ describe("the zod schemas", () => {
     expect((p.data as { pelanggan: object[] }).pelanggan[0]).toEqual({ baris: 2, s: "X" });
     expect(MUATAN.impor_pelanggan!.safeParse({ versi: 1, batch_impor: "b", pelanggan: [{ baris: 2, s: "X", t: "x" }] }).success).toBe(false);
     expect(MUATAN.impor_barang!.safeParse({ versi: 1, batch_impor: "b", satuan_harga: [{ baris: 2, a: "X", g: 1 }] }).success).toBe(false);
-    expect(MUATAN.impor_barang!.safeParse({ versi: 1, batch_impor: "b", barang: [{ baris: 2, a: "X", n: "OK" }] }).success).toBe(true);
+    expect(MUATAN.impor_barang!.safeParse({ versi: 1, batch_impor: "b", barang: [{ baris: 2, a: "X", o: "OK" }] }).success).toBe(true);
   });
   it("an unknown key holding an object or an array is ignored by both sides; a known cell holding one is refused by both", async () => {
     const plg = (lain: Record<string, unknown>, s = "KN-1") =>
@@ -191,9 +191,11 @@ describe("the zod schemas", () => {
       barang: [{ baris: 2, a, b: "Barang KN", d: "Uji", e: "CV", f: "lembar", ...lain }], satuan_harga: [{ baris: 2, a, b: "lembar", c: "1", d: "1000" }] });
     for (const [aksiNama, m, boleh] of [
       ["impor_pelanggan", plg({ u: { x: 1 } }), true], ["impor_pelanggan", plg({ u: [1] }, "KN-2"), true],
-      ["impor_barang", brg({ n: { cek: 1 } }), true], ["impor_barang", brg({ z: [1, 2] }, "KN-B2"), true],
+      ["impor_barang", brg({ o: { cek: 1 } }), true], ["impor_barang", brg({ z: [1, 2] }, "KN-B2"), true],
       ["impor_pelanggan", plg({ b: { x: 1 } }, "KN-3"), false], ["impor_barang", brg({ g: [9] }, "KN-B3"), false],
       ["impor_pelanggan", plg({ t: { x: 1 } }, "KN-4"), false],
+      // [rev 3.19] N is Merek now (Cek moves to O): an object in it is refused by both
+      ["impor_barang", brg({ n: { x: 1 } }, "KN-B4"), false],
     ] as const) {
       const sql = await aksi(k, PEMILIK, CV, aksiNama, m);
       expect([aksiNama, JSON.stringify(m), MUATAN[aksiNama]!.safeParse(m).success, sql.ok]).toEqual([aksiNama, JSON.stringify(m), boleh, boleh]);

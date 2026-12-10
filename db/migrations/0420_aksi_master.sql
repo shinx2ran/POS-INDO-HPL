@@ -539,7 +539,7 @@ BEGIN
 END $$;
 
 -- Barang: simpan_barang (P, D) ---------------------------------------------------------------------------
--- Payload {versi, barang: {id | null, kode, nama, kategori, satuan_dasar, tebal_mm, ukuran_lembar,
+-- Payload {versi, barang: {id | null, kode, nama, kategori, merek, satuan_dasar, tebal_mm, ukuran_lembar,
 -- volume_m3, stok_minimum, kode_barang_djp, supplier_utama_id, qty_pecahan_boleh, aktif},
 -- satuan: [{id | null, satuan, isi, kode_satuan_djp, urutan, aktif}], kode_toqoo: [text]}.
 -- Builder decisions:
@@ -549,6 +549,8 @@ END $$;
 --   * kode_toqoo only adds or moves IDs (a row is never deleted, 2.1 rule 9); an ID of another item is
 --     moved (rev 3.2, 2.3.8) and listed in kode_toqoo_dipindah;
 --   * qty_pecahan_boleh absent on a new item: true when satuan_dasar is 'meter' (2.3.7), else false;
+--   * [rev 3.19] merek (decision 289) is read as kategori is (trimmed, at most 40) but optional: absent keeps the
+--     stored brand, null or blank clears it (NULL), as ukuran_lembar; no cost key exists on the item;
 --   * satuan.isi is a quantity string as _m_qty reads it (1.6: quantities are strings, never numbers);
 --     stok_minimum a string of digits (whole units) or null; tebal_mm and volume_m3 are measurements,
 --     not quantities (never summed or multiplied by a price), and also take a JSON number;
@@ -602,6 +604,7 @@ BEGIN
   END IF;
   IF b ? 'nama' OR NOT v_ada THEN v_baru.nama := _m_teks(b, 'nama', true, 'barang.nama', 100); END IF;
   IF b ? 'kategori' OR NOT v_ada THEN v_baru.kategori := _m_teks(b, 'kategori', true, 'barang.kategori', 40); END IF;
+  IF b ? 'merek' THEN v_baru.merek := _m_teks(b, 'merek', false, 'barang.merek', 40); END IF;
   IF b ? 'satuan_dasar' OR NOT v_ada THEN v_baru.satuan_dasar := lower(_m_teks(b, 'satuan_dasar', true, 'barang.satuan_dasar', 20)); END IF;
   IF b ? 'tebal_mm' THEN v_baru.tebal_mm := _m_desimal(b, 'tebal_mm', false, 'barang.tebal_mm', 2, 0, 200); END IF;
   IF b ? 'ukuran_lembar' THEN v_baru.ukuran_lembar := _m_teks(b, 'ukuran_lembar', false, 'barang.ukuran_lembar', 40); END IF;
@@ -689,7 +692,7 @@ BEGIN
     END IF;
   END LOOP;
   IF v_ada AND (to_jsonb(v_baru) - 'diubah_pada' - 'diubah_oleh') IS DISTINCT FROM (to_jsonb(v_lama) - 'diubah_pada' - 'diubah_oleh') THEN
-    UPDATE barang SET nama = v_baru.nama, kategori = v_baru.kategori, satuan_dasar = v_baru.satuan_dasar,
+    UPDATE barang SET nama = v_baru.nama, kategori = v_baru.kategori, merek = v_baru.merek, satuan_dasar = v_baru.satuan_dasar,
            tebal_mm = v_baru.tebal_mm, ukuran_lembar = v_baru.ukuran_lembar, volume_m3 = v_baru.volume_m3,
            stok_minimum = v_baru.stok_minimum, supplier_utama_id = v_baru.supplier_utama_id,
            supplier_utama_tertunda = v_baru.supplier_utama_tertunda, kode_barang_djp = v_baru.kode_barang_djp,
@@ -772,9 +775,10 @@ BEGIN
 END $$;
 
 -- Barang: impor_barang (P, D) ----------------------------------------------------------------------------
--- Payload {versi, batch_impor, barang: [{baris, a..m}], satuan_harga: [{baris, a..f, h}], toqoo:
--- [{baris, kode_toqoo, nama_toqoo}]}: sheet Barang A-M, sheet Satuan & Harga A-F, Toqoo's Laporan Stok
--- Aktual ID/Kode SKU and Nama SKU (4.5 "Imports", templates notes, templat-barang version 5).
+-- Payload {versi, batch_impor, barang: [{baris, a..n}], satuan_harga: [{baris, a..f, h}], toqoo:
+-- [{baris, kode_toqoo, nama_toqoo}]}: sheet Barang A-N, sheet Satuan & Harga A-F, Toqoo's Laporan Stok
+-- Aktual ID/Kode SKU and Nama SKU (4.5 "Imports", templates notes, templat-barang version 5; [rev 3.19] column N
+-- Merek, decision 289: a row without key n, as a version 5 file sends it, keeps the stored brand).
 -- All or nothing: every row error is collected, then IMPOR_ADA_GALAT {baris: [{lembar, baris, kolom, kode,
 -- pesan}]}; nothing is saved. Toqoo rows never cause it (they only warn).
 -- Builder decisions:
@@ -788,7 +792,9 @@ END $$;
 --     HARGA_TIDAK_VALID (a price cell), and BARIS_TIDAK_VALID for any other bad cell (the column says which).
 --   * An empty optional Barang cell keeps the stored value on a re-run (as K and M do); E may then be
 --     empty too. Kategori keeps the spelling already stored for it (without case); Satuan values are
---     stored in lower case (the database's spelling, 2.3.9).
+--     stored in lower case (the database's spelling, 2.3.9). [rev 3.19] Merek (N, at most 40) likewise: empty
+--     keeps the stored brand (an import never clears one; simpan_barang does), and a brand keeps the spelling
+--     already stored for it (without case) among the items of the row's own store only, never the other store's.
 --   * A new item needs at least one Satuan & Harga row in the same call (a part is complete on its own).
 --   * Locks (4.3, 4.6 step 2, 4.7 lock order 2a): right after the payload checks, the store lock of EVERY
 --     active store in ascending id, whatever the caller's role there (as simpan_supplier / impor_supplier:
@@ -825,7 +831,7 @@ DECLARE
   v_sup uuid; v_pindah jsonb := '[]'::jsonb; v_t barang_toqoo; v_nama text;
   v_barang_baru int := 0; v_barang_diubah int := 0; v_satuan_baru int := 0; v_harga_baru int := 0;
   v_isi numeric; v_dasar text; v_contoh text; v_lembar text; v_belum jsonb := '[]'::jsonb; v_pemilik uuid[];
-  v_ketemu boolean; v_harap uuid; v_hid uuid; v_harga_log jsonb := '{}'::jsonb;
+  v_ketemu boolean; v_harap uuid; v_hid uuid; v_harga_log jsonb := '{}'::jsonb; v_mrk text; v_mrk_eja text;
 BEGIN
   PERFORM _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
@@ -834,7 +840,7 @@ BEGIN
   v_sh := coalesce(m -> 'satuan_harga', '[]'::jsonb);
   v_toqoo := coalesce(m -> 'toqoo', '[]'::jsonb);
   -- a known cell holding an object or an array refuses the call; other keys, of any type, are ignored (4.3)
-  FOR v_lembar, v_p, v_ids IN VALUES ('barang', v_barang, '{a,b,c,d,e,f,g,h,i,j,k,l,m}'::text[]),
+  FOR v_lembar, v_p, v_ids IN VALUES ('barang', v_barang, '{a,b,c,d,e,f,g,h,i,j,k,l,m,n}'::text[]),
       ('satuan_harga', v_sh, '{a,b,c,d,e,f,g,h}'::text[]), ('toqoo', v_toqoo, '{kode_toqoo,nama_toqoo}'::text[]) LOOP
     IF jsonb_typeof(v_p) <> 'array' OR EXISTS (
          SELECT 1 FROM jsonb_array_elements(v_p) e
@@ -858,8 +864,8 @@ BEGIN
     v_baris := (r ->> 'baris')::int;
     v_a := _sel(r, 'a'); v_b := _sel(r, 'b'); v_c := _sel(r, 'c'); v_d := _sel(r, 'd'); v_e := _sel(r, 'e');
     v_f := _sel(r, 'f'); v_g := _sel(r, 'g'); v_h := _sel(r, 'h'); v_i := _sel(r, 'i'); v_j := _sel(r, 'j');
-    v_k := _sel(r, 'k'); v_l := _sel(r, 'l'); v_m := _sel(r, 'm');
-    CONTINUE WHEN coalesce(v_a, v_b, v_c, v_d, v_e, v_f, v_g, v_h, v_i, v_j, v_k, v_l, v_m) IS NULL;   -- blank row
+    v_k := _sel(r, 'k'); v_l := _sel(r, 'l'); v_m := _sel(r, 'm'); v_mrk := _sel(r, 'n');
+    CONTINUE WHEN coalesce(v_a, v_b, v_c, v_d, v_e, v_f, v_g, v_h, v_i, v_j, v_k, v_l, v_m, v_mrk) IS NULL;   -- blank row
     v_contoh := _contoh(v_a, v_b, v_l);
     IF v_contoh IS NOT NULL THEN
       v_galat := v_galat || jsonb_build_array(_galat_baris('Barang', v_baris,
@@ -904,6 +910,9 @@ BEGIN
     END IF;
     IF (v_d IS NULL AND v_lama.id IS NULL) OR char_length(v_d) > 40 THEN
       v_galat := v_galat || jsonb_build_array(_galat_baris('Barang', v_baris, 'D', 'BARIS_TIDAK_VALID', 'Kategori'));
+    END IF;
+    IF char_length(v_mrk) > 40 THEN
+      v_galat := v_galat || jsonb_build_array(_galat_baris('Barang', v_baris, 'N', 'BARIS_TIDAK_VALID', 'Merek'));
     END IF;
     IF (v_f IS NULL AND v_lama.id IS NULL) OR char_length(v_f) > 20 THEN
       v_galat := v_galat || jsonb_build_array(_galat_baris('Barang', v_baris, 'F', 'BARIS_TIDAK_VALID', 'Satuan dasar'));
@@ -957,8 +966,16 @@ BEGIN
       v_kat := coalesce(v_kat, (SELECT q.value ->> 'kategori' FROM jsonb_each(v_brg) q
                                  WHERE lower(q.value ->> 'kategori') = lower(v_d) LIMIT 1), v_d);
     END IF;
+    v_mrk_eja := NULL;
+    IF v_mrk IS NOT NULL THEN
+      SELECT x.merek INTO v_mrk_eja FROM barang x WHERE x.toko_id = v_toko_b AND lower(x.merek) = lower(v_mrk)
+       ORDER BY x.dibuat_pada, x.id LIMIT 1;
+      v_mrk_eja := coalesce(v_mrk_eja, (SELECT q.value ->> 'merek' FROM jsonb_each(v_brg) q
+                                         WHERE q.value ->> 'toko_id' = v_toko_b::text AND lower(q.value ->> 'merek') = lower(v_mrk)
+                                         ORDER BY (q.value ->> 'baris')::int LIMIT 1), v_mrk);
+    END IF;
     v_brg := v_brg || jsonb_build_object(v_kunci, jsonb_build_object(
-      'baris', v_baris, 'kode', v_a, 'id', v_lama.id, 'toko_id', v_toko_b, 'nama', v_b, 'kategori', v_kat,
+      'baris', v_baris, 'kode', v_a, 'id', v_lama.id, 'toko_id', v_toko_b, 'nama', v_b, 'kategori', v_kat, 'merek', v_mrk_eja,
       'satuan_dasar', lower(v_f), 'dasar_akhir', coalesce(lower(v_f), v_lama.satuan_dasar),
       'tebal_mm', v_tebal, 'ukuran_lembar', v_h, 'volume_m3', v_vol, 'stok_minimum', v_stok,
       'supplier', regexp_replace(v_k, ' {2,}', ' ', 'g'), 'pecahan', _ya_tidak(v_m), 'toqoo', to_jsonb(v_ids)));
@@ -1076,7 +1093,7 @@ BEGIN
     IF NOT v_ketemu THEN
       v_baru.id := gen_random_uuid(); v_baru.toko_id := (v_p ->> 'toko_id')::uuid;
       v_baru.kode := v_p ->> 'kode'; v_baru.kode_kunci := v_kunci; v_baru.nama := v_p ->> 'nama';
-      v_baru.kategori := v_p ->> 'kategori'; v_baru.satuan_dasar := v_p ->> 'satuan_dasar';
+      v_baru.kategori := v_p ->> 'kategori'; v_baru.merek := v_p ->> 'merek'; v_baru.satuan_dasar := v_p ->> 'satuan_dasar';
       v_baru.tebal_mm := (v_p ->> 'tebal_mm')::numeric; v_baru.ukuran_lembar := v_p ->> 'ukuran_lembar';
       v_baru.volume_m3 := (v_p ->> 'volume_m3')::numeric; v_baru.stok_minimum := (v_p ->> 'stok_minimum')::numeric;
       v_baru.supplier_utama_id := v_sup; v_baru.supplier_utama_tertunda := v_nama;
@@ -1091,6 +1108,7 @@ BEGIN
       v_baru := v_lama;
       v_baru.nama := coalesce(v_p ->> 'nama', v_lama.nama);
       v_baru.kategori := coalesce(v_p ->> 'kategori', v_lama.kategori);
+      v_baru.merek := coalesce(v_p ->> 'merek', v_lama.merek);
       v_baru.tebal_mm := coalesce((v_p ->> 'tebal_mm')::numeric, v_lama.tebal_mm);
       v_baru.ukuran_lembar := coalesce(v_p ->> 'ukuran_lembar', v_lama.ukuran_lembar);
       v_baru.volume_m3 := coalesce((v_p ->> 'volume_m3')::numeric, v_lama.volume_m3);
@@ -1169,7 +1187,7 @@ BEGIN
   FOR v_kunci, v_p IN SELECT q.key, q.value FROM jsonb_each(v_brg) q ORDER BY (q.value ->> 'baris')::int LOOP
     IF v_p ? 'baru' AND (v_p -> 'baru') IS DISTINCT FROM (v_p -> 'lama') THEN
       v_baru := jsonb_populate_record(NULL::barang, v_p -> 'baru');
-      UPDATE barang SET nama = v_baru.nama, kategori = v_baru.kategori, satuan_dasar = v_baru.satuan_dasar,
+      UPDATE barang SET nama = v_baru.nama, kategori = v_baru.kategori, merek = v_baru.merek, satuan_dasar = v_baru.satuan_dasar,
              tebal_mm = v_baru.tebal_mm, ukuran_lembar = v_baru.ukuran_lembar, volume_m3 = v_baru.volume_m3,
              stok_minimum = v_baru.stok_minimum, supplier_utama_id = v_baru.supplier_utama_id,
              supplier_utama_tertunda = v_baru.supplier_utama_tertunda, qty_pecahan_boleh = v_baru.qty_pecahan_boleh,

@@ -27,19 +27,19 @@ query SiapaSaya @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggo
   }
 }
 
-# operasional. The device copy of the catalogue (8.5.1): exactly the 21 fields of 8.2, no aktif filter, paged by unit id.
+# operasional. The device copy of the catalogue (8.5.1): exactly the 22 fields of 8.2 ([rev 3.19] merek added), no aktif filter, paged by unit id.
 query KatalogKasir($toko: UUID!, $batas: Int!, $lewati: Int!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   vKatalogs(where: { tokoId: { eq: $toko } }, orderBy: [{ satuanJualId: ASC }], limit: $batas, offset: $lewati) {
-    barangId satuanJualId kode nama kategori satuanDasar tebalMm ukuranLembar satuan isi urutan aktif hargaStandar
+    barangId satuanJualId kode nama kategori merek satuanDasar tebalMm ukuranLembar satuan isi urutan aktif hargaStandar
     hargaTukang hargaLangganan stokDasar stokMinimum qtyPecahanBoleh kodeToqoo namaToqoo diubahTerakhir
   }
 }
 
-# operasional. What changed since the device's copy (8.5.2); the same 21 fields.
+# operasional. What changed since the device's copy (8.5.2); the same 22 fields.
 query KatalogKasirSejak($toko: UUID!, $sejak: Timestamp!, $batas: Int!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
@@ -47,7 +47,7 @@ query KatalogKasirSejak($toko: UUID!, $sejak: Timestamp!, $batas: Int!)
     @redact { aktif peran pengguna { aktif } }
   vKatalogs(where: { tokoId: { eq: $toko }, diubahTerakhir: { gt: $sejak } },
     orderBy: [{ diubahTerakhir: ASC }, { kode: ASC }, { urutan: ASC }], limit: $batas) {
-    barangId satuanJualId kode nama kategori satuanDasar tebalMm ukuranLembar satuan isi urutan aktif hargaStandar
+    barangId satuanJualId kode nama kategori merek satuanDasar tebalMm ukuranLembar satuan isi urutan aktif hargaStandar
     hargaTukang hargaLangganan stokDasar stokMinimum qtyPecahanBoleh kodeToqoo namaToqoo diubahTerakhir
   }
 }
@@ -276,7 +276,7 @@ query DaftarHarga($toko: UUID!)
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   vKatalogs(where: { tokoId: { eq: $toko }, aktif: { eq: true } }, orderBy: [{ kategori: ASC }, { kode: ASC }], limit: 5000) {
-    barangId satuanJualId kode nama kategori satuanDasar tebalMm ukuranLembar satuan isi urutan aktif hargaStandar
+    barangId satuanJualId kode nama kategori merek satuanDasar tebalMm ukuranLembar satuan isi urutan aktif hargaStandar
     hargaTukang hargaLangganan stokDasar stokMinimum qtyPecahanBoleh kodeToqoo namaToqoo diubahTerakhir
   }
 }
@@ -566,8 +566,24 @@ query LembarHitung($toko: UUID!)
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   barangs(where: { tokoId: { eq: $toko }, aktif: { eq: true } }, orderBy: [{ kategori: ASC }, { kode: ASC }], limit: 5000) {
-    kode nama kategori satuanDasar ukuranLembar qtyPecahanBoleh
+    kode nama kategori merek satuanDasar ukuranLembar qtyPecahanBoleh
     barangToqoos_on_barang(limit: 20) { namaToqoo }
+  }
+}
+
+# pemilik. [rev 3.19] (decision 289) The latest cost of each item of the store for the Barang screen: its newest stock
+# layer's biaya_satuan + biaya_tambahan per base unit and that layer's date (VBiayaTerakhirBarang); an item with no
+# layer has no row. Read only: a cost changes through Pembelian, the freight split, the opening load and stock
+# adjustments, never through an item action. Paged by $batas and $lewati in barangId order.
+query BiayaTerakhirBarang($toko: UUID!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vBiayaTerakhirBarangs(where: { tokoId: { eq: $toko } }, orderBy: [{ barangId: ASC }], limit: $batas, offset: $lewati) {
+    barangId biayaSatuan biayaTambahan biayaTerakhir tanggalMasuk
   }
 }
 

@@ -79,6 +79,8 @@ export const KASUS: Kasus[] = [
   k("B1", "kode_kunci", { kode_kunci: "BRG-1" }),
   k("B1", "nama", { nama: "" }),
   k("B1", "kategori", { kategori: PANJANG(41) }),
+  k("B1", "merek", { merek: PANJANG(41) }),
+  k("B1", "merek", { merek: "" }),
   k("B1", "satuan_dasar", { satuan_dasar: "" }),
   k("B1", "tebal_mm", { tebal_mm: 201 }),
   k("B1", "ukuran_lembar", { ukuran_lembar: PANJANG(41) }),
@@ -699,7 +701,7 @@ describe("each limit itself is accepted", () => {
     ["P1", { id: id(605), dibuat_pada: "2026-12-31T16:59:59.000Z", berlaku_mulai: "2026-12-31" }], // berlaku_mulai = its WIB day
     ["U1", { nama: P(60) }, true],
     ["U1", { uid: P(128), nama: "x" }],
-    ["B3", { nama: P(100), kategori: P(40), satuan_dasar: P(20), tebal_mm: 200, ukuran_lembar: P(40), volume_m3: 9.99999,
+    ["B3", { nama: P(100), kategori: P(40), merek: P(40), satuan_dasar: P(20), tebal_mm: 200, ukuran_lembar: P(40), volume_m3: 9.99999,
       kode_barang_djp: P(20), supplier_utama_tertunda: P(100) }, true],
     ["B3", { tebal_mm: 0, volume_m3: 0.00001, stok_minimum: 0 }, true],
     ["B1", { id: id(606), kode: P(20), kode_kunci: P(20) }],

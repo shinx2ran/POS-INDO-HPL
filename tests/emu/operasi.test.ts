@@ -22,7 +22,7 @@ describe("the connector's operations", () => {
   it("are the operations of 7.1, 7.2, 7.4 and SiapaSaya, in their files", () => {
     const ops = bacaOperasi(BERKAS).map((o) => `${o.berkas}:${o.nama}`).sort();
     expect(ops).toEqual(["aksi.gql:AjukanAksi", "aksi.gql:AksiLangsung", "aksi.gql:AksiLangsungDml", "aksi.gql:JawabanAksi",
-      "baca.gql:AntrianCetak", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarOpname",
+      "baca.gql:AntrianCetak", "baca.gql:BiayaTerakhirBarang", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarOpname",
       "baca.gql:DaftarPelanggan", "baca.gql:DaftarPembayaranSupplier", "baca.gql:DaftarPembelian", "baca.gql:DaftarSupplier",
       "baca.gql:HasilHitungAwal", "baca.gql:KasPembelianTunai", "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak",
       "baca.gql:LaporanKeputusanPpn", "baca.gql:LaporanOngkir", "baca.gql:LaporanOpname", "baca.gql:LaporanOpnameBaris",
@@ -39,8 +39,8 @@ describe("the connector's operations", () => {
   });
 });
 
-// 8.1: the class of every read (the check fields it starts with), the 21 catalogue fields, no cost field.
-const KATALOG_21 = ["barangId", "satuanJualId", "kode", "nama", "kategori", "satuanDasar", "tebalMm", "ukuranLembar", "satuan", "isi",
+// 8.1: the class of every read (the check fields it starts with), the 22 catalogue fields ([rev 3.19] merek), no cost field.
+const KATALOG_22 = ["barangId", "satuanJualId", "kode", "nama", "kategori", "merek", "satuanDasar", "tebalMm", "ukuranLembar", "satuan", "isi",
   "urutan", "aktif", "hargaStandar", "hargaTukang", "hargaLangganan", "stokDasar", "stokMinimum", "qtyPecahanBoleh", "kodeToqoo",
   "namaToqoo", "diubahTerakhir"];
 /** 8.1 (b): fields no operasional read may select. */
@@ -54,7 +54,7 @@ const KELAS: Record<string, string[]> = {
     "LaporanOpname", "LaporanOpnameBaris"],
   pemilik: ["DaftarGalat", "LogAudit", "NamaAnggota", "PersetujuanMenungguPemilik", "DaftarOpname", "TinjauOpname", "TautanOpname", "HasilHitungAwal", "RiwayatStokOpname",
     "LaporanStokNilai", "StokAkhirBulanNilai", "PenjualanMargin", "PerluKeputusanPpn",
-    "LaporanPengeluaranNilai", "LaporanOpnameNilai"],
+    "LaporanPengeluaranNilai", "LaporanOpnameNilai", "BiayaTerakhirBarang"],
   // [rev 3.1] 8.1 class pembelian (review R-F4): the owner, and the senior where pembelian_oleh_senior
   pembelian: ["DaftarSupplier", "PembelianById", "PembelianByNomor", "KasPembelianTunai", "TagihanSupplier", "SaldoSupplier",
     "PengaturanPajakToko", "DaftarPembelian", "DaftarPembayaranSupplier", "TagihanSupplierSemua", "LaporanPembelian",
@@ -128,9 +128,9 @@ describe("8.1 checks of the reads", () => {
   it("every baca.gql read but SiapaSaya has a class", () => {
     expect([...ops.keys()].filter((n) => n !== "SiapaSaya").sort()).toEqual(Object.values(KELAS).flat().sort());
   });
-  it.each(["KatalogKasir", "KatalogKasirSejak"])("%s selects exactly the 21 fields (8.1 a)", (nama) => {
+  it.each(["KatalogKasir", "KatalogKasirSejak"])("%s selects exactly the 22 fields (8.1 a)", (nama) => {
     const v = namaField(ops.get(nama)!.selectionSet).find((f) => f.name.value === "vKatalogs")!;
-    expect(namaField(v.selectionSet).map((f) => f.name.value)).toEqual(KATALOG_21);
+    expect(namaField(v.selectionSet).map((f) => f.name.value)).toEqual(KATALOG_22);
   });
   it.each(KELAS.operasional!)("%s selects no cost field (8.1 b)", (nama) => {
     const f = semua(ops.get(nama)!.selectionSet).map((x) => x.name.value);

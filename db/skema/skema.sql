@@ -53,6 +53,7 @@ CREATE TABLE public.barang (
     kode text NOT NULL,
     kode_barang_djp text,
     kode_kunci text NOT NULL,
+    merek text,
     nama text NOT NULL,
     qty_pecahan_boleh boolean NOT NULL,
     satuan_dasar text NOT NULL,

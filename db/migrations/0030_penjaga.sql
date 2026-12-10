@@ -20,7 +20,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('keanggotaan_toko', 'ubah', 'peran,aktif,diubah_pada,diubah_oleh'),
     ('rahasia_pengguna', 'ubah', 'pin_hash,salah_berturut,terkunci_sampai,diubah_pada'),
     ('penghitung_nota', 'ubah', 'nomor_terakhir,diubah_pada'),
-    ('barang', 'ubah', 'nama,kategori,satuan_dasar,tebal_mm,ukuran_lembar,volume_m3,stok_minimum,supplier_utama_id,supplier_utama_tertunda,kode_barang_djp,qty_pecahan_boleh,aktif,diubah_pada,diubah_oleh'),
+    ('barang', 'ubah', 'nama,kategori,merek,satuan_dasar,tebal_mm,ukuran_lembar,volume_m3,stok_minimum,supplier_utama_id,supplier_utama_tertunda,kode_barang_djp,qty_pecahan_boleh,aktif,diubah_pada,diubah_oleh'),
     ('barang_toqoo', 'ubah', 'kode_toqoo,nama_toqoo,barang_id,diubah_pada,diubah_oleh'),
     ('satuan_jual', 'ubah', 'isi,kode_satuan_djp,urutan,aktif,diubah_pada,diubah_oleh'),
     ('pelanggan', 'ubah', 'nama,telepon,alamat,jenis,orang_badan,jenis_identitas,nomor_identitas,jenis_nota_biasa,terima_komisi,rekening_komisi,status_ptkp,catatan_kasir,aktif,diubah_pada,diubah_oleh'),

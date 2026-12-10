@@ -243,9 +243,9 @@ describe("[rev 3.17] tunai + transfer on one nota through the connector (decisio
 });
 
 describe("the catalogue and the customer list", () => {
-  it("KatalogKasir rows hold exactly the 21 fields; the selling units of the seeded items are there", async () => {
+  it("KatalogKasir rows hold exactly the 22 fields ([rev 3.19] merek); the selling units of the seeded items are there", async () => {
     const r = await kueri<{ vKatalogs: J[] }>(kasir.dc, "KatalogKasir", { toko: CV, batas: 1000, lewati: 0 });
-    for (const x of r.vKatalogs) expect(Object.keys(x)).toHaveLength(21);
+    for (const x of r.vKatalogs) expect(Object.keys(x)).toHaveLength(22);
     const lembar = r.vKatalogs.find((x) => x.satuanJualId.replace(/-/g, "") === SJ.trip_lembar.replace(/-/g, ""))!;
     expect(lembar).toMatchObject({ kode: "UJI-TRP9", satuan: "lembar", aktif: true, kodeToqoo: "TQ-UJI-001" });
     expect(Number(lembar.hargaStandar)).toBe(120_000);
