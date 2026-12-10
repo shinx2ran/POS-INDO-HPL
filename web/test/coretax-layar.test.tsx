@@ -3,7 +3,7 @@
 // The fake backend stands in for the database. Every name and number is invented.
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
@@ -20,10 +20,12 @@ import { CV, muatanTunai, palsuMasuk, SEKARANG, satuanDari } from "./bantu.ts";
 beforeEach(() => { pengaturanKirim.opsi = { jeda: [1, 1, 1], acak: () => 0 }; vi.useFakeTimers({ toFake: ["Date"], now: SEKARANG, shouldAdvanceTime: true }); });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); pengaturanKirim.opsi = {}; });
 
+function Lokasi() { const l = useLocation(); return <output data-testid="lokasi">{l.pathname + l.search}</output>; }
 function pasang(a: AdapterPalsu, jalur: string) {
   localStorage.setItem("pos:perangkat", "PC kasir");
   return render(
     <MemoryRouter initialEntries={[jalur]}>
+      <Lokasi />
       <PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><App /></PenyediaApp>
     </MemoryRouter>,
   );
@@ -290,12 +292,116 @@ describe("Tugas Coretax", () => {
   });
 });
 
+describe("the Coretax form is modal, belongs to one nota and keeps its request across leaving the page", () => {
+  /** Two faktur notas, each recorded and then cancelled: two pembatalan tasks. */
+  async function duaTugas() {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    const satu = await jual(a);
+    const dua = await jual(a);
+    for (const f of [satu.faktur, dua.faktur]) { await catatLangsung(a, f.id, "Approved", `04000000000${f === satu.faktur ? "01" : "02"}`); await batalkan(a, f.id); }
+    return { a, A: satu.faktur, B: dua.faktur };
+  }
+  it("Tab and Shift+Tab stay inside the form, and everything behind it is inert", async () => {
+    const u = userEvent.setup();
+    const { a, A, B } = await duaTugas();
+    pasang(a, "/tugas-coretax");
+    await u.click(await screen.findByRole("button", { name: `Catat Coretax ${A.nomor}` }));
+    const f = await screen.findByRole("dialog", { name: "Catat Coretax" });
+    await waitFor(() => expect(document.activeElement).toBe(kotak("Nomor Coretax")));
+    await u.tab({ shift: true });
+    expect(f.contains(document.activeElement)).toBe(true);
+    for (let n = 0; n < 8; n++) { await u.tab(); expect(f.contains(document.activeElement), `Tab ${n}`).toBe(true); }
+    for (let n = 0; n < 8; n++) { await u.tab({ shift: true }); expect(f.contains(document.activeElement), `Shift+Tab ${n}`).toBe(true); }
+    expect(screen.getByRole("button", { name: `Catat Coretax ${B.nomor}`, hidden: true }).closest("[inert]")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Muat ulang", hidden: true }).closest("[inert]")).not.toBeNull();
+    expect(f.closest("[inert]")).toBeNull();
+    // closing it frees the page again
+    await u.click(within(f).getByRole("button", { name: "Batal" }));
+    expect(screen.getByRole("button", { name: `Catat Coretax ${B.nomor}` }).closest("[inert]")).toBeNull();
+  });
+
+  it("a form belongs to its nota: reaching another row's button anyway gives an empty form with that nota's own status, and A's number is never sent for B", async () => {
+    const u = userEvent.setup();
+    const { a, A, B } = await duaTugas();
+    pasang(a, "/tugas-coretax");
+    await u.click(await screen.findByRole("button", { name: `Catat Coretax ${A.nomor}` }));
+    await u.type(kotak("Nomor Coretax"), "AAAA111");
+    expect(kotak("Status Coretax").value).toBe("dibatalkan");
+    // (a click that gets past the inert page, as the review's repro did with Shift+Tab)
+    const { fireEvent } = await import("@testing-library/react");
+    fireEvent.click(screen.getByRole("button", { name: `Catat Coretax ${B.nomor}`, hidden: true }));
+    await waitFor(() => expect(screen.getByText(new RegExp(`Nota ${B.nomor},`))).toBeTruthy());
+    expect(kotak("Nomor Coretax").value).toBe("");
+    await u.type(kotak("Nomor Coretax"), "BBBB222");
+    await u.click(screen.getByRole("button", { name: "Simpan catatan" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Catat Coretax" })).toBeNull());
+    const kirim = a.log.filter((x) => x.aksi === "catat_coretax").at(-1)!;
+    expect(kirim.muatan).toMatchObject({ nota_id: B.id, coretax_nomor: "BBBB222" });
+    // the success line names the nota that was sent
+    expect(await screen.findByText(`Catatan Coretax nota ${B.nomor} disimpan`)).toBeTruthy();
+  });
+
+  it("a lost answer, then leaving the page and coming back: the form of that nota is locked as it was sent, and Kirim ulang uses the SAME key", async () => {
+    const u = userEvent.setup();
+    const a = await palsuMasuk("pemilik@contoh.test");
+    const { faktur } = await jual(a);
+    const asli = a.aksiSekali.bind(a);
+    const k = { putus: true };
+    const kunciDilihat: string[] = [];
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === "catat_coretax") {
+        kunciDilihat.push(kunci);
+        if (k.putus) throw new GalatTransport("Failed to fetch");   // never reaches the database
+      }
+      return asli(ak, toko, kunci, muatan);
+    });
+    pasang(a, "/riwayat");
+    let d = await bukaDetail(u, faktur.nomor);
+    await u.click(await within(d).findByRole("button", { name: "Catat Coretax" }));
+    let f = await screen.findByRole("dialog", { name: "Catat Coretax" });
+    await u.type(kotak("Nomor Coretax"), "0400000000001");
+    await u.type(kotak("Status Coretax"), "Approved");
+    await u.click(within(f).getByRole("button", { name: "Simpan catatan" }));
+    expect(await within(f).findByText(/Pengiriman belum pasti/, {}, { timeout: 10_000 })).toBeTruthy();
+    // leave the page (the form is locked: its only ways out are the page itself) and come back
+    await u.click(screen.getByRole("link", { name: "Kas harian", hidden: true }));
+    await screen.findByRole("heading", { name: /Kas/ });
+    await u.click(screen.getByRole("link", { name: "Riwayat", hidden: true }));
+    d = await bukaDetail(u, faktur.nomor);
+    await u.click(await within(d).findByRole("button", { name: "Catat Coretax" }));
+    f = await screen.findByRole("dialog", { name: "Catat Coretax" });
+    expect(await within(f).findByText(/Pengiriman belum pasti/)).toBeTruthy();
+    expect(kotak("Nomor Coretax").value).toBe("0400000000001");
+    expect(kotak("Nomor Coretax").disabled).toBe(true);
+    k.putus = false;
+    await u.click(within(f).getByRole("button", { name: "Kirim ulang" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Catat Coretax" })).toBeNull());
+    expect(new Set(kunciDilihat).size).toBe(1);
+    expect(await a.catatanCoretax(CV, faktur.id)).toHaveLength(1);
+  }, 40_000);
+});
+
 describe("Riwayat?nota=: the link from a task opens that nota", () => {
-  it("opens the detail of the nota with that number, whatever its date", async () => {
+  it("opens the detail of the nota with that number, whatever its date, and takes the parameter out of the address", async () => {
     const a = await palsuMasuk("pemilik@contoh.test");
     const { faktur } = await jual(a);
     pasang(a, `/riwayat?nota=${encodeURIComponent(faktur.nomor)}`);
     const d = await screen.findByRole("dialog", { name: "Detail nota" });
     expect(await within(d).findByRole("button", { name: "Catat Coretax" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("lokasi").textContent).toBe("/riwayat"));
+  });
+  it("a number that does not exist says so, and the parameter is gone", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    pasang(a, "/riwayat?nota=ZZZ-TIDAK-ADA");
+    expect(await screen.findByText("Nota tidak ditemukan")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("lokasi").textContent).toBe("/riwayat"));
+    expect(screen.queryByRole("dialog", { name: "Detail nota" })).toBeNull();
+  });
+  it("a failed read says why, and the parameter is gone", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    vi.spyOn(a, "notaByNomor").mockRejectedValue(new GalatTransport("Failed to fetch"));
+    pasang(a, "/riwayat?nota=F-1");
+    expect(await screen.findByText("Tidak ada koneksi")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("lokasi").textContent).toBe("/riwayat"));
   });
 });

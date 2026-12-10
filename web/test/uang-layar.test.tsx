@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { MemoryRouter } from "react-router";
 import { PESAN_KODE } from "@pos/kontrak";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
@@ -253,6 +253,63 @@ describe("Kasir: harga manual per satuan (a dialog, no longer window.prompt)", (
     await waitFor(() => expect(document.activeElement).toBe(tombol));
   });
 
+  describe("a barcode scanner typing into the open box", () => {
+    afterEach(() => { vi.useRealTimers(); });
+    it("a burst of 8 or more digits right before Enter is not a price: the dialog stays, the text before the burst returns, a sentence says why", async () => {
+      const { u } = await siapKasir();
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-07T03:00:00Z") });
+      await u.click(screen.getByTitle("Harga manual"));
+      const kotak = await within(await screen.findByRole("dialog", { name: "Harga manual" })).findByLabelText("Harga manual per satuan") as HTMLInputElement;
+      await u.clear(kotak);
+      await u.type(kotak, "12");
+      vi.setSystemTime(new Date("2026-12-07T03:00:01Z"));          // the person is done; the scanner then types its 13 digits at once
+      await u.type(kotak, "8991234567890{Enter}");
+      expect(screen.getByRole("dialog", { name: "Harga manual" })).toBeTruthy();
+      expect(screen.getByText("Terbaca seperti pindaian barcode. Harga tidak diubah.")).toBeTruthy();
+      expect(kotak.value).toBe("12");
+      expect(screen.queryByTestId("harga-manual")).toBeNull();
+      expect(screen.getByTestId("total").textContent).toContain("Rp 185.000");
+    });
+    it("a scan that replaces a selected six-digit price is still a scan (counted by rapid changes, not digits gained)", async () => {
+      const { u } = await siapKasir();
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-07T03:00:00Z") });
+      await u.click(screen.getByTitle("Harga manual"));
+      const kotak = await within(await screen.findByRole("dialog", { name: "Harga manual" })).findByLabelText("Harga manual per satuan") as HTMLInputElement;
+      await u.clear(kotak);
+      await u.paste("250000");
+      vi.setSystemTime(new Date("2026-12-07T03:00:01Z"));
+      kotak.select();                                              // as the box does on focus: the scan types over the old price
+      await u.keyboard("8991234567890{Enter}");
+      expect(screen.getByRole("dialog", { name: "Harga manual" })).toBeTruthy();
+      expect(screen.getByText("Terbaca seperti pindaian barcode. Harga tidak diubah.")).toBeTruthy();
+      expect(kotak.value).toBe("250.000");
+      expect(screen.getByTestId("total").textContent).toContain("Rp 185.000");
+    });
+    it("typing at human speed, and a paste followed by a later Enter, still set the price", async () => {
+      const { u } = await siapKasir();
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-07T03:00:00Z") });
+      await u.click(screen.getByTitle("Harga manual"));
+      const kotak = await within(await screen.findByRole("dialog", { name: "Harga manual" })).findByLabelText("Harga manual per satuan") as HTMLInputElement;
+      await u.clear(kotak);
+      let t = Date.now();
+      for (const d of "12500000") { t += 150; vi.setSystemTime(new Date(t)); await u.keyboard(d); }
+      t += 150;
+      vi.setSystemTime(new Date(t));
+      await u.keyboard("{Enter}");
+      expect(screen.queryByRole("dialog", { name: "Harga manual" })).toBeNull();
+      expect(screen.getByTitle("Harga manual").textContent).toBe("12.500.000");
+      // a paste of many digits, then Enter a moment later
+      await u.click(screen.getByTitle("Harga manual"));
+      const k2 = await within(await screen.findByRole("dialog", { name: "Harga manual" })).findByLabelText("Harga manual per satuan") as HTMLInputElement;
+      await u.clear(k2);
+      await u.paste("1234567890");
+      t += 500;
+      vi.setSystemTime(new Date(t));
+      await u.keyboard("{Enter}");
+      expect(screen.getByTitle("Harga manual").textContent).toBe("1.234.567.890");
+    });
+  });
+
   it("an empty box is a cancel, and a price over the limit says the invalid-price message", async () => {
     const { u } = await siapKasir();
     await u.click(screen.getByTitle("Harga manual"));
@@ -264,7 +321,9 @@ describe("Kasir: harga manual per satuan (a dialog, no longer window.prompt)", (
     await u.click(screen.getByTitle("Harga manual"));
     const k2 = await within(await screen.findByRole("dialog", { name: "Harga manual" })).findByLabelText("Harga manual per satuan");
     await u.clear(k2);
-    await u.type(k2, "9000000000001{Enter}");
+    await u.paste("9000000000001");
+    await new Promise((r) => setTimeout(r, 130));   // (a paste and a later Enter, not a scanner's burst)
+    await u.keyboard("{Enter}");
     expect(await screen.findByText(PESAN_KODE.HARGA_TIDAK_VALID!)).toBeTruthy();
     expect(screen.getByTestId("total").textContent).toContain("Rp 185.000");
   });

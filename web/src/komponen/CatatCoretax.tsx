@@ -2,16 +2,17 @@
 // its status. The app only stores them; the faktur itself is made in Coretax, outside. One request key per entry (useNiat): kept after a
 // refusal, and when the answer is lost the form is locked and only "Kirim ulang" (the same request) or "Periksa" is possible.
 import type { Jawaban } from "@pos/kontrak";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { bersihNomor, pesanCatatCoretax, periksaCoretax } from "../data/coretax.ts";
 import { tanggalWib } from "../data/waktu.ts";
 import { BannerBelumPasti, periksaNiat } from "./beli.tsx";
 import { type HasilTulis, useNiat } from "./niat.ts";
 import { PesanInfo, Tombol } from "./umum.tsx";
+import { jebakTab, useBelakangInert } from "./useJebakFokus.ts";
 
-const NAMA = "catat";
 type M = Record<string, unknown>;
-interface Tampil { label: string }
+/** What is kept with the intent: the line of the banner, and the form as it was sent (a form opened again after an unknown outcome shows it, locked). */
+interface Tampil { label: string; nomor: string; tanggal: string; status: string; notaNomor: string }
 
 export function CatatCoretax({ toko, nota, statusAwal = "", onTutup, onSelesai }: {
   toko: string;
@@ -20,13 +21,19 @@ export function CatatCoretax({ toko, nota, statusAwal = "", onTutup, onSelesai }
   statusAwal?: string;
   onTutup: () => void;
   /** the owner's record is stored: the answer, so the screen can reload */
-  onSelesai: (j: Jawaban) => void;
+  onSelesai: (j: Jawaban, nota: { id: string; nomor: string }) => void;
 }) {
-  const niat = useNiat(toko);
+  // one intent per nota, kept across leaving the screen: an unknown outcome is not dropped, and the form of that nota opened again
+  // sends the same request under the same key
+  const niat = useNiat(toko, { simpan: "coretax" });
+  const NAMA = `catat-${nota.id}`;
   const hari = tanggalWib(new Date());
-  const [nomor, setNomor] = useState("");
-  const [tanggal, setTanggal] = useState(hari);
-  const [status, setStatus] = useState(statusAwal);
+  const [pulih] = useState<Tampil | null>(() => (niat.tidakPasti(NAMA) ? ((niat.tampilnya(NAMA) as Tampil | undefined) ?? null) : null));
+  const [nomor, setNomor] = useState(pulih?.nomor ?? "");
+  const [tanggal, setTanggal] = useState(pulih?.tanggal ?? hari);
+  const [status, setStatus] = useState(pulih?.status ?? statusAwal);
+  const dialog = useRef<HTMLDivElement>(null);
+  useBelakangInert(dialog);
   const [galat, setGalat] = useState<{ kolom: "nomor" | "tanggal" | "status"; pesan: string } | null>(null);
   const [tolak, setTolak] = useState<string | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
@@ -35,7 +42,7 @@ export function CatatCoretax({ toko, nota, statusAwal = "", onTutup, onSelesai }
   const kunci = beku || niat.sibuk;
 
   const urus = (h: HasilTulis<M>) => {
-    if (h.jenis === "ok") onSelesai(h.jawaban as Jawaban);
+    if (h.jenis === "ok") { niat.selesai(NAMA); onSelesai(h.jawaban as Jawaban, nota); }
     else if (h.jenis === "tolak") setTolak(pesanCatatCoretax(h.jawaban));
     else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
     // "periksa": the form is locked and the banner offers the same request again
@@ -46,7 +53,7 @@ export function CatatCoretax({ toko, nota, statusAwal = "", onTutup, onSelesai }
     const p = periksaCoretax({ nomor, tanggal, status }, nota.tanggal, hari);
     if (!p.ok) { setGalat({ kolom: p.kolom, pesan: p.pesan }); return; }
     setGalat(null);
-    const salinan: Tampil = { label: `Catat Coretax nota ${nota.nomor}, nomor ${p.muatan.coretax_nomor}` };
+    const salinan: Tampil = { label: `Catat Coretax nota ${nota.nomor}, nomor ${p.muatan.coretax_nomor}`, nomor, tanggal, status, notaNomor: nota.nomor };
     urus(await niat.tulis<M>(NAMA, "catat_coretax", { versi: 1, nota_id: nota.id, ...p.muatan }, salinan));
   };
   const ulang = async () => { setPesan(null); setTolak(null); urus(await niat.ulang<M>(NAMA, "catat_coretax")); };
@@ -57,13 +64,22 @@ export function CatatCoretax({ toko, nota, statusAwal = "", onTutup, onSelesai }
     if (j === null) return;
     if (typeof j === "string") return setPesan(j);
     niat.selesai(NAMA);
-    onSelesai(j);
+    onSelesai(j, nota);
   };
+  // an ok answer that arrived while this form was closed (decision 281): shown once as a finished result, then dropped
+  useEffect(() => {
+    const x = niat.hasilTertunda(NAMA);
+    if (!x) return;
+    niat.buangHasilTertunda(NAMA);
+    onSelesai(x.jawaban as Jawaban, nota);
+    // once, when the form is opened
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const kesalahan = (k: "nomor" | "tanggal" | "status") => (galat?.kolom === k ? <div role="alert" className="text-xs text-red-700">{galat.pesan}</div> : null);
   return (
-    <div role="dialog" aria-modal="true" aria-label="Catat Coretax" className="jangan-cetak dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
-      onKeyDown={(e) => { if (e.key === "Escape" && !kunci) onTutup(); }}>
+    <div ref={dialog} role="dialog" aria-modal="true" aria-label="Catat Coretax" className="jangan-cetak dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+      onKeyDown={(e) => { if (jebakTab(e)) return; if (e.key === "Escape" && !kunci) onTutup(); }}>
       <div className="dialog-panel flex w-full max-w-md flex-col gap-2 rounded bg-white p-4 shadow-lg">
         <h2 className="text-lg font-bold">Catat Coretax</h2>
         <p className="text-sm text-slate-600">Nota {nota.nomor}, tanggal {nota.tanggal}. Isi dengan yang tertera di Coretax.</p>

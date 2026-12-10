@@ -50,6 +50,7 @@ import { bacaRiwayatLokal, CariBarang, type CariBarangRef, type PilihanBarang, s
 import { useKirim } from "../komponen/kirim.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { KotakUang } from "../komponen/KotakUang.tsx";
+import { jebakTab } from "../komponen/useJebakFokus.ts";
 import { InputUang, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 import { PESAN_KODE } from "@pos/kontrak";
@@ -177,7 +178,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   const [sibuk, setSibuk] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   // "Harga manual per satuan": the small dialog of one line (the row, the text typed, where the focus returns to)
-  const [hargaManual, setHargaManual] = useState<{ i: number; id: { barangId: string; satuanJualId: string; tokoId: string }; nama: string; teks: string; dari: HTMLElement | null } | null>(null);
+  const [hargaManual, setHargaManual] = useState<{ i: number; id: { barangId: string; satuanJualId: string; tokoId: string }; nama: string; teks: string; dari: HTMLElement | null; info?: string } | null>(null);
+  // what the box held and when it changed (ms), to tell a barcode scanner's burst from a person typing
+  const riwayatKetik = useRef<{ t: number; teks: string }[]>([]);
   const [berubah, setBerubah] = useState<Set<number>>(new Set());
   const [memuat, setMemuat] = useState(true);
   const [galatKatalog, setGalatKatalog] = useState<string | null>(null);
@@ -903,6 +906,18 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   const pakaiHargaManual = () => {
     if (!hargaManual) return;
     const { i, id, teks } = hargaManual;
+    // a barcode scanner types into the focused box and ends with Enter: 8 or more digit-adding changes of the box within 300 ms before this is no
+    // person typing (a paste is one change). Counted by changes, not digits gained: the scan replaces the selected old price.
+    const akhir = Date.now();
+    const digit = (t: string) => t.replace(/\D/g, "").length;
+    const r = riwayatKetik.current;
+    const tambah = r.filter((x, j) => j > 0 && x.t >= akhir - 300 && digit(x.teks) > digit(r[j - 1]!.teks)).length;
+    if (tambah >= 8) {
+      const lama = [...riwayatKetik.current].reverse().find((x) => x.t < akhir - 300) ?? riwayatKetik.current[0]!;
+      setHargaManual({ ...hargaManual, teks: lama.teks, info: "Terbaca seperti pindaian barcode. Harga tidak diubah." });
+      riwayatKetik.current = [{ t: akhir - 301, teks: lama.teks }];
+      return;
+    }
     const n = teks.trim() === "" ? null : Number(teks.replace(/\./g, ""));
     tutupHargaManual();
     if (n !== null && !(Number.isSafeInteger(n) && n >= 0 && n <= HARGA_MANUAL_MAKS)) setInfo(PESAN_KODE.HARGA_TIDAK_VALID ?? "Harga tidak valid");
@@ -1124,7 +1139,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
                       </select>
                     </td>
                     <td className="kb-harga pr-1 text-right">
-                      <button type="button" title="Harga manual" className="harga-ubah h-9 rounded px-2 tabular-nums max-[799px]:h-11" onClick={(e) => setHargaManual({ i, id: { barangId: b.barangId, satuanJualId: b.satuanJualId, tokoId: b.tokoId }, nama: barang?.nama ?? s?.nama ?? "", teks: angka(hg.harga), dari: e.currentTarget })}>{angka(hg.harga)}</button>
+                      <button type="button" title="Harga manual" className="harga-ubah h-9 rounded px-2 tabular-nums max-[799px]:h-11" onClick={(e) => { riwayatKetik.current = [{ t: Date.now(), teks: angka(hg.harga) }]; setHargaManual({ i, id: { barangId: b.barangId, satuanJualId: b.satuanJualId, tokoId: b.tokoId }, nama: barang?.nama ?? s?.nama ?? "", teks: angka(hg.harga), dari: e.currentTarget }); }}>{angka(hg.harga)}</button>
                       {hg.standar ? <span className="ml-1 text-xs text-slate-500">std</span> : null}
                     </td>
                     <td className="kb-jumlah px-1 text-right tabular-nums">{angka(Number((BigInt(Math.round(Number(b.qty) * 1000)) * BigInt(hg.harga) + 500n) / 1000n))}</td>
@@ -1323,22 +1338,17 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if (e.key === "Escape") { e.preventDefault(); tutupHargaManual(); return; }
-            if (e.key !== "Tab") return;
-            // Tab and Shift+Tab go round inside the dialog
-            const f = [...e.currentTarget.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href]")].filter((x) => !x.matches(":disabled"));
-            const awal = f[0];
-            const akhir = f[f.length - 1];
-            if (e.shiftKey && (document.activeElement === awal || !e.currentTarget.contains(document.activeElement))) { e.preventDefault(); akhir?.focus(); }
-            else if (!e.shiftKey && (document.activeElement === akhir || !e.currentTarget.contains(document.activeElement))) { e.preventDefault(); awal?.focus(); }
+            jebakTab(e);
           }}>
           <div className="dialog-panel w-full max-w-sm rounded bg-white p-4 shadow-xl">
             <h2 className="mb-1 text-lg font-bold">Harga manual per satuan</h2>
             {hargaManual.nama ? <p className="mb-2 text-sm text-slate-600">{hargaManual.nama}</p> : null}
             <label className="flex flex-col text-sm">Harga manual per satuan
               <KotakUang aria-label="Harga manual per satuan" autoFocus onFocus={(e) => e.currentTarget.select()} className="rounded border border-slate-300 px-2 py-1 text-right tabular-nums"
-                value={hargaManual.teks} onTeks={(t) => setHargaManual((x) => (x ? { ...x, teks: t } : x))}
+                value={hargaManual.teks} onTeks={(t) => { riwayatKetik.current.push({ t: Date.now(), teks: t }); setHargaManual((x) => (x ? { ...x, teks: t, info: undefined } : x)); }}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); pakaiHargaManual(); } }} />
             </label>
+            {hargaManual.info ? <p role="status" className="mt-1 text-sm text-amber-800">{hargaManual.info}</p> : null}
             <div className="mt-3 flex gap-2">
               <Tombol onClick={pakaiHargaManual}>Pakai harga</Tombol>
               <Tombol varian="kedua" onClick={tutupHargaManual}>Batal</Tombol>

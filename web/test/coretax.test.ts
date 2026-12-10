@@ -41,10 +41,12 @@ describe("pesanCatatCoretax: a sentence for every refusal", () => {
   it("maps each code and each sebab", () => {
     const m = (kolom: string, sebab?: string) => pesanCatatCoretax({ kode: "MUATAN_TIDAK_VALID", rincian: sebab ? { kolom, sebab } : { kolom } });
     expect(m("coretax_nomor", "spasi")).toBe(PESAN_CORETAX.nomorSpasi);
-    expect(m("coretax_nomor")).toBe(PESAN_CORETAX.nomorKosong);
+    // without a sebab the database says only that the field is wrong: no claim that it was left empty
+    expect(m("coretax_nomor")).toBe("Nomor Coretax tidak valid");
     expect(m("coretax_tanggal", "sebelum_nota")).toBe(PESAN_CORETAX.tanggalSebelumNota);
     expect(m("coretax_tanggal", "masa_depan")).toBe(PESAN_CORETAX.tanggalMasaDepan);
-    expect(m("coretax_status")).toBe(PESAN_CORETAX.statusKosong);
+    expect(m("coretax_status")).toBe("Status Coretax tidak valid");
+    expect(m("coretax_tanggal")).toBe("Tanggal Coretax tidak valid");
     expect(pesanCatatCoretax({ kode: "NOTA_BUKAN_FAKTUR" })).toBe("Nota ini bukan faktur pajak, jadi tidak dicatat di Coretax");
     expect(pesanCatatCoretax({ kode: "NOTA_TIDAK_DITEMUKAN" })).toBe("Nota tidak ditemukan");
     expect(pesanCatatCoretax({ kode: "PERAN_TIDAK_BOLEH" })).toBe("Hanya pemilik yang boleh mencatat Coretax");

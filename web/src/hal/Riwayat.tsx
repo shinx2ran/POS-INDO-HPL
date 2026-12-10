@@ -137,8 +137,8 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
           </section>
         ) : null}
         {catatCoretax && nota ? (
-          <CatatCoretax toko={toko} nota={{ id: nota.id, nomor: nota.nomor, tanggal: nota.tanggal }} onTutup={() => setCatatCoretax(false)}
-            onSelesai={() => { setCatatCoretax(false); setCoretaxUlang((x) => x + 1); setPesan(`Catatan Coretax nota ${nota.nomor} disimpan`); setPesanOk(true); }} />
+          <CatatCoretax key={nota.id} toko={toko} nota={{ id: nota.id, nomor: nota.nomor, tanggal: nota.tanggal }} onTutup={() => setCatatCoretax(false)}
+            onSelesai={(_j, n) => { setCatatCoretax(false); setCoretaxUlang((x) => x + 1); setPesan(`Catatan Coretax nota ${n.nomor} disimpan`); setPesanOk(true); }} />
         ) : null}
         {nota && baris.status === "aktif" && tokoAktif && tokoAktif.peran !== "konsultan" ? (
           // [rev 3.7] Koreksi: the replacement is built on the Kasir screen from this nota (4.5 koreksi_nota)
@@ -249,16 +249,20 @@ export function Riwayat() {
   };
 
   // /riwayat?nota=<nomor>: a link from another screen (Tugas Coretax) opens that nota's detail, whatever its date
-  const [param] = useSearchParams();
+  const [param, aturParam] = useSearchParams();
   const notaDiminta = param.get("nota");
+  const [dariLink, setDariLink] = useState(false);
   useEffect(() => {
-    if (notaDiminta && toko) void cariSemuaTanggal(notaDiminta);
+    if (!notaDiminta || !toko) return;
+    setDariLink(true);
+    // the parameter goes (replace, not push) once the lookup is over, so a reload or a store switch does not open the nota again
+    void cariSemuaTanggal(notaDiminta).finally(() => aturParam((p) => { const n = new URLSearchParams(p); n.delete("nota"); return n; }, { replace: true }));
     // once per number asked for
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notaDiminta, toko]);
 
   if (!toko) return null;
-  const ubahCari = (t: string) => { setCari(t); setInfoCari(null); };
+  const ubahCari = (t: string) => { setCari(t); setInfoCari(null); setDariLink(false); };
   // options come from the loaded rows; a chosen value that no longer occurs (after a reload) counts as "Semua"
   const muatan = daftar ?? [];
   const caraBayar = [...new Set(muatan.map((r) => r.metode).filter((m): m is string => !!m))]
@@ -290,6 +294,7 @@ export function Riwayat() {
         <span>{filterAktif ? "Jumlah yang tampil: " : ""}{aktif.length} nota · {rupiah(aktif.reduce((a, r) => a + r.total, 0))}{daftar && daftar.length >= BATAS_RIWAYAT ? " (hanya dari baris yang dimuat)" : ""}</span>
       </div>
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
+      {dariLink && infoCari ? <PesanInfo warna="kuning">{infoCari}</PesanInfo> : null}
       {daftar && daftar.length >= BATAS_RIWAYAT ? <PesanInfo warna="kuning">Hanya {daftar.length} baris pertama yang dimuat. Persempit tanggal untuk melihat sisanya.</PesanInfo> : null}
       <div className="overflow-x-auto rounded bg-white">
         <table className="tabel-daftar w-full text-sm" aria-label="Daftar nota">

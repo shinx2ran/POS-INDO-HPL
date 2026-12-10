@@ -46,9 +46,9 @@ export function periksaCoretax(i: IsianCoretax, tanggalNota: string, hari: strin
 export function pesanCatatCoretax(j: { kode: string; pesan?: string; rincian?: unknown }): string {
   const r = (j.rincian ?? {}) as { kolom?: string; sebab?: string };
   if (j.kode === "MUATAN_TIDAK_VALID") {
-    if (r.kolom === "coretax_nomor") return r.sebab === "spasi" ? PESAN_CORETAX.nomorSpasi : PESAN_CORETAX.nomorKosong;
-    if (r.kolom === "coretax_tanggal") return r.sebab === "sebelum_nota" ? PESAN_CORETAX.tanggalSebelumNota : r.sebab === "masa_depan" ? PESAN_CORETAX.tanggalMasaDepan : PESAN_CORETAX.tanggalKosong;
-    if (r.kolom === "coretax_status") return PESAN_CORETAX.statusKosong;
+    if (r.kolom === "coretax_nomor") return r.sebab === "spasi" ? PESAN_CORETAX.nomorSpasi : "Nomor Coretax tidak valid";
+    if (r.kolom === "coretax_tanggal") return r.sebab === "sebelum_nota" ? PESAN_CORETAX.tanggalSebelumNota : r.sebab === "masa_depan" ? PESAN_CORETAX.tanggalMasaDepan : "Tanggal Coretax tidak valid";
+    if (r.kolom === "coretax_status") return "Status Coretax tidak valid";
   }
   if (j.kode === "NOTA_BUKAN_FAKTUR") return "Nota ini bukan faktur pajak, jadi tidak dicatat di Coretax";
   if (j.kode === "PERAN_TIDAK_BOLEH") return "Hanya pemilik yang boleh mencatat Coretax";

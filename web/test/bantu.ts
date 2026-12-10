@@ -31,10 +31,16 @@ export function muatanTunai(s: BarisKatalog, qty: string, total: number, ekstra:
 }
 
 /** Kasir: opens the "Harga manual per satuan" dialog of a line (its price button), types `teks` and confirms with Enter. */
-export async function hargaManual(u: { click: (e: Element) => Promise<void>; clear: (e: Element) => Promise<void>; type: (e: Element, t: string) => Promise<void> }, tombol: HTMLElement, teks: string): Promise<void> {
+export async function hargaManual(u: { click: (e: Element) => Promise<void>; clear: (e: Element) => Promise<void>; type: (e: Element, t: string) => Promise<void>; paste: (t: string) => Promise<void>; keyboard: (t: string) => Promise<void> }, tombol: HTMLElement, teks: string): Promise<void> {
   const { screen } = await import("@testing-library/react");
   await u.click(tombol);
   const kotak = (await screen.findByRole("dialog", { name: "Harga manual" })).querySelector("input")!;
   await u.clear(kotak);
-  await u.type(kotak, teks === "" ? "{Enter}" : `${teks}{Enter}`);
+  if (teks.replace(/\D/g, "").length >= 8) {
+    // a long number is pasted and confirmed a moment later: 8 digits in a flash before Enter would be read as a barcode scanner
+    await u.click(kotak);
+    await u.paste(teks);
+    await new Promise((r) => setTimeout(r, 130));
+    await u.keyboard("{Enter}");
+  } else await u.type(kotak, teks === "" ? "{Enter}" : `${teks}{Enter}`);
 }

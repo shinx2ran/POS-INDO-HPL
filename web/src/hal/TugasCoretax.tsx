@@ -112,8 +112,8 @@ function TugasToko({ toko }: { toko: string }) {
       {baris?.length === 0 ? <p className="p-4 text-center text-slate-400">{pilih === "belum" ? "Tidak ada tugas Coretax yang belum selesai" : pilih === "selesai" ? "Belum ada tugas Coretax yang selesai" : "Belum ada tugas Coretax"}</p> : null}
       {adaLagi ? <div className="mt-2"><Tombol varian="kedua" disabled={memuatLagi} onClick={() => void muatLagi()}>Muat lagi</Tombol></div> : null}
       {form ? (
-        <CatatCoretax toko={toko} nota={form.nota} statusAwal={form.statusAwal} onTutup={() => setForm(null)}
-          onSelesai={() => { setForm(null); setInfo(`Catatan Coretax nota ${form.nota.nomor} disimpan`); void muat(); }} />
+        <CatatCoretax key={form.nota.id} toko={toko} nota={form.nota} statusAwal={form.statusAwal} onTutup={() => setForm(null)}
+          onSelesai={(_j, n) => { setForm(null); setInfo(`Catatan Coretax nota ${n.nomor} disimpan`); void muat(); }} />
       ) : null}
     </div>
   );
