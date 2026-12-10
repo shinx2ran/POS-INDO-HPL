@@ -56,6 +56,9 @@ import { PESAN_KODE } from "@pos/kontrak";
 /** The answer of the two-store save, with the screen's nota type (the notas in ascending store id). */
 type DataKeranjang = Omit<DataSimpanKeranjang, "nota"> & { nota: NotaLengkap[] };
 
+/** Said where a held cart (Ditahan) or a Koreksi (Riwayat) was asked for while Kasir still holds work: nothing is loaded and nothing is lost. */
+export const PESAN_KASIR_BELUM_SELESAI = "Kasir masih berisi pekerjaan yang belum selesai. Simpan, tahan, atau kosongkan dulu.";
+
 /** The note beside the options a two-store cart cannot carry (they belong to one nota and have no owner among two). */
 const CATATAN_DUA_TOKO = "Untuk keranjang dua toko: simpan per toko";
 
@@ -143,10 +146,11 @@ const gantiPelanggan = (x: Keranjang, p: PelangganToko | null): Keranjang => ({
  * `aktif`: the screen is on show (the Kasir page, or the quick-Kasir panel while open). Kerangka keeps ONE instance mounted while
  * the cashier moves between pages (so the cart is the same in the panel and on /kasir) and hides it when it is not on show; F9, F4
  * and Escape then do nothing. `kembaliKe`: where "Kembali" of the print view goes after a save made in the panel (the page under
- * it); without it, /kasir. `onBaris`: told the number of cart lines (the badge of the quick-Kasir button). None of them touches how
- * a sale is built, saved, retried or keyed.
+ * it); without it, /kasir. `onBaris`: told the number of cart lines (the badge of the quick-Kasir button). `onBelumSelesai`: told
+ * whether Kasir still holds work (a line, a Koreksi, a save in flight or of unknown outcome): the pages that would send a held cart
+ * or a Koreksi here refuse first while it is true. None of them touches how a sale is built, saved, retried or keyed.
  */
-export function Kasir({ aktif = true, kembaliKe, onBaris }: { aktif?: boolean; kembaliKe?: string; onBaris?: (n: number) => void }) {
+export function Kasir({ aktif = true, kembaliKe, onBaris, onBelumSelesai }: { aktif?: boolean; kembaliKe?: string; onBaris?: (n: number) => void; onBelumSelesai?: (b: boolean) => void }) {
   const { katalog, saya, tokoJual, putus, aturCetakan, perangkat, adapter, tandaiKoneksi } = useApp();
   const kirim = useKirim();
   const navigate = useNavigate();
@@ -187,6 +191,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris }: { aktif?: boolean; k
   const [setujuKertas, setSetujuKertas] = useState<{ id: string; sidik: string } | null>(null);
   const [galatKertas, setGalatKertas] = useState<{ nomor?: string; tanggal?: string }>({});
   const [tersimpan, setTersimpan] = useState<string | null>(null);
+  /** A held cart or a Koreksi reached Kasir while it held work: it was ignored and PESAN_KASIR_BELUM_SELESAI is shown (until Kasir is free). */
+  const [kasirPenuh, setKasirPenuh] = useState(false);
   /**
    * [rev 3.13 review] The unit price at the paper date of each sales unit (`satuanJualId`), as the database answered
    * HARGA_BERUBAH; it prices the lines of that unit (not a manual price) while the paper date, customer and tier are the
@@ -270,6 +276,30 @@ export function Kasir({ aktif = true, kembaliKe, onBaris }: { aktif?: boolean; k
     setTerkirimKertas(null);
   }, []);
 
+  const bersih = () => {
+    lepasMuatPelanggan();
+    matikanKertas();
+    setKoreksi(null);
+    setAlasanKoreksi("");
+    setSetujuKoreksi(null);
+    setK(keranjangKosong(kunciBaru()));
+    setTolak(null);
+    setInfo(null);
+    setPeriksa(false);
+    setPeriksaToko([]);
+    setBerubah(new Set());
+    cariRef.current?.fokus();
+  };
+
+  // Kasir still holds work: a line, a Koreksi, a save in flight or one whose outcome is unknown (what a cashier would lose by a reset)
+  const belumSelesai = k.baris.length > 0 || koreksi !== null || sibuk || periksa;
+  const belumSelesaiRef = useRef(belumSelesai);
+  belumSelesaiRef.current = belumSelesai;
+  const bersihRef = useRef(bersih);
+  bersihRef.current = bersih;
+  useEffect(() => { onBelumSelesai?.(belumSelesai); }, [belumSelesai, onBelumSelesai]);
+  useEffect(() => { if (!belumSelesai) setKasirPenuh(false); }, [belumSelesai]);
+
   // Load the copies (8.5.1) and poll KatalogKasirSejak every 60 s while visible and online (8.5.2).
   const segarkan = useCallback(async (paksa = false) => {
     try {
@@ -297,34 +327,30 @@ export function Kasir({ aktif = true, kembaliKe, onBaris }: { aktif?: boolean; k
     return () => { clearInterval(t); window.removeEventListener("focus", fokus); document.removeEventListener("visibilitychange", fokus); };
   }, [segarkan]);
 
-  // A held cart sent from the Ditahan screen, or a Koreksi from Riwayat.
+  // A held cart sent from the Ditahan screen, or a Koreksi from Riwayat. Kasir is kept mounted, so it may still hold work: then the
+  // state is ignored (and dropped from the history), nothing in Kasir changes and the cashier is told. Otherwise it starts from the
+  // same full reset as Kosongkan (bersih), so nothing of an earlier Koreksi, approval, amount, message or check carries over.
   useEffect(() => {
     const st = lokasi.state as { keranjang?: Record<string, unknown>; toko?: string; koreksi?: ModeKoreksi } | null;
-    if (st?.koreksi) {
+    if (!st?.koreksi && !(st?.keranjang && st.toko)) return;
+    navigate(lokasi.pathname, { replace: true, state: null });
+    if (belumSelesaiRef.current) { setKasirPenuh(true); return; }
+    bersihRef.current();
+    if (st.koreksi) {
       const n = st.koreksi.nota;
       // the koreksi_nota key: kept until its ok answer, and named by the replacement's cart approvals (decision 182)
       setK(keranjangDariNota(n, kunciBaru()));
       setKoreksi(st.koreksi);
-      setAlasanKoreksi("");
-      setSetujuKoreksi(null);
-      matikanKertas();   // a Koreksi is never a paper nota (decision 282)
-      setTolak(null);
-      setInfo(null);
       if (n.pelanggan_id !== PELANGGAN_UMUM_ID) muatPelangganCart(n.toko_id, n.pelanggan_id, n.pembeli.nama, false);
-      else lepasMuatPelanggan();
-      navigate(lokasi.pathname, { replace: true, state: null });
       return;
     }
-    if (st?.keranjang && st.toko) {
+    if (st.keranjang && st.toko) {
       const baru = dariMuatan(st.keranjang, kunciBaru(), st.toko);
       const pid = st.keranjang.pelanggan_id as string | null;
-      setK(baru);
-      matikanKertas();   // a held cart is an ordinary cart (decision 282)
+      setK(baru);   // a held cart is an ordinary cart (decision 282)
       if (pid && pid !== PELANGGAN_UMUM_ID) muatPelangganCart(st.toko, pid, "", false);
-      else lepasMuatPelanggan();
-      navigate(lokasi.pathname, { replace: true, state: null });
     }
-  }, [lokasi.state, lokasi.pathname, navigate, muatPelangganCart, matikanKertas]);
+  }, [lokasi.state, lokasi.pathname, navigate, muatPelangganCart]);
 
   useEffect(() => { onBaris?.(k.baris.length); }, [k.baris.length, onBaris]);
 
@@ -409,21 +435,6 @@ export function Kasir({ aktif = true, kembaliKe, onBaris }: { aktif?: boolean; k
     const r = catatPakai(riwayat, p.item.id);
     setRiwayat(r);
     simpanRiwayatLokal(uid, r);
-  };
-
-  const bersih = () => {
-    lepasMuatPelanggan();
-    matikanKertas();
-    setKoreksi(null);
-    setAlasanKoreksi("");
-    setSetujuKoreksi(null);
-    setK(keranjangKosong(kunciBaru()));
-    setTolak(null);
-    setInfo(null);
-    setPeriksa(false);
-    setPeriksaToko([]);
-    setBerubah(new Set());
-    cariRef.current?.fokus();
   };
 
   const selesai = (nota: NotaLengkap, peringatan: Jawaban["peringatan"]) => {
@@ -848,7 +859,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris }: { aktif?: boolean; k
   // A message that appears or changes (after Simpan or F9, from this screen or from the server) is brought into view inside the panel.
   useEffect(() => {
     kotakPesan.current?.scrollIntoView?.({ block: "nearest" });
-  }, [info, tolak, tersimpan, periksa, kertasTakPasti, ketSetuju, tekanSimpan]);
+  }, [info, tolak, tersimpan, periksa, kertasTakPasti, ketSetuju, tekanSimpan, kasirPenuh]);
 
   // F9 saves, F8 holds, F4 goes to "Uang diterima" (keyboard only, 8.5.5); Escape returns to the search box.
   useEffect(() => {
@@ -1221,9 +1232,10 @@ export function Kasir({ aktif = true, kembaliKe, onBaris }: { aktif?: boolean; k
 
         <label className="flex items-center gap-2 text-sm">Catatan <input aria-label="Catatan nota" maxLength={200} className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-1" value={k.catatan} onChange={(e) => ubahK((x) => ({ ...x, catatan: e.target.value }))} /></label>
         </fieldset>
-        {info || tersimpan || tolak || periksa || kertasTakPasti ? (
+        {info || tersimpan || tolak || periksa || kertasTakPasti || kasirPenuh ? (
           <div ref={kotakPesan} className="flex flex-col gap-2">
             {kertasTakPasti ? <PesanInfo warna="kuning">Isi nota dikunci sampai hasil simpan nota kertas jelas: tekan Periksa nota ini bila ada, atau Simpan lagi (kunci yang sama).</PesanInfo> : null}
+            {kasirPenuh ? <PesanInfo warna="kuning">{PESAN_KASIR_BELUM_SELESAI}</PesanInfo> : null}
             {info ? <PesanInfo warna="kuning">{info}</PesanInfo> : null}
             {tersimpan ? <PesanInfo warna="hijau">{tersimpan}</PesanInfo> : null}
             <PesanTolak jawaban={tolak}>

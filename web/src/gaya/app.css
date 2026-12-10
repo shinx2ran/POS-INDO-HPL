@@ -1014,7 +1014,9 @@ body {
     position: fixed;
     right: 16px;
     bottom: max(16px, env(safe-area-inset-bottom));
-    z-index: 30;
+    /* one under the pages' own side panels (Riwayat's "Detail nota" is z 30 and later in the page, so it would sit over them
+       and cover their last controls when they scroll); the Kasir panel (45) and the drawer (40) stay above it */
+    z-index: 29;
     display: inline-flex;
     align-items: center;
     gap: 8px;

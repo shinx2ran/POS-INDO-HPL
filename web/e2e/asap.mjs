@@ -103,10 +103,22 @@ try {
   await page.getByRole("button", { name: "Buka Kasir cepat" }).click();
   await cepat.waitFor();
   if ((await cepat.getByTestId("baris-keranjang").count()) !== 1) throw new Error("the cart did not survive closing the quick Kasir");
+  // the cart is unfinished: Koreksi nota is refused on this page (nothing is sent to Kasir), and "Buka Kasir" opens the panel
+  await cepat.getByRole("button", { name: "Tutup" }).click();
+  await cepat.waitFor({ state: "hidden" });
+  await page.getByRole("table", { name: "Daftar nota" }).getByText(nomor).click();
+  const detailTolak = page.getByRole("dialog", { name: "Detail nota" });
+  await detailTolak.getByRole("button", { name: "Koreksi nota" }).click();
+  await detailTolak.getByText("Kasir masih berisi pekerjaan yang belum selesai. Simpan, tahan, atau kosongkan dulu.").waitFor();
+  if (await page.getByRole("region", { name: "Koreksi nota" }).count()) throw new Error("a Koreksi was loaded into an unfinished Kasir");
+  await detailTolak.getByRole("button", { name: "Buka Kasir" }).click();
+  await cepat.waitFor();
+  if ((await cepat.getByTestId("baris-keranjang").count()) !== 1) throw new Error("the refused Koreksi changed the cart");
   await cepat.getByRole("button", { name: "Kosongkan" }).click();
   await cepat.getByRole("button", { name: "Tutup" }).click();
   await cepat.waitFor({ state: "hidden" });
-  ok("quick Kasir: opens over Riwayat, keeps its cart when closed");
+  await detailTolak.getByRole("button", { name: "Tutup" }).click();
+  ok("quick Kasir: opens over Riwayat, keeps its cart when closed; a Koreksi is refused while it holds work");
 
   /** The approver's name and PIN at the counter (the fake's invented senior). */
   const pinSenior = async (wadah) => {

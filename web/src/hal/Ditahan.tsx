@@ -7,6 +7,7 @@ import type { NotaDitahan } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { saring } from "../data/saring.ts";
 import { waktuTampil } from "../data/waktu.ts";
+import { PesanKasirPenuh, useKasirUntukHalaman } from "../komponen/Kerangka.tsx";
 import { useBaca, useKirim } from "../komponen/kirim.ts";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
@@ -16,12 +17,14 @@ export function Ditahan() {
   const { adapter, tokoAktif } = useApp();
   const baca = useBaca();
   const kirim = useKirim();
+  const kasir = useKasirUntukHalaman();
   const navigate = useNavigate();
   const toko = tokoAktif?.toko.id ?? null;
   const [daftar, setDaftar] = useState<NotaDitahan[] | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [cari, setCari] = useState("");
+  const [kasirPenuh, setKasirPenuh] = useState(false);
 
   const muat = useCallback(async () => {
     if (!toko) return;
@@ -34,6 +37,9 @@ export function Ditahan() {
   const ubah = async (d: NotaDitahan, status: "dilanjutkan" | "dibuang") => {
     if (!toko) return;
     setTolak(null);
+    setKasirPenuh(false);
+    // Kasir still holds work: the held cart is not taken (lanjutkan_nota_ditahan would use it up), so nothing is lost here
+    if (status === "dilanjutkan" && kasir.belumSelesai) { setKasirPenuh(true); return; }
     const h = await kirim<{ nota_ditahan: { keranjang?: Record<string, unknown> } }>("lanjutkan_nota_ditahan", toko, kunciBaru(), { versi: 1, nota_ditahan_id: d.id, status });
     if (h.jenis === "jawaban" && h.jawaban.ok) {
       if (status === "dilanjutkan") navigate("/kasir", { state: { keranjang: h.jawaban.data?.nota_ditahan.keranjang ?? d.muatan, toko } });
@@ -50,6 +56,7 @@ export function Ditahan() {
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Nota ditahan</Judul>
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       <PesanTolak jawaban={tolak} />
+      {kasirPenuh ? <PesanKasirPenuh /> : null}
       {daftar?.length ? <SaringDaftar nilai={cari} ubah={setCari} placeholder="Cari nama atau waktu" hasil={{ tampil: tampil.length, total: daftar.length }} /> : null}
       {daftar?.length === 0 ? <p className="text-slate-400">Tidak ada nota ditahan</p> : null}
       {!!daftar?.length && !tampil.length ? <TidakCocok onHapus={() => setCari("")} /> : null}

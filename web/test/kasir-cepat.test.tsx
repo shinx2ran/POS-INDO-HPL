@@ -4,13 +4,14 @@
 // returns to the page it was opened over. Every name and number is invented.
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useLocation } from "react-router";
+import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
+import type { ModeKoreksi } from "../src/hal/Kasir.tsx";
 import { CV, SEKARANG } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
@@ -18,7 +19,14 @@ type U = ReturnType<typeof userEvent.setup>;
 /** The current path, so a test can say where the cashier is. */
 function Lokasi() {
   const l = useLocation();
-  return <output data-testid="lokasi">{l.pathname}{l.search}</output>;
+  return <><output data-testid="lokasi">{l.pathname}{l.search}</output><output data-testid="state-lokasi">{JSON.stringify(l.state ?? null)}</output></>;
+}
+/** Lets a test arrive on a page with a router state the way a browser back/forward replay does (no button of the app pressed). */
+let pindah: ((ke: string, state: unknown) => void) | null = null;
+function Pindah() {
+  const navigate = useNavigate();
+  pindah = (ke, state) => navigate(ke, { state });
+  return null;
 }
 
 function pasang(a: AdapterPalsu, awal = "/riwayat") {
@@ -26,6 +34,7 @@ function pasang(a: AdapterPalsu, awal = "/riwayat") {
     <MemoryRouter initialEntries={[awal]}>
       <PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><App /></PenyediaApp>
       <Lokasi />
+      <Pindah />
     </MemoryRouter>,
   );
 }
@@ -327,4 +336,255 @@ describe("the screen lock", () => {
     expect(panel()).toBeTruthy();
     expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1);
   });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Kasir is kept mounted, so a held cart (Ditahan "Lanjutkan") or a Koreksi (Riwayat "Koreksi nota") can arrive while it still holds
+// work. Then NOTHING changes (in Kasir or at the source) and the cashier is told; when Kasir is free the arrival starts from a full
+// reset (bersih), so nothing of an earlier Koreksi or message leaks into the new cart.
+// ---------------------------------------------------------------------------------------------------------------------------
+const PESAN_PENUH = "Kasir masih berisi pekerjaan yang belum selesai. Simpan, tahan, atau kosongkan dulu.";
+const lanjutkanLog = (a: AdapterPalsu) => a.log.filter((x) => x.aksi === "lanjutkan_nota_ditahan");
+const koreksiLog = (a: AdapterPalsu) => a.log.filter((x) => x.aksi === "koreksi_nota");
+const region = () => screen.queryByRole("region", { name: "Koreksi nota" });
+
+/** On /kasir: holds a 2-line cart ("Pak Contoh"), sells a 1-line nota, returns to the empty Kasir page. Gives the nota's number. */
+async function siapkan(u: U, a: AdapterPalsu): Promise<string> {
+  pasang(a, "/kasir");
+  await tambah(u, "lem", 1);
+  await tambah(u, "hpl putih", 2);
+  vi.spyOn(window, "prompt").mockReturnValueOnce("Pak Contoh");
+  await u.click(screen.getByRole("button", { name: "Tahan" }));
+  await waitFor(() => expect(a.log.filter((x) => x.aksi === "tahan_nota")).toHaveLength(1));
+  await waitFor(() => expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0));
+  await tambah(u, "hpl putih", 1);
+  await u.type(screen.getByLabelText("Uang diterima"), "200000");
+  await u.click(screen.getByRole("button", { name: /Simpan/ }));
+  const nomor = (await screen.findByTestId("nomor-nota")).textContent!;
+  await u.click(screen.getByRole("button", { name: "Kembali" }));
+  await waitFor(() => expect(lokasi()).toBe("/kasir"));
+  return nomor;
+}
+async function keDitahan(u: U) {
+  await u.click(screen.getByRole("link", { name: /Ditahan/ }));
+  await screen.findByText("Pak Contoh");
+}
+/** Riwayat, the nota's detail, "Koreksi nota" (a Koreksi arrives in Kasir, or the message shows in the detail). */
+async function koreksiNota(u: U, nomor: string) {
+  await u.click(screen.getByRole("link", { name: "Riwayat" }));
+  await u.click(await within(await screen.findByRole("table", { name: "Daftar nota" })).findByText(nomor));
+  const detail = await screen.findByRole("dialog", { name: "Detail nota" });
+  await u.click(await within(detail).findByRole("button", { name: "Koreksi nota" }));
+  return detail;
+}
+/** Opens the panel over the current page, puts one "hpl putih" line in the cart and closes it again. */
+async function isiKeranjangCepat(u: U) {
+  const p = await bukaPanel(u);
+  await tambah(u, "hpl putih", 1);
+  await u.click(within(p).getByRole("button", { name: "Tutup" }));
+}
+/** The held cart is still in Ditahan's list and nothing was asked of the server for it. */
+function tahananUtuh(a: AdapterPalsu) {
+  expect(screen.getByText("Pak Contoh")).toBeTruthy();
+  expect(lanjutkanLog(a)).toHaveLength(0);
+  expect(lokasi()).toBe("/ditahan");
+}
+
+describe("a held cart or a Koreksi arriving while Kasir still holds work", () => {
+  afterEach(() => { vi.restoreAllMocks(); pindah = null; });
+
+  it("an unfinished Koreksi: Lanjutkan is refused with the message and Buka Kasir; after Batal koreksi the held cart is an ordinary sale (one simpan_nota, no koreksi_nota)", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    const nomor = await siapkan(u, a);
+    await koreksiNota(u, nomor);
+    await screen.findByRole("region", { name: "Koreksi nota" });
+    await keDitahan(u);
+    await u.click(screen.getByRole("button", { name: "Lanjutkan" }));
+    expect(await screen.findByText(PESAN_PENUH)).toBeTruthy();
+    tahananUtuh(a);
+    // "Buka Kasir" opens the quick-Kasir panel, where the Koreksi is still exactly as it was
+    await u.click(screen.getByRole("button", { name: "Buka Kasir" }));
+    const p = await screen.findByRole("dialog", { name: "Kasir cepat" });
+    expect(within(p).getByRole("region", { name: "Koreksi nota" }).textContent).toContain(nomor);
+    expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1);
+    // the way out: Batal koreksi, then the same Kasir is free and the message is gone
+    await u.click(within(p).getByRole("button", { name: "Batal koreksi" }));
+    expect(region()).toBeNull();
+    expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0);
+    await u.click(within(p).getByRole("button", { name: "Tutup" }));
+    expect(screen.queryByText(PESAN_PENUH)).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Lanjutkan" }));
+    await waitFor(() => expect(lokasi()).toBe("/kasir"));
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(2));
+    expect(region()).toBeNull();
+    await u.type(screen.getByLabelText("Uang diterima"), "5000000");
+    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await screen.findByTestId("nomor-nota");
+    expect(koreksiLog(a)).toHaveLength(0);
+    const jual = a.log.filter((x) => x.aksi === "simpan_nota");
+    expect(jual).toHaveLength(2);   // the first sale, then the held cart: one ordinary simpan_nota each
+    expect((jual[1]!.muatan.baris as unknown[]).length).toBe(2);
+  }, 40_000);
+
+  it("a cart with lines: Lanjutkan changes nothing, shows the message, and the held cart stays in Ditahan", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    await siapkan(u, a);
+    await keDitahan(u);
+    await isiKeranjangCepat(u);
+    await u.click(screen.getByRole("button", { name: "Lanjutkan" }));
+    expect(await screen.findByText(PESAN_PENUH)).toBeTruthy();
+    tahananUtuh(a);
+    expect(screen.getByTestId("lencana-kasir-cepat").textContent).toBe("1");
+    await bukaPanel(u);
+    expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1);
+    expect(region()).toBeNull();
+  }, 40_000);
+
+  it("a cart with lines: Koreksi nota changes nothing, the message shows in the nota's detail, the nota is untouched", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    const nomor = await siapkan(u, a);
+    await u.click(screen.getByRole("link", { name: "Riwayat" }));
+    await screen.findByRole("table", { name: "Daftar nota" });
+    await isiKeranjangCepat(u);
+    const detail = await koreksiNota(u, nomor);
+    expect(await within(detail).findByText(PESAN_PENUH)).toBeTruthy();
+    expect(lokasi()).toBe("/riwayat");
+    expect(screen.getByTestId("lencana-kasir-cepat").textContent).toBe("1");
+    // the detail is still the nota's (not closed, not changed) and "Buka Kasir" shows the cart as it was
+    expect(within(detail).getByRole("button", { name: "Koreksi nota" })).toBeTruthy();
+    await u.click(within(detail).getByRole("button", { name: "Buka Kasir" }));
+    await screen.findByRole("dialog", { name: "Kasir cepat" });
+    expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1);
+    expect(region()).toBeNull();
+    expect(koreksiLog(a)).toHaveLength(0);
+  }, 40_000);
+
+  it("an unfinished Koreksi: another Koreksi nota is refused too, the first Koreksi stays", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    const nomor = await siapkan(u, a);
+    await koreksiNota(u, nomor);
+    await screen.findByRole("region", { name: "Koreksi nota" });
+    await u.type(screen.getByLabelText("Alasan koreksi"), "salah harga");
+    const detail = await koreksiNota(u, nomor);
+    expect(await within(detail).findByText(PESAN_PENUH)).toBeTruthy();
+    expect(lokasi()).toBe("/riwayat");
+    await u.click(within(detail).getByRole("button", { name: "Buka Kasir" }));
+    await screen.findByRole("dialog", { name: "Kasir cepat" });
+    expect((screen.getByLabelText("Alasan koreksi") as HTMLInputElement).value).toBe("salah harga");
+  }, 40_000);
+
+  it("a save whose outcome is unknown (the cart emptied meanwhile): Lanjutkan is refused and Periksa nota ini stays", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    await siapkan(u, a);
+    const asli = a.aksiSekali.bind(a);
+    a.aksiSekali = async (...x) => {
+      const j = await asli(...x);
+      if (x[0] === "simpan_nota") throw new Error("network lost after commit");
+      return j;
+    };
+    await keDitahan(u);
+    const p = await bukaPanel(u);
+    await tambah(u, "hpl putih", 1);
+    await u.type(within(p).getByLabelText("Uang diterima"), "200000");
+    await u.keyboard("{F9}");
+    await within(p).findByRole("button", { name: "Periksa nota ini" });
+    await u.click(within(p).getByLabelText("Hapus baris 1"));   // no line left, the doubt is not
+    await u.click(within(p).getByRole("button", { name: "Tutup" }));
+    await u.click(screen.getByRole("button", { name: "Lanjutkan" }));
+    expect(await screen.findByText(PESAN_PENUH)).toBeTruthy();
+    tahananUtuh(a);
+    await bukaPanel(u);
+    expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Periksa nota ini" })).toBeTruthy();
+  }, 40_000);
+
+  it("a save in flight when the panel is closed: Lanjutkan is refused, the save completes and goes to print", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    await siapkan(u, a);
+    let lepas!: () => void;
+    const tahanan = new Promise<void>((r) => { lepas = r; });
+    const asli = a.aksiSekali.bind(a);
+    a.aksiSekali = async (...x) => {
+      if (x[0] === "simpan_nota") await tahanan;
+      return asli(...x);
+    };
+    await keDitahan(u);
+    const p = await bukaPanel(u);
+    await tambah(u, "hpl putih", 1);
+    await u.type(within(p).getByLabelText("Uang diterima"), "200000");
+    await u.keyboard("{F9}");
+    await u.click(within(p).getByRole("button", { name: "Tutup" }));
+    await u.click(screen.getByRole("button", { name: "Lanjutkan" }));
+    expect(await screen.findByText(PESAN_PENUH)).toBeTruthy();
+    tahananUtuh(a);
+    lepas();
+    await screen.findByTestId("nomor-nota");
+    expect(lokasi()).toBe("/cetak");
+    expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(2);
+    await u.click(screen.getByRole("button", { name: "Kembali" }));
+    await waitFor(() => expect(lokasi()).toBe("/ditahan"));
+    await screen.findByText("Pak Contoh");   // still held
+    expect(lanjutkanLog(a)).toHaveLength(0);
+  }, 40_000);
+
+  it("if the state reaches Kasir some other way (history replay) Kasir ignores it, clears it and says the same", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    const nomor = await siapkan(u, a);
+    const tahanan = (await a.notaDitahan(CV))[0]!;
+    const nota = (await a.notaByNomor(CV, nomor))!;
+    await tambah(u, "hpl putih", 1);
+    act(() => pindah!("/kasir", { keranjang: tahanan.muatan, toko: CV }));
+    expect(await screen.findByText(PESAN_PENUH)).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("state-lokasi").textContent).toBe("null"));
+    expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1);
+    expect(region()).toBeNull();
+    // the same for a Koreksi
+    const koreksi: ModeKoreksi = { nota, dibayar: nota.total, sisaTempo: 0 };
+    act(() => pindah!("/kasir", { koreksi }));
+    await waitFor(() => expect(screen.getByTestId("state-lokasi").textContent).toBe("null"));
+    expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1);
+    expect(region()).toBeNull();
+    expect(screen.getByText(PESAN_PENUH)).toBeTruthy();
+    expect(lokasi()).toBe("/kasir");
+    // the cart is the cashier's own and saves as one ordinary nota
+    await u.type(screen.getByLabelText("Uang diterima"), "200000");
+    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await screen.findByTestId("nomor-nota");
+    expect(koreksiLog(a)).toHaveLength(0);
+  }, 40_000);
+
+  it("Kasir free: a held cart arrives after a full reset (no leftover message), and a Koreksi after a cancelled Koreksi carries no reason", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    const nomor = await siapkan(u, a);
+    // a Koreksi with a reason typed, cancelled; a second Koreksi starts clean
+    await koreksiNota(u, nomor);
+    await u.type(await screen.findByLabelText("Alasan koreksi"), "salah harga");
+    await u.click(screen.getByRole("button", { name: "Batal koreksi" }));
+    expect(region()).toBeNull();
+    expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0);
+    await koreksiNota(u, nomor);
+    expect((await screen.findByLabelText("Alasan koreksi") as HTMLInputElement).value).toBe("");
+    await u.click(screen.getByRole("button", { name: "Batal koreksi" }));
+    // a refused save leaves a message; the line is removed, the message is still there, and a held cart must not inherit it
+    await tambah(u, "hpl putih", 1);
+    await u.type(screen.getByLabelText("Uang diterima"), "1000");
+    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    expect(await screen.findByText(/kurang dari jumlah/i)).toBeTruthy();
+    await u.click(screen.getByLabelText("Hapus baris 1"));
+    expect(screen.getByText(/kurang dari jumlah/i)).toBeTruthy();
+    await keDitahan(u);
+    await u.click(screen.getByRole("button", { name: "Lanjutkan" }));
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(2));
+    expect(screen.queryByText(/kurang dari jumlah/i)).toBeNull();
+    expect(screen.queryByText(PESAN_PENUH)).toBeNull();
+    expect(lanjutkanLog(a)).toHaveLength(1);
+  }, 60_000);
 });

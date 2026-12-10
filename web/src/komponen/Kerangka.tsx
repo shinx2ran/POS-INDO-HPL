@@ -4,13 +4,13 @@
 // is a slide-over panel opened by the floating "Kasir" button (or F7). One instance only, so the cart is the same in both and
 // survives closing; while it is not on show it is hidden and its keys are off (Kasir's `aktif`).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { NavLink, Outlet, useLocation } from "react-router";
+import { NavLink, Outlet, useLocation, useOutletContext } from "react-router";
 import { useApp } from "../konteks.tsx";
-import { Kasir } from "../hal/Kasir.tsx";
+import { Kasir, PESAN_KASIR_BELUM_SELESAI } from "../hal/Kasir.tsx";
 import { adaNiatTerbuka, useAdaNiatTerbuka } from "./niat.ts";
 import { KunciLayar } from "./KunciLayar.tsx";
 import { useGerak } from "./useGerak.ts";
-import { BannerKoneksi, Tombol } from "./umum.tsx";
+import { BannerKoneksi, PesanInfo, Tombol } from "./umum.tsx";
 import {
   type Ikon, IkonCetak, IkonDaftarWaktu, IkonDitahan, IkonGalat, IkonGedung, IkonGigi, IkonKas, IkonKasir, IkonKeluar, IkonKeranjang, IkonKeuangan,
   IkonKotak, IkonLabel, IkonLaporan, IkonNota, IkonOpname, IkonPanah, IkonPenjualan, IkonPenyesuaian, IkonPersetujuan, IkonRiwayat, IkonTempo, IkonTruk, IkonUtang,
@@ -114,6 +114,27 @@ const dihalaman = (jalur: string, ke: string) => jalur === ke || jalur.startsWit
 
 /** The key that opens the quick Kasir from any page (no other screen of the app uses F7; F2 is the item search's star, F4/F9 are Kasir's). */
 export const KUNCI_KASIR_CEPAT = "F7";
+/**
+ * What Kerangka tells the pages (outlet context): whether the kept Kasir still holds work, and how to open the quick-Kasir panel. A page
+ * that would send a held cart or a Koreksi to Kasir asks first and, while Kasir is unfinished, shows `PesanKasirPenuh` instead.
+ */
+interface KasirUntukHalaman { belumSelesai: boolean; buka: () => void }
+/** Outside Kerangka (a page rendered alone) Kasir is never unfinished. */
+export function useKasirUntukHalaman(): KasirUntukHalaman {
+  return useOutletContext<KasirUntukHalaman | null | undefined>() ?? { belumSelesai: false, buka: () => {} };
+}
+/** The refusal, on the page where the cashier pressed the button; it goes when Kasir is free again. "Buka Kasir" opens the panel. */
+export function PesanKasirPenuh() {
+  const { belumSelesai, buka } = useKasirUntukHalaman();
+  if (!belumSelesai) return null;
+  return (
+    <PesanInfo warna="kuning">
+      <div>{PESAN_KASIR_BELUM_SELESAI}</div>
+      <Tombol varian="kedua" className="mt-2" onClick={buka}>Buka Kasir</Tombol>
+    </PesanInfo>
+  );
+}
+
 /** What can take the focus inside the panel (Tab wraps around them). */
 const BISA_FOKUS = 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])';
 
@@ -169,6 +190,7 @@ export function Kerangka() {
   const [cepatBuka, setCepatBuka] = useState(false);
   const cepat = cepatBuka && bolehCepat;   // another page (a saved sale goes to the print view) closes it at once
   const [jumlahBaris, setJumlahBaris] = useState(0);
+  const [kasirBelumSelesai, setKasirBelumSelesai] = useState(false);
   const tombolCepat = useRef<HTMLButtonElement>(null);
   const tempatKasir = useRef<HTMLDivElement>(null);
   const balikFokus = useRef(false);
@@ -176,6 +198,7 @@ export function Kerangka() {
   if (halKasir || cepat) kasirPernah.current = true;
   const bukaCepat = useCallback(() => { setBukaHp(false); setCepatBuka(true); }, []);
   const tutupCepat = useCallback(() => { balikFokus.current = true; setCepatBuka(false); }, []);
+  const untukHalaman = useMemo<KasirUntukHalaman>(() => ({ belumSelesai: kasirBelumSelesai, buka: bukaCepat }), [kasirBelumSelesai, bukaCepat]);
   useEffect(() => { setCepatBuka(false); }, [jalur]);
   // the entering animation (useGerak) belongs to the element that is the page: `main`, or Kasir's own place on /kasir
   const halKasirRef = useRef(halKasir);
@@ -339,7 +362,7 @@ export function Kerangka() {
         <BannerKoneksi />
         <LencanaUmur />
         {/* on /kasir the page is Kasir's place below; a page of its own has room under it for the quick-Kasir button */}
-        <main ref={isi} hidden={halKasir} inert={cepat} className={`flex-1 p-3${bolehCepat ? " pb-20" : ""}`}><Outlet /></main>
+        <main ref={isi} hidden={halKasir} inert={cepat} className={`flex-1 p-3${bolehCepat ? " pb-20" : ""}`}><Outlet context={untukHalaman} /></main>
         {kasirPernah.current ? (
           <div ref={tempatKasir} data-mode={halKasir ? "halaman" : cepat ? "panel" : "tutup"} hidden={!halKasir && !cepat}
             className={halKasir ? "kasir-tempat flex-1 p-3" : "kasir-tempat jangan-cetak"} onKeyDownCapture={tekanCepat}
@@ -351,7 +374,7 @@ export function Kerangka() {
                 <Tombol varian="kedua" className="ml-auto" onClick={tutupCepat}>Tutup</Tombol>
               </div>
             ) : null}
-            <div className="kasir-tempat-isi"><Kasir key={saya?.uid ?? ""} aktif={halKasir || cepat} kembaliKe={halKasir ? undefined : jalur + lokasi.search} onBaris={setJumlahBaris} /></div>
+            <div className="kasir-tempat-isi"><Kasir key={saya?.uid ?? ""} aktif={halKasir || cepat} kembaliKe={halKasir ? undefined : jalur + lokasi.search} onBaris={setJumlahBaris} onBelumSelesai={setKasirBelumSelesai} /></div>
           </div>
         ) : null}
       </div>
