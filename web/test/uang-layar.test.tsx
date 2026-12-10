@@ -245,7 +245,13 @@ describe("Kasir: harga manual per satuan (a dialog, no longer window.prompt)", (
     await u.type(kotak, "1000");
     await u.keyboard("{F9}");
     expect(screen.getByRole("dialog", { name: "Harga manual" })).toBeTruthy();   // F9 did not save
+    // the dialog's Escape is its own: the till's window handler (Escape: back to the search box) must not see it and steal the returning focus
+    const jendela: string[] = [];
+    const lihat = (e: KeyboardEvent) => jendela.push(e.key);
+    window.addEventListener("keydown", lihat);
     await u.keyboard("{Escape}");
+    window.removeEventListener("keydown", lihat);
+    expect(jendela).not.toContain("Escape");
     expect(screen.queryByRole("dialog", { name: "Harga manual" })).toBeNull();
     expect(screen.getByTestId("total").textContent).toContain("Rp 185.000");
     expect(screen.queryByTestId("harga-manual")).toBeNull();
@@ -438,7 +444,12 @@ describe("Kasir: the name of a held cart (a dialog, no longer window.prompt)", (
     const tombol = screen.getByRole("button", { name: "Tahan" });
     let { kotak } = await buka(u);
     await u.type(kotak, "x");
+    const jendela: string[] = [];
+    const lihat = (e: KeyboardEvent) => jendela.push(e.key);
+    window.addEventListener("keydown", lihat);
     await u.keyboard("{Escape}");
+    window.removeEventListener("keydown", lihat);
+    expect(jendela).not.toContain("Escape");   // the till's window handler must not also see the dialog's Escape (it would take the returning focus)
     expect(screen.queryByRole("dialog", { name: "Nama nota ditahan" })).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(tombol));
     ({ kotak } = await buka(u));

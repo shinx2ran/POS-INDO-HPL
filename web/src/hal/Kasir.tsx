@@ -887,11 +887,22 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     riwayatNama.current = [{ t: Date.now(), teks: awal }];
     setNamaTahan({ teks: awal, dari: document.activeElement instanceof HTMLElement ? document.activeElement : null });
   };
+  /** Gives the focus back to where a dialog was opened from. A browser keeps a node that is still `inert` from taking focus, and the
+   *  dialog's cleanup (which lifts that) may run a moment after the close: so it tries again on the next frames until the focus has landed. */
+  const fokusKembali = (dari: HTMLElement) => {
+    let lagi = 10;
+    const coba = () => {
+      if (!dari.isConnected) return;
+      dari.focus();
+      if (document.activeElement !== dari && lagi-- > 0) requestAnimationFrame(coba);
+    };
+    setTimeout(coba, 0);
+  };
   /** Closes the name dialog (a cancel, as a cancelled prompt was) and puts the focus back. */
   const tutupNamaTahan = () => {
     const dari = namaTahan?.dari;
     setNamaTahan(null);
-    if (dari) setTimeout(() => { if (dari.isConnected) dari.focus(); }, 0);
+    if (dari) fokusKembali(dari);
   };
   /** The name is given: an empty name holds nothing, as the prompt's empty answer did; a scan's burst before Enter is no name. */
   const pakaiNamaTahan = async () => {
@@ -928,7 +939,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   const tutupHargaManual = () => {
     const dari = hargaManual?.dari;
     setHargaManual(null);
-    if (dari) setTimeout(() => { if (dari.isConnected) dari.focus(); }, 0);
+    if (dari) fokusKembali(dari);
   };
   /** Takes the typed price as the prompt did: empty is a cancel, never a price of 0; a bad or too large number says HARGA_TIDAK_VALID. */
   const pakaiHargaManual = () => {
@@ -1358,10 +1369,10 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       </section>
 
       {namaTahan ? (
-        <div role="dialog" aria-modal="true" aria-label="Nama nota ditahan" className="dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+        <div role="dialog" aria-modal="true" aria-label="Nama nota ditahan" tabIndex={-1} className="outline-none dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
-            if (e.key === "Escape") { e.preventDefault(); tutupNamaTahan(); return; }
+            if (e.key === "Escape") { e.preventDefault(); e.nativeEvent.stopPropagation(); tutupNamaTahan(); return; }
             jebakTab(e);
           }}>
           <div className="dialog-panel w-full max-w-sm rounded bg-white p-4 shadow-xl">
@@ -1381,10 +1392,10 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       ) : null}
 
       {hargaManual ? (
-        <div role="dialog" aria-modal="true" aria-label="Harga manual" className="dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+        <div role="dialog" aria-modal="true" aria-label="Harga manual" tabIndex={-1} className="outline-none dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
-            if (e.key === "Escape") { e.preventDefault(); tutupHargaManual(); return; }
+            if (e.key === "Escape") { e.preventDefault(); e.nativeEvent.stopPropagation(); tutupHargaManual(); return; }
             jebakTab(e);
           }}>
           <div className="dialog-panel w-full max-w-sm rounded bg-white p-4 shadow-xl">

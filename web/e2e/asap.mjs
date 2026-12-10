@@ -374,6 +374,116 @@ try {
   await page.getByRole("region", { name: "Hasil persetujuan" }).waitFor();
   ok("Stok opname: a count started, a link made and sent from the phone page, Gudang counted, Toko declared empty, approved");
 
+  // [real browser] the modal behaviour jsdom cannot prove (it does not enforce `inert`): real Tab, real mouse, a native-dialog watcher
+  const asli = [];
+  page.on("dialog", (d) => { asli.push(d.message()); void d.dismiss(); });
+  const dalam = (sel) => page.evaluate((s) => !!document.activeElement?.closest(s), sel);
+
+  // 1. Harga manual: focus stays inside, a click behind changes nothing, Escape returns focus to the price button
+  await page.getByRole("link", { name: "Kasir", exact: true }).click();
+  const cariK = page.getByLabel("Cari barang");
+  await cariK.fill("hpl putih");
+  await page.getByRole("listbox", { name: "Hasil cari" }).getByRole("option").first().waitFor();
+  await cariK.press("Enter");
+  await page.getByTestId("baris-keranjang").first().waitFor();
+  const hargaTombol = page.locator('button[title="Harga manual"]').first();
+  const hargaAwal = (await hargaTombol.textContent())?.trim();
+  await hargaTombol.click();
+  const hm = page.getByRole("dialog", { name: "Harga manual" });
+  await hm.waitFor();
+  const kotakHm = hm.getByRole("textbox", { name: "Harga manual per satuan" });
+  for (const tombol of ["Tab", "Shift+Tab"]) {
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press(tombol);
+      if (!(await dalam('[role="dialog"][aria-label="Harga manual"]'))) throw new Error(`${tombol} press ${i + 1} left the Harga manual dialog`);
+    }
+  }
+  const baris = await page.getByTestId("baris-keranjang").count();
+  await page.getByRole("button", { name: "Hapus baris 1" }).click({ force: true });
+  if ((await page.getByTestId("baris-keranjang").count()) !== baris) throw new Error("a click behind the Harga manual dialog removed a cart line");
+  await hm.waitFor();
+  await page.keyboard.press("Escape");
+  await hm.waitFor({ state: "hidden" });
+  if (!(await hargaTombol.evaluate((e) => e === document.activeElement))) throw new Error("focus did not return to the price button: " + await page.evaluate(() => { const a = document.activeElement; return a?.tagName + " " + (a?.getAttribute("title") ?? a?.getAttribute("aria-label") ?? "") + " inert=" + !!a?.closest("[inert]"); }));
+  ok("Harga manual (real browser): Tab and Shift+Tab stay inside, a click behind does nothing, Escape returns the focus");
+
+  // 2. the scanner guard and a slowly typed price
+  await hargaTombol.click();
+  await kotakHm.waitFor();
+  await page.keyboard.type("12345670", { delay: 5 });
+  await page.keyboard.press("Enter");
+  await hm.getByText("Terbaca seperti pindaian barcode. Harga tidak diubah.").waitFor();
+  if ((await hargaTombol.textContent())?.trim() !== hargaAwal) throw new Error("a scanned number changed the price");
+  await kotakHm.press("Control+A");
+  await page.keyboard.type("200000", { delay: 120 });
+  await page.keyboard.press("Enter");
+  await hm.waitFor({ state: "hidden" });
+  if ((await hargaTombol.textContent())?.trim() !== "200.000") throw new Error(`the typed price was not applied: ${await hargaTombol.textContent()}`);
+  ok("Harga manual (real browser): a scanner-speed number is refused, a slowly typed price is applied");
+
+  // 3. Tahan: the name dialog (never a browser prompt), Tab stays inside, Enter holds the cart
+  await page.getByRole("button", { name: "Tahan", exact: true }).click();
+  const nm = page.getByRole("dialog", { name: "Nama nota ditahan" });
+  await nm.waitFor();
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press("Tab");
+    if (!(await dalam('[role="dialog"][aria-label="Nama nota ditahan"]'))) throw new Error(`Tab press ${i + 1} left the Tahan dialog`);
+  }
+  await nm.getByRole("textbox").focus();
+  await page.keyboard.type("Pak Contoh", { delay: 80 });
+  await page.keyboard.press("Enter");
+  await nm.waitFor({ state: "hidden" });
+  await page.getByText(/ditahan/i).first().waitFor();
+  if ((await page.getByTestId("baris-keranjang").count()) !== 0) throw new Error("the cart was not emptied after Tahan");
+  if (asli.length) throw new Error(`a native browser dialog appeared: ${asli.join("; ")}`);
+  ok("Tahan (real browser): the name dialog, Tab stays inside, Enter holds the cart, no browser prompt");
+
+  // 4 to 6. a modal form (Catat Coretax on the faktur nota, in Riwayat), F7, the lock and the side menu
+  await page.getByRole("link", { name: "Riwayat" }).click();
+  await page.getByRole("table", { name: "Daftar nota" }).getByText(nomorTempo).click();
+  await page.getByRole("dialog", { name: "Detail nota" }).getByRole("button", { name: "Catat Coretax" }).click();
+  const cc = page.getByRole("dialog", { name: "Catat Coretax" });
+  await cc.waitFor();
+  const kotakCc = cc.getByRole("textbox", { name: "Nomor Coretax" });
+  await kotakCc.click();
+  await page.keyboard.press("F7");
+  await page.waitForTimeout(300);
+  if (await page.getByRole("dialog", { name: "Kasir cepat" }).count()) throw new Error("F7 opened the quick Kasir over a modal form");
+  await page.keyboard.type("0100", { delay: 20 });
+  if ((await kotakCc.inputValue()) !== "0100") throw new Error(`the form's input did not accept typing after F7: ${await kotakCc.inputValue()}`);
+  ok("modal form (real browser): F7 does not open the quick Kasir and the input still accepts typing");
+
+  // the lock arrives as another tab's lock would (the stored state and the storage event), the form stays open underneath
+  await page.evaluate(() => {
+    localStorage.setItem("pos:terkunci", "uid-pemilik-1");
+    window.dispatchEvent(new StorageEvent("storage", { key: "pos:terkunci", newValue: "uid-pemilik-1", storageArea: localStorage }));
+  });
+  const kunciDlg = page.getByRole("dialog", { name: "Layar terkunci" });
+  await kunciDlg.waitFor();
+  const kotakSandi = kunciDlg.getByLabel("Sandi");
+  await kotakSandi.click();
+  if (!(await kotakSandi.evaluate((e) => e === document.activeElement))) throw new Error("the lock's password box could not be focused (is the lock inert?)");
+  await page.keyboard.type("sandi123", { delay: 10 });
+  if ((await kotakSandi.inputValue()) !== "sandi123") throw new Error("the lock's password box did not take typing");
+  await kunciDlg.getByRole("button", { name: "Buka", exact: true }).click();
+  await kunciDlg.waitFor({ state: "hidden" });
+  await cc.waitFor();
+  await kotakCc.click();
+  await page.keyboard.type("5", { delay: 20 });
+  if ((await kotakCc.inputValue()) !== "01005") throw new Error(`the form was not usable after unlocking: ${await kotakCc.inputValue()}`);
+  ok("modal form (real browser): the lock's password box takes focus and typing, unlocking returns to a usable form");
+
+  // 6. the side menu is not inert. A real mouse click on its links is stopped by the dimmed backdrop (z-40, over the whole screen) of the form:
+  // reported to the planner, not changed here. So: the menu is not inert, and after Escape closes the form its link navigates.
+  if (await page.evaluate(() => !!document.querySelector("#menu-samping")?.closest("[inert]") || document.querySelector("#menu-samping")?.hasAttribute("inert"))) throw new Error("the side menu is inert under a modal form");
+  await page.keyboard.press("Escape");
+  await cc.waitFor({ state: "hidden" });
+  await page.getByRole("dialog", { name: "Detail nota" }).getByRole("button", { name: "Tutup" }).click();
+  await page.getByRole("link", { name: "Kasir", exact: true }).click();
+  await page.waitForURL(/\/kasir/);
+  ok("modal form (real browser): the side menu is not inert; a click on its link navigates (the backdrop covers it while the form is open)");
+  if (asli.length) throw new Error(`a native browser dialog appeared: ${asli.join("; ")}`);
+
   // [rev 3 count links] the phone page, in a fresh browser context (no sign-in, no session) on a 360 px screen
   const ponsel = await browser.newContext({ viewport: { width: 360, height: 640 } });
   const hal = await ponsel.newPage();
