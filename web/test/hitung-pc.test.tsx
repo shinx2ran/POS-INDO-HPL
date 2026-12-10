@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
-import { susunBarisPc } from "../src/data/hitung-pc.ts";
+import { drafDariKiriman, qtyDasarKeTeks, susunBarisPc } from "../src/data/hitung-pc.ts";
 import type { BarangHitungPc } from "../src/data/opname.ts";
 import type { BarangPalsu } from "../src/data/palsu-dasar.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
@@ -182,7 +182,9 @@ describe("the draft", () => {
     await kirimArea(u);
     await screen.findByText("Hitungan area Gudang terkirim (1 barang). Menunggu persetujuan pemilik.");
     expect(Object.keys(localStorage).filter((k) => k.startsWith("pos:hitungpc:"))).toHaveLength(0);
-    expect((screen.getByLabelText(`Jumlah ${HPL}`) as HTMLInputElement).value).toBe("");
+    // the sheet reopens from the send just made (nothing is stored again until something is edited)
+    await waitFor(() => expect((screen.getByLabelText(`Jumlah ${HPL}`) as HTMLInputElement).value).toBe("12"));
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("pos:hitungpc:"))).toHaveLength(0);
   });
 });
 
@@ -239,6 +241,8 @@ describe("sending", () => {
     await isi(u, HPL, "12");
     await kirimArea(u);
     await screen.findByText(/Hitungan area Gudang terkirim/);
+    await waitFor(() => expect((screen.getByLabelText(`Jumlah ${HPL}`) as HTMLInputElement).value).toBe("12"));   // prefilled from the first send
+    await u.clear(screen.getByLabelText(`Jumlah ${HPL}`));
     await isi(u, HPL, "5");
     await u.click(screen.getByRole("button", { name: "Kirim hitungan area ini" }));
     const d = await screen.findByRole("dialog", { name: "Kirim hitungan area ini?" });
@@ -384,5 +388,107 @@ describe("the review rules of 10 Dec (own replace only, 100 sends, 80-character 
   it("the note box takes at most 80 characters", async () => {
     await lembar();
     expect((await screen.findByLabelText(`Catatan ${HPL}`) as HTMLInputElement).maxLength).toBe(80);
+  });
+});
+
+describe("the sheet starts from the user's own latest send of the area", () => {
+  const NOTA = "Isian diambil dari kiriman terakhir Anda untuk area ini. Ubah yang perlu, lalu kirim lagi.";
+  const nilai = (nama: string) => (screen.getByLabelText(`Jumlah ${nama}`) as HTMLInputElement).value;
+  const catatan = (nama: string) => (screen.getByLabelText(`Catatan ${nama}`) as HTMLInputElement).value;
+  const kirimTiga = async (u: ReturnType<typeof userEvent.setup>) => {
+    await isi(u, HPL, "12");
+    await u.type(screen.getByLabelText(`Catatan ${HPL}`), "rak atas");
+    await isi(u, EDGING, "2,5");
+    await isi(u, PLY, "0");
+    await kirimArea(u);
+    await screen.findByText("Hitungan area Gudang terkirim (3 barang). Menunggu persetujuan pemilik.");
+  };
+
+  it("after a send of 3 items the sheet shows them again, with the notes, and says where they come from", async () => {
+    await lembar();
+    const u = userEvent.setup();
+    await kirimTiga(u);
+    await waitFor(() => expect(nilai(HPL)).toBe("12"));   // after the reload of the sends: the sheet is remounted with the new send
+    expect(nilai(EDGING)).toBe("2,5");
+    expect(nilai(PLY)).toBe("0");
+    expect(catatan(HPL)).toBe("rak atas");
+    expect(screen.getByTestId("ringkas-isi").textContent).toBe("3 barang diisi");
+    expect(screen.getByText(NOTA)).toBeTruthy();
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("pos:hitungpc:"))).toHaveLength(0);
+  });
+
+  it("changing one item and sending again sends all 3 items", async () => {
+    const { a } = await lembar();
+    const u = userEvent.setup();
+    await kirimTiga(u);
+    await waitFor(() => expect(nilai(HPL)).toBe("12"));
+    await u.clear(screen.getByLabelText(`Jumlah ${PLY}`));
+    await isi(u, PLY, "8");
+    expect(screen.getByTestId("ringkas-isi").textContent).toBe("3 barang diisi");
+    await kirimArea(u);
+    await waitFor(() => expect(aksiLog(a)).toHaveLength(2));
+    expect((aksiLog(a)[1]!.muatan as { baris: unknown[] }).baris).toHaveLength(3);
+    const r = await screen.findByRole("region", { name: "Kiriman saya" });
+    await waitFor(() => expect(within(r).getAllByRole("table", { hidden: true })[0]!.querySelectorAll("tbody tr")).toHaveLength(3));
+    const tabel = within(r).getAllByRole("table", { hidden: true })[0]!;
+    expect(tabel.textContent).toContain("12");
+    expect(tabel.textContent).toContain("8 ");
+    expect(tabel.textContent).toContain(HPL);
+    expect(tabel.textContent).toContain(EDGING);
+    expect(tabel.textContent).toContain(PLY);
+  });
+
+  it("a draft already stored for the area is shown instead of the earlier send", async () => {
+    const { a, id } = await lembar();
+    const u = userEvent.setup();
+    await kirimTiga(u);
+    await waitFor(() => expect(nilai(HPL)).toBe("12"));
+    await u.clear(screen.getByLabelText(`Jumlah ${HPL}`));
+    await isi(u, HPL, "9");
+    const kunci = Object.keys(localStorage).filter((k) => k.startsWith("pos:hitungpc:"));
+    expect(kunci).toHaveLength(1);
+    localStorage.setItem(kunci[0]!, JSON.stringify({ versi: 1, isian: { [(await satuanDari(a, CV, "HPL-0001")).barangId]: { teks: "9", catatan: "" } } }));
+    cleanup();
+    await siap(EMAIL.kasir, `/opname/hitung?opname=${id}`, a);
+    await screen.findByRole("region", { name: "Lembar hitung" });
+    await waitFor(() => expect(nilai(HPL)).toBe("9"));
+    expect(nilai(EDGING)).toBe("");
+    expect(screen.getByTestId("ringkas-isi").textContent).toBe("1 barang diisi");
+    expect(screen.queryByText(NOTA)).toBeNull();
+  });
+
+  it("a send the owner withdrew is not used", async () => {
+    const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+    const id = await mulaiOpname(a);
+    await a.masuk(EMAIL.kasir, "sandi123");
+    const hpl = await satuanDari(a, CV, "HPL-0001");
+    const j = await a.aksiSekali("kirim_hitung_pc", CV, crypto.randomUUID(), { versi: 1, stok_opname_id: id, baris: [{ barang_id: hpl.barangId, qty: "4", area: "Gudang" }] });
+    expect(j.ok).toBe(true);
+    await a.masuk(EMAIL.pemilik, "sandi123");
+    expect((await a.aksiSekali("tarik_tautan_hitung", CV, crypto.randomUUID(), { versi: 1, tautan_hitung_id: (j.data as { tautan_hitung_id: string }).tautan_hitung_id })).ok).toBe(true);
+    await a.masuk(EMAIL.kasir, "sandi123");
+    await siap(EMAIL.kasir, `/opname/hitung?opname=${id}`, a);
+    await screen.findByRole("region", { name: "Lembar hitung" });
+    await screen.findByText("Ditarik pemilik, tidak dihitung");
+    expect(nilai(HPL)).toBe("");
+    expect(screen.queryByText(NOTA)).toBeNull();
+  });
+});
+
+describe("the quantity text of an earlier send", () => {
+  it("drops the trailing zero decimals and uses the decimal comma", () => {
+    expect(qtyDasarKeTeks("12.000")).toBe("12");
+    expect(qtyDasarKeTeks("2.500")).toBe("2,5");
+    expect(qtyDasarKeTeks("0.000")).toBe("0");
+    expect(qtyDasarKeTeks("0.005")).toBe("0,005");
+    expect(qtyDasarKeTeks("7")).toBe("7");
+    expect(qtyDasarKeTeks("abc")).toBeNull();
+  });
+
+  it("adds the rows of one item exactly, keeps the first non-empty note and only takes the area's rows", () => {
+    const r = (noBaris: number, barangId: string, area: string, qtyDasar: string, catatan: string | null) => ({ noBaris, barangId, area, qtyDasar, catatan });
+    const d = drafDariKiriman([r(1, "a", "Gudang", "1.500", null), r(2, "a", "Gudang", "2.250", "dua"), r(3, "a", "Gudang", "0.100", "tiga"), r(4, "b", "Toko", "5.000", null), r(5, "c", "Gudang", "0.000", null)], "Gudang");
+    expect(d).toEqual({ a: { teks: "3,85", catatan: "dua" }, c: { teks: "0", catatan: "" } });
+    expect(drafDariKiriman([r(1, "a", "Gudang", "1.500", null), r(2, "a", "Gudang", "2.250", null)], "Gudang").a!.teks).toBe("3,75");
   });
 });

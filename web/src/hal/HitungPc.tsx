@@ -9,9 +9,9 @@
 import { bacaQty, type Jawaban, PESAN_KODE } from "@pos/kontrak";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
-import { BATAS_CATATAN_PC, type DrafPc, bacaDraf, cocokBarangPc, hapusDraf, kunciDraf, susunBarisPc, tulisDraf, type BarisPc } from "../data/hitung-pc.ts";
+import { BATAS_CATATAN_PC, type DrafPc, bacaDraf, cocokBarangPc, drafDariKiriman, hapusDraf, kunciDraf, susunBarisPc, tulisDraf, type BarisPc } from "../data/hitung-pc.ts";
 import { pesanTerlaluBanyak } from "../data/hitung.ts";
-import { type BarangHitungPc, type DataHitungPc, type KirimanPc, type OpnameRingkas } from "../data/opname.ts";
+import { type BarangHitungPc, type BarisKirimanPc, type DataHitungPc, type KirimanPc, type OpnameRingkas } from "../data/opname.ts";
 import { qtyTampil, waktuTampil } from "../data/waktu.ts";
 import { Konfirmasi } from "../komponen/Konfirmasi.tsx";
 import { useBaca } from "../komponen/kirim.ts";
@@ -198,7 +198,7 @@ function HitungPc({ toko }: { toko: string }) {
       ) : <p className="text-sm">Area: <span className="font-semibold">{area}</span></p>}
 
       {dibuka ? (
-        <Lembar key={`${opname.stokOpnameId}/${area}/${versi}`} uid={uid} toko={toko} opnameId={opname.stokOpnameId} area={area} barang={data.barang}
+        <Lembar key={`${opname.stokOpnameId}/${area}/${versi}/${kirimanArea?.id ?? ""}`} awal={kirimanArea?.baris ?? null} uid={uid} toko={toko} opnameId={opname.stokOpnameId} area={area} barang={data.barang}
           terkunci={bekuArea || niat.sibuk} onKirim={(baris) => setRencana({ opname: opname.stokOpnameId, area, baris, kiriman: kirimanArea })} />
       ) : null}
 
@@ -217,11 +217,19 @@ function HitungPc({ toko }: { toko: string }) {
 }
 
 /** The count sheet of one area: search, the items with a quantity box and a note, the running summary and the send button. */
-function Lembar({ uid, toko, opnameId, area, barang, terkunci, onKirim }: {
-  uid: string; toko: string; opnameId: string; area: string; barang: BarangHitungPc[]; terkunci: boolean; onKirim: (baris: BarisPc[]) => void;
+function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: {
+  awal: BarisKirimanPc[] | null; uid: string; toko: string; opnameId: string; area: string; barang: BarangHitungPc[]; terkunci: boolean; onKirim: (baris: BarisPc[]) => void;
 }) {
   const kunci = kunciDraf(uid, toko, opnameId, area);
-  const [draf, setDraf] = useState<DrafPc>(() => bacaDraf(kunci));
+  // a stored draft always wins; with none, the sheet starts from the rows of the user's own latest send of this area (kept in memory
+  // only: it is written to the device by the first edit)
+  const [mulai] = useState(() => {
+    const simpan = bacaDraf(kunci);
+    if (Object.keys(simpan).length > 0 || !awal) return { draf: simpan, diambil: false };
+    const dari = drafDariKiriman(awal, area);
+    return { draf: dari, diambil: Object.keys(dari).length > 0 };
+  });
+  const [draf, setDraf] = useState<DrafPc>(mulai.draf);
   const drafRef = useRef(draf);
   const [cari, setCari] = useState("");
   const [hanyaIsi, setHanyaIsi] = useState(false);
@@ -262,6 +270,7 @@ function Lembar({ uid, toko, opnameId, area, barang, terkunci, onKirim }: {
             className={`rounded border px-3 py-1 font-semibold ${hanyaIsi ? "border-blue-800 bg-blue-100" : "border-slate-300 bg-white"}`}>Sudah diisi</button>
         </div>
         <p className="text-xs text-slate-600">Barang yang jumlahnya dikosongkan tidak ikut dikirim. Tulis 0 bila barang sudah dilihat dan ternyata tidak ada. Satuan: satuan dasar barang.</p>
+        {mulai.diambil ? <p className="text-xs text-blue-800">Isian diambil dari kiriman terakhir Anda untuk area ini. Ubah yang perlu, lalu kirim lagi.</p> : null}
         <ul aria-label="Daftar barang" className="flex flex-col divide-y divide-slate-200">
           {cocok.slice(0, tampil).map((b) => <BarisBarang key={b.id} b={b} isian={draf[b.id]} ubah={ubah} ke={ke} />)}
         </ul>
