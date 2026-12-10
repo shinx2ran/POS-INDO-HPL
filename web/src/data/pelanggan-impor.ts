@@ -2,8 +2,7 @@
 // (nothing is sent), the rows that are fine are grouped into parts, and each part is one impor_pelanggan call. [Builder decision]
 //   * The database decides (all or nothing per call, IMPOR_ADA_GALAT lists every bad row: _aksi_impor_pelanggan and
 //     _impor_pelanggan_gabung, 0420_aksi_master.sql). This module only keeps out of a part the rows the database CERTAINLY refuses, so one
-//     typo does not stop the other rows: an example row (CONTOH), a row without Nama (A), Jenis (D), Orang/Badan (E) or Kode pelanggan
-//     (S), a code the database does not take (not 1 to 20 characters of the allowed class, or UMUM), a code twice in the file, and a cell
+//     typo does not stop the other rows: an example row (CONTOH), a row without Kode pelanggan (S), a code the database does not take (not 1 to 20 characters of the allowed class, or UMUM), a code twice in the file, and a cell
 //     the file holds as a formula error or a date (it cannot be sent as a value). Every other cell (lists, lengths, identity numbers,
 //     terms) goes to the database as it is in the file, and a row it refuses there costs a refused part, never a wrong value.
 //   * Cells are sent by column letter, a..s, with the sheet row number in `baris`. Column T of the sheet ("Cek (otomatis)", the
@@ -65,9 +64,10 @@ export interface MasalahBaris {
 export interface RingkasBaris {
   baris: number;
   kode: string;
-  nama: string;
-  jenis: string;
-  orangBadan: string;
+  /** null: the cell is empty (the database keeps the stored value of a customer it has; for a new one it refuses the row) */
+  nama: string | null;
+  jenis: string | null;
+  orangBadan: string | null;
   /** which stores' terms the row carries (any of that store's four columns filled) */
   syarat: { cv: boolean; toko2: boolean };
 }
@@ -146,9 +146,6 @@ export function cekPelanggan(sheet: readonly Baris[]): HasilCekPelanggan {
       if (a) s(huruf(k), a);
     }
     const tandai = new Set(salah.map((x) => x.kolom));
-    if (c[0] === null) s("A", "Nama kosong");
-    if (c[3] === null) s("D", "Jenis kosong: isi Langganan, Tukang, Kontraktor atau Internal");
-    if (c[4] === null) s("E", "Orang/Badan kosong: isi Orang pribadi atau Badan");
     if (!tandai.has("S")) {
       if (kode === null) s("S", "Kode pelanggan kosong");
       else if (r.kunci === null) s("S", "Kode pelanggan lebih dari 20 karakter, atau berisi spasi atau karakter yang tidak boleh");
@@ -167,7 +164,7 @@ export function cekPelanggan(sheet: readonly Baris[]): HasilCekPelanggan {
     });
     kirim.push(p);
     ringkas.push({
-      baris, kode: kode!, nama: c[0]!, jenis: c[3]!, orangBadan: c[4]!,
+      baris, kode: kode!, nama: c[0], jenis: c[3], orangBadan: c[4],
       syarat: { cv: c.slice(9, 13).some((x) => x !== null), toko2: c.slice(13, 17).some((x) => x !== null) },
     });
   }
@@ -205,7 +202,10 @@ export function bagiBagian(kirim: readonly Rec[], batas: number = BATAS_BYTE_BAG
   return hasil;
 }
 
+/** The first `n` characters (code points) of a text: never cuts through the middle of an emoji. */
+export const potong = (t: string, n: number): string => Array.from(t).slice(0, n).join("");
+
 /** The payload of one part. `batch` is the label of this file's load; the part number is added to it (spec 4.5: "…-1", "…-2"). */
 export function muatanBagian(b: Bagian, batch: string, nomor: number): Record<string, unknown> {
-  return { versi: 1, batch_impor: `${batch.slice(0, 90)}-${nomor}`, pelanggan: b.pelanggan };
+  return { versi: 1, batch_impor: `${potong(batch, 90)}-${nomor}`, pelanggan: b.pelanggan };
 }

@@ -65,6 +65,9 @@ export function KunciLayar() {
       if (e.key === KUNCI_LAYAR) setTerkunci(e.newValue === uid);
     };
     window.addEventListener("storage", ikut);
+    // A lock written by another tab after this one read the storage (first render) but before the listener above
+    // was attached has no event left to hear: read it once more. Only ever towards locked.
+    if (terkunciTersimpan(uid)) setTerkunci(true);
     return () => window.removeEventListener("storage", ikut);
   }, [uid]);
 

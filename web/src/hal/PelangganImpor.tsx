@@ -9,7 +9,7 @@
 import type { Aksi, DataImporPelanggan, Jawaban } from "@pos/kontrak";
 import { Fragment, useRef, useState } from "react";
 import { Link } from "react-router";
-import { type Bagian, bagiBagian, cekPelanggan, type HasilCekPelanggan, LEMBAR_PELANGGAN, muatanBagian, pengaturanImporPelanggan, periksaJudulPelanggan } from "../data/pelanggan-impor.ts";
+import { type Bagian, bagiBagian, cekPelanggan, type HasilCekPelanggan, LEMBAR_PELANGGAN, muatanBagian, pengaturanImporPelanggan, periksaJudulPelanggan, potong } from "../data/pelanggan-impor.ts";
 import { tanggalWib } from "../data/waktu.ts";
 import { BATAS_BERKAS_BYTE, bacaXlsx, GalatXlsx } from "../data/xlsx.ts";
 import { PilihBerkas } from "../komponen/PilihBerkas.tsx";
@@ -97,7 +97,7 @@ export function ImporPelanggan({ toko }: { toko: string }) {
       const awal = bagian.map((): Status => ({ s: "menunggu" }));
       statusRef.current = awal;
       setStatusState(awal);
-      setRencana({ nama: f.name, batch: `${f.name.slice(0, 60)} ${tanggalWib(new Date())}`, hasil, bagian });
+      setRencana({ nama: f.name, batch: `${potong(f.name, 60)} ${tanggalWib(new Date())}`, hasil, bagian });
     } catch (e) {
       if (terbaru()) setPesan(e instanceof GalatXlsx ? e.message : "Berkas tidak bisa dibaca");
     } finally {
@@ -161,7 +161,9 @@ export function ImporPelanggan({ toko }: { toko: string }) {
   const beku = status.findIndex((x) => x.s === "beku");
   const ditolak = status.findIndex((x) => x.s === "tolak");
   const tolak = ditolak >= 0 ? (status[ditolak] as Extract<Status, { s: "tolak" }>).jawaban : null;
-  const galat = tolak?.kode === "IMPOR_ADA_GALAT" ? ((tolak.rincian?.baris ?? []) as { lembar: string; baris: number; kolom: string; kode: string; pesan: string }[]) : [];
+  /** the stopped part was refused for bad rows: only a corrected file helps, sending the part again would be refused the same way */
+  const barisSalah = tolak?.kode === "IMPOR_ADA_GALAT";
+  const galat = barisSalah ? ((tolak.rincian?.baris ?? []) as { lembar: string; baris: number; kolom: string; kode: string; pesan: string }[]) : [];
   const jumlah = (f: (l: Laporan) => number) => ok.reduce((a, x) => a + f(x.laporan), 0);
   const selesai = rencana !== null && bagian.length > 0 && sisa === 0;
   const h = rencana?.hasil;
@@ -191,12 +193,13 @@ export function ImporPelanggan({ toko }: { toko: string }) {
           </p>
           {h.ringkas.length > 0 ? (
             <div>
+              <p className="mb-1 text-xs text-slate-500">Untuk pelanggan baru, Nama, Jenis dan Orang/Badan wajib diisi. Untuk pelanggan yang sudah tersimpan, sel yang kosong tidak mengubah data yang tersimpan.</p>
               <table className="w-full text-sm" aria-label="Akan dimuat">
                 <thead><tr className="border-b text-left"><th className="p-1">Baris</th><th>Kode</th><th>Nama</th><th>Jenis</th><th>Orang/Badan</th><th>Syarat CV</th><th>Syarat Toko kedua</th></tr></thead>
                 <tbody>
                   {h.ringkas.slice(0, TAMPIL_PRATINJAU).map((x) => (
                     <tr key={x.baris} className="border-b align-top">
-                      <td className="p-1">{x.baris}</td><td className="font-mono text-xs">{x.kode}</td><td>{x.nama}</td><td>{x.jenis}</td><td>{x.orangBadan}</td>
+                      <td className="p-1">{x.baris}</td><td className="font-mono text-xs">{x.kode}</td><td>{x.nama ?? "–"}</td><td>{x.jenis ?? "–"}</td><td>{x.orangBadan ?? "–"}</td>
                       <td>{x.syarat.cv ? "Ada" : "–"}</td><td>{x.syarat.toko2 ? "Ada" : "–"}</td>
                     </tr>
                   ))}
@@ -245,7 +248,7 @@ export function ImporPelanggan({ toko }: { toko: string }) {
             </tbody>
           </table>
           {mulai ? <p role="status" className="text-sm font-semibold">Dimuat {ok.length} dari {bagian.length} bagian{kirim >= 0 ? `, mengirim bagian ${kirim + 1}…` : ""}</p> : null}
-          {mulai && kirim < 0 && !selesai ? (
+          {mulai && kirim < 0 && !selesai && !barisSalah ? (
             <PesanInfo warna="kuning">
               {ok.length} dari {bagian.length} bagian sudah dimuat, {sisa} belum. Yang sudah dimuat tidak akan dimuat dua kali. Tekan Lanjutkan untuk meneruskan.
             </PesanInfo>
@@ -257,7 +260,7 @@ export function ImporPelanggan({ toko }: { toko: string }) {
           <PesanTolak jawaban={tolak} />
           {galat.length ? (
             <div>
-              <p className="mb-1 text-sm">Perbaiki baris ini di berkas, lalu pilih berkas lagi (bagian yang sudah dimuat tidak akan dimuat dua kali).</p>
+              <p className="mb-1 text-sm">Perbaiki baris ini di berkas, lalu pilih berkas lagi. Berkas yang dipilih lagi dikirim ulang seluruhnya, termasuk bagian yang sudah dimuat: setiap sel yang terisi di berkas menggantikan data yang tersimpan, jadi perubahan yang dibuat di aplikasi pada sel itu sejak itu akan tertimpa.</p>
               <table className="text-sm" aria-label="Baris salah">
                 <thead><tr className="text-left"><th className="pr-3">Lembar</th><th className="pr-3">Baris</th><th className="pr-3">Kolom</th><th>Masalah</th></tr></thead>
                 <tbody>{galat.slice(0, TAMPIL_MASALAH).map((g, i) => <tr key={i}><td className="pr-3">{g.lembar}</td><td className="pr-3">{g.baris}</td><td className="pr-3">{g.kolom}</td><td>{g.pesan} <span className="font-mono text-xs">({g.kode})</span></td></tr>)}</tbody>
@@ -292,9 +295,11 @@ export function ImporPelanggan({ toko }: { toko: string }) {
               <ul aria-label="Catatan impor" className="list-disc pl-5 text-sm">{catatan.map((c, i) => <li key={i}>{c.lembar ? `${c.lembar} ` : ""}baris {c.baris}: {c.pesan}</li>)}</ul>
             </div>
           ) : null}
-          <div className="flex gap-2">
-            <Tombol disabled={jalan || selesai || niat.sibuk} onClick={() => void muat()}>{mulai ? "Lanjutkan" : "Muat"}</Tombol>
-          </div>
+          {barisSalah ? null : (
+            <div className="flex gap-2">
+              <Tombol disabled={jalan || selesai || niat.sibuk} onClick={() => void muat()}>{mulai ? "Lanjutkan" : "Muat"}</Tombol>
+            </div>
+          )}
         </div>
       ) : h ? <PesanInfo warna="kuning">Tidak ada baris yang bisa dimuat dari berkas ini.</PesanInfo> : null}
     </section>

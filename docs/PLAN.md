@@ -80,7 +80,7 @@ Open follow-ups:
 | "PIN" screen and the 5-minute sign-in rule for setting a PIN (decision 294) | Built; Opus review and re-check, signed off; on the practice app | `web/src/hal/Pin.tsx`, `functions/src/pin.ts` |
 | Filters on Riwayat and Pembelian | Built; Sonnet review, findings fixed; on the practice app | `web/src/komponen/SaringDaftar.tsx` |
 | Owner screen "Anggota toko" (decision 295): role change, switch off/on | Built; Opus review, findings fixed with tests | `web/src/hal/Anggota.tsx` |
-| Customer import screen (`impor_pelanggan`) | In progress | `web/src/hal/PelangganImpor.tsx` |
+| Customer import screen (`impor_pelanggan`) | Built; Opus review, findings fixed with tests, fixes not re-reviewed | `web/src/hal/PelangganImpor.tsx` |
 
 Known and left as is: `_cek_pemanggil` reads the caller's membership before the store lock and does not lock it, so
 an owner action already under way when another owner demotes that caller can still complete (a window of

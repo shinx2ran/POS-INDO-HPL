@@ -220,7 +220,7 @@ try {
   page.once("dialog", (d) => d.accept("Pak Uji Tahan"));
   await page.getByRole("button", { name: "Tahan" }).click();
   await page.getByRole("link", { name: "Ditahan" }).click();
-  await page.getByText("Pak Uji Tahan").waitFor();
+  await page.getByText("Pak Uji Tahan", { exact: true }).waitFor();   // exact: the Kasir kept underneath (hidden) says "Nota ditahan: Pak Uji Tahan"
   await page.getByRole("button", { name: "Lanjutkan" }).click();
   await page.getByTestId("baris-keranjang").first().waitFor();
   ok("Ditahan: held and continued");
@@ -236,7 +236,7 @@ try {
   page.once("dialog", (d) => d.accept("Pak Uji Dua"));
   await page.getByRole("button", { name: "Tahan" }).click();
   await page.getByRole("link", { name: "Ditahan" }).click();
-  await page.getByText("Pak Uji Dua").waitFor();
+  await page.getByText("Pak Uji Dua", { exact: true }).waitFor();
   await page.evaluate(() => {
     const a = window.__palsu;
     const asli = a.aksiSekali.bind(a);

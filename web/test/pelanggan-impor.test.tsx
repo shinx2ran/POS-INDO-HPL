@@ -36,14 +36,14 @@ const daftar = async (a: AdapterPalsu, toko = CV) => a.daftarPelanggan(toko, "",
 const per = async (a: AdapterPalsu, kode: string, toko = CV) => (await daftar(a, toko)).find((p) => p.kode === kode);
 const teksBaris = (tabel: HTMLElement) => within(tabel).getAllByRole("row").slice(1).map((r) => [...r.querySelectorAll("td")].map((td) => td.textContent));
 
-/** Two new customers with terms in one or both stores, an existing one with a new phone, an example row and a row without a name. */
+/** Two new customers with terms in one or both stores, an existing one with a new phone, an example row and a row without a code. */
 function berkasCampur(): ArrayBuffer {
   return berkasPelanggan([
     pel("IMP-1", { nama: "Rina Contoh", telepon: "081200000011", jenis: "Tukang", cvTingkat: "Tukang", cvTempo: "Ya", cvLimit: "3000000", cvHari: "30" }),
     pel("IMP-2", { nama: "PT Uji Dua", orangBadan: "Badan", jenisIdentitas: "NPWP", nomorIdentitas: "0123456789012345", alamat: "Jl. Uji 2", jenisNota: "Faktur pajak", cvTingkat: "Langganan", t2Tingkat: "Standar", t2Tempo: "Tidak" }),
     pel("P-002", { nama: "CV Contoh Interior", telepon: "0811-0000-002", jenis: "Langganan", orangBadan: "Badan" }),
     pel("CONTOH-P0001", { nama: "CONTOH Budi" }),
-    pel("IMP-4", { nama: null }),
+    pel(null, { nama: "Tanpa Kode" }),
   ]);
 }
 
@@ -95,7 +95,7 @@ describe("Impor pelanggan: check, load, load again", () => {
     expect(screen.getByText("Baris contoh (CONTOH) dilewati: 1.")).toBeTruthy();
     expect(teksBaris(screen.getByRole("table", { name: "Baris dilewati" }))).toEqual([
       ["5", "S", "Baris contoh (CONTOH): dilewati"],
-      ["6", "A", "Nama kosong"],
+      ["6", "S", "Kode pelanggan kosong"],
     ]);
     expect(log(a)).toHaveLength(0);
 
@@ -121,7 +121,6 @@ describe("Impor pelanggan: check, load, load again", () => {
     expect(await per(a, "IMP-2")).toMatchObject({ nama: "PT Uji Dua", orangBadan: "badan", jenisNotaBiasa: "faktur_pajak", identitasLengkap: true, tingkatHarga: "langganan", tempoAktif: false });
     expect(await per(a, "IMP-2", TOKO2)).toMatchObject({ tingkatHarga: "standar", tempoAktif: false });
     expect(await per(a, "P-002")).toMatchObject({ telepon: "0811-0000-002", alamat: "Jl. Percontohan No. 2", jenisNotaBiasa: "faktur_pajak", tingkatHarga: "langganan", limitTempo: 10000000, lamaTempoHari: 14 });
-    expect(await per(a, "IMP-4")).toBeUndefined();
     const sebelum = (await daftar(a)).length;
 
     // the same file again: the check is the same, and the load changes nothing
@@ -362,6 +361,104 @@ describe("Impor pelanggan: a part refused or lost stops the load, and Lanjutkan 
   });
 });
 
+describe("Impor pelanggan: an empty Nama, Jenis or Orang/Badan is the database's to judge", () => {
+  const BANTU = "Untuk pelanggan baru, Nama, Jenis dan Orang/Badan wajib diisi. Untuk pelanggan yang sudah tersimpan, sel yang kosong tidak mengubah data yang tersimpan.";
+
+  it("a row with only a code and terms for a customer the database has changes only the terms", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    const sebelum = (await per(a, "P-002"))!;
+    await unggah(u, berkasPelanggan([pel("P-002", { nama: null, jenis: null, orangBadan: null, cvLimit: "12000000" })]));
+    await screen.findByRole("table", { name: "Akan dimuat" });
+    expect(screen.getByText(BANTU)).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Baris dilewati" })).toBeNull();
+    expect(teksBaris(screen.getByRole("table", { name: "Akan dimuat" }))).toEqual([["2", "P-002", "–", "–", "–", "Ada", "–"]]);
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await screen.findByText("Selesai: 1 bagian dimuat. Pelanggan baru 0, diubah 0, syarat baru 0, syarat diubah 1.");
+    expect(await per(a, "P-002")).toEqual({ ...sebelum, limitTempo: 12000000 });
+  });
+
+  it("the same row for a code the database does not have is refused as a row error (Nama, Jenis, Orang/Badan) and nothing of the part is saved", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    await unggah(u, berkasPelanggan([pel("OK-1", { nama: "Baik Satu" }), pel("NEW-X", { nama: null, jenis: null, orangBadan: null, cvTingkat: "Tukang" })]));
+    await screen.findByRole("table", { name: "Akan dimuat" });
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    expect(await screen.findByText("Impor dibatalkan, ada baris yang salah")).toBeTruthy();
+    expect(teksBaris(screen.getByRole("table", { name: "Baris salah" }))).toEqual([
+      ["Pelanggan", "3", "A", "Ada baris berkas yang tidak valid (Nama) (BARIS_TIDAK_VALID)"],
+      ["Pelanggan", "3", "D", "Ada baris berkas yang tidak valid (Jenis) (BARIS_TIDAK_VALID)"],
+      ["Pelanggan", "3", "E", "Ada baris berkas yang tidak valid (Orang/Badan) (BARIS_TIDAK_VALID)"],
+    ]);
+    expect(await per(a, "NEW-X")).toBeUndefined();
+    expect(await per(a, "OK-1")).toBeUndefined();
+  });
+});
+
+describe("Impor pelanggan: after a row-error refusal the way forward is the corrected file", () => {
+  const tiga = (jenis: string) => berkasPelanggan([pel("G-1", { nama: "Satu" }), pel("G-2", { nama: "Dua", jenis }), pel("G-3", { nama: "Tiga" })]);
+
+  it("says that the file chosen again is sent again in full and replaces stored cells; no 'not loaded twice' promise and no Lanjutkan", async () => {
+    pengaturanImporPelanggan.batasByte = 10;
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    await unggah(u, tiga("Grosir"));
+    await screen.findByRole("table", { name: "Akan dimuat" });
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    expect(await screen.findByText("Impor dibatalkan, ada baris yang salah")).toBeTruthy();
+    expect(screen.getByText("Dimuat 1 dari 3 bagian")).toBeTruthy();
+    expect(screen.getByText("Perbaiki baris ini di berkas, lalu pilih berkas lagi. Berkas yang dipilih lagi dikirim ulang seluruhnya, termasuk bagian yang sudah dimuat: setiap sel yang terisi di berkas menggantikan data yang tersimpan, jadi perubahan yang dibuat di aplikasi pada sel itu sejak itu akan tertimpa.")).toBeTruthy();
+    expect(screen.queryByText(/tidak akan dimuat dua kali/)).toBeNull();
+    expect(screen.queryByText(/Tekan Lanjutkan/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Lanjutkan" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Muat" })).toBeNull();
+    expect(log(a)).toHaveLength(2);
+
+    // the corrected file chosen again: every part goes again (the part that was loaded too), under new keys
+    await unggah(u, tiga("Tukang"));
+    await screen.findByRole("table", { name: "Akan dimuat" });
+    expect(screen.queryByText("Impor dibatalkan, ada baris yang salah")).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await screen.findByText(/Selesai: 3 bagian dimuat\. Pelanggan baru 2, diubah 0/);
+    expect(log(a)).toHaveLength(5);
+    expect(new Set(log(a).map((l) => l.kunci)).size).toBe(5);
+  });
+
+  it("another refusal (here: busy) keeps Lanjutkan and its sentence", async () => {
+    pengaturanImporPelanggan.batasByte = 10;
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    const asli = a.aksiSekali.bind(a);
+    let tolakSekali = true;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (aksi, toko, kunci, muatan) => {
+      if (aksi === "impor_pelanggan" && tolakSekali && ((muatan.pelanggan as { s: string }[])[0]?.s === "G-2")) {
+        tolakSekali = false;
+        return { ok: false, kode: "SIBUK", pesan: "Sistem sibuk, coba lagi", aksi, kunci, ulangan: false, ref_galat: null, data: null, rincian: null, peringatan: [] };
+      }
+      return asli(aksi, toko, kunci, muatan);
+    });
+    await unggah(u, tiga("Tukang"));
+    await screen.findByRole("table", { name: "Akan dimuat" });
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    expect(await screen.findByText(/Yang sudah dimuat tidak akan dimuat dua kali\. Tekan Lanjutkan untuk meneruskan\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Lanjutkan" })).toBeTruthy();
+  });
+});
+
+describe("Impor pelanggan: long names", () => {
+  it("cuts the file name of the batch label by characters, not through an emoji", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    await unggah(u, berkasPelanggan([pel("EM-1")]), `${"x".repeat(59)}\u{1F600}zzz.xlsx`);
+    await screen.findByRole("table", { name: "Akan dimuat" });
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await screen.findByText(/Selesai: 1 bagian dimuat/);
+    const batch = String(log(a)[0]!.muatan.batch_impor);
+    expect(batch.startsWith(`${"x".repeat(59)}\u{1F600} `)).toBe(true);
+    expect(batch).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+  });
+});
+
 describe("Impor pelanggan: the stores stay apart", () => {
   it("terms go to the store their columns name, whatever store is in the top bar, and the customer is one row for both", async () => {
     const u = userEvent.setup();
@@ -376,5 +473,18 @@ describe("Impor pelanggan: the stores stay apart", () => {
     expect([cv.tingkatHarga, cv.tempoAktif, cv.limitTempo]).toEqual(["tukang", false, null]);
     expect([t2.tingkatHarga, t2.tempoAktif, t2.limitTempo, t2.lamaTempoHari]).toEqual(["langganan", true, 1000000, 7]);
     expect(log(a)[0]!.muatan).not.toHaveProperty("toko");
+  });
+
+  it("with Toko kedua in the top bar and only the CV columns filled, the terms land on the CV and none on Toko kedua", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    await u.selectOptions(await screen.findByRole("combobox", { name: "Toko" }), TOKO2);
+    await unggah(u, berkasPelanggan([pel("ST-2", { nama: "Satu Toko Contoh", cvTingkat: "Tukang", cvTempo: "Ya", cvLimit: "2000000", cvHari: "21" })]));
+    await screen.findByRole("table", { name: "Akan dimuat" });
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await screen.findByText(/Selesai: 1 bagian dimuat\. Pelanggan baru 1, diubah 0, syarat baru 1, syarat diubah 0\./);
+    expect((screen.getByRole("combobox", { name: "Toko" }) as HTMLSelectElement).value).toBe(TOKO2);
+    expect(await per(a, "ST-2", CV)).toMatchObject({ tingkatHarga: "tukang", tempoAktif: true, limitTempo: 2000000, lamaTempoHari: 21 });
+    expect(await per(a, "ST-2", TOKO2)).toMatchObject({ tingkatHarga: null, tempoAktif: false, limitTempo: null, lamaTempoHari: null });
   });
 });

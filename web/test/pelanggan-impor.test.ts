@@ -3,7 +3,7 @@
 // cells that are left to the database, column T never sent, and the parts. Every name, code and number is invented.
 import { MUATAN } from "@pos/kontrak";
 import { describe, expect, it } from "vitest";
-import { bagiBagian, BATAS_BYTE_BAGIAN, cekPelanggan, JUDUL_PELANGGAN, LEMBAR_PELANGGAN, muatanBagian, periksaJudulPelanggan } from "../src/data/pelanggan-impor.ts";
+import { bagiBagian, BATAS_BYTE_BAGIAN, cekPelanggan, JUDUL_PELANGGAN, LEMBAR_PELANGGAN, muatanBagian, periksaJudulPelanggan, potong } from "../src/data/pelanggan-impor.ts";
 import { type Sel, SelTandai } from "../src/data/xlsx.ts";
 import { type Isi, pel } from "./pelanggan-bantu.ts";
 
@@ -92,13 +92,22 @@ describe("the check: rows the database certainly refuses are left out, with the 
     expect(r.dibaca).toBe(1);
   });
 
-  it("a missing Nama, Jenis, Orang/Badan or Kode pelanggan: every missing column of the row is listed", () => {
+  it("a missing Kode pelanggan leaves the row out; a missing Nama, Jenis or Orang/Badan does not (the database decides: an empty cell keeps the stored value of a customer it has)", () => {
     const r = cek(pel("P-1", { nama: null }), pel("P-2", { jenis: " ", orangBadan: null }), pel(null), pel("P-4"));
-    expect(alasan(r, 2)).toEqual([["A", "Nama kosong"]]);
-    expect(alasan(r, 3)).toEqual([["D", "Jenis kosong: isi Langganan, Tukang, Kontraktor atau Internal"], ["E", "Orang/Badan kosong: isi Orang pribadi atau Badan"]]);
     expect(alasan(r, 4)).toEqual([["S", "Kode pelanggan kosong"]]);
-    expect(r.kirim.map((x) => x.s)).toEqual(["P-4"]);
-    expect(r.dilewati).toBe(3);
+    expect(r.masalah.map((m) => m.baris)).toEqual([4]);
+    expect(r.kirim.map((x) => x.s)).toEqual(["P-1", "P-2", "P-4"]);
+    expect(r.kirim[0]).not.toHaveProperty("a");
+    expect(r.kirim[1]).not.toHaveProperty("d");
+    expect(r.kirim[1]).not.toHaveProperty("e");
+    expect(r.dilewati).toBe(1);
+  });
+
+  it("a row with only a code and terms (no Nama, Jenis, Orang/Badan) is sent: it is a change of the terms of a customer the database has", () => {
+    const r = cek(pel("P-1", { nama: null, jenis: null, orangBadan: null, cvTingkat: "Tukang", cvLimit: "2000000" }));
+    expect(r.masalah).toEqual([]);
+    expect(r.kirim).toEqual([{ baris: 2, j: "Tukang", l: "2000000", s: "P-1" }]);
+    expect(r.ringkas).toEqual([{ baris: 2, kode: "P-1", nama: null, jenis: null, orangBadan: null, syarat: { cv: true, toko2: false } }]);
   });
 
   it("a code the database does not take: a space or an invisible character inside, over 20 characters, and UMUM; spaces around it are trimmed", () => {
@@ -167,5 +176,15 @@ describe("the parts", () => {
     expect(MUATAN.impor_pelanggan!.safeParse({ ...m, pelanggan: [{ ...(m.pelanggan as object[])[0], t: "Nama Toqoo" }] }).success).toBe(false);
     // the label is cut so that label and part number stay within 100 characters
     expect(String(muatanBagian(b!, "x".repeat(300), 12).batch_impor).length).toBe(93);
+  });
+
+  it("cut a label by characters, never through the middle of an emoji (two UTF-16 units)", () => {
+    expect(potong("abcdef", 3)).toBe("abc");
+    expect(potong("ab\u{1F600}cd", 3)).toBe("ab\u{1F600}");
+    const [b] = bagiBagian(cek(rows[0]!).kirim);
+    const batch = String(muatanBagian(b!, `${"x".repeat(89)}\u{1F600}yyyy`, 3).batch_impor);
+    expect(batch).toBe(`${"x".repeat(89)}\u{1F600}-3`);
+    expect(batch).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+    expect([...batch].length).toBeLessThanOrEqual(100);
   });
 });
