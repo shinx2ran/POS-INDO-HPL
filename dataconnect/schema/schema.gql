@@ -2220,3 +2220,81 @@ type VLaporanOpnameNilai @view(sql: """
   area: String  diterimaPada: Timestamp  rincianArea: Any  nilaiSelisih: Int64  nilaiPlus: Int64  nilaiMinus: Int64
   nilaiSelisihOpname: Int64
 }
+
+# [rev 3.27] (decision 299) VTugasCoretax (pemilik): one row per 'tugas_coretax' kejadian_nota row (2.3.17), with
+# "open or done" decided here, by the rows that exist (never by comparing times), so no screen derives it.
+#   * The old nota: nomor, tanggal, total, pelanggan_id and pembeli_nama (as VRiwayatNota), and its newest
+#     'coretax' row (coretax_nomor, coretax_tanggal, coretax_status): newest by dibuat_pada, then id. dibuat_pada is
+#     the call's ctx.waktu (the business time of the call: a pipeline call at a fixed time orders as that time, not
+#     as it was committed), as 2.3.17 "the newest by dibuat_pada is shown".
+#   * jenis_tugas: the stored kind. jenis_efektif: the kind Coretax needs now, by the replacement chain
+#     (2.3.17 [rev 3.27]). The chain starts at the old nota's replacement and follows each next replacement while
+#     the nota reached is a faktur_pajak nota that has ended by Koreksi ('diganti') with no 'coretax' row of its own.
+#     It stops at an eceran nota: once the replacement is eceran, the old faktur needs a pembatalan in Coretax and
+#     nothing later changes that (a faktur the eceran nota is corrected into is a new faktur with its own record and
+#     tasks). Its last nota (ujung):
+#       - none (the old nota was cancelled): 'perlu_pembatalan';
+#       - has a 'coretax' row (the replacement was recorded, before or without ending): 'perlu_pengganti';
+#       - no 'coretax' row, not ended and a faktur_pajak nota: 'perlu_pengganti' (it is the one to record);
+#       - no 'coretax' row and cancelled, or an eceran nota: 'perlu_pembatalan' (no faktur replaces the old one).
+#     A replacement recorded in Coretax and then ended has its own task (2.3.17), so the chain stops there.
+#   * nota_tujuan_id / nota_tujuan_nomor: the nota whose 'coretax' row closes the task (the chain's last nota
+#     for 'perlu_pengganti', the old nota for 'perlu_pembatalan'). nota_pengganti_id / nota_pengganti_nomor: the
+#     old nota's own replacement (NULL when it was cancelled).
+#   * selesai: 'perlu_pengganti' when nota_tujuan has a 'coretax' row (any status); 'perlu_pembatalan' when the
+#     old nota has a 'coretax' row with status exactly 'dibatalkan' (catat_coretax stores that one spelling,
+#     decision 298). selesai_pada: the dibuat_pada of the earliest such row (it may precede dibuka_pada: the state
+#     decides, not the order).
+type VTugasCoretax @view(sql: """
+  WITH RECURSIVE rantai AS (
+    SELECT t.id AS tugas_id, 1 AS langkah, k.nota_pengganti_id AS nota_id
+      FROM kejadian_nota t JOIN kejadian_nota k ON k.nota_akhir = t.nota_id AND k.jenis = 'diganti'
+     WHERE t.jenis = 'tugas_coretax'
+    UNION ALL
+    SELECT r.tugas_id, r.langkah + 1, k.nota_pengganti_id
+      FROM rantai r JOIN kejadian_nota k ON k.nota_akhir = r.nota_id AND k.jenis = 'diganti'
+     WHERE NOT EXISTS (SELECT 1 FROM kejadian_nota c WHERE c.nota_id = r.nota_id AND c.jenis = 'coretax')
+       AND EXISTS (SELECT 1 FROM nota rn WHERE rn.id = r.nota_id AND rn.jenis_nota = 'faktur_pajak')
+  ), ujung AS (
+    SELECT DISTINCT ON (r.tugas_id) r.tugas_id, r.nota_id FROM rantai r ORDER BY r.tugas_id, r.langkah DESC
+  ), efektif AS (
+    SELECT t.id AS tugas_id, u.nota_id AS ujung_id,
+           CASE WHEN u.nota_id IS NULL THEN 'perlu_pembatalan'
+                WHEN EXISTS (SELECT 1 FROM kejadian_nota c WHERE c.nota_id = u.nota_id AND c.jenis = 'coretax') THEN 'perlu_pengganti'
+                WHEN un.jenis_nota = 'faktur_pajak'
+                     AND NOT EXISTS (SELECT 1 FROM kejadian_nota a WHERE a.nota_akhir = u.nota_id) THEN 'perlu_pengganti'
+                ELSE 'perlu_pembatalan' END AS jenis_efektif
+      FROM kejadian_nota t
+      LEFT JOIN ujung u ON u.tugas_id = t.id
+      LEFT JOIN nota un ON un.id = u.nota_id
+     WHERE t.jenis = 'tugas_coretax'
+  )
+  SELECT t.toko_id, t.id AS tugas_id, n.id AS nota_id, n.nomor, n.tanggal, n.total, n.pelanggan_id, n.pembeli_nama,
+         t.coretax_status AS jenis_tugas, e.jenis_efektif, t.dibuat_pada AS dibuka_pada,
+         c.coretax_nomor, c.coretax_tanggal, c.coretax_status,
+         ak.nota_pengganti_id, pg.nomor AS nota_pengganti_nomor,
+         tj.id AS nota_tujuan_id, tj.nomor AS nota_tujuan_nomor,
+         (s.selesai_pada IS NOT NULL) AS selesai, s.selesai_pada
+    FROM kejadian_nota t
+    JOIN nota n ON n.id = t.nota_id
+    JOIN efektif e ON e.tugas_id = t.id
+    LEFT JOIN kejadian_nota ak ON ak.nota_akhir = n.id
+    LEFT JOIN nota pg ON pg.id = ak.nota_pengganti_id
+    LEFT JOIN nota tj ON tj.id = CASE WHEN e.jenis_efektif = 'perlu_pengganti' THEN e.ujung_id ELSE n.id END
+    LEFT JOIN LATERAL (
+      SELECT x.coretax_nomor, x.coretax_tanggal, x.coretax_status FROM kejadian_nota x
+       WHERE x.nota_id = n.id AND x.jenis = 'coretax' ORDER BY x.dibuat_pada DESC, x.id DESC LIMIT 1
+    ) c ON true
+    CROSS JOIN LATERAL (
+      SELECT min(x.dibuat_pada) AS selesai_pada FROM kejadian_nota x
+       WHERE x.jenis = 'coretax' AND x.nota_id = tj.id
+         AND (e.jenis_efektif = 'perlu_pengganti' OR x.coretax_status = 'dibatalkan')
+    ) s
+   WHERE t.jenis = 'tugas_coretax'
+""") {
+  tokoId: UUID  tugasId: UUID  notaId: UUID  nomor: String  tanggal: Date  total: Int64  pelangganId: UUID
+  pembeliNama: String  jenisTugas: String  jenisEfektif: String  dibukaPada: Timestamp
+  coretaxNomor: String  coretaxTanggal: Date  coretaxStatus: String
+  notaPenggantiId: UUID  notaPenggantiNomor: String  notaTujuanId: UUID  notaTujuanNomor: String
+  selesai: Boolean  selesaiPada: Timestamp
+}

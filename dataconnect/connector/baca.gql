@@ -1172,3 +1172,21 @@ query KartuStok($toko: UUID!, $barang: UUID!, $batas: Int!, $lewati: Int!)
     id tanggal waktu jenis qty biayaSatuan nilai terbuka biayaSementara alasan returToqoo dibuatOleh nota { id nomor }
   }
 }
+
+# pemilik. [rev 3.27] (decision 299) The owner's Coretax tasks of the store (VTugasCoretax): open or done as the
+# database decides it (selesai), with the kind Coretax needs now (jenisEfektif) and the nota to record (notaTujuan);
+# $selesai left out reads both. Open first, then the newest, tugasId breaking ties.
+query TugasCoretax($toko: UUID!, $selesai: Boolean, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vTugasCoretaxes(where: { tokoId: { eq: $toko }, selesai: { eq: $selesai } },
+    orderBy: [{ selesai: ASC }, { dibukaPada: DESC }, { tugasId: ASC }], limit: $batas, offset: $lewati) {
+    tugasId notaId nomor tanggal total pelangganId pembeliNama jenisTugas jenisEfektif dibukaPada
+    coretaxNomor coretaxTanggal coretaxStatus notaPenggantiId notaPenggantiNomor notaTujuanId notaTujuanNomor
+    selesai selesaiPada
+  }
+}

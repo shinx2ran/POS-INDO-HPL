@@ -33,7 +33,7 @@ describe("the connector's operations", () => {
       "baca.gql:PersetujuanMenunggu", "baca.gql:PersetujuanMenungguPemilik", "baca.gql:PiutangUmur", "baca.gql:PpnMasukan", "baca.gql:Riwayat", "baca.gql:RiwayatHariIni", "baca.gql:RiwayatStokOpname",
       "baca.gql:SaldoSupplier", "baca.gql:SesiKasAktif", "baca.gql:SesiKasTutup", "baca.gql:SiapaSaya", "baca.gql:StokAkhirBulan", "baca.gql:StokAkhirBulanNilai",
       "baca.gql:TagihanPelanggan", "baca.gql:TagihanSupplier",
-      "baca.gql:TagihanSupplierSemua", "baca.gql:TautanOpname", "baca.gql:TinjauOpname",
+      "baca.gql:TagihanSupplierSemua", "baca.gql:TautanOpname", "baca.gql:TinjauOpname", "baca.gql:TugasCoretax",
       "server.gql:AjukanAksiServer", "server.gql:AjukanAksiTautan", "server.gql:AksiLangsungServer", "server.gql:AmbilHashPin",
       "server.gql:BuatTautanServer", "server.gql:CariTautan", "server.gql:DaftarBarangTautan", "server.gql:TautanDariKunci"]);
   });
@@ -54,7 +54,8 @@ const KELAS: Record<string, string[]> = {
     "LaporanOpname", "LaporanOpnameBaris"],
   pemilik: ["DaftarGalat", "LogAudit", "NamaAnggota", "PengaturanToko", "PersetujuanMenungguPemilik", "DaftarOpname", "TinjauOpname", "TautanOpname", "HasilHitungAwal", "RiwayatStokOpname",
     "LaporanStokNilai", "StokAkhirBulanNilai", "PenjualanMargin", "PerluKeputusanPpn",
-    "LaporanPengeluaranNilai", "LaporanOpnameNilai", "BiayaTerakhirBarang", "SesiKasTutup", "MutasiSesiKas", "KartuStok"],
+    "LaporanPengeluaranNilai", "LaporanOpnameNilai", "BiayaTerakhirBarang", "SesiKasTutup", "MutasiSesiKas", "KartuStok",
+    "TugasCoretax"],
   // [rev 3.1] 8.1 class pembelian (review R-F4): the owner, and the senior where pembelian_oleh_senior
   pembelian: ["DaftarSupplier", "PembelianById", "PembelianByNomor", "KasPembelianTunai", "TagihanSupplier", "SaldoSupplier",
     "PengaturanPajakToko", "DaftarPembelian", "DaftarPembayaranSupplier", "TagihanSupplierSemua", "LaporanPembelian",
@@ -93,7 +94,7 @@ describe("8.1 checks of the reads", () => {
   const KUNCI_URUT: Record<string, string[]> = {
     PiutangUmur: ["notaId", "piutangAwalId"], LaporanPengeluaran: ["mutasiUangId"], LaporanPengeluaranNilai: ["mutasiUangId"],
     LaporanOpname: ["stokOpnameId"], LaporanOpnameBaris: ["stokOpnameId", "barangId"], LaporanOpnameNilai: ["stokOpnameId", "barangId"],
-    SesiKasTutup: ["sesiKasId"], KartuStok: ["id"],
+    SesiKasTutup: ["sesiKasId"], KartuStok: ["id"], TugasCoretax: ["tugasId"],
   };
   it.each(Object.entries(KUNCI_URUT))("%s orders by a unique row key (%j)", (nama, kunci) => {
     const daftar = namaField(ops.get(nama)!.selectionSet).find((f) => f.arguments?.some((a) => a.name.value === "orderBy"))!;
