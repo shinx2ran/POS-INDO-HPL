@@ -3,11 +3,26 @@
 -- (today's open drawer) and _kwitansi_json (the receipt of a tempo payment).
 -- Re-runnable: CREATE OR REPLACE FUNCTION only.
 
+-- The expected drawer of a session (2.3.22): modal_awal + Σ mutasi_uang.jumlah of the session on 'laci'. One
+-- formula for both closings: tutup_sesi_kas (counted) and the automatic close in buka_sesi_kas (rev 3.38).
+CREATE OR REPLACE FUNCTION _uang_seharusnya_sesi(p_sesi uuid) RETURNS bigint
+LANGUAGE sql STABLE AS $$
+  SELECT (s.modal_awal + coalesce((SELECT sum(u.jumlah) FROM mutasi_uang u
+                                    WHERE u.sesi_kas_id = s.id AND u.tempat = 'laci'), 0))::bigint
+    FROM sesi_kas s WHERE s.id = p_sesi
+$$;
+
+-- buka_sesi_kas (4.4). [rev 3.38] (owner, 11 Dec 2026, decision 310) Step 4a: a session of the store still open
+-- from an earlier day (tanggal < ctx.tanggal) is closed here, in the same transaction, as NOT counted:
+-- tutup_otomatis true, ditutup_oleh = the caller, ditutup_pada = ctx.waktu, uang_seharusnya by _uang_seharusnya_sesi,
+-- uang_dihitung, selisih and catatan_tutup NULL, no print request, an audit row of its own (sesudah.tutup_otomatis
+-- true). Then today's session opens as asked and data.sesi_ditutup_otomatis = {id, tanggal} names the closed one.
+-- An open session of the same date (or a later one) is still SESI_SUDAH_DIBUKA.
 CREATE OR REPLACE FUNCTION _aksi_buka_sesi_kas(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx->>'toko_id')::uuid; v_waktu timestamptz := (ctx->>'waktu')::timestamptz;
   v_tanggal date := (ctx->>'tanggal')::date; v_t toko; v_s sesi_kas; v_modal bigint; v_catatan text;
-  v_id uuid := gen_random_uuid(); v_peringatan jsonb := '[]';
+  v_id uuid := gen_random_uuid(); v_peringatan jsonb := '[]'; v_seharusnya bigint; v_data jsonb;
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                           -- 1
   PERFORM _m_versi(m, 1);                                                -- 2
@@ -16,9 +31,18 @@ BEGIN
   PERFORM _kunci_toko(v_toko);                                           -- 3
   SELECT * INTO v_t FROM toko WHERE id = v_toko;
   SELECT * INTO v_s FROM sesi_kas WHERE toko_terbuka = v_toko;           -- 4
-  IF FOUND THEN
+  IF FOUND AND v_s.tanggal >= v_tanggal THEN
     PERFORM _tolak('SESI_SUDAH_DIBUKA', jsonb_build_object('sesi_kas_id', v_s.id,
       'tanggal', v_s.tanggal, 'dibuka_oleh', v_s.dibuka_oleh));
+  END IF;
+  IF v_s.id IS NOT NULL THEN                                             -- 4a [rev 3.38] from an earlier day
+    v_seharusnya := _uang_seharusnya_sesi(v_s.id);
+    UPDATE sesi_kas SET toko_terbuka = NULL, ditutup_oleh = ctx->>'uid', ditutup_pada = v_waktu,
+           uang_seharusnya = v_seharusnya, uang_dihitung = NULL, selisih = NULL, catatan_tutup = NULL, tutup_otomatis = true
+     WHERE id = v_s.id;
+    PERFORM _audit(ctx, v_toko, 'sesi_kas', v_s.id::text, jsonb_build_object('ditutup_pada', NULL),
+      jsonb_build_object('tutup_otomatis', true, 'tanggal', v_s.tanggal, 'uang_seharusnya', v_seharusnya,
+                         'uang_dihitung', NULL, 'selisih', NULL));
   END IF;
   INSERT INTO sesi_kas (id, toko_id, tanggal, dibuka_oleh, dibuka_pada, modal_awal, catatan_buka,
                         toko_terbuka, batch_saldo_awal_id, ditutup_oleh, ditutup_pada,
@@ -31,9 +55,13 @@ BEGIN
   END IF;
   PERFORM _audit(ctx, v_toko, 'sesi_kas', v_id::text, NULL,
     jsonb_build_object('tanggal', v_tanggal, 'modal_awal', v_modal));     -- 7
-  RETURN jsonb_build_object('data', jsonb_build_object('sesi_kas', jsonb_build_object(
+  v_data := jsonb_build_object('sesi_kas', jsonb_build_object(
     'id', v_id, 'toko_id', v_toko, 'tanggal', v_tanggal, 'modal_awal', v_modal,
-    'dibuka_oleh', ctx->>'uid', 'dibuka_pada', _iso(v_waktu))), 'peringatan', v_peringatan);   -- 8
+    'dibuka_oleh', ctx->>'uid', 'dibuka_pada', _iso(v_waktu)));
+  IF v_s.id IS NOT NULL THEN                                             -- [rev 3.38] only when step 4a closed one
+    v_data := v_data || jsonb_build_object('sesi_ditutup_otomatis', jsonb_build_object('id', v_s.id, 'tanggal', v_s.tanggal));
+  END IF;
+  RETURN jsonb_build_object('data', v_data, 'peringatan', v_peringatan); -- 8
 END $$;
 
 -- Today's open drawer of a store (5.3 step 13, 4.5 "session codes"): SESI_KAS_BELUM_DIBUKA when none is
@@ -52,7 +80,7 @@ BEGIN
 END $$;
 
 -- tutup_sesi_kas (4.5): {sesi_kas_id, uang_dihitung, catatan, minta_cetak, perangkat}.
--- Expected drawer = modal_awal + Σ mutasi_uang.jumlah of the session on 'laci' (2.3.22).
+-- Expected drawer = modal_awal + Σ mutasi_uang.jumlah of the session on 'laci' (2.3.22; _uang_seharusnya_sesi).
 -- [Builder decision] The summary's lists, for the store and the session's business date (sesi.tanggal):
 --   per_jenis        Σ jumlah per mutasi_uang.jenis of this session's drawer rows (signed, as booked);
 --   jumlah_nota, total_penjualan   the notas dated that day that have not ended (Koreksi/Batalkan);
@@ -85,8 +113,7 @@ BEGIN
   IF v_s.ditutup_pada IS NOT NULL THEN
     PERFORM _tolak('SESI_SUDAH_DITUTUP', jsonb_build_object('ditutup_oleh', v_s.ditutup_oleh, 'ditutup_pada', _iso(v_s.ditutup_pada)));
   END IF;
-  v_seharusnya := v_s.modal_awal + coalesce((SELECT sum(u.jumlah) FROM mutasi_uang u
-                                              WHERE u.sesi_kas_id = v_s.id AND u.tempat = 'laci'), 0);
+  v_seharusnya := _uang_seharusnya_sesi(v_s.id);
   UPDATE sesi_kas SET toko_terbuka = NULL, ditutup_oleh = ctx ->> 'uid', ditutup_pada = v_waktu,
          uang_seharusnya = v_seharusnya, uang_dihitung = v_dihitung, selisih = v_dihitung - v_seharusnya, catatan_tutup = v_catatan
    WHERE id = v_s.id RETURNING * INTO v_s;

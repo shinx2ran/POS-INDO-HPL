@@ -212,6 +212,12 @@ export interface RingkasanSesi {
   tempo_hari_ini: { nomor: string; pembeli_nama: string; jumlah: number; jatuh_tempo: string }[];
   retur_toqoo: { tabel: string; id: string; jumlah_atau_qty: string | number; catatan: string | null }[];
 }
+/** data of buka_sesi_kas (4.4). [rev 3.38] (decision 310) `sesi_ditutup_otomatis` is present only when this opening
+ *  closed the store's session left open from an earlier day (not counted: its uang_dihitung and selisih stay null). */
+export interface DataBukaSesiKas {
+  sesi_kas: { id: string; toko_id: string; tanggal: string; modal_awal: number; dibuka_oleh: string; dibuka_pada: string };
+  sesi_ditutup_otomatis?: { id: string; tanggal: string };
+}
 /** data of tutup_sesi_kas. */
 export interface DataTutupSesiKas {
   sesi_kas: Record<string, unknown> & { id: string; uang_seharusnya: number; uang_dihitung: number; selisih: number };

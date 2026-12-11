@@ -1178,6 +1178,8 @@ query SesiKasTutup($toko: UUID!, $dari: Date!, $sampai: Date!, $batas: Int!, $le
     orderBy: [{ ditutupPada: DESC }, { sesiKasId: ASC }], limit: $batas, offset: $lewati) {
     sesiKasId tanggal dibukaOleh dibukaPada modalAwal uangSeharusnya penjualanTunai pelunasan kasMasuk kasKeluar setorBank
     ditutupPada ditutupOleh uangDihitung selisih catatanTutup
+    # [rev 3.38] (decision 310) true: closed at the next day's opening, not counted (uangDihitung and selisih null)
+    tutupOtomatis
   }
 }
 

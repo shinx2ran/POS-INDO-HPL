@@ -174,7 +174,7 @@ async function sesiDb(toko: string, dari: string, sampai: string): Promise<J[]> 
         'bayar_supplier')), 0)::text AS kas_keluar,
       coalesce(sum(u.jumlah) FILTER (WHERE u.jenis = 'setor_bank'), 0)::text AS setor_bank,
       ${MIKRO("s.ditutup_pada")} AS ditutup_pada, s.ditutup_oleh, s.uang_dihitung::text AS uang_dihitung, s.selisih::text AS selisih,
-      s.catatan_tutup
+      s.catatan_tutup, s.tutup_otomatis
     FROM sesi_kas s LEFT JOIN mutasi_uang u ON u.sesi_kas_id = s.id AND u.tempat = 'laci'
     WHERE s.toko_id = $1 AND s.ditutup_pada IS NOT NULL AND s.tanggal BETWEEN $2::date AND $3::date
     GROUP BY s.id ORDER BY s.ditutup_pada DESC, s.id ASC`, [toko, dari, sampai]);
@@ -184,9 +184,10 @@ async function sesiDb(toko: string, dari: string, sampai: string): Promise<J[]> 
 const sesiBaca = (x: J): J => ({ id: x.sesiKasId, tanggal: x.tanggal, dibuka_oleh: x.dibukaOleh, dibuka_pada: mikro(x.dibukaPada),
   modal_awal: teks(x.modalAwal), uang_seharusnya: teks(x.uangSeharusnya), penjualan: teks(x.penjualanTunai), pelunasan: teks(x.pelunasan),
   kas_masuk: teks(x.kasMasuk), kas_keluar: teks(x.kasKeluar), setor_bank: teks(x.setorBank), ditutup_pada: mikro(x.ditutupPada),
-  ditutup_oleh: x.ditutupOleh, uang_dihitung: teks(x.uangDihitung), selisih: teks(x.selisih), catatan_tutup: x.catatanTutup });
+  ditutup_oleh: x.ditutupOleh, uang_dihitung: teks(x.uangDihitung), selisih: teks(x.selisih), catatan_tutup: x.catatanTutup,
+  tutup_otomatis: x.tutupOtomatis });
 const KOLOM_SESI = ["catatanTutup", "dibukaOleh", "dibukaPada", "ditutupOleh", "ditutupPada", "kasKeluar", "kasMasuk", "modalAwal", "pelunasan",
-  "penjualanTunai", "selisih", "sesiKasId", "setorBank", "tanggal", "uangDihitung", "uangSeharusnya"];
+  "penjualanTunai", "selisih", "sesiKasId", "setorBank", "tanggal", "tutupOtomatis", "uangDihitung", "uangSeharusnya"];  // tutupOtomatis: rev 3.38
 const sesiTutup = async (toko: string, dari: string, sampai: string, batas = 1000, lewati = 0): Promise<J[]> =>
   (await baca(pemilik, "SesiKasTutup", { toko, dari, sampai, batas, lewati })).vSesiKases as J[];
 

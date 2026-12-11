@@ -114,7 +114,8 @@ const batch = (o: Baris): Baris => ({
 });
 const sesiBuka = (o: Baris): Baris => ({
   batch_saldo_awal_id: null, modal_awal: 500000, tanggal: TGL, dibuka_pada: W, dibuka_oleh: U1, catatan_buka: null,
-  ditutup_oleh: null, ditutup_pada: null, uang_seharusnya: null, uang_dihitung: null, selisih: null, catatan_tutup: null, ...o,
+  ditutup_oleh: null, ditutup_pada: null, uang_seharusnya: null, uang_dihitung: null, selisih: null, catatan_tutup: null,
+  tutup_otomatis: false, ...o, // tutup_otomatis: rev 3.38
 });
 const nota = (o: Baris): Baris => ({
   komisi_penerima_id: null, pelanggan_id: C1, pengaturan_pajak_id: P1, sesi_kas_id: SK1, toko_id: T1, asal: "kasir",

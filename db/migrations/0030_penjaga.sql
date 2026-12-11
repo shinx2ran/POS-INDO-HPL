@@ -26,7 +26,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('pelanggan', 'ubah', 'nama,telepon,alamat,jenis,orang_badan,jenis_identitas,nomor_identitas,jenis_nota_biasa,terima_komisi,rekening_komisi,status_ptkp,catatan_kasir,aktif,diubah_pada,diubah_oleh'),
     ('syarat_pelanggan_toko', 'ubah', 'tingkat_harga,tempo_boleh,limit_tempo,lama_tempo_hari,diubah_pada,diubah_oleh'),
     ('lapisan_stok', 'ubah', 'qty_sisa,biaya_tambahan'),
-    ('sesi_kas', 'ubah', 'toko_terbuka,ditutup_oleh,ditutup_pada,uang_seharusnya,uang_dihitung,selisih,catatan_tutup'),
+    ('sesi_kas', 'ubah', 'toko_terbuka,ditutup_oleh,ditutup_pada,uang_seharusnya,uang_dihitung,selisih,catatan_tutup,tutup_otomatis'),   -- tutup_otomatis: rev 3.38
     ('nota_ditahan', 'ubah', 'status,selesai_pada,selesai_oleh'),
     ('antrian_cetak', 'ubah', 'status,dicetak_pada,dicetak_oleh'),
     ('supplier', 'ubah', 'nama,nama_kunci,npwp,pkp,alamat,telepon,tempo_hari,harga_termasuk_ppn,ekspedisi,catatan,aktif,diubah_pada,diubah_oleh'),

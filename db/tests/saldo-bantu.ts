@@ -136,7 +136,7 @@ export async function denganMasaTerkunci<T>(k: pg.Client, fn: () => Promise<T>):
 const SKEMA = readFileSync(new URL("../../dataconnect/schema/schema.gql", import.meta.url), "utf8");
 /** The rows of a @view of schema.gql, its SQL read from the file (as utang.test.ts does). */
 export async function bacaView(k: pg.Client, nama: string, where = "true", args: unknown[] = []): Promise<Record<string, unknown>[]> {
-  const m = new RegExp(`type ${nama} @view\\(sql: """([\\s\\S]*?)"""\\)`).exec(SKEMA);
+  const m = new RegExp(`type ${nama} @view\\((?:plural: "\\w+", )?sql: """([\\s\\S]*?)"""\\)`).exec(SKEMA);
   if (!m) throw new Error(`view ${nama} tidak ada di schema.gql`);
   return (await k.query(`SELECT * FROM (${m[1]}) v WHERE ${where}`, args)).rows;
 }

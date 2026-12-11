@@ -741,6 +741,7 @@ CREATE TABLE public.sesi_kas (
     selisih bigint,
     tanggal date NOT NULL,
     toko_terbuka uuid,
+    tutup_otomatis boolean DEFAULT false NOT NULL,
     uang_dihitung bigint,
     uang_seharusnya bigint
 );

@@ -278,6 +278,14 @@ export const KASUS: Kasus[] = [
   k("SK1", "batch", { batch_saldo_awal_id: BS }),
   k("SK1", "terbuka", { toko_terbuka: null }),
   k("SK2", "tutup", { selisih: 0 }),
+  // [rev 3.38] (decision 310) only an automatic close leaves the count empty; an automatic close holds no count
+  k("SK2", "tutup", { uang_dihitung: null, selisih: null }), // a manual close without a count
+  k("SK2", "tutup", { uang_dihitung: 499000, selisih: null }), // a manual close without its difference
+  k("SK2", "tutup", { tutup_otomatis: true }), // automatic, but counted (uang_dihitung 499000, selisih -1000)
+  k("SK2", "tutup", { tutup_otomatis: true, uang_dihitung: null }), // automatic with a difference left
+  k("SK2", "tutup", { tutup_otomatis: true, selisih: null }), // automatic with a count left
+  k("SK2", "tutup", { tutup_otomatis: true, uang_dihitung: null, selisih: null, uang_seharusnya: null }), // no expected drawer
+  k("SK1", "terbuka", { tutup_otomatis: true }), // an open session is never flagged
   // mutasi_uang
   k("MU1", "tempat", { tempat: "brankas" }),
   k("MU1", "sesi_laci", { sesi_kas_id: null }),
@@ -606,6 +614,8 @@ describe("valid changes are accepted (UPDATE rules)", () => {
     ["NT1", { status: "dibuang", selesai_pada: W2, selesai_oleh: U1 }],
     ["AC1", { status: "dicetak", dicetak_pada: W2, dicetak_oleh: U1 }],
     ["SK1", { toko_terbuka: null, ditutup_oleh: U1, ditutup_pada: W2, uang_seharusnya: 511100, uang_dihitung: 511100, selisih: 0 }],
+    // [rev 3.38] (decision 310) closed automatically at the next day's opening: not counted, count and difference NULL
+    ["SK1", { toko_terbuka: null, ditutup_oleh: U1, ditutup_pada: W2, uang_seharusnya: 511100, tutup_otomatis: true }],
     ["TH1", { dibuka_pada: W2, perangkat_hash: HEX("f") }],
     ["TH2", { dipakai_pada: W2, perangkat_kirim_hash: HEX("f") }],
     ["L1", { qty_sisa: 3, biaya_tambahan: 50 }],

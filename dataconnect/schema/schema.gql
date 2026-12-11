@@ -437,8 +437,9 @@ type SesiKas @table(name: "sesi_kas") {
   ditutupPada: Timestamp
   uangSeharusnya: Int64                      # uang_seharusnya at closing
   uangDihitung: Int64                        # uang_dihitung >= 0
-  selisih: Int64                             # = uang_dihitung - uang_seharusnya (signed)
+  selisih: Int64                             # = uang_dihitung - uang_seharusnya (signed); NULL with tutup_otomatis [rev 3.38]
   catatanTutup: String
+  tutupOtomatis: Boolean! @default(value: false)  # [rev 3.38] (decision 310) true = closed by the next buka_sesi_kas on a later day, NOT counted: uang_dihitung and selisih NULL
 }
 
 # 2.3.22 mutasi_uang — append-only
@@ -1053,6 +1054,8 @@ type VTagihanTerbuka @view(sql: """
 # VSesiKas: one row per drawer session with its drawer sums by kind (8.3), signed as stored (kas_keluar and
 # setor_bank negative). uang_seharusnya of an open session is computed (modal + every drawer row), of a
 # closed one as stored at closing. [Builder decision] kas_keluar includes bayar_supplier and pengembalian.
+# [rev 3.38] (decision 310) tutup_otomatis: a session closed by the next day's buka_sesi_kas; its uang_dihitung and
+# selisih stay NULL (not counted), never 0.
 type VSesiKas @view(plural: "vSesiKases", sql: """
   SELECT s.toko_id, s.id AS sesi_kas_id, s.tanggal, (s.toko_terbuka IS NOT NULL) AS terbuka, s.dibuka_oleh, s.dibuka_pada,
          s.modal_awal,
@@ -1063,7 +1066,7 @@ type VSesiKas @view(plural: "vSesiKases", sql: """
          coalesce(sum(u.jumlah) FILTER (WHERE u.jenis IN ('pengembalian', 'biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar',
                                                           'kas_keluar_lain', 'bayar_supplier')), 0)::bigint AS kas_keluar,
          coalesce(sum(u.jumlah) FILTER (WHERE u.jenis = 'setor_bank'), 0)::bigint AS setor_bank,
-         s.ditutup_pada, s.ditutup_oleh, s.uang_dihitung, s.selisih, s.catatan_tutup
+         s.ditutup_pada, s.ditutup_oleh, s.uang_dihitung, s.selisih, s.catatan_tutup, s.tutup_otomatis
     FROM sesi_kas s LEFT JOIN mutasi_uang u ON u.sesi_kas_id = s.id AND u.tempat = 'laci'
    GROUP BY s.id
 """) {
@@ -1071,6 +1074,7 @@ type VSesiKas @view(plural: "vSesiKases", sql: """
   modalAwal: Int64  uangSeharusnya: Int64  penjualanTunai: Int64  pelunasan: Int64  kasMasuk: Int64  kasKeluar: Int64
   setorBank: Int64  ditutupPada: Timestamp  ditutupOleh: String  uangDihitung: Int64  selisih: Int64
   catatanTutup: String                       # [rev 3.25] the closing note, for the owner's list of closed sessions (decision 296)
+  tutupOtomatis: Boolean                     # [rev 3.38] (decision 310) closed automatically, not counted: uangDihitung and selisih are NULL (never 0)
 }
 
 # VPersetujuanMenunggu: the approval requests still open (8.2 PersetujuanMenunggu / PersetujuanMenungguPemilik):

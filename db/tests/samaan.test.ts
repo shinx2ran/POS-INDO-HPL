@@ -118,6 +118,31 @@ describe("different requests in the same store", () => {
     expect((await kedua).kode).toBe("SESI_SUDAH_DIBUKA");
     await tutupSesi();
   });
+  it("[rev 3.38] two openings at once after a stale day: one new session, the stale one closed once (not counted)", async () => {
+    await tutupSesi();
+    // the stale session: opened yesterday (fixed time, as the owner's client may); the two openings run at the real clock
+    const kemarin = new Date(Date.now() - 86_400_000).toISOString();
+    const buka = await aksiOk(k, KASIR, CV, "buka_sesi_kas", { versi: 1, modal_awal: 300000 }, { waktu: kemarin });
+    const lama = buka.data.sesi_kas.id;
+    const hariIni = () => hitungBaris(k, "sesi_kas", "toko_id = $1 AND tanggal = tanggal_wib(now())", [CV]);
+    const sebelum = await hariIni(); // earlier tests of this file opened and closed sessions today
+    try {
+      await a.query("BEGIN");
+      const pertama = await aksi(a, KASIR, CV, "buka_sesi_kas", { versi: 1, modal_awal: 300000 });
+      const kedua = aksi(b, SENIOR, CV, "buka_sesi_kas", { versi: 1, modal_awal: 250000 });
+      await tungguMenunggu();
+      await a.query("COMMIT");
+      expect(pertama.data.sesi_ditutup_otomatis).toEqual({ id: lama, tanggal: buka.data.sesi_kas.tanggal });
+      expect(await kedua).toMatchObject({ kode: "SESI_SUDAH_DIBUKA", rincian: { sesi_kas_id: pertama.data.sesi_kas.id } });
+      expect(await hariIni()).toBe(sebelum + 1);
+      const s = (await k.query("SELECT ditutup_oleh, uang_dihitung, selisih, tutup_otomatis FROM sesi_kas WHERE id = $1", [lama])).rows[0];
+      expect(s).toEqual({ ditutup_oleh: KASIR, uang_dihitung: null, selisih: null, tutup_otomatis: true });
+      expect(await hitungBaris(k, "log_audit", "tabel = 'sesi_kas' AND rekaman_id = $1 AND sesudah ->> 'tutup_otomatis' = 'true'", [lama]))
+        .toBe(1);
+    } finally {
+      await tutupSesi();
+    }
+  });
 });
 
 describe("under REPEATABLE READ (4.2)", () => {

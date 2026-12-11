@@ -617,16 +617,21 @@ BEGIN
     RAISE EXCEPTION 'ATURAN:sesi_kas:batch' USING ERRCODE = 'PT422';
   END IF;
   IF NEW.ditutup_pada IS NULL THEN
-    -- open: toko_terbuka = toko_id (one open drawer per store, unique index); no closing field set
+    -- open: toko_terbuka = toko_id (one open drawer per store, unique index); no closing field set, tutup_otomatis false
     IF NOT (NEW.toko_terbuka IS NOT DISTINCT FROM NEW.toko_id AND NEW.ditutup_oleh IS NULL AND NEW.uang_seharusnya IS NULL
-            AND NEW.uang_dihitung IS NULL AND NEW.selisih IS NULL AND NEW.catatan_tutup IS NULL) THEN
+            AND NEW.uang_dihitung IS NULL AND NEW.selisih IS NULL AND NEW.catatan_tutup IS NULL
+            AND NEW.tutup_otomatis IS FALSE) THEN
       RAISE EXCEPTION 'ATURAN:sesi_kas:terbuka' USING ERRCODE = 'PT422';
     END IF;
   ELSE
-    -- closed: toko_terbuka NULL; every closing figure set; selisih = uang_dihitung - uang_seharusnya
+    -- closed: toko_terbuka NULL; uang_seharusnya set. Counted (tutup_sesi_kas): uang_dihitung set and
+    -- selisih = uang_dihitung - uang_seharusnya. [rev 3.38] (decision 310) Not counted (tutup_otomatis, closed by
+    -- the next day's buka_sesi_kas): uang_dihitung and selisih both NULL, never 0.
     IF NOT (NEW.toko_terbuka IS NULL AND NEW.ditutup_oleh IS NOT NULL AND NEW.ditutup_pada >= NEW.dibuka_pada
-            AND NEW.uang_seharusnya IS NOT NULL AND coalesce(NEW.uang_dihitung BETWEEN 0 AND 9000000000000, false)
-            AND NEW.selisih IS NOT DISTINCT FROM NEW.uang_dihitung - NEW.uang_seharusnya) THEN
+            AND NEW.uang_seharusnya IS NOT NULL
+            AND CASE WHEN NEW.tutup_otomatis IS TRUE THEN NEW.uang_dihitung IS NULL AND NEW.selisih IS NULL
+                     ELSE NEW.tutup_otomatis IS FALSE AND coalesce(NEW.uang_dihitung BETWEEN 0 AND 9000000000000, false)
+                          AND NEW.selisih IS NOT DISTINCT FROM NEW.uang_dihitung - NEW.uang_seharusnya END) THEN
       RAISE EXCEPTION 'ATURAN:sesi_kas:tutup' USING ERRCODE = 'PT422';
     END IF;
   END IF;

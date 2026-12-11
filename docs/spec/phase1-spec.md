@@ -960,11 +960,12 @@ type SesiKas @table(name: "sesi_kas") {
   ditutupPada: Timestamp
   uangSeharusnya: Int64                      # uang_seharusnya at closing
   uangDihitung: Int64                        # uang_dihitung >= 0
-  selisih: Int64                             # = uang_dihitung - uang_seharusnya (signed)
+  selisih: Int64                             # = uang_dihitung - uang_seharusnya (signed); NULL with tutup_otomatis [rev 3.38]
   catatanTutup: String
+  tutupOtomatis: Boolean! @default(value: false)  # [rev 3.38] (decision 310) closed by the next day's buka_sesi_kas, NOT counted
 }
 ```
-Mutable: `toko_terbuka, ditutup_oleh, ditutup_pada, uang_seharusnya, uang_dihitung, selisih, catatan_tutup`. They change once, while `OLD.ditutup_pada IS NULL`. Closing sets `toko_terbuka = NULL`.
+Mutable: `toko_terbuka, ditutup_oleh, ditutup_pada, uang_seharusnya, uang_dihitung, selisih, catatan_tutup`, [rev 3.38] `tutup_otomatis`. They change once, while `OLD.ditutup_pada IS NULL`. Closing sets `toko_terbuka = NULL`. [rev 3.38] (decision 310) Row rule: an open session has `tutup_otomatis = false`; a closed one has `uang_seharusnya`, and either `tutup_otomatis = false` with `uang_dihitung` set and `selisih = uang_dihitung − uang_seharusnya` (counted, `tutup_sesi_kas`), or `tutup_otomatis = true` with `uang_dihitung` and `selisih` both NULL (not counted, closed automatically by 4.4 step 4a). NULL means "not counted" and is never read as 0.
 
 #### 2.3.22 `mutasi_uang` — append-only
 ```graphql
@@ -2211,7 +2212,7 @@ CREATE OR REPLACE FUNCTION _aksi_buka_sesi_kas(ctx jsonb, m jsonb) RETURNS jsonb
 DECLARE
   v_toko uuid := (ctx->>'toko_id')::uuid; v_waktu timestamptz := (ctx->>'waktu')::timestamptz;
   v_tanggal date := (ctx->>'tanggal')::date; v_t toko; v_s sesi_kas; v_modal bigint; v_catatan text;
-  v_id uuid := gen_random_uuid(); v_peringatan jsonb := '[]';
+  v_id uuid := gen_random_uuid(); v_peringatan jsonb := '[]'; v_seharusnya bigint; v_data jsonb;   -- [rev 3.38]
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                           -- 1
   PERFORM _m_versi(m, 1);                                                -- 2 (VERSI_MUATAN_TIDAK_DIDUKUNG unless versi = 1)
@@ -2220,9 +2221,18 @@ BEGIN
   PERFORM _kunci_toko(v_toko);                                           -- 3
   SELECT * INTO v_t FROM toko WHERE id = v_toko;
   SELECT * INTO v_s FROM sesi_kas WHERE toko_terbuka = v_toko;           -- 4
-  IF FOUND THEN
+  IF FOUND AND v_s.tanggal >= v_tanggal THEN                             -- [rev 3.38] same day only
     PERFORM _tolak('SESI_SUDAH_DIBUKA', jsonb_build_object('sesi_kas_id', v_s.id,
       'tanggal', v_s.tanggal, 'dibuka_oleh', v_s.dibuka_oleh));
+  END IF;
+  IF v_s.id IS NOT NULL THEN                                             -- 4a [rev 3.38] from an earlier day
+    v_seharusnya := _uang_seharusnya_sesi(v_s.id);
+    UPDATE sesi_kas SET toko_terbuka = NULL, ditutup_oleh = ctx->>'uid', ditutup_pada = v_waktu,
+           uang_seharusnya = v_seharusnya, uang_dihitung = NULL, selisih = NULL, catatan_tutup = NULL, tutup_otomatis = true
+     WHERE id = v_s.id;
+    PERFORM _audit(ctx, v_toko, 'sesi_kas', v_s.id::text, jsonb_build_object('ditutup_pada', NULL),
+      jsonb_build_object('tutup_otomatis', true, 'tanggal', v_s.tanggal, 'uang_seharusnya', v_seharusnya,
+                         'uang_dihitung', NULL, 'selisih', NULL));
   END IF;
   INSERT INTO sesi_kas (id, toko_id, tanggal, dibuka_oleh, dibuka_pada, modal_awal, catatan_buka,
                         toko_terbuka, batch_saldo_awal_id, ditutup_oleh, ditutup_pada,
@@ -2235,12 +2245,16 @@ BEGIN
   END IF;
   PERFORM _audit(ctx, v_toko, 'sesi_kas', v_id::text, NULL,
     jsonb_build_object('tanggal', v_tanggal, 'modal_awal', v_modal));     -- 7
-  RETURN jsonb_build_object('data', jsonb_build_object('sesi_kas', jsonb_build_object(
+  v_data := jsonb_build_object('sesi_kas', jsonb_build_object(
     'id', v_id, 'toko_id', v_toko, 'tanggal', v_tanggal, 'modal_awal', v_modal,
-    'dibuka_oleh', ctx->>'uid', 'dibuka_pada', _iso(v_waktu))), 'peringatan', v_peringatan);   -- 8
+    'dibuka_oleh', ctx->>'uid', 'dibuka_pada', _iso(v_waktu)));
+  IF v_s.id IS NOT NULL THEN                                             -- [rev 3.38] only when step 4a closed one
+    v_data := v_data || jsonb_build_object('sesi_ditutup_otomatis', jsonb_build_object('id', v_s.id, 'tanggal', v_s.tanggal));
+  END IF;
+  RETURN jsonb_build_object('data', v_data, 'peringatan', v_peringatan); -- 8
 END $$;
 ```
-- An open session from an earlier day must be closed first (`SESI_SUDAH_DIBUKA`, with its date in `rincian`).
+- [rev 3.38] (decision 310; replaces "an open session from an earlier day must be closed first") An open session of the same day is refused (`SESI_SUDAH_DIBUKA`, with its date in `rincian`). An open session from an earlier day (`tanggal < ctx.tanggal`) is closed automatically in the same transaction (step 4a) and today's session then opens as asked. The automatic close writes `ditutup_pada = ctx.waktu`, `ditutup_oleh` = the caller, `tutup_otomatis = true`, `uang_seharusnya` by the same formula as `tutup_sesi_kas` (`_uang_seharusnya_sesi`: `modal_awal + Σ mutasi_uang.jumlah`, `tempat 'laci'`, that session), and leaves `uang_dihitung`, `selisih` and `catatan_tutup` NULL: the drawer was not counted. No print request; an audit row of its own (`sebelum {ditutup_pada: null}`, `sesudah {tutup_otomatis: true, tanggal, uang_seharusnya, uang_dihitung: null, selisih: null}`). The answer then carries `data.sesi_ditutup_otomatis = {id, tanggal}`, absent otherwise. A session already closed by hand is never touched; `tutup_sesi_kas` on a stale session (a late count) works as before; cash on a stale session is still `SESI_KAS_HARI_LALU`.
 - `toko_terbuka @unique` backs this up even without the lock.
 - Refusal codes: `MUATAN_TIDAK_VALID`, `VERSI_MUATAN_TIDAK_DIDUKUNG`, `SESI_SUDAH_DIBUKA`, plus the caller-check codes.
 
@@ -2257,7 +2271,7 @@ Route sets: **D** = `A, B, C, T` (device routes plus tests). **SV** = `S, T` (se
 | Action | Roles | Jalur | Payload (besides `versi`) | `data` | Extra codes | Built by (revision 3, 0.1) |
 |---|---|---|---|---|---|---|
 | `simpan_nota` | J | D | section 5 | `{nota, antrian_cetak_id}` | section 5; [rev 3.31] `KEMBARAN_MASIH_ADA` after step 23 (5.2, decision 303) | **full now** |
-| `buka_sesi_kas` | J | D | `{modal_awal, catatan}` | `{sesi_kas}` | `SESI_SUDAH_DIBUKA` | **full now** (4.4) |
+| `buka_sesi_kas` | J | D | `{modal_awal, catatan}` | `{sesi_kas}`; [rev 3.38] plus `sesi_ditutup_otomatis: {id, tanggal}` when an earlier day's session was closed automatically (4.4 step 4a) | `SESI_SUDAH_DIBUKA` (an open session of the same day; [rev 3.38] one of an earlier day is closed instead) | **full now** (4.4) |
 | `tutup_sesi_kas` | J | D | `{sesi_kas_id, uang_dihitung, catatan, minta_cetak, perangkat}` | `{sesi_kas: {…, uang_seharusnya, uang_dihitung, selisih}, ringkasan: {per_jenis: {<jenis>: jumlah}, jumlah_nota, total_penjualan, diskon: [{nomor, jumlah, persetujuan_id}], ongkir_disetujui: [{nomor, ongkir, persetujuan_id}], persetujuan: [{id, jenis_aksi, nomor, nilai_banding, diminta_oleh, diputuskan_oleh, cara, catatan, sendiri}], kas_keluar: [{jenis, jumlah, catatan, dibuat_oleh, persetujuan_id}], koreksi_batal: [{nomor, jenis, nota_pengganti, alasan}], tempo_hari_ini: [{nomor, pembeli_nama, jumlah, jatuh_tempo}], retur_toqoo: [{tabel, id, jumlah_atau_qty, catatan}]}, antrian_cetak_id}`. The lists cover the store's business date of the session | `SESI_TIDAK_DITEMUKAN`, `SESI_SUDAH_DITUTUP` | by Sun 20 Dec |
 | `catat_kas_masuk` | J | D | `{jenis: 'kas_masuk_lain', jumlah, catatan}` (catatan required) | `{mutasi_uang: {id, jumlah}}` | `SESI_KAS_BELUM_DIBUKA`, `SESI_KAS_HARI_LALU` | by Sun 20 Dec |
 | `catat_kas_keluar` | J | D | `{jenis: 'biaya'\|'pembelian_tunai'\|'prive'\|'komisi_dibayar'\|'pengembalian'\|'kas_keluar_lain', tempat: 'laci'\|'rekening' (rev 3; default 'laci'; 'rekening' P only, 4.10), utang_supplier_lama: bool (rev 3; kas_keluar_lain only, 4.8), jumlah, catatan (required), persetujuan_id, retur_toqoo: bool (default false; true only with jenis 'pengembalian', for a refund of a sale made in Toqoo before the first selling day; the catatan names the Toqoo nota)}` | `{mutasi_uang}` | `KAS_KELUAR_PERLU_PERSETUJUAN` (jumlah > `batas_kas_keluar_bebas` without an approval), `PERSETUJUAN_*`, session codes | by Sun 20 Dec (with its approval) |
@@ -2847,7 +2861,7 @@ The device never sends: a price (except a manual price; [rev 3.16] no approval n
     - `Σ jumlah <> v_h.total` → `BAYAR_TIDAK_SAMA_TOTAL {total, dibayar}`.
     - **tunai:** `uang_diterima := coalesce(uang_diterima, jumlah)`; `< jumlah` → `UANG_KURANG`; `kembalian := uang_diterima − jumlah`.
       - The session is `sesi_kas WHERE toko_terbuka = toko`. None → `SESI_KAS_BELUM_DIBUKA`.
-      - `sesi.tanggal < ctx.tanggal` → `SESI_KAS_HARI_LALU {tanggal}`. [Builder decision] Cash must go into a session opened that day. Reason: each day's cash belongs to that day's closing (rule 6, proposal 7 item 3).
+      - `sesi.tanggal < ctx.tanggal` → `SESI_KAS_HARI_LALU {tanggal}`. [Builder decision] Cash must go into a session opened that day. Reason: each day's cash belongs to that day's closing (rule 6, proposal 7 item 3). [rev 3.38] Opening today's drawer closes the stale one automatically, not counted (4.4 step 4a, decision 310).
       - Transfer and tempo need no session.
     - **transfer:** `uang_diterima` must be null.
     - **tempo:**
@@ -3237,7 +3251,7 @@ Proposal 3: "A count link is the one door without a sign-in; the server function
 | `DaftarGalat` | `$toko, $dari: Timestamp!, $sampai: Timestamp!` | pemilik | `daftarGalats(where: {tokoId: {eq: $toko}, waktu: {ge: $dari, lt: $sampai}}, orderBy: [{waktu: DESC}], limit: 500)` |
 | `LogAudit` [rev 3.15, decision 285] | `$toko, $dari, $sampai, $tabel: [String!]!, $batas, $lewati` | pemilik | [rev 3.15] `logAudits: vLogAudits(where: {_and: [{_or: [{tokoLihat: {eq: $toko}}, {tokoLihat: {isNull: true}}]}, {waktu: {ge: $dari, lt: $sampai}}, {tabel: {in: $tabel}}]}, orderBy: [{waktu: DESC}, {id: DESC}], limit: $batas, offset: $lewati) { id waktu uid aksi tabel rekamanId sebelum sesudah jalur tokoId tokoLihat }` (`VLogAudit`, 8.3) |
 | `NamaAnggota` [rev 3.15, decision 285] | `$toko` | pemilik | `keanggotaanTokos(where: {tokoId: {eq: $toko}}, orderBy: [{peran: ASC}], limit: 500) { peran pengguna { uid nama aktif } aktif }` ([rev 3.24] (decision 295) the two `aktif`): the members of the store, active or not, so "Riwayat perubahan" names who acted; no PIN, hash or contact field |
-| `SesiKasTutup` [rev 3.25, decision 296] | `$toko, $dari, $sampai, $batas, $lewati` | pemilik | `vSesiKases(where: {tokoId, terbuka: false, tanggal: {ge: $dari, le: $sampai}}, orderBy: [{ditutupPada: DESC}, {sesiKasId: ASC}])` with the session's float, drawer sums by kind, `uangSeharusnya`, `uangDihitung`, `selisih`, who and when, and `catatanTutup` (added to `VSesiKas`) |
+| `SesiKasTutup` [rev 3.25, decision 296] | `$toko, $dari, $sampai, $batas, $lewati` | pemilik | `vSesiKases(where: {tokoId, terbuka: false, tanggal: {ge: $dari, le: $sampai}}, orderBy: [{ditutupPada: DESC}, {sesiKasId: ASC}])` with the session's float, drawer sums by kind, `uangSeharusnya`, `uangDihitung`, `selisih`, who and when, and `catatanTutup` (added to `VSesiKas`); [rev 3.38] `tutupOtomatis` (added; `uangDihitung` and `selisih` are null for such a session, decision 310) |
 | `MutasiSesiKas` [rev 3.25, decision 296] | `$toko, $sesi` | pemilik | `mutasiUangs(where: {tokoId, sesiKasId, tempat: "laci"}, orderBy: [{waktu: ASC}, {dibuatPada: ASC}], limit: 2000) { id jenis jumlah catatan waktu dibuatOleh nota { id nomor } }` |
 | `KartuStok` [rev 3.25, decision 297] | `$toko, $barang, $batas, $lewati` | pemilik | `mutasiStoks(where: {tokoId, barangId}, orderBy: [{waktu: DESC}, {dibuatPada: DESC}, {id: DESC}]) { id tanggal waktu jenis qty biayaSatuan nilai terbuka biayaSementara alasan returToqoo dibuatOleh nota { id nomor } }` |
 | `TugasCoretax` [rev 3.27, decision 299] | `$toko, $selesai, $batas, $lewati` | pemilik | `vTugasCoretaxes(where: {tokoId, selesai: {eq: $selesai}}, orderBy: [{selesai: ASC}, {dibukaPada: DESC}, {tugasId: ASC}])` (`$selesai` left out reads both) { tugasId notaId nomor tanggal total pelangganId pembeliNama jenisTugas jenisEfektif dibukaPada coretaxNomor coretaxTanggal coretaxStatus notaPenggantiId notaPenggantiNomor notaTujuanId notaTujuanNomor selesai selesaiPada }: the owner's Coretax tasks with open or done decided by `VTugasCoretax` (2.3.17) |
@@ -3322,7 +3336,7 @@ The other views, with their columns:
 | `VPelangganToko` | `toko_id, pelanggan_id, kode, nama, telepon, alamat, jenis, orang_badan, jenis_identitas, identitas_akhir (last 4 digits), identitas_lengkap (bool: 16 digits present), jenis_nota_biasa, terima_komisi, catatan_kasir, aktif, tingkat_harga, tempo_aktif, limit_tempo, lama_tempo_hari, saldo_tempo, saldo_lewat` | `pelanggan CROSS JOIN toko LEFT JOIN syarat_pelanggan_toko LEFT JOIN LATERAL _saldo_tempo(t.id, p.id, tanggal_wib(now()))`. [Builder decision] The cashier list shows only the last 4 identity digits. Reason: the full NIK is personal data and is needed only on the nota snapshot |
 | `VRiwayatNota` | `toko_id, nota_id, nomor, tanggal, hari_ini (bool: tanggal = tanggal_wib(now())), waktu, asal, jenis_nota, pelanggan_id, pembeli_nama, kasir_uid, kasir_nama, total, ppn, metode (text, comma list), status ('aktif'\|'diganti'\|'dibatalkan'), nota_pengganti_id, sisa_tempo, kunci_perangkat` | `nota` (its own `kasir_nama` snapshot; no join to `pengguna`) + subqueries on `pembayaran` / `kejadian_nota` |
 | `VTagihanTerbuka` | `toko_id, pelanggan_id, jenis ('nota'\|'piutang_awal'), nota_id, piutang_awal_id, nomor, tanggal, jatuh_tempo, jumlah_awal, sisa, lewat (bool: jatuh_tempo < tanggal_wib(now()))`; [rev 3.3 review] for `piutang_awal` rows also `batch_saldo_awal_id, nomor_batch, dimuat_pada` (`batch_saldo_awal.dibuat_pada`) and `dimuat_kemudian` (bool: the store already had a nota when the batch was created, 2.3.13); NULL and false for notas | `UNION ALL` of: notas not ended with tempo still owed > 0 (2.3.16), and `piutang_awal` rows with `jumlah − Σ pelunasan > 0` (2.3.13); the same sums as `_saldo_tempo`, which a test compares row by row |
-| `VSesiKas` | `toko_id, sesi_kas_id, tanggal, terbuka (bool), dibuka_oleh, dibuka_pada, modal_awal, uang_seharusnya, penjualan_tunai, pelunasan, kas_masuk, kas_keluar, setor_bank, ditutup_pada, ditutup_oleh, uang_dihitung, selisih` | `sesi_kas LEFT JOIN mutasi_uang (tempat 'laci')`, `GROUP BY` |
+| `VSesiKas` | `toko_id, sesi_kas_id, tanggal, terbuka (bool), dibuka_oleh, dibuka_pada, modal_awal, uang_seharusnya, penjualan_tunai, pelunasan, kas_masuk, kas_keluar, setor_bank, ditutup_pada, ditutup_oleh, uang_dihitung, selisih`, [rev 3.38] `tutup_otomatis` (true: not counted, `uang_dihitung` and `selisih` NULL, decision 310) | `sesi_kas LEFT JOIN mutasi_uang (tempat 'laci')`, `GROUP BY` |
 | `VLogAudit` [rev 3.15, decision 285] | `id, toko_id, uid, aksi, tabel, rekaman_id, sebelum, sesudah, jalur, kunci, permintaan_aksi_id, waktu, toko_lihat` | `log_audit`; `toko_lihat = coalesce(toko_id, sesudah ->> 'toko_id', sebelum ->> 'toko_id')`, each JSON text cast to uuid only when it is uuid-shaped (odd JSON gives NULL, never an error); NULL only when the row names no store (`pelanggan`) | [rev 3.29, decision 301] In a `pelanggan` row, `sebelum.nomor_identitas` and `sesudah.nomor_identitas` are shown as `…` plus the last 4 characters when they are text (NULL stays NULL); `log_audit` itself keeps the full value. When both are text, differ, and end in the same 4 characters, `sesudah` gets ` (diubah)` after them, so the change is still seen.
 
 `@view(sql:)` was not run in the spike [Open 12.3 #6]. Working assumption: it works as documented (the SQL is used as a subquery, and fields map by snake_case). It is settled by the first local emulator test (10.4).
@@ -4187,6 +4201,7 @@ The replay is the arithmetic proof from about Sun 20 Dec and part of go-live che
 | 307 | [rev 3.35] **A nota found by its number opens for whoever may read it, whatever its date.** "Cari nomor ini di semua tanggal" found the nota (`NotaByNomor`) and then read its list row from `Riwayat` for the nota's date, which a kasir of a store with `laporan_pemilik_saja` = true may not read; their own nota of an earlier day ended as "Nota tidak ditemukan". New read `RiwayatNota` (8.2) gives that one row under the same own-nota rule as `NotaById` (decisions 302, 304): the saver, a kasir_senior and the owner get it, anyone else gets nothing, as for an unknown id. It lists nothing, so it opens no view of an earlier day's sales. |
 | 308 | [rev 3.36] (owner, 11 Dec 2026: "ok i agree") **A routine count of a twin item: while old stock is left, the difference is the old stock's.** Old stock is the stock of 31 Dec 2026 (the second store's `-P` item X); new stock is what the CV buys from 2027 (item Y). The two lie on one shelf and cannot be told apart, so the shelf is counted once, as X + Y. A shortage is taken from X first and from Y only beyond X's stock; a surplus is added to X while X has stock, and to Y when X has none. Example: books X 10, Y 50; counted 57 gives X 7, Y 50; counted 62 gives X 12, Y 50; counted 45 gives X 0, Y 45. Each store's adjustment is written in its own store by its own stock movement; nothing moves between the stores. **Agreed, not built:** it is built after the first selling day; until then twin items are counted only once X shows zero (release guide, Part 6). Open for the tax consultant: whether losses may rest on the non-PKP stock alone. |
 | 309 | [rev 3.37] (owner, 11 Dec 2026) **Arsip nota and Arsip surat jalan: two view-only menu entries.** Under PENJUALAN, after Riwayat, for every role: the same list, date range, search and filters as Riwayat, through the same reads (so the read rules of 8.1 and decisions 302, 304 and 307 hold unchanged; no new read). The detail shows only the nota's paper or its surat jalan layout (thermal, the address the nota carries, no note), a switch "Nota" / "Surat jalan" and "Tutup": no Cetak ulang, Koreksi, Batalkan or Coretax, and nothing is written. The surat jalan layout is offered for a nota with status aktif, on any device. Under the title: "Hanya untuk mencari dan melihat. Cetak ulang, koreksi dan pembatalan ada di menu Riwayat." A surat jalan stays a layout of a nota, not a stored document, and a print from the PC is not recorded, so the archive lists every saved nota, not "printed" ones. |
+| 310 | [rev 3.38] (owner, 11 Dec 2026) **A drawer left open from an earlier day is closed automatically when the drawer is next opened, recorded as not counted.** `buka_sesi_kas` refused `SESI_SUDAH_DIBUKA` for any open session of the store, so a cashier who forgot to close yesterday could not open today without counting yesterday's drawer first. Now an open session with `tanggal < ctx.tanggal` is closed in the same transaction (4.4 step 4a): `tutup_otomatis = true` (new column of `sesi_kas`), `ditutup_pada = ctx.waktu`, `ditutup_oleh` = the caller, `uang_seharusnya` by the manual close's formula, `uang_dihitung`, `selisih` and `catatan_tutup` NULL (never 0), no print request, its own audit row; the answer carries `sesi_ditutup_otomatis {id, tanggal}` so the screen can say so. Unchanged: a same-day open session is still `SESI_SUDAH_DIBUKA`, cash on a stale session is still `SESI_KAS_HARI_LALU`, `tutup_sesi_kas` still closes a stale session with a count (a late count), and a session closed by hand is never touched. The row rule of 2.3.21 allows NULL count and difference only with `tutup_otomatis`. Every reader shows NULL as "not counted" (`VSesiKas`, `SesiKasTutup` gain `tutupOtomatis`). A real midnight job that closes open drawers was considered and not chosen. |
 
 ### 12.3 Open unknowns (not settled by the spike or a local check)
 

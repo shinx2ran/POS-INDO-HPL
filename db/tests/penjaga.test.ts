@@ -65,7 +65,7 @@ const MUTABLE: Record<string, string[]> = {
   syarat_pelanggan_toko: ["tingkat_harga", "tempo_boleh", "limit_tempo", "lama_tempo_hari", "diubah_pada", "diubah_oleh"],
   nota_ditahan: ["status", "selesai_pada", "selesai_oleh"],
   lapisan_stok: ["qty_sisa", "biaya_tambahan"],
-  sesi_kas: ["toko_terbuka", "ditutup_oleh", "ditutup_pada", "uang_seharusnya", "uang_dihitung", "selisih", "catatan_tutup"],
+  sesi_kas: ["toko_terbuka", "ditutup_oleh", "ditutup_pada", "uang_seharusnya", "uang_dihitung", "selisih", "catatan_tutup", "tutup_otomatis"],
   antrian_cetak: ["status", "dicetak_pada", "dicetak_oleh"],
   supplier: ["nama", "nama_kunci", "npwp", "pkp", "alamat", "telepon", "tempo_hari", "harga_termasuk_ppn", "ekspedisi", "catatan",
     "aktif", "diubah_pada", "diubah_oleh"],
