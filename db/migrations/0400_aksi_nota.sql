@@ -115,15 +115,68 @@ BEGIN
     'catatan', _m_teks(m, 'catatan', false, 'catatan', 200));
 END $$;
 
--- simpan_nota (5.2): caller, payload, store lock, then the shared saving steps.
+-- [rev 3.31] (decision 303) Old stock first: an item Y that is the twin of an item X (X.kembaran_id = Y, 2.3.7)
+-- is not sold while X still has sellable stock. Run on a nota already written, at the END of the request (after
+-- every nota of the request has taken its stock, so a cart that takes all of X and the rest from Y passes,
+-- decision C). For each distinct Y on the nota's lines that some X names, with sisa = X's stock now (Σ
+-- mutasi_stok.qty, as VKatalog.stok_dasar), the request is refused with KEMBARAN_MASIH_ADA when all hold:
+--   (1) sisa > 0, and sisa >= 1 when X does not sell fractions (qty_pecahan_boleh false; a pair shares it);
+--   (2) X is sellable: X.aktif, X's store aktif, and X's store sells on the nota's date (tanggal >= mulai_jual,
+--       the test of step 4);
+--   (3) the nota is not a paper nota (asal 'kertas': the sale already happened and must be recordable);
+--   (4) for a Koreksi replacement (p_lama = the nota it replaces): the replacement sells more of Y, in base
+--       units summed over its lines, than p_lama did; a correction that keeps or lowers Y is never refused.
+-- rincian {baris: [{barang_id (Y), kode (Y's code)}]} ascending barang_id; kembaran_id (X) and sisa (text, 3
+-- decimals) are added to an entry only when the caller is an active member of X's store (_peran_di), so a
+-- cashier of Y's store alone learns neither X's id nor its stock. Items without a twin are never looked at.
+-- X's store is not locked here (simpan_nota and koreksi_nota hold only Y's store; simpan_keranjang holds both).
+-- A concurrent change of X's stock in X's own store is harmless: this reads X's stock once, as committed at
+-- that statement (READ COMMITTED), writes nothing in X's store and takes no lock there, so it cannot deadlock
+-- with a request holding X's store and waiting for Y's; and the outcome is that of a serial order in which this
+-- request ran just before the other one committed (a Batalkan of an X nota that returns stock a moment later
+-- lets this Y sale through, as it would have a moment earlier; an X sale still in flight makes this one refuse,
+-- and the resend passes). Stock, money and numbers of either store are never affected; only which of the two
+-- requests counts as first.
+CREATE OR REPLACE FUNCTION _cek_kembaran_jual(ctx jsonb, p_nota uuid, p_lama uuid DEFAULT NULL) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE v_n nota; v_baris jsonb;
+BEGIN
+  SELECT * INTO v_n FROM nota WHERE id = p_nota;
+  IF v_n.asal = 'kertas' THEN RETURN; END IF;                                              -- (3)
+  SELECT coalesce(jsonb_agg(jsonb_build_object('barang_id', q.y_id, 'kode', q.y_kode)
+           || CASE WHEN _peran_di(ctx ->> 'uid', q.x_toko) IS NOT NULL
+                   THEN jsonb_build_object('kembaran_id', q.x_id, 'sisa', q.sisa::numeric(14,3)::text)
+                   ELSE '{}'::jsonb END
+         ORDER BY q.y_id), '[]'::jsonb)
+    INTO v_baris
+    FROM (SELECT y.id AS y_id, y.kode AS y_kode, x.id AS x_id, x.toko_id AS x_toko, x.qty_pecahan_boleh AS x_pecahan,
+                 (SELECT coalesce(sum(ms.qty), 0) FROM mutasi_stok ms WHERE ms.barang_id = x.id) AS sisa
+            FROM (SELECT bn.barang_id, sum(bn.qty_dasar) AS qty FROM baris_nota bn
+                   WHERE bn.nota_id = p_nota AND bn.jenis_baris = 'barang' GROUP BY bn.barang_id) j
+            JOIN barang y ON y.id = j.barang_id
+            JOIN barang x ON x.kembaran_id = y.id
+            JOIN toko tx ON tx.id = x.toko_id
+           WHERE x.aktif AND tx.aktif AND v_n.tanggal >= tx.mulai_jual                     -- (2)
+             AND (p_lama IS NULL                                                           -- (4)
+                  OR j.qty > (SELECT coalesce(sum(o.qty_dasar), 0) FROM baris_nota o
+                               WHERE o.nota_id = p_lama AND o.jenis_baris = 'barang' AND o.barang_id = y.id))) q
+   WHERE q.sisa > 0 AND (q.x_pecahan OR q.sisa >= 1);                                      -- (1)
+  IF jsonb_array_length(v_baris) > 0 THEN
+    PERFORM _tolak('KEMBARAN_MASIH_ADA', jsonb_build_object('baris', v_baris));
+  END IF;
+END $$;
+
+-- simpan_nota (5.2): caller, payload, store lock, then the shared saving steps; [rev 3.31] then the twin check.
 CREATE OR REPLACE FUNCTION _aksi_simpan_nota(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
-DECLARE v_n jsonb;
+DECLARE v_n jsonb; v_hasil jsonb;
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                            -- 1
   v_n := _baca_muatan_nota(m, '{}');                                      -- 2
   PERFORM _kunci_toko((ctx ->> 'toko_id')::uuid);                         -- 3
-  RETURN _simpan_satu_nota(ctx, (ctx ->> 'toko_id')::uuid, v_n, '{}');
+  v_hasil := _simpan_satu_nota(ctx, (ctx ->> 'toko_id')::uuid, v_n, '{}');
+  PERFORM _cek_kembaran_jual(ctx, (v_hasil -> 'data' -> 'nota' ->> 'id')::uuid);   -- [rev 3.31] decision 303
+  RETURN v_hasil;
 END $$;
 
 -- Steps 4-23 of 5.3 for one store. p_n is the normal form of _baca_muatan_nota; p_opsi is set only by
@@ -756,6 +809,9 @@ BEGIN
     'nomor', _nomor_pengganti(v_toko, v_lama.nomor), 'mengganti_nota_id', v_lama.id,
     'koreksi', jsonb_build_object('dibayar', v_p, 'nota_asal_id', v_lama.id, 'selisih', v_s)));
   SELECT * INTO v_baru FROM nota WHERE id = (v_hasil -> 'data' -> 'nota' ->> 'id')::uuid;
+  -- [rev 3.31] (decision 303) only a replacement that sells more of a twin than the old nota is checked; nothing
+  -- after this point moves the stock of the twin's other store
+  PERFORM _cek_kembaran_jual(ctx, v_baru.id, v_lama.id);
   v_t := v_baru.total;
   PERFORM _pakai_persetujuan(ctx, v_setuju, 'koreksi', greatest(v_lama.total, v_t),
     jsonb_build_object('nota_id', v_lama.id, 'total_baru', v_t,                       -- [rev 3.6] this nota, this total
@@ -934,6 +990,7 @@ BEGIN
     'waktu_harga', least((ctx ->> 'waktu')::timestamptz,
                          ((v_tanggal + 1)::timestamp AT TIME ZONE 'Asia/Jakarta') - interval '1 microsecond')));
   SELECT * INTO v_nota FROM nota WHERE id = (v_hasil -> 'data' -> 'nota' ->> 'id')::uuid;
+  PERFORM _cek_kembaran_jual(ctx, v_nota.id);        -- [rev 3.31] (decision 303) a paper nota is exempt: returns at once
   PERFORM _pakai_persetujuan(ctx, v_setuju, 'nota_kertas', v_nota.total, jsonb_build_object('nota_id', NULL,
     'kunci_perangkat', (ctx ->> 'kunci')::uuid, 'pelanggan_id', v_nota.pelanggan_id,
     'nomor_kertas', v_nomor, 'tanggal_kertas', v_tanggal));
@@ -1043,6 +1100,16 @@ BEGIN
     v_bagian := v_bagian || jsonb_build_array(jsonb_build_object('toko_id', v_toko[v_i],
       'antrian_cetak_id', v_hasil -> 'data' -> 'antrian_cetak_id', 'peringatan', coalesce(v_hasil -> 'peringatan', '[]'::jsonb)));
     v_peringatan := v_peringatan || coalesce(v_hasil -> 'peringatan', '[]'::jsonb);
+  END LOOP;
+  -- [rev 3.31] (decision 303) the twin check once both parts have taken their stock (a cart that empties the old
+  -- stock and takes the rest from its twin passes), per part in ascending toko_id, named by that part's store
+  FOR j IN 1..2 LOOP
+    BEGIN
+      PERFORM _cek_kembaran_jual(ctx, (v_nota -> (j - 1) ->> 'id')::uuid);
+    EXCEPTION WHEN SQLSTATE 'PT400' THEN
+      GET STACKED DIAGNOSTICS v_kode = MESSAGE_TEXT, v_pesan = PG_EXCEPTION_DETAIL, v_hint = PG_EXCEPTION_HINT;
+      PERFORM _tolak_bagian(v_toko[v_urut[j]], v_kode, v_pesan, v_hint);
+    END;
   END LOOP;
   RETURN jsonb_build_object('data', jsonb_build_object('nota', v_nota, 'keranjang_id', v_keranjang, 'bagian', v_bagian),
                             'peringatan', v_peringatan);

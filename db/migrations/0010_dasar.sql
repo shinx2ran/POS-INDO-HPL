@@ -35,7 +35,8 @@ END $$;
 -- Code -> Indonesian message (Appendix A; PESAN_KODE in packages/kontrak must be equal).
 -- NULL for an unknown code (callers coalesce to 'Terjadi kesalahan (<kode>)').
 -- Generated from the Appendix A table (rev 3.4: QTY_PECAHAN_TIDAK_VALID and the warning PECAHAN_KOSONG_TETAP
--- added, NAMA_TOQOO_GANDA removed; rev 3.28: KEMBARAN_TIDAK_VALID added): 190 codes, plus the 5 guard codes of its "Guard codes" table
+-- added, NAMA_TOQOO_GANDA removed; rev 3.28: KEMBARAN_TIDAK_VALID added;
+-- rev 3.31: KEMBARAN_MASIH_ADA added): 191 codes, plus the 5 guard codes of its "Guard codes" table
 -- (Appendix A is pesan_kode() = PESAN_KODE; ATURAN:<tabel>:<aturan> has no message of its own).
 CREATE OR REPLACE FUNCTION pesan_kode(p_kode text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
@@ -101,6 +102,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('KOMISI_PENERIMA_TIDAK_VALID', 'Penerima komisi tidak valid'),
     ('KOMISI_TIDAK_VALID', 'Jumlah komisi tidak valid'),
     ('STOK_TIDAK_CUKUP', 'Stok tidak cukup'),
+    ('KEMBARAN_MASIH_ADA', 'Stok lama barang ini masih ada; jual stok lama dulu'),  -- [rev 3.31] decision 303
     ('HARGA_STANDAR_DIPAKAI', 'Harga Standar dipakai, tingkat ini belum ada harga'),
     ('STOK_MINUS', 'Terjual di bawah nol, biaya sementara'),
     ('BIAYA_TIDAK_DIKETAHUI', 'Biaya barang belum diketahui'),
