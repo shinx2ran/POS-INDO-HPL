@@ -120,7 +120,8 @@ END $$;
 -- every nota of the request has taken its stock, so a cart that takes all of X and the rest from Y passes,
 -- decision C). For each distinct Y on the nota's lines that some X names, with sisa = X's stock now (Σ
 -- mutasi_stok.qty, as VKatalog.stok_dasar), the request is refused with KEMBARAN_MASIH_ADA when all hold:
---   (1) sisa > 0 when X sells fractions (qty_pecahan_boleh; a pair shares it); [rev 3.33] (decision 305) when it
+--   (1) [rev 3.34] (decision 306) when X sells fractions (qty_pecahan_boleh; a pair shares it), sisa >= 0.1 of the
+--       smallest isi of X's active selling units (the smallest quantity a nota can sell); [rev 3.33] (decision 305) when it
 --       does not, sisa >= the smallest isi of X's active selling units, and never when X has no active unit:
 --       old stock smaller than X's smallest unit cannot be sold, so it does not hold the twin back;
 --   (2) X is sellable: X.aktif, X's store aktif, and X's store sells on the nota's date (tanggal >= mulai_jual,
@@ -160,7 +161,8 @@ BEGIN
              AND (p_lama IS NULL                                                           -- (4)
                   OR j.qty > (SELECT coalesce(sum(o.qty_dasar), 0) FROM baris_nota o
                                WHERE o.nota_id = p_lama AND o.jenis_baris = 'barang' AND o.barang_id = y.id))) q
-   WHERE q.sisa > 0 AND (q.x_pecahan OR q.sisa >= q.isi_terkecil);                         -- (1); NULL: no unit
+   -- (1); NULL: no unit. [rev 3.34] a fraction item sells in steps of 0.1 of a unit (QTY_PECAHAN_TIDAK_VALID)
+   WHERE q.sisa > 0 AND q.sisa >= q.isi_terkecil * CASE WHEN q.x_pecahan THEN 0.1 ELSE 1 END;
   IF jsonb_array_length(v_baris) > 0 THEN
     PERFORM _tolak('KEMBARAN_MASIH_ADA', jsonb_build_object('baris', v_baris));
   END IF;

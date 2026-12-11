@@ -202,6 +202,17 @@ describe("what counts as stock left", () => {
     expect((await jual(KASIR_DUA, CV, p.y, "1.5", jam(23))).ok).toBe(true);
   });
 
+  it("[rev 3.34] X sold by fractions with 0.05 left (less than the 0.1 a nota can sell): Y sells; with 0.1 left it is refused", async () => {
+    const p = await pasangan("DK", { pecahan: true, stokY: "10", hargaX: 20000, hargaY: 21000 });
+    await isiStok(k, TOKO2, p.x.id, "0.05", 15000);
+    expect(await stok(p.x)).toBe("0.050");
+    const j = await jual(KASIR_DUA, CV, p.y, "1", jam(23));
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    await isiStok(k, TOKO2, p.x.id, "0.05", 15000);
+    expect(await stok(p.x)).toBe("0.100");
+    expect((await jual(KASIR_DUA, CV, p.y, "1", jam(24))).kode).toBe("KEMBARAN_MASIH_ADA");
+  });
+
   it("X below zero (sold on an open movement in peringatan mode): Y sells", async () => {
     const p = await pasangan("E", { stokX: "1", stokY: "10" });
     const x = await jual(KASIR_DUA, TOKO2, p.x, "3", jam(24));
