@@ -6,6 +6,7 @@
 // PPN -> Utang supplier paid off -> [8.4] Laporan > Penjualan (table, Excel) -> [4.9] Stok opname (start, link, count from the phone page, approve) -> the count-link phone page at /hitung#k=... without a sign-in. Invented data only.
 // Run with `npm run uji:web` (builds first). Chromium comes from the global Playwright install.
 import { spawn } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +43,9 @@ const bukaGrup = async (page, nama) => {
 
 let langkah = 0;
 const ok = (teks) => console.log(`ok ${++langkah} - ${teks}`);
+/** The built worker file: the "new version" steps change it on disk and put it back. */
+const berkasSw = join(web, "dist-palsu", "sw.js");
+const swAsli = readFileSync(berkasSw, "utf8");
 
 const browser = await (async () => { await tunggu(); return chromium.launch(); })();
 let gagal = false;
@@ -520,6 +524,68 @@ try {
   if (await page.getByTestId("banner-versi").count()) throw new Error("the new-version banner showed without a new version");
   ok(`service worker registered (prompt mode); ${garisVersi}; no banner without a new version`);
 
+  // [rev 3.40] new versions are released while the app is open (here: the worker file changes on the preview server)
+  let muat = 0;
+  page.on("load", () => { muat++; });
+  const tungguMuat = async (n, apa) => { for (let i = 0; i < 200 && muat < n; i++) await page.waitForTimeout(100); if (muat < n) throw new Error(apa); };
+  const terbit = async (tanda) => {
+    writeFileSync(berkasSw, `${swAsli}\n// ${tanda}\n`);
+    await page.evaluate(async () => { await (await navigator.serviceWorker.getRegistration())?.update(); });
+  };
+  /** The page runs under the newest worker, nothing waits, no banner. */
+  const versiDipakai = async (apa) => {
+    await page.getByTestId("teks-versi").waitFor();
+    await page.waitForFunction(async () => { const r = await navigator.serviceWorker.getRegistration(); return !!r && !r.waiting && !r.installing && r.active?.state === "activated"; }, null, { timeout: 20000 })
+      .catch(() => { throw new Error(`a version still waits ${apa}`); });
+    if (await page.getByTestId("banner-versi").count()) throw new Error(`the banner is still there ${apa}`);
+  };
+  const bannerVersi = page.getByTestId("banner-versi");
+  const tombolVersi = page.getByRole("button", { name: "Muat ulang sekarang" });
+
+  // a) this page is in use, and its worker does not control it (the first visit on this "device"): only the banner; the button still reloads
+  if (await page.evaluate(() => !!navigator.serviceWorker.controller)) throw new Error("expected the first visit's page to be without a controlling worker");
+  let n = muat;
+  await terbit("uji versi 1");
+  await bannerVersi.getByText("Versi baru tersedia.").waitFor({ timeout: 20000 });
+  await page.waitForTimeout(1500);
+  if (muat !== n) throw new Error("a page in use reloaded by itself");
+  await tombolVersi.click();
+  await tungguMuat(n + 1, "the button did not reload a page its worker does not control");
+  await versiDipakai("after the button on the first visit");
+  ok("new version, page in use on its first visit: only the banner 'Versi baru tersedia.'; the button reloads onto it");
+
+  // b) in use again; a version waits; the cashier just reloads the tab: the reloaded page, which nobody has used, takes it by itself
+  await page.getByRole("textbox", { name: "Cari barang" }).click();
+  n = muat;
+  await terbit("uji versi 2");
+  await bannerVersi.waitFor({ timeout: 20000 });
+  await page.waitForTimeout(1500);
+  if (muat !== n) throw new Error("a page in use reloaded by itself (2)");
+  await page.reload();
+  await tungguMuat(n + 2, "a reload with a version waiting did not end on the new version by itself");
+  await versiDipakai("after a reload with a version waiting");
+  ok("new version waiting, the tab is reloaded: the page takes it by itself (two loads, no banner left)");
+
+  // c) not twice within a minute in one tab: the next version only shows the banner; its button takes over the normal way
+  n = muat;
+  await terbit("uji versi 3");
+  await bannerVersi.waitFor({ timeout: 20000 });
+  await page.waitForTimeout(3500);
+  if (muat !== n) throw new Error("a second automatic reload within a minute");
+  await tombolVersi.click();
+  await tungguMuat(n + 1, "the button did not reload");
+  await versiDipakai("after the button");
+  // d) a page nobody has used takes a version found while it is open (the minute is over: the note of the last automatic take-over is removed)
+  await page.evaluate(() => sessionStorage.removeItem("pos:versi:otomatis"));
+  n = muat;
+  await terbit("uji versi 4");
+  await tungguMuat(n + 1, "an unused page did not take the new version by itself");
+  await versiDipakai("after the automatic take-over");
+  await page.waitForTimeout(3500);
+  if (muat !== n + 1) throw new Error("the page reloaded more than once for one version");
+  writeFileSync(berkasSw, swAsli);
+  ok("new version, unused page: taken by itself, once; within a minute of that only the banner and its button");
+
   // [rev 3 count links] the phone page, in a fresh browser context (no sign-in, no session) on a 360 px screen
   const ponsel = await browser.newContext({ viewport: { width: 360, height: 640 } });
   const hal = await ponsel.newPage();
@@ -546,6 +612,7 @@ try {
   // where it stopped: the address and the visible text, for the log
   if (page) console.error(`# at ${page.url()}\n# ${(await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 1500)}`);
 } finally {
+  writeFileSync(berkasSw, swAsli);
   await browser.close();
   server.kill();
 }

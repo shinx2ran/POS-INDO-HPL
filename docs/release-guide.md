@@ -144,6 +144,13 @@ The release checks all of this in its first step ("prasyarat") and stops with a 
    `node tools/uji-coba/tautan.mjs https://asia-southeast2-indo-hpl-pos-latihan.cloudfunctions.net/tautanHitung`.
    It should end with `OK`. Then, within the same minute and from another network (for example a phone hotspot), run the same line with ` --satu` at the end; it should say `INCONCLUSIVE: ok on this call`. Do this pair three times, 15 minutes apart (the block lasts 15 minutes). It is settled only if all three pairs are ok. Send me all the outputs. (This checks how the count-link function sees the caller's address, 12.3 #17.)
 
+**Seeing the new version on a device.** [rev 3.40] A release changes the server at once; each device then switches like this:
+
+- Under **Keluar** in the side menu the app shows its build, for example `Versi 8ba5696 · 2026-12-11 23:15` (the release's code and its time in WIB). When I report a release I give you this line, so you can check which version a device runs.
+- A page nobody has touched since it opened switches by itself. So reloading the tab, or closing and opening it, is always enough: the page loads, and a few seconds later it reloads once onto the new version.
+- A page that is in use is never reloaded under your hands. It shows a blue bar **"Versi baru tersedia."**, at the latest 30 minutes after the release, or as soon as you come back to the tab. Tap **Muat ulang sekarang** when no nota is in progress.
+- One time only, for a device that had the practice app open before the evening of 10 Dec 2026: close every tab of the app and open it again. That old build updated in a different way and cannot switch on a reload.
+
 ---
 
 ## Part 3. A production release (only when I ask you to)

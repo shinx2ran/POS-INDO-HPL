@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
-import { aturMuatUlang, aturPembaru, jagaPembaruan, muatUlangSekarang, setelUlangVersi, tandaiVersiBaru, teksVersi, versiMengambilAlih } from "../src/data/versi.ts";
+import { aturMuatUlang, aturPembaru, aturPenahan, jagaPembaruan, muatUlangSekarang, setelUlangVersi, tandaiVersiBaru, teksVersi, TUNGGU_AMBIL_ALIH_MS, versiMengambilAlih } from "../src/data/versi.ts";
 import { BannerVersi } from "../src/komponen/BannerVersi.tsx";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { palsuMasuk } from "./bantu.ts";
@@ -13,13 +13,23 @@ import { palsuMasuk } from "./bantu.ts";
 const tahan = vi.hoisted(() => ({ nilai: false }));
 vi.mock("../src/komponen/niat.ts", async (asli) => ({ ...(await asli<typeof import("../src/komponen/niat.ts")>()), useAdaNiatTerbuka: () => tahan.nilai }));
 
-afterEach(() => { setelUlangVersi(); tahan.nilai = false; vi.useRealTimers(); });
+afterEach(() => { setelUlangVersi(); tahan.nilai = false; vi.useRealTimers(); vi.restoreAllMocks(); });
+
+/** The cashier has used this page (a key reached it): from then on only the banner's button reloads. */
+const pakai = () => { window.dispatchEvent(new Event("keydown")); };
+/** A new page load in the same tab: the module's state starts over, the tab's session storage stays. */
+const muatHalamanLagi = () => {
+  const ingat = sessionStorage.getItem("pos:versi:otomatis");
+  setelUlangVersi();
+  if (ingat !== null) sessionStorage.setItem("pos:versi:otomatis", ingat);
+};
 
 describe("BannerVersi", () => {
-  it("is not there until a new version waits; then it says so, never reloads by itself, and the button calls the update with reload", async () => {
+  it("on a page in use: not there until a new version waits; then it says so, never reloads by itself, and the button calls the update with reload", async () => {
     const u = userEvent.setup();
     const pembaru = vi.fn(async () => {});
     aturPembaru(pembaru);
+    pakai();
     render(<BannerVersi />);
     expect(screen.queryByText("Versi baru tersedia.")).toBeNull();
     act(() => tandaiVersiBaru());
@@ -34,6 +44,7 @@ describe("BannerVersi", () => {
     const u = userEvent.setup();
     const pembaru = vi.fn(async () => {});
     aturPembaru(pembaru);
+    pakai();
     tahan.nilai = true;
     render(<BannerVersi />);
     act(() => tandaiVersiBaru());
@@ -48,6 +59,7 @@ describe("BannerVersi", () => {
 describe("BannerVersi: the cart and the other tabs", () => {
   it("while the cart holds lines the button is off (a reload empties the cart) and says what to do", () => {
     aturPembaru(vi.fn(async () => {}));
+    pakai();
     render(<BannerVersi barisKeranjang={2} />);
     act(() => tandaiVersiBaru());
     expect((screen.getByRole("button", { name: "Muat ulang sekarang" }) as HTMLButtonElement).disabled).toBe(true);
@@ -59,8 +71,9 @@ describe("BannerVersi: the cart and the other tabs", () => {
     const muat = vi.fn();
     aturMuatUlang(muat);
     aturPembaru(vi.fn(async () => {}));
+    pakai();
     render(<BannerVersi />);
-    // this tab saw the waiting version, but another tab took it into use: no reload by itself
+    // this tab (in use) saw the waiting version, but another tab took it into use: no reload by itself
     act(() => tandaiVersiBaru());
     act(() => versiMengambilAlih());
     expect(muat).not.toHaveBeenCalled();
@@ -73,6 +86,7 @@ describe("BannerVersi: the cart and the other tabs", () => {
     const muat = vi.fn();
     aturMuatUlang(muat);
     aturPembaru(vi.fn(async () => {}));
+    pakai();
     act(() => tandaiVersiBaru());
     muatUlangSekarang();
     expect(muat).not.toHaveBeenCalled();
@@ -86,6 +100,202 @@ describe("BannerVersi: the cart and the other tabs", () => {
     act(() => tandaiVersiBaru());
     act(() => versiMengambilAlih());
     expect((screen.getByRole("button", { name: "Muat ulang sekarang" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("[rev 3.40] a page nobody has used takes the new version by itself", () => {
+  it("asks the waiting version to take over, and reloads when it has", () => {
+    const pembaru = vi.fn(async () => {});
+    const muat = vi.fn();
+    aturPembaru(pembaru);
+    aturMuatUlang(muat);
+    tandaiVersiBaru();
+    expect(pembaru).toHaveBeenCalledExactlyOnceWith(true);
+    expect(muat).not.toHaveBeenCalled();   // not before the new version is in control
+    tandaiVersiBaru();                     // the registration reports the same waiting version twice (installed + waiting)
+    expect(pembaru).toHaveBeenCalledTimes(1);
+    versiMengambilAlih();
+    expect(muat).toHaveBeenCalledTimes(1);
+    versiMengambilAlih();                  // and its take-over twice
+    expect(muat).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["keydown", "pointerdown", "mousedown", "touchstart", "click", "input", "change", "paste", "drop"])("a page that got a %s is in use: only the banner, nothing by itself", (nama) => {
+    const pembaru = vi.fn(async () => {});
+    const muat = vi.fn();
+    aturPembaru(pembaru);
+    aturMuatUlang(muat);
+    const kotak = document.body.appendChild(document.createElement("input"));
+    kotak.dispatchEvent(new Event(nama, { bubbles: true }));
+    kotak.remove();
+    render(<BannerVersi />);
+    act(() => tandaiVersiBaru());
+    expect(pembaru).not.toHaveBeenCalled();
+    expect(screen.getByText("Versi baru tersedia.")).toBeTruthy();
+    act(() => versiMengambilAlih());       // another tab took it: still no reload here
+    expect(muat).not.toHaveBeenCalled();
+  });
+
+  it("a key that lands while the new version is taking over cancels the reload; the banner then says it is in and its button reloads", async () => {
+    const u = userEvent.setup();
+    const pembaru = vi.fn(async () => {});
+    const muat = vi.fn();
+    aturPembaru(pembaru);
+    aturMuatUlang(muat);
+    render(<BannerVersi />);
+    act(() => tandaiVersiBaru());
+    expect(pembaru).toHaveBeenCalledTimes(1);
+    pakai();                               // the cashier starts typing before the worker has switched
+    act(() => versiMengambilAlih());
+    expect(muat).not.toHaveBeenCalled();
+    expect(screen.getByText("Versi baru sudah dipasang di tab lain. Muat ulang tab ini bila sudah selesai.")).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: "Muat ulang sekarang" }));
+    expect(muat).toHaveBeenCalledTimes(1);
+  });
+
+  it("not while a send is in doubt or a form is frozen, neither when asking nor at the take-over", () => {
+    const pembaru = vi.fn(async () => {});
+    const muat = vi.fn();
+    let beku = true;
+    aturPembaru(pembaru);
+    aturMuatUlang(muat);
+    aturPenahan(() => beku);
+    tandaiVersiBaru();
+    expect(pembaru).not.toHaveBeenCalled();
+    // asked while nothing was open, an intent opens before the take-over: no reload
+    muatHalamanLagi();
+    beku = false;
+    aturPembaru(pembaru);
+    aturMuatUlang(muat);
+    aturPenahan(() => beku);
+    tandaiVersiBaru();
+    expect(pembaru).toHaveBeenCalledTimes(1);
+    beku = true;
+    versiMengambilAlih();
+    expect(muat).not.toHaveBeenCalled();
+  });
+
+  it("at most once a minute per tab: a worker that keeps reporting a waiting version cannot make the page reload in a loop", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-12T02:00:00Z"));
+    const pembaru = vi.fn(async () => {});
+    const muat = vi.fn();
+    const halamanBaru = () => { muatHalamanLagi(); aturPembaru(pembaru); aturMuatUlang(muat); };
+    halamanBaru();
+    tandaiVersiBaru();
+    versiMengambilAlih();
+    expect(muat).toHaveBeenCalledTimes(1);
+    halamanBaru();                          // the reloaded page, 5 seconds later, is told again that a version waits
+    vi.setSystemTime(new Date("2026-12-12T02:00:05Z"));
+    render(<BannerVersi />);
+    act(() => tandaiVersiBaru());
+    expect(pembaru).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Muat ulang sekarang" })).toBeTruthy();   // the button remains
+    halamanBaru();                          // more than a minute later it may again
+    vi.setSystemTime(new Date("2026-12-12T02:01:06Z"));
+    tandaiVersiBaru();
+    expect(pembaru).toHaveBeenCalledTimes(2);
+  });
+
+  it("without session storage (no guard against a loop) or before the registration handed over its update function: only the banner", () => {
+    const pembaru = vi.fn(async () => {});
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+    aturPembaru(pembaru);
+    render(<BannerVersi />);
+    act(() => tandaiVersiBaru());
+    expect(pembaru).not.toHaveBeenCalled();
+    expect(screen.getByText("Versi baru tersedia.")).toBeTruthy();
+    vi.restoreAllMocks();
+    muatHalamanLagi();
+    act(() => tandaiVersiBaru());           // no update function set
+    expect(screen.getByText("Versi baru tersedia.")).toBeTruthy();
+    expect(sessionStorage.getItem("pos:versi:otomatis")).toBeNull();   // and no automatic take-over was noted
+  });
+});
+
+describe("[rev 3.40] a take-over that is never reported (a page its worker does not control) still ends in a reload", () => {
+  it("the button: 3 seconds after the press the tab reloads anyway, once", () => {
+    vi.useFakeTimers();
+    const muat = vi.fn();
+    aturPembaru(vi.fn(async () => {}));
+    aturMuatUlang(muat);
+    pakai();
+    tandaiVersiBaru();
+    muatUlangSekarang();
+    vi.advanceTimersByTime(TUNGGU_AMBIL_ALIH_MS - 1);
+    expect(muat).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(muat).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(60_000);
+    expect(muat).toHaveBeenCalledTimes(1);
+  });
+
+  it("the button: a reported take-over reloads at once and the fallback then does nothing; pressing twice does not reload twice", () => {
+    vi.useFakeTimers();
+    const muat = vi.fn();
+    aturPembaru(vi.fn(async () => {}));
+    aturMuatUlang(muat);
+    pakai();
+    tandaiVersiBaru();
+    muatUlangSekarang();
+    vi.advanceTimersByTime(500);
+    versiMengambilAlih();
+    expect(muat).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(60_000);
+    expect(muat).toHaveBeenCalledTimes(1);
+    muatHalamanLagi();
+    aturPembaru(vi.fn(async () => {}));
+    aturMuatUlang(muat);
+    pakai();
+    tandaiVersiBaru();
+    muatUlangSekarang();
+    vi.advanceTimersByTime(1000);
+    muatUlangSekarang();                     // pressed again: the 3 seconds start over
+    vi.advanceTimersByTime(TUNGGU_AMBIL_ALIH_MS - 1);
+    expect(muat).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(muat).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(60_000);
+    expect(muat).toHaveBeenCalledTimes(2);
+  });
+
+  it("the button: if the cashier types or taps after the press, the fallback does not reload; the banner waits for its button", () => {
+    vi.useFakeTimers();
+    const muat = vi.fn();
+    aturPembaru(vi.fn(async () => {}));
+    aturMuatUlang(muat);
+    pakai();
+    render(<BannerVersi />);
+    act(() => tandaiVersiBaru());
+    act(() => muatUlangSekarang());
+    pakai();                                 // a scan lands a second later
+    act(() => { vi.advanceTimersByTime(TUNGGU_AMBIL_ALIH_MS); });
+    expect(muat).not.toHaveBeenCalled();
+    expect(screen.getByText("Versi baru sudah dipasang di tab lain. Muat ulang tab ini bila sudah selesai.")).toBeTruthy();
+    act(() => muatUlangSekarang());          // now a plain reload
+    expect(muat).toHaveBeenCalledTimes(1);
+  });
+
+  it("the unused page: reloads after 3 seconds; not if it was used meanwhile, and not while a send is in doubt", () => {
+    vi.useFakeTimers();
+    const muat = vi.fn();
+    const halamanBaru = () => { setelUlangVersi(); aturPembaru(vi.fn(async () => {})); aturMuatUlang(muat); };
+    halamanBaru();
+    tandaiVersiBaru();
+    vi.advanceTimersByTime(TUNGGU_AMBIL_ALIH_MS);
+    expect(muat).toHaveBeenCalledTimes(1);
+    halamanBaru();
+    tandaiVersiBaru();
+    pakai();
+    vi.advanceTimersByTime(TUNGGU_AMBIL_ALIH_MS);
+    expect(muat).toHaveBeenCalledTimes(1);
+    let beku = false;
+    halamanBaru();
+    aturPenahan(() => beku);
+    tandaiVersiBaru();
+    beku = true;
+    vi.advanceTimersByTime(TUNGGU_AMBIL_ALIH_MS);
+    expect(muat).toHaveBeenCalledTimes(1);
   });
 });
 

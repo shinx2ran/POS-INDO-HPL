@@ -8,7 +8,8 @@ import { Akar } from "./App.tsx";
 import type { Adapter } from "./data/adapter.ts";
 import { AdapterFirebase, konfigDariEnv } from "./data/firebase.ts";
 import { AdapterPalsu } from "./data/palsu.ts";
-import { aturPembaru, jagaPembaruan, tandaiVersiBaru, versiMengambilAlih } from "./data/versi.ts";
+import { aturPembaru, aturPenahan, jagaPembaruan, tandaiVersiBaru, versiMengambilAlih } from "./data/versi.ts";
+import { adaNiatTerbuka } from "./komponen/niat.ts";
 // [rev 3.13] The brand font of the printed nota (OFL), bundled with the app and precached by the service worker
 import "@fontsource/racing-sans-one/latin-400.css";
 import "./gaya/app.css";
@@ -18,6 +19,7 @@ const adapter: Adapter = env.VITE_ADAPTER === "palsu" ? new AdapterPalsu({ simpa
 if (env.VITE_ADAPTER === "palsu") (window as unknown as { __palsu?: Adapter }).__palsu = adapter;
 
 // A new version is installed in the background and waits ("prompt"): the shell shows a banner and the cashier decides when to reload.
+// [rev 3.40] A page nobody has used since it loaded takes the new version by itself (data/versi.ts), so opening or reloading the app is enough.
 // The worker file is also asked for every 30 minutes and when the tab is shown again, so a till left open all day finds new versions.
 const updateSW = registerSW({
   immediate: true,
@@ -26,6 +28,7 @@ const updateSW = registerSW({
   onRegisteredSW(swUrl, r) { jagaPembaruan(swUrl, r); },
 });
 aturPembaru(updateSW);
+aturPenahan(adaNiatTerbuka);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
