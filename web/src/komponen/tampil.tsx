@@ -80,6 +80,21 @@ export function Bantuan({ judul = "Cara membaca", children }: { judul?: string; 
   );
 }
 
+/** A row of small figures side by side (caption above, figure below): a handful of related numbers read at a glance. */
+export function PetakAngka({ children, className = "", ...p }: React.HTMLAttributes<HTMLDListElement>) {
+  return <dl className={`ds-petak-baris ${className}`} {...p}>{children}</dl>;
+}
+
+/** One figure of a PetakAngka. */
+export function Petak({ label, children }: { label: ReactNode; children: ReactNode }) {
+  return (
+    <div className="ds-petak">
+      <dt className="ds-angka-label">{label}</dt>
+      <dd className="ds-petak-nilai">{children}</dd>
+    </div>
+  );
+}
+
 /** A figure with its caption above it: the one number a panel is about. */
 export function AngkaUtama({ label, children, catatan }: { label: ReactNode; children: ReactNode; catatan?: ReactNode }) {
   return (

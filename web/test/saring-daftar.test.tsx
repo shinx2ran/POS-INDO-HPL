@@ -393,11 +393,18 @@ describe("the other list screens: typing filters the loaded rows, clearing resto
     });
     const sesi = await screen.findByRole("region", { name: "Sesi kas" });
     // the rows live in their own card since the Kas harian redesign; the figures stay in the "Sesi kas" card
-    const tabel = (await screen.findByRole("region", { name: "Mutasi laci" })).querySelector("tbody")!;
+    const kartuMutasi = await screen.findByRole("region", { name: "Mutasi laci" });
+    const tabel = kartuMutasi.querySelector("tbody")!;
     expect(within(tabel).getAllByRole("row")).toHaveLength(2);
-    await ketik(u, "lakban");
+    // the screen has a second search box since "Transaksi hari ini": this one is the Mutasi laci card's own
+    const ketikMutasi = async (teks: string) => {
+      const k = within(kartuMutasi).getByRole("searchbox", { name: "Cari" });
+      await u.clear(k);
+      await u.type(k, teks);
+    };
+    await ketikMutasi("lakban");
     await waitFor(() => expect(within(tabel).getAllByRole("row")).toHaveLength(1));
-    await ketik(u, "bayar supplier");
+    await ketikMutasi("bayar supplier");
     await waitFor(() => expect(within(tabel).queryByText("beli lakban")).toBeNull());
     expect(within(tabel).getByText("cicilan lem")).toBeTruthy();
     expect(within(sesi).getByTestId("uang-seharusnya").textContent).toBe("Rp 725.000");

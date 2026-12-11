@@ -23,6 +23,7 @@ import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { AngkaUtama, Bantuan, BarisRincian, ChipSaring, Kartu, Lencana, Rincian, ThUrut, type Urutan, type WarnaLencana } from "../komponen/tampil.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useNamaAnggota } from "../komponen/useNamaAnggota.ts";
+import { TransaksiHariIni } from "../komponen/TransaksiHariIni.tsx";
 import { useApp } from "../konteks.tsx";
 
 /** "2026-12-09" -> "09 Des 2026": the app's date style (waktuTampil), display only. */
@@ -407,6 +408,7 @@ function KasHarianToko({ toko }: { toko: string }) {
           ) : null}
         </Kartu>
       ) : null}
+      {laci ? <TransaksiHariIni toko={toko} pemicu={laci} /> : null}
       {minta ? (
         <DialogPersetujuan toko={toko} jenisAksi="kas_keluar" rincian={{ jumlah, jenis }} keterangan={`Kas keluar ${rupiah(jumlah)}: ${catatan}`}
           onDisetujui={(id) => void keluar(id)} onTutup={() => setMinta(false)} />

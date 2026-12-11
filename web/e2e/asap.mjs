@@ -516,6 +516,27 @@ try {
   await page.getByRole("button", { name: "Kosongkan" }).click();
   ok("separators appear while typing (real browser): Kas harian and a Kasir qty box, 1250000 key by key");
 
+  // [rev 3.41] Kas harian > Transaksi hari ini: the day's notas with their payment type; a chip narrows them, a nota number opens the nota.
+  // POS_FOTO=<file.png> saves a picture of the whole screen at this point (for a look at the layout; not part of the test).
+  await page.getByRole("link", { name: "Kas harian" }).click();
+  const trx = page.getByRole("region", { name: "Transaksi hari ini" });
+  await trx.locator("tbody tr").first().waitFor();
+  const semuaNota = await trx.locator("tbody tr").count();
+  await trx.getByRole("group", { name: "Saring cara bayar" }).getByRole("button", { name: /^Tempo/ }).click();
+  const notaTempo = await trx.locator("tbody tr").count();
+  if (!(notaTempo >= 1 && notaTempo < semuaNota)) throw new Error(`Transaksi hari ini: the Tempo chip shows ${notaTempo} of ${semuaNota} notas`);
+  if (await trx.locator("tbody tr").filter({ hasNotText: /Tempo/ }).count()) throw new Error("Transaksi hari ini: a nota without Tempo is listed under the Tempo chip");
+  await trx.getByRole("group", { name: "Saring cara bayar" }).getByRole("button", { name: /^Semua/ }).click();
+  if (process.env.POS_FOTO) await page.screenshot({ path: process.env.POS_FOTO, fullPage: true });
+  const nomorTrx = (await trx.locator("tbody tr a").first().innerText()).trim();
+  await trx.locator("tbody tr a").first().click();
+  await page.waitForURL(/\/riwayat/);
+  await page.getByRole("dialog", { name: "Detail nota" }).getByText(nomorTrx).first().waitFor();
+  await page.getByRole("dialog", { name: "Detail nota" }).getByRole("button", { name: "Tutup" }).click();
+  await page.getByRole("link", { name: "Kasir", exact: true }).click();
+  await page.waitForURL(/\/kasir/);
+  ok(`Kas harian > Transaksi hari ini: ${semuaNota} notas today, ${notaTempo} under the Tempo chip; a nota number opens that nota's detail`);
+
   // [release prompt] the build is served with a service worker in "prompt" mode; the shell shows the version line and no banner until a new version waits
   const swAda = await page.evaluate(async () => { const r = await navigator.serviceWorker?.getRegistration(); return !!r; });
   if (!swAda) throw new Error("no service worker registration on the preview build");

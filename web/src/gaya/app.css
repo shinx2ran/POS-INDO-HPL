@@ -1331,6 +1331,7 @@ a.ds-tautan {
 a.ds-tautan:hover {
   text-decoration-color: currentColor;
 }
+.ds-tabel tr.ds-baris-redup td { color: #8e8e93; }
 .ds-bantuan-tombol {
   display: inline-flex;
   align-items: center;
@@ -1378,6 +1379,30 @@ a.ds-tautan:hover {
 .ds-angka-catatan {
   font-size: 13px;
   color: #5b5b60;
+}
+/* a row of small figures: as many across as fit (four on a tablet lying down, two by two on a phone) */
+.ds-petak-baris {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+}
+.ds-petak {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  border-radius: 10px;
+  background: #f5f5f7;
+  padding: 10px 12px;
+}
+.ds-petak-nilai {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .ds-aksi {
   display: grid;
