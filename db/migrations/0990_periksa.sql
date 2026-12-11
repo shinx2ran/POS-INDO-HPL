@@ -168,7 +168,7 @@ DECLARE
      'CREATE TRIGGER permintaan_aksi_a_proses BEFORE INSERT ON public.permintaan_aksi FOR EACH ROW EXECUTE FUNCTION _permintaan_aksi_proses()']];
   -- every indexName of 2.3 (the @unique indexes of schema.gql, created by SQL Connect)
   c_uidx CONSTANT text[] := ARRAY[
-    'barang_kode_kunci_uidx', 'baris_hitung_tautan_no_uidx', 'baris_nota_nota_no_uidx',
+    'barang_kembaran_uidx', 'barang_kode_kunci_uidx', 'baris_hitung_tautan_no_uidx', 'baris_nota_nota_no_uidx',
     'baris_pembagian_ongkir_uidx', 'baris_pembelian_lapisan_uidx', 'baris_pembelian_pembelian_no_uidx',
     'batch_saldo_awal_toko_jenis_nomor_uidx', 'harga_satuan_tingkat_dibuat_uidx', 'hasil_opname_opname_barang_uidx',
     'kategori_biaya_toko_nama_uidx', 'kejadian_nota_nota_akhir_uidx', 'kejadian_opname_akhir_uidx',
