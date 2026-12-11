@@ -120,7 +120,7 @@ export function TransaksiHariIni({ toko, pemicu }: { toko: string; pemicu: unkno
       </Bantuan>}>
       {semuaNota ? null : <p className="ds-keterangan">Hanya nota yang Anda buat sendiri hari ini yang tampil.</p>}
       {galat ? <PesanInfo warna="kuning">{baris === null ? "Daftar nota tidak dapat dimuat" : "Daftar nota belum diperbarui"}: {galat}</PesanInfo> : null}
-      {!galat && galatHarian ? (
+      {galatHarian ? (
         <PesanInfo warna="kuning">{harian === null ? "Angka per cara bayar tidak dapat dimuat" : "Angka per cara bayar belum diperbarui"}: {galatHarian}</PesanInfo>
       ) : null}
       {lihatLaporan && harian ? (

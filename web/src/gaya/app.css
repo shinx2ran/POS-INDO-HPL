@@ -1339,7 +1339,7 @@ button.ds-th-urut:hover {
     padding-right: 8px;
   }
 }
-/* a phone: these tables always scroll sideways there, so the pinned column shows its edge */
+/* a phone: these tables mostly scroll sideways there, so the pinned column shows a hairline edge */
 @media (max-width: 799px) {
   .ds-tabel .ds-angka-kolom:last-child {
     box-shadow: -1px 0 0 var(--garis-tipis);

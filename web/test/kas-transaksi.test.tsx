@@ -350,11 +350,12 @@ describe("Transaksi hari ini: reload, failure, paging, store separation", () => 
     await waitFor(() => expect(within(kartu).getByText("Angka per cara bayar belum diperbarui: Tidak ada koneksi")).toBeTruthy());
     expect(within(kartu).getByTestId("harian-tunai").textContent).toBe(rupiahBesar(4_321_000n));
     expect(nomorUrut(kartu)).toHaveLength(6);
-    // then the list too: one message, about the list
+    // then the list too: each part says it was not read again (the figures still on the screen are the earlier ones)
     spi.mockRejectedValue(new Error("putus"));
     fireEvent.click(screen.getByRole("button", { name: "Muat ulang" }));
     await waitFor(() => expect(within(kartu).getByText("Daftar nota belum diperbarui: Tidak ada koneksi")).toBeTruthy());
-    expect(within(kartu).queryByText(/^Angka per cara bayar/)).toBeNull();
+    expect(within(kartu).getByText("Angka per cara bayar belum diperbarui: Tidak ada koneksi")).toBeTruthy();
+    expect(within(kartu).getByTestId("harian-tunai").textContent).toBe(rupiahBesar(4_321_000n));
     expect(nomorUrut(kartu)).toHaveLength(6);
     // and a reload that works clears the message
     spi.mockResolvedValue(CONTOH.slice(0, 2));
@@ -363,6 +364,19 @@ describe("Transaksi hari ini: reload, failure, paging, store separation", () => 
     await waitFor(() => expect(nomorUrut(kartu)).toHaveLength(2));
     expect(within(kartu).queryByText(/belum diperbarui|tidak dapat dimuat/)).toBeNull();
     expect(within(kartu).getByTestId("harian-tunai").textContent).toBe(rupiahBesar(5_000n));
+  });
+
+  it("10e. both reads fail on the first load: each part says so, and neither rows nor figures are shown", async () => {
+    const a = await dunia("pemilik@contoh.test");
+    await aksi(a, "buka_sesi_kas", { modal_awal: 500_000, catatan: null });
+    vi.spyOn(a, "riwayatHariIni").mockRejectedValue(new Error("putus"));
+    vi.spyOn(a, "penjualanHarian").mockRejectedValue(new Error("putus"));
+    pasang(a, "/kas");
+    const kartu = await screen.findByRole("region", { name: "Transaksi hari ini" });
+    await waitFor(() => expect(within(kartu).getByText("Daftar nota tidak dapat dimuat: Tidak ada koneksi")).toBeTruthy());
+    expect(within(kartu).getByText("Angka per cara bayar tidak dapat dimuat: Tidak ada koneksi")).toBeTruthy();
+    expect(nomorUrut(kartu)).toEqual([]);
+    expect(within(kartu).queryByRole("group", { name: "Penjualan hari ini per cara bayar" })).toBeNull();
   });
 
   it("10d. a page that fails in the middle shows nothing half-read: no rows of the first page, and the message", async () => {
@@ -416,6 +430,20 @@ describe("Transaksi hari ini: reload, failure, paging, store separation", () => 
     expect(spi.mock.calls.map((c) => c[2])).toEqual([0, 200, 400, 600, 800]);
     expect(kartu.textContent).toContain("Jumlah 1.000 nota aktif yang tampil");
     expect(chip(kartu, /^Semua/).textContent).toBe("Semua1.000");
+  });
+
+  it("11d. five full pages with one nota read twice: the line names the number really listed (999), not a fixed 1.000", async () => {
+    const a = await dunia("pemilik@contoh.test");
+    await aksi(a, "buka_sesi_kas", { modal_awal: 500_000, catatan: null });
+    // page 5 starts with the last nota of page 4, so 5 x 200 rows hold 999 notas
+    vi.spyOn(a, "riwayatHariIni").mockImplementation(async (_t, _b, lewati) =>
+      Array.from({ length: 200 }, (_, i) => baris(`INV-${lewati === 800 ? 799 + i : lewati + i}`, { total: 1_000 })));
+    pasang(a, "/kas");
+    const kartu = await screen.findByRole("region", { name: "Transaksi hari ini" });
+    await waitFor(() => expect(jumlahTampil(kartu)).toBe(rupiah(999_000)));
+    expect(within(kartu).getByText("Menampilkan 999 nota terbaru hari ini.")).toBeTruthy();
+    expect(kartu.textContent).toContain("Jumlah 999 nota aktif yang tampil");
+    expect(chip(kartu, /^Semua/).textContent).toBe("Semua999");
   });
 
   it("11c. a sale saved between two page reads puts one nota on both pages: it is listed and summed once", async () => {
