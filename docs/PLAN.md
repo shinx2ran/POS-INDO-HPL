@@ -103,3 +103,38 @@ Also known and left as is:
 
 Queue, in order: customer import; opening stock
 with cost (waits for the owner's yes).
+
+## Old stock first ("kembaran") and store-login tightening (owner, 11 Dec 2026)
+
+Owner decisions (11 Dec, after the tax consultant's advice): the personal store's old stock (bought without faktur pajak) is sold
+first through Toko kedua; when an item's old stock is gone the CV sells it with PPN. The full count of 30-31 Dec 2026 enters the
+old stock as Toko kedua opening stock. Not built yet; each phase is one worker brief and goes through the review cycle
+(stock and money logic; phase P is permission code and stays on the main session).
+
+Settled:
+
+| # | Decision |
+|---|---|
+| A | The database refuses a CV sale of a twin item while its Toko kedua twin still has stock (not only the screen). No faktur-pajak exception (the owner: such a request is almost never made). |
+| B | The CV item keeps today's code; the old-stock item is the same code with `-P` appended (codes stay globally unique). The cashier types or scans the plain code. |
+| C | A selling unit larger than the old stock left is filled from both: the old pieces first, the rest from the CV (two lines, two notas, the unit's price shared per base unit). Old stock reaches zero as fast as possible. |
+| D | No yearly-turnover line for Toko kedua. |
+| Price | Each store's item keeps its own price (the CV's may be higher); a sale that crosses the boundary shows two prices. |
+| Logins | Five logins as role x store on Anggota toko, no new role: pemilik both; pemilik CV; pemilik Toko kedua; kasir both; kasir Toko kedua. |
+| F | Customers and suppliers stay one shared list. |
+| G | A kasir opens only notas they saved themselves (today a nota number is enough). |
+| Fixes | The other store's overdue amount is no longer sent to a cashier (a yes/no warning only); the audit log shows a customer's identity number as the last 4 digits. |
+
+Open design points for the spec text (main session, before phase K2): how the shared unit price is rounded in decision C so the
+two lines add up to the unit's price in each store's own tariff; what Koreksi and Batalkan do to a pair of notas made by a split;
+which roles may set a twin link (it names an item of each store, so: pemilik of both).
+
+Phases:
+
+| Phase | What | Who |
+|---|---|---|
+| P | Permission fixes: overdue warning without the amount; identity number masked in the audit read; nota reads by id or number limited for kasir to their own notas (G). Spec decision rows; tests that fail first. | main session, opus review |
+| K1 | Twin link in the database: a nullable link on the Toko kedua item to its CV item (other store, same base unit, one-to-one), set by the item import (new column) and `simpan_barang` by a pemilik of both stores; Toko kedua set to `stok_minus = 'blokir'`; catalogue read carries the link. Tests. | opus worker |
+| K2 | The guard (A) and the fill rule (C) in `simpan_nota` / `simpan_keranjang`, with refusal codes in Appendix A; races between two tills; Koreksi and Batalkan of split notas. Tests. | opus worker |
+| K3 | Kasir: one search result per twin pair, automatic split into two lines by stock, re-split and "see before save" after a stock refusal; fake backend twin. | sonnet worker, effort high, opus review |
+| K4 | The two item import files from the owner's list (private, never committed), opening-count guide for 30-31 Dec, fresh practice load, owner trial. | main session |
