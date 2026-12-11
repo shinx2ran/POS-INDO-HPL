@@ -217,7 +217,7 @@ try {
   await page.getByRole("listbox", { name: "Hasil cari" }).getByRole("option").first().waitFor();
   await cari.press("Enter");
   await page.getByTestId("baris-keranjang").first().waitFor();
-  await page.getByRole("button", { name: "Tahan" }).click();
+  await page.getByRole("button", { name: "Tahan", exact: true }).click();
   const kotakNama = page.getByRole("dialog", { name: "Nama nota ditahan" }).getByRole("textbox");
   await kotakNama.fill("Pak Uji Tahan");
   await kotakNama.press("Enter");
@@ -235,7 +235,7 @@ try {
   await page.getByRole("listbox", { name: "Hasil cari" }).getByRole("option").first().waitFor();
   await cari.press("Enter");
   await page.getByTestId("baris-keranjang").first().waitFor();
-  await page.getByRole("button", { name: "Tahan" }).click();
+  await page.getByRole("button", { name: "Tahan", exact: true }).click();
   const kotakNama2 = page.getByRole("dialog", { name: "Nama nota ditahan" }).getByRole("textbox");
   await kotakNama2.fill("Pak Uji Dua");
   await kotakNama2.press("Enter");
