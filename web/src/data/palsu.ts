@@ -114,6 +114,8 @@ interface SesiPalsu {
   selisih: number | null;
   uangSeharusnya: number | null;
   catatanTutup: string | null;
+  /** [rev 3.38] closed by the next opening of the drawer, not counted (uangDihitung and selisih stay null) */
+  tutupOtomatis?: boolean;
 }
 
 interface PelunasanPalsu {
@@ -700,6 +702,7 @@ export class AdapterPalsu implements Adapter {
         sesiKasId: s.id, tanggal: s.tanggal, dibukaOleh: s.dibukaOleh, dibukaPada: s.dibukaPada, modalAwal: s.modalAwal, uangSeharusnya: s.uangSeharusnya ?? v.uangSeharusnya,
         penjualanTunai: v.penjualanTunai, pelunasan: v.pelunasan, kasMasuk: v.kasMasuk, kasKeluar: v.kasKeluar, setorBank: v.setorBank,
         ditutupPada: s.ditutupPada, ditutupOleh: s.ditutupOleh, uangDihitung: s.uangDihitung, selisih: s.selisih, catatanTutup: s.catatanTutup,
+        tutupOtomatis: s.tutupOtomatis === true,
       }; });
   }
   /** [rev 3.25] MutasiSesiKas (pemilik): the drawer rows of one session of the store, in time order. */
@@ -887,6 +890,11 @@ export class AdapterPalsu implements Adapter {
         return;
       case "buka_sesi_kas": case "tutup_sesi_kas": {
         const s = o("sesi_kas");
+        const oto = o("sesi_ditutup_otomatis");
+        const lama = oto ? this.sesi.find((x) => x.id === oto.id) : undefined;
+        // [rev 3.38] the automatic close has an audit row of its own (sebelum.ditutup_pada null, sesudah.tutup_otomatis true)
+        if (lama) this.catatAudit({ waktu: c.waktu, uid: c.uid, aksi, tabel: "sesi_kas", rekamanId: lama.id, tokoId: c.toko, sebelum: { ditutup_pada: null },
+          sesudah: { tutup_otomatis: true, tanggal: lama.tanggal, uang_seharusnya: lama.uangSeharusnya, uang_dihitung: null, selisih: null } });
         if (s) baris("sesi_kas", s.id, { ...s });
         return;
       }
@@ -1196,13 +1204,24 @@ export class AdapterPalsu implements Adapter {
         return { data: hasil, peringatan };
       }
       case "buka_sesi_kas": {
-        if (this.sesiTerbuka(c.toko)) throw new Tolak("SESI_SUDAH_DIBUKA");
+        // [rev 3.38] an open session of an earlier day is closed by this opening, not counted; one of today still refuses
+        const lama = this.sesiTerbuka(c.toko);
+        if (lama && lama.tanggal >= c.tanggal) throw new Tolak("SESI_SUDAH_DIBUKA");
+        if (lama) {
+          lama.uangSeharusnya = this.vSesi(lama).uangSeharusnya;
+          lama.uangDihitung = null;
+          lama.selisih = null;
+          lama.ditutupPada = c.waktu;
+          lama.ditutupOleh = c.nama;
+          lama.catatanTutup = null;
+          lama.tutupOtomatis = true;
+        }
         const s: SesiPalsu = {
           id: this.idBaru("d"), tokoId: c.toko, tanggal: c.tanggal, dibukaOleh: c.nama, dibukaPada: c.waktu, modalAwal: Number(m.modal_awal),
           ditutupPada: null, ditutupOleh: null, uangDihitung: null, selisih: null, uangSeharusnya: null, catatanTutup: null,
         };
         this.sesi.push(s);
-        return { data: { sesi_kas: { id: s.id, tanggal: s.tanggal, modal_awal: s.modalAwal } }, peringatan };
+        return { data: { sesi_kas: { id: s.id, tanggal: s.tanggal, modal_awal: s.modalAwal }, ...(lama ? { sesi_ditutup_otomatis: { id: lama.id, tanggal: lama.tanggal } } : {}) }, peringatan };
       }
       case "tutup_sesi_kas": {
         const s = this.sesi.find((x) => x.id === m.sesi_kas_id && x.tokoId === c.toko);

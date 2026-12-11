@@ -92,9 +92,11 @@ export function KertasKwitansi({ c }: { c: KwitansiCetak }) {
 
 /** The closing summary (tutup_sesi_kas answer) on the same 80 mm page. */
 export function KertasRingkasan({ judul, r }: { judul: string; r: Record<string, unknown> }) {
-  const sesi = (r.sesi_kas ?? {}) as Record<string, number>;
+  const sesi = (r.sesi_kas ?? {}) as Record<string, number | null>;
   const ring = (r.ringkasan ?? {}) as { per_jenis?: Record<string, number>; jumlah_nota?: number; total_penjualan?: number; tempo_hari_ini?: { nomor: string; pembeli_nama: string; jumlah: number }[] };
-  const f = (n: number | undefined) => (n ?? 0).toLocaleString("id-ID");
+  const f = (n: number | null | undefined) => (n ?? 0).toLocaleString("id-ID");
+  // [rev 3.38] a session closed automatically was not counted: uang_dihitung and selisih are null, never printed as 0
+  const fDihitung = (n: number | null | undefined) => (n === null ? "Tidak dihitung" : f(n));
   return (
     <article className="kertas-nota" data-testid="kertas-ringkasan">
       <div className="text-center font-bold">{judul}</div>
@@ -104,8 +106,8 @@ export function KertasRingkasan({ judul, r }: { judul: string; r: Record<string,
         <tr><td>Total penjualan</td><td className="text-right">{f(ring.total_penjualan)}</td></tr>
         {Object.entries(ring.per_jenis ?? {}).map(([k, v]) => <tr key={k}><td>{k.replaceAll("_", " ")}</td><td className="text-right">{f(v)}</td></tr>)}
         <tr className="font-bold"><td>Uang seharusnya</td><td className="text-right">{f(sesi.uang_seharusnya)}</td></tr>
-        <tr><td>Uang dihitung</td><td className="text-right">{f(sesi.uang_dihitung)}</td></tr>
-        <tr className="font-bold"><td>Selisih</td><td className="text-right">{f(sesi.selisih)}</td></tr>
+        <tr><td>Uang dihitung</td><td className="text-right">{fDihitung(sesi.uang_dihitung)}</td></tr>
+        <tr className="font-bold"><td>Selisih</td><td className="text-right">{fDihitung(sesi.selisih)}</td></tr>
       </tbody></table>
       {ring.tempo_hari_ini?.length ? <><div className="garis" /><div>Tempo hari ini</div>
         {ring.tempo_hari_ini.map((t) => <div key={t.nomor} className="flex justify-between"><span>{t.nomor} {t.pembeli_nama}</span><span>{f(t.jumlah)}</span></div>)}</> : null}

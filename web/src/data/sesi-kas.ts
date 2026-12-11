@@ -15,6 +15,8 @@ export function keSesiKasTutup(r: R): SesiKasTutup {
     modalAwal: uang(r.modalAwal), uangSeharusnya: uang(r.uangSeharusnya), penjualanTunai: uang(r.penjualanTunai), pelunasan: uang(r.pelunasan),
     kasMasuk: uang(r.kasMasuk), kasKeluar: uang(r.kasKeluar), setorBank: uang(r.setorBank), ditutupPada: teksN(r.ditutupPada),
     ditutupOleh: teksN(r.ditutupOleh), uangDihitung: uangN(r.uangDihitung), selisih: uangN(r.selisih), catatanTutup: teksN(r.catatanTutup),
+    // an older answer without the field is a counted session
+    tutupOtomatis: r.tutupOtomatis === true,
   };
 }
 
@@ -43,8 +45,10 @@ export function jumlahSesi(baris: readonly SesiKasTutup[]): { sesi: number; kura
   let kurang = 0;
   let lebih = 0;
   for (const b of baris) {
-    if (b.selisih !== null && b.selisih < 0) kurang += -b.selisih;
-    else if (b.selisih !== null && b.selisih > 0) lebih += b.selisih;
+    // [rev 3.38] a session closed automatically was not counted: it has no difference to add up
+    if (b.tutupOtomatis || b.selisih === null) continue;
+    if (b.selisih < 0) kurang += -b.selisih;
+    else if (b.selisih > 0) lebih += b.selisih;
   }
   return { sesi: baris.length, kurang, lebih };
 }

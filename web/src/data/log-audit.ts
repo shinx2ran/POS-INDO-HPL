@@ -1,6 +1,7 @@
 // Display logic of the "Riwayat perubahan" screen (log_audit rows, 8.2 LogAudit): the filter groups, the Indonesian
 // labels and the before/after reading of the JSON. Pure functions; nothing here reads a clock or writes anything.
 // The JSON of a row may be of any shape (an older row, a summary, a string); nothing here may throw on it.
+import { rupiah, tanggalTampil } from "./waktu.ts";
 
 /** The "Jenis" select: each choice is a list of log_audit.tabel values (every table an action writes, db/migrations). */
 export const JENIS_AUDIT: { kode: string; label: string; tabel: string[] }[] = [
@@ -150,6 +151,11 @@ const BARIS_RINGKAS_MAKS = 8;
 export function ringkasPerubahan(tabel: string, sebelumMentah: unknown, sesudahMentah: unknown): Perubahan {
   const sebelum = bukaJson(sebelumMentah);
   const sesudah = bukaJson(sesudahMentah);
+  // [rev 3.38] the automatic close of a drawer session (the next opening of the drawer), not counted
+  if (tabel === "sesi_kas" && adalahObjek(sesudah) && sesudah.tutup_otomatis === true) {
+    const seharusnya = typeof sesudah.uang_seharusnya === "number" ? ` (uang seharusnya ${rupiah(sesudah.uang_seharusnya)})` : "";
+    return { jenis: "ringkas", baris: [], teks: `Sesi kas${typeof sesudah.tanggal === "string" ? ` tanggal ${tanggalTampil(sesudah.tanggal)}` : ""} ditutup otomatis, tidak dihitung${seharusnya}` };
+  }
   if (adalahObjek(sebelum) && adalahObjek(sesudah)) {
     const kunci = [...new Set([...Object.keys(sebelum), ...Object.keys(sesudah)])];
     const baris = kunci.filter((k) => !kolomTeknis(k) && !samaNilai(sebelum[k], sesudah[k]))

@@ -22,7 +22,12 @@ export const BATAS_BARIS_SESI = 2000;
 
 const WARNA_SELISIH: Record<KeadaanSelisih, string> = { pas: "", tidak_ada: "", kurang: "font-semibold text-red-700", lebih: "font-semibold text-blue-800" };
 
-function Selisih({ nilai }: { nilai: number | null }) {
+/** [rev 3.38] A session closed automatically (the next opening of the drawer) was never counted: its counted amount and difference are not 0. */
+const TEKS_OTOMATIS = "Ditutup otomatis, tidak dihitung";
+const TEKS_TIDAK_DIHITUNG = "Tidak dihitung";
+
+function Selisih({ nilai, otomatis = false }: { nilai: number | null; otomatis?: boolean }) {
+  if (otomatis) return <span data-keadaan="tidak_dihitung" className="text-slate-600">{TEKS_TIDAK_DIHITUNG}</span>;
   const s = selisihTampil(nilai, rupiah);
   return <span data-keadaan={s.jenis} className={WARNA_SELISIH[s.jenis]}>{s.teks}</span>;
 }
@@ -85,7 +90,7 @@ function SesiKasToko({ toko }: { toko: string }) {
 
   const tampil = useMemo(() => saring((baris ?? []).filter((s) => !hanyaSelisih || (s.selisih !== null && s.selisih !== 0)), cari, (s) => [
     ...bidangTanggal(s.tanggal), namaDari(s.dibukaOleh), namaDari(s.ditutupOleh), s.catatanTutup, s.modalAwal, s.uangSeharusnya, s.uangDihitung, s.selisih,
-    waktuTampil(s.dibukaPada), waktuTampil(s.ditutupPada),
+    waktuTampil(s.dibukaPada), waktuTampil(s.ditutupPada), s.tutupOtomatis ? TEKS_OTOMATIS : null,
   ]), [baris, hanyaSelisih, cari, namaDari]);
   const jumlah = jumlahSesi(tampil);
   const terpilih = dibuka ? (baris ?? []).find((s) => s.sesiKasId === dibuka) ?? null : null;
@@ -117,11 +122,12 @@ function SesiKasToko({ toko }: { toko: string }) {
               <tr key={s.sesiKasId} className="border-b" data-testid={`sesi-${s.sesiKasId}`}>
                 <td className="whitespace-nowrap">{tanggalTampil(s.tanggal)}</td>
                 <td>{namaDari(s.dibukaOleh)}<div className="text-xs text-slate-600">{waktuTampil(s.dibukaPada)}</div></td>
-                <td>{namaDari(s.ditutupOleh)}<div className="text-xs text-slate-600">{waktuTampil(s.ditutupPada)}</div></td>
+                <td>{namaDari(s.ditutupOleh)}<div className="text-xs text-slate-600">{waktuTampil(s.ditutupPada)}</div>
+                  {s.tutupOtomatis ? <div className="text-xs font-semibold text-amber-800" data-testid="tutup-otomatis">{TEKS_OTOMATIS}</div> : null}</td>
                 <td className="whitespace-nowrap text-right">{rupiah(s.modalAwal)}</td>
                 <td className="whitespace-nowrap text-right">{rupiah(s.uangSeharusnya)}</td>
-                <td className="whitespace-nowrap text-right">{rupiah(s.uangDihitung)}</td>
-                <td className="whitespace-nowrap text-right"><Selisih nilai={s.selisih} /></td>
+                <td className="whitespace-nowrap text-right">{s.tutupOtomatis ? TEKS_TIDAK_DIHITUNG : rupiah(s.uangDihitung)}</td>
+                <td className="whitespace-nowrap text-right"><Selisih nilai={s.selisih} otomatis={s.tutupOtomatis} /></td>
                 <td>{s.catatanTutup}</td>
                 <td><Tombol varian="kedua" aria-label={`Rincian sesi ${tanggalTampil(s.tanggal)} ${waktuTampil(s.dibukaPada)}`} onClick={() => setDibuka(s.sesiKasId)}>Rincian</Tombol></td>
               </tr>
@@ -174,14 +180,15 @@ function DetailSesi({ toko, sesi, namaDari, tutup }: { toko: string; sesi: SesiK
         <div className="text-sm">
           <div>Dibuka {namaDari(sesi.dibukaOleh)}, {waktuTampil(sesi.dibukaPada)}</div>
           <div>Ditutup {namaDari(sesi.ditutupOleh)}, {waktuTampil(sesi.ditutupPada)}</div>
+          {sesi.tutupOtomatis ? <div className="font-semibold text-amber-800">{TEKS_OTOMATIS}</div> : null}
           {sesi.catatanTutup ? <div>Catatan: {sesi.catatanTutup}</div> : null}
         </div>
         <div className="grid grid-cols-2 gap-1 text-sm" aria-label="Jumlah per jenis">
           <div>Modal awal <b>{rupiah(sesi.modalAwal)}</b></div>
           {jenis.map(([nama, nilai]) => <div key={nama}>{nama} <b>{rupiah(nilai)}</b></div>)}
           <div>Seharusnya <b>{rupiah(sesi.uangSeharusnya)}</b></div>
-          <div>Dihitung <b>{rupiah(sesi.uangDihitung)}</b></div>
-          <div>Selisih <b><Selisih nilai={sesi.selisih} /></b></div>
+          <div>Dihitung <b>{sesi.tutupOtomatis ? TEKS_TIDAK_DIHITUNG : rupiah(sesi.uangDihitung)}</b></div>
+          <div>Selisih <b><Selisih nilai={sesi.selisih} otomatis={sesi.tutupOtomatis} /></b></div>
         </div>
         {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
         {baris === null && !pesan ? <p className="text-slate-500">Memuat…</p> : null}

@@ -176,7 +176,7 @@ describe("the list", () => {
     const { a } = await siap();
     const ada: SesiKasTutup = {
       sesiKasId: "s-uid", tanggal: "2026-12-06", dibukaOleh: "uid-kasir-1", dibukaPada: "2026-12-06T01:00:00Z", modalAwal: 1, uangSeharusnya: 1, penjualanTunai: 0, pelunasan: 0,
-      kasMasuk: 0, kasKeluar: 0, setorBank: 0, ditutupPada: "2026-12-06T10:00:00Z", ditutupOleh: "uid-tak-dikenal", uangDihitung: 1, selisih: 0, catatanTutup: null,
+      kasMasuk: 0, kasKeluar: 0, setorBank: 0, ditutupPada: "2026-12-06T10:00:00Z", ditutupOleh: "uid-tak-dikenal", uangDihitung: 1, selisih: 0, catatanTutup: null, tutupOtomatis: false,
     };
     vi.spyOn(a, "sesiKasTutup").mockResolvedValue([ada]);
     pasang(a);

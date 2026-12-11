@@ -14,7 +14,7 @@ import { useNavigate } from "react-router";
 import type { KeadaanLaci, MutasiLaci, SesiKas } from "../data/jenis.ts";
 import { saring } from "../data/saring.ts";
 import { labelJenisKas } from "../data/sesi-kas.ts";
-import { rupiah, waktuTampil } from "../data/waktu.ts";
+import { rupiah, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useAdaNiatTerbuka, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
@@ -50,8 +50,9 @@ function RincianLaci({ x, testid }: { x: SesiKas; testid: string }) {
       <BarisRincian label="Penjualan tunai" tanda="+" redup={!x.penjualanTunai}>{rupiah(x.penjualanTunai)}</BarisRincian>
       <BarisRincian label="Pelunasan tunai" tanda="+" redup={!x.pelunasan}>{rupiah(x.pelunasan)}</BarisRincian>
       <BarisRincian label="Kas masuk" tanda="+" redup={!x.kasMasuk}>{rupiah(x.kasMasuk)}</BarisRincian>
-      <BarisRincian label="Kas keluar" tanda={"\u2212"} redup={!x.kasKeluar}>{rupiah(Math.abs(x.kasKeluar))}</BarisRincian>
-      <BarisRincian label="Setor bank" tanda={"\u2212"} redup={!x.setorBank}>{rupiah(Math.abs(x.setorBank))}</BarisRincian>
+      {/* stored signed (normally negative); a reversal booked today can make the day's sum positive, so the sign follows the value */}
+      <BarisRincian label="Kas keluar" tanda={x.kasKeluar > 0 ? "+" : "\u2212"} redup={!x.kasKeluar}>{rupiah(Math.abs(x.kasKeluar))}</BarisRincian>
+      <BarisRincian label="Setor bank" tanda={x.setorBank > 0 ? "+" : "\u2212"} redup={!x.setorBank}>{rupiah(Math.abs(x.setorBank))}</BarisRincian>
       <BarisRincian label="Uang seharusnya" total><span data-testid={testid}>{rupiah(x.uangSeharusnya)}</span></BarisRincian>
     </Rincian>
   );
@@ -101,6 +102,8 @@ function KasHarianToko({ toko }: { toko: string }) {
   const [jenis, setJenis] = useState<string>(pulih?.jenis ?? "biaya");
   const [referensi, setReferensi] = useState(pulih?.referensi ?? "");
   const [minta, setMinta] = useState(false);
+  // [rev 3.38] the opening form shown over an open session of an earlier day ("Buka laci hari ini"); a frozen opening keeps it shown
+  const [bukaBaru, setBukaBaru] = useState(() => niat.tidakPasti("buka"));
 
   // A user who sells in two stores sees both drawers side by side (summary "Kas per toko"). The other stores' drawers are read with the
   // same read as this one (the user's own right in that store; a store that refuses is left out, nothing of it shown). Nothing is
@@ -136,6 +139,7 @@ function KasHarianToko({ toko }: { toko: string }) {
 
   const ulang = (f: Form) => {
     setForm(f);
+    setBukaBaru(false);
     setJumlah(0);
     setCatatan("");
     setReferensi("");
@@ -149,8 +153,11 @@ function KasHarianToko({ toko }: { toko: string }) {
 
   /** Show the ok answer of an entry (also one that landed while this screen was closed). */
   const tampilkanHasil = (nama: Nama, jawaban: Jawaban, tampil: Tampil | undefined) => {
-    setPesan(BERHASIL[nama], true);
+    // [rev 3.38] an opening that closed the drawer of an earlier day automatically says so (the answer names that day)
+    const otomatis = nama === "buka" ? (jawaban.data as { sesi_ditutup_otomatis?: { tanggal?: string } } | null | undefined)?.sesi_ditutup_otomatis : undefined;
+    setPesan(otomatis?.tanggal ? `Laci dibuka. Laci tanggal ${tanggalPanjang(otomatis.tanggal)} ditutup otomatis tanpa dihitung.` : BERHASIL[nama], true);
     setForm(null);
+    if (nama === "buka") setBukaBaru(false);
     void muat();
     if (nama === "tutup" && jawaban.data) {
       aturCetakan({ jenis: "ringkasan_kas", ringkasan: jawaban.data as Record<string, unknown>, salinan: 1, kembaliKe: "/kas", judul: `Tutup kas ${tampil?.tanggal ?? ""}` });
@@ -231,6 +238,8 @@ function KasHarianToko({ toko }: { toko: string }) {
   };
 
   const s = laci?.sesi ?? null;
+  // [rev 3.38] the open session is from an earlier day (WIB): it was not closed that evening; opening today's closes it, not counted
+  const basi = !!s && s.tanggal < tanggalWib(new Date());
   // the cards: every selling store's drawer from the same reload
   const kartu = ringkas ? tokoJual.flatMap((t) => { const l = ringkas[t.toko.id]; return l ? [{ toko: t.toko, laci: l }] : []; }) : [];
   const duaToko = ringkas !== null && kartu.length === tokoJual.length && kartu.length > 1;
@@ -276,7 +285,15 @@ function KasHarianToko({ toko }: { toko: string }) {
           </PesanInfo>
         </div>
       ) : null}
-      {laci && !s ? (
+      {s && basi ? (
+        <div className="mt-2">
+          <PesanInfo warna="kuning">
+            <div>Laci ini dari tanggal {tanggalPanjang(s.tanggal)} dan belum ditutup. Hitung dan tutup sekarang, atau buka laci hari ini: laci lama akan ditutup otomatis tanpa dihitung.</div>
+            {bukaBaru || beku ? null : <div className="mt-2"><Tombol varian="kedua" disabled={kunciForm} onClick={() => { ulang(null); setBukaBaru(true); }}>Buka laci hari ini</Tombol></div>}
+          </PesanInfo>
+        </div>
+      ) : null}
+      {(laci && !s) || (basi && bukaBaru) ? (
         <Kartu className="mt-3 flex max-w-md flex-col gap-3" aria-label="Buka laci" judul="Buka laci">
           <p className="ds-keterangan">Laci belum dibuka hari ini. Hitung uang yang ada di laci, lalu isi sebagai modal awal.</p>
           <InputUang id="modal" label="Modal awal (uang di laci)" nilai={jumlah} ubah={setJumlah} disabled={kunciForm} autoFocus />
@@ -284,7 +301,7 @@ function KasHarianToko({ toko }: { toko: string }) {
         </Kartu>
       ) : null}
       {s ? (
-        <Kartu className="mt-3" aria-label="Sesi kas" judul={`Laci hari ini`}
+        <Kartu className="mt-3" aria-label="Sesi kas" judul={basi ? `Laci tanggal ${tanggalPanjang(s.tanggal)}` : "Laci hari ini"}
           kanan={<span className="ds-keterangan">Tanggal <b>{tanggalPanjang(s.tanggal)}</b> · Dibuka {petugas(s.dibukaOleh)} {waktuTampil(s.dibukaPada)}</span>}>
           <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <div>

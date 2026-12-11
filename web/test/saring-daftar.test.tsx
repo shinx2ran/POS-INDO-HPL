@@ -392,7 +392,8 @@ describe("the other list screens: typing filters the loaded rows, clearing resto
       void asli;
     });
     const sesi = await screen.findByRole("region", { name: "Sesi kas" });
-    const tabel = sesi.querySelector("table")!;
+    // the rows live in their own card since the Kas harian redesign; the figures stay in the "Sesi kas" card
+    const tabel = (await screen.findByRole("region", { name: "Mutasi laci" })).querySelector("tbody")!;
     expect(within(tabel).getAllByRole("row")).toHaveLength(2);
     await ketik(u, "lakban");
     await waitFor(() => expect(within(tabel).getAllByRole("row")).toHaveLength(1));

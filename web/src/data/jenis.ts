@@ -260,6 +260,8 @@ export interface SesiKasTutup {
   /** counted minus expected: below zero is a shortage */
   selisih: number | null;
   catatanTutup: string | null;
+  /** [rev 3.38] closed automatically by the next opening of the drawer, not counted: uangDihitung and selisih are then null */
+  tutupOtomatis: boolean;
 }
 
 /** [rev 3.25] One drawer row of a session (MutasiSesiKas): `jumlah` is signed as stored. */
