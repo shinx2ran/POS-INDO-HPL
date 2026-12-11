@@ -227,14 +227,46 @@ describe("rapikanKembaran: the split by stock", () => {
     const r1 = rapi(cart([garis("x-dus", TX, X, "2")]), k.sumber).keranjang;
     expect(ringkas(r1.baris)).toEqual([["y-dus", "1", null], ["x-pcs", "7", 12_500], ["y-pcs", "3", 12_800]]);
     const ubah = (i: number, q: string) => ({ ...r1, baris: r1.baris.map((b, j) => (j === i ? { ...b, qty: q } : b)) });
-    // 3 typed on the X half: the pair's total of pieces is 3, everything made before is dropped -> X 3 pcs only, at the price of a piece
-    expect(ringkas(rapi(ubah(1, "3"), k.sumber, 1).keranjang.baris)).toEqual([["x-pcs", "3", null]]);
+    // 3 typed on the X half: that half's own quantity, nothing is dropped. Y dus 1 + X 3 + Y 3 pieces are 16 pieces in all, split by the
+    // 7 pieces of old stock again (the pool of the dus first, as its line is first): 1 dus filled from both (7 + 3), the other 6 pieces from Y
+    const x3 = rapi(ubah(1, "3"), k.sumber, 1);
+    expect(ringkas(x3.keranjang.baris)).toEqual([["x-pcs", "7", 12_500], ["y-pcs", "3", 12_800], ["y-pcs", "6", null]]);
+    expect(hitungKeranjang(x3.keranjang, k.satuan).total).toBe(7 * 12_500 + 3 * 12_800 + 6 * 13_500);
+    expect(rapi(x3.keranjang, k.sumber).keranjang).toBe(x3.keranjang);
     // 3 typed on the Y dus line: its own quantity; the halves stay (1 dus filled from both) -> Y dus 3 + the halves
     const y3 = rapi(ubah(0, "3"), k.sumber, 0);
     expect(ringkas(y3.keranjang.baris)).toEqual([["y-dus", "3", null], ["x-pcs", "7", 12_500], ["y-pcs", "3", 12_800]]);
     expect(hitungKeranjang(y3.keranjang, k.satuan).total).toBe(3 * 128_000 + 7 * 12_500 + 3 * 12_800);
     // 4 typed on the Y half: that half's own quantity (7 + 4 + the dus' 10 = 21 pieces in all), then the pair is split by stock again: the 7 old pieces fill the dus, Y gives the rest
     expect(ringkas(rapi(ubah(2, "4"), k.sumber, 2).keranjang.baris)).toEqual([["x-pcs", "7", 12_500], ["y-pcs", "3", 12_800], ["y-pcs", "11", null]]);
+  });
+
+  it("a number typed on a plain X line is the total of THAT unit's pool only: X pcs 190 + 3 dus, type 195 on the pcs line, the dus pool keeps its 3 dus", () => {
+    const k = katalogUji(dus(), { stokX: "200" });
+    const r0 = rapi(cart([garis("x-pcs", TX, X, "190")]), k.sumber).keranjang;
+    const r1 = rapi({ ...r0, baris: tambahBaris(r0.baris, garis("x-dus", TX, X, "3")) }, k.sumber).keranjang;
+    expect(ringkas(r1.baris)).toEqual([["x-pcs", "190", null], ["x-dus", "1", null], ["y-dus", "2", null]]);
+    const r2 = rapi({ ...r1, baris: r1.baris.map((b, j) => (j === 0 ? { ...b, qty: "195" } : b)) }, k.sumber, 0);
+    expect(ringkas(r2.keranjang.baris)).toEqual([["x-pcs", "195", null], ["y-dus", "2", null], ["x-pcs", "5", 12_500], ["y-pcs", "5", 12_800]]);
+    expect(hitungKeranjang(r2.keranjang, k.satuan).total).toBe(195 * 13_000 + 5 * 12_500 + 5 * 12_800 + 2 * 128_000);
+    expect(hitungKeranjang(r2.keranjang, k.satuan).total).toBe(2_917_500);
+    expect(rapi(r2.keranjang, k.sumber).keranjang).toBe(r2.keranjang);
+    // typed on the X dus line: only the dus pool is made again (5 dus: X pcs 190 stays, old stock 10 -> X dus 1 + Y dus 4)
+    const r3 = rapi({ ...r1, baris: r1.baris.map((b, j) => (j === 1 ? { ...b, qty: "5" } : b)) }, k.sumber, 1);
+    expect(ringkas(r3.keranjang.baris)).toEqual([["x-pcs", "190", null], ["x-dus", "1", null], ["y-dus", "4", null]]);
+  });
+
+  it("an item without fractions whose unit has a decimal isi (a roll of 2.5): both parts of the split are whole base units", () => {
+    const rows = [satu(X, "x-rol", "rol", "2.5", 100_000), satu(Y, "y-rol", "rol", "2.5", 110_000)];
+    const k = katalogUji(rows, { stokX: "8" });
+    const r = rapi(cart([garis("x-rol", TX, X, "4")]), k.sumber);
+    expect(ringkas(r.keranjang.baris)).toEqual([["x-rol", "2", null], ["y-rol", "2", null]]);
+    expect(rapi(r.keranjang, k.sumber).keranjang).toBe(r.keranjang);
+    // stock 7: 2 rolls (5) is the largest whole cut; stock 2: no cut gives whole parts below 1 roll -> X gets none
+    expect(ringkas(rapi(cart([garis("x-rol", TX, X, "4")]), katalogUji(rows, { stokX: "7" }).sumber).keranjang.baris)).toEqual([["x-rol", "2", null], ["y-rol", "2", null]]);
+    expect(ringkas(rapi(cart([garis("x-rol", TX, X, "1")]), katalogUji(rows, { stokX: "2" }).sumber).keranjang.baris)).toEqual([["y-rol", "1", null]]);
+    // 3 rolls is 7.5 base units: not a quantity the database takes, so X is not given a cut that makes a part of it
+    expect(ringkas(rapi(cart([garis("x-rol", TX, X, "2")]), katalogUji(rows, { stokX: "8" }).sumber).keranjang.baris)).toEqual([["x-rol", "2", null]]);
   });
 
   it("an item with fractions: 2.55 m of old stock, 3 m asked -> X 2.5 + Y 0.5 and no leftover message (0.05 m does not hold Y back)", () => {

@@ -79,6 +79,9 @@ const CATATAN_TUNGGU = "Tunggu sampai nota ini pasti tersimpan atau tidak (tekan
 const PESAN_BAGI = "Stok lama tidak cukup; sisanya diambil dari stok CV. Periksa total.";
 const PESAN_SISA_LAMA = "Sisa stok lama tidak cukup untuk satu satuan ini; jual satuan kecilnya dulu.";
 const PESAN_STOK_BERUBAH = "Stok berubah; keranjang disesuaikan. Periksa total, lalu tekan Simpan lagi.";
+/** a split's own note first, then the words of the press, joined by a space */
+const dengan = (bagi: string | null, pesan: string): string => (bagi ? `${bagi} ${pesan}` : pesan);
+const PESAN_X_CUKUP = "Stok lama masih cukup; semua diambil dari stok lama. Periksa total.";
 const pesanBagi = (r: Pick<HasilRapikan, "terbagi" | "sisa">): string | null => [r.sisa ? PESAN_SISA_LAMA : null, r.terbagi ? PESAN_BAGI : null].filter(Boolean).join(" ") || null;
 
 /** The note beside the options a two-store cart cannot carry (they belong to one nota and have no owner among two). */
@@ -324,7 +327,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
    * What a split of the cart asks the screen to say or redraw. An updater function (`ubahK((x) => ...)`) must stay free of side effects,
    * so it only leaves the note here (the same note when React runs it twice) and the effect below says it once the cart is drawn.
    */
-  const tertunda = useRef<{ pesan: string | null; bagi: boolean } | null>(null);
+  const tertunda = useRef<{ pesan: string | null; bagi: boolean; bersih?: boolean } | null>(null);
+  /** the note of the last split that was said (cleared before a quantity cell is taken by F9 or a press on Simpan), to be said with their own words */
+  const pesanBagiAkhir = useRef<string | null>(null);
   /** counted up when a split changed the cart, so the quantity cells show the lines' numbers and not what was typed */
   const [bagiKe, setBagiKe] = useState(0);
   useEffect(() => {
@@ -332,7 +337,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     if (!t) return;
     tertunda.current = null;
     if (t.bagi) setBagiKe((n) => n + 1);
-    if (t.pesan) setInfo(t.pesan);
+    if (t.bersih) { setBerubah(new Set()); setTolak(null); }
+    if (t.pesan) { setInfo(t.pesan); pesanBagiAkhir.current = t.pesan; }
   }, [k]);
 
   /**
@@ -554,7 +560,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       if (kembaranAktif && lama && !sama) {
         const r = rapikan(baru, i);
         baru = r.keranjang;
-        tertunda.current = { pesan: pesanBagi(r), bagi: r.berubah };
+        // the line typed on is gone (the old stock covers it all): said, or the cashier sees a line vanish without a word
+        const hilang = r.berubah && !r.keranjang.baris.some((b) => b.barangId === lama.barangId && (b.satuanJualId === lama.satuanJualId || b.hargaBagi));
+        tertunda.current = { pesan: [pesanBagi(r), hilang && !r.sisa ? PESAN_X_CUKUP : null].filter(Boolean).join(" ") || null, bagi: r.berubah };
       }
       kTerbaru.current = baru;
       return baru;
@@ -784,8 +792,13 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   const hargaiBagiKini = async () => {
     if (!kembaranAktif || !kTerbaru.current.baris.some((b) => b.hargaBagi)) return;
     await Promise.all(tokoIds.map((t) => katalog.segarkan(t).catch(() => undefined)));
-    const r = hargaiUlangBagi(kTerbaru.current, katalog, (t) => tingkatDari(kTerbaru.current, t));
-    if (r.berubah) { kTerbaru.current = r.keranjang; setK(r.keranjang); }
+    // on the latest cart, inside the update: a change still waiting (the customer picked while the catalogue was read) is not lost
+    setK((x) => {
+      const r = hargaiUlangBagi(x, katalog, (t) => tingkatDari(x, t));
+      if (!r.berubah) return x;
+      kTerbaru.current = r.keranjang;
+      return r.keranjang;
+    });
   };
 
   /**
@@ -798,13 +811,14 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   const sesudahStok = async () => {
     await Promise.all(tokoIds.map((t) => katalog.segarkan(t).catch(() => undefined)));
     if (!kembaranAktif) return;
-    const r = rapikan(kTerbaru.current);
-    if (!r.berubah) return;
-    kTerbaru.current = r.keranjang;
-    setK(r.keranjang);
-    setBerubah(new Set());
-    setTolak(null);
-    setInfo(PESAN_STOK_BERUBAH);
+    // on the latest cart, inside the update (nothing waiting is lost); the refusal's text and the message follow once the cart is drawn
+    setK((x) => {
+      const r = rapikan(x);
+      if (!r.berubah) return x;
+      tertunda.current = { pesan: PESAN_STOK_BERUBAH, bagi: false, bersih: true };
+      kTerbaru.current = r.keranjang;
+      return r.keranjang;
+    });
   };
 
   /**
@@ -1137,6 +1151,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
    * A cell this press cannot take (an IME still composing: the blur takes it) is caught at the click, by the quantities having changed since the press.
    */
   const tekanTombolSimpan = () => {
+    pesanBagiAkhir.current = null;
     tahanKlik.current = false;
     sidikTekan.current = null;
     if (!bisaSimpan) return;   // the button is off: no click follows, so nothing is said about a next press
@@ -1147,7 +1162,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       if (hasil !== "sama") {
         tahanKlik.current = true;
         // the blur that follows puts the old quantity back in the cell: the words say so
-        setInfo(hasil === "salah" ? "Jumlah barang tidak valid; jumlah lama dikembalikan. Periksa, lalu tekan Simpan lagi." : PESAN_UBAH_KLIK);
+        setInfo(hasil === "salah" ? "Jumlah barang tidak valid; jumlah lama dikembalikan. Periksa, lalu tekan Simpan lagi." : dengan(pesanBagiAkhir.current, PESAN_UBAH_KLIK));
       }
     }
     sidikTekan.current = sidikQty.current;
@@ -1157,11 +1172,13 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     // `detail` 0 = Enter or Space on the button: no press came before it, so no mark of an earlier press counts
     const papan = e.detail === 0;
     const berubah = !papan && sidikTekan.current !== null && sidikTekan.current !== sidikQty.current;
+    const catatBagi = pesanBagiAkhir.current;
+    pesanBagiAkhir.current = null;
     const tahan = !papan && (tahanKlik.current || berubah || (e.detail > 1 && klikDitahan.current));
     tahanKlik.current = false;
     sidikTekan.current = null;
     klikDitahan.current = tahan;
-    if (berubah) setInfo(PESAN_UBAH_KLIK);
+    if (berubah) setInfo(dengan(catatBagi, PESAN_UBAH_KLIK));
     if (!tahan) void simpan();
   };
   // F9 saves, F4 goes to "Uang diterima" (keyboard only, 8.5.5); Escape returns to the search box.
@@ -1179,10 +1196,11 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
         const sel = qtySedangDiisi.current;
         if (sel) {
           let hasil = "sama" as "salah" | "sama" | "ubah";
+          pesanBagiAkhir.current = null;
           flushSync(() => { hasil = sel.komit(); });
           if (hasil === "salah") { setInfo("Jumlah barang tidak valid."); return; }
-          // the quantity changed: the cashier sees the new total before the nota is recorded; the next F9 saves
-          if (hasil === "ubah") { setInfo("Jumlah diubah. Periksa total, lalu tekan F9 lagi."); return; }
+          // the quantity changed: the cashier sees the new total before the nota is recorded; the next F9 saves (a split's own note first)
+          if (hasil === "ubah") { setInfo(dengan(pesanBagiAkhir.current, "Jumlah diubah. Periksa total, lalu tekan F9 lagi.")); return; }
         }
         // never where the Simpan button is off
         const sebab = gerbangF9.current();

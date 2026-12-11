@@ -134,14 +134,20 @@ export interface OpsiRapikan {
   /** the price tier of a store's part of the cart (for the price of the two halves of a unit filled from both) */
   tingkat: (tokoId: string) => TingkatHarga;
   /**
-   * The index (in `k.baris`) of the line whose quantity the cashier just typed (the new number is already in the line). The rule for a
-   * typed number on a pair, the same in every unit:
-   *  * on an X (old-stock) line, a half of X included: it is the pair's TOTAL wanted in that line's unit. Everything the split made
-   *    before (the Y line, the halves, in every unit of the pair) is dropped and made again from it: X 200 + Y 10, type 250 on X ->
-   *    X 200 + Y 50; type 150 -> X 150 only.
-   *  * on a Y line, a half of Y included: it is that line's OWN quantity. The other lines of the pair keep theirs, and the whole pair
-   *    is then split by stock as usual: X 200 + Y 10, type 50 on Y -> X 200 + Y 50.
-   * A line with a price the cashier typed is never an X line in this sense (it is never moved).
+   * The index (in `k.baris`) of the line whose quantity the cashier just typed (the new number is already in the line). One rule for
+   * a typed number on a pair, the same everywhere:
+   *  a. on a PLAIN X (old-stock) line, not a half: it is the total wanted of THAT UNIT's pool, and only that pool is made again. What
+   *     the split made in it (the Y line, and the halves of a unit filled from both whose big unit it is) is dropped and rebuilt from
+   *     the number; the pools of the pair's other units keep their totals. X 200 + Y 10, type 250 on X -> X 200 + Y 50; type 150 ->
+   *     X 150 only. With X pcs 190 and 3 dus (X dus 1 + Y dus 2), type 195 on the pcs line -> X pcs 195, and the dus pool of 3 dus is
+   *     split again by the 5 pieces left (halves 5 + 5, Y dus 2).
+   *  b. on any other line of the pair (a Y line, an X half, a Y half): it is that line's OWN quantity. Nothing is dropped; the pair
+   *     is then split by stock as usual (a half that no longer completes its unit becomes a plain line of the pool of its big unit,
+   *     `hargaBagi.besar`; the total quantity of the pool stays, the lines may be made again). X 200 + Y 10, type 50 on Y -> X 200 +
+   *     Y 50; the Y line removed -> X 200 alone.
+   * The old stock is shared across the pools of a pair in a fixed order: the pool whose first line is higher in the cart takes its
+   * share first (so the same cart always splits the same way). A line with a price the cashier typed is never an X line in this
+   * sense (it is never moved).
    */
   diubah?: number;
 }
@@ -228,13 +234,18 @@ function rapikanPasangan(
   const kunciY = new Map(barisY.map((r) => [kunciSatuan(r), r] as const));
   const kunciKolam = [...kunciX.keys()].filter((c) => kunciY.has(c));
 
-  // 0. a number typed on an X line is the pair's total in that line's unit: what the split made before is dropped (it is made again below)
+  // 0. a number typed on a plain X line is the total wanted of that unit's pool: what the split made in THAT pool is dropped (it is made
+  //    again below); the other pools keep their lines. A half belongs to the pool of its big unit. Any other typed line is just a number.
   let baris = asal.slice();
-  if (diubah && diubah.barangId === x.id && (!diubah.hargaManual || diubah.hargaBagi)) {
+  if (diubah && diubah.barangId === x.id && !diubah.hargaManual && !diubah.hargaBagi) {
     const rowD = sumber.barisSatuan(diubah.satuanJualId);
-    if (diubah.hargaBagi || (rowD && barisX.some((r) => r.satuanJualId === rowD.satuanJualId) && kunciKolam.includes(kunciSatuan(rowD)))) {
-      const polos = diubah.hargaBagi ? lepasBagi(diubah) : diubah;
-      baris = baris.filter((b) => b === diubah || !((b.barangId === x.id || b.barangId === y.id) && (b.bagiKembaran || b.hargaBagi))).map((b) => (b === diubah ? polos : b));
+    if (rowD && barisX.some((r) => r.satuanJualId === rowD.satuanJualId) && kunciKolam.includes(kunciSatuan(rowD))) {
+      const kolamDi = kunciSatuan(rowD);
+      const kolamDari = (b: BarisKeranjang): string | null => {
+        const r = sumber.barisSatuan(b.hargaBagi ? b.hargaBagi.besar : b.satuanJualId);
+        return r ? kunciSatuan(r) : null;
+      };
+      baris = baris.filter((b) => b === diubah || !((b.barangId === x.id || b.barangId === y.id) && (b.bagiKembaran || b.hargaBagi) && kolamDari(b) === kolamDi));
     }
   }
 
@@ -327,6 +338,11 @@ function rapikanPasangan(
       let utuh = rest / kl.isi;
       utuh -= utuh % langkah;
       if (utuh > unit) utuh = unit;
+      // an item without fractions is sold in whole base units, so each part must be whole too (a unit of isi 2.5: 3 units are 7.5):
+      // X's share is lowered until both are; when no cut is valid X gets none of this unit
+      const sah = (u: bigint): boolean => (x.qtyPecahanBoleh || (u * kl.isi) % SKALA === 0n) && (y.qtyPecahanBoleh || ((unit - u) * kl.isi) % SKALA === 0n);
+      while (utuh > 0n && !sah(utuh)) utuh -= langkah;
+      if (!sah(utuh)) utuh = 0n;
       const sisaMikro = rest - utuh * kl.isi;
       unitX = utuh;
       unitY = unit - utuh;

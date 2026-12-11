@@ -552,3 +552,83 @@ describe("the hold rule of the database: stock >= 0.1 x the smallest unit for an
     expect(hasil()[0]!.textContent).toContain("UJI-P");
   });
 });
+
+
+describe("K3 second round", () => {
+  it("a number typed on the pcs line is the total of the pcs pool only: X pcs 190 + 3 dus, type 195 -> the dus pool keeps its 3 dus (2.917.500)", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ stokX: "200", satuan: DUS });
+    pasang(a);
+    await tambah(u, "UJI-P", 1);   // one dus
+    await u.selectOptions(screen.getByLabelText("Satuan baris 1"), "pcs");
+    await ubahQty(u, 1, "190");
+    await waitFor(() => expect(kolomQty()).toEqual(["190"]));
+    await tambah(u, "3*UJI-P", 3);
+    expect(kolomQty()).toEqual(["190", "1", "2"]);   // X pcs 190, X dus 1, CV dus 2
+    await ubahQty(u, 1, "195");
+    await waitFor(() => expect(kolomQty()).toEqual(["195", "2", "5", "5"]));
+    expect(angkaDari("total")).toBe(2_917_500);
+    expect(totalToko(TOKO2)).toBe(195 * 13_000 + 5 * 12_500);
+    expect(totalToko(CV)).toBe(2 * 128_000 + 5 * 12_800);
+  }, 30_000);
+
+  it("F9 on a quantity cell whose number makes a split: the split's note first, then 'Jumlah diubah', and nothing is saved", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ stokX: "200" });
+    pasang(a);
+    await tambah(u, "200*UJI-P", 1);
+    const q = screen.getByLabelText("Qty baris 1");
+    await u.clear(q);
+    await u.type(q, "250");   // typed, not left: F9 takes it
+    await u.keyboard("{F9}");
+    expect(await screen.findByText(`${PESAN_BAGI} Jumlah diubah. Periksa total, lalu tekan F9 lagi.`)).toBeTruthy();
+    expect(kolomQty()).toEqual(["200", "50"]);
+    expect(log(a, "simpan_keranjang")).toHaveLength(0);
+  }, 30_000);
+
+  it("the press on Simpan with such a number: the same two notes, the cart is not saved by that press", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ stokX: "200" });
+    pasang(a);
+    await tambah(u, "200*UJI-P", 1);
+    const q = screen.getByLabelText("Qty baris 1");
+    await u.clear(q);
+    await u.type(q, "250");
+    await simpan(u);
+    expect(await screen.findByText(`${PESAN_BAGI} Jumlah diubah. Periksa total, lalu tekan Simpan lagi.`)).toBeTruthy();
+    expect(kolomQty()).toEqual(["200", "50"]);
+    expect(log(a, "simpan_keranjang")).toHaveLength(0);
+  }, 30_000);
+
+  it("the line typed on goes when the old stock covers everything: X 150 + CV 10, 20 typed on the CV line -> X 170 alone, and the cashier is told", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ stokX: "150" });
+    pasang(a);
+    await tambah(u, "160*UJI-P", 2);
+    expect(kolomQty()).toEqual(["150", "10"]);
+    barangX(a).stokMilli = milli("200");   // a Batalkan returned 50 pieces
+    barangX(a).diubah = new Date(FEB.getTime() + 1000).toISOString();
+    await u.click(screen.getByRole("button", { name: "Muat ulang katalog" }));
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    await ubahQty(u, 2, "20");
+    await waitFor(() => expect(kolomQty()).toEqual(["170"]));
+    expect(await screen.findByText("Stok lama masih cukup; semua diambil dari stok lama. Periksa total.")).toBeTruthy();
+  }, 30_000);
+
+  it("a refusal for stock splits the latest cart again: the customer stays (the entry is locked while a save is out, so no later change can be waiting)", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ stokX: "200", blokir: true });
+    pasang(a);
+    await tambah(u, "210*UJI-P", 2);
+    await u.click(screen.getByRole("button", { name: "Ganti" }));
+    await u.type(screen.getByLabelText("Cari pelanggan"), "Andi");
+    await u.click(await screen.findByRole("button", { name: /Pak Andi Tukang/ }));
+    barangX(a).stokMilli = milli("150");
+    barangX(a).diubah = new Date(FEB.getTime() + 1000).toISOString();
+    await simpan(u);
+    expect(await screen.findByText(PESAN_UBAH)).toBeTruthy();
+    expect(kolomQty()).toEqual(["150", "60"]);
+    expect(screen.getByTestId("pelanggan").textContent).toBe("Pak Andi Tukang");
+    expect(log(a, "simpan_keranjang")).toHaveLength(1);
+  }, 30_000);
+});
