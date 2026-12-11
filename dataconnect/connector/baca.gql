@@ -27,7 +27,7 @@ query SiapaSaya @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggo
   }
 }
 
-# operasional. The device copy of the catalogue (8.5.1): exactly the 22 fields of 8.2 ([rev 3.19] merek added), no aktif filter, paged by unit id.
+# operasional. The device copy of the catalogue (8.5.1): exactly the 23 fields of 8.2 ([rev 3.19] merek added; [rev 3.28] kembaranId), no aktif filter, paged by unit id.
 query KatalogKasir($toko: UUID!, $batas: Int!, $lewati: Int!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
@@ -35,11 +35,11 @@ query KatalogKasir($toko: UUID!, $batas: Int!, $lewati: Int!)
     @redact { aktif peran pengguna { aktif } }
   vKatalogs(where: { tokoId: { eq: $toko } }, orderBy: [{ satuanJualId: ASC }], limit: $batas, offset: $lewati) {
     barangId satuanJualId kode nama kategori merek satuanDasar tebalMm ukuranLembar satuan isi urutan aktif hargaStandar
-    hargaTukang hargaLangganan stokDasar stokMinimum qtyPecahanBoleh kodeToqoo namaToqoo diubahTerakhir
+    hargaTukang hargaLangganan stokDasar stokMinimum qtyPecahanBoleh kodeToqoo namaToqoo kembaranId diubahTerakhir
   }
 }
 
-# operasional. What changed since the device's copy (8.5.2); the same 22 fields.
+# operasional. What changed since the device's copy (8.5.2); the same 23 fields ([rev 3.28] kembaranId).
 query KatalogKasirSejak($toko: UUID!, $sejak: Timestamp!, $batas: Int!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
@@ -48,7 +48,7 @@ query KatalogKasirSejak($toko: UUID!, $sejak: Timestamp!, $batas: Int!)
   vKatalogs(where: { tokoId: { eq: $toko }, diubahTerakhir: { gt: $sejak } },
     orderBy: [{ diubahTerakhir: ASC }, { kode: ASC }, { urutan: ASC }], limit: $batas) {
     barangId satuanJualId kode nama kategori merek satuanDasar tebalMm ukuranLembar satuan isi urutan aktif hargaStandar
-    hargaTukang hargaLangganan stokDasar stokMinimum qtyPecahanBoleh kodeToqoo namaToqoo diubahTerakhir
+    hargaTukang hargaLangganan stokDasar stokMinimum qtyPecahanBoleh kodeToqoo namaToqoo kembaranId diubahTerakhir
   }
 }
 

@@ -39,10 +39,11 @@ describe("the connector's operations", () => {
   });
 });
 
-// 8.1: the class of every read (the check fields it starts with), the 22 catalogue fields ([rev 3.19] merek), no cost field.
-const KATALOG_22 = ["barangId", "satuanJualId", "kode", "nama", "kategori", "merek", "satuanDasar", "tebalMm", "ukuranLembar", "satuan", "isi",
+// 8.1: the class of every read (the check fields it starts with), the 23 catalogue fields ([rev 3.19] merek; [rev 3.28]
+// kembaranId, decision 300), no cost field.
+const KATALOG_23 = ["barangId", "satuanJualId", "kode", "nama", "kategori", "merek", "satuanDasar", "tebalMm", "ukuranLembar", "satuan", "isi",
   "urutan", "aktif", "hargaStandar", "hargaTukang", "hargaLangganan", "stokDasar", "stokMinimum", "qtyPecahanBoleh", "kodeToqoo",
-  "namaToqoo", "diubahTerakhir"];
+  "namaToqoo", "kembaranId", "diubahTerakhir"];
 /** 8.1 (b): fields no operasional read may select. */
 const BIAYA_TERLARANG = ["biayaSatuan", "biayaTambahan", "biayaSementara", "biayaSebenarnya", "biayaTerakhir", "nilai", "nilaiStok",
   "nilaiHpp", "nilaiDibagi", "pembulatanNilai", "dasarBiaya", "ongkirSatuan", "bagian", "qtyTerbuka"];
@@ -130,9 +131,9 @@ describe("8.1 checks of the reads", () => {
   it("every baca.gql read but SiapaSaya has a class", () => {
     expect([...ops.keys()].filter((n) => n !== "SiapaSaya").sort()).toEqual(Object.values(KELAS).flat().sort());
   });
-  it.each(["KatalogKasir", "KatalogKasirSejak"])("%s selects exactly the 22 fields (8.1 a)", (nama) => {
+  it.each(["KatalogKasir", "KatalogKasirSejak"])("%s selects exactly the 23 fields (8.1 a)", (nama) => {
     const v = namaField(ops.get(nama)!.selectionSet).find((f) => f.name.value === "vKatalogs")!;
-    expect(namaField(v.selectionSet).map((f) => f.name.value)).toEqual(KATALOG_22);
+    expect(namaField(v.selectionSet).map((f) => f.name.value)).toEqual(KATALOG_23);
   });
   it.each(KELAS.operasional!)("%s selects no cost field (8.1 b)", (nama) => {
     const f = semua(ops.get(nama)!.selectionSet).map((x) => x.name.value);

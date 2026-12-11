@@ -103,6 +103,8 @@ const BarangForm = z.object({
   tebal_mm: z.union([Desimal, z.null()]), ukuran_lembar: TeksNull(40), volume_m3: z.union([Desimal, z.null()]),
   stok_minimum: z.union([Bulat, z.null()]), kode_barang_djp: TeksNull(20), supplier_utama_id: IdAtauNull,
   qty_pecahan_boleh: z.boolean(), aktif: z.boolean(),
+  // [rev 3.28] (decision 300) the twin's item code: a code sets it, null removes it, absent keeps it
+  kembaran_kode: z.union([Kode, z.null()]),
 }).partial().required({ id: true });
 const SatuanForm = z.object({
   id: IdAtauNull.optional(), satuan: Teks(20), isi: Qty, kode_satuan_djp: TeksNull(20).optional(),
@@ -130,8 +132,9 @@ const HURUF = (sampai: string) => "abcdefghijklmnopqrstuvwxyz".slice(0, "abcdefg
 
 export const MuatanImporBarang = z.object({
   versi: Versi, batch_impor: Teks(100).min(1),
-  // [rev 3.19] N (Merek) is optional: a version 5 file sends a..m only and keeps the stored brand
-  barang: z.array(Baris(HURUF("n"))).optional(),
+  // [rev 3.19] N (Merek) is optional: a version 5 file sends a..m only and keeps the stored brand;
+  // [rev 3.28] O (Kembaran, decision 300) likewise: absent or empty keeps the stored twin
+  barang: z.array(Baris(HURUF("o"))).optional(),
   // A..F and H (Catatan, read only for the CONTOH marker); G (Harga modal) is never sent (rev 3.4): the
   // SQL refuses the whole call when a row carries it, and so does this schema
   satuan_harga: z.array(Baris([...HURUF("f"), "h"], { g: z.never().optional() })).optional(),

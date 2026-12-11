@@ -38,7 +38,7 @@ export const kunciDari = (tabel: string) => KUNCI[tabel] ?? ["id"];
 export const T1 = id(101), T2 = id(102);
 export const P1 = id(111), P2 = id(112), P3 = id(113);
 export const S1 = id(121), S2 = id(122);
-export const B1 = id(131), B2 = id(132), B3 = id(133);
+export const B1 = id(131), B2 = id(132), B3 = id(133), B4 = id(134), B5 = id(135);
 export const SJ1 = id(141), SJ2 = id(142), SJ3 = id(143), SJ4 = id(144), SJ5 = id(145), SJ6 = id(146);
 export const H1 = id(151), H2 = id(152);
 export const C1 = id(161), C2 = id(162);
@@ -250,6 +250,9 @@ export const DUNIA: Langkah[] = [
   // a meter item that may be sold in tenths (barang.qty_pecahan_boleh, 2.1 rule 7, rev 3.4)
   r("B3", "barang", barang({ id: B3, kode: "Brg-3", kode_kunci: "brg-3", satuan_dasar: "meter", tebal_mm: null,
     ukuran_lembar: null, volume_m3: null, stok_minimum: null, supplier_utama_tertunda: "Pemasok Baru", qty_pecahan_boleh: true })),
+  // [rev 3.28] a twin pair (barang.kembaran_id, decision 300): B5 of store 2 (old stock) names B4 of the CV
+  r("B4", "barang", barang({ id: B4, kode: "BRG-4", kode_kunci: "brg-4" })),
+  r("B5", "barang", barang({ id: B5, toko_id: T2, kode: "BRG-4-P", kode_kunci: "brg-4-p", kembaran_id: B4 })),
   r("BT1", "barang_toqoo", { kode_kunci: "tq-001", kode_toqoo: " TQ-001", nama_toqoo: "Barang di Toqoo", barang_id: B1,
     dibuat_pada: W, diubah_pada: W, diubah_oleh: U1 }),
   r("SJ1", "satuan_jual", satuan({ id: SJ1, barang_id: B1, satuan: "lembar", isi: 1, urutan: 1 })),

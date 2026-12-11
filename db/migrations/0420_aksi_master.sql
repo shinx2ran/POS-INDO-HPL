@@ -538,9 +538,64 @@ BEGIN
     'salah_berturut', v_salah), 'peringatan', '[]'::jsonb);
 END $$;
 
+-- [rev 3.28] Barang: the twin (kembaran, 2.3.7, decision 300) ------------------------------------------------
+-- The item named by the code p_kode as the twin of p_brg, the item as it will be saved (a new item with its new
+-- id, or a changed one with its new satuan_dasar and qty_pecahan_boleh; p_brg.kembaran_id is the link stored
+-- now): {id} of the twin, or a refusal {kode, sebab}. The one rule of simpan_barang and impor_barang (column O);
+-- the row rule _cek_barang is the backstop.
+--   * The twin must be in a store where p_uid is an active pemilik (the caller of both actions is already an
+--     active pemilik of p_brg's store), and so must a twin the link moves away from. A code of a store the
+--     caller does not own and a code that exists nowhere
+--     get the same answer, PERAN_TIDAK_BOLEH without sebab, so the answer says nothing about the other store's
+--     items. Only a caller who is pemilik of every other store learns that a code is unknown
+--     (KEMBARAN_TIDAK_VALID 'tidak_ditemukan'): an item of those stores would be found.
+--   * Then KEMBARAN_TIDAK_VALID with sebab: (a) 'diri_sendiri' the item itself; (b) 'toko_sama' an item of the
+--     same store; (c) 'satuan' another satuan_dasar or qty_pecahan_boleh; (d) 'berantai' the twin names a twin of
+--     its own, or an item names p_brg as its twin; 'sudah_dipakai' another item already names that twin.
+-- Reads only: the caller holds the lock of every store it owns (4.3), so no other action changes either item.
+CREATE OR REPLACE FUNCTION _cari_kembaran(p_uid text, p_brg barang, p_kode text) RETURNS jsonb
+LANGUAGE plpgsql STABLE AS $$
+DECLARE v_k barang;
+BEGIN
+  SELECT * INTO v_k FROM barang WHERE kode_kunci = lower(btrim(p_kode, E' \t\r\n '));
+  IF p_brg.kembaran_id IS NOT NULL AND p_brg.kembaran_id IS DISTINCT FROM v_k.id
+     AND _peran_di(p_uid, (SELECT x.toko_id FROM barang x WHERE x.id = p_brg.kembaran_id)) IS DISTINCT FROM 'pemilik' THEN
+    RETURN jsonb_build_object('kode', 'PERAN_TIDAK_BOLEH');
+  END IF;
+  IF NOT FOUND OR (v_k.toko_id <> p_brg.toko_id AND _peran_di(p_uid, v_k.toko_id) IS DISTINCT FROM 'pemilik') THEN
+    IF NOT FOUND AND NOT EXISTS (SELECT 1 FROM toko t WHERE t.id <> p_brg.toko_id
+                                   AND _peran_di(p_uid, t.id) IS DISTINCT FROM 'pemilik') THEN
+      RETURN jsonb_build_object('kode', 'KEMBARAN_TIDAK_VALID', 'sebab', 'tidak_ditemukan');
+    END IF;
+    RETURN jsonb_build_object('kode', 'PERAN_TIDAK_BOLEH');
+  END IF;
+  IF v_k.id = p_brg.id THEN RETURN jsonb_build_object('kode', 'KEMBARAN_TIDAK_VALID', 'sebab', 'diri_sendiri'); END IF;
+  IF v_k.toko_id = p_brg.toko_id THEN RETURN jsonb_build_object('kode', 'KEMBARAN_TIDAK_VALID', 'sebab', 'toko_sama'); END IF;
+  IF (v_k.satuan_dasar, v_k.qty_pecahan_boleh) IS DISTINCT FROM (p_brg.satuan_dasar, p_brg.qty_pecahan_boleh) THEN
+    RETURN jsonb_build_object('kode', 'KEMBARAN_TIDAK_VALID', 'sebab', 'satuan');
+  END IF;
+  IF v_k.kembaran_id IS NOT NULL OR EXISTS (SELECT 1 FROM barang x WHERE x.kembaran_id = p_brg.id) THEN
+    RETURN jsonb_build_object('kode', 'KEMBARAN_TIDAK_VALID', 'sebab', 'berantai');
+  END IF;
+  IF EXISTS (SELECT 1 FROM barang x WHERE x.kembaran_id = v_k.id AND x.id <> p_brg.id) THEN
+    RETURN jsonb_build_object('kode', 'KEMBARAN_TIDAK_VALID', 'sebab', 'sudah_dipakai');
+  END IF;
+  RETURN jsonb_build_object('id', v_k.id);
+END $$;
+
+-- [rev 3.28] True when p_brg (as it will be saved) and the item on the other end of each of its links have the same
+-- satuan_dasar and qty_pecahan_boleh: its own twin, and every item that names it. A linked item keeps both
+-- columns until the link is removed (2.3.7, rule (c) from both sides).
+CREATE OR REPLACE FUNCTION _kembaran_cocok(p_brg barang) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT NOT EXISTS (SELECT 1 FROM barang x
+                      WHERE (x.id = p_brg.kembaran_id OR (x.kembaran_id = p_brg.id AND x.id <> p_brg.id))
+                        AND (x.satuan_dasar, x.qty_pecahan_boleh) IS DISTINCT FROM (p_brg.satuan_dasar, p_brg.qty_pecahan_boleh))
+$$;
+
 -- Barang: simpan_barang (P, D) ---------------------------------------------------------------------------
 -- Payload {versi, barang: {id | null, kode, nama, kategori, merek, satuan_dasar, tebal_mm, ukuran_lembar,
--- volume_m3, stok_minimum, kode_barang_djp, supplier_utama_id, qty_pecahan_boleh, aktif},
+-- volume_m3, stok_minimum, kode_barang_djp, supplier_utama_id, qty_pecahan_boleh, aktif, kembaran_kode},
 -- satuan: [{id | null, satuan, isi, kode_satuan_djp, urutan, aktif}], kode_toqoo: [text]}.
 -- Builder decisions:
 --   * a new item belongs to the envelope store; an existing item of another store is BARANG_TOKO_LAIN;
@@ -555,7 +610,15 @@ END $$;
 --     stok_minimum a string of digits (whole units) or null; tebal_mm and volume_m3 are measurements,
 --     not quantities (never summed or multiplied by a price), and also take a JSON number;
 --   * an ID on an item of another store moves only for a pemilik of both stores (_pasang_toqoo); every
---     store holding one of the IDs is locked with the envelope store, in ascending id (4.3 lock order).
+--     store holding one of the IDs is locked with the envelope store, in ascending id (4.3 lock order);
+--   * [rev 3.28] kembaran_kode (decision 300): absent keeps the twin, null or blank removes it, a code sets it
+--     by _cari_kembaran (its refusal: PERAN_TIDAK_BOLEH or KEMBARAN_TIDAK_VALID {kolom: 'barang.kembaran_kode',
+--     sebab}). Removing a link also needs pemilik of the twin's store (PERAN_TIDAK_BOLEH). A code in the payload locks every store the caller is pemilik of (ascending, with the others
+--     above), so the twin's store is locked without looking the code up first. A linked item whose satuan_dasar
+--     or qty_pecahan_boleh would differ from the item on the other end of a link is KEMBARAN_TIDAK_VALID
+--     {kolom: 'barang.satuan_dasar' | 'barang.qty_pecahan_boleh', sebab: 'satuan'}: remove the link first.
+--     The link is part of the item row, so its audit row and diubah_pada (the catalogue's change marker) are
+--     the item's.
 CREATE OR REPLACE FUNCTION _aksi_simpan_barang(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
@@ -563,11 +626,19 @@ DECLARE
   b jsonb; v_satuan jsonb; v_toqoo jsonb; u jsonb; v_id uuid; v_ada boolean;
   v_lama barang; v_baru barang; v_sl satuan_jual; v_sb satuan_jual; v_sid uuid; v_s text; v_isi numeric;
   v_dilihat text[] := '{}'; v_kode text; v_pindah jsonb := '[]'::jsonb; v_p jsonb; v_urut int; v_t uuid;
+  v_kmb text;
 BEGIN
   PERFORM _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
   b := m -> 'barang';
   IF jsonb_typeof(b) IS DISTINCT FROM 'object' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'barang')); END IF;
+  -- [rev 3.28] the twin's code: checked for shape before any lock or read
+  IF b ? 'kembaran_kode' THEN
+    v_kmb := _m_teks(b, 'kembaran_kode', false, 'barang.kembaran_kode', 20);
+    IF v_kmb IS NOT NULL AND NOT _kode_sah(v_kmb) THEN
+      PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'barang.kembaran_kode'));
+    END IF;
+  END IF;
   v_satuan := coalesce(m -> 'satuan', '[]'::jsonb);
   v_toqoo := coalesce(m -> 'kode_toqoo', '[]'::jsonb);
   IF jsonb_typeof(v_satuan) <> 'array' OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_satuan) e WHERE jsonb_typeof(e) <> 'object') THEN
@@ -578,7 +649,8 @@ BEGIN
   END IF;
   v_id := _m_uuid(b, 'id', false, 'barang.id');
   FOREACH v_t IN ARRAY (SELECT array_agg(DISTINCT x ORDER BY x) FROM unnest(v_toko ||
-      _toko_toqoo(ARRAY(SELECT e #>> '{}' FROM jsonb_array_elements(v_toqoo) e))) x
+      _toko_toqoo(ARRAY(SELECT e #>> '{}' FROM jsonb_array_elements(v_toqoo) e)) ||
+      CASE WHEN v_kmb IS NOT NULL THEN ARRAY(SELECT t.id FROM toko t) ELSE '{}'::uuid[] END) x
       WHERE x = v_toko OR _peran_di(v_uid, x) = 'pemilik') LOOP
     PERFORM _kunci_toko(v_t);
   END LOOP;
@@ -634,6 +706,29 @@ BEGIN
   IF v_ada AND v_baru.satuan_dasar <> v_lama.satuan_dasar AND EXISTS (SELECT 1 FROM mutasi_stok x WHERE x.barang_id = v_id) THEN
     PERFORM _tolak('SATUAN_DASAR_TERKUNCI', jsonb_build_object('barang_id', v_id));
   END IF;
+  -- [rev 3.28] the twin (decision 300), against the item as it will be saved
+  IF b ? 'kembaran_kode' THEN
+    IF v_kmb IS NULL THEN
+      -- removing a link is the twin's store's business too (its sales depend on it): pemilik there as well
+      IF v_baru.kembaran_id IS NOT NULL
+         AND _peran_di(v_uid, (SELECT x.toko_id FROM barang x WHERE x.id = v_baru.kembaran_id)) IS DISTINCT FROM 'pemilik' THEN
+        PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'barang.kembaran_kode'));
+      END IF;
+      v_baru.kembaran_id := NULL;
+    ELSE
+      v_p := _cari_kembaran(v_uid, v_baru, v_kmb);
+      IF v_p ? 'kode' THEN
+        PERFORM _tolak(v_p ->> 'kode', jsonb_build_object('kolom', 'barang.kembaran_kode') || jsonb_strip_nulls(jsonb_build_object('sebab', v_p ->> 'sebab')));
+      END IF;
+      v_baru.kembaran_id := (v_p ->> 'id')::uuid;
+    END IF;
+  END IF;
+  IF v_ada AND NOT _kembaran_cocok(v_baru) THEN
+    PERFORM _tolak('KEMBARAN_TIDAK_VALID', jsonb_build_object('kolom',
+      CASE WHEN v_baru.satuan_dasar IS DISTINCT FROM v_lama.satuan_dasar THEN 'barang.satuan_dasar' ELSE 'barang.qty_pecahan_boleh' END,
+      'sebab', 'satuan'));
+  END IF;
+  v_p := NULL;
 
   -- the units of the payload: checked before any write
   FOR u IN SELECT e FROM jsonb_array_elements(v_satuan) e LOOP
@@ -696,7 +791,8 @@ BEGIN
            tebal_mm = v_baru.tebal_mm, ukuran_lembar = v_baru.ukuran_lembar, volume_m3 = v_baru.volume_m3,
            stok_minimum = v_baru.stok_minimum, supplier_utama_id = v_baru.supplier_utama_id,
            supplier_utama_tertunda = v_baru.supplier_utama_tertunda, kode_barang_djp = v_baru.kode_barang_djp,
-           qty_pecahan_boleh = v_baru.qty_pecahan_boleh, aktif = v_baru.aktif, diubah_pada = v_waktu, diubah_oleh = v_uid
+           qty_pecahan_boleh = v_baru.qty_pecahan_boleh, aktif = v_baru.aktif, kembaran_id = v_baru.kembaran_id,
+           diubah_pada = v_waktu, diubah_oleh = v_uid
      WHERE id = v_id RETURNING * INTO v_baru;
     PERFORM _audit(ctx, v_toko, 'barang', v_id::text, to_jsonb(v_lama), to_jsonb(v_baru));
   END IF;
@@ -775,10 +871,11 @@ BEGIN
 END $$;
 
 -- Barang: impor_barang (P, D) ----------------------------------------------------------------------------
--- Payload {versi, batch_impor, barang: [{baris, a..n}], satuan_harga: [{baris, a..f, h}], toqoo:
--- [{baris, kode_toqoo, nama_toqoo}]}: sheet Barang A-N, sheet Satuan & Harga A-F, Toqoo's Laporan Stok
+-- Payload {versi, batch_impor, barang: [{baris, a..o}], satuan_harga: [{baris, a..f, h}], toqoo:
+-- [{baris, kode_toqoo, nama_toqoo}]}: sheet Barang A-O, sheet Satuan & Harga A-F, Toqoo's Laporan Stok
 -- Aktual ID/Kode SKU and Nama SKU (4.5 "Imports", templates notes, templat-barang version 5; [rev 3.19] column N
--- Merek, decision 289: a row without key n, as a version 5 file sends it, keeps the stored brand).
+-- Merek, decision 289: a row without key n, as a version 5 file sends it, keeps the stored brand; [rev 3.28] column O
+-- Kembaran, decision 300: a row without key o keeps the stored twin).
 -- All or nothing: every row error is collected, then IMPOR_ADA_GALAT {baris: [{lembar, baris, kolom, kode,
 -- pesan}]}; nothing is saved. Toqoo rows never cause it (they only warn).
 -- Builder decisions:
@@ -815,6 +912,15 @@ END $$;
 --     (column C); Toqoo name rows for such an ID are warned and skipped.
 --   * Supplier utama (K) not matched: the item keeps the typed name and the row is listed in
 --     laporan.supplier_belum_cocok [{baris, kode, nama}] (4.6).
+--   * [rev 3.28] Kembaran (O, decision 300): the code of the item's twin. Empty or absent keeps the stored twin (an
+--     import never removes one; simpan_barang does); a cell that is no valid code is BARIS_TIDAK_VALID. The twin may
+--     be an item of the same file, so the links are set last, after every item of the file is written, in row
+--     order, each by _cari_kembaran (the rule of simpan_barang) against the rows as they are then; its refusals are
+--     row errors of column O (PERAN_TIDAK_BOLEH, the same for a code of a store the caller does not own and for an
+--     unknown one; KEMBARAN_TIDAK_VALID with the reason in words) and refuse the whole call IMPOR_ADA_GALAT, after
+--     the other row errors are gone. Changing F or M of an item that is linked now (either end) is a row error
+--     KEMBARAN_TIDAK_VALID of that column: the link is removed first, in the app. A link set or changed counts the
+--     item in barang_diubah (once) and logs the item's before/after row.
 CREATE OR REPLACE FUNCTION _aksi_impor_barang(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
@@ -832,6 +938,7 @@ DECLARE
   v_barang_baru int := 0; v_barang_diubah int := 0; v_satuan_baru int := 0; v_harga_baru int := 0;
   v_isi numeric; v_dasar text; v_contoh text; v_lembar text; v_belum jsonb := '[]'::jsonb; v_pemilik uuid[];
   v_ketemu boolean; v_harap uuid; v_hid uuid; v_harga_log jsonb := '{}'::jsonb; v_mrk text; v_mrk_eja text;
+  v_kmb text; v_terkait boolean;
 BEGIN
   PERFORM _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
@@ -840,7 +947,7 @@ BEGIN
   v_sh := coalesce(m -> 'satuan_harga', '[]'::jsonb);
   v_toqoo := coalesce(m -> 'toqoo', '[]'::jsonb);
   -- a known cell holding an object or an array refuses the call; other keys, of any type, are ignored (4.3)
-  FOR v_lembar, v_p, v_ids IN VALUES ('barang', v_barang, '{a,b,c,d,e,f,g,h,i,j,k,l,m,n}'::text[]),
+  FOR v_lembar, v_p, v_ids IN VALUES ('barang', v_barang, '{a,b,c,d,e,f,g,h,i,j,k,l,m,n,o}'::text[]),
       ('satuan_harga', v_sh, '{a,b,c,d,e,f,g,h}'::text[]), ('toqoo', v_toqoo, '{kode_toqoo,nama_toqoo}'::text[]) LOOP
     IF jsonb_typeof(v_p) <> 'array' OR EXISTS (
          SELECT 1 FROM jsonb_array_elements(v_p) e
@@ -864,8 +971,8 @@ BEGIN
     v_baris := (r ->> 'baris')::int;
     v_a := _sel(r, 'a'); v_b := _sel(r, 'b'); v_c := _sel(r, 'c'); v_d := _sel(r, 'd'); v_e := _sel(r, 'e');
     v_f := _sel(r, 'f'); v_g := _sel(r, 'g'); v_h := _sel(r, 'h'); v_i := _sel(r, 'i'); v_j := _sel(r, 'j');
-    v_k := _sel(r, 'k'); v_l := _sel(r, 'l'); v_m := _sel(r, 'm'); v_mrk := _sel(r, 'n');
-    CONTINUE WHEN coalesce(v_a, v_b, v_c, v_d, v_e, v_f, v_g, v_h, v_i, v_j, v_k, v_l, v_m, v_mrk) IS NULL;   -- blank row
+    v_k := _sel(r, 'k'); v_l := _sel(r, 'l'); v_m := _sel(r, 'm'); v_mrk := _sel(r, 'n'); v_kmb := _sel(r, 'o');
+    CONTINUE WHEN coalesce(v_a, v_b, v_c, v_d, v_e, v_f, v_g, v_h, v_i, v_j, v_k, v_l, v_m, v_mrk, v_kmb) IS NULL;   -- blank row
     v_contoh := _contoh(v_a, v_b, v_l);
     IF v_contoh IS NOT NULL THEN
       v_galat := v_galat || jsonb_build_array(_galat_baris('Barang', v_baris,
@@ -941,6 +1048,20 @@ BEGIN
     IF v_m IS NOT NULL AND _ya_tidak(v_m) IS NULL THEN
       v_galat := v_galat || jsonb_build_array(_galat_baris('Barang', v_baris, 'M', 'BARIS_TIDAK_VALID', 'Ya atau Tidak'));
     END IF;
+    -- [rev 3.28] O: a code (checked against the items at the end); F and M stay while the item is linked
+    IF v_kmb IS NOT NULL AND NOT _kode_sah(v_kmb) THEN
+      v_galat := v_galat || jsonb_build_array(_galat_baris('Barang', v_baris, 'O', 'BARIS_TIDAK_VALID', 'Kode kembaran'));
+    END IF;
+    v_terkait := v_lama.id IS NOT NULL AND (v_lama.kembaran_id IS NOT NULL
+                                            OR EXISTS (SELECT 1 FROM barang x WHERE x.kembaran_id = v_lama.id));
+    IF v_terkait AND v_f IS NOT NULL AND lower(v_f) <> v_lama.satuan_dasar THEN
+      v_galat := v_galat || jsonb_build_array(_galat_baris('Barang', v_baris, 'F', 'KEMBARAN_TIDAK_VALID',
+        'barang berkembaran; lepas kembaran dulu'));
+    END IF;
+    IF v_terkait AND _ya_tidak(v_m) IS DISTINCT FROM v_lama.qty_pecahan_boleh AND _ya_tidak(v_m) IS NOT NULL THEN
+      v_galat := v_galat || jsonb_build_array(_galat_baris('Barang', v_baris, 'M', 'KEMBARAN_TIDAK_VALID',
+        'barang berkembaran; lepas kembaran dulu'));
+    END IF;
     v_ids := '{}';
     IF v_c IS NOT NULL THEN
       FOR v_x IN SELECT btrim(x, E' \t\r\n ') FROM regexp_split_to_table(v_c, ',') x LOOP
@@ -978,7 +1099,8 @@ BEGIN
       'baris', v_baris, 'kode', v_a, 'id', v_lama.id, 'toko_id', v_toko_b, 'nama', v_b, 'kategori', v_kat, 'merek', v_mrk_eja,
       'satuan_dasar', lower(v_f), 'dasar_akhir', coalesce(lower(v_f), v_lama.satuan_dasar),
       'tebal_mm', v_tebal, 'ukuran_lembar', v_h, 'volume_m3', v_vol, 'stok_minimum', v_stok,
-      'supplier', regexp_replace(v_k, ' {2,}', ' ', 'g'), 'pecahan', _ya_tidak(v_m), 'toqoo', to_jsonb(v_ids)));
+      'supplier', regexp_replace(v_k, ' {2,}', ' ', 'g'), 'pecahan', _ya_tidak(v_m), 'toqoo', to_jsonb(v_ids),
+      'kembaran', v_kmb));
   END LOOP;
 
   -- 2. sheet Satuan & Harga
@@ -1207,6 +1329,32 @@ BEGIN
         'pesan', 'Satuan "' || v_s.satuan || '" barang ' || (v_p ->> 'kode') || ' tidak ada di berkas; tidak diubah'));
     END LOOP;
   END LOOP;
+
+  -- [rev 3.28] the twins of column O, once every item of the file is written (a twin may be a new item of the file)
+  FOR v_kunci, v_p IN SELECT q.key, q.value FROM jsonb_each(v_brg) q WHERE q.value ->> 'kembaran' IS NOT NULL
+                       ORDER BY (q.value ->> 'baris')::int LOOP
+    SELECT * INTO v_lama FROM barang WHERE id = (v_p ->> 'id')::uuid FOR UPDATE;
+    v_q := _cari_kembaran(v_uid, v_lama, v_p ->> 'kembaran');
+    IF v_q ? 'kode' THEN
+      v_galat := v_galat || jsonb_build_array(_galat_baris('Barang', (v_p ->> 'baris')::int, 'O', v_q ->> 'kode',
+        CASE v_q ->> 'sebab' WHEN 'tidak_ditemukan' THEN 'kode tidak ditemukan'
+                             WHEN 'diri_sendiri' THEN 'barang itu sendiri'
+                             WHEN 'toko_sama' THEN 'kembaran harus barang toko lain'
+                             WHEN 'satuan' THEN 'satuan dasar atau Boleh dijual pecahan berbeda'
+                             WHEN 'berantai' THEN 'salah satu sudah berkembaran'
+                             WHEN 'sudah_dipakai' THEN 'sudah menjadi kembaran barang lain' END));
+      CONTINUE;
+    END IF;
+    CONTINUE WHEN v_lama.kembaran_id IS NOT DISTINCT FROM (v_q ->> 'id')::uuid;
+    UPDATE barang SET kembaran_id = (v_q ->> 'id')::uuid, diubah_pada = v_waktu, diubah_oleh = v_uid
+     WHERE id = v_lama.id RETURNING * INTO v_baru;
+    PERFORM _audit(ctx, v_baru.toko_id, 'barang', v_baru.id::text, to_jsonb(v_lama), to_jsonb(v_baru));
+    IF v_p ? 'baru' AND (v_p -> 'baru') IS NOT DISTINCT FROM (v_p -> 'lama') THEN v_barang_diubah := v_barang_diubah + 1; END IF;
+  END LOOP;
+  IF jsonb_array_length(v_galat) > 0 THEN
+    PERFORM _tolak('IMPOR_ADA_GALAT', jsonb_build_object('baris',
+      (SELECT jsonb_agg(g ORDER BY g ->> 'lembar', (g ->> 'baris')::int, g ->> 'kolom') FROM jsonb_array_elements(v_galat) g)));
+  END IF;
 
   -- 5. Toqoo names (rev 3.2): never a row error
   FOR r IN SELECT e FROM jsonb_array_elements(v_toqoo) e LOOP

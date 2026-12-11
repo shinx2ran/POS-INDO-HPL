@@ -35,7 +35,7 @@ END $$;
 -- Code -> Indonesian message (Appendix A; PESAN_KODE in packages/kontrak must be equal).
 -- NULL for an unknown code (callers coalesce to 'Terjadi kesalahan (<kode>)').
 -- Generated from the Appendix A table (rev 3.4: QTY_PECAHAN_TIDAK_VALID and the warning PECAHAN_KOSONG_TETAP
--- added, NAMA_TOQOO_GANDA removed): 187 codes, plus the 5 guard codes of its "Guard codes" table
+-- added, NAMA_TOQOO_GANDA removed; rev 3.28: KEMBARAN_TIDAK_VALID added): 190 codes, plus the 5 guard codes of its "Guard codes" table
 -- (Appendix A is pesan_kode() = PESAN_KODE; ATURAN:<tabel>:<aturan> has no message of its own).
 CREATE OR REPLACE FUNCTION pesan_kode(p_kode text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
@@ -148,6 +148,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('BARIS_CONTOH', 'Baris contoh (CONTOH), hapus seluruh baris'),
     ('KODE_TOQOO_GANDA', 'ID Toqoo dipakai lebih dari sekali'),
     ('TOKO_TIDAK_BOLEH_BERUBAH', 'Toko pemilik barang tidak boleh diubah'),
+    ('KEMBARAN_TIDAK_VALID', 'Barang kembaran tidak valid'),  -- [rev 3.28] decision 300
     ('PECAHAN_KOSONG_TETAP', 'Barang meter: kolom Boleh dijual pecahan kosong, tetap Tidak; isi Ya untuk mengubah'),
     ('IDENTITAS_TIDAK_VALID', 'Nomor identitas tidak valid'),
     ('UBAH_KHUSUS_PEMILIK', 'Perubahan ini khusus Pemilik'),

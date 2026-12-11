@@ -243,11 +243,11 @@ describe("[rev 3.17] tunai + transfer on one nota through the connector (decisio
 });
 
 describe("the catalogue and the customer list", () => {
-  it("KatalogKasir rows hold exactly the 22 fields ([rev 3.19] merek); the selling units of the seeded items are there", async () => {
+  it("KatalogKasir rows hold exactly the 23 fields ([rev 3.19] merek; [rev 3.28] kembaranId); the selling units of the seeded items are there", async () => {
     const r = await kueri<{ vKatalogs: J[] }>(kasir.dc, "KatalogKasir", { toko: CV, batas: 1000, lewati: 0 });
-    for (const x of r.vKatalogs) expect(Object.keys(x)).toHaveLength(22);
+    for (const x of r.vKatalogs) expect(Object.keys(x)).toHaveLength(23);
     const lembar = r.vKatalogs.find((x) => x.satuanJualId.replace(/-/g, "") === SJ.trip_lembar.replace(/-/g, ""))!;
-    expect(lembar).toMatchObject({ kode: "UJI-TRP9", satuan: "lembar", aktif: true, kodeToqoo: "TQ-UJI-001" });
+    expect(lembar).toMatchObject({ kode: "UJI-TRP9", satuan: "lembar", aktif: true, kodeToqoo: "TQ-UJI-001", kembaranId: null });
     expect(Number(lembar.hargaStandar)).toBe(120_000);
     expect(r.vKatalogs.some((x) => x.kode === "UJI-CAT")).toBe(false);
     const sejak = await kueri<{ vKatalogs: J[] }>(kasir.dc, "KatalogKasirSejak", { toko: CV, sejak: "2000-01-01T00:00:00Z", batas: 1000 });

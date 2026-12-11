@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AKAR } from "../../tools/lib/koneksi.mjs";
 import {
-  B1, B2, B3, BARIS, BN2, BP, BP2, BS, type Baris, C1, HEX, HO2, KB2, KP3, L1, L3, MS1, MS2, MS3, MU1, MU2, N1, N3, P2, PA1,
+  B1, B2, B3, B5, BARIS, BN2, BP, BP2, BS, type Baris, C1, HEX, HO2, KB2, KP3, L1, L3, MS1, MS2, MS3, MU1, MU2, N1, N3, P2, PA1,
   PANJANG, PBL1, PBL2, PBL4, PBL5, PBLR, PO2, POR, PPM, PPM2, PSU1, S1, S2, SJ3, SJ4, SJ5, SJ6, SK3, SO2, T2, U1, UMUM, W, W2,
   bangunDunia, dalamCoba, galat, id, perbarui, sisip,
 } from "./dunia.ts";
@@ -91,6 +91,14 @@ export const KASUS: Kasus[] = [
   k("B1", "kode_barang_djp", { kode_barang_djp: PANJANG(21) }),
   k("B1", "satuan_dasar_terkunci", { satuan_dasar: "pcs" }, true),
   k("B3", "satuan_dasar_isi", { satuan_dasar: "roll" }, true), // SJ5 'roll' has isi 25
+  // [rev 3.28] the twin (decision 300); the world pair is B5 (store 2) -> B4 (CV)
+  k("B1", "kembaran_diri", { kembaran_id: B1 }, true),
+  k("B1", "kembaran_toko", { kembaran_id: B3 }, true), // B3 is a CV item too
+  k("B3", "kembaran_satuan", { kembaran_id: B2 }, true), // meter (fractions on) -> lembar (whole)
+  k("B5", "kembaran_satuan", { satuan_dasar: "dus" }, true), // the twin B4 stays lembar
+  k("B4", "kembaran_satuan", { qty_pecahan_boleh: true }, true), // B5 names B4 and stays whole
+  k("B1", "kembaran_berantai", { kembaran_id: B5 }, true), // B5 has a twin of its own
+  k("B4", "kembaran_berantai", { kembaran_id: B2 }, true), // B4 is B5's twin
   // barang_toqoo
   k("BT1", "kode_toqoo", { kode_toqoo: "   " }),
   k("BT1", "kode_kunci", { kode_kunci: "TQ-001" }),
@@ -589,6 +597,9 @@ describe("valid changes are accepted (UPDATE rules)", () => {
     ["T1", { nama: "Toko Uji Baru", diubah_pada: W2 }],
     ["B3", { satuan_dasar: "lonjor" }], // no stock movement yet, and no 'lonjor' unit with isi <> 1
     ["B1", { qty_pecahan_boleh: true }], // rev 3.4 (2.3.7): simpan_barang / impor_barang may switch it
+    ["B2", { kembaran_id: B1 }], // rev 3.28: store 2 -> CV, both lembar, whole
+    ["B5", { kembaran_id: null }], // rev 3.28: the link removed
+    ["B5", { kembaran_id: null, satuan_dasar: "dus" }], // rev 3.28: removed in the same write, the unit may change
     ["B3", { qty_pecahan_boleh: false }], // past fractional rows (BN3, BH2) are not re-checked
     ["T1", { batas_diskon_bebas_persen: 0, ongkir_cepat: 0 }], // 0 = every discount needs approval; no one-tap button
     ["PN1", { nomor_terakhir: 2 }],

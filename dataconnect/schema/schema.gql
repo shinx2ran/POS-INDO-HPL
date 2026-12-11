@@ -136,6 +136,7 @@ type Barang @table(name: "barang") {
   dibuatOleh: String!
   diubahPada: Timestamp!
   diubahOleh: String!
+  kembaran: Barang @unique(indexName: "barang_kembaran_uidx")  # kembaran_id: the twin, the item of the OTHER store that sells the same goods once this item's stock is gone; NULL = none; one item is the twin of at most one item (template O) [rev 3.28]
 }
 
 # 2.3.8 barang_toqoo — mutable (template Barang column C) [Builder decision: the 28th table]
@@ -946,7 +947,8 @@ type KeputusanPpnMasukan @table(name: "keputusan_ppn_masukan") {
 # filter on tokoId. The SQL may call only the helpers the writer role may run (tanggal_wib, _saldo_tempo,
 # _iso, bagi_bulat; db/tests/acl.test.ts). tanggal_wib(now()) is "today" of the read (lint: view SQL may).
 
-# VKatalog: one row per selling unit, the exact SQL of 8.3 (22 fields read by KatalogKasir; [rev 3.19] merek added).
+# VKatalog: one row per selling unit, the exact SQL of 8.3 (23 fields read by KatalogKasir; [rev 3.19] merek added;
+# [rev 3.28] kembaran_id added: the twin's item id, decision 300; a link change sets barang.diubah_pada).
 type VKatalog @view(sql: """
   SELECT b.toko_id, b.id AS barang_id, sj.id AS satuan_jual_id, b.kode, b.nama, b.kategori, b.merek,
          b.satuan_dasar, b.tebal_mm::text AS tebal_mm, b.ukuran_lembar, sj.satuan, sj.isi::text AS isi, sj.urutan,
@@ -962,6 +964,7 @@ type VKatalog @view(sql: """
          b.qty_pecahan_boleh,
          (SELECT string_agg(bt.kode_toqoo, E'\n' ORDER BY bt.kode_kunci) FROM barang_toqoo bt WHERE bt.barang_id = b.id) AS kode_toqoo,
          (SELECT string_agg(bt.nama_toqoo, E'\n' ORDER BY bt.kode_kunci) FROM barang_toqoo bt WHERE bt.barang_id = b.id) AS nama_toqoo,
+         b.kembaran_id,
          GREATEST(b.diubah_pada, sj.diubah_pada,
            (SELECT max(h.dibuat_pada) FROM harga h WHERE h.satuan_jual_id = sj.id),
            (SELECT max(m.dibuat_pada) FROM mutasi_stok m WHERE m.barang_id = b.id),
@@ -972,7 +975,7 @@ type VKatalog @view(sql: """
   satuanDasar: String  tebalMm: String  ukuranLembar: String  satuan: String  isi: String  urutan: Int
   aktif: Boolean  hargaStandar: Int64  hargaTukang: Int64  hargaLangganan: Int64
   stokDasar: String  stokMinimum: String  qtyPecahanBoleh: Boolean
-  kodeToqoo: String  namaToqoo: String  diubahTerakhir: Timestamp
+  kodeToqoo: String  namaToqoo: String  kembaranId: UUID  diubahTerakhir: Timestamp
 }
 
 # VPelangganToko: every customer per store with the store's terms and tempo balance (8.3). Only the last 4

@@ -1,4 +1,4 @@
-// The 38 unique indexes of 2.3 (indexName of the @unique types in schema.gql, created by SQL Connect;
+// The 39 unique indexes of 2.3 ([rev 3.28] barang_kembaran_uidx) (indexName of the @unique types in schema.gql, created by SQL Connect;
 // periksa_aturan checks they exist; rev 3.4 dropped pelanggan_nama_toqoo_kunci_uidx with its column). For each, a row that passes every row rule but repeats the key of
 // a world row is refused 23505 naming that index. Runs inside pos.rutin, rolled back.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ const BARU = id(700);
 const K = (n: number) => id(710 + n);
 // [index, world row copied, changes (the copy always gets a new id when the table has one), rows inserted first]
 const KASUS: [string, string, Baris, Langkah[]?][] = [
+  ["barang_kembaran_uidx", "B5", { kode: "BRG-4-Q", kode_kunci: "brg-4-q" }], // [rev 3.28] one twin per item (decision 300)
   ["barang_kode_kunci_uidx", "B1", {}],
   ["baris_hitung_tautan_no_uidx", "BH1", {}],
   ["baris_nota_nota_no_uidx", "BN1", {}],
@@ -60,11 +61,11 @@ afterAll(async () => {
   await db?.tutup();
 });
 
-it("the database has exactly these 38 unique indexes (besides primary keys), each UNIQUE", async () => {
+it("the database has exactly these 39 unique indexes (besides primary keys), each UNIQUE", async () => {
   const r = await db.klien.query(`SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
     WHERE c.relnamespace = 'public'::regnamespace AND i.indisunique AND NOT i.indisprimary ORDER BY 1`);
   expect(r.rows.map((x) => x.relname)).toEqual(KASUS.map(([n]) => n).sort());
-  expect(new Set(KASUS.map(([n]) => n)).size).toBe(38);
+  expect(new Set(KASUS.map(([n]) => n)).size).toBe(39);
 });
 
 describe("a repeated key is refused 23505 by its index", () => {

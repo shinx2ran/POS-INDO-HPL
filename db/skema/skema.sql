@@ -42,6 +42,7 @@ CREATE TABLE public.antrian_cetak (
 
 CREATE TABLE public.barang (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    kembaran_id uuid,
     supplier_utama_id uuid,
     toko_id uuid NOT NULL,
     aktif boolean NOT NULL,
@@ -1011,6 +1012,10 @@ CREATE INDEX "antrian_cetak_sesiKasId_idx" ON public.antrian_cetak USING btree (
 
 CREATE INDEX "antrian_cetak_tokoId_idx" ON public.antrian_cetak USING btree (toko_id);
 
+CREATE INDEX "barang_kembaranId_idx" ON public.barang USING btree (kembaran_id);
+
+CREATE UNIQUE INDEX barang_kembaran_uidx ON public.barang USING btree (kembaran_id);
+
 CREATE UNIQUE INDEX barang_kode_kunci_uidx ON public.barang USING btree (kode_kunci);
 
 CREATE INDEX "barang_supplierUtamaId_idx" ON public.barang USING btree (supplier_utama_id);
@@ -1322,6 +1327,9 @@ ALTER TABLE ONLY public.antrian_cetak
 
 ALTER TABLE ONLY public.antrian_cetak
     ADD CONSTRAINT antrian_cetak_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.barang
+    ADD CONSTRAINT barang_kembaran_id_fkey FOREIGN KEY (kembaran_id) REFERENCES public.barang(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY public.barang
     ADD CONSTRAINT barang_supplier_utama_id_fkey FOREIGN KEY (supplier_utama_id) REFERENCES public.supplier(id) ON DELETE SET NULL;

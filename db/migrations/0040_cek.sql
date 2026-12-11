@@ -138,7 +138,12 @@ END $$;
 -- 2.3.7 barang (mutable). qty_pecahan_boleh (rev 3.4, decision 141) has no rule of its own here (a NOT NULL
 -- boolean); it is read by the quantity rule (2.1 rule 7) of the entered lines: _cek_baris_nota,
 -- _cek_baris_pembelian, _cek_baris_hitung. Switching it off does not touch past rows.
+-- [rev 3.28] kembaran_id (decision 300): the twin is (a) not the item itself, (b) an item of another store, (c) with
+-- the same satuan_dasar and qty_pecahan_boleh, and (d) no chain: the twin names no twin of its own and no item names
+-- this one. (c) holds from both sides while linked, so neither item of a pair may change either column. One twin
+-- per item is barang_kembaran_uidx. The routines refuse first (_cari_kembaran, KEMBARAN_TIDAK_VALID).
 CREATE OR REPLACE FUNCTION _cek_barang() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE v_k barang;
 BEGIN
   IF NEW.kode !~ '^\S{1,20}$' THEN RAISE EXCEPTION 'ATURAN:barang:kode' USING ERRCODE = 'PT422'; END IF;
   IF NEW.kode_kunci IS DISTINCT FROM lower(NEW.kode) THEN RAISE EXCEPTION 'ATURAN:barang:kode_kunci' USING ERRCODE = 'PT422'; END IF;
@@ -165,6 +170,28 @@ BEGIN
   IF TG_OP = 'UPDATE' AND NEW.satuan_dasar IS DISTINCT FROM OLD.satuan_dasar
      AND EXISTS (SELECT 1 FROM satuan_jual s WHERE s.barang_id = NEW.id AND s.satuan = NEW.satuan_dasar AND s.isi <> 1) THEN
     RAISE EXCEPTION 'ATURAN:barang:satuan_dasar_isi' USING ERRCODE = 'PT422';
+  END IF;
+  -- [rev 3.28] the twin, read as it is now (an unknown id is the foreign key's)
+  IF NEW.kembaran_id IS NOT NULL THEN
+    IF NEW.kembaran_id = NEW.id THEN RAISE EXCEPTION 'ATURAN:barang:kembaran_diri' USING ERRCODE = 'PT422'; END IF;
+    SELECT * INTO v_k FROM barang WHERE id = NEW.kembaran_id;
+    IF FOUND THEN
+      IF v_k.toko_id = NEW.toko_id THEN RAISE EXCEPTION 'ATURAN:barang:kembaran_toko' USING ERRCODE = 'PT422'; END IF;
+      IF (v_k.satuan_dasar, v_k.qty_pecahan_boleh) IS DISTINCT FROM (NEW.satuan_dasar, NEW.qty_pecahan_boleh) THEN
+        RAISE EXCEPTION 'ATURAN:barang:kembaran_satuan' USING ERRCODE = 'PT422';
+      END IF;
+      IF v_k.kembaran_id IS NOT NULL THEN RAISE EXCEPTION 'ATURAN:barang:kembaran_berantai' USING ERRCODE = 'PT422'; END IF;
+    END IF;
+  END IF;
+  -- [rev 3.28] the items that name this one as their twin (none can on an INSERT: the id is new)
+  IF TG_OP = 'UPDATE' THEN
+    IF NEW.kembaran_id IS NOT NULL AND EXISTS (SELECT 1 FROM barang x WHERE x.kembaran_id = NEW.id) THEN
+      RAISE EXCEPTION 'ATURAN:barang:kembaran_berantai' USING ERRCODE = 'PT422';
+    END IF;
+    IF EXISTS (SELECT 1 FROM barang x WHERE x.kembaran_id = NEW.id
+                 AND (x.satuan_dasar, x.qty_pecahan_boleh) IS DISTINCT FROM (NEW.satuan_dasar, NEW.qty_pecahan_boleh)) THEN
+      RAISE EXCEPTION 'ATURAN:barang:kembaran_satuan' USING ERRCODE = 'PT422';
+    END IF;
   END IF;
   RETURN NEW;
 END $$;
