@@ -3,7 +3,8 @@
 // sold while X still has sellable stock, checked once every nota of the request has taken its stock
 // (_cek_kembaran_jual). A cart that empties X and takes the rest from Y passes (decision C); a paper nota is
 // exempt; a Koreksi is refused only when it sells more of Y; X inactive or X's store not selling yet lets Y sell;
-// only a member of X's store learns X's id and stock; the refusal writes nothing, is logged, and a resend runs
+// [rev 3.33] (decision 305) a non-fraction X holds Y back only while its stock reaches its smallest active selling
+// unit, and every caller gets the same rincian (Y only); the refusal writes nothing, is logged, and a resend runs
 // again; two tills at once. Here X lives in store 2 (not PKP, the old stock) and Y in the CV (PKP), as in the
 // owner's set-up. Every name, code and figure is invented.
 import { randomUUID } from "node:crypto";
@@ -28,17 +29,18 @@ interface Barang { id: string; sj: string; kode: string }
 interface Pasangan { x: Barang; y: Barang }
 /** A pair: Y on the CV (`KJL-<nama>`), X on store 2 (`KJL-<nama>-P`) naming Y; prices from W0; opening stock loaded. */
 async function pasangan(nama: string, o: { pecahan?: boolean; hargaX?: number; hargaY?: number; stokX?: string; stokY?: string;
-  biayaX?: number; biayaY?: number } = {}): Promise<Pasangan> {
+  biayaX?: number; biayaY?: number; satuanX?: { satuan: string; isi: string; aktif?: boolean }[] } = {}): Promise<Pasangan> {
   const satuan = o.pecahan ? "meter" : "lembar";
-  const buat = async (toko: string, kode: string, harga: number, lain: J = {}): Promise<Barang> => {
+  const buat = async (toko: string, kode: string, harga: number, lain: J = {}, units: J[] = [{ satuan, isi: "1" }]): Promise<Barang> => {
     const j = await aksiOk(k, PEMILIK, toko, "simpan_barang", { versi: 1, barang: { id: null, kode, nama: `Barang Kembar Jual ${kode}`,
-      kategori: "Uji Kembar", satuan_dasar: satuan, qty_pecahan_boleh: o.pecahan ?? false, ...lain }, satuan: [{ satuan, isi: "1" }] }, { waktu: W0 });
-    const sj = (j.data.satuan as J[])[0]!.id as string;
-    await aksiOk(k, PEMILIK, toko, "ubah_harga", { versi: 1, harga: [{ satuan_jual_id: sj, tingkat: "standar", harga }] }, { waktu: W0 });
+      kategori: "Uji Kembar", satuan_dasar: satuan, qty_pecahan_boleh: o.pecahan ?? false, ...lain }, satuan: units }, { waktu: W0 });
+    const aktif = (j.data.satuan as J[]).filter((u) => u.aktif !== false);
+    const sj = (aktif[0] ?? (j.data.satuan as J[])[0]!).id as string;
+    if (aktif.length > 0) await aksiOk(k, PEMILIK, toko, "ubah_harga", { versi: 1, harga: [{ satuan_jual_id: sj, tingkat: "standar", harga }] }, { waktu: W0 });
     return { id: j.data.barang.id, sj, kode };
   };
   const y = await buat(CV, `KJL-${nama}`, o.hargaY ?? 133000);
-  const x = await buat(TOKO2, `KJL-${nama}-P`, o.hargaX ?? 130000, { kembaran_kode: `KJL-${nama}` });
+  const x = await buat(TOKO2, `KJL-${nama}-P`, o.hargaX ?? 130000, { kembaran_kode: `KJL-${nama}` }, o.satuanX);
   if (o.stokY !== "0") await muatOk(k, CV, muatanStok([{ kode: y.kode, qty: o.stokY ?? "50", biaya: o.biayaY ?? 100000 }]));
   if (o.stokX && o.stokX !== "0") await muatOk(k, TOKO2, muatanStok([{ kode: x.kode, qty: o.stokX, biaya: o.biayaX ?? 90000 }]));
   return { x, y };
@@ -94,18 +96,14 @@ describe("Y alone while X has stock", () => {
       jenis: "penolakan", kode: "KEMBARAN_MASIH_ADA", rincian: { baris: [{ barang_id: p.y.id, kode: "KJL-A" }] } });
   });
 
-  it("a member of X's store (a kasir of both stores, the owner) also gets X's id and stock left", async () => {
+  it("[rev 3.33] every caller gets the same rincian: a member of X's store (a kasir of both stores, the owner) learns neither X's id nor its stock", async () => {
     for (const uid of [KASIR_DUA, PEMILIK]) {
       const j = await jual(uid, CV, p.y, "1", jam(2));
       expect(j.kode, uid).toBe("KEMBARAN_MASIH_ADA");
-      expect(j.rincian, uid).toEqual({ baris: [{ barang_id: p.y.id, kode: "KJL-A", kembaran_id: p.x.id, sisa: "200.000" }] });
+      expect(j.rincian, uid).toEqual({ baris: [{ barang_id: p.y.id, kode: "KJL-A" }] });
+      // nor does the CV's error log
+      expect((await galatDari(j.ref_galat!)).rincian, uid).toEqual({ baris: [{ barang_id: p.y.id, kode: "KJL-A" }] });
     }
-  });
-
-  it("a membership of X's store that is switched off counts as none", async () => {
-    await aksiOk(k, PEMILIK, TOKO2, "ubah_keanggotaan", { versi: 1, pengguna_uid: KASIR, peran: "kasir", aktif: false }, { waktu: W0 });
-    const j = await jual(KASIR, CV, p.y, "1", jam(3));
-    expect(j.rincian).toEqual({ baris: [{ barang_id: p.y.id, kode: "KJL-A" }] });
   });
 
   it("a resend on the same key runs again (only an ok answer is final): refused while X lasts, saved once X is gone, then replayed", async () => {
@@ -147,7 +145,7 @@ describe("a cart that empties X and takes the rest from Y (decision C)", () => {
     const j = await aksi(k, KASIR_DUA, CV, "simpan_keranjang", keranjang(p, "150", "10"), jam(10));
     expect(j.kode, JSON.stringify(j)).toBe("KEMBARAN_MASIH_ADA");
     // the check runs after both parts took their stock: X shows 50 left
-    expect(j.rincian).toEqual({ baris: [{ barang_id: p.y.id, kode: "KJL-B", kembaran_id: p.x.id, sisa: "50.000" }], toko_id: CV });
+    expect(j.rincian).toEqual({ baris: [{ barang_id: p.y.id, kode: "KJL-B" }], toko_id: CV });
     expect(await jejakStok(k)).toEqual(sebelum);
     expect([await stok(p.x), await stok(p.y)]).toEqual(["200.000", "50.000"]);
     expect(await galatDari(j.ref_galat!)).toMatchObject({ toko_id: CV, aksi: "simpan_keranjang", kode: "KEMBARAN_MASIH_ADA" });
@@ -197,7 +195,7 @@ describe("what counts as stock left", () => {
     const p = await pasangan("D", { pecahan: true, stokX: "0.5", stokY: "10", hargaX: 20000, hargaY: 21000 });
     const j = await jual(KASIR_DUA, CV, p.y, "1.5", jam(21));
     expect(j.kode).toBe("KEMBARAN_MASIH_ADA");
-    expect(j.rincian).toEqual({ baris: [{ barang_id: p.y.id, kode: "KJL-D", kembaran_id: p.x.id, sisa: "0.500" }] });
+    expect(j.rincian).toEqual({ baris: [{ barang_id: p.y.id, kode: "KJL-D" }] });
     const c = await aksi(k, KASIR_DUA, CV, "simpan_keranjang", keranjang(p, "0.5", "1", 20000, 21000), jam(22));
     expect(c.ok, JSON.stringify(c)).toBe(true);
     expect(await stok(p.x)).toBe("0.000");
@@ -210,6 +208,33 @@ describe("what counts as stock left", () => {
     expect(x.ok, JSON.stringify(x)).toBe(true);
     expect(await stok(p.x)).toBe("-2.000");
     expect((await jual(KASIR, CV, p.y, "1", jam(25))).ok).toBe(true);
+  });
+});
+
+describe("[rev 3.33] (decision 305) a non-fraction X holds Y back only while its stock reaches its smallest active unit", () => {
+  const dus = { satuan: "dus", isi: "10" };
+  it("X sold only by the dus of 10, 7 left: Y sells", async () => {
+    const p = await pasangan("P1", { stokX: "7", stokY: "10", satuanX: [dus] });
+    expect((await jual(KASIR, CV, p.y, "1", jam(10, 7))).ok).toBe(true);
+  });
+  it("the same X with 10 left: Y is refused", async () => {
+    const p = await pasangan("P2", { stokX: "10", stokY: "10", satuanX: [dus] });
+    expect((await jual(KASIR, CV, p.y, "1", jam(11, 7))).kode).toBe("KEMBARAN_MASIH_ADA");
+  });
+  it("X sold by the piece (isi 1) and by the dus of 10, 7 left: Y is refused", async () => {
+    const p = await pasangan("P3", { stokX: "7", stokY: "10", satuanX: [{ satuan: "lembar", isi: "1" }, dus] });
+    expect((await jual(KASIR, CV, p.y, "1", jam(12, 7))).kode).toBe("KEMBARAN_MASIH_ADA");
+  });
+  it("X whose piece unit is switched off and whose dus of 10 is on, 7 left: Y sells", async () => {
+    const p = await pasangan("P4", { stokX: "7", stokY: "10", satuanX: [{ satuan: "lembar", isi: "1", aktif: false }, dus] });
+    expect((await k.query("SELECT isi::text, aktif FROM satuan_jual WHERE barang_id = $1 ORDER BY isi", [p.x.id])).rows)
+      .toEqual([{ isi: "1.000", aktif: false }, { isi: "10.000", aktif: true }]);
+    expect((await jual(KASIR, CV, p.y, "1", jam(13, 7))).ok).toBe(true);
+  });
+  it("X with no active selling unit, 7 left: Y sells", async () => {
+    const p = await pasangan("P5", { stokX: "7", stokY: "10", satuanX: [{ satuan: "lembar", isi: "1", aktif: false }] });
+    expect((await k.query("SELECT count(*)::int AS n FROM satuan_jual WHERE barang_id = $1 AND aktif", [p.x.id])).rows[0].n).toBe(0);
+    expect((await jual(KASIR, CV, p.y, "1", jam(14, 7))).ok).toBe(true);
   });
 });
 
@@ -337,7 +362,7 @@ describe("Batalkan of an X nota gives the old stock back, and Y waits again", ()
     expect(await stok(p.x)).toBe("4.000");
     const y = await jual(KASIR_DUA, CV, p.y, "1", jam(53, 6));
     expect(y.kode).toBe("KEMBARAN_MASIH_ADA");
-    expect(y.rincian.baris[0].sisa).toBe("4.000");
+    expect(y.rincian).toEqual({ baris: [{ barang_id: p.y.id, kode: "KJL-L" }] });
   });
 });
 

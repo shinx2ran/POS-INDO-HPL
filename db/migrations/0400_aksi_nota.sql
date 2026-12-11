@@ -120,15 +120,18 @@ END $$;
 -- every nota of the request has taken its stock, so a cart that takes all of X and the rest from Y passes,
 -- decision C). For each distinct Y on the nota's lines that some X names, with sisa = X's stock now (Σ
 -- mutasi_stok.qty, as VKatalog.stok_dasar), the request is refused with KEMBARAN_MASIH_ADA when all hold:
---   (1) sisa > 0, and sisa >= 1 when X does not sell fractions (qty_pecahan_boleh false; a pair shares it);
+--   (1) sisa > 0 when X sells fractions (qty_pecahan_boleh; a pair shares it); [rev 3.33] (decision 305) when it
+--       does not, sisa >= the smallest isi of X's active selling units, and never when X has no active unit:
+--       old stock smaller than X's smallest unit cannot be sold, so it does not hold the twin back;
 --   (2) X is sellable: X.aktif, X's store aktif, and X's store sells on the nota's date (tanggal >= mulai_jual,
 --       the test of step 4);
 --   (3) the nota is not a paper nota (asal 'kertas': the sale already happened and must be recordable);
 --   (4) for a Koreksi replacement (p_lama = the nota it replaces): the replacement sells more of Y, in base
 --       units summed over its lines, than p_lama did; a correction that keeps or lowers Y is never refused.
--- rincian {baris: [{barang_id (Y), kode (Y's code)}]} ascending barang_id; kembaran_id (X) and sisa (text, 3
--- decimals) are added to an entry only when the caller is an active member of X's store (_peran_di), so a
--- cashier of Y's store alone learns neither X's id nor its stock. Items without a twin are never looked at.
+-- rincian {baris: [{barang_id (Y), kode (Y's code)}]} ascending barang_id, the same for every caller: [rev 3.33]
+-- (decision 305) X's id and stock are not sent, because the refusal is filed in Y's store's error log
+-- (daftar_galat), which an owner of Y's store alone reads; the till refreshes its catalogue instead. Items
+-- without a twin are never looked at. ctx is kept for the callers' one signature.
 -- X's store is not locked here (simpan_nota and koreksi_nota hold only Y's store; simpan_keranjang holds both).
 -- A concurrent change of X's stock in X's own store is harmless: this reads X's stock once, as committed at
 -- that statement (READ COMMITTED), writes nothing in X's store and takes no lock there, so it cannot deadlock
@@ -143,14 +146,11 @@ DECLARE v_n nota; v_baris jsonb;
 BEGIN
   SELECT * INTO v_n FROM nota WHERE id = p_nota;
   IF v_n.asal = 'kertas' THEN RETURN; END IF;                                              -- (3)
-  SELECT coalesce(jsonb_agg(jsonb_build_object('barang_id', q.y_id, 'kode', q.y_kode)
-           || CASE WHEN _peran_di(ctx ->> 'uid', q.x_toko) IS NOT NULL
-                   THEN jsonb_build_object('kembaran_id', q.x_id, 'sisa', q.sisa::numeric(14,3)::text)
-                   ELSE '{}'::jsonb END
-         ORDER BY q.y_id), '[]'::jsonb)
+  SELECT coalesce(jsonb_agg(jsonb_build_object('barang_id', q.y_id, 'kode', q.y_kode) ORDER BY q.y_id), '[]'::jsonb)
     INTO v_baris
-    FROM (SELECT y.id AS y_id, y.kode AS y_kode, x.id AS x_id, x.toko_id AS x_toko, x.qty_pecahan_boleh AS x_pecahan,
-                 (SELECT coalesce(sum(ms.qty), 0) FROM mutasi_stok ms WHERE ms.barang_id = x.id) AS sisa
+    FROM (SELECT y.id AS y_id, y.kode AS y_kode, x.qty_pecahan_boleh AS x_pecahan,
+                 (SELECT coalesce(sum(ms.qty), 0) FROM mutasi_stok ms WHERE ms.barang_id = x.id) AS sisa,
+                 (SELECT min(sj.isi) FROM satuan_jual sj WHERE sj.barang_id = x.id AND sj.aktif) AS isi_terkecil
             FROM (SELECT bn.barang_id, sum(bn.qty_dasar) AS qty FROM baris_nota bn
                    WHERE bn.nota_id = p_nota AND bn.jenis_baris = 'barang' GROUP BY bn.barang_id) j
             JOIN barang y ON y.id = j.barang_id
@@ -160,7 +160,7 @@ BEGIN
              AND (p_lama IS NULL                                                           -- (4)
                   OR j.qty > (SELECT coalesce(sum(o.qty_dasar), 0) FROM baris_nota o
                                WHERE o.nota_id = p_lama AND o.jenis_baris = 'barang' AND o.barang_id = y.id))) q
-   WHERE q.sisa > 0 AND (q.x_pecahan OR q.sisa >= 1);                                      -- (1)
+   WHERE q.sisa > 0 AND (q.x_pecahan OR q.sisa >= q.isi_terkecil);                         -- (1); NULL: no unit
   IF jsonb_array_length(v_baris) > 0 THEN
     PERFORM _tolak('KEMBARAN_MASIH_ADA', jsonb_build_object('baris', v_baris));
   END IF;
