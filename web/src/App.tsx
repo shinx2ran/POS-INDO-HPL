@@ -70,6 +70,8 @@ export function App() {
           <Route path="/cetak" element={<Cetak />} />
           <Route path="/surat-jalan" element={<SuratJalan />} />
           <Route path="/riwayat" element={<Riwayat />} />
+          <Route path="/arsip-nota" element={<Riwayat arsip="nota" />} />
+          <Route path="/arsip-surat-jalan" element={<Riwayat arsip="surat_jalan" />} />
           <Route path="/kas" element={<KasHarian />} />
           <Route path="/tempo" element={<Tempo />} />
           <Route path="/sesi-kas" element={<SesiKas />} />

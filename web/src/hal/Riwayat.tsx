@@ -3,7 +3,7 @@
 import type { Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { notaUntukCetak } from "../data/cetak.ts";
+import { alamatKirimAwal, notaUntukCetak, suratJalanUntukCetak, type NotaLengkapKontrak } from "../data/cetak.ts";
 import type { BarisRiwayat, CatatanCoretax, NotaLengkap } from "../data/jenis.ts";
 import { dibayarNota } from "../data/keranjang.ts";
 import { kunciBaru } from "../data/kirim.ts";
@@ -12,6 +12,7 @@ import { bidangTanggal, miripNomorNota, saring } from "../data/saring.ts";
 import { rupiah, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { CatatCoretax } from "../komponen/CatatCoretax.tsx";
 import { Kertas } from "../komponen/Kertas.tsx";
+import { KertasSuratJalan } from "../komponen/KertasSuratJalan.tsx";
 import { PesanKasirPenuh, usePenolakanKasir } from "../komponen/Kerangka.tsx";
 import { useBaca, useKirim } from "../komponen/kirim.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
@@ -33,6 +34,43 @@ const bidangRiwayat = (r: BarisRiwayat) => [
 ];
 
 const awalBesar = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** Arsip nota / Arsip surat jalan: the same list, opened view-only (no print, correction, cancel or Coretax). */
+export type ModeArsip = "nota" | "surat_jalan";
+
+/** View-only detail of the archive: the nota paper or its surat jalan layout, a switch between them, and Tutup. Reads only; writes nothing. */
+function DetailArsip({ toko, baris, tutup, arsip }: { toko: string; baris: BarisRiwayat; tutup: () => void; arsip: ModeArsip }) {
+  const { adapter } = useApp();
+  const baca = useBaca();
+  const [nota, setNota] = useState<NotaLengkap | null>(null);
+  const [pesan, setPesan] = useState<string | null>(null);
+  // the surat jalan layout is offered for an active nota only (the same condition as the print button in Riwayat)
+  const bisaSuratJalan = baris.status === "aktif";
+  const [lembar, setLembar] = useState<"nota" | "surat_jalan">(arsip === "surat_jalan" && bisaSuratJalan ? "surat_jalan" : "nota");
+  useEffect(() => {
+    void baca(() => adapter.notaById(toko, baris.notaId)).then((h) => (!h.ok ? setPesan(h.pesan) : h.nilai ? setNota(h.nilai) : setPesan("Nota tidak ditemukan")));
+  }, [adapter, baca, toko, baris.notaId]);
+  const sj = nota && lembar === "surat_jalan" ? (() => { const n = nota as unknown as NotaLengkapKontrak; return suratJalanUntukCetak(n, { alamatKirim: alamatKirimAwal(n), catatan: "" }, 1); })() : null;
+  return (
+    <div role="dialog" aria-label="Detail nota" className="dialog-latar fixed inset-0 z-30 flex justify-end bg-black/30">
+      <div className="dialog-panel-sisi flex h-full w-full max-w-md flex-col gap-2 overflow-auto bg-white p-4">
+        <div className="flex flex-wrap gap-2">
+          <Tombol varian="kedua" onClick={tutup}>Tutup</Tombol>
+          {bisaSuratJalan ? (
+            <div role="group" aria-label="Tampilan" className="flex gap-1">
+              <Tombol varian={lembar === "nota" ? "pilih" : "kedua"} aria-pressed={lembar === "nota"} onClick={() => setLembar("nota")}>Nota</Tombol>
+              <Tombol varian={lembar === "surat_jalan" ? "pilih" : "kedua"} aria-pressed={lembar === "surat_jalan"} onClick={() => setLembar("surat_jalan")}>Surat jalan</Tombol>
+            </div>
+          ) : null}
+        </div>
+        {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
+        {nota && baris.status !== "aktif" ? <PesanInfo>Nota ini sudah {baris.status}.</PesanInfo> : null}
+        {nota && sj ? <div className="self-center border"><KertasSuratJalan c={sj} ukuran="thermal" tunggal /></div> : null}
+        {nota && !sj ? <div className="self-center border"><Kertas c={notaUntukCetak(nota)} /></div> : null}
+      </div>
+    </div>
+  );
+}
 
 function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: BarisRiwayat; tutup: () => void; muatUlang: () => void }) {
   const notaId = baris.notaId;
@@ -177,7 +215,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   );
 }
 
-export function Riwayat() {
+export function Riwayat({ arsip }: { arsip?: ModeArsip } = {}) {
   const { adapter, tokoAktif } = useApp();
   const baca = useBaca();
   const hari = tanggalWib(new Date());
@@ -285,7 +323,8 @@ export function Riwayat() {
   const bukaBaris = daftar?.find((r) => r.notaId === buka) ?? (luar && luar.notaId === buka ? luar : null);
   return (
     <div className="max-w-5xl">
-      <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Riwayat</Judul>
+      <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>{arsip === "nota" ? "Arsip nota" : arsip === "surat_jalan" ? "Arsip surat jalan" : "Riwayat"}</Judul>
+      {arsip ? <p className="mb-2 text-sm text-slate-600">Hanya untuk mencari dan melihat. Cetak ulang, koreksi dan pembatalan ada di menu Riwayat.</p> : null}
       <SaringDaftar nilai={cari} ubah={ubahCari} placeholder="Cari nomor, pembeli, kasir, jumlah, status"
         tanggal={{ dari, sampai, ubahDari: setDari, ubahSampai: setSampai }}
         saringan={saringan} sesudahHapus={() => { setStatus(""); setBayar(""); setKasirPilih(""); setTempo(""); }}
@@ -319,7 +358,8 @@ export function Riwayat() {
           {infoCari ? <PesanInfo warna="kuning">{infoCari}</PesanInfo> : null}
         </div>
       ) : null}
-      {bukaBaris ? <DetailNota key={bukaBaris.notaId} toko={toko} baris={bukaBaris} tutup={() => setBuka(null)} muatUlang={() => { void muat(); if (!daftar?.some((r) => r.notaId === bukaBaris.notaId)) void muatUlangLuar(bukaBaris); }} /> : null}
+      {bukaBaris && arsip ? <DetailArsip key={bukaBaris.notaId} toko={toko} baris={bukaBaris} arsip={arsip} tutup={() => setBuka(null)} /> : null}
+      {bukaBaris && !arsip ? <DetailNota key={bukaBaris.notaId} toko={toko} baris={bukaBaris} tutup={() => setBuka(null)} muatUlang={() => { void muat(); if (!daftar?.some((r) => r.notaId === bukaBaris.notaId)) void muatUlangLuar(bukaBaris); }} /> : null}
     </div>
   );
 }

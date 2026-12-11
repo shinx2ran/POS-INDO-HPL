@@ -14,7 +14,7 @@ import { KunciLayar } from "./KunciLayar.tsx";
 import { useGerak } from "./useGerak.ts";
 import { BannerKoneksi, PesanInfo, Tombol } from "./umum.tsx";
 import {
-  type Ikon, IkonCetak, IkonDaftarWaktu, IkonDitahan, IkonGalat, IkonGedung, IkonGembok, IkonGigi, IkonKas, IkonKasir, IkonKeluar, IkonKeranjang, IkonKeuangan,
+  type Ikon, IkonCetak, IkonArsipNota, IkonArsipSuratJalan, IkonDaftarWaktu, IkonDitahan, IkonGalat, IkonGedung, IkonGembok, IkonGigi, IkonKas, IkonKasir, IkonKeluar, IkonKeranjang, IkonKeuangan,
   IkonHitungStok, IkonKotak, IkonLabel, IkonLaporan, IkonNota, IkonOpname, IkonPanah, IkonPelanggan, IkonPenjualan, IkonPenyesuaian, IkonPersetujuan, IkonRiwayat, IkonTempo, IkonTruk, IkonUtang,
 } from "./ikon.tsx";
 
@@ -70,6 +70,8 @@ const MENU: Entri[] = [
   { ke: "/persetujuan", teks: "Persetujuan", Ikon: IkonPersetujuan },
   { id: "penjualan", teks: "PENJUALAN", Ikon: IkonPenjualan, butir: [
     { ke: "/riwayat", teks: "Riwayat", Ikon: IkonRiwayat },
+    { ke: "/arsip-nota", teks: "Arsip nota", Ikon: IkonArsipNota },
+    { ke: "/arsip-surat-jalan", teks: "Arsip surat jalan", Ikon: IkonArsipSuratJalan },
     { ke: "/ditahan", teks: "Ditahan", Ikon: IkonDitahan },
     { ke: "/daftar-cetak", teks: "Daftar cetak", Ikon: IkonCetak },
     { ke: "/pelanggan", teks: "Pelanggan", Ikon: IkonPelanggan, peran: ["kasir", "kasir_senior", "pemilik"] },

@@ -27,6 +27,14 @@ export const IkonPenjualan: Ikon = () => (
 export const IkonRiwayat: Ikon = () => (
   <Svg><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4.5v4h4M12 7.5V12l3 2" /></Svg>
 );
+/** Arsip nota: a document in a box. */
+export const IkonArsipNota: Ikon = () => (
+  <Svg><path d="M4 4.5h16v4H4zM5.5 8.5V19a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V8.5" /><path d="M9.5 12.5h5" /></Svg>
+);
+/** Arsip surat jalan: a document with a truck. */
+export const IkonArsipSuratJalan: Ikon = () => (
+  <Svg><path d="M13 3.5H6.5A1.5 1.5 0 0 0 5 5v6M13 3.5L17 7.5V9" /><path d="M13 3.5v4h4" /><path d="M3 12.5h9v6.5H3zM12 14.5h3l2.5 2.5V19H12" /><circle cx="6" cy="19.5" r="1.3" /><circle cx="15" cy="19.5" r="1.3" /></Svg>
+);
 /** Ditahan: a pause in a circle. */
 export const IkonDitahan: Ikon = () => (
   <Svg><circle cx="12" cy="12" r="8.5" /><path d="M10 9v6M14 9v6" /></Svg>
