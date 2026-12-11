@@ -30,7 +30,7 @@ describe("the connector's operations", () => {
       "baca.gql:LaporanPengeluaran", "baca.gql:LaporanPengeluaranNilai", "baca.gql:LaporanPenjualan", "baca.gql:LaporanStok", "baca.gql:LaporanStokNilai", "baca.gql:LembarHitung", "baca.gql:LogAudit", "baca.gql:MutasiSesiKas", "baca.gql:NamaAnggota", "baca.gql:NotaById", "baca.gql:NotaByKunci", "baca.gql:NotaByNomor",
       "baca.gql:NotaDitahan", "baca.gql:PelangganById", "baca.gql:PembelianById", "baca.gql:PembelianByNomor", "baca.gql:PengaturanPajakToko", "baca.gql:PengaturanToko", "baca.gql:PenjualanHarian", "baca.gql:PenjualanMargin", "baca.gql:PenyetujuToko",
       "baca.gql:PerluKeputusanPpn",
-      "baca.gql:PersetujuanMenunggu", "baca.gql:PersetujuanMenungguPemilik", "baca.gql:PiutangUmur", "baca.gql:PpnMasukan", "baca.gql:Riwayat", "baca.gql:RiwayatHariIni", "baca.gql:RiwayatStokOpname",
+      "baca.gql:PersetujuanMenunggu", "baca.gql:PersetujuanMenungguPemilik", "baca.gql:PiutangUmur", "baca.gql:PpnMasukan", "baca.gql:Riwayat", "baca.gql:RiwayatHariIni", "baca.gql:RiwayatNota", "baca.gql:RiwayatStokOpname",
       "baca.gql:SaldoSupplier", "baca.gql:SesiKasAktif", "baca.gql:SesiKasTutup", "baca.gql:SiapaSaya", "baca.gql:StokAkhirBulan", "baca.gql:StokAkhirBulanNilai",
       "baca.gql:TagihanPelanggan", "baca.gql:TagihanSupplier",
       "baca.gql:TagihanSupplierSemua", "baca.gql:TautanOpname", "baca.gql:TinjauOpname", "baca.gql:TugasCoretax",
@@ -48,7 +48,7 @@ const KATALOG_23 = ["barangId", "satuanJualId", "kode", "nama", "kategori", "mer
 const BIAYA_TERLARANG = ["biayaSatuan", "biayaTambahan", "biayaSementara", "biayaSebenarnya", "biayaTerakhir", "nilai", "nilaiStok",
   "nilaiHpp", "nilaiDibagi", "pembulatanNilai", "dasarBiaya", "ongkirSatuan", "bagian", "qtyTerbuka"];
 const KELAS: Record<string, string[]> = {
-  operasional: ["KatalogKasir", "KatalogKasirSejak", "DaftarPelanggan", "NotaByKunci", "NotaById", "NotaByNomor", "RiwayatHariIni",
+  operasional: ["KatalogKasir", "KatalogKasirSejak", "DaftarPelanggan", "NotaByKunci", "NotaById", "NotaByNomor", "RiwayatHariIni", "RiwayatNota",
     "TagihanPelanggan", "AntrianCetak", "SesiKasAktif", "DaftarHarga", "PersetujuanMenunggu", "NotaDitahan", "PenyetujuToko", "PelangganById",
     "LembarHitung", "HitungPc"],
   laporan: ["Riwayat", "LaporanStok", "StokAkhirBulan", "LaporanPenjualan", "PenjualanHarian", "PiutangUmur", "LaporanPengeluaran",
