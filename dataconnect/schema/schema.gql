@@ -1097,8 +1097,17 @@ type VPersetujuanMenunggu @view(sql: """
 # global rows of pengguna and rahasia_pengguna carry the envelope store there), NULL only when the row names
 # no store anywhere (pelanggan, the customer master both stores share). The text is cast only when it is
 # uuid-shaped, so odd JSON (a non-uuid text, a JSON string, array or null) gives NULL and never raises.
+# [rev 3.29, decision 301] a customer row (shown to the owners of both stores) carries its identity number as the last 4 digits only,
+# as VPelangganToko does: the full number is in log_audit itself, which no device reads
 type VLogAudit @view(sql: """
-  SELECT a.id, a.toko_id, a.uid, a.aksi, a.tabel, a.rekaman_id, a.sebelum, a.sesudah, a.jalur, a.kunci,
+  SELECT a.id, a.toko_id, a.uid, a.aksi, a.tabel, a.rekaman_id,
+         CASE WHEN a.tabel = 'pelanggan' AND jsonb_typeof(a.sebelum -> 'nomor_identitas') = 'string'
+              THEN jsonb_set(a.sebelum, '{nomor_identitas}', to_jsonb('…' || right(a.sebelum ->> 'nomor_identitas', 4)))
+              ELSE a.sebelum END AS sebelum,
+         CASE WHEN a.tabel = 'pelanggan' AND jsonb_typeof(a.sesudah -> 'nomor_identitas') = 'string'
+              THEN jsonb_set(a.sesudah, '{nomor_identitas}', to_jsonb('…' || right(a.sesudah ->> 'nomor_identitas', 4)))
+              ELSE a.sesudah END AS sesudah,
+         a.jalur, a.kunci,
          a.permintaan_aksi_id, a.waktu,
          coalesce(a.toko_id,
            CASE WHEN a.sesudah ->> 'toko_id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'

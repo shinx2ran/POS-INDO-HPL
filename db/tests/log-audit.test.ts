@@ -476,11 +476,15 @@ describe("(e) VLogAudit: the store whose owner sees each row", () => {
     await k.query("ROLLBACK");
   });
 
-  it("holds every log_audit row with every column as stored, plus toko_lihat", async () => {
+  it("holds every log_audit row with every column as stored (a customer's identity number as its last 4 digits, rev 3.29), plus toko_lihat", async () => {
     const tabel = (await k.query("SELECT * FROM log_audit ORDER BY waktu, id")).rows;
     const v = await lihat();
     expect(v.length).toBe(tabel.length);
-    expect(v.map(({ toko_lihat: _t, ...x }) => x)).toEqual(tabel);
+    const tutup = (j: unknown, t: string): unknown => {
+      const o = j as { nomor_identitas?: unknown } | null;
+      return t === "pelanggan" && o && typeof o.nomor_identitas === "string" ? { ...o, nomor_identitas: "…" + o.nomor_identitas.slice(-4) } : j;
+    };
+    expect(v.map(({ toko_lihat: _t, ...x }) => x)).toEqual(tabel.map((x) => ({ ...x, sebelum: tutup(x.sebelum, x.tabel), sesudah: tutup(x.sesudah, x.tabel) })));
     expect(Object.keys(v[0]!).sort()).toEqual([...Object.keys(tabel[0]), "toko_lihat"].sort());
   });
 
@@ -518,6 +522,20 @@ describe("(e) VLogAudit: the store whose owner sees each row", () => {
     for (const [toko, baris] of [[CV, await lihat(UNTUK, [CV])], [TOKO2, await lihat(UNTUK, [TOKO2])]] as const) {
       expect(new Set(baris.map((x) => x.toko_lihat))).toEqual(new Set([toko, null]));
     }
+  });
+
+  it("[rev 3.29] a customer row shows the identity number as its last 4 digits only, before and after; the table keeps the full number", async () => {
+    const p = await lihat("v.tabel = 'pelanggan' AND v.sesudah ->> 'nama' = 'PT Log Uji Faktur'");
+    expect(p.length).toBeGreaterThanOrEqual(1);
+    for (const x of p) {
+      expect((x.sesudah as { nomor_identitas: string }).nomor_identitas).toBe("…2345");
+      expect(JSON.stringify(x)).not.toContain("0123456789012345");
+    }
+    const asli = await k.query("SELECT count(*)::int AS n FROM log_audit WHERE tabel = 'pelanggan' AND sesudah ->> 'nomor_identitas' = '0123456789012345'");
+    expect(asli.rows[0].n).toBeGreaterThanOrEqual(1);
+    // a row without the number (NULL) is left as it is
+    const kosong = await lihat("v.tabel = 'pelanggan' AND v.sesudah -> 'nomor_identitas' = 'null'::jsonb");
+    for (const x of kosong) expect((x.sesudah as { nomor_identitas: null }).nomor_identitas).toBeNull();
   });
 
   it("a customer row names no store: toko_lihat NULL, shown to both; the only action rows without a store are customers'", async () => {

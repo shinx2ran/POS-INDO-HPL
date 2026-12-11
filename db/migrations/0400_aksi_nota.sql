@@ -351,12 +351,14 @@ BEGIN
         PERFORM _tolak('TEMPO_LEWAT_LIMIT', jsonb_build_object('limit', v_limit, 'saldo', v_saldo, 'jumlah', v_tempo_jumlah));
       END IF;
     END IF;
-    -- other stores: a warning only (9B); nothing of the other store is read beyond its balance
+    -- other stores: a warning only (9B); nothing of the other store is read beyond its balance. [rev 3.29, decision 301] The
+    -- store and the amount are told only to a caller who is an active member of that store; anyone else gets the bare warning.
     FOR v_r IN SELECT t.id, (SELECT x.saldo_lewat FROM _saldo_tempo(t.id, v_plg.id, v_hari_ini) x) AS lewat
                  FROM toko t WHERE t.id <> p_toko ORDER BY t.id LOOP
       IF v_r.lewat > 0 THEN
         v_peringatan := v_peringatan || jsonb_build_array(jsonb_build_object('kode', 'TEMPO_JATUH_TEMPO_TOKO_LAIN',
-          'pesan', pesan_kode('TEMPO_JATUH_TEMPO_TOKO_LAIN'), 'rincian', jsonb_build_object('toko_id', v_r.id, 'saldo_lewat', v_r.lewat)));
+          'pesan', pesan_kode('TEMPO_JATUH_TEMPO_TOKO_LAIN'), 'rincian', CASE WHEN _peran_di(ctx ->> 'uid', v_r.id) IS NOT NULL
+                            THEN jsonb_build_object('toko_id', v_r.id, 'saldo_lewat', v_r.lewat) ELSE '{}'::jsonb END));
       END IF;
     END LOOP;
     v_jatuh_tempo := v_tanggal + v_hari;

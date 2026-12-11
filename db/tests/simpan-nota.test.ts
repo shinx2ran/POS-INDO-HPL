@@ -375,7 +375,14 @@ describe("simpan_nota: payments (step 13)", () => {
     await isiPiutangAwal(k, TOKO2, plg, 400000, "2026-12-01", "AWAL-T2-1");
     const j = await simpanNota(k, KASIR, CV, { pelanggan_id: plg, baris: [trip("1")], bayar: "tempo" }, o1);
     expect(j.ok, JSON.stringify(j)).toBe(true);
-    expect(j.peringatan).toContainEqual({ kode: "TEMPO_JATUH_TEMPO_TOKO_LAIN", pesan: expect.any(String), rincian: { toko_id: TOKO2, saldo_lewat: 400000 } });
+    // [rev 3.29, decision 301] a cashier of the CV only is warned, without the other store's id or the amount
+    expect(j.peringatan).toContainEqual({ kode: "TEMPO_JATUH_TEMPO_TOKO_LAIN", pesan: expect.any(String), rincian: {} });
+    expect(JSON.stringify(j)).not.toContain("400000");
+    expect(JSON.stringify(j)).not.toContain(TOKO2);
+    // a member of both stores is told which store and how much
+    const jp = await simpanNota(k, PEMILIK, CV, { pelanggan_id: plg, baris: [trip("1")], bayar: "tempo" }, o1);
+    expect(jp.ok, JSON.stringify(jp)).toBe(true);
+    expect(jp.peringatan).toContainEqual({ kode: "TEMPO_JATUH_TEMPO_TOKO_LAIN", pesan: expect.any(String), rincian: { toko_id: TOKO2, saldo_lewat: 400000 } });
     await isiPiutangAwal(k, CV, plg, 250000, "2026-12-15", "AWAL-CV-1");
     expect(await simpanNota(k, KASIR, CV, { pelanggan_id: plg, baris: [trip("1")], bayar: "tempo" }, o1))
       .toMatchObject({ ok: false, kode: "TEMPO_JATUH_TEMPO", rincian: { saldo_lewat: 250000 } });

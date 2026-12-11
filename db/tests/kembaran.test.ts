@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { DbUji } from "./hitung-bantu.ts";
+import { type DbUji, PERAN_PENULIS_UJI } from "./hitung-bantu.ts";
 import { CV, KASIR, PEMILIK, TOKO2, aksi, aksiOk, hitungBaris, isiUji, kunciBaru } from "./isi-uji.ts";
 import { bacaView } from "./saldo-bantu.ts";
 
@@ -287,5 +287,95 @@ describe("impor_barang column O (Kembaran)", () => {
     expect(galat(j)).toEqual(["2:F:KEMBARAN_TIDAK_VALID", "3:M:KEMBARAN_TIDAK_VALID"]);
     // the same values as stored are no change
     expect((await impor(PEMILIK, [B(2, "KMB-I1", "CV", { f: "Lembar", m: "Tidak" })])).ok).toBe(true);
+  });
+
+  // Regressions from the K1 review: one file must not build what two separate calls could not.
+  const pesanDari = (j: { rincian: { baris?: { baris: number; kolom: string; pesan: string }[] } }) =>
+    (j.rincian?.baris ?? []).map((g) => `${g.baris}:${g.kolom}:${g.pesan}`);
+  const tanpaJejak = async (kode: string[]) => (await k.query(
+    "SELECT kode, kembaran_id, satuan_dasar FROM barang WHERE kode = ANY($1) ORDER BY kode", [kode])).rows;
+  it("two existing items of one file that name each other: the second row is refused (berantai), nothing is saved", async () => {
+    for (const [toko, kode] of [[CV, "KMB-X1"], [TOKO2, "KMB-X1-P"]] as const) {
+      ID[kode] = (await aksiOk(k, PEMILIK, toko, "simpan_barang", baru(kode))).data.barang.id;
+    }
+    const n = await hitungBaris(k, "log_audit");
+    const j = await impor(PEMILIK, [B(2, "KMB-X1", "CV", { o: "KMB-X1-P" }), B(3, "KMB-X1-P", "Toko kedua", { o: "KMB-X1" })]);
+    expect(j.kode).toBe("IMPOR_ADA_GALAT");
+    expect(pesanDari(j)).toEqual(["3:O:Barang kembaran tidak valid (salah satu sudah berkembaran)"]);
+    expect(await hitungBaris(k, "log_audit")).toBe(n);
+    expect((await tanpaJejak(["KMB-X1", "KMB-X1-P"])).map((r) => r.kembaran_id)).toEqual([null, null]);
+  });
+  it("two new items of one file that name each other: refused, neither item is saved", async () => {
+    const j = await impor(PEMILIK, [B(2, "KMB-N1", "CV", { o: "KMB-N1-P" }), B(3, "KMB-N1-P", "Toko kedua", { o: "KMB-N1" })],
+      [S(2, "KMB-N1"), S(3, "KMB-N1-P")]);
+    expect(j.kode).toBe("IMPOR_ADA_GALAT");
+    expect(pesanDari(j)).toEqual(["3:O:Barang kembaran tidak valid (salah satu sudah berkembaran)"]);
+    expect(await tanpaJejak(["KMB-N1", "KMB-N1-P"])).toEqual([]);
+  });
+  it("two rows of one file naming the same twin: the later row is refused (sudah dipakai), nothing is saved", async () => {
+    ID["KMB-S"] = (await aksiOk(k, PEMILIK, CV, "simpan_barang", baru("KMB-S"))).data.barang.id;
+    const n = await hitungBaris(k, "log_audit");
+    const j = await impor(PEMILIK, [B(2, "KMB-S1-P", "Toko kedua", { o: "KMB-S" }), B(3, "KMB-S2-P", "Toko kedua", { o: "kmb-s" })],
+      [S(2, "KMB-S1-P"), S(3, "KMB-S2-P")]);
+    expect(j.kode).toBe("IMPOR_ADA_GALAT");
+    expect(pesanDari(j)).toEqual(["3:O:Barang kembaran tidak valid (sudah menjadi kembaran barang lain)"]);
+    expect(await hitungBaris(k, "log_audit")).toBe(n);
+    expect(await tanpaJejak(["KMB-S1-P", "KMB-S2-P"])).toEqual([]);
+    expect((await k.query("SELECT count(*)::int AS n FROM barang WHERE kembaran_id = $1", [ID["KMB-S"]])).rows[0].n).toBe(0);
+  });
+  it("one file that links X to Y and changes Y's base unit: refused for the unit, nothing is saved", async () => {
+    for (const [toko, kode] of [[CV, "KMB-Y"], [TOKO2, "KMB-Y-P"]] as const) {
+      ID[kode] = (await aksiOk(k, PEMILIK, toko, "simpan_barang", baru(kode))).data.barang.id;
+    }
+    const n = await hitungBaris(k, "log_audit");
+    const j = await impor(PEMILIK, [B(2, "KMB-Y-P", "Toko kedua", { o: "KMB-Y" }), B(3, "KMB-Y", "CV", { f: "pcs" })]);
+    expect(j.kode).toBe("IMPOR_ADA_GALAT");
+    expect(pesanDari(j)).toEqual(["2:O:Barang kembaran tidak valid (satuan dasar atau Boleh dijual pecahan berbeda)"]);
+    expect(await hitungBaris(k, "log_audit")).toBe(n);
+    expect(await tanpaJejak(["KMB-Y", "KMB-Y-P"])).toEqual([
+      { kode: "KMB-Y", kembaran_id: null, satuan_dasar: "lembar" }, { kode: "KMB-Y-P", kembaran_id: null, satuan_dasar: "lembar" }]);
+  });
+});
+
+// Regression from the K1 review: two link calls in flight at once, each from its own store, that together would
+// form a chain (A1 -> B1 sent to the CV, B1 -> A2 sent to Toko kedua). A call that sends a code locks every store
+// its caller owns, in ascending order, so the two run one after the other: no deadlock, the second sees the first.
+describe("two link calls at once", () => {
+  it("one succeeds, the other is KEMBARAN_TIDAK_VALID 'berantai'; exactly one link exists", async () => {
+    for (const [toko, kode] of [[CV, "KMB-R-A1"], [CV, "KMB-R-A2"], [TOKO2, "KMB-R-B1"]] as const) {
+      ID[kode] = (await aksiOk(k, PEMILIK, toko, "simpan_barang", baru(kode))).data.barang.id;
+    }
+    const a = await db.bukaSebagai(PERAN_PENULIS_UJI);
+    const b = await db.bukaSebagai(PERAN_PENULIS_UJI);
+    const su = await db.bukaSebagai("postgres");
+    // hold both store locks, so both calls are surely in flight before either can run
+    await k.query("BEGIN");
+    for (const t of [CV, TOKO2]) await k.query("SELECT pg_advisory_xact_lock(7102, hashtext($1))", [t]);
+    let jawaban: Awaited<ReturnType<typeof aksi>>[];
+    try {
+      const p = Promise.all([
+        aksi(a, PEMILIK, CV, "simpan_barang", ubah("KMB-R-A1", { kembaran_kode: "KMB-R-B1" })),
+        aksi(b, PEMILIK, TOKO2, "simpan_barang", ubah("KMB-R-B1", { kembaran_kode: "KMB-R-A2" })),
+      ]);
+      for (let i = 0; ; i++) {
+        const r = await su.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+        if (r.rows[0].n >= 2) break;
+        if (i > 500) throw new Error("the two calls never both waited on a lock");
+        await new Promise((s) => setTimeout(s, 10));
+      }
+      await k.query("COMMIT");
+      jawaban = await p;
+    } catch (e) {
+      await k.query("ROLLBACK").catch(() => {});
+      throw e;
+    }
+    expect(jawaban.filter((j) => j.ok)).toHaveLength(1);
+    const tolak = jawaban.filter((j) => !j.ok);
+    expect(tolak.map((j) => ({ kode: j.kode, rincian: j.rincian }))).toEqual(
+      [{ kode: "KEMBARAN_TIDAK_VALID", rincian: { kolom: "barang.kembaran_kode", sebab: "berantai" } }]);
+    const r = await k.query("SELECT kode FROM barang WHERE id = ANY($1::uuid[]) AND kembaran_id IS NOT NULL",
+      [[ID["KMB-R-A1"], ID["KMB-R-A2"], ID["KMB-R-B1"]]]);
+    expect(r.rows).toHaveLength(1);
+    expect(r.rows[0].kode).toBe(jawaban[0]!.ok ? "KMB-R-A1" : "KMB-R-B1");
   });
 });
