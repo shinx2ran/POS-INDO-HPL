@@ -689,7 +689,14 @@ export class AdapterPalsu implements Adapter {
     this.anggota(toko);
     const s = this.sesiTerbuka(toko);
     if (!s) return { sesi: null, mutasi: [] };
-    return { sesi: this.vSesi(s), mutasi: this.mutasi.filter((x) => x.sesiId === s.id).map(({ jenis, jumlah, catatan, waktu, dibuatOleh }) => ({ jenis, jumlah, catatan, waktu, dibuatOleh })) };
+    return { sesi: this.vSesi(s), mutasi: this.mutasi.filter((x) => x.sesiId === s.id).map(({ jenis, jumlah, catatan, waktu, dibuatOleh }) => {
+      const nota = this.notaMutasi(toko, jenis, catatan);
+      return { jenis, jumlah, catatan: nota ? null : catatan, waktu, dibuatOleh, notaId: nota?.id ?? null, notaNomor: nota?.nomor ?? null };
+    }) };
+  }
+  /** The fake keeps a nota's number in the note of a sale, refund or tempo-payment row; the database keeps the nota itself (and no note). */
+  private notaMutasi(toko: string, jenis: string, catatan: string | null): NotaPalsu | undefined {
+    return jenis === "penjualan" || jenis === "pengembalian" || jenis === "pelunasan_tempo" ? this.nota.find((n) => n.toko_id === toko && n.nomor === catatan) : undefined;
   }
   /** [rev 3.25] SesiKasTutup (pemilik): the closed sessions of the store with tanggal in dari..sampai, newest closing first. */
   async sesiKasTutup(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<SesiKasTutup[]> {
@@ -709,12 +716,10 @@ export class AdapterPalsu implements Adapter {
   async mutasiSesiKas(toko: string, sesi: string): Promise<MutasiSesiKasBaris[]> {
     this.jaringan();
     this.pemilikSaja(toko);
-    const dengarNota = new Set(["penjualan", "pengembalian", "pelunasan_tempo"]);
     return this.mutasi.map((x, i) => ({ x, i })).filter(({ x }) => x.tokoId === toko && x.tempat === "laci" && x.sesiId === sesi)
       .sort((p, q) => p.x.waktu.localeCompare(q.x.waktu) || p.i - q.i)
       .map(({ x, i }) => {
-        // the fake keeps a nota's number in the note of these rows; the database keeps the nota itself
-        const nota = dengarNota.has(x.jenis) ? this.nota.find((n) => n.toko_id === toko && n.nomor === x.catatan) : undefined;
+        const nota = this.notaMutasi(toko, x.jenis, x.catatan);
         return { id: x.id ?? `mutasi-${i}`, jenis: x.jenis, jumlah: x.jumlah, catatan: nota ? null : x.catatan, waktu: x.waktu, dibuatOleh: x.dibuatOleh, notaId: nota?.id ?? null, notaNomor: nota?.nomor ?? null };
       });
   }

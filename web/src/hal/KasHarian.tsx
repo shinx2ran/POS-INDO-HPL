@@ -10,11 +10,12 @@
 // top bar locks the store again. An ok that landed while the screen was closed is shown once when it is opened (decision 281).
 import type { Aksi, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import type { KeadaanLaci, MutasiLaci, SesiKas } from "../data/jenis.ts";
 import { saring } from "../data/saring.ts";
 import { labelJenisKas } from "../data/sesi-kas.ts";
 import { rupiah, tanggalWib, waktuTampil } from "../data/waktu.ts";
+import { bolehSemuaNota } from "../komponen/Kerangka.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useAdaNiatTerbuka, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
@@ -75,10 +76,12 @@ export function KasHarian() {
 }
 
 function KasHarianToko({ toko }: { toko: string }) {
-  const { adapter, perangkat, aturCetakan, tokoJual, pilihToko } = useApp();
+  const { adapter, perangkat, aturCetakan, tokoJual, pilihToko, tokoAktif } = useApp();
   const baca = useBaca();
   const navigate = useNavigate();
   const niat = useNiat(toko, { simpan: "kas" });
+  // [rev 3.41] a drawer row names its nota; the number is a link only for a member who may open any nota of the store (decision 304)
+  const tautNota = bolehSemuaNota(tokoAktif);
   const [laci, setLaci] = useState<KeadaanLaci | null>(null);
   const [cariMutasi, setCariMutasi] = useState("");
   const [kelompok, setKelompok] = useState<Kelompok | null>(null);
@@ -252,10 +255,10 @@ function KasHarianToko({ toko }: { toko: string }) {
   }, [semuaMutasi]);
   const mutasiTampil = useMemo(() => {
     const cocok = saring(semuaMutasi.filter((m) => !kelompok || kelompokJenis(m.jenis) === kelompok), cariMutasi, (m) => [
-      waktuTampil(m.waktu), labelJenisKas(m.jenis), m.jenis, m.catatan, m.dibuatOleh, petugas(m.dibuatOleh), m.jumlah,
+      waktuTampil(m.waktu), labelJenisKas(m.jenis), m.jenis, m.notaNomor, m.catatan, m.dibuatOleh, petugas(m.dibuatOleh), m.jumlah,
     ]);
     const nilai = (m: MutasiLaci): string | number =>
-      urutan.kunci === "jumlah" ? m.jumlah : urutan.kunci === "jenis" ? labelJenisKas(m.jenis) : urutan.kunci === "catatan" ? (m.catatan ?? "") : urutan.kunci === "petugas" ? petugas(m.dibuatOleh) : m.waktu;
+      urutan.kunci === "jumlah" ? m.jumlah : urutan.kunci === "jenis" ? labelJenisKas(m.jenis) : urutan.kunci === "catatan" ? [m.notaNomor, m.catatan].filter(Boolean).join(" ") : urutan.kunci === "petugas" ? petugas(m.dibuatOleh) : m.waktu;
     const arah = urutan.naik ? 1 : -1;
     // a stable sort: rows that tie keep the order of the read (by time)
     return cocok.map((m, i) => ({ m, i })).sort((x, y) => {
@@ -358,7 +361,8 @@ function KasHarianToko({ toko }: { toko: string }) {
         <Kartu className="mt-3" aria-label="Mutasi laci" judul="Mutasi laci"
           kanan={<Bantuan judul="Cara memakai">
             Daftar ini berisi setiap uang tunai yang masuk atau keluar laci hari ini. Tekan salah satu jenis untuk menyaring, ketik di kotak cari untuk
-            mencari catatan, petugas atau jumlah, dan tekan judul kolom untuk mengurutkan. Angka hijau menambah uang di laci, angka merah menguranginya.
+            mencari nomor nota, catatan, petugas atau jumlah, dan tekan judul kolom untuk mengurutkan. Angka hijau menambah uang di laci, angka merah
+            menguranginya. Baris penjualan, pengembalian dan pelunasan tempo memuat nomor notanya{tautNota ? "; tekan nomor itu untuk membuka nota" : ""}.
           </Bantuan>}>
           <div className="ds-chip-baris mb-2" role="group" aria-label="Saring jenis mutasi">
             <ChipSaring aktif={kelompok === null} jumlah={semuaMutasi.length} onClick={() => setKelompok(null)}>Semua</ChipSaring>
@@ -366,7 +370,7 @@ function KasHarianToko({ toko }: { toko: string }) {
               <ChipSaring key={g.kunci} aktif={kelompok === g.kunci} jumlah={jumlahKelompok[g.kunci] ?? 0} onClick={() => setKelompok(kelompok === g.kunci ? null : g.kunci)}>{g.nama}</ChipSaring>
             ))}
           </div>
-          <SaringDaftar nilai={cariMutasi} ubah={setCariMutasi} placeholder="Cari jenis, catatan, petugas, jumlah, waktu" hasil={{ tampil: mutasiTampil.length, total: laci!.mutasi.length }} />
+          <SaringDaftar nilai={cariMutasi} ubah={setCariMutasi} placeholder="Cari jenis, nomor nota, catatan, petugas, jumlah, waktu" hasil={{ tampil: mutasiTampil.length, total: laci!.mutasi.length }} />
           {laci!.mutasi.length > 0 && !mutasiTampil.length ? <TidakCocok onHapus={() => { setCariMutasi(""); setKelompok(null); }} /> : null}
           {laci!.mutasi.length === 0 ? <p className="ds-keterangan p-3 text-center">Belum ada mutasi hari ini</p> : null}
           {mutasiTampil.length ? (
@@ -376,7 +380,7 @@ function KasHarianToko({ toko }: { toko: string }) {
                   <tr>
                     <ThUrut kunci="waktu" urutan={urutan} ubah={setUrutan}>Waktu</ThUrut>
                     <ThUrut kunci="jenis" urutan={urutan} ubah={setUrutan}>Jenis</ThUrut>
-                    <ThUrut kunci="catatan" urutan={urutan} ubah={setUrutan}>Catatan</ThUrut>
+                    <ThUrut kunci="catatan" urutan={urutan} ubah={setUrutan}>Nota / catatan</ThUrut>
                     <ThUrut kunci="petugas" urutan={urutan} ubah={setUrutan}>Petugas</ThUrut>
                     <ThUrut kunci="jumlah" urutan={urutan} ubah={setUrutan} kanan>Jumlah</ThUrut>
                   </tr>
@@ -386,7 +390,11 @@ function KasHarianToko({ toko }: { toko: string }) {
                     <tr key={i}>
                       <td className="whitespace-nowrap">{waktuTampil(m.waktu)}</td>
                       <td><Lencana warna={KELOMPOK.find((g) => g.kunci === kelompokJenis(m.jenis))!.warna}>{awalBesar(labelJenisKas(m.jenis))}</Lencana></td>
-                      <td>{m.catatan}</td><td>{petugas(m.dibuatOleh)}</td>
+                      <td>
+                        {m.notaNomor ? (tautNota ? <Link className="ds-tautan" to={`/riwayat?nota=${encodeURIComponent(m.notaNomor)}`}>{m.notaNomor}</Link> : m.notaNomor) : null}
+                        {m.notaNomor && m.catatan ? " \u00b7 " : null}{m.catatan}
+                      </td>
+                      <td>{petugas(m.dibuatOleh)}</td>
                       <td className={`ds-angka-kolom ${m.jumlah < 0 ? "ds-keluar" : "ds-masuk"}`}>{rupiah(m.jumlah)}</td>
                     </tr>
                   ))}

@@ -51,6 +51,15 @@ export function bolehLaporan(k: { peran: string; toko: { laporanPemilikSaja: boo
   return !!k && (k.peran === "pemilik" || !k.toko.laporanPemilikSaja);
 }
 
+/**
+ * [rev 3.41] Decision 304's rule as a screen needs it: may this member open ANY nota of the store, not only the ones they saved? The
+ * owner and a senior always; everyone in a store whose laporanPemilikSaja is false. (The reads decide; this only keeps a screen from
+ * offering a link that would answer "Nota tidak ditemukan".)
+ */
+export function bolehSemuaNota(k: { peran: string; toko: { laporanPemilikSaja: boolean } } | null | undefined): boolean {
+  return !!k && (k.peran === "pemilik" || k.peran === "kasir_senior" || !k.toko.laporanPemilikSaja);
+}
+
 /** 8.1 class pajak (PpnMasukan): the owner, and the konsultan of a store that is not laporanPemilikSaja. */
 export function bolehPajak(k: { peran: string; toko: { laporanPemilikSaja: boolean } } | null | undefined): boolean {
   return !!k && (k.peran === "pemilik" || (k.peran === "konsultan" && !k.toko.laporanPemilikSaja));

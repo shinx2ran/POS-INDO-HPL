@@ -367,9 +367,13 @@ export class AdapterFirebase implements Adapter {
     const sesi = ((d.vSesiKases as R[] | undefined) ?? [])[0];
     return {
       sesi: sesi ? keSesi(sesi, toko) : null,
-      mutasi: ((d.mutasiUangs as R[] | undefined) ?? []).map((m) => ({
-        jenis: String(m.jenis), jumlah: n(m.jumlah), catatan: s(m.catatan), waktu: String(m.waktu), dibuatOleh: String(m.dibuatOleh ?? ""),
-      })),
+      mutasi: ((d.mutasiUangs as R[] | undefined) ?? []).map((m) => {
+        const nota = (m.nota ?? null) as R | null;
+        return {
+          jenis: String(m.jenis), jumlah: n(m.jumlah), catatan: s(m.catatan), waktu: String(m.waktu), dibuatOleh: String(m.dibuatOleh ?? ""),
+          notaId: nota ? uN(nota.id) : null, notaNomor: nota ? s(nota.nomor) : null,
+        };
+      }),
     };
   }
   async sesiKasTutup(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<SesiKasTutup[]> {

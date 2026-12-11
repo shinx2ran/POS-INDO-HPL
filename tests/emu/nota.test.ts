@@ -122,6 +122,11 @@ describe("simpan_nota through the connector, read back through NotaById", () => 
     expect(s.vSesiKases[0]).toMatchObject({ terbuka: true });
     expect(Number(s.vSesiKases[0]!.penjualanTunai)).toBeGreaterThanOrEqual(nota.total);
     expect(s.mutasiUangs.some((m) => m.jenis === "penjualan" && Number(m.jumlah) === nota.total)).toBe(true);
+    // [rev 3.41] the sale's row carries its nota: the number the screen shows and links
+    const baris = s.mutasiUangs.filter((m) => m.nota?.nomor === nota.nomor);
+    expect(baris).toHaveLength(1);
+    expect(baris[0]).toMatchObject({ jenis: "penjualan", catatan: null });
+    expect(Number(baris[0]!.jumlah)).toBe(nota.total);
   });
 });
 

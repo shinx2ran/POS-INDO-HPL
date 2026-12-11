@@ -1320,6 +1320,17 @@ button.ds-th-urut:hover {
 }
 .ds-masuk { color: #14572f; }
 .ds-keluar { color: #8f1d14; }
+/* a link inside a table or a line of text (a nota number that opens the nota) */
+a.ds-tautan {
+  color: #1b4a8a;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: rgba(27, 74, 138, 0.35);
+  text-underline-offset: 3px;
+}
+a.ds-tautan:hover {
+  text-decoration-color: currentColor;
+}
 .ds-bantuan-tombol {
   display: inline-flex;
   align-items: center;
