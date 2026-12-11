@@ -10,6 +10,7 @@
 import { buatIndeks, type IndeksCari, type ItemCari } from "@pos/cari";
 import type { Adapter } from "./adapter.ts";
 import type { BarisKatalog } from "./jenis.ts";
+import { type PasanganKembaran, pasanganKembaran } from "./kembaran.ts";
 
 export const HALAMAN = 1000;
 export const JEDA_TUMPANG_MS = 5 * 60_000;
@@ -96,9 +97,13 @@ export interface ItemKatalog extends ItemCari {
   readonly satuanDasar: string;
   readonly qtyPecahanBoleh: boolean;
   readonly kategori: string | null;
+  /** [rev 3.28] the item's twin (the item of the other store that takes over selling once this item's stock is gone), or null */
+  readonly kembaranId: string | null;
 }
 
 const CARI_BIDANG = ["nama", "kode", "kategori", "ukuranLembar", "tebalMm", "namaToqoo", "aktif"] as const;
+/** A stored copy from before the twin link existed has no `kembaranId`: it reads as null. */
+const lengkapi = (b: BarisKatalog): BarisKatalog => (b.kembaranId === undefined ? { ...b, kembaranId: null } : b);
 
 interface Salinan {
   baris: Map<string, BarisKatalog>;
@@ -127,6 +132,7 @@ export class Katalog {
   private indeks: IndeksCari<ItemKatalog> = buatIndeks<ItemKatalog>([]);
   private item = new Map<string, ItemKatalog>();
   private satuanPerBarang = new Map<string, BarisKatalog[]>();
+  private pasanganKini: PasanganKembaran<ItemKatalog>[] = [];
   private pendengar = new Set<() => void>();
   private versi = 0;
   private bangunTertunda = false;
@@ -175,7 +181,7 @@ export class Katalog {
     if (!this.salinan.has(toko)) {
       const s = await this.penyimpan.baca(this.kunci(toko));
       if (s && s.versiApp === this.opsi.versiApp && this.jam() - s.muatPenuhPada < UMUR_PENUH_MS) {
-        this.salinan.set(toko, { baris: new Map(s.baris.map((b) => [b.satuanJualId, b])), muatPenuhPada: s.muatPenuhPada, segarPada: s.segarPada });
+        this.salinan.set(toko, { baris: new Map(s.baris.map((b) => [b.satuanJualId, lengkapi(b)])), muatPenuhPada: s.muatPenuhPada, segarPada: s.segarPada });
         this.bangunSekarang();
         await this.segarkan(toko);
         return;
@@ -193,7 +199,7 @@ export class Katalog {
     const baris = new Map<string, BarisKatalog>();
     for (let lewati = 0; ; lewati += HALAMAN) {
       const hal = await this.adapter.katalogKasir(toko, HALAMAN, lewati);
-      for (const b of hal) baris.set(b.satuanJualId, b);
+      for (const b of hal) baris.set(b.satuanJualId, lengkapi(b));
       if (hal.length < HALAMAN) break;
     }
     const kini = this.jam();
@@ -215,8 +221,9 @@ export class Katalog {
     let perluBangun = false;
     for (const b of hal) {
       const lama = s.baris.get(b.satuanJualId);
-      if (!lama || CARI_BIDANG.some((k) => lama[k] !== b[k])) perluBangun = true;
-      s.baris.set(b.satuanJualId, b);
+      const baru = lengkapi(b);
+      if (!lama || CARI_BIDANG.some((k) => lama[k] !== baru[k]) || (lama.kembaranId ?? null) !== baru.kembaranId) perluBangun = true;
+      s.baris.set(b.satuanJualId, baru);
     }
     s.segarPada = this.jam();
     await this.simpan(toko);
@@ -262,17 +269,23 @@ export class Katalog {
         id: barangId, kode: r.kode, nama: r.nama, tokoId: tokoDari.get(barangId)!,
         namaLain: (r.namaToqoo ?? "").split("\n").map((x) => x.trim()).filter(Boolean),
         teksTambahan: tambahan, aktif: aktif.length > 0, satuanDasar: r.satuanDasar, qtyPecahanBoleh: r.qtyPecahanBoleh, kategori: r.kategori,
+        kembaranId: r.kembaranId ?? null,
       });
       satuan.set(barangId, aktif);
     }
     this.indeks = buatIndeks([...item.values()]);
     this.item = item;
     this.satuanPerBarang = satuan;
+    this.pasanganKini = pasanganKembaran([...item.values()]);
     this.ubah();
   }
 
   get indeksCari(): IndeksCari<ItemKatalog> {
     return this.indeks;
+  }
+  /** [rev 3.28] The twin pairs among the items of the copies held (a cashier of one store only holds one store's copy, so has none). Rebuilt with the index. */
+  pasangan(): readonly PasanganKembaran<ItemKatalog>[] {
+    return this.pasanganKini;
   }
   /** The active selling units of an item, default unit first (lowest urutan). Read fresh from the copy. */
   satuan(barangId: string): BarisKatalog[] {

@@ -12,6 +12,17 @@ export interface BarisKeranjang {
   qty: string;
   /** [rev 3.16] a typed price; it needs no approval (decision 286) */
   hargaManual: { harga: number } | null;
+  /**
+   * [old stock first] The line was made by the automatic split of a twin pair (data/kembaran.ts), not typed by the cashier: the part
+   * the twin (CV) item supplies, or one half of a selling unit filled from both. Screen-only: never sent to the server.
+   */
+  bagiKembaran?: true;
+  /**
+   * [old stock first] Only on a half of a unit "filled from both": its `hargaManual` was worked out by the split from the price of
+   * the big unit `besar` (a selling unit row of the line's own item) at the price tier `tingkat`, so it can be worked out again
+   * when the tier changes. Screen-only: never sent to the server.
+   */
+  hargaBagi?: { besar: string; tingkat: TingkatHarga };
 }
 
 export type Metode = "tunai" | "transfer" | "tempo";

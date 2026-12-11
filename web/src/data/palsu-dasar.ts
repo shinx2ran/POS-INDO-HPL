@@ -56,6 +56,8 @@ export interface BarangPalsu {
   /** barang.volume_m3 (numeric(12,5) text), the freight weight of metode 'volume' */
   volumeM3?: string | null;
   aktif: boolean;
+  /** [rev 3.28] barang.kembaran_id: the twin (the item of the other store that takes over selling once this item's stock is gone); absent or null = none */
+  kembaranId?: string | null;
   satuan: SatuanPalsu[];
   diubah: string;
 }

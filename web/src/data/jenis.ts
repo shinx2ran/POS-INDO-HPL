@@ -67,6 +67,8 @@ export interface BarisKatalog {
   qtyPecahanBoleh: boolean;
   kodeToqoo: string | null;
   namaToqoo: string | null;
+  /** [rev 3.28] the item's twin (the item of the other store that sells the same goods once this item's stock is gone), or null; absent on a device copy stored before the field existed (read as null) */
+  kembaranId?: string | null;
   diubahTerakhir: string; // ISO timestamp (database clock)
 }
 

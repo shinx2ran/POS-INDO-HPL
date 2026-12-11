@@ -120,6 +120,17 @@ export class BarangMasterPalsu {
       baru.stokMinimum = t;
     }
     if ("supplier_utama_id" in bm) idAtauNull(bm, "supplier_utama_id", "barang.supplier_utama_id");
+    // [rev 3.28] the twin's code: a code of an item of the OTHER store sets the link, null or blank removes it, absent keeps it. [Builder decision]
+    // The fake checks only that the code exists in the other store (no pemilik-of-both rule, no rules (a)-(d) of 2.3.7).
+    if ("kembaran_kode" in bm) {
+      const kode = teks(bm, "kembaran_kode", false, "barang.kembaran_kode", 20);
+      if (kode === null) baru.kembaranId = null;
+      else {
+        const y = this.i.barang.find((x) => x.tokoId !== c.toko && x.kode.toLowerCase() === kode.toLowerCase());
+        if (!y) throw new Tolak("KEMBARAN_TIDAK_VALID", { kolom: "barang.kembaran_kode", sebab: "tidak_ditemukan" });
+        baru.kembaranId = y.id;
+      }
+    }
     baru.qtyPecahanBoleh = bool(bm, "qty_pecahan_boleh", "barang.qty_pecahan_boleh", lama ? lama.qtyPecahanBoleh : baru.satuanDasar === "meter");
     baru.aktif = bool(bm, "aktif", "barang.aktif", baru.aktif);
     if (lama && baru.satuanDasar !== lama.satuanDasar && lama.stokMilli !== 0n) throw new Tolak("SATUAN_DASAR_TERKUNCI", { barang_id: lama.id });

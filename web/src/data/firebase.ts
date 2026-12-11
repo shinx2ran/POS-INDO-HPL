@@ -136,7 +136,7 @@ const keKatalog = (r: R): BarisKatalog => ({
   satuanDasar: String(r.satuanDasar ?? ""), tebalMm: s(r.tebalMm), ukuranLembar: s(r.ukuranLembar), satuan: String(r.satuan ?? ""),
   isi: String(r.isi ?? "1"), urutan: n(r.urutan), aktif: r.aktif === true, hargaStandar: nN(r.hargaStandar), hargaTukang: nN(r.hargaTukang),
   hargaLangganan: nN(r.hargaLangganan), stokDasar: String(r.stokDasar ?? "0"), stokMinimum: s(r.stokMinimum), qtyPecahanBoleh: r.qtyPecahanBoleh === true,
-  kodeToqoo: s(r.kodeToqoo), namaToqoo: s(r.namaToqoo), diubahTerakhir: String(r.diubahTerakhir ?? ""),
+  kodeToqoo: s(r.kodeToqoo), namaToqoo: s(r.namaToqoo), kembaranId: uN(r.kembaranId), diubahTerakhir: String(r.diubahTerakhir ?? ""),
 });
 
 const kePelanggan = (r: R, toko: string): PelangganToko => ({

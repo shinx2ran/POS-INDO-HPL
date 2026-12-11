@@ -2,10 +2,11 @@
 // device copy with packages/cari, coalesced to the newest text per animation frame; keyboard only
 // (↓/↑, PageDown/PageUp, Enter, Shift+Enter, Escape, F2), composition-safe; recents and favourites per
 // user on the device (localStorage `pos:cari:v1:<uid>`).
-import { bacaRiwayat, cari, type HasilCari, type RiwayatCari, riwayatKosong, ubahFavorit } from "@pos/cari";
+import { bacaRiwayat, cari, type HasilCari, type HasilPencarian, type RiwayatCari, riwayatKosong, ubahFavorit } from "@pos/cari";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BarisKatalog, TingkatHarga } from "../data/jenis.ts";
 import type { ItemKatalog } from "../data/katalog.ts";
+import { tampilKembaran } from "../data/kembaran.ts";
 import { hargaUntuk } from "../data/keranjang.ts";
 import { angka, qtyTampil } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
@@ -61,7 +62,9 @@ export const CariBarang = forwardRef<CariBarangRef, {
   onPilih: (p: PilihanBarang) => void;
   riwayat: RiwayatCari;
   ubahRiwayat: (r: RiwayatCari) => void;
-}>(function CariBarang({ uid, tingkat, tokoDicari, tokoBadge, onPilih, riwayat, ubahRiwayat }, ref) {
+  /** [old stock first] one result per twin pair (the old-stock item while it has stock, else its twin); off for a paper nota and a Koreksi */
+  kembaran?: boolean;
+}>(function CariBarang({ uid, tingkat, tokoDicari, tokoBadge, onPilih, riwayat, ubahRiwayat, kembaran = false }, ref) {
   const { katalog, putus } = useApp();
   const versi = useSyncExternalStore((f) => katalog.dengar(f), () => katalog.nomorVersi);
   const input = useRef<HTMLInputElement>(null);
@@ -82,13 +85,30 @@ export const CariBarang = forwardRef<CariBarangRef, {
     return () => clearInterval(t);
   }, []);
 
-  const cariTeks = (t: string) =>
-    cari(katalog.indeksCari, t, { terbaru: riwayat.terbaru, favorit: riwayat.favorit, frekuensi: riwayat.frekuensi, batas: 30, toko: tokoDicari });
+  /** The pairs' view as of the catalogue now (stock is read fresh from the copy; `versi` changes with every refresh). */
+  const tampil = () => (kembaran ? tampilKembaran(katalog.pasangan(), (id) => katalog.satuan(id), tokoDicari) : null);
+  const cariTeks = (t: string): HasilPencarian<ItemKatalog> => {
+    const h = cari(katalog.indeksCari, t, { terbaru: riwayat.terbaru, favorit: riwayat.favorit, frekuensi: riwayat.frekuensi, batas: 30, toko: tokoDicari });
+    const v = tampil();
+    if (!v || v.ganti.size === 0) return h;
+    // the hidden item of a pair gives its place to the shown one (so the code of either resolves to it); no highlight on a swapped row
+    const lihat = new Set<string>();
+    const baris: HasilCari<ItemKatalog>[] = [];
+    for (const r of h.hasil) {
+      const ganti = v.ganti.get(r.item.id);
+      const baru = ganti ? { ...r, item: ganti, sorot: [], bidangLain: [] } : r;
+      if (lihat.has(baru.item.id)) continue;
+      lihat.add(baru.item.id);
+      baris.push(baru);
+    }
+    return { ...h, hasil: baris };
+  };
   const hasil = useMemo(
     () => cariTeks(teksCari),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [katalog, versi, teksCari, riwayat, tokoDicari.join(",")],
+    [katalog, versi, teksCari, riwayat, tokoDicari.join(","), kembaran],
   );
+  const itemLama = tampil()?.lama;
   useEffect(() => {
     setSorotan(0);
     setDipindah(false);
@@ -233,6 +253,7 @@ export const CariBarang = forwardRef<CariBarangRef, {
               <div className="min-w-0 flex-1">
                 <div className="truncate"><Sorot teks={h.item.nama} rentang={sorotNama} />
                   {tokoBadge ? <span className={`ml-2 rounded px-1 text-xs ${h.item.tokoId === tokoDicari[0] ? "bg-blue-100" : "bg-green-100"}`}>{tokoBadge[h.item.tokoId]}</span> : null}
+                  {itemLama?.has(h.item.id) ? <span className="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-900" data-testid="badge-stok-lama">Stok lama</span> : null}
                 </div>
                 <div className="text-xs text-slate-500">
                   {h.item.kode}

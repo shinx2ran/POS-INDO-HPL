@@ -46,7 +46,7 @@ import { PembelianPalsu } from "./palsu-beli.ts";
 import { bacaBagianToko, bacaTokoLain, tambahPengaturanPajak, type TokoLain } from "./palsu-pengaturan.ts";
 import { HitungPalsu } from "./palsu-hitung.ts";
 import { OpnamePalsu } from "./palsu-opname.ts";
-import { rincianPenyesuaian, StokPalsu } from "./palsu-stok.ts";
+import { rincianPenyesuaian, StokPalsu, teks3 } from "./palsu-stok.ts";
 import type { BarisRiwayatStok, BarisTinjau, DataHitungPc, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
 import type { MasukanKirimTautan } from "./hitung.ts";
 import { tanggalWib } from "./waktu.ts";
@@ -420,7 +420,7 @@ export class AdapterPalsu implements Adapter {
       tebalMm: b.tebalMm, ukuranLembar: b.ukuranLembar, satuan: s.satuan, isi: s.isi, urutan: s.urutan, aktif: b.aktif && s.aktif,
       hargaStandar: s.harga.standar ?? null, hargaTukang: s.harga.tukang ?? null, hargaLangganan: s.harga.langganan ?? null,
       stokDasar: teksQty(b.stokMilli), stokMinimum: b.stokMinimum, qtyPecahanBoleh: b.qtyPecahanBoleh, kodeToqoo: null,
-      namaToqoo: b.namaToqoo, diubahTerakhir: b.diubah,
+      namaToqoo: b.namaToqoo, kembaranId: b.kembaranId ?? null, diubahTerakhir: b.diubah,
     }));
   }
   async katalogKasir(toko: string, batas: number, lewati: number) {
@@ -1177,12 +1177,18 @@ export class AdapterPalsu implements Adapter {
     const plg = jalankanPelanggan({ pelanggan: this.pelanggan, idBaru: (awal) => this.idBaru(awal), toko: this.toko, peranDi: (t) => this.saya().peran[t] }, aksi, c, m);
     if (plg !== null) return { data: plg, peringatan };
     switch (aksi) {
-      case "simpan_nota":
-        return { data: this.simpanNota(c, m, per), peringatan };
+      case "simpan_nota": {
+        const hasil = this.simpanNota(c, m, per);
+        this.cekKembaranJual([hasil.nota], null);
+        return { data: hasil, peringatan };
+      }
       case "simpan_nota_kertas":
         return { data: this.simpanNotaKertas(c, m, per), peringatan };
-      case "simpan_keranjang":
-        return { data: this.simpanKeranjang(c, m, per), peringatan };
+      case "simpan_keranjang": {
+        const hasil = this.simpanKeranjang(c, m, per);
+        this.cekKembaranJual(hasil.nota, null);
+        return { data: hasil, peringatan };
+      }
       case "buka_sesi_kas": {
         if (this.sesiTerbuka(c.toko)) throw new Tolak("SESI_SUDAH_DIBUKA");
         const s: SesiPalsu = {
@@ -1484,6 +1490,7 @@ export class AdapterPalsu implements Adapter {
     this.stokKembali(c, lama, "koreksi");
     const hasil = this.simpanNota(c, { ...pg, versi: 1 }, per, { lama, dibayar: p, selisih: s });
     const baru = hasil.nota;
+    this.cekKembaranJual([baru], lama);
     const t = baru.total;
     this.pakai(c, String(m.persetujuan_id), "koreksi", Math.max(lama.total, t), { nota_id: lama.id, total_baru: t, uang_kembali: Math.max(0, p - t) });
     let selisih: { arah: string; jumlah: number; pembayaran_id: string | null };
@@ -1801,6 +1808,15 @@ export class AdapterPalsu implements Adapter {
       this.pakai(c, kertas.persetujuanId, "nota_kertas", h.total,
         { ...baru, nomor_kertas: kertas.nomor, tanggal_kertas: kertas.tanggal });
     }
+    // 15. stock in blokir mode: more than the stock on hand of an item (all its lines together) is refused, nothing is written
+    if (toko.stokMinus === "blokir") {
+      const butuh = new Map<string, { br: BarangPalsu; q: bigint }>();
+      for (const b of baris) butuh.set(b.br.id, { br: b.br, q: (butuh.get(b.br.id)?.q ?? 0n) + b.dasar / 1000n });
+      const kurang = [...butuh.values()].filter((x) => x.q > (x.br.stokMilli > 0n ? x.br.stokMilli : 0n))
+        .sort((a, z) => (a.br.id < z.br.id ? -1 : 1))
+        .map((x) => ({ barang_id: x.br.id, kode: x.br.kode, butuh: teks3(x.q), ada: teks3(x.br.stokMilli > 0n ? x.br.stokMilli : 0n) }));
+      if (kurang.length) throw new Tolak("STOK_TIDAK_CUKUP", { baris: kurang });
+    }
     // number
     let nomor: string;
     if (kertas) {
@@ -1870,6 +1886,41 @@ export class AdapterPalsu implements Adapter {
     this.nota.push({ ...structuredClone(nota), kunci: c.kunci, status: "aktif", keranjangId });
     const ac = m.minta_cetak ? this.antre(c, "nota", { notaId: idNota }, m) : null;
     return { nota, antrian_cetak_id: ac };
+  }
+
+  /**
+   * [rev 3.31] (decision 303) _cek_kembaran_jual, run at the END of a request, after every nota of it has taken its stock (simpan_nota,
+   * simpan_keranjang after both parts, koreksi_nota after its one nota; never simpan_nota_kertas). For each distinct item Y on the notas'
+   * lines that an item X names as its twin, the request is refused KEMBARAN_MASIH_ADA {baris: [{barang_id, kode}]} (Y's, ascending id) when
+   * X has sellable stock (above 0; for an item that does not sell fractions the whole base units, and only when they reach X's smallest
+   * active selling unit), X is active, X's store is active and selling on the nota's date, and, for a Koreksi (`lama` = the old nota), the
+   * replacement sells more of Y in base units than the old nota did. A refusal writes nothing (the envelope puts everything back).
+   */
+  private cekKembaranJual(notas: readonly NotaLengkap[], lama: NotaLengkap | null): void {
+    const jual = (n: NotaLengkap) => n.baris.filter((b) => b.jenis_baris === "barang" && b.barang_id);
+    const dasarY = (daftar: readonly NotaLengkap[]) => {
+      const t = new Map<string, bigint>();
+      for (const n of daftar) for (const b of jual(n)) t.set(b.barang_id!, (t.get(b.barang_id!) ?? 0n) + milli(b.qty) * milli(b.isi ?? "1") / 1000n);
+      return t;
+    };
+    const baru = dasarY(notas);
+    const dulu = lama ? dasarY([lama]) : null;
+    const hasil: { barang_id: string; kode: string }[] = [];
+    for (const [yId, qty] of [...baru].sort((a, z) => (a[0] < z[0] ? -1 : 1))) {
+      const y = this.barang.find((b) => b.id === yId);
+      const x = y ? this.barang.find((b) => b.kembaranId === y.id) : undefined;
+      if (!y || !x || !x.aktif) continue;
+      if (notas.some((n) => n.asal === "kertas")) continue;
+      const tx = this.tokoDari(x.tokoId);
+      if (!tx.aktif || notas.some((n) => n.tanggal < tx.mulaiJual)) continue;
+      if (dulu && qty <= (dulu.get(yId) ?? 0n)) continue;
+      // X's sellable stock: above 0; without fractions the whole base units, and only when they reach X's smallest active unit
+      const isi = x.satuan.filter((u) => u.aktif).map((u) => milli(u.isi));
+      if (isi.length === 0 || x.stokMilli <= 0n) continue;
+      const utuh = x.stokMilli - (x.stokMilli % 1000n);
+      if (x.qtyPecahanBoleh || utuh >= isi.reduce((a, z) => (z < a ? z : a))) hasil.push({ barang_id: y.id, kode: y.kode });
+    }
+    if (hasil.length) throw new Tolak("KEMBARAN_MASIH_ADA", { baris: hasil });
   }
 
   private terimaTempo(c: Ctx, m: M) {
