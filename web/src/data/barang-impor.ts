@@ -64,7 +64,7 @@ export function periksaJudul(baris: readonly Baris[], judul: readonly string[], 
   const kepala = baris[0] ?? [];
   for (let i = 0; i < judul.length; i++) {
     if (rapi(kepala[i]) !== rapi(judul[i])) {
-      return `Lembar "${lembar}": kolom ${huruf(i)} harus berjudul "${judul[i]}" (ditemukan: "${String(kepala[i] ?? "").trim()}"). Pakai templat barang versi 6 (versi 5 juga bisa), yang punya kolom "Boleh dijual pecahan" dan "Harga modal".`;
+      return `Lembar "${lembar}": kolom ${huruf(i)} harus berjudul "${judul[i]}" (ditemukan: "${String(kepala[i] ?? "").trim()}"). Pakai templat barang versi 7 (versi 5 dan 6 juga bisa), yang punya kolom "Boleh dijual pecahan" dan "Harga modal".`;
     }
   }
   return null;
@@ -190,6 +190,8 @@ export interface HasilCek {
   peringatan: string[];
   /** [rev 3.19] the brands of the items that will be sent: whether the file has the Merek column, and each brand (without case) with its item count */
   merek: { kolom: boolean; jumlah: number; daftar: { nama: string; jumlah: number }[] };
+  /** [rev 3.28] the twins of the items that will be sent: whether the file has the Kembaran column, and how many of those items carry a twin code */
+  kembaran: { kolom: boolean; jumlah: number };
 }
 
 interface DataBarang {
@@ -476,7 +478,8 @@ export function cekBarang(
   }
   const daftarMerek = [...perMerek.values()].sort((x, y) => y.jumlah - x.jumlah || x.nama.localeCompare(y.nama, "id"));
   const merek = { kolom: adaMerek, jumlah: grup.filter((g) => g.barang.n !== undefined).length, daftar: daftarMerek };
-  return { grup, masalah, contoh, dibaca, dilewati: { barang: baris.b.size, satuan: baris.s.size }, perToko, peringatan, merek };
+  const kembaranRingkas = { kolom: adaKembaran, jumlah: grup.filter((g) => g.barang.o !== undefined).length };
+  return { grup, masalah, contoh, dibaca, dilewati: { barang: baris.b.size, satuan: baris.s.size }, perToko, peringatan, merek, kembaran: kembaranRingkas };
 }
 
 // ---------------------------------------------------------------- the file against the catalogue

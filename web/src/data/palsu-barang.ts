@@ -242,7 +242,7 @@ export class BarangMasterPalsu {
       if (salah) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: nama });
       return v as M[];
     };
-    const rBarang = lembar("barang", ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n"]).sort((x, y) => Number(x.baris) - Number(y.baris));
+    const rBarang = lembar("barang", ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o"]).sort((x, y) => Number(x.baris) - Number(y.baris));
     const rHarga = lembar("satuan_harga", ["a", "b", "c", "d", "e", "f", "h"]).sort((x, y) => Number(x.baris) - Number(y.baris));
     const rToqoo = lembar("toqoo", ["kode_toqoo", "nama_toqoo"]);
     if (rHarga.some((r) => "g" in r)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "satuan_harga.g" });
@@ -256,13 +256,13 @@ export class BarangMasterPalsu {
 
     // 1. sheet Barang
     interface PB { baris: number; kode: string; id: string | null; tokoId: string | null; nama: string | null; kategori: string | null; merek: string | null; dasar: string | null; dasarAkhir: string | null;
-      tebal: number | null; ukuran: string | null; volume: number | null; stok: number | null; supplier: string | null; pecahan: boolean | null; toqoo: string[]; lama: BarangPalsu | null }
+      tebal: number | null; ukuran: string | null; volume: number | null; stok: number | null; supplier: string | null; pecahan: boolean | null; kembaran: string | null; toqoo: string[]; lama: BarangPalsu | null }
     const brg = new Map<string, PB>();
     const toqooDilihat: string[] = [];
     for (const r of rBarang) {
       const baris = Number(r.baris);
-      const [a, b, cc, d, e, f, , h, , j, k, l, mm, nn] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n"].map((x) => sel(r[x]));
-      if ([a, b, cc, d, e, f, sel(r.g), h, sel(r.i), j, k, l, mm, nn].every((x) => x === null)) continue;
+      const [a, b, cc, d, e, f, , h, , j, k, l, mm, nn, oo] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o"].map((x) => sel(r[x]));
+      if ([a, b, cc, d, e, f, sel(r.g), h, sel(r.i), j, k, l, mm, nn, oo].every((x) => x === null)) continue;
       const ct = marka(a, b, l);
       if (ct) { g("Barang", baris, ct, "BARIS_CONTOH"); continue; }
       if (a === null || !KODE_POLA.test(a)) { g("Barang", baris, "A", "BARIS_TIDAK_VALID", "Kode barang"); continue; }
@@ -295,6 +295,7 @@ export class BarangMasterPalsu {
       if ((k?.replace(/ {2,}/g, " ").length ?? 0) > 100) g("Barang", baris, "K", "BARIS_TIDAK_VALID", "Supplier utama");
       if (mm !== null && ya(mm) === undefined) g("Barang", baris, "M", "BARIS_TIDAK_VALID", "Ya atau Tidak");
       if ((nn !== null && [...nn].length > 40)) g("Barang", baris, "N", "BARIS_TIDAK_VALID", "Merek");
+      if (oo !== null && !KODE_POLA.test(oo)) g("Barang", baris, "O", "BARIS_TIDAK_VALID", "Kode kembaran");
       const ids: string[] = [];
       for (const x of (cc ?? "").split(",").map((t) => t.trim()).filter((t) => t !== "")) {
         if (x.length > 100) g("Barang", baris, "C", "BARIS_TIDAK_VALID", "ID Toqoo terlalu panjang");
@@ -315,7 +316,7 @@ export class BarangMasterPalsu {
         baris, kode: a, id: lama?.id ?? null, tokoId: tokoB, nama: b, merek: merekEja, kategori: d === null ? null
           : (this.i.barang.find((x) => x.kategori.toLowerCase() === d.toLowerCase())?.kategori ?? [...brg.values()].find((x) => x.kategori?.toLowerCase() === d.toLowerCase())?.kategori ?? d),
         dasar: f?.toLowerCase() ?? null, dasarAkhir: f?.toLowerCase() ?? lama?.satuanDasar ?? null, tebal, ukuran: h, volume, stok,
-        supplier: k === null ? null : k.replace(/ {2,}/g, " "), pecahan: ya(mm) ?? null, toqoo: ids, lama,
+        supplier: k === null ? null : k.replace(/ {2,}/g, " "), pecahan: ya(mm) ?? null, kembaran: oo, toqoo: ids, lama,
       });
     }
 
@@ -426,6 +427,26 @@ export class BarangMasterPalsu {
         b.diubah = waktu;
         hargaBaru += 1;
       }
+    }
+    // [rev 3.28] the twins of column O, once every item of the file is written (a twin may be a new item of the file). [Builder decision]
+    // Mirrors _cari_kembaran's refusals (not found, itself, same store, unit/fraction differ, chained, already used); no pemilik-of-both rule.
+    // A refusal collects a row error and the whole call is refused (IMPOR_ADA_GALAT); the adapter puts the arrays back (cadangkan).
+    for (const p of [...brg.values()].filter((x) => x.kembaran !== null).sort((x, y) => x.baris - y.baris)) {
+      const b = idDari.get(p.kode.toLowerCase())!;
+      const y = this.i.barang.find((x) => x.kode.toLowerCase() === p.kembaran!.toLowerCase());
+      const sebab = !y ? "tidak_ditemukan" : y.id === b.id ? "diri_sendiri" : y.tokoId === b.tokoId ? "toko_sama"
+        : y.satuanDasar !== b.satuanDasar || y.qtyPecahanBoleh !== b.qtyPecahanBoleh ? "satuan"
+          : (y.kembaranId ?? null) !== null || this.i.barang.some((x) => x.kembaranId === b.id) ? "berantai"
+            : this.i.barang.some((x) => x.kembaranId === y.id && x.id !== b.id) ? "sudah_dipakai" : null;
+      if (sebab !== null) { g("Barang", p.baris, "O", "KEMBARAN_TIDAK_VALID", sebab); continue; }
+      if ((b.kembaranId ?? null) === y!.id) continue;
+      b.kembaranId = y!.id;
+      b.diubah = waktu;
+    }
+    if (galat.length) {
+      throw new Tolak("IMPOR_ADA_GALAT", {
+        baris: galat.sort((x, y) => String(x.lembar).localeCompare(String(y.lembar)) || Number(x.baris) - Number(y.baris) || String(x.kolom).localeCompare(String(y.kolom))),
+      });
     }
     return {
       laporan: {

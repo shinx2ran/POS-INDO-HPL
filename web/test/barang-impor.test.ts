@@ -499,7 +499,7 @@ describe("the header check names the current template", () => {
     const baris = [[...JUDUL_HARGA]];
     baris[0]![6] = "Catatan";
     const s = periksaJudul(baris, JUDUL_HARGA, LEMBAR_HARGA)!;
-    expect(s).toMatch(/Pakai templat barang versi 6 \(versi 5 juga bisa\)/);
+    expect(s).toMatch(/Pakai templat barang versi 7 \(versi 5 dan 6 juga bisa\)/);
     expect(s).not.toMatch(/Pakai templat barang versi 5/);
   });
 });

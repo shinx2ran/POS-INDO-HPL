@@ -214,7 +214,7 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
     <section aria-label="Impor barang" className="mt-6 flex flex-col gap-2 rounded bg-white p-4">
       <h2 className="font-semibold">Impor dari templat (lembar “Barang” dan “Satuan &amp; Harga”)</h2>
       <p className="text-xs text-slate-500">
-        Pilih templat barang versi 6 yang sudah diisi (versi 5 juga bisa, tanpa kolom Merek). Berkas diperiksa dulu di sini dan belum ada yang disimpan. Baris yang bermasalah dilewati, sisanya dimuat
+        Pilih templat barang versi 7 yang sudah diisi (versi 5 dan 6 juga bisa, tanpa kolom Merek atau Kembaran). Berkas diperiksa dulu di sini dan belum ada yang disimpan. Baris yang bermasalah dilewati, sisanya dimuat
         per bagian. Berkas yang sama aman dikirim ulang. Berkas lama akan mengembalikan harga lama. Harga modal dimuat bersama stok awal, bukan di sini.
       </p>
       <div className="flex flex-col gap-1 rounded border border-slate-200 p-2" aria-label="Daftar harga">
@@ -255,6 +255,9 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
                   : "Kolom Merek ada, tetapi tidak ada barang yang bermerek di berkas ini: merek yang sudah tersimpan tidak berubah.")
                 : "Berkas ini tidak punya kolom Merek (templat versi 5): merek barang tidak diubah."}
             </p>
+          ) : null}
+          {h.grup.length > 0 && h.kembaran.jumlah > 0 ? (
+            <p className="text-sm" data-testid="ringkas-kembaran">Stok lama (kembaran): {h.kembaran.jumlah} barang</p>
           ) : null}
           {banding && h.grup.length > 0 ? (
             <div className="flex flex-col gap-2">

@@ -99,8 +99,9 @@ describe("Barang import with the version 7 template (the twin is sent)", () => {
     const a = await siap();
     await screen.findByRole("table", { name: "Daftar barang" });
     await unggah(u, berkasBarang(
-      [barang("K-100-P", { nama: "Papan Stok Lama", kategori: "Plywood", toko: "Toko kedua", merek: null, kembaran: "K-100" }), barang("K-101", { nama: "Papan Tanpa Kembaran", kategori: "Plywood", merek: null, kembaran: null })],
-      [satuan("K-100-P", "lembar", { standar: 120000 }), satuan("K-101", "lembar", { standar: 130000 })],
+      [barang("K-100", { nama: "Papan Induk", kategori: "Plywood", merek: null, kembaran: null }),
+        barang("K-100-P", { nama: "Papan Stok Lama", kategori: "Plywood", toko: "Toko kedua", merek: null, kembaran: "K-100" }), barang("K-101", { nama: "Papan Tanpa Kembaran", kategori: "Plywood", merek: null, kembaran: null })],
+      [satuan("K-100", "lembar", { standar: 120000 }), satuan("K-100-P", "lembar", { standar: 120000 }), satuan("K-101", "lembar", { standar: 130000 })],
       { judulBarang: JUDUL_BARANG_V7, daftar: true },
     ));
     await screen.findByTestId("ringkas-cek");
@@ -127,5 +128,93 @@ describe("Barang import with the version 7 template (the twin is sent)", () => {
     expect(kirim).toHaveLength(1);
     expect(kirim[0]).not.toHaveProperty("o");
     expect(kirim[0]!.n).toBe("Kayuku");
+  });
+});
+
+describe("the preview and the fake import of the twin", () => {
+  const kembaranDi = async (a: AdapterPalsu, kode: string) => {
+    const semua = await Promise.all(a.toko.map((t) => a.katalogKasir(t.id, 1000, 0)));
+    return semua.flat().find((r) => r.kode === kode)?.kembaranId ?? null;
+  };
+  const idDi = async (a: AdapterPalsu, kode: string) => {
+    const semua = await Promise.all(a.toko.map((t) => a.katalogKasir(t.id, 1000, 0)));
+    return semua.flat().find((r) => r.kode === kode)?.barangId ?? null;
+  };
+
+  it("cekBarang counts the twin codes of the items that will be sent; the column flag follows the header", () => {
+    const kepala = [...JUDUL_BARANG, JUDUL_MEREK, JUDUL_KEMBARAN] as Sel[];
+    const baris = (kode: string, kemb: string | null): Sel[] => [kode, "Papan Uji", null, "Plywood", "CV", "lembar", null, null, null, null, null, null, null, null, kemb];
+    const harga: Sel[][] = [[...JUDUL_HARGA], ["B-1", "lembar", "1", "100000", null, null], ["B-2", "lembar", "1", "100000", null, null], ["B-3", "lembar", "1", "100000", null, null]];
+    const h = cekBarang([kepala, baris("B-1", "B-1-P"), baris("B-2", null), baris("B-3", "B 3")], harga, { CV: "CV Contoh Jaya" });
+    expect(h.kembaran).toEqual({ kolom: true, jumlah: 1 }); // B-3 is refused, so its code is not counted
+    const v6 = cekBarang([[...JUDUL_BARANG, JUDUL_MEREK, "Cek (otomatis)"] as Sel[], baris("B-1", "OK")], harga, { CV: "CV Contoh Jaya" });
+    expect(v6.kembaran).toEqual({ kolom: false, jumlah: 0 });
+  });
+
+  it("the preview shows one line with the count, and none when no row carries a twin code", async () => {
+    const u = userEvent.setup();
+    await siap();
+    await screen.findByRole("table", { name: "Daftar barang" });
+    await unggah(u, berkasBarang(
+      [barang("P-1", { kategori: "Plywood", merek: null, kembaran: null }), barang("P-1-P", { kategori: "Plywood", toko: "Toko kedua", merek: null, kembaran: "P-1" })],
+      [satuan("P-1", "lembar"), satuan("P-1-P", "lembar")],
+      { judulBarang: JUDUL_BARANG_V7, daftar: true },
+    ));
+    expect((await screen.findByTestId("ringkas-kembaran")).textContent).toBe("Stok lama (kembaran): 1 barang");
+  });
+
+  it("no line when the file has no twin codes", async () => {
+    const u = userEvent.setup();
+    await siap();
+    await screen.findByRole("table", { name: "Daftar barang" });
+    await unggah(u, berkasBarang([barang("P-2", { kategori: "Plywood", merek: null, kembaran: null })], [satuan("P-2", "lembar")], { judulBarang: JUDUL_BARANG_V7, daftar: true }));
+    await screen.findByTestId("ringkas-cek");
+    expect(screen.queryByTestId("ringkas-kembaran")).toBeNull();
+  });
+
+  it("the fake sets kembaranId from o, also to an item that is new in the same file", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    await screen.findByRole("table", { name: "Daftar barang" });
+    await unggah(u, berkasBarang(
+      [barang("T-1-P", { kategori: "Plywood", toko: "Toko kedua", merek: null, kembaran: "t-1" }), barang("T-1", { kategori: "Plywood", merek: null, kembaran: null })],
+      [satuan("T-1-P", "lembar"), satuan("T-1", "lembar")],
+      { judulBarang: JUDUL_BARANG_V7, daftar: true },
+    ));
+    await screen.findByTestId("ringkas-cek");
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await screen.findByText(/Selesai: /);
+    expect(await kembaranDi(a, "T-1-P")).toBe(await idDi(a, "T-1"));
+    expect(await kembaranDi(a, "T-1")).toBeNull();
+  });
+
+  it("an unknown twin code refuses the part that names it (IMPOR_ADA_GALAT on column O) and saves nothing of that part", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    await screen.findByRole("table", { name: "Daftar barang" });
+    await unggah(u, berkasBarang(
+      [barang("U-1", { kategori: "Plywood", merek: null, kembaran: null }), barang("U-1-P", { kategori: "Plywood", toko: "Toko kedua", merek: null, kembaran: "TAK-ADA" })],
+      [satuan("U-1", "lembar"), satuan("U-1-P", "lembar")],
+      { judulBarang: JUDUL_BARANG_V7, daftar: true },
+    ));
+    await screen.findByTestId("ringkas-cek");
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await screen.findByText(/Ditolak, tidak ada yang disimpan/);
+    expect(await idDi(a, "U-1-P")).toBeNull(); // (the file is sent one store at a time: the CV part, U-1, is a call of its own)
+  });
+
+  it("a twin in the same store, or one that already has a twin, is refused", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    await screen.findByRole("table", { name: "Daftar barang" });
+    await unggah(u, berkasBarang(
+      [barang("V-1", { kategori: "Plywood", merek: null, kembaran: null }), barang("V-2", { kategori: "Plywood", merek: null, kembaran: "V-1" })],
+      [satuan("V-1", "lembar"), satuan("V-2", "lembar")],
+      { judulBarang: JUDUL_BARANG_V7, daftar: true },
+    ));
+    await screen.findByTestId("ringkas-cek");
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await screen.findByText(/Ditolak, tidak ada yang disimpan/);
+    expect(await idDi(a, "V-2")).toBeNull();
   });
 });
