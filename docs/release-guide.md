@@ -192,6 +192,25 @@ Written Mon 7 Dec 2026. This is how the starting figures get into the app on Fri
 - **Customers' old debts:** the sheet *Piutang awal* of your customer file (`templat-pelanggan.xlsx`). The list is optional; an empty sheet loads nothing.
 - **The cash float** (the money in the drawer at the start): one amount, up to Rp 100.000.000.
 
+**Old stock and the twin items (added Fri 11 Dec 2026; owner decisions of 11 Dec, spec decisions 303 to 306)**
+
+The goods on the shelves on 31 Dec were bought personally, without a faktur pajak. They are the second store's stock and are sold first, through the second store. The CV sells an item only once that item's old stock is gone.
+
+- **The item file has two rows for such an item.** The CV's row keeps the code (for example `HPL-001`). The old-stock row has the same code with `-P` (`HPL-001-P`), store *Toko kedua*, and in column O, **Kembaran**, the CV's code. Items only the second store sells have one row, as before.
+- **The count of 30 and 31 Dec is one count, for the second store.** Count each shelf once. Write every row with the `-P` code (or with the second store's own code for its own lines). Do not split a shelf between the stores.
+- **The CV gets no stock load.** Its stock starts at zero and comes in through purchases with a faktur pajak, entered in the app under the CV's code. Never enter a purchase under a `-P` code: old stock only goes down.
+- **Exception:** goods the CV itself bought with a faktur pajak and still has on 31 Dec. Tell me before the count; they are counted on their own sheet under the CV's code and loaded for the CV, and they must be told apart on the shelf.
+- **Harga modal goes on the `-P` row** (and on the second store's own rows): column G of *Satuan & Harga*, what you paid. The CV's rows need none.
+- **Negative stock.** Before the first sale, in *Pengaturan toko*, set the second store's **Stok minus** to **Blokir**. Then the old stock cannot be sold below zero, and the till moves to the CV's stock by itself when the old stock runs out.
+- **Later counts.** Old and new sheets of one item lie on the same shelf and look the same. The app treats the old ones as sold first. How a routine count of such a shelf is split between the two stores is not decided yet; until it is, do routine counts of twin items only after their old stock shows zero.
+
+Commands for the old stock (the same steps as below, store `TOKO2`; you paste them in Cloud Shell after uploading the two files there, and send me what it prints; the files are never put on GitHub):
+
+```
+node tools/muat-saldo-awal.mjs stok --toko TOKO2 --hitung hitung-31-des.xlsx --barang templat-barang.xlsx --cloud --lingkungan produksi
+node tools/muat-saldo-awal.mjs stok --toko TOKO2 --hitung hitung-31-des.xlsx --barang templat-barang.xlsx --cloud --lingkungan produksi --muat
+```
+
 **The tool always shows first and writes only when told.** Every command below, as written, is a **dry run**: it checks the files, prints what it would load (rows, totals in rupiah, every problem with its Excel row number such as `Hitung!12` or `Piutang awal!7`) and writes nothing. Only the same command with `--muat` added loads for real. A file loads once: running the same file again is refused ("sudah dimuat"), so a double click cannot double the stock. Two loads started at the same moment cannot both go in either: the second stops ("DIHENTIKAN") and asks to be run again. If the store already has opening stock (for example a re-saved copy of the same count file), the stock load stops and names the batches already there and the item codes concerned; add `--stok-tambahan` only when you really mean to load more stock on top (a second shelf, a late count).
 
 **Commands** (store `CV`; use `TOKO2` for the second store, run the same steps for it on the same days; practice copy: `--cloud --lingkungan latihan`, production: `--cloud --lingkungan produksi`):
