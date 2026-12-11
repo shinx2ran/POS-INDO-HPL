@@ -351,6 +351,10 @@ export class AdapterFirebase implements Adapter {
   async riwayatHariIni(toko: string, batas: number, lewati: number) {
     return ambilDaftar(await this.baca("RiwayatHariIni", { toko, batas, lewati }), "vRiwayatNotas").map((r) => keRiwayat(r, toko));
   }
+  async riwayatNota(toko: string, notaId: string) {
+    const r = ambilDaftar(await this.baca("RiwayatNota", { toko, nota: notaId }), "vRiwayatNotas")[0];
+    return r ? keRiwayat(r, toko) : null;
+  }
   async tagihanPelanggan(toko: string, pelanggan: string): Promise<Tagihan[]> {
     return ambilDaftar(await this.baca("TagihanPelanggan", { toko, pelanggan }), "vTagihanTerbukas").map((r) => ({
       tokoId: u(r.tokoId ?? toko), pelangganId: u(r.pelangganId ?? pelanggan), jenis: r.jenis === "piutang_awal" ? "piutang_awal" : "nota", notaId: uN(r.notaId),

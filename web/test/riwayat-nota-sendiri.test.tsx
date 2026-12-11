@@ -49,6 +49,16 @@ async function dunia(pemilikSaja: boolean) {
 }
 
 describe("[rev 3.30, decision 302] the fake's NotaById / NotaByNomor", () => {
+  it("[rev 3.35] riwayatNota: the list row of one nota of any date follows the same rule", async () => {
+    const { a, rekan, sendiri } = await dunia(true);
+    await a.masuk("kasir@contoh.test", "sandi123");
+    expect(await a.riwayatNota(CV, rekan.id)).toBeNull();
+    expect(await a.riwayatNota(CV, "00000000-0000-4000-8000-0000000000ff")).toBeNull();
+    expect(await a.riwayatNota(CV, sendiri.id)).toMatchObject({ notaId: sendiri.id, nomor: sendiri.nomor, status: "aktif" });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    expect(await a.riwayatNota(CV, rekan.id)).toMatchObject({ notaId: rekan.id, hariIni: false });
+  });
+
   it("switch on: a kasir reads only their own nota; a colleague's reads as not found, as a wrong id or number does", async () => {
     const { a, rekan, sendiri } = await dunia(true);
     await a.masuk("kasir@contoh.test", "sandi123");

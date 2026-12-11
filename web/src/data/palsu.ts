@@ -533,6 +533,12 @@ export class AdapterPalsu implements Adapter {
     const n = this.nota.find((x) => x.toko_id === toko && x.nomor === nomor.trim());
     return n && this.bolehBukaNota(toko, n) ? this.salinNota(n) : null;
   }
+  async riwayatNota(toko: string, notaId: string) {
+    this.jaringan();
+    this.anggota(toko);
+    const n = this.nota.find((x) => x.toko_id === toko && x.id === notaId);
+    return n && this.bolehBukaNota(toko, n) ? this.riwayatBaris(n) : null;
+  }
   private riwayatBaris(n: NotaPalsu): BarisRiwayat {
     return {
       tokoId: n.toko_id, notaId: n.id, nomor: n.nomor, tanggal: n.tanggal, hariIni: n.tanggal === this.tanggal(), waktu: n.waktu,

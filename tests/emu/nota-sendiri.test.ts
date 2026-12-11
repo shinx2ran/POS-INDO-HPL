@@ -248,6 +248,20 @@ describe("[rev 3.32, decision 304] store 2: the device key, today's list and the
     }
   });
 
+  it("[rev 3.35, decision 307] RiwayatNota: one nota's list row for the saver, the kasir_senior and the owner; nothing for a colleague, a konsultan or another store's user", async () => {
+    const baris = (d: Perangkat, toko: string, id: string) =>
+      kueri<{ vRiwayatNotas: J[] }>(d.dc, "RiwayatNota", { toko, nota: id }).then((x) => x.vRiwayatNotas);
+    for (const d of [p.kasirA, p.senior, p.pemilik]) {
+      const r = await baris(d, TOKO2, nota.id);
+      expect(r.map((x) => polos(String(x.notaId)))).toEqual([polos(nota.id)]);
+      expect(r[0]).toMatchObject({ nomor: nota.nomor, status: "aktif", kasirUid: U.kasirA });
+    }
+    for (const d of [p.kasirB, p.konsultan]) expect(await baris(d, TOKO2, nota.id)).toEqual([]);
+    expect(await baris(p.kasirA, TOKO2, randomUUID())).toEqual([]);
+    // the store in the question must be the nota's own store
+    expect(await baris(p.pemilik, CV, nota.id)).toEqual([]);
+  });
+
   it("minta_cetak: a colleague's request is refused as an unknown document and queues nothing; the saver, the senior and the owner print", async () => {
     const tiada = await cetak(p.kasirB, TOKO2, randomUUID());
     expect(tiada).toMatchObject({ ok: false, kode: "DOKUMEN_TIDAK_DITEMUKAN" });

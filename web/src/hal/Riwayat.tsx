@@ -217,11 +217,11 @@ export function Riwayat() {
   }, [adapter, baca, toko, dari, sampai, hari]);
   useEffect(() => { void muat(); }, [muat]);
 
-  /** The list row of a nota (status and what is left to pay): the same reads as the list above, for the nota's own date. */
-  const barisNota = async (notaId: string, tanggal: string) => {
+  /** The list row of a nota (status and what is left to pay). */
+  const barisNota = async (notaId: string) => {
     if (!toko) return null;
-    return baca(() => (tanggal === hari ? adapter.riwayatHariIni(toko, 200, 0) : adapter.riwayat(toko, tanggal, tanggal, 500, 0)))
-      .then((h) => (h.ok ? { baris: h.nilai.find((r) => r.notaId === notaId) ?? null } : { pesan: h.pesan }));
+    // [rev 3.35] one row by the nota's id: a kasir of an owner-only-reports store may not read the list of an earlier date
+    return baca(() => adapter.riwayatNota(toko, notaId)).then((h) => (h.ok ? { baris: h.nilai } : { pesan: h.pesan }));
   };
   /** "Cari nomor ini di semua tanggal": the nota with exactly this number on any date, opened in the detail dialog. */
   const cariSemuaTanggal = async (nomorLangsung?: string) => {
@@ -233,7 +233,7 @@ export function Riwayat() {
       const h = await baca(async () => (await adapter.notaByNomor(toko, nomor)) ?? (nomor !== nomor.toUpperCase() ? adapter.notaByNomor(toko, nomor.toUpperCase()) : null));
       if (!h.ok) return setInfoCari(h.pesan);
       if (!h.nilai) return setInfoCari("Nota tidak ditemukan");
-      const r = await barisNota(h.nilai.id, h.nilai.tanggal);
+      const r = await barisNota(h.nilai.id);
       if (r && "pesan" in r) return setInfoCari(r.pesan ?? null);
       if (!r?.baris) return setInfoCari("Nota tidak ditemukan");
       setLuar(r.baris);
@@ -244,7 +244,7 @@ export function Riwayat() {
   };
   /** After a cancel in the dialog of a nota found by number: read its row again so the dialog shows its new status. */
   const muatUlangLuar = async (b: BarisRiwayat) => {
-    const r = await barisNota(b.notaId, b.tanggal);
+    const r = await barisNota(b.notaId);
     if (r && "baris" in r && r.baris) setLuar(r.baris);
   };
 

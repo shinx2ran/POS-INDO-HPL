@@ -216,6 +216,23 @@ query RiwayatHariIni($toko: UUID!, $batas: Int!, $lewati: Int!)
   }
 }
 
+# operasional. [rev 3.35, decision 307] The list row (status, what is left to pay) of ONE nota of any date, for a nota found by
+# its number. The same rule as NotaById: in an owner-only-reports store a kasir or konsultan gets only a nota they saved.
+query RiwayatNota($toko: UUID!, $nota: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  vRiwayatNotas(where: { _and: [{ tokoId: { eq: $toko } }, { notaId: { eq: $nota } }, { _or: [
+      { kasirUid: { eq_expr: "auth.uid" } },
+      { toko: { laporanPemilikSaja: { eq: false } } },
+      { toko: { keanggotaanTokos_on_toko: { exist: { penggunaUid: { eq_expr: "auth.uid" }, peran: { in: ["pemilik", "kasir_senior"] }, aktif: { eq: true } } } } }
+    ] }] }, limit: 1) {
+    notaId nomor tanggal hariIni waktu asal jenisNota pelangganId pembeliNama kasirUid kasirNama total ppn metode status
+    notaPenggantiId sisaTempo kunciPerangkat
+  }
+}
+
 # operasional. Open bills for the tempo-payment screen; terima_pembayaran_tempo takes notaId or piutangAwalId.
 query TagihanPelanggan($toko: UUID!, $pelanggan: UUID!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {

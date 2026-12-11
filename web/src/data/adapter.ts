@@ -142,6 +142,8 @@ export interface Adapter {
   notaByNomor(toko: string, nomor: string): Promise<NotaLengkap | null>;
   riwayat(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<BarisRiwayat[]>;
   riwayatHariIni(toko: string, batas: number, lewati: number): Promise<BarisRiwayat[]>;
+  /** [rev 3.35] The list row of one nota of any date (null: no such nota, or not this user's to open). */
+  riwayatNota(toko: string, notaId: string): Promise<BarisRiwayat | null>;
   tagihanPelanggan(toko: string, pelanggan: string): Promise<Tagihan[]>;
   sesiKasAktif(toko: string): Promise<KeadaanLaci>;
   /** [rev 3.25] SesiKasTutup (pemilik): closed drawer sessions with tanggal in dari..sampai (YYYY-MM-DD, WIB), newest closing first. */
