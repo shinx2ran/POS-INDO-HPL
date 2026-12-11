@@ -115,7 +115,12 @@ query NotaById($toko: UUID!, $id: UUID!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
-  notas(where: { tokoId: { eq: $toko }, id: { eq: $id } }, limit: 1) {
+  # [rev 3.30, decision 302] where the store's reports are the owner's only, a kasir (or konsultan) opens only a nota they saved
+  notas(where: { _and: [{ tokoId: { eq: $toko } }, { id: { eq: $id } }, { _or: [
+      { kasirUid: { eq_expr: "auth.uid" } },
+      { toko: { laporanPemilikSaja: { eq: false } } },
+      { toko: { keanggotaanTokos_on_toko: { exist: { penggunaUid: { eq_expr: "auth.uid" }, peran: { in: ["pemilik", "kasir_senior"] }, aktif: { eq: true } } } } }
+    ] }] }, limit: 1) {
       id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
       jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon ongkir total hargaJual dppNilaiLain
       ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pkp aturanPembulatan tarifPpnBp
@@ -144,7 +149,12 @@ query NotaByNomor($toko: UUID!, $nomor: String!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
-  notas(where: { tokoId: { eq: $toko }, nomor: { eq: $nomor } }, limit: 1) {
+  # [rev 3.30, decision 302] where the store's reports are the owner's only, a kasir (or konsultan) opens only a nota they saved
+  notas(where: { _and: [{ tokoId: { eq: $toko } }, { nomor: { eq: $nomor } }, { _or: [
+      { kasirUid: { eq_expr: "auth.uid" } },
+      { toko: { laporanPemilikSaja: { eq: false } } },
+      { toko: { keanggotaanTokos_on_toko: { exist: { penggunaUid: { eq_expr: "auth.uid" }, peran: { in: ["pemilik", "kasir_senior"] }, aktif: { eq: true } } } } }
+    ] }] }, limit: 1) {
       id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
       jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon ongkir total hargaJual dppNilaiLain
       ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pkp aturanPembulatan tarifPpnBp
