@@ -34,7 +34,7 @@ async function pasang(isi: Record<string, string>, opsi: { aktif?: boolean; nama
   const tunggu: Promise<unknown>[] = [];
   for (const f of pendengar) f({ waitUntil: (p) => { tunggu.push(p); } });
   await Promise.all(tunggu);
-  return { ambilAlih: skipWaiting.mock.calls.length, penanda: (diri.__posPulih as { PENANDA: string }).PENANDA };
+  return { ambilAlih: skipWaiting.mock.calls.length, penanda: (diri.__posPulih as { PENANDA: string[] }).PENANDA };
 }
 
 const LAMA = { "/index.html?__WB_REVISION__=aaa": halaman("/assets/index-LAMA.js"), "/assets/index-LAMA.js": "function app(){return 'Kasir'}" };
@@ -58,9 +58,14 @@ describe("sw-pulih: a device stuck on a build that never asks for the take-over"
     expect((await pasang(LAMA, { aktif: false })).ambilAlih).toBe(0);
     expect((await pasang(LAMA, { rusak: true })).ambilAlih).toBe(0);
   });
-  it("the marker is the banner's text, and the worker loads this file", async () => {
+  it("an app with the page mark but another banner text still keeps the rule (the banner's wording may change)", async () => {
+    const BARU = { "/index.html?__WB_REVISION__=ddd": halaman("/assets/index-BARU.js"), "/assets/index-BARU.js": "d.dataset.pembaruan='pos-pembaruan-tanya';const t='Ada versi baru.'" };
+    expect((await pasang(BARU)).ambilAlih).toBe(0);
+  });
+  it("the marks: the page mark set in main.tsx and the banner text of the builds of 10 to 12 Dec; the worker loads this file", async () => {
     const { penanda } = await pasang({});
-    expect(baca("src/komponen/BannerVersi.tsx")).toContain(`"${penanda}.`);
+    expect(penanda).toEqual(["pos-pembaruan-tanya", "Versi baru tersedia"]);
+    expect(baca("src/main.tsx")).toContain('dataset.pembaruan = "pos-pembaruan-tanya"');
     expect(baca("vite.config.ts")).toContain('importScripts: ["sw-pulih.js"]');
   });
 });

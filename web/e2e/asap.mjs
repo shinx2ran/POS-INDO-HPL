@@ -46,6 +46,12 @@ const ok = (teks) => console.log(`ok ${++langkah} - ${teks}`);
 /** The built worker file: the "new version" steps change it on disk and put it back. */
 const berkasSw = join(web, "dist-palsu", "sw.js");
 const swAsli = readFileSync(berkasSw, "utf8");
+// The built main bundle (the one index.html names) carries the mark public/sw-pulih.js looks for. A build without it would be taken
+// over by the next version under a page in use (decision 315).
+{
+  const src = /<script[^>]+src="([^"]+\.js)"/.exec(readFileSync(join(web, "dist-palsu", "index.html"), "utf8"))?.[1];
+  if (!src || !readFileSync(join(web, "dist-palsu", src), "utf8").includes("pos-pembaruan-tanya")) throw new Error(`the main bundle ${src ?? "(none in index.html)"} lacks the mark "pos-pembaruan-tanya" (main.tsx, public/sw-pulih.js)`);
+}
 
 const browser = await (async () => { await tunggu(); return chromium.launch(); })();
 let gagal = false;

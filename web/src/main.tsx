@@ -28,6 +28,8 @@ const updateSW = registerSW({
   onRegisteredSW(swUrl, r) { jagaPembaruan(swUrl, r); },
 });
 aturPembaru(updateSW);
+// The mark public/sw-pulih.js looks for in this bundle: "this app asks before a new version takes over". Keep the string as it is.
+document.documentElement.dataset.pembaruan = "pos-pembaruan-tanya";
 aturPenahan(adaNiatTerbuka);
 
 createRoot(document.getElementById("root")!).render(
