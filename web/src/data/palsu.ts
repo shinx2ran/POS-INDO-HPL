@@ -823,7 +823,19 @@ export class AdapterPalsu implements Adapter {
     this.jaringan();
     if (this.anggota(toko) !== "pemilik") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
     return this.audit.filter((a) => (a.tokoLihat === toko || a.tokoLihat === null) && a.waktu >= dari && a.waktu < sampai && tabel.includes(a.tabel))
-      .sort((a, b) => b.waktu.localeCompare(a.waktu) || b.id.localeCompare(a.id)).slice(lewati, lewati + batas).map((a) => structuredClone(a));
+      .sort((a, b) => b.waktu.localeCompare(a.waktu) || b.id.localeCompare(a.id)).slice(lewati, lewati + batas).map((a) => {
+        const b = structuredClone(a);
+        // as VLogAudit [rev 3.29]: a customer's identity number is shown as its last 4 characters; a change that keeps them is marked
+        if (b.tabel !== "pelanggan") return b;
+        const no = (v: unknown): string | null => {
+          const n = v && typeof v === "object" && !Array.isArray(v) ? (v as M).nomor_identitas : null;
+          return typeof n === "string" ? n : null;
+        };
+        const lama = no(b.sebelum), baru = no(b.sesudah);
+        if (lama !== null) (b.sebelum as M).nomor_identitas = "…" + lama.slice(-4);
+        if (baru !== null) (b.sesudah as M).nomor_identitas = "…" + baru.slice(-4) + (lama !== null && lama !== baru && lama.slice(-4) === baru.slice(-4) ? " (diubah)" : "");
+        return b;
+      });
   }
   /**
    * FAKE ONLY (tests and `npm run web:dev`): add a log_audit row. The real log is written by the database inside each

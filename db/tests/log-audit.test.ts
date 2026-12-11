@@ -480,11 +480,14 @@ describe("(e) VLogAudit: the store whose owner sees each row", () => {
     const tabel = (await k.query("SELECT * FROM log_audit ORDER BY waktu, id")).rows;
     const v = await lihat();
     expect(v.length).toBe(tabel.length);
-    const tutup = (j: unknown, t: string): unknown => {
-      const o = j as { nomor_identitas?: unknown } | null;
-      return t === "pelanggan" && o && typeof o.nomor_identitas === "string" ? { ...o, nomor_identitas: "…" + o.nomor_identitas.slice(-4) } : j;
+    const no = (j: unknown): string | null => { const n = (j as { nomor_identitas?: unknown } | null)?.nomor_identitas; return typeof n === "string" ? n : null; };
+    const tutup = (j: unknown, t: string, lain: unknown, sesudah: boolean): unknown => {
+      const n = no(j), l = no(lain);
+      if (t !== "pelanggan" || n === null) return j;
+      const tanda = sesudah && l !== null && l !== n && l.slice(-4) === n.slice(-4) ? " (diubah)" : "";
+      return { ...(j as object), nomor_identitas: "…" + n.slice(-4) + tanda };
     };
-    expect(v.map(({ toko_lihat: _t, ...x }) => x)).toEqual(tabel.map((x) => ({ ...x, sebelum: tutup(x.sebelum, x.tabel), sesudah: tutup(x.sesudah, x.tabel) })));
+    expect(v.map(({ toko_lihat: _t, ...x }) => x)).toEqual(tabel.map((x) => ({ ...x, sebelum: tutup(x.sebelum, x.tabel, x.sesudah, false), sesudah: tutup(x.sesudah, x.tabel, x.sebelum, true) })));
     expect(Object.keys(v[0]!).sort()).toEqual([...Object.keys(tabel[0]), "toko_lihat"].sort());
   });
 
@@ -533,6 +536,15 @@ describe("(e) VLogAudit: the store whose owner sees each row", () => {
     }
     const asli = await k.query("SELECT count(*)::int AS n FROM log_audit WHERE tabel = 'pelanggan' AND sesudah ->> 'nomor_identitas' = '0123456789012345'");
     expect(asli.rows[0].n).toBeGreaterThanOrEqual(1);
+    // a change that keeps the last 4 characters is still seen as a change (the row is taken back: the log itself is append-only)
+    await k.query("SAVEPOINT sama4");
+    await k.query(`INSERT INTO log_audit (id, toko_id, uid, aksi, tabel, rekaman_id, sebelum, sesudah, jalur, kunci, permintaan_aksi_id, waktu)
+      VALUES (gen_random_uuid(), NULL, 'uid-uji-aneh', 'uji_json', 'pelanggan', 'uji-sama-4', $1::jsonb, $2::jsonb, 'T', NULL, NULL, $3)`,
+    [JSON.stringify({ nomor_identitas: "1111111111111234" }), JSON.stringify({ nomor_identitas: "2222222222221234" }), WIB("12:30", FEB)]);
+    const sama = (await lihat("v.rekaman_id = 'uji-sama-4'"))[0]!;
+    expect(sama.sebelum).toEqual({ nomor_identitas: "…1234" });
+    expect(sama.sesudah).toEqual({ nomor_identitas: "…1234 (diubah)" });
+    await k.query("ROLLBACK TO SAVEPOINT sama4");
     // a row without the number (NULL) is left as it is
     const kosong = await lihat("v.tabel = 'pelanggan' AND v.sesudah -> 'nomor_identitas' = 'null'::jsonb");
     for (const x of kosong) expect((x.sesudah as { nomor_identitas: null }).nomor_identitas).toBeNull();
