@@ -45,6 +45,7 @@ import {
   tanpaIsianBagian,
   tokoKeranjang,
 } from "../data/keranjang.ts";
+import type { BarisKeranjang } from "../data/keranjang.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { hargaiUlangBagi, lepasBagi, milliAman, rapikanKembaran, type HasilRapikan, tanpaTandaBagi } from "../data/kembaran.ts";
 import { angka, qtyMasukan, qtyTampil, rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
@@ -553,9 +554,11 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
    * `rapikanKembaran`: a number on an X (old-stock) line is the pair's total in that unit, everything the split made is made again from
    * it; a number on a Y (CV) line is that line's own quantity and the pair is split by the old stock as usual.
    */
-  const ubahQty = (i: number, q: string) => {
+  const ubahQty = (i: number, q: string, id: Pick<BarisKeranjang, "barangId" | "satuanJualId" | "tokoId">) => {
     ubahK((x) => {
       const lama = x.baris[i];
+      // the line at this place is no longer the one typed on (a split moved the lines meanwhile): the number is not given to another line
+      if (!lama || lama.barangId !== id.barangId || lama.satuanJualId !== id.satuanJualId || lama.tokoId !== id.tokoId) return x;
       const sama = !!lama && milliAman(lama.qty) === milliAman(q) && milliAman(q) > 0n;
       let baru: Keranjang = { ...x, baris: x.baris.map((y, j) => (j === i ? { ...y, qty: q } : y)) };
       if (kembaranAktif && lama && !sama) {
@@ -810,7 +813,13 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
    * Koreksi are not split (the catalogue is still read again).
    */
   const sesudahStok = async () => {
-    await Promise.all(tokoIds.map((t) => katalog.segarkan(t).catch(() => undefined)));
+    // entry stays locked while the stock is read again: a second Simpan in that moment would send the cart as it was before the split
+    setSibuk(true);
+    try {
+      await Promise.all(tokoIds.map((t) => katalog.segarkan(t).catch(() => undefined)));
+    } finally {
+      setSibuk(false);
+    }
     if (!kembaranAktif) return;
     // on the latest cart, inside the update (nothing waiting is lost); the refusal's text and the message follow once the cart is drawn
     setK((x) => {
@@ -1409,7 +1418,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
                     </td>
                     <td className="kb-qty">
                       <QtyBaris label={`Qty baris ${i + 1}`} salah={!!g} qty={b.qty} key={`${b.qty}-${bagiKe}`} sedangDiisi={qtySedangDiisi}
-                        pakai={(q) => ubahQty(i, q)} />
+                        pakai={(q) => ubahQty(i, q, b)} />
                     </td>
                     <td className="kb-sat px-1">
                       <select aria-label={`Satuan baris ${i + 1}`} className="kontrol-baris h-9 rounded border border-slate-300 px-1 max-[799px]:h-11 max-[799px]:w-full" value={b.satuanJualId}
