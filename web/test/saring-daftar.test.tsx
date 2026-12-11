@@ -385,8 +385,8 @@ describe("the other list screens: typing filters the loaded rows, clearing resto
         sesi: { tokoId: CV, sesiKasId: "k1", tanggal: "2026-12-07", terbuka: true, dibukaOleh: "Sari Contoh", dibukaPada: "2026-12-07T01:00:00Z", modalAwal: 500_000,
           uangSeharusnya: 725_000, penjualanTunai: 200_000, pelunasan: 0, kasMasuk: 0, kasKeluar: 25_000, setorBank: 0, ditutupPada: null, ditutupOleh: null, uangDihitung: null, selisih: null },
         mutasi: [
-          { jenis: "biaya", jumlah: 25_000, catatan: "beli lakban", waktu: "2026-12-07T02:00:00Z", dibuatOleh: "Sari Contoh", notaId: null, notaNomor: null },
-          { jenis: "bayar_supplier", jumlah: 150_000, catatan: "cicilan lem", waktu: "2026-12-07T02:10:00Z", dibuatOleh: "Budi Contoh", notaId: null, notaNomor: null },
+          { jenis: "biaya", jumlah: 25_000, catatan: "beli lakban", waktu: "2026-12-07T02:00:00Z", dibuatOleh: "Sari Contoh", notaNomor: null },
+          { jenis: "bayar_supplier", jumlah: 150_000, catatan: "cicilan lem", waktu: "2026-12-07T02:10:00Z", dibuatOleh: "Budi Contoh", notaNomor: null },
         ],
       });
       void asli;

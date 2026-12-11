@@ -301,10 +301,12 @@ query SesiKasAktif($toko: UUID!)
   vSesiKases(where: { tokoId: { eq: $toko }, terbuka: { eq: true } }, limit: 1) {
     sesiKasId tanggal terbuka dibukaOleh dibukaPada modalAwal uangSeharusnya penjualanTunai pelunasan kasMasuk kasKeluar setorBank
   }
-  # [rev 3.41, decision 314] `nota`: the nota a row belongs to (a sale, a refund, a tempo payment), so Kas harian can name it and
-  # link to it. Added beside the released fields; the number alone opens nothing (NotaByNomor keeps decision 304's rule).
+  # [rev 3.41, decision 314] `nota { nomor }`: the number of the nota a row belongs to (a sale, a refund, a tempo payment), so Kas
+  # harian can name it and link to it. Added beside the released fields. The NUMBER ONLY, never the id: every member of the store
+  # reads this, also a kasir who may open only their own notas (decision 304); a number opens nothing (NotaByNomor keeps that rule),
+  # while an id is what the actions take.
   mutasiUangs(where: { tokoId: { eq: $toko }, sesiKas: { tokoTerbuka: { eq: $toko } } }, orderBy: [{ waktu: ASC }], limit: 500) {
-    jenis jumlah catatan waktu dibuatOleh nota { id nomor }
+    jenis jumlah catatan waktu dibuatOleh nota { nomor }
   }
 }
 

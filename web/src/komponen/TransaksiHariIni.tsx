@@ -1,13 +1,15 @@
 // "Transaksi hari ini" (Kas harian): every nota of today in this store with its payment type, narrowed by payment type, searched and
 // sorted on the device. Display only: it reads, never writes. The figures of the totals block are taken as the daily report read gives
 // them (never added up from the list); the footer sums only the shown, still-active notas of the list.
+// One store at a time: Kas harian mounts the whole per-store screen with the store as its key, so nothing read for one store is ever
+// shown under the other. Mount it the same way elsewhere.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { BarisRiwayat } from "../data/jenis.ts";
 import type { BarisHarian } from "../data/jenis-laporan.ts";
 import { metodeTampil } from "../data/metode.ts";
 import { saring } from "../data/saring.ts";
-import { rupiah, rupiahBesar, tanggalWib, waktuTampil } from "../data/waktu.ts";
+import { angka, rupiah, rupiahBesar, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
 import { bolehLaporan, bolehSemuaNota } from "./Kerangka.tsx";
 import { useBaca } from "./kirim.ts";
@@ -42,7 +44,9 @@ export function TransaksiHariIni({ toko, pemicu }: { toko: string; pemicu: unkno
   const [baris, setBaris] = useState<BarisRiwayat[] | null>(null);
   const [penuh, setPenuh] = useState(false);
   const [harian, setHarian] = useState<BarisHarian[] | null>(null);
+  // each read's failure apart, so the card can say which part is not fresh
   const [galat, setGalat] = useState<string | null>(null);
+  const [galatHarian, setGalatHarian] = useState<string | null>(null);
   const [cari, setCari] = useState("");
   const [cara, setCara] = useState<string | null>(null);
   const [urutan, setUrutan] = useState<Urutan<KunciUrut>>({ kunci: "waktu", naik: false });
@@ -53,23 +57,26 @@ export function TransaksiHariIni({ toko, pemicu }: { toko: string; pemicu: unkno
     void (async () => {
       const hari = tanggalWib(new Date());
       const laporan = lihatLaporan ? baca(() => adapter.penjualanHarian(toko, { dari: hari, sampai: hari }, 20, 0)) : null;
-      const semua: BarisRiwayat[] = [];
+      const semua = new Map<string, BarisRiwayat>();
       let gagal: string | null = null;
       let terisi = false;
       for (let h = 0; h < MAKS_HALAMAN; h++) {
         const r = await baca(() => adapter.riwayatHariIni(toko, HALAMAN, h * HALAMAN));
         if (no !== urut.current) return;
         if (!r.ok) { gagal = r.pesan; break; }
-        semua.push(...r.nilai);
+        // a sale saved between two page reads moves every row down by one, so the next page starts with a nota already read:
+        // each nota is kept once (first seen, so the order of the read stays)
+        for (const x of r.nilai) if (!semua.has(x.notaId)) semua.set(x.notaId, x);
         if (r.nilai.length < HALAMAN) break;
         if (h === MAKS_HALAMAN - 1) terisi = true;
       }
       const l = laporan ? await laporan : null;
       if (no !== urut.current) return;
-      // a failed read keeps what was shown before
-      if (!gagal) { setBaris(semua); setPenuh(terisi); }
+      // a failed read keeps what was shown before, and the card says which part was not read again
+      if (gagal === null) { setBaris([...semua.values()]); setPenuh(terisi); }
       if (l?.ok) setHarian(l.nilai);
-      setGalat(gagal ?? (l && !l.ok ? l.pesan : null));
+      setGalat(gagal);
+      setGalatHarian(l && !l.ok ? l.pesan : null);
     })();
     // a read still on its way when the card goes (or is asked again) is dropped
     return () => { urut.current++; };
@@ -112,7 +119,10 @@ export function TransaksiHariIni({ toko, pemicu }: { toko: string; pemicu: unkno
         tidak dijumlahkan.
       </Bantuan>}>
       {semuaNota ? null : <p className="ds-keterangan">Hanya nota yang Anda buat sendiri hari ini yang tampil.</p>}
-      {galat ? <PesanInfo warna="kuning">{galat}</PesanInfo> : null}
+      {galat ? <PesanInfo warna="kuning">{baris === null ? "Daftar nota tidak dapat dimuat" : "Daftar nota belum diperbarui"}: {galat}</PesanInfo> : null}
+      {!galat && galatHarian ? (
+        <PesanInfo warna="kuning">{harian === null ? "Angka per cara bayar tidak dapat dimuat" : "Angka per cara bayar belum diperbarui"}: {galatHarian}</PesanInfo>
+      ) : null}
       {lihatLaporan && harian ? (
         <div role="group" aria-label="Penjualan hari ini per cara bayar" className="mb-3">
           <h3 className="mb-2 text-sm font-semibold">Penjualan hari ini per cara bayar</h3>
@@ -177,13 +187,13 @@ export function TransaksiHariIni({ toko, pemicu }: { toko: string; pemicu: unkno
                   })}
                 </tbody>
                 <tfoot>
-                  <tr><td colSpan={5}>Jumlah {aktif.length} nota aktif yang tampil</td><td className="ds-angka-kolom" data-testid="jumlah-transaksi-tampil">{rupiah(jumlahAktif)}</td></tr>
+                  <tr><td colSpan={5}>Jumlah {angka(aktif.length)} nota aktif yang tampil</td><td className="ds-angka-kolom" data-testid="jumlah-transaksi-tampil">{rupiah(jumlahAktif)}</td></tr>
                 </tfoot>
               </table>
             </div>
           ) : null}
-          {berakhir > 0 ? <p className="ds-keterangan mt-1">{berakhir} nota diganti atau dibatalkan tidak dijumlahkan.</p> : null}
-          {penuh ? <p className="ds-keterangan mt-1">Menampilkan 1.000 nota terbaru hari ini.</p> : null}
+          {berakhir > 0 ? <p className="ds-keterangan mt-1">{angka(berakhir)} nota diganti atau dibatalkan tidak dijumlahkan.</p> : null}
+          {penuh ? <p className="ds-keterangan mt-1">Menampilkan {angka(semuaBaris.length)} nota terbaru hari ini.</p> : null}
         </>
       )}
     </Kartu>

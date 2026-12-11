@@ -691,7 +691,7 @@ export class AdapterPalsu implements Adapter {
     if (!s) return { sesi: null, mutasi: [] };
     return { sesi: this.vSesi(s), mutasi: this.mutasi.filter((x) => x.sesiId === s.id).map(({ jenis, jumlah, catatan, waktu, dibuatOleh }) => {
       const nota = this.notaMutasi(toko, jenis, catatan);
-      return { jenis, jumlah, catatan: nota ? null : catatan, waktu, dibuatOleh, notaId: nota?.id ?? null, notaNomor: nota?.nomor ?? null };
+      return { jenis, jumlah, catatan: nota ? null : catatan, waktu, dibuatOleh, notaNomor: nota?.nomor ?? null };
     }) };
   }
   /** The fake keeps a nota's number in the note of a sale, refund or tempo-payment row; the database keeps the nota itself (and no note). */

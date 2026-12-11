@@ -2,6 +2,7 @@
 // one number that matters stands out, and a list can be narrowed and sorted the same way everywhere. Display only: nothing here
 // reads or writes data. The look is in gaya/app.css under "Design system v2" (classes ds-*).
 import { type ReactNode, useId, useState } from "react";
+import { angka } from "../data/waktu.ts";
 
 /** A white panel with an optional heading row (title left, actions right). */
 export function Kartu({ judul, kanan, children, className = "", tegas = false, ...p }: React.HTMLAttributes<HTMLElement> & { judul?: ReactNode; kanan?: ReactNode; tegas?: boolean }) {
@@ -47,7 +48,7 @@ export function Lencana({ warna = "abu", children }: { warna?: WarnaLencana; chi
 export function ChipSaring({ aktif, jumlah, children, ...p }: React.ButtonHTMLAttributes<HTMLButtonElement> & { aktif: boolean; jumlah?: number }) {
   return (
     <button type="button" aria-pressed={aktif} className={`ds-chip ${aktif ? "ds-chip-aktif" : ""}`} {...p}>
-      {children}{jumlah !== undefined ? <span className="ds-chip-jumlah">{jumlah}</span> : null}
+      {children}{jumlah !== undefined ? <span className="ds-chip-jumlah">{angka(jumlah)}</span> : null}
     </button>
   );
 }

@@ -371,7 +371,7 @@ export class AdapterFirebase implements Adapter {
         const nota = (m.nota ?? null) as R | null;
         return {
           jenis: String(m.jenis), jumlah: n(m.jumlah), catatan: s(m.catatan), waktu: String(m.waktu), dibuatOleh: String(m.dibuatOleh ?? ""),
-          notaId: nota ? uN(nota.id) : null, notaNomor: nota ? s(nota.nomor) : null,
+          notaNomor: nota ? s(nota.nomor) : null,
         };
       }),
     };

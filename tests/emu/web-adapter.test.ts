@@ -123,13 +123,14 @@ describe("AdapterFirebase reads and route B", () => {
     const l = await a.sesiKasAktif(CV);
     expect(l.sesi).toMatchObject({ tokoId: CV, terbuka: true });
     expect(l.mutasi.length).toBeGreaterThan(0);
-    // [rev 3.41] a sale's row names its nota (Kas harian links to it); the database keeps no note on such a row
+    // [rev 3.41] a sale's row names its nota by its number (Kas harian links to it); the database keeps no note on such a row.
+    // toEqual is exact: the row carries the number and nothing else of the nota (no id: decision 314).
     expect(l.mutasi.find((m) => m.notaNomor === nota.nomor)).toEqual({
-      jenis: "penjualan", jumlah: nota.total, catatan: null, waktu: expect.any(String), dibuatOleh: KASIR, notaId: nota.id, notaNomor: nota.nomor,
+      jenis: "penjualan", jumlah: nota.total, catatan: null, waktu: expect.any(String), dibuatOleh: KASIR, notaNomor: nota.nomor,
     });
     // a row that belongs to no nota (cash in and out, a deposit) names none
     for (const m of l.mutasi.filter((x) => !["penjualan", "pengembalian", "pelunasan_tempo"].includes(x.jenis))) {
-      expect({ notaId: m.notaId, notaNomor: m.notaNomor }, JSON.stringify(m)).toEqual({ notaId: null, notaNomor: null });
+      expect(m.notaNomor, JSON.stringify(m)).toBeNull();
     }
   });
 

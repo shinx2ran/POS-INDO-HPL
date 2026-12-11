@@ -301,8 +301,7 @@ export interface MutasiLaci {
   catatan: string | null;
   waktu: string;
   dibuatOleh: string;
-  /** [rev 3.41] the nota this row belongs to (a sale, a refund, a tempo payment); null on every other row */
-  notaId: string | null;
+  /** [rev 3.41] the number of the nota this row belongs to (a sale, a refund, a tempo payment); null on every other row */
   notaNomor: string | null;
 }
 

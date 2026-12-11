@@ -62,8 +62,8 @@ export interface BarangPalsu {
   diubah: string;
 }
 
-/** The fake keeps a nota's number in the note of its rows; the read (sesiKasAktif) turns it into notaId and notaNomor. */
-export interface MutasiPalsu extends Omit<MutasiLaci, "notaId" | "notaNomor"> {
+/** The fake keeps a nota's number in the note of its rows; the read (sesiKasAktif) turns it into notaNomor. */
+export interface MutasiPalsu extends Omit<MutasiLaci, "notaNomor"> {
   /** mutasi_uang.id (kept for the rows a later action names: kas_tunai, kaitkan_kas_pembelian) */
   id?: string;
   tokoId: string;

@@ -267,8 +267,9 @@ describe("Mutasi laci: nota links", () => {
     const taut = await within(mutasi).findByRole("link", { name: nomor });
     expect(taut.getAttribute("href")).toBe(`/riwayat?nota=${encodeURIComponent(nomor)}`);
     await u.type(within(mutasi).getByRole("searchbox", { name: "Cari" }), nomor);
-    await waitFor(() => expect(within(mutasi).getByRole("link", { name: nomor })).toBeTruthy());
-    expect(within(mutasi).getAllByRole("link").length).toBeGreaterThanOrEqual(1);
+    // two cash sales are in the drawer; the number keeps its own row only
+    await waitFor(() => expect(mutasi.querySelectorAll("tbody tr")).toHaveLength(1));
+    expect(within(mutasi).getByRole("link", { name: nomor })).toBeTruthy();
   });
 
   it("8b. the restricted kasir: the same number is plain text, not a link; the search still finds it", async () => {
@@ -282,6 +283,22 @@ describe("Mutasi laci: nota links", () => {
     await u.type(within(mutasi).getByRole("searchbox", { name: "Cari" }), nomor);
     await waitFor(() => expect(mutasi.textContent).toContain(nomor));
     expect(within(mutasi).queryByRole("link")).toBeNull();
+  });
+});
+
+describe("the kasir_senior of a store whose reports are the owner's only: every nota, no report", () => {
+  it("8c. lists and links every nota of the day (no own-notas line), and the report is neither shown nor read", async () => {
+    const a = await duniaNyata(true, "senior@contoh.test");
+    const spi = vi.spyOn(a, "penjualanHarian");
+    pasang(a, "/kas");
+    const kartu = await screen.findByRole("region", { name: "Transaksi hari ini" });
+    await waitFor(() => expect(nomorUrut(kartu)).toHaveLength(2));
+    expect(within(kartu).queryByText("Hanya nota yang Anda buat sendiri hari ini yang tampil.")).toBeNull();
+    expect(within(kartu).getAllByRole("link")).toHaveLength(2);
+    const mutasi = await screen.findByRole("region", { name: "Mutasi laci" });
+    await waitFor(() => expect(within(mutasi).getAllByRole("link")).toHaveLength(2));
+    expect(within(kartu).queryByRole("group", { name: "Penjualan hari ini per cara bayar" })).toBeNull();
+    expect(spi).not.toHaveBeenCalled();
   });
 });
 
@@ -299,7 +316,81 @@ describe("Transaksi hari ini: reload, failure, paging, store separation", () => 
     vi.spyOn(a, "riwayatHariIni").mockRejectedValue(new Error("putus"));
     pasang(a, "/kas");
     const kartu = await screen.findByRole("region", { name: "Transaksi hari ini" });
-    await waitFor(() => expect(within(kartu).getByText("Tidak ada koneksi")).toBeTruthy());
+    await waitFor(() => expect(within(kartu).getByText("Daftar nota tidak dapat dimuat: Tidak ada koneksi")).toBeTruthy());
+    expect(within(kartu).queryByText("Memuat…")).toBeNull();
+    expect(nomorUrut(kartu)).toEqual([]);
+  });
+
+  it("10b. the report read fails while the list loads: the message names the figures, the list is whole, no figures are shown", async () => {
+    const a = await dunia("pemilik@contoh.test");
+    await aksi(a, "buka_sesi_kas", { modal_awal: 500_000, catatan: null });
+    vi.spyOn(a, "riwayatHariIni").mockResolvedValue(CONTOH);
+    vi.spyOn(a, "penjualanHarian").mockRejectedValue(new Error("putus"));
+    pasang(a, "/kas");
+    const kartu = await screen.findByRole("region", { name: "Transaksi hari ini" });
+    await waitFor(() => expect(within(kartu).getByText("Angka per cara bayar tidak dapat dimuat: Tidak ada koneksi")).toBeTruthy());
+    expect(nomorUrut(kartu)).toHaveLength(6);
+    expect(within(kartu).queryByText(/^Daftar nota/)).toBeNull();
+    expect(within(kartu).queryByRole("group", { name: "Penjualan hari ini per cara bayar" })).toBeNull();
+  });
+
+  it("10c. a later reload that fails keeps the rows and the figures shown before, and says they were not read again", async () => {
+    const a = await dunia("pemilik@contoh.test");
+    await aksi(a, "buka_sesi_kas", { modal_awal: 500_000, catatan: null });
+    const h = (metode: string, jumlah: bigint) => ({ tanggal: "2026-12-07", metode, masuk: jumlah, kembali: 0n, jumlah, pindahan: 0n, pelunasan: 0n });
+    const spi = vi.spyOn(a, "riwayatHariIni").mockResolvedValue(CONTOH);
+    const lap = vi.spyOn(a, "penjualanHarian").mockResolvedValue([h("tunai", 4_321_000n)]);
+    pasang(a, "/kas");
+    const kartu = await screen.findByRole("region", { name: "Transaksi hari ini" });
+    await waitFor(() => expect(nomorUrut(kartu)).toHaveLength(6));
+    await waitFor(() => expect(within(kartu).getByTestId("harian-tunai").textContent).toBe(rupiahBesar(4_321_000n)));
+    // the figures only
+    lap.mockRejectedValue(new Error("putus"));
+    fireEvent.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(() => expect(within(kartu).getByText("Angka per cara bayar belum diperbarui: Tidak ada koneksi")).toBeTruthy());
+    expect(within(kartu).getByTestId("harian-tunai").textContent).toBe(rupiahBesar(4_321_000n));
+    expect(nomorUrut(kartu)).toHaveLength(6);
+    // then the list too: one message, about the list
+    spi.mockRejectedValue(new Error("putus"));
+    fireEvent.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(() => expect(within(kartu).getByText("Daftar nota belum diperbarui: Tidak ada koneksi")).toBeTruthy());
+    expect(within(kartu).queryByText(/^Angka per cara bayar/)).toBeNull();
+    expect(nomorUrut(kartu)).toHaveLength(6);
+    // and a reload that works clears the message
+    spi.mockResolvedValue(CONTOH.slice(0, 2));
+    lap.mockResolvedValue([h("tunai", 5_000n)]);
+    fireEvent.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(() => expect(nomorUrut(kartu)).toHaveLength(2));
+    expect(within(kartu).queryByText(/belum diperbarui|tidak dapat dimuat/)).toBeNull();
+    expect(within(kartu).getByTestId("harian-tunai").textContent).toBe(rupiahBesar(5_000n));
+  });
+
+  it("10d. a page that fails in the middle shows nothing half-read: no rows of the first page, and the message", async () => {
+    const a = await dunia("pemilik@contoh.test");
+    await aksi(a, "buka_sesi_kas", { modal_awal: 500_000, catatan: null });
+    const penuh = Array.from({ length: 200 }, (_, i) => baris(`INV-${i}`, { total: 1_000 }));
+    vi.spyOn(a, "riwayatHariIni").mockImplementation(async (_t, _b, lewati) => { if (lewati === 0) return penuh; throw new Error("putus"); });
+    pasang(a, "/kas");
+    const kartu = await screen.findByRole("region", { name: "Transaksi hari ini" });
+    await waitFor(() => expect(within(kartu).getByText("Daftar nota tidak dapat dimuat: Tidak ada koneksi")).toBeTruthy());
+    expect(nomorUrut(kartu)).toEqual([]);
+    expect(within(kartu).queryByTestId("jumlah-transaksi-tampil")).toBeNull();
+  });
+
+  it("9b. the answer of an older reload that arrives after a newer one is dropped", async () => {
+    const a = await dunia("pemilik@contoh.test");
+    await aksi(a, "buka_sesi_kas", { modal_awal: 500_000, catatan: null });
+    let lepasLama!: (r: BarisRiwayat[]) => void;
+    const lama = new Promise<BarisRiwayat[]>((r) => { lepasLama = r; });
+    const spi = vi.spyOn(a, "riwayatHariIni").mockReturnValueOnce(lama).mockResolvedValue([baris("INV-BARU")]);
+    pasang(a, "/kas");
+    const kartu = await screen.findByRole("region", { name: "Transaksi hari ini" });
+    await waitFor(() => expect(spi).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(() => expect(nomorUrut(kartu)).toEqual(["INV-BARU"]));
+    lepasLama([baris("INV-LAMA")]);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(nomorUrut(kartu)).toEqual(["INV-BARU"]);
   });
 
   it("11a. more than 200 notas: a second page is read (200 then 3 -> 203 listed)", async () => {
@@ -323,17 +414,47 @@ describe("Transaksi hari ini: reload, failure, paging, store separation", () => 
     const kartu = await screen.findByRole("region", { name: "Transaksi hari ini" });
     await waitFor(() => expect(within(kartu).getByText("Menampilkan 1.000 nota terbaru hari ini.")).toBeTruthy());
     expect(spi.mock.calls.map((c) => c[2])).toEqual([0, 200, 400, 600, 800]);
-    expect(kartu.textContent).toContain("Jumlah 1000 nota aktif yang tampil");
+    expect(kartu.textContent).toContain("Jumlah 1.000 nota aktif yang tampil");
+    expect(chip(kartu, /^Semua/).textContent).toBe("Semua1.000");
   });
 
-  it("12. only this store's notas are read and shown, never the other store's", async () => {
+  it("11c. a sale saved between two page reads puts one nota on both pages: it is listed and summed once", async () => {
     const a = await dunia("pemilik@contoh.test");
     await aksi(a, "buka_sesi_kas", { modal_awal: 500_000, catatan: null });
-    const spi = vi.spyOn(a, "riwayatHariIni").mockImplementation(async (toko) => (toko === CV ? [baris("INV-CV1")] : [baris("INV-DUA9", { tokoId: TOKO2 })]));
+    const buat = (dari: number, n: number) => Array.from({ length: n }, (_, i) => baris(`INV-${dari + i}`, { total: 1_000 }));
+    // page 2 starts with the last nota of page 1 (every row moved down by one), then two more
+    vi.spyOn(a, "riwayatHariIni").mockImplementation(async (_t, _b, lewati) => (lewati === 0 ? buat(0, 200) : lewati === 200 ? buat(199, 3) : []));
+    const galat = vi.spyOn(console, "error").mockImplementation(() => {});
     pasang(a, "/kas");
     const kartu = await screen.findByRole("region", { name: "Transaksi hari ini" });
-    await waitFor(() => expect(nomorUrut(kartu)).toEqual(["INV-CV1"]));
+    await waitFor(() => expect(jumlahTampil(kartu)).toBe(rupiah(202_000)));
+    expect(kartu.textContent).toContain("Jumlah 202 nota aktif yang tampil");
+    expect(chip(kartu, /^Semua/).textContent).toBe("Semua202");
+    expect(within(kartu).getAllByTestId("transaksi-INV-199")).toHaveLength(1);
+    expect(galat.mock.calls.some((c) => String(c[0]).includes("same key"))).toBe(false);
+  });
+
+  it("12. a user of two stores: each store's card lists that store's notas only, also after the screen is switched to the other store", async () => {
+    const u = userEvent.setup();
+    vi.setSystemTime(new Date("2027-02-02T03:00:00Z"));   // both stores sell
+    const a = await dunia("kasir@contoh.test");
+    for (const t of [CV, TOKO2]) expect((await a.aksiSekali("buka_sesi_kas", t, kunciBaru(), { versi: 1, modal_awal: 500_000 })).ok).toBe(true);
+    // one mixed cart, saved as the till does: CV 185.000 and the second store 190.000
+    const { versi: _v, ...nCv } = muatanTunai(await satuanDari(a, CV, "HPL-0001"), "1", 185_000);
+    const { versi: _w, ...nT2 } = muatanTunai(await satuanDari(a, TOKO2, "CAT-0005"), "2", 190_000);
+    const j = await a.aksiSekali("simpan_keranjang", CV, kunciBaru(), { versi: 1, keranjang_id: crypto.randomUUID(), bagian: [{ toko_id: CV, ...nCv }, { toko_id: TOKO2, ...nT2 }] });
+    expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+    const spi = vi.spyOn(a, "riwayatHariIni");
+    pasang(a, "/kas");
+    const kartu = () => screen.getByRole("region", { name: "Transaksi hari ini" });
+    await waitFor(() => expect(jumlahTampil(kartu())).toBe(rupiah(185_000)));
+    expect(nomorUrut(kartu())).toHaveLength(1);
     expect(spi.mock.calls.every((c) => c[0] === CV)).toBe(true);
-    expect(screen.queryByText("INV-DUA9")).toBeNull();
+    spi.mockClear();
+    await u.click(await screen.findByRole("button", { name: /^Buka kas / }));
+    await waitFor(() => expect(jumlahTampil(kartu())).toBe(rupiah(190_000)));
+    expect(nomorUrut(kartu())).toHaveLength(1);
+    expect(kartu().textContent).not.toContain(rupiah(185_000));
+    expect(spi.mock.calls.every((c) => c[0] === TOKO2)).toBe(true);
   });
 });

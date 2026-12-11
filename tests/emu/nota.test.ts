@@ -126,6 +126,8 @@ describe("simpan_nota through the connector, read back through NotaById", () => 
     const baris = s.mutasiUangs.filter((m) => m.nota?.nomor === nota.nomor);
     expect(baris).toHaveLength(1);
     expect(baris[0]).toMatchObject({ jenis: "penjualan", catatan: null });
+    // the number only: the read hands every member of the store the row, so it never carries the nota's id (decision 314)
+    expect(Object.keys(baris[0]!.nota)).toEqual(["nomor"]);
     expect(Number(baris[0]!.jumlah)).toBe(nota.total);
   });
 });
