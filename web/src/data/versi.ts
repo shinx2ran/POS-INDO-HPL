@@ -13,8 +13,8 @@ export const teksVersi = (): string => {
 };
 
 /**
- * "tidak": nothing waits. "baru": a new version waits in this tab. "lain": the new version is already in use while this page still runs
- * the old one (another tab took it, or this page was touched before its own automatic take-over finished).
+ * "tidak": nothing waits. "baru": a new version is there and this page does not run it yet. "lain": ANOTHER tab has put it in use
+ * while this page still runs the old one.
  */
 export type KabarVersi = "tidak" | "baru" | "lain";
 let kabar: KabarVersi = "tidak";
@@ -22,6 +22,12 @@ let kabar: KabarVersi = "tidak";
 let sayaMinta: false | "tombol" | "otomatis" = false;
 /** Counts the requests, so that an answered or repeated request cancels the older one's fallback. */
 let nomorMinta = 0;
+/** The count of input events when this tab last asked. A reload follows only while it is still the same: nothing typed or tapped since. */
+let sentuhanSaatMinta = 0;
+/** The new version already controls this page (reported once per page). From then on the banner's button is a plain reload. */
+let sudahDiambil = false;
+/** This tab has asked for the take-over at least once (its button, or by itself). Such a tab never says "another tab did it". */
+let pernahMinta = false;
 let pembaru: ((muatUlang?: boolean) => Promise<void>) | null = null;
 let muatUlang: () => void = () => window.location.reload();
 const pendengar = new Set<() => void>();
@@ -70,21 +76,25 @@ export function tandaiVersiBaru(): void {
 /** How long a request waits for the take-over before this tab reloads anyway (normally the take-over comes within a second). */
 export const TUNGGU_AMBIL_ALIH_MS = 3000;
 /**
+ * The one rule for every reload this file starts: nothing was typed or tapped between the request and the reload, and nothing is in
+ * doubt. A scan that lands half a second after the button was pressed is not thrown away by a reload.
+ */
+const masihSepertiSaatMinta = (): boolean => sentuhan === sentuhanSaatMinta && !penahan();
+/**
  * Ask the waiting version to take over; `versiMengambilAlih` then reloads this tab. A page its worker does not control (the very first
  * visit on a device, a forced reload) is never told of the take-over, and the new worker may already be in use: after 3 seconds the tab
- * reloads anyway, but only if nothing was typed or tapped since the request. Otherwise the banner says the new version is in and waits.
+ * reloads anyway, under the same rule. If the page was used meanwhile nothing reloads: the banner stays and its button asks again.
  */
 function mintaAmbilAlih(siapa: "tombol" | "otomatis"): void {
   sayaMinta = siapa;
+  pernahMinta = true;
   const nomor = ++nomorMinta;
-  const sentuhanSaatMinta = sentuhan;
+  sentuhanSaatMinta = sentuhan;
   void pembaru?.(true);
   setTimeout(() => {
     if (nomor !== nomorMinta || sayaMinta !== siapa) return;   // answered, or asked again since
     sayaMinta = false;
-    if (sentuhan === sentuhanSaatMinta && !penahan()) { muatUlang(); return; }
-    kabar = "lain";
-    kabari();
+    if (masihSepertiSaatMinta()) muatUlang();
   }, TUNGGU_AMBIL_ALIH_MS);
 }
 /** The function `registerSW` returned: `updateSW(true)` tells the waiting version to take over. */
@@ -96,23 +106,28 @@ export function aturMuatUlang(f: () => void): void { muatUlang = f; }
  * waiting version, whichever tab asked. Here only the tab whose button was pressed reloads; the others say so and wait for their button.
  */
 export function versiMengambilAlih(): void {
-  // The page's own request is honoured only if the page is STILL unused at this moment: a key or a scan may have landed while the
-  // worker was switching. Then nothing reloads; the banner says the new version is in and waits for its button.
-  const muat = sayaMinta === "tombol" || (sayaMinta === "otomatis" && sentuhan === 0 && !penahan());
+  if (sudahDiambil) return;   // the registration reports one take-over twice (its listener is attached per "installed" and per "waiting")
+  sudahDiambil = true;
+  const minta = sayaMinta;
   sayaMinta = false;
-  nomorMinta++;   // the request is answered: its fallback does nothing
-  if (muat) { muatUlang(); return; }
-  kabar = "lain";
+  nomorMinta++;               // the request is answered: its fallback does nothing
+  // This tab's own request (button or by itself) is honoured only if nothing was typed or tapped since: a key or a scan may have
+  // landed while the worker was switching. Then nothing reloads and the banner keeps "Versi baru tersedia."; its button reloads at once.
+  if (minta !== false && masihSepertiSaatMinta()) { muatUlang(); return; }
+  // "Another tab" is said only by a tab that never asked itself: a slow worker may report this tab's own request after its fallback
+  // gave up, and that is not another tab's doing.
+  if (minta === false && !pernahMinta) kabar = "lain";
   kabari();
 }
 /** The button's action. */
 export function muatUlangSekarang(): void {
-  if (kabar === "lain") { muatUlang(); return; }   // the new version is already in use: a plain reload of this tab
+  if (sudahDiambil) { muatUlang(); return; }   // the new version is already in use: a plain reload of this tab
   mintaAmbilAlih("tombol");
 }
 /** (tests) back to a page just loaded: nothing waiting, nobody has used it, no automatic take-over remembered */
 export function setelUlangVersi(): void {
-  kabar = "tidak"; sayaMinta = false; nomorMinta++; pembaru = null; sentuhan = 0; penahan = () => false;
+  kabar = "tidak"; sayaMinta = false; nomorMinta++; pembaru = null; sentuhan = 0; sentuhanSaatMinta = 0; sudahDiambil = false; pernahMinta = false;
+  penahan = () => false;
   muatUlang = () => window.location.reload();
   try { sessionStorage.removeItem(KUNCI_OTOMATIS); } catch { /* no session storage */ }
   kabari();
