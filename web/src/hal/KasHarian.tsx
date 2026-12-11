@@ -392,7 +392,7 @@ function KasHarianToko({ toko }: { toko: string }) {
                       <td className="whitespace-nowrap">{waktuTampil(m.waktu)}</td>
                       <td><Lencana warna={KELOMPOK.find((g) => g.kunci === kelompokJenis(m.jenis))!.warna}>{awalBesar(labelJenisKas(m.jenis))}</Lencana></td>
                       <td>
-                        {m.notaNomor ? (tautNota ? <Link className="ds-tautan" to={`/riwayat?nota=${encodeURIComponent(m.notaNomor)}`}>{m.notaNomor}</Link> : m.notaNomor) : null}
+                        {m.notaNomor ? (tautNota ? <Link className="ds-tautan" to={`/riwayat?nota=${encodeURIComponent(m.notaNomor)}`}>{m.notaNomor}</Link> : <span className="whitespace-nowrap">{m.notaNomor}</span>) : null}
                         {m.notaNomor && m.catatan ? " \u00b7 " : null}{m.catatan}
                       </td>
                       <td>{petugas(m.dibuatOleh)}</td>

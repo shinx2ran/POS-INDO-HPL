@@ -1318,12 +1318,40 @@ button.ds-th-urut:hover {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
+/* A table wider than its card scrolls sideways (its wrapper has overflow-x: auto). Its amount column, the last one, stays pinned to
+   the right edge, so a figure is never shown cut off; the other columns pass under it. The heading cell is sticky already (it stays
+   on top), and :where keeps the white below the row's hover colour. */
+.ds-tabel .ds-angka-kolom:last-child {
+  position: sticky;
+  right: 0;
+}
+.ds-tabel td:where(.ds-angka-kolom:last-child) {
+  background: #fff;
+}
+.ds-tabel th.ds-angka-kolom:last-child {
+  z-index: 2;
+}
+/* a narrow screen (a tablet held upright, a phone): tighter cells, so more of a row fits before the table has to scroll */
+@media (max-width: 1023px) {
+  .ds-tabel th,
+  .ds-tabel td {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+}
+/* a phone: these tables always scroll sideways there, so the pinned column shows its edge */
+@media (max-width: 799px) {
+  .ds-tabel .ds-angka-kolom:last-child {
+    box-shadow: -1px 0 0 var(--garis-tipis);
+  }
+}
 .ds-masuk { color: #14572f; }
 .ds-keluar { color: #8f1d14; }
 /* a link inside a table or a line of text (a nota number that opens the nota) */
 a.ds-tautan {
   color: #1b4a8a;
   font-weight: 600;
+  white-space: nowrap;   /* a number is one word: never "INV-" on one line and the rest on the next */
   text-decoration: underline;
   text-decoration-color: rgba(27, 74, 138, 0.35);
   text-underline-offset: 3px;
@@ -1380,11 +1408,26 @@ a.ds-tautan:hover {
   font-size: 13px;
   color: #5b5b60;
 }
-/* a row of small figures: as many across as fit (four on a tablet lying down, two by two on a phone) */
+/* a row of small figures: as many across as fit; where four no longer fit (a tablet held upright) two by two, never three and one;
+   one below the other on a small phone. The wrapper is the container the two rules measure (a browser without container queries
+   keeps the first rule). */
+.ds-petak-wadah {
+  container-type: inline-size;
+}
 .ds-petak-baris {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 8px;
+}
+@container (max-width: 663.9px) {
+  .ds-petak-baris {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 327.9px) {
+  .ds-petak-baris {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .ds-petak {
   display: flex;

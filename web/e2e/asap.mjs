@@ -527,7 +527,37 @@ try {
   if (!(notaTempo >= 1 && notaTempo < semuaNota)) throw new Error(`Transaksi hari ini: the Tempo chip shows ${notaTempo} of ${semuaNota} notas`);
   if (await trx.locator("tbody tr").filter({ hasNotText: /Tempo/ }).count()) throw new Error("Transaksi hari ini: a nota without Tempo is listed under the Tempo chip");
   await trx.getByRole("group", { name: "Saring cara bayar" }).getByRole("button", { name: /^Semua/ }).click();
-  if (process.env.POS_FOTO) await page.screenshot({ path: process.env.POS_FOTO, fullPage: true });
+  // animations off: a full-page capture lays the page out again, and the sidebar's width transition would be caught half-way
+  if (process.env.POS_FOTO) await page.screenshot({ path: process.env.POS_FOTO, fullPage: true, animations: "disabled" });
+  // A narrow screen (a tablet held upright, then a phone): in both tables every amount is whole and inside its card (the amount
+  // column is pinned to the right edge when the table has to scroll sideways), a nota number stays on one line, the four figures
+  // stand two by two, and the page itself never scrolls sideways.
+  for (const lebar of [820, 390]) {
+    await page.setViewportSize({ width: lebar, height: 1180 });
+    await trx.locator("tbody tr").first().waitFor();
+    await page.waitForTimeout(350);   // the sidebar's 200 ms transition
+    const sempit = await page.evaluate(() => {
+      const galat = [];
+      const tabel = [...document.querySelectorAll("table.ds-tabel")];
+      for (const t of tabel) {
+        const wadah = t.parentElement.getBoundingClientRect();
+        for (const sel of t.querySelectorAll("tr > :last-child")) {
+          const k = sel.getBoundingClientRect();
+          if (k.left < wadah.left - 0.5 || k.right > wadah.right + 0.5) galat.push(`the amount "${sel.textContent}" spans ${Math.round(k.left)}..${Math.round(k.right)}, its card ${Math.round(wadah.left)}..${Math.round(wadah.right)}`);
+        }
+        for (const a of t.querySelectorAll("a.ds-tautan")) if (a.getClientRects().length !== 1) galat.push(`the nota number ${a.textContent} is broken over ${a.getClientRects().length} lines`);
+      }
+      const atas = [...document.querySelectorAll(".ds-petak")].map((x) => Math.round(x.getBoundingClientRect().top));
+      if (document.documentElement.scrollWidth > window.innerWidth) galat.push(`the page is ${document.documentElement.scrollWidth} wide on a ${window.innerWidth} screen`);
+      return { galat, tabel: tabel.length, gulir: tabel.map((t) => t.scrollWidth > t.parentElement.clientWidth), petak: [...new Set(atas)].map((y) => atas.filter((x) => x === y).length) };
+    });
+    if (sempit.tabel !== 2) throw new Error(`Kas harian at ${lebar}px: ${sempit.tabel} tables found, expected Mutasi laci and Transaksi hari ini`);
+    if (sempit.galat.length) throw new Error(`Kas harian at ${lebar}px: ${sempit.galat.join("; ")}`);
+    if (sempit.petak.join(",") !== "2,2") throw new Error(`Kas harian at ${lebar}px: the four figures stand ${sempit.petak.join(" + ")}, expected 2 + 2`);
+    if (lebar === 390 && !sempit.gulir.every(Boolean)) throw new Error("Kas harian at 390px: the tables were expected to scroll sideways (the pinned amount column is not exercised)");
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForTimeout(350);
   const nomorTrx = (await trx.locator("tbody tr a").first().innerText()).trim();
   await trx.locator("tbody tr a").first().click();
   await page.waitForURL(/\/riwayat/);
@@ -535,7 +565,7 @@ try {
   await page.getByRole("dialog", { name: "Detail nota" }).getByRole("button", { name: "Tutup" }).click();
   await page.getByRole("link", { name: "Kasir", exact: true }).click();
   await page.waitForURL(/\/kasir/);
-  ok(`Kas harian > Transaksi hari ini: ${semuaNota} notas today, ${notaTempo} under the Tempo chip; a nota number opens that nota's detail`);
+  ok(`Kas harian > Transaksi hari ini: ${semuaNota} notas today, ${notaTempo} under the Tempo chip; on a narrow screen (820 and 390 px) every amount stays whole and in view; a nota number opens that nota's detail`);
 
   // [release prompt] the build is served with a service worker in "prompt" mode; the shell shows the version line and no banner until a new version waits
   const swAda = await page.evaluate(async () => { const r = await navigator.serviceWorker?.getRegistration(); return !!r; });

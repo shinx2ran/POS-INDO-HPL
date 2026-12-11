@@ -59,7 +59,7 @@ export type Urutan<K extends string> = { kunci: K; naik: boolean };
 export function ThUrut<K extends string>({ kunci, urutan, ubah, kanan = false, children }: { kunci: K; urutan: Urutan<K>; ubah: (u: Urutan<K>) => void; kanan?: boolean; children: ReactNode }) {
   const aktif = urutan.kunci === kunci;
   return (
-    <th scope="col" aria-sort={aktif ? (urutan.naik ? "ascending" : "descending") : "none"} className={kanan ? "text-right" : "text-left"}>
+    <th scope="col" aria-sort={aktif ? (urutan.naik ? "ascending" : "descending") : "none"} className={kanan ? "ds-angka-kolom" : "text-left"}>
       <button type="button" className={`ds-th-urut ${aktif ? "ds-th-aktif" : ""}`} onClick={() => ubah({ kunci, naik: aktif ? !urutan.naik : true })}>
         {children}<span aria-hidden="true" className="ds-th-panah">{aktif ? (urutan.naik ? "▲" : "▼") : "⇅"}</span>
       </button>
@@ -83,7 +83,7 @@ export function Bantuan({ judul = "Cara membaca", children }: { judul?: string; 
 
 /** A row of small figures side by side (caption above, figure below): a handful of related numbers read at a glance. */
 export function PetakAngka({ children, className = "", ...p }: React.HTMLAttributes<HTMLDListElement>) {
-  return <dl className={`ds-petak-baris ${className}`} {...p}>{children}</dl>;
+  return <div className="ds-petak-wadah"><dl className={`ds-petak-baris ${className}`} {...p}>{children}</dl></div>;
 }
 
 /** One figure of a PetakAngka. */
