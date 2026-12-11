@@ -491,8 +491,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   // [old stock first] The price of the two halves of a unit filled from both follows the price tier: a tier or customer change works it out again
   useEffect(() => {
     if (!kembaranAktif || !k.baris.some((b) => b.hargaBagi)) return;
-    const r = hargaiUlangBagi(k, katalog, (t) => tingkatDari(k, t));
-    if (r.berubah) { kTerbaru.current = r.keranjang; setK(r.keranjang); }
+    if (!hargaiUlangBagi(k, katalog, (t) => tingkatDari(k, t)).berubah) return;
+    // on the latest cart, so that an update queued since this render is kept
+    setK((x) => { const r = hargaiUlangBagi(x, katalog, (t) => tingkatDari(x, t)); if (r.berubah) kTerbaru.current = r.keranjang; return r.berubah ? r.keranjang : x; });
   });
 
   // [rev 3.7] The cart's store follows its first line: a customer read for another store carries that store's

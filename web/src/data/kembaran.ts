@@ -142,8 +142,9 @@ export interface OpsiRapikan {
    *     X 150 only. With X pcs 190 and 3 dus (X dus 1 + Y dus 2), type 195 on the pcs line -> X pcs 195, and the dus pool of 3 dus is
    *     split again by the 5 pieces left (halves 5 + 5, Y dus 2).
    *  b. on any other line of the pair (a Y line, an X half, a Y half): it is that line's OWN quantity. Nothing is dropped; the pair
-   *     is then split by stock as usual (a half that no longer completes its unit becomes a plain line of the pool of its big unit,
-   *     `hargaBagi.besar`; the total quantity of the pool stays, the lines may be made again). X 200 + Y 10, type 50 on Y -> X 200 +
+   *     is then split by stock as usual (a half that no longer completes its unit loses its mark and becomes a plain line of its own
+   *     base unit, priced at that unit's list price, and joins that unit's pool; the pair's total base quantity is exactly the
+   *     lines' sum, and the lines may be made again). X 200 + Y 10, type 50 on Y -> X 200 +
    *     Y 50; the Y line removed -> X 200 alone.
    * The old stock is shared across the pools of a pair in a fixed order: the pool whose first line is higher in the cart takes its
    * share first (so the same cart always splits the same way). A line with a price the cashier typed is never an X line in this
