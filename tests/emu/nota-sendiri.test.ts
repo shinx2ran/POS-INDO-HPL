@@ -216,7 +216,7 @@ describe("[rev 3.32, decision 304] store 2: the device key, today's list and the
   const byKunci = (d: Perangkat, toko: string, kn: string) => kueri<HasilNotaById>(d.dc, "NotaByKunci", { toko, kunci: kn });
   const hariIni = (d: Perangkat, toko: string) =>
     kueri<{ vRiwayatNotas: J[] }>(d.dc, "RiwayatHariIni", { toko, batas: 200, lewati: 0 })
-      .then((x) => x.vRiwayatNotas.map((r) => ({ ...r, notaId: polos(String(r.notaId)) })));
+      .then((x) => x.vRiwayatNotas.map((r): J => ({ ...r, notaId: polos(String(r.notaId)) })));
   const cetak = (d: Perangkat, toko: string, id: string) =>
     langsung(d, "minta_cetak", { versi: 1, jenis_dokumen: "nota", nota_id: id, salinan: 1, perangkat: "uji-emu-nota-sendiri" }, randomUUID(), toko);
   const antre = (id: string) => k.query("SELECT count(*)::int AS n FROM antrian_cetak WHERE nota_id = $1", [id]).then((r) => r.rows[0].n as number);
