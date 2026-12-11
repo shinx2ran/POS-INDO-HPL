@@ -9,9 +9,9 @@
 // its form (which form, the amount, the note, the kind, the reference: kept in the intent's display copy `Tampil`), and the
 // top bar locks the store again. An ok that landed while the screen was closed is shown once when it is opened (decision 281).
 import type { Aksi, Jawaban } from "@pos/kontrak";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import type { KeadaanLaci } from "../data/jenis.ts";
+import type { KeadaanLaci, MutasiLaci, SesiKas } from "../data/jenis.ts";
 import { saring } from "../data/saring.ts";
 import { labelJenisKas } from "../data/sesi-kas.ts";
 import { rupiah, waktuTampil } from "../data/waktu.ts";
@@ -19,7 +19,9 @@ import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useAdaNiatTerbuka, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
+import { AngkaUtama, Bantuan, BarisRincian, ChipSaring, Kartu, Lencana, Rincian, ThUrut, type Urutan, type WarnaLencana } from "../komponen/tampil.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
+import { useNamaAnggota } from "../komponen/useNamaAnggota.ts";
 import { useApp } from "../konteks.tsx";
 
 /** "2026-12-09" -> "09 Des 2026": the app's date style (waktuTampil), display only. */
@@ -28,6 +30,32 @@ const tanggalPanjang = (t: string) => waktuTampil(`${t}T00:00:00+07:00`).slice(0
 const JENIS_KELUAR = [
   ["biaya", "Biaya"], ["pembelian_tunai", "Pembelian tunai"], ["prive", "Prive"], ["komisi_dibayar", "Komisi dibayar"], ["kas_keluar_lain", "Lainnya"],
 ] as const;
+
+/** The quick filter of "Mutasi laci": each kind of drawer row belongs to one group (display only; the figures come from the read). */
+type Kelompok = "penjualan" | "pelunasan" | "masuk" | "keluar" | "setor";
+const KELOMPOK: readonly { kunci: Kelompok; nama: string; warna: WarnaLencana }[] = [
+  { kunci: "penjualan", nama: "Penjualan", warna: "hijau" }, { kunci: "pelunasan", nama: "Pelunasan", warna: "biru" },
+  { kunci: "masuk", nama: "Masuk", warna: "hijau" }, { kunci: "keluar", nama: "Keluar", warna: "merah" }, { kunci: "setor", nama: "Setor", warna: "kuning" },
+];
+const kelompokJenis = (jenis: string): Kelompok =>
+  jenis === "penjualan" ? "penjualan" : jenis.startsWith("pelunasan") ? "pelunasan" : jenis === "kas_masuk_lain" ? "masuk" : jenis === "setor_bank" ? "setor" : "keluar";
+const awalBesar = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+type KunciUrut = "waktu" | "jenis" | "catatan" | "petugas" | "jumlah";
+
+/** The drawer's sum, line by line, ending in the cash that should be in it. */
+function RincianLaci({ x, testid }: { x: SesiKas; testid: string }) {
+  return (
+    <Rincian>
+      <BarisRincian label="Modal awal">{rupiah(x.modalAwal)}</BarisRincian>
+      <BarisRincian label="Penjualan tunai" tanda="+" redup={!x.penjualanTunai}>{rupiah(x.penjualanTunai)}</BarisRincian>
+      <BarisRincian label="Pelunasan tunai" tanda="+" redup={!x.pelunasan}>{rupiah(x.pelunasan)}</BarisRincian>
+      <BarisRincian label="Kas masuk" tanda="+" redup={!x.kasMasuk}>{rupiah(x.kasMasuk)}</BarisRincian>
+      <BarisRincian label="Kas keluar" tanda={"\u2212"} redup={!x.kasKeluar}>{rupiah(Math.abs(x.kasKeluar))}</BarisRincian>
+      <BarisRincian label="Setor bank" tanda={"\u2212"} redup={!x.setorBank}>{rupiah(Math.abs(x.setorBank))}</BarisRincian>
+      <BarisRincian label="Uang seharusnya" total><span data-testid={testid}>{rupiah(x.uangSeharusnya)}</span></BarisRincian>
+    </Rincian>
+  );
+}
 
 type Form = "masuk" | "keluar" | "setor" | "tutup" | null;
 /** The intents of this screen: the four forms and the opening of the drawer. */
@@ -52,6 +80,11 @@ function KasHarianToko({ toko }: { toko: string }) {
   const niat = useNiat(toko, { simpan: "kas" });
   const [laci, setLaci] = useState<KeadaanLaci | null>(null);
   const [cariMutasi, setCariMutasi] = useState("");
+  const [kelompok, setKelompok] = useState<Kelompok | null>(null);
+  const [urutan, setUrutan] = useState<Urutan<KunciUrut>>({ kunci: "waktu", naik: true });
+  const namaUid = useNamaAnggota(toko);
+  // a member's name where the device knows it; an id it cannot name is never shown raw
+  const petugas = useCallback((uid: string) => { const n = namaUid(uid); return n === uid && uid.length >= 20 && !uid.includes(" ") ? "Petugas lain" : n; }, [namaUid]);
   const [pesan, setPesan0] = useState<string | null>(null);
   // a finished entry ("Laci dibuka") is a green success notice; every other message stays yellow
   const [pesanOk, setPesanOk] = useState(false);
@@ -202,9 +235,27 @@ function KasHarianToko({ toko }: { toko: string }) {
   const kartu = ringkas ? tokoJual.flatMap((t) => { const l = ringkas[t.toko.id]; return l ? [{ toko: t.toko, laci: l }] : []; }) : [];
   const duaToko = ringkas !== null && kartu.length === tokoJual.length && kartu.length > 1;
   const lainBuka = kartu.filter((x) => x.toko.id !== toko && x.laci.sesi);
-  const mutasiTampil = saring(laci?.mutasi ?? [], cariMutasi, (m) => [
-    waktuTampil(m.waktu), labelJenisKas(m.jenis), m.jenis, m.catatan, m.dibuatOleh, m.jumlah,
-  ]);
+  const semuaMutasi = laci?.mutasi ?? [];
+  const jumlahKelompok = useMemo(() => {
+    const j: Record<string, number> = {};
+    for (const m of semuaMutasi) { const g = kelompokJenis(m.jenis); j[g] = (j[g] ?? 0) + 1; }
+    return j;
+  }, [semuaMutasi]);
+  const mutasiTampil = useMemo(() => {
+    const cocok = saring(semuaMutasi.filter((m) => !kelompok || kelompokJenis(m.jenis) === kelompok), cariMutasi, (m) => [
+      waktuTampil(m.waktu), labelJenisKas(m.jenis), m.jenis, m.catatan, m.dibuatOleh, petugas(m.dibuatOleh), m.jumlah,
+    ]);
+    const nilai = (m: MutasiLaci): string | number =>
+      urutan.kunci === "jumlah" ? m.jumlah : urutan.kunci === "jenis" ? labelJenisKas(m.jenis) : urutan.kunci === "catatan" ? (m.catatan ?? "") : urutan.kunci === "petugas" ? petugas(m.dibuatOleh) : m.waktu;
+    const arah = urutan.naik ? 1 : -1;
+    // a stable sort: rows that tie keep the order of the read (by time)
+    return cocok.map((m, i) => ({ m, i })).sort((x, y) => {
+      const a = nilai(x.m), b = nilai(y.m);
+      const c = typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b), "id");
+      return c !== 0 ? c * arah : x.i - y.i;
+    }).map((x) => x.m);
+  }, [semuaMutasi, kelompok, cariMutasi, urutan, petugas]);
+  const jumlahTampil = mutasiTampil.reduce((t, m) => t + m.jumlah, 0);
   return (
     <div className="max-w-5xl">
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Kas harian</Judul>
@@ -226,33 +277,39 @@ function KasHarianToko({ toko }: { toko: string }) {
         </div>
       ) : null}
       {laci && !s ? (
-        <section className="mt-2 flex flex-col gap-2 rounded bg-white p-4" aria-label="Buka laci">
-          <p>Laci belum dibuka hari ini.</p>
+        <Kartu className="mt-3 flex max-w-md flex-col gap-3" aria-label="Buka laci" judul="Buka laci">
+          <p className="ds-keterangan">Laci belum dibuka hari ini. Hitung uang yang ada di laci, lalu isi sebagai modal awal.</p>
           <InputUang id="modal" label="Modal awal (uang di laci)" nilai={jumlah} ubah={setJumlah} disabled={kunciForm} autoFocus />
           {beku ? null : <Tombol disabled={niat.sibuk} onClick={() => kirimLaci("buka", "buka_sesi_kas", { modal_awal: jumlah, catatan: null }, { label: `Pembukaan laci, modal awal ${rupiah(jumlah)}` })}>Buka laci</Tombol>}
-        </section>
+        </Kartu>
       ) : null}
       {s ? (
-        <section className="mt-2 rounded bg-white p-4" aria-label="Sesi kas">
-          <div className="grid grid-cols-2 gap-1 text-sm sm:grid-cols-3">
-            <div>Tanggal <b>{tanggalPanjang(s.tanggal)}</b></div>
-            <div>Dibuka {s.dibukaOleh} {waktuTampil(s.dibukaPada)}</div>
-            <div>Modal awal <b>{rupiah(s.modalAwal)}</b></div>
-            <div>Penjualan tunai <b>{rupiah(s.penjualanTunai)}</b></div>
-            <div>Pelunasan tunai <b>{rupiah(s.pelunasan)}</b></div>
-            <div>Kas masuk <b>{rupiah(s.kasMasuk)}</b></div>
-            <div>Kas keluar <b>{rupiah(s.kasKeluar)}</b></div>
-            <div>Setor bank <b>{rupiah(s.setorBank)}</b></div>
-            <div className="text-lg">Uang seharusnya <b data-testid="uang-seharusnya">{rupiah(s.uangSeharusnya)}</b></div>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <Tombol varian="kedua" disabled={kunciForm} onClick={() => ulang("masuk")}>Kas masuk</Tombol>
-            <Tombol varian="kedua" disabled={kunciForm} onClick={() => ulang("keluar")}>Kas keluar</Tombol>
-            <Tombol varian="kedua" disabled={kunciForm} onClick={() => ulang("setor")}>Setor bank</Tombol>
-            <Tombol varian="bahaya" className="tombol-bahaya-garis ml-auto" disabled={kunciForm} onClick={() => ulang("tutup")}>Tutup laci</Tombol>
+        <Kartu className="mt-3" aria-label="Sesi kas" judul={`Laci hari ini`}
+          kanan={<span className="ds-keterangan">Tanggal <b>{tanggalPanjang(s.tanggal)}</b> · Dibuka {petugas(s.dibukaOleh)} {waktuTampil(s.dibukaPada)}</span>}>
+          <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <div>
+              <RincianLaci x={s} testid="uang-seharusnya" />
+              <div className="mt-2">
+                <Bantuan>
+                  Uang seharusnya adalah uang tunai yang mestinya ada di laci sekarang: modal awal, ditambah penjualan tunai, pelunasan tunai dan kas masuk,
+                  dikurangi kas keluar dan setor bank. Transfer dan tempo tidak masuk laci, jadi tidak dihitung di sini. Saat tutup laci, uang yang Anda
+                  hitung dibandingkan dengan angka ini.
+                </Bantuan>
+              </div>
+            </div>
+            <div className="flex flex-col gap-3">
+              <AngkaUtama label="Uang seharusnya di laci" catatan={`${semuaMutasi.length} mutasi hari ini`}>{rupiah(s.uangSeharusnya)}</AngkaUtama>
+              <div className="ds-aksi">
+                <Tombol varian="kedua" disabled={kunciForm} onClick={() => ulang("masuk")}>Kas masuk</Tombol>
+                <Tombol varian="kedua" disabled={kunciForm} onClick={() => ulang("keluar")}>Kas keluar</Tombol>
+                <Tombol varian="kedua" disabled={kunciForm} onClick={() => ulang("setor")}>Setor bank</Tombol>
+                <Tombol varian="bahaya" className="tombol-bahaya-garis" disabled={kunciForm} onClick={() => ulang("tutup")}>Tutup laci</Tombol>
+              </div>
+            </div>
           </div>
           {form ? (
-            <div className="mt-3 flex flex-col gap-2 border-t pt-3" aria-label="Form kas">
+            <div className="mt-4 flex max-w-md flex-col gap-2 border-t pt-4" aria-label="Form kas">
+              <h3 className="font-semibold">{form === "masuk" ? "Kas masuk" : form === "keluar" ? "Kas keluar" : form === "setor" ? "Setor bank" : "Tutup laci"}</h3>
               {form === "keluar" ? (
                 <label className="text-sm">Jenis{" "}
                   <select aria-label="Jenis kas keluar" className="rounded border px-1" disabled={kunciForm} value={jenis} onChange={(e) => setJenis(e.target.value)}>
@@ -278,19 +335,52 @@ function KasHarianToko({ toko }: { toko: string }) {
               </div>
             </div>
           ) : null}
-          <h2 className="mt-4 font-semibold">Mutasi laci</h2>
-          <SaringDaftar nilai={cariMutasi} ubah={setCariMutasi} placeholder="Cari jenis, catatan, petugas, jumlah, waktu" hasil={{ tampil: mutasiTampil.length, total: laci!.mutasi.length }} />
-          {laci!.mutasi.length > 0 && !mutasiTampil.length ? <TidakCocok onHapus={() => setCariMutasi("")} /> : null}
-          <div className="overflow-x-auto">
-            <table className="tabel-daftar w-full text-sm">
-              <tbody>
-                {mutasiTampil.map((m, i) => (
-                  <tr key={i} className="border-b"><td className="whitespace-nowrap">{waktuTampil(m.waktu)}</td><td>{labelJenisKas(m.jenis)}</td><td>{m.catatan}</td><td>{m.dibuatOleh}</td><td className="whitespace-nowrap text-right">{rupiah(m.jumlah)}</td></tr>
-                ))}
-              </tbody>
-            </table>
+        </Kartu>
+      ) : null}
+      {s ? (
+        <Kartu className="mt-3" aria-label="Mutasi laci" judul="Mutasi laci"
+          kanan={<Bantuan judul="Cara memakai">
+            Daftar ini berisi setiap uang tunai yang masuk atau keluar laci hari ini. Tekan salah satu jenis untuk menyaring, ketik di kotak cari untuk
+            mencari catatan, petugas atau jumlah, dan tekan judul kolom untuk mengurutkan. Angka hijau menambah uang di laci, angka merah menguranginya.
+          </Bantuan>}>
+          <div className="ds-chip-baris mb-2" role="group" aria-label="Saring jenis mutasi">
+            <ChipSaring aktif={kelompok === null} jumlah={semuaMutasi.length} onClick={() => setKelompok(null)}>Semua</ChipSaring>
+            {KELOMPOK.map((g) => (
+              <ChipSaring key={g.kunci} aktif={kelompok === g.kunci} jumlah={jumlahKelompok[g.kunci] ?? 0} onClick={() => setKelompok(kelompok === g.kunci ? null : g.kunci)}>{g.nama}</ChipSaring>
+            ))}
           </div>
-        </section>
+          <SaringDaftar nilai={cariMutasi} ubah={setCariMutasi} placeholder="Cari jenis, catatan, petugas, jumlah, waktu" hasil={{ tampil: mutasiTampil.length, total: laci!.mutasi.length }} />
+          {laci!.mutasi.length > 0 && !mutasiTampil.length ? <TidakCocok onHapus={() => { setCariMutasi(""); setKelompok(null); }} /> : null}
+          {laci!.mutasi.length === 0 ? <p className="ds-keterangan p-3 text-center">Belum ada mutasi hari ini</p> : null}
+          {mutasiTampil.length ? (
+            <div className="overflow-x-auto">
+              <table className="ds-tabel">
+                <thead>
+                  <tr>
+                    <ThUrut kunci="waktu" urutan={urutan} ubah={setUrutan}>Waktu</ThUrut>
+                    <ThUrut kunci="jenis" urutan={urutan} ubah={setUrutan}>Jenis</ThUrut>
+                    <ThUrut kunci="catatan" urutan={urutan} ubah={setUrutan}>Catatan</ThUrut>
+                    <ThUrut kunci="petugas" urutan={urutan} ubah={setUrutan}>Petugas</ThUrut>
+                    <ThUrut kunci="jumlah" urutan={urutan} ubah={setUrutan} kanan>Jumlah</ThUrut>
+                  </tr>
+                </thead>
+                <tbody>
+                  {mutasiTampil.map((m, i) => (
+                    <tr key={i}>
+                      <td className="whitespace-nowrap">{waktuTampil(m.waktu)}</td>
+                      <td><Lencana warna={KELOMPOK.find((g) => g.kunci === kelompokJenis(m.jenis))!.warna}>{awalBesar(labelJenisKas(m.jenis))}</Lencana></td>
+                      <td>{m.catatan}</td><td>{petugas(m.dibuatOleh)}</td>
+                      <td className={`ds-angka-kolom ${m.jumlah < 0 ? "ds-keluar" : "ds-masuk"}`}>{rupiah(m.jumlah)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr><td colSpan={4}>Jumlah {mutasiTampil.length} baris yang tampil</td><td className="ds-angka-kolom" data-testid="jumlah-mutasi-tampil">{rupiah(jumlahTampil)}</td></tr>
+                </tfoot>
+              </table>
+            </div>
+          ) : null}
+        </Kartu>
       ) : null}
       {minta ? (
         <DialogPersetujuan toko={toko} jenisAksi="kas_keluar" rincian={{ jumlah, jenis }} keterangan={`Kas keluar ${rupiah(jumlah)}: ${catatan}`}
@@ -309,34 +399,32 @@ function KasPerToko({ kartu, aktif, pindah }: { kartu: { toko: { id: string; nam
   const terkunci = useAdaNiatTerbuka();
   const jumlahSeharusnya = kartu.reduce((a, x) => a + (x.laci.sesi?.uangSeharusnya ?? 0), 0);
   return (
-    <section className="mt-2 rounded bg-white p-4" aria-label="Kas per toko">
-      <h2 className="font-semibold">Kas per toko</h2>
-      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+    <Kartu className="mt-1" aria-label="Kas per toko" judul="Kas per toko">
+      <div className="grid gap-3 sm:grid-cols-2">
         {kartu.map(({ toko, laci }) => {
           const x = laci.sesi;
           return (
-            <div key={toko.id} role="group" aria-label={`Kas ${toko.nama}`} className={`rounded border p-3 text-sm ${toko.id === aktif ? "border-blue-700" : "border-slate-200"}`}>
-              <div className="font-semibold">{toko.nama}</div>
+            <div key={toko.id} role="group" aria-label={`Kas ${toko.nama}`} className={`ds-kartu flex flex-col gap-2 ${toko.id === aktif ? "ds-kartu-tegas" : ""}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold">{toko.nama}</div>
+                {x ? <Lencana warna="hijau">Laci dibuka</Lencana> : <Lencana>Belum dibuka</Lencana>}
+              </div>
               {x ? (
                 <>
-                  <div className="text-slate-600">Dibuka sejak {waktuTampil(x.dibukaPada)}</div>
-                  <div>Modal awal <b>{rupiah(x.modalAwal)}</b></div>
-                  <div>Penjualan tunai <b>{rupiah(x.penjualanTunai)}</b></div>
-                  <div>Pelunasan tunai <b>{rupiah(x.pelunasan)}</b></div>
-                  <div>Kas masuk <b>{rupiah(x.kasMasuk)}</b></div>
-                  <div>Kas keluar <b>{rupiah(x.kasKeluar)}</b></div>
-                  <div>Setor bank <b>{rupiah(x.setorBank)}</b></div>
-                  <div className="text-base">Uang seharusnya <b data-testid={`seharusnya-${toko.id}`}>{rupiah(x.uangSeharusnya)}</b></div>
+                  <div className="ds-keterangan">Dibuka sejak {waktuTampil(x.dibukaPada)}</div>
+                  <RincianLaci x={x} testid={`seharusnya-${toko.id}`} />
                 </>
-              ) : <div className="text-slate-600">Laci belum dibuka hari ini</div>}
-              {toko.id === aktif ? <div className="mt-2 text-xs font-semibold text-blue-800">Toko yang sedang dibuka</div>
-                : <Tombol varian="kedua" className="mt-2" disabled={terkunci} aria-label={`Buka kas ${toko.nama}`} onClick={() => pindah(toko.id)}>Buka kas toko ini</Tombol>}
+              ) : <div className="ds-keterangan">Laci belum dibuka hari ini</div>}
+              <div className="mt-auto pt-1">
+                {toko.id === aktif ? <div className="text-xs font-semibold text-blue-800">Toko yang sedang dibuka</div>
+                  : <Tombol varian="kedua" disabled={terkunci} aria-label={`Buka kas ${toko.nama}`} onClick={() => pindah(toko.id)}>Buka kas toko ini</Tombol>}
+              </div>
             </div>
           );
         })}
       </div>
-      <div className="mt-2 text-base">Total uang di laci (dua toko) <b data-testid="total-laci">{rupiah(jumlahSeharusnya)}</b></div>
-      {kartu.some((x) => !x.laci.sesi) ? <div className="text-xs text-slate-600">Laci yang belum dibuka tidak dihitung.</div> : null}
-    </section>
+      <div className="ds-panel-total mt-3"><span>Total uang di laci (dua toko)</span><b data-testid="total-laci">{rupiah(jumlahSeharusnya)}</b></div>
+      {kartu.some((x) => !x.laci.sesi) ? <div className="ds-keterangan mt-1">Laci yang belum dibuka tidak dihitung.</div> : null}
+    </Kartu>
   );
 }

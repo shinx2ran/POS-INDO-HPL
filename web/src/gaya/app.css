@@ -1128,3 +1128,267 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ===================================================================================================================
+   Design system v2 (11 Dec 2026): the display kit of komponen/tampil.tsx. One scale for space (4/8/12/16/24), one for
+   type (12 caption, 14 body, 16 heading, 28 the main figure), figures always in aligned digits, and one accent (the green).
+   Contrast: caption #5b5b60 on white 6.6:1; badge texts on their tints all above 4.5:1.
+   =================================================================================================================== */
+.ds-kartu {
+  background: #fff;
+  border: 1px solid var(--garis-tipis);
+  border-radius: 14px;
+  box-shadow: var(--bayang-kartu);
+  padding: 16px;
+}
+.ds-kartu-tegas {
+  border-color: var(--utama);
+  box-shadow: 0 0 0 1px var(--utama), var(--bayang-kartu);
+}
+.ds-kartu-kepala {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+.ds-kartu-judul {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+}
+.ds-keterangan {
+  color: #5b5b60;
+  font-size: 13px;
+}
+.ds-rincian {
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+}
+.ds-rincian-baris {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--garis-tipis);
+}
+.ds-rincian-baris dt {
+  color: #3a3a3c;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.ds-rincian-baris dd {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+  text-align: right;
+}
+.ds-rincian-baris.ds-redup dd {
+  color: #8a8a8e;
+  font-weight: 500;
+}
+.ds-rincian-total {
+  border-bottom: 0;
+  border-top: 2px solid #1d1d1f;
+  margin-top: -1px;
+  padding-top: 10px;
+}
+.ds-rincian-total dt {
+  color: #1d1d1f;
+  font-weight: 650;
+}
+.ds-rincian-total dd {
+  font-size: 18px;
+  font-weight: 700;
+}
+.ds-tanda {
+  display: inline-block;
+  width: 12px;
+  text-align: center;
+  font-weight: 700;
+}
+.ds-tanda-plus {
+  color: #1f7a45;
+}
+.ds-tanda-minus {
+  color: #b42318;
+}
+.ds-lencana {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.ds-lencana-hijau { background: #dcf3e3; color: #14572f; }
+.ds-lencana-merah { background: #fde4e1; color: #8f1d14; }
+.ds-lencana-biru { background: #e1ecfb; color: #1b4a8a; }
+.ds-lencana-kuning { background: #fbefc9; color: #6b4a00; }
+.ds-lencana-abu { background: #ececf0; color: #3a3a3c; }
+.ds-chip-baris {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+button.ds-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  border: 1px solid var(--garis);
+  border-radius: 999px;
+  background: #fff;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #3a3a3c;
+}
+button.ds-chip:hover {
+  background: #f3f3f5;
+}
+button.ds-chip.ds-chip-aktif {
+  background: var(--utama);
+  border-color: var(--utama);
+  color: #fff;
+}
+.ds-chip-jumlah {
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.08);
+  padding: 0 7px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ds-chip-aktif .ds-chip-jumlah {
+  background: rgba(255, 255, 255, 0.24);
+}
+button.ds-th-urut {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  color: inherit;
+  border-radius: 6px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+}
+button.ds-th-urut:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+.ds-th-panah {
+  font-size: 9px;
+  color: #8a8a8e;
+}
+.ds-th-aktif .ds-th-panah {
+  color: var(--utama);
+}
+.ds-tabel {
+  width: 100%;
+  font-size: 14px;
+}
+.ds-tabel th {
+  padding: 8px 12px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.ds-tabel td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--garis-tipis);
+  vertical-align: middle;
+}
+.ds-tabel tbody tr:hover td {
+  background: #f8f8fa;
+}
+.ds-tabel tfoot td {
+  border-bottom: 0;
+  border-top: 2px solid #1d1d1f;
+  font-weight: 650;
+}
+.ds-angka-kolom {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.ds-masuk { color: #14572f; }
+.ds-keluar { color: #8f1d14; }
+.ds-bantuan-tombol {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--utama);
+  border-radius: 6px;
+  padding: 2px 4px;
+}
+.ds-bantuan-tanda {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1.5px solid currentColor;
+  font-size: 11px;
+  font-weight: 700;
+}
+.ds-bantuan-isi {
+  margin-top: 8px;
+  border-radius: 10px;
+  background: #f0f9f2;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #1d1d1f;
+}
+.ds-angka-label {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #5b5b60;
+}
+.ds-angka-nilai {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.ds-angka-catatan {
+  font-size: 13px;
+  color: #5b5b60;
+}
+.ds-aksi {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.ds-aksi > button {
+  min-height: 44px;
+  justify-content: center;
+}
+.ds-panel-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  border-radius: 12px;
+  background: #0f3d24;
+  color: #fff;
+  padding: 12px 16px;
+}
+.ds-panel-total b {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}

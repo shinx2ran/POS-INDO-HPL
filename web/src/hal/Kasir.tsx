@@ -52,6 +52,7 @@ import { angka, qtyMasukan, qtyTampil, rupiah, tanggalTampil, tanggalWib } from 
 import { bacaRiwayatLokal, CariBarang, type CariBarangRef, type PilihanBarang, simpanRiwayatLokal } from "../komponen/CariBarang.tsx";
 import { useKirim } from "../komponen/kirim.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
+import { DialogDitahan, useDaftarDitahan } from "../komponen/DaftarDitahan.tsx";
 import { KotakQty } from "../komponen/KotakQty.tsx";
 import { KotakUang } from "../komponen/KotakUang.tsx";
 import { jebakTab } from "../komponen/useJebakFokus.ts";
@@ -213,7 +214,7 @@ function QtyBaris({ label, salah, qty, pakai, sedangDiisi }: { label: string; sa
  * send a held cart or a Koreksi here refuse first, with words that fit the cause. None of them touches how a sale is built, saved, retried or keyed.
  */
 export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: boolean; kembaliKe?: string; onBaris?: (n: number) => void; onSebab?: (s: SebabKasir | null) => void }) {
-  const { katalog, saya, tokoJual, putus, aturCetakan, perangkat, adapter, tandaiKoneksi } = useApp();
+  const { katalog, saya, tokoJual, tokoAktif, putus, aturCetakan, perangkat, adapter, tandaiKoneksi } = useApp();
   const kirim = useKirim();
   const navigate = useNavigate();
   const lokasi = useLocation();
@@ -234,6 +235,10 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   // "Tahan": the small dialog that asks the name of the held cart (the text typed, where the focus returns to)
   const [namaTahan, setNamaTahan] = useState<{ teks: string; dari: HTMLElement | null; info?: string } | null>(null);
   const riwayatNama = useRef<{ t: number; teks: string }[]>([]);
+  // "Ditahan": the quick list of the active store's held carts (where the focus returns to); its count is read quietly (a failed read shows no number)
+  const [ditahanBuka, setDitahanBuka] = useState<{ dari: HTMLElement | null } | null>(null);
+  const tokoDitahan = tokoAktif?.toko.id ?? null;
+  const ditahan = useDaftarDitahan(tokoDitahan, true);
   const [berubah, setBerubah] = useState<Set<number>>(new Set());
   const [memuat, setMemuat] = useState(true);
   const [galatKatalog, setGalatKatalog] = useState<string | null>(null);
@@ -436,10 +441,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   // A held cart sent from the Ditahan screen, or a Koreksi from Riwayat. Kasir is kept mounted, so it may still hold work: then the
   // state is ignored (and dropped from the history), nothing in Kasir changes and the cashier is told. Otherwise it starts from the
   // same full reset as Kosongkan (bersih), so nothing of an earlier Koreksi, approval, amount, message or check carries over.
-  useEffect(() => {
-    const st = lokasi.state as { keranjang?: Record<string, unknown>; toko?: string; koreksi?: ModeKoreksi } | null;
-    if (!st?.koreksi && !(st?.keranjang && st.toko)) return;
-    navigate(lokasi.pathname, { replace: true, state: null });
+  // The one loader of what is sent to Kasir: `terimaTitipan` is used by the router state below and by the quick list of held carts.
+  const terimaTitipan = useCallback((st: { keranjang?: Record<string, unknown>; toko?: string; koreksi?: ModeKoreksi }) => {
     if (belumSelesaiRef.current) { setKasirPenuh(true); return; }
     bersihRef.current();
     if (st.koreksi) {
@@ -462,7 +465,13 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       if (r.berubah) setInfo(PESAN_STOK_BERUBAH);
       if (pid && pid !== PELANGGAN_UMUM_ID) muatPelangganCart(st.toko, pid, "", false);
     }
-  }, [lokasi.state, lokasi.pathname, navigate, muatPelangganCart, katalog]);
+  }, [muatPelangganCart, katalog]);
+  useEffect(() => {
+    const st = lokasi.state as { keranjang?: Record<string, unknown>; toko?: string; koreksi?: ModeKoreksi } | null;
+    if (!st?.koreksi && !(st?.keranjang && st.toko)) return;
+    navigate(lokasi.pathname, { replace: true, state: null });
+    terimaTitipan(st);
+  }, [lokasi.state, lokasi.pathname, navigate, terimaTitipan]);
 
   useEffect(() => { onBaris?.(k.baris.length); }, [k.baris.length, onBaris]);
 
@@ -1110,8 +1119,22 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     if (hsl.jenis === "jawaban" && hsl.jawaban.ok) {
       bersih();
       setInfo(`Nota ditahan: ${nama}`);
+      void ditahan.muat();
     } else if (hsl.jenis === "jawaban") setTolak(hsl.jawaban);
     else setInfo("Tidak ada koneksi");
+  };
+
+  /** F8 / the Ditahan button: only where resuming a held cart makes sense (not in a Koreksi, a paper nota or while a save is on its way). */
+  const bisaDitahan = !!tokoDitahan && !koreksi && !kertas && !sibuk;
+  const bukaDitahan = () => {
+    if (!bisaDitahan || ditahanBuka) return;
+    setDitahanBuka({ dari: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+    void ditahan.muat();
+  };
+  const tutupDitahan = () => {
+    const dari = ditahanBuka?.dari;
+    setDitahanBuka(null);
+    if (dari) fokusKembali(dari, () => document.querySelector<HTMLElement>("[data-ditahan]"));
   };
 
   // A message that appears or changes (after Simpan or F9, from this screen or from the server) is brought into view inside the panel.
@@ -1195,7 +1218,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   useEffect(() => {
     if (!aktif) return;   // hidden under another page: no key of the till may act there
     const f = (e: KeyboardEvent) => {
-      if (dialog || hargaManual || namaTahan) return;
+      if (dialog || hargaManual || namaTahan || ditahanBuka) return;
       // Ctrl, Alt or Meta with F4 / F9 keep their system meaning (Alt+F4 closes the window)
       const sistem = e.ctrlKey || e.altKey || e.metaKey;
       if (e.key === "F9" && !sistem) {
@@ -1226,6 +1249,10 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
           kotak.select();
           kotak.scrollIntoView?.({ block: "center" });
         }
+      }
+      else if (e.key === "F8" && !sistem) {
+        e.preventDefault();
+        bukaDitahan();
       }
       else if (e.key === "Escape" && !(e.target instanceof HTMLInputElement && e.target.getAttribute("aria-label") === "Cari barang")) cariRef.current?.fokus();
     };
@@ -1313,7 +1340,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   return (
     <div onFocusCapture={(e) => { fokusAkhir.current = e.target as HTMLElement; }}
       className="grid grid-cols-1 gap-3 lg:h-[calc(100dvh-1.5rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:grid-rows-[minmax(0,1fr)]">
-      <div inert={hargaManual !== null || namaTahan !== null} className="flex min-h-0 flex-col gap-2">
+      <div inert={hargaManual !== null || namaTahan !== null || ditahanBuka !== null} className="flex min-h-0 flex-col gap-2">
         {memuat ? <PesanInfo>Memuat katalog…</PesanInfo> : null}
         {galatKatalog ? <PesanInfo warna="kuning">{galatKatalog}</PesanInfo> : null}
         {/* [rev 3.13 review] a paper send of unknown outcome: the entry is in doubt, nothing is added to it */}
@@ -1323,7 +1350,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
         <div><Tombol varian="kedua" className="text-xs" onClick={() => segarkan(true)}>Muat ulang katalog</Tombol></div>
       </div>
 
-      <section aria-label="Keranjang" inert={hargaManual !== null || namaTahan !== null} className="kasir-panel flex min-h-0 flex-col gap-2 rounded border border-slate-200 bg-white p-3 lg:overflow-y-auto">
+      <section aria-label="Keranjang" inert={hargaManual !== null || namaTahan !== null || ditahanBuka !== null} className="kasir-panel flex min-h-0 flex-col gap-2 rounded border border-slate-200 bg-white p-3 lg:overflow-y-auto">
         {koreksi ? (
           <div role="region" aria-label="Koreksi nota" className="flex flex-col gap-1 rounded border border-amber-400 bg-amber-50 p-2 text-sm">
             <div className="flex items-center gap-2">
@@ -1617,9 +1644,18 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
         <div className="flex gap-2">
           <Tombol className="flex-1 py-3 text-lg" disabled={!bisaSimpan} onPointerDown={tekanTombolSimpan} onClick={klikSimpan}>{sibuk ? "Menyimpan…" : koreksi ? "Simpan koreksi (F9)" : kertas ? "Simpan nota kertas (F9)" : "Simpan (F9)"}</Tombol>
           <Tombol varian="kedua" disabled={!k.baris.length || putus || !!koreksi || !!kertas || cartDuaToko || sibuk || periksa} title={sibuk || periksa ? CATATAN_TUNGGU : kertas ? "Nota kertas tidak bisa ditahan" : cartDuaToko ? CATATAN_DUA_TOKO : undefined} data-tahan onClick={tahan}>Tahan</Tombol>
+          <Tombol varian="kedua" disabled={!bisaDitahan} title={sibuk ? CATATAN_TUNGGU : kertas ? "Nota kertas tidak bisa memakai nota ditahan" : koreksi ? "Tidak bisa saat koreksi" : undefined} data-ditahan onClick={bukaDitahan}>
+            {ditahan.daftar?.length ? `Ditahan (${ditahan.daftar.length}) (F8)` : "Ditahan (F8)"}
+          </Tombol>
           <Tombol varian="kedua" disabled={kunciBatal} title={kunciBatal ? CATATAN_TUNGGU : undefined} onClick={bersih}>Kosongkan</Tombol>
         </div>
       </section>
+
+      {ditahanBuka && tokoDitahan ? (
+        <DialogDitahan toko={tokoDitahan} daftar={ditahan.daftar} pesan={ditahan.pesan} setPesan={ditahan.setPesan} muat={ditahan.muat} belumSelesai={belumSelesai}
+          terima={(keranjang, toko) => terimaTitipan({ keranjang, toko })} selesai={() => void ditahan.muat()} tutup={tutupDitahan}
+          bukaDaftar={() => { setDitahanBuka(null); navigate("/ditahan"); }} />
+      ) : null}
 
       {namaTahan ? (
         <div role="dialog" aria-modal="true" aria-label="Nama nota ditahan" tabIndex={-1} className="outline-none dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"

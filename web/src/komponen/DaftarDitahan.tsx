@@ -1,0 +1,169 @@
+// Held carts (nota ditahan), shared by the Ditahan screen and the quick list inside Kasir: the read of the list, the row, and the one
+// code path of "Lanjutkan" / "Buang" (the request, its key, the refusal messages, the hand-off to Kasir). A held cart is not a sale.
+import type { Jawaban } from "@pos/kontrak";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { NotaDitahan } from "../data/jenis.ts";
+import { kunciBaru } from "../data/kirim.ts";
+import { waktuTampil } from "../data/waktu.ts";
+import { useApp } from "../konteks.tsx";
+import { useBaca, useKirim } from "./kirim.ts";
+import { Tombol, PesanTolak } from "./umum.tsx";
+import { jebakTab } from "./useJebakFokus.ts";
+
+export const jumlahBarisDitahan = (d: NotaDitahan) => ((d.muatan.baris as unknown[]) ?? []).length;
+
+/** The name, the time and the number of lines of a held cart (the same in both lists). */
+export function IsiBarisDitahan({ d }: { d: NotaDitahan }) {
+  return (
+    <div className="flex-1">
+      <div className="font-semibold">{d.namaTahan}</div>
+      <div className="text-xs text-slate-500">{waktuTampil(d.dibuatPada)} · {jumlahBarisDitahan(d)} baris</div>
+    </div>
+  );
+}
+
+/**
+ * The store's held carts. `daftar` is null until read. `diam` (the count on Kasir's button): a failed read does not mark the connection as
+ * lost, and it empties `daftar` (the button then shows no number) instead of keeping an old one.
+ */
+export function useDaftarDitahan(toko: string | null, diam = false) {
+  const { adapter, tandaiKoneksi } = useApp();
+  const baca = useBaca();
+  const [daftar, setDaftar] = useState<NotaDitahan[] | null>(null);
+  const [pesan, setPesan] = useState<string | null>(null);
+  const nomor = useRef(0);   // only the newest read may set the list
+  const muat = useCallback(async () => {
+    if (!toko) return;
+    const saya = ++nomor.current;
+    if (diam) {
+      try {
+        const nilai = await adapter.notaDitahan(toko);
+        if (saya !== nomor.current) return;
+        tandaiKoneksi(false);
+        setDaftar(nilai);
+        setPesan(null);
+      } catch {
+        if (saya !== nomor.current) return;
+        setDaftar(null);
+        setPesan("Tidak ada koneksi");
+      }
+      return;
+    }
+    const h = await baca(() => adapter.notaDitahan(toko));
+    if (saya !== nomor.current) return;
+    if (h.ok) setDaftar(h.nilai);
+    else setPesan(h.pesan);
+  }, [adapter, baca, tandaiKoneksi, toko, diam]);
+  useEffect(() => { void muat(); }, [muat]);
+  return { daftar, pesan, setPesan, muat };
+}
+
+/** What a list needs to know of Kasir: whether it still holds work, and the reservation of its place for the length of a request. */
+export interface PintuKasir { belumSelesai: boolean; serah: boolean; setSerah: (b: boolean) => void }
+
+/**
+ * "Lanjutkan" (status dilanjutkan) and "Buang" (dibuang) of a held cart through `lanjutkan_nota_ditahan`, one new key per press (the
+ * resends of one press reuse it, see kirimAksi). Lanjutkan is refused (`setPenuh(true)`) while Kasir holds work, and otherwise Kasir is
+ * reserved until the request has ended, so the cart that is used up always has an empty Kasir to land in: a refusal or failure releases it,
+ * and on success `serahkan` is told the cart and must hand it to Kasir and release the reservation (Kerangka does, for the screen).
+ */
+export function useUbahDitahan(o: {
+  toko: string | null;
+  kasir: PintuKasir;
+  muat: () => Promise<void>;
+  setPesan: (p: string | null) => void;
+  setPenuh: (b: boolean) => void;
+  serahkan: (keranjang: Record<string, unknown>, toko: string) => void;
+}) {
+  const { toko, kasir, muat, setPesan, setPenuh, serahkan } = o;
+  const kirim = useKirim();
+  const sedang = useRef(false);   // a press is being answered (the state below is one render late)
+  const [tolak, setTolak] = useState<Jawaban | null>(null);
+  const ubah = async (d: NotaDitahan, status: "dilanjutkan" | "dibuang") => {
+    if (!toko || sedang.current || kasir.serah) return;
+    setTolak(null);
+    setPenuh(false);
+    // Kasir still holds work: the held cart is not taken (lanjutkan_nota_ditahan would use it up), so nothing is lost here
+    if (status === "dilanjutkan" && kasir.belumSelesai) { setPenuh(true); return; }
+    // Kasir is free now and is reserved until the request has ended: nothing can be put into it meanwhile, so the cart that is used up
+    // here always has an empty Kasir to land in. A refusal or failure releases it; on success Kerangka does once Kasir has taken the cart.
+    sedang.current = true;
+    const reservasi = status === "dilanjutkan";
+    if (reservasi) kasir.setSerah(true);
+    let diserahkan = false;
+    try {
+      const h = await kirim<{ nota_ditahan: { keranjang?: Record<string, unknown> } }>("lanjutkan_nota_ditahan", toko, kunciBaru(), { versi: 1, nota_ditahan_id: d.id, status });
+      if (h.jenis === "jawaban" && h.jawaban.ok) {
+        if (status === "dilanjutkan") {
+          diserahkan = true;
+          serahkan(h.jawaban.data?.nota_ditahan.keranjang ?? d.muatan, toko);
+        } else void muat();
+      } else if (h.jenis === "jawaban") setTolak(h.jawaban);
+      else setPesan("Tidak ada koneksi");
+    } finally {
+      sedang.current = false;
+      if (reservasi && !diserahkan) kasir.setSerah(false);
+    }
+  };
+  return { ubah, tolak };
+}
+
+export const PESAN_KERANJANG_ISI = "Keranjang masih berisi. Simpan, tahan atau kosongkan dulu.";
+
+/**
+ * The list of held carts as a dialog over Kasir: "Lanjutkan" only (discarding stays on the Ditahan screen). `terima` hands the cart to
+ * Kasir's own loader; `selesai` is told when a cart was taken (the count is read again). While Kasir holds work Lanjutkan is off.
+ */
+export function DialogDitahan({ toko, daftar, pesan, setPesan, muat, belumSelesai, terima, selesai, tutup, bukaDaftar }: {
+  toko: string;
+  daftar: NotaDitahan[] | null;
+  pesan: string | null;
+  setPesan: (p: string | null) => void;
+  muat: () => Promise<void>;
+  belumSelesai: boolean;
+  terima: (keranjang: Record<string, unknown>, toko: string) => void;
+  selesai: () => void;
+  tutup: () => void;
+  bukaDaftar: () => void;
+}) {
+  const [serah, setSerah] = useState(false);
+  const { ubah, tolak } = useUbahDitahan({
+    toko, muat, setPesan, setPenuh: () => {},
+    kasir: { belumSelesai, serah, setSerah },
+    serahkan: (keranjang, t) => { terima(keranjang, t); setSerah(false); selesai(); tutup(); },
+  });
+  const tutupBila = () => { if (!serah) tutup(); };
+  const latar = useRef<HTMLDivElement>(null);
+  useEffect(() => { latar.current?.focus(); }, []);
+  return (
+    <div ref={latar} role="dialog" aria-modal="true" aria-label="Nota ditahan" tabIndex={-1} className="outline-none dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Escape") { e.preventDefault(); e.nativeEvent.stopPropagation(); tutupBila(); return; }
+        jebakTab(e);
+      }}>
+      <div className="dialog-panel flex max-h-[85dvh] w-full max-w-lg flex-col rounded bg-white p-4 shadow-xl">
+        <h2 className="mb-2 text-lg font-bold">Nota ditahan</h2>
+        <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">
+          {belumSelesai ? <p role="status" className="rounded bg-amber-50 p-2 text-sm text-amber-800">{PESAN_KERANJANG_ISI}</p> : null}
+          {pesan ? <p role="status" className="rounded bg-amber-50 p-2 text-sm text-amber-800">{pesan}</p> : null}
+          <PesanTolak jawaban={tolak} />
+          {daftar === null && !pesan ? <p className="text-slate-400">Memuat…</p> : null}
+          {daftar?.length === 0 ? <p className="text-slate-400">Tidak ada nota ditahan</p> : null}
+          <ul className="flex flex-col gap-2">
+            {(daftar ?? []).map((d) => (
+              <li key={d.id} className="flex items-center gap-2 rounded bg-slate-50 p-3">
+                <IsiBarisDitahan d={d} />
+                <Tombol disabled={belumSelesai || serah} onClick={() => ubah(d, "dilanjutkan")}>Lanjutkan</Tombol>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="mt-3 flex gap-2">
+          <Tombol varian="kedua" disabled={serah} onClick={bukaDaftar}>Buka daftar lengkap</Tombol>
+          <Tombol varian="kedua" disabled={serah} onClick={tutupBila}>Tutup</Tombol>
+        </div>
+      </div>
+    </div>
+  );
+}
