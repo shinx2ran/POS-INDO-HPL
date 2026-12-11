@@ -510,11 +510,17 @@ export class AdapterPalsu implements Adapter {
     const { kunci: _k, status: _s, penggantiId: _g, keranjangId: _c, ...rest } = n as NotaPalsu;
     return structuredClone(rest);
   }
+  /** [rev 3.30, decision 302] Where the store's reports are the owner's only, a kasir or konsultan opens only a nota
+   *  they saved; pemilik and kasir_senior open any. A nota the caller may not open reads as not found (null). */
+  private bolehBukaNota(toko: string, n: NotaPalsu): boolean {
+    const peran = this.anggota(toko);
+    return n.kasir_uid === this.uid || !this.tokoDari(toko).laporanPemilikSaja || peran === "pemilik" || peran === "kasir_senior";
+  }
   async notaById(toko: string, idNota: string) {
     this.jaringan();
     this.anggota(toko);
     const n = this.nota.find((x) => x.toko_id === toko && x.id === idNota);
-    return n ? this.salinNota(n) : null;
+    return n && this.bolehBukaNota(toko, n) ? this.salinNota(n) : null;
   }
   async notaByKunci(toko: string, kunci: string) {
     this.jaringan();
@@ -525,7 +531,7 @@ export class AdapterPalsu implements Adapter {
     this.jaringan();
     this.anggota(toko);
     const n = this.nota.find((x) => x.toko_id === toko && x.nomor === nomor.trim());
-    return n ? this.salinNota(n) : null;
+    return n && this.bolehBukaNota(toko, n) ? this.salinNota(n) : null;
   }
   private riwayatBaris(n: NotaPalsu): BarisRiwayat {
     return {
