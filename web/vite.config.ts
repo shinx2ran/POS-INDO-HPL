@@ -31,6 +31,8 @@ export default defineConfig(({ mode }) => ({
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/__/],
         runtimeCaching: [],
+        // Frees a device stuck on a build from before "prompt" (10 Dec 2026): see public/sw-pulih.js
+        importScripts: ["sw-pulih.js"],
       },
       manifest: {
         name: "POS Kasir",
