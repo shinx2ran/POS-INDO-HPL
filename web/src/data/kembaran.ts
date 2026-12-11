@@ -66,21 +66,32 @@ export function teksQtyMilli(m: bigint): string {
   return `${m / 1000n}${p ? "." + p : ""}`;
 }
 
+const isiTerkecil = (satuan: readonly BarisKatalog[]): bigint => satuan.reduce((a, r) => { const i = milliAman(r.isi); return i > 0n && (a === 0n || i < a) ? i : a; }, 0n);
+
 /**
- * The old stock of X that the till can sell, in base units as integer thousandths (never negative): X's stock when it is above 0 and X
- * is active. An item that does not sell fractions sells whole base units only (the stock is rounded down), and those whole units count
- * only when they reach X's smallest active selling unit (the database's hold-back rule, `_cek_kembaran_jual`): a leftover smaller than
- * that cannot be sold, does not hold the twin back, and counts as 0. `satuan`: X's active selling units (every row carries the item's stock).
- * The one definition used by the search, the split and the fake backend.
+ * Whether X holds its twin Y back: exactly the database's rule (`_cek_kembaran_jual`, 0400_aksi_nota.sql): X is active, has an active
+ * selling unit, its stock (the raw figure) is above 0 and at least the smallest `isi` of its active selling units times m, where m is
+ * 0.1 for an item that sells fractions (steps of 0.1 unit) and 1 for one that does not. `satuan`: X's active selling units (every
+ * row carries the item's stock).
+ */
+export function menahanKembaran(x: Pick<ItemKembaran, "qtyPecahanBoleh" | "aktif">, satuan: readonly BarisKatalog[]): boolean {
+  if (!x.aktif || satuan.length === 0) return false;
+  const stok = milliAman(satuan[0]!.stokDasar);
+  const terkecil = isiTerkecil(satuan);
+  if (stok <= 0n || terkecil <= 0n) return false;
+  return x.qtyPecahanBoleh ? stok * 10n >= terkecil : stok >= terkecil;
+}
+
+/**
+ * The old stock of X that a cart can take, in base units as integer thousandths (never negative): 0 unless X holds Y back
+ * (`menahanKembaran`), else the stock; an item that does not sell fractions gives whole base units only (rounded down). What a line can
+ * express is applied by the split (whole units, or steps of 0.1 unit for an item with fractions). The one definition used by the
+ * search, the split and the fake backend.
  */
 export function stokLamaDasar(x: Pick<ItemKembaran, "qtyPecahanBoleh" | "aktif">, satuan: readonly BarisKatalog[]): bigint {
-  if (!x.aktif || satuan.length === 0) return 0n;
+  if (!menahanKembaran(x, satuan)) return 0n;
   const stok = milliAman(satuan[0]!.stokDasar);
-  if (stok <= 0n) return 0n;
-  if (x.qtyPecahanBoleh) return stok;
-  const terkecil = satuan.reduce((a, r) => { const i = milliAman(r.isi); return i > 0n && (a === 0n || i < a) ? i : a; }, 0n);
-  const utuh = stok - (stok % 1000n);
-  return utuh < terkecil ? 0n : utuh;
+  return x.qtyPecahanBoleh ? stok : stok - (stok % 1000n);
 }
 
 /** The search's view of the pairs: `ganti` maps the id of the hidden item of a pair to the item shown instead; `lama` holds the ids of the old-stock items shown. */
@@ -90,7 +101,7 @@ export interface TampilKembaran<T extends ItemKembaran = ItemKembaran> {
 }
 
 /**
- * One result per pair: X while X has sellable old stock (`stokLamaDasar` above 0), else Y; the other is hidden. Where `tokoDicari` is
+ * One result per pair: X while X holds Y back (`menahanKembaran`: it has sellable old stock), else Y; the other is hidden. Where `tokoDicari` is
  * given, only a pair with both stores in it is touched (a search of one store shows what it finds).
  */
 export function tampilKembaran<T extends ItemKembaran>(pasangan: readonly PasanganKembaran<T>[], satuan: (barangId: string) => readonly BarisKatalog[], tokoDicari?: readonly string[]): TampilKembaran<T> {
@@ -98,7 +109,7 @@ export function tampilKembaran<T extends ItemKembaran>(pasangan: readonly Pasang
   const lama = new Set<string>();
   for (const { x, y } of pasangan) {
     if (tokoDicari && !(tokoDicari.includes(x.tokoId) && tokoDicari.includes(y.tokoId))) continue;
-    if (stokLamaDasar(x, satuan(x.id)) > 0n) {
+    if (menahanKembaran(x, satuan(x.id))) {
       ganti.set(y.id, x);
       lama.add(x.id);
     } else ganti.set(x.id, y);
@@ -123,8 +134,14 @@ export interface OpsiRapikan {
   /** the price tier of a store's part of the cart (for the price of the two halves of a unit filled from both) */
   tingkat: (tokoId: string) => TingkatHarga;
   /**
-   * The index (in `k.baris`) of the line whose quantity the cashier just typed: what they typed is the pair's quantity of that
-   * selling unit, so the parts the split made earlier (the Y line, the two halves) are made again from it, not added to it.
+   * The index (in `k.baris`) of the line whose quantity the cashier just typed (the new number is already in the line). The rule for a
+   * typed number on a pair, the same in every unit:
+   *  * on an X (old-stock) line, a half of X included: it is the pair's TOTAL wanted in that line's unit. Everything the split made
+   *    before (the Y line, the halves, in every unit of the pair) is dropped and made again from it: X 200 + Y 10, type 250 on X ->
+   *    X 200 + Y 50; type 150 -> X 150 only.
+   *  * on a Y line, a half of Y included: it is that line's OWN quantity. The other lines of the pair keep theirs, and the whole pair
+   *    is then split by stock as usual: X 200 + Y 10, type 50 on Y -> X 200 + Y 50.
+   * A line with a price the cashier typed is never an X line in this sense (it is never moved).
    */
   diubah?: number;
 }
@@ -154,12 +171,11 @@ interface Kolam {
   polos: number[];
   /** a valid pair of halves of a unit filled from both: index of the X half and of the Y half */
   separuh: [number, number] | null;
-  pasti: boolean;
 }
 
 /** The sort key of a line without its marks, to tell whether anything changed. */
 const tanda = (b: BarisKeranjang): string => `${b.barangId}|${b.satuanJualId}|${b.tokoId}|${milliAman(b.qty)}|${b.hargaManual?.harga ?? ""}`;
-const tandaPenuh = (b: BarisKeranjang): string => `${tanda(b)}|${b.bagiKembaran ? 1 : 0}|${b.hargaBagi ? `${b.hargaBagi.besar}/${b.hargaBagi.tingkat}` : ""}`;
+const tandaPenuh = (b: BarisKeranjang): string => `${tanda(b)}|${b.bagiKembaran ? 1 : 0}|${b.hargaBagi ? `${b.hargaBagi.besar}/${b.hargaBagi.tingkat}/${b.hargaBagi.harga}` : ""}`;
 
 /** Half up to whole rupiah: price / n, n a whole number above 0, price at least 0 (BigInt, no float). */
 const bagiBulatAtas = (harga: number, n: bigint): number => Number((2n * BigInt(harga) + n) / (2n * n));
@@ -182,13 +198,8 @@ export function rapikanKembaran(k: Keranjang, sumber: SumberKembaran, opsi: Opsi
   const tetap: HasilRapikan = { keranjang: k, berubah: false, terbagi: false, sisa: false };
   const semua = sumber.pasangan();
   if (!semua.length || !k.baris.length) return tetap;
-  // the line the cashier typed in is the cashier's own, whatever the split made of it before
-  let diubah: BarisKeranjang | null = opsi.diubah === undefined ? null : (k.baris[opsi.diubah] ?? null);
-  let baris: BarisKeranjang[] = k.baris.map((b) => {
-    if (b !== diubah) return b;
-    diubah = lepasBagi(b);
-    return diubah;
-  });
+  const diubah: BarisKeranjang | null = opsi.diubah === undefined ? null : (k.baris[opsi.diubah] ?? null);
+  let baris: BarisKeranjang[] = k.baris.slice();
   let terbagi = false;
   let sisa = false;
   for (const p of semua) {
@@ -217,8 +228,17 @@ function rapikanPasangan(
   const kunciY = new Map(barisY.map((r) => [kunciSatuan(r), r] as const));
   const kunciKolam = [...kunciX.keys()].filter((c) => kunciY.has(c));
 
+  // 0. a number typed on an X line is the pair's total in that line's unit: what the split made before is dropped (it is made again below)
+  let baris = asal.slice();
+  if (diubah && diubah.barangId === x.id && (!diubah.hargaManual || diubah.hargaBagi)) {
+    const rowD = sumber.barisSatuan(diubah.satuanJualId);
+    if (diubah.hargaBagi || (rowD && barisX.some((r) => r.satuanJualId === rowD.satuanJualId) && kunciKolam.includes(kunciSatuan(rowD)))) {
+      const polos = diubah.hargaBagi ? lepasBagi(diubah) : diubah;
+      baris = baris.filter((b) => b === diubah || !((b.barangId === x.id || b.barangId === y.id) && (b.bagiKembaran || b.hargaBagi))).map((b) => (b === diubah ? polos : b));
+    }
+  }
+
   // 1. the halves of a unit filled from both: a valid pair stays (it counts as one unit of its pool); any other half becomes a plain line again
-  let baris = asal.map((b) => b);
   const separuhPer = new Map<string, { xi: number; yi: number }>();
   const tolak = new Set<number>();
   baris.forEach((b, i) => {
@@ -233,7 +253,7 @@ function rapikanPasangan(
   });
   for (const [kunci, g] of separuhPer) {
     const isi = milliAman(kunciX.get(kunci)!.isi);
-    const lengkap = g.xi >= 0 && g.yi >= 0 && baris[g.xi] !== diubah && baris[g.yi] !== diubah;
+    const lengkap = g.xi >= 0 && g.yi >= 0;
     const dasarX = (r: BarisKatalog | null) => !!r && milliAman(r.isi) === 1000n;
     const sah = lengkap && dasarX(sumber.barisSatuan(baris[g.xi]!.satuanJualId)) && dasarX(sumber.barisSatuan(baris[g.yi]!.satuanJualId))
       && milliAman(baris[g.xi]!.qty) + milliAman(baris[g.yi]!.qty) === isi;
@@ -261,15 +281,14 @@ function rapikanPasangan(
     }
     let k = kolam.get(kunci);
     if (!k) {
-      k = { kunci, isi: milliAman(kunciX.get(kunci)!.isi), rowX: kunciX.get(kunci)!, rowY: kunciY.get(kunci)!, indeks: [], polos: [], separuh: null, pasti: false };
+      k = { kunci, isi: milliAman(kunciX.get(kunci)!.isi), rowX: kunciX.get(kunci)!, rowY: kunciY.get(kunci)!, indeks: [], polos: [], separuh: null };
       kolam.set(kunci, k);
     }
     k.indeks.push(i);
     k.polos.push(i);
-    if (b === diubah) k.pasti = true;
   });
   for (const [kunci, g] of separuhPer) {
-    const k = kolam.get(kunci) ?? { kunci, isi: milliAman(kunciX.get(kunci)!.isi), rowX: kunciX.get(kunci)!, rowY: kunciY.get(kunci)!, indeks: [], polos: [], separuh: null, pasti: false };
+    const k = kolam.get(kunci) ?? { kunci, isi: milliAman(kunciX.get(kunci)!.isi), rowX: kunciX.get(kunci)!, rowY: kunciY.get(kunci)!, indeks: [], polos: [], separuh: null };
     k.indeks.push(g.xi, g.yi);
     k.separuh = [g.xi, g.yi];
     kolam.set(kunci, k);
@@ -279,16 +298,16 @@ function rapikanPasangan(
   // 3. each pool, in the order of its first line, takes its share of the old stock that is left
   let rest = stokLamaDasar(x, barisX) * 1000n - tetapX;
   if (rest < 0n) rest = 0n;
-  const terkecilX = barisX.reduce((a, r) => { const i = milliAman(r.isi); return i > 0n && (a === 0n || i < a) ? i : a; }, 0n);
+  // what X still holds back against Y once this pair's lines have taken their share: the raw stock (millionths), as the database reads it
+  let mentah = menahanKembaran(x, barisX) ? milliAman(barisX[0]!.stokDasar) * 1000n - tetapX : 0n;
+  const ambang = (x.qtyPecahanBoleh ? 100n : 1000n) * isiTerkecil(barisX);
   const urut = [...kolam.values()].sort((a, b) => Math.min(...a.indeks) - Math.min(...b.indeks));
   const blok = new Map<number, BarisKeranjang[]>();
   const buang = new Set<number>();
   let sisaSisa = false;
   for (const kl of urut) {
-    const pasti = kl.pasti;
-    // lines that count: the cashier's own; the Y line and the halves the split made are made again when the cashier typed in this pool
-    const dihitung = kl.polos.filter((i) => !(pasti && baris[i]!.bagiKembaran && baris[i] !== diubah));
-    const unit = dihitung.reduce((a, i) => a + milliAman(baris[i]!.qty), 0n) + (kl.separuh && !pasti ? 1000n : 0n);
+    // every plain line of the pool counts, and a valid pair of halves counts as one unit
+    const unit = kl.polos.reduce((a, i) => a + milliAman(baris[i]!.qty), 0n) + (kl.separuh ? 1000n : 0n);
     kl.indeks.forEach((i) => buang.add(i));
     const keluar: BarisKeranjang[] = [];
     const baru = (row: BarisKatalog, item: ItemKembaran, q: bigint, lebih: Partial<BarisKeranjang> = {}): BarisKeranjang => ({
@@ -302,6 +321,7 @@ function rapikanPasangan(
     if (dasar <= rest) {
       unitX = unit;
       rest -= dasar;
+      mentah -= dasar;
     } else {
       const langkah = pecahan ? 100n : 1000n;
       let utuh = rest / kl.isi;
@@ -320,18 +340,20 @@ function rapikanPasangan(
           const n = kl.isi / 1000n;              // base units in one selling unit
           const a = sisaMikro / SKALA;           // base units of old stock left
           separuh = [
-            baru(kecilX, x, a * 1000n, { hargaManual: { harga: bagiBulatAtas(hargaX, n) }, bagiKembaran: true, hargaBagi: { besar: kl.rowX.satuanJualId, tingkat: opsi.tingkat(x.tokoId) } }),
-            baru(kecilY, y, (n - a) * 1000n, { hargaManual: { harga: bagiBulatAtas(hargaY, n) }, bagiKembaran: true, hargaBagi: { besar: kl.rowY.satuanJualId, tingkat: opsi.tingkat(y.tokoId) } }),
+            baru(kecilX, x, a * 1000n, { hargaManual: { harga: bagiBulatAtas(hargaX, n) }, bagiKembaran: true, hargaBagi: { besar: kl.rowX.satuanJualId, tingkat: opsi.tingkat(x.tokoId), harga: hargaX } }),
+            baru(kecilY, y, (n - a) * 1000n, { hargaManual: { harga: bagiBulatAtas(hargaY, n) }, bagiKembaran: true, hargaBagi: { besar: kl.rowY.satuanJualId, tingkat: opsi.tingkat(y.tokoId), harga: hargaY } }),
           ];
           unitY -= 1000n;
           isi = true;
           rest = 0n;
+          mentah -= utuh * kl.isi + sisaMikro;
         }
       }
       if (!isi) {
         rest -= utuh * kl.isi;
+        mentah -= utuh * kl.isi;
         // what is left would still hold Y back in the database: the cashier is told
-        if (sisaMikro > 0n && unitY > 0n && (pecahan ? true : sisaMikro >= terkecilX * 1000n)) sisaSisa = true;
+        if (unitY > 0n && mentah > 0n && mentah >= ambang) sisaSisa = true;
       }
     }
     if (unitX > 0n) keluar.push(baru(kl.rowX, x, unitX));
@@ -355,21 +377,22 @@ function rapikanPasangan(
 }
 
 /**
- * The two halves of a unit filled from both are priced at the tier of their store's part of the cart; when the tier changes the price
- * is worked out again from the big unit's price (a line is only touched when its stored tier differs from `tingkat`).
+ * The two halves of a unit filled from both carry the big unit's list price and tier they were priced from. When the tier of their
+ * store's part changes, or the catalogue's list price of the big unit is not that price any more (a refresh after a price change),
+ * the price of a half is worked out again from the big unit as it is now. Quantities are never touched here.
  */
 export function hargaiUlangBagi(k: Keranjang, sumber: Pick<SumberKembaran, "barisSatuan">, tingkat: (tokoId: string) => TingkatHarga): { keranjang: Keranjang; berubah: boolean } {
   let berubah = false;
   const baris = k.baris.map((b) => {
     if (!b.hargaBagi) return b;
     const t = tingkat(b.tokoId);
-    if (t === b.hargaBagi.tingkat) return b;
     const besar = sumber.barisSatuan(b.hargaBagi.besar);
     const isi = besar ? milliAman(besar.isi) : 0n;
     const harga = besar ? hargaUntuk(besar, t).harga : null;
     if (!besar || harga === null || isi <= 0n || isi % 1000n !== 0n) return b;
+    if (t === b.hargaBagi.tingkat && harga === b.hargaBagi.harga) return b;
     berubah = true;
-    return { ...b, hargaManual: { harga: bagiBulatAtas(harga, isi / 1000n) }, hargaBagi: { besar: b.hargaBagi.besar, tingkat: t } };
+    return { ...b, hargaManual: { harga: bagiBulatAtas(harga, isi / 1000n) }, hargaBagi: { besar: b.hargaBagi.besar, tingkat: t, harga } };
   });
   return berubah ? { keranjang: { ...k, baris }, berubah } : { keranjang: k, berubah };
 }

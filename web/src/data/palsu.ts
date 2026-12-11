@@ -1892,8 +1892,7 @@ export class AdapterPalsu implements Adapter {
    * [rev 3.31] (decision 303) _cek_kembaran_jual, run at the END of a request, after every nota of it has taken its stock (simpan_nota,
    * simpan_keranjang after both parts, koreksi_nota after its one nota; never simpan_nota_kertas). For each distinct item Y on the notas'
    * lines that an item X names as its twin, the request is refused KEMBARAN_MASIH_ADA {baris: [{barang_id, kode}]} (Y's, ascending id) when
-   * X has sellable stock (above 0; for an item that does not sell fractions the whole base units, and only when they reach X's smallest
-   * active selling unit), X is active, X's store is active and selling on the nota's date, and, for a Koreksi (`lama` = the old nota), the
+   * X's stock is above 0 and at least the smallest active selling unit's isi (times 0.1 for an item that sells fractions), X is active, X's store is active and selling on the nota's date, and, for a Koreksi (`lama` = the old nota), the
    * replacement sells more of Y in base units than the old nota did. A refusal writes nothing (the envelope puts everything back).
    */
   private cekKembaranJual(notas: readonly NotaLengkap[], lama: NotaLengkap | null): void {
@@ -1914,11 +1913,12 @@ export class AdapterPalsu implements Adapter {
       const tx = this.tokoDari(x.tokoId);
       if (!tx.aktif || notas.some((n) => n.tanggal < tx.mulaiJual)) continue;
       if (dulu && qty <= (dulu.get(yId) ?? 0n)) continue;
-      // X's sellable stock: above 0; without fractions the whole base units, and only when they reach X's smallest active unit
+      // [rev 3.34] X holds Y back when its stock is above 0 and at least the smallest isi of its active units, times 0.1 for an item that
+      // sells fractions (steps of 0.1 unit) and 1 for one that does not; no active unit: never
       const isi = x.satuan.filter((u) => u.aktif).map((u) => milli(u.isi));
       if (isi.length === 0 || x.stokMilli <= 0n) continue;
-      const utuh = x.stokMilli - (x.stokMilli % 1000n);
-      if (x.qtyPecahanBoleh || utuh >= isi.reduce((a, z) => (z < a ? z : a))) hasil.push({ barang_id: y.id, kode: y.kode });
+      const terkecil = isi.reduce((a, z) => (z < a ? z : a));
+      if (x.qtyPecahanBoleh ? x.stokMilli * 10n >= terkecil : x.stokMilli >= terkecil) hasil.push({ barang_id: y.id, kode: y.kode });
     }
     if (hasil.length) throw new Tolak("KEMBARAN_MASIH_ADA", { baris: hasil });
   }

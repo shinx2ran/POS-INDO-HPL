@@ -19,10 +19,10 @@ export interface BarisKeranjang {
   bagiKembaran?: true;
   /**
    * [old stock first] Only on a half of a unit "filled from both": its `hargaManual` was worked out by the split from the price of
-   * the big unit `besar` (a selling unit row of the line's own item) at the price tier `tingkat`, so it can be worked out again
-   * when the tier changes. Screen-only: never sent to the server.
+   * the big unit `besar` (a selling unit row of the line's own item) at the price tier `tingkat`, when that unit's list price was `harga`, so it can be worked out again
+   * when the tier or that price changes. Screen-only: never sent to the server.
    */
-  hargaBagi?: { besar: string; tingkat: TingkatHarga };
+  hargaBagi?: { besar: string; tingkat: TingkatHarga; harga: number };
 }
 
 export type Metode = "tunai" | "transfer" | "tempo";

@@ -302,11 +302,12 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   const kunciPelLain = tokoLain && k.pelanggan ? `${tokoLain}|${k.pelanggan.pelangganId}` : null;
   const namaToko = (t: string): string => tokoJual.find((x) => x.toko.id === t)?.toko.nama ?? t;
   /** the cart's customer as one store knows them: null for Umum, and while the other store's terms are not read yet */
-  const pelangganUntuk = (t: string): PelangganToko | null => {
-    if (!k.pelanggan) return null;
-    if (t === k.pelanggan.tokoId) return k.pelanggan;
-    return pelLain && pelLain.kunci === `${t}|${k.pelanggan.pelangganId}` && pelLain.status === "ada" ? pelLain.p : null;
+  const pelangganDari = (x: Keranjang, t: string): PelangganToko | null => {
+    if (!x.pelanggan) return null;
+    if (t === x.pelanggan.tokoId) return x.pelanggan;
+    return pelLain && pelLain.kunci === `${t}|${x.pelanggan.pelangganId}` && pelLain.status === "ada" ? pelLain.p : null;
   };
+  const pelangganUntuk = (t: string): PelangganToko | null => pelangganDari(k, t);
 
   /**
    * [old stock first] The twin pairs are split only in an ordinary sale: a paper nota records what was sold on the paper (the database
@@ -316,9 +317,23 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   /** the cart as the last change made it (a second scan before the screen is drawn again adds to this one, not to the old render's cart) */
   const kTerbaru = useRef(k);
   kTerbaru.current = k;
-  /** the price tier a store's part of the cart is priced at: the cart's own choice, else that store's terms of the customer, else Standar */
-  const tingkatToko = (t: string): TingkatHarga => kTerbaru.current.tingkat ?? pelangganUntuk(t)?.tingkatHarga ?? "standar";
-  const rapikan = (x: Keranjang, diubah?: number): HasilRapikan => rapikanKembaran(x, katalog, { tingkat: tingkatToko, ...(diubah === undefined ? {} : { diubah }) });
+  /** the price tier a store's part of cart `x` is priced at: the cart's own choice, else that store's terms of the customer, else Standar */
+  const tingkatDari = (x: Keranjang, t: string): TingkatHarga => x.tingkat ?? pelangganDari(x, t)?.tingkatHarga ?? "standar";
+  const rapikan = (x: Keranjang, diubah?: number): HasilRapikan => rapikanKembaran(x, katalog, { tingkat: (t) => tingkatDari(x, t), ...(diubah === undefined ? {} : { diubah }) });
+  /**
+   * What a split of the cart asks the screen to say or redraw. An updater function (`ubahK((x) => ...)`) must stay free of side effects,
+   * so it only leaves the note here (the same note when React runs it twice) and the effect below says it once the cart is drawn.
+   */
+  const tertunda = useRef<{ pesan: string | null; bagi: boolean } | null>(null);
+  /** counted up when a split changed the cart, so the quantity cells show the lines' numbers and not what was typed */
+  const [bagiKe, setBagiKe] = useState(0);
+  useEffect(() => {
+    const t = tertunda.current;
+    if (!t) return;
+    tertunda.current = null;
+    if (t.bagi) setBagiKe((n) => n + 1);
+    if (t.pesan) setInfo(t.pesan);
+  }, [k]);
 
   /**
    * Reads customer `pid` of store `toko` by id (PelangganById) and puts it on the cart. `pindahToko`: the cart
@@ -429,12 +444,18 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       return;
     }
     if (st.keranjang && st.toko) {
-      const baru = dariMuatan(st.keranjang, kunciBaru(), st.toko);
+      const dari = dariMuatan(st.keranjang, kunciBaru(), st.toko);
       const pid = st.keranjang.pelanggan_id as string | null;
+      // [old stock first] a held cart is split once by the stock of today. Halves of a unit filled from both were held as plain lines with a
+      // typed price (the marks are not stored): they come back as they are, and the database decides on saving.
+      const r = rapikanKembaran(dari, katalog, { tingkat: () => dari.tingkat ?? "standar" });
+      const baru = r.keranjang;
+      kTerbaru.current = baru;
       setK(baru);   // a held cart is an ordinary cart (decision 282)
+      if (r.berubah) setInfo(PESAN_STOK_BERUBAH);
       if (pid && pid !== PELANGGAN_UMUM_ID) muatPelangganCart(st.toko, pid, "", false);
     }
-  }, [lokasi.state, lokasi.pathname, navigate, muatPelangganCart]);
+  }, [lokasi.state, lokasi.pathname, navigate, muatPelangganCart, katalog]);
 
   useEffect(() => { onBaris?.(k.baris.length); }, [k.baris.length, onBaris]);
 
@@ -464,7 +485,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   // [old stock first] The price of the two halves of a unit filled from both follows the price tier: a tier or customer change works it out again
   useEffect(() => {
     if (!kembaranAktif || !k.baris.some((b) => b.hargaBagi)) return;
-    const r = hargaiUlangBagi(k, katalog, tingkatToko);
+    const r = hargaiUlangBagi(k, katalog, (t) => tingkatDari(k, t));
     if (r.berubah) { kTerbaru.current = r.keranjang; setK(r.keranjang); }
   });
 
@@ -521,42 +542,39 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     ubahK((x) => ({ ...x, bayarToko: { ...x.bayarToko, [t]: { ...(x.bayarToko[t] ?? BAYAR_AWAL), ...f } } }));
 
   /**
-   * The cashier typed a quantity in line `i`. Typing the same number changes nothing; another number is the pair's quantity of that
-   * unit for a twin pair, split by the old stock again (the parts the split made are made again from it, not added to it).
+   * The cashier typed a quantity in line `i` (typing the same number changes nothing). For a twin pair the rule is the one of
+   * `rapikanKembaran`: a number on an X (old-stock) line is the pair's total in that unit, everything the split made is made again from
+   * it; a number on a Y (CV) line is that line's own quantity and the pair is split by the old stock as usual.
    */
-  /** counted up when a split changed the cart, so the quantity cells show the lines' numbers and not what was typed */
-  const [bagiKe, setBagiKe] = useState(0);
   const ubahQty = (i: number, q: string) => {
-    const dasar = kTerbaru.current;
-    const lama = dasar.baris[i];
-    const sama = !!lama && milliAman(lama.qty) === milliAman(q) && milliAman(q) > 0n;
-    let baru: Keranjang = { ...dasar, baris: dasar.baris.map((y, j) => (j === i ? { ...y, qty: q } : y)) };
-    let pesan: string | null = null;
-    if (kembaranAktif && lama && !sama) {
-      const r = rapikan(baru, i);
-      baru = r.keranjang;
-      pesan = pesanBagi(r);
-      if (r.berubah) setBagiKe((n) => n + 1);
-    }
-    kTerbaru.current = baru;
-    ubahK(() => baru);
-    if (pesan) setInfo(pesan);
+    ubahK((x) => {
+      const lama = x.baris[i];
+      const sama = !!lama && milliAman(lama.qty) === milliAman(q) && milliAman(q) > 0n;
+      let baru: Keranjang = { ...x, baris: x.baris.map((y, j) => (j === i ? { ...y, qty: q } : y)) };
+      if (kembaranAktif && lama && !sama) {
+        const r = rapikan(baru, i);
+        baru = r.keranjang;
+        tertunda.current = { pesan: pesanBagi(r), bagi: r.berubah };
+      }
+      kTerbaru.current = baru;
+      return baru;
+    });
   };
 
   const pilih = (p: PilihanBarang) => {
     const qty = p.qty ?? "1";
-    const dasar = kTerbaru.current;
-    let baru: Keranjang = { ...dasar, baris: tambahBaris(dasar.baris, { barangId: p.item.id, satuanJualId: p.satuan.satuanJualId, tokoId: p.item.tokoId, qty }) };
-    // [old stock first] the pair's quantity is split by the old stock (the database decides again on saving)
-    let pesan: string | null = null;
-    if (kembaranAktif) {
-      const r = rapikan(baru);
-      baru = r.keranjang;
-      pesan = pesanBagi(r);
-    }
-    kTerbaru.current = baru;
-    ubahK(() => baru);
-    if (pesan) setInfo(pesan);
+    // [old stock first] the pair's quantity is split by the old stock (the database decides again on saving); done on the latest cart
+    // inside the update, so a change still waiting (the customer picked, an approval) is not lost
+    ubahK((x) => {
+      let baru: Keranjang = { ...x, baris: tambahBaris(x.baris, { barangId: p.item.id, satuanJualId: p.satuan.satuanJualId, tokoId: p.item.tokoId, qty }) };
+      if (kembaranAktif) {
+        const r = rapikan(baru);
+        baru = r.keranjang;
+        tertunda.current = { pesan: pesanBagi(r), bagi: false };
+      }
+      kTerbaru.current = baru;
+      return baru;
+    });
     const r = catatPakai(riwayat, p.item.id);
     setRiwayat(r);
     simpanRiwayatLokal(uid, r);
@@ -751,11 +769,23 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       await katalog.segarkan(tokoId).catch(() => undefined);
       const r = (j.rincian ?? {}) as { baris?: { no_baris: number; harga_satuan: number }[] };
       setBerubah(new Set((r.baris ?? []).filter((b, i) => b.harga_satuan !== h.harga[i]?.harga).map((b) => b.no_baris - 1)));
+      await hargaiBagiKini();
     } else if (j.kode === "STOK_TIDAK_CUKUP" || j.kode === "KEMBARAN_MASIH_ADA") {
       await sesudahStok();
     } else if (["BARANG_NONAKTIF", "SATUAN_TIDAK_VALID", "HARGA_TIDAK_ADA"].includes(j.kode)) {
       await katalog.segarkan(tokoId).catch(() => undefined);
     }
+  };
+
+  /**
+   * [old stock first] After the catalogue is read again (HARGA_BERUBAH): the halves of a unit filled from both are priced again from the
+   * big unit's price now. Only their prices; no quantity moves.
+   */
+  const hargaiBagiKini = async () => {
+    if (!kembaranAktif || !kTerbaru.current.baris.some((b) => b.hargaBagi)) return;
+    await Promise.all(tokoIds.map((t) => katalog.segarkan(t).catch(() => undefined)));
+    const r = hargaiUlangBagi(kTerbaru.current, katalog, (t) => tingkatDari(kTerbaru.current, t));
+    if (r.berubah) { kTerbaru.current = r.keranjang; setK(r.keranjang); }
   };
 
   /**
@@ -866,6 +896,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
         setBerubah(new Set((r.baris ?? []).filter((b) => b.harga_satuan !== p.h.harga[b.no_baris - 1]?.harga)
           .flatMap((b) => (p.idx[b.no_baris - 1] === undefined ? [] : [p.idx[b.no_baris - 1]!]))));
       }
+      await hargaiBagiKini();
     } else if (j.kode === "STOK_TIDAK_CUKUP" || j.kode === "KEMBARAN_MASIH_ADA") await sesudahStok();
     else if (["BARANG_NONAKTIF", "SATUAN_TIDAK_VALID", "HARGA_TIDAK_ADA"].includes(j.kode)) await lagi();
   };

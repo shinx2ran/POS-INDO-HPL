@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { BarisKatalog } from "../src/data/jenis.ts";
 import {
-  hargaiUlangBagi, type ItemKembaran, lepasBagi, pasanganKembaran, rapikanKembaran, type SumberKembaran, stokLamaDasar, tampilKembaran,
+  hargaiUlangBagi, type ItemKembaran, lepasBagi, menahanKembaran, pasanganKembaran, rapikanKembaran, type SumberKembaran, stokLamaDasar, tampilKembaran,
 } from "../src/data/kembaran.ts";
 import { type BarisKeranjang, hitungKeranjang, keranjangKosong, muatanNota, tambahBaris } from "../src/data/keranjang.ts";
 import type { TingkatHarga } from "../src/data/jenis.ts";
@@ -62,10 +62,27 @@ describe("pasanganKembaran", () => {
 
 describe("stokLamaDasar: the old stock that can be sold, in base units (thousandths)", () => {
   const baris = (stok: string, ...isi: string[]) => isi.map((i, n) => satu(X, `u${n}`, `u${i}`, i, 1000, { stokDasar: stok }));
-  it("an item with fractions sells what is above 0", () => {
-    expect(stokLamaDasar({ qtyPecahanBoleh: true, aktif: true }, baris("200.500", "1"))).toBe(200_500n);
-    expect(stokLamaDasar({ qtyPecahanBoleh: true, aktif: true }, baris("0.050", "1"))).toBe(50n);
-    expect(stokLamaDasar({ qtyPecahanBoleh: true, aktif: true }, baris("0", "1"))).toBe(0n);
+  it("an item with fractions holds Y back from 0.1 of its smallest unit (steps of 0.1 unit), as the database does", () => {
+    const pecah = { qtyPecahanBoleh: true, aktif: true };
+    expect(stokLamaDasar(pecah, baris("200.500", "1"))).toBe(200_500n);
+    expect(stokLamaDasar(pecah, baris("0.100", "1"))).toBe(100n);
+    expect(menahanKembaran(pecah, baris("0.100", "1"))).toBe(true);
+    // 0.05 m is less than a step of 0.1 of the smallest unit (1 m): no old stock
+    expect(stokLamaDasar(pecah, baris("0.050", "1"))).toBe(0n);
+    expect(menahanKembaran(pecah, baris("0.050", "1"))).toBe(false);
+    expect(stokLamaDasar(pecah, baris("0", "1"))).toBe(0n);
+    // smallest unit 100 (a roll): 10 m is a step, 9.9 m is not
+    expect(menahanKembaran(pecah, baris("10", "100"))).toBe(true);
+    expect(menahanKembaran(pecah, baris("9.900", "100"))).toBe(false);
+  });
+  it("an item without fractions: the RAW stock decides (0.7 against a smallest unit of 0.5 holds Y back), what a cart can take is whole units", () => {
+    const kini = { qtyPecahanBoleh: false, aktif: true };
+    expect(menahanKembaran(kini, baris("0.700", "0.5", "1"))).toBe(true);
+    expect(stokLamaDasar(kini, baris("0.700", "0.5", "1"))).toBe(0n);
+    expect(menahanKembaran(kini, baris("0.400", "0.5", "1"))).toBe(false);
+    expect(menahanKembaran(kini, baris("7", "10"))).toBe(false);
+    expect(menahanKembaran({ qtyPecahanBoleh: false, aktif: false }, baris("7", "1"))).toBe(false);
+    expect(menahanKembaran(kini, [])).toBe(false);
   });
   it("an item without fractions sells whole base units, and only when they reach its smallest unit; never negative", () => {
     const kini = { qtyPecahanBoleh: false, aktif: true };
@@ -97,6 +114,14 @@ describe("tampilKembaran: one search result per pair", () => {
     const t = tampilKembaran(k.sumber.pasangan(), (id) => k.sumber.satuan(id));
     expect(t.ganti.get(X)?.id).toBe(Y);
     expect(t.lama.size).toBe(0);
+  });
+  it("an item with fractions and 0.05 left shows Y; an item without fractions and 0.7 left (smallest unit 0.5) still shows X, as the database holds Y back", () => {
+    const pecah = katalogUji([satu(X, "x-m", "meter", "1", 3_500), satu(Y, "y-m", "meter", "1", 3_700)], { stokX: "0.050", pecahan: true });
+    expect(tampilKembaran(pecah.sumber.pasangan(), (id) => pecah.sumber.satuan(id)).ganti.get(X)?.id).toBe(Y);
+    const utuh = katalogUji([satu(X, "x-s", "setengah", "0.5", 3_500), satu(X, "x-m", "meter", "1", 7_000), satu(Y, "y-s", "setengah", "0.5", 3_700)], { stokX: "0.700" });
+    const t = tampilKembaran(utuh.sumber.pasangan(), (id) => utuh.sumber.satuan(id));
+    expect(t.ganti.get(Y)?.id).toBe(X);
+    expect(t.lama.has(X)).toBe(true);
   });
   it("leaves a pair alone when a store is not searched", () => {
     const k = katalogUji(lembar(), { stokX: "5" });
@@ -180,6 +205,55 @@ describe("rapikanKembaran: the split by stock", () => {
     expect(ringkas(rapi(ubah(1, "15"), k.sumber, 1).keranjang.baris)).toEqual([["x-lbr", "200", null], ["y-lbr", "15", null]]);
   });
 
+  it("a number typed on the Y line is that line's own quantity: X 200 + Y 10, type 50 on Y -> X 200 + Y 50; the Y line gone leaves X 200 alone", () => {
+    const k = katalogUji(lembar(), { stokX: "200" });
+    const r1 = rapi(cart([garis("x-lbr", TX, X, "210")]), k.sumber).keranjang;   // X 200, Y 10
+    const ubah = (i: number, q: string) => ({ ...r1, baris: r1.baris.map((b, j) => (j === i ? { ...b, qty: q } : b)) });
+    const y50 = rapi(ubah(1, "50"), k.sumber, 1);
+    expect(ringkas(y50.keranjang.baris)).toEqual([["x-lbr", "200", null], ["y-lbr", "50", null]]);
+    expect(hitungKeranjang(y50.keranjang, k.satuan).total).toBe(200 * 130_000 + 50 * 133_000);
+    // typed again on X afterwards: that is the pair's TOTAL again, the Y 50 is made again from it
+    const x250 = { ...y50.keranjang, baris: y50.keranjang.baris.map((b, j) => (j === 0 ? { ...b, qty: "250" } : b)) };
+    expect(ringkas(rapi(x250, k.sumber, 0).keranjang.baris)).toEqual([["x-lbr", "200", null], ["y-lbr", "50", null]]);
+    const x150 = { ...y50.keranjang, baris: y50.keranjang.baris.map((b, j) => (j === 0 ? { ...b, qty: "150" } : b)) };
+    expect(ringkas(rapi(x150, k.sumber, 0).keranjang.baris)).toEqual([["x-lbr", "150", null]]);
+    // the Y line removed: X 200 alone is a cart made right
+    const sendiri = { ...r1, baris: [r1.baris[0]!] };
+    expect(rapi(sendiri, k.sumber).keranjang).toBe(sendiri);
+  });
+
+  it("the same rule with halves (dus isi 10, 7 pieces of old stock, 2 dus: Y dus 1 + X 7 pcs + Y 3 pcs): X typed is the total, Y typed is its own", () => {
+    const k = katalogUji(dus(), { stokX: "7" });
+    const r1 = rapi(cart([garis("x-dus", TX, X, "2")]), k.sumber).keranjang;
+    expect(ringkas(r1.baris)).toEqual([["y-dus", "1", null], ["x-pcs", "7", 12_500], ["y-pcs", "3", 12_800]]);
+    const ubah = (i: number, q: string) => ({ ...r1, baris: r1.baris.map((b, j) => (j === i ? { ...b, qty: q } : b)) });
+    // 3 typed on the X half: the pair's total of pieces is 3, everything made before is dropped -> X 3 pcs only, at the price of a piece
+    expect(ringkas(rapi(ubah(1, "3"), k.sumber, 1).keranjang.baris)).toEqual([["x-pcs", "3", null]]);
+    // 3 typed on the Y dus line: its own quantity; the halves stay (1 dus filled from both) -> Y dus 3 + the halves
+    const y3 = rapi(ubah(0, "3"), k.sumber, 0);
+    expect(ringkas(y3.keranjang.baris)).toEqual([["y-dus", "3", null], ["x-pcs", "7", 12_500], ["y-pcs", "3", 12_800]]);
+    expect(hitungKeranjang(y3.keranjang, k.satuan).total).toBe(3 * 128_000 + 7 * 12_500 + 3 * 12_800);
+    // 4 typed on the Y half: that half's own quantity (7 + 4 + the dus' 10 = 21 pieces in all), then the pair is split by stock again: the 7 old pieces fill the dus, Y gives the rest
+    expect(ringkas(rapi(ubah(2, "4"), k.sumber, 2).keranjang.baris)).toEqual([["x-pcs", "7", 12_500], ["y-pcs", "3", 12_800], ["y-pcs", "11", null]]);
+  });
+
+  it("an item with fractions: 2.55 m of old stock, 3 m asked -> X 2.5 + Y 0.5 and no leftover message (0.05 m does not hold Y back)", () => {
+    const rows = [satu(X, "x-m", "meter", "1", 3_500, { qtyPecahanBoleh: true }), satu(Y, "y-m", "meter", "1", 3_700, { qtyPecahanBoleh: true })];
+    const k = katalogUji(rows, { stokX: "2.550", pecahan: true });
+    const r = rapi(cart([garis("x-m", TX, X, "3")]), k.sumber);
+    expect(ringkas(r.keranjang.baris)).toEqual([["x-m", "2.5", null], ["y-m", "0.5", null]]);
+    expect(r.sisa).toBe(false);
+    expect(r.terbagi).toBe(true);
+  });
+
+  it("an item without fractions, 0.7 left against a smallest unit of 0.5: it cannot be sold in whole units, Y holds the lot, and the cashier is told", () => {
+    const rows = [satu(X, "x-s", "setengah", "0.5", 3_500), satu(X, "x-m", "meter", "1", 7_000), satu(Y, "y-s", "setengah", "0.5", 3_700), satu(Y, "y-m", "meter", "1", 7_400)];
+    const k = katalogUji(rows, { stokX: "0.700" });
+    const r = rapi(cart([garis("x-m", TX, X, "2")]), k.sumber);
+    expect(ringkas(r.keranjang.baris)).toEqual([["y-m", "2", null]]);
+    expect(r.sisa).toBe(true);
+  });
+
   it("splits again by the new stock (the stock changed under a refused save)", () => {
     const k = katalogUji(lembar(), { stokX: "200" });
     const r1 = rapi(cart([garis("x-lbr", TX, X, "210")]), k.sumber).keranjang;
@@ -254,6 +328,21 @@ describe("rapikanKembaran: a unit larger than the old stock left is filled from 
     expect(hargaiUlangBagi(standarLagi.keranjang, k.sumber, () => "standar").berubah).toBe(false);
     // a tier cannot be mistaken for the cashier's price: the halves are marked
     expect(r.keranjang.baris.every((b) => b.hargaBagi && b.bagiKembaran)).toBe(true);
+  });
+
+  it("the halves are priced again when the list price of the big unit changes in the catalogue (a refresh), not only when the tier changes", () => {
+    const k = katalogUji(dus(), { stokX: "7" });
+    const r = rapi(cart([garis("x-dus", TX, X, "1")]), k.sumber).keranjang;
+    expect(r.baris.map((b) => b.hargaBagi?.harga)).toEqual([125_000, 128_000]);
+    expect(hargaiUlangBagi(r, k.sumber, standar).berubah).toBe(false);
+    // the CV's dus goes to 130.000 and the old stock's to 126.000 in the catalogue
+    const baru = katalogUji(dus().map((b) => (b.satuanJualId === "y-dus" ? { ...b, hargaStandar: 130_000 } : b.satuanJualId === "x-dus" ? { ...b, hargaStandar: 126_004 } : b)), { stokX: "7" });
+    const h = hargaiUlangBagi(r, baru.sumber, standar);
+    expect(h.berubah).toBe(true);
+    expect(ringkas(h.keranjang.baris)).toEqual([["x-pcs", "7", 12_600], ["y-pcs", "3", 13_000]]);
+    expect(h.keranjang.baris.map((b) => b.hargaBagi?.harga)).toEqual([126_004, 130_000]);
+    expect(hitungKeranjang(h.keranjang, baru.satuan).total).toBe(7 * 12_600 + 3 * 13_000);
+    expect(hargaiUlangBagi(h.keranjang, baru.sumber, standar).berubah).toBe(false);
   });
 
   it("a half the cashier changes (a quantity typed in it) turns both halves into plain lines again", () => {

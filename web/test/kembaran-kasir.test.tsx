@@ -2,7 +2,7 @@
 // old-stock line (Toko kedua) and a twin line (the CV) by stock, a re-split without saving after the database refuses for stock,
 // and the fake backend's twin of the database rule (KEMBARAN_MASIH_ADA, STOK_TIDAK_CUKUP under 'blokir'). Every item, code and
 // number is invented.
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PESAN_KODE } from "@pos/kontrak";
 import { MemoryRouter } from "react-router";
@@ -13,7 +13,7 @@ import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { type BarangPalsu, id, milli } from "../src/data/palsu-dasar.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
-import { CV, TOKO2, muatanTunai, satuanDari } from "./bantu.ts";
+import { CV, TOKO2, muatanTunai, satuanDari, tahanDengan } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
 type M = Record<string, unknown>;
@@ -30,13 +30,13 @@ const LEMBAR: Satuan[] = [{ satuan: "lembar", isi: "1", urutan: 1, x: 130_000, y
 const DUS: Satuan[] = [{ satuan: "dus", isi: "10", urutan: 1, x: 125_000, y: 128_000 }, { satuan: "pcs", isi: "1", urutan: 2, x: 13_000, y: 13_500 }];
 
 /** A fake with the twin pair "Papan Uji 12mm": X (Toko kedua, code UJI-P, old stock) names Y (CV, code UJI). */
-async function siap(o: { stokX: string; satuan?: Satuan[]; blokir?: boolean; hanyaCv?: boolean; stokY?: string; email?: string } = { stokX: "200" }) {
+async function siap(o: { stokX: string; satuan?: Satuan[]; blokir?: boolean; hanyaCv?: boolean; stokY?: string; email?: string; pecahan?: boolean } = { stokX: "200" }) {
   const a = new AdapterPalsu({ sekarang: () => FEB });
   const dalam = a as unknown as { barang: BarangPalsu[]; pengguna: { uid: string; peran: Record<string, string> }[] };
   const satuan = o.satuan ?? LEMBAR;
   const buat = (n: number, tokoId: string, kode: string, stok: string, harga: (s: Satuan) => number): BarangPalsu => ({
     id: id(n, "b"), tokoId, kode, nama: "Papan Uji 12mm", kategori: "Papan", satuanDasar: satuan.some((s) => s.isi === "1") ? satuan.find((s) => s.isi === "1")!.satuan : "lembar",
-    tebalMm: null, ukuranLembar: null, stokMilli: milli(stok), stokMinimum: null, qtyPecahanBoleh: false, namaToqoo: null, aktif: true, diubah: FEB.toISOString(),
+    tebalMm: null, ukuranLembar: null, stokMilli: milli(stok), stokMinimum: null, qtyPecahanBoleh: o.pecahan === true, namaToqoo: null, aktif: true, diubah: FEB.toISOString(),
     satuan: satuan.map((s, i) => ({ id: id(n * 10 + i, "5"), satuan: s.satuan, isi: s.isi, urutan: s.urutan, harga: { standar: harga(s) }, aktif: true })),
   });
   dalam.barang.push({ ...buat(901, TOKO2, "UJI-P", o.stokX, (s) => s.x), kembaranId: Y_ID }, buat(902, CV, "UJI", o.stokY ?? "1000", (s) => s.y));
@@ -48,9 +48,9 @@ async function siap(o: { stokX: string; satuan?: Satuan[]; blokir?: boolean; han
   return a;
 }
 const barangX = (a: AdapterPalsu) => (a as unknown as { barang: BarangPalsu[] }).barang.find((b) => b.id === X_ID)!;
-function pasang(a: AdapterPalsu) {
+function pasang(a: AdapterPalsu, jalan = "/kasir") {
   return render(
-    <MemoryRouter initialEntries={["/kasir"]}>
+    <MemoryRouter initialEntries={[jalan]}>
       <PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><App /></PenyediaApp>
     </MemoryRouter>,
   );
@@ -392,5 +392,163 @@ describe("the fake backend's twin of the database rule", () => {
     expect((await satuanDari(a, TOKO2, "UJI-P")).kembaranId).toBe(Y_ID);
     // the item of the CV carries nothing
     expect((await satuanDari(a, CV, "UJI")).kembaranId).toBeNull();
+  });
+});
+
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// K3 review fixes: one typing rule, a cart that is never replaced from a snapshot, halves repriced with the big unit, a held cart
+// split once, and the hold rule of the database (stock >= 0.1 x the smallest unit for an item with fractions).
+// ---------------------------------------------------------------------------------------------------------------------------
+describe("one rule for a typed quantity", () => {
+  it("X 200 + CV 10, 50 typed on the CV line: that line is 50 and X stays 200 (26.000.000 + 50 x 133.000 = 32.650.000); 250 typed on X makes the same pair again", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ stokX: "200" });
+    pasang(a);
+    await tambah(u, "210*UJI-P", 2);
+    expect(kolomQty()).toEqual(["200", "10"]);
+    await ubahQty(u, 2, "50");
+    await waitFor(() => expect(kolomQty()).toEqual(["200", "50"]));
+    expect(totalToko(TOKO2)).toBe(26_000_000);
+    expect(totalToko(CV)).toBe(6_650_000);
+    expect(angkaDari("total")).toBe(32_650_000);
+    await ubahQty(u, 1, "150");   // on X: the pair's total, the CV line made for it is gone
+    await waitFor(() => expect(kolomQty()).toEqual(["150"]));
+  }, 30_000);
+});
+
+describe("a pick or a typed quantity never replaces the cart from a snapshot", () => {
+  async function siapCari(u: U, kata: string) {
+    const a = await siap({ stokX: "200" });
+    pasang(a);
+    const cari = await ketik(u, kata);
+    await waitFor(() => expect(hasil()).toHaveLength(1));
+    return { a, cari };
+  }
+  it("a customer picked in the same instant as a scan is not lost", async () => {
+    const u = userEvent.setup();
+    const { cari } = await siapCari(u, "UJI-P");
+    await u.click(screen.getByRole("button", { name: "Ganti" }));
+    await u.type(screen.getByLabelText("Cari pelanggan"), "Andi");
+    const andi = await screen.findByRole("button", { name: /Pak Andi Tukang/ });
+    cari.focus();
+    act(() => { fireEvent.click(andi); fireEvent.keyDown(cari, { key: "Enter" }); });
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+    expect(screen.getByTestId("pelanggan").textContent).toBe("Pak Andi Tukang");
+  }, 30_000);
+
+  it("a second scan before the screen is drawn again adds to the cart the first one made", async () => {
+    const u = userEvent.setup();
+    const { cari } = await siapCari(u, "UJI-P");
+    act(() => { fireEvent.keyDown(cari, { key: "Enter" }); fireEvent.keyDown(cari, { key: "Enter" }); });
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+    expect(kolomQty()).toEqual(["2"]);
+  }, 30_000);
+});
+
+describe("halves are priced again when the big unit's price changes", () => {
+  const harga = (a: AdapterPalsu, x: number, y: number) => {
+    const sedia = (b: BarangPalsu, p: number) => { b.satuan.find((s) => s.satuan === "dus")!.harga = { standar: p }; b.diubah = new Date(FEB.getTime() + 5000).toISOString(); };
+    sedia(barangX(a), x);
+    sedia((a as unknown as { barang: BarangPalsu[] }).barang.find((b) => b.id === Y_ID)!, y);
+  };
+  it("the catalogue is read again with a new dus price: the halves follow it, the total shown is what is sent", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ stokX: "7", satuan: DUS });
+    pasang(a);
+    await tambah(u, "UJI-P", 2);
+    expect(angkaDari("total")).toBe(125_900);
+    harga(a, 126_000, 130_000);
+    await u.click(screen.getByRole("button", { name: "Muat ulang katalog" }));
+    await waitFor(() => expect(angkaDari("total")).toBe(7 * 12_600 + 3 * 13_000));
+    expect(kolomQty()).toEqual(["7", "3"]);   // only the prices moved
+    await simpan(u);
+    await waitFor(() => expect(log(a, "simpan_keranjang")).toHaveLength(1));
+    const l = log(a, "simpan_keranjang")[0]!;
+    expect((l.muatan.bagian as M[]).map((b) => ((b.baris as M[])[0]!.harga_manual as M).harga)).toEqual([13_000, 12_600]);
+    expect((await a.notaByKunci(TOKO2, l.kunci))[0]).toMatchObject({ total: 88_200 });
+    expect((await a.notaByKunci(CV, l.kunci))[0]).toMatchObject({ total: 39_000 });
+  }, 30_000);
+
+  it("a save refused HARGA_BERUBAH (another line of the cart changed its price) reads the catalogue and prices the halves again without moving a quantity", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ stokX: "7", satuan: DUS });
+    pasang(a);
+    await tambah(u, "UJI-P", 2);
+    await tambah(u, "HPL-0001", 3);
+    const sebelum = angkaDari("total");
+    harga(a, 126_000, 130_000);
+    const hpl = (a as unknown as { barang: BarangPalsu[] }).barang.find((b) => b.kode === "HPL-0001")!;
+    hpl.satuan[0]!.harga = { standar: (hpl.satuan[0]!.harga.standar ?? 0) + 1_000 };
+    hpl.diubah = new Date(FEB.getTime() + 5000).toISOString();
+    await simpan(u);
+    await waitFor(() => expect(angkaDari("total")).not.toBe(sebelum));
+    expect(kolomQty().slice(0, 2)).toEqual(["7", "3"]);
+    expect(totalToko(TOKO2)).toBe(7 * 12_600);
+  }, 30_000);
+});
+
+describe("a held cart is split once when it is resumed", () => {
+  it("a cart held with the CV item while the old stock was 0 comes back after old stock returned: it moves to X (5 of the old stock) and the stock-changed message shows", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ stokX: "0" });
+    pasang(a);
+    await tambah(u, "5*UJI", 1);
+    expect(angkaDari("total")).toBe(5 * 133_000);
+    await tahanDengan(u, "Pak Contoh");
+    await waitFor(() => expect(log(a, "tahan_nota")).toHaveLength(1));
+    cleanup();
+    barangX(a).stokMilli = milli("5");   // a Batalkan returned the old stock meanwhile
+    barangX(a).diubah = new Date(FEB.getTime() + 1000).toISOString();
+    pasang(a, "/kasir");
+    await screen.findByRole("textbox", { name: "Cari barang" });
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    await u.click(screen.getByRole("link", { name: /Ditahan/ }));
+    await u.click(await screen.findByRole("button", { name: "Lanjutkan" }));
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+    expect(kolomQty()).toEqual(["5"]);
+    expect(angkaDari("total")).toBe(5 * 130_000);   // X's own price
+    expect(await screen.findByText(PESAN_UBAH)).toBeTruthy();
+  }, 30_000);
+});
+
+describe("the hold rule of the database: stock >= 0.1 x the smallest unit for an item with fractions", () => {
+  const METER = (x: number, y: number): Satuan[] => [{ satuan: "meter", isi: "1", urutan: 1, x, y }];
+  it("2.55 m of old stock, 3 m asked: X 2.5 + CV 0.5, no leftover message, and the fake lets it save (0.05 m left does not hold the CV item back)", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ stokX: "2.55", satuan: METER(130_000, 133_000), pecahan: true });
+    pasang(a);
+    await tambah(u, "3*UJI-P", 2);
+    expect(kolomQty()).toEqual(["2,5", "0,5"]);
+    expect(screen.queryByText(/Sisa stok lama/)).toBeNull();
+    expect(angkaDari("total")).toBe(325_000 + 66_500);
+    await simpan(u);
+    await waitFor(() => expect(log(a, "simpan_keranjang")).toHaveLength(1));
+    await waitFor(async () => expect((await a.riwayatHariIni(TOKO2, 10, 0)).length).toBe(1));
+    expect((await a.riwayatHariIni(CV, 10, 0)).length).toBe(1);
+    expect(barangX(a).stokMilli).toBe(milli("0.05"));
+  }, 30_000);
+
+  it("0.05 m of old stock (below 0.1 m): the search shows the CV item", async () => {
+    const u = userEvent.setup();
+    const a = await siap({ stokX: "0.05", satuan: METER(130_000, 133_000), pecahan: true });
+    pasang(a);
+    await ketik(u, "papan uji");
+    await waitFor(() => expect(hasil()).toHaveLength(1));
+    expect(hasil()[0]!.textContent).not.toContain("UJI-P");
+    expect(screen.queryByTestId("badge-stok-lama")).toBeNull();
+  });
+
+  it("an item without fractions, 0.7 left against a smallest unit of 0.5: X is shown and the fake refuses the CV item, as the database does", async () => {
+    const u = userEvent.setup();
+    const satuan: Satuan[] = [{ satuan: "setengah", isi: "0.5", urutan: 1, x: 65_000, y: 66_500 }, { satuan: "lembar", isi: "1", urutan: 2, x: 130_000, y: 133_000 }];
+    const a = await siap({ stokX: "0.7", satuan });
+    const s = await satuanDari(a, CV, "UJI", "lembar");
+    const j = await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "1", 133_000));
+    expect(j).toMatchObject({ ok: false, kode: "KEMBARAN_MASIH_ADA" });
+    pasang(a);
+    await ketik(u, "papan uji");
+    await waitFor(() => expect(hasil()).toHaveLength(1));
+    expect(hasil()[0]!.textContent).toContain("UJI-P");
   });
 });
