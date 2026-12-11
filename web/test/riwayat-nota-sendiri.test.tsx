@@ -82,6 +82,55 @@ describe("[rev 3.30, decision 302] the fake's NotaById / NotaByNomor", () => {
   });
 });
 
+describe("[rev 3.32, decision 304] the fake's device key, today's list and reprint follow the same rule", () => {
+  /** Today: the senior saves one nota and the kasir another; the owner sets the switch. */
+  async function hariIni(pemilikSaja: boolean) {
+    const a = new AdapterPalsu({ sekarang: () => HARI_INI });
+    await a.masuk("senior@contoh.test", "sandi123");
+    const rekan = await jual(a);
+    await a.masuk("kasir@contoh.test", "sandi123");
+    const sendiri = await jual(a);
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    const t = await a.aksiSekali("simpan_toko", CV, kunciBaru(), { versi: 1, laporan_pemilik_saja: pemilikSaja });
+    expect(t.ok, JSON.stringify([t.kode, t.rincian])).toBe(true);
+    const daftar = await a.riwayatHariIni(CV, 200, 0);
+    const kunciRekan = daftar.find((r) => r.notaId === rekan.id)!.kunciPerangkat!;
+    const kunciSendiri = daftar.find((r) => r.notaId === sendiri.id)!.kunciPerangkat!;
+    return { a, rekan, sendiri, kunciRekan, kunciSendiri };
+  }
+  const cetak = (a: AdapterPalsu, id: string) => a.aksiSekali("minta_cetak", CV, kunciBaru(), { versi: 1, jenis_dokumen: "nota", nota_id: id, salinan: 1 });
+
+  it("switch on: a kasir lists, reads by key and reprints only their own nota", async () => {
+    const { a, rekan, sendiri, kunciRekan, kunciSendiri } = await hariIni(true);
+    await a.masuk("kasir@contoh.test", "sandi123");
+    expect((await a.riwayatHariIni(CV, 200, 0)).map((r) => r.notaId)).toEqual([sendiri.id]);
+    expect(await a.notaByKunci(CV, kunciRekan)).toEqual([]);
+    expect((await a.notaByKunci(CV, kunciSendiri)).map((n) => n.id)).toEqual([sendiri.id]);
+    const tiada = await cetak(a, "00000000-0000-4000-8000-0000000000ff");
+    const j = await cetak(a, rekan.id);
+    expect([j.ok, j.kode]).toEqual([false, "DOKUMEN_TIDAK_DITEMUKAN"]);
+    expect([j.kode, j.pesan]).toEqual([tiada.kode, tiada.pesan]);
+    expect((await a.antrianCetak(CV)).some((x) => x.nota?.id === rekan.id)).toBe(false);
+    expect((await cetak(a, sendiri.id)).ok).toBe(true);
+  });
+
+  it("switch on: the kasir_senior lists both, reads by key and reprints the kasir's nota", async () => {
+    const { a, rekan, sendiri, kunciSendiri } = await hariIni(true);
+    await a.masuk("senior@contoh.test", "sandi123");
+    expect((await a.riwayatHariIni(CV, 200, 0)).map((r) => r.notaId).sort()).toEqual([rekan.id, sendiri.id].sort());
+    expect((await a.notaByKunci(CV, kunciSendiri)).map((n) => n.id)).toEqual([sendiri.id]);
+    expect((await cetak(a, sendiri.id)).ok).toBe(true);
+  });
+
+  it("switch off: a kasir lists, reads by key and reprints a colleague's nota as before", async () => {
+    const { a, rekan, sendiri, kunciRekan } = await hariIni(false);
+    await a.masuk("kasir@contoh.test", "sandi123");
+    expect((await a.riwayatHariIni(CV, 200, 0)).map((r) => r.notaId).sort()).toEqual([rekan.id, sendiri.id].sort());
+    expect((await a.notaByKunci(CV, kunciRekan)).map((n) => n.id)).toEqual([rekan.id]);
+    expect((await cetak(a, rekan.id)).ok).toBe(true);
+  });
+});
+
 describe("[rev 3.30, decision 302] Riwayat for a kasir where reports are the owner's only", () => {
   async function riwayatKasir() {
     const w = await dunia(true);

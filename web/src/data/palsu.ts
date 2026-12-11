@@ -525,7 +525,7 @@ export class AdapterPalsu implements Adapter {
   async notaByKunci(toko: string, kunci: string) {
     this.jaringan();
     this.anggota(toko);
-    return this.nota.filter((x) => x.toko_id === toko && x.kunci === kunci).map((n) => this.salinNota(n));
+    return this.nota.filter((x) => x.toko_id === toko && x.kunci === kunci && this.bolehBukaNota(toko, x)).map((n) => this.salinNota(n));
   }
   async notaByNomor(toko: string, nomor: string) {
     this.jaringan();
@@ -552,7 +552,7 @@ export class AdapterPalsu implements Adapter {
     this.jaringan();
     this.anggota(toko);
     const hari = this.tanggal();
-    return this.nota.filter((n) => n.toko_id === toko && n.tanggal === hari)
+    return this.nota.filter((n) => n.toko_id === toko && n.tanggal === hari && this.bolehBukaNota(toko, n))
       .sort((a, b) => b.waktu.localeCompare(a.waktu)).slice(lewati, lewati + batas).map((n) => this.riwayatBaris(n));
   }
   // ---- reports (8.4) ----
@@ -1261,7 +1261,7 @@ export class AdapterPalsu implements Adapter {
       }
       case "minta_cetak": {
         const jenis = String(m.jenis_dokumen) as AntrianCetak["jenisDokumen"];
-        if (jenis === "nota" && !this.nota.some((n) => n.id === m.nota_id && n.toko_id === c.toko)) throw new Tolak("DOKUMEN_TIDAK_DITEMUKAN");
+        if (jenis === "nota" && !this.nota.some((n) => n.id === m.nota_id && n.toko_id === c.toko && this.bolehBukaNota(c.toko, n))) throw new Tolak("DOKUMEN_TIDAK_DITEMUKAN");
         if (jenis === "kwitansi" && !this.pelunasan.some((p) => p.id === m.pembayaran_id && p.tokoId === c.toko)) throw new Tolak("DOKUMEN_TIDAK_DITEMUKAN");
         const idA = this.antre(c, jenis, { notaId: (m.nota_id as string) ?? null, pembayaranId: (m.pembayaran_id as string) ?? null, sesiKasId: (m.sesi_kas_id as string) ?? null }, m, true);
         return { data: { antrian_cetak: { id: idA, cetak_ulang: true } }, peringatan };

@@ -232,7 +232,11 @@ BEGIN
   PERFORM _kunci_toko(v_toko);
   SELECT * INTO v_t FROM toko WHERE id = v_toko;
   v_ada := CASE v_jenis
-    WHEN 'nota' THEN EXISTS (SELECT 1 FROM nota WHERE id = v_dok AND toko_id = v_toko)
+    -- [rev 3.32, decision 304] where the store's reports are the owner's only, a kasir or konsultan reprints only a
+    -- nota they saved; another's reads as not found (the same answer as an unknown id).
+    WHEN 'nota' THEN EXISTS (SELECT 1 FROM nota n WHERE n.id = v_dok AND n.toko_id = v_toko
+        AND (NOT v_t.laporan_pemilik_saja OR n.kasir_uid = ctx ->> 'uid'
+             OR coalesce(_peran_di(ctx ->> 'uid', v_toko), '') IN ('pemilik', 'kasir_senior')))
     WHEN 'kwitansi' THEN EXISTS (SELECT 1 FROM pembayaran WHERE id = v_dok AND toko_id = v_toko AND jenis = 'pelunasan')
     WHEN 'ringkasan_kas' THEN EXISTS (SELECT 1 FROM sesi_kas WHERE id = v_dok AND toko_id = v_toko AND ditutup_pada IS NOT NULL)
     ELSE true END;

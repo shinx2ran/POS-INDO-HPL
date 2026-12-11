@@ -86,7 +86,12 @@ query NotaByKunci($toko: UUID!, $kunci: UUID!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
-  notas(where: { tokoId: { eq: $toko }, kunciPerangkat: { eq: $kunci } }, limit: 2) {
+  # [rev 3.32, decision 304] the same own-nota rule as NotaById (owner-only-reports stores).
+  notas(where: { _and: [{ tokoId: { eq: $toko } }, { kunciPerangkat: { eq: $kunci } }, { _or: [
+      { kasirUid: { eq_expr: "auth.uid" } },
+      { toko: { laporanPemilikSaja: { eq: false } } },
+      { toko: { keanggotaanTokos_on_toko: { exist: { penggunaUid: { eq_expr: "auth.uid" }, peran: { in: ["pemilik", "kasir_senior"] }, aktif: { eq: true } } } } }
+    ] }] }, limit: 2) {
       id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
       jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon ongkir total hargaJual dppNilaiLain
       ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pkp aturanPembulatan tarifPpnBp
@@ -199,7 +204,12 @@ query RiwayatHariIni($toko: UUID!, $batas: Int!, $lewati: Int!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
-  vRiwayatNotas(where: { tokoId: { eq: $toko }, hariIni: { eq: true } }, orderBy: [{ waktu: DESC }],
+  # [rev 3.32, decision 304] in an owner-only-reports store a kasir or konsultan lists only their own notas of today.
+  vRiwayatNotas(where: { _and: [{ tokoId: { eq: $toko } }, { hariIni: { eq: true } }, { _or: [
+      { kasirUid: { eq_expr: "auth.uid" } },
+      { toko: { laporanPemilikSaja: { eq: false } } },
+      { toko: { keanggotaanTokos_on_toko: { exist: { penggunaUid: { eq_expr: "auth.uid" }, peran: { in: ["pemilik", "kasir_senior"] }, aktif: { eq: true } } } } }
+    ] }] }, orderBy: [{ waktu: DESC }],
     limit: $batas, offset: $lewati) {
     notaId nomor tanggal hariIni waktu asal jenisNota pelangganId pembeliNama kasirUid kasirNama total ppn metode status
     notaPenggantiId sisaTempo kunciPerangkat

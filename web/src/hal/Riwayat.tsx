@@ -53,7 +53,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   const [refKembali, setRefKembali] = useState("");
 
   useEffect(() => {
-    void baca(() => adapter.notaById(toko, notaId)).then((h) => (h.ok ? setNota(h.nilai) : setPesan(h.pesan)));
+    void baca(() => adapter.notaById(toko, notaId)).then((h) => (!h.ok ? setPesan(h.pesan) : h.nilai ? setNota(h.nilai) : setPesan("Nota tidak ditemukan")));
   }, [adapter, baca, toko, notaId]);
 
   // the Coretax records of a faktur pajak nota (the owner and the consultant see them; only the owner records)

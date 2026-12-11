@@ -1017,7 +1017,7 @@ type VRiwayatNota @view(sql: """
          n.kunci_perangkat
     FROM nota n
 """) {
-  tokoId: UUID  notaId: UUID  nomor: String  tanggal: Date  hariIni: Boolean  waktu: Timestamp  asal: String
+  tokoId: UUID  toko: Toko  notaId: UUID  nomor: String  tanggal: Date  hariIni: Boolean  waktu: Timestamp  asal: String
   jenisNota: String  pelangganId: UUID  pembeliNama: String  kasirUid: String  kasirNama: String
   total: Int64  ppn: Int64  metode: String  status: String  notaPenggantiId: UUID  sisaTempo: Int64
   kunciPerangkat: UUID
