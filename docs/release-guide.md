@@ -202,7 +202,7 @@ The goods on the shelves on 31 Dec were bought personally, without a faktur paja
 - **Exception:** goods the CV itself bought with a faktur pajak and still has on 31 Dec. Tell me before the count; they are counted on their own sheet under the CV's code and loaded for the CV, and they must be told apart on the shelf.
 - **Harga modal goes on the `-P` row** (and on the second store's own rows): column G of *Satuan & Harga*, what you paid. The CV's rows need none.
 - **Negative stock.** Before the first sale, in *Pengaturan toko*, set the second store's **Stok minus** to **Blokir**. Then the old stock cannot be sold below zero, and the till moves to the CV's stock by itself when the old stock runs out.
-- **Later counts.** Old and new sheets of one item lie on the same shelf and look the same. The app treats the old ones as sold first. How a routine count of such a shelf is split between the two stores is not decided yet; until it is, do routine counts of twin items only after their old stock shows zero.
+- **Later counts.** Old and new sheets of one item lie on the same shelf and look the same. The app treats the old ones as sold first. The rule is agreed (owner, 11 Dec; spec decision 308): the shelf is counted once, and while old stock is left the difference is the old stock's. It is built after the first selling day; until then, do routine counts of twin items only after their old stock shows zero.
 
 Commands for the old stock (the same steps as below, store `TOKO2`; you paste them in Cloud Shell after uploading the two files there, and send me what it prints; the files are never put on GitHub):
 
