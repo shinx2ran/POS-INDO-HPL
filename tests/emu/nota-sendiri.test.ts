@@ -211,9 +211,12 @@ describe("[rev 3.30, decision 302] store 2 (reports the owner's only)", () => {
 describe("[rev 3.32, decision 304] store 2: the device key, today's list and the reprint follow the same rule", () => {
   let nota: J;
   let kunci: string;
+  /** Ids as the raw connector answer spells them (no hyphens). */
+  const polos = (id: string) => id.replaceAll("-", "");
   const byKunci = (d: Perangkat, toko: string, kn: string) => kueri<HasilNotaById>(d.dc, "NotaByKunci", { toko, kunci: kn });
   const hariIni = (d: Perangkat, toko: string) =>
-    kueri<{ vRiwayatNotas: J[] }>(d.dc, "RiwayatHariIni", { toko, batas: 200, lewati: 0 }).then((x) => x.vRiwayatNotas);
+    kueri<{ vRiwayatNotas: J[] }>(d.dc, "RiwayatHariIni", { toko, batas: 200, lewati: 0 })
+      .then((x) => x.vRiwayatNotas.map((r) => ({ ...r, notaId: polos(String(r.notaId)) })));
   const cetak = (d: Perangkat, toko: string, id: string) =>
     langsung(d, "minta_cetak", { versi: 1, jenis_dokumen: "nota", nota_id: id, salinan: 1, perangkat: "uji-emu-nota-sendiri" }, randomUUID(), toko);
   const antre = (id: string) => k.query("SELECT count(*)::int AS n FROM antrian_cetak WHERE nota_id = $1", [id]).then((r) => r.rows[0].n as number);
@@ -225,7 +228,7 @@ describe("[rev 3.32, decision 304] store 2: the device key, today's list and the
   it("NotaByKunci: the saver, the kasir_senior and the owner read it; a colleague and a konsultan get the answer of an unknown key", async () => {
     const kosong = await byKunci(p.kasirB, TOKO2, randomUUID());
     expect(kosong.notas).toEqual([]);
-    for (const d of [p.kasirA, p.senior, p.pemilik]) expect((await byKunci(d, TOKO2, kunci)).notas.map((n) => n.id)).toEqual([nota.id]);
+    for (const d of [p.kasirA, p.senior, p.pemilik]) expect((await byKunci(d, TOKO2, kunci)).notas.map((n) => polos(String(n.id)))).toEqual([polos(nota.id)]);
     for (const d of [p.kasirB, p.konsultan, p.dua]) expect(await byKunci(d, TOKO2, kunci)).toEqual(kosong);
   });
 
@@ -234,21 +237,23 @@ describe("[rev 3.32, decision 304] store 2: the device key, today's list and the
     const a = await hariIni(p.kasirA, TOKO2);
     expect(a.length).toBeGreaterThan(0);
     expect(a.every((r) => r.kasirUid === U.kasirA)).toBe(true);
-    expect(a.map((r) => r.notaId)).toContain(nota.id);
+    expect(a.map((r) => r.notaId)).toContain(polos(nota.id));
     const b = await hariIni(p.kasirB, TOKO2);
     expect(b.every((r) => r.kasirUid === U.kasirB)).toBe(true);
-    expect(b.map((r) => r.notaId)).toContain(lain.id);
+    expect(b.map((r) => r.notaId)).toContain(polos(lain.id));
     expect(await hariIni(p.konsultan, TOKO2)).toEqual([]);
     for (const d of [p.senior, p.pemilik]) {
       const semua = (await hariIni(d, TOKO2)).map((r) => r.notaId);
-      expect(semua).toEqual(expect.arrayContaining([nota.id, lain.id]));
+      expect(semua).toEqual(expect.arrayContaining([polos(nota.id), polos(lain.id)]));
     }
   });
 
   it("minta_cetak: a colleague's request is refused as an unknown document and queues nothing; the saver, the senior and the owner print", async () => {
     const tiada = await cetak(p.kasirB, TOKO2, randomUUID());
     expect(tiada).toMatchObject({ ok: false, kode: "DOKUMEN_TIDAK_DITEMUKAN" });
-    for (const d of [p.kasirB, p.konsultan, p.dua]) {
+    // (a konsultan asks for no print at all: PERAN_TIDAK_BOLEH, whichever nota)
+    expect(await cetak(p.konsultan, TOKO2, nota.id)).toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH" });
+    for (const d of [p.kasirB, p.dua]) {
       const j = await cetak(d, TOKO2, nota.id);
       expect(j, JSON.stringify(j)).toMatchObject({ ok: false, kode: "DOKUMEN_TIDAK_DITEMUKAN" });
       expect(j.pesan).toBe(tiada.pesan);
@@ -265,9 +270,9 @@ describe("[rev 3.32, decision 304] the CV (switch off): key, list and reprint as
   it("a colleague reads by key, lists and reprints another cashier's nota", async () => {
     const nota = await simpan(p.kasirA, CV);
     const kunci = (await k.query("SELECT kunci_perangkat::text AS kn FROM nota WHERE id = $1", [nota.id])).rows[0].kn as string;
-    expect((await kueri<HasilNotaById>(p.kasirB.dc, "NotaByKunci", { toko: CV, kunci })).notas.map((n) => n.id)).toEqual([nota.id]);
+    expect((await kueri<HasilNotaById>(p.kasirB.dc, "NotaByKunci", { toko: CV, kunci })).notas.map((n) => String(n.id).replaceAll("-", ""))).toEqual([nota.id.replaceAll("-", "")]);
     const daftar = (await kueri<{ vRiwayatNotas: J[] }>(p.kasirB.dc, "RiwayatHariIni", { toko: CV, batas: 200, lewati: 0 })).vRiwayatNotas;
-    expect(daftar.map((r) => r.notaId)).toContain(nota.id);
+    expect(daftar.map((r) => String(r.notaId).replaceAll("-", ""))).toContain(nota.id.replaceAll("-", ""));
     const j = await langsung(p.kasirB, "minta_cetak", { versi: 1, jenis_dokumen: "nota", nota_id: nota.id, salinan: 1, perangkat: "uji-emu-nota-sendiri" }, randomUUID(), CV);
     expect(j, JSON.stringify(j)).toMatchObject({ ok: true, kode: "OK" });
     await rutin(k, () => k.query("UPDATE antrian_cetak SET status = 'dibatalkan', dicetak_pada = now(), dicetak_oleh = $2 WHERE nota_id = $1 AND status = 'menunggu'", [nota.id, PEMILIK]));
