@@ -99,7 +99,7 @@ DECLARE
     'simpan_pin(text,uuid,uuid,jsonb)', 'catat_coba_pin(text,uuid,uuid,jsonb)',
     -- the selling part of the cashier core (0400, 0410, 0440) and their public entries (0300)
     '_baca_muatan_nota(jsonb,jsonb)', '_aksi_simpan_nota(jsonb,jsonb)', '_simpan_satu_nota(jsonb,uuid,jsonb,jsonb)',
-    '_nota_json(uuid)', '_sesi_hari_ini(jsonb,uuid)', '_ringkasan_sesi(uuid)', '_kwitansi_json(uuid)',
+    '_nota_json(uuid)', '_sesi_hari_ini(jsonb,uuid)', '_uang_seharusnya_sesi(uuid)', '_ringkasan_sesi(uuid)', '_kwitansi_json(uuid)',
     '_pakai_persetujuan(jsonb,uuid,text,bigint)', '_pakai_persetujuan(jsonb,uuid,text,bigint,jsonb)',
     '_aksi_tutup_sesi_kas(jsonb,jsonb)', '_aksi_catat_kas_masuk(jsonb,jsonb)', '_aksi_catat_kas_keluar(jsonb,jsonb)',
     '_aksi_setor_bank(jsonb,jsonb)', '_aksi_terima_pembayaran_tempo(jsonb,jsonb)', '_aksi_minta_cetak(jsonb,jsonb)',

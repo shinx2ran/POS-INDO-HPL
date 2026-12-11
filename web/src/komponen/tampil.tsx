@@ -25,12 +25,12 @@ export function Rincian({ children, className = "" }: { children: ReactNode; cla
 
 /**
  * One line of a Rincian. `tanda` shows how the line enters the total below it (+ added, − taken off); `total` marks the result line.
- * The sign is decoration for the eye (aria-hidden): the figure itself is unchanged.
+ * The sign is read out too (tambah / kurang); the figure beside it is shown without a sign.
  */
 export function BarisRincian({ label, children, tanda, total = false, redup = false }: { label: ReactNode; children: ReactNode; tanda?: "+" | "−"; total?: boolean; redup?: boolean }) {
   return (
     <div className={`ds-rincian-baris ${total ? "ds-rincian-total" : ""} ${redup ? "ds-redup" : ""}`}>
-      <dt>{tanda ? <span aria-hidden="true" className={`ds-tanda ${tanda === "+" ? "ds-tanda-plus" : "ds-tanda-minus"}`}>{tanda}</span> : null}{label}{" "}</dt>
+      <dt>{tanda ? <span role="img" aria-label={tanda === "+" ? "tambah" : "kurang"} className={`ds-tanda ${tanda === "+" ? "ds-tanda-plus" : "ds-tanda-minus"}`}>{tanda}</span> : null}{label}{" "}</dt>
       <dd>{children}</dd>
     </div>
   );

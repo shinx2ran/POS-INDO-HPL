@@ -239,6 +239,10 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   const [ditahanBuka, setDitahanBuka] = useState<{ dari: HTMLElement | null } | null>(null);
   const tokoDitahan = tokoAktif?.toko.id ?? null;
   const ditahan = useDaftarDitahan(tokoDitahan, true);
+  // the count is read again each time Kasir comes back into view (a cart resumed or discarded on the Ditahan screen changes it)
+  const muatDitahanRef = useRef(ditahan.muat);
+  muatDitahanRef.current = ditahan.muat;
+  useEffect(() => { if (aktif) void muatDitahanRef.current(); }, [aktif, lokasi.key]);
   const [berubah, setBerubah] = useState<Set<number>>(new Set());
   const [memuat, setMemuat] = useState(true);
   const [galatKatalog, setGalatKatalog] = useState<string | null>(null);

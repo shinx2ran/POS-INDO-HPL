@@ -1,5 +1,5 @@
 -- 0410_aksi_kas.sql: the cash-drawer actions: buka_sesi_kas (spec 4.4), tutup_sesi_kas, catat_kas_masuk,
--- catat_kas_keluar, setor_bank and terima_pembayaran_tempo (4.5, 4.10), with the helpers _sesi_hari_ini
+-- catat_kas_keluar, setor_bank and terima_pembayaran_tempo (4.5, 4.10), with the helpers _uang_seharusnya_sesi (the expected drawer), _sesi_hari_ini
 -- (today's open drawer) and _kwitansi_json (the receipt of a tempo payment).
 -- Re-runnable: CREATE OR REPLACE FUNCTION only.
 
