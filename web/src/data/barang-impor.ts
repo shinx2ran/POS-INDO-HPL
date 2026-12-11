@@ -6,7 +6,9 @@
 //     costs a refused part, never a wrong value: the cells go to the database as they are in the file.
 //   * Cells are sent by column letter (a..m of Barang, a..f of Satuan & Harga) with the sheet row number in `baris`. [rev 3.19] Column N
 //     (Merek) of Barang is read, and sent as key `n`, only when the header of column N says "Merek" (templat-barang version 6). In a version 5
-//     file column N is "Cek (otomatis)", a formula column whose cells must never be taken for a brand: it is not read at all there. Harga modal
+//     file column N is "Cek (otomatis)", a formula column whose cells must never be taken for a brand: it is not read at all there.
+//     [rev 3.28] Column O (Kembaran, the twin's item code in the other store) likewise: read, and sent as key `o`, only when the header of
+//     column O says "Kembaran" (templat-barang version 7); in a version 6 file column O is "Cek (otomatis)" and is never read. Harga modal
 //     (column G of Satuan & Harga) is NEVER sent (rev 3.4: the database refuses a row that carries it); Catatan (L, H) is read here for
 //     the CONTOH marker only and is not sent.
 //   * A part holds whole items (the Barang row with its own unit rows): a new item needs a unit row in the same call (4.5 "Size of a
@@ -23,7 +25,7 @@ export const LEMBAR_BARANG = "Barang";
 export const LEMBAR_HARGA = "Satuan & Harga";
 export const LEMBAR_DAFTAR = "Daftar";
 
-/** The headers of templat-barang version 5, columns A.. of each sheet (row 1). */
+/** The headers of templat-barang version 5 (versions 6 and 7 add Merek at N and Kembaran at O), columns A.. of each sheet (row 1). */
 export const JUDUL_BARANG = [
   "Kode barang", "Nama barang", "ID/Kode SKU Toqoo", "Kategori", "Toko pemilik", "Satuan dasar", "Tebal (mm)", "Ukuran lembar",
   "Volume per satuan dasar (m3)", "Stok minimum", "Supplier utama", "Catatan", "Boleh dijual pecahan",
@@ -37,6 +39,13 @@ export const JUDUL_MEREK = "Merek";
 /** [rev 3.19] Whether the Barang sheet (row 1 is the header) has the Merek column, by its header in column N and nothing else. */
 export function adaKolomMerek(barang: readonly Baris[]): boolean {
   return rapi(barang[0]?.[13]) === rapi(JUDUL_MEREK);
+}
+
+/** [rev 3.28] The header of column O of Barang in templat-barang version 7 (a version 6 file has "Cek (otomatis)" there). */
+export const JUDUL_KEMBARAN = "Kembaran";
+/** [rev 3.28] Whether the Barang sheet (row 1 is the header) has the Kembaran column, by its header in column O and nothing else. */
+export function adaKolomKembaran(barang: readonly Baris[]): boolean {
+  return rapi(barang[0]?.[14]) === rapi(JUDUL_KEMBARAN);
 }
 
 /** A part is at most this many bytes of payload (spec 4.5 "Size of a call": 200 KiB under the envelope's 262,144). */
@@ -208,6 +217,8 @@ function barisIsi(sheet: readonly Baris[], lebar: number): { baris: number; ment
 const HURUF_BARANG = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "m"] as const;
 /** Column N (Merek), index 13, key `n`: only where the header says Merek. */
 const KOLOM_MEREK = 13;
+/** Column O (Kembaran), index 14, key `o`: only where the header says Kembaran. */
+const KOLOM_KEMBARAN = 14;
 
 /**
  * What the device knows of the catalogue: by store kode, the rows of that store's copy (every unit, active or not), or null when the
@@ -241,12 +252,14 @@ export function cekBarang(
   const dibaca = { barang: 0, satuan: 0 };
   // [rev 3.19] column N is a brand only where its header says so; in a version 5 file it is the Cek formula column and is never read
   const adaMerek = adaKolomMerek(barang);
-  const kolomBacaBarang = adaMerek ? [...KOLOM_BACA_BARANG, KOLOM_MEREK] : KOLOM_BACA_BARANG;
+  // [rev 3.28] column O is a twin code only where its header says so; in a version 6 file it is the Cek formula column and is never read
+  const adaKembaran = adaKolomKembaran(barang);
+  const kolomBacaBarang = [...KOLOM_BACA_BARANG, ...(adaMerek ? [KOLOM_MEREK] : []), ...(adaKembaran ? [KOLOM_KEMBARAN] : [])];
 
   // ---- sheet Barang: the rows, then the codes that occur twice
   type Entri = DataBarang & { contoh: boolean };
   const entri: Entri[] = [];
-  for (const r of barisIsi(barang, adaMerek ? 14 : 13)) {
+  for (const r of barisIsi(barang, adaKembaran ? 15 : adaMerek ? 14 : 13)) {
     const kode = r.c[0];
     const ct = adalahContoh(kode, r.c[1], r.c[11]);
     if (ct) { contoh.barang += 1; if (kode) entri.push({ baris: r.baris, kode, kunci: kode.toLowerCase(), c: r.c, mentah: r.mentah, galat: [], contoh: true }); continue; }
@@ -292,7 +305,7 @@ export function cekBarang(
       alasanItem.set(e.kunci, "kode barangnya dobel di lembar Barang");
       continue;
     }
-    const [, nama, toqoo, kategori, tokoLabel, dasar, tebal, ukuran, volume, stok, supplier, , pecahan, merek] = e.c;
+    const [, nama, toqoo, kategori, tokoLabel, dasar, tebal, ukuran, volume, stok, supplier, , pecahan, merek, kembaran] = e.c;
     const m = e.mentah;
     const salah: { kolom: string; alasan: string }[] = [];
     const s = (kolom: string, alasan: string) => salah.push({ kolom, alasan });
@@ -309,6 +322,7 @@ export function cekBarang(
     if (supplier !== null && [...supplier.replace(/ {2,}/g, " ")].length > 100) s("K", "Supplier utama lebih dari 100 karakter");
     if (pecahan !== null && yaTidak(pecahan) === undefined) s("M", "Boleh dijual pecahan harus Ya atau Tidak");
     if (merek !== null && merek !== undefined && [...merek].length > 40) s("N", "Merek lebih dari 40 karakter");
+    if (adaKembaran && kembaran !== null && kembaran !== undefined && !KODE_POLA.test(kembaran)) s("O", "Kode kembaran lebih dari 20 karakter, atau berisi spasi atau karakter yang tidak boleh");
     const idBaru: string[] = [];
     for (const x of (toqoo ?? "").split(",").map((t) => t.replace(/^[ \t\r\n ]+|[ \t\r\n ]+$/g, "")).filter((t) => t !== "")) {
       const kx = x.toLowerCase();
@@ -346,6 +360,8 @@ export function cekBarang(
     });
     // an empty Merek cell sends nothing (the stored brand stays: an import never clears one)
     if (adaMerek && merek !== null && merek !== undefined) p.n = m[KOLOM_MEREK] as Sel;
+    // an empty Kembaran cell sends nothing either (the stored twin stays: an import never clears one)
+    if (adaKembaran && kembaran !== null && kembaran !== undefined) p.o = m[KOLOM_KEMBARAN] as Sel;
     unitItem.set(e.kunci, e);
     dasarItem.set(e.kunci, dasar!.toLowerCase());
     tokoItem.set(e.kunci, toko!);

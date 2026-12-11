@@ -51,6 +51,10 @@ Version 6 of templat-barang (Thu 10 Dec 2026): Barang gets column N 'Merek' (opt
 empty cell keeps the brand already stored, it never clears it; Cek moves to O, red above 40 characters). The app reads
 the column by its header name and still accepts a version 5 file, where column N is 'Cek (otomatis)' and is never read
 as a brand. No other sheet changed.
+Version 7 of templat-barang (Fri 11 Dec 2026): Barang gets column O 'Kembaran' (optional: the item code of the twin item in
+the other store; filled on the old-stock item, whose code ends with -P; an empty cell keeps the stored twin, import never
+clears it; spec rev 3.28, decision 300); Cek moves to P. The app reads the column by its header name and still accepts a
+version 5 or 6 file. No new Cek rule. No other sheet changed.
 """
 import datetime
 import math
@@ -101,7 +105,7 @@ HEAD_ALIGN = Alignment(wrap_text=True, vertical="center", horizontal="center")
 WRAP_TOP = Alignment(wrap_text=True, vertical="top")
 
 EXAMPLE_NOTE = "CONTOH - hapus"
-VERSION_BARANG = "Template version 6, Thu 10 Dec 2026."
+VERSION_BARANG = "Template version 7, Fri 11 Dec 2026."
 VERSION_PELANGGAN = "Template version 4, Mon 7 Dec 2026."
 
 # First line of both Petunjuk sheets (files from a chat open in Protected View, which does not calculate)
@@ -477,13 +481,24 @@ def barang_columns():
              dv=dict(type="textLength", operator="lessThanOrEqual", formula1="40",
                      prompt_title="Merek", prompt="Optional. The brand, max 40 characters.",
                      error="Max 40 characters.")),
+        dict(h="Kembaran", kind="opt", w=18, fmt="@",
+             meaning="Kode barang kembaran di toko lain (diisi pada barang stok lama, kode berakhiran -P). Kosongkan "
+                     "bila tidak ada. The item code of the same goods in the other store (kembaran = twin). Fill it on "
+                     "the old-stock item of the second store (its code ends with -P) and write the code of the CV item. "
+                     "Empty keeps the twin already stored in the app (an empty cell never clears it).",
+             example="PLY18", feeds="Barang: twin item in the other store (kembaran; spec rev 3.28, decision 300)",
+             dv=dict(type="textLength", operator="lessThanOrEqual", formula1="20",
+                     prompt_title="Kembaran",
+                     prompt="Optional. Kode barang kembaran di toko lain (barang stok lama, kode berakhiran -P). "
+                            "Kosongkan bila tidak ada.",
+                     error="Max 20 characters.")),
         dict(h="Cek (otomatis)", kind="auto", w=42,
              meaning="Fills itself: OK, or what is missing. Red: must be fixed before import (example rows too, "
                      "until deleted). Yellow ('Check: ...'): please look, it may be correct. '" + MODAL_MSG + "', "
                      "without colour: only a reminder that the item still has no Harga modal (sheet 'Satuan & Harga').",
              feeds="Not imported",
              formula=(
-                 'IF(COUNTA($A{r}:$N{r})=0,"",'
+                 'IF(COUNTA($A{r}:$O{r})=0,"",'
                  'IF(OR(LEFT($A{r},6)="CONTOH",LEFT($B{r},6)="CONTOH",ISNUMBER(SEARCH("' + EXAMPLE_NOTE + '",$L{r}))),'
                  '"' + EXAMPLE_MSG + '",'
                  'IF($A{r}="","Kode barang missing (wajib)",'
@@ -1111,7 +1126,7 @@ def build_barang(path):
     build_data_sheet(ws_s, scols, LAST_SATUAN, "B2", SATUAN_EXAMPLES)
     build_data_sheet(ws_u, ucols, LAST_SUPPLIER, "B2", SUPPLIER_EXAMPLES)
     build_data_sheet(ws_l, lcols, LAST_UTANG_LAMA, "B2", UTANG_LAMA_EXAMPLES)
-    add_cek_formatting(ws_b, "O", LAST_BARANG, reminder=MODAL_MSG)
+    add_cek_formatting(ws_b, "P", LAST_BARANG, reminder=MODAL_MSG)
     add_cek_formatting(ws_s, "L", LAST_SATUAN)
     add_cek_formatting(ws_u, "J", LAST_SUPPLIER)
     add_cek_formatting(ws_l, "G", LAST_UTANG_LAMA)
@@ -1192,7 +1207,7 @@ def build_barang(path):
     ws_d.protection.formatColumns = False
 
     # Petunjuk
-    bm = f"Barang!$O$2:$O${LAST_BARANG}"
+    bm = f"Barang!$P$2:$P${LAST_BARANG}"
     be = f"Barang!$E$2:$E${LAST_BARANG}"
     sk = f"'Satuan & Harga'!$L$2:$L${LAST_SATUAN}"
     sj = f"'Satuan & Harga'!$K$2:$K${LAST_SATUAN}"
@@ -1261,8 +1276,9 @@ def build_barang(path):
             "modal' in column G, so the earlier column G (Catatan) goes into column H here. 'Supplier' (columns A to "
             "I) and 'Utang lama' (columns A to F) are unchanged. Pasting over the orange example rows is fine. Or "
             "send me the earlier file and I move the rows for you. A file of version 5 (it has 'Boleh dijual "
-            "pecahan' in column M and 'Cek (otomatis)' in column N) still loads as it is; it just has no brand. "
-            "To add brands, copy columns A to M into this file the same way and fill column N 'Merek'.",
+            "pecahan' in column M and 'Cek (otomatis)' in column N) or of version 6 (it has 'Merek' in column N and "
+            "'Cek (otomatis)' in column O) still loads as it is; it just has no kembaran (and, in version 5, no "
+            "brand). To add them, copy columns A to N into this file the same way and fill column O 'Kembaran'.",
         ]),
         ("Rules (aturan)", [
             "Kode barang (item code) must be unique (tidak boleh dobel): one code, one item, across both stores. "
@@ -1305,6 +1321,10 @@ def build_barang(path):
             "plywood. The app shows it in the item list and filters by it. Empty keeps the brand already stored in "
             "the app: an empty cell never clears a brand (to remove one, use the item screen in the app). Cek is "
             "red above 40 characters.",
+            "Kembaran (twin, optional): the item code, in the other store, of the same goods. Fill it only on the "
+            "old-stock item of the second store (its code ends with -P) and write the code of the CV item. Only the "
+            "owner of both stores can set it. Empty keeps the twin already stored in the app: an empty cell never "
+            "clears it. Cek has no rule for it: the app checks the code when the file is loaded.",
             "CV items: the price is what the customer pays, PPN included (harga sudah termasuk PPN). Toko kedua items: "
             "the price the customer pays; the second store adds no PPN while it is not PKP (consultant question 2).",
             "Satuan dasar (base unit) is the smallest unit the item is counted and sold in; stock is counted in it. "

@@ -31,6 +31,8 @@ Update 8-9 Dec 2026 (decision 284): Toko kedua follows the CV's dates: Piutang a
 warns for any 2027 date, also when 'Toko kedua' is in Catatan.
 Version 6 of templat-barang (Thu 10 Dec 2026): Barang column N 'Merek' (exactly 40 characters OK, 41 red, spaces only OK,
 a long brand wins over the duplicate Toqoo ID message) and Cek moved to column O; the status block still counts it.
+Version 7 of templat-barang (Fri 11 Dec 2026): Barang column O 'Kembaran' (no Cek rule: a code, spaces only and the item's
+own code all stay OK), Cek moved to column P; headers N, O, P and the status block (which counts column P) are checked.
 Usage: python3 test_checks.py [folder with the two templates, default: docs/templat]
        (writes test copies and CSVs to tools/templat/test/checks-v2/, which git ignores)
 """
@@ -150,6 +152,12 @@ B_ROWS = [  # (values A..N, expected Cek)
     (dict(A="T-MRK2", B="Merek exactly 40", C="X81", D="HPL", E="CV", F="lembar", N="M" * 40), "OK"),
     (dict(A="T-MRK3", B="Merek 41", C="X82", D="HPL", E="CV", F="lembar", N="M" * 41), MEREK_LONG),
     (dict(A="T-MRK4", B="Merek only spaces", C="X83", D="HPL", E="CV", F="lembar", N="   "), "OK"),
+    # version 7: Kembaran (column O), optional, no Cek rule; Cek moved to column P
+    (dict(A="T-KMB1-P", B="Kembaran given", C="X84", D="HPL", E="Toko kedua", F="lembar", O="T-KMB1"), "OK"),
+    (dict(A="T-KMB2", B="Kembaran only spaces", C="X85", D="HPL", E="CV", F="lembar", O="   "), "OK"),
+    (dict(A="T-KMB3", B="Kembaran same as own code", C="X86", D="HPL", E="CV", F="lembar", O="T-KMB3"), "OK"),
+    (dict(A="T-KMB4", B="Kembaran and a long Merek", C="X87", D="HPL", E="CV", F="lembar", N="M" * 41, O="T-X"),
+     MEREK_LONG),
     (dict(A="T-MRK5", B="Merek 41 and a Toqoo ID twice", C="TQ-9", D="HPL", E="CV", F="lembar", N="M" * 41),
      MEREK_LONG),
 ]
@@ -644,6 +652,11 @@ show_examples(bdata, "Cek (otomatis)", range(2, B_START), "Barang")
 show_examples(sdata, "Cek (otomatis)", range(2, S_START), "Satuan")
 show_examples(udata, "Cek (otomatis)", range(2, 5), "Supplier")
 bad += check(bdata, "Cek (otomatis)", B_START, B_ROWS, "Barang")
+# version 7: Merek at N, Kembaran at O, Cek at P (the Cek column is also found by its name above)
+for i, head in ((13, "Merek"), (14, "Kembaran"), (15, "Cek (otomatis)")):
+    ok = len(bdata[0]) > i and bdata[0][i] == head
+    bad += not ok
+    print(f"  {'ok ' if ok else 'BAD'} Barang header column {chr(65 + i)}: expected {head!r} got {bdata[0][i] if len(bdata[0]) > i else None!r}")
 bad += check(sdata, "Cek (otomatis)", S_START, S_ROWS, "Satuan")
 print("  Toko (otomatis):")
 bad += check(sdata, "Toko (otomatis)", S_START, S_ROWS, "Satuan Toko", pos=2)
@@ -765,7 +778,7 @@ def pelanggan_uncontoh():
 
 bad += pelanggan_later()
 bad += pelanggan_uncontoh()
-n = sum(1 for _, e in B_ROWS) + sum(1 for r in S_ROWS if r[1] is not None) + sum(1 for r in S_ROWS if r[2] is not None) \
+n = 3 + sum(1 for _, e in B_ROWS) + sum(1 for r in S_ROWS if r[1] is not None) + sum(1 for r in S_ROWS if r[2] is not None) \
     + 4 + len(P_ROWS) + len(U_ROWS) + 3 + 2 * len(V_ROWS) + 3 * (len(E_ROWS) + 3) \
     + len(L_ROWS) + 5 + len(L_LATER) + 2 \
     + len(A_ROWS) + sum(1 for r in A_ROWS if r[2] is not None) + 6 + len(A_LATER) + 6
