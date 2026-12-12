@@ -139,3 +139,17 @@ Phases:
 | K3 | **Done** (`web/src/data/kembaran.ts`; three opus review rounds; typing rule: a number on the plain old-stock line is that unit's total, any other line sets itself). Kasir: one search result per twin pair, automatic split into two lines by stock, re-split and "see before save" after a stock refusal; fake backend twin. | sonnet worker, effort high, opus review |
 | K4 | The two item import files from the owner's list (private, never committed), opening-count guide for 30-31 Dec, fresh practice load, owner trial. | main session |
 | K5 | After the first selling day: routine count of twin items (spec decision 308: one shelf count, the difference is the old stock's while any is left). Stock logic: Opus worker and the full review cycle. | Opus worker |
+
+## Financial statements per store (owner, 12 Dec 2026; spec 8.6, rev 3.44, decisions 317-324)
+
+| Phase | What | Due | State |
+|---|---|---|---|
+| L1 | New money kinds (`setoran_modal`, `terima_pinjaman`, `bayar_pinjaman`, `beli_aset`, `jual_aset`, `setor_pajak`; `kas_masuk_lain.sumber`, `kas_keluar_lain.utang_lama`), tables `aset_tetap`, `pinjaman`, `saldo_awal_neraca` with their actions, and the owner screen "Saldo awal neraca" plus the new kinds on Kas harian | before Sun 3 Jan 2027 | to do |
+| L2 | Expense categories with the fiscal mark (`kategori_biaya.fiskal`, `pasal`): the Biaya screen pulled forward from Phase 3 | January 2027 | to do |
+| L3 | Commercial laba rugi, neraca, arus kas (views and reads) with the balance tests (8.6 point 9) | Q1 2027 | to do |
+| L4 | Fiscal version (`koreksi_fiskal`, fiscal depreciation, PPh badan estimate) and the PP 55 recap (`pengaturan_pajak.rezim_pph`) | Q1 2027 | to do |
+| L5 | Screens, Excel and print for the five statements | Q1 2027 | to do |
+
+Rules: database work by Opus workers; each phase tried by `breaker` with throwaway tests (CLAUDE.md); the balance identity (Selisih 0) is the acceptance test of L3.
+
+Open with the consultant: Toko kedua's regime in 2027 (the owner's 2026 personal turnover passed Rp 4.8 billion, which may end PP 55 for 2027); whether commission is a cost at sale or at payment; how the CV's opening stock enters its equity (question 10).

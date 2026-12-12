@@ -3599,6 +3599,103 @@ ItemCari = { id, kode, nama, tokoId?, namaLain?: string[], teksTambahan?, aktif?
 
 ---
 
+
+### 8.6 Laporan keuangan: financial statements per store [rev 3.44]
+
+(owner, 12 Dec 2026: both versions, commercial and fiscal; all three statements; Toko kedua on PP 55; yearly; prepare now. Decisions 317-324.)
+
+**What is built.** For each store separately, for a calendar year (the first year starts at `toko.mulai_jual`), and also "the year so far" up to a chosen date:
+
+| Statement | Commercial | Fiscal |
+|---|---|---|
+| Laba rugi | yes | yes: the commercial result, then each koreksi fiskal on its own line, then penghasilan neto fiskal; for the CV also the PPh badan estimate (Pasal 17 rate with Pasal 31E) |
+| Neraca (laporan posisi keuangan) at a date | yes | the same figures (a fiscal neraca differs only in fixed assets; shown as a note: fiscal book value beside commercial) |
+| Arus kas (direct method) | yes | not separate (cash does not change with tax rules) |
+| Rekap PP 55 (monthly gross turnover, 0.5%) | Toko kedua only, when its regime is PP 55 | |
+
+The two stores are never added together (no combined statement). Every figure comes from the recorded ledgers below; nothing is typed into a statement except the owner's manual koreksi fiskal (6), and every manual row is listed. A statement for a closed period gives the same answer every time (rows are append-only and dated, 8.4).
+
+Access: pemilik only, both stores (new read class `keuangan`), and the `konsultan` role read-only on a store that is not `laporanPemilikSaja` (like class `pajak`). Screens under Laporan: "Laba rugi", "Neraca", "Arus kas", "Rekonsiliasi fiskal", "Rekap PP 55"; each with Excel and print like the other reports (8.4).
+
+**1. Where each line comes from (commercial, accrual).** Period P = [awal, akhir] by `tanggal` (WIB posting date):
+
+| Line | Source |
+|---|---|
+| Penjualan barang | Σ `harga_jual` of `jenis_baris 'barang'` lines, `VLaporanPenjualan` rows `jual` in P (net of PPN) |
+| Pendapatan ongkos kirim | the same for `jenis_baris 'ongkir'` |
+| Koreksi dan pembatalan penjualan | the `balik` rows in P (negative), shown apart so gross sales stay visible |
+| Pembulatan penjualan | Σ nota `pembulatan` of the same rows (signed) |
+| Harga pokok penjualan | Σ `VPenjualanMargin.hpp` in P (rows `jual`, `balik`, `pindah_lapisan`, `penyesuaian_hpp`) |
+| Selisih persediaan | opname and `penyesuaian` stock movements (Σ `mutasi_stok.nilai`, sign reversed) and `selisih_stok` settlements in P |
+| PPN masukan dibebankan | `keputusan_ppn_masukan` answers `dibebankan` in P (and their reversals) |
+| Beban usaha | `mutasi_uang` `biaya` and `kas_keluar_lain` (not `utang_lama`) in P, by `kategori_biaya` ("Tanpa kategori" when none) |
+| Beban komisi | Σ nota `komisi_jumlah` of notas sold in P, less those of notas ended in P (accrual; payment is `komisi_dibayar`) |
+| Beban penyusutan | commercial depreciation of fixed assets for P (2) |
+| Selisih kas | Σ `sesi_kas.selisih` of sessions closed in P (shortage negative); an automatically closed session has none |
+| Pendapatan lain | `kas_masuk_lain` in P, by its `sumber` (3) |
+| Pengembalian penjualan lama | `pengembalian` cash-outs marked `retur_toqoo` (a refund of a sale before the store's first selling day) |
+| Laba (rugi) sebelum pajak | the sum |
+| Taksiran PPh | from the fiscal statement (CV); Toko kedua: the PP 55 tax of P when on PP 55, otherwise none (personal income tax is computed in the owner's own SPT) |
+
+**Neraca at date D:**
+
+| Line | Source |
+|---|---|
+| Kas | opening cash (the first session's `modal_awal` from the opening load) + Σ `mutasi_uang` `laci` ≤ D + Σ `sesi_kas.selisih` of sessions closed ≤ D. The cash of the business wherever it is (drawer or safe): a later session's float is not new money. Cash the owner takes home is a `prive` or a `setor_bank` row, or it stays in Kas. |
+| Bank | `saldo_awal_neraca.saldo_bank` + Σ `mutasi_uang` `rekening` ≤ D |
+| Piutang usaha | open tempo of notas and open `piutang_awal` at D (payments ≤ D; a nota ended ≤ D has none) |
+| Persediaan | Σ `mutasi_stok.nilai` + Σ `penyelesaian_stok.nilai_stok` with `tanggal` ≤ D |
+| PPN masukan | creditable input PPN of faktur received ≤ D, less what the PPN recap has set off (until the Phase 3 recap: all of it) |
+| Aset tetap | cost less accumulated commercial depreciation at D (2) |
+| Utang usaha | open supplier debt at D (purchases ≤ D less allocations of payments ≤ D) |
+| Utang lain | opening other debts (5) less `kas_keluar_lain` rows marked `utang_lama` ≤ D |
+| Utang komisi | accrued commission ≤ D less `komisi_dibayar` ≤ D |
+| Utang pajak | PPN keluaran of notas ≤ D (net of `balik`) less PPN masukan set off, less `setor_pajak` of that tax ≤ D; PPh: tax due less paid, by kind |
+| Pinjaman | per loan: opening balance + `terima_pinjaman` − `bayar_pinjaman` ≤ D |
+| Modal awal | opening net assets (assets − liabilities of the opening position, 5) |
+| Setoran modal | Σ `setoran_modal` ≤ D |
+| Prive | Σ `prive` ≤ D (negative) |
+| Laba ditahan | the results of earlier years |
+| Laba tahun berjalan | laba rugi from 1 Jan of D's year to D |
+| **Selisih (harus 0)** | assets − liabilities − equity. Shown on every neraca. Not 0 means a movement the statements do not classify; the screen then says so in red and the tests prove it is 0 for every kind of movement the app records. |
+
+**Arus kas (direct), period P:** Kas + Bank at the start, then every `mutasi_uang` row in P by group, then Kas + Bank at the end (it must equal the neraca's Kas + Bank; a difference is shown as on the neraca):
+- Operasi: penerimaan dari pelanggan (`penjualan`, `pelunasan_tempo`, `pelunasan_piutang_awal`), pengembalian kepada pelanggan, pembayaran kepada supplier (`bayar_supplier`, `pembelian_tunai`), beban (`biaya`, `kas_keluar_lain`), komisi, pajak (`setor_pajak`), pendapatan lain, selisih kas.
+- Investasi: `beli_aset`, `jual_aset`.
+- Pendanaan: `setoran_modal`, `prive`, `terima_pinjaman`, `bayar_pinjaman`.
+- `setor_bank` moves money between Kas and Bank and is not a cash flow.
+
+**2. Fixed assets (`aset_tetap`, new, mutable, pemilik).** `toko_id, nama, tanggal_perolehan, harga_perolehan bigint, kelompok_fiskal ('1','2','3','4','bangunan_permanen','bangunan_tidak_permanen'), umur_komersial_bulan int, metode_fiskal ('garis_lurus','saldo_menurun'; buildings only garis_lurus), akumulasi_komersial_awal, akumulasi_fiskal_awal bigint` (for an asset owned before the store's first selling day: the depreciation already taken, so the opening book value is right), `tanggal_dilepas, harga_jual` (sold or written off). Bought during the year: a `beli_aset` money row creates it in the same action. Depreciation is computed, not stored: monthly from the month of acquisition (Pasal 11(10)), commercial straight line over `umur_komersial_bulan`, fiscal by the group's life (4, 8, 16, 20 years; buildings 20 or 10) at straight-line rates (25, 12.5, 6.25, 5 %) or declining-balance rates (50, 25, 12.5, 10 %), the last year taking the remaining book value; whole rupiah per month, the rounding remainder in the last month. A sale or write-off: gain or loss in Pendapatan lain / Beban lain, commercial and fiscal separately.
+
+**3. New money kinds (`mutasi_uang.jenis`, added beside the twelve).** All by the owner unless said otherwise; `tempat` `laci` or `rekening`; a reason note is required on each:
+
+| jenis | Sign | Links | Meaning |
+|---|---|---|---|
+| `setoran_modal` | + | | the owner puts money into the business |
+| `terima_pinjaman` | + | `pinjaman_id` | a loan received |
+| `bayar_pinjaman` | − | `pinjaman_id` | principal repaid (interest is a `biaya` with its category) |
+| `beli_aset` | − | `aset_tetap_id` | a fixed asset paid for |
+| `jual_aset` | + | `aset_tetap_id` | a fixed asset sold |
+| `setor_pajak` | − | `jenis_pajak` ('ppn','pph21','pph23','pph25','pph29','pph_final_umkm','pph4_2','sanksi'), `masa` (yyyy-mm) | tax paid to the state |
+
+`kas_masuk_lain` gains `sumber` ('lain' default, 'bunga_bank', 'penjualan_aset_lain', 'klaim', 'pembulatan') and may be on `rekening` for the owner (bank interest arrives there). `prive` stays as it is. `kas_keluar_lain` gains `utang_lama boolean` beside `utang_supplier_lama` (an opening debt, 5). A kasir may record `setoran_modal` and `setor_pajak` on the drawer only with the owner's approval (the cash-out approval rule of 4.5 applies to `setor_pajak`).
+
+**4. Loans (`pinjaman`, new, mutable, pemilik).** `toko_id, pemberi, tanggal, saldo_awal bigint` (owed at the store's first selling day for an existing loan, else 0), `catatan`, `lunas boolean`. The balance is computed (3).
+
+**5. Opening position (`saldo_awal_neraca`, new, one row per store, set once, pemilik; corrections only by a new row that replaces it while no statement year is closed).** As of the day before `toko.mulai_jual`: `saldo_bank`, and lines `posisi_awal_lain (jenis 'piutang_lain','uang_muka','utang_lain','utang_pajak', nama, jumlah)`. With what is already loaded (cash float, stock, `piutang_awal`), the fixed assets with their opening accumulated depreciation, and the loans' opening balances, it makes the opening neraca; **Modal awal** is the balancing figure. Entered on a new screen "Saldo awal neraca" before 3 Jan 2027; until it is entered every neraca shows "Saldo awal neraca belum diisi."
+
+**6. Fiscal version (rekonsiliasi fiskal).** Commercial laba before tax, then:
+- Koreksi positif (added back): expense categories marked not deductible (`kategori_biaya.fiskal = 'tidak'`, with `pasal` text: e.g. biaya pribadi, sumbangan, jamuan tanpa daftar nominatif, natura); `setor_pajak` of kind `sanksi`; commercial depreciation.
+- Koreksi negatif: fiscal depreciation; income already taxed at a final rate (`kas_masuk_lain` `sumber 'bunga_bank'`).
+- Manual rows (`koreksi_fiskal`, new, append-only, pemilik or konsultan): `tahun, uraian, jumlah (signed), pasal`; reversed by a negating row. For anything the rules above do not catch.
+- Penghasilan neto fiskal. CV: PPh badan = 22% with Pasal 31E (50% of the rate on the part of taxable income in proportion Rp 4.8 billion / gross turnover, when gross turnover ≤ Rp 50 billion), whole rupiah, as an estimate: the consultant's SPT is the filing. Toko kedua: when not on PP 55, the neto fiskal only (the owner's SPT applies PTKP and Pasal 17 rates).
+
+**7. Rekap PP 55 (Toko kedua).** Per month of the year: peredaran bruto = Σ `total` of notas sold in the month (no PPN on a non-PKP store), less `balik` rows of the month as a separate column; cumulative turnover; the Rp 500,000,000 yearly turnover that is not taxed (individual); PPh final 0.5% of the month's turnover above it, whole rupiah; paid (`setor_pajak` `pph_final_umkm` with that `masa`); difference. Which regime a store is on is a dated store setting (`pengaturan_pajak.rezim_pph`: 'pp55' | 'umum'), so a change in the year is handled from its date.
+
+**8. What the app does not do.** No general ledger and no journal entries: every line has one fixed source above. No consolidation of the two stores. No filing: SPT and the PPh calculations are estimates for the owner and the consultant.
+
+**9. Tests (balance identity).** For each store, a seeded year with every money kind, a Koreksi and a Batalkan across a month end, a below-zero sale settled later, a purchase reversed, freight added later, an input-PPN decision each way, an opname with differences, a drawer shortage, an automatically closed session, assets bought, depreciated and sold, a loan received and repaid, capital and prive, tax paid: every neraca at every month end has Selisih 0, the arus kas end equals the neraca's Kas + Bank, the laba rugi of the year equals the change in equity less setoran modal plus prive, and the fiscal figures follow from the commercial ones by the listed corrections only. The two stores' figures never contain each other's rows.
+
 ## 9. Time
 
 - **The nota date is the store's WIB calendar date, set by the database.**
@@ -4208,6 +4305,14 @@ The replay is the arithmetic proof from about Sun 20 Dec and part of go-live che
 | 314 | [rev 3.41] (owner, 11 Dec 2026: "penelusuran transaksi, filter and sort by type of payment") **Kas harian: a drawer row names its nota, and a card "Transaksi hari ini" lists the day's notas by payment type; display only.** (a) `SesiKasAktif.mutasiUangs` gains `nota { nomor }`, added beside the released fields: the database keeps no note on a sale, refund or tempo-payment row, so such a row said nothing about its nota. The number only, never the nota's id: every member of the store reads the drawer, also a kasir who may open only their own notas (decision 304); a number opens nothing by itself (`NotaByNomor` applies the own-nota rule), while an id is what the actions take, and a field once released cannot be taken back. In "Mutasi laci" the column is headed "Nota / catatan"; the number can be searched ("Cari jenis, nomor nota, catatan, petugas, jumlah, waktu") and sorted, and it is a link to the nota's detail (`/riwayat?nota=<nomor>`) for a member who may open any nota of the store (pemilik, kasir_senior, or a store whose `laporan_pemilik_saja` is false: decision 304); for anyone else it is plain text, so no link answers "Nota tidak ditemukan". (b) The card "Transaksi hari ini" reads `RiwayatHariIni` (unchanged, with its row rule: where reports are the owner's, a kasir sees "Hanya nota yang Anda buat sendiri hari ini yang tampil."), up to 1.000 notas ("Menampilkan N nota terbaru hari ini." when five full pages were read; counts are written with the thousands dot); a nota is listed once, also when a sale saved between two page reads puts it on two pages. Chips "Semua", "Tunai", "Transfer", "Tempo" (and "Pindahan" when the day has one) with counts; a nota paid two ways is under both. Search "Cari nomor nota, pelanggan, kasir, cara bayar, total"; sortable columns Waktu (the hour only, newest first), Nota (a link), Pelanggan, Kasir, Cara bayar, Total; "Memuat…" until the first answer. A read that fails never shows half a list: "Daftar nota tidak dapat dimuat: <pesan>" when nothing was shown yet, "Daftar nota belum diperbarui: <pesan>" when the rows shown before are kept. A replaced or cancelled nota is greyed with "Diganti" / "Dibatalkan" and left out of the footer "Jumlah N nota aktif yang tampil" ("N nota diganti atau dibatalkan tidak dijumlahkan."). Total is always the nota's total, not the part paid one way: the view gives no amount per method (the nota's detail does). Empty: "Belum ada nota hari ini". (c) For a member of class laporan only, the block "Penjualan hari ini per cara bayar" shows "Tunai", "Transfer", "Penjualan tempo (kredit)" and "Pelunasan tempo (terpisah)" (the report's own words) exactly as `PenjualanHarian` gives them for today (decision 262); nothing is worked out from the list, and the read is not made for anyone else. Its help text says why Tunai there can differ from the drawer's "Penjualan tunai" (in the drawer a cash refund is a kas keluar). When this read fails the list stays whole and the card says "Angka per cara bayar tidak dapat dimuat: <pesan>" (no figures yet) or "Angka per cara bayar belum diperbarui: <pesan>" (the earlier figures stay); when both reads fail both lines show, so figures left on the screen are never taken for fresh ones. The help texts ("Cara memakai", "Cara membaca") are worded in the code. On a narrow screen (a tablet held upright, a phone) no figure is ever shown cut off: in both tables of Kas harian the amount column stays pinned to the right edge while the table scrolls sideways, a nota number never breaks over two lines, and the four figures stand two by two (one below the other where even two do not fit, a box under about 330 px). No action, payload, right or table changed. Not in this revision: the amount per method on a split nota and the transfer reference in the list. |
 | 315 | [rev 3.42] (owner report, 12 Dec 2026: the tablet still ran the build of 10 Dec after closing the app's tabs and opening it again) **A device stuck on a build from before decision 313 is freed by the new worker itself.** Decision 313 left such a page to "stay until every tab of the app on that device has been closed once"; on the owner's tablet that did not free it, and the page has no banner to ask with. Reproduced in a browser: a page of the last silently-updating build, a newer build published, three reloads: the old page every time, the new worker waiting. Rule: while a new worker installs, it reads the app it would replace from the precache; if that app's main bundle carries neither the page mark `pos-pembaruan-tanya` (set in `main.tsx` since 12 Dec 2026) nor the banner's text "Versi baru tersedia" (the builds of 10 to 12 Dec, which have no mark), so it can never ask, the worker takes over at once, and that page then reloads by itself, which is how those builds were made to update. An app that carries the text keeps decision 313 unchanged (the worker waits), and so does every case where the old app cannot be read (nothing cached, storage error, a first visit). The file is `web/public/sw-pulih.js`, loaded into the generated worker (`workbox.importScripts`) and served `no-cache`; `web/test/sw-pulih.test.ts` pins the rule and the two marks, and the smoke test checks that the built main bundle carries the page mark. The banner's wording is free to change; no entry may ever be removed from the list of marks (review, 12 Dec: with the banner's text as the only mark, a later change of that text would have let the next version take over pages in use). No new UI text. |
 | 316 | [rev 3.43] (owner, 12 Dec 2026: "ubah nama simpan kasir jadi proses") **Kasir: the save button is "Proses".** Its labels are "Proses (F9)", "Proses koreksi (F9)" in a Koreksi and "Proses nota kertas (F9)" in the paper mode, and "Memproses…" while it sends. Every message that tells the cashier to press it says "Proses" too ("…lalu tekan Proses lagi.", "Tekan Proses untuk…", "Kasir masih berisi pekerjaan yang belum selesai. Proses, tahan, atau kosongkan dulu.", "…Proses atau batalkan koreksi dulu.", "Keranjang masih berisi. Proses, tahan atau kosongkan dulu."). Only the wording changes: the key (F9), what the button does and when it is off stay as they are. Save buttons on other screens (Pembelian, Kas harian, PIN, Coretax) keep "Simpan". |
+| 317 | [rev 3.44] (owner, 12 Dec 2026) **Financial statements per store (8.6): laba rugi, neraca, arus kas, yearly and year-to-date; commercial and fiscal.** Built from the recorded ledgers with one fixed source per line; no general ledger, no journal entries, no combined statement of the two stores. Every neraca shows "Selisih (harus 0)", proven 0 by tests for every recorded kind of movement. Reason: the owner asked for both versions; deriving every line from the ledgers keeps the fiscal version and the commercial version on the same recorded sales, with each correction shown. |
+| 318 | [rev 3.44] **Kas in the statements is the business's cash wherever it is** (opening float + drawer movements + recorded drawer differences); a later session's float is not new money. Cash taken from the business must be recorded as Prive or Setor bank, or it stays in Kas. Reason: the drawer is counted and re-floated daily; only recorded movements change what the business owns. |
+| 319 | [rev 3.44] **New money kinds** `setoran_modal`, `terima_pinjaman`, `bayar_pinjaman`, `beli_aset`, `jual_aset`, `setor_pajak` (with tax kind and masa); `kas_masuk_lain` gains `sumber` and may be on the bank account for the owner; `kas_keluar_lain` gains `utang_lama`. Added beside the twelve released kinds (nothing renamed). Reason: without them capital, loans, assets and tax payments would fall into "lain-lain" and the neraca could not balance. |
+| 320 | [rev 3.44] **Fixed assets** (`aset_tetap`) with commercial straight-line depreciation and fiscal depreciation by Pasal 11 group (straight line or declining balance), computed monthly from the month of acquisition, not stored; **loans** (`pinjaman`); **opening position** (`saldo_awal_neraca`, entered before 3 Jan 2027; Modal awal is the balancing figure). |
+| 321 | [rev 3.44] **Fiscal version** = commercial result + koreksi positif (non-deductible expense categories, tax penalties, commercial depreciation) + koreksi negatif (fiscal depreciation, income already finally taxed) + manual rows (`koreksi_fiskal`, append-only, pemilik or konsultan). CV: PPh badan estimate at 22% with Pasal 31E. The consultant's SPT is the filing; the app's figure is an estimate. |
+| 322 | [rev 3.44] **Rekap PP 55** for Toko kedua: monthly gross turnover, cumulative, Rp 500 million untaxed (individual), 0.5% above it, paid and difference. The regime is a dated store setting (`pengaturan_pajak.rezim_pph`), because the owner's 2026 personal turnover passed Rp 4.8 billion (consultant question 2), which may put Toko kedua on the general regime from 2027 (then its fiscal version applies). Open with the consultant (12.3). |
+| 323 | [rev 3.44] **Commission is an expense when the nota is sold** (accrual) and a liability until `komisi_dibayar`; ended notas reverse it. Refunds of sales before the store's first selling day (`retur_toqoo`) are "Pengembalian penjualan lama", outside the year's sales. |
+| 324 | [rev 3.44] **Order of work:** L1 (before 3 Jan 2027) the money kinds, fixed assets, loans and the opening position, so the year is recorded right from its first day; L2 the expense categories with the fiscal mark (the Biaya screen pulled forward from Phase 3); L3 the commercial statements with the balance tests; L4 the fiscal version and the PP 55 recap; L5 the screens and downloads. The first yearly statements are needed after 31 Dec 2027; only L1 is due before the first selling day. |
 
 ### 12.3 Open unknowns (not settled by the spike or a local check)
 

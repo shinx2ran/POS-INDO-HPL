@@ -166,3 +166,11 @@ Anggapan sementara: satu arsip per toko, disimpan di toko itu; data aplikasi tet
 **29. Faktur masukan yang tidak pernah diterima: bagaimana PPN-nya dicatat, dan mulai kapan?**
 Setelah CV menjadi PKP, harga modal pembelian dari supplier PKP di aplikasi adalah harga sebelum PPN, dan PPN-nya menunggu faktur masukan. Selama faktur belum diterima, pembelian itu berstatus "menunggu faktur" di aplikasi; setelah 60 hari statusnya menjadi "perlu keputusan" dan pembelian itu masuk daftar pembelian yang menunggu keputusan konsultan. Apakah 60 hari cocok sebagai batas itu?
 Anggapan sementara: konsultan memutuskan per pembelian; aplikasi memasukkan pembelian itu ke daftar "perlu keputusan" setelah 60 hari. Kalau PPN-nya diputuskan tidak dapat dikreditkan, PPN itu menjadi biaya pada tanggal keputusan dicatat.
+
+**30. Toko kedua (NPWP pribadi) pada 2027: masih boleh PPh final 0,5% (PP 55), atau sudah wajib tarif umum dengan pembukuan?**
+Omzet pribadi pemilik pada 2026 sudah lebih dari Rp 4,8 miliar (pertanyaan 2). Pemilik ingin toko kedua memakai PP 55.
+Anggapan sementara: aplikasi membuat keduanya untuk toko kedua: rekap PP 55 (omzet per bulan, Rp 500 juta pertama tidak dikenai, 0,5% di atasnya) dan laporan keuangan fiskal lengkap. Pilihan rezim disimpan sebagai pengaturan toko yang bisa diubah dengan tanggal berlakunya.
+
+**31. Laporan keuangan CV dan toko kedua: standar dan koreksi fiskal.**
+Aplikasi menyusun laba rugi, neraca dan arus kas per toko per tahun dari data transaksi, versi komersial dan versi fiskal (rekonsiliasi fiskal). Mohon konfirmasi: (a) CV memakai SAK EMKM atau SAK EP; (b) komisi dicatat sebagai biaya saat nota terjual atau saat dibayar; (c) kategori biaya mana yang tidak dapat dikurangkan (biaya pribadi, sumbangan, jamuan tanpa daftar nominatif, natura); (d) penyusutan fiskal memakai garis lurus atau saldo menurun per kelompok harta.
+Anggapan sementara: SAK EP; komisi biaya saat nota terjual; kategori ditandai pemilik bersama konsultan; garis lurus.
