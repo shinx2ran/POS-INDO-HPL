@@ -239,6 +239,8 @@ END $$;
 -- 'kas_keluar_lain' only, never with utang_supplier_lama, catatan of 5 characters at least as for
 -- utang_supplier_lama (MUATAN_TIDAK_VALID {kolom}). [Builder decision] The six owner kinds of 8.6 (3) are
 -- JENIS_KAS_TIDAK_BOLEH here (catat_uang_pemilik and the asset actions record them).
+-- [rev 3.45] 8.6 (1): 'rekening' before the store's mulai_jual is BELUM_MULAI_JUAL {mulai_jual}, as
+-- catat_kas_masuk; 'laci' is unchanged (practice use of the drawer before that day is outside the books).
 CREATE OR REPLACE FUNCTION _aksi_catat_kas_keluar(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -276,6 +278,9 @@ BEGIN
   IF v_utang_lama AND char_length(v_catatan) < 5 THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'catatan')); END IF;
   PERFORM _kunci_toko(v_toko);
   SELECT * INTO v_t FROM toko WHERE id = v_toko;
+  IF v_tempat = 'rekening' AND (ctx ->> 'tanggal')::date < v_t.mulai_jual THEN       -- [rev 3.45]
+    PERFORM _tolak('BELUM_MULAI_JUAL', jsonb_build_object('mulai_jual', v_t.mulai_jual));
+  END IF;
   IF v_tempat = 'laci' THEN
     v_s := _sesi_hari_ini(ctx, v_toko);
     IF v_jumlah > v_t.batas_kas_keluar_bebas AND v_setuju IS NULL THEN
@@ -416,6 +421,11 @@ BEGIN
     SELECT * INTO v_a FROM piutang_awal WHERE id = v_awal AND toko_id = v_toko;
     IF NOT FOUND THEN PERFORM _tolak('TAGIHAN_TIDAK_DITEMUKAN', jsonb_build_object('piutang_awal_id', v_awal)); END IF;
     v_sisa := v_a.jumlah - coalesce((SELECT sum(jumlah) FROM pembayaran WHERE piutang_awal_id = v_awal AND jenis = 'pelunasan'), 0);
+    -- [rev 3.45] (8.6 point 1, decision 325) an opening receivable is the position on the day before mulai_jual, and
+    -- ledger rows count from mulai_jual: a payment before that day would lower it with money outside the books.
+    IF (ctx ->> 'tanggal')::date < v_t.mulai_jual THEN
+      PERFORM _tolak('BELUM_MULAI_JUAL', jsonb_build_object('mulai_jual', v_t.mulai_jual));
+    END IF;
   END IF;
   IF v_sisa <= 0 THEN PERFORM _tolak('TAGIHAN_SUDAH_LUNAS'); END IF;
   IF v_jumlah > v_sisa THEN PERFORM _tolak('BAYAR_LEBIH_DARI_SISA', jsonb_build_object('sisa', v_sisa, 'jumlah', v_jumlah)); END IF;

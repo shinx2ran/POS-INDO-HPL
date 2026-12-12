@@ -5,8 +5,9 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DbUji } from "./hitung-bantu.ts";
-import { CV, KASIR, KONSULTAN, PEMILIK, SENIOR, TGL1, TOKO2, W1, aksi, aksiOk, hitungBaris, isiUji, kunciBaru } from "./isi-uji.ts";
+import { CV, KASIR, KONSULTAN, PEMILIK, PLG1, SENIOR, TGL1, TOKO2, W1, aksi, aksiOk, hitungBaris, isiUji, kunciBaru } from "./isi-uji.ts";
 import { bacaView } from "./saldo-bantu.ts";
+import { isiPiutangAwal } from "./jual-bantu.ts";
 
 let db: DbUji;
 let k: pg.Client;
@@ -113,6 +114,28 @@ describe("[rev 3.45] simpan_toko: mulai_jual fixed once the store has an asset, 
     await laluBatal(async () => {
       await aksiOk(k, PEMILIK, CV, "catat_uang_pemilik", { versi: 1, jenis: "setoran_modal", tempat: "rekening", jumlah: 1, catatan: "Uji" }, o1);
       expect(await pindah(CV, "2026-11-01")).toMatchObject(TERKUNCI);
+    });
+  });
+
+  // [rev 3.45] 8.6 (1): ledger rows count from mulai_jual, so it never moves later past any recorded money row
+  // (any jenis, any tempat), as for a nota; up to the row's own day, or earlier, it still moves.
+  it("[rev 3.45] any money row fixes a later move past it (MUATAN_TIDAK_VALID sebab 'uang_sudah_ada')", async () => {
+    const UANG = { kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "mulai_jual", sebab: "uang_sudah_ada" } };
+    // the reviewer's case: bank interest on the CV's account on 5 Jan, then the first selling day moved to 10 Jan
+    await laluBatal(async () => {
+      await aksiOk(k, PEMILIK, CV, "catat_kas_masuk", { versi: 1, tempat: "rekening", sumber: "bunga_bank", jumlah: 777, catatan: "Bunga uji" }, o1);
+      expect(await pindah(CV, "2027-01-10")).toMatchObject(UANG);
+      expect(await mulai(CV)).toBe("2026-12-01");
+      expect((await pindah(CV, "2027-01-05")).ok).toBe(true);
+    });
+    // practice use of TOKO2's drawer before its first selling day: taken, and it then fixes a later move
+    await laluBatal(async () => {
+      await aksiOk(k, PEMILIK, TOKO2, "buka_sesi_kas", { versi: 1, modal_awal: 0 }, o1);
+      await aksiOk(k, PEMILIK, TOKO2, "catat_kas_keluar", { versi: 1, jenis: "biaya", jumlah: 1000, catatan: "Latihan" }, o1);
+      expect(await pindah(TOKO2, "2027-02-10")).toMatchObject(UANG);
+      expect(await mulai(TOKO2)).toBe("2027-02-01");
+      expect((await pindah(TOKO2, "2027-01-05")).ok).toBe(true);
+      expect((await pindah(TOKO2, "2026-12-20")).ok).toBe(true);
     });
   });
 });
@@ -423,6 +446,28 @@ describe("catat_kas_masuk and catat_kas_keluar: the new fields, and the old payl
   it("[rev 3.45] catat_kas_masuk on rekening before the store's mulai_jual: BELUM_MULAI_JUAL, as catat_uang_pemilik", async () => {
     const n = await hitungBaris(k, "mutasi_uang");
     expect(await aksi(k, PEMILIK, TOKO2, "catat_kas_masuk", { versi: 1, tempat: "rekening", sumber: "bunga_bank", jumlah: 1, catatan: "Uji" }, o1))
+      .toMatchObject({ kode: "BELUM_MULAI_JUAL", rincian: { mulai_jual: "2027-02-01" } });
+    expect(await hitungBaris(k, "mutasi_uang")).toBe(n);
+  });
+
+  it("[rev 3.45] an opening receivable is not paid before the store's mulai_jual (transfer or cash): BELUM_MULAI_JUAL", async () => {
+    await laluBatal(async () => {
+      const awal = await isiPiutangAwal(k, TOKO2, PLG1, 50000, "2027-03-01", "AWAL-UJI-L1");   // TOKO2 starts on 2027-02-01
+      const n = await hitungBaris(k, "mutasi_uang");
+      for (const metode of ["transfer", "tunai"]) {
+        expect(await aksi(k, PEMILIK, TOKO2, "terima_pembayaran_tempo", { versi: 1, piutang_awal_id: awal, metode, jumlah: 1 }, o1))
+          .toMatchObject({ kode: "BELUM_MULAI_JUAL", rincian: { mulai_jual: "2027-02-01" } });
+      }
+      expect(await hitungBaris(k, "mutasi_uang")).toBe(n);
+    });
+  });
+
+  it("[rev 3.45] catat_kas_keluar and bayar_supplier on rekening before the store's mulai_jual: BELUM_MULAI_JUAL", async () => {
+    const n = await hitungBaris(k, "mutasi_uang");
+    expect(await aksi(k, PEMILIK, TOKO2, "catat_kas_keluar", { versi: 1, jenis: "biaya", tempat: "rekening", jumlah: 1000, catatan: "Uji" }, o1))
+      .toMatchObject({ kode: "BELUM_MULAI_JUAL", rincian: { mulai_jual: "2027-02-01" } });
+    expect(await aksi(k, PEMILIK, TOKO2, "bayar_supplier", { versi: 1, supplier_id: kunciBaru(), tempat: "rekening", jumlah: 1000,
+      alokasi: [{ pembelian_id: kunciBaru(), jumlah: 1000 }] }, o1))
       .toMatchObject({ kode: "BELUM_MULAI_JUAL", rincian: { mulai_jual: "2027-02-01" } });
     expect(await hitungBaris(k, "mutasi_uang")).toBe(n);
   });

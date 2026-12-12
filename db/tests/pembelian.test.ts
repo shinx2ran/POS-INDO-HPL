@@ -47,6 +47,13 @@ describe("TOKO2 before its opening stock", () => {
     expect(await jejak(k)).toEqual(a);
     await isiStok(k, TOKO2, BRG.cat, "10", 200000);
   });
+  it("[rev 3.45] a purchase before TOKO2's mulai_jual paid from the bank: BELUM_MULAI_JUAL; nothing written", async () => {
+    const a = await jejak(k);
+    expect(await beli(k, PEMILIK, TOKO2, muatanBeli(SUP.non, BRG.cat, SJ.cat_kaleng, "1", 1000, { total_tampil: 1000,
+      cara_bayar: "tunai", bayar: { tempat: "rekening", jumlah: 1000 } }), o1))
+      .toMatchObject({ kode: "BELUM_MULAI_JUAL", rincian: { mulai_jual: "2027-02-01" } });
+    expect(await jejak(k)).toEqual(a);
+  });
 });
 
 describe("fixture 4 (3.7) through simpan_pembelian and simpan_pembagian_ongkir", () => {

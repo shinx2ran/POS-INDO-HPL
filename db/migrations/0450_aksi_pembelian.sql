@@ -267,10 +267,11 @@ END $$;
 -- Checks of the attachments before any write: each kas_tunai entry as kaitkan_kas_pembelian steps 3-5 (the
 -- bill's remaining amount = p_total minus the entries before it), bayar as bayar_supplier step 4 (today's
 -- session for 'laci'), its amount <= what is left. Returns the session id for bayar 'laci' (else NULL).
+-- [rev 3.45] 8.6 (1): bayar 'rekening' before the store's mulai_jual is BELUM_MULAI_JUAL {mulai_jual}.
 CREATE OR REPLACE FUNCTION _cek_lampiran(ctx jsonb, p_toko uuid, p_total bigint, p_lampiran jsonb) RETURNS uuid
 LANGUAGE plpgsql AS $$
 DECLARE v_sisa bigint := p_total; v_e jsonb; v_i int := 0; v_mu mutasi_uang; v_dipakai bigint; v_sesi uuid; v_b jsonb := p_lampiran -> 'bayar';
-  v_lalu jsonb := '[]';
+  v_lalu jsonb := '[]'; v_mulai date;
 BEGIN
   FOR v_e IN SELECT e FROM jsonb_array_elements(p_lampiran -> 'kas_tunai') e LOOP
     v_i := v_i + 1;
@@ -291,6 +292,10 @@ BEGIN
   END LOOP;
   IF v_b IS NOT NULL AND jsonb_typeof(v_b) = 'object' THEN
     IF v_b ->> 'tempat' = 'laci' THEN v_sesi := (_sesi_hari_ini(ctx, p_toko)).id; END IF;
+    IF v_b ->> 'tempat' = 'rekening' THEN                                              -- [rev 3.45]
+      SELECT t.mulai_jual INTO v_mulai FROM toko t WHERE t.id = p_toko;
+      IF (ctx ->> 'tanggal')::date < v_mulai THEN PERFORM _tolak('BELUM_MULAI_JUAL', jsonb_build_object('mulai_jual', v_mulai)); END IF;
+    END IF;
     IF (v_b ->> 'jumlah')::bigint > v_sisa THEN
       PERFORM _tolak('BAYAR_LEBIH_DARI_SISA', jsonb_build_object('kolom', 'bayar', 'sisa', v_sisa));
     END IF;
@@ -1546,12 +1551,13 @@ END $$;
 -- pembagian_ongkir_id, jumlah}], kredit: [{dari: {...}, ke: {...}, jumlah}], persetujuan_id}.
 -- [Builder decision] A kredit 'ke' bill must not be reversed (PEMBELIAN_SUDAH_DIBALIK /
 -- PEMBAGIAN_ONGKIR_SUDAH_DIBALIK), as an alokasi bill; 'dari' may be reversed (that is where credit sits).
+-- [rev 3.45] 8.6 (1): money paid from 'rekening' before the store's mulai_jual is BELUM_MULAI_JUAL {mulai_jual}.
 CREATE OR REPLACE FUNCTION _aksi_bayar_supplier(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_peran text; v_sup uuid; v_tempat text; v_jumlah bigint; v_ref text; v_catatan text;
   v_setuju uuid; v_alok jsonb := '[]'; v_kredit jsonb := '[]'; v_e jsonb; v_t jsonb; v_t2 jsonb; v_sisa jsonb := '{}';
   v_kunci text; v_kunci2 text; v_sesi uuid; v_ps jsonb := '{}'; v_tot bigint := 0; v_i int := 0; v_n int; v_l text; v_out jsonb := '[]';
-  v_d jsonb; v_k jsonb; v_j bigint; v_nama text[] := '{}';
+  v_d jsonb; v_k jsonb; v_j bigint; v_nama text[] := '{}'; v_mulai date;
 BEGIN
   v_peran := _cek_pemanggil(ctx);                                                      -- 1
   PERFORM _cek_senior_pembelian(ctx, v_peran);
@@ -1595,6 +1601,10 @@ BEGIN
   IF v_jumlah = 0 AND jsonb_array_length(v_kredit) = 0 THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'jumlah')); END IF;
   PERFORM _kunci_toko(v_toko);                                                         -- 2
   PERFORM _cek_masa_terbuka(v_toko, (ctx ->> 'tanggal')::date);
+  IF v_jumlah > 0 AND v_tempat = 'rekening' THEN                                       -- [rev 3.45]
+    SELECT t.mulai_jual INTO v_mulai FROM toko t WHERE t.id = v_toko;
+    IF (ctx ->> 'tanggal')::date < v_mulai THEN PERFORM _tolak('BELUM_MULAI_JUAL', jsonb_build_object('mulai_jual', v_mulai)); END IF;
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM supplier WHERE id = v_sup) THEN                         -- 3
     PERFORM _tolak('SUPPLIER_TIDAK_DITEMUKAN', jsonb_build_object('supplier_id', v_sup));
   END IF;

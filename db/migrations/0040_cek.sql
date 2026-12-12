@@ -76,6 +76,11 @@ BEGIN
        AND EXISTS (SELECT 1 FROM nota n WHERE n.toko_id = NEW.id AND n.tanggal < NEW.mulai_jual) THEN
       RAISE EXCEPTION 'ATURAN:toko:mulai_jual_terkunci' USING ERRCODE = 'PT422';
     END IF;
+    -- [rev 3.45] 8.6 (1): ... nor if any money row (any jenis, any tempat) is dated before NEW.mulai_jual
+    IF NEW.mulai_jual IS DISTINCT FROM OLD.mulai_jual
+       AND EXISTS (SELECT 1 FROM mutasi_uang u WHERE u.toko_id = NEW.id AND u.tanggal < NEW.mulai_jual) THEN
+      RAISE EXCEPTION 'ATURAN:toko:mulai_jual_terkunci' USING ERRCODE = 'PT422';
+    END IF;
     -- [rev 3.45] ... nor once the store has an asset, a loan, an opening position or an owner money row of 8.6
     -- (the day splits opening assets and loans from bought or received ones)
     IF NEW.mulai_jual IS DISTINCT FROM OLD.mulai_jual

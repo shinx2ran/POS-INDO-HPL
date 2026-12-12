@@ -168,6 +168,9 @@ END $$;
 -- saldo_awal_neraca row or a mutasi_uang row of the six owner kinds of 8.6 (3) (MUATAN_TIDAK_VALID {kolom:
 -- 'mulai_jual', sebab: 'keuangan_sudah_ada'}): the day splits opening assets and loans from bought or received
 -- ones, so a move would turn one into the other.
+-- [rev 3.45] 8.6 (1): ledger rows count from mulai_jual, so it never moves later past a recorded mutasi_uang row
+-- of the store (any jenis, any tempat), as for a nota: MUATAN_TIDAK_VALID {kolom: 'mulai_jual', sebab:
+-- 'uang_sudah_ada'}.
 CREATE OR REPLACE FUNCTION _aksi_simpan_toko(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
@@ -215,6 +218,10 @@ BEGIN
             OR EXISTS (SELECT 1 FROM mutasi_uang u WHERE u.toko_id = v_toko AND u.jenis IN ('setoran_modal', 'terima_pinjaman',
                          'bayar_pinjaman', 'beli_aset', 'jual_aset', 'setor_pajak'))) THEN
       PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'mulai_jual', 'sebab', 'keuangan_sudah_ada'));
+    END IF;
+    IF v_baru.mulai_jual <> v_lama.mulai_jual                                           -- [rev 3.45]
+       AND EXISTS (SELECT 1 FROM mutasi_uang u WHERE u.toko_id = v_toko AND u.tanggal < v_baru.mulai_jual) THEN
+      PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'mulai_jual', 'sebab', 'uang_sudah_ada'));
     END IF;
   END IF;
   IF m ? 'modal_awal_default' THEN v_baru.modal_awal_default := _m_uang(m, 'modal_awal_default', true, 'modal_awal_default', 0, 100000000); END IF;

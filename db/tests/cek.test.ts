@@ -709,6 +709,21 @@ describe("valid changes are accepted (UPDATE rules)", () => {
     // a money row of the kinds of 4.10 does not fix it
     expect(await pindahSesudah("mutasi_uang", { ...BARIS.MU13.baris, id: id(632), toko_id: T2 })).toBe("OK");
   });
+  it("[rev 3.45] mulai_jual never moves later past a money row of any kind or place (8.6 (1)); up to its day or earlier it moves", async () => {
+    const terkunci = "PT422:ATURAN:toko:mulai_jual_terkunci";
+    const pindahSesudah = (b: Baris, mulai_jual: string) => dalamCoba(db.klien, async () => {
+      await sisip(db.klien, "mutasi_uang", b);
+      return galat(() => perbarui(db.klien, "toko", BARIS.T2.baris, { mulai_jual }));
+    });
+    // store 2 (N3 dated 5 Jan): a drawer row of 10 Dec and a bank row of 10 Dec, each of a 4.10 kind
+    const hari = { toko_id: T2, tanggal: "2026-12-10", waktu: "2026-12-10T03:00:00.000Z" };
+    for (const b of [{ ...BARIS.MU13.baris, ...hari, id: id(633), tempat: "laci", sesi_kas_id: SK3 },
+      { ...BARIS.MU13.baris, ...hari, id: id(634) }]) {
+      expect(await pindahSesudah(b, "2026-12-11")).toBe(terkunci);
+      expect(await pindahSesudah(b, "2026-12-10")).toBe("OK");
+      expect(await pindahSesudah(b, "2026-11-01")).toBe("OK");
+    }
+  });
 });
 
 // 2.1 rule 7 (rev 3.4, decisions 141 and 151) on the three tables whose row is an entered quantity. The
