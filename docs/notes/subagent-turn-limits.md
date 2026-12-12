@@ -146,7 +146,7 @@ that runs vitest.
 | L1 screens | 40 | 43 | 37 | response 26 | response 27 | 4 | no |
 
 - **Stop rate: 0 of 4 (0%)**, against 25 of 89 (28%) for Opus reviewers under the old cap of 30. All four ended with a
-  full report and every problem they claimed came with a failing test (9 reproduced problems in all, plus several
+  full report and every problem they claimed came with a failing test (13 reproduced problems in all: 6, 0, 4 and 3, plus several
   "tried and held" lists).
 - **Most of the gain comes from the higher cap, not from new habits.** Two runs (37 and 40 responses) would have been cut
   under the old cap of 30, and a third used exactly 30. Under the old cap, 2 or 3 of 4 would have stopped.
