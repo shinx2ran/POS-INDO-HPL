@@ -151,7 +151,7 @@ async function tambahHpl(u: U) {
   await u.keyboard("{Enter}");
   await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
 }
-const simpan = (u: U) => u.click(screen.getByRole("button", { name: "Simpan (F9)" }));
+const simpan = (u: U) => u.click(screen.getByRole("button", { name: "Proses (F9)" }));
 
 describe("the Kasir screen", () => {
   it("offers 'Tunai + Transfer' only where the store allows it", async () => {

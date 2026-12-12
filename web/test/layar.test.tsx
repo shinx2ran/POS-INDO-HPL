@@ -74,7 +74,7 @@ describe("Kasir", () => {
     expect(screen.getByTestId("total").textContent).toContain("185.000");
     await u.type(screen.getByLabelText("Uang diterima"), "200000");
     expect(screen.getByTestId("kembalian").textContent).toContain("15.000");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     const kertas = await screen.findByTestId("kertas-nota");
     expect(kertas.textContent).toContain("INV-261207-001");
     expect(kertas.textContent).toContain("Harga sudah termasuk PPN");
@@ -90,7 +90,7 @@ describe("Kasir", () => {
     await u.clear(qty);
     await u.type(qty, "1,5{Enter}");
     expect(await screen.findByText(/bulat/i)).toBeTruthy();
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
     await u.click(screen.getByRole("button", { name: "Hapus baris 1" }));
     const cari = screen.getByRole("textbox", { name: "Cari barang" });
@@ -108,7 +108,7 @@ describe("Kasir", () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     act(() => { fireEvent(window, new Event("offline")); });
     expect((await screen.findAllByText(/Tidak ada koneksi/)).length).toBeGreaterThan(0);
-    expect((screen.getByRole("button", { name: /Simpan/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /Proses/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("after a lost answer offers Periksa nota ini and finds the saved nota by its key", async () => {
@@ -122,7 +122,7 @@ describe("Kasir", () => {
     };
     pasang(a);
     await tambahHpl(u);
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await u.click(await screen.findByRole("button", { name: "Periksa nota ini" }));
     expect((await screen.findByTestId("kertas-nota")).textContent).toContain("INV-261207-001");
   });
@@ -146,7 +146,7 @@ describe("Kasir", () => {
     await u.type(within(d).getByLabelText("PIN penyetuju"), "111111");
     await u.click(within(d).getByRole("button", { name: "Setujui" }));
     expect(await screen.findByText("Diskon disetujui")).toBeTruthy();
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     expect((await screen.findByTestId("kertas-nota")).textContent).toContain("150.000");
   });
 });
@@ -157,7 +157,7 @@ describe("Riwayat and Kas harian", () => {
     const a = await masukDanBuka("pemilik@contoh.test");
     pasang(a);
     await tambahHpl(u);
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await screen.findByTestId("kertas-nota");
     await u.click(screen.getByRole("button", { name: "Kembali" }));
     await u.click(screen.getByRole("link", { name: "Riwayat" }));

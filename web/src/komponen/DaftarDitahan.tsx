@@ -108,7 +108,7 @@ export function useUbahDitahan(o: {
   return { ubah, tolak };
 }
 
-export const PESAN_KERANJANG_ISI = "Keranjang masih berisi. Simpan, tahan atau kosongkan dulu.";
+export const PESAN_KERANJANG_ISI = "Keranjang masih berisi. Proses, tahan atau kosongkan dulu.";
 
 /**
  * The list of held carts as a dialog over Kasir: "Lanjutkan" only (discarding stays on the Ditahan screen). `terima` hands the cart to

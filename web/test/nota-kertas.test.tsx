@@ -210,7 +210,7 @@ async function isiKertas(u: U, nomor: string, tanggal: string) {
   await u.type(nomorKertas(), nomor);
   fireEvent.change(tanggalKertas(), { target: { value: tanggal } });
 }
-const simpanKertas = (u: U) => u.click(screen.getByRole("button", { name: /Simpan nota kertas/ }));
+const simpanKertas = (u: U) => u.click(screen.getByRole("button", { name: /Proses nota kertas/ }));
 /** The approval dialog: the reason, the request, an approver's PIN at the till. */
 async function setujui(u: U, uid = "uid-senior-1", pin = "111111", tahan = false, jenis = /Nota kertas/) {
   const d = await screen.findByRole("dialog", { name: "Persetujuan" });
@@ -289,7 +289,7 @@ describe("the paper mode of the till", () => {
 
     // the next ordinary sale can never be saved as a paper nota: it is a simpan_nota, printed as always
     await lem(u);
-    await u.click(screen.getByRole("button", { name: "Simpan (F9)" }));
+    await u.click(screen.getByRole("button", { name: "Proses (F9)" }));
     await screen.findByTestId("kertas-nota");
     expect(log(a, "simpan_nota")).toHaveLength(1);
     const jual = log(a, "simpan_nota").at(-1)!;
@@ -649,7 +649,7 @@ describe("the paper mode of the till", () => {
     expect(dis(nomorKertas())).toBe(true);
     putus = false;
     await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
-    await screen.findByText("Nota belum tersimpan. Tekan Simpan lagi (kunci yang sama).");
+    await screen.findByText("Nota belum tersimpan. Tekan Proses lagi (kunci yang sama).");
     expect(dis(nomorKertas())).toBe(true);     // the entry is still in doubt
     // [rev 3.13 review] the key may still land late: the mode cannot be turned off, nor the cart emptied, until it is settled
     expect(dis(tombolKertas())).toBe(true);
@@ -740,7 +740,7 @@ describe("the paper mode of the till", () => {
     await screen.findByText(/Persetujuan yang diberikan untuk total yang lebih rendah perlu diminta lagi/);
     await waitFor(() => expect(total()).toBe(46_000));
     expect(screen.queryByText("Diskon disetujui")).toBeNull();
-    expect(dis(screen.getByRole("button", { name: /Simpan nota kertas/ }))).toBe(true);        // the discount first
+    expect(dis(screen.getByRole("button", { name: /Proses nota kertas/ }))).toBe(true);        // the discount first
     await u.click(screen.getByRole("button", { name: "Diskon: perlu persetujuan" }));          // 6,000 of 52,000 is still above the limit
     await setujui(u, "uid-senior-1", "111111", false, /Diskon nota/);                           // discount approval #2 at 46,000
     await screen.findByText("Diskon disetujui");
@@ -803,7 +803,7 @@ describe("the paper mode of the till", () => {
     await screen.findByText(/Hasil simpan belum diketahui/);
     putus = false;
     await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
-    await screen.findByText("Nota belum tersimpan. Tekan Simpan lagi (kunci yang sama).");
+    await screen.findByText("Nota belum tersimpan. Tekan Proses lagi (kunci yang sama).");
     expect(dis(screen.getByRole("button", { name: "Batal nota kertas" }))).toBe(true);
     // the entry is in doubt: no line removed, no quantity changed, nothing added, no other customer, no number or date edit
     const dikunci = () => [screen.getByRole("button", { name: "Hapus baris 1" }), screen.getByLabelText("Qty baris 1"), screen.getByLabelText("Satuan baris 1"),
@@ -811,7 +811,7 @@ describe("the paper mode of the till", () => {
       screen.getByRole("button", { name: "Transfer" }), nomorKertas(), tanggalKertas()];
     expect(dikunci().map(dis)).toEqual(dikunci().map(() => true));
     expect(screen.getByText(/Isi nota dikunci/)).toBeTruthy();
-    expect(dis(screen.getByRole("button", { name: /Simpan nota kertas/ }))).toBe(false);   // Simpan lagi stays possible
+    expect(dis(screen.getByRole("button", { name: /Proses nota kertas/ }))).toBe(false);   // Simpan lagi stays possible
     await simpanKertas(u);                         // the drawer is not open: a definite refusal
     expect((await screen.findByRole("alert")).textContent).toContain(PESAN_KODE.SESI_KAS_BELUM_DIBUKA);
     // a definite answer reopens everything
@@ -844,7 +844,7 @@ describe("the paper mode of the till", () => {
     await setujui(u);
     await screen.findByText(/Hasil simpan belum diketahui/);
     await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
-    await screen.findByText("Nota belum tersimpan. Tekan Simpan lagi (kunci yang sama).");
+    await screen.findByText("Nota belum tersimpan. Tekan Proses lagi (kunci yang sama).");
     await tertunda!();                                         // the paper request lands now
     putus = false;
     expect(dis(screen.getByRole("button", { name: "Batal nota kertas" }))).toBe(true);
@@ -907,7 +907,7 @@ describe("the paper mode of the till", () => {
     expect(tanggalKertas().value).toBe("");
     await u.click(tombolKertas());                 // the toggle turns it off too
     expect(screen.queryByRole("region", { name: "Mode nota kertas" })).toBeNull();
-    await u.click(screen.getByRole("button", { name: "Simpan (F9)" }));
+    await u.click(screen.getByRole("button", { name: "Proses (F9)" }));
     await screen.findByTestId("kertas-nota");
     expect(log(a, "simpan_nota")).toHaveLength(1);
     expect(log(a, "simpan_nota_kertas")).toHaveLength(0);
@@ -1002,7 +1002,7 @@ describe("paper nota: the unsettled send is repeated as sent (review 3)", () => 
     expect(total()).toBe(47_000);
     putus = false;
     await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
-    await screen.findByText("Nota belum tersimpan. Tekan Simpan lagi (kunci yang sama).");
+    await screen.findByText("Nota belum tersimpan. Tekan Proses lagi (kunci yang sama).");
     // today's price drops: at 40,000 the same discount would be 12.5% and need an approval the locked screen cannot ask
     a.ubahHarga("LEM-0001", 40_000);
     vi.setSystemTime(new Date(Date.now() + 61_000));
@@ -1010,7 +1010,7 @@ describe("paper nota: the unsettled send is repeated as sent (review 3)", () => 
     await new Promise((r) => setTimeout(r, 300));
     expect(total()).toBe(47_000);
     expect(screen.queryByRole("button", { name: "Diskon: perlu persetujuan" })).toBeNull();
-    const simpan = screen.getByRole("button", { name: /Simpan nota kertas/ });
+    const simpan = screen.getByRole("button", { name: /Proses nota kertas/ });
     expect(dis(simpan)).toBe(false);
     const sebelum = log(a, "minta_persetujuan").length;
     await u.click(simpan);
@@ -1047,7 +1047,7 @@ describe("paper nota: locked from the start of the send (review 4)", () => {
     await isiKertas(u, "PK-0953", "2026-12-03");
     await simpanKertas(u);
     await setujui(u);
-    await screen.findByText("Menyimpan…");
+    await screen.findByText("Memproses…");
     expect(dis(screen.getByLabelText("Qty baris 1"))).toBe(true);
     expect(dis(screen.getByLabelText("Diskon nota"))).toBe(true);
     expect(dis(screen.getByRole("textbox", { name: "Cari barang" }))).toBe(true);
@@ -1146,7 +1146,7 @@ describe("paper nota: 'key already used' and no nota found is not a dead end (re
     await screen.findByText(PESAN_KODE.KUNCI_SUDAH_DIPAKAI!);
     await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
     await screen.findByText(/kuncinya sudah dipakai. Periksa Riwayat/);
-    expect(screen.queryByText(/Tekan Simpan lagi/)).toBeNull();
+    expect(screen.queryByText(/Tekan Proses lagi/)).toBeNull();
     expect(screen.queryByText(/Isi nota dikunci/)).toBeNull();
     expect(dis(screen.getByRole("button", { name: "Kosongkan" }))).toBe(false);
     expect(dis(screen.getByRole("button", { name: "Batal nota kertas" }))).toBe(false);

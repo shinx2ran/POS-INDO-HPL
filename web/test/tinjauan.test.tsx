@@ -44,7 +44,7 @@ async function tambahHpl(u: ReturnType<typeof userEvent.setup>) {
   return cari;
 }
 
-const tombolSimpan = () => screen.getByRole("button", { name: /Simpan/ }) as HTMLButtonElement;
+const tombolSimpan = () => screen.getByRole("button", { name: /Proses/ }) as HTMLButtonElement;
 
 describe("Kasir: the connection comes back", () => {
   it("after the resends failed, the browser's online event enables Simpan again", async () => {

@@ -133,7 +133,7 @@ describe("a cart approval is for this cart and this customer", () => {
     const a = await masukDanBuka();
     pasang(a);
     await diskonDisetujui(u);
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     expect((await screen.findByTestId("kertas-nota")).textContent).toContain("150.000");
     const r = (a.log.find((x) => x.aksi === "minta_persetujuan")!.muatan as { rincian: Record<string, unknown> }).rincian;
     const simpan = a.log.filter((x) => x.aksi === "simpan_nota").at(-1)!;
@@ -150,6 +150,6 @@ describe("a cart approval is for this cart and this customer", () => {
     await u.click(await screen.findByRole("button", { name: /Andi/ }));
     expect(await screen.findByRole("button", { name: "Diskon: perlu persetujuan" })).toBeTruthy();
     expect(screen.queryByText("Diskon disetujui")).toBeNull();
-    expect((screen.getByRole("button", { name: /Simpan/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /Proses/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

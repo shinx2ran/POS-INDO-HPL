@@ -70,8 +70,8 @@ type DataKeranjang = Omit<DataSimpanKeranjang, "nota"> & { nota: NotaLengkap[] }
  */
 export type SebabKasir = "isi" | "koreksi" | "menunggu";
 /** Said where a held cart (Ditahan) or a Koreksi (Riwayat) was asked for while Kasir still holds work: nothing is loaded and nothing is lost. */
-export const PESAN_KASIR_BELUM_SELESAI = "Kasir masih berisi pekerjaan yang belum selesai. Simpan, tahan, atau kosongkan dulu.";
-export const PESAN_KASIR_KOREKSI = "Kasir masih berisi pekerjaan yang belum selesai. Simpan atau batalkan koreksi dulu.";
+export const PESAN_KASIR_BELUM_SELESAI = "Kasir masih berisi pekerjaan yang belum selesai. Proses, tahan, atau kosongkan dulu.";
+export const PESAN_KASIR_KOREKSI = "Kasir masih berisi pekerjaan yang belum selesai. Proses atau batalkan koreksi dulu.";
 export const PESAN_KASIR_MENUNGGU = "Kasir masih menunggu kepastian satu nota. Buka Kasir, lalu tekan Periksa nota ini.";
 export const pesanKasirPenuh = (s: SebabKasir): string => (s === "menunggu" ? PESAN_KASIR_MENUNGGU : s === "koreksi" ? PESAN_KASIR_KOREKSI : PESAN_KASIR_BELUM_SELESAI);
 /** The title of Kosongkan, Batal koreksi and Tahan while a save is in flight or of unknown outcome (the cart and its key must stay). */
@@ -80,7 +80,7 @@ const CATATAN_TUNGGU = "Tunggu sampai nota ini pasti tersimpan atau tidak (tekan
 /** [old stock first] what the cashier is told when the split moved quantity to the twin (CV) item, left old stock unsold, or the stock changed under a refused save */
 const PESAN_BAGI = "Stok lama tidak cukup; sisanya diambil dari stok CV. Periksa total.";
 const PESAN_SISA_LAMA = "Sisa stok lama tidak cukup untuk satu satuan ini; jual satuan kecilnya dulu.";
-const PESAN_STOK_BERUBAH = "Stok berubah; keranjang disesuaikan. Periksa total, lalu tekan Simpan lagi.";
+const PESAN_STOK_BERUBAH = "Stok berubah; keranjang disesuaikan. Periksa total, lalu tekan Proses lagi.";
 /** a split's own note first, then the words of the press, joined by a space */
 const dengan = (bagi: string | null, pesan: string): string => (bagi ? `${bagi} ${pesan}` : pesan);
 const PESAN_X_CUKUP = "Stok lama masih cukup; semua diambil dari stok lama. Periksa total.";
@@ -784,7 +784,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
     const nama = [...namaPersetujuanKeranjang(k, pid), ...bagianCocok.map((b) => `${b.nama.join(" dan ")} ${namaToko(b.tokoId)}`)];
     if (!nama.length) return;
     setK((x) => tanpaPersetujuan(x, pid));
-    setInfo(`Persetujuan ${nama.join(" dan ")} tidak berlaku lagi. Minta persetujuan lagi, lalu tekan Simpan.`);
+    setInfo(`Persetujuan ${nama.join(" dan ")} tidak berlaku lagi. Minta persetujuan lagi, lalu tekan Proses.`);
   };
 
   /** What a refused save of a sale (ordinary or paper) does besides showing the refusal; the cart and its key stay. */
@@ -874,7 +874,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       if (k.pelanggan && !pelangganUntuk(p.tokoId)) {
         if (pelLain?.status !== "gagal") return setInfo(`Memuat pelanggan ${k.pelanggan.nama} untuk ${nama}…`);
         setCobaPelLain((c) => c + 1);   // a failed read is tried again at once
-        return setInfo(`Memuat ulang pelanggan ${k.pelanggan.nama} untuk ${nama}. Tekan Simpan sekali lagi.`);
+        return setInfo(`Memuat ulang pelanggan ${k.pelanggan.nama} untuk ${nama}. Tekan Proses sekali lagi.`);
       }
       const nol = !p.h.galat || p.h.galat === "TOTAL_TIDAK_VALID" ? pesanNol(p.h, nama) : null;
       if (nol) return setInfo(nol);
@@ -1018,8 +1018,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       if (!id || id === persetujuanId || !nama.length) setSetujuKertas(null);
       if (!id) setK((x) => tanpaPersetujuan(x, null));
       else if (nama.length) setK((x) => tanpaPersetujuan(x, id));
-      setKetSetuju(nama.length ? `Persetujuan ${nama.join(" dan ")} tidak berlaku lagi untuk total ini. Bila diminta, minta persetujuannya lagi, lalu tekan Simpan.`
-        : "Persetujuan nota kertas tidak berlaku lagi. Tekan Simpan untuk minta persetujuan baru.");
+      setKetSetuju(nama.length ? `Persetujuan ${nama.join(" dan ")} tidak berlaku lagi untuk total ini. Bila diminta, minta persetujuannya lagi, lalu tekan Proses.`
+        : "Persetujuan nota kertas tidak berlaku lagi. Tekan Proses untuk minta persetujuan baru.");
     } else await sesudahTolak(j, anggotaCart.toko.id);
   };
 
@@ -1066,7 +1066,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
         if (terkirimKertas) { setHargaKertas(terkirimKertas.hargaLama); setTerkirimKertas(null); }
         return setInfo("Nota ini tidak ditemukan, tetapi kuncinya sudah dipakai. Periksa Riwayat (juga toko lain). Bila nota belum ada, tekan Kosongkan dan masukkan lagi.");
       }
-      setInfo("Nota belum tersimpan. Tekan Simpan lagi (kunci yang sama).");
+      setInfo("Nota belum tersimpan. Tekan Proses lagi (kunci yang sama).");
     } catch {
       tandaiKoneksi(true);
       setInfo("Tidak ada koneksi");
@@ -1181,7 +1181,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   const sidikQty = useRef("");
   sidikQty.current = k.baris.map((b) => b.qty).join("|");
   const sidikTekan = useRef<string | null>(null);
-  const PESAN_UBAH_KLIK = "Jumlah diubah. Periksa total, lalu tekan Simpan lagi.";
+  const PESAN_UBAH_KLIK = "Jumlah diubah. Periksa total, lalu tekan Proses lagi.";
   /**
    * The press on Simpan comes before the quantity cell loses focus: the cell is taken here by the rule of F9 (a number that is not
    * a quantity is said, not quietly put back; a changed quantity shows its total first), so a click never records what was not on screen.
@@ -1199,7 +1199,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
       if (hasil !== "sama") {
         tahanKlik.current = true;
         // the blur that follows puts the old quantity back in the cell: the words say so
-        setInfo(hasil === "salah" ? "Jumlah barang tidak valid; jumlah lama dikembalikan. Periksa, lalu tekan Simpan lagi." : dengan(pesanBagiAkhir.current, PESAN_UBAH_KLIK));
+        setInfo(hasil === "salah" ? "Jumlah barang tidak valid; jumlah lama dikembalikan. Periksa, lalu tekan Proses lagi." : dengan(pesanBagiAkhir.current, PESAN_UBAH_KLIK));
       }
     }
     sidikTekan.current = sidikQty.current;
@@ -1396,7 +1396,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
           ubahK((x) => gantiPelanggan(x, p));
         }} /> : null}
         {cartDuaToko && k.pelanggan && tokoLain && pelLain?.status === "gagal" ? (
-          <PesanInfo warna="kuning">Pelanggan {k.pelanggan.nama} tidak bisa dimuat untuk {namaToko(tokoLain)}. Tekan Simpan untuk mencoba lagi, atau pilih pelanggan lagi.</PesanInfo>
+          <PesanInfo warna="kuning">Pelanggan {k.pelanggan.nama} tidak bisa dimuat untuk {namaToko(tokoLain)}. Tekan Proses untuk mencoba lagi, atau pilih pelanggan lagi.</PesanInfo>
         ) : null}
         {muatPelanggan ? <PesanInfo warna={muatPelanggan.status === "gagal" ? "kuning" : "biru"}>
           {muatPelanggan.status === "memuat" ? `Memuat pelanggan${muatPelanggan.nama ? ` ${muatPelanggan.nama}` : ""}…`
@@ -1626,7 +1626,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
         </fieldset>
         {info || tersimpan || tolak || periksa || kertasTakPasti || kasirPenuh ? (
           <div ref={kotakPesan} className="flex flex-col gap-2">
-            {kertasTakPasti ? <PesanInfo warna="kuning">Isi nota dikunci sampai hasil simpan nota kertas jelas: tekan Periksa nota ini bila ada, atau Simpan lagi (kunci yang sama).</PesanInfo> : null}
+            {kertasTakPasti ? <PesanInfo warna="kuning">Isi nota dikunci sampai hasil simpan nota kertas jelas: tekan Periksa nota ini bila ada, atau Proses lagi (kunci yang sama).</PesanInfo> : null}
             {kasirPenuh && sebab ? <PesanInfo warna="kuning">{pesanKasirPenuh(sebab)}</PesanInfo> : null}
             {info ? <PesanInfo warna="kuning">{info}</PesanInfo> : null}
             {tersimpan ? <PesanInfo warna="hijau">{tersimpan}</PesanInfo> : null}
@@ -1646,7 +1646,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
           </div>
         ) : null}
         <div className="flex gap-2">
-          <Tombol className="flex-1 py-3 text-lg" disabled={!bisaSimpan} onPointerDown={tekanTombolSimpan} onClick={klikSimpan}>{sibuk ? "Menyimpan…" : koreksi ? "Simpan koreksi (F9)" : kertas ? "Simpan nota kertas (F9)" : "Simpan (F9)"}</Tombol>
+          <Tombol className="flex-1 py-3 text-lg" disabled={!bisaSimpan} onPointerDown={tekanTombolSimpan} onClick={klikSimpan}>{sibuk ? "Memproses…" : koreksi ? "Proses koreksi (F9)" : kertas ? "Proses nota kertas (F9)" : "Proses (F9)"}</Tombol>
           <Tombol varian="kedua" disabled={!k.baris.length || putus || !!koreksi || !!kertas || cartDuaToko || sibuk || periksa} title={sibuk || periksa ? CATATAN_TUNGGU : kertas ? "Nota kertas tidak bisa ditahan" : cartDuaToko ? CATATAN_DUA_TOKO : undefined} data-tahan onClick={tahan}>Tahan</Tombol>
           <Tombol varian="kedua" disabled={!bisaDitahan} title={sibuk ? CATATAN_TUNGGU : kertas ? "Nota kertas tidak bisa memakai nota ditahan" : koreksi ? "Tidak bisa saat koreksi" : undefined} data-ditahan onClick={bukaDitahan}>
             {ditahan.daftar?.length ? `Ditahan (${ditahan.daftar.length}) (F8)` : "Ditahan (F8)"}

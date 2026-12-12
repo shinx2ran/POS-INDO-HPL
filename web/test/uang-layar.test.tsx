@@ -187,7 +187,7 @@ describe("Kasir", () => {
     await u.type(diterima, "200000");
     expect(diterima.value).toBe("200.000");
     expect(screen.getByTestId("kembalian").textContent).toBe("Rp 15.000");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await screen.findByTestId("nomor-nota");
     const jual = a.log.filter((x) => x.aksi === "simpan_nota");
     expect(jual).toHaveLength(1);
@@ -278,7 +278,7 @@ describe("Kasir: F9 saves what the screen shows", () => {
   it("F9 never sends where the Simpan button is off: a discount that needs approval says so and nothing is sent", async () => {
     const { a, u } = await siapKasir();
     await u.type(screen.getByLabelText("Diskon nota"), "50000");
-    expect((screen.getByRole("button", { name: /Simpan/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /Proses/ }) as HTMLButtonElement).disabled).toBe(true);
     await u.keyboard("{F9}");
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
     expect(await screen.findByText(/Diskon melewati batas bebas/)).toBeTruthy();
@@ -379,7 +379,7 @@ describe("Kasir: harga manual per satuan (a dialog, no longer window.prompt)", (
     expect(screen.getByTitle("Harga manual").textContent).toBe("125.000");
     expect(document.activeElement).toBe(screen.getByTitle("Harga manual"));
     await u.type(screen.getByLabelText("Uang diterima"), "125000");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await screen.findByTestId("nomor-nota");
     const kirim = a.log.filter((x) => x.aksi === "simpan_nota");
     expect(kirim).toHaveLength(1);
@@ -687,8 +687,8 @@ describe("Kasir: the Simpan button follows the same quantity rule as F9", () => 
     const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
     await u.clear(q);
     await u.type(q, "0");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
-    expect(await screen.findByText("Jumlah barang tidak valid; jumlah lama dikembalikan. Periksa, lalu tekan Simpan lagi.")).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
+    expect(await screen.findByText("Jumlah barang tidak valid; jumlah lama dikembalikan. Periksa, lalu tekan Proses lagi.")).toBeTruthy();
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
   });
 
@@ -697,10 +697,10 @@ describe("Kasir: the Simpan button follows the same quantity rule as F9", () => 
     const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
     await u.clear(q);
     await u.type(q, "3");
-    await u.dblClick(screen.getByRole("button", { name: /Simpan/ }));
-    expect(await screen.findByText("Jumlah diubah. Periksa total, lalu tekan Simpan lagi.")).toBeTruthy();
+    await u.dblClick(screen.getByRole("button", { name: /Proses/ }));
+    expect(await screen.findByText("Jumlah diubah. Periksa total, lalu tekan Proses lagi.")).toBeTruthy();
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await screen.findByTestId("nomor-nota");
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(1);
   });
@@ -708,7 +708,7 @@ describe("Kasir: the Simpan button follows the same quantity rule as F9", () => 
   it("an IME still composing in the cell when Simpan is pressed: the quantity the blur takes is shown first, not saved by that click", async () => {
     const { a } = await siapKasir();
     const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
-    const tombol = screen.getByRole("button", { name: /Simpan/ });
+    const tombol = screen.getByRole("button", { name: /Proses/ });
     q.focus();
     fireEvent.compositionStart(q);
     fireEvent.change(q, { target: { value: "3" } });
@@ -718,7 +718,7 @@ describe("Kasir: the Simpan button follows the same quantity rule as F9", () => 
     act(() => { tombol.focus(); });
     fireEvent.mouseUp(tombol);
     fireEvent.click(tombol, { detail: 1 });
-    expect(await screen.findByText("Jumlah diubah. Periksa total, lalu tekan Simpan lagi.")).toBeTruthy();
+    expect(await screen.findByText("Jumlah diubah. Periksa total, lalu tekan Proses lagi.")).toBeTruthy();
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
     await waitFor(() => expect(screen.getByTestId("total").textContent).toContain("Rp 555.000"));
   });
@@ -729,10 +729,10 @@ describe("Kasir: the Simpan button follows the same quantity rule as F9", () => 
     const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
     await u.clear(q);
     await u.type(q, "3");
-    const tombol = screen.getByRole("button", { name: /Simpan/ }) as HTMLButtonElement;
+    const tombol = screen.getByRole("button", { name: /Proses/ }) as HTMLButtonElement;
     expect(tombol.disabled).toBe(true);
     fireEvent.pointerDown(tombol);
-    expect(screen.queryByText("Jumlah diubah. Periksa total, lalu tekan Simpan lagi.")).toBeNull();
+    expect(screen.queryByText("Jumlah diubah. Periksa total, lalu tekan Proses lagi.")).toBeNull();
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
   });
 
@@ -741,11 +741,11 @@ describe("Kasir: the Simpan button follows the same quantity rule as F9", () => 
     const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
     await u.clear(q);
     await u.type(q, "3");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
-    expect(await screen.findByText("Jumlah diubah. Periksa total, lalu tekan Simpan lagi.")).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
+    expect(await screen.findByText("Jumlah diubah. Periksa total, lalu tekan Proses lagi.")).toBeTruthy();
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
     await waitFor(() => expect(screen.getByTestId("total").textContent).toContain("Rp 555.000"));
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await screen.findByTestId("nomor-nota");
     const jual = a.log.filter((x) => x.aksi === "simpan_nota");
     expect(jual).toHaveLength(1);
@@ -758,11 +758,11 @@ describe("Kasir: the Simpan button follows the same quantity rule as F9", () => 
     const q = screen.getByLabelText("Qty baris 1") as HTMLInputElement;
     await u.clear(q);
     await u.type(q, "3");
-    const tombol = screen.getByRole("button", { name: /Simpan/ });
+    const tombol = screen.getByRole("button", { name: /Proses/ });
     await u.pointer([{ keys: "[MouseLeft>]", target: tombol }, { target: document.body }, { keys: "[/MouseLeft]" }]);
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(0);
     await waitFor(() => expect(screen.getByTestId("total").textContent).toContain("Rp 555.000"));
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await screen.findByTestId("nomor-nota");
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(1);
   });

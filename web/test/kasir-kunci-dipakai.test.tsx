@@ -37,7 +37,7 @@ it("ordinary sale: the send landed but its answer was lost, the cart is edited a
   await screen.findByRole("option", { name: /Lem Kuning/ });
   await u.keyboard("{Enter}");
   await waitFor(() => expect(screen.getAllByTestId("baris-keranjang").length).toBeGreaterThan(0));
-  await u.click(screen.getByRole("button", { name: "Simpan (F9)" }));
+  await u.click(screen.getByRole("button", { name: "Proses (F9)" }));
   await screen.findByText(/Hasil simpan belum diketahui/, {}, { timeout: 25_000 });
   const q = screen.getByLabelText("Qty baris 1");
   expect(q.matches(":disabled")).toBe(true);   // the entry is locked while the outcome is unknown (the cart is what was sent)
@@ -45,7 +45,7 @@ it("ordinary sale: the send landed but its answer was lost, the cart is edited a
   q.closest("fieldset")!.removeAttribute("disabled");
   await u.clear(q); await u.type(q, "2{Enter}");
   putus = false;
-  await u.click(screen.getByRole("button", { name: "Simpan (F9)" }));
+  await u.click(screen.getByRole("button", { name: "Proses (F9)" }));
   await waitFor(() => expect(kode.length).toBe(1));
   await new Promise((r) => setTimeout(r, 300));
   expect(kode).toEqual(["KUNCI_SUDAH_DIPAKAI"]);

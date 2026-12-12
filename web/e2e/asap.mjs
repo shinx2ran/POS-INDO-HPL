@@ -84,7 +84,7 @@ try {
   await page.getByLabel("Uang diterima").fill("200000");
   const kembali = await page.getByTestId("kembalian").textContent();
   if (!/15\.000/.test(kembali ?? "")) throw new Error(`kembalian ${kembali}`);
-  await page.getByRole("button", { name: /Simpan/ }).click();
+  await page.getByRole("button", { name: /Proses/ }).click();
   await page.getByTestId("kertas-nota").first().waitFor();
   const nomor = (await page.getByTestId("nomor-nota").textContent())?.trim();
   const kertas = await page.getByTestId("kertas-nota").first().textContent();
@@ -119,7 +119,7 @@ try {
   await page.getByRole("table", { name: "Daftar nota" }).getByText(nomor).click();
   const detailTolak = page.getByRole("dialog", { name: "Detail nota" });
   await detailTolak.getByRole("button", { name: "Koreksi nota" }).click();
-  await detailTolak.getByText("Kasir masih berisi pekerjaan yang belum selesai. Simpan, tahan, atau kosongkan dulu.").waitFor();
+  await detailTolak.getByText("Kasir masih berisi pekerjaan yang belum selesai. Proses, tahan, atau kosongkan dulu.").waitFor();
   if (await page.getByRole("region", { name: "Koreksi nota" }).count()) throw new Error("a Koreksi was loaded into an unfinished Kasir");
   await detailTolak.getByRole("button", { name: "Buka Kasir" }).click();
   await cepat.waitFor();
@@ -150,7 +150,7 @@ try {
   await page.getByLabel("Qty baris 1").press("Enter");
   await page.getByTestId("selisih-koreksi").getByText(/Kurang bayar/).waitFor();
   await page.getByLabel("Alasan koreksi").fill("salah qty");
-  await page.getByRole("button", { name: /Simpan koreksi/ }).click();
+  await page.getByRole("button", { name: /Proses koreksi/ }).click();
   const dk = page.getByRole("dialog", { name: "Persetujuan" });
   await dk.getByRole("button", { name: "Minta persetujuan" }).click();
   await pinSenior(dk);
@@ -172,7 +172,7 @@ try {
   const faktur = page.getByRole("checkbox", { name: "Faktur pajak" });
   if (!(await faktur.isChecked())) await faktur.check();
   await page.getByRole("button", { name: "Tempo", exact: true }).click();
-  await page.getByRole("button", { name: /Simpan/ }).click();
+  await page.getByRole("button", { name: /Proses/ }).click();
   await page.getByTestId("kertas-nota").first().waitFor();
   await judul("judul-nota", "NOTA (FAKTUR PAJAK)");
   const nomorTempo = (await page.getByTestId("nomor-nota").textContent())?.trim();

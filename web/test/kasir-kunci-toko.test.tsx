@@ -78,7 +78,7 @@ it("ordinary sale of store 1 whose answer was lost, then the cart moves to store
 
   // 1. an ordinary sale of a store-1 item; every try of the send fails: the outcome is unknown
   await tambah("LEM-0001", /Lem Kuning/);
-  await u.click(screen.getByRole("button", { name: "Simpan (F9)" }));
+  await u.click(screen.getByRole("button", { name: "Proses (F9)" }));
   await screen.findByText(/Hasil simpan belum diketahui/, {}, { timeout: 25_000 });
   const [, tokoAsli, kunci, muatanAsli] = hilang!;
   expect(tokoAsli).toBe(CV);
@@ -97,7 +97,7 @@ it("ordinary sale of store 1 whose answer was lost, then the cart moves to store
   putus = false;
   await u.click(screen.getByRole("button", { name: "Hapus baris 1" }));
   await tambah("CAT-0005", /Cat Tembok/);
-  await u.click(screen.getByRole("button", { name: "Simpan (F9)" }));
+  await u.click(screen.getByRole("button", { name: "Proses (F9)" }));
   await waitFor(() => expect(jawaban.length).toBe(1));
   expect(jawaban).toEqual([{ toko: TOKO2, kode: "KUNCI_SUDAH_DIPAKAI" }]);
   expect(a.log.filter((l) => l.aksi === "simpan_nota").every((l) => l.kunci === kunci)).toBe(true);

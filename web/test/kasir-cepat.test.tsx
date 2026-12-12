@@ -298,7 +298,7 @@ describe("a sale saved in the panel", () => {
     await bukaPanel(u);
     await tambah(u, "hpl putih", 1);
     await u.type(screen.getByLabelText("Uang diterima"), "200000");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await screen.findByTestId("nomor-nota");
     await u.click(screen.getByRole("button", { name: "Kembali" }));
     await waitFor(() => expect(lokasi()).toBe("/riwayat?x=1"));
@@ -309,7 +309,7 @@ describe("a sale saved in the panel", () => {
     pasang(await masuk(), "/kasir");
     await tambah(u, "hpl putih", 1);
     await u.type(screen.getByLabelText("Uang diterima"), "200000");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await screen.findByTestId("nomor-nota");
     await u.click(screen.getByRole("button", { name: "Kembali" }));
     await waitFor(() => expect(lokasi()).toBe("/kasir"));
@@ -343,8 +343,8 @@ describe("the screen lock", () => {
 // work. Then NOTHING changes (in Kasir or at the source) and the cashier is told; when Kasir is free the arrival starts from a full
 // reset (bersih), so nothing of an earlier Koreksi or message leaks into the new cart.
 // ---------------------------------------------------------------------------------------------------------------------------
-const PESAN_PENUH = "Kasir masih berisi pekerjaan yang belum selesai. Simpan, tahan, atau kosongkan dulu.";   // a cart with lines
-const PESAN_KOREKSI = "Kasir masih berisi pekerjaan yang belum selesai. Simpan atau batalkan koreksi dulu.";
+const PESAN_PENUH = "Kasir masih berisi pekerjaan yang belum selesai. Proses, tahan, atau kosongkan dulu.";   // a cart with lines
+const PESAN_KOREKSI = "Kasir masih berisi pekerjaan yang belum selesai. Proses atau batalkan koreksi dulu.";
 const PESAN_MENUNGGU = "Kasir masih menunggu kepastian satu nota. Buka Kasir, lalu tekan Periksa nota ini.";
 const CATATAN_TUNGGU = "Tunggu sampai nota ini pasti tersimpan atau tidak (tekan Periksa nota ini).";
 const lanjutkanLog = (a: AdapterPalsu) => a.log.filter((x) => x.aksi === "lanjutkan_nota_ditahan");
@@ -361,7 +361,7 @@ async function siapkan(u: U, a: AdapterPalsu): Promise<string> {
   await waitFor(() => expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0));
   await tambah(u, "hpl putih", 1);
   await u.type(screen.getByLabelText("Uang diterima"), "200000");
-  await u.click(screen.getByRole("button", { name: /Simpan/ }));
+  await u.click(screen.getByRole("button", { name: /Proses/ }));
   const nomor = (await screen.findByTestId("nomor-nota")).textContent!;
   await u.click(screen.getByRole("button", { name: "Kembali" }));
   await waitFor(() => expect(lokasi()).toBe("/kasir"));
@@ -421,7 +421,7 @@ describe("a held cart or a Koreksi arriving while Kasir still holds work", () =>
     await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(2));
     expect(region()).toBeNull();
     await u.type(screen.getByLabelText("Uang diterima"), "5000000");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await screen.findByTestId("nomor-nota");
     expect(koreksiLog(a)).toHaveLength(0);
     const jual = a.log.filter((x) => x.aksi === "simpan_nota");
@@ -557,7 +557,7 @@ describe("a held cart or a Koreksi arriving while Kasir still holds work", () =>
     expect(lokasi()).toBe("/kasir");
     // the cart is the cashier's own and saves as one ordinary nota
     await u.type(screen.getByLabelText("Uang diterima"), "200000");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await screen.findByTestId("nomor-nota");
     expect(koreksiLog(a)).toHaveLength(0);
   }, 40_000);
@@ -578,7 +578,7 @@ describe("a held cart or a Koreksi arriving while Kasir still holds work", () =>
     // a refused save leaves a message; the line is removed, the message is still there, and a held cart must not inherit it
     await tambah(u, "hpl putih", 1);
     await u.type(screen.getByLabelText("Uang diterima"), "1000");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     expect(await screen.findByText(/kurang dari jumlah/i)).toBeTruthy();
     await u.click(screen.getByLabelText("Hapus baris 1"));
     expect(screen.getByText(/kurang dari jumlah/i)).toBeTruthy();
@@ -631,7 +631,7 @@ describe("Lanjutkan reserves Kasir while its request is on its way", () => {
     expect(screen.queryByText(/Kasir masih/)).toBeNull();
     expect(lanjutkanLog(a)).toHaveLength(1);
     await u.type(screen.getByLabelText("Uang diterima"), "5000000");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await screen.findByTestId("nomor-nota");
     expect(a.log.filter((x) => x.aksi === "simpan_nota")).toHaveLength(2);
   }, 40_000);
@@ -741,7 +741,7 @@ describe("Kosongkan, Tahan and Batal koreksi wait for a save to be settled", () 
     await tambah(u, "hpl putih", 1);
     await u.type(screen.getByLabelText("Uang diterima"), "200000");
     await u.keyboard("{F9}");
-    await screen.findByRole("button", { name: "Menyimpan…" });
+    await screen.findByRole("button", { name: "Memproses…" });
     expect(kos().disabled).toBe(true);
     expect(kos().title).toBe(CATATAN_TUNGGU);
     expect(tah().disabled).toBe(true);
@@ -760,7 +760,7 @@ describe("Kosongkan, Tahan and Batal koreksi wait for a save to be settled", () 
     await koreksiNota(u, nomor);
     await screen.findByRole("region", { name: "Koreksi nota" });
     await u.type(screen.getByLabelText("Alasan koreksi"), "salah harga");
-    await u.click(screen.getByRole("button", { name: /Simpan koreksi/ }));
+    await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
     const d = await screen.findByRole("dialog", { name: "Persetujuan" });
     await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
     const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
@@ -768,7 +768,7 @@ describe("Kosongkan, Tahan and Batal koreksi wait for a save to be settled", () 
     await u.selectOptions(pilih, "uid-senior-1");
     await u.type(within(d).getByLabelText("PIN penyetuju"), "111111");
     await u.click(within(d).getByRole("button", { name: "Setujui" }));
-    await screen.findByRole("button", { name: "Menyimpan…" });
+    await screen.findByRole("button", { name: "Memproses…" });
     const batal = screen.getByRole("button", { name: "Batal koreksi" }) as HTMLButtonElement;
     expect(batal.disabled).toBe(true);
     expect(batal.title).toBe(CATATAN_TUNGGU);

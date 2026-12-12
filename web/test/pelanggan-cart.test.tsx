@@ -107,7 +107,7 @@ describe("Koreksi carries the old nota's customer", () => {
     expect(screen.getByTestId("pelanggan").textContent).toBe("Umum");
     await u.type(screen.getByLabelText("Alasan koreksi"), "salah qty");
     const log = a.log.length;
-    await u.click(screen.getByRole("button", { name: /Simpan koreksi/ }));
+    await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
     expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
     expect(a.log.slice(log).filter((x) => x.aksi === "minta_persetujuan" || x.aksi === "koreksi_nota")).toHaveLength(0);
   });

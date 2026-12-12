@@ -65,7 +65,7 @@ async function ubahQty(u: U, baris: number, qty: string) {
   await u.clear(q);
   await u.type(q, `${qty}{Enter}`);
 }
-const simpan = (u: U) => u.click(screen.getByRole("button", { name: "Simpan (F9)" }));
+const simpan = (u: U) => u.click(screen.getByRole("button", { name: "Proses (F9)" }));
 const metode = (u: U, nama: string, toko: string) => u.click(screen.getByRole("button", { name: `${nama} ${toko}` }));
 /** The two-store cart of the worked example: HPL-0001 ×1 (CV, 185.000) and CAT-0005 ×2 (Toko Dua, 190.000), total 375.000. */
 async function keranjangContoh(u: U) {
@@ -894,9 +894,9 @@ describe("the Kasir screen with items of both stores", () => {
       await hpl(u);
       await cat(u);
       await pilihAndi(u);
-      await screen.findByText(`Pelanggan Pak Andi Tukang tidak bisa dimuat untuk ${NAMA_T2}. Tekan Simpan untuk mencoba lagi, atau pilih pelanggan lagi.`);
+      await screen.findByText(`Pelanggan Pak Andi Tukang tidak bisa dimuat untuk ${NAMA_T2}. Tekan Proses untuk mencoba lagi, atau pilih pelanggan lagi.`);
       await simpan(u);
-      await screen.findByText(`Memuat ulang pelanggan Pak Andi Tukang untuk ${NAMA_T2}. Tekan Simpan sekali lagi.`);
+      await screen.findByText(`Memuat ulang pelanggan Pak Andi Tukang untuk ${NAMA_T2}. Tekan Proses sekali lagi.`);
       await waitFor(() => expect(screen.queryByText(/tidak bisa dimuat untuk/)).toBeNull());
       expect(bacaan()).toBe(2);
       expect(log(a, "simpan_keranjang")).toHaveLength(0);
@@ -956,7 +956,7 @@ describe("the Kasir screen with items of both stores", () => {
       await simpan(u);
       const alert = await screen.findByRole("alert");
       expect(within(alert).getByText("PERSETUJUAN_TIDAK_COCOK")).toBeTruthy();
-      await screen.findByText("Persetujuan tempo tidak berlaku lagi. Minta persetujuan lagi, lalu tekan Simpan.");
+      await screen.findByText("Persetujuan tempo tidak berlaku lagi. Minta persetujuan lagi, lalu tekan Proses.");
       await u.click(await screen.findByRole("button", { name: "Tempo: perlu persetujuan" }));
       await setujuiTempo(u);
       await simpan(u);
@@ -986,7 +986,7 @@ describe("the Kasir screen with items of both stores", () => {
       const alert = await screen.findByRole("alert");
       expect(within(alert).getByText("PERSETUJUAN_TIDAK_COCOK")).toBeTruthy();
       expect(within(alert).getByTestId("tolak-toko").textContent).toBe(`Toko: ${NAMA_T2}`);
-      await screen.findByText(`Persetujuan tempo ${NAMA_T2} tidak berlaku lagi. Minta persetujuan lagi, lalu tekan Simpan.`);
+      await screen.findByText(`Persetujuan tempo ${NAMA_T2} tidak berlaku lagi. Minta persetujuan lagi, lalu tekan Proses.`);
       expect(await a.riwayatHariIni(CV, 10, 0)).toEqual([]);
       await u.click(await screen.findByRole("button", { name: `Tempo ${NAMA_T2}: perlu persetujuan` }));
       await setujuiTempo(u);

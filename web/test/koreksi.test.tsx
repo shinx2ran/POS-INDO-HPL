@@ -69,7 +69,7 @@ async function ubahQty(u: U, qty: string) {
 
 /** Simpan koreksi -> the approval dialog (the reason carried over) -> an approver's PIN. */
 async function setujuiKoreksi(u: U, uid: string, pin: string) {
-  await u.click(screen.getByRole("button", { name: /Simpan koreksi/ }));
+  await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
   const d = await screen.findByRole("dialog", { name: "Persetujuan" });
   expect(within(d).getByText(/Perlu persetujuan: Koreksi nota/)).toBeTruthy();
   expect((within(d).getByLabelText("Alasan") as HTMLInputElement).value).toBe("salah qty");
@@ -166,7 +166,7 @@ describe("Koreksi from Riwayat", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("KOREKSI_SELISIH_TIDAK_VALID");
     await waitFor(() => expect(screen.getByTestId("selisih-koreksi").textContent).toBe("Tidak ada selisih"));
     // Simpan again: the same replacement keeps its approval, no second request
-    await u.click(screen.getByRole("button", { name: /Simpan koreksi/ }));
+    await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
     await screen.findByTestId("kertas-nota");
     expect(screen.getByTestId("judul-nota").textContent).toBe("NOTA PENGGANTI");
     expect(a.log.filter((x) => x.aksi === "minta_persetujuan")).toHaveLength(1);
@@ -297,7 +297,7 @@ describe("Koreksi whose answer is lost", () => {
         uang_diterima: null, referensi: "TRF-UJI-5", minta_cetak: false, perangkat: "PC kasir" });
       expect(b.ok).toBe(true);
     });
-    await u.click(screen.getByRole("button", { name: /Simpan koreksi/ }));
+    await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
     expect((await screen.findByRole("alert")).textContent).toContain("KOREKSI_SELISIH_TIDAK_VALID");
     await waitFor(() => expect(screen.queryByText(/Hasil simpan belum diketahui/)).toBeNull());
     expect(terkunci()).toBe(false);
@@ -312,7 +312,7 @@ describe("Koreksi whose answer is lost", () => {
     keadaan.putus = false;
     const kunci = a.log.find((x) => x.aksi === "koreksi_nota")!.kunci;
     await u.type(screen.getByLabelText("Alasan koreksi"), " dua");   // not locked, and a different payload for the same key
-    await u.click(screen.getByRole("button", { name: /Simpan koreksi/ }));
+    await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
     expect((await screen.findByRole("alert")).textContent).toContain("KUNCI_SUDAH_DIPAKAI");
     // the earlier send did land: still locked, the way to its nota stays
     expect(screen.queryByText(/Hasil simpan belum diketahui/)).not.toBeNull();

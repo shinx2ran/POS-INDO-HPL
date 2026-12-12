@@ -48,7 +48,7 @@ async function siap(mendarat: boolean) {
     await waitFor(() => expect(screen.getAllByTestId("baris-keranjang").length).toBeGreaterThan(0));
   };
   const simpanHilang = async () => {
-    await u.click(screen.getByRole("button", { name: "Simpan (F9)" }));
+    await u.click(screen.getByRole("button", { name: "Proses (F9)" }));
     await screen.findByText(/Hasil simpan belum diketahui/, {}, { timeout: 25_000 });
   };
   return { u, a, keadaan, tambah, simpanHilang };
@@ -66,7 +66,7 @@ it("a store-2 sale whose answer was lost after the write: the cart is locked; ev
   expect(mati(screen.getByRole("button", { name: "Hapus baris 1" }))).toBe(true);
   expect(mati(screen.getByRole("button", { name: "Kosongkan" }))).toBe(true);
   // Simpan (same key) and Periksa stay usable
-  expect(mati(screen.getByRole("button", { name: "Simpan (F9)" }))).toBe(false);
+  expect(mati(screen.getByRole("button", { name: "Proses (F9)" }))).toBe(false);
   expect(mati(screen.getByRole("button", { name: "Periksa nota ini" }))).toBe(false);
 
   // defence in depth: should the cart still change (here the lock is lifted by hand in the DOM), Periksa reads the store the key was sent to
@@ -119,7 +119,7 @@ it("answer lost before the write: Periksa says not saved, the cart is editable a
   expect(mati(screen.getByRole("textbox", { name: "Cari barang" }))).toBe(false);
 
   keadaan.putus = false;
-  await u.click(screen.getByRole("button", { name: "Simpan (F9)" }));
+  await u.click(screen.getByRole("button", { name: "Proses (F9)" }));
   await screen.findByTestId("nomor-nota", {}, { timeout: 10_000 });
   expect(await a.notaByKunci(TOKO2, keadaan.kunci)).toHaveLength(1);
   expect(await a.riwayatHariIni(TOKO2, 50, 0)).toHaveLength(1);

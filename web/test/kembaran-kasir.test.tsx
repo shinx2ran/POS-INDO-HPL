@@ -58,12 +58,12 @@ function pasang(a: AdapterPalsu, jalan = "/kasir") {
 const log = (a: AdapterPalsu, aksi: string) => a.log.filter((l) => l.aksi === aksi);
 const angkaDari = (testid: string) => Number(screen.getByTestId(testid).textContent!.replace(/\D/g, ""));
 const totalToko = (toko: string) => Number(/Total Rp ([\d.]+)/.exec(screen.getByTestId(`total-toko-${toko}`).textContent!)![1]!.replace(/\./g, ""));
-const simpan = (u: U) => u.click(screen.getByRole("button", { name: "Simpan (F9)" }));
+const simpan = (u: U) => u.click(screen.getByRole("button", { name: "Proses (F9)" }));
 const kolomQty = () => screen.getAllByTestId("baris-keranjang").map((_, i) => (screen.getByLabelText(`Qty baris ${i + 1}`) as HTMLInputElement).value);
 /** the rows of the search result (not the store selector's options) */
 const hasil = () => within(screen.getByRole("listbox", { name: "Hasil cari" })).queryAllByRole("option");
 const PESAN_BAGI = "Stok lama tidak cukup; sisanya diambil dari stok CV. Periksa total.";
-const PESAN_UBAH = "Stok berubah; keranjang disesuaikan. Periksa total, lalu tekan Simpan lagi.";
+const PESAN_UBAH = "Stok berubah; keranjang disesuaikan. Periksa total, lalu tekan Proses lagi.";
 
 async function ketik(u: U, teks: string) {
   const cari = await screen.findByRole("textbox", { name: "Cari barang" });
@@ -595,7 +595,7 @@ describe("K3 second round", () => {
     await u.clear(q);
     await u.type(q, "250");
     await simpan(u);
-    expect(await screen.findByText(`${PESAN_BAGI} Jumlah diubah. Periksa total, lalu tekan Simpan lagi.`)).toBeTruthy();
+    expect(await screen.findByText(`${PESAN_BAGI} Jumlah diubah. Periksa total, lalu tekan Proses lagi.`)).toBeTruthy();
     expect(kolomQty()).toEqual(["200", "50"]);
     expect(log(a, "simpan_keranjang")).toHaveLength(0);
   }, 30_000);

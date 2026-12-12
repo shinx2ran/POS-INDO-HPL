@@ -42,7 +42,7 @@ const tombolDitahan = () => screen.getByRole("button", { name: /^Ditahan/ }) as 
 const dialogDitahan = () => screen.findByRole("dialog", { name: "Nota ditahan" });
 const lanjutkanLog = (a: AdapterPalsu) => a.log.filter((x) => x.aksi === "lanjutkan_nota_ditahan");
 const baris = () => screen.queryAllByTestId("baris-keranjang");
-const PESAN_ISI = "Keranjang masih berisi. Simpan, tahan atau kosongkan dulu.";
+const PESAN_ISI = "Keranjang masih berisi. Proses, tahan atau kosongkan dulu.";
 
 async function tambah(u: U, teks: string, jumlah: number) {
   await screen.findByRole("textbox", { name: "Cari barang" });
@@ -157,7 +157,7 @@ describe("the Ditahan button of Kasir", () => {
     await tambah(u, "hpl putih", 1);
     await u.type(screen.getByLabelText("Uang diterima"), "5000000");
     const lepas = tahanJawaban(a, "simpan_nota");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await waitFor(() => expect(tombolDitahan().disabled).toBe(true));
     await u.keyboard("{F8}");
     expect(screen.queryByRole("dialog", { name: "Nota ditahan" })).toBeNull();
@@ -213,7 +213,7 @@ describe("Lanjutkan from the dialog", () => {
     await waitFor(() => expect(tombolDitahan().textContent).toBe("Ditahan (1) (F8)"));
     expect(barisAsal).toHaveLength(2);
     await u.type(screen.getByLabelText("Uang diterima"), "5000000");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await screen.findByTestId("nomor-nota");
     const jual = a.log.filter((x) => x.aksi === "simpan_nota");
     expect(jual).toHaveLength(1);
@@ -368,6 +368,6 @@ describe("the Ditahan screen and the dialog resume a held cart the same way", ()
     // exactly what the Ditahan screen gives for this cart (test kembaran-kasir "a held cart is split once when it is resumed")
     expect((screen.getByLabelText("Qty baris 1") as HTMLInputElement).value).toBe("5");
     expect(Number(screen.getByTestId("total").textContent!.replace(/\D/g, ""))).toBe(5 * 130_000);
-    expect(await screen.findByText("Stok berubah; keranjang disesuaikan. Periksa total, lalu tekan Simpan lagi.")).toBeTruthy();
+    expect(await screen.findByText("Stok berubah; keranjang disesuaikan. Periksa total, lalu tekan Proses lagi.")).toBeTruthy();
   }, 60_000);
 });

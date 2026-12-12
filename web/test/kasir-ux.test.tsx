@@ -105,7 +105,7 @@ describe("A3 the change is as prominent as the Total", () => {
     pasang(await masuk());
     await tambah(u, "hpl putih", 1);
     await u.type(screen.getByLabelText("Uang diterima"), "200000");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     const nomor = await screen.findByTestId("nomor-nota");
     const kembali = await screen.findByTestId("kembali-cetak");
     expect(kembali.textContent).toBe("Kembali Rp 15.000");
@@ -120,7 +120,7 @@ describe("A3 the change is as prominent as the Total", () => {
     await tambah(u, "hpl putih", 1);
     await u.click(screen.getByRole("button", { name: "Transfer" }));
     await u.type(screen.getByLabelText("Referensi transfer"), "REF-1");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     await screen.findByTestId("nomor-nota");
     expect(screen.queryByTestId("kembali-cetak")).toBeNull();
   });
@@ -169,7 +169,7 @@ describe("A4 keyboard path", () => {
     await u.click(screen.getByRole("button", { name: "Nota kertas" }));
     fireEvent.change(screen.getByLabelText("Nomor nota kertas"), { target: { value: "K-001" } });
     fireEvent.change(screen.getByLabelText("Tanggal nota kertas"), { target: { value: "2026-12-01" } });
-    await u.click(screen.getByRole("button", { name: /Simpan nota kertas/ }));
+    await u.click(screen.getByRole("button", { name: /Proses nota kertas/ }));
     await screen.findByRole("dialog");
     (document.activeElement as HTMLElement | null)?.blur();
     cari.focus();
@@ -208,7 +208,7 @@ describe("A5 a chosen option is not drawn like the main action", () => {
     expect(screen.getByRole("button", { name: "Transfer" }).getAttribute("aria-pressed")).toBe("true");
     expect(kelas(screen.getByRole("button", { name: "Transfer" }))).toContain("tombol-pilih");
     expect(kelas(screen.getByRole("button", { name: "Tunai" }))).not.toContain("tombol-pilih");
-    expect(kelas(screen.getByRole("button", { name: /Simpan/ }))).toContain("bg-blue-800");
+    expect(kelas(screen.getByRole("button", { name: /Proses/ }))).toContain("bg-blue-800");
   });
 
   it("the Nota kertas toggle is tinted while on, not solid", async () => {
@@ -231,7 +231,7 @@ describe("review fixes: messages in view, no sticky bar, modifiers, reprint, dis
     const u = userEvent.setup();
     pasang(await masuk());
     await tambah(u, "hpl putih", 1);
-    const baris = screen.getByRole("button", { name: /Simpan/ }).parentElement!;
+    const baris = screen.getByRole("button", { name: /Proses/ }).parentElement!;
     expect(kelas(baris).some((k) => k.includes("sticky"))).toBe(false);
   });
 
@@ -242,7 +242,7 @@ describe("review fixes: messages in view, no sticky bar, modifiers, reprint, dis
     await tambah(u, "hpl putih", 1);
     await u.type(screen.getByLabelText("Uang diterima"), "1000");
     sp.mockClear();
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     const pesan = await screen.findByText(/Uang diterima kurang/i);
     await waitFor(() => expect(pada().some((e) => e.contains(pesan))).toBe(true));
     expect(screen.getByRole("status").textContent).toMatch(/Uang diterima kurang/i);   // role kept
@@ -290,7 +290,7 @@ describe("review fixes: messages in view, no sticky bar, modifiers, reprint, dis
     pasang(await masuk());
     await tambah(u, "hpl putih", 1);
     await u.type(screen.getByLabelText("Uang diterima"), "200000");
-    await u.click(screen.getByRole("button", { name: /Simpan/ }));
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
     const nomor = (await screen.findByTestId("nomor-nota")).textContent!;
     expect(screen.getByTestId("kembali-cetak").textContent).toBe("Kembali Rp 15.000");
     await u.click(screen.getByRole("button", { name: "Kembali" }));
