@@ -144,7 +144,7 @@ Phases:
 
 | Phase | What | Due | State |
 |---|---|---|---|
-| L1 | New money kinds (`setoran_modal`, `terima_pinjaman`, `bayar_pinjaman`, `beli_aset`, `jual_aset`, `setor_pajak`; `kas_masuk_lain.sumber`, `kas_keluar_lain.utang_lama`), tables `aset_tetap`, `pinjaman`, `saldo_awal_neraca` with their actions, and the owner screen "Saldo awal neraca" plus the new kinds on Kas harian | before Sun 3 Jan 2027 | to do |
+| L1 | New money kinds (`setoran_modal`, `terima_pinjaman`, `bayar_pinjaman`, `beli_aset`, `jual_aset`, `setor_pajak`; `kas_masuk_lain.sumber`, `kas_keluar_lain.utang_lama`), tables `aset_tetap`, `pinjaman`, `saldo_awal_neraca` with their actions, and the owner screen "Saldo awal neraca" plus the new kinds on Kas harian | before Sun 3 Jan 2027 | done 12 Dec: database, owner reads, Keuangan page, Uang pemilik (decision 325; 4 breaker rounds) |
 | L2 | Expense categories with the fiscal mark (`kategori_biaya.fiskal`, `pasal`): the Biaya screen pulled forward from Phase 3 | January 2027 | to do |
 | L3 | Commercial laba rugi, neraca, arus kas (views and reads) with the balance tests (8.6 point 9) | Q1 2027 | to do |
 | L4 | Fiscal version (`koreksi_fiskal`, fiscal depreciation, PPh badan estimate) and the PP 55 recap (`pengaturan_pajak.rezim_pph`) | Q1 2027 | to do |
