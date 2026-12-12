@@ -76,6 +76,16 @@ BEGIN
        AND EXISTS (SELECT 1 FROM nota n WHERE n.toko_id = NEW.id AND n.tanggal < NEW.mulai_jual) THEN
       RAISE EXCEPTION 'ATURAN:toko:mulai_jual_terkunci' USING ERRCODE = 'PT422';
     END IF;
+    -- [rev 3.45] ... nor once the store has an asset, a loan, an opening position or an owner money row of 8.6
+    -- (the day splits opening assets and loans from bought or received ones)
+    IF NEW.mulai_jual IS DISTINCT FROM OLD.mulai_jual
+       AND (EXISTS (SELECT 1 FROM aset_tetap a WHERE a.toko_id = NEW.id)
+            OR EXISTS (SELECT 1 FROM pinjaman p WHERE p.toko_id = NEW.id)
+            OR EXISTS (SELECT 1 FROM saldo_awal_neraca s WHERE s.toko_id = NEW.id)
+            OR EXISTS (SELECT 1 FROM mutasi_uang u WHERE u.toko_id = NEW.id AND u.jenis IN ('setoran_modal', 'terima_pinjaman',
+                         'bayar_pinjaman', 'beli_aset', 'jual_aset', 'setor_pajak'))) THEN
+      RAISE EXCEPTION 'ATURAN:toko:mulai_jual_terkunci' USING ERRCODE = 'PT422';
+    END IF;
   END IF;
   RETURN NEW;
 END $$;
@@ -695,8 +705,12 @@ BEGIN
     RAISE EXCEPTION 'ATURAN:mutasi_uang:aset_tetap' USING ERRCODE = 'PT422';
   END IF;
   IF NEW.aset_tetap_id IS NOT NULL THEN
-    SELECT a.toko_id, a.harga_perolehan, a.tanggal_dilepas, a.harga_jual INTO ast FROM aset_tetap a WHERE a.id = NEW.aset_tetap_id;
+    SELECT a.toko_id, a.harga_perolehan, a.tanggal_dilepas, a.harga_jual, a.tanggal_perolehan INTO ast FROM aset_tetap a WHERE a.id = NEW.aset_tetap_id;
     IF NOT FOUND OR ast.toko_id <> NEW.toko_id THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:aset_tetap_toko' USING ERRCODE = 'PT422'; END IF;
+    -- [rev 3.45] an opening asset (owned before the store's mulai_jual) is in the opening position: never paid by a beli_aset row
+    IF NEW.jenis = 'beli_aset' AND ast.tanggal_perolehan < (SELECT t.mulai_jual FROM toko t WHERE t.id = NEW.toko_id) THEN
+      RAISE EXCEPTION 'ATURAN:mutasi_uang:aset_tetap_awal' USING ERRCODE = 'PT422';
+    END IF;
     -- beli_aset pays the cost; jual_aset receives the sale price of a released asset; one row of each kind per asset
     IF (NEW.jenis = 'beli_aset' AND NEW.jumlah <> -ast.harga_perolehan)
        OR (NEW.jenis = 'jual_aset' AND (ast.tanggal_dilepas IS NULL OR NEW.jumlah IS DISTINCT FROM ast.harga_jual))
@@ -1480,6 +1494,16 @@ BEGIN
   IF TG_OP = 'UPDATE' AND OLD.tanggal_dilepas IS NOT NULL
      AND (NEW.tanggal_dilepas IS DISTINCT FROM OLD.tanggal_dilepas OR NEW.harga_jual IS DISTINCT FROM OLD.harga_jual) THEN
     RAISE EXCEPTION 'ATURAN:aset_tetap:dilepas_sekali' USING ERRCODE = 'PT422';
+  END IF;
+  -- [rev 3.45] the money fields are fixed once a money row links the asset or it is released (simpan_aset_tetap
+  -- refuses first: ASET_SUDAH_DIBAYAR)
+  IF TG_OP = 'UPDATE'
+     AND (NEW.harga_perolehan, NEW.tanggal_perolehan, NEW.kelompok_fiskal, NEW.metode_fiskal, NEW.umur_komersial_bulan,
+          NEW.akumulasi_komersial_awal, NEW.akumulasi_fiskal_awal)
+         IS DISTINCT FROM (OLD.harga_perolehan, OLD.tanggal_perolehan, OLD.kelompok_fiskal, OLD.metode_fiskal,
+          OLD.umur_komersial_bulan, OLD.akumulasi_komersial_awal, OLD.akumulasi_fiskal_awal)
+     AND (OLD.tanggal_dilepas IS NOT NULL OR EXISTS (SELECT 1 FROM mutasi_uang u WHERE u.aset_tetap_id = NEW.id)) THEN
+    RAISE EXCEPTION 'ATURAN:aset_tetap:terkunci' USING ERRCODE = 'PT422';
   END IF;
   RETURN NEW;
 END $$;

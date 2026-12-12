@@ -6,6 +6,7 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DbUji } from "./hitung-bantu.ts";
 import { CV, KASIR, KONSULTAN, PEMILIK, SENIOR, TGL1, TOKO2, W1, aksi, aksiOk, hitungBaris, isiUji, kunciBaru } from "./isi-uji.ts";
+import { bacaView } from "./saldo-bantu.ts";
 
 let db: DbUji;
 let k: pg.Client;
@@ -35,6 +36,15 @@ const asetAwal = (o: Record<string, unknown> = {}) => ({ id: null, nama: "Mobil 
   akumulasi_komersial_awal: 7500000, akumulasi_fiskal_awal: 15000000, ...o });
 const asetBeli = (o: Record<string, unknown> = {}) => ({ id: null, nama: "Rak Besi Uji", tanggal_perolehan: TGL1,
   harga_perolehan: 4000000, kelompok_fiskal: "1", umur_komersial_bulan: 48, metode_fiskal: "garis_lurus", ...o });
+/** Runs fn in a transaction that is rolled back, so the world the later cases share is left as it was. */
+const laluBatal = async (fn: () => Promise<void>) => {
+  await k.query("BEGIN");
+  try {
+    await fn();
+  } finally {
+    await k.query("ROLLBACK");
+  }
+};
 
 describe("roles (decision 325: the pemilik only)", () => {
   const AKSI_BARU: [string, unknown][] = [
@@ -52,6 +62,58 @@ describe("roles (decision 325: the pemilik only)", () => {
   it.each([KASIR, SENIOR])("catat_kas_masuk on rekening refused for %s (PERAN_TIDAK_BOLEH {kolom: 'tempat'})", async (u) => {
     expect(await aksi(k, u, CV, "catat_kas_masuk", { versi: 1, tempat: "rekening", jumlah: 1000, catatan: "Bunga uji" }, o1))
       .toMatchObject({ kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "tempat" } });
+  });
+});
+
+// [rev 3.45] review: moving the first selling day would turn an opening asset or loan into a bought one (or
+// back), so it is fixed once the store has any of the money of 8.6 (2)-(5). Run before the later cases write
+// any, each in a transaction rolled back.
+describe("[rev 3.45] simpan_toko: mulai_jual fixed once the store has an asset, a loan, an opening position or an owner money row", () => {
+  const pindah = (toko: string, mulai_jual: string) => aksi(k, PEMILIK, toko, "simpan_toko", { versi: 1, mulai_jual }, o1);
+  const mulai = async (toko: string) => (await k.query("SELECT mulai_jual::text AS m FROM toko WHERE id = $1", [toko])).rows[0].m as string;
+  const TERKUNCI = { kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "mulai_jual", sebab: "keuangan_sudah_ada" } };
+
+  it("a store with none of these still moves either way (a kas row of 4.10 does not fix it)", async () => {
+    await laluBatal(async () => {
+      await aksiOk(k, PEMILIK, CV, "catat_kas_masuk", { versi: 1, tempat: "rekening", sumber: "bunga_bank", jumlah: 100, catatan: "Bunga uji" }, o1);
+      expect((await pindah(CV, "2026-12-15")).ok).toBe(true);
+      expect((await pindah(CV, "2026-11-01")).ok).toBe(true);
+      expect((await pindah(TOKO2, "2027-02-10")).ok).toBe(true);
+      expect(await mulai(TOKO2)).toBe("2027-02-10");
+    });
+  });
+
+  it("an opening asset or an opening loan: an earlier move past it refused", async () => {
+    await laluBatal(async () => {
+      await aksiOk(k, PEMILIK, CV, "simpan_aset_tetap", { versi: 1, aset_tetap: asetAwal() }, o1);
+      expect(await pindah(CV, "2026-05-01")).toMatchObject(TERKUNCI);
+      expect(await pindah(CV, "2026-12-15")).toMatchObject(TERKUNCI);
+      expect(await mulai(CV)).toBe("2026-12-01");
+    });
+    await laluBatal(async () => {
+      await pinjamanBaru(CV, { pemberi: "Bank Uji Awal", tanggal: "2026-09-15", saldo_awal: 10000000 });
+      expect(await pindah(CV, "2026-09-01")).toMatchObject(TERKUNCI);
+    });
+  });
+
+  it("a bought asset: a later move past its beli_aset refused", async () => {
+    await laluBatal(async () => {
+      await aksiOk(k, PEMILIK, CV, "simpan_aset_tetap", { versi: 1, aset_tetap: asetBeli(),
+        bayar: { tempat: "rekening", jumlah: 4000000, catatan: "Beli rak" } }, o1);
+      expect(await pindah(CV, "2027-01-10")).toMatchObject(TERKUNCI);
+      expect(await mulai(CV)).toBe("2026-12-01");
+    });
+  });
+
+  it("an opening position or one owner money row alone fixes it too", async () => {
+    await laluBatal(async () => {
+      await aksiOk(k, PEMILIK, CV, "simpan_saldo_awal_neraca", { versi: 1, saldo_bank: 0, baris: [] }, o1);
+      expect(await pindah(CV, "2026-11-01")).toMatchObject(TERKUNCI);
+    });
+    await laluBatal(async () => {
+      await aksiOk(k, PEMILIK, CV, "catat_uang_pemilik", { versi: 1, jenis: "setoran_modal", tempat: "rekening", jumlah: 1, catatan: "Uji" }, o1);
+      expect(await pindah(CV, "2026-11-01")).toMatchObject(TERKUNCI);
+    });
   });
 });
 
@@ -163,6 +225,33 @@ describe("loans: simpan_pinjaman and the two loan kinds", () => {
     expect(e.data.pinjaman).toMatchObject({ saldo_awal: 9000000, sisa: 5000000, catatan: "Dikoreksi", pemberi: "Bank Uji Sejahtera" });
     const c = await aksiOk(k, PEMILIK, CV, "simpan_pinjaman", { versi: 1, pinjaman: { id: p.id, catatan: null } }, o1);
     expect(c.data.pinjaman.catatan).toBeNull();
+  });
+
+  it("[rev 3.45] a loan with a money row: its tanggal never crosses mulai_jual, its saldo_awal never goes from 0 to above 0", async () => {
+    const sisa = async (id: string) => (await k.query("SELECT _sisa_pinjaman(id)::text AS sisa, tanggal::text, saldo_awal::text FROM pinjaman WHERE id = $1",
+      [id])).rows[0];
+    // the reviewer's case: received after mulai_jual, then re-dated as an opening loan carrying the same amount
+    const p = await pinjamanBaru(CV, { pemberi: "Kerabat Uji", tanggal: TGL1 });
+    await aksiOk(k, PEMILIK, CV, "catat_uang_pemilik", { versi: 1, jenis: "terima_pinjaman", tempat: "rekening", jumlah: 5000000,
+      catatan: "Pinjaman kerabat", pinjaman_id: p.id }, o1);
+    expect(await aksi(k, PEMILIK, CV, "simpan_pinjaman", { versi: 1, pinjaman: { id: p.id, tanggal: "2026-11-01", saldo_awal: 5000000 } }, o1))
+      .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pinjaman.tanggal" } });
+    expect(await aksi(k, PEMILIK, CV, "simpan_pinjaman", { versi: 1, pinjaman: { id: p.id, tanggal: "2026-11-01" } }, o1))
+      .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pinjaman.tanggal" } });
+    expect(await sisa(p.id)).toEqual({ sisa: "5000000", tanggal: TGL1, saldo_awal: "0" });
+    // on its own side of mulai_jual it may still move
+    expect((await aksiOk(k, PEMILIK, CV, "simpan_pinjaman", { versi: 1, pinjaman: { id: p.id, tanggal: "2026-12-01" } }, o1)).data.pinjaman)
+      .toMatchObject({ tanggal: "2026-12-01", sisa: 5000000 });
+    // an opening loan at 0 that has received money: no saldo_awal now, and not re-dated after mulai_jual
+    const q = await pinjamanBaru(CV, { pemberi: "Arisan Uji", tanggal: "2026-10-01" });
+    await aksiOk(k, PEMILIK, CV, "catat_uang_pemilik", { versi: 1, jenis: "terima_pinjaman", tempat: "rekening", jumlah: 1000000,
+      catatan: "Pinjaman arisan", pinjaman_id: q.id }, o1);
+    expect(await aksi(k, PEMILIK, CV, "simpan_pinjaman", { versi: 1, pinjaman: { id: q.id, saldo_awal: 2000000 } }, o1))
+      .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pinjaman.saldo_awal" } });
+    expect(await aksi(k, PEMILIK, CV, "simpan_pinjaman", { versi: 1, pinjaman: { id: q.id, tanggal: TGL1 } }, o1))
+      .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pinjaman.tanggal" } });
+    expect(await sisa(q.id)).toEqual({ sisa: "1000000", tanggal: "2026-10-01", saldo_awal: "0" });
+    await aksiOk(k, PEMILIK, CV, "simpan_pinjaman", { versi: 1, pinjaman: { id: q.id, tanggal: "2026-10-15" } }, o1);
   });
 
   it("two stores apart: another store's loan is not found, as a link and as an edit", async () => {
@@ -331,6 +420,13 @@ describe("catat_kas_masuk and catat_kas_keluar: the new fields, and the old payl
       { waktu: "2027-02-04T03:00:00.000Z" })).ok).toBe(true);
   });
 
+  it("[rev 3.45] catat_kas_masuk on rekening before the store's mulai_jual: BELUM_MULAI_JUAL, as catat_uang_pemilik", async () => {
+    const n = await hitungBaris(k, "mutasi_uang");
+    expect(await aksi(k, PEMILIK, TOKO2, "catat_kas_masuk", { versi: 1, tempat: "rekening", sumber: "bunga_bank", jumlah: 1, catatan: "Uji" }, o1))
+      .toMatchObject({ kode: "BELUM_MULAI_JUAL", rincian: { mulai_jual: "2027-02-01" } });
+    expect(await hitungBaris(k, "mutasi_uang")).toBe(n);
+  });
+
   it("catat_kas_keluar: utang_lama only on kas_keluar_lain, never with utang_supplier_lama; the owner kinds refused; old payloads as before", async () => {
     const u = await aksiOk(k, PEMILIK, CV, "catat_kas_keluar", { versi: 1, jenis: "kas_keluar_lain", tempat: "rekening", utang_lama: true,
       jumlah: 300000, catatan: "Bayar utang saudara" }, o1);
@@ -384,5 +480,58 @@ describe("replay: the same key answers the same and writes nothing again", () =>
     expect(b).toMatchObject({ ok: true, ulangan: true, data: a.data });
     expect(await hitung()).toEqual(n);
     expect((await aksi(k, uid, CV, nama, { ...(m as object), versi: 1, catatan: "Lain" }, { ...o1, kunci })).kode).toBe("KUNCI_SUDAH_DIPAKAI");
+  });
+});
+
+// [rev 3.45] review: the drawer's per-kind sums (VSesiKas) add up to uang_seharusnya again with the owner kinds in
+// them, and the closing summary lists every drawer money-out. A fresh session on 7 Jan, rolled back.
+describe("[rev 3.45] the owner kinds in the drawer: VSesiKas columns and the closing summary's kas_keluar", () => {
+  const o3 = { waktu: "2027-01-07T03:00:00.000Z" };
+  const KOLOM = ["modal_awal", "penjualan_tunai", "pelunasan", "kas_masuk", "kas_keluar", "setor_bank"];
+  const vSesi = async (sesi: string) => (await bacaView(k, "VSesiKas", "sesi_kas_id = $1", [sesi]))[0]!;
+  const jumlahKolom = (v: Record<string, unknown>) => KOLOM.reduce((a, c) => a + BigInt(v[c] as string), 0n);
+  const uang = (m: Record<string, unknown>) =>
+    aksiOk(k, PEMILIK, CV, "catat_uang_pemilik", { versi: 1, tempat: "laci", catatan: "Uji laci", ...m }, o3);
+  /** Opens the 7 Jan drawer with 1,000,000 and records setor_pajak 300,000 and setoran_modal 500,000 into it. */
+  const sesiDua = async () => {
+    const sesi = (await aksiOk(k, PEMILIK, CV, "buka_sesi_kas", { versi: 1, modal_awal: 1000000 }, o3)).data.sesi_kas.id as string;
+    await uang({ jenis: "setor_pajak", jumlah: 300000, jenis_pajak: "ppn", masa: "2026-12" });
+    await uang({ jenis: "setoran_modal", jumlah: 500000 });
+    return sesi;
+  };
+  /** The other four kinds into the same drawer: terima 400,000, bayar 150,000, beli_aset 250,000, jual_aset 100,000. */
+  const empatLagi = async () => {
+    const p = await pinjamanBaru(CV, { pemberi: "Laci Uji", tanggal: TGL1 }, o3);
+    await uang({ jenis: "terima_pinjaman", jumlah: 400000, pinjaman_id: p.id });
+    await uang({ jenis: "bayar_pinjaman", jumlah: 150000, pinjaman_id: p.id });
+    const a = await aksiOk(k, PEMILIK, CV, "simpan_aset_tetap", { versi: 1, aset_tetap: asetBeli({ nama: "Kursi Uji", harga_perolehan: 250000 }),
+      bayar: { tempat: "laci", jumlah: 250000, catatan: "Beli kursi" } }, o3);
+    await aksiOk(k, PEMILIK, CV, "lepas_aset_tetap", { versi: 1, aset_tetap_id: a.data.aset_tetap.id, harga_jual: 100000, tempat: "laci",
+      catatan: "Jual kursi" }, o3);
+  };
+
+  it("VSesiKas: modal + the columns = uang_seharusnya (1,200,000, then 1,300,000 with one of each six kinds)", async () => {
+    await laluBatal(async () => {
+      const sesi = await sesiDua();
+      const v = await vSesi(sesi);
+      expect(v).toMatchObject({ uang_seharusnya: "1200000", kas_masuk: "500000", kas_keluar: "-300000" });
+      expect(jumlahKolom(v)).toBe(1200000n);
+      await empatLagi();
+      const w = await vSesi(sesi);
+      // in 500,000 + 400,000 + 100,000; out 300,000 + 150,000 + 250,000
+      expect(w).toMatchObject({ uang_seharusnya: "1300000", kas_masuk: "1000000", kas_keluar: "-700000" });
+      expect(jumlahKolom(w)).toBe(1300000n);
+      expect(BigInt(await laci(sesi))).toBe(1300000n);
+    });
+  });
+
+  it("_ringkasan_sesi: kas_keluar lists setor_pajak, bayar_pinjaman and beli_aset; the money-in kinds are not in it", async () => {
+    await laluBatal(async () => {
+      const sesi = await sesiDua();
+      await empatLagi();
+      const r = (await k.query("SELECT _ringkasan_sesi($1) AS r", [sesi])).rows[0].r;
+      const keluar = (r.kas_keluar as { jenis: string; jumlah: number }[]).map((x) => `${x.jenis} ${x.jumlah}`).sort();
+      expect(keluar).toEqual(["bayar_pinjaman 150000", "beli_aset 250000", "setor_pajak 300000"]);
+    });
   });
 });

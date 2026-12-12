@@ -1124,15 +1124,19 @@ type VTagihanTerbuka @view(sql: """
 # closed one as stored at closing. [Builder decision] kas_keluar includes bayar_supplier and pengembalian.
 # [rev 3.38] (decision 310) tutup_otomatis: a session closed by the next day's buka_sesi_kas; its uang_dihitung and
 # selisih stay NULL (not counted), never 0.
+# [rev 3.45] (8.6 (3), decision 325) the owner kinds in the drawer are summed with the columns of 8.3, so modal_awal +
+# every column = uang_seharusnya still holds for a screen that adds them up: kas_masuk also holds setoran_modal,
+# terima_pinjaman and jual_aset; kas_keluar also bayar_pinjaman, beli_aset and setor_pajak.
 type VSesiKas @view(plural: "vSesiKases", sql: """
   SELECT s.toko_id, s.id AS sesi_kas_id, s.tanggal, (s.toko_terbuka IS NOT NULL) AS terbuka, s.dibuka_oleh, s.dibuka_pada,
          s.modal_awal,
          coalesce(s.uang_seharusnya, s.modal_awal + coalesce(sum(u.jumlah), 0))::bigint AS uang_seharusnya,
          coalesce(sum(u.jumlah) FILTER (WHERE u.jenis = 'penjualan'), 0)::bigint AS penjualan_tunai,
          coalesce(sum(u.jumlah) FILTER (WHERE u.jenis IN ('pelunasan_tempo', 'pelunasan_piutang_awal')), 0)::bigint AS pelunasan,
-         coalesce(sum(u.jumlah) FILTER (WHERE u.jenis = 'kas_masuk_lain'), 0)::bigint AS kas_masuk,
+         coalesce(sum(u.jumlah) FILTER (WHERE u.jenis IN ('kas_masuk_lain', 'setoran_modal', 'terima_pinjaman', 'jual_aset')), 0)::bigint AS kas_masuk,
          coalesce(sum(u.jumlah) FILTER (WHERE u.jenis IN ('pengembalian', 'biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar',
-                                                          'kas_keluar_lain', 'bayar_supplier')), 0)::bigint AS kas_keluar,
+                                                          'kas_keluar_lain', 'bayar_supplier',
+                                                          'bayar_pinjaman', 'beli_aset', 'setor_pajak')), 0)::bigint AS kas_keluar,
          coalesce(sum(u.jumlah) FILTER (WHERE u.jenis = 'setor_bank'), 0)::bigint AS setor_bank,
          s.ditutup_pada, s.ditutup_oleh, s.uang_dihitung, s.selisih, s.catatan_tutup, s.tutup_otomatis
     FROM sesi_kas s LEFT JOIN mutasi_uang u ON u.sesi_kas_id = s.id AND u.tempat = 'laci'

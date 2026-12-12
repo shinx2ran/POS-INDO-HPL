@@ -164,6 +164,10 @@ END $$;
 -- per nota); while it is true simpan_nota takes a nota paid part in cash and the rest by transfer. awalan_nota changed while
 -- the store has a nota, or mulai_jual moved past a saved nota, is MUATAN_TIDAK_VALID {kolom, sebab}
 -- (no Appendix A code exists for them; the row rule is the backstop).
+-- [rev 3.45] mulai_jual also no longer changes, either way, once the store has an aset_tetap, a pinjaman, a
+-- saldo_awal_neraca row or a mutasi_uang row of the six owner kinds of 8.6 (3) (MUATAN_TIDAK_VALID {kolom:
+-- 'mulai_jual', sebab: 'keuangan_sudah_ada'}): the day splits opening assets and loans from bought or received
+-- ones, so a move would turn one into the other.
 CREATE OR REPLACE FUNCTION _aksi_simpan_toko(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
@@ -203,6 +207,14 @@ BEGIN
     IF v_baru.mulai_jual <> v_lama.mulai_jual
        AND EXISTS (SELECT 1 FROM nota n WHERE n.toko_id = v_toko AND n.tanggal < v_baru.mulai_jual) THEN
       PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'mulai_jual', 'sebab', 'nota_sudah_ada'));
+    END IF;
+    IF v_baru.mulai_jual <> v_lama.mulai_jual                                           -- [rev 3.45]
+       AND (EXISTS (SELECT 1 FROM aset_tetap a WHERE a.toko_id = v_toko)
+            OR EXISTS (SELECT 1 FROM pinjaman p WHERE p.toko_id = v_toko)
+            OR EXISTS (SELECT 1 FROM saldo_awal_neraca s WHERE s.toko_id = v_toko)
+            OR EXISTS (SELECT 1 FROM mutasi_uang u WHERE u.toko_id = v_toko AND u.jenis IN ('setoran_modal', 'terima_pinjaman',
+                         'bayar_pinjaman', 'beli_aset', 'jual_aset', 'setor_pajak'))) THEN
+      PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'mulai_jual', 'sebab', 'keuangan_sudah_ada'));
     END IF;
   END IF;
   IF m ? 'modal_awal_default' THEN v_baru.modal_awal_default := _m_uang(m, 'modal_awal_default', true, 'modal_awal_default', 0, 100000000); END IF;

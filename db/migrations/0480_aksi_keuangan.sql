@@ -295,6 +295,9 @@ END $$;
 -- null catatan clears it). lunas true only while the balance is 0 (PINJAMAN_BELUM_LUNAS {sisa}).
 -- [Builder decision] tanggal is never after ctx.tanggal. saldo_awal may be corrected after repayments as long
 -- as the balance stays >= 0 (PINJAMAN_LEBIH_BAYAR {sisa}: the balance the correction would leave).
+-- [rev 3.45] Once the loan has a money row, its tanggal stays on its side of mulai_jual (MUATAN_TIDAK_VALID
+-- {kolom: 'pinjaman.tanggal'}) and saldo_awal does not go from 0 to above 0 (MUATAN_TIDAK_VALID {kolom:
+-- 'pinjaman.saldo_awal'}): money received after the first day re-dated as an opening balance would count twice.
 -- data: {pinjaman: <row> + sisa}.
 CREATE OR REPLACE FUNCTION _aksi_simpan_pinjaman(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
@@ -334,6 +337,14 @@ BEGIN
   END IF;
   v_n.diubah_pada := v_waktu; v_n.diubah_oleh := v_uid;
   IF v_n.tanggal > v_tanggal THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'pinjaman.tanggal')); END IF;
+  IF NOT v_baru AND EXISTS (SELECT 1 FROM mutasi_uang u WHERE u.pinjaman_id = v_id) THEN              -- [rev 3.45]
+    IF (v_n.tanggal < v_t.mulai_jual) <> (v_lama.tanggal < v_t.mulai_jual) THEN
+      PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'pinjaman.tanggal'));
+    END IF;
+    IF v_lama.saldo_awal = 0 AND v_n.saldo_awal > 0 THEN
+      PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'pinjaman.saldo_awal'));
+    END IF;
+  END IF;
   IF v_n.saldo_awal > 0 AND v_n.tanggal >= v_t.mulai_jual THEN
     PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'pinjaman.saldo_awal', 'mulai_jual', v_t.mulai_jual));
   END IF;

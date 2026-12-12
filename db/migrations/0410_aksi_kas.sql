@@ -132,6 +132,8 @@ BEGIN
 END $$;
 
 -- The closing summary of a session (tutup_sesi_kas; also for a reprint of the ringkasan_kas). Read-only.
+-- [rev 3.45] kas_keluar lists every drawer money-out but bayar_supplier and setor_bank (their own lists), so also
+-- the owner kinds bayar_pinjaman, beli_aset and setor_pajak (8.6 (3), decision 325).
 CREATE OR REPLACE FUNCTION _ringkasan_sesi(p_sesi uuid) RETURNS jsonb
 LANGUAGE sql STABLE AS $$
   WITH s AS (SELECT * FROM sesi_kas WHERE id = p_sesi),
@@ -162,7 +164,8 @@ LANGUAGE sql STABLE AS $$
     'kas_keluar', coalesce((SELECT jsonb_agg(jsonb_build_object('jenis', jenis, 'jumlah', -jumlah, 'catatan', catatan,
                                 'dibuat_oleh', dibuat_oleh, 'persetujuan_id', persetujuan_id, 'utang_supplier_lama', utang_supplier_lama)
                                 ORDER BY waktu, id) FROM u
-                              WHERE jenis IN ('biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar', 'pengembalian', 'kas_keluar_lain')
+                              WHERE jenis IN ('biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar', 'pengembalian', 'kas_keluar_lain',
+                                              'bayar_pinjaman', 'beli_aset', 'setor_pajak')   -- [rev 3.45]
                                 AND jumlah < 0), '[]'::jsonb),
     'bayar_supplier', coalesce((SELECT jsonb_agg(jsonb_build_object('supplier_nama', sp.nama, 'jumlah', -u.jumlah,
                                 'referensi', ps.referensi, 'dibuat_oleh', u.dibuat_oleh) ORDER BY u.waktu, u.id)
@@ -190,11 +193,14 @@ $$;
 -- [rev 3.45] 8.6 (3), decision 325: optional sumber ('lain' when absent; stored on every new row) and tempat
 -- ('laci' when absent). 'rekening' only for the pemilik (PERAN_TIDAK_BOLEH {kolom: 'tempat'}, as catat_kas_keluar),
 -- with no session. Every earlier payload is read as before; the answer keeps its shape.
+-- [rev 3.45] 'rekening' before the store's mulai_jual is BELUM_MULAI_JUAL {mulai_jual}, as catat_uang_pemilik
+-- (the bank balance before that day is the opening position, 8.6 (5)); 'laci' is unchanged.
 CREATE OR REPLACE FUNCTION _aksi_catat_kas_masuk(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_peran text; v_jumlah bigint; v_catatan text; v_tempat text; v_sumber text; v_s sesi_kas; v_id uuid := gen_random_uuid();
+  v_mulai date;
 BEGIN
   v_peran := _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
@@ -207,6 +213,10 @@ BEGIN
     PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'tempat', 'peran', v_peran, 'toko_id', v_toko));
   END IF;
   PERFORM _kunci_toko(v_toko);
+  IF v_tempat = 'rekening' THEN                            -- [rev 3.45]
+    SELECT t.mulai_jual INTO v_mulai FROM toko t WHERE t.id = v_toko;
+    IF (ctx ->> 'tanggal')::date < v_mulai THEN PERFORM _tolak('BELUM_MULAI_JUAL', jsonb_build_object('mulai_jual', v_mulai)); END IF;
+  END IF;
   IF v_tempat = 'laci' THEN v_s := _sesi_hari_ini(ctx, v_toko); END IF;
   INSERT INTO mutasi_uang (id, toko_id, tempat, sesi_kas_id, jenis, jumlah, tanggal, waktu, nota_id, pembayaran_id,
       piutang_awal_id, pembayaran_supplier_id, persetujuan_id, catatan, utang_supplier_lama, retur_toqoo,

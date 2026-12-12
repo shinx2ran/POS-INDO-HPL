@@ -565,6 +565,8 @@ export const KASUS: Kasus[] = [
   k("MU11", "aset_tetap_jumlah", { id: ACAK, jumlah: -4000000 }),
   k("MU11", "aset_tetap_jumlah", { id: ACAK }), // a second beli_aset of the asset
   k("MU8", "aset_tetap_jumlah", { jenis: "jual_aset", aset_tetap_id: AT1 }), // not released
+  // [rev 3.45] review: AT1 is an opening asset (2025-06-01, before T1's mulai_jual); the amount is its cost
+  k("MU11", "aset_tetap_awal", { id: ACAK, aset_tetap_id: AT1, jumlah: -160000000 }),
   k("MU12", "pajak", { masa: "2026-13" }),
   k("MU12", "pajak", { jenis_pajak: "pph99" }),
   k("MU12", "pajak", { masa: null }),
@@ -586,6 +588,11 @@ export const KASUS: Kasus[] = [
   k("AT1", "dilepas", { tanggal_dilepas: TGL }),
   k("AT1", "dilepas", { tanggal_dilepas: "2025-05-31", harga_jual: 0 }),
   k("AT3", "dilepas_sekali", { harga_jual: 1 }, true),
+  // [rev 3.45] review: the money fields are fixed once a money row links the asset (MU11 pays AT2) or it is released (AT3)
+  k("AT2", "terkunci", { harga_perolehan: 4000000 }, true),
+  k("AT2", "terkunci", { tanggal_perolehan: "2027-01-04" }, true),
+  k("AT3", "terkunci", { umur_komersial_bulan: 60 }, true),
+  k("AT3", "terkunci", { akumulasi_fiskal_awal: 1000000 }, true),
   k("PJ1", "pemberi", { pemberi: " " }),
   k("PJ1", "saldo_awal", { saldo_awal: -1 }),
   k("PJ1", "saldo_awal_baru", { tanggal: TGL }),
@@ -674,12 +681,33 @@ describe("valid changes are accepted (UPDATE rules)", () => {
     expect(await dalamCoba(db.klien, () => galat(() => perbarui(db.klien, tabel, baris, { awalan_nota: "TX" }))))
       .toBe("PT422:ATURAN:toko:awalan_terkunci");
   });
-  it("mulai_jual may move later while no nota is dated before it (the paper nota N4 is dated 3 Jan), and earlier at any time", async () => {
-    const { tabel, baris } = BARIS.T1;
-    expect(await dalamCoba(db.klien, () => galat(() => perbarui(db.klien, tabel, baris, { mulai_jual: "2027-01-03" })))).toBe("OK");
-    expect(await dalamCoba(db.klien, () => galat(() => perbarui(db.klien, tabel, baris, { mulai_jual: "2027-01-04" }))))
+  // [rev 3.45] review: T1 now holds the money of 8.6, which fixes its mulai_jual (next case); the nota rule is
+  // shown on store 2, which holds none of it
+  it("mulai_jual may move later while no nota is dated before it (store 2's N3 is dated 5 Jan), and earlier at any time", async () => {
+    const { tabel, baris } = BARIS.T2;
+    expect(await dalamCoba(db.klien, () => galat(() => perbarui(db.klien, tabel, baris, { mulai_jual: "2027-01-05" })))).toBe("OK");
+    expect(await dalamCoba(db.klien, () => galat(() => perbarui(db.klien, tabel, baris, { mulai_jual: "2027-01-06" }))))
       .toBe("PT422:ATURAN:toko:mulai_jual_terkunci");
     expect(await dalamCoba(db.klien, () => galat(() => perbarui(db.klien, tabel, baris, { mulai_jual: "2026-12-01" })))).toBe("OK");
+  });
+  it("[rev 3.45] mulai_jual is fixed either way once the store has an asset, a loan, an opening position or an owner money row", async () => {
+    const terkunci = "PT422:ATURAN:toko:mulai_jual_terkunci";
+    // T1 has all of them (and only the paper nota N4 of 3 Jan before 4 Jan)
+    for (const mulai_jual of ["2027-01-03", "2026-12-01"]) {
+      expect(await dalamCoba(db.klien, () => galat(() => perbarui(db.klien, "toko", BARIS.T1.baris, { mulai_jual })))).toBe(terkunci);
+    }
+    // store 2, one at a time
+    const pindahSesudah = (tabel: string, b: Baris) => dalamCoba(db.klien, async () => {
+      await sisip(db.klien, tabel, b);
+      return galat(() => perbarui(db.klien, "toko", BARIS.T2.baris, { mulai_jual: "2026-12-01" }));
+    });
+    expect(await pindahSesudah("aset_tetap", { ...BARIS.AT1.baris, id: id(628), toko_id: T2 })).toBe(terkunci);
+    expect(await pindahSesudah("pinjaman", { ...BARIS.PJ1.baris, id: id(629), toko_id: T2 })).toBe(terkunci);
+    expect(await pindahSesudah("saldo_awal_neraca", { ...BARIS.SN1.baris, id: id(630), toko_id: T2 })).toBe(terkunci);
+    expect(await pindahSesudah("mutasi_uang", { ...BARIS.MU8.baris, id: id(631), toko_id: T2, tempat: "rekening", sesi_kas_id: null }))
+      .toBe(terkunci);
+    // a money row of the kinds of 4.10 does not fix it
+    expect(await pindahSesudah("mutasi_uang", { ...BARIS.MU13.baris, id: id(632), toko_id: T2 })).toBe("OK");
   });
 });
 
