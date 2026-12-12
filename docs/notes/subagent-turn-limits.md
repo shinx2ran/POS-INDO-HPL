@@ -131,3 +131,32 @@ limits (the limit also stops runaway runs; only one job is undersized).
 - A higher limit costs more per review and may only move the reading-first habit to 60 responses. Changes 2 and 5 should be
   tried together with change 1, and the stop rate measured again after about 20 reviews.
 - "Budgets in the brief do not help" compares briefs that also differ in other ways; it is a correlation.
+
+## 7. Follow-up: the first `breaker` runs (kit 2.1, 12 Dec 2026)
+
+Four `breaker` runs (Opus, `maxTurns: 60`) tried to break phase L1 of the financial statements in the same session. They were
+counted from their transcripts the same way as section 2: a response is one model reply, and a "test run" is a shell command
+that runs vitest.
+
+| Run | Responses | Tool calls | One call per response | First throwaway test written | First test run | Test runs | Stopped at the limit |
+|---|---|---|---|---|---|---|---|
+| L1 money rules | 27 | 28 | 26 | response 18 | response 19 | 2 | no |
+| L1 access and store separation | 37 | 37 | 37 | response 21 | response 22 | 2 | no |
+| Re-check of the fixes | 30 | 31 | 29 | response 21 | response 22 | 2 | no |
+| L1 screens | 40 | 43 | 37 | response 26 | response 27 | 4 | no |
+
+- **Stop rate: 0 of 4 (0%)**, against 25 of 89 (28%) for Opus reviewers under the old cap of 30. All four ended with a
+  full report and every problem they claimed came with a failing test (9 reproduced problems in all, plus several
+  "tried and held" lists).
+- **Most of the gain comes from the higher cap, not from new habits.** Two runs (37 and 40 responses) would have been cut
+  under the old cap of 30, and a third used exactly 30. Under the old cap, 2 or 3 of 4 would have stopped.
+- **Testing still starts late:** the first test ran at response 19 to 27 (median about 22), against 25 to 30 or never for the
+  stopped reviewers in 2.2. It is earlier, but still after about two thirds of the old cap spent reading.
+- **One call per response did not improve:** 129 of 134 responses (96%) carried a single tool call, against 91% in 2.2.
+  Batching independent reads (proposal 2) is not happening yet.
+- Briefs followed section 5: one change, at most 3 attack areas, a commit range, no budget. The runs that covered the
+  narrowest change (money rules, 27 responses) were the shortest.
+
+What this means: the 60 cap removed the stops for now, with room to spare (the longest run used 40 of 60). If briefs
+grow, the reading-first and one-call habits will bring the stops back, so changes 2 and 5 still matter. Four runs is a
+small sample: measure again after about 20 `breaker` runs.
