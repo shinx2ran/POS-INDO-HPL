@@ -735,13 +735,13 @@ export class AdapterPalsu implements Adapter {
         return { id: x.id ?? `mutasi-${i}`, jenis: x.jenis, jumlah: x.jumlah, catatan: nota ? null : x.catatan, waktu: x.waktu, dibuatOleh: x.dibuatOleh, notaId: nota?.id ?? null, notaNomor: nota?.nomor ?? null };
       });
   }
-  /** [rev 3.45] DaftarAsetTetap (pemilik): the store's fixed assets, newest acquisition first. */
+  /** [rev 3.45] DaftarAsetTetap (pemilik): the store's fixed assets, oldest acquisition first. */
   async daftarAsetTetap(toko: string): Promise<AsetTetap[]> {
     this.jaringan();
     this.pemilikSaja(toko);
     return this.keuangan.daftarAsetTetap(toko);
   }
-  /** [rev 3.45] DaftarPinjaman (pemilik): the store's loans with their balance, newest first. */
+  /** [rev 3.45] DaftarPinjaman (pemilik): the store's loans with their balance, running loans first. */
   async daftarPinjaman(toko: string): Promise<Pinjaman[]> {
     this.jaringan();
     this.pemilikSaja(toko);

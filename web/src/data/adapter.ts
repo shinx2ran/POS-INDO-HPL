@@ -151,11 +151,11 @@ export interface Adapter {
   sesiKasTutup(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<SesiKasTutup[]>;
   /** [rev 3.25] MutasiSesiKas (pemilik): the drawer rows of one session, in time order. */
   mutasiSesiKas(toko: string, sesi: string): Promise<MutasiSesiKasBaris[]>;
-  /** [rev 3.45] (decision 325) DaftarAsetTetap (pemilik): the store's fixed assets, newest acquisition first. The connector has no such read yet. */
+  /** [rev 3.45] (decision 325) DaftarAsetTetap (pemilik): the store's fixed assets, oldest acquisition first (AsetTetapToko). */
   daftarAsetTetap(toko: string): Promise<AsetTetap[]>;
-  /** [rev 3.45] DaftarPinjaman (pemilik): the store's loans with their balance (`sisa`), newest first. The connector has no such read yet. */
+  /** [rev 3.45] DaftarPinjaman (pemilik): the store's loans with their balance (`sisa`), running loans first (PinjamanToko). */
   daftarPinjaman(toko: string): Promise<Pinjaman[]>;
-  /** [rev 3.45] SaldoAwalNeraca (pemilik): the highest version of the store's opening position with its lines, null when none. The connector has no such read yet. */
+  /** [rev 3.45] SaldoAwalNeraca (pemilik): the highest version of the store's opening position with its lines, null when none (SaldoAwalNeracaToko). */
   saldoAwalNeraca(toko: string): Promise<SaldoAwal | null>;
   /** [rev 3.27] The Coretax records of a nota, newest first (read from the nota's events). */
   catatanCoretax(toko: string, notaId: string): Promise<CatatanCoretax[]>;

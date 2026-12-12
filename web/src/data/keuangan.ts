@@ -2,7 +2,7 @@
 // money kinds and their choices, the mapping of a read row, and the pure checks that turn a form into the payload of its action. No screen
 // code here. Money is whole rupiah; Int64 columns arrive as strings or numbers. The database decides: these checks only stop an empty or
 // malformed form at the device, the same way the cash forms do.
-import type { Aksi } from "@pos/kontrak";
+import { type Aksi, normalUuid } from "@pos/kontrak";
 
 type R = Record<string, unknown>;
 
@@ -52,6 +52,7 @@ export interface SaldoAwal {
   dibuatPada: string;
 }
 
+const u = (v: unknown): string => String(normalUuid(v));
 const uang = (v: unknown): number => (v === null || v === undefined || v === "" ? 0 : Number(v));
 const uangN = (v: unknown): number | null => (v === null || v === undefined || v === "" ? null : Number(v));
 const teks = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
@@ -59,7 +60,7 @@ const teksN = (v: unknown): string | null => (v === null || v === undefined ? nu
 
 export function keAsetTetap(r: R): AsetTetap {
   return {
-    id: String(r.id), nama: teks(r.nama), tanggalPerolehan: teks(r.tanggalPerolehan), hargaPerolehan: uang(r.hargaPerolehan), kelompokFiskal: teks(r.kelompokFiskal),
+    id: u(r.id), nama: teks(r.nama), tanggalPerolehan: teks(r.tanggalPerolehan), hargaPerolehan: uang(r.hargaPerolehan), kelompokFiskal: teks(r.kelompokFiskal),
     umurKomersialBulan: uang(r.umurKomersialBulan), metodeFiskal: teks(r.metodeFiskal), akumulasiKomersialAwal: uang(r.akumulasiKomersialAwal),
     akumulasiFiskalAwal: uang(r.akumulasiFiskalAwal), tanggalDilepas: teksN(r.tanggalDilepas), hargaJual: uangN(r.hargaJual), dibuatPada: teks(r.dibuatPada),
     dibuatOleh: teks(r.dibuatOleh), diubahPada: teks(r.diubahPada), diubahOleh: teks(r.diubahOleh),
@@ -67,13 +68,13 @@ export function keAsetTetap(r: R): AsetTetap {
 }
 export function kePinjaman(r: R): Pinjaman {
   return {
-    id: String(r.id), pemberi: teks(r.pemberi), tanggal: teks(r.tanggal), saldoAwal: uang(r.saldoAwal), catatan: teksN(r.catatan), lunas: r.lunas === true,
+    id: u(r.id), pemberi: teks(r.pemberi), tanggal: teks(r.tanggal), saldoAwal: uang(r.saldoAwal), catatan: teksN(r.catatan), lunas: r.lunas === true,
     sisa: uang(r.sisa), dibuatPada: teks(r.dibuatPada), dibuatOleh: teks(r.dibuatOleh), diubahPada: teks(r.diubahPada), diubahOleh: teks(r.diubahOleh),
   };
 }
 export function keSaldoAwal(r: R, baris: R[]): SaldoAwal {
   return {
-    id: String(r.id), versi: uang(r.versi), saldoBank: uang(r.saldoBank), dibuatPada: teks(r.dibuatPada),
+    id: u(r.id), versi: uang(r.versi), saldoBank: uang(r.saldoBank), dibuatPada: teks(r.dibuatPada),
     baris: baris.map((b) => ({ noBaris: uang(b.noBaris), jenis: teks(b.jenis), nama: teks(b.nama), jumlah: uang(b.jumlah) })).sort((a, b) => a.noBaris - b.noBaris),
   };
 }

@@ -94,11 +94,11 @@ export class KeuanganPalsu {
   // ---- reads (pemilik; the caller checked the role) ----
   daftarAsetTetap(toko: string): AsetTetap[] {
     return this.aset.filter((a) => a.tokoId === toko).map(({ tokoId: _t, ...a }) => structuredClone(a))
-      .sort((x, y) => y.tanggalPerolehan.localeCompare(x.tanggalPerolehan) || x.nama.localeCompare(y.nama, "id"));
+      .sort((x, y) => x.tanggalPerolehan.localeCompare(y.tanggalPerolehan) || x.id.localeCompare(y.id));   // as AsetTetapToko
   }
   daftarPinjaman(toko: string): Pinjaman[] {
     return this.pinjaman.filter((p) => p.tokoId === toko).map(({ tokoId: _t, ...p }) => ({ ...structuredClone(p), sisa: this.sisa(p.id) }))
-      .sort((x, y) => y.tanggal.localeCompare(x.tanggal) || x.pemberi.localeCompare(y.pemberi, "id"));
+      .sort((x, y) => Number(x.lunas) - Number(y.lunas) || x.tanggal.localeCompare(y.tanggal) || x.id.localeCompare(y.id));   // as PinjamanToko: running loans first
   }
   saldoAwalNeraca(toko: string): SaldoAwal | null {
     const x = this.saldo.filter((s) => s.tokoId === toko).sort((a, b) => b.versi - a.versi)[0];
