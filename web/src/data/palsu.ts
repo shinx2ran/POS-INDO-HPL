@@ -6,7 +6,7 @@
 import { hitungNota, type PajakHitungNota } from "@pos/hitung";
 import {
   JENIS_PERSETUJUAN_KASIR, JENIS_PERSETUJUAN_PEMBELIAN, type Jawaban, type Kwitansi, MEREK_CETAK_MAKS, PESAN_KODE, PESAN_NOTA_BARIS, PESAN_NOTA_MAKS, type Peran,
-  rapikanTeksCetak, teksCetakSah,
+  panjangCatatan, rapikanTeksCetak, teksCetakSah,
 } from "@pos/kontrak";
 import { CoretaxPalsu } from "./palsu-coretax.ts";
 import { type Adapter, GalatMasuk, GalatTransport, type MasukanPutusan, type PenggunaAuth } from "./adapter.ts";
@@ -1330,11 +1330,11 @@ export class AdapterPalsu implements Adapter {
           if (aksi === "catat_kas_keluar") {
             if (tempat === "rekening" && !["biaya", "prive", "komisi_dibayar", "kas_keluar_lain"].includes(String(m.jenis))) throw new Tolak("JENIS_TIDAK_BOLEH_DI_REKENING", { jenis: m.jenis });
             if (utangLama && (m.jenis !== "kas_keluar_lain" || m.utang_supplier_lama === true)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "utang_lama" });
-            if (utangLama && String(m.catatan ?? "").trim().length < 5) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "catatan" });
+            if (utangLama && panjangCatatan(String(m.catatan ?? "")) < 5) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "catatan" });
           }
           if (tempat === "rekening") {
             const mulai = this.tokoDari(c.toko).mulaiJual;
-            if (aksi === "catat_kas_masuk" && c.tanggal < mulai) throw new Tolak("BELUM_MULAI_JUAL", { mulai_jual: mulai });
+            if (c.tanggal < mulai) throw new Tolak("BELUM_MULAI_JUAL", { mulai_jual: mulai });
           }
         }
         const s = tempat === "laci" ? this.sesiTerbuka(c.toko) : undefined;

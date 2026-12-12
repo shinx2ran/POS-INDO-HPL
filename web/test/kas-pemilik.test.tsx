@@ -186,6 +186,18 @@ describe("Kas masuk and Kas keluar lain", () => {
     expect(log(a, "catat_kas_keluar")[0]!.muatan).toEqual({ versi: 1, jenis: "kas_keluar_lain", jumlah: 20_000, catatan: "Lama listrik", persetujuan_id: null, utang_lama: true });
     await waitFor(() => expect(uangSeharusnya()).toContain("80.000"));
   });
+  it("the note of an utang lama counts characters, not UTF-16 units: three emoji are refused on the screen", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    await u.click(screen.getByRole("button", { name: "Kas keluar" }));
+    await u.selectOptions(screen.getByLabelText("Jenis kas keluar"), "kas_keluar_lain");
+    await u.click(screen.getByLabelText("Utang lama (sebelum mulai jual)"));
+    await u.type(screen.getByLabelText("Jumlah"), "20000");
+    await u.type(screen.getByLabelText("Catatan kas"), "\u{1F600}\u{1F600}\u{1F600}");
+    await u.click(screen.getByRole("button", { name: "Simpan" }));
+    expect(await screen.findByText("Catatan minimal 5 karakter untuk utang lama.")).toBeTruthy();
+    expect(log(a, "catat_kas_keluar")).toHaveLength(0);
+  });
   it("an ordinary Kas keluar still carries no utang_lama", async () => {
     const u = userEvent.setup();
     const a = await siap();

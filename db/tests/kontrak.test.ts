@@ -245,6 +245,54 @@ describe("the selling schemas refuse what the database refuses", () => {
   });
 });
 
+describe("the L1 payloads read as the SQL readers read them (8.6, decision 325)", () => {
+  /** zod and the SQL reader agree: zod accepts exactly when the routine does not refuse the payload as MUATAN_TIDAK_VALID */
+  const sama = async (nama: "catat_kas_masuk" | "catat_kas_keluar" | "catat_uang_pemilik" | "simpan_pinjaman" | "simpan_aset_tetap", m: Record<string, unknown>, boleh: boolean) => {
+    const sql = await aksi(k, PEMILIK, CV, nama, m);
+    const sqlBaca = sql.ok || sql.kode !== "MUATAN_TIDAK_VALID";
+    expect([nama, JSON.stringify(m), MUATAN[nama]!.safeParse(m).success, sqlBaca]).toEqual([nama, JSON.stringify(m), boleh, boleh]);
+    return sql;
+  };
+  it("a JSON null is absent for every optional field of catat_kas_masuk and catat_kas_keluar", async () => {
+    await sama("catat_kas_masuk", { versi: 1, jenis: null, jumlah: 1000, catatan: "Bunga", tempat: "rekening", sumber: null }, true);
+    await sama("catat_kas_masuk", { versi: 1, jumlah: 1000, catatan: "Bunga", tempat: null, sumber: null }, true);
+    await sama("catat_kas_keluar", { versi: 1, jenis: "biaya", tempat: "rekening", jumlah: 1000, catatan: "Uji", utang_supplier_lama: null, retur_toqoo: null, utang_lama: null,
+      persetujuan_id: null }, true);
+    await sama("catat_kas_keluar", { versi: 1, jenis: "biaya", tempat: null, jumlah: 1000, catatan: "Uji" }, true);
+    // required fields stay required
+    await sama("catat_kas_masuk", { versi: 1, jumlah: 1000, catatan: null, tempat: "rekening" }, false);
+    await sama("catat_kas_keluar", { versi: 1, jenis: null, jumlah: 1000, catatan: "Uji" }, false);
+  });
+  it("the 5-character note of an utang_lama counts code points of the space-trimmed text", async () => {
+    const lama = (catatan: string) => ({ versi: 1, jenis: "kas_keluar_lain", tempat: "rekening", jumlah: 1000, catatan, utang_lama: true });
+    await sama("catat_kas_keluar", lama("\u{1F600}\u{1F600}\u{1F600}"), false);
+    await sama("catat_kas_keluar", lama("  ab\u{1F600}  "), false);
+    await sama("catat_kas_keluar", lama("\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}"), true);
+    await sama("catat_kas_keluar", lama("  abcde  "), true);
+  });
+  it("masa is trimmed of spaces before the pattern test, and a blank masa is absent", async () => {
+    const pajak = (masa: unknown) => ({ versi: 1, jenis: "setor_pajak", tempat: "rekening", jumlah: 1000, catatan: "Uji", jenis_pajak: "ppn", masa });
+    await sama("catat_uang_pemilik", pajak(" 2027-01 "), true);
+    await sama("catat_uang_pemilik", pajak("2027-13"), false);
+    await sama("catat_uang_pemilik", pajak("   "), false);   // setor_pajak needs a masa
+    await sama("catat_uang_pemilik", pajak(null), false);
+    await sama("catat_uang_pemilik", { versi: 1, jenis: "setoran_modal", tempat: "rekening", jumlah: 1000, catatan: "Uji", masa: "   ", jenis_pajak: null, pinjaman_id: null }, true);
+    await sama("catat_uang_pemilik", { versi: 1, jenis: "setoran_modal", tempat: "rekening", jumlah: 1000, catatan: "Uji", masa: "2027-01" }, false);
+  });
+  it("a JSON null is absent in an edit of a pinjaman and of an aset tetap", async () => {
+    const p = await aksiOk(k, PEMILIK, CV, "simpan_pinjaman", { versi: 1, pinjaman: { id: null, pemberi: "Bank Kontrak", tanggal: "2026-06-01", saldo_awal: 1000 } });
+    const pid = p.data.pinjaman.id as string;
+    await sama("simpan_pinjaman", { versi: 1, pinjaman: { id: pid, pemberi: null, tanggal: null, saldo_awal: null, catatan: null, lunas: null } }, true);
+    const t = await aksiOk(k, PEMILIK, CV, "simpan_aset_tetap", { versi: 1, aset_tetap: { id: null, nama: "Rak Kontrak", tanggal_perolehan: "2026-06-01", harga_perolehan: 1000000,
+      kelompok_fiskal: "1", umur_komersial_bulan: 48, metode_fiskal: "garis_lurus" } });
+    const tid = t.data.aset_tetap.id as string;
+    await sama("simpan_aset_tetap", { versi: 1, aset_tetap: { id: tid, nama: null, tanggal_perolehan: null, harga_perolehan: null, kelompok_fiskal: null, umur_komersial_bulan: null,
+      metode_fiskal: null, akumulasi_komersial_awal: null, akumulasi_fiskal_awal: null }, bayar: null }, true);
+    // a value of the wrong type is still refused by both
+    await sama("simpan_pinjaman", { versi: 1, pinjaman: { id: pid, lunas: "ya" } }, false);
+  });
+});
+
 describe("the hold, approval, Koreksi and Batalkan schemas refuse what the database refuses", () => {
   const bentuk = ["MUATAN_TIDAK_VALID", "ALASAN_WAJIB", "PERSETUJUAN_BELUM_DIDUKUNG"];
   // the replacement cart; its ids are filled in when the test runs (BRG and SJ are set by beforeAll)

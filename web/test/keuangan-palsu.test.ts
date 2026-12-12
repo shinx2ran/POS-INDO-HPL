@@ -2,6 +2,7 @@
 // db/migrations/0480_aksi_keuangan.sql and the catat_kas_masuk / catat_kas_keluar extensions of 0410: pemilik only, the loan balance, the asset
 // money fields locked after payment, BELUM_MULAI_JUAL, release once, the drawer sums. Every name and number is invented.
 import { describe, expect, it } from "vitest";
+import { MUATAN } from "@pos/kontrak";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { type AdapterPalsu } from "../src/data/palsu.ts";
 import { kelompokJenisKas, labelJenisKas } from "../src/data/sesi-kas.ts";
@@ -222,6 +223,20 @@ describe("catat_kas_masuk and catat_kas_keluar extensions", () => {
     expect(await aksi(a, CV, "catat_kas_keluar", { jenis: "kas_keluar_lain", jumlah: 1000, catatan: "Utang lama", utang_lama: true, utang_supplier_lama: true })).toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "utang_lama" } });
     await ok(a, CV, "catat_kas_keluar", { jenis: "kas_keluar_lain", jumlah: 1000, catatan: "Bayar utang listrik", utang_lama: true });
     expect((await laci(a)).kasKeluar).toBe(-2000);
+  });
+  it("kas keluar on the rekening before the store's first selling day is BELUM_MULAI_JUAL, as the SQL (0410), like kas masuk", async () => {
+    const a = await pemilik();
+    expect(await aksi(a, TOKO2, "catat_kas_keluar", { jenis: "biaya", tempat: "rekening", jumlah: 1000, catatan: "Uji" })).toMatchObject({ kode: "BELUM_MULAI_JUAL" });
+  });
+  it("the utang_lama note counts characters as char_length(btrim()): three emoji are too short in zod and in the fake, five are enough", async () => {
+    const muatan = (catatan: string) => ({ versi: 1, jenis: "kas_keluar_lain", jumlah: 1000, catatan, utang_lama: true });
+    expect(MUATAN.catat_kas_keluar!.safeParse(muatan("\u{1F600}\u{1F600}\u{1F600}")).success).toBe(false);
+    expect(MUATAN.catat_kas_keluar!.safeParse(muatan("  \u{1F600}\u{1F600}\u{1F600}  ")).success).toBe(false);
+    expect(MUATAN.catat_kas_keluar!.safeParse(muatan("\u{1F600}".repeat(5))).success).toBe(true);
+    const a = await pemilik();
+    await buka(a);
+    expect(await aksi(a, CV, "catat_kas_keluar", muatan("\u{1F600}\u{1F600}\u{1F600}"))).toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "catatan" } });
+    await ok(a, CV, "catat_kas_keluar", muatan("\u{1F600}".repeat(5)));
   });
 });
 

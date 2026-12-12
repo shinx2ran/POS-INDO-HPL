@@ -8,7 +8,7 @@
 // The entry survives leaving the screen (useNiat `simpan`, as Penyesuaian does): it comes back frozen with the same key and
 // its form (which form, the amount, the note, the kind, the reference: kept in the intent's display copy `Tampil`), and the
 // top bar locks the store again. An ok that landed while the screen was closed is shown once when it is opened (decision 281).
-import type { Aksi, Jawaban } from "@pos/kontrak";
+import { type Aksi, type Jawaban, panjangCatatan } from "@pos/kontrak";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import type { KeadaanLaci, MutasiLaci, SesiKas } from "../data/jenis.ts";
@@ -264,7 +264,7 @@ function KasHarianToko({ toko }: { toko: string }) {
     setMinta(false);
     // the refusal keeps the key: the resend with the approval's id goes under it
     const lama = jenis === "kas_keluar_lain" && utangLama;
-    if (lama && catatan.trim().length < 5) { setPesan("Catatan minimal 5 karakter untuk utang lama."); return; }
+    if (lama && panjangCatatan(catatan.trim()) < 5) { setPesan("Catatan minimal 5 karakter untuk utang lama."); return; }
     const h = await kirimLaci("keluar", "catat_kas_keluar", { jenis, jumlah, catatan: catatan.trim(), persetujuan_id: persetujuanId, ...(lama ? { utang_lama: true } : {}) }, { label: `Kas keluar ${rupiah(jumlah)}` });
     if (h?.jenis === "tolak" && h.jawaban.kode === "KAS_KELUAR_PERLU_PERSETUJUAN") setMinta(true);
   };
