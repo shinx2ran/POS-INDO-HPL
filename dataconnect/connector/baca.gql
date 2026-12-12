@@ -1233,3 +1233,45 @@ query TugasCoretax($toko: UUID!, $selesai: Boolean, $batas: Int!, $lewati: Int!)
     selesai selesaiPada
   }
 }
+
+# [rev 3.45] pemilik. The owner's "Keuangan" page (8.6 (2), (4), (5); decision 325): the store's fixed assets, its
+# loans with their balances (VPinjaman) and the latest version of its opening position with its lines. Owner only,
+# like the actions that write them (class keuangan of 8.6, konsultan reads come with the statements, L3).
+query AsetTetapToko($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  asetTetaps(where: { tokoId: { eq: $toko } }, orderBy: [{ tanggalPerolehan: ASC }, { id: ASC }], limit: 500) {
+    id nama tanggalPerolehan hargaPerolehan kelompokFiskal umurKomersialBulan metodeFiskal akumulasiKomersialAwal
+    akumulasiFiskalAwal tanggalDilepas hargaJual diubahPada
+    mutasiUangs_on_asetTetap(limit: 2) { id jenis jumlah tempat tanggal }
+  }
+}
+
+query PinjamanToko($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vPinjamen(where: { tokoId: { eq: $toko } }, orderBy: [{ lunas: ASC }, { tanggal: ASC }, { pinjamanId: ASC }], limit: 500) {
+    pinjamanId pemberi tanggal saldoAwal catatan lunas diterima dibayar sisa diubahPada
+  }
+}
+
+query SaldoAwalNeracaToko($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  saldoAwalNeracas(where: { tokoId: { eq: $toko } }, orderBy: [{ versi: DESC }], limit: 1) {
+    id versi saldoBank dibuatOleh dibuatPada
+    posisiAwalLains_on_saldoAwalNeraca(orderBy: [{ noBaris: ASC }], limit: 200) { noBaris jenis nama jumlah }
+  }
+}

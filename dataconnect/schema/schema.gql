@@ -1261,6 +1261,21 @@ type VSaldoSupplier @view(sql: """
   jatuhTempoTerdekat: Date
 }
 
+# [rev 3.45] VPinjaman (8.6 (4), decision 325): one row per loan of the store with its balance, sisa = saldo_awal
+# + Σ of its money rows (terima_pinjaman +, bayar_pinjaman −), and the sums received and repaid. Read by the owner's
+# "Keuangan" page (PinjamanToko).
+type VPinjaman @view(sql: """
+  SELECT p.toko_id, p.id AS pinjaman_id, p.pemberi, p.tanggal, p.saldo_awal, p.catatan, p.lunas,
+         coalesce(sum(u.jumlah) FILTER (WHERE u.jenis = 'terima_pinjaman'), 0)::bigint AS diterima,
+         (-coalesce(sum(u.jumlah) FILTER (WHERE u.jenis = 'bayar_pinjaman'), 0))::bigint AS dibayar,
+         (p.saldo_awal + coalesce(sum(u.jumlah), 0))::bigint AS sisa, p.diubah_pada
+    FROM pinjaman p LEFT JOIN mutasi_uang u ON u.pinjaman_id = p.id
+   GROUP BY p.id
+""") {
+  tokoId: UUID  pinjamanId: UUID  pemberi: String  tanggal: Date  saldoAwal: Int64  catatan: String  lunas: Boolean
+  diterima: Int64  dibayar: Int64  sisa: Int64  diubahPada: Timestamp
+}
+
 # VKasPembelianTunai: the counter's cash-outs for goods (8.4 supporting views): mutasi_uang jenis
 # 'pembelian_tunai' (jumlah as a positive amount) minus what kaitkan_kas_pembelian and a purchase's kas_tunai
 # attached to bills (alokasi_utang_supplier sumber 'kas_tunai'); dikaitkan = that attached sum.
