@@ -12,8 +12,9 @@ import type { Aksi, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import type { KeadaanLaci, MutasiLaci, SesiKas } from "../data/jenis.ts";
+import { type FormUangPemilik, formUangPemilikKosong, JENIS_PAJAK, JENIS_UANG_PEMILIK, type JenisUangPemilik, muatanUangPemilik, type Pinjaman, SUMBER_KAS_MASUK } from "../data/keuangan.ts";
 import { saring } from "../data/saring.ts";
-import { labelJenisKas } from "../data/sesi-kas.ts";
+import { type KelompokKas as Kelompok, kelompokJenisKas as kelompokJenis, labelJenisKas } from "../data/sesi-kas.ts";
 import { rupiah, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { bolehSemuaNota } from "../komponen/Kerangka.tsx";
 import { useBaca } from "../komponen/kirim.ts";
@@ -33,14 +34,11 @@ const JENIS_KELUAR = [
   ["biaya", "Biaya"], ["pembelian_tunai", "Pembelian tunai"], ["prive", "Prive"], ["komisi_dibayar", "Komisi dibayar"], ["kas_keluar_lain", "Lainnya"],
 ] as const;
 
-/** The quick filter of "Mutasi laci": each kind of drawer row belongs to one group (display only; the figures come from the read). */
-type Kelompok = "penjualan" | "pelunasan" | "masuk" | "keluar" | "setor";
+/** The quick filter of "Mutasi laci" (the groups: data/sesi-kas.ts kelompokJenisKas). */
 const KELOMPOK: readonly { kunci: Kelompok; nama: string; warna: WarnaLencana }[] = [
   { kunci: "penjualan", nama: "Penjualan", warna: "hijau" }, { kunci: "pelunasan", nama: "Pelunasan", warna: "biru" },
   { kunci: "masuk", nama: "Masuk", warna: "hijau" }, { kunci: "keluar", nama: "Keluar", warna: "merah" }, { kunci: "setor", nama: "Setor", warna: "kuning" },
 ];
-const kelompokJenis = (jenis: string): Kelompok =>
-  jenis === "penjualan" ? "penjualan" : jenis.startsWith("pelunasan") ? "pelunasan" : jenis === "kas_masuk_lain" ? "masuk" : jenis === "setor_bank" ? "setor" : "keluar";
 const awalBesar = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 type KunciUrut = "waktu" | "jenis" | "catatan" | "petugas" | "jumlah";
 
@@ -61,13 +59,21 @@ function RincianLaci({ x, testid }: { x: SesiKas; testid: string }) {
 }
 
 type Form = "masuk" | "keluar" | "setor" | "tutup" | null;
-/** The intents of this screen: the four forms and the opening of the drawer. */
-type Nama = "masuk" | "keluar" | "setor" | "tutup" | "buka";
-const NAMA_NIAT: readonly Nama[] = ["buka", "masuk", "keluar", "setor", "tutup"];
-const BERHASIL: Record<Nama, string> = { buka: "Laci dibuka", masuk: "Kas masuk dicatat", keluar: "Kas keluar dicatat", setor: "Setor bank dicatat", tutup: "Sesi kas ditutup" };
+/** The intents of this screen: the four forms, the owner's money form (Uang pemilik) and the opening of the drawer. */
+type Nama = "masuk" | "keluar" | "setor" | "tutup" | "buka" | "pemilik";
+const NAMA_NIAT: readonly Nama[] = ["buka", "masuk", "keluar", "setor", "tutup", "pemilik"];
+const BERHASIL: Record<Nama, string> = {
+  buka: "Laci dibuka", masuk: "Kas masuk dicatat", keluar: "Kas keluar dicatat", setor: "Setor bank dicatat", tutup: "Sesi kas ditutup", pemilik: "Uang pemilik dicatat",
+};
 /** The display copy kept with an intent: the banner's label, what the closing summary needs, and the form as it was sent. */
-interface Tampil { label?: string; tanggal?: string; form?: Form; jumlah?: number; catatan?: string; jenis?: string; referensi?: string }
-const SEBUTAN: Record<Nama, string> = { buka: "pembukaan laci", masuk: "kas masuk", keluar: "kas keluar", setor: "setoran bank", tutup: "penutupan laci" };
+interface Tampil {
+  label?: string; tanggal?: string; form?: Form; jumlah?: number; catatan?: string; jenis?: string; referensi?: string;
+  /** [rev 3.45] the extra fields of Kas masuk (tempat, sumber) and Kas keluar (utang lama), and the owner's money form when it was the one sent */
+  tempat?: "laci" | "rekening"; sumber?: string; utangLama?: boolean; uangPemilik?: FormUangPemilik | null;
+}
+const SEBUTAN: Record<Nama, string> = {
+  buka: "pembukaan laci", masuk: "kas masuk", keluar: "kas keluar", setor: "setoran bank", tutup: "penutupan laci", pemilik: "uang pemilik",
+};
 
 /** Keyed by store: a switch reopens the screen empty, so nothing of the other store's drawer, form or approval dialog stays. */
 export function KasHarian() {
@@ -105,6 +111,14 @@ function KasHarianToko({ toko }: { toko: string }) {
   const [catatan, setCatatan] = useState(pulih?.catatan ?? "");
   const [jenis, setJenis] = useState<string>(pulih?.jenis ?? "biaya");
   const [referensi, setReferensi] = useState(pulih?.referensi ?? "");
+  // [rev 3.45] (decision 325) Kas masuk: where the money goes (the pemilik may choose the bank account) and its source; Kas keluar lain: an opening debt paid
+  const [tempat, setTempat] = useState<"laci" | "rekening">(pulih?.tempat ?? "laci");
+  const [sumber, setSumber] = useState(pulih?.sumber ?? "lain");
+  const [utangLama, setUtangLama] = useState(pulih?.utangLama ?? false);
+  // [rev 3.45] "Uang pemilik" (pemilik only): the four money kinds of the owner; the form is open while `uangPemilik` is set
+  const pemilik = tokoAktif?.peran === "pemilik";
+  const [uangPemilik, setUangPemilik] = useState<FormUangPemilik | null>(pulih?.uangPemilik ?? null);
+  const [pinjaman, setPinjaman] = useState<Pinjaman[] | null>(null);
   const [minta, setMinta] = useState(false);
   // [rev 3.38] the opening form shown over an open session of an earlier day ("Buka laci hari ini"); a frozen opening keeps it shown
   const [bukaBaru, setBukaBaru] = useState(() => niat.tidakPasti("buka"));
@@ -143,13 +157,29 @@ function KasHarianToko({ toko }: { toko: string }) {
 
   const ulang = (f: Form) => {
     setForm(f);
+    setUangPemilik(null);
     setBukaBaru(false);
     setJumlah(0);
     setCatatan("");
     setReferensi("");
+    setTempat("laci");
+    setSumber("lain");
+    setUtangLama(false);
     setTolak(null);
     setPesan(null);
   };
+
+  /** [rev 3.45] Open the owner's money form for a kind; the loans are read for the two loan kinds (and for the pick). */
+  const bukaUangPemilik = (j: JenisUangPemilik) => {
+    ulang(null);
+    setUangPemilik(formUangPemilikKosong(j));
+    if (j === "terima_pinjaman" || j === "bayar_pinjaman") void muatPinjaman();
+  };
+  const muatPinjaman = useCallback(async () => {
+    const h = await baca(() => adapter.daftarPinjaman(toko));
+    if (h.ok) setPinjaman(h.nilai);
+    else setPesan(h.pesan);
+  }, [adapter, baca, toko]);
 
   /** The entry whose outcome is unknown, if any: while there is one, the form is locked and nothing else may be sent. */
   const beku = NAMA_NIAT.find((n) => niat.tidakPasti(n)) ?? null;
@@ -161,6 +191,7 @@ function KasHarianToko({ toko }: { toko: string }) {
     const otomatis = nama === "buka" ? (jawaban.data as { sesi_ditutup_otomatis?: { tanggal?: string } } | null | undefined)?.sesi_ditutup_otomatis : undefined;
     setPesan(otomatis?.tanggal ? `Laci dibuka. Laci tanggal ${tanggalPanjang(otomatis.tanggal)} ditutup otomatis tanpa dihitung.` : BERHASIL[nama], true);
     setForm(null);
+    setUangPemilik(null);
     if (nama === "buka") setBukaBaru(false);
     void muat();
     if (nama === "tutup" && jawaban.data) {
@@ -198,7 +229,7 @@ function KasHarianToko({ toko }: { toko: string }) {
     setTolak(null);
     setPesan(null);
     // the form as it is now is kept with the intent: a screen opened again shows it, locked, if the outcome is unknown
-    const salinan: Tampil = { ...tampil, form, jumlah, catatan, jenis, referensi };
+    const salinan: Tampil = { ...tampil, form, jumlah, catatan, jenis, referensi, tempat, sumber, utangLama, uangPemilik };
     const h = await niat.tulis<Record<string, unknown>>(nama, aksi, { versi: 1, ...muatan }, salinan);
     urus(nama, h);
     return h;
@@ -208,7 +239,9 @@ function KasHarianToko({ toko }: { toko: string }) {
     if (!beku) return;
     setPesan(null);
     setTolak(null);
-    const aksi: Record<Nama, Aksi> = { buka: "buka_sesi_kas", masuk: "catat_kas_masuk", keluar: "catat_kas_keluar", setor: "setor_bank", tutup: "tutup_sesi_kas" };
+    const aksi: Record<Nama, Aksi> = {
+      buka: "buka_sesi_kas", masuk: "catat_kas_masuk", keluar: "catat_kas_keluar", setor: "setor_bank", tutup: "tutup_sesi_kas", pemilik: "catat_uang_pemilik",
+    };
     urus(beku, await niat.ulang<Record<string, unknown>>(beku, aksi[beku]));
   };
   /** After an unknown outcome: what the database stored under the kept key (only an ok answer counts as arrived). */
@@ -230,8 +263,18 @@ function KasHarianToko({ toko }: { toko: string }) {
   const keluar = async (persetujuanId: string | null) => {
     setMinta(false);
     // the refusal keeps the key: the resend with the approval's id goes under it
-    const h = await kirimLaci("keluar", "catat_kas_keluar", { jenis, jumlah, catatan: catatan.trim(), persetujuan_id: persetujuanId }, { label: `Kas keluar ${rupiah(jumlah)}` });
+    const lama = jenis === "kas_keluar_lain" && utangLama;
+    if (lama && catatan.trim().length < 5) { setPesan("Catatan minimal 5 karakter untuk utang lama."); return; }
+    const h = await kirimLaci("keluar", "catat_kas_keluar", { jenis, jumlah, catatan: catatan.trim(), persetujuan_id: persetujuanId, ...(lama ? { utang_lama: true } : {}) }, { label: `Kas keluar ${rupiah(jumlah)}` });
     if (h?.jenis === "tolak" && h.jawaban.kode === "KAS_KELUAR_PERLU_PERSETUJUAN") setMinta(true);
+  };
+
+  const simpanUangPemilik = async () => {
+    if (!uangPemilik) return;
+    const h = muatanUangPemilik(uangPemilik);
+    if (!h.ok) { setPesan(h.pesan); return; }
+    const nama = JENIS_UANG_PEMILIK.find(([v]) => v === uangPemilik.jenis)![1];
+    await kirimLaci("pemilik", "catat_uang_pemilik", h.muatan, { label: `${nama} ${rupiah(uangPemilik.jumlah)}` });
   };
 
   const tutup = async () => {
@@ -338,7 +381,30 @@ function KasHarianToko({ toko }: { toko: string }) {
                   </select>
                 </label>
               ) : null}
+              {form === "masuk" ? (
+                <>
+                  <label className="text-sm">Sumber{" "}
+                    <select aria-label="Sumber kas masuk" className="rounded border px-1" disabled={kunciForm} value={sumber} onChange={(e) => setSumber(e.target.value)}>
+                      {SUMBER_KAS_MASUK.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+                    </select>
+                  </label>
+                  {pemilik ? (
+                    <label className="text-sm">Tempat{" "}
+                      <select aria-label="Tempat kas masuk" className="rounded border px-1" disabled={kunciForm} value={tempat} onChange={(e) => setTempat(e.target.value as "laci" | "rekening")}>
+                        <option value="laci">Laci</option>
+                        <option value="rekening">Rekening</option>
+                      </select>
+                    </label>
+                  ) : null}
+                </>
+              ) : null}
               <InputUang id="jumlah-kas" label={form === "tutup" ? "Uang dihitung di laci" : "Jumlah"} nilai={jumlah} ubah={setJumlah} disabled={kunciForm} autoFocus />
+              {form === "keluar" && jenis === "kas_keluar_lain" ? (
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" disabled={kunciForm} checked={utangLama} onChange={(e) => setUtangLama(e.target.checked)} />
+                  Utang lama (sebelum mulai jual)
+                </label>
+              ) : null}
               {form === "setor" ? <label className="text-sm">Referensi <input aria-label="Referensi setor" disabled={kunciForm} maxLength={100} className="w-full rounded border px-2 py-1" value={referensi} onChange={(e) => setReferensi(e.target.value)} /></label> : null}
               <label className="text-sm">Catatan <input aria-label="Catatan kas" disabled={kunciForm} maxLength={200} className="w-full rounded border px-2 py-1" value={catatan} onChange={(e) => setCatatan(e.target.value)} /></label>
               {form === "tutup" ? <p className="text-sm">Selisih: <b>{rupiah(jumlah - s.uangSeharusnya)}</b></p> : null}
@@ -347,7 +413,7 @@ function KasHarianToko({ toko }: { toko: string }) {
               )) : null}
               <div className="flex gap-2">
                 <Tombol disabled={kunciForm} onClick={() => {
-                  if (form === "masuk") void kirimLaci("masuk", "catat_kas_masuk", { jenis: "kas_masuk_lain", jumlah, catatan: catatan.trim() }, { label: `Kas masuk ${rupiah(jumlah)}` });
+                  if (form === "masuk") void kirimLaci("masuk", "catat_kas_masuk", { jenis: "kas_masuk_lain", jumlah, catatan: catatan.trim(), sumber, ...(pemilik ? { tempat } : {}) }, { label: `Kas masuk ${rupiah(jumlah)}` });
                   else if (form === "keluar") void keluar(null);
                   else if (form === "setor") void kirimLaci("setor", "setor_bank", { jumlah, referensi: referensi.trim() || null, catatan: catatan.trim() || null }, { label: `Setor bank ${rupiah(jumlah)}` });
                   else void tutup();
@@ -355,6 +421,17 @@ function KasHarianToko({ toko }: { toko: string }) {
                 <Tombol varian="kedua" disabled={kunciForm} onClick={() => setForm(null)}>Batal</Tombol>
               </div>
             </div>
+          ) : null}
+        </Kartu>
+      ) : null}
+      {pemilik && laci ? (
+        <Kartu className="mt-3" aria-label="Uang pemilik" judul="Uang pemilik">
+          <p className="ds-keterangan mb-2">Uang yang dimasukkan atau dikeluarkan pemilik: modal, pinjaman dan setoran pajak. Pilih laci atau rekening.</p>
+          <div className="ds-aksi">
+            {JENIS_UANG_PEMILIK.map(([v, t]) => <Tombol key={v} varian="kedua" disabled={kunciForm} onClick={() => bukaUangPemilik(v)}>{t}</Tombol>)}
+          </div>
+          {uangPemilik ? (
+            <FormUangPemilikIsi f={uangPemilik} ubah={setUangPemilik} pinjaman={pinjaman} kunci={kunciForm} onSimpan={() => void simpanUangPemilik()} onBatal={() => setUangPemilik(null)} />
           ) : null}
         </Kartu>
       ) : null}
@@ -453,5 +530,55 @@ function KasPerToko({ kartu, aktif, pindah }: { kartu: { toko: { id: string; nam
       <div className="ds-panel-total mt-3"><span>Total uang di laci (dua toko)</span><b data-testid="total-laci">{rupiah(jumlahSeharusnya)}</b></div>
       {kartu.some((x) => !x.laci.sesi) ? <div className="ds-keterangan mt-1">Laci yang belum dibuka tidak dihitung.</div> : null}
     </Kartu>
+  );
+}
+
+const labelUangPemilik = (j: JenisUangPemilik) => JENIS_UANG_PEMILIK.find(([v]) => v === j)![1];
+
+/** The owner's money form: the kind is chosen by the button that opened it; a loan kind names a loan, setor pajak names the tax and its month. */
+function FormUangPemilikIsi({ f, ubah, pinjaman, kunci, onSimpan, onBatal }: {
+  f: FormUangPemilik; ubah: (f: FormUangPemilik) => void; pinjaman: Pinjaman[] | null; kunci: boolean; onSimpan: () => void; onBatal: () => void;
+}) {
+  const set = (p: Partial<FormUangPemilik>) => ubah({ ...f, ...p });
+  const pakaiPinjaman = f.jenis === "terima_pinjaman" || f.jenis === "bayar_pinjaman";
+  // a closed loan never moves; a repayment needs a balance
+  const pilihan = (pinjaman ?? []).filter((p) => !p.lunas && (f.jenis === "terima_pinjaman" || p.sisa > 0));
+  return (
+    <div className="mt-4 flex max-w-md flex-col gap-2 border-t pt-4" aria-label="Form uang pemilik">
+      <h3 className="font-semibold">{labelUangPemilik(f.jenis)}</h3>
+      <label className="text-sm">Tempat{" "}
+        <select aria-label="Tempat uang" className="rounded border px-1" disabled={kunci} value={f.tempat} onChange={(e) => set({ tempat: e.target.value as "laci" | "rekening" })}>
+          <option value="laci">Laci</option>
+          <option value="rekening">Rekening</option>
+        </select>
+      </label>
+      {pakaiPinjaman ? (
+        <label className="text-sm">Pinjaman{" "}
+          <select aria-label="Pinjaman" className="rounded border px-1" disabled={kunci} value={f.pinjamanId} onChange={(e) => set({ pinjamanId: e.target.value })}>
+            <option value="">Pilih pinjaman</option>
+            {pilihan.map((p) => <option key={p.id} value={p.id}>{p.pemberi} (sisa {rupiah(p.sisa)})</option>)}
+          </select>
+          {pinjaman && !pilihan.length ? <span className="ds-keterangan block">Belum ada pinjaman yang bisa dipilih. Tambahkan pinjaman di halaman <Link className="ds-tautan" to="/keuangan">Keuangan</Link>.</span> : null}
+        </label>
+      ) : null}
+      {f.jenis === "setor_pajak" ? (
+        <>
+          <label className="text-sm">Jenis pajak{" "}
+            <select aria-label="Jenis pajak" className="rounded border px-1" disabled={kunci} value={f.jenisPajak} onChange={(e) => set({ jenisPajak: e.target.value })}>
+              {JENIS_PAJAK.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+            </select>
+          </label>
+          <label className="text-sm">Masa pajak (tahun-bulan){" "}
+            <input aria-label="Masa pajak" disabled={kunci} maxLength={7} placeholder="2027-01" className="w-28 rounded border px-2 py-1" value={f.masa} onChange={(e) => set({ masa: e.target.value })} />
+          </label>
+        </>
+      ) : null}
+      <InputUang id="jumlah-uang-pemilik" label="Jumlah" nilai={f.jumlah} ubah={(n) => set({ jumlah: n })} disabled={kunci} autoFocus />
+      <label className="text-sm">Catatan <input aria-label="Catatan uang pemilik" disabled={kunci} maxLength={200} className="w-full rounded border px-2 py-1" value={f.catatan} onChange={(e) => set({ catatan: e.target.value })} /></label>
+      <div className="flex gap-2">
+        <Tombol disabled={kunci} onClick={onSimpan}>Simpan</Tombol>
+        <Tombol varian="kedua" disabled={kunci} onClick={onBatal}>Batal</Tombol>
+      </div>
+    </div>
   );
 }

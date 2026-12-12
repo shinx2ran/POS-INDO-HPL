@@ -34,6 +34,7 @@ import { HalPenyesuaian } from "./hal/Penyesuaian.tsx";
 import { HalPersetujuan } from "./hal/Persetujuan.tsx";
 import { Riwayat } from "./hal/Riwayat.tsx";
 import { KartuStok } from "./hal/KartuStok.tsx";
+import { Keuangan } from "./hal/Keuangan.tsx";
 import { SesiKas } from "./hal/SesiKas.tsx";
 import { TugasCoretax } from "./hal/TugasCoretax.tsx";
 import { KeputusanPpn } from "./hal/KeputusanPpn.tsx";
@@ -75,6 +76,7 @@ export function App() {
           <Route path="/kas" element={<KasHarian />} />
           <Route path="/tempo" element={<Tempo />} />
           <Route path="/sesi-kas" element={<SesiKas />} />
+          <Route path="/keuangan" element={<Keuangan />} />
           <Route path="/tugas-coretax" element={<TugasCoretax />} />
           <Route path="/keputusan-ppn" element={<KeputusanPpn />} />
           <Route path="/kartu-stok" element={<KartuStok />} />

@@ -181,6 +181,13 @@ export interface MutasiUangBaris {
   dibuat_oleh: string;
   permintaan_aksi_id: string | null;
   dibuat_pada: string;
+  /** [rev 3.45] (decision 325) the owner kinds of 8.6 (3): the loan, the fixed asset, the tax and its month, the source of a cash-in, a paid opening debt. Absent in an older answer. */
+  pinjaman_id?: string | null;
+  aset_tetap_id?: string | null;
+  jenis_pajak?: string | null;
+  masa?: string | null;
+  sumber?: string | null;
+  utang_lama?: boolean;
 }
 /** data of catat_kas_masuk. */
 export interface DataCatatKasMasuk {
@@ -189,6 +196,66 @@ export interface DataCatatKasMasuk {
 /** data of catat_kas_keluar (jumlah is negative: money leaves). */
 export interface DataCatatKasKeluar {
   mutasi_uang: MutasiUangBaris;
+}
+/** data of catat_uang_pemilik (8.6 (3)): the money row, and the loan with its balance after the row (loan kinds only). */
+export interface DataCatatUangPemilik {
+  mutasi_uang: MutasiUangBaris;
+  pinjaman: { id: string; sisa_sesudah: number } | null;
+}
+/** A fixed asset as simpan_aset_tetap and lepas_aset_tetap answer it (aset_tetap row, 8.6 (2)). */
+export interface AsetTetapBaris {
+  id: string;
+  toko_id: string;
+  nama: string;
+  tanggal_perolehan: string;
+  harga_perolehan: number;
+  kelompok_fiskal: "1" | "2" | "3" | "4" | "bangunan_permanen" | "bangunan_tidak_permanen" | string;
+  umur_komersial_bulan: number;
+  metode_fiskal: "garis_lurus" | "saldo_menurun" | string;
+  akumulasi_komersial_awal: number;
+  akumulasi_fiskal_awal: number;
+  tanggal_dilepas: string | null;
+  harga_jual: number | null;
+  dibuat_pada: string;
+  dibuat_oleh: string;
+  diubah_pada: string;
+  diubah_oleh: string;
+}
+/** data of simpan_aset_tetap and lepas_aset_tetap: the asset, and the beli_aset / jual_aset row when one was written. */
+export interface DataAsetTetap {
+  aset_tetap: AsetTetapBaris;
+  mutasi_uang: MutasiUangBaris | null;
+}
+/** A loan as simpan_pinjaman answers it (pinjaman row + sisa = saldo_awal + Σ terima − Σ bayar, 8.6 (4)). */
+export interface PinjamanBaris {
+  id: string;
+  toko_id: string;
+  pemberi: string;
+  tanggal: string;
+  saldo_awal: number;
+  catatan: string | null;
+  lunas: boolean;
+  dibuat_pada: string;
+  dibuat_oleh: string;
+  diubah_pada: string;
+  diubah_oleh: string;
+  sisa: number;
+}
+/** data of simpan_pinjaman. */
+export interface DataSimpanPinjaman {
+  pinjaman: PinjamanBaris;
+}
+/** One version of the opening position (8.6 (5)), as simpan_saldo_awal_neraca answers it. */
+export interface SaldoAwalNeraca {
+  id: string;
+  toko_id: string;
+  versi: number;
+  saldo_bank: number;
+  baris: { no_baris: number; jenis: "piutang_lain" | "uang_muka" | "utang_lain" | "utang_pajak" | string; nama: string; jumlah: number }[];
+}
+/** data of simpan_saldo_awal_neraca. */
+export interface DataSimpanSaldoAwalNeraca {
+  saldo_awal_neraca: SaldoAwalNeraca;
 }
 /** data of setor_bank: the drawer row (−) and the bank-account row (+). */
 export interface DataSetorBank {

@@ -13,6 +13,7 @@ export const JENIS_AUDIT: { kode: string; label: string; tabel: string[] }[] = [
   { kode: "kas", label: "Kas", tabel: ["sesi_kas", "mutasi_uang", "pembayaran"] },
   { kode: "stok", label: "Stok dan opname", tabel: ["mutasi_stok", "batch_saldo_awal", "stok_opname", "tautan_hitung", "kejadian_opname"] },
   { kode: "pembelian", label: "Pembelian", tabel: ["pembelian", "faktur_masukan", "pembagian_ongkir", "alokasi_utang_supplier", "pembayaran_supplier", "keputusan_ppn_masukan"] },
+  { kode: "keuangan", label: "Keuangan", tabel: ["aset_tetap", "pinjaman", "saldo_awal_neraca", "posisi_awal_lain"] },
   { kode: "persetujuan", label: "Persetujuan dan cetak", tabel: ["permintaan_persetujuan", "antrian_cetak"] },
 ];
 
@@ -35,6 +36,7 @@ const LABEL_TABEL: Record<string, string> = {
   pembelian: "Pembelian", faktur_masukan: "Faktur masukan", pembagian_ongkir: "Pembagian ongkir", alokasi_utang_supplier: "Alokasi utang supplier",
   pembayaran_supplier: "Pembayaran supplier", keputusan_ppn_masukan: "Keputusan PPN masukan",
   permintaan_persetujuan: "Persetujuan", antrian_cetak: "Antrian cetak",
+  aset_tetap: "Aset tetap", pinjaman: "Pinjaman", saldo_awal_neraca: "Saldo awal neraca", posisi_awal_lain: "Posisi awal lain",
 };
 
 const LABEL_AKSI: Record<string, string> = {
@@ -52,6 +54,8 @@ const LABEL_AKSI: Record<string, string> = {
   simpan_nota_kertas: "Simpan nota kertas", sesuaikan_stok: "Sesuaikan stok", muat_saldo_awal: "Muat saldo awal", mulai_opname: "Mulai opname",
   buat_tautan_hitung: "Buat tautan hitung", tarik_tautan_hitung: "Tarik tautan hitung", buka_tautan_hitung: "Buka tautan hitung", kirim_hitung: "Kirim hitungan",
   tutup_hitung_opname: "Tutup hitungan opname", setujui_opname: "Setujui opname", batalkan_opname: "Batalkan opname", pasang_awal: "Pasang awal",
+  catat_uang_pemilik: "Catat uang pemilik", simpan_aset_tetap: "Simpan aset tetap", lepas_aset_tetap: "Lepas aset tetap",
+  simpan_pinjaman: "Simpan pinjaman", simpan_saldo_awal_neraca: "Simpan saldo awal neraca",
 };
 
 const LABEL_KOLOM: Record<string, string> = {

@@ -3,6 +3,7 @@
 // the functions aksiPos and pinPos) and `palsu.ts` (an in-memory fake used by the UI tests, the
 // Playwright smoke test and demos). Switching the route (7.5) or the backend changes only this layer.
 import type { HasilBacaBaris, Jawaban } from "@pos/kontrak";
+import type { AsetTetap, Pinjaman, SaldoAwal } from "./keuangan.ts";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import type { BarisRiwayatStok, BarisTinjau, DataHitungPc, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
 import type {
@@ -150,6 +151,12 @@ export interface Adapter {
   sesiKasTutup(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<SesiKasTutup[]>;
   /** [rev 3.25] MutasiSesiKas (pemilik): the drawer rows of one session, in time order. */
   mutasiSesiKas(toko: string, sesi: string): Promise<MutasiSesiKasBaris[]>;
+  /** [rev 3.45] (decision 325) DaftarAsetTetap (pemilik): the store's fixed assets, newest acquisition first. The connector has no such read yet. */
+  daftarAsetTetap(toko: string): Promise<AsetTetap[]>;
+  /** [rev 3.45] DaftarPinjaman (pemilik): the store's loans with their balance (`sisa`), newest first. The connector has no such read yet. */
+  daftarPinjaman(toko: string): Promise<Pinjaman[]>;
+  /** [rev 3.45] SaldoAwalNeraca (pemilik): the highest version of the store's opening position with its lines, null when none. The connector has no such read yet. */
+  saldoAwalNeraca(toko: string): Promise<SaldoAwal | null>;
   /** [rev 3.27] The Coretax records of a nota, newest first (read from the nota's events). */
   catatanCoretax(toko: string, notaId: string): Promise<CatatanCoretax[]>;
   /** [rev 3.27] TugasCoretax (pemilik): the Coretax tasks of the store; `selesai` null reads both, open ones first, newest opened first. */

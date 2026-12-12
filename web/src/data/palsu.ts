@@ -41,6 +41,8 @@ import type { FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris,
 import type { FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { type BarangPalsu, bb, type Ctx, id, kanon, type M, milli, type MutasiPalsu, type MutasiStokPalsu, type SatuanPalsu, teksQty, Tolak, UUID } from "./palsu-dasar.ts";
 import { BarangMasterPalsu } from "./palsu-barang.ts";
+import { bacaBool, bacaPilihan, KeuanganPalsu } from "./palsu-keuangan.ts";
+import type { AsetTetap, Pinjaman, SaldoAwal } from "./keuangan.ts";
 import { jalankanPelanggan, type PelangganPalsu } from "./palsu-pelanggan.ts";
 import { PembelianPalsu } from "./palsu-beli.ts";
 import { bacaBagianToko, bacaTokoLain, tambahPengaturanPajak, type TokoLain } from "./palsu-pengaturan.ts";
@@ -296,6 +298,8 @@ export class AdapterPalsu implements Adapter {
   readonly stok: StokPalsu;
   /** The item-master import (palsu-barang.ts) */
   readonly master: BarangMasterPalsu;
+  /** [rev 3.45] The owner's money kinds, fixed assets, loans and opening position (palsu-keuangan.ts) */
+  readonly keuangan: KeuanganPalsu;
 
   constructor(opsi: OpsiPalsu = {}) {
     this.sekarang = opsi.sekarang ?? (() => new Date());
@@ -309,15 +313,20 @@ export class AdapterPalsu implements Adapter {
     }
     const induk = this;
     const catatStok = (m: MutasiStokPalsu) => { if (m.qtyMilli !== 0n) induk.mutasiStok.push(m); };
+    const sesiHariIni = (c: Ctx) => {
+      const s = induk.sesiTerbuka(c.toko);
+      if (!s) throw new Tolak("SESI_KAS_BELUM_DIBUKA");
+      if (s.tanggal < c.tanggal) throw new Tolak("SESI_KAS_HARI_LALU", { tanggal: s.tanggal, sesi_kas_id: s.id });
+      return s.id;
+    };
+    this.keuangan = new KeuanganPalsu({
+      mutasi: this.mutasi, idBaru: (awal) => induk.idBaru(awal), sesiHariIni,
+      mulaiJual: (toko) => induk.toko.find((t) => t.id === toko)!.mulaiJual,
+    });
     this.beli = new PembelianPalsu({
       toko: this.toko, barang: this.barang, mutasi: this.mutasi,
       idBaru: (awal) => induk.idBaru(awal),
-      sesiHariIni: (c) => {
-        const s = induk.sesiTerbuka(c.toko);
-        if (!s) throw new Tolak("SESI_KAS_BELUM_DIBUKA");
-        if (s.tanggal < c.tanggal) throw new Tolak("SESI_KAS_HARI_LALU", { tanggal: s.tanggal, sesi_kas_id: s.id });
-        return s.id;
-      },
+      sesiHariIni,
       pakai: (c, idP, jenis, nilai, cocok) => induk.pakai(c, idP, jenis, nilai, cocok),
       catatStok,
     }, CV, TOKO2, this.waktu());
@@ -679,8 +688,11 @@ export class AdapterPalsu implements Adapter {
     return {
       tokoId: s.tokoId, sesiKasId: s.id, tanggal: s.tanggal, terbuka: !s.ditutupPada, dibukaOleh: s.dibukaOleh, dibukaPada: s.dibukaPada,
       modalAwal: s.modalAwal, uangSeharusnya: s.modalAwal + m.reduce((a, x) => a + x.jumlah, 0), penjualanTunai: jum(["penjualan"]),
-      pelunasan: jum(["pelunasan_tempo", "pelunasan_piutang_awal"]), kasMasuk: jum(["kas_masuk_lain"]),
-      kasKeluar: jum(["pengembalian", "biaya", "pembelian_tunai", "prive", "komisi_dibayar", "kas_keluar_lain", "bayar_supplier"]), setorBank: jum(["setor_bank"]),
+      pelunasan: jum(["pelunasan_tempo", "pelunasan_piutang_awal"]),
+      // [rev 3.45] (decision 325) the owner kinds on the drawer are summed into the two columns, as the view VSesiKas does
+      kasMasuk: jum(["kas_masuk_lain", "setoran_modal", "terima_pinjaman", "jual_aset"]),
+      kasKeluar: jum(["pengembalian", "biaya", "pembelian_tunai", "prive", "komisi_dibayar", "kas_keluar_lain", "bayar_supplier", "bayar_pinjaman", "beli_aset", "setor_pajak"]),
+      setorBank: jum(["setor_bank"]),
       ditutupPada: s.ditutupPada, ditutupOleh: s.ditutupOleh, uangDihitung: s.uangDihitung, selisih: s.selisih,
     };
   }
@@ -722,6 +734,24 @@ export class AdapterPalsu implements Adapter {
         const nota = this.notaMutasi(toko, x.jenis, x.catatan);
         return { id: x.id ?? `mutasi-${i}`, jenis: x.jenis, jumlah: x.jumlah, catatan: nota ? null : x.catatan, waktu: x.waktu, dibuatOleh: x.dibuatOleh, notaId: nota?.id ?? null, notaNomor: nota?.nomor ?? null };
       });
+  }
+  /** [rev 3.45] DaftarAsetTetap (pemilik): the store's fixed assets, newest acquisition first. */
+  async daftarAsetTetap(toko: string): Promise<AsetTetap[]> {
+    this.jaringan();
+    this.pemilikSaja(toko);
+    return this.keuangan.daftarAsetTetap(toko);
+  }
+  /** [rev 3.45] DaftarPinjaman (pemilik): the store's loans with their balance, newest first. */
+  async daftarPinjaman(toko: string): Promise<Pinjaman[]> {
+    this.jaringan();
+    this.pemilikSaja(toko);
+    return this.keuangan.daftarPinjaman(toko);
+  }
+  /** [rev 3.45] SaldoAwalNeraca (pemilik): the latest version of the store's opening position, null when none was saved. */
+  async saldoAwalNeraca(toko: string): Promise<SaldoAwal | null> {
+    this.jaringan();
+    this.pemilikSaja(toko);
+    return this.keuangan.saldoAwalNeraca(toko);
   }
   /** [rev 3.27] The Coretax records of a nota (every role that reads nota details), newest first. */
   async catatanCoretax(toko: string, notaId: string): Promise<CatatanCoretax[]> {
@@ -893,6 +923,28 @@ export class AdapterPalsu implements Adapter {
       case "catat_kas_masuk": case "catat_kas_keluar": case "setor_bank":
         baris("mutasi_uang", c.kunci, { jenis: aksi === "catat_kas_masuk" ? "kas_masuk_lain" : aksi === "catat_kas_keluar" ? "kas_keluar" : "setor_bank", jumlah: ([d.mutasi_uang].flat()[0] as M | undefined)?.jumlah ?? null });
         return;
+      case "catat_uang_pemilik": {
+        const u = o("mutasi_uang");
+        if (u) baris("mutasi_uang", u.id, { jenis: u.jenis, tempat: u.tempat, jumlah: u.jumlah, pinjaman_id: u.pinjaman_id, jenis_pajak: u.jenis_pajak, masa: u.masa });
+        return;
+      }
+      case "simpan_aset_tetap": case "lepas_aset_tetap": {
+        const a = o("aset_tetap");
+        const u = o("mutasi_uang");
+        if (a) baris("aset_tetap", a.id, { ...a });
+        if (u) baris("mutasi_uang", u.id, { jenis: u.jenis, tempat: u.tempat, jumlah: u.jumlah, aset_tetap_id: u.aset_tetap_id });
+        return;
+      }
+      case "simpan_pinjaman": {
+        const p = o("pinjaman");
+        if (p) baris("pinjaman", p.id, { ...p });
+        return;
+      }
+      case "simpan_saldo_awal_neraca": {
+        const x = o("saldo_awal_neraca");
+        if (x) baris("saldo_awal_neraca", x.id, { ...x });
+        return;
+      }
       case "buka_sesi_kas": case "tutup_sesi_kas": {
         const s = o("sesi_kas");
         const oto = o("sesi_ditutup_otomatis");
@@ -1172,7 +1224,7 @@ export class AdapterPalsu implements Adapter {
 
   /** A copy of the mutable state; the function puts it back (a refused action leaves no trace). */
   private cadangkan(): () => void {
-    const daftar = [this.barang, this.pelanggan, this.nota, this.sesi, this.mutasi, this.mutasiStok, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar(), ...this.master.daftar()] as unknown[][];
+    const daftar = [this.barang, this.pelanggan, this.nota, this.sesi, this.mutasi, this.mutasiStok, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar(), ...this.master.daftar(), ...this.keuangan.daftar()] as unknown[][];
     const salinan = daftar.map((d) => structuredClone(d));
     const hitung = new Map(this.penghitung);
     return () => {
@@ -1193,6 +1245,8 @@ export class AdapterPalsu implements Adapter {
     if (stk !== null) return { data: stk, peringatan };
     const mst = this.master.jalankan(aksi, c, m, per);
     if (mst !== null) return { data: mst, peringatan };
+    const keu = this.keuangan.jalankan(aksi, c, m);
+    if (keu !== null) return { data: keu, peringatan };
     const plg = jalankanPelanggan({ pelanggan: this.pelanggan, idBaru: (awal) => this.idBaru(awal), toko: this.toko, peranDi: (t) => this.saya().peran[t] }, aksi, c, m);
     if (plg !== null) return { data: plg, peringatan };
     switch (aksi) {
@@ -1262,23 +1316,44 @@ export class AdapterPalsu implements Adapter {
       case "catat_kas_masuk":
       case "catat_kas_keluar":
       case "setor_bank": {
-        const s = this.sesiTerbuka(c.toko);
-        if (!s) throw new Tolak("SESI_KAS_BELUM_DIBUKA");
-        if (s.tanggal < c.tanggal) throw new Tolak("SESI_KAS_HARI_LALU", { tanggal: s.tanggal });
+        // [rev 3.45] (decision 325) the readers of the new fields come first, as the routines read them: tempat and sumber (kas masuk), utang_lama (kas keluar)
+        let tempat: "laci" | "rekening" = "laci";
+        let sumber: string | undefined;
+        let utangLama = false;
+        if (aksi === "catat_kas_masuk" || aksi === "catat_kas_keluar") {
+          if (aksi === "catat_kas_keluar" && typeof m.jenis === "string" && ["bayar_supplier", "setor_bank", "penjualan", "pelunasan_tempo", "pelunasan_piutang_awal", "kas_masuk_lain",
+            "deposit", "setoran_modal", "terima_pinjaman", "bayar_pinjaman", "beli_aset", "jual_aset", "setor_pajak"].includes(m.jenis)) throw new Tolak("JENIS_KAS_TIDAK_BOLEH", { jenis: m.jenis });
+          tempat = (bacaPilihan(m, "tempat", false, "tempat", ["laci", "rekening"]) ?? "laci") as "laci" | "rekening";
+          if (aksi === "catat_kas_masuk") sumber = bacaPilihan(m, "sumber", false, "sumber", ["lain", "bunga_bank", "penjualan_aset_lain", "klaim", "pembulatan"]) ?? "lain";
+          else utangLama = bacaBool(m, "utang_lama", "utang_lama", false) === true;
+          if (tempat === "rekening" && c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "tempat", peran: c.peran, toko_id: c.toko });
+          if (aksi === "catat_kas_keluar") {
+            if (tempat === "rekening" && !["biaya", "prive", "komisi_dibayar", "kas_keluar_lain"].includes(String(m.jenis))) throw new Tolak("JENIS_TIDAK_BOLEH_DI_REKENING", { jenis: m.jenis });
+            if (utangLama && (m.jenis !== "kas_keluar_lain" || m.utang_supplier_lama === true)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "utang_lama" });
+            if (utangLama && String(m.catatan ?? "").trim().length < 5) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "catatan" });
+          }
+          if (tempat === "rekening") {
+            const mulai = this.tokoDari(c.toko).mulaiJual;
+            if (aksi === "catat_kas_masuk" && c.tanggal < mulai) throw new Tolak("BELUM_MULAI_JUAL", { mulai_jual: mulai });
+          }
+        }
+        const s = tempat === "laci" ? this.sesiTerbuka(c.toko) : undefined;
+        if (tempat === "laci" && !s) throw new Tolak("SESI_KAS_BELUM_DIBUKA");
+        if (s && s.tanggal < c.tanggal) throw new Tolak("SESI_KAS_HARI_LALU", { tanggal: s.tanggal });
         const jumlah = Number(m.jumlah);
         const batasKas = this.tokoLain[c.toko]!.batasKasKeluarBebas;
-        if (aksi === "catat_kas_keluar" && jumlah > batasKas) {
+        if (aksi === "catat_kas_keluar" && tempat === "laci" && jumlah > batasKas) {
           if (!m.persetujuan_id) throw new Tolak("KAS_KELUAR_PERLU_PERSETUJUAN", { batas: batasKas });
           // [rev 3.7] own kas_keluar above the limit, judged again at use (decision 190)
           this.pakai(c, String(m.persetujuan_id), "kas_keluar", jumlah, { kas_keluar: jumlah, batas_bebas: batasKas });
         }
-        const tambah = (jenis: string, j: number, tempat: "laci" | "rekening") => {
-          const x: MutasiPalsu = { id: this.idBaru("f"), tokoId: c.toko, tempat, sesiId: tempat === "laci" ? s.id : null, jenis, jumlah: j, catatan: (m.catatan as string) ?? null, waktu: c.waktu, dibuatOleh: c.nama };
+        const tambah = (jenis: string, j: number, tempat: "laci" | "rekening", lebih: Partial<MutasiPalsu> = {}) => {
+          const x: MutasiPalsu = { id: this.idBaru("f"), tokoId: c.toko, tempat, sesiId: tempat === "laci" ? s!.id : null, jenis, jumlah: j, catatan: (m.catatan as string) ?? null, waktu: c.waktu, dibuatOleh: c.nama, ...lebih };
           this.mutasi.push(x);
           return { id: x.id, jumlah: j };
         };
-        if (aksi === "catat_kas_masuk") return { data: { mutasi_uang: tambah("kas_masuk_lain", jumlah, "laci") }, peringatan };
-        if (aksi === "catat_kas_keluar") return { data: { mutasi_uang: tambah(String(m.jenis), -jumlah, "laci") }, peringatan };
+        if (aksi === "catat_kas_masuk") return { data: { mutasi_uang: tambah("kas_masuk_lain", jumlah, tempat, { sumber }) }, peringatan };
+        if (aksi === "catat_kas_keluar") return { data: { mutasi_uang: tambah(String(m.jenis), -jumlah, tempat, utangLama ? { utangLama: true } : {}) }, peringatan };
         return { data: { mutasi_uang: [tambah("setor_bank", -jumlah, "laci"), tambah("setor_bank", jumlah, "rekening")] }, peringatan };
       }
       case "terima_pembayaran_tempo":

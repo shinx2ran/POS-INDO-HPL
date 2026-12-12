@@ -36,6 +36,7 @@ import { notaDariBaca } from "./cetak.ts";
 import type { FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan, FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { keAnggotaToko } from "./anggota.ts";
 import { keKartuStok } from "./kartu-stok.ts";
+import { keAsetTetap, kePinjaman, keSaldoAwal, type AsetTetap, type Pinjaman, type SaldoAwal } from "./keuangan.ts";
 import { keMutasiSesiKas, keSesiKasTutup } from "./sesi-kas.ts";
 import { peta, tanpaKosong } from "./laporan-peta.ts";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
@@ -381,6 +382,20 @@ export class AdapterFirebase implements Adapter {
   }
   async mutasiSesiKas(toko: string, sesi: string): Promise<MutasiSesiKasBaris[]> {
     return ambilDaftar(await this.baca("MutasiSesiKas", { toko, sesi }), "mutasiUangs").map(keMutasiSesiKas);
+  }
+  // [rev 3.45] (decision 325) The three reads of the Keuangan screen. The connector has none of them yet (dataconnect/connector/baca.gql): the names and
+  // fields below are the ones those reads must have (the main session adds them): DaftarAsetTetap (list asetTetaps), DaftarPinjaman (list vPinjamans:
+  // a view with the balance `sisa`), SaldoAwalNeraca (list saldoAwalNeracas, the highest versi, with posisiAwalLains_on_saldoAwalNeraca). Until then
+  // each call is refused by the server and the screen says it could not load.
+  async daftarAsetTetap(toko: string): Promise<AsetTetap[]> {
+    return ambilDaftar(await this.baca("DaftarAsetTetap", { toko }), "asetTetaps").map(keAsetTetap);
+  }
+  async daftarPinjaman(toko: string): Promise<Pinjaman[]> {
+    return ambilDaftar(await this.baca("DaftarPinjaman", { toko }), "vPinjamans").map((r) => kePinjaman({ ...r, id: u(r.pinjamanId ?? r.id) }));
+  }
+  async saldoAwalNeraca(toko: string): Promise<SaldoAwal | null> {
+    const r = ambilDaftar(await this.baca("SaldoAwalNeraca", { toko }), "saldoAwalNeracas")[0];
+    return r ? keSaldoAwal(r, (r.posisiAwalLains_on_saldoAwalNeraca as R[] | undefined) ?? []) : null;
   }
   async catatanCoretax(toko: string, notaId: string): Promise<CatatanCoretax[]> {
     const nota = ambilDaftar(await this.baca("NotaById", { toko, id: notaId }), "notas")[0];

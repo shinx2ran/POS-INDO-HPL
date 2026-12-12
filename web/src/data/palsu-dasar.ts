@@ -69,6 +69,13 @@ export interface MutasiPalsu extends Omit<MutasiLaci, "notaNomor"> {
   tokoId: string;
   tempat: "laci" | "rekening";
   sesiId: string | null;
+  /** [rev 3.45] (decision 325) the links and tags of the owner kinds (palsu-keuangan.ts) and of kas masuk / keluar; absent on every other row */
+  pinjamanId?: string;
+  asetTetapId?: string;
+  jenisPajak?: string;
+  masa?: string;
+  sumber?: string;
+  utangLama?: boolean;
 }
 
 /**

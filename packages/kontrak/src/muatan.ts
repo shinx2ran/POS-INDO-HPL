@@ -220,8 +220,11 @@ export const MuatanTutupSesiKas = z.object({
   minta_cetak: z.boolean().optional(), perangkat: TeksNull(40).optional(),
 });
 
+/** [rev 3.45] (decision 325) `tempat` ('laci' when absent; 'rekening' only for the pemilik) and `sumber` ('lain' when absent) are optional: every earlier payload stays valid. */
+export const SUMBER_KAS_MASUK = ["lain", "bunga_bank", "penjualan_aset_lain", "klaim", "pembulatan"] as const;
 export const MuatanCatatKasMasuk = z.object({
   versi: Versi, jenis: z.literal("kas_masuk_lain").optional(), jumlah: Uang.min(1), catatan: Teks(200).min(1),
+  tempat: z.enum(["laci", "rekening"]).optional(), sumber: z.enum(SUMBER_KAS_MASUK).optional(),
 });
 
 export const MuatanCatatKasKeluar = z.object({
@@ -229,9 +232,56 @@ export const MuatanCatatKasKeluar = z.object({
   jenis: z.enum(["biaya", "pembelian_tunai", "prive", "komisi_dibayar", "pengembalian", "kas_keluar_lain"]),
   tempat: z.enum(["laci", "rekening"]).optional(), utang_supplier_lama: z.boolean().optional(),
   jumlah: Uang.min(1), catatan: Teks(200).min(1), persetujuan_id: IdAtauNull.optional(), retur_toqoo: z.boolean().optional(),
+  /** [rev 3.45] an opening other debt paid (8.6 (5)): 'kas_keluar_lain' only, never with utang_supplier_lama, a note of 5 characters at least */
+  utang_lama: z.boolean().optional(),
 }).refine((m) => !m.utang_supplier_lama || (m.jenis === "kas_keluar_lain" && m.catatan.trim().length >= 5), { path: ["utang_supplier_lama"] })
+  .refine((m) => !m.utang_lama || (m.jenis === "kas_keluar_lain" && !m.utang_supplier_lama && m.catatan.trim().length >= 5), { path: ["utang_lama"] })
   .refine((m) => !m.retur_toqoo || m.jenis === "pengembalian", { path: ["retur_toqoo"] })
   .refine((m) => m.tempat !== "rekening" || ["biaya", "prive", "komisi_dibayar", "kas_keluar_lain"].includes(m.jenis), { path: ["tempat"] });
+
+/** [rev 3.45] catat_uang_pemilik (8.6 (3), decision 325): the pemilik's four money kinds. The loan kinds name a loan; setor_pajak names the tax and its month; no other kind carries those. */
+export const JENIS_UANG_PEMILIK = ["setoran_modal", "terima_pinjaman", "bayar_pinjaman", "setor_pajak"] as const;
+export const JENIS_PAJAK = ["ppn", "pph21", "pph23", "pph25", "pph29", "pph_final_umkm", "pph4_2", "sanksi"] as const;
+export const MuatanCatatUangPemilik = z.object({
+  versi: Versi, jenis: z.enum(JENIS_UANG_PEMILIK), tempat: z.enum(["laci", "rekening"]), jumlah: Uang.min(1), catatan: Teks(200).min(1),
+  pinjaman_id: IdAtauNull.optional(), jenis_pajak: z.union([z.enum(JENIS_PAJAK), z.null()]).optional(),
+  masa: z.union([z.string().regex(/^[0-9]{4}-(0[1-9]|1[0-2])$/), z.null()]).optional(),
+}).refine((m) => (m.jenis === "terima_pinjaman" || m.jenis === "bayar_pinjaman") === (m.pinjaman_id != null), { path: ["pinjaman_id"] })
+  .refine((m) => (m.jenis === "setor_pajak") === (m.jenis_pajak != null), { path: ["jenis_pajak"] })
+  .refine((m) => (m.jenis === "setor_pajak") === (m.masa != null), { path: ["masa"] });
+
+/** [rev 3.45] simpan_aset_tetap (8.6 (2)): `id` null or absent creates, an id edits (a key left out keeps the stored value). `bayar` on a create of an asset bought now only. */
+export const KELOMPOK_FISKAL = ["1", "2", "3", "4", "bangunan_permanen", "bangunan_tidak_permanen"] as const;
+export const MuatanSimpanAsetTetap = z.object({
+  versi: Versi,
+  aset_tetap: z.object({
+    id: IdAtauNull.optional(), nama: Teks(100).min(1).optional(), tanggal_perolehan: Tanggal.optional(), harga_perolehan: Uang.optional(),
+    kelompok_fiskal: z.enum(KELOMPOK_FISKAL).optional(), umur_komersial_bulan: z.number().int().min(1).max(1200).optional(),
+    metode_fiskal: z.enum(["garis_lurus", "saldo_menurun"]).optional(), akumulasi_komersial_awal: Uang.optional(), akumulasi_fiskal_awal: Uang.optional(),
+  }),
+  bayar: z.union([z.object({ tempat: z.enum(["laci", "rekening"]), jumlah: Uang.min(1), catatan: Teks(200).min(1) }), z.null()]).optional(),
+});
+
+/** [rev 3.45] lepas_aset_tetap: sold or written off, once; `tempat` only with harga_jual above 0. */
+export const MuatanLepasAsetTetap = z.object({
+  versi: Versi, aset_tetap_id: Id, harga_jual: Uang, tempat: z.union([z.enum(["laci", "rekening"]), z.null()]).optional(), catatan: Teks(200).min(1),
+}).refine((m) => (m.harga_jual > 0) === (m.tempat != null), { path: ["tempat"] });
+
+/** [rev 3.45] simpan_pinjaman (8.6 (4)): `id` null or absent creates; a key left out keeps the stored value; a null catatan clears it. */
+export const MuatanSimpanPinjaman = z.object({
+  versi: Versi,
+  pinjaman: z.object({
+    id: IdAtauNull.optional(), pemberi: Teks(100).min(1).optional(), tanggal: Tanggal.optional(), saldo_awal: Uang.optional(),
+    catatan: TeksNull(200).optional(), lunas: z.boolean().optional(),
+  }),
+});
+
+/** [rev 3.45] simpan_saldo_awal_neraca (8.6 (5)): a new version of the opening position, at most 200 lines. */
+export const JENIS_POSISI_AWAL = ["piutang_lain", "uang_muka", "utang_lain", "utang_pajak"] as const;
+export const MuatanSimpanSaldoAwalNeraca = z.object({
+  versi: Versi, saldo_bank: Uang,
+  baris: z.array(z.object({ jenis: z.enum(JENIS_POSISI_AWAL), nama: Teks(100).min(1), jumlah: Uang.min(1) })).max(200),
+});
 
 export const MuatanSetorBank = z.object({
   versi: Versi, jumlah: Uang.min(1), referensi: TeksNull(100).optional(), catatan: TeksNull(200).optional(),
@@ -657,6 +707,11 @@ export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   tutup_sesi_kas: MuatanTutupSesiKas,
   catat_kas_masuk: MuatanCatatKasMasuk,
   catat_kas_keluar: MuatanCatatKasKeluar,
+  catat_uang_pemilik: MuatanCatatUangPemilik,
+  simpan_aset_tetap: MuatanSimpanAsetTetap,
+  lepas_aset_tetap: MuatanLepasAsetTetap,
+  simpan_pinjaman: MuatanSimpanPinjaman,
+  simpan_saldo_awal_neraca: MuatanSimpanSaldoAwalNeraca,
   setor_bank: MuatanSetorBank,
   terima_pembayaran_tempo: MuatanTerimaPembayaranTempo,
   minta_cetak: MuatanMintaCetak,

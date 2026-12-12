@@ -2,6 +2,7 @@
 // pure figures the screen shows (the label of a drawer row, the shortage/surplus wording, the totals line, the check line).
 // Kept apart from the Firebase adapter so the mapping is tested. Money is whole rupiah; Int64 columns arrive as strings or numbers.
 import type { MutasiSesiKasBaris, SesiKasTutup } from "./jenis.ts";
+import { JENIS_MASUK_PEMILIK, LABEL_JENIS_KEUANGAN } from "./keuangan.ts";
 
 type R = Record<string, unknown>;
 
@@ -29,7 +30,17 @@ export function keMutasiSesiKas(r: R): MutasiSesiKasBaris {
 }
 
 /** The label of a drawer row's kind (Kas harian and Sesi kas show the same words). */
-export const labelJenisKas = (jenis: string): string => (jenis === "bayar_supplier" ? "Bayar supplier" : jenis.replaceAll("_", " "));
+export const labelJenisKas = (jenis: string): string =>
+  jenis === "bayar_supplier" ? "Bayar supplier" : LABEL_JENIS_KEUANGAN[jenis] ?? jenis.replaceAll("_", " ");
+
+/** The quick filter of "Mutasi laci": each kind of drawer row belongs to one group (display only; the figures come from the read). */
+export type KelompokKas = "penjualan" | "pelunasan" | "masuk" | "keluar" | "setor";
+/**
+ * [rev 3.45] (decision 325) Money in: kas_masuk_lain and the owner kinds setoran_modal, terima_pinjaman and jual_aset; money out is every other
+ * kind (bayar_pinjaman, beli_aset and setor_pajak among them), as the view VSesiKas sums them into kas_masuk and kas_keluar.
+ */
+export const kelompokJenisKas = (jenis: string): KelompokKas =>
+  jenis === "penjualan" ? "penjualan" : jenis.startsWith("pelunasan") ? "pelunasan" : jenis === "kas_masuk_lain" || JENIS_MASUK_PEMILIK.includes(jenis) ? "masuk" : jenis === "setor_bank" ? "setor" : "keluar";
 
 export type KeadaanSelisih = "pas" | "kurang" | "lebih" | "tidak_ada";
 

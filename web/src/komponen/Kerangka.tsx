@@ -92,6 +92,7 @@ const MENU: Entri[] = [
     { ke: "/sesi-kas", teks: "Sesi kas", Ikon: IkonDaftarWaktu, peran: ["pemilik"] },
     { ke: "/tugas-coretax", teks: "Tugas Coretax", Ikon: IkonNota, peran: ["pemilik"] },
     { ke: "/keputusan-ppn", teks: "Keputusan PPN masukan", Ikon: IkonNota, peran: ["pemilik"] },
+    { ke: "/keuangan", teks: "Keuangan", Ikon: IkonKeuangan, peran: ["pemilik"] },
   ] },
   { id: "pembelian", teks: "PEMBELIAN", Ikon: IkonTruk, butir: [
     { ke: "/pembelian", teks: "Pembelian", Ikon: IkonKeranjang, pembelian: true },
