@@ -18,6 +18,14 @@ The full design is `docs/spec/phase1-spec.md` (the source of truth; build order 
 - Build: `npm run dc:bangun` (connector, must report 0 not accepted); `npm run db:skema` after any `schema.gql` change
 - Lint / type-check: `npm run tipe` (SQL lint runs inside `test:db`)
 
+## Throwaway tests for reviewers
+
+- Where they go: database `db/tests/zz-<name>.test.ts`; screens `web/test/zz-<name>.test.tsx`. Other places (the scratchpad, /tmp) are not picked up by the test config. Never commit them.
+- Start from: database `db/tests/opname-riwayat-tarik.test.ts` (fixtures `isiUji` and `aksiOk` from `isi-uji.ts`, plus `jual-bantu.ts`, `beli-bantu.ts`, `saldo-bantu.ts`); screens `web/test/kasir-hari-pertama.test.tsx` (`AdapterPalsu`, `PenyediaApp`, `MemoryRouter`). The database name given to `isiUji("zz_<name>")` must be unique.
+- Run one file: database `node tools/pg-lokal.mjs pastikan && npx vitest run --project db db/tests/zz-<name>.test.ts`; screens `npx vitest run --project web web/test/zz-<name>.test.tsx` (both from the repository root). Never run two database or emulator commands at once.
+- See its output: add `--silent=false`; without it `console.log` is hidden.
+- Clean up: delete only the files you created, by name (no wildcards: another reviewer's `zz-*` file may be there).
+
 ## Where things are
 
 | Folder | What's in it |
