@@ -16,7 +16,7 @@
 //   4. the typed project id (for lokal: the database name) and the word KOSONGKAN, as flags or at a prompt;
 //   5. no nota dated 2027-01-01 or later (the 1 Jan test nota closes the window), checked again inside the
 //      deleting transaction.
-// Then, in one transaction, as the owner role: the 45 tables of schema.gql are emptied, periksa_aturan runs.
+// Then, in one transaction, as the owner role: the 49 tables of schema.gql are emptied, periksa_aturan runs.
 // Firebase Auth and rahasia_pengguna (PIN hashes) and _migrasi_sql are not touched, so users and PINs survive.
 import { parseArgs } from "node:util";
 import readline from "node:readline/promises";

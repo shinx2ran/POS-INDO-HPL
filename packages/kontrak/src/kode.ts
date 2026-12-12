@@ -1,6 +1,6 @@
 // Code -> Indonesian message (spec Appendix A, 1.6): equal to SQL pesan_kode() in
 // db/migrations/0010_dasar.sql, in the same order. db/tests/kode.test.ts compares the two, and both
-// with the Appendix A table of docs/spec/phase1-spec.md. 191 codes (warnings included) plus the 5 guard
+// with the Appendix A table of docs/spec/phase1-spec.md. 198 codes (warnings included; rev 3.45: 7 loan and asset codes) plus the 5 guard
 // codes; ATURAN:<tabel>:<aturan> has no message of its own (the device sees ATURAN_DILANGGAR).
 export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   OK: "Berhasil disimpan",
@@ -195,6 +195,14 @@ export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   PEMBAYARAN_SUDAH_DIPINDAH: "Saldo dari pembayaran ini sudah dipakai untuk tagihan lain. Tentukan tagihan yang ditarik",
   TARIK_TIDAK_SAMA: "Jumlah yang ditarik tidak sama dengan saldo yang sudah dipakai",
   TARIK_LEBIH_DARI_KREDIT: "Jumlah yang ditarik lebih dari pemakaian saldo pada tagihan itu",
+  // [rev 3.45] 8.6 L1: loans and fixed assets (decision 325)
+  PINJAMAN_TIDAK_DITEMUKAN: "Pinjaman tidak ditemukan",
+  PINJAMAN_SUDAH_LUNAS: "Pinjaman ini sudah ditandai lunas",
+  PINJAMAN_LEBIH_BAYAR: "Pembayaran melebihi sisa pinjaman",
+  PINJAMAN_BELUM_LUNAS: "Sisa pinjaman belum nol, belum bisa ditandai lunas",
+  ASET_TIDAK_DITEMUKAN: "Aset tetap tidak ditemukan",
+  ASET_SUDAH_DIBAYAR: "Aset ini sudah dibayar atau dilepas; hanya nama yang bisa diubah",
+  ASET_SUDAH_DILEPAS: "Aset ini sudah dijual atau dihapus",
   // the guard codes (PT422, raised by triggers; reported to the device as ATURAN_DILANGGAR)
   TULIS_LANGSUNG_DITOLAK: "Tulis langsung ke tabel ditolak",
   HANYA_TAMBAH: "Data ini hanya boleh ditambah",

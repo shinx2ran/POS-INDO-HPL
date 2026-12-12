@@ -40,6 +40,25 @@ CREATE TABLE public.antrian_cetak (
     status text NOT NULL
 );
 
+CREATE TABLE public.aset_tetap (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    toko_id uuid NOT NULL,
+    akumulasi_fiskal_awal bigint NOT NULL,
+    akumulasi_komersial_awal bigint NOT NULL,
+    dibuat_oleh text NOT NULL,
+    dibuat_pada timestamp with time zone NOT NULL,
+    diubah_oleh text NOT NULL,
+    diubah_pada timestamp with time zone NOT NULL,
+    harga_jual bigint,
+    harga_perolehan bigint NOT NULL,
+    kelompok_fiskal text NOT NULL,
+    metode_fiskal text NOT NULL,
+    nama text NOT NULL,
+    tanggal_dilepas date,
+    tanggal_perolehan date NOT NULL,
+    umur_komersial_bulan integer NOT NULL
+);
+
 CREATE TABLE public.barang (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
     kembaran_id uuid,
@@ -385,9 +404,11 @@ CREATE TABLE public.mutasi_stok (
 
 CREATE TABLE public.mutasi_uang (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    aset_tetap_id uuid,
     nota_id uuid,
     pembayaran_id uuid,
     pembayaran_supplier_id uuid,
+    pinjaman_id uuid,
     piutang_awal_id uuid,
     sesi_kas_id uuid,
     toko_id uuid NOT NULL,
@@ -395,12 +416,16 @@ CREATE TABLE public.mutasi_uang (
     dibuat_oleh text NOT NULL,
     dibuat_pada timestamp with time zone NOT NULL,
     jenis text NOT NULL,
+    jenis_pajak text,
     jumlah bigint NOT NULL,
+    masa text,
     permintaan_aksi_id uuid,
     persetujuan_id uuid,
     retur_toqoo boolean NOT NULL,
+    sumber text,
     tanggal date NOT NULL,
     tempat text NOT NULL,
+    utang_lama boolean DEFAULT false NOT NULL,
     utang_supplier_lama boolean NOT NULL,
     waktu timestamp with time zone NOT NULL
 );
@@ -699,6 +724,20 @@ CREATE TABLE public.permintaan_persetujuan (
     rujukan_id uuid
 );
 
+CREATE TABLE public.pinjaman (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    toko_id uuid NOT NULL,
+    catatan text,
+    dibuat_oleh text NOT NULL,
+    dibuat_pada timestamp with time zone NOT NULL,
+    diubah_oleh text NOT NULL,
+    diubah_pada timestamp with time zone NOT NULL,
+    lunas boolean NOT NULL,
+    pemberi text NOT NULL,
+    saldo_awal bigint NOT NULL,
+    tanggal date NOT NULL
+);
+
 CREATE TABLE public.piutang_awal (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
     batch_saldo_awal_id uuid NOT NULL,
@@ -711,6 +750,27 @@ CREATE TABLE public.piutang_awal (
     jumlah bigint NOT NULL,
     nomor_asal text NOT NULL,
     tanggal_asal date NOT NULL
+);
+
+CREATE TABLE public.posisi_awal_lain (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    saldo_awal_neraca_id uuid NOT NULL,
+    toko_id uuid NOT NULL,
+    dibuat_pada timestamp with time zone NOT NULL,
+    jenis text NOT NULL,
+    jumlah bigint NOT NULL,
+    nama text NOT NULL,
+    no_baris integer NOT NULL
+);
+
+CREATE TABLE public.saldo_awal_neraca (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    toko_id uuid NOT NULL,
+    dibuat_oleh text NOT NULL,
+    dibuat_pada timestamp with time zone NOT NULL,
+    permintaan_aksi_id uuid NOT NULL,
+    saldo_bank bigint NOT NULL,
+    versi integer NOT NULL
 );
 
 CREATE TABLE public.satuan_jual (
@@ -864,6 +924,9 @@ ALTER TABLE ONLY public.alokasi_utang_supplier
 ALTER TABLE ONLY public.antrian_cetak
     ADD CONSTRAINT antrian_cetak_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.aset_tetap
+    ADD CONSTRAINT aset_tetap_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.barang
     ADD CONSTRAINT barang_pkey PRIMARY KEY (id);
 
@@ -966,8 +1029,17 @@ ALTER TABLE ONLY public.permintaan_aksi
 ALTER TABLE ONLY public.permintaan_persetujuan
     ADD CONSTRAINT permintaan_persetujuan_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.pinjaman
+    ADD CONSTRAINT pinjaman_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.piutang_awal
     ADD CONSTRAINT piutang_awal_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.posisi_awal_lain
+    ADD CONSTRAINT posisi_awal_lain_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.saldo_awal_neraca
+    ADD CONSTRAINT saldo_awal_neraca_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.satuan_jual
     ADD CONSTRAINT satuan_jual_pkey PRIMARY KEY (id);
@@ -1012,6 +1084,8 @@ CREATE INDEX "antrian_cetak_pembayaranId_idx" ON public.antrian_cetak USING btre
 CREATE INDEX "antrian_cetak_sesiKasId_idx" ON public.antrian_cetak USING btree (sesi_kas_id);
 
 CREATE INDEX "antrian_cetak_tokoId_idx" ON public.antrian_cetak USING btree (toko_id);
+
+CREATE INDEX "aset_tetap_tokoId_idx" ON public.aset_tetap USING btree (toko_id);
 
 CREATE INDEX "barang_kembaranId_idx" ON public.barang USING btree (kembaran_id);
 
@@ -1157,11 +1231,15 @@ CREATE INDEX "mutasi_stok_notaId_idx" ON public.mutasi_stok USING btree (nota_id
 
 CREATE INDEX "mutasi_stok_tokoId_idx" ON public.mutasi_stok USING btree (toko_id);
 
+CREATE INDEX "mutasi_uang_asetTetapId_idx" ON public.mutasi_uang USING btree (aset_tetap_id);
+
 CREATE INDEX "mutasi_uang_notaId_idx" ON public.mutasi_uang USING btree (nota_id);
 
 CREATE INDEX "mutasi_uang_pembayaranId_idx" ON public.mutasi_uang USING btree (pembayaran_id);
 
 CREATE INDEX "mutasi_uang_pembayaranSupplierId_idx" ON public.mutasi_uang USING btree (pembayaran_supplier_id);
+
+CREATE INDEX "mutasi_uang_pinjamanId_idx" ON public.mutasi_uang USING btree (pinjaman_id);
 
 CREATE INDEX "mutasi_uang_piutangAwalId_idx" ON public.mutasi_uang USING btree (piutang_awal_id);
 
@@ -1257,6 +1335,8 @@ CREATE UNIQUE INDEX permintaan_persetujuan_putusan_uidx ON public.permintaan_per
 
 CREATE INDEX "permintaan_persetujuan_tokoId_idx" ON public.permintaan_persetujuan USING btree (toko_id);
 
+CREATE INDEX "pinjaman_tokoId_idx" ON public.pinjaman USING btree (toko_id);
+
 CREATE INDEX "piutang_awal_batchSaldoAwalId_idx" ON public.piutang_awal USING btree (batch_saldo_awal_id);
 
 CREATE INDEX "piutang_awal_pelangganId_idx" ON public.piutang_awal USING btree (pelanggan_id);
@@ -1264,6 +1344,16 @@ CREATE INDEX "piutang_awal_pelangganId_idx" ON public.piutang_awal USING btree (
 CREATE INDEX "piutang_awal_tokoId_idx" ON public.piutang_awal USING btree (toko_id);
 
 CREATE UNIQUE INDEX piutang_awal_toko_nomor_asal_uidx ON public.piutang_awal USING btree (toko_id, nomor_asal);
+
+CREATE INDEX "posisi_awal_lain_saldoAwalNeracaId_idx" ON public.posisi_awal_lain USING btree (saldo_awal_neraca_id);
+
+CREATE UNIQUE INDEX posisi_awal_lain_saldo_no_uidx ON public.posisi_awal_lain USING btree (saldo_awal_neraca_id, no_baris);
+
+CREATE INDEX "posisi_awal_lain_tokoId_idx" ON public.posisi_awal_lain USING btree (toko_id);
+
+CREATE INDEX "saldo_awal_neraca_tokoId_idx" ON public.saldo_awal_neraca USING btree (toko_id);
+
+CREATE UNIQUE INDEX saldo_awal_neraca_toko_versi_uidx ON public.saldo_awal_neraca USING btree (toko_id, versi);
 
 CREATE INDEX "satuan_jual_barangId_idx" ON public.satuan_jual USING btree (barang_id);
 
@@ -1328,6 +1418,9 @@ ALTER TABLE ONLY public.antrian_cetak
 
 ALTER TABLE ONLY public.antrian_cetak
     ADD CONSTRAINT antrian_cetak_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.aset_tetap
+    ADD CONSTRAINT aset_tetap_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.barang
     ADD CONSTRAINT barang_kembaran_id_fkey FOREIGN KEY (kembaran_id) REFERENCES public.barang(id) ON DELETE SET NULL;
@@ -1501,6 +1594,9 @@ ALTER TABLE ONLY public.mutasi_stok
     ADD CONSTRAINT mutasi_stok_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.mutasi_uang
+    ADD CONSTRAINT mutasi_uang_aset_tetap_id_fkey FOREIGN KEY (aset_tetap_id) REFERENCES public.aset_tetap(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.mutasi_uang
     ADD CONSTRAINT mutasi_uang_nota_id_fkey FOREIGN KEY (nota_id) REFERENCES public.nota(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY public.mutasi_uang
@@ -1508,6 +1604,9 @@ ALTER TABLE ONLY public.mutasi_uang
 
 ALTER TABLE ONLY public.mutasi_uang
     ADD CONSTRAINT mutasi_uang_pembayaran_supplier_id_fkey FOREIGN KEY (pembayaran_supplier_id) REFERENCES public.pembayaran_supplier(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.mutasi_uang
+    ADD CONSTRAINT mutasi_uang_pinjaman_id_fkey FOREIGN KEY (pinjaman_id) REFERENCES public.pinjaman(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY public.mutasi_uang
     ADD CONSTRAINT mutasi_uang_piutang_awal_id_fkey FOREIGN KEY (piutang_awal_id) REFERENCES public.piutang_awal(id) ON DELETE SET NULL;
@@ -1599,6 +1698,9 @@ ALTER TABLE ONLY public.permintaan_persetujuan
 ALTER TABLE ONLY public.permintaan_persetujuan
     ADD CONSTRAINT permintaan_persetujuan_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
 
+ALTER TABLE ONLY public.pinjaman
+    ADD CONSTRAINT pinjaman_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.piutang_awal
     ADD CONSTRAINT piutang_awal_batch_saldo_awal_id_fkey FOREIGN KEY (batch_saldo_awal_id) REFERENCES public.batch_saldo_awal(id) ON DELETE CASCADE;
 
@@ -1607,6 +1709,15 @@ ALTER TABLE ONLY public.piutang_awal
 
 ALTER TABLE ONLY public.piutang_awal
     ADD CONSTRAINT piutang_awal_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.posisi_awal_lain
+    ADD CONSTRAINT posisi_awal_lain_saldo_awal_neraca_id_fkey FOREIGN KEY (saldo_awal_neraca_id) REFERENCES public.saldo_awal_neraca(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.posisi_awal_lain
+    ADD CONSTRAINT posisi_awal_lain_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.saldo_awal_neraca
+    ADD CONSTRAINT saldo_awal_neraca_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.satuan_jual
     ADD CONSTRAINT satuan_jual_barang_id_fkey FOREIGN KEY (barang_id) REFERENCES public.barang(id) ON DELETE CASCADE;

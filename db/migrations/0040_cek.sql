@@ -1,6 +1,6 @@
 -- 0040_cek.sql: the row rules (spec 2.1 rules 2 and 8, the field comments and _cek_ notes of 2.3).
 -- One function _cek_<tabel>() and one trigger <tabel>_cek (BEFORE INSERT OR UPDATE, FOR EACH ROW) per
--- managed table: 45 of the 46 tables (rahasia_pengguna has its own CHECK, 2.3.5). A failure raises
+-- managed table: 49 of the 50 tables (rahasia_pengguna has its own CHECK, 2.3.5; [rev 3.45] the four of 8.6 included). A failure raises
 -- SQLSTATE PT422 with the message ATURAN:<tabel>:<aturan>; inside a routine that is a bug signal,
 -- reported as ATURAN_DILANGGAR (_kode_dari_sqlstate). Routines validate first and refuse with their
 -- own Appendix A codes; these triggers are the backstop.
@@ -639,8 +639,9 @@ BEGIN
 END $$;
 
 -- 2.3.22 mutasi_uang (append-only). Sign rule and the kinds of 4.10; 'deposit' is reserved (Phase 2).
+-- [rev 3.45] 8.6 (3) the six new kinds and their links (decision 325).
 CREATE OR REPLACE FUNCTION _cek_mutasi_uang() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE ps record;
+DECLARE ps record; pj record; ast record;
 BEGIN
   IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
   IF NEW.tempat NOT IN ('laci', 'rekening') THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:tempat' USING ERRCODE = 'PT422'; END IF;
@@ -650,14 +651,18 @@ BEGIN
   END IF;
   IF NEW.jenis NOT IN ('penjualan', 'pelunasan_tempo', 'pelunasan_piutang_awal', 'kas_masuk_lain',
                        'pengembalian', 'biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar', 'kas_keluar_lain',
-                       'bayar_supplier', 'setor_bank') THEN
+                       'bayar_supplier', 'setor_bank',
+                       -- [rev 3.45] 8.6 (3), decision 325
+                       'setoran_modal', 'terima_pinjaman', 'bayar_pinjaman', 'beli_aset', 'jual_aset', 'setor_pajak') THEN
     RAISE EXCEPTION 'ATURAN:mutasi_uang:jenis' USING ERRCODE = 'PT422';
   END IF;
   IF NEW.jumlah = 0 OR abs(NEW.jumlah) > 9000000000000 THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:jumlah' USING ERRCODE = 'PT422'; END IF;
   -- posting date = ctx.tanggal (cash moves only through the session open that day, 4.4)
   IF NEW.tanggal IS DISTINCT FROM tanggal_wib(NEW.waktu) THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:tanggal' USING ERRCODE = 'PT422'; END IF;
-  IF (NEW.jenis IN ('penjualan', 'pelunasan_tempo', 'pelunasan_piutang_awal', 'kas_masuk_lain') AND NEW.jumlah < 0)
-     OR (NEW.jenis IN ('pengembalian', 'biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar', 'kas_keluar_lain') AND NEW.jumlah > 0)
+  IF (NEW.jenis IN ('penjualan', 'pelunasan_tempo', 'pelunasan_piutang_awal', 'kas_masuk_lain',
+                    'setoran_modal', 'terima_pinjaman', 'jual_aset') AND NEW.jumlah < 0)
+     OR (NEW.jenis IN ('pengembalian', 'biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar', 'kas_keluar_lain',
+                       'bayar_pinjaman', 'beli_aset', 'setor_pajak') AND NEW.jumlah > 0)
      OR (NEW.jenis = 'setor_bank' AND sign(NEW.jumlah) <> (CASE NEW.tempat WHEN 'laci' THEN -1 ELSE 1 END)) THEN
     RAISE EXCEPTION 'ATURAN:mutasi_uang:tanda' USING ERRCODE = 'PT422';
   END IF;
@@ -674,6 +679,47 @@ BEGIN
   IF NEW.jenis = 'pembelian_tunai' AND NEW.tempat <> 'laci' THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:pembelian_tunai_laci' USING ERRCODE = 'PT422'; END IF;
   IF NEW.utang_supplier_lama AND NEW.jenis <> 'kas_keluar_lain' THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:utang_supplier_lama' USING ERRCODE = 'PT422'; END IF;
   IF NEW.retur_toqoo AND NEW.jenis <> 'pengembalian' THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:retur_toqoo' USING ERRCODE = 'PT422'; END IF;
+  -- [rev 3.45] 8.6 (3): each new link only on its kinds, required there, and of the same store
+  IF (NEW.pinjaman_id IS NOT NULL) <> (NEW.jenis IN ('terima_pinjaman', 'bayar_pinjaman')) THEN
+    RAISE EXCEPTION 'ATURAN:mutasi_uang:pinjaman' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.pinjaman_id IS NOT NULL THEN
+    SELECT p.toko_id, p.saldo_awal INTO pj FROM pinjaman p WHERE p.id = NEW.pinjaman_id;
+    IF NOT FOUND OR pj.toko_id <> NEW.toko_id THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:pinjaman_toko' USING ERRCODE = 'PT422'; END IF;
+    -- the loan's balance (saldo_awal + Σ terima − Σ bayar) never goes below 0
+    IF pj.saldo_awal + coalesce((SELECT sum(u.jumlah) FROM mutasi_uang u WHERE u.pinjaman_id = NEW.pinjaman_id), 0) + NEW.jumlah < 0 THEN
+      RAISE EXCEPTION 'ATURAN:mutasi_uang:pinjaman_sisa' USING ERRCODE = 'PT422';
+    END IF;
+  END IF;
+  IF (NEW.aset_tetap_id IS NOT NULL) <> (NEW.jenis IN ('beli_aset', 'jual_aset')) THEN
+    RAISE EXCEPTION 'ATURAN:mutasi_uang:aset_tetap' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.aset_tetap_id IS NOT NULL THEN
+    SELECT a.toko_id, a.harga_perolehan, a.tanggal_dilepas, a.harga_jual INTO ast FROM aset_tetap a WHERE a.id = NEW.aset_tetap_id;
+    IF NOT FOUND OR ast.toko_id <> NEW.toko_id THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:aset_tetap_toko' USING ERRCODE = 'PT422'; END IF;
+    -- beli_aset pays the cost; jual_aset receives the sale price of a released asset; one row of each kind per asset
+    IF (NEW.jenis = 'beli_aset' AND NEW.jumlah <> -ast.harga_perolehan)
+       OR (NEW.jenis = 'jual_aset' AND (ast.tanggal_dilepas IS NULL OR NEW.jumlah IS DISTINCT FROM ast.harga_jual))
+       OR EXISTS (SELECT 1 FROM mutasi_uang u WHERE u.aset_tetap_id = NEW.aset_tetap_id AND u.jenis = NEW.jenis) THEN
+      RAISE EXCEPTION 'ATURAN:mutasi_uang:aset_tetap_jumlah' USING ERRCODE = 'PT422';
+    END IF;
+  END IF;
+  IF NEW.jenis = 'setor_pajak' THEN
+    IF NEW.jenis_pajak IS NULL OR NEW.jenis_pajak NOT IN ('ppn', 'pph21', 'pph23', 'pph25', 'pph29', 'pph_final_umkm', 'pph4_2', 'sanksi')
+       OR NEW.masa IS NULL OR NEW.masa !~ '^[0-9]{4}-(0[1-9]|1[0-2])$' THEN
+      RAISE EXCEPTION 'ATURAN:mutasi_uang:pajak' USING ERRCODE = 'PT422';
+    END IF;
+  ELSIF NEW.jenis_pajak IS NOT NULL OR NEW.masa IS NOT NULL THEN
+    RAISE EXCEPTION 'ATURAN:mutasi_uang:pajak' USING ERRCODE = 'PT422';
+  END IF;
+  -- sumber: kas_masuk_lain only; NULL there (rows written before rev 3.45) reads as 'lain'
+  IF NEW.sumber IS NOT NULL AND (NEW.jenis <> 'kas_masuk_lain'
+       OR NEW.sumber NOT IN ('lain', 'bunga_bank', 'penjualan_aset_lain', 'klaim', 'pembulatan')) THEN
+    RAISE EXCEPTION 'ATURAN:mutasi_uang:sumber' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.utang_lama AND (NEW.jenis <> 'kas_keluar_lain' OR NEW.utang_supplier_lama) THEN
+    RAISE EXCEPTION 'ATURAN:mutasi_uang:utang_lama' USING ERRCODE = 'PT422';
+  END IF;
   IF (NEW.nota_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM nota n WHERE n.id = NEW.nota_id AND n.toko_id = NEW.toko_id))
      OR (NEW.pembayaran_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pembayaran p WHERE p.id = NEW.pembayaran_id AND p.toko_id = NEW.toko_id))
      OR (NEW.piutang_awal_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM piutang_awal a WHERE a.id = NEW.piutang_awal_id AND a.toko_id = NEW.toko_id)) THEN
@@ -1403,6 +1449,88 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- [rev 3.45] 8.6 (2) aset_tetap (mutable). An opening asset (tanggal_perolehan before the store's mulai_jual)
+-- may carry depreciation taken before that day; a bought one starts at 0. Released once.
+CREATE OR REPLACE FUNCTION _cek_aset_tetap() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE v_mulai date;
+BEGIN
+  IF char_length(btrim(NEW.nama)) NOT BETWEEN 1 AND 100 OR char_length(NEW.nama) > 100 THEN
+    RAISE EXCEPTION 'ATURAN:aset_tetap:nama' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.harga_perolehan NOT BETWEEN 0 AND 9000000000000 THEN RAISE EXCEPTION 'ATURAN:aset_tetap:harga_perolehan' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.kelompok_fiskal NOT IN ('1', '2', '3', '4', 'bangunan_permanen', 'bangunan_tidak_permanen') THEN
+    RAISE EXCEPTION 'ATURAN:aset_tetap:kelompok_fiskal' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.metode_fiskal NOT IN ('garis_lurus', 'saldo_menurun') THEN RAISE EXCEPTION 'ATURAN:aset_tetap:metode_fiskal' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.kelompok_fiskal LIKE 'bangunan%' AND NEW.metode_fiskal <> 'garis_lurus' THEN
+    RAISE EXCEPTION 'ATURAN:aset_tetap:metode_bangunan' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.umur_komersial_bulan NOT BETWEEN 1 AND 1200 THEN RAISE EXCEPTION 'ATURAN:aset_tetap:umur_komersial_bulan' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.akumulasi_komersial_awal NOT BETWEEN 0 AND NEW.harga_perolehan OR NEW.akumulasi_fiskal_awal NOT BETWEEN 0 AND NEW.harga_perolehan THEN
+    RAISE EXCEPTION 'ATURAN:aset_tetap:akumulasi' USING ERRCODE = 'PT422';
+  END IF;
+  SELECT t.mulai_jual INTO v_mulai FROM toko t WHERE t.id = NEW.toko_id;
+  IF NEW.tanggal_perolehan >= v_mulai AND (NEW.akumulasi_komersial_awal <> 0 OR NEW.akumulasi_fiskal_awal <> 0) THEN
+    RAISE EXCEPTION 'ATURAN:aset_tetap:akumulasi_awal' USING ERRCODE = 'PT422';
+  END IF;
+  IF (NEW.tanggal_dilepas IS NULL) <> (NEW.harga_jual IS NULL) OR NEW.tanggal_dilepas < NEW.tanggal_perolehan
+     OR NEW.harga_jual NOT BETWEEN 0 AND 9000000000000 THEN
+    RAISE EXCEPTION 'ATURAN:aset_tetap:dilepas' USING ERRCODE = 'PT422';
+  END IF;
+  IF TG_OP = 'UPDATE' AND OLD.tanggal_dilepas IS NOT NULL
+     AND (NEW.tanggal_dilepas IS DISTINCT FROM OLD.tanggal_dilepas OR NEW.harga_jual IS DISTINCT FROM OLD.harga_jual) THEN
+    RAISE EXCEPTION 'ATURAN:aset_tetap:dilepas_sekali' USING ERRCODE = 'PT422';
+  END IF;
+  RETURN NEW;
+END $$;
+
+-- [rev 3.45] 8.6 (4) pinjaman (mutable). saldo_awal only on a loan dated before the store's mulai_jual;
+-- The balance (saldo_awal + Σ its money rows) never below 0 (an edit of saldo_awal after repayments);
+-- lunas only while it is 0.
+CREATE OR REPLACE FUNCTION _cek_pinjaman() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE v_mulai date; v_sisa bigint;
+BEGIN
+  IF char_length(btrim(NEW.pemberi)) NOT BETWEEN 1 AND 100 OR char_length(NEW.pemberi) > 100 THEN
+    RAISE EXCEPTION 'ATURAN:pinjaman:pemberi' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.saldo_awal NOT BETWEEN 0 AND 9000000000000 THEN RAISE EXCEPTION 'ATURAN:pinjaman:saldo_awal' USING ERRCODE = 'PT422'; END IF;
+  SELECT t.mulai_jual INTO v_mulai FROM toko t WHERE t.id = NEW.toko_id;
+  IF NEW.saldo_awal <> 0 AND NEW.tanggal >= v_mulai THEN RAISE EXCEPTION 'ATURAN:pinjaman:saldo_awal_baru' USING ERRCODE = 'PT422'; END IF;
+  IF char_length(NEW.catatan) > 200 THEN RAISE EXCEPTION 'ATURAN:pinjaman:catatan' USING ERRCODE = 'PT422'; END IF;
+  v_sisa := NEW.saldo_awal + coalesce((SELECT sum(u.jumlah) FROM mutasi_uang u WHERE u.pinjaman_id = NEW.id), 0);
+  IF v_sisa < 0 THEN RAISE EXCEPTION 'ATURAN:pinjaman:sisa' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.lunas AND v_sisa <> 0 THEN RAISE EXCEPTION 'ATURAN:pinjaman:lunas' USING ERRCODE = 'PT422'; END IF;
+  RETURN NEW;
+END $$;
+
+-- [rev 3.45] 8.6 (5) saldo_awal_neraca (append-only): versi >= 1; one row per (store, versi) is the unique
+-- index saldo_awal_neraca_toko_versi_uidx; the routine writes the store's last versi + 1 under the store lock.
+CREATE OR REPLACE FUNCTION _cek_saldo_awal_neraca() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
+  IF NEW.saldo_bank NOT BETWEEN 0 AND 9000000000000 THEN RAISE EXCEPTION 'ATURAN:saldo_awal_neraca:saldo_bank' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.versi < 1 THEN RAISE EXCEPTION 'ATURAN:saldo_awal_neraca:versi' USING ERRCODE = 'PT422'; END IF;
+  RETURN NEW;
+END $$;
+
+-- [rev 3.45] 8.6 (5) posisi_awal_lain (append-only): the lines of a version, same store.
+CREATE OR REPLACE FUNCTION _cek_posisi_awal_lain() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
+  IF NOT EXISTS (SELECT 1 FROM saldo_awal_neraca s WHERE s.id = NEW.saldo_awal_neraca_id AND s.toko_id = NEW.toko_id) THEN
+    RAISE EXCEPTION 'ATURAN:posisi_awal_lain:toko' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.no_baris < 1 THEN RAISE EXCEPTION 'ATURAN:posisi_awal_lain:no_baris' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.jenis NOT IN ('piutang_lain', 'uang_muka', 'utang_lain', 'utang_pajak') THEN
+    RAISE EXCEPTION 'ATURAN:posisi_awal_lain:jenis' USING ERRCODE = 'PT422';
+  END IF;
+  IF char_length(btrim(NEW.nama)) NOT BETWEEN 1 AND 100 OR char_length(NEW.nama) > 100 THEN
+    RAISE EXCEPTION 'ATURAN:posisi_awal_lain:nama' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.jumlah NOT BETWEEN 1 AND 9000000000000 THEN RAISE EXCEPTION 'ATURAN:posisi_awal_lain:jumlah' USING ERRCODE = 'PT422'; END IF;
+  RETURN NEW;
+END $$;
+
 -- Attach <t>_cek to every managed table (all but rahasia_pengguna), and pin each _cek_<t>()'s search_path
 -- (CREATE OR REPLACE above resets it, so it is set again on every run).
 DO $$
@@ -1416,7 +1544,7 @@ BEGIN
     'supplier', 'syarat_supplier_toko', 'pembelian', 'baris_pembelian', 'faktur_masukan', 'pembagian_ongkir',
     'baris_pembagian_ongkir', 'penyelesaian_stok', 'pembayaran_supplier', 'alokasi_utang_supplier', 'stok_opname',
     'kejadian_opname', 'tautan_hitung', 'baris_hitung', 'hasil_opname', 'kategori_biaya', 'kategori_mutasi_uang',
-    'keputusan_ppn_masukan'] LOOP
+    'keputusan_ppn_masukan', 'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain'] LOOP
     EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', t || '_cek', t);
     EXECUTE format('CREATE TRIGGER %I BEFORE INSERT OR UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION %I()', t || '_cek', t, '_cek_' || t);
     EXECUTE format('ALTER FUNCTION %I() SET search_path = public, pg_temp', '_cek_' || t);

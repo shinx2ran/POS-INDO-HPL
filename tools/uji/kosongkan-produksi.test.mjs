@@ -86,9 +86,9 @@ describe("the guards, as pure rules", () => {
     assert.match(tolakKonfirmasi({ proyek: PROYEK_PRODUKSI, kata: "kosongkan" }, h), /KOSONGKAN/);
     assert.match(tolakKonfirmasi({ proyek: "", kata: "" }, h), /does not match/);
   });
-  it("the list is the 45 tables of schema.gql, without rahasia_pengguna and _migrasi_sql", () => {
-    assert.equal(TABEL_DIKOSONGKAN.length, 45);
-    assert.equal(new Set(TABEL_DIKOSONGKAN).size, 45);
+  it("the list is the 49 tables of schema.gql, without rahasia_pengguna and _migrasi_sql", () => {
+    assert.equal(TABEL_DIKOSONGKAN.length, 49);
+    assert.equal(new Set(TABEL_DIKOSONGKAN).size, 49);
     assert.ok(!TABEL_DIKOSONGKAN.includes("rahasia_pengguna"));
   });
 });
@@ -110,7 +110,7 @@ describe("kosongkan-produksi against a local database", () => {
       const awal = await hitung(d.url);
       const h = kosongkan(d.url, d.db, ["--coba"]);
       assert.equal(h.status, 0, h.semua);
-      assert.match(h.keluar, /45 tables, \d+ rows would be removed; rahasia_pengguna \(1 PIN rows\) and _migrasi_sql stay/);
+      assert.match(h.keluar, /49 tables, \d+ rows would be removed; rahasia_pengguna \(1 PIN rows\) and _migrasi_sql stay/);
       assert.match(h.keluar, /guard: no nota dated 2027-01-01 or later/);
       assert.match(h.keluar, /--coba done, nothing removed/);
       assert.deepEqual(await hitung(d.url), awal);
@@ -138,14 +138,14 @@ describe("kosongkan-produksi against a local database", () => {
     }
   });
 
-  it("with the right words it empties the 45 tables in one transaction; PIN rows and the migration ledger stay; the rules are intact; the load can start again", async () => {
+  it("with the right words it empties the 49 tables in one transaction; PIN rows and the migration ledger stay; the rules are intact; the load can start again", async () => {
     const d = await salinan("kos_ok");
     try {
       const awal = await hitung(d.url);
       assert.ok(awal.toko > 0 && awal.batch_saldo_awal > 0 && awal.barang > 0 && awal.log_audit > 0);
       const h = kosongkan(d.url, d.db, ["--ketik-proyek", d.db, "--ketik-kata", "KOSONGKAN"]);
       assert.equal(h.status, 0, h.semua);
-      assert.match(h.keluar, /COMMIT, 45 tables emptied, periksa_aturan\('lokal'\): ok/);
+      assert.match(h.keluar, /COMMIT, 49 tables emptied, periksa_aturan\('lokal'\): ok/);
       const sesudah = await hitung(d.url);
       for (const t of TABEL_DIKOSONGKAN) assert.equal(sesudah[t], t === "pelanggan" ? 1 : 0, t); // pelanggan: the built-in Umum, put back
       assert.equal(sesudah.rahasia_pengguna, awal.rahasia_pengguna);

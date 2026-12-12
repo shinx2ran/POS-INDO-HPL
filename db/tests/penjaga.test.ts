@@ -1,11 +1,11 @@
-// The guard trigger on all 46 tables (spec 2.1 rule 9, 2.2, 2.5; 0030_penjaga.sql), as the owner role
+// The guard trigger on all 50 tables (spec 2.1 rule 9, 2.2, 2.5; 0030_penjaga.sql), as the owner role
 // (pos_pemilik_uji) and as the writer role (pos_penulis_uji, standing in for firebasewriter_posdb_public):
 //   * outside a routine (pos.rutin empty) every INSERT/UPDATE is refused TULIS_LANGSUNG_DITOLAK, except
 //     the request slip permintaan_aksi (bebas_tambah);
-//   * UPDATE of an append-only table (27, plus permintaan_aksi) is refused HANYA_TAMBAH, inside a routine too;
+//   * UPDATE of an append-only table (29, plus permintaan_aksi) is refused HANYA_TAMBAH, inside a routine too;
 //   * DELETE is refused HAPUS_DITOLAK everywhere, also when it comes from an FK cascade;
 //   * TRUNCATE is refused TRUNCATE_DITOLAK (the writer has no TRUNCATE right at all: 42501);
-//   * on the 18 mutable tables a routine may change only the listed columns (KOLOM_TIDAK_BOLEH_DIUBAH).
+//   * on the 20 mutable tables a routine may change only the listed columns (KOLOM_TIDAK_BOLEH_DIUBAH).
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BARIS, type Baris, DUNIA, HEX, T1, U1, W2, bangunDunia, dalamCoba, galat, id, kunciDari, perbarui, sisip } from "./dunia.ts";
@@ -20,7 +20,7 @@ const TAMBAH = [
   "mutasi_uang", "permintaan_persetujuan", "log_audit", "daftar_galat", "batch_saldo_awal", "pembelian", "baris_pembelian",
   "faktur_masukan", "pembagian_ongkir", "baris_pembagian_ongkir", "penyelesaian_stok", "pembayaran_supplier",
   "alokasi_utang_supplier", "stok_opname", "kejadian_opname", "baris_hitung", "hasil_opname", "kategori_mutasi_uang",
-  "keputusan_ppn_masukan",
+  "keputusan_ppn_masukan", "saldo_awal_neraca", "posisi_awal_lain", // rev 3.45
 ];
 // mutable tables: [world row, a change of listed columns, a change touching an unlisted column, that column]
 const UBAH: [string, Baris, Baris, string][] = [
@@ -43,6 +43,8 @@ const UBAH: [string, Baris, Baris, string][] = [
   ["SS1", { tempo_hari: 14 }, { dibuat_pada: W2 }, "dibuat_pada"],
   ["TH1", { dibuka_pada: W2, perangkat_hash: HEX("f") }, { nama_penghitung: "Lain" }, "nama_penghitung"],
   ["KB1", { urutan: 5 }, { dibuat_pada: W2 }, "dibuat_pada"],
+  ["AT1", { nama: "Mobil Uji Lama", harga_perolehan: 150000000 }, { dibuat_oleh: "uid-lain" }, "dibuat_oleh"], // rev 3.45
+  ["PJ1", { catatan: "Catatan uji", lunas: false }, { dibuat_oleh: "uid-lain" }, "dibuat_oleh"], // rev 3.45
 ];
 
 // The "Mutable" lists of spec 2.3 (rev 3.4), typed here from the spec text, not from 0030: _daftar_penjaga()
@@ -72,6 +74,10 @@ const MUTABLE: Record<string, string[]> = {
   syarat_supplier_toko: ["tempo_hari", "catatan", "diubah_pada", "diubah_oleh"],
   tautan_hitung: ["perangkat_hash", "dibuka_pada", "dipakai_pada", "perangkat_kirim_hash", "ditarik_pada", "ditarik_oleh"],
   kategori_biaya: ["nama", "nama_kunci", "urutan", "aktif", "diubah_pada", "diubah_oleh"],
+  // [rev 3.45] 8.6 (2), (4)
+  aset_tetap: ["nama", "tanggal_perolehan", "harga_perolehan", "kelompok_fiskal", "umur_komersial_bulan", "metode_fiskal",
+    "akumulasi_komersial_awal", "akumulasi_fiskal_awal", "tanggal_dilepas", "harga_jual", "diubah_pada", "diubah_oleh"],
+  pinjaman: ["pemberi", "tanggal", "saldo_awal", "catatan", "lunas", "diubah_pada", "diubah_oleh"],
 };
 
 /** The first world row of each table. */
@@ -106,8 +112,8 @@ async function hapus(klien: pg.Client, tabel: string, baris: Baris): Promise<voi
     WHERE ${kunci.map((k) => `x.${klien.escapeIdentifier(k)} = d.${klien.escapeIdentifier(k)}`).join(" AND ")}`, [JSON.stringify(baris)]);
 }
 
-it("the world covers all 46 tables, and the guard list (_daftar_penjaga) names the same 46 with 27 + 1 + 18 policies", async () => {
-  expect(SEMUA).toHaveLength(46);
+it("the world covers all 50 tables, and the guard list (_daftar_penjaga) names the same 50 with 29 + 1 + 20 policies", async () => {
+  expect(SEMUA).toHaveLength(50);
   const r = await db.klien.query("SELECT tabel, kebijakan FROM _daftar_penjaga() ORDER BY 1");
   expect(r.rows.map((x) => x.tabel)).toEqual(SEMUA);
   const per = (k: string) => r.rows.filter((x) => x.kebijakan === k).map((x) => x.tabel).sort();
@@ -123,7 +129,7 @@ it("every column a mutable table lists exists in that table", async () => {
   expect(r.rows).toEqual([]);
 });
 
-it("the 18 column lists are exactly the Mutable lists of 2.3", async () => {
+it("the 20 column lists are exactly the Mutable lists of 2.3", async () => {
   const r = await db.klien.query("SELECT tabel, kolom FROM _daftar_penjaga() WHERE kebijakan = 'ubah' ORDER BY 1");
   const nyata = Object.fromEntries(r.rows.map((x) => [x.tabel, (x.kolom as string).split(",").sort()]));
   const harap = Object.fromEntries(Object.entries(MUTABLE).map(([t, k]) => [t, [...k].sort()]));
@@ -214,7 +220,7 @@ describe.each(PERAN)("as the %s role", (_peran, klien) => {
     });
   });
 
-  describe("inside a routine, on the 18 mutable tables", () => {
+  describe("inside a routine, on the 20 mutable tables", () => {
     it.each(UBAH.map(([n, sah, salah, kolom]) => [BARIS[n].tabel, n, sah, salah, kolom] as const))(
       "%s: listed columns may change; an unlisted one is refused KOLOM_TIDAK_BOLEH_DIUBAH",
       async (tabel, n, sah, salah, kolom) => {

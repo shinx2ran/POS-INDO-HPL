@@ -1,10 +1,10 @@
 // kosongkan-produksi (spec 11.2 "kosongkan-produksi guards"): the pure guards and the one transaction that
-// empties the 45 tables of schema.gql. Used by tools/kosongkan-produksi.mjs.
+// empties the 49 tables of schema.gql. Used by tools/kosongkan-produksi.mjs.
 import fs from "node:fs";
 import path from "node:path";
 import { AKAR } from "./koneksi.mjs";
 
-/** The 45 managed tables of schema.gql (all of 2.3 except the hand-written rahasia_pengguna); the literal
+/** The 49 managed tables of schema.gql (all of 2.3 except the hand-written rahasia_pengguna); the literal
  *  list of periksa_aturan (db/migrations/0990_periksa.sql) without rahasia_pengguna. */
 export const TABEL_DIKOSONGKAN = /** @type {const} */ ([
   "toko", "pengaturan_pajak", "pengguna", "keanggotaan_toko", "penghitung_nota",
@@ -15,6 +15,7 @@ export const TABEL_DIKOSONGKAN = /** @type {const} */ ([
   "pembelian", "baris_pembelian", "faktur_masukan", "pembagian_ongkir", "baris_pembagian_ongkir", "penyelesaian_stok",
   "pembayaran_supplier", "alokasi_utang_supplier", "stok_opname", "kejadian_opname", "tautan_hitung", "baris_hitung",
   "hasil_opname", "kategori_biaya", "kategori_mutasi_uang", "keputusan_ppn_masukan",
+  "aset_tetap", "pinjaman", "saldo_awal_neraca", "posisi_awal_lain", // rev 3.45, spec 8.6 L1
 ]);
 /** Never touched: the PIN hashes (spec 11.2 step 3) and the migration ledger. */
 export const TABEL_TETAP = ["rahasia_pengguna", "_migrasi_sql"];
@@ -68,9 +69,9 @@ export async function periksaKosongkan(klien) {
 }
 
 /**
- * Empties the 45 tables in one transaction (spec 11.2): DISABLE TRIGGER USER on each, delete the rows,
+ * Empties the 49 tables in one transaction (spec 11.2): DISABLE TRIGGER USER on each, delete the rows,
  * re-enable the triggers, put the built-in customer Umum back, then periksa_aturan; any failure rolls it all back.
- * [Builder decision] The rows are removed with one TRUNCATE of all 45 tables (the same result as deleting
+ * [Builder decision] The rows are removed with one TRUNCATE of all 49 tables (the same result as deleting
  * every row, and the only way past the foreign keys among them without a delete order); the TRUNCATE guard
  * trigger is a user trigger, disabled for the statement like the row guards.
  * [Builder decision] The seed of db/migrations/0900_isi_awal.sql (the customer Umum, which periksa_aturan

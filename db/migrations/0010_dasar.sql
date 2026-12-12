@@ -232,6 +232,14 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('PEMBAYARAN_SUDAH_DIPINDAH', 'Saldo dari pembayaran ini sudah dipakai untuk tagihan lain. Tentukan tagihan yang ditarik'),
     ('TARIK_TIDAK_SAMA', 'Jumlah yang ditarik tidak sama dengan saldo yang sudah dipakai'),
     ('TARIK_LEBIH_DARI_KREDIT', 'Jumlah yang ditarik lebih dari pemakaian saldo pada tagihan itu'),
+    -- [rev 3.45] 8.6 L1: loans and fixed assets (decision 325)
+    ('PINJAMAN_TIDAK_DITEMUKAN', 'Pinjaman tidak ditemukan'),
+    ('PINJAMAN_SUDAH_LUNAS', 'Pinjaman ini sudah ditandai lunas'),
+    ('PINJAMAN_LEBIH_BAYAR', 'Pembayaran melebihi sisa pinjaman'),
+    ('PINJAMAN_BELUM_LUNAS', 'Sisa pinjaman belum nol, belum bisa ditandai lunas'),
+    ('ASET_TIDAK_DITEMUKAN', 'Aset tetap tidak ditemukan'),
+    ('ASET_SUDAH_DIBAYAR', 'Aset ini sudah dibayar atau dilepas; hanya nama yang bisa diubah'),
+    ('ASET_SUDAH_DILEPAS', 'Aset ini sudah dijual atau dihapus'),
     -- the guard codes of Appendix A (PT422 messages of 0030_penjaga.sql; the device sees ATURAN_DILANGGAR,
     -- a screen showing daftar_galat.rincian.message can look these up)
     ('TULIS_LANGSUNG_DITOLAK', 'Tulis langsung ke tabel ditolak'),

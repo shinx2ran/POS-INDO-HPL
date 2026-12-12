@@ -77,6 +77,9 @@ export const KP1 = id(451), KP2 = id(452), KP3 = id(453);
 export const PPM = id(461), PPP = id(462), PPD = id(463), PPM2 = id(464), PPP2 = id(465);
 export const LA1 = id(471);
 export const DG1 = id(481);
+// [rev 3.45] 8.6 L1: fixed assets, loans, the opening position and the new money kinds
+export const AT1 = id(491), AT2 = id(492), PJ1 = id(493), SN1 = id(494), PL1 = id(495), AT3 = id(496);
+export const MU8 = id(501), MU9 = id(502), MU10 = id(503), MU11 = id(504), MU12 = id(505), MU13 = id(506), MU14 = id(507);
 
 const ubahOleh = { dibuat_pada: W, diubah_pada: W, diubah_oleh: U1 };
 
@@ -205,7 +208,7 @@ const bayarSupplier = (o: Baris): Baris => ({
 const uang = (o: Baris): Baris => ({
   nota_id: null, pembayaran_id: null, pembayaran_supplier_id: null, piutang_awal_id: null, sesi_kas_id: SK1, toko_id: T1,
   catatan: null, dibuat_oleh: U1, dibuat_pada: W, permintaan_aksi_id: PQ1, persetujuan_id: null, retur_toqoo: false,
-  tanggal: TGL, tempat: "laci", utang_supplier_lama: false, waktu: W, ...o,
+  tanggal: TGL, tempat: "laci", utang_supplier_lama: false, waktu: W, utang_lama: false, ...o, // utang_lama: rev 3.45
 });
 const alokasi = (o: Baris): Baris => ({
   mutasi_uang_id: null, pembagian_ongkir_id: null, pembayaran_supplier_id: null, pembelian_id: null, supplier_id: S1,
@@ -440,6 +443,31 @@ export const DUNIA: Langkah[] = [
   r("KP2", "keputusan_ppn_masukan", keputusan({ id: KP2, jenis: "pembalikan", membalik_keputusan_id: KP1, alasan: "Faktur datang" })),
   // dikreditkan on a freight bill whose own flag is false, from a PKP carrier
   r("KP3", "keputusan_ppn_masukan", keputusan({ id: KP3, pembelian_id: null, pembagian_ongkir_id: PO1, jenis: "dikreditkan", jumlah: 1000 })),
+  // [rev 3.45] 8.6 L1. T1 sells from 2027-01-01: AT1 is an opening asset with depreciation taken, AT2 bought on TGL;
+  // AT3 an opening asset written off on TGL; PJ1 an opening loan of 10,000,000, then received 2,000,000 more and
+  // repaid 3,000,000 (balance 9,000,000)
+  r("AT1", "aset_tetap", { id: AT1, toko_id: T1, nama: "Mobil Uji", tanggal_perolehan: "2025-06-01", harga_perolehan: 160000000,
+    kelompok_fiskal: "2", umur_komersial_bulan: 96, metode_fiskal: "saldo_menurun", akumulasi_komersial_awal: 30000000,
+    akumulasi_fiskal_awal: 50000000, tanggal_dilepas: null, harga_jual: null, dibuat_oleh: U1, ...ubahOleh }),
+  r("AT2", "aset_tetap", { id: AT2, toko_id: T1, nama: "Gudang Uji", tanggal_perolehan: TGL, harga_perolehan: 5000000,
+    kelompok_fiskal: "bangunan_tidak_permanen", umur_komersial_bulan: 120, metode_fiskal: "garis_lurus", akumulasi_komersial_awal: 0,
+    akumulasi_fiskal_awal: 0, tanggal_dilepas: null, harga_jual: null, dibuat_oleh: U1, ...ubahOleh }),
+  r("AT3", "aset_tetap", { id: AT3, toko_id: T1, nama: "Rak Uji", tanggal_perolehan: "2024-01-01", harga_perolehan: 1000000,
+    kelompok_fiskal: "1", umur_komersial_bulan: 48, metode_fiskal: "garis_lurus", akumulasi_komersial_awal: 750000,
+    akumulasi_fiskal_awal: 750000, tanggal_dilepas: TGL, harga_jual: 0, dibuat_oleh: U1, ...ubahOleh }),
+  r("PJ1", "pinjaman", { id: PJ1, toko_id: T1, pemberi: "Bank Uji", tanggal: "2026-10-01", saldo_awal: 10000000, catatan: null,
+    lunas: false, dibuat_oleh: U1, ...ubahOleh }),
+  r("MU8", "mutasi_uang", uang({ id: MU8, jenis: "setoran_modal", jumlah: 3000000, catatan: "Tambah modal" })),
+  r("MU9", "mutasi_uang", uang({ id: MU9, jenis: "terima_pinjaman", jumlah: 2000000, pinjaman_id: PJ1, tempat: "rekening", sesi_kas_id: null })),
+  r("MU10", "mutasi_uang", uang({ id: MU10, jenis: "bayar_pinjaman", jumlah: -3000000, pinjaman_id: PJ1 })),
+  r("MU11", "mutasi_uang", uang({ id: MU11, jenis: "beli_aset", jumlah: -5000000, aset_tetap_id: AT2, tempat: "rekening", sesi_kas_id: null })),
+  r("MU12", "mutasi_uang", uang({ id: MU12, jenis: "setor_pajak", jumlah: -100000, jenis_pajak: "ppn", masa: "2026-12" })),
+  r("MU13", "mutasi_uang", uang({ id: MU13, jenis: "kas_masuk_lain", jumlah: 1500, sumber: "bunga_bank", tempat: "rekening", sesi_kas_id: null })),
+  r("MU14", "mutasi_uang", uang({ id: MU14, jenis: "kas_keluar_lain", jumlah: -2000, utang_lama: true, catatan: "Utang lama uji" })),
+  r("SN1", "saldo_awal_neraca", { id: SN1, toko_id: T1, versi: 1, saldo_bank: 25000000, dibuat_oleh: U1, permintaan_aksi_id: PQ1,
+    dibuat_pada: W }),
+  r("PL1", "posisi_awal_lain", { id: PL1, saldo_awal_neraca_id: SN1, toko_id: T1, no_baris: 1, jenis: "utang_lain",
+    nama: "Utang Uji", jumlah: 750000, dibuat_pada: W }),
   r("PPM", "permintaan_persetujuan", persetujuan({ id: PPM, jenis_baris: "minta", alasan: "Diskon langganan", diminta_oleh: U1,
     kedaluwarsa_pada: W2 })),
   r("PPP", "permintaan_persetujuan", persetujuan({ id: PPP, jenis_baris: "putusan", permintaan_id: PPM, kunci_putusan: PPM,

@@ -80,6 +80,11 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('simpan_kategori_biaya',        '{pemilik}',                    '{A,B,C,T}'),
     ('tandai_kategori_biaya',        '{pemilik}',                    '{A,B,C,T}'),
     ('putuskan_ppn_masukan',         '{pemilik}',                    '{A,B,C,T}'),
+    ('catat_uang_pemilik',            '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.45] (decision 325)
+    ('simpan_aset_tetap',             '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.45] (decision 325)
+    ('lepas_aset_tetap',              '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.45] (decision 325)
+    ('simpan_pinjaman',               '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.45] (decision 325)
+    ('simpan_saldo_awal_neraca',      '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.45] (decision 325)
     ('simpan_pin',                   '{kasir,kasir_senior,pemilik}', '{S,T}'),
     ('catat_coba_pin',               '{kasir,kasir_senior,pemilik}', '{S,T}')
   ) AS m(aksi, peran, jalur)

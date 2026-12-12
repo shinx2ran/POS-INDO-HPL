@@ -1,5 +1,6 @@
 # SQL Connect schema: every @table type of spec section 2.3 (docs/spec/phase1-spec.md rev 3.4, the committed
-# revision), copied exactly as specified, in spec order. The spec counts 46 tables; 45 are here. The 46th, rahasia_pengguna
+# revision), copied exactly as specified, in spec order. The spec counts 46 tables; 45 are here ([rev 3.45] plus the four
+# tables of 8.6 L1 after keputusan_ppn_masukan: aset_tetap, pinjaman, saldo_awal_neraca, posisi_awal_lain). The 46th, rahasia_pengguna
 # (2.3.5), is hand-written in db/migrations/0020_tabel_tangan.sql and is deliberately NOT in this file,
 # so no generated operation can ever read it.
 # Uniqueness only through @unique; row rules are BEFORE triggers in db/migrations (the reconcile drops
@@ -463,6 +464,13 @@ type MutasiUang @table(name: "mutasi_uang") {
   dibuatOleh: String!
   permintaanAksiId: UUID
   dibuatPada: Timestamp!
+  # [rev 3.45] 8.6 (3) the six new kinds (decision 325) and the two new marks; NULL / false on every other row
+  pinjaman: Pinjaman                         # pinjaman_id: required on 'terima_pinjaman' / 'bayar_pinjaman', NULL otherwise; same store
+  asetTetap: AsetTetap                       # aset_tetap_id: required on 'beli_aset' / 'jual_aset', NULL otherwise; same store
+  jenisPajak: String                         # jenis_pajak 'ppn'|'pph21'|'pph23'|'pph25'|'pph29'|'pph_final_umkm'|'pph4_2'|'sanksi': required on 'setor_pajak', NULL otherwise
+  masa: String                               # masa 'yyyy-mm' (tax period): required on 'setor_pajak', NULL otherwise
+  sumber: String                             # sumber 'lain'|'bunga_bank'|'penjualan_aset_lain'|'klaim'|'pembulatan': 'kas_masuk_lain' only (NULL there reads as 'lain'), NULL otherwise
+  utangLama: Boolean! @default(value: false) # utang_lama: an opening other debt paid (8.6 (5)); 'kas_keluar_lain' only, never together with utang_supplier_lama
 }
 
 # 2.3.23 permintaan_aksi — bebas_tambah (the request slip and the idempotency record)
@@ -939,6 +947,66 @@ type KeputusanPpnMasukan @table(name: "keputusan_ppn_masukan") {
   waktu: Timestamp!
   dibuatOleh: String!
   permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 8.6 (2) aset_tetap — mutable (pemilik) [rev 3.45, decisions 320, 325]
+type AsetTetap @table(name: "aset_tetap") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  nama: String!                              # 1..100
+  tanggalPerolehan: Date!                    # before toko.mulai_jual: an opening asset (no money row); from it on: bought, with its 'beli_aset' row
+  hargaPerolehan: Int64!                     # 0..9e12
+  kelompokFiskal: String!                    # '1'|'2'|'3'|'4'|'bangunan_permanen'|'bangunan_tidak_permanen'
+  umurKomersialBulan: Int!                   # 1..1200
+  metodeFiskal: String!                      # 'garis_lurus'|'saldo_menurun'; buildings only 'garis_lurus'
+  akumulasiKomersialAwal: Int64!             # 0..harga_perolehan; depreciation taken before mulai_jual (0 on a bought asset)
+  akumulasiFiskalAwal: Int64!                # 0..harga_perolehan; likewise
+  tanggalDilepas: Date                       # sold or written off (lepas_aset_tetap, ctx.tanggal); set once
+  hargaJual: Int64                           # >= 0, set together with tanggal_dilepas ('jual_aset' row when > 0)
+  dibuatPada: Timestamp!
+  dibuatOleh: String!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+
+# 8.6 (4) pinjaman — mutable (pemilik) [rev 3.45]. The balance is computed: saldo_awal + Σ terima − Σ bayar.
+type Pinjaman @table(name: "pinjaman") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  pemberi: String!                           # 1..100
+  tanggal: Date!
+  saldoAwal: Int64!                          # owed at toko.mulai_jual for a loan dated before it, else 0
+  catatan: String                            # <=200
+  lunas: Boolean!                            # set only while the balance is 0
+  dibuatPada: Timestamp!
+  dibuatOleh: String!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+
+# 8.6 (5) saldo_awal_neraca — append-only (pemilik) [rev 3.45]: versions per store, the highest versi counts
+type SaldoAwalNeraca @table(name: "saldo_awal_neraca")
+  @unique(indexName: "saldo_awal_neraca_toko_versi_uidx", fields: ["toko", "versi"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!
+  versi: Int!                                # 1, 2, ... per store
+  saldoBank: Int64!                          # >= 0, the bank balance on the day before toko.mulai_jual
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 8.6 (5) posisi_awal_lain — append-only [rev 3.45]: the lines of one saldo_awal_neraca version
+type PosisiAwalLain @table(name: "posisi_awal_lain")
+  @unique(indexName: "posisi_awal_lain_saldo_no_uidx", fields: ["saldoAwalNeraca", "noBaris"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  saldoAwalNeraca: SaldoAwalNeraca!
+  toko: Toko!                                # = the version's store
+  noBaris: Int!                              # no_baris 1..n in the version
+  jenis: String!                             # 'piutang_lain'|'uang_muka'|'utang_lain'|'utang_pajak'
+  nama: String!                              # 1..100
+  jumlah: Int64!                             # 1..9e12
   dibuatPada: Timestamp!
 }
 

@@ -54,11 +54,19 @@ DECLARE
     'log_audit', 'daftar_galat', 'antrian_cetak', 'batch_saldo_awal', 'supplier', 'syarat_supplier_toko',
     'pembelian', 'baris_pembelian', 'faktur_masukan', 'pembagian_ongkir', 'baris_pembagian_ongkir', 'penyelesaian_stok',
     'pembayaran_supplier', 'alokasi_utang_supplier', 'stok_opname', 'kejadian_opname', 'tautan_hitung', 'baris_hitung',
-    'hasil_opname', 'kategori_biaya', 'kategori_mutasi_uang', 'keputusan_ppn_masukan'];
+    'hasil_opname', 'kategori_biaya', 'kategori_mutasi_uang', 'keputusan_ppn_masukan',
+    'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain'];
   -- tables without row rules (no <t>_cek trigger): rahasia_pengguna has its own CHECK (2.3.5)
   c_tanpa_cek CONSTANT text[] := ARRAY['rahasia_pengguna'];
   -- Appendix B functions that exist after this milestone (later milestones add theirs)
   c_fungsi CONSTANT text[] := ARRAY[
+    -- [rev 3.45] 8.6 L1 (0480) and its public entries (0300)
+    '_sisa_pinjaman(uuid)', '_tulis_uang_pemilik(jsonb,text,text,uuid,bigint,text,uuid,uuid,text,text)',
+    '_aksi_catat_uang_pemilik(jsonb,jsonb)', 'catat_uang_pemilik(text,uuid,uuid,jsonb)',
+    '_aksi_simpan_aset_tetap(jsonb,jsonb)', 'simpan_aset_tetap(text,uuid,uuid,jsonb)',
+    '_aksi_lepas_aset_tetap(jsonb,jsonb)', 'lepas_aset_tetap(text,uuid,uuid,jsonb)',
+    '_aksi_simpan_pinjaman(jsonb,jsonb)', 'simpan_pinjaman(text,uuid,uuid,jsonb)',
+    '_aksi_simpan_saldo_awal_neraca(jsonb,jsonb)', 'simpan_saldo_awal_neraca(text,uuid,uuid,jsonb)',
     'tanggal_wib(timestamp with time zone)', 'bagi_bulat(numeric,numeric)', 'pesan_kode(text)',
     '_tolak(text,jsonb,text)', '_kode_dari_sqlstate(text)', '_jsonb_aman(text)',
     '_muatan_stub(jsonb)', '_m_uuid_aman(jsonb,text)', '_iso(timestamp with time zone)',
@@ -172,6 +180,7 @@ DECLARE
     'baris_pembagian_ongkir_uidx', 'baris_pembelian_lapisan_uidx', 'baris_pembelian_pembelian_no_uidx',
     'batch_saldo_awal_toko_jenis_nomor_uidx', 'harga_satuan_tingkat_dibuat_uidx', 'hasil_opname_opname_barang_uidx',
     'kategori_biaya_toko_nama_uidx', 'kejadian_nota_nota_akhir_uidx', 'kejadian_opname_akhir_uidx',
+    'posisi_awal_lain_saldo_no_uidx', 'saldo_awal_neraca_toko_versi_uidx',
     'keputusan_ppn_masukan_membalik_uidx', 'mutasi_stok_membalik_uidx', 'nota_mengganti_nota_uidx',
     'nota_toko_keranjang_uidx', 'nota_toko_kunci_uidx', 'nota_toko_nomor_uidx',
     'nota_toko_tanggal_urut_uidx', 'pelanggan_kode_kunci_uidx',

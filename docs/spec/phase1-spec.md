@@ -4614,6 +4614,13 @@ Asked with the rev 3 table review (proposal section 1 item 5: "say yes or change
 | `PEMBAYARAN_SUDAH_DIPINDAH` [rev 3.1] | Saldo dari pembayaran ini sudah dipakai untuk tagihan lain. Tentukan tagihan yang ditarik |
 | `TARIK_TIDAK_SAMA` [rev 3.1] | Jumlah yang ditarik tidak sama dengan saldo yang sudah dipakai |
 | `TARIK_LEBIH_DARI_KREDIT` [rev 3.1] | Jumlah yang ditarik lebih dari pemakaian saldo pada tagihan itu |
+| `PINJAMAN_TIDAK_DITEMUKAN` [rev 3.45] | Pinjaman tidak ditemukan |
+| `PINJAMAN_SUDAH_LUNAS` [rev 3.45] | Pinjaman ini sudah ditandai lunas |
+| `PINJAMAN_LEBIH_BAYAR` [rev 3.45] | Pembayaran melebihi sisa pinjaman |
+| `PINJAMAN_BELUM_LUNAS` [rev 3.45] | Sisa pinjaman belum nol, belum bisa ditandai lunas |
+| `ASET_TIDAK_DITEMUKAN` [rev 3.45] | Aset tetap tidak ditemukan |
+| `ASET_SUDAH_DIBAYAR` [rev 3.45] | Aset ini sudah dibayar atau dilepas; hanya nama yang bisa diubah |
+| `ASET_SUDAH_DILEPAS` [rev 3.45] | Aset ini sudah dijual atau dihapus |
 
 Guard codes (PT422, raised by triggers; the device sees `ATURAN_DILANGGAR`; the original message is in `daftar_galat.rincian.message`):
 

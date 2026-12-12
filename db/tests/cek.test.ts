@@ -7,8 +7,8 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AKAR } from "../../tools/lib/koneksi.mjs";
 import {
-  B1, B2, B3, B5, BARIS, BN2, BP, BP2, BS, type Baris, C1, HEX, HO2, KB2, KP3, L1, L3, MS1, MS2, MS3, MU1, MU2, N1, N3, P2, PA1,
-  PANJANG, PBL1, PBL2, PBL4, PBL5, PBLR, PO2, POR, PPM, PPM2, PSU1, S1, S2, SJ3, SJ4, SJ5, SJ6, SK3, SO2, T2, U1, UMUM, W, W2,
+  AT1, AT2, B1, B2, B3, B5, BARIS, BN2, BP, BP2, BS, type Baris, C1, HEX, HO2, KB2, KP3, L1, L3, MS1, MS2, MS3, MU1, MU2, N1, N3, P2, PA1, PJ1,
+  PANJANG, PBL1, PBL2, PBL4, PBL5, PBLR, PO2, POR, PPM, PPM2, PSU1, S1, S2, SJ3, SJ4, SJ5, SJ6, SK3, SO2, T2, TGL, U1, UMUM, W, W2,
   bangunDunia, dalamCoba, galat, id, perbarui, sisip,
 } from "./dunia.ts";
 import { type DbUji, PERAN_PENULIS_UJI, siapkanDbUji } from "./hitung-bantu.ts";
@@ -554,6 +554,51 @@ export const KASUS: Kasus[] = [
   k("KP2", "pembalikan_jumlah", { jumlah: 10000 }), // KP1 was 11000
   k("KP3", "dibebankan", { jenis: "dibebankan" }),
   k("KP1", "dikreditkan", { jenis: "dikreditkan" }),
+  // [rev 3.45] 8.6 L1: the new money kinds and links (mutasi_uang), aset_tetap, pinjaman, saldo_awal_neraca, posisi_awal_lain
+  k("MU2", "pinjaman", { pinjaman_id: PJ1 }),
+  k("MU9", "pinjaman", { pinjaman_id: null }),
+  k("MU9", "pinjaman_toko", { pinjaman_id: ACAK }),
+  k("MU10", "pinjaman_sisa", { jumlah: -9000001 }), // the balance is 9,000,000 (MU10 itself counted once already)
+  k("MU2", "aset_tetap", { aset_tetap_id: AT2 }),
+  k("MU11", "aset_tetap", { aset_tetap_id: null }),
+  k("MU11", "aset_tetap_toko", { aset_tetap_id: ACAK }),
+  k("MU11", "aset_tetap_jumlah", { id: ACAK, jumlah: -4000000 }),
+  k("MU11", "aset_tetap_jumlah", { id: ACAK }), // a second beli_aset of the asset
+  k("MU8", "aset_tetap_jumlah", { jenis: "jual_aset", aset_tetap_id: AT1 }), // not released
+  k("MU12", "pajak", { masa: "2026-13" }),
+  k("MU12", "pajak", { jenis_pajak: "pph99" }),
+  k("MU12", "pajak", { masa: null }),
+  k("MU2", "pajak", { masa: "2026-12" }),
+  k("MU2", "sumber", { sumber: "lain" }),
+  k("MU13", "sumber", { sumber: "hadiah" }),
+  k("MU2", "utang_lama", { utang_lama: true }),
+  k("MU14", "utang_lama", { utang_supplier_lama: true }),
+  k("AT1", "nama", { nama: " " }),
+  k("AT1", "nama", { nama: PANJANG(101) }),
+  k("AT1", "harga_perolehan", { harga_perolehan: -1 }),
+  k("AT1", "kelompok_fiskal", { kelompok_fiskal: "5" }),
+  k("AT1", "metode_fiskal", { metode_fiskal: "unit_produksi" }),
+  k("AT2", "metode_bangunan", { metode_fiskal: "saldo_menurun" }),
+  k("AT1", "umur_komersial_bulan", { umur_komersial_bulan: 0 }),
+  k("AT1", "akumulasi", { akumulasi_fiskal_awal: 160000001 }),
+  k("AT1", "akumulasi", { akumulasi_komersial_awal: -1 }),
+  k("AT2", "akumulasi_awal", { akumulasi_komersial_awal: 1 }),
+  k("AT1", "dilepas", { tanggal_dilepas: TGL }),
+  k("AT1", "dilepas", { tanggal_dilepas: "2025-05-31", harga_jual: 0 }),
+  k("AT3", "dilepas_sekali", { harga_jual: 1 }, true),
+  k("PJ1", "pemberi", { pemberi: " " }),
+  k("PJ1", "saldo_awal", { saldo_awal: -1 }),
+  k("PJ1", "saldo_awal_baru", { tanggal: TGL }),
+  k("PJ1", "catatan", { catatan: PANJANG(201) }),
+  k("PJ1", "sisa", { saldo_awal: 999999 }, true), // 999,999 + 2,000,000 − 3,000,000 < 0
+  k("PJ1", "lunas", { lunas: true }, true),
+  k("SN1", "saldo_bank", { saldo_bank: -1 }),
+  k("SN1", "versi", { versi: 0 }),
+  k("PL1", "toko", { toko_id: T2 }),
+  k("PL1", "no_baris", { no_baris: 0 }),
+  k("PL1", "jenis", { jenis: "modal" }),
+  k("PL1", "nama", { nama: "" }),
+  k("PL1", "jumlah", { jumlah: 0 }),
 ];
 
 let db: DbUji;
@@ -579,10 +624,10 @@ async function coba(c: Kasus): Promise<string> {
 }
 
 describe("the world (one valid row or more in every table) is accepted", () => {
-  it("every one of the 46 tables has a row, inserted inside a routine", async () => {
+  it("every one of the 50 tables has a row, inserted inside a routine", async () => {
     const r = await db.klien.query(`SELECT c.relname, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I', c.relname), false, true, '')))[1]::text::int AS n
       FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> '_migrasi_sql' ORDER BY 1`);
-    expect(r.rows).toHaveLength(46);
+    expect(r.rows).toHaveLength(50);
     expect(r.rows.filter((x) => x.n < 1).map((x) => x.relname)).toEqual([]);
   });
   it("fractional quantities round half up in the row rules (bruto 1.5 x 1001 = 1502, nilai 0.5 x 8001 = 4001)", async () => {
@@ -766,6 +811,12 @@ describe("each limit itself is accepted", () => {
     // [rev 3.21] (decision 291) a PC row's note of exactly 200 characters, and none
     ["BH3", { id: id(623), no_baris: 2, catatan: P(80) }],
     ["BH3", { id: id(624), no_baris: 3, catatan: null }],
+    // [rev 3.45] 8.6 L1
+    ["AT1", { nama: P(100), umur_komersial_bulan: 1200, akumulasi_komersial_awal: 160000000, akumulasi_fiskal_awal: 0 }, true],
+    ["AT2", { id: id(625), harga_perolehan: 0 }],
+    ["PJ1", { saldo_awal: 1000000, catatan: P(200) }, true], // balance 0
+    ["PL1", { id: id(626), no_baris: 2, nama: P(100), jumlah: 9000000000000 }],
+    ["MU12", { id: id(627), jenis_pajak: "sanksi", masa: "2027-01" }],
   ];
   it.each(batas.map(([n, ubah, update]) => [`${n} ${update ? "UPDATE" : "INSERT"} ${Object.keys(ubah).join(",")}`, n, ubah, update] as const))(
     "%s",
@@ -848,6 +899,6 @@ describe("search_path: a session's temporary table cannot stand in for one of ou
       AND p.proconfig IS DISTINCT FROM ARRAY['search_path=public, pg_temp']`);
     expect(r.rows).toEqual([]);
     const n = await db.klien.query("SELECT count(*)::int AS n FROM pg_proc WHERE proname LIKE '\\_cek\\_%' AND prorettype = 'trigger'::regtype");
-    expect(n.rows[0].n).toBe(45);
+    expect(n.rows[0].n).toBe(49);
   });
 });

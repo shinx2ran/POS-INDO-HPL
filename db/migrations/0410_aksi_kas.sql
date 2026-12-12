@@ -187,25 +187,35 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 -- catat_kas_masuk (4.5): {jenis: 'kas_masuk_lain', jumlah, catatan (required)} into today's drawer.
+-- [rev 3.45] 8.6 (3), decision 325: optional sumber ('lain' when absent; stored on every new row) and tempat
+-- ('laci' when absent). 'rekening' only for the pemilik (PERAN_TIDAK_BOLEH {kolom: 'tempat'}, as catat_kas_keluar),
+-- with no session. Every earlier payload is read as before; the answer keeps its shape.
 CREATE OR REPLACE FUNCTION _aksi_catat_kas_masuk(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
-  v_jumlah bigint; v_catatan text; v_s sesi_kas; v_id uuid := gen_random_uuid();
+  v_peran text; v_jumlah bigint; v_catatan text; v_tempat text; v_sumber text; v_s sesi_kas; v_id uuid := gen_random_uuid();
 BEGIN
-  PERFORM _cek_pemanggil(ctx);
+  v_peran := _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
   PERFORM _m_pilihan(m, 'jenis', false, 'jenis', ARRAY['kas_masuk_lain']);
   v_jumlah := _m_uang(m, 'jumlah', true, 'jumlah', 1, 9000000000000);
   v_catatan := _m_teks(m, 'catatan', true, 'catatan', 200);
+  v_tempat := coalesce(_m_pilihan(m, 'tempat', false, 'tempat', ARRAY['laci', 'rekening']), 'laci');
+  v_sumber := coalesce(_m_pilihan(m, 'sumber', false, 'sumber', ARRAY['lain', 'bunga_bank', 'penjualan_aset_lain', 'klaim', 'pembulatan']), 'lain');
+  IF v_tempat = 'rekening' AND v_peran <> 'pemilik' THEN
+    PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'tempat', 'peran', v_peran, 'toko_id', v_toko));
+  END IF;
   PERFORM _kunci_toko(v_toko);
-  v_s := _sesi_hari_ini(ctx, v_toko);
+  IF v_tempat = 'laci' THEN v_s := _sesi_hari_ini(ctx, v_toko); END IF;
   INSERT INTO mutasi_uang (id, toko_id, tempat, sesi_kas_id, jenis, jumlah, tanggal, waktu, nota_id, pembayaran_id,
       piutang_awal_id, pembayaran_supplier_id, persetujuan_id, catatan, utang_supplier_lama, retur_toqoo,
-      dibuat_oleh, permintaan_aksi_id, dibuat_pada)
-  VALUES (v_id, v_toko, 'laci', v_s.id, 'kas_masuk_lain', v_jumlah, (ctx ->> 'tanggal')::date, v_waktu, NULL, NULL,
-      NULL, NULL, NULL, v_catatan, false, false, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu);
-  PERFORM _audit(ctx, v_toko, 'mutasi_uang', v_id::text, NULL, jsonb_build_object('jenis', 'kas_masuk_lain', 'jumlah', v_jumlah));
+      dibuat_oleh, permintaan_aksi_id, dibuat_pada, pinjaman_id, aset_tetap_id, jenis_pajak, masa, sumber, utang_lama)
+  VALUES (v_id, v_toko, v_tempat, v_s.id, 'kas_masuk_lain', v_jumlah, (ctx ->> 'tanggal')::date, v_waktu, NULL, NULL,
+      NULL, NULL, NULL, v_catatan, false, false, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu,
+      NULL, NULL, NULL, NULL, v_sumber, false);
+  PERFORM _audit(ctx, v_toko, 'mutasi_uang', v_id::text, NULL, jsonb_build_object('jenis', 'kas_masuk_lain', 'jumlah', v_jumlah,
+    'tempat', v_tempat, 'sumber', v_sumber));
   RETURN jsonb_build_object('data', jsonb_build_object('mutasi_uang', jsonb_build_object('id', v_id, 'jumlah', v_jumlah)),
                             'peringatan', '[]'::jsonb);
 END $$;
@@ -215,17 +225,23 @@ END $$;
 -- money-in kinds) are JENIS_KAS_TIDAK_BOLEH {jenis}; any other unknown text is MUATAN_TIDAK_VALID.
 -- [Builder decision] A persetujuan_id is used (kind 'kas_keluar', nilai_banding = the amount) whenever it is
 -- given, also below the limit or on the bank account, as in simpan_nota.
+-- [rev 3.45] 8.6 (3), decision 325: optional utang_lama (an opening other debt paid, 8.6 (5)): jenis
+-- 'kas_keluar_lain' only, never with utang_supplier_lama, catatan of 5 characters at least as for
+-- utang_supplier_lama (MUATAN_TIDAK_VALID {kolom}). [Builder decision] The six owner kinds of 8.6 (3) are
+-- JENIS_KAS_TIDAK_BOLEH here (catat_uang_pemilik and the asset actions record them).
 CREATE OR REPLACE FUNCTION _aksi_catat_kas_keluar(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_peran text; v_jenis text; v_tempat text; v_lama boolean; v_jumlah bigint; v_catatan text; v_setuju uuid; v_retur boolean;
-  v_t toko; v_s sesi_kas; v_id uuid := gen_random_uuid(); v_u mutasi_uang;
+  v_utang_lama boolean; v_t toko; v_s sesi_kas; v_id uuid := gen_random_uuid(); v_u mutasi_uang;
 BEGIN
   v_peran := _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
   IF _m_jenis(m, 'jenis') = 'string' AND m ->> 'jenis' IN ('bayar_supplier', 'setor_bank', 'penjualan', 'pelunasan_tempo',
-                                                          'pelunasan_piutang_awal', 'kas_masuk_lain', 'deposit') THEN
+                                                          'pelunasan_piutang_awal', 'kas_masuk_lain', 'deposit',
+                                                          'setoran_modal', 'terima_pinjaman', 'bayar_pinjaman', 'beli_aset',
+                                                          'jual_aset', 'setor_pajak') THEN
     PERFORM _tolak('JENIS_KAS_TIDAK_BOLEH', jsonb_build_object('jenis', m ->> 'jenis'));
   END IF;
   v_jenis := _m_pilihan(m, 'jenis', true, 'jenis',
@@ -236,6 +252,7 @@ BEGIN
   v_catatan := _m_teks(m, 'catatan', true, 'catatan', 200);
   v_setuju := _m_uuid(m, 'persetujuan_id', false, 'persetujuan_id');
   v_retur := _m_bool(m, 'retur_toqoo', 'retur_toqoo', false);
+  v_utang_lama := _m_bool(m, 'utang_lama', 'utang_lama', false);
   IF v_tempat = 'rekening' AND v_peran <> 'pemilik' THEN
     PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'tempat', 'peran', v_peran, 'toko_id', v_toko));
   END IF;
@@ -245,6 +262,8 @@ BEGIN
   IF v_lama AND v_jenis <> 'kas_keluar_lain' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'utang_supplier_lama')); END IF;
   IF v_lama AND char_length(v_catatan) < 5 THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'catatan')); END IF;
   IF v_retur AND v_jenis <> 'pengembalian' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'retur_toqoo')); END IF;
+  IF v_utang_lama AND (v_jenis <> 'kas_keluar_lain' OR v_lama) THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'utang_lama')); END IF;
+  IF v_utang_lama AND char_length(v_catatan) < 5 THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'catatan')); END IF;
   PERFORM _kunci_toko(v_toko);
   SELECT * INTO v_t FROM toko WHERE id = v_toko;
   IF v_tempat = 'laci' THEN
@@ -259,12 +278,14 @@ BEGIN
   END IF;
   INSERT INTO mutasi_uang (id, toko_id, tempat, sesi_kas_id, jenis, jumlah, tanggal, waktu, nota_id, pembayaran_id,
       piutang_awal_id, pembayaran_supplier_id, persetujuan_id, catatan, utang_supplier_lama, retur_toqoo,
-      dibuat_oleh, permintaan_aksi_id, dibuat_pada)
+      dibuat_oleh, permintaan_aksi_id, dibuat_pada, pinjaman_id, aset_tetap_id, jenis_pajak, masa, sumber, utang_lama)
   VALUES (v_id, v_toko, v_tempat, v_s.id, v_jenis, -v_jumlah, (ctx ->> 'tanggal')::date, v_waktu, NULL, NULL,
-      NULL, NULL, v_setuju, v_catatan, v_lama, v_retur, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu)
+      NULL, NULL, v_setuju, v_catatan, v_lama, v_retur, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu,
+      NULL, NULL, NULL, NULL, NULL, v_utang_lama)
   RETURNING * INTO v_u;
   PERFORM _audit(ctx, v_toko, 'mutasi_uang', v_id::text, NULL,
-    jsonb_build_object('jenis', v_jenis, 'tempat', v_tempat, 'jumlah', -v_jumlah, 'persetujuan_id', v_setuju));
+    jsonb_build_object('jenis', v_jenis, 'tempat', v_tempat, 'jumlah', -v_jumlah, 'persetujuan_id', v_setuju)
+    || CASE WHEN v_utang_lama THEN jsonb_build_object('utang_lama', true) ELSE '{}'::jsonb END);
   RETURN jsonb_build_object('data', jsonb_build_object('mutasi_uang', _json_baris(to_jsonb(v_u))), 'peringatan', '[]'::jsonb);
 END $$;
 
