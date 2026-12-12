@@ -154,6 +154,10 @@ that runs vitest.
   stopped reviewers in 2.2. It is earlier, but still after about two thirds of the old cap spent reading.
 - **One call per response did not improve:** 129 of 134 responses (96%) carried a single tool call, against 91% in 2.2.
   Batching independent reads (proposal 2) is not happening yet.
+- CLAUDE.md's "Throwaway tests for reviewers" section (commit bd49cef, 00:18 UTC) was in place about 8 hours before the
+  first of these runs (08:21 UTC), so every run had the test location, a file to copy and the run command from the start.
+  The result therefore measures the section, the briefs and the 60 cap together; it does not isolate any one of them. Even
+  so, the first test came at response 19 to 27: the section saved the "how are tests run here" responses, not the reading.
 - Briefs followed section 5: one change, at most 3 attack areas, a commit range, no budget. The runs that covered the
   narrowest change (money rules, 27 responses) were the shortest.
 
