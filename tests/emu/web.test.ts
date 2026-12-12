@@ -116,7 +116,7 @@ describe("the cashier PWA against the emulators", () => {
     await cari.press("Enter");
     await page.getByTestId("baris-keranjang").first().waitFor();
     await page.getByLabel("Uang diterima").fill("1000000");
-    await page.getByRole("button", { name: /Simpan/ }).click();
+    await page.getByRole("button", { name: /Proses/ }).click();
     await page.getByTestId("kertas-nota").first().waitFor();
     nomor = String(await page.getByTestId("nomor-nota").textContent()).trim();
     expect(nomor).toMatch(/^CV-\d{6}-\d{3}$/);
@@ -182,7 +182,7 @@ describe("the cashier PWA against the emulators", () => {
     await d.getByRole("button", { name: "Setujui", exact: true }).click();
     await page.getByText("Diskon disetujui").waitFor();
     await page.getByLabel("Uang diterima").fill("200000");
-    await page.getByRole("button", { name: /Simpan/ }).click();
+    await page.getByRole("button", { name: /Proses/ }).click();
     await page.getByTestId("kertas-nota").first().waitFor();
     const nomorDiskon = String(await page.getByTestId("nomor-nota").textContent()).trim();
     const n = await k.query(`SELECT n.diskon, n.total, p.keputusan, p.diputuskan_oleh, p.cara,
