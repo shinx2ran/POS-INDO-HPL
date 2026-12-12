@@ -3619,6 +3619,8 @@ Access: pemilik only, both stores (new read class `keuangan`), and the `konsulta
 
 **1. Where each line comes from (commercial, accrual).** Period P = [awal, akhir] by `tanggal` (WIB posting date):
 
+[rev 3.45] Every ledger row counts only from the store's `mulai_jual`: a row dated before it (practice use of the drawer before the first selling day) is outside the books, since the opening position (5) already holds what the business owned that day. So `mulai_jual` never moves later past a recorded money row (as for a nota), and a bank row cannot be written before it (decision 325).
+
 | Line | Source |
 |---|---|
 | Penjualan barang | Σ `harga_jual` of `jenis_baris 'barang'` lines, `VLaporanPenjualan` rows `jual` in P (net of PPN) |
