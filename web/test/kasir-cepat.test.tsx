@@ -120,6 +120,18 @@ describe("the panel", () => {
     expect(lokasi()).toBe("/riwayat");
   });
 
+  it("names its store in the header, in the CV's colour (decision 327)", async () => {
+    const a = await masuk();
+    const u = userEvent.setup();
+    pasang(a);
+    await screen.findByRole("table", { name: "Daftar nota" });
+    const d = await bukaPanel(u);
+    const label = within(d).getByTestId("kasir-cepat-toko");
+    const nama = (await a.siapaSaya())!.keanggotaan.find((k) => k.toko.id === CV)!.toko.nama;
+    expect(label.textContent).toBe(`Toko: ${nama}`);
+    expect(label.getAttribute("data-toko")).toBe("cv");
+  });
+
   it("F7 opens it from a page and does nothing on /kasir", async () => {
     const u = userEvent.setup();
     pasang(await masuk());

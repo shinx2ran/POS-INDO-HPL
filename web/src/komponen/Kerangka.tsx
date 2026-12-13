@@ -422,6 +422,10 @@ export function Kerangka() {
             {cepat ? (
               <div className="kasir-cepat-kepala">
                 <b>Kasir cepat</b>
+                {/* [rev 3.46] (decision 327) which store this till sells for, large and coloured: the CV blue, any other store amber */}
+                <span className="kasir-cepat-toko" data-toko={tokoAktif?.toko.kode === "CV" ? "cv" : "lain"} data-testid="kasir-cepat-toko">
+                  Toko: {namaToko}
+                </span>
                 <span className="kasir-cepat-petunjuk">Esc menutup</span>
                 <Tombol varian="kedua" className="ml-auto" onClick={tutupCepat}>Tutup</Tombol>
               </div>
