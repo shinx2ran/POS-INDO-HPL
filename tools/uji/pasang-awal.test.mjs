@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { terapkanSql } from "../lib/migrasi.mjs";
-import { PESAN_BANYAK_AKUN, PESAN_TIDAK_ADA_AKUN, TOKO_LATIHAN, pasang, pilihAkun } from "../pasang-awal.mjs";
+import { muatContoh } from "../lib/contoh-latihan.mjs";
+import { PESAN_BANYAK_AKUN, PESAN_TIDAK_ADA_AKUN, TOKO_LATIHAN, aturUlang, pasang, pilihAkun } from "../pasang-awal.mjs";
 import { PEMILIK_UJI, bukaKlien, dbBaru, jalankanAlat, siapkanServer } from "./bantu.mjs";
 
 /** The three Auth calls the tool makes, over an in-memory list. */
@@ -122,6 +123,114 @@ describe("pasang with --tambah-kasir", () => {
     assert.deepEqual(await hitung(k), { pengguna: 2, toko: 2, anggota: 4 });
     // the owner is still the only pemilik
     assert.equal((await k.query("SELECT count(DISTINCT pengguna_uid)::int AS n FROM keanggotaan_toko WHERE peran = 'pemilik' AND aktif")).rows[0].n, 1);
+  });
+});
+
+describe("aturUlang (--atur-ulang --ketik-kata KOSONGKAN)", () => {
+  let db, k;
+  before(async () => {
+    await siapkanServer();
+    db = await dbBaru("atur_ulang");
+    k = await bukaKlien(db.url);
+    await k.query(`SET ROLE ${PEMILIK_UJI}`);
+    await terapkanSql(k, { lingkungan: "lokal", cetak: () => {} });
+  });
+  after(async () => {
+    await k?.end();
+    await db?.hapus();
+  });
+
+  const isi = async () => (await k.query(`SELECT (SELECT count(*) FROM pengguna)::int AS pengguna, (SELECT count(*) FROM toko)::int AS toko,
+    (SELECT count(*) FROM keanggotaan_toko)::int AS anggota, (SELECT count(*) FROM barang)::int AS barang,
+    (SELECT count(*) FROM lapisan_stok)::int AS lapisan, (SELECT count(*) FROM rahasia_pengguna)::int AS pin`)).rows[0];
+  const idToko = async () => (await k.query("SELECT id FROM toko ORDER BY kode")).rows.map((r) => r.id);
+
+  it("refused with nothing removed: a wrong word, an empty word, production, a vanished or disabled owner account", async () => {
+    const auth = authPalsu([{ uid: "u1", email: "satu@contoh.test" }]);
+    await pasang({ auth, klien: k, nama: "Pemilik Uji", muatContoh });
+    auth.akun.push({ uid: "k1", email: "kasir@contoh.test" });
+    await pasang({ auth, klien: k, nama: "Pemilik Uji", kasir: true });
+    // the PIN row is written by a server function, never by the tool: here as a routine would (pos.rutin)
+    await k.query("BEGIN");
+    await k.query("SELECT set_config('pos.rutin', 'uji', true)");
+    await k.query("INSERT INTO rahasia_pengguna (pengguna_uid, pin_hash, diubah_pada) VALUES ('k1', 'v1$contoh', now())");
+    await k.query("COMMIT");
+    const awal = await isi();
+    assert.deepEqual(awal, { pengguna: 2, toko: 2, anggota: 4, barang: 24, lapisan: 12, pin: 1 });
+    const tokoAwal = await idToko();
+
+    const tolak = (o, pesan) => assert.rejects(aturUlang({ auth, klien: k, lingkungan: "lokal", kata: "KOSONGKAN", ...o }), pesan);
+    await tolak({ kata: "kosongkan" }, /--atur-ulang needs --ketik-kata KOSONGKAN\. Nothing was removed/);
+    await tolak({ kata: "" }, /needs --ketik-kata KOSONGKAN/);
+    await tolak({ kata: "HAPUS" }, /needs --ketik-kata KOSONGKAN/);
+    await tolak({ lingkungan: "produksi" }, /--atur-ulang is for the practice copy only/);
+    // production is refused even with the right word
+    await tolak({ lingkungan: "produksi", kata: "KOSONGKAN" }, /practice copy only/);
+    // the owner's sign-in account is disabled, or gone
+    auth.akun[0].nonaktif = true;
+    await tolak({}, /sign-in account no longer exists or is disabled\. Nothing was removed/);
+    auth.akun[0].nonaktif = false;
+    await tolak({ auth: authPalsu([{ uid: "k1", email: "kasir@contoh.test" }]) }, /no longer exists or is disabled/);
+
+    assert.deepEqual(await isi(), awal);
+    assert.deepEqual(await idToko(), tokoAwal);
+  });
+
+  it("refused with nothing removed when the database has no single owner", async () => {
+    const auth = authPalsu([{ uid: "u1", email: "satu@contoh.test" }]);
+    await k.query("BEGIN");
+    try {
+      await k.query("SELECT set_config('pos.rutin', 'uji', true)");
+      await k.query("UPDATE keanggotaan_toko SET aktif = false WHERE peran = 'pemilik'");
+      await assert.rejects(aturUlang({ auth, klien: k, lingkungan: "lokal", kata: "KOSONGKAN" }), /no single owner/);
+    } finally {
+      await k.query("ROLLBACK");
+    }
+    assert.equal((await isi()).barang, 24);
+  });
+
+  it("empties everything, keeps the PIN row, and pasang with uidTetap sets up the same owner again with fresh stores, the sample and the kasir", async () => {
+    const auth = authPalsu([{ uid: "u1", email: "satu@contoh.test", klaim: { pos_anggota: true } }, { uid: "k1", email: "kasir@contoh.test", klaim: { pos_anggota: true } }]);
+    const tokoLama = await idToko();
+    const h = await aturUlang({ auth, klien: k, lingkungan: "lokal", kata: "KOSONGKAN" });
+    assert.deepEqual(h, { uid: "u1", nama: "Pemilik Uji", kasirAda: true });
+    // everything is gone except the PIN hashes
+    assert.deepEqual(await isi(), { pengguna: 0, toko: 0, anggota: 0, barang: 0, lapisan: 0, pin: 1 });
+    assert.equal((await k.query("SELECT pin_hash FROM rahasia_pengguna WHERE pengguna_uid = 'k1'")).rows[0].pin_hash, "v1$contoh");
+    // with two sign-in accounts the owner cannot be picked again: it must be the remembered one
+    await assert.rejects(pasang({ auth, klien: k, nama: h.nama, muatContoh }), { message: PESAN_BANYAK_AKUN });
+    assert.equal((await isi()).toko, 0);
+
+    const p = await pasang({ auth, klien: k, nama: h.nama, muatContoh, kasir: h.kasirAda, uidTetap: h.uid });
+    assert.equal(p.baru, true);
+    assert.equal(p.kasirBaru, 1);
+    assert.equal(p.contoh.dilewati, false);
+    assert.deepEqual(p.contoh, { dilewati: false, barang: 24, pelanggan: 4, stok: 12 });
+    // the same owner, the same name; the stores are new rows
+    const o = await k.query("SELECT DISTINCT p.uid, p.nama FROM keanggotaan_toko a JOIN pengguna p ON p.uid = a.pengguna_uid WHERE a.peran = 'pemilik' AND a.aktif");
+    assert.deepEqual(o.rows, [{ uid: "u1", nama: "Pemilik Uji" }]);
+    const tokoBaru = await idToko();
+    assert.equal(tokoBaru.length, 2);
+    for (const id of tokoBaru) assert.ok(!tokoLama.includes(id), "a store id is new");
+    // the sample is loaded, the kasir is a member of both stores again, the PIN row is still there
+    assert.deepEqual(await isi(), { pengguna: 2, toko: 2, anggota: 4, barang: 24, lapisan: 12, pin: 1 });
+    const a = await k.query("SELECT a.peran, t.kode FROM keanggotaan_toko a JOIN toko t ON t.id = a.toko_id WHERE a.pengguna_uid = 'k1' AND a.aktif ORDER BY t.kode");
+    assert.deepEqual(a.rows.map((r) => [r.peran, r.kode]), [["kasir", "CV"], ["kasir", "TOKO2"]]);
+    assert.deepEqual(auth.akun[0].klaim, { pos_anggota: true });
+  });
+
+  it("without cashiers it remembers that: kasirAda is false and the second reset keeps only the owner", async () => {
+    const auth = authPalsu([{ uid: "u1", email: "satu@contoh.test" }]);
+    // the kasir's memberships are switched off, as the staff screen would
+    await k.query("BEGIN");
+    await k.query("SELECT set_config('pos.rutin', 'uji', true)");
+    await k.query("UPDATE keanggotaan_toko SET aktif = false WHERE pengguna_uid = 'k1'");
+    await k.query("COMMIT");
+    const h = await aturUlang({ auth, klien: k, lingkungan: "lokal", kata: "KOSONGKAN" });
+    assert.deepEqual(h, { uid: "u1", nama: "Pemilik Uji", kasirAda: false });
+    const p = await pasang({ auth, klien: k, nama: h.nama, muatContoh, kasir: h.kasirAda, uidTetap: h.uid });
+    assert.equal(p.kasirBaru, null);
+    assert.deepEqual(await isi(), { pengguna: 1, toko: 2, anggota: 2, barang: 24, lapisan: 12, pin: 1 });
   });
 });
 
