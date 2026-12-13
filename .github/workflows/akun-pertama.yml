@@ -6,7 +6,8 @@
 # It takes no e-mail address and prints none: this repository and its logs are public. It never touches
 # production (the tool refuses it, and this file signs in to the practice project only).
 # Same sign-in as the practice release (workload identity, no key, no secret), and the same concurrency group,
-# so it never runs at the same time as a release. Safe to run again: a second run changes nothing.
+# so it never runs at the same time as a release. Safe to run again: a second run changes nothing. That holds ONLY
+# without atur_ulang: with it ticked, a re-run ("Re-run jobs") is refused, and Run workflow must be pressed again.
 # [owner 13 Dec 2026] "Start the practice copy again": tick atur_ulang and type KOSONGKAN. All practice data is
 # removed (sales, items, customers, cash); sign-in accounts and PINs stay; the same owner gets fresh stores and the
 # sample data, and cashiers are made again if there were any. Without the tick nothing is ever removed.
@@ -67,9 +68,15 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           if [ "$EVENT_NAME" != "workflow_dispatch" ] || [ -z "$DEFAULT_BRANCH" ] || [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
             echo "::error title=Refused::Started from $REF. Leave \"Use workflow from\" on the default branch and press Run workflow again."
+            exit 1
+          fi
+          # a re-run of an atur_ulang run would empty the practice copy again with the first run's saved inputs
+          if [ "$ATUR_ULANG" = "true" ] && [ "$RUN_ATTEMPT" != "1" ]; then
+            echo "::error title=Refused::This is a re-run (attempt $RUN_ATTEMPT) of a run that removes all practice data. Do not use Re-run: press Run workflow again instead."
             exit 1
           fi
           case "$NAMA" in

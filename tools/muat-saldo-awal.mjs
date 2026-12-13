@@ -11,6 +11,7 @@
 //        --tanggal-hitung 2026-12-31 --penjualan laporan-penjualan.xlsx --stok-toqoo laporan-stok-aktual.xlsx [--muat]
 //   node tools/muat-saldo-awal.mjs stok --toko CV --dari-opname <stok_opname_id> --barang templat-barang.xlsx \
 //        [--penjualan laporan-penjualan.xlsx --stok-toqoo laporan-stok-aktual.xlsx] [--muat]
+//   node tools/muat-saldo-awal.mjs stok --toko CV --stok-nol [--muat]
 //   node tools/muat-saldo-awal.mjs piutang_awal --toko CV --pelanggan templat-pelanggan.xlsx [--muat]
 //   node tools/muat-saldo-awal.mjs modal_awal --toko CV --jumlah 500000 [--muat]
 //
@@ -21,6 +22,13 @@
 //            --laporan <file>         also write the report to a file
 //   stok:    --stok-tambahan          the store already has an opening stock load; load this one ON TOP of it (a re-saved
 //                                     count file must NOT be loaded again: that doubles the stock)
+//            --stok-nol               a store that opens with NO stock (the CV, spec decision 326): loads an EMPTY stock batch
+//                                     (0 rows, total 0) on purpose, without any file, because purchases, stock adjustments and
+//                                     counts are refused (STOK_AWAL_BELUM_DIMUAT) until the store has a stock batch. Only with
+//                                     stok; never with --hitung, --dari-opname, --barang, --penjualan, --stok-toqoo,
+//                                     --tanggal-hitung, --lanjut-tanpa or --stok-tambahan. Dry run by default; it is refused when the
+//                                     store already has an opening stock load of any kind, and its berkas_sha256 is fixed per
+//                                     store, so it cannot be loaded twice. An empty COUNT file is still refused (it is a mistake)
 //            --dari-opname <id>       instead of --hitung: the approved opening count ('awal') with links (4.9); one
 //                                     count loads once
 //            --penjualan <xlsx> --stok-toqoo <xlsx>   (both together) Toqoo's Laporan Penjualan covering every count day and
@@ -38,7 +46,7 @@ import { adalahSkripUtama } from "./lib/koneksi.mjs";
 import { bukaSesuaiLingkungan, periksaPilihan } from "./lib/lingkungan.mjs";
 import {
   HARI_JUAL_PERTAMA, Laporan, stokAwalAda, LEMBAR_HARGA, LEMBAR_PIUTANG, bacaDaftarBaris, bacaOpnameAwal, bangunMuatan, batchToko, cariPemilik, cariToko, dua,
-  hashBerkas, hashModal, hashOpname, lokasi, nomorBatchBerikut, panggilMuat, siapkanModal, siapkanPiutang, siapkanStok, uraikanTolakan,
+  hashBerkas, hashModal, hashOpname, hashStokNol, lokasi, nomorBatchBerikut, panggilMuat, siapkanModal, siapkanPiutang, siapkanStok, uraikanTolakan,
 } from "./lib/saldo-awal.mjs";
 import { bacaPenjualan, bacaStokToqoo } from "./lib/penjualan-hitung.mjs";
 import { hariIniWib, milliDariTeks, tampilQty, tampilRupiah, tanggalSah } from "./lib/angka.mjs";
@@ -63,6 +71,7 @@ const OPSI = {
   "muat-juga": { type: "string" },
   "hari-jual-pertama": { type: "string" },
   "stok-tambahan": { type: "boolean", default: false },
+  "stok-nol": { type: "boolean", default: false },
   laporan: { type: "string" },
   coba: { type: "boolean", default: false },
   muat: { type: "boolean", default: false },
@@ -126,8 +135,15 @@ async function utama(argv) {
   if (a["nomor-batch"] !== undefined && !/^.{1,40}$/.test(a["nomor-batch"].trim())) throw new Error("--nomor-batch must be 1 to 40 characters");
   if (a["hari-jual-pertama"] !== undefined && !tanggalSah(a["hari-jual-pertama"])) throw new Error("--hari-jual-pertama must be a date written YYYY-MM-DD");
   // the files each jenis needs, checked before any connection
-  const butuh = { stok: ["barang"], piutang_awal: ["pelanggan"], modal_awal: ["jumlah"] }[jenis];
-  if (jenis === "stok") {
+  const stokNol = a["stok-nol"];
+  const butuh = { stok: stokNol ? [] : ["barang"], piutang_awal: ["pelanggan"], modal_awal: ["jumlah"] }[jenis];
+  if (stokNol) {
+    if (jenis !== "stok") throw new Error("--stok-nol is for stok only");
+    for (const k of ["hitung", "dari-opname", "barang", "penjualan", "stok-toqoo", "tanggal-hitung", "lanjut-tanpa"]) {
+      if (a[k] !== undefined) throw new Error(`--stok-nol loads an empty stock batch and reads no file: it cannot be combined with --${k}`);
+    }
+    if (a["stok-tambahan"]) throw new Error("--stok-nol is refused together with --stok-tambahan: an empty batch added on top of existing stock does nothing");
+  } else if (jenis === "stok") {
     if (a.hitung && a["dari-opname"]) throw new Error("give either --hitung (the count file) or --dari-opname (an approved count with links), not both");
     if (!a.hitung && !a["dari-opname"]) throw new Error("stok needs --hitung or --dari-opname");
     if (a["dari-opname"] && a["lanjut-tanpa"]) throw new Error("--lanjut-tanpa leaves out rows of a count file; --dari-opname has none");
@@ -165,7 +181,19 @@ async function utama(argv) {
     let siap;
     let berkasSha256;
     let catatan = null;
-    if (jenis === "stok") {
+    if (stokNol) {
+      // [Builder decision] the CV opens with no stock (spec decision 326): the empty batch only marks its opening stock as loaded
+      siap = { masalah: [], jumlahBaris: 0, totalNilai: 0n, payloadBaris: [], peta: new Map() };
+      berkasSha256 = hashStokNol(toko.kode);
+      lap.tulis("");
+      lap.tulis(`Stok nol (--stok-nol): muatan stok KOSONG untuk toko ${toko.kode}: 0 baris, total nilai Rp 0, tanpa berkas. Toko ini dibuka tanpa stok; pembelian, penyesuaian stok dan hitungan baru bisa jalan setelah ini.`);
+      const ada = await stokAwalAda(klien, toko.id);
+      if (ada.batch.length > 0) {
+        const daftarBatch = ada.batch.map((b) => `batch ${b.nomor_batch} (${b.jumlah_baris} baris, ${tampilRupiah(BigInt(b.total_nilai))}, dimuat ${b.tanggal})`).join("; ");
+        siap.masalah.push({ kode: "stok_awal_sudah_ada", lembar: "Stok awal", baris: null, skip: false,
+          pesan: `Toko ${toko.kode} sudah punya muatan stok awal: ${daftarBatch}. Muatan stok kosong hanya untuk toko yang belum punya muatan stok sama sekali` });
+      }
+    } else if (jenis === "stok") {
       const opname = a["dari-opname"] ? await bacaOpnameAwal(klien, a["dari-opname"].trim(), toko) : null;
       const penjualan = a.penjualan ? { penjualan: bacaPenjualan(a.penjualan), stokToqoo: bacaStokToqoo(a["stok-toqoo"]) } : undefined;
       siap = await siapkanStok(klien, { toko, hitung: a.hitung, opname: opname?.baris, barang: a.barang, lanjutTanpa, penjualan,
@@ -261,7 +289,7 @@ async function utama(argv) {
 
     // [Builder decision] Nothing to load is not a load: an empty Piutang awal list makes no call (spec 4.5), and an
     // empty count is refused, because an empty stock batch would mark the store "started" with no stock at all.
-    if (jenis === "stok" && siap.masalah.length === 0 && siap.jumlahBaris === 0) {
+    if (jenis === "stok" && !stokNol && siap.masalah.length === 0 && siap.jumlahBaris === 0) {
       siap.masalah.push({ kode: "stok_kosong", lembar: a.hitung, baris: null, skip: false, pesan: "Tidak ada barang dengan jumlah di atas 0 untuk dimuat" });
     }
     cetakMasalah(lap, siap.masalah);

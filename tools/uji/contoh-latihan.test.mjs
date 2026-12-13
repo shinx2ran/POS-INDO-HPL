@@ -63,10 +63,16 @@ describe("muatContoh", () => {
     assert.equal(await hitung("SELECT count(*)::int AS n FROM syarat_pelanggan_toko WHERE tingkat_harga = 'tukang'"), 2);
   });
 
-  it("the CV has no stock at all; TOKO2 has positive stock for every item in the one batch CONTOH-1", async () => {
+  it("the CV has no stock but one EMPTY stock batch; TOKO2 has positive stock for every item in the one batch CONTOH-1", async () => {
     assert.equal(await hitung("SELECT count(*)::int AS n FROM lapisan_stok WHERE toko_id = $1", [TOKO.CV]), 0);
     assert.equal(await hitung("SELECT count(*)::int AS n FROM mutasi_stok WHERE toko_id = $1", [TOKO.CV]), 0);
-    assert.equal(await hitung("SELECT count(*)::int AS n FROM batch_saldo_awal WHERE toko_id = $1", [TOKO.CV]), 0);
+    // spec decision 326: the empty batch lets purchases, adjustments and counts start (else STOK_AWAL_BELUM_DIMUAT)
+    assert.equal(await hitung("SELECT count(*)::int AS n FROM batch_saldo_awal WHERE toko_id = $1", [TOKO.CV]), 1);
+    assert.equal(await hitung(`SELECT count(*)::int AS n FROM batch_saldo_awal WHERE toko_id = $1 AND jenis = 'stok'
+      AND nomor_batch = 'CONTOH-1' AND jumlah_baris = 0 AND total_nilai = 0`, [TOKO.CV]), 1);
+    assert.equal(await hitung("SELECT coalesce(sum(qty_sisa), 0)::int AS n FROM lapisan_stok WHERE toko_id = $1", [TOKO.CV]), 0);
+    // the two stores' batches have different file hashes
+    assert.equal(await hitung("SELECT count(DISTINCT berkas_sha256)::int AS n FROM batch_saldo_awal"), 2);
     assert.equal(await hitung(`SELECT count(*)::int AS n FROM barang b WHERE b.toko_id = $1
       AND (SELECT coalesce(sum(l.qty_sisa), 0) FROM lapisan_stok l WHERE l.barang_id = b.id) > 0`, [TOKO.TOKO2]), 12);
     assert.equal(await hitung("SELECT count(*)::int AS n FROM lapisan_stok WHERE toko_id = $1", [TOKO.TOKO2]), 12);
@@ -117,6 +123,26 @@ describe("muatContoh", () => {
     // from 2026-12-01, or from the day of the load when that is later (a tax row cannot be dated in the past)
     const hariIni = (await k.query("SELECT tanggal_wib(now())::text AS t")).rows[0].t;
     for (const x of r.rows) assert.equal(x.mulai, hariIni > "2026-12-01" ? hariIni : "2026-12-01");
+  });
+
+  it("a purchase of CTH-011 in the CV is accepted (no STOK_AWAL_BELUM_DIMUAT) and raises its stock", async () => {
+    const aksiPemilik = async (nama, toko, muatan) => (await k.query(
+      "SELECT jalankan_aksi_pipa($1, $2, $3::uuid, $4::uuid, $5::jsonb) AS j", [nama, UID, toko, crypto.randomUUID(), JSON.stringify(muatan)])).rows[0].j;
+    const s = await aksiPemilik("simpan_supplier", TOKO.CV, { versi: 1, supplier: { id: null, nama: "Pemasok Contoh Uji", pkp: false, harga_termasuk_ppn: false, tempo_hari: 14 } });
+    assert.equal(s.ok, true, JSON.stringify(s));
+    const b = (await k.query(`SELECT b.id AS barang, sj.id AS satuan FROM barang b JOIN satuan_jual sj ON sj.barang_id = b.id
+      WHERE b.kode = 'CTH-011' AND b.toko_id = $1 AND sj.satuan = 'meter'`, [TOKO.CV])).rows[0];
+    const stok = () => hitung("SELECT coalesce(sum(qty_sisa), 0)::int AS n FROM lapisan_stok WHERE barang_id = $1", [b.barang]);
+    assert.equal(await stok(), 0);
+    // a document cannot be dated in the future, so the purchase is dated today (WIB)
+    const hariIni = (await k.query("SELECT tanggal_wib(now())::text AS t")).rows[0].t;
+    const muatan = (total) => ({ versi: 1, supplier_id: s.data.supplier.id, nomor_nota: "INV-CONTOH-1", tanggal_nota: hariIni,
+      tanggal_terima: hariIni, cara_bayar: "tempo", jatuh_tempo: null, harga_termasuk_ppn: false, total_tampil: total, catatan: null,
+      baris: [{ barang_id: b.barang, satuan_jual_id: b.satuan, qty: "50", harga_satuan: 2500 }] });
+    let j = await aksiPemilik("simpan_pembelian", TOKO.CV, muatan(1));
+    if (j.kode === "TOTAL_BEDA") j = await aksiPemilik("simpan_pembelian", TOKO.CV, muatan(j.rincian.total));
+    assert.equal(j.ok, true, JSON.stringify(j));
+    assert.equal(await stok(), 50);
   });
 
   it("a second call writes nothing and says dilewati", async () => {

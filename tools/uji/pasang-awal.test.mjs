@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { terapkanSql } from "../lib/migrasi.mjs";
 import { muatContoh } from "../lib/contoh-latihan.mjs";
+import { kosongkan } from "../lib/kosongkan.mjs";
 import { PESAN_BANYAK_AKUN, PESAN_TIDAK_ADA_AKUN, TOKO_LATIHAN, aturUlang, pasang, pilihAkun } from "../pasang-awal.mjs";
 import { PEMILIK_UJI, bukaKlien, dbBaru, jalankanAlat, siapkanServer } from "./bantu.mjs";
 
@@ -194,15 +195,16 @@ describe("aturUlang (--atur-ulang --ketik-kata KOSONGKAN)", () => {
     const tokoLama = await idToko();
     const h = await aturUlang({ auth, klien: k, lingkungan: "lokal", kata: "KOSONGKAN" });
     assert.deepEqual(h, { uid: "u1", nama: "Pemilik Uji", kasirAda: true });
-    // everything is gone except the PIN hashes
-    assert.deepEqual(await isi(), { pengguna: 0, toko: 0, anggota: 0, barang: 0, lapisan: 0, pin: 1 });
+    // everything is gone except the PIN hashes and the remembered owner with fresh stores (set up in the SAME transaction,
+    // before pasang() is called): the database is never without its owner
+    assert.deepEqual(await isi(), { pengguna: 1, toko: 2, anggota: 2, barang: 0, lapisan: 0, pin: 1 });
     assert.equal((await k.query("SELECT pin_hash FROM rahasia_pengguna WHERE pengguna_uid = 'k1'")).rows[0].pin_hash, "v1$contoh");
-    // with two sign-in accounts the owner cannot be picked again: it must be the remembered one
-    await assert.rejects(pasang({ auth, klien: k, nama: h.nama, muatContoh }), { message: PESAN_BANYAK_AKUN });
-    assert.equal((await isi()).toko, 0);
+    const o0 = await k.query("SELECT DISTINCT p.uid, p.nama FROM keanggotaan_toko a JOIN pengguna p ON p.uid = a.pengguna_uid WHERE a.peran = 'pemilik' AND a.aktif");
+    assert.deepEqual(o0.rows, [{ uid: "u1", nama: "Pemilik Uji" }]);
 
+    // with two sign-in accounts pasang() cannot pick an owner: it finds the one already set (never a different one)
     const p = await pasang({ auth, klien: k, nama: h.nama, muatContoh, kasir: h.kasirAda, uidTetap: h.uid });
-    assert.equal(p.baru, true);
+    assert.equal(p.baru, false, "the owner was already set by the reset itself");
     assert.equal(p.kasirBaru, 1);
     assert.equal(p.contoh.dilewati, false);
     assert.deepEqual(p.contoh, { dilewati: false, barang: 24, pelanggan: 4, stok: 12 });
@@ -217,6 +219,27 @@ describe("aturUlang (--atur-ulang --ketik-kata KOSONGKAN)", () => {
     const a = await k.query("SELECT a.peran, t.kode FROM keanggotaan_toko a JOIN toko t ON t.id = a.toko_id WHERE a.pengguna_uid = 'k1' AND a.aktif ORDER BY t.kode");
     assert.deepEqual(a.rows.map((r) => [r.peran, r.kode]), [["kasir", "CV"], ["kasir", "TOKO2"]]);
     assert.deepEqual(auth.akun[0].klaim, { pos_anggota: true });
+  });
+
+  it("a failure after emptying (the callback throws) rolls everything back: every table as it was, the owner still there", async () => {
+    const auth = authPalsu([{ uid: "u1", email: "satu@contoh.test" }]);
+    await pasang({ auth, klien: k, nama: "Pemilik Uji", muatContoh });
+    const awal = await isi();
+    assert.ok(awal.barang > 0 && awal.pengguna > 0);
+    const tokoAwal = await idToko();
+    await assert.rejects(kosongkan(k, { lingkungan: "lokal", sebelumCommit: async () => { throw new Error("uji: gagal sebelum COMMIT"); } }), /uji: gagal sebelum COMMIT/);
+    assert.deepEqual(await isi(), awal);
+    assert.deepEqual(await idToko(), tokoAwal);
+    // the same through aturUlang: pasang_awal refusing inside the transaction (a store row it cannot take) leaves everything alone
+    const mulai = TOKO_LATIHAN[0].mulai_jual;
+    TOKO_LATIHAN[0].mulai_jual = "bukan-tanggal";
+    try {
+      await assert.rejects(aturUlang({ auth, klien: k, lingkungan: "lokal", kata: "KOSONGKAN" }));
+    } finally {
+      TOKO_LATIHAN[0].mulai_jual = mulai;
+    }
+    assert.deepEqual(await isi(), awal);
+    assert.deepEqual(await idToko(), tokoAwal);
   });
 
   it("without cashiers it remembers that: kasirAda is false and the second reset keeps only the owner", async () => {

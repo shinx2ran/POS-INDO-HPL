@@ -76,10 +76,18 @@ export async function periksaKosongkan(klien) {
  * trigger is a user trigger, disabled for the statement like the row guards.
  * [Builder decision] The seed of db/migrations/0900_isi_awal.sql (the customer Umum, which periksa_aturan
  * requires) is run again right after the triggers are enabled: it is the file's own text, re-runnable.
+ * [Builder decision, owner 13 Dec 2026] Two options exist for the practice reset (tools/pasang-awal.mjs --atur-ulang) and
+ * nobody else:
+ *  - `sebelumCommit(klien)`: an async callback run INSIDE the transaction after periksa_aturan and before COMMIT; if it
+ *    throws, everything is rolled back, so a failed reset never leaves a database without its owner. Without it the
+ *    behaviour is exactly as before.
+ *  - `abaikanNotaNyata`: skips the guard "no nota dated 2027-01-01 or later" (the practice copy may hold nota dated in
+ *    2027 because the practice database's clock moves on). Refused when `lingkungan` is 'produksi'.
  * @param {import("pg").Client} klien
- * @param {{ lingkungan: string }} o
+ * @param {{ lingkungan: string, sebelumCommit?: (klien: import("pg").Client) => Promise<void>, abaikanNotaNyata?: boolean }} o
  */
 export async function kosongkan(klien, o) {
+  if (o.abaikanNotaNyata && o.lingkungan === "produksi") throw new Error("abaikanNotaNyata is never allowed for production");
   await klien.query("BEGIN");
   try {
     await klien.query("SET LOCAL lock_timeout = '5s'");
@@ -89,8 +97,10 @@ export async function kosongkan(klien, o) {
     // new save waits behind us. Only then is the nota guard read, so it sees every nota committed before the lock.
     const q = (t) => klien.escapeIdentifier(t);
     await klien.query(`LOCK TABLE ${TABEL_DIKOSONGKAN.map(q).join(", ")} IN ACCESS EXCLUSIVE MODE`);
-    const nota = await klien.query("SELECT count(*)::int AS n FROM nota WHERE tanggal >= $1::date", [AWAL_NOTA_NYATA]);
-    if (nota.rows[0].n > 0) throw new Error(`refusing: ${nota.rows[0].n} nota dated ${AWAL_NOTA_NYATA} or later exist`);
+    if (!o.abaikanNotaNyata) {
+      const nota = await klien.query("SELECT count(*)::int AS n FROM nota WHERE tanggal >= $1::date", [AWAL_NOTA_NYATA]);
+      if (nota.rows[0].n > 0) throw new Error(`refusing: ${nota.rows[0].n} nota dated ${AWAL_NOTA_NYATA} or later exist`);
+    }
     for (const t of TABEL_DIKOSONGKAN) await klien.query(`ALTER TABLE ${q(t)} DISABLE TRIGGER USER`);
     await klien.query(`TRUNCATE ${TABEL_DIKOSONGKAN.map(q).join(", ")}`);
     for (const t of TABEL_DIKOSONGKAN) await klien.query(`ALTER TABLE ${q(t)} ENABLE TRIGGER USER`);
@@ -100,6 +110,7 @@ export async function kosongkan(klien, o) {
     if (!hasil || hasil.ok !== true) {
       throw new Error(`periksa_aturan('${o.lingkungan}') is not ok after emptying; hilang: ${JSON.stringify(hasil?.hilang ?? hasil)}`);
     }
+    if (o.sebelumCommit) await o.sebelumCommit(klien);
     await klien.query("COMMIT");
     return hasil;
   } catch (err) {

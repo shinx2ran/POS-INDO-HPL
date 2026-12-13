@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { gantiDb, urlDb } from "../lib/koneksi.mjs";
-import { TABEL_DIKOSONGKAN, tolakBukanJobManual, tolakKonfirmasi } from "../lib/kosongkan.mjs";
+import { TABEL_DIKOSONGKAN, kosongkan as kosongkanLib, tolakBukanJobManual, tolakKonfirmasi } from "../lib/kosongkan.mjs";
 import { terapkanSql } from "../lib/migrasi.mjs";
 import { PEMILIK_UJI, bukaKlien, dbBaru, jalankanAlat, jalankanAlatAsync, siapkanServer } from "./bantu.mjs";
 import { TOKO_ID, UID, aksiPada, buatNotaNyata, dbDunia, salinDb, siapkanNotaNyata } from "./saldo-bantu.mjs";
@@ -181,6 +181,76 @@ describe("kosongkan-produksi against a local database", () => {
       }
       assert.deepEqual(await hitung(d.url), awal);
     } finally {
+      await d.hapus();
+    }
+  });
+});
+
+describe("kosongkan (the library): the options of the practice reset", () => {
+  /** Runs `kosongkanLib` on a private copy as the owner role and returns what it did plus the nota and store counts after. */
+  async function jalankan(nama, opsi, { nota = true } = {}) {
+    const d = await salinan(nama, { nota });
+    const k = await bukaKlien(d.url);
+    try {
+      await k.query(`SET ROLE ${PEMILIK_UJI}`);
+      const awal = await hitung(d.url);
+      let hasil;
+      let galat = null;
+      try {
+        hasil = await kosongkanLib(k, opsi);
+      } catch (e) {
+        galat = e;
+      }
+      return { hasil, galat, awal, sesudah: await hitung(d.url) };
+    } finally {
+      await k.end();
+      await d.hapus();
+    }
+  }
+
+  it("without abaikanNotaNyata a nota dated 2027-01-01 or later still stops it, and nothing is removed", async () => {
+    const r = await jalankan("kos_lib_nota", { lingkungan: "latihan" });
+    assert.match(String(r.galat?.message), /refusing: 1 nota dated 2027-01-01 or later exist/);
+    assert.equal(r.awal.nota, 1);
+    assert.deepEqual(r.sesudah, r.awal);
+  });
+
+  it("with abaikanNotaNyata on a practice or local database it empties everything, nota included", async () => {
+    for (const lingkungan of ["latihan", "lokal"]) {
+      const r = await jalankan(`kos_lib_abai_${lingkungan}`, { lingkungan, abaikanNotaNyata: true });
+      assert.equal(r.galat, null, String(r.galat?.message));
+      assert.equal(r.hasil.ok, true);
+      assert.equal(r.awal.nota, 1);
+      assert.equal(r.sesudah.nota, 0);
+      assert.equal(r.sesudah.toko, 0);
+      assert.equal(r.sesudah.rahasia_pengguna, 1, "the PIN hashes stay");
+    }
+  });
+
+  it("abaikanNotaNyata with lingkungan produksi is refused before anything is touched, with or without a nota", async () => {
+    for (const nota of [true, false]) {
+      const r = await jalankan(`kos_lib_prod_${nota}`, { lingkungan: "produksi", abaikanNotaNyata: true }, { nota });
+      assert.match(String(r.galat?.message), /abaikanNotaNyata is never allowed for production/);
+      assert.deepEqual(r.sesudah, r.awal);
+    }
+  });
+
+  it("sebelumCommit runs after periksa_aturan inside the transaction; its throw rolls the emptying back; its work is committed with it", async () => {
+    const lihat = async (k) => ({ toko: (await k.query("SELECT count(*)::int AS n FROM toko")).rows[0].n, barang: (await k.query("SELECT count(*)::int AS n FROM barang")).rows[0].n });
+    const d = await salinan("kos_lib_sebelum", { nota: false });
+    const k = await bukaKlien(d.url);
+    try {
+      await k.query(`SET ROLE ${PEMILIK_UJI}`);
+      const awal = await lihat(k);
+      assert.ok(awal.toko > 0 && awal.barang > 0);
+      await assert.rejects(kosongkanLib(k, { lingkungan: "lokal", sebelumCommit: async () => { throw new Error("gagal sebelum COMMIT"); } }), /gagal sebelum COMMIT/);
+      assert.deepEqual(await lihat(k), awal);
+      let melihat = null;
+      await kosongkanLib(k, { lingkungan: "lokal", sebelumCommit: async (kk) => { melihat = await lihat(kk); } });
+      assert.deepEqual(melihat, { toko: 0, barang: 0 }, "the callback sees the emptied tables, in the same transaction");
+      assert.deepEqual(await lihat(k), { toko: 0, barang: 0 });
+    } finally {
+      await k.end();
       await d.hapus();
     }
   });

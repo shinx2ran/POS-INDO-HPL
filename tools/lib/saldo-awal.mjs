@@ -97,6 +97,11 @@ export function hashModal(kodeToko, jumlah, nomorBatch) {
   return sha256Hex(`modal_awal|${kodeToko}|${jumlah}|${nomorBatch}`);
 }
 
+/** The hash of the deliberate empty stock batch (--stok-nol): fixed per store, so a second run is refused as already loaded. */
+export function hashStokNol(kodeToko) {
+  return sha256Hex(`stok-nol:${kodeToko}`);
+}
+
 /** The store row by its Kode, or a thrown reason. */
 export async function cariToko(klien, kode) {
   const r = await klien.query("SELECT id, kode, nama, mulai_jual::text AS mulai_jual, aktif FROM toko WHERE kode = $1", [kode]);

@@ -2,6 +2,7 @@
 // with every migration, two invented stores and invented items and customers (tools/uji/saldo-bantu.mjs).
 // Dry run by default; every figure is checked by hand in the comments.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { after, before, describe, it } from "node:test";
 import { uraikanTolakan } from "../lib/saldo-awal.mjs";
@@ -500,6 +501,101 @@ describe("refusals of the database are shown in Indonesian with the Excel rows",
     assert.match(b, /Hitung!9: kode "UJI-T2"/);
     const c = uraikanTolakan({ ok: false, kode: "TOTAL_KONTROL_BEDA", pesan: "x", rincian: { jumlah_baris: 3, jumlah_baris_dihitung: 2, total_nilai: 10, total_nilai_dihitung: 9 } }, peta).join("\n");
     assert.match(c, /Jumlah baris 3 \(dihitung database 2\); total nilai 10 \(dihitung database 9\)/);
+  });
+});
+
+describe("stok --stok-nol: a store that opens with no stock loads an EMPTY stock batch on purpose", () => {
+  let dbNol;
+  let kNol;
+  before(async () => {
+    dbNol = await dbDunia("stoknol");
+    kNol = await bukaKlien(dbNol.url);
+  });
+  after(async () => {
+    await kNol?.end();
+    await dbNol?.hapus();
+  });
+  const sambung = () => ["--url", dbNol.url, "--peran", PEMILIK_UJI, "--lingkungan", "lokal"];
+  const nol = (args) => jalankanAlat("tools/muat-saldo-awal.mjs", ["stok", ...args, ...sambung()]);
+  const jejakNol = async () => {
+    const r = await kNol.query(TABEL.map((t) => `SELECT '${t}' AS t, count(*)::int AS n FROM ${t}`).join(" UNION ALL "));
+    return Object.fromEntries(r.rows.map((x) => [x.t, x.n]));
+  };
+  const batchToko = async (kode) => (await kNol.query(`SELECT b.nomor_batch, b.jumlah_baris, b.total_nilai::text AS total_nilai, b.berkas_sha256
+    FROM batch_saldo_awal b JOIN toko t ON t.id = b.toko_id WHERE t.kode = $1 AND b.jenis = 'stok'`, [kode])).rows;
+
+  it("is refused before any connection with --hitung, --barang, --dari-opname, --stok-tambahan, a jenis other than stok, or --lanjut-tanpa", () => {
+    const h = berkas("n-h.xlsx", berkasHitung([{ nama: "Hitung", baris: [["UJI-PLF", 1]] }]));
+    const b = berkas("n-b.xlsx", berkasBarang([["UJI-PLF", "batang", 1, 1000]]));
+    const d = daftar("n-lanjut.txt", ["Hitung!2"]);
+    const alat = (...a) => jalankanAlat("tools/muat-saldo-awal.mjs", a);
+    assert.match(alat("stok", "--toko", "CV", "--stok-nol", "--hitung", h).galat, /--stok-nol .*cannot be combined with --hitung/);
+    assert.match(alat("stok", "--toko", "CV", "--stok-nol", "--barang", b).galat, /cannot be combined with --barang/);
+    assert.match(alat("stok", "--toko", "CV", "--stok-nol", "--dari-opname", "x").galat, /cannot be combined with --dari-opname/);
+    assert.match(alat("stok", "--toko", "CV", "--stok-nol", "--lanjut-tanpa", d).galat, /cannot be combined with --lanjut-tanpa/);
+    assert.match(alat("stok", "--toko", "CV", "--stok-nol", "--stok-tambahan").galat, /refused together with --stok-tambahan/);
+    assert.match(alat("piutang_awal", "--toko", "CV", "--stok-nol").galat, /--stok-nol is for stok only/);
+    assert.match(alat("modal_awal", "--toko", "CV", "--jumlah", "1", "--stok-nol").galat, /--stok-nol is for stok only/);
+  });
+
+  it("without --stok-nol an empty count file is still refused (nothing to load is a mistake)", async () => {
+    const awal = await jejakNol();
+    const kosong = berkas("n-kosong.xlsx", berkasHitung([{ nama: "Hitung", baris: [["UJI-PLF", 0]] }]));
+    const b = berkas("n-b2.xlsx", berkasBarang([["UJI-PLF", "batang", 1, 1000]]));
+    const h = nol(["--toko", "CV", "--hitung", kosong, "--barang", b, "--muat"]);
+    assert.equal(h.status, 1, h.semua);
+    assert.match(h.keluar, /Tidak ada barang dengan jumlah di atas 0 untuk dimuat/);
+    assert.deepEqual(await jejakNol(), awal);
+  });
+
+  it("dry run by default: the report says what it would load and nothing is written", async () => {
+    const awal = await jejakNol();
+    const h = nol(["--toko", "CV", "--stok-nol"]);
+    assert.equal(h.status, 0, h.semua);
+    assert.match(h.keluar, /SIMULASI \(dry run\): tidak ada yang ditulis/);
+    assert.match(h.keluar, /muatan stok KOSONG untuk toko CV/);
+    assert.match(h.keluar, /jumlah_baris 0, total_nilai 0, berkas_sha256 [0-9a-f]{64}/);
+    assert.match(h.keluar, /akan menerima batch CV-STOK-1: 0 baris/);
+    assert.deepEqual(await jejakNol(), awal);
+    assert.deepEqual(await batchToko("CV"), []);
+  });
+
+  it("--muat loads one batch of 0 rows and total 0 with the fixed hash, and no stock layer", async () => {
+    const awal = await jejakNol();
+    const h = nol(["--toko", "CV", "--stok-nol", "--muat"]);
+    assert.equal(h.status, 0, h.semua);
+    assert.match(h.keluar, /SELESAI: batch CV-STOK-1 dimuat/);
+    assert.deepEqual(await batchToko("CV"), [{ nomor_batch: "CV-STOK-1", jumlah_baris: 0, total_nilai: "0",
+      berkas_sha256: createHash("sha256").update("stok-nol:CV").digest("hex") }]);
+    const sesudah = await jejakNol();
+    assert.equal(sesudah.batch_saldo_awal, awal.batch_saldo_awal + 1);
+    assert.equal(sesudah.lapisan_stok, awal.lapisan_stok);
+    assert.equal(sesudah.mutasi_stok, awal.mutasi_stok);
+    // the other store is untouched
+    assert.deepEqual(await batchToko("TOKO2"), []);
+  });
+
+  it("a second run (dry or real) is refused: the store already has an opening stock load; nothing is written", async () => {
+    const awal = await jejakNol();
+    for (const extra of [[], ["--muat"], ["--muat", "--nomor-batch", "CV-STOK-9"]]) {
+      const h = nol(["--toko", "CV", "--stok-nol", ...extra]);
+      assert.equal(h.status, 1, h.semua);
+      assert.match(h.keluar, /sudah punya muatan stok awal: batch CV-STOK-1 \(0 baris/);
+      assert.match(h.keluar, /Tidak ada panggilan ke database untuk memuat/);
+    }
+    assert.deepEqual(await jejakNol(), awal);
+  });
+
+  it("a store that already has a real stock load refuses it too", async () => {
+    const h1 = berkas("n-h3.xlsx", berkasHitung([{ nama: "Hitung", baris: [["UJI-T2", 4]] }]));
+    const b1 = berkas("n-b3.xlsx", berkasBarang([["UJI-T2", "kaleng", 1, 25000]]));
+    const ok = nol(["--toko", "TOKO2", "--hitung", h1, "--barang", b1, "--muat"]);
+    assert.equal(ok.status, 0, ok.semua);
+    const awal = await jejakNol();
+    const h = nol(["--toko", "TOKO2", "--stok-nol", "--muat"]);
+    assert.equal(h.status, 1, h.semua);
+    assert.match(h.keluar, /sudah punya muatan stok awal: batch TOKO2-STOK-1 \(1 baris/);
+    assert.deepEqual(await jejakNol(), awal);
   });
 });
 

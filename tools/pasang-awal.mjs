@@ -23,8 +23,9 @@
 // [Builder decision, owner 13 Dec 2026] --atur-ulang --ketik-kata KOSONGKAN (practice and local only): starts the
 // practice copy again. It remembers the current owner (uid and name) and whether cashiers existed, empties the 49
 // tables with the same transaction as kosongkan-produksi (tools/lib/kosongkan.mjs; Firebase accounts and PIN hashes
-// stay), then sets up the same owner again with fresh stores and sample data, and makes the other accounts cashiers
-// again when there were cashiers before. It never needs an e-mail and never picks a different owner.
+// stay) and sets up the same owner and fresh stores (pasang_awal) in that SAME transaction, so a failure never leaves a
+// database with no owner; then it loads the sample data and makes the other accounts cashiers again when there were
+// cashiers before. It never needs an e-mail and never picks a different owner. Nota dated 2027 do not stop it here.
 import { parseArgs } from "node:util";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
@@ -61,6 +62,11 @@ async function aksiPipa(klien, aksi, uid, tokoId, muatan) {
   const j = r.rows[0].j;
   if (!j?.ok) throw new Error(`${aksi}: ${j?.kode ?? "refused"}`);
   return j;
+}
+
+/** pasang_awal: the owner and both practice stores in one call (it refuses a database that already has a user). */
+async function pasangPemilik(klien, uid, nama) {
+  await klien.query("SELECT pasang_awal($1, $2, $3::jsonb)", [uid, nama, JSON.stringify(TOKO_LATIHAN)]);
 }
 
 /**
@@ -112,7 +118,7 @@ export async function pasang({ auth, klien, nama, muatContoh = null, kasir = fal
   } else {
     // after --atur-ulang the owner is the one remembered before emptying, never a new pick
     uid = uidTetap ?? pilihAkun(await daftarPengguna(auth));
-    await klien.query("SELECT pasang_awal($1, $2, $3::jsonb)", [uid, namaBersih, JSON.stringify(TOKO_LATIHAN)]);
+    await pasangPemilik(klien, uid, namaBersih);
   }
   // the claim every operation's @auth asks for; setting it again changes nothing
   await aturKlaim(auth, uid, true);
@@ -146,7 +152,9 @@ export async function aturUlang({ auth, klien, lingkungan, kata }) {
     throw new Error("The owner's sign-in account no longer exists or is disabled. Nothing was removed. Tell the agent.");
   }
   const kasirAda = (await klien.query("SELECT count(*)::int AS n FROM keanggotaan_toko WHERE peran <> 'pemilik' AND aktif")).rows[0].n > 0;
-  await kosongkan(klien, { lingkungan });
+  // [owner 13 Dec 2026] emptying and the owner's pasang_awal are ONE transaction: a failure in between can never leave a
+  // database with no owner. The practice copy may hold nota dated 2027 (its clock moves on), so that guard is skipped here.
+  await kosongkan(klien, { lingkungan, abaikanNotaNyata: true, sebelumCommit: (k) => pasangPemilik(k, uid, nama.trim()) });
   return { uid, nama, kasirAda };
 }
 
@@ -181,12 +189,12 @@ async function utama() {
     let ulang = null;
     if (a["atur-ulang"]) {
       ulang = await aturUlang({ auth, klien, lingkungan, kata: a["ketik-kata"] ?? "" });
-      console.log(`pasang-awal on ${label}: emptied (accounts and PINs kept); setting up the same owner again`);
+      console.log(`pasang-awal on ${label}: emptied (accounts and PINs kept); the same owner and fresh stores were set up in the same step`);
     }
     const h = await pasang({ auth, klien, nama: ulang?.nama ?? a.nama, muatContoh, kasir: a["tambah-kasir"] || (ulang?.kasirAda ?? false),
       salinanSatu: a["salinan-satu"], uidTetap: ulang?.uid ?? null });
     console.log(`pasang-awal on ${label}:`);
-    console.log(h.baru ? `  owner and stores created: ${h.toko.join(", ")}` : `  already set up before (stores ${h.toko.join(", ")}); the sign-in claim was set again`);
+    console.log(h.baru || ulang ? `  owner and stores created: ${h.toko.join(", ")}` : `  already set up before (stores ${h.toko.join(", ")}); the sign-in claim was set again`);
     if (h.contoh) console.log(h.contoh.dilewati ? "  sample data: items already exist, nothing loaded" : `  sample data loaded: ${JSON.stringify(h.contoh)}`);
     if (h.kasirBaru !== null) console.log(`  cashier accounts added: ${h.kasirBaru}`);
     console.log("  The owner can now sign in to the practice app with the e-mail and password they typed in the Firebase console.");

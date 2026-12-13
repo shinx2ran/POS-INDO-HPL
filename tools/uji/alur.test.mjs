@@ -224,3 +224,28 @@ describe("firebase.json for the release", () => {
     assert.equal(fb.emulators.singleProjectMode, true);
   });
 });
+
+describe("akun-pertama.yml: the practice reset is never repeated by a re-run", () => {
+  const langkah = baca("akun-pertama.yml").jobs["akun-pertama"].steps[0];
+  /** Runs the first check step's script as GitHub would: its own env plus these values. */
+  const jalankan = (env) => spawnSync("bash", ["-c", langkah.run], {
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, EVENT_NAME: "workflow_dispatch", REF: "refs/heads/main", DEFAULT_BRANCH: "main", NAMA: "Pemilik", ...env },
+  });
+
+  it("the header says a second run changes nothing only without atur_ulang", () => {
+    assert.match(teks("akun-pertama.yml"), /a second run changes nothing\. That holds ONLY\s+# without atur_ulang/);
+  });
+  it("atur_ulang with run attempt 2 is refused with an error that says to press Run workflow", () => {
+    const h = jalankan({ ATUR_ULANG: "true", RUN_ATTEMPT: "2" });
+    assert.notEqual(h.status, 0);
+    assert.match(h.stdout, /::error title=Refused::.*[Rr]e-run.*Run workflow/);
+  });
+  it("atur_ulang on the first attempt, and a plain re-run without atur_ulang, pass", () => {
+    assert.equal(jalankan({ ATUR_ULANG: "true", RUN_ATTEMPT: "1" }).status, 0);
+    assert.equal(jalankan({ ATUR_ULANG: "false", RUN_ATTEMPT: "2" }).status, 0);
+  });
+  it("the step receives the run attempt from github.run_attempt", () => {
+    assert.equal(langkah.env.RUN_ATTEMPT, "${{ github.run_attempt }}");
+  });
+});

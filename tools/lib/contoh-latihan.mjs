@@ -14,9 +14,10 @@ import crypto from "node:crypto";
  * null, Standar price per base unit, cost per base unit, OLD stock quantity in TOKO2 (whole base units) or null].
  *
  * [Builder decision, owner 13 Dec 2026] The sample follows the real start (release guide, "Old stock and the twin
- * items"; spec decisions 303 to 306): the CV gets NO opening stock (its stock comes in through purchases with a
- * faktur pajak), and the goods on the shelves are the owner's personal old stock, loaded in TOKO2 as a twin item
- * CTH-nnn-P that names the CV item CTH-nnn (kembaran_kode). The till sells the -P item first; the CV item is refused
+ * items"; spec decisions 303 to 306 and 326): the CV gets NO stock quantity (its stock comes in through purchases
+ * with a faktur pajak), but it does get an EMPTY stock batch (0 rows), because purchases, stock adjustments and
+ * counts are refused (STOK_AWAL_BELUM_DIMUAT) until the store has a stock batch. The goods on the shelves are the
+ * owner's personal old stock, loaded in TOKO2 as a twin item CTH-nnn-P that names the CV item CTH-nnn (kembaran_kode). The till sells the -P item first; the CV item is refused
  * (KEMBARAN_MASIH_ADA) until that old stock is gone. Items with null have no old stock: the CV sells them only after
  * a purchase. Item 2 has a small old stock (3) so the switch-over can be practised at once.
  */
@@ -74,7 +75,7 @@ async function panggil(klien, aksi, uid, tokoId, muatan) {
  * @param {import("pg").Client} klien a connected client in the owner role
  * @param {{ uid: string, toko: { CV: string, TOKO2: string } }} o the owner's uid and the two store ids
  * @returns {Promise<{ dilewati: true } | { dilewati: false, barang: number, pelanggan: number, stok: number }>}
- *   barang counts items over both stores (12 CV, 10 old-stock twins and 2 own items in TOKO2); stok counts the TOKO2 opening-stock rows
+ *   barang counts items over both stores (12 CV, 10 old-stock twins and 2 own items in TOKO2); stok counts the TOKO2 opening-stock rows (the CV's empty batch adds none)
  */
 export async function muatContoh(klien, { uid, toko }) {
   if ((await klien.query("SELECT 1 FROM barang LIMIT 1")).rowCount > 0) return { dilewati: true };
@@ -109,10 +110,13 @@ export async function muatContoh(klien, { uid, toko }) {
     };
     const kodeDari = (awalan, no) => `${awalan}-${String(no).padStart(3, "0")}`;
 
-    // The CV: every item, with prices, and no stock.
+    // The CV: every item, with prices, and an empty stock batch (0 rows, no stock) that marks its opening stock as loaded.
     const hargaCv = [];
     for (const b of BARANG) hargaCv.push(...await simpan(CV, kodeDari("CTH", b[0]), b, null));
     await panggil(klien, "ubah_harga", uid, CV, { versi: 1, harga: hargaCv });
+    await panggil(klien, "muat_saldo_awal", uid, CV, { versi: 1, jenis: "stok", nomor_batch: BATCH,
+      berkas_sha256: crypto.createHash("sha256").update(`contoh-latihan:CV:${BATCH}`).digest("hex"),
+      tanggal: hariIni, jumlah_baris: 0, total_nilai: 0, baris: [] });
 
     // TOKO2: the old-stock twins (CTH-nnn-P, naming the CV item), then its own items; one opening-stock batch.
     const hargaT2 = [];
