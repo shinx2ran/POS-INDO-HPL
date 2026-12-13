@@ -33,6 +33,10 @@ on:
         description: "Start the practice copy again: remove ALL practice data, then load fresh sample data (accounts and PINs stay)"
         type: boolean
         default: false
+      tanpa_contoh:
+        description: "Do not load the invented sample items and customers (for practising with your own item file)"
+        type: boolean
+        default: false
       ketik_kata:
         description: "Only with the box above: type KOSONGKAN to confirm"
         type: string
@@ -62,6 +66,7 @@ jobs:
       SALINAN_SATU: ${{ inputs.salinan_satu }}
       ATUR_ULANG: ${{ inputs.atur_ulang }}
       KETIK_KATA: ${{ inputs.ketik_kata }}
+      TANPA_CONTOH: ${{ inputs.tanpa_contoh }}
     steps:
       - name: Check the request (no Google access)
         env:
@@ -112,6 +117,7 @@ jobs:
           if [ "$TAMBAH_KASIR" = "true" ]; then KASIR=(--tambah-kasir); fi
           if [ "$SALINAN_SATU" = "true" ]; then KASIR+=(--salinan-satu); fi
           if [ "$ATUR_ULANG" = "true" ]; then KASIR+=(--atur-ulang --ketik-kata "$KETIK_KATA"); fi
+          if [ "$TANPA_CONTOH" = "true" ]; then KASIR+=(--tanpa-contoh); fi
           node tools/pasang-awal.mjs --cloud --lingkungan latihan --nama "$NAMA" "${KASIR[@]}" > "$RUNNER_TEMP/hasil.txt" 2>&1
           KODE=$?
           cat "$RUNNER_TEMP/hasil.txt"
