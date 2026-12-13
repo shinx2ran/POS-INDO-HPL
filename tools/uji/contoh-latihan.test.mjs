@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, describe, it } from "node:test";
-import { muatContoh } from "../lib/contoh-latihan.mjs";
+import { aturDasarLatihan, muatContoh } from "../lib/contoh-latihan.mjs";
 import { terapkanSql } from "../lib/migrasi.mjs";
 import { PEMILIK_UJI, bukaKlien, dbBaru, siapkanServer } from "./bantu.mjs";
 
@@ -232,6 +232,32 @@ describe("muatContoh", () => {
       assert.equal((await muatContoh(k2, { uid: UID, toko: TOKO })).dilewati, false);
     } finally {
       await k2.end();
+      await lain.hapus();
+    }
+  });
+});
+
+describe("aturDasarLatihan (--tanpa-contoh)", () => {
+  it("sets the tax rows and TOKO2 Blokir, loads no item, and a second run adds nothing", async () => {
+    const lain = await dbBaru("contoh3");
+    const k3 = await bukaKlien(lain.url);
+    try {
+      await k3.query(`SET ROLE ${PEMILIK_UJI}`);
+      await terapkanSql(k3, { lingkungan: "lokal", cetak: () => {} });
+      await k3.query("SELECT pasang_awal($1, $2, $3::jsonb)", [UID, "Pemilik Contoh", JSON.stringify([
+        { id: TOKO.CV, kode: "CV", nama: "CV Uji", nama_nota: "CV UJI", awalan_nota: "CV", mulai_jual: "2026-12-01" },
+        { id: TOKO.TOKO2, kode: "TOKO2", nama: "Toko Uji", nama_nota: "TOKO UJI", awalan_nota: "TD", mulai_jual: "2026-12-01" },
+      ])]);
+      assert.deepEqual(await aturDasarLatihan(k3, { uid: UID, toko: TOKO }), { pajak: 2 });
+      const r = await k3.query("SELECT t.kode, p.pkp FROM pengaturan_pajak p JOIN toko t ON t.id = p.toko_id ORDER BY t.kode");
+      assert.deepEqual(r.rows.map((x) => [x.kode, x.pkp]), [["CV", true], ["TOKO2", false]]);
+      const t = await k3.query("SELECT kode, stok_minus FROM toko ORDER BY kode");
+      assert.deepEqual(t.rows.map((x) => [x.kode, x.stok_minus]), [["CV", "peringatan"], ["TOKO2", "blokir"]]);
+      assert.equal((await k3.query("SELECT count(*)::int AS n FROM barang")).rows[0].n, 0);
+      assert.deepEqual(await aturDasarLatihan(k3, { uid: UID, toko: TOKO }), { pajak: 0 });
+      assert.equal((await k3.query("SELECT count(*)::int AS n FROM pengaturan_pajak")).rows[0].n, 2);
+    } finally {
+      await k3.end();
       await lain.hapus();
     }
   });

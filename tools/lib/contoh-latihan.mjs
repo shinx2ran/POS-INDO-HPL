@@ -70,6 +70,35 @@ async function panggil(klien, aksi, uid, tokoId, muatan) {
 }
 
 /**
+ * [owner 13 Dec 2026] The practice settings without any sample item (--tanpa-contoh: the owner practises with their own
+ * item file): the CV is PKP and TOKO2 is not, from 2026-12-01 or today if later, and TOKO2's Stok minus is Blokir (the
+ * release guide's setting before the first sale). Safe to run again: a store that has a tax row gets no second one.
+ * @param {import("pg").Client} klien
+ * @param {{ uid: string, toko: { CV: string, TOKO2: string } }} o
+ * @returns {Promise<{ pajak: number }>} how many tax rows were added
+ */
+export async function aturDasarLatihan(klien, { uid, toko }) {
+  const { CV, TOKO2 } = toko;
+  await klien.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+  try {
+    const hariIni = (await klien.query("SELECT tanggal_wib(now())::text AS t")).rows[0].t;
+    const berlakuMulai = hariIni > PKP_DARI ? hariIni : PKP_DARI;
+    let pajak = 0;
+    for (const [tokoId, pkp] of [[CV, true], [TOKO2, false]]) {
+      if ((await klien.query("SELECT 1 FROM pengaturan_pajak WHERE toko_id = $1 LIMIT 1", [tokoId])).rowCount > 0) continue;
+      await panggil(klien, "tambah_pengaturan_pajak", uid, tokoId, { versi: 1, berlaku_mulai: berlakuMulai, pkp });
+      pajak++;
+    }
+    await panggil(klien, "simpan_toko", uid, TOKO2, { versi: 1, stok_minus: "blokir" });
+    await klien.query("COMMIT");
+    return { pajak };
+  } catch (e) {
+    await klien.query("ROLLBACK").catch(() => {});
+    throw e;
+  }
+}
+
+/**
  * Loads the sample set once into an empty practice database. Does nothing (returns `{ dilewati: true }`) when the
  * database already has any item.
  * @param {import("pg").Client} klien a connected client in the owner role

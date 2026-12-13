@@ -182,7 +182,9 @@ async function utama() {
   }
   const projectId = proyek ?? process.env.GCLOUD_PROJECT ?? process.env.POS_PROYEK_EMU;
   const auth = getAuth(initializeApp(projectId ? { projectId } : undefined));
-  const muatContoh = a["tanpa-contoh"] ? null : (await import("./lib/contoh-latihan.mjs")).muatContoh;
+  // --tanpa-contoh: no sample items, but still the practice settings (tax rows, TOKO2 Stok minus Blokir)
+  const contohLatihan = await import("./lib/contoh-latihan.mjs");
+  const muatContoh = a["tanpa-contoh"] ? async (k, o) => ({ dasar: await contohLatihan.aturDasarLatihan(k, o) }) : contohLatihan.muatContoh;
   // --atur-ulang empties the database: like kosongkan-produksi, it must be of the practice kind (_jalankan_aksi_pada)
   const { klien, tutup, label } = await bukaSesuaiLingkungan(a, { wajibLatihan: a["atur-ulang"] });
   try {
@@ -195,7 +197,8 @@ async function utama() {
       salinanSatu: a["salinan-satu"], uidTetap: ulang?.uid ?? null });
     console.log(`pasang-awal on ${label}:`);
     console.log(h.baru || ulang ? `  owner and stores created: ${h.toko.join(", ")}` : `  already set up before (stores ${h.toko.join(", ")}); the sign-in claim was set again`);
-    if (h.contoh) console.log(h.contoh.dilewati ? "  sample data: items already exist, nothing loaded" : `  sample data loaded: ${JSON.stringify(h.contoh)}`);
+    if (h.contoh?.dasar) console.log(`  no sample items (--tanpa-contoh); practice settings set: tax rows added ${h.contoh.dasar.pajak}, Toko kedua Stok minus Blokir`);
+    else if (h.contoh) console.log(h.contoh.dilewati ? "  sample data: items already exist, nothing loaded" : `  sample data loaded: ${JSON.stringify(h.contoh)}`);
     if (h.kasirBaru !== null) console.log(`  cashier accounts added: ${h.kasirBaru}`);
     console.log("  The owner can now sign in to the practice app with the e-mail and password they typed in the Firebase console.");
     return 0;
