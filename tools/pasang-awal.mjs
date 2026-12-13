@@ -3,6 +3,7 @@
 // the owner added in the Firebase console the owner (pemilik) of both stores, and loads invented sample data.
 //
 //   node tools/pasang-awal.mjs --cloud --lingkungan latihan [--nama "Pemilik"] [--tanpa-contoh] [--tambah-kasir] [--salinan-satu]
+//   node tools/pasang-awal.mjs --cloud --lingkungan latihan --atur-ulang --ketik-kata KOSONGKAN [same options]
 //   node tools/pasang-awal.mjs --url <pg url> --lingkungan lokal       (tests; Auth emulator through
 //                                                                       FIREBASE_AUTH_EMULATOR_HOST)
 //
@@ -19,12 +20,18 @@
 // the staff screen exists this is how a cashier tries the practice app with their own sign-in.
 // Running it again is safe: pasang_awal refuses a second run, so the tool only repairs the claim and loads the
 // sample data when the item list is still empty.
+// [Builder decision, owner 13 Dec 2026] --atur-ulang --ketik-kata KOSONGKAN (practice and local only): starts the
+// practice copy again. It remembers the current owner (uid and name) and whether cashiers existed, empties the 49
+// tables with the same transaction as kosongkan-produksi (tools/lib/kosongkan.mjs; Firebase accounts and PIN hashes
+// stay), then sets up the same owner again with fresh stores and sample data, and makes the other accounts cashiers
+// again when there were cashiers before. It never needs an e-mail and never picks a different owner.
 import { parseArgs } from "node:util";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { adalahSkripUtama } from "./lib/koneksi.mjs";
 import { bukaSesuaiLingkungan, periksaPilihan } from "./lib/lingkungan.mjs";
 import { aturKlaim, daftarPengguna } from "./pengguna.mjs";
+import { KATA_KONFIRMASI, kosongkan } from "./lib/kosongkan.mjs";
 
 /** The two practice stores. Invented names; the nota header says plainly that it is not a real nota. */
 export const TOKO_LATIHAN = [
@@ -84,11 +91,11 @@ export async function tambahKasir({ auth, klien, uidPemilik, toko }) {
 }
 
 /**
- * @param {{ auth: import("firebase-admin/auth").Auth, klien: import("pg").Client, nama: string, kasir?: boolean,
+ * @param {{ auth: import("firebase-admin/auth").Auth, klien: import("pg").Client, nama: string, kasir?: boolean, uidTetap?: string | null,
  *           muatContoh?: null | ((klien: import("pg").Client, o: { uid: string, toko: Record<string, string> }) => Promise<any>) }} o
  * @returns {Promise<{ baru: boolean, toko: string[], contoh: any }>} `baru` false: the database was set up before
  */
-export async function pasang({ auth, klien, nama, muatContoh = null, kasir = false, salinanSatu = false }) {
+export async function pasang({ auth, klien, nama, muatContoh = null, kasir = false, salinanSatu = false, uidTetap = null }) {
   const namaBersih = String(nama ?? "").trim();
   if (!namaBersih || namaBersih.length > 60) throw new Error("--nama must be 1 to 60 characters");
   const sudah = (await klien.query("SELECT count(*)::int AS n FROM pengguna")).rows[0].n > 0;
@@ -103,7 +110,8 @@ export async function pasang({ auth, klien, nama, muatContoh = null, kasir = fal
       throw new Error("The database is already set up, but its owner's sign-in account no longer exists or is disabled. Nothing was changed. Tell the agent.");
     }
   } else {
-    uid = pilihAkun(await daftarPengguna(auth));
+    // after --atur-ulang the owner is the one remembered before emptying, never a new pick
+    uid = uidTetap ?? pilihAkun(await daftarPengguna(auth));
     await klien.query("SELECT pasang_awal($1, $2, $3::jsonb)", [uid, namaBersih, JSON.stringify(TOKO_LATIHAN)]);
   }
   // the claim every operation's @auth asks for; setting it again changes nothing
@@ -119,6 +127,29 @@ export async function pasang({ auth, klien, nama, muatContoh = null, kasir = fal
   return { baru: !sudah, toko: Object.keys(toko), contoh, kasirBaru };
 }
 
+/**
+ * --atur-ulang: remembers the owner and whether cashiers existed, then empties the practice copy (kosongkan).
+ * Refused, with nothing removed, when the word is not KOSONGKAN, when there is no single active owner, or when that
+ * owner's sign-in account no longer exists or is disabled.
+ * @param {{ auth: import("firebase-admin/auth").Auth, klien: import("pg").Client, lingkungan: string, kata: string }} o
+ * @returns {Promise<{ uid: string, nama: string, kasirAda: boolean }>}
+ */
+export async function aturUlang({ auth, klien, lingkungan, kata }) {
+  if (lingkungan === "produksi") throw new Error("--atur-ulang is for the practice copy only");
+  if (kata !== KATA_KONFIRMASI) throw new Error(`--atur-ulang needs --ketik-kata ${KATA_KONFIRMASI}. Nothing was removed.`);
+  const p = await klien.query(`SELECT DISTINCT k.pengguna_uid AS uid, g.nama FROM keanggotaan_toko k
+    JOIN pengguna g ON g.uid = k.pengguna_uid WHERE k.peran = 'pemilik' AND k.aktif`);
+  if (p.rows.length !== 1) throw new Error("The practice copy has no single owner, so it cannot be started again safely. Nothing was removed. Tell the agent.");
+  const { uid, nama } = p.rows[0];
+  const akun = await daftarPengguna(auth);
+  if (!akun.some((u) => u.uid === uid && !u.nonaktif)) {
+    throw new Error("The owner's sign-in account no longer exists or is disabled. Nothing was removed. Tell the agent.");
+  }
+  const kasirAda = (await klien.query("SELECT count(*)::int AS n FROM keanggotaan_toko WHERE peran <> 'pemilik' AND aktif")).rows[0].n > 0;
+  await kosongkan(klien, { lingkungan });
+  return { uid, nama, kasirAda };
+}
+
 async function utama() {
   const { values: a } = parseArgs({
     options: {
@@ -132,6 +163,8 @@ async function utama() {
       instance: { type: "string" },
       pengguna: { type: "string" },
       peran: { type: "string" },
+      "atur-ulang": { type: "boolean", default: false },
+      "ketik-kata": { type: "string" },
     },
     strict: true,
   });
@@ -142,9 +175,16 @@ async function utama() {
   const projectId = proyek ?? process.env.GCLOUD_PROJECT ?? process.env.POS_PROYEK_EMU;
   const auth = getAuth(initializeApp(projectId ? { projectId } : undefined));
   const muatContoh = a["tanpa-contoh"] ? null : (await import("./lib/contoh-latihan.mjs")).muatContoh;
-  const { klien, tutup, label } = await bukaSesuaiLingkungan(a);
+  // --atur-ulang empties the database: like kosongkan-produksi, it must be of the practice kind (_jalankan_aksi_pada)
+  const { klien, tutup, label } = await bukaSesuaiLingkungan(a, { wajibLatihan: a["atur-ulang"] });
   try {
-    const h = await pasang({ auth, klien, nama: a.nama, muatContoh, kasir: a["tambah-kasir"], salinanSatu: a["salinan-satu"] });
+    let ulang = null;
+    if (a["atur-ulang"]) {
+      ulang = await aturUlang({ auth, klien, lingkungan, kata: a["ketik-kata"] ?? "" });
+      console.log(`pasang-awal on ${label}: emptied (accounts and PINs kept); setting up the same owner again`);
+    }
+    const h = await pasang({ auth, klien, nama: ulang?.nama ?? a.nama, muatContoh, kasir: a["tambah-kasir"] || (ulang?.kasirAda ?? false),
+      salinanSatu: a["salinan-satu"], uidTetap: ulang?.uid ?? null });
     console.log(`pasang-awal on ${label}:`);
     console.log(h.baru ? `  owner and stores created: ${h.toko.join(", ")}` : `  already set up before (stores ${h.toko.join(", ")}); the sign-in claim was set again`);
     if (h.contoh) console.log(h.contoh.dilewati ? "  sample data: items already exist, nothing loaded" : `  sample data loaded: ${JSON.stringify(h.contoh)}`);

@@ -4,19 +4,25 @@
 //
 // Every write is an action sent through jalankan_aksi_pipa (jalur T), as the owner; no table is written directly.
 // All actions used accept jalur T: simpan_barang, ubah_harga, simpan_pelanggan, simpan_syarat_pelanggan,
-// tambah_pengaturan_pajak (A, B, C, T) and muat_saldo_awal (T only).
+// tambah_pengaturan_pajak, simpan_toko (A, B, C, T) and muat_saldo_awal (T only).
 // The whole load runs in one transaction: a refusal rolls everything back, so a failed run leaves nothing behind
 // and can be run again.
 import crypto from "node:crypto";
 
 /**
- * Items: [code number, name, category, base unit, second unit {satuan, isi, harga: its Standar price}, thickness mm or
- * null, Standar price per base unit, cost per base unit, opening quantity (whole base units)]. The same list is created in both stores (an item belongs
- * to one store), with codes CTH-nnn in the CV and CTD-nnn in TOKO2 (item codes are unique across stores).
+ * CV items: [code number, name, category, base unit, second unit {satuan, isi, harga: its Standar price}, thickness mm or
+ * null, Standar price per base unit, cost per base unit, OLD stock quantity in TOKO2 (whole base units) or null].
+ *
+ * [Builder decision, owner 13 Dec 2026] The sample follows the real start (release guide, "Old stock and the twin
+ * items"; spec decisions 303 to 306): the CV gets NO opening stock (its stock comes in through purchases with a
+ * faktur pajak), and the goods on the shelves are the owner's personal old stock, loaded in TOKO2 as a twin item
+ * CTH-nnn-P that names the CV item CTH-nnn (kembaran_kode). The till sells the -P item first; the CV item is refused
+ * (KEMBARAN_MASIH_ADA) until that old stock is gone. Items with null have no old stock: the CV sells them only after
+ * a purchase. Item 2 has a small old stock (3) so the switch-over can be practised at once.
  */
 const BARANG = [
   [1, "Contoh Triplek 9 mm", "Triplek", "lembar", { satuan: "ikat", isi: 10, harga: 1_300_000 }, 9, 135_000, 105_000, 80],
-  [2, "Contoh Triplek 12 mm", "Triplek", "lembar", { satuan: "ikat", isi: 10, harga: 1_720_000 }, 12, 178_000, 140_000, 60],
+  [2, "Contoh Triplek 12 mm", "Triplek", "lembar", { satuan: "ikat", isi: 10, harga: 1_720_000 }, 12, 178_000, 140_000, 3],
   [3, "Contoh HPL Motif Kayu", "HPL", "lembar", { satuan: "ikat", isi: 10, harga: 2_250_000 }, 1, 235_000, 178_000, 40],
   [4, "Contoh HPL Putih Polos", "HPL", "lembar", { satuan: "ikat", isi: 10, harga: 1_900_000 }, 1, 198_000, 150_000, 40],
   [5, "Contoh Lem Kayu 1 kg", "Lem", "kaleng", { satuan: "dus", isi: 12, harga: 440_000 }, null, 38_000, 29_000, 48],
@@ -25,8 +31,14 @@ const BARANG = [
   [8, "Contoh Sekrup 2 inci", "Sekrup", "pak", { satuan: "dus", isi: 20, harga: 290_000 }, null, 15_000, 10_500, 100],
   [9, "Contoh Cat Tembok Putih 5 kg", "Cat", "kaleng", { satuan: "dus", isi: 4, harga: 520_000 }, null, 135_000, 105_000, 24],
   [10, "Contoh Cat Kayu Natural 1 kg", "Cat", "kaleng", { satuan: "dus", isi: 6, harga: 375_000 }, null, 65_000, 49_000, 36],
-  [11, "Contoh Edging PVC 22 mm", "Edging", "meter", { satuan: "rol", isi: 100, harga: 320_000 }, null, 3_500, 2_500, 500],
-  [12, "Contoh Edging PVC 45 mm", "Edging", "meter", { satuan: "rol", isi: 50, harga: 260_000 }, null, 5_500, 3_900, 300],
+  [11, "Contoh Edging PVC 22 mm", "Edging", "meter", { satuan: "rol", isi: 100, harga: 320_000 }, null, 3_500, 2_500, null],
+  [12, "Contoh Edging PVC 45 mm", "Edging", "meter", { satuan: "rol", isi: 50, harga: 260_000 }, null, 5_500, 3_900, null],
+];
+
+/** Items only TOKO2 sells (one row, code CTD-nnn, no twin), same columns; the last one is their opening stock. */
+const BARANG_TOKO2 = [
+  [1, "Contoh Paku 5 cm", "Paku", "kg", { satuan: "dus", isi: 20, harga: 400_000 }, null, 22_000, 16_000, 60],
+  [2, "Contoh Amplas No. 240", "Amplas", "lembar", { satuan: "pak", isi: 50, harga: 120_000 }, null, 3_000, 1_800, 200],
 ];
 
 /** Customers (global rows). `syarat` lists the per-store terms to save: [store, terms]. */
@@ -62,12 +74,11 @@ async function panggil(klien, aksi, uid, tokoId, muatan) {
  * @param {import("pg").Client} klien a connected client in the owner role
  * @param {{ uid: string, toko: { CV: string, TOKO2: string } }} o the owner's uid and the two store ids
  * @returns {Promise<{ dilewati: true } | { dilewati: false, barang: number, pelanggan: number, stok: number }>}
- *   barang and stok count rows over both stores (every sample item exists once per store)
+ *   barang counts items over both stores (12 CV, 10 old-stock twins and 2 own items in TOKO2); stok counts the TOKO2 opening-stock rows
  */
 export async function muatContoh(klien, { uid, toko }) {
   if ((await klien.query("SELECT 1 FROM barang LIMIT 1")).rowCount > 0) return { dilewati: true };
   const { CV, TOKO2 } = toko;
-  const dua = [["CV", CV, "CTH"], ["TOKO2", TOKO2, "CTD"]];
 
   await klien.query("BEGIN ISOLATION LEVEL READ COMMITTED");
   try {
@@ -77,36 +88,58 @@ export async function muatContoh(klien, { uid, toko }) {
 
     await panggil(klien, "tambah_pengaturan_pajak", uid, CV, { versi: 1, berlaku_mulai: berlakuMulai, pkp: true });
     await panggil(klien, "tambah_pengaturan_pajak", uid, TOKO2, { versi: 1, berlaku_mulai: berlakuMulai, pkp: false });
+    // the release guide: before the first sale, TOKO2's Stok minus is Blokir, so old stock never goes below zero
+    await panggil(klien, "simpan_toko", uid, TOKO2, { versi: 1, stok_minus: "blokir" });
 
-    let jumlahBarang = 0;
-    let jumlahStok = 0;
-    for (const [, tokoId, awalan] of dua) {
+    /** Saves one item with its two units and returns its three price tiers on both units. */
+    const simpan = async (tokoId, kode, [, nama, kategori, dasar, kedua, tebal, hargaDasar], kembaran) => {
+      const barang = { id: null, kode, nama, kategori, satuan_dasar: dasar };
+      if (tebal !== null) Object.assign(barang, { tebal_mm: tebal, ukuran_lembar: "122 x 244 cm" });
+      if (kembaran) barang.kembaran_kode = kembaran;
+      const j = await panggil(klien, "simpan_barang", uid, tokoId, { versi: 1, barang,
+        satuan: [{ id: null, satuan: dasar, isi: "1" }, { id: null, satuan: kedua.satuan, isi: String(kedua.isi) }] });
+      const idSatuan = (s) => j.data.satuan.find((x) => x.satuan === s).id;
       const harga = [];
-      const baris = [];
-      let nilai = 0;
-      for (const [no, nama, kategori, dasar, kedua, tebal, hargaDasar, biaya, qty] of BARANG) {
-        const kode = `${awalan}-${String(no).padStart(3, "0")}`;
-        const barang = { id: null, kode, nama, kategori, satuan_dasar: dasar };
-        if (tebal !== null) Object.assign(barang, { tebal_mm: tebal, ukuran_lembar: "122 x 244 cm" });
-        const j = await panggil(klien, "simpan_barang", uid, tokoId, { versi: 1, barang,
-          satuan: [{ id: null, satuan: dasar, isi: "1" }, { id: null, satuan: kedua.satuan, isi: String(kedua.isi) }] });
-        jumlahBarang++;
-        const idSatuan = (s) => j.data.satuan.find((x) => x.satuan === s).id;
-        for (const [satuan, standar] of [[dasar, hargaDasar], [kedua.satuan, kedua.harga]]) {
-          harga.push({ satuan_jual_id: idSatuan(satuan), tingkat: "standar", harga: standar },
-            { satuan_jual_id: idSatuan(satuan), tingkat: "tukang", harga: bulat500(standar * 0.96) },
-            { satuan_jual_id: idSatuan(satuan), tingkat: "langganan", harga: bulat500(standar * 0.93) });
-        }
-        baris.push({ no: baris.length + 1, kode_barang: kode, qty: String(qty), biaya_satuan: biaya });
-        nilai += qty * biaya;
+      for (const [satuan, standar] of [[dasar, hargaDasar], [kedua.satuan, kedua.harga]]) {
+        harga.push({ satuan_jual_id: idSatuan(satuan), tingkat: "standar", harga: standar },
+          { satuan_jual_id: idSatuan(satuan), tingkat: "tukang", harga: bulat500(standar * 0.96) },
+          { satuan_jual_id: idSatuan(satuan), tingkat: "langganan", harga: bulat500(standar * 0.93) });
       }
-      await panggil(klien, "ubah_harga", uid, tokoId, { versi: 1, harga });
-      // The opening stock: one batch per store, one layer per item (all quantities are whole base units).
-      await panggil(klien, "muat_saldo_awal", uid, tokoId, { versi: 1, jenis: "stok", nomor_batch: BATCH,
-        berkas_sha256: crypto.createHash("sha256").update(`contoh-latihan:${awalan}:${BATCH}`).digest("hex"),
-        tanggal: hariIni, jumlah_baris: baris.length, total_nilai: nilai, baris });
-      jumlahStok += baris.length;
+      return harga;
+    };
+    const kodeDari = (awalan, no) => `${awalan}-${String(no).padStart(3, "0")}`;
+
+    // The CV: every item, with prices, and no stock.
+    const hargaCv = [];
+    for (const b of BARANG) hargaCv.push(...await simpan(CV, kodeDari("CTH", b[0]), b, null));
+    await panggil(klien, "ubah_harga", uid, CV, { versi: 1, harga: hargaCv });
+
+    // TOKO2: the old-stock twins (CTH-nnn-P, naming the CV item), then its own items; one opening-stock batch.
+    const hargaT2 = [];
+    const baris = [];
+    let nilai = 0;
+    const tambahStok = (kode, qty, biaya) => {
+      baris.push({ no: baris.length + 1, kode_barang: kode, qty: String(qty), biaya_satuan: biaya });
+      nilai += qty * biaya;
+    };
+    for (const b of BARANG) {
+      const lama = b[8];
+      if (lama === null) continue;
+      const kode = `${kodeDari("CTH", b[0])}-P`;
+      hargaT2.push(...await simpan(TOKO2, kode, b, kodeDari("CTH", b[0])));
+      tambahStok(kode, lama, b[7]);
     }
+    for (const b of BARANG_TOKO2) {
+      const kode = kodeDari("CTD", b[0]);
+      hargaT2.push(...await simpan(TOKO2, kode, b, null));
+      tambahStok(kode, b[8], b[7]);
+    }
+    await panggil(klien, "ubah_harga", uid, TOKO2, { versi: 1, harga: hargaT2 });
+    await panggil(klien, "muat_saldo_awal", uid, TOKO2, { versi: 1, jenis: "stok", nomor_batch: BATCH,
+      berkas_sha256: crypto.createHash("sha256").update(`contoh-latihan:TOKO2:${BATCH}`).digest("hex"),
+      tanggal: hariIni, jumlah_baris: baris.length, total_nilai: nilai, baris });
+    const jumlahBarang = BARANG.length + baris.length;
+    const jumlahStok = baris.length;
 
     const idToko = { CV, TOKO2 };
     for (const p of PELANGGAN) {

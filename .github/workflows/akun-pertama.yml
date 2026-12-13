@@ -7,6 +7,9 @@
 # production (the tool refuses it, and this file signs in to the practice project only).
 # Same sign-in as the practice release (workload identity, no key, no secret), and the same concurrency group,
 # so it never runs at the same time as a release. Safe to run again: a second run changes nothing.
+# [owner 13 Dec 2026] "Start the practice copy again": tick atur_ulang and type KOSONGKAN. All practice data is
+# removed (sales, items, customers, cash); sign-in accounts and PINs stay; the same owner gets fresh stores and the
+# sample data, and cashiers are made again if there were any. Without the tick nothing is ever removed.
 name: Akun pertama (latihan)
 run-name: "Akun pertama latihan (${{ github.ref_name }})"
 
@@ -25,6 +28,14 @@ on:
         description: "Set both practice stores to print one copy of each document"
         type: boolean
         default: false
+      atur_ulang:
+        description: "Start the practice copy again: remove ALL practice data, then load fresh sample data (accounts and PINs stay)"
+        type: boolean
+        default: false
+      ketik_kata:
+        description: "Only with the box above: type KOSONGKAN to confirm"
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -48,6 +59,8 @@ jobs:
       NAMA: ${{ inputs.nama }}
       TAMBAH_KASIR: ${{ inputs.tambah_kasir }}
       SALINAN_SATU: ${{ inputs.salinan_satu }}
+      ATUR_ULANG: ${{ inputs.atur_ulang }}
+      KETIK_KATA: ${{ inputs.ketik_kata }}
     steps:
       - name: Check the request (no Google access)
         env:
@@ -91,6 +104,7 @@ jobs:
           KASIR=()
           if [ "$TAMBAH_KASIR" = "true" ]; then KASIR=(--tambah-kasir); fi
           if [ "$SALINAN_SATU" = "true" ]; then KASIR+=(--salinan-satu); fi
+          if [ "$ATUR_ULANG" = "true" ]; then KASIR+=(--atur-ulang --ketik-kata "$KETIK_KATA"); fi
           node tools/pasang-awal.mjs --cloud --lingkungan latihan --nama "$NAMA" "${KASIR[@]}" > "$RUNNER_TEMP/hasil.txt" 2>&1
           KODE=$?
           cat "$RUNNER_TEMP/hasil.txt"
