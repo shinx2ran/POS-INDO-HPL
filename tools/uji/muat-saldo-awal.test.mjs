@@ -535,6 +535,7 @@ describe("stok --stok-nol: a store that opens with no stock loads an EMPTY stock
     assert.match(alat("stok", "--toko", "CV", "--stok-nol", "--lanjut-tanpa", d).galat, /cannot be combined with --lanjut-tanpa/);
     assert.match(alat("stok", "--toko", "CV", "--stok-nol", "--stok-tambahan").galat, /refused together with --stok-tambahan/);
     assert.match(alat("piutang_awal", "--toko", "CV", "--stok-nol").galat, /--stok-nol is for stok only/);
+    assert.match(alat("stok", "--toko", "TOKO2", "--stok-nol").galat, /--stok-nol is for the CV only/);
     assert.match(alat("modal_awal", "--toko", "CV", "--jumlah", "1", "--stok-nol").galat, /--stok-nol is for stok only/);
   });
 
@@ -586,7 +587,7 @@ describe("stok --stok-nol: a store that opens with no stock loads an EMPTY stock
     assert.deepEqual(await jejakNol(), awal);
   });
 
-  it("a store that already has a real stock load refuses it too", async () => {
+  it("Toko kedua, here with a real stock load, is refused: --stok-nol is for the CV only", async () => {
     const h1 = berkas("n-h3.xlsx", berkasHitung([{ nama: "Hitung", baris: [["UJI-T2", 4]] }]));
     const b1 = berkas("n-b3.xlsx", berkasBarang([["UJI-T2", "kaleng", 1, 25000]]));
     const ok = nol(["--toko", "TOKO2", "--hitung", h1, "--barang", b1, "--muat"]);
@@ -594,7 +595,8 @@ describe("stok --stok-nol: a store that opens with no stock loads an EMPTY stock
     const awal = await jejakNol();
     const h = nol(["--toko", "TOKO2", "--stok-nol", "--muat"]);
     assert.equal(h.status, 1, h.semua);
-    assert.match(h.keluar, /sudah punya muatan stok awal: batch TOKO2-STOK-1 \(1 baris/);
+    // refused before any connection: --stok-nol is for the CV only (decision 326; the CV's own repeat is the test above)
+    assert.match(h.galat ?? h.semua, /--stok-nol is for the CV only/);
     assert.deepEqual(await jejakNol(), awal);
   });
 });

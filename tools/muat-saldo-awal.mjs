@@ -139,6 +139,9 @@ async function utama(argv) {
   const butuh = { stok: stokNol ? [] : ["barang"], piutang_awal: ["pelanggan"], modal_awal: ["jumlah"] }[jenis];
   if (stokNol) {
     if (jenis !== "stok") throw new Error("--stok-nol is for stok only");
+    // decision 326 names the CV only: Toko kedua opens with its counted old stock, and an empty batch there would mark it
+    // started before that count is loaded (purchases in between would count shelf goods twice; the batch is append-only)
+    if (String(a.toko ?? "").trim().toUpperCase() !== "CV") throw new Error("--stok-nol is for the CV only (spec decision 326): every other store loads its count");
     for (const k of ["hitung", "dari-opname", "barang", "penjualan", "stok-toqoo", "tanggal-hitung", "lanjut-tanpa"]) {
       if (a[k] !== undefined) throw new Error(`--stok-nol loads an empty stock batch and reads no file: it cannot be combined with --${k}`);
     }
