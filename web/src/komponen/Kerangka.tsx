@@ -212,7 +212,7 @@ function useSempit(): boolean {
 }
 
 export function Kerangka() {
-  const { saya, tokoAktif, pilihToko, adapter } = useApp();
+  const { saya, tokoAktif, pilihToko, adapter, tokoJual } = useApp();
   // the store cannot be switched while a request is frozen or on its way (komponen/niat.ts): nothing of one store may end in the other
   const tokoTerkunci = useAdaNiatTerbuka();
   const isi = useRef<HTMLElement>(null);
@@ -226,6 +226,8 @@ export function Kerangka() {
   const [cepatBuka, setCepatBuka] = useState(false);
   const cepat = cepatBuka && bolehCepat;   // another page (a saved sale goes to the print view) closes it at once
   const [jumlahBaris, setJumlahBaris] = useState(0);
+  /** [rev 3.46] (decision 327) the stores of the cart's lines, as Kasir reports them (display only) */
+  const [tokoKeranjang, setTokoKeranjang] = useState<string[]>([]);
   const [kasirSebab, setKasirSebab] = useState<SebabKasir | null>(null);
   const [serah, setSerah] = useState(false);   // Kasir is reserved for a request of a page (see KasirUntukHalaman)
   const serahRef = useRef(serah);
@@ -422,15 +424,27 @@ export function Kerangka() {
             {cepat ? (
               <div className="kasir-cepat-kepala">
                 <b>Kasir cepat</b>
-                {/* [rev 3.46] (decision 327) which store this till sells for, large and coloured: the CV blue, any other store amber */}
-                <span className="kasir-cepat-toko" data-toko={tokoAktif?.toko.kode === "CV" ? "cv" : "lain"} data-testid="kasir-cepat-toko">
-                  Toko: {namaToko}
-                </span>
+                {/* [rev 3.46] (decision 327) the till sells for every store the user sells in; each item belongs to its own store and a
+                    cart of two stores saves two notas. So the header names the stores truthfully, coloured (the CV blue, any other amber):
+                    the cart's stores once it has lines ("Nota untuk"), else every selling store ("Menjual untuk"). */}
+                {(() => {
+                  const ids = tokoKeranjang.length ? tokoKeranjang : tokoJual.map((t) => t.toko.id);
+                  const toko = ids.map((id) => tokoJual.find((t) => t.toko.id === id)?.toko).filter((t) => t !== undefined);
+                  if (!toko.length) return null;
+                  return (
+                    <span className="kasir-cepat-toko-daftar" data-testid="kasir-cepat-toko">
+                      <span className="kasir-cepat-petunjuk">{tokoKeranjang.length ? "Nota untuk" : "Menjual untuk"}</span>
+                      {toko.map((t) => (
+                        <span key={t.id} className="kasir-cepat-toko" data-toko={t.kode === "CV" ? "cv" : "lain"}>{t.nama}</span>
+                      ))}
+                    </span>
+                  );
+                })()}
                 <span className="kasir-cepat-petunjuk">Esc menutup</span>
                 <Tombol varian="kedua" className="ml-auto" onClick={tutupCepat}>Tutup</Tombol>
               </div>
             ) : null}
-            <div className="kasir-tempat-isi"><Kasir key={saya?.uid ?? ""} aktif={(halKasir || cepat) && !serah} kembaliKe={halKasir ? undefined : jalur + lokasi.search} onBaris={setJumlahBaris} onSebab={setKasirSebab} /></div>
+            <div className="kasir-tempat-isi"><Kasir key={saya?.uid ?? ""} aktif={(halKasir || cepat) && !serah} kembaliKe={halKasir ? undefined : jalur + lokasi.search} onBaris={setJumlahBaris} onSebab={setKasirSebab} onToko={setTokoKeranjang} /></div>
           </div>
         ) : null}
       </div>

@@ -209,11 +209,12 @@ function QtyBaris({ label, salah, qty, pakai, sedangDiisi }: { label: string; sa
  * `aktif`: the screen is on show (the Kasir page, or the quick-Kasir panel while open). Kerangka keeps ONE instance mounted while
  * the cashier moves between pages (so the cart is the same in the panel and on /kasir) and hides it when it is not on show; F9, F4
  * and Escape then do nothing. `kembaliKe`: where "Kembali" of the print view goes after a save made in the panel (the page under
- * it); without it, /kasir. `onBaris`: told the number of cart lines (the badge of the quick-Kasir button). `onSebab`: told
+ * it); without it, /kasir. `onBaris`: told the number of cart lines (the badge of the quick-Kasir button). `onToko`: told the stores
+ * of the cart's lines (display only, decision 327). `onSebab`: told
  * why Kasir still holds work (a line, a Koreksi, a save in flight or of unknown outcome), null when it is free: the pages that would
  * send a held cart or a Koreksi here refuse first, with words that fit the cause. None of them touches how a sale is built, saved, retried or keyed.
  */
-export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: boolean; kembaliKe?: string; onBaris?: (n: number) => void; onSebab?: (s: SebabKasir | null) => void }) {
+export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { aktif?: boolean; kembaliKe?: string; onBaris?: (n: number) => void; onSebab?: (s: SebabKasir | null) => void; onToko?: (tokoIds: string[]) => void }) {
   const { katalog, saya, tokoJual, tokoAktif, putus, aturCetakan, perangkat, adapter, tandaiKoneksi } = useApp();
   const kirim = useKirim();
   const navigate = useNavigate();
@@ -478,6 +479,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab }: { aktif?: b
   }, [lokasi.state, lokasi.pathname, navigate, terimaTitipan]);
 
   useEffect(() => { onBaris?.(k.baris.length); }, [k.baris.length, onBaris]);
+  // [rev 3.46] (decision 327) display only: the stores the cart's lines belong to, ascending (the quick-Kasir header names them)
+  const tokoUrutKunci = tokoUrut.join(",");
+  useEffect(() => { onToko?.(tokoUrutKunci ? tokoUrutKunci.split(",") : []); }, [tokoUrutKunci, onToko]);
 
   useEffect(() => {
     if (!kunciPelLain) { setPelLain(null); return; }

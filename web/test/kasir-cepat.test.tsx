@@ -12,7 +12,7 @@ import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import type { ModeKoreksi } from "../src/hal/Kasir.tsx";
-import { CV, SEKARANG, tahanDengan } from "./bantu.ts";
+import { CV, SEKARANG, TOKO2, tahanDengan } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
 
@@ -120,16 +120,31 @@ describe("the panel", () => {
     expect(lokasi()).toBe("/riwayat");
   });
 
-  it("names its store in the header, in the CV's colour (decision 327)", async () => {
+  it("names the stores truthfully (decision 327): every selling store while empty, then the stores of the cart's lines", async () => {
     const a = await masuk();
     const u = userEvent.setup();
     pasang(a);
     await screen.findByRole("table", { name: "Daftar nota" });
     const d = await bukaPanel(u);
-    const label = within(d).getByTestId("kasir-cepat-toko");
-    const nama = (await a.siapaSaya())!.keanggotaan.find((k) => k.toko.id === CV)!.toko.nama;
-    expect(label.textContent).toBe(`Toko: ${nama}`);
-    expect(label.getAttribute("data-toko")).toBe("cv");
+    const nama = (id: string) => (a.toko.find((t) => t.id === id)!).nama;
+    const label = () => within(d).getByTestId("kasir-cepat-toko");
+    // 7 Dec: only the CV sells yet (Toko Dua from 1 Feb), so the till sells for the CV alone
+    expect(label().textContent).toBe(`Menjual untuk${nama(CV)}`);
+    expect(label().querySelector("[data-toko]")!.getAttribute("data-toko")).toBe("cv");
+    await tambah(u, "hpl putih", 1);
+    await waitFor(() => expect(label().textContent).toBe(`Nota untuk${nama(CV)}`));
+  });
+
+  it("with both stores selling: both are named while empty, Toko Dua in amber", async () => {
+    const a = await masuk();
+    a.toko.find((t) => t.id === TOKO2)!.mulaiJual = "2026-12-01";
+    const u = userEvent.setup();
+    pasang(a);
+    await screen.findByRole("table", { name: "Daftar nota" });
+    const d = await bukaPanel(u);
+    const chips = [...within(d).getByTestId("kasir-cepat-toko").querySelectorAll("[data-toko]")];
+    expect(chips.map((c) => [c.textContent, c.getAttribute("data-toko")]).sort())
+      .toEqual([[a.toko.find((t) => t.id === CV)!.nama, "cv"], [a.toko.find((t) => t.id === TOKO2)!.nama, "lain"]].sort());
   });
 
   it("F7 opens it from a page and does nothing on /kasir", async () => {

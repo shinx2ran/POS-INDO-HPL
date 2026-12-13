@@ -1074,6 +1074,12 @@ body {
     font-size: 1.125rem;
   }
   /* [rev 3.46] decision 327: the store of the quick till, never to be mistaken */
+  .kasir-cepat-toko-daftar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
   .kasir-cepat-toko {
     padding: 4px 12px;
     border-radius: 999px;
