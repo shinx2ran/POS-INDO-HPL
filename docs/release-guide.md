@@ -205,7 +205,14 @@ The goods on the shelves on 31 Dec were bought personally, without a faktur paja
 
 - **The item file has two rows for such an item.** The CV's row keeps the code (for example `HPL-001`). The old-stock row has the same code with `-P` (`HPL-001-P`), store *Toko kedua*, and in column O, **Kembaran**, the CV's code. Items only the second store sells have one row, as before.
 - **The count of 30 and 31 Dec is one count, for the second store.** Count each shelf once. Write every row with the `-P` code (or with the second store's own code for its own lines). Do not split a shelf between the stores.
-- **The CV gets no stock load.** Its stock starts at zero and comes in through purchases with a faktur pajak, entered in the app under the CV's code. Never enter a purchase under a `-P` code: old stock only goes down.
+- **The CV gets no stock load.** Its stock starts at zero and comes in through purchases with a faktur pajak, entered in the app under the CV's code. Never enter a purchase under a `-P` code: old stock only goes down. [Added 13 Dec 2026, spec decision 326] The CV still needs one **empty** opening load, which tells the app "the CV starts with nothing". Without it the app refuses every CV purchase ("stok awal belum dimuat"). It is one command, with no file:
+
+```
+node tools/muat-saldo-awal.mjs stok --toko CV --stok-nol --cloud --lingkungan produksi
+node tools/muat-saldo-awal.mjs stok --toko CV --stok-nol --cloud --lingkungan produksi --muat
+```
+
+  If the CV has goods of its own (the exception below), load their count instead of this.
 - **Exception:** goods the CV itself bought with a faktur pajak and still has on 31 Dec. Tell me before the count; they are counted on their own sheet under the CV's code and loaded for the CV, and they must be told apart on the shelf.
 - **Harga modal goes on the `-P` row** (and on the second store's own rows): column G of *Satuan & Harga*, what you paid. The CV's rows need none.
 - **Negative stock.** Before the first sale, in *Pengaturan toko*, set the second store's **Stok minus** to **Blokir**. Then the old stock cannot be sold below zero, and the till moves to the CV's stock by itself when the old stock runs out.
