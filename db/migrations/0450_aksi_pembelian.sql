@@ -1393,11 +1393,11 @@ END $$;
 -- remaining amount after its own attachments), so a replacement never shows a credit it did not get;
 -- the replacement's PEMBELIAN_TUNAI_BELUM_DIBAYAR warning is dropped when the carried payments settle it.
 -- [rev 3.50] (decision 362) Step 2a: the replacement keeps the PO link of the purchase it replaces (see there; [rev 3.50]
--- decision 370, replacing decision 367's per-line rule: step 4a, an after-state check per item of the PO).
+-- decision 371, replacing decisions 367 and 370: step 4a, no line of the PO may end with a larger open quantity).
 CREATE OR REPLACE FUNCTION _aksi_koreksi_pembelian(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_id uuid; v_alasan text; v_pid uuid; v_n jsonb; v_lama pembelian; v_r jsonb; v_d jsonb;
-  v_baru uuid; v_p bigint; v_b bigint; v_peringatan jsonb; v_x record; v_buka jsonb; v_lama_qd numeric; v_baru_qd numeric; v_i bigint;
+  v_baru uuid; v_p bigint; v_b bigint; v_peringatan jsonb; v_x record; v_buka jsonb;
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                             -- 1
   PERFORM _m_versi(m, 1);
@@ -1418,9 +1418,9 @@ BEGIN
   END IF;
   -- 2a. [rev 3.50] (decision 362) the replacement keeps the old purchase's PO link: the same po_id (none when it had
   -- none). Otherwise the reversal would give the quantity back to the PO while the goods stay in stock, and the same goods
-  -- could be received again on the PO without an approval. [rev 3.50] (decision 370, replacing decision 367's per-line
-  -- rule, which two lines of one item could get round) the open base quantity of each line of the PO now, before the
-  -- reversal: greatest(qty_dasar - received, 0) (_diterima_po_baris); checked against the same after the replacement (4a).
+  -- could be received again on the PO without an approval. [rev 3.50] (decision 371, replacing decisions 367 and 370)
+  -- the open base quantity of each line of the PO now, before the reversal: greatest(qty_dasar - received, 0)
+  -- (_diterima_po_baris); checked against the same after the replacement (4a).
   IF (v_n ->> 'po_id')::uuid IS DISTINCT FROM v_lama.po_id THEN
     PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'pengganti.po_id'));
   END IF;
@@ -1433,27 +1433,23 @@ BEGIN
   v_d := _simpan_satu_pembelian(ctx, v_toko, v_n, jsonb_build_object('mengganti_pembelian_id', v_id,   -- 4
     'faktur_salin', v_r -> 'faktur'));
   v_baru := (v_d -> 'pembelian' ->> 'id')::uuid;
-  -- 4a. [rev 3.50] (decision 370) the after-state invariant: per item B of the PO (in the order of its first PO line), what
-  -- the Koreksi opened again on B's PO lines, SUM(open after - open before), is at most what the purchase stops holding of
-  -- B, greatest(0, HELD old - HELD new) (HELD: the purchase's base quantity of B over all its lines, linked or not, qty_dasar
-  -- exact). Else MUATAN_TIDAK_VALID {kolom: 'pengganti.baris[i].po_baris_id', po_baris_id: the first PO line of B whose
-  -- open quantity grew}, i = the first replacement line of B (1 when none); the refusal rolls the whole Koreksi back. Only
-  -- this purchase's own effect is judged: another purchase's receipts of the PO are the same before and after.
+  -- 4a. [rev 3.50] (decision 371, replacing decisions 367 and 370) the strict after-state rule: a Koreksi never makes the
+  -- open base quantity of any line of the PO larger than it was before the Koreksi (open after <= open before, per PO
+  -- line). Else MUATAN_TIDAK_VALID {kolom: 'pengganti.po_baris_id', po_baris_id: the first PO line (PO line order) whose
+  -- open quantity grew, sisa_sebelum, sisa_sesudah}; the refusal rolls the whole Koreksi back. To lower what a purchase
+  -- received on a PO, the owner cancels it (batalkan_pembelian) and enters it again. Another purchase's receipts of the
+  -- PO are the same before and after, so only this purchase's own effect can grow an open quantity.
   IF v_lama.po_id IS NOT NULL THEN
-    FOR v_x IN SELECT o.barang_id, sum(greatest(o.qty_dasar - d.qty_dasar_diterima, 0) - coalesce((v_buka ->> o.id::text)::numeric, 0)) AS naik,
-                      (array_agg(o.id ORDER BY o.urutan) FILTER (WHERE greatest(o.qty_dasar - d.qty_dasar_diterima, 0)
-                                                               > coalesce((v_buka ->> o.id::text)::numeric, 0)))[1] AS pb
-                 FROM baris_pesanan_pembelian o CROSS JOIN LATERAL _diterima_po_baris(o.id) d
-                WHERE o.po_id = v_lama.po_id GROUP BY o.barang_id ORDER BY min(o.urutan) LOOP
-      CONTINUE WHEN v_x.naik <= 0;
-      SELECT coalesce(sum(bl.qty_dasar), 0) INTO v_lama_qd FROM baris_pembelian bl WHERE bl.pembelian_id = v_lama.id AND bl.barang_id = v_x.barang_id;
-      SELECT coalesce(sum(bl.qty_dasar), 0) INTO v_baru_qd FROM baris_pembelian bl WHERE bl.pembelian_id = v_baru AND bl.barang_id = v_x.barang_id;
-      IF v_x.naik > greatest(0, v_lama_qd - v_baru_qd) THEN
-        SELECT coalesce(min(e.i), 1) INTO v_i FROM jsonb_array_elements(v_n -> 'baris') WITH ORDINALITY e(v, i)
-         WHERE (e.v ->> 'barang_id')::uuid = v_x.barang_id;
-        PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'pengganti.baris[' || v_i || '].po_baris_id', 'po_baris_id', v_x.pb));
-      END IF;
-    END LOOP;
+    SELECT o.id AS po_baris_id, coalesce((v_buka ->> o.id::text)::numeric, 0) AS sebelum,
+           greatest(o.qty_dasar - d.qty_dasar_diterima, 0) AS sesudah INTO v_x
+      FROM baris_pesanan_pembelian o CROSS JOIN LATERAL _diterima_po_baris(o.id) d
+     WHERE o.po_id = v_lama.po_id
+       AND greatest(o.qty_dasar - d.qty_dasar_diterima, 0) > coalesce((v_buka ->> o.id::text)::numeric, 0)
+     ORDER BY o.urutan LIMIT 1;
+    IF FOUND THEN
+      PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'pengganti.po_baris_id', 'po_baris_id', v_x.po_baris_id,
+        'sisa_sebelum', trim_scale(v_x.sebelum)::text, 'sisa_sesudah', trim_scale(v_x.sesudah)::text));
+    END IF;
   END IF;
   -- 5. carry the payments
   v_p := (v_r ->> 'dibayar')::bigint;

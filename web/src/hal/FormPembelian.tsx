@@ -241,8 +241,8 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
   };
   const tambahBaris = (b: BarisKatalog) => {
     // [rev 3.50] (decision 369) in a Koreksi of a PO receipt, an item added again (its linked line removed, also to change its unit) takes
-    // back the first of the old purchase's PO lines of that item no line links now (step 2a, decision 367: the PO's received quantity
-    // falls only by holding less; in a Koreksi another unit is a difference the owner's approval covers). [rev 3.50] A free one of the same
+    // back the first of the old purchase's PO lines of that item no line links now (step 4a, decision 371: no line of the PO may end
+    // more open than before; in a Koreksi another unit is a difference the owner's approval covers, decision 367). [rev 3.50] A free one of the same
     // unit first, then one of another unit.
     const dipakai = new Set(f.baris.map((x) => x.poBarisId).filter((x): x is string => !!x));
     const bebas = lama?.poId ? lama.baris.filter((x) => x.barangId === b.barangId && x.poBarisId && !dipakai.has(x.poBarisId)) : [];
@@ -251,12 +251,11 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
       isi: b.isi, qty: "1", qtyTeks: "1", harga: 0, ...(poBarisId ? { poBarisId } : {}) }] });
     setCari("");
   };
-  // [rev 3.50] (decision 369) the line Koreksi step 2a names (1-based) when the replacement holds too little of an item linked to the PO
-  const barisLepasPo = (() => {
-    const k = tolak?.kode === "MUATAN_TIDAK_VALID" ? tolak.rincian?.kolom : null;
-    const m = typeof k === "string" ? /^pengganti\.baris\[(\d+)\]\.po_baris_id$/.exec(k) : null;
-    return m ? Number(m[1]) : null;
-  })();
+  // [rev 3.50] (decision 371) Koreksi step 4a: the replacement would make a line of the PO more open than before. A form-level message
+  // (the PO number is not read on a Koreksi, so it is not named): lowering what was received from a PO is a cancel and a new entry
+  const judulTolak = tolak?.kode === "MUATAN_TIDAK_VALID" && tolak.rincian?.kolom === "pengganti.po_baris_id"
+    ? "Koreksi ini menambah sisa PO. Untuk mengurangi barang yang diterima dari PO, batalkan pembelian ini lalu input ulang."
+    : judulTolakSupplier(tolak);
   const ubahBaris = (i: number, p: Partial<FormBeli["baris"][number]>) => ubah({ baris: f.baris.map((b, k) => (k === i ? { ...b, ...p } : b)) });
 
   const periksaGanda = async () => {
@@ -469,7 +468,7 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
                 return (
                   <tr key={b.kunci} className="border-b align-top">
                     <td>{i + 1}</td>
-                    <td>{b.kode} · {b.nama}{barisLepasPo === i + 1 ? <div className="text-xs font-semibold text-red-700">Baris ini harus tetap terkait ke PO.</div> : null}</td>
+                    <td>{b.kode} · {b.nama}</td>
                     <td>{b.satuan}</td>
                     <td><KotakQty titikKoma aria-label={`Qty baris ${i + 1}`} className={`w-20 rounded border px-1 ${b.qty === null ? "border-red-500" : ""}`} value={b.qtyTeks}
                       onTeks={(t) => ubahBaris(i, { qtyTeks: t, qty: qtyMasukan(t) })} /></td>
@@ -545,7 +544,7 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
         {lama ? (
           <label className="flex flex-col text-sm">Alasan koreksi<input aria-label="Alasan koreksi" maxLength={200} className="rounded border px-2 py-1" value={alasan} onChange={(e) => setAlasan(e.target.value)} /></label>
         ) : null}
-        <PesanTolak jawaban={tolak} judul={judulTolakSupplier(tolak)} />
+        <PesanTolak jawaban={tolak} judul={judulTolak} />
         {tolak?.kode === "DOKUMEN_ADA_DI_TOKO_LAIN" && !senior ? (
           <PesanInfo warna="kuning">
             Nomor nota ini sudah tercatat di toko lain{tolak.rincian?.toko_kode ? ` (${String(tolak.rincian.toko_kode)})` : ""}. Barang dan utang tiap toko terpisah; simpan di toko ini hanya bila memang nota yang berbeda.

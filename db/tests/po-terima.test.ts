@@ -320,25 +320,26 @@ describe("reversal and Koreksi give the quantity back; the replacement may link 
   it("a Koreksi of a receipt: the old lines stop counting, the replacement's count; po_id written on the replacement", async () => {
     const po = await poDisetujui([TRIP("10", 100_000)]);
     const pTrip = po.baris[0].id as string;
-    const d = await simpanOk(ADMIN, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "10", harga: 100_000 }])));
-    expect(d.po.status).toBe("selesai");
-    // the owner corrects the quantity to 7: the old 10 is given back first, so the PO is open for the replacement
-    const pengganti = await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "7", harga: 100_000 }]));
+    const d = await simpanOk(ADMIN, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "7", harga: 100_000 }])));
+    expect(d.po.status).toBe("disetujui");
+    // the owner corrects the quantity to 9: the old 7 is given back first, so the PO is open for the replacement
+    // ([rev 3.50] decision 371: a Koreksi may keep or raise what the PO received, never lower it)
+    const pengganti = await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "9", harga: 100_000 }]));
     delete pengganti.versi;
     const s = await setuju(k, PEMILIK, CV, "koreksi_pembelian", { pengganti }, d.pembelian.id, t());
     const j = await aksiOk(k, PEMILIK, CV, "koreksi_pembelian", { versi: 1, pembelian_id: d.pembelian.id, alasan: "Qty salah",
       persetujuan_id: s, pengganti }, t());
     expect(j.data.pembelian_baru.po).toEqual({ id: po.id, nomor: po.nomor, status: "disetujui", cocok: true });
     expect(j.data.pembelian_baru.pembelian.po_id).toBe(po.id);
-    expect(await vBaris(po.id)).toEqual([[1, "7.000", "3.000"]]);
+    expect(await vBaris(po.id)).toEqual([[1, "9.000", "1.000"]]);
     // [rev 3.50] (decision 362) a Koreksi of a receipt of a closed PO is still possible: it keeps the link, and the closed
     // PO is a difference (cocok false) that the owner's Koreksi approval covers; the PO stays closed
     await aksiOk(k, PEMILIK, CV, "tutup_po", { versi: 1, po_id: po.id, alasan: "Sisa tidak dikirim" }, t());
     const baru = j.data.pembelian_baru.pembelian.id as string;
-    const j2 = await koreksi(baru, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "6", harga: 100_000 }])));
+    const j2 = await koreksi(baru, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "10", harga: 100_000 }])));
     expect(j2.ok, JSON.stringify(j2)).toBe(true);
     expect(j2.data.pembelian_baru.po).toEqual({ id: po.id, nomor: po.nomor, status: "ditutup", cocok: false });
-    expect(await vBaris(po.id)).toEqual([[1, "6.000", "4.000"]]);
+    expect(await vBaris(po.id)).toEqual([[1, "10.000", "0.000"]]);
   });
 
   it("a reversed receipt lets the PO be cancelled again", async () => {
@@ -430,8 +431,8 @@ describe("[rev 3.50] review fix F4: a Koreksi keeps the PO link of the purchase 
     expect(await koreksi(d.pembelian.id, tanpa)).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.po_id" } });
     // the same PO, the line unlinked
     const lepas = await denganTotal(muatanTerima(po, [{ pb: null, qty: "10", harga: 100_000, barang: BRG.trip, sj: SJ.trip_lembar }]));
-    expect(await koreksi(d.pembelian.id, lepas))
-      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.baris[1].po_baris_id" } });
+    expect(await koreksi(d.pembelian.id, lepas)).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID",
+      rincian: { kolom: "pengganti.po_baris_id", po_baris_id: po.baris[0].id, sisa_sebelum: "0", sisa_sesudah: "10" } });
     expect(await status(po.id)).toBe("selesai");
     expect(await vBaris(po.id)).toEqual([[1, "10.000", "0.000"]]);
     // so the admin cannot receive the same goods again without an approval
@@ -449,14 +450,13 @@ describe("[rev 3.50] review fix F4: a Koreksi keeps the PO link of the purchase 
     const po = await poDisetujui([TRIP("10", 100_000)]);
     const pTrip = po.baris[0].id as string;
     const d = await simpanOk(ADMIN, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "10", harga: 100_000 }])));
-    const j = await koreksi(d.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "8", harga: 100_000 }])));
-    expect(j.ok, JSON.stringify(j)).toBe(true);
-    expect(j.data.pembelian_baru.po).toMatchObject({ status: "disetujui", cocok: true });
-    expect(await simpan(ADMIN, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "3", harga: 100_000 }]))))
-      .toMatchObject({ ok: false, kode: "PO_TIDAK_COCOK", rincian: { kolom: "qty", baris: 1, perlu_persetujuan: true } });
-    const d2 = await simpanOk(ADMIN, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "2", harga: 100_000 }])));
-    expect(d2.po).toMatchObject({ status: "selesai", cocok: true });
+    // [rev 3.50] (decision 371) 10 -> 8 would open the PO line again: refused (cancel and enter again instead)
+    expect(await koreksi(d.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "8", harga: 100_000 }]))))
+      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.po_baris_id", po_baris_id: pTrip,
+        sisa_sebelum: "0", sisa_sesudah: "2" } });
     expect(await vBaris(po.id)).toEqual([[1, "10.000", "0.000"]]);
+    expect(await simpan(ADMIN, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "2", harga: 100_000 }]))))
+      .toMatchObject({ ok: false, kode: "PO_TIDAK_TERBUKA", rincian: { status: "selesai" } });
   });
 
   it("a Koreksi of a receipt of a PO still selesai after the reversal (another receipt filled it): allowed, a difference (cocok false)", async () => {
@@ -486,9 +486,9 @@ describe("[rev 3.50] re-check fixes: a Koreksi lowers a PO's received quantity o
     const pecah = await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "1", harga: 100_000 },
       { pb: null, qty: "9", harga: 100_000, barang: BRG.trip, sj: SJ.trip_lembar }]));
     const a = await tanpaAudit();
-    // [rev 3.50] (decision 370) the refusal names the item's first replacement line and the PO line that would open again
-    expect(await koreksi(d.pembelian.id, pecah))
-      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.baris[1].po_baris_id", po_baris_id: pTrip } });
+    // [rev 3.50] (decision 371) the refusal names the PO line that would open again, with its open quantity before and after
+    expect(await koreksi(d.pembelian.id, pecah)).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID",
+      rincian: { kolom: "pengganti.po_baris_id", po_baris_id: pTrip, sisa_sebelum: "0", sisa_sesudah: "9" } });
     expect(await tanpaAudit()).toEqual(a);
     expect(await status(po.id)).toBe("selesai");
     expect(await vBaris(po.id)).toEqual([[1, "10.000", "0.000"]]);
@@ -496,18 +496,16 @@ describe("[rev 3.50] re-check fixes: a Koreksi lowers a PO's received quantity o
       .toMatchObject({ ok: false, kode: "PO_TIDAK_TERBUKA", rincian: { status: "selesai" } });
   });
 
-  it("G1: a Koreksi that really holds less (10 -> 7, all linked) frees 3; one that holds more keeps the PO's quantity linked", async () => {
+  it("G1: a Koreksi that holds less (10 -> 7, all linked) is refused (decision 371); one that holds more keeps the PO's quantity linked", async () => {
     const po = await poDisetujui([TRIP("10", 100_000)]);
     const pTrip = po.baris[0].id as string;
     const d = await simpanOk(ADMIN, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "10", harga: 100_000 }])));
-    const j = await koreksi(d.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "7", harga: 100_000 }])));
-    expect(j.ok, JSON.stringify(j)).toBe(true);
-    expect(j.data.pembelian_baru.po).toMatchObject({ status: "disetujui", cocok: true });
-    expect(await vBaris(po.id)).toEqual([[1, "7.000", "3.000"]]);
-    expect(await simpan(ADMIN, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "4", harga: 100_000 }]))))
-      .toMatchObject({ ok: false, kode: "PO_TIDAK_COCOK", rincian: { kolom: "qty", baris: 1, perlu_persetujuan: true } });
-    const d2 = await simpanOk(ADMIN, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "3", harga: 100_000 }])));
-    expect(d2.po).toMatchObject({ status: "selesai", cocok: true });
+    const a = await tanpaAudit();
+    expect(await koreksi(d.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: pTrip, qty: "7", harga: 100_000 }]))))
+      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.po_baris_id", po_baris_id: pTrip,
+        sisa_sebelum: "0", sisa_sesudah: "3" } });
+    expect(await tanpaAudit()).toEqual(a);
+    expect(await vBaris(po.id)).toEqual([[1, "10.000", "0.000"]]);
     // holding more than before: the old 10 stay linked, the extra 2 may be unlinked (a difference the owner's approval covers)
     const po2 = await poDisetujui([TRIP("10", 100_000)]);
     const p2 = po2.baris[0].id as string;
@@ -526,7 +524,8 @@ describe("[rev 3.50] re-check fixes: a Koreksi lowers a PO's received quantity o
     // 1 ikat (isi 10) unlinked: the PO would open 10 lembar again while the same goods stay in stock
     const a = await tanpaAudit();
     expect(await koreksi(d.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: null, qty: "1", harga: 1_000_000, barang: BRG.trip,
-      sj: SJ.trip_ikat }])))).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.baris[1].po_baris_id", po_baris_id: pTrip } });
+      sj: SJ.trip_ikat }])))).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.po_baris_id", po_baris_id: pTrip,
+      sisa_sebelum: "0", sisa_sesudah: "10" } });
     expect(await tanpaAudit()).toEqual(a);
     expect(await vBaris(po.id)).toEqual([[1, "10.000", "0.000"]]);
     // linked across units: counted in base units against the lembar line, still selesai
@@ -542,23 +541,25 @@ describe("[rev 3.50] re-check fixes: a Koreksi lowers a PO's received quantity o
       .toMatchObject({ ok: false, kode: "PO_TIDAK_COCOK", rincian: { kolom: "po_baris_id", baris: 1 } });
   });
 
-  it("G2: kabel 100 m -> 2 rol unlinked refused; 1 rol (50 m) linked frees 50 m; the admin's further receipt is limited to what is open", async () => {
+  it("G2: kabel 100 m -> 2 rol unlinked refused; 1 rol (50 m) linked refused (decision 371); 2 rol linked kept; the admin cannot receive more", async () => {
     const po = await poDisetujui([KABEL("100", 7_000)]);
     const pK = po.baris[0].id as string;
     const d = await simpanOk(ADMIN, await denganTotal(muatanTerima(po, [{ pb: pK, qty: "100", harga: 7_000 }])));
     expect(d.po.status).toBe("selesai");
     expect(await koreksi(d.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: null, qty: "2", harga: 350_000, barang: BRG.kabel,
-      sj: SJ.kabel_rol }])))).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.baris[1].po_baris_id", po_baris_id: pK } });
-    const j = await koreksi(d.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: pK, qty: "1", harga: 350_000, sj: SJ.kabel_rol }])));
+      sj: SJ.kabel_rol }])))).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.po_baris_id", po_baris_id: pK,
+      sisa_sebelum: "0", sisa_sesudah: "100" } });
+    expect(await koreksi(d.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: pK, qty: "1", harga: 350_000, sj: SJ.kabel_rol }]))))
+      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.po_baris_id", po_baris_id: pK,
+        sisa_sebelum: "0", sisa_sesudah: "50" } });
+    expect(await vBaris(po.id)).toEqual([[1, "100.000", "0.000"]]);
+    const j = await koreksi(d.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: pK, qty: "2", harga: 350_000, sj: SJ.kabel_rol }])));
     expect(j.ok, JSON.stringify(j)).toBe(true);
-    expect(j.data.pembelian_baru.po).toMatchObject({ status: "disetujui", cocok: false });
-    expect(await vBaris(po.id)).toEqual([[1, "50.000", "50.000"]]);
+    expect(j.data.pembelian_baru.po).toMatchObject({ status: "selesai", cocok: false });
     const v = (await k.query(`SELECT v.qty_dasar_diterima, v.qty_dasar_sisa FROM (${sqlView("VPoBaris")}) v WHERE v.po_id = $1`, [po.id])).rows;
-    expect(v).toEqual([{ qty_dasar_diterima: "50.000", qty_dasar_sisa: "50.000" }]);
-    expect(await simpan(ADMIN, await denganTotal(muatanTerima(po, [{ pb: pK, qty: "51", harga: 7_000 }]))))
-      .toMatchObject({ ok: false, kode: "PO_TIDAK_COCOK", rincian: { kolom: "qty", baris: 1, perlu_persetujuan: true } });
-    const d2 = await simpanOk(ADMIN, await denganTotal(muatanTerima(po, [{ pb: pK, qty: "50", harga: 7_000 }])));
-    expect(d2.po).toMatchObject({ status: "selesai", cocok: true });
+    expect(v).toEqual([{ qty_dasar_diterima: "100.000", qty_dasar_sisa: "0.000" }]);
+    expect(await simpan(ADMIN, await denganTotal(muatanTerima(po, [{ pb: pK, qty: "1", harga: 7_000 }]))))
+      .toMatchObject({ ok: false, kode: "PO_TIDAK_TERBUKA", rincian: { status: "selesai" } });
   });
 
   it("G3: a receipt dated before the PO is a difference (kolom tanggal_terima, after tanggal_nota); the PO's own date matches", async () => {
@@ -579,7 +580,7 @@ describe("[rev 3.50] re-check fixes: a Koreksi lowers a PO's received quantity o
   });
 });
 
-describe("[rev 3.50] (decision 370) a Koreksi never opens a PO again past what the purchase stops holding (the after-state invariant)", () => {
+describe("[rev 3.50] (decisions 370-371) a Koreksi never makes a PO line more open than before (the after-state rule)", () => {
   /** jejak without log_audit: the Koreksi's approval request is logged before the action's refusal */
   const tanpaAudit = async () => {
     const { log_audit: _l, ...r } = await jejak(k);
@@ -592,7 +593,8 @@ describe("[rev 3.50] (decision 370) a Koreksi never opens a PO again past what t
     expect(d.po.status).toBe("selesai");
     const a = await tanpaAudit();
     expect(await koreksi(d.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: pA!, qty: "20", harga: 100_000 }]))))
-      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.baris[1].po_baris_id", po_baris_id: pB } });
+      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.po_baris_id", po_baris_id: pB, sisa_sebelum: "0",
+        sisa_sesudah: "10" } });
     expect(await tanpaAudit()).toEqual(a);
     expect(await vBaris(po.id)).toEqual([[1, "10.000", "0.000"], [2, "10.000", "0.000"]]);
     // so the admin cannot receive 10 more on B without an approval
@@ -612,7 +614,8 @@ describe("[rev 3.50] (decision 370) a Koreksi never opens a PO again past what t
     expect(d.po.status).toBe("selesai");
     const a = await tanpaAudit();
     expect(await koreksi(d.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: pA!, qty: "2", harga: 1_000_000, sj: SJ.trip_ikat }]))))
-      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.baris[1].po_baris_id", po_baris_id: pB } });
+      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.po_baris_id", po_baris_id: pB, sisa_sebelum: "0",
+        sisa_sesudah: "10" } });
     expect(await tanpaAudit()).toEqual(a);
     expect(await vBaris(po.id)).toEqual([[1, "10.000", "0.000"], [2, "1.000", "0.000"]]);
     expect(await simpan(ADMIN, await denganTotal(muatanTerima(po, [{ pb: pB!, qty: "1", harga: 1_000_000 }]))))
@@ -620,17 +623,19 @@ describe("[rev 3.50] (decision 370) a Koreksi never opens a PO again past what t
   });
 
   it("(8) a PO also received by another purchase: the Koreksi is judged by its own effect only (before/after)", async () => {
-    // 6 + 4 of 10: unlinking the 6 would open 6 (refused); holding 3, linked, frees 3
+    // 6 + 4 of 10: unlinking the 6 would open 6 (refused); holding 3, linked, would open 3 (refused, decision 371)
     const po = await poDisetujui([TRIP("10", 100_000)]);
     const p = po.baris[0].id as string;
     const d1 = await simpanOk(ADMIN, await denganTotal(muatanTerima(po, [{ pb: p, qty: "6", harga: 100_000 }])));
     await simpanOk(ADMIN, await denganTotal(muatanTerima(po, [{ pb: p, qty: "4", harga: 100_000 }])));
     expect(await koreksi(d1.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: null, qty: "6", harga: 100_000, barang: BRG.trip,
-      sj: SJ.trip_lembar }])))).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.baris[1].po_baris_id", po_baris_id: p } });
+      sj: SJ.trip_lembar }])))).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.po_baris_id", po_baris_id: p,
+      sisa_sebelum: "0", sisa_sesudah: "6" } });
     expect(await vBaris(po.id)).toEqual([[1, "10.000", "0.000"]]);
-    const j = await koreksi(d1.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: p, qty: "3", harga: 100_000 }])));
-    expect(j.ok, JSON.stringify(j)).toBe(true);
-    expect(await vBaris(po.id)).toEqual([[1, "7.000", "3.000"]]);
+    expect(await koreksi(d1.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: p, qty: "3", harga: 100_000 }]))))
+      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.po_baris_id", po_baris_id: p,
+        sisa_sebelum: "0", sisa_sesudah: "3" } });
+    expect(await vBaris(po.id)).toEqual([[1, "10.000", "0.000"]]);
     // 2 + 10 of 10 (the owner over-received): unlinking the 2 opens nothing (the other purchase still fills the line): allowed
     const po2 = await poDisetujui([TRIP("10", 100_000)], {}, PEMILIK);
     const p2 = po2.baris[0].id as string;
@@ -641,6 +646,63 @@ describe("[rev 3.50] (decision 370) a Koreksi never opens a PO again past what t
     expect(j2.ok, JSON.stringify(j2)).toBe(true);
     expect(j2.data.pembelian_baru.po).toMatchObject({ status: "selesai", cocok: false });
     expect(await vBaris(po2.id)).toEqual([[1, "10.000", "0.000"]]);
+  });
+});
+
+describe("[rev 3.50] (decision 371) the strict rule: a Koreksi never makes any line of the PO more open than before", () => {
+  /** jejak without log_audit: the Koreksi's approval request is logged before the action's refusal */
+  const tanpaAudit = async () => {
+    const { log_audit: _l, ...r } = await jejak(k);
+    return r;
+  };
+  const lepas = (qty: string) => ({ pb: null, qty, harga: 100_000, barang: BRG.trip, sj: SJ.trip_lembar });
+
+  it("A: two Koreksis in a row (10 linked -> 10 linked + 9 unlinked -> 1 linked + 9 unlinked): the second is refused; the admin cannot receive 9 more", async () => {
+    const po = await poDisetujui([TRIP("10", 100_000)]);
+    const p = po.baris[0].id as string;
+    const d = await simpanOk(ADMIN, await denganTotal(muatanTerima(po, [{ pb: p, qty: "10", harga: 100_000 }])));
+    // the first keeps the 10 linked and adds 9 unlinked: nothing opens, allowed
+    const j1 = await koreksi(d.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: p, qty: "10", harga: 100_000 }, lepas("9")])));
+    expect(j1.ok, JSON.stringify(j1)).toBe(true);
+    expect(await vBaris(po.id)).toEqual([[1, "10.000", "0.000"]]);
+    const kedua = j1.data.pembelian_baru.pembelian.id as string;
+    const a = await tanpaAudit();
+    expect(await koreksi(kedua, await denganTotal(muatanTerima(po, [{ pb: p, qty: "1", harga: 100_000 }, lepas("9")]))))
+      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.po_baris_id", po_baris_id: p,
+        sisa_sebelum: "0", sisa_sesudah: "9" } });
+    expect(await tanpaAudit()).toEqual(a);
+    expect(await vBaris(po.id)).toEqual([[1, "10.000", "0.000"]]);
+    expect(await simpan(ADMIN, await denganTotal(muatanTerima(po, [{ pb: p, qty: "9", harga: 100_000 }]))))
+      .toMatchObject({ ok: false, kode: "PO_TIDAK_TERBUKA", rincian: { status: "selesai" } });
+  });
+
+  it("B: the owner's purchase of 10 linked + 9 unlinked -> 1 linked + 9 unlinked: refused; the admin cannot receive 9 more", async () => {
+    const po = await poDisetujui([TRIP("10", 100_000)], {}, PEMILIK);
+    const p = po.baris[0].id as string;
+    const d = await simpanOk(PEMILIK, await denganTotal(muatanTerima(po, [{ pb: p, qty: "10", harga: 100_000 }, lepas("9")])));
+    expect(d.po).toMatchObject({ status: "selesai", cocok: false });
+    const a = await tanpaAudit();
+    expect(await koreksi(d.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: p, qty: "1", harga: 100_000 }, lepas("9")]))))
+      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.po_baris_id", po_baris_id: p,
+        sisa_sebelum: "0", sisa_sesudah: "9" } });
+    expect(await tanpaAudit()).toEqual(a);
+    expect(await vBaris(po.id)).toEqual([[1, "10.000", "0.000"]]);
+    expect(await simpan(ADMIN, await denganTotal(muatanTerima(po, [{ pb: p, qty: "9", harga: 100_000 }]))))
+      .toMatchObject({ ok: false, kode: "PO_TIDAK_TERBUKA", rincian: { status: "selesai" } });
+  });
+
+  it("C: to lower 10 -> 7 the Koreksi is refused; batalkan_pembelian then the admin's new receipt of 7 matches (no approval)", async () => {
+    const po = await poDisetujui([TRIP("10", 100_000)]);
+    const p = po.baris[0].id as string;
+    const d = await simpanOk(ADMIN, await denganTotal(muatanTerima(po, [{ pb: p, qty: "10", harga: 100_000 }])));
+    expect(await koreksi(d.pembelian.id, await denganTotal(muatanTerima(po, [{ pb: p, qty: "7", harga: 100_000 }]))))
+      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "pengganti.po_baris_id", po_baris_id: p,
+        sisa_sebelum: "0", sisa_sesudah: "3" } });
+    await balik(d.pembelian.id);
+    expect(await vBaris(po.id)).toEqual([[1, "0.000", "10.000"]]);
+    const d2 = await simpanOk(ADMIN, await denganTotal(muatanTerima(po, [{ pb: p, qty: "7", harga: 100_000 }])));
+    expect(d2.po).toMatchObject({ id: po.id, status: "disetujui", cocok: true });
+    expect(await vBaris(po.id)).toEqual([[1, "7.000", "3.000"]]);
   });
 });
 
