@@ -192,6 +192,8 @@ describe("Catat biaya", () => {
     await isiBiaya(u, { jumlah: "200001", penerima: "SPBU Contoh" });
     expect(await screen.findByRole("dialog", { name: "Persetujuan" })).toBeTruthy();
     expect(screen.getByText("Perlu persetujuan: Biaya (oleh admin)")).toBeTruthy();
+    // the owner typing the PIN here sees every bound field the form filled, the payee included
+    expect(screen.getByRole("dialog", { name: "Persetujuan" }).textContent).toContain("Penerima SPBU Contoh");
     expect(await biayaDb(a)).toHaveLength(0);
     expect(screen.queryByRole("alert")).toBeNull();
     await putuskanDiDialog(u, true);
@@ -373,6 +375,23 @@ describe("the owner's approval list shows an expense's rincian", () => {
     expect(li()).toContain("Penerima Contoh");
     expect(li()).toContain("Nomor bukti BK-1");
     expect(li()).toContain("Catatan Contoh");
+  });
+
+  it("a failed category read is asked again on Muat ulang", async () => {
+    const u = userEvent.setup();
+    let l = "";
+    const a = await siap("admin@contoh.test", (x) => { l = x.kantor.tambahKategori(CV, "Listrik Contoh"); penuh(x); });
+    await aksi(a, "minta_persetujuan", { versi: 1, jenis_aksi: "biaya", nota_id: null, alasan: "Biaya oleh admin", rincian: {
+      tempat: "kas", kategori_biaya_id: l, jumlah: 600_000, penerima: null, nomor_bukti: null, catatan: null } });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    const asli = a.kategoriBiayaToko.bind(a);
+    const baca = vi.spyOn(a, "kategoriBiayaToko").mockRejectedValueOnce(new Error("putus")).mockImplementation(asli);
+    pasang(a, "/persetujuan");
+    const li = () => within(screen.getByRole("list", { name: "Permintaan persetujuan" })).getAllByRole("listitem")[0]!.textContent;
+    await waitFor(() => expect(li()).toContain(`Kategori ${l}`));
+    await u.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(() => expect(li()).toContain("Kategori Listrik Contoh"));
+    expect(baca).toHaveBeenCalledTimes(2);
   });
 });
 

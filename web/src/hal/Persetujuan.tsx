@@ -96,8 +96,11 @@ export function HalPersetujuan() {
     if (!baru.length) return;
     for (const id of baru) kategoriDiminta.current.add(id);
     // a side read, never cancelled by the next refresh (ids are unique across stores, so names are only added); when it fails the id is
-    // shown in place of the name
-    adapter.kategoriBiayaToko(toko).then((k) => setKategori((x) => ({ ...x, ...Object.fromEntries(k.map((y) => [y.id, y.nama])) }))).catch(() => undefined);
+    // shown in place of the name until a later refresh reads it
+    adapter.kategoriBiayaToko(toko).then((k) => setKategori((x) => ({ ...x, ...Object.fromEntries(k.map((y) => [y.id, y.nama])) }))).catch(() => {
+      // asked again on the next refresh
+      for (const id of baru) kategoriDiminta.current.delete(id);
+    });
   }, [adapter, toko, pemilik, daftar]);
 
   const putuskan = async (p: P, keputusan: "disetujui" | "ditolak") => {

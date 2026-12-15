@@ -272,7 +272,7 @@ PPh 21 is a typed line, default 0.
 |---|---|---|---|
 | A1 | Role `admin`, `toko.admin_penuh`, action matrix and read classes, admin home and menu, no till; spec rev 3.47 | main session (permissions); tests by an Opus worker; Opus review | done (08fbda9..8940a67; all checks pass; final Opus re-checks: ship) |
 | A2 | Faktur check (table, action, view, screen) | Opus worker (DB), worker (screen); breaker | done (7b5a5a0, 20dd670; all checks pass; Opus re-checks: ship) |
-| A3 | Office cash `kas`, `pindah_uang`, `catat_biaya`, expense categories, reads, screens | Opus worker; breaker (money) | built (a415d4f + cashier transfer); in review |
+| A3 | Office cash `kas`, `pindah_uang`, `catat_biaya`, expense categories, reads, screens | Opus worker; breaker (money) | done (a415d4f, d660cfb, a8c6d04 + re-check fixes; all checks pass; Opus re-checks: ship) |
 | A4 | Purchase order and its realisation | Opus worker; breaker (money, stock) | to do |
 | A5 | Employees, payroll slips, payment, print | Opus worker; breaker (money) | to do |
 
@@ -299,6 +299,15 @@ a day from the drawer for the office cash, so kasir and kasir_senior may also do
 direction, own open session); above `batas_kas_keluar_bebas` it needs a new owner-only approval kind `pindah_uang`, bound
 to the payload (decision 348). The PWA's single bundle passed workbox's 2 MiB precache limit with A3; the limit is raised to
 4 MiB (web/vite.config.ts). To do later: split the back-office routes into their own chunks.
+
+A3 review notes (15 Dec): fixed with tests that failed first: a transfer header with one row only (deferred pair check,
+decision 349); a cashier moving more than the drawer holds into kas (SALDO_LACI_KURANG, decision 350); splitting a cashier
+transfer round the free limit (a per-store daily free total, decision 351); the owner approving an expense without seeing
+its place, category, payee, receipt or note (list and PIN dialog); Ubah kategori on a switched-off category; a failed
+category-name read never retried. Accepted: an admin's expenses stay limited per expense, not per day (several small
+expenses a day are normal; every row is in Biaya); catat_kas_keluar may still take the drawer below 0 (older rule; the count
+at closing shows it); an approval decided by someone made pemilik and later demoted still works (as the purchase kinds); a
+commit-time pair error has no daftar_galat row (a backstop that only fires on a bug).
 
 Order: A1, A2, A3, A4, A5; all on branch `claude/exciting-curie-z4kqtw`, merged after the first selling day on the owner's
 word, then practice release for the admin's trial, production before mid-January. Owner steps later: create the admin

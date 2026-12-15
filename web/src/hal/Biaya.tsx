@@ -145,7 +145,7 @@ function BiayaToko() {
       if (nama === "catat" && admin && dikirim && dikirim.persetujuan_id == null && perluPersetujuanBiaya(h.jawaban)) {
         const { versi: _v, persetujuan_id: _p, ...rincian } = dikirim;
         const fb = f ?? form;
-        setMinta({ rincian, form: fb ?? formBiayaKosong(aktif), keterangan: `${LABEL_TEMPAT[(rincian.tempat as TempatBiaya) ?? "kas"]} · ${namaKategori(String(rincian.kategori_biaya_id ?? ""))} · ${rupiah(Number(rincian.jumlah ?? 0))}` });
+        setMinta({ rincian, form: fb ?? formBiayaKosong(aktif), keterangan: `${LABEL_TEMPAT[(rincian.tempat as TempatBiaya) ?? "kas"]} · ${namaKategori(String(rincian.kategori_biaya_id ?? ""))} · ${rupiah(Number(rincian.jumlah ?? 0))}${[["Penerima", rincian.penerima], ["Nomor bukti", rincian.nomor_bukti], ["Catatan", rincian.catatan]].filter(([, v]) => typeof v === "string" && v).map(([l, v]) => ` · ${l} ${v}`).join("")}` });
         return;
       }
       setTolak(h.jawaban);
