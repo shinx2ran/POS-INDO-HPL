@@ -306,6 +306,50 @@ approval kind `gaji`. An employee belongs to one store and is paid from that sto
 Print the slip on A4 with the amount in words. PPh 21 and BPJS go to the tax consultant (new questions); until answered
 PPh 21 is a typed line, default 0.
 
+A5 detail (orchestrator, 15 Dec; spec rev 3.51, decisions from 372; facts from the A5 map: money kinds live in one list
+in `_cek_mutasi_uang` (0040) with a second list for kas; rekening has no balance; an approval belongs to one store and
+`muatan` binds the whole payload; `_cek_senior_pembelian` already says an admin without `admin_penuh` "does payroll
+only"; no employee table exists; `pengguna` is logins only and is not reused):
+- **Who.** Payroll is the one admin job that does NOT need `admin_penuh`: any `admin` member of a store (and the pemilik)
+  may keep that store's employees and make, cancel (unpaid) and pay (with approval) its slips. kasir, kasir_senior and
+  konsultan neither write nor read anything of payroll. A person in both stores acts per store (ctx `toko_id`); nothing
+  of one store names the other's employee, slip or money (row rules).
+- **`karyawan`** (editable, audited): store, `nama` (1-100), `jabatan` (optional), `tanggal_masuk`, `gaji_pokok` and
+  `uang_hadir_per_hari` (whole rupiah >= 0), `aktif`, `catatan`. The store never changes. `simpan_karyawan {versi,
+  karyawan: {id|null, ...}}` (pemilik, admin). A slip copies the amounts it used, so an edit never changes a past slip.
+- **`slip_gaji`** (insert-only): store, employee, `nomor` unique per store `<awalan_nota>-GJ-<YYMM of periode>-<nnn>`
+  (count of the store's slips of that period + 1 under the lock), `periode` 'YYYY-MM' (not before 2026-12, not after next
+  month WIB), `hari_kerja` 0-31, `hari_hadir` 0..hari_kerja, `gaji_pokok`, `uang_hadir_per_hari`, `uang_kehadiran` =
+  hari_hadir x rate (row rule), `insentif`, `tambahan` + `tambahan_catatan`, `potongan` (e.g. kasbon) + `potongan_catatan`
+  (a note is required when the amount is above 0), `pph21` (typed, default 0), `total` = gaji_pokok + uang_kehadiran +
+  insentif + tambahan - potongan - pph21 (row rule; below 0 refused), `catatan`, who, when. `simpan_slip_gaji` (pemilik,
+  admin) takes the amounts (pre-filled on screen from the employee; may be typed, e.g. a part month) and `total_tampil`
+  (must equal the computed total, as purchases). The employee must be of this store and active. One active slip per
+  employee and period: refused `SLIP_GAJI_SUDAH_ADA {slip_id, nomor}` under the lock, with a row rule as backstop.
+- **`slip_gaji_batal`** (insert-only, one per slip): `batalkan_slip_gaji {slip_id, alasan}`. Unpaid: pemilik or admin.
+  Paid: pemilik only, and the same action writes the payment's mirror row (kind `gaji`, plus, `membalik_mutasi_id`,
+  same place, dated today). Then a new slip for that period may be made.
+- **Payment.** New money kind `gaji` (minus; kas or rekening, never laci; mirror plus as `biaya`'s), new column
+  `mutasi_uang.slip_gaji_id` (required for `gaji`, same store; at most one non-reversal row per slip).
+  `bayar_gaji {versi, slip_ids [1..200], tempat 'kas'|'rekening', persetujuan_id?}`: all slips of this store, active,
+  unpaid, total > 0; one row per slip (penerima = employee name, nomor_bukti = slip nomor), dated today; kas checked for
+  the sum (`SALDO_KAS_KURANG`). pemilik pays directly; an admin always needs the owner's approval of new kind `gaji`
+  (owner-only decide, bound to the exact payload with `muatan`, `nilai_banding` = the sum, 30 minutes): one approval per
+  store per batch, so a month's pay is one PIN per store. Codes: `KARYAWAN_TIDAK_DITEMUKAN`, `KARYAWAN_TIDAK_AKTIF`,
+  `SLIP_GAJI_TIDAK_DITEMUKAN`, `SLIP_GAJI_SUDAH_ADA`, `SLIP_GAJI_SUDAH_DIBATALKAN`, `SLIP_GAJI_SUDAH_DIBAYAR`.
+- **Reports.** `VLaporanPengeluaranNilai` shows `gaji` as category "Gaji" (cancel as a minus in its own period); spec
+  8.6 laba rugi: Beban gaji. Paying the withheld PPh 21 stays the existing `setor_pajak` 'pph21'.
+- **Reads (new class `penggajian`: pemilik, or admin; check field and @redact as class admin).** `DaftarKaryawan`,
+  `SlipGajiPeriode` (view `VSlipGaji`: status `belum_dibayar` / `dibayar` / `dibatalkan`, payment place and date),
+  `DetailSlipGaji` (with the store letterhead; NPWP only while PKP, as VPo). `PersetujuanMenungguPemilik` adds `gaji`.
+- **Screens.** `/karyawan` (list, add, edit, active switch). `/gaji` (pick period; each active employee with slip status;
+  "Buat slip" form pre-filled, live total; slip detail; "Batalkan slip"; "Cetak slip" A4 with letterhead, lines, total,
+  Terbilang, "Diterima oleh" / "Disetujui oleh"; "Cetak semua" one slip per page; "Bayar gaji": tick unpaid slips, kas or
+  rekening, total; the admin's approval dialog keterangan "Gaji <periode> · N slip · Rp <total> · <tempat>"). Owner's
+  `/persetujuan` shows a `gaji` request with each slip's number, name and amount. Admin tiles "Slip gaji bulan ini" (made
+  / unpaid). Menu "Karyawan" and "Gaji karyawan" for pemilik and every admin, also where `admin_penuh` is off (there the
+  admin sees only these). Tests use invented names and amounts only.
+
 ### Phases
 
 | Phase | What | Who | State |
