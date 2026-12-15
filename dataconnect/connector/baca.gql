@@ -655,6 +655,63 @@ query DaftarPembelian($toko: UUID!, $dari: Date!, $sampai: Date!, $batas: Int!, 
   }
 }
 
+# pembelian. [rev 3.50] (decision 356) "Pesanan pembelian (PO)": the store's purchase orders dated $dari..$sampai, newest
+# first, optionally one $status ('menunggu' | 'ditolak' | 'dibatalkan' | 'disetujui' | 'selesai' | 'ditutup'), from VPo.
+query DaftarPo($toko: UUID!, $status: String, $dari: Date!, $sampai: Date!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
+  vPos(where: { tokoId: { eq: $toko }, status: { eq: $status }, tanggal: { ge: $dari, le: $sampai } },
+    orderBy: [{ tanggal: DESC }, { nomor: DESC }, { id: ASC }], limit: $batas, offset: $lewati) {
+    id tokoId nomor tanggal supplierId supplierNama supplierAlamat supplierTelepon supplierNpwp hargaTermasukPpn catatan total
+    dibuatOleh dibuatOlehNama dibuatPada status keputusan keputusanCatatan keputusanOleh keputusanOlehNama keputusanPada akhir
+    akhirCatatan akhirOleh akhirOlehNama akhirPada jumlahBaris barisSelesai totalDiterima
+  }
+}
+
+# pembelian. [rev 3.50] (decision 356) One purchase order of the store with its lines (ordered, received, open) and the
+# store's letterhead for the A4 print ("PESANAN PEMBELIAN").
+query DetailPo($toko: UUID!, $id: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
+  vPos(where: { tokoId: { eq: $toko }, id: { eq: $id } }, limit: 1) {
+    id tokoId nomor tanggal supplierId supplierNama supplierAlamat supplierTelepon supplierNpwp hargaTermasukPpn catatan total
+    dibuatOleh dibuatOlehNama dibuatPada status keputusan keputusanCatatan keputusanOleh keputusanOlehNama keputusanPada akhir
+    akhirCatatan akhirOleh akhirOlehNama akhirPada jumlahBaris barisSelesai totalDiterima
+    tokoNamaNota tokoAlamat tokoTelepon tokoNpwp
+  }
+  vPoBarises(where: { tokoId: { eq: $toko }, poId: { eq: $id } }, orderBy: [{ urutan: ASC }], limit: 150) {
+    id poId urutan barangId kode nama satuanDasar satuanJualId satuan isi qty qtyDasar hargaSatuan jumlah qtyDiterima
+    qtyDasarDiterima qtySisa qtyDasarSisa
+  }
+}
+
+# pembelian. [rev 3.50] (decision 356) "PO menunggu": the store's purchase orders waiting for the owner's decision, oldest
+# first (the owner's /persetujuan section and the admin's home tile).
+query PoMenunggu($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
+  vPos(where: { tokoId: { eq: $toko }, status: { eq: "menunggu" } }, orderBy: [{ dibuatPada: ASC }, { id: ASC }], limit: 100) {
+    id tokoId nomor tanggal supplierId supplierNama supplierAlamat supplierTelepon supplierNpwp hargaTermasukPpn catatan total
+    dibuatOleh dibuatOlehNama dibuatPada status keputusan keputusanCatatan keputusanOleh keputusanOlehNama keputusanPada akhir
+    akhirCatatan akhirOleh akhirOlehNama akhirPada jumlahBaris barisSelesai totalDiterima
+  }
+}
+
 # pembelian. [rev 3.8] (decision 209) The store's supplier payments (and their reversals) from $dari, with the
 # bills each was allocated to: the payment list where a wrong payment is cancelled (4.8).
 query DaftarPembayaranSupplier($toko: UUID!, $dari: Date!)

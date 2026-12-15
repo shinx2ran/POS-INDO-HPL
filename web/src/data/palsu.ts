@@ -46,6 +46,8 @@ import type { AsetTetap, Pinjaman, SaldoAwal } from "./keuangan.ts";
 import { jalankanPelanggan, type PelangganPalsu } from "./palsu-pelanggan.ts";
 import { PembelianPalsu } from "./palsu-beli.ts";
 import { KantorPalsu } from "./palsu-kantor.ts";
+import { PoFake } from "./palsu-po.ts";
+import type { FilterPo } from "./po.ts";
 import type { MutasiKasKantorBaris, SaldoKasKantor } from "./kas-kantor.ts";
 import type { BiayaKantorBaris, KategoriBiaya } from "./biaya.ts";
 import { bacaBagianToko, bacaTokoLain, tambahPengaturanPajak, type TokoLain } from "./palsu-pengaturan.ts";
@@ -307,6 +309,8 @@ export class AdapterPalsu implements Adapter {
   readonly keuangan: KeuanganPalsu;
   /** [rev 3.49] The office cash, its transfers, the office expenses and their categories (palsu-kantor.ts) */
   readonly kantor: KantorPalsu;
+  /** [rev 3.50] The purchase orders (palsu-po.ts) */
+  readonly po: PoFake;
 
   constructor(opsi: OpsiPalsu = {}) {
     this.sekarang = opsi.sekarang ?? (() => new Date());
@@ -347,6 +351,12 @@ export class AdapterPalsu implements Adapter {
       pakai: (c, idP, jenis, nilai, cocok) => induk.pakai(c, idP, jenis, nilai, cocok),
       infoBayar: (toko, idB) => induk.beli.infoBayar(toko, idB),
     });
+    this.po = new PoFake({
+      toko: this.toko, barang: this.barang, beli: this.beli, idBaru: (awal) => induk.idBaru(awal),
+      tokoLain: (toko) => induk.tokoLain[toko]!,
+      nama: (uid) => induk.pengguna.find((x) => x.uid === uid)?.nama ?? null,
+    });
+    this.beli.po = this.po;
     this.stok = new StokPalsu({
       barang: this.barang, idBaru: (awal) => induk.idBaru(awal), stokAwal: (toko) => induk.beli.stokAwal.includes(toko),
       pakai: (c, idP, jenis, nilai, cocok) => induk.pakai(c, idP, jenis, nilai, cocok),
@@ -1134,6 +1144,22 @@ export class AdapterPalsu implements Adapter {
     this.pembeli(toko);
     return this.beli.daftarPembayaranSupplier(toko, dari);
   }
+  // [rev 3.50] (decision 356) the purchase orders (class pembelian, the `pembeli` check word for word)
+  async daftarPo(toko: string, f: FilterPo, batas: number, lewati: number) {
+    this.jaringan();
+    this.pembeli(toko);
+    return this.po.daftarPo(toko, f).slice(lewati, lewati + batas);
+  }
+  async detailPo(toko: string, idPo: string) {
+    this.jaringan();
+    this.pembeli(toko);
+    return this.po.detailPo(toko, idPo);
+  }
+  async poMenunggu(toko: string) {
+    this.jaringan();
+    this.pembeli(toko);
+    return this.po.poMenunggu(toko);
+  }
   /**
    * simpan_toko: pemilik only; a key present is read and checked as the database does (0420 _aksi_simpan_toko with the readers of 0010_dasar.sql:
    * the texts, the money, the percentage, the minutes, stok_minus, the five switches, and the printed texts and salinan_cetak [rev 3.13, 3.18]),
@@ -1291,7 +1317,7 @@ export class AdapterPalsu implements Adapter {
 
   /** A copy of the mutable state; the function puts it back (a refused action leaves no trace). */
   private cadangkan(): () => void {
-    const daftar = [this.barang, this.pelanggan, this.nota, this.sesi, this.mutasi, this.mutasiStok, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar(), ...this.master.daftar(), ...this.keuangan.daftar(), ...this.kantor.daftar()] as unknown[][];
+    const daftar = [this.barang, this.pelanggan, this.nota, this.sesi, this.mutasi, this.mutasiStok, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar(), ...this.master.daftar(), ...this.keuangan.daftar(), ...this.kantor.daftar(), ...this.po.daftar()] as unknown[][];
     const salinan = daftar.map((d) => structuredClone(d));
     const hitung = new Map(this.penghitung);
     return () => {
@@ -1316,6 +1342,8 @@ export class AdapterPalsu implements Adapter {
     if (keu !== null) return { data: keu, peringatan };
     const ktr = this.kantor.jalankan(aksi, c, m);
     if (ktr !== null) return { data: ktr, peringatan };
+    const po = this.po.jalankan(aksi, c, m, per);
+    if (po !== null) return { data: po, peringatan };
     const plg = jalankanPelanggan({ pelanggan: this.pelanggan, idBaru: (awal) => this.idBaru(awal), toko: this.toko, peranDi: (t) => this.saya().peran[t] }, aksi, c, m);
     if (plg !== null) return { data: plg, peringatan };
     switch (aksi) {

@@ -23,6 +23,7 @@ const SENIOR_TOKO: readonly string[] = ["simpan_pembelian", "catat_faktur_masuka
 const ADMIN_TOKO: readonly string[] = [
   "simpan_supplier", "simpan_syarat_supplier", ...SENIOR_TOKO, "cek_faktur_masukan", // [rev 3.48] (decision 335)
   "catat_biaya", "simpan_kategori_biaya", "tandai_kategori_biaya", // [rev 3.49] (decisions 343, 346)
+  "simpan_po", "batalkan_po", "tutup_po", // [rev 3.50] (decision 354)
 ];
 const UID_PERAN: Record<(typeof PERAN)[number], string> = { pemilik: PEMILIK, kasir_senior: SENIOR, kasir: KASIR, konsultan: KONSULTAN, admin: ADMIN };
 /** jalur T reaches every non-H action, so the caller check is what answers */

@@ -1,6 +1,6 @@
 -- 0040_cek.sql: the row rules (spec 2.1 rules 2 and 8, the field comments and _cek_ notes of 2.3).
 -- One function _cek_<tabel>() and one trigger <tabel>_cek (BEFORE INSERT OR UPDATE, FOR EACH ROW) per
--- managed table: 51 of the 52 tables (rahasia_pengguna has its own CHECK, 2.3.5; [rev 3.45] the four of 8.6 included; [rev 3.48] cek_faktur_masukan; [rev 3.49] pindah_uang). A failure raises
+-- managed table: 54 of the 55 tables (rahasia_pengguna has its own CHECK, 2.3.5; [rev 3.45] the four of 8.6 included; [rev 3.48] cek_faktur_masukan; [rev 3.49] pindah_uang; [rev 3.50] the three PO tables). A failure raises
 -- SQLSTATE PT422 with the message ATURAN:<tabel>:<aturan>; inside a routine that is a bug signal,
 -- reported as ATURAN_DILANGGAR (_kode_dari_sqlstate). Routines validate first and refuse with their
 -- own Appendix A codes; these triggers are the backstop.
@@ -999,6 +999,12 @@ BEGIN
     IF coalesce(btrim(NEW.alasan), '') = '' THEN RAISE EXCEPTION 'ATURAN:pembelian:alasan_wajib' USING ERRCODE = 'PT422'; END IF;
     IF NEW.mengganti_pembelian_id IS NOT NULL THEN RAISE EXCEPTION 'ATURAN:pembelian:mengganti' USING ERRCODE = 'PT422'; END IF;
   END IF;
+  -- [rev 3.50] (decision 352) po_id: a PO of the same store and supplier (the realisation's status and quantity checks
+  -- are the routine's, under the store lock)
+  IF NEW.po_id IS NOT NULL AND NOT EXISTS (
+       SELECT 1 FROM pesanan_pembelian o WHERE o.id = NEW.po_id AND o.toko_id = NEW.toko_id AND o.supplier_id = NEW.supplier_id) THEN
+    RAISE EXCEPTION 'ATURAN:pembelian:po' USING ERRCODE = 'PT422';
+  END IF;
   RETURN NEW;
 END $$;
 
@@ -1007,7 +1013,7 @@ CREATE OR REPLACE FUNCTION _cek_baris_pembelian() RETURNS trigger LANGUAGE plpgs
 DECLARE p record; v_bayar numeric;
 BEGIN
   IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
-  SELECT toko_id, jenis, supplier_pkp, harga_termasuk_ppn, ppn_dapat_dikreditkan INTO p FROM pembelian WHERE id = NEW.pembelian_id;
+  SELECT toko_id, jenis, supplier_pkp, harga_termasuk_ppn, ppn_dapat_dikreditkan, po_id INTO p FROM pembelian WHERE id = NEW.pembelian_id;
   IF NOT FOUND OR p.toko_id <> NEW.toko_id OR p.jenis <> 'pembelian' THEN RAISE EXCEPTION 'ATURAN:baris_pembelian:pembelian' USING ERRCODE = 'PT422'; END IF;
   IF NOT EXISTS (SELECT 1 FROM barang b WHERE b.id = NEW.barang_id AND b.toko_id = NEW.toko_id) THEN
     RAISE EXCEPTION 'ATURAN:baris_pembelian:barang_toko' USING ERRCODE = 'PT422';
@@ -1054,6 +1060,12 @@ BEGIN
                    AND l.toko_id = NEW.toko_id AND l.sumber = 'pembelian' AND l.qty_masuk = NEW.qty_dasar
                    AND l.biaya_satuan = NEW.biaya_satuan) THEN
     RAISE EXCEPTION 'ATURAN:baris_pembelian:lapisan' USING ERRCODE = 'PT422';
+  END IF;
+  -- [rev 3.50] (decision 352) po_baris_id: a line of the header's PO (so of the same store), same item and unit
+  IF NEW.po_baris_id IS NOT NULL AND (p.po_id IS NULL OR NOT EXISTS (
+       SELECT 1 FROM baris_pesanan_pembelian o WHERE o.id = NEW.po_baris_id AND o.po_id = p.po_id AND o.toko_id = NEW.toko_id
+          AND o.barang_id = NEW.barang_id AND o.satuan_jual_id = NEW.satuan_jual_id)) THEN
+    RAISE EXCEPTION 'ATURAN:baris_pembelian:po_baris' USING ERRCODE = 'PT422';
   END IF;
   RETURN NEW;
 END $$;
@@ -1649,6 +1661,81 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- [rev 3.50] 2.3.49 pesanan_pembelian (append-only, decision 352): the number '<awalan_nota>-PO-<YYMM>-<n>' of the
+-- store's prefix and the PO's month (n at least 3 digits, from 001); tanggal = tanggal_wib(dibuat_pada); catatan <= 200;
+-- total 0..9e12 (the estimate; the routine computes it). That n is the month's next is the routine's (_nomor_po_berikut,
+-- under the store lock; the unique index refuses a repeat).
+CREATE OR REPLACE FUNCTION _cek_pesanan_pembelian() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
+  -- (awalan_nota is ^[A-Z0-9]{2,5}$, so it is safe inside the pattern)
+  IF NEW.nomor !~ ('^' || (SELECT t.awalan_nota FROM toko t WHERE t.id = NEW.toko_id) || '-PO-' || to_char(NEW.tanggal, 'YYMM')
+                   || '-([0-9]{3}|[1-9][0-9]{3,})$') OR NEW.nomor ~ '-000$' THEN
+    RAISE EXCEPTION 'ATURAN:pesanan_pembelian:nomor' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.tanggal IS DISTINCT FROM tanggal_wib(NEW.dibuat_pada) THEN RAISE EXCEPTION 'ATURAN:pesanan_pembelian:tanggal' USING ERRCODE = 'PT422'; END IF;
+  IF char_length(NEW.catatan) > 200 THEN RAISE EXCEPTION 'ATURAN:pesanan_pembelian:catatan' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.total NOT BETWEEN 0 AND 9000000000000 THEN RAISE EXCEPTION 'ATURAN:pesanan_pembelian:total' USING ERRCODE = 'PT422'; END IF;
+  RETURN NEW;
+END $$;
+
+-- [rev 3.50] 2.3.50 baris_pesanan_pembelian (append-only): the PO's store = the item's store; the unit is the item's;
+-- urutan >= 1; qty > 0 with at most 3 decimals and the item's quantity rule (as baris_pembelian: whole when the item
+-- takes no fractions, at most 1 decimal otherwise); qty_dasar = qty * the unit's isi; harga_satuan 0..9e12.
+CREATE OR REPLACE FUNCTION _cek_baris_pesanan_pembelian() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE v_isi numeric;
+BEGIN
+  IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pesanan_pembelian o WHERE o.id = NEW.po_id AND o.toko_id = NEW.toko_id) THEN
+    RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:po' USING ERRCODE = 'PT422';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM barang b WHERE b.id = NEW.barang_id AND b.toko_id = NEW.toko_id) THEN
+    RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:barang_toko' USING ERRCODE = 'PT422';
+  END IF;
+  SELECT s.isi INTO v_isi FROM satuan_jual s WHERE s.id = NEW.satuan_jual_id AND s.barang_id = NEW.barang_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:satuan_barang' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.urutan < 1 THEN RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:urutan' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.qty <= 0 THEN RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:qty' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.qty_dasar <> NEW.qty * v_isi THEN RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:qty_dasar' USING ERRCODE = 'PT422'; END IF;
+  IF NOT (SELECT b.qty_pecahan_boleh FROM barang b WHERE b.id = NEW.barang_id)
+     AND (NEW.qty <> trunc(NEW.qty) OR NEW.qty_dasar <> trunc(NEW.qty_dasar)) THEN
+    RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:qty_bulat' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.qty * 10 <> trunc(NEW.qty * 10) THEN RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:qty_pecahan' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.harga_satuan NOT BETWEEN 0 AND 9000000000000 THEN RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:harga_satuan' USING ERRCODE = 'PT422'; END IF;
+  RETURN NEW;
+END $$;
+
+-- [rev 3.50] 2.3.51 kejadian_po (append-only): the PO's store; jenis in ('disetujui', 'ditolak', 'dibatalkan', 'ditutup');
+-- po_akhir = po_id exactly on the three ending kinds (a PO ends once: kejadian_po_akhir_uidx); one decision only (no
+-- 'ditolak' after 'disetujui'; a second 'disetujui' is refused by kejadian_po_po_jenis_uidx); no 'disetujui' after an
+-- ending row; 'ditutup' only of an approved PO; catatan <= 200, required
+-- on 'dibatalkan' and 'ditutup'. That a cancel comes before any receipt, and a close while open, are the routine's.
+CREATE OR REPLACE FUNCTION _cek_kejadian_po() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
+  IF NEW.jenis NOT IN ('disetujui', 'ditolak', 'dibatalkan', 'ditutup') THEN RAISE EXCEPTION 'ATURAN:kejadian_po:jenis' USING ERRCODE = 'PT422'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pesanan_pembelian o WHERE o.id = NEW.po_id AND o.toko_id = NEW.toko_id) THEN
+    RAISE EXCEPTION 'ATURAN:kejadian_po:po' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.po_akhir IS DISTINCT FROM (CASE WHEN NEW.jenis IN ('ditolak', 'dibatalkan', 'ditutup') THEN NEW.po_id END) THEN
+    RAISE EXCEPTION 'ATURAN:kejadian_po:po_akhir' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.jenis = 'ditolak' AND EXISTS (SELECT 1 FROM kejadian_po k WHERE k.po_id = NEW.po_id AND k.jenis = 'disetujui') THEN
+    RAISE EXCEPTION 'ATURAN:kejadian_po:keputusan' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.jenis = 'disetujui' AND EXISTS (SELECT 1 FROM kejadian_po k WHERE k.po_akhir = NEW.po_id) THEN
+    RAISE EXCEPTION 'ATURAN:kejadian_po:sudah_berakhir' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.jenis = 'ditutup' AND NOT EXISTS (SELECT 1 FROM kejadian_po k WHERE k.po_id = NEW.po_id AND k.jenis = 'disetujui') THEN
+    RAISE EXCEPTION 'ATURAN:kejadian_po:ditutup' USING ERRCODE = 'PT422';
+  END IF;
+  IF (NEW.jenis IN ('dibatalkan', 'ditutup') AND coalesce(btrim(NEW.catatan), '') = '') OR char_length(NEW.catatan) > 200 THEN
+    RAISE EXCEPTION 'ATURAN:kejadian_po:catatan' USING ERRCODE = 'PT422';
+  END IF;
+  RETURN NEW;
+END $$;
+
 -- [rev 3.49] (decision 349) The pair rule of a transfer: at COMMIT every pindah_uang header has exactly its two
 -- mutasi_uang rows, kind 'pindah', same store: one on dari with -jumlah and one on ke with +jumlah; else
 -- ATURAN:pindah_uang:pasangan. A row rule cannot see this (the action writes the header first and its rows after), so
@@ -1699,7 +1786,8 @@ BEGIN
     'kejadian_opname', 'tautan_hitung', 'baris_hitung', 'hasil_opname', 'kategori_biaya', 'kategori_mutasi_uang',
     'keputusan_ppn_masukan', 'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain',
     'cek_faktur_masukan',   -- [rev 3.48]
-    'pindah_uang'] LOOP   -- [rev 3.49]
+    'pindah_uang',   -- [rev 3.49]
+    'pesanan_pembelian', 'baris_pesanan_pembelian', 'kejadian_po'] LOOP   -- [rev 3.50]
     EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', t || '_cek', t);
     EXECUTE format('CREATE TRIGGER %I BEFORE INSERT OR UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION %I()', t || '_cek', t, '_cek_' || t);
     EXECUTE format('ALTER FUNCTION %I() SET search_path = public, pg_temp', '_cek_' || t);

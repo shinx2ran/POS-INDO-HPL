@@ -6,6 +6,7 @@ import type { HasilBacaBaris, Jawaban } from "@pos/kontrak";
 import type { AsetTetap, Pinjaman, SaldoAwal } from "./keuangan.ts";
 import type { MutasiKasKantorBaris, SaldoKasKantor } from "./kas-kantor.ts";
 import type { BiayaKantorBaris, KategoriBiaya } from "./biaya.ts";
+import type { FilterPo, PoDetail, PoRingkas } from "./po.ts";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import type { BarisRiwayatStok, BarisTinjau, DataHitungPc, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
 import type {
@@ -208,6 +209,13 @@ export interface Adapter {
   saldoSupplier(toko: string): Promise<SaldoSupplier[]>;
   /** [rev 3.8] DaftarPembayaranSupplier: payments and reversals from `dari`, newest first. */
   daftarPembayaranSupplier(toko: string, dari: string): Promise<PembayaranSupplierBaris[]>;
+  // [rev 3.50] (decision 356) The purchase orders (class pembelian: VPo, VPoBaris)
+  /** DaftarPo: the store's POs dated f.dari..f.sampai (YYYY-MM-DD), optionally of one status, newest first (tanggal, nomor DESC). */
+  daftarPo(toko: string, f: FilterPo, batas: number, lewati: number): Promise<PoRingkas[]>;
+  /** DetailPo: one PO of the store with the letterhead of the print and its lines (ordered, received, open); null when the store has none. */
+  detailPo(toko: string, id: string): Promise<PoDetail | null>;
+  /** PoMenunggu: the store's POs waiting for the owner's decision, oldest first (at most 100). */
+  poMenunggu(toko: string): Promise<PoRingkas[]>;
   // Reports (8.4). Class laporan (pemilik, or any member while the store's laporanPemilikSaja is false); the
   // …Nilai and Margin reads are pemilik only. Paged by batas/lewati; the screen reads 1000 at a time.
   laporanStok(toko: string, f: FilterStok, batas: number, lewati: number): Promise<BarisStok[]>;

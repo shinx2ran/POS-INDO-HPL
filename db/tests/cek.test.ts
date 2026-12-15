@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AKAR } from "../../tools/lib/koneksi.mjs";
 import {
   AT1, AT2, B1, B2, B3, B5, BARIS, BN2, BP, BP2, BS, type Baris, C1, FM2, HEX, HO2, KB2, KP3, L1, L3, MS1, MS2, MS3, MU1, MU2, N1, N3, P2, PA1, PJ1,
-  PANJANG, PBL1, PBL2, PBL4, PBL5, PBLR, PO2, POR, PPM, PPM2, PSU1, PU1, MU17, MU18, S1, S2, SJ3, SJ4, SJ5, SJ6, SK1, SK3, SO2, T2, TGL, U1, UMUM, W, W2,
+  PANJANG, PBL1, PBL2, PBL4, PBL5, PBLR, PO2, POR, PPM, PPM2, PSN1, PSU1, BPS2, PU1, MU17, MU18, S1, S2, SJ3, SJ4, SJ5, SJ6, SK1, SK3, SO2, T2, TGL, U1, UMUM, W, W2,
   bangunDunia, dalamCoba, galat, id, perbarui, sisip,
 } from "./dunia.ts";
 import { type DbUji, PERAN_PENULIS_UJI, siapkanDbUji } from "./hitung-bantu.ts";
@@ -652,6 +652,39 @@ export const KASUS: Kasus[] = [
   k("MU18", "membalik", { toko_id: T2 }),
   k("MU2", "membalik", { membalik_mutasi_id: MU17, jumlah: -2000 }), // a minus row is no cancellation
   k("KM1", "mutasi_uang", { mutasi_uang_id: MU18 }), // a cancellation is never tagged
+  // [rev 3.50] the purchase order (2.3.49-2.3.51) and the links of a purchase to it (decision 352)
+  k("PSN1", "nomor", { nomor: "CV-PO-2702-001" }), // not the PO's month
+  k("PSN1", "nomor", { nomor: "TK-PO-2701-001" }), // not the store's prefix
+  k("PSN1", "nomor", { nomor: "CV-PO-2701-000" }),
+  k("PSN1", "nomor", { nomor: "CV-PO-2701-01" }),
+  k("PSN1", "nomor", { nomor: "CV-PO-2701-0001" }),
+  k("PSN1", "tanggal", { tanggal: "2027-01-04" }),
+  k("PSN1", "catatan", { catatan: PANJANG(201) }),
+  k("PSN1", "total", { total: -1 }),
+  k("BPS1", "po", { po_id: ACAK }),
+  k("BPS1", "po", { toko_id: T2 }),
+  k("BPS1", "barang_toko", { barang_id: B2 }),
+  k("BPS1", "satuan_barang", { satuan_jual_id: SJ4 }),
+  k("BPS1", "urutan", { urutan: 0 }),
+  k("BPS1", "qty", { qty: 0, qty_dasar: 0 }),
+  k("BPS1", "qty_dasar", { qty_dasar: 11 }),
+  k("BPS1", "qty_bulat", { qty: 0.5, qty_dasar: 0.5 }),
+  k("BPS1", "qty_pecahan", { barang_id: B3, satuan_jual_id: SJ4, qty: 2.25, qty_dasar: 2.25 }),
+  k("BPS1", "harga_satuan", { harga_satuan: -1 }),
+  k("KPS1", "jenis", { jenis: "diubah" }),
+  k("KPS1", "po", { po_id: ACAK }),
+  k("KPS1", "po", { toko_id: T2 }),
+  k("KPS1", "po_akhir", { po_akhir: PSN1 }),
+  k("KPS2", "po_akhir", { po_akhir: null }),
+  k("KPS1", "keputusan", { jenis: "ditolak", po_akhir: PSN1 }), // no rejection after the approval
+  k("KPS2", "sudah_berakhir", { jenis: "disetujui", po_akhir: null, catatan: null }), // no approval after the end
+  k("KPS2", "ditutup", { jenis: "ditutup" }), // PSN2 was never approved
+  k("KPS1", "catatan", { jenis: "ditutup", po_akhir: PSN1, catatan: " " }),
+  k("KPS1", "catatan", { catatan: PANJANG(201) }),
+  k("PBL1", "po", { po_id: ACAK }),
+  k("PBL1", "po", { supplier_id: S2 }), // the PO is S1's
+  k("BP1", "po_baris", { po_baris_id: BPS2 }), // a line of another PO
+  k("BP1", "po_baris", { po_baris_id: ACAK }),
 ];
 
 let db: DbUji;
@@ -681,10 +714,10 @@ async function coba(c: Kasus): Promise<string> {
 }
 
 describe("the world (one valid row or more in every table) is accepted", () => {
-  it("every one of the 52 tables has a row, inserted inside a routine", async () => {
+  it("every one of the 55 tables has a row, inserted inside a routine", async () => {
     const r = await db.klien.query(`SELECT c.relname, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I', c.relname), false, true, '')))[1]::text::int AS n
       FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> '_migrasi_sql' ORDER BY 1`);
-    expect(r.rows).toHaveLength(52);
+    expect(r.rows).toHaveLength(55);
     expect(r.rows.filter((x) => x.n < 1).map((x) => x.relname)).toEqual([]);
   });
   it("fractional quantities round half up in the row rules (bruto 1.5 x 1001 = 1502, nilai 0.5 x 8001 = 4001)", async () => {
@@ -796,7 +829,7 @@ describe("the quantity rule (2.1 rule 7) in the line row rules", () => {
       qty: 2, qty_dasar: 1 })).toBe("OK");
     const hasil = await dalamCoba(db.klien, async () => {
       await sisip(db.klien, "lapisan_stok", { ...BARIS.L2.baris, id: baru(4), qty_masuk: 1, qty_sisa: 1, biaya_satuan: 100000 });
-      return galat(() => sisip(db.klien, "baris_pembelian", { ...BARIS.BP1.baris, id: baru(5), no_baris: 2, lapisan_stok_id: baru(4),
+      return galat(() => sisip(db.klien, "baris_pembelian", { ...BARIS.BP1.baris, po_baris_id: null, id: baru(5), no_baris: 2, lapisan_stok_id: baru(4),
         satuan_jual_id: SJ6, satuan: "setengah", isi: 0.5, qty: 2, qty_dasar: 1, harga_satuan: 55500, biaya_satuan: 100000 }));
     });
     expect(hasil).toBe("OK");
@@ -807,7 +840,7 @@ describe("the quantity rule (2.1 rule 7) in the line row rules", () => {
     const hasil = await dalamCoba(db.klien, async () => {
       await sisip(db.klien, "lapisan_stok", { ...BARIS.L2.baris, id: baru(6), barang_id: B3, qty_masuk: 0.5, qty_sisa: 0.5,
         biaya_satuan: 10000 });
-      return galat(() => sisip(db.klien, "baris_pembelian", { ...BARIS.BP1.baris, id: baru(7), no_baris: 3, lapisan_stok_id: baru(6),
+      return galat(() => sisip(db.klien, "baris_pembelian", { ...BARIS.BP1.baris, po_baris_id: null, id: baru(7), no_baris: 3, lapisan_stok_id: baru(6),
         barang_id: B3, satuan_jual_id: SJ4, satuan: "meter", kode_barang: "Brg-3", qty: 0.5, qty_dasar: 0.5, harga_satuan: 11100,
         jumlah: 5550, harga_jual: 5000, ppn: 550, pembulatan: 0, dpp_nilai_lain: 4583, dasar_biaya: 5000, biaya_satuan: 10000,
         pembulatan_nilai: 0 }));
@@ -992,6 +1025,6 @@ describe("search_path: a session's temporary table cannot stand in for one of ou
       AND p.proconfig IS DISTINCT FROM ARRAY['search_path=public, pg_temp']`);
     expect(r.rows).toEqual([]);
     const n = await db.klien.query("SELECT count(*)::int AS n FROM pg_proc WHERE proname LIKE '\\_cek\\_%' AND prorettype = 'trigger'::regtype");
-    expect(n.rows[0].n).toBe(51);
+    expect(n.rows[0].n).toBe(54);
   });
 });

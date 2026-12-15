@@ -1,0 +1,431 @@
+// [rev 3.50] (decisions 354-358) A4 web 2 on the fake adapter: "Terima barang" on an approved PO opens the purchase form pre-filled from the
+// open lines (supplier and price basis fixed, each line linked to its PO line, the open quantity, the PO price) and sends po_id and each
+// po_baris_id; a matching receipt of the admin or the senior saves without the owner's approval, a difference (more than open, a higher
+// price, a line not in the PO) asks it first, and a mismatch the database finds (the open quantity changed meanwhile) opens it; the owner
+// never asks; a partial receipt then the rest; an unknown outcome keeps the PO link through the frozen restore; the owner's decision on
+// /persetujuan ("PO menunggu") and on the detail; the admin's home tiles and the menu; the pure helpers formDariPo and bedaPo.
+// Every name and number is invented.
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../src/App.tsx";
+import { GalatTransport } from "../src/data/adapter.ts";
+import { PenyimpanMemori } from "../src/data/katalog.ts";
+import { kunciBaru } from "../src/data/kirim.ts";
+import { AdapterPalsu } from "../src/data/palsu.ts";
+import { id } from "../src/data/palsu-dasar.ts";
+import { bedaPo, formDariPo, type PoDetail } from "../src/data/po.ts";
+import { pengaturanKirim } from "../src/komponen/kirim.ts";
+import { PenyediaApp } from "../src/konteks.tsx";
+import { CV, SEKARANG, satuanDari } from "./bantu.ts";
+
+type U = ReturnType<typeof userEvent.setup>;
+type M = Record<string, unknown>;
+const LAMINASI = id(1, "5e");      // PKP, prices excl. PPN
+
+beforeEach(() => {
+  localStorage.setItem("pos:perangkat", "PC kasir");
+  pengaturanKirim.opsi = { jeda: [1, 1, 1], acak: () => 0 };
+  vi.useFakeTimers({ toFake: ["Date"], now: SEKARANG, shouldAdvanceTime: true });
+});
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); pengaturanKirim.opsi = {}; sessionStorage.clear(); });
+
+const jam = { t: SEKARANG };
+async function siap(email: string, sebelum?: (a: AdapterPalsu) => void | Promise<void>): Promise<AdapterPalsu> {
+  jam.t = SEKARANG;
+  const a = new AdapterPalsu({ sekarang: () => jam.t });
+  await a.masuk("pemilik@contoh.test", "sandi123");
+  await sebelum?.(a);
+  if (email !== "pemilik@contoh.test") await a.masuk(email, "sandi123");
+  return a;
+}
+function pasang(a: AdapterPalsu, jalur: string) {
+  return render(
+    <MemoryRouter initialEntries={[jalur]}>
+      <PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><App /></PenyediaApp>
+    </MemoryRouter>,
+  );
+}
+const penuh = (a: AdapterPalsu) => a.aturAdminPenuh(CV, true);
+const log = (a: AdapterPalsu, aksi: string) => a.log.filter((l) => l.aksi === aksi);
+const tautanMenu = () => within(document.querySelector(".app-sisi-menu") as HTMLElement).getAllByRole("link").map((l) => l.textContent);
+const MENU = "Pesanan pembelian (PO)";
+
+async function aksiOk(a: AdapterPalsu, nama: string, muatan: M, toko = CV) {
+  const j = await a.aksiSekali(nama, toko, kunciBaru(), muatan);
+  expect(j.ok, JSON.stringify([nama, j.kode, j.rincian])).toBe(true);
+  return j.data as M;
+}
+type Po = { id: string; nomor: string; status: string; baris: { id: string; barang_id: string; satuan_jual_id: string }[] };
+/** A PO of `qty` of HPL-0001 at `harga` (excl. PPN), by whoever is signed in (the owner's is approved at once). */
+async function buatPo(a: AdapterPalsu, qty = "3", harga = 100_000): Promise<Po> {
+  const s = await satuanDari(a, CV, "HPL-0001");
+  const d = await aksiOk(a, "simpan_po", {
+    versi: 1, supplier_id: LAMINASI, harga_termasuk_ppn: false, catatan: null,
+    baris: [{ barang_id: s.barangId, satuan_jual_id: s.satuanJualId, qty, harga_satuan: harga }],
+  });
+  return d.pesanan_pembelian as Po;
+}
+/** simpan_pembelian receiving `qty` of the PO's first line at its price, straight on the fake. */
+function muatanTerima(po: Po, nomor: string, qty: string, total: number): M {
+  const b = po.baris[0]!;
+  return {
+    versi: 1, supplier_id: LAMINASI, supplier_pkp: null, nomor_nota: nomor, tanggal_nota: "2026-12-07", tanggal_terima: "2026-12-07", cara_bayar: "tempo",
+    jatuh_tempo: null, harga_termasuk_ppn: false, total_tampil: total, catatan: null, faktur: null, kas_tunai: [], bayar: null, po_id: po.id,
+    baris: [{ barang_id: b.barang_id, satuan_jual_id: b.satuan_jual_id, qty, harga_satuan: 100_000, po_baris_id: b.id }],
+  };
+}
+
+/** From the PO's detail: "Terima barang", the form filled from the PO, then the supplier's nota number. */
+async function terimaDariDetail(u: U, po: Po, nomor: string) {
+  await u.click(await screen.findByRole("button", { name: "Terima barang" }));
+  expect(await screen.findByRole("heading", { name: "Pembelian baru" })).toBeTruthy();
+  await waitFor(() => expect(screen.getByTestId("supplier-po").textContent).toBe("PT Contoh Laminasi"));
+  await screen.findByText(`PO ${po.nomor}`);
+  await u.type(screen.getByLabelText("Nomor nota"), nomor);
+}
+const tombolSimpan = () => screen.getByRole("button", { name: /^(Simpan pembelian|Minta persetujuan & simpan)/ });
+const qtyBaris = (n: number) => screen.getByLabelText(`Qty baris ${n}`) as HTMLInputElement;
+async function gantiQty(u: U, n: number, qty: string) {
+  await u.clear(qtyBaris(n));
+  await u.type(qtyBaris(n), qty);
+}
+/** The owner's PIN at the till in the approval dialog. */
+async function setujuiDenganPin(u: U) {
+  const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+  await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+  const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
+  await waitFor(() => expect(within(pilih).getAllByRole("option").length).toBeGreaterThan(1));
+  await u.selectOptions(pilih, "uid-pemilik-1");
+  await u.type(within(d).getByLabelText("PIN penyetuju"), "222222");
+  await u.click(within(d).getByRole("button", { name: "Setujui" }));
+}
+
+describe("Terima barang: a receipt that matches its PO", () => {
+  it("the admin receives the whole PO without the owner's approval; the payload names po_id and po_baris_id; the PO is Selesai", async () => {
+    const u = userEvent.setup();
+    let po: Po | null = null;
+    const a = await siap("admin@contoh.test", async (x) => { po = await buatPo(x); penuh(x); });
+    pasang(a, `/po/${po!.id}`);
+    await terimaDariDetail(u, po!, "NOTA-T-1");
+    // pre-filled from the open line: qty 3 at the PO price; the supplier and the price basis are the PO's and cannot change
+    expect(qtyBaris(1).value).toBe("3");
+    expect(screen.queryByRole("combobox", { name: "Supplier" })).toBeNull();
+    expect(screen.getByLabelText("Harga termasuk PPN").matches(":disabled")).toBe(true);
+    expect(screen.getByTestId("po-baris-1").textContent).toBe("Sisa 3 · Rp 100.000");
+    expect(screen.getByTestId("cocok-po").textContent).toBe("Sesuai PO. Tidak perlu persetujuan pemilik.");
+    expect(screen.queryByText("Admin: pembelian disimpan setelah pemilik menyetujui.")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("total-pembelian").textContent).toBe("Rp 333.000"));
+    await u.click(tombolSimpan());
+    expect(await screen.findByText(/Pembelian NOTA-T-1 disimpan\. Total Rp 333\.000.*PO INV-PO-2612-001: Selesai\./)).toBeTruthy();
+    expect(log(a, "minta_persetujuan")).toHaveLength(0);
+    const m = log(a, "simpan_pembelian")[0]!.muatan;
+    expect(m.po_id).toBe(po!.id);
+    expect(m.persetujuan_id).toBeUndefined();
+    expect((m.baris as M[]).map((b) => [b.qty, b.harga_satuan, b.po_baris_id])).toEqual([["3", 100_000, po!.baris[0]!.id]]);
+    await u.click(screen.getByRole("button", { name: "Buka PO" }));
+    await waitFor(() => expect(screen.getByTestId("status-po").textContent).toBe("Selesai"));
+    expect(screen.queryByRole("button", { name: "Terima barang" })).toBeNull();
+  });
+
+  it("a partial receipt, then the rest: the second form is filled with what is still open", async () => {
+    const u = userEvent.setup();
+    let po: Po | null = null;
+    const a = await siap("admin@contoh.test", async (x) => { po = await buatPo(x); penuh(x); });
+    pasang(a, `/po/${po!.id}`);
+    await terimaDariDetail(u, po!, "NOTA-T-2");
+    await gantiQty(u, 1, "2");
+    expect(screen.getByTestId("cocok-po").textContent).toBe("Sesuai PO. Tidak perlu persetujuan pemilik.");
+    await waitFor(() => expect(tombolSimpan().textContent).toBe("Simpan pembelian (Rp 222.000)"));
+    await u.click(tombolSimpan());
+    expect(await screen.findByText(/PO INV-PO-2612-001: Disetujui\./)).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: "Buka PO" }));
+    const tabel = await screen.findByRole("table", { name: "Barang PO" });
+    await waitFor(() => expect(within(tabel).getAllByRole("cell").slice(3, 6).map((c) => c.textContent)).toEqual(["3", "2", "1"]));
+    await terimaDariDetail(u, po!, "NOTA-T-3");
+    expect(qtyBaris(1).value).toBe("1");
+    expect(screen.getByTestId("po-baris-1").textContent).toBe("Sisa 1 · Rp 100.000");
+    await u.click(tombolSimpan());
+    expect(await screen.findByText(/PO INV-PO-2612-001: Selesai\./)).toBeTruthy();
+    expect(log(a, "simpan_pembelian").map((l) => (l.muatan.baris as M[])[0]!.qty)).toEqual(["2", "1"]);
+    expect(log(a, "minta_persetujuan")).toHaveLength(0);
+  });
+
+  it("the senior with pembelian_oleh_senior receives a matching PO without an approval", async () => {
+    const u = userEvent.setup();
+    let po: Po | null = null;
+    const a = await siap("senior@contoh.test", async (x) => { x.aturPembelianOlehSenior(CV, true); po = await buatPo(x, "2"); });
+    pasang(a, `/po/${po!.id}`);
+    await terimaDariDetail(u, po!, "NOTA-T-4");
+    expect(screen.getByTestId("cocok-po").textContent).toBe("Sesuai PO. Tidak perlu persetujuan pemilik.");
+    await u.click(tombolSimpan());
+    expect(await screen.findByText(/PO INV-PO-2612-001: Selesai\./)).toBeTruthy();
+    expect(log(a, "minta_persetujuan")).toHaveLength(0);
+  });
+});
+
+describe("Terima barang: a difference", () => {
+  it("more than open asks the owner first; the approved payload is the one sent, with the PO link", async () => {
+    const u = userEvent.setup();
+    let po: Po | null = null;
+    const a = await siap("admin@contoh.test", async (x) => { po = await buatPo(x); penuh(x); });
+    pasang(a, `/po/${po!.id}`);
+    await terimaDariDetail(u, po!, "NOTA-B-1");
+    await gantiQty(u, 1, "4");
+    expect(screen.getByTestId("cocok-po").textContent).toBe("Berbeda dengan PO: Lebih dari sisa PO (baris 1). Perlu persetujuan pemilik.");
+    expect(within(screen.getByTestId("po-baris-1")).getByText("Lebih dari sisa PO")).toBeTruthy();
+    await waitFor(() => expect(tombolSimpan().textContent).toMatch(/^Minta persetujuan & simpan/));
+    await u.click(tombolSimpan());
+    expect(log(a, "simpan_pembelian")).toHaveLength(0);
+    await setujuiDenganPin(u);
+    expect(await screen.findByText(/Pembelian NOTA-B-1 disimpan/)).toBeTruthy();
+    const minta = log(a, "minta_persetujuan")[0]!.muatan;
+    expect(minta.jenis_aksi).toBe("pembelian");
+    const { versi: _v, persetujuan_id: pid, ...sisa } = log(a, "simpan_pembelian")[0]!.muatan;
+    expect(pid).toBeTruthy();
+    expect(sisa).toEqual(minta.rincian);
+    expect(sisa.po_id).toBe(po!.id);
+  });
+
+  it("a higher price, a line not in the PO and a payment are differences; the owner is never asked", async () => {
+    const u = userEvent.setup();
+    let po: Po | null = null;
+    const a = await siap("pemilik@contoh.test", async (x) => { po = await buatPo(x); });
+    pasang(a, `/po/${po!.id}`);
+    await terimaDariDetail(u, po!, "NOTA-B-2");
+    expect(screen.getByTestId("cocok-po").textContent).toBe("Sesuai PO.");
+    const harga = screen.getByLabelText("Harga baris 1");
+    await u.clear(harga);
+    await u.type(harga, "110000");
+    expect(screen.getByTestId("cocok-po").textContent).toBe("Berbeda dengan PO: Harga di atas PO (baris 1).");
+    await u.type(screen.getByLabelText("Cari barang"), "PLY-0009");
+    await u.click(await within(await screen.findByRole("list", { name: "Pilihan barang" })).findByRole("button", { name: /PLY-0009/ }));
+    await u.type(screen.getByLabelText("Harga baris 2"), "50000");
+    expect(screen.getByTestId("po-baris-2").textContent).toBe("Tidak ada di PO");
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "rekening");
+    expect(screen.getByTestId("cocok-po").textContent).toBe("Berbeda dengan PO: Tidak ada di PO (baris 2); Harga di atas PO (baris 1); Ada pembayaran.");
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "");
+    await waitFor(() => expect(tombolSimpan().textContent).toMatch(/^Simpan pembelian/));
+    await u.click(tombolSimpan());
+    expect(await screen.findByText(/Pembelian NOTA-B-2 disimpan/)).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+    expect(log(a, "minta_persetujuan")).toHaveLength(0);
+    const m = log(a, "simpan_pembelian")[0]!.muatan;
+    expect((m.baris as M[]).map((b) => b.po_baris_id)).toEqual([po!.baris[0]!.id, null]);
+  });
+
+  it("the database finds a difference the screen did not see (another receipt meanwhile): the refusal, the approval, the same key again", async () => {
+    const u = userEvent.setup();
+    let po: Po | null = null;
+    const a = await siap("admin@contoh.test", async (x) => { po = await buatPo(x); penuh(x); });
+    const asli = a.aksiSekali.bind(a);
+    const kunci: string[] = [];
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (aksiN, toko, k, muatan) => {
+      if (aksiN === "simpan_pembelian") kunci.push(k);
+      return asli(aksiN, toko, k, muatan);
+    });
+    pasang(a, `/po/${po!.id}`);
+    await terimaDariDetail(u, po!, "NOTA-R-1");
+    expect(screen.getByTestId("cocok-po").textContent).toBe("Sesuai PO. Tidak perlu persetujuan pemilik.");
+    // another receipt of 2 lands while this form still shows 3 open
+    await asli("simpan_pembelian", CV, kunciBaru(), muatanTerima(po!, "NOTA-LAIN", "2", 222_000));
+    await u.click(tombolSimpan());
+    expect((await screen.findByRole("alert")).textContent).toContain("Pembelian tidak cocok dengan PO");
+    await screen.findByRole("dialog", { name: "Persetujuan" });
+    // the PO is read again: the form now shows what is open and the difference
+    await waitFor(() => expect(screen.getByTestId("po-baris-1").textContent).toBe("Sisa 1 · Rp 100.000Lebih dari sisa PO"));
+    await setujuiDenganPin(u);
+    expect(await screen.findByText(/Pembelian NOTA-R-1 disimpan/)).toBeTruthy();
+    expect(kunci).toHaveLength(2);
+    expect(new Set(kunci).size).toBe(1);
+    expect(log(a, "simpan_pembelian").at(-1)!.muatan.persetujuan_id).toBeTruthy();
+  });
+
+  it("a PO that is not open cannot be received from the address", async () => {
+    let po: Po | null = null;
+    const a = await siap("admin@contoh.test", async (x) => {
+      po = await buatPo(x);
+      await aksiOk(x, "tutup_po", { versi: 1, po_id: po.id, alasan: "Cukup" });
+      penuh(x);
+    });
+    pasang(a, `/pembelian/baru?po=${po!.id}`);
+    expect(await screen.findByText("PO ini tidak terbuka (PO INV-PO-2612-001: Ditutup).")).toBeTruthy();
+    expect(screen.queryByLabelText("Nomor nota")).toBeNull();
+  });
+});
+
+describe("Terima barang: an unknown outcome", () => {
+  it("freezes the receipt with its key; leaving and coming back (also through another PO) restores it with its PO link; Kirim ulang saves it once", async () => {
+    const u = userEvent.setup();
+    let po: Po | null = null;
+    let po2: Po | null = null;
+    const a = await siap("admin@contoh.test", async (x) => { po = await buatPo(x); po2 = await buatPo(x, "5"); penuh(x); });
+    const asli = a.aksiSekali.bind(a);
+    let putus = true;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (aksiN, toko, k, muatan) => {
+      if (aksiN === "simpan_pembelian" && putus) throw new GalatTransport("putus");
+      return asli(aksiN, toko, k, muatan);
+    });
+    const v = pasang(a, `/po/${po!.id}`);
+    await terimaDariDetail(u, po!, "NOTA-U-1");
+    await u.click(tombolSimpan());
+    expect(await screen.findByText(/Pengiriman belum pasti/)).toBeTruthy();
+    v.unmount();
+    // "Terima barang" of another PO: the kept receipt comes first, as it was sent
+    pasang(a, `/pembelian/baru?po=${po2!.id}`);
+    expect(await screen.findByText(/Pengiriman belum pasti/)).toBeTruthy();
+    expect(await screen.findByText(`PO ${po!.nomor}`)).toBeTruthy();
+    expect(qtyBaris(1).value).toBe("3");
+    expect(screen.getByLabelText("Nomor nota").matches(":disabled")).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("po-baris-1").textContent).toBe("Sisa 3 · Rp 100.000"));
+    putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByText(/Pembelian NOTA-U-1 disimpan.*PO INV-PO-2612-001: Selesai\./)).toBeTruthy();
+    const panggil = (a.aksiSekali as unknown as { mock: { calls: unknown[][] } }).mock.calls.filter((c) => c[0] === "simpan_pembelian");
+    expect(new Set(panggil.map((c) => c[2])).size).toBe(1);
+    expect(panggil.every((c) => (c[3] as M).po_id === po!.id)).toBe(true);
+    expect(log(a, "simpan_pembelian")).toHaveLength(1);
+  });
+});
+
+describe("the owner's decision", () => {
+  it("on /persetujuan: PO menunggu with supplier, number, total and lines; Setujui with a note, Tolak; the list reads again", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", async (x) => {
+      penuh(x);
+      await x.masuk("admin@contoh.test", "sandi123");
+      await buatPo(x, "3");
+      await buatPo(x, "1", 50_000);
+      await x.masuk("pemilik@contoh.test", "sandi123");
+    });
+    const [p1, p2] = await a.poMenunggu(CV);
+    pasang(a, "/persetujuan");
+    const bagian = await screen.findByRole("region", { name: "PO menunggu" });
+    expect(within(bagian).getByRole("heading", { name: "PO menunggu" })).toBeTruthy();
+    const b1 = within(bagian).getByRole("listitem", { name: `PO ${p1!.nomor}` });
+    expect(b1.textContent).toContain("PT Contoh Laminasi");
+    expect(b1.textContent).toContain("Rp 333.000");
+    expect(b1.textContent).toContain("1 baris");
+    expect(b1.textContent).toContain("dari Dewi Admin");
+    await u.type(within(b1).getByLabelText("Catatan"), "Oke");
+    await u.click(within(b1).getByRole("button", { name: "Setujui" }));
+    expect(await screen.findByText(`PO ${p1!.nomor} disetujui`)).toBeTruthy();
+    await waitFor(() => expect(within(bagian).queryByRole("listitem", { name: `PO ${p1!.nomor}` })).toBeNull());
+    const b2 = within(bagian).getByRole("listitem", { name: `PO ${p2!.nomor}` });
+    await u.click(within(b2).getByRole("button", { name: "Tolak" }));
+    expect(await screen.findByText(`PO ${p2!.nomor} ditolak`)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("region", { name: "PO menunggu" })).toBeNull());
+    expect(log(a, "putuskan_po").map((l) => l.muatan)).toEqual([
+      { versi: 1, po_id: p1!.id, keputusan: "disetujui", catatan: "Oke" },
+      { versi: 1, po_id: p2!.id, keputusan: "ditolak", catatan: null },
+    ]);
+    expect((await a.detailPo(CV, p1!.id))!.po.status).toBe("disetujui");
+    expect((await a.detailPo(CV, p2!.id))!.po.status).toBe("ditolak");
+  });
+
+  it("on the detail: Setujui; the admin sees no decision; an unknown outcome is frozen and Periksa finds it stored", async () => {
+    const u = userEvent.setup();
+    let po: Po | null = null;
+    const a = await siap("admin@contoh.test", async (x) => { penuh(x); await x.masuk("admin@contoh.test", "sandi123"); po = await buatPo(x); });
+    let v = pasang(a, `/po/${po!.id}`);
+    await screen.findByRole("heading", { name: `PO ${po!.nomor}` });
+    expect(screen.queryByRole("button", { name: "Setujui" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Terima barang" })).toBeNull();   // waiting: nothing to receive yet
+    v.unmount();
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    const asli = a.aksiSekali.bind(a);
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (aksiN, toko, k, muatan) => {
+      const j = await asli(aksiN, toko, k, muatan);
+      if (aksiN === "putuskan_po") throw new GalatTransport("jawaban hilang");   // it arrived, the answer did not
+      return j;
+    });
+    v = pasang(a, `/po/${po!.id}`);
+    const grup = await screen.findByRole("group", { name: `Keputusan PO ${po!.nomor}` });
+    await u.click(within(grup).getByRole("button", { name: "Setujui" }));
+    expect(await screen.findByText(/Pengiriman belum pasti/)).toBeTruthy();
+    v.unmount();
+    // back on the page (the PO is decided now, the decision stays frozen until checked)
+    pasang(a, `/po/${po!.id}`);
+    expect(await screen.findByText(/Pengiriman belum pasti/)).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: "Periksa" }));
+    expect(await screen.findByText(`PO ${po!.nomor} disetujui`)).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("status-po").textContent).toBe("Disetujui"));
+    expect(screen.queryByRole("group", { name: `Keputusan PO ${po!.nomor}` })).toBeNull();
+    expect(screen.getByRole("button", { name: "Terima barang" })).toBeTruthy();
+    // the resends and the check carried one key; one decision was written
+    expect(new Set(log(a, "putuskan_po").map((l) => l.kunci)).size).toBe(1);
+    expect(within(screen.getByRole("list", { name: "Riwayat PO" })).getAllByRole("listitem")).toHaveLength(2);
+  });
+});
+
+describe("the admin's home tiles and the menu", () => {
+  it("PO menunggu persetujuan and PO terbuka count every month and link to the list with that status", async () => {
+    const u = userEvent.setup();
+    const a = await siap("admin@contoh.test", async (x) => {
+      penuh(x);
+      jam.t = new Date("2026-10-15T03:00:00Z");
+      await buatPo(x);                                    // the owner's, October: open
+      jam.t = SEKARANG;
+      await buatPo(x);                                    // the owner's, December: open
+      const selesai = await buatPo(x, "1");
+      await aksiOk(x, "simpan_pembelian", muatanTerima(selesai, "NOTA-S", "1", 111_000));   // done: not open
+      await x.masuk("admin@contoh.test", "sandi123");
+      await buatPo(x);                                    // the admin's: waiting
+    });
+    pasang(a, "/admin");
+    await waitFor(() => expect(screen.getByTestId("ubin-po-menunggu").textContent).toBe("1"));
+    await waitFor(() => expect(screen.getByTestId("ubin-po-terbuka").textContent).toBe("2"));
+    expect(tautanMenu()).toContain(MENU);
+    await u.click(screen.getByRole("link", { name: /PO terbuka/ }));
+    const tabel = await screen.findByRole("table", { name: "Daftar PO" });
+    await waitFor(() => expect(within(tabel).getAllByRole("row")).toHaveLength(3));
+    expect((screen.getByLabelText("Status") as HTMLSelectElement).value).toBe("disetujui");
+    expect(screen.getByRole("button", { name: /Semua bulan/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(tabel).getAllByText("Disetujui")).toHaveLength(2);
+  });
+
+  it("no PO tiles where admin_penuh is off; the senior has no menu item (spec 8.4: the owner and the admin)", async () => {
+    const a = await siap("admin@contoh.test");
+    const v = pasang(a, "/admin");
+    expect(await screen.findByText("Di toko ini admin hanya mengurus gaji (menyusul).")).toBeTruthy();
+    expect(screen.queryByTestId("ubin-po-menunggu")).toBeNull();
+    v.unmount();
+    const s = await siap("senior@contoh.test", (x) => x.aturPembelianOlehSenior(CV, true));
+    pasang(s, "/pembelian");
+    await waitFor(() => expect(tautanMenu()).toContain("Pembelian"));
+    expect(tautanMenu()).not.toContain(MENU);
+  });
+});
+
+describe("formDariPo and bedaPo", () => {
+  const detail = (sisa: string[]): PoDetail => ({
+    po: { id: "po-1", supplierId: "s-1", hargaTermasukPpn: true, status: "disetujui" } as PoDetail["po"],
+    kop: { namaNota: "Toko", alamat: null, telepon: null, npwp: null },
+    baris: sisa.map((s, i) => ({
+      id: `pb-${i}`, poId: "po-1", urutan: i + 1, barangId: `b-${i}`, kode: `K${i}`, nama: `Barang ${i}`, satuanDasar: "lembar", satuanJualId: `sj-${i}`,
+      satuan: "dus", isi: "2.000", qty: "5.000", qtyDasar: "10.000", hargaSatuan: 1000, jumlah: 5000, qtyDiterima: "0.000", qtyDasarDiterima: "0.000",
+      qtySisa: s, qtyDasarSisa: String(Number(s) * 2),
+    })),
+  });
+
+  it("formDariPo takes the open lines only, in the PO's unit and price, linked, with the PO's supplier and price basis", () => {
+    const f = formDariPo(detail(["2.500", "0.000"]), "2026-12-07");
+    expect(f).toMatchObject({ supplierId: "s-1", hargaTermasukPpn: true, poId: "po-1", nomorNota: "", tanggalNota: "2026-12-07", caraBayar: "tempo", bayar: null });
+    expect(f.baris.map((b) => [b.poBarisId, b.qty, b.qtyTeks, b.harga, b.satuanJualId])).toEqual([["pb-0", "2.5", "2,5", 1000, "sj-0"]]);
+  });
+
+  it("bedaPo: base quantities summed per PO line (qty x isi), a price above, an unlinked line, money attached", () => {
+    const d = detail(["2.500"]);
+    const f = formDariPo(d, "2026-12-07");
+    expect(bedaPo(f, d).cocok).toBe(true);
+    const dua = { ...f, baris: [{ ...f.baris[0]!, qty: "1.5" }, { ...f.baris[0]!, kunci: "x", qty: "1.5" }] };
+    expect(bedaPo(dua, d).baris.map((x) => x.beda)).toEqual([["qty"], ["qty"]]);   // 3 + 3 base > 5 open
+    expect(bedaPo({ ...dua, baris: [dua.baris[0]!, { ...dua.baris[1]!, qty: "1" }] }, d).cocok).toBe(true);   // 3 + 2 base = 5 open
+    expect(bedaPo({ ...f, baris: [dua.baris[0]!] }, d).cocok).toBe(true);                // 3 base <= 5 open
+    expect(bedaPo({ ...f, baris: [{ ...f.baris[0]!, harga: 1001 }] }, d).baris[0]!.beda).toEqual(["harga"]);
+    expect(bedaPo({ ...f, baris: [{ ...f.baris[0]!, poBarisId: null }] }, d).baris[0]).toEqual({ po: null, beda: ["tidak_di_po"] });
+    expect(bedaPo({ ...f, kasTunai: [{ mutasiUangId: "m", jumlah: 1 }] }, d)).toMatchObject({ kasTunai: true, cocok: false });
+    expect(bedaPo({ ...f, bayar: { tempat: "rekening", jumlah: 1, referensi: "" } }, d)).toMatchObject({ bayar: true, cocok: false });
+  });
+});

@@ -213,6 +213,12 @@ export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   BIAYA_SUDAH_DIBATALKAN: "Biaya ini sudah dibatalkan",
   // [rev 3.49] a transfer out of the drawer (decision 350)
   SALDO_LACI_KURANG: "Uang di laci tidak cukup",
+  // [rev 3.50] the purchase order (decision 355)
+  PO_TIDAK_DITEMUKAN: "PO tidak ditemukan",
+  PO_SUDAH_DIPUTUSKAN: "PO ini sudah diputuskan",
+  PO_TIDAK_TERBUKA: "PO ini tidak terbuka",
+  PO_SUDAH_DITERIMA: "Barang PO ini sudah ada yang diterima",
+  PO_TIDAK_COCOK: "Pembelian tidak cocok dengan PO",
   // the guard codes (PT422, raised by triggers; reported to the device as ATURAN_DILANGGAR)
   TULIS_LANGSUNG_DITOLAK: "Tulis langsung ke tabel ditolak",
   HANYA_TAMBAH: "Data ini hanya boleh ditambah",

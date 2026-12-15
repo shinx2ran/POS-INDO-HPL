@@ -65,6 +65,10 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('simpan_pembelian',       '{kasir_senior,pemilik,admin}',       '{A,B,C,T}'),
     ('catat_faktur_masukan',   '{kasir_senior,pemilik,admin}',       '{A,B,C,T}'),
     ('cek_faktur_masukan',     '{pemilik,admin}',                    '{A,B,C,T}'),   -- [rev 3.48] (decision 335)
+    ('simpan_po',              '{pemilik,admin}',                    '{A,B,C,T}'),   -- [rev 3.50] (decision 354)
+    ('putuskan_po',                  '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.50] (decision 354)
+    ('batalkan_po',            '{pemilik,admin}',                    '{A,B,C,T}'),   -- [rev 3.50] (decision 354)
+    ('tutup_po',               '{pemilik,admin}',                    '{A,B,C,T}'),   -- [rev 3.50] (decision 354)
     ('koreksi_pembelian',            '{pemilik}',                    '{A,B,C,T}'),
     ('batalkan_pembelian',           '{pemilik}',                    '{A,B,C,T}'),
     ('simpan_pembagian_ongkir',      '{kasir_senior,pemilik,admin}',       '{A,B,C,T}'),

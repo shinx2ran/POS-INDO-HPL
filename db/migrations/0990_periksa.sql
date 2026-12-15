@@ -55,7 +55,8 @@ DECLARE
     'pembelian', 'baris_pembelian', 'faktur_masukan', 'pembagian_ongkir', 'baris_pembagian_ongkir', 'penyelesaian_stok',
     'pembayaran_supplier', 'alokasi_utang_supplier', 'stok_opname', 'kejadian_opname', 'tautan_hitung', 'baris_hitung',
     'hasil_opname', 'kategori_biaya', 'kategori_mutasi_uang', 'keputusan_ppn_masukan',
-    'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain', 'cek_faktur_masukan', 'pindah_uang'];
+    'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain', 'cek_faktur_masukan', 'pindah_uang',
+    'pesanan_pembelian', 'baris_pesanan_pembelian', 'kejadian_po'];
   -- tables without row rules (no <t>_cek trigger): rahasia_pengguna has its own CHECK (2.3.5)
   c_tanpa_cek CONSTANT text[] := ARRAY['rahasia_pengguna'];
   -- Appendix B functions that exist after this milestone (later milestones add theirs)
@@ -178,7 +179,13 @@ DECLARE
     -- [rev 3.49] the office expenses and the categories (0470) and their public entries (0300)
     '_aksi_catat_biaya(jsonb,jsonb)', '_aksi_batalkan_biaya(jsonb,jsonb)', '_aksi_simpan_kategori_biaya(jsonb,jsonb)',
     '_aksi_tandai_kategori_biaya(jsonb,jsonb)', 'catat_biaya(text,uuid,uuid,jsonb)', 'batalkan_biaya(text,uuid,uuid,jsonb)',
-    'simpan_kategori_biaya(text,uuid,uuid,jsonb)', 'tandai_kategori_biaya(text,uuid,uuid,jsonb)'];
+    'simpan_kategori_biaya(text,uuid,uuid,jsonb)', 'tandai_kategori_biaya(text,uuid,uuid,jsonb)',
+    -- [rev 3.50] the purchase order (0465) and its public entries (0300)
+    '_diterima_po_baris(uuid)', '_status_po(uuid)', '_nomor_po_berikut(uuid,date)', '_po_json(uuid)',
+    '_po_toko(uuid,uuid)', '_catat_kejadian_po(jsonb,pesanan_pembelian,text,text)',
+    '_aksi_simpan_po(jsonb,jsonb)', '_aksi_putuskan_po(jsonb,jsonb)', '_aksi_batalkan_po(jsonb,jsonb)', '_aksi_tutup_po(jsonb,jsonb)',
+    'simpan_po(text,uuid,uuid,jsonb)', 'putuskan_po(text,uuid,uuid,jsonb)', 'batalkan_po(text,uuid,uuid,jsonb)',
+    'tutup_po(text,uuid,uuid,jsonb)'];
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[
     ['permintaan_aksi', 'permintaan_aksi_a_proses',
@@ -243,7 +250,8 @@ DECLARE
   c_izin_penulis CONSTANT text[] := ARRAY[
     'jalankan_aksi', 'jalankan_aksi_server', 'tanggal_wib', 'bagi_bulat', '_saldo_tempo', '_iso',
     '_sisa_utang', '_sisa_terbuka', '_stok_pada', '_biaya_terakhir', '_baris_hitung_berlaku',
-    '_nilai_fifo_pratinjau', '_status_opname', '_kredit_ppn_efektif', '_selisih_faktur', '_saldo_kas'];
+    '_nilai_fifo_pratinjau', '_status_opname', '_kredit_ppn_efektif', '_selisih_faktur', '_saldo_kas',
+    '_diterima_po_baris', '_status_po'];
   c_penulis CONSTANT text[] := ARRAY['firebasewriter_posdb_public', 'pos_penulis_uji'];
   c_pembaca CONSTANT text[] := ARRAY['firebasereader_posdb_public'];
   c_umum    CONSTANT uuid := '00000000-0000-0000-0000-000000000001';

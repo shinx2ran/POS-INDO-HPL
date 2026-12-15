@@ -486,7 +486,9 @@ export interface PembelianLengkap {
   pembulatan_nilai: number;
   ppn_dapat_dikreditkan: boolean;
   sisa_utang: number;
-  baris: { id: string; no_baris: number; lapisan_stok_id: string; qty_dasar: string; biaya_satuan: number }[];
+  /** [rev 3.50] (decision 358) the purchase order this purchase realises, and each line's PO line; null when none */
+  po_id: string | null;
+  baris: { id: string; no_baris: number; lapisan_stok_id: string; qty_dasar: string; biaya_satuan: number; po_baris_id: string | null }[];
 }
 
 export interface DataSimpanPembelian {
@@ -494,6 +496,9 @@ export interface DataSimpanPembelian {
   penyelesaian: PenyelesaianStok[];
   faktur_masukan_id: string | null;
   pembayaran_supplier_id: string | null;
+  /** [rev 3.50] (decision 358) with po_id: the PO's status after this receipt, and whether the purchase matched it (a
+   *  matching purchase of the senior or the admin saved without an approval); null without po_id. */
+  po: { id: string; nomor: string; status: StatusPo; cocok: boolean } | null;
 }
 
 export interface DataCatatFakturMasukan {
@@ -508,6 +513,21 @@ export interface DataCekFakturMasukan {
     npwp_beda: boolean; selisih_dpp: number | null; dpp_beda: boolean | null; selisih_ppn: number; ppn_beda: boolean;
     faktur_setelah_invoice: boolean;
   };
+}
+
+/** [rev 3.50] The status of a purchase order (_status_po, decision 353). */
+export type StatusPo = "menunggu" | "ditolak" | "dibatalkan" | "disetujui" | "selesai" | "ditutup";
+/** [rev 3.50] A purchase order as the four PO actions answer it (_po_json): quantities as text, money in rupiah. */
+export interface PesananPembelianJawaban {
+  id: string; nomor: string; tanggal: string; supplier_id: string; harga_termasuk_ppn: boolean; catatan: string | null;
+  total: number; status: StatusPo;
+  baris: { id: string; urutan: number; barang_id: string; satuan_jual_id: string; qty: string; qty_dasar: string; harga_satuan: number }[];
+}
+/** [rev 3.50] simpan_po, putuskan_po, batalkan_po, tutup_po: the PO after the action, and the kejadian_po row written
+ *  (simpan_po: the owner's approval row, null for an admin's PO, which waits). */
+export interface DataPo {
+  pesanan_pembelian: PesananPembelianJawaban;
+  kejadian_po_id: string | null;
 }
 
 export interface DataBatalkanPembelian {

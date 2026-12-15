@@ -30,6 +30,7 @@ import { BerandaAdmin } from "./hal/BerandaAdmin.tsx";
 import { HalCekFaktur } from "./hal/CekFaktur.tsx";
 import { HalKasKantor } from "./hal/KasKantor.tsx";
 import { HalBiaya } from "./hal/Biaya.tsx";
+import { HalDaftarPo, HalPoBaru, HalPoDetail } from "./hal/Po.tsx";
 import { Pin } from "./hal/Pin.tsx";
 import { PengaturanNota } from "./hal/PengaturanNota.tsx";
 import { PengaturanPajak } from "./hal/PengaturanPajak.tsx";
@@ -126,6 +127,9 @@ export function App() {
           <Route path="/pembelian/ongkir" element={<HalOngkir />} />
           <Route path="/pembelian/:id" element={<HalPembelianDetail />} />
           <Route path="/pembelian/:id/koreksi" element={<HalKoreksiPembelian />} />
+          <Route path="/po" element={<HalDaftarPo />} />
+          <Route path="/po/baru" element={<HalPoBaru />} />
+          <Route path="/po/:id" element={<HalPoDetail />} />
           <Route path="/utang" element={<HalUtangSupplier />} />
           <Route path="/opname" element={<HalOpname />} />
           <Route path="/opname/hitung" element={<Jual><HalHitungPc /></Jual>} />

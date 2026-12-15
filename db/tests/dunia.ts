@@ -1,4 +1,4 @@
-// A small, fully valid "world": at least one row in every one of the 46 tables, inserted in dependency
+// A small, fully valid "world": at least one row in every one of the 46 tables ([rev 3.50] now 55), inserted in dependency
 // order by the owner role inside pos.rutin (as a routine would), so each _cek_<t> accepts it. The rule,
 // guard and unique-index tests start from these rows and change one thing at a time.
 // All data is invented (no real business data, spec 10.2): "Toko Uji", "Supplier Uji", 16-digit
@@ -86,6 +86,8 @@ export const CF1 = id(511);
 export const PU1 = id(521), MU15 = id(522), MU16 = id(523);
 // [rev 3.49] an office expense paid from kas (2,000 of the 7,000) and its cancellation (the money back)
 export const MU17 = id(531), MU18 = id(532);
+// [rev 3.50] 2.3.49-2.3.51 the purchase order: PSN1 approved and received by PBL1 (BP1 links BPS1), PSN2 cancelled
+export const PSN1 = id(541), PSN2 = id(542), BPS1 = id(543), BPS2 = id(544), KPS1 = id(545), KPS2 = id(546);
 
 const ubahOleh = { dibuat_pada: W, diubah_pada: W, diubah_oleh: U1 };
 
@@ -336,7 +338,21 @@ export const DUNIA: Langkah[] = [
   r("L1", "lapisan_stok", lapisan({ id: L1, batch_saldo_awal_id: BS, biaya_satuan: 8000, sumber: "saldo_awal" })),
   r("L2", "lapisan_stok", lapisan({ id: L2, biaya_satuan: 10000, sumber: "pembelian" })),
   r("L3", "lapisan_stok", lapisan({ id: L3, biaya_satuan: 10000, sumber: "pembelian" })),
-  r("PBL1", "pembelian", pembelian({ id: PBL1, nomor_nota: "INV-001", nomor_nota_kunci: "inv-001", kunci_perangkat: id(921) })),
+  // [rev 3.50] two purchase orders of the CV (2.3.49-2.3.51): PSN1 approved (PBL1 realises it), PSN2 cancelled
+  r("PSN1", "pesanan_pembelian", { id: PSN1, toko_id: T1, nomor: "CV-PO-2701-001", supplier_id: S1, tanggal: TGL,
+    harga_termasuk_ppn: true, catatan: null, total: 111000, dibuat_oleh: U1, permintaan_aksi_id: PQ1, dibuat_pada: W }),
+  r("BPS1", "baris_pesanan_pembelian", { id: BPS1, po_id: PSN1, toko_id: T1, urutan: 1, barang_id: B1, satuan_jual_id: SJ1,
+    qty: 10, qty_dasar: 10, harga_satuan: 11100, dibuat_pada: W }),
+  r("KPS1", "kejadian_po", { id: KPS1, po_id: PSN1, toko_id: T1, jenis: "disetujui", po_akhir: null, catatan: null,
+    dibuat_oleh: U1, permintaan_aksi_id: PQ1, dibuat_pada: W }),
+  r("PSN2", "pesanan_pembelian", { id: PSN2, toko_id: T1, nomor: "CV-PO-2701-002", supplier_id: S1, tanggal: TGL,
+    harga_termasuk_ppn: false, catatan: "PO uji", total: 22200, dibuat_oleh: U1, permintaan_aksi_id: PQ1, dibuat_pada: W }),
+  r("BPS2", "baris_pesanan_pembelian", { id: BPS2, po_id: PSN2, toko_id: T1, urutan: 1, barang_id: B3, satuan_jual_id: SJ5,
+    qty: 0.5, qty_dasar: 12.5, harga_satuan: 40000, dibuat_pada: W }),
+  r("KPS2", "kejadian_po", { id: KPS2, po_id: PSN2, toko_id: T1, jenis: "dibatalkan", po_akhir: PSN2, catatan: "Batal uji",
+    dibuat_oleh: U1, permintaan_aksi_id: PQ1, dibuat_pada: W }),
+  r("PBL1", "pembelian", pembelian({ id: PBL1, nomor_nota: "INV-001", nomor_nota_kunci: "inv-001", kunci_perangkat: id(921),
+    po_id: PSN1 })),
   r("PBL2", "pembelian", pembelian({ id: PBL2, nomor_nota: " INV-002", nomor_nota_kunci: "inv-002", kunci_perangkat: id(922),
     cara_bayar: "tunai", jatuh_tempo: "2027-01-04" })),
   // not PKP supplier: no PPN, the whole price is cost
@@ -346,7 +362,7 @@ export const DUNIA: Langkah[] = [
   // PKP supplier, prices excluding PPN
   r("PBL5", "pembelian", pembelian({ id: PBL5, nomor_nota: "INV-005", nomor_nota_kunci: "inv-005", kunci_perangkat: id(925),
     harga_termasuk_ppn: false })),
-  r("BP1", "baris_pembelian", barisBeli({ id: BP1, pembelian_id: PBL1, lapisan_stok_id: L2 })),
+  r("BP1", "baris_pembelian", barisBeli({ id: BP1, pembelian_id: PBL1, lapisan_stok_id: L2, po_baris_id: BPS1 })),
   r("BP2", "baris_pembelian", barisBeli({ id: BP2, pembelian_id: PBL2, lapisan_stok_id: L3 })),
   r("PBLR", "pembelian", pembelian({ id: PBLR, jenis: "pembalikan", membalik_pembelian_id: PBL2, nomor_nota: " INV-002",
     nomor_nota_kunci: "inv-002", kunci_perangkat: id(926), cara_bayar: "tunai", jatuh_tempo: "2027-01-04",

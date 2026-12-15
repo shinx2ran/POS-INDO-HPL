@@ -19,6 +19,8 @@ export interface BarisFormBeli {
   qty: string | null;
   qtyTeks: string;
   harga: number;
+  /** [rev 3.50] (decision 358) the PO line this line receives (a purchase that realises a PO); absent or null = none */
+  poBarisId?: string | null;
 }
 
 export interface FakturForm {
@@ -46,6 +48,8 @@ export interface FormBeli {
   kasTunai: { mutasiUangId: string; jumlah: number }[];
   bayar: { tempat: "laci" | "rekening"; jumlah: number; referensi: string } | null;
   catatan: string;
+  /** [rev 3.50] (decision 358) the approved purchase order this purchase realises; absent or null = none */
+  poId?: string | null;
 }
 
 /**
@@ -105,7 +109,9 @@ export function muatanPembelian(f: FormBeli, totalTampil: number, opsi: { suppli
     cara_bayar: f.caraBayar,
     jatuh_tempo: f.caraBayar === "tempo" && f.jatuhTempo ? f.jatuhTempo : null,
     harga_termasuk_ppn: f.hargaTermasukPpn,
-    baris: f.baris.map((b) => ({ barang_id: b.barangId, satuan_jual_id: b.satuanJualId, qty: b.qty, harga_satuan: b.harga })),
+    // [rev 3.50] (decision 358) po_baris_id only on a purchase that names its PO (an older payload carries neither key)
+    baris: f.baris.map((b) => ({ barang_id: b.barangId, satuan_jual_id: b.satuanJualId, qty: b.qty, harga_satuan: b.harga,
+      ...(f.poId ? { po_baris_id: b.poBarisId ?? null } : {}) })),
     total_tampil: totalTampil,
     faktur: f.faktur ? {
       nomor_faktur: f.faktur.nomor.trim(), tanggal_faktur: f.faktur.tanggal, dpp: f.faktur.dpp, ppn: f.faktur.ppn,
@@ -116,6 +122,7 @@ export function muatanPembelian(f: FormBeli, totalTampil: number, opsi: { suppli
   };
   if (!opsi.pengganti) m.bayar = f.bayar ? { tempat: f.bayar.tempat, jumlah: f.bayar.jumlah, referensi: teks(f.bayar.referensi) } : null;
   if (opsi.dokumenLain) m.dokumen_lain_dikonfirmasi = true;
+  if (f.poId) m.po_id = f.poId;
   return m;
 }
 

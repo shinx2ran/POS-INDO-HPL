@@ -1,7 +1,8 @@
 # SQL Connect schema: every @table type of spec section 2.3 (docs/spec/phase1-spec.md rev 3.4, the committed
 # revision), copied exactly as specified, in spec order. The spec counts 46 tables; 45 are here ([rev 3.45] plus the four
 # tables of 8.6 L1 after keputusan_ppn_masukan: aset_tetap, pinjaman, saldo_awal_neraca, posisi_awal_lain; [rev 3.48] then
-# 2.3.47 cek_faktur_masukan; [rev 3.49] then 2.3.48 pindah_uang). The 46th, rahasia_pengguna
+# 2.3.47 cek_faktur_masukan; [rev 3.49] then 2.3.48 pindah_uang; [rev 3.50] then 2.3.49-2.3.51 pesanan_pembelian,
+# baris_pesanan_pembelian, kejadian_po). The 46th, rahasia_pengguna
 # (2.3.5), is hand-written in db/migrations/0020_tabel_tangan.sql and is deliberately NOT in this file,
 # so no generated operation can ever read it.
 # Uniqueness only through @unique; row rules are BEFORE triggers in db/migrations (the reconcile drops
@@ -656,6 +657,7 @@ type Pembelian @table(name: "pembelian")
   pembulatanNilai: Int64!                    # pembulatan_nilai = dasar_biaya - nilai_stok (signed; proposal 6 point 5: "stock value plus rounding = what was paid")
   membalikPembelianId: UUID @unique(indexName: "pembelian_membalik_uidx")    # 'pembalikan' only: the purchase it reverses (once)
   menggantiPembelianId: UUID @unique(indexName: "pembelian_mengganti_uidx")  # the purchase this one replaces (koreksi_pembelian), once
+  po: PesananPembelian                       # [rev 3.50] po_id: the purchase order this purchase realises (2.3.49; decision 352); same store and supplier; NULL = none
   alasan: String                             # required on 'pembalikan' <=200
   catatan: String                            # <=200
   kunciPerangkat: UUID!                      # kunci_perangkat (ctx.kunci); a reversal row uses ctx.kunci too, so it gets its own permintaan
@@ -690,6 +692,7 @@ type BarisPembelian @table(name: "baris_pembelian")
   biayaSatuan: Int64!                        # biaya_satuan per base unit = bagi_bulat(dasar_biaya * 1000, qty_milli_dasar) (3.7)
   pembulatanNilai: Int64!                    # = dasar_biaya - bagi_bulat(qty_dasar*1000*biaya_satuan, 1000)
   lapisanStok: LapisanStok!                  # the layer this line made; one line per layer through the type-level @unique above [rev 3.1: type-level, the form the spike proved; Open 12.3 #24]
+  poBaris: BarisPesananPembelian             # [rev 3.50] po_baris_id: the PO line this line receives (2.3.50; decision 352); a line of the header's PO, same item and unit; NULL = not linked
   dibuatPada: Timestamp!
 }
 
@@ -1049,6 +1052,55 @@ type PindahUang @table(name: "pindah_uang") {
   jumlah: Int64!                             # 1..9e12
   catatan: String                            # <=200
   tanggal: Date!                             # = tanggal_wib(dibuat_pada) = ctx.tanggal
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.49 pesanan_pembelian — append-only [rev 3.50] (decisions 352-354): a purchase order of the admin back office (owner,
+# 15 Dec 2026). The owner approves it (kejadian_po 'disetujui'; the owner's own PO in the same action); its realisation
+# is a purchase linked through pembelian.po_id and baris_pembelian.po_baris_id. Its status is computed (_status_po).
+type PesananPembelian @table(name: "pesanan_pembelian")
+  @unique(indexName: "pesanan_pembelian_toko_nomor_uidx", fields: ["toko", "nomor"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # the ordering store; its lines, events and purchases are this store's
+  nomor: String!                             # '<awalan_nota>-PO-<YYMM>-<n>', n = the store's POs of that month + 1 (3 digits, more when needed), under the store lock
+  supplier: Supplier!
+  tanggal: Date!                             # = tanggal_wib(dibuat_pada) = ctx.tanggal; YYMM of nomor
+  hargaTermasukPpn: Boolean!                 # harga_termasuk_ppn: how the line prices were typed (as a purchase)
+  catatan: String                            # <=200
+  total: Int64!                              # the estimate: hitung_pembelian over the lines with the supplier's PKP and the store's tax settings at that time; 0..9e12
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.50 baris_pesanan_pembelian — append-only [rev 3.50]: the lines of a PO, as a purchase line is typed.
+type BarisPesananPembelian @table(name: "baris_pesanan_pembelian")
+  @unique(indexName: "baris_pesanan_pembelian_po_urutan_uidx", fields: ["po", "urutan"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  po: PesananPembelian!                      # po_id
+  toko: Toko!                                # = the PO's store = the item's store
+  urutan: Int!                               # 1..n in the order typed
+  barang: Barang!
+  satuanJual: SatuanJual!                    # the unit ordered (a satuan_jual of the item)
+  qty: Float! @col(dataType: "numeric(14,3)")        # > 0, in the unit ordered
+  qtyDasar: Float! @col(dataType: "numeric(14,3)")   # = qty * the unit's isi
+  hargaSatuan: Int64!                        # per unit ordered, incl. or excl. PPN per the PO's harga_termasuk_ppn; 0..9e12
+  dibuatPada: Timestamp!
+}
+
+# 2.3.51 kejadian_po — append-only [rev 3.50]: the owner's decision, a cancellation and a close of a PO. At most one row
+# of each kind per PO (kejadian_po_po_jenis_uidx), and at most one ending row ('ditolak', 'dibatalkan', 'ditutup') through
+# po_akhir, as kejadian_opname.opname_akhir.
+type KejadianPo @table(name: "kejadian_po")
+  @unique(indexName: "kejadian_po_po_jenis_uidx", fields: ["po", "jenis"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  po: PesananPembelian!                      # po_id
+  toko: Toko!                                # = the PO's store
+  jenis: String!                             # 'disetujui' | 'ditolak' | 'dibatalkan' | 'ditutup'
+  poAkhir: UUID @unique(indexName: "kejadian_po_akhir_uidx")   # po_akhir = po_id on 'ditolak'/'dibatalkan'/'ditutup': a PO ends once
+  catatan: String                            # <=200; required on 'dibatalkan' and 'ditutup' (the alasan)
   dibuatOleh: String!
   permintaanAksiId: UUID!
   dibuatPada: Timestamp!
@@ -1980,7 +2032,8 @@ type VPenjualanMargin @view(sql: """
 # VLaporanPembelian: one row per purchase row (both jenis), 8.4. status 'dibalik' for a reversed purchase and its
 # 'pembalikan' row, 'pengganti' for a Koreksi's replacement, else 'aktif'. ongkir = Σ bagian of the freight bills
 # not reversed on its lines (0 on a 'pembalikan' row, which has no lines); sisa_utang = _sisa_utang on a 'pembelian'
-# row, NULL on a 'pembalikan' row (not a bill).
+# row, NULL on a 'pembalikan' row (not a bill). [rev 3.50] (decision 358) po_id, po_nomor: the purchase order the
+# purchase realises (on a 'pembalikan' row, the reversed purchase's), NULL when none.
 type VLaporanPembelian @view(sql: """
   SELECT x.*,
          CASE WHEN x.status_ppn_masukan = 'menunggu_faktur' THEN tanggal_wib(now()) - x.tanggal_nota END AS umur_hari,
@@ -2008,7 +2061,8 @@ type VLaporanPembelian @view(sql: """
                  kp.jenis AS keputusan_ppn, kp.jumlah AS keputusan_ppn_jumlah, kp.tanggal AS keputusan_ppn_tanggal,
                  kp.alasan AS keputusan_ppn_alasan,
                  ((f.id IS NOT NULL AND f.pkp_pembeli_pada_faktur IS DISTINCT FROM d.pkp_pembeli)
-                  OR (d.supplier_pkp AND coalesce(f.ppn, d.ppn) > 0 AND d.pkp_pembeli IS DISTINCT FROM coalesce(pj.pkp, false))) AS beda_pkp
+                  OR (d.supplier_pkp AND coalesce(f.ppn, d.ppn) > 0 AND d.pkp_pembeli IS DISTINCT FROM coalesce(pj.pkp, false))) AS beda_pkp,
+                 d.po_id, (SELECT o.nomor FROM pesanan_pembelian o WHERE o.id = d.po_id) AS po_nomor
             FROM pembelian b
             JOIN pembelian d ON d.id = coalesce(b.membalik_pembelian_id, b.id)
             JOIN supplier s ON s.id = b.supplier_id
@@ -2034,12 +2088,14 @@ type VLaporanPembelian @view(sql: """
   fakturDapatDikreditkan: Boolean  sisaUtang: Int64  membalikPembelianId: UUID  menggantiPembelianId: UUID
   kreditEfektif: Boolean  statusPpnMasukan: String  keputusanPpn: String  keputusanPpnJumlah: Int64
   keputusanPpnTanggal: Date  keputusanPpnAlasan: String  bedaPkp: Boolean  umurHari: Int  perluKeputusan: Boolean
+  poId: UUID  poNomor: String
 }
 
 # VLaporanPembelianBaris: one row per purchase line (8.4), on its purchase's tanggal (a reversal writes no lines: the
 # purchase's status says it). ongkir_satuan and ongkir = Σ ongkir_satuan and Σ bagian of the line's freight rows
 # whose bill is not reversed; modal = biaya_satuan + ongkir_satuan (= the layer's biaya_satuan + biaya_tambahan);
-# qty_sisa = the layer's quantity left now.
+# qty_sisa = the layer's quantity left now. [rev 3.50] (decision 358) po_id, po_nomor, po_baris_id: the purchase order
+# and the PO line the line receives, NULL when none.
 type VLaporanPembelianBaris @view(sql: """
   SELECT b.toko_id, b.id AS pembelian_id, bp.id AS baris_pembelian_id, bp.no_baris,
          CASE WHEN EXISTS (SELECT 1 FROM pembelian r WHERE r.membalik_pembelian_id = b.id) THEN 'dibalik'
@@ -2051,7 +2107,8 @@ type VLaporanPembelianBaris @view(sql: """
          bp.qty::numeric(14,3)::text AS qty, bp.qty_dasar::numeric(14,3)::text AS qty_dasar, bp.harga_satuan, bp.jumlah,
          bp.harga_jual, bp.dpp_nilai_lain, bp.ppn, bp.pembulatan, bp.dasar_biaya, bp.biaya_satuan, o.ongkir_satuan,
          (bp.biaya_satuan + o.ongkir_satuan)::bigint AS modal, o.ongkir, bp.pembulatan_nilai, bp.lapisan_stok_id,
-         l.qty_sisa::numeric(14,3)::text AS qty_sisa
+         l.qty_sisa::numeric(14,3)::text AS qty_sisa,
+         b.po_id, (SELECT o.nomor FROM pesanan_pembelian o WHERE o.id = b.po_id) AS po_nomor, bp.po_baris_id
     FROM baris_pembelian bp
     JOIN pembelian b ON b.id = bp.pembelian_id
     JOIN supplier s ON s.id = b.supplier_id
@@ -2067,6 +2124,7 @@ type VLaporanPembelianBaris @view(sql: """
   namaBarang: String  kategori: String  satuan: String  isi: String  qty: String  qtyDasar: String  hargaSatuan: Int64
   jumlah: Int64  hargaJual: Int64  dppNilaiLain: Int64  ppn: Int64  pembulatan: Int64  dasarBiaya: Int64  biayaSatuan: Int64
   ongkirSatuan: Int64  modal: Int64  ongkir: Int64  pembulatanNilai: Int64  lapisanStokId: UUID  qtySisa: String
+  poId: UUID  poNomor: String  poBarisId: UUID
 }
 
 # VLaporanOngkir: one row per freight bill row (both jenis) and line of the bill (8.4), so fixture 4 reads off the
@@ -2285,6 +2343,70 @@ type VCekFaktur @view(sql: """
   nomorFaktur: String  tanggalFaktur: Date  npwpPenjual: String  dppFaktur: Int64  ppnFaktur: Int64  npwpBeda: Boolean
   selisihDpp: Int64  dppBeda: Boolean  selisihPpn: Int64  ppnBeda: Boolean  fakturSetelahInvoice: Boolean  adaSelisih: Boolean
   status: String  cekId: UUID  cekCatatan: String  cekAdaSelisih: Boolean  cekOleh: String  cekOlehNama: String  cekPada: Timestamp
+}
+
+# VPo (pembelian, 8.4 [rev 3.50], decisions 353, 356): one row per purchase order of the store, with its computed status
+# (_status_po: 'menunggu' | 'ditolak' | 'dibatalkan' | 'disetujui' | 'selesai' | 'ditutup'), the owner's decision and
+# the ending row, the line counts (jumlah_baris; baris_selesai = lines whose received base quantity reached the
+# ordered one), total (the estimate at entry) beside total_diterima (harga_jual + ppn + pembulatan of the linked lines
+# of ACTIVE purchases, _diterima_po_baris's definition), the supplier (name, address, phone, NPWP) and the store's
+# letterhead for the A4 print: nama_nota, alamat, telepon, and the NPWP only while the store is PKP on the PO's date.
+# No cost, layer or stock value.
+type VPo @view(sql: """
+  SELECT p.id, p.toko_id, p.nomor, p.tanggal, p.supplier_id, s.nama AS supplier_nama, s.alamat AS supplier_alamat,
+         s.telepon AS supplier_telepon, s.npwp AS supplier_npwp, p.harga_termasuk_ppn, p.catatan, p.total,
+         p.dibuat_oleh, pd.nama AS dibuat_oleh_nama, p.dibuat_pada, _status_po(p.id) AS status,
+         kp.jenis AS keputusan, kp.catatan AS keputusan_catatan, kp.dibuat_oleh AS keputusan_oleh, pk.nama AS keputusan_oleh_nama,
+         kp.dibuat_pada AS keputusan_pada, ka.jenis AS akhir, ka.catatan AS akhir_catatan, ka.dibuat_oleh AS akhir_oleh,
+         pa.nama AS akhir_oleh_nama, ka.dibuat_pada AS akhir_pada,
+         (SELECT count(*) FROM baris_pesanan_pembelian b WHERE b.po_id = p.id)::int AS jumlah_baris,
+         (SELECT count(*) FROM baris_pesanan_pembelian b CROSS JOIN LATERAL _diterima_po_baris(b.id) d
+           WHERE b.po_id = p.id AND d.qty_dasar_diterima >= b.qty_dasar)::int AS baris_selesai,
+         coalesce((SELECT sum(bp.harga_jual + bp.ppn + bp.pembulatan)
+                     FROM baris_pesanan_pembelian b
+                     JOIN baris_pembelian bp ON bp.po_baris_id = b.id
+                     JOIN pembelian pb ON pb.id = bp.pembelian_id AND pb.jenis = 'pembelian'
+                    WHERE b.po_id = p.id AND NOT EXISTS (SELECT 1 FROM pembelian r WHERE r.membalik_pembelian_id = pb.id)), 0)::bigint
+           AS total_diterima,
+         t.nama_nota AS toko_nama_nota, t.alamat AS toko_alamat, t.telepon AS toko_telepon,
+         CASE WHEN coalesce((SELECT pp.pkp FROM pengaturan_pajak pp WHERE pp.toko_id = p.toko_id AND pp.berlaku_mulai <= p.tanggal
+                              ORDER BY pp.berlaku_mulai DESC, pp.dibuat_pada DESC LIMIT 1), false) THEN t.npwp END AS toko_npwp
+    FROM pesanan_pembelian p
+    JOIN supplier s ON s.id = p.supplier_id
+    JOIN toko t ON t.id = p.toko_id
+    LEFT JOIN pengguna pd ON pd.uid = p.dibuat_oleh
+    LEFT JOIN kejadian_po kp ON kp.po_id = p.id AND kp.jenis IN ('disetujui', 'ditolak')
+    LEFT JOIN pengguna pk ON pk.uid = kp.dibuat_oleh
+    LEFT JOIN kejadian_po ka ON ka.po_akhir = p.id
+    LEFT JOIN pengguna pa ON pa.uid = ka.dibuat_oleh
+""") {
+  id: UUID  tokoId: UUID  nomor: String  tanggal: Date  supplierId: UUID  supplierNama: String  supplierAlamat: String
+  supplierTelepon: String  supplierNpwp: String  hargaTermasukPpn: Boolean  catatan: String  total: Int64  dibuatOleh: String
+  dibuatOlehNama: String  dibuatPada: Timestamp  status: String  keputusan: String  keputusanCatatan: String
+  keputusanOleh: String  keputusanOlehNama: String  keputusanPada: Timestamp  akhir: String  akhirCatatan: String
+  akhirOleh: String  akhirOlehNama: String  akhirPada: Timestamp  jumlahBaris: Int  barisSelesai: Int  totalDiterima: Int64
+  tokoNamaNota: String  tokoAlamat: String  tokoTelepon: String  tokoNpwp: String
+}
+
+# VPoBaris (pembelian, 8.4 [rev 3.50], decision 356): one row per PO line: the item and unit, ordered (qty, qty_dasar),
+# harga_satuan and jumlah (bagi_bulat(qty x 1000 x harga_satuan, 1000), the typed basis as a purchase line), received
+# (_diterima_po_baris: linked lines of ACTIVE purchases; in the line's unit and in base units) and open (ordered minus
+# received, never below 0). Quantities as text with 3 decimals ("Dipesan", "Diterima", "Sisa").
+type VPoBaris @view(sql: """
+  SELECT b.id, b.po_id, b.toko_id, b.urutan, b.barang_id, br.kode, br.nama, br.satuan_dasar, b.satuan_jual_id, sj.satuan,
+         sj.isi::text AS isi, b.qty::text AS qty, b.qty_dasar::text AS qty_dasar, b.harga_satuan,
+         bagi_bulat(b.qty * 1000 * b.harga_satuan, 1000)::bigint AS jumlah,
+         d.qty_diterima::numeric(14,3)::text AS qty_diterima, d.qty_dasar_diterima::numeric(14,3)::text AS qty_dasar_diterima,
+         greatest(b.qty - d.qty_diterima, 0)::numeric(14,3)::text AS qty_sisa,
+         greatest(b.qty_dasar - d.qty_dasar_diterima, 0)::numeric(14,3)::text AS qty_dasar_sisa
+    FROM baris_pesanan_pembelian b
+    JOIN barang br ON br.id = b.barang_id
+    JOIN satuan_jual sj ON sj.id = b.satuan_jual_id
+    CROSS JOIN LATERAL _diterima_po_baris(b.id) d
+""") {
+  id: UUID  poId: UUID  tokoId: UUID  urutan: Int  barangId: UUID  kode: String  nama: String  satuanDasar: String
+  satuanJualId: UUID  satuan: String  isi: String  qty: String  qtyDasar: String  hargaSatuan: Int64  jumlah: Int64
+  qtyDiterima: String  qtyDasarDiterima: String  qtySisa: String  qtyDasarSisa: String
 }
 
 # ---------------------------------------------------------------------------------------------------------

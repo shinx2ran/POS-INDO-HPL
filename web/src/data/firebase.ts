@@ -39,6 +39,7 @@ import { keKartuStok } from "./kartu-stok.ts";
 import { keAsetTetap, kePinjaman, keSaldoAwal, type AsetTetap, type Pinjaman, type SaldoAwal } from "./keuangan.ts";
 import { keMutasiKasKantor, keSaldoKasKantor, type MutasiKasKantorBaris, type SaldoKasKantor } from "./kas-kantor.ts";
 import { keBiayaKantor, keKategoriBiaya, type BiayaKantorBaris, type KategoriBiaya } from "./biaya.ts";
+import { type FilterPo, keKopPo, kePo, kePoBaris, type PoDetail, type PoRingkas } from "./po.ts";
 import { keMutasiSesiKas, keSesiKasTutup } from "./sesi-kas.ts";
 import { peta, tanpaKosong } from "./laporan-peta.ts";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
@@ -516,6 +517,18 @@ export class AdapterFirebase implements Adapter {
         pembelianId: uN(a.pembelianId), pembagianOngkirId: uN(a.pembagianOngkirId), jumlah: n(a.jumlah),
       })),
     }));
+  }
+  // [rev 3.50] (decision 356) the purchase orders (class pembelian)
+  async daftarPo(toko: string, f: FilterPo, batas: number, lewati: number): Promise<PoRingkas[]> {
+    return ambilDaftar(await this.baca("DaftarPo", { toko, ...tanpaKosong({ status: f.status }), dari: f.dari, sampai: f.sampai, batas, lewati }), "vPos").map(kePo);
+  }
+  async detailPo(toko: string, id: string): Promise<PoDetail | null> {
+    const d = await this.baca("DetailPo", { toko, id });
+    const r = daftarPersis(d, "vPos")[0];
+    return r ? { po: kePo(r), kop: keKopPo(r), baris: daftarPersis(d, "vPoBarises").map(kePoBaris) } : null;
+  }
+  async poMenunggu(toko: string): Promise<PoRingkas[]> {
+    return ambilDaftar(await this.baca("PoMenunggu", { toko }), "vPos").map(kePo);
   }
   // ---- reports (8.4) ----
   async laporanStok(toko: string, f: FilterStok, batas: number, lewati: number) {

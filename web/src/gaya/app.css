@@ -1499,3 +1499,83 @@ a.ds-tautan:hover {
   font-size: 22px;
   font-variant-numeric: tabular-nums;
 }
+
+/* [rev 3.50] (decision 357) The A4 purchase order sheet ("PESANAN PEMBELIAN", Po.tsx): hidden on the screen, shown only while it prints
+   (the same switch as the report print: the class on <html> and the A4 @page of laporan.ts; the page around it is .jangan-cetak). */
+.lembar-po {
+  display: none;
+}
+@media print {
+  html.cetak-laporan .lembar-po {
+    display: block;
+    font-size: 11px;
+    color: #000;
+  }
+  html.cetak-laporan .lembar-po-kop {
+    border-bottom: 0.4mm solid #000;
+    padding-bottom: 2mm;
+  }
+  html.cetak-laporan .lembar-po-judul {
+    margin: 4mm 0 3mm;
+    text-align: center;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.5mm;
+  }
+  html.cetak-laporan .lembar-po th {
+    text-align: left;
+    font-weight: 600;
+  }
+  html.cetak-laporan .lembar-po-data th {
+    width: 22mm;
+    vertical-align: top;
+  }
+  html.cetak-laporan .lembar-po-baris {
+    width: 100%;
+    margin-top: 3mm;
+    border-collapse: collapse;
+  }
+  html.cetak-laporan .lembar-po-baris thead {
+    display: table-header-group;
+  }
+  html.cetak-laporan .lembar-po-baris th,
+  html.cetak-laporan .lembar-po-baris td {
+    padding: 0.8mm 1mm;
+    border-bottom: 0.2mm solid #999;
+  }
+  html.cetak-laporan .lembar-po-baris tr {
+    break-inside: avoid;
+  }
+  html.cetak-laporan .lembar-po .angka {
+    text-align: right;
+    white-space: nowrap;
+  }
+  html.cetak-laporan .lembar-po-ppn {
+    margin-top: 1mm;
+    font-size: 10px;
+  }
+  html.cetak-laporan .lembar-po-total {
+    margin-top: 2mm;
+    margin-left: auto;
+  }
+  html.cetak-laporan .lembar-po-total th {
+    padding-right: 4mm;
+  }
+  html.cetak-laporan .lembar-po-catatan {
+    margin-top: 2mm;
+  }
+  html.cetak-laporan .lembar-po-tanda {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 10mm;
+    break-inside: avoid;
+  }
+  html.cetak-laporan .lembar-po-tanda > div {
+    width: 60mm;
+    text-align: center;
+  }
+  html.cetak-laporan .lembar-po-tanda .ruang-tanda-tangan {
+    height: 20mm;
+    border-bottom: 0.2mm solid #000;
+  }
+}

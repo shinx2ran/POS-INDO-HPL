@@ -18,6 +18,7 @@ import type {
   Toko,
 } from "./jenis.ts";
 import type { BarisCekFaktur, FilterCekFaktur } from "./jenis-laporan.ts";
+import type { PoFake } from "./palsu-po.ts";
 import {
   type BarangPalsu,
   type Ctx,
@@ -52,7 +53,7 @@ interface SupplierPalsu {
   syarat: Record<string, { tempoHari: number; catatan: string | null }>;
 }
 
-interface BarisBeliPalsu {
+export interface BarisBeliPalsu {
   id: string;
   noBaris: number;
   barangId: string;
@@ -70,9 +71,11 @@ interface BarisBeliPalsu {
   pembulatan: number;
   dasarBiaya: number;
   biayaSatuan: number;
+  /** [rev 3.50] (decision 358) baris_pembelian.po_baris_id: the PO line this line receives, null when none */
+  poBarisId: string | null;
 }
 
-interface BeliPalsu {
+export interface BeliPalsu {
   id: string;
   tokoId: string;
   supplierId: string;
@@ -102,6 +105,8 @@ interface BeliPalsu {
   menggantiId: string | null;
   alasan: string | null;
   catatan: string | null;
+  /** [rev 3.50] (decision 358) pembelian.po_id: the purchase order this purchase realises, null when none */
+  poId: string | null;
   baris: BarisBeliPalsu[];
 }
 
@@ -249,6 +254,19 @@ const namaKunci = (s: string) => namaSupplier(s).toLowerCase();
 const namaMirip = (s: string) => s.replace(/[\s  -   　﻿]+/g, " ").trim().toLowerCase();
 const npwpDigit = (s: string) => s.replace(/[-.  ]/g, "") || null;
 const dokKunci = (d: Dok) => (d.pembelian_id ?? d.pembagian_ongkir_id)!;
+const POLA_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** [rev 3.50] (decision 358) _baca_muatan_pembelian's po_id and each line's po_baris_id: uuids or null (absent in an older app's payload); a
+ *  line linked without po_id is MUATAN_TIDAK_VALID {kolom: '<awalan>baris[i].po_baris_id'}. */
+function bacaPo(m: M, awalan: string): void {
+  const ada = (v: unknown) => v !== undefined && v !== null;
+  if (ada(m.po_id) && (typeof m.po_id !== "string" || !POLA_UUID.test(m.po_id))) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `${awalan}po_id` });
+  if (!Array.isArray(m.baris)) return;
+  (m.baris as unknown[]).forEach((b, k) => {
+    const pb = typeof b === "object" && b !== null ? (b as M).po_baris_id : undefined;
+    if (!ada(pb)) return;
+    if (typeof pb !== "string" || !POLA_UUID.test(pb) || !ada(m.po_id)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `${awalan}baris[${k + 1}].po_baris_id` });
+  });
+}
 
 function supplierAwal(): SupplierPalsu[] {
   const s = (n: number, nama: string, lain: Partial<SupplierPalsu>): SupplierPalsu => ({
@@ -292,6 +310,8 @@ export class PembelianPalsu {
   private urutKeputusan = 0;
 
   private readonly i: IndukBeli;
+  /** [rev 3.50] (decision 358) the purchase orders, for step 9a of simpan_pembelian (set by the adapter) */
+  po: PoFake | null = null;
 
   constructor(i: IndukBeli, cv: string, toko2: string, waktu: string) {
     this.i = i;
@@ -755,7 +775,7 @@ export class PembelianPalsu {
   }
 
   /** _simpan_satu_pembelian (4.6 steps 4a-19), shared by simpan_pembelian and koreksi_pembelian */
-  private simpanSatu(c: Ctx, n: M, per: Peringatan, opsi: { mengganti?: string; fakturSalin?: FakturPalsu | null; persetujuan?: string; muatan?: M } = {}) {
+  private simpanSatu(c: Ctx, n: M, per: Peringatan, opsi: { mengganti?: string; fakturSalin?: FakturPalsu | null; bukanPemilik?: boolean; persetujuan?: string; muatan?: M } = {}) {
     if (!this.stokAwal.includes(c.toko)) throw new Tolak("STOK_AWAL_BELUM_DIMUAT", { toko_id: c.toko });
     const s = this.supplier.find((x) => x.id === String(n.supplier_id).toLowerCase());
     if (!s) throw new Tolak("SUPPLIER_TIDAK_DITEMUKAN", { supplier_id: n.supplier_id });
@@ -802,6 +822,8 @@ export class PembelianPalsu {
       return { b, sj, qty: String(bn.qty), harga: Number(bn.harga_satuan) };
     });
     for (const x of nonaktif) per("BARANG_NONAKTIF", x);
+    // 9a. [rev 3.50] (decision 358) the purchase order this purchase realises
+    const real = this.po?.realisasi(c, n, info, s.id) ?? null;
     let h;
     try {
       h = hitungPembelian({
@@ -816,7 +838,11 @@ export class PembelianPalsu {
     if (h.total !== n.total_tampil) {
       throw new Tolak("TOTAL_BEDA", { total: h.total, total_tampil: n.total_tampil, baris: h.baris.map((x) => ({ no_baris: x.no_baris, jumlah: x.jumlah, ppn: x.ppn })) });
     }
-    if (opsi.persetujuan) this.i.pakai(c, opsi.persetujuan, "pembelian", h.total, { muatan: opsi.muatan });
+    // 5a. the senior's or the admin's entry: the owner approved exactly this payload; [rev 3.50] (decision 358) not when it matches its PO
+    if (opsi.bukanPemilik && real?.cocok !== true) {
+      if (!opsi.persetujuan) throw new Tolak("PO_TIDAK_COCOK", { ...real!.beda, po_id: real!.poId, perlu_persetujuan: true });
+      this.i.pakai(c, opsi.persetujuan, "pembelian", h.total, { muatan: opsi.muatan });
+    }
     let jt: string;
     if (n.cara_bayar === "tunai") jt = tglNota;
     else {
@@ -837,11 +863,12 @@ export class PembelianPalsu {
       hargaTermasukPpn: n.harga_termasuk_ppn === true, supplierPkp: pkpSup, pkpPembeli: pkpBeli, ppnDapatDikreditkan: h.ppn_dapat_dikreditkan,
       hargaJual: h.harga_jual, dppNilaiLain: h.dpp_nilai_lain, ppn: h.ppn, pembulatanPajak: h.pembulatan_pajak, total: h.total, dasarBiaya: h.dasar_biaya, nilaiStok: h.nilai_stok,
       pembulatanNilai: h.pembulatan_nilai, membalikId: null, menggantiId: opsi.mengganti ?? null, alasan: null,
-      catatan: (n.catatan as string | null | undefined) ?? null,
+      catatan: (n.catatan as string | null | undefined) ?? null, poId: real?.poId ?? null,
       baris: h.baris.map((x, i) => ({
         id: this.i.idBaru("bf"), noBaris: x.no_baris, barangId: info[i]!.b.id, satuanJualId: info[i]!.sj.id, kodeBarang: info[i]!.b.kode,
         namaBarang: info[i]!.b.nama, satuan: info[i]!.sj.satuan, isi: x.isi, qty: x.qty, qtyDasar: x.qty_dasar, hargaSatuan: x.harga_satuan,
         jumlah: x.jumlah, hargaJual: x.harga_jual, ppn: x.ppn, pembulatan: x.pembulatan, dasarBiaya: x.dasar_biaya, biayaSatuan: x.biaya_satuan,
+        poBarisId: real && typeof (n.baris as M[])[i]!.po_baris_id === "string" ? String((n.baris as M[])[i]!.po_baris_id).toLowerCase() : null,
       })),
     };
     this.pembelian.push(beli);
@@ -873,7 +900,10 @@ export class PembelianPalsu {
     }
     const bayarId = this.tulisLampiran(c, s.id, d, l, sesi);
     if (n.cara_bayar === "tunai" && l.kas.length === 0 && !l.bayar) per("PEMBELIAN_TUNAI_BELUM_DIBAYAR", { pembelian_id: idB });
-    return { pembelian: this.pembelianJson(idB), penyelesaian: selesai, faktur_masukan_id: fakturId, pembayaran_supplier_id: bayarId };
+    return {
+      pembelian: this.pembelianJson(idB), penyelesaian: selesai, faktur_masukan_id: fakturId, pembayaran_supplier_id: bayarId,
+      po: real ? { id: real.poId, nomor: real.nomor, status: this.po!.statusId(real.poId), cocok: real.cocok } : null,
+    };
   }
 
   private pembelianJson(idB: string) {
@@ -881,8 +911,8 @@ export class PembelianPalsu {
     return {
       id: b.id, nomor_nota: b.nomorNota, tanggal: b.tanggal, jatuh_tempo: b.jatuhTempo, harga_jual: b.hargaJual, ppn: b.ppn,
       pembulatan_pajak: b.pembulatanPajak, total: b.total, dasar_biaya: b.dasarBiaya, nilai_stok: b.nilaiStok, pembulatan_nilai: b.pembulatanNilai,
-      ppn_dapat_dikreditkan: b.ppnDapatDikreditkan, sisa_utang: this.sisa({ pembelian_id: b.id, pembagian_ongkir_id: null }),
-      baris: b.baris.map((x) => ({ id: x.id, no_baris: x.noBaris, lapisan_stok_id: x.id, qty_dasar: x.qtyDasar, biaya_satuan: x.biayaSatuan })),
+      ppn_dapat_dikreditkan: b.ppnDapatDikreditkan, sisa_utang: this.sisa({ pembelian_id: b.id, pembagian_ongkir_id: null }), po_id: b.poId,
+      baris: b.baris.map((x) => ({ id: x.id, no_baris: x.noBaris, lapisan_stok_id: x.id, qty_dasar: x.qtyDasar, biaya_satuan: x.biayaSatuan, po_baris_id: x.poBarisId })),
     };
   }
 
@@ -900,7 +930,7 @@ export class PembelianPalsu {
     this.pembelian.push({
       ...structuredClone(b), id: idR, jenis: "pembalikan", tanggal: c.tanggal, waktu: c.waktu, hargaJual: -b.hargaJual, dppNilaiLain: -b.dppNilaiLain, ppn: -b.ppn,
       pembulatanPajak: -b.pembulatanPajak, total: -b.total, dasarBiaya: -b.dasarBiaya, nilaiStok: -b.nilaiStok, pembulatanNilai: -b.pembulatanNilai,
-      membalikId: b.id, menggantiId: null, alasan, catatan: null, baris: [],
+      membalikId: b.id, menggantiId: null, alasan, catatan: null, poId: null, baris: [],
     });
     for (const x of b.baris) {
       const br = this.i.barang.find((y) => y.id === x.barangId)!;
@@ -931,13 +961,16 @@ export class PembelianPalsu {
       case "impor_supplier": return this.imporSupplier(c, m);
       case "simpan_pembelian": {
         this.senior(c);
-        const opsi: { persetujuan?: string; muatan?: M } = {};
+        bacaPo(m, "");
+        const opsi: { bukanPemilik?: boolean; persetujuan?: string; muatan?: M } = {};
         if (this.bukanPemilik(c)) {
           this.bukanLaci(c, (m.bayar as M | null | undefined)?.tempat);
           if (m.dokumen_lain_dikonfirmasi === true) throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "dokumen_lain_dikonfirmasi", peran: c.peran });
-          if (!m.persetujuan_id) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "persetujuan_id" });
+          // [rev 3.50] (decision 358) with po_id, whether an approval is needed is known only at step 9a
+          if (!m.persetujuan_id && !m.po_id) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "persetujuan_id" });
           const { versi: _v, persetujuan_id: _p, ...muatan } = m;
-          opsi.persetujuan = String(m.persetujuan_id);
+          opsi.bukanPemilik = true;
+          if (m.persetujuan_id) opsi.persetujuan = String(m.persetujuan_id);
           opsi.muatan = muatan;
         }
         return this.simpanSatu(c, m, per, opsi);
@@ -980,6 +1013,7 @@ export class PembelianPalsu {
         const idB = String(m.pembelian_id).toLowerCase();
         const pg = m.pengganti as M;
         if (pg.bayar != null || pg.versi != null) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "pengganti" });
+        bacaPo(pg, "pengganti.");
         const lama = this.pembelian.find((b) => b.id === idB && b.tokoId === c.toko && b.jenis === "pembelian");
         if (!lama) throw new Tolak("PEMBELIAN_TIDAK_DITEMUKAN", { pembelian_id: idB });
         if (String(pg.supplier_id).toLowerCase() !== lama.supplierId) throw new Tolak("KOREKSI_SUPPLIER_BEDA", { supplier_id: lama.supplierId });

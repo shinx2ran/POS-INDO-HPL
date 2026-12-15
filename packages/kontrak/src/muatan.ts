@@ -530,13 +530,17 @@ const KasTunai = z.object({ mutasi_uang_id: Id, jumlah: Uang.min(1) });
 const BayarLampiran = z.object({ tempat: z.enum(["laci", "rekening"]), jumlah: Uang.min(1), referensi: TeksNull(100).optional() });
 
 export const BarisPembelianMuatan = z.object({ barang_id: Id, satuan_jual_id: Id, qty: Qty, harga_satuan: Uang });
-/** simpan_pembelian (4.6). The device never sends a cost, tax figure, layer or number of its own. */
+/** [rev 3.50] (decision 358) A purchase line may name the PO line it receives (po_baris_id; only with the purchase's
+ *  po_id, else MUATAN_TIDAK_VALID {kolom: 'baris[i].po_baris_id'}). Optional: older app versions send none. */
+export const BarisPembelianRealisasiMuatan = BarisPembelianMuatan.extend({ po_baris_id: IdAtauNull.optional() });
+/** simpan_pembelian (4.6). The device never sends a cost, tax figure, layer or number of its own.
+ *  [rev 3.50] (decision 358) po_id: the approved purchase order this purchase realises (optional). */
 export const MuatanSimpanPembelian = z.object({
   versi: Versi, supplier_id: Id, supplier_pkp: BoolNull.optional(), nomor_nota: TeksIsi(60), tanggal_nota: Tanggal,
   tanggal_terima: Tanggal, cara_bayar: z.enum(["tunai", "tempo"]), jatuh_tempo: z.union([Tanggal, z.null()]).optional(),
   harga_termasuk_ppn: z.boolean(), total_tampil: Uang, catatan: TeksNull(200).optional(),
-  dokumen_lain_dikonfirmasi: z.boolean().optional(), persetujuan_id: IdAtauNull.optional(),
-  baris: z.array(BarisPembelianMuatan).min(1).max(150),
+  dokumen_lain_dikonfirmasi: z.boolean().optional(), persetujuan_id: IdAtauNull.optional(), po_id: IdAtauNull.optional(),
+  baris: z.array(BarisPembelianRealisasiMuatan).min(1).max(150),
   faktur: z.union([FakturMasukan, z.null()]).optional(),
   kas_tunai: z.union([z.array(KasTunai).max(50), z.null()]).optional(),
   bayar: z.union([BayarLampiran, z.null()]).optional(),
@@ -561,6 +565,24 @@ export const MuatanCatatFakturMasukan = z.discriminatedUnion("jenis", [
 export const MuatanCekFakturMasukan = z.object({
   versi: Versi, faktur_masukan_id: Id, hasil: z.enum(["cocok", "beda"]), catatan: TeksNull(200).optional(),
 }).refine((m) => m.hasil !== "beda" || (m.catatan ?? "").trim() !== "", { path: ["catatan"] });
+
+/** [rev 3.50] simpan_po (4.6 "Purchase order", decision 354): a purchase order of the store; the lines as a purchase
+ *  line is typed (the unit bought and its price incl. or excl. PPN per harga_termasuk_ppn). The database numbers it,
+ *  computes the estimate total and, for the owner, approves it at once. No total, number or date from the device. */
+export const MuatanSimpanPo = z.object({
+  versi: Versi, supplier_id: Id, harga_termasuk_ppn: z.boolean(), catatan: z.union([TeksSql(200), z.null()]).optional(),
+  baris: z.array(BarisPembelianMuatan).min(1).max(150),
+});
+/** [rev 3.50] putuskan_po (decision 354): the owner approves or rejects a waiting PO; no expiry. */
+export const MuatanPutuskanPo = z.object({
+  versi: Versi, po_id: Id, keputusan: z.enum(["disetujui", "ditolak"]), catatan: z.union([TeksSql(200), z.null()]).optional(),
+});
+/** [rev 3.50] batalkan_po (before anything is received) and tutup_po (an approved PO whose rest is not coming): alasan
+ *  required (ALASAN_WAJIB {kolom: 'alasan'}). */
+export const MuatanBatalkanPo = z.object({
+  versi: Versi, po_id: Id, alasan: TeksSql(200).refine((s) => potongSpasi(s) !== ""),
+});
+export const MuatanTutupPo = MuatanBatalkanPo;
 
 export const MuatanKoreksiPembelian = z.object({
   versi: Versi, pembelian_id: Id, alasan: Alasan, persetujuan_id: Id, pengganti: PenggantiPembelian,
@@ -806,6 +828,10 @@ export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   simpan_pembelian: MuatanSimpanPembelian,
   catat_faktur_masukan: MuatanCatatFakturMasukan,
   cek_faktur_masukan: MuatanCekFakturMasukan,
+  simpan_po: MuatanSimpanPo,
+  putuskan_po: MuatanPutuskanPo,
+  batalkan_po: MuatanBatalkanPo,
+  tutup_po: MuatanTutupPo,
   koreksi_pembelian: MuatanKoreksiPembelian,
   batalkan_pembelian: MuatanBatalkanPembelian,
   simpan_pembagian_ongkir: MuatanSimpanPembagianOngkir,

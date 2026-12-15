@@ -125,6 +125,8 @@ const MENU: Entri[] = [
   ] },
   { id: "pembelian", teks: "PEMBELIAN", Ikon: IkonTruk, butir: [
     { ke: "/pembelian", teks: "Pembelian", Ikon: IkonKeranjang, pembelian: true, admin: true },
+    // [rev 3.50] (decision 357) the purchase orders: the owner, and the admin where the store's admin_penuh is on (class pembelian)
+    { ke: "/po", teks: "Pesanan pembelian (PO)", Ikon: IkonNota, peran: ["pemilik", "admin"], pembelian: true, admin: true },
     // [rev 3.47] the admin has no Laporan: its freight bills and the input tax list are linked here
     { ke: "/pembelian/ongkir", teks: "Tagihan ongkir", Ikon: IkonTruk, peran: ["admin"], pembelian: true, admin: true },
     { ke: "/supplier", teks: "Supplier", Ikon: IkonGedung, pembelian: true, admin: true },

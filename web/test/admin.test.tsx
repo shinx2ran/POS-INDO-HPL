@@ -55,7 +55,7 @@ describe("the admin's frame", () => {
     pasang(a, "/tidak-ada");
     expect(await screen.findByRole("heading", { name: "Beranda admin" })).toBeTruthy();
     expect(screen.getByTestId("beranda-admin-toko").textContent).toBe("CV Contoh Jaya");
-    expect(tautanMenu()).toEqual(["Beranda admin", "Utang supplier", "Kas kantor", "Biaya", "Pembelian", "Tagihan ongkir", "Supplier", "PPN masukan", "Cek faktur pajak"]);
+    expect(tautanMenu()).toEqual(["Beranda admin", "Utang supplier", "Kas kantor", "Biaya", "Pembelian", "Pesanan pembelian (PO)", "Tagihan ongkir", "Supplier", "PPN masukan", "Cek faktur pajak"]);
     for (const t of ["Kasir", "Riwayat", "Kas harian", "Persetujuan", "Pelanggan", "Hitung stok", "Laporan", "PIN", "Pengaturan toko"]) {
       expect(screen.queryByRole("link", { name: t, exact: true } as never)).toBeNull();
     }

@@ -1,4 +1,4 @@
-// The 43 unique indexes of 2.3 ([rev 3.28] barang_kembaran_uidx; [rev 3.45] the two of 8.6 (5); [rev 3.49] mutasi_uang_pindah_tempat_uidx and mutasi_uang_membalik_uidx) (indexName of the @unique types in schema.gql, created by SQL Connect;
+// The 47 unique indexes of 2.3 ([rev 3.28] barang_kembaran_uidx; [rev 3.45] the two of 8.6 (5); [rev 3.49] mutasi_uang_pindah_tempat_uidx and mutasi_uang_membalik_uidx; [rev 3.50] the four of the PO tables) (indexName of the @unique types in schema.gql, created by SQL Connect;
 // periksa_aturan checks they exist; rev 3.4 dropped pelanggan_nama_toqoo_kunci_uidx with its column). For each, a row that passes every row rule but repeats the key of
 // a world row is refused 23505 naming that index. Runs inside pos.rutin, rolled back.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -17,12 +17,15 @@ const KASUS: [string, string, Baris, Langkah[]?][] = [
   ["baris_pembelian_lapisan_uidx", "BP1", { no_baris: 2 }],
   ["baris_pembelian_pembelian_no_uidx", "BP1", { lapisan_stok_id: K(1) },
     [{ nama: "L9", tabel: "lapisan_stok", baris: { ...BARIS.L2.baris, id: K(1), qty_sisa: 10 } }]],
+  ["baris_pesanan_pembelian_po_urutan_uidx", "BPS1", {}], // [rev 3.50] one line per PO and urutan
   ["batch_saldo_awal_toko_jenis_nomor_uidx", "BS", {}],
   ["harga_satuan_tingkat_dibuat_uidx", "H1", {}],
   ["hasil_opname_opname_barang_uidx", "HO1", {}],
   ["kategori_biaya_toko_nama_uidx", "KB1", { nama: "listrik air" }],
   ["kejadian_nota_nota_akhir_uidx", "KN1", { jenis: "dibatalkan", nota_pengganti_id: null, alasan: "Batal" }],
   ["kejadian_opname_akhir_uidx", "KO2", { jenis: "dibatalkan", alasan: "Ulang" }],
+  ["kejadian_po_akhir_uidx", "KPS2", { jenis: "ditolak", catatan: null }], // [rev 3.50] a PO ends once (decision 352)
+  ["kejadian_po_po_jenis_uidx", "KPS1", {}], // [rev 3.50] one row of each kind per PO: approved once
   ["keputusan_ppn_masukan_membalik_uidx", "KP2", {}],
   ["mutasi_stok_membalik_uidx", "MS4", {}],
   ["mutasi_uang_membalik_uidx", "MU18", {}], // [rev 3.49] one cancellation per expense (decision 345)
@@ -41,6 +44,7 @@ const KASUS: [string, string, Baris, Langkah[]?][] = [
   ["pembelian_mengganti_uidx", "PBL3", { kunci_perangkat: K(2) }],
   ["pembelian_toko_kunci_uidx", "PBL1", { nomor_nota: "INV-009", nomor_nota_kunci: "inv-009" }],
   ["pengaturan_pajak_toko_berlaku_dibuat_uidx", "P1", {}],
+  ["pesanan_pembelian_toko_nomor_uidx", "PSN1", {}], // [rev 3.50] a PO number once per store
   ["penyelesaian_stok_membalik_uidx", "PS2", {}],
   ["permintaan_aksi_kunci_tetap_uidx", "PQ1", {}],
   ["permintaan_persetujuan_pakai_uidx", "PPD", {}],
@@ -65,11 +69,11 @@ afterAll(async () => {
   await db?.tutup();
 });
 
-it("the database has exactly these 43 unique indexes (besides primary keys), each UNIQUE", async () => {
+it("the database has exactly these 47 unique indexes (besides primary keys), each UNIQUE", async () => {
   const r = await db.klien.query(`SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
     WHERE c.relnamespace = 'public'::regnamespace AND i.indisunique AND NOT i.indisprimary ORDER BY 1`);
   expect(r.rows.map((x) => x.relname)).toEqual(KASUS.map(([n]) => n).sort());
-  expect(new Set(KASUS.map(([n]) => n)).size).toBe(43);
+  expect(new Set(KASUS.map(([n]) => n)).size).toBe(47);
 });
 
 describe("a repeated key is refused 23505 by its index", () => {

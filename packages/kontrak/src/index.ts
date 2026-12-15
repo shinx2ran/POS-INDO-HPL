@@ -9,4 +9,5 @@ export * from "./kode.ts";
 export * from "./muatan.ts";
 export * from "./qty-hitung.ts";
 export * from "./surat-jalan.ts";
+export * from "./terbilang.ts";
 export * from "./uuid.ts";

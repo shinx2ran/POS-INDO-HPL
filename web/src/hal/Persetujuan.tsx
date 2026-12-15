@@ -1,8 +1,12 @@
 // Persetujuan (7.4): the requests waiting in the store in the top bar. An approver decides from the phone
 // (cara 'ponsel', signed in as themselves) or a request is decided at the counter with a PIN.
+// [rev 3.50] (decisions 354, 357) The owner's section "PO menunggu" (PoMenunggu): each waiting purchase order with its supplier, number,
+// estimate and lines, decided with "Setujui"/"Tolak" and a note (putuskan_po through KeputusanPo, no expiry); read again with the list.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import type { Jawaban } from "@pos/kontrak";
 import type { Persetujuan as P } from "../data/jenis.ts";
+import type { PoRingkas } from "../data/po.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { labelTempat } from "../data/label-laporan.ts";
 import { saring } from "../data/saring.ts";
@@ -12,6 +16,7 @@ import { FormPin, JUDUL_JENIS } from "../komponen/Persetujuan.tsx";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
+import { KeputusanPo } from "./Po.tsx";
 
 const PERAN_PENYETUJU = new Set(["kasir_senior", "pemilik"]);
 
@@ -70,6 +75,8 @@ export function HalPersetujuan() {
   const [cari, setCari] = useState("");
   /** [rev 3.49] the store's expense category names by id, read (owner only) when a 'biaya' request names one not known yet */
   const [kategori, setKategori] = useState<Record<string, string>>({});
+  /** [rev 3.50] the owner's waiting purchase orders (null until read; a failed read keeps the last list) */
+  const [poMenunggu, setPoMenunggu] = useState<PoRingkas[] | null>(null);
   const kategoriDiminta = useRef(new Set<string>());
 
   const pemilik = tokoAktif?.peran === "pemilik";
@@ -82,6 +89,11 @@ export function HalPersetujuan() {
     });
     if (h.ok) setDaftar(h.nilai);
     else setPesan(h.pesan);
+    // [rev 3.50] the waiting POs: the owner only (putuskan_po is the owner's); a read of its own, so a failure does not hide the requests
+    if (pemilik) {
+      const hp = await baca(() => adapter.poMenunggu(toko));
+      if (hp.ok) setPoMenunggu(hp.nilai);
+    }
   }, [adapter, baca, toko, pemilik]);
   useEffect(() => {
     void muat();
@@ -128,6 +140,28 @@ export function HalPersetujuan() {
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Persetujuan</Judul>
       {pesan ? <PesanInfo>{pesan}</PesanInfo> : null}
       <PesanTolak jawaban={tolak} />
+      {pemilik && poMenunggu?.length ? (
+        <section aria-label="PO menunggu" className="mb-4 flex flex-col gap-2">
+          <h2 className="font-semibold">PO menunggu</h2>
+          <ul className="flex flex-col gap-2" aria-label="Daftar PO menunggu">
+            {poMenunggu.map((po) => (
+              <li key={po.id} aria-label={`PO ${po.nomor}`} className="rounded bg-white p-3">
+                <div className="flex justify-between">
+                  <b>{po.supplierNama} · <Link className="text-blue-700 underline" to={`/po/${po.id}`}>{po.nomor}</Link></b>
+                  <span>{rupiah(po.total)}</span>
+                </div>
+                <div className="text-xs text-slate-600">
+                  {po.jumlahBaris} baris · {po.hargaTermasukPpn ? "harga termasuk PPN" : "harga belum termasuk PPN"}{po.catatan ? ` · ${po.catatan}` : ""}
+                </div>
+                <div className="text-xs text-slate-500">dari {po.dibuatOlehNama ?? "?"} · {waktuTampil(po.dibuatPada)}</div>
+                <div className="mt-2">
+                  <KeputusanPo toko={toko} po={po} onSelesai={(teks) => { setPesan(teks); void muat(); }} onTolak={() => void muat()} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {daftar?.length ? <SaringDaftar nilai={cari} ubah={setCari} placeholder="Cari jenis, nomor, jumlah, alasan, peminta" hasil={{ tampil: tampil.length, total: daftar.length }} /> : null}
       {daftar?.length === 0 ? <p className="text-slate-400">Tidak ada permintaan</p> : null}
       {!!daftar?.length && !tampil.length ? <TidakCocok onHapus={() => setCari("")} /> : null}

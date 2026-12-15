@@ -9,17 +9,24 @@
 // is unknown the purchase is FROZEN with its key: every field and the store select are locked; only "Kirim ulang" (the same request)
 // or "Periksa" (what the database stored) is possible. It comes back frozen after leaving the screen (the whole form is kept in the
 // intent's display copy), and an ok that landed meanwhile is shown once on return. An approval decided after the screen was left sends nothing.
+// [rev 3.50] (decision 358) "Terima barang" of a PO opens `/pembelian/baru?po=<id>`: the form pre-filled from the PO's open lines (formDariPo),
+// the supplier and the price basis fixed to the PO's, each line linked (po_baris_id) and the payload naming po_id. Each line shows its PO line
+// and what differs (not in the PO, more than open, a higher price; money attached differs too). An admin's or a senior's purchase that
+// matches saves without the owner's approval; with a difference it asks first, as before. The database decides: a PO_TIDAK_COCOK with
+// perlu_persetujuan (the open quantity changed meanwhile) opens the approval and the PO is read again. The owner never asks. The PO link is
+// part of the form, so a purchase restored frozen keeps it; a purchase of this screen still kept in the tab is restored before any PO opens.
 import { type DataKoreksiPembelian, type DataSimpanPembelian, type Jawaban, PESAN_KODE } from "@pos/kontrak";
 import { cari as cariBarang } from "@pos/cari";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import type { BarisKatalog, KasPembelianTunai, PembelianDetail, PengaturanPajakBaris, Supplier } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { type FormBeli, formDariPembelian, muatanPembelian, pratinjauPembelian } from "../data/pembelian.ts";
+import { type BedaPo, bedaPo, formDariPo, LABEL_BEDA, LABEL_STATUS_PO, type PoDetail } from "../data/po.ts";
 import { qtyMasukan, qtyTampil, rupiah, tanggalWib } from "../data/waktu.ts";
 import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, judulTolakSupplier, PilihSupplier, periksaNiat } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
-import { type HasilTulis, useNiat } from "../komponen/niat.ts";
+import { type HasilTulis, niatTersimpan, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { KotakQty } from "../komponen/KotakQty.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
@@ -31,7 +38,41 @@ const formKosong = (hari: string): FormBeli => ({
 });
 
 export function HalPembelianBaru() {
-  return <GerbangPembelian><FormPembelian lama={null} /></GerbangPembelian>;
+  return <GerbangPembelian><MuatPembelianBaru /></GerbangPembelian>;
+}
+
+/** The storage name of the new purchase's intent (useNiat). */
+const SIMPAN_BARU = "pembelian-baru";
+
+function MuatPembelianBaru() {
+  const [param] = useSearchParams();
+  const idPo = param.get("po");
+  if (!idPo) return <FormPembelian lama={null} poAwal={null} />;
+  return <MuatPoBeli key={idPo} id={idPo} />;
+}
+
+/** [rev 3.50] (decision 358) `/pembelian/baru?po=<id>`: the PO read first (this store's, approved and open), then the form filled from it. */
+function MuatPoBeli({ id }: { id: string }) {
+  const { adapter, tokoAktif, saya } = useApp();
+  const baca = useBaca();
+  const toko = tokoAktif!.toko.id;
+  // a purchase of this screen still kept in the tab (frozen, or an ok answer waiting to be shown) comes first: the form restores it as it was
+  // sent, with its own PO link or none
+  const [tersimpan] = useState(() => niatTersimpan(saya?.uid ?? "", toko, SIMPAN_BARU).length > 0);
+  const [po, setPo] = useState<PoDetail | null | undefined>(undefined);
+  const [pesan, setPesan] = useState<string | null>(null);
+  useEffect(() => {
+    if (tersimpan) return;
+    void baca(() => adapter.detailPo(toko, id)).then((h) => (h.ok ? setPo(h.nilai) : setPesan(h.pesan)));
+  }, [adapter, baca, toko, id, tersimpan]);
+  if (tersimpan) return <FormPembelian lama={null} poAwal={null} />;
+  if (pesan) return <PesanInfo warna="kuning">{pesan}</PesanInfo>;
+  if (po === undefined) return <p className="text-slate-500">Memuat…</p>;
+  if (po === null) return <PesanInfo warna="kuning">{PESAN_KODE.PO_TIDAK_DITEMUKAN}.</PesanInfo>;
+  if (po.po.status !== "disetujui") {
+    return <PesanInfo warna="kuning">{PESAN_KODE.PO_TIDAK_TERBUKA} (PO {po.po.nomor}: {LABEL_STATUS_PO[po.po.status]}).</PesanInfo>;
+  }
+  return <FormPembelian lama={null} poAwal={po} />;
 }
 
 /** /pembelian/:id/koreksi: the owner's Koreksi of a purchase, starting from the old one. */
@@ -52,7 +93,7 @@ function MuatKoreksi() {
   if (pesan) return <PesanInfo warna="kuning">{pesan}</PesanInfo>;
   if (lama === undefined) return <p className="text-slate-500">Memuat…</p>;
   if (lama === null || lama.jenis !== "pembelian") return <PesanInfo warna="kuning">Pembelian tidak ditemukan.</PesanInfo>;
-  return <FormPembelian key={lama.id} lama={lama} />;
+  return <FormPembelian key={lama.id} lama={lama} poAwal={null} />;
 }
 
 interface Hasil {
@@ -62,6 +103,8 @@ interface Hasil {
   sisa: number;
   peringatan: Jawaban["peringatan"];
   tambahan: string | null;
+  /** [rev 3.50] the PO this purchase received, for "Buka PO" */
+  poId: string | null;
 }
 
 /** The one intent of this form. Its display copy is the banner's label and the form as it was sent. */
@@ -75,12 +118,12 @@ export function formBeliBaru(f: FormBeli, admin: boolean): FormBeli {
   return admin && f.bayar?.tempat === "laci" ? { ...f, bayar: null } : f;
 }
 
-function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
+function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal: PoDetail | null }) {
   const { adapter, tokoAktif, katalog: kat, tokoJual } = useApp();
   const baca = useBaca();
   const navigate = useNavigate();
   const toko = tokoAktif!.toko.id;
-  const niat = useNiat(toko, { simpan: lama ? `koreksi-${lama.id}` : "pembelian-baru" });
+  const niat = useNiat(toko, { simpan: lama ? `koreksi-${lama.id}` : SIMPAN_BARU });
   const peran = tokoAktif!.peran;
   // [rev 3.47] (decision 330) the admin is the non-owner path too (the owner's approval first), and never pays from the drawer
   const admin = peran === "admin";
@@ -98,7 +141,7 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
   const [pesan, setPesan] = useState<string | null>(null);
   // a purchase restored frozen (this screen was left and opened again) shows its form, locked, as it was sent
   const [pulih] = useState<Tampil | null>(() => (niat.tidakPasti(NAMA) ? ((niat.tampilnya(NAMA) as Tampil | undefined) ?? null) : null));
-  const [f, setF] = useState<FormBeli>(() => pulih?.f ?? (lama ? formDariPembelian(lama, hari) : formKosong(hari)));
+  const [f, setF] = useState<FormBeli>(() => pulih?.f ?? (lama ? formDariPembelian(lama, hari) : poAwal ? formDariPo(poAwal, hari) : formKosong(hari)));
   const [cari, setCari] = useState("");
   const [ganda, setGanda] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
@@ -107,6 +150,24 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
   const [alasan, setAlasan] = useState(pulih?.alasan ?? "");
   const beku = niat.tidakPasti(NAMA);
   const kunciForm = beku || niat.sibuk;
+  // [rev 3.50] (decision 358) the PO this purchase receives, as last read: its open lines and prices, for the differences shown and for
+  // whether an admin or a senior must ask the owner first (read again after a refusal about the PO)
+  const idPo = lama ? null : (f.poId ?? null);
+  const [po, setPo] = useState<PoDetail | null>(() => (poAwal && poAwal.po.id === idPo ? poAwal : null));
+  const muatPo = useCallback(async () => {
+    if (!idPo) return;
+    const h = await baca(() => adapter.detailPo(toko, idPo));
+    if (h.ok) setPo(h.nilai);
+  }, [adapter, baca, toko, idPo]);
+  useEffect(() => {
+    if (idPo && po?.po.id !== idPo) void muatPo();
+    // when the form names another PO (a purchase restored frozen)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idPo]);
+  const beda = useMemo(() => (idPo && po?.po.id === idPo ? bedaPo(f, po) : null), [f, po, idPo]);
+  // an admin or a senior asks the owner first, except for a purchase that matches its PO (decision 358); with the PO not read the database
+  // decides (PO_TIDAK_COCOK with perlu_persetujuan opens the approval)
+  const perluSetuju = senior && (!idPo || (beda !== null && !beda.cocok));
   // [rev 3.47] a restored request sent from the drawer before this member was made admin shows "laci" while it is frozen; once it ends
   // (ok, refused, or settled by Periksa) an admin's form drops it: "Tidak", so the admin chooses again
   useEffect(() => {
@@ -200,10 +261,11 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
       const d = jawaban.data as DataKoreksiPembelian;
       setHasil({ id: d.pembelian_baru.pembelian.id, nomor: d.pembelian_baru.pembelian.nomor_nota, total: d.pembelian_baru.pembelian.total,
         sisa: d.pembelian_baru.pembelian.sisa_utang, peringatan: jawaban.peringatan,
-        tambahan: `Pembayaran dipindah ${rupiah(d.pindahan)}${d.kredit_supplier ? `, kredit supplier ${rupiah(d.kredit_supplier)}` : ""}.` });
+        tambahan: `Pembayaran dipindah ${rupiah(d.pindahan)}${d.kredit_supplier ? `, kredit supplier ${rupiah(d.kredit_supplier)}` : ""}.`, poId: null });
     } else {
       const d = jawaban.data as DataSimpanPembelian;
-      setHasil({ id: d.pembelian.id, nomor: d.pembelian.nomor_nota, total: d.pembelian.total, sisa: d.pembelian.sisa_utang, peringatan: jawaban.peringatan, tambahan: null });
+      setHasil({ id: d.pembelian.id, nomor: d.pembelian.nomor_nota, total: d.pembelian.total, sisa: d.pembelian.sisa_utang, peringatan: jawaban.peringatan,
+        tambahan: d.po ? `PO ${d.po.nomor}: ${LABEL_STATUS_PO[d.po.status]}.` : null, poId: d.po?.id ?? null });
     }
   };
   /** The purchase is done (the answer is ok, from the send or from Periksa): its key ends here. */
@@ -221,9 +283,19 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const urus = (h: HasilTulis<Record<string, unknown>>) => {
+  const urus = (h: HasilTulis<Record<string, unknown>>, terkirim?: Record<string, unknown>) => {
     if (h.jenis === "ok") selesai(h.jawaban);
-    else if (h.jenis === "tolak") setTolak(h.jawaban);
+    else if (h.jenis === "tolak") {
+      setTolak(h.jawaban);
+      if (idPo && h.jawaban.kode.startsWith("PO_")) void muatPo();
+      // [rev 3.50] (decision 358) the purchase does not match its PO (as the database sees it now): the owner's approval of exactly what was
+      // sent, then the same request with persetujuan_id under the same key
+      const m = terkirim ?? niat.tertahan(NAMA)?.muatan;
+      if (h.jawaban.kode === "PO_TIDAK_COCOK" && h.jawaban.rincian?.perlu_persetujuan === true && senior && !lama && m && !m.persetujuan_id) {
+        const { versi: _v, persetujuan_id: _p, ...rincian } = m;
+        setMinta({ jenis: "pembelian", rincian, muatan: m });
+      }
+    }
     else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
     // "periksa": the purchase is frozen; the banner offers the same request again
   };
@@ -232,7 +304,7 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
     setTolak(null);
     // the form as it is now is kept with the intent: a screen opened again shows it, locked, if the outcome is unknown
     const salinan: Tampil = { label: `${lama ? "Koreksi pembelian" : "Pembelian"} nota ${f.nomorNota.trim()}, ${rupiah(total)}`, f, alasan };
-    urus(await niat.tulis(NAMA, lama ? "koreksi_pembelian" : "simpan_pembelian", muatan, salinan));
+    urus(await niat.tulis(NAMA, lama ? "koreksi_pembelian" : "simpan_pembelian", muatan, salinan), muatan);
   };
   const ulang = async () => {
     setPesan(null);
@@ -263,7 +335,7 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
       return;
     }
     const muatan = muatanPembelian(formBeliBaru(f, admin), total, { supplierPkpDiketahui: diketahui, dokumenLain });
-    if (senior) {
+    if (perluSetuju) {
       const { versi: _v, ...rincian } = muatan;
       setMinta({ jenis: "pembelian", rincian, muatan });
       return;
@@ -279,6 +351,7 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
         <DaftarPeringatan peringatan={hasil.peringatan} />
         <div className="flex gap-2">
           <Tombol onClick={() => navigate(`/pembelian/${hasil.id}`)}>Buka pembelian</Tombol>
+          {hasil.poId ? <Tombol varian="kedua" onClick={() => navigate(`/po/${hasil.poId}`)}>Buka PO</Tombol> : null}
           {!lama ? <Tombol varian="kedua" onClick={() => { setHasil(null); setF(formKosong(hari)); setGanda(null); }}>Pembelian lain</Tombol> : null}
           <Tombol varian="kedua" onClick={() => navigate("/pembelian")}>Daftar pembelian</Tombol>
         </div>
@@ -292,7 +365,8 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
       <Judul kanan={<Link className="text-sm text-blue-700 underline" to={lama ? `/pembelian/${lama.id}` : "/pembelian"}>Kembali</Link>}>
         {lama ? `Koreksi pembelian ${lama.nomorNota}` : "Pembelian baru"}
       </Judul>
-      {senior ? <PesanInfo>{admin ? "Admin" : "Kasir senior"}: pembelian disimpan setelah pemilik menyetujui.</PesanInfo> : null}
+      {senior && !idPo ? <PesanInfo>{admin ? "Admin" : "Kasir senior"}: pembelian disimpan setelah pemilik menyetujui.</PesanInfo> : null}
+      {idPo ? <InfoPo idPo={idPo} nomor={po?.po.nomor ?? null} beda={beda} senior={senior} /> : null}
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {beku ? (
         <BannerBelumPasti label={(niat.tampilnya(NAMA) as Tampil | undefined)?.label} sebutan={lama ? "koreksi pembelian" : "pembelian"} sibuk={niat.sibuk}
@@ -301,6 +375,7 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
       <fieldset disabled={kunciForm} className="flex flex-col gap-3">
         <section aria-label="Nota supplier" className="grid grid-cols-2 gap-2 rounded bg-white p-3 sm:grid-cols-4">
           {lama ? <div className="text-sm">Supplier<div className="font-semibold">{lama.supplierNama}</div></div>
+            : idPo ? <div className="text-sm">Supplier<div className="font-semibold" data-testid="supplier-po">{sup?.nama ?? po?.po.supplierNama ?? ""}</div></div>
             : <PilihSupplier daftar={supplier.filter((s) => s.aktif && !s.ekspedisi)} nilai={f.supplierId} ubah={pilihSupplier} />}
           {sup && sup.pkp === null ? (
             <label className="flex flex-col text-sm">Supplier PKP? (sekali, disimpan)
@@ -325,7 +400,7 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
               <input aria-label="Jatuh tempo" type="date" className="rounded border px-2 py-1" value={f.jatuhTempo} onChange={(e) => ubah({ jatuhTempo: e.target.value })} />
             </label>
           ) : null}
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Harga termasuk PPN" checked={f.hargaTermasukPpn} onChange={(e) => ubah({ hargaTermasukPpn: e.target.checked })} />Harga di nota sudah termasuk PPN</label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Harga termasuk PPN" checked={f.hargaTermasukPpn} disabled={!!idPo} onChange={(e) => ubah({ hargaTermasukPpn: e.target.checked })} />Harga di nota sudah termasuk PPN</label>
           <label className="flex flex-col text-sm sm:col-span-2">Catatan<input aria-label="Catatan pembelian" maxLength={200} className="rounded border px-2 py-1" value={f.catatan} onChange={(e) => ubah({ catatan: e.target.value })} /></label>
         </section>
         {ganda ? <PesanInfo warna="kuning">{ganda}</PesanInfo> : null}
@@ -372,7 +447,7 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
             ) : null}
           </div>
           <table className="w-full text-sm" aria-label="Baris pembelian">
-            <thead><tr className="border-b text-left"><th>#</th><th>Barang</th><th>Satuan</th><th>Qty</th><th>Harga satuan (nota)</th><th className="text-right">Jumlah</th><th className="text-right">PPN</th><th /></tr></thead>
+            <thead><tr className="border-b text-left"><th>#</th><th>Barang</th><th>Satuan</th><th>Qty</th><th>Harga satuan (nota)</th>{beda ? <th>PO</th> : null}<th className="text-right">Jumlah</th><th className="text-right">PPN</th><th /></tr></thead>
             <tbody>
               {f.baris.map((b, i) => {
                 const hb = pratinjau?.ok ? pratinjau.hasil.baris[i] : undefined;
@@ -384,6 +459,7 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
                     <td><KotakQty titikKoma aria-label={`Qty baris ${i + 1}`} className={`w-20 rounded border px-1 ${b.qty === null ? "border-red-500" : ""}`} value={b.qtyTeks}
                       onTeks={(t) => ubahBaris(i, { qtyTeks: t, qty: qtyMasukan(t) })} /></td>
                     <td className="w-40"><InputUang id={`harga-${b.kunci}`} label={`Harga baris ${i + 1}`} nilai={b.harga} ubah={(n) => ubahBaris(i, { harga: n })} /></td>
+                    {beda ? <SelPo x={beda.baris[i]} no={i + 1} /> : null}
                     <td className="text-right">{hb ? rupiah(hb.jumlah) : "–"}</td>
                     <td className="text-right">{hb ? rupiah(hb.ppn) : "–"}</td>
                     <td><Tombol varian="kedua" aria-label={`Hapus baris ${i + 1}`} onClick={() => ubah({ baris: f.baris.filter((_, k) => k !== i) })}>×</Tombol></td>
@@ -463,16 +539,51 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
         ) : null}
         <div className="flex gap-2">
           <Tombol disabled={!pratinjau?.ok} onClick={() => void simpan()}>
-            {lama ? "Simpan koreksi" : senior ? "Minta persetujuan & simpan" : "Simpan pembelian"}{pratinjau?.ok ? ` (${rupiah(total)})` : ""}
+            {lama ? "Simpan koreksi" : perluSetuju ? "Minta persetujuan & simpan" : "Simpan pembelian"}{pratinjau?.ok ? ` (${rupiah(total)})` : ""}
           </Tombol>
         </div>
       </fieldset>
       {minta ? (
         <DialogPersetujuan toko={toko} jenisAksi={minta.jenis} rujukanId={lama?.id ?? null} rincian={minta.rincian} alasanAwal={lama ? alasan : admin ? "Pembelian oleh admin" : "Pembelian oleh kasir senior"}
-          keterangan={`${sup?.nama ?? lama?.supplierNama ?? ""} · nota ${f.nomorNota} · ${rupiah(total)}`}
+          keterangan={`${sup?.nama ?? lama?.supplierNama ?? ""} · nota ${f.nomorNota} · ${rupiah(total)}${idPo && po ? ` · PO ${po.po.nomor}` : ""}`}
           onTutup={() => setMinta(null)}
           onDisetujui={(pid) => { const m = minta.muatan; setMinta(null); void kirimMuatan({ ...m, persetujuan_id: pid }); }} />
       ) : null}
     </div>
+  );
+}
+
+/** [rev 3.50] (decision 358) Which PO this purchase receives, and whether it matches (for an admin or a senior: whether the owner is asked). */
+function InfoPo({ idPo, nomor, beda, senior }: { idPo: string; nomor: string | null; beda: BedaPo | null; senior: boolean }) {
+  const bagian: string[] = [];
+  if (beda) {
+    for (const jenis of ["tidak_di_po", "qty", "harga"] as const) {
+      const no = beda.baris.flatMap((x, i) => (x.beda.includes(jenis) ? [i + 1] : []));
+      if (no.length) bagian.push(`${LABEL_BEDA[jenis]} (baris ${no.join(", ")})`);
+    }
+    if (beda.bayar) bagian.push("Ada pembayaran");
+    if (beda.kasTunai) bagian.push("Ada kas pembelian tunai");
+  }
+  return (
+    <PesanInfo warna={beda && !beda.cocok ? "kuning" : "biru"}>
+      <div>Terima barang dari <Link className="underline" to={`/po/${idPo}`}>PO {nomor ?? ""}</Link></div>
+      {beda ? (
+        <div data-testid="cocok-po">
+          {beda.cocok ? "Sesuai PO." : `Berbeda dengan PO: ${bagian.join("; ")}.`}
+          {senior ? (beda.cocok ? " Tidak perlu persetujuan pemilik." : " Perlu persetujuan pemilik.") : ""}
+        </div>
+      ) : null}
+    </PesanInfo>
+  );
+}
+
+/** The PO cell of one line: the PO line's open quantity and price, and what differs. */
+function SelPo({ x, no }: { x: BedaPo["baris"][number] | undefined; no: number }) {
+  if (!x) return <td />;
+  return (
+    <td className="text-xs" data-testid={`po-baris-${no}`}>
+      {x.po ? <div>Sisa {qtyTampil(x.po.qtySisa)} · {rupiah(x.po.hargaSatuan)}</div> : null}
+      {x.beda.map((b) => <div key={b} className="font-semibold text-red-700">{LABEL_BEDA[b]}</div>)}
+    </td>
   );
 }

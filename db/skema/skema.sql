@@ -164,6 +164,7 @@ CREATE TABLE public.baris_pembelian (
     barang_id uuid NOT NULL,
     lapisan_stok_id uuid NOT NULL,
     pembelian_id uuid NOT NULL,
+    po_baris_id uuid,
     satuan_jual_id uuid NOT NULL,
     toko_id uuid NOT NULL,
     biaya_satuan bigint NOT NULL,
@@ -183,6 +184,19 @@ CREATE TABLE public.baris_pembelian (
     qty numeric(14,3) NOT NULL,
     qty_dasar numeric(14,3) NOT NULL,
     satuan text NOT NULL
+);
+
+CREATE TABLE public.baris_pesanan_pembelian (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    barang_id uuid NOT NULL,
+    po_id uuid NOT NULL,
+    satuan_jual_id uuid NOT NULL,
+    toko_id uuid NOT NULL,
+    dibuat_pada timestamp with time zone NOT NULL,
+    harga_satuan bigint NOT NULL,
+    qty numeric(14,3) NOT NULL,
+    qty_dasar numeric(14,3) NOT NULL,
+    urutan integer NOT NULL
 );
 
 CREATE TABLE public.batch_saldo_awal (
@@ -341,6 +355,18 @@ CREATE TABLE public.kejadian_opname (
     permintaan_aksi_id uuid NOT NULL,
     tanggal date NOT NULL,
     waktu timestamp with time zone NOT NULL
+);
+
+CREATE TABLE public.kejadian_po (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    po_id uuid NOT NULL,
+    toko_id uuid NOT NULL,
+    catatan text,
+    dibuat_oleh text NOT NULL,
+    dibuat_pada timestamp with time zone NOT NULL,
+    jenis text NOT NULL,
+    permintaan_aksi_id uuid NOT NULL,
+    po_akhir uuid
 );
 
 CREATE TABLE public.keputusan_ppn_masukan (
@@ -604,6 +630,7 @@ CREATE TABLE public.pembayaran_supplier (
 CREATE TABLE public.pembelian (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
     pengaturan_pajak_id uuid,
+    po_id uuid,
     supplier_id uuid NOT NULL,
     toko_id uuid NOT NULL,
     alasan text,
@@ -739,6 +766,20 @@ CREATE TABLE public.permintaan_persetujuan (
     permintaan_id uuid,
     rincian jsonb,
     rujukan_id uuid
+);
+
+CREATE TABLE public.pesanan_pembelian (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    supplier_id uuid NOT NULL,
+    toko_id uuid NOT NULL,
+    catatan text,
+    dibuat_oleh text NOT NULL,
+    dibuat_pada timestamp with time zone NOT NULL,
+    harga_termasuk_ppn boolean NOT NULL,
+    nomor text NOT NULL,
+    permintaan_aksi_id uuid NOT NULL,
+    tanggal date NOT NULL,
+    total bigint NOT NULL
 );
 
 CREATE TABLE public.pindah_uang (
@@ -976,6 +1017,9 @@ ALTER TABLE ONLY public.baris_pembagian_ongkir
 ALTER TABLE ONLY public.baris_pembelian
     ADD CONSTRAINT baris_pembelian_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.baris_pesanan_pembelian
+    ADD CONSTRAINT baris_pesanan_pembelian_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.batch_saldo_awal
     ADD CONSTRAINT batch_saldo_awal_pkey PRIMARY KEY (id);
 
@@ -1008,6 +1052,9 @@ ALTER TABLE ONLY public.kejadian_nota
 
 ALTER TABLE ONLY public.kejadian_opname
     ADD CONSTRAINT kejadian_opname_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.kejadian_po
+    ADD CONSTRAINT kejadian_po_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.keputusan_ppn_masukan
     ADD CONSTRAINT keputusan_ppn_masukan_pkey PRIMARY KEY (id);
@@ -1062,6 +1109,9 @@ ALTER TABLE ONLY public.permintaan_aksi
 
 ALTER TABLE ONLY public.permintaan_persetujuan
     ADD CONSTRAINT permintaan_persetujuan_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.pesanan_pembelian
+    ADD CONSTRAINT pesanan_pembelian_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.pindah_uang
     ADD CONSTRAINT pindah_uang_pkey PRIMARY KEY (id);
@@ -1178,9 +1228,21 @@ CREATE INDEX "baris_pembelian_pembelianId_idx" ON public.baris_pembelian USING b
 
 CREATE UNIQUE INDEX baris_pembelian_pembelian_no_uidx ON public.baris_pembelian USING btree (pembelian_id, no_baris);
 
+CREATE INDEX "baris_pembelian_poBarisId_idx" ON public.baris_pembelian USING btree (po_baris_id);
+
 CREATE INDEX "baris_pembelian_satuanJualId_idx" ON public.baris_pembelian USING btree (satuan_jual_id);
 
 CREATE INDEX "baris_pembelian_tokoId_idx" ON public.baris_pembelian USING btree (toko_id);
+
+CREATE INDEX "baris_pesanan_pembelian_barangId_idx" ON public.baris_pesanan_pembelian USING btree (barang_id);
+
+CREATE INDEX "baris_pesanan_pembelian_poId_idx" ON public.baris_pesanan_pembelian USING btree (po_id);
+
+CREATE UNIQUE INDEX baris_pesanan_pembelian_po_urutan_uidx ON public.baris_pesanan_pembelian USING btree (po_id, urutan);
+
+CREATE INDEX "baris_pesanan_pembelian_satuanJualId_idx" ON public.baris_pesanan_pembelian USING btree (satuan_jual_id);
+
+CREATE INDEX "baris_pesanan_pembelian_tokoId_idx" ON public.baris_pesanan_pembelian USING btree (toko_id);
 
 CREATE INDEX "batch_saldo_awal_tokoId_idx" ON public.batch_saldo_awal USING btree (toko_id);
 
@@ -1239,6 +1301,14 @@ CREATE UNIQUE INDEX kejadian_opname_akhir_uidx ON public.kejadian_opname USING b
 CREATE INDEX "kejadian_opname_stokOpnameId_idx" ON public.kejadian_opname USING btree (stok_opname_id);
 
 CREATE INDEX "kejadian_opname_tokoId_idx" ON public.kejadian_opname USING btree (toko_id);
+
+CREATE UNIQUE INDEX kejadian_po_akhir_uidx ON public.kejadian_po USING btree (po_akhir);
+
+CREATE INDEX "kejadian_po_poId_idx" ON public.kejadian_po USING btree (po_id);
+
+CREATE UNIQUE INDEX kejadian_po_po_jenis_uidx ON public.kejadian_po USING btree (po_id, jenis);
+
+CREATE INDEX "kejadian_po_tokoId_idx" ON public.kejadian_po USING btree (toko_id);
 
 CREATE UNIQUE INDEX keputusan_ppn_masukan_membalik_uidx ON public.keputusan_ppn_masukan USING btree (membalik_keputusan_id);
 
@@ -1348,6 +1418,8 @@ CREATE UNIQUE INDEX pembelian_mengganti_uidx ON public.pembelian USING btree (me
 
 CREATE INDEX "pembelian_pengaturanPajakId_idx" ON public.pembelian USING btree (pengaturan_pajak_id);
 
+CREATE INDEX "pembelian_poId_idx" ON public.pembelian USING btree (po_id);
+
 CREATE INDEX "pembelian_supplierId_idx" ON public.pembelian USING btree (supplier_id);
 
 CREATE INDEX "pembelian_tokoId_idx" ON public.pembelian USING btree (toko_id);
@@ -1381,6 +1453,12 @@ CREATE UNIQUE INDEX permintaan_persetujuan_pakai_uidx ON public.permintaan_perse
 CREATE UNIQUE INDEX permintaan_persetujuan_putusan_uidx ON public.permintaan_persetujuan USING btree (kunci_putusan);
 
 CREATE INDEX "permintaan_persetujuan_tokoId_idx" ON public.permintaan_persetujuan USING btree (toko_id);
+
+CREATE INDEX "pesanan_pembelian_supplierId_idx" ON public.pesanan_pembelian USING btree (supplier_id);
+
+CREATE INDEX "pesanan_pembelian_tokoId_idx" ON public.pesanan_pembelian USING btree (toko_id);
+
+CREATE UNIQUE INDEX pesanan_pembelian_toko_nomor_uidx ON public.pesanan_pembelian USING btree (toko_id, nomor);
 
 CREATE INDEX "pindah_uang_tokoId_idx" ON public.pindah_uang USING btree (toko_id);
 
@@ -1532,10 +1610,25 @@ ALTER TABLE ONLY public.baris_pembelian
     ADD CONSTRAINT baris_pembelian_pembelian_id_fkey FOREIGN KEY (pembelian_id) REFERENCES public.pembelian(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.baris_pembelian
+    ADD CONSTRAINT baris_pembelian_po_baris_id_fkey FOREIGN KEY (po_baris_id) REFERENCES public.baris_pesanan_pembelian(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.baris_pembelian
     ADD CONSTRAINT baris_pembelian_satuan_jual_id_fkey FOREIGN KEY (satuan_jual_id) REFERENCES public.satuan_jual(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.baris_pembelian
     ADD CONSTRAINT baris_pembelian_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.baris_pesanan_pembelian
+    ADD CONSTRAINT baris_pesanan_pembelian_barang_id_fkey FOREIGN KEY (barang_id) REFERENCES public.barang(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.baris_pesanan_pembelian
+    ADD CONSTRAINT baris_pesanan_pembelian_po_id_fkey FOREIGN KEY (po_id) REFERENCES public.pesanan_pembelian(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.baris_pesanan_pembelian
+    ADD CONSTRAINT baris_pesanan_pembelian_satuan_jual_id_fkey FOREIGN KEY (satuan_jual_id) REFERENCES public.satuan_jual(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.baris_pesanan_pembelian
+    ADD CONSTRAINT baris_pesanan_pembelian_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.batch_saldo_awal
     ADD CONSTRAINT batch_saldo_awal_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
@@ -1605,6 +1698,12 @@ ALTER TABLE ONLY public.kejadian_opname
 
 ALTER TABLE ONLY public.kejadian_opname
     ADD CONSTRAINT kejadian_opname_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.kejadian_po
+    ADD CONSTRAINT kejadian_po_po_id_fkey FOREIGN KEY (po_id) REFERENCES public.pesanan_pembelian(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.kejadian_po
+    ADD CONSTRAINT kejadian_po_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.keputusan_ppn_masukan
     ADD CONSTRAINT keputusan_ppn_masukan_pembagian_ongkir_id_fkey FOREIGN KEY (pembagian_ongkir_id) REFERENCES public.pembagian_ongkir(id) ON DELETE SET NULL;
@@ -1724,6 +1823,9 @@ ALTER TABLE ONLY public.pembelian
     ADD CONSTRAINT pembelian_pengaturan_pajak_id_fkey FOREIGN KEY (pengaturan_pajak_id) REFERENCES public.pengaturan_pajak(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY public.pembelian
+    ADD CONSTRAINT pembelian_po_id_fkey FOREIGN KEY (po_id) REFERENCES public.pesanan_pembelian(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.pembelian
     ADD CONSTRAINT pembelian_supplier_id_fkey FOREIGN KEY (supplier_id) REFERENCES public.supplier(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.pembelian
@@ -1755,6 +1857,12 @@ ALTER TABLE ONLY public.permintaan_persetujuan
 
 ALTER TABLE ONLY public.permintaan_persetujuan
     ADD CONSTRAINT permintaan_persetujuan_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.pesanan_pembelian
+    ADD CONSTRAINT pesanan_pembelian_supplier_id_fkey FOREIGN KEY (supplier_id) REFERENCES public.supplier(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.pesanan_pembelian
+    ADD CONSTRAINT pesanan_pembelian_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.pindah_uang
     ADD CONSTRAINT pindah_uang_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
