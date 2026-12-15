@@ -174,6 +174,7 @@ DECLARE
     '_selisih_faktur(uuid)', '_aksi_cek_faktur_masukan(jsonb,jsonb)', 'cek_faktur_masukan(text,uuid,uuid,jsonb)',
     -- [rev 3.49] the office cash (0480) and the transfer's public entry (0300)
     '_saldo_kas(uuid)', '_cek_saldo_kas(uuid,bigint)', '_aksi_pindah_uang(jsonb,jsonb)', 'pindah_uang(text,uuid,uuid,jsonb)',
+    '_pasangan_pindah_uang()',   -- [rev 3.49] decision 349: the deferred pair rule (0040)
     -- [rev 3.49] the office expenses and the categories (0470) and their public entries (0300)
     '_aksi_catat_biaya(jsonb,jsonb)', '_aksi_batalkan_biaya(jsonb,jsonb)', '_aksi_simpan_kategori_biaya(jsonb,jsonb)',
     '_aksi_tandai_kategori_biaya(jsonb,jsonb)', 'catat_biaya(text,uuid,uuid,jsonb)', 'batalkan_biaya(text,uuid,uuid,jsonb)',
@@ -181,7 +182,12 @@ DECLARE
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[
     ['permintaan_aksi', 'permintaan_aksi_a_proses',
-     'CREATE TRIGGER permintaan_aksi_a_proses BEFORE INSERT ON public.permintaan_aksi FOR EACH ROW EXECUTE FUNCTION _permintaan_aksi_proses()']];
+     'CREATE TRIGGER permintaan_aksi_a_proses BEFORE INSERT ON public.permintaan_aksi FOR EACH ROW EXECUTE FUNCTION _permintaan_aksi_proses()'],
+    -- [rev 3.49] (decision 349) the deferred pair rule of a transfer (0040)
+    ['pindah_uang', 'pindah_uang_pasangan',
+     'CREATE CONSTRAINT TRIGGER pindah_uang_pasangan AFTER INSERT ON public.pindah_uang DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION _pasangan_pindah_uang()'],
+    ['mutasi_uang', 'mutasi_uang_pindah_pasangan',
+     'CREATE CONSTRAINT TRIGGER mutasi_uang_pindah_pasangan AFTER INSERT ON public.mutasi_uang DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((new.pindah_uang_id IS NOT NULL)) EXECUTE FUNCTION _pasangan_pindah_uang()']];
   -- every indexName of 2.3 (the @unique indexes of schema.gql, created by SQL Connect)
   c_uidx CONSTANT text[] := ARRAY[
     'barang_kembaran_uidx', 'barang_kode_kunci_uidx', 'baris_hitung_tautan_no_uidx', 'baris_nota_nota_no_uidx',
@@ -271,7 +277,8 @@ BEGIN
   --                       with the arguments of _daftar_penjaga() (0030)
   --   <t>_tanpa_truncate  BEFORE TRUNCATE FOR EACH STATEMENT _tanpa_truncate()
   --   <t>_cek             BEFORE INSERT OR UPDATE FOR EACH ROW _cek_<t>()
-  -- plus the triggers of c_pemicu_lain (permintaan_aksi_a_proses, 0300), and no other (non-internal)
+  -- plus the triggers of c_pemicu_lain (permintaan_aksi_a_proses, 0300; [rev 3.49] the two pair triggers of a transfer,
+  -- 0040), and no other (non-internal)
   -- trigger on the table.
   FOREACH v_t IN ARRAY c_tabel LOOP
     v_rel := to_regclass(format('public.%I', v_t));

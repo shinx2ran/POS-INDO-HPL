@@ -211,6 +211,8 @@ export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   // [rev 3.49] the office expenses (decision 345)
   BIAYA_TIDAK_DITEMUKAN: "Biaya tidak ditemukan",
   BIAYA_SUDAH_DIBATALKAN: "Biaya ini sudah dibatalkan",
+  // [rev 3.49] a transfer out of the drawer (decision 350)
+  SALDO_LACI_KURANG: "Uang di laci tidak cukup",
   // the guard codes (PT422, raised by triggers; reported to the device as ATURAN_DILANGGAR)
   TULIS_LANGSUNG_DITOLAK: "Tulis langsung ke tabel ditolak",
   HANYA_TAMBAH: "Data ini hanya boleh ditambah",

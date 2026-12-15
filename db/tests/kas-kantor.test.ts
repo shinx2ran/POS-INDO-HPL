@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MUATAN } from "../../packages/kontrak/src/index.ts";
 import { SUP, beli, muatanBeli, setuju, siapkanBeli } from "./beli-bantu.ts";
 import { dalamCoba, galat } from "./dunia.ts";
+import { LOGIN_FUNGSI_UJI } from "./siapkan-global.ts";
 import type { DbUji } from "./hitung-bantu.ts";
 import { ADMIN, BRG, CV, type Jawaban, KASIR, KONSULTAN, LUAR, type OpsiAksi, PEMILIK, SENIOR, SJ, TOKO2, aksi, aksiOk, aturAdminPenuh,
   isiUji, kunciBaru } from "./isi-uji.ts";
@@ -476,21 +477,22 @@ describe("a cashier moves drawer money to the office cash (laci -> kas)", () => 
     expect((await aksi(k, KASIR, CV, "catat_kas_masuk", { versi: 1, jumlah: 10_000_000, catatan: "Tambahan laci uji" }, t())).ok).toBe(true);
   });
 
-  it("kasir and senior at the limit without an approval: written in today's session; the drawer falls and kas rises by exactly the amount", async () => {
-    for (const uid of [KASIR, SENIOR]) {
+  // [rev 3.49] (decision 351) the free limit is the store's for the whole day: the two transfers together reach it exactly
+  it("kasir and senior together at the day's limit without an approval: written in today's session; the drawer falls and kas rises by exactly the amount", async () => {
+    for (const [uid, n] of [[KASIR, 40_000], [SENIOR, BATAS - 40_000]] as const) {
       const v0 = await sesiView(SESI);
       const kas0 = await saldoKas();
-      const j = await kirim(uid, muatanP(BATAS));
+      const j = await kirim(uid, muatanP(n));
       expect(j.ok, JSON.stringify(j)).toBe(true);
       const h = j.data.pindah_uang;
-      expect(h).toMatchObject({ toko_id: CV, dari: "laci", ke: "kas", jumlah: BATAS, dibuat_oleh: uid, tanggal: "2027-01-05" });
+      expect(h).toMatchObject({ toko_id: CV, dari: "laci", ke: "kas", jumlah: n, dibuat_oleh: uid, tanggal: "2027-01-05" });
       expect(j.data.mutasi_uang.map((u: J) => [u.toko_id, u.tempat, u.sesi_kas_id, u.jenis, u.jumlah, u.persetujuan_id, u.dibuat_oleh])).toEqual([
-        [CV, "laci", SESI, "pindah", -BATAS, null, uid], [CV, "kas", null, "pindah", BATAS, null, uid]]);
+        [CV, "laci", SESI, "pindah", -n, null, uid], [CV, "kas", null, "pindah", n, null, uid]]);
       const v = await sesiView(SESI);
-      expect([v.pindah - v0.pindah, v.uang_seharusnya - v0.uang_seharusnya, v.kas_keluar - v0.kas_keluar]).toEqual([-BATAS, -BATAS, 0]);
+      expect([v.pindah - v0.pindah, v.uang_seharusnya - v0.uang_seharusnya, v.kas_keluar - v0.kas_keluar]).toEqual([-n, -n, 0]);
       expect(v.modal_awal + v.penjualan_tunai + v.pelunasan + v.kas_masuk + v.kas_keluar + v.setor_bank + v.pindah).toBe(v.uang_seharusnya);
       expect(Number((await k.query("SELECT _uang_seharusnya_sesi($1::uuid) AS u", [SESI])).rows[0].u)).toBe(v.uang_seharusnya);
-      expect(await saldoKas()).toBe(kas0 + BATAS);
+      expect(await saldoKas()).toBe(kas0 + n);
       const a = await k.query("SELECT sesudah FROM log_audit WHERE tabel = 'pindah_uang' AND rekaman_id = $1", [h.id]);
       expect(a.rows[0].sesudah).not.toHaveProperty("persetujuan_id");
     }
@@ -660,5 +662,197 @@ describe("a cashier moves drawer money to the office cash (laci -> kas)", () => 
       OR (aksi = 'minta_persetujuan' AND muatan ->> 'jenis_aksi' = 'pindah_uang'))`);
     expect(r.rows.length).toBeGreaterThan(10);
     expect(r.rows.filter((x) => !MUATAN[x.aksi as keyof typeof MUATAN]!.safeParse(x.muatan).success)).toEqual([]);
+  });
+});
+
+// [rev 3.49] Review fixes (decisions 349-351). Each describe below runs on its own later day, so the 5 January session
+// above is closed (automatically, by the next buka_sesi_kas) before any of them starts.
+let detikH = 0;
+/** Increasing instants on a given WIB day, from 11:00 WIB, one second apart. */
+const pada = (hari: string): OpsiAksi => ({ waktu: new Date(Date.parse(`${hari}T04:00:00.000Z`) + 1000 * detikH++).toISOString() });
+const laciSesi = async (sesi: string) => Number((await k.query("SELECT _uang_seharusnya_sesi($1::uuid) AS u", [sesi])).rows[0].u);
+const dipakaiP = async (id: string) =>
+  Number((await k.query("SELECT count(*) FROM permintaan_persetujuan WHERE kunci_pakai = $1", [id])).rows[0].count);
+const muatanLaci = (jumlah: number, catatan = "Kas harian"): J => ({ versi: 1, dari: "laci", ke: "kas", jumlah, catatan });
+
+describe("[rev 3.49] (decision 350) a transfer out of the drawer never takes the session below 0: SALDO_LACI_KURANG {saldo, jumlah}", () => {
+  const H = "2027-01-08";
+  let S = "";
+  let ID = "";
+  it("the review's case: modal 100,000 and no other row; a kasir's approved laci -> kas 300,000 is refused before the approval is used", async () => {
+    S = (await aksiOk(k, KASIR, CV, "buka_sesi_kas", { versi: 1, modal_awal: 100_000 }, pada(H))).data.sesi_kas.id;
+    expect(await laciSesi(S)).toBe(100_000);
+    const m = muatanLaci(300_000, "Kas harian 8 Jan");
+    const id = await setuju(k, KASIR, CV, "pindah_uang", rincianDari(m), null, pada(H));
+    ID = id;
+    const [a, kas0] = [await jejak(), await saldoKas()];
+    expect(await aksi(k, KASIR, CV, "pindah_uang", { ...m, persetujuan_id: id }, pada(H)))
+      .toMatchObject({ ok: false, kode: "SALDO_LACI_KURANG", rincian: { saldo: 100_000, jumlah: 300_000 } });
+    expect(await jejak()).toEqual(a);
+    expect([await laciSesi(S), await saldoKas(), await dipakaiP(id)]).toEqual([100_000, kas0, 0]);
+    // the owner too: one rupiah more than the drawer holds
+    expect(await pindah("laci", "kas", 100_001, PEMILIK, CV, pada(H)))
+      .toMatchObject({ ok: false, kode: "SALDO_LACI_KURANG", rincian: { saldo: 100_000, jumlah: 100_001 } });
+    expect(await jejak()).toEqual(a);
+  });
+
+  it("a free kasir transfer, then the owner's exactly to 0 is allowed; 1 rupiah more is refused; the kept approval is used once the drawer holds it", async () => {
+    expect((await aksi(k, KASIR, CV, "pindah_uang", muatanLaci(60_000), pada(H))).ok).toBe(true);
+    expect(await laciSesi(S)).toBe(40_000);
+    expect(await pindah("laci", "kas", 40_001, PEMILIK, CV, pada(H)))
+      .toMatchObject({ ok: false, kode: "SALDO_LACI_KURANG", rincian: { saldo: 40_000, jumlah: 40_001 } });
+    expect((await pindah("laci", "kas", 40_000, PEMILIK, CV, pada(H))).ok).toBe(true);
+    expect(await laciSesi(S)).toBe(0);
+    expect(await pindah("laci", "kas", 1, SENIOR, CV, pada(H)))
+      .toMatchObject({ ok: false, kode: "SALDO_LACI_KURANG", rincian: { saldo: 0, jumlah: 1 } });
+    // the owner puts 300,000 into the drawer from kas; the kasir's kept approval now goes through and empties it again
+    expect((await pindah("kas", "laci", 300_000, PEMILIK, CV, pada(H))).ok).toBe(true);
+    const j = await aksi(k, KASIR, CV, "pindah_uang", { ...muatanLaci(300_000, "Kas harian 8 Jan"), persetujuan_id: ID }, pada(H));
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    expect([await laciSesi(S), await dipakaiP(ID)]).toEqual([0, 1]);
+    const v = await sesiView(S);
+    expect([v.modal_awal, v.pindah, v.uang_seharusnya]).toEqual([100_000, -100_000, 0]);
+  });
+});
+
+describe("[rev 3.49] (decision 351) a cashier's free limit is the store's per day: approval-free laci -> kas transfers of kasir and senior add up", () => {
+  const H = "2027-01-09";
+  let BATAS = 0;
+  const kirimH = (uid: string, m: J) => aksi(k, uid, CV, "pindah_uang", m, pada(H));
+  it("setup: today's session with room in the drawer", async () => {
+    BATAS = Number((await k.query("SELECT batas_kas_keluar_bebas::int AS b FROM toko WHERE id = $1", [CV])).rows[0].b);
+    expect(BATAS).toBeGreaterThan(100_000);
+    await aksiOk(k, KASIR, CV, "buka_sesi_kas", { versi: 1, modal_awal: 4 * BATAS }, pada(H));
+  });
+
+  it("the review's case: kasir, kasir again and senior each at the limit; only the first is free, the others need the owner's approval", async () => {
+    expect((await kirimH(KASIR, muatanLaci(BATAS))).ok).toBe(true);
+    const a = await jejak();
+    for (const uid of [KASIR, SENIOR]) {
+      expect(await kirimH(uid, muatanLaci(BATAS)), uid).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID",
+        rincian: { kolom: "persetujuan_id", batas: BATAS, jumlah: BATAS, sudah: BATAS } });
+      expect(await kirimH(uid, muatanLaci(1)), uid).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID",
+        rincian: { kolom: "persetujuan_id", batas: BATAS, jumlah: 1, sudah: BATAS } });
+    }
+    expect(await jejak()).toEqual(a);
+  });
+
+  it("the owner's transfers never count and never need an approval; a transfer made with an approval does not count either", async () => {
+    expect((await pindah("laci", "kas", 250_000, PEMILIK, CV, pada(H))).ok).toBe(true);
+    const besar = muatanLaci(BATAS + 5, "Kas harian disetujui");
+    const id = await setuju(k, SENIOR, CV, "pindah_uang", rincianDari(besar), null, pada(H));
+    expect((await kirimH(SENIOR, { ...besar, persetujuan_id: id })).ok).toBe(true);
+    // at or below the limit an approval sent is used too, and that transfer is not free either
+    const kecil = muatanLaci(30_000, "Kas harian kecil disetujui");
+    const id2 = await setuju(k, KASIR, CV, "pindah_uang", rincianDari(kecil), null, pada(H));
+    expect((await kirimH(KASIR, { ...kecil, persetujuan_id: id2 })).ok).toBe(true);
+    expect(await kirimH(KASIR, muatanLaci(1))).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID",
+      rincian: { kolom: "persetujuan_id", batas: BATAS, jumlah: 1, sudah: BATAS } });
+  });
+
+  it("split: on the next day 60,000 + the rest reach the limit exactly (both free); one rupiah more is refused with sudah", async () => {
+    const H2 = "2027-01-10";
+    await aksiOk(k, KASIR, CV, "buka_sesi_kas", { versi: 1, modal_awal: 2 * BATAS }, pada(H2));
+    expect((await aksi(k, KASIR, CV, "pindah_uang", muatanLaci(60_000), pada(H2))).ok).toBe(true);
+    expect(await aksi(k, SENIOR, CV, "pindah_uang", muatanLaci(BATAS - 60_000 + 1), pada(H2))).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID",
+      rincian: { kolom: "persetujuan_id", batas: BATAS, jumlah: BATAS - 60_000 + 1, sudah: 60_000 } });
+    expect((await aksi(k, SENIOR, CV, "pindah_uang", muatanLaci(BATAS - 60_000), pada(H2))).ok).toBe(true);
+    expect(await aksi(k, KASIR, CV, "pindah_uang", muatanLaci(1), pada(H2))).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID",
+      rincian: { kolom: "persetujuan_id", batas: BATAS, jumlah: 1, sudah: BATAS } });
+  });
+
+  it("the two stores never mix: TOKO2's free transfers of the same day do not count for the CV, nor the CV's for TOKO2", async () => {
+    const H3 = "2027-02-04";
+    await aksiOk(k, PEMILIK, TOKO2, "ubah_keanggotaan", { versi: 1, pengguna_uid: KASIR, peran: "kasir" }, pada(H3));
+    const batas2 = Number((await k.query("SELECT batas_kas_keluar_bebas::int AS b FROM toko WHERE id = $1", [TOKO2])).rows[0].b);
+    await aksiOk(k, KASIR, CV, "buka_sesi_kas", { versi: 1, modal_awal: 2 * BATAS }, pada(H3));
+    await aksiOk(k, KASIR, TOKO2, "buka_sesi_kas", { versi: 1, modal_awal: batas2 + 100_000 }, pada(H3));
+    expect((await aksi(k, KASIR, TOKO2, "pindah_uang", muatanLaci(batas2), pada(H3))).ok).toBe(true);
+    expect((await aksi(k, KASIR, CV, "pindah_uang", muatanLaci(BATAS), pada(H3))).ok).toBe(true);
+    expect(await aksi(k, KASIR, TOKO2, "pindah_uang", muatanLaci(1), pada(H3))).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID",
+      rincian: { kolom: "persetujuan_id", batas: batas2, jumlah: 1, sudah: batas2 } });
+    expect(await aksi(k, KASIR, CV, "pindah_uang", muatanLaci(1), pada(H3))).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID",
+      rincian: { kolom: "persetujuan_id", batas: BATAS, jumlah: 1, sudah: BATAS } });
+  });
+});
+
+describe("[rev 3.49] (decision 349) a transfer's two rows: neither exists alone (the deferred pair rule)", () => {
+  const H = "2027-01-11";
+  /** A direct header of the CV (rekening -> kas unless said) and the rows of the given sides, inside a routine. */
+  async function tulis(sisi: ("dari" | "ke")[], dari = "rekening", ke = "kas", n = 5_000_000, kl: pg.Client = k): Promise<void> {
+    const h = kunciBaru();
+    await kl.query(`INSERT INTO pindah_uang (id, toko_id, dari, ke, jumlah, catatan, tanggal, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
+      VALUES ($1, $2, $3, $4, $5, 'Langsung', $6, $7, gen_random_uuid(), $8)`, [h, CV, dari, ke, n, H, PEMILIK, `${H}T05:00:00Z`]);
+    for (const s of sisi) {
+      await kl.query(`INSERT INTO mutasi_uang (id, toko_id, tempat, sesi_kas_id, jenis, jumlah, tanggal, waktu, catatan, utang_supplier_lama,
+          retur_toqoo, dibuat_oleh, dibuat_pada, utang_lama, pindah_uang_id)
+        VALUES (gen_random_uuid(), $1, $2, NULL, 'pindah', $3, $4, $5, 'Langsung', false, false, $6, $5, false, $7)`,
+      [CV, s === "dari" ? dari : ke, s === "dari" ? -n : n, H, `${H}T05:00:00Z`, PEMILIK, h]);
+    }
+  }
+  const segera = (sisi: ("dari" | "ke")[], dari?: string, ke?: string, n?: number) =>
+    dalamCoba(k, () => galat(async () => {
+      await tulis(sisi, dari, ke, n);
+      await k.query("SET CONSTRAINTS ALL IMMEDIATE");
+    }));
+
+  it("the review's case, committed: a rekening -> kas 5,000,000 header with only its plus kas row fails at COMMIT; kas and the tables are unchanged", async () => {
+    const [a, kas0] = [await jejak(), await saldoKas()];
+    let hasil = "";
+    await k.query("BEGIN");
+    try {
+      await k.query("SELECT set_config('pos.rutin', 'uji', true)");
+      await tulis(["ke"]);
+      expect(await saldoKas()).toBe(kas0 + 5_000_000);   // inside the transaction the row is there ...
+    } catch (e) {
+      await k.query("ROLLBACK");
+      throw e;
+    }
+    hasil = await galat(() => k.query("COMMIT"));        // ... and the commit refuses it
+    expect(hasil).toBe("PT422:ATURAN:pindah_uang:pasangan");
+    expect(await jejak()).toEqual(a);
+    expect(await saldoKas()).toBe(kas0);
+  });
+
+  it("checked at once with SET CONSTRAINTS ALL IMMEDIATE: the header alone, or with only one of its rows, is ATURAN:pindah_uang:pasangan", async () => {
+    expect(await segera([])).toBe("PT422:ATURAN:pindah_uang:pasangan");
+    expect(await segera(["ke"])).toBe("PT422:ATURAN:pindah_uang:pasangan");
+    expect(await segera(["dari"])).toBe("PT422:ATURAN:pindah_uang:pasangan");
+    expect(await segera(["dari"], "kas", "rekening", 1000)).toBe("PT422:ATURAN:pindah_uang:pasangan");
+  });
+
+  it("the check runs whoever commits: committed by route C's login (no table rights, 4.1) a broken pair still fails on the rule and a whole one passes", async () => {
+    const su = await db.bukaSebagai("postgres");
+    try {
+      const kirimSebagai = async (sisi: ("dari" | "ke")[]) => {
+        await su.query("BEGIN");
+        try {
+          await su.query("SELECT set_config('pos.rutin', 'uji', true)");
+          await tulis(sisi, "rekening", "kas", 1000, su);
+          await su.query(`SET SESSION AUTHORIZATION ${LOGIN_FUNGSI_UJI}`);
+        } catch (e) {
+          await su.query("ROLLBACK");
+          throw e;
+        }
+        const hasil = await galat(() => su.query("COMMIT"));
+        await su.query("RESET SESSION AUTHORIZATION");
+        return hasil;
+      };
+      const [a, kas0] = [await jejak(), await saldoKas()];
+      expect(await kirimSebagai(["ke"])).toBe("PT422:ATURAN:pindah_uang:pasangan");
+      expect(await jejak()).toEqual(a);
+      expect(await kirimSebagai(["dari", "ke"])).toBe("OK");
+      expect(await jejak()).toEqual({ ...a, pindah: a.pindah + 1, uang: a.uang + 2 });
+      expect(await saldoKas()).toBe(kas0 + 1000);
+    } finally {
+      await su.end();
+    }
+  });
+
+  it("both rows pass (either order); every committed transfer of this file has exactly its two rows", async () => {
+    expect(await segera(["dari", "ke"])).toBe("OK");
+    expect(await segera(["ke", "dari"])).toBe("OK");
+    const r = await k.query(`SELECT h.id FROM pindah_uang h WHERE (SELECT count(*) FROM mutasi_uang u WHERE u.pindah_uang_id = h.id) <> 2`);
+    expect(r.rows).toEqual([]);
   });
 });

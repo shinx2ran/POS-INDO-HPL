@@ -1,6 +1,6 @@
 // Persetujuan (7.4): the requests waiting in the store in the top bar. An approver decides from the phone
 // (cara 'ponsel', signed in as themselves) or a request is decided at the counter with a PIN.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Jawaban } from "@pos/kontrak";
 import type { Persetujuan as P } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
@@ -15,8 +15,23 @@ import { useApp } from "../konteks.tsx";
 
 const PERAN_PENYETUJU = new Set(["kasir_senior", "pemilik"]);
 
+/** [rev 3.49] What an office expense ('biaya', the admin's catat_biaya payload) or a transfer ('pindah_uang', the cashier's pindah_uang
+ *  payload) is, from its rincian: each part only when present. `kategori`: the store's category names by id (the id when not found). */
+function RincianKantor({ p, kategori }: { p: P; kategori: Record<string, string> }) {
+  const r = (p.rincian ?? {}) as Record<string, unknown>;
+  const teks = (k: string) => (typeof r[k] === "string" && r[k] !== "" ? (r[k] as string) : null);
+  const bagian: [string, string | null][] = p.jenisAksi === "biaya"
+    ? [["Bayar dari", teks("tempat") && labelTempat(teks("tempat"))], ["Kategori", teks("kategori_biaya_id") && (kategori[teks("kategori_biaya_id")!] ?? teks("kategori_biaya_id"))],
+      ["Penerima", teks("penerima")], ["Nomor bukti", teks("nomor_bukti")], ["Catatan", teks("catatan")]]
+    : [["Dari", teks("dari") && labelTempat(teks("dari"))], ["Ke", teks("ke") && labelTempat(teks("ke"))], ["Catatan", teks("catatan")]];
+  const ada = bagian.filter((b): b is [string, string] => !!b[1]);
+  if (!ada.length) return null;
+  return <div className="text-xs text-slate-600" data-testid="rincian-kantor">{ada.map(([l, v]) => `${l} ${v}`).join(" · ")}</div>;
+}
+
 /** [rev 3.8] What a purchase request is for, from its rincian (the senior's payload or the replacement). */
-function RincianPembelian({ p }: { p: P }) {
+function RincianPembelian({ p, kategori }: { p: P; kategori: Record<string, string> }) {
+  if (p.jenisAksi === "biaya" || p.jenisAksi === "pindah_uang") return <RincianKantor p={p} kategori={kategori} />;
   const r = (p.rincian ?? {}) as Record<string, unknown>;
   const pg = (r.pengganti ?? null) as Record<string, unknown> | null;
   // [rev 3.13] a paper nota: the approver sees the number and the date written on the paper (decision 228 binds both)
@@ -53,6 +68,9 @@ export function HalPersetujuan() {
   const [pin, setPin] = useState<string | null>(null);
   const [catatan, setCatatan] = useState("");
   const [cari, setCari] = useState("");
+  /** [rev 3.49] the store's expense category names by id, read (owner only) when a 'biaya' request names one not known yet */
+  const [kategori, setKategori] = useState<Record<string, string>>({});
+  const kategoriDiminta = useRef(new Set<string>());
 
   const pemilik = tokoAktif?.peran === "pemilik";
   const muat = useCallback(async () => {
@@ -70,6 +88,17 @@ export function HalPersetujuan() {
     const t = setInterval(() => { if (document.visibilityState === "visible") void muat(); }, 10_000);
     return () => clearInterval(t);
   }, [muat]);
+
+  useEffect(() => {
+    if (!toko || !pemilik) return;
+    const baru = (daftar ?? []).filter((p) => p.jenisAksi === "biaya").map((p) => (p.rincian as Record<string, unknown> | null)?.kategori_biaya_id)
+      .filter((id): id is string => typeof id === "string" && !kategoriDiminta.current.has(id));
+    if (!baru.length) return;
+    for (const id of baru) kategoriDiminta.current.add(id);
+    // a side read, never cancelled by the next refresh (ids are unique across stores, so names are only added); when it fails the id is
+    // shown in place of the name
+    adapter.kategoriBiayaToko(toko).then((k) => setKategori((x) => ({ ...x, ...Object.fromEntries(k.map((y) => [y.id, y.nama])) }))).catch(() => undefined);
+  }, [adapter, toko, pemilik, daftar]);
 
   const putuskan = async (p: P, keputusan: "disetujui" | "ditolak") => {
     if (!toko) return;
@@ -107,7 +136,7 @@ export function HalPersetujuan() {
               <span>{p.nilaiBanding !== null ? rupiah(p.nilaiBanding) : ""}</span>
             </div>
             <div className="text-sm">{p.alasan}</div>
-            <RincianPembelian p={p} />
+            <RincianPembelian p={p} kategori={kategori} />
             <div className="text-xs text-slate-500">dari {p.dimintaOlehNama ?? "?"} · {waktuTampil(p.dibuatPada)} · berlaku s.d. {waktuTampil(p.kedaluwarsaPada)}</div>
             {bolehPutus && p.dimintaOleh !== saya?.uid ? (
               <div className="mt-2 flex flex-wrap items-center gap-2">

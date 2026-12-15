@@ -248,6 +248,8 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     -- [rev 3.49] the office expenses (decision 345)
     ('BIAYA_TIDAK_DITEMUKAN', 'Biaya tidak ditemukan'),
     ('BIAYA_SUDAH_DIBATALKAN', 'Biaya ini sudah dibatalkan'),
+    -- [rev 3.49] a transfer out of the drawer (decision 350)
+    ('SALDO_LACI_KURANG', 'Uang di laci tidak cukup'),
     -- the guard codes of Appendix A (PT422 messages of 0030_penjaga.sql; the device sees ATURAN_DILANGGAR,
     -- a screen showing daftar_galat.rincian.message can look these up)
     ('TULIS_LANGSUNG_DITOLAK', 'Tulis langsung ke tabel ditolak'),

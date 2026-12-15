@@ -633,6 +633,8 @@ export const KASUS: Kasus[] = [
   k("PU1", "jumlah", { jumlah: 0 }),
   k("PU1", "catatan", { catatan: PANJANG(201) }),
   k("PU1", "tanggal", { tanggal: "2027-01-04" }),
+  // [rev 3.49] (decision 349) the deferred pair rule (a constraint trigger, run at once by coba): a header without its two rows
+  k("PU1", "pasangan", { id: ACAK }),
   // [rev 3.49] an office expense (MU17, kas) and its cancellation (MU18): penerima, nomor_bukti, membalik (decisions 343, 345)
   k("MU6", "penerima", { penerima: "Toko Uji" }), // kas_keluar_lain carries none
   k("MU17", "penerima", { penerima: " Bengkel Uji" }), // not trimmed
@@ -666,10 +668,14 @@ async function coba(c: Kasus): Promise<string> {
   const { tabel, baris } = BARIS[c.dari];
   return dalamCoba(db.klien, () =>
     galat(async () => {
-      if (!c.update) return sisip(db.klien, tabel, { ...baris, ...c.ubah });
-      // pelanggan umum_tetap: the row updated is the built-in Umum
-      const dari = c.aturan === "umum_tetap" ? { id: UMUM } : baris;
-      return perbarui(db.klien, tabel, dari, c.ubah);
+      if (!c.update) await sisip(db.klien, tabel, { ...baris, ...c.ubah });
+      else {
+        // pelanggan umum_tetap: the row updated is the built-in Umum
+        const dari = c.aturan === "umum_tetap" ? { id: UMUM } : baris;
+        await perbarui(db.klien, tabel, dari, c.ubah);
+      }
+      // [rev 3.49] a deferred rule (decision 349: the pair rule of a transfer) is checked now, not at the ROLLBACK
+      await db.klien.query("SET CONSTRAINTS ALL IMMEDIATE");
     }),
   );
 }

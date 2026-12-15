@@ -293,6 +293,27 @@ describe("Ubah kategori and Batalkan biaya", () => {
     expect(log(a, "tandai_kategori_biaya").map((x) => x.muatan.kategori_biaya_id)).toEqual([air, null]);
   });
 
+  it("a row whose category was switched off: the select shows Tanpa kategori and Simpan sends that (null), not the old id", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", async (x) => {
+      const l = x.kantor.tambahKategori(CV, "Listrik Contoh");
+      x.kantor.tambahKategori(CV, "Air Contoh");
+      await modalKeKas(x, 100_000);
+      await catatLangsung(x, l, 10_000);
+      await aksi(x, "simpan_kategori_biaya", { versi: 1, kategori: { id: l, nama: "Listrik Contoh", aktif: false } });
+    });
+    await bukaBiaya(a);
+    await waitFor(() => expect(screen.getByTestId("kategori-biaya").textContent).toBe("Listrik Contoh"));
+    await u.click(screen.getByRole("button", { name: "Ubah kategori" }));
+    const g = screen.getByRole("group", { name: "Ubah kategori" });
+    expect((within(g).getByLabelText("Kategori baru") as HTMLSelectElement).value).toBe("");
+    await u.click(within(g).getByRole("button", { name: "Simpan" }));
+    expect(await screen.findByText("Kategori biaya diubah")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("kategori-biaya").textContent).toBe("Tanpa kategori"));
+    expect(log(a, "tandai_kategori_biaya").map((x) => x.muatan.kategori_biaya_id)).toEqual([null]);
+  });
+
   it("the owner cancels with a reason: the expense is marked, the cancellation row is shown as one, the month nets to 0", async () => {
     const u = userEvent.setup();
     const a = await siap("pemilik@contoh.test", async (x) => {
@@ -333,6 +354,25 @@ describe("Ubah kategori and Batalkan biaya", () => {
     expect(screen.queryByRole("button", { name: "Batalkan biaya" })).toBeNull();
     const j = await a.aksiSekali("batalkan_biaya", CV, kunciBaru(), { versi: 1, mutasi_uang_id: id, alasan: "Coba" });
     expect(j).toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH" });
+  });
+});
+
+// [rev 3.49] the owner sees what an admin's expense request is before approving it
+describe("the owner's approval list shows an expense's rincian", () => {
+  it("Bayar dari, the category's name, Penerima, Nomor bukti and Catatan", async () => {
+    let l = "";
+    const a = await siap("admin@contoh.test", (x) => { l = x.kantor.tambahKategori(CV, "Listrik Contoh"); penuh(x); });
+    await aksi(a, "minta_persetujuan", { versi: 1, jenis_aksi: "biaya", nota_id: null, alasan: "Biaya oleh admin", rincian: {
+      tempat: "rekening", kategori_biaya_id: l, jumlah: 5_000_000, penerima: "Penerima Contoh", nomor_bukti: "BK-1", catatan: "Catatan Contoh" } });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    pasang(a, "/persetujuan");
+    expect(await screen.findByText("Biaya (oleh admin)")).toBeTruthy();
+    const li = () => within(screen.getByRole("list", { name: "Permintaan persetujuan" })).getAllByRole("listitem")[0]!.textContent;
+    await waitFor(() => expect(li()).toContain("Kategori Listrik Contoh"));
+    expect(li()).toContain("Bayar dari Rekening");
+    expect(li()).toContain("Penerima Contoh");
+    expect(li()).toContain("Nomor bukti BK-1");
+    expect(li()).toContain("Catatan Contoh");
   });
 });
 

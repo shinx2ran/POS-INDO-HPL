@@ -339,6 +339,8 @@ export class AdapterPalsu implements Adapter {
     }, CV, TOKO2, this.waktu());
     this.kantor = new KantorPalsu({
       mutasi: this.mutasi, idBaru: (awal) => induk.idBaru(awal), sesiHariIni,
+      uangSeharusnya: (sesiId) => induk.vSesi(induk.sesi.find((s) => s.id === sesiId)!).uangSeharusnya,
+      pemilikToko: (toko, uid) => { const u = induk.pengguna.find((x) => x.uid === uid); return (u?.peran[toko] ?? u?.mati?.[toko]) === "pemilik"; },
       mulaiJual: (toko) => induk.toko.find((t) => t.id === toko)!.mulaiJual,
       batasKasKeluarBebas: (toko) => induk.tokoLain[toko]!.batasKasKeluarBebas,
       senior: (c) => induk.beli.senior(c),

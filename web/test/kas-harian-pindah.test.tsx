@@ -249,3 +249,118 @@ describe("the fake's rules for a cashier's transfer", () => {
     expect(screen.getByText(/Kas harian kantor/)).toBeTruthy();
   });
 });
+
+// [rev 3.49] (decisions 350, 351) the drawer is never taken below 0, and a cashier's free part is the store's total of the day
+describe("the fake mirrors decisions 350 and 351, and the payload readers", () => {
+  const pindah = (a: AdapterPalsu, jumlah: number, ekstra: Record<string, unknown> = {}) =>
+    a.aksiSekali("pindah_uang", CV, kunciBaru(), { versi: 1, dari: "laci", ke: "kas", jumlah, catatan: null, ...ekstra });
+  /** The owner's approval of kind 'pindah_uang' on `rincian`, asked by the signed-in cashier and decided with the owner's PIN. */
+  async function disetujui(a: AdapterPalsu, rincian: Record<string, unknown>): Promise<string> {
+    const m = await a.aksiSekali("minta_persetujuan", CV, kunciBaru(), { versi: 1, jenis_aksi: "pindah_uang", nota_id: null, alasan: "Contoh", rincian });
+    expect(m.ok, JSON.stringify([m.kode, m.rincian])).toBe(true);
+    const id = (m.data as { permintaan_persetujuan: { id: string } }).permintaan_persetujuan.id;
+    const p = await a.putuskanPersetujuan({ toko: CV, kunci: kunciBaru(), permintaan_id: id, keputusan: "disetujui", cara: "pin_di_kasir",
+      catatan: null, penyetuju_uid: "uid-pemilik-1", pin: "222222" });
+    expect(p.ok, JSON.stringify([p.kode, p.rincian])).toBe(true);
+    return id;
+  }
+
+  it("SALDO_LACI_KURANG {saldo, jumlah} for the owner above the drawer; exactly 0 left is allowed", async () => {
+    const a = await siap("pemilik@contoh.test");
+    expect(await pindah(a, 1_000_001)).toMatchObject({ ok: false, kode: "SALDO_LACI_KURANG", pesan: "Uang di laci tidak cukup", rincian: { saldo: 1_000_000, jumlah: 1_000_001 } });
+    expect(await pindah(a, 1_000_000)).toMatchObject({ ok: true });
+    expect(await pindah(a, 1)).toMatchObject({ ok: false, kode: "SALDO_LACI_KURANG", rincian: { saldo: 0, jumlah: 1 } });
+    expect((await a.saldoKasKantor(CV)).saldo).toBe(1_000_000);
+  });
+
+  it("SALDO_LACI_KURANG for a cashier with an approval comes before the approval is used: the approval still works once the drawer holds enough", async () => {
+    const a = await siap("kasir@contoh.test");
+    const muatan = { dari: "laci", ke: "kas", jumlah: 1_500_000, catatan: null };
+    const pid = await disetujui(a, muatan);
+    expect(await a.aksiSekali("pindah_uang", CV, kunciBaru(), { versi: 1, ...muatan, persetujuan_id: pid }))
+      .toMatchObject({ ok: false, kode: "SALDO_LACI_KURANG", rincian: { saldo: 1_000_000, jumlah: 1_500_000 } });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    const t = await a.aksiSekali("catat_uang_pemilik", CV, kunciBaru(), { versi: 1, jenis: "setoran_modal", tempat: "laci", jumlah: 500_000, catatan: "Tambah laci" });
+    expect(t.ok, JSON.stringify([t.kode, t.rincian])).toBe(true);
+    await a.masuk("kasir@contoh.test", "sandi123");
+    expect(await a.aksiSekali("pindah_uang", CV, kunciBaru(), { versi: 1, ...muatan, persetujuan_id: pid })).toMatchObject({ ok: true });
+  });
+
+  it("the cashiers' free total of the day: sudah counts the kasir's and the senior's free transfers, not the owner's nor an approved one", async () => {
+    const a = await siap("kasir@contoh.test");
+    expect(await pindah(a, 120_000)).toMatchObject({ ok: true });
+    await a.masuk("senior@contoh.test", "sandi123");
+    expect(await pindah(a, 30_000)).toMatchObject({ ok: true });
+    expect(await pindah(a, 50_001)).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID",
+      rincian: { kolom: "persetujuan_id", batas: BATAS, jumlah: 50_001, sudah: 150_000 } });
+    // the owner's transfer never counts
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    expect(await pindah(a, 100_000)).toMatchObject({ ok: true });
+    // an approved transfer within the free total is not free and does not count either
+    await a.masuk("kasir@contoh.test", "sandi123");
+    const pid = await disetujui(a, { dari: "laci", ke: "kas", jumlah: 10_000, catatan: null });
+    expect(await pindah(a, 10_000, { persetujuan_id: pid })).toMatchObject({ ok: true });
+    expect(await pindah(a, 50_000)).toMatchObject({ ok: true });
+    expect(await pindah(a, 1)).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "persetujuan_id", sudah: BATAS, jumlah: 1 } });
+  });
+
+  it("versi and the jumlah bound of pindah_uang and catat_biaya, as the payload readers of the SQL", async () => {
+    const a = await siap("pemilik@contoh.test");
+    const kat = a.kantor.tambahKategori(CV, "Listrik Contoh");
+    expect(await a.aksiSekali("pindah_uang", CV, kunciBaru(), { versi: 2, dari: "kas", ke: "rekening", jumlah: 1, catatan: null }))
+      .toMatchObject({ ok: false, kode: "VERSI_MUATAN_TIDAK_DIDUKUNG" });
+    expect(await a.aksiSekali("pindah_uang", CV, kunciBaru(), { versi: 1, dari: "rekening", ke: "kas", jumlah: 9_000_000_000_001, catatan: null }))
+      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "jumlah" } });
+    const biaya = (versi: number, jumlah: number) => a.aksiSekali("catat_biaya", CV, kunciBaru(),
+      { versi, tempat: "rekening", kategori_biaya_id: kat, jumlah, penerima: null, nomor_bukti: null, catatan: null });
+    expect(await biaya(2, 1)).toMatchObject({ ok: false, kode: "VERSI_MUATAN_TIDAK_DIDUKUNG" });
+    expect(await biaya(1, 9_000_000_000_001)).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "jumlah" } });
+    expect(await biaya(1, 9_000_000_000_000)).toMatchObject({ ok: true });
+  });
+});
+
+describe("Kas harian shows the new refusals", () => {
+  it("SALDO_LACI_KURANG: its text, no approval dialog, nothing moved", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test");
+    await bukaKas(a);
+    await isiPindah(u, "1000001");
+    expect(await screen.findByText("Uang di laci tidak cukup")).toBeTruthy();
+    expect(screen.getByText("SALDO_LACI_KURANG")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+    expect(screen.getByTestId("uang-seharusnya").textContent).toBe("Rp 1.000.000");
+  });
+
+  it("a kasir whose earlier transfers today used the free limit: the next one opens the owner's approval and is recorded with it", async () => {
+    const u = userEvent.setup();
+    const a = await siap("kasir@contoh.test");
+    await bukaKas(a);
+    await isiPindah(u, "150000");
+    expect(await screen.findByText("Uang dipindah ke kas kantor")).toBeTruthy();
+    await isiPindah(u, "60000");
+    expect(await screen.findByRole("dialog", { name: "Persetujuan" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await putuskanDiDialog(u, true);
+    await waitFor(() => expect(screen.getByTestId("uang-seharusnya-pindah").textContent).toBe("Rp 210.000"));
+    const kirim = log(a, "pindah_uang");
+    expect(kirim.map((x) => [x.muatan.jumlah, !!x.muatan.persetujuan_id])).toEqual([[150_000, false], [60_000, false], [60_000, true]]);
+    expect(log(a, "minta_persetujuan").map((x) => x.muatan.rincian)).toEqual([{ dari: "laci", ke: "kas", jumlah: 60_000, catatan: null }]);
+  });
+});
+
+// [rev 3.49] the owner sees what a transfer request is: its two places and its note
+describe("the owner's approval list shows a transfer's rincian", () => {
+  it("Dari, Ke and Catatan", async () => {
+    const a = await siap("kasir@contoh.test");
+    const m = await a.aksiSekali("minta_persetujuan", CV, kunciBaru(), { versi: 1, jenis_aksi: "pindah_uang", nota_id: null, alasan: "Alasan Contoh",
+      rincian: { dari: "laci", ke: "kas", jumlah: 300_000, catatan: "Catatan Contoh" } });
+    expect(m.ok).toBe(true);
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    pasang(a, "/persetujuan");
+    expect(await screen.findByText("Pindah ke kas kantor")).toBeTruthy();
+    const li = within(screen.getByRole("list", { name: "Permintaan persetujuan" })).getAllByRole("listitem")[0]!;
+    expect(li.textContent).toContain("Dari Laci");
+    expect(li.textContent).toContain("Ke Kas kantor");
+    expect(li.textContent).toContain("Catatan Contoh");
+  });
+});

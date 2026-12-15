@@ -2,7 +2,8 @@
 // catat_biaya, batalkan_biaya, simpan_kategori_biaya and tandai_kategori_biaya (0470_aksi_biaya.sql), written to the order and the
 // refusals of those routines (the payload readers, the roles and admin_penuh, mulai_jual, today's session for a laci side, the
 // category of the store and active, the kas balance before any approval is used, the admin's approval of kind 'biaya' above the free
-// limit; decision 348: a cashier's drawer-to-kas transfer and its approval of kind 'pindah_uang' above that limit), and the four reads
+// limit; decision 348: a cashier's drawer-to-kas transfer and its approval of kind 'pindah_uang' above that limit; decisions 350, 351: the
+// drawer never below 0, the cashiers' free total of the day), and the four reads
 // (SaldoKasKantor, MutasiKasKantor, BiayaKantor, KategoriBiayaToko; the caller checks class admin).
 // [Builder decision] The fake is not the authority: no store lock, no audit rows of its own; a refused action is rolled back by the
 // adapter (palsu.ts cadangkan), as the database does. All data is invented.
@@ -24,6 +25,10 @@ export interface IndukKantor {
   batasKasKeluarBebas: (toko: string) => number;
   /** _sesi_hari_ini: today's open session id; SESI_KAS_BELUM_DIBUKA / SESI_KAS_HARI_LALU */
   sesiHariIni: (c: Ctx) => string;
+  /** [rev 3.49] (decision 350) _uang_seharusnya_sesi: the session's expected drawer (modal plus its rows) */
+  uangSeharusnya: (sesiId: string) => number;
+  /** [rev 3.49] (decision 351) the user holds a pemilik membership of the store (switched off or not, as keanggotaan_toko) */
+  pemilikToko: (toko: string, uid: string) => boolean;
   /** _cek_senior_pembelian: an admin only where admin_penuh is on (PERAN_TIDAK_BOLEH {kolom: 'admin_penuh'}) */
   senior: (c: Ctx) => void;
   /** _pakai_persetujuan (the purchase bindings: key 'muatan') */
@@ -172,7 +177,11 @@ export class KantorPalsu {
   /** pindah_uang (decision 339): one side kas, the sides different; mulai_jual; today's session for a laci side; the balance out of kas.
    *  [rev 3.49] (decision 348) a kasir or kasir_senior laci to kas only (PERAN_TIDAK_BOLEH {kolom: 'dari' | 'ke'}, dari first, before the
    *  shape); above batas_kas_keluar_bebas the owner's approval of kind 'pindah_uang' (key 'muatan'), else MUATAN_TIDAK_VALID
-   *  {kolom: 'persetujuan_id', batas, jumlah}; a persetujuan_id sent at or below the limit is used too; the owner's is ignored. */
+   *  {kolom: 'persetujuan_id', batas, jumlah}; a persetujuan_id sent at or below the limit is used too; the owner's is ignored.
+   *  [rev 3.49] (decision 350) out of laci (any role) SALDO_LACI_KURANG {saldo, jumlah} when the session's expected drawer holds less (0 left
+   *  is allowed), before any approval is used; (decision 351) a cashier's transfer without persetujuan_id is free while the store's free
+   *  total of the day (sudah: laci -> kas transfers dated today, laci row without an approval, maker not the store's pemilik) plus this one
+   *  stays at or below the limit, else MUATAN_TIDAK_VALID {kolom: 'persetujuan_id', batas, jumlah, sudah}. */
   private pindahUang(aksi: string, c: Ctx, m: M): unknown {
     this.cekPeran(aksi, c);
     const daftar = ["laci", "kas", "rekening"] as const;
@@ -189,8 +198,17 @@ export class KantorPalsu {
     this.cekMulai(c);
     const sesi = dari === "laci" || ke === "laci" ? this.i.sesiHariIni(c) : null;
     if (dari === "kas") cekSaldoKas(this.i.mutasi, c.toko, jumlah);
+    if (dari === "laci") {
+      const saldo = this.i.uangSeharusnya(sesi!);
+      if (saldo < jumlah) throw new Tolak("SALDO_LACI_KURANG", { saldo, jumlah });
+    }
     const batas = this.i.batasKasKeluarBebas(c.toko);
-    if (c.peran !== "pemilik" && setuju === null && jumlah > batas) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "persetujuan_id", batas, jumlah });
+    if (c.peran !== "pemilik" && setuju === null) {
+      const sudah = this.pindah.filter((h) => h.tokoId === c.toko && h.tanggal === c.tanggal && h.dari === "laci" && h.ke === "kas"
+        && this.i.mutasi.some((x) => x.pindahUangId === h.id && x.tempat === "laci" && !x.persetujuanId) && !this.i.pemilikToko(c.toko, h.dibuatOleh))
+        .reduce((a, h) => a + h.jumlah, 0);
+      if (sudah + jumlah > batas) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "persetujuan_id", batas, jumlah, sudah });
+    }
     if (setuju !== null) {
       const { versi: _v, persetujuan_id: _p, ...muatan } = m;
       this.i.pakai(c, setuju, "pindah_uang", jumlah, { muatan });

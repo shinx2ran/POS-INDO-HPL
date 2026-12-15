@@ -1649,6 +1649,41 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- [rev 3.49] (decision 349) The pair rule of a transfer: at COMMIT every pindah_uang header has exactly its two
+-- mutasi_uang rows, kind 'pindah', same store: one on dari with -jumlah and one on ke with +jumlah; else
+-- ATURAN:pindah_uang:pasangan. A row rule cannot see this (the action writes the header first and its rows after), so
+-- it is a deferred constraint trigger (DEFERRABLE INITIALLY DEFERRED, AFTER INSERT, per row) on both tables:
+-- pindah_uang_pasangan (every header) and mutasi_uang_pindah_pasangan (rows naming a header). Inside a transaction
+-- SET CONSTRAINTS ALL IMMEDIATE runs it at once (the tests do). Not a _cek_<t>() (those are the BEFORE row rules, one
+-- per table) and not a guard: tools/lib/kosongkan.mjs disables it with the other user triggers (DISABLE TRIGGER USER).
+-- [Builder decision] SECURITY DEFINER (search_path pinned): a deferred trigger runs at COMMIT, outside the action's
+-- SECURITY DEFINER entry, as the login itself (the writer, or route C's login, which reads no table, 4.1); as the
+-- owner the check reads both tables whoever commits. A trigger function cannot be called directly, and 0980 leaves no
+-- one EXECUTE on it.
+CREATE OR REPLACE FUNCTION _pasangan_pindah_uang() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE v_id uuid; h record; v_baris int; v_tempat int;
+BEGIN
+  IF TG_TABLE_NAME = 'pindah_uang' THEN v_id := NEW.id; ELSE v_id := NEW.pindah_uang_id; END IF;   -- (a CASE would read both fields)
+  SELECT p.id, p.toko_id, p.dari, p.ke, p.jumlah INTO h FROM pindah_uang p WHERE p.id = v_id;
+  -- v_baris: every row naming the header; v_tempat: the distinct places among the rows that match it exactly
+  SELECT count(*), count(DISTINCT u.tempat) FILTER (WHERE u.jenis = 'pindah' AND u.toko_id = h.toko_id
+           AND ((u.tempat = h.dari AND u.jumlah = -h.jumlah) OR (u.tempat = h.ke AND u.jumlah = h.jumlah)))
+    INTO v_baris, v_tempat
+    FROM mutasi_uang u WHERE u.pindah_uang_id = v_id;
+  IF h.id IS NULL OR v_baris <> 2 OR v_tempat <> 2 THEN
+    RAISE EXCEPTION 'ATURAN:pindah_uang:pasangan' USING ERRCODE = 'PT422';
+  END IF;
+  RETURN NULL;
+END $$;
+
+DROP TRIGGER IF EXISTS pindah_uang_pasangan ON pindah_uang;
+CREATE CONSTRAINT TRIGGER pindah_uang_pasangan AFTER INSERT ON pindah_uang DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION _pasangan_pindah_uang();
+DROP TRIGGER IF EXISTS mutasi_uang_pindah_pasangan ON mutasi_uang;
+CREATE CONSTRAINT TRIGGER mutasi_uang_pindah_pasangan AFTER INSERT ON mutasi_uang DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW WHEN (NEW.pindah_uang_id IS NOT NULL) EXECUTE FUNCTION _pasangan_pindah_uang();
+
 -- Attach <t>_cek to every managed table (all but rahasia_pengguna), and pin each _cek_<t>()'s search_path
 -- (CREATE OR REPLACE above resets it, so it is set again on every run).
 DO $$

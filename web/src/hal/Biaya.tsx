@@ -179,8 +179,10 @@ function BiayaToko() {
   const kirimTandai = async () => {
     if (!ubahKat) return;
     mulai();
-    const label = ubahKat.kategori ? `Kategori biaya: ${namaKategori(ubahKat.kategori)}` : `Kategori biaya: ${TANPA_KATEGORI}`;
-    urus("tandai", await niat.tulis("tandai", "tandai_kategori_biaya", { versi: 1, mutasi_uang_id: ubahKat.id, kategori_biaya_id: ubahKat.kategori || null }, { label }));
+    // what the select shows is what is sent: a category switched off meanwhile shows (and is sent as) Tanpa kategori
+    const pilihan = aktif.some((k) => k.id === ubahKat.kategori) ? ubahKat.kategori : "";
+    const label = pilihan ? `Kategori biaya: ${namaKategori(pilihan)}` : `Kategori biaya: ${TANPA_KATEGORI}`;
+    urus("tandai", await niat.tulis("tandai", "tandai_kategori_biaya", { versi: 1, mutasi_uang_id: ubahKat.id, kategori_biaya_id: pilihan || null }, { label }));
   };
   const kirimBatal = async () => {
     if (!batal) return;
@@ -343,7 +345,7 @@ function BarisBiaya({ b, pemilik, kunci, petugas, kategori, ubahKat, setUbahKat,
         <td>{petugas(b.dibuatOleh)}</td>
         <td className={`ds-angka-kolom ${b.jumlah < 0 ? "ds-masuk" : "ds-keluar"}`}>{rupiah(b.jumlah)}</td>
         <td className="whitespace-nowrap">
-          {!b.pembatalan ? <Tombol varian="kedua" disabled={kunci} onClick={() => setUbahKat({ id: b.mutasiUangId, kategori: b.kategoriBiayaId ?? "" })}>Ubah kategori</Tombol> : null}
+          {!b.pembatalan ? <Tombol varian="kedua" disabled={kunci} onClick={() => setUbahKat({ id: b.mutasiUangId, kategori: kategori.some((k) => k.id === b.kategoriBiayaId) ? b.kategoriBiayaId! : "" })}>Ubah kategori</Tombol> : null}
           {bolehBatal ? <Tombol varian="bahaya" className="ml-1" disabled={kunci} onClick={() => setBatal({ id: b.mutasiUangId, alasan: "" })}>Batalkan biaya</Tombol> : null}
         </td>
       </tr>

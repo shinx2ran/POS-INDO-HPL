@@ -14,7 +14,8 @@
 -- Roles: every action here is pemilik only through the 4.5 matrix (0200, _cek_pemanggil); the kasir path of
 -- 8.6 (3) is deferred (decision 325), so no approval is asked and the drawer's free cash-out limit does not apply.
 -- [rev 3.49] (decision 348) Except pindah_uang: a kasir or kasir_senior may move money from the drawer to the office
--- cash (laci to kas only), with the owner's approval of kind 'pindah_uang' above toko.batas_kas_keluar_bebas.
+-- cash (laci to kas only), with the owner's approval of kind 'pindah_uang' above toko.batas_kas_keluar_bebas (the store's
+-- free total of the day, decision 351), never taking the drawer below 0 (SALDO_LACI_KURANG, decision 350).
 -- Re-runnable: CREATE OR REPLACE FUNCTION only.
 --
 -- [Builder decision] Money of these kinds is recorded from the store's mulai_jual on (BELUM_MULAI_JUAL
@@ -144,14 +145,25 @@ END $$;
 -- drawer (not in the matrix).
 -- Under the store lock: kas (always one side) before the store's mulai_jual is BELUM_MULAI_JUAL {mulai_jual}, as
 -- rekening; a laci side needs today's open session (_sesi_hari_ini: SESI_KAS_BELUM_DIBUKA, SESI_KAS_HARI_LALU);
--- out of kas needs the balance (SALDO_KAS_KURANG {saldo, jumlah}); then the approval.
--- [rev 3.49] (decision 348) Approval {persetujuan_id | null}: a cashier's transfer above toko.batas_kas_keluar_bebas
--- needs an approved, unused request of kind 'pindah_uang' whose rincian is this payload without versi and
--- persetujuan_id (_pakai_persetujuan key 'muatan', as catat_biaya's 'biaya'; nilai_banding = jumlah; 30 minutes;
--- decided by the pemilik only); without persetujuan_id MUATAN_TIDAK_VALID {kolom: 'persetujuan_id', batas, jumlah}
--- (catat_biaya's code; the screen asks the owner then). A persetujuan_id a cashier sends at or below the limit is used
--- too (as catat_biaya and catat_kas_keluar). The pemilik never needs one: a persetujuan_id it sends is ignored. A used
--- approval is stored on the dari (laci) row's persetujuan_id, as catat_kas_keluar stores its own.
+-- out of kas needs the balance (SALDO_KAS_KURANG {saldo, jumlah}); [rev 3.49] (decision 350) out of laci (any role, the
+-- pemilik included) needs the session's expected drawer: SALDO_LACI_KURANG {saldo: _uang_seharusnya_sesi, jumlah} when
+-- it holds less (exactly 0 left is allowed), before any approval is used, so a refused transfer keeps its approval;
+-- then the approval.
+-- [rev 3.49] (decisions 348, 351) Approval {persetujuan_id | null}: a cashier's transfer without persetujuan_id is free
+-- while the store's free total of the day plus this one stays at or below toko.batas_kas_keluar_bebas. The free total
+-- (sudah) is the sum of the store's laci -> kas transfers dated ctx.tanggal whose laci row carries no approval and whose
+-- maker is not the store's pemilik (so: a kasir's or kasir_senior's, made without an approval); the owner's transfers
+-- and the approved ones never count. Above it the transfer needs an approved, unused request of kind 'pindah_uang'
+-- whose rincian is this payload without versi and persetujuan_id (_pakai_persetujuan key 'muatan', as catat_biaya's
+-- 'biaya'; nilai_banding = jumlah; 30 minutes; decided by the pemilik only); without persetujuan_id
+-- MUATAN_TIDAK_VALID {kolom: 'persetujuan_id', batas, jumlah, sudah} (catat_biaya's code; the screen asks the owner
+-- then). A persetujuan_id a cashier sends within the free total is used too (as catat_biaya and catat_kas_keluar), and
+-- that transfer is not free. The pemilik never needs one: a persetujuan_id it sends is ignored. A used approval is
+-- stored on the dari (laci) row's persetujuan_id, as catat_kas_keluar stores its own.
+-- [Builder decision] (decision 351) The role a transfer was made with is not stored: "made by a cashier" is read as
+-- "the maker (pindah_uang.dibuat_oleh) holds no pemilik membership of the store". Only pemilik, kasir and kasir_senior
+-- may write laci -> kas, so the two readings differ only for a maker whose role changed since; such a transfer then
+-- still counts (the safer side).
 -- Writes the pindah_uang header and its two mutasi_uang rows (jenis 'pindah', minus on dari, plus on ke, the header's
 -- catatan), and one audit row.
 -- [Builder decision] catatan is optional (a transfer says what it is by its two places, as setor_bank's note).
@@ -163,7 +175,7 @@ DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_tanggal date := (ctx ->> 'tanggal')::date;
   v_peran text; v_dari text; v_ke text; v_jumlah bigint; v_catatan text; v_setuju uuid; v_t toko; v_s sesi_kas;
-  v_h pindah_uang; v_a mutasi_uang; v_b mutasi_uang;
+  v_h pindah_uang; v_a mutasi_uang; v_b mutasi_uang; v_laci bigint; v_sudah bigint;
 BEGIN
   v_peran := _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
@@ -188,9 +200,21 @@ BEGIN
   IF v_tanggal < v_t.mulai_jual THEN PERFORM _tolak('BELUM_MULAI_JUAL', jsonb_build_object('mulai_jual', v_t.mulai_jual)); END IF;
   IF 'laci' IN (v_dari, v_ke) THEN v_s := _sesi_hari_ini(ctx, v_toko); END IF;
   IF v_dari = 'kas' THEN PERFORM _cek_saldo_kas(v_toko, v_jumlah); END IF;
-  IF v_peran <> 'pemilik' AND v_setuju IS NULL AND v_jumlah > v_t.batas_kas_keluar_bebas THEN   -- [rev 3.49] decision 348
-    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'persetujuan_id', 'batas', v_t.batas_kas_keluar_bebas,
-      'jumlah', v_jumlah));
+  IF v_dari = 'laci' THEN                                               -- [rev 3.49] decision 350
+    v_laci := _uang_seharusnya_sesi(v_s.id);
+    IF v_laci < v_jumlah THEN PERFORM _tolak('SALDO_LACI_KURANG', jsonb_build_object('saldo', v_laci, 'jumlah', v_jumlah)); END IF;
+  END IF;
+  IF v_peran <> 'pemilik' AND v_setuju IS NULL THEN                     -- [rev 3.49] decisions 348, 351
+    SELECT coalesce(sum(h.jumlah), 0)::bigint INTO v_sudah
+      FROM pindah_uang h
+      JOIN mutasi_uang u ON u.pindah_uang_id = h.id AND u.tempat = 'laci'
+     WHERE h.toko_id = v_toko AND h.tanggal = v_tanggal AND h.dari = 'laci' AND h.ke = 'kas' AND u.persetujuan_id IS NULL
+       AND NOT EXISTS (SELECT 1 FROM keanggotaan_toko a
+                        WHERE a.pengguna_uid = h.dibuat_oleh AND a.toko_id = h.toko_id AND a.peran = 'pemilik');
+    IF v_sudah + v_jumlah > v_t.batas_kas_keluar_bebas THEN
+      PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'persetujuan_id', 'batas', v_t.batas_kas_keluar_bebas,
+        'jumlah', v_jumlah, 'sudah', v_sudah));
+    END IF;
   END IF;
   IF v_setuju IS NOT NULL THEN
     PERFORM _pakai_persetujuan(ctx, v_setuju, 'pindah_uang', v_jumlah, jsonb_build_object('muatan', m - 'versi' - 'persetujuan_id'));

@@ -157,8 +157,8 @@ describe("every code raised has an Appendix A message (4.2)", () => {
   const dasar = teks.get(path.join(DIR_MIGRASI, "0010_dasar.sql"))!;
   const badan = /FUNCTION\s+pesan_kode\s*\([\s\S]*?\$\$([\s\S]*?)\$\$/i.exec(dasar)![1];
   const DIKENAL = new Set([...badan.matchAll(/\(\s*'([A-Z][A-Z0-9_]*)'\s*,\s*'/g)].map((m) => m[1]));
-  it("pesan_kode holds the 203 Appendix A codes plus the 5 guard codes (rev 3.49; kode.test.ts compares them)", () => {
-    expect(DIKENAL.size).toBe(208);
+  it("pesan_kode holds the 204 Appendix A codes plus the 5 guard codes (rev 3.49; kode.test.ts compares them)", () => {
+    expect(DIKENAL.size).toBe(209);
   });
   it("every _tolak('KODE' literal in db/**/*.sql is one of them", () => {
     const tidak: string[] = [];
