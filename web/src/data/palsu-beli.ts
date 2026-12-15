@@ -17,6 +17,7 @@ import type {
   TagihanSupplier,
   Toko,
 } from "./jenis.ts";
+import type { BarisCekFaktur, FilterCekFaktur } from "./jenis-laporan.ts";
 import {
   type BarangPalsu,
   type Ctx,
@@ -87,6 +88,8 @@ interface BeliPalsu {
   pkpPembeli: boolean;
   ppnDapatDikreditkan: boolean;
   hargaJual: number;
+  /** [rev 3.48] the DPP a Coretax faktur prints (dpp_nilai_lain), compared with the faktur's DPP by the faktur check */
+  dppNilaiLain: number;
   ppn: number;
   pembulatanPajak: number;
   total: number;
@@ -162,11 +165,39 @@ interface FakturPalsu {
   tanggalFaktur: string | null;
   dpp: number | null;
   ppn: number | null;
+  /** [rev 3.48] (decision 332) the NPWP typed from the faktur, digits only, on a 'diterima' row; null when not typed and on 'dibatalkan' */
+  npwpPenjual: string | null;
   dapatDikreditkan: boolean;
   tanggal: string;
   alasan: string | null;
   dibuatPada: string;
   urut: number;
+}
+
+/** [rev 3.48] One cek_faktur_masukan row (2.3.47): a check of a standing 'diterima' faktur row; the newest per row counts. */
+export interface CekFakturPalsu {
+  id: string;
+  tokoId: string;
+  fakturMasukanId: string;
+  hasil: "cocok" | "beda";
+  catatan: string | null;
+  adaSelisih: boolean;
+  dibuatOleh: string;
+  /** pengguna.nama of the checker (the view joins pengguna) */
+  namaOleh: string;
+  dibuatPada: string;
+  urut: number;
+}
+
+/** [rev 3.48] _selisih_faktur: the differences between a 'diterima' faktur row and its document, as the database computes them. */
+export interface SelisihFaktur {
+  npwp_beda: boolean;
+  selisih_dpp: number | null;
+  dpp_beda: boolean | null;
+  selisih_ppn: number;
+  ppn_beda: boolean;
+  faktur_setelah_invoice: boolean;
+  ada_selisih: boolean;
 }
 
 /** One keputusan_ppn_masukan row (2.3.46): a decision, or the 'pembalikan' row that undoes one. */
@@ -208,7 +239,7 @@ export interface IndukBeli {
 /** The actions this part answers. */
 export const AKSI_BELI = ["simpan_supplier", "simpan_syarat_supplier", "impor_supplier", "simpan_pembelian", "catat_faktur_masukan",
   "koreksi_pembelian", "batalkan_pembelian", "simpan_pembagian_ongkir", "batalkan_pembagian_ongkir", "kaitkan_kas_pembelian",
-  "bayar_supplier", "batalkan_pembayaran_supplier", "putuskan_ppn_masukan"] as const;
+  "bayar_supplier", "batalkan_pembayaran_supplier", "putuskan_ppn_masukan", "cek_faktur_masukan"] as const;
 
 const namaSupplier = (s: string) => s.replace(/^ +| +$/g, "").replace(/ {2,}/g, " ");
 const namaKunci = (s: string) => namaSupplier(s).toLowerCase();
@@ -246,12 +277,15 @@ export class PembelianPalsu {
   readonly bayar: BayarPalsu[] = [];
   readonly alokasi: AlokasiPalsu[] = [];
   readonly faktur: FakturPalsu[] = [];
+  /** [rev 3.48] cek_faktur_masukan rows (append-only) */
+  readonly cek: CekFakturPalsu[] = [];
   /** [rev 3.1] the input-PPN decisions (keputusan_ppn_masukan), oldest first */
   readonly keputusan: KeputusanPalsu[] = [];
   readonly pajak: Record<string, PengaturanPajakBaris[]>;
   /** the stores whose opening stock is loaded (batch_saldo_awal jenis 'stok') */
   readonly stokAwal: string[];
   private urutFaktur = 0;
+  private urutCek = 0;
   private urutKeputusan = 0;
 
   private readonly i: IndukBeli;
@@ -264,7 +298,7 @@ export class PembelianPalsu {
 
   /** the mutable arrays (the adapter's cadangkan() copies and restores them) */
   daftar(): unknown[][] {
-    return [this.supplier, this.pembelian, this.ongkir, this.bayar, this.alokasi, this.faktur, this.keputusan];
+    return [this.supplier, this.pembelian, this.ongkir, this.bayar, this.alokasi, this.faktur, this.keputusan, this.cek];
   }
 
   // ---------------------------------------------------------------- reads (class pembelian)
@@ -556,6 +590,117 @@ export class PembelianPalsu {
     return fs.filter((f) => f.jenis === "diterima").sort((a, b) => b.urut - a.urut)[0] ?? null;
   }
 
+  /**
+   * [rev 3.48] _selisih_faktur (0455): the differences between a 'diterima' faktur row and its document now, with the definitions of
+   * _catat_faktur's warnings (NPWP_FAKTUR_BEDA with the 15/16-digit equivalence, PPN_FAKTUR_BEDA's tolerance of Rp 1 per purchase line,
+   * at least 1; a bill 1), the DPP against the purchase's dpp_nilai_lain (null on a freight bill), and a faktur dated after the document.
+   * Null for a 'dibatalkan' row.
+   */
+  selisihFaktur(f: FakturPalsu): SelisihFaktur | null {
+    if (f.jenis !== "diterima") return null;
+    let sup: string, dppDok: number | null, ppnDok: number, tglDok: string, toleransi: number;
+    if (f.pembelianId) {
+      const b = this.pembelian.find((x) => x.id === f.pembelianId)!;
+      sup = b.supplierId; dppDok = b.dppNilaiLain; ppnDok = b.ppn; tglDok = b.tanggalNota; toleransi = b.baris.length;
+    } else {
+      const o = this.ongkir.find((x) => x.id === f.ongkirId)!;
+      sup = o.supplierId; dppDok = null; ppnDok = o.ppnTertera; tglDok = o.tanggalTagihan; toleransi = 1;
+    }
+    const npwp = this.supplier.find((x) => x.id === sup)?.npwp ?? null;
+    const fn = f.npwpPenjual;
+    const npwpBeda = fn !== null && npwp !== null && fn !== npwp && !(fn.length === 16 && npwp.length === 15 && fn === "0" + npwp);
+    const batas = Math.max(toleransi, 1);
+    const selisihDpp = dppDok === null || f.dpp === null ? null : f.dpp - dppDok;
+    const dppBeda = selisihDpp === null ? null : Math.abs(selisihDpp) > batas;
+    const selisihPpn = (f.ppn ?? 0) - ppnDok;
+    const ppnBeda = Math.abs(selisihPpn) > batas;
+    const setelah = f.tanggalFaktur !== null && f.tanggalFaktur > tglDok;
+    return { npwp_beda: npwpBeda, selisih_dpp: selisihDpp, dpp_beda: dppBeda, selisih_ppn: selisihPpn, ppn_beda: ppnBeda, faktur_setelah_invoice: setelah,
+      ada_selisih: npwpBeda || dppBeda === true || ppnBeda || setelah };
+  }
+
+  /** [rev 3.48] the newest check of a faktur row (the view's lateral: dibuat_pada, then id, descending; here the write order) */
+  private cekTerbaru(fakturId: string): CekFakturPalsu | null {
+    return this.cek.filter((x) => x.fakturMasukanId === fakturId).sort((a, b) => b.urut - a.urut)[0] ?? null;
+  }
+
+  /**
+   * [rev 3.48] VCekFaktur (8.4, decisions 332-335) of one store: every active purchase of a supplier PKP at entry (or with a standing faktur),
+   * every active freight bill whose ekspedisi is PKP, shows PPN or has a standing faktur; the posting date in [dari, sampai], ordered by
+   * tanggal, nomor, dokumenId. Read class pajak (the adapter checks it).
+   */
+  cekFakturBaris(toko: string, f: FilterCekFaktur): BarisCekFaktur[] {
+    const big = (n: number | null) => (n === null ? null : BigInt(n));
+    const baris: BarisCekFaktur[] = [];
+    const tambah = (jenis: "pembelian" | "ongkir", d: Dok, x: { id: string; nomor: string; tglDok: string; tanggal: string; supplierId: string;
+      dpp: number | null; ppn: number; total: number }) => {
+      const s = this.supplier.find((y) => y.id === x.supplierId)!;
+      const fk = this.fakturBerlaku(d);
+      const sl = fk ? this.selisihFaktur(fk) : null;
+      const c = fk ? this.cekTerbaru(fk.id) : null;
+      baris.push({
+        jenis, dokumenId: x.id, nomor: x.nomor, tanggalDokumen: x.tglDok, tanggal: x.tanggal, supplierId: s.id, supplierNama: s.nama, supplierNpwp: s.npwp,
+        dppInvoice: big(x.dpp), ppnInvoice: BigInt(x.ppn), totalInvoice: BigInt(x.total),
+        fakturMasukanId: fk?.id ?? null, nomorFaktur: fk?.nomorFaktur ?? null, tanggalFaktur: fk?.tanggalFaktur ?? null, npwpPenjual: fk?.npwpPenjual ?? null,
+        dppFaktur: big(fk?.dpp ?? null), ppnFaktur: big(fk?.ppn ?? null),
+        npwpBeda: sl?.npwp_beda ?? null, selisihDpp: big(sl?.selisih_dpp ?? null), dppBeda: sl?.dpp_beda ?? null, selisihPpn: big(sl?.selisih_ppn ?? null),
+        ppnBeda: sl?.ppn_beda ?? null, fakturSetelahInvoice: sl?.faktur_setelah_invoice ?? null, adaSelisih: sl?.ada_selisih ?? null,
+        status: !fk ? "menunggu_faktur" : !c ? "belum_dicek" : c.hasil,
+        cekId: c?.id ?? null, cekCatatan: c?.catatan ?? null, cekAdaSelisih: c?.adaSelisih ?? null, cekOleh: c?.dibuatOleh ?? null, cekOlehNama: c?.namaOleh ?? null,
+        cekPada: c?.dibuatPada ?? null,
+      });
+    };
+    for (const b of this.pembelian) {
+      if (b.tokoId !== toko || b.jenis !== "pembelian" || this.pembelian.some((r) => r.membalikId === b.id)) continue;
+      const d: Dok = { pembelian_id: b.id, pembagian_ongkir_id: null };
+      if (!b.supplierPkp && !this.fakturBerlaku(d)) continue;
+      tambah("pembelian", d, { id: b.id, nomor: b.nomorNota, tglDok: b.tanggalNota, tanggal: b.tanggal, supplierId: b.supplierId, dpp: b.dppNilaiLain, ppn: b.ppn, total: b.total });
+    }
+    for (const o of this.ongkir) {
+      if (o.tokoId !== toko || o.jenis !== "ongkir" || this.ongkir.some((r) => r.membalikId === o.id)) continue;
+      const d: Dok = { pembelian_id: null, pembagian_ongkir_id: o.id };
+      const pkp = this.supplier.find((y) => y.id === o.supplierId)?.pkp ?? false;
+      if (!pkp && !(o.ppnTertera > 0) && !this.fakturBerlaku(d)) continue;
+      tambah("ongkir", d, { id: o.id, nomor: o.nomorTagihan, tglDok: o.tanggalTagihan, tanggal: o.tanggal, supplierId: o.supplierId, dpp: null, ppn: o.ppnTertera, total: o.jumlah });
+    }
+    const urut = (a: BarisCekFaktur, b: BarisCekFaktur) => a.tanggal.localeCompare(b.tanggal) || (a.nomor < b.nomor ? -1 : a.nomor > b.nomor ? 1 : 0) || a.dokumenId.localeCompare(b.dokumenId);
+    return baris.filter((r) => r.tanggal >= f.dari && r.tanggal <= f.sampai && (!f.jenis || r.jenis === f.jenis) && (!f.status || r.status === f.status)).sort(urut);
+  }
+
+  /**
+   * [rev 3.48] _aksi_cek_faktur_masukan (0455), in its order: caller (the role list, then admin_penuh), payload, the faktur row of this store,
+   * its document not reversed, the row the document's standing 'diterima' faktur, catatan where 'beda' or a difference; then the row.
+   * A record only: no money, no dapat_dikreditkan, no PPN decision changes.
+   */
+  private cekFaktur(c: Ctx, m: M) {
+    this.senior(c);
+    const salah = (kolom: string) => new Tolak("MUATAN_TIDAK_VALID", { kolom });
+    const idF = typeof m.faktur_masukan_id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(m.faktur_masukan_id)
+      ? m.faktur_masukan_id.toLowerCase() : null;
+    if (!idF) throw salah("faktur_masukan_id");
+    if (m.hasil !== "cocok" && m.hasil !== "beda") throw salah("hasil");
+    const hasil = m.hasil;
+    if (m.catatan !== undefined && m.catatan !== null && typeof m.catatan !== "string") throw salah("catatan");
+    const catatan = typeof m.catatan === "string" ? (m.catatan.trim() || null) : null;
+    if (catatan !== null && [...catatan].length > 200) throw salah("catatan");
+    const f = this.faktur.find((x) => x.id === idF && x.tokoId === c.toko);
+    if (!f) throw new Tolak("DOKUMEN_TIDAK_DITEMUKAN", { kolom: "faktur_masukan_id", faktur_masukan_id: idF });
+    const d: Dok = { pembelian_id: f.pembelianId, pembagian_ongkir_id: f.ongkirId };
+    if (this.tagihan(c.toko, d)?.dibalik) {
+      throw f.pembelianId ? new Tolak("PEMBELIAN_SUDAH_DIBALIK", { pembelian_id: f.pembelianId }) : new Tolak("PEMBAGIAN_ONGKIR_SUDAH_DIBALIK", { pembagian_ongkir_id: f.ongkirId });
+    }
+    const berlaku = this.fakturBerlaku(d);
+    if (f.jenis !== "diterima" || berlaku?.id !== f.id) throw new Tolak("FAKTUR_SUDAH_DIGANTI", { faktur_masukan_id: f.id, faktur_berlaku_id: berlaku?.id ?? null });
+    const sl = this.selisihFaktur(f)!;
+    if (catatan === null && (hasil === "beda" || sl.ada_selisih)) throw new Tolak("ALASAN_WAJIB", { kolom: "catatan", ada_selisih: sl.ada_selisih });
+    this.urutCek += 1;
+    const x: CekFakturPalsu = { id: this.i.idBaru("cf"), tokoId: c.toko, fakturMasukanId: f.id, hasil, catatan, adaSelisih: sl.ada_selisih, dibuatOleh: c.uid,
+      namaOleh: c.nama, dibuatPada: c.waktu, urut: this.urutCek };
+    this.cek.push(x);
+    const { ada_selisih: _a, ...selisih } = sl;
+    return { cek_faktur_masukan: { id: x.id, faktur_masukan_id: f.id, hasil, catatan, ada_selisih: x.adaSelisih }, selisih };
+  }
+
   /** _catat_faktur */
   private catatFaktur(c: Ctx, d: Dok, f: M, per: Peringatan): { id: string; dapat: boolean } {
     let pkpSup: boolean, flag: boolean, pkpDok: boolean, ppnHitung: number, toleransi: number, sup: string;
@@ -582,14 +727,15 @@ export class PembelianPalsu {
       nomor = st.nomorFaktur; tgl = st.tanggalFaktur; dpp = st.dpp; ppn = st.ppn;
     }
     const pkpF = this.berlaku(c.toko, tgl!)?.pkp ?? false;
+    const np = jenis === "diterima" && typeof f.npwp_penjual === "string" ? npwpDigit(f.npwp_penjual) : null;
     const idF = this.i.idBaru("fa");
     this.urutFaktur += 1;
     this.faktur.push({ id: idF, tokoId: c.toko, pembelianId: d.pembelian_id, ongkirId: d.pembagian_ongkir_id, jenis, nomorFaktur: nomor, tanggalFaktur: tgl,
-      dpp, ppn, dapatDikreditkan: jenis === "diterima" && flag, tanggal: c.tanggal, alasan: (f.alasan as string | null) ?? null, dibuatPada: c.waktu, urut: this.urutFaktur });
+      dpp, ppn, npwpPenjual: np, dapatDikreditkan: jenis === "diterima" && flag, tanggal: c.tanggal, alasan: (f.alasan as string | null) ?? null, dibuatPada: c.waktu, urut: this.urutFaktur });
     if (jenis === "diterima") {
       if (pkpF !== pkpDok) per("PKP_TANGGAL_BEDA", { pkp_nota: pkpDok, pkp_faktur: pkpF });
-      const np = typeof f.npwp_penjual === "string" ? npwpDigit(f.npwp_penjual) : null;
-      if (np) {
+      // [rev 3.48] a Koreksi's copy keeps the NPWP of the faktur it copies, without step 6a's warnings again
+      if (np && f.salinan !== true) {
         if (s.npwp === null || (np.length === 16 && s.npwp.length === 15 && np === "0" + s.npwp)) {
           // [rev 3.47] (decision 330) a caller who is not the owner never writes the shared row: the faktur is recorded, the NPWP is not stored
           if (s.npwp !== np && c.peran !== "pemilik" && this.dipakaiTokoLain(s.id, c.toko)) {
@@ -686,7 +832,7 @@ export class PembelianPalsu {
       id: idB, tokoId: c.toko, supplierId: s.id, jenis: "pembelian", nomorNota: String(n.nomor_nota), nomorKunci: kunci, tanggalNota: tglNota,
       tanggalTerima: tglTerima, tanggal: c.tanggal, waktu: c.waktu, caraBayar: n.cara_bayar as "tunai" | "tempo", jatuhTempo: jt,
       hargaTermasukPpn: n.harga_termasuk_ppn === true, supplierPkp: pkpSup, pkpPembeli: pkpBeli, ppnDapatDikreditkan: h.ppn_dapat_dikreditkan,
-      hargaJual: h.harga_jual, ppn: h.ppn, pembulatanPajak: h.pembulatan_pajak, total: h.total, dasarBiaya: h.dasar_biaya, nilaiStok: h.nilai_stok,
+      hargaJual: h.harga_jual, dppNilaiLain: h.dpp_nilai_lain, ppn: h.ppn, pembulatanPajak: h.pembulatan_pajak, total: h.total, dasarBiaya: h.dasar_biaya, nilaiStok: h.nilai_stok,
       pembulatanNilai: h.pembulatan_nilai, membalikId: null, menggantiId: opsi.mengganti ?? null, alasan: null,
       catatan: (n.catatan as string | null | undefined) ?? null,
       baris: h.baris.map((x, i) => ({
@@ -719,7 +865,8 @@ export class PembelianPalsu {
     if (fk) fakturId = this.catatFaktur(c, d, { ...fk, jenis: "diterima" }, per).id;
     else if (opsi.fakturSalin && pkpSup) {
       const f = opsi.fakturSalin;
-      fakturId = this.catatFaktur(c, d, { jenis: "diterima", nomor_faktur: f.nomorFaktur, tanggal_faktur: f.tanggalFaktur, dpp: f.dpp, ppn: f.ppn }, per).id;
+      fakturId = this.catatFaktur(c, d, { jenis: "diterima", nomor_faktur: f.nomorFaktur, tanggal_faktur: f.tanggalFaktur, dpp: f.dpp, ppn: f.ppn,
+        npwp_penjual: f.npwpPenjual, salinan: true }, per).id;
     }
     const bayarId = this.tulisLampiran(c, s.id, d, l, sesi);
     if (n.cara_bayar === "tunai" && l.kas.length === 0 && !l.bayar) per("PEMBELIAN_TUNAI_BELUM_DIBAYAR", { pembelian_id: idB });
@@ -748,7 +895,7 @@ export class PembelianPalsu {
     this.i.pakai(c, persetujuan, jenis, nilai, cocok);
     const idR = this.i.idBaru("be");
     this.pembelian.push({
-      ...structuredClone(b), id: idR, jenis: "pembalikan", tanggal: c.tanggal, waktu: c.waktu, hargaJual: -b.hargaJual, ppn: -b.ppn,
+      ...structuredClone(b), id: idR, jenis: "pembalikan", tanggal: c.tanggal, waktu: c.waktu, hargaJual: -b.hargaJual, dppNilaiLain: -b.dppNilaiLain, ppn: -b.ppn,
       pembulatanPajak: -b.pembulatanPajak, total: -b.total, dasarBiaya: -b.dasarBiaya, nilaiStok: -b.nilaiStok, pembulatanNilai: -b.pembulatanNilai,
       membalikId: b.id, menggantiId: null, alasan, catatan: null, baris: [],
     });
@@ -801,6 +948,7 @@ export class PembelianPalsu {
         const flag = d.pembelian_id ? this.pembelian.find((b) => b.id === d.pembelian_id)!.ppnDapatDikreditkan : this.ongkir.find((o) => o.id === d.pembagian_ongkir_id)!.ppnDikreditkan;
         return { faktur_masukan: { id: r.id, jenis: m.jenis, dapat_dikreditkan: r.dapat, kredit_efektif: this.kreditEfektif(d, flag) } };
       }
+      case "cek_faktur_masukan": return this.cekFaktur(c, m);
       case "batalkan_pembelian": {
         const alasan = this.alasan(m);
         const idB = String(m.pembelian_id).toLowerCase();

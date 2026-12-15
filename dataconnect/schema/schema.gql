@@ -1,6 +1,7 @@
 # SQL Connect schema: every @table type of spec section 2.3 (docs/spec/phase1-spec.md rev 3.4, the committed
 # revision), copied exactly as specified, in spec order. The spec counts 46 tables; 45 are here ([rev 3.45] plus the four
-# tables of 8.6 L1 after keputusan_ppn_masukan: aset_tetap, pinjaman, saldo_awal_neraca, posisi_awal_lain). The 46th, rahasia_pengguna
+# tables of 8.6 L1 after keputusan_ppn_masukan: aset_tetap, pinjaman, saldo_awal_neraca, posisi_awal_lain; [rev 3.48] then
+# 2.3.47 cek_faktur_masukan). The 46th, rahasia_pengguna
 # (2.3.5), is hand-written in db/migrations/0020_tabel_tangan.sql and is deliberately NOT in this file,
 # so no generated operation can ever read it.
 # Uniqueness only through @unique; row rules are BEFORE triggers in db/migrations (the reconcile drops
@@ -695,6 +696,7 @@ type FakturMasukan @table(name: "faktur_masukan") {
   tanggalFaktur: Date                        # tanggal_faktur (document fact, typed); required on 'diterima'; <= tanggal
   dpp: Int64                                 # dpp as printed on the faktur (typed), >= 0
   ppn: Int64                                 # ppn as printed on the faktur (typed), >= 0: the figure the Phase 3 PPN recap credits
+  npwpPenjual: String                        # [rev 3.48] (decision 332) npwp_penjual as typed from the faktur, 15 or 16 digits; 'diterima' only (NULL when not typed, on 'dibatalkan' and on rows before rev 3.48)
   pkpPembeliPadaFaktur: Boolean              # pkp of the buying store in pengaturan_pajak on tanggal_faktur (computed; recorded to flag PKP_TANGGAL_BEDA)
   dapatDikreditkan: Boolean!                 # = jenis 'diterima' AND the document's ppn_dapat_dikreditkan (pembelian) / ppn_dikreditkan (pembagian_ongkir) (computed) [rev 3.1: the same decision as the cost basis]
   tanggal: Date!                             # WIB date of the receipt = ctx.tanggal: "input PPN counts only from then"
@@ -1008,6 +1010,22 @@ type PosisiAwalLain @table(name: "posisi_awal_lain")
   jenis: String!                             # 'piutang_lain'|'uang_muka'|'utang_lain'|'utang_pajak'
   nama: String!                              # 1..100
   jumlah: Int64!                             # 1..9e12
+  dibuatPada: Timestamp!
+}
+
+# 2.3.47 cek_faktur_masukan — append-only [rev 3.48] (decisions 332-335): the check of a received faktur pajak against
+# the supplier's invoice or the ekspedisi's bill. A record, not a tax decision: it changes no money, no
+# dapat_dikreditkan and no PPN decision. The newest row per faktur_masukan row counts; a faktur cancelled and received
+# again is a new faktur_masukan row and needs a new check.
+type CekFakturMasukan @table(name: "cek_faktur_masukan") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # = the faktur row's store
+  fakturMasukan: FakturMasukan!              # the document's standing 'diterima' row at the moment of the check
+  hasil: String!                             # 'cocok' | 'beda'
+  catatan: String                            # <=200; required on 'beda', and on 'cocok' while ada_selisih
+  adaSelisih: Boolean!                       # ada_selisih: _selisih_faktur saw a difference at the check (what the screen showed)
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
   dibuatPada: Timestamp!
 }
 
@@ -2144,6 +2162,62 @@ type VPpnMasukan @view(sql: """
   nomorNota: String  tanggalNota: Date  tanggal: Date  nomorFaktur: String  tanggalFaktur: Date  dppFaktur: Int64
   ppnFaktur: Int64  ppnDihitung: Int64  fakturDiterima: Boolean  statusPpnMasukan: String  keputusanPpn: String
   keputusanPpnJumlah: Int64  keputusanPpnTanggal: Date  keputusanPpnAlasan: String  umurHari: Int  perluKeputusan: Boolean
+}
+
+# VCekFaktur (pajak, 8.4 [rev 3.48], decisions 332-335): the faktur check ("Cek faktur pajak"). One row per ACTIVE
+# purchase (jenis 'pembelian', no reversal row pointing at it) of a supplier that was PKP at entry, and per ACTIVE freight
+# bill (jenis 'ongkir', not reversed) whose ekspedisi is PKP now, or that shows PPN (ppn_tertera > 0), or that has a
+# standing faktur. Invoice side as computed at entry (a purchase: dpp_nilai_lain, ppn, total; a bill: no DPP,
+# ppn_tertera, jumlah), the standing faktur as typed, the differences of _selisih_faktur (the same helper the action
+# cek_faktur_masukan stores as ada_selisih), and status 'menunggu_faktur' (no standing faktur) | 'belum_dicek' (no check
+# on THAT faktur row) | 'cocok' | 'beda' (the newest check on it), with that check's catatan, who and when.
+# No dasar_biaya, cost, freight share, modal or stock value.
+type VCekFaktur @view(sql: """
+  SELECT x.toko_id, x.jenis, x.dokumen_id, x.nomor, x.tanggal_dokumen, x.tanggal, x.supplier_id, x.supplier_nama, x.supplier_npwp,
+         x.dpp_invoice, x.ppn_invoice, x.total_invoice, x.faktur_masukan_id, x.nomor_faktur, x.tanggal_faktur, x.npwp_penjual,
+         x.dpp_faktur, x.ppn_faktur, sl.npwp_beda, sl.selisih_dpp, sl.dpp_beda, sl.selisih_ppn, sl.ppn_beda,
+         sl.faktur_setelah_invoice, sl.ada_selisih,
+         CASE WHEN x.faktur_masukan_id IS NULL THEN 'menunggu_faktur' WHEN c.id IS NULL THEN 'belum_dicek' ELSE c.hasil END AS status,
+         c.id AS cek_id, c.catatan AS cek_catatan, c.ada_selisih AS cek_ada_selisih, c.dibuat_oleh AS cek_oleh,
+         pg.nama AS cek_oleh_nama, c.dibuat_pada AS cek_pada
+    FROM (SELECT d.toko_id, 'pembelian'::text AS jenis, d.id AS dokumen_id, d.nomor_nota AS nomor, d.tanggal_nota AS tanggal_dokumen,
+                 d.tanggal, d.supplier_id, s.nama AS supplier_nama, s.npwp AS supplier_npwp, d.dpp_nilai_lain AS dpp_invoice,
+                 d.ppn AS ppn_invoice, d.total AS total_invoice, f.id AS faktur_masukan_id, f.nomor_faktur, f.tanggal_faktur,
+                 f.npwp_penjual, f.dpp AS dpp_faktur, f.ppn AS ppn_faktur
+            FROM pembelian d
+            JOIN supplier s ON s.id = d.supplier_id
+            LEFT JOIN LATERAL (SELECT f0.id, f0.nomor_faktur, f0.tanggal_faktur, f0.npwp_penjual, f0.dpp, f0.ppn
+                                 FROM faktur_masukan f0
+                                WHERE f0.pembelian_id = d.id AND f0.jenis = 'diterima'
+                                  AND (SELECT count(*) FILTER (WHERE f1.jenis = 'diterima') > count(*) FILTER (WHERE f1.jenis = 'dibatalkan')
+                                         FROM faktur_masukan f1 WHERE f1.pembelian_id = d.id)
+                                ORDER BY f0.dibuat_pada DESC, f0.id DESC LIMIT 1) f ON true
+           WHERE d.jenis = 'pembelian' AND (d.supplier_pkp OR f.id IS NOT NULL)
+             AND NOT EXISTS (SELECT 1 FROM pembelian r WHERE r.membalik_pembelian_id = d.id)
+          UNION ALL
+          SELECT d.toko_id, 'ongkir'::text, d.id, d.nomor_tagihan, d.tanggal_tagihan, d.tanggal, d.supplier_id, s.nama, s.npwp,
+                 NULL::bigint, d.ppn_tertera, d.jumlah, f.id, f.nomor_faktur, f.tanggal_faktur, f.npwp_penjual, f.dpp, f.ppn
+            FROM pembagian_ongkir d
+            JOIN supplier s ON s.id = d.supplier_id
+            LEFT JOIN LATERAL (SELECT f0.id, f0.nomor_faktur, f0.tanggal_faktur, f0.npwp_penjual, f0.dpp, f0.ppn
+                                 FROM faktur_masukan f0
+                                WHERE f0.pembagian_ongkir_id = d.id AND f0.jenis = 'diterima'
+                                  AND (SELECT count(*) FILTER (WHERE f1.jenis = 'diterima') > count(*) FILTER (WHERE f1.jenis = 'dibatalkan')
+                                         FROM faktur_masukan f1 WHERE f1.pembagian_ongkir_id = d.id)
+                                ORDER BY f0.dibuat_pada DESC, f0.id DESC LIMIT 1) f ON true
+           WHERE d.jenis = 'ongkir' AND (coalesce(s.pkp, false) OR d.ppn_tertera > 0 OR f.id IS NOT NULL)
+             AND NOT EXISTS (SELECT 1 FROM pembagian_ongkir r WHERE r.membalik_pembagian_id = d.id)) x
+    LEFT JOIN LATERAL _selisih_faktur(x.faktur_masukan_id) sl ON true
+    LEFT JOIN LATERAL (SELECT c0.id, c0.hasil, c0.catatan, c0.ada_selisih, c0.dibuat_oleh, c0.dibuat_pada
+                         FROM cek_faktur_masukan c0 WHERE c0.faktur_masukan_id = x.faktur_masukan_id
+                        ORDER BY c0.dibuat_pada DESC, c0.id DESC LIMIT 1) c ON true
+    LEFT JOIN pengguna pg ON pg.uid = c.dibuat_oleh
+""") {
+  tokoId: UUID  jenis: String  dokumenId: UUID  nomor: String  tanggalDokumen: Date  tanggal: Date  supplierId: UUID
+  supplierNama: String  supplierNpwp: String  dppInvoice: Int64  ppnInvoice: Int64  totalInvoice: Int64  fakturMasukanId: UUID
+  nomorFaktur: String  tanggalFaktur: Date  npwpPenjual: String  dppFaktur: Int64  ppnFaktur: Int64  npwpBeda: Boolean
+  selisihDpp: Int64  dppBeda: Boolean  selisihPpn: Int64  ppnBeda: Boolean  fakturSetelahInvoice: Boolean  adaSelisih: Boolean
+  status: String  cekId: UUID  cekCatatan: String  cekAdaSelisih: Boolean  cekOleh: String  cekOlehNama: String  cekPada: Timestamp
 }
 
 # ---------------------------------------------------------------------------------------------------------

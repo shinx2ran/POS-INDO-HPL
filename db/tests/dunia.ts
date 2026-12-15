@@ -80,6 +80,8 @@ export const DG1 = id(481);
 // [rev 3.45] 8.6 L1: fixed assets, loans, the opening position and the new money kinds
 export const AT1 = id(491), AT2 = id(492), PJ1 = id(493), SN1 = id(494), PL1 = id(495), AT3 = id(496);
 export const MU8 = id(501), MU9 = id(502), MU10 = id(503), MU11 = id(504), MU12 = id(505), MU13 = id(506), MU14 = id(507);
+// [rev 3.48] 2.3.47 the faktur check
+export const CF1 = id(511);
 
 const ubahOleh = { dibuat_pada: W, diubah_pada: W, diubah_oleh: U1 };
 
@@ -468,6 +470,9 @@ export const DUNIA: Langkah[] = [
     dibuat_pada: W }),
   r("PL1", "posisi_awal_lain", { id: PL1, saldo_awal_neraca_id: SN1, toko_id: T1, no_baris: 1, jenis: "utang_lain",
     nama: "Utang Uji", jumlah: 750000, dibuat_pada: W }),
+  // [rev 3.48] a check of FM1 (the 'diterima' faktur of PBL1): 'beda' with its note
+  r("CF1", "cek_faktur_masukan", { id: CF1, toko_id: T1, faktur_masukan_id: FM1, hasil: "beda", catatan: "PPN beda Rp 1",
+    ada_selisih: false, dibuat_oleh: U1, permintaan_aksi_id: PQ1, dibuat_pada: W }),
   r("PPM", "permintaan_persetujuan", persetujuan({ id: PPM, jenis_baris: "minta", alasan: "Diskon langganan", diminta_oleh: U1,
     kedaluwarsa_pada: W2 })),
   r("PPP", "permintaan_persetujuan", persetujuan({ id: PPP, jenis_baris: "putusan", permintaan_id: PPM, kunci_putusan: PPM,

@@ -55,7 +55,7 @@ DECLARE
     'pembelian', 'baris_pembelian', 'faktur_masukan', 'pembagian_ongkir', 'baris_pembagian_ongkir', 'penyelesaian_stok',
     'pembayaran_supplier', 'alokasi_utang_supplier', 'stok_opname', 'kejadian_opname', 'tautan_hitung', 'baris_hitung',
     'hasil_opname', 'kategori_biaya', 'kategori_mutasi_uang', 'keputusan_ppn_masukan',
-    'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain'];
+    'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain', 'cek_faktur_masukan'];
   -- tables without row rules (no <t>_cek trigger): rahasia_pengguna has its own CHECK (2.3.5)
   c_tanpa_cek CONSTANT text[] := ARRAY['rahasia_pengguna'];
   -- Appendix B functions that exist after this milestone (later milestones add theirs)
@@ -169,7 +169,9 @@ DECLARE
     'buka_tautan_hitung(text,uuid,uuid,jsonb)', 'kirim_hitung(text,uuid,uuid,jsonb)', 'kirim_hitung_pc(text,uuid,uuid,jsonb)', 'tutup_hitung_opname(text,uuid,uuid,jsonb)',
     'setujui_opname(text,uuid,uuid,jsonb)', 'batalkan_opname(text,uuid,uuid,jsonb)',
     -- the Coretax record of a faktur nota (0400 part 5) and its public entry (0300)
-    '_aksi_catat_coretax(jsonb,jsonb)', '_buka_tugas_coretax(jsonb,nota)', 'catat_coretax(text,uuid,uuid,jsonb)'];
+    '_aksi_catat_coretax(jsonb,jsonb)', '_buka_tugas_coretax(jsonb,nota)', 'catat_coretax(text,uuid,uuid,jsonb)',
+    -- [rev 3.48] the faktur check (0455) and its public entry (0300)
+    '_selisih_faktur(uuid)', '_aksi_cek_faktur_masukan(jsonb,jsonb)', 'cek_faktur_masukan(text,uuid,uuid,jsonb)'];
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[
     ['permintaan_aksi', 'permintaan_aksi_a_proses',
@@ -229,7 +231,7 @@ DECLARE
   c_izin_penulis CONSTANT text[] := ARRAY[
     'jalankan_aksi', 'jalankan_aksi_server', 'tanggal_wib', 'bagi_bulat', '_saldo_tempo', '_iso',
     '_sisa_utang', '_sisa_terbuka', '_stok_pada', '_biaya_terakhir', '_baris_hitung_berlaku',
-    '_nilai_fifo_pratinjau', '_status_opname', '_kredit_ppn_efektif'];
+    '_nilai_fifo_pratinjau', '_status_opname', '_kredit_ppn_efektif', '_selisih_faktur'];
   c_penulis CONSTANT text[] := ARRAY['firebasewriter_posdb_public', 'pos_penulis_uji'];
   c_pembaca CONSTANT text[] := ARRAY['firebasereader_posdb_public'];
   c_umum    CONSTANT uuid := '00000000-0000-0000-0000-000000000001';

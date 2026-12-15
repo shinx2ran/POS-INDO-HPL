@@ -37,7 +37,7 @@ import {
 import * as lap from "./palsu-laporan.ts";
 import * as lapBeli from "./palsu-laporan-beli.ts";
 import * as lapLain from "./palsu-laporan-lain.ts";
-import type { FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan } from "./jenis-laporan.ts";
+import type { FilterCekFaktur, FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan } from "./jenis-laporan.ts";
 import type { FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { type BarangPalsu, bb, type Ctx, id, kanon, type M, milli, type MutasiPalsu, type MutasiStokPalsu, type SatuanPalsu, teksQty, Tolak, UUID } from "./palsu-dasar.ts";
 import { BarangMasterPalsu } from "./palsu-barang.ts";
@@ -650,6 +650,11 @@ export class AdapterPalsu implements Adapter {
   async ppnMasukan(toko: string, f: FilterPpnMasukan, batas: number, lewati: number) {
     this.bacaKelas(toko, "pajak");
     return lapBeli.ppnMasukan(this.dataBeli(toko), f).slice(lewati, lewati + batas);
+  }
+  /** [rev 3.48] CekFaktur (class pajak: pemilik, konsultan where not laporanPemilikSaja, admin where adminPenuh) */
+  async cekFaktur(toko: string, f: FilterCekFaktur, batas: number, lewati: number) {
+    this.bacaKelas(toko, "pajak");
+    return this.beli.cekFakturBaris(toko, f).slice(lewati, lewati + batas);
   }
   async perluKeputusanPpn(toko: string) {
     this.bacaKelas(toko, "pemilik");

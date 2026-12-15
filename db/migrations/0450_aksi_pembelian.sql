@@ -416,9 +416,12 @@ BEGIN
     v_nomor := v_berlaku.nomor_faktur; v_tgl := v_berlaku.tanggal_faktur; v_dpp := v_berlaku.dpp; v_ppn := v_berlaku.ppn;
   END IF;
   v_pkp_f := coalesce((_pengaturan_pajak_berlaku(p_toko, v_tgl)).pkp, false);
+  -- [rev 3.48] (decision 332) npwp_penjual: the NPWP typed from the faktur, kept on the 'diterima' row (NULL when not
+  -- typed, and on a 'dibatalkan' row), so the faktur check (VCekFaktur, _selisih_faktur) can compare it later.
   INSERT INTO faktur_masukan (id, toko_id, pembelian_id, pembagian_ongkir_id, jenis, nomor_faktur, tanggal_faktur, dpp, ppn,
-      pkp_pembeli_pada_faktur, dapat_dikreditkan, alasan, tanggal, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
+      npwp_penjual, pkp_pembeli_pada_faktur, dapat_dikreditkan, alasan, tanggal, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
   VALUES (v_id, p_toko, p_pembelian, p_ongkir, v_jenis, v_nomor, v_tgl, v_dpp, v_ppn,
+      CASE WHEN v_jenis = 'diterima' THEN p_f ->> 'npwp_penjual' END,
       v_pkp_f, v_jenis = 'diterima' AND v_flag, p_f ->> 'alasan', v_tanggal, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu);
   IF v_jenis = 'diterima' THEN
     IF v_pkp_f <> v_pkp_dok THEN
@@ -428,7 +431,8 @@ BEGIN
     -- [rev 3.47] (decision 330) a caller who is not the owner never writes the shared record while another store uses
     -- the supplier: the faktur is recorded, the NPWP is not stored, and a warning says so. Only this store is locked
     -- here, so another store's first use committing at the same moment is not serialized against this fill (accepted).
-    v_np := p_f ->> 'npwp_penjual';
+    -- [rev 3.48] a Koreksi's copy of the cancelled faktur (salinan) keeps its NPWP but does not run 6a again
+    v_np := CASE WHEN coalesce((p_f ->> 'salinan')::boolean, false) THEN NULL ELSE p_f ->> 'npwp_penjual' END;
     IF v_np IS NOT NULL THEN
       IF (v_s.npwp IS NULL) OR (length(v_np) = 16 AND length(v_s.npwp) = 15 AND v_np = '0' || v_s.npwp) THEN
         IF v_s.npwp IS DISTINCT FROM v_np AND _peran_di(ctx ->> 'uid', p_toko) IS DISTINCT FROM 'pemilik'
@@ -1039,7 +1043,8 @@ BEGIN
     v_fk := _catat_faktur(ctx, p_toko, v_id, NULL, (p_n -> 'faktur') || '{"jenis": "diterima"}');
   ELSIF jsonb_typeof(v_salin) = 'object' AND v_pkp_sup THEN
     v_fk := _catat_faktur(ctx, p_toko, v_id, NULL, jsonb_build_object('jenis', 'diterima', 'nomor_faktur', v_salin ->> 'nomor_faktur',
-      'tanggal_faktur', v_salin ->> 'tanggal_faktur', 'dpp', (v_salin ->> 'dpp')::bigint, 'ppn', (v_salin ->> 'ppn')::bigint));
+      'tanggal_faktur', v_salin ->> 'tanggal_faktur', 'dpp', (v_salin ->> 'dpp')::bigint, 'ppn', (v_salin ->> 'ppn')::bigint,
+      'npwp_penjual', v_salin ->> 'npwp_penjual', 'salinan', true));   -- [rev 3.48] the NPWP goes with the copy
   END IF;
   IF v_fk IS NOT NULL THEN
     v_faktur := (v_fk ->> 'id')::uuid; v_peringatan := v_peringatan || (v_fk -> 'peringatan');

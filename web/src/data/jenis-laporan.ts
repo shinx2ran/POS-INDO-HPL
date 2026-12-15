@@ -239,6 +239,14 @@ export interface FilterPpnMasukan {
   statusPpn?: string | null;
 }
 
+/** [rev 3.48] CekFaktur (class pajak): the posting date (tanggal) in [dari, sampai]; optionally one jenis and one status. */
+export interface FilterCekFaktur {
+  dari: string;
+  sampai: string;
+  jenis?: JenisCekFaktur | null;
+  status?: StatusCekFaktur | null;
+}
+
 export interface FilterPengeluaran {
   dari: string;
   sampai: string;
@@ -431,6 +439,50 @@ export interface BarisPpnMasukan {
   keputusanPpnAlasan: string | null;
   umurHari: number | null;
   perluKeputusan: boolean;
+}
+
+export type JenisCekFaktur = "pembelian" | "ongkir";
+export type StatusCekFaktur = "menunggu_faktur" | "belum_dicek" | "cocok" | "beda";
+
+/**
+ * [rev 3.48] (decisions 332-335) VCekFaktur (class pajak): one active purchase of a PKP supplier, or one active freight bill, with its
+ * invoice side, its standing faktur (null while none), the differences the database computes (_selisih_faktur; null without a
+ * faktur, selisihDpp/dppBeda null on a freight bill) and the newest check of that faktur row. No cost field.
+ */
+export interface BarisCekFaktur {
+  jenis: JenisCekFaktur;
+  dokumenId: string;
+  nomor: string;
+  tanggalDokumen: string;
+  /** the posting date */
+  tanggal: string;
+  supplierId: string;
+  supplierNama: string;
+  supplierNpwp: string | null;
+  /** null on a freight bill (no DPP of its own) */
+  dppInvoice: bigint | null;
+  ppnInvoice: bigint;
+  totalInvoice: bigint;
+  fakturMasukanId: string | null;
+  nomorFaktur: string | null;
+  tanggalFaktur: string | null;
+  npwpPenjual: string | null;
+  dppFaktur: bigint | null;
+  ppnFaktur: bigint | null;
+  npwpBeda: boolean | null;
+  selisihDpp: bigint | null;
+  dppBeda: boolean | null;
+  selisihPpn: bigint | null;
+  ppnBeda: boolean | null;
+  fakturSetelahInvoice: boolean | null;
+  adaSelisih: boolean | null;
+  status: StatusCekFaktur;
+  cekId: string | null;
+  cekCatatan: string | null;
+  cekAdaSelisih: boolean | null;
+  cekOleh: string | null;
+  cekOlehNama: string | null;
+  cekPada: string | null;
 }
 
 /** PerluKeputusanPpn (pemilik): a purchase or freight bill the owner must decide, in one list. */

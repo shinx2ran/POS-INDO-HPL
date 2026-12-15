@@ -204,6 +204,8 @@ export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   ASET_TIDAK_DITEMUKAN: "Aset tetap tidak ditemukan",
   ASET_SUDAH_DIBAYAR: "Aset ini sudah dibayar atau dilepas; hanya nama yang bisa diubah",
   ASET_SUDAH_DILEPAS: "Aset ini sudah dijual atau dihapus",
+  // [rev 3.48] the faktur check (decision 334)
+  FAKTUR_SUDAH_DIGANTI: "Faktur pajak ini sudah dibatalkan atau diganti. Muat ulang daftar",
   // the guard codes (PT422, raised by triggers; reported to the device as ATURAN_DILANGGAR)
   TULIS_LANGSUNG_DITOLAK: "Tulis langsung ke tabel ditolak",
   HANYA_TAMBAH: "Data ini hanya boleh ditambah",

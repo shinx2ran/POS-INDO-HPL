@@ -64,6 +64,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('impor_supplier',               '{pemilik}',                    '{A,B,C,T}'),
     ('simpan_pembelian',       '{kasir_senior,pemilik,admin}',       '{A,B,C,T}'),
     ('catat_faktur_masukan',   '{kasir_senior,pemilik,admin}',       '{A,B,C,T}'),
+    ('cek_faktur_masukan',     '{pemilik,admin}',                    '{A,B,C,T}'),   -- [rev 3.48] (decision 335)
     ('koreksi_pembelian',            '{pemilik}',                    '{A,B,C,T}'),
     ('batalkan_pembelian',           '{pemilik}',                    '{A,B,C,T}'),
     ('simpan_pembagian_ongkir',      '{kasir_senior,pemilik,admin}',       '{A,B,C,T}'),

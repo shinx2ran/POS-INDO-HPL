@@ -1082,6 +1082,26 @@ query PpnMasukan($toko: UUID!, $dari: Date!, $sampai: Date!, $fakturDari: Date, 
   }
 }
 
+# pajak [rev 3.48] (decisions 332-335). "Cek faktur pajak": one row per active purchase of a PKP supplier and per
+# active freight bill (VCekFaktur), $dari/$sampai on the posting date, optionally one $jenis ('pembelian' | 'ongkir')
+# and one $status ('menunggu_faktur' | 'belum_dicek' | 'cocok' | 'beda'); the invoice and faktur sides, the
+# differences the database computes, and the newest check of the standing faktur. No cost field.
+query CekFaktur($toko: UUID!, $dari: Date!, $sampai: Date!, $jenis: String, $status: String, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  pajak: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'konsultan' && !this.toko.laporanPemilikSaja) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { laporanPemilikSaja adminPenuh } }
+  vCekFakturs(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, jenis: { eq: $jenis }, status: { eq: $status } },
+    orderBy: [{ tanggal: ASC }, { nomor: ASC }, { dokumenId: ASC }], limit: $batas, offset: $lewati) {
+    jenis dokumenId nomor tanggalDokumen tanggal supplierId supplierNama supplierNpwp dppInvoice ppnInvoice totalInvoice
+    fakturMasukanId nomorFaktur tanggalFaktur npwpPenjual dppFaktur ppnFaktur npwpBeda selisihDpp dppBeda selisihPpn ppnBeda
+    fakturSetelahInvoice adaSelisih status cekId cekCatatan cekAdaSelisih cekOleh cekOlehNama cekPada
+  }
+}
+
 # pemilik. The documents the owner must decide with putuskan_ppn_masukan (8.2): PKP_TANGGAL_BEDA, a snapshot that
 # differs from the settings row now in force, or a faktur awaited for more than 60 days; purchases and freight bills.
 query PerluKeputusanPpn($toko: UUID!)

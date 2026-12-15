@@ -199,6 +199,18 @@ CREATE TABLE public.batch_saldo_awal (
     total_qty numeric(14,3)
 );
 
+CREATE TABLE public.cek_faktur_masukan (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    faktur_masukan_id uuid NOT NULL,
+    toko_id uuid NOT NULL,
+    ada_selisih boolean NOT NULL,
+    catatan text,
+    dibuat_oleh text NOT NULL,
+    dibuat_pada timestamp with time zone NOT NULL,
+    hasil text NOT NULL,
+    permintaan_aksi_id uuid NOT NULL
+);
+
 CREATE TABLE public.daftar_galat (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
     aksi text,
@@ -228,6 +240,7 @@ CREATE TABLE public.faktur_masukan (
     dpp bigint,
     jenis text NOT NULL,
     nomor_faktur text,
+    npwp_penjual text,
     permintaan_aksi_id uuid NOT NULL,
     pkp_pembeli_pada_faktur boolean,
     ppn bigint,
@@ -949,6 +962,9 @@ ALTER TABLE ONLY public.baris_pembelian
 ALTER TABLE ONLY public.batch_saldo_awal
     ADD CONSTRAINT batch_saldo_awal_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.cek_faktur_masukan
+    ADD CONSTRAINT cek_faktur_masukan_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.daftar_galat
     ADD CONSTRAINT daftar_galat_pkey PRIMARY KEY (id);
 
@@ -1149,6 +1165,10 @@ CREATE INDEX "baris_pembelian_tokoId_idx" ON public.baris_pembelian USING btree 
 CREATE INDEX "batch_saldo_awal_tokoId_idx" ON public.batch_saldo_awal USING btree (toko_id);
 
 CREATE UNIQUE INDEX batch_saldo_awal_toko_jenis_nomor_uidx ON public.batch_saldo_awal USING btree (toko_id, jenis, nomor_batch);
+
+CREATE INDEX "cek_faktur_masukan_fakturMasukanId_idx" ON public.cek_faktur_masukan USING btree (faktur_masukan_id);
+
+CREATE INDEX "cek_faktur_masukan_tokoId_idx" ON public.cek_faktur_masukan USING btree (toko_id);
 
 CREATE INDEX "faktur_masukan_pembagianOngkirId_idx" ON public.faktur_masukan USING btree (pembagian_ongkir_id);
 
@@ -1491,6 +1511,12 @@ ALTER TABLE ONLY public.baris_pembelian
 
 ALTER TABLE ONLY public.batch_saldo_awal
     ADD CONSTRAINT batch_saldo_awal_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.cek_faktur_masukan
+    ADD CONSTRAINT cek_faktur_masukan_faktur_masukan_id_fkey FOREIGN KEY (faktur_masukan_id) REFERENCES public.faktur_masukan(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.cek_faktur_masukan
+    ADD CONSTRAINT cek_faktur_masukan_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.faktur_masukan
     ADD CONSTRAINT faktur_masukan_pembagian_ongkir_id_fkey FOREIGN KEY (pembagian_ongkir_id) REFERENCES public.pembagian_ongkir(id) ON DELETE SET NULL;

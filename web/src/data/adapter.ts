@@ -31,6 +31,8 @@ import type {
   BarisPengeluaran,
   BarisPerluKeputusan,
   BarisPpnMasukan,
+  BarisCekFaktur,
+  FilterCekFaktur,
   FilterKeputusanPpn,
   FilterOngkir,
   FilterOpname,
@@ -213,6 +215,8 @@ export interface Adapter {
   laporanOngkir(toko: string, f: FilterOngkir, batas: number, lewati: number): Promise<BarisOngkir[]>;
   laporanKeputusanPpn(toko: string, f: FilterKeputusanPpn, batas: number, lewati: number): Promise<BarisKeputusanPpn[]>;
   ppnMasukan(toko: string, f: FilterPpnMasukan, batas: number, lewati: number): Promise<BarisPpnMasukan[]>;
+  /** [rev 3.48] CekFaktur (class pajak; the admin where adminPenuh): the faktur check rows, posting date in [dari, sampai], ordered by date then number. */
+  cekFaktur(toko: string, f: FilterCekFaktur, batas: number, lewati: number): Promise<BarisCekFaktur[]>;
   /** Purchases and freight bills together, at most 500 of each (the query has no paging). */
   perluKeputusanPpn(toko: string): Promise<BarisPerluKeputusan[]>;
   laporanPengeluaran(toko: string, f: FilterPengeluaran, batas: number, lewati: number): Promise<BarisPengeluaran[]>;

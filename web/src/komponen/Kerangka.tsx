@@ -116,6 +116,8 @@ const MENU: Entri[] = [
     { ke: "/pembelian/ongkir", teks: "Tagihan ongkir", Ikon: IkonTruk, peran: ["admin"], pembelian: true, admin: true },
     { ke: "/supplier", teks: "Supplier", Ikon: IkonGedung, pembelian: true, admin: true },
     { ke: "/laporan/ppn", teks: "PPN masukan", Ikon: IkonNota, peran: ["admin"], pajak: true, admin: true },
+    // [rev 3.48] (decisions 332-335) the faktur check: the owner, and the admin where the store's admin_penuh is on (class pajak)
+    { ke: "/pajak/cek-faktur", teks: "Cek faktur pajak", Ikon: IkonNota, peran: ["pemilik", "admin"], pajak: true, admin: true },
   ] },
   { id: "barang", teks: "BARANG & STOK", Ikon: IkonKotak, butir: [
     { ke: "/barang", teks: "Barang", Ikon: IkonLabel, peran: ["pemilik"] },

@@ -1,7 +1,14 @@
 // [rev 3.47] (decisions 328, 329) The admin's home: the back-office role has no till, so it lands here (App's fallback). It names the
 // active store and links to the pages an admin may open there: the purchase screens while the store's admin_penuh is on; elsewhere
 // an admin of the store does payroll only (a later phase). Later phases add work lists here.
+// [rev 3.48] (decisions 332-335, spec 8.4) Where the admin may read class pajak: two tiles with this month's counts of the faktur check,
+// "Faktur belum dicek" and "Menunggu faktur", each linking to "Cek faktur pajak" with that status.
+import { useEffect, useState } from "react";
 import { Link, Navigate } from "react-router";
+import { bacaCekFaktur, rentangBulan } from "../data/cek-faktur.ts";
+import type { StatusCekFaktur } from "../data/jenis-laporan.ts";
+import { tanggalWib } from "../data/waktu.ts";
+import { useBaca } from "../komponen/kirim.ts";
 import { adalahAdmin, bolehPajak, bolehPembelian } from "../komponen/Kerangka.tsx";
 import { Judul, PesanInfo } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -25,6 +32,7 @@ export function BerandaAdmin() {
       <Judul>Beranda admin</Judul>
       <p className="text-sm text-slate-600">Toko: <span className="font-semibold" data-testid="beranda-admin-toko">{tokoAktif.toko.nama}</span></p>
       {!beli ? <PesanInfo>Di toko ini admin hanya mengurus gaji (menyusul).</PesanInfo> : null}
+      {beli && bolehPajak(tokoAktif) ? <UbinFaktur key={tokoAktif.toko.id} toko={tokoAktif.toko.id} /> : null}
       {kartu.length ? (
         <ul aria-label="Pekerjaan admin" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {kartu.map((k) => (
@@ -38,5 +46,42 @@ export function BerandaAdmin() {
         </ul>
       ) : null}
     </div>
+  );
+}
+
+const UBIN: { status: StatusCekFaktur; judul: string }[] = [
+  { status: "belum_dicek", judul: "Faktur belum dicek" },
+  { status: "menunggu_faktur", judul: "Menunggu faktur" },
+];
+
+/** This month's (posting date, WIB) counts of the two statuses of VCekFaktur, both tabs together; "–" when the read failed. */
+function UbinFaktur({ toko }: { toko: string }) {
+  const { adapter } = useApp();
+  const baca = useBaca();
+  const [jumlah, setJumlah] = useState<Partial<Record<StatusCekFaktur, string>>>({});
+  useEffect(() => {
+    let hidup = true;
+    const bulan = tanggalWib(new Date()).slice(0, 7);
+    const r = rentangBulan(bulan)!;
+    for (const u of UBIN) {
+      void baca(() => bacaCekFaktur(adapter, toko, { dari: r.dari, sampai: r.sampai, status: u.status })).then((h) => {
+        if (!hidup) return;
+        const n = h.ok ? `${h.nilai.baris.length}${h.nilai.terpotong ? "+" : ""}` : "–";
+        setJumlah((x) => ({ ...x, [u.status]: n }));
+      });
+    }
+    return () => { hidup = false; };
+  }, [adapter, baca, toko]);
+  return (
+    <ul aria-label="Faktur pajak bulan ini" className="grid grid-cols-2 gap-3 sm:max-w-md">
+      {UBIN.map((u) => (
+        <li key={u.status}>
+          <Link to={`/pajak/cek-faktur?status=${u.status}`} className="flex h-full flex-col gap-1 rounded bg-white p-4 shadow-sm hover:bg-slate-50">
+            <span className="text-sm text-slate-600">{u.judul}</span>
+            <span className="text-2xl font-bold text-blue-900" data-testid={`ubin-${u.status}`}>{jumlah[u.status] ?? "…"}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }

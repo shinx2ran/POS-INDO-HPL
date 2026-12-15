@@ -33,7 +33,7 @@ import {
 import { connectFunctionsEmulator, type Functions, getFunctions, httpsCallable } from "firebase/functions";
 import { type Adapter, GalatMasuk, GalatTransport, type MasukanPutusan, type PenggunaAuth } from "./adapter.ts";
 import { notaDariBaca } from "./cetak.ts";
-import type { FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan, FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
+import type { FilterCekFaktur, FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan, FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { keAnggotaToko } from "./anggota.ts";
 import { keKartuStok } from "./kartu-stok.ts";
 import { keAsetTetap, kePinjaman, keSaldoAwal, type AsetTetap, type Pinjaman, type SaldoAwal } from "./keuangan.ts";
@@ -541,6 +541,9 @@ export class AdapterFirebase implements Adapter {
   }
   async ppnMasukan(toko: string, f: FilterPpnMasukan, batas: number, lewati: number) {
     return ambilDaftar(await this.baca("PpnMasukan", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vPpnMasukans").map(peta.ppnMasukan);
+  }
+  async cekFaktur(toko: string, f: FilterCekFaktur, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("CekFaktur", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vCekFakturs").map(peta.cekFaktur);
   }
   async perluKeputusanPpn(toko: string) {
     const d = await this.baca("PerluKeputusanPpn", { toko });

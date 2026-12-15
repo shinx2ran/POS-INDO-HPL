@@ -499,6 +499,12 @@ export const MuatanCatatFakturMasukan = z.discriminatedUnion("jenis", [
   versi: Versi, pembelian_id: IdAtauNull.optional(), pembagian_ongkir_id: IdAtauNull.optional(), alasan: AlasanBoleh,
 })).refine((m) => (m.pembelian_id == null) !== (m.pembagian_ongkir_id == null), { path: ["pembelian_id"] });
 
+/** [rev 3.48] cek_faktur_masukan (4.6): the check of the standing faktur row; catatan is required on 'beda', and on
+ *  'cocok' when the database sees a difference (ALASAN_WAJIB {kolom: 'catatan'}; only the database knows that case). */
+export const MuatanCekFakturMasukan = z.object({
+  versi: Versi, faktur_masukan_id: Id, hasil: z.enum(["cocok", "beda"]), catatan: TeksNull(200).optional(),
+}).refine((m) => m.hasil !== "beda" || (m.catatan ?? "").trim() !== "", { path: ["catatan"] });
+
 export const MuatanKoreksiPembelian = z.object({
   versi: Versi, pembelian_id: Id, alasan: Alasan, persetujuan_id: Id, pengganti: PenggantiPembelian,
 });
@@ -736,6 +742,7 @@ export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   impor_supplier: MuatanImporSupplier,
   simpan_pembelian: MuatanSimpanPembelian,
   catat_faktur_masukan: MuatanCatatFakturMasukan,
+  cek_faktur_masukan: MuatanCekFakturMasukan,
   koreksi_pembelian: MuatanKoreksiPembelian,
   batalkan_pembelian: MuatanBatalkanPembelian,
   simpan_pembagian_ongkir: MuatanSimpanPembagianOngkir,

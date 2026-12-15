@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AKAR } from "../../tools/lib/koneksi.mjs";
 import {
-  AT1, AT2, B1, B2, B3, B5, BARIS, BN2, BP, BP2, BS, type Baris, C1, HEX, HO2, KB2, KP3, L1, L3, MS1, MS2, MS3, MU1, MU2, N1, N3, P2, PA1, PJ1,
+  AT1, AT2, B1, B2, B3, B5, BARIS, BN2, BP, BP2, BS, type Baris, C1, FM2, HEX, HO2, KB2, KP3, L1, L3, MS1, MS2, MS3, MU1, MU2, N1, N3, P2, PA1, PJ1,
   PANJANG, PBL1, PBL2, PBL4, PBL5, PBLR, PO2, POR, PPM, PPM2, PSU1, S1, S2, SJ3, SJ4, SJ5, SJ6, SK3, SO2, T2, TGL, U1, UMUM, W, W2,
   bangunDunia, dalamCoba, galat, id, perbarui, sisip,
 } from "./dunia.ts";
@@ -554,6 +554,15 @@ export const KASUS: Kasus[] = [
   k("KP2", "pembalikan_jumlah", { jumlah: 10000 }), // KP1 was 11000
   k("KP3", "dibebankan", { jenis: "dibebankan" }),
   k("KP1", "dikreditkan", { jenis: "dikreditkan" }),
+  // [rev 3.48] faktur_masukan.npwp_penjual and cek_faktur_masukan (2.3.47)
+  k("FM1", "npwp_penjual", { npwp_penjual: "01234567890123" }),
+  k("FM2", "npwp_penjual", { npwp_penjual: "0123456789012345" }),
+  k("CF1", "faktur", { faktur_masukan_id: FM2 }),
+  k("CF1", "faktur", { toko_id: T2 }),
+  k("CF1", "hasil", { hasil: "cocok_sekali" }),
+  k("CF1", "catatan", { catatan: "x".repeat(201) }),
+  k("CF1", "catatan_wajib", { catatan: "  " }),
+  k("CF1", "catatan_wajib", { hasil: "cocok", ada_selisih: true, catatan: null }),
   // [rev 3.45] 8.6 L1: the new money kinds and links (mutasi_uang), aset_tetap, pinjaman, saldo_awal_neraca, posisi_awal_lain
   k("MU2", "pinjaman", { pinjaman_id: PJ1 }),
   k("MU9", "pinjaman", { pinjaman_id: null }),
@@ -631,10 +640,10 @@ async function coba(c: Kasus): Promise<string> {
 }
 
 describe("the world (one valid row or more in every table) is accepted", () => {
-  it("every one of the 50 tables has a row, inserted inside a routine", async () => {
+  it("every one of the 51 tables has a row, inserted inside a routine", async () => {
     const r = await db.klien.query(`SELECT c.relname, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I', c.relname), false, true, '')))[1]::text::int AS n
       FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> '_migrasi_sql' ORDER BY 1`);
-    expect(r.rows).toHaveLength(50);
+    expect(r.rows).toHaveLength(51);
     expect(r.rows.filter((x) => x.n < 1).map((x) => x.relname)).toEqual([]);
   });
   it("fractional quantities round half up in the row rules (bruto 1.5 x 1001 = 1502, nilai 0.5 x 8001 = 4001)", async () => {
@@ -942,6 +951,6 @@ describe("search_path: a session's temporary table cannot stand in for one of ou
       AND p.proconfig IS DISTINCT FROM ARRAY['search_path=public, pg_temp']`);
     expect(r.rows).toEqual([]);
     const n = await db.klien.query("SELECT count(*)::int AS n FROM pg_proc WHERE proname LIKE '\\_cek\\_%' AND prorettype = 'trigger'::regtype");
-    expect(n.rows[0].n).toBe(49);
+    expect(n.rows[0].n).toBe(50);
   });
 });

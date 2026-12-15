@@ -1,6 +1,6 @@
 -- 0040_cek.sql: the row rules (spec 2.1 rules 2 and 8, the field comments and _cek_ notes of 2.3).
 -- One function _cek_<tabel>() and one trigger <tabel>_cek (BEFORE INSERT OR UPDATE, FOR EACH ROW) per
--- managed table: 49 of the 50 tables (rahasia_pengguna has its own CHECK, 2.3.5; [rev 3.45] the four of 8.6 included). A failure raises
+-- managed table: 50 of the 51 tables (rahasia_pengguna has its own CHECK, 2.3.5; [rev 3.45] the four of 8.6 included; [rev 3.48] cek_faktur_masukan). A failure raises
 -- SQLSTATE PT422 with the message ATURAN:<tabel>:<aturan>; inside a routine that is a bug signal,
 -- reported as ATURAN_DILANGGAR (_kode_dari_sqlstate). Routines validate first and refuse with their
 -- own Appendix A codes; these triggers are the backstop.
@@ -1027,6 +1027,10 @@ BEGIN
     RAISE EXCEPTION 'ATURAN:faktur_masukan:dpp_ppn' USING ERRCODE = 'PT422';
   END IF;
   IF char_length(NEW.alasan) > 200 THEN RAISE EXCEPTION 'ATURAN:faktur_masukan:alasan' USING ERRCODE = 'PT422'; END IF;
+  -- [rev 3.48] npwp_penjual: 15 or 16 digits, on a 'diterima' row only
+  IF NEW.npwp_penjual IS NOT NULL AND (NEW.jenis <> 'diterima' OR NEW.npwp_penjual !~ '^[0-9]{15,16}$') THEN
+    RAISE EXCEPTION 'ATURAN:faktur_masukan:npwp_penjual' USING ERRCODE = 'PT422';
+  END IF;
   IF NEW.jenis = 'diterima' THEN
     IF coalesce(NEW.nomor_faktur, '') !~ '^[0-9]{13,20}$' THEN RAISE EXCEPTION 'ATURAN:faktur_masukan:nomor_faktur' USING ERRCODE = 'PT422'; END IF;
     IF NEW.tanggal_faktur IS NULL OR NEW.tanggal_faktur > NEW.tanggal THEN RAISE EXCEPTION 'ATURAN:faktur_masukan:tanggal_faktur' USING ERRCODE = 'PT422'; END IF;
@@ -1561,6 +1565,23 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- [rev 3.48] 2.3.47 cek_faktur_masukan (append-only): a received ('diterima') faktur row of the same store, hasil
+-- 'cocok' | 'beda', catatan <= 200 and required on 'beda' or while ada_selisih. That the row is the document's standing
+-- faktur, and ada_selisih itself, are the routine's (under the store lock; _selisih_faktur is not called from here).
+CREATE OR REPLACE FUNCTION _cek_cek_faktur_masukan() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
+  IF NOT EXISTS (SELECT 1 FROM faktur_masukan f WHERE f.id = NEW.faktur_masukan_id AND f.toko_id = NEW.toko_id AND f.jenis = 'diterima') THEN
+    RAISE EXCEPTION 'ATURAN:cek_faktur_masukan:faktur' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.hasil NOT IN ('cocok', 'beda') THEN RAISE EXCEPTION 'ATURAN:cek_faktur_masukan:hasil' USING ERRCODE = 'PT422'; END IF;
+  IF char_length(NEW.catatan) > 200 THEN RAISE EXCEPTION 'ATURAN:cek_faktur_masukan:catatan' USING ERRCODE = 'PT422'; END IF;
+  IF (NEW.hasil = 'beda' OR NEW.ada_selisih) AND coalesce(btrim(NEW.catatan), '') = '' THEN
+    RAISE EXCEPTION 'ATURAN:cek_faktur_masukan:catatan_wajib' USING ERRCODE = 'PT422';
+  END IF;
+  RETURN NEW;
+END $$;
+
 -- Attach <t>_cek to every managed table (all but rahasia_pengguna), and pin each _cek_<t>()'s search_path
 -- (CREATE OR REPLACE above resets it, so it is set again on every run).
 DO $$
@@ -1574,7 +1595,8 @@ BEGIN
     'supplier', 'syarat_supplier_toko', 'pembelian', 'baris_pembelian', 'faktur_masukan', 'pembagian_ongkir',
     'baris_pembagian_ongkir', 'penyelesaian_stok', 'pembayaran_supplier', 'alokasi_utang_supplier', 'stok_opname',
     'kejadian_opname', 'tautan_hitung', 'baris_hitung', 'hasil_opname', 'kategori_biaya', 'kategori_mutasi_uang',
-    'keputusan_ppn_masukan', 'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain'] LOOP
+    'keputusan_ppn_masukan', 'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain',
+    'cek_faktur_masukan'] LOOP   -- [rev 3.48]
     EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', t || '_cek', t);
     EXECUTE format('CREATE TRIGGER %I BEFORE INSERT OR UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION %I()', t || '_cek', t, '_cek_' || t);
     EXECUTE format('ALTER FUNCTION %I() SET search_path = public, pg_temp', '_cek_' || t);

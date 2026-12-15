@@ -22,7 +22,7 @@ describe("the connector's operations", () => {
   it("are the operations of 7.1, 7.2, 7.4 and SiapaSaya, in their files", () => {
     const ops = bacaOperasi(BERKAS).map((o) => `${o.berkas}:${o.nama}`).sort();
     expect(ops).toEqual(["aksi.gql:AjukanAksi", "aksi.gql:AksiLangsung", "aksi.gql:AksiLangsungDml", "aksi.gql:JawabanAksi",
-      "baca.gql:AntrianCetak", "baca.gql:AsetTetapToko", "baca.gql:BiayaTerakhirBarang", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarOpname",
+      "baca.gql:AntrianCetak", "baca.gql:AsetTetapToko", "baca.gql:BiayaTerakhirBarang", "baca.gql:CekFaktur", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarOpname",
       "baca.gql:DaftarPelanggan", "baca.gql:DaftarPembayaranSupplier", "baca.gql:DaftarPembelian", "baca.gql:DaftarSupplier",
       "baca.gql:HasilHitungAwal", "baca.gql:HitungPc", "baca.gql:KartuStok", "baca.gql:KasPembelianTunai", "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak",
       "baca.gql:LaporanKeputusanPpn", "baca.gql:LaporanOngkir", "baca.gql:LaporanOpname", "baca.gql:LaporanOpnameBaris",
@@ -63,7 +63,8 @@ const KELAS: Record<string, string[]> = {
     "PengaturanPajakToko", "DaftarPembelian", "DaftarPembayaranSupplier", "TagihanSupplierSemua", "LaporanPembelian",
     "LaporanPembelianBaris", "LaporanOngkir", "LaporanKeputusanPpn"],
   // [rev 3.1] 8.1 class pajak (review R-F12): the owner, or the consultant on a store not laporan_pemilik_saja
-  pajak: ["PpnMasukan"],
+  // ([rev 3.47] and the admin where admin_penuh); [rev 3.48] CekFaktur, the faktur check (decision 335)
+  pajak: ["PpnMasukan", "CekFaktur"],
 };
 const CEK: Record<string, string[]> = { operasional: ["anggota"], laporan: ["anggota", "laporan"], pemilik: ["anggota", "wewenang"],
   pembelian: ["anggota", "pembeli"], pajak: ["anggota", "pajak"], jual: ["anggota", "penjual"] };
@@ -98,7 +99,7 @@ describe("8.1 checks of the reads", () => {
   const KUNCI_URUT: Record<string, string[]> = {
     PiutangUmur: ["notaId", "piutangAwalId"], LaporanPengeluaran: ["mutasiUangId"], LaporanPengeluaranNilai: ["mutasiUangId"],
     LaporanOpname: ["stokOpnameId"], LaporanOpnameBaris: ["stokOpnameId", "barangId"], LaporanOpnameNilai: ["stokOpnameId", "barangId"],
-    SesiKasTutup: ["sesiKasId"], KartuStok: ["id"], TugasCoretax: ["tugasId"],
+    SesiKasTutup: ["sesiKasId"], KartuStok: ["id"], TugasCoretax: ["tugasId"], CekFaktur: ["dokumenId"],
   };
   it.each(Object.entries(KUNCI_URUT))("%s orders by a unique row key (%j)", (nama, kunci) => {
     const daftar = namaField(ops.get(nama)!.selectionSet).find((f) => f.arguments?.some((a) => a.name.value === "orderBy"))!;

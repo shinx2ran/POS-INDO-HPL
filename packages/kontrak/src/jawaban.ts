@@ -456,6 +456,16 @@ export interface DataCatatFakturMasukan {
   faktur_masukan: { id: string; jenis: "diterima" | "dibatalkan"; dapat_dikreditkan: boolean; kredit_efektif: boolean };
 }
 
+/** [rev 3.48] cek_faktur_masukan: the check row, and the differences the database saw (_selisih_faktur; the same as the
+ *  VCekFaktur row showed). selisih_dpp and dpp_beda are null on a freight bill (no DPP of its own). */
+export interface DataCekFakturMasukan {
+  cek_faktur_masukan: { id: string; faktur_masukan_id: string; hasil: "cocok" | "beda"; catatan: string | null; ada_selisih: boolean };
+  selisih: {
+    npwp_beda: boolean; selisih_dpp: number | null; dpp_beda: boolean | null; selisih_ppn: number; ppn_beda: boolean;
+    faktur_setelah_invoice: boolean;
+  };
+}
+
 export interface DataBatalkanPembelian {
   pembelian: { id: string; status: "dibalik" };
   pembalikan_id: string;

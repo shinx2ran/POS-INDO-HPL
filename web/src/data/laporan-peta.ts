@@ -12,6 +12,7 @@ import type {
   BarisPengeluaran,
   BarisPerluKeputusan,
   BarisPpnMasukan,
+  BarisCekFaktur,
   KeadaanPpn,
   RincianArea,
   BarisHarian,
@@ -133,6 +134,15 @@ export const peta = {
     tanggalFaktur: s(r.tanggalFaktur), dppFaktur: bigN(r.dppFaktur), ppnFaktur: bigN(r.ppnFaktur), ppnDihitung: bigN(r.ppnDihitung), fakturDiterima: b(r.fakturDiterima),
     statusPpnMasukan: t(r.statusPpnMasukan), keputusanPpn: s(r.keputusanPpn), keputusanPpnJumlah: bigN(r.keputusanPpnJumlah),
     keputusanPpnTanggal: s(r.keputusanPpnTanggal), keputusanPpnAlasan: s(r.keputusanPpnAlasan), umurHari: nN(r.umurHari), perluKeputusan: b(r.perluKeputusan),
+  }),
+  cekFaktur: (r: R): BarisCekFaktur => ({
+    jenis: r.jenis === "ongkir" ? "ongkir" : "pembelian", dokumenId: u(r.dokumenId), nomor: t(r.nomor), tanggalDokumen: t(r.tanggalDokumen), tanggal: t(r.tanggal),
+    supplierId: u(r.supplierId), supplierNama: t(r.supplierNama), supplierNpwp: s(r.supplierNpwp), dppInvoice: bigN(r.dppInvoice), ppnInvoice: big(r.ppnInvoice),
+    totalInvoice: big(r.totalInvoice), fakturMasukanId: uN(r.fakturMasukanId), nomorFaktur: s(r.nomorFaktur), tanggalFaktur: s(r.tanggalFaktur),
+    npwpPenjual: s(r.npwpPenjual), dppFaktur: bigN(r.dppFaktur), ppnFaktur: bigN(r.ppnFaktur), npwpBeda: bB(r.npwpBeda), selisihDpp: bigN(r.selisihDpp),
+    dppBeda: bB(r.dppBeda), selisihPpn: bigN(r.selisihPpn), ppnBeda: bB(r.ppnBeda), fakturSetelahInvoice: bB(r.fakturSetelahInvoice), adaSelisih: bB(r.adaSelisih),
+    status: (["menunggu_faktur", "belum_dicek", "cocok", "beda"] as const).find((x) => x === r.status) ?? "menunggu_faktur",
+    cekId: uN(r.cekId), cekCatatan: s(r.cekCatatan), cekAdaSelisih: bB(r.cekAdaSelisih), cekOleh: s(r.cekOleh), cekOlehNama: s(r.cekOlehNama), cekPada: s(r.cekPada),
   }),
   perluPembelian: (r: R): BarisPerluKeputusan => ({
     jenisDokumen: "pembelian", dokumenId: u(r.pembelianId), supplierNama: t(r.supplierNama), nomor: t(r.nomorNota), tanggalNota: t(r.tanggalNota), tanggal: t(r.tanggal),
