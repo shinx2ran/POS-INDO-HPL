@@ -27,6 +27,20 @@ export function GerbangPembelian({ children }: { children: ReactNode }) {
   return <Fragment key={tokoAktif.toko.id}>{children}</Fragment>;
 }
 
+/**
+ * [rev 3.47] (decision 330) The supplier is one row for both stores: a caller who is not the owner never writes it while another store uses it.
+ * The two refusals of that rule get their own words, told apart by kolom: changing the supplier (Supplier screen, kolom supplier_id) and a
+ * purchase that would store its unknown PKP (kolom supplier_pkp). Every other refusal keeps the code's generic message (undefined here).
+ */
+export function judulTolakSupplier(j: Pick<Jawaban, "kode" | "rincian"> | null): string | undefined {
+  if (j?.kode !== "PERAN_TIDAK_BOLEH") return undefined;
+  const r = (j.rincian ?? {}) as { kolom?: unknown; toko_lain?: unknown };
+  if (r.toko_lain !== true) return undefined;
+  if (r.kolom === "supplier_id") return "Supplier ini juga dipakai toko lain. Hanya pemilik yang boleh mengubahnya.";
+  if (r.kolom === "supplier_pkp") return "PKP supplier ini belum diisi dan supplier juga dipakai toko lain. Minta pemilik mengisinya di halaman Supplier.";
+  return undefined;
+}
+
 /** The answer's warnings (peringatan), in Indonesian, with the figures a reader needs. */
 export function DaftarPeringatan({ peringatan }: { peringatan: Jawaban["peringatan"] | undefined }) {
   if (!peringatan?.length) return null;

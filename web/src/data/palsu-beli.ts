@@ -591,7 +591,10 @@ export class PembelianPalsu {
       const np = typeof f.npwp_penjual === "string" ? npwpDigit(f.npwp_penjual) : null;
       if (np) {
         if (s.npwp === null || (np.length === 16 && s.npwp.length === 15 && np === "0" + s.npwp)) {
-          if (s.npwp !== np) {
+          // [rev 3.47] (decision 330) a caller who is not the owner never writes the shared row: the faktur is recorded, the NPWP is not stored
+          if (s.npwp !== np && c.peran !== "pemilik" && this.dipakaiTokoLain(s.id, c.toko)) {
+            per("NPWP_SUPPLIER_TIDAK_DIPERBARUI", { supplier_id: s.id, npwp: np });
+          } else if (s.npwp !== np) {
             per("NPWP_SUPPLIER_DIPERBARUI", { supplier_id: s.id, npwp_lama: s.npwp, npwp: np });
             s.npwp = np;
           }
@@ -611,6 +614,11 @@ export class PembelianPalsu {
     const isiPkp = s.pkp === null;
     const pkpSup = s.pkp ?? (typeof n.supplier_pkp === "boolean" ? n.supplier_pkp : null);
     if (pkpSup === null) throw new Tolak("SUPPLIER_PKP_BELUM_DIKETAHUI", { supplier_id: s.id });
+    // [rev 3.47] (decision 330) storing the answer on the shared row: not by a caller who is not the owner while another store uses the
+    // supplier; refused before the approval is used and before any write
+    if (isiPkp && c.peran !== "pemilik" && this.dipakaiTokoLain(s.id, c.toko)) {
+      throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "supplier_pkp", toko_lain: true, supplier_id: s.id });
+    }
     const kunci = String(n.nomor_nota).trim().toLowerCase();
     const aktif = (b: BeliPalsu) => b.supplierId === s.id && b.jenis === "pembelian" && b.nomorKunci === kunci && !this.pembelian.some((r) => r.membalikId === b.id);
     const sini = this.pembelian.find((b) => b.tokoId === c.toko && aktif(b));
@@ -907,6 +915,17 @@ export class PembelianPalsu {
     return { keputusan_ppn_masukan: { id: idK, jenis, jumlah, kredit_efektif: this.kreditEfektif(d, flag) } };
   }
 
+  /**
+   * _supplier_dipakai_toko_lain: does a store other than `toko` use the supplier (its purchases, freight bills, supplier payments and their
+   * allocations, or its own terms)? [rev 3.47] (decision 330) A caller who is not the owner never writes the shared row while it does. The fake
+   * keeps no item's main supplier and no item waiting for a supplier by name, so those two uses of the database are not seen here.
+   */
+  private dipakaiTokoLain(idS: string, toko: string): boolean {
+    const lain = (x: { tokoId: string; supplierId: string }) => x.tokoId !== toko && x.supplierId === idS;
+    return this.pembelian.some(lain) || this.ongkir.some(lain) || this.bayar.some(lain) || this.alokasi.some(lain)
+      || Object.keys(this.supplier.find((x) => x.id === idS)?.syarat ?? {}).some((t) => t !== toko);
+  }
+
   private simpanSupplier(c: Ctx, m: M, per: Peringatan) {
     const s = m.supplier as M;
     const idS = (s.id as string | null | undefined)?.toLowerCase() ?? null;
@@ -915,13 +934,9 @@ export class PembelianPalsu {
     if (idS) {
       const ada = this.supplier.find((x) => x.id === idS);
       if (!ada) throw new Tolak("SUPPLIER_TIDAK_DITEMUKAN", { supplier_id: idS });
-      // [rev 3.47] a supplier is one row for both stores: only the owner changes one another store uses (its purchases, freight bills,
-      // supplier payments or terms; the fake keeps no item's main supplier)
-      if (c.peran !== "pemilik") {
-        const lain = (x: { tokoId: string; supplierId: string }) => x.tokoId !== c.toko && x.supplierId === idS;
-        if (this.pembelian.some(lain) || this.ongkir.some(lain) || this.bayar.some(lain) || Object.keys(ada.syarat).some((t) => t !== c.toko)) {
-          throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "supplier_id", toko_lain: true, supplier_id: idS });
-        }
+      // [rev 3.47] a supplier is one row for both stores: only the owner changes one another store uses
+      if (c.peran !== "pemilik" && this.dipakaiTokoLain(idS, c.toko)) {
+        throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "supplier_id", toko_lain: true, supplier_id: idS });
       }
       lama = structuredClone(ada);
       row = { ...structuredClone(ada) };

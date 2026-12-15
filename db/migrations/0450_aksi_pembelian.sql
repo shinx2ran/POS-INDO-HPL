@@ -425,10 +425,17 @@ BEGIN
       v_peringatan := v_peringatan || jsonb_build_array(_peringatan('PKP_TANGGAL_BEDA', jsonb_build_object('pkp_nota', v_pkp_dok, 'pkp_faktur', v_pkp_f)));
     END IF;
     -- 6a the supplier's NPWP from a 16-digit faktur (templates notes, sheet Supplier B)
+    -- [rev 3.47] (decision 330) a caller who is not the owner never writes the shared record while another store uses
+    -- the supplier: the faktur is recorded, the NPWP is not stored, and a warning says so. Only this store is locked
+    -- here, so another store's first use committing at the same moment is not serialized against this fill (accepted).
     v_np := p_f ->> 'npwp_penjual';
     IF v_np IS NOT NULL THEN
       IF (v_s.npwp IS NULL) OR (length(v_np) = 16 AND length(v_s.npwp) = 15 AND v_np = '0' || v_s.npwp) THEN
-        IF v_s.npwp IS DISTINCT FROM v_np THEN
+        IF v_s.npwp IS DISTINCT FROM v_np AND _peran_di(ctx ->> 'uid', p_toko) IS DISTINCT FROM 'pemilik'
+           AND _supplier_dipakai_toko_lain(v_s.id, p_toko) THEN
+          v_peringatan := v_peringatan || jsonb_build_array(_peringatan('NPWP_SUPPLIER_TIDAK_DIPERBARUI',
+            jsonb_build_object('supplier_id', v_s.id, 'npwp', v_np)));
+        ELSIF v_s.npwp IS DISTINCT FROM v_np THEN
           v_lama := v_s;
           UPDATE supplier SET npwp = v_np, diubah_pada = v_waktu, diubah_oleh = ctx ->> 'uid'
            WHERE id = v_s.id AND npwp IS NOT DISTINCT FROM v_lama.npwp RETURNING * INTO v_s;
@@ -452,6 +459,23 @@ BEGIN
 END $$;
 
 -- Supplier --------------------------------------------------------------------------------------------
+
+-- [rev 3.47] (decision 330) Does a store other than p_toko use the supplier? A row of another store in any table
+-- naming it (terms, purchases, freight bills, payments, allocations, an item's main supplier), or an item of another
+-- store still waiting for it by name (supplier_utama_tertunda with the supplier's current nama_kunci; the owner's
+-- next save links it). A caller who is not the owner never writes the shared supplier row while this is true.
+CREATE OR REPLACE FUNCTION _supplier_dipakai_toko_lain(p_supplier uuid, p_toko uuid) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM syarat_supplier_toko x WHERE x.supplier_id = p_supplier AND x.toko_id <> p_toko)
+      OR EXISTS (SELECT 1 FROM pembelian x WHERE x.supplier_id = p_supplier AND x.toko_id <> p_toko)
+      OR EXISTS (SELECT 1 FROM pembagian_ongkir x WHERE x.supplier_id = p_supplier AND x.toko_id <> p_toko)
+      OR EXISTS (SELECT 1 FROM pembayaran_supplier x WHERE x.supplier_id = p_supplier AND x.toko_id <> p_toko)
+      OR EXISTS (SELECT 1 FROM alokasi_utang_supplier x WHERE x.supplier_id = p_supplier AND x.toko_id <> p_toko)
+      OR EXISTS (SELECT 1 FROM barang x WHERE x.supplier_utama_id = p_supplier AND x.toko_id <> p_toko)
+      OR EXISTS (SELECT 1 FROM barang x JOIN supplier s ON s.id = p_supplier
+                  WHERE x.toko_id <> p_toko AND x.supplier_utama_id IS NULL AND x.supplier_utama_tertunda IS NOT NULL
+                    AND _nama_kunci(x.supplier_utama_tertunda) = s.nama_kunci)
+$$;
 
 -- Barang K link (4.6 simpan_supplier step 5): every item of either store with supplier_utama_id NULL whose
 -- pending name has this key. A reference, not a sale or a purchase. Returns how many.
@@ -511,15 +535,10 @@ BEGIN
     v_ada := FOUND;
     IF NOT v_ada THEN PERFORM _tolak('SUPPLIER_TIDAK_DITEMUKAN', jsonb_build_object('supplier_id', v_id)); END IF;
     -- [rev 3.47] (decision 330) the record is both stores': a caller who is not the owner changes it only while no
-    -- other store uses it (a row of another store in any table naming the supplier). Checked under the store locks
-    -- above, so another store's first use either committed before or waits for this one.
-    IF v_peran <> 'pemilik' AND (
-         EXISTS (SELECT 1 FROM syarat_supplier_toko x WHERE x.supplier_id = v_id AND x.toko_id <> v_toko)
-      OR EXISTS (SELECT 1 FROM pembelian x WHERE x.supplier_id = v_id AND x.toko_id <> v_toko)
-      OR EXISTS (SELECT 1 FROM pembagian_ongkir x WHERE x.supplier_id = v_id AND x.toko_id <> v_toko)
-      OR EXISTS (SELECT 1 FROM pembayaran_supplier x WHERE x.supplier_id = v_id AND x.toko_id <> v_toko)
-      OR EXISTS (SELECT 1 FROM alokasi_utang_supplier x WHERE x.supplier_id = v_id AND x.toko_id <> v_toko)
-      OR EXISTS (SELECT 1 FROM barang x WHERE x.supplier_utama_id = v_id AND x.toko_id <> v_toko)) THEN
+    -- other store uses it (_supplier_dipakai_toko_lain: a row of another store naming the supplier, or another
+    -- store's item still waiting for its name). Checked under the store locks above, so another store's first use
+    -- either committed before or waits for this one.
+    IF v_peran <> 'pemilik' AND _supplier_dipakai_toko_lain(v_id, v_toko) THEN
       PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'supplier_id', 'toko_lain', true, 'supplier_id', v_id));
     END IF;
   ELSE
@@ -869,6 +888,12 @@ BEGIN
   v_isi_pkp := v_s.pkp IS NULL;
   v_pkp_sup := coalesce(v_s.pkp, (p_n ->> 'supplier_pkp')::boolean);
   IF v_pkp_sup IS NULL THEN PERFORM _tolak('SUPPLIER_PKP_BELUM_DIKETAHUI', jsonb_build_object('supplier_id', v_s.id)); END IF;
+  -- [rev 3.47] (decision 330) step 13 would store the answer on the shared record: a caller who is not the owner may not
+  -- while another store uses the supplier. Refused before any write. As in 6a of catat_faktur_masukan, only this store is
+  -- locked, so another store's first use committing at the same moment is not serialized against this fill (accepted).
+  IF v_isi_pkp AND _peran_di(v_uid, p_toko) IS DISTINCT FROM 'pemilik' AND _supplier_dipakai_toko_lain(v_s.id, p_toko) THEN
+    PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'supplier_pkp', 'toko_lain', true, 'supplier_id', v_s.id));
+  END IF;
   -- 6. duplicate, here and in the other store ([rev 3.8] under the supplier-document lock, decision 223)
   PERFORM _kunci_dokumen_supplier(v_s.id, 'pembelian', lower(btrim(p_n ->> 'nomor_nota')));
   SELECT b.id, b.tanggal INTO v_x FROM pembelian b

@@ -225,6 +225,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('PKP_TANGGAL_BEDA', 'Status PKP toko pada tanggal faktur berbeda dengan tanggal pembelian; pemilik perlu memutuskan PPN masukan'),
     ('NPWP_SUPPLIER_DIPERBARUI', 'NPWP supplier diisi dari faktur pajak ini'),
     ('NPWP_FAKTUR_BEDA', 'NPWP di faktur pajak berbeda dengan NPWP supplier'),
+    ('NPWP_SUPPLIER_TIDAK_DIPERBARUI', 'NPWP dari faktur tidak disimpan ke supplier karena supplier ini juga dipakai toko lain. Pemilik dapat mengisinya di halaman Supplier.'),
     ('PENGATURAN_SURUT_TIDAK_BOLEH', 'Pengaturan pajak berlaku surut tidak boleh: sudah ada nota pada atau setelah tanggal itu, atau belum ada persetujuan pemilik'),
     ('KEPUTUSAN_PPN_SUDAH_ADA', 'Dokumen ini sudah punya keputusan PPN masukan. Batalkan dulu keputusan lama'),
     ('KEPUTUSAN_PPN_TIDAK_SESUAI', 'Keputusan PPN ini tidak sesuai dengan status dokumen'),

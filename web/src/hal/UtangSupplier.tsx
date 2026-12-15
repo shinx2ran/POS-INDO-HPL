@@ -85,7 +85,8 @@ function IsiUtang() {
   const [tagihan, setTagihan] = useState<TagihanSupplier[]>([]);
   const [bayarList, setBayarList] = useState<PembayaranSupplierBaris[]>([]);
   const [isi, setIsi] = useState<Record<string, number>>(pulih?.isi ?? {});
-  const [tempat, setTempat] = useState<"laci" | "rekening">(admin ? "rekening" : (pulih?.tempat ?? "rekening"));
+  // a restored request shows the place it was sent with (also "laci" for a member who became admin since: the resend sends the stored payload)
+  const [tempat, setTempat] = useState<"laci" | "rekening">(pulih?.tempat ?? "rekening");
   const [referensi, setReferensi] = useState(pulih?.referensi ?? "");
   const [catatan, setCatatan] = useState(pulih?.catatan ?? "");
   const [kredit, setKredit] = useState<Kredit>(pulih?.kredit ?? KREDIT_KOSONG);
@@ -126,6 +127,7 @@ function IsiUtang() {
     setHasil({ teks: t ? teksHasil(nama, t, jawaban) : "Tercatat", peringatan: jawaban.peringatan });
     if (nama === "batal") setBatal(null);
     else {
+      if (admin) setTempat("rekening");   // an admin never pays from the drawer: a restored "laci" ends with its request
       setIsi({});
       setReferensi("");
       setCatatan("");
@@ -300,7 +302,7 @@ function IsiUtang() {
                 <Tombol varian="kedua" onClick={() => setIsi(Object.fromEntries(owed.map((t) => [t.tagihanId, t.sisa])))}>Isi semua sisa</Tombol>
                 <label className="flex flex-col">Dari
                   <select aria-label="Bayar dari" className="rounded border px-2 py-1" value={tempat} onChange={(e) => setTempat(e.target.value as "laci" | "rekening")}>
-                    <option value="rekening">Rekening bank</option>{admin ? null : <option value="laci">Laci kasir (sesi hari ini)</option>}
+                    <option value="rekening">Rekening bank</option>{admin && tempat !== "laci" ? null : <option value="laci">Laci kasir (sesi hari ini)</option>}
                   </select>
                 </label>
                 <label className="flex flex-col">Referensi<input aria-label="Referensi pembayaran" maxLength={100} className="rounded border px-2 py-1" value={referensi} onChange={(e) => setReferensi(e.target.value)} /></label>

@@ -1,6 +1,7 @@
 // [rev 3.47] (decisions 328-331) The admin role on the fake adapter: the menu and the /admin home (with and without the store's admin_penuh),
 // no Kasir and no quick Kasir (F7), none of the till's reads, the role in "Anggota toko", the owner's switch in "Pengaturan toko", a purchase by
 // an admin through the owner's approval (never the drawer), and the fake backend's gating as the database's. Every name and number is invented.
+import { PESAN_KODE } from "@pos/kontrak";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
@@ -9,12 +10,16 @@ import { App } from "../src/App.tsx";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
+import { muatanPembelian, pratinjauPembelian, type FormBeli } from "../src/data/pembelian.ts";
+import { judulTolakSupplier } from "../src/komponen/beli.tsx";
 import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
-import { CV, SEKARANG, TOKO2 } from "./bantu.ts";
+import { CV, SEKARANG, TOKO2, satuanDari } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
 const LAMINASI = "0c0f0000-0000-4000-8000-5e0000000001";
+/** UD Contoh Baru: a supplier whose PKP status is not known yet (the first purchase stores it). */
+const BARU = "0c0f0000-0000-4000-8000-5e0000000004";
 /** The reads the database refuses an admin (class jual, decision 331, and class laporan): the app must never call them for one. */
 const BACA_JUAL = ["daftarPelanggan", "pelangganById", "notaById", "notaByKunci", "notaByNomor", "riwayatHariIni", "riwayatNota", "tagihanPelanggan",
   "antrianCetak", "sesiKasAktif", "persetujuanMenunggu", "notaDitahan", "hitungPc", "riwayat", "laporanStok", "laporanPenjualan", "penjualanHarian",
@@ -192,10 +197,10 @@ describe("the owner's screens", () => {
 });
 
 /** The entry form: supplier, nota, one line of HPL-0001. */
-async function isiPembelian(u: U, nomor: string) {
+async function isiPembelian(u: U, nomor: string, supplier = LAMINASI) {
   const sup = await screen.findByRole("combobox", { name: "Supplier" });
   await waitFor(() => expect(within(sup).getAllByRole("option").length).toBeGreaterThan(1));
-  await u.selectOptions(sup, LAMINASI);
+  await u.selectOptions(sup, supplier);
   await u.type(screen.getByLabelText("Nomor nota"), nomor);
   fireEvent.change(screen.getByLabelText("Tanggal nota"), { target: { value: "2026-12-05" } });
   fireEvent.change(screen.getByLabelText("Tanggal terima"), { target: { value: "2026-12-06" } });
@@ -341,5 +346,169 @@ describe("the fake backend refuses an admin what the database refuses", () => {
     expect((await ubahLaminasi(a)).ok).toBe(true);   // used by no store
     pakai.pembelian!(a, TOKO2, LAMINASI);
     expect((await a.aksiSekali("simpan_supplier", CV, kunciBaru(), { versi: 1, supplier: { nama: "UD Admin Contoh Baru" } })).ok).toBe(true);
+  });
+});
+
+describe("the shared supplier: a caller who is not the owner never writes it while another store uses it (rev 3.47, decision 330)", () => {
+  const TEKS_PKP = "PKP supplier ini belum diisi dan supplier juga dipakai toko lain. Minta pemilik mengisinya di halaman Supplier.";
+  const TEKS_UBAH = "Supplier ini juga dipakai toko lain. Hanya pemilik yang boleh mengubahnya.";
+  /** TOKO2 has its own tempo for the supplier: TOKO2 uses it. */
+  const pakaiToko2 = (a: AdapterPalsu, sup: string) => { a.beli.supplier.find((s) => s.id === sup)!.syarat[TOKO2] = { tempoHari: 10, catatan: null }; };
+  const supplier = (a: AdapterPalsu, sup: string) => a.beli.supplier.find((s) => s.id === sup)!;
+  /** Signed in as the owner (both switches of CV on, `sebelum` applied): a CV tempo purchase payload of 2 × LEM-0001 from `sup`; then signed in as `email`. */
+  async function siapBeli(email: string, sup: string, nomor: string, sebelum?: (a: AdapterPalsu) => void) {
+    const a = await masuk("pemilik@contoh.test", (x) => { penuh(x); x.aturPembelianOlehSenior(CV, true); sebelum?.(x); });
+    const s = await satuanDari(a, CV, "LEM-0001");
+    const pkp = supplier(a, sup).pkp;
+    const f: FormBeli = { supplierId: sup, supplierPkp: pkp === null ? false : null, nomorNota: nomor, tanggalNota: "2026-12-05", tanggalTerima: "2026-12-05", caraBayar: "tempo",
+      jatuhTempo: "", hargaTermasukPpn: false, faktur: null, kasTunai: [], bayar: null, catatan: "",
+      baris: [{ kunci: "1", barangId: s.barangId, satuanJualId: s.satuanJualId, kode: s.kode, nama: s.nama, satuan: s.satuan, isi: s.isi, qty: "2", qtyTeks: "2", harga: 40_000 }] };
+    const p = pratinjauPembelian(await a.pengaturanPajak(CV), f, pkp ?? false);
+    const muatan = muatanPembelian(f, p.ok ? p.hasil.total : 0, { supplierPkpDiketahui: pkp !== null });
+    await a.masuk(email, "sandi123");
+    return { a, muatan };
+  }
+  /** simpan_pembelian, through the owner's approval for a caller who is not the owner; returns the answer and the approval. */
+  async function simpanBeli(a: AdapterPalsu, muatan: Record<string, unknown>, bukanPemilik: boolean) {
+    if (!bukanPemilik) return { j: await a.aksiSekali("simpan_pembelian", CV, kunciBaru(), muatan), pid: null };
+    const { versi: _v, ...rincian } = muatan;
+    const m = await a.aksiSekali("minta_persetujuan", CV, kunciBaru(), { versi: 1, jenis_aksi: "pembelian", nota_id: null, alasan: "uji", rincian });
+    expect(m.ok, m.kode).toBe(true);
+    const pid = (m.data as { permintaan_persetujuan: { id: string } }).permintaan_persetujuan.id;
+    const p = await a.putuskanPersetujuan({ toko: CV, kunci: kunciBaru(), permintaan_id: pid, keputusan: "disetujui", cara: "pin_di_kasir", catatan: null, penyetuju_uid: "uid-pemilik-1", pin: "222222" });
+    expect(p.ok, p.kode).toBe(true);
+    return { j: await a.aksiSekali("simpan_pembelian", CV, kunciBaru(), { ...muatan, persetujuan_id: pid }), pid };
+  }
+  const dipakai = (a: AdapterPalsu, pid: string | null) => (a as unknown as { minta: { id: string; dipakai: unknown }[] }).minta.find((m) => m.id === pid)?.dipakai ?? null;
+
+  it("the fake: a non-owner's purchase that would store the PKP of a supplier another store uses is refused before the approval is used; else it stores it", async () => {
+    for (const email of ["admin@contoh.test", "senior@contoh.test"]) {
+      const { a, muatan } = await siapBeli(email, BARU, "INV-BARU-1", (x) => pakaiToko2(x, BARU));
+      const { j, pid } = await simpanBeli(a, muatan, true);
+      expect(j, email).toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "supplier_pkp", toko_lain: true, supplier_id: BARU } });
+      expect(supplier(a, BARU).pkp, email).toBeNull();
+      expect(a.beli.pembelian.filter((b) => b.supplierId === BARU), email).toEqual([]);
+      expect(dipakai(a, pid), email).toBeFalsy();
+      // the same purchase where only CV uses the supplier: stored, with the PKP answer
+      const b = await siapBeli(email, BARU, "INV-BARU-2", (x) => { x.beli.supplier.find((s) => s.id === BARU)!.syarat[CV] = { tempoHari: 10, catatan: null }; });
+      expect((await simpanBeli(b.a, b.muatan, true)).j.ok, `${email} (own store)`).toBe(true);
+      expect(supplier(b.a, BARU).pkp, `${email} (own store)`).toBe(false);
+    }
+    // the owner stores it on the shared supplier
+    const p = await siapBeli("pemilik@contoh.test", BARU, "INV-BARU-3", (x) => pakaiToko2(x, BARU));
+    expect((await simpanBeli(p.a, p.muatan, false)).j.ok).toBe(true);
+    expect(supplier(p.a, BARU).pkp).toBe(false);
+    // a supplier whose PKP is known is bought by the admin even while another store uses it (nothing is written to it)
+    const l = await siapBeli("admin@contoh.test", LAMINASI, "INV-LAM-9", (x) => pakaiToko2(x, LAMINASI));
+    expect((await simpanBeli(l.a, l.muatan, true)).j.ok).toBe(true);
+  });
+
+  it("the fake: a non-owner's faktur is recorded but the NPWP is not stored on a supplier another store uses, with NPWP_SUPPLIER_TIDAK_DIPERBARUI", async () => {
+    const NPWP = "0123456789012340";
+    /** a CV purchase of LAMINASI (no NPWP yet) by the owner, then `email` records its faktur with the seller's NPWP */
+    async function faktur(email: string, toko2: boolean) {
+      const { a, muatan } = await siapBeli("pemilik@contoh.test", LAMINASI, `INV-F-${email}-${toko2}`, (x) => { supplier(x, LAMINASI).npwp = null; if (toko2) pakaiToko2(x, LAMINASI); });
+      const { j } = await simpanBeli(a, muatan, false);
+      expect(j.ok, j.kode).toBe(true);
+      const b = a.beli.pembelian.find((x) => x.id === (j.data as { pembelian: { id: string } }).pembelian.id)!;
+      await a.masuk(email, "sandi123");
+      const f = await a.aksiSekali("catat_faktur_masukan", CV, kunciBaru(), { versi: 1, pembelian_id: b.id, jenis: "diterima", nomor_faktur: "0100000000009",
+        tanggal_faktur: "2026-12-06", dpp: b.hargaJual, ppn: b.ppn, npwp_penjual: NPWP, alasan: null });
+      return { a, f };
+    }
+    for (const email of ["admin@contoh.test", "senior@contoh.test"]) {
+      const { a, f } = await faktur(email, true);
+      expect(f.ok, `${email} ${f.kode}`).toBe(true);
+      expect(f.peringatan.map((p) => p.kode), email).toContain("NPWP_SUPPLIER_TIDAK_DIPERBARUI");
+      expect(f.peringatan.map((p) => p.kode), email).not.toContain("NPWP_SUPPLIER_DIPERBARUI");
+      expect(f.peringatan.find((p) => p.kode === "NPWP_SUPPLIER_TIDAK_DIPERBARUI")!.rincian, email).toEqual({ supplier_id: LAMINASI, npwp: NPWP });
+      expect(supplier(a, LAMINASI).npwp, email).toBeNull();
+      expect(a.beli.faktur.filter((x) => x.jenis === "diterima"), email).toHaveLength(1);   // the faktur itself is recorded
+      // where only CV uses the supplier the admin's faktur fills it, as before
+      const sendiri = await faktur(email, false);
+      expect(sendiri.f.peringatan.map((p) => p.kode), `${email} (own store)`).toContain("NPWP_SUPPLIER_DIPERBARUI");
+      expect(supplier(sendiri.a, LAMINASI).npwp, `${email} (own store)`).toBe(NPWP);
+    }
+    const p = await faktur("pemilik@contoh.test", true);   // the owner fills the shared supplier
+    expect(p.f.peringatan.map((x) => x.kode)).toContain("NPWP_SUPPLIER_DIPERBARUI");
+    expect(supplier(p.a, LAMINASI).npwp).toBe(NPWP);
+  });
+
+  it("the refusal's words: the PKP fill and the supplier's change each have their own, by kolom; any other refusal keeps the generic message", () => {
+    const j = (rincian: Record<string, unknown> | null, kode = "PERAN_TIDAK_BOLEH") => ({ kode, rincian }) as never;
+    expect(judulTolakSupplier(j({ kolom: "supplier_pkp", toko_lain: true, supplier_id: BARU }))).toBe(TEKS_PKP);
+    expect(judulTolakSupplier(j({ kolom: "supplier_id", toko_lain: true, supplier_id: BARU }))).toBe(TEKS_UBAH);
+    expect(judulTolakSupplier(j({ kolom: "admin_penuh", peran: "admin" }))).toBeUndefined();
+    expect(judulTolakSupplier(j({ kolom: "tempat", toko_lain: true }))).toBeUndefined();
+    expect(judulTolakSupplier(j(null))).toBeUndefined();
+    expect(judulTolakSupplier(j({ kolom: "supplier_pkp", toko_lain: true }, "SUPPLIER_TIDAK_DITEMUKAN"))).toBeUndefined();
+    expect(judulTolakSupplier(null)).toBeUndefined();
+  });
+
+  it("Pembelian baru: the admin's approved purchase that would store a shared supplier's PKP is refused in those words", async () => {
+    const u = userEvent.setup();
+    const a = await masuk("admin@contoh.test", (x) => { penuh(x); pakaiToko2(x, BARU); });
+    pasang(a, "/pembelian/baru");
+    await isiPembelian(u, "INV-ADM-PKP", BARU);
+    await u.selectOptions(screen.getByLabelText("Supplier PKP"), "tidak");
+    await u.click(await screen.findByRole("button", { name: /Minta persetujuan & simpan/ }));
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+    const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
+    await waitFor(() => expect(within(pilih).getAllByRole("option").length).toBeGreaterThan(1));
+    await u.selectOptions(pilih, "uid-pemilik-1");
+    await u.type(within(d).getByLabelText("PIN penyetuju"), "222222");
+    await u.click(within(d).getByRole("button", { name: "Setujui" }));
+    const t = await screen.findByRole("alert");
+    expect(within(t).getByText(TEKS_PKP)).toBeTruthy();
+    expect(within(t).queryByText(PESAN_KODE.PERAN_TIDAK_BOLEH!)).toBeNull();
+    expect(within(t).getByText("PERAN_TIDAK_BOLEH")).toBeTruthy();
+    expect(supplier(a, BARU).pkp).toBeNull();
+  });
+
+  it("Detail pembelian: the admin's faktur on a shared supplier shows NPWP_SUPPLIER_TIDAK_DIPERBARUI in its words", async () => {
+    const u = userEvent.setup();
+    const { a, muatan } = await siapBeli("pemilik@contoh.test", LAMINASI, "INV-ADM-F", (x) => { supplier(x, LAMINASI).npwp = null; pakaiToko2(x, LAMINASI); });
+    const { j } = await simpanBeli(a, muatan, false);
+    const b = a.beli.pembelian.find((x) => x.id === (j.data as { pembelian: { id: string } }).pembelian.id)!;
+    await a.masuk("admin@contoh.test", "sandi123");
+    pasang(a, `/pembelian/${b.id}`);
+    await u.click(await screen.findByRole("button", { name: "Catat faktur diterima" }));
+    await u.type(screen.getByLabelText("Nomor faktur"), "0100000000010");
+    fireEvent.change(screen.getByLabelText("Tanggal faktur"), { target: { value: "2026-12-06" } });
+    await u.type(screen.getByLabelText("DPP faktur"), String(b.hargaJual));
+    await u.type(screen.getByLabelText("NPWP penjual"), "0123456789012340");
+    await u.click(screen.getByRole("button", { name: "Simpan faktur" }));
+    expect(await screen.findByText("Faktur masukan dicatat")).toBeTruthy();
+    const daftar = within(screen.getByRole("list", { name: "Peringatan" }));
+    expect(daftar.getByText(PESAN_KODE.NPWP_SUPPLIER_TIDAK_DIPERBARUI!)).toBeTruthy();
+    expect(daftar.queryByText(new RegExp(PESAN_KODE.NPWP_SUPPLIER_DIPERBARUI!))).toBeNull();
+    expect(supplier(a, LAMINASI).npwp).toBeNull();
+  });
+});
+
+describe("Utang supplier restored frozen", () => {
+  it("shows the stored 'Bayar dari' as it was sent, also for an admin (the resend sends the stored payload)", async () => {
+    const a = await masuk("pemilik@contoh.test", penuh);
+    const s = await satuanDari(a, CV, "LEM-0001");
+    const f: FormBeli = { supplierId: LAMINASI, supplierPkp: null, nomorNota: "INV-UT-1", tanggalNota: "2026-12-05", tanggalTerima: "2026-12-05", caraBayar: "tempo",
+      jatuhTempo: "", hargaTermasukPpn: false, faktur: null, kasTunai: [], bayar: null, catatan: "",
+      baris: [{ kunci: "1", barangId: s.barangId, satuanJualId: s.satuanJualId, kode: s.kode, nama: s.nama, satuan: s.satuan, isi: s.isi, qty: "2", qtyTeks: "2", harga: 40_000 }] };
+    const p = pratinjauPembelian(await a.pengaturanPajak(CV), f, true);
+    const j = await a.aksiSekali("simpan_pembelian", CV, kunciBaru(), muatanPembelian(f, p.ok ? p.hasil.total : 0, { supplierPkpDiketahui: true }));
+    expect(j.ok, j.kode).toBe(true);
+    const b = (j.data as { pembelian: { id: string; total: number } }).pembelian;
+    await a.masuk("admin@contoh.test", "sandi123");
+    // a payment from the drawer left frozen in this tab (sent before this member became admin)
+    const muatan = { versi: 1, supplier_id: LAMINASI, tempat: "laci", jumlah: b.total, referensi: "TRF-UT-1", catatan: null,
+      alokasi: [{ pembelian_id: b.id, pembagian_ongkir_id: null, jumlah: b.total }], kredit: null };
+    sessionStorage.setItem(`niat:uid-admin-1:${CV}:utang:bayar`, JSON.stringify({ toko: CV, kunci: kunciBaru(), muatan,
+      tampil: { label: "Pembayaran", supplierId: LAMINASI, jumlah: b.total, tempat: "laci", isi: {}, referensi: "TRF-UT-1", catatan: "", kredit: { dari: "", ke: "", jumlah: 0 } } }));
+    pasang(a, "/utang");
+    expect(await screen.findByText(/Pengiriman belum pasti/)).toBeTruthy();
+    const dari = (await screen.findByLabelText("Bayar dari")) as HTMLSelectElement;
+    expect(dari.value).toBe("laci");
+    expect(dari.matches(":disabled")).toBe(true);   // locked while frozen (its fieldset)
+    expect((screen.getByLabelText("Referensi pembayaran") as HTMLInputElement).value).toBe("TRF-UT-1");
   });
 });

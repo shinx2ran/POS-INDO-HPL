@@ -1,6 +1,6 @@
 // Code -> Indonesian message (spec Appendix A, 1.6): equal to SQL pesan_kode() in
 // db/migrations/0010_dasar.sql, in the same order. db/tests/kode.test.ts compares the two, and both
-// with the Appendix A table of docs/spec/phase1-spec.md. 198 codes (warnings included; rev 3.45: 7 loan and asset codes) plus the 5 guard
+// with the Appendix A table of docs/spec/phase1-spec.md. 199 codes (warnings included; rev 3.45: 7 loan and asset codes; rev 3.47: NPWP_SUPPLIER_TIDAK_DIPERBARUI) plus the 5 guard
 // codes; ATURAN:<tabel>:<aturan> has no message of its own (the device sees ATURAN_DILANGGAR).
 export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   OK: "Berhasil disimpan",
@@ -188,6 +188,7 @@ export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   PKP_TANGGAL_BEDA: "Status PKP toko pada tanggal faktur berbeda dengan tanggal pembelian; pemilik perlu memutuskan PPN masukan",
   NPWP_SUPPLIER_DIPERBARUI: "NPWP supplier diisi dari faktur pajak ini",
   NPWP_FAKTUR_BEDA: "NPWP di faktur pajak berbeda dengan NPWP supplier",
+  NPWP_SUPPLIER_TIDAK_DIPERBARUI: "NPWP dari faktur tidak disimpan ke supplier karena supplier ini juga dipakai toko lain. Pemilik dapat mengisinya di halaman Supplier.",
   PENGATURAN_SURUT_TIDAK_BOLEH: "Pengaturan pajak berlaku surut tidak boleh: sudah ada nota pada atau setelah tanggal itu, atau belum ada persetujuan pemilik",
   KEPUTUSAN_PPN_SUDAH_ADA: "Dokumen ini sudah punya keputusan PPN masukan. Batalkan dulu keputusan lama",
   KEPUTUSAN_PPN_TIDAK_SESUAI: "Keputusan PPN ini tidak sesuai dengan status dokumen",

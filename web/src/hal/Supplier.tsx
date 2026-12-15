@@ -11,7 +11,7 @@ import type { Supplier } from "../data/jenis.ts";
 import { barisImporSupplier } from "../data/pembelian.ts";
 import { tanggalWib } from "../data/waktu.ts";
 import { bacaLembar, GalatXlsx } from "../data/xlsx.ts";
-import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, periksaNiat } from "../komponen/beli.tsx";
+import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, judulTolakSupplier, periksaNiat } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { PilihBerkas } from "../komponen/PilihBerkas.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
@@ -43,13 +43,6 @@ type Nama = "simpan" | "syarat";
 const NAMA_NIAT: readonly Nama[] = ["simpan", "syarat"];
 const AKSI_NIAT: Record<Nama, Aksi> = { simpan: "simpan_supplier", syarat: "simpan_syarat_supplier" };
 const SEBUTAN: Record<Nama, string> = { simpan: "supplier", syarat: "tempo toko" };
-/**
- * [rev 3.47] The supplier is one row for both stores: an admin's change to one another store uses is refused (only the owner may), in these
- * words; every other PERAN_TIDAK_BOLEH keeps the code's generic message.
- */
-const judulTolak = (j: Jawaban | null): string | undefined =>
-  j?.kode === "PERAN_TIDAK_BOLEH" && (j.rincian as { toko_lain?: unknown } | null)?.toko_lain === true
-    ? "Supplier ini juga dipakai toko lain. Hanya pemilik yang boleh mengubahnya." : undefined;
 type Syarat = { supplier: Supplier; hari: string; catatan: string };
 /** The display copy kept with an intent: the banner's label, the answer's text of a tempo, and the form as it was sent. */
 interface Tampil { label: string; teks?: string; form?: FormSupplier | null; syarat?: Syarat | null }
@@ -185,7 +178,7 @@ function IsiSupplier() {
         <BannerBelumPasti label={(niat.tampilnya(beku) as Tampil | undefined)?.label} sebutan={SEBUTAN[beku]} sibuk={niat.sibuk}
           onUlang={() => void ulang()} onPeriksa={() => void periksa()} />
       ) : null}
-      <PesanTolak jawaban={tolak} judul={judulTolak(tolak)} />
+      <PesanTolak jawaban={tolak} judul={judulTolakSupplier(tolak)} />
       {form ? (
         <section aria-label="Form supplier" className="my-3 rounded bg-white p-4">
           <fieldset disabled={kunciForm} className="grid grid-cols-1 gap-2 sm:grid-cols-2">

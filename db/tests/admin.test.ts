@@ -6,9 +6,9 @@
 // Every name and figure here is invented.
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { SUP, jejak, muatanBeli, muatanFikstur4, nomorBaru, o1, o2, setuju, siapkanBeli } from "./beli-bantu.ts";
+import { SUP, beli, jejak, muatanBeli, muatanFikstur4, nomorBaru, o1, o2, setuju, siapkanBeli } from "./beli-bantu.ts";
 import type { DbUji } from "./hitung-bantu.ts";
-import { ADMIN, BRG, CV, KASIR, PEMILIK, SJ, TOKO2, aksi, aksiOk, aturAdminPenuh, isiUji } from "./isi-uji.ts";
+import { ADMIN, BRG, CV, KASIR, PEMILIK, SENIOR, SJ, TOKO2, aksi, aksiOk, aturAdminPenuh, isiUji } from "./isi-uji.ts";
 import { isiStok, rutin } from "./jual-bantu.ts";
 import { MUATAN } from "../../packages/kontrak/src/index.ts";
 
@@ -317,6 +317,99 @@ describe("the shared supplier: the CV's admin reaches no other store", () => {
     expect(r[BRG.cat]).toMatchObject({ supplier_utama_id: id, supplier_utama_tertunda: null, diubah_oleh: PEMILIK });
     // TOKO2's item now names it as its main supplier: TOKO2 uses it
     expect(await ubahAdmin(id)).toMatchObject(tolakTokoLain(id));
+  });
+
+  // [rev 3.47] (decision 330, re-check) A caller who is not the owner never writes the shared supplier row while another
+  // store uses the supplier: neither through simpan_supplier, nor a faktur's NPWP, nor a purchase's PKP answer.
+  it("(c) a rename while a TOKO2 item still waits for the name: refused toko_lain, nothing written; the owner's next save links the item", async () => {
+    const nama = "CV Tunggu Rename Uji";
+    await rutin(k, () => k.query("UPDATE barang SET supplier_utama_id = NULL, supplier_utama_tertunda = $2 WHERE id = ANY($1)",
+      [[BRG.trip, BRG.cat], nama]));
+    const j = await aksi(k, ADMIN, CV, "simpan_supplier", { versi: 1, supplier: { id: null, nama, pkp: false, harga_termasuk_ppn: false } }, o1);
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    expect(j.data.barang_ditautkan).toBe(1);
+    const id = j.data.supplier.id as string;
+    const sebelum = await baris(id);
+    const a = await jejak(k);
+    expect(await aksi(k, ADMIN, CV, "simpan_supplier", { versi: 1, supplier: { id, nama: "CV Nama Lain Uji" } }, o1)).toMatchObject(tolakTokoLain(id));
+    expect(await baris(id)).toEqual(sebelum);
+    expect(await jejak(k)).toEqual(a);
+    const p = await aksi(k, PEMILIK, CV, "simpan_supplier", { versi: 1, supplier: { id } }, o1);
+    expect(p.ok, JSON.stringify(p)).toBe(true);
+    expect(p.data.barang_ditautkan).toBe(1);
+    expect((await k.query("SELECT supplier_utama_id, supplier_utama_tertunda FROM barang WHERE id = $1", [BRG.cat])).rows[0])
+      .toEqual({ supplier_utama_id: id, supplier_utama_tertunda: null });
+  });
+
+  it("(d) catat_faktur_masukan by a non-owner: a supplier TOKO2 also uses keeps its empty NPWP (NPWP_SUPPLIER_TIDAK_DIPERBARUI); one only the CV uses is filled", async () => {
+    const bersama = await baru("PT Faktur Bersama Uji", { pkp: true });
+    const sendiri = await baru("PT Faktur CV Uji", { pkp: true });
+    await aksiOk(k, PEMILIK, TOKO2, "simpan_syarat_supplier", { versi: 1, supplier_id: bersama, tempo_hari: 21 }, o2);
+    const beliCv = async (s: string) =>
+      (await beli(k, PEMILIK, CV, muatanBeli(s, BRG.kabel, SJ.kabel_meter, "1", 111_000, { harga_termasuk_ppn: true }))).data.pembelian;
+    let urut = 900;
+    const faktur = (uid: string, p: { id: string; ppn: number }, npwp: string) => aksi(k, uid, CV, "catat_faktur_masukan", { versi: 1,
+      pembelian_id: p.id, jenis: "diterima", nomor_faktur: `0100002700000${++urut}`, tanggal_faktur: "2027-01-05", dpp: 1, ppn: p.ppn,
+      npwp_penjual: npwp }, o1);
+    const npwpTolak = (supplier: string, npwp: string) => expect.objectContaining({ kode: "NPWP_SUPPLIER_TIDAK_DIPERBARUI",
+      pesan: "NPWP dari faktur tidak disimpan ke supplier karena supplier ini juga dipakai toko lain. Pemilik dapat mengisinya di halaman Supplier.",
+      rincian: { supplier_id: supplier, npwp } });
+    const sebelum = await baris(bersama);
+    const p1 = await beliCv(bersama);
+    const j = await faktur(ADMIN, p1, "1111222233334444");
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    expect(j.data.faktur_masukan).toMatchObject({ jenis: "diterima" });
+    expect(j.peringatan).toEqual(expect.arrayContaining([npwpTolak(bersama, "1111222233334444")]));
+    expect(j.peringatan.map((x: { kode: string }) => x.kode)).not.toContain("NPWP_SUPPLIER_DIPERBARUI");
+    expect(await baris(bersama)).toEqual(sebelum);
+    expect((await k.query("SELECT count(*)::int AS n FROM faktur_masukan WHERE pembelian_id = $1 AND jenis = 'diterima'", [p1.id])).rows[0].n).toBe(1);
+    // a senior with pembelian_oleh_senior is held to the same rule
+    await aksiOk(k, PEMILIK, CV, "simpan_toko", { versi: 1, pembelian_oleh_senior: true }, o1);
+    try {
+      const s = await faktur(SENIOR, await beliCv(bersama), "1111222233334444");
+      expect(s.ok, JSON.stringify(s)).toBe(true);
+      expect(s.peringatan).toEqual(expect.arrayContaining([npwpTolak(bersama, "1111222233334444")]));
+      expect(await baris(bersama)).toEqual(sebelum);
+    } finally {
+      await aksiOk(k, PEMILIK, CV, "simpan_toko", { versi: 1, pembelian_oleh_senior: false }, o1);
+    }
+    // a supplier only the CV uses: the admin's faktur still fills it
+    const f = await faktur(ADMIN, await beliCv(sendiri), "5555666677778888");
+    expect(f.ok, JSON.stringify(f)).toBe(true);
+    expect(f.peringatan).toEqual(expect.arrayContaining([expect.objectContaining({ kode: "NPWP_SUPPLIER_DIPERBARUI",
+      rincian: { supplier_id: sendiri, npwp_lama: null, npwp: "5555666677778888" } })]));
+    expect((await baris(sendiri)).npwp).toBe("5555666677778888");
+    // the owner fills the shared one
+    const o = await faktur(PEMILIK, await beliCv(bersama), "1111222233334444");
+    expect(o.peringatan).toEqual(expect.arrayContaining([expect.objectContaining({ kode: "NPWP_SUPPLIER_DIPERBARUI" })]));
+    expect((await baris(bersama)).npwp).toBe("1111222233334444");
+  });
+
+  it("(e) an approved simpan_pembelian by the admin may not answer the PKP of a supplier TOKO2 also uses: PERAN_TIDAK_BOLEH {kolom: 'supplier_pkp', toko_lain}", async () => {
+    const bersama = await baru("CV Pkp Bersama Uji", { pkp: null, harga_termasuk_ppn: null });
+    const sendiri = await baru("CV Pkp Sendiri Uji", { pkp: null, harga_termasuk_ppn: null });
+    await aksiOk(k, PEMILIK, TOKO2, "simpan_syarat_supplier", { versi: 1, supplier_id: bersama, tempo_hari: 21 }, o2);
+    const muatan = (s: string) => muatanBeli(s, BRG.kabel, SJ.kabel_meter, "1", 1000, { supplier_pkp: false, total_tampil: 1000 });
+    const m = muatan(bersama);
+    const id = await setuju(k, ADMIN, CV, "pembelian", rincianDari(m));
+    const sebelum = await baris(bersama);
+    const a = await jejak(k);
+    const j = await aksi(k, ADMIN, CV, "simpan_pembelian", { ...m, persetujuan_id: id }, o1);
+    expect(j).toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH" });
+    expect(j.rincian).toMatchObject({ kolom: "supplier_pkp", toko_lain: true, supplier_id: bersama });
+    expect(await baris(bersama)).toEqual(sebelum);
+    expect(await jejak(k)).toEqual(a);
+    expect((await k.query("SELECT count(*)::int AS n FROM permintaan_persetujuan WHERE kunci_pakai = $1", [id])).rows[0].n).toBe(0);
+    // a supplier only the CV uses: the admin's approved purchase still answers it
+    const m2 = muatan(sendiri);
+    const id2 = await setuju(k, ADMIN, CV, "pembelian", rincianDari(m2));
+    const j2 = await aksi(k, ADMIN, CV, "simpan_pembelian", { ...m2, persetujuan_id: id2 }, o1);
+    expect(j2.ok, JSON.stringify(j2)).toBe(true);
+    expect((await baris(sendiri)).pkp).toBe(false);
+    // the owner's purchase fills the shared one as before
+    const o = await aksi(k, PEMILIK, CV, "simpan_pembelian", muatan(bersama), o1);
+    expect(o.ok, JSON.stringify(o)).toBe(true);
+    expect((await baris(bersama)).pkp).toBe(false);
   });
 });
 

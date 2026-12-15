@@ -138,7 +138,7 @@ DECLARE
     '_tulis_lampiran(jsonb,uuid,uuid,jsonb,jsonb,uuid)', '_faktur_berlaku(uuid,uuid)', '_keputusan_ppn_aktif(uuid,uuid)',
     '_tulis_keputusan_ppn(jsonb,uuid,uuid,uuid,text,bigint,text,uuid)', '_balik_keputusan_ppn(jsonb,uuid,uuid,uuid,text)',
     '_baca_faktur(jsonb,text,boolean)', '_catat_faktur(jsonb,uuid,uuid,uuid,jsonb)',
-    '_tautkan_barang_supplier(jsonb,uuid,text,uuid)', '_baca_muatan_pembelian(jsonb,text)', '_pembelian_json(uuid)',
+    '_supplier_dipakai_toko_lain(uuid,uuid)', '_tautkan_barang_supplier(jsonb,uuid,text,uuid)', '_baca_muatan_pembelian(jsonb,text)', '_pembelian_json(uuid)',
     '_simpan_satu_pembelian(jsonb,uuid,jsonb,jsonb)', '_balik_pembelian(jsonb,uuid,text,uuid,text,bigint,jsonb)',
     '_aksi_simpan_supplier(jsonb,jsonb)', '_aksi_simpan_syarat_supplier(jsonb,jsonb)',
     '_aksi_impor_supplier(jsonb,jsonb)', '_aksi_simpan_pembelian(jsonb,jsonb)',

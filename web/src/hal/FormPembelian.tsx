@@ -17,7 +17,7 @@ import type { BarisKatalog, KasPembelianTunai, PembelianDetail, PengaturanPajakB
 import { kunciBaru } from "../data/kirim.ts";
 import { type FormBeli, formDariPembelian, muatanPembelian, pratinjauPembelian } from "../data/pembelian.ts";
 import { qtyMasukan, qtyTampil, rupiah, tanggalWib } from "../data/waktu.ts";
-import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, PilihSupplier, periksaNiat } from "../komponen/beli.tsx";
+import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, judulTolakSupplier, PilihSupplier, periksaNiat } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
@@ -444,7 +444,7 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
         {lama ? (
           <label className="flex flex-col text-sm">Alasan koreksi<input aria-label="Alasan koreksi" maxLength={200} className="rounded border px-2 py-1" value={alasan} onChange={(e) => setAlasan(e.target.value)} /></label>
         ) : null}
-        <PesanTolak jawaban={tolak} />
+        <PesanTolak jawaban={tolak} judul={judulTolakSupplier(tolak)} />
         {tolak?.kode === "DOKUMEN_ADA_DI_TOKO_LAIN" && !senior ? (
           <PesanInfo warna="kuning">
             Nomor nota ini sudah tercatat di toko lain{tolak.rincian?.toko_kode ? ` (${String(tolak.rincian.toko_kode)})` : ""}. Barang dan utang tiap toko terpisah; simpan di toko ini hanya bila memang nota yang berbeda.
