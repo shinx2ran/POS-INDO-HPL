@@ -65,6 +65,11 @@ function teksHasil(nama: Nama, t: Tampil, jawaban: Jawaban): string {
   return `Pembayaran ${rupiah(t.jumlah)} tercatat (${t.tempat === "laci" ? "laci" : "rekening"}). ${d.tagihan.filter((x) => x.sisa_sesudah === 0).length} tagihan lunas.`;
 }
 
+/** [rev 3.47] (decision 330) The place an admin's NEW payment is built with: never the drawer (only the resend of a restored request sends it). */
+export function tempatBayarBaru(tempat: "laci" | "rekening", admin: boolean): "laci" | "rekening" {
+  return admin ? "rekening" : tempat;
+}
+
 function IsiUtang() {
   const { adapter, tokoAktif } = useApp();
   const baca = useBaca();
@@ -99,6 +104,11 @@ function IsiUtang() {
   /** The request whose outcome is unknown, if any: while there is one the form and the supplier list are locked and nothing else may be sent. */
   const beku = NAMA_NIAT.find((n) => niat.tidakPasti(n)) ?? null;
   const kunciForm = beku !== null || niat.sibuk;
+  // [rev 3.47] a restored "laci" ends with its request, whatever the outcome (ok, refused, or settled by Periksa): an admin's form is back on
+  // the bank account, its only place
+  useEffect(() => {
+    if (beku === null && admin) setTempat("rekening");
+  }, [beku, admin]);
 
   const muatSaldo = useCallback(async () => {
     const h = await baca(() => adapter.saldoSupplier(toko));
@@ -187,7 +197,7 @@ function IsiUtang() {
     setPesan(null);
     setHasil(null);
     if (jumlah <= 0) return setPesan("Isi jumlah yang dibayar pada tagihan");
-    const m = { versi: 1, supplier_id: pilih, tempat, jumlah, referensi: referensi.trim() || null, catatan: catatan.trim() || null, alokasi, kredit: null };
+    const m = { versi: 1, supplier_id: pilih, tempat: tempatBayarBaru(tempat, admin), jumlah, referensi: referensi.trim() || null, catatan: catatan.trim() || null, alokasi, kredit: null };
     if (senior) { const { versi: _v, ...r } = m; setMinta(r); return; }
     void kirimBayar("bayar", m, salinan(`Pembayaran ${rupiah(jumlah)}`, {}));
   };
@@ -302,7 +312,7 @@ function IsiUtang() {
                 <Tombol varian="kedua" onClick={() => setIsi(Object.fromEntries(owed.map((t) => [t.tagihanId, t.sisa])))}>Isi semua sisa</Tombol>
                 <label className="flex flex-col">Dari
                   <select aria-label="Bayar dari" className="rounded border px-2 py-1" value={tempat} onChange={(e) => setTempat(e.target.value as "laci" | "rekening")}>
-                    <option value="rekening">Rekening bank</option>{admin && tempat !== "laci" ? null : <option value="laci">Laci kasir (sesi hari ini)</option>}
+                    <option value="rekening">Rekening bank</option>{admin && !(beku !== null && tempat === "laci") ? null : <option value="laci">Laci kasir (sesi hari ini)</option>}
                   </select>
                 </label>
                 <label className="flex flex-col">Referensi<input aria-label="Referensi pembayaran" maxLength={100} className="rounded border px-2 py-1" value={referensi} onChange={(e) => setReferensi(e.target.value)} /></label>

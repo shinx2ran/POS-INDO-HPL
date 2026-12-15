@@ -70,6 +70,11 @@ const NAMA = "simpan";
 const BATAS_PILIHAN = 15;
 interface Tampil { label: string; f: FormBeli; alasan: string }
 
+/** [rev 3.47] (decision 330) The form an admin's NEW purchase is built from: never a payment from the drawer (only the resend of a restored request sends one). */
+export function formBeliBaru(f: FormBeli, admin: boolean): FormBeli {
+  return admin && f.bayar?.tempat === "laci" ? { ...f, bayar: null } : f;
+}
+
 function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
   const { adapter, tokoAktif, katalog: kat, tokoJual } = useApp();
   const baca = useBaca();
@@ -102,6 +107,11 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
   const [alasan, setAlasan] = useState(pulih?.alasan ?? "");
   const beku = niat.tidakPasti(NAMA);
   const kunciForm = beku || niat.sibuk;
+  // [rev 3.47] a restored request sent from the drawer before this member was made admin shows "laci" while it is frozen; once it ends
+  // (ok, refused, or settled by Periksa) an admin's form drops it: "Tidak", so the admin chooses again
+  useEffect(() => {
+    if (!beku && admin) setF((x) => (x.bayar?.tempat === "laci" ? { ...x, bayar: null } : x));
+  }, [beku, admin]);
 
   useEffect(() => {
     void (async () => {
@@ -252,7 +262,7 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
       setMinta({ jenis: "koreksi_pembelian", rincian: { pengganti }, muatan: { versi: 1, pembelian_id: lama.id, alasan: alasan.trim(), pengganti } });
       return;
     }
-    const muatan = muatanPembelian(f, total, { supplierPkpDiketahui: diketahui, dokumenLain });
+    const muatan = muatanPembelian(formBeliBaru(f, admin), total, { supplierPkpDiketahui: diketahui, dokumenLain });
     if (senior) {
       const { versi: _v, ...rincian } = muatan;
       setMinta({ jenis: "pembelian", rincian, muatan });
@@ -413,7 +423,7 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
               <label className="flex flex-col text-sm">Bayar sekarang
                 <select aria-label="Bayar sekarang" className="rounded border px-2 py-1" value={f.bayar?.tempat ?? ""}
                   onChange={(e) => ubah({ bayar: e.target.value ? { tempat: e.target.value as "laci" | "rekening", jumlah: f.bayar?.jumlah || total, referensi: f.bayar?.referensi ?? "" } : null })}>
-                  <option value="">Tidak</option>{admin ? null : <option value="laci">Dari laci kasir</option>}<option value="rekening">Dari rekening bank</option>
+                  <option value="">Tidak</option>{admin && !(beku && f.bayar?.tempat === "laci") ? null : <option value="laci">Dari laci kasir</option>}<option value="rekening">Dari rekening bank</option>
                 </select>
               </label>
               {f.bayar ? <>

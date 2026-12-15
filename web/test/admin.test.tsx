@@ -11,6 +11,8 @@ import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { muatanPembelian, pratinjauPembelian, type FormBeli } from "../src/data/pembelian.ts";
+import { formBeliBaru } from "../src/hal/FormPembelian.tsx";
+import { tempatBayarBaru } from "../src/hal/UtangSupplier.tsx";
 import { judulTolakSupplier } from "../src/komponen/beli.tsx";
 import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
@@ -487,15 +489,22 @@ describe("the shared supplier: a caller who is not the owner never writes it whi
   });
 });
 
+/** [rev 3.47] A request frozen in this tab (outcome unknown) and sent from the drawer before this member was made admin. */
+async function belumPastiLaci() {
+  const a = await masuk("pemilik@contoh.test", penuh);
+  const s = await satuanDari(a, CV, "LEM-0001");
+  const f: FormBeli = { supplierId: LAMINASI, supplierPkp: null, nomorNota: "INV-UT-1", tanggalNota: "2026-12-05", tanggalTerima: "2026-12-05", caraBayar: "tempo",
+    jatuhTempo: "", hargaTermasukPpn: false, faktur: null, kasTunai: [], bayar: null, catatan: "",
+    baris: [{ kunci: "1", barangId: s.barangId, satuanJualId: s.satuanJualId, kode: s.kode, nama: s.nama, satuan: s.satuan, isi: s.isi, qty: "2", qtyTeks: "2", harga: 40_000 }] };
+  const p = pratinjauPembelian(await a.pengaturanPajak(CV), f, true);
+  const total = p.ok ? p.hasil.total : 0;
+  return { a, f, total };
+}
+
 describe("Utang supplier restored frozen", () => {
-  it("shows the stored 'Bayar dari' as it was sent, also for an admin (the resend sends the stored payload)", async () => {
-    const a = await masuk("pemilik@contoh.test", penuh);
-    const s = await satuanDari(a, CV, "LEM-0001");
-    const f: FormBeli = { supplierId: LAMINASI, supplierPkp: null, nomorNota: "INV-UT-1", tanggalNota: "2026-12-05", tanggalTerima: "2026-12-05", caraBayar: "tempo",
-      jatuhTempo: "", hargaTermasukPpn: false, faktur: null, kasTunai: [], bayar: null, catatan: "",
-      baris: [{ kunci: "1", barangId: s.barangId, satuanJualId: s.satuanJualId, kode: s.kode, nama: s.nama, satuan: s.satuan, isi: s.isi, qty: "2", qtyTeks: "2", harga: 40_000 }] };
-    const p = pratinjauPembelian(await a.pengaturanPajak(CV), f, true);
-    const j = await a.aksiSekali("simpan_pembelian", CV, kunciBaru(), muatanPembelian(f, p.ok ? p.hasil.total : 0, { supplierPkpDiketahui: true }));
+  async function siapUtang() {
+    const { a, f, total } = await belumPastiLaci();
+    const j = await a.aksiSekali("simpan_pembelian", CV, kunciBaru(), muatanPembelian(f, total, { supplierPkpDiketahui: true }));
     expect(j.ok, j.kode).toBe(true);
     const b = (j.data as { pembelian: { id: string; total: number } }).pembelian;
     await a.masuk("admin@contoh.test", "sandi123");
@@ -505,10 +514,92 @@ describe("Utang supplier restored frozen", () => {
     sessionStorage.setItem(`niat:uid-admin-1:${CV}:utang:bayar`, JSON.stringify({ toko: CV, kunci: kunciBaru(), muatan,
       tampil: { label: "Pembayaran", supplierId: LAMINASI, jumlah: b.total, tempat: "laci", isi: {}, referensi: "TRF-UT-1", catatan: "", kredit: { dari: "", ke: "", jumlah: 0 } } }));
     pasang(a, "/utang");
+    return a;
+  }
+
+  it("shows the stored 'Bayar dari' as it was sent, also for an admin (the resend sends the stored payload)", async () => {
+    await siapUtang();
     expect(await screen.findByText(/Pengiriman belum pasti/)).toBeTruthy();
     const dari = (await screen.findByLabelText("Bayar dari")) as HTMLSelectElement;
     expect(dari.value).toBe("laci");
     expect(dari.matches(":disabled")).toBe(true);   // locked while frozen (its fieldset)
     expect((screen.getByLabelText("Referensi pembayaran") as HTMLInputElement).value).toBe("TRF-UT-1");
+  });
+
+  it("a refused resend ends the drawer for an admin: the form is back on the bank account, and the next payment asks for it", async () => {
+    const u = userEvent.setup();
+    const a = await siapUtang();
+    await u.click(await screen.findByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText(/Pengiriman belum pasti/)).toBeNull());
+    const dari = screen.getByLabelText("Bayar dari") as HTMLSelectElement;
+    expect(dari.value).toBe("rekening");
+    expect(within(dari).getAllByRole("option").map((o) => o.getAttribute("value"))).toEqual(["rekening"]);
+    await u.click(screen.getByRole("button", { name: "Isi semua sisa" }));
+    await u.click(screen.getByRole("button", { name: /Minta persetujuan & bayar/ }));
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+    await waitFor(() => expect(a.log.some((x) => x.aksi === "minta_persetujuan")).toBe(true));
+    const rincian = a.log.filter((x) => x.aksi === "minta_persetujuan").at(-1)!.muatan.rincian as Record<string, unknown>;
+    expect(rincian.tempat).toBe("rekening");
+  });
+
+  it("an admin's new payment is never built from the drawer", () => {
+    expect(tempatBayarBaru("laci", true)).toBe("rekening");
+    expect(tempatBayarBaru("rekening", true)).toBe("rekening");
+    expect(tempatBayarBaru("laci", false)).toBe("laci");
+    expect(tempatBayarBaru("rekening", false)).toBe("rekening");
+  });
+});
+
+describe("Pembelian baru restored frozen", () => {
+  async function siapBeliBeku() {
+    const { a, f, total } = await belumPastiLaci();
+    await a.masuk("admin@contoh.test", "sandi123");
+    // a purchase paid from the drawer, left frozen in this tab (sent before this member became admin)
+    const fl: FormBeli = { ...f, nomorNota: "INV-BL-1", bayar: { tempat: "laci", jumlah: total, referensi: "" } };
+    sessionStorage.setItem(`niat:uid-admin-1:${CV}:pembelian-baru:simpan`, JSON.stringify({ toko: CV, kunci: kunciBaru(),
+      muatan: muatanPembelian(fl, total, { supplierPkpDiketahui: true }), tampil: { label: "Pembelian nota INV-BL-1", f: fl, alasan: "" } }));
+    pasang(a, "/pembelian/baru");
+    return a;
+  }
+
+  it("shows 'Dari laci kasir' while the request is frozen, as it was sent", async () => {
+    await siapBeliBeku();
+    expect(await screen.findByText(/Pengiriman belum pasti/)).toBeTruthy();
+    const bayar = screen.getByLabelText("Bayar sekarang") as HTMLSelectElement;
+    expect(bayar.value).toBe("laci");
+    expect(bayar.matches(":disabled")).toBe(true);
+  });
+
+  it("a refused resend ends the drawer for an admin: 'Bayar sekarang' is back on Tidak, and the next purchase does not pay from the drawer", async () => {
+    const u = userEvent.setup();
+    const a = await siapBeliBeku();
+    await u.click(await screen.findByRole("button", { name: "Kirim ulang" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText(/Pengiriman belum pasti/)).toBeNull());
+    const bayar = screen.getByLabelText("Bayar sekarang") as HTMLSelectElement;
+    expect(bayar.value).toBe("");
+    expect(screen.queryByLabelText("Jumlah dibayar")).toBeNull();   // no payment left in the form, hidden behind "Tidak"
+    expect(within(bayar).getAllByRole("option").map((o) => o.getAttribute("value"))).toEqual(["", "rekening"]);
+    const nomor = screen.getByLabelText("Nomor nota");
+    await u.clear(nomor);
+    await u.type(nomor, "INV-BL-2");
+    await u.click(screen.getByRole("button", { name: /Minta persetujuan & simpan/ }));
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+    await waitFor(() => expect(a.log.some((x) => x.aksi === "minta_persetujuan")).toBe(true));
+    const rincian = a.log.filter((x) => x.aksi === "minta_persetujuan").at(-1)!.muatan.rincian as Record<string, unknown>;
+    expect(rincian.nomor_nota).toBe("INV-BL-2");
+    expect((rincian.bayar as { tempat?: string } | null)?.tempat).not.toBe("laci");
+    expect(rincian.bayar).toBeNull();
+  });
+
+  it("an admin's new purchase is never built from the drawer", () => {
+    const f = { bayar: { tempat: "laci", jumlah: 5, referensi: "" } } as FormBeli;
+    expect(formBeliBaru(f, true).bayar).toBeNull();
+    expect(formBeliBaru(f, false)).toBe(f);
+    const r = { bayar: { tempat: "rekening", jumlah: 5, referensi: "" } } as FormBeli;
+    expect(formBeliBaru(r, true)).toBe(r);
   });
 });
