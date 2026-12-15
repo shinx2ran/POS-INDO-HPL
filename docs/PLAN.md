@@ -228,7 +228,7 @@ PPh 21 is a typed line, default 0.
 | Phase | What | Who | State |
 |---|---|---|---|
 | A1 | Role `admin`, `toko.admin_penuh`, action matrix and read classes, admin home and menu, no till; spec rev 3.47 | main session (permissions); tests by an Opus worker; Opus review | done (08fbda9..8940a67; all checks pass; final Opus re-checks: ship) |
-| A2 | Faktur check (table, action, view, screen) | Opus worker (DB), worker (screen); breaker | to do |
+| A2 | Faktur check (table, action, view, screen) | Opus worker (DB), worker (screen); breaker | done (7b5a5a0, 20dd670; all checks pass; Opus re-checks: ship) |
 | A3 | Office cash `kas`, `pindah_uang`, `catat_biaya`, expense categories, reads, screens | Opus worker; breaker (money) | to do |
 | A4 | Purchase order and its realisation | Opus worker; breaker (money, stock) | to do |
 | A5 | Employees, payroll slips, payment, print | Opus worker; breaker (money) | to do |
@@ -241,6 +241,15 @@ Also fixed: a member who is kasir in one store and admin in the other kept losin
 restored drawer request. Accepted: the two fills lock only their own store (a first use in the other store at the same moment
 is not serialized); the owner may approve a purchase that the PKP rule then refuses at save (the approval request does not
 read the supplier); /galat and /riwayat-perubahan show the refusal to an admin, as to other roles that may not open them.
+
+A2 review notes (15 Dec): fixed with tests: a faktur cancel now names its faktur (decision 336); admin tiles per tab over a
+4-month window; the consultant's menu item; tab on return; page dedupe. Accepted (all older than A2 or needing very unlikely
+timing): checks and faktur rows are ordered by their transaction's start time, so a write overtaken by two others during a
+stall can look older (`_faktur_berlaku`, newest check); offset paging past 500 rows can skip a row that leaves the filter
+between two page reads; the purchase detail reads 10 faktur rows, so a purchase with 11+ receive/cancel rows shows no
+standing faktur there; the audit row of a named cancel does not repeat the named id (the new row copies the cancelled
+faktur's number and amounts). The smoke test's file-chooser step (step 17) misses its 5 s wait when other test runs load the
+machine: run uji:web alone, in the foreground.
 
 Order: A1, A2, A3, A4, A5; all on branch `claude/exciting-curie-z4kqtw`, merged after the first selling day on the owner's
 word, then practice release for the admin's trial, production before mid-January. Owner steps later: create the admin
