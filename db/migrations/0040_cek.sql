@@ -830,7 +830,7 @@ BEGIN
                             'kas_keluar', 'nota_kertas', 'penyesuaian_stok', 'koreksi_pembelian', 'batalkan_pembelian',
                             'batalkan_pembagian_ongkir', 'batalkan_pembayaran_supplier', 'pembelian', 'pembagian_ongkir',
                             'bayar_supplier', 'pajak_surut',
-                            'biaya') THEN   -- [rev 3.49] decision 344
+                            'biaya', 'pindah_uang') THEN   -- [rev 3.49] decisions 344, 348
     RAISE EXCEPTION 'ATURAN:permintaan_persetujuan:jenis_aksi' USING ERRCODE = 'PT422';
   END IF;
   IF NEW.nota_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM nota n WHERE n.id = NEW.nota_id AND n.toko_id = NEW.toko_id) THEN

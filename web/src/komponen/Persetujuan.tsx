@@ -24,6 +24,8 @@ export const JUDUL_JENIS: Record<string, string> = {
   penyesuaian_stok: "Penyesuaian stok",
   // [rev 3.49] (decision 344) an admin's office expense above the free limit: only the owner decides it
   biaya: "Biaya (oleh admin)",
+  // [rev 3.49] (decision 348) a cashier's transfer from the drawer to the office cash above the free limit: only the owner decides it
+  pindah_uang: "Pindah ke kas kantor",
 };
 
 /**
@@ -31,7 +33,7 @@ export const JUDUL_JENIS: Record<string, string> = {
  * the purchase kinds, PERSETUJUAN_SENDIRI_DILARANG for penyesuaian_stok), so no senior is offered as the approver.
  */
 export const JENIS_HANYA_PEMILIK: ReadonlySet<string> = new Set(["pembelian", "pembagian_ongkir", "bayar_supplier", "koreksi_pembelian",
-  "batalkan_pembelian", "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier", "penyesuaian_stok", "biaya"]);
+  "batalkan_pembelian", "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier", "penyesuaian_stok", "biaya", "pindah_uang"]);
 
 export const PESAN_PIN_TERKUNCI = "Terlalu banyak salah PIN. Coba lagi dalam 15 menit.";
 

@@ -855,7 +855,8 @@ export class AdapterPalsu implements Adapter {
   async persetujuanMenungguPemilik(toko: string): Promise<Persetujuan[]> {
     this.jaringan();
     if (this.anggota(toko) !== "pemilik") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
-    return this.menunggu(toko, this.sekarang().getTime(), [...JENIS_PERSETUJUAN_PEMBELIAN, "penyesuaian_stok", "biaya"]);   // 'biaya': [rev 3.49] decision 344
+    // [rev 3.49] 'biaya' decision 344, 'pindah_uang' decision 348
+    return this.menunggu(toko, this.sekarang().getTime(), [...JENIS_PERSETUJUAN_PEMBELIAN, "penyesuaian_stok", "biaya", "pindah_uang"]);
   }
   private menunggu(toko: string, kini: number, jenis: readonly string[]): Persetujuan[] {
     return this.minta.filter((m) => m.tokoId === toko && !m.putusan && m.kedaluwarsa > kini && jenis.includes(m.jenisAksi))
@@ -1180,13 +1181,16 @@ export class AdapterPalsu implements Adapter {
   }
 
   /** minta_persetujuan for the seven purchase kinds (_minta_persetujuan_pembelian, decision 201); [rev 3.49] and 'biaya' (decision 344): asked by the
-   *  owner, or by the admin where admin_penuh; never a kasir's or a senior's. */
+   *  owner, or by the admin where admin_penuh; never a kasir's or a senior's; [rev 3.49] and 'pindah_uang' (decision 348): the same shape,
+   *  asked by a kasir, a kasir_senior or the owner. */
   private mintaPembelian(c: Ctx, m: M) {
     const jenis = String(m.jenis_aksi);
-    const sendiri = ["pembelian", "pembagian_ongkir", "bayar_supplier", "biaya"].includes(jenis);
+    const sendiri = ["pembelian", "pembagian_ongkir", "bayar_supplier", "biaya", "pindah_uang"].includes(jenis);
     if (jenis === "biaya") {
       if (c.peran !== "pemilik" && c.peran !== "admin") throw new Tolak("PERAN_TIDAK_BOLEH", { jenis_aksi: jenis, peran: c.peran, toko_id: c.toko });
       this.beli.senior(c);
+    } else if (jenis === "pindah_uang") {
+      if (c.peran !== "kasir" && c.peran !== "kasir_senior" && c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { jenis_aksi: jenis, peran: c.peran, toko_id: c.toko });
     } else if (sendiri) {
       if (c.peran === "kasir") throw new Tolak("PERAN_TIDAK_BOLEH", { jenis_aksi: jenis, peran: c.peran, toko_id: c.toko });
       this.beli.senior(c);
@@ -1457,7 +1461,9 @@ export class AdapterPalsu implements Adapter {
         if (c.peran === "admin" && !["pembelian", "pembagian_ongkir", "bayar_supplier", "biaya"].includes(String(m.jenis_aksi))) {
           throw new Tolak("PERAN_TIDAK_BOLEH", { jenis_aksi: m.jenis_aksi, peran: c.peran, toko_id: c.toko });
         }
-        if ((JENIS_PERSETUJUAN_PEMBELIAN as readonly string[]).includes(String(m.jenis_aksi)) || m.jenis_aksi === "biaya") return { data: this.mintaPembelian(c, m), peringatan };
+        if ((JENIS_PERSETUJUAN_PEMBELIAN as readonly string[]).includes(String(m.jenis_aksi)) || m.jenis_aksi === "biaya" || m.jenis_aksi === "pindah_uang") {
+          return { data: this.mintaPembelian(c, m), peringatan };
+        }
         if (m.jenis_aksi === "penyesuaian_stok") return { data: this.mintaStok(c, m), peringatan };
         if (!String(m.alasan ?? "").trim()) throw new Tolak("ALASAN_WAJIB");
         const nota = m.nota_id ? this.nota.find((n) => n.id === m.nota_id && n.toko_id === c.toko) : null;
@@ -2204,8 +2210,8 @@ export class AdapterPalsu implements Adapter {
     if (!r) return amplop(false, "PERSETUJUAN_TIDAK_DITEMUKAN", null);
     if (r.putusan) return amplop(false, "PERSETUJUAN_SUDAH_DIPUTUSKAN", null);
     if (r.kedaluwarsa < this.sekarang().getTime()) return amplop(false, "PERSETUJUAN_KEDALUWARSA", null);
-    // [rev 3.8] only the owner decides the purchase kinds; [rev 3.49] and 'biaya' (decision 344)
-    if (([...JENIS_PERSETUJUAN_PEMBELIAN, "biaya"] as readonly string[]).includes(r.jenisAksi) && peran !== "pemilik") {
+    // [rev 3.8] only the owner decides the purchase kinds; [rev 3.49] and 'biaya' (decision 344) and 'pindah_uang' (decision 348)
+    if (([...JENIS_PERSETUJUAN_PEMBELIAN, "biaya", "pindah_uang"] as readonly string[]).includes(r.jenisAksi) && peran !== "pemilik") {
       return amplop(false, "PERAN_TIDAK_BOLEH", null, { jenis_aksi: r.jenisAksi, peran, toko_id: x.toko });
     }
     const sendiri = penyetuju.uid === r.dimintaOleh;

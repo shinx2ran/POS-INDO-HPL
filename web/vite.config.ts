@@ -28,6 +28,10 @@ export default defineConfig(({ mode }) => ({
       // and shows "Tidak ada koneksi" without one (proposal: no offline selling is built).
       workbox: {
         globPatterns: ["**/*.{js,css,html,svg,png,woff2}"],
+        // The single app bundle passed workbox's 2 MiB default with the back-office screens (A3, 15 Dec 2026).
+        // A file over the limit is left out of the shell and fails the build, so the limit is raised; splitting
+        // the back-office routes into their own chunks is the longer-term fix (docs/PLAN.md).
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/__/],
         runtimeCaching: [],

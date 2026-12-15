@@ -260,10 +260,13 @@ export const MuatanCatatUangPemilik = z.object({
   .refine((m) => (m.jenis === "setor_pajak") === (m.masa != null && potongSpasi(m.masa) !== ""), { path: ["masa"] });
 
 /** [rev 3.49] pindah_uang (decisions 337-339): a transfer of the store's own money; one side is the office cash ('kas'),
- *  the other 'laci' or 'rekening' (laci to rekening is setor_bank): else MUATAN_TIDAK_VALID {kolom: 'ke'}. */
+ *  the other 'laci' or 'rekening' (laci to rekening is setor_bank): else MUATAN_TIDAK_VALID {kolom: 'ke'}.
+ *  [rev 3.49] (decision 348) persetujuan_id: a cashier's transfer (laci to kas only) above the free limit (the owner's
+ *  approval of kind 'pindah_uang', whose rincian is this payload without versi and persetujuan_id). */
 export const TEMPAT_UANG = ["laci", "kas", "rekening"] as const;
 export const MuatanPindahUang = z.object({
   versi: Versi, dari: z.enum(TEMPAT_UANG), ke: z.enum(TEMPAT_UANG), jumlah: Uang.min(1), catatan: TeksNull(200).optional(),
+  persetujuan_id: IdAtauNull.optional(),
 }).refine((m) => m.dari !== m.ke && (m.dari === "kas" || m.ke === "kas"), { path: ["ke"] });
 
 /** [rev 3.49] A text as _m_teks reads it: the spaces around it are cut, then at most `maks` characters (code points);
@@ -368,7 +371,7 @@ export const MuatanLanjutkanNotaDitahan = z.object({
 /** The approval kinds of 2.3.24; minta_persetujuan accepts the counter's kinds below (the others answer PERSETUJUAN_BELUM_DIDUKUNG). */
 export const JENIS_PERSETUJUAN = ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat",
   "kas_keluar", "nota_kertas", "penyesuaian_stok", "koreksi_pembelian", "batalkan_pembelian", "batalkan_pembagian_ongkir",
-  "batalkan_pembayaran_supplier", "pembelian", "pembagian_ongkir", "bayar_supplier", "pajak_surut", "biaya"] as const;
+  "batalkan_pembayaran_supplier", "pembelian", "pembagian_ongkir", "bayar_supplier", "pajak_surut", "biaya", "pindah_uang"] as const;
 /** The counter's kinds (5.1-5.5). */
 export const JENIS_PERSETUJUAN_KASIR = ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat",
   "kas_keluar"] as const;
@@ -379,9 +382,12 @@ export const JENIS_PERSETUJUAN_PEMBELIAN = ["pembelian", "pembagian_ongkir", "ba
 export const JENIS_PERSETUJUAN_KERTAS_STOK = ["nota_kertas", "penyesuaian_stok"] as const;
 /** [rev 3.49] The office expense (catat_biaya, decision 344): asked by the owner or the admin, decided by the owner. */
 export const JENIS_PERSETUJUAN_BIAYA = ["biaya"] as const;
+/** [rev 3.49] A cashier's transfer from the drawer to the office cash (pindah_uang, decision 348): asked by a kasir, a
+ *  kasir_senior or the owner, decided by the owner only. */
+export const JENIS_PERSETUJUAN_PINDAH_UANG = ["pindah_uang"] as const;
 /** The kinds minta_persetujuan takes now (their using actions exist); pajak_surut waits. */
 export const JENIS_PERSETUJUAN_DIDUKUNG = [...JENIS_PERSETUJUAN_KASIR, ...JENIS_PERSETUJUAN_KERTAS_STOK,
-  ...JENIS_PERSETUJUAN_PEMBELIAN, ...JENIS_PERSETUJUAN_BIAYA] as const;
+  ...JENIS_PERSETUJUAN_PEMBELIAN, ...JENIS_PERSETUJUAN_BIAYA, ...JENIS_PERSETUJUAN_PINDAH_UANG] as const;
 
 /** A Koreksi replacement: a simpan_nota payload without versi and pembayaran (the database settles the money). */
 export const PenggantiNota = MuatanSimpanNota.omit({ versi: true, pembayaran: true }).extend({ pembayaran: z.never().optional() });
@@ -395,8 +401,9 @@ export const MuatanMintaPersetujuan = z.object({
 }).superRefine((m, c) => {
   const r = (m.rincian ?? {}) as Record<string, unknown>;
   const salah = (path: (string | number)[]) => c.addIssue({ code: "custom", path, message: "MUATAN_TIDAK_VALID" });
-  if (m.jenis_aksi === "biaya") {
-    // [rev 3.49] (decision 344) as bayar_supplier: no nota_id, no rujukan_id, rincian (the catat_biaya payload) with jumlah
+  if (m.jenis_aksi === "biaya" || m.jenis_aksi === "pindah_uang") {
+    // [rev 3.49] (decision 344) as bayar_supplier: no nota_id, no rujukan_id, rincian (the catat_biaya payload) with jumlah;
+    // (decision 348) pindah_uang the same (rincian: the pindah_uang payload)
     if (m.nota_id != null) salah(["nota_id"]);
     if (m.rujukan_id != null) salah(["rujukan_id"]);
     if (m.rincian == null) salah(["rincian"]);

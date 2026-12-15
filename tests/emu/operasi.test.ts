@@ -168,7 +168,7 @@ describe("8.1 checks of the reads", () => {
   // takes exactly the other kinds; together they are every kind of 2.3.24, once.
   const KASIR = ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat", "kas_keluar", "nota_kertas"];
   const PEMILIK = ["penyesuaian_stok", "pembelian", "pembagian_ongkir", "bayar_supplier", "koreksi_pembelian", "batalkan_pembelian",
-    "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier", "pajak_surut", "biaya"];   // 'biaya': [rev 3.49] decision 344
+    "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier", "pajak_surut", "biaya", "pindah_uang"];   // [rev 3.49] 'biaya' decision 344, 'pindah_uang' 348
   const jenisFilter = (nama: string): string[] | undefined => {
     const v = namaField(ops.get(nama)!.selectionSet).find((f) => f.name.value === "vPersetujuanMenunggus");
     const where = v?.arguments?.find((a) => a.name.value === "where")?.value;
@@ -184,7 +184,7 @@ describe("8.1 checks of the reads", () => {
   });
   it("PersetujuanMenungguPemilik reads exactly the other kinds, and no other read selects vPersetujuanMenunggus", () => {
     expect(jenisFilter("PersetujuanMenungguPemilik")).toEqual(PEMILIK);
-    expect(new Set([...KASIR, ...PEMILIK]).size).toBe(19);   // [rev 3.49] + biaya
+    expect(new Set([...KASIR, ...PEMILIK]).size).toBe(20);   // [rev 3.49] + biaya, + pindah_uang (decision 348)
     const lain = [...ops.entries()].filter(([n]) => !n.startsWith("PersetujuanMenunggu"))
       .filter(([, o]) => semua(o.selectionSet).some((f) => f.name.value === "vPersetujuanMenunggus")).map(([n]) => n);
     expect(lain).toEqual([]);

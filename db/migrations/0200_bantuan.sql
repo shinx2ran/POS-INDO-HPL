@@ -87,7 +87,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('batalkan_biaya',               '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.49] (decision 345)
     ('putuskan_ppn_masukan',         '{pemilik}',                    '{A,B,C,T}'),
     ('catat_uang_pemilik',            '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.45] (decision 325)
-    ('pindah_uang',                   '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.49] (decision 339)
+    ('pindah_uang',      '{kasir,kasir_senior,pemilik}',              '{A,B,C,T}'),   -- [rev 3.49] (decision 339); + kasir, kasir_senior laci->kas only (decision 348)
     ('simpan_aset_tetap',             '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.45] (decision 325)
     ('lepas_aset_tetap',              '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.45] (decision 325)
     ('simpan_pinjaman',               '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.45] (decision 325)

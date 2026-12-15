@@ -6,12 +6,15 @@
 --   lepas_aset_tetap          sold or written off, once; a jual_aset row when sold for money
 --   simpan_pinjaman           create or edit a loan
 --   simpan_saldo_awal_neraca  a new version of the opening position (append-only; the highest versi counts)
---   pindah_uang               [rev 3.49] a transfer between the office cash (kas) and laci or rekening (pemilik only)
+--   pindah_uang               [rev 3.49] a transfer between the office cash (kas) and laci or rekening (pemilik; a kasir or
+--                             kasir_senior laci to kas only, decision 348)
 -- with the helpers _sisa_pinjaman (a loan's balance) and _tulis_uang_pemilik (one money row of these kinds), and
 -- [rev 3.49] _saldo_kas (the office cash balance) and _cek_saldo_kas (SALDO_KAS_KURANG before a minus kas row).
 -- catat_kas_masuk (sumber, rekening for the pemilik) and catat_kas_keluar (utang_lama) are in 0410.
 -- Roles: every action here is pemilik only through the 4.5 matrix (0200, _cek_pemanggil); the kasir path of
 -- 8.6 (3) is deferred (decision 325), so no approval is asked and the drawer's free cash-out limit does not apply.
+-- [rev 3.49] (decision 348) Except pindah_uang: a kasir or kasir_senior may move money from the drawer to the office
+-- cash (laci to kas only), with the owner's approval of kind 'pindah_uang' above toko.batas_kas_keluar_bebas.
 -- Re-runnable: CREATE OR REPLACE FUNCTION only.
 --
 -- [Builder decision] Money of these kinds is recorded from the store's mulai_jual on (BELUM_MULAI_JUAL
@@ -135,11 +138,22 @@ END $$;
 -- pindah_uang [rev 3.49] (decisions 337-339): {versi, dari, ke: 'laci'|'kas'|'rekening', jumlah > 0, catatan | null}.
 -- A transfer of the store's own money: one side is the office cash (kas), the other the drawer (laci) or the bank
 -- account (rekening); dari = ke, or neither side kas, is MUATAN_TIDAK_VALID {kolom: 'ke'} (laci to rekening is
--- setor_bank). Pemilik only (4.5 matrix): the admin never touches the drawer, and a top-up of kas is the owner's call.
+-- setor_bank). Roles (4.5 matrix): pemilik any direction; [rev 3.49] (decision 348) a kasir or kasir_senior only dari
+-- 'laci' ke 'kas' (the cashier hands the day's office cash over from the drawer), any other direction PERAN_TIDAK_BOLEH
+-- {kolom: 'dari' | 'ke', peran, toko_id} (dari judged first), before the payload's shape. The admin never touches the
+-- drawer (not in the matrix).
 -- Under the store lock: kas (always one side) before the store's mulai_jual is BELUM_MULAI_JUAL {mulai_jual}, as
 -- rekening; a laci side needs today's open session (_sesi_hari_ini: SESI_KAS_BELUM_DIBUKA, SESI_KAS_HARI_LALU);
--- out of kas needs the balance (SALDO_KAS_KURANG {saldo, jumlah}). Writes the pindah_uang header and its two
--- mutasi_uang rows (jenis 'pindah', minus on dari, plus on ke, the header's catatan), and one audit row.
+-- out of kas needs the balance (SALDO_KAS_KURANG {saldo, jumlah}); then the approval.
+-- [rev 3.49] (decision 348) Approval {persetujuan_id | null}: a cashier's transfer above toko.batas_kas_keluar_bebas
+-- needs an approved, unused request of kind 'pindah_uang' whose rincian is this payload without versi and
+-- persetujuan_id (_pakai_persetujuan key 'muatan', as catat_biaya's 'biaya'; nilai_banding = jumlah; 30 minutes;
+-- decided by the pemilik only); without persetujuan_id MUATAN_TIDAK_VALID {kolom: 'persetujuan_id', batas, jumlah}
+-- (catat_biaya's code; the screen asks the owner then). A persetujuan_id a cashier sends at or below the limit is used
+-- too (as catat_biaya and catat_kas_keluar). The pemilik never needs one: a persetujuan_id it sends is ignored. A used
+-- approval is stored on the dari (laci) row's persetujuan_id, as catat_kas_keluar stores its own.
+-- Writes the pindah_uang header and its two mutasi_uang rows (jenis 'pindah', minus on dari, plus on ke, the header's
+-- catatan), and one audit row.
 -- [Builder decision] catatan is optional (a transfer says what it is by its two places, as setor_bank's note).
 -- No reversal: a wrong transfer is undone by a transfer back.
 -- data: {pindah_uang: <header row>, mutasi_uang: [<the dari row>, <the ke row>]}.
@@ -148,21 +162,39 @@ LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_tanggal date := (ctx ->> 'tanggal')::date;
-  v_dari text; v_ke text; v_jumlah bigint; v_catatan text; v_t toko; v_s sesi_kas; v_h pindah_uang;
-  v_a mutasi_uang; v_b mutasi_uang;
+  v_peran text; v_dari text; v_ke text; v_jumlah bigint; v_catatan text; v_setuju uuid; v_t toko; v_s sesi_kas;
+  v_h pindah_uang; v_a mutasi_uang; v_b mutasi_uang;
 BEGIN
-  PERFORM _cek_pemanggil(ctx);
+  v_peran := _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
   v_dari := _m_pilihan(m, 'dari', true, 'dari', ARRAY['laci', 'kas', 'rekening']);
   v_ke := _m_pilihan(m, 'ke', true, 'ke', ARRAY['laci', 'kas', 'rekening']);
   v_jumlah := _m_uang(m, 'jumlah', true, 'jumlah', 1, 9000000000000);
   v_catatan := _m_teks(m, 'catatan', false, 'catatan', 200);
+  v_setuju := _m_uuid(m, 'persetujuan_id', false, 'persetujuan_id');   -- [rev 3.49] decision 348
+  IF v_peran <> 'pemilik' THEN                                          -- [rev 3.49] decision 348: a cashier laci -> kas only
+    IF v_dari <> 'laci' THEN
+      PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'dari', 'peran', v_peran, 'toko_id', v_toko));
+    END IF;
+    IF v_ke <> 'kas' THEN
+      PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'ke', 'peran', v_peran, 'toko_id', v_toko));
+    END IF;
+  ELSE
+    v_setuju := NULL;
+  END IF;
   IF v_dari = v_ke OR 'kas' NOT IN (v_dari, v_ke) THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'ke')); END IF;
   PERFORM _kunci_toko(v_toko);
   SELECT * INTO v_t FROM toko WHERE id = v_toko;
   IF v_tanggal < v_t.mulai_jual THEN PERFORM _tolak('BELUM_MULAI_JUAL', jsonb_build_object('mulai_jual', v_t.mulai_jual)); END IF;
   IF 'laci' IN (v_dari, v_ke) THEN v_s := _sesi_hari_ini(ctx, v_toko); END IF;
   IF v_dari = 'kas' THEN PERFORM _cek_saldo_kas(v_toko, v_jumlah); END IF;
+  IF v_peran <> 'pemilik' AND v_setuju IS NULL AND v_jumlah > v_t.batas_kas_keluar_bebas THEN   -- [rev 3.49] decision 348
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'persetujuan_id', 'batas', v_t.batas_kas_keluar_bebas,
+      'jumlah', v_jumlah));
+  END IF;
+  IF v_setuju IS NOT NULL THEN
+    PERFORM _pakai_persetujuan(ctx, v_setuju, 'pindah_uang', v_jumlah, jsonb_build_object('muatan', m - 'versi' - 'persetujuan_id'));
+  END IF;
   INSERT INTO pindah_uang (id, toko_id, dari, ke, jumlah, catatan, tanggal, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
   VALUES (gen_random_uuid(), v_toko, v_dari, v_ke, v_jumlah, v_catatan, v_tanggal, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu)
   RETURNING * INTO v_h;
@@ -171,7 +203,7 @@ BEGIN
       dibuat_oleh, permintaan_aksi_id, dibuat_pada, pinjaman_id, aset_tetap_id, jenis_pajak, masa, sumber, utang_lama,
       pindah_uang_id)
   VALUES (gen_random_uuid(), v_toko, v_dari, CASE WHEN v_dari = 'laci' THEN v_s.id END, 'pindah', -v_jumlah, v_tanggal, v_waktu,
-      NULL, NULL, NULL, NULL, NULL, v_catatan, false, false, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu,
+      NULL, NULL, NULL, NULL, v_setuju, v_catatan, false, false, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu,
       NULL, NULL, NULL, NULL, NULL, false, v_h.id)
   RETURNING * INTO v_a;
   INSERT INTO mutasi_uang (id, toko_id, tempat, sesi_kas_id, jenis, jumlah, tanggal, waktu, nota_id, pembayaran_id,
@@ -183,7 +215,8 @@ BEGIN
       NULL, NULL, NULL, NULL, NULL, false, v_h.id)
   RETURNING * INTO v_b;
   PERFORM _audit(ctx, v_toko, 'pindah_uang', v_h.id::text, NULL, jsonb_build_object('dari', v_dari, 'ke', v_ke,
-    'jumlah', v_jumlah, 'catatan', v_catatan, 'mutasi_uang', jsonb_build_array(v_a.id, v_b.id)));
+    'jumlah', v_jumlah, 'catatan', v_catatan, 'mutasi_uang', jsonb_build_array(v_a.id, v_b.id))
+    || CASE WHEN v_setuju IS NOT NULL THEN jsonb_build_object('persetujuan_id', v_setuju) ELSE '{}'::jsonb END);
   RETURN jsonb_build_object('data', jsonb_build_object('pindah_uang', _json_baris(to_jsonb(v_h)),
     'mutasi_uang', jsonb_build_array(_json_baris(to_jsonb(v_a)), _json_baris(to_jsonb(v_b)))), 'peringatan', '[]'::jsonb);
 END $$;

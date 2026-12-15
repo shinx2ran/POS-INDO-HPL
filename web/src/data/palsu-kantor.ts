@@ -2,7 +2,8 @@
 // catat_biaya, batalkan_biaya, simpan_kategori_biaya and tandai_kategori_biaya (0470_aksi_biaya.sql), written to the order and the
 // refusals of those routines (the payload readers, the roles and admin_penuh, mulai_jual, today's session for a laci side, the
 // category of the store and active, the kas balance before any approval is used, the admin's approval of kind 'biaya' above the free
-// limit), and the four reads (SaldoKasKantor, MutasiKasKantor, BiayaKantor, KategoriBiayaToko; the caller checks class admin).
+// limit; decision 348: a cashier's drawer-to-kas transfer and its approval of kind 'pindah_uang' above that limit), and the four reads
+// (SaldoKasKantor, MutasiKasKantor, BiayaKantor, KategoriBiayaToko; the caller checks class admin).
 // [Builder decision] The fake is not the authority: no store lock, no audit rows of its own; a refused action is rolled back by the
 // adapter (palsu.ts cadangkan), as the database does. All data is invented.
 import { PERAN_AKSI } from "@pos/kontrak";
@@ -168,7 +169,10 @@ export class KantorPalsu {
     return t;
   }
 
-  /** pindah_uang (decision 339): one side kas, the sides different; mulai_jual; today's session for a laci side; the balance out of kas. */
+  /** pindah_uang (decision 339): one side kas, the sides different; mulai_jual; today's session for a laci side; the balance out of kas.
+   *  [rev 3.49] (decision 348) a kasir or kasir_senior laci to kas only (PERAN_TIDAK_BOLEH {kolom: 'dari' | 'ke'}, dari first, before the
+   *  shape); above batas_kas_keluar_bebas the owner's approval of kind 'pindah_uang' (key 'muatan'), else MUATAN_TIDAK_VALID
+   *  {kolom: 'persetujuan_id', batas, jumlah}; a persetujuan_id sent at or below the limit is used too; the owner's is ignored. */
   private pindahUang(aksi: string, c: Ctx, m: M): unknown {
     this.cekPeran(aksi, c);
     const daftar = ["laci", "kas", "rekening"] as const;
@@ -176,13 +180,24 @@ export class KantorPalsu {
     const ke = bacaPilihan(m, "ke", true, "ke", daftar) as TempatUang;
     const jumlah = uang(m, "jumlah", true, "jumlah", 1)!;
     const catatan = bacaTeks(m, "catatan", false, "catatan", 200);
+    let setuju = bacaUuid(m, "persetujuan_id", false, "persetujuan_id");
+    if (c.peran !== "pemilik") {
+      if (dari !== "laci") throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "dari", peran: c.peran, toko_id: c.toko });
+      if (ke !== "kas") throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "ke", peran: c.peran, toko_id: c.toko });
+    } else setuju = null;
     if (dari === ke || (dari !== "kas" && ke !== "kas")) throw salah("ke");
     this.cekMulai(c);
     const sesi = dari === "laci" || ke === "laci" ? this.i.sesiHariIni(c) : null;
     if (dari === "kas") cekSaldoKas(this.i.mutasi, c.toko, jumlah);
+    const batas = this.i.batasKasKeluarBebas(c.toko);
+    if (c.peran !== "pemilik" && setuju === null && jumlah > batas) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "persetujuan_id", batas, jumlah });
+    if (setuju !== null) {
+      const { versi: _v, persetujuan_id: _p, ...muatan } = m;
+      this.i.pakai(c, setuju, "pindah_uang", jumlah, { muatan });
+    }
     const h: PindahPalsu = { id: this.i.idBaru("bd"), tokoId: c.toko, dari, ke, jumlah, catatan, tanggal: c.tanggal, dibuatOleh: c.uid, permintaanAksiId: c.kunci, dibuatPada: c.waktu };
     this.pindah.push(h);
-    const a = this.tulis(c, { tempat: dari, sesiId: dari === "laci" ? sesi : null, jenis: "pindah", jumlah: -jumlah, catatan, pindahUangId: h.id });
+    const a = this.tulis(c, { tempat: dari, sesiId: dari === "laci" ? sesi : null, jenis: "pindah", jumlah: -jumlah, catatan, pindahUangId: h.id, persetujuanId: setuju });
     const b = this.tulis(c, { tempat: ke, sesiId: ke === "laci" ? sesi : null, jenis: "pindah", jumlah, catatan, pindahUangId: h.id });
     return {
       pindah_uang: { id: h.id, toko_id: h.tokoId, dari, ke, jumlah, catatan, tanggal: h.tanggal, dibuat_oleh: h.dibuatOleh, permintaan_aksi_id: h.permintaanAksiId, dibuat_pada: h.dibuatPada },

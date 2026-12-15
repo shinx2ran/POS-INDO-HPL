@@ -1,8 +1,9 @@
 // [rev 3.49] The office cash through the emulator (decisions 337-341, spec 8.1 class admin, 8.2 SaldoKasKantor and
 // MutasiKasKantor, 4.5 pindah_uang): who reads the two reads (the owner; the admin only while admin_penuh is on and only
 // in its own store; never a kasir or the consultant; a stranger BUKAN_ANGGOTA), and the owner's transfer through route A
-// (AksiLangsung) read back. posdb keeps its rows between runs: every transfer into kas here is moved back to rekening at
-// the end, and admin_penuh of the CV is put back off.
+// (AksiLangsung) read back. [rev 3.49] (decision 348) A kasir's transfer from today's drawer to kas, at the limit and
+// above it with the owner's approval of kind 'pindah_uang'. posdb keeps its rows between runs: every transfer into kas
+// here is moved back (to rekening, or the kasir's to the drawer) at the end, and admin_penuh of the CV is put back off.
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -41,6 +42,14 @@ beforeAll(async () => {
   [pemilik, admin, kasir, konsultan, luar] = await Promise.all([masuk(PEMILIK), masuk(ADMIN), masuk(KASIR), masuk(KONSULTAN), masuk(LUAR)]);
   HARI = (await k.query("SELECT tanggal_wib(now())::text AS t")).rows[0].t;
   expect((await setelAdmin(false)).ok).toBe(true);
+  // today's drawer session (opened here when none is; one of an earlier day is closed at its expected amount)
+  const s = await k.query(`SELECT s.id, s.tanggal = tanggal_wib(now()) AS hari_ini,
+      s.modal_awal + coalesce((SELECT sum(u.jumlah) FROM mutasi_uang u WHERE u.sesi_kas_id = s.id AND u.tempat = 'laci'), 0) AS seharusnya
+    FROM sesi_kas s WHERE s.toko_id = $1 AND s.toko_terbuka IS NOT NULL`, [CV]);
+  if (s.rows[0] && !s.rows[0].hari_ini) {
+    expect((await langsung(pemilik, "tutup_sesi_kas", { versi: 1, sesi_kas_id: s.rows[0].id, uang_dihitung: Number(s.rows[0].seharusnya) })).ok).toBe(true);
+  }
+  if (!s.rows[0]?.hari_ini) expect((await langsung(kasir, "buka_sesi_kas", { versi: 1, modal_awal: 500_000 })).ok).toBe(true);
 }, 60_000);
 afterAll(async () => {
   if (pemilik) await setelAdmin(false).catch(() => undefined);
@@ -97,5 +106,47 @@ describe("pindah_uang through route A (AksiLangsung)", () => {
     expect(await langsung(pemilik, "pindah_uang", { versi: 1, dari: "kas", ke: "rekening", jumlah: awal + 1 }))
       .toMatchObject({ ok: false, kode: "SALDO_KAS_KURANG", rincian: { saldo: awal, jumlah: awal + 1 } });
     expect(await saldoDb()).toBe(awal);
+  });
+});
+
+describe("[rev 3.49] (decision 348) a kasir moves drawer money to kas through route A", () => {
+  it("at the limit without an approval; above it MUATAN_TIDAK_VALID, then with the owner's 'pindah_uang' approval (listed for the owner); the drawer and kas move by exactly the amounts", async () => {
+    const batas = Number((await k.query("SELECT batas_kas_keluar_bebas AS b FROM toko WHERE id = $1", [CV])).rows[0].b);
+    const sesi = (await k.query("SELECT id FROM sesi_kas WHERE toko_terbuka = $1", [CV])).rows[0].id as string;
+    const laci = async () => Number((await k.query("SELECT _uang_seharusnya_sesi($1::uuid) AS u", [sesi])).rows[0].u);
+    const [kas0, laci0] = [await saldoDb(), await laci()];
+    // at the limit: no approval
+    const a = await langsung(kasir, "pindah_uang", { versi: 1, dari: "laci", ke: "kas", jumlah: batas, catatan: `Emu kasir ${TAG}` });
+    expect(a.ok, JSON.stringify(a)).toBe(true);
+    expect(a.data.mutasi_uang.map((u: J) => [u.tempat, u.sesi_kas_id, Number(u.jumlah), u.persetujuan_id, u.dibuat_oleh]))
+      .toEqual([["laci", sesi, -batas, null, KASIR], ["kas", null, batas, null, KASIR]]);
+    expect([await saldoDb(), await laci()]).toEqual([kas0 + batas, laci0 - batas]);
+    // the kasir may not take another direction
+    expect(await langsung(kasir, "pindah_uang", { versi: 1, dari: "kas", ke: "laci", jumlah: 1 }))
+      .toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "dari", peran: "kasir" } });
+    // above the limit: refused without an approval; asked, listed for the owner, decided by the owner, used
+    const m = { versi: 1, dari: "laci", ke: "kas", jumlah: batas + 1, catatan: `Emu kasir ${TAG} besar` };
+    expect(await langsung(kasir, "pindah_uang", m)).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID",
+      rincian: { kolom: "persetujuan_id", batas, jumlah: batas + 1 } });
+    const rincian = { dari: m.dari, ke: m.ke, jumlah: m.jumlah, catatan: m.catatan };
+    const minta = await langsung(kasir, "minta_persetujuan", { versi: 1, jenis_aksi: "pindah_uang", alasan: `Kas harian ${TAG}`, rincian });
+    expect(minta.ok, JSON.stringify(minta)).toBe(true);
+    const pid = minta.data.permintaan_persetujuan.id as string;
+    const daftar = rapi((await kueri<J>(pemilik.dc, "PersetujuanMenungguPemilik", { toko: CV })).vPersetujuanMenunggus as J[]);
+    expect(daftar.filter((x) => x.permintaanId === pid).map((x) => [x.jenisAksi, Number(x.nilaiBanding), x.dimintaOleh]))
+      .toEqual([["pindah_uang", batas + 1, KASIR]]);
+    // putuskan_persetujuan is jalur S only (the PIN function): decided as the server does after the owner's PIN
+    const pt = await k.query("SELECT jalankan_aksi_server('putuskan_persetujuan', $1, $2::uuid, $3::uuid, $4::jsonb) AS j",
+      [PEMILIK, CV, randomUUID(), JSON.stringify({ versi: 1, permintaan_id: pid, keputusan: "disetujui", cara: "pin_di_kasir" })]);
+    expect(pt.rows[0].j.ok, JSON.stringify(pt.rows[0].j)).toBe(true);
+    const b = await langsung(kasir, "pindah_uang", { ...m, persetujuan_id: pid });
+    expect(b.ok, JSON.stringify(b)).toBe(true);
+    expect(b.data.mutasi_uang.map((u: J) => [u.tempat, Number(u.jumlah), u.persetujuan_id])).toEqual([["laci", -(batas + 1), pid], ["kas", batas + 1, null]]);
+    expect([await saldoDb(), await laci()]).toEqual([kas0 + 2 * batas + 1, laci0 - 2 * batas - 1]);
+    expect(Number((await saldo(pemilik))[0]!.saldo)).toBe(kas0 + 2 * batas + 1);
+    // posdb tidy-up: the owner puts the money back into the drawer
+    const balik = await langsung(pemilik, "pindah_uang", { versi: 1, dari: "kas", ke: "laci", jumlah: 2 * batas + 1, catatan: `Emu kasir ${TAG} kembali` });
+    expect(balik.ok, JSON.stringify(balik)).toBe(true);
+    expect([await saldoDb(), await laci()]).toEqual([kas0, laci0]);
   });
 });

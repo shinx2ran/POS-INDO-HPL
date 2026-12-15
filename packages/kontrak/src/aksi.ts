@@ -140,8 +140,9 @@ export const PERAN_AKSI: Readonly<Record<Aksi, readonly Peran[]>> = Object.freez
   tandai_kategori_biaya: ["pemilik", "admin"],
   putuskan_ppn_masukan: ["pemilik"],
   catat_uang_pemilik: ["pemilik"],
-  // [rev 3.49] (decision 339) a transfer between the office cash and laci or rekening: the owner only
-  pindah_uang: ["pemilik"],
+  // [rev 3.49] (decision 339) a transfer between the office cash and laci or rekening: the owner; (decision 348) a kasir or
+  // kasir_senior laci to kas only (checked by the database), with the owner's approval above the free limit
+  pindah_uang: ["kasir", "kasir_senior", "pemilik"],
   // [rev 3.49] an office expense (decision 343): the owner, or the admin where admin_penuh (approval above the free limit)
   catat_biaya: ["pemilik", "admin"],
   // [rev 3.49] its cancellation (decision 345): the owner only

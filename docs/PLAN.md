@@ -272,7 +272,7 @@ PPh 21 is a typed line, default 0.
 |---|---|---|---|
 | A1 | Role `admin`, `toko.admin_penuh`, action matrix and read classes, admin home and menu, no till; spec rev 3.47 | main session (permissions); tests by an Opus worker; Opus review | done (08fbda9..8940a67; all checks pass; final Opus re-checks: ship) |
 | A2 | Faktur check (table, action, view, screen) | Opus worker (DB), worker (screen); breaker | done (7b5a5a0, 20dd670; all checks pass; Opus re-checks: ship) |
-| A3 | Office cash `kas`, `pindah_uang`, `catat_biaya`, expense categories, reads, screens | Opus worker; breaker (money) | to do |
+| A3 | Office cash `kas`, `pindah_uang`, `catat_biaya`, expense categories, reads, screens | Opus worker; breaker (money) | built (a415d4f + cashier transfer); in review |
 | A4 | Purchase order and its realisation | Opus worker; breaker (money, stock) | to do |
 | A5 | Employees, payroll slips, payment, print | Opus worker; breaker (money) | to do |
 
@@ -293,6 +293,12 @@ between two page reads; the purchase detail reads 10 faktur rows, so a purchase 
 standing faktur there; the audit row of a named cancel does not repeat the named id (the new row copies the cancelled
 faktur's number and amounts). The smoke test's file-chooser step (step 17) misses its 5 s wait when other test runs load the
 machine: run uji:web alone, in the foreground.
+
+A3 follow-up (owner, 15 Dec: "biasa kas harian 300rb, disiapkan cash oleh kasir"): the cashier prepares about Rp 300,000
+a day from the drawer for the office cash, so kasir and kasir_senior may also do `pindah_uang` laci to kas (only that
+direction, own open session); above `batas_kas_keluar_bebas` it needs a new owner-only approval kind `pindah_uang`, bound
+to the payload (decision 348). The PWA's single bundle passed workbox's 2 MiB precache limit with A3; the limit is raised to
+4 MiB (web/vite.config.ts). To do later: split the back-office routes into their own chunks.
 
 Order: A1, A2, A3, A4, A5; all on branch `claude/exciting-curie-z4kqtw`, merged after the first selling day on the owner's
 word, then practice release for the admin's trial, production before mid-January. Owner steps later: create the admin
