@@ -256,6 +256,46 @@ so a correction or reversal gives the quantity back) and price not above the PO 
 admin's purchase needs no approval; any difference (more qty, higher price, a line not in the PO) needs the owner's
 `pembelian` approval. Print the PO on A4 with the store letterhead. The realisation form opens pre-filled from the PO.
 
+A4 detail (orchestrator, 15 Dec; spec rev 3.50, decisions from 352; facts from the A4 map: approvals expire after 30
+minutes and are used once, so a PO decision is its own action and event table, not an approval kind; only notas are
+numbered today; no letterhead A4 print and no amount-in-words helper exist):
+- **Tables (all insert-only).** `pesanan_pembelian` (store, `nomor` unique per store `<awalan_nota>-PO-<YYMM>-<n>` with
+  `n` = this store's POs of that month + 1 under the store lock, supplier, `tanggal` = today WIB, `harga_termasuk_ppn`,
+  `catatan`, the estimate `total` from `hitung_pembelian` with the supplier's PKP at that time, who, when, request id);
+  `baris_pesanan_pembelian` (PO, store, `urutan`, item, `satuan_jual_id`, `qty`, `qty_dasar`, `harga_satuan`, as a
+  purchase line); `kejadian_po` (PO, store, `jenis` `disetujui` | `ditolak` | `dibatalkan` | `ditutup`, `catatan`, who,
+  when; at most one `disetujui`, and at most one ending row (`ditolak`, `dibatalkan`, `ditutup`) through a unique
+  `po_akhir` column as `kejadian_opname.opname_akhir`). New column `baris_pembelian.po_baris_id` and
+  `pembelian.po_id` (nullable).
+- **Status (computed, one helper used by every action and the view).** `menunggu` (no event), `ditolak`, `dibatalkan`,
+  `disetujui` (open), `selesai` (approved, every line's received base qty >= ordered), `ditutup`. Received = sum of
+  `qty_dasar` of the linked lines of ACTIVE purchases (no reversal row; not replaced), so a correction or reversal gives
+  the quantity back.
+- **Actions.** `simpan_po {supplier_id, harga_termasuk_ppn, catatan, baris[{barang_id, satuan_jual_id, qty,
+  harga_satuan}] (1..150)}`: pemilik, admin (where `admin_penuh`); the owner's own PO is approved in the same action
+  (a `disetujui` row). `putuskan_po {po_id, keputusan disetujui|ditolak, catatan}`: pemilik only, no expiry, from the
+  phone. `batalkan_po {po_id, alasan}`: pemilik, admin; only before anything is received and while not ended.
+  `tutup_po {po_id, alasan}`: pemilik, admin; an approved PO whose rest is not coming. Codes: `PO_TIDAK_DITEMUKAN`,
+  `PO_SUDAH_DIPUTUSKAN`, `PO_TIDAK_TERBUKA {status}`, `PO_SUDAH_DITERIMA` (cancel after a receipt), `PO_TIDAK_COCOK
+  {kolom, baris}`.
+- **Realisation.** `simpan_pembelian` (and the Koreksi `pengganti`) take optional `po_id` and per line `po_baris_id`
+  (the shared reader `_baca_muatan_pembelian`). With `po_id`: same store, same supplier, same `harga_termasuk_ppn`, PO
+  status `disetujui` (else `PO_TIDAK_TERBUKA`/`PO_TIDAK_COCOK`); a linked line must be a line of that PO with the same
+  item and unit (`PO_TIDAK_COCOK {kolom: 'po_baris_id', baris}`). The purchase "matches" when every line is linked,
+  each line's qty is at most the line's open qty and its price at most the PO price. A matching purchase of an admin
+  or kasir_senior needs no `pembelian` approval; any difference (more qty, a higher price, an unlinked line) needs it
+  as today. The owner never needs one. Under the store lock (two receipts of one PO race on the open qty).
+- **Reads (class pembelian).** View `VPo` (header, status, totals ordered/received, the store's letterhead fields for
+  the print: `nama_nota`, alamat, telepon, NPWP when PKP) and `VPoBaris` (ordered, received, open per line); reads
+  `DaftarPo($toko, $status, $dari, $sampai, $batas, $lewati)`, `DetailPo($toko, $id)`; the owner's phone list reads
+  the waiting POs.
+- **Screens.** `/po` list (status filter) and `/po/baru` form (as the purchase form, without payment and faktur);
+  `/po/:id` detail with lines ordered/received/open, Batalkan, Tutup, Cetak, and "Terima barang" opening the purchase
+  form pre-filled from the open lines (`formDariPo`). The owner decides on `/persetujuan` (a section "PO menunggu",
+  Setujui/Tolak). Print A4 with the letterhead and the total in words (new `terbilang` helper in packages/kontrak, used
+  again by A5). Admin home tiles "PO menunggu persetujuan" and "PO terbuka". Menu "Pesanan pembelian (PO)" for pemilik
+  and admin.
+
 **A5 payroll.** Tables `karyawan` (store, name, position, start date, monthly base pay, attendance pay per day, active)
 and `slip_gaji` (store, employee, period `YYYY-MM`, working days, days present, base pay, attendance pay per day,
 `uang_kehadiran` = days present x rate computed by the database, insentif, other additions and deductions with a note,
