@@ -1,0 +1,294 @@
+// [rev 3.47] The admin role (decisions 328-330, spec 4.5, 4.6 Roles): a back-office member that is on no till action,
+// runs the purchase path only where the store's admin_penuh is on (simpan_supplier, simpan_syarat_supplier and
+// catat_faktur_masukan freely; simpan_pembelian, simpan_pembagian_ongkir and bayar_supplier with the owner's approval of
+// the same kind whose rincian is the payload), never pays with the drawer's money, asks only for its own purchase-path
+// approvals, decides none, and acts on no store where it is not a member or where admin_penuh is off.
+// Every name and figure here is invented.
+import type pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { SUP, jejak, muatanBeli, muatanFikstur4, nomorBaru, o1, o2, setuju, siapkanBeli } from "./beli-bantu.ts";
+import type { DbUji } from "./hitung-bantu.ts";
+import { ADMIN, BRG, CV, KASIR, PEMILIK, SJ, TOKO2, aksi, aksiOk, aturAdminPenuh, isiUji } from "./isi-uji.ts";
+import { isiStok } from "./jual-bantu.ts";
+import { MUATAN } from "../../packages/kontrak/src/index.ts";
+
+let db: DbUji;
+let k: pg.Client;
+
+beforeAll(async () => {
+  db = await isiUji("admin");
+  k = db.klien;
+  await siapkanBeli(k, false);
+  // an open drawer on the CV today, so a 'laci' payment would otherwise be possible
+  await aksiOk(k, KASIR, CV, "buka_sesi_kas", { versi: 1, modal_awal: 500_000 }, o1);
+}, 120_000);
+afterAll(async () => {
+  await db?.tutup();
+});
+
+/** A request through jalur T: every non-H action arrives, so the role check is what answers. */
+const lewatT = (uid: string, toko: string, nama: string, muatan: unknown = { versi: 1 }) => aksi(k, uid, toko, nama, muatan, { jalur: "T" });
+/** The payload without versi and persetujuan_id: what the owner approves (rincian, key 'muatan'). */
+const rincianDari = (m: Record<string, unknown>) => {
+  const r = { ...m };
+  delete r.versi;
+  delete r.persetujuan_id;
+  return r;
+};
+const minta = (uid: string, toko: string, jenis: string, rincian: Record<string, unknown> = {}, lain: Record<string, unknown> = {}) =>
+  aksi(k, uid, toko, "minta_persetujuan", { versi: 1, jenis_aksi: jenis, alasan: "Uji admin", rincian, ...lain }, toko === CV ? o1 : o2);
+const adminPenuh = async (toko: string) =>
+  (await k.query("SELECT admin_penuh FROM toko WHERE id = $1", [toko])).rows[0].admin_penuh as boolean;
+
+/** A fixture-4 purchase saved by the owner: a bill of SUP.pkp on the CV. */
+const beliPemilik = async () => (await aksiOk(k, PEMILIK, CV, "simpan_pembelian", muatanFikstur4(), o1)).data.pembelian.id as string;
+const ongkir = (pembelian: string, lain: Record<string, unknown> = {}) => ({ versi: 1, supplier_id: SUP.eks, nomor_tagihan: nomorBaru("EKS"),
+  tanggal_tagihan: "2027-01-05", jumlah: 100_000, cara_bayar: "tempo", pembelian_id: [pembelian], ...lain });
+const bayar = (pembelian: string, lain: Record<string, unknown> = {}) => ({ versi: 1, supplier_id: SUP.pkp, tempat: "rekening", jumlah: 1000,
+  alokasi: [{ pembelian_id: pembelian, jumlah: 1000 }], ...lain });
+
+describe("the store setting admin_penuh (simpan_toko) and the role (ubah_keanggotaan)", () => {
+  it("off by default; the owner switches it on and off (audited); an admin may not", async () => {
+    expect(await adminPenuh(CV)).toBe(false);
+    expect(await adminPenuh(TOKO2)).toBe(false);
+    expect(await lewatT(ADMIN, CV, "simpan_toko", { versi: 1, admin_penuh: true }))
+      .toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { peran: "admin", aksi: "simpan_toko" } });
+    expect(await adminPenuh(CV)).toBe(false);
+    const j = await aturAdminPenuh(k, CV, true, o1);
+    expect(j.ok).toBe(true);
+    expect(await adminPenuh(CV)).toBe(true);
+    const a = await k.query(`SELECT (sebelum ->> 'admin_penuh')::boolean AS lama, (sesudah ->> 'admin_penuh')::boolean AS baru
+      FROM log_audit WHERE tabel = 'toko' AND rekaman_id = $1 AND kunci = $2`, [CV, j.kunci]);
+    expect(a.rows).toEqual([{ lama: false, baru: true }]);
+    expect(await adminPenuh(TOKO2)).toBe(false);
+    expect((await aksi(k, PEMILIK, CV, "simpan_toko", { versi: 1, admin_penuh: "ya" }, o1)).kode).toBe("MUATAN_TIDAK_VALID");
+    await aturAdminPenuh(k, CV, false, o1);
+    expect(await adminPenuh(CV)).toBe(false);
+  });
+
+  it("the owner gives the role 'admin' through ubah_keanggotaan; an admin may not change memberships", async () => {
+    const r = await k.query("SELECT peran, aktif FROM keanggotaan_toko WHERE pengguna_uid = $1 AND toko_id = $2", [ADMIN, CV]);
+    expect(r.rows).toEqual([{ peran: "admin", aktif: true }]);
+    await aksiOk(k, PEMILIK, CV, "simpan_pengguna", { versi: 1, uid: "uid-admin-dua", nama: "Admin Uji Dua" }, o1);
+    const j = await aksiOk(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: "uid-admin-dua", peran: "admin" }, o1);
+    expect(j.ok).toBe(true);
+    expect((await k.query("SELECT peran FROM keanggotaan_toko WHERE pengguna_uid = 'uid-admin-dua' AND toko_id = $1", [CV])).rows)
+      .toEqual([{ peran: "admin" }]);
+    expect(await lewatT(ADMIN, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: "uid-admin-dua", peran: "pemilik" }))
+      .toMatchObject({ kode: "PERAN_TIDAK_BOLEH", rincian: { peran: "admin", aksi: "ubah_keanggotaan" } });
+    expect((await k.query("SELECT peran FROM keanggotaan_toko WHERE pengguna_uid = 'uid-admin-dua' AND toko_id = $1", [CV])).rows)
+      .toEqual([{ peran: "admin" }]);
+    // the role list is closed: a made-up role is refused
+    expect(await aksi(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: "uid-admin-dua", peran: "admin_kantor" }, o1))
+      .toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "peran" } });
+  });
+});
+
+describe("with admin_penuh off, every admin purchase action is refused {kolom: 'admin_penuh'}", () => {
+  it("simpan_supplier, simpan_syarat_supplier, simpan_pembelian, catat_faktur_masukan, simpan_pembagian_ongkir, bayar_supplier, minta_persetujuan pembelian; nothing written", async () => {
+    const p = await beliPemilik();
+    const a = await jejak(k);
+    const nSup = (await k.query("SELECT count(*)::int AS n FROM supplier")).rows[0].n;
+    const m = muatanFikstur4();
+    const kasus: [string, Record<string, unknown>][] = [
+      ["simpan_supplier", { versi: 1, supplier: { id: null, nama: "Supplier Admin Mati", pkp: false, harga_termasuk_ppn: false } }],
+      ["simpan_syarat_supplier", { versi: 1, supplier_id: SUP.non, tempo_hari: 5 }],
+      ["simpan_pembelian", { ...m, persetujuan_id: "00000000-0000-4000-8000-0000000fffff" }],
+      ["catat_faktur_masukan", { versi: 1, pembelian_id: p, jenis: "diterima", nomor_faktur: "0100002700000901", tanggal_faktur: "2027-01-04",
+        dpp: 28_755_255, ppn: 3_450_631 }],
+      ["simpan_pembagian_ongkir", ongkir(p, { persetujuan_id: "00000000-0000-4000-8000-0000000fffff" })],
+      ["bayar_supplier", bayar(p, { persetujuan_id: "00000000-0000-4000-8000-0000000fffff" })],
+    ];
+    for (const [nama, muatan] of kasus) {
+      expect([nama, await aksi(k, ADMIN, CV, nama, muatan, o1)]).toMatchObject([nama,
+        { ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "admin_penuh", peran: "admin", toko_id: CV } }]);
+    }
+    expect(await minta(ADMIN, CV, "pembelian", rincianDari(m)))
+      .toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "admin_penuh" } });
+    expect(await jejak(k)).toEqual(a);
+    expect((await k.query("SELECT count(*)::int AS n FROM supplier")).rows[0].n).toBe(nSup);
+    expect((await k.query("SELECT count(*)::int AS n FROM syarat_supplier_toko WHERE supplier_id = $1", [SUP.non])).rows[0].n).toBe(0);
+  });
+});
+
+describe("with admin_penuh on (the CV)", () => {
+  beforeAll(async () => {
+    await aturAdminPenuh(k, CV, true, o1);
+  });
+
+  it("the till and the owner's actions stay refused PERAN_TIDAK_BOLEH {peran: 'admin', aksi}", async () => {
+    const till = ["simpan_nota", "buka_sesi_kas", "tutup_sesi_kas", "catat_kas_masuk", "catat_kas_keluar", "setor_bank", "terima_pembayaran_tempo",
+      "tahan_nota", "koreksi_nota", "batalkan_nota", "simpan_nota_kertas", "simpan_keranjang", "simpan_pelanggan", "kirim_hitung_pc",
+      "sesuaikan_stok", "putuskan_persetujuan", "simpan_pin", "catat_coba_pin", "ubah_keanggotaan", "simpan_pengguna", "simpan_toko",
+      "simpan_barang", "ubah_harga", "impor_supplier", "koreksi_pembelian", "batalkan_pembelian", "batalkan_pembagian_ongkir",
+      "kaitkan_kas_pembelian", "batalkan_pembayaran_supplier", "putuskan_ppn_masukan", "mulai_opname", "catat_uang_pemilik"];
+    for (const nama of till) {
+      expect([nama, await lewatT(ADMIN, CV, nama)]).toMatchObject([nama,
+        { ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { toko_id: CV, peran: "admin", aksi: nama } }]);
+    }
+  });
+
+  it("simpan_supplier and simpan_syarat_supplier save without an approval", async () => {
+    const s = await aksi(k, ADMIN, CV, "simpan_supplier", { versi: 1, supplier: { id: null, nama: "Toko Lem Uji Admin", pkp: false,
+      harga_termasuk_ppn: false, tempo_hari: 10 } }, o1);
+    expect(s.ok, JSON.stringify(s)).toBe(true);
+    expect((await k.query("SELECT dibuat_oleh FROM supplier WHERE id = $1", [s.data.supplier.id])).rows[0].dibuat_oleh).toBe(ADMIN);
+    const t = await aksi(k, ADMIN, CV, "simpan_syarat_supplier", { versi: 1, supplier_id: s.data.supplier.id, tempo_hari: 7 }, o1);
+    expect(t.ok, JSON.stringify(t)).toBe(true);
+    expect((await k.query("SELECT tempo_hari FROM syarat_supplier_toko WHERE supplier_id = $1 AND toko_id = $2", [s.data.supplier.id, CV])).rows)
+      .toEqual([{ tempo_hari: 7 }]);
+  });
+
+  it("simpan_pembelian: no approval MUATAN_TIDAK_VALID; the owner's approval of the payload saves; a changed payload is PERSETUJUAN_TIDAK_COCOK", async () => {
+    const m = muatanFikstur4();
+    const a = await jejak(k);
+    expect(await aksi(k, ADMIN, CV, "simpan_pembelian", m, o1)).toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "persetujuan_id" } });
+    const id = await setuju(k, ADMIN, CV, "pembelian", rincianDari(m));
+    expect(await aksi(k, ADMIN, CV, "simpan_pembelian", { ...m, catatan: "diubah", persetujuan_id: id }, o1))
+      .toMatchObject({ kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "muatan" } });
+    expect(await jejak(k)).toMatchObject({ pembelian: a.pembelian, lapisan_stok: a.lapisan_stok, mutasi_uang: a.mutasi_uang });
+    const j = await aksi(k, ADMIN, CV, "simpan_pembelian", { ...m, persetujuan_id: id }, o1);
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    expect(j.data.pembelian).toMatchObject({ total: 34_820_000 });
+    const r = (await k.query("SELECT dibuat_oleh FROM pembelian WHERE id = $1", [j.data.pembelian.id])).rows[0];
+    expect(r.dibuat_oleh).toBe(ADMIN);
+    expect((await k.query("SELECT count(*)::int AS n FROM permintaan_persetujuan WHERE kunci_pakai = $1", [id])).rows[0].n).toBe(1);
+    expect((await aksi(k, ADMIN, CV, "simpan_pembelian", { ...muatanFikstur4(), persetujuan_id: id }, o1)).kode).toBe("PERSETUJUAN_SUDAH_DIPAKAI");
+  });
+
+  it("simpan_pembelian: dokumen_lain_dikonfirmasi and a 'laci' payment are PERAN_TIDAK_BOLEH even with an approval of that payload; 'rekening' saves", async () => {
+    const konf = muatanFikstur4({ dokumen_lain_dikonfirmasi: true });
+    const s1 = await setuju(k, ADMIN, CV, "pembelian", rincianDari(konf));
+    expect(await aksi(k, ADMIN, CV, "simpan_pembelian", { ...konf, persetujuan_id: s1 }, o1))
+      .toMatchObject({ kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "dokumen_lain_dikonfirmasi", peran: "admin" } });
+    const tunai = (tempat: string) => muatanBeli(SUP.non, BRG.trip, SJ.trip_lembar, "2", 5000,
+      { cara_bayar: "tunai", total_tampil: 10_000, bayar: { tempat, jumlah: 10_000 } });
+    const laci = tunai("laci");
+    const s2 = await setuju(k, ADMIN, CV, "pembelian", rincianDari(laci));
+    const a = await jejak(k);
+    expect(await aksi(k, ADMIN, CV, "simpan_pembelian", laci, o1)).toMatchObject({ kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "tempat", peran: "admin" } });
+    expect(await aksi(k, ADMIN, CV, "simpan_pembelian", { ...laci, persetujuan_id: s2 }, o1))
+      .toMatchObject({ kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "tempat", peran: "admin" } });
+    expect(await jejak(k)).toEqual(a);
+    // the owner may pay the same purchase from the drawer (the refusal is the role's, not the drawer's)
+    expect((await aksi(k, PEMILIK, CV, "simpan_pembelian", tunai("laci"), o1)).ok).toBe(true);
+    const rek = tunai("rekening");
+    const s3 = await setuju(k, ADMIN, CV, "pembelian", rincianDari(rek));
+    const j = await aksi(k, ADMIN, CV, "simpan_pembelian", { ...rek, persetujuan_id: s3 }, o1);
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    expect(j.data.pembelian).toMatchObject({ total: 10_000, sisa_utang: 0 });
+  });
+
+  it("simpan_pembagian_ongkir: no approval MUATAN_TIDAK_VALID; changed payload refused; laci and dokumen_lain_dikonfirmasi PERAN_TIDAK_BOLEH; the approved payload saves", async () => {
+    const p = await beliPemilik();
+    const og = ongkir(p);
+    expect(await aksi(k, ADMIN, CV, "simpan_pembagian_ongkir", og, o1)).toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "persetujuan_id" } });
+    const id = await setuju(k, ADMIN, CV, "pembagian_ongkir", rincianDari(og));
+    expect(await aksi(k, ADMIN, CV, "simpan_pembagian_ongkir", { ...og, catatan: "diubah", persetujuan_id: id }, o1))
+      .toMatchObject({ kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { kolom: "muatan" } });
+    expect(await aksi(k, ADMIN, CV, "simpan_pembagian_ongkir", { ...og, dokumen_lain_dikonfirmasi: true, persetujuan_id: id }, o1))
+      .toMatchObject({ kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "dokumen_lain_dikonfirmasi" } });
+    const laci = ongkir(p, { cara_bayar: "tunai", bayar: { tempat: "laci", jumlah: 100_000 } });
+    const s2 = await setuju(k, ADMIN, CV, "pembagian_ongkir", rincianDari(laci));
+    expect(await aksi(k, ADMIN, CV, "simpan_pembagian_ongkir", { ...laci, persetujuan_id: s2 }, o1))
+      .toMatchObject({ kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "tempat", peran: "admin" } });
+    const j = await aksi(k, ADMIN, CV, "simpan_pembagian_ongkir", { ...og, persetujuan_id: id }, o1);
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+  });
+
+  it("bayar_supplier: no approval MUATAN_TIDAK_VALID; laci and kredit PERAN_TIDAK_BOLEH; changed payload refused; the approved payload pays", async () => {
+    const p = await beliPemilik();
+    const p2 = await beliPemilik();
+    const by = bayar(p);
+    expect(await aksi(k, ADMIN, CV, "bayar_supplier", by, o1)).toMatchObject({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "persetujuan_id" } });
+    const laci = bayar(p, { tempat: "laci" });
+    const sl = await setuju(k, ADMIN, CV, "bayar_supplier", rincianDari(laci));
+    const a = await jejak(k);
+    expect(await aksi(k, ADMIN, CV, "bayar_supplier", { ...laci, persetujuan_id: sl }, o1))
+      .toMatchObject({ kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "tempat", peran: "admin" } });
+    expect(await aksi(k, ADMIN, CV, "bayar_supplier", { ...by, kredit: [{ dari: { pembelian_id: p2 }, ke: { pembelian_id: p }, jumlah: 1 }],
+      persetujuan_id: sl }, o1)).toMatchObject({ kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "kredit", peran: "admin" } });
+    expect(await jejak(k)).toEqual(a);
+    const id = await setuju(k, ADMIN, CV, "bayar_supplier", rincianDari(by));
+    expect(await aksi(k, ADMIN, CV, "bayar_supplier", { ...by, jumlah: 999, alokasi: [{ pembelian_id: p, jumlah: 999 }], persetujuan_id: id }, o1))
+      .toMatchObject({ kode: "PERSETUJUAN_TIDAK_COCOK" });
+    const j = await aksi(k, ADMIN, CV, "bayar_supplier", { ...by, persetujuan_id: id }, o1);
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    expect(j.data.tagihan).toEqual([{ id: p, sisa_sesudah: 34_819_000 }]);
+  });
+
+  it("catat_faktur_masukan saves without an approval", async () => {
+    const p = await beliPemilik();
+    const j = await aksi(k, ADMIN, CV, "catat_faktur_masukan", { versi: 1, pembelian_id: p, jenis: "diterima", nomor_faktur: "010.000-27.00000902",
+      tanggal_faktur: "2027-01-04", dpp: 28_755_255, ppn: 3_450_631 }, o1);
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    expect(j.data.faktur_masukan).toMatchObject({ jenis: "diterima", dapat_dikreditkan: true });
+  });
+
+  it("minta_persetujuan: only the purchase-path kinds; an admin decides no approval", async () => {
+    for (const [jenis, lain] of [["kas_keluar", {}], ["diskon", {}], ["penyesuaian_stok", {}], ["koreksi_pembelian", { rujukan_id: CV }],
+      ["batalkan_pembelian", { rujukan_id: CV }], ["batalkan_pembayaran_supplier", { rujukan_id: CV }]] as const) {
+      expect([jenis, await minta(ADMIN, CV, jenis, { jumlah: 1000 }, lain)]).toMatchObject([jenis,
+        { ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { jenis_aksi: jenis, peran: "admin" } }]);
+    }
+    const m = muatanFikstur4();
+    const r = await minta(ADMIN, CV, "pembelian", rincianDari(m));
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    const id = r.data.permintaan_persetujuan.id;
+    expect(await aksi(k, ADMIN, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: id, keputusan: "disetujui", cara: "ponsel" }, { ...o1, jalur: "S" }))
+      .toMatchObject({ kode: "PERAN_TIDAK_BOLEH" });
+    expect((await k.query("SELECT keputusan, diputuskan_oleh FROM permintaan_persetujuan WHERE id = $1", [id])).rows[0])
+      .toEqual({ keputusan: null, diputuskan_oleh: null });
+  });
+});
+
+describe("two stores never mix: the CV's admin with admin_penuh on", () => {
+  it("on TOKO2 where it is no member: BUKAN_ANGGOTA", async () => {
+    expect(await adminPenuh(CV)).toBe(true);
+    const m = muatanBeli(SUP.non, BRG.cat, SJ.cat_kaleng, "1", 1000, { total_tampil: 1000, tanggal_nota: "2027-02-03", tanggal_terima: "2027-02-03" });
+    for (const [nama, muatan] of [["simpan_pembelian", m], ["simpan_supplier", { versi: 1, supplier: { id: null, nama: "Supplier T2 Admin" } }],
+      ["minta_persetujuan", { versi: 1, jenis_aksi: "pembelian", alasan: "x", rincian: rincianDari(m) }]] as const) {
+      expect([nama, (await aksi(k, ADMIN, TOKO2, nama, muatan, o2)).kode]).toEqual([nama, "BUKAN_ANGGOTA"]);
+    }
+  });
+
+  it("on TOKO2 as an admin member while TOKO2's admin_penuh is off: {kolom: 'admin_penuh'}; a CV approval is not TOKO2's", async () => {
+    await aksiOk(k, PEMILIK, TOKO2, "ubah_keanggotaan", { versi: 1, pengguna_uid: ADMIN, peran: "admin" }, o2);
+    expect(await adminPenuh(TOKO2)).toBe(false);
+    const m = muatanBeli(SUP.non, BRG.cat, SJ.cat_kaleng, "1", 1000, { total_tampil: 1000, tanggal_nota: "2027-02-03", tanggal_terima: "2027-02-03" });
+    const a = await jejak(k);
+    for (const [nama, muatan] of [["simpan_pembelian", m], ["simpan_supplier", { versi: 1, supplier: { id: null, nama: "Supplier T2 Admin" } }],
+      ["simpan_syarat_supplier", { versi: 1, supplier_id: SUP.non, tempo_hari: 9 }],
+      ["minta_persetujuan", { versi: 1, jenis_aksi: "pembelian", alasan: "x", rincian: rincianDari(m) }]] as const) {
+      expect([nama, await aksi(k, ADMIN, TOKO2, nama, muatan, o2)]).toMatchObject([nama,
+        { ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "admin_penuh", toko_id: TOKO2 } }]);
+    }
+    expect(await jejak(k)).toEqual(a);
+    // TOKO2 on: an approval the owner gave on the CV does not cover a TOKO2 purchase of the same payload
+    await isiStok(k, TOKO2, BRG.cat, "10", 200000);
+    await aturAdminPenuh(k, TOKO2, true, o2);
+    try {
+      const cv = await setuju(k, ADMIN, CV, "pembelian", rincianDari(m));
+      const b = await jejak(k);
+      const j = await aksi(k, ADMIN, TOKO2, "simpan_pembelian", { ...m, persetujuan_id: cv }, o2);
+      expect(j).toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_DITEMUKAN" });
+      expect(await jejak(k)).toMatchObject({ pembelian: b.pembelian, lapisan_stok: b.lapisan_stok });
+    } finally {
+      await aturAdminPenuh(k, TOKO2, false, o2);
+    }
+  });
+});
+
+describe("packages/kontrak carries the role and the setting the routines accept", () => {
+  it("every ok request of this file parses with its zod schema, and simpan_toko keeps admin_penuh", async () => {
+    const r = await k.query("SELECT aksi, muatan FROM permintaan_aksi WHERE hasil = 'ok' AND aksi <> 'simpan_pin' ORDER BY dibuat_pada");
+    const ditolak: string[] = [];
+    for (const x of r.rows) {
+      const h = MUATAN[x.aksi as keyof typeof MUATAN]?.safeParse(x.muatan);
+      if (!h?.success) ditolak.push(`${x.aksi}: ${JSON.stringify(x.muatan)}`);
+    }
+    expect(ditolak).toEqual([]);
+    // a z.object drops a key it does not know: the screen would send simpan_toko without the switch
+    expect(MUATAN.simpan_toko!.safeParse({ versi: 1, admin_penuh: true }).data).toEqual({ versi: 1, admin_penuh: true });
+  });
+});

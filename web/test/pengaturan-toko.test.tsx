@@ -240,7 +240,7 @@ describe("the fake's simpan_toko", () => {
       { rekening_bank: "x".repeat(201) }, { modal_awal_default: 100_000_001 }, { modal_awal_default: -1 }, { modal_awal_default: 1.5 }, { modal_awal_default: "100" }, { modal_awal_default: null },
       { batas_persetujuan_senior: 9_000_000_000_001 }, { batas_kas_keluar_bebas: -1 }, { batas_diskon_bebas: 1.5 }, { batas_diskon_bebas_persen: 101 }, { batas_ongkir_bebas: 100_000_001 },
       { ongkir_cepat: 100_000_001 }, { stok_minus: "lain" }, { stok_minus: null }, { kunci_layar_menit: 0 }, { kunci_layar_menit: 61 }, { transfer_aktif: "ya" }, { tempo_aktif: 1 },
-      { laporan_pemilik_saja: "true" }, { pembelian_oleh_senior: 0 }, { bayar_campur_boleh: "x" },
+      { laporan_pemilik_saja: "true" }, { pembelian_oleh_senior: 0 }, { bayar_campur_boleh: "x" }, { admin_penuh: "ya" },
     ];
     for (const m of salah) {
       const j = await a.aksiSekali("simpan_toko", CV, kunciBaru(), { versi: 1, ...m });
@@ -258,14 +258,14 @@ describe("the fake's simpan_toko", () => {
     const ok = await a.aksiSekali("simpan_toko", CV, kunciBaru(), {
       versi: 1, nama: " CV Baru ", nama_nota: "CV BARU", npwp: "1234567890123456", alamat: "  ", telepon: "0800", rekening_bank: "Bank Contoh 000", modal_awal_default: 1,
       batas_persetujuan_senior: 2, batas_kas_keluar_bebas: 3, batas_diskon_bebas: 4, batas_diskon_bebas_persen: 5, batas_ongkir_bebas: 6, ongkir_cepat: 0, stok_minus: "blokir",
-      kunci_layar_menit: 7, bayar_campur_boleh: true, transfer_aktif: false, tempo_aktif: false, laporan_pemilik_saja: true, pembelian_oleh_senior: true,
+      kunci_layar_menit: 7, bayar_campur_boleh: true, transfer_aktif: false, tempo_aktif: false, laporan_pemilik_saja: true, pembelian_oleh_senior: true, admin_penuh: true,
     });
     expect(ok.ok, JSON.stringify(ok)).toBe(true);
     const t = (await a.pengaturanToko(CV))!;
     expect(t).toMatchObject({
       nama: "CV Baru", namaNota: "CV BARU", npwp: "1234567890123456", alamat: null, telepon: "0800", rekeningBank: "Bank Contoh 000", modalAwalDefault: 1, batasPersetujuanSenior: 2,
       batasKasKeluarBebas: 3, batasDiskonBebas: 4, batasDiskonBebasPersen: 5, batasOngkirBebas: 6, ongkirCepat: 0, stokMinus: "blokir", kunciLayarMenit: 7, bayarCampurBoleh: true,
-      transferAktif: false, tempoAktif: false, laporanPemilikSaja: true, pembelianOlehSenior: true, kode: "CV", awalanNota: "INV",
+      transferAktif: false, tempoAktif: false, laporanPemilikSaja: true, pembelianOlehSenior: true, adminPenuh: true, kode: "CV", awalanNota: "INV",
     });
     const j = await a.aksiSekali("simpan_toko", CV, kunciBaru(), { versi: 1, telepon: null });
     expect(j.ok).toBe(true);

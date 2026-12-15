@@ -57,6 +57,8 @@ function IsiSupplier() {
   const toko = tokoAktif!.toko.id;
   const niat = useNiat(toko, { simpan: "supplier" });
   const pemilik = tokoAktif!.peran === "pemilik";
+  // [rev 3.47] (decision 329) an admin adds and edits suppliers too (GerbangPembelian lets it in only where admin_penuh); the import stays the owner's
+  const ubahBoleh = pemilik || tokoAktif!.peran === "admin";
   const [cari, setCari] = useState("");
   const [daftar, setDaftar] = useState<Supplier[] | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
@@ -169,7 +171,7 @@ function IsiSupplier() {
 
   return (
     <div className="max-w-5xl">
-      <Judul kanan={pemilik ? <Tombol disabled={kunciForm} onClick={() => { setForm({ ...kosong }); setHasil(null); setTolak(null); niat.selesai("simpan"); }}>Supplier baru</Tombol> : undefined}>Supplier</Judul>
+      <Judul kanan={ubahBoleh ? <Tombol disabled={kunciForm} onClick={() => { setForm({ ...kosong }); setHasil(null); setTolak(null); niat.selesai("simpan"); }}>Supplier baru</Tombol> : undefined}>Supplier</Judul>
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {hasil ? <div className="mb-2 flex flex-col gap-1"><PesanInfo warna="hijau">{hasil.teks}</PesanInfo><DaftarPeringatan peringatan={hasil.peringatan} /></div> : null}
       {beku ? (
@@ -232,7 +234,7 @@ function IsiSupplier() {
               <td>{s.ekspedisi ? "Ya" : ""}</td>
               <td>{s.aktif ? "Aktif" : "Nonaktif"}</td>
               <td className="whitespace-nowrap">
-                {pemilik ? <>
+                {ubahBoleh ? <>
                   <Tombol varian="kedua" disabled={kunciForm} onClick={() => ubah(s)}>Ubah</Tombol>{" "}
                   <Tombol varian="kedua" disabled={kunciForm} onClick={() => { niat.selesai("syarat"); setSyarat({ supplier: s, hari: String(s.syaratToko?.tempoHari ?? s.tempoHari), catatan: s.syaratToko?.catatan ?? "" }); }}>Tempo toko</Tombol>
                 </> : null}

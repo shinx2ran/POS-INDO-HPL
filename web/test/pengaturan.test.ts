@@ -13,7 +13,7 @@ const toko = (lain: Partial<PengaturanTokoBaris> = {}): PengaturanTokoBaris => (
   id: "t1", kode: "CV", nama: "CV Contoh Jaya", namaNota: "CV CONTOH JAYA", npwp: null, alamat: "Jl. Contoh No. 10", telepon: null, rekeningBank: null, awalanNota: "INV",
   mulaiJual: "2026-12-01", modalAwalDefault: 300_000, batasPersetujuanSenior: 3_000_000, batasKasKeluarBebas: 500_000, batasDiskonBebas: 0, batasDiskonBebasPersen: 10,
   batasOngkirBebas: 500_000, ongkirCepat: 30_000, stokMinus: "peringatan", kunciLayarMenit: 5, bayarCampurBoleh: false, transferAktif: true, tempoAktif: true,
-  laporanPemilikSaja: false, pembelianOlehSenior: false, diubahPada: "2026-12-01T00:00:00.000Z", ...lain,
+  laporanPemilikSaja: false, pembelianOlehSenior: false, adminPenuh: false, diubahPada: "2026-12-01T00:00:00.000Z", ...lain,
 });
 const ubahForm = (t: PengaturanTokoBaris, p: Partial<FormToko>): FormToko => ({ ...formToko(t), ...p });
 
@@ -77,7 +77,7 @@ describe("the store form", () => {
   });
 
   it("covers every field of the brief once, and the changes can be applied to the stored row", () => {
-    expect(BIDANG_TOKO.map((b) => b.kunci).sort()).toEqual(["alamat", "batas_diskon_bebas", "batas_diskon_bebas_persen", "batas_kas_keluar_bebas", "batas_ongkir_bebas", "batas_persetujuan_senior",
+    expect(BIDANG_TOKO.map((b) => b.kunci).sort()).toEqual(["admin_penuh", "alamat", "batas_diskon_bebas", "batas_diskon_bebas_persen", "batas_kas_keluar_bebas", "batas_ongkir_bebas", "batas_persetujuan_senior",
       "bayar_campur_boleh", "kunci_layar_menit", "laporan_pemilik_saja", "modal_awal_default", "nama", "nama_nota", "npwp", "ongkir_cepat", "pembelian_oleh_senior", "rekening_bank",
       "stok_minus", "telepon", "tempo_aktif", "transfer_aktif"]);
     const t = toko();

@@ -79,6 +79,7 @@ export const MuatanSimpanToko = z.object({
   kunci_layar_menit: z.number().int().min(1).max(60), bayar_campur_boleh: z.boolean(),
   transfer_aktif: z.boolean(), tempo_aktif: z.boolean(), laporan_pemilik_saja: z.boolean(),
   pembelian_oleh_senior: z.boolean(),
+  admin_penuh: z.boolean(), // [rev 3.47] (decision 329)
 }).partial().required({ versi: true });
 
 export const MuatanTambahPengaturanPajak = z.object({
@@ -169,7 +170,7 @@ export const MuatanImporPelanggan = z.object({
 
 export const MuatanUbahKeanggotaan = z.object({
   versi: Versi, pengguna_uid: Teks(128).min(1),
-  peran: z.enum(["pemilik", "kasir_senior", "kasir", "konsultan"]).optional(), aktif: z.boolean().optional(),
+  peran: z.enum(["pemilik", "kasir_senior", "kasir", "konsultan", "admin"]).optional(), aktif: z.boolean().optional(),
 });
 
 export const MuatanSimpanPengguna = z.object({

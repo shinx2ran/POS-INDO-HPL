@@ -19,7 +19,7 @@ export type FieldToko =
   | "nama" | "namaNota" | "npwp" | "alamat" | "telepon" | "rekeningBank"
   | "modalAwalDefault" | "kunciLayarMenit" | "stokMinus" | "ongkirCepat" | "transferAktif" | "tempoAktif" | "bayarCampurBoleh"
   | "batasDiskonBebas" | "batasDiskonBebasPersen" | "batasOngkirBebas" | "batasKasKeluarBebas" | "batasPersetujuanSenior"
-  | "laporanPemilikSaja" | "pembelianOlehSenior";
+  | "laporanPemilikSaja" | "pembelianOlehSenior" | "adminPenuh";
 
 export interface BidangToko {
   /** the key of PengaturanTokoBaris and of the form */
@@ -75,6 +75,9 @@ export const BIDANG_TOKO: readonly BidangToko[] = [
     bantu: "Hidup: hanya pemilik yang membuka laporan dan nilai stok toko ini. Mati: semua anggota toko ini juga bisa membuka laporan; konsultan bisa membuka daftar PPN masukan." },
   { field: "pembelianOlehSenior", kunci: "pembelian_oleh_senior", label: "Pembelian oleh kasir senior", bagian: "wewenang", jenis: "saklar",
     bantu: "Hidup: kasir senior boleh memasukkan pembelian, tagihan ongkir dan pembayaran supplier, tetapi setiap pembelian perlu persetujuan pemilik." },
+  // [rev 3.47] (decision 329)
+  { field: "adminPenuh", kunci: "admin_penuh", label: "Admin boleh mengurus pembelian, faktur pajak dan biaya toko ini", bagian: "wewenang", jenis: "saklar",
+    bantu: "Hidup: admin toko ini boleh mencatat supplier, pembelian, tagihan ongkir, faktur pajak masukan dan pembayaran supplier dari rekening; setiap pembelian dan pembayaran perlu persetujuan pemilik. Mati: admin di toko ini hanya mengurus gaji." },
 ];
 
 export const BAGIAN_TOKO: readonly { kunci: BagianToko; judul: string }[] = [

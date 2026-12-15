@@ -41,14 +41,25 @@ function LencanaUmur() {
   return <div className="jangan-cetak px-3 pt-2"><span data-testid="umur-data" className={`rounded px-2 py-0.5 text-xs ${u.lama ? "bg-red-600 text-white" : "bg-amber-200"}`}>{u.teks}</span></div>;
 }
 
-/** [rev 3.8] 4.6 Roles: the purchase screens are the owner's, and a senior's while the store's pembelian_oleh_senior is on. */
-export function bolehPembelian(k: { peran: string; toko: { pembelianOlehSenior: boolean } } | null | undefined): boolean {
-  return !!k && (k.peran === "pemilik" || (k.peran === "kasir_senior" && k.toko.pembelianOlehSenior));
+/**
+ * [rev 3.8] 4.6 Roles: the purchase screens are the owner's, and a senior's while the store's pembelian_oleh_senior is on.
+ * [rev 3.47] (decision 329) And an admin's while the store's admin_penuh is on.
+ */
+export function bolehPembelian(k: { peran: string; toko: { pembelianOlehSenior: boolean; adminPenuh?: boolean } } | null | undefined): boolean {
+  return !!k && (k.peran === "pemilik" || (k.peran === "kasir_senior" && k.toko.pembelianOlehSenior) || (k.peran === "admin" && k.toko.adminPenuh === true));
 }
 
-/** 8.1 class laporan: the owner, and every member of a store whose laporanPemilikSaja is false (the server refuses anyone else). */
+/** [rev 3.47] (decision 328) The back-office role: never at the till (no Kasir, no quick Kasir, none of the till's reads). */
+export function adalahAdmin(k: { peran: string } | null | undefined): boolean {
+  return k?.peran === "admin";
+}
+
+/**
+ * 8.1 class laporan: the owner, and every member of a store whose laporanPemilikSaja is false (the server refuses anyone else).
+ * [rev 3.47] (decision 331) Never an admin.
+ */
 export function bolehLaporan(k: { peran: string; toko: { laporanPemilikSaja: boolean } } | null | undefined): boolean {
-  return !!k && (k.peran === "pemilik" || !k.toko.laporanPemilikSaja);
+  return !!k && k.peran !== "admin" && (k.peran === "pemilik" || !k.toko.laporanPemilikSaja);
 }
 
 /**
@@ -57,12 +68,15 @@ export function bolehLaporan(k: { peran: string; toko: { laporanPemilikSaja: boo
  * offering a link that would answer "Nota tidak ditemukan".)
  */
 export function bolehSemuaNota(k: { peran: string; toko: { laporanPemilikSaja: boolean } } | null | undefined): boolean {
-  return !!k && (k.peran === "pemilik" || k.peran === "kasir_senior" || !k.toko.laporanPemilikSaja);
+  return !!k && k.peran !== "admin" && (k.peran === "pemilik" || k.peran === "kasir_senior" || !k.toko.laporanPemilikSaja);
 }
 
-/** 8.1 class pajak (PpnMasukan): the owner, and the konsultan of a store that is not laporanPemilikSaja. */
-export function bolehPajak(k: { peran: string; toko: { laporanPemilikSaja: boolean } } | null | undefined): boolean {
-  return !!k && (k.peran === "pemilik" || (k.peran === "konsultan" && !k.toko.laporanPemilikSaja));
+/**
+ * 8.1 class pajak (PpnMasukan): the owner, and the konsultan of a store that is not laporanPemilikSaja.
+ * [rev 3.47] (decision 331) And the admin of a store whose admin_penuh is on.
+ */
+export function bolehPajak(k: { peran: string; toko: { laporanPemilikSaja: boolean; adminPenuh?: boolean } } | null | undefined): boolean {
+  return !!k && (k.peran === "pemilik" || (k.peran === "konsultan" && !k.toko.laporanPemilikSaja) || (k.peran === "admin" && k.toko.adminPenuh === true));
 }
 
 /** The Laporan entry shows when any of its reports may be read by the role (laporan, pembelian or pajak class). */
@@ -70,11 +84,13 @@ export function bolehAdaLaporan(k: { peran: string; toko: { laporanPemilikSaja: 
   return bolehLaporan(k) || bolehPembelian(k) || bolehPajak(k);
 }
 
-type Butir = { ke: string; teks: string; Ikon: Ikon; peran?: string[]; pembelian?: boolean; laporan?: boolean };
+/** `admin`: [rev 3.47] the item is in an admin's menu (an admin sees only these, and each one's other rules still apply); `pajak`: class pajak. */
+type Butir = { ke: string; teks: string; Ikon: Ikon; peran?: string[]; pembelian?: boolean; laporan?: boolean; pajak?: boolean; admin?: boolean };
 type Entri = ({ id?: undefined } & Butir) | { id: string; teks: string; Ikon: Ikon; butir: Butir[] };
 
 /** The menu: top-level links and collapsible groups (the ids are kept in localStorage "pos:menu:grup"). Role rules are per item. */
 const MENU: Entri[] = [
+  { ke: "/admin", teks: "Beranda admin", Ikon: IkonGedung, peran: ["admin"], admin: true },
   { ke: "/kasir", teks: "Kasir", Ikon: IkonKasir },
   { ke: "/persetujuan", teks: "Persetujuan", Ikon: IkonPersetujuan },
   { id: "penjualan", teks: "PENJUALAN", Ikon: IkonPenjualan, butir: [
@@ -88,15 +104,18 @@ const MENU: Entri[] = [
   { id: "keuangan", teks: "KEUANGAN", Ikon: IkonKeuangan, butir: [
     { ke: "/kas", teks: "Kas harian", Ikon: IkonKas },
     { ke: "/tempo", teks: "Bayar tempo", Ikon: IkonTempo },
-    { ke: "/utang", teks: "Utang supplier", Ikon: IkonUtang, pembelian: true },
+    { ke: "/utang", teks: "Utang supplier", Ikon: IkonUtang, pembelian: true, admin: true },
     { ke: "/sesi-kas", teks: "Sesi kas", Ikon: IkonDaftarWaktu, peran: ["pemilik"] },
     { ke: "/tugas-coretax", teks: "Tugas Coretax", Ikon: IkonNota, peran: ["pemilik"] },
     { ke: "/keputusan-ppn", teks: "Keputusan PPN masukan", Ikon: IkonNota, peran: ["pemilik"] },
     { ke: "/keuangan", teks: "Keuangan", Ikon: IkonKeuangan, peran: ["pemilik"] },
   ] },
   { id: "pembelian", teks: "PEMBELIAN", Ikon: IkonTruk, butir: [
-    { ke: "/pembelian", teks: "Pembelian", Ikon: IkonKeranjang, pembelian: true },
-    { ke: "/supplier", teks: "Supplier", Ikon: IkonGedung, pembelian: true },
+    { ke: "/pembelian", teks: "Pembelian", Ikon: IkonKeranjang, pembelian: true, admin: true },
+    // [rev 3.47] the admin has no Laporan: its freight bills and the input tax list are linked here
+    { ke: "/pembelian/ongkir", teks: "Tagihan ongkir", Ikon: IkonTruk, peran: ["admin"], pembelian: true, admin: true },
+    { ke: "/supplier", teks: "Supplier", Ikon: IkonGedung, pembelian: true, admin: true },
+    { ke: "/laporan/ppn", teks: "PPN masukan", Ikon: IkonNota, peran: ["admin"], pajak: true, admin: true },
   ] },
   { id: "barang", teks: "BARANG & STOK", Ikon: IkonKotak, butir: [
     { ke: "/barang", teks: "Barang", Ikon: IkonLabel, peran: ["pemilik"] },
@@ -119,7 +138,8 @@ const MENU: Entri[] = [
 
 type Keanggotaan = Parameters<typeof bolehPembelian>[0] & Parameters<typeof bolehAdaLaporan>[0];
 const terlihat = (m: Butir, k: Keanggotaan) =>
-  (!m.peran || m.peran.includes(k?.peran ?? "")) && (!m.pembelian || bolehPembelian(k)) && (!m.laporan || bolehAdaLaporan(k));
+  (!adalahAdmin(k) || m.admin === true)
+  && (!m.peran || m.peran.includes(k?.peran ?? "")) && (!m.pembelian || bolehPembelian(k)) && (!m.laporan || bolehAdaLaporan(k)) && (!m.pajak || bolehPajak(k));
 
 /** What the role sees: a group without a visible item is dropped, a group with exactly one shows as that item. */
 function menuUntuk(k: Keanggotaan): ({ tipe: "tautan"; b: Butir } | { tipe: "grup"; id: string; teks: string; Ikon: Ikon; butir: Butir[] })[] {
@@ -221,8 +241,10 @@ export function Kerangka() {
   const [bukaHp, setBukaHp] = useState(false); // phone: the drawer is open
   const lokasi = useLocation();
   const jalur = lokasi.pathname;
-  const halKasir = dihalaman(jalur, "/kasir");
-  const bolehCepat = !halKasir && !dihalaman(jalur, "/cetak");   // the quick Kasir is offered on every other page
+  // [rev 3.47] (decision 328) an admin is never at the till: no Kasir page, no quick Kasir, and Kasir is never mounted (none of its reads)
+  const admin = adalahAdmin(tokoAktif);
+  const halKasir = !admin && dihalaman(jalur, "/kasir");
+  const bolehCepat = !admin && !halKasir && !dihalaman(jalur, "/cetak");   // the quick Kasir is offered on every other page
   const [cepatBuka, setCepatBuka] = useState(false);
   const cepat = cepatBuka && bolehCepat;   // another page (a saved sale goes to the print view) closes it at once
   const [jumlahBaris, setJumlahBaris] = useState(0);
@@ -417,7 +439,7 @@ export function Kerangka() {
         <LencanaUmur />
         {/* on /kasir the page is Kasir's place below; a page of its own has room under it for the quick-Kasir button */}
         <main ref={isi} hidden={halKasir} inert={cepat} className={`flex-1 p-3${bolehCepat ? " pb-20" : ""}`}><Outlet context={untukHalaman} /></main>
-        {kasirPernah.current ? (
+        {kasirPernah.current && !admin ? (
           <div ref={tempatKasir} data-mode={halKasir ? "halaman" : cepat ? "panel" : "tutup"} hidden={!halKasir && !cepat} inert={serah}
             className={halKasir ? "kasir-tempat flex-1 p-3" : "kasir-tempat jangan-cetak"} onKeyDownCapture={tekanCepat}
             {...(cepat ? { role: "dialog", "aria-modal": true, "aria-label": "Kasir cepat", "data-kasir-cepat": "" } : {})}>

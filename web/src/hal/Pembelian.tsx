@@ -474,7 +474,9 @@ function FormOngkir() {
   const baca = useBaca();
   const toko = tokoAktif!.toko.id;
   const niat = useNiat(toko, { simpan: "ongkir" });
-  const senior = tokoAktif!.peran === "kasir_senior";
+  // [rev 3.47] (decision 330) the admin is the non-owner path too (the owner's approval first), and never pays from the drawer
+  const admin = tokoAktif!.peran === "admin";
+  const senior = tokoAktif!.peran === "kasir_senior" || admin;
   const hari = tanggalWib(new Date());
   // a bill restored frozen (this screen was left and opened again) shows its form, locked, as it was sent
   const [pulih] = useState<TampilFormOngkir | null>(() => (niat.tidakPasti(NAMA_FORM_ONGKIR) ? ((niat.tampilnya(NAMA_FORM_ONGKIR) as TampilFormOngkir | undefined) ?? null) : null));
@@ -603,7 +605,7 @@ function FormOngkir() {
           {f.caraBayar === "tempo" ? <label className="flex flex-col text-sm">Jatuh tempo (kosong = tempo ekspedisi)<input aria-label="Jatuh tempo ongkir" type="date" className="rounded border px-2 py-1" value={f.jatuhTempo} onChange={(e) => setF({ ...f, jatuhTempo: e.target.value })} /></label> : null}
           <label className="flex flex-col text-sm">Bayar sekarang
             <select aria-label="Bayar ongkir sekarang" className="rounded border px-2 py-1" value={f.bayar} onChange={(e) => setF({ ...f, bayar: e.target.value as typeof f.bayar })}>
-              <option value="">Tidak</option><option value="laci">Dari laci</option><option value="rekening">Dari rekening</option>
+              <option value="">Tidak</option>{admin ? null : <option value="laci">Dari laci</option>}<option value="rekening">Dari rekening</option>
             </select>
           </label>
           <label className="flex flex-col text-sm">Catatan<input aria-label="Catatan ongkir" maxLength={200} className="rounded border px-2 py-1" value={f.catatan} onChange={(e) => setF({ ...f, catatan: e.target.value })} /></label>
@@ -629,7 +631,7 @@ function FormOngkir() {
         <div><Tombol onClick={simpan}>{senior ? "Minta persetujuan & simpan" : "Simpan tagihan ongkir"}</Tombol></div>
       </fieldset>
       {minta ? (
-        <DialogPersetujuan toko={toko} jenisAksi="pembagian_ongkir" rincian={minta} alasanAwal="Tagihan ongkir oleh kasir senior" keterangan={`${sup?.nama ?? ""} · ${f.nomor} · ${rupiah(f.jumlah)}`}
+        <DialogPersetujuan toko={toko} jenisAksi="pembagian_ongkir" rincian={minta} alasanAwal={admin ? "Tagihan ongkir oleh admin" : "Tagihan ongkir oleh kasir senior"} keterangan={`${sup?.nama ?? ""} · ${f.nomor} · ${rupiah(f.jumlah)}`}
           onTutup={() => setMinta(null)} onDisetujui={(pid) => { const r = minta; setMinta(null); void kirimOngkir({ versi: 1, ...r, persetujuan_id: pid }); }} />
       ) : null}
     </div>

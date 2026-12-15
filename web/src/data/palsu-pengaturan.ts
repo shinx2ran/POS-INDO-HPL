@@ -102,6 +102,8 @@ export interface BagianToko {
   tempoAktif: boolean;
   laporanPemilikSaja: boolean;
   pembelianOlehSenior: boolean;
+  /** [rev 3.47] (decision 329) */
+  adminPenuh: boolean;
 }
 
 export function bacaBagianToko(m: M, lama: BagianToko): BagianToko {
@@ -119,6 +121,7 @@ export function bacaBagianToko(m: M, lama: BagianToko): BagianToko {
   b.tempoAktif = bacaBool(m, "tempo_aktif", lama.tempoAktif);
   b.laporanPemilikSaja = bacaBool(m, "laporan_pemilik_saja", lama.laporanPemilikSaja);
   b.pembelianOlehSenior = bacaBool(m, "pembelian_oleh_senior", lama.pembelianOlehSenior);
+  b.adminPenuh = bacaBool(m, "admin_penuh", lama.adminPenuh);   // [rev 3.47] decision 329
   return b;
 }
 

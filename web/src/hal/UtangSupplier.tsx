@@ -71,7 +71,9 @@ function IsiUtang() {
   const toko = tokoAktif!.toko.id;
   const niat = useNiat(toko, { simpan: "utang" });
   const pemilik = tokoAktif!.peran === "pemilik";
-  const senior = tokoAktif!.peran === "kasir_senior";
+  // [rev 3.47] (decision 330) the admin is the non-owner path too (the owner's approval first), and never pays from the drawer
+  const admin = tokoAktif!.peran === "admin";
+  const senior = tokoAktif!.peran === "kasir_senior" || admin;
   const hari = tanggalWib(new Date());
   // a request restored frozen (this screen was left and opened again) shows its supplier and form, locked, as it was sent
   const [pulih] = useState<Tampil | null>(() => {
@@ -83,7 +85,7 @@ function IsiUtang() {
   const [tagihan, setTagihan] = useState<TagihanSupplier[]>([]);
   const [bayarList, setBayarList] = useState<PembayaranSupplierBaris[]>([]);
   const [isi, setIsi] = useState<Record<string, number>>(pulih?.isi ?? {});
-  const [tempat, setTempat] = useState<"laci" | "rekening">(pulih?.tempat ?? "rekening");
+  const [tempat, setTempat] = useState<"laci" | "rekening">(admin ? "rekening" : (pulih?.tempat ?? "rekening"));
   const [referensi, setReferensi] = useState(pulih?.referensi ?? "");
   const [catatan, setCatatan] = useState(pulih?.catatan ?? "");
   const [kredit, setKredit] = useState<Kredit>(pulih?.kredit ?? KREDIT_KOSONG);
@@ -298,7 +300,7 @@ function IsiUtang() {
                 <Tombol varian="kedua" onClick={() => setIsi(Object.fromEntries(owed.map((t) => [t.tagihanId, t.sisa])))}>Isi semua sisa</Tombol>
                 <label className="flex flex-col">Dari
                   <select aria-label="Bayar dari" className="rounded border px-2 py-1" value={tempat} onChange={(e) => setTempat(e.target.value as "laci" | "rekening")}>
-                    <option value="rekening">Rekening bank</option><option value="laci">Laci kasir (sesi hari ini)</option>
+                    <option value="rekening">Rekening bank</option>{admin ? null : <option value="laci">Laci kasir (sesi hari ini)</option>}
                   </select>
                 </label>
                 <label className="flex flex-col">Referensi<input aria-label="Referensi pembayaran" maxLength={100} className="rounded border px-2 py-1" value={referensi} onChange={(e) => setReferensi(e.target.value)} /></label>
@@ -388,7 +390,7 @@ function IsiUtang() {
         </section>
       ) : null}
       {minta ? (
-        <DialogPersetujuan toko={toko} jenisAksi="bayar_supplier" rincian={minta} alasanAwal="Bayar supplier oleh kasir senior" keterangan={`${sup?.supplierNama ?? ""} · ${rupiah(jumlah)}`}
+        <DialogPersetujuan toko={toko} jenisAksi="bayar_supplier" rincian={minta} alasanAwal={admin ? "Bayar supplier oleh admin" : "Bayar supplier oleh kasir senior"} keterangan={`${sup?.supplierNama ?? ""} · ${rupiah(jumlah)}`}
           onTutup={() => setMinta(null)} onDisetujui={(pid) => { const r = minta; setMinta(null); void kirimBayar("bayar", { versi: 1, ...r, persetujuan_id: pid }, salinan(`Pembayaran ${rupiah(jumlah)}`, { senior: true })); }} />
       ) : null}
     </div>

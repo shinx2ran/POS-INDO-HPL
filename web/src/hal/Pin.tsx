@@ -18,7 +18,7 @@ import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
 const PERAN_PIN = ["kasir", "kasir_senior", "pemilik"];
-const NAMA_PERAN: Record<string, string> = { pemilik: "Pemilik", kasir_senior: "Kasir senior", kasir: "Kasir", konsultan: "Konsultan" };
+const NAMA_PERAN: Record<string, string> = { pemilik: "Pemilik", kasir_senior: "Kasir senior", kasir: "Kasir", konsultan: "Konsultan", admin: "Admin" };
 
 export function Pin() {
   const { adapter, saya, tokoAktif } = useApp();

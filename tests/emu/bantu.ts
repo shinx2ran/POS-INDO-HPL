@@ -19,7 +19,7 @@ import { type Functions, connectFunctionsEmulator, getFunctions } from "firebase
 import { getApps as getAdminApps, initializeApp as initAdmin } from "firebase-admin/app";
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
 import type pg from "pg";
-import { BRG, CV, KASIR, KONSULTAN, LUAR, PEMILIK, SENIOR, SJ, aturPlg1, isiDunia } from "../../db/tests/isi-uji.ts";
+import { ADMIN, BRG, CV, KASIR, KONSULTAN, LUAR, PEMILIK, SENIOR, SJ, aturPlg1, isiAdmin, isiDunia } from "../../db/tests/isi-uji.ts";
 import { bukaKlien } from "../../tools/lib/koneksi.mjs";
 
 export const PROYEK = process.env.GCLOUD_PROJECT ?? "demo-pos";
@@ -52,6 +52,8 @@ export async function pastikanDunia(k: pg.Client): Promise<void> {
   SJ.kabel_meter = s(BRG.kabel, "meter"); SJ.kabel_rol = s(BRG.kabel, "rol"); SJ.cat_kaleng = s(BRG.cat, "kaleng");
   const p = await k.query("SELECT id FROM pelanggan WHERE kode_kunci = 'plg-uji1'");
   aturPlg1(p.rows[0].id);
+  // [rev 3.47] a posdb seeded before the admin role came has no admin yet
+  if ((await k.query("SELECT 1 FROM keanggotaan_toko WHERE pengguna_uid = $1 AND toko_id = $2", [ADMIN, CV])).rowCount === 0) await isiAdmin(k);
 }
 
 /** The Admin SDK app (Auth emulator through FIREBASE_AUTH_EMULATOR_HOST). */
@@ -63,7 +65,7 @@ export function adminApp() {
  *  seeds itself (with the claim). */
 export async function pastikanAkun(lain: string[] = []): Promise<void> {
   const auth = getAdminAuth(adminApp());
-  for (const uid of [PEMILIK, SENIOR, KASIR, KONSULTAN, LUAR, TANPA_KLAIM, ...lain]) {
+  for (const uid of [PEMILIK, SENIOR, KASIR, KONSULTAN, LUAR, ADMIN, TANPA_KLAIM, ...lain]) {
     try {
       await auth.getUser(uid);
     } catch {

@@ -11,14 +11,16 @@ import { InputUang, PesanInfo, Tombol } from "./umum.tsx";
 
 /**
  * The purchase screens open for pemilik, and for kasir_senior while the store's pembelian_oleh_senior is on
- * (4.6 Roles); never for a kasir. The reads refuse anyone else as well (8.1 class pembelian). It also keys the page by the
+ * (4.6 Roles), and [rev 3.47] for an admin while the store's admin_penuh is on (decision 329); never for a kasir. The reads refuse anyone else as well (8.1 class pembelian). It also keys the page by the
  * store in the top bar, which remounts every purchase screen (Pembelian, Detail, Ongkir, Baru, Koreksi, Supplier, Utang) on a switch.
  */
 export function GerbangPembelian({ children }: { children: ReactNode }) {
   const { tokoAktif } = useApp();
   if (!tokoAktif) return null;
   if (!bolehPembelian(tokoAktif)) {
-    return <PesanInfo warna="kuning">Halaman pembelian hanya untuk pemilik{tokoAktif.peran === "kasir_senior" ? " (kasir senior bila pemilik mengizinkan di pengaturan toko)" : ""}.</PesanInfo>;
+    const lain = tokoAktif.peran === "kasir_senior" ? " (kasir senior bila pemilik mengizinkan di pengaturan toko)"
+      : tokoAktif.peran === "admin" ? " (admin bila pemilik mengizinkan di pengaturan toko)" : "";
+    return <PesanInfo warna="kuning">Halaman pembelian hanya untuk pemilik{lain}.</PesanInfo>;
   }
   // keyed by store (as the other money screens are): a switch reopens the screen empty, so no supplier, bill, amount, form,
   // request key or approval dialog of the other store stays on it

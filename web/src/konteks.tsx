@@ -57,7 +57,7 @@ interface NilaiApp {
   muatUlangSaya: () => Promise<void>;
   tokoAktif: Keanggotaan | null;
   pilihToko: (id: string) => void;
-  /** member stores whose selling has started (device date, display only): searched by Kasir (8.5.3) */
+  /** member stores whose selling has started (device date, display only), not as konsultan or admin: searched by Kasir (8.5.3) */
   tokoJual: Keanggotaan[];
   putus: boolean;
   tandaiKoneksi: (gagal: boolean) => void;
@@ -113,7 +113,8 @@ export function PenyediaApp({ adapter, penyimpan, children, projek = "pos" }: { 
   const hari = tanggalWib(new Date());
   const anggota = saya?.keanggotaan.filter((k) => k.toko.aktif) ?? [];
   const tokoAktif = anggota.find((k) => k.toko.id === tokoId) ?? anggota.find((k) => k.toko.mulaiJual <= hari) ?? anggota[0] ?? null;
-  const tokoJual = anggota.filter((k) => k.toko.mulaiJual <= hari && k.peran !== "konsultan");
+  // [rev 3.47] (decision 328) an admin is never at the till, as a konsultan
+  const tokoJual = anggota.filter((k) => k.toko.mulaiJual <= hari && k.peran !== "konsultan" && k.peran !== "admin");
   const pilihToko = useCallback((id: string) => {
     setTokoId(id);
     if (typeof localStorage !== "undefined") localStorage.setItem("pos:toko", id);

@@ -15,14 +15,16 @@ import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
 type Peran = AnggotaToko["peran"];
-export const NAMA_PERAN: Record<Peran, string> = { pemilik: "Pemilik", kasir_senior: "Kasir senior", kasir: "Kasir", konsultan: "Konsultan" };
-const URUT_PERAN: Peran[] = ["pemilik", "kasir_senior", "kasir", "konsultan"];
+export const NAMA_PERAN: Record<Peran, string> = { pemilik: "Pemilik", kasir_senior: "Kasir senior", kasir: "Kasir", konsultan: "Konsultan", admin: "Admin" };
+const URUT_PERAN: Peran[] = ["pemilik", "kasir_senior", "kasir", "admin", "konsultan"];
 /** What the role may do, said in the confirmation so a role is not given by guesswork. */
 export const ARTI_PERAN: Record<Peran, string> = {
   pemilik: "Pemilik boleh semuanya: melihat harga modal dan laporan, menyetujui, mengubah pengaturan, harga, dan anggota toko.",
   kasir_senior: "Kasir senior menjual seperti kasir, boleh menyetujui permintaan kasir dengan PIN sampai batas yang Anda atur, dan boleh menyesuaikan stok. Bila \"Pembelian oleh kasir senior\" menyala di Pengaturan toko, ia juga boleh mencatat pembelian dan membayar supplier.",
   kasir: "Kasir menjual, menerima pembayaran dan mengelola laci kas. Diskon besar, koreksi dan pembatalan perlu persetujuan.",
   konsultan: "Konsultan hanya melihat: data pajak, rincian nota dan laporan yang diizinkan. Tidak bisa menjual atau mengubah apa pun.",
+  // [rev 3.47] (decisions 328, 329)
+  admin: "Mengurus pembelian, faktur pajak, biaya dan gaji. Tidak bisa membuka kasir.",
 };
 
 type Ubah = { a: AnggotaToko; peran: Peran } | { a: AnggotaToko; aktif: boolean };

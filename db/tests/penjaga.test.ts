@@ -53,7 +53,7 @@ const MUTABLE: Record<string, string[]> = {
   toko: ["nama", "nama_nota", "npwp", "alamat", "telepon", "rekening_bank", "merek_cetak", "pesan_nota", "awalan_nota", "mulai_jual", "modal_awal_default",
     "batas_persetujuan_senior", "batas_kas_keluar_bebas", "batas_diskon_bebas", "batas_diskon_bebas_persen",
     "batas_ongkir_bebas", "ongkir_cepat", "stok_minus", "salinan_cetak", "kunci_layar_menit", "bayar_campur_boleh",
-    "transfer_aktif", "tempo_aktif", "laporan_pemilik_saja", "pembelian_oleh_senior", "aktif", "diubah_pada", "diubah_oleh"],
+    "transfer_aktif", "tempo_aktif", "laporan_pemilik_saja", "pembelian_oleh_senior", "admin_penuh", "aktif", "diubah_pada", "diubah_oleh"],
   pengguna: ["nama", "aktif", "diubah_pada"],
   keanggotaan_toko: ["peran", "aktif", "diubah_pada", "diubah_oleh"],
   rahasia_pengguna: ["pin_hash", "salah_berturut", "terkunci_sampai", "diubah_pada"],

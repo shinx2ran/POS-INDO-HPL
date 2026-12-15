@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 //   * two stores, CV (mulai_jual 2026-12-01, laporan_pemilik_saja false) and TOKO2 (2027-02-01, true);
 //   * tax settings as test data through tambah_pengaturan_pajak: CV pkp true from 2026-12-01, TOKO2 pkp false;
 //   * users pemilik, senior, kasir, konsultan (members of the CV; pemilik also owns TOKO2), and luar with no
-//     membership;
+//     membership; [rev 3.47] admin, an 'admin' member of the CV only, with the CV's admin_penuh off (aturAdminPenuh);
 //   * items with 2 units and three prices (a sheet item and a meter item on the CV, one item on TOKO2);
 //   * a customer with tempo terms on the CV; Umum (0900).
 // [Builder decision] The opening stock batch and the layers of 10.2 come with muat_saldo_awal and the
@@ -17,6 +17,8 @@ export const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(1
 export const UMUM = "00000000-0000-0000-0000-000000000001";
 export const CV = ID(1), TOKO2 = ID(2);
 export const PEMILIK = "uid-pemilik", SENIOR = "uid-senior", KASIR = "uid-kasir", KONSULTAN = "uid-konsultan", LUAR = "uid-luar";
+/** [rev 3.47] (decision 328) the back-office role: a member of the CV only. */
+export const ADMIN = "uid-admin";
 /** The seeding time: 2026-11-20 10:00 WIB, before both stores open. */
 export const W0 = "2026-11-20T03:00:00.000Z";
 /** A time in the CV's selling period: 2027-01-05 10:00 WIB. */
@@ -108,6 +110,7 @@ export async function isiDunia(k: pg.Client): Promise<void> {
   for (const [uid, peran] of [[SENIOR, "kasir_senior"], [KASIR, "kasir"], [KONSULTAN, "konsultan"]]) {
     await aksiOk(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: uid, peran }, o);
   }
+  await isiAdmin(k);
   await aksiOk(k, PEMILIK, CV, "tambah_pengaturan_pajak", { versi: 1, berlaku_mulai: "2026-12-01", pkp: true }, o);
   await aksiOk(k, PEMILIK, TOKO2, "tambah_pengaturan_pajak", { versi: 1, berlaku_mulai: "2027-02-01", pkp: false }, o);
 
@@ -137,6 +140,18 @@ export async function isiDunia(k: pg.Client): Promise<void> {
   PLG1 = plg.data.pelanggan.id;
   await aksiOk(k, PEMILIK, CV, "simpan_syarat_pelanggan", { versi: 1, pelanggan_id: PLG1, tingkat_harga: "tukang",
     tempo_boleh: true, limit_tempo: 5000000, lama_tempo_hari: 30 }, o);
+}
+
+/** [rev 3.47] The admin user and its 'admin' membership of the CV (also run by tests/emu on a posdb seeded before). */
+export async function isiAdmin(k: pg.Client): Promise<void> {
+  const o = { waktu: W0 };
+  await aksiOk(k, PEMILIK, CV, "simpan_pengguna", { versi: 1, uid: ADMIN, nama: "Admin Uji" }, o);
+  await aksiOk(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: ADMIN, peran: "admin" }, o);
+}
+
+/** [rev 3.47] (decision 329) Sets the store's admin_penuh through simpan_toko as the owner. */
+export async function aturAdminPenuh(k: pg.Client, toko: string, nyala: boolean, opsi: OpsiAksi = {}): Promise<Jawaban> {
+  return aksiOk(k, PEMILIK, toko, "simpan_toko", { versi: 1, admin_penuh: nyala }, opsi);
 }
 
 /** Row count of a table. */

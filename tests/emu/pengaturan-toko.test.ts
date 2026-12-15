@@ -17,7 +17,7 @@ let luar: Perangkat;
 type J = Record<string, any>;
 const id = (x: string) => normalUuid(x);
 
-const KOLOM_TOKO = ["alamat", "awalanNota", "batasDiskonBebas", "batasDiskonBebasPersen", "batasKasKeluarBebas", "batasOngkirBebas", "batasPersetujuanSenior", "bayarCampurBoleh", "diubahPada", "id",
+const KOLOM_TOKO = ["adminPenuh", "alamat", "awalanNota", "batasDiskonBebas", "batasDiskonBebasPersen", "batasKasKeluarBebas", "batasOngkirBebas", "batasPersetujuanSenior", "bayarCampurBoleh", "diubahPada", "id",
   "kode", "kunciLayarMenit", "laporanPemilikSaja", "modalAwalDefault", "mulaiJual", "nama", "namaNota", "npwp", "ongkirCepat", "pembelianOlehSenior", "rekeningBank", "stokMinus", "telepon",
   "tempoAktif", "transferAktif"];
 
@@ -43,6 +43,7 @@ describe("PengaturanToko", () => {
         kode: db.kode, nama: db.nama, namaNota: db.nama_nota, npwp: db.npwp, alamat: db.alamat, telepon: db.telepon, rekeningBank: db.rekening_bank, awalanNota: db.awalan_nota,
         batasDiskonBebasPersen: db.batas_diskon_bebas_persen, stokMinus: db.stok_minus, kunciLayarMenit: db.kunci_layar_menit, bayarCampurBoleh: db.bayar_campur_boleh,
         transferAktif: db.transfer_aktif, tempoAktif: db.tempo_aktif, laporanPemilikSaja: db.laporan_pemilik_saja, pembelianOlehSenior: db.pembelian_oleh_senior,
+        adminPenuh: db.admin_penuh,
       });
       for (const [a, b] of [["modalAwalDefault", "modal_awal_default"], ["batasPersetujuanSenior", "batas_persetujuan_senior"], ["batasKasKeluarBebas", "batas_kas_keluar_bebas"],
         ["batasDiskonBebas", "batas_diskon_bebas"], ["batasOngkirBebas", "batas_ongkir_bebas"], ["ongkirCepat", "ongkir_cepat"]] as const) {

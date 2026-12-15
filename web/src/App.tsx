@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router";
 import type { Adapter } from "./data/adapter.ts";
-import { Kerangka } from "./komponen/Kerangka.tsx";
+import { adalahAdmin, Kerangka } from "./komponen/Kerangka.tsx";
 import { BannerKoneksi, PesanInfo, Tombol } from "./komponen/umum.tsx";
 import { PenyediaApp, useApp } from "./konteks.tsx";
 import { AntrianCetak } from "./hal/AntrianCetak.tsx";
@@ -26,6 +26,7 @@ import { HalOpnameDetail } from "./hal/OpnameDetail.tsx";
 import { HalHitungPc } from "./hal/HitungPc.tsx";
 import { HalOngkir, HalPembelian, HalPembelianDetail } from "./hal/Pembelian.tsx";
 import { Anggota } from "./hal/Anggota.tsx";
+import { BerandaAdmin } from "./hal/BerandaAdmin.tsx";
 import { Pin } from "./hal/Pin.tsx";
 import { PengaturanNota } from "./hal/PengaturanNota.tsx";
 import { PengaturanPajak } from "./hal/PengaturanPajak.tsx";
@@ -61,28 +62,48 @@ function Gerbang({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/**
+ * [rev 3.47] (decision 328) Where an unknown address (and /kasir) lands: an admin has no till, so its home is /admin; everyone else
+ * lands on Kasir. `kasir`: on /kasir itself the page is Kerangka's Kasir (nothing here) unless the member is an admin.
+ */
+function Beranda({ kasir = false }: { kasir?: boolean }) {
+  const { tokoAktif } = useApp();
+  if (adalahAdmin(tokoAktif)) return <Navigate to="/admin" replace />;
+  return kasir ? null : <Navigate to="/kasir" replace />;
+}
+
+/**
+ * [rev 3.47] (decision 331) The till's pages, opened by an admin (a typed or remembered address): none of them is shown and none of their reads
+ * (which the database refuses an admin) is made; the admin goes to its home.
+ */
+function Jual({ children }: { children: ReactNode }) {
+  const { tokoAktif } = useApp();
+  return adalahAdmin(tokoAktif) ? <Navigate to="/admin" replace /> : <>{children}</>;
+}
+
 export function App() {
   return (
     <Gerbang>
       <Routes>
         <Route element={<Kerangka />}>
           {/* Kasir itself is mounted by Kerangka (one instance for the page and the quick-Kasir panel), not here */}
-          <Route path="/kasir" element={null} />
+          <Route path="/kasir" element={<Beranda kasir />} />
+          <Route path="/admin" element={<BerandaAdmin />} />
           <Route path="/cetak" element={<Cetak />} />
           <Route path="/surat-jalan" element={<SuratJalan />} />
-          <Route path="/riwayat" element={<Riwayat />} />
-          <Route path="/arsip-nota" element={<Riwayat arsip="nota" />} />
-          <Route path="/arsip-surat-jalan" element={<Riwayat arsip="surat_jalan" />} />
-          <Route path="/kas" element={<KasHarian />} />
-          <Route path="/tempo" element={<Tempo />} />
-          <Route path="/sesi-kas" element={<SesiKas />} />
+          <Route path="/riwayat" element={<Jual><Riwayat /></Jual>} />
+          <Route path="/arsip-nota" element={<Jual><Riwayat arsip="nota" /></Jual>} />
+          <Route path="/arsip-surat-jalan" element={<Jual><Riwayat arsip="surat_jalan" /></Jual>} />
+          <Route path="/kas" element={<Jual><KasHarian /></Jual>} />
+          <Route path="/tempo" element={<Jual><Tempo /></Jual>} />
+          <Route path="/sesi-kas" element={<Jual><SesiKas /></Jual>} />
           <Route path="/keuangan" element={<Keuangan />} />
           <Route path="/tugas-coretax" element={<TugasCoretax />} />
           <Route path="/keputusan-ppn" element={<KeputusanPpn />} />
           <Route path="/kartu-stok" element={<KartuStok />} />
-          <Route path="/ditahan" element={<Ditahan />} />
-          <Route path="/persetujuan" element={<HalPersetujuan />} />
-          <Route path="/daftar-cetak" element={<AntrianCetak />} />
+          <Route path="/ditahan" element={<Jual><Ditahan /></Jual>} />
+          <Route path="/persetujuan" element={<Jual><HalPersetujuan /></Jual>} />
+          <Route path="/daftar-cetak" element={<Jual><AntrianCetak /></Jual>} />
           <Route path="/galat" element={<DaftarGalat />} />
           <Route path="/riwayat-perubahan" element={<RiwayatPerubahan />} />
           <Route path="/pengaturan-toko" element={<PengaturanToko />} />
@@ -91,8 +112,8 @@ export function App() {
           <Route path="/anggota" element={<Anggota />} />
           <Route path="/pengaturan-nota" element={<PengaturanNota />} />
           <Route path="/supplier" element={<HalSupplier />} />
-          <Route path="/pelanggan" element={<HalPelanggan />} />
-          <Route path="/pelanggan/impor" element={<HalPelangganImpor />} />
+          <Route path="/pelanggan" element={<Jual><HalPelanggan /></Jual>} />
+          <Route path="/pelanggan/impor" element={<Jual><HalPelangganImpor /></Jual>} />
           <Route path="/barang" element={<HalBarang />} />
           <Route path="/pembelian" element={<HalPembelian />} />
           <Route path="/pembelian/baru" element={<HalPembelianBaru />} />
@@ -101,7 +122,7 @@ export function App() {
           <Route path="/pembelian/:id/koreksi" element={<HalKoreksiPembelian />} />
           <Route path="/utang" element={<HalUtangSupplier />} />
           <Route path="/opname" element={<HalOpname />} />
-          <Route path="/opname/hitung" element={<HalHitungPc />} />
+          <Route path="/opname/hitung" element={<Jual><HalHitungPc /></Jual>} />
           <Route path="/opname/:id" element={<HalOpnameDetail />} />
           <Route path="/stok/penyesuaian" element={<HalPenyesuaian />} />
           <Route path="/laporan" element={<HalLaporan />}>
@@ -114,7 +135,7 @@ export function App() {
             <Route path="pengeluaran" element={<LaporanPengeluaran />} />
             <Route path="opname" element={<LaporanOpname />} />
           </Route>
-          <Route path="*" element={<Navigate to="/kasir" replace />} />
+          <Route path="*" element={<Beranda />} />
         </Route>
       </Routes>
     </Gerbang>

@@ -4,7 +4,7 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AKSI, JALUR_AKSI, PERAN, PERAN_AKSI } from "../../packages/kontrak/src/index.ts";
 import type { DbUji } from "./hitung-bantu.ts";
-import { CV, KASIR, KONSULTAN, LUAR, PEMILIK, SENIOR, TOKO2, aksi, aksiOk, isiUji, kunciBaru } from "./isi-uji.ts";
+import { ADMIN, CV, KASIR, KONSULTAN, LUAR, PEMILIK, SENIOR, TOKO2, aksi, aksiOk, isiUji, kunciBaru } from "./isi-uji.ts";
 
 let db: DbUji;
 let k: pg.Client;
@@ -19,7 +19,9 @@ afterAll(async () => {
 const BUKAN_H = AKSI.filter((a) => !JALUR_AKSI[a].includes("H"));
 /** 4.6 Roles: P, or S when the store's pembelian_oleh_senior is true (false in the fixtures) */
 const SENIOR_TOKO: readonly string[] = ["simpan_pembelian", "catat_faktur_masukan", "simpan_pembagian_ongkir", "bayar_supplier"];
-const UID_PERAN = { pemilik: PEMILIK, kasir_senior: SENIOR, kasir: KASIR, konsultan: KONSULTAN } as const;
+/** [rev 3.47] (decisions 329, 330) the purchase actions an admin may run only where the store's admin_penuh is true (false in the fixtures) */
+const ADMIN_TOKO: readonly string[] = ["simpan_supplier", "simpan_syarat_supplier", ...SENIOR_TOKO];
+const UID_PERAN: Record<(typeof PERAN)[number], string> = { pemilik: PEMILIK, kasir_senior: SENIOR, kasir: KASIR, konsultan: KONSULTAN, admin: ADMIN };
 /** jalur T reaches every non-H action, so the caller check is what answers */
 const lewatT = (uid: string, toko: string, nama: string, muatan: unknown = { versi: 1, rahasia: "jangan disimpan" }) =>
   aksi(k, uid, toko, nama, muatan, { jalur: "T" });
@@ -47,6 +49,10 @@ describe("the caller check, for every action", () => {
     // pembelian_oleh_senior is false, naming the column; that is not the caller check answering
     if (peran === "kasir_senior" && SENIOR_TOKO.includes(nama)) {
       expect(j).toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "pembelian_oleh_senior" } });
+      return;
+    }
+    if (peran === "admin" && ADMIN_TOKO.includes(nama)) {
+      expect(j).toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "admin_penuh" } });
       return;
     }
     expect(["BUKAN_ANGGOTA", "PERAN_TIDAK_BOLEH", "PENGGUNA_TIDAK_DIKENAL", "TOKO_TIDAK_DIKENAL"]).not.toContain(j.kode);

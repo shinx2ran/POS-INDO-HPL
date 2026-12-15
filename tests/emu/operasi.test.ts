@@ -48,9 +48,10 @@ const KATALOG_23 = ["barangId", "satuanJualId", "kode", "nama", "kategori", "mer
 const BIAYA_TERLARANG = ["biayaSatuan", "biayaTambahan", "biayaSementara", "biayaSebenarnya", "biayaTerakhir", "nilai", "nilaiStok",
   "nilaiHpp", "nilaiDibagi", "pembulatanNilai", "dasarBiaya", "ongkirSatuan", "bagian", "qtyTerbuka"];
 const KELAS: Record<string, string[]> = {
-  operasional: ["KatalogKasir", "KatalogKasirSejak", "DaftarPelanggan", "NotaByKunci", "NotaById", "NotaByNomor", "RiwayatHariIni", "RiwayatNota",
-    "TagihanPelanggan", "AntrianCetak", "SesiKasAktif", "DaftarHarga", "PersetujuanMenunggu", "NotaDitahan", "PenyetujuToko", "PelangganById",
-    "LembarHitung", "HitungPc"],
+  operasional: ["KatalogKasir", "KatalogKasirSejak", "DaftarHarga", "PenyetujuToko"],
+  // [rev 3.47] 8.1 class jual (decision 331): the till's operational reads; every member but an admin
+  jual: ["DaftarPelanggan", "NotaByKunci", "NotaById", "NotaByNomor", "RiwayatHariIni", "RiwayatNota", "TagihanPelanggan", "AntrianCetak",
+    "SesiKasAktif", "PersetujuanMenunggu", "NotaDitahan", "PelangganById", "LembarHitung", "HitungPc"],
   laporan: ["Riwayat", "LaporanStok", "StokAkhirBulan", "LaporanPenjualan", "PenjualanHarian", "PiutangUmur", "LaporanPengeluaran",
     "LaporanOpname", "LaporanOpnameBaris"],
   pemilik: ["DaftarGalat", "LogAudit", "NamaAnggota", "PengaturanToko", "PersetujuanMenungguPemilik", "DaftarOpname", "TinjauOpname", "TautanOpname", "HasilHitungAwal", "RiwayatStokOpname",
@@ -65,7 +66,7 @@ const KELAS: Record<string, string[]> = {
   pajak: ["PpnMasukan"],
 };
 const CEK: Record<string, string[]> = { operasional: ["anggota"], laporan: ["anggota", "laporan"], pemilik: ["anggota", "wewenang"],
-  pembelian: ["anggota", "pembeli"], pajak: ["anggota", "pajak"] };
+  pembelian: ["anggota", "pembeli"], pajak: ["anggota", "pajak"], jual: ["anggota", "penjual"] };
 const namaField = (ss: SelectionSetNode | undefined): FieldNode[] =>
   (ss?.selections ?? []).filter((s): s is FieldNode => s.kind === Kind.FIELD);
 const semua = (ss: SelectionSetNode | undefined, keluar: FieldNode[] = []): FieldNode[] => {
@@ -78,12 +79,14 @@ describe("8.1 checks of the reads", () => {
   it.each(Object.entries(KELAS).flatMap(([k, d]) => d.map((n) => [n, k])))("%s is %s: its first fields are the checks", (nama, kelas) => {
     const atas = namaField(ops.get(nama)!.selectionSet).map((f) => f.alias?.value ?? f.name.value);
     expect(atas.slice(0, CEK[kelas]!.length)).toEqual(CEK[kelas]);
-    expect(atas.slice(CEK[kelas]!.length).some((a) => ["anggota", "laporan", "wewenang", "pembeli", "pajak"].includes(a))).toBe(false);
+    expect(atas.slice(CEK[kelas]!.length).some((a) => ["anggota", "laporan", "wewenang", "pembeli", "pajak", "penjual"].includes(a))).toBe(false);
   });
   it.each(KELAS.laporan!)("%s checks the laporan rule of 8.1 word for word", (nama) => {
     const f = namaField(ops.get(nama)!.selectionSet).find((x) => x.alias?.value === "laporan")!;
     const cek = f.directives?.find((d) => d.name.value === "check")?.arguments?.find((a) => a.name.value === "expr")?.value;
-    expect(cek?.kind === Kind.STRING ? cek.value : "").toBe("this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)");
+    // [rev 3.47] (decision 331) an admin reads no report
+    expect(cek?.kind === Kind.STRING ? cek.value : "").toBe(
+      "this != null && this.peran != 'admin' && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)");
   });
   it.each(KELAS.pemilik!)("%s checks the wewenang rule of 8.1 word for word", (nama) => {
     const f = namaField(ops.get(nama)!.selectionSet).find((x) => x.alias?.value === "wewenang")!;
@@ -114,14 +117,23 @@ describe("8.1 checks of the reads", () => {
   it.each(KELAS.pembelian!)("%s checks the pembelian rule of 8.1 word for word", (nama) => {
     const f = namaField(ops.get(nama)!.selectionSet).find((x) => x.alias?.value === "pembeli")!;
     const cek = f.directives?.find((d) => d.name.value === "check")?.arguments?.find((a) => a.name.value === "expr")?.value;
-    expect(cek?.kind === Kind.STRING ? cek.value : "").toBe(
-      "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))");
+    // [rev 3.47] (decision 331) and the admin where admin_penuh
+    expect(cek?.kind === Kind.STRING ? cek.value : "").toBe("this != null && (this.peran == 'pemilik' || "
+      + "(this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))");
   });
   it.each(KELAS.pajak!)("%s checks the pajak rule of 8.1 word for word", (nama) => {
     const f = namaField(ops.get(nama)!.selectionSet).find((x) => x.alias?.value === "pajak")!;
     const cek = f.directives?.find((d) => d.name.value === "check")?.arguments?.find((a) => a.name.value === "expr")?.value;
-    expect(cek?.kind === Kind.STRING ? cek.value : "").toBe(
-      "this != null && (this.peran == 'pemilik' || (this.peran == 'konsultan' && !this.toko.laporanPemilikSaja))");
+    // [rev 3.47] (decision 331) and the admin where admin_penuh
+    expect(cek?.kind === Kind.STRING ? cek.value : "").toBe("this != null && (this.peran == 'pemilik' || "
+      + "(this.peran == 'konsultan' && !this.toko.laporanPemilikSaja) || (this.peran == 'admin' && this.toko.adminPenuh))");
+  });
+  it.each(KELAS.jual!)("%s checks the jual rule of 8.1 word for word (an admin is never at the till)", (nama) => {
+    const f = namaField(ops.get(nama)!.selectionSet).find((x) => x.alias?.value === "penjual")!;
+    const cek = f.directives?.find((d) => d.name.value === "check")?.arguments?.find((a) => a.name.value === "expr")?.value;
+    const pesan = f.directives?.find((d) => d.name.value === "check")?.arguments?.find((a) => a.name.value === "message")?.value;
+    expect(cek?.kind === Kind.STRING ? cek.value : "").toBe("this != null && this.peran != 'admin'");
+    expect(pesan?.kind === Kind.STRING ? pesan.value : "").toBe("PERAN_TIDAK_BOLEH");
   });
   // 8.4 (review R-F12): the input-PPN list carries no cost, freight share, modal or stock value
   it.each(KELAS.pajak!)("%s selects no cost, freight or stock value field", (nama) => {
@@ -135,7 +147,7 @@ describe("8.1 checks of the reads", () => {
     const v = namaField(ops.get(nama)!.selectionSet).find((f) => f.name.value === "vKatalogs")!;
     expect(namaField(v.selectionSet).map((f) => f.name.value)).toEqual(KATALOG_23);
   });
-  it.each(KELAS.operasional!)("%s selects no cost field (8.1 b)", (nama) => {
+  it.each([...KELAS.operasional!, ...KELAS.jual!])("%s selects no cost field (8.1 b)", (nama) => {
     const f = semua(ops.get(nama)!.selectionSet).map((x) => x.name.value);
     expect(f.filter((x) => BIAYA_TERLARANG.includes(x) || /Nilai$/.test(x) && x.startsWith("v"))).toEqual([]);
   });

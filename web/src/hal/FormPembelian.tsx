@@ -77,7 +77,9 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
   const toko = tokoAktif!.toko.id;
   const niat = useNiat(toko, { simpan: lama ? `koreksi-${lama.id}` : "pembelian-baru" });
   const peran = tokoAktif!.peran;
-  const senior = peran === "kasir_senior";
+  // [rev 3.47] (decision 330) the admin is the non-owner path too (the owner's approval first), and never pays from the drawer
+  const admin = peran === "admin";
+  const senior = peran === "kasir_senior" || admin;
   const hari = tanggalWib(new Date());
   const [supplier, setSupplier] = useState<Supplier[]>([]);
   const [pajak, setPajak] = useState<PengaturanPajakBaris[]>([]);
@@ -280,7 +282,7 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
       <Judul kanan={<Link className="text-sm text-blue-700 underline" to={lama ? `/pembelian/${lama.id}` : "/pembelian"}>Kembali</Link>}>
         {lama ? `Koreksi pembelian ${lama.nomorNota}` : "Pembelian baru"}
       </Judul>
-      {senior ? <PesanInfo>Kasir senior: pembelian disimpan setelah pemilik menyetujui.</PesanInfo> : null}
+      {senior ? <PesanInfo>{admin ? "Admin" : "Kasir senior"}: pembelian disimpan setelah pemilik menyetujui.</PesanInfo> : null}
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {beku ? (
         <BannerBelumPasti label={(niat.tampilnya(NAMA) as Tampil | undefined)?.label} sebutan={lama ? "koreksi pembelian" : "pembelian"} sibuk={niat.sibuk}
@@ -411,7 +413,7 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
               <label className="flex flex-col text-sm">Bayar sekarang
                 <select aria-label="Bayar sekarang" className="rounded border px-2 py-1" value={f.bayar?.tempat ?? ""}
                   onChange={(e) => ubah({ bayar: e.target.value ? { tempat: e.target.value as "laci" | "rekening", jumlah: f.bayar?.jumlah || total, referensi: f.bayar?.referensi ?? "" } : null })}>
-                  <option value="">Tidak</option><option value="laci">Dari laci kasir</option><option value="rekening">Dari rekening bank</option>
+                  <option value="">Tidak</option>{admin ? null : <option value="laci">Dari laci kasir</option>}<option value="rekening">Dari rekening bank</option>
                 </select>
               </label>
               {f.bayar ? <>
@@ -456,7 +458,7 @@ function FormPembelian({ lama }: { lama: PembelianDetail | null }) {
         </div>
       </fieldset>
       {minta ? (
-        <DialogPersetujuan toko={toko} jenisAksi={minta.jenis} rujukanId={lama?.id ?? null} rincian={minta.rincian} alasanAwal={lama ? alasan : "Pembelian oleh kasir senior"}
+        <DialogPersetujuan toko={toko} jenisAksi={minta.jenis} rujukanId={lama?.id ?? null} rincian={minta.rincian} alasanAwal={lama ? alasan : admin ? "Pembelian oleh admin" : "Pembelian oleh kasir senior"}
           keterangan={`${sup?.nama ?? lama?.supplierNama ?? ""} · nota ${f.nomorNota} · ${rupiah(total)}`}
           onTutup={() => setMinta(null)}
           onDisetujui={(pid) => { const m = minta.muatan; setMinta(null); void kirimMuatan({ ...m, persetujuan_id: pid }); }} />

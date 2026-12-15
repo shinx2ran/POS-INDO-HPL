@@ -5,7 +5,7 @@
 // All data here is invented (no real item, customer or user).
 import { hitungNota, type PajakHitungNota } from "@pos/hitung";
 import {
-  JENIS_PERSETUJUAN_KASIR, JENIS_PERSETUJUAN_PEMBELIAN, type Jawaban, type Kwitansi, MEREK_CETAK_MAKS, PESAN_KODE, PESAN_NOTA_BARIS, PESAN_NOTA_MAKS, type Peran,
+  JENIS_PERSETUJUAN_KASIR, JENIS_PERSETUJUAN_PEMBELIAN, type Jawaban, type Kwitansi, MEREK_CETAK_MAKS, PERAN_AKSI, PESAN_KODE, PESAN_NOTA_BARIS, PESAN_NOTA_MAKS, type Peran,
   panjangCatatan, rapikanTeksCetak, teksCetakSah,
 } from "@pos/kontrak";
 import { CoretaxPalsu } from "./palsu-coretax.ts";
@@ -174,7 +174,7 @@ const BATAS_KAS_KELUAR_BEBAS = 200_000;
 function tokoAwal(): Toko[] {
   const dasar = {
     salinanCetak: 1, kunciLayarMenit: 5, stokMinus: "peringatan" as const, transferAktif: true, tempoAktif: true, bayarCampurBoleh: false,
-    batasDiskonBebas: 0, batasDiskonBebasPersen: 10, batasOngkirBebas: 500_000, ongkirCepat: 50_000, pembelianOlehSenior: false,
+    batasDiskonBebas: 0, batasDiskonBebasPersen: 10, batasOngkirBebas: 500_000, ongkirCepat: 50_000, pembelianOlehSenior: false, adminPenuh: false,
     merekCetak: null, pesanNota: null, aktif: true,
   };
   return [
@@ -239,6 +239,8 @@ function penggunaAwal(): PenggunaPalsu[] {
     { uid: "uid-senior-1", email: "senior@contoh.test", sandi: "sandi123", nama: "Budi Senior", pin: "111111", peran: { [CV]: "kasir_senior", [TOKO2]: "kasir_senior" } },
     { uid: "uid-konsultan-1", email: "konsultan@contoh.test", sandi: "sandi123", nama: "Citra Konsultan", pin: null, peran: { [CV]: "konsultan", [TOKO2]: "konsultan" } },
     { uid: "uid-pemilik-1", email: "pemilik@contoh.test", sandi: "sandi123", nama: "Pemilik Contoh", pin: "222222", peran: { [CV]: "pemilik", [TOKO2]: "pemilik" } },
+    // [rev 3.47] (decision 328) the back-office role: never at the till; purchases only where the store's admin_penuh is on
+    { uid: "uid-admin-1", email: "admin@contoh.test", sandi: "sandi123", nama: "Dewi Admin", pin: null, peran: { [CV]: "admin", [TOKO2]: "admin" } },
   ];
 }
 
@@ -378,6 +380,12 @@ export class AdapterPalsu implements Adapter {
     if (!t) throw new Tolak("TOKO_TIDAK_DIKENAL");
     return t;
   }
+  /** [rev 3.47] (decision 331) the `penjual` check of the till's reads: any member but an admin (an admin is never at the till) */
+  private penjual(toko: string): Peran {
+    const p = this.anggota(toko);
+    if (p === "admin") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
+    return p;
+  }
 
   // ---- sign-in ----
   pantauMasuk(cb: (u: PenggunaAuth | null) => void): () => void {
@@ -506,14 +514,14 @@ export class AdapterPalsu implements Adapter {
   }
   async daftarPelanggan(toko: string, cari: string, batas: number, lewati: number) {
     this.jaringan();
-    this.anggota(toko);
+    this.penjual(toko);
     const c = cari.trim().toLowerCase();
     return this.pelanggan.filter((p) => p.aktif && (!c || p.nama.toLowerCase().includes(c) || p.kode.toLowerCase().includes(c)))
       .sort((a, b) => a.nama.localeCompare(b.nama)).slice(lewati, lewati + batas).map((p) => this.pelangganToko(p, toko));
   }
   async pelangganById(toko: string, id: string) {
     this.jaringan();
-    this.anggota(toko);
+    this.penjual(toko);
     const p = this.pelanggan.find((x) => x.id === id);
     return p ? this.pelangganToko(p, toko) : null;
   }
@@ -529,24 +537,24 @@ export class AdapterPalsu implements Adapter {
   }
   async notaById(toko: string, idNota: string) {
     this.jaringan();
-    this.anggota(toko);
+    this.penjual(toko);
     const n = this.nota.find((x) => x.toko_id === toko && x.id === idNota);
     return n && this.bolehBukaNota(toko, n) ? this.salinNota(n) : null;
   }
   async notaByKunci(toko: string, kunci: string) {
     this.jaringan();
-    this.anggota(toko);
+    this.penjual(toko);
     return this.nota.filter((x) => x.toko_id === toko && x.kunci === kunci && this.bolehBukaNota(toko, x)).map((n) => this.salinNota(n));
   }
   async notaByNomor(toko: string, nomor: string) {
     this.jaringan();
-    this.anggota(toko);
+    this.penjual(toko);
     const n = this.nota.find((x) => x.toko_id === toko && x.nomor === nomor.trim());
     return n && this.bolehBukaNota(toko, n) ? this.salinNota(n) : null;
   }
   async riwayatNota(toko: string, notaId: string) {
     this.jaringan();
-    this.anggota(toko);
+    this.penjual(toko);
     const n = this.nota.find((x) => x.toko_id === toko && x.id === notaId);
     return n && this.bolehBukaNota(toko, n) ? this.riwayatBaris(n) : null;
   }
@@ -561,13 +569,13 @@ export class AdapterPalsu implements Adapter {
   async riwayat(toko: string, dari: string, sampai: string, batas: number, lewati: number) {
     this.jaringan();
     const peran = this.anggota(toko);
-    if (this.tokoDari(toko).laporanPemilikSaja && peran !== "pemilik") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
+    if (peran === "admin" || (this.tokoDari(toko).laporanPemilikSaja && peran !== "pemilik")) throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
     return this.nota.filter((n) => n.toko_id === toko && n.tanggal >= dari && n.tanggal <= sampai)
       .sort((a, b) => b.waktu.localeCompare(a.waktu)).slice(lewati, lewati + batas).map((n) => this.riwayatBaris(n));
   }
   async riwayatHariIni(toko: string, batas: number, lewati: number) {
     this.jaringan();
-    this.anggota(toko);
+    this.penjual(toko);
     const hari = this.tanggal();
     return this.nota.filter((n) => n.toko_id === toko && n.tanggal === hari && this.bolehBukaNota(toko, n))
       .sort((a, b) => b.waktu.localeCompare(a.waktu)).slice(lewati, lewati + batas).map((n) => this.riwayatBaris(n));
@@ -577,7 +585,8 @@ export class AdapterPalsu implements Adapter {
   private bacaLaporan(toko: string, pemilikSaja: boolean): lap.DataLaporan {
     this.jaringan();
     const peran = this.anggota(toko);
-    if (peran !== "pemilik" && (pemilikSaja || this.tokoDari(toko).laporanPemilikSaja)) throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
+    // [rev 3.47] (decision 331) the laporan class excludes the admin
+    if (peran === "admin" || (peran !== "pemilik" && (pemilikSaja || this.tokoDari(toko).laporanPemilikSaja))) throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
     return {
       toko, hari: this.tanggal(), tetap: toko === CV, barang: this.barang, nota: this.nota, pelunasan: this.pelunasan,
       pelanggan: this.pelanggan.map((p) => ({ id: p.id, kode: p.kode, nama: p.nama })),
@@ -614,7 +623,9 @@ export class AdapterPalsu implements Adapter {
     const t = this.tokoDari(toko);
     const boleh = peran === "pemilik"
       || (kelas === "pembelian" && peran === "kasir_senior" && t.pembelianOlehSenior)
-      || (kelas === "pajak" && peran === "konsultan" && !t.laporanPemilikSaja);
+      || (kelas === "pajak" && peran === "konsultan" && !t.laporanPemilikSaja)
+      // [rev 3.47] (decision 331) the admin of a store whose admin_penuh is on reads both classes
+      || ((kelas === "pembelian" || kelas === "pajak") && peran === "admin" && t.adminPenuh);
     if (!boleh) throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
   }
   private dataBeli(toko: string): lapBeli.DataBeli {
@@ -669,7 +680,7 @@ export class AdapterPalsu implements Adapter {
   }
   async tagihanPelanggan(toko: string, pelanggan: string): Promise<Tagihan[]> {
     this.jaringan();
-    this.anggota(toko);
+    this.penjual(toko);
     const hari = this.tanggal();
     return this.nota.filter((n) => n.toko_id === toko && n.pelanggan_id === pelanggan && n.status === "aktif" && this.sisaTempo(n) > 0)
       .sort((a, b) => (a.jatuh_tempo ?? "").localeCompare(b.jatuh_tempo ?? ""))
@@ -698,7 +709,7 @@ export class AdapterPalsu implements Adapter {
   }
   async sesiKasAktif(toko: string) {
     this.jaringan();
-    this.anggota(toko);
+    this.penjual(toko);
     const s = this.sesiTerbuka(toko);
     if (!s) return { sesi: null, mutasi: [] };
     return { sesi: this.vSesi(s), mutasi: this.mutasi.filter((x) => x.sesiId === s.id).map(({ jenis, jumlah, catatan, waktu, dibuatOleh }) => {
@@ -756,7 +767,7 @@ export class AdapterPalsu implements Adapter {
   /** [rev 3.27] The Coretax records of a nota (every role that reads nota details), newest first. */
   async catatanCoretax(toko: string, notaId: string): Promise<CatatanCoretax[]> {
     this.jaringan();
-    this.anggota(toko);
+    this.penjual(toko);
     return this.coretax.catatanNota(toko, notaId);
   }
   /** [rev 3.27] TugasCoretax (pemilik). */
@@ -788,7 +799,7 @@ export class AdapterPalsu implements Adapter {
   }
   async antrianCetak(toko: string): Promise<AntrianCetak[]> {
     this.jaringan();
-    this.anggota(toko);
+    this.penjual(toko);
     return this.antrian.filter((a) => a.tokoId === toko && a.status === "menunggu").map((a) => ({
       id: a.id, jenisDokumen: a.jenisDokumen, salinan: a.salinan, cetakUlang: a.cetakUlang, perangkat: a.perangkat, dimintaPada: a.dimintaPada,
       nota: a.notaId ? this.salinNota(this.nota.find((n) => n.id === a.notaId)!) : null,
@@ -798,7 +809,7 @@ export class AdapterPalsu implements Adapter {
   }
   async persetujuanMenunggu(toko: string): Promise<Persetujuan[]> {
     this.jaringan();
-    this.anggota(toko);
+    this.penjual(toko);
     const kini = this.sekarang().getTime();
     return this.menunggu(toko, kini, [...JENIS_PERSETUJUAN_KASIR, "nota_kertas"]);   // [rev 3.9] the counter's kinds, and the paper nota (8.1 (c))
   }
@@ -825,7 +836,7 @@ export class AdapterPalsu implements Adapter {
   async anggotaToko(toko: string): Promise<AnggotaToko[]> {
     this.jaringan();
     if (this.anggota(toko) !== "pemilik") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
-    const urut = ["kasir", "kasir_senior", "konsultan", "pemilik"];   // the read orders by peran ASC
+    const urut = ["admin", "kasir", "kasir_senior", "konsultan", "pemilik"];   // the read orders by peran ASC
     return this.pengguna.flatMap((u): AnggotaToko[] => {
       const hidup = u.peran[toko];
       const mati = u.mati?.[toko];
@@ -842,7 +853,7 @@ export class AdapterPalsu implements Adapter {
     if (typeof uid !== "string" || uid === "") throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "pengguna_uid" });
     const u = this.pengguna.find((x) => x.uid === uid);
     if (!u) throw new Tolak("PENGGUNA_TIDAK_DIKENAL", { pengguna_uid: uid });
-    const PERAN = ["pemilik", "kasir_senior", "kasir", "konsultan"];
+    const PERAN = ["pemilik", "kasir_senior", "kasir", "konsultan", "admin"];   // [rev 3.47] admin (decision 328)
     if (m.peran !== undefined && (typeof m.peran !== "string" || !PERAN.includes(m.peran))) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "peran" });
     if (m.aktif !== undefined && typeof m.aktif !== "boolean") throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "aktif" });
     const lamaPeran = u.peran[c.toko] ?? u.mati?.[c.toko];
@@ -959,7 +970,7 @@ export class AdapterPalsu implements Adapter {
   }
   async notaDitahan(toko: string) {
     this.jaringan();
-    this.anggota(toko);
+    this.penjual(toko);
     return this.ditahan.filter((d) => d.tokoId === toko && d.status === "ditahan").map(({ tokoId: _t, ...d }) => structuredClone(d));
   }
   async jawabanAksi(toko: string, kunci: string) {
@@ -983,7 +994,7 @@ export class AdapterPalsu implements Adapter {
   }
   async hitungPc(toko: string): Promise<DataHitungPc> {
     this.jaringan();
-    this.anggota(toko);
+    this.penjual(toko);
     return this.opname.hitungPc(toko);
   }
   async riwayatStokOpname(toko: string, opname: string): Promise<BarisRiwayatStok[]> {
@@ -1011,10 +1022,11 @@ export class AdapterPalsu implements Adapter {
   }
 
   // ---- Supplier and Pembelian reads (8.2 class pembelian) ----
-  /** the `pembeli` check: pemilik, or kasir_senior while toko.pembelian_oleh_senior is on */
+  /** the `pembeli` check: pemilik, or kasir_senior while toko.pembelian_oleh_senior is on, or [rev 3.47] admin while toko.admin_penuh is on */
   private pembeli(toko: string): void {
     const p = this.anggota(toko);
-    if (p === "pemilik" || (p === "kasir_senior" && this.tokoDari(toko).pembelianOlehSenior)) return;
+    const t = this.tokoDari(toko);
+    if (p === "pemilik" || (p === "kasir_senior" && t.pembelianOlehSenior) || (p === "admin" && t.adminPenuh)) return;
     throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
   }
   async daftarSupplier(toko: string, cari: string, batas: number, lewati: number) {
@@ -1038,7 +1050,7 @@ export class AdapterPalsu implements Adapter {
       batasKasKeluarBebas: l.batasKasKeluarBebas, batasDiskonBebas: t.batasDiskonBebas, batasDiskonBebasPersen: t.batasDiskonBebasPersen,
       batasOngkirBebas: t.batasOngkirBebas, ongkirCepat: t.ongkirCepat, stokMinus: t.stokMinus, kunciLayarMenit: t.kunciLayarMenit,
       bayarCampurBoleh: t.bayarCampurBoleh, transferAktif: t.transferAktif, tempoAktif: t.tempoAktif, laporanPemilikSaja: t.laporanPemilikSaja,
-      pembelianOlehSenior: t.pembelianOlehSenior, diubahPada: l.diubahPada,
+      pembelianOlehSenior: t.pembelianOlehSenior, adminPenuh: t.adminPenuh, diubahPada: l.diubahPada,
     };
   }
   async daftarPembelian(toko: string, dari: string, sampai: string, batas: number, lewati: number) {
@@ -1124,6 +1136,11 @@ export class AdapterPalsu implements Adapter {
     this.tokoDari(toko).pembelianOlehSenior = nyala;
   }
 
+  /** test helper: the owner switches toko.admin_penuh (simpan_toko; decision 329) */
+  aturAdminPenuh(toko: string, nyala: boolean): void {
+    this.tokoDari(toko).adminPenuh = nyala;
+  }
+
   /** minta_persetujuan for the seven purchase kinds (_minta_persetujuan_pembelian, decision 201). */
   private mintaPembelian(c: Ctx, m: M) {
     const jenis = String(m.jenis_aksi);
@@ -1196,6 +1213,8 @@ export class AdapterPalsu implements Adapter {
       if (!this.toko.some((t) => t.id === toko)) throw new Tolak("TOKO_TIDAK_DIKENAL");
       if (!peran) throw new Tolak("BUKAN_ANGGOTA");
       if (peran === "konsultan") throw new Tolak("PERAN_TIDAK_BOLEH");
+      // [rev 3.47] (decision 328) the admin runs only the actions that list it (0200's matrix): no till action
+      if (peran === "admin" && !((PERAN_AKSI as Record<string, readonly string[]>)[aksi] ?? []).includes("admin")) throw new Tolak("PERAN_TIDAK_BOLEH", { peran, aksi });
       if (muatan.versi !== 1) throw new Tolak("VERSI_MUATAN_TIDAK_DIDUKUNG");
       const ctx = { uid: p.uid, nama: p.nama, peran, toko, kunci, waktu: this.waktu(), tanggal: this.tanggal() };
       // As the database: a refused action writes nothing (its subtransaction is rolled back, 4.2)
@@ -1385,6 +1404,10 @@ export class AdapterPalsu implements Adapter {
         return { data: { antrian_cetak: { id: a.id, status: a.status } }, peringatan };
       }
       case "minta_persetujuan": {
+        // [rev 3.47] (decision 330) an admin asks only for the approvals of its own purchase path
+        if (c.peran === "admin" && !["pembelian", "pembagian_ongkir", "bayar_supplier"].includes(String(m.jenis_aksi))) {
+          throw new Tolak("PERAN_TIDAK_BOLEH", { jenis_aksi: m.jenis_aksi, peran: c.peran, toko_id: c.toko });
+        }
         if ((JENIS_PERSETUJUAN_PEMBELIAN as readonly string[]).includes(String(m.jenis_aksi))) return { data: this.mintaPembelian(c, m), peringatan };
         if (m.jenis_aksi === "penyesuaian_stok") return { data: this.mintaStok(c, m), peringatan };
         if (!String(m.alasan ?? "").trim()) throw new Tolak("ALASAN_WAJIB");
@@ -2098,7 +2121,7 @@ export class AdapterPalsu implements Adapter {
     if (lama) return { ...lama, ulangan: true };
     const peran = saya.peran[x.toko];
     if (!peran) return amplop(false, "BUKAN_ANGGOTA");
-    if (peran === "konsultan") return amplop(false, "PERAN_TIDAK_BOLEH");
+    if (peran === "konsultan" || peran === "admin") return amplop(false, "PERAN_TIDAK_BOLEH");   // simpan_pin: J only (0200)
     let tujuan = saya;
     if (x.pengguna_uid !== undefined && x.pengguna_uid !== saya.uid) {
       if (peran !== "pemilik") return amplop(false, "UBAH_KHUSUS_PEMILIK", { kolom: "pengguna_uid" });

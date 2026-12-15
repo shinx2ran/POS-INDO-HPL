@@ -309,7 +309,7 @@ export class AdapterFirebase implements Adapter {
             transferAktif: t.transferAktif === true, tempoAktif: t.tempoAktif === true, bayarCampurBoleh: t.bayarCampurBoleh === true,
             laporanPemilikSaja: t.laporanPemilikSaja === true,
             batasDiskonBebas: n(t.batasDiskonBebas), batasDiskonBebasPersen: n(t.batasDiskonBebasPersen), batasOngkirBebas: n(t.batasOngkirBebas),
-            ongkirCepat: n(t.ongkirCepat), pembelianOlehSenior: t.pembelianOlehSenior === true,
+            ongkirCepat: n(t.ongkirCepat), pembelianOlehSenior: t.pembelianOlehSenior === true, adminPenuh: t.adminPenuh === true,
             merekCetak: typeof t.merekCetak === "string" ? t.merekCetak : null, pesanNota: typeof t.pesanNota === "string" ? t.pesanNota : null,
             aktif: t.aktif === true,
           },
@@ -457,7 +457,7 @@ export class AdapterFirebase implements Adapter {
       batasDiskonBebasPersen: n(t.batasDiskonBebasPersen), batasOngkirBebas: n(t.batasOngkirBebas), ongkirCepat: n(t.ongkirCepat),
       stokMinus: t.stokMinus === "blokir" ? "blokir" : "peringatan", kunciLayarMenit: n(t.kunciLayarMenit), bayarCampurBoleh: t.bayarCampurBoleh === true,
       transferAktif: t.transferAktif === true, tempoAktif: t.tempoAktif === true, laporanPemilikSaja: t.laporanPemilikSaja === true,
-      pembelianOlehSenior: t.pembelianOlehSenior === true, diubahPada: String(t.diubahPada ?? ""),
+      pembelianOlehSenior: t.pembelianOlehSenior === true, adminPenuh: t.adminPenuh === true, diubahPada: String(t.diubahPada ?? ""),
     };
   }
   async daftarPembelian(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<TagihanSupplier[]> {

@@ -275,12 +275,12 @@ describe("owner only (8.1 class pemilik)", () => {
     expect(badan).toContain(`wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH")`);
     expect(badan).toContain("vRiwayatStokOpnames(where: { tokoId: { eq: $toko }, stokOpnameId: { eq: $opname } }, orderBy: [{ barangId: ASC }]");
-    // a kasir, a kasir_senior and a konsultan of the CV are members but not the owner: the wewenang check refuses them
+    // a kasir, a kasir_senior, a konsultan and [rev 3.47] an admin of the CV are members but not the owner: the wewenang check refuses them
     expect(badan.indexOf("wewenang:")).toBeLessThan(badan.indexOf("vRiwayatStokOpnames"));
   });
   it("the members the check refuses exist in the world with their roles (the emulator test reads them refused)", async () => {
     const r = await k.query("SELECT pengguna_uid, peran FROM keanggotaan_toko WHERE toko_id = $1 AND peran <> 'pemilik' ORDER BY pengguna_uid", [CV]);
-    expect(r.rows.map((x) => x.peran).sort()).toEqual(["kasir", "kasir_senior", "konsultan"]);
+    expect(r.rows.map((x) => x.peran).sort()).toEqual(["admin", "kasir", "kasir_senior", "konsultan"]);
   });
 });
 

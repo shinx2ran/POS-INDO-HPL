@@ -15,7 +15,9 @@ export const JUDUL_JENIS: Record<string, string> = {
   koreksi: "Koreksi nota", batalkan: "Batalkan nota", harga_manual: "Harga manual", diskon: "Diskon nota", ongkir: "Ongkos kirim",
   tingkat_murah: "Tingkat harga lebih murah", tempo_lewat: "Tempo di atas limit / jatuh tempo", kas_keluar: "Kas keluar", nota_kertas: "Nota kertas",
   // [rev 3.8] the purchase kinds (4.6, 4.8): only the owner decides them
-  pembelian: "Pembelian (oleh kasir senior)", pembagian_ongkir: "Tagihan ongkir (oleh kasir senior)", bayar_supplier: "Bayar supplier (oleh kasir senior)",
+  // [rev 3.47] (decision 330) asked by a kasir senior or an admin
+  pembelian: "Pembelian (oleh kasir senior atau admin)", pembagian_ongkir: "Tagihan ongkir (oleh kasir senior atau admin)",
+  bayar_supplier: "Bayar supplier (oleh kasir senior atau admin)",
   koreksi_pembelian: "Koreksi pembelian", batalkan_pembelian: "Batalkan pembelian", batalkan_pembagian_ongkir: "Batalkan tagihan ongkir",
   batalkan_pembayaran_supplier: "Batalkan pembayaran supplier",
   // [rev 3.12] the stock adjustment (4.5, decision 229): only the owner decides it

@@ -24,6 +24,9 @@ export interface Toko {
   ongkirCepat: number;
   /** [rev 3.8] 4.6 Roles: a kasir_senior may enter purchases (with the owner's approval) while this is on */
   pembelianOlehSenior: boolean;
+  /** [rev 3.47] (decision 329) an admin member may enter purchases, supplier payments and input tax invoices here (with the owner's
+   *  approval, as a senior); off: an admin of this store does payroll only (set by pemilik) */
+  adminPenuh: boolean;
   /** [rev 3.13] the brand printed large above the store name, and the nota's own message (null = none; set by pemilik) */
   merekCetak: string | null;
   pesanNota: string | null;
@@ -478,6 +481,8 @@ export interface PengaturanTokoBaris {
   tempoAktif: boolean;
   laporanPemilikSaja: boolean;
   pembelianOlehSenior: boolean;
+  /** [rev 3.47] (decision 329) */
+  adminPenuh: boolean;
   diubahPada: string;
 }
 

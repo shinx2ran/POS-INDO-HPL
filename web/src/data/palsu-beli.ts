@@ -422,11 +422,22 @@ export class PembelianPalsu {
   private pemanggil(aksi: Aksi, c: Ctx): void {
     if (!PERAN_AKSI[aksi].includes(c.peran)) throw new Tolak("PERAN_TIDAK_BOLEH", { peran: c.peran, aksi });
   }
-  /** _cek_senior_pembelian */
+  /** _cek_senior_pembelian; [rev 3.47] (decisions 329, 330) the admin likewise, only where the store's admin_penuh is on */
   senior(c: Ctx): void {
     if (c.peran === "kasir_senior" && !this.tokoDari(c).pembelianOlehSenior) {
       throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "pembelian_oleh_senior", peran: c.peran, toko_id: c.toko });
     }
+    if (c.peran === "admin" && !this.tokoDari(c).adminPenuh) {
+      throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "admin_penuh", peran: c.peran, toko_id: c.toko });
+    }
+  }
+  /** [rev 3.47] (decision 330) _cek_admin_bukan_laci: no money of the drawer is paid by an admin */
+  private bukanLaci(c: Ctx, tempat: unknown): void {
+    if (c.peran === "admin" && tempat === "laci") throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "tempat", peran: c.peran });
+  }
+  /** the non-owner purchase path (kasir_senior and admin): each action needs the owner's approval */
+  private bukanPemilik(c: Ctx): boolean {
+    return c.peran === "kasir_senior" || c.peran === "admin";
   }
   private alasan(m: M): string {
     const a = typeof m.alasan === "string" ? m.alasan.trim() : "";
@@ -751,8 +762,9 @@ export class PembelianPalsu {
     if (!(AKSI_BELI as readonly string[]).includes(aksi)) return null;
     this.pemanggil(aksi as Aksi, c);
     switch (aksi) {
-      case "simpan_supplier": return this.simpanSupplier(c, m, per);
+      case "simpan_supplier": this.senior(c); return this.simpanSupplier(c, m, per);   // [rev 3.47] admin only where admin_penuh
       case "simpan_syarat_supplier": {
+        this.senior(c);
         const s = this.supplier.find((x) => x.id === String(m.supplier_id).toLowerCase());
         if (!s) throw new Tolak("SUPPLIER_TIDAK_DITEMUKAN", { supplier_id: m.supplier_id });
         s.syarat[c.toko] = { tempoHari: Number(m.tempo_hari), catatan: (m.catatan as string | null | undefined) ?? null };
@@ -762,7 +774,8 @@ export class PembelianPalsu {
       case "simpan_pembelian": {
         this.senior(c);
         const opsi: { persetujuan?: string; muatan?: M } = {};
-        if (c.peran === "kasir_senior") {
+        if (this.bukanPemilik(c)) {
+          this.bukanLaci(c, (m.bayar as M | null | undefined)?.tempat);
           if (m.dokumen_lain_dikonfirmasi === true) throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "dokumen_lain_dikonfirmasi", peran: c.peran });
           if (!m.persetujuan_id) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "persetujuan_id" });
           const { versi: _v, persetujuan_id: _p, ...muatan } = m;
@@ -1038,7 +1051,8 @@ export class PembelianPalsu {
     this.senior(c);
     const ids = ((m.baris_pembelian_id ?? m.pembelian_id) as string[]).map((x) => x.toLowerCase());
     const perPembelian = m.pembelian_id !== undefined;
-    if (c.peran === "kasir_senior") {
+    if (this.bukanPemilik(c)) {
+      this.bukanLaci(c, (m.bayar as M | null | undefined)?.tempat);
       if (m.dokumen_lain_dikonfirmasi === true) throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "dokumen_lain_dikonfirmasi", peran: c.peran });
       if (!m.persetujuan_id) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "persetujuan_id" });
     }
@@ -1096,7 +1110,7 @@ export class PembelianPalsu {
       throw e;
     }
     bagi.baris.forEach((r, i) => { if (r.ongkir_satuan === 0) per("ONGKIR_NOL", { baris_pembelian_id: lines[i]!.x.id }); });
-    if (c.peran === "kasir_senior") {
+    if (this.bukanPemilik(c)) {
       const { versi: _v, persetujuan_id: _p, ...muatan } = m;
       this.i.pakai(c, String(m.persetujuan_id), "pembagian_ongkir", jumlah, { muatan });
     }
@@ -1139,7 +1153,8 @@ export class PembelianPalsu {
       pembagian_ongkir_id: (t.pembagian_ongkir_id as string | null | undefined)?.toLowerCase() ?? null });
     const alok = ((m.alokasi ?? []) as M[]).map((a) => ({ ...norm(a), jumlah: Number(a.jumlah) }));
     const kredit = ((m.kredit ?? []) as M[]).map((k) => ({ dari: norm(k.dari as M), ke: norm(k.ke as M), jumlah: Number(k.jumlah) }));
-    if (c.peran === "kasir_senior") {
+    if (this.bukanPemilik(c)) {
+      this.bukanLaci(c, tempat);
       if (kredit.length) throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "kredit", peran: c.peran });
       if (!m.persetujuan_id) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "persetujuan_id" });
     }
@@ -1171,7 +1186,7 @@ export class PembelianPalsu {
       sisa.set(a, sisa.get(a)! + k.jumlah);
       sisa.set(b, sisa.get(b)! - k.jumlah);
     });
-    if (c.peran === "kasir_senior") {
+    if (this.bukanPemilik(c)) {
       const { versi: _v, persetujuan_id: _p, ...muatan } = m;
       this.i.pakai(c, String(m.persetujuan_id), "bayar_supplier", jumlah, { muatan });
     }

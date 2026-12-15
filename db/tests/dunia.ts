@@ -88,7 +88,7 @@ const toko = (o: Baris): Baris => ({
   mulai_jual: "2027-01-01", modal_awal_default: 500000, batas_persetujuan_senior: 1000000, batas_kas_keluar_bebas: 100000,
   batas_diskon_bebas: 50000, batas_diskon_bebas_persen: 10, batas_ongkir_bebas: 50000, ongkir_cepat: 30000,
   stok_minus: "peringatan", salinan_cetak: 1, kunci_layar_menit: 5, bayar_campur_boleh: true, transfer_aktif: true, tempo_aktif: true, laporan_pemilik_saja: false,
-  pembelian_oleh_senior: false, aktif: true, ...ubahOleh, ...o,
+  pembelian_oleh_senior: false, admin_penuh: false, aktif: true, ...ubahOleh, ...o,
 });
 const pajak = (o: Baris): Baris => ({
   tarif_ppn_bp: 1200, dpp_pembilang: 11, dpp_penyebut: 12, aturan_pembulatan: "urutan_coretax", dasar_ppn_faktur: "per_baris",
