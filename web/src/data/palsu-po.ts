@@ -5,6 +5,10 @@
 // (<awalan_nota>-PO-<YYMM>-<n>, n = the store's POs of that WIB month + 1, three digits), the reads (DaftarPo, DetailPo, PoMenunggu: VPo
 // and VPoBaris, the caller checks class pembelian), and step 9a of simpan_pembelian (decision 358: the realisation's hard refusals and the
 // "matches" rule that lets the admin's or the senior's purchase save without the owner's approval).
+// [rev 3.50] Review fixes (decisions 359-362): the PO keeps the supplier's PKP (supplier_pkp) and each line its unit's isi; a receipt while
+// the supplier's PKP is another, a nota dated before the PO, or a unit whose isi changed since is a difference; the received quantity in
+// the unit ordered is the base quantity over the PO line's isi; a Koreksi replacement keeps its PO also when complete or closed (a closed
+// PO is the difference 'status').
 // [Builder decision] The fake is not the authority: no store lock (one action runs at a time here), no audit rows; a refused action is
 // rolled back by the adapter (palsu.ts cadangkan), as the database does. All data is invented.
 import { GalatHitung, hitungPembelian } from "@pos/hitung";
@@ -33,10 +37,15 @@ export interface IndukPo {
 
 interface PoPalsu {
   id: string; tokoId: string; nomor: string; supplierId: string; tanggal: string; hargaTermasukPpn: boolean; catatan: string | null; total: number;
+  /** [rev 3.50] (decision 359) the supplier's PKP at the PO */
+  supplierPkp: boolean;
   dibuatOleh: string; dibuatPada: string;
 }
 interface BarisPoPalsu {
-  id: string; poId: string; tokoId: string; urutan: number; barangId: string; satuanJualId: string; qty: string; qtyDasar: string; hargaSatuan: number;
+  id: string; poId: string; tokoId: string; urutan: number; barangId: string; satuanJualId: string; qty: string;
+  /** [rev 3.50] (decision 360) the unit's isi at the PO */
+  isi: string;
+  qtyDasar: string; hargaSatuan: number;
 }
 interface KejadianPoPalsu {
   id: string; poId: string; tokoId: string; jenis: "disetujui" | "ditolak" | "dibatalkan" | "ditutup"; catatan: string | null; dibuatOleh: string;
@@ -49,6 +58,14 @@ export interface BarisRealisasi {
   sj: SatuanPalsu;
   qty: string;
   harga: number;
+}
+
+/** What step 9a needs besides the payload: the supplier's PKP of this purchase (stored, or the answer sent while unknown) and whether it
+ *  is a Koreksi replacement (koreksi_pembelian has checked that it names the old purchase's PO). */
+export interface KonteksRealisasi {
+  supplierId: string;
+  supplierPkp: boolean;
+  koreksi: boolean;
 }
 
 /** Step 9a's verdict: the PO, whether the purchase matches it, and the first difference when it does not. */
@@ -82,19 +99,14 @@ export class PoFake {
   private aktif(b: BeliPalsu): boolean {
     return b.jenis === "pembelian" && !this.i.beli.pembelian.some((r) => r.membalikId === b.id);
   }
-  /** _diterima_po_baris (milli units) */
-  diterima(barisId: string): { qty: bigint; qtyDasar: bigint } {
-    let qty = 0n;
+  /** _diterima_po_baris: the base quantity received (milli units) of the linked lines of active purchases */
+  diterima(barisId: string): { qtyDasar: bigint } {
     let qtyDasar = 0n;
     for (const b of this.i.beli.pembelian) {
       if (!this.aktif(b)) continue;
-      for (const x of b.baris) {
-        if (x.poBarisId !== barisId) continue;
-        qty += milli(x.qty);
-        qtyDasar += milli(x.qtyDasar);
-      }
+      for (const x of b.baris) if (x.poBarisId === barisId) qtyDasar += milli(x.qtyDasar);
     }
-    return { qty, qtyDasar };
+    return { qtyDasar };
   }
   private akhirnya(p: PoPalsu): KejadianPoPalsu | undefined {
     return this.kejadian.find((k) => k.poId === p.id && (AKHIR as readonly string[]).includes(k.jenis));
@@ -117,9 +129,10 @@ export class PoFake {
   private json(p: PoPalsu): M {
     return {
       id: p.id, nomor: p.nomor, tanggal: p.tanggal, supplier_id: p.supplierId, harga_termasuk_ppn: p.hargaTermasukPpn, catatan: p.catatan, total: p.total,
-      status: this.status(p),
+      status: this.status(p), supplier_pkp: p.supplierPkp,
       baris: this.baris.filter((b) => b.poId === p.id).sort((a, b) => a.urutan - b.urutan).map((b) => ({
-        id: b.id, urutan: b.urutan, barang_id: b.barangId, satuan_jual_id: b.satuanJualId, qty: b.qty, qty_dasar: b.qtyDasar, harga_satuan: b.hargaSatuan,
+        id: b.id, urutan: b.urutan, barang_id: b.barangId, satuan_jual_id: b.satuanJualId, qty: b.qty, isi: b.isi, qty_dasar: b.qtyDasar,
+        harga_satuan: b.hargaSatuan,
       })),
     };
   }
@@ -138,7 +151,7 @@ export class PoFake {
     }
     return {
       id: p.id, tokoId: p.tokoId, nomor: p.nomor, tanggal: p.tanggal, supplierId: s.id, supplierNama: s.nama, supplierAlamat: s.alamat, supplierTelepon: s.telepon,
-      supplierNpwp: s.npwp, hargaTermasukPpn: p.hargaTermasukPpn, catatan: p.catatan, total: p.total, dibuatOleh: p.dibuatOleh,
+      supplierNpwp: s.npwp, supplierPkp: p.supplierPkp, hargaTermasukPpn: p.hargaTermasukPpn, catatan: p.catatan, total: p.total, dibuatOleh: p.dibuatOleh,
       dibuatOlehNama: this.i.nama(p.dibuatOleh), dibuatPada: p.dibuatPada, status: this.status(p),
       keputusan: (kep?.jenis as "disetujui" | "ditolak" | undefined) ?? null, keputusanCatatan: kep?.catatan ?? null, keputusanOleh: kep?.dibuatOleh ?? null,
       keputusanOlehNama: kep ? this.i.nama(kep.dibuatOleh) : null, keputusanPada: kep?.dibuatPada ?? null,
@@ -158,11 +171,14 @@ export class PoFake {
     const sj = br.satuan.find((x) => x.id === b.satuanJualId)!;
     const d = this.diterima(b.id);
     const sisa = (a: bigint, c: bigint) => (a - c > 0n ? a - c : 0n);
+    // in the unit ordered: the base quantity over the PO line's isi, rounded to 3 decimals half away from zero (numeric(14,3))
+    const isi = milli(b.isi);
+    const sisaPo = milli(b.qty) * isi - d.qtyDasar * 1000n;
     return {
       id: b.id, poId: b.poId, urutan: b.urutan, barangId: br.id, kode: br.kode, nama: br.nama, satuanDasar: br.satuanDasar, satuanJualId: sj.id, satuan: sj.satuan,
-      isi: teks3(milli(sj.isi)), qty: teks3(milli(b.qty)), qtyDasar: teks3(milli(b.qtyDasar)), hargaSatuan: b.hargaSatuan,
-      jumlah: Number(bb(milli(b.qty) * BigInt(b.hargaSatuan), 1000n)), qtyDiterima: teks3(d.qty), qtyDasarDiterima: teks3(d.qtyDasar),
-      qtySisa: teks3(sisa(milli(b.qty), d.qty)), qtyDasarSisa: teks3(sisa(milli(b.qtyDasar), d.qtyDasar)),
+      isi: teks3(isi), isiSekarang: teks3(milli(sj.isi)), qty: teks3(milli(b.qty)), qtyDasar: teks3(milli(b.qtyDasar)), hargaSatuan: b.hargaSatuan,
+      jumlah: Number(bb(milli(b.qty) * BigInt(b.hargaSatuan), 1000n)), qtyDiterima: teks3(bb(d.qtyDasar * 1000n, isi)), qtyDasarDiterima: teks3(d.qtyDasar),
+      qtySisa: teks3(sisaPo > 0n ? bb(sisaPo, isi) : 0n), qtyDasarSisa: teks3(sisa(milli(b.qtyDasar), d.qtyDasar)),
     };
   }
   /** DaftarPo: tanggal in dari..sampai, optionally one status; tanggal DESC, nomor DESC, id ASC */
@@ -267,12 +283,12 @@ export class PoFake {
     // 8-9. number, header, lines
     const po: PoPalsu = {
       id: this.i.idBaru("4c"), tokoId: c.toko, nomor: this.nomorBerikut(c.toko, c.tanggal), supplierId: s.id, tanggal: c.tanggal, hargaTermasukPpn: incl,
-      catatan, total: h.total, dibuatOleh: c.uid, dibuatPada: c.waktu,
+      catatan, total: h.total, supplierPkp: s.pkp, dibuatOleh: c.uid, dibuatPada: c.waktu,
     };
     this.po.push(po);
     info.forEach((x, k) => this.baris.push({
       id: this.i.idBaru("4d"), poId: po.id, tokoId: c.toko, urutan: k + 1, barangId: x.b.id, satuanJualId: x.sj.id, qty: teks3(milli(x.qty)),
-      qtyDasar: teks3(x.qtyDasar), hargaSatuan: x.harga,
+      isi: teks3(milli(x.sj.isi)), qtyDasar: teks3(x.qtyDasar), hargaSatuan: x.harga,
     }));
     // 10. the owner's own PO is approved in the same action
     const kej = c.peran === "pemilik" ? this.catat(c, po, "disetujui", null) : null;
@@ -311,17 +327,24 @@ export class PoFake {
    * With `po_id` (already read as a uuid): the PO of this store, approved and open, the purchase's supplier and price basis, each linked line a
    * line of this PO with the same item and unit (hard refusals, for every caller). Then whether the purchase MATCHES: every line linked, the
    * linked base quantities summed per PO line at most what is open, each price at most the PO line's, and no money attached.
+   * [rev 3.50] Also differences, before the lines: a closed PO of a Koreksi replacement ('status', decision 362), the supplier's PKP other
+   * than the PO's ('supplier_pkp', decision 359), a tanggal_nota before the PO's date ('tanggal_nota', decision 361); per line, before the
+   * price, the unit's isi now other than the PO line's ('isi', decision 360). A Koreksi replacement is also taken by a 'selesai' or
+   * 'ditutup' PO.
    */
-  realisasi(c: Ctx, n: M, info: BarisRealisasi[], supplierId: string): HasilRealisasi | null {
+  realisasi(c: Ctx, n: M, info: BarisRealisasi[], kon: KonteksRealisasi): HasilRealisasi | null {
     if (typeof n.po_id !== "string") return null;
     const idPo = n.po_id.toLowerCase();
     const p = this.po.find((x) => x.id === idPo && x.tokoId === c.toko);
     if (!p) throw new Tolak("PO_TIDAK_DITEMUKAN", { po_id: idPo });
     const st = this.status(p);
-    if (st !== "disetujui") throw new Tolak("PO_TIDAK_TERBUKA", { po_id: p.id, status: st });
-    if (p.supplierId !== supplierId) throw new Tolak("PO_TIDAK_COCOK", { kolom: "supplier_id", baris: null, po_id: p.id });
+    if (st !== "disetujui" && !(kon.koreksi && (st === "selesai" || st === "ditutup"))) throw new Tolak("PO_TIDAK_TERBUKA", { po_id: p.id, status: st });
+    if (p.supplierId !== kon.supplierId) throw new Tolak("PO_TIDAK_COCOK", { kolom: "supplier_id", baris: null, po_id: p.id });
     if (p.hargaTermasukPpn !== (n.harga_termasuk_ppn === true)) throw new Tolak("PO_TIDAK_COCOK", { kolom: "harga_termasuk_ppn", baris: null, po_id: p.id });
     let beda: M | null = null;
+    if (st === "ditutup") beda = { kolom: "status", baris: null };
+    if (kon.supplierPkp !== p.supplierPkp) beda ??= { kolom: "supplier_pkp", baris: null };
+    if (String(n.tanggal_nota) < p.tanggal) beda ??= { kolom: "tanggal_nota", baris: null };
     const ambil = new Map<string, bigint>();
     const garis = n.baris as M[];
     for (let k = 0; k < garis.length; k += 1) {
@@ -334,7 +357,8 @@ export class PoFake {
       ambil.set(pb, (ambil.get(pb) ?? 0n) + milli(x.qty) * milli(x.sj.isi) / 1000n);
       const terima = this.diterima(pob.id).qtyDasar;
       const sisa = milli(pob.qtyDasar) - terima > 0n ? milli(pob.qtyDasar) - terima : 0n;
-      if (x.harga > pob.hargaSatuan) beda ??= { kolom: "harga_satuan", baris: k + 1 };
+      if (milli(x.sj.isi) !== milli(pob.isi)) beda ??= { kolom: "isi", baris: k + 1 };
+      else if (x.harga > pob.hargaSatuan) beda ??= { kolom: "harga_satuan", baris: k + 1 };
       else if (ambil.get(pb)! > sisa) beda ??= { kolom: "qty", baris: k + 1 };
     }
     if (typeof n.bayar === "object" && n.bayar !== null && !Array.isArray(n.bayar)) beda ??= { kolom: "bayar", baris: null };

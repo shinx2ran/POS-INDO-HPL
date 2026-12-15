@@ -4,7 +4,8 @@
 // Terbilang). Pure functions apart from the read; nothing here reads a clock or computes money: the total is the database's estimate.
 // [A4 web 2] (decision 358) The realisation: `formDariPo` (the purchase form from the PO's open lines, each linked) and `bedaPo` (what differs
 // from the PO as last read: an unlinked line, more than open in base units, a higher price, money attached), which tells an admin or a senior
-// whether the owner's approval is needed before sending; the database decides under the store lock.
+// whether the owner's approval is needed before sending; the database decides under the store lock. [rev 3.50] (decision 364) Also the
+// supplier's PKP and the nota date (decisions 359, 361) and each line's isi (decision 360), with base quantities compared exactly.
 import { normalUuid, type StatusPo, terbilang } from "@pos/kontrak";
 import type { Adapter } from "./adapter.ts";
 import type { BarisFormBeli, FormBeli } from "./pembelian.ts";
@@ -23,6 +24,8 @@ export interface PoRingkas {
   supplierAlamat: string | null;
   supplierTelepon: string | null;
   supplierNpwp: string | null;
+  /** [rev 3.50] (decision 359) the supplier's PKP at the PO; a receipt while the supplier's PKP is another is a difference */
+  supplierPkp: boolean;
   hargaTermasukPpn: boolean;
   catatan: string | null;
   /** the estimate at entry (hitung_pembelian over the lines with the supplier's PKP then) */
@@ -69,7 +72,10 @@ export interface PoBaris {
   satuanDasar: string;
   satuanJualId: string;
   satuan: string;
+  /** [rev 3.50] (decision 360) the unit's isi at the PO (the line's own); qtyDiterima and qtySisa are in this unit */
   isi: string;
+  /** the unit's isi now: a receipt in the unit while it differs from `isi` is a difference */
+  isiSekarang: string;
   qty: string;
   qtyDasar: string;
   hargaSatuan: number;
@@ -117,7 +123,7 @@ export function kePo(r: R): PoRingkas {
   return {
     id: u(r.id), tokoId: u(r.tokoId), nomor: teks(r.nomor), tanggal: teks(r.tanggal), supplierId: u(r.supplierId), supplierNama: teks(r.supplierNama),
     supplierAlamat: teksN(r.supplierAlamat), supplierTelepon: teksN(r.supplierTelepon), supplierNpwp: teksN(r.supplierNpwp),
-    hargaTermasukPpn: r.hargaTermasukPpn === true, catatan: teksN(r.catatan), total: uang(r.total), dibuatOleh: teks(r.dibuatOleh),
+    supplierPkp: r.supplierPkp === true, hargaTermasukPpn: r.hargaTermasukPpn === true, catatan: teksN(r.catatan), total: uang(r.total), dibuatOleh: teks(r.dibuatOleh),
     dibuatOlehNama: teksN(r.dibuatOlehNama), dibuatPada: teks(r.dibuatPada), status: status(r.status),
     keputusan: kep, keputusanCatatan: teksN(r.keputusanCatatan), keputusanOleh: teksN(r.keputusanOleh), keputusanOlehNama: teksN(r.keputusanOlehNama),
     keputusanPada: teksN(r.keputusanPada), akhir, akhirCatatan: teksN(r.akhirCatatan), akhirOleh: teksN(r.akhirOleh), akhirOlehNama: teksN(r.akhirOlehNama),
@@ -132,7 +138,7 @@ export function keKopPo(r: R): KopPo {
 export function kePoBaris(r: R): PoBaris {
   return {
     id: u(r.id), poId: u(r.poId), urutan: uang(r.urutan), barangId: u(r.barangId), kode: teks(r.kode), nama: teks(r.nama), satuanDasar: teks(r.satuanDasar),
-    satuanJualId: u(r.satuanJualId), satuan: teks(r.satuan), isi: teks(r.isi), qty: teks(r.qty), qtyDasar: teks(r.qtyDasar), hargaSatuan: uang(r.hargaSatuan),
+    satuanJualId: u(r.satuanJualId), satuan: teks(r.satuan), isi: teks(r.isi), isiSekarang: teks(r.isiSekarang), qty: teks(r.qty), qtyDasar: teks(r.qtyDasar), hargaSatuan: uang(r.hargaSatuan),
     jumlah: uang(r.jumlah), qtyDiterima: teks(r.qtyDiterima), qtyDasarDiterima: teks(r.qtyDasarDiterima), qtySisa: teks(r.qtySisa), qtyDasarSisa: teks(r.qtyDasarSisa),
   };
 }
@@ -198,7 +204,8 @@ export function formDariPo(d: PoDetail, hari: string): FormBeli {
     baris: d.baris.filter((b) => (milliQty(b.qtySisa) ?? 0n) > 0n).map((b) => {
       const qty = teksMilli(milliQty(b.qtySisa)!);
       return {
-        kunci: `po-${b.id}`, barangId: b.barangId, satuanJualId: b.satuanJualId, kode: b.kode, nama: b.nama, satuan: b.satuan, isi: b.isi,
+        // [rev 3.50] (decision 364) the unit's isi now: the purchase line is received in the unit as it is (a change is a difference)
+        kunci: `po-${b.id}`, barangId: b.barangId, satuanJualId: b.satuanJualId, kode: b.kode, nama: b.nama, satuan: b.satuan, isi: b.isiSekarang || b.isi,
         qty, qtyTeks: qty.replace(".", ","), harga: b.hargaSatuan, poBarisId: b.id,
       };
     }),
@@ -206,14 +213,23 @@ export function formDariPo(d: PoDetail, hari: string): FormBeli {
 }
 
 /** What makes one purchase line differ from its PO (the screen's words for decision 358's "difference"). */
-export type BedaBaris = "tidak_di_po" | "qty" | "harga";
-export const LABEL_BEDA: Record<BedaBaris, string> = { tidak_di_po: "Tidak ada di PO", qty: "Lebih dari sisa PO", harga: "Harga di atas PO" };
+export type BedaBaris = "tidak_di_po" | "isi" | "qty" | "harga";
+/** [rev 3.50] (decision 364) What makes the whole purchase differ from its PO (decisions 359, 361). */
+export type BedaKepala = "supplier_pkp" | "tanggal_nota";
+export const LABEL_BEDA: Record<BedaBaris | BedaKepala, string> = {
+  tidak_di_po: "Tidak ada di PO", isi: "Isi satuan berubah", qty: "Lebih dari sisa PO", harga: "Harga di atas PO",
+  supplier_pkp: "Status PKP supplier berubah", tanggal_nota: "Tanggal nota sebelum PO",
+};
 
 export interface BedaPo {
   /** per form line: its PO line (null when not linked, or not a line of this PO) and its differences */
   baris: { po: PoBaris | null; beda: BedaBaris[] }[];
   /** money attached to the purchase (decision 358: a difference, the PO approves goods and prices, not paying) */
   bayar: boolean;
+  /** [rev 3.50] (decision 364) the supplier's PKP now other than at the PO (decision 359) */
+  supplierPkp: boolean;
+  /** [rev 3.50] (decision 364) the nota dated before the PO (decision 361) */
+  tanggalNota: boolean;
   kasTunai: boolean;
   /** nothing differs: the admin's or the senior's purchase saves without the owner's approval */
   cocok: boolean;
@@ -223,8 +239,12 @@ export interface BedaPo {
  * [rev 3.50] (decision 358) Step 9a's "matches" as the screen can see it, from the PO as last read: every line linked to a line of this PO,
  * the linked base quantities (qty x isi, exact) summed per PO line at most what is open, each price at most the PO line's, and no money
  * attached. The database decides (it reads the open quantity under the store lock); this only tells the user before sending.
+ * [rev 3.50] (decision 364) Base quantities in millionths (qty and isi have 3 decimals each), so nothing is truncated: SQL compares
+ * qty x isi exactly. Also differences: the supplier's PKP (`supplierPkp`: the supplier's PKP now, or the answer typed while unknown;
+ * null = not known yet, not shown, the database asks it first) other than the PO's, a nota dated before the PO, and a line whose isi is
+ * not the PO line's.
  */
-export function bedaPo(f: Pick<FormBeli, "baris" | "bayar" | "kasTunai">, d: PoDetail): BedaPo {
+export function bedaPo(f: Pick<FormBeli, "baris" | "bayar" | "kasTunai" | "tanggalNota">, d: PoDetail, supplierPkp: boolean | null = null): BedaPo {
   const ambil = new Map<string, bigint>();
   const baris = f.baris.map((b) => {
     const po = b.poBarisId ? (d.baris.find((x) => x.id === b.poBarisId) ?? null) : null;
@@ -232,18 +252,21 @@ export function bedaPo(f: Pick<FormBeli, "baris" | "bayar" | "kasTunai">, d: PoD
     const beda: BedaBaris[] = [];
     const q = milliQty(b.qty);
     const isi = milliQty(b.isi);
-    if (q !== null && isi !== null) ambil.set(po.id, (ambil.get(po.id) ?? 0n) + (q * isi) / 1000n);
+    if (q !== null && isi !== null) ambil.set(po.id, (ambil.get(po.id) ?? 0n) + q * isi);
+    if (isi !== null && isi !== milliQty(po.isi)) beda.push("isi");
     if (b.harga > po.hargaSatuan) beda.push("harga");
     return { po, beda };
   });
-  // a PO line received by two form lines: both are over when their sum is
+  // a PO line received by two form lines: both are over when their sum is (both sides in millionths of a base unit)
   for (const x of baris) {
     if (!x.po) continue;
-    if ((ambil.get(x.po.id) ?? 0n) > (milliQty(x.po.qtyDasarSisa) ?? 0n)) x.beda.unshift("qty");
+    if ((ambil.get(x.po.id) ?? 0n) > (milliQty(x.po.qtyDasarSisa) ?? 0n) * 1000n) x.beda.unshift("qty");
   }
   const bayar = f.bayar !== null;
   const kasTunai = f.kasTunai.length > 0;
-  return { baris, bayar, kasTunai, cocok: !bayar && !kasTunai && baris.every((x) => x.beda.length === 0) };
+  const beda = { supplierPkp: supplierPkp !== null && supplierPkp !== d.po.supplierPkp, tanggalNota: f.tanggalNota < d.po.tanggal };
+  return { baris, bayar, kasTunai, ...beda,
+    cocok: !bayar && !kasTunai && !beda.supplierPkp && !beda.tanggalNota && baris.every((x) => x.beda.length === 0) };
 }
 
 /** "Terbilang" of the print: the amount in words with "rupiah", the first letter capital. */

@@ -521,7 +521,10 @@ export type StatusPo = "menunggu" | "ditolak" | "dibatalkan" | "disetujui" | "se
 export interface PesananPembelianJawaban {
   id: string; nomor: string; tanggal: string; supplier_id: string; harga_termasuk_ppn: boolean; catatan: string | null;
   total: number; status: StatusPo;
-  baris: { id: string; urutan: number; barang_id: string; satuan_jual_id: string; qty: string; qty_dasar: string; harga_satuan: number }[];
+  /** [rev 3.50] (decision 359) the supplier's PKP at the PO */
+  supplier_pkp: boolean;
+  /** [rev 3.50] (decision 360) isi: the unit's isi at the PO (qty_dasar = qty x isi) */
+  baris: { id: string; urutan: number; barang_id: string; satuan_jual_id: string; qty: string; isi: string; qty_dasar: string; harga_satuan: number }[];
 }
 /** [rev 3.50] simpan_po, putuskan_po, batalkan_po, tutup_po: the PO after the action, and the kejadian_po row written
  *  (simpan_po: the owner's approval row, null for an admin's PO, which waits). */

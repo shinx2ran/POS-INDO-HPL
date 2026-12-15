@@ -411,7 +411,7 @@ export class PembelianPalsu {
       nomorNota: b.nomorNota, tanggalNota: b.tanggalNota, tanggalTerima: b.tanggalTerima, tanggal: b.tanggal, caraBayar: b.caraBayar,
       jatuhTempo: b.jatuhTempo, hargaTermasukPpn: b.hargaTermasukPpn, supplierPkp: b.supplierPkp, pkpPembeli: b.pkpPembeli,
       ppnDapatDikreditkan: b.ppnDapatDikreditkan, hargaJual: b.hargaJual, ppn: b.ppn, pembulatanPajak: b.pembulatanPajak, total: b.total,
-      dasarBiaya: b.dasarBiaya, menggantiPembelianId: b.menggantiId, catatan: b.catatan,
+      dasarBiaya: b.dasarBiaya, menggantiPembelianId: b.menggantiId, catatan: b.catatan, poId: b.poId,
       baris: b.baris.map((x) => ({
         ...x,
         ongkir: this.ongkir.flatMap((o) => o.baris.filter((ob) => ob.barisPembelianId === x.id)
@@ -823,7 +823,7 @@ export class PembelianPalsu {
     });
     for (const x of nonaktif) per("BARANG_NONAKTIF", x);
     // 9a. [rev 3.50] (decision 358) the purchase order this purchase realises
-    const real = this.po?.realisasi(c, n, info, s.id) ?? null;
+    const real = this.po?.realisasi(c, n, info, { supplierId: s.id, supplierPkp: pkpSup, koreksi: opsi.mengganti !== undefined }) ?? null;
     let h;
     try {
       h = hitungPembelian({
@@ -1017,6 +1017,22 @@ export class PembelianPalsu {
         const lama = this.pembelian.find((b) => b.id === idB && b.tokoId === c.toko && b.jenis === "pembelian");
         if (!lama) throw new Tolak("PEMBELIAN_TIDAK_DITEMUKAN", { pembelian_id: idB });
         if (String(pg.supplier_id).toLowerCase() !== lama.supplierId) throw new Tolak("KOREKSI_SUPPLIER_BEDA", { supplier_id: lama.supplierId });
+        // 2a. [rev 3.50] (decision 362) the replacement keeps the old purchase's PO link: the same po_id (none when it had none), and a PO line
+        // the old purchase linked stays linked while the replacement has a line of its item and unit
+        if ((typeof pg.po_id === "string" ? pg.po_id.toLowerCase() : null) !== lama.poId) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "pengganti.po_id" });
+        if (lama.poId !== null && Array.isArray(pg.baris)) {
+          const garis = pg.baris as M[];
+          const taut = (x: M) => (typeof x.po_baris_id === "string" ? x.po_baris_id.toLowerCase() : null);
+          garis.forEach((x, i) => {
+            if (taut(x) !== null) return;
+            const lepas = lama.baris.some((bl) => {
+              if (bl.poBarisId === null || garis.some((y) => taut(y) === bl.poBarisId)) return false;
+              const o = this.po?.baris.find((y) => y.id === bl.poBarisId);
+              return o !== undefined && o.barangId === String(x.barang_id).toLowerCase() && o.satuanJualId === String(x.satuan_jual_id).toLowerCase();
+            });
+            if (lepas) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `pengganti.baris[${i + 1}].po_baris_id` });
+          });
+        }
         const r = this.balikPembelian(c, idB, alasan, String(m.persetujuan_id), "koreksi_pembelian", Math.max(lama.total, Number(pg.total_tampil)),
           { rujukan_id: idB, pengganti: pg });
         const sendiri: { kode: string; rincian: unknown }[] = [];

@@ -667,6 +667,7 @@ export const KASUS: Kasus[] = [
   k("BPS1", "satuan_barang", { satuan_jual_id: SJ4 }),
   k("BPS1", "urutan", { urutan: 0 }),
   k("BPS1", "qty", { qty: 0, qty_dasar: 0 }),
+  k("BPS1", "qty", { isi: 0, qty_dasar: 0 }),   // [rev 3.50] decision 360
   k("BPS1", "qty_dasar", { qty_dasar: 11 }),
   k("BPS1", "qty_bulat", { qty: 0.5, qty_dasar: 0.5 }),
   k("BPS1", "qty_pecahan", { barang_id: B3, satuan_jual_id: SJ4, qty: 2.25, qty_dasar: 2.25 }),

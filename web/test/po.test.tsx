@@ -381,6 +381,31 @@ describe("Cetak PO (A4)", () => {
     await waitFor(() => expect(document.documentElement.classList.contains("cetak-laporan")).toBe(false));
   });
 
+  it("[rev 3.50] (decision 366) prices before PPN from a PKP supplier: Subtotal and PPN above Total, adding up to it; none otherwise", async () => {
+    let po: Awaited<ReturnType<typeof buatPo>> | null = null;
+    let incl: Awaited<ReturnType<typeof buatPo>> | null = null;
+    let nonPkp: Awaited<ReturnType<typeof buatPo>> | null = null;
+    const a = await siap("pemilik@contoh.test", async (x) => {
+      po = await buatPo(x, { qty: "2", harga: 150_000 });
+      incl = await buatPo(x, { qty: "2", harga: 150_000, incl: true });
+      nonPkp = await buatPo(x, { qty: "2", harga: 150_000, supplier: BANGUNAN });
+    });
+    let v = pasang(a, `/po/${po!.id}`);
+    let lembar = await screen.findByRole("region", { name: "Lembar PO" });
+    expect(within(lembar).getByTestId("cetak-subtotal-po").textContent).toBe("Rp 300.000");
+    expect(within(lembar).getByTestId("cetak-ppn-po").textContent).toBe("Rp 33.000");
+    expect(within(lembar).getByTestId("cetak-total-po").textContent).toBe("Rp 333.000");
+    expect([...lembar.querySelectorAll(".lembar-po-total th")].map((x) => x.textContent)).toEqual(["Subtotal", "PPN", "Total", "Terbilang"]);
+    v.unmount();
+    for (const lain of [incl!, nonPkp!]) {
+      v = pasang(a, `/po/${lain.id}`);
+      lembar = await screen.findByRole("region", { name: "Lembar PO" });
+      expect(within(lembar).queryByTestId("cetak-subtotal-po")).toBeNull();
+      expect(within(lembar).queryByTestId("cetak-ppn-po")).toBeNull();
+      v.unmount();
+    }
+  });
+
   it("a store that is not PKP prints no NPWP", async () => {
     let po: Awaited<ReturnType<typeof buatPo>> | null = null;
     const a = await siap("pemilik@contoh.test", async (x) => {

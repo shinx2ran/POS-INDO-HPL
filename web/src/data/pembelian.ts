@@ -126,16 +126,20 @@ export function muatanPembelian(f: FormBeli, totalTampil: number, opsi: { suppli
   return m;
 }
 
-/** A form filled from a stored purchase (the Koreksi screen starts from the old purchase). */
+/**
+ * A form filled from a stored purchase (the Koreksi screen starts from the old purchase). [rev 3.50] (decision 363) With the old purchase's
+ * PO link: its po_id and each line's po_baris_id, so the replacement names the same PO and lines (koreksi_pembelian step 2a refuses a
+ * replacement that drops or adds the PO, or leaves a linked PO line unlinked).
+ */
 export function formDariPembelian(p: PembelianDetail, hari: string): FormBeli {
   return {
     supplierId: p.supplierId, supplierPkp: p.supplierPkp, nomorNota: p.nomorNota, tanggalNota: p.tanggalNota, tanggalTerima: p.tanggalTerima,
     caraBayar: p.caraBayar, jatuhTempo: p.caraBayar === "tempo" ? p.jatuhTempo : "", hargaTermasukPpn: p.hargaTermasukPpn,
     baris: p.baris.map((b, i) => ({
       kunci: `${hari}-${i}`, barangId: b.barangId, satuanJualId: b.satuanJualId, kode: b.kodeBarang, nama: b.namaBarang, satuan: b.satuan,
-      isi: b.isi, qty: b.qty, qtyTeks: b.qty.replace(".", ","), harga: b.hargaSatuan,
+      isi: b.isi, qty: b.qty, qtyTeks: b.qty.replace(".", ","), harga: b.hargaSatuan, poBarisId: b.poBarisId,
     })),
-    faktur: null, kasTunai: [], bayar: null, catatan: p.catatan ?? "",
+    faktur: null, kasTunai: [], bayar: null, catatan: p.catatan ?? "", poId: p.poId,
   };
 }
 

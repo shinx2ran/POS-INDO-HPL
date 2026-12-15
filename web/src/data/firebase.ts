@@ -200,12 +200,12 @@ const kePembelian = (r: R): PembelianDetail => ({
   jatuhTempo: String(r.jatuhTempo), hargaTermasukPpn: r.hargaTermasukPpn === true, supplierPkp: r.supplierPkp === true,
   pkpPembeli: r.pkpPembeli === true, ppnDapatDikreditkan: r.ppnDapatDikreditkan === true, hargaJual: n(r.hargaJual), ppn: n(r.ppn),
   pembulatanPajak: n(r.pembulatanPajak), total: n(r.total), dasarBiaya: n(r.dasarBiaya), menggantiPembelianId: uN(r.menggantiPembelianId),
-  catatan: s(r.catatan),
+  catatan: s(r.catatan), poId: uN(r.poId),
   baris: ((r.barisPembelians_on_pembelian as R[] | undefined) ?? []).map((b) => ({
     id: u(b.id), noBaris: n(b.noBaris), barangId: u(b.barangId), satuanJualId: u(b.satuanJualId), kodeBarang: String(b.kodeBarang),
     namaBarang: String(b.namaBarang), satuan: String(b.satuan), isi: qty(b.isi), qty: qty(b.qty), qtyDasar: qty(b.qtyDasar),
     hargaSatuan: n(b.hargaSatuan), jumlah: n(b.jumlah), hargaJual: n(b.hargaJual), ppn: n(b.ppn), pembulatan: n(b.pembulatan),
-    dasarBiaya: n(b.dasarBiaya), biayaSatuan: n(b.biayaSatuan),
+    dasarBiaya: n(b.dasarBiaya), biayaSatuan: n(b.biayaSatuan), poBarisId: uN(b.poBarisId),
     ongkir: ((b.barisPembagianOngkirs_on_barisPembelian as R[] | undefined) ?? []).map((o) => {
       const po = (o.pembagianOngkir as R | undefined) ?? {};
       return { pembagianOngkirId: u(po.id), nomorTagihan: String(po.nomorTagihan ?? ""), jenis: String(po.jenis ?? ""), bagian: n(o.bagian), ongkirSatuan: n(o.ongkirSatuan) };

@@ -32,7 +32,7 @@ import { qtyMasukan, qtyTampil, rupiah, tanggalTampil, tanggalWib, waktuTampil }
 import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, PilihSupplier, periksaNiat } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { KotakQty } from "../komponen/KotakQty.tsx";
-import { type HasilTulis, useNiat } from "../komponen/niat.ts";
+import { type HasilTulis, niatTerbukaTersimpan, useNiat } from "../komponen/niat.ts";
 import { Kartu, Lencana } from "../komponen/tampil.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -524,7 +524,7 @@ function DetailPo({ id }: { id: string }) {
           {tulis && bolehTutupPo(p) ? <Tombol varian="kedua" disabled={kunci} onClick={() => { mulai(); setAkhir({ nama: "tutup", alasan: "" }); }}>Tutup PO</Tombol> : null}
           {bolehTerimaPo(p) ? <Tombol disabled={kunci} onClick={() => navigate(`/pembelian/baru?po=${p.id}`)}>Terima barang</Tombol> : null}
         </div>
-        {pemilik ? <KeputusanPo toko={toko} po={p} onSelesai={(teks) => { mulai(); setHasil(teks); void muat(); }} onTolak={() => void muat()} /> : null}
+        {pemilik ? <KeputusanPo toko={toko} po={p} onSelesai={(teks) => { mulai(); setHasil(teks); void muat(); }} onTolak={(j) => { setTolak(j); void muat(); }} /> : null}
         {akhir && tulis ? (
           <fieldset disabled={kunci} aria-label={JUDUL_AKHIR[akhir.nama]} className="flex max-w-md flex-col gap-2 rounded bg-white p-3">
             <h3 className="font-semibold">{JUDUL_AKHIR[akhir.nama]}</h3>
@@ -561,9 +561,15 @@ export function riwayatPo(p: PoRingkas): string[] {
  * The A4 sheet "PESANAN PEMBELIAN": the store's letterhead (nama nota, alamat, telepon, NPWP while PKP: as DetailPo gives it), Nomor,
  * Tanggal, Kepada (the supplier), the lines, Total (the database's estimate) and Terbilang, and two signature spaces. Shown only while it
  * prints (app.css: `.lembar-po` under html.cetak-laporan); in the page for the screen readers and the tests.
+ * [rev 3.50] (decision 366) Prices before PPN from a supplier that was PKP at the PO: Subtotal (the lines' Jumlah summed) and PPN (Total minus
+ * Subtotal) above Total, so the sheet adds up. Exact, in whole rupiah: with prices before PPN hitung_pembelian (3.7) gives each line
+ * harga_jual = its Jumlah and no rounding, so Total = the Jumlah summed + the PPN. Otherwise Total is the lines' sum and nothing is added.
  */
 export function LembarPo({ detail }: { detail: PoDetail }) {
   const { po: p, kop, baris } = detail;
+  const subtotal = baris.reduce((a, b) => a + BigInt(b.jumlah), 0n);
+  const ppn = BigInt(p.total) - subtotal;
+  const rincianPpn = !p.hargaTermasukPpn && p.supplierPkp && ppn >= 0n;
   return (
     <section className="lembar-po" aria-label="Lembar PO">
       <div className="lembar-po-kop">
@@ -598,6 +604,12 @@ export function LembarPo({ detail }: { detail: PoDetail }) {
       <div className="lembar-po-ppn">{p.hargaTermasukPpn ? "Harga termasuk PPN" : "Harga belum termasuk PPN"}</div>
       <table className="lembar-po-total">
         <tbody>
+          {rincianPpn ? (
+            <>
+              <tr><th>Subtotal</th><td className="angka" data-testid="cetak-subtotal-po">{rupiah(Number(subtotal))}</td></tr>
+              <tr><th>PPN</th><td className="angka" data-testid="cetak-ppn-po">{rupiah(Number(ppn))}</td></tr>
+            </>
+          ) : null}
           <tr><th>Total</th><td className="angka" data-testid="cetak-total-po">{rupiah(p.total)}</td></tr>
           <tr><th>Terbilang</th><td data-testid="cetak-terbilang-po">{terbilangRupiah(p.total)}</td></tr>
         </tbody>
@@ -615,16 +627,29 @@ export function LembarPo({ detail }: { detail: PoDetail }) {
 export const bolehTerimaPo = (p: Pick<PoRingkas, "status">): boolean => p.status === "disetujui";
 
 const NAMA_PUTUS = "putus";
-interface TampilPutus { label: string; keputusan: "disetujui" | "ditolak"; catatan: string }
+/** The storage name of a PO's decision (`po-putus-<id>`); [rev 3.50] (decision 365) /persetujuan lists the open ones by this prefix. */
+export const SIMPAN_PUTUS_PO = "po-putus-";
+/** [rev 3.50] (decision 365) `po`: the PO as shown when the decision was sent, so a list that no longer has it can still show it frozen */
+interface TampilPutus { label: string; keputusan: "disetujui" | "ditolak"; catatan: string; po?: PoRingkas }
+
+/** [rev 3.50] (decision 365) The POs whose decision is still open in this tab (on its way or frozen), as shown when it was sent. */
+export function poPutusTerbuka(uid: string, toko: string): PoRingkas[] {
+  return niatTerbukaTersimpan(uid, toko, SIMPAN_PUTUS_PO).flatMap((x) => {
+    const po = x.nama === NAMA_PUTUS ? (x.tampil as TampilPutus | undefined)?.po : undefined;
+    return po && x.simpan === `${SIMPAN_PUTUS_PO}${po.id}` ? [po] : [];
+  });
+}
 
 /**
  * The owner's decision of a waiting PO (putuskan_po, decision 354: no expiry, from the phone): a note, "Setujui" or "Tolak". One request key per
  * PO kept in the tab (storage `po-putus-<id>`): kept after a refusal, ended at ok; an unknown outcome freezes it (only "Kirim ulang" or
  * "Periksa"), here and on the other page that shows the same PO. Shown while the PO waits, or while a decision of it is frozen.
- * `onSelesai` gets the sentence to show (the PO leaves the waiting list).
+ * `onSelesai` gets the sentence to show (the PO leaves the waiting list). [rev 3.50] (decision 365) `onTolak` gets the refusal and the
+ * caller shows it (a refused decision usually means the PO is no longer waiting, so this part is gone after the read again); without
+ * `onTolak` it is shown here.
  */
-export function KeputusanPo({ toko, po, onSelesai, onTolak }: { toko: string; po: PoRingkas; onSelesai: (teks: string) => void; onTolak?: () => void }) {
-  const niat = useNiat(toko, { simpan: `po-putus-${po.id}` });
+export function KeputusanPo({ toko, po, onSelesai, onTolak }: { toko: string; po: PoRingkas; onSelesai: (teks: string) => void; onTolak?: (j: Jawaban) => void }) {
+  const niat = useNiat(toko, { simpan: `${SIMPAN_PUTUS_PO}${po.id}` });
   const [pulih] = useState(() => (niat.tidakPasti(NAMA_PUTUS) ? ((niat.tampilnya(NAMA_PUTUS) as TampilPutus | undefined) ?? null) : null));
   const [catatan, setCatatan] = useState(pulih?.catatan ?? "");
   const [tolak, setTolak] = useState<Jawaban | null>(null);
@@ -647,13 +672,13 @@ export function KeputusanPo({ toko, po, onSelesai, onTolak }: { toko: string; po
   }, []);
   const urus = (h: HasilTulis<M>) => {
     if (h.jenis === "ok") selesai(h.jawaban);
-    else if (h.jenis === "tolak") { setTolak(h.jawaban); onTolak?.(); }
+    else if (h.jenis === "tolak") { if (onTolak) onTolak(h.jawaban); else setTolak(h.jawaban); }
     else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
   };
   const putuskan = async (keputusan: "disetujui" | "ditolak") => {
     setTolak(null);
     setPesan(null);
-    const tampil: TampilPutus = { label: `${keputusan === "disetujui" ? "Setujui" : "Tolak"} PO ${po.nomor}`, keputusan, catatan };
+    const tampil: TampilPutus = { label: `${keputusan === "disetujui" ? "Setujui" : "Tolak"} PO ${po.nomor}`, keputusan, catatan, po };
     urus(await niat.tulis(NAMA_PUTUS, "putuskan_po", muatanPutuskanPo(po.id, keputusan, catatan), tampil));
   };
   const ulang = async () => { setTolak(null); setPesan(null); urus(await niat.ulang(NAMA_PUTUS, "putuskan_po")); };

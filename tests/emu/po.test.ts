@@ -103,10 +103,11 @@ describe("the admin's PO through route A (AksiLangsung), decided by the owner", 
     expect(j.ok, JSON.stringify(j)).toBe(true);
     expect((await menunggu(pemilik, CV)).filter((x) => x.id === PO)).toEqual([]);
     const d = await detail(admin, CV, PO);
-    expect(d.vPos.map((x: J) => [x.status, x.keputusan, x.keputusanCatatan, x.keputusanOleh, x.tokoNamaNota, x.supplierNama])).toEqual([
-      ["disetujui", "disetujui", "Oke", PEMILIK, "CV UJI SENTOSA", `PT Emu Pesanan ${TAG}`]]);
-    expect(d.vPoBarises.map((x: J) => [x.urutan, x.barangId, x.qty, x.qtyDiterima, x.qtySisa, Number(x.jumlah)])).toEqual([
-      [1, BRG.trip, "3.000", "0.000", "3.000", 150_000]]);
+    expect(d.vPos.map((x: J) => [x.status, x.keputusan, x.keputusanCatatan, x.keputusanOleh, x.tokoNamaNota, x.supplierNama, x.supplierPkp])).toEqual([
+      ["disetujui", "disetujui", "Oke", PEMILIK, "CV UJI SENTOSA", `PT Emu Pesanan ${TAG}`, false]]);
+    // [rev 3.50] (decisions 359, 360) the PO's supplier PKP; the line's isi at the PO and the unit's isi now
+    expect(d.vPoBarises.map((x: J) => [x.urutan, x.barangId, x.qty, x.isi, x.isiSekarang, x.qtyDiterima, x.qtySisa, Number(x.jumlah)])).toEqual([
+      [1, BRG.trip, "3.000", "1.000", "1.000", "0.000", "3.000", 150_000]]);
     // the CV's PO named on TOKO2 by the owner: not there
     expect((await detail(pemilik, TOKO2, PO)).vPos).toEqual([]);
   });
@@ -124,6 +125,9 @@ describe("the admin's PO through route A (AksiLangsung), decided by the owner", 
     const d = await detail(admin, CV, PO);
     expect(d.vPos.map((x: J) => x.status)).toEqual(["disetujui"]);
     expect(d.vPoBarises.map((x: J) => [x.qty, x.qtyDiterima, x.qtySisa])).toEqual([["3.000", "2.000", "1.000"]]);
+    // [rev 3.50] (decision 363) PembelianById names the PO and each line's PO line (the Koreksi screen keeps the link)
+    const b = rapi(await kueri<J>(admin.dc, "PembelianById", { toko: CV, id: j.data.pembelian.id })).pembelians as J[];
+    expect(b.map((x: J) => [x.poId, (x.barisPembelians_on_pembelian as J[]).map((y: J) => y.poBarisId)])).toEqual([[PO, [PO_BARIS]]]);
   });
 
   it("closed by the admin (posdb tidy-up): ditutup in DaftarPo", async () => {

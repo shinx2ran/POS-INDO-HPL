@@ -1681,9 +1681,9 @@ END $$;
 
 -- [rev 3.50] 2.3.50 baris_pesanan_pembelian (append-only): the PO's store = the item's store; the unit is the item's;
 -- urutan >= 1; qty > 0 with at most 3 decimals and the item's quantity rule (as baris_pembelian: whole when the item
--- takes no fractions, at most 1 decimal otherwise); qty_dasar = qty * the unit's isi; harga_satuan 0..9e12.
+-- takes no fractions, at most 1 decimal otherwise); [rev 3.50] (decision 360) isi > 0 (the unit's isi at the PO, a
+-- snapshot as baris_pembelian.isi) and qty_dasar = qty * isi; harga_satuan 0..9e12.
 CREATE OR REPLACE FUNCTION _cek_baris_pesanan_pembelian() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE v_isi numeric;
 BEGIN
   IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
   IF NOT EXISTS (SELECT 1 FROM pesanan_pembelian o WHERE o.id = NEW.po_id AND o.toko_id = NEW.toko_id) THEN
@@ -1692,11 +1692,12 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM barang b WHERE b.id = NEW.barang_id AND b.toko_id = NEW.toko_id) THEN
     RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:barang_toko' USING ERRCODE = 'PT422';
   END IF;
-  SELECT s.isi INTO v_isi FROM satuan_jual s WHERE s.id = NEW.satuan_jual_id AND s.barang_id = NEW.barang_id;
-  IF NOT FOUND THEN RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:satuan_barang' USING ERRCODE = 'PT422'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM satuan_jual s WHERE s.id = NEW.satuan_jual_id AND s.barang_id = NEW.barang_id) THEN
+    RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:satuan_barang' USING ERRCODE = 'PT422';
+  END IF;
   IF NEW.urutan < 1 THEN RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:urutan' USING ERRCODE = 'PT422'; END IF;
-  IF NEW.qty <= 0 THEN RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:qty' USING ERRCODE = 'PT422'; END IF;
-  IF NEW.qty_dasar <> NEW.qty * v_isi THEN RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:qty_dasar' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.qty <= 0 OR NEW.isi <= 0 THEN RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:qty' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.qty_dasar <> NEW.qty * NEW.isi THEN RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:qty_dasar' USING ERRCODE = 'PT422'; END IF;
   IF NOT (SELECT b.qty_pecahan_boleh FROM barang b WHERE b.id = NEW.barang_id)
      AND (NEW.qty <> trunc(NEW.qty) OR NEW.qty_dasar <> trunc(NEW.qty_dasar)) THEN
     RAISE EXCEPTION 'ATURAN:baris_pesanan_pembelian:qty_bulat' USING ERRCODE = 'PT422';

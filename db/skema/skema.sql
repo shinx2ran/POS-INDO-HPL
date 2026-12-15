@@ -194,6 +194,7 @@ CREATE TABLE public.baris_pesanan_pembelian (
     toko_id uuid NOT NULL,
     dibuat_pada timestamp with time zone NOT NULL,
     harga_satuan bigint NOT NULL,
+    isi numeric(14,3) NOT NULL,
     qty numeric(14,3) NOT NULL,
     qty_dasar numeric(14,3) NOT NULL,
     urutan integer NOT NULL
@@ -778,6 +779,7 @@ CREATE TABLE public.pesanan_pembelian (
     harga_termasuk_ppn boolean NOT NULL,
     nomor text NOT NULL,
     permintaan_aksi_id uuid NOT NULL,
+    supplier_pkp boolean NOT NULL,
     tanggal date NOT NULL,
     total bigint NOT NULL
 );

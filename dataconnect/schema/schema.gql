@@ -1070,6 +1070,7 @@ type PesananPembelian @table(name: "pesanan_pembelian")
   hargaTermasukPpn: Boolean!                 # harga_termasuk_ppn: how the line prices were typed (as a purchase)
   catatan: String                            # <=200
   total: Int64!                              # the estimate: hitung_pembelian over the lines with the supplier's PKP and the store's tax settings at that time; 0..9e12
+  supplierPkp: Boolean!                      # [rev 3.50] (decision 359) supplier_pkp: the supplier's PKP at the PO (the estimate's); a receipt while the supplier's PKP differs is a difference
   dibuatOleh: String!
   permintaanAksiId: UUID!
   dibuatPada: Timestamp!
@@ -1085,7 +1086,8 @@ type BarisPesananPembelian @table(name: "baris_pesanan_pembelian")
   barang: Barang!
   satuanJual: SatuanJual!                    # the unit ordered (a satuan_jual of the item)
   qty: Float! @col(dataType: "numeric(14,3)")        # > 0, in the unit ordered
-  qtyDasar: Float! @col(dataType: "numeric(14,3)")   # = qty * the unit's isi
+  isi: Float! @col(dataType: "numeric(14,3)")        # [rev 3.50] (decision 360) the unit's isi at the PO (snapshot); a receipt in that unit with another isi now is a difference
+  qtyDasar: Float! @col(dataType: "numeric(14,3)")   # = qty * isi
   hargaSatuan: Int64!                        # per unit ordered, incl. or excl. PPN per the PO's harga_termasuk_ppn; 0..9e12
   dibuatPada: Timestamp!
 }
@@ -2349,12 +2351,13 @@ type VCekFaktur @view(sql: """
 # (_status_po: 'menunggu' | 'ditolak' | 'dibatalkan' | 'disetujui' | 'selesai' | 'ditutup'), the owner's decision and
 # the ending row, the line counts (jumlah_baris; baris_selesai = lines whose received base quantity reached the
 # ordered one), total (the estimate at entry) beside total_diterima (harga_jual + ppn + pembulatan of the linked lines
-# of ACTIVE purchases, _diterima_po_baris's definition), the supplier (name, address, phone, NPWP) and the store's
+# of ACTIVE purchases, _diterima_po_baris's definition), the supplier (name, address, phone, NPWP; [rev 3.50] decision 359
+# supplier_pkp: its PKP at the PO, stored on the PO) and the store's
 # letterhead for the A4 print: nama_nota, alamat, telepon, and the NPWP only while the store is PKP on the PO's date.
 # No cost, layer or stock value.
 type VPo @view(sql: """
   SELECT p.id, p.toko_id, p.nomor, p.tanggal, p.supplier_id, s.nama AS supplier_nama, s.alamat AS supplier_alamat,
-         s.telepon AS supplier_telepon, s.npwp AS supplier_npwp, p.harga_termasuk_ppn, p.catatan, p.total,
+         s.telepon AS supplier_telepon, s.npwp AS supplier_npwp, p.supplier_pkp, p.harga_termasuk_ppn, p.catatan, p.total,
          p.dibuat_oleh, pd.nama AS dibuat_oleh_nama, p.dibuat_pada, _status_po(p.id) AS status,
          kp.jenis AS keputusan, kp.catatan AS keputusan_catatan, kp.dibuat_oleh AS keputusan_oleh, pk.nama AS keputusan_oleh_nama,
          kp.dibuat_pada AS keputusan_pada, ka.jenis AS akhir, ka.catatan AS akhir_catatan, ka.dibuat_oleh AS akhir_oleh,
@@ -2381,7 +2384,7 @@ type VPo @view(sql: """
     LEFT JOIN pengguna pa ON pa.uid = ka.dibuat_oleh
 """) {
   id: UUID  tokoId: UUID  nomor: String  tanggal: Date  supplierId: UUID  supplierNama: String  supplierAlamat: String
-  supplierTelepon: String  supplierNpwp: String  hargaTermasukPpn: Boolean  catatan: String  total: Int64  dibuatOleh: String
+  supplierTelepon: String  supplierNpwp: String  supplierPkp: Boolean  hargaTermasukPpn: Boolean  catatan: String  total: Int64  dibuatOleh: String
   dibuatOlehNama: String  dibuatPada: Timestamp  status: String  keputusan: String  keputusanCatatan: String
   keputusanOleh: String  keputusanOlehNama: String  keputusanPada: Timestamp  akhir: String  akhirCatatan: String
   akhirOleh: String  akhirOlehNama: String  akhirPada: Timestamp  jumlahBaris: Int  barisSelesai: Int  totalDiterima: Int64
@@ -2392,9 +2395,12 @@ type VPo @view(sql: """
 # harga_satuan and jumlah (bagi_bulat(qty x 1000 x harga_satuan, 1000), the typed basis as a purchase line), received
 # (_diterima_po_baris: linked lines of ACTIVE purchases; in the line's unit and in base units) and open (ordered minus
 # received, never below 0). Quantities as text with 3 decimals ("Dipesan", "Diterima", "Sisa").
+# [rev 3.50] (decision 360) isi is the PO line's own (its snapshot at the PO), so received and open in the unit ordered
+# are the base quantities divided by it (_diterima_po_baris); isi_sekarang is the unit's isi now (a receipt in that unit
+# while the two differ is a difference).
 type VPoBaris @view(sql: """
   SELECT b.id, b.po_id, b.toko_id, b.urutan, b.barang_id, br.kode, br.nama, br.satuan_dasar, b.satuan_jual_id, sj.satuan,
-         sj.isi::text AS isi, b.qty::text AS qty, b.qty_dasar::text AS qty_dasar, b.harga_satuan,
+         b.isi::text AS isi, sj.isi::text AS isi_sekarang, b.qty::text AS qty, b.qty_dasar::text AS qty_dasar, b.harga_satuan,
          bagi_bulat(b.qty * 1000 * b.harga_satuan, 1000)::bigint AS jumlah,
          d.qty_diterima::numeric(14,3)::text AS qty_diterima, d.qty_dasar_diterima::numeric(14,3)::text AS qty_dasar_diterima,
          greatest(b.qty - d.qty_diterima, 0)::numeric(14,3)::text AS qty_sisa,
@@ -2405,7 +2411,7 @@ type VPoBaris @view(sql: """
     CROSS JOIN LATERAL _diterima_po_baris(b.id) d
 """) {
   id: UUID  poId: UUID  tokoId: UUID  urutan: Int  barangId: UUID  kode: String  nama: String  satuanDasar: String
-  satuanJualId: UUID  satuan: String  isi: String  qty: String  qtyDasar: String  hargaSatuan: Int64  jumlah: Int64
+  satuanJualId: UUID  satuan: String  isi: String  isiSekarang: String  qty: String  qtyDasar: String  hargaSatuan: Int64  jumlah: Int64
   qtyDiterima: String  qtyDasarDiterima: String  qtySisa: String  qtyDasarSisa: String
 }
 

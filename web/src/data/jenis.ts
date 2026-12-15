@@ -552,6 +552,8 @@ export interface BarisPembelianDetail {
   pembulatan: number;
   dasarBiaya: number;
   biayaSatuan: number;
+  /** [rev 3.50] (decision 363) baris_pembelian.po_baris_id: the PO line this line receives, null when none (a Koreksi keeps it) */
+  poBarisId: string | null;
   /** freight shares on this line (active and reversed bills alike; the bill number says which) */
   ongkir: { pembagianOngkirId: string; nomorTagihan: string; jenis: string; bagian: number; ongkirSatuan: number }[];
 }
@@ -592,6 +594,8 @@ export interface PembelianDetail {
   dasarBiaya: number;
   menggantiPembelianId: string | null;
   catatan: string | null;
+  /** [rev 3.50] (decision 363) pembelian.po_id: the purchase order this purchase realises, null when none (a Koreksi keeps it) */
+  poId: string | null;
   baris: BarisPembelianDetail[];
   /** newest first */
   faktur: FakturMasukanBaris[];

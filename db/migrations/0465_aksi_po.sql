@@ -10,19 +10,22 @@
 -- with po_id and po_baris_id) is in 0450.
 -- Re-runnable: CREATE OR REPLACE FUNCTION only. No body reads the clock: every instant comes from ctx.
 
--- What a PO line has received (decision 353): the sum of qty (in the line's unit: a linked purchase line has the same
--- satuan_jual, rule po_baris of baris_pembelian) and of qty_dasar over the purchase lines linked to it (po_baris_id)
--- whose purchase is ACTIVE: jenis 'pembelian' with no reversal row pointing at it. A purchase replaced by a Koreksi is
--- reversed first, so a correction or a reversal gives the quantity back. One row always (0 when nothing).
+-- What a PO line has received (decision 353): the sum of qty_dasar over the purchase lines linked to it (po_baris_id)
+-- whose purchase is ACTIVE: jenis 'pembelian' with no reversal row pointing at it, and that base quantity in the unit
+-- ordered, divided by the PO line's own isi ([rev 3.50] decision 360: the unit's isi may have changed since the PO, so a
+-- linked line's qty, in the unit's isi of its day, is not summed). A purchase replaced by a Koreksi is reversed first, so
+-- a correction or a reversal gives the quantity back. One row always (0 when nothing).
 -- STABLE, SECURITY INVOKER, read-only, no lock: on the writer's allowlist (4.1) because VPoBaris calls it.
 CREATE OR REPLACE FUNCTION _diterima_po_baris(p_baris uuid)
 RETURNS TABLE (qty_diterima numeric, qty_dasar_diterima numeric)
 LANGUAGE sql STABLE AS $$
-  SELECT coalesce(sum(bp.qty), 0)::numeric, coalesce(sum(bp.qty_dasar), 0)::numeric
-    FROM baris_pembelian bp
-    JOIN pembelian b ON b.id = bp.pembelian_id
-   WHERE bp.po_baris_id = p_baris AND b.jenis = 'pembelian'
-     AND NOT EXISTS (SELECT 1 FROM pembelian r WHERE r.membalik_pembelian_id = b.id)
+  SELECT coalesce(x.d / o.isi, 0)::numeric, coalesce(x.d, 0)::numeric
+    FROM (SELECT sum(bp.qty_dasar) AS d
+            FROM baris_pembelian bp
+            JOIN pembelian b ON b.id = bp.pembelian_id
+           WHERE bp.po_baris_id = p_baris AND b.jenis = 'pembelian'
+             AND NOT EXISTS (SELECT 1 FROM pembelian r WHERE r.membalik_pembelian_id = b.id)) x
+    LEFT JOIN baris_pesanan_pembelian o ON o.id = p_baris
 $$;
 
 -- The status of a PO (decision 353), computed, never stored:
@@ -66,8 +69,9 @@ CREATE OR REPLACE FUNCTION _po_json(p_po uuid) RETURNS jsonb
 LANGUAGE sql STABLE AS $$
   SELECT jsonb_build_object('id', p.id, 'nomor', p.nomor, 'tanggal', p.tanggal, 'supplier_id', p.supplier_id,
       'harga_termasuk_ppn', p.harga_termasuk_ppn, 'catatan', p.catatan, 'total', p.total, 'status', _status_po(p.id),
+      'supplier_pkp', p.supplier_pkp,                                   -- [rev 3.50] decision 359
       'baris', coalesce((SELECT jsonb_agg(jsonb_build_object('id', b.id, 'urutan', b.urutan, 'barang_id', b.barang_id,
-                 'satuan_jual_id', b.satuan_jual_id, 'qty', b.qty::text, 'qty_dasar', b.qty_dasar::text,
+                 'satuan_jual_id', b.satuan_jual_id, 'qty', b.qty::text, 'isi', b.isi::text, 'qty_dasar', b.qty_dasar::text,
                  'harga_satuan', b.harga_satuan) ORDER BY b.urutan)
                FROM baris_pesanan_pembelian b WHERE b.po_id = p.id), '[]'::jsonb))
     FROM pesanan_pembelian p WHERE p.id = p_po
@@ -109,7 +113,9 @@ END $$;
 --      QTY_PECAHAN_TIDAK_VALID, QTY_TIDAK_VALID {baris}; an inactive item is a warning BARANG_NONAKTIF;
 --   7. the estimate total: hitung_pembelian (3.7) with the supplier's PKP and the store's settings of today;
 --   8. the number (_nomor_po_berikut), the header and its lines; the owner's own PO is approved in the same action
---      (a 'disetujui' row); the audit rows.
+--      (a 'disetujui' row); the audit rows. [rev 3.50] The header keeps the supplier's PKP (supplier_pkp, decision 359)
+--      and each line its unit's isi (decision 360): what the PO's prices and quantities were agreed on, which the
+--      realisation (simpan_pembelian step 9a) compares with the supplier and the unit at the receipt.
 -- Answer: {pesanan_pembelian: _po_json, kejadian_po_id (the owner's approval row, else null)}.
 CREATE OR REPLACE FUNCTION _aksi_simpan_po(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
@@ -177,23 +183,24 @@ BEGIN
     v_masuk := v_masuk || jsonb_build_array(jsonb_build_object('qty', v_qty::text, 'isi', v_sj.isi::text,
       'harga_satuan', (v_b ->> 'harga_satuan')::bigint));
     v_tulis := v_tulis || jsonb_build_array(jsonb_build_object('barang_id', v_br.id, 'satuan_jual_id', v_sj.id,
-      'qty', v_qty::text, 'qty_dasar', v_qd::text, 'harga_satuan', (v_b ->> 'harga_satuan')::bigint));
+      'qty', v_qty::text, 'isi', v_sj.isi::text, 'qty_dasar', v_qd::text, 'harga_satuan', (v_b ->> 'harga_satuan')::bigint));
   END LOOP;
   v_h := hitung_pembelian(jsonb_build_object(                           -- 7
     'pajak', jsonb_build_object('pkp', v_pkp_beli, 'aturan_pembulatan', v_p.aturan_pembulatan, 'tarif_ppn_bp', v_p.tarif_ppn_bp,
                                 'dpp_pembilang', v_p.dpp_pembilang, 'dpp_penyebut', v_p.dpp_penyebut),
     'supplier_pkp', v_s.pkp, 'harga_termasuk_ppn', v_incl, 'baris', v_masuk));
   v_nomor := _nomor_po_berikut(v_toko, v_tanggal);                      -- 8
-  INSERT INTO pesanan_pembelian (id, toko_id, nomor, supplier_id, tanggal, harga_termasuk_ppn, catatan, total, dibuat_oleh,
-      permintaan_aksi_id, dibuat_pada)
-  VALUES (v_id, v_toko, v_nomor, v_s.id, v_tanggal, v_incl, v_catatan, (v_h ->> 'total')::bigint, ctx ->> 'uid',
+  INSERT INTO pesanan_pembelian (id, toko_id, nomor, supplier_id, tanggal, harga_termasuk_ppn, catatan, total, supplier_pkp,
+      dibuat_oleh, permintaan_aksi_id, dibuat_pada)
+  VALUES (v_id, v_toko, v_nomor, v_s.id, v_tanggal, v_incl, v_catatan, (v_h ->> 'total')::bigint, v_s.pkp, ctx ->> 'uid',
       (ctx ->> 'permintaan_id')::uuid, v_waktu)
   RETURNING * INTO v_po;
   FOR i IN 1..v_n LOOP
     v_b := v_tulis -> (i - 1);
-    INSERT INTO baris_pesanan_pembelian (id, po_id, toko_id, urutan, barang_id, satuan_jual_id, qty, qty_dasar, harga_satuan, dibuat_pada)
+    INSERT INTO baris_pesanan_pembelian (id, po_id, toko_id, urutan, barang_id, satuan_jual_id, qty, isi, qty_dasar, harga_satuan,
+        dibuat_pada)
     VALUES (gen_random_uuid(), v_id, v_toko, i, (v_b ->> 'barang_id')::uuid, (v_b ->> 'satuan_jual_id')::uuid,
-        (v_b ->> 'qty')::numeric, (v_b ->> 'qty_dasar')::numeric, (v_b ->> 'harga_satuan')::bigint, v_waktu);
+        (v_b ->> 'qty')::numeric, (v_b ->> 'isi')::numeric, (v_b ->> 'qty_dasar')::numeric, (v_b ->> 'harga_satuan')::bigint, v_waktu);
   END LOOP;
   PERFORM _audit(ctx, v_toko, 'pesanan_pembelian', v_id::text, NULL, jsonb_build_object('nomor', v_nomor, 'supplier_id', v_s.id,
     'harga_termasuk_ppn', v_incl, 'total', v_po.total, 'jumlah_baris', v_n, 'catatan', v_catatan));

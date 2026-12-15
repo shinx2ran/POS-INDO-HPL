@@ -164,7 +164,10 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
     // when the form names another PO (a purchase restored frozen)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idPo]);
-  const beda = useMemo(() => (idPo && po?.po.id === idPo ? bedaPo(f, po) : null), [f, po, idPo]);
+  const sup = supplier.find((s) => s.id === f.supplierId) ?? null;
+  const pkpEfektif = sup ? (sup.pkp ?? f.supplierPkp) : null;
+  // [rev 3.50] (decision 364) with the supplier's PKP as the database will take it (decision 359)
+  const beda = useMemo(() => (idPo && po?.po.id === idPo ? bedaPo(f, po, pkpEfektif) : null), [f, po, idPo, pkpEfektif]);
   // an admin or a senior asks the owner first, except for a purchase that matches its PO (decision 358); with the PO not read the database
   // decides (PO_TIDAK_COCOK with perlu_persetujuan opens the approval)
   const perluSetuju = senior && (!idPo || (beda !== null && !beda.cocok));
@@ -206,8 +209,6 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kat, toko, katUlang, baca]);
 
-  const sup = supplier.find((s) => s.id === f.supplierId) ?? null;
-  const pkpEfektif = sup ? (sup.pkp ?? f.supplierPkp) : null;
   const pratinjau = useMemo(() => (f.baris.length && sup ? pratinjauPembelian(pajak, f, pkpEfektif) : null), [pajak, f, sup, pkpEfektif]);
   const total = pratinjau?.ok ? pratinjau.hasil.total : 0;
   // the shared search (packages/cari), as Kasir and Penyesuaian call it: this store's active items, by code, name, words in any order and the
@@ -557,7 +558,10 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
 function InfoPo({ idPo, nomor, beda, senior }: { idPo: string; nomor: string | null; beda: BedaPo | null; senior: boolean }) {
   const bagian: string[] = [];
   if (beda) {
-    for (const jenis of ["tidak_di_po", "qty", "harga"] as const) {
+    // [rev 3.50] (decision 364) the whole purchase first (decisions 359, 361), then the lines
+    if (beda.supplierPkp) bagian.push(LABEL_BEDA.supplier_pkp);
+    if (beda.tanggalNota) bagian.push(LABEL_BEDA.tanggal_nota);
+    for (const jenis of ["tidak_di_po", "isi", "qty", "harga"] as const) {
       const no = beda.baris.flatMap((x, i) => (x.beda.includes(jenis) ? [i + 1] : []));
       if (no.length) bagian.push(`${LABEL_BEDA[jenis]} (baris ${no.join(", ")})`);
     }

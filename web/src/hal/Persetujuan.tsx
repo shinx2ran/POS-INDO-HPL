@@ -2,6 +2,9 @@
 // (cara 'ponsel', signed in as themselves) or a request is decided at the counter with a PIN.
 // [rev 3.50] (decisions 354, 357) The owner's section "PO menunggu" (PoMenunggu): each waiting purchase order with its supplier, number,
 // estimate and lines, decided with "Setujui"/"Tolak" and a note (putuskan_po through KeputusanPo, no expiry); read again with the list.
+// [rev 3.50] (decision 365) A PO whose decision is still open in this tab (on its way or frozen) stays listed, as it was when the decision
+// was sent, also once PoMenunggu no longer lists it (and after leaving and coming back), so the decision is settled here and the store stays
+// locked meanwhile; a refused decision is shown with the PO's number, also when the PO leaves the list.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Jawaban } from "@pos/kontrak";
@@ -16,7 +19,7 @@ import { FormPin, JUDUL_JENIS } from "../komponen/Persetujuan.tsx";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
-import { KeputusanPo } from "./Po.tsx";
+import { KeputusanPo, poPutusTerbuka } from "./Po.tsx";
 
 const PERAN_PENYETUJU = new Set(["kasir_senior", "pemilik"]);
 
@@ -70,6 +73,8 @@ export function HalPersetujuan() {
   const [daftar, setDaftar] = useState<P[] | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.50] (decision 365) the refusal of the owner's decision of a PO, with its number */
+  const [tolakPo, setTolakPo] = useState<{ nomor: string; jawaban: Jawaban } | null>(null);
   const [pin, setPin] = useState<string | null>(null);
   const [catatan, setCatatan] = useState("");
   const [cari, setCari] = useState("");
@@ -134,17 +139,21 @@ export function HalPersetujuan() {
 
   if (!toko) return null;
   const bolehPutus = PERAN_PENYETUJU.has(tokoAktif?.peran ?? "");
+  // [rev 3.50] (decision 365) the waiting POs, then those no longer waiting whose decision is still open in this tab (read on every render)
+  const poTampil = pemilik ? [...(poMenunggu ?? [])] : [];
+  if (pemilik && saya) for (const p of poPutusTerbuka(saya.uid, toko)) if (!poTampil.some((x) => x.id === p.id)) poTampil.push(p);
   const tampil = saring(daftar ?? [], cari, (p) => [JUDUL_JENIS[p.jenisAksi] ?? p.jenisAksi, p.notaNomor, nomorRincian(p), p.nilaiBanding, p.alasan, p.dimintaOlehNama, waktuTampil(p.dibuatPada)]);
   return (
     <div className="max-w-5xl">
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Persetujuan</Judul>
       {pesan ? <PesanInfo>{pesan}</PesanInfo> : null}
       <PesanTolak jawaban={tolak} />
-      {pemilik && poMenunggu?.length ? (
+      {tolakPo ? <PesanTolak jawaban={tolakPo.jawaban}><div className="text-sm">PO {tolakPo.nomor}</div></PesanTolak> : null}
+      {poTampil.length ? (
         <section aria-label="PO menunggu" className="mb-4 flex flex-col gap-2">
           <h2 className="font-semibold">PO menunggu</h2>
           <ul className="flex flex-col gap-2" aria-label="Daftar PO menunggu">
-            {poMenunggu.map((po) => (
+            {poTampil.map((po) => (
               <li key={po.id} aria-label={`PO ${po.nomor}`} className="rounded bg-white p-3">
                 <div className="flex justify-between">
                   <b>{po.supplierNama} · <Link className="text-blue-700 underline" to={`/po/${po.id}`}>{po.nomor}</Link></b>
@@ -155,7 +164,8 @@ export function HalPersetujuan() {
                 </div>
                 <div className="text-xs text-slate-500">dari {po.dibuatOlehNama ?? "?"} · {waktuTampil(po.dibuatPada)}</div>
                 <div className="mt-2">
-                  <KeputusanPo toko={toko} po={po} onSelesai={(teks) => { setPesan(teks); void muat(); }} onTolak={() => void muat()} />
+                  <KeputusanPo toko={toko} po={po} onSelesai={(teks) => { setTolakPo(null); setPesan(teks); void muat(); }}
+                    onTolak={(j) => { setPesan(null); setTolakPo({ nomor: po.nomor, jawaban: j }); void muat(); }} />
                 </div>
               </li>
             ))}

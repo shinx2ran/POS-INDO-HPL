@@ -114,6 +114,31 @@ export function niatTersimpan(uid: string, toko: string, simpan: string): { nama
   return hasil;
 }
 
+/**
+ * [rev 3.50] (decision 365) The intents still open (on their way or frozen; not finished results) kept in this tab by every screen whose
+ * storage name starts with `awalanSimpan`, with the copy given when they were made. For a list that must keep showing an intent whose item
+ * has left it (the owner's PO decisions on /persetujuan: the PO is decided, the outcome is not known here yet).
+ */
+export function niatTerbukaTersimpan(uid: string, toko: string, awalanSimpan: string): { simpan: string; nama: string; tampil: unknown }[] {
+  const hasil: { simpan: string; nama: string; tampil: unknown }[] = [];
+  if (!uid || !adaStorage()) return hasil;
+  const a = `niat:${uid}:${toko}:`;
+  for (let i = 0; i < sessionStorage.length; i++) {
+    const k = sessionStorage.key(i);
+    if (!k || !k.startsWith(a + awalanSimpan)) continue;
+    const sisa = k.slice(a.length);
+    const titik = sisa.lastIndexOf(":");
+    if (titik < 0) continue;
+    try {
+      const x = JSON.parse(sessionStorage.getItem(k) ?? "null") as Simpanan | null;
+      if (x && !x.selesai && typeof x.kunci === "string" && x.muatan && typeof x.muatan === "object") {
+        hasil.push({ simpan: sisa.slice(0, titik), nama: sisa.slice(titik + 1), tampil: x.tampil });
+      }
+    } catch { /* an unreadable entry is ignored */ }
+  }
+  return hasil;
+}
+
 export type HasilTulis<T> =
   | { jenis: "ok"; jawaban: Jawaban<T> }
   /** ok, but this instance's screen was left before it landed: the screen that is open now must not react (no print, no navigation, no state); with `simpan` the finished result waits for the screen to be opened again (`hasilTertunda`) */
