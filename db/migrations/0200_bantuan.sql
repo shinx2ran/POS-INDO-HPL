@@ -17,6 +17,9 @@
 -- [Builder decision] The four purchase actions that a kasir_senior may enter when the store's
 -- pembelian_oleh_senior is set (4.6 Roles) list {pemilik, kasir_senior}: _cek_pemanggil lets a senior
 -- through and the body refuses PERAN_TIDAK_BOLEH while the switch is off (their bodies come with 4.6).
+-- [rev 3.47] (decisions 328, 330) admin is listed on the purchase actions it may run where the store's admin_penuh is on
+-- (_cek_senior_pembelian refuses PERAN_TIDAK_BOLEH {kolom: 'admin_penuh'} elsewhere) and on minta_persetujuan, where
+-- _aksi_minta_persetujuan lets it ask for the purchase kinds only. It is on no till action.
 -- [Builder decision] The two jalur-H actions list no role: _cek_tautan replaces _cek_pemanggil (4.9).
 -- [Builder decision, PIN phase 7.4] simpan_pin and catat_coba_pin (J, SV) are the PIN function's two writes
 -- to rahasia_pengguna. They replace the native SimpanHashPin operation of 7.4: rahasia_pengguna's guard
@@ -37,7 +40,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('lanjutkan_nota_ditahan',       '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
     ('minta_cetak',                  '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
     ('tandai_cetak',                 '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
-    ('minta_persetujuan',            '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
+    ('minta_persetujuan',      '{kasir,kasir_senior,pemilik,admin}', '{A,B,C,T}'),
     ('putuskan_persetujuan',         '{kasir_senior,pemilik}',       '{S,T}'),
     ('koreksi_nota',                 '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
     ('batalkan_nota',                '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
@@ -56,17 +59,17 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('ubah_keanggotaan',             '{pemilik}',                    '{A,B,C,T}'),
     ('simpan_pengguna',              '{pemilik}',                    '{S,T}'),
     ('simpan_keranjang',             '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
-    ('simpan_supplier',              '{pemilik}',                    '{A,B,C,T}'),
-    ('simpan_syarat_supplier',       '{pemilik}',                    '{A,B,C,T}'),
+    ('simpan_supplier',        '{pemilik,admin}',                    '{A,B,C,T}'),
+    ('simpan_syarat_supplier', '{pemilik,admin}',                    '{A,B,C,T}'),
     ('impor_supplier',               '{pemilik}',                    '{A,B,C,T}'),
-    ('simpan_pembelian',             '{kasir_senior,pemilik}',       '{A,B,C,T}'),
-    ('catat_faktur_masukan',         '{kasir_senior,pemilik}',       '{A,B,C,T}'),
+    ('simpan_pembelian',       '{kasir_senior,pemilik,admin}',       '{A,B,C,T}'),
+    ('catat_faktur_masukan',   '{kasir_senior,pemilik,admin}',       '{A,B,C,T}'),
     ('koreksi_pembelian',            '{pemilik}',                    '{A,B,C,T}'),
     ('batalkan_pembelian',           '{pemilik}',                    '{A,B,C,T}'),
-    ('simpan_pembagian_ongkir',      '{kasir_senior,pemilik}',       '{A,B,C,T}'),
+    ('simpan_pembagian_ongkir',      '{kasir_senior,pemilik,admin}',       '{A,B,C,T}'),
     ('batalkan_pembagian_ongkir',    '{pemilik}',                    '{A,B,C,T}'),
     ('kaitkan_kas_pembelian',        '{pemilik}',                    '{A,B,C,T}'),
-    ('bayar_supplier',               '{kasir_senior,pemilik}',       '{A,B,C,T}'),
+    ('bayar_supplier',         '{kasir_senior,pemilik,admin}',       '{A,B,C,T}'),
     ('batalkan_pembayaran_supplier', '{pemilik}',                    '{A,B,C,T}'),
     ('mulai_opname',                 '{pemilik}',                    '{A,B,C,T}'),
     ('buat_tautan_hitung',           '{pemilik}',                    '{S,T}'),

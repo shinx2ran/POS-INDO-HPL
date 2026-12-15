@@ -886,6 +886,7 @@ CREATE TABLE public.tautan_hitung (
 
 CREATE TABLE public.toko (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    admin_penuh boolean DEFAULT false NOT NULL,
     aktif boolean NOT NULL,
     alamat text,
     awalan_nota text NOT NULL,

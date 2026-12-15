@@ -239,6 +239,7 @@ BEGIN
   v_baru.tempo_aktif := _m_bool(m, 'tempo_aktif', 'tempo_aktif', v_lama.tempo_aktif);
   v_baru.laporan_pemilik_saja := _m_bool(m, 'laporan_pemilik_saja', 'laporan_pemilik_saja', v_lama.laporan_pemilik_saja);
   v_baru.pembelian_oleh_senior := _m_bool(m, 'pembelian_oleh_senior', 'pembelian_oleh_senior', v_lama.pembelian_oleh_senior);
+  v_baru.admin_penuh := _m_bool(m, 'admin_penuh', 'admin_penuh', v_lama.admin_penuh);  -- [rev 3.47] decision 329
 
   IF to_jsonb(v_baru) IS DISTINCT FROM to_jsonb(v_lama) THEN
     UPDATE toko SET nama = v_baru.nama, nama_nota = v_baru.nama_nota, npwp = v_baru.npwp, alamat = v_baru.alamat,
@@ -251,6 +252,7 @@ BEGIN
         salinan_cetak = v_baru.salinan_cetak, kunci_layar_menit = v_baru.kunci_layar_menit,
         bayar_campur_boleh = v_baru.bayar_campur_boleh, transfer_aktif = v_baru.transfer_aktif, tempo_aktif = v_baru.tempo_aktif,
         laporan_pemilik_saja = v_baru.laporan_pemilik_saja, pembelian_oleh_senior = v_baru.pembelian_oleh_senior,
+        admin_penuh = v_baru.admin_penuh,
         diubah_pada = v_waktu, diubah_oleh = ctx ->> 'uid'
      WHERE id = v_toko RETURNING * INTO v_baru;
     PERFORM _audit(ctx, v_toko, 'toko', v_toko::text, to_jsonb(v_lama), to_jsonb(v_baru));
@@ -333,7 +335,7 @@ BEGIN
   v_ada := FOUND;
   v_baru := v_lama;
   v_baru.pengguna_uid := v_uid; v_baru.toko_id := v_toko;
-  v_baru.peran := coalesce(_m_pilihan(m, 'peran', NOT v_ada, 'peran', '{pemilik,kasir_senior,kasir,konsultan}'), v_lama.peran);
+  v_baru.peran := coalesce(_m_pilihan(m, 'peran', NOT v_ada, 'peran', '{pemilik,kasir_senior,kasir,konsultan,admin}'), v_lama.peran);  -- [rev 3.47] admin (decision 328)
   v_baru.aktif := _m_bool(m, 'aktif', 'aktif', coalesce(v_lama.aktif, true));
   IF v_ada AND v_lama.peran = 'pemilik' AND v_lama.aktif AND NOT (v_baru.peran = 'pemilik' AND v_baru.aktif) THEN
     -- the other owners' user rows: a concurrent simpan_pengguna switching one of them off is waited for,

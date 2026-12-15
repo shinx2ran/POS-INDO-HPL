@@ -4,7 +4,8 @@
 // Role sets: J = kasir, kasir_senior, pemilik; S = kasir_senior, pemilik; P = pemilik.
 // Route sets: D = A, B, C, T; SV = S, T; H = H, T.
 
-export const PERAN = ["pemilik", "kasir_senior", "kasir", "konsultan"] as const;
+// [rev 3.47] admin (decision 328): back office; on no till action.
+export const PERAN = ["pemilik", "kasir_senior", "kasir", "konsultan", "admin"] as const;
 export type Peran = (typeof PERAN)[number];
 export const JALUR = ["A", "B", "C", "S", "T", "H"] as const;
 export type Jalur = (typeof JALUR)[number];
@@ -88,7 +89,7 @@ export const PERAN_AKSI: Readonly<Record<Aksi, readonly Peran[]>> = Object.freez
   lanjutkan_nota_ditahan: ["kasir", "kasir_senior", "pemilik"],
   minta_cetak: ["kasir", "kasir_senior", "pemilik"],
   tandai_cetak: ["kasir", "kasir_senior", "pemilik"],
-  minta_persetujuan: ["kasir", "kasir_senior", "pemilik"],
+  minta_persetujuan: ["kasir", "kasir_senior", "pemilik", "admin"],
   putuskan_persetujuan: ["kasir_senior", "pemilik"],
   koreksi_nota: ["kasir", "kasir_senior", "pemilik"],
   batalkan_nota: ["kasir", "kasir_senior", "pemilik"],
@@ -107,17 +108,17 @@ export const PERAN_AKSI: Readonly<Record<Aksi, readonly Peran[]>> = Object.freez
   ubah_keanggotaan: ["pemilik"],
   simpan_pengguna: ["pemilik"],
   simpan_keranjang: ["kasir", "kasir_senior", "pemilik"],
-  simpan_supplier: ["pemilik"],
-  simpan_syarat_supplier: ["pemilik"],
+  simpan_supplier: ["pemilik", "admin"],
+  simpan_syarat_supplier: ["pemilik", "admin"],
   impor_supplier: ["pemilik"],
-  simpan_pembelian: ["kasir_senior", "pemilik"],
-  catat_faktur_masukan: ["kasir_senior", "pemilik"],
+  simpan_pembelian: ["kasir_senior", "pemilik", "admin"],
+  catat_faktur_masukan: ["kasir_senior", "pemilik", "admin"],
   koreksi_pembelian: ["pemilik"],
   batalkan_pembelian: ["pemilik"],
-  simpan_pembagian_ongkir: ["kasir_senior", "pemilik"],
+  simpan_pembagian_ongkir: ["kasir_senior", "pemilik", "admin"],
   batalkan_pembagian_ongkir: ["pemilik"],
   kaitkan_kas_pembelian: ["pemilik"],
-  bayar_supplier: ["kasir_senior", "pemilik"],
+  bayar_supplier: ["kasir_senior", "pemilik", "admin"],
   batalkan_pembayaran_supplier: ["pemilik"],
   mulai_opname: ["pemilik"],
   buat_tautan_hitung: ["pemilik"],

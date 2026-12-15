@@ -53,6 +53,7 @@ type Toko @table(name: "toko") {
   tempoAktif: Boolean!                       # tempo_aktif (true): payment method Tempo offered in this store
   laporanPemilikSaja: Boolean!               # laporan_pemilik_saja: only pemilik opens this store's reports and stock value (CV false, TOKO2 true)
   pembelianOlehSenior: Boolean!              # pembelian_oleh_senior (false): 9B-24 "if you name the senior cashier, they enter and you approve" (4.6 Roles, 8.1 class pembelian) [rev 3.1]
+  adminPenuh: Boolean! @default(value: false) # admin_penuh (false): an admin member does this store's purchases, faktur and expenses; off = payroll only (decision 329) [rev 3.47]
   aktif: Boolean!
   dibuatPada: Timestamp!
   diubahPada: Timestamp!
@@ -99,7 +100,7 @@ type Pengguna @table(name: "pengguna", key: "uid") {
 type KeanggotaanToko @table(name: "keanggotaan_toko", key: ["pengguna", "toko"]) {
   pengguna: Pengguna!                        # pengguna_uid text  (PK part)
   toko: Toko!                                # toko_id uuid       (PK part)
-  peran: String!                             # 'pemilik'|'kasir_senior'|'kasir'|'konsultan'
+  peran: String!                             # 'pemilik'|'kasir_senior'|'kasir'|'konsultan'|'admin' [rev 3.47]
   aktif: Boolean!
   dibuatPada: Timestamp!
   diubahPada: Timestamp!

@@ -136,7 +136,8 @@ END $$;
 -- 2.3.4 keanggotaan_toko (mutable)
 CREATE OR REPLACE FUNCTION _cek_keanggotaan_toko() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF NEW.peran NOT IN ('pemilik', 'kasir_senior', 'kasir', 'konsultan') THEN RAISE EXCEPTION 'ATURAN:keanggotaan_toko:peran' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.peran NOT IN ('pemilik', 'kasir_senior', 'kasir', 'konsultan', 'admin') THEN  -- [rev 3.47] admin (decision 328)
+    RAISE EXCEPTION 'ATURAN:keanggotaan_toko:peran' USING ERRCODE = 'PT422'; END IF;
   RETURN NEW;
 END $$;
 

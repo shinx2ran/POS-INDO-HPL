@@ -341,6 +341,10 @@ BEGIN
   IF v_jenis = 'pajak_surut' THEN
     PERFORM _tolak('PERSETUJUAN_BELUM_DIDUKUNG', jsonb_build_object('jenis_aksi', v_jenis));
   END IF;
+  -- [rev 3.47] (decision 330) an admin asks only for the approvals of its own purchase path
+  IF v_peran = 'admin' AND v_jenis NOT IN ('pembelian', 'pembagian_ongkir', 'bayar_supplier') THEN
+    PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('jenis_aksi', v_jenis, 'peran', v_peran, 'toko_id', v_toko));
+  END IF;
   IF v_jenis IN ('pembelian', 'pembagian_ongkir', 'bayar_supplier', 'koreksi_pembelian', 'batalkan_pembelian',
                  'batalkan_pembagian_ongkir', 'batalkan_pembayaran_supplier') THEN
     RETURN _minta_persetujuan_pembelian(ctx, m, v_peran, v_jenis);

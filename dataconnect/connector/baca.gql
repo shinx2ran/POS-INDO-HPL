@@ -21,7 +21,7 @@ query SiapaSaya @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggo
       toko {
         id kode nama namaNota mulaiJual salinanCetak kunciLayarMenit stokMinus transferAktif tempoAktif
         laporanPemilikSaja batasDiskonBebas batasDiskonBebasPersen batasOngkirBebas ongkirCepat aktif
-        pembelianOlehSenior merekCetak pesanNota bayarCampurBoleh
+        pembelianOlehSenior merekCetak pesanNota bayarCampurBoleh adminPenuh
       }
     }
   }
@@ -59,6 +59,10 @@ query DaftarPelanggan($toko: UUID!, $cari: String!, $batas: Int!, $lewati: Int!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
+  # [rev 3.47] (decision 331) class jual: the till's reads; an admin is never at the till
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
   vPelangganTokos(where: { _and: [{ tokoId: { eq: $toko } }, { aktif: { eq: true } },
       { _or: [{ nama: { contains: $cari } }, { kode: { contains: $cari } }] }] },
     orderBy: [{ nama: ASC }], limit: $batas, offset: $lewati) {
@@ -74,6 +78,10 @@ query PelangganById($toko: UUID!, $id: UUID!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
+  # [rev 3.47] (decision 331) class jual: the till's reads; an admin is never at the till
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
   vPelangganTokos(where: { tokoId: { eq: $toko }, pelangganId: { eq: $id } }, limit: 1) {
     pelangganId kode nama telepon alamat jenis orangBadan jenisIdentitas identitasAkhir identitasLengkap jenisNotaBiasa
     terimaKomisi catatanKasir aktif tingkatHarga tempoAktif limitTempo lamaTempoHari saldoTempo saldoLewat
@@ -86,6 +94,10 @@ query NotaByKunci($toko: UUID!, $kunci: UUID!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
+  # [rev 3.47] (decision 331) class jual: the till's reads; an admin is never at the till
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
   # [rev 3.32, decision 304] the same own-nota rule as NotaById (owner-only-reports stores).
   notas(where: { _and: [{ tokoId: { eq: $toko } }, { kunciPerangkat: { eq: $kunci } }, { _or: [
       { kasirUid: { eq_expr: "auth.uid" } },
@@ -120,6 +132,10 @@ query NotaById($toko: UUID!, $id: UUID!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
+  # [rev 3.47] (decision 331) class jual: the till's reads; an admin is never at the till
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
   # [rev 3.30, decision 302] where the store's reports are the owner's only, a kasir (or konsultan) opens only a nota they saved
   notas(where: { _and: [{ tokoId: { eq: $toko } }, { id: { eq: $id } }, { _or: [
       { kasirUid: { eq_expr: "auth.uid" } },
@@ -154,6 +170,10 @@ query NotaByNomor($toko: UUID!, $nomor: String!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
+  # [rev 3.47] (decision 331) class jual: the till's reads; an admin is never at the till
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
   # [rev 3.30, decision 302] where the store's reports are the owner's only, a kasir (or konsultan) opens only a nota they saved
   notas(where: { _and: [{ tokoId: { eq: $toko } }, { nomor: { eq: $nomor } }, { _or: [
       { kasirUid: { eq_expr: "auth.uid" } },
@@ -189,7 +209,7 @@ query Riwayat($toko: UUID!, $dari: Date!, $sampai: Date!, $batas: Int!, $lewati:
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @check(expr: "this != null && this.peran != 'admin' && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
     @redact { peran toko { laporanPemilikSaja } }
   vRiwayatNotas(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai } }, orderBy: [{ waktu: DESC }],
     limit: $batas, offset: $lewati) {
@@ -204,6 +224,10 @@ query RiwayatHariIni($toko: UUID!, $batas: Int!, $lewati: Int!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
+  # [rev 3.47] (decision 331) class jual: the till's reads; an admin is never at the till
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
   # [rev 3.32, decision 304] in an owner-only-reports store a kasir or konsultan lists only their own notas of today.
   vRiwayatNotas(where: { _and: [{ tokoId: { eq: $toko } }, { hariIni: { eq: true } }, { _or: [
       { kasirUid: { eq_expr: "auth.uid" } },
@@ -223,6 +247,10 @@ query RiwayatNota($toko: UUID!, $nota: UUID!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
+  # [rev 3.47] (decision 331) class jual: the till's reads; an admin is never at the till
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
   vRiwayatNotas(where: { _and: [{ tokoId: { eq: $toko } }, { notaId: { eq: $nota } }, { _or: [
       { kasirUid: { eq_expr: "auth.uid" } },
       { toko: { laporanPemilikSaja: { eq: false } } },
@@ -239,6 +267,10 @@ query TagihanPelanggan($toko: UUID!, $pelanggan: UUID!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
+  # [rev 3.47] (decision 331) class jual: the till's reads; an admin is never at the till
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
   vTagihanTerbukas(where: { tokoId: { eq: $toko }, pelangganId: { eq: $pelanggan } }, orderBy: [{ jatuhTempo: ASC }], limit: 200) {
     jenis notaId piutangAwalId nomor tanggal jatuhTempo jumlahAwal sisa lewat batchSaldoAwalId nomorBatch dimuatPada dimuatKemudian
   }
@@ -251,6 +283,10 @@ query AntrianCetak($toko: UUID!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
+  # [rev 3.47] (decision 331) class jual: the till's reads; an admin is never at the till
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
   antrianCetaks(where: { tokoId: { eq: $toko }, status: { eq: "menunggu" } }, orderBy: [{ dimintaPada: ASC }], limit: 50) {
     id jenisDokumen salinan cetakUlang perangkat dimintaPada dimintaOleh
     nota {
@@ -298,6 +334,10 @@ query SesiKasAktif($toko: UUID!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
+  # [rev 3.47] (decision 331) class jual: the till's reads; an admin is never at the till
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
   vSesiKases(where: { tokoId: { eq: $toko }, terbuka: { eq: true } }, limit: 1) {
     sesiKasId tanggal terbuka dibukaOleh dibukaPada modalAwal uangSeharusnya penjualanTunai pelunasan kasMasuk kasKeluar setorBank
   }
@@ -361,6 +401,10 @@ query PersetujuanMenunggu($toko: UUID!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
+  # [rev 3.47] (decision 331) class jual: the till's reads; an admin is never at the till
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
   vPersetujuanMenunggus(where: { tokoId: { eq: $toko }, jenisAksi: { in: ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir",
     "tingkat_murah", "tempo_lewat", "kas_keluar", "nota_kertas"] } }, orderBy: [{ dibuatPada: DESC }], limit: 100) {
     permintaanId jenisAksi notaId notaNomor nilaiBanding nilaiSelisih alasan rincian dimintaOleh dimintaNama kedaluwarsaPada
@@ -391,6 +435,10 @@ query NotaDitahan($toko: UUID!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
+  # [rev 3.47] (decision 331) class jual: the till's reads; an admin is never at the till
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
   notaDitahans(where: { tokoId: { eq: $toko }, status: { eq: "ditahan" } }, orderBy: [{ dibuatPada: ASC }], limit: 50) {
     id namaTahan kasirUid muatan status dibuatPada
   }
@@ -427,7 +475,7 @@ query PengaturanToko($toko: UUID!)
   toko(id: $toko) {
     id kode nama namaNota npwp alamat telepon rekeningBank awalanNota mulaiJual modalAwalDefault
     batasPersetujuanSenior batasKasKeluarBebas batasDiskonBebas batasDiskonBebasPersen batasOngkirBebas ongkirCepat
-    stokMinus kunciLayarMenit bayarCampurBoleh transferAktif tempoAktif laporanPemilikSaja pembelianOlehSenior diubahPada
+    stokMinus kunciLayarMenit bayarCampurBoleh transferAktif tempoAktif laporanPemilikSaja pembelianOlehSenior adminPenuh diubahPada
   }
 }
 
@@ -459,8 +507,8 @@ query DaftarSupplier($toko: UUID!, $cari: String!, $batas: Int!, $lewati: Int!)
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { pembelianOlehSenior } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
   suppliers(where: { _or: [{ nama: { contains: $cari } }] }, orderBy: [{ nama: ASC }], limit: $batas, offset: $lewati) {
     id nama npwp pkp alamat telepon tempoHari hargaTermasukPpn ekspedisi catatan aktif
     syaratSupplierTokos_on_supplier(where: { tokoId: { eq: $toko } }, limit: 1) { tempoHari catatan }
@@ -474,8 +522,8 @@ query PembelianById($toko: UUID!, $id: UUID!)
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { pembelianOlehSenior } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
   pembelians(where: { tokoId: { eq: $toko }, id: { eq: $id } }, limit: 1) {
     id tokoId supplierId jenis nomorNota nomorNotaKunci tanggalNota tanggalTerima tanggal waktu caraBayar jatuhTempo
     hargaTermasukPpn supplierPkp pkpPembeli ppnDapatDikreditkan pengaturanPajakId hargaJual dppNilaiLain ppn pembulatanPajak
@@ -500,8 +548,8 @@ query PembelianByNomor($toko: UUID!, $supplier: UUID!, $nomor: String!)
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { pembelianOlehSenior } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
   pembelians(where: { tokoId: { eq: $toko }, supplierId: { eq: $supplier }, nomorNotaKunci: { eq: $nomor } },
     orderBy: [{ waktu: ASC }], limit: 20) {
     id jenis nomorNota tanggalNota tanggal total membalikPembelianId menggantiPembelianId
@@ -515,8 +563,8 @@ query KasPembelianTunai($toko: UUID!, $dari: Date!)
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { pembelianOlehSenior } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
   vKasPembelianTunais(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari }, sisa: { gt: 0 } }, orderBy: [{ waktu: ASC }], limit: 200) {
     mutasiUangId tanggal waktu jumlah catatan dibuatOleh sesiKasId persetujuanId dikaitkan sisa
   }
@@ -529,8 +577,8 @@ query TagihanSupplier($toko: UUID!, $supplier: UUID!)
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { pembelianOlehSenior } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
   vUtangSuppliers(where: { tokoId: { eq: $toko }, supplierId: { eq: $supplier }, sisa: { ne: 0 } }, orderBy: [{ jatuhTempo: ASC }], limit: 500) {
     supplierId supplierNama jenis tagihanId pembelianId pembagianOngkirId nomor tanggalDokumen jatuhTempo total dibalik dibayar
     sisa lewat umurHari
@@ -546,8 +594,8 @@ query TagihanSupplierSemua($toko: UUID!, $supplier: UUID!)
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { pembelianOlehSenior } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
   vUtangSuppliers(where: { tokoId: { eq: $toko }, supplierId: { eq: $supplier } }, orderBy: [{ tanggalDokumen: DESC }, { nomor: ASC }], limit: 500) {
     supplierId supplierNama jenis tagihanId pembelianId pembagianOngkirId nomor tanggalDokumen jatuhTempo total dibalik dibayar
     sisa lewat umurHari
@@ -562,8 +610,8 @@ query SaldoSupplier($toko: UUID!)
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { pembelianOlehSenior } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
   vSaldoSuppliers(where: { tokoId: { eq: $toko } }, orderBy: [{ lewat: DESC }, { utang: DESC }], limit: 500) {
     supplierId supplierNama utang kredit lewat jumlahTagihan jatuhTempoTerdekat
   }
@@ -578,8 +626,8 @@ query PengaturanPajakToko($toko: UUID!)
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { pembelianOlehSenior } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
   pengaturanPajaks(where: { tokoId: { eq: $toko } }, orderBy: [{ berlakuMulai: ASC }, { dibuatPada: ASC }], limit: 100) {
     id berlakuMulai pkp tarifPpnBp dppPembilang dppPenyebut aturanPembulatan ppnOngkirDikreditkan dibuatPada
     # [rev 3.23] the rest of the row, so the "Pengaturan pajak" screen carries every parameter into a new row
@@ -596,8 +644,8 @@ query DaftarPembelian($toko: UUID!, $dari: Date!, $sampai: Date!, $batas: Int!, 
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { pembelianOlehSenior } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
   vUtangSuppliers(where: { tokoId: { eq: $toko }, tanggalDokumen: { ge: $dari, le: $sampai } },
     orderBy: [{ tanggalDokumen: DESC }, { nomor: ASC }], limit: $batas, offset: $lewati) {
     supplierId supplierNama jenis tagihanId pembelianId pembagianOngkirId nomor tanggalDokumen jatuhTempo total dibalik dibayar
@@ -613,8 +661,8 @@ query DaftarPembayaranSupplier($toko: UUID!, $dari: Date!)
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { pembelianOlehSenior } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
   pembayaranSuppliers(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari } }, orderBy: [{ waktu: DESC }], limit: 200) {
     id supplierId jenis tempat jumlah referensi catatan tanggal waktu membalikPembayaranId alasan dibuatOleh
     supplier { nama }
@@ -629,6 +677,10 @@ query LembarHitung($toko: UUID!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
+  # [rev 3.47] (decision 331) class jual: the till's reads; an admin is never at the till
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
   barangs(where: { tokoId: { eq: $toko }, aktif: { eq: true } }, orderBy: [{ kategori: ASC }, { kode: ASC }], limit: 5000) {
     kode nama kategori merek satuanDasar ukuranLembar qtyPecahanBoleh
     barangToqoos_on_barang(limit: 20) { namaToqoo }
@@ -654,6 +706,10 @@ query HitungPc($toko: UUID!)
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
+  # [rev 3.47] (decision 331) class jual: the till's reads; an admin is never at the till
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
   vStokOpnames(where: { tokoId: { eq: $toko }, status: { in: ["dibuka", "ditutup"] } }, orderBy: [{ dimulaiPada: DESC }], limit: 1) {
     stokOpnameId jenis lengkap area judul tanggal status
   }
@@ -794,7 +850,7 @@ query LaporanStok($toko: UUID!, $kategori: String, $supplierUtama: UUID, $diBawa
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @check(expr: "this != null && this.peran != 'admin' && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
     @redact { peran toko { laporanPemilikSaja } }
   vLaporanStoks(where: { tokoId: { eq: $toko }, kategori: { eq: $kategori }, supplierUtamaId: { eq: $supplierUtama },
       diBawahMinimum: { eq: $diBawahMinimum }, adaStokMinus: { eq: $adaStokMinus }, aktif: { eq: $aktif } },
@@ -828,7 +884,7 @@ query StokAkhirBulan($toko: UUID!, $dari: Date!, $sampai: Date!, $kategori: Stri
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @check(expr: "this != null && this.peran != 'admin' && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
     @redact { peran toko { laporanPemilikSaja } }
   vStokAkhirBulans(where: { tokoId: { eq: $toko }, akhirBulan: { ge: $dari, le: $sampai }, kategori: { eq: $kategori },
       aktif: { eq: $aktif } },
@@ -867,7 +923,7 @@ query LaporanPenjualan($toko: UUID!, $dari: Date!, $sampai: Date!, $kasir: Strin
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @check(expr: "this != null && this.peran != 'admin' && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
     @redact { peran toko { laporanPemilikSaja } }
   vLaporanPenjualans(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, kasirUid: { eq: $kasir },
       pelangganId: { eq: $pelanggan }, barangId: { eq: $barang }, kategori: { eq: $kategori }, metode: { contains: $metode },
@@ -887,7 +943,7 @@ query PenjualanHarian($toko: UUID!, $dari: Date!, $sampai: Date!, $metode: Strin
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @check(expr: "this != null && this.peran != 'admin' && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
     @redact { peran toko { laporanPemilikSaja } }
   vPenjualanHarians(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, metode: { eq: $metode } },
     orderBy: [{ tanggal: ASC }, { metode: ASC }], limit: $batas, offset: $lewati) {
@@ -933,8 +989,8 @@ query LaporanPembelian($toko: UUID!, $dari: Date!, $sampai: Date!, $dokumenDari:
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { pembelianOlehSenior } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
   vLaporanPembelians(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai },
       tanggalNota: { ge: $dokumenDari, le: $dokumenSampai }, supplierId: { eq: $supplier }, fakturDiterima: { eq: $fakturDiterima },
       status: { eq: $status }, statusPpnMasukan: { eq: $statusPpn } },
@@ -954,8 +1010,8 @@ query LaporanPembelianBaris($toko: UUID!, $dari: Date!, $sampai: Date!, $dokumen
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { pembelianOlehSenior } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
   vLaporanPembelianBarises(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai },
       tanggalNota: { ge: $dokumenDari, le: $dokumenSampai }, supplierId: { eq: $supplier }, barangId: { eq: $barang },
       fakturDiterima: { eq: $fakturDiterima }, status: { eq: $status } },
@@ -974,8 +1030,8 @@ query LaporanOngkir($toko: UUID!, $dari: Date!, $sampai: Date!, $dokumenDari: Da
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { pembelianOlehSenior } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
   vLaporanOngkirs(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai },
       tanggalTagihan: { ge: $dokumenDari, le: $dokumenSampai }, supplierId: { eq: $supplier }, barangId: { eq: $barang },
       fakturDiterima: { eq: $fakturDiterima }, status: { eq: $status }, statusPpnMasukan: { eq: $statusPpn } },
@@ -997,8 +1053,8 @@ query LaporanKeputusanPpn($toko: UUID!, $dari: Date!, $sampai: Date!, $batas: In
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pembeli: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { pembelianOlehSenior } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'kasir_senior' && this.toko.pembelianOlehSenior) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { pembelianOlehSenior adminPenuh } }
   vKeputusanPpns(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai } },
     orderBy: [{ tanggal: ASC }, { waktu: ASC }, { keputusanId: ASC }], limit: $batas, offset: $lewati) {
     keputusanId tanggal waktu jenis jenisDokumen dokumenId nomor supplierId supplierNama jumlah biaya alasan membalikKeputusanId
@@ -1015,8 +1071,8 @@ query PpnMasukan($toko: UUID!, $dari: Date!, $sampai: Date!, $fakturDari: Date, 
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   pajak: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'konsultan' && !this.toko.laporanPemilikSaja))", message: "PERAN_TIDAK_BOLEH")
-    @redact { peran toko { laporanPemilikSaja } }
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'konsultan' && !this.toko.laporanPemilikSaja) || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { laporanPemilikSaja adminPenuh } }
   vPpnMasukans(where: { tokoId: { eq: $toko }, tanggalNota: { ge: $dari, le: $sampai },
       tanggalFaktur: { ge: $fakturDari, le: $fakturSampai }, statusPpnMasukan: { eq: $statusPpn } },
     orderBy: [{ tanggalNota: ASC }, { jenisDokumen: DESC }, { nomorNota: ASC }, { dokumenId: ASC }], limit: $batas, offset: $lewati) {
@@ -1062,7 +1118,7 @@ query PiutangUmur($toko: UUID!, $pelanggan: UUID, $jenis: String, $kelompokUmur:
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @check(expr: "this != null && this.peran != 'admin' && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
     @redact { peran toko { laporanPemilikSaja } }
   vPiutangUmurs(where: { tokoId: { eq: $toko }, pelangganId: { eq: $pelanggan }, jenis: { eq: $jenis },
       kelompokUmur: { eq: $kelompokUmur }, dimuatKemudian: { eq: $dimuatKemudian } },
@@ -1080,7 +1136,7 @@ query LaporanPengeluaran($toko: UUID!, $dari: Date!, $sampai: Date!, $jenis: Str
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @check(expr: "this != null && this.peran != 'admin' && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
     @redact { peran toko { laporanPemilikSaja } }
   vLaporanPengeluarans(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, jenis: { eq: $jenis },
       kategoriBiayaId: { eq: $kategori } },
@@ -1122,7 +1178,7 @@ query LaporanOpname($toko: UUID!, $dari: Date!, $sampai: Date!, $status: String,
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @check(expr: "this != null && this.peran != 'admin' && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
     @redact { peran toko { laporanPemilikSaja } }
   vLaporanOpnames(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, status: { eq: $status },
       jenis: { eq: $jenis } },
@@ -1140,7 +1196,7 @@ query LaporanOpnameBaris($toko: UUID!, $dari: Date!, $sampai: Date!, $opname: UU
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
     @redact { aktif peran pengguna { aktif } }
   laporan: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
-    @check(expr: "this != null && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
+    @check(expr: "this != null && this.peran != 'admin' && (this.peran == 'pemilik' || !this.toko.laporanPemilikSaja)", message: "PERAN_TIDAK_BOLEH")
     @redact { peran toko { laporanPemilikSaja } }
   vLaporanOpnameBarises(where: { tokoId: { eq: $toko }, tanggalDisetujui: { ge: $dari, le: $sampai }, stokOpnameId: { eq: $opname },
       barangId: { eq: $barang }, kategori: { eq: $kategori }, sumber: { eq: $sumber }, adaSelisih: { eq: $adaSelisih } },

@@ -29,12 +29,27 @@ BEGIN
 END $$;
 
 -- 4.6 Roles: a senior may run the purchase actions only while the store's setting is on.
+-- [rev 3.47] (decisions 329, 330) The admin likewise, only where the store's admin_penuh is on; elsewhere an admin
+-- member does payroll only. Both are the non-owner purchase path: each action asks them for the owner's approval.
 CREATE OR REPLACE FUNCTION _cek_senior_pembelian(ctx jsonb, p_peran text) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
   IF p_peran = 'kasir_senior' AND NOT coalesce((SELECT t.pembelian_oleh_senior FROM toko t WHERE t.id = (ctx ->> 'toko_id')::uuid), false) THEN
     PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'pembelian_oleh_senior', 'peran', p_peran,
       'toko_id', ctx ->> 'toko_id'));
+  END IF;
+  IF p_peran = 'admin' AND NOT coalesce((SELECT t.admin_penuh FROM toko t WHERE t.id = (ctx ->> 'toko_id')::uuid), false) THEN
+    PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'admin_penuh', 'peran', p_peran,
+      'toko_id', ctx ->> 'toko_id'));
+  END IF;
+END $$;
+
+-- [rev 3.47] (decision 330) The admin is never at the till: no money of the drawer (tempat 'laci') is paid by an admin.
+CREATE OR REPLACE FUNCTION _cek_admin_bukan_laci(p_peran text, p_tempat text) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF p_peran = 'admin' AND p_tempat = 'laci' THEN
+    PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'tempat', 'peran', p_peran));
   END IF;
 END $$;
 
@@ -462,7 +477,7 @@ DECLARE
   s jsonb; v_id uuid; v_nama text; v_lama supplier; v_baru supplier; v_ada boolean; v_x record; v_t uuid;
   v_peringatan jsonb := '[]'; v_n int; v_mirip text;
 BEGIN
-  PERFORM _cek_pemanggil(ctx);
+  PERFORM _cek_senior_pembelian(ctx, _cek_pemanggil(ctx));               -- [rev 3.47] admin only where admin_penuh
   PERFORM _m_versi(m, 1);
   IF _m_jenis(m, 'supplier') IS DISTINCT FROM 'object' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'supplier')); END IF;
   s := m -> 'supplier';
@@ -550,7 +565,7 @@ DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz; v_uid text := ctx ->> 'uid';
   v_sup uuid; v_hari int; v_catatan text; v_lama syarat_supplier_toko; v_baru syarat_supplier_toko; v_ada boolean;
 BEGIN
-  PERFORM _cek_pemanggil(ctx);
+  PERFORM _cek_senior_pembelian(ctx, _cek_pemanggil(ctx));               -- [rev 3.47] admin only where admin_penuh
   PERFORM _m_versi(m, 1);
   v_sup := _m_uuid(m, 'supplier_id', true, 'supplier_id');
   v_hari := _m_int(m, 'tempo_hari', true, 'tempo_hari', 0, 365);
@@ -1010,7 +1025,8 @@ BEGIN
   PERFORM _cek_senior_pembelian(ctx, v_peran);
   PERFORM _m_versi(m, 1);                                               -- 2
   v_n := _baca_muatan_pembelian(m, '');
-  IF v_peran = 'kasir_senior' THEN
+  IF v_peran IN ('kasir_senior', 'admin') THEN                         -- [rev 3.47] admin: decision 330
+    PERFORM _cek_admin_bukan_laci(v_peran, m -> 'bayar' ->> 'tempat');
     IF (v_n ->> 'dokumen_lain_dikonfirmasi')::boolean THEN
       PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'dokumen_lain_dikonfirmasi', 'peran', v_peran));
     END IF;
@@ -1307,7 +1323,8 @@ BEGIN
   END LOOP;
   IF cardinality(v_ids) NOT BETWEEN 1 AND 300 THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'baris_pembelian_id')); END IF;
   v_lamp := _baca_lampiran(m, '');
-  IF v_peran = 'kasir_senior' THEN
+  IF v_peran IN ('kasir_senior', 'admin') THEN                         -- [rev 3.47] admin: decision 330
+    PERFORM _cek_admin_bukan_laci(v_peran, m -> 'bayar' ->> 'tempat');
     IF v_konfirmasi THEN PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'dokumen_lain_dikonfirmasi', 'peran', v_peran)); END IF;
     IF v_setuju IS NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'persetujuan_id')); END IF;
   END IF;
@@ -1387,8 +1404,8 @@ BEGIN
       v_peringatan := v_peringatan || jsonb_build_array(_peringatan('ONGKIR_NOL', jsonb_build_object('baris_pembelian_id', v_e -> 'baris_pembelian_id')));
     END IF;
   END LOOP;
-  -- senior: the owner approved exactly this payload, for at least this amount
-  IF v_peran = 'kasir_senior' THEN
+  -- senior and admin: the owner approved exactly this payload, for at least this amount
+  IF v_peran IN ('kasir_senior', 'admin') THEN
     PERFORM _pakai_persetujuan(ctx, v_setuju, 'pembagian_ongkir', v_jumlah, jsonb_build_object('muatan', m - 'versi' - 'persetujuan_id'));
   END IF;
   -- 7. due date
@@ -1593,7 +1610,8 @@ BEGIN
     v_kredit := v_kredit || jsonb_build_array(jsonb_build_object('dari', _m_tagihan(v_e -> 'dari', v_l || '.dari'),
       'ke', _m_tagihan(v_e -> 'ke', v_l || '.ke'), 'jumlah', _m_uang(v_e, 'jumlah', true, v_l || '.jumlah', 1, 9000000000000)));
   END LOOP;
-  IF v_peran = 'kasir_senior' THEN
+  IF v_peran IN ('kasir_senior', 'admin') THEN                         -- [rev 3.47] admin: decision 330
+    PERFORM _cek_admin_bukan_laci(v_peran, v_tempat);
     IF jsonb_array_length(v_kredit) > 0 THEN PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'kredit', 'peran', v_peran)); END IF;
     IF v_setuju IS NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'persetujuan_id')); END IF;
   END IF;
@@ -1647,7 +1665,7 @@ BEGIN
     END IF;
     v_sisa := v_sisa || jsonb_build_object(v_kunci, (v_sisa ->> v_kunci)::bigint + v_j, v_kunci2, (v_sisa ->> v_kunci2)::bigint - v_j);
   END LOOP;
-  IF v_peran = 'kasir_senior' THEN                                                     -- 5a
+  IF v_peran IN ('kasir_senior', 'admin') THEN                                         -- 5a
     PERFORM _pakai_persetujuan(ctx, v_setuju, 'bayar_supplier', v_jumlah, jsonb_build_object('muatan', m - 'versi' - 'persetujuan_id'));
   END IF;
   -- 7. write
