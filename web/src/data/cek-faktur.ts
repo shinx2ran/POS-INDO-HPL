@@ -28,6 +28,20 @@ export function rentangBulan(bulan: string): { dari: string; sampai: string } | 
   return { dari: `${m[1]}-${m[2]}-01`, sampai: `${m[1]}-${m[2]}-${String(akhir).padStart(2, "0")}` };
 }
 
+/** [rev 3.48] (decision 336) The URL value of the period "4 bulan terakhir" (parameter `periode`). */
+export const PERIODE_EMPAT_BULAN = "4bulan";
+
+/** [rev 3.48] (decision 336) "4 bulan terakhir" of a month "YYYY-MM" (this month, WIB): the first day of the month 3 months before it to the
+ *  last day of that month (posting dates). Null for anything else. */
+export function rentangEmpatBulan(bulan: string): { dari: string; sampai: string } | null {
+  const r = rentangBulan(bulan);
+  if (!r) return null;
+  const th = Number(bulan.slice(0, 4));
+  const bl = Number(bulan.slice(5, 7)) - 3;
+  const awal = bl >= 1 ? { th, bl } : { th: th - 1, bl: bl + 12 };
+  return { dari: `${String(awal.th).padStart(4, "0")}-${String(awal.bl).padStart(2, "0")}-01`, sampai: r.sampai };
+}
+
 /** Does the check need a Catatan? 'beda' always; 'cocok' while the database sees a difference on the row. */
 export const catatanWajib = (r: Pick<BarisCekFaktur, "adaSelisih">, hasil: "cocok" | "beda"): boolean => hasil === "beda" || r.adaSelisih === true;
 
@@ -48,21 +62,31 @@ export function muatanFakturDiterima(r: Pick<BarisCekFaktur, "jenis" | "dokumenI
   };
 }
 
-/** catat_faktur_masukan 'dibatalkan' for the row's document. */
-export function muatanFakturBatal(r: Pick<BarisCekFaktur, "jenis" | "dokumenId">, alasan: string): Record<string, unknown> {
-  return { versi: 1, ...kunciDokumen(r), jenis: "dibatalkan", alasan: alasan.trim() || null };
+/** catat_faktur_masukan 'dibatalkan' for the row's document, naming the faktur shown ([rev 3.48] decision 336: the database refuses
+ *  FAKTUR_SUDAH_DIGANTI when it no longer stands, so a faktur replaced meanwhile is never cancelled unseen). */
+export function muatanFakturBatal(r: Pick<BarisCekFaktur, "jenis" | "dokumenId" | "fakturMasukanId">, alasan: string): Record<string, unknown> {
+  return { versi: 1, ...kunciDokumen(r), jenis: "dibatalkan", faktur_masukan_id: r.fakturMasukanId, alasan: alasan.trim() || null };
 }
 
 /** A page of the read, and at most this many pages. */
 export const HALAMAN_CEK = 500;
 export const HALAMAN_CEK_MAKS = 4;
 
-/** Every row of the filter, page by page; `terpotong` when the last allowed page was full (more may exist). */
+/** Every row of the filter, page by page; `terpotong` when the last allowed page was full (more may exist). A row already seen on an
+ *  earlier page (key jenis:dokumenId; the list shifted between two reads) is dropped, so no row shows twice. */
 export async function bacaCekFaktur(adapter: Adapter, toko: string, f: FilterCekFaktur): Promise<{ baris: BarisCekFaktur[]; terpotong: boolean }> {
   const baris: BarisCekFaktur[] = [];
+  const dilihat = new Set<string>();
+  let lewati = 0;
   for (let i = 0; i < HALAMAN_CEK_MAKS; i++) {
-    const h = await adapter.cekFaktur(toko, f, HALAMAN_CEK, baris.length);
-    baris.push(...h);
+    const h = await adapter.cekFaktur(toko, f, HALAMAN_CEK, lewati);
+    lewati += h.length;
+    for (const r of h) {
+      const k = `${r.jenis}:${r.dokumenId}`;
+      if (dilihat.has(k)) continue;
+      dilihat.add(k);
+      baris.push(r);
+    }
     if (h.length < HALAMAN_CEK) return { baris, terpotong: false };
   }
   return { baris, terpotong: true };

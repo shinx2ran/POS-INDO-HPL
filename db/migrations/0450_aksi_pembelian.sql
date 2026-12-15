@@ -1087,17 +1087,25 @@ BEGIN
 END $$;
 
 -- catat_faktur_masukan (4.6): {versi, pembelian_id | pembagian_ongkir_id, jenis, nomor_faktur,
--- tanggal_faktur, dpp, ppn, npwp_penjual, alasan}. For 'dibatalkan' only the document and alasan are read.
+-- tanggal_faktur, dpp, ppn, npwp_penjual, alasan, faktur_masukan_id}. For 'dibatalkan' only the document, alasan and
+-- faktur_masukan_id are read; on 'diterima' faktur_masukan_id is an unknown key and ignored (4.3).
+-- [rev 3.48] (decision 336) A 'dibatalkan' that names its faktur (faktur_masukan_id, optional: older app versions send
+-- none and cancel whatever stands) cancels only that one: a faktur row of this store and of this document, else
+-- DOKUMEN_TIDAK_DITEMUKAN {kolom: 'faktur_masukan_id', faktur_masukan_id}; the document's standing 'diterima' row
+-- (_faktur_berlaku), else FAKTUR_SUDAH_DIGANTI {faktur_masukan_id, faktur_berlaku_id} (cancelled, or cancelled and
+-- received again, since the screen was loaded). Checked under the store lock, before _catat_faktur.
 CREATE OR REPLACE FUNCTION _aksi_catat_faktur_masukan(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_peran text; v_dok jsonb; v_jenis text; v_f jsonb; v_t jsonb; v_r jsonb;
+  v_id_f uuid; v_nama faktur_masukan; v_berlaku faktur_masukan;
 BEGIN
   v_peran := _cek_pemanggil(ctx);
   PERFORM _cek_senior_pembelian(ctx, v_peran);
   PERFORM _m_versi(m, 1);
   v_dok := _m_tagihan(m, 'dokumen');
   v_jenis := _m_pilihan(m, 'jenis', true, 'jenis', ARRAY['diterima', 'dibatalkan']);
-  IF v_jenis = 'diterima' THEN v_f := _baca_faktur(m, '', true); ELSE v_f := '{}'; END IF;
+  IF v_jenis = 'diterima' THEN v_f := _baca_faktur(m, '', true);
+  ELSE v_f := '{}'; v_id_f := _m_uuid(m, 'faktur_masukan_id', false, 'faktur_masukan_id'); END IF;
   v_f := v_f || jsonb_build_object('jenis', v_jenis, 'alasan', _m_teks(m, 'alasan', false, 'alasan', 200));
   PERFORM _kunci_toko(v_toko);
   PERFORM _cek_masa_terbuka(v_toko, (ctx ->> 'tanggal')::date);
@@ -1109,6 +1117,18 @@ BEGIN
   IF (v_t ->> 'dibalik')::boolean THEN
     IF v_dok ->> 'pembelian_id' IS NOT NULL THEN PERFORM _tolak('PEMBELIAN_SUDAH_DIBALIK', v_dok);
     ELSE PERFORM _tolak('PEMBAGIAN_ONGKIR_SUDAH_DIBALIK', v_dok); END IF;
+  END IF;
+  IF v_id_f IS NOT NULL THEN
+    SELECT * INTO v_nama FROM faktur_masukan f
+     WHERE f.id = v_id_f AND f.toko_id = v_toko AND f.pembelian_id IS NOT DISTINCT FROM (v_dok ->> 'pembelian_id')::uuid
+       AND f.pembagian_ongkir_id IS NOT DISTINCT FROM (v_dok ->> 'pembagian_ongkir_id')::uuid;
+    IF NOT FOUND THEN
+      PERFORM _tolak('DOKUMEN_TIDAK_DITEMUKAN', jsonb_build_object('kolom', 'faktur_masukan_id', 'faktur_masukan_id', v_id_f));
+    END IF;
+    v_berlaku := _faktur_berlaku((v_dok ->> 'pembelian_id')::uuid, (v_dok ->> 'pembagian_ongkir_id')::uuid);
+    IF v_nama.jenis <> 'diterima' OR v_berlaku.id IS DISTINCT FROM v_nama.id THEN
+      PERFORM _tolak('FAKTUR_SUDAH_DIGANTI', jsonb_build_object('faktur_masukan_id', v_nama.id, 'faktur_berlaku_id', v_berlaku.id));
+    END IF;
   END IF;
   v_r := _catat_faktur(ctx, v_toko, (v_dok ->> 'pembelian_id')::uuid, (v_dok ->> 'pembagian_ongkir_id')::uuid, v_f);
   PERFORM _audit(ctx, v_toko, 'faktur_masukan', v_r ->> 'id', NULL, v_dok || (v_f - 'alasan') || jsonb_build_object('alasan', v_f -> 'alasan'));

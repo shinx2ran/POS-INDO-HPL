@@ -7,13 +7,15 @@
 // Every write sends under ONE request key per intent (useNiat, storage name `cek-faktur`): kept after a refusal, ended at ok. When the
 // outcome is unknown the request is FROZEN with its key: the screen and the store select are locked; only "Kirim ulang" (the same
 // request) or "Periksa" (what the database stored) is possible. It comes back frozen after leaving the screen, and an ok that landed
-// meanwhile is shown once on return.
+// meanwhile is shown once on return, on its row's tab with the row open.
+// [rev 3.48] (decision 336) The period is a month or "4 bulan terakhir" (URL parameter `periode`, used by the admin home's tiles); a
+// cancellation names the faktur shown (faktur_masukan_id): one replaced meanwhile is refused FAKTUR_SUDAH_DIGANTI and the list is read again.
 import type { Aksi, DataCekFakturMasukan, Jawaban } from "@pos/kontrak";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
   adalahStatusCek, bacaCekFaktur, catatanWajib, LABEL_STATUS_CEK, muatanCek, muatanFakturBatal, muatanFakturDiterima, PETUNJUK_CATATAN,
-  PILIHAN_STATUS_CEK, rentangBulan, TAB_CEK,
+  PERIODE_EMPAT_BULAN, PILIHAN_STATUS_CEK, rentangBulan, rentangEmpatBulan, TAB_CEK,
 } from "../data/cek-faktur.ts";
 import type { BarisCekFaktur, JenisCekFaktur, StatusCekFaktur } from "../data/jenis-laporan.ts";
 import type { FakturForm } from "../data/pembelian.ts";
@@ -78,6 +80,7 @@ function CekFakturToko() {
   const status: StatusCekFaktur | "" = adalahStatusCek(statusParam) ? statusParam : "";
   const bulanParam = param.get("bulan") ?? "";
   const bulan = rentangBulan(bulanParam) ? bulanParam : bulanIni();
+  const empatBulan = param.get("periode") === PERIODE_EMPAT_BULAN;
   const ubahParam = (k: string, v: string) => {
     const p = new URLSearchParams(param);
     if (v) p.set(k, v); else p.delete(k);
@@ -109,14 +112,14 @@ function CekFakturToko() {
   const minta = useRef(0);
   const muat = useCallback(async () => {
     const n = ++minta.current;
-    const r = rentangBulan(bulan)!;
+    const r = empatBulan ? rentangEmpatBulan(bulanIni())! : rentangBulan(bulan)!;
     const h = await baca(() => bacaCekFaktur(adapter, toko, { dari: r.dari, sampai: r.sampai, jenis, status: status || null }));
     if (n !== minta.current) return;
     if (!h.ok) { setDaftar(null); setTerpotong(false); setPesan(h.pesan); return; }
     setPesan(null);
     setDaftar(h.nilai.baris);
     setTerpotong(h.nilai.terpotong);
-  }, [adapter, baca, toko, bulan, jenis, status]);
+  }, [adapter, baca, toko, bulan, empatBulan, jenis, status]);
   useEffect(() => { void muat(); }, [muat]);
 
   /** Open a row (or close it): its forms start empty. */
@@ -141,14 +144,17 @@ function CekFakturToko() {
     niat.selesai(nama);
     tampilkanHasil(nama, jawaban);
   };
-  // an ok answer that arrived while this screen was closed: shown once as a finished result, then dropped
+  // an ok answer that arrived while this screen was closed: shown once as a finished result, on its row's tab with the row open, then dropped
   useEffect(() => {
     for (const nama of NAMA_CEK) {
       const x = niat.hasilTertunda(nama);
       if (!x) continue;
       niat.buangHasilTertunda(nama);
       const t = x.tampil as TampilCek | undefined;
-      if (t) setPilih(kunciBaris(t));
+      if (t) {
+        setPilih(kunciBaris(t));
+        if (t.jenis !== jenis) ubahParam("jenis", t.jenis === "ongkir" ? "ongkir" : "");
+      }
       tampilkanHasil(nama, x.jawaban as Jawaban);
     }
     // once, when the screen is opened
@@ -220,9 +226,17 @@ function CekFakturToko() {
         </div>
         <div className="flex flex-wrap items-end gap-3 text-sm">
           <label className="flex flex-col">Bulan
-            <input type="month" aria-label="Bulan" className="rounded border border-slate-300 px-2 py-1" value={bulan}
-              onChange={(e) => { if (rentangBulan(e.target.value)) ubahParam("bulan", e.target.value); }} />
+            <input type="month" aria-label="Bulan" className="rounded border border-slate-300 px-2 py-1" value={empatBulan ? "" : bulan}
+              onChange={(e) => {
+                if (!rentangBulan(e.target.value)) return;
+                const p = new URLSearchParams(param);
+                p.set("bulan", e.target.value);
+                p.delete("periode");
+                aturParam(p, { replace: true });
+              }} />
           </label>
+          <Tombol varian={empatBulan ? "pilih" : "kedua"} aria-pressed={empatBulan}
+            onClick={() => ubahParam("periode", empatBulan ? "" : PERIODE_EMPAT_BULAN)}>4 bulan terakhir</Tombol>
           <label className="flex flex-col">Status
             <select aria-label="Status" className="rounded border border-slate-300 px-2 py-1" value={status} onChange={(e) => ubahParam("status", e.target.value)}>
               <option value="">Semua</option>

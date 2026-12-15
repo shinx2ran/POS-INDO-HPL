@@ -1,16 +1,18 @@
 // [rev 3.48] (decisions 332-335) "Cek faktur pajak" on the fake adapter: who may open it and act on it (the owner, the admin with and
 // without admin_penuh, a cashier, the consultant), every status, the Catatan rules (the screen's hint and the fake's ALASAN_WAJIB as the
 // database's), a cancelled-and-replaced faktur, recording an awaited faktur for a purchase and for a freight bill, cancelling one, the
-// unknown-outcome behaviour (one key, Kirim ulang, Periksa, leaving and coming back), and the admin home's tiles. Every name and number is
-// invented.
+// unknown-outcome behaviour (one key, Kirim ulang, Periksa, leaving and coming back), and the admin home's tiles.
+// [rev 3.48] (decision 336) A cancellation names its faktur (the screen, the Pembelian page and the fake's refusals), the tiles over
+// "4 bulan terakhir" with a link per tab, the period control, the consultant's menu item, an ok landing while the screen was left, and
+// paging without a row twice. Every name and number is invented.
 import { PESAN_KODE } from "@pos/kontrak";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
-import { GalatTransport } from "../src/data/adapter.ts";
-import { PETUNJUK_CATATAN, rentangBulan } from "../src/data/cek-faktur.ts";
+import { type Adapter, GalatTransport } from "../src/data/adapter.ts";
+import { bacaCekFaktur, HALAMAN_CEK, PETUNJUK_CATATAN, rentangBulan, rentangEmpatBulan } from "../src/data/cek-faktur.ts";
 import type { BarisCekFaktur } from "../src/data/jenis-laporan.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
@@ -170,11 +172,11 @@ describe("who may open Cek faktur pajak and act on it", () => {
     expect(j).toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH" });
   });
 
-  it("the consultant reads the list only (spec 8.4): no menu item, no buttons, no faktur form; the fake refuses its check", async () => {
+  it("the consultant reads the list only (spec 8.4): the menu item (decision 336), no buttons, no faktur form; the fake refuses its check", async () => {
     const u = userEvent.setup();
     const { a, d } = await siap("konsultan@contoh.test");
     await bukaHalaman(a);
-    expect(tautanMenu()).not.toContain("Cek faktur pajak");
+    expect(tautanMenu()).toContain("Cek faktur pajak");
     const r = await bukaBaris(u, "INV-CF-2");
     expect(within(r).queryByRole("button", { name: "Tandai cocok" })).toBeNull();
     expect(within(r).queryByLabelText("Catatan")).toBeNull();
@@ -373,7 +375,7 @@ describe("recording, cancelling and replacing a faktur from this screen", () => 
     await u.type(within(r).getByLabelText("Alasan batal faktur"), "Faktur diganti supplier");
     await u.click(within(r).getByRole("button", { name: "Batalkan faktur" }));
     expect(await screen.findByText("Faktur masukan dibatalkan")).toBeTruthy();
-    expect(log(a, "catat_faktur_masukan").at(-1)!.muatan).toEqual({ versi: 1, pembelian_id: d.b2, jenis: "dibatalkan", alasan: "Faktur diganti supplier" });
+    expect(log(a, "catat_faktur_masukan").at(-1)!.muatan).toEqual({ versi: 1, pembelian_id: d.b2, jenis: "dibatalkan", faktur_masukan_id: d.f2, alasan: "Faktur diganti supplier" });
     await waitFor(() => expect(statusDi("INV-CF-2")).toBe("Menunggu faktur"));
     const inv = await barisFake(a, d.b2);
     const baru = await fakturkan(a, d.b2, "0400002612000099", Number(inv.dppInvoice), Number(inv.ppnInvoice));
@@ -492,28 +494,217 @@ describe("one key per check (cek_faktur_masukan): unknown outcome", () => {
   });
 });
 
-describe("the admin home's faktur tiles", () => {
-  it("count this month's rows Belum dicek and Menunggu faktur (both tabs) and open the screen with that status", async () => {
-    const u = userEvent.setup();
-    const { a } = await siap("admin@contoh.test", penuh);
+describe("the admin home's faktur tiles (decision 336: 4 bulan terakhir, per tab)", () => {
+  /** b3 (Belum dicek) posted in October, inside the window; b2 (Belum dicek) in August, before it; b1 and the freight bill o1 wait in December. */
+  const geser = (a: AdapterPalsu, d: Dunia) => {
+    a.beli.pembelian.find((b) => b.id === d.b3)!.tanggal = "2026-10-15";
+    a.beli.pembelian.find((b) => b.id === d.b2)!.tanggal = "2026-08-20";
+  };
+  const ubin = (judul: string) => screen.getByRole("listitem", { name: judul });
+
+  it("count this month and the 3 before (both tabs), show the total and a link per tab only when it has rows", async () => {
+    const { a } = await siap("admin@contoh.test", async (x, d) => { await penuh(x); geser(x, d); });
     pasang(a, "/admin");
-    const ubin = await screen.findByRole("list", { name: "Faktur pajak bulan ini" });
-    await waitFor(() => expect(within(ubin).getByTestId("ubin-belum_dicek").textContent).toBe("2"));
-    await waitFor(() => expect(within(ubin).getByTestId("ubin-menunggu_faktur").textContent).toBe("2"));
-    expect(within(ubin).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/pajak/cek-faktur?status=belum_dicek", "/pajak/cek-faktur?status=menunggu_faktur"]);
-    await u.click(within(ubin).getByRole("link", { name: /Faktur belum dicek/ }));
-    expect(await screen.findByRole("heading", { name: "Cek faktur pajak" })).toBeTruthy();
-    expect((screen.getByLabelText("Status") as HTMLSelectElement).value).toBe("belum_dicek");
-    await waitFor(() => expect(nomorTampil()).toEqual(["INV-CF-2", "INV-CF-3"]));
+    await screen.findByRole("list", { name: "Faktur pajak 4 bulan terakhir" });
+    await waitFor(() => expect(screen.getByTestId("ubin-belum_dicek").textContent).toBe("1"));
+    await waitFor(() => expect(screen.getByTestId("ubin-menunggu_faktur").textContent).toBe("2"));
+    const belum = ubin("Faktur belum dicek");
+    expect(within(belum).getByRole("link", { name: "Supplier: 1" }).getAttribute("href")).toBe("/pajak/cek-faktur?status=belum_dicek&periode=4bulan");
+    // no link for a tab without rows: plain text
+    expect(within(belum).queryByRole("link", { name: /Ekspedisi/ })).toBeNull();
+    expect(within(belum).getByText("Ekspedisi: 0")).toBeTruthy();
+    const tunggu = ubin("Menunggu faktur");
+    expect(within(tunggu).getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+      ["Supplier: 1", "/pajak/cek-faktur?status=menunggu_faktur&periode=4bulan"],
+      ["Ekspedisi: 1", "/pajak/cek-faktur?jenis=ongkir&status=menunggu_faktur&periode=4bulan"],
+    ]);
   });
+
+  for (const [judul, tab, status, nomor] of [
+    ["Faktur belum dicek", "Supplier", "belum_dicek", "INV-CF-3"],
+    ["Menunggu faktur", "Supplier", "menunggu_faktur", "INV-CF-1"],
+    ["Menunggu faktur", "Ekspedisi", "menunggu_faktur", "TGH-CF-1"],
+  ] as const) {
+    it(`${judul} → ${tab}: the screen on that tab, that status and 4 bulan terakhir, listing ${nomor}`, async () => {
+      const u = userEvent.setup();
+      const { a } = await siap("admin@contoh.test", async (x, d) => { await penuh(x); geser(x, d); });
+      pasang(a, "/admin");
+      await screen.findByRole("list", { name: "Faktur pajak 4 bulan terakhir" });
+      const t = await within(ubin(judul)).findByRole("link", { name: `${tab}: 1` });
+      await u.click(t);
+      expect(await screen.findByRole("heading", { name: "Cek faktur pajak" })).toBeTruthy();
+      expect(screen.getByRole("tab", { name: tab }).getAttribute("aria-selected")).toBe("true");
+      expect((screen.getByLabelText("Status") as HTMLSelectElement).value).toBe(status);
+      expect(screen.getByRole("button", { name: "4 bulan terakhir" }).getAttribute("aria-pressed")).toBe("true");
+      await waitFor(() => expect(nomorTampil()).toEqual([nomor]));
+    });
+  }
 
   it("no tiles where admin_penuh is off", async () => {
     const { a } = await siap("admin@contoh.test");
     const mata = vi.spyOn(a, "cekFaktur");
     pasang(a, "/admin");
     expect(await screen.findByRole("heading", { name: "Beranda admin" })).toBeTruthy();
-    expect(screen.queryByRole("list", { name: "Faktur pajak bulan ini" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Faktur pajak 4 bulan terakhir" })).toBeNull();
     await new Promise((r) => setTimeout(r, 30));
     expect(mata).not.toHaveBeenCalled();
+  });
+});
+
+describe("the period control: a month or 4 bulan terakhir (decision 336)", () => {
+  it("4 bulan terakhir lists this month and the 3 before, not older; choosing a month leaves it", async () => {
+    const u = userEvent.setup();
+    const { a, d } = await siap("pemilik@contoh.test", (x, w) => {
+      x.beli.pembelian.find((b) => b.id === w.b3)!.tanggal = "2026-09-01";
+      x.beli.pembelian.find((b) => b.id === w.b2)!.tanggal = "2026-08-31";
+    });
+    expect(d.b2).toBeTruthy();
+    await bukaHalaman(a);
+    expect(nomorTampil()).toEqual(["INV-CF-1"]);
+    const tombol = screen.getByRole("button", { name: "4 bulan terakhir" });
+    expect(tombol.getAttribute("aria-pressed")).toBe("false");
+    await u.click(tombol);
+    await waitFor(() => expect(nomorTampil()).toEqual(["INV-CF-3", "INV-CF-1"]));
+    expect(screen.getByRole("button", { name: "4 bulan terakhir" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.change(screen.getByLabelText("Bulan"), { target: { value: "2026-08" } });
+    await waitFor(() => expect(nomorTampil()).toEqual(["INV-CF-2"]));
+    expect(screen.getByRole("button", { name: "4 bulan terakhir" }).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("rentangEmpatBulan: this month and the 3 before, across a year end", () => {
+    expect(rentangEmpatBulan("2026-12")).toEqual({ dari: "2026-09-01", sampai: "2026-12-31" });
+    expect(rentangEmpatBulan("2027-02")).toEqual({ dari: "2026-11-01", sampai: "2027-02-28" });
+    expect(rentangEmpatBulan("2027-03")).toEqual({ dari: "2026-12-01", sampai: "2027-03-31" });
+    expect(rentangEmpatBulan("2027-13")).toBeNull();
+  });
+});
+
+describe("a cancellation names its faktur (decision 336)", () => {
+  /** Meanwhile f2 is cancelled (an older app: no faktur_masukan_id) and B is recorded for b2. */
+  async function gantiDiamDiam(a: AdapterPalsu, d: Dunia): Promise<string> {
+    expect((await a.aksiSekali("catat_faktur_masukan", CV, kunciBaru(), { versi: 1, pembelian_id: d.b2, jenis: "dibatalkan", alasan: "ganti" })).ok).toBe(true);
+    const inv = await barisFake(a, d.b2);
+    return fakturkan(a, d.b2, "0400002612000088", Number(inv.dppInvoice), Number(inv.ppnInvoice));
+  }
+
+  it("Cek faktur pajak: the row shows faktur A, meanwhile A is cancelled and B recorded; Batalkan faktur is refused and B still stands", async () => {
+    const u = userEvent.setup();
+    const { a, d } = await siap("pemilik@contoh.test");
+    await bukaHalaman(a);
+    const r = await bukaBaris(u, "INV-CF-2");
+    expect(within(r).getByText("0400002612000002")).toBeTruthy();
+    const b = await gantiDiamDiam(a, d);
+    await u.type(within(r).getByLabelText("Alasan batal faktur"), "Salah ketik");
+    await u.click(within(r).getByRole("button", { name: "Batalkan faktur" }));
+    const t = await screen.findByRole("alert");
+    expect(within(t).getByText(PESAN_KODE.FAKTUR_SUDAH_DIGANTI!)).toBeTruthy();
+    expect(log(a, "catat_faktur_masukan").at(-1)!.muatan).toEqual({ versi: 1, pembelian_id: d.b2, jenis: "dibatalkan", faktur_masukan_id: d.f2, alasan: "Salah ketik" });
+    expect(await barisFake(a, d.b2)).toMatchObject({ fakturMasukanId: b, nomorFaktur: "0400002612000088" });
+    // the list is read again: the row shows B
+    expect(await within(baris("INV-CF-2")).findByText("0400002612000088")).toBeTruthy();
+    expect(screen.queryByText("Faktur masukan dibatalkan")).toBeNull();
+  });
+
+  it("the Pembelian page: the same race is refused, B still stands, and the page is read again", async () => {
+    const u = userEvent.setup();
+    const { a, d } = await siap("pemilik@contoh.test");
+    pasang(a, `/pembelian/${d.b2}`);
+    const s = await screen.findByRole("region", { name: "Faktur masukan" });
+    expect(await within(s).findByText(/Diterima 0400002612000002/)).toBeTruthy();
+    const b = await gantiDiamDiam(a, d);
+    await u.type(within(s).getByLabelText("Alasan batal faktur"), "Salah ketik");
+    await u.click(within(s).getByRole("button", { name: "Batalkan faktur" }));
+    const t = await screen.findByRole("alert");
+    expect(within(t).getByText(PESAN_KODE.FAKTUR_SUDAH_DIGANTI!)).toBeTruthy();
+    expect(log(a, "catat_faktur_masukan").at(-1)!.muatan).toEqual({ versi: 1, pembelian_id: d.b2, jenis: "dibatalkan", faktur_masukan_id: d.f2, alasan: "Salah ketik" });
+    expect(await barisFake(a, d.b2)).toMatchObject({ fakturMasukanId: b });
+    expect(await within(screen.getByRole("region", { name: "Faktur masukan" })).findByText(/Diterima 0400002612000088/)).toBeTruthy();
+    // the faktur shown now is B: its cancellation names B and goes through
+    await u.click(within(screen.getByRole("region", { name: "Faktur masukan" })).getByRole("button", { name: "Batalkan faktur" }));
+    expect(await screen.findByText("Faktur masukan dibatalkan")).toBeTruthy();
+    expect(log(a, "catat_faktur_masukan").at(-1)!.muatan).toMatchObject({ faktur_masukan_id: b });
+    expect(await barisFake(a, d.b2)).toMatchObject({ status: "menunggu_faktur" });
+  });
+
+  it("the fake refuses as the database: another document's, an unknown, a malformed id; the right one cancels; ignored on diterima", async () => {
+    const { a, d } = await siap("pemilik@contoh.test");
+    const batal = (id: unknown, dok: Record<string, unknown> = { pembelian_id: d.b2 }) =>
+      a.aksiSekali("catat_faktur_masukan", CV, kunciBaru(), { versi: 1, ...dok, jenis: "dibatalkan", faktur_masukan_id: id, alasan: "x" });
+    expect(await batal(d.f3)).toMatchObject({ ok: false, kode: "DOKUMEN_TIDAK_DITEMUKAN", rincian: { kolom: "faktur_masukan_id", faktur_masukan_id: d.f3 } });
+    const asing = "0c0f0000-0000-4000-8000-0000000000ff";
+    expect(await batal(asing)).toMatchObject({ ok: false, kode: "DOKUMEN_TIDAK_DITEMUKAN", rincian: { kolom: "faktur_masukan_id" } });
+    expect(await batal("F-1")).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "faktur_masukan_id" } });
+    expect(await batal(d.f2, { pembagian_ongkir_id: d.o1 })).toMatchObject({ ok: false, kode: "DOKUMEN_TIDAK_DITEMUKAN", rincian: { kolom: "faktur_masukan_id" } });
+    expect(await barisFake(a, d.b2)).toMatchObject({ fakturMasukanId: d.f2 });
+    expect((await batal(d.f2)).ok).toBe(true);
+    expect(await barisFake(a, d.b2)).toMatchObject({ status: "menunggu_faktur" });
+    // a cancelled faktur named again: FAKTUR_SUDAH_DIGANTI, nothing standing
+    expect(await batal(d.f2)).toMatchObject({ ok: false, kode: "FAKTUR_SUDAH_DIGANTI", rincian: { faktur_masukan_id: d.f2, faktur_berlaku_id: null } });
+    // on 'diterima' the key is ignored
+    const inv = await barisFake(a, d.b2);
+    const j = await a.aksiSekali("catat_faktur_masukan", CV, kunciBaru(), {
+      versi: 1, pembelian_id: d.b2, jenis: "diterima", nomor_faktur: "0400002612000066", tanggal_faktur: "2026-12-05", dpp: Number(inv.dppInvoice),
+      ppn: Number(inv.ppnInvoice), npwp_penjual: NPWP_LAMINASI, alasan: null, faktur_masukan_id: asing,
+    });
+    expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+  });
+});
+
+describe("an ok that lands while the screen is left (decision 336)", () => {
+  /** The first send of `aksi` is applied, then its answer waits until `lepas()`. */
+  function tahanAksi(a: AdapterPalsu, aksi: string) {
+    const asli = a.aksiSekali.bind(a);
+    let lepas!: () => void;
+    const tahan = new Promise<void>((r) => { lepas = r; });
+    let pertama = true;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      const j = await asli(ak, toko, kunci, muatan);
+      if (ak === aksi && pertama) { pertama = false; await tahan; }
+      return j;
+    });
+    return lepas;
+  }
+  const simpananNiat = () => Object.keys(sessionStorage).filter((k) => k.startsWith("niat:"));
+
+  it("a freight bill's faktur recorded, the screen left, then opened again: the Ekspedisi tab with the row open and the result shown", async () => {
+    const u = userEvent.setup();
+    const { a, d } = await siap("pemilik@contoh.test");
+    await bukaHalaman(a, "/pajak/cek-faktur?jenis=ongkir", "TGH-CF-1");
+    const r = await bukaBaris(u, "TGH-CF-1");
+    await u.click(within(r).getByRole("button", { name: "Catat faktur diterima" }));
+    await u.type(within(r).getByLabelText("Nomor faktur"), "0400002612000041");
+    fireEvent.change(within(r).getByLabelText("Tanggal faktur"), { target: { value: "2026-12-05" } });
+    await u.type(within(r).getByLabelText("DPP faktur"), "100000");
+    const awal = log(a, "catat_faktur_masukan").length;
+    const lepas = tahanAksi(a, "catat_faktur_masukan");
+    await u.click(within(r).getByRole("button", { name: "Simpan faktur" }));
+    await waitFor(() => expect(log(a, "catat_faktur_masukan")).toHaveLength(awal + 1));
+    await ke(u, "Pembelian");
+    await screen.findByRole("heading", { name: /Pembelian/ });
+    lepas();
+    await waitFor(() => expect(simpananNiat().map((x) => JSON.parse(sessionStorage.getItem(x)!)).filter((x) => x.selesai === true)).toHaveLength(1));
+    await ke(u, "Cek faktur pajak");
+    expect(await screen.findByText("Faktur masukan dicatat")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Ekspedisi" }).getAttribute("aria-selected")).toBe("true"));
+    const rr = await screen.findByRole("region", { name: "Dokumen TGH-CF-1" });
+    await waitFor(() => expect(within(rr).getByTestId("status-rincian").textContent).toMatch(/Belum dicek/));
+    expect(log(a, "catat_faktur_masukan")).toHaveLength(awal + 1);
+    expect((await a.cekFaktur(CV, { ...DES, jenis: "ongkir" }, 10, 0)).find((x) => x.dokumenId === d.o1)).toMatchObject({ nomorFaktur: "0400002612000041" });
+  });
+});
+
+describe("paging: a row already seen is not shown twice", () => {
+  it("bacaCekFaktur drops a row a later page repeats (the list shifted) and reads on from the rows received", async () => {
+    const r = (i: number) => ({ jenis: i % 2 ? "ongkir" : "pembelian", dokumenId: `d-${i}` }) as BarisCekFaktur;
+    const hal1 = Array.from({ length: HALAMAN_CEK }, (_, i) => r(i));
+    // a row was inserted before the second read: the last row of page 1 comes again at the top of page 2
+    const hal2 = [r(HALAMAN_CEK - 1), r(HALAMAN_CEK)];
+    const cekFaktur = vi.fn(async (_t: string, _f: unknown, _n: number, lewati: number) => (lewati === 0 ? hal1 : hal2));
+    const h = await bacaCekFaktur({ cekFaktur } as unknown as Adapter, CV, DES);
+    expect(h.terpotong).toBe(false);
+    expect(cekFaktur.mock.calls.map((c) => c[3])).toEqual([0, HALAMAN_CEK]);
+    const kunci = h.baris.map((x) => `${x.jenis}:${x.dokumenId}`);
+    expect(new Set(kunci).size).toBe(kunci.length);
+    expect(kunci).toHaveLength(HALAMAN_CEK + 1);
   });
 });

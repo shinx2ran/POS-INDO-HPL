@@ -468,6 +468,117 @@ describe("a record, not a tax decision; replay; two users at once", () => {
   });
 });
 
+describe("a cancellation names its faktur: catat_faktur_masukan 'dibatalkan' with faktur_masukan_id (decision 336)", () => {
+  /** catat_faktur_masukan 'dibatalkan' on a CV purchase, naming the faktur when `faktur` is given. */
+  const batalNama = (dok: string, faktur: unknown, uid = PEMILIK, opsi: OpsiAksi = t(), ongkir = false) =>
+    aksi(k, uid, CV, "catat_faktur_masukan", { versi: 1, [ongkir ? "pembagian_ongkir_id" : "pembelian_id"]: dok, jenis: "dibatalkan",
+      alasan: "Faktur salah ketik", ...(faktur === undefined ? {} : { faktur_masukan_id: faktur }) }, opsi);
+  const jumlahFaktur = async () => Number((await k.query("SELECT count(*) FROM faktur_masukan")).rows[0].count);
+  const berlaku = async (dok: string) => (await satu(dok)).faktur_masukan_id as string | null;
+  let fToko2 = "";
+  beforeAll(async () => {
+    const p2 = await beliOk([{ barang: BRG.cat, sj: SJ.cat_kaleng, qty: "1", harga: 100_000 }], { tanggal_nota: "2027-02-03",
+      tanggal_terima: "2027-02-03" }, TOKO2, t2());
+    fToko2 = (await terimaOk(p2.id, { dpp: 91_667, ppn: 11_000, tanggal_faktur: "2027-02-03" }, PEMILIK, TOKO2, t2())).id;
+  });
+
+  it("a stale cancel (the faktur the user saw was replaced meanwhile) is refused FAKTUR_SUDAH_DIGANTI; the new faktur stands", async () => {
+    const p = await beliOk([TRIP2]);
+    const f1 = await terimaOk(p.id, { dpp: 183_333, ppn: 22_000 });
+    // someone else cancels f1 and receives f2 while the first user's screen still shows f1
+    expect((await batalFaktur(p.id, ADMIN)).ok).toBe(true);
+    const f2 = await terimaOk(p.id, { dpp: 183_333, ppn: 22_000 }, ADMIN);
+    const n = await jumlahFaktur();
+    expect(await batalNama(p.id, f1.id)).toMatchObject({ ok: false, kode: "FAKTUR_SUDAH_DIGANTI",
+      rincian: { faktur_masukan_id: f1.id, faktur_berlaku_id: f2.id } });
+    expect(await jumlahFaktur()).toBe(n);
+    expect(pilih(await satu(p.id), ["status", "faktur_masukan_id"])).toEqual({ status: "belum_dicek", faktur_masukan_id: f2.id });
+    // the cancelling row itself is no faktur to cancel either
+    const r = await k.query("SELECT id FROM faktur_masukan WHERE pembelian_id = $1 AND jenis = 'dibatalkan'", [p.id]);
+    expect(await batalNama(p.id, r.rows[0].id)).toMatchObject({ ok: false, kode: "FAKTUR_SUDAH_DIGANTI",
+      rincian: { faktur_masukan_id: r.rows[0].id, faktur_berlaku_id: f2.id } });
+    // the faktur the user means, named: cancelled
+    const b = await batalNama(p.id, f2.id);
+    expect(b.ok, JSON.stringify(b)).toBe(true);
+    expect(pilih(await satu(p.id), ["status", "faktur_masukan_id"])).toEqual({ status: "menunggu_faktur", faktur_masukan_id: null });
+    expect(await jumlahFaktur()).toBe(n + 1);
+    // f2 again, now that nothing stands: FAKTUR_SUDAH_DIGANTI (not FAKTUR_BELUM_DITERIMA), faktur_berlaku_id null
+    expect(await batalNama(p.id, f2.id)).toMatchObject({ ok: false, kode: "FAKTUR_SUDAH_DIGANTI",
+      rincian: { faktur_masukan_id: f2.id, faktur_berlaku_id: null } });
+    expect(await jumlahFaktur()).toBe(n + 1);
+  });
+
+  it("the old payload without the key (older app versions) still cancels whatever stands", async () => {
+    const p = await beliOk([TRIP2]);
+    await terimaOk(p.id, { dpp: 183_333, ppn: 22_000 });
+    const b = await batalNama(p.id, undefined);
+    expect(b.ok, JSON.stringify(b)).toBe(true);
+    expect(await berlaku(p.id)).toBeNull();
+    expect((await batalNama(p.id, undefined)).kode).toBe("FAKTUR_BELUM_DITERIMA");
+    expect((await batalNama(p.id, null)).kode).toBe("FAKTUR_BELUM_DITERIMA");
+  });
+
+  it("a freight bill's faktur named: cancelled; a purchase's faktur named on the freight bill is not found", async () => {
+    const p = await beliOk([TRIP2]);
+    const fp = await terimaOk(p.id, { dpp: 183_333, ppn: 22_000 });
+    const o = (await aksiOk(k, PEMILIK, CV, "simpan_pembagian_ongkir", { versi: 1, supplier_id: EKS_PKP, nomor_tagihan: nomorBaru("EKS"),
+      tanggal_tagihan: "2027-01-05", jumlah: 111_000, ppn_tertera: 11_000, cara_bayar: "tempo", pembelian_id: [p.id] }, t())).data.pembagian_ongkir;
+    const fo = await terimaOk(o.id, { dpp: 100_000, ppn: 11_000 }, PEMILIK, CV, t(), true);
+    expect(await batalNama(o.id, fp.id, PEMILIK, t(), true)).toMatchObject({ ok: false, kode: "DOKUMEN_TIDAK_DITEMUKAN",
+      rincian: { kolom: "faktur_masukan_id", faktur_masukan_id: fp.id } });
+    expect(await batalNama(p.id, fo.id)).toMatchObject({ ok: false, kode: "DOKUMEN_TIDAK_DITEMUKAN", rincian: { kolom: "faktur_masukan_id" } });
+    expect([await berlaku(p.id), await berlaku(o.id)]).toEqual([fp.id, fo.id]);
+    expect((await batalNama(o.id, fo.id, PEMILIK, t(), true)).ok).toBe(true);
+    expect([await berlaku(p.id), await berlaku(o.id)]).toEqual([fp.id, null]);
+  });
+
+  it("refused before any write: another document's faktur, another store's faktur, an unknown id, not a uuid", async () => {
+    const p = await beliOk([TRIP2]);
+    const f = await terimaOk(p.id, { dpp: 183_333, ppn: 22_000 });
+    const q = await beliOk([TRIP2]);
+    const g = await terimaOk(q.id, { dpp: 183_333, ppn: 22_000 });
+    const n = await jumlahFaktur();
+    expect(await batalNama(p.id, g.id)).toMatchObject({ ok: false, kode: "DOKUMEN_TIDAK_DITEMUKAN",
+      rincian: { kolom: "faktur_masukan_id", faktur_masukan_id: g.id } });
+    expect(await batalNama(p.id, fToko2)).toMatchObject({ ok: false, kode: "DOKUMEN_TIDAK_DITEMUKAN",
+      rincian: { kolom: "faktur_masukan_id", faktur_masukan_id: fToko2 } });
+    expect(await batalNama(p.id, "00000000-0000-4000-8000-00000000abcd")).toMatchObject({ ok: false, kode: "DOKUMEN_TIDAK_DITEMUKAN",
+      rincian: { kolom: "faktur_masukan_id" } });
+    expect(await batalNama(p.id, "F-1")).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "faktur_masukan_id" } });
+    expect(await batalNama(p.id, 5)).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "faktur_masukan_id" } });
+    expect(await jumlahFaktur()).toBe(n);
+    expect([await berlaku(p.id), await berlaku(q.id)]).toEqual([f.id, g.id]);
+  });
+
+  it("on 'diterima' the key is ignored, as every unknown key (4.3)", async () => {
+    const p = await beliOk([TRIP2]);
+    const a = await terimaOk(p.id, { dpp: 183_333, ppn: 22_000, faktur_masukan_id: "F-1" });
+    expect(await berlaku(p.id)).toBe(a.id);
+  });
+
+  it("replay: the same request again answers the same, ulangan true, even after the faktur was received again", async () => {
+    const p = await beliOk([TRIP2]);
+    const f = await terimaOk(p.id, { dpp: 183_333, ppn: 22_000 });
+    const o = { ...t(), kunci: kunciBaru() };
+    const a = await batalNama(p.id, f.id, PEMILIK, o);
+    expect(a.ok, JSON.stringify(a)).toBe(true);
+    const n = await jumlahFaktur();
+    expect(await batalNama(p.id, f.id, PEMILIK, o)).toEqual({ ...a, ulangan: true });
+    const f2 = await terimaOk(p.id, { dpp: 183_333, ppn: 22_000 });
+    expect(await batalNama(p.id, f.id, PEMILIK, o)).toEqual({ ...a, ulangan: true });
+    expect(await jumlahFaktur()).toBe(n + 1);
+    expect(await berlaku(p.id)).toBe(f2.id);
+  });
+
+  it("packages/kontrak: the 'dibatalkan' payload takes an optional faktur_masukan_id (a uuid or null)", () => {
+    const m = { versi: 1, pembelian_id: kunciBaru(), jenis: "dibatalkan", alasan: "Salah" };
+    expect(MUATAN.catat_faktur_masukan!.safeParse(m).success).toBe(true);
+    expect(MUATAN.catat_faktur_masukan!.safeParse({ ...m, faktur_masukan_id: kunciBaru() }).success).toBe(true);
+    expect(MUATAN.catat_faktur_masukan!.safeParse({ ...m, faktur_masukan_id: null }).success).toBe(true);
+    expect(MUATAN.catat_faktur_masukan!.safeParse({ ...m, faktur_masukan_id: "F-1" }).success).toBe(false);
+  });
+});
+
 describe("packages/kontrak", () => {
   it("every accepted cek_faktur_masukan payload parses with MuatanCekFakturMasukan; a 'beda' without a note is refused by both", async () => {
     const r = await k.query("SELECT muatan FROM permintaan_aksi WHERE aksi = 'cek_faktur_masukan' AND hasil = 'ok'");

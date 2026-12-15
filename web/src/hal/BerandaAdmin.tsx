@@ -3,10 +3,12 @@
 // an admin of the store does payroll only (a later phase). Later phases add work lists here.
 // [rev 3.48] (decisions 332-335, spec 8.4) Where the admin may read class pajak: two tiles with this month's counts of the faktur check,
 // "Faktur belum dicek" and "Menunggu faktur", each linking to "Cek faktur pajak" with that status.
+// [rev 3.48] (decision 336) The tiles count "4 bulan terakhir" (this month and the 3 before, WIB) and show the total; under it
+// "Supplier: <n>" and "Ekspedisi: <n>", each a link (only when n > 0) to that tab with that status and the period "4 bulan terakhir".
 import { useEffect, useState } from "react";
 import { Link, Navigate } from "react-router";
-import { bacaCekFaktur, rentangBulan } from "../data/cek-faktur.ts";
-import type { StatusCekFaktur } from "../data/jenis-laporan.ts";
+import { bacaCekFaktur, PERIODE_EMPAT_BULAN, rentangEmpatBulan, TAB_CEK } from "../data/cek-faktur.ts";
+import type { JenisCekFaktur, StatusCekFaktur } from "../data/jenis-laporan.ts";
 import { tanggalWib } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
 import { adalahAdmin, bolehPajak, bolehPembelian } from "../komponen/Kerangka.tsx";
@@ -54,34 +56,63 @@ const UBIN: { status: StatusCekFaktur; judul: string }[] = [
   { status: "menunggu_faktur", judul: "Menunggu faktur" },
 ];
 
-/** This month's (posting date, WIB) counts of the two statuses of VCekFaktur, both tabs together; "–" when the read failed. */
+/** The counts of one tile: the total and each tab's, as text ("+" when the read was cut short). */
+type Hitungan = { total: string; per: Record<JenisCekFaktur, { n: number; teks: string }> };
+
+/** The screen on a tab with a status and the period "4 bulan terakhir". */
+const tautanCek = (jenis: JenisCekFaktur, status: StatusCekFaktur) => {
+  const p = new URLSearchParams();
+  if (jenis === "ongkir") p.set("jenis", "ongkir");
+  p.set("status", status);
+  p.set("periode", PERIODE_EMPAT_BULAN);
+  return `/pajak/cek-faktur?${p.toString()}`;
+};
+
+/** The counts of the two statuses of VCekFaktur over "4 bulan terakhir" (posting date, WIB): the total of both tabs, then each tab's
+ *  ("Supplier", "Ekspedisi") as a link to it; "–" when the read failed. */
 function UbinFaktur({ toko }: { toko: string }) {
   const { adapter } = useApp();
   const baca = useBaca();
-  const [jumlah, setJumlah] = useState<Partial<Record<StatusCekFaktur, string>>>({});
+  const [jumlah, setJumlah] = useState<Partial<Record<StatusCekFaktur, Hitungan | null>>>({});
   useEffect(() => {
     let hidup = true;
-    const bulan = tanggalWib(new Date()).slice(0, 7);
-    const r = rentangBulan(bulan)!;
+    const r = rentangEmpatBulan(tanggalWib(new Date()).slice(0, 7))!;
     for (const u of UBIN) {
       void baca(() => bacaCekFaktur(adapter, toko, { dari: r.dari, sampai: r.sampai, status: u.status })).then((h) => {
         if (!hidup) return;
-        const n = h.ok ? `${h.nilai.baris.length}${h.nilai.terpotong ? "+" : ""}` : "–";
-        setJumlah((x) => ({ ...x, [u.status]: n }));
+        if (!h.ok) { setJumlah((x) => ({ ...x, [u.status]: null })); return; }
+        const plus = h.nilai.terpotong ? "+" : "";
+        const hitung = (j: JenisCekFaktur) => {
+          const n = h.nilai.baris.filter((b) => b.jenis === j).length;
+          return { n, teks: `${n}${plus}` };
+        };
+        setJumlah((x) => ({ ...x, [u.status]: { total: `${h.nilai.baris.length}${plus}`, per: { pembelian: hitung("pembelian"), ongkir: hitung("ongkir") } } }));
       });
     }
     return () => { hidup = false; };
   }, [adapter, baca, toko]);
   return (
-    <ul aria-label="Faktur pajak bulan ini" className="grid grid-cols-2 gap-3 sm:max-w-md">
-      {UBIN.map((u) => (
-        <li key={u.status}>
-          <Link to={`/pajak/cek-faktur?status=${u.status}`} className="flex h-full flex-col gap-1 rounded bg-white p-4 shadow-sm hover:bg-slate-50">
+    <ul aria-label="Faktur pajak 4 bulan terakhir" className="grid grid-cols-2 gap-3 sm:max-w-md">
+      {UBIN.map((u) => {
+        const j = jumlah[u.status];
+        return (
+          <li key={u.status} aria-label={u.judul} className="flex h-full flex-col gap-1 rounded bg-white p-4 shadow-sm">
             <span className="text-sm text-slate-600">{u.judul}</span>
-            <span className="text-2xl font-bold text-blue-900" data-testid={`ubin-${u.status}`}>{jumlah[u.status] ?? "…"}</span>
-          </Link>
-        </li>
-      ))}
+            <span className="text-2xl font-bold text-blue-900" data-testid={`ubin-${u.status}`}>{j === undefined ? "…" : j === null ? "–" : j.total}</span>
+            {j ? (
+              <span className="flex flex-col text-sm">
+                {TAB_CEK.map((t) => {
+                  const x = j.per[t.jenis];
+                  const teks = `${t.label}: ${x.teks}`;
+                  return x.n > 0
+                    ? <Link key={t.jenis} to={tautanCek(t.jenis, u.status)} className="text-blue-700 underline">{teks}</Link>
+                    : <span key={t.jenis} className="text-slate-500">{teks}</span>;
+                })}
+              </span>
+            ) : null}
+          </li>
+        );
+      })}
     </ul>
   );
 }

@@ -492,9 +492,12 @@ export const MuatanSimpanPembelian = z.object({
 export const PenggantiPembelian = MuatanSimpanPembelian.omit({ versi: true, bayar: true })
   .extend({ versi: z.null().optional(), bayar: z.null().optional() });
 
+/** catat_faktur_masukan (4.6). [rev 3.48] (decision 336) 'dibatalkan' may name the faktur the user means
+ *  (faktur_masukan_id): the database then cancels only that one (FAKTUR_SUDAH_DIGANTI when it no longer stands). Optional:
+ *  older app versions send none. On 'diterima' it is an unknown key, ignored (4.3). */
 export const MuatanCatatFakturMasukan = z.discriminatedUnion("jenis", [
   FakturMasukan.extend({ jenis: z.literal("diterima") }),
-  z.object({ jenis: z.literal("dibatalkan") }),
+  z.object({ jenis: z.literal("dibatalkan"), faktur_masukan_id: IdAtauNull.optional() }),
 ]).and(z.object({
   versi: Versi, pembelian_id: IdAtauNull.optional(), pembagian_ongkir_id: IdAtauNull.optional(), alasan: AlasanBoleh,
 })).refine((m) => (m.pembelian_id == null) !== (m.pembagian_ongkir_id == null), { path: ["pembelian_id"] });

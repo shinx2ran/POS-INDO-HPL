@@ -235,6 +235,11 @@ function teksBeli(nama: NamaBeli, jawaban: Jawaban): string {
 }
 
 const fakturBerlaku = (p: PembelianDetail) => p.faktur.filter((x) => x.jenis === "diterima").length > p.faktur.filter((x) => x.jenis === "dibatalkan").length;
+/** [rev 3.48] (decision 336) The standing faktur's id as _faktur_berlaku picks it: the newest 'diterima' row (the read lists the rows
+ *  newest first; a stable sort on dibuat_pada keeps that order on a tie), null while none stands. A cancellation names it, so a faktur
+ *  replaced meanwhile is refused FAKTUR_SUDAH_DIGANTI, not cancelled unseen. */
+const idFakturBerlaku = (p: PembelianDetail): string | null => (!fakturBerlaku(p) ? null
+  : [...p.faktur].filter((x) => x.jenis === "diterima").sort((a, b) => (a.dibuatPada < b.dibuatPada ? 1 : a.dibuatPada > b.dibuatPada ? -1 : 0))[0]?.id ?? null);
 
 function DetailBeli() {
   const { adapter, tokoAktif } = useApp();
@@ -309,8 +314,11 @@ function DetailBeli() {
 
   const urus = (nama: NamaBeli, h: HasilTulis<M>) => {
     if (h.jenis === "ok") selesai(nama, h.jawaban);
-    else if (h.jenis === "tolak") setTolak(h.jawaban);
-    else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
+    else if (h.jenis === "tolak") {
+      setTolak(h.jawaban);
+      // [rev 3.48] (decision 336) the faktur shown was cancelled or replaced meanwhile: the purchase is read again (the refusal says so)
+      if (h.jawaban.kode === "FAKTUR_SUDAH_DIGANTI") void muat();
+    } else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
     // "periksa": the request is frozen; the banner offers the same request again
   };
 
@@ -411,7 +419,8 @@ function DetailBeli() {
             <div className="flex items-end gap-2">
               <label className="flex flex-col">Alasan membatalkan faktur<input aria-label="Alasan batal faktur" maxLength={200} className="rounded border px-2 py-1" value={alasanFaktur} onChange={(e) => setAlasanFaktur(e.target.value)} /></label>
               <Tombol varian="kedua" onClick={() => void jalankan("faktur-batal",
-                { versi: 1, pembelian_id: p.id, jenis: "dibatalkan", alasan: alasanFaktur.trim() || null }, "Pembatalan faktur masukan")}>Batalkan faktur</Tombol>
+                { versi: 1, pembelian_id: p.id, jenis: "dibatalkan", faktur_masukan_id: idFakturBerlaku(p), alasan: alasanFaktur.trim() || null },
+                "Pembatalan faktur masukan")}>Batalkan faktur</Tombol>
             </div>
           ) : null}
         </section>

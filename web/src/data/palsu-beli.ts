@@ -942,7 +942,22 @@ export class PembelianPalsu {
       case "catat_faktur_masukan": {
         this.senior(c);
         const d = this.dok(m);
+        // [rev 3.48] (decision 336) a cancellation may name its faktur (optional; read on 'dibatalkan' only, ignored on 'diterima')
+        let idF: string | null = null;
+        if (m.jenis === "dibatalkan" && m.faktur_masukan_id !== undefined && m.faktur_masukan_id !== null) {
+          if (typeof m.faktur_masukan_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(m.faktur_masukan_id)) {
+            throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "faktur_masukan_id" });
+          }
+          idF = m.faktur_masukan_id.toLowerCase();
+        }
         this.tagihanAda(c, d);
+        if (idF !== null) {
+          // a faktur row of this store and of this exact document, else DOKUMEN_TIDAK_DITEMUKAN; the standing one, else FAKTUR_SUDAH_DIGANTI
+          const f = this.faktur.find((x) => x.id === idF && x.tokoId === c.toko && x.pembelianId === d.pembelian_id && x.ongkirId === d.pembagian_ongkir_id);
+          if (!f) throw new Tolak("DOKUMEN_TIDAK_DITEMUKAN", { kolom: "faktur_masukan_id", faktur_masukan_id: idF });
+          const berlaku = this.fakturBerlaku(d);
+          if (f.jenis !== "diterima" || berlaku?.id !== f.id) throw new Tolak("FAKTUR_SUDAH_DIGANTI", { faktur_masukan_id: f.id, faktur_berlaku_id: berlaku?.id ?? null });
+        }
         const r = this.catatFaktur(c, d, m, per);
         // _kredit_ppn_efektif: the active decision's verdict, else the document's own flag
         const flag = d.pembelian_id ? this.pembelian.find((b) => b.id === d.pembelian_id)!.ppnDapatDikreditkan : this.ongkir.find((o) => o.id === d.pembagian_ongkir_id)!.ppnDikreditkan;
