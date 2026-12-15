@@ -227,7 +227,7 @@ PPh 21 is a typed line, default 0.
 
 | Phase | What | Who | State |
 |---|---|---|---|
-| A1 | Role `admin`, `toko.admin_penuh`, action matrix and read classes, admin home and menu, no till; spec rev 3.47 | main session (permissions); tests by an Opus worker; Opus review | built and reviewed (08fbda9..8940a67); last re-check running |
+| A1 | Role `admin`, `toko.admin_penuh`, action matrix and read classes, admin home and menu, no till; spec rev 3.47 | main session (permissions); tests by an Opus worker; Opus review | done (08fbda9..8940a67; all checks pass; final Opus re-checks: ship) |
 | A2 | Faktur check (table, action, view, screen) | Opus worker (DB), worker (screen); breaker | to do |
 | A3 | Office cash `kas`, `pindah_uang`, `catat_biaya`, expense categories, reads, screens | Opus worker; breaker (money) | to do |
 | A4 | Purchase order and its realisation | Opus worker; breaker (money, stock) | to do |
