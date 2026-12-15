@@ -238,7 +238,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   const riwayatNama = useRef<{ t: number; teks: string }[]>([]);
   // "Ditahan": the quick list of the active store's held carts (where the focus returns to); its count is read quietly (a failed read shows no number)
   const [ditahanBuka, setDitahanBuka] = useState<{ dari: HTMLElement | null } | null>(null);
-  const tokoDitahan = tokoAktif?.toko.id ?? null;
+  // [rev 3.47] (decision 328) only a store the user sells in: Kasir stays mounted (hidden) while the active store is one where the user is
+  // admin, and must read nothing of it (the database refuses an admin the held carts)
+  const tokoDitahan = tokoAktif && tokoJual.some((t) => t.toko.id === tokoAktif.toko.id) ? tokoAktif.toko.id : null;
   const ditahan = useDaftarDitahan(tokoDitahan, true);
   // the count is read again each time Kasir comes back into view (a cart resumed or discarded on the Ditahan screen changes it)
   const muatDitahanRef = useRef(ditahan.muat);

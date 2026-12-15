@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SUP, jejak, muatanBeli, muatanFikstur4, nomorBaru, o1, o2, setuju, siapkanBeli } from "./beli-bantu.ts";
 import type { DbUji } from "./hitung-bantu.ts";
 import { ADMIN, BRG, CV, KASIR, PEMILIK, SJ, TOKO2, aksi, aksiOk, aturAdminPenuh, isiUji } from "./isi-uji.ts";
-import { isiStok } from "./jual-bantu.ts";
+import { isiStok, rutin } from "./jual-bantu.ts";
 import { MUATAN } from "../../packages/kontrak/src/index.ts";
 
 let db: DbUji;
@@ -239,6 +239,84 @@ describe("with admin_penuh on (the CV)", () => {
       .toMatchObject({ kode: "PERAN_TIDAK_BOLEH" });
     expect((await k.query("SELECT keputusan, diputuskan_oleh FROM permintaan_persetujuan WHERE id = $1", [id])).rows[0])
       .toEqual({ keputusan: null, diputuskan_oleh: null });
+  });
+});
+
+// [rev 3.47] (decision 330) The supplier record is shared by both stores: the CV's admin adds suppliers, changes one only
+// while no other store uses it, and its Barang K link touches only the CV's items. The owner keeps both stores.
+describe("the shared supplier: the CV's admin reaches no other store", () => {
+  const baru = async (nama: string, lain: Record<string, unknown> = {}) => (await aksiOk(k, PEMILIK, CV, "simpan_supplier",
+    { versi: 1, supplier: { id: null, nama, pkp: false, harga_termasuk_ppn: false, tempo_hari: 14, ...lain } }, o1)).data.supplier.id as string;
+  const ubahAdmin = (id: string) => aksi(k, ADMIN, CV, "simpan_supplier", { versi: 1, supplier: { id, aktif: false, tempo_hari: 90, pkp: true } }, o1);
+  const baris = async (id: string) => (await k.query("SELECT * FROM supplier WHERE id = $1", [id])).rows[0];
+  const tolakTokoLain = (id: string) => ({ ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "supplier_id", toko_lain: true, supplier_id: id } });
+
+  it("(a) a supplier TOKO2 has terms for: the admin's change is PERAN_TIDAK_BOLEH {kolom, toko_lain, supplier_id} exactly; nothing written; the owner may", async () => {
+    expect(await adminPenuh(CV)).toBe(true);
+    const id = await baru("Toko Kaca Uji Bersama");
+    await aksiOk(k, PEMILIK, TOKO2, "simpan_syarat_supplier", { versi: 1, supplier_id: id, tempo_hari: 21 }, o2);
+    const sebelum = await baris(id);
+    const a = await jejak(k);
+    const j = await ubahAdmin(id);
+    expect(j).toMatchObject(tolakTokoLain(id));
+    expect(j.rincian).toEqual({ kolom: "supplier_id", toko_lain: true, supplier_id: id });
+    expect(await baris(id)).toEqual(sebelum);
+    expect(await jejak(k)).toEqual(a);
+    const p = await aksi(k, PEMILIK, CV, "simpan_supplier", { versi: 1, supplier: { id, tempo_hari: 45 } }, o1);
+    expect(p.ok, JSON.stringify(p)).toBe(true);
+    expect((await baris(id)).tempo_hari).toBe(45);
+  });
+
+  it("a supplier TOKO2 bought from, or an ekspedisi of a TOKO2 freight bill: the admin's change is refused the same way", async () => {
+    const sup = await baru("Toko Cat Uji Bersama");
+    const eks = await baru("Ekspedisi Uji Bersama", { ekspedisi: true });
+    await isiStok(k, TOKO2, BRG.cat, "10", 200000);
+    await aksiOk(k, PEMILIK, TOKO2, "simpan_barang", { versi: 1, barang: { id: BRG.cat, volume_m3: "0.00500" } }, o2);
+    const b = await aksiOk(k, PEMILIK, TOKO2, "simpan_pembelian", muatanBeli(sup, BRG.cat, SJ.cat_kaleng, "1", 1000,
+      { total_tampil: 1000, tanggal_nota: "2027-02-03", tanggal_terima: "2027-02-03" }), o2);
+    await aksiOk(k, PEMILIK, TOKO2, "simpan_pembagian_ongkir", { versi: 1, supplier_id: eks, nomor_tagihan: nomorBaru("EKS"),
+      tanggal_tagihan: "2027-02-03", jumlah: 10_000, cara_bayar: "tempo", pembelian_id: [b.data.pembelian.id] }, o2);
+    for (const id of [sup, eks]) {
+      const sebelum = await baris(id);
+      expect(await ubahAdmin(id)).toMatchObject(tolakTokoLain(id));
+      expect(await baris(id)).toEqual(sebelum);
+    }
+  });
+
+  it("a supplier only the CV uses (terms and a purchase), or none uses: the admin still changes it", async () => {
+    const sendiri = await baru("Toko Engsel Uji CV");
+    await aksiOk(k, ADMIN, CV, "simpan_syarat_supplier", { versi: 1, supplier_id: sendiri, tempo_hari: 7 }, o1);
+    await aksiOk(k, PEMILIK, CV, "simpan_pembelian", muatanBeli(sendiri, BRG.kabel, SJ.kabel_meter, "1", 1000, { total_tampil: 1000 }), o1);
+    const kosong = await baru("Toko Sekrup Uji Kosong");
+    for (const id of [sendiri, kosong]) {
+      const j = await ubahAdmin(id);
+      expect(j.ok, JSON.stringify(j)).toBe(true);
+      expect(await baris(id)).toMatchObject({ aktif: false, tempo_hari: 90, pkp: true, diubah_oleh: ADMIN });
+    }
+  });
+
+  it("(b) a new supplier by the admin links only the CV's waiting item; the owner's next save links TOKO2's; then the admin may not change it", async () => {
+    const nama = "CV Tunggu Uji Admin";
+    await rutin(k, () => k.query("UPDATE barang SET supplier_utama_id = NULL, supplier_utama_tertunda = $2 WHERE id = ANY($1)",
+      [[BRG.trip, BRG.cat], nama]));
+    const ubahCat = (await k.query("SELECT diubah_pada, diubah_oleh FROM barang WHERE id = $1", [BRG.cat])).rows[0];
+    const j = await aksi(k, ADMIN, CV, "simpan_supplier", { versi: 1, supplier: { id: null, nama, pkp: false, harga_termasuk_ppn: false } }, o1);
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    const id = j.data.supplier.id as string;
+    expect(j.data.barang_ditautkan).toBe(1);
+    const per = async () => Object.fromEntries((await k.query(`SELECT id, supplier_utama_id, supplier_utama_tertunda, diubah_pada, diubah_oleh
+      FROM barang WHERE id = ANY($1)`, [[BRG.trip, BRG.cat]])).rows.map((r) => [r.id, r]));
+    let r = await per();
+    expect(r[BRG.trip]).toMatchObject({ supplier_utama_id: id, supplier_utama_tertunda: null, diubah_oleh: ADMIN });
+    expect(r[BRG.cat]).toEqual({ id: BRG.cat, supplier_utama_id: null, supplier_utama_tertunda: nama, ...ubahCat });
+    // the owner's save, even unchanged, links TOKO2's waiting item
+    const p = await aksi(k, PEMILIK, CV, "simpan_supplier", { versi: 1, supplier: { id } }, o1);
+    expect(p.ok, JSON.stringify(p)).toBe(true);
+    expect(p.data.barang_ditautkan).toBe(1);
+    r = await per();
+    expect(r[BRG.cat]).toMatchObject({ supplier_utama_id: id, supplier_utama_tertunda: null, diubah_oleh: PEMILIK });
+    // TOKO2's item now names it as its main supplier: TOKO2 uses it
+    expect(await ubahAdmin(id)).toMatchObject(tolakTokoLain(id));
   });
 });
 

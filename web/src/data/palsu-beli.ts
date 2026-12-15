@@ -915,6 +915,14 @@ export class PembelianPalsu {
     if (idS) {
       const ada = this.supplier.find((x) => x.id === idS);
       if (!ada) throw new Tolak("SUPPLIER_TIDAK_DITEMUKAN", { supplier_id: idS });
+      // [rev 3.47] a supplier is one row for both stores: only the owner changes one another store uses (its purchases, freight bills,
+      // supplier payments or terms; the fake keeps no item's main supplier)
+      if (c.peran !== "pemilik") {
+        const lain = (x: { tokoId: string; supplierId: string }) => x.tokoId !== c.toko && x.supplierId === idS;
+        if (this.pembelian.some(lain) || this.ongkir.some(lain) || this.bayar.some(lain) || Object.keys(ada.syarat).some((t) => t !== c.toko)) {
+          throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "supplier_id", toko_lain: true, supplier_id: idS });
+        }
+      }
       lama = structuredClone(ada);
       row = { ...structuredClone(ada) };
     } else {

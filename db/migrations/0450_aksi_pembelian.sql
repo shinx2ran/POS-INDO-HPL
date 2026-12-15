@@ -455,13 +455,17 @@ END $$;
 
 -- Barang K link (4.6 simpan_supplier step 5): every item of either store with supplier_utama_id NULL whose
 -- pending name has this key. A reference, not a sale or a purchase. Returns how many.
-CREATE OR REPLACE FUNCTION _tautkan_barang_supplier(ctx jsonb, p_supplier uuid, p_kunci text) RETURNS int
+-- [rev 3.47] (decision 330) p_toko, when given, links only that store's items (a non-owner's save); the other
+-- store's items keep waiting for the owner's next save. The old three-argument form is dropped so a call stays unique.
+DROP FUNCTION IF EXISTS _tautkan_barang_supplier(jsonb, uuid, text);
+CREATE OR REPLACE FUNCTION _tautkan_barang_supplier(ctx jsonb, p_supplier uuid, p_kunci text, p_toko uuid DEFAULT NULL) RETURNS int
 LANGUAGE plpgsql AS $$
 DECLARE v_n int;
 BEGIN
   UPDATE barang SET supplier_utama_id = p_supplier, supplier_utama_tertunda = NULL,
          diubah_pada = (ctx ->> 'waktu')::timestamptz, diubah_oleh = ctx ->> 'uid'
-   WHERE supplier_utama_id IS NULL AND supplier_utama_tertunda IS NOT NULL AND _nama_kunci(supplier_utama_tertunda) = p_kunci;
+   WHERE supplier_utama_id IS NULL AND supplier_utama_tertunda IS NOT NULL AND _nama_kunci(supplier_utama_tertunda) = p_kunci
+     AND (p_toko IS NULL OR toko_id = p_toko);
   GET DIAGNOSTICS v_n = ROW_COUNT;
   RETURN v_n;
 END $$;
@@ -475,9 +479,10 @@ CREATE OR REPLACE FUNCTION _aksi_simpan_supplier(ctx jsonb, m jsonb) RETURNS jso
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz; v_uid text := ctx ->> 'uid';
   s jsonb; v_id uuid; v_nama text; v_lama supplier; v_baru supplier; v_ada boolean; v_x record; v_t uuid;
-  v_peringatan jsonb := '[]'; v_n int; v_mirip text;
+  v_peringatan jsonb := '[]'; v_n int; v_mirip text; v_peran text;
 BEGIN
-  PERFORM _cek_senior_pembelian(ctx, _cek_pemanggil(ctx));               -- [rev 3.47] admin only where admin_penuh
+  v_peran := _cek_pemanggil(ctx);
+  PERFORM _cek_senior_pembelian(ctx, v_peran);                           -- [rev 3.47] admin only where admin_penuh
   PERFORM _m_versi(m, 1);
   IF _m_jenis(m, 'supplier') IS DISTINCT FROM 'object' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'supplier')); END IF;
   s := m -> 'supplier';
@@ -505,6 +510,18 @@ BEGIN
     SELECT * INTO v_lama FROM supplier WHERE id = v_id FOR UPDATE;
     v_ada := FOUND;
     IF NOT v_ada THEN PERFORM _tolak('SUPPLIER_TIDAK_DITEMUKAN', jsonb_build_object('supplier_id', v_id)); END IF;
+    -- [rev 3.47] (decision 330) the record is both stores': a caller who is not the owner changes it only while no
+    -- other store uses it (a row of another store in any table naming the supplier). Checked under the store locks
+    -- above, so another store's first use either committed before or waits for this one.
+    IF v_peran <> 'pemilik' AND (
+         EXISTS (SELECT 1 FROM syarat_supplier_toko x WHERE x.supplier_id = v_id AND x.toko_id <> v_toko)
+      OR EXISTS (SELECT 1 FROM pembelian x WHERE x.supplier_id = v_id AND x.toko_id <> v_toko)
+      OR EXISTS (SELECT 1 FROM pembagian_ongkir x WHERE x.supplier_id = v_id AND x.toko_id <> v_toko)
+      OR EXISTS (SELECT 1 FROM pembayaran_supplier x WHERE x.supplier_id = v_id AND x.toko_id <> v_toko)
+      OR EXISTS (SELECT 1 FROM alokasi_utang_supplier x WHERE x.supplier_id = v_id AND x.toko_id <> v_toko)
+      OR EXISTS (SELECT 1 FROM barang x WHERE x.supplier_utama_id = v_id AND x.toko_id <> v_toko)) THEN
+      PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'supplier_id', 'toko_lain', true, 'supplier_id', v_id));
+    END IF;
   ELSE
     v_ada := false;
   END IF;
@@ -550,8 +567,8 @@ BEGIN
   IF length(v_baru.npwp) = 15 AND (NOT v_ada OR v_lama.npwp IS DISTINCT FROM v_baru.npwp) THEN
     v_peringatan := v_peringatan || jsonb_build_array(_peringatan('NPWP_15_DIGIT', jsonb_build_object('npwp', v_baru.npwp)));
   END IF;
-  -- 5. Barang K link
-  v_n := _tautkan_barang_supplier(ctx, v_baru.id, v_baru.nama_kunci);
+  -- 5. Barang K link: [rev 3.47] (decision 330) a caller who is not the owner links only its own store's items
+  v_n := _tautkan_barang_supplier(ctx, v_baru.id, v_baru.nama_kunci, CASE WHEN v_peran <> 'pemilik' THEN v_toko END);
   -- 6. audit
   PERFORM _audit(ctx, v_toko, 'supplier', v_baru.id::text, CASE WHEN v_ada THEN to_jsonb(v_lama) END,
     to_jsonb(v_baru) || jsonb_build_object('barang_ditautkan', v_n));

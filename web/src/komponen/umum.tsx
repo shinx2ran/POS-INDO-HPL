@@ -17,12 +17,15 @@ export function BannerKoneksi() {
   );
 }
 
-/** A refusal or error answer: the code (read out to the owner), the Indonesian message and ref_galat. */
-export function PesanTolak({ jawaban, children }: { jawaban: Pick<Jawaban, "kode" | "pesan" | "ref_galat"> | null; children?: ReactNode }) {
+/**
+ * A refusal or error answer: the code (read out to the owner), the Indonesian message and ref_galat. `judul`: the words a screen
+ * gives one particular refusal in place of the code's generic message (the code is still shown).
+ */
+export function PesanTolak({ jawaban, judul, children }: { jawaban: Pick<Jawaban, "kode" | "pesan" | "ref_galat"> | null; judul?: string; children?: ReactNode }) {
   if (!jawaban) return null;
   return (
     <div role="alert" className="rounded border border-red-300 bg-red-50 p-3 text-red-900">
-      <div className="font-semibold">{pesanJawaban(jawaban)}</div>
+      <div className="font-semibold">{judul ?? pesanJawaban(jawaban)}</div>
       <div className="text-xs text-red-700">
         Kode: <span className="font-mono">{jawaban.kode}</span>
         {jawaban.ref_galat ? <> · Ref: <span className="font-mono">{jawaban.ref_galat.slice(0, 8)}</span></> : null}

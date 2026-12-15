@@ -241,7 +241,9 @@ export function Kerangka() {
   const [bukaHp, setBukaHp] = useState(false); // phone: the drawer is open
   const lokasi = useLocation();
   const jalur = lokasi.pathname;
-  // [rev 3.47] (decision 328) an admin is never at the till: no Kasir page, no quick Kasir, and Kasir is never mounted (none of its reads)
+  // [rev 3.47] (decision 328) an admin is never at the till: no Kasir page and no quick Kasir in an admin store. A user who sells in another
+  // store keeps Kasir mounted there (hidden and inert, its cart kept for the way back; it reads nothing of the admin store, see Kasir);
+  // in an admin store a user who sells nowhere never has it mounted (none of its reads)
   const admin = adalahAdmin(tokoAktif);
   const halKasir = !admin && dihalaman(jalur, "/kasir");
   const bolehCepat = !admin && !halKasir && !dihalaman(jalur, "/cetak");   // the quick Kasir is offered on every other page
@@ -439,8 +441,8 @@ export function Kerangka() {
         <LencanaUmur />
         {/* on /kasir the page is Kasir's place below; a page of its own has room under it for the quick-Kasir button */}
         <main ref={isi} hidden={halKasir} inert={cepat} className={`flex-1 p-3${bolehCepat ? " pb-20" : ""}`}><Outlet context={untukHalaman} /></main>
-        {kasirPernah.current && !admin ? (
-          <div ref={tempatKasir} data-mode={halKasir ? "halaman" : cepat ? "panel" : "tutup"} hidden={!halKasir && !cepat} inert={serah}
+        {kasirPernah.current && (!admin || tokoJual.length > 0) ? (
+          <div ref={tempatKasir} data-mode={halKasir ? "halaman" : cepat ? "panel" : "tutup"} hidden={!halKasir && !cepat} inert={serah || admin}
             className={halKasir ? "kasir-tempat flex-1 p-3" : "kasir-tempat jangan-cetak"} onKeyDownCapture={tekanCepat}
             {...(cepat ? { role: "dialog", "aria-modal": true, "aria-label": "Kasir cepat", "data-kasir-cepat": "" } : {})}>
             {cepat ? (

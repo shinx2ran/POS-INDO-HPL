@@ -389,7 +389,10 @@ export interface SupplierBaris {
   [kolom: string]: unknown;
 }
 
-/** data of simpan_supplier: the row, and how many items of both stores were linked to it by their Barang K name. */
+/**
+ * data of simpan_supplier: the row, and how many items were linked to it by their Barang K name: of both stores for the owner,
+ * [rev 3.47] (decision 330) of the caller's own store for an admin.
+ */
 export interface DataSimpanSupplier {
   supplier: SupplierBaris;
   barang_ditautkan: number;

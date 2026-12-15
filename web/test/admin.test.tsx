@@ -105,6 +105,55 @@ describe("the admin's frame", () => {
   });
 });
 
+describe("a member who sells in one store and is admin in the other", () => {
+  /** Sari Kasir made admin of TOKO2 (kasir in CV still), the drawer of CV open, on /kasir of CV; returns the adapter and the spies. */
+  async function campuran() {
+    const a = await masuk("kasir@contoh.test", (x) => {
+      (x as unknown as { pengguna: { uid: string; peran: Record<string, string> }[] }).pengguna.find((p) => p.uid === "uid-kasir-1")!.peran[TOKO2] = "admin";
+    });
+    await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 100_000 });
+    localStorage.setItem("pos:toko", CV);
+    const mata = mataBacaJual(a);
+    const u = userEvent.setup();
+    pasang(a, "/kasir");
+    const cari = await screen.findByRole("textbox", { name: "Cari barang" });
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    await u.type(cari, "HPL");
+    await screen.findAllByRole("option", { name: /HPL/i });
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+    return { a, u, mata };
+  }
+
+  it("the Kasir cart survives a switch to the admin store and back", async () => {
+    const { u } = await campuran();
+    await u.selectOptions(screen.getByLabelText("Toko"), TOKO2);
+    expect(await screen.findByRole("heading", { name: "Beranda admin" })).toBeTruthy();
+    await u.selectOptions(screen.getByLabelText("Toko"), CV);
+    await u.click(screen.getByRole("link", { name: "Kasir" }));
+    await screen.findByRole("textbox", { name: "Cari barang" });
+    expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1);
+  });
+
+  it("while the admin store is active Kasir stays mounted but hidden and inert, with no quick Kasir, and makes no read of the admin store", async () => {
+    const { mata } = await campuran();
+    fireEvent.change(screen.getByLabelText("Toko"), { target: { value: TOKO2 } });
+    expect(await screen.findByRole("heading", { name: "Beranda admin" })).toBeTruthy();
+    const tempat = document.querySelector(".kasir-tempat") as HTMLElement | null;
+    expect(tempat).not.toBeNull();
+    expect(tempat!.hidden).toBe(true);
+    expect(tempat!.hasAttribute("inert")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Buka Kasir cepat" })).toBeNull();
+    fireEvent.keyDown(window, { key: "F7" });
+    expect(screen.queryByRole("dialog", { name: "Kasir cepat" })).toBeNull();
+    await new Promise((r) => setTimeout(r, 50));
+    for (const m of mata) {
+      expect(m.mock.calls.filter((c) => c[0] === TOKO2), m.getMockName()).toEqual([]);
+    }
+    expect(mata.find((m) => m.getMockName() === "notaDitahan")!.mock.calls.some((c) => c[0] === CV)).toBe(true);   // the selling store's own read did happen
+  });
+});
+
 describe("the owner's screens", () => {
   it("Anggota toko offers Admin with what it means, and the role change is sent", async () => {
     const u = userEvent.setup();
@@ -198,6 +247,31 @@ describe("an admin's purchase", () => {
     expect(a.log).toHaveLength(0);
   });
 
+  it("Supplier: an admin's change to a supplier another store uses shows why, in words", async () => {
+    const u = userEvent.setup();
+    const a = await masuk("admin@contoh.test", (x) => { penuh(x); x.beli.supplier.find((s) => s.id === LAMINASI)!.syarat[TOKO2] = { tempoHari: 10, catatan: null }; });
+    pasang(a, "/supplier");
+    await u.click(within(await screen.findByRole("row", { name: /PT Contoh Laminasi/ })).getByRole("button", { name: "Ubah" }));
+    await u.type(screen.getByLabelText("Catatan supplier"), "diubah");
+    await u.click(screen.getByRole("button", { name: "Simpan supplier" }));
+    const t = await screen.findByRole("alert");
+    expect(within(t).getByText("Supplier ini juga dipakai toko lain. Hanya pemilik yang boleh mengubahnya.")).toBeTruthy();
+    expect(within(t).queryByText("Peran Anda tidak boleh melakukan ini")).toBeNull();
+    expect(within(t).getByText("PERAN_TIDAK_BOLEH")).toBeTruthy();
+  });
+
+  it("Supplier: any other PERAN_TIDAK_BOLEH keeps the generic words", async () => {
+    const u = userEvent.setup();
+    const a = await masuk("admin@contoh.test", penuh);
+    pasang(a, "/supplier");
+    await u.click(within(await screen.findByRole("row", { name: /PT Contoh Laminasi/ })).getByRole("button", { name: "Ubah" }));
+    a.aturAdminPenuh(CV, false);   // the owner turns the switch off meanwhile: refused on kolom admin_penuh
+    await u.click(screen.getByRole("button", { name: "Simpan supplier" }));
+    const t = await screen.findByRole("alert");
+    expect(within(t).getByText("Peran Anda tidak boleh melakukan ini")).toBeTruthy();
+    expect(within(t).queryByText("Supplier ini juga dipakai toko lain. Hanya pemilik yang boleh mengubahnya.")).toBeNull();
+  });
+
   it("where admin_penuh is off the purchase pages refuse it, as the reads do", async () => {
     const a = await masuk("admin@contoh.test");
     pasang(a, "/pembelian");
@@ -240,5 +314,32 @@ describe("the fake backend refuses an admin what the database refuses", () => {
     expect((await aksi("simpan_pembelian", { bayar: { tempat: "laci", jumlah: 1000 } }))).toMatchObject({ kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "tempat" } });
     expect((await aksi("koreksi_pembelian", {})).kode).toBe("PERAN_TIDAK_BOLEH");   // owner-only actions stay the owner's
     expect((await aksi("impor_supplier", {})).kode).toBe("PERAN_TIDAK_BOLEH");
+  });
+
+  it("simpan_supplier: an admin may add a supplier and edit one no other store uses, never one another store uses; the owner may", async () => {
+    /** each way a supplier is used by a store (purchases, freight bills, supplier payments, per-store terms); only the store and supplier matter here */
+    const pakai: Record<string, (a: AdapterPalsu, toko: string, sup: string) => void> = {
+      pembelian: (a, toko, sup) => a.beli.pembelian.push({ id: "be-uji", tokoId: toko, supplierId: sup } as never),
+      ongkir: (a, toko, sup) => a.beli.ongkir.push({ id: "on-uji", tokoId: toko, supplierId: sup } as never),
+      bayar: (a, toko, sup) => a.beli.bayar.push({ id: "ps-uji", tokoId: toko, supplierId: sup } as never),
+      syarat: (a, toko, sup) => { a.beli.supplier.find((x) => x.id === sup)!.syarat[toko] = { tempoHari: 10, catatan: null }; },
+    };
+    const ubahLaminasi = (a: AdapterPalsu) => a.aksiSekali("simpan_supplier", CV, kunciBaru(), { versi: 1, supplier: { id: LAMINASI, nama: "PT Contoh Laminasi", catatan: "diubah" } });
+    for (const [jenis, f] of Object.entries(pakai)) {
+      const a = await masuk("admin@contoh.test", penuh);
+      f(a, TOKO2, LAMINASI);
+      expect(await ubahLaminasi(a), jenis).toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "supplier_id", toko_lain: true, supplier_id: LAMINASI } });
+      expect(a.beli.supplier.find((x) => x.id === LAMINASI)!.catatan, jenis).toBeNull();
+      const b = await masuk("admin@contoh.test", penuh);
+      f(b, CV, LAMINASI);   // used by the admin's own store only
+      expect((await ubahLaminasi(b)).ok, `${jenis} (own store)`).toBe(true);
+      const p = await masuk("pemilik@contoh.test");
+      f(p, TOKO2, LAMINASI);
+      expect((await ubahLaminasi(p)).ok, `${jenis} (owner)`).toBe(true);
+    }
+    const a = await masuk("admin@contoh.test", penuh);
+    expect((await ubahLaminasi(a)).ok).toBe(true);   // used by no store
+    pakai.pembelian!(a, TOKO2, LAMINASI);
+    expect((await a.aksiSekali("simpan_supplier", CV, kunciBaru(), { versi: 1, supplier: { nama: "UD Admin Contoh Baru" } })).ok).toBe(true);
   });
 });
