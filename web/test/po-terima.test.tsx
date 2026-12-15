@@ -388,7 +388,7 @@ describe("the admin's home tiles and the menu", () => {
   it("no PO tiles where admin_penuh is off; the senior has no menu item (spec 8.4: the owner and the admin)", async () => {
     const a = await siap("admin@contoh.test");
     const v = pasang(a, "/admin");
-    expect(await screen.findByText("Di toko ini admin hanya mengurus gaji (menyusul).")).toBeTruthy();
+    expect(await screen.findByText("Di toko ini admin hanya mengurus gaji karyawan.")).toBeTruthy();
     expect(screen.queryByTestId("ubin-po-menunggu")).toBeNull();
     v.unmount();
     const s = await siap("senior@contoh.test", (x) => x.aturPembelianOlehSenior(CV, true));

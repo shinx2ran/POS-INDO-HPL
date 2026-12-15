@@ -9,6 +9,7 @@ import { AKAR } from "../../tools/lib/koneksi.mjs";
 import {
   AT1, AT2, B1, B2, B3, B5, BARIS, BN2, BP, BP2, BS, type Baris, C1, FM2, HEX, HO2, KB2, KP3, L1, L3, MS1, MS2, MS3, MU1, MU2, N1, N3, P2, PA1, PJ1,
   PANJANG, PBL1, PBL2, PBL4, PBL5, PBLR, PO2, POR, PPM, PPM2, PSN1, PSU1, BPS2, PU1, MU17, MU18, S1, S2, SJ3, SJ4, SJ5, SJ6, SK1, SK3, SO2, T2, TGL, U1, UMUM, W, W2,
+  KRY2, MU20, SLG1, SLG2,
   bangunDunia, dalamCoba, galat, id, perbarui, sisip,
 } from "./dunia.ts";
 import { type DbUji, PERAN_PENULIS_UJI, siapkanDbUji } from "./hitung-bantu.ts";
@@ -686,6 +687,61 @@ export const KASUS: Kasus[] = [
   k("PBL1", "po", { supplier_id: S2 }), // the PO is S1's
   k("BP1", "po_baris", { po_baris_id: BPS2 }), // a line of another PO
   k("BP1", "po_baris", { po_baris_id: ACAK }),
+  // [rev 3.51] the payroll (2.3.52-2.3.54, decisions 373-375)
+  k("KRY1", "nama", { nama: " " }),
+  k("KRY1", "nama", { nama: PANJANG(101) }),
+  k("KRY1", "jabatan", { jabatan: " " }),
+  k("KRY1", "jabatan", { jabatan: PANJANG(61) }),
+  k("KRY1", "jumlah", { gaji_pokok: -1 }),
+  k("KRY1", "jumlah", { uang_hadir_per_hari: 9000000000001 }),
+  k("KRY1", "catatan", { catatan: PANJANG(201) }),
+  k("KRY1", "toko", { toko_id: T2 }, true), // the store never changes
+  k("SLG1", "karyawan", { karyawan_id: KRY2 }), // T2's employee on a CV slip
+  k("SLG1", "karyawan", { karyawan_id: ACAK }),
+  k("SLG1", "periode", { periode: "2027-1" }),
+  k("SLG1", "periode", { periode: "2027-13" }),
+  k("SLG1", "periode", { periode: "2026-11", nomor: "CV-GJ-2611-002" }), // before the first payroll month
+  k("SLG1", "periode", { periode: "2027-03", nomor: "CV-GJ-2703-002" }), // made in January: February at the latest
+  k("SLG1", "nomor", { nomor: "CV-GJ-2702-002" }), // not the period's month
+  k("SLG1", "nomor", { nomor: "TK-GJ-2701-002" }), // not the store's prefix
+  k("SLG1", "nomor", { nomor: "CV-GJ-2701-000" }),
+  k("SLG1", "nomor", { nomor: "CV-GJ-2701-02" }),
+  k("SLG1", "nomor", { nomor: "CV-GJ-2701-0002" }),
+  k("SLG1", "hari_kerja", { hari_kerja: 32 }),
+  k("SLG1", "hari_kerja", { hari_kerja: -1 }),
+  k("SLG1", "hari_hadir", { hari_hadir: 27 }), // more than the 26 working days
+  k("SLG1", "hari_hadir", { hari_hadir: -1, uang_kehadiran: -20000 }),
+  k("SLG1", "jumlah", { insentif: -1 }),
+  k("SLG1", "jumlah", { pph21: 9000000000001 }),
+  k("SLG1", "uang_kehadiran", { uang_kehadiran: 500001, total: 2950001 }),
+  k("SLG1", "total", { total: 2950001 }),
+  k("SLG1", "total_minus", { potongan: 4000000, total: -850000 }),
+  k("SLG1", "tambahan_catatan", { tambahan_catatan: null }),
+  k("SLG1", "tambahan_catatan", { tambahan_catatan: " " }),
+  k("SLG1", "tambahan_catatan", { tambahan: 0, total: 2900000, tambahan_catatan: PANJANG(201) }),
+  k("SLG1", "potongan_catatan", { potongan_catatan: null }),
+  k("SLG1", "catatan", { catatan: PANJANG(201) }),
+  k("SLG2", "aktif", { periode: "2027-01", nomor: "CV-GJ-2701-003" }), // SLG1 is the employee's active slip of 2027-01
+  k("SLB1", "slip", { slip_gaji_id: ACAK }),
+  k("SLB1", "slip", { toko_id: T2 }),
+  k("SLB1", "alasan", { alasan: " " }),
+  k("SLB1", "alasan", { alasan: PANJANG(201) }),
+  // [rev 3.51] the payroll payment (decisions 378-380): MU19 pays SLG1 from rekening; MU21 mirrors MU20 (SLG2's payment)
+  k("MU19", "slip_gaji", { slip_gaji_id: null, slip_gaji_dibayar: null }),
+  k("MU2", "slip_gaji", { slip_gaji_id: SLG1 }), // only a 'gaji' row names a slip
+  k("MU19", "slip_gaji_dibayar", { slip_gaji_dibayar: null }),
+  k("MU19", "slip_gaji_dibayar", { slip_gaji_dibayar: SLG2 }),
+  k("MU21", "slip_gaji_dibayar", { slip_gaji_dibayar: SLG2 }), // a mirror is no payment
+  k("MU19", "gaji_tempat", { tempat: "laci", sesi_kas_id: SK1 }),
+  k("MU19", "slip_gaji_toko", { toko_id: T2 }),
+  k("MU19", "slip_gaji_toko", { slip_gaji_id: ACAK, slip_gaji_dibayar: ACAK }),
+  k("MU19", "slip_gaji_jumlah", { jumlah: -2949999 }),
+  k("MU20", "slip_gaji_jumlah", { catatan: "Lagi" }), // SLG2 is cancelled (SLB1)
+  k("MU19", "tanda", { jumlah: 2950000 }), // a plus 'gaji' is only a mirror
+  k("MU21", "membalik", { slip_gaji_id: SLG1 }), // not the payment's slip
+  k("MU21", "membalik", { jenis: "biaya", slip_gaji_id: null }), // a 'gaji' payment is mirrored by a 'gaji' row
+  k("MU21", "membalik", { jumlah: 2979999 }),
+  k("SLB1", "dibayar", { slip_gaji_id: SLG1 }), // SLG1 is paid (MU19) and not given back
 ];
 
 let db: DbUji;
@@ -715,10 +771,10 @@ async function coba(c: Kasus): Promise<string> {
 }
 
 describe("the world (one valid row or more in every table) is accepted", () => {
-  it("every one of the 55 tables has a row, inserted inside a routine", async () => {
+  it("every one of the 58 tables has a row, inserted inside a routine", async () => {
     const r = await db.klien.query(`SELECT c.relname, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I', c.relname), false, true, '')))[1]::text::int AS n
       FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> '_migrasi_sql' ORDER BY 1`);
-    expect(r.rows).toHaveLength(55);
+    expect(r.rows).toHaveLength(58);
     expect(r.rows.filter((x) => x.n < 1).map((x) => x.relname)).toEqual([]);
   });
   it("fractional quantities round half up in the row rules (bruto 1.5 x 1001 = 1502, nilai 0.5 x 8001 = 4001)", async () => {
@@ -1026,6 +1082,6 @@ describe("search_path: a session's temporary table cannot stand in for one of ou
       AND p.proconfig IS DISTINCT FROM ARRAY['search_path=public, pg_temp']`);
     expect(r.rows).toEqual([]);
     const n = await db.klien.query("SELECT count(*)::int AS n FROM pg_proc WHERE proname LIKE '\\_cek\\_%' AND prorettype = 'trigger'::regtype");
-    expect(n.rows[0].n).toBe(54);
+    expect(n.rows[0].n).toBe(57);
   });
 });

@@ -14,6 +14,7 @@ export const JENIS_AUDIT: { kode: string; label: string; tabel: string[] }[] = [
   { kode: "stok", label: "Stok dan opname", tabel: ["mutasi_stok", "batch_saldo_awal", "stok_opname", "tautan_hitung", "kejadian_opname"] },
   { kode: "pembelian", label: "Pembelian", tabel: ["pembelian", "faktur_masukan", "pembagian_ongkir", "alokasi_utang_supplier", "pembayaran_supplier", "keputusan_ppn_masukan", "cek_faktur_masukan", "pesanan_pembelian", "kejadian_po"] },
   { kode: "keuangan", label: "Keuangan", tabel: ["aset_tetap", "pinjaman", "saldo_awal_neraca", "posisi_awal_lain", "kategori_biaya", "kategori_mutasi_uang"] },
+  { kode: "gaji", label: "Gaji karyawan", tabel: ["karyawan", "slip_gaji", "slip_gaji_batal"] },
   { kode: "persetujuan", label: "Persetujuan dan cetak", tabel: ["permintaan_persetujuan", "antrian_cetak"] },
 ];
 
@@ -39,6 +40,7 @@ const LABEL_TABEL: Record<string, string> = {
   permintaan_persetujuan: "Persetujuan", antrian_cetak: "Antrian cetak",
   aset_tetap: "Aset tetap", pinjaman: "Pinjaman", saldo_awal_neraca: "Saldo awal neraca", posisi_awal_lain: "Posisi awal lain",
   kategori_biaya: "Kategori biaya", kategori_mutasi_uang: "Kategori biaya per mutasi",
+  karyawan: "Karyawan", slip_gaji: "Slip gaji", slip_gaji_batal: "Pembatalan slip gaji",
 };
 
 const LABEL_AKSI: Record<string, string> = {
@@ -60,7 +62,8 @@ const LABEL_AKSI: Record<string, string> = {
   catat_uang_pemilik: "Catat uang pemilik", simpan_aset_tetap: "Simpan aset tetap", lepas_aset_tetap: "Lepas aset tetap",
   simpan_pinjaman: "Simpan pinjaman", simpan_saldo_awal_neraca: "Simpan saldo awal neraca",
   pindah_uang: "Pindah uang", catat_biaya: "Catat biaya", batalkan_biaya: "Batalkan biaya", simpan_kategori_biaya: "Simpan kategori biaya",
-  tandai_kategori_biaya: "Tandai kategori biaya",
+  tandai_kategori_biaya: "Tandai kategori biaya", simpan_karyawan: "Simpan karyawan", simpan_slip_gaji: "Simpan slip gaji",
+  batalkan_slip_gaji: "Batalkan slip gaji", bayar_gaji: "Bayar gaji",
 };
 
 const LABEL_KOLOM: Record<string, string> = {

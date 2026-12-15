@@ -1,4 +1,4 @@
-// A small, fully valid "world": at least one row in every one of the 46 tables ([rev 3.50] now 55), inserted in dependency
+// A small, fully valid "world": at least one row in every one of the 46 tables ([rev 3.50] now 55; [rev 3.51] 58), inserted in dependency
 // order by the owner role inside pos.rutin (as a routine would), so each _cek_<t> accepts it. The rule,
 // guard and unique-index tests start from these rows and change one thing at a time.
 // All data is invented (no real business data, spec 10.2): "Toko Uji", "Supplier Uji", 16-digit
@@ -88,6 +88,12 @@ export const PU1 = id(521), MU15 = id(522), MU16 = id(523);
 export const MU17 = id(531), MU18 = id(532);
 // [rev 3.50] 2.3.49-2.3.51 the purchase order: PSN1 approved and received by PBL1 (BP1 links BPS1), PSN2 cancelled
 export const PSN1 = id(541), PSN2 = id(542), BPS1 = id(543), BPS2 = id(544), KPS1 = id(545), KPS2 = id(546);
+// [rev 3.51] 2.3.52-2.3.54 the payroll: KRY1 (CV, active) with SLG1 active for 2027-01 and SLG2 (2026-12) cancelled by
+// SLB1; KRY2 of T2; KRY3 of the CV, switched off, no slip
+export const KRY1 = id(551), KRY2 = id(552), KRY3 = id(553), SLG1 = id(554), SLG2 = id(555), SLB1 = id(556);
+// [rev 3.51] (decisions 378-380) the payroll payment: SLG1 paid from the bank account (MU19); SLG2 paid (MU20) and given
+// back by its mirror (MU21) before its cancellation SLB1
+export const MU19 = id(557), MU20 = id(558), MU21 = id(559);
 
 const ubahOleh = { dibuat_pada: W, diubah_pada: W, diubah_oleh: U1 };
 
@@ -502,6 +508,30 @@ export const DUNIA: Langkah[] = [
   // [rev 3.48] a check of FM1 (the 'diterima' faktur of PBL1): 'beda' with its note
   r("CF1", "cek_faktur_masukan", { id: CF1, toko_id: T1, faktur_masukan_id: FM1, hasil: "beda", catatan: "PPN beda Rp 1",
     ada_selisih: false, dibuat_oleh: U1, permintaan_aksi_id: PQ1, dibuat_pada: W }),
+  // [rev 3.51] the payroll (2.3.52-2.3.54): invented employees and amounts. SLG1 is KRY1's active slip of 2027-01:
+  // 2,500,000 + 25 x 20,000 + 100,000 + 50,000 - 200,000 - 0 = 2,950,000; SLG2 (2026-12) was cancelled by SLB1
+  r("KRY1", "karyawan", { id: KRY1, toko_id: T1, nama: "Karyawan Uji Satu", jabatan: "Gudang", tanggal_masuk: "2026-12-01",
+    gaji_pokok: 2500000, uang_hadir_per_hari: 20000, aktif: true, catatan: null, dibuat_oleh: U1, ...ubahOleh }),
+  r("KRY2", "karyawan", { id: KRY2, toko_id: T2, nama: "Karyawan Uji Dua", jabatan: null, tanggal_masuk: "2027-01-02",
+    gaji_pokok: 2000000, uang_hadir_per_hari: 15000, aktif: true, catatan: "Toko dua", dibuat_oleh: U1, ...ubahOleh }),
+  r("KRY3", "karyawan", { id: KRY3, toko_id: T1, nama: "Karyawan Uji Lama", jabatan: "Sopir", tanggal_masuk: "2026-12-01",
+    gaji_pokok: 0, uang_hadir_per_hari: 0, aktif: false, catatan: null, dibuat_oleh: U1, ...ubahOleh }),
+  r("SLG1", "slip_gaji", { id: SLG1, toko_id: T1, karyawan_id: KRY1, nomor: "CV-GJ-2701-001", periode: "2027-01", hari_kerja: 26,
+    hari_hadir: 25, gaji_pokok: 2500000, uang_hadir_per_hari: 20000, uang_kehadiran: 500000, insentif: 100000, tambahan: 50000,
+    tambahan_catatan: "Lembur", potongan: 200000, potongan_catatan: "Kasbon", pph21: 0, total: 2950000, catatan: "Gaji Januari",
+    dibuat_oleh: U1, permintaan_aksi_id: PQ1, dibuat_pada: W }),
+  r("SLG2", "slip_gaji", { id: SLG2, toko_id: T1, karyawan_id: KRY1, nomor: "CV-GJ-2612-001", periode: "2026-12", hari_kerja: 26,
+    hari_hadir: 24, gaji_pokok: 2500000, uang_hadir_per_hari: 20000, uang_kehadiran: 480000, insentif: 0, tambahan: 0,
+    tambahan_catatan: null, potongan: 0, potongan_catatan: null, pph21: 0, total: 2980000, catatan: null,
+    dibuat_oleh: U1, permintaan_aksi_id: PQ1, dibuat_pada: W }),
+  r("MU19", "mutasi_uang", uang({ id: MU19, jenis: "gaji", jumlah: -2950000, tempat: "rekening", sesi_kas_id: null, slip_gaji_id: SLG1,
+    slip_gaji_dibayar: SLG1, penerima: "Karyawan Uji Satu", nomor_bukti: "CV-GJ-2701-001" })),
+  r("MU20", "mutasi_uang", uang({ id: MU20, jenis: "gaji", jumlah: -2980000, tempat: "rekening", sesi_kas_id: null, slip_gaji_id: SLG2,
+    slip_gaji_dibayar: SLG2, penerima: "Karyawan Uji Satu", nomor_bukti: "CV-GJ-2612-001" })),
+  r("MU21", "mutasi_uang", uang({ id: MU21, jenis: "gaji", jumlah: 2980000, tempat: "rekening", sesi_kas_id: null, slip_gaji_id: SLG2,
+    membalik_mutasi_id: MU20, catatan: "Salah hari hadir" })),
+  r("SLB1", "slip_gaji_batal", { id: SLB1, slip_gaji_id: SLG2, toko_id: T1, alasan: "Salah hari hadir", dibuat_oleh: U1,
+    permintaan_aksi_id: PQ1, dibuat_pada: W2 }),
   r("PPM", "permintaan_persetujuan", persetujuan({ id: PPM, jenis_baris: "minta", alasan: "Diskon langganan", diminta_oleh: U1,
     kedaluwarsa_pada: W2 })),
   r("PPP", "permintaan_persetujuan", persetujuan({ id: PPP, jenis_baris: "putusan", permintaan_id: PPM, kunci_putusan: PPM,

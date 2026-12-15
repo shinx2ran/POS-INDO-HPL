@@ -424,7 +424,7 @@ query PersetujuanMenungguPemilik($toko: UUID!)
     @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
   vPersetujuanMenunggus(where: { tokoId: { eq: $toko }, jenisAksi: { in: ["penyesuaian_stok", "pembelian", "pembagian_ongkir",
     "bayar_supplier", "koreksi_pembelian", "batalkan_pembelian", "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier",
-    "pajak_surut", "biaya", "pindah_uang"] } }, orderBy: [{ dibuatPada: DESC }], limit: 100) {
+    "pajak_surut", "biaya", "pindah_uang", "gaji"] } }, orderBy: [{ dibuatPada: DESC }], limit: 100) {
     permintaanId jenisAksi notaId notaNomor rujukanId nilaiBanding nilaiSelisih alasan rincian dimintaOleh dimintaNama
     kedaluwarsaPada dibuatPada
   }
@@ -1479,5 +1479,61 @@ query KategoriBiayaToko($toko: UUID!)
     @redact { peran toko { adminPenuh } }
   kategoriBiayas(where: { tokoId: { eq: $toko } }, orderBy: [{ urutan: ASC }, { nama: ASC }, { id: ASC }], limit: 500) {
     id nama urutan aktif diubahPada diubahOleh
+  }
+}
+
+# penggajian. [rev 3.51] (decision 376) "Karyawan": the store's employees, active first, then by name. Class penggajian
+# (8.1): the owner, or ANY admin member of the store (payroll needs no admin_penuh); a kasir, kasir_senior or konsultan
+# never.
+query DaftarKaryawan($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  penggajian: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || this.peran == 'admin')", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
+  karyawans(where: { tokoId: { eq: $toko } }, orderBy: [{ aktif: DESC }, { nama: ASC }, { id: ASC }], limit: 500) {
+    id nama jabatan tanggalMasuk gajiPokok uangHadirPerHari aktif catatan dibuatPada diubahPada diubahOleh
+  }
+}
+
+# penggajian. [rev 3.51] (decision 376) "Gaji karyawan": the store's slips of one period ('YYYY-MM'), every status
+# (belum_dibayar, dibayar, dibatalkan), by employee name, from VSlipGaji, with the store's letterhead for "Cetak semua";
+# [rev 3.51] (decision 380) and the payment (place, date, who, the approval used).
+query SlipGajiPeriode($toko: UUID!, $periode: String!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  penggajian: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || this.peran == 'admin')", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
+  vSlipGajis(where: { tokoId: { eq: $toko }, periode: { eq: $periode } },
+    orderBy: [{ karyawanNama: ASC }, { nomor: ASC }, { id: ASC }], limit: 500) {
+    id tokoId karyawanId karyawanNama karyawanJabatan nomor periode hariKerja hariHadir gajiPokok uangHadirPerHari
+    uangKehadiran insentif tambahan tambahanCatatan potongan potonganCatatan pph21 total catatan dibuatOleh dibuatOlehNama
+    dibuatPada tanggal status batalId batalAlasan batalOleh batalOlehNama batalPada
+    bayarMutasiUangId bayarTempat bayarTanggal bayarOleh bayarOlehNama bayarPersetujuanId
+    tokoNamaNota tokoAlamat tokoTelepon tokoNpwp
+  }
+}
+
+# penggajian. [rev 3.51] (decision 376) One slip of the store with the store's letterhead for the A4 print (the NPWP only
+# while the store is PKP on the slip's date, as DetailPo).
+query DetailSlipGaji($toko: UUID!, $id: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  penggajian: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || this.peran == 'admin')", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
+  vSlipGajis(where: { tokoId: { eq: $toko }, id: { eq: $id } }, limit: 1) {
+    id tokoId karyawanId karyawanNama karyawanJabatan nomor periode hariKerja hariHadir gajiPokok uangHadirPerHari
+    uangKehadiran insentif tambahan tambahanCatatan potongan potonganCatatan pph21 total catatan dibuatOleh dibuatOlehNama
+    dibuatPada tanggal status batalId batalAlasan batalOleh batalOlehNama batalPada
+    bayarMutasiUangId bayarTempat bayarTanggal bayarOleh bayarOlehNama bayarPersetujuanId
+    tokoNamaNota tokoAlamat tokoTelepon tokoNpwp
   }
 }

@@ -88,6 +88,9 @@ export interface MutasiPalsu extends Omit<MutasiLaci, "notaNomor"> {
   nomorBukti?: string | null;
   persetujuanId?: string | null;
   membalikMutasiId?: string;
+  /** [rev 3.51] (decision 378) a 'gaji' row's slip; slipGajiDibayar = the slip on the payment only (not on its mirror) */
+  slipGajiId?: string;
+  slipGajiDibayar?: string | null;
 }
 
 /** [rev 3.49] (decision 338) _saldo_kas: the sum of the store's office-cash rows (it starts at 0). */

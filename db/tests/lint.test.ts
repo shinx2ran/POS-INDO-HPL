@@ -157,8 +157,8 @@ describe("every code raised has an Appendix A message (4.2)", () => {
   const dasar = teks.get(path.join(DIR_MIGRASI, "0010_dasar.sql"))!;
   const badan = /FUNCTION\s+pesan_kode\s*\([\s\S]*?\$\$([\s\S]*?)\$\$/i.exec(dasar)![1];
   const DIKENAL = new Set([...badan.matchAll(/\(\s*'([A-Z][A-Z0-9_]*)'\s*,\s*'/g)].map((m) => m[1]));
-  it("pesan_kode holds the 209 Appendix A codes plus the 5 guard codes (rev 3.50; kode.test.ts compares them)", () => {
-    expect(DIKENAL.size).toBe(214);
+  it("pesan_kode holds the 215 Appendix A codes plus the 5 guard codes (rev 3.51; kode.test.ts compares them)", () => {
+    expect(DIKENAL.size).toBe(220);
   });
   it("every _tolak('KODE' literal in db/**/*.sql is one of them", () => {
     const tidak: string[] = [];
@@ -187,7 +187,7 @@ describe("every code raised has an Appendix A message (4.2)", () => {
 // on the same list: they write by design (SECURITY DEFINER), so this rule covers the rest of the list.
 const IZIN_PENULIS = ["jalankan_aksi", "jalankan_aksi_server", "tanggal_wib", "bagi_bulat", "_saldo_tempo", "_iso",
   "_sisa_utang", "_sisa_terbuka", "_stok_pada", "_biaya_terakhir", "_baris_hitung_berlaku", "_nilai_fifo_pratinjau",
-  "_status_opname", "_kredit_ppn_efektif", "_selisih_faktur", "_saldo_kas", "_diterima_po_baris", "_status_po"];
+  "_status_opname", "_kredit_ppn_efektif", "_selisih_faktur", "_saldo_kas", "_diterima_po_baris", "_status_po", "_status_slip"];
 const ENTRI = new Set(["jalankan_aksi", "jalankan_aksi_server"]);
 describe("the writer's allowlist (4.1): every view helper is STABLE or IMMUTABLE, takes no lock and writes nothing", () => {
   const ditemukan = new Map<string, string[]>();

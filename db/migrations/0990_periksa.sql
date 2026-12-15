@@ -56,7 +56,7 @@ DECLARE
     'pembayaran_supplier', 'alokasi_utang_supplier', 'stok_opname', 'kejadian_opname', 'tautan_hitung', 'baris_hitung',
     'hasil_opname', 'kategori_biaya', 'kategori_mutasi_uang', 'keputusan_ppn_masukan',
     'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain', 'cek_faktur_masukan', 'pindah_uang',
-    'pesanan_pembelian', 'baris_pesanan_pembelian', 'kejadian_po'];
+    'pesanan_pembelian', 'baris_pesanan_pembelian', 'kejadian_po', 'karyawan', 'slip_gaji', 'slip_gaji_batal'];
   -- tables without row rules (no <t>_cek trigger): rahasia_pengguna has its own CHECK (2.3.5)
   c_tanpa_cek CONSTANT text[] := ARRAY['rahasia_pengguna'];
   -- Appendix B functions that exist after this milestone (later milestones add theirs)
@@ -185,7 +185,13 @@ DECLARE
     '_po_toko(uuid,uuid)', '_catat_kejadian_po(jsonb,pesanan_pembelian,text,text)',
     '_aksi_simpan_po(jsonb,jsonb)', '_aksi_putuskan_po(jsonb,jsonb)', '_aksi_batalkan_po(jsonb,jsonb)', '_aksi_tutup_po(jsonb,jsonb)',
     'simpan_po(text,uuid,uuid,jsonb)', 'putuskan_po(text,uuid,uuid,jsonb)', 'batalkan_po(text,uuid,uuid,jsonb)',
-    'tutup_po(text,uuid,uuid,jsonb)'];
+    'tutup_po(text,uuid,uuid,jsonb)',
+    -- [rev 3.51] the payroll (0475) and its public entries (0300)
+    '_cek_pemanggil_gaji(jsonb)', '_status_slip(uuid)', '_nomor_slip_berikut(uuid,text)', '_slip_json(uuid)',
+    '_aksi_simpan_karyawan(jsonb,jsonb)', '_aksi_simpan_slip_gaji(jsonb,jsonb)', '_aksi_batalkan_slip_gaji(jsonb,jsonb)',
+    'simpan_karyawan(text,uuid,uuid,jsonb)', 'simpan_slip_gaji(text,uuid,uuid,jsonb)', 'batalkan_slip_gaji(text,uuid,uuid,jsonb)',
+    '_m_slip_ids(jsonb,text,text)', '_jumlah_slip_bayar(uuid,uuid[],text)', '_aksi_bayar_gaji(jsonb,jsonb)',
+    'bayar_gaji(text,uuid,uuid,jsonb)'];
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[
     ['permintaan_aksi', 'permintaan_aksi_a_proses',
@@ -202,14 +208,15 @@ DECLARE
     'batch_saldo_awal_toko_jenis_nomor_uidx', 'harga_satuan_tingkat_dibuat_uidx', 'hasil_opname_opname_barang_uidx',
     'kategori_biaya_toko_nama_uidx', 'kejadian_nota_nota_akhir_uidx', 'kejadian_opname_akhir_uidx',
     'posisi_awal_lain_saldo_no_uidx', 'saldo_awal_neraca_toko_versi_uidx',
-    'keputusan_ppn_masukan_membalik_uidx', 'mutasi_stok_membalik_uidx', 'mutasi_uang_membalik_uidx', 'mutasi_uang_pindah_tempat_uidx', 'nota_mengganti_nota_uidx',
+    'keputusan_ppn_masukan_membalik_uidx', 'mutasi_stok_membalik_uidx', 'mutasi_uang_membalik_uidx', 'mutasi_uang_pindah_tempat_uidx', 'mutasi_uang_slip_dibayar_uidx', 'nota_mengganti_nota_uidx',
     'nota_toko_keranjang_uidx', 'nota_toko_kunci_uidx', 'nota_toko_nomor_uidx',
     'nota_toko_tanggal_urut_uidx', 'pelanggan_kode_kunci_uidx',
     'pembagian_ongkir_membalik_uidx', 'pembagian_ongkir_toko_kunci_uidx', 'pembayaran_supplier_membalik_uidx',
     'pembelian_membalik_uidx', 'pembelian_mengganti_uidx', 'pembelian_toko_kunci_uidx',
     'pengaturan_pajak_toko_berlaku_dibuat_uidx', 'penyelesaian_stok_membalik_uidx', 'permintaan_aksi_kunci_tetap_uidx',
     'permintaan_persetujuan_pakai_uidx', 'permintaan_persetujuan_putusan_uidx', 'piutang_awal_toko_nomor_asal_uidx',
-    'satuan_jual_barang_satuan_uidx', 'sesi_kas_toko_terbuka_uidx', 'supplier_nama_kunci_uidx',
+    'satuan_jual_barang_satuan_uidx', 'sesi_kas_toko_terbuka_uidx', 'slip_gaji_batal_slip_uidx', 'slip_gaji_toko_nomor_uidx',
+    'supplier_nama_kunci_uidx',
     'tautan_hitung_kode_hash_uidx', 'toko_awalan_nota_uidx', 'toko_kode_uidx'];
   -- every index of 2.4 (0050_indeks.sql) and its pg_get_indexdef() text
   c_indeks CONSTANT text[] := ARRAY[
@@ -251,7 +258,7 @@ DECLARE
     'jalankan_aksi', 'jalankan_aksi_server', 'tanggal_wib', 'bagi_bulat', '_saldo_tempo', '_iso',
     '_sisa_utang', '_sisa_terbuka', '_stok_pada', '_biaya_terakhir', '_baris_hitung_berlaku',
     '_nilai_fifo_pratinjau', '_status_opname', '_kredit_ppn_efektif', '_selisih_faktur', '_saldo_kas',
-    '_diterima_po_baris', '_status_po'];
+    '_diterima_po_baris', '_status_po', '_status_slip'];
   c_penulis CONSTANT text[] := ARRAY['firebasewriter_posdb_public', 'pos_penulis_uji'];
   c_pembaca CONSTANT text[] := ARRAY['firebasereader_posdb_public'];
   c_umum    CONSTANT uuid := '00000000-0000-0000-0000-000000000001';

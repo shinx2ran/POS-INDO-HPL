@@ -456,7 +456,7 @@ describe("the admin home", () => {
     const a = await siap("admin@contoh.test");
     const mata = [vi.spyOn(a, "saldoKasKantor"), vi.spyOn(a, "biayaKantor")];
     pasang(a, "/admin");
-    expect(await screen.findByText("Di toko ini admin hanya mengurus gaji (menyusul).")).toBeTruthy();
+    expect(await screen.findByText("Di toko ini admin hanya mengurus gaji karyawan.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Kas kantor dan biaya" })).toBeNull();
     await new Promise((r) => setTimeout(r, 30));
     for (const m of mata) expect(m).not.toHaveBeenCalled();

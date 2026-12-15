@@ -1,6 +1,6 @@
 -- 0040_cek.sql: the row rules (spec 2.1 rules 2 and 8, the field comments and _cek_ notes of 2.3).
 -- One function _cek_<tabel>() and one trigger <tabel>_cek (BEFORE INSERT OR UPDATE, FOR EACH ROW) per
--- managed table: 54 of the 55 tables (rahasia_pengguna has its own CHECK, 2.3.5; [rev 3.45] the four of 8.6 included; [rev 3.48] cek_faktur_masukan; [rev 3.49] pindah_uang; [rev 3.50] the three PO tables). A failure raises
+-- managed table: 57 of the 58 tables (rahasia_pengguna has its own CHECK, 2.3.5; [rev 3.45] the four of 8.6 included; [rev 3.48] cek_faktur_masukan; [rev 3.49] pindah_uang; [rev 3.50] the three PO tables; [rev 3.51] the three payroll tables). A failure raises
 -- SQLSTATE PT422 with the message ATURAN:<tabel>:<aturan>; inside a routine that is a bug signal,
 -- reported as ATURAN_DILANGGAR (_kode_dari_sqlstate). Routines validate first and refuse with their
 -- own Appendix A codes; these triggers are the backstop.
@@ -662,8 +662,13 @@ END $$;
 -- [rev 3.49] (decisions 343, 345) penerima and nomor_bukti on 'biaya' only; membalik_mutasi_id: a 'biaya' row that
 -- cancels an earlier 'biaya' row (plus, the exact mirror: same store and place, kas or rekening; once, by the unique
 -- index; never a cancellation of a cancellation).
+-- [rev 3.51] (decisions 378-380) kind 'gaji' (the payroll payment, bayar_gaji): minus, kas or rekening, never laci;
+-- slip_gaji_id set exactly on 'gaji' rows, the slip of the same store; the payment (not a mirror) is minus the slip's
+-- total, of a slip not cancelled, and carries slip_gaji_dibayar = slip_gaji_id (NULL on every other row: at most one
+-- payment per slip, mutasi_uang_slip_dibayar_uidx); its mirror (batalkan_slip_gaji of a paid slip) is the 'gaji' row
+-- with membalik_mutasi_id, as 'biaya's, of the same slip; penerima and nomor_bukti also on 'gaji'.
 CREATE OR REPLACE FUNCTION _cek_mutasi_uang() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE ps record; pj record; ast record; pu record; asal record;
+DECLARE ps record; pj record; ast record; pu record; asal record; sg record;
 BEGIN
   IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
   IF NEW.tempat NOT IN ('laci', 'rekening', 'kas') THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:tempat' USING ERRCODE = 'PT422'; END IF;
@@ -676,12 +681,13 @@ BEGIN
                        'bayar_supplier', 'setor_bank',
                        -- [rev 3.45] 8.6 (3), decision 325
                        'setoran_modal', 'terima_pinjaman', 'bayar_pinjaman', 'beli_aset', 'jual_aset', 'setor_pajak',
-                       'pindah') THEN   -- [rev 3.49] decision 339
+                       'pindah',   -- [rev 3.49] decision 339
+                       'gaji') THEN   -- [rev 3.51] decision 378
     RAISE EXCEPTION 'ATURAN:mutasi_uang:jenis' USING ERRCODE = 'PT422';
   END IF;
   -- [rev 3.49] (decision 337) only these kinds sit on the office cash
   IF NEW.tempat = 'kas' AND NEW.jenis NOT IN ('pindah', 'biaya', 'bayar_supplier', 'setoran_modal', 'terima_pinjaman',
-                                              'bayar_pinjaman', 'setor_pajak') THEN
+                                              'bayar_pinjaman', 'setor_pajak', 'gaji') THEN   -- 'gaji': [rev 3.51] decision 378
     RAISE EXCEPTION 'ATURAN:mutasi_uang:kas_jenis' USING ERRCODE = 'PT422';
   END IF;
   IF NEW.jumlah = 0 OR abs(NEW.jumlah) > 9000000000000 THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:jumlah' USING ERRCODE = 'PT422'; END IF;
@@ -690,8 +696,8 @@ BEGIN
   IF (NEW.jenis IN ('penjualan', 'pelunasan_tempo', 'pelunasan_piutang_awal', 'kas_masuk_lain',
                     'setoran_modal', 'terima_pinjaman', 'jual_aset') AND NEW.jumlah < 0)
      OR (NEW.jenis IN ('pengembalian', 'biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar', 'kas_keluar_lain',
-                       'bayar_pinjaman', 'beli_aset', 'setor_pajak') AND NEW.jumlah > 0
-         AND NOT (NEW.jenis = 'biaya' AND NEW.membalik_mutasi_id IS NOT NULL))   -- [rev 3.49] a cancellation is plus (rule membalik)
+                       'bayar_pinjaman', 'beli_aset', 'setor_pajak', 'gaji') AND NEW.jumlah > 0   -- 'gaji': [rev 3.51]
+         AND NOT (NEW.jenis IN ('biaya', 'gaji') AND NEW.membalik_mutasi_id IS NOT NULL))   -- [rev 3.49] a cancellation is plus (rule membalik)
      -- [rev 3.49] setor_bank names both its places: minus on laci, plus on rekening, never on kas
      OR (NEW.jenis = 'setor_bank' AND sign(NEW.jumlah) IS DISTINCT FROM (CASE NEW.tempat WHEN 'laci' THEN -1 WHEN 'rekening' THEN 1 END)) THEN
     RAISE EXCEPTION 'ATURAN:mutasi_uang:tanda' USING ERRCODE = 'PT422';
@@ -773,21 +779,39 @@ BEGIN
     END IF;
   END IF;
   -- [rev 3.49] (decision 343) who was paid and the receipt number: an expense's own fields, trimmed
-  IF NEW.penerima IS NOT NULL AND (NEW.jenis <> 'biaya' OR char_length(NEW.penerima) NOT BETWEEN 1 AND 80
+  IF NEW.penerima IS NOT NULL AND (NEW.jenis NOT IN ('biaya', 'gaji') OR char_length(NEW.penerima) NOT BETWEEN 1 AND 80
                                    OR NEW.penerima <> btrim(NEW.penerima)) THEN
     RAISE EXCEPTION 'ATURAN:mutasi_uang:penerima' USING ERRCODE = 'PT422';
   END IF;
-  IF NEW.nomor_bukti IS NOT NULL AND (NEW.jenis <> 'biaya' OR char_length(NEW.nomor_bukti) NOT BETWEEN 1 AND 40
+  IF NEW.nomor_bukti IS NOT NULL AND (NEW.jenis NOT IN ('biaya', 'gaji') OR char_length(NEW.nomor_bukti) NOT BETWEEN 1 AND 40
                                       OR NEW.nomor_bukti <> btrim(NEW.nomor_bukti)) THEN
     RAISE EXCEPTION 'ATURAN:mutasi_uang:nomor_bukti' USING ERRCODE = 'PT422';
   END IF;
   -- [rev 3.49] (decision 345) a cancellation mirrors an expense of the same store and place (kas or rekening) that is
   -- not itself a cancellation: kind 'biaya', minus its amount (so plus); once per expense (mutasi_uang_membalik_uidx)
+  -- [rev 3.51] (decision 380) or kind 'gaji' mirroring a 'gaji' payment of the same slip
   IF NEW.membalik_mutasi_id IS NOT NULL THEN
-    SELECT o.id, o.toko_id, o.tempat, o.jenis, o.jumlah, o.membalik_mutasi_id INTO asal FROM mutasi_uang o WHERE o.id = NEW.membalik_mutasi_id;
-    IF NOT FOUND OR asal.id = NEW.id OR NEW.jenis <> 'biaya' OR NEW.tempat NOT IN ('kas', 'rekening') OR asal.toko_id <> NEW.toko_id
-       OR asal.tempat <> NEW.tempat OR asal.jenis <> 'biaya' OR asal.membalik_mutasi_id IS NOT NULL OR NEW.jumlah <> -asal.jumlah THEN
+    SELECT o.id, o.toko_id, o.tempat, o.jenis, o.jumlah, o.membalik_mutasi_id, o.slip_gaji_id INTO asal FROM mutasi_uang o WHERE o.id = NEW.membalik_mutasi_id;
+    IF NOT FOUND OR asal.id = NEW.id OR NEW.jenis NOT IN ('biaya', 'gaji') OR NEW.tempat NOT IN ('kas', 'rekening') OR asal.toko_id <> NEW.toko_id
+       OR asal.tempat <> NEW.tempat OR asal.jenis <> NEW.jenis OR asal.membalik_mutasi_id IS NOT NULL OR NEW.jumlah <> -asal.jumlah
+       OR asal.slip_gaji_id IS DISTINCT FROM NEW.slip_gaji_id THEN
       RAISE EXCEPTION 'ATURAN:mutasi_uang:membalik' USING ERRCODE = 'PT422';
+    END IF;
+  END IF;
+  -- [rev 3.51] (decisions 378, 380) the payroll payment: see the header
+  IF (NEW.slip_gaji_id IS NOT NULL) <> (NEW.jenis = 'gaji') THEN
+    RAISE EXCEPTION 'ATURAN:mutasi_uang:slip_gaji' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.slip_gaji_dibayar IS DISTINCT FROM (CASE WHEN NEW.jenis = 'gaji' AND NEW.membalik_mutasi_id IS NULL THEN NEW.slip_gaji_id END) THEN
+    RAISE EXCEPTION 'ATURAN:mutasi_uang:slip_gaji_dibayar' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.jenis = 'gaji' THEN
+    IF NEW.tempat NOT IN ('kas', 'rekening') THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:gaji_tempat' USING ERRCODE = 'PT422'; END IF;
+    SELECT s.toko_id, s.total, EXISTS (SELECT 1 FROM slip_gaji_batal b WHERE b.slip_gaji_id = s.id) AS batal INTO sg
+      FROM slip_gaji s WHERE s.id = NEW.slip_gaji_id;
+    IF NOT FOUND OR sg.toko_id <> NEW.toko_id THEN RAISE EXCEPTION 'ATURAN:mutasi_uang:slip_gaji_toko' USING ERRCODE = 'PT422'; END IF;
+    IF NEW.membalik_mutasi_id IS NULL AND (sg.batal OR NEW.jumlah IS DISTINCT FROM -sg.total) THEN
+      RAISE EXCEPTION 'ATURAN:mutasi_uang:slip_gaji_jumlah' USING ERRCODE = 'PT422';
     END IF;
   END IF;
   -- [rev 3.49] (decision 338) the store's office cash never goes below 0 (the hard rule behind SALDO_KAS_KURANG)
@@ -830,7 +854,8 @@ BEGIN
                             'kas_keluar', 'nota_kertas', 'penyesuaian_stok', 'koreksi_pembelian', 'batalkan_pembelian',
                             'batalkan_pembagian_ongkir', 'batalkan_pembayaran_supplier', 'pembelian', 'pembagian_ongkir',
                             'bayar_supplier', 'pajak_surut',
-                            'biaya', 'pindah_uang') THEN   -- [rev 3.49] decisions 344, 348
+                            'biaya', 'pindah_uang',   -- [rev 3.49] decisions 344, 348
+                            'gaji') THEN   -- [rev 3.51] decision 379
     RAISE EXCEPTION 'ATURAN:permintaan_persetujuan:jenis_aksi' USING ERRCODE = 'PT422';
   END IF;
   IF NEW.nota_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM nota n WHERE n.id = NEW.nota_id AND n.toko_id = NEW.toko_id) THEN
@@ -1739,6 +1764,101 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- [rev 3.51] 2.3.52 karyawan (mutable, decision 373): nama 1..100 after trimming spaces; jabatan NULL or 1..60 after
+-- trimming; gaji_pokok and uang_hadir_per_hari 0..9e12; catatan <= 200; the store never changes (rule toko; the guard
+-- lists no toko_id either).
+CREATE OR REPLACE FUNCTION _cek_karyawan() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW.toko_id IS DISTINCT FROM OLD.toko_id THEN RAISE EXCEPTION 'ATURAN:karyawan:toko' USING ERRCODE = 'PT422'; END IF;
+  IF char_length(btrim(NEW.nama)) NOT BETWEEN 1 AND 100 OR char_length(NEW.nama) > 100 THEN
+    RAISE EXCEPTION 'ATURAN:karyawan:nama' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.jabatan IS NOT NULL AND (char_length(btrim(NEW.jabatan)) NOT BETWEEN 1 AND 60 OR char_length(NEW.jabatan) > 60) THEN
+    RAISE EXCEPTION 'ATURAN:karyawan:jabatan' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.gaji_pokok NOT BETWEEN 0 AND 9000000000000 OR NEW.uang_hadir_per_hari NOT BETWEEN 0 AND 9000000000000 THEN
+    RAISE EXCEPTION 'ATURAN:karyawan:jumlah' USING ERRCODE = 'PT422';
+  END IF;
+  IF char_length(NEW.catatan) > 200 THEN RAISE EXCEPTION 'ATURAN:karyawan:catatan' USING ERRCODE = 'PT422'; END IF;
+  RETURN NEW;
+END $$;
+
+-- [rev 3.51] 2.3.53 slip_gaji (append-only, decision 374): the employee of the same store (rule karyawan); periode
+-- 'YYYY-MM', not before '2026-12' and not after the month after the WIB month of dibuat_pada (rule periode); the number
+-- '<awalan_nota>-GJ-<YYMM of periode>-<n>' (n at least 3 digits, from 001; rule nomor); hari_kerja 0..31 (rule
+-- hari_kerja), hari_hadir 0..hari_kerja (rule hari_hadir); every typed amount 0..9e12 (rule jumlah); uang_kehadiran =
+-- hari_hadir * uang_hadir_per_hari (rule uang_kehadiran); total = gaji_pokok + uang_kehadiran + insentif + tambahan -
+-- potongan - pph21 (rule total) and not below 0 (rule total_minus); a note (not blank, <= 200) when tambahan or
+-- potongan is above 0, and <= 200 always (rules tambahan_catatan, potongan_catatan); catatan <= 200; one active slip
+-- per employee and period: no other slip of the employee and period without a slip_gaji_batal row (rule aktif, the
+-- backstop of SLIP_GAJI_SUDAH_ADA; the routine checks it under the store lock). That n is the period's next is the
+-- routine's (_nomor_slip_berikut; the unique index refuses a repeat).
+CREATE OR REPLACE FUNCTION _cek_slip_gaji() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE v_hari date;
+BEGIN
+  IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
+  IF NOT EXISTS (SELECT 1 FROM karyawan k WHERE k.id = NEW.karyawan_id AND k.toko_id = NEW.toko_id) THEN
+    RAISE EXCEPTION 'ATURAN:slip_gaji:karyawan' USING ERRCODE = 'PT422';
+  END IF;
+  v_hari := tanggal_wib(NEW.dibuat_pada);
+  IF NEW.periode !~ '^[0-9]{4}-(0[1-9]|1[0-2])$' OR NEW.periode < '2026-12'
+     OR NEW.periode > to_char(date_trunc('month', v_hari) + interval '1 month', 'YYYY-MM') THEN
+    RAISE EXCEPTION 'ATURAN:slip_gaji:periode' USING ERRCODE = 'PT422';
+  END IF;
+  -- (awalan_nota is ^[A-Z0-9]{2,5}$, so it is safe inside the pattern)
+  IF NEW.nomor !~ ('^' || (SELECT t.awalan_nota FROM toko t WHERE t.id = NEW.toko_id) || '-GJ-'
+                   || substr(NEW.periode, 3, 2) || substr(NEW.periode, 6, 2) || '-([0-9]{3}|[1-9][0-9]{3,})$')
+     OR NEW.nomor ~ '-000$' THEN
+    RAISE EXCEPTION 'ATURAN:slip_gaji:nomor' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.hari_kerja NOT BETWEEN 0 AND 31 THEN RAISE EXCEPTION 'ATURAN:slip_gaji:hari_kerja' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.hari_hadir NOT BETWEEN 0 AND NEW.hari_kerja THEN RAISE EXCEPTION 'ATURAN:slip_gaji:hari_hadir' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.gaji_pokok NOT BETWEEN 0 AND 9000000000000 OR NEW.uang_hadir_per_hari NOT BETWEEN 0 AND 9000000000000
+     OR NEW.insentif NOT BETWEEN 0 AND 9000000000000 OR NEW.tambahan NOT BETWEEN 0 AND 9000000000000
+     OR NEW.potongan NOT BETWEEN 0 AND 9000000000000 OR NEW.pph21 NOT BETWEEN 0 AND 9000000000000 THEN
+    RAISE EXCEPTION 'ATURAN:slip_gaji:jumlah' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.uang_kehadiran IS DISTINCT FROM NEW.hari_hadir::bigint * NEW.uang_hadir_per_hari THEN
+    RAISE EXCEPTION 'ATURAN:slip_gaji:uang_kehadiran' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.total IS DISTINCT FROM NEW.gaji_pokok + NEW.uang_kehadiran + NEW.insentif + NEW.tambahan - NEW.potongan - NEW.pph21 THEN
+    RAISE EXCEPTION 'ATURAN:slip_gaji:total' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.total < 0 THEN RAISE EXCEPTION 'ATURAN:slip_gaji:total_minus' USING ERRCODE = 'PT422'; END IF;
+  IF (NEW.tambahan > 0 AND coalesce(btrim(NEW.tambahan_catatan), '') = '') OR char_length(NEW.tambahan_catatan) > 200 THEN
+    RAISE EXCEPTION 'ATURAN:slip_gaji:tambahan_catatan' USING ERRCODE = 'PT422';
+  END IF;
+  IF (NEW.potongan > 0 AND coalesce(btrim(NEW.potongan_catatan), '') = '') OR char_length(NEW.potongan_catatan) > 200 THEN
+    RAISE EXCEPTION 'ATURAN:slip_gaji:potongan_catatan' USING ERRCODE = 'PT422';
+  END IF;
+  IF char_length(NEW.catatan) > 200 THEN RAISE EXCEPTION 'ATURAN:slip_gaji:catatan' USING ERRCODE = 'PT422'; END IF;
+  IF EXISTS (SELECT 1 FROM slip_gaji s WHERE s.karyawan_id = NEW.karyawan_id AND s.periode = NEW.periode AND s.id <> NEW.id
+               AND NOT EXISTS (SELECT 1 FROM slip_gaji_batal b WHERE b.slip_gaji_id = s.id)) THEN
+    RAISE EXCEPTION 'ATURAN:slip_gaji:aktif' USING ERRCODE = 'PT422';
+  END IF;
+  RETURN NEW;
+END $$;
+
+-- [rev 3.51] 2.3.54 slip_gaji_batal (append-only, decision 375): the slip of the same store (rule slip); alasan 1..200
+-- after trimming (rule alasan). One per slip through slip_gaji_batal_slip_uidx. Whether a paid slip may be cancelled
+-- (and by whom) is the routine's. [rev 3.51] (decision 380) A paid slip is cancelled only after its payment's mirror
+-- row is written (rule dibayar): no cancelled slip keeps its money out.
+CREATE OR REPLACE FUNCTION _cek_slip_gaji_batal() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
+  IF NOT EXISTS (SELECT 1 FROM slip_gaji s WHERE s.id = NEW.slip_gaji_id AND s.toko_id = NEW.toko_id) THEN
+    RAISE EXCEPTION 'ATURAN:slip_gaji_batal:slip' USING ERRCODE = 'PT422';
+  END IF;
+  IF EXISTS (SELECT 1 FROM mutasi_uang u WHERE u.slip_gaji_dibayar = NEW.slip_gaji_id
+               AND NOT EXISTS (SELECT 1 FROM mutasi_uang c WHERE c.membalik_mutasi_id = u.id)) THEN
+    RAISE EXCEPTION 'ATURAN:slip_gaji_batal:dibayar' USING ERRCODE = 'PT422';
+  END IF;
+  IF char_length(btrim(NEW.alasan)) NOT BETWEEN 1 AND 200 OR char_length(NEW.alasan) > 200 THEN
+    RAISE EXCEPTION 'ATURAN:slip_gaji_batal:alasan' USING ERRCODE = 'PT422';
+  END IF;
+  RETURN NEW;
+END $$;
+
 -- [rev 3.49] (decision 349) The pair rule of a transfer: at COMMIT every pindah_uang header has exactly its two
 -- mutasi_uang rows, kind 'pindah', same store: one on dari with -jumlah and one on ke with +jumlah; else
 -- ATURAN:pindah_uang:pasangan. A row rule cannot see this (the action writes the header first and its rows after), so
@@ -1790,7 +1910,8 @@ BEGIN
     'keputusan_ppn_masukan', 'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain',
     'cek_faktur_masukan',   -- [rev 3.48]
     'pindah_uang',   -- [rev 3.49]
-    'pesanan_pembelian', 'baris_pesanan_pembelian', 'kejadian_po'] LOOP   -- [rev 3.50]
+    'pesanan_pembelian', 'baris_pesanan_pembelian', 'kejadian_po',   -- [rev 3.50]
+    'karyawan', 'slip_gaji', 'slip_gaji_batal'] LOOP   -- [rev 3.51]
     EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', t || '_cek', t);
     EXECUTE format('CREATE TRIGGER %I BEFORE INSERT OR UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION %I()', t || '_cek', t, '_cek_' || t);
     EXECUTE format('ALTER FUNCTION %I() SET search_path = public, pg_temp', '_cek_' || t);

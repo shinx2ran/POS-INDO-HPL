@@ -9,9 +9,12 @@
 // /kas-kantor) and "Biaya bulan ini" (this month's BiayaKantor rows, cancellations included, summed; a link to /biaya).
 // [rev 3.50] (decision 357) Where the admin may read class pembelian (admin_penuh): two tiles, "PO menunggu persetujuan" (PoMenunggu) and
 // "PO terbuka" (DaftarPo with status disetujui, every month), each a count linking to "Pesanan pembelian (PO)" with that status and every month.
+// [rev 3.51] (decision 372) For every admin (payroll needs no admin_penuh): "Slip gaji bulan ini", two counts of this month's period (WIB) from
+// SlipGajiPeriode, "Dibuat" (the slips not cancelled) and "Belum dibayar", each a link to "Gaji karyawan".
 import { useEffect, useState } from "react";
 import { Link, Navigate } from "react-router";
 import { bacaBiayaKantor, totalBiaya } from "../data/biaya.ts";
+import { periodeDari } from "../data/gaji.ts";
 import { bacaDaftarPo } from "../data/po.ts";
 import { bacaCekFaktur, PERIODE_EMPAT_BULAN, rentangBulan, rentangEmpatBulan, TAB_CEK } from "../data/cek-faktur.ts";
 import type { JenisCekFaktur, StatusCekFaktur } from "../data/jenis-laporan.ts";
@@ -40,7 +43,8 @@ export function BerandaAdmin() {
     <div className="flex max-w-4xl flex-col gap-3">
       <Judul>Beranda admin</Judul>
       <p className="text-sm text-slate-600">Toko: <span className="font-semibold" data-testid="beranda-admin-toko">{tokoAktif.toko.nama}</span></p>
-      {!beli ? <PesanInfo>Di toko ini admin hanya mengurus gaji (menyusul).</PesanInfo> : null}
+      {!beli ? <PesanInfo>Di toko ini admin hanya mengurus gaji karyawan.</PesanInfo> : null}
+      <UbinGaji key={`gaji-${tokoAktif.toko.id}`} toko={tokoAktif.toko.id} />
       {beli ? <UbinPo key={`po-${tokoAktif.toko.id}`} toko={tokoAktif.toko.id} /> : null}
       {bolehKantor(tokoAktif) ? <UbinKantor key={`kantor-${tokoAktif.toko.id}`} toko={tokoAktif.toko.id} /> : null}
       {beli && bolehPajak(tokoAktif) ? <UbinFaktur key={tokoAktif.toko.id} toko={tokoAktif.toko.id} /> : null}
@@ -192,5 +196,40 @@ function UbinPo({ toko }: { toko: string }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** [rev 3.51] This month's slips of the store (SlipGajiPeriode, at most 500): made (not cancelled) and not paid yet; "–" when the read failed. */
+function UbinGaji({ toko }: { toko: string }) {
+  const { adapter } = useApp();
+  const baca = useBaca();
+  const [hitung, setHitung] = useState<{ dibuat: number; belum: number } | null | undefined>(undefined);
+  useEffect(() => {
+    let hidup = true;
+    void baca(() => adapter.slipGajiPeriode(toko, periodeDari(tanggalWib(new Date())))).then((h) => {
+      if (!hidup) return;
+      setHitung(h.ok ? { dibuat: h.nilai.filter((s) => s.status !== "dibatalkan").length, belum: h.nilai.filter((s) => s.status === "belum_dibayar").length } : null);
+    });
+    return () => { hidup = false; };
+  }, [adapter, baca, toko]);
+  const teks = (n: number | undefined) => (hitung === undefined ? "…" : hitung === null || n === undefined ? "–" : String(n));
+  const ubin = [
+    { judul: "Dibuat", nilai: teks(hitung?.dibuat), id: "ubin-slip-dibuat" },
+    { judul: "Belum dibayar", nilai: teks(hitung?.belum), id: "ubin-slip-belum-dibayar" },
+  ];
+  return (
+    <section aria-label="Slip gaji bulan ini" className="flex flex-col gap-1">
+      <h2 className="text-sm font-semibold text-slate-700">Slip gaji bulan ini</h2>
+      <ul className="grid grid-cols-2 gap-3 sm:max-w-md">
+        {ubin.map((u) => (
+          <li key={u.id} aria-label={u.judul}>
+            <Link to="/gaji" className="flex h-full flex-col gap-1 rounded bg-white p-4 shadow-sm hover:bg-slate-50">
+              <span className="text-sm text-slate-600">{u.judul}</span>
+              <span className="text-2xl font-bold text-blue-900" data-testid={u.id}>{u.nilai}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

@@ -1,7 +1,7 @@
 -- 0030_penjaga.sql: the guard trigger on every table (spec 2.1 rule 9, 2.2, 2.5).
 --   <t>_penjaga         BEFORE INSERT OR UPDATE OR DELETE, FOR EACH ROW: _penjaga(kebijakan, kolom_boleh)
 --   <t>_tanpa_truncate  BEFORE TRUNCATE, FOR EACH STATEMENT: _tanpa_truncate()
--- on all 55 tables (54 managed + rahasia_pengguna; [rev 3.45] the four tables of 8.6 included; [rev 3.48] cek_faktur_masukan; [rev 3.49] pindah_uang; [rev 3.50] the three PO tables). Every failure is SQLSTATE PT422 with a guard code
+-- on all 58 tables (57 managed + rahasia_pengguna; [rev 3.45] the four tables of 8.6 included; [rev 3.48] cek_faktur_masukan; [rev 3.49] pindah_uang; [rev 3.50] the three PO tables; [rev 3.51] the three payroll tables). Every failure is SQLSTATE PT422 with a guard code
 -- (Appendix A "Guard codes"); inside a routine _kode_dari_sqlstate reports it as ATURAN_DILANGGAR.
 -- Re-runnable: CREATE OR REPLACE FUNCTION; DROP TRIGGER IF EXISTS + CREATE TRIGGER.
 
@@ -14,7 +14,7 @@ CREATE OR REPLACE FUNCTION _daftar_penjaga()
 RETURNS TABLE (tabel text, kebijakan text, kolom text)
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT * FROM (VALUES
-    -- ubah (20): only inside a routine, and only the listed columns
+    -- ubah (21): only inside a routine, and only the listed columns
     ('toko', 'ubah', 'nama,nama_nota,npwp,alamat,telepon,rekening_bank,merek_cetak,pesan_nota,awalan_nota,mulai_jual,modal_awal_default,batas_persetujuan_senior,batas_kas_keluar_bebas,batas_diskon_bebas,batas_diskon_bebas_persen,batas_ongkir_bebas,ongkir_cepat,stok_minus,salinan_cetak,kunci_layar_menit,bayar_campur_boleh,transfer_aktif,tempo_aktif,laporan_pemilik_saja,pembelian_oleh_senior,admin_penuh,aktif,diubah_pada,diubah_oleh'),
     ('pengguna', 'ubah', 'nama,aktif,diubah_pada'),
     ('keanggotaan_toko', 'ubah', 'peran,aktif,diubah_pada,diubah_oleh'),
@@ -36,7 +36,9 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     -- [rev 3.45] 8.6 (2), (4): the fixed assets and the loans (decision 325)
     ('aset_tetap', 'ubah', 'nama,tanggal_perolehan,harga_perolehan,kelompok_fiskal,umur_komersial_bulan,metode_fiskal,akumulasi_komersial_awal,akumulasi_fiskal_awal,tanggal_dilepas,harga_jual,diubah_pada,diubah_oleh'),
     ('pinjaman', 'ubah', 'pemberi,tanggal,saldo_awal,catatan,lunas,diubah_pada,diubah_oleh'),
-    -- tambah (34): append-only
+    -- [rev 3.51] 2.3.52 the employees of the payroll (decision 373); the store never changes
+    ('karyawan', 'ubah', 'nama,jabatan,tanggal_masuk,gaji_pokok,uang_hadir_per_hari,aktif,catatan,diubah_pada,diubah_oleh'),
+    -- tambah (36): append-only
     ('pengaturan_pajak', 'tambah', NULL), ('harga', 'tambah', NULL), ('piutang_awal', 'tambah', NULL),
     ('nota', 'tambah', NULL), ('baris_nota', 'tambah', NULL), ('pembayaran', 'tambah', NULL),
     ('kejadian_nota', 'tambah', NULL), ('mutasi_stok', 'tambah', NULL), ('mutasi_uang', 'tambah', NULL),
@@ -52,6 +54,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('cek_faktur_masukan', 'tambah', NULL),   -- [rev 3.48] 2.3.47
     ('pindah_uang', 'tambah', NULL),   -- [rev 3.49] 2.3.48
     ('pesanan_pembelian', 'tambah', NULL), ('baris_pesanan_pembelian', 'tambah', NULL), ('kejadian_po', 'tambah', NULL),   -- [rev 3.50] 2.3.49-2.3.51
+    ('slip_gaji', 'tambah', NULL), ('slip_gaji_batal', 'tambah', NULL),   -- [rev 3.51] 2.3.53, 2.3.54
     -- bebas_tambah (1): route B inserts the request slip through SQL Connect
     ('permintaan_aksi', 'bebas_tambah', NULL)
   ) AS d(tabel, kebijakan, kolom)

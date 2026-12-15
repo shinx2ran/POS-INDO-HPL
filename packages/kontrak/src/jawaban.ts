@@ -195,6 +195,9 @@ export interface MutasiUangBaris {
   nomor_bukti?: string | null;
   /** [rev 3.49] (decision 345) on a cancellation ('biaya', plus): the expense it cancels. Absent in an older answer. */
   membalik_mutasi_id?: string | null;
+  /** [rev 3.51] (decisions 378, 380) a 'gaji' row's slip; slip_gaji_dibayar = the slip on the payment (not the mirror). Absent in an older answer. */
+  slip_gaji_id?: string | null;
+  slip_gaji_dibayar?: string | null;
 }
 /** data of catat_kas_masuk. */
 export interface DataCatatKasMasuk {
@@ -242,6 +245,43 @@ export interface DataSimpanKategoriBiaya {
 /** [rev 3.49] data of tandai_kategori_biaya (decision 346). */
 export interface DataTandaiKategoriBiaya {
   kategori_mutasi_uang: KategoriMutasiUangBaris;
+}
+/** [rev 3.51] A karyawan row (2.3.52) as simpan_karyawan answers it (decision 373). */
+export interface KaryawanBaris {
+  id: string; toko_id: string; nama: string; jabatan: string | null; tanggal_masuk: string; gaji_pokok: number;
+  uang_hadir_per_hari: number; aktif: boolean; catatan: string | null; dibuat_pada: string; dibuat_oleh: string;
+  diubah_pada: string; diubah_oleh: string;
+}
+/** [rev 3.51] data of simpan_karyawan (decision 373). */
+export interface DataSimpanKaryawan {
+  karyawan: KaryawanBaris;
+}
+/** [rev 3.51] The status of a pay slip (_status_slip, decision 376; 'dibayar' from A5 DB 2). */
+export type StatusSlip = "belum_dibayar" | "dibayar" | "dibatalkan";
+/** [rev 3.51] A slip_gaji row (2.3.53) and its status, as the payroll actions answer it (_slip_json). */
+export interface SlipGajiBaris {
+  id: string; toko_id: string; karyawan_id: string; nomor: string; periode: string; hari_kerja: number; hari_hadir: number;
+  gaji_pokok: number; uang_hadir_per_hari: number; uang_kehadiran: number; insentif: number; tambahan: number;
+  tambahan_catatan: string | null; potongan: number; potongan_catatan: string | null; pph21: number; total: number;
+  catatan: string | null; dibuat_oleh: string; permintaan_aksi_id: string; dibuat_pada: string; status: StatusSlip;
+}
+/** [rev 3.51] data of simpan_slip_gaji (decision 374). */
+export interface DataSimpanSlipGaji {
+  slip_gaji: SlipGajiBaris;
+}
+/** [rev 3.51] data of batalkan_slip_gaji (decision 375): the slip (status 'dibatalkan') and the cancellation row's id. */
+export interface DataBatalkanSlipGaji {
+  slip_gaji: SlipGajiBaris;
+  slip_gaji_batal_id: string;
+  /** [rev 3.51] (decision 380) a paid slip: the payment's mirror row ('gaji', plus); null for an unpaid slip. */
+  mutasi_uang: MutasiUangBaris | null;
+}
+/** [rev 3.51] data of bayar_gaji (decision 379): one 'gaji' row (minus) per slip and the slips (status 'dibayar'), in
+ *  the payload's order, and the sum paid. */
+export interface DataBayarGaji {
+  mutasi_uang: MutasiUangBaris[];
+  slip_gaji: SlipGajiBaris[];
+  jumlah: number;
 }
 /** A fixed asset as simpan_aset_tetap and lepas_aset_tetap answer it (aset_tetap row, 8.6 (2)). */
 export interface AsetTetapBaris {

@@ -19,6 +19,7 @@ export const TABEL_DIKOSONGKAN = /** @type {const} */ ([
   "cek_faktur_masukan", // rev 3.48, spec 2.3.47
   "pindah_uang", // rev 3.49, spec 2.3.48
   "pesanan_pembelian", "baris_pesanan_pembelian", "kejadian_po", // rev 3.50, spec 2.3.49-2.3.51
+  "karyawan", "slip_gaji", "slip_gaji_batal", // rev 3.51, spec 2.3.52-2.3.54
 ]);
 /** Never touched: the PIN hashes (spec 11.2 step 3) and the migration ledger. */
 export const TABEL_TETAP = ["rahasia_pengguna", "_migrasi_sql"];

@@ -2,7 +2,7 @@
 # revision), copied exactly as specified, in spec order. The spec counts 46 tables; 45 are here ([rev 3.45] plus the four
 # tables of 8.6 L1 after keputusan_ppn_masukan: aset_tetap, pinjaman, saldo_awal_neraca, posisi_awal_lain; [rev 3.48] then
 # 2.3.47 cek_faktur_masukan; [rev 3.49] then 2.3.48 pindah_uang; [rev 3.50] then 2.3.49-2.3.51 pesanan_pembelian,
-# baris_pesanan_pembelian, kejadian_po). The 46th, rahasia_pengguna
+# baris_pesanan_pembelian, kejadian_po; [rev 3.51] then 2.3.52-2.3.54 karyawan, slip_gaji, slip_gaji_batal). The 46th, rahasia_pengguna
 # (2.3.5), is hand-written in db/migrations/0020_tabel_tangan.sql and is deliberately NOT in this file,
 # so no generated operation can ever read it.
 # Uniqueness only through @unique; row rules are BEFORE triggers in db/migrations (the reconcile drops
@@ -453,7 +453,7 @@ type MutasiUang @table(name: "mutasi_uang")
   @unique(indexName: "mutasi_uang_pindah_tempat_uidx", fields: ["pindahUang", "tempat"]) {
   id: UUID! @default(expr: "uuidV4()")
   toko: Toko!
-  tempat: String!                            # 'laci'|'rekening'; [rev 3.49] 'kas' (kinds pindah, biaya, bayar_supplier, setoran_modal, terima_pinjaman, bayar_pinjaman, setor_pajak only; the store's kas never below 0)
+  tempat: String!                            # 'laci'|'rekening'; [rev 3.49] 'kas' (kinds pindah, biaya, bayar_supplier, setoran_modal, terima_pinjaman, bayar_pinjaman, setor_pajak only; [rev 3.51] and gaji; the store's kas never below 0)
   sesiKas: SesiKas                           # required iff tempat = 'laci'
   jenis: String!                             # see sign table below
   jumlah: Int64!                             # signed, <> 0
@@ -481,7 +481,10 @@ type MutasiUang @table(name: "mutasi_uang")
   # [rev 3.49] (decisions 343-345) an office expense (catat_biaya) and its cancellation (batalkan_biaya)
   penerima: String                           # 1..80, trimmed: who was paid; jenis 'biaya' only, NULL otherwise
   nomorBukti: String                         # nomor_bukti 1..40, trimmed: the receipt or invoice number; jenis 'biaya' only, NULL otherwise
-  membalikMutasiId: UUID @unique(indexName: "mutasi_uang_membalik_uidx")  # membalik_mutasi_id: on a 'biaya' row that cancels an earlier 'biaya' row of the same store and place (kas or rekening; that row not itself a cancellation), jumlah = minus the original's (so plus); at most one per original
+  membalikMutasiId: UUID @unique(indexName: "mutasi_uang_membalik_uidx")  # membalik_mutasi_id: on a 'biaya' row that cancels an earlier 'biaya' row of the same store and place (kas or rekening; that row not itself a cancellation), jumlah = minus the original's (so plus); at most one per original; [rev 3.51] (decision 378) the same for a 'gaji' row (the mirror of a paid slip's payment, written by batalkan_slip_gaji)
+  # [rev 3.51] (decisions 378-380) the payroll payment (bayar_gaji) and its mirror
+  slipGaji: SlipGaji                         # slip_gaji_id: set exactly on jenis 'gaji' (the payment and its mirror), the slip of the same store; the payment is minus the slip's total, the slip not cancelled
+  slipGajiDibayar: UUID @unique(indexName: "mutasi_uang_slip_dibayar_uidx")  # slip_gaji_dibayar = slip_gaji_id on the payment row ('gaji', not a mirror), NULL otherwise: at most one payment per slip
 }
 
 # 2.3.23 permintaan_aksi — bebas_tambah (the request slip and the idempotency record)
@@ -511,7 +514,7 @@ type PermintaanPersetujuan @table(name: "permintaan_persetujuan") {
   permintaanId: UUID                         # for 'putusan'/'dipakai': the 'minta' row
   kunciPutusan: UUID @unique(indexName: "permintaan_persetujuan_putusan_uidx")  # = permintaan_id on 'putusan' rows: one decision per request
   kunciPakai: UUID @unique(indexName: "permintaan_persetujuan_pakai_uidx")      # = permintaan_id on 'dipakai' rows: one use per approval
-  jenisAksi: String!                         # 'koreksi'|'batalkan'|'harga_manual'|'diskon'|'ongkir'|'tingkat_murah'|'tempo_lewat'|'kas_keluar'|'nota_kertas'|'penyesuaian_stok'; rev 3: 'koreksi_pembelian'|'batalkan_pembelian'|'batalkan_pembagian_ongkir'|'batalkan_pembayaran_supplier'; rev 3.1: 'pembelian'|'pembagian_ongkir'|'bayar_supplier' (a senior's entry, 4.6 Roles)|'pajak_surut' (3.1); [rev 3.49] 'biaya' (an admin's office expense above the free limit, decision 344)|'pindah_uang' (a cashier's transfer from the drawer to the office cash above the free limit, decision 348)
+  jenisAksi: String!                         # 'koreksi'|'batalkan'|'harga_manual'|'diskon'|'ongkir'|'tingkat_murah'|'tempo_lewat'|'kas_keluar'|'nota_kertas'|'penyesuaian_stok'; rev 3: 'koreksi_pembelian'|'batalkan_pembelian'|'batalkan_pembagian_ongkir'|'batalkan_pembayaran_supplier'; rev 3.1: 'pembelian'|'pembagian_ongkir'|'bayar_supplier' (a senior's entry, 4.6 Roles)|'pajak_surut' (3.1); [rev 3.49] 'biaya' (an admin's office expense above the free limit, decision 344)|'pindah_uang' (a cashier's transfer from the drawer to the office cash above the free limit, decision 348); [rev 3.51] 'gaji' (an admin's payment of pay slips, decision 379)
   nota: Nota                                 # the nota concerned, if any
   rujukanId: UUID                            # rujukan_id: the purchase, freight bill or supplier payment concerned (rev 3 kinds) [rev 3]
   nilaiBanding: Int64                        # nilai_banding: the amount compared with the senior limit (5: larger of old/new total for koreksi)
@@ -1103,6 +1106,66 @@ type KejadianPo @table(name: "kejadian_po")
   jenis: String!                             # 'disetujui' | 'ditolak' | 'dibatalkan' | 'ditutup'
   poAkhir: UUID @unique(indexName: "kejadian_po_akhir_uidx")   # po_akhir = po_id on 'ditolak'/'dibatalkan'/'ditutup': a PO ends once
   catatan: String                            # <=200; required on 'dibatalkan' and 'ditutup' (the alasan)
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.52 karyawan — mutable [rev 3.51] (decisions 372, 373): an employee of one store, for the payroll of the admin back
+# office (owner, 15 Dec 2026). Not a login (pengguna is logins only). The store never changes (not an editable column).
+# A slip copies the amounts it used, so an edit never changes a past slip.
+type Karyawan @table(name: "karyawan") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # the employing store; its slips and pay are this store's (the two stores never mix)
+  nama: String!                              # 1..100, trimmed
+  jabatan: String                            # <=60, trimmed; NULL = none
+  tanggalMasuk: Date!                        # tanggal_masuk: the first working day
+  gajiPokok: Int64!                          # gaji_pokok per month, 0..9e12 (the slip form's default)
+  uangHadirPerHari: Int64!                   # uang_hadir_per_hari: attendance pay per day present, 0..9e12 (the slip form's default)
+  aktif: Boolean!                            # false: no new slip (KARYAWAN_TIDAK_AKTIF); the past slips stay
+  catatan: String                            # <=200
+  dibuatPada: Timestamp!
+  dibuatOleh: String!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+
+# 2.3.53 slip_gaji — append-only [rev 3.51] (decisions 372, 374): one pay slip of one employee for one month. The amounts
+# are the slip's own (typed on the form, pre-filled from the employee). One active (not cancelled) slip per employee and
+# period; a wrong slip is cancelled (slip_gaji_batal) and made again. Its status is computed (_status_slip).
+type SlipGaji @table(name: "slip_gaji")
+  @unique(indexName: "slip_gaji_toko_nomor_uidx", fields: ["toko", "nomor"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # = the employee's store
+  karyawan: Karyawan!
+  nomor: String!                             # '<awalan_nota>-GJ-<YYMM of periode>-<n>', n = the store's slips of that period + 1 (3 digits, more when needed), under the store lock
+  periode: String!                           # 'YYYY-MM', from '2026-12' to the month after the WIB month of dibuat_pada
+  hariKerja: Int!                            # hari_kerja 0..31: working days of the period
+  hariHadir: Int!                            # hari_hadir 0..hari_kerja: days present
+  gajiPokok: Int64!                          # gaji_pokok 0..9e12 (typed; a part month may differ from the employee's)
+  uangHadirPerHari: Int64!                   # uang_hadir_per_hari 0..9e12
+  uangKehadiran: Int64!                      # uang_kehadiran = hari_hadir * uang_hadir_per_hari (computed by the database)
+  insentif: Int64!                           # 0..9e12
+  tambahan: Int64!                           # other additions, 0..9e12
+  tambahanCatatan: String                    # tambahan_catatan <=200; required when tambahan > 0
+  potongan: Int64!                           # deductions (e.g. kasbon), 0..9e12
+  potonganCatatan: String                    # potongan_catatan <=200; required when potongan > 0
+  pph21: Int64!                              # PPh 21 withheld, as typed (default 0), 0..9e12
+  total: Int64!                              # = gaji_pokok + uang_kehadiran + insentif + tambahan - potongan - pph21, >= 0
+  catatan: String                            # <=200
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
+# 2.3.54 slip_gaji_batal — append-only [rev 3.51] (decision 375): the cancellation of a slip, at most one per slip
+# (slip_gaji_batal_slip_uidx). A cancelled slip frees its employee and period for a new slip.
+type SlipGajiBatal @table(name: "slip_gaji_batal")
+  @unique(indexName: "slip_gaji_batal_slip_uidx", fields: ["slipGaji"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  slipGaji: SlipGaji!                        # slip_gaji_id
+  toko: Toko!                                # = the slip's store
+  alasan: String!                            # 1..200, trimmed
   dibuatOleh: String!
   permintaanAksiId: UUID!
   dibuatPada: Timestamp!
@@ -2415,6 +2478,45 @@ type VPoBaris @view(sql: """
   qtyDiterima: String  qtyDasarDiterima: String  qtySisa: String  qtyDasarSisa: String
 }
 
+# VSlipGaji (penggajian, 8.3 [rev 3.51], decision 376): one row per pay slip of the store: the slip's own amounts, the
+# employee's name and position now, tanggal (the WIB date it was made), status (_status_slip: 'belum_dibayar' |
+# 'dibayar' | 'dibatalkan'), the cancellation (alasan, who, when), and the store's letterhead for the A4 print:
+# nama_nota, alamat, telepon, and the NPWP only while the store is PKP on the slip's date (as VPo). [rev 3.51] (decision
+# 380) The payment (bayar_gaji): its money row (bayar_mutasi_uang_id), place ('kas' | 'rekening'), WIB date, who paid
+# and the approval used; NULL while unpaid. A paid slip that was cancelled keeps them (status 'dibatalkan'; the mirror
+# row gave the money back on the cancellation's date).
+type VSlipGaji @view(sql: """
+  SELECT s.id, s.toko_id, s.karyawan_id, k.nama AS karyawan_nama, k.jabatan AS karyawan_jabatan, s.nomor, s.periode,
+         s.hari_kerja, s.hari_hadir, s.gaji_pokok, s.uang_hadir_per_hari, s.uang_kehadiran, s.insentif, s.tambahan,
+         s.tambahan_catatan, s.potongan, s.potongan_catatan, s.pph21, s.total, s.catatan, s.dibuat_oleh,
+         pd.nama AS dibuat_oleh_nama, s.dibuat_pada, tanggal_wib(s.dibuat_pada) AS tanggal, _status_slip(s.id) AS status,
+         b.id AS batal_id, b.alasan AS batal_alasan, b.dibuat_oleh AS batal_oleh, pb.nama AS batal_oleh_nama,
+         b.dibuat_pada AS batal_pada,
+         u.id AS bayar_mutasi_uang_id, u.tempat AS bayar_tempat, u.tanggal AS bayar_tanggal, u.dibuat_oleh AS bayar_oleh,
+         pu.nama AS bayar_oleh_nama, u.persetujuan_id AS bayar_persetujuan_id,
+         t.nama_nota AS toko_nama_nota, t.alamat AS toko_alamat, t.telepon AS toko_telepon,
+         CASE WHEN coalesce((SELECT pp.pkp FROM pengaturan_pajak pp WHERE pp.toko_id = s.toko_id
+                               AND pp.berlaku_mulai <= tanggal_wib(s.dibuat_pada)
+                              ORDER BY pp.berlaku_mulai DESC, pp.dibuat_pada DESC LIMIT 1), false) THEN t.npwp END AS toko_npwp
+    FROM slip_gaji s
+    JOIN karyawan k ON k.id = s.karyawan_id
+    JOIN toko t ON t.id = s.toko_id
+    LEFT JOIN pengguna pd ON pd.uid = s.dibuat_oleh
+    LEFT JOIN slip_gaji_batal b ON b.slip_gaji_id = s.id
+    LEFT JOIN pengguna pb ON pb.uid = b.dibuat_oleh
+    LEFT JOIN mutasi_uang u ON u.slip_gaji_dibayar = s.id
+    LEFT JOIN pengguna pu ON pu.uid = u.dibuat_oleh
+""") {
+  id: UUID  tokoId: UUID  karyawanId: UUID  karyawanNama: String  karyawanJabatan: String  nomor: String  periode: String
+  hariKerja: Int  hariHadir: Int  gajiPokok: Int64  uangHadirPerHari: Int64  uangKehadiran: Int64  insentif: Int64
+  tambahan: Int64  tambahanCatatan: String  potongan: Int64  potonganCatatan: String  pph21: Int64  total: Int64
+  catatan: String  dibuatOleh: String  dibuatOlehNama: String  dibuatPada: Timestamp  tanggal: Date  status: String
+  batalId: UUID  batalAlasan: String  batalOleh: String  batalOlehNama: String  batalPada: Timestamp
+  bayarMutasiUangId: UUID  bayarTempat: String  bayarTanggal: Date  bayarOleh: String  bayarOlehNama: String
+  bayarPersetujuanId: UUID
+  tokoNamaNota: String  tokoAlamat: String  tokoTelepon: String  tokoNpwp: String
+}
+
 # ---------------------------------------------------------------------------------------------------------
 # Laporan piutang and Laporan pengeluaran (spec 8.4, phase R4 of docs/PLAN.md). The supplier side of "Laporan piutang
 # dan hutang" is VUtangSupplier / VSaldoSupplier above (class pembelian).
@@ -2458,12 +2560,13 @@ type VPiutangUmur @view(sql: """
 # ([rev 3.49] and the positive 'biaya' row of a cancelled expense, batalkan_biaya, decision 345); jumlah is the amount
 # out (−mutasi_uang.jumlah: positive, negative on a reversal), on the row's own tanggal. kategori_biaya_id /
 # kategori_biaya: the newest kategori_mutasi_uang row's category (NULL when none or removed; read now); [rev 3.49] a
-# cancellation is read under the newest category of the expense it cancels; supplier_nama
-# on bayar_supplier rows only; nota_id / nomor_nota on a refund of a nota.
+# cancellation is read under the newest category of the expense it cancels; [rev 3.51] (decision 380) a 'gaji' row (a
+# pay slip paid, bayar_gaji) and its mirror (a paid slip cancelled, plus: a minus in its own period) are category
+# "Gaji" (kategori_biaya_id NULL); supplier_nama on bayar_supplier rows only; nota_id / nomor_nota on a refund of a nota.
 type VLaporanPengeluaranNilai @view(sql: """
   SELECT m.toko_id, m.id AS mutasi_uang_id, m.tanggal, m.waktu, m.tempat, m.sesi_kas_id, m.jenis, (-m.jumlah)::bigint AS jumlah,
          m.catatan, m.dibuat_oleh, m.persetujuan_id, m.retur_toqoo, m.utang_supplier_lama, m.nota_id, n.nomor AS nomor_nota,
-         kt.kategori_biaya_id, kb.nama AS kategori_biaya, s.nama AS supplier_nama
+         kt.kategori_biaya_id, CASE WHEN m.jenis = 'gaji' THEN 'Gaji' ELSE kb.nama END AS kategori_biaya, s.nama AS supplier_nama
     FROM mutasi_uang m
     LEFT JOIN nota n ON n.id = m.nota_id
     LEFT JOIN LATERAL (SELECT km.kategori_biaya_id FROM kategori_mutasi_uang km WHERE km.mutasi_uang_id = coalesce(m.membalik_mutasi_id, m.id)

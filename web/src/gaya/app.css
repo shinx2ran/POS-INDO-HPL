@@ -1579,3 +1579,75 @@ a.ds-tautan:hover {
     border-bottom: 0.2mm solid #000;
   }
 }
+
+/* [rev 3.51] (decision 376) The A4 pay slip sheet ("SLIP GAJI", Gaji.tsx): hidden on the screen, shown only while it prints (the same switch
+   as the PO sheet); "Cetak semua" prints one slip per page. */
+.lembar-slip {
+  display: none;
+}
+@media print {
+  html.cetak-laporan .lembar-slip {
+    display: block;
+    font-size: 11px;
+    color: #000;
+    break-after: page;
+  }
+  html.cetak-laporan .lembar-slip:last-child {
+    break-after: auto;
+  }
+  html.cetak-laporan .lembar-slip-kop {
+    border-bottom: 0.4mm solid #000;
+    padding-bottom: 2mm;
+  }
+  html.cetak-laporan .lembar-slip-judul {
+    margin: 4mm 0 3mm;
+    text-align: center;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.5mm;
+  }
+  html.cetak-laporan .lembar-slip th {
+    text-align: left;
+    font-weight: 600;
+  }
+  html.cetak-laporan .lembar-slip-data th {
+    width: 26mm;
+    vertical-align: top;
+  }
+  html.cetak-laporan .lembar-slip-baris {
+    width: 100%;
+    margin-top: 3mm;
+    border-collapse: collapse;
+  }
+  html.cetak-laporan .lembar-slip-baris th,
+  html.cetak-laporan .lembar-slip-baris td {
+    padding: 0.8mm 1mm;
+    border-bottom: 0.2mm solid #999;
+  }
+  html.cetak-laporan .lembar-slip-total th,
+  html.cetak-laporan .lembar-slip-total td {
+    font-weight: 700;
+    border-top: 0.3mm solid #000;
+  }
+  html.cetak-laporan .lembar-slip .angka {
+    text-align: right;
+    white-space: nowrap;
+  }
+  html.cetak-laporan .lembar-slip-catatan {
+    margin-top: 2mm;
+  }
+  html.cetak-laporan .lembar-slip-tanda {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 10mm;
+    break-inside: avoid;
+  }
+  html.cetak-laporan .lembar-slip-tanda > div {
+    width: 60mm;
+    text-align: center;
+  }
+  html.cetak-laporan .lembar-slip-tanda .ruang-tanda-tangan {
+    height: 20mm;
+    border-bottom: 0.2mm solid #000;
+  }
+}

@@ -89,6 +89,10 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('tandai_kategori_biaya',  '{pemilik,admin}',                    '{A,B,C,T}'),   -- [rev 3.49] + admin (decision 346)
     ('catat_biaya',            '{pemilik,admin}',                    '{A,B,C,T}'),   -- [rev 3.49] (decision 343)
     ('batalkan_biaya',               '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.49] (decision 345)
+    ('simpan_karyawan',        '{pemilik,admin}',                    '{A,B,C,T}'),   -- [rev 3.51] (decision 372): any admin, no admin_penuh
+    ('simpan_slip_gaji',       '{pemilik,admin}',                    '{A,B,C,T}'),   -- [rev 3.51] (decision 372)
+    ('batalkan_slip_gaji',     '{pemilik,admin}',                    '{A,B,C,T}'),   -- [rev 3.51] (decision 375)
+    ('bayar_gaji',             '{pemilik,admin}',                    '{A,B,C,T}'),   -- [rev 3.51] (decisions 378, 379): the admin always with the owner's approval
     ('putuskan_ppn_masukan',         '{pemilik}',                    '{A,B,C,T}'),
     ('catat_uang_pemilik',            '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.45] (decision 325)
     ('pindah_uang',      '{kasir,kasir_senior,pemilik}',              '{A,B,C,T}'),   -- [rev 3.49] (decision 339); + kasir, kasir_senior laci->kas only (decision 348)

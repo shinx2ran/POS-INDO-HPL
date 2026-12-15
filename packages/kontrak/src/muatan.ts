@@ -298,6 +298,60 @@ export const MuatanTandaiKategoriBiaya = z.object({
   versi: Versi, mutasi_uang_id: Id, kategori_biaya_id: IdAtauNull.optional(),
 });
 
+/** [rev 3.51] simpan_karyawan (4.10 "Penggajian", decision 373): id null or absent creates (nama, tanggal_masuk, gaji_pokok
+ *  and uang_hadir_per_hari required); an id edits (a key left out keeps the stored value; jabatan or catatan null clears
+ *  it). The pemilik, or any admin of the store. */
+export const MuatanSimpanKaryawan = z.object({
+  versi: Versi,
+  karyawan: z.object({
+    id: IdAtauNull.optional(), nama: z.union([TeksSql(100), z.null()]).optional(),
+    jabatan: z.union([TeksSql(60), z.null()]).optional(), tanggal_masuk: z.union([Tanggal, z.null()]).optional(),
+    gaji_pokok: z.union([Uang, z.null()]).optional(), uang_hadir_per_hari: z.union([Uang, z.null()]).optional(),
+    aktif: z.union([z.boolean(), z.null()]).optional(), catatan: z.union([TeksSql(200), z.null()]).optional(),
+  }).refine((k) => k.id != null || (k.nama != null && potongSpasi(k.nama) !== "" && k.tanggal_masuk != null
+    && k.gaji_pokok != null && k.uang_hadir_per_hari != null), { path: ["nama"] }),
+});
+/** [rev 3.51] A payroll period 'YYYY-MM' (slip_gaji.periode). */
+export const PERIODE_GAJI = /^\d{4}-(0[1-9]|1[0-2])$/;
+/** [rev 3.51] uang_kehadiran and total of a slip (decision 374), as the database computes them: total = gaji_pokok +
+ *  hari_hadir x uang_hadir_per_hari + insentif + tambahan - potongan - pph21 (whole rupiah). */
+export function hitungSlipGaji(m: { hari_hadir: number; gaji_pokok: number; uang_hadir_per_hari: number; insentif?: number | null;
+  tambahan?: number | null; potongan?: number | null; pph21?: number | null }): { uang_kehadiran: number; total: number } {
+  const uang_kehadiran = m.hari_hadir * m.uang_hadir_per_hari;
+  return { uang_kehadiran, total: m.gaji_pokok + uang_kehadiran + (m.insentif ?? 0) + (m.tambahan ?? 0) - (m.potongan ?? 0) - (m.pph21 ?? 0) };
+}
+const UangNull = z.union([Uang, z.null()]).optional();
+const CatatanIsi = (jumlah: number | null | undefined, c: string | null | undefined) => (jumlah ?? 0) === 0 || (c != null && potongSpasi(c) !== "");
+/** [rev 3.51] simpan_slip_gaji (4.10 "Penggajian", decision 374): the slip's own amounts (pre-filled from the employee,
+ *  may be typed); a note when tambahan or potongan is above 0 (ALASAN_WAJIB {kolom}); total_tampil = the computed total
+ *  (TOTAL_BEDA); a total below 0 is refused (MUATAN_TIDAK_VALID {kolom: 'total'}). The pemilik, or any admin. */
+export const MuatanSimpanSlipGaji = z.object({
+  versi: Versi, karyawan_id: Id, periode: z.string().regex(PERIODE_GAJI),
+  hari_kerja: z.number().int().min(0).max(31), hari_hadir: z.number().int().min(0).max(31),
+  gaji_pokok: Uang, uang_hadir_per_hari: Uang, insentif: UangNull, tambahan: UangNull,
+  tambahan_catatan: z.union([TeksSql(200), z.null()]).optional(), potongan: UangNull,
+  potongan_catatan: z.union([TeksSql(200), z.null()]).optional(), pph21: UangNull,
+  catatan: z.union([TeksSql(200), z.null()]).optional(), total_tampil: Uang,
+}).refine((m) => m.hari_hadir <= m.hari_kerja, { path: ["hari_hadir"] })
+  .refine((m) => CatatanIsi(m.tambahan, m.tambahan_catatan), { path: ["tambahan_catatan"] })
+  .refine((m) => CatatanIsi(m.potongan, m.potongan_catatan), { path: ["potongan_catatan"] })
+  .refine((m) => hitungSlipGaji(m).total >= 0, { path: ["total"] })
+  .refine((m) => hitungSlipGaji(m).total === m.total_tampil, { path: ["total_tampil"], message: "TOTAL_BEDA" });
+/** [rev 3.51] batalkan_slip_gaji (decisions 375, 380): alasan required (ALASAN_WAJIB {kolom: 'alasan'}). An unpaid slip:
+ *  the pemilik or any admin of the store; a paid slip: the pemilik only (the payment's mirror row gives the money back). */
+export const MuatanBatalkanSlipGaji = z.object({
+  versi: Versi, slip_id: Id, alasan: TeksSql(200).refine((s) => potongSpasi(s) !== ""),
+});
+/** [rev 3.51] The slip list of a payment (bayar_gaji and the rincian of its approval, decision 379): 1..200 ids, none twice. */
+export const SlipIdsBayar = z.array(Id).min(1).max(200)
+  .refine((a) => new Set(a.map((x) => x.replace(/-/g, "").toLowerCase())).size === a.length, { message: "MUATAN_TIDAK_VALID" });
+/** [rev 3.51] bayar_gaji (decisions 378, 379): pays the store's unpaid slips (each total above 0) from the office cash or
+ *  the bank account, one 'gaji' money row per slip. persetujuan_id: an admin always needs the owner's approval of kind
+ *  'gaji' whose rincian is this payload without versi and persetujuan_id; the owner's is ignored. */
+export const MuatanBayarGaji = z.object({
+  versi: Versi, slip_ids: SlipIdsBayar, tempat: z.enum(["kas", "rekening"]), persetujuan_id: IdAtauNull.optional(),
+});
+
 /** [rev 3.45] simpan_aset_tetap (8.6 (2)): `id` null or absent creates, an id edits (a key left out keeps the stored value). `bayar` on a create of an asset bought now only. */
 export const KELOMPOK_FISKAL = ["1", "2", "3", "4", "bangunan_permanen", "bangunan_tidak_permanen"] as const;
 export const MuatanSimpanAsetTetap = z.object({
@@ -371,7 +425,8 @@ export const MuatanLanjutkanNotaDitahan = z.object({
 /** The approval kinds of 2.3.24; minta_persetujuan accepts the counter's kinds below (the others answer PERSETUJUAN_BELUM_DIDUKUNG). */
 export const JENIS_PERSETUJUAN = ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat",
   "kas_keluar", "nota_kertas", "penyesuaian_stok", "koreksi_pembelian", "batalkan_pembelian", "batalkan_pembagian_ongkir",
-  "batalkan_pembayaran_supplier", "pembelian", "pembagian_ongkir", "bayar_supplier", "pajak_surut", "biaya", "pindah_uang"] as const;
+  "batalkan_pembayaran_supplier", "pembelian", "pembagian_ongkir", "bayar_supplier", "pajak_surut", "biaya", "pindah_uang",
+  "gaji"] as const;
 /** The counter's kinds (5.1-5.5). */
 export const JENIS_PERSETUJUAN_KASIR = ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat",
   "kas_keluar"] as const;
@@ -385,9 +440,11 @@ export const JENIS_PERSETUJUAN_BIAYA = ["biaya"] as const;
 /** [rev 3.49] A cashier's transfer from the drawer to the office cash (pindah_uang, decision 348): asked by a kasir, a
  *  kasir_senior or the owner, decided by the owner only. */
 export const JENIS_PERSETUJUAN_PINDAH_UANG = ["pindah_uang"] as const;
+/** [rev 3.51] The payroll payment (bayar_gaji, decision 379): asked by the owner or any admin, decided by the owner only. */
+export const JENIS_PERSETUJUAN_GAJI = ["gaji"] as const;
 /** The kinds minta_persetujuan takes now (their using actions exist); pajak_surut waits. */
 export const JENIS_PERSETUJUAN_DIDUKUNG = [...JENIS_PERSETUJUAN_KASIR, ...JENIS_PERSETUJUAN_KERTAS_STOK,
-  ...JENIS_PERSETUJUAN_PEMBELIAN, ...JENIS_PERSETUJUAN_BIAYA, ...JENIS_PERSETUJUAN_PINDAH_UANG] as const;
+  ...JENIS_PERSETUJUAN_PEMBELIAN, ...JENIS_PERSETUJUAN_BIAYA, ...JENIS_PERSETUJUAN_PINDAH_UANG, ...JENIS_PERSETUJUAN_GAJI] as const;
 
 /** A Koreksi replacement: a simpan_nota payload without versi and pembayaran (the database settles the money). */
 export const PenggantiNota = MuatanSimpanNota.omit({ versi: true, pembayaran: true }).extend({ pembayaran: z.never().optional() });
@@ -408,6 +465,16 @@ export const MuatanMintaPersetujuan = z.object({
     if (m.rujukan_id != null) salah(["rujukan_id"]);
     if (m.rincian == null) salah(["rincian"]);
     if (!Uang.min(1).safeParse(r.jumlah).success) salah(["rincian", "jumlah"]);
+    return;
+  }
+  if (m.jenis_aksi === "gaji") {
+    // [rev 3.51] (decision 379) no nota_id, no rujukan_id; rincian = the bayar_gaji payload (slip_ids, tempat); the
+    // database sums the slips' totals (nilai_banding)
+    if (m.nota_id != null) salah(["nota_id"]);
+    if (m.rujukan_id != null) salah(["rujukan_id"]);
+    if (m.rincian == null) salah(["rincian"]);
+    if (!SlipIdsBayar.safeParse(r.slip_ids).success) salah(["rincian", "slip_ids"]);
+    if (!z.enum(["kas", "rekening"]).safeParse(r.tempat).success) salah(["rincian", "tempat"]);
     return;
   }
   if ((JENIS_PERSETUJUAN_PEMBELIAN as readonly string[]).includes(m.jenis_aksi)) {
@@ -832,6 +899,10 @@ export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   putuskan_po: MuatanPutuskanPo,
   batalkan_po: MuatanBatalkanPo,
   tutup_po: MuatanTutupPo,
+  simpan_karyawan: MuatanSimpanKaryawan,
+  simpan_slip_gaji: MuatanSimpanSlipGaji,
+  batalkan_slip_gaji: MuatanBatalkanSlipGaji,
+  bayar_gaji: MuatanBayarGaji,
   koreksi_pembelian: MuatanKoreksiPembelian,
   batalkan_pembelian: MuatanBatalkanPembelian,
   simpan_pembagian_ongkir: MuatanSimpanPembagianOngkir,

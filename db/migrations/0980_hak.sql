@@ -37,7 +37,7 @@ DECLARE
     'jalankan_aksi', 'jalankan_aksi_server', 'tanggal_wib', 'bagi_bulat', '_saldo_tempo', '_iso',
     '_sisa_utang', '_sisa_terbuka', '_stok_pada', '_biaya_terakhir', '_baris_hitung_berlaku',
     '_nilai_fifo_pratinjau', '_status_opname', '_kredit_ppn_efektif', '_selisih_faktur', '_saldo_kas',
-    '_diterima_po_baris', '_status_po'];
+    '_diterima_po_baris', '_status_po', '_status_slip'];
   v_penulis CONSTANT text[] := ARRAY['firebasewriter_posdb_public', 'pos_penulis_uji'];
   v_lain    CONSTANT text[] := ARRAY['firebasereader_posdb_public', 'pos_peran_fungsi'];
   v_peran text;

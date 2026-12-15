@@ -40,6 +40,7 @@ import { keAsetTetap, kePinjaman, keSaldoAwal, type AsetTetap, type Pinjaman, ty
 import { keMutasiKasKantor, keSaldoKasKantor, type MutasiKasKantorBaris, type SaldoKasKantor } from "./kas-kantor.ts";
 import { keBiayaKantor, keKategoriBiaya, type BiayaKantorBaris, type KategoriBiaya } from "./biaya.ts";
 import { type FilterPo, keKopPo, kePo, kePoBaris, type PoDetail, type PoRingkas } from "./po.ts";
+import { type Karyawan, keKaryawan, keSlipGaji, type SlipGaji } from "./gaji.ts";
 import { keMutasiSesiKas, keSesiKasTutup } from "./sesi-kas.ts";
 import { peta, tanpaKosong } from "./laporan-peta.ts";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
@@ -109,7 +110,7 @@ const uN = (v: unknown): string | null => (v === null || v === undefined ? null 
 const n = (v: unknown): number => (v === null || v === undefined ? 0 : typeof v === "string" ? Number(v) : (v as number));
 const nN = (v: unknown): number | null => (v === null || v === undefined ? null : n(v));
 const s = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
-const PEMERIKSA = new Set(["anggota", "wewenang", "laporan", "pembeli", "pajak", "kantor"]);
+const PEMERIKSA = new Set(["anggota", "wewenang", "laporan", "pembeli", "pajak", "kantor", "penggajian"]);
 
 /** The list `data[nama]` only: nothing when it is missing (a read with two aliased lists must never take the other one). */
 const daftarPersis = (data: unknown, nama: string): R[] => {
@@ -529,6 +530,17 @@ export class AdapterFirebase implements Adapter {
   }
   async poMenunggu(toko: string): Promise<PoRingkas[]> {
     return ambilDaftar(await this.baca("PoMenunggu", { toko }), "vPos").map(kePo);
+  }
+  // [rev 3.51] (decision 376) the payroll (class penggajian)
+  async daftarKaryawan(toko: string): Promise<Karyawan[]> {
+    return daftarPersis(await this.baca("DaftarKaryawan", { toko }), "karyawans").map(keKaryawan);
+  }
+  async slipGajiPeriode(toko: string, periode: string): Promise<SlipGaji[]> {
+    return daftarPersis(await this.baca("SlipGajiPeriode", { toko, periode }), "vSlipGajis").map(keSlipGaji);
+  }
+  async detailSlipGaji(toko: string, id: string): Promise<SlipGaji | null> {
+    const r = daftarPersis(await this.baca("DetailSlipGaji", { toko, id }), "vSlipGajis")[0];
+    return r ? keSlipGaji(r) : null;
   }
   // ---- reports (8.4) ----
   async laporanStok(toko: string, f: FilterStok, batas: number, lewati: number) {

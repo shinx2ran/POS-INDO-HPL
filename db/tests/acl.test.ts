@@ -20,7 +20,7 @@ afterAll(async () => {
 
 const IZIN_PENULIS = ["jalankan_aksi", "jalankan_aksi_server", "tanggal_wib", "bagi_bulat", "_saldo_tempo", "_iso",
   "_sisa_utang", "_sisa_terbuka", "_stok_pada", "_biaya_terakhir", "_baris_hitung_berlaku", "_nilai_fifo_pratinjau",
-  "_status_opname", "_kredit_ppn_efektif", "_selisih_faktur", "_saldo_kas", "_diterima_po_baris", "_status_po"];
+  "_status_opname", "_kredit_ppn_efektif", "_selisih_faktur", "_saldo_kas", "_diterima_po_baris", "_status_po", "_status_slip"];
 
 async function fungsiKita(): Promise<{ sig: string; proname: string; oid: number }[]> {
   const r = await k.query(`SELECT p.oid::int AS oid, p.oid::regprocedure::text AS sig, p.proname FROM pg_proc p

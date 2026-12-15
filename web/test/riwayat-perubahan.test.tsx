@@ -381,7 +381,7 @@ describe("Riwayat perubahan", () => {
 describe("log-audit helpers", () => {
   it("covers each table once and reads shapes safely", () => {
     expect(new Set(SEMUA_TABEL).size).toBe(SEMUA_TABEL.length);
-    expect(JENIS_AUDIT.length).toBe(10);
+    expect(JENIS_AUDIT.length).toBe(11);   // [rev 3.51] + Gaji karyawan
     expect(nilaiTeks(null)).toBe("-");
     expect(nilaiTeks(true)).toBe("ya");
     expect(nilaiTeks(false)).toBe("tidak");

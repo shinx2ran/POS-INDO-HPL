@@ -219,6 +219,13 @@ export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   PO_TIDAK_TERBUKA: "PO ini tidak terbuka",
   PO_SUDAH_DITERIMA: "Barang PO ini sudah ada yang diterima",
   PO_TIDAK_COCOK: "Pembelian tidak cocok dengan PO",
+  // [rev 3.51] the payroll (decision 377)
+  KARYAWAN_TIDAK_DITEMUKAN: "Karyawan tidak ditemukan",
+  KARYAWAN_TIDAK_AKTIF: "Karyawan ini tidak aktif",
+  SLIP_GAJI_TIDAK_DITEMUKAN: "Slip gaji tidak ditemukan",
+  SLIP_GAJI_SUDAH_ADA: "Slip gaji karyawan ini untuk periode itu sudah ada",
+  SLIP_GAJI_SUDAH_DIBATALKAN: "Slip gaji ini sudah dibatalkan",
+  SLIP_GAJI_SUDAH_DIBAYAR: "Slip gaji ini sudah dibayar",
   // the guard codes (PT422, raised by triggers; reported to the device as ATURAN_DILANGGAR)
   TULIS_LANGSUNG_DITOLAK: "Tulis langsung ke tabel ditolak",
   HANYA_TAMBAH: "Data ini hanya boleh ditambah",

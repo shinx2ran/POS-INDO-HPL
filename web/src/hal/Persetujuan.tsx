@@ -6,9 +6,12 @@
 // was sent, also once PoMenunggu no longer lists it (and after leaving and coming back), so the decision is settled here and the store stays
 // locked meanwhile; a refused decision is shown with the PO's number, also when the PO leaves the list. [rev 3.50] (decision 369) An ok
 // decision that landed after the owner left this page is shown here once on coming back ("PO X disetujui/ditolak"), then dropped.
+// [rev 3.51] (decision 379) An admin's payment of pay slips ('gaji', the bayar_gaji payload): the place, and each slip's number, employee
+// name and total, read by id (DetailSlipGaji, the owner only; a failed read is asked again on the next refresh).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Jawaban } from "@pos/kontrak";
+import type { SlipGaji } from "../data/gaji.ts";
 import type { Persetujuan as P } from "../data/jenis.ts";
 import type { PoRingkas } from "../data/po.ts";
 import { kunciBaru } from "../data/kirim.ts";
@@ -38,9 +41,34 @@ function RincianKantor({ p, kategori }: { p: P; kategori: Record<string, string>
   return <div className="text-xs text-slate-600" data-testid="rincian-kantor">{ada.map(([l, v]) => `${l} ${v}`).join(" · ")}</div>;
 }
 
+/** [rev 3.51] The slip ids of a 'gaji' request's rincian (the bayar_gaji payload), in its order; anything else is left out. */
+const idSlipRincian = (p: P): string[] => {
+  const ids = ((p.rincian ?? {}) as Record<string, unknown>).slip_ids;
+  return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : [];
+};
+
+/** [rev 3.51] What an admin's payment of pay slips is: the place, then each slip's number, employee name and total (undefined: not read yet;
+ *  null: the store has no such slip). */
+function RincianGaji({ p, slip }: { p: P; slip: Record<string, SlipGaji | null> }) {
+  const r = (p.rincian ?? {}) as Record<string, unknown>;
+  const ids = idSlipRincian(p);
+  return (
+    <div className="text-xs text-slate-600" data-testid="rincian-gaji">
+      <div>{ids.length} slip{typeof r.tempat === "string" ? ` · Bayar dari ${labelTempat(r.tempat)}` : ""}</div>
+      <ul aria-label="Slip gaji yang dibayar">
+        {ids.map((id) => {
+          const s = slip[id];
+          return <li key={id}>{s ? `${s.nomor} · ${s.karyawanNama} · ${rupiah(s.total)}` : s === null ? "Slip tidak ditemukan" : "Memuat slip…"}</li>;
+        })}
+      </ul>
+    </div>
+  );
+}
+
 /** [rev 3.8] What a purchase request is for, from its rincian (the senior's payload or the replacement). */
-function RincianPembelian({ p, kategori }: { p: P; kategori: Record<string, string> }) {
+function RincianPembelian({ p, kategori, slip }: { p: P; kategori: Record<string, string>; slip: Record<string, SlipGaji | null> }) {
   if (p.jenisAksi === "biaya" || p.jenisAksi === "pindah_uang") return <RincianKantor p={p} kategori={kategori} />;
+  if (p.jenisAksi === "gaji") return <RincianGaji p={p} slip={slip} />;
   const r = (p.rincian ?? {}) as Record<string, unknown>;
   const pg = (r.pengganti ?? null) as Record<string, unknown> | null;
   // [rev 3.13] a paper nota: the approver sees the number and the date written on the paper (decision 228 binds both)
@@ -87,6 +115,9 @@ export function HalPersetujuan() {
   /** [rev 3.50] the owner's waiting purchase orders (null until read; a failed read keeps the last list) */
   const [poMenunggu, setPoMenunggu] = useState<PoRingkas[] | null>(null);
   const kategoriDiminta = useRef(new Set<string>());
+  /** [rev 3.51] the slips a 'gaji' request names, by id, read (owner only) when not known yet; null: not found in this store */
+  const [slipGaji, setSlipGaji] = useState<Record<string, SlipGaji | null>>({});
+  const slipDiminta = useRef(new Set<string>());
 
   const pemilik = tokoAktif?.peran === "pemilik";
   const muat = useCallback(async () => {
@@ -122,6 +153,17 @@ export function HalPersetujuan() {
       // asked again on the next refresh
       for (const id of baru) kategoriDiminta.current.delete(id);
     });
+  }, [adapter, toko, pemilik, daftar]);
+
+  useEffect(() => {
+    if (!toko || !pemilik) return;
+    const baru = [...new Set((daftar ?? []).filter((p) => p.jenisAksi === "gaji").flatMap(idSlipRincian))].filter((id) => !slipDiminta.current.has(id));
+    for (const id of baru) {
+      slipDiminta.current.add(id);
+      // a side read per slip, never cancelled by the next refresh (ids are unique across stores, and the read is of this store); when it
+      // fails the slip shows "Memuat slip…" and is asked again on the next refresh
+      adapter.detailSlipGaji(toko, id).then((s) => setSlipGaji((x) => ({ ...x, [id]: s }))).catch(() => { slipDiminta.current.delete(id); });
+    }
   }, [adapter, toko, pemilik, daftar]);
 
   const putuskan = async (p: P, keputusan: "disetujui" | "ditolak") => {
@@ -189,7 +231,7 @@ export function HalPersetujuan() {
               <span>{p.nilaiBanding !== null ? rupiah(p.nilaiBanding) : ""}</span>
             </div>
             <div className="text-sm">{p.alasan}</div>
-            <RincianPembelian p={p} kategori={kategori} />
+            <RincianPembelian p={p} kategori={kategori} slip={slipGaji} />
             <div className="text-xs text-slate-500">dari {p.dimintaOlehNama ?? "?"} · {waktuTampil(p.dibuatPada)} · berlaku s.d. {waktuTampil(p.kedaluwarsaPada)}</div>
             {bolehPutus && p.dimintaOleh !== saya?.uid ? (
               <div className="mt-2 flex flex-wrap items-center gap-2">

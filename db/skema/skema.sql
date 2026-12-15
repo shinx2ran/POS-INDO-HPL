@@ -292,6 +292,22 @@ CREATE TABLE public.hasil_opname (
     waktu_acuan timestamp with time zone NOT NULL
 );
 
+CREATE TABLE public.karyawan (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    toko_id uuid NOT NULL,
+    aktif boolean NOT NULL,
+    catatan text,
+    dibuat_oleh text NOT NULL,
+    dibuat_pada timestamp with time zone NOT NULL,
+    diubah_oleh text NOT NULL,
+    diubah_pada timestamp with time zone NOT NULL,
+    gaji_pokok bigint NOT NULL,
+    jabatan text,
+    nama text NOT NULL,
+    tanggal_masuk date NOT NULL,
+    uang_hadir_per_hari bigint NOT NULL
+);
+
 CREATE TABLE public.kategori_biaya (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
     toko_id uuid NOT NULL,
@@ -452,6 +468,7 @@ CREATE TABLE public.mutasi_uang (
     pinjaman_id uuid,
     piutang_awal_id uuid,
     sesi_kas_id uuid,
+    slip_gaji_id uuid,
     toko_id uuid NOT NULL,
     catatan text,
     dibuat_oleh text NOT NULL,
@@ -466,6 +483,7 @@ CREATE TABLE public.mutasi_uang (
     permintaan_aksi_id uuid,
     persetujuan_id uuid,
     retur_toqoo boolean NOT NULL,
+    slip_gaji_dibayar uuid,
     sumber text,
     tanggal date NOT NULL,
     tempat text NOT NULL,
@@ -879,6 +897,40 @@ CREATE TABLE public.sesi_kas (
     uang_seharusnya bigint
 );
 
+CREATE TABLE public.slip_gaji (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    karyawan_id uuid NOT NULL,
+    toko_id uuid NOT NULL,
+    catatan text,
+    dibuat_oleh text NOT NULL,
+    dibuat_pada timestamp with time zone NOT NULL,
+    gaji_pokok bigint NOT NULL,
+    hari_hadir integer NOT NULL,
+    hari_kerja integer NOT NULL,
+    insentif bigint NOT NULL,
+    nomor text NOT NULL,
+    periode text NOT NULL,
+    permintaan_aksi_id uuid NOT NULL,
+    potongan bigint NOT NULL,
+    potongan_catatan text,
+    pph21 bigint NOT NULL,
+    tambahan bigint NOT NULL,
+    tambahan_catatan text,
+    total bigint NOT NULL,
+    uang_hadir_per_hari bigint NOT NULL,
+    uang_kehadiran bigint NOT NULL
+);
+
+CREATE TABLE public.slip_gaji_batal (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    slip_gaji_id uuid NOT NULL,
+    toko_id uuid NOT NULL,
+    alasan text NOT NULL,
+    dibuat_oleh text NOT NULL,
+    dibuat_pada timestamp with time zone NOT NULL,
+    permintaan_aksi_id uuid NOT NULL
+);
+
 CREATE TABLE public.stok_opname (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
     toko_id uuid NOT NULL,
@@ -1040,6 +1092,9 @@ ALTER TABLE ONLY public.harga
 ALTER TABLE ONLY public.hasil_opname
     ADD CONSTRAINT hasil_opname_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.karyawan
+    ADD CONSTRAINT karyawan_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.kategori_biaya
     ADD CONSTRAINT kategori_biaya_pkey PRIMARY KEY (id);
 
@@ -1135,6 +1190,12 @@ ALTER TABLE ONLY public.satuan_jual
 
 ALTER TABLE ONLY public.sesi_kas
     ADD CONSTRAINT sesi_kas_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.slip_gaji_batal
+    ADD CONSTRAINT slip_gaji_batal_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.slip_gaji
+    ADD CONSTRAINT slip_gaji_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.stok_opname
     ADD CONSTRAINT stok_opname_pkey PRIMARY KEY (id);
@@ -1276,6 +1337,8 @@ CREATE INDEX "hasil_opname_stokOpnameId_idx" ON public.hasil_opname USING btree 
 
 CREATE INDEX "hasil_opname_tokoId_idx" ON public.hasil_opname USING btree (toko_id);
 
+CREATE INDEX "karyawan_tokoId_idx" ON public.karyawan USING btree (toko_id);
+
 CREATE INDEX "kategori_biaya_tokoId_idx" ON public.kategori_biaya USING btree (toko_id);
 
 CREATE UNIQUE INDEX kategori_biaya_toko_nama_uidx ON public.kategori_biaya USING btree (toko_id, nama_kunci);
@@ -1363,6 +1426,10 @@ CREATE INDEX "mutasi_uang_pinjamanId_idx" ON public.mutasi_uang USING btree (pin
 CREATE INDEX "mutasi_uang_piutangAwalId_idx" ON public.mutasi_uang USING btree (piutang_awal_id);
 
 CREATE INDEX "mutasi_uang_sesiKasId_idx" ON public.mutasi_uang USING btree (sesi_kas_id);
+
+CREATE INDEX "mutasi_uang_slipGajiId_idx" ON public.mutasi_uang USING btree (slip_gaji_id);
+
+CREATE UNIQUE INDEX mutasi_uang_slip_dibayar_uidx ON public.mutasi_uang USING btree (slip_gaji_dibayar);
 
 CREATE INDEX "mutasi_uang_tokoId_idx" ON public.mutasi_uang USING btree (toko_id);
 
@@ -1495,6 +1562,18 @@ CREATE INDEX "sesi_kas_batchSaldoAwalId_idx" ON public.sesi_kas USING btree (bat
 CREATE INDEX "sesi_kas_tokoId_idx" ON public.sesi_kas USING btree (toko_id);
 
 CREATE UNIQUE INDEX sesi_kas_toko_terbuka_uidx ON public.sesi_kas USING btree (toko_terbuka);
+
+CREATE INDEX "slip_gaji_batal_slipGajiId_idx" ON public.slip_gaji_batal USING btree (slip_gaji_id);
+
+CREATE UNIQUE INDEX slip_gaji_batal_slip_uidx ON public.slip_gaji_batal USING btree (slip_gaji_id);
+
+CREATE INDEX "slip_gaji_batal_tokoId_idx" ON public.slip_gaji_batal USING btree (toko_id);
+
+CREATE INDEX "slip_gaji_karyawanId_idx" ON public.slip_gaji USING btree (karyawan_id);
+
+CREATE INDEX "slip_gaji_tokoId_idx" ON public.slip_gaji USING btree (toko_id);
+
+CREATE UNIQUE INDEX slip_gaji_toko_nomor_uidx ON public.slip_gaji USING btree (toko_id, nomor);
 
 CREATE INDEX "stok_opname_tokoId_idx" ON public.stok_opname USING btree (toko_id);
 
@@ -1668,6 +1747,9 @@ ALTER TABLE ONLY public.hasil_opname
 ALTER TABLE ONLY public.hasil_opname
     ADD CONSTRAINT hasil_opname_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
 
+ALTER TABLE ONLY public.karyawan
+    ADD CONSTRAINT karyawan_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.kategori_biaya
     ADD CONSTRAINT kategori_biaya_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
 
@@ -1772,6 +1854,9 @@ ALTER TABLE ONLY public.mutasi_uang
 
 ALTER TABLE ONLY public.mutasi_uang
     ADD CONSTRAINT mutasi_uang_sesi_kas_id_fkey FOREIGN KEY (sesi_kas_id) REFERENCES public.sesi_kas(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.mutasi_uang
+    ADD CONSTRAINT mutasi_uang_slip_gaji_id_fkey FOREIGN KEY (slip_gaji_id) REFERENCES public.slip_gaji(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY public.mutasi_uang
     ADD CONSTRAINT mutasi_uang_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
@@ -1901,6 +1986,18 @@ ALTER TABLE ONLY public.sesi_kas
 
 ALTER TABLE ONLY public.sesi_kas
     ADD CONSTRAINT sesi_kas_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.slip_gaji_batal
+    ADD CONSTRAINT slip_gaji_batal_slip_gaji_id_fkey FOREIGN KEY (slip_gaji_id) REFERENCES public.slip_gaji(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.slip_gaji_batal
+    ADD CONSTRAINT slip_gaji_batal_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.slip_gaji
+    ADD CONSTRAINT slip_gaji_karyawan_id_fkey FOREIGN KEY (karyawan_id) REFERENCES public.karyawan(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.slip_gaji
+    ADD CONSTRAINT slip_gaji_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.stok_opname
     ADD CONSTRAINT stok_opname_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;

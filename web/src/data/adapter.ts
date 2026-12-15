@@ -7,6 +7,7 @@ import type { AsetTetap, Pinjaman, SaldoAwal } from "./keuangan.ts";
 import type { MutasiKasKantorBaris, SaldoKasKantor } from "./kas-kantor.ts";
 import type { BiayaKantorBaris, KategoriBiaya } from "./biaya.ts";
 import type { FilterPo, PoDetail, PoRingkas } from "./po.ts";
+import type { Karyawan, SlipGaji } from "./gaji.ts";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import type { BarisRiwayatStok, BarisTinjau, DataHitungPc, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
 import type {
@@ -216,6 +217,13 @@ export interface Adapter {
   detailPo(toko: string, id: string): Promise<PoDetail | null>;
   /** PoMenunggu: the store's POs waiting for the owner's decision, oldest first (at most 100). */
   poMenunggu(toko: string): Promise<PoRingkas[]>;
+  // [rev 3.51] (decision 376) The payroll (class penggajian: the owner, or ANY admin member of the store, also where admin_penuh is off)
+  /** DaftarKaryawan: every employee of the store, active first, then by name (at most 500). */
+  daftarKaryawan(toko: string): Promise<Karyawan[]>;
+  /** SlipGajiPeriode (VSlipGaji): every slip of the store for one period 'YYYY-MM', every status, by employee name (at most 500). */
+  slipGajiPeriode(toko: string, periode: string): Promise<SlipGaji[]>;
+  /** DetailSlipGaji: one slip of the store with the letterhead of the print; null when the store has none. */
+  detailSlipGaji(toko: string, id: string): Promise<SlipGaji | null>;
   // Reports (8.4). Class laporan (pemilik, or any member while the store's laporanPemilikSaja is false); the
   // …Nilai and Margin reads are pemilik only. Paged by batas/lewati; the screen reads 1000 at a time.
   laporanStok(toko: string, f: FilterStok, batas: number, lewati: number): Promise<BarisStok[]>;

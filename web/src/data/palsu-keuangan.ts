@@ -49,7 +49,7 @@ export function bacaUuid(o: M, k: string, wajib: boolean, label: string): string
   return (o[k] as string).toLowerCase();
 }
 /** _m_tanggal: a real calendar date, yyyy-mm-dd. */
-function bacaTanggal(o: M, k: string, wajib: boolean, label: string): string | null {
+export function bacaTanggal(o: M, k: string, wajib: boolean, label: string): string | null {
   if (!ada(o, k)) { if (wajib) throw salah(label); return null; }
   const v = o[k];
   const x = typeof v === "string" ? TGL.exec(v) : null;

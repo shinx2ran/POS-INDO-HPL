@@ -118,6 +118,10 @@ const MENU: Entri[] = [
     { ke: "/kas-kantor", teks: "Kas kantor", Ikon: IkonKas, kantor: true, admin: true },
     // [rev 3.49] (decisions 343-347) the office expenses and their categories: the same class admin
     { ke: "/biaya", teks: "Biaya", Ikon: IkonKeuangan, kantor: true, admin: true },
+    // [rev 3.51] (decision 372) the payroll (class penggajian): the owner and EVERY admin, also where admin_penuh is off (there the admin sees
+    // only these and its home)
+    { ke: "/karyawan", teks: "Karyawan", Ikon: IkonPelanggan, peran: ["pemilik", "admin"], admin: true },
+    { ke: "/gaji", teks: "Gaji karyawan", Ikon: IkonKas, peran: ["pemilik", "admin"], admin: true },
     { ke: "/sesi-kas", teks: "Sesi kas", Ikon: IkonDaftarWaktu, peran: ["pemilik"] },
     { ke: "/tugas-coretax", teks: "Tugas Coretax", Ikon: IkonNota, peran: ["pemilik"] },
     { ke: "/keputusan-ppn", teks: "Keputusan PPN masukan", Ikon: IkonNota, peran: ["pemilik"] },

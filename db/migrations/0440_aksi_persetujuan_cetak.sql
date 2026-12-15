@@ -319,6 +319,14 @@ END $$;
 --             own); the same shape as biaya: rincian = the pindah_uang payload the cashier will send, stored without
 --             versi and persetujuan_id (key 'muatan' at use); nilai_banding = rincian.jumlah; no nota_id, no
 --             rujukan_id; decided by pemilik only (a senior PERAN_TIDAK_BOLEH {jenis_aksi}, before the senior limit).
+-- [rev 3.51] (decision 379) gaji (the payment of pay slips, bayar_gaji): asked by pemilik or by ANY admin of the store
+--             (no admin_penuh check; a kasir, kasir_senior or konsultan PERAN_TIDAK_BOLEH {jenis_aksi}); rincian = the
+--             bayar_gaji payload the admin will send, stored without versi and persetujuan_id (key 'muatan' at use):
+--             slip_ids (_m_slip_ids, kolom 'rincian.slip_ids') and tempat ('kas' | 'rekening', kolom 'rincian.tempat');
+--             the slips checked now as at the payment (_jumlah_slip_bayar: of this store, active, unpaid, total above
+--             0) so the owner never approves a payment that cannot happen; nilai_banding = the sum of their totals (the
+--             database's, never a typed figure); no nota_id, no rujukan_id; decided by pemilik only. One request covers
+--             the whole batch (one PIN per store and payment).
 -- [Builder decision] The kind whose using action is not built yet (pajak_surut) is refused
 -- PERSETUJUAN_BELUM_DIDUKUNG {jenis_aksi}, so no approval is decided that nothing can use.
 -- [rev 3.9] (decisions 228, 229) The two kinds of the last cashier-core actions:
@@ -347,17 +355,20 @@ BEGIN
   v_jenis := _m_pilihan(m, 'jenis_aksi', true, 'jenis_aksi', ARRAY['koreksi', 'batalkan', 'harga_manual', 'diskon', 'ongkir',
     'tingkat_murah', 'tempo_lewat', 'kas_keluar', 'nota_kertas', 'penyesuaian_stok', 'koreksi_pembelian', 'batalkan_pembelian',
     'batalkan_pembagian_ongkir', 'batalkan_pembayaran_supplier', 'pembelian', 'pembagian_ongkir', 'bayar_supplier', 'pajak_surut',
-    'biaya', 'pindah_uang']);   -- [rev 3.49] decisions 344, 348
+    'biaya', 'pindah_uang',   -- [rev 3.49] decisions 344, 348
+    'gaji']);   -- [rev 3.51] decision 379
   IF v_jenis = 'pajak_surut' THEN
     PERFORM _tolak('PERSETUJUAN_BELUM_DIDUKUNG', jsonb_build_object('jenis_aksi', v_jenis));
   END IF;
   -- [rev 3.47] (decision 330) an admin asks only for the approvals of its own purchase path; [rev 3.49] and of its
   -- office expenses (decision 344)
-  IF v_peran = 'admin' AND v_jenis NOT IN ('pembelian', 'pembagian_ongkir', 'bayar_supplier', 'biaya') THEN
+  -- [rev 3.51] and of its payroll payment (decision 379)
+  IF v_peran = 'admin' AND v_jenis NOT IN ('pembelian', 'pembagian_ongkir', 'bayar_supplier', 'biaya', 'gaji') THEN
     PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('jenis_aksi', v_jenis, 'peran', v_peran, 'toko_id', v_toko));
   END IF;
   IF v_jenis IN ('pembelian', 'pembagian_ongkir', 'bayar_supplier', 'koreksi_pembelian', 'batalkan_pembelian',
-                 'batalkan_pembagian_ongkir', 'batalkan_pembayaran_supplier', 'biaya', 'pindah_uang') THEN   -- 'pindah_uang': decision 348
+                 'batalkan_pembagian_ongkir', 'batalkan_pembayaran_supplier', 'biaya', 'pindah_uang',   -- 'pindah_uang': decision 348
+                 'gaji') THEN   -- [rev 3.51] decision 379
     RETURN _minta_persetujuan_pembelian(ctx, m, v_peran, v_jenis);
   END IF;
   v_nota_id := _m_uuid(m, 'nota_id', v_jenis IN ('koreksi', 'batalkan'), 'nota_id');
@@ -483,7 +494,8 @@ BEGIN
   END IF;
   IF v_m.jenis_aksi IN ('koreksi_pembelian', 'batalkan_pembelian', 'batalkan_pembagian_ongkir', 'batalkan_pembayaran_supplier',
                         'pembelian', 'pembagian_ongkir', 'bayar_supplier', 'pajak_surut',
-                        'biaya', 'pindah_uang') AND v_peran <> 'pemilik' THEN   -- [rev 3.49] 'biaya' decision 344, 'pindah_uang' 348
+                        'biaya', 'pindah_uang',   -- [rev 3.49] 'biaya' decision 344, 'pindah_uang' 348
+                        'gaji') AND v_peran <> 'pemilik' THEN   -- [rev 3.51] decision 379
     PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('jenis_aksi', v_m.jenis_aksi, 'peran', v_peran, 'toko_id', v_toko));
   END IF;
   v_sendiri := (ctx ->> 'uid') = v_m.diminta_oleh;
@@ -525,7 +537,8 @@ END $$;
 -- minta_persetujuan for the purchase kinds [rev 3.8] (see the header of _aksi_minta_persetujuan); [rev 3.49] and for
 -- 'biaya', the admin's office expense (decision 344): the same shape as bayar_supplier, but never a senior's; and for
 -- 'pindah_uang', a cashier's transfer from the drawer to the office cash (decision 348): the same shape as 'biaya',
--- asked by kasir, kasir_senior or pemilik.
+-- asked by kasir, kasir_senior or pemilik; [rev 3.51] and for 'gaji', the payroll payment (decision 379): asked by
+-- pemilik or any admin, rincian = the bayar_gaji payload, nilai_banding = the sum of the slips' totals.
 CREATE OR REPLACE FUNCTION _minta_persetujuan_pembelian(ctx jsonb, m jsonb, p_peran text, p_jenis text) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -538,6 +551,10 @@ BEGIN
       PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('jenis_aksi', p_jenis, 'peran', p_peran, 'toko_id', v_toko));
     END IF;
     PERFORM _cek_senior_pembelian(ctx, p_peran);
+  ELSIF p_jenis = 'gaji' THEN                                        -- [rev 3.51] decision 379: no admin_penuh check
+    IF p_peran NOT IN ('pemilik', 'admin') THEN
+      PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('jenis_aksi', p_jenis, 'peran', p_peran, 'toko_id', v_toko));
+    END IF;
   ELSIF p_jenis = 'pindah_uang' THEN                                 -- [rev 3.49] decision 348
     IF p_peran NOT IN ('kasir', 'kasir_senior', 'pemilik') THEN
       PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('jenis_aksi', p_jenis, 'peran', p_peran, 'toko_id', v_toko));
@@ -555,7 +572,7 @@ BEGIN
   IF v_alasan IS NULL THEN PERFORM _tolak('ALASAN_WAJIB', jsonb_build_object('kolom', 'alasan')); END IF;
   IF _m_jenis(m, 'rincian') IS DISTINCT FROM 'object' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'rincian')); END IF;
   v_r := m -> 'rincian';
-  v_rujukan := _m_uuid(m, 'rujukan_id', p_jenis NOT IN ('pembelian', 'pembagian_ongkir', 'bayar_supplier', 'biaya', 'pindah_uang'), 'rujukan_id');
+  v_rujukan := _m_uuid(m, 'rujukan_id', p_jenis NOT IN ('pembelian', 'pembagian_ongkir', 'bayar_supplier', 'biaya', 'pindah_uang', 'gaji'), 'rujukan_id');
   CASE p_jenis
     WHEN 'pembelian' THEN
       IF v_rujukan IS NOT NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'rujukan_id')); END IF;
@@ -565,6 +582,11 @@ BEGIN
       IF v_rujukan IS NOT NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'rujukan_id')); END IF;
       v_banding := _m_uang(v_r, 'jumlah', true, 'rincian.jumlah', 1, 9000000000000);
       v_r := v_r - 'versi' - 'persetujuan_id';
+    WHEN 'gaji' THEN                                                 -- [rev 3.51] decision 379
+      IF v_rujukan IS NOT NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'rujukan_id')); END IF;
+      v_r := v_r - 'versi' - 'persetujuan_id';
+      PERFORM _m_pilihan(v_r, 'tempat', true, 'rincian.tempat', ARRAY['kas', 'rekening']);
+      v_banding := _jumlah_slip_bayar(v_toko, _m_slip_ids(v_r, 'slip_ids', 'rincian.slip_ids'), 'rincian.slip_ids');
     WHEN 'koreksi_pembelian', 'batalkan_pembelian' THEN
       SELECT b.total, EXISTS (SELECT 1 FROM pembelian x WHERE x.membalik_pembelian_id = b.id) INTO v_total, v_dibalik
         FROM pembelian b WHERE b.id = v_rujukan AND b.toko_id = v_toko AND b.jenis = 'pembelian';

@@ -55,13 +55,13 @@ describe("the admin's frame", () => {
     pasang(a, "/tidak-ada");
     expect(await screen.findByRole("heading", { name: "Beranda admin" })).toBeTruthy();
     expect(screen.getByTestId("beranda-admin-toko").textContent).toBe("CV Contoh Jaya");
-    expect(tautanMenu()).toEqual(["Beranda admin", "Utang supplier", "Kas kantor", "Biaya", "Pembelian", "Pesanan pembelian (PO)", "Tagihan ongkir", "Supplier", "PPN masukan", "Cek faktur pajak"]);
+    expect(tautanMenu()).toEqual(["Beranda admin", "Utang supplier", "Kas kantor", "Biaya", "Karyawan", "Gaji karyawan", "Pembelian", "Pesanan pembelian (PO)", "Tagihan ongkir", "Supplier", "PPN masukan", "Cek faktur pajak"]);
     for (const t of ["Kasir", "Riwayat", "Kas harian", "Persetujuan", "Pelanggan", "Hitung stok", "Laporan", "PIN", "Pengaturan toko"]) {
       expect(screen.queryByRole("link", { name: t, exact: true } as never)).toBeNull();
     }
     const kartu = within(screen.getByRole("list", { name: "Pekerjaan admin" })).getAllByRole("link").map((l) => l.getAttribute("href"));
     expect(kartu).toEqual(["/supplier", "/pembelian/baru", "/pembelian/ongkir", "/utang", "/laporan/ppn"]);
-    expect(screen.queryByText("Di toko ini admin hanya mengurus gaji (menyusul).")).toBeNull();
+    expect(screen.queryByText("Di toko ini admin hanya mengurus gaji karyawan.")).toBeNull();
     // no quick Kasir: neither the button nor F7
     expect(screen.queryByRole("button", { name: "Buka Kasir cepat" })).toBeNull();
     fireEvent.keyDown(window, { key: "F7" });
@@ -71,12 +71,12 @@ describe("the admin's frame", () => {
     for (const m of mata) expect(m).not.toHaveBeenCalled();
   });
 
-  it("where admin_penuh is off: the home says payroll only, no purchase card, and the menu has the home alone", async () => {
+  it("where admin_penuh is off: the home says payroll only, no purchase card, and the menu has the home and the payroll pages", async () => {
     const a = await masuk("admin@contoh.test");
     pasang(a, "/admin");
-    expect(await screen.findByText("Di toko ini admin hanya mengurus gaji (menyusul).")).toBeTruthy();
+    expect(await screen.findByText("Di toko ini admin hanya mengurus gaji karyawan.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Pekerjaan admin" })).toBeNull();
-    expect(tautanMenu()).toEqual(["Beranda admin"]);
+    expect(tautanMenu()).toEqual(["Beranda admin", "Karyawan", "Gaji karyawan"]);
   });
 
   it("/kasir and the till's pages send an admin home: Kasir is never mounted and no till read is made", async () => {
