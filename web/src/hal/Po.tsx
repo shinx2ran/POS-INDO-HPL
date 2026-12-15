@@ -632,9 +632,11 @@ export const SIMPAN_PUTUS_PO = "po-putus-";
 /** [rev 3.50] (decision 365) `po`: the PO as shown when the decision was sent, so a list that no longer has it can still show it frozen */
 interface TampilPutus { label: string; keputusan: "disetujui" | "ditolak"; catatan: string; po?: PoRingkas }
 
-/** [rev 3.50] (decision 365) The POs whose decision is still open in this tab (on its way or frozen), as shown when it was sent. */
+/** [rev 3.50] (decision 365) The POs whose decision is still open in this tab (on its way or frozen), as shown when it was sent;
+ *  [rev 3.50] (decision 369) also those whose ok answer landed after the screen was left (a finished result not shown yet): KeputusanPo
+ *  mounted for one shows "PO X disetujui/ditolak" once and drops it, without sending anything. */
 export function poPutusTerbuka(uid: string, toko: string): PoRingkas[] {
-  return niatTerbukaTersimpan(uid, toko, SIMPAN_PUTUS_PO).flatMap((x) => {
+  return niatTerbukaTersimpan(uid, toko, SIMPAN_PUTUS_PO, true).flatMap((x) => {
     const po = x.nama === NAMA_PUTUS ? (x.tampil as TampilPutus | undefined)?.po : undefined;
     return po && x.simpan === `${SIMPAN_PUTUS_PO}${po.id}` ? [po] : [];
   });

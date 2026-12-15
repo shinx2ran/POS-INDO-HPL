@@ -240,10 +240,21 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
     setGanda(null);
   };
   const tambahBaris = (b: BarisKatalog) => {
+    // [rev 3.50] (decision 369) in a Koreksi of a PO receipt, an item added again (its linked line removed, also to change its unit) takes
+    // back the first of the old purchase's PO lines of that item no line links now (step 2a, decision 367: the PO's received quantity
+    // falls only by holding less; in a Koreksi another unit is a difference the owner's approval covers)
+    const dipakai = new Set(f.baris.map((x) => x.poBarisId).filter((x): x is string => !!x));
+    const poBarisId = lama?.poId ? (lama.baris.find((x) => x.barangId === b.barangId && x.poBarisId && !dipakai.has(x.poBarisId))?.poBarisId ?? null) : null;
     ubah({ baris: [...f.baris, { kunci: kunciBaru(), barangId: b.barangId, satuanJualId: b.satuanJualId, kode: b.kode, nama: b.nama, satuan: b.satuan,
-      isi: b.isi, qty: "1", qtyTeks: "1", harga: 0 }] });
+      isi: b.isi, qty: "1", qtyTeks: "1", harga: 0, ...(poBarisId ? { poBarisId } : {}) }] });
     setCari("");
   };
+  // [rev 3.50] (decision 369) the line Koreksi step 2a names (1-based) when the replacement holds too little of an item linked to the PO
+  const barisLepasPo = (() => {
+    const k = tolak?.kode === "MUATAN_TIDAK_VALID" ? tolak.rincian?.kolom : null;
+    const m = typeof k === "string" ? /^pengganti\.baris\[(\d+)\]\.po_baris_id$/.exec(k) : null;
+    return m ? Number(m[1]) : null;
+  })();
   const ubahBaris = (i: number, p: Partial<FormBeli["baris"][number]>) => ubah({ baris: f.baris.map((b, k) => (k === i ? { ...b, ...p } : b)) });
 
   const periksaGanda = async () => {
@@ -401,7 +412,8 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
               <input aria-label="Jatuh tempo" type="date" className="rounded border px-2 py-1" value={f.jatuhTempo} onChange={(e) => ubah({ jatuhTempo: e.target.value })} />
             </label>
           ) : null}
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Harga termasuk PPN" checked={f.hargaTermasukPpn} disabled={!!idPo} onChange={(e) => ubah({ hargaTermasukPpn: e.target.checked })} />Harga di nota sudah termasuk PPN</label>
+          {/* [rev 3.50] (decision 369) a Koreksi of a PO receipt keeps the PO's price basis too (another basis: a hard PO_TIDAK_COCOK) */}
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Harga termasuk PPN" checked={f.hargaTermasukPpn} disabled={!!idPo || !!lama?.poId} onChange={(e) => ubah({ hargaTermasukPpn: e.target.checked })} />Harga di nota sudah termasuk PPN</label>
           <label className="flex flex-col text-sm sm:col-span-2">Catatan<input aria-label="Catatan pembelian" maxLength={200} className="rounded border px-2 py-1" value={f.catatan} onChange={(e) => ubah({ catatan: e.target.value })} /></label>
         </section>
         {ganda ? <PesanInfo warna="kuning">{ganda}</PesanInfo> : null}
@@ -455,7 +467,7 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
                 return (
                   <tr key={b.kunci} className="border-b align-top">
                     <td>{i + 1}</td>
-                    <td>{b.kode} · {b.nama}</td>
+                    <td>{b.kode} · {b.nama}{barisLepasPo === i + 1 ? <div className="text-xs font-semibold text-red-700">Baris ini harus tetap terkait ke PO.</div> : null}</td>
                     <td>{b.satuan}</td>
                     <td><KotakQty titikKoma aria-label={`Qty baris ${i + 1}`} className={`w-20 rounded border px-1 ${b.qty === null ? "border-red-500" : ""}`} value={b.qtyTeks}
                       onTeks={(t) => ubahBaris(i, { qtyTeks: t, qty: qtyMasukan(t) })} /></td>
@@ -561,6 +573,7 @@ function InfoPo({ idPo, nomor, beda, senior }: { idPo: string; nomor: string | n
     // [rev 3.50] (decision 364) the whole purchase first (decisions 359, 361), then the lines
     if (beda.supplierPkp) bagian.push(LABEL_BEDA.supplier_pkp);
     if (beda.tanggalNota) bagian.push(LABEL_BEDA.tanggal_nota);
+    if (beda.tanggalTerima) bagian.push(LABEL_BEDA.tanggal_terima);
     for (const jenis of ["tidak_di_po", "isi", "qty", "harga"] as const) {
       const no = beda.baris.flatMap((x, i) => (x.beda.includes(jenis) ? [i + 1] : []));
       if (no.length) bagian.push(`${LABEL_BEDA[jenis]} (baris ${no.join(", ")})`);

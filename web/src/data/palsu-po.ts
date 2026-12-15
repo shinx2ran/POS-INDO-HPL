@@ -330,7 +330,8 @@ export class PoFake {
    * [rev 3.50] Also differences, before the lines: a closed PO of a Koreksi replacement ('status', decision 362), the supplier's PKP other
    * than the PO's ('supplier_pkp', decision 359), a tanggal_nota before the PO's date ('tanggal_nota', decision 361); per line, before the
    * price, the unit's isi now other than the PO line's ('isi', decision 360). A Koreksi replacement is also taken by a 'selesai' or
-   * 'ditutup' PO.
+   * 'ditutup' PO. [rev 3.50] A tanggal_terima before the PO's date is a difference after tanggal_nota ('tanggal_terima', decision 368); a
+   * Koreksi replacement may link a PO line of the same item in another unit, the difference 'isi', counted in base units (decision 367).
    */
   realisasi(c: Ctx, n: M, info: BarisRealisasi[], kon: KonteksRealisasi): HasilRealisasi | null {
     if (typeof n.po_id !== "string") return null;
@@ -345,6 +346,7 @@ export class PoFake {
     if (st === "ditutup") beda = { kolom: "status", baris: null };
     if (kon.supplierPkp !== p.supplierPkp) beda ??= { kolom: "supplier_pkp", baris: null };
     if (String(n.tanggal_nota) < p.tanggal) beda ??= { kolom: "tanggal_nota", baris: null };
+    if (String(n.tanggal_terima) < p.tanggal) beda ??= { kolom: "tanggal_terima", baris: null };   // [rev 3.50] decision 368
     const ambil = new Map<string, bigint>();
     const garis = n.baris as M[];
     for (let k = 0; k < garis.length; k += 1) {
@@ -353,11 +355,14 @@ export class PoFake {
       if (pb === null) { beda ??= { kolom: "po_baris_id", baris: k + 1 }; continue; }
       const x = info[k]!;
       const pob = this.baris.find((y) => y.id === pb && y.poId === p.id);
-      if (!pob || pob.barangId !== x.b.id || pob.satuanJualId !== x.sj.id) throw new Tolak("PO_TIDAK_COCOK", { kolom: "po_baris_id", baris: k + 1, po_id: p.id });
+      // [rev 3.50] (decision 367) a Koreksi replacement may link a line of the same item in another unit (a difference 'isi')
+      if (!pob || pob.barangId !== x.b.id || (pob.satuanJualId !== x.sj.id && !kon.koreksi)) {
+        throw new Tolak("PO_TIDAK_COCOK", { kolom: "po_baris_id", baris: k + 1, po_id: p.id });
+      }
       ambil.set(pb, (ambil.get(pb) ?? 0n) + milli(x.qty) * milli(x.sj.isi) / 1000n);
       const terima = this.diterima(pob.id).qtyDasar;
       const sisa = milli(pob.qtyDasar) - terima > 0n ? milli(pob.qtyDasar) - terima : 0n;
-      if (milli(x.sj.isi) !== milli(pob.isi)) beda ??= { kolom: "isi", baris: k + 1 };
+      if (milli(x.sj.isi) !== milli(pob.isi) || pob.satuanJualId !== x.sj.id) beda ??= { kolom: "isi", baris: k + 1 };
       else if (x.harga > pob.hargaSatuan) beda ??= { kolom: "harga_satuan", baris: k + 1 };
       else if (ambil.get(pb)! > sisa) beda ??= { kolom: "qty", baris: k + 1 };
     }

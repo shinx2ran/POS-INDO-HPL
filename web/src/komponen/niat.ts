@@ -117,9 +117,11 @@ export function niatTersimpan(uid: string, toko: string, simpan: string): { nama
 /**
  * [rev 3.50] (decision 365) The intents still open (on their way or frozen; not finished results) kept in this tab by every screen whose
  * storage name starts with `awalanSimpan`, with the copy given when they were made. For a list that must keep showing an intent whose item
- * has left it (the owner's PO decisions on /persetujuan: the PO is decided, the outcome is not known here yet).
+ * has left it (the owner's PO decisions on /persetujuan: the PO is decided, the outcome is not known here yet). [rev 3.50] (decision 369)
+ * `denganSelesai`: also the finished results waiting to be shown (an ok answer that landed after the screen was left), so the list can
+ * mount the screen part that shows and drops them (`hasilTertunda`).
  */
-export function niatTerbukaTersimpan(uid: string, toko: string, awalanSimpan: string): { simpan: string; nama: string; tampil: unknown }[] {
+export function niatTerbukaTersimpan(uid: string, toko: string, awalanSimpan: string, denganSelesai = false): { simpan: string; nama: string; tampil: unknown }[] {
   const hasil: { simpan: string; nama: string; tampil: unknown }[] = [];
   if (!uid || !adaStorage()) return hasil;
   const a = `niat:${uid}:${toko}:`;
@@ -131,8 +133,10 @@ export function niatTerbukaTersimpan(uid: string, toko: string, awalanSimpan: st
     if (titik < 0) continue;
     try {
       const x = JSON.parse(sessionStorage.getItem(k) ?? "null") as Simpanan | null;
-      if (x && !x.selesai && typeof x.kunci === "string" && x.muatan && typeof x.muatan === "object") {
-        hasil.push({ simpan: sisa.slice(0, titik), nama: sisa.slice(titik + 1), tampil: x.tampil });
+      const terbuka = x && !x.selesai && typeof x.kunci === "string" && x.muatan && typeof x.muatan === "object";
+      const selesai = denganSelesai && x && x.selesai === true && typeof x.kunci === "string" && x.jawaban && typeof x.jawaban === "object";
+      if (terbuka || selesai) {
+        hasil.push({ simpan: sisa.slice(0, titik), nama: sisa.slice(titik + 1), tampil: x!.tampil });
       }
     } catch { /* an unreadable entry is ignored */ }
   }

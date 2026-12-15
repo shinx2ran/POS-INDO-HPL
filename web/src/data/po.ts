@@ -214,11 +214,11 @@ export function formDariPo(d: PoDetail, hari: string): FormBeli {
 
 /** What makes one purchase line differ from its PO (the screen's words for decision 358's "difference"). */
 export type BedaBaris = "tidak_di_po" | "isi" | "qty" | "harga";
-/** [rev 3.50] (decision 364) What makes the whole purchase differ from its PO (decisions 359, 361). */
-export type BedaKepala = "supplier_pkp" | "tanggal_nota";
+/** [rev 3.50] (decision 364) What makes the whole purchase differ from its PO (decisions 359, 361; [rev 3.50] decision 368: tanggal_terima). */
+export type BedaKepala = "supplier_pkp" | "tanggal_nota" | "tanggal_terima";
 export const LABEL_BEDA: Record<BedaBaris | BedaKepala, string> = {
   tidak_di_po: "Tidak ada di PO", isi: "Isi satuan berubah", qty: "Lebih dari sisa PO", harga: "Harga di atas PO",
-  supplier_pkp: "Status PKP supplier berubah", tanggal_nota: "Tanggal nota sebelum PO",
+  supplier_pkp: "Status PKP supplier berubah", tanggal_nota: "Tanggal nota sebelum PO", tanggal_terima: "Tanggal terima sebelum PO",
 };
 
 export interface BedaPo {
@@ -230,6 +230,8 @@ export interface BedaPo {
   supplierPkp: boolean;
   /** [rev 3.50] (decision 364) the nota dated before the PO (decision 361) */
   tanggalNota: boolean;
+  /** [rev 3.50] (decision 369) the goods received before the PO's date (decision 368) */
+  tanggalTerima: boolean;
   kasTunai: boolean;
   /** nothing differs: the admin's or the senior's purchase saves without the owner's approval */
   cocok: boolean;
@@ -242,9 +244,10 @@ export interface BedaPo {
  * [rev 3.50] (decision 364) Base quantities in millionths (qty and isi have 3 decimals each), so nothing is truncated: SQL compares
  * qty x isi exactly. Also differences: the supplier's PKP (`supplierPkp`: the supplier's PKP now, or the answer typed while unknown;
  * null = not known yet, not shown, the database asks it first) other than the PO's, a nota dated before the PO, and a line whose isi is
- * not the PO line's.
+ * not the PO line's. [rev 3.50] (decision 369) Also a receipt dated before the PO (decision 368); an empty date is not flagged (the form
+ * asks for it before sending).
  */
-export function bedaPo(f: Pick<FormBeli, "baris" | "bayar" | "kasTunai" | "tanggalNota">, d: PoDetail, supplierPkp: boolean | null = null): BedaPo {
+export function bedaPo(f: Pick<FormBeli, "baris" | "bayar" | "kasTunai" | "tanggalNota" | "tanggalTerima">, d: PoDetail, supplierPkp: boolean | null = null): BedaPo {
   const ambil = new Map<string, bigint>();
   const baris = f.baris.map((b) => {
     const po = b.poBarisId ? (d.baris.find((x) => x.id === b.poBarisId) ?? null) : null;
@@ -264,9 +267,10 @@ export function bedaPo(f: Pick<FormBeli, "baris" | "bayar" | "kasTunai" | "tangg
   }
   const bayar = f.bayar !== null;
   const kasTunai = f.kasTunai.length > 0;
-  const beda = { supplierPkp: supplierPkp !== null && supplierPkp !== d.po.supplierPkp, tanggalNota: f.tanggalNota < d.po.tanggal };
+  const sebelumPo = (t: string) => t !== "" && t < d.po.tanggal;
+  const beda = { supplierPkp: supplierPkp !== null && supplierPkp !== d.po.supplierPkp, tanggalNota: sebelumPo(f.tanggalNota), tanggalTerima: sebelumPo(f.tanggalTerima) };
   return { baris, bayar, kasTunai, ...beda,
-    cocok: !bayar && !kasTunai && !beda.supplierPkp && !beda.tanggalNota && baris.every((x) => x.beda.length === 0) };
+    cocok: !bayar && !kasTunai && !beda.supplierPkp && !beda.tanggalNota && !beda.tanggalTerima && baris.every((x) => x.beda.length === 0) };
 }
 
 /** "Terbilang" of the print: the amount in words with "rupiah", the first letter capital. */

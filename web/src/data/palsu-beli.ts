@@ -1017,21 +1017,34 @@ export class PembelianPalsu {
         const lama = this.pembelian.find((b) => b.id === idB && b.tokoId === c.toko && b.jenis === "pembelian");
         if (!lama) throw new Tolak("PEMBELIAN_TIDAK_DITEMUKAN", { pembelian_id: idB });
         if (String(pg.supplier_id).toLowerCase() !== lama.supplierId) throw new Tolak("KOREKSI_SUPPLIER_BEDA", { supplier_id: lama.supplierId });
-        // 2a. [rev 3.50] (decision 362) the replacement keeps the old purchase's PO link: the same po_id (none when it had none), and a PO line
-        // the old purchase linked stays linked while the replacement has a line of its item and unit
+        // 2a. [rev 3.50] (decision 362) the replacement keeps the old purchase's PO link: the same po_id (none when it had none).
+        // [rev 3.50] (decision 367) per item the old purchase linked: the replacement's base quantity of the item linked to this PO's lines of
+        // it (LINKED) is at least least(the old linked base quantity, the replacement's whole base quantity of the item, any unit, isi now)
         if ((typeof pg.po_id === "string" ? pg.po_id.toLowerCase() : null) !== lama.poId) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "pengganti.po_id" });
         if (lama.poId !== null && Array.isArray(pg.baris)) {
           const garis = pg.baris as M[];
-          const taut = (x: M) => (typeof x.po_baris_id === "string" ? x.po_baris_id.toLowerCase() : null);
-          garis.forEach((x, i) => {
-            if (taut(x) !== null) return;
-            const lepas = lama.baris.some((bl) => {
-              if (bl.poBarisId === null || garis.some((y) => taut(y) === bl.poBarisId)) return false;
-              const o = this.po?.baris.find((y) => y.id === bl.poBarisId);
-              return o !== undefined && o.barangId === String(x.barang_id).toLowerCase() && o.satuanJualId === String(x.satuan_jual_id).toLowerCase();
+          const lamaPer = new Map<string, bigint>();
+          for (const bl of lama.baris) if (bl.poBarisId !== null) lamaPer.set(bl.barangId, (lamaPer.get(bl.barangId) ?? 0n) + milli(bl.qtyDasar));
+          for (const [barang, lamaQd] of [...lamaPer].sort(([x], [y]) => x.localeCompare(y))) {
+            const br = this.i.barang.find((y) => y.id === barang);
+            let total = 0n;
+            let taut = 0n;
+            let i: number | null = null;
+            let iLepas: number | null = null;
+            garis.forEach((x, k) => {
+              if (String(x.barang_id).toLowerCase() !== barang) return;
+              const sj = br?.satuan.find((y) => y.id === String(x.satuan_jual_id).toLowerCase());
+              const qd = sj ? milli(String(x.qty)) * milli(sj.isi) : 0n;
+              const pb = typeof x.po_baris_id === "string" ? x.po_baris_id.toLowerCase() : null;
+              const ditaut = pb !== null && (this.po?.baris.some((o) => o.id === pb && o.poId === lama.poId && o.barangId === barang) ?? false);
+              total += qd;
+              if (ditaut) taut += qd;
+              else iLepas ??= k + 1;
+              i ??= k + 1;
             });
-            if (lepas) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `pengganti.baris[${i + 1}].po_baris_id` });
-          });
+            const batas = lamaQd * 1000n < total ? lamaQd * 1000n : total;
+            if (taut < batas) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `pengganti.baris[${iLepas ?? i}].po_baris_id` });
+          }
         }
         const r = this.balikPembelian(c, idB, alasan, String(m.persetujuan_id), "koreksi_pembelian", Math.max(lama.total, Number(pg.total_tampil)),
           { rujukan_id: idB, pengganti: pg });

@@ -897,6 +897,10 @@ $$;
 -- purchase's PO, decision 362) is also checked against a PO that is 'selesai' or 'ditutup' after the old purchase was
 -- reversed: a closed PO is the difference 'status' (first of all), a 'selesai' one shows as 'qty'; the Koreksi's own
 -- approval by the owner covers any difference.
+-- [rev 3.50] Re-check fixes. A tanggal_terima before the PO's tanggal is also a difference ('tanggal_terima', after
+-- 'tanggal_nota'; decision 368). In a Koreksi replacement only, a line may link a PO line of the same item in another unit
+-- (decision 367): that line is the difference 'isi' and its base quantity (qty x the unit's isi now) counts against the PO
+-- line's open base quantity as usual; outside a Koreksi another unit stays PO_TIDAK_COCOK {kolom: 'po_baris_id'}.
 CREATE OR REPLACE FUNCTION _simpan_satu_pembelian(ctx jsonb, p_toko uuid, p_n jsonb, p_opsi jsonb DEFAULT '{}')
 RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
@@ -1011,6 +1015,9 @@ BEGIN
     IF v_tgl_nota < v_po.tanggal THEN                                                                       -- decision 361
       v_beda := coalesce(v_beda, jsonb_build_object('kolom', 'tanggal_nota', 'baris', NULL));
     END IF;
+    IF v_tgl_terima < v_po.tanggal THEN                                                                     -- decision 368
+      v_beda := coalesce(v_beda, jsonb_build_object('kolom', 'tanggal_terima', 'baris', NULL));
+    END IF;
     FOR i IN 1..jsonb_array_length(p_n -> 'baris') LOOP
       v_bn := p_n -> 'baris' -> (i - 1);
       v_pb := (v_bn ->> 'po_baris_id')::uuid;
@@ -1019,14 +1026,17 @@ BEGIN
         CONTINUE;
       END IF;
       SELECT * INTO v_pob FROM baris_pesanan_pembelian WHERE id = v_pb AND po_id = v_po.id;
-      IF NOT FOUND OR v_pob.barang_id <> (v_bn ->> 'barang_id')::uuid OR v_pob.satuan_jual_id <> (v_bn ->> 'satuan_jual_id')::uuid THEN
+      -- [rev 3.50] (decision 367) a Koreksi replacement may link a line of the same item in another unit
+      IF NOT FOUND OR v_pob.barang_id <> (v_bn ->> 'barang_id')::uuid
+         OR (v_pob.satuan_jual_id <> (v_bn ->> 'satuan_jual_id')::uuid AND v_mengganti IS NULL) THEN
         PERFORM _tolak('PO_TIDAK_COCOK', jsonb_build_object('kolom', 'po_baris_id', 'baris', i, 'po_id', v_po.id));
       END IF;
       -- this purchase's base quantity on the PO line so far (the unit's isi now), against what is open in base units
       v_ambil := jsonb_set(v_ambil, ARRAY[v_pb::text], to_jsonb(coalesce((v_ambil ->> v_pb::text)::numeric, 0)
         + (v_masuk -> (i - 1) ->> 'qty')::numeric * (v_masuk -> (i - 1) ->> 'isi')::numeric));
       SELECT greatest(v_pob.qty_dasar - d.qty_dasar_diterima, 0) INTO v_sisa FROM _diterima_po_baris(v_pob.id) d;
-      IF (v_masuk -> (i - 1) ->> 'isi')::numeric <> v_pob.isi THEN                    -- [rev 3.50] decision 360
+      IF (v_masuk -> (i - 1) ->> 'isi')::numeric <> v_pob.isi                         -- [rev 3.50] decision 360
+         OR v_pob.satuan_jual_id <> (v_bn ->> 'satuan_jual_id')::uuid THEN             -- decision 367: another unit
         v_beda := coalesce(v_beda, jsonb_build_object('kolom', 'isi', 'baris', i));
       ELSIF (v_bn ->> 'harga_satuan')::bigint > v_pob.harga_satuan THEN
         v_beda := coalesce(v_beda, jsonb_build_object('kolom', 'harga_satuan', 'baris', i));
@@ -1382,11 +1392,12 @@ END $$;
 -- without versi and bayar>}. [Builder decisions] The payments carried are least(P, the replacement's
 -- remaining amount after its own attachments), so a replacement never shows a credit it did not get;
 -- the replacement's PEMBELIAN_TUNAI_BELUM_DIBAYAR warning is dropped when the carried payments settle it.
--- [rev 3.50] (decision 362) Step 2a: the replacement keeps the PO link of the purchase it replaces (see there).
+-- [rev 3.50] (decision 362) Step 2a: the replacement keeps the PO link of the purchase it replaces (see there; [rev 3.50]
+-- decision 367: per item, by quantity).
 CREATE OR REPLACE FUNCTION _aksi_koreksi_pembelian(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_id uuid; v_alasan text; v_pid uuid; v_n jsonb; v_lama pembelian; v_r jsonb; v_d jsonb;
-  v_baru uuid; v_p bigint; v_b bigint; v_peringatan jsonb; v_bn jsonb;
+  v_baru uuid; v_p bigint; v_b bigint; v_peringatan jsonb; v_x record; v_total numeric; v_taut numeric; v_i bigint;
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                             -- 1
   PERFORM _m_versi(m, 1);
@@ -1406,21 +1417,29 @@ BEGIN
     PERFORM _tolak('KOREKSI_SUPPLIER_BEDA', jsonb_build_object('supplier_id', v_lama.supplier_id));
   END IF;
   -- 2a. [rev 3.50] (decision 362) the replacement keeps the old purchase's PO link: the same po_id (none when it had
-  -- none), and a PO line the old purchase linked stays linked while the replacement has a line of its item and unit.
-  -- Otherwise the reversal would give the quantity back to the PO while the goods stay in stock, and the same goods could
-  -- be received again on the PO without an approval.
+  -- none). Otherwise the reversal would give the quantity back to the PO while the goods stay in stock, and the same goods
+  -- could be received again on the PO without an approval. [rev 3.50] (decision 367) Per item the old purchase linked to
+  -- the PO: OLD = its linked base quantity, TOTAL = the replacement's base quantity of the item (every line, any unit, the
+  -- unit's isi now), LINKED = the replacement's base quantity of the item linked to this PO's lines of it. LINKED must be
+  -- at least least(OLD, TOTAL): the replacement lowers what the PO received of an item only by holding less of it. Else
+  -- MUATAN_TIDAK_VALID {kolom: 'pengganti.baris[i].po_baris_id'}, i = the first unlinked replacement line of the item (or
+  -- its first line).
   IF (v_n ->> 'po_id')::uuid IS DISTINCT FROM v_lama.po_id THEN
     PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'pengganti.po_id'));
   END IF;
   IF v_lama.po_id IS NOT NULL THEN
-    FOR i IN 1..jsonb_array_length(v_n -> 'baris') LOOP
-      v_bn := v_n -> 'baris' -> (i - 1);
-      IF v_bn ->> 'po_baris_id' IS NULL AND EXISTS (
-           SELECT 1 FROM baris_pembelian bl JOIN baris_pesanan_pembelian o ON o.id = bl.po_baris_id
-            WHERE bl.pembelian_id = v_lama.id AND o.barang_id = (v_bn ->> 'barang_id')::uuid
-              AND o.satuan_jual_id = (v_bn ->> 'satuan_jual_id')::uuid
-              AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_n -> 'baris') e WHERE (e ->> 'po_baris_id')::uuid = o.id)) THEN
-        PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'pengganti.baris[' || i || '].po_baris_id'));
+    FOR v_x IN SELECT bl.barang_id, sum(bl.qty_dasar) AS lama FROM baris_pembelian bl
+                WHERE bl.pembelian_id = v_lama.id AND bl.po_baris_id IS NOT NULL GROUP BY bl.barang_id ORDER BY bl.barang_id LOOP
+      SELECT coalesce(sum(q.qd), 0), coalesce(sum(q.qd) FILTER (WHERE q.taut), 0), coalesce(min(q.i) FILTER (WHERE NOT q.taut), min(q.i))
+        INTO v_total, v_taut, v_i
+        FROM (SELECT e.i, (e.v ->> 'qty')::numeric * coalesce(sj.isi, 0) AS qd,
+                     EXISTS (SELECT 1 FROM baris_pesanan_pembelian o WHERE o.id = (e.v ->> 'po_baris_id')::uuid
+                                AND o.po_id = v_lama.po_id AND o.barang_id = v_x.barang_id) AS taut
+                FROM jsonb_array_elements(v_n -> 'baris') WITH ORDINALITY e(v, i)
+                LEFT JOIN satuan_jual sj ON sj.id = (e.v ->> 'satuan_jual_id')::uuid AND sj.barang_id = v_x.barang_id
+               WHERE (e.v ->> 'barang_id')::uuid = v_x.barang_id) q;
+      IF v_taut < least(v_x.lama, v_total) THEN
+        PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'pengganti.baris[' || v_i || '].po_baris_id'));
       END IF;
     END LOOP;
   END IF;

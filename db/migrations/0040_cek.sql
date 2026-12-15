@@ -1013,7 +1013,8 @@ CREATE OR REPLACE FUNCTION _cek_baris_pembelian() RETURNS trigger LANGUAGE plpgs
 DECLARE p record; v_bayar numeric;
 BEGIN
   IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
-  SELECT toko_id, jenis, supplier_pkp, harga_termasuk_ppn, ppn_dapat_dikreditkan, po_id INTO p FROM pembelian WHERE id = NEW.pembelian_id;
+  SELECT toko_id, jenis, supplier_pkp, harga_termasuk_ppn, ppn_dapat_dikreditkan, po_id, mengganti_pembelian_id INTO p
+    FROM pembelian WHERE id = NEW.pembelian_id;
   IF NOT FOUND OR p.toko_id <> NEW.toko_id OR p.jenis <> 'pembelian' THEN RAISE EXCEPTION 'ATURAN:baris_pembelian:pembelian' USING ERRCODE = 'PT422'; END IF;
   IF NOT EXISTS (SELECT 1 FROM barang b WHERE b.id = NEW.barang_id AND b.toko_id = NEW.toko_id) THEN
     RAISE EXCEPTION 'ATURAN:baris_pembelian:barang_toko' USING ERRCODE = 'PT422';
@@ -1061,10 +1062,11 @@ BEGIN
                    AND l.biaya_satuan = NEW.biaya_satuan) THEN
     RAISE EXCEPTION 'ATURAN:baris_pembelian:lapisan' USING ERRCODE = 'PT422';
   END IF;
-  -- [rev 3.50] (decision 352) po_baris_id: a line of the header's PO (so of the same store), same item and unit
+  -- [rev 3.50] (decision 352) po_baris_id: a line of the header's PO (so of the same store), same item and unit;
+  -- [rev 3.50] (decision 367) a Koreksi replacement (mengganti_pembelian_id) may link the same item in another unit
   IF NEW.po_baris_id IS NOT NULL AND (p.po_id IS NULL OR NOT EXISTS (
        SELECT 1 FROM baris_pesanan_pembelian o WHERE o.id = NEW.po_baris_id AND o.po_id = p.po_id AND o.toko_id = NEW.toko_id
-          AND o.barang_id = NEW.barang_id AND o.satuan_jual_id = NEW.satuan_jual_id)) THEN
+          AND o.barang_id = NEW.barang_id AND (o.satuan_jual_id = NEW.satuan_jual_id OR p.mengganti_pembelian_id IS NOT NULL))) THEN
     RAISE EXCEPTION 'ATURAN:baris_pembelian:po_baris' USING ERRCODE = 'PT422';
   END IF;
   RETURN NEW;

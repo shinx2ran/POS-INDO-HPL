@@ -455,6 +455,18 @@ describe("formDariPo and bedaPo", () => {
     expect(bedaPo({ ...ok, tanggalNota: "2026-12-07" }, d, true)).toMatchObject({ tanggalNota: false, cocok: true });
     expect([LABEL_BEDA.isi, LABEL_BEDA.supplier_pkp, LABEL_BEDA.tanggal_nota]).toEqual(["Isi satuan berubah", "Status PKP supplier berubah", "Tanggal nota sebelum PO"]);
   });
+
+  it("[rev 3.50] (decision 369) bedaPo: an empty date is not a difference; a receipt dated before the PO is (decision 368)", () => {
+    const d0 = detail(["1.000"]);
+    const d: PoDetail = { ...d0, po: { ...d0.po, tanggal: "2026-12-07", supplierPkp: true } };
+    const f = formDariPo(d, "2026-12-07");
+    expect(bedaPo(f, d, true)).toMatchObject({ tanggalNota: false, tanggalTerima: false, cocok: true });
+    expect(bedaPo({ ...f, tanggalNota: "" }, d, true)).toMatchObject({ tanggalNota: false, cocok: true });
+    expect(bedaPo({ ...f, tanggalTerima: "" }, d, true)).toMatchObject({ tanggalTerima: false, cocok: true });
+    expect(bedaPo({ ...f, tanggalTerima: "2026-12-06" }, d, true)).toMatchObject({ tanggalNota: false, tanggalTerima: true, cocok: false });
+    expect(bedaPo({ ...f, tanggalTerima: "2026-12-07" }, d, true)).toMatchObject({ tanggalTerima: false, cocok: true });
+    expect(LABEL_BEDA.tanggal_terima).toBe("Tanggal terima sebelum PO");
+  });
 });
 
 describe("[rev 3.50] the fake's step 9a and Koreksi follow the review fixes (decisions 359-362)", () => {
@@ -550,6 +562,63 @@ describe("[rev 3.50] the fake's step 9a and Koreksi follow the review fixes (dec
     expect(j5.ok, JSON.stringify([j5.kode, j5.rincian])).toBe(true);
     expect((j5.data as { pembelian_baru: { po: M } }).pembelian_baru.po).toMatchObject({ status: "ditutup", cocok: false });
   });
+
+  it("[rev 3.50] (decision 367) G1: a Koreksi lowers the PO's received quantity only by holding less (1 linked + 2 unlinked of 3 refused)", async () => {
+    const a = await siap("pemilik@contoh.test");
+    const po = await buatPo(a);
+    const d = await aksiOk(a, "simpan_pembelian", muatanTerima(po, "NOTA-G1", "3", 333_000));
+    const lama = (d.pembelian as { id: string }).id;
+    const b0 = (muatanTerima(po, "x", "1", 0).baris as M[])[0]!;
+    const pecah = { ...muatanTerima(po, "NOTA-G1", "1", 333_000), baris: [b0, { ...b0, qty: "2", po_baris_id: null }] };
+    const j1 = await koreksi(a, lama, pecah);
+    expect([j1.kode, j1.rincian]).toEqual(["MUATAN_TIDAK_VALID", { kolom: "pengganti.baris[2].po_baris_id" }]);
+    expect((await a.detailPo(CV, po.id))!.baris[0]!.qtyDiterima).toBe("3.000");
+    // holding less, all linked: frees 1
+    const j2 = await koreksi(a, lama, muatanTerima(po, "NOTA-G1", "2", 222_000));
+    expect(j2.ok, JSON.stringify([j2.kode, j2.rincian])).toBe(true);
+    expect((j2.data as { pembelian_baru: { po: M } }).pembelian_baru.po).toMatchObject({ status: "disetujui", cocok: true });
+    expect((await a.detailPo(CV, po.id))!.baris[0]!.qtySisa).toBe("1.000");
+  });
+
+  it("[rev 3.50] (decision 367) G2: a unit change in a Koreksi keeps the link across units; unlinked refused; outside a Koreksi another unit is refused", async () => {
+    let po!: PoPenuh;
+    let pak!: string;
+    const a = await siap("pemilik@contoh.test", async (x) => {
+      const s = await satuanDari(x, CV, "HPL-0001");
+      const d = await aksiOk(x, "simpan_barang", { versi: 1, barang: { id: s.barangId }, satuan: [{ id: null, satuan: "pak", isi: "10" }] });
+      pak = (d.satuan as { id: string; satuan: string }[]).find((u) => u.satuan === "pak")!.id;
+      po = (await buatPo(x, "10")) as PoPenuh;
+    });
+    expect(po.baris[0]!.isi).toBe("1.000");
+    const d = await aksiOk(a, "simpan_pembelian", muatanTerima(po, "NOTA-G2", "10", 1_110_000));
+    expect((d.po as M).status).toBe("selesai");
+    const lama = (d.pembelian as { id: string }).id;
+    const satuPak = (pb: string | null, nomor = "NOTA-G2"): M => {
+      const m = muatanTerima(po, nomor, "1", 1_110_000);
+      return { ...m, baris: [{ ...(m.baris as M[])[0], satuan_jual_id: pak, harga_satuan: 1_000_000, po_baris_id: pb }] };
+    };
+    const j1 = await koreksi(a, lama, satuPak(null));
+    expect([j1.kode, j1.rincian]).toEqual(["MUATAN_TIDAK_VALID", { kolom: "pengganti.baris[1].po_baris_id" }]);
+    const j2 = await koreksi(a, lama, satuPak(po.baris[0]!.id));
+    expect(j2.ok, JSON.stringify([j2.kode, j2.rincian])).toBe(true);
+    expect((j2.data as { pembelian_baru: { po: M } }).pembelian_baru.po).toMatchObject({ status: "selesai", cocok: false });
+    const b = (await a.detailPo(CV, po.id))!.baris[0]!;
+    expect([b.qtyDiterima, b.qtySisa]).toEqual(["10.000", "0.000"]);
+    // outside a Koreksi another unit stays a refusal
+    const po2 = (await buatPo(a, "10")) as PoPenuh;
+    const m = muatanTerima(po2, "NOTA-G2B", "1", 1_110_000);
+    expect(await tolakan(a, "simpan_pembelian", { ...m, baris: [{ ...(m.baris as M[])[0], satuan_jual_id: pak, harga_satuan: 1_000_000 }] }))
+      .toEqual(["PO_TIDAK_COCOK", { kolom: "po_baris_id", baris: 1, po_id: po2.id }]);
+  });
+
+  it("[rev 3.50] (decision 368) G3: a receipt dated before the PO is a difference (tanggal_terima, after tanggal_nota)", async () => {
+    let po!: PoPenuh;
+    const a = await siap("admin@contoh.test", async (x) => { po = (await buatPo(x)) as PoPenuh; penuh(x); });
+    expect(await tolakan(a, "simpan_pembelian", { ...muatanTerima(po, "NOTA-G3", "1", 111_000), tanggal_terima: "2026-12-06" }))
+      .toEqual(["PO_TIDAK_COCOK", { kolom: "tanggal_terima", baris: null, po_id: po.id, perlu_persetujuan: true }]);
+    expect(await tolakan(a, "simpan_pembelian", { ...muatanTerima(po, "NOTA-G3", "1", 111_000), tanggal_nota: "2026-12-06", tanggal_terima: "2026-12-06" }))
+      .toEqual(["PO_TIDAK_COCOK", { kolom: "tanggal_nota", baris: null, po_id: po.id, perlu_persetujuan: true }]);
+  });
 });
 
 describe("[rev 3.50] (decision 363) the Koreksi screen keeps the PO link", () => {
@@ -579,6 +648,72 @@ describe("[rev 3.50] (decision 363) the Koreksi screen keeps the PO link", () =>
     await a.masuk("admin@contoh.test", "sandi123");
     const j = await a.aksiSekali("simpan_pembelian", CV, kunciBaru(), muatanTerima(po, "NOTA-K2", "1", 111_000));
     expect([j.kode, j.rincian]).toEqual(["PO_TIDAK_TERBUKA", { po_id: po.id, status: "selesai" }]);
+  });
+
+  it("[rev 3.50] (decision 369) the price basis of a PO purchase cannot be changed in its Koreksi (the PO's basis is kept)", async () => {
+    let po!: Po;
+    let lama = "";
+    const a = await siap("pemilik@contoh.test", async (x) => {
+      po = await buatPo(x);
+      lama = ((await aksiOk(x, "simpan_pembelian", muatanTerima(po, "NOTA-K3", "1", 111_000))).pembelian as { id: string }).id;
+    });
+    pasang(a, `/pembelian/${lama}/koreksi`);
+    await screen.findByRole("button", { name: /^Simpan koreksi/ });
+    const ppn = screen.getByLabelText("Harga termasuk PPN") as HTMLInputElement;
+    expect([ppn.checked, ppn.disabled]).toEqual([false, true]);
+  });
+
+  /** The owner's PO of 10 lembar of HPL-0001 (which also has a pak of 10), received in full; the pak's id and the old purchase. */
+  async function diterimaPenuh(nomor: string): Promise<{ a: AdapterPalsu; po: Po; lama: string }> {
+    let po!: Po;
+    let lama = "";
+    const a = await siap("pemilik@contoh.test", async (x) => {
+      const s = await satuanDari(x, CV, "HPL-0001");
+      await aksiOk(x, "simpan_barang", { versi: 1, barang: { id: s.barangId }, satuan: [{ id: null, satuan: "pak", isi: "10" }] });
+      po = await buatPo(x, "10");
+      lama = ((await aksiOk(x, "simpan_pembelian", muatanTerima(po, nomor, "10", 1_110_000))).pembelian as { id: string }).id;
+    });
+    return { a, po, lama };
+  }
+  async function tambahBarang(u: U, pilihan: RegExp) {
+    await u.type(screen.getByLabelText("Cari barang"), "HPL-0001");
+    await u.click(await within(await screen.findByRole("list", { name: "Pilihan barang" })).findByRole("button", { name: pilihan }));
+  }
+
+  it("[rev 3.50] (decision 369) a Koreksi that removes the linked line and adds the item again (here in another unit) keeps its PO line", async () => {
+    const u = userEvent.setup();
+    const { a, po, lama } = await diterimaPenuh("NOTA-K4");
+    pasang(a, `/pembelian/${lama}/koreksi`);
+    await screen.findByRole("button", { name: /^Simpan koreksi/ });
+    await u.click(screen.getByRole("button", { name: "Hapus baris 1" }));
+    await tambahBarang(u, /^HPL-0001 · .* · pak /);
+    await u.type(screen.getByLabelText("Harga baris 1"), "1000000");
+    await u.type(screen.getByLabelText("Alasan koreksi"), "satuan salah");
+    await u.click(screen.getByRole("button", { name: /^Simpan koreksi/ }));
+    await setujuiDenganPin(u);
+    expect(await screen.findByText(/Pembelian NOTA-K4 disimpan/)).toBeTruthy();
+    const pg = log(a, "koreksi_pembelian").at(-1)!.muatan.pengganti as M;
+    expect((pg.baris as M[]).map((b) => [b.qty, b.po_baris_id])).toEqual([["1", po.baris[0]!.id]]);
+    const b = (await a.detailPo(CV, po.id))!.baris[0]!;
+    expect([b.qtyDiterima, b.qtySisa]).toEqual(["10.000", "0.000"]);
+  });
+
+  it("[rev 3.50] (decision 369) a Koreksi that holds the item mostly unlinked: the refusal is shown on the line that must stay linked", async () => {
+    const u = userEvent.setup();
+    const { a, lama } = await diterimaPenuh("NOTA-K5");
+    pasang(a, `/pembelian/${lama}/koreksi`);
+    await screen.findByRole("button", { name: /^Simpan koreksi/ });
+    await gantiQty(u, 1, "7");
+    await tambahBarang(u, /^HPL-0001 · .* · lembar$/);
+    await gantiQty(u, 2, "2");
+    await u.type(screen.getByLabelText("Harga baris 2"), "100000");
+    await u.type(screen.getByLabelText("Alasan koreksi"), "qty salah");
+    await u.click(screen.getByRole("button", { name: /^Simpan koreksi/ }));
+    await setujuiDenganPin(u);
+    const baris = await screen.findAllByRole("row");
+    await waitFor(() => expect(within(baris[2]!).getByText("Baris ini harus tetap terkait ke PO.")).toBeTruthy());
+    expect(within(baris[1]!).queryByText("Baris ini harus tetap terkait ke PO.")).toBeNull();
+    expect(screen.queryByText(/Pembelian NOTA-K5 disimpan/)).toBeNull();
   });
 });
 
@@ -676,5 +811,36 @@ describe("[rev 3.50] (decision 365) the owner's PO decision is never lost from t
     expect(await screen.findByText(`PO ${po.nomor} disetujui`)).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole("group", { name: `Keputusan PO ${po.nomor}` })).toBeNull());
     expect(selectToko().disabled).toBe(false);
+  });
+
+  it("[rev 3.50] (decision 369) an ok decision that landed after the owner left /persetujuan is shown there once on coming back, never sent again", async () => {
+    const u = userEvent.setup();
+    const { a, po } = await menunggu();
+    const asli = a.aksiSekali.bind(a);
+    let lepas!: () => void;
+    const tahan = new Promise<void>((r) => { lepas = r; });
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (aksiN, toko, k, muatan) => {
+      if (aksiN === "putuskan_po") await tahan;   // the answer lands after the screen was left
+      return asli(aksiN, toko, k, muatan);
+    });
+    let v = pasang(a, "/persetujuan");
+    const b = await screen.findByRole("listitem", { name: `PO ${po.nomor}` });
+    await u.click(within(b).getByRole("button", { name: "Setujui" }));
+    v.unmount();
+    lepas();
+    await waitFor(() => expect(log(a, "putuskan_po").length).toBe(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await a.poMenunggu(CV)).map((x) => x.id)).not.toContain(po.id);
+    v = pasang(a, "/persetujuan");
+    expect(await screen.findByText(`PO ${po.nomor} disetujui`)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("group", { name: `Keputusan PO ${po.nomor}` })).toBeNull());
+    expect(log(a, "putuskan_po").length).toBe(1);
+    // shown once: the stored result is gone
+    v.unmount();
+    pasang(a, "/persetujuan");
+    await screen.findByRole("heading", { name: "Persetujuan" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText(`PO ${po.nomor} disetujui`)).toBeNull();
+    expect(log(a, "putuskan_po").length).toBe(1);
   });
 });

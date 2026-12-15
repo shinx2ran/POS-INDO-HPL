@@ -4,7 +4,8 @@
 // estimate and lines, decided with "Setujui"/"Tolak" and a note (putuskan_po through KeputusanPo, no expiry); read again with the list.
 // [rev 3.50] (decision 365) A PO whose decision is still open in this tab (on its way or frozen) stays listed, as it was when the decision
 // was sent, also once PoMenunggu no longer lists it (and after leaving and coming back), so the decision is settled here and the store stays
-// locked meanwhile; a refused decision is shown with the PO's number, also when the PO leaves the list.
+// locked meanwhile; a refused decision is shown with the PO's number, also when the PO leaves the list. [rev 3.50] (decision 369) An ok
+// decision that landed after the owner left this page is shown here once on coming back ("PO X disetujui/ditolak"), then dropped.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Jawaban } from "@pos/kontrak";
