@@ -862,14 +862,23 @@ body {
     gap: 10px;
     min-width: 0;
   }
+  /* The real input lies invisible OVER the whole row, so a tap or click on the drawn button (or the file name) lands on it
+     and opens the device's file chooser. (It used to be a clipped 1px box beside the button: the button itself did nothing
+     for touch and mouse, only the keyboard reached the input.) */
   .pilih-berkas-input {
     position: absolute;
-    inset: 0 auto 0 0;
-    width: 1px;
-    height: 1px;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
     opacity: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
+    cursor: pointer;
+  }
+  .pilih-berkas-input:disabled {
+    cursor: not-allowed;
+  }
+  .pilih-berkas-input::file-selector-button {
+    cursor: pointer;
   }
   .pilih-berkas-tombol {
     display: inline-flex;

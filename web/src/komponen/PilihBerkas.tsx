@@ -1,9 +1,9 @@
 import { useState } from "react";
 
 /**
- * The file picker of the import screens: a real button with an icon and the chosen file's name. The real
- * `<input type="file">` stays in the DOM (visually hidden, still focusable, so keyboard and tests reach it);
- * the visible button shows a focus ring while the input has focus. Behaviour is the input's own.
+ * The file picker of the import screens: a drawn button with an icon and the chosen file's name. The real
+ * `<input type="file">` lies invisible over the whole row (app.css), so a tap, a click and the keyboard all reach
+ * it; the drawn button shows a focus ring while the input has focus. Behaviour is the input's own.
  */
 export function PilihBerkas({ label, accept, disabled, onPilih }: {
   label: string;

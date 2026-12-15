@@ -311,6 +311,20 @@ try {
   await page.getByText("Tidak ada utang supplier").waitFor();
   ok("Utang supplier: the debt shown and paid off");
 
+  // The import screens' file picker: a tap on the DRAWN "Pilih berkas" button must open the device's file chooser (the real
+  // input lies invisible over it). A pointer click at the button's centre, as a finger or a mouse does, not a click on the input.
+  await page.evaluate(() => { history.pushState({}, "", "/pelanggan/impor"); dispatchEvent(new PopStateEvent("popstate")); });
+  const tombolBerkas = page.locator(".pilih-berkas-tombol").first();
+  await tombolBerkas.waitFor();
+  const kotak = await tombolBerkas.boundingBox();
+  if (!kotak) throw new Error("the Pilih berkas button has no box");
+  const [pemilih] = await Promise.all([
+    page.waitForEvent("filechooser", { timeout: 5000 }),
+    page.mouse.click(kotak.x + kotak.width / 2, kotak.y + kotak.height / 2),
+  ]);
+  if (pemilih.isMultiple()) throw new Error("the file chooser takes several files");
+  ok("Impor: a tap on the Pilih berkas button opens the file chooser");
+
   // [8.4] Laporan > Penjualan as the owner: the day's sale lines in a table, the owner's Margin tab, the Excel download
   await page.getByRole("link", { name: "Laporan", exact: true }).click();
   await page.getByRole("link", { name: "Penjualan", exact: true }).click();
