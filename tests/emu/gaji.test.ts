@@ -53,9 +53,16 @@ beforeAll(async () => {
   expect((await setelAdmin(false)).ok).toBe(true);
 }, 60_000);
 afterAll(async () => {
-  if (admin && SLIP) await langsung(admin, "batalkan_slip_gaji", { versi: 1, slip_id: SLIP, alasan: "Uji emu selesai" }).catch(() => undefined);
+  if (admin && SLIP) {
+    await langsung(admin, "batalkan_slip_gaji", { versi: 1, slip_id: SLIP, alasan: "Uji emu selesai", sudah_dibayar: false }).catch(() => undefined);
+  }
   if (pemilik && SLIP_BAYAR) {
-    await langsung(pemilik, "batalkan_slip_gaji", { versi: 1, slip_id: SLIP_BAYAR, alasan: "Uji emu selesai" }).catch(() => undefined);
+    // paid or not, depending on where the test stopped (decision 382: sudah_dibayar must match)
+    for (const sudah of [true, false]) {
+      const j = await langsung(pemilik, "batalkan_slip_gaji", { versi: 1, slip_id: SLIP_BAYAR, alasan: "Uji emu selesai", sudah_dibayar: sudah })
+        .catch(() => undefined);
+      if (j?.ok) break;
+    }
   }
   if (admin && KARYAWAN) await langsung(admin, "simpan_karyawan", { versi: 1, karyawan: { id: KARYAWAN, aktif: false } }).catch(() => undefined);
   await Promise.all([pemilik, admin, kasir, luar].map((p) => p?.tutup()));
@@ -113,9 +120,9 @@ describe("the admin's employee and slip through route A (AksiLangsung), admin_pe
   });
 
   it("a kasir cannot make one (PERAN_TIDAK_BOLEH); the admin cancels it (posdb tidy-up): dibatalkan in DetailSlipGaji", async () => {
-    expect(await langsung(kasir, "batalkan_slip_gaji", { versi: 1, slip_id: SLIP, alasan: "Coba" }))
+    expect(await langsung(kasir, "batalkan_slip_gaji", { versi: 1, slip_id: SLIP, alasan: "Coba", sudah_dibayar: false }))
       .toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH" });
-    const j = await langsung(admin, "batalkan_slip_gaji", { versi: 1, slip_id: SLIP, alasan: "Uji emu selesai" });
+    const j = await langsung(admin, "batalkan_slip_gaji", { versi: 1, slip_id: SLIP, alasan: "Uji emu selesai", sudah_dibayar: false });
     expect(j.ok, JSON.stringify(j)).toBe(true);
     SLIP = "";
     const d = await detail(pemilik, CV, j.data.slip_gaji.id);
@@ -152,9 +159,9 @@ describe("[rev 3.51] the admin pays a slip with the owner's approval (decisions 
     expect(p.map((x) => [x.status, x.bayarTempat, x.bayarTanggal, x.bayarOleh, x.bayarPersetujuanId]))
       .toEqual([["dibayar", "rekening", hari, ADMIN, pid]]);
     // only the owner cancels a paid slip; the money goes back to the bank account (posdb tidy-up)
-    expect(await langsung(admin, "batalkan_slip_gaji", { versi: 1, slip_id: SLIP_BAYAR, alasan: "Coba" }))
+    expect(await langsung(admin, "batalkan_slip_gaji", { versi: 1, slip_id: SLIP_BAYAR, alasan: "Coba", sudah_dibayar: true }))
       .toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { status: "dibayar" } });
-    const c = await langsung(pemilik, "batalkan_slip_gaji", { versi: 1, slip_id: SLIP_BAYAR, alasan: "Uji emu selesai" });
+    const c = await langsung(pemilik, "batalkan_slip_gaji", { versi: 1, slip_id: SLIP_BAYAR, alasan: "Uji emu selesai", sudah_dibayar: true });
     expect(c.ok, JSON.stringify(c)).toBe(true);
     expect([c.data.mutasi_uang.tempat, Number(c.data.mutasi_uang.jumlah)]).toEqual(["rekening", 2_330_000]);
     SLIP_BAYAR = "";

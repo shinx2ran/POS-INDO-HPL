@@ -264,11 +264,14 @@ export class GajiPalsu {
     return { slip_gaji: this.json(s) };
   }
 
-  /** batalkan_slip_gaji (decisions 375, 380) */
+  /** batalkan_slip_gaji (decisions 375, 380, 382) */
   private batalkanSlip(c: Ctx, m: M): unknown {
     const id = normalUuid(bacaUuid(m, "slip_id", true, "slip_id")) as string;
     const alasan = bacaTeks(m, "alasan", false, "alasan", 200);
     if (alasan === null) throw new Tolak("ALASAN_WAJIB", { kolom: "alasan" });
+    // decision 382: the status the screen showed, required
+    const sudah = bacaBool(m, "sudah_dibayar", "sudah_dibayar", null);
+    if (sudah === null) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "sudah_dibayar" });
     const s = this.slip.find((x) => x.id === id && x.tokoId === c.toko);
     if (!s) throw new Tolak("SLIP_GAJI_TIDAK_DITEMUKAN", { slip_id: id });
     const st = this.status(s);
@@ -277,12 +280,14 @@ export class GajiPalsu {
     if (st === "dibayar") {
       if (c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { slip_id: s.id, status: st, peran: c.peran, aksi: "batalkan_slip_gaji" });
       const o = this.bayarnya(s.id)!;
+      // paid after the screen read it: never reversed unseen
+      if (!sudah) throw new Tolak("SLIP_GAJI_SUDAH_DIBAYAR", { slip_id: s.id, mutasi_uang_id: o.id });
       cermin = {
         id: this.i.idBaru("6d"), tokoId: c.toko, tempat: o.tempat, sesiId: null, jenis: "gaji", jumlah: -o.jumlah, catatan: alasan, waktu: c.waktu,
         dibuatOleh: c.uid, membalikMutasiId: o.id!, slipGajiId: s.id, slipGajiDibayar: null,
       };
       this.i.mutasi.push(cermin);
-    }
+    } else if (sudah) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "sudah_dibayar", slip_id: s.id });
     const b: BatalPalsu = { id: this.i.idBaru("6c"), slipGajiId: s.id, tokoId: c.toko, alasan, dibuatOleh: c.uid, permintaanAksiId: c.kunci, dibuatPada: c.waktu };
     this.batal.push(b);
     return { slip_gaji: this.json(s), slip_gaji_batal_id: b.id, mutasi_uang: cermin ? this.jsonMutasi(cermin, c.tanggal) : null };

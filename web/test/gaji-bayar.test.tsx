@@ -4,7 +4,7 @@
 // nothing; an unknown outcome is frozen, comes back frozen after leaving, and Kirim ulang records it once; the two stores never mix (a payload
 // names only the shown store's slips and goes to that store); "Karyawan" and "Gaji karyawan" for the owner and every admin, also where
 // admin_penuh is off. Every name and number is invented.
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -125,6 +125,65 @@ describe("Bayar gaji by the owner", () => {
     await u.click(await screen.findByRole("button", { name: "Bayar gaji" }));
     expect(within(screen.getByRole("group", { name: "Bayar gaji" })).getAllByRole("checkbox").map((c) => c.getAttribute("aria-label")))
       .toEqual(["Pilih semua", "Bayar INV-GJ-2612-002"]);
+  });
+});
+
+describe("Bayar gaji follows the period shown", () => {
+  it("a period change drops the old period's slips at once; Bayar gaji waits for the new read; a late answer of an older period is ignored", async () => {
+    const u = userEvent.setup();
+    let jan: M = {};
+    const a = await siap("pemilik@contoh.test", async (x) => {
+      await duaSlip(x);
+      const citra = x.gaji.tambahKaryawan(CV, { nama: "Citra Contoh", gajiPokok: 1_000_000, uangHadirPerHari: 0 });
+      jan = (await aksi(x, "simpan_slip_gaji", { versi: 1, karyawan_id: citra, periode: "2027-01", hari_kerja: 22, hari_hadir: 0, gaji_pokok: 1_000_000,
+        uang_hadir_per_hari: 0, insentif: 0, tambahan: 0, tambahan_catatan: null, potongan: 0, potongan_catatan: null, pph21: 0, catatan: null,
+        total_tampil: 1_000_000 })).slip_gaji as M;
+    });
+    const asli = a.slipGajiPeriode.bind(a);
+    const ditahan = new Map<string, () => void>();
+    vi.spyOn(a, "slipGajiPeriode").mockImplementation(async (toko, periode) => {
+      if (tahan.has(periode)) { tahan.delete(periode); await new Promise<void>((r) => ditahan.set(periode, r)); }
+      return asli(toko, periode);
+    });
+    const tahan = new Set<string>();
+    pasang(a, "/gaji");
+    await screen.findByText("INV-GJ-2612-001");
+    const tombol = () => screen.getByRole("button", { name: "Bayar gaji" });
+    expect(nonaktif(tombol())).toBe(false);
+
+    // January's read is held back: December's slips are gone at once and nothing can be paid
+    tahan.add("2027-01");
+    fireEvent.change(screen.getByLabelText("Periode"), { target: { value: "2027-01" } });
+    expect(await screen.findByText("Slip gaji Januari 2027")).toBeTruthy();
+    await waitFor(() => expect(ditahan.has("2027-01")).toBe(true));
+    expect(screen.queryByText("INV-GJ-2612-001")).toBeNull();
+    expect(screen.queryByText("INV-GJ-2612-002")).toBeNull();
+    expect(nonaktif(tombol())).toBe(true);
+    ditahan.get("2027-01")!();
+    expect(await screen.findByText("INV-GJ-2701-001")).toBeTruthy();
+    await waitFor(() => expect(nonaktif(tombol())).toBe(false));
+
+    // back to December (held), then January again: December's late answer does not come back under January
+    tahan.add("2026-12");
+    fireEvent.change(screen.getByLabelText("Periode"), { target: { value: "2026-12" } });
+    await waitFor(() => expect(ditahan.has("2026-12")).toBe(true));
+    expect(nonaktif(tombol())).toBe(true);
+    fireEvent.change(screen.getByLabelText("Periode"), { target: { value: "2027-01" } });
+    expect(await screen.findByText("INV-GJ-2701-001")).toBeTruthy();
+    ditahan.get("2026-12")!();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText("Slip gaji Januari 2027")).toBeTruthy();
+    expect(screen.queryByText("INV-GJ-2612-001")).toBeNull();
+
+    // the payment names January's slip only, under January's heading
+    await u.click(tombol());
+    const f = screen.getByRole("group", { name: "Bayar gaji" });
+    expect(within(f).getByText("Bayar gaji · Januari 2027")).toBeTruthy();
+    expect(within(f).getAllByRole("checkbox").map((c) => c.getAttribute("aria-label"))).toEqual(["Pilih semua", "Bayar INV-GJ-2701-001"]);
+    await modalKeKas(a, 1_000_000);
+    await u.click(within(f).getByRole("button", { name: "Bayar" }));
+    expect(await screen.findByText("Gaji Januari 2027 dibayar: 1 slip, Rp 1.000.000 dari Kas kantor")).toBeTruthy();
+    expect(log(a, "bayar_gaji").map((x) => x.muatan)).toEqual([{ versi: 1, slip_ids: [jan.id], tempat: "kas" }]);
   });
 });
 
@@ -339,7 +398,7 @@ describe("the payroll menu and the admin's tiles", () => {
       const [s1] = await duaSlip(x);
       const citra = x.gaji.tambahKaryawan(CV, { nama: "Citra Contoh", gajiPokok: 1_000_000, uangHadirPerHari: 0 });
       const s3 = await buatSlip(x, citra, { gaji_pokok: 1_000_000, uang_hadir_per_hari: 0 });
-      await aksi(x, "batalkan_slip_gaji", { versi: 1, slip_id: s3.id, alasan: "Salah" });
+      await aksi(x, "batalkan_slip_gaji", { versi: 1, slip_id: s3.id, alasan: "Salah", sudah_dibayar: false });
       await aksi(x, "bayar_gaji", { versi: 1, slip_ids: [s1.id], tempat: "rekening" });
     });
     pasang(a, "/admin");

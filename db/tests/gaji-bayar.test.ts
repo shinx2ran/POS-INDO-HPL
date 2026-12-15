@@ -46,8 +46,9 @@ async function slipBaru(total: number, toko = CV, o: OpsiAksi = toko === CV ? t(
 const muatanBayar = (ids: string[], lain: J = {}): J => ({ versi: 1, slip_ids: ids, tempat: "kas", ...lain });
 const bayar = (uid: string, ids: string[], lain: J = {}, toko = CV, o: OpsiAksi = toko === CV ? t() : t2()) =>
   aksi(k, uid, toko, "bayar_gaji", muatanBayar(ids, lain), o);
-const batal = (uid: string, slip: string, alasan = "Salah bayar", toko = CV, o: OpsiAksi = t6()) =>
-  aksi(k, uid, toko, "batalkan_slip_gaji", { versi: 1, slip_id: slip, alasan }, o);
+/** `sudah`: the status the screen showed (sudah_dibayar, decision 382); here a paid slip unless said otherwise. */
+const batal = (uid: string, slip: string, alasan = "Salah bayar", toko = CV, o: OpsiAksi = t6(), sudah = true) =>
+  aksi(k, uid, toko, "batalkan_slip_gaji", { versi: 1, slip_id: slip, alasan, sudah_dibayar: sudah }, o);
 /** The payload without versi and persetujuan_id: what the owner approves (rincian, key 'muatan'). */
 const rincianDari = (m: J): J => {
   const r = { ...m };
@@ -165,7 +166,7 @@ describe("bayar_gaji by the owner", () => {
     const lunas = await slipBaru(110_000);
     const lunasBayar = (await aksiOk(k, PEMILIK, CV, "bayar_gaji", muatanBayar([lunas.id], { tempat: "rekening" }), t())).data.mutasi_uang[0].id;
     const batalS = await slipBaru(120_000);
-    const batalId = (await aksiOk(k, PEMILIK, CV, "batalkan_slip_gaji", { versi: 1, slip_id: batalS.id, alasan: "Salah" }, t())).data.slip_gaji_batal_id;
+    const batalId = (await aksiOk(k, PEMILIK, CV, "batalkan_slip_gaji", { versi: 1, slip_id: batalS.id, alasan: "Salah", sudah_dibayar: false }, t())).data.slip_gaji_batal_id;
     const nol = await slipBaru(0);
     const t2Slip = await slipBaru(130_000, TOKO2);
     const asing = kunciBaru();
@@ -358,7 +359,7 @@ describe("bayar_gaji by an admin (admin_penuh off): always with the owner's appr
     const lunas = await slipBaru(34_000);
     await aksiOk(k, PEMILIK, CV, "bayar_gaji", muatanBayar([lunas.id], { tempat: "rekening" }), t());
     const batalS = await slipBaru(35_000);
-    await aksiOk(k, PEMILIK, CV, "batalkan_slip_gaji", { versi: 1, slip_id: batalS.id, alasan: "Salah" }, t());
+    await aksiOk(k, PEMILIK, CV, "batalkan_slip_gaji", { versi: 1, slip_id: batalS.id, alasan: "Salah", sudah_dibayar: false }, t());
     const nol = await slipBaru(0);
     const r = rincianDari(muatanBayar([s.id]));
     for (const uid of [KASIR, SENIOR, KONSULTAN]) {
@@ -422,7 +423,7 @@ describe("two users at once: one payment per slip, one balance", () => {
     try {
       const [p, c]: Jawaban[] = await Promise.all([
         aksi(k, PEMILIK, CV, "bayar_gaji", muatanBayar([s.id], { tempat: "rekening" }), t()),
-        aksi(k2, ADMIN, CV, "batalkan_slip_gaji", { versi: 1, slip_id: s.id, alasan: "Dobel" }, t()),
+        aksi(k2, ADMIN, CV, "batalkan_slip_gaji", { versi: 1, slip_id: s.id, alasan: "Dobel", sudah_dibayar: false }, t()),
       ]);
       expect([p.ok, c.ok].filter(Boolean), JSON.stringify([p, c])).toHaveLength(1);
       if (p.ok) {
@@ -473,7 +474,7 @@ describe("batalkan_slip_gaji of a paid slip: the owner only; the money comes bac
   it("an unpaid slip cancelled by the admin writes no money row (mutasi_uang null)", async () => {
     const s = await slipBaru(66_000);
     const a = await jejak();
-    const j = await batal(ADMIN, s.id);
+    const j = await batal(ADMIN, s.id, "Salah bayar", CV, t6(), false);
     expect(j.ok, JSON.stringify(j)).toBe(true);
     expect(j.data.mutasi_uang).toBeNull();
     expect((await jejak()).uang).toBe(a.uang);
@@ -524,6 +525,61 @@ describe("batalkan_slip_gaji of a paid slip: the owner only; the money comes bac
     ]);
     // the back office's expense list is about 'biaya' and 'kas_keluar_lain' only
     expect(await bacaView(k, "VBiaya", "v.jenis = 'gaji'")).toEqual([]);
+  });
+
+  it("[decision 382] the owner's screen showed 'Belum dibayar' (sudah_dibayar false) but the slip is paid: SLIP_GAJI_SUDAH_DIBAYAR {slip_id, mutasi_uang_id}; no mirror row; the admin still PERAN_TIDAK_BOLEH", async () => {
+    await aturKas(500_000);
+    const s = await slipBaru(81_000);
+    // the owner opens "Batalkan slip": the screen reads the slip unpaid
+    expect(await vSlip(s.id)).toMatchObject({ status: "belum_dibayar" });
+    // another device pays it meanwhile
+    const pay = (await aksiOk(k, PEMILIK, CV, "bayar_gaji", muatanBayar([s.id]), t())).data.mutasi_uang[0];
+    expect(await saldoKas()).toBe(419_000);
+    const a = await jejak();
+    // the owner confirms with the status the dialog showed
+    const j = await batal(PEMILIK, s.id, "Salah orang", CV, t6(), false);
+    expect(j).toMatchObject({ ok: false, kode: "SLIP_GAJI_SUDAH_DIBAYAR" });
+    expect(j.rincian).toEqual({ slip_id: s.id, mutasi_uang_id: pay.id });
+    expect(await jejak()).toEqual(a);
+    expect(await hitung("mutasi_uang", "membalik_mutasi_id = $1", [pay.id])).toBe(0);
+    expect(await saldoKas()).toBe(419_000);
+    expect(await status(s.id)).toBe("dibayar");
+    // an admin whose screen showed it unpaid or paid: the role rule comes first
+    for (const sudah of [false, true]) {
+      expect(await batal(ADMIN, s.id, "Salah orang", CV, t6(), sudah)).toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH",
+        rincian: { slip_id: s.id, status: "dibayar", peran: "admin" } });
+    }
+    expect(await jejak()).toEqual(a);
+    // read again (now 'Dibayar'), the owner's cancel gives the money back
+    const ok = await batal(PEMILIK, s.id, "Salah orang", CV, t6(), true);
+    expect(ok.ok, JSON.stringify(ok)).toBe(true);
+    expect(ok.data.mutasi_uang).toMatchObject({ jumlah: 81_000, membalik_mutasi_id: pay.id });
+    expect(await saldoKas()).toBe(500_000);
+  });
+
+  it("[decision 382] the race on two connections: the owner's cancel (sudah_dibayar false) and a payment at once: never a payment cancelled unseen", async () => {
+    await aturKas(500_000);
+    const s = await slipBaru(82_000);
+    const k2 = await db.bukaLagi();
+    try {
+      const [p, c]: Jawaban[] = await Promise.all([
+        aksi(k, PEMILIK, CV, "bayar_gaji", muatanBayar([s.id]), t()),
+        aksi(k2, PEMILIK, CV, "batalkan_slip_gaji", { versi: 1, slip_id: s.id, alasan: "Dobel", sudah_dibayar: false }, t6()),
+      ]);
+      expect([p.ok, c.ok].filter(Boolean), JSON.stringify([p, c])).toHaveLength(1);
+      expect(await hitung("mutasi_uang", "slip_gaji_id = $1 AND membalik_mutasi_id IS NOT NULL", [s.id])).toBe(0);
+      if (p.ok) {
+        expect(c).toMatchObject({ kode: "SLIP_GAJI_SUDAH_DIBAYAR", rincian: { slip_id: s.id, mutasi_uang_id: p.data.mutasi_uang[0].id } });
+        expect(await status(s.id)).toBe("dibayar");
+        expect(await saldoKas()).toBe(418_000);
+      } else {
+        expect(p).toMatchObject({ kode: "SLIP_GAJI_SUDAH_DIBATALKAN", rincian: { slip_id: s.id } });
+        expect(await status(s.id)).toBe("dibatalkan");
+        expect(await saldoKas()).toBe(500_000);
+      }
+    } finally {
+      await k2.end();
+    }
   });
 
   it("a slip paid from the bank account comes back to the bank account", async () => {

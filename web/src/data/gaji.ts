@@ -251,8 +251,10 @@ export function muatanSlip(f: FormSlip): HasilMuatan {
     },
   };
 }
-/** batalkan_slip_gaji {versi, slip_id, alasan}. */
-export const muatanBatalSlip = (slipId: string, alasan: string): R => ({ versi: 1, slip_id: slipId, alasan: alasan.trim() });
+/** batalkan_slip_gaji {versi, slip_id, alasan, sudah_dibayar}. `sudahDibayar`: the status the dialog showed (decision 382: a slip paid
+ *  meanwhile is refused SLIP_GAJI_SUDAH_DIBAYAR, never reversed unseen). */
+export const muatanBatalSlip = (slipId: string, alasan: string, sudahDibayar: boolean): R =>
+  ({ versi: 1, slip_id: slipId, alasan: alasan.trim(), sudah_dibayar: sudahDibayar });
 /** bayar_gaji {versi, slip_ids, tempat, persetujuan_id?} (the admin's approval of kind 'gaji' binds the payload without versi and persetujuan_id). */
 export const muatanBayarGaji = (slipIds: string[], tempat: "kas" | "rekening", persetujuanId: string | null = null): R =>
   ({ versi: 1, slip_ids: [...slipIds], tempat, ...(persetujuanId ? { persetujuan_id: persetujuanId } : {}) });
@@ -283,8 +285,10 @@ export const keteranganBayar = (s: Pick<SlipGaji, "bayarTanggal" | "bayarTempat"
   [s.bayarTanggal ? tanggalTampil(s.bayarTanggal) : null, s.bayarTempat ? LABEL_TEMPAT_GAJI[s.bayarTempat] : null].filter(Boolean).join(" · ");
 
 /** The heading of a payroll refusal where the code alone says too little (the rest: PESAN_KODE's text). */
-export function judulTolakGaji(j: { kode: string; rincian?: unknown } | null): string | undefined {
+export function judulTolakGaji(j: { aksi?: string; kode: string; rincian?: unknown } | null): string | undefined {
   const r = (j?.rincian ?? {}) as Record<string, unknown>;
+  // decision 382: the cancel dialog showed the slip unpaid, but it was paid meanwhile
+  if (j?.kode === "SLIP_GAJI_SUDAH_DIBAYAR" && j.aksi === "batalkan_slip_gaji") return "Slip ini baru saja dibayar. Periksa lagi sebelum membatalkan.";
   if (j?.kode === "MUATAN_TIDAK_VALID") {
     if (r.kolom === "periode") return "Periode slip tidak boleh: mulai Desember 2026 sampai bulan depan.";
     if (r.kolom === "total") return "Total gaji tidak boleh minus.";

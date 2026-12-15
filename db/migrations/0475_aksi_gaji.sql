@@ -201,12 +201,16 @@ BEGIN
   RETURN jsonb_build_object('data', jsonb_build_object('slip_gaji', _slip_json(v_s.id)), 'peringatan', '[]'::jsonb);
 END $$;
 
--- batalkan_slip_gaji (4.10 "Penggajian" [rev 3.51], decisions 375, 380): {versi: 1, slip_id, alasan}. pemilik, or any
--- admin of the store; a paid slip the pemilik only.
---   1. caller; 2. payload (alasan required: ALASAN_WAJIB {kolom: 'alasan'}); 3. the store lock; 4. the slip of this
---   store (SLIP_GAJI_TIDAK_DITEMUKAN {slip_id}; another store's alike); 5. its status: 'dibatalkan'
---   SLIP_GAJI_SUDAH_DIBATALKAN {slip_id, batal_id}; 'dibayar' by an admin PERAN_TIDAK_BOLEH {slip_id, status: 'dibayar',
---   peran, aksi}; 6. [rev 3.51] a paid slip: the payment's mirror row (kind 'gaji', plus the payment's amount, the same
+-- batalkan_slip_gaji (4.10 "Penggajian" [rev 3.51], decisions 375, 380, 382): {versi: 1, slip_id, alasan,
+-- sudah_dibayar}. pemilik, or any admin of the store; a paid slip the pemilik only.
+--   1. caller; 2. payload (alasan required: ALASAN_WAJIB {kolom: 'alasan'}; [rev 3.51] (decision 382) sudah_dibayar, the
+--   status the screen showed, a required JSON boolean: else MUATAN_TIDAK_VALID {kolom: 'sudah_dibayar'}); 3. the store
+--   lock; 4. the slip of this store (SLIP_GAJI_TIDAK_DITEMUKAN {slip_id}; another store's alike); 5. its status:
+--   'dibatalkan' SLIP_GAJI_SUDAH_DIBATALKAN {slip_id, batal_id}; 'dibayar' by an admin PERAN_TIDAK_BOLEH {slip_id,
+--   status: 'dibayar', peran, aksi} (the role first, whatever sudah_dibayar says); [rev 3.51] (decision 382) 'dibayar'
+--   with sudah_dibayar false (paid after the screen read it: a payment is never reversed unseen) SLIP_GAJI_SUDAH_DIBAYAR
+--   {slip_id, mutasi_uang_id}; 'belum_dibayar' with sudah_dibayar true MUATAN_TIDAK_VALID {kolom: 'sudah_dibayar',
+--   slip_id}; 6. [rev 3.51] a paid slip: the payment's mirror row (kind 'gaji', plus the payment's amount, the same
 --   place, slip_gaji_id = the slip, membalik_mutasi_id = the payment, catatan = alasan, dated today: the money goes back
 --   to kas or the bank account, the payment keeps its own date) and one audit row for it; 7. the slip_gaji_batal row and
 --   one audit row. The employee and period are then free for a new slip.
@@ -217,13 +221,16 @@ LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_tanggal date := (ctx ->> 'tanggal')::date;
-  v_peran text; v_id uuid; v_alasan text; v_s slip_gaji; v_status text; v_b slip_gaji_batal; v_o mutasi_uang; v_u mutasi_uang;
+  v_peran text; v_id uuid; v_alasan text; v_sudah boolean; v_s slip_gaji; v_status text; v_b slip_gaji_batal; v_o mutasi_uang;
+  v_u mutasi_uang;
 BEGIN
   v_peran := _cek_pemanggil_gaji(ctx);                                  -- 1
   PERFORM _m_versi(m, 1);                                               -- 2
   v_id := _m_uuid(m, 'slip_id', true, 'slip_id');
   v_alasan := _m_teks(m, 'alasan', false, 'alasan', 200);
   IF v_alasan IS NULL THEN PERFORM _tolak('ALASAN_WAJIB', jsonb_build_object('kolom', 'alasan')); END IF;
+  v_sudah := _m_bool(m, 'sudah_dibayar', 'sudah_dibayar', NULL);        -- [rev 3.51] (decision 382) required
+  IF v_sudah IS NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'sudah_dibayar')); END IF;
   PERFORM _kunci_toko(v_toko);                                          -- 3
   SELECT * INTO v_s FROM slip_gaji WHERE id = v_id AND toko_id = v_toko;   -- 4
   IF NOT FOUND THEN PERFORM _tolak('SLIP_GAJI_TIDAK_DITEMUKAN', jsonb_build_object('slip_id', v_id)); END IF;
@@ -237,8 +244,11 @@ BEGIN
       PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('slip_id', v_s.id, 'status', v_status, 'peran', v_peran,
         'aksi', ctx ->> 'aksi'));
     END IF;
-    SELECT * INTO v_o FROM mutasi_uang u WHERE u.slip_gaji_dibayar = v_s.id;   -- 6
-    INSERT INTO mutasi_uang (id, toko_id, tempat, sesi_kas_id, jenis, jumlah, tanggal, waktu, nota_id, pembayaran_id,
+    SELECT * INTO v_o FROM mutasi_uang u WHERE u.slip_gaji_dibayar = v_s.id;
+    IF NOT v_sudah THEN                                                 -- decision 382: paid after the screen read it
+      PERFORM _tolak('SLIP_GAJI_SUDAH_DIBAYAR', jsonb_build_object('slip_id', v_s.id, 'mutasi_uang_id', v_o.id));
+    END IF;
+    INSERT INTO mutasi_uang (id, toko_id, tempat, sesi_kas_id, jenis, jumlah, tanggal, waktu, nota_id, pembayaran_id,   -- 6
         piutang_awal_id, pembayaran_supplier_id, persetujuan_id, catatan, utang_supplier_lama, retur_toqoo,
         dibuat_oleh, permintaan_aksi_id, dibuat_pada, pinjaman_id, aset_tetap_id, jenis_pajak, masa, sumber, utang_lama,
         pindah_uang_id, penerima, nomor_bukti, membalik_mutasi_id, slip_gaji_id, slip_gaji_dibayar)
@@ -249,6 +259,8 @@ BEGIN
     RETURNING * INTO v_u;
     PERFORM _audit(ctx, v_toko, 'mutasi_uang', v_u.id::text, NULL, jsonb_build_object('jenis', 'gaji', 'tempat', v_u.tempat,
       'jumlah', v_u.jumlah, 'membalik_mutasi_id', v_o.id, 'slip_gaji_id', v_s.id, 'nomor', v_s.nomor, 'alasan', v_alasan));
+  ELSIF v_sudah THEN                                                    -- decision 382: the screen showed it paid
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'sudah_dibayar', 'slip_id', v_s.id));
   END IF;
   INSERT INTO slip_gaji_batal (id, slip_gaji_id, toko_id, alasan, dibuat_oleh, permintaan_aksi_id, dibuat_pada)   -- 7
   VALUES (gen_random_uuid(), v_s.id, v_toko, v_alasan, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu)

@@ -326,7 +326,7 @@ only"; no employee table exists; `pengguna` is logins only and is not reused):
   admin) takes the amounts (pre-filled on screen from the employee; may be typed, e.g. a part month) and `total_tampil`
   (must equal the computed total, as purchases). The employee must be of this store and active. One active slip per
   employee and period: refused `SLIP_GAJI_SUDAH_ADA {slip_id, nomor}` under the lock, with a row rule as backstop.
-- **`slip_gaji_batal`** (insert-only, one per slip): `batalkan_slip_gaji {slip_id, alasan}`. Unpaid: pemilik or admin.
+- **`slip_gaji_batal`** (insert-only, one per slip): `batalkan_slip_gaji {slip_id, alasan, sudah_dibayar}` (the status the screen showed; a mismatch is refused, decision 382). Unpaid: pemilik or admin.
   Paid: pemilik only, and the same action writes the payment's mirror row (kind `gaji`, plus, `membalik_mutasi_id`,
   same place, dated today). Then a new slip for that period may be made.
 - **Payment.** New money kind `gaji` (minus; kas or rekening, never laci; mirror plus as `biaya`'s), new column
@@ -358,7 +358,7 @@ only"; no employee table exists; `pengguna` is logins only and is not reused):
 | A2 | Faktur check (table, action, view, screen) | Opus worker (DB), worker (screen); breaker | done (7b5a5a0, 20dd670; all checks pass; Opus re-checks: ship) |
 | A3 | Office cash `kas`, `pindah_uang`, `catat_biaya`, expense categories, reads, screens | Opus worker; breaker (money) | done (a415d4f, d660cfb, a8c6d04 + re-check fixes; all checks pass; Opus re-checks: ship) |
 | A4 | Purchase order and its realisation | Opus worker; breaker (money, stock) | done (a5ce0d1, 76b5fd3 + five re-check rounds; all checks pass; last Opus re-check: ship) |
-| A5 | Employees, payroll slips, payment, print | Opus worker; breaker (money) | to do |
+| A5 | Employees, payroll slips, payment, print | Opus worker; breaker (money) | done (review: 3 web fixes, decision 382) |
 
 A1 review notes (15 Dec): reviews found and fixed (each with a test that failed first) the admin's reach into the other store
 through the shared supplier record: edits, the Barang K link, a rename that orphaned waiting items, the faktur NPWP fill and

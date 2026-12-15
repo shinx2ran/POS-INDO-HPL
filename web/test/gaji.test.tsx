@@ -130,6 +130,9 @@ describe("gaji.ts", () => {
     expect(judulTolakGaji({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "periode" } })).toBe("Periode slip tidak boleh: mulai Desember 2026 sampai bulan depan.");
     expect(judulTolakGaji({ kode: "PERAN_TIDAK_BOLEH", rincian: { status: "dibayar" } })).toBe("Slip yang sudah dibayar hanya bisa dibatalkan pemilik.");
     expect(judulTolakGaji({ kode: "SLIP_GAJI_SUDAH_ADA", rincian: {} })).toBeUndefined();
+    // [decision 382] paid meanwhile: its own words on a cancellation; a payment keeps the code's text
+    expect(judulTolakGaji({ aksi: "batalkan_slip_gaji", kode: "SLIP_GAJI_SUDAH_DIBAYAR", rincian: {} })).toBe("Slip ini baru saja dibayar. Periksa lagi sebelum membatalkan.");
+    expect(judulTolakGaji({ aksi: "bayar_gaji", kode: "SLIP_GAJI_SUDAH_DIBAYAR", rincian: {} })).toBeUndefined();
   });
 });
 
@@ -370,7 +373,7 @@ describe("Lihat slip and Batalkan slip", () => {
     await u.click(within(f).getByRole("button", { name: "Batalkan slip" }));
     expect(await screen.findByText("Slip INV-GJ-2612-001 dibatalkan")).toBeTruthy();
     const [s] = await a.slipGajiPeriode(CV, "2026-12");
-    expect(log(a, "batalkan_slip_gaji")[0]!.muatan).toEqual({ versi: 1, slip_id: s!.id, alasan: "Hari hadir salah" });
+    expect(log(a, "batalkan_slip_gaji")[0]!.muatan).toEqual({ versi: 1, slip_id: s!.id, alasan: "Hari hadir salah", sudah_dibayar: false });
     expect(s).toMatchObject({ status: "dibatalkan", batalAlasan: "Hari hadir salah", batalOleh: "uid-admin-1" });
     const batal = await screen.findByRole("table", { name: "Slip dibatalkan" });
     expect(within(batal).getByText("Hari hadir salah")).toBeTruthy();
@@ -390,7 +393,7 @@ describe("Lihat slip and Batalkan slip", () => {
       await aksi(x, "bayar_gaji", { versi: 1, slip_ids: [slipId], tempat: "kas" });
     });
     expect((await a.saldoKasKantor(CV).catch(() => null))).toBeNull();   // class admin: not this admin (admin_penuh off)
-    const ditolak = await tolak(a, "batalkan_slip_gaji", { versi: 1, slip_id: slipId, alasan: "Salah" });
+    const ditolak = await tolak(a, "batalkan_slip_gaji", { versi: 1, slip_id: slipId, alasan: "Salah", sudah_dibayar: true });
     expect(ditolak).toEqual({ kode: "PERAN_TIDAK_BOLEH", rincian: { slip_id: slipId, status: "dibayar", peran: "admin", aksi: "batalkan_slip_gaji" } });
     const { unmount } = pasang(a, "/gaji");
     await u.click(await screen.findByRole("button", { name: "Lihat slip Andi Contoh" }));
@@ -412,6 +415,46 @@ describe("Lihat slip and Batalkan slip", () => {
     await u.type(within(f).getByLabelText("Alasan"), "Dibayar dua kali");
     await u.click(within(f).getByRole("button", { name: "Batalkan slip" }));
     expect(await screen.findByText("Slip INV-GJ-2612-001 dibatalkan")).toBeTruthy();
+    expect(log(a, "batalkan_slip_gaji").at(-1)!.muatan).toEqual({ versi: 1, slip_id: slipId, alasan: "Dibayar dua kali", sudah_dibayar: true });
+    expect((await a.saldoKasKantor(CV)).saldo).toBe(5_000_000);
+  });
+
+  it("[decision 382] paid on another device while the owner's dialog showed it unpaid: refused with its own message, nothing given back; read again, the dialog closes", async () => {
+    const u = userEvent.setup();
+    let slipId = "";
+    const a = await siap("pemilik@contoh.test", async (x) => {
+      const andi = x.gaji.tambahKaryawan(CV, ANDI);
+      slipId = (await buatSlip(x, andi)).id as string;
+      await modalKeKas(x, 5_000_000);
+    });
+    await bukaGaji(a);
+    await u.click(screen.getByRole("button", { name: "Lihat slip Andi Contoh" }));
+    const k = await screen.findByRole("region", { name: "Slip gaji" });
+    await within(k).findByText("Belum dibayar");
+    await u.click(within(k).getByRole("button", { name: "Batalkan slip" }));
+    const f = within(k).getByRole("group", { name: "Batalkan slip" });
+    expect(within(f).queryByText(/kembali ke/)).toBeNull();
+    await u.type(within(f).getByLabelText("Alasan"), "Salah orang");
+    // another device pays it meanwhile
+    await aksi(a, "bayar_gaji", { versi: 1, slip_ids: [slipId], tempat: "kas" });
+    expect((await a.saldoKasKantor(CV)).saldo).toBe(1_000_000);
+    await u.click(within(f).getByRole("button", { name: "Batalkan slip" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Slip ini baru saja dibayar. Periksa lagi sebelum membatalkan.");
+    expect(alert.textContent).toContain("SLIP_GAJI_SUDAH_DIBAYAR");
+    expect(log(a, "batalkan_slip_gaji").map((x) => x.muatan)).toEqual([{ versi: 1, slip_id: slipId, alasan: "Salah orang", sudah_dibayar: false }]);
+    // nothing given back; the slip read again shows it paid; the dialog is closed (the owner opens it again and sees the warning)
+    expect((await a.saldoKasKantor(CV)).saldo).toBe(1_000_000);
+    expect((await a.detailSlipGaji(CV, slipId))?.status).toBe("dibayar");
+    await within(k).findByText(/Dibayar 07-12-2026 · Kas kantor/);
+    expect(within(k).queryByRole("group", { name: "Batalkan slip" })).toBeNull();
+    await u.click(within(k).getByRole("button", { name: "Batalkan slip" }));
+    const g = within(k).getByRole("group", { name: "Batalkan slip" });
+    expect(within(g).getByText("Gaji yang sudah dibayar Rp 4.000.000 kembali ke Kas kantor.")).toBeTruthy();
+    await u.type(within(g).getByLabelText("Alasan"), "Salah orang");
+    await u.click(within(g).getByRole("button", { name: "Batalkan slip" }));
+    expect(await screen.findByText("Slip INV-GJ-2612-001 dibatalkan")).toBeTruthy();
+    expect(log(a, "batalkan_slip_gaji").at(-1)!.muatan).toEqual({ versi: 1, slip_id: slipId, alasan: "Salah orang", sudah_dibayar: true });
     expect((await a.saldoKasKantor(CV)).saldo).toBe(5_000_000);
   });
 });
@@ -451,7 +494,7 @@ describe("Cetak slip and Cetak semua (A4)", () => {
       const andi = x.gaji.tambahKaryawan(CV, ANDI);
       const budi = x.gaji.tambahKaryawan(CV, BUDI);
       const s = await buatSlip(x, andi);
-      await aksi(x, "batalkan_slip_gaji", { versi: 1, slip_id: s.id, alasan: "Salah hitung" });
+      await aksi(x, "batalkan_slip_gaji", { versi: 1, slip_id: s.id, alasan: "Salah hitung", sudah_dibayar: false });
       await buatSlip(x, andi, { hari_hadir: 22 });
       await buatSlip(x, budi, { gaji_pokok: 2_500_000, uang_hadir_per_hari: 40_000 });
     });
@@ -484,12 +527,17 @@ describe("the fake's payroll (0475)", () => {
     const s1 = await buatSlip(a, andi);
     expect(s1).toMatchObject({ nomor: "INV-GJ-2612-001", uang_kehadiran: 1_000_000, total: 4_000_000, status: "belum_dibayar", toko_id: CV });
     expect(await tolak(a, "simpan_slip_gaji", slipM(andi))).toEqual({ kode: "SLIP_GAJI_SUDAH_ADA", rincian: { slip_id: s1.id, nomor: "INV-GJ-2612-001" } });
-    await aksi(a, "batalkan_slip_gaji", { versi: 1, slip_id: s1.id, alasan: "Salah" });
-    expect(await tolak(a, "batalkan_slip_gaji", { versi: 1, slip_id: s1.id, alasan: "Lagi" })).toMatchObject({ kode: "SLIP_GAJI_SUDAH_DIBATALKAN" });
+    // [decision 382] sudah_dibayar required, and matching the slip
+    expect(await tolak(a, "batalkan_slip_gaji", { versi: 1, slip_id: s1.id, alasan: "Salah" })).toEqual({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "sudah_dibayar" } });
+    expect(await tolak(a, "batalkan_slip_gaji", { versi: 1, slip_id: s1.id, alasan: "Salah", sudah_dibayar: "false" })).toEqual({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "sudah_dibayar" } });
+    expect(await tolak(a, "batalkan_slip_gaji", { versi: 1, slip_id: s1.id, alasan: "Salah", sudah_dibayar: true }))
+      .toEqual({ kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "sudah_dibayar", slip_id: s1.id } });
+    await aksi(a, "batalkan_slip_gaji", { versi: 1, slip_id: s1.id, alasan: "Salah", sudah_dibayar: false });
+    expect(await tolak(a, "batalkan_slip_gaji", { versi: 1, slip_id: s1.id, alasan: "Lagi", sudah_dibayar: false })).toMatchObject({ kode: "SLIP_GAJI_SUDAH_DIBATALKAN" });
     expect((await buatSlip(a, andi)).nomor).toBe("INV-GJ-2612-002");
     // the other store numbers its own slips, with its own prefix; a CV slip is not found there
     expect((await buatSlip(a, lain, {}, TOKO2)).nomor).toBe("TK2-GJ-2612-001");
-    expect(await tolak(a, "batalkan_slip_gaji", { versi: 1, slip_id: s1.id, alasan: "X" }, TOKO2)).toEqual({ kode: "SLIP_GAJI_TIDAK_DITEMUKAN", rincian: { slip_id: s1.id } });
+    expect(await tolak(a, "batalkan_slip_gaji", { versi: 1, slip_id: s1.id, alasan: "X", sudah_dibayar: false }, TOKO2)).toEqual({ kode: "SLIP_GAJI_TIDAK_DITEMUKAN", rincian: { slip_id: s1.id } });
     // a refused action writes nothing
     expect(await a.slipGajiPeriode(CV, "2026-12")).toHaveLength(2);
   });
@@ -516,8 +564,12 @@ describe("the fake's payroll (0475)", () => {
     const lain = a.gaji.tambahKaryawan(TOKO2, BUDI);
     const s3 = await buatSlip(a, lain, {}, TOKO2);
     expect(await tolak(a, "bayar_gaji", { versi: 1, slip_ids: [s3.id], tempat: "rekening" }, TOKO2)).toEqual({ kode: "BELUM_MULAI_JUAL", rincian: { mulai_jual: "2027-02-01" } });
+    // [decision 382] the owner's screen showed it unpaid: refused, nothing given back
+    expect(await tolak(a, "batalkan_slip_gaji", { versi: 1, slip_id: s1.id, alasan: "Salah", sudah_dibayar: false }))
+      .toEqual({ kode: "SLIP_GAJI_SUDAH_DIBAYAR", rincian: { slip_id: s1.id, mutasi_uang_id: (d.mutasi_uang as M[])[0]!.id } });
+    expect((await a.saldoKasKantor(CV)).saldo).toBe(0);
     // the owner cancels the paid slip: the mirror row, plus, the same place, and the kas back
-    const b = await aksi(a, "batalkan_slip_gaji", { versi: 1, slip_id: s1.id, alasan: "Salah" });
+    const b = await aksi(a, "batalkan_slip_gaji", { versi: 1, slip_id: s1.id, alasan: "Salah", sudah_dibayar: true });
     expect(b.mutasi_uang).toMatchObject({ jenis: "gaji", tempat: "kas", jumlah: 4_000_000, membalik_mutasi_id: (d.mutasi_uang as M[])[0]!.id, slip_gaji_id: s1.id, slip_gaji_dibayar: null });
     expect((await a.saldoKasKantor(CV)).saldo).toBe(4_000_000);
   });
@@ -552,5 +604,32 @@ describe("the fake's payroll (0475)", () => {
       ["INV-GJ-2612-001", "dibayar", p.id], ["INV-GJ-2612-002", "dibayar", p.id],
     ]);
     expect(await tolak(a, "bayar_gaji", { ...m, persetujuan_id: p.id })).toMatchObject({ kode: "SLIP_GAJI_SUDAH_DIBAYAR" });
+  });
+  it("[decision 382] an admin's cancel of a slip paid meanwhile is refused PERAN_TIDAK_BOLEH and the dialog closes (no refund line promised)", async () => {
+    const u = userEvent.setup();
+    let slipId = "";
+    const a = await siap("admin@contoh.test", async (x) => {
+      const andi = x.gaji.tambahKaryawan(CV, ANDI);
+      slipId = (await buatSlip(x, andi)).id as string;
+      await modalKeKas(x, 5_000_000);
+    });
+    await bukaGaji(a);
+    await u.click(screen.getByRole("button", { name: "Lihat slip Andi Contoh" }));
+    const k = await screen.findByRole("region", { name: "Slip gaji" });
+    await within(k).findByText("Belum dibayar");
+    await u.click(within(k).getByRole("button", { name: "Batalkan slip" }));
+    const f = within(k).getByRole("group", { name: "Batalkan slip" });
+    await u.type(within(f).getByLabelText("Alasan"), "Salah orang");
+    // the owner pays it on another device meanwhile
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    await aksi(a, "bayar_gaji", { versi: 1, slip_ids: [slipId], tempat: "kas" });
+    await a.masuk("admin@contoh.test", "sandi123");
+    await u.click(within(f).getByRole("button", { name: "Batalkan slip" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("PERAN_TIDAK_BOLEH");
+    await within(k).findByText(/Dibayar 07-12-2026 · Kas kantor/);
+    expect(within(k).queryByRole("group", { name: "Batalkan slip" })).toBeNull();
+    expect(within(k).queryByText(/kembali ke/)).toBeNull();
+    expect((await a.detailSlipGaji(CV, slipId))?.status).toBe("dibayar");
   });
 });

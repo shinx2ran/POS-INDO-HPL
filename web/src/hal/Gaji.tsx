@@ -70,7 +70,9 @@ function GajiToko() {
   });
   const [periode, setPeriode] = useState(() => pulih?.t?.periode ?? periodeDari(hariIni));
   const [karyawan, setKaryawan] = useState<Karyawan[] | null>(null);
-  const [slip, setSlip] = useState<SlipGaji[] | null>(null);
+  /** the slips read, with the period they were read for: a list of another period is never shown or paid (null until this period's read has answered) */
+  const [slipBaca, setSlipBaca] = useState<{ periode: string; daftar: SlipGaji[] } | null>(null);
+  const slip = slipBaca?.periode === periode ? slipBaca.daftar : null;
   const [form, setForm] = useState<{ f: FormSlip; nama: string } | null>(pulih?.nama === "slip" && pulih.t?.form ? { f: pulih.t.form, nama: pulih.t.nama ?? "" } : null);
   /** the slip shown ("Lihat slip"), read with DetailSlipGaji */
   const [lihatId, setLihatId] = useState<string | null>(pulih?.nama === "batal" ? (pulih.t?.slipId ?? null) : null);
@@ -94,7 +96,7 @@ function GajiToko() {
     if (n !== mintaMuat.current) return;
     if (!h.ok) { setPesan(h.pesan); return; }
     setKaryawan(h.nilai[0]);
-    setSlip(h.nilai[1]);
+    setSlipBaca({ periode, daftar: h.nilai[1] });
   }, [adapter, baca, toko, periode]);
   useEffect(() => { void muat(); }, [muat]);
 
@@ -148,6 +150,10 @@ function GajiToko() {
         return;
       }
       setTolak(h.jawaban);
+      // decision 382: the slip was paid after the cancel dialog showed it unpaid; the dialog closes so that it is opened again on the slip
+      // read anew (with the money-back line)
+      // (also an admin refused on a slip paid meanwhile: the read-anew dialog would otherwise promise a refund the admin cannot make)
+      if (nama === "batal" && (h.jawaban.kode === "SLIP_GAJI_SUDAH_DIBAYAR" || h.jawaban.kode === "PERAN_TIDAK_BOLEH")) setBatal(null);
       // the employee, the slips or their status moved meanwhile: read again
       void muat();
       void muatLihat();
@@ -168,7 +174,8 @@ function GajiToko() {
     mulai();
     if (!batal.alasan.trim()) { setPesan("Alasan wajib diisi"); return; }
     const t: Tampil = { label: `Pembatalan slip ${lihat.nomor}`, periode: lihat.periode, hasil: `Slip ${lihat.nomor} dibatalkan`, slipId: lihat.id, alasan: batal.alasan };
-    urus("batal", await niat.tulis("batal", "batalkan_slip_gaji", muatanBatalSlip(lihat.id, batal.alasan), t));
+    // sudah_dibayar: the status of the same slip copy the dialog's money-back line is drawn from (decision 382)
+    urus("batal", await niat.tulis("batal", "batalkan_slip_gaji", muatanBatalSlip(lihat.id, batal.alasan, lihat.status === "dibayar"), t));
   };
   /** "Bayar gaji": the ticked slips that may still be paid, in the list's order; the owner directly, an admin through the approval. */
   const kirimBayar = async (m: M, t: Tampil) => {
@@ -258,9 +265,9 @@ function GajiToko() {
             <Tombol disabled={sibukForm || bisaBayar.length === 0}
               onClick={() => { mulai(); setLihatId(null); setBayar({ ids: bisaBayar.map((s) => s.id), tempat: "kas" }); }}>Bayar gaji</Tombol>
           </div>}>
-          {karyawan === null && !pesan ? <p className="text-slate-500">Memuat…</p> : null}
-          {karyawan !== null && baris.length === 0 ? <p className="ds-keterangan p-3 text-center">Belum ada karyawan aktif</p> : null}
-          {baris.length ? (
+          {(karyawan === null || slip === null) && !pesan ? <p className="text-slate-500">Memuat…</p> : null}
+          {karyawan !== null && slip !== null && baris.length === 0 ? <p className="ds-keterangan p-3 text-center">Belum ada karyawan aktif</p> : null}
+          {slip !== null && baris.length ? (
             <div className="overflow-x-auto">
               <table className="ds-tabel" aria-label="Karyawan dan slip gaji">
                 <thead><tr><th>Nama</th><th>Jabatan</th><th>Nomor slip</th><th>Status</th><th className="text-right">Total</th><th /></tr></thead>

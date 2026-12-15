@@ -337,10 +337,12 @@ export const MuatanSimpanSlipGaji = z.object({
   .refine((m) => CatatanIsi(m.potongan, m.potongan_catatan), { path: ["potongan_catatan"] })
   .refine((m) => hitungSlipGaji(m).total >= 0, { path: ["total"] })
   .refine((m) => hitungSlipGaji(m).total === m.total_tampil, { path: ["total_tampil"], message: "TOTAL_BEDA" });
-/** [rev 3.51] batalkan_slip_gaji (decisions 375, 380): alasan required (ALASAN_WAJIB {kolom: 'alasan'}). An unpaid slip:
- *  the pemilik or any admin of the store; a paid slip: the pemilik only (the payment's mirror row gives the money back). */
+/** [rev 3.51] batalkan_slip_gaji (decisions 375, 380, 382): alasan required (ALASAN_WAJIB {kolom: 'alasan'}). An unpaid slip:
+ *  the pemilik or any admin of the store; a paid slip: the pemilik only (the payment's mirror row gives the money back).
+ *  sudah_dibayar (required): the status the screen showed; a paid slip sent false is SLIP_GAJI_SUDAH_DIBAYAR (paid meanwhile:
+ *  never reversed unseen), an unpaid slip sent true MUATAN_TIDAK_VALID {kolom: 'sudah_dibayar', slip_id}. */
 export const MuatanBatalkanSlipGaji = z.object({
-  versi: Versi, slip_id: Id, alasan: TeksSql(200).refine((s) => potongSpasi(s) !== ""),
+  versi: Versi, slip_id: Id, alasan: TeksSql(200).refine((s) => potongSpasi(s) !== ""), sudah_dibayar: z.boolean(),
 });
 /** [rev 3.51] The slip list of a payment (bayar_gaji and the rincian of its approval, decision 379): 1..200 ids, none twice. */
 export const SlipIdsBayar = z.array(Id).min(1).max(200)

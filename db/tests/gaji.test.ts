@@ -43,8 +43,9 @@ async function slipOk(uid: string, m: J, toko = CV, o: OpsiAksi = t()): Promise<
   expect(j.ok, JSON.stringify(j)).toBe(true);
   return j.data.slip_gaji;
 }
+/** Every slip cancelled in this file is unpaid: sudah_dibayar false, the status the screen showed (decision 382). */
 const batal = (uid: string, slip: string, alasan: unknown = "Salah hari hadir", toko = CV, o: OpsiAksi = t()) =>
-  aksi(k, uid, toko, "batalkan_slip_gaji", { versi: 1, slip_id: slip, alasan }, o);
+  aksi(k, uid, toko, "batalkan_slip_gaji", { versi: 1, slip_id: slip, alasan, sudah_dibayar: false }, o);
 const hitung = async (tabel: string, where = "true", p: unknown[] = []) =>
   Number((await k.query(`SELECT count(*) FROM ${tabel} WHERE ${where}`, p)).rows[0].count);
 const jejak = async () => ({ kar: await hitung("karyawan"), slip: await hitung("slip_gaji"), batal: await hitung("slip_gaji_batal"),
@@ -324,7 +325,7 @@ describe("batalkan_slip_gaji (unpaid)", () => {
     const p = await slipOk(PEMILIK, muatanSlip(id));
     const j = await batal(PEMILIK, p.id, "  Hari hadir salah  ");
     expect(j, JSON.stringify(j)).toMatchObject({ ok: true, data: { slip_gaji: { id: p.id, status: "dibatalkan", total: 3_575_000 } } });
-    zodTerima("batalkan_slip_gaji", { versi: 1, slip_id: p.id, alasan: "  Hari hadir salah  " });
+    zodTerima("batalkan_slip_gaji", { versi: 1, slip_id: p.id, alasan: "  Hari hadir salah  ", sudah_dibayar: false });
     const r = await k.query("SELECT alasan, dibuat_oleh, toko_id FROM slip_gaji_batal WHERE slip_gaji_id = $1", [p.id]);
     expect(r.rows).toEqual([{ alasan: "Hari hadir salah", dibuat_oleh: PEMILIK, toko_id: CV }]);
     const au = await k.query("SELECT sebelum, sesudah FROM log_audit WHERE tabel = 'slip_gaji_batal' AND rekaman_id = $1",
@@ -343,7 +344,7 @@ describe("batalkan_slip_gaji (unpaid)", () => {
     const t2 = (await k.query("SELECT id FROM slip_gaji WHERE toko_id = $1 LIMIT 1", [TOKO2])).rows[0].id as string;
     const a = await jejak();
     expect(await batal(ADMIN, p.id, "   ")).toMatchObject({ ok: false, kode: "ALASAN_WAJIB", rincian: { kolom: "alasan" } });
-    zodTolak("batalkan_slip_gaji", { versi: 1, slip_id: p.id, alasan: "   " });
+    zodTolak("batalkan_slip_gaji", { versi: 1, slip_id: p.id, alasan: "   ", sudah_dibayar: false });
     expect(await batal(ADMIN, p.id, null)).toMatchObject({ ok: false, kode: "ALASAN_WAJIB", rincian: { kolom: "alasan" } });
     expect(await batal(PEMILIK, t2, "Salah toko", CV)).toMatchObject({ ok: false, kode: "SLIP_GAJI_TIDAK_DITEMUKAN", rincian: { slip_id: t2 } });
     expect(await batal(ADMIN2, p.id, "Salah toko", TOKO2)).toMatchObject({ ok: false, kode: "SLIP_GAJI_TIDAK_DITEMUKAN", rincian: { slip_id: p.id } });
@@ -352,6 +353,26 @@ describe("batalkan_slip_gaji (unpaid)", () => {
       expect(await batal(uid, p.id), uid).toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { aksi: "batalkan_slip_gaji" } });
     }
     expect(await batal(ADMIN, p.id, "Salah toko", TOKO2)).toMatchObject({ ok: false, kode: "BUKAN_ANGGOTA" });
+    expect(await jejak()).toEqual(a);
+    expect(await vSlip(p.id)).toMatchObject({ status: "belum_dibayar" });
+  });
+
+  it("[decision 382] sudah_dibayar is required and must match: missing or not a boolean MUATAN_TIDAK_VALID {kolom: 'sudah_dibayar'}; true on an unpaid slip MUATAN_TIDAK_VALID {kolom, slip_id}; zod agrees", async () => {
+    const id = await karyawanBaru({ nama: "Rina Uji Status" });
+    const p = await slipOk(ADMIN, muatanSlip(id));
+    const a = await jejak();
+    for (const [uid, m] of [[ADMIN, { versi: 1, slip_id: p.id, alasan: "Salah" }], [PEMILIK, { versi: 1, slip_id: p.id, alasan: "Salah", sudah_dibayar: null }],
+      [ADMIN, { versi: 1, slip_id: p.id, alasan: "Salah", sudah_dibayar: "false" }], [PEMILIK, { versi: 1, slip_id: p.id, alasan: "Salah", sudah_dibayar: 0 }]] as const) {
+      const j = await aksi(k, uid, CV, "batalkan_slip_gaji", m, t());
+      expect(j, JSON.stringify(m)).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID" });
+      expect(j.rincian, JSON.stringify(m)).toEqual({ kolom: "sudah_dibayar" });
+      zodTolak("batalkan_slip_gaji", m);
+    }
+    for (const uid of [PEMILIK, ADMIN]) {
+      expect(await aksi(k, uid, CV, "batalkan_slip_gaji", { versi: 1, slip_id: p.id, alasan: "Salah", sudah_dibayar: true }, t()))
+        .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "sudah_dibayar", slip_id: p.id } });
+    }
+    zodTerima("batalkan_slip_gaji", { versi: 1, slip_id: p.id, alasan: "Salah", sudah_dibayar: true });
     expect(await jejak()).toEqual(a);
     expect(await vSlip(p.id)).toMatchObject({ status: "belum_dibayar" });
   });

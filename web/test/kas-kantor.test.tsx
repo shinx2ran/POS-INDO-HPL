@@ -8,6 +8,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
+import { labelMutasiKas } from "../src/data/kas-kantor.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
@@ -74,6 +75,17 @@ async function isiPindah(u: ReturnType<typeof userEvent.setup>, dari: string, ke
   if (catatan) await u.type(within(f).getByLabelText("Catatan"), catatan);
   await u.click(within(f).getByRole("button", { name: "Simpan" }));
 }
+
+describe("labelMutasiKas", () => {
+  it("[rev 3.51] a salary payment is 'Gaji' and its cancellation's mirror (plus) 'Pembatalan gaji', as biaya and bayar_supplier", () => {
+    const baris = (jenis: string, jumlah: number) => labelMutasiKas({ jenis, jumlah, pindahUang: null });
+    expect(baris("gaji", -4_000_000)).toBe("Gaji");
+    expect(baris("gaji", 4_000_000)).toBe("Pembatalan gaji");
+    expect(baris("biaya", -25_000)).toBe("Biaya");
+    expect(baris("biaya", 25_000)).toBe("Pembatalan biaya");
+    expect(baris("bayar_supplier", 10_000)).toBe("Pembatalan bayar supplier");
+  });
+});
 
 describe("who may open Kas kantor", () => {
   it("the owner: the menu item, the balance, the ledger and the Pindah uang button", async () => {

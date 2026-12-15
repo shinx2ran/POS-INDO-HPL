@@ -90,6 +90,7 @@ export const JENIS_MASUK_PEMILIK: readonly string[] = ["setoran_modal", "terima_
 
 export const LABEL_JENIS_KEUANGAN: Record<string, string> = {
   setoran_modal: "Setoran modal", terima_pinjaman: "Terima pinjaman", bayar_pinjaman: "Bayar pinjaman", beli_aset: "Beli aset", jual_aset: "Jual aset", setor_pajak: "Setor pajak",
+  gaji: "Gaji",
 };
 
 export const JENIS_PAJAK = [
