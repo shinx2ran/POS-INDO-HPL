@@ -227,11 +227,20 @@ PPh 21 is a typed line, default 0.
 
 | Phase | What | Who | State |
 |---|---|---|---|
-| A1 | Role `admin`, `toko.admin_penuh`, action matrix and read classes, admin home and menu, no till; spec rev 3.47 | main session (permissions); tests by an Opus worker; Opus review | to do |
+| A1 | Role `admin`, `toko.admin_penuh`, action matrix and read classes, admin home and menu, no till; spec rev 3.47 | main session (permissions); tests by an Opus worker; Opus review | built and reviewed (08fbda9..8940a67); last re-check running |
 | A2 | Faktur check (table, action, view, screen) | Opus worker (DB), worker (screen); breaker | to do |
 | A3 | Office cash `kas`, `pindah_uang`, `catat_biaya`, expense categories, reads, screens | Opus worker; breaker (money) | to do |
 | A4 | Purchase order and its realisation | Opus worker; breaker (money, stock) | to do |
 | A5 | Employees, payroll slips, payment, print | Opus worker; breaker (money) | to do |
+
+A1 review notes (15 Dec): reviews found and fixed (each with a test that failed first) the admin's reach into the other store
+through the shared supplier record: edits, the Barang K link, a rename that orphaned waiting items, the faktur NPWP fill and
+the purchase PKP fill. The rule now (decision 330): a caller who is not the owner never writes the shared supplier row while
+another store uses the supplier (`_supplier_dipakai_toko_lain`); it covers a kasir_senior with `pembelian_oleh_senior` too.
+Also fixed: a member who is kasir in one store and admin in the other kept losing the cart on a store switch; an admin's
+restored drawer request. Accepted: the two fills lock only their own store (a first use in the other store at the same moment
+is not serialized); the owner may approve a purchase that the PKP rule then refuses at save (the approval request does not
+read the supplier); /galat and /riwayat-perubahan show the refusal to an admin, as to other roles that may not open them.
 
 Order: A1, A2, A3, A4, A5; all on branch `claude/exciting-curie-z4kqtw`, merged after the first selling day on the owner's
 word, then practice release for the admin's trial, production before mid-January. Owner steps later: create the admin
