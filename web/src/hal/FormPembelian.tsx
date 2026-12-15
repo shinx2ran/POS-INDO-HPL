@@ -242,9 +242,11 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
   const tambahBaris = (b: BarisKatalog) => {
     // [rev 3.50] (decision 369) in a Koreksi of a PO receipt, an item added again (its linked line removed, also to change its unit) takes
     // back the first of the old purchase's PO lines of that item no line links now (step 2a, decision 367: the PO's received quantity
-    // falls only by holding less; in a Koreksi another unit is a difference the owner's approval covers)
+    // falls only by holding less; in a Koreksi another unit is a difference the owner's approval covers). [rev 3.50] A free one of the same
+    // unit first, then one of another unit.
     const dipakai = new Set(f.baris.map((x) => x.poBarisId).filter((x): x is string => !!x));
-    const poBarisId = lama?.poId ? (lama.baris.find((x) => x.barangId === b.barangId && x.poBarisId && !dipakai.has(x.poBarisId))?.poBarisId ?? null) : null;
+    const bebas = lama?.poId ? lama.baris.filter((x) => x.barangId === b.barangId && x.poBarisId && !dipakai.has(x.poBarisId)) : [];
+    const poBarisId = (bebas.find((x) => x.satuanJualId === b.satuanJualId) ?? bebas[0])?.poBarisId ?? null;
     ubah({ baris: [...f.baris, { kunci: kunciBaru(), barangId: b.barangId, satuanJualId: b.satuanJualId, kode: b.kode, nama: b.nama, satuan: b.satuan,
       isi: b.isi, qty: "1", qtyTeks: "1", harga: 0, ...(poBarisId ? { poBarisId } : {}) }] });
     setCari("");

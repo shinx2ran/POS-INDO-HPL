@@ -76,6 +76,9 @@ export function HalPersetujuan() {
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   /** [rev 3.50] (decision 365) the refusal of the owner's decision of a PO, with its number */
   const [tolakPo, setTolakPo] = useState<{ nomor: string; jawaban: Jawaban } | null>(null);
+  /** [rev 3.50] the finished PO decisions to show ("PO <nomor> disetujui/ditolak"): several may finish at once (also those that landed while
+   *  the page was closed), so each is kept, not only the last */
+  const [pesanPo, setPesanPo] = useState<string[]>([]);
   const [pin, setPin] = useState<string | null>(null);
   const [catatan, setCatatan] = useState("");
   const [cari, setCari] = useState("");
@@ -124,6 +127,7 @@ export function HalPersetujuan() {
   const putuskan = async (p: P, keputusan: "disetujui" | "ditolak") => {
     if (!toko) return;
     setTolak(null);
+    setPesanPo([]);
     try {
       const j = await adapter.putuskanPersetujuan({ toko, kunci: kunciBaru(), permintaan_id: p.id, keputusan, cara: "ponsel", catatan: catatan.trim() || null });
       tandaiKoneksi(false);
@@ -148,6 +152,7 @@ export function HalPersetujuan() {
     <div className="max-w-5xl">
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Persetujuan</Judul>
       {pesan ? <PesanInfo>{pesan}</PesanInfo> : null}
+      {pesanPo.map((t) => <PesanInfo key={t}>{t}</PesanInfo>)}
       <PesanTolak jawaban={tolak} />
       {tolakPo ? <PesanTolak jawaban={tolakPo.jawaban}><div className="text-sm">PO {tolakPo.nomor}</div></PesanTolak> : null}
       {poTampil.length ? (
@@ -165,8 +170,8 @@ export function HalPersetujuan() {
                 </div>
                 <div className="text-xs text-slate-500">dari {po.dibuatOlehNama ?? "?"} · {waktuTampil(po.dibuatPada)}</div>
                 <div className="mt-2">
-                  <KeputusanPo toko={toko} po={po} onSelesai={(teks) => { setTolakPo(null); setPesan(teks); void muat(); }}
-                    onTolak={(j) => { setPesan(null); setTolakPo({ nomor: po.nomor, jawaban: j }); void muat(); }} />
+                  <KeputusanPo toko={toko} po={po} onSelesai={(teks) => { setTolakPo(null); setPesan(null); setPesanPo((x) => [...x.filter((y) => y !== teks), teks]); void muat(); }}
+                    onTolak={(j) => { setPesan(null); setPesanPo([]); setTolakPo({ nomor: po.nomor, jawaban: j }); void muat(); }} />
                 </div>
               </li>
             ))}

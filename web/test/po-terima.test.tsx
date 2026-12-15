@@ -542,7 +542,7 @@ describe("[rev 3.50] the fake's step 9a and Koreksi follow the review fixes (dec
     expect([j1.kode, j1.rincian]).toEqual(["MUATAN_TIDAK_VALID", { kolom: "pengganti.po_id" }]);
     const lepas = { ...muatanTerima(po, "NOTA-F4", "3", 333_000), baris: [{ ...(muatanTerima(po, "x", "3", 0).baris as M[])[0], po_baris_id: null }] };
     const j2 = await koreksi(a, lama, lepas);
-    expect([j2.kode, j2.rincian]).toEqual(["MUATAN_TIDAK_VALID", { kolom: "pengganti.baris[1].po_baris_id" }]);
+    expect([j2.kode, j2.rincian]).toEqual(["MUATAN_TIDAK_VALID", { kolom: "pengganti.baris[1].po_baris_id", po_baris_id: po.baris[0]!.id }]);
     // keeping the link: counted once, still Selesai
     const j3 = await koreksi(a, lama, muatanTerima(po, "NOTA-F4", "3", 333_000));
     expect(j3.ok, JSON.stringify([j3.kode, j3.rincian])).toBe(true);
@@ -571,7 +571,8 @@ describe("[rev 3.50] the fake's step 9a and Koreksi follow the review fixes (dec
     const b0 = (muatanTerima(po, "x", "1", 0).baris as M[])[0]!;
     const pecah = { ...muatanTerima(po, "NOTA-G1", "1", 333_000), baris: [b0, { ...b0, qty: "2", po_baris_id: null }] };
     const j1 = await koreksi(a, lama, pecah);
-    expect([j1.kode, j1.rincian]).toEqual(["MUATAN_TIDAK_VALID", { kolom: "pengganti.baris[2].po_baris_id" }]);
+    // [rev 3.50] (decision 370) the item's first replacement line, and the PO line that would open again
+    expect([j1.kode, j1.rincian]).toEqual(["MUATAN_TIDAK_VALID", { kolom: "pengganti.baris[1].po_baris_id", po_baris_id: po.baris[0]!.id }]);
     expect((await a.detailPo(CV, po.id))!.baris[0]!.qtyDiterima).toBe("3.000");
     // holding less, all linked: frees 1
     const j2 = await koreksi(a, lama, muatanTerima(po, "NOTA-G1", "2", 222_000));
@@ -598,7 +599,7 @@ describe("[rev 3.50] the fake's step 9a and Koreksi follow the review fixes (dec
       return { ...m, baris: [{ ...(m.baris as M[])[0], satuan_jual_id: pak, harga_satuan: 1_000_000, po_baris_id: pb }] };
     };
     const j1 = await koreksi(a, lama, satuPak(null));
-    expect([j1.kode, j1.rincian]).toEqual(["MUATAN_TIDAK_VALID", { kolom: "pengganti.baris[1].po_baris_id" }]);
+    expect([j1.kode, j1.rincian]).toEqual(["MUATAN_TIDAK_VALID", { kolom: "pengganti.baris[1].po_baris_id", po_baris_id: po.baris[0]!.id }]);
     const j2 = await koreksi(a, lama, satuPak(po.baris[0]!.id));
     expect(j2.ok, JSON.stringify([j2.kode, j2.rincian])).toBe(true);
     expect((j2.data as { pembelian_baru: { po: M } }).pembelian_baru.po).toMatchObject({ status: "selesai", cocok: false });
@@ -609,6 +610,52 @@ describe("[rev 3.50] the fake's step 9a and Koreksi follow the review fixes (dec
     const m = muatanTerima(po2, "NOTA-G2B", "1", 1_110_000);
     expect(await tolakan(a, "simpan_pembelian", { ...m, baris: [{ ...(m.baris as M[])[0], satuan_jual_id: pak, harga_satuan: 1_000_000 }] }))
       .toEqual(["PO_TIDAK_COCOK", { kolom: "po_baris_id", baris: 1, po_id: po2.id }]);
+  });
+
+  /** The owner's approved PO of HPL-0001 with `baris` ([satuan_jual_id, qty, harga]) in that order. */
+  async function poDua(a: AdapterPalsu, baris: [string, string, number][]): Promise<Po> {
+    const s = await satuanDari(a, CV, "HPL-0001");
+    return (await aksiOk(a, "simpan_po", { versi: 1, supplier_id: LAMINASI, harga_termasuk_ppn: false, catatan: null,
+      baris: baris.map(([sj, qty, harga]) => ({ barang_id: s.barangId, satuan_jual_id: sj, qty, harga_satuan: harga })) })).pesanan_pembelian as Po;
+  }
+  /** A receipt of `po` with `baris` ([po_baris_id, satuan_jual_id, qty, harga]) and its total_tampil. */
+  function terimaBaris(po: Po, nomor: string, total: number, baris: [string | null, string, string, number][]): M {
+    const m = muatanTerima(po, nomor, "1", total);
+    return { ...m, baris: baris.map(([pb, sj, qty, harga]) => ({ barang_id: po.baris[0]!.barang_id, satuan_jual_id: sj, qty, harga_satuan: harga, po_baris_id: pb })) };
+  }
+
+  it("[rev 3.50] (decision 370) (1) two PO lines of one item, A3+B3 received: a Koreksi to A 6 linked would open B: refused {po_baris_id: B}", async () => {
+    const a = await siap("pemilik@contoh.test");
+    const lembar = (await satuanDari(a, CV, "HPL-0001")).satuanJualId;
+    const po = await poDua(a, [[lembar, "3", 100_000], [lembar, "3", 100_000]]);
+    const [pA, pB] = po.baris.map((b) => b.id);
+    const d = await aksiOk(a, "simpan_pembelian", terimaBaris(po, "NOTA-H1", 666_000, [[pA!, lembar, "3", 100_000], [pB!, lembar, "3", 100_000]]));
+    expect((d.po as M).status).toBe("selesai");
+    const lama = (d.pembelian as { id: string }).id;
+    const j1 = await koreksi(a, lama, terimaBaris(po, "NOTA-H1", 666_000, [[pA!, lembar, "6", 100_000]]));
+    expect([j1.kode, j1.rincian]).toEqual(["MUATAN_TIDAK_VALID", { kolom: "pengganti.baris[1].po_baris_id", po_baris_id: pB }]);
+    const det = (await a.detailPo(CV, po.id))!;
+    expect([det.po.status, det.baris.map((b) => b.qtySisa)]).toEqual(["selesai", ["0.000", "0.000"]]);
+    // the same links at another price pass
+    const j2 = await koreksi(a, lama, terimaBaris(po, "NOTA-H1", 632_700, [[pA!, lembar, "3", 95_000], [pB!, lembar, "3", 95_000]]));
+    expect(j2.ok, JSON.stringify([j2.kode, j2.rincian])).toBe(true);
+  });
+
+  it("[rev 3.50] (decision 370) (2) across units: PO [10 lembar A, 1 pak B] received; a Koreksi to 2 pak cross-linked to A would open B: refused {po_baris_id: B}", async () => {
+    let pak = "";
+    const a = await siap("pemilik@contoh.test", async (x) => {
+      const s = await satuanDari(x, CV, "HPL-0001");
+      const d = await aksiOk(x, "simpan_barang", { versi: 1, barang: { id: s.barangId }, satuan: [{ id: null, satuan: "pak", isi: "10" }] });
+      pak = (d.satuan as { id: string; satuan: string }[]).find((u) => u.satuan === "pak")!.id;
+    });
+    const lembar = (await satuanDari(a, CV, "HPL-0001")).satuanJualId;
+    const po = await poDua(a, [[lembar, "10", 100_000], [pak, "1", 1_000_000]]);
+    const [pA, pB] = po.baris.map((b) => b.id);
+    const d = await aksiOk(a, "simpan_pembelian", terimaBaris(po, "NOTA-H2", 2_220_000, [[pA!, lembar, "10", 100_000], [pB!, pak, "1", 1_000_000]]));
+    expect((d.po as M).status).toBe("selesai");
+    const j1 = await koreksi(a, (d.pembelian as { id: string }).id, terimaBaris(po, "NOTA-H2", 2_220_000, [[pA!, pak, "2", 1_000_000]]));
+    expect([j1.kode, j1.rincian]).toEqual(["MUATAN_TIDAK_VALID", { kolom: "pengganti.baris[1].po_baris_id", po_baris_id: pB }]);
+    expect((await a.detailPo(CV, po.id))!.po.status).toBe("selesai");
   });
 
   it("[rev 3.50] (decision 368) G3: a receipt dated before the PO is a difference (tanggal_terima, after tanggal_nota)", async () => {
@@ -710,10 +757,47 @@ describe("[rev 3.50] (decision 363) the Koreksi screen keeps the PO link", () =>
     await u.type(screen.getByLabelText("Alasan koreksi"), "qty salah");
     await u.click(screen.getByRole("button", { name: /^Simpan koreksi/ }));
     await setujuiDenganPin(u);
+    // [rev 3.50] (decision 370) the refusal names the item's first replacement line (here line 1), not the first unlinked one
     const baris = await screen.findAllByRole("row");
-    await waitFor(() => expect(within(baris[2]!).getByText("Baris ini harus tetap terkait ke PO.")).toBeTruthy());
-    expect(within(baris[1]!).queryByText("Baris ini harus tetap terkait ke PO.")).toBeNull();
+    await waitFor(() => expect(within(baris[1]!).getByText("Baris ini harus tetap terkait ke PO.")).toBeTruthy());
+    expect(within(baris[2]!).queryByText("Baris ini harus tetap terkait ke PO.")).toBeNull();
     expect(screen.queryByText(/Pembelian NOTA-K5 disimpan/)).toBeNull();
+  });
+
+  it("[rev 3.50] a Koreksi that re-adds an item takes the free old PO line of the same unit first, then one of another unit", async () => {
+    const u = userEvent.setup();
+    let pA = "";
+    let pB = "";
+    let lama = "";
+    const a = await siap("pemilik@contoh.test", async (x) => {
+      const s = await satuanDari(x, CV, "HPL-0001");
+      const d = await aksiOk(x, "simpan_barang", { versi: 1, barang: { id: s.barangId }, satuan: [{ id: null, satuan: "pak", isi: "10" }] });
+      const pak = (d.satuan as { id: string; satuan: string }[]).find((y) => y.satuan === "pak")!.id;
+      const po = (await aksiOk(x, "simpan_po", { versi: 1, supplier_id: LAMINASI, harga_termasuk_ppn: false, catatan: null,
+        baris: [{ barang_id: s.barangId, satuan_jual_id: s.satuanJualId, qty: "10", harga_satuan: 100_000 },
+          { barang_id: s.barangId, satuan_jual_id: pak, qty: "1", harga_satuan: 1_000_000 }] })).pesanan_pembelian as Po;
+      [pA, pB] = po.baris.map((b) => b.id) as [string, string];
+      const m = muatanTerima(po, "NOTA-K6", "1", 2_220_000);
+      lama = ((await aksiOk(x, "simpan_pembelian", { ...m, baris: [
+        { barang_id: s.barangId, satuan_jual_id: s.satuanJualId, qty: "10", harga_satuan: 100_000, po_baris_id: pA },
+        { barang_id: s.barangId, satuan_jual_id: pak, qty: "1", harga_satuan: 1_000_000, po_baris_id: pB }] })).pembelian as { id: string }).id;
+    });
+    pasang(a, `/pembelian/${lama}/koreksi`);
+    await screen.findByRole("button", { name: /^Simpan koreksi/ });
+    await u.click(screen.getByRole("button", { name: "Hapus baris 1" }));
+    await u.click(screen.getByRole("button", { name: "Hapus baris 1" }));
+    // the pak first: it takes the pak's PO line (B), though the lembar line (A) comes first
+    await tambahBarang(u, /^HPL-0001 · .* · pak /);
+    await u.type(screen.getByLabelText("Harga baris 1"), "1000000");
+    await tambahBarang(u, /^HPL-0001 · .* · lembar$/);
+    await gantiQty(u, 2, "10");
+    await u.type(screen.getByLabelText("Harga baris 2"), "100000");
+    await u.type(screen.getByLabelText("Alasan koreksi"), "urutan");
+    await u.click(screen.getByRole("button", { name: /^Simpan koreksi/ }));
+    await setujuiDenganPin(u);
+    expect(await screen.findByText(/Pembelian NOTA-K6 disimpan/)).toBeTruthy();
+    const pg = log(a, "koreksi_pembelian").at(-1)!.muatan.pengganti as M;
+    expect((pg.baris as M[]).map((b) => [b.qty, b.po_baris_id])).toEqual([["1", pB], ["10", pA]]);
   });
 });
 
@@ -811,6 +895,38 @@ describe("[rev 3.50] (decision 365) the owner's PO decision is never lost from t
     expect(await screen.findByText(`PO ${po.nomor} disetujui`)).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole("group", { name: `Keputusan PO ${po.nomor}` })).toBeNull());
     expect(selectToko().disabled).toBe(false);
+  });
+
+  it("[rev 3.50] several decisions that landed after the owner left /persetujuan are all shown on coming back (none is lost)", async () => {
+    const u = userEvent.setup();
+    let p1!: Po;
+    let p2!: Po;
+    const a = await siap("pemilik@contoh.test", async (x) => {
+      penuh(x);
+      await x.masuk("admin@contoh.test", "sandi123");
+      p1 = await buatPo(x);
+      p2 = await buatPo(x);
+      await x.masuk("pemilik@contoh.test", "sandi123");
+    });
+    const asli = a.aksiSekali.bind(a);
+    let lepas!: () => void;
+    const tahan = new Promise<void>((r) => { lepas = r; });
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (aksiN, toko, k, muatan) => {
+      if (aksiN === "putuskan_po") await tahan;
+      return asli(aksiN, toko, k, muatan);
+    });
+    let v = pasang(a, "/persetujuan");
+    for (const po of [p1, p2]) {
+      const b = await screen.findByRole("listitem", { name: `PO ${po.nomor}` });
+      await u.click(within(b).getByRole("button", { name: "Setujui" }));
+    }
+    v.unmount();
+    lepas();
+    await waitFor(() => expect(log(a, "putuskan_po").length).toBe(2));
+    await new Promise((r) => setTimeout(r, 50));
+    v = pasang(a, "/persetujuan");
+    expect(await screen.findByText(`PO ${p1.nomor} disetujui`)).toBeTruthy();
+    expect(screen.getByText(`PO ${p2.nomor} disetujui`)).toBeTruthy();
   });
 
   it("[rev 3.50] (decision 369) an ok decision that landed after the owner left /persetujuan is shown there once on coming back, never sent again", async () => {
