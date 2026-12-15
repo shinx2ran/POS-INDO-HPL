@@ -5,13 +5,16 @@
 // "Faktur belum dicek" and "Menunggu faktur", each linking to "Cek faktur pajak" with that status.
 // [rev 3.48] (decision 336) The tiles count "4 bulan terakhir" (this month and the 3 before, WIB) and show the total; under it
 // "Supplier: <n>" and "Ekspedisi: <n>", each a link (only when n > 0) to that tab with that status and the period "4 bulan terakhir".
+// [rev 3.49] (spec 8.4) Where the admin may read class admin (admin_penuh): two tiles, "Saldo kas kantor" (SaldoKasKantor, a link to
+// /kas-kantor) and "Biaya bulan ini" (this month's BiayaKantor rows, cancellations included, summed; a link to /biaya).
 import { useEffect, useState } from "react";
 import { Link, Navigate } from "react-router";
-import { bacaCekFaktur, PERIODE_EMPAT_BULAN, rentangEmpatBulan, TAB_CEK } from "../data/cek-faktur.ts";
+import { bacaBiayaKantor, totalBiaya } from "../data/biaya.ts";
+import { bacaCekFaktur, PERIODE_EMPAT_BULAN, rentangBulan, rentangEmpatBulan, TAB_CEK } from "../data/cek-faktur.ts";
 import type { JenisCekFaktur, StatusCekFaktur } from "../data/jenis-laporan.ts";
-import { tanggalWib } from "../data/waktu.ts";
+import { rupiah, tanggalWib } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
-import { adalahAdmin, bolehPajak, bolehPembelian } from "../komponen/Kerangka.tsx";
+import { adalahAdmin, bolehKantor, bolehPajak, bolehPembelian } from "../komponen/Kerangka.tsx";
 import { Judul, PesanInfo } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
@@ -34,6 +37,7 @@ export function BerandaAdmin() {
       <Judul>Beranda admin</Judul>
       <p className="text-sm text-slate-600">Toko: <span className="font-semibold" data-testid="beranda-admin-toko">{tokoAktif.toko.nama}</span></p>
       {!beli ? <PesanInfo>Di toko ini admin hanya mengurus gaji (menyusul).</PesanInfo> : null}
+      {bolehKantor(tokoAktif) ? <UbinKantor key={`kantor-${tokoAktif.toko.id}`} toko={tokoAktif.toko.id} /> : null}
       {beli && bolehPajak(tokoAktif) ? <UbinFaktur key={tokoAktif.toko.id} toko={tokoAktif.toko.id} /> : null}
       {kartu.length ? (
         <ul aria-label="Pekerjaan admin" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -113,6 +117,39 @@ function UbinFaktur({ toko }: { toko: string }) {
           </li>
         );
       })}
+    </ul>
+  );
+}
+
+/** The office cash balance and this month's expenses (WIB, cancellations as a minus); "–" when a read failed, "+" when the list was cut short. */
+function UbinKantor({ toko }: { toko: string }) {
+  const { adapter } = useApp();
+  const baca = useBaca();
+  const [saldo, setSaldo] = useState<string | null | undefined>(undefined);
+  const [biaya, setBiaya] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let hidup = true;
+    void baca(() => adapter.saldoKasKantor(toko)).then((h) => { if (hidup) setSaldo(h.ok ? rupiah(h.nilai.saldo) : null); });
+    const r = rentangBulan(tanggalWib(new Date()).slice(0, 7))!;
+    void baca(() => bacaBiayaKantor(adapter, toko, r.dari, r.sampai)).then((h) => {
+      if (hidup) setBiaya(h.ok ? `${rupiah(totalBiaya(h.nilai.baris))}${h.nilai.terpotong ? "+" : ""}` : null);
+    });
+    return () => { hidup = false; };
+  }, [adapter, baca, toko]);
+  const ubin = [
+    { ke: "/kas-kantor", judul: "Saldo kas kantor", nilai: saldo, id: "ubin-saldo-kas-kantor" },
+    { ke: "/biaya", judul: "Biaya bulan ini", nilai: biaya, id: "ubin-biaya-bulan-ini" },
+  ];
+  return (
+    <ul aria-label="Kas kantor dan biaya" className="grid grid-cols-2 gap-3 sm:max-w-md">
+      {ubin.map((u) => (
+        <li key={u.ke} aria-label={u.judul}>
+          <Link to={u.ke} className="flex h-full flex-col gap-1 rounded bg-white p-4 shadow-sm hover:bg-slate-50">
+            <span className="text-sm text-slate-600">{u.judul}</span>
+            <span className="text-2xl font-bold text-blue-900" data-testid={u.id}>{u.nilai === undefined ? "…" : u.nilai === null ? "–" : u.nilai}</span>
+          </Link>
+        </li>
+      ))}
     </ul>
   );
 }

@@ -17,7 +17,7 @@ describe("keSesiKasTutup", () => {
     });
     expect(s).toEqual({
       sesiKasId: SESI, tanggal: "2026-12-03", dibukaOleh: "uid-pemilik-1", dibukaPada: "2026-12-03T01:00:00Z", modalAwal: 500_000, uangSeharusnya: 575_000,
-      penjualanTunai: 185_000, pelunasan: 0, kasMasuk: 20_000, kasKeluar: -30_000, setorBank: -100_000, ditutupPada: "2026-12-03T10:00:00Z",
+      penjualanTunai: 185_000, pelunasan: 0, kasMasuk: 20_000, kasKeluar: -30_000, setorBank: -100_000, pindah: 0, ditutupPada: "2026-12-03T10:00:00Z",
       ditutupOleh: "uid-pemilik-1", uangDihitung: 570_000, selisih: -5_000, catatanTutup: "uang receh kurang", tutupOtomatis: false,
     });
     const t = keSesiKasTutup({ sesiKasId: SESI, tanggal: "2026-12-03", modalAwal: 0, uangSeharusnya: 0, penjualanTunai: 0, pelunasan: 0, kasMasuk: 0, kasKeluar: 0, setorBank: 0, selisih: 0, uangDihitung: 0 });
@@ -116,7 +116,7 @@ describe("saldoMundur", () => {
 describe("sesi kas figures", () => {
   const s = (selisih: number | null): SesiKasTutup => ({
     sesiKasId: String(selisih), tanggal: "2026-12-03", dibukaOleh: "", dibukaPada: "", modalAwal: 0, uangSeharusnya: 0, penjualanTunai: 0, pelunasan: 0, kasMasuk: 0,
-    kasKeluar: 0, setorBank: 0, ditutupPada: "", ditutupOleh: "", uangDihitung: 0, selisih, catatanTutup: null, tutupOtomatis: false,
+    kasKeluar: 0, setorBank: 0, pindah: 0, ditutupPada: "", ditutupOleh: "", uangDihitung: 0, selisih, catatanTutup: null, tutupOtomatis: false,
   });
   it("words a difference: zero plain, a shortage and a surplus each with its word", () => {
     expect(selisihTampil(0, rupiah)).toEqual({ jenis: "pas", teks: "Rp 0" });

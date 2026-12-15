@@ -28,6 +28,8 @@ import { HalOngkir, HalPembelian, HalPembelianDetail } from "./hal/Pembelian.tsx
 import { Anggota } from "./hal/Anggota.tsx";
 import { BerandaAdmin } from "./hal/BerandaAdmin.tsx";
 import { HalCekFaktur } from "./hal/CekFaktur.tsx";
+import { HalKasKantor } from "./hal/KasKantor.tsx";
+import { HalBiaya } from "./hal/Biaya.tsx";
 import { Pin } from "./hal/Pin.tsx";
 import { PengaturanNota } from "./hal/PengaturanNota.tsx";
 import { PengaturanPajak } from "./hal/PengaturanPajak.tsx";
@@ -102,6 +104,8 @@ export function App() {
           <Route path="/tugas-coretax" element={<TugasCoretax />} />
           <Route path="/keputusan-ppn" element={<KeputusanPpn />} />
           <Route path="/pajak/cek-faktur" element={<HalCekFaktur />} />
+          <Route path="/kas-kantor" element={<HalKasKantor />} />
+          <Route path="/biaya" element={<HalBiaya />} />
           <Route path="/kartu-stok" element={<KartuStok />} />
           <Route path="/ditahan" element={<Jual><Ditahan /></Jual>} />
           <Route path="/persetujuan" element={<Jual><HalPersetujuan /></Jual>} />

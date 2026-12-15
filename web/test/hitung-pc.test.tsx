@@ -163,7 +163,10 @@ describe("the page", () => {
     await isi(u, HPL, "5");
     await kirimArea(u);
     await screen.findByText("Hitungan area Gudang terkirim (1 barang). Menunggu persetujuan pemilik.");
-    const teks = document.body.textContent ?? "";
+    // [rev 3.49] the side menu's fixed page names (the owner's "Biaya" page of office expenses) are not values: the page outside it is checked
+    const menu = document.querySelector(".app-sisi-menu")?.textContent ?? "";
+    expect(menu).not.toBe("");
+    const teks = (document.body.textContent ?? "").replace(menu, "");
     for (const x of ["7771", "7.771", "7,771", "stok", "Stok sekarang", "140.000", "144.000", "biaya", "Biaya"]) {
       // the only "stok" words allowed are the owner-approval sentence and the menu / page names
       if (x === "stok") continue;

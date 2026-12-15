@@ -14,14 +14,19 @@ const JENIS_KASIR = ["biaya", "pembelian_tunai", "pengembalian", "komisi_dibayar
 export interface DataKas {
   toko: string;
   mutasi: MutasiPalsu[];
+  /** [rev 3.49] the newest category of a row (of the expense a cancellation cancels), or null (palsu-kantor.ts); absent: none */
+  kategori?: (m: MutasiPalsu) => { id: string; nama: string } | null;
 }
 
 function baris(d: DataKas, ambil: (m: MutasiPalsu) => boolean): BarisPengeluaran[] {
-  return d.mutasi.filter((m) => m.tokoId === d.toko && ambil(m)).map((m, i): BarisPengeluaran => ({
-    mutasiUangId: m.id ?? `0c0f0000-0000-4000-8000-ee00${String(i).padStart(8, "0")}`, tanggal: tanggalWib(new Date(m.waktu)), waktu: m.waktu, tempat: m.tempat, sesiKasId: m.sesiId,
-    jenis: m.jenis, jumlah: BigInt(-m.jumlah), catatan: m.catatan, dibuatOleh: m.dibuatOleh, persetujuanId: null, returToqoo: false, utangSupplierLama: false, notaId: null,
-    nomorNota: m.jenis === "pengembalian" ? m.catatan : null, kategoriBiayaId: null, kategoriBiaya: null, supplierNama: null,
-  }));
+  return d.mutasi.filter((m) => m.tokoId === d.toko && ambil(m)).map((m, i): BarisPengeluaran => {
+    const k = d.kategori?.(m) ?? null;
+    return {
+      mutasiUangId: m.id ?? `0c0f0000-0000-4000-8000-ee00${String(i).padStart(8, "0")}`, tanggal: tanggalWib(new Date(m.waktu)), waktu: m.waktu, tempat: m.tempat, sesiKasId: m.sesiId,
+      jenis: m.jenis, jumlah: BigInt(-m.jumlah), catatan: m.catatan, dibuatOleh: m.dibuatOleh, persetujuanId: m.persetujuanId ?? null, returToqoo: false, utangSupplierLama: false, notaId: null,
+      nomorNota: m.jenis === "pengembalian" ? m.catatan : null, kategoriBiayaId: k?.id ?? null, kategoriBiaya: k?.nama ?? null, supplierNama: null,
+    };
+  });
 }
 
 function saring(r: BarisPengeluaran[], f: FilterPengeluaranNilai): BarisPengeluaran[] {
@@ -34,9 +39,12 @@ export function laporanPengeluaran(d: DataKas, f: FilterPengeluaran): BarisPenge
   return saring(baris(d, (m) => m.tempat === "laci" && m.jumlah < 0 && JENIS_KASIR.includes(m.jenis)), f);
 }
 
-/** class pemilik: every money-out row but setor_bank, and a reversed supplier payment as a negative amount out */
+/** class pemilik: every money-out row but setor_bank, and a reversed supplier payment as a negative amount out. [rev 3.49] (decisions 340, 345)
+ *  Never a transfer between the store's own places ('pindah'); a cancelled office expense's mirror row as a negative amount out, under the
+ *  expense's category. */
 export function laporanPengeluaranNilai(d: DataKas, f: FilterPengeluaranNilai): BarisPengeluaran[] {
-  return saring(baris(d, (m) => m.jenis !== "setor_bank" && (m.jumlah < 0 || (m.jenis === "bayar_supplier" && m.jumlah > 0))), f);
+  return saring(baris(d, (m) => m.jenis !== "setor_bank" && m.jenis !== "pindah"
+    && (m.jumlah < 0 || (m.jenis === "bayar_supplier" && m.jumlah > 0) || !!m.membalikMutasiId)), f);
 }
 
 // ---------------------------------------------------------------------------------------------- Opname

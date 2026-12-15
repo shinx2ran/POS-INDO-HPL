@@ -10,10 +10,10 @@ export const JENIS_AUDIT: { kode: string; label: string; tabel: string[] }[] = [
   { kode: "supplier", label: "Supplier", tabel: ["supplier", "syarat_supplier_toko"] },
   { kode: "pengguna", label: "Pengguna dan toko", tabel: ["pengguna", "rahasia_pengguna", "keanggotaan_toko", "toko", "pengaturan_pajak"] },
   { kode: "penjualan", label: "Penjualan", tabel: ["nota", "kejadian_nota", "nota_ditahan"] },
-  { kode: "kas", label: "Kas", tabel: ["sesi_kas", "mutasi_uang", "pembayaran"] },
+  { kode: "kas", label: "Kas", tabel: ["sesi_kas", "mutasi_uang", "pembayaran", "pindah_uang"] },
   { kode: "stok", label: "Stok dan opname", tabel: ["mutasi_stok", "batch_saldo_awal", "stok_opname", "tautan_hitung", "kejadian_opname"] },
   { kode: "pembelian", label: "Pembelian", tabel: ["pembelian", "faktur_masukan", "pembagian_ongkir", "alokasi_utang_supplier", "pembayaran_supplier", "keputusan_ppn_masukan", "cek_faktur_masukan"] },
-  { kode: "keuangan", label: "Keuangan", tabel: ["aset_tetap", "pinjaman", "saldo_awal_neraca", "posisi_awal_lain"] },
+  { kode: "keuangan", label: "Keuangan", tabel: ["aset_tetap", "pinjaman", "saldo_awal_neraca", "posisi_awal_lain", "kategori_biaya", "kategori_mutasi_uang"] },
   { kode: "persetujuan", label: "Persetujuan dan cetak", tabel: ["permintaan_persetujuan", "antrian_cetak"] },
 ];
 
@@ -31,12 +31,13 @@ const LABEL_TABEL: Record<string, string> = {
   supplier: "Supplier", syarat_supplier_toko: "Syarat supplier",
   pengguna: "Pengguna", rahasia_pengguna: "PIN pengguna", keanggotaan_toko: "Keanggotaan toko", toko: "Toko", pengaturan_pajak: "Pengaturan pajak",
   nota: "Nota", kejadian_nota: "Kejadian nota", nota_ditahan: "Nota ditahan",
-  sesi_kas: "Sesi kas", mutasi_uang: "Mutasi uang", pembayaran: "Pembayaran",
+  sesi_kas: "Sesi kas", mutasi_uang: "Mutasi uang", pembayaran: "Pembayaran", pindah_uang: "Pindah uang",
   mutasi_stok: "Mutasi stok", batch_saldo_awal: "Saldo awal stok", stok_opname: "Stok opname", tautan_hitung: "Tautan hitung", kejadian_opname: "Kejadian opname",
   pembelian: "Pembelian", faktur_masukan: "Faktur masukan", pembagian_ongkir: "Pembagian ongkir", alokasi_utang_supplier: "Alokasi utang supplier",
   pembayaran_supplier: "Pembayaran supplier", keputusan_ppn_masukan: "Keputusan PPN masukan", cek_faktur_masukan: "Cek faktur masukan",
   permintaan_persetujuan: "Persetujuan", antrian_cetak: "Antrian cetak",
   aset_tetap: "Aset tetap", pinjaman: "Pinjaman", saldo_awal_neraca: "Saldo awal neraca", posisi_awal_lain: "Posisi awal lain",
+  kategori_biaya: "Kategori biaya", kategori_mutasi_uang: "Kategori biaya per mutasi",
 };
 
 const LABEL_AKSI: Record<string, string> = {
@@ -57,6 +58,8 @@ const LABEL_AKSI: Record<string, string> = {
   tutup_hitung_opname: "Tutup hitungan opname", setujui_opname: "Setujui opname", batalkan_opname: "Batalkan opname", pasang_awal: "Pasang awal",
   catat_uang_pemilik: "Catat uang pemilik", simpan_aset_tetap: "Simpan aset tetap", lepas_aset_tetap: "Lepas aset tetap",
   simpan_pinjaman: "Simpan pinjaman", simpan_saldo_awal_neraca: "Simpan saldo awal neraca",
+  pindah_uang: "Pindah uang", catat_biaya: "Catat biaya", batalkan_biaya: "Batalkan biaya", simpan_kategori_biaya: "Simpan kategori biaya",
+  tandai_kategori_biaya: "Tandai kategori biaya",
 };
 
 const LABEL_KOLOM: Record<string, string> = {

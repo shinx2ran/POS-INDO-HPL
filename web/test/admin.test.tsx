@@ -55,7 +55,7 @@ describe("the admin's frame", () => {
     pasang(a, "/tidak-ada");
     expect(await screen.findByRole("heading", { name: "Beranda admin" })).toBeTruthy();
     expect(screen.getByTestId("beranda-admin-toko").textContent).toBe("CV Contoh Jaya");
-    expect(tautanMenu()).toEqual(["Beranda admin", "Utang supplier", "Pembelian", "Tagihan ongkir", "Supplier", "PPN masukan", "Cek faktur pajak"]);
+    expect(tautanMenu()).toEqual(["Beranda admin", "Utang supplier", "Kas kantor", "Biaya", "Pembelian", "Tagihan ongkir", "Supplier", "PPN masukan", "Cek faktur pajak"]);
     for (const t of ["Kasir", "Riwayat", "Kas harian", "Persetujuan", "Pelanggan", "Hitung stok", "Laporan", "PIN", "Pengaturan toko"]) {
       expect(screen.queryByRole("link", { name: t, exact: true } as never)).toBeNull();
     }
@@ -534,7 +534,7 @@ describe("Utang supplier restored frozen", () => {
     await waitFor(() => expect(screen.queryByText(/Pengiriman belum pasti/)).toBeNull());
     const dari = screen.getByLabelText("Bayar dari") as HTMLSelectElement;
     expect(dari.value).toBe("rekening");
-    expect(within(dari).getAllByRole("option").map((o) => o.getAttribute("value"))).toEqual(["rekening"]);
+    expect(within(dari).getAllByRole("option").map((o) => o.getAttribute("value"))).toEqual(["rekening", "kas"]);   // [rev 3.49] the office cash, never the drawer
     await u.click(screen.getByRole("button", { name: "Isi semua sisa" }));
     await u.click(screen.getByRole("button", { name: /Minta persetujuan & bayar/ }));
     const d = await screen.findByRole("dialog", { name: "Persetujuan" });
@@ -549,6 +549,8 @@ describe("Utang supplier restored frozen", () => {
     expect(tempatBayarBaru("rekening", true)).toBe("rekening");
     expect(tempatBayarBaru("laci", false)).toBe("laci");
     expect(tempatBayarBaru("rekening", false)).toBe("rekening");
+    expect(tempatBayarBaru("kas", true)).toBe("kas");   // [rev 3.49] the office cash is the admin's too
+    expect(tempatBayarBaru("kas", false)).toBe("kas");
   });
 });
 

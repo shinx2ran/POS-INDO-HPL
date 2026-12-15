@@ -2,6 +2,7 @@
 // KategoriBiayaToko, class admin (the owner, the admin where admin_penuh). Display and payloads of the Biaya screen are built on these.
 // Money is whole rupiah; Int64 columns arrive as strings or numbers.
 import { normalUuid } from "@pos/kontrak";
+import type { Adapter } from "./adapter.ts";
 
 type R = Record<string, unknown>;
 
@@ -63,4 +64,67 @@ export function keBiayaKantor(r: R): BiayaKantorBaris {
 
 export function keKategoriBiaya(r: R): KategoriBiaya {
   return { id: u(r.id), nama: teks(r.nama), urutan: uang(r.urutan), aktif: r.aktif === true, diubahPada: teks(r.diubahPada), diubahOleh: teks(r.diubahOleh) };
+}
+
+// ---- the "Catat biaya" form and its payload (catat_biaya) ----
+export type TempatBiaya = "kas" | "rekening";
+export const TEMPAT_BIAYA: readonly TempatBiaya[] = ["kas", "rekening"];
+
+export interface FormBiaya {
+  tempat: TempatBiaya;
+  kategoriBiayaId: string;
+  jumlah: number;
+  penerima: string;
+  nomorBukti: string;
+  catatan: string;
+}
+
+/** A new form: from the office cash, the first active category (the list is in the store's order). */
+export const formBiayaKosong = (kategori: readonly KategoriBiaya[]): FormBiaya => ({
+  tempat: "kas", kategoriBiayaId: kategori.find((k) => k.aktif)?.id ?? "", jumlah: 0, penerima: "", nomorBukti: "", catatan: "",
+});
+
+export type HasilMuatan = { ok: true; muatan: Record<string, unknown> } | { ok: false; pesan: string };
+/** catat_biaya {versi, tempat, kategori_biaya_id, jumlah, penerima | null, nomor_bukti | null, catatan | null} (an empty text is null). No
+ *  persetujuan_id: an admin's approval is added to this very payload after the owner approved it (its rincian is this payload without versi). */
+export function muatanBiaya(f: FormBiaya): HasilMuatan {
+  if (!f.kategoriBiayaId) return { ok: false, pesan: "Pilih kategori." };
+  if (!(f.jumlah > 0)) return { ok: false, pesan: "Isi jumlahnya." };
+  return {
+    ok: true,
+    muatan: { versi: 1, tempat: f.tempat, kategori_biaya_id: f.kategoriBiayaId, jumlah: f.jumlah, penerima: f.penerima.trim() || null,
+      nomor_bukti: f.nomorBukti.trim() || null, catatan: f.catatan.trim() || null },
+  };
+}
+
+/** The database's answer to an admin's expense above the store's free limit sent without an approval (0470: MUATAN_TIDAK_VALID
+ *  {kolom: 'persetujuan_id', batas, jumlah}): the screen asks the owner's approval of kind 'biaya' then. */
+export function perluPersetujuanBiaya(j: { kode?: string | null; rincian?: Record<string, unknown> | null }): boolean {
+  return j.kode === "MUATAN_TIDAK_VALID" && j.rincian?.kolom === "persetujuan_id";
+}
+
+/** The sum of expense rows (a cancellation counts as a minus). */
+export const totalBiaya = (baris: readonly Pick<BiayaKantorBaris, "jumlah">[]): number => baris.reduce((a, b) => a + b.jumlah, 0);
+
+// ---- the paged list read ----
+export const HALAMAN_BIAYA = 500;
+export const HALAMAN_BIAYA_MAKS = 4;
+
+/** Every expense row of a date range, page by page; `terpotong` when the last allowed page was full. A row already seen on an earlier page
+ *  (the list shifted between two reads) is dropped, so no row shows (or counts) twice. */
+export async function bacaBiayaKantor(adapter: Pick<Adapter, "biayaKantor">, toko: string, dari: string, sampai: string): Promise<{ baris: BiayaKantorBaris[]; terpotong: boolean }> {
+  const baris: BiayaKantorBaris[] = [];
+  const dilihat = new Set<string>();
+  let lewati = 0;
+  for (let i = 0; i < HALAMAN_BIAYA_MAKS; i++) {
+    const h = await adapter.biayaKantor(toko, dari, sampai, HALAMAN_BIAYA, lewati);
+    lewati += h.length;
+    for (const r of h) {
+      if (dilihat.has(r.mutasiUangId)) continue;
+      dilihat.add(r.mutasiUangId);
+      baris.push(r);
+    }
+    if (h.length < HALAMAN_BIAYA) return { baris, terpotong: false };
+  }
+  return { baris, terpotong: true };
 }

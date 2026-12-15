@@ -79,13 +79,22 @@ export function bolehPajak(k: { peran: string; toko: { laporanPemilikSaja: boole
   return !!k && (k.peran === "pemilik" || (k.peran === "konsultan" && !k.toko.laporanPemilikSaja) || (k.peran === "admin" && k.toko.adminPenuh === true));
 }
 
+/**
+ * [rev 3.49] (decision 341) 8.1 class admin (check field `kantor`): the back office's own money (Kas kantor, Biaya): the owner, and the
+ * admin of a store whose admin_penuh is on. Never the senior, the kasir or the consultant.
+ */
+export function bolehKantor(k: { peran: string; toko: { adminPenuh?: boolean } } | null | undefined): boolean {
+  return !!k && (k.peran === "pemilik" || (k.peran === "admin" && k.toko.adminPenuh === true));
+}
+
 /** The Laporan entry shows when any of its reports may be read by the role (laporan, pembelian or pajak class). */
 export function bolehAdaLaporan(k: { peran: string; toko: { laporanPemilikSaja: boolean; pembelianOlehSenior: boolean } } | null | undefined): boolean {
   return bolehLaporan(k) || bolehPembelian(k) || bolehPajak(k);
 }
 
-/** `admin`: [rev 3.47] the item is in an admin's menu (an admin sees only these, and each one's other rules still apply); `pajak`: class pajak. */
-type Butir = { ke: string; teks: string; Ikon: Ikon; peran?: string[]; pembelian?: boolean; laporan?: boolean; pajak?: boolean; admin?: boolean };
+/** `admin`: [rev 3.47] the item is in an admin's menu (an admin sees only these, and each one's other rules still apply); `pajak`: class pajak;
+ *  `kantor`: [rev 3.49] class admin (bolehKantor). */
+type Butir = { ke: string; teks: string; Ikon: Ikon; peran?: string[]; pembelian?: boolean; laporan?: boolean; pajak?: boolean; admin?: boolean; kantor?: boolean };
 type Entri = ({ id?: undefined } & Butir) | { id: string; teks: string; Ikon: Ikon; butir: Butir[] };
 
 /** The menu: top-level links and collapsible groups (the ids are kept in localStorage "pos:menu:grup"). Role rules are per item. */
@@ -105,6 +114,10 @@ const MENU: Entri[] = [
     { ke: "/kas", teks: "Kas harian", Ikon: IkonKas },
     { ke: "/tempo", teks: "Bayar tempo", Ikon: IkonTempo },
     { ke: "/utang", teks: "Utang supplier", Ikon: IkonUtang, pembelian: true, admin: true },
+    // [rev 3.49] (decisions 337-342) the office cash: the owner, and the admin where the store's admin_penuh is on (class admin)
+    { ke: "/kas-kantor", teks: "Kas kantor", Ikon: IkonKas, kantor: true, admin: true },
+    // [rev 3.49] (decisions 343-347) the office expenses and their categories: the same class admin
+    { ke: "/biaya", teks: "Biaya", Ikon: IkonKeuangan, kantor: true, admin: true },
     { ke: "/sesi-kas", teks: "Sesi kas", Ikon: IkonDaftarWaktu, peran: ["pemilik"] },
     { ke: "/tugas-coretax", teks: "Tugas Coretax", Ikon: IkonNota, peran: ["pemilik"] },
     { ke: "/keputusan-ppn", teks: "Keputusan PPN masukan", Ikon: IkonNota, peran: ["pemilik"] },
@@ -142,7 +155,8 @@ const MENU: Entri[] = [
 type Keanggotaan = Parameters<typeof bolehPembelian>[0] & Parameters<typeof bolehAdaLaporan>[0];
 const terlihat = (m: Butir, k: Keanggotaan) =>
   (!adalahAdmin(k) || m.admin === true)
-  && (!m.peran || m.peran.includes(k?.peran ?? "")) && (!m.pembelian || bolehPembelian(k)) && (!m.laporan || bolehAdaLaporan(k)) && (!m.pajak || bolehPajak(k));
+  && (!m.peran || m.peran.includes(k?.peran ?? "")) && (!m.pembelian || bolehPembelian(k)) && (!m.laporan || bolehAdaLaporan(k)) && (!m.pajak || bolehPajak(k))
+  && (!m.kantor || bolehKantor(k));
 
 /** What the role sees: a group without a visible item is dropped, a group with exactly one shows as that item. */
 function menuUntuk(k: Keanggotaan): ({ tipe: "tautan"; b: Butir } | { tipe: "grup"; id: string; teks: string; Ikon: Ikon; butir: Butir[] })[] {
