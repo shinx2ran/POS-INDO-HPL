@@ -197,11 +197,54 @@ DPP, PPN as typed), the differences computed by the database, and a status `menu
 destination; not a cash flow) through `pindah_uang {dari, ke, jumlah, catatan}`, owner only, between laci (today's open
 session), kas and rekening. `catat_uang_pemilik` may put owner money into kas. New action `catat_biaya {tempat: kas |
 rekening, kategori_biaya_id, jumlah, penerima, nomor_bukti, catatan, persetujuan_id}` (pemilik, admin with
-`admin_penuh`) writes a `biaya` row and its category tag in one action; above `toko.batas_kas_keluar_bebas` an admin needs
-the existing `kas_keluar` approval. The kas balance may never go below zero (`SALDO_KAS_KURANG`, checked under the store
-lock). `bayar_supplier` may pay from kas. The planned Biaya actions (`simpan_kategori_biaya`, `tandai_kategori_biaya`,
-file `0470_aksi_biaya.sql`) are built now for pemilik and admin; the fiscal marks of L2 stay owner-only and later. Reads
-`VSaldoKas`, `VBiaya` (class admin). Spec 8.6: the neraca's Kas is laci plus kas.
+`admin_penuh`) writes a `biaya` row and its category tag in one action. The kas balance may never go below zero
+(`SALDO_KAS_KURANG`, checked under the store lock). `bayar_supplier` may pay from kas. The planned Biaya actions
+(`simpan_kategori_biaya`, `tandai_kategori_biaya`, file `0470_aksi_biaya.sql`) are built now for pemilik and admin; the
+fiscal marks of L2 stay owner-only and later. Spec 8.6: the neraca's Kas is laci plus kas.
+
+A3 detail (orchestrator, 15 Dec; spec rev 3.49, decisions from 337):
+- **Place `kas`.** Allowed in `mutasi_uang` and `pembayaran_supplier`; no session (the session rule stays "exactly when
+  laci"). Only these kinds may sit on kas: `pindah`, `biaya`, `bayar_supplier`, `setoran_modal`, `terima_pinjaman`,
+  `bayar_pinjaman`, `setor_pajak` (hard rule in `_cek_mutasi_uang`). `setor_bank` stays laci to rekening only (its sign
+  rule now names both places, so kas is refused, not forced positive). Only pemilik and admin (where `admin_penuh`) write
+  kas rows; a kasir_senior choosing kas is `PERAN_TIDAK_BOLEH {kolom: 'tempat'}`. Kas before the store's `mulai_jual`
+  is `BELUM_MULAI_JUAL`, as rekening. Kas starts at 0 (no opening field): the owner funds it with `pindah_uang` or owner
+  money.
+- **Balance.** `_saldo_kas(toko)` = sum of the store's kas rows. Every action that writes a minus kas row checks it under
+  the store lock first: `SALDO_KAS_KURANG {saldo, jumlah}` (new code). `_cek_mutasi_uang` repeats it as a hard rule, so
+  no writer can take kas below 0.
+- **Transfer.** New insert-only table `pindah_uang` (store, `dari`, `ke`, `jumlah` > 0, `catatan`, who, when, request
+  id) and `mutasi_uang.pindah_uang_id`. Kind `pindah` exactly when the link is set; the row's store, place and signed
+  amount must match its header (minus on `dari`, plus on `ke`); one row per header and place. One side is always kas;
+  laci to rekening stays `setor_bank`. A laci side needs that store's open session (the existing laci rules). Action
+  `pindah_uang` is owner only (the admin never touches laci; a top-up is the owner's call). No reversal: a wrong
+  transfer is undone by a transfer back.
+- **Expense.** `catat_biaya` writes one `biaya` row (minus, kas or rekening) and its `kategori_mutasi_uang` row in one
+  action. New nullable columns `mutasi_uang.penerima` (1..80) and `nomor_bukti` (1..40), `biaya` rows only. The category
+  is required, active and of this store (`KATEGORI_TIDAK_DITEMUKAN`). Dated by the database clock (today, WIB). An
+  admin's expense above `toko.batas_kas_keluar_bebas` needs an approved request of a new kind `biaya`: asked by the admin
+  (or owner), decided by the owner only, bound to the exact payload (key `muatan`, as the purchase kinds), 30 minutes.
+  Not `kas_keluar`: a senior may decide that one, and it binds only the amount.
+- **Cancel.** `batalkan_biaya {mutasi_uang_id, alasan}`, owner only: one mirror row (kind `biaya`, plus, same place,
+  new column `mutasi_uang.membalik_mutasi_id`, at most one per row), dated today; reports read it as a negative expense
+  in its own period under the original's category. Only a kas or rekening `biaya` row that is not itself a reversal.
+- **Categories (0470).** `simpan_kategori_biaya` and `tandai_kategori_biaya` as spec 2799, for pemilik and admin (where
+  `admin_penuh`). An admin may tag only kas and rekening rows (a laci row is drawer data: `PERAN_TIDAK_BOLEH {kolom:
+  'tempat'}`).
+- **Owner money and supplier payments.** `catat_uang_pemilik` takes `tempat` kas. `bayar_supplier` takes kas for pemilik
+  and admin; its reversal puts the money back on kas.
+- **Reads (new class `admin`: pemilik, or admin where `admin_penuh`).** `SaldoKasKantor` (view `VSaldoKas`), `MutasiKasKantor`
+  (kas rows with category, penerima, nomor_bukti, the transfer's other side), `BiayaKantor` (biaya and kas_keluar_lain on
+  kas and rekening, newest category, fixed filter in the operation), `KategoriBiayaToko`. The owner's view of all places
+  stays `LaporanPengeluaranNilai`.
+- **What must not mis-count.** `VLaporanPengeluaranNilai` leaves out `pindah` (as `setor_bank`); `VSesiKas` gets a column
+  `pindah` so modal plus the columns still equals `uang_seharusnya`; `_ringkasan_sesi` and the closing paper name the
+  transfer; spec 8.6: neraca Kas = laci plus kas, `pindah` is not a cash flow, Beban usaha includes kas and rekening
+  `biaya`.
+- **Screens.** `/kas-kantor` (pemilik, admin): balance, ledger, "Pindah uang" (owner). `/biaya` (pemilik, admin): list,
+  "Catat biaya" (asks the owner's approval above the limit, like the purchase path), change category, a Kategori tab.
+  UtangSupplier and the owner's money card offer "Kas kantor". KasHarian shows a laci transfer as its own line. Laporan
+  pengeluaran: Tempat filter and labels know kas. Admin home tiles: kas balance, this month's expenses. Menu for both.
 
 **A4 purchase order.** Tables `pesanan_pembelian` (store, number `<awalan>-PO-<YYMM>-<n>`, supplier, date,
 `harga_termasuk_ppn`, note, who) and `baris_pesanan_pembelian` (item, selling unit, qty, unit price), both insert-only, and
