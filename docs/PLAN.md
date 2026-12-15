@@ -153,3 +153,86 @@ Phases:
 Rules: database work by Opus workers; each phase tried by `breaker` with throwaway tests (CLAUDE.md); the balance identity (Selisih 0) is the acceptance test of L3.
 
 Open with the consultant: Toko kedua's regime in 2027 (the owner's 2026 personal turnover passed Rp 4.8 billion, which may end PP 55 for 2027); whether commission is a cost at sale or at payment; how the CV's opening stock enters its equity (question 10).
+
+## Admin back office (owner, 15 Dec 2026)
+
+Owner request (15 Dec): one back-office "admin" account that does the CV's administration (purchases with a purchase order
+and its realisation, the check of input faktur pajak against supplier and freight invoices, operating expenses) and the
+payroll slips of the employees of **both** stores, so the cashiers only sell. The admin account is never used at the till
+and is not mixed with the selling logins. Owner answers (15 Dec): the admin starts about mid-January 2027 (when the CV
+becomes PKP), so this is built on its own branch and is **not** part of the 3 Jan release; expenses are paid from the CV's
+office cash ("kas CV") or its bank account; the owner approves each PO, a realisation that matches its PO needs no further
+approval and a difference does; the admin makes the slips for the employees of the CV and of Toko kedua.
+
+This reverses the 11 Dec "no new role" line above (Logins): a fifth role is added. Spec revision 3.47, decisions from 328.
+
+### Design (orchestrator, 15 Dec)
+
+**Role `admin` (per store membership, like every role).**
+- New value `admin` in `keanggotaan_toko.peran`. It is in no till action: no drawer session, nota, payment at the till,
+  stock adjustment, count, item or price change, member or setting change. It has no PIN and approves nothing.
+- New store setting `toko.admin_penuh boolean NOT NULL DEFAULT false` (owner, Pengaturan toko): where it is on, an admin
+  member may do the purchase, faktur and expense work of that store; where it is off (Toko kedua), the admin may only do
+  payroll there. Default off, so nothing opens by itself; the owner turns it on for the CV.
+- Admin actions that already exist (stores with `admin_penuh`): `simpan_supplier`, `simpan_syarat_supplier`,
+  `catat_faktur_masukan` (record and cancel), `simpan_pembelian` (an approved PO covers it, A4; otherwise the existing
+  `pembelian` approval, as the senior path), `simpan_pembagian_ongkir` and `bayar_supplier` (with the existing owner
+  approvals of those kinds), `minta_persetujuan` (for those kinds). Corrections and reversals of purchases, freight bills
+  and payments, and `putuskan_ppn_masukan`, stay with the owner.
+- Reads: class pembelian and class pajak gain `admin` where `admin_penuh`; new class `admin` (pemilik, or admin where
+  `admin_penuh`) for kas, expenses and PO; new class `gaji` (pemilik, or admin of that store) for employees and slips.
+  Every operational read is reviewed: an admin reads no nota, drawer or sales data.
+- Screens: an admin opens on its own home page `/admin` (work lists: PO waiting, faktur not checked, expenses, slips);
+  no Kasir, no F7 quick till, no Kas harian; `tokoJual` excludes admin; the menu shows only the admin items.
+
+**A2 faktur check.** New column `faktur_masukan.npwp_penjual` (nullable, as typed). New append-only table
+`cek_faktur_masukan` (the standing faktur row, `hasil` `cocok` | `beda`, `catatan` required for `beda`, who, when);
+action `cek_faktur_masukan` (pemilik, admin). View `VCekFaktur` (class pajak): per purchase and per freight bill,
+invoice side (number, date, supplier NPWP, DPP and PPN as computed at entry) beside the faktur side (number, date, NPWP,
+DPP, PPN as typed), the differences computed by the database, and a status `menunggu_faktur` | `belum_dicek` | `cocok` |
+`beda`. A cancelled-and-replaced faktur needs a new check. Screen "Cek faktur pajak" with tabs Supplier and Ekspedisi.
+
+**A3 office cash and expenses.** New money place `kas` (a store's office cash, apart from the till drawer; no session) in
+`mutasi_uang.tempat` and `pembayaran_supplier.tempat`. New kind `pindah` (two rows, minus on the source, plus on the
+destination; not a cash flow) through `pindah_uang {dari, ke, jumlah, catatan}`, owner only, between laci (today's open
+session), kas and rekening. `catat_uang_pemilik` may put owner money into kas. New action `catat_biaya {tempat: kas |
+rekening, kategori_biaya_id, jumlah, penerima, nomor_bukti, catatan, persetujuan_id}` (pemilik, admin with
+`admin_penuh`) writes a `biaya` row and its category tag in one action; above `toko.batas_kas_keluar_bebas` an admin needs
+the existing `kas_keluar` approval. The kas balance may never go below zero (`SALDO_KAS_KURANG`, checked under the store
+lock). `bayar_supplier` may pay from kas. The planned Biaya actions (`simpan_kategori_biaya`, `tandai_kategori_biaya`,
+file `0470_aksi_biaya.sql`) are built now for pemilik and admin; the fiscal marks of L2 stay owner-only and later. Reads
+`VSaldoKas`, `VBiaya` (class admin). Spec 8.6: the neraca's Kas is laci plus kas.
+
+**A4 purchase order.** Tables `pesanan_pembelian` (store, number `<awalan>-PO-<YYMM>-<n>`, supplier, date,
+`harga_termasuk_ppn`, note, who) and `baris_pesanan_pembelian` (item, selling unit, qty, unit price), both insert-only, and
+an append-only event table for the decision, cancel and close. Actions `simpan_po` (admin, pemilik), `putuskan_po`
+(owner: approve or reject, no expiry, from the phone), `batalkan_po` (before any receipt), `tutup_po` (the rest is not
+coming). `simpan_pembelian` takes an optional `po_id` and per line `po_baris_id`; the database checks same store and
+supplier, PO approved and open, same item, unit and price basis, qty not above what is still open (active purchases only,
+so a correction or reversal gives the quantity back) and price not above the PO price. When every line passes, an
+admin's purchase needs no approval; any difference (more qty, higher price, a line not in the PO) needs the owner's
+`pembelian` approval. Print the PO on A4 with the store letterhead. The realisation form opens pre-filled from the PO.
+
+**A5 payroll.** Tables `karyawan` (store, name, position, start date, monthly base pay, attendance pay per day, active)
+and `slip_gaji` (store, employee, period `YYYY-MM`, working days, days present, base pay, attendance pay per day,
+`uang_kehadiran` = days present x rate computed by the database, insentif, other additions and deductions with a note,
+PPh 21 as typed, total; insert-only; one active slip per employee and period; a wrong slip is cancelled and made again).
+Actions `simpan_karyawan`, `simpan_slip_gaji`, `batalkan_slip_gaji`, `bayar_gaji {slip_id, tempat kas | rekening,
+persetujuan_id}` writing new money kind `gaji` (negative, kas or rekening; Operasi in the cash flow) with a new owner
+approval kind `gaji`. An employee belongs to one store and is paid from that store's money (the two stores never mix).
+Print the slip on A4 with the amount in words. PPh 21 and BPJS go to the tax consultant (new questions); until answered
+PPh 21 is a typed line, default 0.
+
+### Phases
+
+| Phase | What | Who | State |
+|---|---|---|---|
+| A1 | Role `admin`, `toko.admin_penuh`, action matrix and read classes, admin home and menu, no till; spec rev 3.47 | main session (permissions); tests by an Opus worker; Opus review | to do |
+| A2 | Faktur check (table, action, view, screen) | Opus worker (DB), worker (screen); breaker | to do |
+| A3 | Office cash `kas`, `pindah_uang`, `catat_biaya`, expense categories, reads, screens | Opus worker; breaker (money) | to do |
+| A4 | Purchase order and its realisation | Opus worker; breaker (money, stock) | to do |
+| A5 | Employees, payroll slips, payment, print | Opus worker; breaker (money) | to do |
+
+Order: A1, A2, A3, A4, A5; all on branch `claude/exciting-curie-z4kqtw`, merged after the first selling day on the owner's
+word, then practice release for the admin's trial, production before mid-January. Owner steps later: create the admin
+login, add it as member (CV: admin; Toko kedua: admin), turn on `admin_penuh` for the CV, make the expense categories.
