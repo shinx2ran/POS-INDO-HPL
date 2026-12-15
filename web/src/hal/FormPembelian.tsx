@@ -254,7 +254,7 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
   // [rev 3.50] (decision 371) Koreksi step 4a: the replacement would make a line of the PO more open than before. A form-level message
   // (the PO number is not read on a Koreksi, so it is not named): lowering what was received from a PO is a cancel and a new entry
   const judulTolak = tolak?.kode === "MUATAN_TIDAK_VALID" && tolak.rincian?.kolom === "pengganti.po_baris_id"
-    ? "Koreksi ini menambah sisa PO. Untuk mengurangi barang yang diterima dari PO, batalkan pembelian ini lalu input ulang."
+    ? "Koreksi tidak boleh mengurangi jumlah yang tercatat diterima dari PO. Untuk menguranginya, batalkan pembelian ini lalu input ulang."
     : judulTolakSupplier(tolak);
   const ubahBaris = (i: number, p: Partial<FormBeli["baris"][number]>) => ubah({ baris: f.baris.map((b, k) => (k === i ? { ...b, ...p } : b)) });
 

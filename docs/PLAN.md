@@ -313,7 +313,7 @@ PPh 21 is a typed line, default 0.
 | A1 | Role `admin`, `toko.admin_penuh`, action matrix and read classes, admin home and menu, no till; spec rev 3.47 | main session (permissions); tests by an Opus worker; Opus review | done (08fbda9..8940a67; all checks pass; final Opus re-checks: ship) |
 | A2 | Faktur check (table, action, view, screen) | Opus worker (DB), worker (screen); breaker | done (7b5a5a0, 20dd670; all checks pass; Opus re-checks: ship) |
 | A3 | Office cash `kas`, `pindah_uang`, `catat_biaya`, expense categories, reads, screens | Opus worker; breaker (money) | done (a415d4f, d660cfb, a8c6d04 + re-check fixes; all checks pass; Opus re-checks: ship) |
-| A4 | Purchase order and its realisation | Opus worker; breaker (money, stock) | to do |
+| A4 | Purchase order and its realisation | Opus worker; breaker (money, stock) | done (a5ce0d1, 76b5fd3 + five re-check rounds; all checks pass; last Opus re-check: ship) |
 | A5 | Employees, payroll slips, payment, print | Opus worker; breaker (money) | to do |
 
 A1 review notes (15 Dec): reviews found and fixed (each with a test that failed first) the admin's reach into the other store
@@ -348,6 +348,18 @@ category-name read never retried. Accepted: an admin's expenses stay limited per
 expenses a day are normal; every row is in Biaya); catat_kas_keluar may still take the drawer below 0 (older rule; the count
 at closing shows it); an approval decided by someone made pemilik and later demoted still works (as the purchase kinds); a
 commit-time pair error has no daftar_galat row (a backstop that only fires on a bug).
+
+A4 review notes (15 Dec): fixed with tests that failed first: the supplier's PKP flag or a unit's isi changed after the PO
+was approved still matched (the PO now keeps both; a change is a difference, decisions 359-360); a nota or receipt dated
+before the PO matched (decisions 361, 368); a Koreksi dropped the PO link (decision 362) and, in four later rounds, moved
+received quantity off the PO by unlinked splits, unit changes, two PO lines of one item, and an over-receipt hidden by the
+open-quantity clamp, each letting an admin receive the same goods again without approval. Final rule (decision 371): a
+Koreksi may never lower any PO line's received base quantity (unclamped); lowering a PO receipt is cancel and re-enter
+(the cancel takes the goods out of stock and gives the quantity back together). Screen fixes: Koreksi carries the PO link,
+decision results and refusals always shown, exact quantity compare, A4 print Subtotal and PPN. Accepted: a matching receipt
+lets the admin or senior choose cara bayar, jatuh tempo and faktur without the owner seeing them (paying keeps its own
+approval); a linked decrease on an over-received line is also refused (stricter than needed; cancel and re-enter); the
+senior has no PO menu item (receives through the PO link only).
 
 Order: A1, A2, A3, A4, A5; all on branch `claude/exciting-curie-z4kqtw`, merged after the first selling day on the owner's
 word, then practice release for the admin's trial, production before mid-January. Owner steps later: create the admin

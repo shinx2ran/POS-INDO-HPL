@@ -1018,27 +1018,27 @@ export class PembelianPalsu {
         if (!lama) throw new Tolak("PEMBELIAN_TIDAK_DITEMUKAN", { pembelian_id: idB });
         if (String(pg.supplier_id).toLowerCase() !== lama.supplierId) throw new Tolak("KOREKSI_SUPPLIER_BEDA", { supplier_id: lama.supplierId });
         // 2a. [rev 3.50] (decision 362) the replacement keeps the old purchase's PO link: the same po_id (none when it had none).
-        // [rev 3.50] (decision 371, replacing decisions 367 and 370) the open base quantity of each PO line before the reversal
+        // [rev 3.50] (decision 371, replacing decisions 367 and 370) the received base quantity of each PO line before the
+        // reversal (not clamped to the ordered quantity)
         if ((typeof pg.po_id === "string" ? pg.po_id.toLowerCase() : null) !== lama.poId) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "pengganti.po_id" });
         const garisPo = lama.poId !== null && this.po ? this.po.baris.filter((o) => o.poId === lama.poId).sort((x, y) => x.urutan - y.urutan) : [];
-        const terbuka = (o: (typeof garisPo)[number]): bigint => {
-          const sisa = milli(o.qtyDasar) - this.po!.diterima(o.id).qtyDasar;
-          return sisa > 0n ? sisa : 0n;
-        };
-        const bukaSebelum = new Map(garisPo.map((o) => [o.id, terbuka(o)]));
+        const diterima = (o: (typeof garisPo)[number]): bigint => this.po!.diterima(o.id).qtyDasar;
+        const diterimaSebelum = new Map(garisPo.map((o) => [o.id, diterima(o)]));
         const r = this.balikPembelian(c, idB, alasan, String(m.persetujuan_id), "koreksi_pembelian", Math.max(lama.total, Number(pg.total_tampil)),
           { rujukan_id: idB, pengganti: pg });
         const sendiri: { kode: string; rincian: unknown }[] = [];
         const d = this.simpanSatu(c, pg, (kode, rincian = null) => sendiri.push({ kode, rincian }), { mengganti: idB, fakturSalin: r.faktur });
         const baru = d.pembelian.id;
-        // 4a. [rev 3.50] (decision 371, replacing decisions 367 and 370) the strict rule: no PO line ends with a larger open base
-        // quantity than before the Koreksi; else MUATAN_TIDAK_VALID {kolom: 'pengganti.po_baris_id', po_baris_id: the first PO line
-        // (PO line order) that grew, sisa_sebelum, sisa_sesudah}; the adapter puts everything back (cadangkan)
+        // 4a. [rev 3.50] (decision 371, replacing decisions 367 and 370) the strict rule: no PO line ends with a smaller received
+        // base quantity than before the Koreksi (unclamped: a clamp on an over-received line hid a decrease); else
+        // MUATAN_TIDAK_VALID {kolom: 'pengganti.po_baris_id', po_baris_id: the first PO line (PO line order) that fell,
+        // diterima_sebelum, diterima_sesudah}; the adapter puts everything back (cadangkan)
         for (const o of garisPo) {
-          const sebelum = bukaSebelum.get(o.id) ?? 0n;
-          const sesudah = terbuka(o);
-          if (sesudah > sebelum) {
-            throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "pengganti.po_baris_id", po_baris_id: o.id, sisa_sebelum: teksQty(sebelum), sisa_sesudah: teksQty(sesudah) });
+          const sebelum = diterimaSebelum.get(o.id) ?? 0n;
+          const sesudah = diterima(o);
+          if (sesudah < sebelum) {
+            throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "pengganti.po_baris_id", po_baris_id: o.id, diterima_sebelum: teksQty(sebelum),
+              diterima_sesudah: teksQty(sesudah) });
           }
         }
         const pd = r.dibayar;
