@@ -340,6 +340,8 @@ query SesiKasAktif($toko: UUID!)
     @redact { peran }
   vSesiKases(where: { tokoId: { eq: $toko }, terbuka: { eq: true } }, limit: 1) {
     sesiKasId tanggal terbuka dibukaOleh dibukaPada modalAwal uangSeharusnya penjualanTunai pelunasan kasMasuk kasKeluar setorBank
+    # [rev 3.49] (decision 340) the drawer's net transfers with the office cash, so the columns add up to uangSeharusnya again
+    pindah
   }
   # [rev 3.41, decision 314] `nota { nomor }`: the number of the nota a row belongs to (a sale, a refund, a tempo payment), so Kas
   # harian can name it and link to it. Added beside the released fields. The NUMBER ONLY, never the id: every member of the store
@@ -422,7 +424,7 @@ query PersetujuanMenungguPemilik($toko: UUID!)
     @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
   vPersetujuanMenunggus(where: { tokoId: { eq: $toko }, jenisAksi: { in: ["penyesuaian_stok", "pembelian", "pembagian_ongkir",
     "bayar_supplier", "koreksi_pembelian", "batalkan_pembelian", "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier",
-    "pajak_surut"] } }, orderBy: [{ dibuatPada: DESC }], limit: 100) {
+    "pajak_surut", "biaya"] } }, orderBy: [{ dibuatPada: DESC }], limit: 100) {
     permintaanId jenisAksi notaId notaNomor rujukanId nilaiBanding nilaiSelisih alasan rincian dimintaOleh dimintaNama
     kedaluwarsaPada dibuatPada
   }
@@ -1258,6 +1260,8 @@ query SesiKasTutup($toko: UUID!, $dari: Date!, $sampai: Date!, $batas: Int!, $le
     orderBy: [{ ditutupPada: DESC }, { sesiKasId: ASC }], limit: $batas, offset: $lewati) {
     sesiKasId tanggal dibukaOleh dibukaPada modalAwal uangSeharusnya penjualanTunai pelunasan kasMasuk kasKeluar setorBank
     ditutupPada ditutupOleh uangDihitung selisih catatanTutup
+    # [rev 3.49] (decision 340) the drawer's net transfers with the office cash
+    pindah
     # [rev 3.38] (decision 310) true: closed at the next day's opening, not counted (uangDihitung and selisih null)
     tutupOtomatis
   }
@@ -1349,5 +1353,74 @@ query SaldoAwalNeracaToko($toko: UUID!)
   saldoAwalNeracas(where: { tokoId: { eq: $toko } }, orderBy: [{ versi: DESC }], limit: 1) {
     id versi saldoBank dibuatOleh dibuatPada
     posisiAwalLains_on_saldoAwalNeraca(orderBy: [{ noBaris: ASC }], limit: 200) { noBaris jenis nama jumlah }
+  }
+}
+
+# [rev 3.49] (decision 341) class admin (8.1): the back office's own money reads: the owner, or the admin where the store's
+# admin_penuh is on (check field kantor). Never the senior, the kasir or the consultant.
+# The office cash (kas) of the store: its balance (VSaldoKas, by _saldo_kas, the same sum the actions check), the number
+# of kas rows and the newest one's time.
+query SaldoKasKantor($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  kantor: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { adminPenuh } }
+  vSaldoKases(where: { tokoId: { eq: $toko } }, limit: 1) {
+    tokoId saldo jumlahBaris terakhir
+  }
+}
+
+# [rev 3.49] admin. The office cash ledger of a date range (on tanggal), newest first: every kas row with its kind and
+# signed amount; a transfer's header (dari, ke: the other side is the place that is not 'kas'); a supplier payment's
+# supplier name and reference.
+query MutasiKasKantor($toko: UUID!, $dari: Date!, $sampai: Date!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  kantor: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { adminPenuh } }
+  mutasiUangs(where: { tokoId: { eq: $toko }, tempat: { eq: "kas" }, tanggal: { ge: $dari, le: $sampai } },
+    orderBy: [{ waktu: DESC }, { dibuatPada: DESC }, { id: DESC }], limit: $batas, offset: $lewati) {
+    id jenis jumlah tanggal waktu catatan dibuatOleh
+    pindahUang { id dari ke }
+    pembayaranSupplier { id referensi supplier { nama } }
+  }
+}
+
+# [rev 3.49] (decision 347) admin. The back office's expenses of a date range (on tanggal), newest first: every 'biaya'
+# and 'kas_keluar_lain' row on kas or rekening (VBiaya: the place filter is inside the view, never a variable, so no
+# drawer row is read), with its newest category (kategoriBiaya null: the screen shows "Tanpa kategori"), whether it was
+# cancelled (and the cancellation's reason and date), and whether the row is itself a cancellation (jumlah negative).
+query BiayaKantor($toko: UUID!, $dari: Date!, $sampai: Date!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  kantor: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { adminPenuh } }
+  vBiayas(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai } },
+    orderBy: [{ waktu: DESC }, { mutasiUangId: DESC }], limit: $batas, offset: $lewati) {
+    mutasiUangId tanggal waktu tempat jenis jumlah penerima nomorBukti catatan dibuatOleh persetujuanId
+    kategoriBiayaId kategoriBiaya dibatalkan pembatalanId alasanBatal tanggalBatal pembatalan membalikMutasiId
+  }
+}
+
+# [rev 3.49] (decision 347) admin. The store's expense categories, active and switched off, by urutan then nama.
+query KategoriBiayaToko($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  kantor: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && (this.peran == 'pemilik' || (this.peran == 'admin' && this.toko.adminPenuh))", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran toko { adminPenuh } }
+  kategoriBiayas(where: { tokoId: { eq: $toko } }, orderBy: [{ urutan: ASC }, { nama: ASC }, { id: ASC }], limit: 500) {
+    id nama urutan aktif diubahPada diubahOleh
   }
 }

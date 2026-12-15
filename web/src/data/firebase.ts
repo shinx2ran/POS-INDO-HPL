@@ -37,6 +37,8 @@ import type { FilterCekFaktur, FilterKeputusanPpn, FilterOngkir, FilterOpname, F
 import { keAnggotaToko } from "./anggota.ts";
 import { keKartuStok } from "./kartu-stok.ts";
 import { keAsetTetap, kePinjaman, keSaldoAwal, type AsetTetap, type Pinjaman, type SaldoAwal } from "./keuangan.ts";
+import { keMutasiKasKantor, keSaldoKasKantor, type MutasiKasKantorBaris, type SaldoKasKantor } from "./kas-kantor.ts";
+import { keBiayaKantor, keKategoriBiaya, type BiayaKantorBaris, type KategoriBiaya } from "./biaya.ts";
 import { keMutasiSesiKas, keSesiKasTutup } from "./sesi-kas.ts";
 import { peta, tanpaKosong } from "./laporan-peta.ts";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
@@ -106,7 +108,7 @@ const uN = (v: unknown): string | null => (v === null || v === undefined ? null 
 const n = (v: unknown): number => (v === null || v === undefined ? 0 : typeof v === "string" ? Number(v) : (v as number));
 const nN = (v: unknown): number | null => (v === null || v === undefined ? null : n(v));
 const s = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
-const PEMERIKSA = new Set(["anggota", "wewenang", "laporan", "pembeli", "pajak"]);
+const PEMERIKSA = new Set(["anggota", "wewenang", "laporan", "pembeli", "pajak", "kantor"]);
 
 /** The list `data[nama]` only: nothing when it is missing (a read with two aliased lists must never take the other one). */
 const daftarPersis = (data: unknown, nama: string): R[] => {
@@ -159,7 +161,7 @@ const keRiwayat = (r: R, toko: string): BarisRiwayat => ({
 const keSesi = (r: R, toko: string): SesiKas => ({
   tokoId: u(r.tokoId ?? toko), sesiKasId: u(r.sesiKasId), tanggal: String(r.tanggal), terbuka: r.terbuka === true, dibukaOleh: String(r.dibukaOleh ?? ""),
   dibukaPada: String(r.dibukaPada ?? ""), modalAwal: n(r.modalAwal), uangSeharusnya: n(r.uangSeharusnya), penjualanTunai: n(r.penjualanTunai),
-  pelunasan: n(r.pelunasan), kasMasuk: n(r.kasMasuk), kasKeluar: n(r.kasKeluar), setorBank: n(r.setorBank), ditutupPada: s(r.ditutupPada),
+  pelunasan: n(r.pelunasan), kasMasuk: n(r.kasMasuk), kasKeluar: n(r.kasKeluar), setorBank: n(r.setorBank), pindah: n(r.pindah), ditutupPada: s(r.ditutupPada),
   ditutupOleh: s(r.ditutupOleh), uangDihitung: nN(r.uangDihitung), selisih: nN(r.selisih),
 });
 
@@ -395,6 +397,19 @@ export class AdapterFirebase implements Adapter {
     const r = ambilDaftar(await this.baca("SaldoAwalNeracaToko", { toko }), "saldoAwalNeracas")[0];
     return r ? keSaldoAwal({ ...r, id: u(r.id) }, (r.posisiAwalLains_on_saldoAwalNeraca as R[] | undefined) ?? []) : null;
   }
+  // [rev 3.49] (decisions 341, 347) class admin (check field `kantor`): the office cash and the office expenses
+  async saldoKasKantor(toko: string): Promise<SaldoKasKantor> {
+    return keSaldoKasKantor(ambilDaftar(await this.baca("SaldoKasKantor", { toko }), "vSaldoKases")[0], toko);
+  }
+  async mutasiKasKantor(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<MutasiKasKantorBaris[]> {
+    return ambilDaftar(await this.baca("MutasiKasKantor", { toko, dari, sampai, batas, lewati }), "mutasiUangs").map(keMutasiKasKantor);
+  }
+  async biayaKantor(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<BiayaKantorBaris[]> {
+    return ambilDaftar(await this.baca("BiayaKantor", { toko, dari, sampai, batas, lewati }), "vBiayas").map(keBiayaKantor);
+  }
+  async kategoriBiayaToko(toko: string): Promise<KategoriBiaya[]> {
+    return ambilDaftar(await this.baca("KategoriBiayaToko", { toko }), "kategoriBiayas").map(keKategoriBiaya);
+  }
   async catatanCoretax(toko: string, notaId: string): Promise<CatatanCoretax[]> {
     const nota = ambilDaftar(await this.baca("NotaById", { toko, id: notaId }), "notas")[0];
     return ((nota?.kejadianNotas_on_nota as R[] | undefined) ?? []).filter((k) => k.jenis === "coretax").map((k) => ({
@@ -494,7 +509,7 @@ export class AdapterFirebase implements Adapter {
   async daftarPembayaranSupplier(toko: string, dari: string): Promise<PembayaranSupplierBaris[]> {
     return ambilDaftar(await this.baca("DaftarPembayaranSupplier", { toko, dari }), "pembayaranSuppliers").map((r) => ({
       id: u(r.id), supplierId: u(r.supplierId), supplierNama: String((r.supplier as R | undefined)?.nama ?? ""),
-      jenis: r.jenis === "pembalikan" ? "pembalikan" : "bayar", tempat: r.tempat === "rekening" ? "rekening" : "laci", jumlah: n(r.jumlah),
+      jenis: r.jenis === "pembalikan" ? "pembalikan" : "bayar", tempat: r.tempat === "rekening" ? "rekening" : r.tempat === "kas" ? "kas" : "laci", jumlah: n(r.jumlah),
       referensi: s(r.referensi), catatan: s(r.catatan), tanggal: String(r.tanggal), waktu: String(r.waktu), membalikPembayaranId: uN(r.membalikPembayaranId),
       alasan: s(r.alasan),
       alokasi: ((r.alokasiUtangSuppliers_on_pembayaranSupplier as R[] | undefined) ?? []).map((a) => ({

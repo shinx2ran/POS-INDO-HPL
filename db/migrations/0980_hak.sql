@@ -7,7 +7,7 @@
 --   the owner (the role that runs the migrations): everything, as owner.
 -- A trigger fires without EXECUTE on its function [Checked 6 Dec], so the guards need no grant; the
 -- functions a trigger body CALLS do need it for whoever writes, which is why 0040 calls only
--- tanggal_wib and bagi_bulat (both on the allowlist).
+-- tanggal_wib and bagi_bulat (both on the allowlist) and [rev 3.49] _saldo_kas (on it as VSaldoKas's helper).
 --
 -- [Builder decision] Functions that belong to an extension (pg_depend deptype 'e': uuid-ossp's
 -- uuid_generate_v4 and friends, created by skema.sql in schema public) are left alone, here and in
@@ -36,7 +36,7 @@ DECLARE
   v_izin_penulis CONSTANT text[] := ARRAY[
     'jalankan_aksi', 'jalankan_aksi_server', 'tanggal_wib', 'bagi_bulat', '_saldo_tempo', '_iso',
     '_sisa_utang', '_sisa_terbuka', '_stok_pada', '_biaya_terakhir', '_baris_hitung_berlaku',
-    '_nilai_fifo_pratinjau', '_status_opname', '_kredit_ppn_efektif', '_selisih_faktur'];
+    '_nilai_fifo_pratinjau', '_status_opname', '_kredit_ppn_efektif', '_selisih_faktur', '_saldo_kas'];
   v_penulis CONSTANT text[] := ARRAY['firebasewriter_posdb_public', 'pos_penulis_uji'];
   v_lain    CONSTANT text[] := ARRAY['firebasereader_posdb_public', 'pos_peran_fungsi'];
   v_peran text;

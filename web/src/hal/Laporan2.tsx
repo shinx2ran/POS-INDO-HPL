@@ -377,7 +377,7 @@ function KeluarDaftar({ nilai }: { nilai: boolean }) {
       {nilai ? (
         <IsianLaporan label="Tempat">
           <select aria-label="Tempat" className={kotak} value={tempat} onChange={(e) => setTempat(e.target.value)}>
-            <option value="">Semua</option><option value="laci">Laci</option><option value="rekening">Rekening</option>
+            <option value="">Semua</option><option value="laci">Laci</option><option value="kas">Kas kantor</option><option value="rekening">Rekening</option>
           </select>
         </IsianLaporan>
       ) : null}

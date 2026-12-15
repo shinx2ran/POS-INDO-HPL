@@ -1,7 +1,7 @@
 # SQL Connect schema: every @table type of spec section 2.3 (docs/spec/phase1-spec.md rev 3.4, the committed
 # revision), copied exactly as specified, in spec order. The spec counts 46 tables; 45 are here ([rev 3.45] plus the four
 # tables of 8.6 L1 after keputusan_ppn_masukan: aset_tetap, pinjaman, saldo_awal_neraca, posisi_awal_lain; [rev 3.48] then
-# 2.3.47 cek_faktur_masukan). The 46th, rahasia_pengguna
+# 2.3.47 cek_faktur_masukan; [rev 3.49] then 2.3.48 pindah_uang). The 46th, rahasia_pengguna
 # (2.3.5), is hand-written in db/migrations/0020_tabel_tangan.sql and is deliberately NOT in this file,
 # so no generated operation can ever read it.
 # Uniqueness only through @unique; row rules are BEFORE triggers in db/migrations (the reconcile drops
@@ -446,10 +446,13 @@ type SesiKas @table(name: "sesi_kas") {
 }
 
 # 2.3.22 mutasi_uang — append-only
-type MutasiUang @table(name: "mutasi_uang") {
+# [rev 3.49] (decisions 337-340) place 'kas' (the store's office cash, apart from the till drawer; no session) and kind
+# 'pindah' (a transfer between kas and laci or rekening, one row per side, linked to its pindah_uang header).
+type MutasiUang @table(name: "mutasi_uang")
+  @unique(indexName: "mutasi_uang_pindah_tempat_uidx", fields: ["pindahUang", "tempat"]) {
   id: UUID! @default(expr: "uuidV4()")
   toko: Toko!
-  tempat: String!                            # 'laci'|'rekening'
+  tempat: String!                            # 'laci'|'rekening'; [rev 3.49] 'kas' (kinds pindah, biaya, bayar_supplier, setoran_modal, terima_pinjaman, bayar_pinjaman, setor_pajak only; the store's kas never below 0)
   sesiKas: SesiKas                           # required iff tempat = 'laci'
   jenis: String!                             # see sign table below
   jumlah: Int64!                             # signed, <> 0
@@ -473,6 +476,11 @@ type MutasiUang @table(name: "mutasi_uang") {
   masa: String                               # masa 'yyyy-mm' (tax period): required on 'setor_pajak', NULL otherwise
   sumber: String                             # sumber 'lain'|'bunga_bank'|'penjualan_aset_lain'|'klaim'|'pembulatan': 'kas_masuk_lain' only (NULL there reads as 'lain'), NULL otherwise
   utangLama: Boolean! @default(value: false) # utang_lama: an opening other debt paid (8.6 (5)); 'kas_keluar_lain' only, never together with utang_supplier_lama
+  pindahUang: PindahUang                     # [rev 3.49] pindah_uang_id: set exactly on jenis 'pindah'; same store, tanggal, a place of the header, minus on dari and plus on ke, |jumlah| = the header's; one row per header and place
+  # [rev 3.49] (decisions 343-345) an office expense (catat_biaya) and its cancellation (batalkan_biaya)
+  penerima: String                           # 1..80, trimmed: who was paid; jenis 'biaya' only, NULL otherwise
+  nomorBukti: String                         # nomor_bukti 1..40, trimmed: the receipt or invoice number; jenis 'biaya' only, NULL otherwise
+  membalikMutasiId: UUID @unique(indexName: "mutasi_uang_membalik_uidx")  # membalik_mutasi_id: on a 'biaya' row that cancels an earlier 'biaya' row of the same store and place (kas or rekening; that row not itself a cancellation), jumlah = minus the original's (so plus); at most one per original
 }
 
 # 2.3.23 permintaan_aksi — bebas_tambah (the request slip and the idempotency record)
@@ -502,7 +510,7 @@ type PermintaanPersetujuan @table(name: "permintaan_persetujuan") {
   permintaanId: UUID                         # for 'putusan'/'dipakai': the 'minta' row
   kunciPutusan: UUID @unique(indexName: "permintaan_persetujuan_putusan_uidx")  # = permintaan_id on 'putusan' rows: one decision per request
   kunciPakai: UUID @unique(indexName: "permintaan_persetujuan_pakai_uidx")      # = permintaan_id on 'dipakai' rows: one use per approval
-  jenisAksi: String!                         # 'koreksi'|'batalkan'|'harga_manual'|'diskon'|'ongkir'|'tingkat_murah'|'tempo_lewat'|'kas_keluar'|'nota_kertas'|'penyesuaian_stok'; rev 3: 'koreksi_pembelian'|'batalkan_pembelian'|'batalkan_pembagian_ongkir'|'batalkan_pembayaran_supplier'; rev 3.1: 'pembelian'|'pembagian_ongkir'|'bayar_supplier' (a senior's entry, 4.6 Roles)|'pajak_surut' (3.1)
+  jenisAksi: String!                         # 'koreksi'|'batalkan'|'harga_manual'|'diskon'|'ongkir'|'tingkat_murah'|'tempo_lewat'|'kas_keluar'|'nota_kertas'|'penyesuaian_stok'; rev 3: 'koreksi_pembelian'|'batalkan_pembelian'|'batalkan_pembagian_ongkir'|'batalkan_pembayaran_supplier'; rev 3.1: 'pembelian'|'pembagian_ongkir'|'bayar_supplier' (a senior's entry, 4.6 Roles)|'pajak_surut' (3.1); [rev 3.49] 'biaya' (an admin's office expense above the free limit, decision 344)
   nota: Nota                                 # the nota concerned, if any
   rujukanId: UUID                            # rujukan_id: the purchase, freight bill or supplier payment concerned (rev 3 kinds) [rev 3]
   nilaiBanding: Int64                        # nilai_banding: the amount compared with the senior limit (5: larger of old/new total for koreksi)
@@ -779,7 +787,7 @@ type PembayaranSupplier @table(name: "pembayaran_supplier") {
   toko: Toko!                                # the paying store (never the other store's money)
   supplier: Supplier!
   jenis: String!                             # 'bayar' | 'pembalikan' (a wrong payment entry, reversed)
-  tempat: String!                            # 'laci' | 'rekening'
+  tempat: String!                            # 'laci' | 'rekening'; [rev 3.49] 'kas' (the office cash; never laci for an admin)
   sesiKas: SesiKas                           # required iff tempat = 'laci': the session open today
   jumlah: Int64!                             # > 0 on 'bayar', < 0 on 'pembalikan'
   referensi: String                          # transfer reference or the supplier's receipt number <=100
@@ -1029,6 +1037,23 @@ type CekFakturMasukan @table(name: "cek_faktur_masukan") {
   dibuatPada: Timestamp!
 }
 
+# 2.3.48 pindah_uang — append-only [rev 3.49] (decisions 337-340): one transfer of the store's own money between its
+# office cash (kas) and its drawer (laci, today's open session) or its bank account (rekening). One side is always kas
+# (laci to rekening stays setor_bank). Its two mutasi_uang rows (jenis 'pindah') are written in the same action: minus
+# on dari, plus on ke. Not a cash flow, not an expense. No reversal: a wrong transfer is undone by a transfer back.
+type PindahUang @table(name: "pindah_uang") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # both sides are this store's money (the two stores never mix)
+  dari: String!                              # 'laci' | 'kas' | 'rekening'; <> ke; 'kas' is dari or ke
+  ke: String!                                # 'laci' | 'kas' | 'rekening'
+  jumlah: Int64!                             # 1..9e12
+  catatan: String                            # <=200
+  tanggal: Date!                             # = tanggal_wib(dibuat_pada) = ctx.tanggal
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
+}
+
 # ---------------------------------------------------------------------------------------------------------
 # 8.3 Views (@view(sql:)): scalar fields only, no @ref; every field nullable; quantities as text, money Int64.
 # Read only through the named queries of dataconnect/connector/baca.gql, which start with the 8.1 checks and
@@ -1146,6 +1171,8 @@ type VTagihanTerbuka @view(sql: """
 # [rev 3.45] (8.6 (3), decision 325) the owner kinds in the drawer are summed with the columns of 8.3, so modal_awal +
 # every column = uang_seharusnya still holds for a screen that adds them up: kas_masuk also holds setoran_modal,
 # terima_pinjaman and jual_aset; kas_keluar also bayar_pinjaman, beli_aset and setor_pajak.
+# [rev 3.49] (decision 340) pindah: the session's net transfers with the office cash (jenis 'pindah' on laci: plus from
+# kas, minus to kas), its own column, so modal_awal + every column = uang_seharusnya holds again.
 type VSesiKas @view(plural: "vSesiKases", sql: """
   SELECT s.toko_id, s.id AS sesi_kas_id, s.tanggal, (s.toko_terbuka IS NOT NULL) AS terbuka, s.dibuka_oleh, s.dibuka_pada,
          s.modal_awal,
@@ -1157,7 +1184,8 @@ type VSesiKas @view(plural: "vSesiKases", sql: """
                                                           'kas_keluar_lain', 'bayar_supplier',
                                                           'bayar_pinjaman', 'beli_aset', 'setor_pajak')), 0)::bigint AS kas_keluar,
          coalesce(sum(u.jumlah) FILTER (WHERE u.jenis = 'setor_bank'), 0)::bigint AS setor_bank,
-         s.ditutup_pada, s.ditutup_oleh, s.uang_dihitung, s.selisih, s.catatan_tutup, s.tutup_otomatis
+         s.ditutup_pada, s.ditutup_oleh, s.uang_dihitung, s.selisih, s.catatan_tutup, s.tutup_otomatis,
+         coalesce(sum(u.jumlah) FILTER (WHERE u.jenis = 'pindah'), 0)::bigint AS pindah
     FROM sesi_kas s LEFT JOIN mutasi_uang u ON u.sesi_kas_id = s.id AND u.tempat = 'laci'
    GROUP BY s.id
 """) {
@@ -1166,6 +1194,7 @@ type VSesiKas @view(plural: "vSesiKases", sql: """
   setorBank: Int64  ditutupPada: Timestamp  ditutupOleh: String  uangDihitung: Int64  selisih: Int64
   catatanTutup: String                       # [rev 3.25] the closing note, for the owner's list of closed sessions (decision 296)
   tutupOtomatis: Boolean                     # [rev 3.38] (decision 310) closed automatically, not counted: uangDihitung and selisih are NULL (never 0)
+  pindah: Int64                              # [rev 3.49] (decision 340) net laci transfers with the office cash (signed)
 }
 
 # VPersetujuanMenunggu: the approval requests still open (8.2 PersetujuanMenunggu / PersetujuanMenungguPemilik):
@@ -1293,6 +1322,44 @@ type VPinjaman @view(sql: """
 """) {
   tokoId: UUID  pinjamanId: UUID  pemberi: String  tanggal: Date  saldoAwal: Int64  catatan: String  lunas: Boolean
   diterima: Int64  dibayar: Int64  sisa: Int64  diubahPada: Timestamp
+}
+
+# VSaldoKas (admin class, 8.3 [rev 3.49], decisions 337-341): one row per store: the office cash (tempat 'kas') balance
+# by _saldo_kas (the same helper every action checks before a minus kas row, so the screen and the refusal agree), the
+# number of kas rows and the time of the newest one (NULL while none). Kas starts at 0: there is no opening field.
+type VSaldoKas @view(plural: "vSaldoKases", sql: """
+  SELECT t.id AS toko_id, _saldo_kas(t.id) AS saldo, count(u.id)::int AS jumlah_baris, max(u.waktu) AS terakhir
+    FROM toko t LEFT JOIN mutasi_uang u ON u.toko_id = t.id AND u.tempat = 'kas'
+   GROUP BY t.id
+""") {
+  tokoId: UUID  saldo: Int64  jumlahBaris: Int  terakhir: Timestamp
+}
+
+# VBiaya (admin class, 8.3 [rev 3.49], decisions 343-346): the back office's expenses: every 'biaya' and 'kas_keluar_lain'
+# row on kas or rekening (the place filter is fixed here, never a variable: no drawer row is ever read through it).
+# jumlah = the expense (−mutasi_uang.jumlah: positive; negative on a cancellation row, which counts in its own period);
+# kategori_biaya_id / kategori_biaya: the newest kategori_mutasi_uang row's category of the row, or of the expense a
+# cancellation cancels (NULL: none or removed; the screen shows "Tanpa kategori"); dibatalkan: a cancellation of this
+# row exists (pembatalan_id, alasan_batal = its catatan, tanggal_batal); pembatalan: this row is itself a cancellation
+# (membalik_mutasi_id = the expense it cancels).
+type VBiaya @view(plural: "vBiayas", sql: """
+  SELECT m.toko_id, m.id AS mutasi_uang_id, m.tanggal, m.waktu, m.tempat, m.jenis, (-m.jumlah)::bigint AS jumlah,
+         m.penerima, m.nomor_bukti, m.catatan, m.dibuat_oleh, m.persetujuan_id,
+         kt.kategori_biaya_id, kb.nama AS kategori_biaya,
+         (b.id IS NOT NULL) AS dibatalkan, b.id AS pembatalan_id, b.catatan AS alasan_batal, b.tanggal AS tanggal_batal,
+         (m.membalik_mutasi_id IS NOT NULL) AS pembatalan, m.membalik_mutasi_id
+    FROM mutasi_uang m
+    LEFT JOIN LATERAL (SELECT km.kategori_biaya_id FROM kategori_mutasi_uang km WHERE km.mutasi_uang_id = coalesce(m.membalik_mutasi_id, m.id)
+                        ORDER BY km.dibuat_pada DESC, km.id DESC LIMIT 1) kt ON true
+    LEFT JOIN kategori_biaya kb ON kb.id = kt.kategori_biaya_id
+    LEFT JOIN mutasi_uang b ON b.membalik_mutasi_id = m.id
+   WHERE m.tempat IN ('kas', 'rekening') AND m.jenis IN ('biaya', 'kas_keluar_lain')
+""") {
+  tokoId: UUID  mutasiUangId: UUID  tanggal: Date  waktu: Timestamp  tempat: String  jenis: String  jumlah: Int64
+  penerima: String  nomorBukti: String  catatan: String  dibuatOleh: String  persetujuanId: UUID
+  kategoriBiayaId: UUID  kategoriBiaya: String
+  dibatalkan: Boolean  pembatalanId: UUID  alasanBatal: String  tanggalBatal: Date
+  pembatalan: Boolean  membalikMutasiId: UUID
 }
 
 # VKasPembelianTunai: the counter's cash-outs for goods (8.4 supporting views): mutasi_uang jenis
@@ -2259,9 +2326,11 @@ type VPiutangUmur @view(sql: """
 }
 
 # VLaporanPengeluaranNilai (pemilik): every money-out row (8.4 [rev 3.1, review R-E11]): each mutasi_uang row with
-# jumlah < 0 except setor_bank, and the positive bayar_supplier rows of reversed supplier payments; jumlah is the amount
+# jumlah < 0 except setor_bank ([rev 3.49] and pindah: a transfer between the store's own places, decision 340), and the positive bayar_supplier rows of reversed supplier payments
+# ([rev 3.49] and the positive 'biaya' row of a cancelled expense, batalkan_biaya, decision 345); jumlah is the amount
 # out (−mutasi_uang.jumlah: positive, negative on a reversal), on the row's own tanggal. kategori_biaya_id /
-# kategori_biaya: the newest kategori_mutasi_uang row's category (NULL when none or removed; read now); supplier_nama
+# kategori_biaya: the newest kategori_mutasi_uang row's category (NULL when none or removed; read now); [rev 3.49] a
+# cancellation is read under the newest category of the expense it cancels; supplier_nama
 # on bayar_supplier rows only; nota_id / nomor_nota on a refund of a nota.
 type VLaporanPengeluaranNilai @view(sql: """
   SELECT m.toko_id, m.id AS mutasi_uang_id, m.tanggal, m.waktu, m.tempat, m.sesi_kas_id, m.jenis, (-m.jumlah)::bigint AS jumlah,
@@ -2269,12 +2338,12 @@ type VLaporanPengeluaranNilai @view(sql: """
          kt.kategori_biaya_id, kb.nama AS kategori_biaya, s.nama AS supplier_nama
     FROM mutasi_uang m
     LEFT JOIN nota n ON n.id = m.nota_id
-    LEFT JOIN LATERAL (SELECT km.kategori_biaya_id FROM kategori_mutasi_uang km WHERE km.mutasi_uang_id = m.id
+    LEFT JOIN LATERAL (SELECT km.kategori_biaya_id FROM kategori_mutasi_uang km WHERE km.mutasi_uang_id = coalesce(m.membalik_mutasi_id, m.id)
                         ORDER BY km.dibuat_pada DESC, km.id DESC LIMIT 1) kt ON true
     LEFT JOIN kategori_biaya kb ON kb.id = kt.kategori_biaya_id
     LEFT JOIN pembayaran_supplier ps ON ps.id = m.pembayaran_supplier_id
     LEFT JOIN supplier s ON s.id = ps.supplier_id
-   WHERE m.jenis <> 'setor_bank' AND (m.jumlah < 0 OR m.jenis = 'bayar_supplier')
+   WHERE m.jenis NOT IN ('setor_bank', 'pindah') AND (m.jumlah < 0 OR m.jenis = 'bayar_supplier' OR m.membalik_mutasi_id IS NOT NULL)
 """) {
   tokoId: UUID  mutasiUangId: UUID  tanggal: Date  waktu: Timestamp  tempat: String  sesiKasId: UUID  jenis: String
   jumlah: Int64  catatan: String  dibuatOleh: String  persetujuanId: UUID  returToqoo: Boolean  utangSupplierLama: Boolean

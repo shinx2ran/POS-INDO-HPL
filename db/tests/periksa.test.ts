@@ -12,7 +12,7 @@ import { type DbUji, PERAN_PENULIS_UJI, siapkanDbUji } from "./hitung-bantu.ts";
 const IZIN_PENULIS = [
   "jalankan_aksi", "jalankan_aksi_server", "tanggal_wib", "bagi_bulat", "_saldo_tempo", "_iso", "_sisa_utang",
   "_sisa_terbuka", "_stok_pada", "_biaya_terakhir", "_baris_hitung_berlaku", "_nilai_fifo_pratinjau", "_status_opname",
-  "_kredit_ppn_efektif", "_selisih_faktur",
+  "_kredit_ppn_efektif", "_selisih_faktur", "_saldo_kas",
 ];
 
 let db: DbUji;
@@ -132,7 +132,7 @@ describe("function rights (0980_hak.sql)", () => {
     expect(r.rows.filter((x) => x.penulis).map((x) => x.sig).sort())
       .toEqual(r.rows.filter((x) => IZIN_PENULIS.includes(x.proname)).map((x) => x.sig).sort());
     expect(r.rows.filter((x) => x.penulis).map((x) => x.proname).sort()).toEqual(
-      ["_baris_hitung_berlaku", "_biaya_terakhir", "_iso", "_kredit_ppn_efektif", "_nilai_fifo_pratinjau", "_saldo_tempo",
+      ["_baris_hitung_berlaku", "_biaya_terakhir", "_iso", "_kredit_ppn_efektif", "_nilai_fifo_pratinjau", "_saldo_kas", "_saldo_tempo",
         "_selisih_faktur", "_sisa_terbuka", "_sisa_utang", "_status_opname", "_stok_pada", "bagi_bulat", "jalankan_aksi",
         "jalankan_aksi_server", "tanggal_wib"]);
   });

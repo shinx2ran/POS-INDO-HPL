@@ -421,6 +421,7 @@ CREATE TABLE public.mutasi_uang (
     nota_id uuid,
     pembayaran_id uuid,
     pembayaran_supplier_id uuid,
+    pindah_uang_id uuid,
     pinjaman_id uuid,
     piutang_awal_id uuid,
     sesi_kas_id uuid,
@@ -432,6 +433,9 @@ CREATE TABLE public.mutasi_uang (
     jenis_pajak text,
     jumlah bigint NOT NULL,
     masa text,
+    membalik_mutasi_id uuid,
+    nomor_bukti text,
+    penerima text,
     permintaan_aksi_id uuid,
     persetujuan_id uuid,
     retur_toqoo boolean NOT NULL,
@@ -735,6 +739,19 @@ CREATE TABLE public.permintaan_persetujuan (
     permintaan_id uuid,
     rincian jsonb,
     rujukan_id uuid
+);
+
+CREATE TABLE public.pindah_uang (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    toko_id uuid NOT NULL,
+    catatan text,
+    dari text NOT NULL,
+    dibuat_oleh text NOT NULL,
+    dibuat_pada timestamp with time zone NOT NULL,
+    jumlah bigint NOT NULL,
+    ke text NOT NULL,
+    permintaan_aksi_id uuid NOT NULL,
+    tanggal date NOT NULL
 );
 
 CREATE TABLE public.pinjaman (
@@ -1046,6 +1063,9 @@ ALTER TABLE ONLY public.permintaan_aksi
 ALTER TABLE ONLY public.permintaan_persetujuan
     ADD CONSTRAINT permintaan_persetujuan_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.pindah_uang
+    ADD CONSTRAINT pindah_uang_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.pinjaman
     ADD CONSTRAINT pinjaman_pkey PRIMARY KEY (id);
 
@@ -1254,11 +1274,17 @@ CREATE INDEX "mutasi_stok_tokoId_idx" ON public.mutasi_stok USING btree (toko_id
 
 CREATE INDEX "mutasi_uang_asetTetapId_idx" ON public.mutasi_uang USING btree (aset_tetap_id);
 
+CREATE UNIQUE INDEX mutasi_uang_membalik_uidx ON public.mutasi_uang USING btree (membalik_mutasi_id);
+
 CREATE INDEX "mutasi_uang_notaId_idx" ON public.mutasi_uang USING btree (nota_id);
 
 CREATE INDEX "mutasi_uang_pembayaranId_idx" ON public.mutasi_uang USING btree (pembayaran_id);
 
 CREATE INDEX "mutasi_uang_pembayaranSupplierId_idx" ON public.mutasi_uang USING btree (pembayaran_supplier_id);
+
+CREATE INDEX "mutasi_uang_pindahUangId_idx" ON public.mutasi_uang USING btree (pindah_uang_id);
+
+CREATE UNIQUE INDEX mutasi_uang_pindah_tempat_uidx ON public.mutasi_uang USING btree (pindah_uang_id, tempat);
 
 CREATE INDEX "mutasi_uang_pinjamanId_idx" ON public.mutasi_uang USING btree (pinjaman_id);
 
@@ -1355,6 +1381,8 @@ CREATE UNIQUE INDEX permintaan_persetujuan_pakai_uidx ON public.permintaan_perse
 CREATE UNIQUE INDEX permintaan_persetujuan_putusan_uidx ON public.permintaan_persetujuan USING btree (kunci_putusan);
 
 CREATE INDEX "permintaan_persetujuan_tokoId_idx" ON public.permintaan_persetujuan USING btree (toko_id);
+
+CREATE INDEX "pindah_uang_tokoId_idx" ON public.pindah_uang USING btree (toko_id);
 
 CREATE INDEX "pinjaman_tokoId_idx" ON public.pinjaman USING btree (toko_id);
 
@@ -1633,6 +1661,9 @@ ALTER TABLE ONLY public.mutasi_uang
     ADD CONSTRAINT mutasi_uang_pembayaran_supplier_id_fkey FOREIGN KEY (pembayaran_supplier_id) REFERENCES public.pembayaran_supplier(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY public.mutasi_uang
+    ADD CONSTRAINT mutasi_uang_pindah_uang_id_fkey FOREIGN KEY (pindah_uang_id) REFERENCES public.pindah_uang(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.mutasi_uang
     ADD CONSTRAINT mutasi_uang_pinjaman_id_fkey FOREIGN KEY (pinjaman_id) REFERENCES public.pinjaman(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY public.mutasi_uang
@@ -1724,6 +1755,9 @@ ALTER TABLE ONLY public.permintaan_persetujuan
 
 ALTER TABLE ONLY public.permintaan_persetujuan
     ADD CONSTRAINT permintaan_persetujuan_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.pindah_uang
+    ADD CONSTRAINT pindah_uang_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.pinjaman
     ADD CONSTRAINT pinjaman_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;

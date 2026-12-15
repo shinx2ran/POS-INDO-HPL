@@ -81,10 +81,13 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('tutup_hitung_opname',          '{pemilik}',                    '{A,B,C,T}'),
     ('setujui_opname',               '{pemilik}',                    '{A,B,C,T}'),
     ('batalkan_opname',              '{pemilik}',                    '{A,B,C,T}'),
-    ('simpan_kategori_biaya',        '{pemilik}',                    '{A,B,C,T}'),
-    ('tandai_kategori_biaya',        '{pemilik}',                    '{A,B,C,T}'),
+    ('simpan_kategori_biaya',  '{pemilik,admin}',                    '{A,B,C,T}'),   -- [rev 3.49] + admin (decision 346)
+    ('tandai_kategori_biaya',  '{pemilik,admin}',                    '{A,B,C,T}'),   -- [rev 3.49] + admin (decision 346)
+    ('catat_biaya',            '{pemilik,admin}',                    '{A,B,C,T}'),   -- [rev 3.49] (decision 343)
+    ('batalkan_biaya',               '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.49] (decision 345)
     ('putuskan_ppn_masukan',         '{pemilik}',                    '{A,B,C,T}'),
     ('catat_uang_pemilik',            '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.45] (decision 325)
+    ('pindah_uang',                   '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.49] (decision 339)
     ('simpan_aset_tetap',             '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.45] (decision 325)
     ('lepas_aset_tetap',              '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.45] (decision 325)
     ('simpan_pinjaman',               '{pemilik}',                    '{A,B,C,T}'),   -- [rev 3.45] (decision 325)

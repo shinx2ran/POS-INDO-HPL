@@ -62,9 +62,9 @@ describe("AjukanAksi", () => {
     const lain = await kueri<{ permintaanAksis: unknown[] }>(senior.dc, "JawabanAksi", { toko: CV, kunci });
     expect(lain.permintaanAksis).toEqual([]);
   });
-  it("an action of a later milestone answers AKSI_BELUM_TERSEDIA", async () => {
-    // the actions not built yet are all pemilik-only (the Biaya screen's), so the owner asks
+  it("[rev 3.49] the former last action without a body (tandai_kategori_biaya, 0470) answers through route B", async () => {
+    // every action of the matrix has a body since rev 3.49, so none answers AKSI_BELUM_TERSEDIA any more
     const s = await ajukan(pemilik, kunciBaru(), { versi: 1 }, "tandai_kategori_biaya");
-    expect(s.jawaban).toMatchObject({ ok: false, kode: "AKSI_BELUM_TERSEDIA" });
+    expect(s.jawaban).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "mutasi_uang_id" } });
   });
 });

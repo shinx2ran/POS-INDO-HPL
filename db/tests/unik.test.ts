@@ -1,4 +1,4 @@
-// The 41 unique indexes of 2.3 ([rev 3.28] barang_kembaran_uidx; [rev 3.45] the two of 8.6 (5)) (indexName of the @unique types in schema.gql, created by SQL Connect;
+// The 43 unique indexes of 2.3 ([rev 3.28] barang_kembaran_uidx; [rev 3.45] the two of 8.6 (5); [rev 3.49] mutasi_uang_pindah_tempat_uidx and mutasi_uang_membalik_uidx) (indexName of the @unique types in schema.gql, created by SQL Connect;
 // periksa_aturan checks they exist; rev 3.4 dropped pelanggan_nama_toqoo_kunci_uidx with its column). For each, a row that passes every row rule but repeats the key of
 // a world row is refused 23505 naming that index. Runs inside pos.rutin, rolled back.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -25,6 +25,8 @@ const KASUS: [string, string, Baris, Langkah[]?][] = [
   ["kejadian_opname_akhir_uidx", "KO2", { jenis: "dibatalkan", alasan: "Ulang" }],
   ["keputusan_ppn_masukan_membalik_uidx", "KP2", {}],
   ["mutasi_stok_membalik_uidx", "MS4", {}],
+  ["mutasi_uang_membalik_uidx", "MU18", {}], // [rev 3.49] one cancellation per expense (decision 345)
+  ["mutasi_uang_pindah_tempat_uidx", "MU15", {}], // [rev 3.49] one row per transfer and place (decision 339)
   ["nota_mengganti_nota_uidx", "N2", { nomor: "CV-0105-001-H", kunci_perangkat: K(2) }],
   ["nota_toko_keranjang_uidx", "N1", { nomor_urut: 3, nomor: "CV-0105-003", kunci_perangkat: K(3), keranjang_id: K(4) },
     [{ nama: "N5", tabel: "nota", baris: { ...BARIS.N1.baris, id: K(5), nomor_urut: 2, nomor: "CV-0105-002", kunci_perangkat: K(6), keranjang_id: K(4) } }]],
@@ -63,11 +65,11 @@ afterAll(async () => {
   await db?.tutup();
 });
 
-it("the database has exactly these 41 unique indexes (besides primary keys), each UNIQUE", async () => {
+it("the database has exactly these 43 unique indexes (besides primary keys), each UNIQUE", async () => {
   const r = await db.klien.query(`SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
     WHERE c.relnamespace = 'public'::regnamespace AND i.indisunique AND NOT i.indisprimary ORDER BY 1`);
   expect(r.rows.map((x) => x.relname)).toEqual(KASUS.map(([n]) => n).sort());
-  expect(new Set(KASUS.map(([n]) => n)).size).toBe(41);
+  expect(new Set(KASUS.map(([n]) => n)).size).toBe(43);
 });
 
 describe("a repeated key is refused 23505 by its index", () => {

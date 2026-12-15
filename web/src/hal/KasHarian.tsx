@@ -38,6 +38,8 @@ const JENIS_KELUAR = [
 const KELOMPOK: readonly { kunci: Kelompok; nama: string; warna: WarnaLencana }[] = [
   { kunci: "penjualan", nama: "Penjualan", warna: "hijau" }, { kunci: "pelunasan", nama: "Pelunasan", warna: "biru" },
   { kunci: "masuk", nama: "Masuk", warna: "hijau" }, { kunci: "keluar", nama: "Keluar", warna: "merah" }, { kunci: "setor", nama: "Setor", warna: "kuning" },
+  // [rev 3.49] (decision 340) a transfer with the office cash: neither money in nor out
+  { kunci: "pindah", nama: "Pindah", warna: "biru" },
 ];
 const awalBesar = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 type KunciUrut = "waktu" | "jenis" | "catatan" | "petugas" | "jumlah";
@@ -53,6 +55,8 @@ function RincianLaci({ x, testid }: { x: SesiKas; testid: string }) {
       {/* stored signed (normally negative); a reversal booked today can make the day's sum positive, so the sign follows the value */}
       <BarisRincian label="Kas keluar" tanda={x.kasKeluar > 0 ? "+" : "\u2212"} redup={!x.kasKeluar}>{rupiah(Math.abs(x.kasKeluar))}</BarisRincian>
       <BarisRincian label="Setor bank" tanda={x.setorBank > 0 ? "+" : "\u2212"} redup={!x.setorBank}>{rupiah(Math.abs(x.setorBank))}</BarisRincian>
+      {/* [rev 3.49] (decision 340) the net transfers with the office cash, its own line (never in kas masuk / keluar), shown when there were any */}
+      {x.pindah ? <BarisRincian label="Pindah kas kantor" tanda={x.pindah > 0 ? "+" : "\u2212"}><span data-testid={`${testid}-pindah`}>{rupiah(Math.abs(x.pindah))}</span></BarisRincian> : null}
       <BarisRincian label="Uang seharusnya" total><span data-testid={testid}>{rupiah(x.uangSeharusnya)}</span></BarisRincian>
     </Rincian>
   );
@@ -299,10 +303,10 @@ function KasHarianToko({ toko }: { toko: string }) {
   }, [semuaMutasi]);
   const mutasiTampil = useMemo(() => {
     const cocok = saring(semuaMutasi.filter((m) => !kelompok || kelompokJenis(m.jenis) === kelompok), cariMutasi, (m) => [
-      waktuTampil(m.waktu), labelJenisKas(m.jenis), m.jenis, m.notaNomor, m.catatan, m.dibuatOleh, petugas(m.dibuatOleh), m.jumlah,
+      waktuTampil(m.waktu), labelJenisKas(m.jenis, m.jumlah), m.jenis, m.notaNomor, m.catatan, m.dibuatOleh, petugas(m.dibuatOleh), m.jumlah,
     ]);
     const nilai = (m: MutasiLaci): string | number =>
-      urutan.kunci === "jumlah" ? m.jumlah : urutan.kunci === "jenis" ? labelJenisKas(m.jenis) : urutan.kunci === "catatan" ? [m.notaNomor, m.catatan].filter(Boolean).join(" ") : urutan.kunci === "petugas" ? petugas(m.dibuatOleh) : m.waktu;
+      urutan.kunci === "jumlah" ? m.jumlah : urutan.kunci === "jenis" ? labelJenisKas(m.jenis, m.jumlah) : urutan.kunci === "catatan" ? [m.notaNomor, m.catatan].filter(Boolean).join(" ") : urutan.kunci === "petugas" ? petugas(m.dibuatOleh) : m.waktu;
     const arah = urutan.naik ? 1 : -1;
     // a stable sort: rows that tie keep the order of the read (by time)
     return cocok.map((m, i) => ({ m, i })).sort((x, y) => {
@@ -426,7 +430,7 @@ function KasHarianToko({ toko }: { toko: string }) {
       ) : null}
       {pemilik && laci ? (
         <Kartu className="mt-3" aria-label="Uang pemilik" judul="Uang pemilik">
-          <p className="ds-keterangan mb-2">Uang yang dimasukkan atau dikeluarkan pemilik: modal, pinjaman dan setoran pajak. Pilih laci atau rekening.</p>
+          <p className="ds-keterangan mb-2">Uang yang dimasukkan atau dikeluarkan pemilik: modal, pinjaman dan setoran pajak. Pilih laci, kas kantor atau rekening.</p>
           <div className="ds-aksi">
             {JENIS_UANG_PEMILIK.map(([v, t]) => <Tombol key={v} varian="kedua" disabled={kunciForm} onClick={() => bukaUangPemilik(v)}>{t}</Tombol>)}
           </div>
@@ -467,7 +471,7 @@ function KasHarianToko({ toko }: { toko: string }) {
                   {mutasiTampil.map((m, i) => (
                     <tr key={i}>
                       <td className="whitespace-nowrap">{waktuTampil(m.waktu)}</td>
-                      <td><Lencana warna={KELOMPOK.find((g) => g.kunci === kelompokJenis(m.jenis))!.warna}>{awalBesar(labelJenisKas(m.jenis))}</Lencana></td>
+                      <td><Lencana warna={KELOMPOK.find((g) => g.kunci === kelompokJenis(m.jenis))!.warna}>{awalBesar(labelJenisKas(m.jenis, m.jumlah))}</Lencana></td>
                       <td>
                         {m.notaNomor ? (tautNota ? <Link className="ds-tautan" to={`/riwayat?nota=${encodeURIComponent(m.notaNomor)}`}>{m.notaNomor}</Link> : <span className="whitespace-nowrap">{m.notaNomor}</span>) : null}
                         {m.notaNomor && m.catatan ? " \u00b7 " : null}{m.catatan}
@@ -547,8 +551,10 @@ function FormUangPemilikIsi({ f, ubah, pinjaman, kunci, onSimpan, onBatal }: {
     <div className="mt-4 flex max-w-md flex-col gap-2 border-t pt-4" aria-label="Form uang pemilik">
       <h3 className="font-semibold">{labelUangPemilik(f.jenis)}</h3>
       <label className="text-sm">Tempat{" "}
-        <select aria-label="Tempat uang" className="rounded border px-1" disabled={kunci} value={f.tempat} onChange={(e) => set({ tempat: e.target.value as "laci" | "rekening" })}>
+        <select aria-label="Tempat uang" className="rounded border px-1" disabled={kunci} value={f.tempat} onChange={(e) => set({ tempat: e.target.value as FormUangPemilik["tempat"] })}>
           <option value="laci">Laci</option>
+          {/* [rev 3.49] (decision 342) the office cash */}
+          <option value="kas">Kas kantor</option>
           <option value="rekening">Rekening</option>
         </select>
       </label>

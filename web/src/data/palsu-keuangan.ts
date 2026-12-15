@@ -6,7 +6,7 @@
 // action is rolled back by the adapter, as the database does). All data is invented.
 import { PERAN_AKSI } from "@pos/kontrak";
 import type { AsetTetap, Pinjaman, SaldoAwal } from "./keuangan.ts";
-import { type Ctx, type M, type MutasiPalsu, Tolak, UUID } from "./palsu-dasar.ts";
+import { cekSaldoKas, type Ctx, type M, type MutasiPalsu, type TempatUang, Tolak, UUID } from "./palsu-dasar.ts";
 
 const salah = (kolom: string, sebab?: string) => new Tolak("MUATAN_TIDAK_VALID", sebab ? { kolom, sebab } : { kolom });
 /** _m_jenis: null for an absent key or a JSON null. */
@@ -35,15 +35,15 @@ export function bacaBool(o: M, k: string, label: string, bawaan: boolean | null)
   return o[k] as boolean;
 }
 /** _m_uang / _m_int: a JSON number with an integer value in min..maks. */
-function bacaBilangan(o: M, k: string, wajib: boolean, label: string, min: number, maks: number): number | null {
+export function bacaBilangan(o: M, k: string, wajib: boolean, label: string, min: number, maks: number): number | null {
   if (!ada(o, k)) { if (wajib) throw salah(label); return null; }
   const v = o[k];
   if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > maks) throw salah(label);
   return v;
 }
 const MAKS_UANG = 9_000_000_000_000;
-const uang = (o: M, k: string, wajib: boolean, label: string, min: number) => bacaBilangan(o, k, wajib, label, min, MAKS_UANG);
-function bacaUuid(o: M, k: string, wajib: boolean, label: string): string | null {
+export const uang = (o: M, k: string, wajib: boolean, label: string, min: number) => bacaBilangan(o, k, wajib, label, min, MAKS_UANG);
+export function bacaUuid(o: M, k: string, wajib: boolean, label: string): string | null {
   if (!ada(o, k)) { if (wajib) throw salah(label); return null; }
   if (typeof o[k] !== "string" || !UUID.test(o[k] as string)) throw salah(label);
   return (o[k] as string).toLowerCase();
@@ -60,13 +60,15 @@ function bacaTanggal(o: M, k: string, wajib: boolean, label: string): string | n
 }
 
 const TEMPAT = ["laci", "rekening"] as const;
+/** [rev 3.49] (decision 342) catat_uang_pemilik takes the office cash too (the asset actions keep laci | rekening) */
+const TEMPAT_PEMILIK = ["laci", "rekening", "kas"] as const;
 const KELOMPOK = ["1", "2", "3", "4", "bangunan_permanen", "bangunan_tidak_permanen"] as const;
 const METODE = ["garis_lurus", "saldo_menurun"] as const;
 const PAJAK = ["ppn", "pph21", "pph23", "pph25", "pph29", "pph_final_umkm", "pph4_2", "sanksi"] as const;
 const POSISI = ["piutang_lain", "uang_muka", "utang_lain", "utang_pajak"] as const;
 /** The kinds of money rows that catat_uang_pemilik does not record (other actions do, or no action in this phase). */
 const BUKAN_UANG_PEMILIK = ["beli_aset", "jual_aset", "penjualan", "pelunasan_tempo", "pelunasan_piutang_awal", "kas_masuk_lain", "pengembalian", "biaya",
-  "pembelian_tunai", "prive", "komisi_dibayar", "kas_keluar_lain", "bayar_supplier", "setor_bank", "deposit"];
+  "pembelian_tunai", "prive", "komisi_dibayar", "kas_keluar_lain", "bayar_supplier", "setor_bank", "deposit", "pindah"];   // 'pindah': [rev 3.49]
 
 export interface IndukKeuangan {
   mutasi: MutasiPalsu[];
@@ -130,7 +132,7 @@ export class KeuanganPalsu {
   }
 
   /** _tulis_uang_pemilik: one money row of these kinds dated today; the answer's row (as _json_baris). */
-  private tulis(c: Ctx, jenis: string, tempat: "laci" | "rekening", sesi: string | null, jumlah: number, catatan: string,
+  private tulis(c: Ctx, jenis: string, tempat: TempatUang, sesi: string | null, jumlah: number, catatan: string,
     tambahan: Pick<MutasiPalsu, "pinjamanId" | "asetTetapId" | "jenisPajak" | "masa">): M {
     const x: MutasiPalsu = { id: this.i.idBaru("f"), tokoId: c.toko, tempat, sesiId: tempat === "laci" ? sesi : null, jenis, jumlah, catatan, waktu: c.waktu,
       dibuatOleh: c.nama, ...tambahan };
@@ -146,7 +148,7 @@ export class KeuanganPalsu {
     this.cekPeran(aksi, c);
     if (typeof m.jenis === "string" && BUKAN_UANG_PEMILIK.includes(m.jenis)) throw new Tolak("JENIS_KAS_TIDAK_BOLEH", { jenis: m.jenis });
     const jenis = bacaPilihan(m, "jenis", true, "jenis", ["setoran_modal", "terima_pinjaman", "bayar_pinjaman", "setor_pajak"])!;
-    const tempat = bacaPilihan(m, "tempat", true, "tempat", TEMPAT)! as "laci" | "rekening";
+    const tempat = bacaPilihan(m, "tempat", true, "tempat", TEMPAT_PEMILIK)! as TempatUang;
     const jumlah = uang(m, "jumlah", true, "jumlah", 1)!;
     const catatan = bacaTeks(m, "catatan", true, "catatan", 200)!;
     const kunciPinjaman = jenis === "terima_pinjaman" || jenis === "bayar_pinjaman";
@@ -168,6 +170,8 @@ export class KeuanganPalsu {
       sisaSebelum = this.sisa(idPinjaman);
       if (jenis === "bayar_pinjaman" && jumlah > sisaSebelum) throw new Tolak("PINJAMAN_LEBIH_BAYAR", { pinjaman_id: idPinjaman, sisa: sisaSebelum });
     }
+    // [rev 3.49] (decision 338) money out of the office cash needs its balance
+    if (tempat === "kas" && (jenis === "bayar_pinjaman" || jenis === "setor_pajak")) cekSaldoKas(this.i.mutasi, c.toko, jumlah);
     const tanda = jenis === "setoran_modal" || jenis === "terima_pinjaman" ? 1 : -1;
     const baris = this.tulis(c, jenis, tempat, sesi, tanda * jumlah, catatan, { pinjamanId: idPinjaman ?? undefined, jenisPajak: pajak ?? undefined, masa: masa ?? undefined });
     return { mutasi_uang: baris, pinjaman: idPinjaman !== null ? { id: idPinjaman, sisa_sesudah: this.sisa(idPinjaman) } : null };

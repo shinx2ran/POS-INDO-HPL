@@ -29,7 +29,9 @@ import {
   selisihHari,
   tambahHari,
   teksQty,
+  type TempatUang,
   Tolak,
+  cekSaldoKas,
 } from "./palsu-dasar.ts";
 
 type Peringatan = (kode: string, rincian?: unknown) => void;
@@ -127,7 +129,8 @@ interface BayarPalsu {
   tokoId: string;
   supplierId: string;
   jenis: "bayar" | "pembalikan";
-  tempat: "laci" | "rekening";
+  /** 'kas': [rev 3.49] the office cash (decision 342) */
+  tempat: TempatUang;
   jumlah: number;
   tanggal: string;
   waktu: string;
@@ -514,7 +517,7 @@ export class PembelianPalsu {
     const mu = this.i.idBaru("f1");
     const nama = this.supplier.find((s) => s.id === sup)?.nama ?? "";
     this.i.mutasi.push({ id: mu, tokoId: c.toko, tempat, sesiId: tempat === "laci" ? sesi : null, jenis: "bayar_supplier", jumlah: -jumlah,
-      catatan: `${nama}${referensi ? " " + referensi : ""}`.slice(0, 200), waktu: c.waktu, dibuatOleh: c.nama });
+      catatan: `${nama}${referensi ? " " + referensi : ""}`.slice(0, 200), waktu: c.waktu, dibuatOleh: c.nama, pembayaranSupplierId: ps });
     return { ps, mu };
   }
 
@@ -1329,16 +1332,24 @@ export class PembelianPalsu {
     };
   }
 
+  /** [rev 3.49] MutasiKasKantor's `pembayaranSupplier { id referensi supplier { nama } }` of a store's payment row. */
+  infoBayar(toko: string, id: string): { id: string; referensi: string | null; supplierNama: string } | null {
+    const p = this.bayar.find((x) => x.id === id && x.tokoId === toko);
+    return p ? { id: p.id, referensi: p.referensi, supplierNama: this.supplier.find((x) => x.id === p.supplierId)?.nama ?? "" } : null;
+  }
+
   /** bayar_supplier (4.8) */
   private bayarSupplier(c: Ctx, m: M) {
     this.senior(c);
     const sup = String(m.supplier_id).toLowerCase();
-    const tempat = m.tempat as "laci" | "rekening";
+    const tempat = m.tempat as TempatUang;
     const jumlah = Number(m.jumlah);
     const norm = (t: M): Dok => ({ pembelian_id: (t.pembelian_id as string | null | undefined)?.toLowerCase() ?? null,
       pembagian_ongkir_id: (t.pembagian_ongkir_id as string | null | undefined)?.toLowerCase() ?? null });
     const alok = ((m.alokasi ?? []) as M[]).map((a) => ({ ...norm(a), jumlah: Number(a.jumlah) }));
     const kredit = ((m.kredit ?? []) as M[]).map((k) => ({ dari: norm(k.dari as M), ke: norm(k.ke as M), jumlah: Number(k.jumlah) }));
+    // [rev 3.49] (decision 342) the office cash: the owner and the admin only
+    if (tempat === "kas" && c.peran !== "pemilik" && c.peran !== "admin") throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "tempat", peran: c.peran });
     if (this.bukanPemilik(c)) {
       this.bukanLaci(c, tempat);
       if (kredit.length) throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "kredit", peran: c.peran });
@@ -1348,7 +1359,11 @@ export class PembelianPalsu {
     if (jumlah !== tot) throw new Tolak("BAYAR_ALOKASI_TIDAK_SAMA", { jumlah, dialokasikan: tot });
     if (jumlah === 0 && kredit.length === 0) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "jumlah" });
     if (!this.supplier.some((s) => s.id === sup)) throw new Tolak("SUPPLIER_TIDAK_DITEMUKAN", { supplier_id: sup });
+    // [rev 3.49] (decisions 337, 338) kas before the first selling day is refused as the database does (the fake checks no rekening date),
+    // and a payment from kas needs the balance, before any approval is used
+    if (jumlah > 0 && tempat === "kas" && c.tanggal < this.tokoDari(c).mulaiJual) throw new Tolak("BELUM_MULAI_JUAL", { mulai_jual: this.tokoDari(c).mulaiJual });
     const sesi = jumlah > 0 && tempat === "laci" ? this.i.sesiHariIni(c) : null;
+    if (jumlah > 0 && tempat === "kas") cekSaldoKas(this.i.mutasi, c.toko, jumlah);
     const sisa = new Map<string, number>();
     alok.forEach((e, i) => {
       const t = this.tagihan(c.toko, e);

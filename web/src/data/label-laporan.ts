@@ -18,7 +18,8 @@ export const labelKeputusanPpn = (k: string | null | undefined) => pilih({ dibeb
 export const labelStatusOpname = (k: string | null | undefined) => pilih({ dibuka: "Dibuka", ditutup: "Ditutup", disetujui: "Disetujui", dibatalkan: "Dibatalkan" }, k);
 export const labelJenisOpname = (k: string | null | undefined) => pilih({ stok: "Stok", awal: "Awal" }, k);
 export const labelSumberOpname = (k: string | null | undefined) => pilih({ dihitung: "Dihitung", tidak_dihitung_nol: "Tidak dihitung (nol)" }, k);
-export const labelTempat = (k: string | null | undefined) => pilih({ laci: "Laci", rekening: "Rekening" }, k);
+/** [rev 3.49] 'kas': the office cash, "Kas kantor" (spec 8.4). */
+export const labelTempat = (k: string | null | undefined) => pilih({ laci: "Laci", kas: "Kas kantor", rekening: "Rekening" }, k);
 
 /** A money-out kind as KasHarian shows it ("Bayar supplier"; otherwise underscores become spaces), first letter capital. */
 export function labelJenisKeluar(k: string | null | undefined): string {

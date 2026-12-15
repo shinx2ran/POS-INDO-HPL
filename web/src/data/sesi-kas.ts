@@ -3,6 +3,7 @@
 // Kept apart from the Firebase adapter so the mapping is tested. Money is whole rupiah; Int64 columns arrive as strings or numbers.
 import type { MutasiSesiKasBaris, SesiKasTutup } from "./jenis.ts";
 import { JENIS_MASUK_PEMILIK, LABEL_JENIS_KEUANGAN } from "./keuangan.ts";
+import { labelPindahLaci } from "./kas-kantor.ts";
 
 type R = Record<string, unknown>;
 
@@ -14,7 +15,7 @@ export function keSesiKasTutup(r: R): SesiKasTutup {
   return {
     sesiKasId: String(r.sesiKasId), tanggal: String(r.tanggal), dibukaOleh: String(r.dibukaOleh ?? ""), dibukaPada: String(r.dibukaPada ?? ""),
     modalAwal: uang(r.modalAwal), uangSeharusnya: uang(r.uangSeharusnya), penjualanTunai: uang(r.penjualanTunai), pelunasan: uang(r.pelunasan),
-    kasMasuk: uang(r.kasMasuk), kasKeluar: uang(r.kasKeluar), setorBank: uang(r.setorBank), ditutupPada: teksN(r.ditutupPada),
+    kasMasuk: uang(r.kasMasuk), kasKeluar: uang(r.kasKeluar), setorBank: uang(r.setorBank), pindah: uang(r.pindah), ditutupPada: teksN(r.ditutupPada),
     ditutupOleh: teksN(r.ditutupOleh), uangDihitung: uangN(r.uangDihitung), selisih: uangN(r.selisih), catatanTutup: teksN(r.catatanTutup),
     // an older answer without the field is a counted session
     tutupOtomatis: r.tutupOtomatis === true,
@@ -29,18 +30,22 @@ export function keMutasiSesiKas(r: R): MutasiSesiKasBaris {
   };
 }
 
-/** The label of a drawer row's kind (Kas harian and Sesi kas show the same words). */
-export const labelJenisKas = (jenis: string): string =>
-  jenis === "bayar_supplier" ? "Bayar supplier" : LABEL_JENIS_KEUANGAN[jenis] ?? jenis.replaceAll("_", " ");
+/** The label of a drawer row's kind (Kas harian and Sesi kas show the same words). [rev 3.49] A transfer with the office cash ('pindah')
+ *  is named by its direction, so `jumlah` (signed as stored) is needed for it: "Pindah ke kas kantor" (minus), "Pindah dari kas kantor" (plus). */
+export const labelJenisKas = (jenis: string, jumlah = 0): string =>
+  jenis === "bayar_supplier" ? "Bayar supplier" : jenis === "pindah" ? labelPindahLaci(jumlah) : LABEL_JENIS_KEUANGAN[jenis] ?? jenis.replaceAll("_", " ");
 
 /** The quick filter of "Mutasi laci": each kind of drawer row belongs to one group (display only; the figures come from the read). */
-export type KelompokKas = "penjualan" | "pelunasan" | "masuk" | "keluar" | "setor";
+export type KelompokKas = "penjualan" | "pelunasan" | "masuk" | "keluar" | "setor" | "pindah";
 /**
  * [rev 3.45] (decision 325) Money in: kas_masuk_lain and the owner kinds setoran_modal, terima_pinjaman and jual_aset; money out is every other
  * kind (bayar_pinjaman, beli_aset and setor_pajak among them), as the view VSesiKas sums them into kas_masuk and kas_keluar.
+ * [rev 3.49] (decision 340) A transfer with the office cash is its own group, as VSesiKas.pindah: neither money in nor money out (a plus
+ * transfer is never "Keluar").
  */
 export const kelompokJenisKas = (jenis: string): KelompokKas =>
-  jenis === "penjualan" ? "penjualan" : jenis.startsWith("pelunasan") ? "pelunasan" : jenis === "kas_masuk_lain" || JENIS_MASUK_PEMILIK.includes(jenis) ? "masuk" : jenis === "setor_bank" ? "setor" : "keluar";
+  jenis === "penjualan" ? "penjualan" : jenis.startsWith("pelunasan") ? "pelunasan" : jenis === "kas_masuk_lain" || JENIS_MASUK_PEMILIK.includes(jenis) ? "masuk"
+    : jenis === "setor_bank" ? "setor" : jenis === "pindah" ? "pindah" : "keluar";
 
 export type KeadaanSelisih = "pas" | "kurang" | "lebih" | "tidak_ada";
 

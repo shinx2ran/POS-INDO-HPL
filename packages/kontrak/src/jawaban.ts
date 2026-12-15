@@ -164,7 +164,7 @@ export interface DataAntrianCetak {
 export interface MutasiUangBaris {
   id: string;
   toko_id: string;
-  tempat: "laci" | "rekening" | string;
+  tempat: "laci" | "rekening" | "kas" | string;   // 'kas': [rev 3.49] the office cash
   sesi_kas_id: string | null;
   jenis: string;
   jumlah: number;
@@ -188,6 +188,13 @@ export interface MutasiUangBaris {
   masa?: string | null;
   sumber?: string | null;
   utang_lama?: boolean;
+  /** [rev 3.49] (decision 339) the transfer of a 'pindah' row. Absent in an older answer. */
+  pindah_uang_id?: string | null;
+  /** [rev 3.49] (decision 343) an office expense's payee and receipt number ('biaya' only). Absent in an older answer. */
+  penerima?: string | null;
+  nomor_bukti?: string | null;
+  /** [rev 3.49] (decision 345) on a cancellation ('biaya', plus): the expense it cancels. Absent in an older answer. */
+  membalik_mutasi_id?: string | null;
 }
 /** data of catat_kas_masuk. */
 export interface DataCatatKasMasuk {
@@ -201,6 +208,40 @@ export interface DataCatatKasKeluar {
 export interface DataCatatUangPemilik {
   mutasi_uang: MutasiUangBaris;
   pinjaman: { id: string; sisa_sesudah: number } | null;
+}
+/** [rev 3.49] data of pindah_uang (decision 339): the header and its two money rows (jenis 'pindah'; the dari row minus
+ *  first, then the ke row plus). */
+export interface DataPindahUang {
+  pindah_uang: { id: string; toko_id: string; dari: "laci" | "kas" | "rekening"; ke: "laci" | "kas" | "rekening"; jumlah: number;
+    catatan: string | null; tanggal: string; dibuat_oleh: string; permintaan_aksi_id: string; dibuat_pada: string };
+  mutasi_uang: [MutasiUangBaris, MutasiUangBaris];
+}
+/** [rev 3.49] A kategori_mutasi_uang row (2.3.45): the newest row of a money row is its category; null = removed. */
+export interface KategoriMutasiUangBaris {
+  id: string; mutasi_uang_id: string; toko_id: string; kategori_biaya_id: string | null; dibuat_oleh: string;
+  permintaan_aksi_id: string; dibuat_pada: string;
+}
+/** [rev 3.49] data of catat_biaya (decision 343): the 'biaya' row (minus, kas or rekening) and its category row. */
+export interface DataCatatBiaya {
+  mutasi_uang: MutasiUangBaris;
+  kategori_mutasi_uang: KategoriMutasiUangBaris;
+}
+/** [rev 3.49] data of batalkan_biaya (decision 345): the cancellation row ('biaya', plus, membalik_mutasi_id set). */
+export interface DataBatalkanBiaya {
+  mutasi_uang: MutasiUangBaris;
+}
+/** [rev 3.49] A kategori_biaya row (2.3.44) as simpan_kategori_biaya answers it. */
+export interface KategoriBiayaBaris {
+  id: string; toko_id: string; nama: string; nama_kunci: string; urutan: number; aktif: boolean; dibuat_pada: string;
+  diubah_pada: string; diubah_oleh: string;
+}
+/** [rev 3.49] data of simpan_kategori_biaya (decision 346). */
+export interface DataSimpanKategoriBiaya {
+  kategori_biaya: KategoriBiayaBaris;
+}
+/** [rev 3.49] data of tandai_kategori_biaya (decision 346). */
+export interface DataTandaiKategoriBiaya {
+  kategori_mutasi_uang: KategoriMutasiUangBaris;
 }
 /** A fixed asset as simpan_aset_tetap and lepas_aset_tetap answer it (aset_tetap row, 8.6 (2)). */
 export interface AsetTetapBaris {
@@ -275,6 +316,9 @@ export interface RingkasanSesi {
   kas_keluar: { jenis: string; jumlah: number; catatan: string | null; dibuat_oleh: string; persetujuan_id: string | null;
     utang_supplier_lama: boolean }[];
   bayar_supplier: { supplier_nama: string; jumlah: number; referensi: string | null; dibuat_oleh: string }[];
+  /** [rev 3.49] (decision 340) the drawer's transfers with the office cash: jumlah signed (plus from kas, minus to kas).
+   *  Optional: a ringkasan printed before rev 3.49 has none. */
+  pindah?: { jumlah: number; dari: "laci" | "kas" | "rekening"; ke: "laci" | "kas" | "rekening"; catatan: string | null; dibuat_oleh: string }[];
   koreksi_batal: { nomor: string; jenis: string; nota_pengganti: string | null; alasan: string | null }[];
   tempo_hari_ini: { nomor: string; pembeli_nama: string; jumlah: number; jatuh_tempo: string }[];
   retur_toqoo: { tabel: string; id: string; jumlah_atau_qty: string | number; catatan: string | null }[];

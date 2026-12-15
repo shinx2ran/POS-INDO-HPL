@@ -55,7 +55,7 @@ DECLARE
     'pembelian', 'baris_pembelian', 'faktur_masukan', 'pembagian_ongkir', 'baris_pembagian_ongkir', 'penyelesaian_stok',
     'pembayaran_supplier', 'alokasi_utang_supplier', 'stok_opname', 'kejadian_opname', 'tautan_hitung', 'baris_hitung',
     'hasil_opname', 'kategori_biaya', 'kategori_mutasi_uang', 'keputusan_ppn_masukan',
-    'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain', 'cek_faktur_masukan'];
+    'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain', 'cek_faktur_masukan', 'pindah_uang'];
   -- tables without row rules (no <t>_cek trigger): rahasia_pengguna has its own CHECK (2.3.5)
   c_tanpa_cek CONSTANT text[] := ARRAY['rahasia_pengguna'];
   -- Appendix B functions that exist after this milestone (later milestones add theirs)
@@ -171,7 +171,13 @@ DECLARE
     -- the Coretax record of a faktur nota (0400 part 5) and its public entry (0300)
     '_aksi_catat_coretax(jsonb,jsonb)', '_buka_tugas_coretax(jsonb,nota)', 'catat_coretax(text,uuid,uuid,jsonb)',
     -- [rev 3.48] the faktur check (0455) and its public entry (0300)
-    '_selisih_faktur(uuid)', '_aksi_cek_faktur_masukan(jsonb,jsonb)', 'cek_faktur_masukan(text,uuid,uuid,jsonb)'];
+    '_selisih_faktur(uuid)', '_aksi_cek_faktur_masukan(jsonb,jsonb)', 'cek_faktur_masukan(text,uuid,uuid,jsonb)',
+    -- [rev 3.49] the office cash (0480) and the transfer's public entry (0300)
+    '_saldo_kas(uuid)', '_cek_saldo_kas(uuid,bigint)', '_aksi_pindah_uang(jsonb,jsonb)', 'pindah_uang(text,uuid,uuid,jsonb)',
+    -- [rev 3.49] the office expenses and the categories (0470) and their public entries (0300)
+    '_aksi_catat_biaya(jsonb,jsonb)', '_aksi_batalkan_biaya(jsonb,jsonb)', '_aksi_simpan_kategori_biaya(jsonb,jsonb)',
+    '_aksi_tandai_kategori_biaya(jsonb,jsonb)', 'catat_biaya(text,uuid,uuid,jsonb)', 'batalkan_biaya(text,uuid,uuid,jsonb)',
+    'simpan_kategori_biaya(text,uuid,uuid,jsonb)', 'tandai_kategori_biaya(text,uuid,uuid,jsonb)'];
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[
     ['permintaan_aksi', 'permintaan_aksi_a_proses',
@@ -183,7 +189,7 @@ DECLARE
     'batch_saldo_awal_toko_jenis_nomor_uidx', 'harga_satuan_tingkat_dibuat_uidx', 'hasil_opname_opname_barang_uidx',
     'kategori_biaya_toko_nama_uidx', 'kejadian_nota_nota_akhir_uidx', 'kejadian_opname_akhir_uidx',
     'posisi_awal_lain_saldo_no_uidx', 'saldo_awal_neraca_toko_versi_uidx',
-    'keputusan_ppn_masukan_membalik_uidx', 'mutasi_stok_membalik_uidx', 'nota_mengganti_nota_uidx',
+    'keputusan_ppn_masukan_membalik_uidx', 'mutasi_stok_membalik_uidx', 'mutasi_uang_membalik_uidx', 'mutasi_uang_pindah_tempat_uidx', 'nota_mengganti_nota_uidx',
     'nota_toko_keranjang_uidx', 'nota_toko_kunci_uidx', 'nota_toko_nomor_uidx',
     'nota_toko_tanggal_urut_uidx', 'pelanggan_kode_kunci_uidx',
     'pembagian_ongkir_membalik_uidx', 'pembagian_ongkir_toko_kunci_uidx', 'pembayaran_supplier_membalik_uidx',
@@ -231,7 +237,7 @@ DECLARE
   c_izin_penulis CONSTANT text[] := ARRAY[
     'jalankan_aksi', 'jalankan_aksi_server', 'tanggal_wib', 'bagi_bulat', '_saldo_tempo', '_iso',
     '_sisa_utang', '_sisa_terbuka', '_stok_pada', '_biaya_terakhir', '_baris_hitung_berlaku',
-    '_nilai_fifo_pratinjau', '_status_opname', '_kredit_ppn_efektif', '_selisih_faktur'];
+    '_nilai_fifo_pratinjau', '_status_opname', '_kredit_ppn_efektif', '_selisih_faktur', '_saldo_kas'];
   c_penulis CONSTANT text[] := ARRAY['firebasewriter_posdb_public', 'pos_penulis_uji'];
   c_pembaca CONSTANT text[] := ARRAY['firebasereader_posdb_public'];
   c_umum    CONSTANT uuid := '00000000-0000-0000-0000-000000000001';

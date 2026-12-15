@@ -4,6 +4,8 @@
 // Playwright smoke test and demos). Switching the route (7.5) or the backend changes only this layer.
 import type { HasilBacaBaris, Jawaban } from "@pos/kontrak";
 import type { AsetTetap, Pinjaman, SaldoAwal } from "./keuangan.ts";
+import type { MutasiKasKantorBaris, SaldoKasKantor } from "./kas-kantor.ts";
+import type { BiayaKantorBaris, KategoriBiaya } from "./biaya.ts";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import type { BarisRiwayatStok, BarisTinjau, DataHitungPc, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
 import type {
@@ -159,6 +161,15 @@ export interface Adapter {
   daftarPinjaman(toko: string): Promise<Pinjaman[]>;
   /** [rev 3.45] SaldoAwalNeraca (pemilik): the highest version of the store's opening position with its lines, null when none (SaldoAwalNeracaToko). */
   saldoAwalNeraca(toko: string): Promise<SaldoAwal | null>;
+  // [rev 3.49] (decisions 341, 347) The back office's own money (class admin: the owner, or the admin where the store's admin_penuh is on)
+  /** SaldoKasKantor (VSaldoKas): the office cash balance; a store without kas rows reads saldo 0. */
+  saldoKasKantor(toko: string): Promise<SaldoKasKantor>;
+  /** MutasiKasKantor: the store's kas rows with tanggal in dari..sampai (YYYY-MM-DD, WIB), newest first. */
+  mutasiKasKantor(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<MutasiKasKantorBaris[]>;
+  /** BiayaKantor (VBiaya): the 'biaya' and 'kas_keluar_lain' rows on kas and rekening with tanggal in dari..sampai, newest first. */
+  biayaKantor(toko: string, dari: string, sampai: string, batas: number, lewati: number): Promise<BiayaKantorBaris[]>;
+  /** KategoriBiayaToko: the store's expense categories, active and switched off, by urutan then nama. */
+  kategoriBiayaToko(toko: string): Promise<KategoriBiaya[]>;
   /** [rev 3.27] The Coretax records of a nota, newest first (read from the nota's events). */
   catatanCoretax(toko: string, notaId: string): Promise<CatatanCoretax[]>;
   /** [rev 3.27] TugasCoretax (pemilik): the Coretax tasks of the store; `selesai` null reads both, open ones first, newest opened first. */

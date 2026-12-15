@@ -243,6 +243,11 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('ASET_SUDAH_DILEPAS', 'Aset ini sudah dijual atau dihapus'),
     -- [rev 3.48] the faktur check (decision 334)
     ('FAKTUR_SUDAH_DIGANTI', 'Faktur pajak ini sudah dibatalkan atau diganti. Muat ulang daftar'),
+    -- [rev 3.49] the office cash (decision 338)
+    ('SALDO_KAS_KURANG', 'Saldo kas kantor tidak cukup'),
+    -- [rev 3.49] the office expenses (decision 345)
+    ('BIAYA_TIDAK_DITEMUKAN', 'Biaya tidak ditemukan'),
+    ('BIAYA_SUDAH_DIBATALKAN', 'Biaya ini sudah dibatalkan'),
     -- the guard codes of Appendix A (PT422 messages of 0030_penjaga.sql; the device sees ATURAN_DILANGGAR,
     -- a screen showing daftar_galat.rincian.message can look these up)
     ('TULIS_LANGSUNG_DITOLAK', 'Tulis langsung ke tabel ditolak'),

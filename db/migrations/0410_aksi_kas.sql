@@ -134,6 +134,8 @@ END $$;
 -- The closing summary of a session (tutup_sesi_kas; also for a reprint of the ringkasan_kas). Read-only.
 -- [rev 3.45] kas_keluar lists every drawer money-out but bayar_supplier and setor_bank (their own lists), so also
 -- the owner kinds bayar_pinjaman, beli_aset and setor_pajak (8.6 (3), decision 325).
+-- [rev 3.49] (decision 340) pindah: the session's transfers with the office cash (jenis 'pindah' on laci), each with its
+-- signed amount (plus from kas, minus to kas) and the header's dari and ke; never in kas_keluar (not money spent).
 CREATE OR REPLACE FUNCTION _ringkasan_sesi(p_sesi uuid) RETURNS jsonb
 LANGUAGE sql STABLE AS $$
   WITH s AS (SELECT * FROM sesi_kas WHERE id = p_sesi),
@@ -167,6 +169,9 @@ LANGUAGE sql STABLE AS $$
                               WHERE jenis IN ('biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar', 'pengembalian', 'kas_keluar_lain',
                                               'bayar_pinjaman', 'beli_aset', 'setor_pajak')   -- [rev 3.45]
                                 AND jumlah < 0), '[]'::jsonb),
+    'pindah', coalesce((SELECT jsonb_agg(jsonb_build_object('jumlah', u.jumlah, 'dari', h.dari, 'ke', h.ke, 'catatan', u.catatan,
+                                'dibuat_oleh', u.dibuat_oleh) ORDER BY u.waktu, u.id)
+                              FROM u JOIN pindah_uang h ON h.id = u.pindah_uang_id WHERE u.jenis = 'pindah'), '[]'::jsonb),
     'bayar_supplier', coalesce((SELECT jsonb_agg(jsonb_build_object('supplier_nama', sp.nama, 'jumlah', -u.jumlah,
                                 'referensi', ps.referensi, 'dibuat_oleh', u.dibuat_oleh) ORDER BY u.waktu, u.id)
                               FROM u JOIN pembayaran_supplier ps ON ps.id = u.pembayaran_supplier_id
@@ -251,7 +256,7 @@ BEGIN
   v_peran := _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
   IF _m_jenis(m, 'jenis') = 'string' AND m ->> 'jenis' IN ('bayar_supplier', 'setor_bank', 'penjualan', 'pelunasan_tempo',
-                                                          'pelunasan_piutang_awal', 'kas_masuk_lain', 'deposit',
+                                                          'pelunasan_piutang_awal', 'kas_masuk_lain', 'deposit', 'pindah',   -- 'pindah': [rev 3.49]
                                                           'setoran_modal', 'terima_pinjaman', 'bayar_pinjaman', 'beli_aset',
                                                           'jual_aset', 'setor_pajak') THEN
     PERFORM _tolak('JENIS_KAS_TIDAK_BOLEH', jsonb_build_object('jenis', m ->> 'jenis'));

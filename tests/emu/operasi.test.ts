@@ -22,16 +22,16 @@ describe("the connector's operations", () => {
   it("are the operations of 7.1, 7.2, 7.4 and SiapaSaya, in their files", () => {
     const ops = bacaOperasi(BERKAS).map((o) => `${o.berkas}:${o.nama}`).sort();
     expect(ops).toEqual(["aksi.gql:AjukanAksi", "aksi.gql:AksiLangsung", "aksi.gql:AksiLangsungDml", "aksi.gql:JawabanAksi",
-      "baca.gql:AntrianCetak", "baca.gql:AsetTetapToko", "baca.gql:BiayaTerakhirBarang", "baca.gql:CekFaktur", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarOpname",
+      "baca.gql:AntrianCetak", "baca.gql:AsetTetapToko", "baca.gql:BiayaKantor", "baca.gql:BiayaTerakhirBarang", "baca.gql:CekFaktur", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarOpname",
       "baca.gql:DaftarPelanggan", "baca.gql:DaftarPembayaranSupplier", "baca.gql:DaftarPembelian", "baca.gql:DaftarSupplier",
-      "baca.gql:HasilHitungAwal", "baca.gql:HitungPc", "baca.gql:KartuStok", "baca.gql:KasPembelianTunai", "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak",
+      "baca.gql:HasilHitungAwal", "baca.gql:HitungPc", "baca.gql:KartuStok", "baca.gql:KasPembelianTunai", "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak", "baca.gql:KategoriBiayaToko",
       "baca.gql:LaporanKeputusanPpn", "baca.gql:LaporanOngkir", "baca.gql:LaporanOpname", "baca.gql:LaporanOpnameBaris",
       "baca.gql:LaporanOpnameNilai", "baca.gql:LaporanPembelian", "baca.gql:LaporanPembelianBaris",
-      "baca.gql:LaporanPengeluaran", "baca.gql:LaporanPengeluaranNilai", "baca.gql:LaporanPenjualan", "baca.gql:LaporanStok", "baca.gql:LaporanStokNilai", "baca.gql:LembarHitung", "baca.gql:LogAudit", "baca.gql:MutasiSesiKas", "baca.gql:NamaAnggota", "baca.gql:NotaById", "baca.gql:NotaByKunci", "baca.gql:NotaByNomor",
+      "baca.gql:LaporanPengeluaran", "baca.gql:LaporanPengeluaranNilai", "baca.gql:LaporanPenjualan", "baca.gql:LaporanStok", "baca.gql:LaporanStokNilai", "baca.gql:LembarHitung", "baca.gql:LogAudit", "baca.gql:MutasiKasKantor", "baca.gql:MutasiSesiKas", "baca.gql:NamaAnggota", "baca.gql:NotaById", "baca.gql:NotaByKunci", "baca.gql:NotaByNomor",
       "baca.gql:NotaDitahan", "baca.gql:PelangganById", "baca.gql:PembelianById", "baca.gql:PembelianByNomor", "baca.gql:PengaturanPajakToko", "baca.gql:PengaturanToko", "baca.gql:PenjualanHarian", "baca.gql:PenjualanMargin", "baca.gql:PenyetujuToko",
       "baca.gql:PerluKeputusanPpn",
       "baca.gql:PersetujuanMenunggu", "baca.gql:PersetujuanMenungguPemilik", "baca.gql:PinjamanToko", "baca.gql:PiutangUmur", "baca.gql:PpnMasukan", "baca.gql:Riwayat", "baca.gql:RiwayatHariIni", "baca.gql:RiwayatNota", "baca.gql:RiwayatStokOpname",
-      "baca.gql:SaldoAwalNeracaToko", "baca.gql:SaldoSupplier", "baca.gql:SesiKasAktif", "baca.gql:SesiKasTutup", "baca.gql:SiapaSaya", "baca.gql:StokAkhirBulan", "baca.gql:StokAkhirBulanNilai",
+      "baca.gql:SaldoAwalNeracaToko", "baca.gql:SaldoKasKantor", "baca.gql:SaldoSupplier", "baca.gql:SesiKasAktif", "baca.gql:SesiKasTutup", "baca.gql:SiapaSaya", "baca.gql:StokAkhirBulan", "baca.gql:StokAkhirBulanNilai",
       "baca.gql:TagihanPelanggan", "baca.gql:TagihanSupplier",
       "baca.gql:TagihanSupplierSemua", "baca.gql:TautanOpname", "baca.gql:TinjauOpname", "baca.gql:TugasCoretax",
       "server.gql:AjukanAksiServer", "server.gql:AjukanAksiTautan", "server.gql:AksiLangsungServer", "server.gql:AmbilHashPin",
@@ -65,9 +65,12 @@ const KELAS: Record<string, string[]> = {
   // [rev 3.1] 8.1 class pajak (review R-F12): the owner, or the consultant on a store not laporan_pemilik_saja
   // ([rev 3.47] and the admin where admin_penuh); [rev 3.48] CekFaktur, the faktur check (decision 335)
   pajak: ["PpnMasukan", "CekFaktur"],
+  // [rev 3.49] 8.1 class admin (decision 341): the office cash reads; the owner, or the admin where admin_penuh
+  // [rev 3.49] (decision 347) the expenses and the expense categories
+  admin: ["SaldoKasKantor", "MutasiKasKantor", "BiayaKantor", "KategoriBiayaToko"],
 };
 const CEK: Record<string, string[]> = { operasional: ["anggota"], laporan: ["anggota", "laporan"], pemilik: ["anggota", "wewenang"],
-  pembelian: ["anggota", "pembeli"], pajak: ["anggota", "pajak"], jual: ["anggota", "penjual"] };
+  pembelian: ["anggota", "pembeli"], pajak: ["anggota", "pajak"], jual: ["anggota", "penjual"], admin: ["anggota", "kantor"] };
 const namaField = (ss: SelectionSetNode | undefined): FieldNode[] =>
   (ss?.selections ?? []).filter((s): s is FieldNode => s.kind === Kind.FIELD);
 const semua = (ss: SelectionSetNode | undefined, keluar: FieldNode[] = []): FieldNode[] => {
@@ -80,7 +83,7 @@ describe("8.1 checks of the reads", () => {
   it.each(Object.entries(KELAS).flatMap(([k, d]) => d.map((n) => [n, k])))("%s is %s: its first fields are the checks", (nama, kelas) => {
     const atas = namaField(ops.get(nama)!.selectionSet).map((f) => f.alias?.value ?? f.name.value);
     expect(atas.slice(0, CEK[kelas]!.length)).toEqual(CEK[kelas]);
-    expect(atas.slice(CEK[kelas]!.length).some((a) => ["anggota", "laporan", "wewenang", "pembeli", "pajak", "penjual"].includes(a))).toBe(false);
+    expect(atas.slice(CEK[kelas]!.length).some((a) => ["anggota", "laporan", "wewenang", "pembeli", "pajak", "penjual", "kantor"].includes(a))).toBe(false);
   });
   it.each(KELAS.laporan!)("%s checks the laporan rule of 8.1 word for word", (nama) => {
     const f = namaField(ops.get(nama)!.selectionSet).find((x) => x.alias?.value === "laporan")!;
@@ -99,7 +102,8 @@ describe("8.1 checks of the reads", () => {
   const KUNCI_URUT: Record<string, string[]> = {
     PiutangUmur: ["notaId", "piutangAwalId"], LaporanPengeluaran: ["mutasiUangId"], LaporanPengeluaranNilai: ["mutasiUangId"],
     LaporanOpname: ["stokOpnameId"], LaporanOpnameBaris: ["stokOpnameId", "barangId"], LaporanOpnameNilai: ["stokOpnameId", "barangId"],
-    SesiKasTutup: ["sesiKasId"], KartuStok: ["id"], TugasCoretax: ["tugasId"], CekFaktur: ["dokumenId"],
+    SesiKasTutup: ["sesiKasId"], KartuStok: ["id"], TugasCoretax: ["tugasId"], CekFaktur: ["dokumenId"], MutasiKasKantor: ["id"],
+    BiayaKantor: ["mutasiUangId"], KategoriBiayaToko: ["id"],
   };
   it.each(Object.entries(KUNCI_URUT))("%s orders by a unique row key (%j)", (nama, kunci) => {
     const daftar = namaField(ops.get(nama)!.selectionSet).find((f) => f.arguments?.some((a) => a.name.value === "orderBy"))!;
@@ -129,6 +133,14 @@ describe("8.1 checks of the reads", () => {
     expect(cek?.kind === Kind.STRING ? cek.value : "").toBe("this != null && (this.peran == 'pemilik' || "
       + "(this.peran == 'konsultan' && !this.toko.laporanPemilikSaja) || (this.peran == 'admin' && this.toko.adminPenuh))");
   });
+  it.each(KELAS.admin!)("%s checks the admin rule of 8.1 word for word (decision 341)", (nama) => {
+    const f = namaField(ops.get(nama)!.selectionSet).find((x) => x.alias?.value === "kantor")!;
+    const cek = f.directives?.find((d) => d.name.value === "check")?.arguments?.find((a) => a.name.value === "expr")?.value;
+    const pesan = f.directives?.find((d) => d.name.value === "check")?.arguments?.find((a) => a.name.value === "message")?.value;
+    expect(cek?.kind === Kind.STRING ? cek.value : "").toBe(
+      "this != null && (this.peran == 'pemilik' || (this.peran == 'admin' && this.toko.adminPenuh))");
+    expect(pesan?.kind === Kind.STRING ? pesan.value : "").toBe("PERAN_TIDAK_BOLEH");
+  });
   it.each(KELAS.jual!)("%s checks the jual rule of 8.1 word for word (an admin is never at the till)", (nama) => {
     const f = namaField(ops.get(nama)!.selectionSet).find((x) => x.alias?.value === "penjual")!;
     const cek = f.directives?.find((d) => d.name.value === "check")?.arguments?.find((a) => a.name.value === "expr")?.value;
@@ -156,7 +168,7 @@ describe("8.1 checks of the reads", () => {
   // takes exactly the other kinds; together they are every kind of 2.3.24, once.
   const KASIR = ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat", "kas_keluar", "nota_kertas"];
   const PEMILIK = ["penyesuaian_stok", "pembelian", "pembagian_ongkir", "bayar_supplier", "koreksi_pembelian", "batalkan_pembelian",
-    "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier", "pajak_surut"];
+    "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier", "pajak_surut", "biaya"];   // 'biaya': [rev 3.49] decision 344
   const jenisFilter = (nama: string): string[] | undefined => {
     const v = namaField(ops.get(nama)!.selectionSet).find((f) => f.name.value === "vPersetujuanMenunggus");
     const where = v?.arguments?.find((a) => a.name.value === "where")?.value;
@@ -172,7 +184,7 @@ describe("8.1 checks of the reads", () => {
   });
   it("PersetujuanMenungguPemilik reads exactly the other kinds, and no other read selects vPersetujuanMenunggus", () => {
     expect(jenisFilter("PersetujuanMenungguPemilik")).toEqual(PEMILIK);
-    expect(new Set([...KASIR, ...PEMILIK]).size).toBe(18);
+    expect(new Set([...KASIR, ...PEMILIK]).size).toBe(19);   // [rev 3.49] + biaya
     const lain = [...ops.entries()].filter(([n]) => !n.startsWith("PersetujuanMenunggu"))
       .filter(([, o]) => semua(o.selectionSet).some((f) => f.name.value === "vPersetujuanMenunggus")).map(([n]) => n);
     expect(lain).toEqual([]);

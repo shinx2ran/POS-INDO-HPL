@@ -14,6 +14,7 @@
 import type { Aksi, DataBayarSupplier, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PembayaranSupplierBaris, SaldoSupplier, TagihanSupplier } from "../data/jenis.ts";
+import { labelTempat } from "../data/label-laporan.ts";
 import { dokTagihan, usulTarik } from "../data/pembelian.ts";
 import { bidangTanggal, saring } from "../data/saring.ts";
 import { rupiah, tanggalTampil, tanggalWib, waktuTampil } from "../data/waktu.ts";
@@ -44,7 +45,7 @@ interface Tampil {
   label: string;
   supplierId: string;
   jumlah: number;
-  tempat?: "laci" | "rekening";
+  tempat?: Tempat;
   /** a payment the owner approved for a kasir_senior (its answer text is the shorter one) */
   senior?: boolean;
   /** the bill a credit was used for */
@@ -54,20 +55,23 @@ interface Tampil {
   catatan?: string;
   kredit?: Kredit;
 }
+/** [rev 3.49] (decision 342) 'kas': the office cash, for the owner and the admin (a senior's choice is refused PERAN_TIDAK_BOLEH) */
+type Tempat = "laci" | "rekening" | "kas";
 type Batal = { p: PembayaranSupplierBaris; alasan: string; tahap: "alasan" | "minta" | "tarik" | "kirim"; pid: string | null; tarik: BarisTarik[]; semua: TagihanSupplier[] };
 
 /** The text of an ok answer, from what was sent (also an answer that arrived while the screen was closed). */
 function teksHasil(nama: Nama, t: Tampil, jawaban: Jawaban): string {
   if (nama === "kredit") return `Kredit ${rupiah(t.jumlah)} dipakai untuk ${t.keNomor ?? ""}`;
-  if (nama === "batal") return `Pembayaran ${rupiah(t.jumlah)} dibatalkan${t.tempat === "laci" ? "; uang kembali ke laci" : ""}`;
+  if (nama === "batal") return `Pembayaran ${rupiah(t.jumlah)} dibatalkan${t.tempat === "laci" ? "; uang kembali ke laci" : t.tempat === "kas" ? "; uang kembali ke kas kantor" : ""}`;
   if (t.senior) return `Pembayaran ${rupiah(t.jumlah)} tercatat`;
   const d = jawaban.data as DataBayarSupplier;
-  return `Pembayaran ${rupiah(t.jumlah)} tercatat (${t.tempat === "laci" ? "laci" : "rekening"}). ${d.tagihan.filter((x) => x.sisa_sesudah === 0).length} tagihan lunas.`;
+  return `Pembayaran ${rupiah(t.jumlah)} tercatat (${labelTempat(t.tempat ?? "rekening").toLowerCase()}). ${d.tagihan.filter((x) => x.sisa_sesudah === 0).length} tagihan lunas.`;
 }
 
-/** [rev 3.47] (decision 330) The place an admin's NEW payment is built with: never the drawer (only the resend of a restored request sends it). */
-export function tempatBayarBaru(tempat: "laci" | "rekening", admin: boolean): "laci" | "rekening" {
-  return admin ? "rekening" : tempat;
+/** [rev 3.47] (decision 330) The place an admin's NEW payment is built with: never the drawer (only the resend of a restored request sends it).
+ *  [rev 3.49] (decision 342) The office cash stays the office cash. */
+export function tempatBayarBaru(tempat: Tempat, admin: boolean): Tempat {
+  return admin && tempat === "laci" ? "rekening" : tempat;
 }
 
 function IsiUtang() {
@@ -91,7 +95,9 @@ function IsiUtang() {
   const [bayarList, setBayarList] = useState<PembayaranSupplierBaris[]>([]);
   const [isi, setIsi] = useState<Record<string, number>>(pulih?.isi ?? {});
   // a restored request shows the place it was sent with (also "laci" for a member who became admin since: the resend sends the stored payload)
-  const [tempat, setTempat] = useState<"laci" | "rekening">(pulih?.tempat ?? "rekening");
+  const [tempat, setTempat] = useState<Tempat>(pulih?.tempat ?? "rekening");
+  // [rev 3.49] (decision 342) the office cash is offered to the owner and the admin only
+  const bolehKas = pemilik || admin;
   const [referensi, setReferensi] = useState(pulih?.referensi ?? "");
   const [catatan, setCatatan] = useState(pulih?.catatan ?? "");
   const [kredit, setKredit] = useState<Kredit>(pulih?.kredit ?? KREDIT_KOSONG);
@@ -107,7 +113,7 @@ function IsiUtang() {
   // [rev 3.47] a restored "laci" ends with its request, whatever the outcome (ok, refused, or settled by Periksa): an admin's form is back on
   // the bank account, its only place
   useEffect(() => {
-    if (beku === null && admin) setTempat("rekening");
+    if (beku === null && admin) setTempat((t) => (t === "laci" ? "rekening" : t));
   }, [beku, admin]);
 
   const muatSaldo = useCallback(async () => {
@@ -137,7 +143,7 @@ function IsiUtang() {
     setHasil({ teks: t ? teksHasil(nama, t, jawaban) : "Tercatat", peringatan: jawaban.peringatan });
     if (nama === "batal") setBatal(null);
     else {
-      if (admin) setTempat("rekening");   // an admin never pays from the drawer: a restored "laci" ends with its request
+      if (admin) setTempat((x) => (x === "laci" ? "rekening" : x));   // an admin never pays from the drawer: a restored "laci" ends with its request
       setIsi({});
       setReferensi("");
       setCatatan("");
@@ -311,8 +317,9 @@ function IsiUtang() {
               <div className="flex flex-wrap items-end gap-2">
                 <Tombol varian="kedua" onClick={() => setIsi(Object.fromEntries(owed.map((t) => [t.tagihanId, t.sisa])))}>Isi semua sisa</Tombol>
                 <label className="flex flex-col">Dari
-                  <select aria-label="Bayar dari" className="rounded border px-2 py-1" value={tempat} onChange={(e) => setTempat(e.target.value as "laci" | "rekening")}>
-                    <option value="rekening">Rekening bank</option>{admin && !(beku !== null && tempat === "laci") ? null : <option value="laci">Laci kasir (sesi hari ini)</option>}
+                  <select aria-label="Bayar dari" className="rounded border px-2 py-1" value={tempat} onChange={(e) => setTempat(e.target.value as Tempat)}>
+                    <option value="rekening">Rekening bank</option>{bolehKas || tempat === "kas" ? <option value="kas">Kas kantor</option> : null}
+                    {admin && !(beku !== null && tempat === "laci") ? null : <option value="laci">Laci kasir (sesi hari ini)</option>}
                   </select>
                 </label>
                 <label className="flex flex-col">Referensi<input aria-label="Referensi pembayaran" maxLength={100} className="rounded border px-2 py-1" value={referensi} onChange={(e) => setReferensi(e.target.value)} /></label>
@@ -348,7 +355,7 @@ function IsiUtang() {
                   <tr key={p.id} className="border-b">
                     <td>{waktuTampil(p.waktu)}</td>
                     <td>{p.jenis === "bayar" ? "Bayar" : `Pembatalan${p.alasan ? `: ${p.alasan}` : ""}`}</td>
-                    <td>{p.tempat === "laci" ? "Laci" : "Rekening"}</td>
+                    <td>{labelTempat(p.tempat)}</td>
                     <td className="text-right">{rupiah(p.jumlah)}</td>
                     <td>{p.referensi ?? ""}</td>
                     <td className="text-xs">{p.alokasi.map((a) => `${tagihan.find((t) => t.tagihanId === (a.pembelianId ?? a.pembagianOngkirId))?.nomor ?? "?"}: ${rupiah(a.jumlah)}`).join("; ")}</td>

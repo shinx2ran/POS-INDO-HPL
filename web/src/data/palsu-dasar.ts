@@ -62,12 +62,15 @@ export interface BarangPalsu {
   diubah: string;
 }
 
+/** [rev 3.49] (decision 337) A money place: the till drawer, the office cash ("Kas kantor", no session) or the bank account. */
+export type TempatUang = "laci" | "rekening" | "kas";
+
 /** The fake keeps a nota's number in the note of its rows; the read (sesiKasAktif) turns it into notaNomor. */
 export interface MutasiPalsu extends Omit<MutasiLaci, "notaNomor"> {
   /** mutasi_uang.id (kept for the rows a later action names: kas_tunai, kaitkan_kas_pembelian) */
   id?: string;
   tokoId: string;
-  tempat: "laci" | "rekening";
+  tempat: TempatUang;
   sesiId: string | null;
   /** [rev 3.45] (decision 325) the links and tags of the owner kinds (palsu-keuangan.ts) and of kas masuk / keluar; absent on every other row */
   pinjamanId?: string;
@@ -76,6 +79,24 @@ export interface MutasiPalsu extends Omit<MutasiLaci, "notaNomor"> {
   masa?: string;
   sumber?: string;
   utangLama?: boolean;
+  /** [rev 3.49] the supplier payment of a 'bayar_supplier' row (MutasiKasKantor names its supplier and reference) */
+  pembayaranSupplierId?: string;
+  /** [rev 3.49] (decision 339) the transfer header of a 'pindah' row (palsu-kantor.ts) */
+  pindahUangId?: string;
+  /** [rev 3.49] (decisions 343, 345) an office expense's payee and receipt number, the approval it used, and on a cancellation the expense it cancels */
+  penerima?: string | null;
+  nomorBukti?: string | null;
+  persetujuanId?: string | null;
+  membalikMutasiId?: string;
+}
+
+/** [rev 3.49] (decision 338) _saldo_kas: the sum of the store's office-cash rows (it starts at 0). */
+export const saldoKas = (mutasi: readonly MutasiPalsu[], toko: string): number =>
+  mutasi.filter((x) => x.tokoId === toko && x.tempat === "kas").reduce((a, x) => a + x.jumlah, 0);
+/** [rev 3.49] (decision 338) _cek_saldo_kas: before a minus kas row of `jumlah`, SALDO_KAS_KURANG {saldo, jumlah} when the office cash holds less (0 left is allowed). */
+export function cekSaldoKas(mutasi: readonly MutasiPalsu[], toko: string, jumlah: number): void {
+  const saldo = saldoKas(mutasi, toko);
+  if (saldo < jumlah) throw new Tolak("SALDO_KAS_KURANG", { saldo, jumlah });
 }
 
 /**

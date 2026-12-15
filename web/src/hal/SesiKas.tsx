@@ -169,6 +169,8 @@ function DetailSesi({ toko, sesi, namaDari, tutup }: { toko: string; sesi: SesiK
   const terpotong = !!baris && baris.length >= BATAS_BARIS_SESI;
   const jenis: [string, number][] = [
     ["Penjualan tunai", sesi.penjualanTunai], ["Pelunasan", sesi.pelunasan], ["Kas masuk", sesi.kasMasuk], ["Kas keluar", sesi.kasKeluar], ["Setor bank", sesi.setorBank],
+    // [rev 3.49] (decision 340) the net transfers with the office cash, shown when there were any
+    ...(sesi.pindah ? [["Pindah kas kantor", sesi.pindah] as [string, number]] : []),
   ];
   return (
     <div role="dialog" aria-label="Rincian sesi kas" className="dialog-latar fixed inset-0 z-30 flex justify-end bg-black/30">
@@ -208,7 +210,7 @@ function DetailSesi({ toko, sesi, namaDari, tutup }: { toko: string; sesi: SesiK
                 {baris.map((m) => (
                   <tr key={m.id} className="border-b">
                     <td className="whitespace-nowrap">{waktuTampil(m.waktu)}</td>
-                    <td>{labelJenisKas(m.jenis)}</td>
+                    <td>{labelJenisKas(m.jenis, m.jumlah)}</td>
                     <td className="whitespace-nowrap text-right">{rupiah(m.jumlah)}</td>
                     <td>{m.catatan}</td>
                     <td>{namaDari(m.dibuatOleh)}</td>

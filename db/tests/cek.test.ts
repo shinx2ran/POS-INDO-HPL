@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AKAR } from "../../tools/lib/koneksi.mjs";
 import {
   AT1, AT2, B1, B2, B3, B5, BARIS, BN2, BP, BP2, BS, type Baris, C1, FM2, HEX, HO2, KB2, KP3, L1, L3, MS1, MS2, MS3, MU1, MU2, N1, N3, P2, PA1, PJ1,
-  PANJANG, PBL1, PBL2, PBL4, PBL5, PBLR, PO2, POR, PPM, PPM2, PSU1, S1, S2, SJ3, SJ4, SJ5, SJ6, SK3, SO2, T2, TGL, U1, UMUM, W, W2,
+  PANJANG, PBL1, PBL2, PBL4, PBL5, PBLR, PO2, POR, PPM, PPM2, PSU1, PU1, MU17, MU18, S1, S2, SJ3, SJ4, SJ5, SJ6, SK1, SK3, SO2, T2, TGL, U1, UMUM, W, W2,
   bangunDunia, dalamCoba, galat, id, perbarui, sisip,
 } from "./dunia.ts";
 import { type DbUji, PERAN_PENULIS_UJI, siapkanDbUji } from "./hitung-bantu.ts";
@@ -615,6 +615,41 @@ export const KASUS: Kasus[] = [
   k("PL1", "jenis", { jenis: "modal" }),
   k("PL1", "nama", { nama: "" }),
   k("PL1", "jumlah", { jumlah: 0 }),
+  // [rev 3.49] the office cash (kas) and the transfer (pindah_uang, 2.3.48); the world's kas holds 7,000 (PU1: MU15, MU16)
+  k("MU13", "kas_jenis", { tempat: "kas" }), // kas_masuk_lain never sits on kas
+  k("MU5", "kas_jenis", { tempat: "kas" }), // setor_bank is laci to rekening only
+  k("MU16", "sesi_laci", { sesi_kas_id: SK1 }), // kas has no session
+  k("MU16", "pindah", { pindah_uang_id: null }),
+  k("MU2", "pindah", { pindah_uang_id: PU1 }), // a biaya row cannot name a transfer
+  k("MU16", "pindah_header", { jumlah: 7001 }),
+  k("MU16", "pindah_header", { jumlah: -7000 }), // plus on ke, never minus
+  k("MU15", "pindah_header", { tempat: "rekening", sesi_kas_id: null }), // not a place of the header
+  k("MU16", "pindah_header", { toko_id: T2 }),
+  k("MU16", "pindah_header", { tanggal: "2027-01-06", waktu: "2027-01-06T03:00:00.000Z" }),
+  k("MU16", "saldo_kas", { jenis: "setor_pajak", pindah_uang_id: null, jumlah: -7001, jenis_pajak: "ppn", masa: "2026-12" }),
+  k("PU1", "tempat", { ke: "laci" }),
+  k("PU1", "tempat", { dari: "rekening", ke: "laci" }), // laci to rekening is setor_bank
+  k("PU1", "tempat", { ke: "brankas" }),
+  k("PU1", "jumlah", { jumlah: 0 }),
+  k("PU1", "catatan", { catatan: PANJANG(201) }),
+  k("PU1", "tanggal", { tanggal: "2027-01-04" }),
+  // [rev 3.49] an office expense (MU17, kas) and its cancellation (MU18): penerima, nomor_bukti, membalik (decisions 343, 345)
+  k("MU6", "penerima", { penerima: "Toko Uji" }), // kas_keluar_lain carries none
+  k("MU17", "penerima", { penerima: " Bengkel Uji" }), // not trimmed
+  k("MU17", "penerima", { penerima: PANJANG(81) }),
+  k("MU17", "penerima", { penerima: "" }),
+  k("MU6", "nomor_bukti", { nomor_bukti: "KW-1" }),
+  k("MU17", "nomor_bukti", { nomor_bukti: "KW-1 " }),
+  k("MU17", "nomor_bukti", { nomor_bukti: PANJANG(41) }),
+  k("MU18", "tanda", { membalik_mutasi_id: null }), // a plus 'biaya' is only a cancellation
+  k("MU18", "membalik", { jumlah: 1999 }),
+  k("MU18", "membalik", { membalik_mutasi_id: MU2, jumlah: 5000 }), // MU2 is on laci
+  k("MU18", "membalik", { membalik_mutasi_id: MU18 }), // a cancellation is never cancelled
+  k("MU18", "membalik", { membalik_mutasi_id: ACAK }),
+  k("MU18", "membalik", { tempat: "rekening" }), // not the original's place
+  k("MU18", "membalik", { toko_id: T2 }),
+  k("MU2", "membalik", { membalik_mutasi_id: MU17, jumlah: -2000 }), // a minus row is no cancellation
+  k("KM1", "mutasi_uang", { mutasi_uang_id: MU18 }), // a cancellation is never tagged
 ];
 
 let db: DbUji;
@@ -640,10 +675,10 @@ async function coba(c: Kasus): Promise<string> {
 }
 
 describe("the world (one valid row or more in every table) is accepted", () => {
-  it("every one of the 51 tables has a row, inserted inside a routine", async () => {
+  it("every one of the 52 tables has a row, inserted inside a routine", async () => {
     const r = await db.klien.query(`SELECT c.relname, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I', c.relname), false, true, '')))[1]::text::int AS n
       FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> '_migrasi_sql' ORDER BY 1`);
-    expect(r.rows).toHaveLength(51);
+    expect(r.rows).toHaveLength(52);
     expect(r.rows.filter((x) => x.n < 1).map((x) => x.relname)).toEqual([]);
   });
   it("fractional quantities round half up in the row rules (bruto 1.5 x 1001 = 1502, nilai 0.5 x 8001 = 4001)", async () => {
@@ -951,6 +986,6 @@ describe("search_path: a session's temporary table cannot stand in for one of ou
       AND p.proconfig IS DISTINCT FROM ARRAY['search_path=public, pg_temp']`);
     expect(r.rows).toEqual([]);
     const n = await db.klien.query("SELECT count(*)::int AS n FROM pg_proc WHERE proname LIKE '\\_cek\\_%' AND prorettype = 'trigger'::regtype");
-    expect(n.rows[0].n).toBe(50);
+    expect(n.rows[0].n).toBe(51);
   });
 });

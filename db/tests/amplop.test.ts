@@ -54,12 +54,14 @@ describe("the answer (4.2)", () => {
     expect(p.rows[0]).toEqual({ hasil: "ditolak", kode: "SESI_SUDAH_DIBUKA", kunci_tetap: null, ref_galat: j.ref_galat });
   });
 
-  it("an action of a later milestone answers AKSI_BELUM_TERSEDIA after the caller check", async () => {
+  it("[rev 3.49] the last two actions of the matrix without a body have one now (0470): the caller check, then the payload", async () => {
+    // AKSI_BELUM_TERSEDIA stays the dispatch's answer for a matrix action with no body; since rev 3.49 there is none
     const j = await aksi(penulis, PEMILIK, CV, "tandai_kategori_biaya", { versi: 1 });
-    expect(j).toMatchObject({ ok: false, kode: "AKSI_BELUM_TERSEDIA", rincian: { aksi: "tandai_kategori_biaya" } });
+    expect(j).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "mutasi_uang_id" } });
     // the caller check comes first
     expect((await aksi(penulis, KASIR, CV, "simpan_kategori_biaya", { versi: 1 })).kode).toBe("PERAN_TIDAK_BOLEH");
-    expect((await aksi(penulis, PEMILIK, CV, "simpan_kategori_biaya", { versi: 1 })).kode).toBe("AKSI_BELUM_TERSEDIA");
+    expect(await aksi(penulis, PEMILIK, CV, "simpan_kategori_biaya", { versi: 1 }))
+      .toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "kategori" } });
   });
 
   it.each([

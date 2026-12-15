@@ -1636,6 +1636,10 @@ END $$;
 -- [Builder decision] A kredit 'ke' bill must not be reversed (PEMBELIAN_SUDAH_DIBALIK /
 -- PEMBAGIAN_ONGKIR_SUDAH_DIBALIK), as an alokasi bill; 'dari' may be reversed (that is where credit sits).
 -- [rev 3.45] 8.6 (1): money paid from 'rekening' before the store's mulai_jual is BELUM_MULAI_JUAL {mulai_jual}.
+-- [rev 3.49] (decisions 337, 338, 342) tempat 'kas' (the office cash): the pemilik, and the admin (where admin_penuh); a
+-- kasir_senior choosing kas is PERAN_TIDAK_BOLEH {kolom: 'tempat'}. Kas before mulai_jual is BELUM_MULAI_JUAL as
+-- rekening, and a payment from kas needs the balance under the store lock (SALDO_KAS_KURANG {saldo, jumlah}). The
+-- approval of a senior or an admin binds the payload whole (key 'muatan'), so its tempat too.
 CREATE OR REPLACE FUNCTION _aksi_bayar_supplier(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_peran text; v_sup uuid; v_tempat text; v_jumlah bigint; v_ref text; v_catatan text;
@@ -1647,7 +1651,7 @@ BEGIN
   PERFORM _cek_senior_pembelian(ctx, v_peran);
   PERFORM _m_versi(m, 1);
   v_sup := _m_uuid(m, 'supplier_id', true, 'supplier_id');
-  v_tempat := _m_pilihan(m, 'tempat', true, 'tempat', ARRAY['laci', 'rekening']);
+  v_tempat := _m_pilihan(m, 'tempat', true, 'tempat', ARRAY['laci', 'rekening', 'kas']);   -- 'kas': [rev 3.49]
   v_jumlah := _m_uang(m, 'jumlah', true, 'jumlah', 0, 9000000000000);
   v_ref := _m_teks(m, 'referensi', false, 'referensi', 100);
   v_catatan := _m_teks(m, 'catatan', false, 'catatan', 200);
@@ -1677,6 +1681,9 @@ BEGIN
     v_kredit := v_kredit || jsonb_build_array(jsonb_build_object('dari', _m_tagihan(v_e -> 'dari', v_l || '.dari'),
       'ke', _m_tagihan(v_e -> 'ke', v_l || '.ke'), 'jumlah', _m_uang(v_e, 'jumlah', true, v_l || '.jumlah', 1, 9000000000000)));
   END LOOP;
+  IF v_tempat = 'kas' AND v_peran NOT IN ('pemilik', 'admin') THEN     -- [rev 3.49] (decision 342)
+    PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'tempat', 'peran', v_peran));
+  END IF;
   IF v_peran IN ('kasir_senior', 'admin') THEN                         -- [rev 3.47] admin: decision 330
     PERFORM _cek_admin_bukan_laci(v_peran, v_tempat);
     IF jsonb_array_length(v_kredit) > 0 THEN PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'kredit', 'peran', v_peran)); END IF;
@@ -1686,7 +1693,7 @@ BEGIN
   IF v_jumlah = 0 AND jsonb_array_length(v_kredit) = 0 THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'jumlah')); END IF;
   PERFORM _kunci_toko(v_toko);                                                         -- 2
   PERFORM _cek_masa_terbuka(v_toko, (ctx ->> 'tanggal')::date);
-  IF v_jumlah > 0 AND v_tempat = 'rekening' THEN                                       -- [rev 3.45]
+  IF v_jumlah > 0 AND v_tempat IN ('rekening', 'kas') THEN                            -- [rev 3.45]; kas [rev 3.49]
     SELECT t.mulai_jual INTO v_mulai FROM toko t WHERE t.id = v_toko;
     IF (ctx ->> 'tanggal')::date < v_mulai THEN PERFORM _tolak('BELUM_MULAI_JUAL', jsonb_build_object('mulai_jual', v_mulai)); END IF;
   END IF;
@@ -1694,6 +1701,7 @@ BEGIN
     PERFORM _tolak('SUPPLIER_TIDAK_DITEMUKAN', jsonb_build_object('supplier_id', v_sup));
   END IF;
   IF v_jumlah > 0 AND v_tempat = 'laci' THEN v_sesi := (_sesi_hari_ini(ctx, v_toko)).id; END IF;   -- 4
+  IF v_jumlah > 0 AND v_tempat = 'kas' THEN PERFORM _cek_saldo_kas(v_toko, v_jumlah); END IF;      -- [rev 3.49] (decision 338)
   v_i := 0;                                                                            -- 5
   FOR v_e IN SELECT e FROM jsonb_array_elements(v_alok) e LOOP
     v_i := v_i + 1;
@@ -1839,7 +1847,7 @@ BEGIN
     IF v_tot <> v_ps.jumlah THEN PERFORM _tolak('TARIK_TIDAK_SAMA', jsonb_build_object('jumlah', v_ps.jumlah, 'ditarik', v_tot)); END IF;
     v_bills := v_tarik;
   END IF;
-  -- 5. the reversal row and the money back into today's drawer (or the account)
+  -- 5. the reversal row and the money back into today's drawer (or the account; [rev 3.49] or the office cash, decision 342)
   v_r := _tulis_pembayaran_supplier(ctx, v_toko, v_ps.supplier_id, 'pembalikan', v_ps.tempat, v_sesi, -v_ps.jumlah, v_ps.referensi,
     NULL, v_alasan, v_id);
   FOR v_e IN SELECT e FROM jsonb_array_elements(v_bills) e LOOP

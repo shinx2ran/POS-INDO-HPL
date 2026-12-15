@@ -5,6 +5,7 @@
 // One, bundled through @fontsource and imported once in main.tsx; class merek-cetak in app.css). Footer lines
 // are keyed by position: the owner's message may hold two equal lines.
 import type { KwitansiCetak, NotaCetak } from "../data/cetak.ts";
+import { labelPindahLaci } from "../data/kas-kantor.ts";
 
 /** [rev 3.13] The family of the printed brand line (app.css .merek-cetak, @fontsource/racing-sans-one). */
 export const FONT_MEREK = "Racing Sans One";
@@ -104,7 +105,8 @@ export function KertasRingkasan({ judul, r }: { judul: string; r: Record<string,
       <table className="w-full"><tbody>
         <tr><td>Jumlah nota</td><td className="text-right">{ring.jumlah_nota ?? 0}</td></tr>
         <tr><td>Total penjualan</td><td className="text-right">{f(ring.total_penjualan)}</td></tr>
-        {Object.entries(ring.per_jenis ?? {}).map(([k, v]) => <tr key={k}><td>{k.replaceAll("_", " ")}</td><td className="text-right">{f(v)}</td></tr>)}
+        {/* [rev 3.49] (decision 340) a transfer with the office cash is named by its direction ("Pindah ke kas kantor" / "Pindah dari kas kantor") */}
+        {Object.entries(ring.per_jenis ?? {}).map(([k, v]) => <tr key={k}><td>{k === "pindah" ? labelPindahLaci(v) : k.replaceAll("_", " ")}</td><td className="text-right">{f(v)}</td></tr>)}
         <tr className="font-bold"><td>Uang seharusnya</td><td className="text-right">{f(sesi.uang_seharusnya)}</td></tr>
         <tr><td>Uang dihitung</td><td className="text-right">{fDihitung(sesi.uang_dihitung)}</td></tr>
         <tr className="font-bold"><td>Selisih</td><td className="text-right">{fDihitung(sesi.selisih)}</td></tr>

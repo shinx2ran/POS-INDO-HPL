@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Jawaban } from "@pos/kontrak";
 import type { Persetujuan as P } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
+import { labelTempat } from "../data/label-laporan.ts";
 import { saring } from "../data/saring.ts";
 import { rupiah, tanggalTampil, waktuTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
@@ -29,7 +30,7 @@ function RincianPembelian({ p }: { p: P }) {
   return (
     <div className="text-xs text-slate-600">
       {nomor ? <>Nomor {nomor}</> : null}{baris ? <> · {baris.length} baris</> : null}{alokasi ? <> · {alokasi.length} tagihan</> : null}
-      {r.tempat ? <> · dari {r.tempat === "laci" ? "laci" : "rekening"}</> : null}
+      {r.tempat ? <> · dari {labelTempat(String(r.tempat)).toLowerCase()}</> : null}
     </div>
   );
 }

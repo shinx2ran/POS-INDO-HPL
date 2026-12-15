@@ -20,7 +20,10 @@ const BUKAN_H = AKSI.filter((a) => !JALUR_AKSI[a].includes("H"));
 /** 4.6 Roles: P, or S when the store's pembelian_oleh_senior is true (false in the fixtures) */
 const SENIOR_TOKO: readonly string[] = ["simpan_pembelian", "catat_faktur_masukan", "simpan_pembagian_ongkir", "bayar_supplier"];
 /** [rev 3.47] (decisions 329, 330) the purchase actions an admin may run only where the store's admin_penuh is true (false in the fixtures) */
-const ADMIN_TOKO: readonly string[] = ["simpan_supplier", "simpan_syarat_supplier", ...SENIOR_TOKO, "cek_faktur_masukan"]; // [rev 3.48] (decision 335)
+const ADMIN_TOKO: readonly string[] = [
+  "simpan_supplier", "simpan_syarat_supplier", ...SENIOR_TOKO, "cek_faktur_masukan", // [rev 3.48] (decision 335)
+  "catat_biaya", "simpan_kategori_biaya", "tandai_kategori_biaya", // [rev 3.49] (decisions 343, 346)
+];
 const UID_PERAN: Record<(typeof PERAN)[number], string> = { pemilik: PEMILIK, kasir_senior: SENIOR, kasir: KASIR, konsultan: KONSULTAN, admin: ADMIN };
 /** jalur T reaches every non-H action, so the caller check is what answers */
 const lewatT = (uid: string, toko: string, nama: string, muatan: unknown = { versi: 1, rahasia: "jangan disimpan" }) =>

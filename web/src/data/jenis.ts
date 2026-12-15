@@ -238,6 +238,8 @@ export interface SesiKas {
   kasMasuk: number;
   kasKeluar: number;
   setorBank: number;
+  /** [rev 3.49] (decision 340) the session's net transfers with the office cash (jenis 'pindah' on the drawer: plus from kas, minus to kas) */
+  pindah: number;
   ditutupPada: string | null;
   ditutupOleh: string | null;
   uangDihitung: number | null;
@@ -257,6 +259,8 @@ export interface SesiKasTutup {
   kasMasuk: number;
   kasKeluar: number;
   setorBank: number;
+  /** [rev 3.49] (decision 340) net transfers with the office cash, signed (0 in an older answer) */
+  pindah: number;
   ditutupPada: string | null;
   ditutupOleh: string | null;
   uangDihitung: number | null;
@@ -610,7 +614,8 @@ export interface PembayaranSupplierBaris {
   supplierId: string;
   supplierNama: string;
   jenis: "bayar" | "pembalikan";
-  tempat: "laci" | "rekening";
+  /** 'kas': [rev 3.49] the office cash (decision 342) */
+  tempat: "laci" | "rekening" | "kas";
   jumlah: number;
   referensi: string | null;
   catatan: string | null;

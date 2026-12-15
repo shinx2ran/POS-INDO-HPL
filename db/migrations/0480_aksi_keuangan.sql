@@ -6,7 +6,9 @@
 --   lepas_aset_tetap          sold or written off, once; a jual_aset row when sold for money
 --   simpan_pinjaman           create or edit a loan
 --   simpan_saldo_awal_neraca  a new version of the opening position (append-only; the highest versi counts)
--- with the helpers _sisa_pinjaman (a loan's balance) and _tulis_uang_pemilik (one money row of these kinds).
+--   pindah_uang               [rev 3.49] a transfer between the office cash (kas) and laci or rekening (pemilik only)
+-- with the helpers _sisa_pinjaman (a loan's balance) and _tulis_uang_pemilik (one money row of these kinds), and
+-- [rev 3.49] _saldo_kas (the office cash balance) and _cek_saldo_kas (SALDO_KAS_KURANG before a minus kas row).
 -- catat_kas_masuk (sumber, rekening for the pemilik) and catat_kas_keluar (utang_lama) are in 0410.
 -- Roles: every action here is pemilik only through the 4.5 matrix (0200, _cek_pemanggil); the kasir path of
 -- 8.6 (3) is deferred (decision 325), so no approval is asked and the drawer's free cash-out limit does not apply.
@@ -27,9 +29,26 @@ LANGUAGE sql STABLE AS $$
     FROM pinjaman p WHERE p.id = p_pinjaman
 $$;
 
+-- [rev 3.49] (decisions 337, 338) The office cash of a store: Σ mutasi_uang.jumlah on tempat 'kas' (it starts at 0; no
+-- opening field). STABLE, no lock: VSaldoKas reads it (so it is on the writer allowlist, 4.1) and _cek_mutasi_uang's
+-- hard rule calls it; an action calls it under the store lock (_cek_saldo_kas), where the sum cannot move under it.
+CREATE OR REPLACE FUNCTION _saldo_kas(p_toko uuid) RETURNS bigint
+LANGUAGE sql STABLE AS $$
+  SELECT coalesce(sum(u.jumlah), 0)::bigint FROM mutasi_uang u WHERE u.toko_id = p_toko AND u.tempat = 'kas'
+$$;
+
+-- [rev 3.49] (decision 338) Before an action writes a minus kas row of p_jumlah (> 0): the store's office cash must
+-- hold it, else SALDO_KAS_KURANG {saldo, jumlah}. Exactly 0 left is allowed. The caller holds the store lock.
+CREATE OR REPLACE FUNCTION _cek_saldo_kas(p_toko uuid, p_jumlah bigint) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE v_saldo bigint := _saldo_kas(p_toko);
+BEGIN
+  IF v_saldo < p_jumlah THEN PERFORM _tolak('SALDO_KAS_KURANG', jsonb_build_object('saldo', v_saldo, 'jumlah', p_jumlah)); END IF;
+END $$;
+
 -- One money row of the owner kinds on ctx's store, dated ctx.tanggal, and its audit row. p_jumlah is signed
 -- (the row's sign rule, 0040). p_sesi is today's session for 'laci' (the caller looked it up under the store
--- lock), NULL for 'rekening'.
+-- lock), NULL for 'rekening' and [rev 3.49] 'kas'.
 CREATE OR REPLACE FUNCTION _tulis_uang_pemilik(ctx jsonb, p_jenis text, p_tempat text, p_sesi uuid, p_jumlah bigint,
     p_catatan text, p_pinjaman uuid, p_aset uuid, p_jenis_pajak text, p_masa text) RETURNS mutasi_uang
 LANGUAGE plpgsql AS $$
@@ -49,7 +68,7 @@ BEGIN
 END $$;
 
 -- catat_uang_pemilik (8.6 (3), decision 325): {versi, jenis: 'setoran_modal'|'terima_pinjaman'|'bayar_pinjaman'|
--- 'setor_pajak', tempat: 'laci'|'rekening', jumlah > 0, catatan (required), pinjaman_id (the two loan kinds only,
+-- 'setor_pajak', tempat: 'laci'|'rekening'|[rev 3.49] 'kas', jumlah > 0, catatan (required), pinjaman_id (the two loan kinds only,
 -- required there), jenis_pajak and masa 'yyyy-mm' (setor_pajak only, required there)}. Sign: setoran_modal and
 -- terima_pinjaman +, bayar_pinjaman and setor_pajak −.
 -- Loans: the store's loan (PINJAMAN_TIDAK_DITEMUKAN), not lunas (PINJAMAN_SUDAH_LUNAS); bayar_pinjaman at most
@@ -59,6 +78,9 @@ END $$;
 -- the twelve of 4.10) are JENIS_KAS_TIDAK_BOLEH {jenis}.
 -- [Builder decision] terima_pinjaman on a lunas loan is PINJAMAN_SUDAH_LUNAS too: the owner takes the mark off
 -- first (simpan_pinjaman), so a closed loan never moves.
+-- [rev 3.49] (decisions 337, 338, 342) tempat 'kas' (the office cash; no session): bayar_pinjaman and setor_pajak there need
+-- the balance (SALDO_KAS_KURANG {saldo, jumlah}, checked under the store lock after the loan checks). 'pindah' is
+-- JENIS_KAS_TIDAK_BOLEH here (pindah_uang records it).
 -- data: {mutasi_uang: <row>, pinjaman: {id, sisa_sesudah} | null}.
 CREATE OR REPLACE FUNCTION _aksi_catat_uang_pemilik(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
@@ -71,11 +93,11 @@ BEGIN
   PERFORM _m_versi(m, 1);
   IF _m_jenis(m, 'jenis') = 'string' AND m ->> 'jenis' IN ('beli_aset', 'jual_aset', 'penjualan', 'pelunasan_tempo',
        'pelunasan_piutang_awal', 'kas_masuk_lain', 'pengembalian', 'biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar',
-       'kas_keluar_lain', 'bayar_supplier', 'setor_bank', 'deposit') THEN
+       'kas_keluar_lain', 'bayar_supplier', 'setor_bank', 'deposit', 'pindah') THEN   -- 'pindah': [rev 3.49]
     PERFORM _tolak('JENIS_KAS_TIDAK_BOLEH', jsonb_build_object('jenis', m ->> 'jenis'));
   END IF;
   v_jenis := _m_pilihan(m, 'jenis', true, 'jenis', ARRAY['setoran_modal', 'terima_pinjaman', 'bayar_pinjaman', 'setor_pajak']);
-  v_tempat := _m_pilihan(m, 'tempat', true, 'tempat', ARRAY['laci', 'rekening']);
+  v_tempat := _m_pilihan(m, 'tempat', true, 'tempat', ARRAY['laci', 'rekening', 'kas']);   -- 'kas': [rev 3.49]
   v_jumlah := _m_uang(m, 'jumlah', true, 'jumlah', 1, 9000000000000);
   v_catatan := _m_teks(m, 'catatan', true, 'catatan', 200);
   v_pinjaman := _m_uuid(m, 'pinjaman_id', v_jenis IN ('terima_pinjaman', 'bayar_pinjaman'), 'pinjaman_id');
@@ -101,12 +123,69 @@ BEGIN
       PERFORM _tolak('PINJAMAN_LEBIH_BAYAR', jsonb_build_object('pinjaman_id', v_pinjaman, 'sisa', v_sisa));
     END IF;
   END IF;
+  IF v_tempat = 'kas' AND v_jenis IN ('bayar_pinjaman', 'setor_pajak') THEN PERFORM _cek_saldo_kas(v_toko, v_jumlah); END IF;   -- [rev 3.49]
   v_u := _tulis_uang_pemilik(ctx, v_jenis, v_tempat, v_s.id,
            CASE WHEN v_jenis IN ('setoran_modal', 'terima_pinjaman') THEN v_jumlah ELSE -v_jumlah END,
            v_catatan, v_pinjaman, NULL, v_pajak, v_masa);
   IF v_pinjaman IS NOT NULL THEN v_pj := jsonb_build_object('id', v_pinjaman, 'sisa_sesudah', _sisa_pinjaman(v_pinjaman)); END IF;
   RETURN jsonb_build_object('data', jsonb_build_object('mutasi_uang', _json_baris(to_jsonb(v_u)), 'pinjaman', v_pj),
                             'peringatan', '[]'::jsonb);
+END $$;
+
+-- pindah_uang [rev 3.49] (decisions 337-339): {versi, dari, ke: 'laci'|'kas'|'rekening', jumlah > 0, catatan | null}.
+-- A transfer of the store's own money: one side is the office cash (kas), the other the drawer (laci) or the bank
+-- account (rekening); dari = ke, or neither side kas, is MUATAN_TIDAK_VALID {kolom: 'ke'} (laci to rekening is
+-- setor_bank). Pemilik only (4.5 matrix): the admin never touches the drawer, and a top-up of kas is the owner's call.
+-- Under the store lock: kas (always one side) before the store's mulai_jual is BELUM_MULAI_JUAL {mulai_jual}, as
+-- rekening; a laci side needs today's open session (_sesi_hari_ini: SESI_KAS_BELUM_DIBUKA, SESI_KAS_HARI_LALU);
+-- out of kas needs the balance (SALDO_KAS_KURANG {saldo, jumlah}). Writes the pindah_uang header and its two
+-- mutasi_uang rows (jenis 'pindah', minus on dari, plus on ke, the header's catatan), and one audit row.
+-- [Builder decision] catatan is optional (a transfer says what it is by its two places, as setor_bank's note).
+-- No reversal: a wrong transfer is undone by a transfer back.
+-- data: {pindah_uang: <header row>, mutasi_uang: [<the dari row>, <the ke row>]}.
+CREATE OR REPLACE FUNCTION _aksi_pindah_uang(ctx jsonb, m jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
+  v_tanggal date := (ctx ->> 'tanggal')::date;
+  v_dari text; v_ke text; v_jumlah bigint; v_catatan text; v_t toko; v_s sesi_kas; v_h pindah_uang;
+  v_a mutasi_uang; v_b mutasi_uang;
+BEGIN
+  PERFORM _cek_pemanggil(ctx);
+  PERFORM _m_versi(m, 1);
+  v_dari := _m_pilihan(m, 'dari', true, 'dari', ARRAY['laci', 'kas', 'rekening']);
+  v_ke := _m_pilihan(m, 'ke', true, 'ke', ARRAY['laci', 'kas', 'rekening']);
+  v_jumlah := _m_uang(m, 'jumlah', true, 'jumlah', 1, 9000000000000);
+  v_catatan := _m_teks(m, 'catatan', false, 'catatan', 200);
+  IF v_dari = v_ke OR 'kas' NOT IN (v_dari, v_ke) THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'ke')); END IF;
+  PERFORM _kunci_toko(v_toko);
+  SELECT * INTO v_t FROM toko WHERE id = v_toko;
+  IF v_tanggal < v_t.mulai_jual THEN PERFORM _tolak('BELUM_MULAI_JUAL', jsonb_build_object('mulai_jual', v_t.mulai_jual)); END IF;
+  IF 'laci' IN (v_dari, v_ke) THEN v_s := _sesi_hari_ini(ctx, v_toko); END IF;
+  IF v_dari = 'kas' THEN PERFORM _cek_saldo_kas(v_toko, v_jumlah); END IF;
+  INSERT INTO pindah_uang (id, toko_id, dari, ke, jumlah, catatan, tanggal, dibuat_oleh, permintaan_aksi_id, dibuat_pada)
+  VALUES (gen_random_uuid(), v_toko, v_dari, v_ke, v_jumlah, v_catatan, v_tanggal, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu)
+  RETURNING * INTO v_h;
+  INSERT INTO mutasi_uang (id, toko_id, tempat, sesi_kas_id, jenis, jumlah, tanggal, waktu, nota_id, pembayaran_id,
+      piutang_awal_id, pembayaran_supplier_id, persetujuan_id, catatan, utang_supplier_lama, retur_toqoo,
+      dibuat_oleh, permintaan_aksi_id, dibuat_pada, pinjaman_id, aset_tetap_id, jenis_pajak, masa, sumber, utang_lama,
+      pindah_uang_id)
+  VALUES (gen_random_uuid(), v_toko, v_dari, CASE WHEN v_dari = 'laci' THEN v_s.id END, 'pindah', -v_jumlah, v_tanggal, v_waktu,
+      NULL, NULL, NULL, NULL, NULL, v_catatan, false, false, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu,
+      NULL, NULL, NULL, NULL, NULL, false, v_h.id)
+  RETURNING * INTO v_a;
+  INSERT INTO mutasi_uang (id, toko_id, tempat, sesi_kas_id, jenis, jumlah, tanggal, waktu, nota_id, pembayaran_id,
+      piutang_awal_id, pembayaran_supplier_id, persetujuan_id, catatan, utang_supplier_lama, retur_toqoo,
+      dibuat_oleh, permintaan_aksi_id, dibuat_pada, pinjaman_id, aset_tetap_id, jenis_pajak, masa, sumber, utang_lama,
+      pindah_uang_id)
+  VALUES (gen_random_uuid(), v_toko, v_ke, CASE WHEN v_ke = 'laci' THEN v_s.id END, 'pindah', v_jumlah, v_tanggal, v_waktu,
+      NULL, NULL, NULL, NULL, NULL, v_catatan, false, false, ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu,
+      NULL, NULL, NULL, NULL, NULL, false, v_h.id)
+  RETURNING * INTO v_b;
+  PERFORM _audit(ctx, v_toko, 'pindah_uang', v_h.id::text, NULL, jsonb_build_object('dari', v_dari, 'ke', v_ke,
+    'jumlah', v_jumlah, 'catatan', v_catatan, 'mutasi_uang', jsonb_build_array(v_a.id, v_b.id)));
+  RETURN jsonb_build_object('data', jsonb_build_object('pindah_uang', _json_baris(to_jsonb(v_h)),
+    'mutasi_uang', jsonb_build_array(_json_baris(to_jsonb(v_a)), _json_baris(to_jsonb(v_b)))), 'peringatan', '[]'::jsonb);
 END $$;
 
 -- simpan_aset_tetap (8.6 (2), decision 325): {versi, aset_tetap: {id | null, nama, tanggal_perolehan,

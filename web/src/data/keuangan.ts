@@ -124,7 +124,8 @@ const gagal = (pesan: string): { ok: false; pesan: string } => ({ ok: false, pes
 
 export interface FormUangPemilik {
   jenis: JenisUangPemilik;
-  tempat: "laci" | "rekening";
+  /** 'kas': [rev 3.49] the office cash (decision 342) */
+  tempat: "laci" | "rekening" | "kas";
   jumlah: number;
   catatan: string;
   pinjamanId: string;

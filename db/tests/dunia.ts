@@ -82,6 +82,10 @@ export const AT1 = id(491), AT2 = id(492), PJ1 = id(493), SN1 = id(494), PL1 = i
 export const MU8 = id(501), MU9 = id(502), MU10 = id(503), MU11 = id(504), MU12 = id(505), MU13 = id(506), MU14 = id(507);
 // [rev 3.48] 2.3.47 the faktur check
 export const CF1 = id(511);
+// [rev 3.49] 2.3.48 a transfer from the drawer to the office cash, and its two money rows
+export const PU1 = id(521), MU15 = id(522), MU16 = id(523);
+// [rev 3.49] an office expense paid from kas (2,000 of the 7,000) and its cancellation (the money back)
+export const MU17 = id(531), MU18 = id(532);
 
 const ubahOleh = { dibuat_pada: W, diubah_pada: W, diubah_oleh: U1 };
 
@@ -466,6 +470,15 @@ export const DUNIA: Langkah[] = [
   r("MU12", "mutasi_uang", uang({ id: MU12, jenis: "setor_pajak", jumlah: -100000, jenis_pajak: "ppn", masa: "2026-12" })),
   r("MU13", "mutasi_uang", uang({ id: MU13, jenis: "kas_masuk_lain", jumlah: 1500, sumber: "bunga_bank", tempat: "rekening", sesi_kas_id: null })),
   r("MU14", "mutasi_uang", uang({ id: MU14, jenis: "kas_keluar_lain", jumlah: -2000, utang_lama: true, catatan: "Utang lama uji" })),
+  // [rev 3.49] laci -> kas 7,000: the store's office cash holds 7,000
+  r("PU1", "pindah_uang", { id: PU1, toko_id: T1, dari: "laci", ke: "kas", jumlah: 7000, catatan: "Isi kas kantor", tanggal: TGL,
+    dibuat_oleh: U1, permintaan_aksi_id: PQ1, dibuat_pada: W }),
+  r("MU15", "mutasi_uang", uang({ id: MU15, jenis: "pindah", jumlah: -7000, pindah_uang_id: PU1 })),
+  r("MU16", "mutasi_uang", uang({ id: MU16, jenis: "pindah", jumlah: 7000, tempat: "kas", sesi_kas_id: null, pindah_uang_id: PU1 })),
+  r("MU17", "mutasi_uang", uang({ id: MU17, jenis: "biaya", jumlah: -2000, tempat: "kas", sesi_kas_id: null, penerima: "Bengkel Uji",
+    nomor_bukti: "KW-01", catatan: "Solar genset" })),
+  r("MU18", "mutasi_uang", uang({ id: MU18, jenis: "biaya", jumlah: 2000, tempat: "kas", sesi_kas_id: null, membalik_mutasi_id: MU17,
+    catatan: "Salah catat" })),
   r("SN1", "saldo_awal_neraca", { id: SN1, toko_id: T1, versi: 1, saldo_bank: 25000000, dibuat_oleh: U1, permintaan_aksi_id: PQ1,
     dibuat_pada: W }),
   r("PL1", "posisi_awal_lain", { id: PL1, saldo_awal_neraca_id: SN1, toko_id: T1, no_baris: 1, jenis: "utang_lain",

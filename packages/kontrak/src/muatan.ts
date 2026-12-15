@@ -249,14 +249,51 @@ export const MuatanCatatKasKeluar = z.object({
 export const JENIS_UANG_PEMILIK = ["setoran_modal", "terima_pinjaman", "bayar_pinjaman", "setor_pajak"] as const;
 const MASA_POLA = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
 export const JENIS_PAJAK = ["ppn", "pph21", "pph23", "pph25", "pph29", "pph_final_umkm", "pph4_2", "sanksi"] as const;
+/** [rev 3.49] (decisions 337, 342) tempat 'kas': the office cash (no session). */
 export const MuatanCatatUangPemilik = z.object({
-  versi: Versi, jenis: z.enum(JENIS_UANG_PEMILIK), tempat: z.enum(["laci", "rekening"]), jumlah: Uang.min(1), catatan: Teks(200).min(1),
+  versi: Versi, jenis: z.enum(JENIS_UANG_PEMILIK), tempat: z.enum(["laci", "rekening", "kas"]), jumlah: Uang.min(1), catatan: Teks(200).min(1),
   pinjaman_id: IdAtauNull.optional(), jenis_pajak: z.union([z.enum(JENIS_PAJAK), z.null()]).optional(),
   // _m_teks trims the spaces first and reads a blank as absent; only then the month pattern is tested
   masa: z.union([z.string().refine((s) => { const t = potongSpasi(s); return t === "" || MASA_POLA.test(t); }), z.null()]).optional(),
 }).refine((m) => (m.jenis === "terima_pinjaman" || m.jenis === "bayar_pinjaman") === (m.pinjaman_id != null), { path: ["pinjaman_id"] })
   .refine((m) => (m.jenis === "setor_pajak") === (m.jenis_pajak != null), { path: ["jenis_pajak"] })
   .refine((m) => (m.jenis === "setor_pajak") === (m.masa != null && potongSpasi(m.masa) !== ""), { path: ["masa"] });
+
+/** [rev 3.49] pindah_uang (decisions 337-339): a transfer of the store's own money; one side is the office cash ('kas'),
+ *  the other 'laci' or 'rekening' (laci to rekening is setor_bank): else MUATAN_TIDAK_VALID {kolom: 'ke'}. */
+export const TEMPAT_UANG = ["laci", "kas", "rekening"] as const;
+export const MuatanPindahUang = z.object({
+  versi: Versi, dari: z.enum(TEMPAT_UANG), ke: z.enum(TEMPAT_UANG), jumlah: Uang.min(1), catatan: TeksNull(200).optional(),
+}).refine((m) => m.dari !== m.ke && (m.dari === "kas" || m.ke === "kas"), { path: ["ke"] });
+
+/** [rev 3.49] A text as _m_teks reads it: the spaces around it are cut, then at most `maks` characters (code points);
+ *  blank reads as absent. */
+const TeksSql = (maks: number) => z.string().refine((s) => panjangCatatan(s) <= maks);
+/** [rev 3.49] catat_biaya (decisions 343, 344): an office expense from the office cash or the bank account, with its
+ *  category. persetujuan_id: an admin's expense above the free limit (the owner's approval of kind 'biaya', whose rincian
+ *  is this payload without versi and persetujuan_id). */
+export const MuatanCatatBiaya = z.object({
+  versi: Versi, tempat: z.enum(["kas", "rekening"]), kategori_biaya_id: Id, jumlah: Uang.min(1),
+  penerima: z.union([TeksSql(80), z.null()]).optional(), nomor_bukti: z.union([TeksSql(40), z.null()]).optional(),
+  catatan: z.union([TeksSql(200), z.null()]).optional(), persetujuan_id: IdAtauNull.optional(),
+});
+/** [rev 3.49] batalkan_biaya (decision 345): the owner cancels an office expense; alasan required. */
+export const MuatanBatalkanBiaya = z.object({
+  versi: Versi, mutasi_uang_id: Id, alasan: TeksSql(200).refine((s) => potongSpasi(s) !== ""),
+});
+/** [rev 3.49] simpan_kategori_biaya (4.10, decision 346): id null or absent creates (nama required); an id edits (a key
+ *  left out keeps the stored value). urutan 0..9999. */
+export const MuatanSimpanKategoriBiaya = z.object({
+  versi: Versi,
+  kategori: z.object({
+    id: IdAtauNull.optional(), nama: z.union([TeksSql(60), z.null()]).optional(),
+    urutan: z.union([z.number().int().min(0).max(9999), z.null()]).optional(), aktif: z.union([z.boolean(), z.null()]).optional(),
+  }).refine((k) => k.id != null || (k.nama != null && potongSpasi(k.nama) !== ""), { path: ["nama"] }),
+});
+/** [rev 3.49] tandai_kategori_biaya (4.10, decision 346): null (or absent) removes the category. */
+export const MuatanTandaiKategoriBiaya = z.object({
+  versi: Versi, mutasi_uang_id: Id, kategori_biaya_id: IdAtauNull.optional(),
+});
 
 /** [rev 3.45] simpan_aset_tetap (8.6 (2)): `id` null or absent creates, an id edits (a key left out keeps the stored value). `bayar` on a create of an asset bought now only. */
 export const KELOMPOK_FISKAL = ["1", "2", "3", "4", "bangunan_permanen", "bangunan_tidak_permanen"] as const;
@@ -331,7 +368,7 @@ export const MuatanLanjutkanNotaDitahan = z.object({
 /** The approval kinds of 2.3.24; minta_persetujuan accepts the counter's kinds below (the others answer PERSETUJUAN_BELUM_DIDUKUNG). */
 export const JENIS_PERSETUJUAN = ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat",
   "kas_keluar", "nota_kertas", "penyesuaian_stok", "koreksi_pembelian", "batalkan_pembelian", "batalkan_pembagian_ongkir",
-  "batalkan_pembayaran_supplier", "pembelian", "pembagian_ongkir", "bayar_supplier", "pajak_surut"] as const;
+  "batalkan_pembayaran_supplier", "pembelian", "pembagian_ongkir", "bayar_supplier", "pajak_surut", "biaya"] as const;
 /** The counter's kinds (5.1-5.5). */
 export const JENIS_PERSETUJUAN_KASIR = ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat",
   "kas_keluar"] as const;
@@ -340,9 +377,11 @@ export const JENIS_PERSETUJUAN_PEMBELIAN = ["pembelian", "pembagian_ongkir", "ba
   "batalkan_pembelian", "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier"] as const;
 /** [rev 3.9] The paper nota and the stock adjustment (simpan_nota_kertas, sesuaikan_stok; decisions 228, 229). */
 export const JENIS_PERSETUJUAN_KERTAS_STOK = ["nota_kertas", "penyesuaian_stok"] as const;
+/** [rev 3.49] The office expense (catat_biaya, decision 344): asked by the owner or the admin, decided by the owner. */
+export const JENIS_PERSETUJUAN_BIAYA = ["biaya"] as const;
 /** The kinds minta_persetujuan takes now (their using actions exist); pajak_surut waits. */
 export const JENIS_PERSETUJUAN_DIDUKUNG = [...JENIS_PERSETUJUAN_KASIR, ...JENIS_PERSETUJUAN_KERTAS_STOK,
-  ...JENIS_PERSETUJUAN_PEMBELIAN] as const;
+  ...JENIS_PERSETUJUAN_PEMBELIAN, ...JENIS_PERSETUJUAN_BIAYA] as const;
 
 /** A Koreksi replacement: a simpan_nota payload without versi and pembayaran (the database settles the money). */
 export const PenggantiNota = MuatanSimpanNota.omit({ versi: true, pembayaran: true }).extend({ pembayaran: z.never().optional() });
@@ -356,6 +395,14 @@ export const MuatanMintaPersetujuan = z.object({
 }).superRefine((m, c) => {
   const r = (m.rincian ?? {}) as Record<string, unknown>;
   const salah = (path: (string | number)[]) => c.addIssue({ code: "custom", path, message: "MUATAN_TIDAK_VALID" });
+  if (m.jenis_aksi === "biaya") {
+    // [rev 3.49] (decision 344) as bayar_supplier: no nota_id, no rujukan_id, rincian (the catat_biaya payload) with jumlah
+    if (m.nota_id != null) salah(["nota_id"]);
+    if (m.rujukan_id != null) salah(["rujukan_id"]);
+    if (m.rincian == null) salah(["rincian"]);
+    if (!Uang.min(1).safeParse(r.jumlah).success) salah(["rincian", "jumlah"]);
+    return;
+  }
   if ((JENIS_PERSETUJUAN_PEMBELIAN as readonly string[]).includes(m.jenis_aksi)) {
     // [rev 3.8] a purchase kind: no nota_id, rincian an object, rujukan_id for the reversals only
     if (m.nota_id != null) salah(["nota_id"]);
@@ -533,8 +580,9 @@ export const MuatanKaitkanKasPembelian = z.object({
   versi: Versi, mutasi_uang_id: Id, pembelian_id: IdAtauNull.optional(), pembagian_ongkir_id: IdAtauNull.optional(), jumlah: Uang.min(1),
 }).refine((m) => (m.pembelian_id == null) !== (m.pembagian_ongkir_id == null), { path: ["pembelian_id"] });
 
+/** [rev 3.49] (decision 342) tempat 'kas' (the office cash): the pemilik and the admin only (a senior is refused PERAN_TIDAK_BOLEH). */
 export const MuatanBayarSupplier = z.object({
-  versi: Versi, supplier_id: Id, tempat: z.enum(["laci", "rekening"]), jumlah: Uang, referensi: TeksNull(100).optional(),
+  versi: Versi, supplier_id: Id, tempat: z.enum(["laci", "rekening", "kas"]), jumlah: Uang, referensi: TeksNull(100).optional(),
   catatan: TeksNull(200).optional(), persetujuan_id: IdAtauNull.optional(),
   alokasi: z.union([z.array(TagihanJumlah).max(200), z.null()]).optional(),
   kredit: z.union([z.array(z.object({ dari: Tagihan, ke: Tagihan, jumlah: Uang.min(1) })).max(50), z.null()]).optional(),
@@ -726,6 +774,11 @@ export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   catat_kas_masuk: MuatanCatatKasMasuk,
   catat_kas_keluar: MuatanCatatKasKeluar,
   catat_uang_pemilik: MuatanCatatUangPemilik,
+  pindah_uang: MuatanPindahUang,
+  catat_biaya: MuatanCatatBiaya,
+  batalkan_biaya: MuatanBatalkanBiaya,
+  simpan_kategori_biaya: MuatanSimpanKategoriBiaya,
+  tandai_kategori_biaya: MuatanTandaiKategoriBiaya,
   simpan_aset_tetap: MuatanSimpanAsetTetap,
   lepas_aset_tetap: MuatanLepasAsetTetap,
   simpan_pinjaman: MuatanSimpanPinjaman,

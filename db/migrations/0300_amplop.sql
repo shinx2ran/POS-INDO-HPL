@@ -76,6 +76,11 @@ BEGIN
     WHEN 'batalkan_opname'              THEN RETURN _aksi_batalkan_opname(ctx, m);
     WHEN 'catat_coretax'                THEN RETURN _aksi_catat_coretax(ctx, m);
     WHEN 'catat_uang_pemilik'            THEN RETURN _aksi_catat_uang_pemilik(ctx, m);   -- [rev 3.45] (decision 325)
+    WHEN 'pindah_uang'                   THEN RETURN _aksi_pindah_uang(ctx, m);   -- [rev 3.49] (decision 339)
+    WHEN 'catat_biaya'                   THEN RETURN _aksi_catat_biaya(ctx, m);   -- [rev 3.49] (decision 343)
+    WHEN 'batalkan_biaya'                THEN RETURN _aksi_batalkan_biaya(ctx, m);   -- [rev 3.49] (decision 345)
+    WHEN 'simpan_kategori_biaya'         THEN RETURN _aksi_simpan_kategori_biaya(ctx, m);   -- [rev 3.49] (decision 346)
+    WHEN 'tandai_kategori_biaya'         THEN RETURN _aksi_tandai_kategori_biaya(ctx, m);   -- [rev 3.49] (decision 346)
     WHEN 'simpan_aset_tetap'             THEN RETURN _aksi_simpan_aset_tetap(ctx, m);   -- [rev 3.45] (decision 325)
     WHEN 'lepas_aset_tetap'              THEN RETURN _aksi_lepas_aset_tetap(ctx, m);   -- [rev 3.45] (decision 325)
     WHEN 'simpan_pinjaman'               THEN RETURN _aksi_simpan_pinjaman(ctx, m);   -- [rev 3.45] (decision 325)
@@ -428,6 +433,16 @@ CREATE OR REPLACE FUNCTION cek_faktur_masukan(p_uid text, p_toko uuid, p_kunci u
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('cek_faktur_masukan', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION catat_uang_pemilik(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('catat_uang_pemilik', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION pindah_uang(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('pindah_uang', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION catat_biaya(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('catat_biaya', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION batalkan_biaya(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('batalkan_biaya', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION simpan_kategori_biaya(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('simpan_kategori_biaya', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION tandai_kategori_biaya(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('tandai_kategori_biaya', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION simpan_aset_tetap(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('simpan_aset_tetap', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION lepas_aset_tetap(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
