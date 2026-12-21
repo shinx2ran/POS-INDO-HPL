@@ -408,3 +408,115 @@ senior has no PO menu item (receives through the PO link only).
 Order: A1, A2, A3, A4, A5; all on branch `claude/exciting-curie-z4kqtw`, merged after the first selling day on the owner's
 word, then practice release for the admin's trial, production before mid-January. Owner steps later: create the admin
 login, add it as member (CV: admin; Toko kedua: admin), turn on `admin_penuh` for the CV, make the expense categories.
+
+## Projects and commissions (owner, 21 Dec 2026)
+
+Owner request (21 Dec): record for which **project** a sale is made ("tukang Bang Andi buys for the house of Bang Adib"),
+so a commission can be worked out per tukang per project; the commission never shows on the buyer's struk (the house owner
+pays a price that already holds it); the profit figures show commission as its own deduction; the CV withholds PPh 21 on
+each commission with a clear record; a sortable list of commissions per day, week, month and year.
+
+Owner answers (21 Dec): the commission is the **price difference** between what the buyer pays (standard price, or a price
+the cashier raised: "kadang ada tukang minta untuk naikkan harga") and the tukang's own tier price; it is for certain
+tukang, but the cashier must be able to give one easily, also to a tukang who is not a regular; PPh 21 is **withheld from**
+the commission; the commission is usually **paid at once from the drawer** when the nota is made, so payment is part of
+the first release; whether the PPN inside the difference is carried by the tukang or by the store is a **setting**
+(default: carried by the tukang); built in phases, the till part before the first selling day (3 Jan 2027).
+
+What exists already (map of 21 Dec): `nota.komisi_penerima_id` / `komisi_jumlah` and step 14 of `simpan_nota` (a typed
+amount, recipient must have `terima_komisi`); no control on the Kasir screen; the struk prints nothing about commission
+(`cetak.ts`); `komisi_dibayar` is a cash-out kind without a recipient; `pengaturan_pajak.komisi_dasar_persen` (50),
+`komisi_tarif_bp` (500), `komisi_kode_objek`; laba rugi line "Beban komisi" and neraca line "Utang komisi" are designed
+(8.6, decision 323) and come with L3. Consultant questions 22 to 24 (when PPh 21 on commission is due, the object code,
+commission on Toko kedua's sales) are not answered: the assumptions below are settings, not constants.
+
+Spec revision 3.52, decisions from 383.
+
+### Design (orchestrator, 21 Dec)
+
+**Truth of the nota (unchanged rule).** A nota always shows the prices really charged and its total is the money really
+received. A commission is never a hidden price: it is recorded on the nota (`komisi_*`), is an expense of that store when
+the nota is sold (decision 323), and is paid out as its own recorded money row. It is only not printed.
+
+**K1 Project.** New shared table `proyek` (like `pelanggan`, not per store): `id`, `nama` (1..80), `tukang_id` → pelanggan
+(required; not Umum, not `jenis 'internal'`; fixed after creation), `pemilik_rumah` (free text ≤ 80, the house owner's name),
+`alamat` (≤ 200), `catatan`, `aktif`, the usual created/changed columns; unique (`tukang_id`, lower(`nama`)). Action
+`simpan_proyek {versi, proyek: {id | null, nama, tukang_id, pemilik_rumah, alamat, catatan, aktif}}` for every selling role
+(kasir, kasir_senior, pemilik), audited. New nullable `nota.proyek_id`; the `simpan_nota` and `simpan_keranjang` payloads
+gain the optional `proyek_id` per nota (an older device sends none). The project must exist (`PROYEK_TIDAK_VALID`); an
+inactive project is only hidden from the picker, never refused. A project nota need not carry a commission (the tukang
+buying at his own price has no difference), and a commission need not name a project.
+
+**K1 Commission is computed, never typed.** For a nota with commission recipient R in store S:
+- R's tier is `syarat_pelanggan_toko(R, S).tingkat_harga`, `standar` when there is no row. Only the owner sets a tier
+  (`simpan_syarat_pelanggan`), so a customer the cashier has just registered is `standar` and earns only from a raised price.
+- Per goods line (`jenis_baris 'barang'`; ongkir never counts): `dasar_i = bagi_bulat(qty_milli × harga_R_i, 1000)`, where
+  `harga_R_i` is the price of that selling unit at R's tier at the nota's price time (Standar fallback as `_harga_berlaku`;
+  a unit with no price at all gives `dasar_i = jumlah_i`, so no difference). `jumlah_i` is the line's net amount after its
+  share of the nota discount (`hitung_nota`).
+- `selisih = Σ (jumlah_i − dasar_i)`, netted over the nota (a line sold below R's price reduces it).
+- `komisi = selisih` when the store is not PKP or `pengaturan_pajak.komisi_selisih_penuh`; otherwise
+  `komisi = pecah_ppn(selisih, pajak).harga_jual` (the difference without its PPN). `selisih <= 0` → no commission.
+- Pure function `hitung_komisi` in `0100_hitung.sql` with the twin `hitungKomisi` in `packages/hitung` (cross-check tests).
+- Step 14: the payload keeps `komisi: null | {penerima_id, jumlah}`; the database computes the amount and refuses
+  `KOMISI_BERUBAH {komisi}` when `jumlah` differs or the computed amount is below 1 (the device shows the new figure).
+  Recipient: exists, active, not Umum, not `internal`, and equal to the project's tukang when the nota names a project,
+  else `KOMISI_PENERIMA_TIDAK_VALID`. `terima_komisi` is **no longer required** to be named on a nota (owner: the cashier
+  gives a commission easily); it stays the owner's mark of a regular commission tukang (shown first in the picker) and
+  keeps its identity rule (decision 166).
+- Two-store cart: each store's nota carries its own `proyek_id` and `komisi`, computed from its own lines; decision 284
+  point (e) is replaced. Koreksi: the replacement is a normal save (computed again); an ended nota's commission drops out.
+- New setting `pengaturan_pajak.komisi_selisih_penuh boolean NOT NULL DEFAULT false` (owner, with the other komisi settings).
+
+Worked example (PKP, urutan_coretax, 12 % × 11/12): one line, buyer pays 111,000, R's price 99,900: selisih 11,100;
+default: komisi 10,000 (PPN 1,100 stays with the store, which keeps 90,000 before PPN, as when selling at R's price);
+`komisi_selisih_penuh`: komisi 11,100. Not PKP: 11,100 either way.
+
+**K2 Payment with PPh 21.** New table `bayar_komisi`: store, recipient, date (WIB), `bruto` (> 0), the `dasar_persen`,
+`tarif_bp` and `kode_objek` used, `pph21` (≥ 0), `neto = bruto − pph21`, `tempat` (`laci` | `kas` | `rekening`), the drawer
+session for `laci`, optional `nota_id` (paid at the till for that nota), a snapshot of the recipient's name and identity
+kind and number, note, who and when, and its cancellation. Balance per (store, recipient) = Σ `komisi_jumlah` of that store's
+notas that have not ended − Σ `bruto` of payments not cancelled; it may be negative (a paid nota was ended later: the
+excess is taken off the next payments by the same rule).
+- Action `bayar_komisi {versi, penerima_id, bruto, tempat, nota_id | null, catatan, neto_tampil}`: `laci` for every selling
+  role with an open session, `kas` and `rekening` owner only; `1 <= bruto <= balance` else `KOMISI_MELEBIHI_SALDO {saldo}`;
+  `pph21 = bagi_bulat(bruto × dasar_persen × tarif_bp, 1,000,000)` from the tax row in force on the payment date;
+  `pph21 > 0` needs a recipient with a 16-digit NIK or NPWP (`KOMISI_PERLU_IDENTITAS`); `neto_tampil` must equal the
+  computed neto (`KOMISI_BERUBAH`); writes one `mutasi_uang` `komisi_dibayar` of −neto; no approval (the balance bounds
+  it); payments of one recipient in one store are serialized. Twin `potongKomisi` in `packages/hitung`.
+- Action `batalkan_bayar_komisi {versi, bayar_komisi_id, alasan}`: owner only; the plus mirror row at the same place, the
+  payment and its PPh 21 leave every sum (the pattern of `batalkan_biaya`, decisions 345 and 382).
+- `catat_kas_keluar` no longer takes `komisi_dibayar` (`KOMISI_LEWAT_MENU_KOMISI`): a commission payment always names
+  its recipient. Old rows stay in the ledgers.
+- Statements: "Beban komisi" is the accrued commission (bruto); "Utang komisi" = accrued − Σ bruto paid; the PPh 21
+  withheld is "Utang pajak" PPh 21 until `setor_pajak` `pph21`. Assumption until the consultant answers: PPh 21 is due in
+  the month of payment; rate = `komisi_dasar_persen` × `komisi_tarif_bp` (50 % × 5 % = 2.5 %); Toko kedua has its own
+  tax row, so its rate can be set to 0.
+
+Worked example: bruto 10,000, 50 %, 500 bp: pph21 = bagi_bulat(10,000 × 50 × 500, 1,000,000) = 250, neto 9,750.
+
+**Reads.** `VProyek` (selling roles: the picker and the project list). Owner-only views (class as the margin report):
+`VKomisiNota` (one row per nota that names a recipient or a project: date, number, status, buyer, project, recipient,
+total, komisi, who saved it), `VBayarKomisi` (payments with bruto, PPh 21, neto, place, status, identity) and
+`VSaldoKomisi` (per store and recipient: accrued, paid, balance).
+
+**Screens.**
+- Kasir: under the customer, "Proyek" (search by project or tukang; "Proyek baru" in place) and "Komisi untuk" (the
+  project's tukang by default, or any customer; regular commission tukang first); the computed "Komisi" is shown to the
+  cashier and never printed. After a nota with commission is saved: "Bayar komisi sekarang?" with bruto, PPh 21 and the
+  amount the tukang receives; "Bayar dari laci" or "Nanti".
+- "Proyek & Komisi" (menu, selling roles for the Proyek tab; owner for the rest): Proyek; Komisi (sortable columns, grouped
+  per hari / minggu / bulan / tahun, filters tukang and proyek, totals, Excel); Pembayaran (list with PPh 21, pay an
+  accumulated balance, cancel); Saldo per tukang.
+- Laporan → Margin summary: "Komisi" and "Margin setelah komisi". Pengaturan pajak: the `komisi_selisih_penuh` switch.
+  Kas harian: a commission row names its recipient.
+
+### Phases
+
+| Phase | What | Who | State |
+|---|---|---|---|
+| K1 | `proyek`, `simpan_proyek`, `nota.proyek_id`, `hitung_komisi` and its twin, step 14, the setting, views `VProyek` and `VKomisiNota`; spec rev 3.52 | Opus worker (DB); breaker (money) | to do |
+| K2 | `bayar_komisi`, `batalkan_bayar_komisi`, the `catat_kas_keluar` change, views `VBayarKomisi` and `VSaldoKomisi`, twin `potongKomisi` | Opus worker (DB); breaker (money) | to do |
+| K3 | Kasir: project and commission pickers, computed commission, pay at once; fake backend | worker at effort high; Opus review (till screen) | to do |
+| K4 | "Proyek & Komisi" screens, sortable grouped list, margin summary, the setting, Kas harian label | worker; reviewer | to do |
+| K5 (January / Q1) | Bukti potong PPh 21 sheet in the consultant's format, commission receipt print, laba rugi and neraca lines with L3 | after the consultant answers 22 to 24 | later |
