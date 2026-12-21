@@ -1,0 +1,140 @@
+# Situs rekrutmen: serves the admin recruitment test (repository shinx2ran/ujian-admin, branch gh-pages,
+# public) from Firebase Hosting site "rekrutmen-indohpl" of the PRACTICE project, so candidates get
+# https://rekrutmen-indohpl.web.app instead of a github.io address. See ujian-situs/README.md.
+#
+# It never touches the POS app: practice project only, hosting only, the one site named below (its own
+# config file with "site"), while a POS release deploys the project's default site.
+# Runs when ujian-situs/versi.txt (the ujian-admin commit to publish) or this file changes on the branches
+# below; by hand (Run workflow) once this file is on the default branch.
+# Sign-in: the practice project's workload identity provider, as in rilis.yml. No key file, no secret.
+name: Situs rekrutmen
+run-name: "Situs rekrutmen (${{ github.ref_name }})"
+
+on:
+  push:
+    branches:
+      - claude/new-session-8qr4vb
+      - claude/exciting-curie-z4kqtw
+    paths:
+      - ujian-situs/versi.txt
+      - .github/workflows/situs-rekrutmen.yml
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: situs-rekrutmen
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  pasang:
+    name: "publish to rekrutmen-indohpl (practice project)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROYEK: indo-hpl-pos-latihan
+      SITUS: rekrutmen-indohpl
+      SUMBER: https://github.com/shinx2ran/ujian-admin.git
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the site files (the commit named in ujian-situs/versi.txt, no sign-in)
+        run: |
+          COMMIT="$(tr -d ' \r\n' < ujian-situs/versi.txt)"
+          if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=versi.txt::It must hold one full commit id (40 hex characters)."
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/sumber" && cd "$RUNNER_TEMP/sumber"
+          git init -q
+          git -c credential.helper= fetch -q --depth 1 "$SUMBER" "$COMMIT"
+          git checkout -q FETCH_HEAD
+          mkdir "$GITHUB_WORKSPACE/situs-rekrutmen"
+          git archive FETCH_HEAD | tar -x -C "$GITHUB_WORKSPACE/situs-rekrutmen"
+          cd "$GITHUB_WORKSPACE/situs-rekrutmen"
+          rm -f .nojekyll
+          for f in index.html app.js api.js config.js sw.js gaya.css manifest.webmanifest; do
+            [ -s "$f" ] || { echo "::error title=Site files::$f is missing in $COMMIT."; exit 1; }
+          done
+          if grep -q "GANTI-DENGAN" config.js; then
+            echo "::error title=Site files::config.js still holds the placeholder: this is not a site build."
+            exit 1
+          fi
+          echo "Publishing $COMMIT:"; ls -la
+
+      - name: Set up Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install (firebase-tools at the repository's locked version)
+        run: npm ci
+
+      - name: Sign in to Google
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: indo-hpl-pos-latihan
+          workload_identity_provider: projects/438077257381/locations/global/workloadIdentityPools/github-actions/providers/pos-indo-hpl
+          service_account: github-deploy@indo-hpl-pos-latihan.iam.gserviceaccount.com
+
+      - name: The site exists (the first run creates it)
+        run: |
+          FB="node node_modules/firebase-tools/lib/bin/firebase.js"
+          if $FB hosting:sites:get "$SITUS" --project "$PROYEK" --non-interactive > /dev/null 2>&1; then
+            echo "Site $SITUS is there."
+          else
+            $FB hosting:sites:create "$SITUS" --project "$PROYEK" --non-interactive
+          fi
+
+      - name: Publish (hosting of this one site only)
+        run: |
+          cat > situs.firebase.json <<JSON
+          {
+            "hosting": {
+              "site": "$SITUS",
+              "public": "situs-rekrutmen",
+              "ignore": ["**/.*"],
+              "headers": [
+                { "source": "**", "headers": [
+                  { "key": "Cache-Control", "value": "no-cache" },
+                  { "key": "X-Content-Type-Options", "value": "nosniff" },
+                  { "key": "Referrer-Policy", "value": "no-referrer" },
+                  { "key": "X-Frame-Options", "value": "DENY" }
+                ] }
+              ]
+            }
+          }
+          JSON
+          node node_modules/firebase-tools/lib/bin/firebase.js deploy --only "hosting:$SITUS" \
+            --config situs.firebase.json --project "$PROYEK" --non-interactive
+
+      - name: Check what the address serves (every file equals the commit's)
+        run: |
+          cd "$GITHUB_WORKSPACE/situs-rekrutmen"
+          for coba in 1 2 3 4 5 6; do
+            salah=0
+            for f in $(find . -type f ! -name '.*' | sed 's#^\./##'); do
+              ada="$(curl -fsS --max-time 30 "https://$SITUS.web.app/$f" | sha256sum | cut -d' ' -f1 || true)"
+              mau="$(sha256sum "$f" | cut -d' ' -f1)"
+              [ "$ada" = "$mau" ] || { salah=1; echo "differs: $f"; }
+            done
+            [ "$salah" = 0 ] && break
+            sleep 20
+          done
+          if [ "$salah" != 0 ]; then
+            echo "::error title=Address check::https://$SITUS.web.app does not serve the published files."
+            exit 1
+          fi
+          curl -fsS -o /dev/null -w "index: HTTP %{http_code}\n" "https://$SITUS.web.app/?k=COBA2026"
+          echo "https://$SITUS.web.app serves every file of the commit."
