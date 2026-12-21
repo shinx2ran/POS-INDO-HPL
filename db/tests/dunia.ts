@@ -1,4 +1,4 @@
-// A small, fully valid "world": at least one row in every one of the 46 tables ([rev 3.50] now 55; [rev 3.51] 58), inserted in dependency
+// A small, fully valid "world": at least one row in every one of the 46 tables ([rev 3.50] now 55; [rev 3.51] 58; [rev 3.52] 59), inserted in dependency
 // order by the owner role inside pos.rutin (as a routine would), so each _cek_<t> accepts it. The rule,
 // guard and unique-index tests start from these rows and change one thing at a time.
 // All data is invented (no real business data, spec 10.2): "Toko Uji", "Supplier Uji", 16-digit
@@ -94,6 +94,8 @@ export const KRY1 = id(551), KRY2 = id(552), KRY3 = id(553), SLG1 = id(554), SLG
 // [rev 3.51] (decisions 378-380) the payroll payment: SLG1 paid from the bank account (MU19); SLG2 paid (MU20) and given
 // back by its mirror (MU21) before its cancellation SLB1
 export const MU19 = id(557), MU20 = id(558), MU21 = id(559);
+// [rev 3.52] 2.3.55 a project of the tukang C2 (decision 385)
+export const PRY1 = id(561);
 
 const ubahOleh = { dibuat_pada: W, diubah_pada: W, diubah_oleh: U1 };
 
@@ -107,6 +109,7 @@ const toko = (o: Baris): Baris => ({
 const pajak = (o: Baris): Baris => ({
   tarif_ppn_bp: 1200, dpp_pembilang: 11, dpp_penyebut: 12, aturan_pembulatan: "urutan_coretax", dasar_ppn_faktur: "per_baris",
   dasar_ppn_eceran: "total", komisi_dasar_persen: 50, komisi_tarif_bp: 500, komisi_kode_objek: "21-100-01",
+  komisi_selisih_penuh: false, // rev 3.52
   kode_transaksi_default: "04", berlaku_surut: false, persetujuan_id: null, catatan: null, berlaku_mulai: "2027-01-01",
   dibuat_pada: "2026-12-31T03:00:00.000Z", dibuat_oleh: U1, pkp: true, harga_termasuk_ppn: true,
   koreksi_bulan_lalu_kurangi_ppn: false, ppn_ongkir_dikreditkan: false, ...o,
@@ -138,7 +141,7 @@ const nota = (o: Baris): Baris => ({
   komisi_penerima_id: null, pelanggan_id: C1, pengaturan_pajak_id: P1, sesi_kas_id: SK1, toko_id: T1, asal: "kasir",
   aturan_pembulatan: "urutan_coretax", catatan: null, dibuat_pada: W, diskon: 0, diskon_persetujuan_id: null,
   dpp_nilai_lain: 9167, harga_jual: 10000, jatuh_tempo: null, jenis_nota: "eceran", kasir_nama: "Kasir Uji", kasir_uid: U1,
-  keranjang_id: null, kode_transaksi: "04", komisi_jumlah: null, mengganti_nota_id: null, nomor_kertas: null, nomor_urut: 1,
+  keranjang_id: null, kode_transaksi: "04", komisi_jumlah: null, proyek_id: null, mengganti_nota_id: null, nomor_kertas: null, nomor_urut: 1,
   ongkir: 0, pembeli_alamat: null, pembeli_jenis_identitas: null, pembeli_nama: "Pelanggan Uji", pembeli_nomor_identitas: null,
   pembeli_orang_badan: "orang_pribadi", pembulatan: 0, permintaan_aksi_id: PQ1, pkp: true, ppn: 1100, subtotal: 11100,
   tanggal: TGL, tanggal_dimasukkan: null, tarif_ppn_bp: 1200, tingkat_harga: "standar", toko_alamat: "Jl. Uji 1",
@@ -291,6 +294,9 @@ export const DUNIA: Langkah[] = [
   r("C2", "pelanggan", pelanggan({ id: C2, kode: "PLG-2", kode_kunci: "plg-2", nama: "Tukang Uji", jenis: "tukang" })),
   r("SP1", "syarat_pelanggan_toko", { pelanggan_id: C1, toko_id: T1, tingkat_harga: "langganan", tempo_boleh: true,
     limit_tempo: 5000000, lama_tempo_hari: 30, ...ubahOleh }),
+  // [rev 3.52] a project of C2 (shared by both stores); N3 (store 2) names it
+  r("PRY1", "proyek", { id: PRY1, nama: "Rumah Uji  Satu", nama_kunci: "rumah uji satu", tukang_id: C2, pemilik_rumah: "Pemilik Uji",
+    alamat: "Jl. Proyek 1", catatan: null, aktif: true, dibuat_oleh: U1, ...ubahOleh }),
   r("BS", "batch_saldo_awal", batch({ id: BS, jenis: "stok", nomor_batch: "STOK-1", total_qty: 10, total_nilai: 80000 })),
   r("BP", "batch_saldo_awal", batch({ id: BP, jenis: "piutang_awal", nomor_batch: "PIUTANG-1", total_nilai: 50000 })),
   r("BM", "batch_saldo_awal", batch({ id: BM, jenis: "modal_awal", nomor_batch: "MODAL-1", total_nilai: 500000 })),
@@ -312,7 +318,7 @@ export const DUNIA: Langkah[] = [
   r("N2", "nota", nota({ id: N2, asal: "pengganti", nomor_urut: null, mengganti_nota_id: N1, nomor: "CV-0105-001-G",
     kunci_perangkat: id(912), waktu: W2, komisi_penerima_id: C1, komisi_jumlah: 500 })),
   r("N3", "nota", nota({ id: N3, toko_id: T2, pelanggan_id: C2, pengaturan_pajak_id: P2, sesi_kas_id: SK3, pkp: false,
-    harga_jual: 11100, dpp_nilai_lain: 0, ppn: 0, nomor: "TK-0105-001", kunci_perangkat: id(913) })),
+    harga_jual: 11100, dpp_nilai_lain: 0, ppn: 0, nomor: "TK-0105-001", kunci_perangkat: id(913), proyek_id: PRY1 })),
   r("N4", "nota", nota({ id: N4, asal: "kertas", nomor_urut: null, nomor_kertas: "K-001", tanggal: "2027-01-03",
     tanggal_dimasukkan: TGL, nomor: "CV-K-001", kunci_perangkat: id(914), jenis_nota: "faktur_pajak",
     jatuh_tempo: "2027-02-03", sesi_kas_id: null })),

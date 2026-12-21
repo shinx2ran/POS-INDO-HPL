@@ -11,7 +11,8 @@
 # four nested fields failed with "cannot pass more than 100 arguments" (54023). The three left out are internal
 # (nomorUrut is in nomor); 45 columns + 4 = 49 keys. [rev 3.13] The snapshot columns tokoMerek and tokoPesanNota
 # came in, and diskonPersetujuanId and pengaturanPajakId (internal links that no reader maps or prints) went
-# out to stay at 49 keys: 50 columns, 45 selected.
+# out to stay at 49 keys: 50 columns, 45 selected. [rev 3.52] proyekId came in (decision 385): 51 columns, 46 selected,
+# 50 keys, the most one object may have.
 
 query SiapaSaya @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   pengguna(key: { uid_expr: "auth.uid" }) {
@@ -71,6 +72,24 @@ query DaftarPelanggan($toko: UUID!, $cari: String!, $batas: Int!, $lewati: Int!)
   }
 }
 
+# [rev 3.52] operasional, class jual (decision 385). The project picker (8.3 VProyek): a project is shared by both
+# stores; $tukang narrows to one tukang's projects (the commission recipient must be the project's tukang); $aktif
+# true hides the inactive ones (the picker), null lists all (the project list). The filter is one _and, as above.
+query DaftarProyek($toko: UUID!, $cari: String!, $tukang: UUID, $aktif: Boolean, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
+  vProyeks(where: { _and: [{ tokoId: { eq: $toko } }, { tukangId: { eq: $tukang } }, { aktif: { eq: $aktif } },
+      { _or: [{ nama: { contains: $cari } }, { tukangNama: { contains: $cari } }, { pemilikRumah: { contains: $cari } }] }] },
+    orderBy: [{ nama: ASC }, { proyekId: ASC }], limit: $batas, offset: $lewati) {
+    proyekId nama tukangId tukangNama tukangTerimaKomisi pemilikRumah alamat catatan aktif diubahPada
+  }
+}
+
 # operasional. [rev 3.7] One customer of the store by id, active or not (the Koreksi screen and a held cart carry the
 # old nota's customer, 4.5 "The Koreksi screen"; decision 191): a page of DaftarPelanggan may not hold it.
 query PelangganById($toko: UUID!, $id: UUID!)
@@ -106,7 +125,7 @@ query NotaByKunci($toko: UUID!, $kunci: UUID!)
     ] }] }, limit: 2) {
       id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
       jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon ongkir total hargaJual dppNilaiLain
-      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pkp aturanPembulatan tarifPpnBp
+      ppn pembulatan komisiPenerimaId komisiJumlah proyekId menggantiNotaId pkp aturanPembulatan tarifPpnBp
       tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank tokoMerek tokoPesanNota pembeliNama pembeliAlamat
       pembeliOrangBadan pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
       barisNotas_on_nota(orderBy: [{ noBaris: ASC }], limit: 200) {
@@ -144,7 +163,7 @@ query NotaById($toko: UUID!, $id: UUID!)
     ] }] }, limit: 1) {
       id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
       jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon ongkir total hargaJual dppNilaiLain
-      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pkp aturanPembulatan tarifPpnBp
+      ppn pembulatan komisiPenerimaId komisiJumlah proyekId menggantiNotaId pkp aturanPembulatan tarifPpnBp
       tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank tokoMerek tokoPesanNota pembeliNama pembeliAlamat
       pembeliOrangBadan pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
       barisNotas_on_nota(orderBy: [{ noBaris: ASC }], limit: 200) {
@@ -182,7 +201,7 @@ query NotaByNomor($toko: UUID!, $nomor: String!)
     ] }] }, limit: 1) {
       id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
       jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon ongkir total hargaJual dppNilaiLain
-      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pkp aturanPembulatan tarifPpnBp
+      ppn pembulatan komisiPenerimaId komisiJumlah proyekId menggantiNotaId pkp aturanPembulatan tarifPpnBp
       tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank tokoMerek tokoPesanNota pembeliNama pembeliAlamat
       pembeliOrangBadan pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
       barisNotas_on_nota(orderBy: [{ noBaris: ASC }], limit: 200) {
@@ -292,7 +311,7 @@ query AntrianCetak($toko: UUID!)
     nota {
       id tokoId nomor asal tanggal waktu tanggalDimasukkan nomorKertas kasirUid kasirNama sesiKasId pelangganId
       jenisNota kodeTransaksi tingkatHarga jatuhTempo subtotal diskon ongkir total hargaJual dppNilaiLain
-      ppn pembulatan komisiPenerimaId komisiJumlah menggantiNotaId pkp aturanPembulatan tarifPpnBp
+      ppn pembulatan komisiPenerimaId komisiJumlah proyekId menggantiNotaId pkp aturanPembulatan tarifPpnBp
       tokoNamaNota tokoAlamat tokoNpwp tokoTelepon tokoRekeningBank tokoMerek tokoPesanNota pembeliNama pembeliAlamat
       pembeliOrangBadan pembeliJenisIdentitas pembeliNomorIdentitas kunciPerangkat catatan dibuatPada
       barisNotas_on_nota(orderBy: [{ noBaris: ASC }], limit: 200) {
@@ -635,6 +654,7 @@ query PengaturanPajakToko($toko: UUID!)
     # [rev 3.23] the rest of the row, so the "Pengaturan pajak" screen carries every parameter into a new row
     hargaTermasukPpn dasarPpnFaktur dasarPpnEceran koreksiBulanLaluKurangiPpn komisiDasarPersen komisiTarifBp
     komisiKodeObjek kodeTransaksiDefault catatan berlakuSurut
+    komisiSelisihPenuh # [rev 3.52] (decision 387)
   }
 }
 
@@ -1026,6 +1046,24 @@ query PenjualanMargin($toko: UUID!, $dari: Date!, $sampai: Date!, $kasir: String
     orderBy: [{ tanggal: ASC }, { arah: ASC }, { nomor: ASC }, { barisNotaId: ASC }, { barangId: ASC }], limit: $batas, offset: $lewati) {
     tanggal arah notaId barisNotaId nomor jenisNota kasirUid pelangganId jenisBaris barangId kodeBarang namaBarang kategori
     qtyDasar hargaJual hpp margin selisihStok
+  }
+}
+
+# [rev 3.52] pemilik (decision 385). The commission and project report (8.3 VKomisiNota): every nota that names a
+# recipient or a project, with its status now; filters by recipient, project and status; paged.
+query KomisiNota($toko: UUID!, $dari: Date!, $sampai: Date!, $penerima: UUID, $proyek: UUID, $status: String,
+  $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vKomisiNotas(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, penerimaId: { eq: $penerima },
+      proyekId: { eq: $proyek }, status: { eq: $status } },
+    orderBy: [{ tanggal: ASC }, { nomor: ASC }, { notaId: ASC }], limit: $batas, offset: $lewati) {
+    tokoId notaId nomor tanggal status pelangganId pembeliNama proyekId proyekNama penerimaId penerimaNama total komisiJumlah
+    kasirUid kasirNama
   }
 }
 

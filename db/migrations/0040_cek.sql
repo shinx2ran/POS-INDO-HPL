@@ -1,6 +1,6 @@
 -- 0040_cek.sql: the row rules (spec 2.1 rules 2 and 8, the field comments and _cek_ notes of 2.3).
 -- One function _cek_<tabel>() and one trigger <tabel>_cek (BEFORE INSERT OR UPDATE, FOR EACH ROW) per
--- managed table: 57 of the 58 tables (rahasia_pengguna has its own CHECK, 2.3.5; [rev 3.45] the four of 8.6 included; [rev 3.48] cek_faktur_masukan; [rev 3.49] pindah_uang; [rev 3.50] the three PO tables; [rev 3.51] the three payroll tables). A failure raises
+-- managed table: 58 of the 59 tables (rahasia_pengguna has its own CHECK, 2.3.5; [rev 3.45] the four of 8.6 included; [rev 3.48] cek_faktur_masukan; [rev 3.49] pindah_uang; [rev 3.50] the three PO tables; [rev 3.51] the three payroll tables; [rev 3.52] proyek). A failure raises
 -- SQLSTATE PT422 with the message ATURAN:<tabel>:<aturan>; inside a routine that is a bug signal,
 -- reported as ATURAN_DILANGGAR (_kode_dari_sqlstate). Routines validate first and refuse with their
 -- own Appendix A codes; these triggers are the backstop.
@@ -1783,6 +1783,25 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- [rev 3.52] 2.3.55 proyek (mutable, decision 385): nama 1..80 after trimming spaces; nama_kunci = _nama_kunci(nama),
+-- inlined (see the header); the tukang is never Umum and never changes (rule tukang; the guard lists no tukang_id
+-- either); pemilik_rumah NULL or <= 80, alamat NULL or <= 200, catatan NULL or <= 200.
+CREATE OR REPLACE FUNCTION _cek_proyek() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW.tukang_id IS DISTINCT FROM OLD.tukang_id THEN RAISE EXCEPTION 'ATURAN:proyek:tukang' USING ERRCODE = 'PT422'; END IF;
+  IF NEW.tukang_id = '00000000-0000-0000-0000-000000000001' THEN RAISE EXCEPTION 'ATURAN:proyek:umum' USING ERRCODE = 'PT422'; END IF;
+  IF char_length(btrim(NEW.nama)) NOT BETWEEN 1 AND 80 OR char_length(NEW.nama) > 80 THEN
+    RAISE EXCEPTION 'ATURAN:proyek:nama' USING ERRCODE = 'PT422';
+  END IF;
+  IF NEW.nama_kunci IS DISTINCT FROM lower(regexp_replace(btrim(NEW.nama, ' '), ' {2,}', ' ', 'g')) THEN
+    RAISE EXCEPTION 'ATURAN:proyek:nama_kunci' USING ERRCODE = 'PT422';
+  END IF;
+  IF char_length(NEW.pemilik_rumah) > 80 THEN RAISE EXCEPTION 'ATURAN:proyek:pemilik_rumah' USING ERRCODE = 'PT422'; END IF;
+  IF char_length(NEW.alamat) > 200 THEN RAISE EXCEPTION 'ATURAN:proyek:alamat' USING ERRCODE = 'PT422'; END IF;
+  IF char_length(NEW.catatan) > 200 THEN RAISE EXCEPTION 'ATURAN:proyek:catatan' USING ERRCODE = 'PT422'; END IF;
+  RETURN NEW;
+END $$;
+
 -- [rev 3.51] 2.3.53 slip_gaji (append-only, decision 374): the employee of the same store (rule karyawan); periode
 -- 'YYYY-MM', not before '2026-12' and not after the month after the WIB month of dibuat_pada (rule periode); the number
 -- '<awalan_nota>-GJ-<YYMM of periode>-<n>' (n at least 3 digits, from 001; rule nomor); hari_kerja 0..31 (rule
@@ -1911,7 +1930,8 @@ BEGIN
     'cek_faktur_masukan',   -- [rev 3.48]
     'pindah_uang',   -- [rev 3.49]
     'pesanan_pembelian', 'baris_pesanan_pembelian', 'kejadian_po',   -- [rev 3.50]
-    'karyawan', 'slip_gaji', 'slip_gaji_batal'] LOOP   -- [rev 3.51]
+    'karyawan', 'slip_gaji', 'slip_gaji_batal',   -- [rev 3.51]
+    'proyek'] LOOP   -- [rev 3.52]
     EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', t || '_cek', t);
     EXECUTE format('CREATE TRIGGER %I BEFORE INSERT OR UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION %I()', t || '_cek', t, '_cek_' || t);
     EXECUTE format('ALTER FUNCTION %I() SET search_path = public, pg_temp', '_cek_' || t);

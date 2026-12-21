@@ -56,7 +56,8 @@ DECLARE
     'pembayaran_supplier', 'alokasi_utang_supplier', 'stok_opname', 'kejadian_opname', 'tautan_hitung', 'baris_hitung',
     'hasil_opname', 'kategori_biaya', 'kategori_mutasi_uang', 'keputusan_ppn_masukan',
     'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain', 'cek_faktur_masukan', 'pindah_uang',
-    'pesanan_pembelian', 'baris_pesanan_pembelian', 'kejadian_po', 'karyawan', 'slip_gaji', 'slip_gaji_batal'];
+    'pesanan_pembelian', 'baris_pesanan_pembelian', 'kejadian_po', 'karyawan', 'slip_gaji', 'slip_gaji_batal',
+    'proyek'];   -- [rev 3.52]
   -- tables without row rules (no <t>_cek trigger): rahasia_pengguna has its own CHECK (2.3.5)
   c_tanpa_cek CONSTANT text[] := ARRAY['rahasia_pengguna'];
   -- Appendix B functions that exist after this milestone (later milestones add theirs)
@@ -191,7 +192,10 @@ DECLARE
     '_aksi_simpan_karyawan(jsonb,jsonb)', '_aksi_simpan_slip_gaji(jsonb,jsonb)', '_aksi_batalkan_slip_gaji(jsonb,jsonb)',
     'simpan_karyawan(text,uuid,uuid,jsonb)', 'simpan_slip_gaji(text,uuid,uuid,jsonb)', 'batalkan_slip_gaji(text,uuid,uuid,jsonb)',
     '_m_slip_ids(jsonb,text,text)', '_jumlah_slip_bayar(uuid,uuid[],text)', '_aksi_bayar_gaji(jsonb,jsonb)',
-    'bayar_gaji(text,uuid,uuid,jsonb)'];
+    'bayar_gaji(text,uuid,uuid,jsonb)',
+    -- [rev 3.52] projects and the computed commission (0100, 0200, 0420) and the public entry (0300)
+    'hitung_komisi(jsonb)', '_harga_dasar_komisi(uuid,text,timestamp with time zone)',
+    '_aksi_simpan_proyek(jsonb,jsonb)', 'simpan_proyek(text,uuid,uuid,jsonb)'];
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[
     ['permintaan_aksi', 'permintaan_aksi_a_proses',
@@ -215,6 +219,7 @@ DECLARE
     'pembelian_membalik_uidx', 'pembelian_mengganti_uidx', 'pembelian_toko_kunci_uidx',
     'pengaturan_pajak_toko_berlaku_dibuat_uidx', 'penyelesaian_stok_membalik_uidx', 'permintaan_aksi_kunci_tetap_uidx',
     'permintaan_persetujuan_pakai_uidx', 'permintaan_persetujuan_putusan_uidx', 'piutang_awal_toko_nomor_asal_uidx',
+    'proyek_tukang_nama_uidx',   -- [rev 3.52]
     'satuan_jual_barang_satuan_uidx', 'sesi_kas_toko_terbuka_uidx', 'slip_gaji_batal_slip_uidx', 'slip_gaji_toko_nomor_uidx',
     'supplier_nama_kunci_uidx',
     'tautan_hitung_kode_hash_uidx', 'toko_awalan_nota_uidx', 'toko_kode_uidx'];

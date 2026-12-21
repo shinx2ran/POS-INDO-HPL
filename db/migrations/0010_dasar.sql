@@ -263,6 +263,12 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('SLIP_GAJI_SUDAH_ADA', 'Slip gaji karyawan ini untuk periode itu sudah ada'),
     ('SLIP_GAJI_SUDAH_DIBATALKAN', 'Slip gaji ini sudah dibatalkan'),
     ('SLIP_GAJI_SUDAH_DIBAYAR', 'Slip gaji ini sudah dibayar'),
+    -- [rev 3.52] projects and the computed commission (decisions 383, 385)
+    ('PROYEK_TIDAK_VALID', 'Proyek tidak ditemukan. Pilih lagi proyeknya.'),
+    ('PROYEK_TUKANG_TIDAK_VALID', 'Tukang proyek tidak valid. Pilih pelanggan terdaftar (bukan Umum).'),
+    ('PROYEK_SUDAH_ADA', 'Tukang ini sudah punya proyek dengan nama itu.'),
+    ('PROYEK_TUKANG_TETAP', 'Tukang sebuah proyek tidak bisa diganti. Buat proyek baru.'),
+    ('KOMISI_BERUBAH', 'Nilai komisi berubah. Periksa lagi, lalu simpan.'),
     -- the guard codes of Appendix A (PT422 messages of 0030_penjaga.sql; the device sees ATURAN_DILANGGAR,
     -- a screen showing daftar_galat.rincian.message can look these up)
     ('TULIS_LANGSUNG_DITOLAK', 'Tulis langsung ke tabel ditolak'),

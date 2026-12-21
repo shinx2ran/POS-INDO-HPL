@@ -95,6 +95,8 @@ export const MuatanTambahPengaturanPajak = z.object({
   komisi_dasar_persen: z.number().int().min(0).max(100).optional(),
   komisi_tarif_bp: z.number().int().min(0).max(10000).optional(),
   komisi_kode_objek: TeksNull(20).optional(),
+  /** [rev 3.52] (decision 387) false when absent: the commission without the PPN in the difference (PKP store) */
+  komisi_selisih_penuh: z.boolean().optional(),
   kode_transaksi_default: z.string().regex(/^[0-9]{2}$/).optional(),
   ppn_ongkir_dikreditkan: z.boolean().optional(),
   catatan: TeksNull(200).optional(),
@@ -212,7 +214,11 @@ export const MuatanSimpanNota = z.object({
   persetujuan_ongkir_id: IdAtauNull.optional(),
   pembayaran: z.array(PembayaranNotaMuatan).min(1).max(3),
   persetujuan_tempo_id: IdAtauNull.optional(),
+  // [rev 3.52] (decision 383) jumlah is the amount the device computed (hitungKomisi); the database computes it again
+  // and refuses KOMISI_BERUBAH {komisi, selisih} when they differ
   komisi: z.union([z.object({ penerima_id: Id, jumlah: Uang.min(1) }), z.null()]).optional(),
+  /** [rev 3.52] (decision 385) the project the sale is for; absent or null = none */
+  proyek_id: IdAtauNull.optional(),
   total_tampil: Uang,
   minta_cetak: z.boolean().optional(),
   salinan: z.union([z.number().int().min(1).max(5), z.null()]).optional(),
@@ -296,6 +302,18 @@ export const MuatanSimpanKategoriBiaya = z.object({
 /** [rev 3.49] tandai_kategori_biaya (4.10, decision 346): null (or absent) removes the category. */
 export const MuatanTandaiKategoriBiaya = z.object({
   versi: Versi, mutasi_uang_id: Id, kategori_biaya_id: IdAtauNull.optional(),
+});
+
+/** [rev 3.52] simpan_proyek (4.5, decision 385): id null or absent creates (nama and tukang_id required); an id edits (a
+ *  key left out keeps the stored value; pemilik_rumah, alamat or catatan null clears it; tukang_id, when sent, must be the
+ *  stored one). A project is shared by both stores. */
+export const MuatanSimpanProyek = z.object({
+  versi: Versi,
+  proyek: z.object({
+    id: IdAtauNull.optional(), nama: z.union([TeksSql(80), z.null()]).optional(), tukang_id: IdAtauNull.optional(),
+    pemilik_rumah: z.union([TeksSql(80), z.null()]).optional(), alamat: z.union([TeksSql(200), z.null()]).optional(),
+    catatan: z.union([TeksSql(200), z.null()]).optional(), aktif: z.union([z.boolean(), z.null()]).optional(),
+  }).refine((p) => p.id != null || (p.nama != null && potongSpasi(p.nama) !== "" && p.tukang_id != null), { path: ["nama"] }),
 });
 
 /** [rev 3.51] simpan_karyawan (4.10 "Penggajian", decision 373): id null or absent creates (nama, tanggal_masuk, gaji_pokok
@@ -861,6 +879,7 @@ export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   impor_barang: MuatanImporBarang,
   simpan_pelanggan: MuatanSimpanPelanggan,
   simpan_syarat_pelanggan: MuatanSimpanSyaratPelanggan,
+  simpan_proyek: MuatanSimpanProyek,
   impor_pelanggan: MuatanImporPelanggan,
   ubah_keanggotaan: MuatanUbahKeanggotaan,
   simpan_pengguna: MuatanSimpanPengguna,

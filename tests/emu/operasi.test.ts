@@ -23,8 +23,8 @@ describe("the connector's operations", () => {
     const ops = bacaOperasi(BERKAS).map((o) => `${o.berkas}:${o.nama}`).sort();
     expect(ops).toEqual(["aksi.gql:AjukanAksi", "aksi.gql:AksiLangsung", "aksi.gql:AksiLangsungDml", "aksi.gql:JawabanAksi",
       "baca.gql:AntrianCetak", "baca.gql:AsetTetapToko", "baca.gql:BiayaKantor", "baca.gql:BiayaTerakhirBarang", "baca.gql:CekFaktur", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarKaryawan", "baca.gql:DaftarOpname",
-      "baca.gql:DaftarPelanggan", "baca.gql:DaftarPembayaranSupplier", "baca.gql:DaftarPembelian", "baca.gql:DaftarPo", "baca.gql:DaftarSupplier", "baca.gql:DetailPo", "baca.gql:DetailSlipGaji",
-      "baca.gql:HasilHitungAwal", "baca.gql:HitungPc", "baca.gql:KartuStok", "baca.gql:KasPembelianTunai", "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak", "baca.gql:KategoriBiayaToko",
+      "baca.gql:DaftarPelanggan", "baca.gql:DaftarPembayaranSupplier", "baca.gql:DaftarPembelian", "baca.gql:DaftarPo", "baca.gql:DaftarProyek", "baca.gql:DaftarSupplier", "baca.gql:DetailPo", "baca.gql:DetailSlipGaji",
+      "baca.gql:HasilHitungAwal", "baca.gql:HitungPc", "baca.gql:KartuStok", "baca.gql:KasPembelianTunai", "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak", "baca.gql:KategoriBiayaToko", "baca.gql:KomisiNota",
       "baca.gql:LaporanKeputusanPpn", "baca.gql:LaporanOngkir", "baca.gql:LaporanOpname", "baca.gql:LaporanOpnameBaris",
       "baca.gql:LaporanOpnameNilai", "baca.gql:LaporanPembelian", "baca.gql:LaporanPembelianBaris",
       "baca.gql:LaporanPengeluaran", "baca.gql:LaporanPengeluaranNilai", "baca.gql:LaporanPenjualan", "baca.gql:LaporanStok", "baca.gql:LaporanStokNilai", "baca.gql:LembarHitung", "baca.gql:LogAudit", "baca.gql:MutasiKasKantor", "baca.gql:MutasiSesiKas", "baca.gql:NamaAnggota", "baca.gql:NotaById", "baca.gql:NotaByKunci", "baca.gql:NotaByNomor",
@@ -51,13 +51,15 @@ const KELAS: Record<string, string[]> = {
   operasional: ["KatalogKasir", "KatalogKasirSejak", "DaftarHarga", "PenyetujuToko"],
   // [rev 3.47] 8.1 class jual (decision 331): the till's operational reads; every member but an admin
   jual: ["DaftarPelanggan", "NotaByKunci", "NotaById", "NotaByNomor", "RiwayatHariIni", "RiwayatNota", "TagihanPelanggan", "AntrianCetak",
-    "SesiKasAktif", "PersetujuanMenunggu", "NotaDitahan", "PelangganById", "LembarHitung", "HitungPc"],
+    "SesiKasAktif", "PersetujuanMenunggu", "NotaDitahan", "PelangganById", "LembarHitung", "HitungPc",
+    "DaftarProyek"], // [rev 3.52] (decision 385)
   laporan: ["Riwayat", "LaporanStok", "StokAkhirBulan", "LaporanPenjualan", "PenjualanHarian", "PiutangUmur", "LaporanPengeluaran",
     "LaporanOpname", "LaporanOpnameBaris"],
   pemilik: ["DaftarGalat", "LogAudit", "NamaAnggota", "PengaturanToko", "PersetujuanMenungguPemilik", "DaftarOpname", "TinjauOpname", "TautanOpname", "HasilHitungAwal", "RiwayatStokOpname",
     "LaporanStokNilai", "StokAkhirBulanNilai", "PenjualanMargin", "PerluKeputusanPpn",
     "LaporanPengeluaranNilai", "LaporanOpnameNilai", "BiayaTerakhirBarang", "SesiKasTutup", "MutasiSesiKas", "KartuStok",
-    "TugasCoretax", "AsetTetapToko", "PinjamanToko", "SaldoAwalNeracaToko"],
+    "TugasCoretax", "AsetTetapToko", "PinjamanToko", "SaldoAwalNeracaToko",
+    "KomisiNota"], // [rev 3.52] (decision 385)
   // [rev 3.1] 8.1 class pembelian (review R-F4): the owner, and the senior where pembelian_oleh_senior
   pembelian: ["DaftarSupplier", "PembelianById", "PembelianByNomor", "KasPembelianTunai", "TagihanSupplier", "SaldoSupplier",
     "PengaturanPajakToko", "DaftarPembelian", "DaftarPembayaranSupplier", "TagihanSupplierSemua", "LaporanPembelian",

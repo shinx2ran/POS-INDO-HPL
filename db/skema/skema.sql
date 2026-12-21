@@ -497,6 +497,7 @@ CREATE TABLE public.nota (
     komisi_penerima_id uuid,
     pelanggan_id uuid NOT NULL,
     pengaturan_pajak_id uuid NOT NULL,
+    proyek_id uuid,
     sesi_kas_id uuid,
     toko_id uuid NOT NULL,
     asal text NOT NULL,
@@ -700,6 +701,7 @@ CREATE TABLE public.pengaturan_pajak (
     kode_transaksi_default text NOT NULL,
     komisi_dasar_persen integer NOT NULL,
     komisi_kode_objek text,
+    komisi_selisih_penuh boolean DEFAULT false NOT NULL,
     komisi_tarif_bp integer NOT NULL,
     koreksi_bulan_lalu_kurangi_ppn boolean NOT NULL,
     persetujuan_id uuid,
@@ -852,6 +854,21 @@ CREATE TABLE public.posisi_awal_lain (
     jumlah bigint NOT NULL,
     nama text NOT NULL,
     no_baris integer NOT NULL
+);
+
+CREATE TABLE public.proyek (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    tukang_id uuid NOT NULL,
+    aktif boolean NOT NULL,
+    alamat text,
+    catatan text,
+    dibuat_oleh text NOT NULL,
+    dibuat_pada timestamp with time zone NOT NULL,
+    diubah_oleh text NOT NULL,
+    diubah_pada timestamp with time zone NOT NULL,
+    nama text NOT NULL,
+    nama_kunci text NOT NULL,
+    pemilik_rumah text
 );
 
 CREATE TABLE public.saldo_awal_neraca (
@@ -1182,6 +1199,9 @@ ALTER TABLE ONLY public.piutang_awal
 ALTER TABLE ONLY public.posisi_awal_lain
     ADD CONSTRAINT posisi_awal_lain_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.proyek
+    ADD CONSTRAINT proyek_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.saldo_awal_neraca
     ADD CONSTRAINT saldo_awal_neraca_pkey PRIMARY KEY (id);
 
@@ -1443,6 +1463,8 @@ CREATE INDEX "nota_pelangganId_idx" ON public.nota USING btree (pelanggan_id);
 
 CREATE INDEX "nota_pengaturanPajakId_idx" ON public.nota USING btree (pengaturan_pajak_id);
 
+CREATE INDEX "nota_proyekId_idx" ON public.nota USING btree (proyek_id);
+
 CREATE INDEX "nota_sesiKasId_idx" ON public.nota USING btree (sesi_kas_id);
 
 CREATE INDEX "nota_tokoId_idx" ON public.nota USING btree (toko_id);
@@ -1546,6 +1568,10 @@ CREATE INDEX "posisi_awal_lain_saldoAwalNeracaId_idx" ON public.posisi_awal_lain
 CREATE UNIQUE INDEX posisi_awal_lain_saldo_no_uidx ON public.posisi_awal_lain USING btree (saldo_awal_neraca_id, no_baris);
 
 CREATE INDEX "posisi_awal_lain_tokoId_idx" ON public.posisi_awal_lain USING btree (toko_id);
+
+CREATE INDEX "proyek_tukangId_idx" ON public.proyek USING btree (tukang_id);
+
+CREATE UNIQUE INDEX proyek_tukang_nama_uidx ON public.proyek USING btree (tukang_id, nama_kunci);
 
 CREATE INDEX "saldo_awal_neraca_tokoId_idx" ON public.saldo_awal_neraca USING btree (toko_id);
 
@@ -1874,6 +1900,9 @@ ALTER TABLE ONLY public.nota
     ADD CONSTRAINT nota_pengaturan_pajak_id_fkey FOREIGN KEY (pengaturan_pajak_id) REFERENCES public.pengaturan_pajak(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.nota
+    ADD CONSTRAINT nota_proyek_id_fkey FOREIGN KEY (proyek_id) REFERENCES public.proyek(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.nota
     ADD CONSTRAINT nota_sesi_kas_id_fkey FOREIGN KEY (sesi_kas_id) REFERENCES public.sesi_kas(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY public.nota
@@ -1971,6 +2000,9 @@ ALTER TABLE ONLY public.posisi_awal_lain
 
 ALTER TABLE ONLY public.posisi_awal_lain
     ADD CONSTRAINT posisi_awal_lain_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.proyek
+    ADD CONSTRAINT proyek_tukang_id_fkey FOREIGN KEY (tukang_id) REFERENCES public.pelanggan(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.saldo_awal_neraca
     ADD CONSTRAINT saldo_awal_neraca_toko_id_fkey FOREIGN KEY (toko_id) REFERENCES public.toko(id) ON DELETE CASCADE;

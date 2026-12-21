@@ -1,4 +1,4 @@
-// The 50 unique indexes of 2.3 ([rev 3.28] barang_kembaran_uidx; [rev 3.45] the two of 8.6 (5); [rev 3.49] mutasi_uang_pindah_tempat_uidx and mutasi_uang_membalik_uidx; [rev 3.50] the four of the PO tables; [rev 3.51] the two of the payroll and mutasi_uang_slip_dibayar_uidx) (indexName of the @unique types in schema.gql, created by SQL Connect;
+// The 51 unique indexes of 2.3 ([rev 3.28] barang_kembaran_uidx; [rev 3.45] the two of 8.6 (5); [rev 3.49] mutasi_uang_pindah_tempat_uidx and mutasi_uang_membalik_uidx; [rev 3.50] the four of the PO tables; [rev 3.51] the two of the payroll and mutasi_uang_slip_dibayar_uidx; [rev 3.52] proyek_tukang_nama_uidx) (indexName of the @unique types in schema.gql, created by SQL Connect;
 // periksa_aturan checks they exist; rev 3.4 dropped pelanggan_nama_toqoo_kunci_uidx with its column). For each, a row that passes every row rule but repeats the key of
 // a world row is refused 23505 naming that index. Runs inside pos.rutin, rolled back.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -53,6 +53,7 @@ const KASUS: [string, string, Baris, Langkah[]?][] = [
   ["piutang_awal_toko_nomor_asal_uidx", "PA1", {}],
   ["posisi_awal_lain_saldo_no_uidx", "PL1", {}], // [rev 3.45]
   ["saldo_awal_neraca_toko_versi_uidx", "SN1", {}], // [rev 3.45]
+  ["proyek_tukang_nama_uidx", "PRY1", { nama: "rumah uji satu" }], // [rev 3.52] one name per tukang (decision 385)
   ["satuan_jual_barang_satuan_uidx", "SJ2", {}],
   ["sesi_kas_toko_terbuka_uidx", "SK1", {}],
   ["slip_gaji_batal_slip_uidx", "SLB1", {}], // [rev 3.51] a slip is cancelled once (decision 375)
@@ -72,11 +73,11 @@ afterAll(async () => {
   await db?.tutup();
 });
 
-it("the database has exactly these 50 unique indexes (besides primary keys), each UNIQUE", async () => {
+it("the database has exactly these 51 unique indexes (besides primary keys), each UNIQUE", async () => {
   const r = await db.klien.query(`SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
     WHERE c.relnamespace = 'public'::regnamespace AND i.indisunique AND NOT i.indisprimary ORDER BY 1`);
   expect(r.rows.map((x) => x.relname)).toEqual(KASUS.map(([n]) => n).sort());
-  expect(new Set(KASUS.map(([n]) => n)).size).toBe(50);
+  expect(new Set(KASUS.map(([n]) => n)).size).toBe(51);
 });
 
 describe("a repeated key is refused 23505 by its index", () => {

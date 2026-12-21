@@ -38,6 +38,7 @@ export const AKSI = [
   "impor_barang",
   "simpan_pelanggan",
   "simpan_syarat_pelanggan",
+  "simpan_proyek", // [rev 3.52] (decision 385)
   "impor_pelanggan",
   "ubah_keanggotaan",
   "simpan_pengguna",
@@ -116,6 +117,7 @@ export const PERAN_AKSI: Readonly<Record<Aksi, readonly Peran[]>> = Object.freez
   impor_barang: ["pemilik"],
   simpan_pelanggan: ["kasir", "kasir_senior", "pemilik"],
   simpan_syarat_pelanggan: ["pemilik"],
+  simpan_proyek: ["kasir", "kasir_senior", "pemilik"],
   impor_pelanggan: ["pemilik"],
   ubah_keanggotaan: ["pemilik"],
   simpan_pengguna: ["pemilik"],
@@ -202,6 +204,7 @@ export const JALUR_AKSI: Readonly<Record<Aksi, readonly Jalur[]>> = Object.freez
   impor_barang: ["A", "B", "C", "T"],
   simpan_pelanggan: ["A", "B", "C", "T"],
   simpan_syarat_pelanggan: ["A", "B", "C", "T"],
+  simpan_proyek: ["A", "B", "C", "T"],
   impor_pelanggan: ["A", "B", "C", "T"],
   ubah_keanggotaan: ["A", "B", "C", "T"],
   simpan_pengguna: ["S", "T"],

@@ -226,6 +226,12 @@ export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   SLIP_GAJI_SUDAH_ADA: "Slip gaji karyawan ini untuk periode itu sudah ada",
   SLIP_GAJI_SUDAH_DIBATALKAN: "Slip gaji ini sudah dibatalkan",
   SLIP_GAJI_SUDAH_DIBAYAR: "Slip gaji ini sudah dibayar",
+  // [rev 3.52] projects and the computed commission (decisions 383, 385)
+  PROYEK_TIDAK_VALID: "Proyek tidak ditemukan. Pilih lagi proyeknya.",
+  PROYEK_TUKANG_TIDAK_VALID: "Tukang proyek tidak valid. Pilih pelanggan terdaftar (bukan Umum).",
+  PROYEK_SUDAH_ADA: "Tukang ini sudah punya proyek dengan nama itu.",
+  PROYEK_TUKANG_TETAP: "Tukang sebuah proyek tidak bisa diganti. Buat proyek baru.",
+  KOMISI_BERUBAH: "Nilai komisi berubah. Periksa lagi, lalu simpan.",
   // the guard codes (PT422, raised by triggers; reported to the device as ATURAN_DILANGGAR)
   TULIS_LANGSUNG_DITOLAK: "Tulis langsung ke tabel ditolak",
   HANYA_TAMBAH: "Data ini hanya boleh ditambah",

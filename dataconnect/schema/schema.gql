@@ -2,7 +2,8 @@
 # revision), copied exactly as specified, in spec order. The spec counts 46 tables; 45 are here ([rev 3.45] plus the four
 # tables of 8.6 L1 after keputusan_ppn_masukan: aset_tetap, pinjaman, saldo_awal_neraca, posisi_awal_lain; [rev 3.48] then
 # 2.3.47 cek_faktur_masukan; [rev 3.49] then 2.3.48 pindah_uang; [rev 3.50] then 2.3.49-2.3.51 pesanan_pembelian,
-# baris_pesanan_pembelian, kejadian_po; [rev 3.51] then 2.3.52-2.3.54 karyawan, slip_gaji, slip_gaji_batal). The 46th, rahasia_pengguna
+# baris_pesanan_pembelian, kejadian_po; [rev 3.51] then 2.3.52-2.3.54 karyawan, slip_gaji, slip_gaji_batal; [rev 3.52] then
+# 2.3.55 proyek). The 46th, rahasia_pengguna
 # (2.3.5), is hand-written in db/migrations/0020_tabel_tangan.sql and is deliberately NOT in this file,
 # so no generated operation can ever read it.
 # Uniqueness only through @unique; row rules are BEFORE triggers in db/migrations (the reconcile drops
@@ -82,6 +83,7 @@ type PengaturanPajak @table(name: "pengaturan_pajak")
   komisiDasarPersen: Int!                    # komisi_dasar_persen 0..100 (50)
   komisiTarifBp: Int!                        # komisi_tarif_bp 0..10000 (500)
   komisiKodeObjek: String                    # komisi_kode_objek <=20
+  komisiSelisihPenuh: Boolean! @default(value: false) # komisi_selisih_penuh (false): [rev 3.52] (decision 387) true = the commission is the whole price difference; false = without its PPN when pkp (3.6 hitung_komisi)
   kodeTransaksiDefault: String!              # kode_transaksi_default ^[0-9]{2}$ ('04')
   ppnOngkirDikreditkan: Boolean!             # ppn_ongkir_dikreditkan: may PPN on a freight bill be credited (false until consultant Q14) [rev 3]
   catatan: String
@@ -271,7 +273,8 @@ type Nota @table(name: "nota")
   ppn: Int64!                                # ppn         }
   pembulatan: Int64!                         # pembulatan (signed)
   komisiPenerima: Pelanggan                  # komisi_penerima_id
-  komisiJumlah: Int64                        # komisi_jumlah > 0 when komisi_penerima_id is set, else NULL
+  komisiJumlah: Int64                        # komisi_jumlah > 0 when komisi_penerima_id is set, else NULL; [rev 3.52] computed by step 14 (hitung_komisi, decision 383)
+  proyek: Proyek                             # proyek_id [rev 3.52] (decision 385): the project the sale is for; NULL = none
   menggantiNotaId: UUID @unique(indexName: "nota_mengganti_nota_uidx")  # mengganti_nota_id: the nota this one replaces
   keranjangId: UUID                          # keranjang_id: shared by the two notas of one cart (simpan_keranjang)
   pengaturanPajak: PengaturanPajak!          # pengaturan_pajak_id used (the snapshot of tax settings)
@@ -1171,6 +1174,26 @@ type SlipGajiBatal @table(name: "slip_gaji_batal")
   dibuatPada: Timestamp!
 }
 
+# 2.3.55 proyek — mutable [rev 3.52] (decision 385): a project, the house a tukang buys for ("Bang Andi for the
+# house of Bang Adib"). Shared by both stores, like pelanggan (no toko column). Named on a nota (nota.proyek_id); the
+# commission recipient of a project nota is its tukang. One name per tukang (proyek_tukang_nama_uidx on the name key);
+# the tukang never changes (PROYEK_TUKANG_TETAP; the guard does not list tukang_id). Written only by simpan_proyek.
+type Proyek @table(name: "proyek")
+  @unique(indexName: "proyek_tukang_nama_uidx", fields: ["tukang", "namaKunci"]) {
+  id: UUID! @default(expr: "uuidV4()")
+  nama: String!                              # 1..80, trimmed
+  namaKunci: String!                         # nama_kunci = _nama_kunci(nama): one name per tukang, case and spaces folded
+  tukang: Pelanggan!                         # tukang_id: never Umum (row rule); active and not jenis 'internal' when saved (routine); fixed
+  pemilikRumah: String                       # pemilik_rumah <=80, trimmed: the house owner's name (free text)
+  alamat: String                             # <=200, trimmed
+  catatan: String                            # <=200, trimmed (as pelanggan.catatan_kasir)
+  aktif: Boolean!                            # false: hidden from the picker; a nota naming it is still accepted
+  dibuatPada: Timestamp!
+  dibuatOleh: String!
+  diubahPada: Timestamp!
+  diubahOleh: String!
+}
+
 # ---------------------------------------------------------------------------------------------------------
 # 8.3 Views (@view(sql:)): scalar fields only, no @ref; every field nullable; quantities as text, money Int64.
 # Read only through the named queries of dataconnect/connector/baca.gql, which start with the 8.1 checks and
@@ -1229,6 +1252,18 @@ type VPelangganToko @view(sql: """
   jenisNotaBiasa: String  terimaKomisi: Boolean  catatanKasir: String  aktif: Boolean
   tingkatHarga: String  tempoAktif: Boolean  limitTempo: Int64  lamaTempoHari: Int
   saldoTempo: Int64  saldoLewat: Int64
+}
+
+# VProyek [rev 3.52] (decision 385): every project per store (shared, like VPelangganToko), with its tukang's name and
+# commission mark (a regular commission tukang is shown first in the picker). Read by the selling roles (class jual).
+type VProyek @view(sql: """
+  SELECT t.id AS toko_id, r.id AS proyek_id, r.nama, r.tukang_id, p.nama AS tukang_nama, p.terima_komisi AS tukang_terima_komisi,
+         r.pemilik_rumah, r.alamat, r.catatan, r.aktif, r.diubah_pada
+    FROM proyek r CROSS JOIN toko t
+    JOIN pelanggan p ON p.id = r.tukang_id
+""") {
+  tokoId: UUID  proyekId: UUID  nama: String  tukangId: UUID  tukangNama: String  tukangTerimaKomisi: Boolean
+  pemilikRumah: String  alamat: String  catatan: String  aktif: Boolean  diubahPada: Timestamp
 }
 
 # VRiwayatNota: one row per nota for Riwayat (8.3), from the nota's own snapshot columns.
@@ -2062,6 +2097,26 @@ type VPenjualanMargin @view(sql: """
   tokoId: UUID  tanggal: Date  arah: String  notaId: UUID  barisNotaId: UUID  nomor: String  jenisNota: String  kasirUid: String
   pelangganId: UUID  jenisBaris: String  barangId: UUID  kodeBarang: String  namaBarang: String  kategori: String
   qtyDasar: String  hargaJual: Int64  hpp: Int64  margin: Int64  selisihStok: Int64
+}
+
+# VKomisiNota (pemilik) [rev 3.52] (decisions 383, 385): one row per nota of the store that names a commission recipient
+# or a project, on the nota's own WIB sale date (tanggal): the number, status (aktif | diganti | dibatalkan, from
+# kejadian_nota as VRiwayatNota), the buyer (pelanggan_id and the snapshot name), the project, the recipient, the total,
+# komisi_jumlah (NULL when none; an ended nota's commission no longer counts, the screen reads status) and who saved it.
+type VKomisiNota @view(sql: """
+  SELECT n.toko_id, n.id AS nota_id, n.nomor, n.tanggal,
+         coalesce((SELECT k.jenis FROM kejadian_nota k WHERE k.nota_akhir = n.id), 'aktif') AS status,
+         n.pelanggan_id, n.pembeli_nama, n.proyek_id, r.nama AS proyek_nama,
+         n.komisi_penerima_id AS penerima_id, kp.nama AS penerima_nama, n.total, n.komisi_jumlah,
+         n.kasir_uid, n.kasir_nama
+    FROM nota n
+    LEFT JOIN proyek r ON r.id = n.proyek_id
+    LEFT JOIN pelanggan kp ON kp.id = n.komisi_penerima_id
+   WHERE n.komisi_penerima_id IS NOT NULL OR n.proyek_id IS NOT NULL
+""") {
+  tokoId: UUID  notaId: UUID  nomor: String  tanggal: Date  status: String  pelangganId: UUID  pembeliNama: String
+  proyekId: UUID  proyekNama: String  penerimaId: UUID  penerimaNama: String  total: Int64  komisiJumlah: Int64
+  kasirUid: String  kasirNama: String
 }
 
 # ---------------------------------------------------------------------------------------------------------

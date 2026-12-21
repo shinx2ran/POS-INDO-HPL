@@ -29,6 +29,7 @@ BEGIN
     WHEN 'impor_barang'            THEN RETURN _aksi_impor_barang(ctx, m);
     WHEN 'simpan_pelanggan'        THEN RETURN _aksi_simpan_pelanggan(ctx, m);
     WHEN 'simpan_syarat_pelanggan' THEN RETURN _aksi_simpan_syarat_pelanggan(ctx, m);
+    WHEN 'simpan_proyek'           THEN RETURN _aksi_simpan_proyek(ctx, m);   -- [rev 3.52] (decision 385)
     WHEN 'impor_pelanggan'         THEN RETURN _aksi_impor_pelanggan(ctx, m);
     WHEN 'ubah_keanggotaan'        THEN RETURN _aksi_ubah_keanggotaan(ctx, m);
     WHEN 'simpan_pengguna'         THEN RETURN _aksi_simpan_pengguna(ctx, m);
@@ -373,6 +374,9 @@ CREATE OR REPLACE FUNCTION simpan_pelanggan(p_uid text, p_toko uuid, p_kunci uui
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('simpan_pelanggan', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION simpan_syarat_pelanggan(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('simpan_syarat_pelanggan', p_uid, p_toko, p_kunci, p_muatan) $$;
+-- [rev 3.52] the projects (0420, decision 385)
+CREATE OR REPLACE FUNCTION simpan_proyek(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('simpan_proyek', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION impor_pelanggan(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('impor_pelanggan', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION ubah_keanggotaan(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb

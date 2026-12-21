@@ -63,7 +63,7 @@ describe("simpan_nota: a cash sale to Umum (5.3, 5.4)", () => {
       toko: { nama_nota: "CV UJI SENTOSA", alamat: "Jl. Uji Raya 1", npwp: null, telepon: "0210000000", rekening_bank: null, pkp: true } });
     expect(Object.keys(n).sort()).toEqual(["asal", "baris", "diskon", "dpp_nilai_lain", "harga_jual", "id", "jatuh_tempo",
       "jenis_nota", "kasir_nama", "kasir_uid", "kode_transaksi", "komisi", "mengganti_nota_id", "nomor", "nomor_kertas",
-      "ongkir", "pelanggan_id", "pembayaran", "pembeli", "pembulatan", "ppn", "subtotal", "tanggal", "tanggal_dimasukkan",
+      "ongkir", "pelanggan_id", "pembayaran", "pembeli", "pembulatan", "ppn", "proyek_id", "subtotal", "tanggal", "tanggal_dimasukkan",
       "tingkat_harga", "toko", "toko_id", "total", "waktu"]);
     // the totals are packages/hitung's, from the same inputs
     const h = hitungNota({ pajak: PAJAK_CV, jenis_nota: "eceran", baris: [{ qty: "2", harga_satuan: 120000 }, { qty: "2.5", harga_satuan: 9000 }],
@@ -445,14 +445,20 @@ describe("simpan_nota: customer, faktur pajak and commission", () => {
     expect((await simpanNota(k, KASIR, CV, { pelanggan_id: PLG_MATI, baris: [trip("1")] }, o1)).kode).toBe("PELANGGAN_NONAKTIF");
   });
 
-  it("a commission is recorded on the nota; its recipient and amount are checked", async () => {
-    const j = await simpanNota(k, KASIR, CV, { baris: [trip("1")], komisi: { penerima_id: PLG_KOMISI, jumlah: 5000 } }, o1);
+  // [rev 3.52] (decisions 383, 384) the commission is computed: the price difference against the recipient's own tier,
+  // without its PPN on the PKP CV; terima_komisi is no longer required. db/tests/komisi-proyek.test.ts covers it in full.
+  it("a commission is recorded on the nota; its recipient is checked and its amount computed", async () => {
+    // PLG1 (tier tukang 115,000) on a sheet at Standar 120,000: selisih 5,000, komisi bb(5,000 x 120,000, 133,200) = 4,505
+    const j = await simpanNota(k, KASIR, CV, { baris: [trip("1")], komisi: { penerima_id: PLG1, jumlah: 4505 } }, o1);
     expect(j.ok, JSON.stringify(j)).toBe(true);
-    expect(j.data.nota.komisi).toEqual({ penerima_id: PLG_KOMISI, jumlah: 5000 });
-    expect((await simpanNota(k, KASIR, CV, { baris: [trip("1")], komisi: { penerima_id: PLG1, jumlah: 5000 } }, o1)).kode).toBe("KOMISI_PENERIMA_TIDAK_VALID");
+    expect(j.data.nota.komisi).toEqual({ penerima_id: PLG1, jumlah: 4505 });
     expect((await simpanNota(k, KASIR, CV, { baris: [trip("1")], komisi: { penerima_id: UMUM, jumlah: 5000 } }, o1)).kode).toBe("KOMISI_PENERIMA_TIDAK_VALID");
-    expect((await simpanNota(k, KASIR, CV, { baris: [trip("1")], komisi: { penerima_id: PLG_KOMISI, jumlah: 120001 } }, o1)).kode).toBe("KOMISI_TIDAK_VALID");
-    expect((await simpanNota(k, KASIR, CV, { baris: [trip("1")], komisi: { penerima_id: PLG_KOMISI, jumlah: 0 } }, o1)).kode).toBe("KOMISI_TIDAK_VALID");
+    const salah = await simpanNota(k, KASIR, CV, { baris: [trip("1")], komisi: { penerima_id: PLG1, jumlah: 120001 } }, o1);
+    expect([salah.kode, salah.rincian]).toEqual(["KOMISI_BERUBAH", { komisi: 4505, selisih: 5000 }]);
+    expect((await simpanNota(k, KASIR, CV, { baris: [trip("1")], komisi: { penerima_id: PLG1, jumlah: 0 } }, o1)).kode).toBe("KOMISI_BERUBAH");
+    // PLG_KOMISI has no terms row: Standar, so a sale at Standar gives no commission
+    const nol = await simpanNota(k, KASIR, CV, { baris: [trip("1")], komisi: { penerima_id: PLG_KOMISI, jumlah: 5000 } }, o1);
+    expect([nol.kode, nol.rincian]).toEqual(["KOMISI_BERUBAH", { komisi: 0, selisih: 0 }]);
   });
 });
 

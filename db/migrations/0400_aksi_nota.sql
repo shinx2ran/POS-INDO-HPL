@@ -99,7 +99,7 @@ BEGIN
     END LOOP;
   END IF;
   v_hasil := v_hasil || jsonb_build_object('pembayaran', v_bayar);
-  -- komisi: null or {penerima_id, jumlah}; 1 <= jumlah <= total is step 14 (KOMISI_TIDAK_VALID)
+  -- komisi: null or {penerima_id, jumlah}; [rev 3.52] jumlah must equal the amount step 14 computes (KOMISI_BERUBAH)
   v_k := NULL;
   IF _m_jenis(m, 'komisi') IS NOT NULL THEN
     IF _m_jenis(m, 'komisi') <> 'object' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'komisi')); END IF;
@@ -108,6 +108,8 @@ BEGIN
   END IF;
   RETURN v_hasil || jsonb_build_object(
     'komisi', v_k,
+    -- [rev 3.52] (decision 385) proyek_id: optional, absent = none (an older device sends no key); checked in step 14
+    'proyek_id', _m_uuid(m, 'proyek_id', false, 'proyek_id'),
     'total_tampil', _m_uang(m, 'total_tampil', true, 'total_tampil', 0, 9000000000000),
     'minta_cetak', _m_bool(m, 'minta_cetak', 'minta_cetak', false),
     'salinan', _m_int(m, 'salinan', false, 'salinan', 1, 5),
@@ -208,6 +210,7 @@ DECLARE
   v_limit bigint; v_hari int; v_saldo bigint; v_lewat bigint; v_pakai_tempo boolean; v_jatuh_tempo date;
   v_ada_tempo boolean := false; v_tempo_jumlah bigint := 0;
   v_k jsonb; v_kp pelanggan;
+  v_pajak_h jsonb; v_proyek proyek; v_tingkat_komisi text; v_masuk_komisi jsonb; v_hk jsonb;
   v_kurang jsonb := '[]';
   v_nomor text; v_urut int; v_nn jsonb;
   v_nota uuid := gen_random_uuid(); v_kasir text; v_antrian uuid; v_bid uuid; v_pid uuid; v_x jsonb; v_r record;
@@ -320,10 +323,11 @@ BEGIN
   END IF;
 
   -- 11. Compute (hitung_nota's own codes are refusals)
-  v_h := hitung_nota(jsonb_build_object(
-    'pajak', jsonb_build_object('pkp', v_p.pkp, 'aturan_pembulatan', v_p.aturan_pembulatan, 'tarif_ppn_bp', v_p.tarif_ppn_bp,
+  v_pajak_h := jsonb_build_object('pkp', v_p.pkp, 'aturan_pembulatan', v_p.aturan_pembulatan, 'tarif_ppn_bp', v_p.tarif_ppn_bp,
       'dpp_pembilang', v_p.dpp_pembilang, 'dpp_penyebut', v_p.dpp_penyebut,
-      'dasar_ppn_faktur', v_p.dasar_ppn_faktur, 'dasar_ppn_eceran', v_p.dasar_ppn_eceran),
+      'dasar_ppn_faktur', v_p.dasar_ppn_faktur, 'dasar_ppn_eceran', v_p.dasar_ppn_eceran);
+  v_h := hitung_nota(jsonb_build_object(
+    'pajak', v_pajak_h,
     'jenis_nota', p_n ->> 'jenis_nota', 'baris', v_masuk_hitung, 'diskon', v_diskon, 'ongkir', v_ongkir));
   v_total := (v_h ->> 'total')::bigint;
 
@@ -439,16 +443,43 @@ BEGIN
       ELSE '{}'::jsonb END);
   END LOOP;
 
-  -- 14. Commission
+  -- 14. Project and commission [rev 3.52] (decisions 383-388). The project, when named, must exist (an inactive one is
+  -- accepted: it is only hidden from the picker). The commission is computed, never typed: the recipient (exists,
+  -- active, not Umum, not jenis 'internal', the project's tukang when a project is named; terima_komisi is not
+  -- required) has his own tier in THIS store (his syarat row here, 'standar' without one; another store's row is never
+  -- read); each goods line's price at that tier at the nota's price time (Standar fallback, NULL when the unit has no
+  -- price) is hitung_komisi's harga_dasar, on the line results of step 11 (ongkir never counts). A payload amount
+  -- that differs from the computed one, or a computed amount below 1, is KOMISI_BERUBAH {komisi, selisih}: the device
+  -- shows the new figure. The stored amount is the computed one.
+  IF p_n ->> 'proyek_id' IS NOT NULL THEN
+    SELECT * INTO v_proyek FROM proyek WHERE id = (p_n ->> 'proyek_id')::uuid;
+    IF NOT FOUND THEN PERFORM _tolak('PROYEK_TIDAK_VALID', jsonb_build_object('proyek_id', p_n ->> 'proyek_id')); END IF;
+  END IF;
   v_k := p_n -> 'komisi';
   IF jsonb_typeof(v_k) = 'object' THEN
     SELECT * INTO v_kp FROM pelanggan WHERE id = (v_k ->> 'penerima_id')::uuid;
-    IF NOT FOUND OR NOT v_kp.aktif OR v_kp.id = c_umum OR NOT v_kp.terima_komisi THEN
+    IF NOT FOUND OR NOT v_kp.aktif OR v_kp.id = c_umum OR v_kp.jenis = 'internal'
+       OR (v_proyek.id IS NOT NULL AND v_proyek.tukang_id <> v_kp.id) THEN
       PERFORM _tolak('KOMISI_PENERIMA_TIDAK_VALID', jsonb_build_object('penerima_id', v_k ->> 'penerima_id'));
     END IF;
-    IF (v_k ->> 'jumlah')::bigint NOT BETWEEN 1 AND v_total THEN
-      PERFORM _tolak('KOMISI_TIDAK_VALID', jsonb_build_object('jumlah', (v_k ->> 'jumlah')::bigint, 'total', v_total));
+    v_tingkat_komisi := coalesce((SELECT s.tingkat_harga FROM syarat_pelanggan_toko s
+                                   WHERE s.pelanggan_id = v_kp.id AND s.toko_id = p_toko), 'standar');
+    SELECT jsonb_agg(jsonb_build_object('jumlah', (h ->> 'jumlah')::bigint, 'qty', h ->> 'qty',
+             'harga_dasar', _harga_dasar_komisi((v_baris -> ((h ->> 'no_baris')::int - 1) ->> 'satuan_jual_id')::uuid,
+                                                v_tingkat_komisi, v_waktu_harga))
+             ORDER BY (h ->> 'no_baris')::int)
+      INTO v_masuk_komisi
+      FROM jsonb_array_elements(v_h -> 'baris') h WHERE h ->> 'jenis_baris' = 'barang';
+    v_hk := hitung_komisi(jsonb_build_object('pajak', v_pajak_h, 'selisih_penuh', v_p.komisi_selisih_penuh,
+                                             'baris', v_masuk_komisi));
+    IF (v_hk ->> 'komisi')::bigint < 1 OR (v_k ->> 'jumlah')::bigint <> (v_hk ->> 'komisi')::bigint THEN
+      PERFORM _tolak('KOMISI_BERUBAH', jsonb_build_object('komisi', (v_hk ->> 'komisi')::bigint,
+                                                         'selisih', (v_hk ->> 'selisih')::bigint));
     END IF;
+    IF (v_hk ->> 'komisi')::bigint NOT BETWEEN 1 AND v_total THEN    -- kept as a guard: komisi <= selisih <= the goods total
+      PERFORM _tolak('KOMISI_TIDAK_VALID', jsonb_build_object('jumlah', (v_hk ->> 'komisi')::bigint, 'total', v_total));
+    END IF;
+    v_k := jsonb_build_object('penerima_id', v_kp.id, 'jumlah', (v_hk ->> 'komisi')::bigint);
   ELSE
     v_k := NULL;
   END IF;
@@ -483,7 +514,7 @@ BEGIN
       pengaturan_pajak_id, pkp, aturan_pembulatan, tarif_ppn_bp,
       toko_nama_nota, toko_alamat, toko_npwp, toko_telepon, toko_rekening_bank, toko_merek, toko_pesan_nota,
       pembeli_nama, pembeli_alamat, pembeli_orang_badan, pembeli_jenis_identitas, pembeli_nomor_identitas,
-      komisi_penerima_id, komisi_jumlah, jatuh_tempo, catatan, keranjang_id, kunci_perangkat, permintaan_aksi_id, dibuat_pada)
+      komisi_penerima_id, komisi_jumlah, proyek_id, jatuh_tempo, catatan, keranjang_id, kunci_perangkat, permintaan_aksi_id, dibuat_pada)
   VALUES (v_nota, p_toko, v_nomor, v_urut, v_asal, v_tanggal, v_waktu,
       CASE WHEN v_asal = 'kertas' THEN v_hari_ini END, CASE WHEN v_asal = 'kertas' THEN p_opsi ->> 'nomor' END, v_mengganti,
       p_n ->> 'jenis_nota', v_p.kode_transaksi_default, ctx ->> 'uid', v_kasir, v_sesi_id, v_plg.id, v_tingkat,
@@ -496,7 +527,7 @@ BEGIN
       CASE WHEN v_plg.id = c_umum THEN 'orang_pribadi' ELSE v_plg.orang_badan END,
       CASE WHEN v_plg.id = c_umum THEN NULL ELSE v_plg.jenis_identitas END,
       CASE WHEN v_plg.id = c_umum THEN NULL ELSE v_plg.nomor_identitas END,
-      (v_k ->> 'penerima_id')::uuid, (v_k ->> 'jumlah')::bigint, v_jatuh_tempo, p_n ->> 'catatan',
+      (v_k ->> 'penerima_id')::uuid, (v_k ->> 'jumlah')::bigint, v_proyek.id, v_jatuh_tempo, p_n ->> 'catatan',
       (p_opsi ->> 'keranjang_id')::uuid, (ctx ->> 'kunci')::uuid, (ctx ->> 'permintaan_id')::uuid, v_waktu);
 
   -- 18. Line rows (the ongkir line, if any, is last)
@@ -594,6 +625,7 @@ LANGUAGE sql STABLE AS $$
                               FROM pembayaran b WHERE b.nota_id = n.id AND b.jenis IN ('pada_nota', 'pindahan')), '[]'::jsonb),
     'komisi', CASE WHEN n.komisi_penerima_id IS NULL THEN NULL
                    ELSE jsonb_build_object('penerima_id', n.komisi_penerima_id, 'jumlah', n.komisi_jumlah) END,
+    'proyek_id', n.proyek_id,   -- [rev 3.52] (decision 385)
     'baris', coalesce((SELECT jsonb_agg(jsonb_build_object('no_baris', r.no_baris, 'jenis_baris', r.jenis_baris,
                               'barang_id', r.barang_id, 'satuan_jual_id', r.satuan_jual_id, 'kode_barang', r.kode_barang,
                               'nama_barang', r.nama_barang, 'satuan', r.satuan, 'isi', (r.isi::numeric(14,3))::text,

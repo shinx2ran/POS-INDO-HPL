@@ -114,6 +114,8 @@ export interface NotaUji {
   uang_diterima?: number | null;
   persetujuan_tempo_id?: string | null;
   komisi?: { penerima_id: string; jumlah: number } | null;
+  /** [rev 3.52] sent only when set (absent = no project) */
+  proyek_id?: string | null;
   total_tampil?: number;
   minta_cetak?: boolean;
   salinan?: number | null;
@@ -135,6 +137,7 @@ export function muatanNota(n: NotaUji, total: number): Record<string, unknown> {
     persetujuan_tempo_id: n.persetujuan_tempo_id ?? null, komisi: n.komisi ?? null,
     total_tampil: n.total_tampil ?? total, minta_cetak: n.minta_cetak ?? false, salinan: n.salinan ?? null,
     perangkat: n.perangkat ?? null, catatan: n.catatan ?? null,
+    ...(n.proyek_id !== undefined ? { proyek_id: n.proyek_id } : {}),
   };
 }
 

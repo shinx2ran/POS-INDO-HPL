@@ -3,6 +3,7 @@
 --   ubah_keanggotaan, simpan_pengguna, simpan_pin, catat_coba_pin   users, membership and the PIN phase
 --   simpan_barang, ubah_harga, impor_barang                    Barang (template v5)
 --   simpan_pelanggan, simpan_syarat_pelanggan, impor_pelanggan Pelanggan (template v4)
+--   [rev 3.52] simpan_proyek                                   Proyek (the projects, decision 385)
 -- Conventions of this file (each a [Builder decision]):
 --   * A form action (simpan_*) updates an existing record by key presence: a key that is absent keeps the
 --     stored value, a key present with JSON null clears a nullable column (and is refused for a required
@@ -296,6 +297,7 @@ BEGIN
   v_r.komisi_dasar_persen := coalesce(_m_int(m, 'komisi_dasar_persen', false, 'komisi_dasar_persen', 0, 100), 50);
   v_r.komisi_tarif_bp := coalesce(_m_int(m, 'komisi_tarif_bp', false, 'komisi_tarif_bp', 0, 10000), 500);
   v_r.komisi_kode_objek := _m_teks(m, 'komisi_kode_objek', false, 'komisi_kode_objek', 20);
+  v_r.komisi_selisih_penuh := _m_bool(m, 'komisi_selisih_penuh', 'komisi_selisih_penuh', false);   -- [rev 3.52] (decision 387)
   v_r.kode_transaksi_default := coalesce(_m_teks(m, 'kode_transaksi_default', false, 'kode_transaksi_default', 2), '04');
   IF v_r.kode_transaksi_default !~ '^[0-9]{2}$' THEN
     PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'kode_transaksi_default'));
@@ -1566,6 +1568,83 @@ BEGIN
     v_baru := v_lama;
   END IF;
   RETURN jsonb_build_object('data', jsonb_build_object('syarat', _json_baris(to_jsonb(v_baru))), 'peringatan', '[]'::jsonb);
+END $$;
+
+-- Proyek: simpan_proyek (J, D) [rev 3.52] (decision 385) ----------------------------------------------------------
+-- Payload {versi, proyek: {id | null, nama, tukang_id, pemilik_rumah, alamat, catatan, aktif}}. A project is shared by
+-- both stores (no store column, like pelanggan); any selling role may create or edit one (never admin, the 4.5 matrix).
+-- Create: nama (1..80) and tukang_id required; the tukang must exist, be active, not be Umum and not be jenis
+-- 'internal' (PROYEK_TUKANG_TIDAK_VALID {tukang_id}). Edit: every key but id may be left out (kept); an unknown id is
+-- PROYEK_TIDAK_VALID {proyek_id}; a tukang_id other than the stored one is PROYEK_TUKANG_TETAP {proyek_id, tukang_id: the stored one} (make a new project);
+-- [Builder decision] the stored tukang is not checked again on an edit, so a project of a tukang switched off later
+-- can still be renamed or switched off. One name per tukang, compared by _nama_kunci (case and spaces folded):
+-- PROYEK_SUDAH_ADA {proyek_id}. The tukang row is locked (FOR NO KEY UPDATE) first, so two saves for one tukang are
+-- serialized and the name check cannot race (a nota's FK check takes only KEY SHARE, so selling is not held up).
+-- Malformed fields: MUATAN_TIDAK_VALID {kolom} as simpan_pelanggan. The audit rows carry toko_id NULL (a global row).
+CREATE OR REPLACE FUNCTION _aksi_simpan_proyek(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE
+  v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz; v_uid text := ctx ->> 'uid';
+  p jsonb; v_id uuid; v_ada boolean; v_tukang uuid; v_nama text; v_pemilik text; v_alamat text; v_catatan text;
+  v_aktif boolean; v_tk pelanggan; v_lama proyek; v_baru proyek;
+BEGIN
+  PERFORM _cek_pemanggil(ctx);
+  PERFORM _m_versi(m, 1);
+  IF _m_jenis(m, 'proyek') IS DISTINCT FROM 'object' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'proyek')); END IF;
+  p := m -> 'proyek';
+  v_id := _m_uuid(p, 'id', false, 'proyek.id');
+  v_ada := v_id IS NOT NULL;
+  v_tukang := _m_uuid(p, 'tukang_id', NOT v_ada, 'proyek.tukang_id');
+  v_nama := _m_teks(p, 'nama', NOT v_ada OR p ? 'nama', 'proyek.nama', 80);
+  v_pemilik := _m_teks(p, 'pemilik_rumah', false, 'proyek.pemilik_rumah', 80);
+  v_alamat := _m_teks(p, 'alamat', false, 'proyek.alamat', 200);
+  v_catatan := _m_teks(p, 'catatan', false, 'proyek.catatan', 200);
+  v_aktif := _m_bool(p, 'aktif', 'proyek.aktif', NULL);
+  IF v_ada THEN
+    SELECT * INTO v_lama FROM proyek WHERE id = v_id;
+    IF NOT FOUND THEN PERFORM _tolak('PROYEK_TIDAK_VALID', jsonb_build_object('proyek_id', v_id)); END IF;
+    IF v_tukang IS NOT NULL AND v_tukang <> v_lama.tukang_id THEN
+      PERFORM _tolak('PROYEK_TUKANG_TETAP', jsonb_build_object('proyek_id', v_id, 'tukang_id', v_lama.tukang_id));
+    END IF;
+    v_tukang := v_lama.tukang_id;
+  END IF;
+  -- the tukang row first (serializes the saves of one tukang), then the project row
+  SELECT * INTO v_tk FROM pelanggan x WHERE x.id = v_tukang FOR NO KEY UPDATE;
+  IF NOT v_ada AND (NOT FOUND OR NOT v_tk.aktif OR v_tk.id = '00000000-0000-0000-0000-000000000001' OR v_tk.jenis = 'internal') THEN
+    PERFORM _tolak('PROYEK_TUKANG_TIDAK_VALID', jsonb_build_object('tukang_id', v_tukang));
+  END IF;
+  IF v_ada THEN
+    SELECT * INTO v_lama FROM proyek WHERE id = v_id FOR UPDATE;
+    v_baru := v_lama;
+    v_baru.nama := coalesce(v_nama, v_lama.nama);
+    v_baru.pemilik_rumah := CASE WHEN p ? 'pemilik_rumah' THEN v_pemilik ELSE v_lama.pemilik_rumah END;
+    v_baru.alamat := CASE WHEN p ? 'alamat' THEN v_alamat ELSE v_lama.alamat END;
+    v_baru.catatan := CASE WHEN p ? 'catatan' THEN v_catatan ELSE v_lama.catatan END;
+    v_baru.aktif := coalesce(v_aktif, v_lama.aktif);
+  ELSE
+    v_baru.id := gen_random_uuid(); v_baru.tukang_id := v_tukang; v_baru.nama := v_nama;
+    v_baru.pemilik_rumah := v_pemilik; v_baru.alamat := v_alamat; v_baru.catatan := v_catatan;
+    v_baru.aktif := coalesce(v_aktif, true);
+    v_baru.dibuat_pada := v_waktu; v_baru.dibuat_oleh := v_uid; v_baru.diubah_pada := v_waktu; v_baru.diubah_oleh := v_uid;
+  END IF;
+  v_baru.nama_kunci := _nama_kunci(v_baru.nama);
+  IF EXISTS (SELECT 1 FROM proyek x WHERE x.tukang_id = v_tukang AND x.nama_kunci = v_baru.nama_kunci AND x.id <> v_baru.id) THEN
+    PERFORM _tolak('PROYEK_SUDAH_ADA', jsonb_build_object('proyek_id',
+      (SELECT x.id FROM proyek x WHERE x.tukang_id = v_tukang AND x.nama_kunci = v_baru.nama_kunci AND x.id <> v_baru.id)));
+  END IF;
+  IF NOT v_ada THEN
+    INSERT INTO proyek (id, nama, nama_kunci, tukang_id, pemilik_rumah, alamat, catatan, aktif,
+                        dibuat_pada, dibuat_oleh, diubah_pada, diubah_oleh)
+    VALUES (v_baru.id, v_baru.nama, v_baru.nama_kunci, v_baru.tukang_id, v_baru.pemilik_rumah, v_baru.alamat, v_baru.catatan,
+            v_baru.aktif, v_baru.dibuat_pada, v_baru.dibuat_oleh, v_baru.diubah_pada, v_baru.diubah_oleh)
+    RETURNING * INTO v_baru;
+    PERFORM _audit(ctx, NULL, 'proyek', v_baru.id::text, NULL, to_jsonb(v_baru));
+  ELSIF (to_jsonb(v_baru) - 'diubah_pada' - 'diubah_oleh') IS DISTINCT FROM (to_jsonb(v_lama) - 'diubah_pada' - 'diubah_oleh') THEN
+    UPDATE proyek SET nama = v_baru.nama, nama_kunci = v_baru.nama_kunci, pemilik_rumah = v_baru.pemilik_rumah,
+           alamat = v_baru.alamat, catatan = v_baru.catatan, aktif = v_baru.aktif, diubah_pada = v_waktu, diubah_oleh = v_uid
+     WHERE id = v_id RETURNING * INTO v_baru;
+    PERFORM _audit(ctx, NULL, 'proyek', v_id::text, to_jsonb(v_lama), to_jsonb(v_baru));
+  END IF;
+  RETURN jsonb_build_object('data', jsonb_build_object('proyek', _json_baris(to_jsonb(v_baru))), 'peringatan', '[]'::jsonb);
 END $$;
 
 -- One Pelanggan row of the file merged onto a stored customer (p_lama, all NULL for a new code): the

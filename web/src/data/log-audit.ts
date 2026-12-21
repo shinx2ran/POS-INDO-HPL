@@ -6,7 +6,7 @@ import { rupiah, tanggalTampil } from "./waktu.ts";
 /** The "Jenis" select: each choice is a list of log_audit.tabel values (every table an action writes, db/migrations). */
 export const JENIS_AUDIT: { kode: string; label: string; tabel: string[] }[] = [
   { kode: "barang", label: "Barang dan harga", tabel: ["barang", "satuan_jual", "harga", "barang_toqoo"] },
-  { kode: "pelanggan", label: "Pelanggan", tabel: ["pelanggan", "syarat_pelanggan_toko"] },
+  { kode: "pelanggan", label: "Pelanggan", tabel: ["pelanggan", "syarat_pelanggan_toko", "proyek"] },
   { kode: "supplier", label: "Supplier", tabel: ["supplier", "syarat_supplier_toko"] },
   { kode: "pengguna", label: "Pengguna dan toko", tabel: ["pengguna", "rahasia_pengguna", "keanggotaan_toko", "toko", "pengaturan_pajak"] },
   { kode: "penjualan", label: "Penjualan", tabel: ["nota", "kejadian_nota", "nota_ditahan"] },
@@ -28,7 +28,7 @@ export function tabelUntuk(kode: string): string[] {
 
 const LABEL_TABEL: Record<string, string> = {
   barang: "Barang", satuan_jual: "Satuan jual", harga: "Harga", barang_toqoo: "Kode lama barang",
-  pelanggan: "Pelanggan", syarat_pelanggan_toko: "Syarat pelanggan",
+  pelanggan: "Pelanggan", syarat_pelanggan_toko: "Syarat pelanggan", proyek: "Proyek",
   supplier: "Supplier", syarat_supplier_toko: "Syarat supplier",
   pengguna: "Pengguna", rahasia_pengguna: "PIN pengguna", keanggotaan_toko: "Keanggotaan toko", toko: "Toko", pengaturan_pajak: "Pengaturan pajak",
   nota: "Nota", kejadian_nota: "Kejadian nota", nota_ditahan: "Nota ditahan",
@@ -46,7 +46,7 @@ const LABEL_TABEL: Record<string, string> = {
 const LABEL_AKSI: Record<string, string> = {
   buka_sesi_kas: "Buka sesi kas", tutup_sesi_kas: "Tutup sesi kas", simpan_toko: "Simpan toko", tambah_pengaturan_pajak: "Tambah pengaturan pajak",
   simpan_barang: "Simpan barang", ubah_harga: "Ubah harga", impor_barang: "Impor barang", simpan_pelanggan: "Simpan pelanggan",
-  simpan_syarat_pelanggan: "Simpan syarat pelanggan", impor_pelanggan: "Impor pelanggan", ubah_keanggotaan: "Ubah keanggotaan",
+  simpan_syarat_pelanggan: "Simpan syarat pelanggan", simpan_proyek: "Simpan proyek", impor_pelanggan: "Impor pelanggan", ubah_keanggotaan: "Ubah keanggotaan",
   simpan_pengguna: "Simpan pengguna", simpan_pin: "Simpan PIN", catat_coba_pin: "Coba PIN", simpan_nota: "Simpan nota", simpan_keranjang: "Simpan keranjang",
   catat_kas_masuk: "Kas masuk", catat_kas_keluar: "Kas keluar", setor_bank: "Setor bank", terima_pembayaran_tempo: "Terima pembayaran tempo",
   minta_cetak: "Minta cetak", tandai_cetak: "Tandai cetak", tahan_nota: "Tahan nota", lanjutkan_nota_ditahan: "Lanjutkan nota ditahan",

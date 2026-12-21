@@ -1,6 +1,7 @@
 -- 0100_hitung.sql: the pure calculation functions (spec 3.2-3.7, Appendix B "Pure" and "Rev 3 pure").
 -- Twins of packages/hitung (TypeScript): pecah_ppn ≡ pecahPpn, bagi_proporsional ≡ bagiProporsional,
--- hitung_nota ≡ hitungNota, hitung_pembelian ≡ hitungPembelian. bagi_bulat lives in 0010_dasar.sql.
+-- hitung_nota ≡ hitungNota, hitung_pembelian ≡ hitungPembelian, [rev 3.52] hitung_komisi ≡ hitungKomisi. bagi_bulat lives in
+-- 0010_dasar.sql.
 --
 -- Integer rules (3.6): every product is formed in numeric, never bigint; money inputs are capped at
 -- 9 000 000 000 000; refusals use _tolak with the same codes and rincian as GalatHitung in TS.
@@ -17,7 +18,7 @@
 -- the same on both sides; '.5', '1.', '1e2', ' 1', '+1' are outside the contract (TS refuses them,
 -- PostgreSQL's numeric input reads them).
 --
--- IMMUTABLE functions that raise (bagi_bulat, pecah_ppn, bagi_proporsional, hitung_nota,
+-- IMMUTABLE functions that raise (bagi_bulat, pecah_ppn, bagi_proporsional, hitung_nota, hitung_komisi,
 -- hitung_pembelian): PostgreSQL may run an IMMUTABLE call whose arguments are all constants while it
 -- plans the query, also inside a CASE branch that is never taken. `SELECT CASE WHEN x > 0 THEN
 -- bagi_bulat(1, 0) END FROM t` raises PT422 although x > 0 is false on every row. Rule for later
@@ -453,4 +454,107 @@ BEGIN
     'harga_jual', t_hj::bigint, 'dpp_nilai_lain', t_dpp::bigint, 'ppn', t_ppn::bigint,
     'pembulatan_pajak', t_pb::bigint, 'total', t_total::bigint, 'dasar_biaya', t_dasar::bigint,
     'nilai_stok', t_stok::bigint, 'pembulatan_nilai', (t_dasar - t_stok)::bigint, 'baris', v_hasil);
+END $$;
+
+-- hitung_komisi(masukan) (3.6 [rev 3.52], decisions 383, 387, 388): the commission of a nota, the price difference
+-- between what the buyer pays and the recipient's own tier price. Input:
+--   {pajak: {pkp, aturan_pembulatan, tarif_ppn_bp, dpp_pembilang, dpp_penyebut} (hitung_nota's object; other keys
+--    ignored), selisih_penuh: bool (pengaturan_pajak.komisi_selisih_penuh),
+--    baris: [{jumlah, qty, harga_dasar}]}  -- the goods lines only, in nota order: jumlah = the line's net amount of
+--    hitung_nota (after its share of the nota discount), qty its quantity text, harga_dasar the recipient's price of
+--    that selling unit (whole rupiah) or null (the unit has no price at all: no difference on that line).
+-- Per line dasar_i = bb(qty_milli·harga_dasar, 1000), exactly as a line's bruto; dasar_i = jumlah_i when harga_dasar is
+-- null. selisih = Σ (jumlah_i − dasar_i), netted over the nota (a line below the recipient's price reduces it).
+-- komisi = 0 when selisih <= 0; else selisih when selisih_penuh or not pkp; else pecah_ppn(selisih, pajak).harga_jual
+-- (the difference without its PPN, which stays with the store). Output {selisih, komisi}.
+-- Check order (identical in TS): object (MUATAN_TIDAK_VALID), pajak (PENGATURAN_PAJAK_TIDAK_DIDUKUNG), selisih_penuh
+-- (MUATAN_TIDAK_VALID), baris (MUATAN_TIDAK_VALID / BARIS_KOSONG / BARIS_TERLALU_BANYAK), per line jumlah
+-- (MUATAN_TIDAK_VALID {baris: i}), qty (QTY_TIDAK_VALID {baris: i}), harga_dasar (HARGA_TIDAK_VALID {baris: i}); then
+-- a dasar_i above 9e12 or Σ jumlah above 9e12 (TOTAL_TIDAK_VALID).
+CREATE OR REPLACE FUNCTION hitung_komisi(p_masukan jsonb) RETURNS jsonb
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+DECLARE
+  v_pajak jsonb;
+  v_baris jsonb;
+  v_b jsonb;
+  v_n int;
+  v_jumlah numeric[] := '{}';
+  v_qty numeric[] := '{}';
+  v_dasar numeric[] := '{}';
+  v_x numeric;
+  v_sum numeric := 0;
+  v_selisih numeric := 0;
+  v_komisi numeric := 0;
+BEGIN
+  IF jsonb_typeof(p_masukan) IS DISTINCT FROM 'object' THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID');
+  END IF;
+  v_pajak := p_masukan->'pajak';
+  PERFORM pecah_ppn(0, v_pajak);
+  IF jsonb_typeof(p_masukan->'selisih_penuh') IS DISTINCT FROM 'boolean' THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID');
+  END IF;
+  v_baris := p_masukan->'baris';
+  IF jsonb_typeof(v_baris) IS DISTINCT FROM 'array' THEN
+    PERFORM _tolak('MUATAN_TIDAK_VALID');
+  END IF;
+  v_n := jsonb_array_length(v_baris);
+  IF v_n = 0 THEN PERFORM _tolak('BARIS_KOSONG'); END IF;
+  IF v_n > 150 THEN PERFORM _tolak('BARIS_TERLALU_BANYAK'); END IF;
+  FOR i IN 1..v_n LOOP
+    v_b := v_baris->(i - 1);
+    IF jsonb_typeof(v_b) = 'object' AND jsonb_typeof(v_b->'jumlah') = 'number' THEN
+      v_x := (v_b->>'jumlah')::numeric;
+    ELSE
+      v_x := NULL;
+    END IF;
+    IF v_x IS NULL OR v_x <> trunc(v_x) OR v_x < 0 OR v_x > 9000000000000 THEN
+      PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('baris', i));
+    END IF;
+    v_jumlah[i] := v_x;
+    IF jsonb_typeof(v_b) = 'object' AND jsonb_typeof(v_b->'qty') = 'string'
+       AND (v_b->>'qty') ~ '^[0-9]{1,11}(\.[0-9]{1,3})?$' THEN
+      v_x := (v_b->>'qty')::numeric * 1000;
+    ELSE
+      v_x := NULL;
+    END IF;
+    IF v_x IS NULL OR v_x <= 0 THEN
+      PERFORM _tolak('QTY_TIDAK_VALID', jsonb_build_object('baris', i));
+    END IF;
+    v_qty[i] := v_x;
+    -- harga_dasar: a whole number 0..9e12, or null / absent (no price: dasar = jumlah)
+    IF jsonb_typeof(v_b->'harga_dasar') IS NULL OR jsonb_typeof(v_b->'harga_dasar') = 'null' THEN
+      v_dasar[i] := NULL;
+    ELSE
+      IF jsonb_typeof(v_b->'harga_dasar') = 'number' THEN
+        v_x := (v_b->>'harga_dasar')::numeric;
+      ELSE
+        v_x := NULL;
+      END IF;
+      IF v_x IS NULL OR v_x <> trunc(v_x) OR v_x < 0 OR v_x > 9000000000000 THEN
+        PERFORM _tolak('HARGA_TIDAK_VALID', jsonb_build_object('baris', i));
+      END IF;
+      v_dasar[i] := v_x;
+    END IF;
+  END LOOP;
+  FOR i IN 1..v_n LOOP
+    IF v_dasar[i] IS NULL THEN
+      v_dasar[i] := v_jumlah[i];
+    ELSE
+      v_dasar[i] := bagi_bulat(v_qty[i] * v_dasar[i], 1000);
+      -- SPEC-QUESTION: no code is named for a recipient's line price above 9e12; TOTAL_TIDAK_VALID (as TS).
+      IF v_dasar[i] > 9000000000000 THEN PERFORM _tolak('TOTAL_TIDAK_VALID'); END IF;
+    END IF;
+    v_sum := v_sum + v_jumlah[i];
+    v_selisih := v_selisih + (v_jumlah[i] - v_dasar[i]);
+  END LOOP;
+  IF v_sum > 9000000000000 THEN PERFORM _tolak('TOTAL_TIDAK_VALID'); END IF;
+  IF v_selisih > 0 THEN
+    IF (p_masukan->>'selisih_penuh')::boolean OR NOT (v_pajak->>'pkp')::boolean THEN
+      v_komisi := v_selisih;
+    ELSE
+      v_komisi := (pecah_ppn(v_selisih::bigint, v_pajak)->>'harga_jual')::numeric;
+    END IF;
+  END IF;
+  RETURN jsonb_build_object('selisih', v_selisih::bigint, 'komisi', v_komisi::bigint);
 END $$;

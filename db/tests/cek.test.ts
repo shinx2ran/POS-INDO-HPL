@@ -742,6 +742,16 @@ export const KASUS: Kasus[] = [
   k("MU21", "membalik", { jenis: "biaya", slip_gaji_id: null }), // a 'gaji' payment is mirrored by a 'gaji' row
   k("MU21", "membalik", { jumlah: 2979999 }),
   k("SLB1", "dibayar", { slip_gaji_id: SLG1 }), // SLG1 is paid (MU19) and not given back
+  // [rev 3.52] 2.3.55 proyek (decision 385): PRY1 is C2's "Rumah Uji  Satu"
+  k("PRY1", "nama", { nama: " ", nama_kunci: "" }),
+  k("PRY1", "nama", { nama: PANJANG(81), nama_kunci: PANJANG(81) }),
+  k("PRY1", "nama_kunci", { nama_kunci: "Rumah Uji Satu" }),
+  k("PRY1", "nama_kunci", { nama_kunci: "rumah uji  satu" }),
+  k("PRY1", "umum", { tukang_id: UMUM }),
+  k("PRY1", "tukang", { tukang_id: C1 }, true), // the tukang never changes
+  k("PRY1", "pemilik_rumah", { pemilik_rumah: PANJANG(81) }),
+  k("PRY1", "alamat", { alamat: PANJANG(201) }),
+  k("PRY1", "catatan", { catatan: PANJANG(201) }),
 ];
 
 let db: DbUji;
@@ -771,10 +781,10 @@ async function coba(c: Kasus): Promise<string> {
 }
 
 describe("the world (one valid row or more in every table) is accepted", () => {
-  it("every one of the 58 tables has a row, inserted inside a routine", async () => {
+  it("every one of the 59 tables has a row, inserted inside a routine", async () => {
     const r = await db.klien.query(`SELECT c.relname, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I', c.relname), false, true, '')))[1]::text::int AS n
       FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> '_migrasi_sql' ORDER BY 1`);
-    expect(r.rows).toHaveLength(58);
+    expect(r.rows).toHaveLength(59);
     expect(r.rows.filter((x) => x.n < 1).map((x) => x.relname)).toEqual([]);
   });
   it("fractional quantities round half up in the row rules (bruto 1.5 x 1001 = 1502, nilai 0.5 x 8001 = 4001)", async () => {
@@ -1035,13 +1045,13 @@ describe("rules with several branches: each branch refuses on its own", () => {
 });
 
 describe("_nama_kunci (0010) and the expression inlined in the row rules (0040) are the same", () => {
-  it("the inlined text in _cek_supplier and _cek_kategori_biaya is _nama_kunci's body with p = NEW.nama", () => {
+  it("the inlined text in _cek_supplier, _cek_kategori_biaya and _cek_proyek is _nama_kunci's body with p = NEW.nama", () => {
     const dasar = fs.readFileSync(path.join(AKAR, "db", "migrations", "0010_dasar.sql"), "utf8");
     const badan = dasar.match(/FUNCTION _nama_kunci\(p text\)[\s\S]*?\$\$\s*SELECT ([^\n]+)\n\$\$/)?.[1].trim();
     expect(badan).toBe("lower(regexp_replace(btrim(p, ' '), ' {2,}', ' ', 'g'))");
     const cek = fs.readFileSync(path.join(AKAR, "db", "migrations", "0040_cek.sql"), "utf8");
     const sebaris = [...cek.matchAll(/NEW\.nama_kunci IS DISTINCT FROM (.+?) THEN/g)].map((m) => m[1]);
-    expect(sebaris).toHaveLength(2);
+    expect(sebaris).toHaveLength(3); // supplier, kategori_biaya, [rev 3.52] proyek
     for (const x of sebaris) expect(x).toBe(badan!.replace("(p,", "(NEW.nama,"));
   });
   // ordinary spaces folded; U+00A0, tabs and other whitespace kept; case folded
@@ -1082,6 +1092,6 @@ describe("search_path: a session's temporary table cannot stand in for one of ou
       AND p.proconfig IS DISTINCT FROM ARRAY['search_path=public, pg_temp']`);
     expect(r.rows).toEqual([]);
     const n = await db.klien.query("SELECT count(*)::int AS n FROM pg_proc WHERE proname LIKE '\\_cek\\_%' AND prorettype = 'trigger'::regtype");
-    expect(n.rows[0].n).toBe(57);
+    expect(n.rows[0].n).toBe(58);
   });
 });

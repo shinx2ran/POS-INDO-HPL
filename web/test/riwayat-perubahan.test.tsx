@@ -123,7 +123,7 @@ describe("Riwayat perubahan", () => {
     await u.selectOptions(screen.getByRole("combobox", { name: "Jenis" }), "Pelanggan");
     await waitFor(async () => expect((await barisData()).length).toBe(1));
     const terakhir = mata.mock.calls.at(-1)!;
-    expect(terakhir[3]).toEqual(["pelanggan", "syarat_pelanggan_toko"]);
+    expect(terakhir[3]).toEqual(["pelanggan", "syarat_pelanggan_toko", "proyek"]);
     expect(terakhir[4]).toBe(200);
     expect(terakhir[5]).toBe(0);
     await u.selectOptions(screen.getByRole("combobox", { name: "Jenis" }), "Semua");
@@ -181,7 +181,7 @@ describe("Riwayat perubahan", () => {
     await u.selectOptions(jenisPilih(), "Barang dan harga");     // newer read, held
     expect(menunggu.length).toBe(2);
     const [lama, baru] = menunggu.splice(0) as [Tertahan, Tertahan];
-    expect(lama.args[3]).toEqual(["pelanggan", "syarat_pelanggan_toko"]);
+    expect(lama.args[3]).toEqual(["pelanggan", "syarat_pelanggan_toko", "proyek"]);
     await lepas(baru);
     await waitFor(async () => expect((await barisData()).length).toBe(2));
     await lepas(lama);                                           // the older answer lands last

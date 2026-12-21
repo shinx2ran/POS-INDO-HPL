@@ -2,7 +2,7 @@
 --   _matriks_aksi, _aksi_dikenal, _peran_boleh, _jalur_boleh, _aksi_rahasia   the 4.5 matrix
 --   _cek_pemanggil, _peran_di                                                  membership and role
 --   _kunci_toko                                                                the store lock
---   _nomor_nota_berikut, _pengaturan_pajak_berlaku, _harga_berlaku,
+--   _nomor_nota_berikut, _pengaturan_pajak_berlaku, _harga_berlaku, [rev 3.52] _harga_dasar_komisi,
 --   _saldo_tempo, _dibayar, _ambil_stok_fifo                                   the 4.3 algorithms
 --   _audit, _catat_galat                                                       the two logs
 -- None reads the clock: every time comes from ctx (4.1). Every function here is owner-only (0980), except
@@ -55,6 +55,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('impor_barang',                 '{pemilik}',                    '{A,B,C,T}'),
     ('simpan_pelanggan',             '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),
     ('simpan_syarat_pelanggan',      '{pemilik}',                    '{A,B,C,T}'),
+    ('simpan_proyek',                '{kasir,kasir_senior,pemilik}', '{A,B,C,T}'),   -- [rev 3.52] (decision 385): never admin
     ('impor_pelanggan',              '{pemilik}',                    '{A,B,C,T}'),
     ('ubah_keanggotaan',             '{pemilik}',                    '{A,B,C,T}'),
     ('simpan_pengguna',              '{pemilik}',                    '{S,T}'),
@@ -233,6 +234,26 @@ BEGIN
     END IF;
   END IF;
   PERFORM _tolak('HARGA_TIDAK_ADA', jsonb_build_object('satuan_jual_id', p_satuan_jual));   -- 3
+  RETURN NULL;
+END $$;
+
+-- [rev 3.52] (decision 383) The commission recipient's price of a selling unit at a tier and an instant: the rules of
+-- _harga_berlaku (the newest row of that tier at p_waktu; else the newest Standar row), but NULL instead of the
+-- HARGA_TIDAK_ADA refusal when the unit has no price at all (step 14: that line then gives no difference).
+CREATE OR REPLACE FUNCTION _harga_dasar_komisi(p_satuan_jual uuid, p_tingkat text, p_waktu timestamptz) RETURNS bigint
+LANGUAGE plpgsql STABLE AS $$
+DECLARE v_h harga;
+BEGIN
+  SELECT * INTO v_h FROM harga
+   WHERE satuan_jual_id = p_satuan_jual AND tingkat = p_tingkat AND dibuat_pada <= p_waktu
+   ORDER BY dibuat_pada DESC LIMIT 1;
+  IF FOUND AND v_h.harga IS NOT NULL THEN RETURN v_h.harga; END IF;
+  IF p_tingkat <> 'standar' THEN
+    SELECT * INTO v_h FROM harga
+     WHERE satuan_jual_id = p_satuan_jual AND tingkat = 'standar' AND dibuat_pada <= p_waktu
+     ORDER BY dibuat_pada DESC LIMIT 1;
+    IF FOUND AND v_h.harga IS NOT NULL THEN RETURN v_h.harga; END IF;
+  END IF;
   RETURN NULL;
 END $$;
 

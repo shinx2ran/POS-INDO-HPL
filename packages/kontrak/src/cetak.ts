@@ -70,6 +70,8 @@ export interface NotaBaca {
   pembulatan: Int64;
   komisiPenerimaId: string | null;
   komisiJumlah: Int64 | null;
+  /** [rev 3.52] (decision 385) the project (absent in a read made before it: none) */
+  proyekId?: string | null;
   menggantiNotaId: string | null;
   pkp: boolean;
   tokoNamaNota: string;
@@ -150,6 +152,7 @@ export function notaDariBaris(r: NotaBaca): NotaLengkap {
     pembayaran,
     komisi: r.komisiPenerimaId === null || r.komisiPenerimaId === undefined ? null
       : { penerima_id: id(r.komisiPenerimaId), jumlah: uang(r.komisiJumlah ?? 0) },
+    proyek_id: idNull(r.proyekId ?? null),
     baris,
   };
 }

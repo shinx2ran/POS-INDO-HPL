@@ -130,6 +130,8 @@ export interface NotaLengkap {
   jatuh_tempo: string | null;
   pembayaran: PembayaranNota[];
   komisi: { penerima_id: string; jumlah: number } | null;
+  /** [rev 3.52] (decision 385) the project the sale is for (NULL = none) */
+  proyek_id: string | null;
   baris: BarisNotaLengkap[];
 }
 
@@ -245,6 +247,15 @@ export interface DataSimpanKategoriBiaya {
 /** [rev 3.49] data of tandai_kategori_biaya (decision 346). */
 export interface DataTandaiKategoriBiaya {
   kategori_mutasi_uang: KategoriMutasiUangBaris;
+}
+/** [rev 3.52] A proyek row (2.3.55) as simpan_proyek answers it (decision 385). */
+export interface ProyekBaris {
+  id: string; nama: string; nama_kunci: string; tukang_id: string; pemilik_rumah: string | null; alamat: string | null;
+  catatan: string | null; aktif: boolean; dibuat_pada: string; dibuat_oleh: string; diubah_pada: string; diubah_oleh: string;
+}
+/** [rev 3.52] data of simpan_proyek (decision 385). */
+export interface DataSimpanProyek {
+  proyek: ProyekBaris;
 }
 /** [rev 3.51] A karyawan row (2.3.52) as simpan_karyawan answers it (decision 373). */
 export interface KaryawanBaris {
