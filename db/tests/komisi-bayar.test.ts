@@ -181,8 +181,9 @@ describe("the identity rule", () => {
   it("PPh 21 above 0 needs a 16-digit NIK or NPWP: PLG1 has none (KOMISI_PERLU_IDENTITAS); at a rate of 0 he is paid without", async () => {
     await jualKomisi(PLG1);
     expect(tolak(await bayar(KASIR, PLG1, 1000))).toEqual(["KOMISI_PERLU_IDENTITAS", { penerima_id: PLG1 }]);
-    // a bruto whose PPh 21 rounds to 0 needs no identity
-    expect((await bayar(KASIR, PLG1, 19, { neto_tampil: 19 })).ok).toBe(true);
+    // [review of K2] a bruto whose PPh 21 rounds to 0 needs the identity too while the rate is above 0: paying in
+    // pieces of 19 rupiah must not get round the rule
+    expect(tolak(await bayar(KASIR, PLG1, 19, { neto_tampil: 19 }))).toEqual(["KOMISI_PERLU_IDENTITAS", { penerima_id: PLG1 }]);
     // from 2027-01-20 the CV withholds nothing (a new tax row): paid from the bank account without identity
     await aksiOk(k, PEMILIK, CV, "tambah_pengaturan_pajak", { versi: 1, berlaku_mulai: "2027-01-20", pkp: true, komisi_tarif_bp: 0 }, { waktu: W0 });
     const j = await bayar(PEMILIK, PLG1, 1000, { tempat: "rekening", neto_tampil: 1000 }, { waktu: "2027-01-20T03:00:00.000Z" });
@@ -217,6 +218,8 @@ describe("the balance", () => {
     await batalkan(n);
     expect(await saldo(P.b)).toBe(-4505);
     expect(tolak(await bayar(KASIR, P.b, 1, { neto_tampil: 1 }))).toEqual(["KOMISI_MELEBIHI_SALDO", { saldo: -4505 }]);
+    // [review of K2] a payment may not name a nota that has ended as the nota it pays
+    expect((await bayar(KASIR, P.b, 1, { neto_tampil: 1, nota_id: n })).kode).toBe("NOTA_SUDAH_BERAKHIR");
     await jualKomisi(P.b);
     expect(await saldo(P.b)).toBe(0);
     await jualKomisi(P.b);

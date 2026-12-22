@@ -40,11 +40,12 @@ $$;
 --      BELUM_MULAI_JUAL {mulai_jual} before the store's first selling day (as catat_biaya);
 --   5. the recipient exists and is not Umum (KOMISI_PENERIMA_TIDAK_VALID {penerima_id}); an inactive one may be paid;
 --   6. nota_id, when given: a nota of this store whose komisi_penerima_id is the recipient, else NOTA_TIDAK_DITEMUKAN
---      {nota_id} (another store's nota and another recipient's alike);
+--      {nota_id} (another store's nota and another recipient's alike); one that has ended is NOTA_SUDAH_BERAKHIR {nota_id};
 --   7. the tax row in force on ctx.tanggal (_pengaturan_pajak_berlaku; none: PENGATURAN_PAJAK_TIDAK_ADA) gives
 --      komisi_dasar_persen, komisi_tarif_bp and komisi_kode_objek; pph21 and neto by potong_komisi;
 --   8. bruto <= the balance (_saldo_komisi), else KOMISI_MELEBIHI_SALDO {saldo};
---   9. pph21 > 0 needs the recipient's jenis_identitas 'npwp' or 'nik' with a 16-digit nomor_identitas, else
+--   9. a rate above 0 (komisi_dasar_persen > 0 and komisi_tarif_bp > 0) needs the recipient's jenis_identitas 'npwp'
+--      or 'nik' with a 16-digit nomor_identitas, also when this payment's pph21 rounds to 0, else
 --      KOMISI_PERLU_IDENTITAS {penerima_id}; a neto below 1 (a rate of 100 %) is KOMISI_TIDAK_VALID {bruto, pph21};
 --  10. neto_tampil (what the screen showed the cashier) must equal neto, else KOMISI_BERUBAH {bruto, pph21, neto};
 --  11. on kas the office cash for neto (SALDO_KAS_KURANG {saldo, jumlah});
@@ -88,6 +89,10 @@ BEGIN
        SELECT 1 FROM nota n WHERE n.id = v_nota AND n.toko_id = v_toko AND n.komisi_penerima_id = v_p.id) THEN
     PERFORM _tolak('NOTA_TIDAK_DITEMUKAN', jsonb_build_object('nota_id', v_nota));
   END IF;
+  -- [review of K2] (decision 399) the nota a payment names must not have ended: its commission no longer counts
+  IF v_nota IS NOT NULL AND EXISTS (SELECT 1 FROM kejadian_nota kj WHERE kj.nota_akhir = v_nota) THEN
+    PERFORM _tolak('NOTA_SUDAH_BERAKHIR', jsonb_build_object('nota_id', v_nota));
+  END IF;
   v_pj := _pengaturan_pajak_berlaku(v_toko, v_tanggal);                  -- 7
   IF v_pj.id IS NULL THEN PERFORM _tolak('PENGATURAN_PAJAK_TIDAK_ADA', jsonb_build_object('tanggal', v_tanggal)); END IF;
   v_potong := potong_komisi(v_bruto, v_pj.komisi_dasar_persen, v_pj.komisi_tarif_bp);
@@ -95,7 +100,10 @@ BEGIN
   v_neto := (v_potong ->> 'neto')::bigint;
   v_saldo := _saldo_komisi(v_toko, v_p.id);                              -- 8
   IF v_bruto > v_saldo THEN PERFORM _tolak('KOMISI_MELEBIHI_SALDO', jsonb_build_object('saldo', v_saldo)); END IF;
-  IF v_pph > 0 AND NOT (v_p.jenis_identitas IN ('npwp', 'nik') AND coalesce(v_p.nomor_identitas ~ '^[0-9]{16}$', false)) THEN   -- 9
+  -- 9. [review of K2] (decision 399) judged on the rate, not on this payment's pph21: a bruto whose pph21 rounds to 0
+  -- (19 rupiah at 2.5 %) needs the identity too, so paying in small pieces does not get round the rule
+  IF v_pj.komisi_dasar_persen > 0 AND v_pj.komisi_tarif_bp > 0
+     AND NOT (v_p.jenis_identitas IN ('npwp', 'nik') AND coalesce(v_p.nomor_identitas ~ '^[0-9]{16}$', false)) THEN
     PERFORM _tolak('KOMISI_PERLU_IDENTITAS', jsonb_build_object('penerima_id', v_p.id));
   END IF;
   IF v_neto < 1 THEN PERFORM _tolak('KOMISI_TIDAK_VALID', jsonb_build_object('bruto', v_bruto, 'pph21', v_pph)); END IF;
