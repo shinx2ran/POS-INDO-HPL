@@ -179,6 +179,18 @@ describe("simpan_nota step 14: the computed commission (decisions 383, 384, 388)
     expect(berubah(await komisi({ pelanggan_id: PLG1, baris: [trip("1")] }, PLG1, 4505))).toEqual(["KOMISI_BERUBAH", { komisi: 0, selisih: 0 }]);
     expect(berubah(await komisi({ baris: [trip("1", 110000)] }, PLG1, 1))).toEqual(["KOMISI_BERUBAH", { komisi: 0, selisih: -5000 }]);
   });
+  // [rev 3.53] (decision 398) The device names the recipient even when its own figure is 0, so the database always
+  // computes: a device that is behind (a stale price list, a recipient tier it could not read) cannot lose a commission.
+  it("jumlah 0 with a recipient: the database still computes; a real difference is KOMISI_BERUBAH, none saves without commission", async () => {
+    expect(berubah(await komisi({ baris: [trip("1")] }, PLG1, 0))).toEqual(["KOMISI_BERUBAH", { komisi: 4505, selisih: 5000 }]);
+    const j = await komisi({ pelanggan_id: PLG1, baris: [trip("1")] }, PLG1, 0);   // the buyer at the recipient's own tier
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    expect(j.data.nota).toMatchObject({ komisi: null, total: 115000 });
+    const r = await k.query("SELECT komisi_penerima_id, komisi_jumlah FROM nota WHERE id = $1", [j.data.nota.id]);
+    expect(r.rows[0]).toEqual({ komisi_penerima_id: null, komisi_jumlah: null });
+    // the recipient rules hold for jumlah 0 too
+    expect((await komisi({ baris: [trip("1")] }, UMUM, 0)).kode).toBe("KOMISI_PENERIMA_TIDAK_VALID");
+  });
   it("Umum, an inactive, an internal and an unknown recipient are KOMISI_PENERIMA_TIDAK_VALID", async () => {
     for (const p of [UMUM, MATI, INTERNAL, randomUUID()]) {
       const j = await komisi({ baris: [trip("1")] }, p, 4505);

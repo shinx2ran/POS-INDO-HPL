@@ -449,8 +449,8 @@ BEGIN
   -- required) has his own tier in THIS store (his syarat row here, 'standar' without one; another store's row is never
   -- read); each goods line's price at that tier at the nota's price time (Standar fallback, NULL when the unit has no
   -- price) is hitung_komisi's harga_dasar, on the line results of step 11 (ongkir never counts). A payload amount
-  -- that differs from the computed one, or a computed amount below 1, is KOMISI_BERUBAH {komisi, selisih}: the device
-  -- shows the new figure. The stored amount is the computed one.
+  -- that differs from the computed one is KOMISI_BERUBAH {komisi, selisih}: the device shows the new figure. The stored
+  -- amount is the computed one; [rev 3.53] jumlah 0 with a computed 0 stores no commission (decision 398).
   IF p_n ->> 'proyek_id' IS NOT NULL THEN
     SELECT * INTO v_proyek FROM proyek WHERE id = (p_n ->> 'proyek_id')::uuid;
     IF NOT FOUND THEN PERFORM _tolak('PROYEK_TIDAK_VALID', jsonb_build_object('proyek_id', p_n ->> 'proyek_id')); END IF;
@@ -472,14 +472,20 @@ BEGIN
       FROM jsonb_array_elements(v_h -> 'baris') h WHERE h ->> 'jenis_baris' = 'barang';
     v_hk := hitung_komisi(jsonb_build_object('pajak', v_pajak_h, 'selisih_penuh', v_p.komisi_selisih_penuh,
                                              'baris', v_masuk_komisi));
-    IF (v_hk ->> 'komisi')::bigint < 1 OR (v_k ->> 'jumlah')::bigint <> (v_hk ->> 'komisi')::bigint THEN
+    -- [rev 3.53] (decision 398) The device names the recipient even when its own figure is 0, so the amount is always
+    -- computed here: jumlah 0 with a computed 0 saves the nota without a commission; any other difference is refused.
+    IF (v_k ->> 'jumlah')::bigint <> (v_hk ->> 'komisi')::bigint THEN
       PERFORM _tolak('KOMISI_BERUBAH', jsonb_build_object('komisi', (v_hk ->> 'komisi')::bigint,
                                                          'selisih', (v_hk ->> 'selisih')::bigint));
     END IF;
-    IF (v_hk ->> 'komisi')::bigint NOT BETWEEN 1 AND v_total THEN    -- kept as a guard: komisi <= selisih <= the goods total
-      PERFORM _tolak('KOMISI_TIDAK_VALID', jsonb_build_object('jumlah', (v_hk ->> 'komisi')::bigint, 'total', v_total));
+    IF (v_hk ->> 'komisi')::bigint < 1 THEN
+      v_k := NULL;                                                   -- a recipient but no difference: no commission
+    ELSE
+      IF (v_hk ->> 'komisi')::bigint > v_total THEN                  -- kept as a guard: komisi <= selisih <= the goods total
+        PERFORM _tolak('KOMISI_TIDAK_VALID', jsonb_build_object('jumlah', (v_hk ->> 'komisi')::bigint, 'total', v_total));
+      END IF;
+      v_k := jsonb_build_object('penerima_id', v_kp.id, 'jumlah', (v_hk ->> 'komisi')::bigint);
     END IF;
-    v_k := jsonb_build_object('penerima_id', v_kp.id, 'jumlah', (v_hk ->> 'komisi')::bigint);
   ELSE
     v_k := NULL;
   END IF;

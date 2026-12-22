@@ -216,7 +216,9 @@ export const MuatanSimpanNota = z.object({
   persetujuan_tempo_id: IdAtauNull.optional(),
   // [rev 3.52] (decision 383) jumlah is the amount the device computed (hitungKomisi); the database computes it again
   // and refuses KOMISI_BERUBAH {komisi, selisih} when they differ
-  komisi: z.union([z.object({ penerima_id: Id, jumlah: Uang.min(1) }), z.null()]).optional(),
+  // [rev 3.53] (decision 398) jumlah may be 0: the device names the recipient even when its own figure is 0, so the
+  // database always computes (a device that is behind cannot lose a commission)
+  komisi: z.union([z.object({ penerima_id: Id, jumlah: Uang.min(0) }), z.null()]).optional(),
   /** [rev 3.52] (decision 385) the project the sale is for; absent or null = none */
   proyek_id: IdAtauNull.optional(),
   total_tampil: Uang,
