@@ -538,3 +538,7 @@ PIN call, which has a 30 s limit) and in the database: payments naming a nota ma
 a rule for assigning Saldo payments to notas); the per-nota refusal reuses the balance wording; "Sudah disetujui dari
 ponsel" locks the commission dialog while the payment is sent (up to about 2 minutes) with no waiting line; the first run
 of the real adapter for this flow is on the practice release.
+Third Opus review (follow-ups): the automatic check of an uncertain payment had no time limit (fixed in the shared
+`niat.periksa`: 30 s, for every screen's "Periksa"). Open: the Kasir's own check after an uncertain save (`periksaNota`,
+Kasir.tsx) still reads without a time limit (older than this work); after an abandoned PIN call whose decision was
+stored, the dialog says only "sudah diputuskan", not which decision stands.

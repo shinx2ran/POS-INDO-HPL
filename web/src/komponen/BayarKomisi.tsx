@@ -184,7 +184,9 @@ function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
   const cek = async () => {
     try {
       const j = await niat.periksa(nama);
-      if (j && j !== "sibuk") urus({ jenis: "ok", jawaban: j as Jawaban<DataBayarKomisi> });
+      // "sibuk" also means this screen was left while the check ran: the ok it found is kept, as in "tertunda"
+      if (j === "sibuk") urus({ jenis: "tertunda" });
+      else if (j) urus({ jenis: "ok", jawaban: j as Jawaban<DataBayarKomisi> });
     } catch { /* stays uncertain */ }
   };
 

@@ -29,9 +29,9 @@
 // once, by `hasilTertunda`, when the screen is opened again. Every caller treats `tertunda` as nothing to do.
 import type { Aksi, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { kunciBaru } from "../data/kirim.ts";
+import { BATAS_TRY_BAWAAN, denganBatas, kunciBaru } from "../data/kirim.ts";
 import { useApp } from "../konteks.tsx";
-import { useKirim } from "./kirim.ts";
+import { pengaturanKirim, useKirim } from "./kirim.ts";
 
 type M = Record<string, unknown>;
 
@@ -383,7 +383,8 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
     if (sedangDikirim.has(kunci)) return "sibuk";
     // under `jaga`: a check that reads "nothing yet" must not outlive a send that lands meanwhile
     const j = await jaga(async () => {
-      const slip = await adapter.jawabanAksi(n.toko, kunci);
+      // the read may not hang (the lock would never be released): given up like a failed one, and a late answer is dropped
+      const slip = await denganBatas(() => adapter.jawabanAksi(n.toko, kunci), pengaturanKirim.opsi.batasTry ?? BATAS_TRY_BAWAAN);
       // only an ok answer proves the request arrived: the key is kept after a refusal, so the history may hold the
       // refusal of an older payload (Kasir.tsx: periksaNota)
       return slip.map((x) => x.jawaban as Jawaban | null).find((x) => x && typeof x === "object" && x.ok === true) ?? null;

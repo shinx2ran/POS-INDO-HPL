@@ -2,7 +2,7 @@
 // amount: "Bayar dari laci" asks it after the database's refusal and sends that same payload with the approved id; rejected or closed, nothing
 // is paid; the owner pays without one; the owner's list and the PIN dialog say what is approved; a senior cannot decide it; an unknown outcome
 // never pays twice; the fake backend follows the database's rules. Every name and number is invented.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { hitungKomisi, potongKomisi } from "@pos/hitung";
 import { MemoryRouter } from "react-router";
@@ -721,5 +721,47 @@ describe("the earlier try landed late", () => {
     await u.click(tombolBayar(p));
     await within(p).findByText(dibayar());
     satuKunci(a);
+  });
+});
+
+describe("a check of an uncertain payment that does not answer", () => {
+  it("is given up after the limit: the button is usable again, its late answer changes nothing, and the next press pays once under the same key", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const p = await jualSatu(u, a);
+    const sebelum = await uangLaci(a);
+    const asli = a.aksiSekali.bind(a);
+    const k = { putus: true };
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      const j = await asli(ak, toko, kunci, muatan);
+      if (ak === "bayar_komisi" && (muatan as M).persetujuan_id && k.putus) throw new GalatTransport("Failed to fetch");
+      return j;
+    });
+    const asliCek = a.jawabanAksi.bind(a);
+    let lepas!: () => Promise<void>;
+    const cek = vi.spyOn(a, "jawabanAksi").mockImplementationOnce((toko, kunci) => new Promise((selesai) => {
+      lepas = async () => { selesai(await asliCek(toko, kunci)); await new Promise((r) => setTimeout(r, 100)); };
+    }));
+    await u.click(tombolBayar(p));
+    const d = await dialog();
+    await minta(u, d);
+    pendek();
+    await ketikPin(u, d, "Setujui");
+    await within(p).findByText(/Belum pasti apakah pembayaran sudah tercatat/);
+    await waitFor(() => expect(cek).toHaveBeenCalledTimes(1));
+    expect(mati(tombolBayar(p))).toBe(true);
+    await waitFor(() => expect(mati(tombolBayar(p))).toBe(false), lama);
+    await act(() => lepas());   // the abandoned read now says it was paid
+    expect(within(p).queryByText(dibayar())).toBeNull();
+    expect(mati(tombolBayar(p))).toBe(false);
+    k.putus = false;
+    await u.click(tombolBayar(p));
+    await within(p).findByText(dibayar());
+    const kirim = log(a, "bayar_komisi");
+    expect(new Set(kirim.map((x) => x.kunci)).size).toBe(1);
+    expect(new Set(kirim.slice(1).map((x) => JSON.stringify(x.muatan))).size).toBe(1);
+    expect(log(a, "minta_persetujuan")).toHaveLength(1);
+    expect(a.komisi.daftarBayar(CV)).toHaveLength(1);
+    expect(await uangLaci(a)).toBe(sebelum - neto(bruto1()));
   });
 });

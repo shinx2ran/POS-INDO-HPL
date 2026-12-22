@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { hitungKomisi, potongKomisi } from "@pos/hitung";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { GalatTransport } from "../src/data/adapter.ts";
 import type { KomisiBayar } from "../src/data/keranjang.ts";
 import { jawabanLokal, kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
@@ -160,6 +161,31 @@ it("left and opened again while paying: the reopened row shows the payment that 
   await x.datang(d, id);
   await x.bukaLagi();
   await lepas();
+  expect(within(x.panel()).getByText(DIBAYAR)).toBeTruthy();
+  expect(tombolPanel(x.panel())).toBeNull();
+  expect(x.a.komisi.daftarBayar(CV)).toHaveLength(1);
+  expect(adaNiatTerbuka()).toBe(false);
+});
+
+it("left and opened again while the stored answer is being read: the reopened row shows the payment", async () => {
+  const x = await siap();
+  const d = dialogKini();
+  const id = await x.disetujui();
+  const asli = x.a.aksiSekali.bind(x.a);
+  vi.spyOn(x.a, "aksiSekali").mockImplementation(async (...m) => {
+    const j = await asli(...m);
+    if (m[0] === "bayar_komisi") throw new GalatTransport("Failed to fetch");   // it arrived, every answer is lost
+    return j;
+  });
+  const asliCek = x.a.jawabanAksi.bind(x.a);
+  let lepas!: () => void;
+  const gerbang = new Promise<void>((r) => { lepas = r; });
+  const cek = vi.spyOn(x.a, "jawabanAksi").mockImplementation(async (...m) => { await gerbang; return asliCek(...m); });
+  await x.datang(d, id);
+  await waitFor(() => expect(cek).toHaveBeenCalledTimes(1));
+  await x.bukaLagi();
+  expect(tombolPanel(x.panel())).not.toBeNull();   // not known yet
+  await act(async () => { lepas(); await new Promise((r) => setTimeout(r, 100)); });
   expect(within(x.panel()).getByText(DIBAYAR)).toBeTruthy();
   expect(tombolPanel(x.panel())).toBeNull();
   expect(x.a.komisi.daftarBayar(CV)).toHaveLength(1);
