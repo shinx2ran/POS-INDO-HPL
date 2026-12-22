@@ -527,6 +527,14 @@ payment (the request now holds them, written by the database); requests that cou
 reached the owner; under REPEATABLE READ two approved payments could exceed the balance. Accepted: under REPEATABLE READ a
 role change (a demoted approver, a switched-off cashier) that commits between a request's snapshot and its store lock is
 not seen (every role check in the app, not only commission; the isolation level of SQL Connect is open, spec 12.3 #4); a
-nota cancelled at the same moment as its commission payment can leave a negative balance (allowed); the till's PIN dialog
-shows the cart's recipient name and no identity (the owner's list shows the bound name and identity); a request stays
+nota cancelled at the same moment as its commission payment can leave a negative balance (allowed); a request stays
 listed until it expires. To do: the wording of PERSETUJUAN_SENDIRI_DILARANG when the decider merely stopped being owner.
+Screens (two Opus reviews, second: ship): the first reproduced a second payment of one nota's commission when the PIN
+dialog was closed during the call and the answer came late; the same sequence doubled a cashier's laci to kas transfer
+(on the default branch since A3). Fixed in the shared dialog (a decision after closing is ignored; no closing during a
+PIN call, which has a 30 s limit) and in the database: payments naming a nota may not exceed that nota's commission
+(decision 400 (f)). The PIN dialog at the till shows the recipient stored in the request. Open: a payment from Saldo
+(no nota_id) counts against no nota, and a Koreksi replacement starts unpaid (the balance bounds both; closing it needs
+a rule for assigning Saldo payments to notas); the per-nota refusal reuses the balance wording; "Sudah disetujui dari
+ponsel" locks the commission dialog while the payment is sent (up to about 2 minutes) with no waiting line; the first run
+of the real adapter for this flow is on the practice release.

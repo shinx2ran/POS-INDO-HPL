@@ -7,7 +7,7 @@
 // the approved persetujuan_id under the same key (the flow of "Pindah ke kas kantor" on Kas harian). The owner never needs one.
 import { potongKomisi } from "@pos/hitung";
 import type { DataBayarKomisi, Jawaban } from "@pos/kontrak";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { perluPersetujuanBiaya } from "../data/biaya.ts";
 import { type KomisiBayar, type PajakKomisi, pajakKomisiDari } from "../data/keranjang.ts";
 import { bacaDenganUlang } from "../data/ulang.ts";
@@ -58,6 +58,9 @@ interface Keadaan {
 }
 const ingatan = new WeakMap<KomisiBayar, Keadaan>();
 const panelDitutup = new WeakSet<readonly KomisiBayar[]>();
+// the rows on screen follow `ingatan`, also when a screen that was left writes to it
+const pendengar = new Set<() => void>();
+const langganan = (f: () => void) => { pendengar.add(f); return () => { pendengar.delete(f); }; };
 
 type Pajak = PajakKomisi | "memuat" | "gagal" | "tidak-ada";
 
@@ -68,10 +71,13 @@ function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
   const niat = useNiat(item.tokoId, { simpan: "bayar-komisi" });
   const nama = `bayar:${item.notaId}`;
   /** The row as it is now, whatever render the caller was made in. */
-  const baca = useCallback((): Keadaan => ingatan.get(item) ?? { bruto: item.bruto, status: "buka", neto: 0, angka: null, info: null }, [item]);
-  const [ks, setKsState] = useState<Keadaan>(baca);
-  // written to `ingatan` at once (not in a state updater), so `baca` is never behind
-  const setKs = useCallback((f: (x: Keadaan) => Keadaan) => { const n = f(baca()); ingatan.set(item, n); setKsState(n); }, [baca, item]);
+  const baca = useCallback((): Keadaan => {
+    let k = ingatan.get(item);
+    if (!k) ingatan.set(item, (k = { bruto: item.bruto, status: "buka", neto: 0, angka: null, info: null }));
+    return k;
+  }, [item]);
+  const ks = useSyncExternalStore(langganan, baca);
+  const setKs = useCallback((f: (x: Keadaan) => Keadaan) => { ingatan.set(item, f(baca())); for (const g of [...pendengar]) g(); }, [baca, item]);
   const [pajak, setPajak] = useState<Pajak>(item.pajak ?? "memuat");
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
@@ -96,16 +102,25 @@ function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
     return () => { batal = true; };
   }, [adapter, item.tokoId, item.pajak, cobaLagi]);
 
+  /** The stored ok answer of a payment that landed after its screen was left: the row is paid. */
+  const tandaiDibayar = (jawaban: unknown) => {
+    const d = (jawaban as Jawaban<DataBayarKomisi>).data;
+    if (d) setKs((k) => ({ ...k, status: "dibayar", neto: d.bayar_komisi.neto, nama: d.bayar_komisi.penerima_nama, info: null }));
+  };
   // an ok answer that landed after this screen was left (the request kept its key): shown once as paid
   useEffect(() => {
     const x = niat.hasilTertunda(nama);
     if (!x) return;
     niat.buangHasilTertunda(nama);
-    const d = (x.jawaban as Jawaban<DataBayarKomisi>).data;
-    if (d) setKs((k) => ({ ...k, status: "dibayar", neto: d.bayar_komisi.neto, nama: d.bayar_komisi.penerima_nama, info: null }));
+    tandaiDibayar(x.jawaban);
     // once, when the row is opened
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // a row closed by the screen that was left, while this one still holds its request frozen: the key is done with
+  useEffect(() => {
+    if (ks.status !== "buka" && niat.tidakPasti(nama)) niat.selesai(nama);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ks.status]);
 
   /** potongKomisi with the tax row read; the database's own figures stand in while they disagree with it (after KOMISI_BERUBAH). */
   let potong: { pph21: number; neto: number } | null = null;
@@ -156,7 +171,21 @@ function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
       }
     } else if (h.jenis === "periksa") {
       setPesan("Belum pasti apakah pembayaran sudah tercatat (tidak ada koneksi). Tekan Bayar dari laci lagi: permintaan yang sama dikirim ulang, jadi tidak terbayar dua kali.");
+      void cek();
     } else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
+    else if (h.jenis === "tertunda") {
+      // this screen was left: the row opened meanwhile learns of the payment from `ingatan`
+      const x = niat.hasilTertunda(nama);
+      if (x) tandaiDibayar(x.jawaban);
+    }
+  };
+  /** An unknown outcome may already be paid (an earlier try that landed late), so the database is asked for the kept key's ok answer.
+   *  Without one, or when the check fails too, the request stays frozen: the next press sends it again under the same key and asks again. */
+  const cek = async () => {
+    try {
+      const j = await niat.periksa(nama);
+      if (j && j !== "sibuk") urus({ jenis: "ok", jawaban: j as Jawaban<DataBayarKomisi> });
+    } catch { /* stays uncertain */ }
   };
 
   /** Sends only while the row is open; null when it is not. */

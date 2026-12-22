@@ -385,3 +385,27 @@ describe("a PIN call on its way", () => {
     expect((await a.saldoKasKantor(CV)).saldo).toBe(300_000);
   });
 });
+
+describe("a PIN call that does not answer", () => {
+  it("is given up after the limit: the dialog closes on Tutup, and the late answer records nothing", async () => {
+    const u = userEvent.setup();
+    const a = await siap("kasir@contoh.test");
+    await bukaKas(a);
+    pengaturanKirim.opsi = { jeda: [1, 1, 1], acak: () => 0, batasTry: 1_000 };
+    const lepas = tahanPin(a);
+    await isiPindah(u, "300000");
+    await putuskanDiDialog(u, true);
+    const d = screen.getByRole("dialog", { name: "Persetujuan" });
+    expect(within(d).getByText("Menunggu jawaban…")).toBeTruthy();
+    await within(d).findByText("Tidak ada koneksi", undefined, { timeout: 4_000 });
+    const tutup = within(d).getByRole("button", { name: "Tutup" });
+    expect(nonaktif(tutup)).toBe(false);
+    await lepas();
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).not.toBeNull();
+    await u.click(tutup);
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+    expect(log(a, "pindah_uang").filter((x) => (x.muatan as { persetujuan_id?: string }).persetujuan_id)).toHaveLength(0);
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    expect((await a.saldoKasKantor(CV)).saldo).toBe(0);
+  });
+});

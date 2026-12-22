@@ -217,6 +217,7 @@ describe("Bayar dari laci by a cashier needs the owner's approval", () => {
       if (ak === "bayar_komisi" && (muatan as M).persetujuan_id && k.putus) throw new GalatTransport("Failed to fetch");
       return j;
     });
+    vi.spyOn(a, "jawabanAksi").mockRejectedValueOnce(new GalatTransport("Failed to fetch"));   // the check of the stored answer is lost too
     await u.click(tombolBayar(p));
     const d = await dialog();
     await minta(u, d);
@@ -635,5 +636,90 @@ describe("the fake backend, review of the approval screens", () => {
     expect(a.komisi.daftarBayar(CV)).toHaveLength(1);
     // without a nota the balance rule alone applies
     expect((await mintaKomisi(a, { ...penuh, nota_id: null })).ok).toBe(true);
+  });
+});
+
+const BATAS_PIN = 1_000;
+const pendek = () => { pengaturanKirim.opsi = { jeda: [1, 1, 1], acak: () => 0, batasTry: BATAS_PIN }; };
+const lama = { timeout: 4 * BATAS_PIN };
+
+describe("a PIN call that does not answer", () => {
+  it("is given up after the limit: the dialog is usable again, and its late answer pays nothing", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const p = await jualSatu(u, a);
+    await u.click(tombolBayar(p));
+    const d = await dialog();
+    await minta(u, d);
+    pendek();
+    const lepas = tahanPin(a);
+    await ketikPin(u, d, "Setujui");
+    expect(within(d).getByText("Menunggu jawaban…")).toBeTruthy();
+    expect(mati(tombol(d, "Tutup"))).toBe(true);
+    await within(d).findByText("Tidak ada koneksi", undefined, lama);
+    expect(within(d).queryByText("Menunggu jawaban…")).toBeNull();
+    for (const t of ["Setujui", "Tolak", "Tutup", "Sudah disetujui dari ponsel"]) expect(mati(tombol(d, t)), t).toBe(false);
+    await lepas();   // the decision it took was "disetujui"
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).not.toBeNull();
+    expect(log(a, "bayar_komisi")).toHaveLength(1);
+    expect(a.komisi.daftarBayar(CV)).toHaveLength(0);
+    await u.click(tombol(d, "Tutup"));
+    await tanpaDialog();
+    expect(within(p).getByText(BELUM)).toBeTruthy();
+  });
+});
+
+// an early "Sudah disetujui dari ponsel" whose first try hangs: it is given up, the resend says "not decided", and the old try lands later
+describe("the earlier try landed late", () => {
+  async function sampaiPinKedua(u: U, a: AdapterPalsu) {
+    const p = await jualSatu(u, a);
+    pendek();
+    const asli = a.aksiSekali.bind(a);
+    let tertahan: Parameters<typeof asli> | null = null;
+    vi.spyOn(a, "aksiSekali").mockImplementation((...m) => {
+      if (!tertahan && m[0] === "bayar_komisi" && (m[3] as M).persetujuan_id) { tertahan = m; return new Promise<never>(() => {}); }
+      return asli(...m);
+    });
+    await u.click(tombolBayar(p));
+    const d = await dialog();
+    await minta(u, d);
+    await u.click(tombol(d, "Sudah disetujui dari ponsel"));
+    await within(d).findByRole("alert", undefined, lama);
+    await u.click(tombol(d, "Tutup"));
+    await tanpaDialog();
+    await u.click(tombolBayar(p));
+    const d2 = await dialog();
+    await minta(u, d2);
+    baris(a)[0]!.putusan = { keputusan: "disetujui", oleh: "uid-pemilik-1", cara: "ponsel" };
+    expect((await asli(...(tertahan as unknown as Parameters<typeof asli>))).ok).toBe(true);
+    expect(a.komisi.daftarBayar(CV)).toHaveLength(1);
+    return { p, d2 };
+  }
+  const satuKunci = (a: AdapterPalsu) => {
+    expect(new Set(log(a, "bayar_komisi").map((x) => x.kunci)).size).toBe(1);
+    expect(a.komisi.daftarBayar(CV)).toHaveLength(1);
+  };
+
+  it("the stored answer is read and the row shows it as paid, once", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const { p, d2 } = await sampaiPinKedua(u, a);
+    await ketikPin(u, d2, "Setujui");
+    await within(p).findByText(dibayar());
+    satuKunci(a);
+  });
+
+  it("when the check fails too the row stays uncertain, and the next press checks again under the same key", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const { p, d2 } = await sampaiPinKedua(u, a);
+    const cek = vi.spyOn(a, "jawabanAksi").mockRejectedValueOnce(new GalatTransport("Failed to fetch"));
+    await ketikPin(u, d2, "Setujui");
+    await within(p).findByText(/Belum pasti apakah pembayaran sudah tercatat/);
+    await waitFor(() => expect(cek).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mati(tombolBayar(p))).toBe(false));
+    await u.click(tombolBayar(p));
+    await within(p).findByText(dibayar());
+    satuKunci(a);
   });
 });

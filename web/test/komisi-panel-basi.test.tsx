@@ -1,17 +1,19 @@
-// The commission panel's own guard against a stale decision: it acts only on a row still open and only for the approval request that is current.
-// DialogPersetujuan is replaced by one that records its callbacks, so a decision can be delivered late, as a dialog that did not hold it
-// back would. Every name and number is invented.
+// The commission panel's own guards. Against a stale decision: it acts only on a row still open and only for the approval request that is
+// current (DialogPersetujuan is replaced by one that records its callbacks, so a decision can be delivered late, as a dialog that did not
+// hold it back would). And a row left and opened again while its payment is on the way follows what that payment answers. Every name and
+// number is invented.
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { hitungKomisi, potongKomisi } from "@pos/hitung";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { KomisiBayar } from "../src/data/keranjang.ts";
-import { kunciBaru } from "../src/data/kirim.ts";
+import { jawabanLokal, kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { rupiah } from "../src/data/waktu.ts";
 import { PanelBayarKomisi } from "../src/komponen/BayarKomisi.tsx";
 import { pengaturanKirim } from "../src/komponen/kirim.ts";
+import { adaNiatTerbuka } from "../src/komponen/niat.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, muatanTunai, satuanDari } from "./bantu.ts";
@@ -39,7 +41,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); pengaturanKirim.opsi = {}; sessionStorage.clear(); });
 
 /** A saved nota with a commission for Pak Andi and the panel for it; the cashier presses Bayar, which asks for the approval. */
-async function siap() {
+async function siap(tekan = true) {
   const a = new AdapterPalsu({ sekarang: () => FEB });
   await a.masuk("kasir@contoh.test", "sandi123");
   expect((await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 500_000 })).ok).toBe(true);
@@ -55,7 +57,11 @@ async function siap() {
     notaId: nota.id, notaNomor: nota.nomor, tokoId: CV, tokoNama: null, penerimaId: ANDI, penerimaNama: "Pak Andi Tukang", bruto: BRUTO,
     pajak: { pajak: PKP_CV, selisihPenuh: false, dasarPersen: 50, tarifBp: 500, kunci: "" },
   }];
-  render(<MemoryRouter><PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><PanelBayarKomisi items={items} /></PenyediaApp></MemoryRouter>);
+  const penyimpan = new PenyimpanMemori();
+  const layar = (tampil: boolean) => <MemoryRouter><PenyediaApp adapter={a} penyimpan={penyimpan} projek="uji">{tampil ? <PanelBayarKomisi items={items} /> : null}</PenyediaApp></MemoryRouter>;
+  const r = render(layar(true));
+  /** The print view is left and opened again. */
+  const bukaLagi = async () => { await act(async () => r.rerender(layar(false))); await act(async () => r.rerender(layar(true))); };
   const u = userEvent.setup();
   const tekanBayar = async () => {
     const t = await screen.findByRole("button", { name: "Bayar dari laci" });
@@ -74,8 +80,8 @@ async function siap() {
   const datang = (d: Props, id: string) => act(async () => { d.onDisetujui(id); await new Promise((r) => setTimeout(r, 100)); });
   const panel = () => screen.getByRole("region", { name: "Bayar komisi sekarang?" });
   const dikirim = () => a.log.filter((l) => l.aksi === "bayar_komisi").length;
-  await tekanBayar();
-  return { a, u, tekanBayar, disetujui, datang, panel, dikirim };
+  if (tekan) await tekanBayar();
+  return { a, u, tekanBayar, disetujui, datang, panel, dikirim, bukaLagi };
 }
 
 it("a decision that arrives after the dialog was closed pays nothing", async () => {
@@ -116,4 +122,46 @@ it("a paid row is not sent again nor rewritten by a late decision of an earlier 
   expect(x.a.komisi.daftarBayar(CV)).toHaveLength(1);
   expect(within(x.panel()).getByText(DIBAYAR)).toBeTruthy();
   expect(within(x.panel()).queryByText("Tidak ada saldo komisi yang bisa dibayar.")).toBeNull();
+});
+
+/** The next bayar_komisi call is held until the returned function is called, then answered by `jawab` (the fake itself when absent). */
+function tahanBayar(a: AdapterPalsu, jawab?: (kunci: string) => unknown) {
+  const asli = a.aksiSekali.bind(a);
+  let lepas!: () => void;
+  const gerbang = new Promise<void>((r) => { lepas = r; });
+  let pertama = true;
+  vi.spyOn(a, "aksiSekali").mockImplementation(async (...m) => {
+    if (!pertama || m[0] !== "bayar_komisi") return asli(...m);
+    pertama = false;
+    await gerbang;
+    return (jawab ? jawab(m[2]) : asli(...m)) as ReturnType<typeof asli>;
+  });
+  return () => act(async () => { lepas(); await new Promise((r) => setTimeout(r, 100)); });
+}
+const tombolPanel = (p: HTMLElement) => within(p).queryByRole("button", { name: "Bayar dari laci" });
+
+it("left and opened again while paying: the reopened row follows a refusal that closes it", async () => {
+  const x = await siap(false);
+  const lepas = tahanBayar(x.a, (kunci) => jawabanLokal("bayar_komisi", kunci, "KOMISI_MELEBIHI_SALDO", { saldo: 0 }));
+  const t = await screen.findByRole("button", { name: "Bayar dari laci" });
+  await x.u.click(t);
+  await x.bukaLagi();
+  await lepas();
+  expect(within(x.panel()).getByText("Tidak ada saldo komisi yang bisa dibayar.")).toBeTruthy();
+  expect(tombolPanel(x.panel())).toBeNull();
+  expect(adaNiatTerbuka()).toBe(false);
+});
+
+it("left and opened again while paying: the reopened row shows the payment that went through", async () => {
+  const x = await siap();
+  const d = dialogKini();
+  const id = await x.disetujui();
+  const lepas = tahanBayar(x.a);
+  await x.datang(d, id);
+  await x.bukaLagi();
+  await lepas();
+  expect(within(x.panel()).getByText(DIBAYAR)).toBeTruthy();
+  expect(tombolPanel(x.panel())).toBeNull();
+  expect(x.a.komisi.daftarBayar(CV)).toHaveLength(1);
+  expect(adaNiatTerbuka()).toBe(false);
 });

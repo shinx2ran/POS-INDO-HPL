@@ -4,13 +4,13 @@
 // the till, or decides from their own phone (Persetujuan screen) and the cashier then continues.
 import type { DataMintaPersetujuan, Jawaban } from "@pos/kontrak";
 import { useEffect, useRef, useState } from "react";
-import { kunciBaru } from "../data/kirim.ts";
+import { BATAS_TRY_BAWAAN, denganBatas, kunciBaru } from "../data/kirim.ts";
 import type { Penyetuju } from "../data/jenis.ts";
 import { labelTempat } from "../data/label-laporan.ts";
 import { JENIS_IDENTITAS } from "../data/pelanggan-form.ts";
 import { rupiah } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
-import { useKirim } from "./kirim.ts";
+import { pengaturanKirim, useKirim } from "./kirim.ts";
 import { PesanInfo, PesanTolak, Tombol } from "./umum.tsx";
 
 export const JUDUL_JENIS: Record<string, string> = {
@@ -96,9 +96,10 @@ export function FormPin({ toko, permintaanId, jenisAksi, onSelesai, onSibuk, mat
     setSibuk(true);
     onSibuk?.(true);
     try {
-      const j = await adapter.putuskanPersetujuan({
+      // the dialogs are locked while this runs, so it may not hang: given up like a lost answer (a late one is dropped)
+      const j = await denganBatas(() => adapter.putuskanPersetujuan({
         toko, kunci: kunciBaru(), permintaan_id: permintaanId, keputusan, cara: "pin_di_kasir", catatan: catatan.trim() || null, penyetuju_uid: uid, pin,
-      });
+      }), pengaturanKirim.opsi.batasTry ?? BATAS_TRY_BAWAAN);
       if (!j.ok) setTolak(j);
       else if (j.data?.terkunci) setPesan(PESAN_PIN_TERKUNCI);
       else if (j.data?.cocok === false) setPesan("PIN salah");
@@ -127,6 +128,7 @@ export function FormPin({ toko, permintaanId, jenisAksi, onSelesai, onSibuk, mat
       <label className="flex flex-col text-sm">Catatan penyetuju{jenisAksi === "tempo_lewat" ? " (wajib)" : ""}
         <input aria-label="Catatan penyetuju" className="rounded border border-slate-300 px-2 py-1" maxLength={200} value={catatan} onChange={(e) => setCatatan(e.target.value)} />
       </label>
+      {sibuk ? <div className="text-sm text-slate-600" role="status">Menunggu jawaban…</div> : null}
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       <PesanTolak jawaban={tolak} />
       <div className="flex gap-2">
