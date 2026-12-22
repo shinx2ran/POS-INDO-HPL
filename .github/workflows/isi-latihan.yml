@@ -1,0 +1,72 @@
+# Isi latihan: adds INVENTED suppliers, tukang and projects to the PRACTICE copy (indo-hpl-pos-latihan), or only counts
+# what is there. Tool: tools/isi-latihan.mjs. Production cannot be reached from here: practice project, practice deploy
+# account, and the tool itself refuses a database that is not of the practice kind.
+# Runs when latihan-isi/permintaan.txt changes on the branches below ("lihat" = counts only, "isi" = add the data; the
+# tool adds only what is missing, so a second run changes nothing); by hand once this file is on the default branch.
+# Sign-in: the practice project's workload identity provider, as in rilis.yml. No key file, no secret.
+name: Isi latihan
+run-name: "Isi latihan (${{ github.ref_name }})"
+
+on:
+  push:
+    branches:
+      - claude/new-session-8qr4vb
+      - claude/exciting-curie-z4kqtw
+    paths:
+      - latihan-isi/permintaan.txt
+  workflow_dispatch: {}
+
+permissions: {}
+
+# never while a release or a reset of the practice copy runs
+concurrency:
+  group: rilis
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  isi:
+    name: "latihan (indo-hpl-pos-latihan)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the request
+        id: minta
+        run: |
+          MINTA="$(tr -d ' \r\n' < latihan-isi/permintaan.txt)"
+          case "$MINTA" in
+            lihat|isi) echo "cara=$MINTA" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error title=permintaan.txt::It must say lihat or isi."; exit 1 ;;
+          esac
+
+      - name: Set up Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Sign in to Google
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: indo-hpl-pos-latihan
+          workload_identity_provider: projects/438077257381/locations/global/workloadIdentityPools/github-actions/providers/pos-indo-hpl
+          service_account: github-deploy@indo-hpl-pos-latihan.iam.gserviceaccount.com
+
+      - name: "Practice data (isi-latihan)"
+        env:
+          CARA: ${{ steps.minta.outputs.cara }}
+        run: node tools/isi-latihan.mjs --cloud --lingkungan latihan "--$CARA"
