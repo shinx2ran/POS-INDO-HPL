@@ -3,10 +3,12 @@
 // owner already has there (their own item file, their own trial notas). Practice and local only; production is refused.
 //
 //   node tools/isi-latihan.mjs --cloud --lingkungan latihan --lihat    counts only, writes nothing
-//   node tools/isi-latihan.mjs --url <pg url> --lingkungan lokal --lihat                (tests)
+//   node tools/isi-latihan.mjs --cloud --lingkungan latihan --isi      adds what is missing (lib/isi-latihan-data.mjs), then the counts
+//   node tools/isi-latihan.mjs --url <pg url> --lingkungan lokal --lihat|--isi          (tests)
 //
 // The repository and its Actions logs are public: this tool prints COUNTS only, never a name, a code or a price.
 import { parseArgs } from "node:util";
+import { isi } from "./lib/isi-latihan-data.mjs";
 import { adalahSkripUtama } from "./lib/koneksi.mjs";
 import { bukaSesuaiLingkungan, periksaPilihan } from "./lib/lingkungan.mjs";
 
@@ -37,10 +39,20 @@ export async function lihat(klien) {
   return { toko, umum };
 }
 
+/** The owner and the two stores, found as pasang() in pasang-awal.mjs finds them: the single active pemilik, else refused. */
+async function pemilikDanToko(klien) {
+  const p = await klien.query("SELECT DISTINCT pengguna_uid AS uid FROM keanggotaan_toko WHERE peran = 'pemilik' AND aktif");
+  if (p.rows.length !== 1) throw new Error("The practice copy has no single owner. Nothing was changed. Tell the agent.");
+  const toko = Object.fromEntries((await klien.query("SELECT id, kode FROM toko ORDER BY kode")).rows.map((r) => [r.kode, r.id]));
+  if (!toko.CV || !toko.TOKO2) throw new Error("The practice copy does not have the stores CV and TOKO2. Nothing was changed. Tell the agent.");
+  return { uid: p.rows[0].uid, toko };
+}
+
 async function utama() {
   const { values: a } = parseArgs({
     options: {
       lihat: { type: "boolean", default: false },
+      isi: { type: "boolean", default: false },
       url: { type: "string" }, cloud: { type: "boolean", default: false }, lingkungan: { type: "string" },
       instance: { type: "string" }, pengguna: { type: "string" }, peran: { type: "string" },
     },
@@ -48,10 +60,11 @@ async function utama() {
   });
   const { lingkungan } = periksaPilihan(a);
   if (lingkungan === "produksi") throw new Error("isi-latihan is for the practice copy only");
-  if (!a.lihat) throw new Error("give --lihat");
+  if (a.lihat === a.isi) throw new Error("give --lihat or --isi");
   const { klien, tutup, label } = await bukaSesuaiLingkungan(a, { wajibLatihan: true });
   try {
-    console.log(`isi-latihan on ${label}: ${JSON.stringify(await lihat(klien), null, 1)}`);
+    const ditambah = a.isi ? { ditambah: await isi(klien, await pemilikDanToko(klien)) } : {};
+    console.log(`isi-latihan on ${label}: ${JSON.stringify({ ...ditambah, ...await lihat(klien) }, null, 1)}`);
     return 0;
   } finally {
     await tutup();
