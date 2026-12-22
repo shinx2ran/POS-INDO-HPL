@@ -525,10 +525,11 @@ total, komisi, who saved it), `VBayarKomisi` (payments with bruto, PPh 21, neto,
 
 A hunt with a real browser, the emulators and a random database test found one release blocker (fixed: unused filters sent
 as null found nothing) and the points below. Nothing of this feature has been released yet (the last release is 58dba88),
-so its own views and operations may still be changed in place; operations that exist at 58dba88 keep their fields and
+so its own views and operations may still be changed in place (until 60e719f); operations that exist at 58dba88 keep their fields and
 variables (add beside them).
 
-**Status 22 Dec 2026:** R1 to R4 are built and reviewed on `claude/exciting-curie-z4kqtw`, not merged and not released. Left out on
+**Status 22 Dec 2026:** R1 to R4 are built and reviewed, merged into the default branch and released to practice (60e719f, 22 Dec 2026; not to production). From now on
+the commission views and operations count as released: add beside them, never rename or remove. Left out on
 purpose: R2c "Enter never skips the panel" (an Enter too many closes it and pays nothing; the commission stays in "Belum dibayar").
 Added on the way: the newest payment in the lists and the dialog (decision 412). A second hunt found that two people could still pay one
 commission from an old balance: a payment from the balance now names the balance it was shown (decision 413), and a nota's limit also
