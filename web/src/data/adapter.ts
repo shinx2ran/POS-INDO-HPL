@@ -64,6 +64,7 @@ import type {
   NotaDitahan,
   NotaLengkap,
   PelangganToko,
+  ProyekToko,
   PembayaranSupplierBaris,
   PembelianDetail,
   PembelianNomor,
@@ -144,6 +145,13 @@ export interface Adapter {
   daftarPelanggan(toko: string, cari: string, batas: number, lewati: number): Promise<PelangganToko[]>;
   /** [rev 3.7] One customer of the store by id, active or not (PelangganById); null when the store has none. */
   pelangganById(toko: string, id: string): Promise<PelangganToko | null>;
+  /**
+   * [rev 3.52] (decision 385) DaftarProyek: the store's picker of projects, paged in name order. `aktif` true (the default) hides the inactive
+   * ones, null lists all; `tukang` narrows to one tukang's projects.
+   */
+  daftarProyek(toko: string, cari: string, batas: number, lewati: number, opsi?: { tukang?: string | null; aktif?: boolean | null }): Promise<ProyekToko[]>;
+  /** [rev 3.52] One project by id, active or not (a Koreksi or a held cart names it); null when there is none. */
+  proyekById(toko: string, id: string): Promise<ProyekToko | null>;
   notaById(toko: string, id: string): Promise<NotaLengkap | null>;
   notaByKunci(toko: string, kunci: string): Promise<NotaLengkap[]>;
   notaByNomor(toko: string, nomor: string): Promise<NotaLengkap | null>;

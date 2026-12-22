@@ -61,6 +61,7 @@ import type {
   SesiKasTutup,
   NotaDitahan,
   PelangganToko,
+  ProyekToko,
   PembayaranSupplierBaris,
   PembelianDetail,
   PembelianNomor,
@@ -151,6 +152,11 @@ const kePelanggan = (r: R, toko: string): PelangganToko => ({
   terimaKomisi: r.terimaKomisi === true, catatanKasir: s(r.catatanKasir), aktif: r.aktif !== false,
   tingkatHarga: (s(r.tingkatHarga) as PelangganToko["tingkatHarga"]) ?? null, tempoAktif: r.tempoAktif === true, limitTempo: nN(r.limitTempo),
   lamaTempoHari: nN(r.lamaTempoHari), saldoTempo: n(r.saldoTempo), saldoLewat: n(r.saldoLewat),
+});
+
+const keProyek = (r: R): ProyekToko => ({
+  proyekId: u(r.proyekId), nama: String(r.nama), tukangId: u(r.tukangId), tukangNama: String(r.tukangNama ?? ""), tukangTerimaKomisi: r.tukangTerimaKomisi === true,
+  pemilikRumah: s(r.pemilikRumah), alamat: s(r.alamat), catatan: s(r.catatan), aktif: r.aktif !== false,
 });
 
 const keRiwayat = (r: R, toko: string): BarisRiwayat => ({
@@ -339,6 +345,21 @@ export class AdapterFirebase implements Adapter {
     const r = ambilDaftar(await this.baca("PelangganById", { toko, id }), "vPelangganTokos")[0];
     return r ? kePelanggan(r, toko) : null;
   }
+  async daftarProyek(toko: string, cari: string, batas: number, lewati: number, opsi?: { tukang?: string | null; aktif?: boolean | null }) {
+    const aktif = opsi?.aktif === undefined ? true : opsi.aktif;
+    return ambilDaftar(await this.baca("DaftarProyek", { toko, cari, tukang: opsi?.tukang ?? null, aktif, batas, lewati }), "vProyeks").map(keProyek);
+  }
+  /** DaftarProyek has no by-id form (the list is small): the pages (all projects, active or not) are read until the id is met. */
+  async proyekById(toko: string, id: string) {
+    const kecil = id.toLowerCase();
+    for (let lewati = 0; lewati < 2000; lewati += 100) {
+      const hal = await this.daftarProyek(toko, "", 100, lewati, { aktif: null });
+      const p = hal.find((x) => x.proyekId.toLowerCase() === kecil);
+      if (p) return p;
+      if (hal.length < 100) return null;
+    }
+    return null;
+  }
   async notaById(toko: string, id: string) {
     const r = ambilDaftar(await this.baca("NotaById", { toko, id }), "notas")[0];
     return r ? notaDariBaca(r) : null;
@@ -462,6 +483,7 @@ export class AdapterFirebase implements Adapter {
       dasarPpnEceran: r.dasarPpnEceran === "per_baris" ? "per_baris" : "total", koreksiBulanLaluKurangiPpn: r.koreksiBulanLaluKurangiPpn === true,
       komisiDasarPersen: n(r.komisiDasarPersen), komisiTarifBp: n(r.komisiTarifBp), komisiKodeObjek: s(r.komisiKodeObjek),
       kodeTransaksiDefault: String(r.kodeTransaksiDefault ?? "04"), catatan: s(r.catatan), berlakuSurut: r.berlakuSurut === true,
+      komisiSelisihPenuh: r.komisiSelisihPenuh === true,
     }));
   }
   async pengaturanToko(toko: string): Promise<PengaturanTokoBaris | null> {

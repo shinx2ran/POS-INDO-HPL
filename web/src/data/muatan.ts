@@ -37,6 +37,8 @@ export const IsiNota = z.object({
   pembayaran: z.array(Pembayaran).min(1).max(3),
   persetujuan_tempo_id: IdAtauNull,
   komisi: z.union([z.null(), z.object({ penerima_id: Id, jumlah: Uang.refine((n) => n > 0) })]),
+  /** [rev 3.52] (decision 385) the project the sale is for; absent = none (an older held cart) */
+  proyek_id: IdAtauNull.optional(),
   total_tampil: Uang,
   minta_cetak: z.boolean(),
   salinan: z.union([z.number().int().min(1).max(5), z.null()]),

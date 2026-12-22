@@ -23,6 +23,13 @@ import {
   galatCampur,
   hitungKeranjang,
   type IsianKertas,
+  jumlahKomisi,
+  komisiDariMuatan,
+  komisiDariNota,
+  komisiKeranjang,
+  type PajakKomisi,
+  pajakKomisiDari,
+  sidikKomisi,
   namaPersetujuanKeranjang,
   keranjangDariNota,
   type Keranjang,
@@ -45,13 +52,14 @@ import {
   tanpaIsianBagian,
   tokoKeranjang,
 } from "../data/keranjang.ts";
-import type { BarisKeranjang } from "../data/keranjang.ts";
+import type { BarisKeranjang, ProyekKeranjang } from "../data/keranjang.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { hargaiUlangBagi, lepasBagi, milliAman, rapikanKembaran, type HasilRapikan, tanpaTandaBagi } from "../data/kembaran.ts";
 import { angka, qtyMasukan, qtyTampil, rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
 import { bacaRiwayatLokal, CariBarang, type CariBarangRef, type PilihanBarang, simpanRiwayatLokal } from "../komponen/CariBarang.tsx";
 import { useKirim } from "../komponen/kirim.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
+import { BarisProyekKomisi, DialogPenerima, DialogProyek } from "../komponen/ProyekKomisi.tsx";
 import { DialogDitahan, useDaftarDitahan } from "../komponen/DaftarDitahan.tsx";
 import { KotakQty } from "../komponen/KotakQty.tsx";
 import { KotakUang } from "../komponen/KotakUang.tsx";
@@ -264,6 +272,19 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   const [muatPelanggan, setMuatPelanggan] = useState<{ status: "memuat" | "gagal"; nama: string } | null>(null);
   const tandaPelanggan = useRef(0);
   /**
+   * [rev 3.52] The project and the commission recipient of a held cart or an old nota (Koreksi) are read by id; Simpan waits while they load.
+   * `dialogProyek`: which of the two pickers is open. `tetapKomisi`: the figures the database answered in KOMISI_BERUBAH (per store),
+   * valid only while `sidikKomisi` of the cart is the one they were answered for. `pajakToko`: each store's commission settings, read when
+   * the cashier may read them (null = not known: not PKP, the whole difference; the database decides again).
+   */
+  const [muatKomisi, setMuatKomisi] = useState(false);
+  const tandaKomisi = useRef(0);
+  const [dialogProyek, setDialogProyek] = useState<"proyek" | "penerima" | null>(null);
+  const [tetapKomisi, setTetapKomisi] = useState<{ sidik: string; jumlah: Record<string, number> } | null>(null);
+  const [pajakToko, setPajakToko] = useState<Record<string, PajakKomisi | null>>({});
+  const mintaPajak = useRef(new Set<string>());
+  const mintaTingkat = useRef<{ id: string; toko: Set<string> } | null>(null);
+  /**
    * [rev 3.13] (decision 282) The paper-nota mode: null = off (an ordinary sale). The number and date belong to the cart
    * being entered. `setujuKertas` is the nota_kertas approval and what it was given for (sidikNotaKertas); the save
    * key is the cart's own, kept until ok like every cart's.
@@ -382,6 +403,28 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     tandaPelanggan.current++;
     setMuatPelanggan(null);
   };
+  /**
+   * [rev 3.52] A held cart's or an old nota's project and recipient (ids) read for store `toko` and put on the cart. What cannot be read
+   * is left off and said (the cashier picks again): a sale never carries a project or a recipient unseen.
+   */
+  const muatProyekKomisi = useCallback((toko: string, proyekId: string | null, penerimaId: string | null) => {
+    if (!proyekId && !penerimaId) return;
+    const tanda = ++tandaKomisi.current;
+    setMuatKomisi(true);
+    Promise.all([
+      proyekId ? adapter.proyekById(toko, proyekId).catch(() => null) : Promise.resolve(null),
+      penerimaId ? adapter.pelangganById(toko, penerimaId).catch(() => null) : Promise.resolve(null),
+    ]).then(([pr, pl]) => {
+      if (tanda !== tandaKomisi.current) return;
+      setK((x) => ({
+        ...x,
+        proyek: x.proyek ?? (pr ? { id: pr.proyekId, nama: pr.nama, tukangId: pr.tukangId, tukangNama: pr.tukangNama } : null),
+        komisiUntuk: x.komisiUntuk ?? (pl ? { id: pl.pelangganId, nama: pl.nama, tingkat: { [toko]: pl.tingkatHarga } } : null),
+      }));
+      setMuatKomisi(false);
+      if ((proyekId && !pr) || (penerimaId && !pl)) setInfo("Proyek atau penerima komisi dari nota tadi tidak bisa dimuat. Pilih lagi bila perlu.");
+    });
+  }, [adapter]);
   /** The paper-nota mode off: its number, date, approval and messages are gone, so an ordinary sale is never saved as paper. */
   const matikanKertas = useCallback(() => {
     setKertas(null);
@@ -394,6 +437,10 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
 
   const bersih = () => {
     lepasMuatPelanggan();
+    tandaKomisi.current++;
+    setMuatKomisi(false);
+    setDialogProyek(null);
+    setTetapKomisi(null);
     matikanKertas();
     setKoreksi(null);
     setAlasanKoreksi("");
@@ -458,6 +505,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       setK(keranjangDariNota(n, kunciBaru()));
       setKoreksi(st.koreksi);
       if (n.pelanggan_id !== PELANGGAN_UMUM_ID) muatPelangganCart(n.toko_id, n.pelanggan_id, n.pembeli.nama, false);
+      // [rev 3.52] the replacement starts with the old nota's project and recipient (the commission is computed again)
+      const kom = komisiDariNota(n);
+      muatProyekKomisi(n.toko_id, kom.proyekId, kom.penerimaId);
       return;
     }
     if (st.keranjang && st.toko) {
@@ -471,8 +521,10 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       setK(baru);   // a held cart is an ordinary cart (decision 282)
       if (r.berubah) setInfo(PESAN_STOK_BERUBAH);
       if (pid && pid !== PELANGGAN_UMUM_ID) muatPelangganCart(st.toko, pid, "", false);
+      const kom = komisiDariMuatan(st.keranjang);
+      muatProyekKomisi(st.toko, kom.proyekId, kom.penerimaId);
     }
-  }, [muatPelangganCart, katalog]);
+  }, [muatPelangganCart, muatProyekKomisi, katalog]);
   useEffect(() => {
     const st = lokasi.state as { keranjang?: Record<string, unknown>; toko?: string; koreksi?: ModeKoreksi } | null;
     if (!st?.koreksi && !(st?.keranjang && st.toko)) return;
@@ -524,6 +576,34 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     muatPelangganCart(tokoCart, p.pelangganId, p.nama, true);
   }, [tokoCart, k.pelanggan, muatPelanggan, muatPelangganCart]);
 
+  // [rev 3.52] The recipient's price tier in each store of the cart (his terms of that store, read by id once per store), and each store's
+  // commission settings where the cashier may read them (the owner, a senior with the purchase switch on): the others work as non-PKP and
+  // the database's KOMISI_BERUBAH brings the exact figure.
+  const penerimaId = k.komisiUntuk?.id ?? null;
+  const tokoUrutTeks = tokoUrut.join(",");
+  useEffect(() => {
+    if (!penerimaId) { mintaTingkat.current = null; return; }
+    if (mintaTingkat.current?.id !== penerimaId) mintaTingkat.current = { id: penerimaId, toko: new Set() };
+    const minta = mintaTingkat.current;
+    for (const t of tokoUrutTeks ? tokoUrutTeks.split(",") : []) {
+      if (minta.toko.has(t)) continue;
+      minta.toko.add(t);
+      const isi = (tingkat: TingkatHarga | null) => setK((x) => (x.komisiUntuk?.id === penerimaId && !(t in x.komisiUntuk.tingkat)
+        ? { ...x, komisiUntuk: { ...x.komisiUntuk, tingkat: { ...x.komisiUntuk.tingkat, [t]: tingkat } } } : x));
+      adapter.pelangganById(t, penerimaId).then((p) => isi(p?.tingkatHarga ?? null)).catch(() => isi(null));
+    }
+  }, [adapter, penerimaId, tokoUrutTeks]);
+  useEffect(() => {
+    if (!penerimaId) return;
+    for (const t of tokoUrutTeks ? tokoUrutTeks.split(",") : []) {
+      const a = tokoJual.find((x) => x.toko.id === t);
+      if (!a || mintaPajak.current.has(t) || !(a.peran === "pemilik" || (a.peran === "kasir_senior" && a.toko.pembelianOlehSenior))) continue;
+      mintaPajak.current.add(t);
+      adapter.pengaturanPajak(t).then((baris) => setPajakToko((x) => ({ ...x, [t]: pajakKomisiDari(baris, tanggalWib(new Date())) })))
+        .catch(() => { mintaPajak.current.delete(t); });
+    }
+  }, [adapter, penerimaId, tokoUrutTeks, tokoJual]);
+
   const satuanDari = useCallback((id: string) => katalog.barisSatuan(id), [katalog]);
   const sidikHarga = kertas ? sidikHargaKertas(k, kertas) : null;
   const hargaTetap = hargaKertas && hargaKertas.sidik === sidikHarga ? hargaKertas.harga : null;
@@ -543,6 +623,14 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   const adaTunaiDua = bagian.some((p) => p.sub.metode === "tunai");
   const kembalianDua = adaTunaiDua && k.uangDiterima !== null ? k.uangDiterima - tunaiDua : null;
   const bagianTransfer = bagian.filter((p) => p.sub.metode === "transfer");
+  // [rev 3.52] the commission (never typed): per store, from the same line results as the total, at the recipient's tier of that store.
+  // A KOMISI_BERUBAH figure stands in for the computed one only while the cart is unchanged (sidikKomisi).
+  const tetapAktif = tetapKomisi && tetapKomisi.sidik === sidikKomisi(k) ? tetapKomisi.jumlah : null;
+  const hasilKomisi = komisiKeranjang(k, h, bagian, satuanDari, (t) => pajakToko[t] ?? null, tetapAktif);
+  const jumlahKomisiToko = jumlahKomisi(hasilKomisi);
+  /** the amount of a single-store nota (a Koreksi, a held cart and a paper nota are single-store too); null = no commission */
+  const komisiTunggal = cartDuaToko ? null : (hasilKomisi[0] ? (jumlahKomisiToko[hasilKomisi[0].tokoId] ?? null) : null);
+  const komisiMemuat = !!k.komisiUntuk && tokoUrut.some((t) => !(t in k.komisiUntuk!.tingkat));
   // a Koreksi: the payment is only the difference, and the old nota's own tempo is not counted twice (4.5 step 3)
   const arah = koreksi ? (h.total > koreksi.dibayar ? "tambah" : h.total < koreksi.dibayar ? "kembali" : "nol") : null;
   const selisihJumlah = koreksi ? Math.abs(h.total - koreksi.dibayar) : 0;
@@ -628,11 +716,11 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
 
   /** The Koreksi replacement (koreksi_nota's pengganti): the simpan_nota payload without versi and pembayaran. */
   const penggantiKoreksi = (): Record<string, unknown> => {
-    const m = { ...muatanNota(k, h, { mintaCetak: perangkat !== "PC kasir", perangkat }) } as Record<string, unknown>;
+    // [rev 3.52] the commission is computed again for the replacement (project and recipient start from the old nota's)
+    const m = { ...muatanNota(k, h, { mintaCetak: perangkat !== "PC kasir", perangkat, komisi: komisiTunggal }) } as Record<string, unknown>;
     delete m.versi;
     delete m.pembayaran;
     m.persetujuan_tempo_id = arah === "tambah" && k.metode === "tempo" ? k.persetujuanTempoId : null;
-    m.komisi = koreksi?.nota.komisi ?? null;   // asked again, pre-filled with the old one (4.5 Koreksi money step 7)
     return m;
   };
 
@@ -660,6 +748,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     if (j.kode === "KUNCI_SUDAH_DIPAKAI") { catatTokoKirim([anggotaCart.toko.id]); setPeriksa(true); }
     else if (!(j.rincian as { lokal?: unknown } | null)?.lokal) setPeriksa(false);
     setTolak(j);
+    sesudahKomisi(j, anggotaCart.toko.id);
     if (j.kode === "KOREKSI_SELISIH_TIDAK_VALID") {
       // the database's own reading of what was paid: the cashier sees the same direction and amount, then saves again
       const r = (j.rincian ?? {}) as { arah?: string; jumlah?: number };
@@ -738,6 +827,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     if (koreksi && k.baris.some((b) => b.tokoId !== koreksi.nota.toko_id)) return setInfo(`Koreksi tetap di toko nota lama (${anggotaCart.toko.nama}); hapus barang toko lain`);
     if (muatPelanggan) return setInfo(muatPelanggan.status === "memuat" ? `Memuat pelanggan${muatPelanggan.nama ? ` ${muatPelanggan.nama}` : ""}…`
       : `Pelanggan${muatPelanggan.nama ? ` ${muatPelanggan.nama}` : ""} tidak bisa dimuat; pilih pelanggan lagi atau batal`);
+    if (muatKomisi || komisiMemuat) return setInfo("Memuat proyek dan penerima komisi…");
     if (galatBaris.some(Boolean)) return setInfo("Perbaiki qty yang ditandai merah");
     if (cartDuaToko) return simpanDua();
     // a total of 0 (the discount equals the subtotal) is the arithmetic's TOTAL_TIDAK_VALID: it is said with its reason
@@ -758,7 +848,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     setSibuk(true);
     // a phone or tablet puts the nota on the PC's print list; the PC prints directly (5.1 minta_cetak)
     const mintaCetak = perangkat !== "PC kasir";
-    const m = muatanNota(k, h, { mintaCetak, perangkat });
+    const m = muatanNota(k, h, { mintaCetak, perangkat, komisi: komisiTunggal });
     const hsl = await kirim<{ nota: NotaLengkap; antrian_cetak_id: string | null }>("simpan_nota", anggotaCart.toko.id, k.kunci, m);
     setSibuk(false);
     if (hsl.jenis === "masuk_ulang") return setInfo("Masuk ulang");
@@ -793,8 +883,25 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     setInfo(`Persetujuan ${nama.join(" dan ")} tidak berlaku lagi. Minta persetujuan lagi, lalu tekan Proses.`);
   };
 
+  /**
+   * [rev 3.52] What the refusals of the project and the commission do besides showing the refusal. KOMISI_BERUBAH {komisi, selisih}: the
+   * figure the database computed is shown and sent with the next save of this unchanged cart (0: no commission is sent); a two-store
+   * refusal names its store in `toko_id`. An unknown project or a recipient not allowed is taken off the cart.
+   */
+  const sesudahKomisi = (j: Jawaban, tokoId: string) => {
+    if (j.kode === "KOMISI_BERUBAH") {
+      const r = (j.rincian ?? {}) as { komisi?: unknown; toko_id?: unknown };
+      const t = typeof r.toko_id === "string" ? r.toko_id.toLowerCase() : tokoId;
+      const jumlah = typeof r.komisi === "number" && Number.isSafeInteger(r.komisi) && r.komisi >= 1 ? r.komisi : 0;
+      const sidik = sidikKomisi(k);
+      setTetapKomisi((x) => ({ sidik, jumlah: { ...(x && x.sidik === sidik ? x.jumlah : {}), [t]: jumlah } }));
+    } else if (j.kode === "PROYEK_TIDAK_VALID") setK((x) => ({ ...x, proyek: null }));
+    else if (j.kode === "KOMISI_PENERIMA_TIDAK_VALID") setK((x) => ({ ...x, komisiUntuk: null }));
+  };
+
   /** What a refused save of a sale (ordinary or paper) does besides showing the refusal; the cart and its key stay. */
   const sesudahTolak = async (j: Jawaban, tokoId: string) => {
+    sesudahKomisi(j, tokoId);
     if (j.kode === "HARGA_BERUBAH") {
       // ask KatalogKasirSejak at once, put the database's prices on the lines, the cashier saves again (same key)
       await katalog.segarkan(tokoId).catch(() => undefined);
@@ -902,7 +1009,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     if (k.uangDiterima !== null && k.uangDiterima < tunai) return setInfo(PESAN_KODE.UANG_KURANG ?? "Uang kurang");
     setSibuk(true);
     // a phone or tablet puts each nota on the PC's print list; the PC prints directly (5.1 minta_cetak)
-    const m = muatanKeranjang(k, bagian, { mintaCetak: perangkat !== "PC kasir", perangkat });
+    const m = muatanKeranjang(k, bagian, { mintaCetak: perangkat !== "PC kasir", perangkat, komisi: jumlahKomisiToko });
     // the envelope store is derived from the cart alone: the lower store id of the two, always. The top bar's store may change while an
     // outcome is unknown, and a resend under another store would be KUNCI_SUDAH_DIPAKAI instead of a replay.
     const amplop = tokoUrut[0]!;
@@ -929,6 +1036,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   /** What a refused two-store save does besides showing the refusal (which names the store): the catalogue of that store is read again. */
   const sesudahTolakDua = async (j: Jawaban) => {
     const t = String((j.rincian as { toko_id?: unknown } | null)?.toko_id ?? "").toLowerCase();
+    sesudahKomisi(j, t);
     const tokoSegar = tokoUrut.includes(t) ? [t] : tokoUrut;
     const lagi = (): Promise<unknown> => Promise.all(tokoSegar.map((x) => katalog.segarkan(x).catch(() => undefined)));
     if (j.kode === "HARGA_BERUBAH") {
@@ -981,7 +1089,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     setSetujuKertas({ id: persetujuanId, sidik });
     setKetSetuju(null);
     setSibuk(true);
-    const m = ulang ?? muatanNotaKertas(k, h, perangkat, kertas, persetujuanId);
+    const m = ulang ?? muatanNotaKertas(k, h, perangkat, kertas, persetujuanId, komisiTunggal);
     const hsl = await kirim<{ nota: NotaLengkap; antrian_cetak_id: string | null }>("simpan_nota_kertas", anggotaCart.toko.id, k.kunci, m);
     setSibuk(false);
     if (hsl.jenis === "masuk_ulang") return setInfo("Masuk ulang");
@@ -1121,7 +1229,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     tutupNamaTahan();
     if (!nama) return;
     if (!anggotaCart || !k.baris.length || kertas || cartDuaToko || sibuk || periksa) return;
-    const m = { ...muatanNota(k, h, { mintaCetak: false, perangkat }) } as Record<string, unknown>;
+    const m = { ...muatanNota(k, h, { mintaCetak: false, perangkat, komisi: komisiTunggal }) } as Record<string, unknown>;
     delete m.versi;
     setSibuk(true);   // until the answer: a second Tahan cannot hold the same cart again under another key
     const hsl = await kirim("tahan_nota", anggotaCart.toko.id, kunciBaru(), { versi: 1, nama_tahan: nama.slice(0, 40), keranjang: m });
@@ -1228,7 +1336,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   useEffect(() => {
     if (!aktif) return;   // hidden under another page: no key of the till may act there
     const f = (e: KeyboardEvent) => {
-      if (dialog || hargaManual || namaTahan || ditahanBuka) return;
+      if (dialog || hargaManual || namaTahan || ditahanBuka || dialogProyek) return;
       // Ctrl, Alt or Meta with F4 / F9 keep their system meaning (Alt+F4 closes the window)
       const sistem = e.ctrlKey || e.altKey || e.metaKey;
       if (e.key === "F9" && !sistem) {
@@ -1322,6 +1430,24 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     cariRef.current?.fokus();
   };
 
+  /** [rev 3.52] Closes a picker of the project or the recipient and puts the focus back on the search box. */
+  const tutupProyek = () => {
+    setDialogProyek(null);
+    cariRef.current?.fokus();
+  };
+  /** A project chosen (or none): its tukang becomes the recipient (the only one a project's commission may go to). */
+  const pilihProyek = (p: ProyekKeranjang | null) => {
+    ubahK((x) => ({
+      ...x, proyek: p,
+      komisiUntuk: p && x.komisiUntuk?.id !== p.tukangId ? { id: p.tukangId, nama: p.tukangNama, tingkat: {} } : x.komisiUntuk,
+    }));
+    tutupProyek();
+  };
+  const pilihPenerima = (p: PelangganToko) => {
+    ubahK((x) => ({ ...x, komisiUntuk: x.komisiUntuk?.id === p.pelangganId ? x.komisiUntuk : { id: p.pelangganId, nama: p.nama, tingkat: { [p.tokoId]: p.tingkatHarga } } }));
+    tutupProyek();
+  };
+
   const masihPerlu = perlu && (perlu.diskon || perlu.ongkir || perlu.tingkat || (perlu.tempo && perlu.tempo !== "TEMPO_PERLU_PELANGGAN"));
   const metodeTampil: Metode[] = !koreksi || arah === "tambah" ? ["tunai", "transfer", "tempo"] : arah === "kembali" ? ["tunai", "transfer"] : [];
   // [rev 3.17] (decision 287) "Tunai + Transfer": a single-store sale of a store that allows it (not a Koreksi or a paper nota);
@@ -1407,6 +1533,11 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
         {muatPelanggan ? <PesanInfo warna={muatPelanggan.status === "gagal" ? "kuning" : "biru"}>
           {muatPelanggan.status === "memuat" ? `Memuat pelanggan${muatPelanggan.nama ? ` ${muatPelanggan.nama}` : ""}…`
             : `Pelanggan${muatPelanggan.nama ? ` ${muatPelanggan.nama}` : ""} tidak bisa dimuat; pilih pelanggan lagi atau batal`}</PesanInfo> : null}
+        {muatKomisi ? <PesanInfo>Memuat proyek dan penerima komisi…</PesanInfo> : null}
+        {anggotaCart && ["kasir", "kasir_senior", "pemilik"].includes(anggotaCart.peran) ? (
+          <BarisProyekKomisi proyek={k.proyek} penerima={k.komisiUntuk} hasil={hasilKomisi} namaToko={namaToko} buka={setDialogProyek}
+            tanpaKomisi={() => ubahK((x) => ({ ...x, komisiUntuk: null }))} />
+        ) : null}
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <label>Tingkat harga{" "}
             <select aria-label="Tingkat harga" className="rounded border border-slate-300 px-1" value={k.tingkat ?? ""}
@@ -1665,6 +1796,17 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
         <DialogDitahan toko={tokoDitahan} daftar={ditahan.daftar} pesan={ditahan.pesan} setPesan={ditahan.setPesan} muat={ditahan.muat} belumSelesai={belumSelesai}
           terima={(keranjang, toko) => terimaTitipan({ keranjang, toko })} selesai={() => void ditahan.muat()} tutup={tutupDitahan}
           bukaDaftar={() => { setDitahanBuka(null); navigate("/ditahan"); }} />
+      ) : null}
+
+      {dialogProyek === "proyek" && anggotaCart ? (
+        <DialogProyek toko={anggotaCart.toko.id} proyek={k.proyek} pelangganCart={k.pelanggan} tutup={tutupProyek} pilih={pilihProyek}
+          simpan={async (kunci, muatan) => {
+            const hsl = await kirim("simpan_proyek", anggotaCart.toko.id, kunci, muatan);
+            return hsl.jenis === "jawaban" ? hsl.jawaban : null;
+          }} />
+      ) : null}
+      {dialogProyek === "penerima" && anggotaCart ? (
+        <DialogPenerima toko={anggotaCart.toko.id} proyek={k.proyek} tutup={tutupProyek} pilih={pilihPenerima} />
       ) : null}
 
       {namaTahan ? (

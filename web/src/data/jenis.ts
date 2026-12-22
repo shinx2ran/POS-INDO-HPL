@@ -114,6 +114,19 @@ export interface PelangganToko {
   saldoLewat: number;
 }
 
+/** [rev 3.52] (decision 385) One project of the project list (VProyek / DaftarProyek): shared by both stores, the tukang's own. */
+export interface ProyekToko {
+  proyekId: string;
+  nama: string;
+  tukangId: string;
+  tukangNama: string;
+  tukangTerimaKomisi: boolean;
+  pemilikRumah: string | null;
+  alamat: string | null;
+  catatan: string | null;
+  aktif: boolean;
+}
+
 export const PELANGGAN_UMUM_ID = "00000000-0000-0000-0000-000000000001";
 
 /** A payment row of a nota (5.4). */
@@ -182,6 +195,8 @@ export interface NotaLengkap {
   jatuh_tempo: string | null;
   pembayaran: PembayaranNota[];
   komisi: { penerima_id: string; jumlah: number } | null;
+  /** [rev 3.52] (decision 385) the project the sale is for (null or absent = none) */
+  proyek_id?: string | null;
   baris: BarisNotaLengkap[];
 }
 
@@ -457,6 +472,8 @@ export interface PengaturanPajakBaris {
   kodeTransaksiDefault: string;
   catatan: string | null;
   berlakuSurut: boolean;
+  /** [rev 3.52] (decision 387) true: a commission is the whole price difference, PPN included, on a PKP store; absent = false */
+  komisiSelisihPenuh?: boolean;
 }
 
 /** PengaturanToko [rev 3.23] (class pemilik): the store's own settings row, what the "Pengaturan toko" screen shows and edits. */

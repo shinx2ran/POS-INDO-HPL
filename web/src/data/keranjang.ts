@@ -1,7 +1,7 @@
 // The cart: pure functions the Kasir screen uses. The total shown (and sent as total_tampil) is computed
 // with packages/hitung from the device copy's prices (8.5.2); the database decides again on saving.
-import { GalatHitung, hitungNota, qtyMilli } from "@pos/hitung";
-import type { BarisKatalog, NotaLengkap, PelangganToko, TingkatHarga, Toko } from "./jenis.ts";
+import { GalatHitung, hitungKomisi, hitungNota, qtyMilli } from "@pos/hitung";
+import type { BarisKatalog, NotaLengkap, PelangganToko, PengaturanPajakBaris, TingkatHarga, Toko } from "./jenis.ts";
 import type { IsiNotaT } from "./muatan.ts";
 
 export interface BarisKeranjang {
@@ -49,6 +49,24 @@ export const BAYAR_AWAL: BayarBagian = {
   metode: "tunai", referensi: "", persetujuanTempoId: null, diskon: 0, persetujuanDiskonId: null, ongkir: 0, persetujuanOngkirId: null,
 };
 
+/** [rev 3.52] (decision 385) The project of the sale: its tukang is the only one who may receive the sale's commission. */
+export interface ProyekKeranjang {
+  id: string;
+  nama: string;
+  tukangId: string;
+  tukangNama: string;
+}
+
+/**
+ * [rev 3.52] (decisions 383, 384) The commission recipient: a registered customer (never Umum). `tingkat` is his price tier per store (the
+ * `tingkatHarga` of his row in that store, null = no terms there = Standar); a store without an entry is not read yet.
+ */
+export interface PenerimaKomisi {
+  id: string;
+  nama: string;
+  tingkat: Record<string, TingkatHarga | null>;
+}
+
 export interface Keranjang {
   kunci: string;
   /** the two-store save's cart id: made once with the cart and kept with `kunci` until the ok answer (6.3 rule 1) */
@@ -71,12 +89,16 @@ export interface Keranjang {
   referensi: string;
   persetujuanTempoId: string | null;
   catatan: string;
+  /** [rev 3.52] the project the sale is for, and who gets its commission (computed, never typed; neither is printed) */
+  proyek: ProyekKeranjang | null;
+  komisiUntuk: PenerimaKomisi | null;
 }
 
 export function keranjangKosong(kunci: string, keranjangId: string = crypto.randomUUID()): Keranjang {
   return {
     kunci, keranjangId, bayarToko: {}, baris: [], pelanggan: null, jenisNota: "eceran", tingkat: null, persetujuanTingkatId: null, diskon: 0, persetujuanDiskonId: null,
     ongkir: 0, persetujuanOngkirId: null, metode: "tunai", uangDiterima: null, tunaiCampur: null, referensi: "", persetujuanTempoId: null, catatan: "",
+    proyek: null, komisiUntuk: null,
   };
 }
 
@@ -153,6 +175,114 @@ export function hitungKeranjang(k: Keranjang, satuan: (id: string) => BarisKatal
   }
 }
 
+/**
+ * [rev 3.52] (decisions 383, 387) What hitungKomisi needs of a store's tax settings: `pajak` (the PPN parameters) and the switch
+ * `komisiSelisihPenuh`. The screen's total does not depend on the PPN (PAJAK_NETRAL), but the commission of a PKP store does.
+ */
+export interface PajakKomisi {
+  pajak: { pkp: boolean; aturan_pembulatan: "urutan_coretax" | "urutan_brief"; tarif_ppn_bp: number; dpp_pembilang: number; dpp_penyebut: number };
+  selisihPenuh: boolean;
+}
+
+/** Nothing is known of the store's tax settings (a cashier may not read them): not PKP, the whole difference. The database decides again. */
+export const PAJAK_KOMISI_NETRAL: PajakKomisi = { pajak: PAJAK_NETRAL, selisihPenuh: false };
+
+/** The commission settings of the tax row in force on `tanggal` (`berlakuMulai` newest, then `dibuatPada`); null when no row is in force. */
+export function pajakKomisiDari(baris: readonly PengaturanPajakBaris[], tanggal: string): PajakKomisi | null {
+  const r = [...baris].filter((x) => x.berlakuMulai <= tanggal)
+    .sort((a, b) => b.berlakuMulai.localeCompare(a.berlakuMulai) || b.dibuatPada.localeCompare(a.dibuatPada))[0];
+  if (!r) return null;
+  return {
+    pajak: { pkp: r.pkp, aturan_pembulatan: r.aturanPembulatan, tarif_ppn_bp: r.tarifPpnBp, dpp_pembilang: r.dppPembilang, dpp_penyebut: r.dppPenyebut },
+    selisihPenuh: r.komisiSelisihPenuh === true,
+  };
+}
+
+/** The computed commission of one store's nota: the difference and the commission (hitungKomisi). */
+export interface HasilKomisi {
+  tokoId: string;
+  selisih: number;
+  /** what the device computed (0 = no commission) */
+  hitung: number;
+  /** what is shown and sent: `hitung`, or the figure the database answered in KOMISI_BERUBAH while the cart is unchanged */
+  jumlah: number;
+  tetap: boolean;
+}
+
+/**
+ * [rev 3.52] (decisions 383, 384, 388) The commission of one nota (a single-store cart, or one store's part): per goods line, the line
+ * result of hitungNota (`jumlah`, after its share of the nota discount) against the price of the line's selling unit at the recipient's
+ * tier in this store (Standar when the tier has no price, no difference when the unit has no price at all), as `hitungKomisi` works it
+ * out. null when there is no recipient, no line, or the arithmetic refuses the cart (the total shows why).
+ */
+export function komisiBagian(
+  sub: Keranjang, h: Hitungan, satuan: (id: string) => BarisKatalog | null, tokoId: string, pajak: PajakKomisi | null,
+): { selisih: number; komisi: number } | null {
+  const p = sub.komisiUntuk;
+  if (!p || !sub.baris.length || h.galat) return null;
+  const tingkat = p.tingkat[tokoId] ?? "standar";
+  try {
+    const nota = hitungNota({
+      pajak: PAJAK_NETRAL, jenis_nota: "eceran", baris: sub.baris.map((b, i) => ({ qty: b.qty, harga_satuan: h.harga[i]!.harga })), diskon: sub.diskon, ongkir: sub.ongkir,
+    });
+    const baris = nota.baris.filter((x) => x.jenis_baris === "barang").map((x) => {
+      const s = satuan(sub.baris[x.no_baris - 1]!.satuanJualId);
+      return { jumlah: x.jumlah, qty: x.qty, harga_dasar: s ? hargaUntuk(s, tingkat).harga : null };
+    });
+    const k = pajak ?? PAJAK_KOMISI_NETRAL;
+    const r = hitungKomisi({ pajak: k.pajak, selisih_penuh: k.selisihPenuh, baris });
+    return { selisih: r.selisih, komisi: r.komisi };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * [rev 3.52] The commission per store of the cart as it stands: one entry for a single-store cart, one per part of a two-store cart (in
+ * ascending store id), none without a recipient. `tetap` holds the figures the database answered in KOMISI_BERUBAH for this very cart.
+ */
+export function komisiKeranjang(
+  k: Keranjang, h: Hitungan, bagian: readonly BagianToko[], satuan: (id: string) => BarisKatalog | null,
+  pajak: (tokoId: string) => PajakKomisi | null, tetap: Readonly<Record<string, number>> | null,
+): HasilKomisi[] {
+  if (!k.komisiUntuk) return [];
+  const bagianToko = bagian.length ? bagian.map((b) => ({ tokoId: b.tokoId, sub: b.sub, h: b.h }))
+    : k.baris.length ? [{ tokoId: k.baris[0]!.tokoId, sub: k, h }] : [];
+  return bagianToko.flatMap((b) => {
+    const r = komisiBagian(b.sub, b.h, satuan, b.tokoId, pajak(b.tokoId));
+    if (!r) return [];
+    const t = tetap?.[b.tokoId];
+    return [{ tokoId: b.tokoId, selisih: r.selisih, hitung: r.komisi, jumlah: t ?? r.komisi, tetap: t !== undefined }];
+  });
+}
+
+/** The amount each store's nota carries (only a commission of at least 1: below that no commission is sent), by store id. */
+export const jumlahKomisi = (hasil: readonly HasilKomisi[]): Record<string, number> =>
+  Object.fromEntries(hasil.filter((x) => x.jumlah >= 1).map((x) => [x.tokoId, x.jumlah]));
+
+/**
+ * [rev 3.52] What a KOMISI_BERUBAH figure holds for: the cart's lines, customer, tier, discounts, ongkir, project and recipient. Any change
+ * gives another text, so the figure is dropped and the commission is worked out again.
+ */
+export const sidikKomisi = (k: Keranjang): string => JSON.stringify([
+  k.baris.map((b) => [b.barangId, b.satuanJualId, b.tokoId, b.qty, b.hargaManual?.harga ?? null]),
+  k.pelanggan?.pelangganId ?? null, k.pelanggan?.tingkatHarga ?? null, k.tingkat, k.diskon, k.ongkir,
+  Object.entries(k.bayarToko).sort(([a], [b]) => (a < b ? -1 : 1)).map(([t, b]) => [t, b.diskon, b.ongkir]),
+  k.proyek?.id ?? null, k.komisiUntuk?.id ?? null,
+]);
+
+/** A held cart's or an old nota's project and recipient ids (the names are read by the screen), for the pre-fill. */
+export const komisiDariMuatan = (m: Record<string, unknown>): { proyekId: string | null; penerimaId: string | null } => {
+  const kom = m.komisi as { penerima_id?: unknown } | null | undefined;
+  return {
+    proyekId: typeof m.proyek_id === "string" ? m.proyek_id : null,
+    penerimaId: kom && typeof kom.penerima_id === "string" ? kom.penerima_id : null,
+  };
+};
+export const komisiDariNota = (n: Pick<NotaLengkap, "komisi" | "proyek_id">): { proyekId: string | null; penerimaId: string | null } => ({
+  proyekId: n.proyek_id ?? null, penerimaId: n.komisi?.penerima_id ?? null,
+});
+
 export interface Perlu {
   diskon: boolean;
   ongkir: boolean;
@@ -204,7 +334,7 @@ export function bayarCampur(tunai: number, total: number, referensi: string): Is
 }
 
 /** The simpan_nota payload (5.1) of the cart. */
-export function muatanNota(k: Keranjang, h: Hitungan, opsi: { mintaCetak: boolean; perangkat: string | null }): IsiNotaT & { versi: 1 } {
+export function muatanNota(k: Keranjang, h: Hitungan, opsi: { mintaCetak: boolean; perangkat: string | null; komisi?: number | null }): IsiNotaT & { versi: 1 } {
   const tunai = k.metode === "tunai";
   const metode = k.metode;
   return {
@@ -226,7 +356,9 @@ export function muatanNota(k: Keranjang, h: Hitungan, opsi: { mintaCetak: boolea
       referensi: metode === "transfer" ? (k.referensi.trim() || null) : null,
     }],
     persetujuan_tempo_id: k.metode === "tempo" ? k.persetujuanTempoId : null,
-    komisi: null,
+    // [rev 3.52] the amount is the one the screen computed (komisiKeranjang); the database computes it again (decision 383)
+    komisi: k.komisiUntuk && opsi.komisi !== undefined && opsi.komisi !== null && opsi.komisi >= 1 ? { penerima_id: k.komisiUntuk.id, jumlah: opsi.komisi } : null,
+    proyek_id: k.proyek?.id ?? null,
     total_tampil: h.total,
     minta_cetak: opsi.mintaCetak,
     salinan: null,
@@ -307,13 +439,13 @@ export function bagiUangDiterima(bagian: { tunai: boolean; total: number }[], ua
  * versi: its own lines, total_tampil and one payment of its own method). One customer for both; each part prints as a single
  * nota does (`minta_cetak`, `salinan`, `perangkat`). `k.uangDiterima` is shared out by `bagiUangDiterima`.
  */
-export function muatanKeranjang(k: Keranjang, bagian: BagianToko[], opsi: { mintaCetak: boolean; perangkat: string | null }): Record<string, unknown> {
+export function muatanKeranjang(k: Keranjang, bagian: BagianToko[], opsi: { mintaCetak: boolean; perangkat: string | null; komisi?: Readonly<Record<string, number>> | null }): Record<string, unknown> {
   const terima = bagiUangDiterima(bagian.map((b) => ({ tunai: b.sub.metode === "tunai", total: b.h.total })), k.uangDiterima);
   return {
     versi: 1,
     keranjang_id: k.keranjangId,
     bagian: bagian.map((b, i) => {
-      const { versi: _versi, ...nota } = muatanNota({ ...b.sub, uangDiterima: terima[i] ?? null }, b.h, opsi);
+      const { versi: _versi, ...nota } = muatanNota({ ...b.sub, uangDiterima: terima[i] ?? null }, b.h, { mintaCetak: opsi.mintaCetak, perangkat: opsi.perangkat, komisi: opsi.komisi?.[b.tokoId] ?? null });
       return { toko_id: b.tokoId, ...nota };
     }),
   };
@@ -331,8 +463,8 @@ export interface IsianKertas {
  * approval, and the cart as a simpan_nota payload without versi. The till never asks to print it (minta_cetak false):
  * the customer already holds the paper.
  */
-export function muatanNotaKertas(k: Keranjang, h: Hitungan, perangkat: string | null, kertas: IsianKertas, persetujuanId: string) {
-  const { versi: _versi, ...nota } = muatanNota(k, h, { mintaCetak: false, perangkat });
+export function muatanNotaKertas(k: Keranjang, h: Hitungan, perangkat: string | null, kertas: IsianKertas, persetujuanId: string, komisi: number | null = null) {
+  const { versi: _versi, ...nota } = muatanNota(k, h, { mintaCetak: false, perangkat, komisi });
   return { versi: 1 as const, nomor_kertas: kertas.nomor.trim(), tanggal_kertas: kertas.tanggal, persetujuan_id: persetujuanId, nota };
 }
 

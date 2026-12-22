@@ -3,7 +3,7 @@
 // enough to drive every screen (envelope, idempotent replay, refusals as data, the simpan_nota checks
 // of 5.3 that a cashier meets), but it is NOT the authority: the real rules live in the database.
 // All data here is invented (no real item, customer or user).
-import { hitungNota, type PajakHitungNota } from "@pos/hitung";
+import { hitungKomisi, hitungNota, type PajakHitungNota } from "@pos/hitung";
 import {
   JENIS_PERSETUJUAN_KASIR, JENIS_PERSETUJUAN_PEMBELIAN, type Jawaban, type Kwitansi, MEREK_CETAK_MAKS, PERAN_AKSI, PESAN_KODE, PESAN_NOTA_BARIS, PESAN_NOTA_MAKS, type Peran,
   panjangCatatan, rapikanTeksCetak, teksCetakSah,
@@ -20,6 +20,7 @@ import {
   type NotaLengkap,
   PELANGGAN_UMUM_ID,
   type PelangganToko,
+  type ProyekToko,
   type PembayaranNota,
   type Persetujuan,
   type CatatanCoretax,
@@ -44,6 +45,7 @@ import { BarangMasterPalsu } from "./palsu-barang.ts";
 import { bacaBool, bacaPilihan, KeuanganPalsu } from "./palsu-keuangan.ts";
 import type { AsetTetap, Pinjaman, SaldoAwal } from "./keuangan.ts";
 import { jalankanPelanggan, type PelangganPalsu } from "./palsu-pelanggan.ts";
+import { jalankanProyek, type ProyekPalsu } from "./palsu-proyek.ts";
 import { PembelianPalsu } from "./palsu-beli.ts";
 import { KantorPalsu } from "./palsu-kantor.ts";
 import { PoFake } from "./palsu-po.ts";
@@ -274,6 +276,8 @@ export class AdapterPalsu implements Adapter {
   private readonly pengguna = penggunaAwal();
   private readonly barang: BarangPalsu[];
   private readonly pelanggan = pelangganAwal();
+  /** [rev 3.52] the projects (shared by both stores) */
+  private readonly proyek: ProyekPalsu[] = [];
   private readonly nota: NotaPalsu[] = [];
   private readonly coretax = new CoretaxPalsu((awal) => this.idBaru(awal));
   private readonly penghitung = new Map<string, number>();
@@ -559,6 +563,30 @@ export class AdapterPalsu implements Adapter {
     this.penjual(toko);
     const p = this.pelanggan.find((x) => x.id === id);
     return p ? this.pelangganToko(p, toko) : null;
+  }
+  private proyekToko(p: ProyekPalsu): ProyekToko {
+    const t = this.pelanggan.find((x) => x.id === p.tukangId);
+    return {
+      proyekId: p.id, nama: p.nama, tukangId: p.tukangId, tukangNama: t?.nama ?? "", tukangTerimaKomisi: t?.terimaKomisi === true,
+      pemilikRumah: p.pemilikRumah, alamat: p.alamat, catatan: p.catatan, aktif: p.aktif,
+    };
+  }
+  async daftarProyek(toko: string, cari: string, batas: number, lewati: number, opsi?: { tukang?: string | null; aktif?: boolean | null }) {
+    this.jaringan();
+    this.penjual(toko);
+    const aktif = opsi?.aktif === undefined ? true : opsi.aktif;
+    const tukang = opsi?.tukang ?? null;
+    const c = cari.trim().toLowerCase();
+    return this.proyek.map((p) => this.proyekToko(p))
+      .filter((p) => (aktif === null || p.aktif === aktif) && (tukang === null || p.tukangId === tukang)
+        && (!c || p.nama.toLowerCase().includes(c) || p.tukangNama.toLowerCase().includes(c) || (p.pemilikRumah ?? "").toLowerCase().includes(c)))
+      .sort((a, b) => a.nama.localeCompare(b.nama) || (a.proyekId < b.proyekId ? -1 : 1)).slice(lewati, lewati + batas);
+  }
+  async proyekById(toko: string, id: string) {
+    this.jaringan();
+    this.penjual(toko);
+    const p = this.proyek.find((x) => x.id === id.toLowerCase());
+    return p ? this.proyekToko(p) : null;
   }
   private salinNota(n: NotaLengkap): NotaLengkap {
     const { kunci: _k, status: _s, penggantiId: _g, keranjangId: _c, ...rest } = n as NotaPalsu;
@@ -1351,7 +1379,7 @@ export class AdapterPalsu implements Adapter {
 
   /** A copy of the mutable state; the function puts it back (a refused action leaves no trace). */
   private cadangkan(): () => void {
-    const daftar = [this.barang, this.pelanggan, this.nota, this.sesi, this.mutasi, this.mutasiStok, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar(), ...this.master.daftar(), ...this.keuangan.daftar(), ...this.kantor.daftar(), ...this.po.daftar(), ...this.gaji.daftar()] as unknown[][];
+    const daftar = [this.barang, this.pelanggan, this.proyek, this.nota, this.sesi, this.mutasi, this.mutasiStok, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar(), ...this.master.daftar(), ...this.keuangan.daftar(), ...this.kantor.daftar(), ...this.po.daftar(), ...this.gaji.daftar()] as unknown[][];
     const salinan = daftar.map((d) => structuredClone(d));
     const hitung = new Map(this.penghitung);
     return () => {
@@ -1382,6 +1410,8 @@ export class AdapterPalsu implements Adapter {
     if (gj !== null) return { data: gj, peringatan };
     const plg = jalankanPelanggan({ pelanggan: this.pelanggan, idBaru: (awal) => this.idBaru(awal), toko: this.toko, peranDi: (t) => this.saya().peran[t] }, aksi, c, m);
     if (plg !== null) return { data: plg, peringatan };
+    const pry = jalankanProyek({ proyek: this.proyek, pelanggan: this.pelanggan, idBaru: (awal) => this.idBaru(awal) }, aksi, c, m);
+    if (pry !== null) return { data: pry, peringatan };
     switch (aksi) {
       case "simpan_nota": {
         const hasil = this.simpanNota(c, m, per);
@@ -2043,6 +2073,41 @@ export class AdapterPalsu implements Adapter {
       d.setUTCDate(d.getUTCDate() + (pakaiTempo ? syarat!.hari! : 0));
       jatuhTempo = d.toISOString().slice(0, 10);
     }
+    // 14. [rev 3.52] (decisions 383-388) the project and the commission: computed here from the stored prices of the recipient's tier
+    let proyekId: string | null = null;
+    if (m.proyek_id !== undefined && m.proyek_id !== null) {
+      if (typeof m.proyek_id !== "string" || !UUID.test(m.proyek_id)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "proyek_id" });
+      proyekId = m.proyek_id.toLowerCase();
+    }
+    const proyek = proyekId === null ? null : this.proyek.find((x) => x.id === proyekId);
+    if (proyekId !== null && !proyek) throw new Tolak("PROYEK_TIDAK_VALID", { proyek_id: proyekId });
+    let komisi: NotaLengkap["komisi"] = null;
+    if (m.komisi !== undefined && m.komisi !== null) {
+      const km = m.komisi as { penerima_id?: unknown; jumlah?: unknown };
+      if (typeof km !== "object" || typeof km.penerima_id !== "string" || !UUID.test(km.penerima_id) || typeof km.jumlah !== "number" || !Number.isInteger(km.jumlah)) {
+        throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "komisi" });
+      }
+      const penerimaId = km.penerima_id.toLowerCase();
+      const penerima = this.pelanggan.find((x) => x.id === penerimaId);
+      if (!penerima || !penerima.aktif || penerima.id === PELANGGAN_UMUM_ID || penerima.jenis === "internal" || (proyek && proyek.tukangId !== penerima.id)) {
+        throw new Tolak("KOMISI_PENERIMA_TIDAK_VALID", { penerima_id: penerimaId });
+      }
+      const tingkatPenerima: TingkatHarga = penerima.syarat[c.toko]?.tingkat ?? "standar";
+      const hargaDasar = (b: (typeof baris)[number]): number | null => {
+        try { return this.harga(b.s, tingkatPenerima, pw).harga; } catch { return null; }
+      };
+      let hk;
+      try {
+        hk = hitungKomisi({
+          pajak, selisih_penuh: this.beli.berlaku(c.toko, c.tanggal)?.komisiSelisihPenuh === true,
+          baris: h.baris.filter((x) => x.jenis_baris === "barang").map((x) => ({ jumlah: x.jumlah, qty: x.qty, harga_dasar: hargaDasar(baris[x.no_baris - 1]!) })),
+        });
+      } catch (e) {
+        throw new Tolak((e as { kode?: string }).kode ?? "MUATAN_TIDAK_VALID");
+      }
+      if (hk.komisi < 1 || km.jumlah !== hk.komisi) throw new Tolak("KOMISI_BERUBAH", { komisi: hk.komisi, selisih: hk.selisih });
+      komisi = { penerima_id: penerimaId, jumlah: hk.komisi };
+    }
     // approvals are used only after every check passed (5.3 step 7 from the approval build)
     // [rev 3.6] a new sale; [rev 3.7] this cart (its save key) and this customer
     const baru = { nota_id: kor ? kor.lama.id : null, kunci_perangkat: c.kunci.toLowerCase(), pelanggan_id: pel.id };
@@ -2123,7 +2188,7 @@ export class AdapterPalsu implements Adapter {
       pembeli: pel.id === PELANGGAN_UMUM_ID ? { nama: "Umum", alamat: null, jenis_identitas: null, nomor_identitas: null } : { nama: pel.nama, alamat: pel.alamat, jenis_identitas: pel.jenisIdentitas, nomor_identitas: pel.nomorIdentitas },
       tingkat_harga: tingkat, subtotal: h.subtotal, diskon: h.diskon, ongkir: h.ongkir, total: h.total, harga_jual: h.harga_jual,
       dpp_nilai_lain: h.dpp_nilai_lain, ppn: h.ppn, pembulatan: h.pembulatan, jatuh_tempo: jatuhTempo, pembayaran: [...pbs].sort((x, y) => urutMetode(x.metode) - urutMetode(y.metode)),
-      komisi: (m.komisi as NotaLengkap["komisi"]) ?? null,
+      komisi, proyek_id: proyekId,
       baris: h.baris.map((x) => {
         const b = x.jenis_baris === "barang" ? baris[x.no_baris - 1]! : null;
         return {

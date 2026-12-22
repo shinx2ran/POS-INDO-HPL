@@ -267,14 +267,14 @@ describe("the Kasir screen with items of both stores", () => {
           baris: [{ barang_id: sebelum.hpl.barangId, satuan_jual_id: sebelum.hpl.satuanJualId, qty: "1", harga_manual: null }],
           diskon_nota: null, ongkir: 0, persetujuan_ongkir_id: null,
           pembayaran: [{ metode: "tunai", jumlah: 185_000, uang_diterima: 185_000, referensi: null }],
-          persetujuan_tempo_id: null, komisi: null, total_tampil: 185_000, minta_cetak: false, salinan: null, perangkat: "PC kasir", catatan: null,
+          persetujuan_tempo_id: null, komisi: null, proyek_id: null, total_tampil: 185_000, minta_cetak: false, salinan: null, perangkat: "PC kasir", catatan: null,
         },
         {
           toko_id: TOKO2, jenis_nota: "eceran", pelanggan_id: null, tingkat_harga: null, persetujuan_tingkat_id: null,
           baris: [{ barang_id: sebelum.cat.barangId, satuan_jual_id: sebelum.cat.satuanJualId, qty: "2", harga_manual: null }],
           diskon_nota: null, ongkir: 0, persetujuan_ongkir_id: null,
           pembayaran: [{ metode: "tunai", jumlah: 190_000, uang_diterima: 215_000, referensi: null }],
-          persetujuan_tempo_id: null, komisi: null, total_tampil: 190_000, minta_cetak: false, salinan: null, perangkat: "PC kasir", catatan: null,
+          persetujuan_tempo_id: null, komisi: null, proyek_id: null, total_tampil: 190_000, minta_cetak: false, salinan: null, perangkat: "PC kasir", catatan: null,
         },
       ],
     });
