@@ -115,6 +115,12 @@ export class KomisiPalsu {
     try { potong = potongKomisi(bruto, pj.komisiDasarPersen, pj.komisiTarifBp); } catch (e) { throw new Tolak((e as { kode?: string }).kode ?? "MUATAN_TIDAK_VALID"); }
     const saldo = this.saldo(c.toko, p.id);                                                 // 8
     if (bruto > saldo) throw new Tolak("KOMISI_MELEBIHI_SALDO", { saldo });
+    // [review of rev 3.54] the payments naming a nota may not together exceed that nota's commission
+    if (notaId !== null) {
+      const sisa = this.i.nota.find((n) => n.id === notaId)!.komisi!.jumlah
+        - this.bayar.filter((b) => b.notaId === notaId && !this.pembatalan(b)).reduce((a, b) => a + b.bruto, 0);
+      if (bruto > sisa) throw new Tolak("KOMISI_MELEBIHI_SALDO", { saldo: sisa, nota_id: notaId });
+    }
     if (pj.komisiDasarPersen > 0 && pj.komisiTarifBp > 0 && !((p.jenisIdentitas === "npwp" || p.jenisIdentitas === "nik") && /^[0-9]{16}$/.test(p.nomorIdentitas ?? ""))) {   // 9 (decision 399: judged on the rate, not on this payment's pph21)
       throw new Tolak("KOMISI_PERLU_IDENTITAS", { penerima_id: p.id });
     }
@@ -213,7 +219,7 @@ export class KomisiPalsu {
     return {
       id: x.id, toko_id: x.tokoId, tempat: x.tempat, sesi_kas_id: x.sesiId, jenis: x.jenis, jumlah: x.jumlah, tanggal: c.tanggal, waktu: x.waktu, catatan: x.catatan,
       utang_supplier_lama: false, retur_toqoo: false, dibuat_oleh: c.uid, dibuat_pada: x.waktu, membalik_mutasi_id: x.membalikMutasiId ?? null,
-      bayar_komisi_id: x.bayarKomisiId ?? null, bayar_komisi_dibayar: x.bayarKomisiDibayar ?? null,
+      bayar_komisi_id: x.bayarKomisiId ?? null, bayar_komisi_dibayar: x.bayarKomisiDibayar ?? null, persetujuan_id: x.persetujuanId ?? null,
     };
   }
 
@@ -249,7 +255,7 @@ export class KomisiPalsu {
     this.bayar.push(b);
     const u: MutasiPalsu = {
       id: this.i.idBaru("f9"), tokoId: c.toko, tempat, sesiId, jenis: "komisi_dibayar", jumlah: -potong.neto, waktu: c.waktu, dibuatOleh: c.nama,
-      catatan: `Komisi ${p.nama}${catatan ? `; ${catatan}` : ""}`.slice(0, 200), bayarKomisiId: b.id, bayarKomisiDibayar: b.id,
+      catatan: `Komisi ${p.nama}${catatan ? `; ${catatan}` : ""}`.slice(0, 200), bayarKomisiId: b.id, bayarKomisiDibayar: b.id, persetujuanId: setuju,
     };
     this.i.mutasi.push(u);
     return { bayar_komisi: this.jsonBayar(b), mutasi_uang: this.jsonMutasi(c, u), saldo: this.saldo(c.toko, p.id) };

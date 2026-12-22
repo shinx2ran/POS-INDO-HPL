@@ -7,7 +7,7 @@
 // the approved persetujuan_id under the same key (the flow of "Pindah ke kas kantor" on Kas harian). The owner never needs one.
 import { potongKomisi } from "@pos/hitung";
 import type { DataBayarKomisi, Jawaban } from "@pos/kontrak";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { perluPersetujuanBiaya } from "../data/biaya.ts";
 import { type KomisiBayar, type PajakKomisi, pajakKomisiDari } from "../data/keranjang.ts";
 import { bacaDenganUlang } from "../data/ulang.ts";
@@ -51,6 +51,8 @@ interface Keadaan {
   /** the database's own figures of the last KOMISI_BERUBAH, used while the local arithmetic does not agree with them */
   angka: { pph21: number; neto: number } | null;
   info: string | null;
+  /** the recipient's name in the payment's answer, when it carried one: the paid row is titled with it */
+  nama?: string;
   /** [rev 3.54] the owner's approval was not had (dialog closed, or the approval refused): the cashier is told nothing was paid */
   belum?: boolean;
 }
@@ -65,14 +67,20 @@ function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
   const pemilik = saya?.keanggotaan.find((k) => k.toko.id === item.tokoId)?.peran === "pemilik";
   const niat = useNiat(item.tokoId, { simpan: "bayar-komisi" });
   const nama = `bayar:${item.notaId}`;
-  const [ks, setKsState] = useState<Keadaan>(() => ingatan.get(item) ?? { bruto: item.bruto, status: "buka", neto: 0, angka: null, info: null });
-  const setKs = useCallback((f: (x: Keadaan) => Keadaan) => setKsState((x) => { const n = f(x); ingatan.set(item, n); return n; }), [item]);
+  /** The row as it is now, whatever render the caller was made in. */
+  const baca = useCallback((): Keadaan => ingatan.get(item) ?? { bruto: item.bruto, status: "buka", neto: 0, angka: null, info: null }, [item]);
+  const [ks, setKsState] = useState<Keadaan>(baca);
+  // written to `ingatan` at once (not in a state updater), so `baca` is never behind
+  const setKs = useCallback((f: (x: Keadaan) => Keadaan) => { const n = f(baca()); ingatan.set(item, n); setKsState(n); }, [baca, item]);
   const [pajak, setPajak] = useState<Pajak>(item.pajak ?? "memuat");
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [cobaLagi, setCobaLagi] = useState(0);
   // [rev 3.54] a payment waiting for the owner's approval: the payload without versi (the rincian)
   const [minta, setMinta] = useState<Record<string, unknown> | null>(null);
+  // the request that is current, for the callbacks of its dialog: a decision for any other is ignored
+  const mintaKini = useRef<Record<string, unknown> | null>(null);
+  const pasangMinta = (m: Record<string, unknown> | null) => { mintaKini.current = m; setMinta(m); };
   // the panel's last button says "Tutup" once no row has anything left to pay
   useEffect(() => { ubah(); }, [ks.status, ubah]);
 
@@ -94,7 +102,7 @@ function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
     if (!x) return;
     niat.buangHasilTertunda(nama);
     const d = (x.jawaban as Jawaban<DataBayarKomisi>).data;
-    if (d) setKs((k) => ({ ...k, status: "dibayar", neto: d.bayar_komisi.neto, info: null }));
+    if (d) setKs((k) => ({ ...k, status: "dibayar", neto: d.bayar_komisi.neto, nama: d.bayar_komisi.penerima_nama, info: null }));
     // once, when the row is opened
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -107,9 +115,11 @@ function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
   }
 
   const urus = (h: HasilTulis<DataBayarKomisi>) => {
+    // a row no longer open is not rewritten: a late refusal must not undo "sudah dibayar"
+    if (baca().status !== "buka") return;
     if (h.jenis === "ok") {
       niat.selesai(nama);
-      setKs((k) => ({ ...k, status: "dibayar", neto: h.jawaban.data?.bayar_komisi.neto ?? potong?.neto ?? 0, info: null, angka: null }));
+      setKs((k) => ({ ...k, status: "dibayar", neto: h.jawaban.data?.bayar_komisi.neto ?? potong?.neto ?? 0, nama: h.jawaban.data?.bayar_komisi.penerima_nama, info: null, angka: null }));
     } else if (h.jenis === "tolak") {
       const j = h.jawaban;
       const r = (j.rincian ?? {}) as Record<string, unknown>;
@@ -117,7 +127,7 @@ function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
       const dikirim = niat.tertahan(nama)?.muatan;
       if (dikirim && dikirim.persetujuan_id == null && perluPersetujuanBiaya(j)) {
         const { versi: _v, persetujuan_id: _p, ...rincian } = dikirim;
-        setMinta(rincian);
+        pasangMinta(rincian);
       } else if (j.kode === "KOMISI_BERUBAH") {
         // the database's figures: shown at once, the tax row is read again, and the next press is a new request (new payload, new key)
         niat.selesai(nama);
@@ -149,20 +159,43 @@ function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
     } else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
   };
 
+  /** Sends only while the row is open; null when it is not. */
   const kirim = async (muatan: Record<string, unknown>) => {
+    if (baca().status !== "buka") return null;
     setTolak(null);
     setPesan(null);
     setKs((k) => ({ ...k, belum: false }));
-    urus(await niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", muatan, `Komisi ${item.penerimaNama} ${rupiah(ks.bruto)}`));
+    return niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", muatan, `Komisi ${item.penerimaNama} ${rupiah(baca().bruto)}`);
+  };
+  const kirimDanUrus = async (muatan: Record<string, unknown>) => {
+    const h = await kirim(muatan);
+    if (h) urus(h);
   };
   const bayar = async () => {
-    if (!potong || ks.status !== "buka") return;
-    await kirim({ versi: 1, penerima_id: item.penerimaId, bruto: ks.bruto, tempat: "laci", nota_id: item.notaId, catatan: null, neto_tampil: potong.neto });
+    if (!potong) return;
+    await kirimDanUrus({ versi: 1, penerima_id: item.penerimaId, bruto: ks.bruto, tempat: "laci", nota_id: item.notaId, catatan: null, neto_tampil: potong.neto });
+  };
+  /** The PIN was typed at the till: the dialog closes and the payment goes with the id. */
+  const disetujui = (rincian: Record<string, unknown>, id: string) => {
+    if (mintaKini.current !== rincian) return;
+    pasangMinta(null);
+    void kirimDanUrus({ versi: 1, ...rincian, persetujuan_id: id });
+  };
+  /** "Sudah disetujui dari ponsel" may be early: the dialog and its request stay until the database has a decision to judge. */
+  const dariPonsel = async (rincian: Record<string, unknown>, id: string): Promise<Jawaban | null> => {
+    if (mintaKini.current !== rincian) return null;
+    const h = await kirim({ versi: 1, ...rincian, persetujuan_id: id });
+    if (h?.jenis === "tolak" && h.jawaban.kode === "PERSETUJUAN_BELUM_DIPUTUSKAN") return h.jawaban;
+    if (h && h.jenis !== "sibuk") {
+      pasangMinta(null);
+      urus(h);
+    }
+    return null;
   };
 
   return (
     <div className="flex flex-col gap-1 rounded border border-slate-200 p-2" data-testid="bayar-komisi-baris">
-      <div className="font-semibold">Komisi {item.penerimaNama}</div>
+      <div className="font-semibold">Komisi {ks.nama ?? item.penerimaNama}</div>
       {item.tokoNama ? <div className="text-xs text-slate-600" data-testid="bayar-komisi-toko">{item.tokoNama}</div> : null}
       {ks.status === "dibayar" ? (
         <PesanInfo warna="hijau">Komisi sudah dibayar: {rupiah(ks.neto)} dari laci.</PesanInfo>
@@ -191,10 +224,14 @@ function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
         </>
       )}
       {minta ? (
-        <DialogPersetujuan toko={item.tokoId} jenisAksi="komisi" rincian={minta} keterangan={teksRincianKomisi(minta, item.penerimaNama, item.notaNomor)}
+        <DialogPersetujuan toko={item.tokoId} jenisAksi="komisi" rincian={minta}
+          keterangan={(p) => teksRincianKomisi(p ? {
+            ...minta, penerima_nama: p.nama, jenis_identitas: p.jenis_identitas, nomor_identitas: p.nomor_identitas_akhir ? `••••${p.nomor_identitas_akhir}` : null,
+          } : minta, item.penerimaNama, item.notaNomor)}
           alasanAwal={`Bayar komisi ${item.penerimaNama}`.slice(0, 200)}
-          onDisetujui={(id) => { setMinta(null); void kirim({ versi: 1, ...minta, persetujuan_id: id }); }}
-          onTutup={() => { setMinta(null); setKs((k) => ({ ...k, belum: true })); }} />
+          onDisetujui={(id) => disetujui(minta, id)}
+          onDariPonsel={(id) => dariPonsel(minta, id)}
+          onTutup={() => { pasangMinta(null); setKs((k) => ({ ...k, belum: true })); }} />
       ) : null}
     </div>
   );

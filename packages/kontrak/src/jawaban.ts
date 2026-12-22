@@ -459,7 +459,9 @@ export interface DataLanjutkanNotaDitahan {
 }
 
 export interface DataMintaPersetujuan {
-  permintaan_persetujuan: { id: string; jenis_aksi: string; kedaluwarsa_pada: string; nilai_banding: number; nilai_selisih: number | null };
+  permintaan_persetujuan: { id: string; jenis_aksi: string; kedaluwarsa_pada: string; nilai_banding: number; nilai_selisih: number | null;
+    /** [rev 3.54] kind 'komisi': the recipient as stored in the request; the identity number only as its last 4 characters */
+    penerima?: { nama: string; jenis_identitas: string | null; nomor_identitas_akhir: string | null } };
 }
 
 export interface DataPutuskanPersetujuan {

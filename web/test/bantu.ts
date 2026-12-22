@@ -1,4 +1,6 @@
 // Test helpers: a signed-in fake adapter with invented data and a few lookups.
+import { act } from "@testing-library/react";
+import { vi } from "vitest";
 import { AdapterPalsu, CV, TOKO2 } from "../src/data/palsu.ts";
 import type { BarisKatalog } from "../src/data/jenis.ts";
 
@@ -54,4 +56,20 @@ export async function tahanDengan(u: { click: (e: Element) => Promise<void>; cle
   await u.click(kotak);
   await u.paste(nama);   // one change: typing every letter in a flash would look like a barcode scanner
   await u.keyboard("{Enter}");
+}
+
+/** The PIN function's answer to the next decision is held back (the decision is taken, the till has not heard yet) until the returned function is called. */
+export function tahanPin(a: AdapterPalsu): () => Promise<void> {
+  const asli = a.putuskanPersetujuan.bind(a);
+  let lepas!: () => void;
+  const gerbang = new Promise<void>((r) => { lepas = r; });
+  let pertama = true;
+  vi.spyOn(a, "putuskanPersetujuan").mockImplementation(async (m) => {
+    const tahan = pertama;
+    pertama = false;
+    const j = await asli(m);
+    if (tahan) await gerbang;
+    return j;
+  });
+  return () => act(async () => { lepas(); await new Promise((r) => setTimeout(r, 100)); });
 }

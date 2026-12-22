@@ -2,8 +2,8 @@
 // Step 1: the cashier gives a reason and sends minta_persetujuan (the database computes nilai_banding).
 // Step 2: an approver (kasir_senior or pemilik of this store) picks their name and types their PIN at
 // the till, or decides from their own phone (Persetujuan screen) and the cashier then continues.
-import type { Jawaban } from "@pos/kontrak";
-import { useEffect, useState } from "react";
+import type { DataMintaPersetujuan, Jawaban } from "@pos/kontrak";
+import { useEffect, useRef, useState } from "react";
 import { kunciBaru } from "../data/kirim.ts";
 import type { Penyetuju } from "../data/jenis.ts";
 import { labelTempat } from "../data/label-laporan.ts";
@@ -62,8 +62,11 @@ export const JENIS_HANYA_PEMILIK: ReadonlySet<string> = new Set(["pembelian", "p
 export const PESAN_PIN_TERKUNCI = "Terlalu banyak salah PIN. Coba lagi dalam 15 menit.";
 
 /** Decide one request with an approver's PIN at the till. */
-export function FormPin({ toko, permintaanId, jenisAksi, onSelesai }: {
+export function FormPin({ toko, permintaanId, jenisAksi, onSelesai, onSibuk, mati = false }: {
   toko: string; permintaanId: string; jenisAksi: string; onSelesai: (keputusan: "disetujui" | "ditolak") => void;
+  /** told while the PIN call is on its way */
+  onSibuk?: (sibuk: boolean) => void;
+  mati?: boolean;
 }) {
   const hanyaPemilik = JENIS_HANYA_PEMILIK.has(jenisAksi);
   const { adapter } = useApp();
@@ -91,6 +94,7 @@ export function FormPin({ toko, permintaanId, jenisAksi, onSelesai }: {
     if (!/^[0-9]{6}$/.test(pin)) return setPesan("PIN 6 angka");
     if (jenisAksi === "tempo_lewat" && keputusan === "disetujui" && !catatan.trim()) return setPesan("Alasan penyetuju wajib untuk tempo");
     setSibuk(true);
+    onSibuk?.(true);
     try {
       const j = await adapter.putuskanPersetujuan({
         toko, kunci: kunciBaru(), permintaan_id: permintaanId, keputusan, cara: "pin_di_kasir", catatan: catatan.trim() || null, penyetuju_uid: uid, pin,
@@ -103,6 +107,7 @@ export function FormPin({ toko, permintaanId, jenisAksi, onSelesai }: {
       setPesan("Tidak ada koneksi");
     } finally {
       setSibuk(false);
+      onSibuk?.(false);
       setPin("");
     }
   };
@@ -125,41 +130,69 @@ export function FormPin({ toko, permintaanId, jenisAksi, onSelesai }: {
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       <PesanTolak jawaban={tolak} />
       <div className="flex gap-2">
-        <Tombol disabled={sibuk} onClick={() => putuskan("disetujui")}>Setujui</Tombol>
-        <Tombol varian="bahaya" disabled={sibuk} onClick={() => putuskan("ditolak")}>Tolak</Tombol>
+        <Tombol disabled={sibuk || mati} onClick={() => putuskan("disetujui")}>Setujui</Tombol>
+        <Tombol varian="bahaya" disabled={sibuk || mati} onClick={() => putuskan("ditolak")}>Tolak</Tombol>
       </div>
     </div>
   );
 }
 
+/** [rev 3.54] A 'komisi' request's recipient as the database stored it (an older database answers none). */
+export type PenerimaDiminta = NonNullable<DataMintaPersetujuan["permintaan_persetujuan"]["penerima"]>;
+
 /** The whole counter flow: reason -> request -> PIN (or phone) -> approved id back to the caller. */
-export function DialogPersetujuan({ toko, jenisAksi, notaId = null, rujukanId = null, rincian, keterangan, alasanAwal = "", onDisetujui, onTutup }: {
-  toko: string; jenisAksi: string; notaId?: string | null; rincian: Record<string, unknown>; keterangan?: string;
+export function DialogPersetujuan({ toko, jenisAksi, notaId = null, rujukanId = null, rincian, keterangan, alasanAwal = "", onDisetujui, onDariPonsel, onTutup }: {
+  toko: string; jenisAksi: string; notaId?: string | null; rincian: Record<string, unknown>;
+  /** as a function: built again with the recipient the request answered */
+  keterangan?: string | ((penerima: PenerimaDiminta | undefined) => string);
   /** [rev 3.8] the purchase, freight bill or payment a reversal kind is for */
   rujukanId?: string | null;
   /** the reason already typed on the screen (Koreksi, Batalkan), offered again here */
   alasanAwal?: string;
   onDisetujui: (persetujuanId: string) => void; onTutup: () => void;
+  /** for "Sudah disetujui dari ponsel", in place of onDisetujui: resolves to a refusal that leaves the request open (shown here), else null */
+  onDariPonsel?: (persetujuanId: string) => Promise<Jawaban | null>;
 }) {
   const kirim = useKirim();
   const [alasan, setAlasan] = useState(alasanAwal);
   // 6.3 rule 1: one key per request, kept only until its ok answer; a new request after a rejection gets a new key
   const [kunci, setKunci] = useState(kunciBaru);
-  const [permintaan, setPermintaan] = useState<{ id: string; nilai: number | null } | null>(null);
+  const [permintaan, setPermintaan] = useState<{ id: string; nilai: number | null; penerima?: PenerimaDiminta } | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
+  const [pinSibuk, setPinSibuk] = useState(false);
+  const [ponselSibuk, setPonselSibuk] = useState(false);
+  const [tolakPonsel, setTolakPonsel] = useState<Jawaban | null>(null);
+  // Tutup, Escape and the other decision wait while a decision is on its way: its outcome is not known yet
+  const menunggu = pinSibuk || ponselSibuk;
+  // a decision that lands after the dialog is gone is ignored: the caller no longer waits for it
+  const terpasang = useRef(true);
+  useEffect(() => {
+    terpasang.current = true;
+    return () => { terpasang.current = false; };
+  }, []);
+
+  const dariPonsel = async (id: string) => {
+    if (!onDariPonsel) return onDisetujui(id);
+    setTolakPonsel(null);
+    setPonselSibuk(true);
+    const j = await onDariPonsel(id);
+    setPonselSibuk(false);
+    setTolakPonsel(j);
+  };
 
   const minta = async () => {
     setTolak(null);
     if (!alasan.trim()) return setInfo("Alasan wajib diisi");
     setSibuk(true);
-    const h = await kirim<{ permintaan_persetujuan: { id: string; nilai_banding: number | null } }>("minta_persetujuan", toko, kunci, {
+    const h = await kirim<{ permintaan_persetujuan: { id: string; nilai_banding: number | null; penerima?: PenerimaDiminta } }>("minta_persetujuan", toko, kunci, {
       versi: 1, jenis_aksi: jenisAksi, nota_id: notaId, alasan: alasan.trim(), rincian, ...(rujukanId ? { rujukan_id: rujukanId } : {}),
     });
     setSibuk(false);
     if (h.jenis === "jawaban" && h.jawaban.ok && h.jawaban.data) {
-      setPermintaan({ id: h.jawaban.data.permintaan_persetujuan.id, nilai: h.jawaban.data.permintaan_persetujuan.nilai_banding });
+      const d = h.jawaban.data.permintaan_persetujuan;
+      setPermintaan({ id: d.id, nilai: d.nilai_banding, penerima: d.penerima });
       setKunci(kunciBaru());
       setInfo(null);
     } else if (h.jenis === "jawaban") setTolak(h.jawaban);
@@ -168,10 +201,10 @@ export function DialogPersetujuan({ toko, jenisAksi, notaId = null, rujukanId = 
 
   return (
     <div role="dialog" aria-label="Persetujuan" className="dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
-      onKeyDown={(e) => { if (e.key === "Escape") onTutup(); }}>
+      onKeyDown={(e) => { if (e.key === "Escape" && !menunggu) onTutup(); }}>
       <div className="dialog-panel w-full max-w-md rounded bg-white p-4 shadow-xl">
         <h2 className="mb-1 text-lg font-bold">Perlu persetujuan: {JUDUL_JENIS[jenisAksi] ?? jenisAksi}</h2>
-        {keterangan ? <p className="mb-2 text-sm text-slate-600">{keterangan}</p> : null}
+        {keterangan ? <p className="mb-2 text-sm text-slate-600">{typeof keterangan === "function" ? keterangan(permintaan?.penerima) : keterangan}</p> : null}
         {!permintaan ? (
           <div className="flex flex-col gap-2">
             <label className="flex flex-col text-sm">Alasan
@@ -187,12 +220,18 @@ export function DialogPersetujuan({ toko, jenisAksi, notaId = null, rujukanId = 
         ) : (
           <div className="flex flex-col gap-3">
             <PesanInfo>Permintaan terkirim{permintaan.nilai !== null ? ` (nilai ${rupiah(permintaan.nilai)})` : ""}. {JENIS_HANYA_PEMILIK.has(jenisAksi) ? "Pemilik" : "Penyetuju"} ketik PIN di sini, atau setujui dari ponsel. Berlaku 30 menit.</PesanInfo>
-            <FormPin toko={toko} permintaanId={permintaan.id} jenisAksi={jenisAksi}
-              onSelesai={(k) => (k === "disetujui" ? onDisetujui(permintaan.id) : (setInfo("Permintaan ditolak"), setPermintaan(null)))} />
+            <FormPin toko={toko} permintaanId={permintaan.id} jenisAksi={jenisAksi} mati={ponselSibuk}
+              onSibuk={(s) => { setPinSibuk(s); if (s) setTolakPonsel(null); }}
+              onSelesai={(k) => {
+                if (!terpasang.current) return;
+                if (k === "disetujui") onDisetujui(permintaan.id);
+                else { setInfo("Permintaan ditolak"); setPermintaan(null); }
+              }} />
             <div className="flex gap-2 border-t pt-2">
-              <Tombol varian="kedua" onClick={() => onDisetujui(permintaan.id)}>Sudah disetujui dari ponsel</Tombol>
-              <Tombol varian="kedua" onClick={onTutup}>Tutup</Tombol>
+              <Tombol varian="kedua" disabled={menunggu} onClick={() => void dariPonsel(permintaan.id)}>Sudah disetujui dari ponsel</Tombol>
+              <Tombol varian="kedua" disabled={menunggu} onClick={onTutup}>Tutup</Tombol>
             </div>
+            <PesanTolak jawaban={tolakPonsel} />
             {info ? <PesanInfo warna="kuning">{info}</PesanInfo> : null}
           </div>
         )}

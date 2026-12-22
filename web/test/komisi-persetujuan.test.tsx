@@ -2,7 +2,7 @@
 // amount: "Bayar dari laci" asks it after the database's refusal and sends that same payload with the approved id; rejected or closed, nothing
 // is paid; the owner pays without one; the owner's list and the PIN dialog say what is approved; a senior cannot decide it; an unknown outcome
 // never pays twice; the fake backend follows the database's rules. Every name and number is invented.
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { hitungKomisi, potongKomisi } from "@pos/hitung";
 import { MemoryRouter } from "react-router";
@@ -14,8 +14,9 @@ import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { rupiah } from "../src/data/waktu.ts";
 import { pengaturanKirim } from "../src/komponen/kirim.ts";
+import { DialogPersetujuan } from "../src/komponen/Persetujuan.tsx";
 import { PenyediaApp } from "../src/konteks.tsx";
-import { CV, muatanTunai, satuanDari } from "./bantu.ts";
+import { CV, muatanTunai, satuanDari, tahanPin } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
 type M = Record<string, unknown>;
@@ -271,8 +272,8 @@ describe("Bayar dari laci by a cashier needs the owner's approval", () => {
 });
 
 /** A nota with Pak Andi's commission saved directly; returns it. */
-async function notaKomisi(a: AdapterPalsu) {
-  await proyekDi(a);
+async function notaKomisi(a: AdapterPalsu, proyek = true) {
+  if (proyek) await proyekDi(a);
   const s = await satuanDari(a, CV, "HPL-0001");
   const j = await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "1", 185_000, { komisi: { penerima_id: ANDI, jumlah: bruto1() } }));
   expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
@@ -493,5 +494,146 @@ describe("the fake backend follows the database's rules (komisi approvals)", () 
     expect((await bayar(a, m)).ok).toBe(true);
     pelangganAndi(a).nama = "Pak Andi Baru";
     expect((await bayar(a, m)).kode).toBe("PERSETUJUAN_SUDAH_DIPAKAI");
+  });
+});
+
+const dibayar = (b = bruto1()) => `Komisi sudah dibayar: ${rupiah(neto(b))} dari laci.`;
+const mati = (e: HTMLElement) => e.matches(":disabled");
+const tombol = (d: HTMLElement, name: string) => within(d).getByRole("button", { name });
+
+// review of the approval screens: a PIN answer that arrives after the cashier moved on must not pay, and must not rewrite the row
+describe("a PIN call on its way", () => {
+  it("holds Tutup, Escape and the phone button, so the cashier cannot start a second payment; the nota is paid once", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    await notaKomisi(a, false);   // the tukang has a balance from another nota too
+    const p = await jualSatu(u, a);
+    await u.click(tombolBayar(p));
+    const d = await dialog();
+    await minta(u, d);
+    const lepas = tahanPin(a);
+    await ketikPin(u, d, "Setujui");
+    expect(mati(tombol(d, "Tutup"))).toBe(true);
+    expect(mati(tombol(d, "Sudah disetujui dari ponsel"))).toBe(true);
+    fireEvent.keyDown(d, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).not.toBeNull();
+    expect(within(p).queryByText(BELUM)).toBeNull();
+    await lepas();
+    await within(p).findByText(dibayar());
+    expect(a.komisi.daftarBayar(CV)).toHaveLength(1);
+    expect(a.komisi.saldo(CV, ANDI)).toBe(bruto1());
+  });
+
+  it("answered after the dialog is gone: the caller is not told", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const nota = await notaKomisi(a);
+    const onDisetujui = vi.fn();
+    const r = render(
+      <MemoryRouter>
+        <PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji">
+          <DialogPersetujuan toko={CV} jenisAksi="komisi" rincian={muatanBayar({ nota_id: nota.id })} alasanAwal="Contoh" onDisetujui={onDisetujui} onTutup={() => {}} />
+        </PenyediaApp>
+      </MemoryRouter>,
+    );
+    const d = await dialog();
+    await minta(u, d);
+    const lepas = tahanPin(a);
+    await ketikPin(u, d, "Setujui");
+    r.unmount();
+    await lepas();
+    expect(baris(a).at(-1)!.putusan).not.toBeNull();
+    expect(onDisetujui).not.toHaveBeenCalled();
+  });
+});
+
+describe("whom the owner approves, at the till", () => {
+  it("renamed after the sale and before Bayar: the dialog shows the stored name and the last 4 digits, and so does the paid row", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const p = await jualSatu(u, a);
+    pelangganAndi(a).nama = "Pak Andi Baru";
+    await u.click(tombolBayar(p));
+    const d = await dialog();
+    expect(d.textContent).toContain("Penerima Pak Andi Tukang · Komisi");   // before the request: the cart's name
+    await minta(u, d);
+    expect(d.textContent).toContain(`Penerima Pak Andi Baru · NIK ••••0001 · Komisi ${rupiah(bruto1())}`);
+    expect(d.textContent).not.toContain("Pak Andi Tukang");
+    expect(d.textContent).not.toContain("3201010101010001");
+    await ketikPin(u, d, "Setujui");
+    await within(p).findByText(dibayar());
+    expect(within(p).getByText("Komisi Pak Andi Baru")).toBeTruthy();
+    expect(within(p).queryByText("Komisi Pak Andi Tukang")).toBeNull();
+  });
+
+  it("an older database that answers no recipient: the cart's name, no identity", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const p = await jualSatu(u, a);
+    const asli = a.aksiSekali.bind(a);
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (aksi, toko, kunci, muatan) => {
+      const j = await asli(aksi, toko, kunci, muatan);
+      if (aksi === "minta_persetujuan") delete (j.data as { permintaan_persetujuan: M }).permintaan_persetujuan.penerima;
+      return j;
+    });
+    await u.click(tombolBayar(p));
+    const d = await dialog();
+    await minta(u, d);
+    expect(d.textContent).toContain(`Penerima Pak Andi Tukang · Komisi ${rupiah(bruto1())}`);
+    expect(d.textContent).not.toContain("NIK");
+  });
+});
+
+describe("Sudah disetujui dari ponsel pressed before the owner decided", () => {
+  it("keeps the dialog and its request, says so, and pays with that request once the owner has decided", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const p = await jualSatu(u, a);
+    await u.click(tombolBayar(p));
+    const d = await dialog();
+    await minta(u, d);
+    await u.click(tombol(d, "Sudah disetujui dari ponsel"));
+    expect((await within(d).findByRole("alert")).textContent).toContain("PERSETUJUAN_BELUM_DIPUTUSKAN");
+    expect(within(p).queryByText(BELUM)).toBeNull();
+    expect(a.komisi.daftarBayar(CV)).toHaveLength(0);
+    baris(a).at(-1)!.putusan = { keputusan: "disetujui", oleh: "uid-pemilik-1", cara: "ponsel" };
+    await u.click(tombol(d, "Sudah disetujui dari ponsel"));
+    await within(p).findByText(dibayar());
+    await tanpaDialog();
+    expect(log(a, "minta_persetujuan")).toHaveLength(1);
+    expect(a.komisi.daftarBayar(CV)).toHaveLength(1);
+    const kirim = log(a, "bayar_komisi");
+    expect(new Set(kirim.map((x) => x.kunci)).size).toBe(1);
+    expect(kirim.at(-1)!.muatan).toEqual(kirim.at(-2)!.muatan);
+  });
+});
+
+describe("the fake backend, review of the approval screens", () => {
+  it("records the approval used on the money row", async () => {
+    const a = await siap();
+    const nota = await notaKomisi(a);
+    const id = idPermintaan(await mintaKomisi(a, muatanBayar({ nota_id: nota.id })));
+    expect((await putuskan(a, id)).ok).toBe(true);
+    const j = await bayar(a, muatanBayar({ nota_id: nota.id, persetujuan_id: id }));
+    expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+    expect((j.data as { mutasi_uang: M }).mutasi_uang.persetujuan_id).toBe(id);
+  });
+
+  it("payments naming a nota may not together exceed that nota's commission, whatever else the tukang has", async () => {
+    const a = await siap();
+    const nota = await notaKomisi(a);
+    await notaKomisi(a, false);   // a second nota: the balance would allow a second full payment
+    const penuh = muatanBayar({ nota_id: nota.id, bruto: bruto1(), neto_tampil: neto(bruto1()) });
+    const id1 = idPermintaan(await mintaKomisi(a, penuh));
+    const id2 = idPermintaan(await mintaKomisi(a, penuh));
+    expect((await putuskan(a, id1)).ok).toBe(true);
+    expect((await putuskan(a, id2)).ok).toBe(true);
+    expect((await bayar(a, { ...penuh, persetujuan_id: id1 })).ok).toBe(true);
+    const tolak = { ok: false, kode: "KOMISI_MELEBIHI_SALDO", rincian: { saldo: 0, nota_id: nota.id } };
+    expect(await bayar(a, { ...penuh, persetujuan_id: id2 })).toMatchObject(tolak);
+    expect(await mintaKomisi(a, penuh)).toMatchObject(tolak);
+    expect(a.komisi.daftarBayar(CV)).toHaveLength(1);
+    // without a nota the balance rule alone applies
+    expect((await mintaKomisi(a, { ...penuh, nota_id: null })).ok).toBe(true);
   });
 });

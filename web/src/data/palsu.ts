@@ -1349,7 +1349,10 @@ export class AdapterPalsu implements Adapter {
       putusan: null, dipakai: false,
     };
     this.minta.push(x);
-    return { permintaan_persetujuan: { id: x.id, jenis_aksi: jenis, kedaluwarsa_pada: new Date(x.kedaluwarsa).toISOString(), nilai_banding: nilai, nilai_selisih: null, rujukan_id: rujukan } };
+    // [rev 3.54] komisi: the recipient as stored in the request, for the PIN dialog; of the identity number only the last 4 characters
+    const penerima = jenis === "komisi" ? { nama: r.penerima_nama, jenis_identitas: r.jenis_identitas, nomor_identitas_akhir: typeof r.nomor_identitas === "string" ? r.nomor_identitas.slice(-4) : null } : null;
+    return { permintaan_persetujuan: { id: x.id, jenis_aksi: jenis, kedaluwarsa_pada: new Date(x.kedaluwarsa).toISOString(), nilai_banding: nilai, nilai_selisih: null, rujukan_id: rujukan,
+      ...(penerima ? { penerima } : {}) } };
   }
 
   /** minta_persetujuan for penyesuaian_stok (decision 229): no nota, value 0, the owner alone decides it. */

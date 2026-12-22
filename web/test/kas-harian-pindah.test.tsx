@@ -3,7 +3,7 @@
 // the same payload with its id under the same key; a rejected approval records nothing), the owner (no approval, no hint), the admin (no
 // button), the owner's approval list naming the kind, the fake's refusals (another direction, a senior deciding), and the unknown-outcome
 // resend. Every name and number is invented.
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +14,7 @@ import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
-import { CV, SEKARANG } from "./bantu.ts";
+import { CV, SEKARANG, tahanPin } from "./bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
 /** The fake's free cash-out limit of the store (palsu.ts BATAS_KAS_KELUAR_BEBAS). */
@@ -362,5 +362,26 @@ describe("the owner's approval list shows a transfer's rincian", () => {
     expect(li.textContent).toContain("Dari Laci");
     expect(li.textContent).toContain("Ke Kas kantor");
     expect(li.textContent).toContain("Catatan Contoh");
+  });
+});
+
+// the same late PIN answer as on the commission payment: it used to send the transfer a second time under a new key
+describe("a PIN call on its way", () => {
+  it("holds Tutup and Escape, so the same transfer cannot be started again; it is recorded once", async () => {
+    const u = userEvent.setup();
+    const a = await siap("kasir@contoh.test");
+    await bukaKas(a);
+    const lepas = tahanPin(a);
+    await isiPindah(u, "300000");
+    await putuskanDiDialog(u, true);
+    const d = screen.getByRole("dialog", { name: "Persetujuan" });
+    expect(nonaktif(within(d).getByRole("button", { name: "Tutup" }))).toBe(true);
+    fireEvent.keyDown(d, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).not.toBeNull();
+    await lepas();
+    await screen.findByText("Uang dipindah ke kas kantor");
+    expect(log(a, "pindah_uang").filter((x) => (x.muatan as { persetujuan_id?: string }).persetujuan_id)).toHaveLength(1);
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    expect((await a.saldoKasKantor(CV)).saldo).toBe(300_000);
   });
 });
