@@ -57,8 +57,7 @@ export function ambilTolak(uid: string, toko: string, simpan: string, nama?: str
 }
 /**
  * The payments recorded from this tab (memory only), each with its place in the order in which this tab heard of them and the database's own time.
- * A refusal and a "belum dibayar" sentence take their place (`urutKini`) when they are made: a payment heard of after it means that they are no
- * longer true.
+ * A refusal told on the till takes its place (`urutKini`) when it is told: a payment heard of after it means that it is no longer true.
  */
 let urut = 0;
 let bayaran: { urut: number; bayar: BayarKomisiBaris }[] = [];
@@ -73,11 +72,11 @@ const milik = (toko: string, penerimaId: string) => bayaran.filter((b) => b.baya
 /** Whether this tab heard of a payment to the person after `sejak`. */
 export const dibayarSejak = (toko: string, penerimaId: string, sejak: number): boolean => milik(toko, penerimaId).some((b) => b.urut > sejak);
 /**
- * Whether he was paid from his balance (a payment that names no nota) since a nota was saved, by the database's times, as decision 414 counts it: then
- * that nota's panel offers no payment. A payment made before the sale does not count, however late its answer is heard.
+ * Whether he was paid since a nota was saved, by the database's times: a payment made before the sale does not count, however late its answer is heard.
+ * `dariSaldo`: only a payment from his balance (it names no nota), as decision 414 counts it: then that nota's panel offers no payment.
  */
-export const dibayarDariSaldo = (toko: string, penerimaId: string, waktuNota: string): boolean =>
-  milik(toko, penerimaId).some((b) => b.bayar.nota_id === null && Date.parse(b.bayar.dibuat_pada) >= Date.parse(waktuNota));
+export const dibayarSejakNota = (toko: string, penerimaId: string, waktuNota: string, dariSaldo = false): boolean =>
+  milik(toko, penerimaId).some((b) => Date.parse(b.bayar.dibuat_pada) >= Date.parse(waktuNota) && (!dariSaldo || b.bayar.nota_id === null));
 
 /** Changes with every `bunyikan`. */
 export const useVersiKabar = (): number => useSyncExternalStore((f) => { pendengar.add(f); return () => { pendengar.delete(f); }; }, () => versi);

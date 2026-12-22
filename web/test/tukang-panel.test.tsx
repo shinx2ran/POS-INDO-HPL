@@ -4,9 +4,11 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { potongKomisi } from "@pos/hitung";
+import type { BayarKomisiBaris } from "@pos/kontrak";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GalatTransport } from "../src/data/adapter.ts";
 import type { AdapterPalsu } from "../src/data/palsu.ts";
+import { catatBayaran } from "../src/data/kabar-komisi.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { CV, hargaManual, muatanTunai, satuanDari } from "./bantu.ts";
@@ -262,6 +264,22 @@ describe("a Koreksi, a paper nota and the surat jalan", () => {
     await u.click(screen.getByRole("link", { name: "Kasir" }));
     expect(await screen.findByText("Nota kertas PK-0457 tersimpan")).toBeTruthy();
     expect(screen.queryByText(/belum dibayar/)).toBeNull();
+  });
+
+  it("a paper nota's \"belum dibayar\" stays when only an older payment of his is confirmed after it", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    // an older commission, paid before the paper nota is saved; this tab hears of that payment only afterwards
+    (a as unknown as { nota: M[] }).nota.push({ id: "d0000000-0000-4000-8000-000000000001", nomor: "N-1", tanggal: "2027-02-01", waktu: "2027-02-01T03:00:00Z", toko_id: CV, status: "aktif",
+      pelanggan_id: "00000000-0000-4000-8000-000000000001", pembeli: { nama: "Pembeli Contoh" }, total: 1_000_000, proyek_id: null, baris: [], pembayaran: [], jenis_nota: "eceran",
+      komisi: { penerima_id: ANDI, jumlah: 100_000 }, kasir_uid: "uid-kasir-1", kasir_nama: "Sari Kasir" });
+    const j = await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: ANDI, bruto: 100_000, tempat: "laci", nota_id: null, catatan: null, neto_tampil: 97_500, saldo_tampil: 100_000 });
+    expect(j.ok).toBe(true);
+    vi.setSystemTime(new Date(FEB.getTime() + 60_000));
+    await notaKertas(u, a);
+    await screen.findByText(`Nota kertas PK-0457 tersimpan. ${NANTI}`);
+    act(() => { catatBayaran((j.data as { bayar_komisi: BayarKomisiBaris }).bayar_komisi); });
+    screen.getByText(`Nota kertas PK-0457 tersimpan. ${NANTI}`);
   });
 
   it("a paper nota: the saved message says where he can be paid, without the amount", async () => {

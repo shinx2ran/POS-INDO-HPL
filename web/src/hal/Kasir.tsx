@@ -56,7 +56,7 @@ import {
   tokoKeranjang,
 } from "../data/keranjang.ts";
 import type { BarisKeranjang, KomisiBayar, ProyekKeranjang } from "../data/keranjang.ts";
-import { dibayarSejak, teksCekPembayaran, teksPeringatan, urutKini, useVersiKabar } from "../data/kabar-komisi.ts";
+import { dibayarSejakNota, teksCekPembayaran, teksPeringatan, useVersiKabar } from "../data/kabar-komisi.ts";
 import { denganBatas, kunciBaru } from "../data/kirim.ts";
 import { titipPeringatan } from "../data/titipan-peringatan.ts";
 import { BATAS_BACA, bacaDenganUlang } from "../data/ulang.ts";
@@ -321,7 +321,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   const [setujuKertas, setSetujuKertas] = useState<{ id: string; sidik: string } | null>(null);
   const [galatKertas, setGalatKertas] = useState<{ nomor?: string; tanggal?: string }>({});
   /** the paper nota just saved, and whose commission of it is not paid yet (left out once he is paid) */
-  const [tersimpan, setTersimpan] = useState<{ nomor: string; belum: { teks: string; toko: string; penerimaId: string; sejak: number } | null } | null>(null);
+  const [tersimpan, setTersimpan] = useState<{ nomor: string; belum: { teks: string; toko: string; penerimaId: string; waktuNota: string } | null } | null>(null);
   useVersiKabar();
   /** A held cart or a Koreksi reached Kasir while it held work: it was ignored and PESAN_KASIR_BELUM_SELESAI is shown (until Kasir is free). */
   const [kasirPenuh, setKasirPenuh] = useState(false);
@@ -806,7 +806,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     if (kertas || nota.asal === "kertas") {
       // [rev 3.13] (decision 282) a paper nota is never printed (the customer holds the paper) and the mode ends here
       bersih();
-      setTersimpan({ nomor: nota.nomor, belum: sisa ? { teks: teksBelumDibayar([sisa.nama]), toko: nota.toko_id, penerimaId: sisa.id, sejak: urutKini() } : null });
+      setTersimpan({ nomor: nota.nomor, belum: sisa ? { teks: teksBelumDibayar([sisa.nama]), toko: nota.toko_id, penerimaId: sisa.id, waktuNota: nota.waktu } : null });
       if (pcs) setInfo(pcs);
       return;
     }
@@ -1918,7 +1918,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
             {info ? <PesanInfo warna="kuning">{info}</PesanInfo> : null}
             {tersimpan ? (
               <PesanInfo warna="hijau">
-                {`Nota kertas ${tersimpan.nomor} tersimpan${tersimpan.belum && !dibayarSejak(tersimpan.belum.toko, tersimpan.belum.penerimaId, tersimpan.belum.sejak) ? `. ${tersimpan.belum.teks}` : ""}`}
+                {`Nota kertas ${tersimpan.nomor} tersimpan${tersimpan.belum && !dibayarSejakNota(tersimpan.belum.toko, tersimpan.belum.penerimaId, tersimpan.belum.waktuNota) ? `. ${tersimpan.belum.teks}` : ""}`}
               </PesanInfo>
             ) : null}
             {tolakTertutup ? <div role="alert" className="rounded border border-red-300 bg-red-50 p-3 font-semibold text-red-900">{tolakTertutup}</div> : null}

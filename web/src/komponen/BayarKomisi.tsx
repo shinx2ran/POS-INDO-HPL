@@ -8,7 +8,7 @@ import { potongKomisi } from "@pos/hitung";
 import type { DataBayarKomisi, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { adaTarifKomisi, type KomisiBayar, type PajakKomisi, pajakKomisiDari } from "../data/keranjang.ts";
-import { ambilTolak, bunyikan, dibayarDariSaldo, NIAT_PANEL, NIAT_SALDO, tampilBayar, teksCekPembayaran, type TampilBayarKomisi, titipTolak, useVersiKabar } from "../data/kabar-komisi.ts";
+import { ambilTolak, bunyikan, dibayarSejakNota, NIAT_PANEL, NIAT_SALDO, tampilBayar, teksCekPembayaran, type TampilBayarKomisi, titipTolak, useVersiKabar } from "../data/kabar-komisi.ts";
 import { bacaDenganUlang } from "../data/ulang.ts";
 import { rupiah, tanggalWib } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
@@ -67,7 +67,7 @@ interface Keadaan {
 const ingatan = new WeakMap<KomisiBayar, Keadaan>();
 const panelDitutup = new WeakSet<readonly KomisiBayar[]>();
 /** He was paid from his balance after this sale was saved: that payment may be this very commission, so the panel offers no second one. */
-const dariDaftar = (x: KomisiBayar): boolean => dibayarDariSaldo(x.tokoId, x.penerimaId, x.waktuNota);
+const dariDaftar = (x: KomisiBayar): boolean => dibayarSejakNota(x.tokoId, x.penerimaId, x.waktuNota, true);
 /** Whether the item can still be paid from the panel. */
 const masihBuka = (x: KomisiBayar): boolean => !x.badan && (ingatan.get(x)?.status ?? "buka") === "buka" && !dariDaftar(x);
 /** Whether something may be left that only "Proyek & Komisi" can tell: he was paid elsewhere since the sale, so nothing more is paid from here. */

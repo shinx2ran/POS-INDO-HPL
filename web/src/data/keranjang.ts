@@ -253,7 +253,7 @@ export interface KomisiBayar {
   identitasLengkap: boolean | null;
   /** [rev 3.54] the nota, or a part of it, is on tempo: the buyer has not paid that yet */
   tempo: boolean;
-  /** [rev 3.54] when the nota was saved, by the database: a payment from his balance since then holds the panel (kabar-komisi.ts `dibayarDariSaldo`) */
+  /** [rev 3.54] when the nota was saved, by the database: a payment from his balance since then holds the panel (kabar-komisi.ts `dibayarSejakNota`) */
   waktuNota: string;
 }
 
