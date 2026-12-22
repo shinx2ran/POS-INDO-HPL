@@ -17,6 +17,16 @@ export const tampilBayar = (x: unknown): TampilBayarKomisi => {
   return { nama: typeof t.nama === "string" && t.nama ? t.nama : "Tukang", label: typeof t.label === "string" ? t.label : "", penerimaId: t.penerimaId, bruto: typeof t.bruto === "number" ? t.bruto : undefined };
 };
 
+/**
+ * [rev 3.54] (decision 410) A warning of a sale, a Koreksi or a Batalkan as the till and Riwayat say it: the house owner may be standing there, so
+ * the one about a commission goes without the word and the amount (the owner reads it in "Proyek & Komisi", tab Saldo). Every other one as it is.
+ */
+export function teksPeringatan(p: Jawaban["peringatan"][number]): string {
+  if (!p.kode.startsWith("KOMISI_")) return p.pesan;
+  const nama = (p.rincian as { nama?: unknown } | null)?.nama;
+  return `Pembayaran untuk ${typeof nama === "string" && nama ? nama : "tukang"} perlu dicek Pemilik di menu Proyek & Komisi.`;
+}
+
 export interface TolakTerlambat { uid: string; toko: string; simpan: string; nama: string; tukang: string; jawaban: Jawaban }
 let tolakan: TolakTerlambat[] = [];
 let versi = 0;

@@ -6,6 +6,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { alamatKirimAwal, notaUntukCetak, suratJalanUntukCetak, type NotaLengkapKontrak } from "../data/cetak.ts";
 import type { BarisRiwayat, CatatanCoretax, NotaLengkap } from "../data/jenis.ts";
 import { dibayarNota } from "../data/keranjang.ts";
+import { teksPeringatan } from "../data/kabar-komisi.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { metodeTampil } from "../data/metode.ts";
 import { ambilPeringatan } from "../data/titipan-peringatan.ts";
@@ -88,7 +89,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   const [minta, setMinta] = useState(false);
   const [alasan, setAlasan] = useState("");
   const [kunciBatal] = useState(kunciBaru);
-  // the warnings of a Batalkan's answer (e.g. KOMISI_LEBIH_BAYAR), shown as the database wrote them
+  // the warnings of a Batalkan's answer; one about a commission without its amount (decision 410)
   const [peringatan, setPeringatan] = useState<string[]>([]);
   const [caraKembali, setCaraKembali] = useState<"tunai" | "transfer">("tunai");
   const [refKembali, setRefKembali] = useState("");
@@ -166,7 +167,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
       else if (h.jawaban.kode === "MUATAN_TIDAK_VALID" && kolom === "pengembalian") h = await kirimBatal(null);
     }
     if (h.jenis === "jawaban" && h.jawaban.ok) {
-      setPeringatan(h.jawaban.peringatan.map((p) => p.pesan));
+      setPeringatan(h.jawaban.peringatan.map(teksPeringatan));
       setPesan(`Nota ${nota.nomor} dibatalkan`);
       setPesanOk(true);
       muatUlang();

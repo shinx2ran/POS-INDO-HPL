@@ -1,7 +1,7 @@
 // [rev 3.54] (R3a-c, R3e) The owner's commission lists and the report shell they stand in: the margin's commission by date (a later cancellation
 // gives it back), "Per kasir", two projects of one name, "Dibayar di kasir", the default dates of the period views, the filters in the heading and
 // the file, the mark on rows of old filters, the PPh 21 record, and the words for a cancelled payment. Every name and number is invented.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import { App } from "../src/App.tsx";
 import { dariBawaan, labelDalamRentang } from "../src/data/komisi-laporan.ts";
 import { dppBayar } from "../src/data/bayar-komisi-laporan.ts";
 import { labelMutasiKas } from "../src/data/kas-kantor.ts";
+import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { labelAksi, labelKolom, ringkasPerubahan } from "../src/data/log-audit.ts";
@@ -61,6 +62,7 @@ const tanggal = (label: string, nilai: string) => fireEvent.change(screen.getByL
 const nilaiKotak = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
 const muat = async (u: U, tabel: string) => { await u.click(screen.getByRole("button", { name: "Muat" })); await screen.findByRole("table", { name: tabel }); };
 const tab = async (u: U, nama: string) => { await u.click(await screen.findByRole("tab", { name: nama })); };
+const kepala = (nama: string) => [...screen.getByRole("table", { name: nama }).querySelectorAll(".kepala-cetak-baris")].map((r) => r.textContent).join(" | ");
 const KOMISI = "Laporan komisi";
 const BAYAR = "Laporan pembayaran komisi";
 const bacaBlob = (b: Blob) => new Promise<ArrayBuffer>((ok, gagal) => { const r = new FileReader(); r.onload = () => ok(r.result as ArrayBuffer); r.onerror = () => gagal(r.error); r.readAsArrayBuffer(b); });
@@ -89,6 +91,23 @@ describe("R3a: the margin's commission follows the date", () => {
     tanggal("Sampai", "2027-02-12");
     await u.click(screen.getByRole("button", { name: "Muat" }));
     await waitFor(() => expect(screen.getByTestId("total-Komisi").textContent).toBe("Rp 100.000"));
+  });
+
+  it("a Muat of other dates that fails leaves the old table whole: its commission stays the one of its own period", async () => {
+    const u = userEvent.setup();
+    const a = await siap((a) => { dalam(a).nota.push(nota(1, "2027-01-20", { penerima: ANDI, komisi: 100_000 }), nota(2, "2027-02-03", { penerima: ANDI, komisi: 7_000 })); }, "/laporan/penjualan");
+    await tab(u, "Margin");
+    tanggal("Dari", "2027-01-01");
+    tanggal("Sampai", "2027-01-31");
+    await muat(u, "Laporan margin penjualan");
+    await waitFor(() => expect(screen.getByTestId("total-Komisi").textContent).toBe("-Rp 100.000"));
+    tanggal("Dari", "2027-02-01");
+    tanggal("Sampai", "2027-02-12");
+    vi.spyOn(a, "penjualanMargin").mockRejectedValueOnce(new GalatTransport("putus"));
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await screen.findByText("Tidak ada koneksi");
+    expect(kepala("Laporan margin penjualan")).toContain("01-01-2027 s/d 31-01-2027");
+    expect(screen.getByTestId("total-Komisi").textContent).toBe("-Rp 100.000");
   });
 });
 
@@ -234,6 +253,70 @@ describe("R3c: the PPh 21 record", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Batalkan" })).toBeNull());
     expect(kepala()).toBe("01-02-2027 s/d 12-02-2027");
     screen.getByText("Saringan berubah, tekan Muat");
+  });
+
+  // rows, heading and filter always belong together: two payments on 12 February, the first is cancelled in each case
+  const duaBayar = async (u: U): Promise<AdapterPalsu> => {
+    const a = await siap((a) => { siapkanAndi(a); dalam(a).nota.push(nota(1, "2027-02-02", { penerima: ANDI, komisi: 100_000 })); });
+    await bayar(a, ANDI, 10_000);
+    await bayar(a, ANDI, 20_000);
+    await tab(u, "Pembayaran");
+    await muat(u, BAYAR);
+    await waitFor(() => expect(bruto()).toBe("Rp 30.000"));
+    return a;
+  };
+  const bruto = () => screen.getByTestId("total-Total komisi bruto").textContent;
+  const batalkanSepuluhRibu = async (u: U) => {
+    await u.click(within(within(screen.getByRole("table", { name: BAYAR })).getAllByRole("row").find((r) => within(r).queryByText("Rp 10.000"))!).getByRole("button", { name: "Batalkan" }));
+    const d = await screen.findByRole("dialog", { name: "Batalkan pembayaran komisi?" });
+    await u.type(within(d).getByLabelText("Alasan"), "Salah catat");
+    await u.click(within(d).getByRole("button", { name: "Batalkan pembayaran" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+
+  it("a cancellation while a date box is empty still takes the payment out, and the next Muat reads the dates in the boxes", async () => {
+    const u = userEvent.setup();
+    await duaBayar(u);
+    tanggal("Dari", "");
+    await batalkanSepuluhRibu(u);
+    await waitFor(() => expect(bruto()).toBe("Rp 20.000"));
+    expect(kepala(BAYAR)).toContain("01-02-2027 s/d 12-02-2027");
+    tanggal("Dari", "2027-01-01");
+    tanggal("Sampai", "2027-01-31");
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await waitFor(() => expect(kepala(BAYAR)).toContain("01-01-2027 s/d 31-01-2027"));
+    expect(isi(BAYAR)).toHaveLength(0);
+  });
+
+  it("a cancellation after a Muat of other dates that failed reads the period of the heading again", async () => {
+    const u = userEvent.setup();
+    const a = await duaBayar(u);
+    tanggal("Dari", "2027-01-01");
+    tanggal("Sampai", "2027-01-31");
+    vi.spyOn(a, "bayarKomisi").mockRejectedValueOnce(new GalatTransport("putus"));
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await screen.findByText("Tidak ada koneksi");
+    await batalkanSepuluhRibu(u);
+    await waitFor(() => expect(bruto()).toBe("Rp 20.000"));
+    expect(kepala(BAYAR)).toContain("01-02-2027 s/d 12-02-2027");
+  });
+
+  it("a slow Muat read before a cancellation never brings the cancelled payment back as paid", async () => {
+    const u = userEvent.setup();
+    const a = await duaBayar(u);
+    let lepas = () => {};
+    const tunggu = new Promise<void>((r) => { lepas = r; });
+    const asli = a.bayarKomisi.bind(a);
+    vi.spyOn(a, "bayarKomisi").mockImplementationOnce(async (...x) => { const h = await asli(...x); await tunggu; return h; });
+    tanggal("Dari", "2027-01-01");
+    await u.click(screen.getByRole("button", { name: "Muat" }));
+    await batalkanSepuluhRibu(u);
+    // the read asked again is the one that was under way: its dates, and the database as it is now
+    await waitFor(() => expect(kepala(BAYAR)).toContain("01-01-2027 s/d 12-02-2027"));
+    expect(bruto()).toBe("Rp 20.000");
+    await act(async () => { lepas(); await tunggu; });
+    expect(bruto()).toBe("Rp 20.000");
+    expect((screen.getByRole("button", { name: "Muat" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
 

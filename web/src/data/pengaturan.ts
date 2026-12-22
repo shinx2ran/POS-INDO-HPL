@@ -377,13 +377,16 @@ export function teksKonfirmasiPajak(namaToko: string, f: FormPajak, berlaku: Pen
   const tanggalBerikut = nanti.length > 0 ? nanti[nanti.length - 1]!.berlakuMulai : null;
   const berikut = tanggalBerikut === null ? null : nanti.find((b) => b.berlakuMulai === tanggalBerikut)!;
   const baris = [`Mulai ${tanggalTampil(f.berlakuMulai)}, setiap nota baru ${namaToko} dihitung ${akibat}.`];
-  if (berikut) {
-    baris.push(`Tetapi mulai ${tanggalTampil(berikut.berlakuMulai)} berlaku pengaturan yang sudah ada (${berikut.pkp ? `PKP, ${teksPpn(berikut)}` : "Non-PKP"}).`);
-  }
   const k = isianKomisiForm(daftar, f, f.berlakuMulai);
   const dasar = dasarDariTeks(k.dasar);
   const tarif = bpDariTeks(k.tarif);
-  if (dasar !== null && tarif !== null) baris.push(`PPh 21 komisi: ${teksKomisiPph(dasar, tarif, rapi(k.kode) || null)}. ${contohPph(dasar, tarif)}.`);
+  const pph = dasar !== null && tarif !== null ? teksKomisiPph(dasar, tarif, rapi(k.kode) || null) : null;
+  if (berikut) {
+    // that row has its own PPh 21 too: said when it is another one than the form's, or the owner would think the new rate goes on
+    const pphNanti = teksKomisiPph(berikut.komisiDasarPersen, berikut.komisiTarifBp, berikut.komisiKodeObjek);
+    baris.push(`Tetapi mulai ${tanggalTampil(berikut.berlakuMulai)} berlaku pengaturan yang sudah ada (${berikut.pkp ? `PKP, ${teksPpn(berikut)}` : "Non-PKP"}${pph !== null && pph !== pphNanti ? `; PPh 21 komisi ${pphNanti}` : ""}).`);
+  }
+  if (pph !== null) baris.push(`PPh 21 komisi: ${pph}. ${contohPph(dasar!, tarif!)}.`);
   if (berlaku && berlaku.pkp === f.pkp) baris.push(`Status tidak berubah: pada tanggal itu ${namaToko} sudah ${berlaku.pkp ? "PKP" : "Non-PKP"}.`);
   baris.push("Pengaturan pajak tidak bisa dihapus atau diubah sesudahnya, dan nota yang sudah tersimpan tidak ikut berubah. Kalau salah, tambahkan pengaturan baru dengan tanggal yang sama: yang dibuat terakhir yang berlaku.");
   return baris;

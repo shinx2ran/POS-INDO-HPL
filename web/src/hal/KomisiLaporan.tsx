@@ -111,15 +111,15 @@ export function TabKomisi() {
     return hal;
   };
   // a period view reads every page of the notas at the first call and serves the grouped rows in pages after that
-  const kelompokan = useRef<BarisPeriodeKomisi[]>([]);
+  let kelompokan: BarisPeriodeKomisi[] = [];   // of this `ambilPeriode` only: the shell keeps the function of the "Muat" it belongs to
   const ambilPeriode = async (b: number, l: number): Promise<BarisPeriodeKomisi[]> => {
     if (l === 0) {
       const h = await muatSemua(ambilMentah);
       // more than the cap: hand the shell more rows than it accepts, so that it shows its "narrow the dates" message
       if (h.terlalu) return Array.from({ length: BATAS_BARIS_LAPORAN + 1 }, () => ({ kunciPeriode: "", periode: "", tukang: null, proyek: null, jumlahNota: 0, total: 0n, komisi: 0n }));
-      kelompokan.current = kelompokKomisi(h.baris, tampilan, kelompok, { rentang: filter, proyek: labelDari(labelProyek(proyekKini.current)) });
+      kelompokan = kelompokKomisi(h.baris, tampilan, kelompok, { rentang: filter, proyek: labelDari(labelProyek(proyekKini.current)) });
     }
-    return kelompokan.current.slice(l, l + b);
+    return kelompokan.slice(l, l + b);
   };
 
   // the filters in use, in words: in the print heading, the file name and the Excel sheet (the default status "Aktif" is the normal view)

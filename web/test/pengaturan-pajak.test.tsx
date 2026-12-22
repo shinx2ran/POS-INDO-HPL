@@ -455,6 +455,38 @@ describe("the PPh 21 on commissions ([rev 3.54])", () => {
     await waitFor(() => expect(screen.getAllByTestId("pajak-komisi-pph").map((c) => c.textContent)).toEqual(["Dasar 50% · Tarif 2,75% · Kode 21-100-07", "Dasar 50% · Tarif 5%"]));
   });
 
+  it("a row another device added since the page was opened is read first: nothing is sent, the list and the boxes follow it, and a second Tambah sends its rate", async () => {
+    const u = userEvent.setup();
+    const a = await palsu();
+    await siap(a);
+    await barisTakBawaan(a, { pkp: false });   // from the phone: 40 %, tarif 2,5 %
+    const n = tambahPajak(a).length;
+    tanggal("2027-01-17");
+    await u.click(screen.getByLabelText("PKP"));
+    await u.click(tombolTambah());
+    await u.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ya, tambahkan" }));
+    await screen.findByText("Pengaturan pajak baru saja berubah dari perangkat lain. Periksa lagi isinya, lalu tekan Tambah.");
+    expect(tambahPajak(a)).toHaveLength(n);
+    expect([kotakDasar().value, kotakTarif().value, kotakKode().value]).toEqual(["40", "2,5", "24-104-99"]);
+    expect((screen.getByLabelText("Berlaku mulai") as HTMLInputElement).value).toBe("2027-01-17");
+    await kirimkan(u);
+    expect(tambahPajak(a).at(-1)!.muatan).toMatchObject({ berlaku_mulai: "2027-01-17", pkp: true, komisi_dasar_persen: 40, komisi_tarif_bp: 250 });
+  });
+
+  it("the confirmation says that a later row already there brings its own PPh 21 back, and only when it differs", async () => {
+    const u = userEvent.setup();
+    const a = await palsu();
+    await barisTakBawaan(a, { berlaku_mulai: "2027-01-17", komisi_dasar_persen: 50, komisi_tarif_bp: 500, komisi_kode_objek: null });
+    await siap(a);
+    tanggal("2027-01-03");
+    await u.click(screen.getByLabelText("Non-PKP"));
+    await u.click(tombolTambah());
+    expect((await screen.findByRole("dialog")).textContent).toContain("Tetapi mulai 17-01-2027 berlaku pengaturan yang sudah ada (PKP, PPN 11% · DPP 1/1).");
+    await u.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Batal" }));
+    isi(kotakTarif(), "2,5");
+    expect(await kirimkan(u)).toContain("Tetapi mulai 17-01-2027 berlaku pengaturan yang sudah ada (PKP, PPN 11% · DPP 1/1; PPh 21 komisi Dasar 50% · Tarif 5%).");
+  });
+
   it("0 % is allowed and says the commission is paid in full; a cleared code is sent as null", async () => {
     const u = userEvent.setup();
     const a = await palsu();

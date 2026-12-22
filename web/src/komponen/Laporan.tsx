@@ -40,14 +40,10 @@ function teksSel<T>(k: KolomLap<T>, r: T): string {
   return String(v);
 }
 
-interface Hasil<T> {
-  /** the store the rows were read for: the header and the file name follow it, never the store chosen since */
-  tokoId: string;
-  tokoNama: string;
-  tokoKode: string;
-  baris: T[];
-  terlalu: boolean;
-  /** what was asked at "Muat": the header of the print and the name of the file follow it, not the boxes now */
+/** What was asked at "Muat": the header of the print, the name of the file and the read itself follow it, not the boxes now. */
+interface Minta<T, X> {
+  ambil: (batas: number, lewati: number) => Promise<T[]>;
+  bacaTambahan: (() => Promise<X>) | undefined;
   judul: string;
   periode: string;
   bagian: string[];
@@ -56,7 +52,17 @@ interface Hasil<T> {
   saring: string;
 }
 
-export interface PropsLaporan<T> {
+interface Hasil<T, X> extends Minta<T, X> {
+  /** the store the rows were read for: the header and the file name follow it, never the store chosen since */
+  tokoId: string;
+  tokoNama: string;
+  tokoKode: string;
+  baris: T[];
+  terlalu: boolean;
+  tambahan: X | undefined;
+}
+
+export interface PropsLaporan<T, X = undefined> {
   /** the file name part after "laporan-": "penjualan" */
   berkas: string;
   /** the title printed on the page and used as the table's name */
@@ -71,11 +77,13 @@ export interface PropsLaporan<T> {
   kolom: KolomLap<T>[];
   /** one page of the query as the boxes are now; called at "Muat" */
   ambil: (batas: number, lewati: number) => Promise<T[]>;
-  ringkasan?: (baris: T[]) => RingkasanLap[];
+  /** a second figure of the same period, read with the rows: it is kept with them, so a read that fails never mixes two periods */
+  bacaTambahan?: () => Promise<X>;
+  ringkasan?: (baris: T[], tambahan: X | undefined) => RingkasanLap[];
   saring?: ReactNode;
   /** the active filters in words: extra rows of the Excel sheet "Ringkasan" */
   keterangan?: string[];
-  /** a re-read asked by `versiMuat` keeps the header, the file name and the filters of the last "Muat" (its `ambil` reads with those) */
+  /** a re-read asked by `versiMuat` repeats the last "Muat" (its filters, header and file name), whatever the boxes say now */
   muatUlangTetap?: boolean;
   kosong?: string;
   /** a note under the table (screen and print), from the loaded rows */
@@ -87,7 +95,7 @@ export interface PropsLaporan<T> {
   /** change it to read the rows again with the boxes as they are (after an action on a row); the first value is not a change */
   versiMuat?: number;
   /** a note under the totals (screen and print), from the loaded rows */
-  catatanBawah?: (baris: T[]) => ReactNode;
+  catatanBawah?: (baris: T[], tambahan: X | undefined) => ReactNode;
   /** printed after the table only (the opname report: the approver and the signature line) */
   kaki?: ReactNode;
   /** a short hint while a required box (a date, a month) is empty or not valid: "Muat" stays disabled */
@@ -96,10 +104,10 @@ export interface PropsLaporan<T> {
   bisaUrut?: boolean;
 }
 
-export function PanelLaporan<T>(p: PropsLaporan<T>) {
+export function PanelLaporan<T, X = undefined>(p: PropsLaporan<T, X>) {
   const { tokoAktif } = useApp();
   const baca = useBaca();
-  const [hasil, setHasil] = useState<Hasil<T> | null>(null);
+  const [hasil, setHasil] = useState<Hasil<T, X> | null>(null);
   const [memuat, setMemuat] = useState(false);
   const [pesan, setPesan] = useState<string | null>(null);
   const [dicetak, setDicetak] = useState("");
@@ -118,28 +126,33 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
     .map((e) => (e.type === "checkbox" || e.type === "radio" ? String((e as HTMLInputElement).checked) : e.value)).join("\u0001");
   const [berubah, setBerubah] = useState(false);
   useLayoutEffect(() => { setBerubah(hasil !== null && bacaSaring() !== hasil.saring); });
-  useEffect(() => { setHasil(null); setPesan(null); setMemuat(false); setUrut(null); }, [tokoId]);
+  // Only the newest read counts: an answer overtaken by another read (or by a change of store) is dropped. `berjalan` is what that read asks.
+  const urutan = useRef(0);
+  const berjalan = useRef<Minta<T, X> | null>(null);
+  useEffect(() => { urutan.current += 1; berjalan.current = null; setHasil(null); setPesan(null); setMemuat(false); setUrut(null); }, [tokoId]);
   const kolomUrut = p.bisaUrut && urut ? p.kolom[urut.kolom] : undefined;
   // the rows in the order shown (the screen, the Excel file and the print all use it); the totals do not depend on the order
   const barisTampil = useMemo(() => (hasil && kolomUrut && urut ? urutkanBaris(hasil.baris, kolomUrut, urut.arah) : (hasil?.baris ?? [])), [hasil, kolomUrut, urut]);
   const klikKepala = (i: number) => setUrut((u) => (u && u.kolom === i ? { kolom: i, arah: u.arah === "naik" ? "turun" : "naik" } : { kolom: i, arah: "naik" }));
 
-  const muat = useCallback(async (ulang = false) => {
+  const muat = useCallback(async (ulangi: Minta<T, X> | null = null) => {
     if (!toko) return;
     const { id, nama, kode } = toko;
-    const saring = bacaSaring();
+    const minta: Minta<T, X> = ulangi ?? { ambil: p.ambil, bacaTambahan: p.bacaTambahan, judul: p.judul, periode: p.periode, bagian: p.bagianBerkas, keterangan: p.keterangan ?? [], saring: bacaSaring() };
+    const nomor = ++urutan.current;
+    berjalan.current = minta;
     setMemuat(true);
     setPesan(null);
-    const h = await baca(() => muatSemua(p.ambil));
-    if (tokoSekarang.current !== id) return;
+    const h = await baca(async () => {
+      const tambahan = await minta.bacaTambahan?.();
+      return { ...(await muatSemua(minta.ambil)), tambahan };
+    });
+    if (tokoSekarang.current !== id || urutan.current !== nomor) return;
+    berjalan.current = null;
     setMemuat(false);
-    if (h.ok) {
-      setHasil((lama) => ({
-        ...h.nilai, tokoId: id, tokoNama: nama, tokoKode: kode, judul: p.judul, periode: p.periode, bagian: p.bagianBerkas, keterangan: p.keterangan ?? [], saring,
-        ...(ulang && p.muatUlangTetap && lama ? { periode: lama.periode, bagian: lama.bagian, keterangan: lama.keterangan, saring: lama.saring } : {}),
-      }));
-    } else setPesan(h.pesan);
-  }, [baca, toko, p.ambil, p.judul, p.periode, p.bagianBerkas, p.keterangan, p.muatUlangTetap]);
+    if (h.ok) setHasil({ ...minta, ...h.nilai, tokoId: id, tokoNama: nama, tokoKode: kode });
+    else setPesan(h.pesan);
+  }, [baca, toko, p.ambil, p.bacaTambahan, p.judul, p.periode, p.bagianBerkas, p.keterangan]);
 
   // read at once when asked to, and again when `versiMuat` changes (the closure of the latest render is the one called)
   const muatTerakhir = useRef(muat);
@@ -153,7 +166,9 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
   useEffect(() => {
     if (versiTerakhir.current === p.versiMuat) return;
     versiTerakhir.current = p.versiMuat;
-    if (tokoId && !p.belumSiap) void muatTerakhir.current(true);
+    // the read under way, else the one on show: neither needs the boxes to be filled in
+    const tetap = p.muatUlangTetap ? (berjalan.current ?? hasil) : null;
+    if (tokoId && (tetap || !p.belumSiap)) void muatTerakhir.current(tetap);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.versiMuat]);
 
@@ -167,7 +182,10 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
   }, [p.arah]);
 
   if (!toko) return null;
-  const ringkas = hasil && !hasil.terlalu ? (p.ringkasan?.(hasil.baris) ?? []) : [];
+  const ringkas = hasil && !hasil.terlalu ? (p.ringkasan?.(hasil.baris, hasil.tambahan) ?? []) : [];
+
+  // the columns drawn, each with its index in p.kolom (what `urut` names)
+  const kolomTampil = p.kolom.map((k, i) => ({ k, i })).filter(({ k }) => !k.sembunyiBilaKosong || !!hasil?.baris.some((r) => { const n = k.nilai(r); return n !== null && n !== ""; }));
 
   const unduh = () => {
     if (!hasil) return;
@@ -207,12 +225,12 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
             <table className="tabel-laporan w-full bg-white text-xs" aria-label={hasil.judul}>
               <thead>
                 {/* the print header: rows of the thead repeat on every printed page */}
-                <tr className="kepala-cetak-baris" aria-hidden="true"><th colSpan={p.kolom.length} className="text-left text-base font-bold">{hasil.tokoNama}</th></tr>
-                <tr className="kepala-cetak-baris" aria-hidden="true"><th colSpan={p.kolom.length} className="text-left font-semibold">{hasil.judul}</th></tr>
-                <tr className="kepala-cetak-baris" aria-hidden="true"><th colSpan={p.kolom.length} className="text-left font-normal">{hasil.periode}</th></tr>
-                <tr className="kepala-cetak-baris" aria-hidden="true"><th colSpan={p.kolom.length} className="text-left font-normal">Dicetak: {dicetak}</th></tr>
+                <tr className="kepala-cetak-baris" aria-hidden="true"><th colSpan={kolomTampil.length} className="text-left text-base font-bold">{hasil.tokoNama}</th></tr>
+                <tr className="kepala-cetak-baris" aria-hidden="true"><th colSpan={kolomTampil.length} className="text-left font-semibold">{hasil.judul}</th></tr>
+                <tr className="kepala-cetak-baris" aria-hidden="true"><th colSpan={kolomTampil.length} className="text-left font-normal">{hasil.periode}</th></tr>
+                <tr className="kepala-cetak-baris" aria-hidden="true"><th colSpan={kolomTampil.length} className="text-left font-normal">Dicetak: {dicetak}</th></tr>
                 <tr className="border-b text-left text-slate-500">
-                  {p.kolom.map((k, i) => {
+                  {kolomTampil.map(({ k, i }) => {
                     const kelas = k.jenis === "rupiah" || k.jenis === "qty" ? "px-1 text-right" : "px-1";
                     if (!p.bisaUrut) return <th key={k.judul} className={kelas}>{k.judul}</th>;
                     const arah = urut?.kolom === i ? urut.arah : null;
@@ -230,7 +248,7 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
               <tbody>
                 {(semuaBaris ? barisTampil : barisTampil.slice(0, BATAS_TAMPIL_LAPORAN)).map((r, i) => (
                   <tr key={i} className="border-b">
-                    {p.kolom.map((k) => <td key={k.judul} className={`px-1 ${k.jenis === "rupiah" || k.jenis === "qty" ? "text-right" : ""} ${k.jenis === "teks" ? "" : TAK_PATAH} ${k.kelas ? k.kelas(r) : ""}`}>{teksSel(k, r)}</td>)}
+                    {kolomTampil.map(({ k }) => <td key={k.judul} className={`px-1 ${k.jenis === "rupiah" || k.jenis === "qty" ? "text-right" : ""} ${k.jenis === "teks" ? "" : TAK_PATAH} ${k.kelas ? k.kelas(r) : ""}`}>{teksSel(k, r)}</td>)}
                     {p.aksiBaris ? <td className="jangan-cetak whitespace-nowrap px-1 py-0.5">{p.aksiBaris(r)}</td> : null}
                   </tr>
                 ))}
@@ -255,7 +273,7 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
               ))}
             </dl>
           ) : null}
-          {p.catatanBawah?.(hasil.baris)}
+          {p.catatanBawah?.(hasil.baris, hasil.tambahan)}
         </div>
       ) : null}
     </section>

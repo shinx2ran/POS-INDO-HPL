@@ -6,7 +6,7 @@
 // [rev 3.54] The dialog is also the one of the cashier's tab "Belum dibayar" (KomisiBelumDibayar.tsx), there from the drawer only.
 import { potongKomisi } from "@pos/hitung";
 import type { DataBayarKomisi, Jawaban } from "@pos/kontrak";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ringkasSaldo } from "../data/bayar-komisi-laporan.ts";
 import type { BarisSaldoKomisi } from "../data/jenis-laporan.ts";
 import { adaTarifKomisi, pajakKomisiDari, type PajakKomisi } from "../data/keranjang.ts";
@@ -72,7 +72,7 @@ export function TabSaldoKomisi() {
           const beku = niat.tidakPasti(namaNiatSaldo(r.penerimaId));
           if (r.saldo < 1n && !beku) return null;
           if (kabar.tertahan(r.penerimaId)) return <span className="text-amber-900">{TEKS_PASTIKAN_DULU}</span>;
-          return <Tombol varian="kedua" className="px-2 py-0.5" onClick={() => { setInfo(null); kabar.bersihkan(); setBayar(r); }}>{r.saldo >= 1n ? "Bayar" : "Pastikan pembayaran"}</Tombol>;
+          return <Tombol varian="kedua" className="px-2 py-0.5" onClick={() => { setInfo(null); kabar.bersihkan(); setBayar(r); }}>{beku ? "Pastikan pembayaran" : "Bayar"}</Tombol>;
         }} />
       {bayar ? (
         <DialogBayarKomisi key={bayar.penerimaId} baris={bayar} niat={niat} tutup={() => setBayar(null)} muatUlang={muatUlang}
@@ -115,7 +115,8 @@ export function DialogBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hany
   /** the drawer's state was read (only then "not open" is said) */
   const [laciTerbaca, setLaciTerbaca] = useState(false);
   const [tempat, setTempat] = useState<Tempat>(() => (kept?.tempat === "laci" || kept?.tempat === "kas" || kept?.tempat === "rekening" ? kept.tempat : hanyaLaci ? "laci" : "kas"));
-  const [disentuh, setDisentuh] = useState(beku);
+  /** the place was chosen by hand (or belongs to the frozen request): the drawer's state, read a moment later, no longer sets it */
+  const disentuh = useRef(beku);
   const [catatan, setCatatan] = useState(() => (typeof kept?.catatan === "string" ? kept.catatan : ""));
   const [pajak, setPajak] = useState<Pajak>("memuat");
   /** the database's own figures of the last KOMISI_BERUBAH, used while the local arithmetic does not agree with them */
@@ -135,7 +136,7 @@ export function DialogBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hany
       const buka = !!k.sesi && k.sesi.terbuka && k.sesi.tanggal === tanggalWib(new Date());
       setLaci(buka);
       setLaciTerbaca(true);
-      if (buka && !disentuh) setTempat("laci");
+      if (buka && !disentuh.current) setTempat("laci");
     }).catch(() => undefined);
     return () => { batal = true; };
     // once, when the dialog is opened
@@ -227,7 +228,7 @@ export function DialogBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hany
         {!jumlahSah ? <div className="text-xs text-red-700">Jumlah harus antara {rupiah(1)} dan {rupiah(saldo)}.</div> : null}
         {hanyaLaci ? <div>Dibayar dari laci</div> : <label className="flex flex-col gap-1">Dibayar dari
           <select aria-label="Dibayar dari" className="rounded border border-slate-300 px-2 py-1" value={tempat} disabled={beku}
-            onChange={(e) => { setTempat(e.target.value as Tempat); setDisentuh(true); }}>
+            onChange={(e) => { setTempat(e.target.value as Tempat); disentuh.current = true; }}>
             {tempatPilihan.map((t) => <option key={t} value={t}>{NAMA_TEMPAT[t]}</option>)}
           </select>
         </label>}

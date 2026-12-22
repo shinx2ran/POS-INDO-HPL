@@ -102,7 +102,7 @@ describe("the nota detail", () => {
 });
 
 describe("the warnings of an ended nota", () => {
-  it("Batalkan through an approval shows the answer's KOMISI_LEBIH_BAYAR message as it is", async () => {
+  it("Batalkan through an approval says that the owner must look, without the amount (the house owner may stand there)", async () => {
     const u = userEvent.setup();
     const a = await siap();
     const n = await jual(a);
@@ -127,10 +127,11 @@ describe("the warnings of an ended nota", () => {
     expect(jawaban.peringatan.map((p) => p.kode)).toContain("KOMISI_LEBIH_BAYAR");
     const pesan = jawaban.peringatan.find((p) => p.kode === "KOMISI_LEBIH_BAYAR")!.pesan;
     expect(pesan).toContain("terbayar");
-    expect(within(d).getByText(pesan)).toBeTruthy();
+    expect(within(d).getByText("Pembayaran untuk Pak Andi Tukang perlu dicek Pemilik di menu Proyek & Komisi.")).toBeTruthy();
+    expect(within(d).queryByText(pesan)).toBeNull();
   });
 
-  it("a Koreksi that leaves the tukang over-paid shows the message on Riwayat, where it returns", async () => {
+  it("a Koreksi that leaves the tukang over-paid says so on Riwayat, where it returns, without the amount", async () => {
     const u = userEvent.setup();
     const a = await siap();
     const n = await jual(a);
@@ -162,6 +163,7 @@ describe("the warnings of an ended nota", () => {
     const pesan = jawaban.peringatan.find((p) => p.kode === "KOMISI_LEBIH_BAYAR")!.pesan;
     await u.click(screen.getByRole("link", { name: "Riwayat" }));
     await screen.findByRole("table", { name: "Daftar nota" });
-    expect(screen.getByText((t) => t.includes(pesan))).toBeTruthy();
+    expect(screen.getByText("Pembayaran untuk Pak Andi Tukang perlu dicek Pemilik di menu Proyek & Komisi.")).toBeTruthy();
+    expect(screen.queryByText((t) => t.includes(pesan))).toBeNull();
   });
 });

@@ -56,6 +56,7 @@ import {
   tokoKeranjang,
 } from "../data/keranjang.ts";
 import type { BarisKeranjang, KomisiBayar, ProyekKeranjang } from "../data/keranjang.ts";
+import { teksPeringatan } from "../data/kabar-komisi.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { titipPeringatan } from "../data/titipan-peringatan.ts";
 import { bacaDenganUlang } from "../data/ulang.ts";
@@ -92,8 +93,10 @@ export const PESAN_KASIR_BELUM_SELESAI = "Kasir masih berisi pekerjaan yang belu
 export const PESAN_KASIR_KOREKSI = "Kasir masih berisi pekerjaan yang belum selesai. Proses atau batalkan koreksi dulu.";
 export const PESAN_KASIR_MENUNGGU = "Kasir masih menunggu kepastian satu nota. Buka Kasir, lalu tekan Periksa nota ini.";
 export const pesanKasirPenuh = (s: SebabKasir): string => (s === "menunggu" ? PESAN_KASIR_MENUNGGU : s === "koreksi" ? PESAN_KASIR_KOREKSI : PESAN_KASIR_BELUM_SELESAI);
-/** The title of Kosongkan, Batal koreksi and Tahan while a save is in flight or of unknown outcome (the cart and its key must stay). */
 const PESAN_MUAT_KOMISI = "Memuat proyek dan tukang…";
+/** The change is as prominent as the Total: same size and weight. [rev 3.54] Beside the money received, so both stay above the sticky total on a low screen. */
+const KEMBALI = "ml-auto pb-1 text-right text-2xl font-bold tabular-nums";
+/** The title of Kosongkan, Batal koreksi and Tahan while a save is in flight or of unknown outcome (the cart and its key must stay). */
 const CATATAN_TUNGGU = "Tunggu sampai nota ini pasti tersimpan atau tidak (tekan Periksa nota ini).";
 
 /** [old stock first] what the cashier is told when the split moved quantity to the twin (CV) item, left old stock unsold, or the stock changed under a refused save */
@@ -781,12 +784,6 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
    */
   const sisaTukang = (n: NotaLengkap, peringatan: Jawaban["peringatan"]): string | null =>
     (!n.komisi || k.komisiUntuk?.id !== n.komisi.penerima_id || k.komisiUntuk.badan || peringatan.some((p) => p.kode === "KOMISI_LEBIH_BAYAR") ? null : teksBelumDibayar([k.komisiUntuk.nama]));
-  /** [rev 3.54] (decision 410) The warnings of a save as the till says them: the one about a commission without the word and the amount. */
-  const teksPeringatan = (p: Jawaban["peringatan"][number]): string => {
-    if (!p.kode.startsWith("KOMISI_")) return p.pesan;
-    const nama = (p.rincian as { nama?: unknown } | null)?.nama;
-    return `Pembayaran untuk ${typeof nama === "string" && nama ? nama : "tukang"} perlu dicek Pemilik di menu Proyek & Komisi.`;
-  };
 
   const selesai = (nota: NotaLengkap, peringatan: Jawaban["peringatan"]) => {
     const pcs = peringatan.map(teksPeringatan).join("; ");
@@ -802,8 +799,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       ...(sisa ? { sisaTukang: sisa } : {}) });
     bersih();
     if (pcs) setInfo(pcs);
-    // [rev 3.54] (decision 403) a Koreksi goes back to Riwayat, which shows the answer's warnings as the database wrote them
-    if (koreksi && peringatan.length) titipPeringatan(nota.toko_id, peringatan.map((p) => p.pesan).join("; "));
+    // [rev 3.54] (decision 403) a Koreksi goes back to Riwayat, which shows the answer's warnings
+    if (koreksi && pcs) titipPeringatan(nota.toko_id, pcs);
     navigate("/cetak");
   };
 
@@ -1829,12 +1826,12 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
             ) : null}
             {adaTunaiDua ? (
               <div className="flex w-full flex-col gap-1">
-                <div className="flex items-end gap-2">
+                <div className="flex flex-wrap items-end gap-2">
                   <div className="w-56 max-w-full"><InputUang id="diterima" label="Uang diterima" nilai={k.uangDiterima ?? 0} ubah={(n) => ubahK((x) => ({ ...x, uangDiterima: n || null }))} /></div>
                   <span className="pb-2 text-xs text-slate-500" title="Tekan F4 untuk mengisi uang diterima">F4</span>
                   <span className="pb-2 text-sm">Tunai {rupiah(tunaiDua)}</span>
+                  <div className={KEMBALI}>Kembali <b data-testid="kembalian">{kembalianDua !== null ? rupiah(kembalianDua) : "-"}</b></div>
                 </div>
-                <div className="text-right text-2xl font-bold tabular-nums">Kembali <b data-testid="kembalian">{kembalianDua !== null ? rupiah(kembalianDua) : "-"}</b></div>
               </div>
             ) : null}
           </div>
@@ -1860,12 +1857,11 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
           ) : null}
           {k.metode === "tunai" && (!koreksi || arah === "tambah") ? (
             <div className="flex w-full flex-col gap-1">
-              <div className="flex items-end gap-2">
+              <div className="flex flex-wrap items-end gap-2">
                 <div className="w-56 max-w-full"><InputUang id="diterima" label="Uang diterima" nilai={k.uangDiterima ?? 0} ubah={(n) => ubahK((x) => ({ ...x, uangDiterima: n || null }))} /></div>
                 <span className="pb-2 text-xs text-slate-500" title="Tekan F4 untuk mengisi uang diterima">F4</span>
+                <div className={KEMBALI}>Kembali <b data-testid="kembalian">{kembalian !== null ? rupiah(kembalian) : "-"}</b></div>
               </div>
-              {/* the change is as prominent as the Total: same size and weight, on its own line */}
-              <div className="text-right text-2xl font-bold tabular-nums">Kembali <b data-testid="kembalian">{kembalian !== null ? rupiah(kembalian) : "-"}</b></div>
             </div>
           ) : null}
           {k.metode === "transfer" && (!koreksi || arah !== "nol") ? (

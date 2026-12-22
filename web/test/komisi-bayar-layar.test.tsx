@@ -2,7 +2,7 @@
 // 389-392): the payments with their PPh 21 (detail, every period view, sorting, Excel), the cancellation with its reason, the balance per tukang
 // (a negative one as an over-payment), paying from the balance with the live PPh 21 lines, and "Komisi" / "Margin setelah komisi" under the margin
 // summary. The fake backend's reads and rules are on trial too. Every name and number is invented.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { potongKomisi } from "@pos/hitung";
 import { MemoryRouter } from "react-router";
@@ -139,11 +139,11 @@ describe("the tab Pembayaran: the detail view", () => {
     await muat(u);
     await screen.findByRole("table", { name: DETAIL });
     const nama = (await a.bayarKomisi(CV, { dari: "2027-02-01", sampai: "2027-02-28" }, 10, 0))[0]!.dibuatOlehNama!;
-    expect(sel(DETAIL)[0]).toEqual(["Tanggal", "Tukang", "Orang/Badan", "Jenis identitas", "NIK/NPWP", "Kode objek", "Komisi bruto", "Dasar (%)", "Tarif (%)", "DPP", "PPh 21", "Diterima", "Tempat", "Nota", "Dibayar oleh", "Status", "Tanggal batal", "Dibatalkan oleh", "Alasan batal", "Aksi"]);
+    expect(sel(DETAIL)[0]).toEqual(["Tanggal", "Tukang", "Orang/Badan", "Jenis identitas", "NIK/NPWP", "Kode objek", "Komisi bruto", "Dasar (%)", "Tarif (%)", "DPP", "PPh 21", "Diterima", "Tempat", "Nota", "Dibayar oleh", "Status", "Aksi"]);   // nothing cancelled among them: no empty columns for that (the Excel file has them)
     expect(isi(DETAIL)).toEqual([
-      ["02-02-2027", "Pak Andi Tukang", "Orang pribadi", "NIK", NIK_ANDI, "", "Rp 100.000", "50", "5", "Rp 50.000", "Rp 2.500", "Rp 97.500", "Rekening", "", nama, "Dibayar", "", "", "", "Batalkan"],
-      ["03-02-2027", "Pak Andi Tukang", "Orang pribadi", "NIK", NIK_ANDI, "", "Rp 40.000", "50", "5", "Rp 20.000", "Rp 1.000", "Rp 39.000", "Kas", "", nama, "Dibayar", "", "", "", "Batalkan"],
-      ["10-02-2027", "CV Contoh Interior", "Orang pribadi", "NPWP", "0123456789012345", "", "Rp 20.000", "50", "5", "Rp 10.000", "Rp 500", "Rp 19.500", "Rekening", "", nama, "Dibayar", "", "", "", "Batalkan"],
+      ["02-02-2027", "Pak Andi Tukang", "Orang pribadi", "NIK", NIK_ANDI, "", "Rp 100.000", "50", "5", "Rp 50.000", "Rp 2.500", "Rp 97.500", "Rekening", "", nama, "Dibayar", "Batalkan"],
+      ["03-02-2027", "Pak Andi Tukang", "Orang pribadi", "NIK", NIK_ANDI, "", "Rp 40.000", "50", "5", "Rp 20.000", "Rp 1.000", "Rp 39.000", "Kas", "", nama, "Dibayar", "Batalkan"],
+      ["10-02-2027", "CV Contoh Interior", "Orang pribadi", "NPWP", "0123456789012345", "", "Rp 20.000", "50", "5", "Rp 10.000", "Rp 500", "Rp 19.500", "Rekening", "", nama, "Dibayar", "Batalkan"],
     ]);
     expect([total("Total komisi bruto"), total("Total PPh 21 dipotong"), total("Total diterima tukang")]).toEqual(["Rp 160.000", "Rp 4.000", "Rp 156.000"]);
     // only this store's payments were asked for
@@ -510,7 +510,8 @@ describe("the tab Saldo", () => {
     await u.click(screen.getByRole("tab", { name: "Pembayaran" }));
     await u.click(screen.getByRole("tab", { name: "Saldo" }));
     await screen.findByRole("table", { name: NAMA });
-    await u.click(barisAndi().getByRole("button", { name: "Bayar" }));
+    expect(barisAndi().queryByRole("button", { name: "Bayar" })).toBeNull();
+    await u.click(barisAndi().getByRole("button", { name: "Pastikan pembayaran" }));   // the words of the till's line
     d = await screen.findByRole("dialog", { name: "Bayar komisi Pak Andi Tukang" });
     expect((within(d).getByLabelText("Jumlah (bruto)") as HTMLInputElement).disabled).toBe(true);   // frozen
     expect((within(d).getByLabelText("Jumlah (bruto)") as HTMLInputElement).value).toBe("50.000");
@@ -580,6 +581,23 @@ describe("the tab Saldo", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect((await a.sesiKasAktif(CV)).sesi!.uangSeharusnya).toBe(sebelum - netoDari(200_000));
     expect(log(a, "bayar_komisi").at(-1)!.muatan).toMatchObject({ tempat: "laci", bruto: 200_000 });
+  });
+
+  it("a place chosen before the drawer's state is read stays chosen", async () => {
+    const u = userEvent.setup();
+    const a = await siapSaldo("laci");
+    beriNik(a);
+    let lepas = () => {};
+    const tunggu = new Promise<void>((r) => { lepas = r; });
+    const asli = a.sesiKasAktif.bind(a);
+    vi.spyOn(a, "sesiKasAktif").mockImplementation(async (t) => { await tunggu; return asli(t); });
+    await bukaSaldo(u);
+    await u.click(within(within(screen.getByRole("table", { name: NAMA })).getAllByRole("row").find((r) => within(r).queryByText("Pak Andi Tukang"))!).getByRole("button", { name: "Bayar" }));
+    const d = await screen.findByRole("dialog", { name: "Bayar komisi Pak Andi Tukang" });
+    await u.selectOptions(within(d).getByLabelText("Dibayar dari"), "Rekening");
+    await act(async () => { lepas(); });
+    await waitFor(() => expect(within(within(d).getByLabelText("Dibayar dari")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Laci", "Kas", "Rekening"]));
+    expect((within(d).getByLabelText("Dibayar dari") as HTMLSelectElement).value).toBe("rekening");
   });
 
   it("the office cash (Kas) is refused with its own message when it does not hold the amount; funded, it pays from the kas", async () => {

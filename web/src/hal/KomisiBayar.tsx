@@ -4,7 +4,7 @@
 // reason): it is in no total and no period row. The filters and the choice of view are applied at "Muat", as in the commission report. The tab
 // "Saldo" is in KomisiSaldo.tsx.
 import type { Jawaban } from "@pos/kontrak";
-import { type ReactNode, useCallback, useRef, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import { type BarisPeriodeBayar, dppBayar, type KelompokBayar, kelompokBayar, ringkasBayar } from "../data/bayar-komisi-laporan.ts";
 import { dariBawaan, type TampilanKomisi } from "../data/komisi-laporan.ts";
 import type { BarisBayarKomisi } from "../data/jenis-laporan.ts";
@@ -46,12 +46,12 @@ const KOLOM_RINCIAN: KolomLap<BarisBayarKomisi>[] = [
   { judul: "PPh 21", jenis: "rupiah", nilai: (r) => r.pph21 },
   { judul: "Diterima", jenis: "rupiah", nilai: (r) => r.neto },
   { judul: "Tempat", jenis: "teks", nilai: (r) => TEMPAT_KOMISI[r.tempat] ?? r.tempat, lebar: 12 },
-  { judul: "Nota", jenis: "teks", nilai: teksNota, lebar: 30 },
+  { judul: "Nota", jenis: "teks", nilai: teksNota, lebar: 30, kelas: () => "whitespace-nowrap print:whitespace-normal" },
   { judul: "Dibayar oleh", jenis: "teks", nilai: (r) => r.dibuatOlehNama ?? "", lebar: 18 },
   { judul: "Status", jenis: "teks", nilai: (r) => STATUS_BAYAR[r.status] ?? r.status, lebar: 12 },
-  { judul: "Tanggal batal", jenis: "tanggal", nilai: (r) => (batal(r) && r.dibatalkanPada ? tanggalWib(new Date(r.dibatalkanPada)) : null) },
-  { judul: "Dibatalkan oleh", jenis: "teks", nilai: (r) => (batal(r) ? (r.dibatalkanOlehNama ?? "") : ""), lebar: 18 },
-  { judul: "Alasan batal", jenis: "teks", nilai: (r) => (batal(r) ? (r.alasanBatal ?? "") : ""), lebar: 30 },
+  { judul: "Tanggal batal", jenis: "tanggal", nilai: (r) => (batal(r) && r.dibatalkanPada ? tanggalWib(new Date(r.dibatalkanPada)) : null), sembunyiBilaKosong: true },
+  { judul: "Dibatalkan oleh", jenis: "teks", nilai: (r) => (batal(r) ? (r.dibatalkanOlehNama ?? "") : ""), lebar: 18, sembunyiBilaKosong: true },
+  { judul: "Alasan batal", jenis: "teks", nilai: (r) => (batal(r) ? (r.alasanBatal ?? "") : ""), lebar: 30, sembunyiBilaKosong: true },
 ];
 
 /**
@@ -107,33 +107,26 @@ export function TabPembayaranKomisi() {
   const rincian = tampilan === "rincian";
   const kelompok: KelompokBayar = rincian ? "tanpa" : kelompokPilih;
   const filter = { dari: rt.dari, sampai: rt.sampai, penerima: tukang || null, status: status || null };
-  // what was asked at "Muat": a read repeated after a cancellation uses it, not the boxes as they may have been changed since
-  const terapan = useRef(filter);
-  const ulang = useRef(false);
 
   const catat = useCallback((rows: BarisBayarKomisi[]) => {
     const t: [string, string][] = rows.map((r) => [r.penerimaId, r.penerimaNama]);
     if (t.length) setOpsiTukang((o) => new Map([...o, ...t]));
   }, []);
   const ambilMentah = async (b: number, l: number): Promise<BarisBayarKomisi[]> => {
-    if (l === 0) {
-      if (ulang.current) ulang.current = false;
-      else terapan.current = filter;
-    }
-    const hal = await adapter.bayarKomisi(toko, terapan.current, b, l);
+    const hal = await adapter.bayarKomisi(toko, filter, b, l);
     catat(hal);
     return hal;
   };
   // a period view reads every page of the payments at the first call and serves the grouped rows in pages after that
-  const kelompokan = useRef<BarisPeriodeBayar[]>([]);
+  let kelompokan: BarisPeriodeBayar[] = [];   // of this `ambilPeriode` only: the shell keeps the function of the "Muat" it belongs to
   const ambilPeriode = async (b: number, l: number): Promise<BarisPeriodeBayar[]> => {
     if (l === 0) {
       const h = await muatSemua(ambilMentah);
       // more than the cap: hand the shell more rows than it accepts, so that it shows its "narrow the dates" message
       if (h.terlalu) return Array.from({ length: BATAS_BARIS_LAPORAN + 1 }, () => ({ kunciPeriode: "", periode: "", tukang: null, jumlahBayar: 0, bruto: 0n, pph21: 0n, neto: 0n }));
-      kelompokan.current = kelompokBayar(h.baris, tampilan, kelompok, terapan.current);
+      kelompokan = kelompokBayar(h.baris, tampilan, kelompok, filter);
     }
-    return kelompokan.current.slice(l, l + b);
+    return kelompokan.slice(l, l + b);
   };
 
   const saring: ReactNode = (
@@ -194,7 +187,7 @@ export function TabPembayaranKomisi() {
       )}
       {batal ? (
         <DialogBatalBayar baris={batal} niat={niat} tutup={() => setBatal(null)}
-          muatUlang={() => { ulang.current = true; setVersi((v) => v + 1); }}
+          muatUlang={() => setVersi((v) => v + 1)}
           selesai={(teks) => { setBatal(null); setInfo(teks); }} />
       ) : null}
     </div>

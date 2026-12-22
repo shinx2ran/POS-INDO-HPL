@@ -96,6 +96,16 @@ function IsiPajak({ tokoId, namaToko }: { tokoId: string; namaToko: string }) {
     setInfo(null);
     setSibuk(true);
     try {
+      // The new row carries values of the rows as read when the page was opened: read them again first. Another device may have added one since, and its
+      // PPh 21 rate would silently go back to the old one.
+      const kini = await muat();
+      if (!kini) { setGagalMuat(null); setInfo({ teks: "Tidak ada koneksi", warna: "kuning" }); return; }
+      const tanda = (d: readonly PengaturanPajakBaris[]) => d.map((b) => b.id).sort().join();
+      if (tanda(kini) !== tanda(daftar)) {
+        setDaftar(kini);
+        setInfo({ teks: "Pengaturan pajak baru saja berubah dari perangkat lain. Periksa lagi isinya, lalu tekan Tambah.", warna: "kuning" });
+        return;
+      }
       // a new key for each press: this is a new request
       const h = await kirim("tambah_pengaturan_pajak", tokoId, kunciBaru(), hasil.muatan);
       if (h.jenis === "jawaban" && h.jawaban.ok) {

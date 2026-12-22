@@ -40,6 +40,8 @@ export interface KolomLap<T> {
   /** a CSS class of this cell on the screen only (a warning tint), not in Excel or print */
   kelas?: (r: T) => string;
   lebar?: number;
+  /** left out of the screen table and the print while no loaded row has a value in it; the Excel file always has the column */
+  sembunyiBilaKosong?: true;
 }
 
 export interface RingkasanLap {

@@ -2,7 +2,7 @@
 // carries cost (the …Nilai stock reads and the margin) is its own tab and only the owner gets that tab; the
 // server refuses it for anyone else anyway (8.1 class pemilik). The reads, the paging, the totals' layout, the
 // Excel export and the A4 print are the shared pieces in komponen/Laporan.tsx and data/laporan.ts.
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation } from "react-router";
 import type { BarisHarian, BarisMargin, BarisPenjualan, BarisPiutang, BarisStok, BarisStokBulan, BarisStokBulanNilai, BarisStokNilai, KelompokUmur } from "../data/jenis-laporan.ts";
 import { KELOMPOK_UMUR } from "../data/jenis-laporan.ts";
@@ -413,24 +413,16 @@ function PenjualanMargin() {
   const rt = useRentang();
   const [kategori, setKategori] = useState("");
   const filter = { dari: rt.dari, sampai: rt.sampai, kategori: kategori.trim() || null };
-  // the commission of the period (KomisiMargin: +on the sale's date, -on the date the nota ended), read with the first page of the margin rows; the lines
-  // are left out while a category is chosen (a commission
-  // belongs to a nota, not to a category) and the figure is the one of the read the table shows
-  const komisiPeriode = useRef<bigint | null>(null);
-  const ambilMargin = async (b: number, l: number): Promise<BarisMargin[]> => {
-    if (l === 0) {
-      if (filter.kategori) komisiPeriode.current = null;
-      else {
-        let total = 0n;
-        for (let lewati = 0; ; lewati += HALAMAN_LAPORAN) {
-          const hal = await adapter.komisiMargin(toko, { dari: rt.dari, sampai: rt.sampai }, HALAMAN_LAPORAN, lewati);
-          total += jumlah(hal, (x) => x.jumlah);
-          if (hal.length < HALAMAN_LAPORAN) break;
-        }
-        komisiPeriode.current = total;
-      }
+  // the commission of the period (KomisiMargin: +on the sale's date, -on the date the nota ended), read and kept with the margin rows; null, and
+  // its lines left out, while a category is chosen (a commission belongs to a nota, not to a category)
+  const bacaKomisi = async (): Promise<bigint | null> => {
+    if (filter.kategori) return null;
+    let total = 0n;
+    for (let lewati = 0; ; lewati += HALAMAN_LAPORAN) {
+      const hal = await adapter.komisiMargin(toko, { dari: rt.dari, sampai: rt.sampai }, HALAMAN_LAPORAN, lewati);
+      total += jumlah(hal, (x) => x.jumlah);
+      if (hal.length < HALAMAN_LAPORAN) return total;
     }
-    return adapter.penjualanMargin(toko, filter, b, l);
   };
   const saring: ReactNode = (
     <>
@@ -439,9 +431,9 @@ function PenjualanMargin() {
     </>
   );
   return (
-    <PanelLaporan<BarisMargin> berkas="margin" judul="Laporan margin penjualan" lembar="Margin" periode={rt.periode} bagianBerkas={rt.bagian} belumSiap={rt.belumSiap} arah="datar"
-      kolom={KOLOM_MARGIN} saring={saring} kosong="Tidak ada penjualan" ambil={ambilMargin} ringkasan={(r) => ringkasanMarginKomisi(r, komisiPeriode.current)}
-      catatanBawah={() => (komisiPeriode.current !== null ? <p className="mt-1 text-xs text-slate-600" data-testid="catatan-komisi">Komisi dihitung saat nota terjual, dibayar atau belum. Nota yang dibatalkan atau dikoreksi belakangan mengambil kembali komisinya pada tanggal pembatalan.</p> : null)} />
+    <PanelLaporan<BarisMargin, bigint | null> berkas="margin" judul="Laporan margin penjualan" lembar="Margin" periode={rt.periode} bagianBerkas={rt.bagian} belumSiap={rt.belumSiap} arah="datar"
+      kolom={KOLOM_MARGIN} saring={saring} kosong="Tidak ada penjualan" ambil={(b, l) => adapter.penjualanMargin(toko, filter, b, l)} bacaTambahan={bacaKomisi} ringkasan={(r, komisi) => ringkasanMarginKomisi(r, komisi ?? null)}
+      catatanBawah={(_, komisi) => (typeof komisi === "bigint" ? <p className="mt-1 text-xs text-slate-600" data-testid="catatan-komisi">Komisi dihitung saat nota terjual, dibayar atau belum. Nota yang dibatalkan atau dikoreksi belakangan mengambil kembali komisinya pada tanggal pembatalan.</p> : null)} />
   );
 }
 
