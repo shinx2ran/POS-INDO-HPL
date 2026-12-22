@@ -1,6 +1,7 @@
 -- 0485_aksi_komisi.sql: paying a commission with PPh 21 withheld (spec 2.3.56, 3.6 potong_komisi, 4.10 "Komisi";
 -- [rev 3.53] decisions 389-394; owner, 21 Dec 2026: the commission is usually paid from the drawer when the nota is made;
--- the CV withholds PPh 21 on each commission with a clear record).
+-- the CV withholds PPh 21 on each commission with a clear record). [rev 3.54] decision 400 (owner, 22 Dec 2026): a payment
+-- by anyone but the pemilik needs the owner's approval of kind 'komisi' (0440), whatever its amount; no drawer limit.
 --   _saldo_komisi                 the balance of a recipient in a store, the one definition used by bayar_komisi and
 --                                 VSaldoKomisi (writer allowlist)
 --   _aksi_bayar_komisi, _aksi_batalkan_bayar_komisi   the bodies
@@ -30,13 +31,16 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 -- bayar_komisi (4.10 "Komisi" [rev 3.53], decisions 389-391): {versi: 1, penerima_id, bruto, tempat: 'laci' | 'kas' |
--- 'rekening', nota_id | null, catatan | null, neto_tampil}. kasir, kasir_senior, pemilik (never admin, the 4.5 matrix).
--- No approval: the balance bounds every payment (decision 391).
+-- 'rekening', nota_id | null, catatan | null, neto_tampil, persetujuan_id | null}. kasir, kasir_senior, pemilik (never
+-- admin, the 4.5 matrix).
+-- [rev 3.54] (decision 400, replaces decision 391's "no approval") A kasir's or kasir_senior's payment always needs an
+-- approved, unused request of kind 'komisi' of this store, whatever the amount (there is no free limit); the pemilik
+-- pays without one. The balance still bounds every payment.
 --   1. caller; 2. payload (bruto 1..9e12, neto_tampil 0..9e12, catatan <= 200, nota_id a uuid or absent); kas and
 --      rekening the pemilik's only (PERAN_TIDAK_BOLEH {kolom: 'tempat', peran, toko_id}, as catat_kas_keluar for
 --      rekening); 3. the store lock;
 --   4. the place: laci needs today's open session of the store (_sesi_hari_ini: SESI_KAS_BELUM_DIBUKA,
---      SESI_KAS_HARI_LALU, as catat_kas_keluar; no free limit and no approval); kas and rekening are refused
+--      SESI_KAS_HARI_LALU, as catat_kas_keluar; no free limit); kas and rekening are refused
 --      BELUM_MULAI_JUAL {mulai_jual} before the store's first selling day (as catat_biaya);
 --   5. the recipient exists and is not Umum (KOMISI_PENERIMA_TIDAK_VALID {penerima_id}); an inactive one may be paid;
 --   6. nota_id, when given: a nota of this store whose komisi_penerima_id is the recipient, else NOTA_TIDAK_DITEMUKAN
@@ -48,11 +52,15 @@ $$;
 --      or 'nik' with a 16-digit nomor_identitas, also when this payment's pph21 rounds to 0, else
 --      KOMISI_PERLU_IDENTITAS {penerima_id}; a neto below 1 (a rate of 100 %) is KOMISI_TIDAK_VALID {bruto, pph21};
 --  10. neto_tampil (what the screen showed the cashier) must equal neto, else KOMISI_BERUBAH {bruto, pph21, neto};
---  11. on kas the office cash for neto (SALDO_KAS_KURANG {saldo, jumlah});
+--  11. on kas the office cash for neto (SALDO_KAS_KURANG {saldo, jumlah}); then [rev 3.54] (decision 400) the approval,
+--      last, so a payment refused by any step above keeps its approval for a retry: a caller who is not the pemilik and
+--      sends no persetujuan_id is MUATAN_TIDAK_VALID {kolom: 'persetujuan_id'} (pindah_uang's signal; the screen asks
+--      the owner then); a persetujuan_id sent (by any role, the pemilik included) is used: _pakai_persetujuan with
+--      nilai_banding = bruto and key 'muatan' = this payload without versi and persetujuan_id;
 --  12. the bayar_komisi row (the settings used, the name and identity snapshots, the session on laci) and its money
 --      row: 'komisi_dibayar', −neto, the place and session, dated ctx.tanggal, catatan 'Komisi <name>' and '; <catatan>'
---      when given, cut to 200 characters, bayar_komisi_id and bayar_komisi_dibayar = the payment; one audit row (on the
---      money row, naming the payment).
+--      when given, cut to 200 characters, bayar_komisi_id and bayar_komisi_dibayar = the payment, [rev 3.54]
+--      persetujuan_id when one was used; one audit row (on the money row, naming the payment).
 -- data: {bayar_komisi: <row>, mutasi_uang: <row>, saldo: the balance after it}.
 CREATE OR REPLACE FUNCTION _aksi_bayar_komisi(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
@@ -61,7 +69,7 @@ DECLARE
   v_tanggal date := (ctx ->> 'tanggal')::date;
   v_peran text; v_penerima uuid; v_bruto bigint; v_tempat text; v_nota uuid; v_catatan text; v_tampil bigint;
   v_t toko; v_s sesi_kas; v_p pelanggan; v_pj pengaturan_pajak; v_potong jsonb; v_pph bigint; v_neto bigint;
-  v_saldo bigint; v_b bayar_komisi; v_u mutasi_uang;
+  v_saldo bigint; v_setuju uuid; v_b bayar_komisi; v_u mutasi_uang;
 BEGIN
   v_peran := _cek_pemanggil(ctx);                                        -- 1
   PERFORM _m_versi(m, 1);                                                -- 2
@@ -71,6 +79,7 @@ BEGIN
   v_nota := _m_uuid(m, 'nota_id', false, 'nota_id');
   v_catatan := _m_teks(m, 'catatan', false, 'catatan', 200);
   v_tampil := _m_uang(m, 'neto_tampil', true, 'neto_tampil', 0, 9000000000000);
+  v_setuju := _m_uuid(m, 'persetujuan_id', false, 'persetujuan_id');     -- [rev 3.54] decision 400
   IF v_tempat <> 'laci' AND v_peran <> 'pemilik' THEN
     PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'tempat', 'peran', v_peran, 'toko_id', v_toko));
   END IF;
@@ -111,6 +120,12 @@ BEGIN
     PERFORM _tolak('KOMISI_BERUBAH', jsonb_build_object('bruto', v_bruto, 'pph21', v_pph, 'neto', v_neto));
   END IF;
   IF v_tempat = 'kas' THEN PERFORM _cek_saldo_kas(v_toko, v_neto); END IF;   -- 11
+  IF v_peran <> 'pemilik' AND v_setuju IS NULL THEN                      -- [rev 3.54] decision 400
+    PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'persetujuan_id'));
+  END IF;
+  IF v_setuju IS NOT NULL THEN
+    PERFORM _pakai_persetujuan(ctx, v_setuju, 'komisi', v_bruto, jsonb_build_object('muatan', m - 'versi' - 'persetujuan_id'));
+  END IF;
   INSERT INTO bayar_komisi (id, toko_id, penerima_id, tanggal, bruto, dasar_persen, tarif_bp, kode_objek, pph21, neto,   -- 12
       tempat, sesi_kas_id, nota_id, penerima_nama, jenis_identitas, nomor_identitas, catatan, dibuat_oleh,
       permintaan_aksi_id, dibuat_pada)
@@ -124,7 +139,7 @@ BEGIN
       pindah_uang_id, penerima, nomor_bukti, membalik_mutasi_id, slip_gaji_id, slip_gaji_dibayar,
       bayar_komisi_id, bayar_komisi_dibayar)
   VALUES (gen_random_uuid(), v_toko, v_tempat, v_s.id, 'komisi_dibayar', -v_neto, v_tanggal, v_waktu, NULL, NULL,
-      NULL, NULL, NULL, left('Komisi ' || v_p.nama || coalesce('; ' || v_catatan, ''), 200), false, false,
+      NULL, NULL, v_setuju, left('Komisi ' || v_p.nama || coalesce('; ' || v_catatan, ''), 200), false, false,
       ctx ->> 'uid', (ctx ->> 'permintaan_id')::uuid, v_waktu, NULL, NULL, NULL, NULL, NULL, false,
       NULL, NULL, NULL, NULL, NULL, NULL,
       v_b.id, v_b.id)
@@ -135,7 +150,8 @@ BEGIN
   PERFORM _audit(ctx, v_toko, 'mutasi_uang', v_u.id::text, NULL, jsonb_build_object('jenis', 'komisi_dibayar',
     'tempat', v_tempat, 'jumlah', v_u.jumlah, 'bayar_komisi_id', v_b.id, 'penerima_id', v_p.id, 'penerima_nama', v_p.nama,
     'bruto', v_bruto, 'pph21', v_pph, 'neto', v_neto, 'dasar_persen', v_b.dasar_persen, 'tarif_bp', v_b.tarif_bp,
-    'nota_id', v_nota, 'saldo_sesudah', v_saldo));
+    'nota_id', v_nota, 'saldo_sesudah', v_saldo)
+    || CASE WHEN v_setuju IS NOT NULL THEN jsonb_build_object('persetujuan_id', v_setuju) ELSE '{}'::jsonb END);
   RETURN jsonb_build_object('data', jsonb_build_object('bayar_komisi', _json_baris(to_jsonb(v_b)),
     'mutasi_uang', _json_baris(to_jsonb(v_u)), 'saldo', v_saldo), 'peringatan', '[]'::jsonb);
 END $$;

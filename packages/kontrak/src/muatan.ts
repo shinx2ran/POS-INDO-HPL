@@ -378,10 +378,13 @@ export const MuatanBayarGaji = z.object({
 /** [rev 3.53] bayar_komisi (4.10 "Komisi", decisions 389-391): pays a recipient (never Umum) part or all of his commission
  *  balance in the store, PPh 21 withheld. tempat 'laci' (today's drawer: kasir, kasir_senior, pemilik) or 'kas' /
  *  'rekening' (pemilik only). nota_id: the nota it is paid for (of this store, naming this recipient). neto_tampil: the
- *  neto the screen showed (bruto − pph21 by potongKomisi with the tax row in force), else KOMISI_BERUBAH. No approval. */
+ *  neto the screen showed (bruto − pph21 by potongKomisi with the tax row in force), else KOMISI_BERUBAH.
+ *  [rev 3.54] (decision 400) persetujuan_id: a kasir or kasir_senior always needs the owner's approval of kind 'komisi',
+ *  whose rincian is this payload without versi and persetujuan_id (without one MUATAN_TIDAK_VALID {kolom:
+ *  'persetujuan_id'}); the owner pays without one. */
 export const MuatanBayarKomisi = z.object({
   versi: Versi, penerima_id: Id, bruto: Uang.min(1), tempat: z.enum(["laci", "kas", "rekening"]), nota_id: IdAtauNull.optional(),
-  catatan: z.union([TeksSql(200), z.null()]).optional(), neto_tampil: Uang,
+  catatan: z.union([TeksSql(200), z.null()]).optional(), neto_tampil: Uang, persetujuan_id: IdAtauNull.optional(),
 });
 /** [rev 3.53] batalkan_bayar_komisi (decision 392): the owner cancels a commission payment; alasan required. */
 export const MuatanBatalkanBayarKomisi = z.object({
@@ -462,7 +465,7 @@ export const MuatanLanjutkanNotaDitahan = z.object({
 export const JENIS_PERSETUJUAN = ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat",
   "kas_keluar", "nota_kertas", "penyesuaian_stok", "koreksi_pembelian", "batalkan_pembelian", "batalkan_pembagian_ongkir",
   "batalkan_pembayaran_supplier", "pembelian", "pembagian_ongkir", "bayar_supplier", "pajak_surut", "biaya", "pindah_uang",
-  "gaji"] as const;
+  "gaji", "komisi"] as const;
 /** The counter's kinds (5.1-5.5). */
 export const JENIS_PERSETUJUAN_KASIR = ["koreksi", "batalkan", "harga_manual", "diskon", "ongkir", "tingkat_murah", "tempo_lewat",
   "kas_keluar"] as const;
@@ -478,9 +481,13 @@ export const JENIS_PERSETUJUAN_BIAYA = ["biaya"] as const;
 export const JENIS_PERSETUJUAN_PINDAH_UANG = ["pindah_uang"] as const;
 /** [rev 3.51] The payroll payment (bayar_gaji, decision 379): asked by the owner or any admin, decided by the owner only. */
 export const JENIS_PERSETUJUAN_GAJI = ["gaji"] as const;
+/** [rev 3.54] A commission payment (bayar_komisi, decision 400): asked by a kasir, a kasir_senior or the owner, decided by
+ *  the owner only. */
+export const JENIS_PERSETUJUAN_KOMISI = ["komisi"] as const;
 /** The kinds minta_persetujuan takes now (their using actions exist); pajak_surut waits. */
 export const JENIS_PERSETUJUAN_DIDUKUNG = [...JENIS_PERSETUJUAN_KASIR, ...JENIS_PERSETUJUAN_KERTAS_STOK,
-  ...JENIS_PERSETUJUAN_PEMBELIAN, ...JENIS_PERSETUJUAN_BIAYA, ...JENIS_PERSETUJUAN_PINDAH_UANG, ...JENIS_PERSETUJUAN_GAJI] as const;
+  ...JENIS_PERSETUJUAN_PEMBELIAN, ...JENIS_PERSETUJUAN_BIAYA, ...JENIS_PERSETUJUAN_PINDAH_UANG, ...JENIS_PERSETUJUAN_GAJI,
+  ...JENIS_PERSETUJUAN_KOMISI] as const;
 
 /** A Koreksi replacement: a simpan_nota payload without versi and pembayaran (the database settles the money). */
 export const PenggantiNota = MuatanSimpanNota.omit({ versi: true, pembayaran: true }).extend({ pembayaran: z.never().optional() });
@@ -511,6 +518,17 @@ export const MuatanMintaPersetujuan = z.object({
     if (m.rincian == null) salah(["rincian"]);
     if (!SlipIdsBayar.safeParse(r.slip_ids).success) salah(["rincian", "slip_ids"]);
     if (!z.enum(["kas", "rekening"]).safeParse(r.tempat).success) salah(["rincian", "tempat"]);
+    return;
+  }
+  if (m.jenis_aksi === "komisi") {
+    // [rev 3.54] (decision 400) no nota_id (the nota paid for is inside rincian), no rujukan_id; rincian = the
+    // bayar_komisi payload (nilai_banding = its bruto)
+    if (m.nota_id != null) salah(["nota_id"]);
+    if (m.rujukan_id != null) salah(["rujukan_id"]);
+    if (m.rincian == null) salah(["rincian"]);
+    if (!Id.safeParse(r.penerima_id).success) salah(["rincian", "penerima_id"]);
+    if (!Uang.min(1).safeParse(r.bruto).success) salah(["rincian", "bruto"]);
+    if (!z.enum(["laci", "kas", "rekening"]).safeParse(r.tempat).success) salah(["rincian", "tempat"]);
     return;
   }
   if ((JENIS_PERSETUJUAN_PEMBELIAN as readonly string[]).includes(m.jenis_aksi)) {
