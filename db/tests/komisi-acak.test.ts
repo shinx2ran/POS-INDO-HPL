@@ -100,6 +100,8 @@ interface Nota {
   id: string; toko: string; tanggal: string; total: bigint; dibayar: bigint; tempo: bigint; lunas: bigint; jatuhTempo: string | null;
   pelanggan: string; penerima: string | null; komisi: bigint | null; proyek: string | null; keranjang: string | null;
   akhir: "diganti" | "dibatalkan" | null; tanggalAkhir: string | null; stok: [Barang, bigint][]; muatan: J;
+  /** The nota a Koreksi replaced with this one. */
+  menggantikan: Nota | null;
 }
 interface Bayar {
   id: string; toko: string; penerima: string; tanggal: string; bruto: bigint; pph21: bigint; neto: bigint; tempat: string; nota: string | null;
@@ -247,8 +249,12 @@ class Dunia {
     return this.nota.reduce((s, n) => (n.toko === toko && n.penerima === penerima && !n.akhir ? s + n.komisi! : s), 0n)
       - this.bayar.reduce((s, b) => (b.toko === toko && b.penerima === penerima && !b.batal ? s + b.bruto : s), 0n);
   }
-  /** Σ bruto of the payments not cancelled that name the nota. */
-  private dibayarNota(n: Nota): bigint { return this.bayar.reduce((s, b) => (b.nota === n.id && !b.batal ? s + b.bruto : s), 0n); }
+  /** Decision 400: what its recipient was paid, not cancelled, in the name of the nota or of one it replaced (a Koreksi carries it over). */
+  private dibayarNota(n: Nota): bigint {
+    let jumlah = 0n;
+    for (let x: Nota | null = n; x; x = x.menggantikan) for (const b of this.bayar) if (b.nota === x.id && b.penerima === n.penerima && !b.batal) jumlah += b.bruto;
+    return jumlah;
+  }
   /** Decision 403: after a nota that named a recipient has ended, the warning when he has been paid more than he has earned in the store. */
   private cekLebihBayar(nama: string, lama: Nota, j: Jawaban): void {
     const saldo = lama.penerima ? this.saldo(lama.toko, lama.penerima) : 0n, org = lama.penerima ? this.org(lama.penerima)!.nama : "";
@@ -462,7 +468,7 @@ class Dunia {
     this.rekening[toko]! += r.transfer;
     const n: Nota = { id: j.id, toko, tanggal: this.hariIni, total: r.total, dibayar: r.tunai + r.transfer + r.pindahan, tempo: r.tempo, lunas: 0n,
       jatuhTempo: r.jatuhTempo, pelanggan: r.pelanggan, penerima: r.penerima, komisi: r.komisi, proyek: r.proyek, keranjang, akhir: null, tanggalAkhir: null,
-      stok: r.stok, muatan };
+      stok: r.stok, muatan, menggantikan: null };
     this.nota.push(n);
     return n;
   }
@@ -638,7 +644,7 @@ class Dunia {
     this.setuju.find((s) => s.id === setuju)!.terpakai = true;
     for (const [b, q] of lama.stok) b.stok += q;
     this.akhiri(lama, "diganti", kembali, selisih?.metode);
-    this.catatNota(toko, { versi: 1, ...n, pembayaran: lama.muatan.pembayaran }, h.rencana!, j.data.nota_baru);
+    this.catatNota(toko, { versi: 1, ...n, pembayaran: lama.muatan.pembayaran }, h.rencana!, j.data.nota_baru).menggantikan = lama;
     this.cekLebihBayar("koreksi_nota", lama, j);
     if (lama.penerima && h.rencana!.penerima !== lama.penerima && this.saldo(toko, lama.penerima) < 0n) this.hitungan.set("koreksi_nota:lebih bayar, penerima lain", 1);
   }

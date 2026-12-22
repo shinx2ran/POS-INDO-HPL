@@ -113,9 +113,12 @@ export class KomisiPalsu {
     return lahir - dibayar;
   }
 
-  /** dibayar_nota: the bruto of the payments naming the nota that are not cancelled. */
+  /** _komisi_dibayar_nota: the bruto of the payments to the nota's recipient, not cancelled, that name it or a nota it replaced. */
   private dibayarNota(notaId: string): number {
-    return this.bayar.filter((b) => b.notaId === notaId && !this.pembatalan(b)).reduce((a, b) => a + b.bruto, 0);
+    const penerima = this.i.nota.find((n) => n.id === notaId)?.komisi?.penerima_id;
+    const rantai = new Set([notaId]);
+    for (let x = this.i.nota.find((n) => n.penggantiId === notaId); x; x = this.i.nota.find((n) => n.penggantiId === x!.id)) rantai.add(x.id);
+    return this.bayar.filter((b) => b.penerimaId === penerima && b.notaId !== null && rantai.has(b.notaId) && !this.pembatalan(b)).reduce((a, b) => a + b.bruto, 0);
   }
   /** The date the nota ended (kejadian_nota.tanggal); null while it counts. */
   private berakhir(n: NotaKomisi): string | null {

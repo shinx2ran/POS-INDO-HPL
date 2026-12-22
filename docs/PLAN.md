@@ -530,7 +530,7 @@ variables (add beside them).
 
 **R1 Database and connector**
 - R1a (400) **A payment that names a nota is bounded by that nota too**: `bayar_komisi` with `nota_id` takes at most
-  `least(balance, komisi_jumlah of the nota - Σ bruto of payments not cancelled that name it)`; above it
+  `least(balance, komisi_jumlah of the nota - Σ bruto of his payments not cancelled that name it or a nota it replaced)`; above it
   `KOMISI_MELEBIHI_SALDO {saldo: <that limit, may be 0 or less>}`. Without `nota_id`: the balance, as before.
 - R1b (401) **Commission to a business is held** (consultant question 22, interim rule): `bayar_komisi` to a recipient with
   `orang_badan = 'badan'` is `KOMISI_BADAN_DITAHAN {penerima_id}`, "Komisi untuk badan usaha belum bisa dibayar: menunggu

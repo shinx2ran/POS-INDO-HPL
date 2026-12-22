@@ -187,7 +187,8 @@ describe("every code raised has an Appendix A message (4.2)", () => {
 // on the same list: they write by design (SECURITY DEFINER), so this rule covers the rest of the list.
 const IZIN_PENULIS = ["jalankan_aksi", "jalankan_aksi_server", "tanggal_wib", "bagi_bulat", "_saldo_tempo", "_iso",
   "_sisa_utang", "_sisa_terbuka", "_stok_pada", "_biaya_terakhir", "_baris_hitung_berlaku", "_nilai_fifo_pratinjau",
-  "_status_opname", "_kredit_ppn_efektif", "_selisih_faktur", "_saldo_kas", "_diterima_po_baris", "_status_po", "_status_slip", "_saldo_komisi"];
+  "_status_opname", "_kredit_ppn_efektif", "_selisih_faktur", "_saldo_kas", "_diterima_po_baris", "_status_po", "_status_slip", "_saldo_komisi",
+  "_komisi_dibayar_nota"];
 const ENTRI = new Set(["jalankan_aksi", "jalankan_aksi_server"]);
 describe("the writer's allowlist (4.1): every view helper is STABLE or IMMUTABLE, takes no lock and writes nothing", () => {
   const ditemukan = new Map<string, string[]>();

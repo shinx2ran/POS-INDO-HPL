@@ -200,8 +200,8 @@ DECLARE
     -- [rev 3.53] the commission payment (0100, 0485) and its public entries (0300)
     'potong_komisi(bigint,integer,integer)', '_saldo_komisi(uuid,uuid)', '_aksi_bayar_komisi(jsonb,jsonb)',
     '_aksi_batalkan_bayar_komisi(jsonb,jsonb)', 'bayar_komisi(text,uuid,uuid,jsonb)', 'batalkan_bayar_komisi(text,uuid,uuid,jsonb)',
-    -- [rev 3.54] (decision 403) the warning of an overpaid commission (0485)
-    '_peringatan_komisi_lebih(uuid,uuid)'];
+    -- [rev 3.54] (decisions 400, 403) what was paid for a nota, and the warning of an overpaid commission (0485)
+    '_komisi_dibayar_nota(uuid)', '_peringatan_komisi_lebih(uuid,uuid)'];
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[
     ['permintaan_aksi', 'permintaan_aksi_a_proses',
@@ -271,7 +271,8 @@ DECLARE
     'jalankan_aksi', 'jalankan_aksi_server', 'tanggal_wib', 'bagi_bulat', '_saldo_tempo', '_iso',
     '_sisa_utang', '_sisa_terbuka', '_stok_pada', '_biaya_terakhir', '_baris_hitung_berlaku',
     '_nilai_fifo_pratinjau', '_status_opname', '_kredit_ppn_efektif', '_selisih_faktur', '_saldo_kas',
-    '_diterima_po_baris', '_status_po', '_status_slip', '_saldo_komisi'];   -- '_saldo_komisi': [rev 3.53]
+    '_diterima_po_baris', '_status_po', '_status_slip', '_saldo_komisi',   -- '_saldo_komisi': [rev 3.53]
+    '_komisi_dibayar_nota'];   -- [rev 3.54]
   c_penulis CONSTANT text[] := ARRAY['firebasewriter_posdb_public', 'pos_penulis_uji'];
   c_pembaca CONSTANT text[] := ARRAY['firebasereader_posdb_public'];
   c_umum    CONSTANT uuid := '00000000-0000-0000-0000-000000000001';

@@ -2137,17 +2137,17 @@ type VPenjualanMargin @view(sql: """
 # or a project, on the nota's own WIB sale date (tanggal): the number, status (aktif | diganti | dibatalkan, from
 # kejadian_nota as VRiwayatNota), the buyer (pelanggan_id and the snapshot name), the project, the recipient, the total,
 # komisi_jumlah (NULL when none; an ended nota's commission no longer counts, the screen reads status) and who saved it.
-# [rev 3.54] (decision 405) tukang_id / tukang_nama: the recipient, else the project's tukang (never NULL); dibayar_nota: Σ
-# bruto of the payments naming the nota that are not cancelled (0 when none); berakhir_tanggal: the date of the event that
-# ended it, NULL while it counts.
+# [rev 3.54] (decision 405) tukang_id / tukang_nama: the recipient, else the project's tukang (never NULL); dibayar_nota:
+# _komisi_dibayar_nota, Σ bruto of the payments to its recipient, not cancelled, that name it or a nota it replaced (0 when
+# none; so a replaced nota and its replacement both show it: add up only the notas that have not ended);
+# berakhir_tanggal: the date of the event that ended it, NULL while it counts.
 type VKomisiNota @view(sql: """
   SELECT n.toko_id, n.id AS nota_id, n.nomor, n.tanggal,
          coalesce(ka.jenis, 'aktif') AS status,
          n.pelanggan_id, n.pembeli_nama, n.proyek_id, r.nama AS proyek_nama,
          n.komisi_penerima_id AS penerima_id, kp.nama AS penerima_nama, n.total, n.komisi_jumlah,
          n.kasir_uid, n.kasir_nama, tk.id AS tukang_id, tk.nama AS tukang_nama,
-         coalesce((SELECT sum(b.bruto) FROM bayar_komisi b WHERE b.nota_id = n.id
-                    AND NOT EXISTS (SELECT 1 FROM mutasi_uang c WHERE c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL)), 0)::bigint AS dibayar_nota,
+         _komisi_dibayar_nota(n.id) AS dibayar_nota,
          ka.tanggal AS berakhir_tanggal
     FROM nota n
     LEFT JOIN kejadian_nota ka ON ka.nota_akhir = n.id

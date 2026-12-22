@@ -151,6 +151,7 @@ Nomor 22–24 menentukan cara aplikasi mencatat komisi dan menyiapkan bukti poto
 
 **22. Komisi ke pelanggan dan tukang: PPh 21 terutang di bulan penjualan atau di bulan komisi dibayar? Bagaimana kalau penerimanya badan usaha?**
 Anggapan sementara: bulan pembayaran. Komisi ke badan usaha ditahan dulu sampai ada jawaban.
+Pembaruan 22 Desember 2026: aplikasi menolak membayar komisi ke pelanggan yang tercatat sebagai badan usaha. Komisinya tetap tercatat di nota dan di saldo.
 
 **23. Bukti potong komisi (BP21): apakah kode objek pajak 21-100-23 sudah tepat?**
 NIK kelihatannya wajib diisi. Apakah tarif 20% lebih tinggi untuk penerima tanpa NIK atau NPWP masih mungkin terjadi dalam praktik?
@@ -158,6 +159,7 @@ Anggapan sementara: penerima komisi wajib punya NIK atau NPWP.
 
 **24. Komisi atas barang yang dijual toko kedua (NPWP pribadi): siapa yang membayar dan memotong pajaknya?**
 Anggapan sementara: dicatat di nota, belum dibukukan dan belum dibayar.
+Pembaruan 22 Desember 2026 (belum ada di formulir yang sudah dikirim): sejak komisi bisa dibayar di kasir, aplikasi membolehkan tiap toko membayar komisi atas notanya sendiri. Potongan PPh 21 mengikuti Pengaturan pajak toko itu, bawaannya sama dengan CV (50% × 5% = 2,5%). Mohon jawabannya: apakah toko kedua juga harus memotong, atau tarifnya diisi 0%?
 
 **25. Arsip 10 tahun: apakah CV dan NPWP pribadi masing-masing perlu arsip sendiri, dan di mana data aplikasi (database) boleh disimpan?**
 Seluruh data aplikasi (database) rencananya disimpan di pusat data Google di Jakarta. Setiap bulan, mulai bulan Januari 2027, salinan lengkap pembukuan tiap toko (nota, baris nota, pembayaran, mutasi stok dan uang, file pajak yang sudah diunggah atau dilaporkan, dan cadangan lengkap database) akan disimpan di alamat toko itu dan bisa langsung dibuka atau diserahkan saat pemeriksaan. Apakah itu sudah memenuhi Pasal 28 ayat (4) dan ayat (11) UU KUP serta PMK 81/2024?

@@ -99,6 +99,44 @@ afterAll(async () => {
   await db?.tutup();
 });
 
+describe("a payment that waits for a change of the recipient sees the change (401, 402)", () => {
+  /** `a` in an open transaction on a second connection, `b` started meanwhile, then `a` commits. */
+  const balap = async (a: (c: pg.Client) => Promise<Jawaban>, b: () => Promise<Jawaban>): Promise<[Jawaban, Jawaban]> => {
+    const k2 = await db.bukaLagi();
+    try {
+      await k2.query("BEGIN");
+      const x = await a(k2), y = b();
+      await new Promise((r) => setTimeout(r, 300));
+      await k2.query("COMMIT");
+      return [x, await y];
+    } finally { await k2.end(); }
+  };
+  const orang = async (kode: string, nik: string): Promise<string> => {
+    const id = (await aksiOk(k, PEMILIK, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: null, kode, nama: `Tukang ${kode}`, jenis: "tukang",
+      orang_badan: "orang_pribadi", jenis_identitas: "nik", nomor_identitas: nik } }, o1)).data.pelanggan.id as string;
+    await aksiOk(k, PEMILIK, CV, "simpan_syarat_pelanggan", { versi: 1, pelanggan_id: id, tingkat_harga: "tukang", tempo_boleh: false,
+      limit_tempo: 0, lama_tempo_hari: null }, o1);
+    return id;
+  };
+
+  it("a new identity number is the one the PPh 21 is recorded under", async () => {
+    const id = await orang("KB-1", "3201000000005551");
+    await jual(id);
+    const [x, y] = await balap((c) => aksi(c, KASIR, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id, nomor_identitas: "3201000000005552" } }, o1),
+      () => bayar(id, 1000));
+    expect([x.ok, y.ok]).toEqual([true, true]);
+    expect(y.data.bayar_komisi.nomor_identitas).toBe("3201000000005552");
+  });
+
+  it("a recipient who became a business is held", async () => {
+    const id = await orang("KB-2", "3201000000005553");
+    await jual(id);
+    const [x, y] = await balap((c) => aksi(c, KASIR, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id, orang_badan: "badan" } }, o1), () => bayar(id, 1000));
+    expect(x.ok, JSON.stringify(x)).toBe(true);
+    expect(tolak(y)).toEqual(["KOMISI_BADAN_DITAHAN", { penerima_id: id }]);
+  });
+});
+
 describe("R1a (400): a payment that names a nota is bounded by that nota", () => {
   it("at most the nota's commission less what was paid for it, also when the balance is larger; a cancelled payment frees it again", async () => {
     const n1 = await jual(P.a!), n2 = await jual(P.a!);
@@ -121,6 +159,30 @@ describe("R1a (400): a payment that names a nota is bounded by that nota", () =>
     await bayarOk(P.b!, 4000);
     expect(tolak(await bayar(P.b!, 506, { nota_id: n }))).toEqual(["KOMISI_MELEBIHI_SALDO", { saldo: 505 }]);
     expect((await bayarOk(P.b!, 505, { nota_id: n })).saldo).toBe(0);
+  });
+
+  it("a Koreksi does not give a paid nota its room back: what was paid for the nota it replaced counts, for the same recipient only", async () => {
+    const n1 = await jual(P.a!), n2 = await jual(P.a!);
+    const awal = await saldo(P.a!);
+    const x = await bayarOk(P.a!, 3000, { nota_id: n1 });
+    const r1 = (await koreksi(n1, { penerima_id: P.a, jumlah: 4505 })).data.nota_baru.id as string;
+    expect(tolak(await bayar(P.a!, 1506, { nota_id: r1 }))).toEqual(["KOMISI_MELEBIHI_SALDO", { saldo: 1505 }]);
+    await bayarOk(P.a!, 1505, { nota_id: r1 });
+    // a second Koreksi: the whole chain counts; the other nota keeps its own room
+    const r2 = (await koreksi(r1, { penerima_id: P.a, jumlah: 4505 })).data.nota_baru.id as string;
+    expect(tolak(await bayar(P.a!, 1, { nota_id: r2, neto_tampil: 1 }))).toEqual(["KOMISI_MELEBIHI_SALDO", { saldo: 0 }]);
+    const nota = async (id: string) => (await bacaView(k, "VKomisiNota", "v.nota_id = $1", [id]))[0]!;
+    expect([(await nota(n1)).dibayar_nota, (await nota(r1)).dibayar_nota, (await nota(r2)).dibayar_nota, (await nota(n2)).dibayar_nota].map(Number)).toEqual([3000, 4505, 4505, 0]);
+    // a cancelled payment of the first nota gives its part back to the newest one
+    await batalBayar(x.bayar_komisi.id);
+    expect(tolak(await bayar(P.a!, 3001, { nota_id: r2 }))).toEqual(["KOMISI_MELEBIHI_SALDO", { saldo: 3000 }]);
+    await bayarOk(P.a!, 3000, { nota_id: r2 });
+    // to another recipient: what the first one received is his, the new one has the full room
+    const r3 = (await koreksi(r2, { penerima_id: P.b, jumlah: 4505 })).data.nota_baru.id as string;
+    expect(Number((await nota(r3)).dibayar_nota)).toBe(0);
+    const ruangB = Math.min(4505, await saldo(P.b!));
+    expect((await bayarOk(P.b!, ruangB, { nota_id: r3 })).bayar_komisi.bruto).toBe(ruangB);
+    expect(await saldo(P.a!)).toBe(awal - 4505 - 4505);
   });
 
   it("two tills paying the same nota at once, with a balance for both: the second waits, then is refused {saldo: 0}", async () => {
