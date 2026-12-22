@@ -520,3 +520,77 @@ total, komisi, who saved it), `VBayarKomisi` (payments with bruto, PPh 21, neto,
 | K3 | Kasir: project and commission pickers, computed commission, pay at once; fake backend | worker at effort high; Opus review (till screen) | **Done** (decision 398: the device always names the recipient; `PajakKasir` read; "Bayar komisi sekarang?"; two Opus reviews, findings fixed with tests) |
 | K4 | "Proyek & Komisi" screens, sortable grouped list, margin summary, the setting, Kas harian label | worker; reviewer | **Done** (page `/komisi`: Proyek, Komisi, Pembayaran, Saldo; Margin lines; `komisi_selisih_penuh` switch; Opus review: unknown-outcome double pay in Saldo fixed). Open: owner decision on a drawer limit for cashier-paid commissions; real-backend reads first run on the practice release |
 | K5 (January / Q1) | Bukti potong PPh 21 sheet in the consultant's format, commission receipt print, laba rugi and neraca lines with L3 | after the consultant answers 22 to 24 | later |
+
+### Review of 22 Dec 2026: what the bug hunt changes (rev 3.54, decisions from 400)
+
+A hunt with a real browser, the emulators and a random database test found one release blocker (fixed: unused filters sent
+as null found nothing) and the points below. Nothing of this feature has been released yet (the last release is 58dba88),
+so its own views and operations may still be changed in place; operations that exist at 58dba88 keep their fields and
+variables (add beside them).
+
+**R1 Database and connector**
+- R1a (400) **A payment that names a nota is bounded by that nota too**: `bayar_komisi` with `nota_id` takes at most
+  `least(balance, komisi_jumlah of the nota - Σ bruto of payments not cancelled that name it)`; above it
+  `KOMISI_MELEBIHI_SALDO {saldo: <that limit, may be 0 or less>}`. Without `nota_id`: the balance, as before.
+- R1b (401) **Commission to a business is held** (consultant question 22, interim rule): `bayar_komisi` to a recipient with
+  `orang_badan = 'badan'` is `KOMISI_BADAN_DITAHAN {penerima_id}`, "Komisi untuk badan usaha belum bisa dibayar: menunggu
+  jawaban konsultan pajak. Komisinya tetap tercatat."; checked right after the recipient is found. It stays in the balance.
+- R1c (402) **The identity of a paid recipient is the owner's**: in `simpan_pelanggan` a customer who has a `bayar_komisi` row
+  and a stored 16-digit NPWP/NIK is treated like a `terima_komisi` customer (jenis_identitas, nomor_identitas, nama,
+  orang_badan: `UBAH_KHUSUS_PEMILIK`). The first entry of an identity stays open to the cashier.
+- R1d (403) **Warnings when a paid commission is left behind**: `batalkan_nota` and `koreksi_nota` add a `peringatan`
+  `KOMISI_LEBIH_BAYAR {penerima_id, lebih}` when the old nota had a commission and the recipient's balance in the store is
+  below 0 after the action: "Komisi <nama> untuk nota ini sudah dibayar. Kelebihan Rp <lebih> dipotong dari komisi berikutnya."
+- R1e (404) **Commission in a period follows the sale and the ending, each on its own date** (as `VPenjualanMargin`, spec 8.6,
+  decision 323): new view `VKomisiMargin` (one row +komisi on `nota.tanggal`, one row -komisi on `kejadian_nota.tanggal` of the
+  event that ended it; toko, tanggal, arah `jual`|`balik`, nota, nomor, penerima, jumlah) and the owner's query
+  `KomisiMargin($toko, $dari, $sampai, $batas, $lewati)`. Margin's "Komisi" is minus the sum of its rows.
+- R1f (405) **`VKomisiNota` names the project's tukang and says what was paid**: `tukang_id`, `tukang_nama` (the recipient, else the
+  project's tukang), `dibayar_nota` (Σ bruto of payments not cancelled naming the nota), `berakhir_tanggal`. `KomisiNota`'s
+  filter by person filters `tukang_id`. `VBayarKomisi` gains `nota_status`, `orang_badan` (the recipient's, now) and
+  `dibatalkan_oleh_nama`.
+- R1g (406) **Unpaid commissions for the till**: view `VKomisiBelumDibayar` (per store and recipient with balance >= 1:
+  penerima_id, nama, orang_badan, identitas_lengkap, saldo, nota_terakhir = date of his newest nota with a commission that has not
+  ended) and `KomisiBelumDibayar($toko, $batas, $lewati)` for the selling roles (never admin), newest first. No identity number
+  and no other figure. It opens no new right: a kasir may already pay a balance from the drawer (decision 391).
+- R1h (407) **Search ignores case**: new operations beside the released ones: `CariPelanggan($toko, $pola, $batas, $lewati)`
+  (as `DaftarPelanggan`) and `CariPenerimaKomisi($toko, $pola, $batas, $lewati)` (never Umum, never internal, `terima_komisi`
+  first, then nama), both with `pattern: {like: $pola, ignoreCase: true}` on nama and kode; `DaftarProyek` takes `$pola` the same way,
+  an optional `$tukangAktif`, and `VProyek` gains `tukang_aktif` (active and not internal). New `ProyekById($toko, $id)`. The device sends `%text%`
+  with `\`, `%` and `_` escaped.
+- R1i (408) **Laporan pengeluaran names a commission**: category "Komisi" and the nota number of the payment for `komisi_dibayar` rows.
+- R1j (409) The nota's audit row keeps how the commission was computed (tingkat, selisih, komisi) when there is one.
+
+**R2 Till**
+- R2a **The two rows cost no height**: with nothing chosen the pickers sit on the "Pelanggan" line; the total and Proses stay visible
+  at 1366x768 and at 690 px height (sticky at the bottom of the panel).
+- R2b (410) **The amount is not shown until asked**, because the house owner stands at the counter: the rows are named "Proyek"
+  and "Tukang", the amount is behind "Lihat" (off again with every new cart), the panel after the sale is titled "Untuk tukang" and shows
+  names and figures only after "Buka". The struk stays without any of it.
+- R2c **Unpaid commissions**: on /komisi the non-owner gets a second tab "Belum dibayar" (R1g): name, balance, last nota, "Bayar"
+  (drawer only) with the same dialog as Saldo. After "Nanti", a Koreksi or a paper nota the message says where: "Komisi <nama> belum
+  dibayar. Bisa dibayar nanti di Proyek & Komisi." The panel survives Surat jalan and back; Enter never skips it.
+- R2d **NIK in place**: a chosen tukang without NIK/NPWP is marked before the sale ("NIK/NPWP belum ada: komisi belum bisa dibayar"),
+  and "Isi NIK/NPWP" (a small form through `simpan_pelanggan`) is offered there, in the panel and in "Belum dibayar".
+- R2e (411) **A new tukang in place**: both searches say "Tidak ditemukan" and offer "Tukang baru" (nama, telepon, NIK optional; jenis
+  tukang, orang pribadi; code `TK-<yymmdd>-<hhmm>` in WIB, a suffix `-2`.. when taken).
+- R2f **Tempo**: the panel says "Nota ini tempo, pembeli belum membayar." (paying stays possible until the owner decides).
+- R2g Robustness: late answers, resumed carts, lost answers and changed tax rows never move a commission to another cart, drop it
+  silently or pay it twice (findings 36, 43 to 47, 50 to 57 of the hunt).
+
+**R3 Owner's lists**
+- R3a Margin uses R1e. R3b person filter and groups use R1f; "Per kasir" added; project names carry the tukang; paid column; period
+  views start at the beginning of the year; filters are filled at once; the active filters are named on print and in the file name;
+  sortable headers show it. R3c the PPh 21 record shows Kode objek, identity kind and number in their own columns, also per tukang, and the
+  cancellation's date and name. R3d Pengaturan pajak: "Dasar PPh 21 komisi (%)", "Tarif PPh 21 komisi (%)", "Kode objek pajak". R3e labels in
+  Riwayat perubahan, Kas kantor, Kas harian, Sesi kas. R3f nota detail in Riwayat names project and commission (behind "Lihat").
+
+**R4 Guide**: `docs/panduan-proyek-komisi.md` (Indonesian, one page for the cashier, one for the owner) and a line in
+`docs/start-checklist.md`: fill in the NIK of the regular tukang before the first selling day.
+
+**Later (January):** the PPh 21 amount to deposit per month in "Setor pajak" (payroll and commission together) with K5; totals per
+project in the Proyek tab.
+
+**Owner decisions still open:** a limit for commissions a cashier pays from the drawer; whether a commission of an unpaid tempo nota may be
+paid at once; Toko kedua's PPh 21 rate (question 24; the owner said the CV withholds, so 0 % is proposed there).
+
