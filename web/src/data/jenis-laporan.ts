@@ -695,6 +695,9 @@ export interface BarisKomisiBelumDibayar {
   saldo: bigint;
   /** the date of the newest nota with a commission that has not ended, YYYY-MM-DD */
   notaTerakhir: string;
+  /** (decision 412) his newest payment in the store that is not cancelled: when (ISO time) and the bruto; null without one */
+  terakhirBayarPada: string | null;
+  terakhirBayarBruto: bigint | null;
 }
 
 export interface FilterBayarKomisi {
@@ -717,4 +720,7 @@ export interface BarisSaldoKomisi {
   dibayar: bigint;
   pph21: bigint;
   saldo: bigint;
+  /** (decision 412) his newest payment in the store that is not cancelled: when (ISO time) and the bruto; null without one */
+  terakhirBayarPada: string | null;
+  terakhirBayarBruto: bigint | null;
 }

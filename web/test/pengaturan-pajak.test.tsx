@@ -482,7 +482,7 @@ describe("the PPh 21 on commissions ([rev 3.54])", () => {
     await u.click(screen.getByLabelText("Non-PKP"));
     await u.click(tombolTambah());
     expect((await screen.findByRole("dialog")).textContent).toContain("Tetapi mulai 17-01-2027 berlaku pengaturan yang sudah ada (PKP, PPN 11% · DPP 1/1).");
-    await u.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Batal" }));
+    await u.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Kembali" }));
     isi(kotakTarif(), "2,5");
     expect(await kirimkan(u)).toContain("Tetapi mulai 17-01-2027 berlaku pengaturan yang sudah ada (PKP, PPN 11% · DPP 1/1; PPh 21 komisi Dasar 50% · Tarif 5%).");
   });

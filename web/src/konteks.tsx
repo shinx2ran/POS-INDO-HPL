@@ -1,6 +1,6 @@
 // App-wide state: the adapter, the signed-in user (SiapaSaya), the store in the top bar, the device
 // copy of the catalogue, and the connection state ("Tidak ada koneksi").
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Kwitansi } from "@pos/kontrak";
 import type { Adapter, PenggunaAuth } from "./data/adapter.ts";
 import type { Keanggotaan, NotaLengkap, Saya } from "./data/jenis.ts";
@@ -94,7 +94,13 @@ export function PenyediaApp({ adapter, penyimpan, children, projek = "pos" }: { 
   const uidMasuk = auth?.uid ?? null;
   const [milikCetakan, setMilikCetakan] = useState<{ uid: string | null; isi: Cetakan } | null>(null);
   const cetakan = milikCetakan && (milikCetakan.uid === null || milikCetakan.uid === uidMasuk) ? milikCetakan.isi : null;
-  const aturCetakan = useCallback((c: Cetakan | null) => setMilikCetakan(c ? { uid: uidMasuk, isi: c } : null), [uidMasuk]);
+  // what a screen of an earlier user finishes late (a sale answered after somebody else signed in) neither replaces nor clears the print of the user now
+  const uidKini = useRef(uidMasuk);
+  uidKini.current = uidMasuk;
+  const aturCetakan = useCallback((c: Cetakan | null) => {
+    if (uidKini.current !== null && uidKini.current !== uidMasuk) return;
+    setMilikCetakan(c ? { uid: uidMasuk, isi: c } : null);
+  }, [uidMasuk]);
   useEffect(() => { if (uidMasuk) setMilikCetakan((x) => (x && x.uid !== null && x.uid !== uidMasuk ? null : x)); }, [uidMasuk]);
   const perangkat = useMemo(() => {
     if (typeof localStorage === "undefined") return "Perangkat";

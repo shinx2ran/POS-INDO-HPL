@@ -5,13 +5,15 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { potongKomisi } from "@pos/hitung";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GalatTransport } from "../src/data/adapter.ts";
 import type { AdapterPalsu } from "../src/data/palsu.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
+import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { CV, hargaManual, muatanTunai, satuanDari } from "./bantu.ts";
 import { ANDI, FEB, hpl, INTERIOR, keranjang, kunciLayar, log, type M, NIK, panel, pasang, pilihTukang, proses, proyekDi, RAHASIA, siap, tanpaNik, type U } from "./tukang-bantu.tsx";
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: FEB }); });
-afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); pengaturanKirim.opsi = {}; });
 const NANTI = "Untuk Pak Andi Tukang belum dibayar. Bisa dibayar nanti di menu Proyek & Komisi.";
 /** One sheet of HPL-0001 with a tukang, saved. */
 async function jual(u: U, a: AdapterPalsu, nama?: string) {
@@ -175,7 +177,25 @@ describe("a Koreksi, a paper nota and the surat jalan", () => {
     await screen.findByRole("region", { name: "Koreksi nota" });
     await waitFor(() => expect(screen.getByTestId("komisi-untuk")).toBeTruthy());
   }
-  const setujuiKoreksi = async (u: U) => {
+  /** Sells one sheet with Pak Andi as a paper nota, approved with a PIN. */
+  const notaKertas = async (u: U, a: AdapterPalsu) => {
+    pasang(a);
+    await hpl(u);
+    await pilihTukang(u);
+    await u.click(screen.getByRole("button", { name: "Nota kertas" }));
+    await u.type(screen.getByLabelText("Nomor nota kertas"), "PK-0457");
+    fireEvent.change(screen.getByLabelText("Tanggal nota kertas"), { target: { value: "2027-02-01" } });
+    await u.click(screen.getByRole("button", { name: /Proses nota kertas/ }));
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    await u.type(within(d).getByLabelText("Alasan"), "aplikasi mati");
+    await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+    const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
+    await waitFor(() => expect(within(pilih).getAllByRole("option").length).toBeGreaterThan(1));
+    await u.selectOptions(pilih, "uid-senior-1");
+    await u.type(within(d).getByLabelText("PIN penyetuju"), "111111");
+    await u.click(within(d).getByRole("button", { name: "Setujui" }));
+  };
+  const setujuiKoreksi = async (u: U, sampaiCetak = true) => {
     await u.type(screen.getByLabelText("Alasan koreksi"), "salah harga");
     await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
     const d = await screen.findByRole("dialog", { name: "Persetujuan" });
@@ -185,7 +205,7 @@ describe("a Koreksi, a paper nota and the surat jalan", () => {
     await u.selectOptions(pilih, "uid-senior-1");
     await u.type(within(d).getByLabelText("PIN penyetuju"), "111111");
     await u.click(within(d).getByRole("button", { name: "Setujui" }));
-    await screen.findByTestId("kertas-nota");
+    if (sampaiCetak) await screen.findByTestId("kertas-nota");
   };
 
   it("after a Koreksi the print view says where he can be paid, without an amount and without the panel", async () => {
@@ -193,7 +213,8 @@ describe("a Koreksi, a paper nota and the surat jalan", () => {
     const a = await siap();
     await koreksi(u, a, 0);
     await setujuiKoreksi(u);
-    expect(screen.getByTestId("tukang-nanti").textContent).toBe(NANTI);
+    // nothing is claimed about what is still owed: part of it may have been paid for the old nota
+    expect(screen.getByTestId("tukang-nanti").textContent).toBe("Cek pembayaran untuk Pak Andi Tukang di menu Proyek & Komisi.");
     expect(screen.getByTestId("kertas-nota").textContent).not.toContain("Pak Andi");
     expect(screen.queryByRole("region", { name: "Untuk tukang" })).toBeNull();
   });
@@ -210,24 +231,43 @@ describe("a Koreksi, a paper nota and the surat jalan", () => {
     expect(keranjang().textContent).not.toMatch(/6\.306|terbayar/);
   });
 
+  it("the same Koreksi whose answer was lost: Periksa nota ini finds the nota and its warning too", async () => {
+    pengaturanKirim.opsi = { jeda: [0, 0, 0], acak: () => 0 };
+    const u = userEvent.setup();
+    const a = await siap();
+    await koreksi(u, a, 6_306);
+    await u.click(screen.getByRole("button", { name: "Tanpa tukang" }));
+    const asli = a.aksiSekali.bind(a);
+    const spy = vi.spyOn(a, "aksiSekali").mockImplementation(async (...x) => { const j = await asli(...x); if (x[0] === "koreksi_nota") throw new GalatTransport("putus", "unavailable", null); return j; });
+    await setujuiKoreksi(u, false);
+    await u.click(await screen.findByRole("button", { name: "Periksa nota ini" }));
+    await screen.findByTestId("kertas-nota");
+    spy.mockRestore();
+    await u.click(screen.getByRole("button", { name: "Kembali" }));   // to Riwayat, where the warning waits with the nota's number
+    expect((await screen.findByText(/^Nota .+: Pembayaran untuk Pak Andi Tukang perlu dicek Pemilik di menu Proyek & Komisi\.$/))).toBeTruthy();
+  });
+
+  it("a paper nota: the sentence that he is not paid yet goes once he is paid", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    await notaKertas(u, a);
+    await screen.findByText(`Nota kertas PK-0457 tersimpan. ${NANTI}`);
+    await u.click(screen.getByRole("link", { name: "Proyek & Komisi" }));
+    await u.click(await screen.findByRole("tab", { name: "Belum dibayar" }));
+    await u.click(await screen.findByRole("button", { name: "Bayar" }));
+    const d = await screen.findByRole("dialog", { name: "Bayar komisi Pak Andi Tukang" });
+    await waitFor(() => expect((within(d).getByRole("button", { name: "Bayar" }) as HTMLButtonElement).disabled).toBe(false));
+    await u.click(within(d).getByRole("button", { name: "Bayar" }));
+    await screen.findByText(/Komisi Pak Andi Tukang dibayar/);
+    await u.click(screen.getByRole("link", { name: "Kasir" }));
+    expect(await screen.findByText("Nota kertas PK-0457 tersimpan")).toBeTruthy();
+    expect(screen.queryByText(/belum dibayar/)).toBeNull();
+  });
+
   it("a paper nota: the saved message says where he can be paid, without the amount", async () => {
     const u = userEvent.setup();
     const a = await siap();
-    pasang(a);
-    await hpl(u);
-    await pilihTukang(u);
-    await u.click(screen.getByRole("button", { name: "Nota kertas" }));
-    await u.type(screen.getByLabelText("Nomor nota kertas"), "PK-0457");
-    fireEvent.change(screen.getByLabelText("Tanggal nota kertas"), { target: { value: "2027-02-01" } });
-    await u.click(screen.getByRole("button", { name: /Proses nota kertas/ }));
-    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
-    await u.type(within(d).getByLabelText("Alasan"), "aplikasi mati");
-    await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
-    const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
-    await waitFor(() => expect(within(pilih).getAllByRole("option").length).toBeGreaterThan(1));
-    await u.selectOptions(pilih, "uid-senior-1");
-    await u.type(within(d).getByLabelText("PIN penyetuju"), "111111");
-    await u.click(within(d).getByRole("button", { name: "Setujui" }));
+    await notaKertas(u, a);
     expect(await screen.findByText(`Nota kertas PK-0457 tersimpan. ${NANTI}`)).toBeTruthy();
     expect(keranjang().textContent).not.toMatch(/6\.306|6\.148/);
   });

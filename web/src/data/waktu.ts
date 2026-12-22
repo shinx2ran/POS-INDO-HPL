@@ -82,6 +82,9 @@ export function waktuTampil(iso: string | null | undefined): string {
   return `${p(d.getUTCDate())} ${bulan} ${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
 }
 
+/** "14:05" in WIB, from an ISO instant. */
+export const jamTampil = (iso: string): string => new Date(new Date(iso).getTime() + 7 * 3600_000).toISOString().slice(11, 16);
+
 /** "2026-12-07" -> "07-12-2026". */
 export function tanggalTampil(t: string | null | undefined): string {
   if (!t) return "";

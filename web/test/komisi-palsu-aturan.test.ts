@@ -128,7 +128,7 @@ describe("the searches and reads (decisions 405-407)", () => {
     const ujang = await jual(a, UJANG);
     await sebagai(a, "kasir@contoh.test");
     const baris = (id: string, nama: string, lengkap: boolean, saldo: number, tgl: string) =>
-      ({ penerimaId: id, nama, orangBadan: "orang_pribadi", identitasLengkap: lengkap, saldo: BigInt(saldo), notaTerakhir: tgl });
+      ({ penerimaId: id, nama, orangBadan: "orang_pribadi", identitasLengkap: lengkap, saldo: BigInt(saldo), notaTerakhir: tgl, terakhirBayarPada: null, terakhirBayarBruto: null });
     expect(await a.komisiBelumDibayar(CV, 100, 0)).toEqual([
       baris(UJANG, "Bang Ujang Tukang", false, ujang.komisi!.jumlah, "2027-01-06"),
       baris(ANDI, "Pak Andi Tukang", true, andi.komisi!.jumlah, "2027-01-05"),

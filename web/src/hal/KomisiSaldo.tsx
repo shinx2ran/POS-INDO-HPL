@@ -13,10 +13,10 @@ import { adaTarifKomisi, pajakKomisiDari, type PajakKomisi } from "../data/keran
 import { NIAT_SALDO, type TampilBayarKomisi, bunyikan, titipTolak } from "../data/kabar-komisi.ts";
 import type { KolomLap, RingkasanLap } from "../data/laporan.ts";
 import { bacaDenganUlang } from "../data/ulang.ts";
-import { rupiah, rupiahBesar, tanggalTampil, tanggalWib } from "../data/waktu.ts";
+import { jamTampil, rupiah, rupiahBesar, tanggalTampil, tanggalWib } from "../data/waktu.ts";
 import { AngkaKomisi, TEKS_TANPA_IDENTITAS } from "../komponen/BayarKomisi.tsx";
 import { FormIdentitas } from "../komponen/IsiIdentitas.tsx";
-import { KabarBayar, teksDibayar, TEKS_PASTIKAN_DULU, useKabarBayar } from "../komponen/KabarBayar.tsx";
+import { akhirBayar, KabarBayar, teksDibayar, TEKS_PASTIKAN_DULU, useKabarBayar } from "../komponen/KabarBayar.tsx";
 import { PanelLaporan } from "../komponen/Laporan.tsx";
 import { type HasilTulis, type PenulisNiat, useNiat } from "../komponen/niat.ts";
 import { Bingkai } from "../komponen/Bingkai.tsx";
@@ -84,10 +84,13 @@ export function TabSaldoKomisi() {
 
 type Pajak = PajakKomisi | "memuat" | "gagal" | "tidak-ada";
 
-/** Who is paid, from which store, and his balance there. */
-export type BarisBayarKomisi = Pick<BarisSaldoKomisi, "tokoId" | "penerimaId" | "nama" | "saldo" | "identitasLengkap">;
-/** The payments being sent by a dialog of this tab ("<toko>|<person>"): the dialog opened again meanwhile shows what was sent, locked. */
-const sedangBayar = new Set<string>();
+/** Who is paid, from which store, his balance there and (when the list knows it) his newest payment. */
+export type BarisBayarKomisi = Pick<BarisSaldoKomisi, "tokoId" | "penerimaId" | "nama" | "saldo" | "identitasLengkap"> & Partial<Pick<BarisSaldoKomisi, "terakhirBayarPada" | "terakhirBayarBruto">>;
+/**
+ * The payments being sent by a dialog of this tab ("<toko>|<person>" -> who sends it): the dialog opened again meanwhile shows what was sent, locked.
+ * Another user who signed in meanwhile holds no copy of that request: he is told to wait and is offered no payment beside it.
+ */
+const sedangBayar = new Map<string, string>();
 
 /**
  * "Bayar komisi <nama>": the amount (bruto, 1 to the balance), the place, a note, and the live figures (PPh 21 and what the tukang receives). The
@@ -95,10 +98,35 @@ const sedangBayar = new Set<string>();
  * database's figures on screen, KOMISI_MELEBIHI_SALDO the balance, every other code its own message. `hanyaLaci`: a cashier pays from the drawer
  * only, so there is no choice of the place (decision 391). [rev 3.54] (PLAN.md R2g) It may be closed while its payment is on its way: the ok is then
  * told by the tab (`selesai`, or KabarBayar when the tab is gone too), a refusal through `titipTolak`; opened again it is locked and says why.
+ * (decision 412) His newest payment is named, in amber when it was today: one that nobody remembers is seen before it is made a second time.
  */
-export function DialogBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hanyaLaci = false }: {
+export function DialogBayarKomisi(p: {
   baris: BarisBayarKomisi; niat: PenulisNiat; hanyaLaci?: boolean; tutup: () => void; muatUlang: () => void; selesai: (teks: string) => void;
 }) {
+  const { saya } = useApp();
+  // looked at once, when the dialog is opened: after that payment has landed the balance shown here is an old one, so the list is read again first
+  const [orangLain] = useState(() => { const x = sedangBayar.get(`${p.baris.tokoId}|${p.baris.penerimaId}`); return x !== undefined && x !== (saya?.uid ?? ""); });
+  if (!orangLain) return <FormBayarKomisi {...p} />;
+  const tutup = () => { p.muatUlang(); p.tutup(); };
+  return (
+    <Bingkai judul={`Bayar komisi ${p.baris.nama}`} tutup={tutup}>
+      <p role="status" className="text-sm text-amber-900">Pembayaran untuk {p.baris.nama} dari pengguna sebelumnya masih dikirim. Tutup, tunggu sebentar, lalu buka lagi.</p>
+      <div className="mt-3 flex justify-end"><Tombol varian="kedua" autoFocus onClick={tutup}>Tutup</Tombol></div>
+    </Bingkai>
+  );
+}
+
+/** His newest payment, before another one is made. */
+function TerakhirDibayar({ baris }: { baris: BarisBayarKomisi }) {
+  if (!baris.terakhirBayarPada || baris.terakhirBayarBruto == null) return null;
+  const tanggal = tanggalWib(new Date(baris.terakhirBayarPada));
+  const jumlah = rupiahBesar(baris.terakhirBayarBruto);
+  return tanggal === tanggalWib(new Date())
+    ? <div className="font-semibold text-amber-900" role="status" data-testid="terakhir-dibayar">{`Hari ini sudah dibayar ${jumlah} (jam ${jamTampil(baris.terakhirBayarPada)}). Bayar lagi hanya kalau memang masih kurang.`}</div>
+    : <div className="text-slate-600" data-testid="terakhir-dibayar">{`Terakhir dibayar ${tanggalTampil(tanggal)}: ${jumlah}`}</div>;
+}
+
+function FormBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hanyaLaci = false }: Parameters<typeof DialogBayarKomisi>[0]) {
   const { adapter, saya } = useApp();
   const terpasang = useTerpasang();
   const toko = baris.tokoId;
@@ -167,7 +195,7 @@ export function DialogBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hany
     if (h.jenis === "ok") {
       niat.selesai(nama);
       muatUlang();
-      selesai(teksDibayar(baris.nama, h.jawaban.data?.bayar_komisi.neto ?? potong?.neto ?? 0, h.jawaban.data?.bayar_komisi.tempat ?? tempat));
+      selesai(teksDibayar(baris.nama, h.jawaban.data?.bayar_komisi.neto ?? potong?.neto ?? 0, h.jawaban.data?.bayar_komisi.tempat ?? tempat, h.jawaban.ulangan));
     } else if (h.jenis === "tolak") {
       const j = h.jawaban;
       const r = (j.rincian ?? {}) as Record<string, unknown>;
@@ -201,17 +229,17 @@ export function DialogBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hany
     setTolak(null);
     setPesan(null);
     setInfo(null);
-    sedangBayar.add(idKirim);
+    sedangBayar.set(idKirim, saya?.uid ?? "");
     let h: HasilTulis<DataBayarKomisi>;
     try {
-      h = await niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", {
+      h = await akhirBayar(niat, nama, toko, await niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", {
         versi: 1, penerima_id: baris.penerimaId, bruto, tempat, nota_id: null, catatan: catatan.trim() || null, neto_tampil: potong.neto,
-      }, { nama: baris.nama, label: `Komisi ${baris.nama} ${rupiah(bruto)}`, penerimaId: baris.penerimaId, bruto } satisfies TampilBayarKomisi);
+      }, { nama: baris.nama, label: `Komisi ${baris.nama} ${rupiah(bruto)}`, penerimaId: baris.penerimaId, bruto } satisfies TampilBayarKomisi));
     } finally { sedangBayar.delete(idKirim); }
     // the dialog is still open, or the tab is and hears of the payment
     if (terpasang.current || h.jenis === "ok") return urus(h);
     // closed meanwhile (finding 56): a refusal is told by the tab, now or when it is opened again; an ok of a left tab waits in the storage
-    if (h.jenis === "tolak") titipTolak({ uid: saya?.uid ?? "", toko, simpan: NIAT_SALDO, nama, tukang: baris.nama, jawaban: h.jawaban });
+    if (h.jenis === "tolak") titipTolak({ uid: saya?.uid ?? "", toko, simpan: NIAT_SALDO, nama, tukang: baris.nama, penerimaId: baris.penerimaId, jawaban: h.jawaban });
     else bunyikan();
   };
 
@@ -224,6 +252,7 @@ export function DialogBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hany
     <Bingkai judul={`Bayar komisi ${baris.nama}`} tutup={tutup}>
       <div className="flex flex-col gap-2 text-sm">
         <div>Saldo komisi: <span className="font-semibold" data-testid="saldo-dialog">{rupiah(saldo)}</span></div>
+        {beku ? null : <TerakhirDibayar baris={baris} />}
         <InputUang id="bayar-komisi-jumlah" label="Jumlah (bruto)" nilai={bruto} ubah={(n) => { setBruto(n); setAngka(null); }} disabled={beku} autoFocus />
         {!jumlahSah ? <div className="text-xs text-red-700">Jumlah harus antara {rupiah(1)} dan {rupiah(saldo)}.</div> : null}
         {hanyaLaci ? <div>Dibayar dari laci</div> : <label className="flex flex-col gap-1">Dibayar dari
@@ -247,7 +276,7 @@ export function DialogBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hany
         {info ? <div className="text-amber-900" role="status">{info}</div> : null}
         {pesan ? <div className="text-amber-900" role="status">{pesan}</div> : null}
         {beku ? <div className="text-amber-900" role="status">{niat.sibuk ? "Pembayaran ini masih dikirim. Tunggu sebentar."
-          : "Belum pasti apakah pembayaran sudah tercatat (tidak ada koneksi). Tekan Bayar lagi: permintaan yang sama dikirim ulang, jadi tidak terbayar dua kali."}</div> : null}
+          : niat.tertahan(nama) ? "Belum pasti apakah pembayaran sudah tercatat (tidak ada koneksi). Tekan Bayar lagi: permintaan yang sama dikirim ulang, jadi tidak terbayar dua kali." : null}</div> : null}
         <PesanTolak jawaban={tolak} />
         {tanpaIdentitas && !isiNomor ? (
           <div className="flex flex-wrap items-center gap-2 text-amber-900">

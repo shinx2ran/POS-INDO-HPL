@@ -190,6 +190,13 @@ export class KomisiPalsu {
       .sort((a, b) => banding(a.tanggal, b.tanggal) || banding(a.arah, b.arah) || banding(a.nomor, b.nomor) || banding(a.notaId, b.notaId));
   }
 
+  /** (decision 412) the newest payment not cancelled, of one store and recipient */
+  private terakhir(toko: string, penerima: string): { terakhirBayarPada: string | null; terakhirBayarBruto: bigint | null } {
+    const b = this.bayar.filter((x) => x.tokoId === toko && x.penerimaId === penerima && !this.pembatalan(x))
+      .sort((x, y) => banding(y.dibuatPada, x.dibuatPada) || banding(y.id, x.id))[0];
+    return { terakhirBayarPada: b?.dibuatPada ?? null, terakhirBayarBruto: b ? BigInt(b.bruto) : null };
+  }
+
   /**
    * KomisiBelumDibayar (VKomisiBelumDibayar, decision 406): the recipients whose balance in the store is at least 1, the newest nota with a
    * commission that has not ended first, then by name and id. The caller checks the role.
@@ -205,7 +212,7 @@ export class KomisiPalsu {
       .flatMap(([id, notaTerakhir]) => {
         const p = this.i.pelanggan.find((x) => x.id === id);
         const saldo = this.saldo(toko, id);
-        return p && saldo >= 1 ? [{ penerimaId: id, nama: p.nama, orangBadan: p.orangBadan, identitasLengkap: identitas16(p), saldo: BigInt(saldo), notaTerakhir }] : [];
+        return p && saldo >= 1 ? [{ penerimaId: id, nama: p.nama, orangBadan: p.orangBadan, identitasLengkap: identitas16(p), saldo: BigInt(saldo), notaTerakhir, ...this.terakhir(toko, id) }] : [];
       })
       .sort((a, b) => banding(b.notaTerakhir, a.notaTerakhir) || a.nama.localeCompare(b.nama, "id") || banding(a.penerimaId, b.penerimaId));
   }
@@ -256,6 +263,7 @@ export class KomisiPalsu {
           tokoId: toko, penerimaId: id, nama: p.nama, terimaKomisi: p.terimaKomisi,
           identitasLengkap: (p.jenisIdentitas === "npwp" || p.jenisIdentitas === "nik") && /^[0-9]{16}$/.test(p.nomorIdentitas ?? ""),
           akrual: BigInt(akrual), dibayar: BigInt(dibayar), pph21: BigInt(sah.reduce((a, b) => a + b.pph21, 0)), saldo: BigInt(akrual - dibayar),
+          ...this.terakhir(toko, id),
         } satisfies BarisSaldoKomisi];
       })
       .sort((a, b) => a.nama.localeCompare(b.nama, "id") || (a.penerimaId < b.penerimaId ? -1 : a.penerimaId > b.penerimaId ? 1 : 0));

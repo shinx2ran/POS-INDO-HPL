@@ -47,7 +47,7 @@ describe("kirimAksi", () => {
 
   it("401/403 means Masuk ulang, without resending", async () => {
     let n = 0;
-    const a = { aksiSekali: async () => { n++; throw new GalatTransport("unauthorized", "unauthorized", 401); } } as unknown as Adapter;
+    const a = { penggunaKini: () => "u", aksiSekali: async () => { n++; throw new GalatTransport("unauthorized", "unauthorized", 401); } } as unknown as Adapter;
     const h = await kirimAksi(a, "minta_cetak", CV, kunciBaru(), { versi: 1, jenis_dokumen: "nota", nota_id: kunciBaru(), salinan: null, perangkat: null });
     expect(h).toEqual({ jenis: "masuk_ulang" });
     expect(n).toBe(1);
@@ -69,7 +69,7 @@ describe("the time limit of one try (decision 281)", () => {
   it("a try that never settles is given up; the next try goes out with the same key and its answer is returned", async () => {
     const kunci = kunciBaru();
     const dipakai: string[] = [];
-    const a = { aksiSekali: (_ak: string, _t: string, k: string) => { dipakai.push(k); return dipakai.length === 1 ? new Promise<Jawaban>(() => {}) : Promise.resolve(jawabOk(k)); } } as unknown as Adapter;
+    const a = { penggunaKini: () => "u", aksiSekali: (_ak: string, _t: string, k: string) => { dipakai.push(k); return dipakai.length === 1 ? new Promise<Jawaban>(() => {}) : Promise.resolve(jawabOk(k)); } } as unknown as Adapter;
     const h = await kirimAksi(a, "minta_cetak", CV, kunci, minta(kunciBaru()), { ...tanpaTungguJeda, batasTry: 5 });
     expect(h.jenis).toBe("jawaban");
     if (h.jenis === "jawaban") expect(h.jawaban.kunci).toBe(kunci);
@@ -80,7 +80,7 @@ describe("the time limit of one try (decision 281)", () => {
     const kunci = kunciBaru();
     const dipakai: string[] = [];
     const tidur: number[] = [];
-    const a = { aksiSekali: (_ak: string, _t: string, k: string) => { dipakai.push(k); return new Promise<Jawaban>(() => {}); } } as unknown as Adapter;
+    const a = { penggunaKini: () => "u", aksiSekali: (_ak: string, _t: string, k: string) => { dipakai.push(k); return new Promise<Jawaban>(() => {}); } } as unknown as Adapter;
     const h = await kirimAksi(a, "minta_cetak", CV, kunci, minta(kunciBaru()), { tidur: async (ms) => { tidur.push(ms); }, acak: () => 0.5, batasTry: 5 });
     expect(h.jenis).toBe("periksa");
     expect(dipakai).toEqual([kunci, kunci, kunci, kunci]);
@@ -91,7 +91,7 @@ describe("the time limit of one try (decision 281)", () => {
     expect(BATAS_TRY_BAWAAN).toBe(30_000);
     vi.useFakeTimers();
     let n = 0;
-    const a = { aksiSekali: () => { n++; return new Promise<Jawaban>(() => {}); } } as unknown as Adapter;
+    const a = { penggunaKini: () => "u", aksiSekali: () => { n++; return new Promise<Jawaban>(() => {}); } } as unknown as Adapter;
     let selesai: string | null = null;
     const p = kirimAksi(a, "minta_cetak", CV, kunciBaru(), minta(kunciBaru()), tanpaTungguJeda).then((h) => { selesai = h.jenis; });
     await vi.advanceTimersByTimeAsync(29_999);
@@ -110,7 +110,7 @@ describe("the time limit of one try (decision 281)", () => {
     let lepaskan!: (j: Jawaban) => void;
     let tolak!: (e: unknown) => void;
     let n = 0;
-    const a = { aksiSekali: (_ak: string, _t: string, k: string) => {
+    const a = { penggunaKini: () => "u", aksiSekali: (_ak: string, _t: string, k: string) => {
       n++;
       if (n === 1) return new Promise<Jawaban>((r) => { lepaskan = r; });
       if (n === 2) return new Promise<Jawaban>((_r, g) => { tolak = g; });

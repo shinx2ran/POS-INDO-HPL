@@ -27,7 +27,10 @@ export function teksPeringatan(p: Jawaban["peringatan"][number]): string {
   return `Pembayaran untuk ${typeof nama === "string" && nama ? nama : "tukang"} perlu dicek Pemilik di menu Proyek & Komisi.`;
 }
 
-export interface TolakTerlambat { uid: string; toko: string; simpan: string; nama: string; tukang: string; jawaban: Jawaban }
+/** After a Koreksi: part of his commission may be paid already, or none is left, so nothing is claimed; only where to look. */
+export const teksCekPembayaran = (nama: string): string => `Cek pembayaran untuk ${nama} di menu Proyek & Komisi.`;
+
+export interface TolakTerlambat { uid: string; toko: string; simpan: string; nama: string; tukang: string; penerimaId: string; jawaban: Jawaban }
 let tolakan: TolakTerlambat[] = [];
 let versi = 0;
 const pendengar = new Set<() => void>();
@@ -49,5 +52,21 @@ export function ambilTolak(uid: string, toko: string, simpan: string, nama?: str
   if (hasil.length) tolakan = tolakan.filter((x) => !milik(x));
   return hasil;
 }
+/**
+ * The payments recorded from this tab (memory only), each with its place in the order of what happened here. A sale's panel, a refusal and a "belum
+ * dibayar" sentence take their own place (`urutKini`) when they are made: a payment after it means that they are no longer true. Without this the
+ * same commission could be paid from the list and again from the panel of the nota that was left open.
+ */
+let urut = 0;
+let bayaran: { toko: string; penerimaId: string; notaId: string | null; urut: number }[] = [];
+export const urutKini = (): number => ++urut;
+export function catatBayaran(x: { toko: string; penerimaId: string; notaId: string | null }): void {
+  bayaran = [...bayaran.slice(-199), { ...x, urut: ++urut }];
+  bunyikan();
+}
+/** Whether the person was paid in the store after `sejak`; `tanpaNota`: only a payment from his balance (one that names no nota) counts. */
+export const dibayarSejak = (toko: string, penerimaId: string, sejak: number, tanpaNota = false): boolean =>
+  bayaran.some((b) => b.toko === toko && b.penerimaId === penerimaId && b.urut > sejak && (!tanpaNota || b.notaId === null));
+
 /** Changes with every `bunyikan`. */
 export const useVersiKabar = (): number => useSyncExternalStore((f) => { pendengar.add(f); return () => { pendengar.delete(f); }; }, () => versi);

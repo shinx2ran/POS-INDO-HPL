@@ -323,6 +323,10 @@ describe("R3c: the PPh 21 record", () => {
 describe("R3e: the words for commission payments and projects", () => {
   it("Riwayat perubahan names the actions and marks a new project as made", () => {
     expect([labelAksi("bayar_komisi"), labelAksi("batalkan_bayar_komisi"), labelAksi("simpan_proyek")]).toEqual(["Bayar komisi", "Batalkan bayar komisi", "Simpan proyek"]);
+    // the settings and the mark have names; a rate is shown as a percent, not in basis points
+    const s = ringkasPerubahan("pengaturan_pajak", { komisi_dasar_persen: 50, komisi_tarif_bp: 500 }, { komisi_dasar_persen: 40, komisi_tarif_bp: 250 });
+    expect(s.baris.map((b) => [b.label, b.lama, b.baru])).toEqual([["Dasar PPh 21 komisi (%)", "50", "40"], ["Tarif PPh 21 komisi (%)", "5", "2,5"]]);
+    expect(["terima_komisi", "komisi_kode_objek", "komisi_selisih_penuh"].map(labelKolom)).toEqual(["Tukang komisi tetap", "Kode objek pajak komisi", "Komisi tanpa potong PPN"]);
     const p = ringkasPerubahan("proyek", null, { id: "x", nama: "Rumah Contoh", nama_kunci: "rumah contoh", pemilik_rumah: "Ibu Contoh" });
     expect(p.jenis).toBe("buat");
     expect(p.baris.map((b) => b.label)).toEqual(["Nama", labelKolom("pemilik_rumah")]);

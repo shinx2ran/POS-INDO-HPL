@@ -198,6 +198,8 @@ describe("R2d: NIK or NPWP in place", () => {
     expect(screen.queryByTestId("tukang-tanpa-identitas")).toBeNull();
     Object.assign(orang(a, INTERIOR), { jenisIdentitas: null, nomorIdentitas: null });
     await pilihTukang(u, "CV Contoh Interior");
+    expect(screen.queryByTestId("komisi-hitung")).toBeNull();   // "Lihat" was for the other one
+    await lihat(u);
     await waitFor(() => expect(screen.getByTestId("komisi-hitung")).toBeTruthy());
     expect(screen.queryByTestId("tukang-tanpa-identitas")).toBeNull();
     await pilihTukang(u, "Bang Ujang Tukang");
@@ -307,6 +309,35 @@ describe("R2e: a new tukang from the search", () => {
     await u.click(within(d).getByRole("button", { name: "Kirim ulang" }));
     await waitFor(() => expect(screen.getByTestId("komisi-untuk").textContent).toBe("Pak Contoh Baru"));
     expect((a as unknown as { pelanggan: { nama: string }[] }).pelanggan.filter((p) => p.nama === "Pak Contoh Baru")).toHaveLength(1);
+  });
+
+  it("an unknown outcome outlives the form: opened again it is the same request, and he is registered once", async () => {
+    pengaturanKirim.opsi = { jeda: [0, 0, 0], acak: () => 0 };
+    const u = userEvent.setup();
+    const a = await siap();
+    pasang(a);
+    await hpl(u);
+    let d = await isiBaru(u, "Pak Contoh Baru");
+    const asli = a.aksiSekali.bind(a);
+    const kirim = vi.spyOn(a, "aksiSekali").mockImplementation(async (...x) => { await asli(...x); throw new GalatTransport("putus", "unavailable", null); });
+    await u.click(within(d).getByRole("button", { name: "Simpan" }));
+    await within(d).findByText(/Belum pasti apakah tukang ini sudah tersimpan/);
+    await u.click(within(d).getByRole("button", { name: "Batal" }));
+    kirim.mockImplementation(asli);
+    // somebody else is typed: the earlier one is settled first, and is not chosen for this cart
+    const cari = screen.getByRole("textbox", { name: "Cari tukang" });
+    await u.clear(cari);
+    await u.type(cari, "Pak Lain Lagi");
+    await u.click(await screen.findByRole("button", { name: "Tukang baru" }));
+    d = await screen.findByRole("dialog", { name: "Tukang baru" });
+    expect((within(d).getByRole("textbox", { name: "Nama tukang" }) as HTMLInputElement).value).toBe("Pak Contoh Baru");
+    await u.click(within(d).getByRole("button", { name: "Kirim ulang" }));
+    await within(d).findByText("Pak Contoh Baru sudah tersimpan. Isi data tukang yang baru.");
+    expect((within(d).getByRole("textbox", { name: "Nama tukang" }) as HTMLInputElement).value).toBe("Pak Lain Lagi");
+    await u.click(within(d).getByRole("button", { name: "Simpan" }));
+    await waitFor(() => expect(screen.getByTestId("komisi-untuk").textContent).toBe("Pak Lain Lagi"));
+    const semua = (a as unknown as { pelanggan: { nama: string }[] }).pelanggan;
+    expect([semua.filter((p) => p.nama === "Pak Contoh Baru").length, semua.filter((p) => p.nama === "Pak Lain Lagi").length]).toEqual([1, 1]);
   });
 
   it("the project form offers the same, and the project gets the new tukang", async () => {

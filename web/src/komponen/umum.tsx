@@ -45,7 +45,7 @@ export function PesanInfo({ children, warna = "biru" }: { children: ReactNode; w
  * green text (all of it in `.tombol-pilih` in app.css, also its hover and disabled look) and a check mark (hidden from screen
  * readers; `aria-pressed` says it). The solid `utama` is for the one main action.
  */
-export function Tombol({ children, varian = "utama", className = "", ...p }: React.ButtonHTMLAttributes<HTMLButtonElement> & { varian?: "utama" | "kedua" | "bahaya" | "pilih" }) {
+export function Tombol({ children, varian = "utama", className = "", ...p }: React.ButtonHTMLAttributes<HTMLButtonElement> & { varian?: "utama" | "kedua" | "bahaya" | "pilih"; ref?: React.Ref<HTMLButtonElement> }) {
   const v = {
     utama: "bg-blue-800 text-white hover:bg-blue-900 disabled:bg-slate-400",
     kedua: "border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 disabled:text-slate-400",

@@ -4,6 +4,7 @@ import type { Aksi } from "@pos/kontrak";
 import { useCallback } from "react";
 import { GalatTransport } from "../data/adapter.ts";
 import { type HasilKirim, kirimAksi, type OpsiKirim } from "../data/kirim.ts";
+import { catatBayaran } from "../data/kabar-komisi.ts";
 import { useApp } from "../konteks.tsx";
 
 /** 8.5.2: the device's own actions after whose ok the copy is refreshed (only those the web sends). */
@@ -26,6 +27,10 @@ export function useKirim() {
         // a two-store cart moved stock in both stores: both copies are refreshed (the envelope store is one of them)
         const bagian = aksi === "simpan_keranjang" && Array.isArray(muatan.bagian) ? (muatan.bagian as { toko_id?: unknown }[]).map((b) => b.toko_id) : [];
         for (const t of new Set([toko, ...bagian.filter((x): x is string => typeof x === "string")])) void katalog.segarkan(t).catch(() => undefined);
+      }
+      // [rev 3.54] every commission payment goes through here, whichever screen sent it and whether or not that screen is still open
+      if (h.jenis === "jawaban" && h.jawaban.ok && aksi === "bayar_komisi") {
+        catatBayaran({ toko, penerimaId: String(muatan.penerima_id), notaId: typeof muatan.nota_id === "string" ? muatan.nota_id : null });
       }
       return h;
     },

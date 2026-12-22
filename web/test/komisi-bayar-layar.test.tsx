@@ -219,7 +219,7 @@ describe("the tab Pembayaran: the detail view", () => {
     const l = await bacaLembar(bytes, "Pembayaran komisi");
     expect(l[0]).toEqual(["Tanggal", "Tukang", "Orang/Badan", "Jenis identitas", "NIK/NPWP", "Kode objek", "Komisi bruto", "Dasar (%)", "Tarif (%)", "DPP", "PPh 21", "Diterima", "Tempat", "Nota", "Dibayar oleh", "Status", "Tanggal batal", "Dibatalkan oleh", "Alasan batal"]);
     expect(l.slice(1).map((r) => [r[1], r[3], r[4], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[15]])).toEqual(
-      tampil.map((r) => [r[1], r[3], r[4], angka(r[6]!), r[7], r[8], angka(r[9]!), angka(r[10]!), angka(r[11]!), r[12], r[15]]));
+      tampil.map((r) => [r[1], r[3], r[4], angka(r[6]!), angka(r[7]!), angka(r[8]!), angka(r[9]!), angka(r[10]!), angka(r[11]!), r[12], r[15]]));
     expect(l.slice(1).map((r) => r[6])).toEqual([20_000, 40_000, 100_000]);
     expect(await bacaLembar(bytes, "Ringkasan").then((r) => r.slice(1))).toEqual([["Total komisi bruto", 160_000], ["Total PPh 21 dipotong", 4_000], ["Total diterima tukang", 156_000]]);
   });

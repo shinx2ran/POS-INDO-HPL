@@ -408,7 +408,7 @@ describe("findings 44, 46: a payment of the panel that is on its way or uncertai
     return p;
   }
   const bayaran = (a: AdapterPalsu) => a.komisi.daftarBayar(CV);
-  const PASTI = "Pembayaran untuk Pak Andi Tukang belum pasti. Buka menu Proyek & Komisi, lalu tekan Pastikan pembayaran.";
+  const PASTI = "Pembayaran untuk Pak Andi Tukang belum pasti. Buka menu Proyek & Komisi, tab Belum dibayar, lalu tekan Pastikan pembayaran.";
   const menu = async (u: U, ke: string) => { await u.click(screen.getByRole("link", { name: ke })); };
   const tab = async (u: U) => { await menu(u, "Proyek & Komisi"); await u.click(await screen.findByRole("tab", { name: "Belum dibayar" })); };
 
@@ -441,7 +441,7 @@ describe("findings 44, 46: a payment of the panel that is on its way or uncertai
     await tab(u);
     await screen.findByText("Pembayaran komisi Pak Andi Tukang Rp 6.306 belum pasti.");
     await u.click(tombol("Pastikan pembayaran"));
-    await screen.findByText("Komisi Pak Andi Tukang dibayar: Rp 6.148 diterima tukang, dari laci.");
+    await screen.findByText("Pembayaran Pak Andi Tukang tadi sudah tercatat: Rp 6.148 diterima tukang, dari laci.");
     expect(screen.queryByRole("button", { name: "Pastikan pembayaran" })).toBeNull();
     expect(new Set(log(a, "bayar_komisi").map((l) => JSON.stringify([l.kunci, l.muatan]))).size).toBe(1);
     expect(bayaran(a)).toHaveLength(1);
@@ -467,7 +467,7 @@ describe("findings 44, 46: a payment of the panel that is on its way or uncertai
     await screen.findByText(PASTI);
     await tab(u);
     await u.click(await screen.findByRole("button", { name: "Pastikan pembayaran" }));
-    await screen.findByText("Komisi Pak Andi Tukang dibayar: Rp 6.148 diterima tukang, dari laci.");
+    await screen.findByText("Pembayaran Pak Andi Tukang tadi sudah tercatat: Rp 6.148 diterima tukang, dari laci.");
     expect(bayaran(a)).toHaveLength(1);
   });
 

@@ -97,7 +97,7 @@ export const peta = {
   }),
   komisiBelumDibayar: (r: R): BarisKomisiBelumDibayar => ({
     penerimaId: u(r.penerimaId), nama: t(r.nama), orangBadan: t(r.orangBadan), identitasLengkap: b(r.identitasLengkap), saldo: big(r.saldo),
-    notaTerakhir: t(r.notaTerakhir),
+    notaTerakhir: t(r.notaTerakhir), terakhirBayarPada: s(r.terakhirBayarPada), terakhirBayarBruto: bigN(r.terakhirBayarBruto),
   }),
   bayarKomisi: (r: R): BarisBayarKomisi => ({
     tokoId: u(r.tokoId), bayarKomisiId: u(r.bayarKomisiId), tanggal: t(r.tanggal), dibuatPada: t(r.dibuatPada), penerimaId: u(r.penerimaId),
@@ -111,6 +111,7 @@ export const peta = {
   saldoKomisi: (r: R): BarisSaldoKomisi => ({
     tokoId: u(r.tokoId), penerimaId: u(r.penerimaId), nama: t(r.nama), terimaKomisi: b(r.terimaKomisi), identitasLengkap: b(r.identitasLengkap),
     akrual: big(r.akrual), dibayar: big(r.dibayar), pph21: big(r.pph21), saldo: big(r.saldo),
+    terakhirBayarPada: s(r.terakhirBayarPada), terakhirBayarBruto: bigN(r.terakhirBayarBruto),
   }),
   harian: (r: R): BarisHarian => ({
     tanggal: t(r.tanggal), metode: t(r.metode), masuk: big(r.masuk), kembali: big(r.kembali), jumlah: big(r.jumlah), pindahan: big(r.pindahan),

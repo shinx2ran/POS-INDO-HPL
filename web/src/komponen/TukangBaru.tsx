@@ -2,6 +2,8 @@
 // "Pilih tukang" and the project form): name, phone and NIK (both optional); jenis tukang, orang pribadi. His code is made here:
 // TK-<yymmdd>-<hhmm> in WIB, with -2 to -9 while the code is taken. Every request has a key of its own; an unknown outcome freezes the form, so
 // only that same request goes again and he is never registered twice. An answer that lands after the form is gone chooses him for nobody.
+// A request whose outcome is unknown outlives its form (in memory, per user and store): the form opened again shows it, locked, and sends it as it
+// was. Otherwise the same person typed again would be registered a second time under another code.
 import type { Jawaban } from "@pos/kontrak";
 import { useRef, useState } from "react";
 import type { PelangganToko } from "../data/jenis.ts";
@@ -22,21 +24,27 @@ export const kodeTukang = (w: Date): string =>
   `TK-${tanggalWib(w).slice(2).replaceAll("-", "")}-${new Date(w.getTime() + 7 * 3_600_000).toISOString().slice(11, 16).replace(":", "")}`;
 const AKHIRAN_MAKS = 9;
 
+/** The request a form was closed with while its outcome was unknown, by "<uid>|<store>". */
+interface Tertinggal { nama: string; telepon: string; nik: string; coba: { dasar: string; ke: number; kunci: string } }
+const tertinggal = new Map<string, Tertinggal>();
+
 export function FormTukangBaru({ toko, namaAwal, batal, berhasil }: {
   toko: string; namaAwal: string; batal: () => void; berhasil: (p: TukangDipilih) => void;
 }) {
-  const { adapter } = useApp();
+  const { adapter, saya } = useApp();
+  const milik = `${saya?.uid ?? ""}|${toko}`;
+  const [lama] = useState(() => tertinggal.get(milik) ?? null);
   const kirim = useKirim();
   const terpasang = useTerpasang();
-  const [nama, setNama] = useState(namaAwal.trim());
-  const [telepon, setTelepon] = useState("");
-  const [nik, setNik] = useState("");
+  const [nama, setNama] = useState(lama?.nama ?? namaAwal.trim());
+  const [telepon, setTelepon] = useState(lama?.telepon ?? "");
+  const [nik, setNik] = useState(lama?.nik ?? "");
   const [sibuk, setSibuk] = useState(false);
-  const [tidakPasti, setTidakPasti] = useState(false);
+  const [tidakPasti, setTidakPasti] = useState(lama !== null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   /** the code being tried and its key: kept until a definite answer, whatever the clock says meanwhile */
-  const coba = useRef<{ dasar: string; ke: number; kunci: string } | null>(null);
+  const coba = useRef<Tertinggal["coba"] | null>(lama?.coba ?? null);
   const masalahNik = nik ? masalahIdentitas("nik", nik) : null;
   const simpan = async () => {
     if (sibuk || masalahNik) return;
@@ -50,7 +58,8 @@ export function FormTukangBaru({ toko, namaAwal, batal, berhasil }: {
       if (telepon.trim()) pelanggan.telepon = telepon.trim();
       if (nik) Object.assign(pelanggan, { jenis_identitas: "nik", nomor_identitas: nik });
       const h = await kirim<{ pelanggan?: { id?: string } }>("simpan_pelanggan", toko, c.kunci, { versi: 1, pelanggan });
-      if (h.jenis !== "jawaban") { setSibuk(false); setTidakPasti(true); return h.jenis === "masuk_ulang" ? setInfo("Masuk ulang") : undefined; }
+      if (h.jenis !== "jawaban") { tertinggal.set(milik, { nama, telepon, nik, coba: c }); setSibuk(false); setTidakPasti(true); return h.jenis === "masuk_ulang" ? setInfo("Masuk ulang") : undefined; }
+      tertinggal.delete(milik);
       setTidakPasti(false);
       if (!terpasang.current) return;
       const j = h.jawaban;
@@ -68,6 +77,13 @@ export function FormTukangBaru({ toko, namaAwal, batal, berhasil }: {
       setSibuk(false);
       if (!id) return setInfo("Tukang tersimpan, tetapi belum terbaca. Tekan Batal, lalu cari namanya.");
       setNik("");
+      if (lama && lama.coba.kunci === c.kunci && namaAwal.trim() && namaAwal.trim().toLowerCase() !== nama.trim().toLowerCase()) {
+        // the earlier person is settled; the one searched for now is somebody else and is typed next
+        coba.current = null;
+        setTelepon("");
+        setNama(namaAwal.trim());
+        return setInfo(`${nama.trim()} sudah tersimpan. Isi data tukang yang baru.`);
+      }
       return berhasil(baris ?? { pelangganId: id, nama: nama.trim() });
     }
   };

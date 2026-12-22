@@ -6,14 +6,15 @@
 // the paper and the nota's layout.
 import { potongKomisi } from "@pos/hitung";
 import type { DataBayarKomisi, Jawaban } from "@pos/kontrak";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { adaTarifKomisi, type KomisiBayar, type PajakKomisi, pajakKomisiDari } from "../data/keranjang.ts";
-import { ambilTolak, bunyikan, NIAT_PANEL, type TampilBayarKomisi, titipTolak, useVersiKabar } from "../data/kabar-komisi.ts";
+import { ambilTolak, bunyikan, dibayarSejak, NIAT_PANEL, NIAT_SALDO, tampilBayar, type TampilBayarKomisi, titipTolak, useVersiKabar } from "../data/kabar-komisi.ts";
 import { bacaDenganUlang } from "../data/ulang.ts";
 import { rupiah, tanggalWib } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
 import { FormIdentitas } from "./IsiIdentitas.tsx";
-import { type HasilTulis, useNiat } from "./niat.ts";
+import { akhirBayar } from "./KabarBayar.tsx";
+import { type HasilTulis, niatTerbukaTersimpan, useNiat } from "./niat.ts";
 import { useLayarTerkunci } from "./useLayarTerkunci.ts";
 import { useTerpasang } from "./useTerpasang.ts";
 import { PesanInfo, PesanTolak, Tombol } from "./umum.tsx";
@@ -63,8 +64,10 @@ interface Keadaan {
 }
 const ingatan = new WeakMap<KomisiBayar, Keadaan>();
 const panelDitutup = new WeakSet<readonly KomisiBayar[]>();
+/** He was paid from his balance after this sale was saved: that payment may be this very commission, so the panel offers no second one. */
+const dariDaftar = (x: KomisiBayar): boolean => dibayarSejak(x.tokoId, x.penerimaId, x.sejak, true);
 /** Whether the item can still be paid from the panel. */
-const masihBuka = (x: KomisiBayar): boolean => !x.badan && (ingatan.get(x)?.status ?? "buka") === "buka";
+const masihBuka = (x: KomisiBayar): boolean => !x.badan && (ingatan.get(x)?.status ?? "buka") === "buka" && !dariDaftar(x);
 /** Whether the panel still waits for the cashier: then the print view does not put the focus on its way out ("Kembali"). */
 export const panelMenunggu = (items: readonly KomisiBayar[] | undefined): boolean => !!items && !panelDitutup.has(items) && items.some(masihBuka);
 
@@ -86,7 +89,7 @@ function BarisBayar({ item, ubah, tampil, lapor }: { item: KomisiBayar; ubah: ()
   const [cobaLagi, setCobaLagi] = useState(0);
   const [isiNomor, setIsiNomor] = useState(false);
   // the panel's last button says "Tutup" once no row has anything left to pay
-  useEffect(() => { ubah(); }, [ks.status, ubah]);
+  useEffect(() => { ubah(); }, [ks.status, versiKabar, ubah]);
   // while a payment is on its way or its outcome is unknown the panel is not put away
   const beku = niat.tidakPasti(nama);
   const terikat = niat.sibuk || beku;
@@ -147,6 +150,15 @@ function BarisBayar({ item, ubah, tampil, lapor }: { item: KomisiBayar; ubah: ()
     } else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
   };
 
+  /**
+   * Why this row may not be paid from here although it is open: he was paid from the list since, or such a payment is on its way or uncertain. Not while
+   * this row's own request waits for its answer: that one is sent again as it was.
+   */
+  const ditahanDaftar: string | null = ks.status !== "buka" || beku ? null
+    : dariDaftar(item) ? `${item.penerimaNama} sudah dibayar dari menu Proyek & Komisi setelah nota ini. Cek sisanya di sana.`
+      : niatTerbukaTersimpan(uid, item.tokoId, NIAT_SALDO).some((x) => tampilBayar(x.tampil).penerimaId === item.penerimaId)
+        ? `Pembayaran untuk ${item.penerimaNama} dari menu Proyek & Komisi belum pasti. Pastikan dulu di sana.` : null;
+
   // an answer that landed after this screen was left and before (or after) it was opened again: shown here as if it had never been left
   useEffect(() => {
     const x = niat.hasilTertunda(nama);
@@ -165,15 +177,15 @@ function BarisBayar({ item, ubah, tampil, lapor }: { item: KomisiBayar; ubah: ()
   }, [versiKabar]);
 
   const bayar = async () => {
-    if (!potong || ks.status !== "buka") return;
+    if (!potong || ks.status !== "buka" || ditahanDaftar) return;
     setTolak(null);
     setPesan(null);
-    const h = await niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", {
+    const h = await akhirBayar(niat, nama, item.tokoId, await niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", {
       versi: 1, penerima_id: item.penerimaId, bruto: ks.bruto, tempat: "laci", nota_id: item.notaId, catatan: null, neto_tampil: potong.neto,
-    }, { nama: item.penerimaNama, label: `Komisi ${item.penerimaNama} ${rupiah(ks.bruto)}`, penerimaId: item.penerimaId, bruto: ks.bruto } satisfies TampilBayarKomisi);
+    }, { nama: item.penerimaNama, label: `Komisi ${item.penerimaNama} ${rupiah(ks.bruto)}`, penerimaId: item.penerimaId, bruto: ks.bruto } satisfies TampilBayarKomisi));
     if (terpasang.current) return urus(h);
     // the print view was left meanwhile: whoever is on screen now tells it (KabarBayar.tsx, or this row opened again)
-    if (h.jenis === "tolak") titipTolak({ uid, toko: item.tokoId, simpan: NIAT_PANEL, nama, tukang: item.penerimaNama, jawaban: h.jawaban });
+    if (h.jenis === "tolak") titipTolak({ uid, toko: item.tokoId, simpan: NIAT_PANEL, nama, tukang: item.penerimaNama, penerimaId: item.penerimaId, jawaban: h.jawaban });
     else bunyikan();
   };
 
@@ -194,7 +206,7 @@ function BarisBayar({ item, ubah, tampil, lapor }: { item: KomisiBayar; ubah: ()
       {item.tokoNama ? <div className="text-xs text-slate-600" data-testid="bayar-komisi-toko">{item.tokoNama}</div> : null}
       {ks.status === "dibayar" ? (
         <PesanInfo warna="hijau">Komisi sudah dibayar: {rupiah(ks.neto)} dari laci.</PesanInfo>
-      ) : (
+      ) : ditahanDaftar ? <PesanInfo warna="kuning">{ditahanDaftar}</PesanInfo> : (
         <>
           {ks.status === "buka" && pajak === "memuat" ? <div className="text-sm text-slate-600">Memuat pengaturan pajak komisi…</div> : null}
           {ks.status === "buka" && (pajak === "gagal" || pajak === "tidak-ada") ? (
@@ -237,7 +249,8 @@ function BarisBayar({ item, ubah, tampil, lapor }: { item: KomisiBayar; ubah: ()
 /**
  * The panel: one row per saved nota with a commission, drawn only after "Buka". "Nanti" (or "Tutup" when nothing is left to pay) puts it away and,
  * when somebody is not paid, says where that can be done later; `selesai` is then called (the print view moves the focus to "Kembali"). "Nanti" has
- * the focus from the start, never the pay button, so an Enter too many does not skip the panel unseen nor pay.
+ * the focus from the start, never the pay button, so an Enter too many does not skip the panel unseen nor pay. "Buka" and "Sembunyikan" give the
+ * focus back to it: the Enter of a barcode scanned at this moment would otherwise open the panel again before the buyer's eyes.
  */
 export function PanelBayarKomisi({ items, selesai }: { items: readonly KomisiBayar[]; selesai?: () => void }) {
   const { saya } = useApp();
@@ -250,6 +263,13 @@ export function PanelBayarKomisi({ items, selesai }: { items: readonly KomisiBay
   const ubah = useCallback(() => setVersi((v) => v + 1), []);
   const lapor = useCallback((id: string, ya: boolean) => setTerikat((x) => ((x[id] ?? false) === ya ? x : { ...x, [id]: ya })), []);
   const [awalMenunggu] = useState(() => panelMenunggu(items));
+  useVersiKabar();   // he may be paid from the list while this panel stands open
+  const keluarRef = useRef<HTMLButtonElement>(null);
+  const bukaTutup = () => {
+    setBuka(!buka);
+    if (keluarRef.current?.disabled) (document.activeElement as HTMLElement | null)?.blur();
+    else keluarRef.current?.focus();
+  };
   if (!items.length) return null;
   const sisa = [...new Set(items.filter(masihBuka).map((x) => x.penerimaNama))];
   if (tutup) return sisa.length ? <div className="jangan-cetak w-full max-w-md" data-testid="tukang-nanti"><PesanInfo warna="kuning">{teksBelumDibayar(sisa)}</PesanInfo></div> : null;
@@ -260,8 +280,8 @@ export function PanelBayarKomisi({ items, selesai }: { items: readonly KomisiBay
       <h2 className="text-lg font-bold">Untuk tukang</h2>
       {items.map((x) => <BarisBayar key={x.notaId} item={x} ubah={ubah} tampil={buka && !terkunci} lapor={lapor} />)}
       <div className="flex flex-wrap gap-2">
-        <Tombol varian="kedua" aria-expanded={buka} onClick={() => setBuka(!buka)}>{buka ? "Sembunyikan" : "Buka"}</Tombol>
-        <Tombol varian="kedua" autoFocus={awalMenunggu} disabled={adaTerikat} title={adaTerikat ? "Pastikan dulu pembayarannya" : undefined} onClick={keluar}>{sisa.length ? "Nanti" : "Tutup"}</Tombol>
+        <Tombol varian="kedua" aria-expanded={buka} onClick={bukaTutup}>{buka ? "Sembunyikan" : "Buka"}</Tombol>
+        <Tombol ref={keluarRef} varian="kedua" autoFocus={awalMenunggu} disabled={adaTerikat} title={adaTerikat ? "Pastikan dulu pembayarannya" : undefined} onClick={keluar}>{sisa.length ? "Nanti" : "Tutup"}</Tombol>
       </div>
     </section>
   );

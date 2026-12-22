@@ -154,7 +154,8 @@ describe.each([
     spy.mockImplementation(asli);
     await waitFor(() => expect((within(d2).getByRole("button", { name: "Bayar" }) as HTMLButtonElement).disabled).toBe(false));
     await u.click(within(d2).getByRole("button", { name: "Bayar" }));
-    expect(await screen.findByText(DIBAYAR)).toBeTruthy();
+    // the first try had arrived: it is told as recorded then, not as paid now
+    expect(await screen.findByText("Pembayaran Pak Andi Tukang tadi sudah tercatat: Rp 19.500 diterima tukang, dari laci.")).toBeTruthy();
     expect(new Set(log(a, "bayar_komisi").map((l) => JSON.stringify([l.kunci, l.muatan]))).size).toBe(1);
     expect(bayaran(a)).toHaveLength(1);
   });

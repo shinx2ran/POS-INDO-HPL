@@ -932,11 +932,13 @@ class Dunia {
       peta(TOKO.flatMap((t) => this.orang.map((o) => [`${t}/${o.id}`, String(this.saldo(t, o.id))] as const))));
     const jumlahBayar = (t: string, o: string, f: (b: Bayar) => bigint) =>
       this.bayar.reduce((s, b) => (b.toko === t && b.penerima === o && !b.batal ? s + f(b) : s), 0n);
+    // decision 412: the newest payment that is not cancelled (payments of one instant have no order: then any of them)
+    const terakhir = (t: string, o: string) => this.bayar.filter((b) => b.toko === t && b.penerima === o && !b.batal).at(-1)?.bruto ?? null;
     expect(peta((await bacaView(k, "VSaldoKomisi")).map((x) => [`${x.toko_id}/${x.penerima_id}`,
-      [x.akrual, x.dibayar, x.pph21, x.saldo, x.identitas_lengkap].map(String)])), "VSaldoKomisi").toEqual(
+      [x.akrual, x.dibayar, x.pph21, x.saldo, x.identitas_lengkap, x.terakhir_bayar_bruto].map(String)])), "VSaldoKomisi").toEqual(
       peta(TOKO.flatMap((t) => this.orang.filter((o) => [...this.nota, ...this.bayar].some((x) => x.toko === t && x.penerima === o.id))
         .map((o) => [`${t}/${o.id}`, [this.saldo(t, o.id) + jumlahBayar(t, o.id, (b) => b.bruto), jumlahBayar(t, o.id, (b) => b.bruto),
-          jumlahBayar(t, o.id, (b) => b.pph21), this.saldo(t, o.id), !!o.identitas].map(String)] as const))));
+          jumlahBayar(t, o.id, (b) => b.pph21), this.saldo(t, o.id), !!o.identitas, terakhir(t, o.id)].map(String)] as const))));
 
     // every payment, and its money rows: −neto, and the plus mirror once when cancelled
     expect(peta((await bacaView(k, "VBayarKomisi", "true")).map((x) => [String(x.bayar_komisi_id), [x.toko_id, x.penerima_id, x.bruto, x.dasar_persen,
@@ -960,9 +962,9 @@ class Dunia {
         ...(n.akhir ? [[`${n.id}/balik`, [n.toko, n.tanggalAkhir, n.penerima, -n.komisi!].map(String)] as const] : [])])));
     // decision 406: who still has a balance, with the day of his newest nota that counts
     expect(peta((await bacaView(k, "VKomisiBelumDibayar")).map((x) => [`${x.toko_id}/${x.penerima_id}`,
-      [x.nama, x.orang_badan, x.identitas_lengkap, x.saldo, hariDb(x.nota_terakhir)].map(String)])), "VKomisiBelumDibayar").toEqual(
+      [x.nama, x.orang_badan, x.identitas_lengkap, x.saldo, hariDb(x.nota_terakhir), x.terakhir_bayar_bruto].map(String)])), "VKomisiBelumDibayar").toEqual(
       peta(TOKO.flatMap((t) => this.orang.filter((o) => this.saldo(t, o.id) >= 1n).map((o) => [`${t}/${o.id}`, [o.nama, o.badan ? "badan" : "orang_pribadi",
-        !!o.identitas, this.saldo(t, o.id), this.nota.filter((n) => n.toko === t && n.penerima === o.id && !n.akhir).map((n) => n.tanggal).sort().at(-1)].map(String)] as const))));
+        !!o.identitas, this.saldo(t, o.id), this.nota.filter((n) => n.toko === t && n.penerima === o.id && !n.akhir).map((n) => n.tanggal).sort().at(-1), terakhir(t, o.id)].map(String)] as const))));
     // decision 409: the audit row of a nota with a commission holds its recipient and amount
     expect(peta((await q(`SELECT rekaman_id AS id, sesudah -> 'komisi' AS x FROM log_audit WHERE tabel = 'nota' AND (sesudah -> 'komisi' ->> 'komisi')::bigint > 0`))
       .map((x) => [x.id, `${x.x.penerima_id}/${x.x.komisi}`])), "audit").toEqual(peta(this.nota.filter((n) => n.penerima).map((n) => [n.id, `${n.penerima}/${n.komisi}`])));

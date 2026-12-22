@@ -256,7 +256,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
 }
 
 export function Riwayat({ arsip }: { arsip?: ModeArsip } = {}) {
-  const { adapter, tokoAktif } = useApp();
+  const { adapter, tokoAktif, saya } = useApp();
   const baca = useBaca();
   const hari = tanggalWib(new Date());
   const [dari, setDari] = useState(hari);
@@ -275,12 +275,13 @@ export function Riwayat({ arsip }: { arsip?: ModeArsip } = {}) {
   const [mencari, setMencari] = useState(false);
   const toko = tokoAktif?.toko.id ?? null;
   // the warnings of a Koreksi saved just before coming back here (data/titipan-peringatan.ts)
+  const uid = saya?.uid ?? null;
   const [titipan, setTitipan] = useState<{ toko: string; teks: string } | null>(null);
   useEffect(() => {
-    if (!toko) return;
-    const teks = ambilPeringatan(toko);
+    if (!toko || !uid) return;
+    const teks = ambilPeringatan(uid, toko);
     setTitipan((lama) => (teks ? { toko, teks } : lama?.toko === toko ? lama : null));
-  }, [toko]);
+  }, [toko, uid]);
 
   // a chosen value that no longer occurs in the loaded rows is cleared for good, so it cannot come back with a later reload
   useEffect(() => {

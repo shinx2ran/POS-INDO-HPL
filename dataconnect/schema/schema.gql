@@ -2209,6 +2209,7 @@ type VBayarKomisi @view(sql: """
 # payment in that store: akrual = Σ komisi_jumlah of the store's notas naming him that have not ended; dibayar and
 # pph21 = Σ bruto and Σ pph21 of the store's payments to him not cancelled; saldo = _saldo_komisi (= akrual - dibayar,
 # the one definition the action checks; may be negative). identitas_lengkap: a 16-digit NPWP or NIK now.
+# [rev 3.54] (decision 412) terakhir_bayar_pada, terakhir_bayar_bruto: his newest payment not cancelled; NULL without one.
 type VSaldoKomisi @view(sql: """
   SELECT x.toko_id, p.id AS penerima_id, p.nama, p.terima_komisi,
          (p.jenis_identitas IN ('npwp', 'nik') AND coalesce(p.nomor_identitas ~ '^[0-9]{16}$', false)) AS identitas_lengkap,
@@ -2218,32 +2219,40 @@ type VSaldoKomisi @view(sql: """
                     AND NOT EXISTS (SELECT 1 FROM mutasi_uang c WHERE c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL)), 0)::bigint AS dibayar,
          coalesce((SELECT sum(b.pph21) FROM bayar_komisi b WHERE b.toko_id = x.toko_id AND b.penerima_id = p.id
                     AND NOT EXISTS (SELECT 1 FROM mutasi_uang c WHERE c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL)), 0)::bigint AS pph21,
-         _saldo_komisi(x.toko_id, p.id) AS saldo
+         _saldo_komisi(x.toko_id, p.id) AS saldo, t.dibuat_pada AS terakhir_bayar_pada, t.bruto AS terakhir_bayar_bruto
     FROM (SELECT DISTINCT n.toko_id, n.komisi_penerima_id AS penerima_id FROM nota n WHERE n.komisi_penerima_id IS NOT NULL
           UNION SELECT b.toko_id, b.penerima_id FROM bayar_komisi b) x
     JOIN pelanggan p ON p.id = x.penerima_id
+    LEFT JOIN LATERAL (SELECT b.dibuat_pada, b.bruto FROM bayar_komisi b WHERE b.toko_id = x.toko_id AND b.penerima_id = x.penerima_id
+                         AND NOT EXISTS (SELECT 1 FROM mutasi_uang c WHERE c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL)
+                        ORDER BY b.dibuat_pada DESC, b.id DESC LIMIT 1) t ON true
 """) {
   tokoId: UUID  penerimaId: UUID  nama: String  terimaKomisi: Boolean  identitasLengkap: Boolean  akrual: Int64
-  dibayar: Int64  pph21: Int64  saldo: Int64
+  dibayar: Int64  pph21: Int64  saldo: Int64  terakhirBayarPada: Timestamp  terakhirBayarBruto: Int64
 }
 
 # VKomisiBelumDibayar (jual) [rev 3.54] (decision 406): the unpaid commissions of the till, one row per store and recipient
 # whose balance (_saldo_komisi) is at least 1: his name, orang_badan (a business cannot be paid yet, decision 401),
 # identitas_lengkap (a 16-digit NPWP or NIK now), the balance and nota_terakhir, the date of his newest nota with a
 # commission that has not ended. Never the identity number, the accrued or paid sums, or the PPh 21.
+# (decision 412) terakhir_bayar_pada, terakhir_bayar_bruto: his newest payment in the store not cancelled, so that a
+# payment nobody remembers is seen before it is made a second time; NULL without one.
 type VKomisiBelumDibayar @view(sql: """
   SELECT x.toko_id, p.id AS penerima_id, p.nama, p.orang_badan,
          (p.jenis_identitas IN ('npwp', 'nik') AND coalesce(p.nomor_identitas ~ '^[0-9]{16}$', false)) IS TRUE AS identitas_lengkap,
-         s.saldo, x.nota_terakhir
+         s.saldo, x.nota_terakhir, t.dibuat_pada AS terakhir_bayar_pada, t.bruto AS terakhir_bayar_bruto
     FROM (SELECT n.toko_id, n.komisi_penerima_id AS penerima_id, max(n.tanggal) AS nota_terakhir FROM nota n
            WHERE n.komisi_penerima_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM kejadian_nota k WHERE k.nota_akhir = n.id)
            GROUP BY n.toko_id, n.komisi_penerima_id) x
     JOIN pelanggan p ON p.id = x.penerima_id
     CROSS JOIN LATERAL (SELECT _saldo_komisi(x.toko_id, x.penerima_id) AS saldo) s
+    LEFT JOIN LATERAL (SELECT b.dibuat_pada, b.bruto FROM bayar_komisi b WHERE b.toko_id = x.toko_id AND b.penerima_id = x.penerima_id
+                         AND NOT EXISTS (SELECT 1 FROM mutasi_uang c WHERE c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL)
+                        ORDER BY b.dibuat_pada DESC, b.id DESC LIMIT 1) t ON true
    WHERE s.saldo >= 1
 """) {
   tokoId: UUID  penerimaId: UUID  nama: String  orangBadan: String  identitasLengkap: Boolean  saldo: Int64
-  notaTerakhir: Date
+  notaTerakhir: Date  terakhirBayarPada: Timestamp  terakhirBayarBruto: Int64
 }
 
 # VPajakKasir (jual) [rev 3.53] (decision 396): the tax facts the till needs for the commission and the PKP receipt, one

@@ -166,7 +166,7 @@ export type HasilTulis<T> =
   /** ok:false: the database refused; nothing was written; the key is kept for the same intent */
   | { jenis: "tolak"; jawaban: Jawaban<T> }
   /** the outcome is unknown: the request and its key are kept, "Kirim ulang" sends the same ones. A KUNCI_SUDAH_DIPAKAI answer is reported as this too. */
-  | { jenis: "periksa" }
+  | { jenis: "periksa"; /** the answer was KUNCI_SUDAH_DIPAKAI: sending again can only give it again; `periksa` tells what was recorded */ kunciDipakai?: true }
   /** sign in again (401/403): the intent is frozen as well, since an earlier try may have arrived; the screen shows both */
   | { jenis: "masuk_ulang" }
   /** another request of this screen is still on its way */
@@ -359,7 +359,7 @@ export function useNiat(toko: string, opsi: OpsiNiat = {}): PenulisNiat {
       n.tidakPasti = true;
       sinkron();
       segarkan();
-      return { jenis: "periksa" };
+      return { jenis: "periksa", kunciDipakai: true };
     }
     if (h.jenis === "jawaban") {
       n.tidakPasti = false;

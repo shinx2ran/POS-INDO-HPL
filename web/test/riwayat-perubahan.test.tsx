@@ -84,7 +84,7 @@ describe("Riwayat perubahan", () => {
     expect(b[2]!.textContent).not.toContain("Aktif");
     expect(b[2]!.textContent).not.toContain("diubah_pada");
     expect(b[0]!.textContent).toContain("Alamat: Jl. A → Jl. B");
-    expect(b[0]!.textContent).toContain("Terima komisi: - → ya");
+    expect(b[0]!.textContent).toContain("Tukang komisi tetap: - → ya");
     expect(b[0]!.textContent).toContain("(semua toko)");
     expect(b[2]!.textContent).not.toContain("(semua toko)");
     expect(b[2]!.textContent).toContain("Barang LEM-0001");

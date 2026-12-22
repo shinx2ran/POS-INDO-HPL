@@ -83,7 +83,7 @@ export function teksKomisi(nama: string, hasil: readonly HasilKomisi[], namaToko
   // [rev 3.53] (decision 398) a tier that could not be read is not "Standar": no amount is shown, the database computes it when saved
   if (hasil.some((x) => x.takDikenal)) return ["Harga tukang belum terbaca. Komisi dihitung saat disimpan."];
   const jumlah = hasil.reduce((a, x) => a + (x.jumlah >= 1 ? x.jumlah : 0), 0);
-  if (jumlah < 1) return ["Tidak ada selisih harga, jadi tidak ada komisi."];
+  if (jumlah < 1) return ["Harga jual tidak lebih tinggi dari harga tukang, jadi tidak ada komisi."];
   const baris = [`Komisi ${nama}: ${rupiah(jumlah)} (tidak dicetak)`];
   if (hasil.length > 1) baris.push(`Per toko: ${hasil.map((x) => `${namaToko(x.tokoId)} ${rupiah(x.jumlah >= 1 ? x.jumlah : 0)}`).join(" · ")}`);
   return baris;
@@ -178,6 +178,7 @@ export function BarisProyekKomisi({ proyek, penerima, hasil, menghitung, namaTok
 export function pesanTanpaKomisi(kode: string): string | null {
   if (kode === "KOMISI_BERUBAH") return "Data tukang pada nota ini berubah. Periksa lagi, lalu tekan Proses lagi.";
   if (kode === "KOMISI_PENERIMA_TIDAK_VALID") return "Tukang ini tidak bisa dipakai untuk nota ini. Pilih tukang lagi bila perlu.";
+  if (kode === "KOMISI_TIDAK_VALID") return "Diskon nota terlalu besar bila ada tukang. Kurangi diskonnya atau tekan Tanpa tukang (✕), lalu Proses lagi.";
   if (kode.startsWith("KOMISI_")) return "Data tukang pada nota ini tidak bisa dipakai. Pilih tukang lagi.";
   return null;
 }

@@ -8,6 +8,8 @@
 //   6. [rev 3.13] (decision 281) a try that has no answer after 30 s is given up and counts as a transport failure
 //      (rule 2 goes on with the same key), so the end is always an answer or "periksa", never a send stuck for good.
 //      A late answer of a given-up try is ignored; the same key makes a duplicate a replay on the server.
+//   7. [rev 3.54] a resend goes out only while the user who started it is the one signed in: after another user signed in
+//      in the same tab (or nobody is) it would be recorded under the wrong name, so it stops as "Masuk ulang".
 // The payload is checked with zod first (skemaMuatan); a malformed one is answered locally as
 // MUATAN_TIDAK_VALID and never sent.
 import { type Aksi, type Jawaban, PESAN_KODE } from "@pos/kontrak";
@@ -83,8 +85,10 @@ export async function kirimAksi<T = Record<string, unknown>>(
   const tidur = opsi.tidur ?? tidurBawaan;
   const batasTry = opsi.batasTry ?? BATAS_TRY_BAWAAN;
   let galatTerakhir = "";
+  const pengirim = adapter.penggunaKini();
   for (let percobaan = 0; percobaan <= jeda.length; percobaan++) {
     if (percobaan > 0) await tidur(jeda[percobaan - 1]! + Math.floor(acak() * 500));
+    if (adapter.penggunaKini() !== pengirim) return { jenis: "masuk_ulang" };
     try {
       const j = (await denganBatas(() => adapter.aksiSekali(aksi, toko, kunci, muatan), batasTry)) as Jawaban<T>;
       return { jenis: "jawaban", jawaban: j };

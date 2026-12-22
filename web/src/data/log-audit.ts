@@ -1,6 +1,7 @@
 // Display logic of the "Riwayat perubahan" screen (log_audit rows, 8.2 LogAudit): the filter groups, the Indonesian
 // labels and the before/after reading of the JSON. Pure functions; nothing here reads a clock or writes anything.
 // The JSON of a row may be of any shape (an older row, a summary, a string); nothing here may throw on it.
+import { persenDariBp } from "./pengaturan.ts";
 import { rupiah, tanggalTampil } from "./waktu.ts";
 
 /** The "Jenis" select: each choice is a list of log_audit.tabel values (every table an action writes, db/migrations). */
@@ -71,7 +72,8 @@ const LABEL_KOLOM: Record<string, string> = {
   nama: "Nama", kode: "Kode", nomor: "Nomor", harga: "Harga", aktif: "Aktif", peran: "Peran", tingkat: "Tingkat harga", limit_tempo: "Batas tempo",
   hari_tempo: "Hari tempo", tempo_boleh: "Tempo boleh", stok_minimum: "Stok minimum", alamat: "Alamat", telepon: "Telepon", kategori: "Kategori",
   satuan_dasar: "Satuan dasar", jumlah: "Jumlah", total: "Total", tanggal: "Tanggal", status: "Status", jenis: "Jenis", metode: "Metode",
-  terima_komisi: "Terima komisi", jenis_nota: "Jenis nota", jenis_identitas: "Jenis identitas", nomor_identitas: "Nomor identitas",
+  terima_komisi: "Tukang komisi tetap", komisi_selisih_penuh: "Komisi tanpa potong PPN", komisi_dasar_persen: "Dasar PPh 21 komisi (%)", komisi_tarif_bp: "Tarif PPh 21 komisi (%)", komisi_kode_objek: "Kode objek pajak komisi",
+  jenis_nota: "Jenis nota", jenis_identitas: "Jenis identitas", nomor_identitas: "Nomor identitas",
   nama_nota: "Nama di nota", pemilik_rumah: "Pemilik rumah", nomor_nota: "Nomor nota", pkp: "PKP", alasan: "Alasan", catatan: "Catatan", barang: "Barang",
 };
 
@@ -98,6 +100,8 @@ export function nilaiTeks(v: unknown): string {
   const t = nilaiPenuh(v);
   return t.length > BATAS_TEKS ? `${t.slice(0, BATAS_TEKS - 1)}…` : t;
 }
+/** A column's value as people read it: a rate kept in basis points as a percent (its label says %). */
+const nilaiKolom = (k: string, v: unknown): string => nilaiTeks(k.endsWith("_tarif_bp") && typeof v === "number" ? persenDariBp(v) : v);
 
 /** The value with the keys of every object in sorted order, so two equal objects print the same JSON. */
 function urutkanKunci(v: unknown): unknown {
@@ -172,12 +176,12 @@ export function ringkasPerubahan(tabel: string, sebelumMentah: unknown, sesudahM
   if (adalahObjek(sebelum) && adalahObjek(sesudah)) {
     const kunci = [...new Set([...Object.keys(sebelum), ...Object.keys(sesudah)])];
     const baris = kunci.filter((k) => !kolomTeknis(k) && !samaNilai(sebelum[k], sesudah[k]))
-      .map((k) => ({ kolom: k, label: labelKolom(k), lama: nilaiTeks(sebelum[k]), baru: nilaiTeks(sesudah[k]) }));
+      .map((k) => ({ kolom: k, label: labelKolom(k), lama: nilaiKolom(k, sebelum[k]), baru: nilaiKolom(k, sesudah[k]) }));
     return { jenis: "ubah", baris, teks: null };
   }
   if (adalahObjek(sesudah)) {
     const baris = Object.keys(sesudah).filter((k) => !kolomTeknis(k) && sesudah[k] !== null && sesudah[k] !== undefined)
-      .slice(0, BARIS_RINGKAS_MAKS).map((k) => ({ kolom: k, label: labelKolom(k), lama: null, baru: nilaiTeks(sesudah[k]) }));
+      .slice(0, BARIS_RINGKAS_MAKS).map((k) => ({ kolom: k, label: labelKolom(k), lama: null, baru: nilaiKolom(k, sesudah[k]) }));
     const buat = sebelum === null || sebelum === undefined ? TABEL_DATA_INDUK.has(tabel) : false;
     return { jenis: buat ? "buat" : "ringkas", baris, teks: null };
   }

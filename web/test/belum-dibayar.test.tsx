@@ -54,7 +54,7 @@ describe("the tab Belum dibayar", () => {
   it("reads every page of 100, and says so when nobody is owed anything", async () => {
     const u = userEvent.setup();
     const a = await siap();
-    const satu = { nama: "Orang", orangBadan: "orang_pribadi", identitasLengkap: true, saldo: 1_000n, notaTerakhir: "2027-01-05" };
+    const satu = { nama: "Orang", orangBadan: "orang_pribadi", identitasLengkap: true, saldo: 1_000n, notaTerakhir: "2027-01-05", terakhirBayarPada: null, terakhirBayarBruto: null };
     const baca = vi.spyOn(a, "komisiBelumDibayar").mockImplementation(async (_t, batas, lewati) => Array.from({ length: Math.min(batas, Math.max(0, 130 - lewati)) }, (_, i) => ({ ...satu, penerimaId: `p-${lewati + i}`, nama: `Orang ${lewati + i}` })));
     const { unmount } = pasang(a, "/komisi");
     const t = await bukaTab(u);

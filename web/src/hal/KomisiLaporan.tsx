@@ -180,6 +180,7 @@ export function TabKomisi() {
           catatanBawah={() => (
             <p className="mt-1 text-xs text-slate-600">
               Dibayar di kasir: pembayaran yang mencatat nomor nota ini. Pembayaran dari Saldo tidak menyebut nota, jadi kolom kosong belum tentu belum dibayar.
+              {status === "aktif" ? null : " Nota yang dikoreksi dan penggantinya menampilkan pembayaran yang sama, jadi kolom ini jangan dijumlahkan."}
             </p>
           )} />
       ) : (

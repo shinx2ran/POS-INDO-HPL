@@ -16,7 +16,7 @@ function bayar(tanggal: string, bruto: bigint, o: Partial<BarisBayarKomisi> = {}
     notaStatus: null, orangBadan: "orang_pribadi", dibatalkanOlehNama: null, ...o,
   };
 }
-const saldo = (nama: string, s: bigint): BarisSaldoKomisi => ({ tokoId: "t", penerimaId: nama, nama, terimaKomisi: true, identitasLengkap: true, akrual: 0n, dibayar: 0n, pph21: 0n, saldo: s });
+const saldo = (nama: string, s: bigint): BarisSaldoKomisi => ({ tokoId: "t", penerimaId: nama, nama, terimaKomisi: true, identitasLengkap: true, akrual: 0n, dibayar: 0n, pph21: 0n, saldo: s, terakhirBayarPada: null, terakhirBayarBruto: null });
 
 describe("the payments that count", () => {
   const baris = [bayar("2027-02-02", 100_000n), bayar("2027-02-03", 40_000n, { status: "dibatalkan", alasanBatal: "Salah" }), bayar("2027-02-10", 20_000n, { penerimaId: B, penerimaNama: "CV Contoh" })];

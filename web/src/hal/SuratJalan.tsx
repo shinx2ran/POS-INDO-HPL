@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { alamatKirimAwal, suratJalanLembar, suratJalanUntukCetak, type NotaLengkapKontrak, type UkuranSuratJalan } from "../data/cetak.ts";
+import { panelMenunggu } from "../komponen/BayarKomisi.tsx";
 import { fontMerekSiap } from "../komponen/Kertas.tsx";
 import { KertasSuratJalan } from "../komponen/KertasSuratJalan.tsx";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
@@ -73,7 +74,7 @@ export function SuratJalan() {
           <span className="font-semibold">Surat jalan</span>
           {notas.map((n, i) => <span key={i} className="text-sm" data-testid={`nomor-surat-jalan-${i + 1}`}>{notas.length > 1 ? `${n.toko.nama_nota}: ` : ""}{n.nomor}</span>)}
           <Tombol onClick={cetak}>Cetak</Tombol>
-          <Tombol varian="kedua" autoFocus onClick={() => navigate(cetakan.baruDibayar ? "/cetak" : cetakan.kembaliKe)}>Kembali</Tombol>
+          <Tombol varian="kedua" autoFocus onClick={() => navigate(cetakan.baruDibayar && panelMenunggu(cetakan.komisi) ? "/cetak" : cetakan.kembaliKe)}>Kembali</Tombol>
         </div>
         <label className="text-sm">Ukuran
           <select aria-label="Ukuran" className="ml-2 rounded border border-slate-300 px-1" value={ukuran} onChange={(e) => pilih(e.target.value === "a5" ? "a5" : "thermal")}>

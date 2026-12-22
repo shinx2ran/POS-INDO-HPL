@@ -9,7 +9,6 @@ import { type BarisPeriodeBayar, dppBayar, type KelompokBayar, kelompokBayar, ri
 import { dariBawaan, type TampilanKomisi } from "../data/komisi-laporan.ts";
 import type { BarisBayarKomisi } from "../data/jenis-laporan.ts";
 import { BATAS_BARIS_LAPORAN, type KolomLap, muatSemua, type RingkasanLap } from "../data/laporan.ts";
-import { persenDariBp } from "../data/pengaturan.ts";
 import { angkaBesar, rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
 import { Bingkai } from "../komponen/ProyekKomisi.tsx";
 import { IsianLaporan, PanelLaporan } from "../komponen/Laporan.tsx";
@@ -40,8 +39,8 @@ const KOLOM_RINCIAN: KolomLap<BarisBayarKomisi>[] = [
   { judul: "NIK/NPWP", jenis: "teks", nilai: (r) => r.nomorIdentitas ?? "", lebar: 20 },
   { judul: "Kode objek", jenis: "teks", nilai: (r) => r.kodeObjek ?? "", lebar: 14 },
   { judul: "Komisi bruto", jenis: "rupiah", nilai: (r) => r.bruto },
-  { judul: "Dasar (%)", jenis: "teks", nilai: (r) => String(r.dasarPersen), urut: (r) => r.dasarPersen, lebar: 10 },
-  { judul: "Tarif (%)", jenis: "teks", nilai: (r) => persenDariBp(r.tarifBp), urut: (r) => r.tarifBp, lebar: 10 },
+  { judul: "Dasar (%)", jenis: "qty", nilai: (r) => String(r.dasarPersen), lebar: 10 },
+  { judul: "Tarif (%)", jenis: "qty", nilai: (r) => String(r.tarifBp / 100), lebar: 10 },
   { judul: "DPP", jenis: "rupiah", nilai: dppBayar },
   { judul: "PPh 21", jenis: "rupiah", nilai: (r) => r.pph21 },
   { judul: "Diterima", jenis: "rupiah", nilai: (r) => r.neto },

@@ -138,6 +138,8 @@ export interface Adapter {
   readonly jenis: "firebase" | "palsu";
   // Sign-in (7.1)
   pantauMasuk(cb: (u: PenggunaAuth | null) => void): () => void;
+  /** [rev 3.54] The uid whose name the next request would carry, now; null = nobody is signed in. */
+  penggunaKini(): string | null;
   masuk(email: string, sandi: string): Promise<void>;
   /** Firebase's password-reset e-mail; the same answer whether or not the address has an account. */
   lupaSandi(email: string): Promise<void>;

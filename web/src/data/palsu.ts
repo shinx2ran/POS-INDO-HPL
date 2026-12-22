@@ -444,6 +444,9 @@ export class AdapterPalsu implements Adapter {
     queueMicrotask(() => cb(p ? { uid: p.uid, email: p.email } : null));
     return () => this.pendengar.delete(cb);
   }
+  penggunaKini(): string | null {
+    return this.uid;
+  }
   private beriTahu(): void {
     const p = this.pengguna.find((u) => u.uid === this.uid);
     for (const cb of this.pendengar) cb(p ? { uid: p.uid, email: p.email } : null);

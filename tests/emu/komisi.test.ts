@@ -146,14 +146,14 @@ describe("the searches ignore case; a % or _ typed is only itself", () => {
 });
 
 describe("[rev 3.54] the unpaid commissions of the till and the commission rows of the margin, against the database", () => {
-  it("KomisiBelumDibayar: a kasir sees who has a balance, the newest nota first, with six fields only", async () => {
+  it("KomisiBelumDibayar: a kasir sees who has a balance, the newest nota first, with these fields only", async () => {
     for (const [p, toko] of [[kasir, CV], [pemilik, TOKO2]] as const) {
       const r = (await kueri<J>(p.dc, "KomisiBelumDibayar", { toko, batas: 1000, lewati: 0 })).vKomisiBelumDibayars as J[];
       const d = await k.query("SELECT id, _saldo_komisi($1, id)::text AS s FROM pelanggan WHERE _saldo_komisi($1, id) >= 1", [toko]);
       const polos = (x: string) => x.replaceAll("-", "");
       expect(r.map((x) => `${polos(x.penerimaId)}/${x.saldo}`).sort()).toEqual(d.rows.map((x) => `${polos(x.id)}/${x.s}`).sort());
       expect(r.map((x) => x.notaTerakhir)).toEqual(r.map((x) => x.notaTerakhir).sort().reverse());
-      for (const x of r) expect(Object.keys(x).sort()).toEqual(["identitasLengkap", "nama", "notaTerakhir", "orangBadan", "penerimaId", "saldo"]);
+      for (const x of r) expect(Object.keys(x).sort()).toEqual(["identitasLengkap", "nama", "notaTerakhir", "orangBadan", "penerimaId", "saldo", "terakhirBayarBruto", "terakhirBayarPada"]);
     }
   });
 

@@ -250,7 +250,7 @@ describe("the computed commission", () => {
     // the tukang buys for himself: his own tier price against his own tier price
     await pilihPembeli(u, "Andi", /Pak Andi Tukang/);
     await pilihProyek(u);
-    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Tidak ada selisih harga, jadi tidak ada komisi."));
+    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Harga jual tidak lebih tinggi dari harga tukang, jadi tidak ada komisi."));
     expect(teksKomisi()).not.toContain("tidak dicetak");
     await proses(u);
     await waitFor(() => expect(log(a, "simpan_nota")).toHaveLength(1));
@@ -305,7 +305,7 @@ describe("the computed commission", () => {
     pasang(a);
     await hpl(u);
     await pilihProyek(u);
-    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Tidak ada selisih harga, jadi tidak ada komisi."));
+    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Harga jual tidak lebih tinggi dari harga tukang, jadi tidak ada komisi."));
     // ... then the tukang price is lowered in the backend (Standar unchanged)
     hargaHpl(a).tukang = 178_000;
     await proses(u);
@@ -332,7 +332,7 @@ describe("the computed commission", () => {
     pasang(a);
     await hpl(u);
     await pilihProyek(u);
-    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Tidak ada selisih harga, jadi tidak ada komisi."));
+    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Harga jual tidak lebih tinggi dari harga tukang, jadi tidak ada komisi."));
     hargaHpl(a).tukang = 178_000;
     await proses(u);
     await screen.findByRole("alert");
@@ -341,7 +341,7 @@ describe("the computed commission", () => {
     // a second sheet: the device works it out again (from its own price list, which still says no difference)
     await u.clear(screen.getByLabelText("Qty baris 1"));
     await u.type(screen.getByLabelText("Qty baris 1"), "2{Enter}");
-    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Tidak ada selisih harga, jadi tidak ada komisi."));
+    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Harga jual tidak lebih tinggi dari harga tukang, jadi tidak ada komisi."));
   });
 
   it("the recipient's tier cannot be read: it is retried, and a read that keeps failing is not 'Standar' (the commission is worked out when saved)", async () => {
@@ -367,7 +367,7 @@ describe("the computed commission", () => {
     await hpl(u);
     await pilihProyek(u);
     await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Harga tukang belum terbaca. Komisi dihitung saat disimpan."), { timeout: 5000 });
-    expect(teksKomisi()).not.toContain("Tidak ada selisih harga");
+    expect(teksKomisi()).not.toContain("Harga jual tidak lebih tinggi dari harga tukang");
     await proses(u);
     await waitFor(() => expect(log(a, "simpan_nota")).toHaveLength(1));
     expect(log(a, "simpan_nota")[0]!.muatan.komisi).toEqual({ penerima_id: ANDI, jumlah: 0 });
@@ -398,7 +398,7 @@ describe("the computed commission", () => {
     // the recipient deactivated behind the screen: KOMISI_PENERIMA_TIDAK_VALID takes him off
     (a as unknown as { pelanggan: { id: string; aktif: boolean }[] }).pelanggan.find((p) => p.id === ANDI)!.aktif = false;
     await proses(u);
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("KOMISI_PENERIMA_TIDAK_VALID"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Tukang ini tidak bisa dipakai untuk nota ini"));
     await waitFor(() => expect(screen.queryByTestId("komisi-untuk")).toBeNull());
   });
 });

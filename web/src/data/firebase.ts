@@ -273,6 +273,9 @@ export class AdapterFirebase implements Adapter {
   pantauMasuk(cb: (u: PenggunaAuth | null) => void): () => void {
     return onAuthStateChanged(this.auth, (p) => cb(p ? { uid: p.uid, email: p.email } : null));
   }
+  penggunaKini(): string | null {
+    return this.auth.currentUser?.uid ?? null;
+  }
   async masuk(email: string, sandi: string): Promise<void> {
     try {
       await signInWithEmailAndPassword(this.auth, email.trim(), sandi);

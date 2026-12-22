@@ -348,11 +348,36 @@ describe("the views and the audit row", () => {
     expect(v[0]).toMatchObject({ toko_id: TOKO2, penerima_id: P.d, nama: "Tukang Uji Durian", orang_badan: "orang_pribadi", identitas_lengkap: true,
       nota_terakhir: "2027-02-03" });
     expect(v.find((x) => x.penerima_id === P.badan)).toMatchObject({ orang_badan: "badan", nota_terakhir: "2027-01-05" });
-    expect(Object.keys(v[0]!).sort()).toEqual(["identitas_lengkap", "nama", "nota_terakhir", "orang_badan", "penerima_id", "saldo", "toko_id"]);
+    expect(Object.keys(v[0]!).sort()).toEqual(["identitas_lengkap", "nama", "nota_terakhir", "orang_badan", "penerima_id", "saldo", "terakhir_bayar_bruto", "terakhir_bayar_pada", "toko_id"]);
     // an ended nota is not his newest one
     const nanti = await jual(P.d!, {}, { waktu: "2027-01-10T03:00:00.000Z" });
     await batalkan(nanti, { waktu: "2027-01-10T04:00:00.000Z" });
     expect((await bacaView(k, "VKomisiBelumDibayar", "toko_id = $1 AND penerima_id = $2", [CV, P.d]))[0]).toMatchObject({ nota_terakhir: "2027-01-05" });
+  });
+
+  it("(412) both balance views name the newest payment that is not cancelled, of that store only; none: null", async () => {
+    const a = await jual(P.d!, {}, { waktu: "2027-01-12T03:00:00.000Z" });
+    expect(a).toBeTruthy();
+    const kini = async (view: string, toko: string) => {
+      const [x] = await bacaView(k, view, "toko_id = $1 AND penerima_id = $2", [toko, P.d]);
+      return x && [x.terakhir_bayar_pada === null ? null : new Date(x.terakhir_bayar_pada as string).toISOString(), x.terakhir_bayar_bruto === null ? null : Number(x.terakhir_bayar_bruto)];
+    };
+    const bayarPada = async (bruto: number, waktu: string) => (await bayarOk(P.d!, bruto, { tempat: "rekening" }, { waktu }, CV, PEMILIK)).bayar_komisi.id as string;
+    const semula = await kini("VSaldoKomisi", TOKO2);
+    await bayarPada(101, "2027-01-12T05:00:00.000Z");
+    const dua = await bayarPada(102, "2027-01-12T06:00:00.000Z");
+    for (const v of ["VKomisiBelumDibayar", "VSaldoKomisi"]) expect(await kini(v, CV), v).toEqual(["2027-01-12T06:00:00.000Z", 102]);
+    await batalBayar(dua, { waktu: "2027-01-12T07:00:00.000Z" });
+    for (const v of ["VKomisiBelumDibayar", "VSaldoKomisi"]) expect(await kini(v, CV), v).toEqual(["2027-01-12T05:00:00.000Z", 101]);
+    expect(await kini("VSaldoKomisi", TOKO2)).toEqual(semula);
+    // every row of both views, against the payments themselves
+    for (const v of ["VKomisiBelumDibayar", "VSaldoKomisi"]) {
+      for (const x of await bacaView(k, v, "true")) {
+        const b = (await k.query(`SELECT b.bruto::text AS bruto FROM bayar_komisi b WHERE b.toko_id = $1 AND b.penerima_id = $2 AND NOT EXISTS
+          (SELECT 1 FROM mutasi_uang c WHERE c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL) ORDER BY b.dibuat_pada DESC, b.id DESC LIMIT 1`, [x.toko_id, x.penerima_id])).rows[0];
+        expect(x.terakhir_bayar_bruto === null ? null : String(x.terakhir_bayar_bruto)).toBe(b?.bruto ?? null);
+      }
+    }
   });
 
   it("R1h (407) VProyek.tukang_aktif: false when the project's tukang is inactive or internal", async () => {

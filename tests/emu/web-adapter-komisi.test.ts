@@ -363,9 +363,11 @@ const b3 = (o: Partial<BarisBayarKomisi> = {}) => barisBayar(B.b3, { bruto: 9_90
   dibuatOleh: KASIR, dibuatOlehNama: nama[KASIR]!, ...o });
 const batal = (alasan: string) => ({ status: "dibatalkan" as const, dibatalkanPada: waktu(), alasanBatal: alasan, dibatalkanOleh: PEMILIK,
   dibatalkanOlehNama: nama[PEMILIK]! });
+/** (decision 412) the newest payment not cancelled, as both balance lists give it. */
+const terakhir = (bruto: bigint | null) => ({ terakhirBayarPada: bruto === null ? null : waktu(), terakhirBayarBruto: bruto });
 /** A recipient as the Saldo screen gets him. */
-const saldo = (x: "a" | "b" | "c", akrual: bigint, dibayar: bigint, pph21: bigint, toko: string = CV): BarisSaldoKomisi => ({
-  tokoId: toko, penerimaId: T[x], nama: NAMA[x], terimaKomisi: x === "a", identitasLengkap: x !== "c", akrual, dibayar, pph21, saldo: akrual - dibayar,
+const saldo = (x: "a" | "b" | "c", akrual: bigint, dibayar: bigint, pph21: bigint, akhir: bigint | null, toko: string = CV): BarisSaldoKomisi => ({
+  tokoId: toko, penerimaId: T[x], nama: NAMA[x], terimaKomisi: x === "a", identitasLengkap: x !== "c", akrual, dibayar, pph21, saldo: akrual - dibayar, ...terakhir(akhir),
 });
 const saldoSatu = async (penerima: string, toko: string = CV) => a.saldoKomisi(toko, penerima, 1000, 0);
 
@@ -410,8 +412,8 @@ describe("bayar_komisi and batalkan_bayar_komisi, each read back", () => {
     B.bt = t2.bayar_komisi.id;
     expect(t2.saldo).toBe(0);
     // store 2's payment does not move the CV's balance
-    expect(await saldoSatu(T.a)).toEqual([saldo("a", 128_829n, 39_729n, 994n)]);
-    expect(await saldoSatu(T.a, TOKO2)).toEqual([saldo("a", 33_000n, 33_000n, 825n, TOKO2)]);
+    expect(await saldoSatu(T.a)).toEqual([saldo("a", 128_829n, 39_729n, 994n, 10_000n)]);
+    expect(await saldoSatu(T.a, TOKO2)).toEqual([saldo("a", 33_000n, 33_000n, 825n, 33_000n, TOKO2)]);
     expect(await a.bayarKomisi(TOKO2, { ...RENTANG(), penerima: T.a }, 1000, 0)).toEqual([barisBayar(B.bt, { tokoId: TOKO2, bruto: 33_000n,
       pph21: 825n, neto: 32_175n, notaId: N.t2.id, notaNomor: N.t2.nomor, notaStatus: "aktif" })]);
   });
@@ -427,7 +429,7 @@ describe("bayar_komisi and batalkan_bayar_komisi, each read back", () => {
       .toMatchObject({ ok: false, kode: "BAYAR_KOMISI_SUDAH_BATAL", rincian: { bayar_komisi_id: B.b2 } });
     expect(await a.bayarKomisi(CV, { ...RENTANG(), penerima: T.a, status: "dibatalkan" }, 1000, 0))
       .toEqual([b3(batal("tukang belum terima")), b2(batal("salah rekening uji"))]);
-    expect(await saldoSatu(T.a)).toEqual([saldo("a", 128_829n, 19_820n, 496n)]);
+    expect(await saldoSatu(T.a)).toEqual([saldo("a", 128_829n, 19_820n, 496n, 19_820n)]);
   });
 
   it("a nota cancelled after its commission was paid: the nota row ends, the balance goes negative (lebih bayar)", async () => {
@@ -447,7 +449,7 @@ describe("bayar_komisi and batalkan_bayar_komisi, each read back", () => {
       .toEqual([barisNota(N.nb, { status: "dibatalkan", berakhirTanggal: HARI, penerimaId: T.b, penerimaNama: NAMA.b, komisiJumlah: 9_910n,
         proyekId: P.p3, proyekNama: NAMA_P.p3 })]);
     expect(await a.komisiNota(CV, { ...RENTANG(), penerima: T.b, status: "aktif" }, 1000, 0)).toEqual([]);
-    expect(await saldoSatu(T.b)).toEqual([saldo("b", 0n, 9_910n, 248n)]);
+    expect(await saldoSatu(T.b)).toEqual([saldo("b", 0n, 9_910n, 248n, 9_910n)]);
   });
 });
 
@@ -474,7 +476,7 @@ describe("bayarKomisi and saldoKomisi (owner): every filter, the pages", () => {
   it("saldoKomisi: everyone (ordered by name), one recipient, the second page", async () => {
     const semua = await a.saldoKomisi(CV, null, 1000, 0);
     const kita = semua.filter((x) => x.nama.endsWith(TAG));
-    expect(kita).toEqual([saldo("a", 128_829n, 19_820n, 496n), saldo("b", 0n, 9_910n, 248n), saldo("c", 9_910n, 0n, 0n)]);
+    expect(kita).toEqual([saldo("a", 128_829n, 19_820n, 496n, 19_820n), saldo("b", 0n, 9_910n, 248n, 9_910n), saldo("c", 9_910n, 0n, 0n, null)]);
     expect(await a.saldoKomisi(CV, null, 2, 2)).toEqual(semua.slice(2, 4));
     expect(await saldoSatu(T.c)).toEqual([kita[2]]);
     expect(await saldoSatu(randomUUID())).toEqual([]);
@@ -604,13 +606,13 @@ describe("[rev 3.54] the searches ignore case and take a typed %, _ and \\ as te
 });
 
 describe("[rev 3.54] the unpaid list, the rules of a payment and the margin's commission", () => {
-  const belum = (x: "a" | "c", sisa: bigint): BarisKomisiBelumDibayar => ({ penerimaId: T[x], nama: NAMA[x], orangBadan: "orang_pribadi",
-    identitasLengkap: x !== "c", saldo: sisa, notaTerakhir: HARI });
+  const belum = (x: "a" | "c", sisa: bigint, akhir: bigint | null): BarisKomisiBelumDibayar => ({ penerimaId: T[x], nama: NAMA[x], orangBadan: "orang_pribadi",
+    identitasLengkap: x !== "c", saldo: sisa, notaTerakhir: HARI, ...terakhir(akhir) });
   const kita = async () => (await a.komisiBelumDibayar(CV, 1000, 0)).filter((x) => x.nama.endsWith(TAG));
 
   it("komisiBelumDibayar (kasir): everyone still owed, not the overpaid one; paged; an admin is refused", async () => {
     await sebagai(KASIR);
-    expect(await kita()).toEqual([belum("a", 109_009n), belum("c", 9_910n)]);
+    expect(await kita()).toEqual([belum("a", 109_009n, 19_820n), belum("c", 9_910n, null)]);
     const semua = await a.komisiBelumDibayar(CV, 1000, 0);
     expect(await a.komisiBelumDibayar(CV, 1, 1)).toEqual(semua.slice(1, 2));
     await sebagai(ADMIN);
@@ -634,7 +636,7 @@ describe("[rev 3.54] the unpaid list, the rules of a payment and the margin's co
       .toMatchObject({ ok: false, kode: "KOMISI_BADAN_DITAHAN", rincian: { penerima_id: id },
         pesan: "Komisi untuk badan usaha belum bisa dibayar: menunggu jawaban konsultan pajak. Komisinya tetap tercatat." });
     expect((await kita()).find((x) => x.penerimaId === id)).toEqual({ penerimaId: id, nama: namaB, orangBadan: "badan", identitasLengkap: true,
-      saldo: 9_910n, notaTerakhir: HARI });
+      saldo: 9_910n, notaTerakhir: HARI, ...terakhir(null) });
   });
 
   it("a kasir may not change the identity of a customer who was paid (decision 402)", async () => {

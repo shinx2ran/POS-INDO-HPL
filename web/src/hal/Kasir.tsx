@@ -7,7 +7,7 @@
 // [rev 3.13] (decision 282) "Nota kertas" is a mode of this till: the same cart saved as a paper nota (simpan_nota_kertas).
 import type { DataSimpanKeranjang, Jawaban } from "@pos/kontrak";
 import { catatPakai, type RiwayatCari } from "@pos/cari";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { useLocation, useNavigate } from "react-router";
 import { type NotaLengkap, PELANGGAN_UMUM_ID, type PelangganToko, type TingkatHarga } from "../data/jenis.ts";
@@ -56,7 +56,7 @@ import {
   tokoKeranjang,
 } from "../data/keranjang.ts";
 import type { BarisKeranjang, KomisiBayar, ProyekKeranjang } from "../data/keranjang.ts";
-import { teksPeringatan } from "../data/kabar-komisi.ts";
+import { dibayarSejak, teksCekPembayaran, teksPeringatan, urutKini, useVersiKabar } from "../data/kabar-komisi.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { titipPeringatan } from "../data/titipan-peringatan.ts";
 import { bacaDenganUlang } from "../data/ulang.ts";
@@ -303,6 +303,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   const [lihatKomisi, setLihatKomisi] = useState(false);
   const terkunci = useLayarTerkunci(uid);
   useEffect(() => { if (terkunci) setLihatKomisi(false); }, [terkunci]);
+  // "Lihat" was for that tukang: another one (or the same one chosen again) starts hidden, before anything of him is on screen
+  const idPenerima = k.komisiUntuk?.id ?? null;
+  useLayoutEffect(() => { setLihatKomisi(false); }, [idPenerima]);
   const [tetapKomisi, setTetapKomisi] = useState<{ sidik: string; jumlah: Record<string, number> } | null>(null);
   const [pajakToko, setPajakToko] = useState<Record<string, { hari: string; nilai: PajakKomisi | null }>>({});
   const mintaPajak = useRef(new Set<string>());
@@ -317,7 +320,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   const [kertas, setKertas] = useState<IsianKertas | null>(null);
   const [setujuKertas, setSetujuKertas] = useState<{ id: string; sidik: string } | null>(null);
   const [galatKertas, setGalatKertas] = useState<{ nomor?: string; tanggal?: string }>({});
-  const [tersimpan, setTersimpan] = useState<string | null>(null);
+  /** the paper nota just saved, and whose commission of it is not paid yet (left out once he is paid) */
+  const [tersimpan, setTersimpan] = useState<{ nomor: string; belum: { teks: string; toko: string; penerimaId: string; sejak: number } | null } | null>(null);
+  useVersiKabar();
   /** A held cart or a Koreksi reached Kasir while it held work: it was ignored and PESAN_KASIR_BELUM_SELESAI is shown (until Kasir is free). */
   const [kasirPenuh, setKasirPenuh] = useState(false);
   /**
@@ -631,6 +636,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   const bacaPajak = useCallback((t: string, hari: string) => {
     const nomor = (nomorPajak.current[t] ?? 0) + 1;
     nomorPajak.current[t] = nomor;
+    // one day's facts per store are kept: another day's mark goes, so a clock set forward and back again reads that day anew
+    for (const x of mintaPajak.current) if (x.endsWith(`|${t}`)) mintaPajak.current.delete(x);
     mintaPajak.current.add(`${hari}|${t}`);
     void bacaDenganUlang(() => adapter.pajakKasir(t), () => nomorPajak.current[t] === nomor).then((r) => {
       if (nomorPajak.current[t] !== nomor) return;
@@ -776,31 +783,34 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     pajak: pajakDi(n.toko_id)?.gagal ? null : pajakDi(n.toko_id),
     badan: k.komisiUntuk?.id === n.komisi.penerima_id && k.komisiUntuk.badan === true,
     identitasLengkap: k.komisiUntuk?.id === n.komisi.penerima_id ? (k.komisiUntuk.identitasLengkap ?? null) : null,
-    tempo: n.pembayaran.some((p) => p.metode === "tempo"),
+    tempo: n.pembayaran.some((p) => p.metode === "tempo"), sejak: urutKini(),
   }] : [])));
   /**
-   * [rev 3.54] After a Koreksi or a paper nota with a commission: where it can be paid, without an amount (part of it may be paid already).
+   * [rev 3.54] After a Koreksi or a paper nota with a commission: whose payment is looked after in "Proyek & Komisi" (the text says no amount).
    * null: no commission, a business (held), or the database says he was paid too much.
    */
-  const sisaTukang = (n: NotaLengkap, peringatan: Jawaban["peringatan"]): string | null =>
-    (!n.komisi || k.komisiUntuk?.id !== n.komisi.penerima_id || k.komisiUntuk.badan || peringatan.some((p) => p.kode === "KOMISI_LEBIH_BAYAR") ? null : teksBelumDibayar([k.komisiUntuk.nama]));
+  const sisaTukang = (n: NotaLengkap, peringatan: Jawaban["peringatan"]): { id: string; nama: string } | null =>
+    (!n.komisi || k.komisiUntuk?.id !== n.komisi.penerima_id || k.komisiUntuk.badan || peringatan.some((p) => p.kode === "KOMISI_LEBIH_BAYAR") ? null : k.komisiUntuk);
+  /** Another user is signed in by now (this save was answered late): his screen and his print are left alone; the nota is in Riwayat. */
+  const orangLainMasuk = (): boolean => { const x = adapter.penggunaKini(); return x !== null && x !== uid; };
 
   const selesai = (nota: NotaLengkap, peringatan: Jawaban["peringatan"]) => {
+    if (orangLainMasuk()) return;
     const pcs = peringatan.map(teksPeringatan).join("; ");
     const sisa = koreksi || kertas || nota.asal === "kertas" ? sisaTukang(nota, peringatan) : null;
     if (kertas || nota.asal === "kertas") {
       // [rev 3.13] (decision 282) a paper nota is never printed (the customer holds the paper) and the mode ends here
       bersih();
-      setTersimpan(`Nota kertas ${nota.nomor} tersimpan${sisa ? `. ${sisa}` : ""}`);
+      setTersimpan({ nomor: nota.nomor, belum: sisa ? { teks: teksBelumDibayar([sisa.nama]), toko: nota.toko_id, penerimaId: sisa.id, sejak: urutKini() } : null });
       if (pcs) setInfo(pcs);
       return;
     }
     aturCetakan({ jenis: "nota", nota, salinan: anggotaCart?.toko.salinanCetak ?? 1, kembaliKe: koreksi ? "/riwayat" : (kembaliKe ?? "/kasir"), baruDibayar: true, komisi: komisiUntukBayar([nota], false),
-      ...(sisa ? { sisaTukang: sisa } : {}) });
+      ...(sisa ? { sisaTukang: teksCekPembayaran(sisa.nama) } : {}) });
     bersih();
     if (pcs) setInfo(pcs);
     // [rev 3.54] (decision 403) a Koreksi goes back to Riwayat, which shows the answer's warnings
-    if (koreksi && pcs) titipPeringatan(nota.toko_id, pcs);
+    if (koreksi && pcs) titipPeringatan({ uid, toko: nota.toko_id, nomor: nota.nomor, teks: pcs });
     navigate("/cetak");
   };
 
@@ -1061,7 +1071,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
    * [two-store cart] The ok answer: both notas, printed as a single nota is (each with its own store's copies). The two numbers
    * are shown with their store names in the print view. `pcs`: both parts' warnings, each with its store's name.
    */
+  const peringatanDua = (b: readonly DataKeranjang["bagian"][number][]): string => b.flatMap((x) => x.peringatan.map((p) => `${namaToko(x.toko_id)}: ${teksPeringatan(p)}`)).join("; ");
   const selesaiDua = (notas: NotaLengkap[], pcs: string) => {
+    if (orangLainMasuk()) return;
     const [n1, n2] = [...notas].sort((a, b) => (a.toko_id < b.toko_id ? -1 : 1));
     if (!n1) return;
     const salinan = (n: NotaLengkap) => tokoJual.find((t) => t.toko.id === n.toko_id)?.toko.salinanCetak ?? 1;
@@ -1123,8 +1135,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     }
     const j = hsl.jawaban;
     if (j.ok && j.data) {
-      const pcs = j.data.bagian.flatMap((b) => b.peringatan.map((x) => `${namaToko(b.toko_id)}: ${teksPeringatan(x)}`)).join("; ");
-      return selesaiDua(j.data.nota, pcs);
+      return selesaiDua(j.data.nota, peringatanDua(j.data.bagian));
     }
     // as an ordinary sale: a definite answer ends the doubt, except "key already used" (an earlier send of this key did land)
     if (j.kode === "KUNCI_SUDAH_DIPAKAI") { setPeriksaToko(tokoUrut); setPeriksa(true); }
@@ -1267,12 +1278,16 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     try {
       const notas = (await Promise.all(tokos.map((t) => adapter.notaByKunci(t, k.kunci)))).flat();
       tandaiKoneksi(false);                // the read worked: Simpan (same key) is offered again
-      if (notas.length > 1) return selesaiDua(notas, "");
-      if (notas[0]) return selesai(notas[0], []);
-      const slip = (await Promise.all(tokos.map((t) => adapter.jawabanAksi(t, k.kunci)))).flat();
-      const ok = slip.map((x) => x.jawaban as Jawaban<{ nota?: NotaLengkap | NotaLengkap[]; nota_baru?: NotaLengkap }>).find((x) => x?.ok && x.data);
+      const jawabanTersimpan = async () => (await Promise.all(tokos.map((t) => adapter.jawabanAksi(t, k.kunci)))).flat()
+        .map((x) => x.jawaban as Jawaban<{ nota?: NotaLengkap | NotaLengkap[]; nota_baru?: NotaLengkap; bagian?: DataKeranjang["bagian"] }>).find((x) => x?.ok && x.data);
+      // [rev 3.54] the stored answer also holds its warnings (a tukang paid too much, stock below zero): without it the nota itself is enough
+      if (notas.length) {
+        const j = await jawabanTersimpan().catch(() => undefined);
+        return notas.length > 1 ? selesaiDua(notas, peringatanDua(j?.data?.bagian ?? [])) : selesai(notas[0]!, j?.peringatan ?? []);
+      }
+      const ok = await jawabanTersimpan();
       const n = ok?.data?.nota ?? ok?.data?.nota_baru;
-      if (ok && n) return Array.isArray(n) ? selesaiDua(n, "") : selesai(n, ok.peringatan);
+      if (ok && n) return Array.isArray(n) ? selesaiDua(n, peringatanDua(ok.data?.bagian ?? [])) : selesai(n, ok.peringatan);
       setPeriksa(false);
       setPeriksaToko([]);   // settled as not saved: the stores it was sent to are not read again unless a new send is in doubt
       if (tolak?.kode === "KUNCI_SUDAH_DIPAKAI") {
@@ -1659,7 +1674,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
         ) : null}
         {bolehProyek ? (
           <BarisProyekKomisi proyek={k.proyek} penerima={k.komisiUntuk} hasil={hasilKomisi} menghitung={komisiMemuat} namaToko={namaToko} buka={setDialogProyek}
-            tanpaTukang={() => { setLihatKomisi(false); ubahK((x) => ({ ...x, komisiUntuk: null })); }} lihat={lihatKomisi && !terkunci} ubahLihat={setLihatKomisi}
+            tanpaTukang={() => { ubahK((x) => ({ ...x, komisiUntuk: null })); cariRef.current?.fokus(); }}
+            // the focus goes back to the item search: on this button the Enter of the next barcode would show the amount again, before the buyer
+            lihat={lihatKomisi && !terkunci} ubahLihat={(ya) => { setLihatKomisi(ya); cariRef.current?.fokus(); }}
             tanpaIdentitas={tanpaIdentitas} isiIdentitas={() => setDialogProyek("identitas")} />
         ) : null}
         <div className="flex flex-wrap items-center gap-3 text-sm">
@@ -1883,7 +1900,11 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
             {kertasTakPasti ? <PesanInfo warna="kuning">Isi nota dikunci sampai hasil simpan nota kertas jelas: tekan Periksa nota ini bila ada, atau Proses lagi (kunci yang sama).</PesanInfo> : null}
             {kasirPenuh && sebab ? <PesanInfo warna="kuning">{pesanKasirPenuh(sebab)}</PesanInfo> : null}
             {info ? <PesanInfo warna="kuning">{info}</PesanInfo> : null}
-            {tersimpan ? <PesanInfo warna="hijau">{tersimpan}</PesanInfo> : null}
+            {tersimpan ? (
+              <PesanInfo warna="hijau">
+                {`Nota kertas ${tersimpan.nomor} tersimpan${tersimpan.belum && !dibayarSejak(tersimpan.belum.toko, tersimpan.belum.penerimaId, tersimpan.belum.sejak) ? `. ${tersimpan.belum.teks}` : ""}`}
+              </PesanInfo>
+            ) : null}
             {tolakTertutup ? <div role="alert" className="rounded border border-red-300 bg-red-50 p-3 font-semibold text-red-900">{tolakTertutup}</div> : null}
             <PesanTolak jawaban={tolakTertutup ? null : tolak}>
               {tolak?.kode === "TANGGAL_KERTAS_TIDAK_VALID"

@@ -64,7 +64,7 @@ export function TabBelumDibayar() {
     .map((x) => ({ id: x.nama.slice(namaNiatSaldo("").length), nama: tampilBayar(x.tampil).nama }));
   const tombolBayar = (b: BarisBayarKomisi, teks: string) => <Tombol varian="kedua" className="px-2 py-0.5" onClick={() => { setInfo(null); kabar.bersihkan(); setBayar(b); }}>{teks}</Tombol>;
   const aksi = (r: BarisKomisiBelumDibayar) => {
-    const b: BarisBayarKomisi = { tokoId: toko, penerimaId: r.penerimaId, nama: r.nama, saldo: r.saldo, identitasLengkap: r.identitasLengkap };
+    const b: BarisBayarKomisi = { tokoId: toko, penerimaId: r.penerimaId, nama: r.nama, saldo: r.saldo, identitasLengkap: r.identitasLengkap, terakhirBayarPada: r.terakhirBayarPada, terakhirBayarBruto: r.terakhirBayarBruto };
     if (niat.tidakPasti(namaNiatSaldo(r.penerimaId))) return tombolBayar(b, "Pastikan pembayaran");
     if (kabar.tertahan(r.penerimaId)) return <span className="text-amber-900">{TEKS_PASTIKAN_DULU}</span>;
     if (r.orangBadan === "badan") return <span className="text-slate-600">{TEKS_BADAN}</span>;

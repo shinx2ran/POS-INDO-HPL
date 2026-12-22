@@ -147,7 +147,8 @@ query ProyekById($toko: UUID!, $id: UUID!)
 }
 
 # [rev 3.54] operasional, class jual (decision 406). The unpaid commissions of the store (8.3 VKomisiBelumDibayar): every
-# recipient with a balance of at least 1, the newest nota first; no identity number and no other figure; paged.
+# recipient with a balance of at least 1, the newest nota first, with his newest payment not cancelled (decision 412); no
+# identity number and no other figure; paged.
 query KomisiBelumDibayar($toko: UUID!, $batas: Int!, $lewati: Int!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
@@ -158,7 +159,7 @@ query KomisiBelumDibayar($toko: UUID!, $batas: Int!, $lewati: Int!)
     @redact { peran }
   vKomisiBelumDibayars(where: { tokoId: { eq: $toko } },
     orderBy: [{ notaTerakhir: DESC }, { nama: ASC }, { penerimaId: ASC }], limit: $batas, offset: $lewati) {
-    penerimaId nama orangBadan identitasLengkap saldo notaTerakhir
+    penerimaId nama orangBadan identitasLengkap saldo notaTerakhir terakhirBayarPada terakhirBayarBruto
   }
 }
 
@@ -1201,7 +1202,7 @@ query SaldoKomisi($toko: UUID!, $penerima: UUID, $batas: Int!, $lewati: Int!)
     @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
   vSaldoKomisis(where: { tokoId: { eq: $toko }, penerimaId: { eq: $penerima } },
     orderBy: [{ nama: ASC }, { penerimaId: ASC }], limit: $batas, offset: $lewati) {
-    tokoId penerimaId nama terimaKomisi identitasLengkap akrual dibayar pph21 saldo
+    tokoId penerimaId nama terimaKomisi identitasLengkap akrual dibayar pph21 saldo terakhirBayarPada terakhirBayarBruto
   }
 }
 
