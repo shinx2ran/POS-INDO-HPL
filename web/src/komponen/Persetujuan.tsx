@@ -6,6 +6,8 @@ import type { Jawaban } from "@pos/kontrak";
 import { useEffect, useState } from "react";
 import { kunciBaru } from "../data/kirim.ts";
 import type { Penyetuju } from "../data/jenis.ts";
+import { labelTempat } from "../data/label-laporan.ts";
+import { JENIS_IDENTITAS } from "../data/pelanggan-form.ts";
 import { rupiah } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
 import { useKirim } from "./kirim.ts";
@@ -28,14 +30,34 @@ export const JUDUL_JENIS: Record<string, string> = {
   pindah_uang: "Pindah ke kas kantor",
   // [rev 3.51] (decision 379) an admin's payment of pay slips (bayar_gaji): only the owner decides it
   gaji: "Bayar gaji (oleh admin)",
+  // [rev 3.54] (decision 400) a commission payment by someone who is not the owner: only the owner decides it
+  komisi: "Bayar komisi",
 };
+
+/** [rev 3.54] (decision 400) What a 'komisi' request asks the owner to approve, from its rincian: PPh 21 is bruto minus neto_tampil,
+ *  "Diterima" is neto_tampil. The name and identity are those the database stored in the request (what the approval is bound to);
+ *  `namaCadangan` is the caller's name for a rincian without them (the till's own payload, an older request). The nota's number is the
+ *  caller's too. */
+export function teksRincianKomisi(rincian: Record<string, unknown>, namaCadangan: string, nomorNota: string | null): string {
+  const { penerima_nama: nama, jenis_identitas: jenis, nomor_identitas: nomor, bruto, neto_tampil: neto, tempat, catatan } = rincian;
+  return [
+    `Penerima ${typeof nama === "string" && nama !== "" ? nama : namaCadangan}`,
+    typeof nomor === "string" && nomor !== "" ? `${JENIS_IDENTITAS.find((j) => j.kunci === jenis)?.nama ?? "Nomor identitas"} ${nomor}` : null,
+    typeof bruto === "number" ? `Komisi ${rupiah(bruto)}` : null,
+    typeof bruto === "number" && typeof neto === "number" ? `PPh 21 ${rupiah(bruto - neto)}` : null,
+    typeof neto === "number" ? `Diterima ${rupiah(neto)}` : null,
+    typeof tempat === "string" ? `Bayar dari ${labelTempat(tempat)}` : null,
+    nomorNota ? `Nota ${nomorNota}` : null,
+    typeof catatan === "string" && catatan !== "" ? `Catatan ${catatan}` : null,
+  ].filter((x) => x !== null).join(" · ");
+}
 
 /**
  * [rev 3.8] The kinds only pemilik decides: a senior's decision is refused at putuskan_persetujuan (PERAN_TIDAK_BOLEH for
  * the purchase kinds, PERSETUJUAN_SENDIRI_DILARANG for penyesuaian_stok), so no senior is offered as the approver.
  */
 export const JENIS_HANYA_PEMILIK: ReadonlySet<string> = new Set(["pembelian", "pembagian_ongkir", "bayar_supplier", "koreksi_pembelian",
-  "batalkan_pembelian", "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier", "penyesuaian_stok", "biaya", "pindah_uang", "gaji"]);
+  "batalkan_pembelian", "batalkan_pembagian_ongkir", "batalkan_pembayaran_supplier", "penyesuaian_stok", "biaya", "pindah_uang", "gaji", "komisi"]);
 
 export const PESAN_PIN_TERKUNCI = "Terlalu banyak salah PIN. Coba lagi dalam 15 menit.";
 

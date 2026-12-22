@@ -711,7 +711,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
    * and a paper nota end elsewhere). `tokoNama` names the store only when the cart had two stores.
    */
   const komisiUntukBayar = (notas: readonly NotaLengkap[], dua: boolean): KomisiBayar[] => (koreksi || kertas ? [] : notas.flatMap((n) => (n.komisi ? [{
-    tokoId: n.toko_id, tokoNama: dua ? namaToko(n.toko_id) : null, notaId: n.id, penerimaId: n.komisi.penerima_id,
+    tokoId: n.toko_id, tokoNama: dua ? namaToko(n.toko_id) : null, notaId: n.id, notaNomor: n.nomor, penerimaId: n.komisi.penerima_id,
     penerimaNama: k.komisiUntuk?.id === n.komisi.penerima_id ? k.komisiUntuk.nama : "penerima", bruto: n.komisi.jumlah,
     pajak: pajakToko[n.toko_id] && !pajakToko[n.toko_id]!.gagal ? pajakToko[n.toko_id]! : null,
   }] : [])));

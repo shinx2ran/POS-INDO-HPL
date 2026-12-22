@@ -8,6 +8,9 @@
 // decision that landed after the owner left this page is shown here once on coming back ("PO X disetujui/ditolak"), then dropped.
 // [rev 3.51] (decision 379) An admin's payment of pay slips ('gaji', the bayar_gaji payload): the place, and each slip's number, employee
 // name and total, read by id (DetailSlipGaji, the owner only; a failed read is asked again on the next refresh).
+// [rev 3.54] (decision 400) A commission payment by someone who is not the owner ('komisi'): the recipient's name and identity as the
+// database stored them in the request, the figures, the place, the nota and the note; the nota's number is read by id the same way (and the
+// name too, for a request without one).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Jawaban } from "@pos/kontrak";
@@ -19,7 +22,7 @@ import { labelTempat } from "../data/label-laporan.ts";
 import { saring } from "../data/saring.ts";
 import { rupiah, tanggalTampil, waktuTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
-import { FormPin, JUDUL_JENIS } from "../komponen/Persetujuan.tsx";
+import { FormPin, JUDUL_JENIS, teksRincianKomisi } from "../komponen/Persetujuan.tsx";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -65,10 +68,31 @@ function RincianGaji({ p, slip }: { p: P; slip: Record<string, SlipGaji | null> 
   );
 }
 
+/** [rev 3.54] The names a 'komisi' request refers to, by id (undefined: not read yet; null: the store has none). */
+interface AcuanKomisi { penerima: Record<string, string | null>; nota: Record<string, string | null> }
+
+/** The ids a 'komisi' request still has to be read by (null when there is nothing to read): the recipient's only without a stored name. */
+const idRincianKomisi = (p: P): { penerima: string | null; nota: string | null } => {
+  const r = (p.rincian ?? {}) as Record<string, unknown>;
+  const bernama = typeof r.penerima_nama === "string" && r.penerima_nama !== "";
+  return { penerima: !bernama && typeof r.penerima_id === "string" ? r.penerima_id : null, nota: typeof r.nota_id === "string" ? r.nota_id : null };
+};
+
+function RincianKomisi({ p, acuan }: { p: P; acuan: AcuanKomisi }) {
+  const id = idRincianKomisi(p);
+  const sebut = (x: string | null | undefined) => (x === undefined ? "memuat…" : x ?? "tidak ditemukan");
+  return (
+    <div className="text-xs text-slate-600" data-testid="rincian-komisi">
+      {teksRincianKomisi((p.rincian ?? {}) as Record<string, unknown>, sebut(id.penerima ? acuan.penerima[id.penerima] : null), id.nota ? sebut(acuan.nota[id.nota]) : null)}
+    </div>
+  );
+}
+
 /** [rev 3.8] What a purchase request is for, from its rincian (the senior's payload or the replacement). */
-function RincianPembelian({ p, kategori, slip }: { p: P; kategori: Record<string, string>; slip: Record<string, SlipGaji | null> }) {
+function RincianPembelian({ p, kategori, slip, komisi }: { p: P; kategori: Record<string, string>; slip: Record<string, SlipGaji | null>; komisi: AcuanKomisi }) {
   if (p.jenisAksi === "biaya" || p.jenisAksi === "pindah_uang") return <RincianKantor p={p} kategori={kategori} />;
   if (p.jenisAksi === "gaji") return <RincianGaji p={p} slip={slip} />;
+  if (p.jenisAksi === "komisi") return <RincianKomisi p={p} acuan={komisi} />;
   const r = (p.rincian ?? {}) as Record<string, unknown>;
   const pg = (r.pengganti ?? null) as Record<string, unknown> | null;
   // [rev 3.13] a paper nota: the approver sees the number and the date written on the paper (decision 228 binds both)
@@ -118,6 +142,9 @@ export function HalPersetujuan() {
   /** [rev 3.51] the slips a 'gaji' request names, by id, read (owner only) when not known yet; null: not found in this store */
   const [slipGaji, setSlipGaji] = useState<Record<string, SlipGaji | null>>({});
   const slipDiminta = useRef(new Set<string>());
+  /** [rev 3.54] the recipients and notas a 'komisi' request names, read (owner only) when not known yet */
+  const [komisi, setKomisi] = useState<AcuanKomisi>({ penerima: {}, nota: {} });
+  const komisiDiminta = useRef(new Set<string>());
 
   const pemilik = tokoAktif?.peran === "pemilik";
   const muat = useCallback(async () => {
@@ -163,6 +190,22 @@ export function HalPersetujuan() {
       // a side read per slip, never cancelled by the next refresh (ids are unique across stores, and the read is of this store); when it
       // fails the slip shows "Memuat slip…" and is asked again on the next refresh
       adapter.detailSlipGaji(toko, id).then((s) => setSlipGaji((x) => ({ ...x, [id]: s }))).catch(() => { slipDiminta.current.delete(id); });
+    }
+  }, [adapter, toko, pemilik, daftar]);
+
+  useEffect(() => {
+    if (!toko || !pemilik) return;
+    // side reads, never cancelled by the next refresh; a failed one shows "memuat…" and is asked again on the next refresh
+    const baca1 = (jenis: keyof AcuanKomisi, id: string | null, f: (id: string) => Promise<string | null>) => {
+      if (!id || komisiDiminta.current.has(id)) return;
+      komisiDiminta.current.add(id);
+      f(id).then((nama) => setKomisi((x) => ({ ...x, [jenis]: { ...x[jenis], [id]: nama } }))).catch(() => { komisiDiminta.current.delete(id); });
+    };
+    for (const p of daftar ?? []) {
+      if (p.jenisAksi !== "komisi") continue;
+      const id = idRincianKomisi(p);
+      baca1("penerima", id.penerima, (x) => adapter.pelangganById(toko, x).then((c) => c?.nama ?? null));
+      baca1("nota", id.nota, (x) => adapter.notaById(toko, x).then((n) => n?.nomor ?? null));
     }
   }, [adapter, toko, pemilik, daftar]);
 
@@ -231,7 +274,7 @@ export function HalPersetujuan() {
               <span>{p.nilaiBanding !== null ? rupiah(p.nilaiBanding) : ""}</span>
             </div>
             <div className="text-sm">{p.alasan}</div>
-            <RincianPembelian p={p} kategori={kategori} slip={slipGaji} />
+            <RincianPembelian p={p} kategori={kategori} slip={slipGaji} komisi={komisi} />
             <div className="text-xs text-slate-500">dari {p.dimintaOlehNama ?? "?"} · {waktuTampil(p.dibuatPada)} · berlaku s.d. {waktuTampil(p.kedaluwarsaPada)}</div>
             {bolehPutus && p.dimintaOleh !== saya?.uid ? (
               <div className="mt-2 flex flex-wrap items-center gap-2">

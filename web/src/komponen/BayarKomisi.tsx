@@ -2,14 +2,19 @@
 // figures (the gross commission, the PPh 21 withheld, what the tukang receives: potongKomisi of that store's tax row in force) and the buttons
 // "Bayar dari laci" and "Nanti". The payment is the action bayar_komisi in the nota's store, with a request key of its own (kept by `useNiat`
 // until the database answers ok or a refusal changes the payload). Nothing of it is printed: the panel is outside the paper and the nota's layout.
+// [rev 3.54] (decision 400) A payment by a kasir or kasir_senior is refused with MUATAN_TIDAK_VALID {kolom: 'persetujuan_id'}, whatever the
+// amount; the row then asks the owner's approval of kind 'komisi' (rincian = the payload sent, without versi) and sends that same payload with
+// the approved persetujuan_id under the same key (the flow of "Pindah ke kas kantor" on Kas harian). The owner never needs one.
 import { potongKomisi } from "@pos/hitung";
 import type { DataBayarKomisi, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useState } from "react";
+import { perluPersetujuanBiaya } from "../data/biaya.ts";
 import { type KomisiBayar, type PajakKomisi, pajakKomisiDari } from "../data/keranjang.ts";
 import { bacaDenganUlang } from "../data/ulang.ts";
 import { rupiah, tanggalWib } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
 import { type HasilTulis, useNiat } from "./niat.ts";
+import { DialogPersetujuan, teksRincianKomisi } from "./Persetujuan.tsx";
 import { PesanInfo, PesanTolak, Tombol } from "./umum.tsx";
 
 /** The rate as a percent of the payment, "dasar x tarif" exactly, with a comma and no trailing zeros ("2,5", "0,025"). */
@@ -46,6 +51,8 @@ interface Keadaan {
   /** the database's own figures of the last KOMISI_BERUBAH, used while the local arithmetic does not agree with them */
   angka: { pph21: number; neto: number } | null;
   info: string | null;
+  /** [rev 3.54] the owner's approval was not had (dialog closed, or the approval refused): the cashier is told nothing was paid */
+  belum?: boolean;
 }
 const ingatan = new WeakMap<KomisiBayar, Keadaan>();
 const panelDitutup = new WeakSet<readonly KomisiBayar[]>();
@@ -53,7 +60,9 @@ const panelDitutup = new WeakSet<readonly KomisiBayar[]>();
 type Pajak = PajakKomisi | "memuat" | "gagal" | "tidak-ada";
 
 function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
-  const { adapter } = useApp();
+  const { adapter, saya } = useApp();
+  // the role in the nota's store (a two-store cart pays each row in its own store)
+  const pemilik = saya?.keanggotaan.find((k) => k.toko.id === item.tokoId)?.peran === "pemilik";
   const niat = useNiat(item.tokoId, { simpan: "bayar-komisi" });
   const nama = `bayar:${item.notaId}`;
   const [ks, setKsState] = useState<Keadaan>(() => ingatan.get(item) ?? { bruto: item.bruto, status: "buka", neto: 0, angka: null, info: null });
@@ -62,6 +71,8 @@ function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [cobaLagi, setCobaLagi] = useState(0);
+  // [rev 3.54] a payment waiting for the owner's approval: the payload without versi (the rincian)
+  const [minta, setMinta] = useState<Record<string, unknown> | null>(null);
   // the panel's last button says "Tutup" once no row has anything left to pay
   useEffect(() => { ubah(); }, [ks.status, ubah]);
 
@@ -102,7 +113,12 @@ function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
     } else if (h.jenis === "tolak") {
       const j = h.jawaban;
       const r = (j.rincian ?? {}) as Record<string, unknown>;
-      if (j.kode === "KOMISI_BERUBAH") {
+      // the payload that was refused (a resend of a frozen request sends the kept one, not what the screen shows)
+      const dikirim = niat.tertahan(nama)?.muatan;
+      if (dikirim && dikirim.persetujuan_id == null && perluPersetujuanBiaya(j)) {
+        const { versi: _v, persetujuan_id: _p, ...rincian } = dikirim;
+        setMinta(rincian);
+      } else if (j.kode === "KOMISI_BERUBAH") {
         // the database's figures: shown at once, the tax row is read again, and the next press is a new request (new payload, new key)
         niat.selesai(nama);
         const angka = typeof r.pph21 === "number" && typeof r.neto === "number" ? { pph21: r.pph21, neto: r.neto } : null;
@@ -122,19 +138,26 @@ function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
         if (saldo >= 1) setKs((k) => ({ ...k, bruto: saldo, angka: null, info: `Saldo komisi ${item.penerimaNama} hanya ${rupiah(saldo)}.` }));
         else setKs((k) => ({ ...k, status: "kosong", info: "Tidak ada saldo komisi yang bisa dibayar." }));
         setTolak(null);
-      } else setTolak(j);   // KOMISI_PERLU_IDENTITAS and every other code: its own message; the commission stays recorded and can be paid later
+      } else {
+        // KOMISI_PERLU_IDENTITAS and every other code: its own message; the commission stays recorded and can be paid later
+        setTolak(j);
+        // an approval that does not let the payment through (SUDAH_DIPAKAI aside: another request used it, so nothing is claimed)
+        if (j.kode.startsWith("PERSETUJUAN_") && j.kode !== "PERSETUJUAN_SUDAH_DIPAKAI") setKs((k) => ({ ...k, belum: true }));
+      }
     } else if (h.jenis === "periksa") {
       setPesan("Belum pasti apakah pembayaran sudah tercatat (tidak ada koneksi). Tekan Bayar dari laci lagi: permintaan yang sama dikirim ulang, jadi tidak terbayar dua kali.");
     } else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
   };
 
-  const bayar = async () => {
-    if (!potong || ks.status !== "buka") return;
+  const kirim = async (muatan: Record<string, unknown>) => {
     setTolak(null);
     setPesan(null);
-    urus(await niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", {
-      versi: 1, penerima_id: item.penerimaId, bruto: ks.bruto, tempat: "laci", nota_id: item.notaId, catatan: null, neto_tampil: potong.neto,
-    }, `Komisi ${item.penerimaNama} ${rupiah(ks.bruto)}`));
+    setKs((k) => ({ ...k, belum: false }));
+    urus(await niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", muatan, `Komisi ${item.penerimaNama} ${rupiah(ks.bruto)}`));
+  };
+  const bayar = async () => {
+    if (!potong || ks.status !== "buka") return;
+    await kirim({ versi: 1, penerima_id: item.penerimaId, bruto: ks.bruto, tempat: "laci", nota_id: item.notaId, catatan: null, neto_tampil: potong.neto });
   };
 
   return (
@@ -155,16 +178,24 @@ function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
           {ks.status === "buka" && potong && typeof pajak === "object" ? (
             <AngkaKomisi bruto={ks.bruto} pph21={potong.pph21} neto={potong.neto} dasarPersen={pajak.dasarPersen} tarifBp={pajak.tarifBp} />
           ) : null}
+          {ks.status === "buka" && potong && !pemilik ? <div className="text-sm">Perlu persetujuan pemilik.</div> : null}
+          {ks.belum ? <div className="text-sm text-amber-900" role="status">Komisi belum dibayar; masuk saldo {item.penerimaNama}.</div> : null}
           {ks.info ? <div className="text-sm text-amber-900" role="status">{ks.info}</div> : null}
           {pesan ? <div className="text-sm text-amber-900" role="status">{pesan}</div> : null}
           <PesanTolak jawaban={tolak} />
           {ks.status === "buka" ? (
             <div>
-              <Tombol disabled={!potong || niat.sibuk} onClick={() => void bayar()}>Bayar dari laci</Tombol>
+              <Tombol disabled={!potong || niat.sibuk || minta !== null} onClick={() => void bayar()}>Bayar dari laci</Tombol>
             </div>
           ) : null}
         </>
       )}
+      {minta ? (
+        <DialogPersetujuan toko={item.tokoId} jenisAksi="komisi" rincian={minta} keterangan={teksRincianKomisi(minta, item.penerimaNama, item.notaNomor)}
+          alasanAwal={`Bayar komisi ${item.penerimaNama}`.slice(0, 200)}
+          onDisetujui={(id) => { setMinta(null); void kirim({ versi: 1, ...minta, persetujuan_id: id }); }}
+          onTutup={() => { setMinta(null); setKs((k) => ({ ...k, belum: true })); }} />
+      ) : null}
     </div>
   );
 }

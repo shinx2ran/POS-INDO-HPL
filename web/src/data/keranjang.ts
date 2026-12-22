@@ -234,6 +234,8 @@ export interface KomisiBayar {
   tokoId: string;
   tokoNama: string | null;
   notaId: string;
+  /** shown to the owner who approves a cashier's payment ([rev 3.54]) */
+  notaNomor: string;
   penerimaId: string;
   penerimaNama: string;
   bruto: number;

@@ -518,5 +518,15 @@ total, komisi, who saved it), `VBayarKomisi` (payments with bruto, PPh 21, neto,
 | K1 | `proyek`, `simpan_proyek`, `nota.proyek_id`, `hitung_komisi` and its twin, step 14, the setting, views `VProyek` and `VKomisiNota`; spec rev 3.52 | Opus worker (DB); breaker (money) | **Done** (rev 3.52; breaker: ship; lock fix in K2) |
 | K2 | `bayar_komisi`, `batalkan_bayar_komisi`, the `catat_kas_keluar` change, views `VBayarKomisi` and `VSaldoKomisi`, twin `potongKomisi` | Opus worker (DB); breaker (money) | **Done** (rev 3.53, decisions 389 to 399; breaker held on arithmetic, drawer, locks, stores; two rules tightened, decision 399) |
 | K3 | Kasir: project and commission pickers, computed commission, pay at once; fake backend | worker at effort high; Opus review (till screen) | **Done** (decision 398: the device always names the recipient; `PajakKasir` read; "Bayar komisi sekarang?"; two Opus reviews, findings fixed with tests) |
-| K4 | "Proyek & Komisi" screens, sortable grouped list, margin summary, the setting, Kas harian label | worker; reviewer | **Done** (page `/komisi`: Proyek, Komisi, Pembayaran, Saldo; Margin lines; `komisi_selisih_penuh` switch; Opus review: unknown-outcome double pay in Saldo fixed). Owner, 22 Dec: no drawer limit, every payment by a non-owner needs the owner's approval (decision 400; database done, screens in progress); real-backend reads first run on the practice release |
+| K4 | "Proyek & Komisi" screens, sortable grouped list, margin summary, the setting, Kas harian label | worker; reviewer | **Done** (page `/komisi`: Proyek, Komisi, Pembayaran, Saldo; Margin lines; `komisi_selisih_penuh` switch; Opus review: unknown-outcome double pay in Saldo fixed). Owner, 22 Dec: no drawer limit, every payment by a non-owner needs the owner's approval (decision 400; database and screens built, see the notes below); real-backend reads first run on the practice release |
 | K5 (January / Q1) | Bukti potong PPh 21 sheet in the consultant's format, commission receipt print, laba rugi and neraca lines with L3 | after the consultant answers 22 to 24 | later |
+
+Decision 400 review notes (22 Dec): two breaker rounds on the database (second: ship). Fixed with tests that failed first:
+an approval decided by a former owner still paid; the recipient's name and NIK could be changed between approval and
+payment (the request now holds them, written by the database); requests that could never be paid or carried invented keys
+reached the owner; under REPEATABLE READ two approved payments could exceed the balance. Accepted: under REPEATABLE READ a
+role change (a demoted approver, a switched-off cashier) that commits between a request's snapshot and its store lock is
+not seen (every role check in the app, not only commission; the isolation level of SQL Connect is open, spec 12.3 #4); a
+nota cancelled at the same moment as its commission payment can leave a negative balance (allowed); the till's PIN dialog
+shows the cart's recipient name and no identity (the owner's list shows the bound name and identity); a request stays
+listed until it expires. To do: the wording of PERSETUJUAN_SENDIRI_DILARANG when the decider merely stopped being owner.

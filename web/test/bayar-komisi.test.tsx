@@ -2,7 +2,8 @@
 // "Bayar komisi sekarang?" with the bruto, the PPh 21 withheld and what the tukang receives (potongKomisi of that store's tax row);
 // "Bayar dari laci" sends bayar_komisi in the nota's store with a key of its own; the refusals have their own words; nothing of it is
 // printed; the fake backend's bayar_komisi / batalkan_bayar_komisi follow the database's rules; the cash-out form no longer offers
-// "Komisi dibayar". Every name and number is invented.
+// "Komisi dibayar". [rev 3.54] (decision 400) A cashier's payment goes through the owner's approval here too (the approval itself:
+// komisi-persetujuan.test.tsx). Every name and number is invented.
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { potongKomisi } from "@pos/hitung";
@@ -72,6 +73,34 @@ async function pilihProyek(u: U) {
   await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toMatch(/Rp/));
 }
 const panel = () => screen.findByRole("region", { name: "Bayar komisi sekarang?" });
+/** The owner approves in the dialog "Bayar dari laci" opened for a cashier: the request (reason prefilled), then the owner's PIN. */
+async function setujui(u: U) {
+  const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+  await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+  const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
+  await waitFor(() => expect(within(pilih).getAllByRole("option")).toHaveLength(2));
+  await u.selectOptions(pilih, "uid-pemilik-1");
+  await u.type(within(d).getByLabelText("PIN penyetuju"), "222222");
+  await u.click(within(d).getByRole("button", { name: "Setujui" }));
+}
+/** The id of the owner's approval of this bayar_komisi payload: asked by the signed-in cashier, decided with the owner's PIN. */
+async function persetujuanPemilik(a: AdapterPalsu, muatan: M, toko = CV): Promise<string> {
+  const { versi: _v, ...rincian } = muatan;
+  const m = await a.aksiSekali("minta_persetujuan", toko, kunciBaru(), { versi: 1, jenis_aksi: "komisi", nota_id: null, alasan: "Contoh", rincian });
+  expect(m.ok, JSON.stringify([m.kode, m.rincian])).toBe(true);
+  const id = (m.data as { permintaan_persetujuan: { id: string } }).permintaan_persetujuan.id;
+  const p = await a.putuskanPersetujuan({ toko, kunci: kunciBaru(), permintaan_id: id, keputusan: "disetujui", cara: "pin_di_kasir", catatan: null, penyetuju_uid: "uid-pemilik-1", pin: "222222" });
+  expect(p.ok, JSON.stringify([p.kode, p.rincian])).toBe(true);
+  return id;
+}
+/** bayar_komisi as the till sends it: when refused for want of the owner's approval, it is had and the same payload sent again with its id
+ *  under the same key. Every other answer is returned as it is. */
+async function bayarDisetujui(a: AdapterPalsu, muatan: M, toko = CV) {
+  const kunci = kunciBaru();
+  const j = await a.aksiSekali("bayar_komisi", toko, kunci, muatan);
+  if (j.kode !== "MUATAN_TIDAK_VALID" || (j.rincian as M | null)?.kolom !== "persetujuan_id") return j;
+  return a.aksiSekali("bayar_komisi", toko, kunci, { ...muatan, persetujuan_id: await persetujuanPemilik(a, muatan, toko) });
+}
 const uangLaci = async (a: AdapterPalsu, toko = CV) => (await a.sesiKasAktif(toko)).sesi!.uangSeharusnya;
 const bruto1 = () => hitungKomisi({ pajak: PKP_CV, selisih_penuh: false, baris: [{ jumlah: 185_000, qty: "1", harga_dasar: 178_000 }] }).komisi;
 /** One sheet of HPL-0001 for the project's tukang, saved: the commission is paid at once from the after-save screen. */
@@ -139,13 +168,16 @@ describe("Bayar dari laci", () => {
     const { pph21, neto } = potongKomisi(bruto, 50, 500);
     const sebelum = await uangLaci(a);
     await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
+    await setujui(u);
     await within(p).findByText(`Komisi sudah dibayar: ${rupiah(neto)} dari laci.`);
     expect(within(p).queryByRole("button", { name: "Bayar dari laci" })).toBeNull();
     expect(await uangLaci(a)).toBe(sebelum - neto);
     const kirim = log(a, "bayar_komisi");
-    expect(kirim).toHaveLength(1);
+    expect(kirim).toHaveLength(2);   // refused for want of the approval, then sent with it under the same key
+    expect(kirim[1]!.kunci).toBe(kirim[0]!.kunci);
     const nota = (await a.notaByKunci(CV, log(a, "simpan_nota")[0]!.kunci))[0]!;
-    expect(kirim[0]!.muatan).toEqual({ versi: 1, penerima_id: ANDI, bruto, tempat: "laci", nota_id: nota.id, catatan: null, neto_tampil: neto });
+    const muatan = { versi: 1, penerima_id: ANDI, bruto, tempat: "laci", nota_id: nota.id, catatan: null, neto_tampil: neto };
+    expect(kirim.map((l) => l.muatan)).toEqual([muatan, { ...muatan, persetujuan_id: expect.any(String) }]);
     const bayar = a.komisi.daftarBayar(CV);
     expect(bayar).toHaveLength(1);
     expect(bayar[0]).toMatchObject({ penerimaId: ANDI, bruto, pph21, neto, tempat: "laci", notaId: nota.id, penerimaNama: "Pak Andi Tukang" });
@@ -153,7 +185,7 @@ describe("Bayar dari laci", () => {
     // the drawer row is the money row of the payment, named after the tukang
     const baris = (await a.sesiKasAktif(CV)).mutasi.filter((x) => x.jenis === "komisi_dibayar");
     expect(baris.map((x) => [x.jumlah, x.catatan])).toEqual([[-neto, "Komisi Pak Andi Tukang"]]);
-    expect(log(a, "bayar_komisi")).toHaveLength(1);
+    expect(log(a, "bayar_komisi")).toHaveLength(2);
   });
 
   it("\"Nanti\" pays nothing and closes the panel; the nota can still be printed", async () => {
@@ -178,7 +210,7 @@ describe("Bayar dari laci", () => {
     // part of the commission is paid elsewhere meanwhile (the owner's menu): only `sisa` is left
     const nota = (await a.notaByKunci(CV, log(a, "simpan_nota")[0]!.kunci))[0]!;
     const { neto: netoAwal } = potongKomisi(1_000, 50, 500);
-    const lain = await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: ANDI, bruto: 1_000, tempat: "laci", nota_id: nota.id, catatan: null, neto_tampil: netoAwal });
+    const lain = await bayarDisetujui(a, { versi: 1, penerima_id: ANDI, bruto: 1_000, tempat: "laci", nota_id: nota.id, catatan: null, neto_tampil: netoAwal });
     expect(lain.ok, JSON.stringify([lain.kode, lain.rincian])).toBe(true);
     const sisa = bruto - 1_000;
     await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
@@ -189,10 +221,12 @@ describe("Bayar dari laci", () => {
     expect(within(p).getByTestId("komisi-neto").textContent).toBe(`Diterima tukang: ${rupiah(neto)}`);
     expect(a.komisi.daftarBayar(CV)).toHaveLength(1);
     await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
+    await setujui(u);
     await within(p).findByText(`Komisi sudah dibayar: ${rupiah(neto)} dari laci.`);
     const kirim = log(a, "bayar_komisi").filter((l) => l.kunci !== lain.kunci);
-    expect(kirim.map((l) => (l.muatan as M).bruto)).toEqual([bruto, sisa]);
+    expect(kirim.map((l) => (l.muatan as M).bruto)).toEqual([bruto, sisa, sisa]);
     expect(kirim[0]!.kunci).not.toBe(kirim[1]!.kunci);   // a new payload is a new request key
+    expect(kirim[2]!.kunci).toBe(kirim[1]!.kunci);   // the approval's id goes under the refused key
     expect(a.komisi.saldo(CV, ANDI)).toBe(0);
   });
 
@@ -203,11 +237,13 @@ describe("Bayar dari laci", () => {
     const p = await jualSatu(u, a);
     const nota = (await a.notaByKunci(CV, log(a, "simpan_nota")[0]!.kunci))[0]!;
     const { neto: netoPenuh } = potongKomisi(bruto1(), 50, 500);
-    expect((await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: ANDI, bruto: bruto1(), tempat: "laci", nota_id: nota.id, catatan: null, neto_tampil: netoPenuh })).ok).toBe(true);
+    const lain = await bayarDisetujui(a, { versi: 1, penerima_id: ANDI, bruto: bruto1(), tempat: "laci", nota_id: nota.id, catatan: null, neto_tampil: netoPenuh });
+    expect(lain.ok).toBe(true);
     await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
     await within(p).findByText("Tidak ada saldo komisi yang bisa dibayar.");
     expect(within(p).queryByRole("button", { name: "Bayar dari laci" })).toBeNull();
-    expect(log(a, "bayar_komisi")).toHaveLength(2);
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();   // refused for the balance: no approval is asked
+    expect(log(a, "bayar_komisi").filter((l) => l.kunci !== lain.kunci)).toHaveLength(1);
   });
 
   it("KOMISI_BERUBAH: the new figures are shown and the next press sends them with a new key", async () => {
@@ -224,10 +260,12 @@ describe("Bayar dari laci", () => {
     expect(within(p).getByRole("alert").textContent).toContain("KOMISI_BERUBAH");
     expect(a.komisi.daftarBayar(CV)).toHaveLength(0);
     await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
+    await setujui(u);
     await within(p).findByText(`Komisi sudah dibayar: ${rupiah(potongKomisi(bruto, 100, 500).neto)} dari laci.`);
     const kirim = log(a, "bayar_komisi");
-    expect(kirim).toHaveLength(2);
+    expect(kirim).toHaveLength(3);
     expect(kirim[0]!.kunci).not.toBe(kirim[1]!.kunci);
+    expect(kirim[2]!.kunci).toBe(kirim[1]!.kunci);
     expect((kirim[1]!.muatan as M).neto_tampil).toBe(potongKomisi(bruto, 100, 500).neto);
   });
 
@@ -290,16 +328,18 @@ describe("a two-store cart", () => {
     const awalT2 = await uangLaci(a, TOKO2);
     // Toko Dua first: only its store is paid
     await u.click(within(t2).getByRole("button", { name: "Bayar dari laci" }));
+    await setujui(u);
     await within(t2).findByText(`Komisi sudah dibayar: ${rupiah(pT2.neto)} dari laci.`);
     expect(a.komisi.daftarBayar(TOKO2)).toHaveLength(1);
     expect(a.komisi.daftarBayar(CV)).toHaveLength(0);
     expect(await uangLaci(a, TOKO2)).toBe(awalT2 - pT2.neto);
     expect(await uangLaci(a, CV)).toBe(awalCv);
     await u.click(within(cv).getByRole("button", { name: "Bayar dari laci" }));
+    await setujui(u);
     await within(cv).findByText(`Komisi sudah dibayar: ${rupiah(pCv.neto)} dari laci.`);
     expect(a.komisi.daftarBayar(CV)).toHaveLength(1);
     expect(await uangLaci(a, CV)).toBe(awalCv - pCv.neto);
-    const kirim = log(a, "bayar_komisi");
+    const kirim = log(a, "bayar_komisi").filter((l) => (l.muatan as M).persetujuan_id);
     expect(kirim).toHaveLength(2);
     // each payment names the nota of its own store
     const notas = (await Promise.all([CV, TOKO2].map((t) => a.notaByKunci(t, log(a, "simpan_keranjang")[0]!.kunci)))).flat();
@@ -341,7 +381,7 @@ describe("the cash-out form", () => {
 });
 
 describe("the fake backend follows the database's rules (bayar_komisi, batalkan_bayar_komisi, catat_kas_keluar)", () => {
-  const bayar = (a: AdapterPalsu, m: M, toko = CV) => a.aksiSekali("bayar_komisi", toko, kunciBaru(), { versi: 1, catatan: null, ...m });
+  const bayar = (a: AdapterPalsu, m: M, toko = CV) => bayarDisetujui(a, { versi: 1, catatan: null, ...m }, toko);
   /** a nota of HPL-0001 for Pak Andi with his commission, saved; the balance is then `bruto1()` */
   async function notaKomisi(a: AdapterPalsu, toko = CV) {
     await proyekDi(a);
@@ -466,8 +506,9 @@ describe("the fake backend follows the database's rules (bayar_komisi, batalkan_
     await notaKomisi(a);
     const m = { versi: 1, penerima_id: ANDI, bruto: 6_000, tempat: "laci", nota_id: null, catatan: "uji", neto_tampil: 5_850 };
     const kunci = kunciBaru();
-    const satu = await a.aksiSekali("bayar_komisi", CV, kunci, m);
-    const dua = await a.aksiSekali("bayar_komisi", CV, kunci, m);
+    const disetujui = { ...m, persetujuan_id: await persetujuanPemilik(a, m) };
+    const satu = await a.aksiSekali("bayar_komisi", CV, kunci, disetujui);
+    const dua = await a.aksiSekali("bayar_komisi", CV, kunci, disetujui);
     expect(satu.ok && dua.ok).toBe(true);
     expect(a.komisi.daftarBayar(CV)).toHaveLength(1);
     const id = (satu.data as { bayar_komisi: { id: string } }).bayar_komisi.id;

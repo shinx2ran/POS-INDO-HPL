@@ -5,11 +5,15 @@
 // payments not cancelled), the identity PPh 21 needs (whenever the rate is above 0), the refusal of an ended nota, the neto the screen showed, and the money row 'komisi_dibayar' of -neto (the drawer's
 // expected cash follows). The cancellation is the plus mirror row (owner only). [Builder decision] The fake is not the authority: no store
 // lock and no audit rows; a refused action is rolled back by the adapter (palsu.ts cadangkan). All data is invented.
+// [rev 3.54] (decision 400) A payment by anyone but the pemilik needs the approval of kind 'komisi' (judged last); `rincianMinta` is the komisi
+// branch of minta_persetujuan (`_minta_persetujuan_pembelian`). [review of rev 3.54] Both read the payload's six keys in one fixed form
+// (_rincian_komisi) and run the same checks (_periksa_komisi); the request stores the recipient's name and identity with the six keys, and a
+// recipient changed since, or a decider who is no longer pemilik, stops the payment.
 import { PERAN_AKSI } from "@pos/kontrak";
 import { potongKomisi } from "@pos/hitung";
 import { PELANGGAN_UMUM_ID, type NotaLengkap } from "./jenis.ts";
 import type { BarisBayarKomisi, BarisKomisiNota, BarisSaldoKomisi, FilterBayarKomisi, FilterKomisiNota } from "./jenis-laporan.ts";
-import { cekSaldoKas, type Ctx, type M, type MutasiPalsu, Tolak } from "./palsu-dasar.ts";
+import { cekSaldoKas, type Ctx, kanon, type M, type MutasiPalsu, Tolak } from "./palsu-dasar.ts";
 import { bacaPilihan, bacaTeks, bacaUuid, uang } from "./palsu-keuangan.ts";
 import type { PelangganPalsu } from "./palsu-pelanggan.ts";
 
@@ -51,7 +55,14 @@ export interface IndukKomisi {
   sesiHariIni: (c: Ctx) => string;
   /** _pengaturan_pajak_berlaku */
   pajakBerlaku: (toko: string, tanggal: string) => { komisiDasarPersen: number; komisiTarifBp: number; komisiKodeObjek: string | null } | null;
+  /** _pakai_persetujuan (keys 'muatan', 'oleh_pemilik') */
+  pakai: (c: Ctx, idP: string, jenis: string, nilai: number | null, cocok: M) => void;
+  /** the approval request of this store, if any */
+  permintaan: (toko: string, id: string) => { jenisAksi: string; rincian: unknown; dipakai: boolean } | undefined;
 }
+
+/** _potret_penerima_komisi: the recipient as the owner sees him in the request. */
+const potret = (p: PelangganPalsu) => ({ penerima_nama: p.nama, jenis_identitas: p.jenisIdentitas, nomor_identitas: p.nomorIdentitas });
 
 export class KomisiPalsu {
   private readonly bayar: BayarKomisiPalsu[] = [];
@@ -75,6 +86,50 @@ export class KomisiPalsu {
     if (aksi === "bayar_komisi") return this.bayarKomisi(c, m);
     if (aksi === "batalkan_bayar_komisi") return this.batalkan(c, m);
     return null;
+  }
+
+  /** _rincian_komisi: the payload's six keys in one fixed form (absent, null or blank = null; any other key dropped). */
+  private bentuk(m: M, awalan: string) {
+    return {
+      penerima_id: bacaUuid(m, "penerima_id", true, `${awalan}penerima_id`)!,
+      bruto: uang(m, "bruto", true, `${awalan}bruto`, 1)!,
+      tempat: bacaPilihan(m, "tempat", true, `${awalan}tempat`, ["laci", "kas", "rekening"]) as "laci" | "kas" | "rekening",
+      nota_id: bacaUuid(m, "nota_id", false, `${awalan}nota_id`),
+      catatan: bacaTeks(m, "catatan", false, `${awalan}catatan`, 200),
+      neto_tampil: uang(m, "neto_tampil", true, `${awalan}neto_tampil`, 0)!,
+    };
+  }
+
+  /** _periksa_komisi: steps 5-10 of bayar_komisi, run by the payment and by the request of its approval. */
+  private periksa(c: Ctx, r: ReturnType<KomisiPalsu["bentuk"]>) {
+    const { penerima_id: penerimaId, bruto, nota_id: notaId } = r;
+    const p = this.i.pelanggan.find((x) => x.id === penerimaId);                            // 5
+    if (!p || p.id === PELANGGAN_UMUM_ID) throw new Tolak("KOMISI_PENERIMA_TIDAK_VALID", { penerima_id: penerimaId });
+    if (notaId !== null && !this.i.nota.some((n) => n.id === notaId && n.toko_id === c.toko && n.komisi?.penerima_id === p.id)) {   // 6
+      throw new Tolak("NOTA_TIDAK_DITEMUKAN", { nota_id: notaId });
+    }
+    if (notaId !== null && this.i.nota.some((n) => n.id === notaId && n.status !== "aktif")) throw new Tolak("NOTA_SUDAH_BERAKHIR", { nota_id: notaId });   // 6b (decision 399)
+    const pj = this.i.pajakBerlaku(c.toko, c.tanggal);                                      // 7
+    if (!pj) throw new Tolak("PENGATURAN_PAJAK_TIDAK_ADA", { tanggal: c.tanggal });
+    let potong;
+    try { potong = potongKomisi(bruto, pj.komisiDasarPersen, pj.komisiTarifBp); } catch (e) { throw new Tolak((e as { kode?: string }).kode ?? "MUATAN_TIDAK_VALID"); }
+    const saldo = this.saldo(c.toko, p.id);                                                 // 8
+    if (bruto > saldo) throw new Tolak("KOMISI_MELEBIHI_SALDO", { saldo });
+    if (pj.komisiDasarPersen > 0 && pj.komisiTarifBp > 0 && !((p.jenisIdentitas === "npwp" || p.jenisIdentitas === "nik") && /^[0-9]{16}$/.test(p.nomorIdentitas ?? ""))) {   // 9 (decision 399: judged on the rate, not on this payment's pph21)
+      throw new Tolak("KOMISI_PERLU_IDENTITAS", { penerima_id: p.id });
+    }
+    if (potong.neto < 1) throw new Tolak("KOMISI_TIDAK_VALID", { bruto, pph21: potong.pph21 });
+    if (r.neto_tampil !== potong.neto) throw new Tolak("KOMISI_BERUBAH", { bruto, pph21: potong.pph21, neto: potong.neto });   // 10
+    return { p, pj, potong };
+  }
+
+  /** minta_persetujuan of kind 'komisi' (the caller checked the role): the six keys (the place: laci for anyone but the pemilik), the
+   *  payment's own checks, and the recipient's name and identity as they are now; nilai_banding = bruto. */
+  rincianMinta(c: Ctx, rincian: M): { rincian: M; nilai: number } {
+    const r = this.bentuk(rincian, "rincian.");
+    if (r.tempat !== "laci" && c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "tempat", peran: c.peran, toko_id: c.toko });
+    const { p } = this.periksa(c, r);
+    return { rincian: { ...r, ...potret(p) }, nilai: r.bruto };
   }
 
   private cekPeran(aksi: string, c: Ctx): void {
@@ -165,34 +220,27 @@ export class KomisiPalsu {
   private bayarKomisi(c: Ctx, m: M): unknown {
     this.cekPeran("bayar_komisi", c);                                                       // 1
     this.versi(m);                                                                          // 2
-    const penerimaId = bacaUuid(m, "penerima_id", true, "penerima_id")!;
-    const bruto = uang(m, "bruto", true, "bruto", 1)!;
-    const tempat = bacaPilihan(m, "tempat", true, "tempat", ["laci", "kas", "rekening"]) as "laci" | "kas" | "rekening";
-    const notaId = bacaUuid(m, "nota_id", false, "nota_id");
-    const catatan = bacaTeks(m, "catatan", false, "catatan", 200);
-    const tampil = uang(m, "neto_tampil", true, "neto_tampil", 0)!;
+    const r = this.bentuk(m, "");
+    const { bruto, tempat, nota_id: notaId, catatan } = r;
+    const setuju = bacaUuid(m, "persetujuan_id", false, "persetujuan_id");
     if (tempat !== "laci" && c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "tempat", peran: c.peran, toko_id: c.toko });
     let sesiId: string | null = null;                                                       // 4
     if (tempat === "laci") sesiId = this.i.sesiHariIni(c);
     else if (c.tanggal < this.i.mulaiJual(c.toko)) throw new Tolak("BELUM_MULAI_JUAL", { mulai_jual: this.i.mulaiJual(c.toko) });
-    const p = this.i.pelanggan.find((x) => x.id === penerimaId);                            // 5
-    if (!p || p.id === PELANGGAN_UMUM_ID) throw new Tolak("KOMISI_PENERIMA_TIDAK_VALID", { penerima_id: penerimaId });
-    if (notaId !== null && !this.i.nota.some((n) => n.id === notaId && n.toko_id === c.toko && n.komisi?.penerima_id === p.id)) {   // 6
-      throw new Tolak("NOTA_TIDAK_DITEMUKAN", { nota_id: notaId });
-    }
-    if (notaId !== null && this.i.nota.some((n) => n.id === notaId && n.status !== "aktif")) throw new Tolak("NOTA_SUDAH_BERAKHIR", { nota_id: notaId });   // 6b (decision 399)
-    const pj = this.i.pajakBerlaku(c.toko, c.tanggal);                                      // 7
-    if (!pj) throw new Tolak("PENGATURAN_PAJAK_TIDAK_ADA", { tanggal: c.tanggal });
-    let potong;
-    try { potong = potongKomisi(bruto, pj.komisiDasarPersen, pj.komisiTarifBp); } catch (e) { throw new Tolak((e as { kode?: string }).kode ?? "MUATAN_TIDAK_VALID"); }
-    const saldo = this.saldo(c.toko, p.id);                                                 // 8
-    if (bruto > saldo) throw new Tolak("KOMISI_MELEBIHI_SALDO", { saldo });
-    if (pj.komisiDasarPersen > 0 && pj.komisiTarifBp > 0 && !((p.jenisIdentitas === "npwp" || p.jenisIdentitas === "nik") && /^[0-9]{16}$/.test(p.nomorIdentitas ?? ""))) {   // 9 (decision 399: judged on the rate, not on this payment's pph21)
-      throw new Tolak("KOMISI_PERLU_IDENTITAS", { penerima_id: p.id });
-    }
-    if (potong.neto < 1) throw new Tolak("KOMISI_TIDAK_VALID", { bruto, pph21: potong.pph21 });
-    if (tampil !== potong.neto) throw new Tolak("KOMISI_BERUBAH", { bruto, pph21: potong.pph21, neto: potong.neto });   // 10
+    const { p, pj, potong } = this.periksa(c, r);                                           // 5-10
     if (tempat === "kas") cekSaldoKas(this.i.mutasi, c.toko, potong.neto);                  // 11
+    // [rev 3.54] the approval last, so a payment refused above keeps it; a persetujuan_id sent is used, by any role
+    if (c.peran !== "pemilik" && setuju === null) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "persetujuan_id" });
+    if (setuju !== null) {
+      const kini = potret(p);
+      const q = this.i.permintaan(c.toko, setuju);
+      const x = (q?.rincian ?? {}) as M;
+      if (q && q.jenisAksi === "komisi" && !q.dipakai && x.penerima_id === p.id
+        && kanon({ penerima_nama: x.penerima_nama ?? null, jenis_identitas: x.jenis_identitas ?? null, nomor_identitas: x.nomor_identitas ?? null }) !== kanon(kini)) {
+        throw new Tolak("PERSETUJUAN_TIDAK_COCOK", { persetujuan_id: setuju, kolom: "penerima" });
+      }
+      this.i.pakai(c, setuju, "komisi", bruto, { muatan: { ...r, ...kini }, oleh_pemilik: true });
+    }
     const b: BayarKomisiPalsu = {                                                           // 12
       id: this.i.idBaru("c9b"), tokoId: c.toko, penerimaId: p.id, tanggal: c.tanggal, bruto, dasarPersen: pj.komisiDasarPersen, tarifBp: pj.komisiTarifBp,
       kodeObjek: pj.komisiKodeObjek ?? null, pph21: potong.pph21, neto: potong.neto, tempat, sesiKasId: sesiId, notaId, penerimaNama: p.nama,

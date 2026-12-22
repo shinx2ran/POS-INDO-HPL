@@ -379,6 +379,8 @@ export class AdapterPalsu implements Adapter {
       mutasi: this.mutasi, nota: this.nota, pelanggan: this.pelanggan, idBaru: (awal) => induk.idBaru(awal), sesiHariIni,
       mulaiJual: (toko) => induk.toko.find((t) => t.id === toko)!.mulaiJual,
       pajakBerlaku: (toko, tgl) => induk.beli.berlaku(toko, tgl),
+      pakai: (c, idP, jenis, nilai, cocok) => induk.pakai(c, idP, jenis, nilai, cocok),
+      permintaan: (toko, idP) => induk.minta.find((x) => x.id === idP && x.tokoId === toko),
     });
     this.stok = new StokPalsu({
       barang: this.barang, idBaru: (awal) => induk.idBaru(awal), stokAwal: (toko) => induk.beli.stokAwal.includes(toko),
@@ -931,8 +933,8 @@ export class AdapterPalsu implements Adapter {
   async persetujuanMenungguPemilik(toko: string): Promise<Persetujuan[]> {
     this.jaringan();
     if (this.anggota(toko) !== "pemilik") throw new GalatTransport("PERAN_TIDAK_BOLEH (aborted)", "permission-denied", 403);
-    // [rev 3.49] 'biaya' decision 344, 'pindah_uang' decision 348; [rev 3.51] 'gaji' decision 379
-    return this.menunggu(toko, this.sekarang().getTime(), [...JENIS_PERSETUJUAN_PEMBELIAN, "penyesuaian_stok", "biaya", "pindah_uang", "gaji"]);
+    // [rev 3.49] 'biaya' decision 344, 'pindah_uang' decision 348; [rev 3.51] 'gaji' decision 379; [rev 3.54] 'komisi' decision 400
+    return this.menunggu(toko, this.sekarang().getTime(), [...JENIS_PERSETUJUAN_PEMBELIAN, "penyesuaian_stok", "biaya", "pindah_uang", "gaji", "komisi"]);
   }
   private menunggu(toko: string, kini: number, jenis: readonly string[]): Persetujuan[] {
     return this.minta.filter((m) => m.tokoId === toko && !m.putusan && m.kedaluwarsa > kini && jenis.includes(m.jenisAksi))
@@ -1297,7 +1299,7 @@ export class AdapterPalsu implements Adapter {
 
   /** minta_persetujuan for the seven purchase kinds (_minta_persetujuan_pembelian, decision 201); [rev 3.49] and 'biaya' (decision 344): asked by the
    *  owner, or by the admin where admin_penuh; never a kasir's or a senior's; [rev 3.49] and 'pindah_uang' (decision 348): the same shape,
-   *  asked by a kasir, a kasir_senior or the owner. */
+   *  asked by a kasir, a kasir_senior or the owner; [rev 3.54] and 'komisi' (decision 400): the same askers, the checks of KomisiPalsu. */
   private mintaPembelian(c: Ctx, m: M) {
     const jenis = String(m.jenis_aksi);
     const sendiri = ["pembelian", "pembagian_ongkir", "bayar_supplier", "biaya", "pindah_uang"].includes(jenis);
@@ -1307,7 +1309,7 @@ export class AdapterPalsu implements Adapter {
     } else if (jenis === "gaji") {
       // [rev 3.51] (decision 379) the owner or ANY admin of the store (no admin_penuh check)
       if (c.peran !== "pemilik" && c.peran !== "admin") throw new Tolak("PERAN_TIDAK_BOLEH", { jenis_aksi: jenis, peran: c.peran, toko_id: c.toko });
-    } else if (jenis === "pindah_uang") {
+    } else if (jenis === "pindah_uang" || jenis === "komisi") {
       if (c.peran !== "kasir" && c.peran !== "kasir_senior" && c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { jenis_aksi: jenis, peran: c.peran, toko_id: c.toko });
     } else if (sendiri) {
       if (c.peran === "kasir") throw new Tolak("PERAN_TIDAK_BOLEH", { jenis_aksi: jenis, peran: c.peran, toko_id: c.toko });
@@ -1325,6 +1327,11 @@ export class AdapterPalsu implements Adapter {
       const g = this.gaji.rincianMinta(c, r);
       r = g.rincian;
       nilai = g.nilai;
+    } else if (jenis === "komisi") {
+      if (rujukan) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "rujukan_id" });
+      const k = this.komisi.rincianMinta(c, r);
+      r = k.rincian;
+      nilai = k.nilai;
     } else if (sendiri) {
       if (rujukan) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "rujukan_id" });
       const k = jenis === "pembelian" ? "total_tampil" : "jumlah";
@@ -1597,7 +1604,7 @@ export class AdapterPalsu implements Adapter {
           throw new Tolak("PERAN_TIDAK_BOLEH", { jenis_aksi: m.jenis_aksi, peran: c.peran, toko_id: c.toko });
         }
         if ((JENIS_PERSETUJUAN_PEMBELIAN as readonly string[]).includes(String(m.jenis_aksi)) || m.jenis_aksi === "biaya" || m.jenis_aksi === "pindah_uang"
-          || m.jenis_aksi === "gaji") {
+          || m.jenis_aksi === "gaji" || m.jenis_aksi === "komisi") {
           return { data: this.mintaPembelian(c, m), peringatan };
         }
         if (m.jenis_aksi === "penyesuaian_stok") return { data: this.mintaStok(c, m), peringatan };
@@ -2383,8 +2390,8 @@ export class AdapterPalsu implements Adapter {
     if (r.putusan) return amplop(false, "PERSETUJUAN_SUDAH_DIPUTUSKAN", null);
     if (r.kedaluwarsa < this.sekarang().getTime()) return amplop(false, "PERSETUJUAN_KEDALUWARSA", null);
     // [rev 3.8] only the owner decides the purchase kinds; [rev 3.49] and 'biaya' (decision 344) and 'pindah_uang' (decision 348)
-    // [rev 3.51] and 'gaji' (decision 379)
-    if (([...JENIS_PERSETUJUAN_PEMBELIAN, "biaya", "pindah_uang", "gaji"] as readonly string[]).includes(r.jenisAksi) && peran !== "pemilik") {
+    // [rev 3.51] and 'gaji' (decision 379); [rev 3.54] and 'komisi' (decision 400)
+    if (([...JENIS_PERSETUJUAN_PEMBELIAN, "biaya", "pindah_uang", "gaji", "komisi"] as readonly string[]).includes(r.jenisAksi) && peran !== "pemilik") {
       return amplop(false, "PERAN_TIDAK_BOLEH", null, { jenis_aksi: r.jenisAksi, peran, toko_id: x.toko });
     }
     const sendiri = penyetuju.uid === r.dimintaOleh;
