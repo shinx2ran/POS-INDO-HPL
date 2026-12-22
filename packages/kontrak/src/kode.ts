@@ -232,6 +232,12 @@ export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   PROYEK_SUDAH_ADA: "Tukang ini sudah punya proyek dengan nama itu.",
   PROYEK_TUKANG_TETAP: "Tukang sebuah proyek tidak bisa diganti. Buat proyek baru.",
   KOMISI_BERUBAH: "Nilai komisi berubah. Periksa lagi, lalu simpan.",
+  // [rev 3.53] the commission payment (decisions 389-393)
+  KOMISI_MELEBIHI_SALDO: "Jumlah melebihi saldo komisi tukang ini.",
+  KOMISI_PERLU_IDENTITAS: "Tukang ini belum punya NIK atau NPWP 16 angka. Lengkapi dulu di data pelanggan, baru komisinya bisa dibayar.",
+  KOMISI_LEWAT_MENU_KOMISI: "Komisi dibayar lewat menu Proyek & Komisi atau saat nota disimpan, supaya tercatat atas nama tukangnya.",
+  BAYAR_KOMISI_TIDAK_DITEMUKAN: "Pembayaran komisi tidak ditemukan.",
+  BAYAR_KOMISI_SUDAH_BATAL: "Pembayaran komisi ini sudah dibatalkan.",
   // the guard codes (PT422, raised by triggers; reported to the device as ATURAN_DILANGGAR)
   TULIS_LANGSUNG_DITOLAK: "Tulis langsung ke tabel ditolak",
   HANYA_TAMBAH: "Data ini hanya boleh ditambah",

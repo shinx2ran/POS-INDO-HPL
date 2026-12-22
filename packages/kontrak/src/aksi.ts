@@ -80,6 +80,8 @@ export const AKSI = [
   "simpan_slip_gaji",
   "batalkan_slip_gaji",
   "bayar_gaji",
+  "bayar_komisi", // [rev 3.53] (decision 391)
+  "batalkan_bayar_komisi", // [rev 3.53] (decision 392)
   "simpan_aset_tetap",
   "lepas_aset_tetap",
   "simpan_pinjaman",
@@ -168,6 +170,9 @@ export const PERAN_AKSI: Readonly<Record<Aksi, readonly Peran[]>> = Object.freez
   batalkan_slip_gaji: ["pemilik", "admin"],
   // [rev 3.51] (decisions 378, 379) the payment: the owner directly, ANY admin of the store with the owner's approval
   bayar_gaji: ["pemilik", "admin"],
+  // [rev 3.53] (decisions 391, 392) never admin; kas and rekening the owner's only (checked in the body)
+  bayar_komisi: ["kasir", "kasir_senior", "pemilik"],
+  batalkan_bayar_komisi: ["pemilik"],
   simpan_aset_tetap: ["pemilik"],
   lepas_aset_tetap: ["pemilik"],
   simpan_pinjaman: ["pemilik"],
@@ -246,6 +251,8 @@ export const JALUR_AKSI: Readonly<Record<Aksi, readonly Jalur[]>> = Object.freez
   simpan_slip_gaji: ["A", "B", "C", "T"],
   batalkan_slip_gaji: ["A", "B", "C", "T"],
   bayar_gaji: ["A", "B", "C", "T"],
+  bayar_komisi: ["A", "B", "C", "T"],
+  batalkan_bayar_komisi: ["A", "B", "C", "T"],
   simpan_aset_tetap: ["A", "B", "C", "T"],
   lepas_aset_tetap: ["A", "B", "C", "T"],
   simpan_pinjaman: ["A", "B", "C", "T"],

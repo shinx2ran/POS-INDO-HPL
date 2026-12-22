@@ -1613,7 +1613,12 @@ BEGIN
     PERFORM _tolak('PROYEK_TUKANG_TIDAK_VALID', jsonb_build_object('tukang_id', v_tukang));
   END IF;
   IF v_ada THEN
-    SELECT * INTO v_lama FROM proyek WHERE id = v_id FOR UPDATE;
+    -- [rev 3.53] (decision 395) NO KEY UPDATE: a nota's FK check on proyek_id takes KEY SHARE, so a sale naming the
+    -- project is not held up by an edit. The UPDATE below names nama_kunci (a column of proyek_tukang_nama_uidx) only
+    -- when the name key changes: with a BEFORE trigger on the table PostgreSQL locks the row FOR UPDATE whenever the
+    -- SET list names a unique-index column, changed or not. So only a rename to a new name key still holds a sale
+    -- naming the project until this action commits.
+    SELECT * INTO v_lama FROM proyek WHERE id = v_id FOR NO KEY UPDATE;
     v_baru := v_lama;
     v_baru.nama := coalesce(v_nama, v_lama.nama);
     v_baru.pemilik_rumah := CASE WHEN p ? 'pemilik_rumah' THEN v_pemilik ELSE v_lama.pemilik_rumah END;
@@ -1639,9 +1644,15 @@ BEGIN
     RETURNING * INTO v_baru;
     PERFORM _audit(ctx, NULL, 'proyek', v_baru.id::text, NULL, to_jsonb(v_baru));
   ELSIF (to_jsonb(v_baru) - 'diubah_pada' - 'diubah_oleh') IS DISTINCT FROM (to_jsonb(v_lama) - 'diubah_pada' - 'diubah_oleh') THEN
-    UPDATE proyek SET nama = v_baru.nama, nama_kunci = v_baru.nama_kunci, pemilik_rumah = v_baru.pemilik_rumah,
-           alamat = v_baru.alamat, catatan = v_baru.catatan, aktif = v_baru.aktif, diubah_pada = v_waktu, diubah_oleh = v_uid
-     WHERE id = v_id RETURNING * INTO v_baru;
+    IF v_baru.nama_kunci = v_lama.nama_kunci THEN   -- [rev 3.53] (decision 395) no key column in the SET list: see above
+      UPDATE proyek SET nama = v_baru.nama, pemilik_rumah = v_baru.pemilik_rumah,
+             alamat = v_baru.alamat, catatan = v_baru.catatan, aktif = v_baru.aktif, diubah_pada = v_waktu, diubah_oleh = v_uid
+       WHERE id = v_id RETURNING * INTO v_baru;
+    ELSE
+      UPDATE proyek SET nama = v_baru.nama, nama_kunci = v_baru.nama_kunci, pemilik_rumah = v_baru.pemilik_rumah,
+             alamat = v_baru.alamat, catatan = v_baru.catatan, aktif = v_baru.aktif, diubah_pada = v_waktu, diubah_oleh = v_uid
+       WHERE id = v_id RETURNING * INTO v_baru;
+    END IF;
     PERFORM _audit(ctx, NULL, 'proyek', v_id::text, to_jsonb(v_lama), to_jsonb(v_baru));
   END IF;
   RETURN jsonb_build_object('data', jsonb_build_object('proyek', _json_baris(to_jsonb(v_baru))), 'peringatan', '[]'::jsonb);

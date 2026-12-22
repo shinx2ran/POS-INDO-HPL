@@ -69,11 +69,18 @@ describe("catat_kas_keluar (4.10)", () => {
     expect(ok.data.mutasi_uang).toMatchObject({ persetujuan_id: id, jumlah: -700000 });
   });
 
-  it("the bank account: owner only, only biaya / prive / komisi_dibayar / kas_keluar_lain, no drawer, no limit", async () => {
+  it("the bank account: owner only, only biaya / prive / kas_keluar_lain, no drawer, no limit; komisi_dibayar nowhere (rev 3.53)", async () => {
     expect(await aksi(k, KASIR, CV, "catat_kas_keluar", { versi: 1, jenis: "biaya", tempat: "rekening", jumlah: 1, catatan: "Uji" }, o1))
       .toMatchObject({ kode: "PERAN_TIDAK_BOLEH", rincian: { kolom: "tempat" } });
     expect(await aksi(k, PEMILIK, CV, "catat_kas_keluar", { versi: 1, jenis: "pembelian_tunai", tempat: "rekening", jumlah: 1, catatan: "Uji" }, o1))
       .toMatchObject({ kode: "JENIS_TIDAK_BOLEH_DI_REKENING", rincian: { jenis: "pembelian_tunai" } });
+    // [rev 3.53] (decision 393) a commission is paid by bayar_komisi only, on either place, before any other check of the kind
+    for (const tempat of ["laci", "rekening"]) {
+      expect(await aksi(k, PEMILIK, CV, "catat_kas_keluar", { versi: 1, jenis: "komisi_dibayar", tempat, jumlah: 1, catatan: "Komisi uji" }, o1))
+        .toMatchObject({ kode: "KOMISI_LEWAT_MENU_KOMISI", rincian: { jenis: "komisi_dibayar" } });
+    }
+    expect((await aksi(k, KASIR, CV, "catat_kas_keluar", { versi: 1, jenis: "komisi_dibayar", jumlah: 1, catatan: "Komisi uji" }, o1)).kode)
+      .toBe("KOMISI_LEWAT_MENU_KOMISI");
     const j = await aksiOk(k, PEMILIK, CV, "catat_kas_keluar", { versi: 1, jenis: "prive", tempat: "rekening", jumlah: 9000000, catatan: "Prive uji" }, o1);
     expect(j.data.mutasi_uang).toMatchObject({ tempat: "rekening", sesi_kas_id: null, jumlah: -9000000 });
   });

@@ -1,4 +1,4 @@
-// The 51 unique indexes of 2.3 ([rev 3.28] barang_kembaran_uidx; [rev 3.45] the two of 8.6 (5); [rev 3.49] mutasi_uang_pindah_tempat_uidx and mutasi_uang_membalik_uidx; [rev 3.50] the four of the PO tables; [rev 3.51] the two of the payroll and mutasi_uang_slip_dibayar_uidx; [rev 3.52] proyek_tukang_nama_uidx) (indexName of the @unique types in schema.gql, created by SQL Connect;
+// The 52 unique indexes of 2.3 ([rev 3.53] mutasi_uang_bayar_komisi_dibayar_uidx; [rev 3.28] barang_kembaran_uidx; [rev 3.45] the two of 8.6 (5); [rev 3.49] mutasi_uang_pindah_tempat_uidx and mutasi_uang_membalik_uidx; [rev 3.50] the four of the PO tables; [rev 3.51] the two of the payroll and mutasi_uang_slip_dibayar_uidx; [rev 3.52] proyek_tukang_nama_uidx) (indexName of the @unique types in schema.gql, created by SQL Connect;
 // periksa_aturan checks they exist; rev 3.4 dropped pelanggan_nama_toqoo_kunci_uidx with its column). For each, a row that passes every row rule but repeats the key of
 // a world row is refused 23505 naming that index. Runs inside pos.rutin, rolled back.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -30,6 +30,7 @@ const KASUS: [string, string, Baris, Langkah[]?][] = [
   ["mutasi_stok_membalik_uidx", "MS4", {}],
   ["mutasi_uang_membalik_uidx", "MU18", {}], // [rev 3.49] one cancellation per expense (decision 345)
   ["mutasi_uang_slip_dibayar_uidx", "MU19", {}], // [rev 3.51] one payment per pay slip (decision 378)
+  ["mutasi_uang_bayar_komisi_dibayar_uidx", "MU22", {}], // [rev 3.53] one money row per commission payment (decision 389)
   ["mutasi_uang_pindah_tempat_uidx", "MU15", {}], // [rev 3.49] one row per transfer and place (decision 339)
   ["nota_mengganti_nota_uidx", "N2", { nomor: "CV-0105-001-H", kunci_perangkat: K(2) }],
   ["nota_toko_keranjang_uidx", "N1", { nomor_urut: 3, nomor: "CV-0105-003", kunci_perangkat: K(3), keranjang_id: K(4) },
@@ -73,11 +74,11 @@ afterAll(async () => {
   await db?.tutup();
 });
 
-it("the database has exactly these 51 unique indexes (besides primary keys), each UNIQUE", async () => {
+it("the database has exactly these 52 unique indexes (besides primary keys), each UNIQUE", async () => {
   const r = await db.klien.query(`SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
     WHERE c.relnamespace = 'public'::regnamespace AND i.indisunique AND NOT i.indisprimary ORDER BY 1`);
   expect(r.rows.map((x) => x.relname)).toEqual(KASUS.map(([n]) => n).sort());
-  expect(new Set(KASUS.map(([n]) => n)).size).toBe(51);
+  expect(new Set(KASUS.map(([n]) => n)).size).toBe(52);
 });
 
 describe("a repeated key is refused 23505 by its index", () => {

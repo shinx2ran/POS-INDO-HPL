@@ -246,6 +246,8 @@ END $$;
 -- JENIS_KAS_TIDAK_BOLEH here (catat_uang_pemilik and the asset actions record them).
 -- [rev 3.45] 8.6 (1): 'rekening' before the store's mulai_jual is BELUM_MULAI_JUAL {mulai_jual}, as
 -- catat_kas_masuk; 'laci' is unchanged (practice use of the drawer before that day is outside the books).
+-- [rev 3.53] (decision 393) jenis 'komisi_dibayar' is KOMISI_LEWAT_MENU_KOMISI {jenis}: a commission is paid only by
+-- bayar_komisi, which names its recipient and withholds PPh 21. The rows written before stay and every sum counts them.
 CREATE OR REPLACE FUNCTION _aksi_catat_kas_keluar(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -261,8 +263,11 @@ BEGIN
                                                           'jual_aset', 'setor_pajak') THEN
     PERFORM _tolak('JENIS_KAS_TIDAK_BOLEH', jsonb_build_object('jenis', m ->> 'jenis'));
   END IF;
+  IF _m_jenis(m, 'jenis') = 'string' AND m ->> 'jenis' = 'komisi_dibayar' THEN   -- [rev 3.53] (decision 393)
+    PERFORM _tolak('KOMISI_LEWAT_MENU_KOMISI', jsonb_build_object('jenis', 'komisi_dibayar'));
+  END IF;
   v_jenis := _m_pilihan(m, 'jenis', true, 'jenis',
-                        ARRAY['biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar', 'pengembalian', 'kas_keluar_lain']);
+                        ARRAY['biaya', 'pembelian_tunai', 'prive', 'pengembalian', 'kas_keluar_lain']);
   v_tempat := coalesce(_m_pilihan(m, 'tempat', false, 'tempat', ARRAY['laci', 'rekening']), 'laci');
   v_lama := _m_bool(m, 'utang_supplier_lama', 'utang_supplier_lama', false);
   v_jumlah := _m_uang(m, 'jumlah', true, 'jumlah', 1, 9000000000000);
@@ -273,7 +278,7 @@ BEGIN
   IF v_tempat = 'rekening' AND v_peran <> 'pemilik' THEN
     PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'tempat', 'peran', v_peran, 'toko_id', v_toko));
   END IF;
-  IF v_tempat = 'rekening' AND v_jenis NOT IN ('biaya', 'prive', 'komisi_dibayar', 'kas_keluar_lain') THEN
+  IF v_tempat = 'rekening' AND v_jenis NOT IN ('biaya', 'prive', 'kas_keluar_lain') THEN
     PERFORM _tolak('JENIS_TIDAK_BOLEH_DI_REKENING', jsonb_build_object('jenis', v_jenis));
   END IF;
   IF v_lama AND v_jenis <> 'kas_keluar_lain' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'utang_supplier_lama')); END IF;

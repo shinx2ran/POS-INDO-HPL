@@ -90,6 +90,23 @@ query DaftarProyek($toko: UUID!, $cari: String!, $tukang: UUID, $aktif: Boolean,
   }
 }
 
+# [rev 3.53] operasional, class jual (decision 396). The tax facts of the till (8.3 VPajakKasir): every tax settings row
+# of the store, ordered as PengaturanPajakToko, with only what the device needs to compute a commission (hitungKomisi)
+# and print a PKP receipt; a plain kasir cannot read PengaturanPajakToko (class pembelian).
+query PajakKasir($toko: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
+  vPajakKasirs(where: { tokoId: { eq: $toko } }, orderBy: [{ berlakuMulai: ASC }, { dibuatPada: ASC }], limit: 100) {
+    berlakuMulai dibuatPada pkp aturanPembulatan tarifPpnBp dppPembilang dppPenyebut komisiSelisihPenuh komisiDasarPersen
+    komisiTarifBp
+  }
+}
+
 # operasional. [rev 3.7] One customer of the store by id, active or not (the Koreksi screen and a held cart carry the
 # old nota's customer, 4.5 "The Koreksi screen"; decision 191): a page of DaftarPelanggan may not hold it.
 query PelangganById($toko: UUID!, $id: UUID!)
@@ -1064,6 +1081,39 @@ query KomisiNota($toko: UUID!, $dari: Date!, $sampai: Date!, $penerima: UUID, $p
     orderBy: [{ tanggal: ASC }, { nomor: ASC }, { notaId: ASC }], limit: $batas, offset: $lewati) {
     tokoId notaId nomor tanggal status pelangganId pembeliNama proyekId proyekNama penerimaId penerimaNama total komisiJumlah
     kasirUid kasirNama
+  }
+}
+
+# [rev 3.53] pemilik (decisions 389-392). The commission payments (8.3 VBayarKomisi) dated in the range, with their PPh 21,
+# place, identity snapshot and status; filters by recipient and status ('dibayar' | 'dibatalkan'); paged.
+query BayarKomisi($toko: UUID!, $dari: Date!, $sampai: Date!, $penerima: UUID, $status: String, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vBayarKomisis(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, penerimaId: { eq: $penerima },
+      status: { eq: $status } },
+    orderBy: [{ tanggal: ASC }, { dibuatPada: ASC }, { bayarKomisiId: ASC }], limit: $batas, offset: $lewati) {
+    tokoId bayarKomisiId tanggal dibuatPada penerimaId penerimaNama jenisIdentitas nomorIdentitas bruto dasarPersen tarifBp
+    kodeObjek pph21 neto tempat sesiKasId notaId notaNomor status dibatalkanPada alasanBatal dibatalkanOleh catatan dibuatOleh
+    dibuatOlehNama
+  }
+}
+
+# [rev 3.53] pemilik (decision 389). The commission balance per recipient (8.3 VSaldoKomisi): only recipients with a nota
+# commission or a payment in this store; accrued, paid (bruto), PPh 21 withheld and the balance (may be negative); paged.
+query SaldoKomisi($toko: UUID!, $penerima: UUID, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vSaldoKomisis(where: { tokoId: { eq: $toko }, penerimaId: { eq: $penerima } },
+    orderBy: [{ nama: ASC }, { penerimaId: ASC }], limit: $batas, offset: $lewati) {
+    tokoId penerimaId nama terimaKomisi identitasLengkap akrual dibayar pph21 saldo
   }
 }
 

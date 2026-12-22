@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DbUji, PERAN_PENULIS_UJI } from "./hitung-bantu.ts";
-import { BRG, CV, KASIR, PEMILIK, PLG1, SJ, TOKO2, aksiOk, isiUji } from "./isi-uji.ts";
+import { BRG, CV, KASIR, PEMILIK, PLG1, SJ, TOKO2, aksi, aksiOk, isiUji } from "./isi-uji.ts";
 import { rutin, simpanNota } from "./jual-bantu.ts";
 import { SUP, beli, muatanBeli, setuju, siapkanBeli } from "./beli-bantu.ts";
 import { pada } from "./opname-bantu.ts";
@@ -150,7 +150,10 @@ describe("Laporan pengeluaran: the drawer cash-outs (laporan) and every money-ou
   it("5 January: the cash-outs of every kind, two supplier payments, a deposit and a cash-in", async () => {
     M.biaya = await keluar(KASIR, { jenis: "biaya", jumlah: 50000, catatan: "Bensin uji" }, "11:00");
     M.tunai = await keluar(KASIR, { jenis: "pembelian_tunai", jumlah: 30000, catatan: "Paku uji" }, "11:05");
-    M.komisi = await keluar(KASIR, { jenis: "komisi_dibayar", jumlah: 25000, catatan: "Komisi uji" }, "11:10");
+    // [rev 3.53] (decision 393) a commission is no cash-out kind any more: bayar_komisi pays it (komisi-bayar.test.ts
+    // shows its rows in these views)
+    expect((await aksi(k, KASIR, CV, "catat_kas_keluar", { versi: 1, jenis: "komisi_dibayar", jumlah: 25000, catatan: "Komisi uji" },
+      pada("11:10", JAN))).kode).toBe("KOMISI_LEWAT_MENU_KOMISI");
     M.lama = await keluar(KASIR, { jenis: "kas_keluar_lain", utang_supplier_lama: true, jumlah: 100000, catatan: "Supplier Uji A-1" }, "11:15");
     M.retur = await keluar(KASIR, { jenis: "pengembalian", retur_toqoo: true, jumlah: 20000, catatan: "Retur Toqoo uji" }, "11:20");
     M.prive = await keluar(PEMILIK, { jenis: "prive", tempat: "rekening", jumlah: 1000000, catatan: "Prive uji" }, "11:25");
@@ -174,24 +177,23 @@ describe("Laporan pengeluaran: the drawer cash-outs (laporan) and every money-ou
     });
   });
 
-  it("VLaporanPengeluaran: the drawer rows a cashier enters, 225,000, no supplier payment, prive or bank row", async () => {
+  it("VLaporanPengeluaran: the drawer rows a cashier enters, 200,000, no supplier payment, prive or bank row", async () => {
     const r = await baris("VLaporanPengeluaran", "toko_id = $1 AND tanggal = $2", [CV, JAN]);
     expect(r.map((y) => pilih(y, ["mutasi_uang_id", "tempat", "jenis", "jumlah", "retur_toqoo", "utang_supplier_lama", "kategori_biaya"]))
       .sort((a, b) => a.jenis.localeCompare(b.jenis))).toEqual([
       { mutasi_uang_id: M.biaya, tempat: "laci", jenis: "biaya", jumlah: 50000, retur_toqoo: false, utang_supplier_lama: false, kategori_biaya: "Transport" },
       { mutasi_uang_id: M.lama, tempat: "laci", jenis: "kas_keluar_lain", jumlah: 100000, retur_toqoo: false, utang_supplier_lama: true, kategori_biaya: null },
-      { mutasi_uang_id: M.komisi, tempat: "laci", jenis: "komisi_dibayar", jumlah: 25000, retur_toqoo: false, utang_supplier_lama: false, kategori_biaya: null },
       { mutasi_uang_id: M.tunai, tempat: "laci", jenis: "pembelian_tunai", jumlah: 30000, retur_toqoo: false, utang_supplier_lama: false, kategori_biaya: null },
       { mutasi_uang_id: M.retur, tempat: "laci", jenis: "pengembalian", jumlah: 20000, retur_toqoo: true, utang_supplier_lama: false, kategori_biaya: null }]);
-    expect(r.reduce((a, y) => a + y.jumlah, 0)).toBe(225000);
+    expect(r.reduce((a, y) => a + y.jumlah, 0)).toBe(200000);
     expect(Object.keys(r[0]!)).not.toContain("supplier_nama");
   });
 
-  it("VLaporanPengeluaranNilai: every money-out row, 1,700,000 (225,000 + prive 1,000,000 + bank biaya 75,000 + suppliers 400,000)", async () => {
+  it("VLaporanPengeluaranNilai: every money-out row, 1,675,000 (200,000 + prive 1,000,000 + bank biaya 75,000 + suppliers 400,000)", async () => {
     const r = await baris("VLaporanPengeluaranNilai", "toko_id = $1 AND tanggal = $2", [CV, JAN]);
-    expect(r.reduce((a, y) => a + y.jumlah, 0)).toBe(1700000);
+    expect(r.reduce((a, y) => a + y.jumlah, 0)).toBe(1675000);
     const urut = (x: J[]) => x.sort((a, b) => a.mutasi_uang_id.localeCompare(b.mutasi_uang_id));
-    const tambahan = r.filter((y) => ![M.biaya, M.tunai, M.komisi, M.lama, M.retur].includes(y.mutasi_uang_id));
+    const tambahan = r.filter((y) => ![M.biaya, M.tunai, M.lama, M.retur].includes(y.mutasi_uang_id));
     expect(urut(tambahan.map((y) => pilih(y, ["mutasi_uang_id", "tempat", "jenis", "jumlah", "supplier_nama"])))).toEqual(urut([
       { mutasi_uang_id: M.bank, tempat: "rekening", jenis: "biaya", jumlah: 75000, supplier_nama: null },
       { mutasi_uang_id: M.sup_laci, tempat: "laci", jenis: "bayar_supplier", jumlah: 200000, supplier_nama: "Toko Paku Uji" },
@@ -199,7 +201,7 @@ describe("Laporan pengeluaran: the drawer cash-outs (laporan) and every money-ou
       { mutasi_uang_id: M.prive, tempat: "rekening", jenis: "prive", jumlah: 1000000, supplier_nama: null }]));
     // totals per jenis; the utang_supplier_lama and retur_toqoo rows apart
     const per = Object.fromEntries([...new Set(r.map((y) => y.jenis))].sort().map((j) => [j, r.filter((y) => y.jenis === j).reduce((a, y) => a + y.jumlah, 0)]));
-    expect(per).toEqual({ bayar_supplier: 400000, biaya: 125000, kas_keluar_lain: 100000, komisi_dibayar: 25000, pembelian_tunai: 30000,
+    expect(per).toEqual({ bayar_supplier: 400000, biaya: 125000, kas_keluar_lain: 100000, pembelian_tunai: 30000,
       pengembalian: 20000, prive: 1000000 });
     expect([r.filter((y) => y.utang_supplier_lama).reduce((a, y) => a + y.jumlah, 0), r.filter((y) => y.retur_toqoo).reduce((a, y) => a + y.jumlah, 0)])
       .toEqual([100000, 20000]);

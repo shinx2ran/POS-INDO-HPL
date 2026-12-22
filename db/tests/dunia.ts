@@ -96,6 +96,9 @@ export const KRY1 = id(551), KRY2 = id(552), KRY3 = id(553), SLG1 = id(554), SLG
 export const MU19 = id(557), MU20 = id(558), MU21 = id(559);
 // [rev 3.52] 2.3.55 a project of the tukang C2 (decision 385)
 export const PRY1 = id(561);
+// [rev 3.53] 2.3.56 the commission payments to C1 (N2 names him, 500): BKM1 400 from the drawer for N2 (PPh 21 10, neto
+// 390: MU22); BKM2 100 from the office cash at a rate of 0 (MU23), cancelled by its mirror MU24
+export const BKM1 = id(571), BKM2 = id(572), MU22 = id(573), MU23 = id(574), MU24 = id(575);
 
 const ubahOleh = { dibuat_pada: W, diubah_pada: W, diubah_oleh: U1 };
 
@@ -538,6 +541,20 @@ export const DUNIA: Langkah[] = [
     membalik_mutasi_id: MU20, catatan: "Salah hari hadir" })),
   r("SLB1", "slip_gaji_batal", { id: SLB1, slip_gaji_id: SLG2, toko_id: T1, alasan: "Salah hari hadir", dibuat_oleh: U1,
     permintaan_aksi_id: PQ1, dibuat_pada: W2 }),
+  // [rev 3.53] (decisions 389-392) the commission payments: see BKM1 above
+  r("BKM1", "bayar_komisi", { id: BKM1, toko_id: T1, penerima_id: C1, tanggal: TGL, bruto: 400, dasar_persen: 50, tarif_bp: 500,
+    kode_objek: "21-100-03", pph21: 10, neto: 390, tempat: "laci", sesi_kas_id: SK1, nota_id: N2, penerima_nama: "Pelanggan Uji",
+    jenis_identitas: "nik", nomor_identitas: "1000000000000001", catatan: "Komisi nota", dibuat_oleh: U1, permintaan_aksi_id: PQ1,
+    dibuat_pada: W }),
+  r("BKM2", "bayar_komisi", { id: BKM2, toko_id: T1, penerima_id: C1, tanggal: TGL, bruto: 100, dasar_persen: 50, tarif_bp: 0,
+    kode_objek: null, pph21: 0, neto: 100, tempat: "kas", sesi_kas_id: null, nota_id: null, penerima_nama: "Pelanggan Uji",
+    jenis_identitas: null, nomor_identitas: null, catatan: null, dibuat_oleh: U1, permintaan_aksi_id: PQ1, dibuat_pada: W }),
+  r("MU22", "mutasi_uang", uang({ id: MU22, jenis: "komisi_dibayar", jumlah: -390, bayar_komisi_id: BKM1, bayar_komisi_dibayar: BKM1,
+    catatan: "Komisi Pelanggan Uji; Komisi nota" })),
+  r("MU23", "mutasi_uang", uang({ id: MU23, jenis: "komisi_dibayar", jumlah: -100, tempat: "kas", sesi_kas_id: null,
+    bayar_komisi_id: BKM2, bayar_komisi_dibayar: BKM2, catatan: "Komisi Pelanggan Uji" })),
+  r("MU24", "mutasi_uang", uang({ id: MU24, jenis: "komisi_dibayar", jumlah: 100, tempat: "kas", sesi_kas_id: null,
+    bayar_komisi_id: BKM2, membalik_mutasi_id: MU23, catatan: "Salah orang", waktu: W2, dibuat_pada: W2 })),
   r("PPM", "permintaan_persetujuan", persetujuan({ id: PPM, jenis_baris: "minta", alasan: "Diskon langganan", diminta_oleh: U1,
     kedaluwarsa_pada: W2 })),
   r("PPP", "permintaan_persetujuan", persetujuan({ id: PPP, jenis_baris: "putusan", permintaan_id: PPM, kunci_putusan: PPM,

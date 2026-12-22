@@ -1,7 +1,7 @@
 -- 0030_penjaga.sql: the guard trigger on every table (spec 2.1 rule 9, 2.2, 2.5).
 --   <t>_penjaga         BEFORE INSERT OR UPDATE OR DELETE, FOR EACH ROW: _penjaga(kebijakan, kolom_boleh)
 --   <t>_tanpa_truncate  BEFORE TRUNCATE, FOR EACH STATEMENT: _tanpa_truncate()
--- on all 59 tables (58 managed + rahasia_pengguna; [rev 3.45] the four tables of 8.6 included; [rev 3.48] cek_faktur_masukan; [rev 3.49] pindah_uang; [rev 3.50] the three PO tables; [rev 3.51] the three payroll tables; [rev 3.52] proyek). Every failure is SQLSTATE PT422 with a guard code
+-- on all 60 tables (59 managed + rahasia_pengguna; [rev 3.45] the four tables of 8.6 included; [rev 3.48] cek_faktur_masukan; [rev 3.49] pindah_uang; [rev 3.50] the three PO tables; [rev 3.51] the three payroll tables; [rev 3.52] proyek; [rev 3.53] bayar_komisi). Every failure is SQLSTATE PT422 with a guard code
 -- (Appendix A "Guard codes"); inside a routine _kode_dari_sqlstate reports it as ATURAN_DILANGGAR.
 -- Re-runnable: CREATE OR REPLACE FUNCTION; DROP TRIGGER IF EXISTS + CREATE TRIGGER.
 
@@ -40,7 +40,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('karyawan', 'ubah', 'nama,jabatan,tanggal_masuk,gaji_pokok,uang_hadir_per_hari,aktif,catatan,diubah_pada,diubah_oleh'),
     -- [rev 3.52] 2.3.55 the projects (decision 385); the tukang never changes (PROYEK_TUKANG_TETAP)
     ('proyek', 'ubah', 'nama,nama_kunci,pemilik_rumah,alamat,catatan,aktif,diubah_pada,diubah_oleh'),
-    -- tambah (36): append-only
+    -- tambah (37): append-only
     ('pengaturan_pajak', 'tambah', NULL), ('harga', 'tambah', NULL), ('piutang_awal', 'tambah', NULL),
     ('nota', 'tambah', NULL), ('baris_nota', 'tambah', NULL), ('pembayaran', 'tambah', NULL),
     ('kejadian_nota', 'tambah', NULL), ('mutasi_stok', 'tambah', NULL), ('mutasi_uang', 'tambah', NULL),
@@ -57,6 +57,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('pindah_uang', 'tambah', NULL),   -- [rev 3.49] 2.3.48
     ('pesanan_pembelian', 'tambah', NULL), ('baris_pesanan_pembelian', 'tambah', NULL), ('kejadian_po', 'tambah', NULL),   -- [rev 3.50] 2.3.49-2.3.51
     ('slip_gaji', 'tambah', NULL), ('slip_gaji_batal', 'tambah', NULL),   -- [rev 3.51] 2.3.53, 2.3.54
+    ('bayar_komisi', 'tambah', NULL),   -- [rev 3.53] 2.3.56 (decision 389)
     -- bebas_tambah (1): route B inserts the request slip through SQL Connect
     ('permintaan_aksi', 'bebas_tambah', NULL)
   ) AS d(tabel, kebijakan, kolom)

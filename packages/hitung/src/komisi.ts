@@ -1,5 +1,6 @@
 // Commission: the computed commission of a nota (hitungKomisi, [rev 3.52] spec 3.6, decisions 383, 387, 388; SQL twin
-// hitung_komisi in 0100_hitung.sql) and the gross-up (fixture 7; spec 3.6, TS only for now).
+// hitung_komisi in 0100_hitung.sql), the PPh 21 withheld from a payment (potongKomisi, [rev 3.53] decision 390; SQL twin
+// potong_komisi) and the gross-up (fixture 7; spec 3.6, TS only for now).
 import { MAKS_UANG, bagiBulat, hasilUang, keAngka, keUang, qtyMilli } from "./bagi.ts";
 import { GalatHitung } from "./galat.ts";
 import { type PajakNota, pecahPpnBig, periksaPajak } from "./pajak.ts";
@@ -85,4 +86,23 @@ export function grossUpKomisi(diterima: number, tarifBp: number): HasilGrossUpKo
   }
   const bruto = bagiBulat(d * 10000n, 10000n - BigInt(tarifBp));
   return { bruto: hasilUang(bruto, "KOMISI_TIDAK_VALID"), pph: hasilUang(bruto - d, "KOMISI_TIDAK_VALID") };
+}
+
+export interface HasilPotongKomisi {
+  pph21: number; // PPh 21 withheld
+  neto: number; // what the recipient receives = bruto − pph21
+}
+
+/**
+ * potongKomisi (spec 3.6 [rev 3.53], decision 390): pph21 = bb(bruto · dasarPersen · tarifBp, 1,000,000), neto =
+ * bruto − pph21 (dasarPersen in percent 0..100, tarifBp in basis points 0..10000: 50 × 500 = 2.5 %). Same check order
+ * and codes as potong_komisi: bruto not a whole rupiah 0..9e12 KOMISI_TIDAK_VALID; a setting out of range
+ * PENGATURAN_PAJAK_TIDAK_DIDUKUNG. (10000, 50, 500) -> {250, 9750}; (11100, 50, 500) -> 277.5 rounds half up -> {278, 10822}.
+ */
+export function potongKomisi(bruto: number, dasarPersen: number, tarifBp: number): HasilPotongKomisi {
+  const b = keUang(bruto, "KOMISI_TIDAK_VALID");
+  const bulat = (n: unknown, maks: number): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= maks;
+  if (!bulat(dasarPersen, 100) || !bulat(tarifBp, 10000)) throw new GalatHitung("PENGATURAN_PAJAK_TIDAK_DIDUKUNG");
+  const pph = bagiBulat(b * BigInt(dasarPersen) * BigInt(tarifBp), 1_000_000n);
+  return { pph21: keAngka(pph), neto: keAngka(b - pph) };
 }

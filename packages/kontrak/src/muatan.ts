@@ -240,7 +240,8 @@ export const MuatanCatatKasMasuk = z.object({
 
 export const MuatanCatatKasKeluar = z.object({
   versi: Versi,
-  jenis: z.enum(["biaya", "pembelian_tunai", "prive", "komisi_dibayar", "pengembalian", "kas_keluar_lain"]),
+  /** [rev 3.53] (decision 393) no 'komisi_dibayar': a commission is paid by bayar_komisi (KOMISI_LEWAT_MENU_KOMISI) */
+  jenis: z.enum(["biaya", "pembelian_tunai", "prive", "pengembalian", "kas_keluar_lain"]),
   tempat: z.union([z.enum(["laci", "rekening"]), z.null()]).optional(), utang_supplier_lama: z.union([z.boolean(), z.null()]).optional(),
   jumlah: Uang.min(1), catatan: Teks(200).min(1), persetujuan_id: IdAtauNull.optional(), retur_toqoo: z.union([z.boolean(), z.null()]).optional(),
   /** [rev 3.45] an opening other debt paid (8.6 (5)): 'kas_keluar_lain' only, never with utang_supplier_lama, a note of 5 characters at least */
@@ -249,7 +250,7 @@ export const MuatanCatatKasKeluar = z.object({
 }).refine((m) => !m.utang_supplier_lama || (m.jenis === "kas_keluar_lain" && panjangCatatan(m.catatan) >= 5), { path: ["utang_supplier_lama"] })
   .refine((m) => !m.utang_lama || (m.jenis === "kas_keluar_lain" && !m.utang_supplier_lama && panjangCatatan(m.catatan) >= 5), { path: ["utang_lama"] })
   .refine((m) => !m.retur_toqoo || m.jenis === "pengembalian", { path: ["retur_toqoo"] })
-  .refine((m) => m.tempat !== "rekening" || ["biaya", "prive", "komisi_dibayar", "kas_keluar_lain"].includes(m.jenis), { path: ["tempat"] });
+  .refine((m) => m.tempat !== "rekening" || ["biaya", "prive", "kas_keluar_lain"].includes(m.jenis), { path: ["tempat"] });
 
 /** [rev 3.45] catat_uang_pemilik (8.6 (3), decision 325): the pemilik's four money kinds. The loan kinds name a loan; setor_pajak names the tax and its month; no other kind carries those. */
 export const JENIS_UANG_PEMILIK = ["setoran_modal", "terima_pinjaman", "bayar_pinjaman", "setor_pajak"] as const;
@@ -370,6 +371,19 @@ export const SlipIdsBayar = z.array(Id).min(1).max(200)
  *  'gaji' whose rincian is this payload without versi and persetujuan_id; the owner's is ignored. */
 export const MuatanBayarGaji = z.object({
   versi: Versi, slip_ids: SlipIdsBayar, tempat: z.enum(["kas", "rekening"]), persetujuan_id: IdAtauNull.optional(),
+});
+
+/** [rev 3.53] bayar_komisi (4.10 "Komisi", decisions 389-391): pays a recipient (never Umum) part or all of his commission
+ *  balance in the store, PPh 21 withheld. tempat 'laci' (today's drawer: kasir, kasir_senior, pemilik) or 'kas' /
+ *  'rekening' (pemilik only). nota_id: the nota it is paid for (of this store, naming this recipient). neto_tampil: the
+ *  neto the screen showed (bruto − pph21 by potongKomisi with the tax row in force), else KOMISI_BERUBAH. No approval. */
+export const MuatanBayarKomisi = z.object({
+  versi: Versi, penerima_id: Id, bruto: Uang.min(1), tempat: z.enum(["laci", "kas", "rekening"]), nota_id: IdAtauNull.optional(),
+  catatan: z.union([TeksSql(200), z.null()]).optional(), neto_tampil: Uang,
+});
+/** [rev 3.53] batalkan_bayar_komisi (decision 392): the owner cancels a commission payment; alasan required. */
+export const MuatanBatalkanBayarKomisi = z.object({
+  versi: Versi, bayar_komisi_id: Id, alasan: TeksSql(200).refine((s) => potongSpasi(s) !== ""),
 });
 
 /** [rev 3.45] simpan_aset_tetap (8.6 (2)): `id` null or absent creates, an id edits (a key left out keeps the stored value). `bayar` on a create of an asset bought now only. */
@@ -924,6 +938,8 @@ export const MUATAN: Partial<Record<Aksi, z.ZodType>> = {
   simpan_slip_gaji: MuatanSimpanSlipGaji,
   batalkan_slip_gaji: MuatanBatalkanSlipGaji,
   bayar_gaji: MuatanBayarGaji,
+  bayar_komisi: MuatanBayarKomisi,
+  batalkan_bayar_komisi: MuatanBatalkanBayarKomisi,
   koreksi_pembelian: MuatanKoreksiPembelian,
   batalkan_pembelian: MuatanBatalkanPembelian,
   simpan_pembagian_ongkir: MuatanSimpanPembagianOngkir,

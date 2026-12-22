@@ -57,7 +57,8 @@ DECLARE
     'hasil_opname', 'kategori_biaya', 'kategori_mutasi_uang', 'keputusan_ppn_masukan',
     'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain', 'cek_faktur_masukan', 'pindah_uang',
     'pesanan_pembelian', 'baris_pesanan_pembelian', 'kejadian_po', 'karyawan', 'slip_gaji', 'slip_gaji_batal',
-    'proyek'];   -- [rev 3.52]
+    'proyek',   -- [rev 3.52]
+    'bayar_komisi'];   -- [rev 3.53]
   -- tables without row rules (no <t>_cek trigger): rahasia_pengguna has its own CHECK (2.3.5)
   c_tanpa_cek CONSTANT text[] := ARRAY['rahasia_pengguna'];
   -- Appendix B functions that exist after this milestone (later milestones add theirs)
@@ -195,7 +196,10 @@ DECLARE
     'bayar_gaji(text,uuid,uuid,jsonb)',
     -- [rev 3.52] projects and the computed commission (0100, 0200, 0420) and the public entry (0300)
     'hitung_komisi(jsonb)', '_harga_dasar_komisi(uuid,text,timestamp with time zone)',
-    '_aksi_simpan_proyek(jsonb,jsonb)', 'simpan_proyek(text,uuid,uuid,jsonb)'];
+    '_aksi_simpan_proyek(jsonb,jsonb)', 'simpan_proyek(text,uuid,uuid,jsonb)',
+    -- [rev 3.53] the commission payment (0100, 0485) and its public entries (0300)
+    'potong_komisi(bigint,integer,integer)', '_saldo_komisi(uuid,uuid)', '_aksi_bayar_komisi(jsonb,jsonb)',
+    '_aksi_batalkan_bayar_komisi(jsonb,jsonb)', 'bayar_komisi(text,uuid,uuid,jsonb)', 'batalkan_bayar_komisi(text,uuid,uuid,jsonb)'];
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[
     ['permintaan_aksi', 'permintaan_aksi_a_proses',
@@ -212,7 +216,9 @@ DECLARE
     'batch_saldo_awal_toko_jenis_nomor_uidx', 'harga_satuan_tingkat_dibuat_uidx', 'hasil_opname_opname_barang_uidx',
     'kategori_biaya_toko_nama_uidx', 'kejadian_nota_nota_akhir_uidx', 'kejadian_opname_akhir_uidx',
     'posisi_awal_lain_saldo_no_uidx', 'saldo_awal_neraca_toko_versi_uidx',
-    'keputusan_ppn_masukan_membalik_uidx', 'mutasi_stok_membalik_uidx', 'mutasi_uang_membalik_uidx', 'mutasi_uang_pindah_tempat_uidx', 'mutasi_uang_slip_dibayar_uidx', 'nota_mengganti_nota_uidx',
+    'keputusan_ppn_masukan_membalik_uidx', 'mutasi_stok_membalik_uidx', 'mutasi_uang_membalik_uidx', 'mutasi_uang_pindah_tempat_uidx', 'mutasi_uang_slip_dibayar_uidx',
+    'mutasi_uang_bayar_komisi_dibayar_uidx',   -- [rev 3.53]
+    'nota_mengganti_nota_uidx',
     'nota_toko_keranjang_uidx', 'nota_toko_kunci_uidx', 'nota_toko_nomor_uidx',
     'nota_toko_tanggal_urut_uidx', 'pelanggan_kode_kunci_uidx',
     'pembagian_ongkir_membalik_uidx', 'pembagian_ongkir_toko_kunci_uidx', 'pembayaran_supplier_membalik_uidx',
@@ -263,7 +269,7 @@ DECLARE
     'jalankan_aksi', 'jalankan_aksi_server', 'tanggal_wib', 'bagi_bulat', '_saldo_tempo', '_iso',
     '_sisa_utang', '_sisa_terbuka', '_stok_pada', '_biaya_terakhir', '_baris_hitung_berlaku',
     '_nilai_fifo_pratinjau', '_status_opname', '_kredit_ppn_efektif', '_selisih_faktur', '_saldo_kas',
-    '_diterima_po_baris', '_status_po', '_status_slip'];
+    '_diterima_po_baris', '_status_po', '_status_slip', '_saldo_komisi'];   -- '_saldo_komisi': [rev 3.53]
   c_penulis CONSTANT text[] := ARRAY['firebasewriter_posdb_public', 'pos_penulis_uji'];
   c_pembaca CONSTANT text[] := ARRAY['firebasereader_posdb_public'];
   c_umum    CONSTANT uuid := '00000000-0000-0000-0000-000000000001';

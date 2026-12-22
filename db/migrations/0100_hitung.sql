@@ -1,6 +1,6 @@
 -- 0100_hitung.sql: the pure calculation functions (spec 3.2-3.7, Appendix B "Pure" and "Rev 3 pure").
 -- Twins of packages/hitung (TypeScript): pecah_ppn ≡ pecahPpn, bagi_proporsional ≡ bagiProporsional,
--- hitung_nota ≡ hitungNota, hitung_pembelian ≡ hitungPembelian, [rev 3.52] hitung_komisi ≡ hitungKomisi. bagi_bulat lives in
+-- hitung_nota ≡ hitungNota, hitung_pembelian ≡ hitungPembelian, [rev 3.52] hitung_komisi ≡ hitungKomisi, [rev 3.53] potong_komisi ≡ potongKomisi. bagi_bulat lives in
 -- 0010_dasar.sql.
 --
 -- Integer rules (3.6): every product is formed in numeric, never bigint; money inputs are capped at
@@ -18,7 +18,7 @@
 -- the same on both sides; '.5', '1.', '1e2', ' 1', '+1' are outside the contract (TS refuses them,
 -- PostgreSQL's numeric input reads them).
 --
--- IMMUTABLE functions that raise (bagi_bulat, pecah_ppn, bagi_proporsional, hitung_nota, hitung_komisi,
+-- IMMUTABLE functions that raise (bagi_bulat, pecah_ppn, bagi_proporsional, hitung_nota, hitung_komisi, potong_komisi,
 -- hitung_pembelian): PostgreSQL may run an IMMUTABLE call whose arguments are all constants while it
 -- plans the query, also inside a CASE branch that is never taken. `SELECT CASE WHEN x > 0 THEN
 -- bagi_bulat(1, 0) END FROM t` raises PT422 although x > 0 is false on every row. Rule for later
@@ -557,4 +557,22 @@ BEGIN
     END IF;
   END IF;
   RETURN jsonb_build_object('selisih', v_selisih::bigint, 'komisi', v_komisi::bigint);
+END $$;
+
+-- potong_komisi(bruto, dasar_persen, tarif_bp) (3.6 [rev 3.53], decision 390): the PPh 21 withheld from a commission
+-- payment and what the recipient receives: pph21 = bb(bruto · dasar_persen · tarif_bp, 1,000,000) (dasar_persen in
+-- percent, tarif_bp in basis points: 50 % × 5 % = 2.5 %), neto = bruto − pph21. Output {pph21, neto}.
+-- Check order (identical in TS potongKomisi): bruto NULL or outside 0..9e12 KOMISI_TIDAK_VALID; dasar_persen outside
+-- 0..100 or tarif_bp outside 0..10000 (or NULL) PENGATURAN_PAJAK_TIDAK_DIDUKUNG. Fixtures: (10,000, 50, 500) -> 250 /
+-- 9,750; (11,100, 50, 500) -> 277.5 rounds half up to 278 / 10,822; (1, 50, 500) -> 0 / 1; tarif 0 -> 0.
+CREATE OR REPLACE FUNCTION potong_komisi(p_bruto bigint, p_dasar_persen int, p_tarif_bp int) RETURNS jsonb
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+DECLARE v_pph numeric;
+BEGIN
+  IF p_bruto IS NULL OR p_bruto < 0 OR p_bruto > 9000000000000 THEN PERFORM _tolak('KOMISI_TIDAK_VALID'); END IF;
+  IF p_dasar_persen IS NULL OR p_dasar_persen NOT BETWEEN 0 AND 100 OR p_tarif_bp IS NULL OR p_tarif_bp NOT BETWEEN 0 AND 10000 THEN
+    PERFORM _tolak('PENGATURAN_PAJAK_TIDAK_DIDUKUNG');
+  END IF;
+  v_pph := bagi_bulat(p_bruto::numeric * p_dasar_persen * p_tarif_bp, 1000000);
+  RETURN jsonb_build_object('pph21', v_pph::bigint, 'neto', (p_bruto - v_pph)::bigint);
 END $$;

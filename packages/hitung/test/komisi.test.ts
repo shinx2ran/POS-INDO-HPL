@@ -2,7 +2,7 @@
 // the recipient's own tier price, netted over the nota, without its PPN on a PKP store unless selisih_penuh. The SQL
 // twin hitung_komisi is compared with this in db/tests/komisi-silang.test.ts.
 import { describe, expect, it } from "vitest";
-import { GalatHitung, type MasukanHitungKomisi, hitungKomisi, hitungNota } from "../src/index.ts";
+import { GalatHitung, type MasukanHitungKomisi, hitungKomisi, hitungNota, potongKomisi } from "../src/index.ts";
 import { pajakDasar, pajakNota } from "./acak.ts";
 
 const coretax = pajakDasar("urutan_coretax");
@@ -98,5 +98,31 @@ describe("hitungKomisi: refusals (the same codes as hitung_komisi)", () => {
       "TOTAL_TIDAK_VALID"],
   ])("%s", (_n, m, harap) => {
     expect(kode(() => hitungKomisi(m as MasukanHitungKomisi))).toBe(harap);
+  });
+});
+
+// [rev 3.53] (decision 390) the PPh 21 withheld from a commission payment; SQL twin potong_komisi
+// (db/tests/komisi-silang.test.ts compares them).
+describe("potongKomisi", () => {
+  it("the fixtures of decision 390", () => {
+    expect(potongKomisi(10_000, 50, 500)).toEqual({ pph21: 250, neto: 9_750 });
+    expect(potongKomisi(11_100, 50, 500)).toEqual({ pph21: 278, neto: 10_822 }); // 277.5 rounds half up
+    expect(potongKomisi(1, 50, 500)).toEqual({ pph21: 0, neto: 1 });
+    expect(potongKomisi(10_000, 50, 0)).toEqual({ pph21: 0, neto: 10_000 });
+    expect(potongKomisi(10_000, 0, 500)).toEqual({ pph21: 0, neto: 10_000 });
+    expect(potongKomisi(0, 50, 500)).toEqual({ pph21: 0, neto: 0 });
+    expect(potongKomisi(9_000_000_000_000, 100, 10_000)).toEqual({ pph21: 9_000_000_000_000, neto: 0 });
+    expect(potongKomisi(19, 50, 500)).toEqual({ pph21: 0, neto: 19 }); // 0.475 rounds down
+    expect(potongKomisi(20, 50, 500)).toEqual({ pph21: 1, neto: 19 }); // 0.5 rounds up
+  });
+  it("refuses with the codes of potong_komisi, bruto first", () => {
+    expect(kode(() => potongKomisi(-1, 50, 500))).toBe("KOMISI_TIDAK_VALID");
+    expect(kode(() => potongKomisi(1.5, 50, 500))).toBe("KOMISI_TIDAK_VALID");
+    expect(kode(() => potongKomisi(9_000_000_000_001, 50, 500))).toBe("KOMISI_TIDAK_VALID");
+    expect(kode(() => potongKomisi(-1, 101, 500))).toBe("KOMISI_TIDAK_VALID");
+    expect(kode(() => potongKomisi(1, 101, 500))).toBe("PENGATURAN_PAJAK_TIDAK_DIDUKUNG");
+    expect(kode(() => potongKomisi(1, -1, 500))).toBe("PENGATURAN_PAJAK_TIDAK_DIDUKUNG");
+    expect(kode(() => potongKomisi(1, 50, 10_001))).toBe("PENGATURAN_PAJAK_TIDAK_DIDUKUNG");
+    expect(kode(() => potongKomisi(1, 50, 2.5))).toBe("PENGATURAN_PAJAK_TIDAK_DIDUKUNG");
   });
 });

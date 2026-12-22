@@ -9,7 +9,7 @@ import { AKAR } from "../../tools/lib/koneksi.mjs";
 import {
   AT1, AT2, B1, B2, B3, B5, BARIS, BN2, BP, BP2, BS, type Baris, C1, FM2, HEX, HO2, KB2, KP3, L1, L3, MS1, MS2, MS3, MU1, MU2, N1, N3, P2, PA1, PJ1,
   PANJANG, PBL1, PBL2, PBL4, PBL5, PBLR, PO2, POR, PPM, PPM2, PSN1, PSU1, BPS2, PU1, MU17, MU18, S1, S2, SJ3, SJ4, SJ5, SJ6, SK1, SK3, SO2, T2, TGL, U1, UMUM, W, W2,
-  KRY2, MU20, SLG1, SLG2,
+  KRY2, MU20, SLG1, SLG2, BKM1, BKM2, MU22, N4,
   bangunDunia, dalamCoba, galat, id, perbarui, sisip,
 } from "./dunia.ts";
 import { type DbUji, PERAN_PENULIS_UJI, siapkanDbUji } from "./hitung-bantu.ts";
@@ -752,6 +752,41 @@ export const KASUS: Kasus[] = [
   k("PRY1", "pemilik_rumah", { pemilik_rumah: PANJANG(81) }),
   k("PRY1", "alamat", { alamat: PANJANG(201) }),
   k("PRY1", "catatan", { catatan: PANJANG(201) }),
+  // [rev 3.53] 2.3.56 bayar_komisi (decisions 389-391): BKM1 pays C1 400 from SK1 for N2 (PPh 21 10); BKM2 100 from kas at rate 0
+  k("BKM1", "umum", { penerima_id: UMUM }),
+  k("BKM1", "potongan", { bruto: 0 }),
+  k("BKM1", "potongan", { dasar_persen: 101 }),
+  k("BKM1", "potongan", { tarif_bp: 10001 }),
+  k("BKM1", "potongan", { kode_objek: PANJANG(21) }),
+  k("BKM1", "pph21", { pph21: 9, neto: 391 }),
+  k("BKM1", "pph21", { neto: 389 }),
+  k("BKM2", "pph21", { bruto: 1, dasar_persen: 100, tarif_bp: 10000, pph21: 1, neto: 0 }), // nothing left to pay
+  k("BKM1", "tempat", { tempat: "bank" }),
+  k("BKM1", "sesi", { sesi_kas_id: null }),
+  k("BKM2", "sesi", { sesi_kas_id: SK1 }),
+  k("BKM1", "sesi", { sesi_kas_id: SK3 }), // another store's drawer
+  k("BKM1", "tanggal", { tanggal: "2027-01-04" }),
+  k("BKM1", "nota", { nota_id: N3 }), // store 2's nota
+  k("BKM1", "nota", { nota_id: N4 }), // a nota naming no recipient
+  k("BKM1", "penerima_nama", { penerima_nama: "" }),
+  k("BKM1", "identitas", { jenis_identitas: null }),
+  k("BKM1", "identitas", { nomor_identitas: "123" }),
+  k("BKM1", "identitas", { jenis_identitas: "paspor" }),
+  k("BKM2", "identitas", { jenis_identitas: null, nomor_identitas: "1000000000000001" }),
+  k("BKM1", "catatan", { catatan: PANJANG(201) }),
+  // [rev 3.53] the commission's money rows (decisions 389, 392): MU22 pays BKM1 (laci), MU23 BKM2 (kas), MU24 mirrors MU23
+  k("MU22", "bayar_komisi", { bayar_komisi_id: null, bayar_komisi_dibayar: null }), // no old-style row any more
+  k("MU2", "bayar_komisi", { bayar_komisi_id: BKM1 }), // only a 'komisi_dibayar' row names a payment
+  k("MU22", "bayar_komisi_dibayar", { bayar_komisi_dibayar: null }),
+  k("MU22", "bayar_komisi_dibayar", { bayar_komisi_dibayar: BKM2 }),
+  k("MU24", "bayar_komisi_dibayar", { bayar_komisi_dibayar: BKM2 }), // a mirror is no payment
+  k("MU22", "bayar_komisi_toko", { toko_id: T2, sesi_kas_id: SK3 }),
+  k("MU22", "bayar_komisi_toko", { tempat: "kas", sesi_kas_id: null }), // not the payment's place
+  k("MU22", "bayar_komisi_toko", { bayar_komisi_id: ACAK, bayar_komisi_dibayar: ACAK }),
+  k("MU22", "bayar_komisi_jumlah", { jumlah: -400 }), // the bruto, not the neto
+  k("MU22", "tanda", { jumlah: 390 }), // a plus 'komisi_dibayar' is only a mirror
+  k("MU24", "membalik", { bayar_komisi_id: BKM1 }), // not the payment's payment
+  k("MU24", "membalik", { jumlah: 99 }),
 ];
 
 let db: DbUji;
@@ -781,10 +816,10 @@ async function coba(c: Kasus): Promise<string> {
 }
 
 describe("the world (one valid row or more in every table) is accepted", () => {
-  it("every one of the 59 tables has a row, inserted inside a routine", async () => {
+  it("every one of the 60 tables has a row, inserted inside a routine", async () => {
     const r = await db.klien.query(`SELECT c.relname, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I', c.relname), false, true, '')))[1]::text::int AS n
       FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> '_migrasi_sql' ORDER BY 1`);
-    expect(r.rows).toHaveLength(59);
+    expect(r.rows).toHaveLength(60);
     expect(r.rows.filter((x) => x.n < 1).map((x) => x.relname)).toEqual([]);
   });
   it("fractional quantities round half up in the row rules (bruto 1.5 x 1001 = 1502, nilai 0.5 x 8001 = 4001)", async () => {
@@ -1092,6 +1127,6 @@ describe("search_path: a session's temporary table cannot stand in for one of ou
       AND p.proconfig IS DISTINCT FROM ARRAY['search_path=public, pg_temp']`);
     expect(r.rows).toEqual([]);
     const n = await db.klien.query("SELECT count(*)::int AS n FROM pg_proc WHERE proname LIKE '\\_cek\\_%' AND prorettype = 'trigger'::regtype");
-    expect(n.rows[0].n).toBe(58);
+    expect(n.rows[0].n).toBe(59);
   });
 });

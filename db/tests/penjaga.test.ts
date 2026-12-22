@@ -25,6 +25,7 @@ const TAMBAH = [
   "pindah_uang", // rev 3.49
   "pesanan_pembelian", "baris_pesanan_pembelian", "kejadian_po", // rev 3.50
   "slip_gaji", "slip_gaji_batal", // rev 3.51
+  "bayar_komisi", // rev 3.53
 ];
 // mutable tables: [world row, a change of listed columns, a change touching an unlisted column, that column]
 const UBAH: [string, Baris, Baris, string][] = [
@@ -122,8 +123,8 @@ async function hapus(klien: pg.Client, tabel: string, baris: Baris): Promise<voi
     WHERE ${kunci.map((k) => `x.${klien.escapeIdentifier(k)} = d.${klien.escapeIdentifier(k)}`).join(" AND ")}`, [JSON.stringify(baris)]);
 }
 
-it("the world covers all 59 tables, and the guard list (_daftar_penjaga) names the same 59 with 36 + 1 + 22 policies", async () => {
-  expect(SEMUA).toHaveLength(59);
+it("the world covers all 60 tables, and the guard list (_daftar_penjaga) names the same 60 with 37 + 1 + 22 policies", async () => {
+  expect(SEMUA).toHaveLength(60);
   const r = await db.klien.query("SELECT tabel, kebijakan FROM _daftar_penjaga() ORDER BY 1");
   expect(r.rows.map((x) => x.tabel)).toEqual(SEMUA);
   const per = (k: string) => r.rows.filter((x) => x.kebijakan === k).map((x) => x.tabel).sort();

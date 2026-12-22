@@ -95,6 +95,8 @@ BEGIN
     WHEN 'simpan_slip_gaji'              THEN RETURN _aksi_simpan_slip_gaji(ctx, m);   -- [rev 3.51] (decision 374)
     WHEN 'batalkan_slip_gaji'            THEN RETURN _aksi_batalkan_slip_gaji(ctx, m);   -- [rev 3.51] (decision 375)
     WHEN 'bayar_gaji'                    THEN RETURN _aksi_bayar_gaji(ctx, m);   -- [rev 3.51] (decision 379)
+    WHEN 'bayar_komisi'                  THEN RETURN _aksi_bayar_komisi(ctx, m);   -- [rev 3.53] (decision 391)
+    WHEN 'batalkan_bayar_komisi'         THEN RETURN _aksi_batalkan_bayar_komisi(ctx, m);   -- [rev 3.53] (decision 392)
     ELSE
       PERFORM _cek_pemanggil(ctx);
       PERFORM _tolak('AKSI_BELUM_TERSEDIA', jsonb_build_object('aksi', ctx ->> 'aksi'));
@@ -461,6 +463,11 @@ CREATE OR REPLACE FUNCTION batalkan_slip_gaji(p_uid text, p_toko uuid, p_kunci u
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('batalkan_slip_gaji', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION bayar_gaji(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('bayar_gaji', p_uid, p_toko, p_kunci, p_muatan) $$;
+-- [rev 3.53] the commission payment and its cancellation (0485, decisions 391, 392)
+CREATE OR REPLACE FUNCTION bayar_komisi(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('bayar_komisi', p_uid, p_toko, p_kunci, p_muatan) $$;
+CREATE OR REPLACE FUNCTION batalkan_bayar_komisi(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('batalkan_bayar_komisi', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION catat_uang_pemilik(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT jalankan_aksi('catat_uang_pemilik', p_uid, p_toko, p_kunci, p_muatan) $$;
 CREATE OR REPLACE FUNCTION pindah_uang(p_uid text, p_toko uuid, p_kunci uuid, p_muatan jsonb) RETURNS jsonb

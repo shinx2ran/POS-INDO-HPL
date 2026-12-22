@@ -3,7 +3,7 @@
 # tables of 8.6 L1 after keputusan_ppn_masukan: aset_tetap, pinjaman, saldo_awal_neraca, posisi_awal_lain; [rev 3.48] then
 # 2.3.47 cek_faktur_masukan; [rev 3.49] then 2.3.48 pindah_uang; [rev 3.50] then 2.3.49-2.3.51 pesanan_pembelian,
 # baris_pesanan_pembelian, kejadian_po; [rev 3.51] then 2.3.52-2.3.54 karyawan, slip_gaji, slip_gaji_batal; [rev 3.52] then
-# 2.3.55 proyek). The 46th, rahasia_pengguna
+# 2.3.55 proyek; [rev 3.53] then 2.3.56 bayar_komisi). The 46th, rahasia_pengguna
 # (2.3.5), is hand-written in db/migrations/0020_tabel_tangan.sql and is deliberately NOT in this file,
 # so no generated operation can ever read it.
 # Uniqueness only through @unique; row rules are BEFORE triggers in db/migrations (the reconcile drops
@@ -488,6 +488,9 @@ type MutasiUang @table(name: "mutasi_uang")
   # [rev 3.51] (decisions 378-380) the payroll payment (bayar_gaji) and its mirror
   slipGaji: SlipGaji                         # slip_gaji_id: set exactly on jenis 'gaji' (the payment and its mirror), the slip of the same store; the payment is minus the slip's total, the slip not cancelled
   slipGajiDibayar: UUID @unique(indexName: "mutasi_uang_slip_dibayar_uidx")  # slip_gaji_dibayar = slip_gaji_id on the payment row ('gaji', not a mirror), NULL otherwise: at most one payment per slip
+  # [rev 3.53] (decisions 389, 392) the commission payment (bayar_komisi) and its mirror (batalkan_bayar_komisi)
+  bayarKomisi: BayarKomisi                   # bayar_komisi_id: set exactly on every new 'komisi_dibayar' row (the payment and its mirror), the payment of the same store; rows written before rev 3.53 keep NULL
+  bayarKomisiDibayar: UUID @unique(indexName: "mutasi_uang_bayar_komisi_dibayar_uidx")  # bayar_komisi_dibayar = bayar_komisi_id on the payment row (not the mirror), NULL otherwise: one money row per payment
 }
 
 # 2.3.23 permintaan_aksi — bebas_tambah (the request slip and the idempotency record)
@@ -1192,6 +1195,35 @@ type Proyek @table(name: "proyek")
   dibuatOleh: String!
   diubahPada: Timestamp!
   diubahOleh: String!
+}
+
+# 2.3.56 bayar_komisi — append-only [rev 3.53] (decisions 389-392): a commission paid to its recipient (a customer, never
+# Umum) by one store, with the PPh 21 withheld from it. pph21 = bagi_bulat(bruto x dasar_persen x tarif_bp, 1,000,000)
+# with the settings of the pengaturan_pajak row in force on tanggal (copied here); neto = bruto - pph21 >= 1 is the money
+# out (its 'komisi_dibayar' mutasi_uang row, -neto, same place and session). Cancelled (batalkan_bayar_komisi) when that
+# row has its mirror (a plus 'komisi_dibayar' row with membalik_mutasi_id): the pattern of a cancelled expense (decision
+# 345), no cancellation table. The recipient's name and identity are snapshots at payment. Written only by bayar_komisi.
+type BayarKomisi @table(name: "bayar_komisi") {
+  id: UUID! @default(expr: "uuidV4()")
+  toko: Toko!                                # toko_id
+  penerima: Pelanggan!                       # penerima_id: never Umum
+  tanggal: Date!                             # = tanggal_wib(dibuat_pada): the WIB date of the payment
+  bruto: Int64!                              # 1..9e12: what leaves the recipient's commission balance
+  dasarPersen: Int!                          # dasar_persen 0..100 (pengaturan_pajak.komisi_dasar_persen used)
+  tarifBp: Int!                              # tarif_bp 0..10000 (komisi_tarif_bp used)
+  kodeObjek: String                          # kode_objek <=20 (komisi_kode_objek used)
+  pph21: Int64!                              # = bagi_bulat(bruto x dasar_persen x tarif_bp, 1,000,000) (3.6 potong_komisi)
+  neto: Int64!                               # = bruto - pph21, >= 1: the money the recipient receives
+  tempat: String!                            # 'laci' | 'kas' | 'rekening'
+  sesiKas: SesiKas                           # sesi_kas_id: required iff tempat = 'laci'; same store
+  nota: Nota                                 # nota_id: paid at the till for that nota (a nota of this store naming this recipient), or NULL
+  penerimaNama: String!                      # penerima_nama 1..100: pelanggan.nama at payment
+  jenisIdentitas: String                     # jenis_identitas at payment: 'npwp'|'nik' with a 16-digit number when pph21 > 0
+  nomorIdentitas: String                     # nomor_identitas at payment (needs jenis_identitas)
+  catatan: String                            # <=200
+  dibuatOleh: String!
+  permintaanAksiId: UUID!
+  dibuatPada: Timestamp!
 }
 
 # ---------------------------------------------------------------------------------------------------------
@@ -2119,6 +2151,62 @@ type VKomisiNota @view(sql: """
   kasirUid: String  kasirNama: String
 }
 
+# VBayarKomisi (pemilik) [rev 3.53] (decisions 389-392): one row per commission payment of the store: the figures and
+# settings used, the identity snapshot, the place, the nota it was paid for (and its number), the status ('dibatalkan'
+# when its money row has its mirror, else 'dibayar') with the cancellation's time, reason (the mirror's catatan) and who,
+# and the paying user's name now.
+type VBayarKomisi @view(sql: """
+  SELECT b.toko_id, b.id AS bayar_komisi_id, b.tanggal, b.dibuat_pada, b.penerima_id, b.penerima_nama, b.jenis_identitas,
+         b.nomor_identitas, b.bruto, b.dasar_persen, b.tarif_bp, b.kode_objek, b.pph21, b.neto, b.tempat, b.sesi_kas_id,
+         b.nota_id, n.nomor AS nota_nomor, CASE WHEN c.id IS NULL THEN 'dibayar' ELSE 'dibatalkan' END AS status,
+         c.dibuat_pada AS dibatalkan_pada, c.catatan AS alasan_batal, c.dibuat_oleh AS dibatalkan_oleh,
+         b.catatan, b.dibuat_oleh, g.nama AS dibuat_oleh_nama
+    FROM bayar_komisi b
+    LEFT JOIN nota n ON n.id = b.nota_id
+    LEFT JOIN pengguna g ON g.uid = b.dibuat_oleh
+    LEFT JOIN mutasi_uang c ON c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL
+""") {
+  tokoId: UUID  bayarKomisiId: UUID  tanggal: Date  dibuatPada: Timestamp  penerimaId: UUID  penerimaNama: String
+  jenisIdentitas: String  nomorIdentitas: String  bruto: Int64  dasarPersen: Int  tarifBp: Int  kodeObjek: String
+  pph21: Int64  neto: Int64  tempat: String  sesiKasId: UUID  notaId: UUID  notaNomor: String  status: String
+  dibatalkanPada: Timestamp  alasanBatal: String  dibatalkanOleh: String  catatan: String  dibuatOleh: String
+  dibuatOlehNama: String
+}
+
+# VSaldoKomisi (pemilik) [rev 3.53] (decision 389): one row per store and recipient that has a nota commission or a
+# payment in that store: akrual = Σ komisi_jumlah of the store's notas naming him that have not ended; dibayar and
+# pph21 = Σ bruto and Σ pph21 of the store's payments to him not cancelled; saldo = _saldo_komisi (= akrual - dibayar,
+# the one definition the action checks; may be negative). identitas_lengkap: a 16-digit NPWP or NIK now.
+type VSaldoKomisi @view(sql: """
+  SELECT x.toko_id, p.id AS penerima_id, p.nama, p.terima_komisi,
+         (p.jenis_identitas IN ('npwp', 'nik') AND coalesce(p.nomor_identitas ~ '^[0-9]{16}$', false)) AS identitas_lengkap,
+         coalesce((SELECT sum(n.komisi_jumlah) FROM nota n WHERE n.toko_id = x.toko_id AND n.komisi_penerima_id = p.id
+                    AND NOT EXISTS (SELECT 1 FROM kejadian_nota k WHERE k.nota_akhir = n.id)), 0)::bigint AS akrual,
+         coalesce((SELECT sum(b.bruto) FROM bayar_komisi b WHERE b.toko_id = x.toko_id AND b.penerima_id = p.id
+                    AND NOT EXISTS (SELECT 1 FROM mutasi_uang c WHERE c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL)), 0)::bigint AS dibayar,
+         coalesce((SELECT sum(b.pph21) FROM bayar_komisi b WHERE b.toko_id = x.toko_id AND b.penerima_id = p.id
+                    AND NOT EXISTS (SELECT 1 FROM mutasi_uang c WHERE c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL)), 0)::bigint AS pph21,
+         _saldo_komisi(x.toko_id, p.id) AS saldo
+    FROM (SELECT DISTINCT n.toko_id, n.komisi_penerima_id AS penerima_id FROM nota n WHERE n.komisi_penerima_id IS NOT NULL
+          UNION SELECT b.toko_id, b.penerima_id FROM bayar_komisi b) x
+    JOIN pelanggan p ON p.id = x.penerima_id
+""") {
+  tokoId: UUID  penerimaId: UUID  nama: String  terimaKomisi: Boolean  identitasLengkap: Boolean  akrual: Int64
+  dibayar: Int64  pph21: Int64  saldo: Int64
+}
+
+# VPajakKasir (jual) [rev 3.53] (decision 396): the tax facts the till needs for the commission and the PKP receipt, one
+# row per pengaturan_pajak row of the store (the device picks the row in force as _pengaturan_pajak_berlaku does:
+# the newest berlaku_mulai <= the date, then the newest dibuat_pada). Nothing else of the tax row.
+type VPajakKasir @view(sql: """
+  SELECT p.toko_id, p.berlaku_mulai, p.dibuat_pada, p.pkp, p.aturan_pembulatan, p.tarif_ppn_bp, p.dpp_pembilang,
+         p.dpp_penyebut, p.komisi_selisih_penuh, p.komisi_dasar_persen, p.komisi_tarif_bp
+    FROM pengaturan_pajak p
+""") {
+  tokoId: UUID  berlakuMulai: Date  dibuatPada: Timestamp  pkp: Boolean  aturanPembulatan: String  tarifPpnBp: Int
+  dppPembilang: Int  dppPenyebut: Int  komisiSelisihPenuh: Boolean  komisiDasarPersen: Int  komisiTarifBp: Int
+}
+
 # ---------------------------------------------------------------------------------------------------------
 # Laporan pembelian and input PPN (spec 8.4, phase R3 of docs/PLAN.md): the purchases (VLaporanPembelian), their lines
 # (VLaporanPembelianBaris), the freight bills per line (VLaporanOngkir) and the input-PPN decisions as cost rows
@@ -2638,7 +2726,8 @@ type VLaporanPengeluaranNilai @view(sql: """
 
 # VLaporanPengeluaran (laporan): the drawer cash-outs a cashier enters or sees in the closing anyway (8.4): the rows
 # of VLaporanPengeluaranNilai with tempat 'laci' and jenis biaya, pembelian_tunai, pengembalian, komisi_dibayar or
-# kas_keluar_lain; so no bayar_supplier, prive or bank-account row, and no supplier_nama.
+# kas_keluar_lain; so no bayar_supplier, prive or bank-account row, and no supplier_nama. [rev 3.53] (decision 392) And the
+# plus mirror of a cancelled commission payment on laci (as VLaporanPengeluaranNilai lists every mirror), so the sum nets.
 type VLaporanPengeluaran @view(sql: """
   SELECT m.toko_id, m.id AS mutasi_uang_id, m.tanggal, m.waktu, m.tempat, m.sesi_kas_id, m.jenis, (-m.jumlah)::bigint AS jumlah,
          m.catatan, m.dibuat_oleh, m.persetujuan_id, m.retur_toqoo, m.utang_supplier_lama, m.nota_id, n.nomor AS nomor_nota,
@@ -2648,7 +2737,7 @@ type VLaporanPengeluaran @view(sql: """
     LEFT JOIN LATERAL (SELECT km.kategori_biaya_id FROM kategori_mutasi_uang km WHERE km.mutasi_uang_id = m.id
                         ORDER BY km.dibuat_pada DESC, km.id DESC LIMIT 1) kt ON true
     LEFT JOIN kategori_biaya kb ON kb.id = kt.kategori_biaya_id
-   WHERE m.tempat = 'laci' AND m.jumlah < 0
+   WHERE m.tempat = 'laci' AND (m.jumlah < 0 OR m.membalik_mutasi_id IS NOT NULL)
      AND m.jenis IN ('biaya', 'pembelian_tunai', 'pengembalian', 'komisi_dibayar', 'kas_keluar_lain')
 """) {
   tokoId: UUID  mutasiUangId: UUID  tanggal: Date  waktu: Timestamp  tempat: String  sesiKasId: UUID  jenis: String

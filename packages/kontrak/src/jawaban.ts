@@ -200,6 +200,9 @@ export interface MutasiUangBaris {
   /** [rev 3.51] (decisions 378, 380) a 'gaji' row's slip; slip_gaji_dibayar = the slip on the payment (not the mirror). Absent in an older answer. */
   slip_gaji_id?: string | null;
   slip_gaji_dibayar?: string | null;
+  /** [rev 3.53] (decisions 389, 392) a 'komisi_dibayar' row's payment (the payment row and its mirror); bayar_komisi_dibayar = the payment on the payment row only. Absent in an older answer. */
+  bayar_komisi_id?: string | null;
+  bayar_komisi_dibayar?: string | null;
 }
 /** data of catat_kas_masuk. */
 export interface DataCatatKasMasuk {
@@ -293,6 +296,27 @@ export interface DataBayarGaji {
   mutasi_uang: MutasiUangBaris[];
   slip_gaji: SlipGajiBaris[];
   jumlah: number;
+}
+/** [rev 3.53] A bayar_komisi row (2.3.56, decisions 389-391): the payment, the settings used and the snapshots. */
+export interface BayarKomisiBaris {
+  id: string; toko_id: string; penerima_id: string; tanggal: string; bruto: number; dasar_persen: number; tarif_bp: number;
+  kode_objek: string | null; pph21: number; neto: number; tempat: "laci" | "kas" | "rekening"; sesi_kas_id: string | null;
+  nota_id: string | null; penerima_nama: string; jenis_identitas: string | null; nomor_identitas: string | null;
+  catatan: string | null; dibuat_oleh: string; permintaan_aksi_id: string; dibuat_pada: string;
+}
+/** [rev 3.53] data of bayar_komisi (decision 391): the payment, its money row ('komisi_dibayar', −neto) and the
+ *  recipient's balance in the store after it. */
+export interface DataBayarKomisi {
+  bayar_komisi: BayarKomisiBaris;
+  mutasi_uang: MutasiUangBaris;
+  saldo: number;
+}
+/** [rev 3.53] data of batalkan_bayar_komisi (decision 392): the mirror row ('komisi_dibayar', plus, membalik_mutasi_id
+ *  set) and the balance after it. */
+export interface DataBatalkanBayarKomisi {
+  bayar_komisi_id: string;
+  mutasi_uang: MutasiUangBaris;
+  saldo: number;
 }
 /** A fixed asset as simpan_aset_tetap and lepas_aset_tetap answer it (aset_tetap row, 8.6 (2)). */
 export interface AsetTetapBaris {
