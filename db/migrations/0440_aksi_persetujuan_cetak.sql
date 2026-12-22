@@ -328,12 +328,15 @@ END $$;
 --             database's, never a typed figure); no nota_id, no rujukan_id; decided by pemilik only. One request covers
 --             the whole batch (one PIN per store and payment).
 -- [rev 3.54] (decision 400) komisi (a commission payment by someone who is not the owner, bayar_komisi): asked by kasir,
---             kasir_senior or pemilik (the admin PERAN_TIDAK_BOLEH {jenis_aksi}); rincian = the bayar_komisi payload the
---             cashier will send, stored without versi and persetujuan_id (key 'muatan' at use); rincian.tempat must be
---             'laci' unless the asker is pemilik (PERAN_TIDAK_BOLEH {kolom: 'tempat'}, as the payment); the recipient
---             and the balance are checked now as at the payment (KOMISI_PENERIMA_TIDAK_VALID, KOMISI_MELEBIHI_SALDO); the
---             identity, neto_tampil, the nota and the drawer session only at the payment; nilai_banding = rincian.bruto; no nota_id, no
---             rujukan_id (the nota a payment names is inside rincian); decided by pemilik only, whatever the amount.
+--             kasir_senior or pemilik (the admin PERAN_TIDAK_BOLEH {jenis_aksi}); rincian = the six keys of the
+--             bayar_komisi payload (penerima_id, bruto, tempat, nota_id, catatan, neto_tampil), checked and stored in
+--             the fixed form of _rincian_komisi (0485; any other key is dropped; the use compares that same form, key
+--             'muatan'); rincian.tempat must be 'laci' unless the asker is pemilik (PERAN_TIDAK_BOLEH {kolom:
+--             'tempat'}, as the payment); the payment's own checks that need no drawer session run now
+--             (_periksa_komisi, 0485, with the payment's codes); the database adds the recipient's name, identity
+--             kind and number as it reads them now (_potret_penerima_komisi), compared again at use; nilai_banding = rincian.bruto; no nota_id, no
+--             rujukan_id (the nota a payment names is inside rincian); decided by pemilik only, whatever the amount,
+--             and the decider must still be pemilik at use (oleh_pemilik).
 -- [Builder decision] The kind whose using action is not built yet (pajak_surut) is refused
 -- PERSETUJUAN_BELUM_DIDUKUNG {jenis_aksi}, so no approval is decided that nothing can use.
 -- [rev 3.9] (decisions 228, 229) The two kinds of the last cashier-core actions:
@@ -555,7 +558,7 @@ LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_alasan text; v_r jsonb; v_rujukan uuid; v_banding bigint; v_id uuid := gen_random_uuid(); v_sampai timestamptz;
-  v_total bigint; v_dibalik boolean; v_penerima uuid; v_saldo bigint;
+  v_total bigint; v_dibalik boolean;
 BEGIN
   IF p_jenis = 'biaya' THEN                                          -- [rev 3.49] decision 344
     IF p_peran NOT IN ('pemilik', 'admin') THEN
@@ -595,17 +598,20 @@ BEGIN
       v_r := v_r - 'versi' - 'persetujuan_id';
     WHEN 'komisi' THEN                                               -- [rev 3.54] decision 400
       IF v_rujukan IS NOT NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'rujukan_id')); END IF;
-      v_r := v_r - 'versi' - 'persetujuan_id';
-      v_banding := _m_uang(v_r, 'bruto', true, 'rincian.bruto', 1, 9000000000000);
-      IF _m_pilihan(v_r, 'tempat', true, 'rincian.tempat', ARRAY['laci', 'kas', 'rekening']) <> 'laci' AND p_peran <> 'pemilik' THEN
+      -- [review of rev 3.54] only the six known keys are stored, each checked, nulls explicit (_rincian_komisi, 0485):
+      -- an invented key never reaches the owner's screen; and every check of the payment that needs no drawer
+      -- session runs now (_periksa_komisi, 0485: recipient, nota, tax row, balance, identity, neto_tampil), so
+      -- the figures the owner sees are the ones that can be paid
+      v_r := _rincian_komisi(v_r, 'rincian.');
+      v_banding := (v_r ->> 'bruto')::bigint;
+      IF v_r ->> 'tempat' <> 'laci' AND p_peran <> 'pemilik' THEN
         PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'tempat', 'peran', p_peran, 'toko_id', v_toko));
       END IF;
-      v_penerima := _m_uuid(v_r, 'penerima_id', true, 'rincian.penerima_id');
-      IF v_penerima = '00000000-0000-0000-0000-000000000001' OR NOT EXISTS (SELECT 1 FROM pelanggan p WHERE p.id = v_penerima) THEN
-        PERFORM _tolak('KOMISI_PENERIMA_TIDAK_VALID', jsonb_build_object('penerima_id', v_penerima));
-      END IF;
-      v_saldo := _saldo_komisi(v_toko, v_penerima);
-      IF v_banding > v_saldo THEN PERFORM _tolak('KOMISI_MELEBIHI_SALDO', jsonb_build_object('saldo', v_saldo)); END IF;
+      PERFORM _periksa_komisi(ctx, v_r);
+      -- the recipient as the database reads him now (name, identity kind and number: _potret_penerima_komisi, 0485),
+      -- written by the database over anything the device sent under those keys; the payment compares it with the
+      -- recipient then, so the name and NIK on the payment and its PPh 21 record are the ones the owner approved
+      v_r := v_r || _potret_penerima_komisi((v_r ->> 'penerima_id')::uuid);
     WHEN 'gaji' THEN                                                 -- [rev 3.51] decision 379
       IF v_rujukan IS NOT NULL THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'rujukan_id')); END IF;
       v_r := v_r - 'versi' - 'persetujuan_id';

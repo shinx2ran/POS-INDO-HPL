@@ -52,6 +52,9 @@ const rincianDari = (m: J): J => {
 const bayarSetuju = async (uid: string, penerima: string, bruto: number, lain: J = {}, opsi: OpsiAksi = o1, toko = CV): Promise<Jawaban> =>
   bayar(uid, penerima, bruto, { ...lain, persetujuan_id: await setuju(k, uid, toko, "komisi", rincianDari(muatan(penerima, bruto, lain)), null, opsi) },
     opsi, toko);
+/** [review of rev 3.54] What the request stores: the six keys and the recipient as the database read him (4.5). */
+const tersimpan = async (m: J): Promise<J> => ({ ...rincianDari(m),
+  ...(await k.query("SELECT nama AS penerima_nama, jenis_identitas, nomor_identitas FROM pelanggan WHERE id = $1", [m.penerima_id])).rows[0] });
 const saldo = async (penerima: string, toko = CV): Promise<number> =>
   Number((await k.query("SELECT _saldo_komisi($1, $2) AS s", [toko, penerima])).rows[0].s);
 const laci = async (): Promise<number> => Number((await k.query("SELECT _uang_seharusnya_sesi($1::uuid) AS u", [SESI])).rows[0].u);
@@ -81,6 +84,10 @@ beforeAll(async () => {
   P.f = await tukang("KB-107", "Tukang Uji Kenanga");
   P.g = await tukang("KB-108", "Tukang Uji Anggrek");
   P.h = await tukang("KB-109", "Tukang Uji Mawar");
+  P.i = await tukang("KB-110", "Tukang Uji Seruni");
+  P.j = await tukang("KB-111", "Tukang Uji Lavender");
+  P.k = await tukang("KB-112", "Tukang Uji Tulip");
+  P.l = await tukang("KB-113", "Tukang Uji Bakung");
   P.mati = await tukang("KB-106", "Tukang Uji Lama");
   await isiStok(k, CV, BRG.trip, "200", 80000);
   await isiStok(k, TOKO2, BRG.cat, "50", 150000);
@@ -232,6 +239,7 @@ describe("the balance", () => {
     expect((await bayarSetuju(KASIR, P.b, 4505, { neto_tampil: 4505 - 113 })).ok).toBe(true);
     expect(await saldo(P.b)).toBe(0);
     await batalkan(n);
+    P.notaMati = n;
     expect(await saldo(P.b)).toBe(-4505);
     expect(tolak(await bayar(KASIR, P.b, 1, { neto_tampil: 1 }))).toEqual(["KOMISI_MELEBIHI_SALDO", { saldo: -4505 }]);
     // [review of K2] a payment may not name a nota that has ended as the nota it pays
@@ -392,11 +400,11 @@ describe("[rev 3.54] (decision 400) a payment by anyone but the owner needs the 
     expect(tolak(await kirim(KASIR, muatan(P.f, 18021)))).toEqual(["KOMISI_MELEBIHI_SALDO", { saldo: 18020 }]);
     expect(tolak(await kirim(KASIR, muatan(PLG1, 1000)))).toEqual(["KOMISI_PERLU_IDENTITAS", { penerima_id: PLG1 }]);
     expect(tolak(await kirim(KASIR, muatan(P.f, 1000, { neto_tampil: 1000 })))).toEqual(["KOMISI_BERUBAH", { bruto: 1000, pph21: 25, neto: 975 }]);
-    // an approved request with a neto the screen computed wrong: KOMISI_BERUBAH, the approval stays
-    const salah = muatan(P.f, 1000, { neto_tampil: 1000 });
-    const id = await setujuP(salah);
-    expect((await kirim(KASIR, { ...salah, persetujuan_id: id })).kode).toBe("KOMISI_BERUBAH");
-    expect((await kirim(KASIR, { ...salah, persetujuan_id: id }, { waktu: "2027-01-06T03:00:00.000Z" })).kode).toBe("SESI_KAS_HARI_LALU");
+    // with an approval: a neto the screen computed wrong is KOMISI_BERUBAH, and the approval stays
+    const benar = muatan(P.f, 1000);
+    const id = await setujuP(benar);
+    expect((await kirim(KASIR, { ...benar, neto_tampil: 1000, persetujuan_id: id })).kode).toBe("KOMISI_BERUBAH");
+    expect((await kirim(KASIR, { ...benar, persetujuan_id: id }, { waktu: "2027-01-06T03:00:00.000Z" })).kode).toBe("SESI_KAS_HARI_LALU");
     expect(await dipakai(id)).toBe(0);
   });
 
@@ -407,7 +415,7 @@ describe("[rev 3.54] (decision 400) a payment by anyone but the owner needs the 
     const id = j0.data.permintaan_persetujuan.id as string;
     expect(j0.data.permintaan_persetujuan).toMatchObject({ jenis_aksi: "komisi", nilai_banding: 10000, nilai_selisih: null, rujukan_id: null });
     const pp = await k.query("SELECT nilai_banding::int AS n, rincian, rujukan_id, nota_id, diminta_oleh FROM permintaan_persetujuan WHERE id = $1", [id]);
-    expect(pp.rows[0]).toEqual({ n: 10000, rincian: rincianDari(m), rujukan_id: null, nota_id: null, diminta_oleh: KASIR });
+    expect(pp.rows[0]).toEqual({ n: 10000, rincian: await tersimpan(m), rujukan_id: null, nota_id: null, diminta_oleh: KASIR });
     await aksiOk(k, PEMILIK, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: id, keputusan: "disetujui", cara: "ponsel" }, o1);
     const a = await jejak();
     const j = await kirim(KASIR, { ...m, persetujuan_id: id });
@@ -436,28 +444,24 @@ describe("[rev 3.54] (decision 400) a payment by anyone but the owner needs the 
     expect(await saldo(P.f)).toBe(7020);
   });
 
-  it("bound to the payload: another bruto, recipient, nota, neto, catatan or place is PERSETUJUAN_TIDAK_COCOK; then the approved payload is paid", async () => {
+  it("bound to the payload: another bruto, recipient, nota, catatan or place is PERSETUJUAN_TIDAK_COCOK; then the approved payload is paid", async () => {
     await jualKomisi(P.g);
     await jualKomisi(P.g);
     const m = muatan(P.f, 1000, { catatan: "Cocok uji" });
     const id = await setujuP(m);
     const n = await jejak();
-    const { nota_id: _n, ...tanpaNota } = m;
     for (const lain of [{ ...m, bruto: 999, neto_tampil: 974 }, { ...m, penerima_id: P.g }, { ...m, nota_id: NOTA_F }, { ...m, catatan: "Lain uji" },
-      { ...m, catatan: null }, tanpaNota]) { // a key left out is not the same payload as null
+      { ...m, catatan: null }]) {
       expect(tolak(await kirim(KASIR, { ...lain, persetujuan_id: id })), JSON.stringify(lain))
         .toEqual(["PERSETUJUAN_TIDAK_COCOK", { persetujuan_id: id, kolom: "muatan" }]);
     }
     expect(tolak(await kirim(KASIR, { ...m, bruto: 1001, neto_tampil: 976, persetujuan_id: id })))
       .toEqual(["PERSETUJUAN_TIDAK_COCOK", { persetujuan_id: id, nilai_banding: 1001, disetujui: 1000 }]);
-    // neto_tampil: approved with a wrong neto, sent with the right one
-    const lama = await setujuP({ ...m, neto_tampil: 974 });
-    expect(tolak(await kirim(KASIR, { ...m, persetujuan_id: lama }))).toEqual(["PERSETUJUAN_TIDAK_COCOK", { persetujuan_id: lama, kolom: "muatan" }]);
     // tempat: a kasir is refused on the role first; the owner, who may pay from rekening, on the approval
     expect((await kirim(KASIR, { ...m, tempat: "rekening", persetujuan_id: id })).kode).toBe("PERAN_TIDAK_BOLEH");
     expect(tolak(await kirim(PEMILIK, { ...m, tempat: "rekening", persetujuan_id: id }))).toEqual(["PERSETUJUAN_TIDAK_COCOK", { persetujuan_id: id, kolom: "muatan" }]);
     expect(await jejak()).toEqual(n);
-    expect([await dipakai(id), await dipakai(lama)]).toEqual([0, 0]);
+    expect(await dipakai(id)).toBe(0);
     expect((await kirim(KASIR, { ...m, persetujuan_id: id })).ok).toBe(true);
     expect(await dipakai(id)).toBe(1);
   });
@@ -508,7 +512,7 @@ describe("[rev 3.54] (decision 400) a payment by anyone but the owner needs the 
     for (const uid of [KASIR, SENIOR, PEMILIK]) expect((await minta(uid, r)).data.permintaan_persetujuan.nilai_banding, uid).toBe(1000);
     // versi and persetujuan_id sent along are not stored
     const j = await minta(KASIR, { ...r, versi: 1, persetujuan_id: null });
-    expect((await k.query("SELECT rincian FROM permintaan_persetujuan WHERE id = $1", [j.data.permintaan_persetujuan.id])).rows[0].rincian).toEqual(r);
+    expect((await k.query("SELECT rincian FROM permintaan_persetujuan WHERE id = $1", [j.data.permintaan_persetujuan.id])).rows[0].rincian).toEqual(await tersimpan(r));
     const n = await hitungBaris(k, "permintaan_persetujuan");
     expect(await minta(ADMIN, r)).toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH", rincian: { jenis_aksi: "komisi", peran: "admin" } });
     expect((await minta(KONSULTAN, r)).kode).toBe("PERAN_TIDAK_BOLEH");
@@ -621,6 +625,204 @@ describe("[rev 3.54] (decision 400) a payment by anyone but the owner needs the 
       OR (aksi = 'minta_persetujuan' AND muatan ->> 'jenis_aksi' = 'komisi'))`);
     expect(p.rows.length).toBeGreaterThan(30);
     expect(p.rows.filter((x) => !MUATAN[x.aksi as keyof typeof MUATAN]!.safeParse(x.muatan).success)).toEqual([]);
+  });
+});
+
+describe("[review of rev 3.54] what the owner approves is what is paid: the six-key form, the checks at the request, the decider's role", () => {
+  const minta = (uid: string, rincian: J) => aksi(k, uid, CV, "minta_persetujuan", { versi: 1, jenis_aksi: "komisi", alasan: "Komisi uji", rincian }, o1);
+  const kirim = (uid: string, m: J) => aksi(k, uid, CV, "bayar_komisi", m, o1);
+  const simpanan = async (id: string) => (await k.query("SELECT rincian FROM permintaan_persetujuan WHERE id = $1", [id])).rows[0].rincian as J;
+  const jejak = async () => ({ bayar: await hitungBaris(k, "bayar_komisi"), uang: await hitungBaris(k, "mutasi_uang"),
+    minta: await hitungBaris(k, "permintaan_persetujuan"), laci: await laci() });
+  let NOTA_I = "";
+  beforeAll(async () => {
+    NOTA_I = await jualKomisi(P.i);
+    await jualKomisi(P.i);
+  });
+
+  it("asked: a payment that cannot happen is refused with the payment's own code; nothing stored", async () => {
+    const r = rincianDari(muatan(P.i, 1000));
+    const n = await jejak();
+    // a neto the owner would see and that is never paid
+    expect(tolak(await minta(KASIR, { ...r, neto_tampil: 500 }))).toEqual(["KOMISI_BERUBAH", { bruto: 1000, pph21: 25, neto: 975 }]);
+    // a nota of another recipient; one that has ended
+    expect(tolak(await minta(KASIR, { ...r, nota_id: P.notaD }))).toEqual(["NOTA_TIDAK_DITEMUKAN", { nota_id: P.notaD }]);
+    expect(tolak(await minta(KASIR, rincianDari(muatan(P.b, 1, { nota_id: P.notaMati }))))).toEqual(["NOTA_SUDAH_BERAKHIR", { nota_id: P.notaMati }]);
+    // no NIK or NPWP
+    expect(tolak(await minta(KASIR, rincianDari(muatan(PLG1, 1000))))).toEqual(["KOMISI_PERLU_IDENTITAS", { penerima_id: PLG1 }]);
+    const { neto_tampil: _n, ...tanpaNeto } = r;
+    for (const [rincian, kolom] of [[{ ...r, neto_tampil: "975" }, "rincian.neto_tampil"], [tanpaNeto, "rincian.neto_tampil"], [{ ...r, bruto: "1000" }, "rincian.bruto"],
+      [{ ...r, nota_id: "bukan" }, "rincian.nota_id"], [{ ...r, catatan: { teks: "x" } }, "rincian.catatan"], [{ ...r, catatan: "x".repeat(500) }, "rincian.catatan"],
+      [{ ...r, penerima_id: 7 }, "rincian.penerima_id"]] as [J, string][]) {
+      expect(tolak(await minta(KASIR, rincian)), kolom).toEqual(["MUATAN_TIDAK_VALID", { kolom }]);
+      expect(MUATAN.minta_persetujuan!.safeParse({ versi: 1, jenis_aksi: "komisi", alasan: "x", rincian }).success, kolom).toBe(false);
+    }
+    expect(await jejak()).toEqual(n);
+  });
+
+  it("keys the payment does not have (neto, saldo) are never stored; the recipient's name and identity are the database's, whatever the device sends; the payment still matches", async () => {
+    const m = muatan(P.i, 1000, { nota_id: NOTA_I, catatan: "Enam kunci" });
+    const j = await minta(KASIR, { ...rincianDari(m), penerima_nama: "Nama Karangan", jenis_identitas: "npwp", nomor_identitas: "9999999999999999",
+      neto: 1, saldo: 99 });
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    const id = j.data.permintaan_persetujuan.id as string;
+    expect(await simpanan(id)).toEqual({ penerima_id: P.i, bruto: 1000, tempat: "laci", nota_id: NOTA_I, catatan: "Enam kunci", neto_tampil: 975,
+      penerima_nama: "Tukang Uji Seruni", jenis_identitas: "nik", nomor_identitas: "3201000000000110" });
+    await aksiOk(k, PEMILIK, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: id, keputusan: "disetujui", cara: "pin_di_kasir" }, o1);
+    const b = await kirim(KASIR, { ...m, penerima_nama: "Nama lain", persetujuan_id: id });
+    expect(b.ok, JSON.stringify(b)).toBe(true);
+    expect(b.data.bayar_komisi).toMatchObject({ penerima_nama: "Tukang Uji Seruni", neto: 975, catatan: "Enam kunci" });
+  });
+
+  it("nota_id and catatan absent, null or blank mean the same on either side; a uuid's case and a text's outer spaces too", async () => {
+    const r = rincianDari(muatan(P.i, 100));
+    const { nota_id: _n, catatan: _c, ...tanpa } = r;
+    for (const [diminta, dibayar] of [[tanpa, r], [r, tanpa], [tanpa, tanpa], [{ ...r, catatan: "  " }, tanpa], [{ ...r, catatan: " Sama " }, { ...r, catatan: "Sama" }],
+      [{ ...r, penerima_id: P.i!.toUpperCase(), nota_id: NOTA_I.replace(/-/g, "") }, { ...r, nota_id: NOTA_I }]] as [J, J][]) {
+      const id = await setuju(k, KASIR, CV, "komisi", diminta, null, o1);
+      expect(Object.keys(await simpanan(id)).sort()).toEqual(["bruto", "catatan", "jenis_identitas", "neto_tampil", "nomor_identitas", "nota_id",
+        "penerima_id", "penerima_nama", "tempat"]);
+      const j = await kirim(KASIR, { versi: 1, ...dibayar, persetujuan_id: id });
+      expect(j.ok, JSON.stringify([diminta, j])).toBe(true);
+    }
+  });
+
+  it("an approval decided by someone who is no longer pemilik of the store is PERSETUJUAN_SENDIRI_DILARANG, for the kasir and for the former owner; nothing written", async () => {
+    const DUA = "uid-pemilik-dua-kb";
+    await aksiOk(k, PEMILIK, CV, "simpan_pengguna", { versi: 1, uid: DUA, nama: "Pemilik Uji Dua" }, o1);
+    await aksiOk(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: DUA, peran: "pemilik" }, o1);
+    const m = muatan(P.i, 1000);
+    const ids: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const id = (await minta(KASIR, rincianDari(m))).data.permintaan_persetujuan.id as string;
+      await aksiOk(k, DUA, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: id, keputusan: "disetujui", cara: "pin_di_kasir" }, o1);
+      ids.push(id);
+    }
+    // while DUA is an owner the approval works
+    expect((await kirim(KASIR, { ...m, persetujuan_id: ids[0] })).ok).toBe(true);
+    await aksiOk(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: DUA, peran: "kasir" }, o1);
+    const n = await jejak();
+    for (const uid of [KASIR, DUA]) {
+      expect(tolak(await kirim(uid, { ...m, persetujuan_id: ids[1] })), uid)
+        .toEqual(["PERSETUJUAN_SENDIRI_DILARANG", { persetujuan_id: ids[1], jenis_aksi: "komisi", diputuskan_oleh: DUA }]);
+    }
+    expect(await jejak()).toEqual(n);
+    expect(await hitungBaris(k, "permintaan_persetujuan", "kunci_pakai = $1", [ids[1]])).toBe(0);
+  });
+
+  const ubah = (c: pg.Client, id: string, lain: J, opsi: OpsiAksi = o1) =>
+    aksiOk(c, KASIR, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id, ...lain } }, opsi);
+  const dipakai = (id: string) => hitungBaris(k, "permintaan_persetujuan", "kunci_pakai = $1", [id]);
+  const barisPelanggan = async (id: string) => (await k.query("SELECT to_jsonb(p) AS b FROM pelanggan p WHERE id = $1", [id])).rows[0].b as J;
+  const plus = (detik: number): OpsiAksi => ({ waktu: new Date(Date.parse(W1) + detik * 1000).toISOString() });
+
+  it("the recipient's name, identity kind or number changed after the owner approved: PERSETUJUAN_TIDAK_COCOK {kolom: 'penerima'}, nothing paid; changed back or asked again it is paid", async () => {
+    await jualKomisi(P.j);
+    const m = muatan(P.j, 1000);
+    const id = await setuju(k, KASIR, CV, "komisi", rincianDari(m), null, o1);
+    const asli = { nama: "Tukang Uji Lavender", jenis_identitas: "nik", nomor_identitas: "3201000000000111" };
+    const n = await jejak();
+    for (const lain of [{ nama: "Orang Lain Uji", nomor_identitas: "3201999999999999" }, { nama: "Orang Lain Uji" },
+      { nomor_identitas: "3201999999999999" }, { jenis_identitas: "npwp" }]) {
+      await ubah(k, P.j!, { ...asli, ...lain });
+      for (const uid of [KASIR, PEMILIK]) {
+        expect(tolak(await kirim(uid, { ...m, persetujuan_id: id })), JSON.stringify(lain))
+          .toEqual(["PERSETUJUAN_TIDAK_COCOK", { persetujuan_id: id, kolom: "penerima" }]);
+      }
+    }
+    expect([await jejak(), await dipakai(id)]).toEqual([n, 0]);
+    // asked again: paid to the new name and number, the ones the owner now sees
+    await ubah(k, P.j!, { nama: "Orang Lain Uji", jenis_identitas: "nik", nomor_identitas: "3201999999999999" });
+    const baru = await setuju(k, KASIR, CV, "komisi", rincianDari(m), null, o1);
+    expect(await simpanan(baru)).toMatchObject({ penerima_nama: "Orang Lain Uji", nomor_identitas: "3201999999999999" });
+    const b = await kirim(KASIR, { ...m, persetujuan_id: baru });
+    expect(b.ok, JSON.stringify(b)).toBe(true);
+    expect(b.data.bayar_komisi).toMatchObject({ penerima_nama: "Orang Lain Uji", jenis_identitas: "nik", nomor_identitas: "3201999999999999" });
+    // a used approval stays "used" after an edit: the till must learn that this payment was made
+    await ubah(k, P.j!, asli);
+    expect((await kirim(KASIR, { ...m, persetujuan_id: baru })).kode).toBe("PERSETUJUAN_SUDAH_DIPAKAI");
+    // the first approval names the recipient as he is again
+    expect((await kirim(KASIR, { ...m, persetujuan_id: id })).ok).toBe(true);
+  });
+
+  it("an edit of the recipient begun before the request and committed after it is seen too; a phone and notes edit does not refuse", async () => {
+    const m = muatan(P.j, 500);
+    const k2 = await db.bukaLagi();
+    let id = "";
+    try {
+      await k2.query("BEGIN");
+      await ubah(k2, P.j!, { nama: "Orang Lain Uji", nomor_identitas: "3201999999999999" });
+      id = (await aksiOk(k, KASIR, CV, "minta_persetujuan", { versi: 1, jenis_aksi: "komisi", alasan: "Uji", rincian: rincianDari(m) }, plus(1)))
+        .data.permintaan_persetujuan.id as string;
+      await k2.query("COMMIT");
+    } finally {
+      await k2.query("ROLLBACK").catch(() => undefined);
+      await k2.end();
+    }
+    expect(await simpanan(id)).toMatchObject({ penerima_nama: "Tukang Uji Lavender" });
+    await aksiOk(k, PEMILIK, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: id, keputusan: "disetujui", cara: "pin_di_kasir" }, plus(2));
+    const n = await jejak();
+    expect(tolak(await aksi(k, KASIR, CV, "bayar_komisi", { ...m, persetujuan_id: id }, plus(3))))
+      .toEqual(["PERSETUJUAN_TIDAK_COCOK", { persetujuan_id: id, kolom: "penerima" }]);
+    expect([await jejak(), await dipakai(id)]).toEqual([n, 0]);
+
+    const lagi = await setuju(k, KASIR, CV, "komisi", rincianDari(m), null, o1);
+    await ubah(k, P.j!, { telepon: "0800000111", catatan_kasir: "Catatan uji" }, plus(4));
+    const b = await aksi(k, KASIR, CV, "bayar_komisi", { ...m, persetujuan_id: lagi }, plus(5));
+    expect(b.ok, JSON.stringify(b)).toBe(true);
+    expect(b.data.bayar_komisi.penerima_nama).toBe("Orang Lain Uji");
+  });
+
+  it("under REPEATABLE READ (4.2) a payment whose snapshot is older than another payment of the same recipient fails with 40001, nothing written; resent it is KOMISI_MELEBIHI_SALDO", async () => {
+    await jualKomisi(P.k);
+    const m = muatan(P.k, 4505);
+    const [id1, id2] = [await setuju(k, KASIR, CV, "komisi", rincianDari(m), null, o1), await setuju(k, SENIOR, CV, "komisi", rincianDari(m), null, o1)];
+    const orang = await barisPelanggan(P.k!);
+    const audit = await hitungBaris(k, "log_audit", "rekaman_id = $1", [P.k]);
+    const galat = await hitungBaris(k, "daftar_galat");
+    const kunci = kunciBaru();
+    const k2 = await db.bukaLagi();
+    try {
+      await k2.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      await k2.query("SELECT 1 FROM toko LIMIT 1"); // the snapshot, before the first payment commits
+      expect((await kirim(KASIR, { ...m, persetujuan_id: id1 })).ok).toBe(true);
+      const kedua = await aksi(k2, SENIOR, CV, "bayar_komisi", { ...m, persetujuan_id: id2 }, { ...o1, kunci })
+        .then((x) => x.kode, (e: { code?: string }) => e.code);
+      await k2.query(kedua === "40001" ? "ROLLBACK" : "COMMIT");
+      expect(kedua).toBe("40001");
+      expect([await saldo(P.k), await dipakai(id2), await hitungBaris(k, "daftar_galat")]).toEqual([0, 0, galat]);
+      expect(tolak(await aksi(k2, SENIOR, CV, "bayar_komisi", { ...m, persetujuan_id: id2 }, { ...o1, kunci }))).toEqual(["KOMISI_MELEBIHI_SALDO", { saldo: 0 }]);
+    } finally {
+      await k2.query("ROLLBACK").catch(() => undefined);
+      await k2.end();
+    }
+    // the payment leaves the recipient's row and its history as they were
+    expect(await barisPelanggan(P.k!)).toEqual(orang);
+    expect(await hitungBaris(k, "log_audit", "rekaman_id = $1", [P.k])).toBe(audit);
+  });
+
+  it("one recipient paid by both stores at once: the second waits for the first, then both are paid, each from its own balance; a sale of the other store naming him does not wait", async () => {
+    await jualKomisi(P.l);
+    await jualKomisi(P.l, {}, o2, TOKO2);
+    const m = muatan(P.l, 1000);
+    const [cv, dua] = [await setuju(k, KASIR, CV, "komisi", rincianDari(m), null, o1), await setuju(k, KASIR, TOKO2, "komisi", rincianDari(m), null, o2)];
+    const k2 = await db.bukaLagi();
+    try {
+      await k2.query("BEGIN");
+      expect((await aksi(k2, KASIR, CV, "bayar_komisi", { ...m, persetujuan_id: cv }, o1)).ok).toBe(true);
+      await k.query("SET lock_timeout = '2s'");
+      await jualKomisi(P.l, {}, o2, TOKO2);
+      await k.query("RESET lock_timeout");
+      const kedua = aksi(k, KASIR, TOKO2, "bayar_komisi", { ...m, persetujuan_id: dua }, o2);
+      await new Promise((r) => setTimeout(r, 300));
+      await k2.query("COMMIT");
+      const b = await kedua;
+      expect(b.ok, JSON.stringify(b)).toBe(true);
+    } finally {
+      await k2.query("ROLLBACK").catch(() => undefined);
+      await k2.end();
+    }
+    expect([await saldo(P.l), await saldo(P.l, TOKO2)]).toEqual([3505, 19000]);
   });
 });
 

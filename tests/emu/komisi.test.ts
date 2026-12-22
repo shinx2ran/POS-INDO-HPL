@@ -95,6 +95,7 @@ describe("[rev 3.54] (decision 400) a kasir's bayar_komisi through route A needs
   let sesi = "";
   let tukang = "";
   let nota = "";
+  let nik = "";
   const laci = async () => Number((await k.query("SELECT _uang_seharusnya_sesi($1::uuid) AS u", [sesi])).rows[0].u);
   const saldo = async () => Number((await k.query("SELECT _saldo_komisi($1::uuid, $2::uuid) AS s", [CV, tukang])).rows[0].s);
 
@@ -106,9 +107,10 @@ describe("[rev 3.54] (decision 400) a kasir's bayar_komisi through route A needs
     }
     if (!s.rows[0]?.hari_ini) expect((await langsung(kasir, "buka_sesi_kas", { versi: 1, modal_awal: 500_000 })).ok).toBe(true);
     sesi = (await k.query("SELECT id FROM sesi_kas WHERE toko_terbuka = $1", [CV])).rows[0].id;
+    nik = `3201${String(Date.now()).slice(-12)}`;
     // a tukang of this run, and one nota with his commission (one sheet: 120,000 - 115,000 -> 4,505 on the PKP CV)
     const p = await langsung(pemilik, "simpan_pelanggan", { versi: 1, pelanggan: { id: null, kode: `KE-${TAG}`.toUpperCase(), nama: `Tukang Emu ${TAG}`,
-      jenis: "tukang", orang_badan: "orang_pribadi", jenis_identitas: "nik", nomor_identitas: `3201${String(Date.now()).slice(-12)}` } });
+      jenis: "tukang", orang_badan: "orang_pribadi", jenis_identitas: "nik", nomor_identitas: nik } });
     expect(p.ok, JSON.stringify(p)).toBe(true);
     tukang = p.data.pelanggan.id;
     const t = await langsung(pemilik, "simpan_syarat_pelanggan", { versi: 1, pelanggan_id: tukang, tingkat_harga: "tukang", tempo_boleh: false,
@@ -136,7 +138,7 @@ describe("[rev 3.54] (decision 400) a kasir's bayar_komisi through route A needs
     const pid = minta.data.permintaan_persetujuan.id as string;
     const daftar = rapi((await kueri<J>(pemilik.dc, "PersetujuanMenungguPemilik", { toko: CV })).vPersetujuanMenunggus as J[]);
     expect(daftar.filter((x) => x.permintaanId === pid).map((x) => [x.jenisAksi, Number(x.nilaiBanding), x.dimintaOleh, x.rincian]))
-      .toEqual([["komisi", 4000, KASIR, rincian]]);
+      .toEqual([["komisi", 4000, KASIR, { ...rincian, penerima_nama: `Tukang Emu ${TAG}`, jenis_identitas: "nik", nomor_identitas: nik }]]); // [review of rev 3.54] the database's own
     expect(await langsung(kasir, "bayar_komisi", { ...m, persetujuan_id: pid })).toMatchObject({ ok: false, kode: "PERSETUJUAN_BELUM_DIPUTUSKAN" });
     expect([await laci(), await saldo()]).toEqual([awal, 4505]);
     // putuskan_persetujuan is jalur S only (the PIN function): decided as the server does after the approver's PIN

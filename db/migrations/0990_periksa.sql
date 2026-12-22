@@ -199,6 +199,7 @@ DECLARE
     '_aksi_simpan_proyek(jsonb,jsonb)', 'simpan_proyek(text,uuid,uuid,jsonb)',
     -- [rev 3.53] the commission payment (0100, 0485) and its public entries (0300)
     'potong_komisi(bigint,integer,integer)', '_saldo_komisi(uuid,uuid)', '_aksi_bayar_komisi(jsonb,jsonb)',
+    '_rincian_komisi(jsonb,text)', '_periksa_komisi(jsonb,jsonb)', '_potret_penerima_komisi(uuid)',   -- [review of rev 3.54]
     '_aksi_batalkan_bayar_komisi(jsonb,jsonb)', 'bayar_komisi(text,uuid,uuid,jsonb)', 'batalkan_bayar_komisi(text,uuid,uuid,jsonb)'];
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[

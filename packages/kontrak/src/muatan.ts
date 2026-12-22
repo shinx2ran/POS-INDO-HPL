@@ -381,7 +381,10 @@ export const MuatanBayarGaji = z.object({
  *  neto the screen showed (bruto − pph21 by potongKomisi with the tax row in force), else KOMISI_BERUBAH.
  *  [rev 3.54] (decision 400) persetujuan_id: a kasir or kasir_senior always needs the owner's approval of kind 'komisi',
  *  whose rincian is this payload without versi and persetujuan_id (without one MUATAN_TIDAK_VALID {kolom:
- *  'persetujuan_id'}); the owner pays without one. */
+ *  'persetujuan_id'}); the owner pays without one. [review of rev 3.54] The six keys left are what is compared, in one
+ *  fixed form: an absent, null or blank nota_id or catatan is the same; any other key is neither stored nor compared. The database
+ *  adds penerima_nama, jenis_identitas and nomor_identitas to the stored rincian itself (never taken from the device);
+ *  when they are not the recipient's at the payment: PERSETUJUAN_TIDAK_COCOK {kolom: 'penerima'}. */
 export const MuatanBayarKomisi = z.object({
   versi: Versi, penerima_id: Id, bruto: Uang.min(1), tempat: z.enum(["laci", "kas", "rekening"]), nota_id: IdAtauNull.optional(),
   catatan: z.union([TeksSql(200), z.null()]).optional(), neto_tampil: Uang, persetujuan_id: IdAtauNull.optional(),
@@ -522,13 +525,12 @@ export const MuatanMintaPersetujuan = z.object({
   }
   if (m.jenis_aksi === "komisi") {
     // [rev 3.54] (decision 400) no nota_id (the nota paid for is inside rincian), no rujukan_id; rincian = the
-    // bayar_komisi payload (nilai_banding = its bruto)
+    // bayar_komisi payload (nilai_banding = its bruto); [review of rev 3.54] every key checked as the payment checks it
     if (m.nota_id != null) salah(["nota_id"]);
     if (m.rujukan_id != null) salah(["rujukan_id"]);
     if (m.rincian == null) salah(["rincian"]);
-    if (!Id.safeParse(r.penerima_id).success) salah(["rincian", "penerima_id"]);
-    if (!Uang.min(1).safeParse(r.bruto).success) salah(["rincian", "bruto"]);
-    if (!z.enum(["laci", "kas", "rekening"]).safeParse(r.tempat).success) salah(["rincian", "tempat"]);
+    const h = MuatanBayarKomisi.omit({ versi: true, persetujuan_id: true }).safeParse(r);
+    if (!h.success) for (const i of h.error.issues) salah(["rincian", String(i.path[0] ?? "")]);
     return;
   }
   if ((JENIS_PERSETUJUAN_PEMBELIAN as readonly string[]).includes(m.jenis_aksi)) {
