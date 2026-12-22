@@ -429,9 +429,81 @@ describe("two people never pay the same commission by an old balance (decisions 
     await barisAndi();
     await bayarDiTempatLain(a, 100_000);
     const d = await bayarDariDaftar(u);
-    await within(d).findByText("Saldo komisi Pak Andi Tukang sudah habis dibayar. Pembayaran tadi tidak tercatat.");
+    await within(d).findByText("Saldo komisi Pak Andi Tukang sekarang tidak ada lagi. Pembayaran tadi tidak tercatat.");
     expect((within(d).getByRole("button", { name: "Bayar" }) as HTMLButtonElement).disabled).toBe(true);
     expect(bayaran(a)).toHaveLength(1);
+  });
+
+  it("the nota is cancelled while the dialog is open: nothing is said to be paid", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    isiNota(a).push(nota(1, 100_000));
+    pasang(a);
+    await tab(u);
+    await barisAndi();
+    isiNota(a)[0]!.status = "dibatalkan";
+    const d = await bayarDariDaftar(u);
+    await within(d).findByText("Saldo komisi Pak Andi Tukang sekarang tidak ada lagi. Pembayaran tadi tidak tercatat.");
+    expect(within(d).queryByTestId("terakhir-dibayar")).toBeNull();
+    expect(bayaran(a)).toHaveLength(0);
+  });
+
+  it("what is being sent cannot be changed: a lost answer leaves the amount that was sent on screen", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    isiNota(a).push(nota(1, 100_000));
+    pasang(a);
+    await tab(u);
+    const asli = a.aksiSekali.bind(a);
+    let lepas = () => {};
+    const gerbang = new Promise<void>((r) => { lepas = r; });
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (...x) => { const j = await asli(...x); if (x[0] !== "bayar_komisi") return j; await gerbang; throw new GalatTransport("putus", "unavailable", null); });
+    const d = await bayarDariDaftar(u);
+    const jumlah = within(d).getByLabelText("Jumlah (bruto)") as HTMLInputElement;
+    expect(jumlah.disabled).toBe(true);
+    expect((within(d).getByLabelText("Catatan") as HTMLInputElement).disabled).toBe(true);
+    await u.type(jumlah, "4");
+    lepas();
+    await within(d).findByText(/Belum pasti apakah pembayaran sudah tercatat/);
+    expect(jumlah.value).toBe("100.000");
+  });
+
+  it("an older commission paid at another till: the panel does not say this sale is paid, and says where to look, also when it is put away", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    isiNota(a).push(nota(1, 100_000));
+    const p = await jual(u, a);
+    await bayarDiTempatLain(a, 100_000);
+    await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
+    await waitFor(() => expect(within(p).queryByRole("button", { name: "Bayar dari laci" })).toBeNull());
+    expect(a.komisi.saldo(CV, ANDI)).toBe(6_306);
+    expect(p.textContent).not.toMatch(/dibayar penuh/);
+    expect(p.textContent).toContain("Cek sisanya di menu Proyek & Komisi.");
+    await u.click(within(p).getByRole("button", { name: "Tutup" }));
+    expect(screen.getByTestId("tukang-nanti").textContent).toBe("Cek pembayaran untuk Pak Andi Tukang di menu Proyek & Komisi.");
+  });
+
+  it("a payment made before the sale, its first answer heard after it: the panel does not take it for this sale's", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    isiNota(a).push(nota(1, 100_000));
+    pasang(a);
+    await tab(u);
+    const g = tahanAksi(a, "bayar_komisi");
+    const d = await bayarDariDaftar(u);
+    await waitFor(() => expect(bayaran(a)).toHaveLength(1));
+    await u.click(within(d).getByRole("button", { name: "Batal" }));
+    await menu(u, "Kasir");
+    vi.setSystemTime(new Date(FEB.getTime() + 10_000));
+    await hpl(u);
+    await pilihTukang(u);
+    await proses(u);
+    const p = await panel();
+    await u.click(within(p).getByRole("button", { name: "Buka" }));
+    g.lepas();
+    await within(p).findByRole("button", { name: "Bayar dari laci" });
+    await waitFor(() => expect(p.textContent).not.toContain("belum pasti"));
+    expect(p.textContent).not.toContain("setelah nota ini");
   });
 
   it("a payment that never arrived is not made later by Pastikan pembayaran after a colleague has paid him", async () => {
@@ -464,7 +536,7 @@ describe("two people never pay the same commission by an old balance (decisions 
     const p = await jual(u, a);
     await bayarDiTempatLain(a, 6_306);
     await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
-    await within(p).findByText("Sudah dibayar penuh atau dipotong kelebihan sebelumnya.");
+    await within(p).findByText("Pak Andi Tukang sudah dibayar dari layar lain setelah nota ini, atau kelebihan bayar sebelumnya dipotong. Cek sisanya di menu Proyek & Komisi.");
     expect(bayaran(a)).toHaveLength(1);
   });
 
@@ -623,6 +695,34 @@ describe("Tukang baru: one registration per person", () => {
     expect(semua(a).filter((x) => x === "Pak Joko Contoh")).toHaveLength(1);
   });
 
+  it("the earlier tukang is refused: the form is that of the one searched for now, with nothing of the earlier one", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    pasang(a);
+    await hpl(u);
+    let d = await cariBaru(u, "Pak Joko Contoh");
+    await u.type(within(d).getByRole("textbox", { name: "Telepon (boleh kosong)" }), "0812000111");
+    const asli = a.aksiSekali.bind(a);
+    let cara: "putus" | "tolak" | "biasa" = "putus";
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (...x) => {
+      if (x[0] !== "simpan_pelanggan" || cara === "biasa") return asli(...x);
+      if (cara === "putus") throw new GalatTransport("putus", "unavailable", null);
+      cara = "biasa";
+      return { ok: false, kode: "MUATAN_TIDAK_VALID", pesan: "Data tidak valid", rincian: {}, peringatan: [], data: null, ulangan: false } as never;
+    });
+    await u.click(within(d).getByRole("button", { name: "Simpan" }));
+    await within(d).findByText(/Belum pasti/);
+    await u.click(within(d).getByRole("button", { name: "Batal" }));
+    d = await cariBaru(u, "Bu Rina Contoh");
+    cara = "tolak";
+    await u.click(within(d).getByRole("button", { name: "Kirim ulang" }));
+    await within(d).findByText(/^Pak Joko Contoh belum tersimpan: .*\. Isi data tukang yang baru\.$/);
+    expect(within(d).getAllByRole("textbox").map((x) => (x as HTMLInputElement).value)).toEqual(["Bu Rina Contoh", "", ""]);
+    await u.click(within(d).getByRole("button", { name: "Simpan" }));
+    await waitFor(() => expect(screen.getByTestId("komisi-untuk").textContent).toBe("Bu Rina Contoh"));
+    expect(semua(a)).not.toContain("Pak Joko Contoh");
+  });
+
   it("the page left while he is being registered, and opened again: the same request, one person", async () => {
     const u = userEvent.setup();
     const a = await siap();
@@ -670,7 +770,7 @@ it("Coba lagi for a held cart's project gives the focus back to the item search"
   expect(qty()).toBe("2");
 }, 15_000);
 
-it("a sale answered on the sign-in screen: the next user signs in to the till, not to an empty print view", async () => {
+it.each([["senior@contoh.test", false], ["kasir@contoh.test", true]])("a sale answered on the sign-in screen, then %s signs in: the print view is there for the one who sold, the till for another", async (email, dia) => {
   const u = userEvent.setup();
   const a = await siap();
   pasang(a);
@@ -681,7 +781,33 @@ it("a sale answered on the sign-in screen: the next user signs in to the till, n
   await screen.findByLabelText("Email");
   g.lepas();
   await jeda(50);
-  await act(async () => { await a.masuk("senior@contoh.test", "sandi123"); });
-  expect(await screen.findByRole("textbox", { name: "Cari barang" })).toBeTruthy();
+  await act(async () => { await a.masuk(email, "sandi123"); });
+  if (dia) expect((await screen.findByTestId("nomor-nota")).textContent).toBe(isiNota(a)[0]!.nomor);
+  else expect(await screen.findByRole("textbox", { name: "Cari barang" })).toBeTruthy();
   expect(isiNota(a)).toHaveLength(1);
+});
+
+it("a cart taken back is not held again while its customer is still being read: he would be missing from it", async () => {
+  const u = userEvent.setup();
+  const a = await siap();
+  pasang(a);
+  await hpl(u);
+  await u.click(tombol("Ganti"));
+  await u.type(await screen.findByRole("textbox", { name: "Cari pelanggan" }), "andi");
+  await u.click(await screen.findByText(/Pak Andi Tukang/));
+  await tahanDengan(u, "Pak Andi");
+  await waitFor(() => expect(screen.queryByTestId("baris-keranjang")).toBeNull());
+  const asli = a.pelangganById.bind(a);
+  let lepas = () => {};
+  const gerbang = new Promise<void>((r) => { lepas = r; });
+  vi.spyOn(a, "pelangganById").mockImplementation(async (...x) => { await gerbang; return asli(...x); });
+  await u.click(screen.getByRole("button", { name: /^Ditahan/ }));
+  await u.click(await within(await screen.findByRole("dialog", { name: "Nota ditahan" })).findByRole("button", { name: "Lanjutkan" }));
+  await screen.findByText(/^Memuat pelanggan/);
+  expect(tombol("Tahan").disabled).toBe(true);
+  lepas();
+  await waitFor(() => expect(tombol("Tahan").disabled).toBe(false));
+  await tahanDengan(u, "Pak Andi lagi");
+  await waitFor(() => expect(log(a, "tahan_nota")).toHaveLength(2));
+  expect((log(a, "tahan_nota")[1]!.muatan as { keranjang: M }).keranjang.pelanggan_id).toBe(ANDI);
 });

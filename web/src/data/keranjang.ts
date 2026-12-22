@@ -253,8 +253,8 @@ export interface KomisiBayar {
   identitasLengkap: boolean | null;
   /** [rev 3.54] the nota, or a part of it, is on tempo: the buyer has not paid that yet */
   tempo: boolean;
-  /** [rev 3.54] this sale's place in the order of what happened in this tab (kabar-komisi.ts `urutKini`): a payment from the balance after it holds the panel */
-  sejak: number;
+  /** [rev 3.54] when the nota was saved, by the database: a payment from his balance since then holds the panel (kabar-komisi.ts `dibayarDariSaldo`) */
+  waktuNota: string;
 }
 
 /** [rev 3.54] Whether the store withholds PPh 21 from a commission now (a tax row that was read, with a rate above 0): only then is a NIK or NPWP needed. */

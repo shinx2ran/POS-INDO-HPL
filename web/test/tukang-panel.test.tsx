@@ -123,7 +123,7 @@ describe("what can and cannot be paid", () => {
     expect(within(p).getByTestId("komisi-bruto").textContent).toBe("Komisi: Rp 5.306");
     await bayarLain(a, 5_306);
     await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
-    await within(p).findByText("Sudah dibayar penuh atau dipotong kelebihan sebelumnya.");
+    await within(p).findByText("Pak Andi Tukang sudah dibayar dari layar lain setelah nota ini, atau kelebihan bayar sebelumnya dipotong. Cek sisanya di menu Proyek & Komisi.");
     expect(within(p).queryByRole("button", { name: "Bayar dari laci" })).toBeNull();
     expect(within(p).getByRole("button", { name: "Tutup" })).toBeTruthy();
   });

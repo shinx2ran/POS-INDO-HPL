@@ -705,6 +705,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   const tukangDilepas = k.komisiUntuk ? null : dilepas;
   /** the cart cannot be held now: its project or tukang would be lost unseen (findings 36, 51, 52) */
   const komisiBelumJelas = muatKomisi !== null || tukangDilepas !== null;
+  /** Not held while the customer, the project or the tukang of a cart taken back is still being read: he would be missing from what is held. */
+  const belumBisaTahan = komisiBelumJelas || muatPelanggan !== null;
   // a Koreksi: the payment is only the difference, and the old nota's own tempo is not counted twice (4.5 step 3)
   const arah = koreksi ? (h.total > koreksi.dibayar ? "tambah" : h.total < koreksi.dibayar ? "kembali" : "nol") : null;
   const selisihJumlah = koreksi ? Math.abs(h.total - koreksi.dibayar) : 0;
@@ -783,7 +785,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     pajak: pajakDi(n.toko_id)?.gagal ? null : pajakDi(n.toko_id),
     badan: k.komisiUntuk?.id === n.komisi.penerima_id && k.komisiUntuk.badan === true,
     identitasLengkap: k.komisiUntuk?.id === n.komisi.penerima_id ? (k.komisiUntuk.identitasLengkap ?? null) : null,
-    tempo: n.pembayaran.some((p) => p.metode === "tempo"), sejak: urutKini(),
+    tempo: n.pembayaran.some((p) => p.metode === "tempo"), waktuNota: n.waktu,
   }] : [])));
   /**
    * [rev 3.54] After a Koreksi or a paper nota with a commission: whose payment is looked after in "Proyek & Komisi" (the text says no amount).
@@ -794,8 +796,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   /** Another user is signed in by now (this save was answered late): his screen and his print are left alone; the nota is in Riwayat. */
   const orangLainMasuk = (): boolean => { const x = adapter.penggunaKini(); return x !== null && x !== uid; };
 
-  /** To the print view, unless nobody is signed in by now: the next one signs in to the till, not to an empty print view. */
-  const keCetak = () => { if (adapter.penggunaKini() === uid) navigate("/cetak"); };
+  /** To the print view of this user's nota. Signed out meanwhile: the same user signing in again finds it there, another one goes on to the till (Cetak). */
+  const keCetak = () => { navigate("/cetak", { state: { untuk: uid } }); };
 
   const selesai = (nota: NotaLengkap, peringatan: Jawaban["peringatan"]) => {
     if (orangLainMasuk()) return;
@@ -1318,7 +1320,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   };
 
   const tahan = () => {
-    if (!anggotaCart || !k.baris.length || kertas || cartDuaToko || sibuk || periksa || komisiBelumJelas) return;   // never while a save's key is in doubt
+    if (!anggotaCart || !k.baris.length || kertas || cartDuaToko || sibuk || periksa || belumBisaTahan) return;   // never while a save's key is in doubt
     const awal = (k.pelanggan?.nama ?? k.proyek?.nama ?? k.komisiUntuk?.nama ?? "").slice(0, 40);
     riwayatNama.current = [{ t: Date.now(), teks: awal }];
     setNamaTahan({ teks: awal, dari: document.activeElement instanceof HTMLElement ? document.activeElement : null });
@@ -1358,7 +1360,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     const nama = namaTahan.teks.trim();
     tutupNamaTahan();
     if (!nama) return;
-    if (!anggotaCart || !k.baris.length || kertas || cartDuaToko || sibuk || periksa || komisiBelumJelas) return;
+    if (!anggotaCart || !k.baris.length || kertas || cartDuaToko || sibuk || periksa || belumBisaTahan) return;
     const m = { ...muatanNota(k, h, { mintaCetak: false, perangkat, komisi: komisiTunggal }) } as Record<string, unknown>;
     delete m.versi;
     // [rev 3.54] (finding 14) names for the list of held carts only; Lanjutkan reads the project and the tukang by id
@@ -1943,7 +1945,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
         </div>
         <div className="flex gap-2">
           <Tombol className="flex-1 py-3 text-lg" disabled={!bisaSimpan} onPointerDown={tekanTombolSimpan} onClick={klikSimpan}>{sibuk ? "Memproses…" : koreksi ? "Proses koreksi (F9)" : kertas ? "Proses nota kertas (F9)" : "Proses (F9)"}</Tombol>
-          <Tombol varian="kedua" disabled={!k.baris.length || putus || !!koreksi || !!kertas || cartDuaToko || sibuk || periksa || komisiBelumJelas} title={sibuk || periksa ? CATATAN_TUNGGU : kertas ? "Nota kertas tidak bisa ditahan" : cartDuaToko ? CATATAN_DUA_TOKO : undefined} data-tahan onClick={tahan}>Tahan</Tombol>
+          <Tombol varian="kedua" disabled={!k.baris.length || putus || !!koreksi || !!kertas || cartDuaToko || sibuk || periksa || belumBisaTahan} title={sibuk || periksa ? CATATAN_TUNGGU : kertas ? "Nota kertas tidak bisa ditahan" : cartDuaToko ? CATATAN_DUA_TOKO : undefined} data-tahan onClick={tahan}>Tahan</Tombol>
           <Tombol varian="kedua" disabled={!bisaDitahan} title={sibuk ? CATATAN_TUNGGU : kertas ? "Nota kertas tidak bisa memakai nota ditahan" : koreksi ? "Tidak bisa saat koreksi" : undefined} data-ditahan onClick={bukaDitahan}>
             {ditahan.daftar?.length ? `Ditahan (${ditahan.daftar.length}) (F8)` : "Ditahan (F8)"}
           </Tombol>

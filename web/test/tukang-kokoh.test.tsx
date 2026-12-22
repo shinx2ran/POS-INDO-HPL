@@ -540,11 +540,9 @@ describe("findings 44, 46: a payment of the panel that is on its way or uncertai
     await act(async () => { await a.keluar(); });
     await screen.findByLabelText("Email");
     await act(async () => { await a.masuk("senior@contoh.test", "sandi123"); });
-    expect(await screen.findByText(/Tidak ada yang dicetak/)).toBeTruthy();
+    await screen.findByRole("textbox", { name: "Cari barang" });   // the next one starts at the till
     expect(screen.queryByRole("region", { name: "Untuk tukang" })).toBeNull();
     expect(screen.queryByTestId("kertas-nota")).toBeNull();
-    await u.click(tombol("Kembali"));
-    await screen.findByRole("textbox", { name: "Cari barang" });
     expect(screen.queryByText(PASTI)).toBeNull();
     await act(async () => { await a.keluar(); });
     await screen.findByLabelText("Email");

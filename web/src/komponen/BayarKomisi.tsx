@@ -8,7 +8,7 @@ import { potongKomisi } from "@pos/hitung";
 import type { DataBayarKomisi, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { adaTarifKomisi, type KomisiBayar, type PajakKomisi, pajakKomisiDari } from "../data/keranjang.ts";
-import { ambilTolak, bunyikan, dibayarSejak, NIAT_PANEL, NIAT_SALDO, tampilBayar, type TampilBayarKomisi, titipTolak, useVersiKabar } from "../data/kabar-komisi.ts";
+import { ambilTolak, bunyikan, dibayarDariSaldo, NIAT_PANEL, NIAT_SALDO, tampilBayar, teksCekPembayaran, type TampilBayarKomisi, titipTolak, useVersiKabar } from "../data/kabar-komisi.ts";
 import { bacaDenganUlang } from "../data/ulang.ts";
 import { rupiah, tanggalWib } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
@@ -53,7 +53,7 @@ export function AngkaKomisi({ bruto, pph21, neto, dasarPersen, tarifBp, tanpaBru
 /** What a row remembers when the print view is left and opened again (Cetak, Surat jalan, Kembali): by the item, in memory only. */
 interface Keadaan {
   bruto: number;
-  /** "dibayar": paid (neto); "kosong": nothing left to pay (the row is closed); "ditahan": a business, held by the database */
+  /** "dibayar": paid (neto); "kosong": nothing more may be paid for this nota (the row is closed; his balance may still hold a rest); "ditahan": a business, held by the database */
   status: "buka" | "dibayar" | "kosong" | "ditahan";
   /** whether a 16-digit NIK or NPWP is on file (null = not known) */
   identitas: boolean | null;
@@ -67,9 +67,11 @@ interface Keadaan {
 const ingatan = new WeakMap<KomisiBayar, Keadaan>();
 const panelDitutup = new WeakSet<readonly KomisiBayar[]>();
 /** He was paid from his balance after this sale was saved: that payment may be this very commission, so the panel offers no second one. */
-const dariDaftar = (x: KomisiBayar): boolean => dibayarSejak(x.tokoId, x.penerimaId, x.sejak, true);
+const dariDaftar = (x: KomisiBayar): boolean => dibayarDariSaldo(x.tokoId, x.penerimaId, x.waktuNota);
 /** Whether the item can still be paid from the panel. */
 const masihBuka = (x: KomisiBayar): boolean => !x.badan && (ingatan.get(x)?.status ?? "buka") === "buka" && !dariDaftar(x);
+/** Whether something may be left that only "Proyek & Komisi" can tell: he was paid elsewhere since the sale, so nothing more is paid from here. */
+const perluDicek = (x: KomisiBayar): boolean => { const s = ingatan.get(x)?.status ?? "buka"; return !x.badan && (s === "kosong" || (s === "buka" && dariDaftar(x))); };
 /** Whether the panel still waits for the cashier: then the print view does not put the focus on its way out ("Kembali"). */
 export const panelMenunggu = (items: readonly KomisiBayar[] | undefined): boolean => !!items && !panelDitutup.has(items) && items.some(masihBuka);
 
@@ -142,7 +144,7 @@ function BarisBayar({ item, ubah, tampil, lapor }: { item: KomisiBayar; ubah: ()
         niat.selesai(nama);
         const saldo = typeof r.saldo === "number" && Number.isSafeInteger(r.saldo) ? r.saldo : 0;
         if (saldo >= 1) setKs((k) => ({ ...k, bruto: saldo, angka: null, info: `Sebagian sudah dibayar, atau dipotong kelebihan sebelumnya. Sisa yang bisa dibayar ${rupiah(saldo)}.` }));
-        else setKs((k) => ({ ...k, status: "kosong", info: "Sudah dibayar penuh atau dipotong kelebihan sebelumnya." }));
+        else setKs((k) => ({ ...k, status: "kosong", info: `${item.penerimaNama} sudah dibayar dari layar lain setelah nota ini, atau kelebihan bayar sebelumnya dipotong. Cek sisanya di menu Proyek & Komisi.` }));
         setTolak(null);
       } else if (j.kode === "KOMISI_BADAN_DITAHAN") {
         niat.selesai(nama);
@@ -182,7 +184,7 @@ function BarisBayar({ item, ubah, tampil, lapor }: { item: KomisiBayar; ubah: ()
     if (!potong || ks.status !== "buka" || ditahanDaftar) return;
     setTolak(null);
     setPesan(null);
-    const h = await akhirBayar(niat, nama, item.tokoId, await niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", {
+    const h = await akhirBayar(niat, nama, await niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", {
       versi: 1, penerima_id: item.penerimaId, bruto: ks.bruto, tempat: "laci", nota_id: item.notaId, catatan: null, neto_tampil: potong.neto,
     }, { nama: item.penerimaNama, label: `Komisi ${item.penerimaNama} ${rupiah(ks.bruto)}`, penerimaId: item.penerimaId, bruto: ks.bruto } satisfies TampilBayarKomisi));
     if (terpasang.current) return urus(h);
@@ -250,7 +252,7 @@ function BarisBayar({ item, ubah, tampil, lapor }: { item: KomisiBayar; ubah: ()
 
 /**
  * The panel: one row per saved nota with a commission, drawn only after "Buka". "Nanti" (or "Tutup" when nothing is left to pay) puts it away and,
- * when somebody is not paid, says where that can be done later; `selesai` is then called (the print view moves the focus to "Kembali"). "Nanti" has
+ * when somebody is not paid (or was paid elsewhere since), says where to look later; `selesai` is then called (the print view moves the focus to "Kembali"). "Nanti" has
  * the focus from the start, never the pay button, so an Enter too many does not skip the panel unseen nor pay. "Buka" and "Sembunyikan" give the
  * focus back to it: the Enter of a barcode scanned at this moment would otherwise open the panel again before the buyer's eyes.
  */
@@ -274,7 +276,10 @@ export function PanelBayarKomisi({ items, selesai }: { items: readonly KomisiBay
   };
   if (!items.length) return null;
   const sisa = [...new Set(items.filter(masihBuka).map((x) => x.penerimaNama))];
-  if (tutup) return sisa.length ? <div className="jangan-cetak w-full max-w-md" data-testid="tukang-nanti"><PesanInfo warna="kuning">{teksBelumDibayar(sisa)}</PesanInfo></div> : null;
+  if (tutup) {
+    const teks = [...(sisa.length ? [teksBelumDibayar(sisa)] : []), ...[...new Set(items.filter(perluDicek).map((x) => x.penerimaNama))].filter((n) => !sisa.includes(n)).map(teksCekPembayaran)].join(" ");
+    return teks ? <div className="jangan-cetak w-full max-w-md" data-testid="tukang-nanti"><PesanInfo warna="kuning">{teks}</PesanInfo></div> : null;
+  }
   const adaTerikat = Object.values(terikat).some(Boolean);
   const keluar = () => { panelDitutup.add(items); setTutup(true); selesai?.(); };
   return (

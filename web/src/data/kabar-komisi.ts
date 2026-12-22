@@ -2,7 +2,7 @@
 // sale or from the dialog of "Saldo" / "Belum dibayar"; both may be left while it is on its way. Its request and a late ok are kept by `useNiat`
 // (sessionStorage, per user and store); a late refusal is kept here, in memory, until one place has told it. `bunyikan` says that something
 // changed, so the place that is on screen looks again.
-import type { Jawaban } from "@pos/kontrak";
+import type { BayarKomisiBaris, Jawaban } from "@pos/kontrak";
 import { useSyncExternalStore } from "react";
 
 /** The storage names (useNiat) of the payments sent from the panel after the sale (intent `bayar:<nota>`) and from a balance (`bayar:<person>`). */
@@ -56,26 +56,28 @@ export function ambilTolak(uid: string, toko: string, simpan: string, nama?: str
   return hasil;
 }
 /**
- * The payments recorded from this tab (memory only), each with its place in the order of what happened here. A sale's panel, a refusal and a "belum
- * dibayar" sentence take their own place (`urutKini`) when they are made: a payment after it means that they are no longer true. Without this the
- * same commission could be paid from the list and again from the panel of the nota that was left open.
+ * The payments recorded from this tab (memory only), each with its place in the order in which this tab heard of them and the database's own time.
+ * A refusal and a "belum dibayar" sentence take their place (`urutKini`) when they are made: a payment heard of after it means that they are no
+ * longer true.
  */
 let urut = 0;
-let bayaran: { toko: string; penerimaId: string; notaId: string | null; urut: number }[] = [];
+let bayaran: { urut: number; bayar: BayarKomisiBaris }[] = [];
 export const urutKini = (): number => ++urut;
-/** When each payment request was sent first, by its key: one that is confirmed late belongs before the sales made meanwhile. */
-const pertamaKirim = new Map<string, number>();
-export function mulaiBayar(kunci: string): void {
-  if (!pertamaKirim.has(kunci)) pertamaKirim.set(kunci, ++urut);
-}
-/** `ulangan`: the answer is that of a request recorded before; it takes the place of its first send (unknown after a reload: now). */
-export function catatBayaran({ kunci, ulangan, ...x }: { toko: string; penerimaId: string; notaId: string | null; kunci: string; ulangan: boolean }): void {
-  bayaran = [...bayaran.slice(-199), { ...x, urut: (ulangan ? pertamaKirim.get(kunci) : undefined) ?? ++urut }];
+export function catatBayaran(bayar: BayarKomisiBaris): void {
+  bayaran = [...bayaran.slice(-199), { urut: ++urut, bayar }];
   bunyikan();
 }
-/** Whether the person was paid in the store after `sejak`; `tanpaNota`: only a payment from his balance (one that names no nota) counts. */
-export const dibayarSejak = (toko: string, penerimaId: string, sejak: number, tanpaNota = false): boolean =>
-  bayaran.some((b) => b.toko === toko && b.penerimaId === penerimaId && b.urut > sejak && (!tanpaNota || b.notaId === null));
+/** For tests: another test's payments are not this one's. */
+export function lupakanBayaran(): void { bayaran = []; }
+const milik = (toko: string, penerimaId: string) => bayaran.filter((b) => b.bayar.toko_id === toko && b.bayar.penerima_id === penerimaId);
+/** Whether this tab heard of a payment to the person after `sejak`. */
+export const dibayarSejak = (toko: string, penerimaId: string, sejak: number): boolean => milik(toko, penerimaId).some((b) => b.urut > sejak);
+/**
+ * Whether he was paid from his balance (a payment that names no nota) since a nota was saved, by the database's times, as decision 414 counts it: then
+ * that nota's panel offers no payment. A payment made before the sale does not count, however late its answer is heard.
+ */
+export const dibayarDariSaldo = (toko: string, penerimaId: string, waktuNota: string): boolean =>
+  milik(toko, penerimaId).some((b) => b.bayar.nota_id === null && Date.parse(b.bayar.dibuat_pada) >= Date.parse(waktuNota));
 
 /** Changes with every `bunyikan`. */
 export const useVersiKabar = (): number => useSyncExternalStore((f) => { pendengar.add(f); return () => { pendengar.delete(f); }; }, () => versi);

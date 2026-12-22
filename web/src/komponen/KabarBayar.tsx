@@ -25,13 +25,12 @@ export const teksDibayar = (nama: string, neto: number, tempat: string, ulangan 
  * The end of a payment's send. A key the database says is used already (KUNCI_SUDAH_DIPAKAI) is looked up at once: sending it again could only give that
  * same refusal, so "send it again" would never end. What was recorded under it is the payment.
  */
-export async function akhirBayar(niat: PenulisNiat, nama: string, toko: string, h: HasilTulis<DataBayarKomisi>): Promise<HasilTulis<DataBayarKomisi>> {
+export async function akhirBayar(niat: PenulisNiat, nama: string, h: HasilTulis<DataBayarKomisi>): Promise<HasilTulis<DataBayarKomisi>> {
   if (h.jenis !== "periksa" || !h.kunciDipakai) return h;
-  const kunci = niat.tertahan(nama)?.kunci ?? "";
   const j = await niat.periksa(nama).catch(() => null);
   const b = j && j !== "sibuk" ? (j as Jawaban<DataBayarKomisi>).data?.bayar_komisi : undefined;
   if (!b) return h;
-  catatBayaran({ toko, penerimaId: b.penerima_id, notaId: b.nota_id, kunci, ulangan: true });
+  catatBayaran(b);
   return { jenis: "ok", jawaban: { ...(j as Jawaban<DataBayarKomisi>), ulangan: true } };
 }
 const teksDitolak = (nama: string, j: Jawaban): string => (SUDAH_BERUBAH.has(j.kode ?? "")
@@ -93,7 +92,7 @@ export function useKabarBayar(toko: string, niatSaldo: PenulisNiat, muatUlang: (
   });
   const pastikan = async (x: PanelBeku) => {
     setKabar([]);
-    const h = await akhirBayar(niatPanel, x.nama, toko, await niatPanel.ulang<DataBayarKomisi>(x.nama, "bayar_komisi"));
+    const h = await akhirBayar(niatPanel, x.nama, await niatPanel.ulang<DataBayarKomisi>(x.nama, "bayar_komisi"));
     if (h.jenis === "ok") {
       niatPanel.selesai(x.nama);
       const b = h.jawaban.data?.bayar_komisi;

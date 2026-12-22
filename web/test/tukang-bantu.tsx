@@ -7,6 +7,7 @@ import { expect, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
+import { lupakanBayaran } from "../src/data/kabar-komisi.ts";
 import { KUNCI_LAYAR, simpanTerkunci } from "../src/data/kunciLayar.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
@@ -22,7 +23,9 @@ export const PROYEK_NAMA = "Rumah Contoh Adib";
 export const NIK = "3201234567890123";
 
 export async function siap(email = "kasir@contoh.test", toko: string[] = [CV]) {
-  const a = new AdapterPalsu({ sekarang: () => FEB });
+  lupakanBayaran();
+  // the database's clock goes with the test's: vi.setSystemTime moves both
+  const a = new AdapterPalsu({ sekarang: () => (vi.isFakeTimers() ? new Date() : FEB) });
   await a.masuk(email, "sandi123");
   for (const t of toko) await a.aksiSekali("buka_sesi_kas", t, kunciBaru(), { versi: 1, modal_awal: 500_000 });
   localStorage.setItem("pos:perangkat", "PC kasir");

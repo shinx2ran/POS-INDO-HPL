@@ -7,7 +7,7 @@
 import type { Jawaban } from "@pos/kontrak";
 import { useRef, useState } from "react";
 import type { PelangganToko } from "../data/jenis.ts";
-import { kunciBaru } from "../data/kirim.ts";
+import { kunciBaru, pesanJawaban } from "../data/kirim.ts";
 import { tanggalWib } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
 import { Bingkai } from "./Bingkai.tsx";
@@ -49,6 +49,15 @@ export function FormTukangBaru({ toko, namaAwal, batal, berhasil }: {
   /** the code being tried and its key: kept until a definite answer, whatever the clock says meanwhile */
   const coba = useRef<Tertinggal["coba"] | null>(lama?.coba ?? null);
   const masalahNik = nik ? masalahIdentitas("nik", nik) : null;
+  /** The earlier person is settled (or refused); the one searched for now is somebody else and is typed next, with nothing of the earlier one left. */
+  const mulaiBaru = (teks: string) => {
+    orangLain.current = false;
+    coba.current = null;
+    setTelepon("");
+    setNik("");
+    setNama(namaAwal.trim());
+    setInfo(teks);
+  };
   const simpan = async () => {
     if (sibuk || masalahNik) return;
     setTolak(null);
@@ -74,21 +83,19 @@ export function FormTukangBaru({ toko, namaAwal, batal, berhasil }: {
         return setInfo("Kode tukang untuk menit ini sudah habis. Coba lagi satu menit lagi.");
       }
       // a refusal wrote nothing: what is sent next, corrected or not, is a new request
-      if (!j.ok) { orangLain.current = false; coba.current = { ...c, kunci: kunciBaru() }; setSibuk(false); return setTolak(j); }
+      if (!j.ok) {
+        setSibuk(false);
+        if (orangLain.current) return mulaiBaru(`${nama.trim()} belum tersimpan: ${pesanJawaban(j).replace(/\.?$/, ".")} Isi data tukang yang baru.`);
+        coba.current = { ...c, kunci: kunciBaru() };
+        return setTolak(j);
+      }
       const id = j.data?.pelanggan?.id;
       const baris = id ? await adapter.pelangganById(toko, id).catch(() => null) : null;
       if (!terpasang.current) return;
       setSibuk(false);
       if (!id) return setInfo("Tukang tersimpan, tetapi belum terbaca. Tekan Batal, lalu cari namanya.");
       setNik("");
-      if (orangLain.current) {
-        // the earlier person is settled; the one searched for now is somebody else and is typed next
-        orangLain.current = false;
-        coba.current = null;
-        setTelepon("");
-        setNama(namaAwal.trim());
-        return setInfo(`${nama.trim()} sudah tersimpan. Isi data tukang yang baru.`);
-      }
+      if (orangLain.current) return mulaiBaru(`${nama.trim()} sudah tersimpan. Isi data tukang yang baru.`);
       return berhasil(baris ?? { pelangganId: id, nama: nama.trim() });
     }
   };

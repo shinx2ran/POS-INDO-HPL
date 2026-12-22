@@ -1,7 +1,7 @@
 // The print view: the 80 mm nota / kwitansi / closing summary, printed with the browser's print dialog
 // (Windows driver of the thermal printer). `salinan` copies are laid out one per page.
 import { useEffect, useRef } from "react";
-import { useNavigate } from "react-router";
+import { Navigate, useLocation, useNavigate } from "react-router";
 import { kwitansiUntukCetak, notaUntukCetak, type NotaCetak } from "../data/cetak.ts";
 import { PanelBayarKomisi, panelMenunggu } from "../komponen/BayarKomisi.tsx";
 import { fontMerekSiap, Kertas, KertasKwitansi, KertasRingkasan } from "../komponen/Kertas.tsx";
@@ -23,8 +23,9 @@ const kembaliCetak = (c: NotaCetak): string | null => {
 };
 
 export function Cetak() {
-  const { cetakan, perangkat } = useApp();
+  const { cetakan, perangkat, saya } = useApp();
   const navigate = useNavigate();
+  const untuk = (useLocation().state as { untuk?: unknown } | null)?.untuk;
   const merek = cetakan?.jenis === "nota" ? cetakan.nota.toko.merek : cetakan?.jenis === "kwitansi" ? cetakan.kwitansi.toko.merek : null;
   const merekLain = cetakan?.jenis === "nota" ? (cetakan.lain?.nota.toko.merek ?? null) : null;
   useEffect(() => {
@@ -40,6 +41,8 @@ export function Cetak() {
   }, [cetakan, merek, merekLain]);
 
   const kembali = useRef<HTMLSpanElement>(null);
+  // a sale answered while nobody was signed in brought the tab here; its print belongs to the one who made it, and the next user starts at the till
+  if (!cetakan && typeof untuk === "string" && saya && saya.uid !== untuk) return <Navigate to="/kasir" replace />;
   if (!cetakan) return <PesanInfo>Tidak ada yang dicetak. <Tombol varian="kedua" onClick={() => navigate("/kasir")}>Kembali</Tombol></PesanInfo>;
   const n = Math.max(1, Math.min(5, cetakan.salinan));
   const halaman = Array.from({ length: n }, (_, i) =>

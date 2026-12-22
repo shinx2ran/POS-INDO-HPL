@@ -217,7 +217,7 @@ describe("Bayar dari laci", () => {
     const { neto: netoPenuh } = potongKomisi(bruto1(), 50, 500);
     expect((await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: ANDI, bruto: bruto1(), tempat: "laci", nota_id: nota.id, catatan: null, neto_tampil: netoPenuh })).ok).toBe(true);
     await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
-    await within(p).findByText("Sudah dibayar penuh atau dipotong kelebihan sebelumnya.");
+    await within(p).findByText("Pak Andi Tukang sudah dibayar dari layar lain setelah nota ini, atau kelebihan bayar sebelumnya dipotong. Cek sisanya di menu Proyek & Komisi.");
     expect(within(p).queryByRole("button", { name: "Bayar dari laci" })).toBeNull();
     expect(log(a, "bayar_komisi")).toHaveLength(2);
   });

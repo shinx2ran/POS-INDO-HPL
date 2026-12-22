@@ -5763,6 +5763,7 @@ The screens (parts R2 and R3), same day, each found by a check in a real browser
 | A resend waiting while another user signed in went out under that user's name (every action) | It stops; what is answered late touches neither the next user's screen nor his print |
 | A payment nobody remembered was made again | The newest payment is shown (decision 412) |
 | One commission could be paid twice from an old balance, or once from the balance and once for its nota | The payment names the balance it was shown (decision 413); a nota's limit counts the payments from the balance since the sale (decision 414) |
+| A held cart taken back and held again while its customer was still being read lost the customer (older than this feature) | Tahan waits until he is read |
 | A new period or filter of a report left the old rows under the new heading | Rows, heading, totals and file always belong to one question; an old answer is dropped |
 | A new tax row could silently carry an old PPh 21 rate | Read again just before saving; the confirmation names both |
 

@@ -145,6 +145,9 @@ function FormBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hanyaLaci = f
   const [dibukaSaatKirim] = useState(() => sedangBayar.has(idKirim));
   const masihDikirim = dibukaSaatKirim && sedangBayar.has(idKirim);
   const beku = niat.tidakPasti(nama) || masihDikirim;
+  /** what is sent stays on screen as it was sent, until the answer */
+  const [mengirim, setMengirim] = useState(false);
+  const kunci = beku || mengirim;
   const kept = beku ? niat.tertahan(nama)?.muatan : null;
   /** the balance on screen; it goes with the payment (`saldo_tampil`, decision 413): the database refuses when it is another one by now */
   const [saldo, setSaldo] = useState(Number(baris.saldo));
@@ -235,7 +238,7 @@ function FormBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hanyaLaci = f
         // a part that was typed stays; the whole balance follows the new one
         setBruto((x) => (x === saldo || x > b.saldo ? Math.max(b.saldo, 0) : x));
         setInfo(b.saldo >= 1 ? `Saldo ini sudah berubah, sekarang ${rupiah(b.saldo)}. Pembayaran tadi tidak tercatat. Periksa lagi, lalu bayar.`
-          : `Saldo komisi ${baris.nama} sudah habis dibayar. Pembayaran tadi tidak tercatat.`);
+          : `Saldo komisi ${baris.nama} sekarang tidak ada lagi. Pembayaran tadi tidak tercatat.`);   // paid, or the nota was cancelled: the line of his newest payment tells
         muatUlang();
       } else setTolak(j);   // KOMISI_PERLU_IDENTITAS and every other code: its own message; the key is kept for the same intent
     } else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");   // (an unknown outcome is said below, as long as it lasts)
@@ -246,12 +249,13 @@ function FormBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hanyaLaci = f
     setPesan(null);
     setInfo(null);
     sedangBayar.set(idKirim, saya?.uid ?? "");
+    setMengirim(true);
     let h: HasilTulis<DataBayarKomisi>;
     try {
-      h = await akhirBayar(niat, nama, toko, await niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", {
+      h = await akhirBayar(niat, nama, await niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", {
         versi: 1, penerima_id: baris.penerimaId, bruto, tempat, nota_id: null, catatan: catatan.trim() || null, neto_tampil: potong.neto, saldo_tampil: saldo,
       }, { nama: baris.nama, label: `Komisi ${baris.nama} ${rupiah(bruto)}`, penerimaId: baris.penerimaId, bruto } satisfies TampilBayarKomisi));
-    } finally { sedangBayar.delete(idKirim); }
+    } finally { sedangBayar.delete(idKirim); setMengirim(false); }
     // the dialog is still open, or the tab is and hears of the payment
     if (terpasang.current || h.jenis === "ok") return urus(h);
     // closed meanwhile (finding 56): a refusal is told by the tab, now or when it is opened again; an ok of a left tab waits in the storage
@@ -269,16 +273,16 @@ function FormBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hanyaLaci = f
       <div className="flex flex-col gap-2 text-sm">
         <div>Saldo komisi: <span className="font-semibold" data-testid="saldo-dialog">{rupiah(saldo)}</span></div>
         {beku ? null : <TerakhirDibayar baris={terakhir} />}
-        <InputUang id="bayar-komisi-jumlah" label="Jumlah (bruto)" nilai={bruto} ubah={(n) => { setBruto(n); setAngka(null); }} disabled={beku} autoFocus />
+        <InputUang id="bayar-komisi-jumlah" label="Jumlah (bruto)" nilai={bruto} ubah={(n) => { setBruto(n); setAngka(null); }} disabled={kunci} autoFocus />
         {!jumlahSah && saldo >= 1 ? <div className="text-xs text-red-700">Jumlah harus antara {rupiah(1)} dan {rupiah(saldo)}.</div> : null}
         {hanyaLaci ? <div>Dibayar dari laci</div> : <label className="flex flex-col gap-1">Dibayar dari
-          <select aria-label="Dibayar dari" className="rounded border border-slate-300 px-2 py-1" value={tempat} disabled={beku}
+          <select aria-label="Dibayar dari" className="rounded border border-slate-300 px-2 py-1" value={tempat} disabled={kunci}
             onChange={(e) => { setTempat(e.target.value as Tempat); disentuh.current = true; }}>
             {tempatPilihan.map((t) => <option key={t} value={t}>{NAMA_TEMPAT[t]}</option>)}
           </select>
         </label>}
         <label className="flex flex-col gap-1">Catatan
-          <input aria-label="Catatan" className="rounded border border-slate-300 px-2 py-1" maxLength={200} value={catatan} disabled={beku} onChange={(e) => setCatatan(e.target.value)} />
+          <input aria-label="Catatan" className="rounded border border-slate-300 px-2 py-1" maxLength={200} value={catatan} disabled={kunci} onChange={(e) => setCatatan(e.target.value)} />
         </label>
         {pajak === "memuat" ? <div className="text-slate-600">Memuat pengaturan pajak komisi…</div> : null}
         {pajak === "gagal" || pajak === "tidak-ada" ? (
