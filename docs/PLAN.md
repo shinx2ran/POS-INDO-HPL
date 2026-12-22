@@ -528,6 +528,10 @@ as null found nothing) and the points below. Nothing of this feature has been re
 so its own views and operations may still be changed in place; operations that exist at 58dba88 keep their fields and
 variables (add beside them).
 
+**Status 22 Dec 2026:** R1 to R4 are built and reviewed on `claude/exciting-curie-z4kqtw`, not merged and not released. Left out on
+purpose: R2c "Enter never skips the panel" (an Enter too many closes it and pays nothing; the commission stays in "Belum dibayar").
+Added on the way: the newest payment in the lists and the dialog (decision 412).
+
 **R1 Database and connector**
 - R1a (400) **A payment that names a nota is bounded by that nota too**: `bayar_komisi` with `nota_id` takes at most
   `least(balance, komisi_jumlah of the nota - Σ bruto of his payments not cancelled that name it or a nota it replaced)`; above it

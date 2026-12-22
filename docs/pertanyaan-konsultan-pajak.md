@@ -156,6 +156,7 @@ Pembaruan 22 Desember 2026: aplikasi menolak membayar komisi ke pelanggan yang t
 **23. Bukti potong komisi (BP21): apakah kode objek pajak 21-100-23 sudah tepat?**
 NIK kelihatannya wajib diisi. Apakah tarif 20% lebih tinggi untuk penerima tanpa NIK atau NPWP masih mungkin terjadi dalam praktik?
 Anggapan sementara: penerima komisi wajib punya NIK atau NPWP.
+Tambahan 22 Desember 2026 (belum ada di formulir yang sudah dikirim): aplikasi menghitung PPh 21 sekali jalan (komisi × 50% × 5%), lalu dibulatkan ke rupiah terdekat. Kalau Coretax membulatkan dasar pengenaan (50% × komisi) lebih dulu, hasilnya bisa berbeda Rp 1 per pembayaran. Angka mana yang dipakai di bukti potong?
 
 **24. Komisi atas barang yang dijual toko kedua (NPWP pribadi): siapa yang membayar dan memotong pajaknya?**
 Anggapan sementara: dicatat di nota, belum dibukukan dan belum dibayar.

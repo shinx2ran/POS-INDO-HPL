@@ -657,7 +657,7 @@ try {
   writeFileSync(berkasSw, swAsli);
   ok("new version, unused page: taken by itself, once; within a minute of that only the banner and its button");
 
-  // [rev 3.54] (PLAN.md R2a, R2b) the till with a project, a tukang and every item of the store in the cart: the total and Proses are inside the
+  // [rev 3.54] (PLAN.md R2a, R2b) the till with a project, a tukang and every item of the store in the cart: the total, the change and Proses are inside the
   // window and on top at both heights of the shop's screen, also with the amount shown, and on a phone; nothing chosen adds no row; the word
   // "komisi" is not in the cart before "Lihat".
   await page.getByRole("link", { name: "Kasir", exact: true }).click();
@@ -667,10 +667,14 @@ try {
     for (const [width, height] of [[1366, 768], [1366, 690], [390, 844]]) {
       await page.setViewportSize({ width, height });
       await page.waitForTimeout(300);
+      // where the cashier is while the change matters: the panel scrolls that box clear of the block with the total
+      // (left first: a box that already has the focus is not scrolled to again after a change of the window)
+      if (width > 600) { await kj.getByLabel("Diskon nota").focus(); await kj.getByLabel("Uang diterima").focus(); }
       const salah = await page.evaluate(() => {
         const g = [];
         const tombol = [...document.querySelectorAll("[data-testid=kasir-lekat] button")].find((b) => b.textContent.startsWith("Proses"));
-        for (const [nama, el] of [["Proses", tombol], ["the total", document.querySelector("[data-testid=total]")]]) {
+        for (const [nama, el] of [["Proses", tombol], ["the total", document.querySelector("[data-testid=total]")], // a phone is not the till: there the change scrolls with the form
+          ...(window.innerWidth > 600 ? [["the change", document.querySelector("[data-testid=kembalian]")]] : [])]) {
           const k = el.getBoundingClientRect();
           if (k.top < 0 || k.bottom > window.innerHeight) g.push(`${nama} spans ${Math.round(k.top)}..${Math.round(k.bottom)} of ${window.innerHeight}`);
           const atas = document.elementFromPoint(k.left + k.width / 2, k.top + k.height / 2);
@@ -735,7 +739,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.waitForTimeout(350);
   await kj.getByRole("button", { name: "Kosongkan" }).click();
-  ok("Kasir with a project, a tukang and 10 lines: the total and Proses in view at 1366x768, 1366x690 and 390x844; no komisi before Lihat");
+  ok("Kasir with a project, a tukang and 10 lines: the total and Proses in view at 1366x768, 1366x690 and 390x844, the change too while the money is typed at the till; no komisi before Lihat");
 
   // [rev 3 count links] the phone page, in a fresh browser context (no sign-in, no session) on a 360 px screen
   const ponsel = await browser.newContext({ viewport: { width: 360, height: 640 } });
