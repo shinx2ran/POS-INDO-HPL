@@ -1,0 +1,77 @@
+# Panduan proyek dan komisi tukang
+
+Dua halaman: satu untuk kasir, satu untuk pemilik. Contoh di sini memakai nama karangan.
+
+## Untuk kasir
+
+**Aturan singkat:** uang yang dibayar pembeli tidak berubah karena komisi. Komisi tidak pernah tercetak di struk.
+
+### Menjual untuk proyek tukang
+
+| Langkah | Yang ditekan |
+|---|---|
+| 1. Pilih barang dan harga seperti biasa | |
+| 2. Ada proyek? | **Proyek**, cari nama proyek, tukang, atau tuan rumah. Belum ada? **Proyek baru** |
+| 3. Tukangnya terisi sendiri dari proyek. Tanpa proyek, pilih sendiri | **Tukang**. Belum terdaftar? **Tukang baru** |
+| 4. Mau melihat nilainya | **Lihat** (tekan hanya kalau tuan rumah tidak melihat layar) |
+| 5. Simpan nota dan terima uang | **Proses** |
+| 6. Bayar komisi dari laci | **Untuk tukang**, lalu **Buka**, lalu **Bayar dari laci**. Kalau belum mau: **Nanti** |
+
+### Dari mana angka komisinya
+
+Komisi = harga jual di nota dikurangi harga tukang itu sendiri. Angkanya dihitung aplikasi, tidak bisa diketik.
+
+Contoh: harga tukang Rp 178.000, dijual Rp 185.000, jadi selisihnya Rp 7.000.
+
+- Toko yang belum PKP: komisi Rp 7.000.
+- Toko yang sudah PKP: PPN di dalam selisih dikeluarkan dulu, jadi komisi Rp 6.306. Pemilik bisa mengubah aturan ini di Pengaturan pajak.
+
+Kalau komisinya 0, artinya harga jual sama dengan harga tukang itu, atau lebih murah.
+
+### Kalau ada masalah
+
+| Yang terlihat | Artinya dan yang dilakukan |
+|---|---|
+| "NIK/NPWP belum ada" | Komisi tetap dicatat, tetapi belum bisa dibayar. Minta KTP tukang, tekan **Isi NIK/NPWP** |
+| Panel bayar sudah tertutup | Buka menu **Proyek & Komisi**, bagian **Belum dibayar** |
+| "Komisi untuk badan usaha belum bisa dibayar" | Dicatat dulu, tunggu jawaban konsultan pajak |
+| "Belum pasti" setelah menekan Bayar | Jangan bayar dengan cara lain. Tekan lagi tombol yang sama; aplikasi tidak akan membayar dua kali |
+| "sudah terbayar lebih" setelah nota dibatalkan atau dikoreksi | Tidak perlu meminta uang kembali. Kelebihannya dipotong dari komisi berikutnya |
+| Nota tempo | Pembeli belum membayar. Tanyakan ke pemilik sebelum membayar komisi |
+
+## Untuk pemilik
+
+### Sebelum hari jualan pertama
+
+1. **Kumpulkan NIK tukang langganan** (16 angka, dari KTP) dan isi di menu **Pelanggan**. Tanpa NIK, komisi hanya dicatat dan belum bisa dibayar.
+2. Isi **harga tukang** atau **harga langganan** barang yang sering dibeli tukang, dan tingkat harga tiap tukang. Tukang tanpa harga khusus dihitung dari harga standar.
+3. Periksa **Pengaturan pajak** tiap toko: dasar dan tarif PPh 21 komisi, dan siapa yang menanggung PPN di dalam selisih.
+
+### Melihat catatan
+
+Semuanya ada di menu **Proyek & Komisi**.
+
+| Bagian | Isinya |
+|---|---|
+| **Proyek** | Daftar proyek: tukang, tuan rumah, alamat |
+| **Komisi** | Komisi menurut tanggal nota, per hari, minggu, bulan atau tahun; per tukang, per proyek atau per kasir. Tekan judul kolom untuk mengurutkan |
+| **Pembayaran** | Komisi yang sudah dibayar menurut tanggal bayar, dengan NIK, PPh 21 yang dipotong, dan yang diterima. Pembayaran yang salah dibatalkan di sini |
+| **Saldo** | Sisa komisi tiap tukang. Angka minus berarti lebih bayar dan dipotong dari komisi berikutnya |
+
+Di **Laporan → Margin**, komisi muncul sebagai pengurang laba, di baris sendiri.
+
+### Contoh satu komisi dari awal sampai akhir
+
+Toko sudah PKP, harga tukang Rp 1.780.000, dijual ke tuan rumah Rp 1.850.000.
+
+| | Rp |
+|---|---:|
+| Dibayar tuan rumah | 1.850.000 |
+| Selisih harga | 70.000 |
+| PPN di dalam selisih | 6.937 |
+| **Komisi** | **63.063** |
+| PPh 21 dipotong (50% × 5% = 2,5%) | 1.577 |
+| **Diterima tukang** | **61.486** |
+
+PPh 21 yang dipotong bukan uang toko: nilainya disetor ke negara bulan berikutnya. Tarif dan cara lapornya masih menunggu konsultan pajak
+(pertanyaan 22 sampai 24 di `docs/pertanyaan-konsultan-pajak.md`).

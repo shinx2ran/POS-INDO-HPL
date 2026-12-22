@@ -98,5 +98,6 @@ How to read the tables: `docs/notes/cek-kesehatan.md`.
 | [ ] | **Job 9** counter PC print test with the page file I send; order the paper nota books | Thu 10 to Fri 18 Dec |
 | [ ] | **Job 10** January price list, first version | Sun 20 Dec |
 | [ ] | Tell me: do cashiers use **Android or iPhone**? | Any time |
+| [ ] | Collect the **NIK (KTP) of the regular tukang** and fill it in under Pelanggan; without it a commission is recorded but cannot be paid. Also give each of them his price tier. Guide: `docs/panduan-proyek-komisi.md` | Sat 2 Jan |
 
 Note: the Supabase "Singapore" question for the consultant is **no longer needed**: the database is on Google in Jakarta.
