@@ -347,8 +347,9 @@ export class AdapterFirebase implements Adapter {
     return r ? kePelanggan(r, toko) : null;
   }
   async daftarProyek(toko: string, cari: string, batas: number, lewati: number, opsi?: { tukang?: string | null; aktif?: boolean | null }) {
+    // a filter not used is left out, never sent as null: `{ eq: null }` means IS NULL in SQL Connect and would find nothing
     const aktif = opsi?.aktif === undefined ? true : opsi.aktif;
-    return ambilDaftar(await this.baca("DaftarProyek", { toko, cari, tukang: opsi?.tukang ?? null, aktif, batas, lewati }), "vProyeks").map(keProyek);
+    return ambilDaftar(await this.baca("DaftarProyek", { toko, cari, ...tanpaKosong({ tukang: opsi?.tukang, aktif }), batas, lewati }), "vProyeks").map(keProyek);
   }
   /** DaftarProyek has no by-id form (the list is small): the pages (all projects, active or not) are read until the id is met. */
   async proyekById(toko: string, id: string) {
@@ -442,7 +443,7 @@ export class AdapterFirebase implements Adapter {
     })).sort((x, y) => y.dibuatPada.localeCompare(x.dibuatPada) || y.id.localeCompare(x.id));
   }
   async tugasCoretax(toko: string, selesai: boolean | null, batas: number, lewati: number): Promise<TugasCoretax[]> {
-    return ambilDaftar(await this.baca("TugasCoretax", { toko, selesai, batas, lewati }), "vTugasCoretaxes").map((r) => ({
+    return ambilDaftar(await this.baca("TugasCoretax", { toko, ...tanpaKosong({ selesai }), batas, lewati }), "vTugasCoretaxes").map((r) => ({
       tugasId: u(r.tugasId), notaId: u(r.notaId), nomor: String(r.nomor), tanggal: String(r.tanggal), total: n(r.total), pelangganId: u(r.pelangganId),
       pembeliNama: String(r.pembeliNama ?? ""), jenisTugas: String(r.jenisTugas ?? ""), jenisEfektif: r.jenisEfektif === "perlu_pengganti" ? "perlu_pengganti" : "perlu_pembatalan",
       dibukaPada: String(r.dibukaPada), coretaxNomor: s(r.coretaxNomor), coretaxTanggal: s(r.coretaxTanggal), coretaxStatus: s(r.coretaxStatus),
