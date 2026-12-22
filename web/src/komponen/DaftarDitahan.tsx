@@ -12,11 +12,19 @@ import { jebakTab } from "./useJebakFokus.ts";
 
 export const jumlahBarisDitahan = (d: NotaDitahan) => ((d.muatan.baris as unknown[]) ?? []).length;
 
-/** The name, the time and the number of lines of a held cart (the same in both lists). */
+/** [rev 3.54] (finding 14) "Proyek: …" or, without a project, "Tukang: …" of a held cart (the names Kasir kept with it); null for neither. */
+function proyekDitahan(d: NotaDitahan): string | null {
+  const t = (d.muatan.tampil ?? {}) as { proyek?: unknown; tukang?: unknown };
+  return typeof t.proyek === "string" && t.proyek ? `Proyek: ${t.proyek}` : typeof t.tukang === "string" && t.tukang ? `Tukang: ${t.tukang}` : null;
+}
+
+/** The name, the project (or tukang), the time and the number of lines of a held cart (the same in both lists). */
 export function IsiBarisDitahan({ d }: { d: NotaDitahan }) {
+  const proyek = proyekDitahan(d);
   return (
     <div className="flex-1">
       <div className="font-semibold">{d.namaTahan}</div>
+      {proyek ? <div className="text-sm">{proyek}</div> : null}
       <div className="text-xs text-slate-500">{waktuTampil(d.dibuatPada)} · {jumlahBarisDitahan(d)} baris</div>
     </div>
   );

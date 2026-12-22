@@ -2,6 +2,7 @@
 // "Pengaturan pajak" (tambah_pengaturan_pajak, a new row that carries every other parameter forward). What the form holds, the checks the device makes
 // before anything is sent, which tax row is in force on a date (the rule of _pengaturan_pajak_berlaku), the badges of the list and the exact payloads.
 // [Builder decision] The database decides (it refuses what is wrong with a code); these checks only keep an obviously wrong request from leaving the device.
+import { potongKomisi } from "@pos/hitung";
 import { MuatanSimpanToko } from "@pos/kontrak";
 import type { PengaturanPajakBaris, PengaturanTokoBaris } from "./jenis.ts";
 import { bacaLimit, teksLimit } from "./pelanggan-form.ts";
@@ -197,7 +198,7 @@ export function terapkanUbah(awal: PengaturanTokoBaris, ubah: readonly UbahToko[
 // ================================================================= Pengaturan pajak
 
 /** The database's defaults of a row with no other row in force (2.3.2, 3.1): PPN 12%, DPP 11/12. */
-export const PAJAK_BAWAAN = { tarifPpnBp: 1200, dppPembilang: 11, dppPenyebut: 12 } as const;
+export const PAJAK_BAWAAN = { tarifPpnBp: 1200, dppPembilang: 11, dppPenyebut: 12, komisiDasarPersen: 50, komisiTarifBp: 500, komisiKodeObjek: null } as const;
 
 const ms = (t: string): number => {
   const n = Date.parse(t);
@@ -265,6 +266,39 @@ export interface FormPajak {
    * (the date's row, or the one in force today while no date is chosen; false when there is none).
    */
   komisiSelisihPenuh?: boolean;
+  /**
+   * [rev 3.54] "Dasar PPh 21 komisi (%)", "Tarif PPh 21 komisi (%)" and "Kode objek pajak" as typed. Absent: not touched, so each follows the row in
+   * force on the chosen date (as the switch above; the database's defaults 50 %, 5 % and no code when there is none).
+   */
+  komisiDasar?: string;
+  komisiTarif?: string;
+  komisiKode?: string;
+}
+
+/** The three PPh 21 boxes as the screen shows them. */
+export function isianKomisiForm(daftar: readonly PengaturanPajakBaris[], f: FormPajak, hari: string): { dasar: string; tarif: string; kode: string } {
+  const p = barisBerlaku(daftar, f.berlakuMulai !== "" ? f.berlakuMulai : hari) ?? PAJAK_BAWAAN;
+  return { dasar: f.komisiDasar ?? String(p.komisiDasarPersen), tarif: f.komisiTarif ?? persenDariBp(p.komisiTarifBp), kode: f.komisiKode ?? p.komisiKodeObjek ?? "" };
+}
+
+/** "50" -> 50: a whole percentage 0..100; null otherwise. */
+export const dasarDariTeks = (t: string): number | null => (/^\d{1,3}$/.test(rapi(t)) && Number(rapi(t)) <= 100 ? Number(rapi(t)) : null);
+/** "2,5" -> 250: a percentage 0..100 with at most two decimals (comma or point), in basis points; null otherwise. */
+export function bpDariTeks(t: string): number | null {
+  const m = /^(\d{1,3})(?:[.,](\d{1,2}))?$/.exec(rapi(t));
+  if (!m) return null;
+  const bp = Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0"));
+  return bp <= 10000 ? bp : null;
+}
+
+/** "PPh 21 komisi" of a stored row in the list and the confirmation. */
+export const teksKomisiPph = (dasar: number, tarifBp: number, kode: string | null): string =>
+  `Dasar ${dasar}% · Tarif ${persenDariBp(tarifBp)}%${kode ? ` · Kode ${kode}` : ""}`;
+
+/** What these settings withhold, on an example commission. */
+export function contohPph(dasar: number, tarifBp: number): string {
+  const { pph21 } = potongKomisi(1_000_000, dasar, tarifBp);
+  return pph21 === 0 ? "Komisi dibayar penuh, tanpa potongan PPh 21" : `Komisi ${rupiah(1_000_000)} dipotong PPh 21 ${rupiah(pph21)}`;
 }
 
 /** The value of the switch as the screen shows it and the payload sends it. */
@@ -277,7 +311,7 @@ export const formPajakKosong = (): FormPajak => ({ berlakuMulai: "", pkp: null, 
 
 const tanggalNyata = (t: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(t) && new Date(`${t}T00:00:00Z`).toISOString().slice(0, 10) === t;
 
-export interface GalatPajak { berlakuMulai?: string; pkp?: string; catatan?: string }
+export interface GalatPajak { berlakuMulai?: string; pkp?: string; catatan?: string; komisiDasar?: string; komisiTarif?: string; komisiKode?: string }
 
 export function galatPajak(f: FormPajak, hari: string): GalatPajak {
   const g: GalatPajak = {};
@@ -286,6 +320,10 @@ export function galatPajak(f: FormPajak, hari: string): GalatPajak {
   else if (f.berlakuMulai < hari) g.berlakuMulai = `Tanggal berlaku tidak boleh sebelum hari ini (${tanggalTampil(hari)})`;
   if (f.pkp === null) g.pkp = "Pilih PKP atau Non-PKP";
   if (panjang(rapi(f.catatan)) > 200) g.catatan = "Catatan paling banyak 200 karakter";
+  // an untouched box is the stored row's own value, so only what was typed can be wrong
+  if (f.komisiDasar !== undefined && dasarDariTeks(f.komisiDasar) === null) g.komisiDasar = "Isi angka bulat 0 sampai 100";
+  if (f.komisiTarif !== undefined && bpDariTeks(f.komisiTarif) === null) g.komisiTarif = "Isi 0 sampai 100, paling banyak 2 angka di belakang koma";
+  if (f.komisiKode !== undefined && panjang(rapi(f.komisiKode)) > 20) g.komisiKode = "Kode objek paling banyak 20 karakter";
   return g;
 }
 
@@ -310,14 +348,17 @@ export function muatanPajak(daftar: readonly PengaturanPajakBaris[], f: FormPaja
   const muatan: M = { versi: 1, berlaku_mulai: f.berlakuMulai, pkp: f.pkp };
   // sent on every row: a new row never resets it silently (and a database default of false is never relied on)
   muatan.komisi_selisih_penuh = selisihPenuhForm(daftar, f, hari);
+  // what the three PPh 21 boxes show, on every row
+  const k = isianKomisiForm(daftar, f, hari);
+  const komisi = { komisi_dasar_persen: dasarDariTeks(k.dasar)!, komisi_tarif_bp: bpDariTeks(k.tarif)!, komisi_kode_objek: rapi(k.kode) || null };
   if (berlaku) {
     Object.assign(muatan, {
       tarif_ppn_bp: berlaku.tarifPpnBp, dpp_pembilang: berlaku.dppPembilang, dpp_penyebut: berlaku.dppPenyebut, aturan_pembulatan: berlaku.aturanPembulatan,
       dasar_ppn_faktur: berlaku.dasarPpnFaktur, dasar_ppn_eceran: berlaku.dasarPpnEceran, koreksi_bulan_lalu_kurangi_ppn: berlaku.koreksiBulanLaluKurangiPpn,
-      komisi_dasar_persen: berlaku.komisiDasarPersen, komisi_tarif_bp: berlaku.komisiTarifBp, komisi_kode_objek: berlaku.komisiKodeObjek,
+      ...komisi,
       kode_transaksi_default: berlaku.kodeTransaksiDefault, ppn_ongkir_dikreditkan: berlaku.ppnOngkirDikreditkan,
     });
-  }
+  } else Object.assign(muatan, komisi);
   muatan.catatan = catatan;
   return { muatan, galat, berlaku };
 }
@@ -339,6 +380,10 @@ export function teksKonfirmasiPajak(namaToko: string, f: FormPajak, berlaku: Pen
   if (berikut) {
     baris.push(`Tetapi mulai ${tanggalTampil(berikut.berlakuMulai)} berlaku pengaturan yang sudah ada (${berikut.pkp ? `PKP, ${teksPpn(berikut)}` : "Non-PKP"}).`);
   }
+  const k = isianKomisiForm(daftar, f, f.berlakuMulai);
+  const dasar = dasarDariTeks(k.dasar);
+  const tarif = bpDariTeks(k.tarif);
+  if (dasar !== null && tarif !== null) baris.push(`PPh 21 komisi: ${teksKomisiPph(dasar, tarif, rapi(k.kode) || null)}. ${contohPph(dasar, tarif)}.`);
   if (berlaku && berlaku.pkp === f.pkp) baris.push(`Status tidak berubah: pada tanggal itu ${namaToko} sudah ${berlaku.pkp ? "PKP" : "Non-PKP"}.`);
   baris.push("Pengaturan pajak tidak bisa dihapus atau diubah sesudahnya, dan nota yang sudah tersimpan tidak ikut berubah. Kalau salah, tambahkan pengaturan baru dengan tanggal yang sama: yang dibuat terakhir yang berlaku.");
   return baris;

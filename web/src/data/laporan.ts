@@ -75,18 +75,18 @@ export function urutkanBaris<T>(baris: readonly T[], k: KolomLap<T>, arah: "naik
   }).map((x) => x.r);
 }
 
-/** The .xlsx of a loaded report: a sheet of the rows and, when there are totals, a sheet "Ringkasan". */
-export function bukuXlsx<T>(namaLembar: string, kolom: KolomLap<T>[], baris: T[], ringkasan: RingkasanLap[]): Uint8Array {
+/** The .xlsx of a loaded report: a sheet of the rows and, when there are totals or filters, a sheet "Ringkasan" (`keterangan`: the filters used). */
+export function bukuXlsx<T>(namaLembar: string, kolom: KolomLap<T>[], baris: T[], ringkasan: RingkasanLap[], keterangan: string[] = []): Uint8Array {
   const lembar: LembarXlsx[] = [{
     nama: namaLembar,
     kolom: kolom.map((k) => ({ judul: k.judul, jenis: k.jenis, lebar: k.lebar })),
     baris: baris.map((r) => kolom.map((k) => k.nilai(r))),
   }];
-  if (ringkasan.length) {
+  if (ringkasan.length || keterangan.length) {
     lembar.push({
       nama: "Ringkasan",
       kolom: [{ judul: "Keterangan", jenis: "teks", lebar: 50 }, { judul: "Nilai", jenis: "rupiah" }],
-      baris: ringkasan.map((r) => [r.label, r.nilai]),
+      baris: [...keterangan.map((k) => [k, null]), ...ringkasan.map((r) => [r.label, r.nilai])],
     });
   }
   return tulisXlsx(lembar);

@@ -11,7 +11,7 @@
 import type { Aksi, Jawaban } from "@pos/kontrak";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { formBaru, formBerubah, formDari, formSyaratDari, muatanPelanggan, muatanSyarat, namaTingkat, setelahSimpanPelanggan, setelahSimpanSyarat, syaratBerubah, syaratKosong } from "../data/pelanggan-form.ts";
+import { formBaru, formBerubah, formDari, formSyaratDari, muatanPelanggan, muatanSyarat, namaTingkat, pesanKhususPemilik, setelahSimpanPelanggan, setelahSimpanSyarat, syaratBerubah, syaratKosong } from "../data/pelanggan-form.ts";
 import { PELANGGAN_UMUM_ID, type PelangganToko, type TingkatHarga } from "../data/jenis.ts";
 import { rupiah } from "../data/waktu.ts";
 import { BannerBelumPasti, periksaNiat } from "../komponen/beli.tsx";
@@ -211,7 +211,7 @@ function IsiPelanggan() {
         <BannerBelumPasti label={(niat.tampilnya(beku) as Tampil | undefined)?.label} sebutan={SEBUTAN[beku]} sibuk={niat.sibuk}
           onUlang={() => void ulang()} onPeriksa={() => void periksa()} />
       ) : null}
-      <PesanTolak jawaban={tolak} />
+      <PesanTolak jawaban={tolak} judul={pesanKhususPemilik(tolak)} />
     </>
   );
 

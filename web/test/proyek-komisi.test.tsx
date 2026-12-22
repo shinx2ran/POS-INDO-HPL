@@ -70,12 +70,15 @@ const cat = (u: U, baris = 2) => tambah(u, "CAT-0005", /Cat Tembok/, baris);
 const proses = (u: U) => u.click(screen.getByRole("button", { name: "Proses (F9)" }));
 const teksKomisi = () => screen.getByTestId("proyek-komisi").textContent ?? "";
 
-/** "Pilih proyek" -> the project by its name -> the dialog closes. */
+/** [rev 3.54] (decision 410) the amount is behind "Lihat". */
+const lihat = async (u: U) => u.click(await screen.findByRole("button", { name: "Lihat" }));
+/** "Proyek" -> the project by its name -> the dialog closes; then the amount is shown ("Lihat", unless it is already). */
 async function pilihProyek(u: U, nama = PROYEK_NAMA) {
-  await u.click(screen.getByRole("button", { name: /^(Pilih|Ganti) proyek$/ }));
+  await u.click(screen.getByRole("button", { name: /^(Ganti p|P)royek$/ }));
   const d = await screen.findByRole("dialog", { name: "Pilih proyek" });
   await u.click(await within(d).findByRole("button", { name: new RegExp(nama) }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Pilih proyek" })).toBeNull());
+  if (!screen.queryByRole("button", { name: "Sembunyikan" })) await lihat(u);
 }
 /** The buyer of the cart (the customer picker): the customer whose name is searched. */
 async function pilihPembeli(u: U, cari: string, nama: RegExp) {
@@ -92,25 +95,25 @@ describe("the pickers", () => {
     await proyekDi(a);
     pasang(a);
     await hpl(u);
-    expect(screen.getByRole("button", { name: "Pilih proyek" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Pilih penerima" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Proyek" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tukang" })).toBeTruthy();
     // the list shows the name, the tukang and the house owner
-    await u.click(screen.getByRole("button", { name: "Pilih proyek" }));
+    await u.click(screen.getByRole("button", { name: "Proyek" }));
     const d = await screen.findByRole("dialog", { name: "Pilih proyek" });
     const pilihan = await within(d).findByRole("button", { name: new RegExp(PROYEK_NAMA) });
     expect(pilihan.textContent).toContain("Pak Andi Tukang");
     expect(pilihan.textContent).toContain(PEMILIK_RUMAH);
     expect(within(d).queryByRole("button", { name: "Tanpa proyek" })).toBeNull();
     await u.click(pilihan);
-    await waitFor(() => expect(screen.getByTestId("proyek").textContent).toBe(`${PROYEK_NAMA} · Pak Andi Tukang`));
+    await waitFor(() => expect(screen.getByTestId("proyek").textContent).toBe(PROYEK_NAMA));
     expect(screen.getByTestId("komisi-untuk").textContent).toBe("Pak Andi Tukang");
-    // with a project the recipient cannot be changed to someone else: only "Tanpa komisi"
-    expect(screen.queryByRole("button", { name: "Ganti penerima" })).toBeNull();
-    await u.click(screen.getByRole("button", { name: "Tanpa komisi" }));
+    // with a project the recipient cannot be changed to someone else: only "Tanpa tukang"
+    expect(screen.queryByRole("button", { name: "Ganti tukang" })).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Tanpa tukang" }));
     expect(screen.queryByTestId("komisi-untuk")).toBeNull();
-    // "Pilih penerima" offers only the project's tukang
-    await u.click(screen.getByRole("button", { name: "Pilih penerima" }));
-    const p = await screen.findByRole("dialog", { name: "Pilih penerima" });
+    // "Tukang" offers only the project's tukang
+    await u.click(screen.getByRole("button", { name: "Tukang" }));
+    const p = await screen.findByRole("dialog", { name: "Pilih tukang" });
     expect(within(p).queryByRole("textbox")).toBeNull();
     await u.click(await within(p).findByRole("button", { name: /Pak Andi Tukang/ }));
     await waitFor(() => expect(screen.getByTestId("komisi-untuk").textContent).toBe("Pak Andi Tukang"));
@@ -119,7 +122,7 @@ describe("the pickers", () => {
     await u.click(await screen.findByRole("button", { name: "Tanpa proyek" }));
     await waitFor(() => expect(screen.queryByTestId("proyek")).toBeNull());
     expect(screen.getByTestId("komisi-untuk").textContent).toBe("Pak Andi Tukang");
-    expect(screen.getByRole("button", { name: "Ganti penerima" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ganti tukang" })).toBeTruthy();
   });
 
   it("without a project, any registered customer may receive the commission (never Umum; those who accept commission first)", async () => {
@@ -127,8 +130,8 @@ describe("the pickers", () => {
     const a = await siap();
     pasang(a);
     await hpl(u);
-    await u.click(screen.getByRole("button", { name: "Pilih penerima" }));
-    const d = await screen.findByRole("dialog", { name: "Pilih penerima" });
+    await u.click(screen.getByRole("button", { name: "Tukang" }));
+    const d = await screen.findByRole("dialog", { name: "Pilih tukang" });
     await within(d).findByRole("button", { name: /Pak Andi Tukang/ });
     const nama = within(d).getAllByRole("button").map((b) => b.textContent ?? "");
     expect(nama.some((n) => n.startsWith("Umum"))).toBe(false);
@@ -144,7 +147,7 @@ describe("the pickers", () => {
     pasang(a);
     await hpl(u);
     await pilihPembeli(u, "Andi", /Pak Andi Tukang/);
-    await u.click(screen.getByRole("button", { name: "Pilih proyek" }));
+    await u.click(screen.getByRole("button", { name: "Proyek" }));
     await u.click(await screen.findByRole("button", { name: "Proyek baru" }));
     const d = await screen.findByRole("dialog", { name: "Proyek baru" });
     expect(within(d).getByTestId("tukang-proyek").textContent).toBe("Pak Andi Tukang");
@@ -157,7 +160,7 @@ describe("the pickers", () => {
     await u.type(within(d).getByRole("textbox", { name: "Alamat" }), "Jl. Contoh 5");
     await u.type(within(d).getByRole("textbox", { name: "Catatan" }), "dapur");
     await u.click(within(d).getByRole("button", { name: "Simpan" }));
-    await waitFor(() => expect(screen.getByTestId("proyek").textContent).toBe(`${PROYEK_NAMA} · Pak Andi Tukang`));
+    await waitFor(() => expect(screen.getByTestId("proyek").textContent).toBe(PROYEK_NAMA));
     expect(screen.getByTestId("komisi-untuk").textContent).toBe("Pak Andi Tukang");
     expect(screen.queryByRole("dialog")).toBeNull();
     const kirim = log(a, "simpan_proyek");
@@ -174,7 +177,7 @@ describe("the pickers", () => {
     await proyekDi(a);
     pasang(a);
     await hpl(u);
-    await u.click(screen.getByRole("button", { name: "Pilih proyek" }));
+    await u.click(screen.getByRole("button", { name: "Proyek" }));
     await u.click(await screen.findByRole("button", { name: "Proyek baru" }));
     const d = await screen.findByRole("dialog", { name: "Proyek baru" });
     // no customer yet (Umum): the tukang is searched, and Umum is not offered
@@ -418,8 +421,9 @@ describe("a held cart, Koreksi and a new cart", () => {
     await u.click(await within(await screen.findByRole("table", { name: "Daftar nota" })).findByText(lama.nomor));
     await u.click(await within(await screen.findByRole("dialog", { name: "Detail nota" })).findByRole("button", { name: "Koreksi nota" }));
     await screen.findByRole("region", { name: "Koreksi nota" });
-    await waitFor(() => expect(screen.getByTestId("proyek").textContent).toBe(`${PROYEK_NAMA} · Pak Andi Tukang`));
+    await waitFor(() => expect(screen.getByTestId("proyek").textContent).toBe(PROYEK_NAMA));
     expect(screen.getByTestId("komisi-untuk").textContent).toBe("Pak Andi Tukang");
+    await lihat(u);
     await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Komisi Pak Andi Tukang: Rp 7.000 (tidak dicetak)"));
     // two sheets: the replacement carries the commission worked out again
     await u.clear(screen.getByLabelText("Qty baris 1"));
@@ -498,8 +502,9 @@ describe("two stores, a held cart, the receipt", () => {
     await u.click(screen.getByRole("button", { name: /Ditahan/ }));
     const d = await screen.findByRole("dialog", { name: "Nota ditahan" });
     await u.click(await within(d).findByRole("button", { name: "Lanjutkan" }));
-    await waitFor(() => expect(screen.getByTestId("proyek").textContent).toBe(`${PROYEK_NAMA} · Pak Andi Tukang`));
+    await waitFor(() => expect(screen.getByTestId("proyek").textContent).toBe(PROYEK_NAMA));
     expect(screen.getByTestId("komisi-untuk").textContent).toBe("Pak Andi Tukang");
+    await lihat(u);
     await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toContain("Rp 7.000"));
   });
 

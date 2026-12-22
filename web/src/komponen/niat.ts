@@ -143,6 +143,22 @@ export function niatTerbukaTersimpan(uid: string, toko: string, awalanSimpan: st
   return hasil;
 }
 
+/**
+ * [rev 3.54] Takes the finished results (ok answers that landed after their screen was left) kept in this tab for one storage name: each is
+ * read once and removed. For a place that tells them although it is not the screen that sent them (the till, "Proyek & Komisi").
+ */
+export function ambilSelesaiTersimpan(uid: string, toko: string, simpan: string): { nama: string; tampil: unknown; jawaban: Jawaban }[] {
+  const hasil: { nama: string; tampil: unknown; jawaban: Jawaban }[] = [];
+  const a = awalan(uid, toko, simpan);
+  for (const { nama } of niatTersimpan(uid, toko, simpan)) {
+    const x = JSON.parse(sessionStorage.getItem(a + nama) ?? "null") as Simpanan | null;
+    if (!x || x.selesai !== true || !x.jawaban || typeof x.jawaban !== "object") continue;
+    sessionStorage.removeItem(a + nama);
+    hasil.push({ nama, tampil: x.tampil, jawaban: x.jawaban as Jawaban });
+  }
+  return hasil;
+}
+
 export type HasilTulis<T> =
   | { jenis: "ok"; jawaban: Jawaban<T> }
   /** ok, but this instance's screen was left before it landed: the screen that is open now must not react (no print, no navigation, no state); with `simpan` the finished result waits for the screen to be opened again (`hasilTertunda`) */

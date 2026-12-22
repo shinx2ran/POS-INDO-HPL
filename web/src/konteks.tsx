@@ -45,8 +45,10 @@ export type Cetakan =
    *  `baruDibayar` (display only): set by the till right after it saved the nota (a sale or a Koreksi), so the print view may show
    *  the change to hand over; a reprint never sets it. */
   | { jenis: "nota"; nota: NotaLengkap; salinan: number; kembaliKe: string; lain?: { nota: NotaLengkap; salinan: number }; baruDibayar?: true;
-      /** [rev 3.53] the saved notas with a commission, for the "Bayar komisi sekarang?" panel of the print view (never printed) */
-      komisi?: readonly KomisiBayar[] }
+      /** [rev 3.53] the saved notas with a commission, for the "Untuk tukang" panel of the print view (never printed) */
+      komisi?: readonly KomisiBayar[];
+      /** [rev 3.54] after a Koreksi with a commission: the sentence that says where it can be paid (no amount; never printed) */
+      sisaTukang?: string }
   /** kwitansi: kontrak's Kwitansi (the answer's, or kwitansiDariBaca of a payment read), printed by kwitansiUntukCetak */
   | { jenis: "kwitansi"; kwitansi: Kwitansi; salinan: number; kembaliKe: string }
   | { jenis: "ringkasan_kas"; ringkasan: Record<string, unknown>; salinan: number; kembaliKe: string; judul: string };
@@ -87,7 +89,13 @@ export function PenyediaApp({ adapter, penyimpan, children, projek = "pos" }: { 
   const [saya, setSaya] = useState<Saya | null>(null);
   const [galatSaya, setGalatSaya] = useState<string | null>(null);
   const [tokoId, setTokoId] = useState<string | null>(() => (typeof localStorage !== "undefined" ? localStorage.getItem("pos:toko") : null));
-  const [cetakan, aturCetakan] = useState<Cetakan | null>(null);
+  // [rev 3.54] (PLAN.md R2g, finding 44) what is printed belongs to the user who made it: with another user in the same tab neither the nota nor
+  // its "Untuk tukang" panel is there; the same user signing in again still has it (uid null: made before the sign-in was known, nobody's in particular)
+  const uidMasuk = auth?.uid ?? null;
+  const [milikCetakan, setMilikCetakan] = useState<{ uid: string | null; isi: Cetakan } | null>(null);
+  const cetakan = milikCetakan && (milikCetakan.uid === null || milikCetakan.uid === uidMasuk) ? milikCetakan.isi : null;
+  const aturCetakan = useCallback((c: Cetakan | null) => setMilikCetakan(c ? { uid: uidMasuk, isi: c } : null), [uidMasuk]);
+  useEffect(() => { if (uidMasuk) setMilikCetakan((x) => (x && x.uid !== null && x.uid !== uidMasuk ? null : x)); }, [uidMasuk]);
   const perangkat = useMemo(() => {
     if (typeof localStorage === "undefined") return "Perangkat";
     return localStorage.getItem("pos:perangkat") ?? (/Mobi|Android/i.test(navigator.userAgent) ? "Ponsel" : "PC kasir");

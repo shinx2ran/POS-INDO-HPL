@@ -95,9 +95,10 @@ export function DialogPelanggan({ isi, ubah, kunci, pemilik, namaToko, tempoToko
           </label>
           <div className="flex flex-col justify-end gap-1">
             <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" aria-label="Terima komisi" disabled={!pemilik} checked={f.terimaKomisi} onChange={(e) => set({ terimaKomisi: e.target.checked })} />
-              Terima komisi{pemilik ? " (perlu NPWP atau NIK 16 angka)" : " (hanya pemilik yang bisa mengubah)"}
+              <input type="checkbox" aria-label="Tukang komisi tetap" disabled={!pemilik} checked={f.terimaKomisi} onChange={(e) => set({ terimaKomisi: e.target.checked })} />
+              Tukang komisi tetap{pemilik ? "" : " (hanya pemilik yang bisa mengubah)"}
             </label>
+            <span className="text-xs text-slate-500">Muncul paling atas saat memilih tukang. Perlu NIK/NPWP 16 angka. Pelanggan lain juga bisa menerima komisi.</span>
             {baru ? null : (
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" aria-label="Aktif" checked={f.aktif} onChange={(e) => set({ aktif: e.target.checked })} />

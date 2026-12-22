@@ -1,6 +1,7 @@
 // The screen "Proyek & Komisi" ([rev 3.52], decisions 383-398; phase K4a): the tab "Proyek" (every selling role: find, add, change, switch
-// off a project) and, for the owner only, the tabs "Komisi" (the commission report), "Pembayaran" and "Saldo". A non-owner gets the first tab
-// only and no owner read is ever made for him; the database refuses the owner reads for anyone else anyway.
+// off a project), for a kasir and a kasir_senior "Belum dibayar" ([rev 3.54], decision 406: who is still owed commission, paid from the drawer)
+// and, for the owner only, the tabs "Komisi" (the commission report), "Pembayaran" and "Saldo". No owner read is ever made for a non-owner; the
+// database refuses the owner reads for anyone else anyway.
 import type { Jawaban } from "@pos/kontrak";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type { ProyekToko } from "../data/jenis.ts";
@@ -10,10 +11,11 @@ import { TabLaporan } from "../komponen/Laporan.tsx";
 import { FormProyek } from "../komponen/ProyekKomisi.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
+import { TabBelumDibayar } from "./KomisiBelumDibayar.tsx";
 import { TabKomisi } from "./KomisiLaporan.tsx";
 import { TabPembayaranKomisi, TabSaldoKomisi } from "./KomisiBayar.tsx";
 
-type Tab = "proyek" | "komisi" | "pembayaran" | "saldo";
+type Tab = "proyek" | "belum" | "komisi" | "pembayaran" | "saldo";
 
 export function HalKomisi() {
   const { tokoAktif } = useApp();
@@ -31,11 +33,13 @@ function IsiKomisi() {
   const [tab, setTab] = useState<Tab>("proyek");
   const pilihan: { kunci: Tab; teks: string }[] = [{ kunci: "proyek", teks: "Proyek" }];
   if (pemilik) pilihan.push({ kunci: "komisi", teks: "Komisi" }, { kunci: "pembayaran", teks: "Pembayaran" }, { kunci: "saldo", teks: "Saldo" });
+  else pilihan.push({ kunci: "belum", teks: "Belum dibayar" });
   return (
     <div>
       <div className="jangan-cetak"><Judul>Proyek &amp; Komisi</Judul></div>
       <TabLaporan nama="Tampilan proyek dan komisi" pilihan={pilihan} nilai={tab} ubah={setTab} />
       {tab === "proyek" ? <TabProyek key="proyek" /> : null}
+      {tab === "belum" && !pemilik ? <TabBelumDibayar key="belum" /> : null}
       {tab === "komisi" && pemilik ? <TabKomisi key="komisi" /> : null}
       {tab === "pembayaran" && pemilik ? <TabPembayaranKomisi key="pembayaran" /> : null}
       {tab === "saldo" && pemilik ? <TabSaldoKomisi key="saldo" /> : null}
@@ -63,8 +67,9 @@ function TabProyek() {
   const [sibuk, setSibuk] = useState<string | null>(null);
   /** bumped to read the list again (after a confirmed save) */
   const [ulangBaca, setUlangBaca] = useState(0);
-  // one key per switch-on/off intent, kept until the database answers (a lost answer is then a replay, not a second write)
-  const kunciAktif = useRef(new Map<string, string>());
+  // per project the last switch-on/off that has no definite answer yet: pressed again it is the same request; the opposite one is a change of its
+  // own, so an old answer is never replayed for it (finding 54)
+  const kunciAktif = useRef(new Map<string, { aktif: boolean; kunci: string }>());
   useEffect(() => {
     let batal = false;
     const t = setTimeout(() => {
@@ -86,24 +91,25 @@ function TabProyek() {
 
   const simpan = useCallback(async (kunci: string, muatan: Record<string, unknown>): Promise<Jawaban | null> => {
     const h = await kirim("simpan_proyek", toko, kunci, muatan);
+    // the list is read again wherever the answer finds the cashier: a form closed meanwhile is not told (FormProyek)
+    if (h.jenis === "jawaban" && h.jawaban.ok) setUlangBaca((x) => x + 1);
     return h.jenis === "jawaban" ? h.jawaban : null;
   }, [kirim, toko]);
 
   const ganti = async (p: ProyekToko) => {
     if (sibuk) return;
     const aktif = !p.aktif;
-    const id = `${p.proyekId}|${aktif}`;
-    const kunci = kunciAktif.current.get(id) ?? kunciBaru();
-    kunciAktif.current.set(id, kunci);
+    const lama = kunciAktif.current.get(p.proyekId);
+    const kunci = lama?.aktif === aktif ? lama.kunci : kunciBaru();
+    kunciAktif.current.set(p.proyekId, { aktif, kunci });
     setSibuk(p.proyekId);
     setTolak(null);
     setInfo(null);
     const j = await simpan(kunci, { versi: 1, proyek: { id: p.proyekId, aktif } });
     setSibuk(null);
     if (!j) return setInfo("Tidak ada koneksi; coba lagi");
-    kunciAktif.current.delete(id);
-    if (!j.ok) return setTolak(j);
-    setUlangBaca((x) => x + 1);
+    kunciAktif.current.delete(p.proyekId);
+    if (!j.ok) setTolak(j);
   };
 
   return (
@@ -152,8 +158,7 @@ function TabProyek() {
       ) : galat ? null : <p className="text-sm text-slate-500">Memuat…</p>}
       {dialog ? (
         <FormProyek key={dialog.jenis === "ubah" ? dialog.proyek.proyekId : "baru"} toko={toko} pelangganCart={null} ubah={dialog.jenis === "ubah" ? dialog.proyek : undefined}
-          kembali={() => { setDialog(null); setUlangBaca((x) => x + 1); }} tutup={() => setDialog(null)} simpan={simpan}
-          berhasil={() => { setDialog(null); setUlangBaca((x) => x + 1); }} />
+          kembali={() => setDialog(null)} simpan={simpan} berhasil={() => setDialog(null)} />
       ) : null}
     </section>
   );

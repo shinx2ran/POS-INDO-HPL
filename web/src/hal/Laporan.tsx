@@ -4,10 +4,9 @@
 // Excel export and the A4 print are the shared pieces in komponen/Laporan.tsx and data/laporan.ts.
 import { type ReactNode, useRef, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation } from "react-router";
-import type { BarisHarian, BarisKomisiNota, BarisMargin, BarisPenjualan, BarisPiutang, BarisStok, BarisStokBulan, BarisStokBulanNilai, BarisStokNilai, KelompokUmur } from "../data/jenis-laporan.ts";
+import type { BarisHarian, BarisMargin, BarisPenjualan, BarisPiutang, BarisStok, BarisStokBulan, BarisStokBulanNilai, BarisStokNilai, KelompokUmur } from "../data/jenis-laporan.ts";
 import { KELOMPOK_UMUR } from "../data/jenis-laporan.ts";
 import { metodeGanda, metodeTampil } from "../data/metode.ts";
-import { ringkasKomisi } from "../data/komisi-laporan.ts";
 import { HALAMAN_LAPORAN, type KolomLap, type RingkasanLap } from "../data/laporan.ts";
 import { tanggalTampil, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { bolehAdaLaporan, bolehLaporan, bolehPajak, bolehPembelian } from "../komponen/Kerangka.tsx";
@@ -297,10 +296,12 @@ export function LaporanPenjualan() {
   );
 }
 
-export function useRentang() {
-  const hari = tanggalWib(new Date());
-  const [dari, setDari] = useState(awalBulan(hari));
+/** The dates of a report. `bawaan` gives "Dari" from today while the user has not chosen one (it may differ per view). */
+export function useRentang(bawaan: (hari: string) => string = awalBulan) {
+  const [hari] = useState(() => tanggalWib(new Date()));
+  const [dariPilih, setDari] = useState<string | null>(null);
   const [sampai, setSampai] = useState(hari);
+  const dari = dariPilih ?? bawaan(hari);
   return { dari, sampai, setDari, setSampai, periode: periodeTeks(dari, sampai), bagian: [dari, sampai], belumSiap: hintRentang(dari, sampai) };
 }
 
@@ -396,8 +397,9 @@ export function ringkasanMargin(r: BarisMargin[]): RingkasanLap[] {
 }
 
 /**
- * [rev 3.52] (decision 386) The margin summary with the commission as its own deduction: "Komisi" (minus the commissions of the period's notas that
- * have not ended, whether paid or not) and "Margin setelah komisi". `komisi` is that sum (not negative); null leaves the two lines out.
+ * [rev 3.52] (decision 386) The margin summary with the commission as its own deduction: "Komisi" and "Margin setelah komisi".
+ * `komisi` is the period's commission ([rev 3.54] decision 404: notas sold in it less notas ended in it, so it is negative when more came back
+ * than was given, and "Komisi" then shows a plus); null leaves the two lines out.
  */
 export function ringkasanMarginKomisi(r: BarisMargin[], komisi: bigint | null): RingkasanLap[] {
   const dasar = ringkasanMargin(r);
@@ -411,20 +413,21 @@ function PenjualanMargin() {
   const rt = useRentang();
   const [kategori, setKategori] = useState("");
   const filter = { dari: rt.dari, sampai: rt.sampai, kategori: kategori.trim() || null };
-  // the commissions of the period, read with the first page of the margin rows; the lines are left out while a category is chosen (a commission
+  // the commission of the period (KomisiMargin: +on the sale's date, -on the date the nota ended), read with the first page of the margin rows; the lines
+  // are left out while a category is chosen (a commission
   // belongs to a nota, not to a category) and the figure is the one of the read the table shows
   const komisiPeriode = useRef<bigint | null>(null);
   const ambilMargin = async (b: number, l: number): Promise<BarisMargin[]> => {
     if (l === 0) {
       if (filter.kategori) komisiPeriode.current = null;
       else {
-        const nota: BarisKomisiNota[] = [];
-        for (;;) {
-          const hal = await adapter.komisiNota(toko, { dari: rt.dari, sampai: rt.sampai, status: "aktif" }, HALAMAN_LAPORAN, nota.length);
-          nota.push(...hal);
+        let total = 0n;
+        for (let lewati = 0; ; lewati += HALAMAN_LAPORAN) {
+          const hal = await adapter.komisiMargin(toko, { dari: rt.dari, sampai: rt.sampai }, HALAMAN_LAPORAN, lewati);
+          total += jumlah(hal, (x) => x.jumlah);
           if (hal.length < HALAMAN_LAPORAN) break;
         }
-        komisiPeriode.current = ringkasKomisi(nota).komisi;
+        komisiPeriode.current = total;
       }
     }
     return adapter.penjualanMargin(toko, filter, b, l);
@@ -438,7 +441,7 @@ function PenjualanMargin() {
   return (
     <PanelLaporan<BarisMargin> berkas="margin" judul="Laporan margin penjualan" lembar="Margin" periode={rt.periode} bagianBerkas={rt.bagian} belumSiap={rt.belumSiap} arah="datar"
       kolom={KOLOM_MARGIN} saring={saring} kosong="Tidak ada penjualan" ambil={ambilMargin} ringkasan={(r) => ringkasanMarginKomisi(r, komisiPeriode.current)}
-      catatanBawah={() => (komisiPeriode.current !== null ? <p className="mt-1 text-xs text-slate-600" data-testid="catatan-komisi">Komisi dihitung saat nota terjual, dibayar atau belum.</p> : null)} />
+      catatanBawah={() => (komisiPeriode.current !== null ? <p className="mt-1 text-xs text-slate-600" data-testid="catatan-komisi">Komisi dihitung saat nota terjual, dibayar atau belum. Nota yang dibatalkan atau dikoreksi belakangan mengambil kembali komisinya pada tanggal pembatalan.</p> : null)} />
   );
 }
 

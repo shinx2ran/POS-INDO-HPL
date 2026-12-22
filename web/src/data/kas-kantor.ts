@@ -65,7 +65,7 @@ export const labelPindahLaci = (jumlah: number): string => (jumlah < 0 ? "Pindah
 /**
  * The label of a kas row in the ledger. A transfer names its other side (spec 8.4: "Pindah dari laci", "Pindah ke laci", "Pindah dari
  * rekening", "Pindah ke rekening"); the owner's money kinds their words; a plus 'biaya' row is an expense's cancellation (batalkan_biaya),
- * a plus 'gaji' row a paid slip's (batalkan_slip_gaji).
+ * a plus 'gaji' row a paid slip's (batalkan_slip_gaji), a plus 'komisi_dibayar' row a commission payment's (batalkan_bayar_komisi).
  */
 export function labelMutasiKas(m: Pick<MutasiKasKantorBaris, "jenis" | "jumlah" | "pindahUang">): string {
   if (m.jenis === "pindah") {
@@ -77,6 +77,7 @@ export function labelMutasiKas(m: Pick<MutasiKasKantorBaris, "jenis" | "jumlah" 
   if (m.jenis === "bayar_supplier") return m.jumlah > 0 ? "Pembatalan bayar supplier" : "Bayar supplier";
   // [rev 3.51] a salary payment; plus is a paid slip's cancellation (batalkan_slip_gaji)
   if (m.jenis === "gaji") return m.jumlah > 0 ? "Pembatalan gaji" : "Gaji";
+  if (m.jenis === "komisi_dibayar" && m.jumlah > 0) return "Pembatalan komisi";
   return LABEL_JENIS_KEUANGAN[m.jenis] ?? m.jenis.replaceAll("_", " ");
 }
 

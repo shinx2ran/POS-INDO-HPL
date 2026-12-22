@@ -1,9 +1,9 @@
 // The print view: the 80 mm nota / kwitansi / closing summary, printed with the browser's print dialog
 // (Windows driver of the thermal printer). `salinan` copies are laid out one per page.
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
 import { kwitansiUntukCetak, notaUntukCetak, type NotaCetak } from "../data/cetak.ts";
-import { PanelBayarKomisi } from "../komponen/BayarKomisi.tsx";
+import { PanelBayarKomisi, panelMenunggu } from "../komponen/BayarKomisi.tsx";
 import { fontMerekSiap, Kertas, KertasKwitansi, KertasRingkasan } from "../komponen/Kertas.tsx";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -39,6 +39,7 @@ export function Cetak() {
     return () => { batal = true; clearTimeout(t); };
   }, [cetakan, merek, merekLain]);
 
+  const kembali = useRef<HTMLSpanElement>(null);
   if (!cetakan) return <PesanInfo>Tidak ada yang dicetak. <Tombol varian="kedua" onClick={() => navigate("/kasir")}>Kembali</Tombol></PesanInfo>;
   const n = Math.max(1, Math.min(5, cetakan.salinan));
   const halaman = Array.from({ length: n }, (_, i) =>
@@ -65,11 +66,13 @@ export function Cetak() {
         {cetakan.jenis === "nota" && cetakan.lain && kembali2 ? <span className="text-lg font-bold tabular-nums" data-testid="kembali-cetak-2">{cetakan.lain.nota.toko.nama_nota}: Kembali {kembali2}</span> : null}
         <Tombol onClick={() => void Promise.all([fontMerekSiap(merek), fontMerekSiap(merekLain)]).then(() => window.print())}>Cetak</Tombol>
         {cetakan.jenis === "nota" && perangkat === "PC kasir" ? <Tombol varian="kedua" onClick={() => navigate("/surat-jalan")}>Surat jalan</Tombol> : null}
-        <Tombol varian="kedua" autoFocus onClick={() => navigate(cetakan.kembaliKe)}>Kembali</Tombol>
+        {/* [rev 3.54] no focus here while the panel below still waits: an Enter too many must not leave an unpaid tukang behind unseen */}
+        <span ref={kembali}><Tombol varian="kedua" autoFocus={!(baruDisimpan && panelMenunggu(cetakan.komisi))} onClick={() => navigate(cetakan.kembaliKe)}>Kembali</Tombol></span>
         <label className="text-sm">Salinan <span>{n}</span>{cetakan.jenis === "nota" && cetakan.lain ? <> dan <span>{Math.max(1, Math.min(5, cetakan.lain.salinan))}</span></> : null}</label>
       </div>
-      {/* [rev 3.53] pay the commission at once: beside the nota, never on it */}
-      {cetakan.jenis === "nota" && cetakan.baruDibayar === true && cetakan.komisi?.length ? <PanelBayarKomisi items={cetakan.komisi} /> : null}
+      {/* [rev 3.53] pay the tukang at once: beside the nota, never on it */}
+      {cetakan.jenis === "nota" && cetakan.baruDibayar === true && cetakan.komisi?.length ? <PanelBayarKomisi items={cetakan.komisi} selesai={() => kembali.current?.querySelector("button")?.focus()} /> : null}
+      {baruDisimpan && cetakan.jenis === "nota" && cetakan.sisaTukang ? <div className="jangan-cetak w-full max-w-md" data-testid="tukang-nanti"><PesanInfo warna="kuning">{cetakan.sisaTukang}</PesanInfo></div> : null}
       <div className="bg-white shadow print:shadow-none">{halaman}</div>
     </div>
   );

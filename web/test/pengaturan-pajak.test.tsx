@@ -51,6 +51,8 @@ const PARAMETER = {
   komisi_dasar_persen: 40, komisi_tarif_bp: 250, komisi_kode_objek: "24-104-99", kode_transaksi_default: "07", ppn_ongkir_dikreditkan: true, komisi_selisih_penuh: false,
 };
 
+const BAWAAN_KOMISI = { komisi_dasar_persen: 50, komisi_tarif_bp: 500, komisi_kode_objek: null };
+
 describe("who sees the screen", () => {
   it("a cashier and a senior get the notice and no menu entry", async () => {
     for (const email of ["kasir@contoh.test", "senior@contoh.test"]) {
@@ -68,7 +70,7 @@ describe("the list", () => {
   it("shows the stored row with its numbers and marks the one in force today", async () => {
     await siap(await palsu());
     expect(baris()).toHaveLength(1);
-    expect(teksBaris(baris()[0]!)).toEqual(["01-01-2026", "PKP", "PPN 12% · DPP 11/12", "Tidak", "", "Berlaku sekarang"]);
+    expect(teksBaris(baris()[0]!)).toEqual(["01-01-2026", "PKP", "PPN 12% · DPP 11/12", "Tidak", "Dasar 50% · Tarif 5%", "", "Berlaku sekarang"]);
   });
 
   it("a Non-PKP row has no PPN text; later rows are 'Akan berlaku'; newest date first", async () => {
@@ -77,9 +79,9 @@ describe("the list", () => {
     await a.aksiSekali("tambah_pengaturan_pajak", CV, kunciBaru(), { versi: 1, berlaku_mulai: "2026-12-07", pkp: true, tarif_ppn_bp: 1150, catatan: null });
     await siap(a);
     expect(baris().map(teksBaris)).toEqual([
-      ["15-01-2027", "Non-PKP", "–", "Tidak", "kembali Non-PKP", "Akan berlaku"],
-      ["07-12-2026", "PKP", "PPN 11,5% · DPP 11/12", "Tidak", "", "Berlaku sekarang"],
-      ["01-01-2026", "PKP", "PPN 12% · DPP 11/12", "Tidak", "", ""],
+      ["15-01-2027", "Non-PKP", "–", "Tidak", "Dasar 50% · Tarif 5%", "kembali Non-PKP", "Akan berlaku"],
+      ["07-12-2026", "PKP", "PPN 11,5% · DPP 11/12", "Tidak", "Dasar 50% · Tarif 5%", "", "Berlaku sekarang"],
+      ["01-01-2026", "PKP", "PPN 12% · DPP 11/12", "Tidak", "Dasar 50% · Tarif 5%", "", ""],
     ]);
   });
 
@@ -88,7 +90,7 @@ describe("the list", () => {
     await a.aksiSekali("tambah_pengaturan_pajak", CV, kunciBaru(), { versi: 1, berlaku_mulai: "2026-12-07", pkp: false, catatan: "yang pertama" });
     await a.aksiSekali("tambah_pengaturan_pajak", CV, kunciBaru(), { versi: 1, berlaku_mulai: "2026-12-07", pkp: true, catatan: "yang kedua" });
     await siap(a);
-    expect(baris().map((r) => [teksBaris(r)[4], r.getAttribute("data-status")])).toEqual([["yang kedua", "berlaku"], ["yang pertama", "diganti"], ["", "lalu"]]);
+    expect(baris().map((r) => [teksBaris(r)[5], r.getAttribute("data-status")])).toEqual([["yang kedua", "berlaku"], ["yang pertama", "diganti"], ["", "lalu"]]);
     expect(within(baris()[1]!).getByText("Diganti")).toBeTruthy();
   });
 
@@ -134,6 +136,7 @@ describe("adding a row", () => {
     const d = await screen.findByRole("dialog", { name: "Tambah pengaturan pajak?" });
     expect(within(d).getAllByText(/./).map((x) => x.textContent).filter((x) => x && x.length > 25 && !x.includes("Tambah"))).toEqual([
       "Mulai 20-12-2026, setiap nota baru CV Contoh Jaya dihitung tanpa PPN (Non-PKP).",
+      "PPh 21 komisi: Dasar 40% · Tarif 2,5% · Kode 24-104-99. Komisi Rp 1.000.000 dipotong PPh 21 Rp 10.000.",
       "Pengaturan pajak tidak bisa dihapus atau diubah sesudahnya, dan nota yang sudah tersimpan tidak ikut berubah. Kalau salah, tambahkan pengaturan baru dengan tanggal yang sama: yang dibuat terakhir yang berlaku.",
     ]);
     expect(tambahPajak(a)).toHaveLength(1); // only the setup row so far
@@ -175,7 +178,7 @@ describe("adding a row", () => {
     expect(within(d).getByText("Status tidak berubah: pada tanggal itu CV Contoh Jaya sudah PKP.")).toBeTruthy();
   });
 
-  it("copies from the row in force on the CHOSEN date, and from no row when none is in force (only versi, date, pkp and note go)", async () => {
+  it("copies from the row in force on the CHOSEN date, and from no row when none is in force (only versi, date, pkp, the commission settings and note go)", async () => {
     const u = userEvent.setup();
     const a = await palsu();
     a.beli.pajak[CV] = [];
@@ -186,7 +189,7 @@ describe("adding a row", () => {
     await u.click(tombolTambah());
     await u.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ya, tambahkan" }));
     await screen.findByText("Pengaturan pajak ditambahkan.");
-    expect(tambahPajak(a).at(-1)!.muatan).toEqual({ versi: 1, berlaku_mulai: "2026-12-10", pkp: true, komisi_selisih_penuh: false, catatan: null });
+    expect(tambahPajak(a).at(-1)!.muatan).toEqual({ versi: 1, berlaku_mulai: "2026-12-10", pkp: true, komisi_selisih_penuh: false, ...BAWAAN_KOMISI, catatan: null });
     tanggal("2027-03-01");
     await u.click(screen.getByLabelText("Non-PKP"));
     await u.click(tombolTambah());
@@ -195,7 +198,7 @@ describe("adding a row", () => {
     expect(tambahPajak(a).at(-1)!.muatan).toMatchObject({ berlaku_mulai: "2027-03-01", pkp: false, ...PARAMETER });
   });
 
-  it("a store with no row in force sends only versi, date, pkp and note; the database fills its defaults", async () => {
+  it("a store with no row in force sends only versi, date, pkp, the commission settings and note; the database fills its other defaults", async () => {
     const u = userEvent.setup();
     const a = await palsu();
     a.beli.pajak[CV] = [];
@@ -208,7 +211,7 @@ describe("adding a row", () => {
     expect(within(d).queryByText(/Status tidak berubah/)).toBeNull();
     await u.click(within(d).getByRole("button", { name: "Ya, tambahkan" }));
     await screen.findByText("Pengaturan pajak ditambahkan.");
-    expect(tambahPajak(a).map((x) => x.muatan)).toEqual([{ versi: 1, berlaku_mulai: "2026-12-07", pkp: true, komisi_selisih_penuh: false, catatan: null }]);
+    expect(tambahPajak(a).map((x) => x.muatan)).toEqual([{ versi: 1, berlaku_mulai: "2026-12-07", pkp: true, komisi_selisih_penuh: false, ...BAWAAN_KOMISI, catatan: null }]);
     expect((await a.pengaturanPajak(CV))[0]).toMatchObject({ tarifPpnBp: 1200, dppPembilang: 11, dppPenyebut: 12, komisiTarifBp: 500, kodeTransaksiDefault: "04", hargaTermasukPpn: true });
     expect(baris().map((r) => r.getAttribute("data-status"))).toEqual(["berlaku"]);
   });
@@ -226,7 +229,7 @@ describe("adding a row", () => {
       await waitFor(() => expect(tambahPajak(a)).toHaveLength(pkp === "PKP" ? 1 : 2));
       await waitFor(() => expect((screen.getByLabelText("Catatan (boleh kosong)") as HTMLInputElement).value).toBe(""));
     }
-    expect(baris().map((r) => [teksBaris(r)[4], r.getAttribute("data-status")])).toEqual([["kedua", "akan"], ["pertama", "diganti"], ["", "berlaku"]]);
+    expect(baris().map((r) => [teksBaris(r)[5], r.getAttribute("data-status")])).toEqual([["kedua", "akan"], ["pertama", "diganti"], ["", "berlaku"]]);
   });
 
   it("a refusal is shown with its code and keeps what was typed", async () => {
@@ -407,5 +410,80 @@ describe("the switch 'Komisi dari selisih penuh' ([rev 3.52], decision 387)", ()
     expect((await a.pengaturanPajak(CV)).at(-1)!.komisiSelisihPenuh).toBe(true);
     const j3 = await kirim(a, { berlaku_mulai: "2026-12-09", pkp: true, komisi_selisih_penuh: "ya" });
     expect(j3.kode).toBe("MUATAN_TIDAK_VALID");
+  });
+});
+
+describe("the PPh 21 on commissions ([rev 3.54])", () => {
+  const kotakDasar = () => screen.getByLabelText("Dasar PPh 21 komisi (%)") as HTMLInputElement;
+  const kotakTarif = () => screen.getByLabelText("Tarif PPh 21 komisi (%)") as HTMLInputElement;
+  const kotakKode = () => screen.getByLabelText("Kode objek pajak") as HTMLInputElement;
+  const contoh = () => screen.getByTestId("pajak-contoh-pph").textContent;
+  const isi = (k: HTMLInputElement, v: string) => fireEvent.change(k, { target: { value: v } });
+  async function kirimkan(u: ReturnType<typeof userEvent.setup>) {
+    await u.click(tombolTambah());
+    const d = await screen.findByRole("dialog");
+    const teks = d.textContent!;
+    await u.click(within(d).getByRole("button", { name: "Ya, tambahkan" }));
+    await screen.findByText("Pengaturan pajak ditambahkan.");
+    return teks;
+  }
+
+  it("is prefilled from the row in force on the chosen date, with 50 and 5 when there is none", async () => {
+    const a = await palsu();
+    a.beli.pajak[CV] = [];
+    await barisTakBawaan(a, { berlaku_mulai: "2027-03-01" });
+    await siap(a);
+    expect([kotakDasar().value, kotakTarif().value, kotakKode().value]).toEqual(["50", "5", ""]);
+    tanggal("2027-04-01");
+    expect([kotakDasar().value, kotakTarif().value, kotakKode().value]).toEqual(["40", "2,5", "24-104-99"]);
+    expect(contoh()).toBe("Komisi Rp 1.000.000 dipotong PPh 21 Rp 10.000");
+  });
+
+  it("sends exactly what the boxes show, shows it in the confirmation with the example and in the list", async () => {
+    const u = userEvent.setup();
+    const a = await palsu();
+    await siap(a);
+    tanggal("2026-12-20");
+    await u.click(screen.getByLabelText("PKP"));
+    expect(contoh()).toBe("Komisi Rp 1.000.000 dipotong PPh 21 Rp 25.000");
+    isi(kotakDasar(), "50");
+    isi(kotakTarif(), "2,75");
+    isi(kotakKode(), "  21-100-07 ");
+    const teks = await kirimkan(u);
+    expect(teks).toContain("PPh 21 komisi: Dasar 50% · Tarif 2,75% · Kode 21-100-07. Komisi Rp 1.000.000 dipotong PPh 21 Rp 13.750.");
+    expect(tambahPajak(a).at(-1)!.muatan).toMatchObject({ komisi_dasar_persen: 50, komisi_tarif_bp: 275, komisi_kode_objek: "21-100-07" });
+    await waitFor(() => expect(screen.getAllByTestId("pajak-komisi-pph").map((c) => c.textContent)).toEqual(["Dasar 50% · Tarif 2,75% · Kode 21-100-07", "Dasar 50% · Tarif 5%"]));
+  });
+
+  it("0 % is allowed and says the commission is paid in full; a cleared code is sent as null", async () => {
+    const u = userEvent.setup();
+    const a = await palsu();
+    await barisTakBawaan(a);
+    await siap(a);
+    tanggal("2026-12-20");
+    await u.click(screen.getByLabelText("Non-PKP"));
+    isi(kotakTarif(), "0");
+    isi(kotakKode(), "");
+    expect(contoh()).toBe("Komisi dibayar penuh, tanpa potongan PPh 21");
+    expect(await kirimkan(u)).toContain("Komisi dibayar penuh, tanpa potongan PPh 21.");
+    expect(tambahPajak(a).at(-1)!.muatan).toMatchObject({ komisi_dasar_persen: 40, komisi_tarif_bp: 0, komisi_kode_objek: null });
+  });
+
+  it("refuses what cannot be stored, under the field, and Tambah waits", async () => {
+    const u = userEvent.setup();
+    await siap(await palsu());
+    tanggal("2026-12-20");
+    await u.click(screen.getByLabelText("PKP"));
+    for (const [kotak, nilai, kunci] of [
+      [kotakDasar, "101", "komisiDasar"], [kotakDasar, "2,5", "komisiDasar"], [kotakDasar, "", "komisiDasar"],
+      [kotakTarif, "2,555", "komisiTarif"], [kotakTarif, "100,01", "komisiTarif"], [kotakTarif, "", "komisiTarif"], [kotakKode, "x".repeat(21), "komisiKode"],
+    ] as const) {
+      const lama = kotak().value;
+      isi(kotak(), nilai);
+      expect(screen.getByTestId(`galat-${kunci}`), nilai).toBeTruthy();
+      expect(tombolTambah().disabled, nilai).toBe(true);
+      isi(kotak(), lama);
+      expect(tombolTambah().disabled).toBe(false);
+    }
   });
 });

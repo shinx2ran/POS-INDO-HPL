@@ -166,21 +166,21 @@ describe("Pelanggan: add one customer (simpan_pelanggan)", () => {
     expect(log(a, "simpan_syarat_pelanggan")).toHaveLength(0);
   });
 
-  it("a cashier cannot tick 'Terima komisi' and sees no terms section on a new customer", async () => {
+  it("a cashier cannot tick 'Tukang komisi tetap' and sees no terms section on a new customer", async () => {
     const u = userEvent.setup();
     await siap(KASIR);
     await isiBaru(u);
-    expect((screen.getByLabelText("Terima komisi") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Tukang komisi tetap") as HTMLInputElement).disabled).toBe(true);
     expect(screen.queryByRole("region", { name: "Syarat pelanggan" })).toBeNull();
   });
 
-  it("the owner can tick 'Terima komisi' with a 16-digit identity and it is sent", async () => {
+  it("the owner can tick 'Tukang komisi tetap' with a 16-digit identity and it is sent", async () => {
     const u = userEvent.setup();
     const a = await siap();
     await isiBaru(u, "UJI-2", "PT Uji Dua");
     await u.selectOptions(screen.getByLabelText("Jenis identitas"), "npwp");
     await ketik(u, "Nomor identitas", "0123456789012345");
-    await u.click(screen.getByLabelText("Terima komisi"));
+    await u.click(screen.getByLabelText("Tukang komisi tetap"));
     await u.click(screen.getByRole("button", { name: "Simpan pelanggan" }));
     expect(await screen.findByText("Pelanggan UJI-2 disimpan")).toBeTruthy();
     expect(log(a, "simpan_pelanggan")[0]!.muatan).toEqual({ versi: 1, pelanggan: {

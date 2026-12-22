@@ -275,7 +275,7 @@ export function ImporPelanggan({ toko }: { toko: string }) {
           ) : null}
           {turun.length ? (
             <div className="rounded border border-amber-300 bg-amber-50 p-2">
-              <p className="mb-1 text-sm font-semibold">Diturunkan ({turun.length}): faktur pajak atau komisi dicabut karena nomor identitas 16 digit (NIK atau NPWP) belum lengkap</p>
+              <p className="mb-1 text-sm font-semibold">Diturunkan ({turun.length}): faktur pajak atau tanda Terima komisi dicabut karena nomor identitas 16 digit (NIK atau NPWP) belum lengkap</p>
               <p className="mb-1 text-xs">Faktur pajak juga perlu alamat. Muat berkas yang lengkap lagi untuk mengembalikannya.</p>
               <table className="w-full text-sm" aria-label="Diturunkan">
                 <thead><tr className="border-b text-left"><th className="p-1">Baris</th><th>Kode</th><th>Kolom</th><th>Dari</th><th>Menjadi</th></tr></thead>

@@ -8,6 +8,7 @@ import type { BarisRiwayat, CatatanCoretax, NotaLengkap } from "../data/jenis.ts
 import { dibayarNota } from "../data/keranjang.ts";
 import { kunciBaru } from "../data/kirim.ts";
 import { metodeTampil } from "../data/metode.ts";
+import { ambilPeringatan } from "../data/titipan-peringatan.ts";
 import { bidangTanggal, miripNomorNota, saring } from "../data/saring.ts";
 import { rupiah, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { CatatCoretax } from "../komponen/CatatCoretax.tsx";
@@ -87,12 +88,32 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   const [minta, setMinta] = useState(false);
   const [alasan, setAlasan] = useState("");
   const [kunciBatal] = useState(kunciBaru);
+  // the warnings of a Batalkan's answer (e.g. KOMISI_LEBIH_BAYAR), shown as the database wrote them
+  const [peringatan, setPeringatan] = useState<string[]>([]);
   const [caraKembali, setCaraKembali] = useState<"tunai" | "transfer">("tunai");
   const [refKembali, setRefKembali] = useState("");
 
   useEffect(() => {
     void baca(() => adapter.notaById(toko, notaId)).then((h) => (!h.ok ? setPesan(h.pesan) : h.nilai ? setNota(h.nilai) : setPesan("Nota tidak ditemukan")));
   }, [adapter, baca, toko, notaId]);
+
+  // [rev 3.54] the project and the tukang (the recipient, else the project's) of the nota; the commission amount is shown only after "Lihat"
+  // (the house owner may be standing at the counter), and hidden again for every nota that is opened
+  const [namaProyek, setNamaProyek] = useState<{ proyek: string; tukang: string } | null>(null);
+  const [lihatKomisi, setLihatKomisi] = useState(false);
+  const proyekId = nota?.proyek_id ?? null;
+  const penerimaId = nota?.komisi?.penerima_id ?? null;
+  useEffect(() => {
+    if (!proyekId && !penerimaId) return;
+    void Promise.all([
+      proyekId ? baca(() => adapter.proyekById(toko, proyekId)) : null,
+      penerimaId ? baca(() => adapter.pelangganById(toko, penerimaId)) : null,
+    ]).then(([p, t]) => {
+      const proyek = p?.ok ? p.nilai : null;
+      const tukang = penerimaId ? (t?.ok ? t.nilai?.nama : null) : proyek?.tukangNama;
+      setNamaProyek({ proyek: proyek?.nama ?? "tidak bisa dimuat", tukang: tukang ?? "tidak bisa dimuat" });
+    });
+  }, [adapter, baca, toko, proyekId, penerimaId]);
 
   // the Coretax records of a faktur pajak nota (the owner and the consultant see them; only the owner records)
   const [coretax, setCoretax] = useState<CatatanCoretax[] | null>(null);
@@ -145,6 +166,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
       else if (h.jawaban.kode === "MUATAN_TIDAK_VALID" && kolom === "pengembalian") h = await kirimBatal(null);
     }
     if (h.jenis === "jawaban" && h.jawaban.ok) {
+      setPeringatan(h.jawaban.peringatan.map((p) => p.pesan));
       setPesan(`Nota ${nota.nomor} dibatalkan`);
       setPesanOk(true);
       muatUlang();
@@ -161,7 +183,24 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
           {baris.status === "aktif" && perangkat === "PC kasir" ? <Tombol varian="kedua" disabled={!nota} onClick={suratJalan}>Surat jalan</Tombol> : null}
         </div>
         {pesan ? <PesanInfo warna={pesanOk ? "hijau" : "kuning"}>{pesan}</PesanInfo> : null}
+        {peringatan.map((t) => <PesanInfo key={t} warna="kuning">{t}</PesanInfo>)}
         <PesanTolak jawaban={tolak} />
+        {nota && (proyekId || penerimaId) ? (
+          <section aria-label="Proyek dan tukang" className="flex flex-col gap-1 border-b pb-2 text-sm">
+            {proyekId ? <p>Proyek: <span className="font-semibold">{namaProyek?.proyek ?? "Memuat…"}</span></p> : null}
+            <p>Tukang: <span className="font-semibold">{namaProyek?.tukang ?? "Memuat…"}</span></p>
+            {nota.komisi ? (
+              <>
+                <div className="flex items-center gap-2">
+                  Komisi:
+                  {lihatKomisi ? <span className="font-semibold" data-testid="nota-komisi">{rupiah(nota.komisi.jumlah)}</span>
+                    : <Tombol varian="kedua" className="px-2 py-0.5" onClick={() => setLihatKomisi(true)}>Lihat</Tombol>}
+                </div>
+                <p className="text-xs text-slate-500">Komisi tidak dicetak di struk.</p>
+              </>
+            ) : null}
+          </section>
+        ) : null}
         {nota ? <div className="self-center border"><Kertas c={notaUntukCetak(nota)} /></div> : null}
         {nota && lihatCoretax ? (
           <section aria-label="Catatan Coretax" className="flex flex-col gap-1 border-t pt-2 text-sm">
@@ -234,6 +273,13 @@ export function Riwayat({ arsip }: { arsip?: ModeArsip } = {}) {
   const [infoCari, setInfoCari] = useState<string | null>(null);
   const [mencari, setMencari] = useState(false);
   const toko = tokoAktif?.toko.id ?? null;
+  // the warnings of a Koreksi saved just before coming back here (data/titipan-peringatan.ts)
+  const [titipan, setTitipan] = useState<{ toko: string; teks: string } | null>(null);
+  useEffect(() => {
+    if (!toko) return;
+    const teks = ambilPeringatan(toko);
+    setTitipan((lama) => (teks ? { toko, teks } : lama?.toko === toko ? lama : null));
+  }, [toko]);
 
   // a chosen value that no longer occurs in the loaded rows is cleared for good, so it cannot come back with a later reload
   useEffect(() => {
@@ -332,6 +378,7 @@ export function Riwayat({ arsip }: { arsip?: ModeArsip } = {}) {
       <div className="mb-2 flex justify-end text-sm">
         <span>{filterAktif ? "Jumlah yang tampil: " : ""}{aktif.length} nota · {rupiah(aktif.reduce((a, r) => a + r.total, 0))}{daftar && daftar.length >= BATAS_RIWAYAT ? " (hanya dari baris yang dimuat)" : ""}</span>
       </div>
+      {titipan ? <PesanInfo warna="kuning">{titipan.teks}</PesanInfo> : null}
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {dariLink && infoCari ? <PesanInfo warna="kuning">{infoCari}</PesanInfo> : null}
       {daftar && daftar.length >= BATAS_RIWAYAT ? <PesanInfo warna="kuning">Hanya {daftar.length} baris pertama yang dimuat. Persempit tanggal untuk melihat sisanya.</PesanInfo> : null}

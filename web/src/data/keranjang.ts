@@ -70,7 +70,15 @@ export interface PenerimaKomisi {
    * amount is not shown and the nota goes with the recipient and 0, so the database answers with the real figure.
    */
   gagal?: Record<string, true>;
+  /** [rev 3.54] a 16-digit NIK or NPWP is on file; absent = not read yet (nothing is said about it) */
+  identitasLengkap?: boolean;
+  /** [rev 3.54] (decision 401) a business: its commission is recorded but cannot be paid yet; absent = not read yet */
+  badan?: boolean;
 }
+
+/** [rev 3.54] What the cart keeps of a recipient read from the database (VPelangganToko), beside his tier: never the number itself. */
+export const sifatPenerima = (p: Pick<PelangganToko, "identitasLengkap" | "orangBadan">): Pick<PenerimaKomisi, "identitasLengkap" | "badan"> =>
+  ({ identitasLengkap: p.identitasLengkap, badan: p.orangBadan === "badan" });
 
 export interface Keranjang {
   kunci: string;
@@ -239,7 +247,16 @@ export interface KomisiBayar {
   bruto: number;
   /** the store's tax row the till read for the commission (the panel reads it itself when it is null) */
   pajak: PajakKomisi | null;
+  /** [rev 3.54] (decision 401) the recipient is a business: no payment is offered */
+  badan: boolean;
+  /** [rev 3.54] false: no 16-digit NIK or NPWP on file (null = not known) */
+  identitasLengkap: boolean | null;
+  /** [rev 3.54] the nota, or a part of it, is on tempo: the buyer has not paid that yet */
+  tempo: boolean;
 }
+
+/** [rev 3.54] Whether the store withholds PPh 21 from a commission now (a tax row that was read, with a rate above 0): only then is a NIK or NPWP needed. */
+export const adaTarifKomisi = (p: PajakKomisi | null | undefined): boolean => !!p && !p.gagal && p.dasarPersen > 0 && p.tarifBp > 0;
 
 /** The computed commission of one store's nota: the difference and the commission (hitungKomisi). */
 export interface HasilKomisi {

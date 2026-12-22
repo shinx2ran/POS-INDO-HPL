@@ -31,9 +31,10 @@ export function keMutasiSesiKas(r: R): MutasiSesiKasBaris {
 }
 
 /** The label of a drawer row's kind (Kas harian and Sesi kas show the same words). [rev 3.49] A transfer with the office cash ('pindah')
- *  is named by its direction, so `jumlah` (signed as stored) is needed for it: "Pindah ke kas kantor" (minus), "Pindah dari kas kantor" (plus). */
+ *  is named by its direction, so `jumlah` (signed as stored) is needed for it: "Pindah ke kas kantor" (minus), "Pindah dari kas kantor" (plus).
+ *  A plus 'komisi_dibayar' row is a cancelled commission payment coming back. */
 export const labelJenisKas = (jenis: string, jumlah = 0): string =>
-  jenis === "bayar_supplier" ? "Bayar supplier" : jenis === "pindah" ? labelPindahLaci(jumlah) : LABEL_JENIS_KEUANGAN[jenis] ?? jenis.replaceAll("_", " ");
+  jenis === "komisi_dibayar" && jumlah > 0 ? "Pembatalan komisi" : jenis === "bayar_supplier" ? "Bayar supplier" : jenis === "pindah" ? labelPindahLaci(jumlah) : LABEL_JENIS_KEUANGAN[jenis] ?? jenis.replaceAll("_", " ");
 
 /** The quick filter of "Mutasi laci": each kind of drawer row belongs to one group (display only; the figures come from the read). */
 export type KelompokKas = "penjualan" | "pelunasan" | "masuk" | "keluar" | "setor" | "pindah";

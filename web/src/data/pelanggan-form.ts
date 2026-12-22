@@ -261,3 +261,15 @@ export const syaratKosong = (pelangganId: string): FormSyarat => ({ pelangganId,
 
 /** An existing customer whose tax identity and faktur status only the owner may change for a non-owner (0420: komisi or faktur_pajak, stored). */
 export const dikunciPemilik = (f: FormPelanggan, pemilik: boolean): boolean => !pemilik && f.awal !== null && (f.awal.terimaKomisi || f.awal.jenisNotaBiasa === "faktur_pajak");
+
+/**
+ * [rev 3.54] (decision 402) The words of UBAH_KHUSUS_PEMILIK on the customer form. The read does not say that somebody was paid commission, so
+ * `dikunciPemilik` cannot lock his boxes beforehand: the refusal explains it. undefined for any other answer.
+ */
+export function pesanKhususPemilik(j: { kode: string; rincian?: unknown } | null): string | undefined {
+  if (j?.kode !== "UBAH_KHUSUS_PEMILIK") return undefined;
+  const kolom = (j.rincian as { kolom?: unknown } | null | undefined)?.kolom;
+  if (kolom === "terima_komisi") return "Hanya Pemilik yang bisa mengubah Tukang komisi tetap.";
+  if (kolom === "jenis_nota_biasa") return "Hanya Pemilik yang bisa mengubah pelanggan faktur pajak menjadi eceran.";
+  return "Nama, NIK/NPWP, dan pilihan orang atau badan pelanggan ini hanya bisa diubah Pemilik, karena ia pelanggan faktur pajak atau tukang yang sudah menerima komisi.";
+}

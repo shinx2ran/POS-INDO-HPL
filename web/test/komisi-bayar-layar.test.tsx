@@ -139,11 +139,11 @@ describe("the tab Pembayaran: the detail view", () => {
     await muat(u);
     await screen.findByRole("table", { name: DETAIL });
     const nama = (await a.bayarKomisi(CV, { dari: "2027-02-01", sampai: "2027-02-28" }, 10, 0))[0]!.dibuatOlehNama!;
-    expect(sel(DETAIL)[0]).toEqual(["Tanggal", "Tukang", "Identitas", "Komisi bruto", "Dasar (%)", "Tarif (%)", "PPh 21", "Diterima", "Tempat", "Nota", "Status", "Dibayar oleh", "Alasan batal", "Aksi"]);
+    expect(sel(DETAIL)[0]).toEqual(["Tanggal", "Tukang", "Orang/Badan", "Jenis identitas", "NIK/NPWP", "Kode objek", "Komisi bruto", "Dasar (%)", "Tarif (%)", "DPP", "PPh 21", "Diterima", "Tempat", "Nota", "Dibayar oleh", "Status", "Tanggal batal", "Dibatalkan oleh", "Alasan batal", "Aksi"]);
     expect(isi(DETAIL)).toEqual([
-      ["02-02-2027", "Pak Andi Tukang", `NIK ${NIK_ANDI}`, "Rp 100.000", "50", "5", "Rp 2.500", "Rp 97.500", "Rekening", "", "Dibayar", nama, "", "Batalkan"],
-      ["03-02-2027", "Pak Andi Tukang", `NIK ${NIK_ANDI}`, "Rp 40.000", "50", "5", "Rp 1.000", "Rp 39.000", "Kas", "", "Dibayar", nama, "", "Batalkan"],
-      ["10-02-2027", "CV Contoh Interior", "NPWP 0123456789012345", "Rp 20.000", "50", "5", "Rp 500", "Rp 19.500", "Rekening", "", "Dibayar", nama, "", "Batalkan"],
+      ["02-02-2027", "Pak Andi Tukang", "Orang pribadi", "NIK", NIK_ANDI, "", "Rp 100.000", "50", "5", "Rp 50.000", "Rp 2.500", "Rp 97.500", "Rekening", "", nama, "Dibayar", "", "", "", "Batalkan"],
+      ["03-02-2027", "Pak Andi Tukang", "Orang pribadi", "NIK", NIK_ANDI, "", "Rp 40.000", "50", "5", "Rp 20.000", "Rp 1.000", "Rp 39.000", "Kas", "", nama, "Dibayar", "", "", "", "Batalkan"],
+      ["10-02-2027", "CV Contoh Interior", "Orang pribadi", "NPWP", "0123456789012345", "", "Rp 20.000", "50", "5", "Rp 10.000", "Rp 500", "Rp 19.500", "Rekening", "", nama, "Dibayar", "", "", "", "Batalkan"],
     ]);
     expect([total("Total komisi bruto"), total("Total PPh 21 dipotong"), total("Total diterima tukang")]).toEqual(["Rp 160.000", "Rp 4.000", "Rp 156.000"]);
     // only this store's payments were asked for
@@ -158,14 +158,14 @@ describe("the tab Pembayaran: the detail view", () => {
     await muat(u);
     await screen.findByRole("table", { name: DETAIL });
     const baris = isi(DETAIL);
-    expect(baris.map((r) => [r[3], r[10], r[12], r[13]])).toEqual([
+    expect(baris.map((r) => [r[6], r[15], r[18], r[19]])).toEqual([
       ["Rp 100.000", "Dibayar", "", "Batalkan"], ["Rp 40.000", "Dibayar", "", "Batalkan"], ["Rp 20.000", "Dibayar", "", "Batalkan"], ["Rp 10.000", "Dibatalkan", "Salah catat", ""],
     ]);
     expect([total("Total komisi bruto"), total("Total PPh 21 dipotong"), total("Total diterima tukang")]).toEqual(["Rp 160.000", "Rp 4.000", "Rp 156.000"]);
     await u.selectOptions(screen.getByLabelText("Status"), "Dibatalkan");
     await muat(u);
     await waitFor(() => expect(isi(DETAIL)).toHaveLength(1));
-    expect(isi(DETAIL)[0]![3]).toBe("Rp 10.000");
+    expect(isi(DETAIL)[0]![6]).toBe("Rp 10.000");
     expect([total("Total komisi bruto"), total("Total PPh 21 dipotong"), total("Total diterima tukang")]).toEqual(["Rp 0", "Rp 0", "Rp 0"]);
   });
 
@@ -194,11 +194,11 @@ describe("the tab Pembayaran: the detail view", () => {
     await bukaPembayaran(u);
     await muat(u);
     await screen.findByRole("table", { name: DETAIL });
-    const kepala = (n: string) => within(screen.getByRole("columnheader", { name: new RegExp(`^${n.replace(/[()]/g, "\\$&")}`) })).getByRole("button");
+    const kepala = (n: string) => within(screen.getByRole("columnheader", { name: new RegExp(`^${n.replace(/[()]/g, "\\$&")}$`) })).getByRole("button");
     await u.click(kepala("Komisi bruto"));
-    expect(isi(DETAIL).map((r) => angka(r[3]!))).toEqual([20_000, 40_000, 100_000]);
+    expect(isi(DETAIL).map((r) => angka(r[6]!))).toEqual([20_000, 40_000, 100_000]);
     await u.click(kepala("Komisi bruto"));
-    expect(isi(DETAIL).map((r) => angka(r[3]!))).toEqual([100_000, 40_000, 20_000]);
+    expect(isi(DETAIL).map((r) => angka(r[6]!))).toEqual([100_000, 40_000, 20_000]);
     await u.click(kepala("Tukang"));
     expect(isi(DETAIL).map((r) => r[1])).toEqual(["CV Contoh Interior", "Pak Andi Tukang", "Pak Andi Tukang"]);
     await u.click(kepala("Tanggal"));
@@ -217,10 +217,10 @@ describe("the tab Pembayaran: the detail view", () => {
     const { nama, bytes } = await unduh(u);
     expect(nama).toBe("laporan-pembayaran-komisi_cv_2027-02-01_2027-02-28.xlsx");
     const l = await bacaLembar(bytes, "Pembayaran komisi");
-    expect(l[0]).toEqual(["Tanggal", "Tukang", "Identitas", "Komisi bruto", "Dasar (%)", "Tarif (%)", "PPh 21", "Diterima", "Tempat", "Nota", "Status", "Dibayar oleh", "Alasan batal"]);
-    expect(l.slice(1).map((r) => [r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[10]])).toEqual(
-      tampil.map((r) => [r[1], r[2], angka(r[3]!), r[4], r[5], angka(r[6]!), angka(r[7]!), r[8], r[10]]));
-    expect(l.slice(1).map((r) => r[3])).toEqual([20_000, 40_000, 100_000]);
+    expect(l[0]).toEqual(["Tanggal", "Tukang", "Orang/Badan", "Jenis identitas", "NIK/NPWP", "Kode objek", "Komisi bruto", "Dasar (%)", "Tarif (%)", "DPP", "PPh 21", "Diterima", "Tempat", "Nota", "Dibayar oleh", "Status", "Tanggal batal", "Dibatalkan oleh", "Alasan batal"]);
+    expect(l.slice(1).map((r) => [r[1], r[3], r[4], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[15]])).toEqual(
+      tampil.map((r) => [r[1], r[3], r[4], angka(r[6]!), r[7], r[8], angka(r[9]!), angka(r[10]!), angka(r[11]!), r[12], r[15]]));
+    expect(l.slice(1).map((r) => r[6])).toEqual([20_000, 40_000, 100_000]);
     expect(await bacaLembar(bytes, "Ringkasan").then((r) => r.slice(1))).toEqual([["Total komisi bruto", 160_000], ["Total PPh 21 dipotong", 4_000], ["Total diterima tukang", 156_000]]);
   });
 });
@@ -255,15 +255,16 @@ describe("the tab Pembayaran: the period views (the cancelled payment is in none
     expect(isi(`${DETAIL} per bulan`)).toEqual([["Februari 2027", "3", "Rp 160.000", "Rp 4.000", "Rp 156.000"]]);
     await u.selectOptions(screen.getByLabelText("Kelompok"), "Per tukang");
     await muat(u);
-    await waitFor(() => expect(sel(`${DETAIL} per bulan`)[0]).toEqual(["Periode", "Tukang", ...kolom.slice(1)]));
+    await waitFor(() => expect(sel(`${DETAIL} per bulan`)[0]).toEqual(["Periode", "Tukang", "Orang/Badan", "Jenis identitas", "NIK/NPWP", "Kode objek", ...kolom.slice(1)]));
     expect(isi(`${DETAIL} per bulan`)).toEqual([
-      ["Februari 2027", "CV Contoh Interior", "1", "Rp 20.000", "Rp 500", "Rp 19.500"], ["Februari 2027", "Pak Andi Tukang", "2", "Rp 140.000", "Rp 3.500", "Rp 136.500"],
+      ["Februari 2027", "CV Contoh Interior", "Orang pribadi", "NPWP", "0123456789012345", "", "1", "Rp 20.000", "Rp 500", "Rp 19.500"],
+      ["Februari 2027", "Pak Andi Tukang", "Orang pribadi", "NIK", NIK_ANDI, "", "2", "Rp 140.000", "Rp 3.500", "Rp 136.500"],
     ]);
     await u.selectOptions(screen.getByLabelText("Tampilan"), "Per tahun");
     await u.selectOptions(screen.getByLabelText("Kelompok"), "Tanpa");
     await muat(u);
     await screen.findByRole("table", { name: `${DETAIL} per tahun` });
-    expect(isi(`${DETAIL} per tahun`)).toEqual([["2027", "3", "Rp 160.000", "Rp 4.000", "Rp 156.000"]]);
+    expect(isi(`${DETAIL} per tahun`)).toEqual([["2027 (sebagian)", "3", "Rp 160.000", "Rp 4.000", "Rp 156.000"]]);
   });
   it("a period view is sortable and its Excel file has the rows as shown", async () => {
     const u = userEvent.setup();
@@ -327,14 +328,14 @@ describe("cancelling a payment", () => {
     expect(cermin).toMatchObject({ jenis: "komisi_dibayar", tempat: "kas", jumlah: 39_000, catatan: "Tukang tidak jadi ambil" });
     expect(dalam(a).mutasi.filter((x) => x.tempat === "kas").reduce((s, x) => s + (x.jumlah as number), 0)).toBe(1_000_000);
     // the list is read again: the payment is gone from the paid ones, the totals follow, and a message says so
-    await waitFor(() => expect(isi(DETAIL).map((r) => r[3])).toEqual(["Rp 100.000", "Rp 20.000"]));
+    await waitFor(() => expect(isi(DETAIL).map((r) => r[6])).toEqual(["Rp 100.000", "Rp 20.000"]));
     expect([total("Total komisi bruto"), total("Total PPh 21 dipotong"), total("Total diterima tukang")]).toEqual(["Rp 120.000", "Rp 3.000", "Rp 117.000"]);
     expect(screen.getByText("Pembayaran komisi Pak Andi Tukang Rp 40.000 dibatalkan. Uang kembali ke Kas.")).toBeTruthy();
     await u.selectOptions(screen.getByLabelText("Status"), "Semua");
     await muat(u);
     await waitFor(() => expect(isi(DETAIL)).toHaveLength(4));
-    const batal = isi(DETAIL).find((r) => r[3] === "Rp 40.000")!;
-    expect([batal[10], batal[12], batal[13]]).toEqual(["Dibatalkan", "Tukang tidak jadi ambil", ""]);
+    const batal = isi(DETAIL).find((r) => r[6] === "Rp 40.000")!;
+    expect([batal[15], batal[18], batal[19]]).toEqual(["Dibatalkan", "Tukang tidak jadi ambil", ""]);
     // the balance of Andi: 300.000 accrued, 100.000 paid: 200.000 (it was 160.000 before)
     await u.click(screen.getByRole("tab", { name: "Saldo" }));
     await screen.findByRole("table", { name: "Saldo komisi per tukang" });
@@ -352,7 +353,7 @@ describe("cancelling a payment", () => {
     const galat = await within(d).findByRole("alert");
     expect(galat.textContent).toContain("Pembayaran komisi ini sudah dibatalkan.");
     expect(galat.textContent).toContain("BAYAR_KOMISI_SUDAH_BATAL");
-    await waitFor(() => expect(isi(DETAIL).map((r) => r[3])).toEqual(["Rp 40.000", "Rp 20.000"]));
+    await waitFor(() => expect(isi(DETAIL).map((r) => r[6])).toEqual(["Rp 40.000", "Rp 20.000"]));
   });
 
   it("a cancellation from the drawer needs today's open session: the refusal is shown and nothing changes", async () => {
@@ -413,7 +414,7 @@ describe("the tab Saldo", () => {
     const a = await siapSaldo();
     const baca = vi.spyOn(a, "saldoKomisi");
     await bukaSaldo(u);
-    expect(sel(NAMA)[0]).toEqual(["Tukang", "Komisi tercatat (akrual)", "Sudah dibayar (bruto)", "PPh 21 dipotong", "Saldo", "Identitas", "Aksi"]);
+    expect(sel(NAMA)[0]).toEqual(["Tukang", "Komisi dari nota", "Sudah dibayar (sebelum PPh 21)", "PPh 21 dipotong", "Saldo", "Identitas", "Aksi"]);
     expect(isi(NAMA)).toEqual([
       ["CV Contoh Interior", "Rp 0", "Rp 50.000", "Rp 1.250", "-Rp 50.000 Lebih bayar", "Lengkap", ""],
       ["Pak Andi Tukang", "Rp 300.000", "Rp 100.000", "Rp 2.500", "Rp 200.000", "Belum ada NIK/NPWP", "Bayar"],
@@ -479,7 +480,7 @@ describe("the tab Saldo", () => {
     tanggal("Sampai", "2027-02-28");
     await muat(u);
     await screen.findByRole("table", { name: DETAIL });
-    expect(isi(DETAIL).map((r) => [r[1], r[2], r[3], r[6], r[7], r[8]])).toContainEqual(["Pak Andi Tukang", `NIK ${NIK_ANDI}`, "Rp 80.000", "Rp 2.000", "Rp 78.000", "Rekening"]);
+    expect(isi(DETAIL).map((r) => [r[1], r[4], r[6], r[10], r[11], r[12]])).toContainEqual(["Pak Andi Tukang", NIK_ANDI, "Rp 80.000", "Rp 2.000", "Rp 78.000", "Rekening"]);
   });
 
   it("an unknown outcome survives leaving the tab: back in Saldo the dialog is frozen with the same request, and Bayar sends that key again (one payment)", async () => {
@@ -675,7 +676,7 @@ describe("a kasir and a senior", () => {
       const s = vi.spyOn(a, "saldoKomisi");
       const { unmount } = pasang(a);
       await screen.findByRole("heading", { name: "Proyek & Komisi" });
-      expect(within(screen.getByRole("tablist", { name: "Tampilan proyek dan komisi" })).getAllByRole("tab").map((t) => t.textContent), email).toEqual(["Proyek"]);
+      expect(within(screen.getByRole("tablist", { name: "Tampilan proyek dan komisi" })).getAllByRole("tab").map((t) => t.textContent), email).toEqual(["Proyek", "Belum dibayar"]);
       expect(b).not.toHaveBeenCalled();
       expect(s).not.toHaveBeenCalled();
       await expect(a.bayarKomisi(CV, { dari: "2027-02-01", sampai: "2027-02-28" }, 10, 0)).rejects.toThrow(/PERAN_TIDAK_BOLEH/);
@@ -750,7 +751,7 @@ describe("the margin report: Komisi and Margin setelah komisi", () => {
     await screen.findByRole("table", { name: "Laporan margin penjualan" });
   }
 
-  it("adds the commission of the period's active notas as a negative line and a final margin; a cancelled nota's commission is not counted; the note is under the summary", async () => {
+  it("adds the commission of the period's notas as a negative line and a final margin; a cancelled nota's commission is not counted; the note is under the summary", async () => {
     const u = userEvent.setup();
     await bukaMargin("pemilik@contoh.test", async (a) => {
       await jualLem(a);
@@ -771,7 +772,7 @@ describe("the margin report: Komisi and Margin setelah komisi", () => {
     // the existing lines stay, in their order, and the new ones come right after them
     const labels = within(screen.getByLabelText("Total Laporan margin penjualan")).getAllByRole("term").map((t) => t.textContent);
     expect(labels).toEqual(["Harga jual", "HPP penjualan", "Margin penjualan", "Koreksi biaya stok minus / ongkir susulan", "Margin setelah koreksi", "Selisih stok (terpisah)", "Komisi", "Margin setelah komisi"]);
-    const catatan = screen.getByText("Komisi dihitung saat nota terjual, dibayar atau belum.");
+    const catatan = screen.getByText("Komisi dihitung saat nota terjual, dibayar atau belum. Nota yang dibatalkan atau dikoreksi belakangan mengambil kembali komisinya pada tanggal pembatalan.");
     expect(catatan.compareDocumentPosition(screen.getByLabelText("Total Laporan margin penjualan")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 
@@ -792,20 +793,20 @@ describe("the margin report: Komisi and Margin setelah komisi", () => {
       await jualLem(x);
       dalam(x).nota.push(nota(11, HARI, { penerima: ANDI, total: 100_000, komisi: 4_000 }));
     });
-    const baca = vi.spyOn(a, "komisiNota");
+    const baca = vi.spyOn(a, "komisiMargin");
     await muatMargin(u);
     expect(baca).toHaveBeenCalledTimes(1);
-    expect(baca.mock.calls[0]![1]).toMatchObject({ dari: HARI, sampai: HARI, status: "aktif" });
+    expect(baca.mock.calls[0]![1]).toEqual({ dari: HARI, sampai: HARI });
     fireEvent.change(screen.getByLabelText("Kategori"), { target: { value: "Lem" } });
     await u.click(screen.getByRole("button", { name: "Muat" }));
     await waitFor(() => expect(screen.queryByTestId("total-Komisi")).toBeNull());
-    expect(screen.queryByText("Komisi dihitung saat nota terjual, dibayar atau belum.")).toBeNull();
+    expect(screen.queryByText("Komisi dihitung saat nota terjual, dibayar atau belum. Nota yang dibatalkan atau dikoreksi belakangan mengambil kembali komisinya pada tanggal pembatalan.")).toBeNull();
     expect(screen.getByTestId("total-Margin setelah koreksi")).toBeTruthy();
   });
 
   it("a kasir has no Margin tab, so no commission is read", async () => {
     const a = await bukaMargin("kasir@contoh.test");
-    const baca = vi.spyOn(a, "komisiNota");
+    const baca = vi.spyOn(a, "komisiMargin");
     const tabs = await screen.findByRole("tablist", { name: "Tampilan penjualan" });
     expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Baris nota", "Harian"]);
     expect(baca).not.toHaveBeenCalled();

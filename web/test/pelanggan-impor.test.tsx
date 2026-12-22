@@ -244,6 +244,8 @@ describe("Impor pelanggan: the report of the load, in full", () => {
       ["3", "DWN-1", "I (Terima komisi)", "Ya", "Tidak"],
     ]);
     expect(screen.getByText(/Diturunkan \(3\)/)).toBeTruthy();
+    // [rev 3.54] "Komisi" alone would read as money taken back: it is the customer's mark "Terima komisi"
+    expect(screen.getByText(/Diturunkan \(3\)/).textContent).toContain("faktur pajak atau tanda Terima komisi dicabut");
     const catatan = within(screen.getByRole("list", { name: "Catatan impor" })).getAllByRole("listitem").map((x) => x.textContent);
     expect(catatan).toEqual(["baris 3: Catatan uji satu", "Pelanggan baris 7: Catatan uji dua"]);
     expect(await per(a, "DWN-1")).toMatchObject({ jenisNotaBiasa: "eceran", terimaKomisi: false });

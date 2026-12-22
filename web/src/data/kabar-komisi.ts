@@ -1,0 +1,43 @@
+// [rev 3.54] (PLAN.md R2g, findings 45, 46, 56) News of a commission payment whose own screen is gone. A payment is sent from the panel after the
+// sale or from the dialog of "Saldo" / "Belum dibayar"; both may be left while it is on its way. Its request and a late ok are kept by `useNiat`
+// (sessionStorage, per user and store); a late refusal is kept here, in memory, until one place has told it. `bunyikan` says that something
+// changed, so the place that is on screen looks again.
+import type { Jawaban } from "@pos/kontrak";
+import { useSyncExternalStore } from "react";
+
+/** The storage names (useNiat) of the payments sent from the panel after the sale (intent `bayar:<nota>`) and from a balance (`bayar:<person>`). */
+export const NIAT_PANEL = "bayar-komisi";
+export const NIAT_SALDO = "saldo-komisi";
+
+/** The copy kept with a payment: enough to name it when its screen or its row is gone. */
+export interface TampilBayarKomisi { nama: string; label: string; penerimaId?: string; bruto?: number }
+/** The copy read back (any JSON may be in the storage): the person's name, or "Tukang" when it cannot be told. */
+export const tampilBayar = (x: unknown): TampilBayarKomisi => {
+  const t = (x && typeof x === "object" ? x : {}) as Partial<TampilBayarKomisi>;
+  return { nama: typeof t.nama === "string" && t.nama ? t.nama : "Tukang", label: typeof t.label === "string" ? t.label : "", penerimaId: t.penerimaId, bruto: typeof t.bruto === "number" ? t.bruto : undefined };
+};
+
+export interface TolakTerlambat { uid: string; toko: string; simpan: string; nama: string; tukang: string; jawaban: Jawaban }
+let tolakan: TolakTerlambat[] = [];
+let versi = 0;
+const pendengar = new Set<() => void>();
+
+/** Something about a payment whose screen was left has changed (an ok or a refusal landed, or its outcome stays unknown). */
+export function bunyikan(): void {
+  versi++;
+  for (const f of [...pendengar]) f();
+}
+/** A refusal that landed after its dialog or panel was gone: kept until it is told. */
+export function titipTolak(x: TolakTerlambat): void {
+  tolakan = [...tolakan.filter((y) => !(y.uid === x.uid && y.toko === x.toko && y.simpan === x.simpan && y.nama === x.nama)), x];
+  bunyikan();
+}
+/** Takes the refusals of a user's payments in a store (of one storage name, and one payment when it is named). */
+export function ambilTolak(uid: string, toko: string, simpan: string, nama?: string): TolakTerlambat[] {
+  const milik = (x: TolakTerlambat) => x.uid === uid && x.toko === toko && x.simpan === simpan && (nama === undefined || x.nama === nama);
+  const hasil = tolakan.filter(milik);
+  if (hasil.length) tolakan = tolakan.filter((x) => !milik(x));
+  return hasil;
+}
+/** Changes with every `bunyikan`. */
+export const useVersiKabar = (): number => useSyncExternalStore((f) => { pendengar.add(f); return () => { pendengar.delete(f); }; }, () => versi);

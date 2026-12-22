@@ -657,6 +657,86 @@ try {
   writeFileSync(berkasSw, swAsli);
   ok("new version, unused page: taken by itself, once; within a minute of that only the banner and its button");
 
+  // [rev 3.54] (PLAN.md R2a, R2b) the till with a project, a tukang and every item of the store in the cart: the total and Proses are inside the
+  // window and on top at both heights of the shop's screen, also with the amount shown, and on a phone; nothing chosen adds no row; the word
+  // "komisi" is not in the cart before "Lihat".
+  await page.getByRole("link", { name: "Kasir", exact: true }).click();
+  const kj = page.getByRole("region", { name: "Keranjang" });
+  await kj.waitFor();
+  const lihatProses = async (keadaan) => {
+    for (const [width, height] of [[1366, 768], [1366, 690], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForTimeout(300);
+      const salah = await page.evaluate(() => {
+        const g = [];
+        const tombol = [...document.querySelectorAll("[data-testid=kasir-lekat] button")].find((b) => b.textContent.startsWith("Proses"));
+        for (const [nama, el] of [["Proses", tombol], ["the total", document.querySelector("[data-testid=total]")]]) {
+          const k = el.getBoundingClientRect();
+          if (k.top < 0 || k.bottom > window.innerHeight) g.push(`${nama} spans ${Math.round(k.top)}..${Math.round(k.bottom)} of ${window.innerHeight}`);
+          const atas = document.elementFromPoint(k.left + k.width / 2, k.top + k.height / 2);
+          if (!el.contains(atas)) g.push(`${nama} is covered`);
+        }
+        if (document.documentElement.scrollWidth > window.innerWidth) g.push("the page scrolls sideways");
+        return g;
+      });
+      if (salah.length) throw new Error(`Kasir at ${width}x${height}, ${keadaan}: ${salah.join("; ")}`);
+    }
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.waitForTimeout(300);
+  };
+  const tengah = async (l) => { const k = await l.boundingBox(); return k.y + k.height / 2; };
+  const tombolProyek = kj.getByRole("button", { name: "Proyek", exact: true });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.waitForTimeout(300);
+  for (const t of [tombolProyek, kj.getByRole("button", { name: "Tukang", exact: true })]) {
+    if (Math.abs(await tengah(t) - await tengah(kj.getByRole("button", { name: "Ganti", exact: true }))) > 4) throw new Error("Proyek and Tukang are not on the customer line");
+  }
+  // ten lines: all seven items, and the three that have a second unit once more (their first line is moved to that unit)
+  for (const [kata, satuan] of [["hpl putih"], ["plywood"], ["engsel"], ["sekrup"], ["lem kuning", "dus"], ["lem kuning"], ["edging", "roll"], ["edging"], ["baut", "pak"], ["baut"]]) {
+    const n = await page.getByTestId("baris-keranjang").count();
+    await cari.fill(kata);
+    await page.getByRole("listbox", { name: "Hasil cari" }).getByRole("option").first().waitFor();
+    await cari.press("Enter");
+    await page.getByTestId("baris-keranjang").nth(n).waitFor();
+    if (satuan) await page.getByTestId("baris-keranjang").nth(n).getByRole("combobox").selectOption({ label: satuan });
+  }
+  await tombolProyek.click();
+  await page.getByRole("dialog", { name: "Pilih proyek" }).getByRole("button", { name: "Proyek baru" }).click();
+  await page.getByLabel("Nama proyek").fill("Rumah Contoh Asap");
+  await page.getByRole("textbox", { name: "Tukang" }).fill("andi");
+  await page.getByRole("list", { name: "Daftar tukang" }).getByRole("button", { name: /Pak Andi Tukang/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Simpan", exact: true }).click();
+  await page.getByTestId("komisi-untuk").waitFor();
+  // [rev 3.54] (PLAN.md R2g) a real browser gives an inert page no focus: after a picker the focus must still land in the item search, and Escape must
+  // close the picker when the focus has fallen on the page
+  const diCari = () => page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Cari barang", undefined, { timeout: 3000 });
+  await diCari();
+  await kj.getByRole("button", { name: "Ganti proyek" }).click();
+  await page.getByRole("dialog", { name: "Pilih proyek" }).waitFor();
+  await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  await page.keyboard.press("F9");
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "Pilih proyek" }).waitFor({ state: "detached" });
+  await diCari();
+  if (/komisi/i.test(await kj.innerText())) throw new Error("the cart says komisi before Lihat");
+  await lihatProses("a project, a tukang and 10 lines");
+  await kj.getByRole("button", { name: "Lihat", exact: true }).click();
+  await page.getByTestId("komisi-hitung").waitFor();
+  await lihatProses("with the amount shown");
+  // on a phone the last line can be scrolled clear of the block
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  const tertutup = await page.evaluate(() => {
+    const l = [...document.querySelectorAll("[data-testid=baris-keranjang]")].at(-1);
+    l.scrollIntoView({ block: "center" });
+    return l.getBoundingClientRect().bottom - document.querySelector("[data-testid=kasir-lekat]").getBoundingClientRect().top;
+  });
+  if (tertutup > 0) throw new Error(`the last line of the cart stays ${Math.round(tertutup)}px under the total on a phone`);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForTimeout(350);
+  await kj.getByRole("button", { name: "Kosongkan" }).click();
+  ok("Kasir with a project, a tukang and 10 lines: the total and Proses in view at 1366x768, 1366x690 and 390x844; no komisi before Lihat");
+
   // [rev 3 count links] the phone page, in a fresh browser context (no sign-in, no session) on a 360 px screen
   const ponsel = await browser.newContext({ viewport: { width: 360, height: 640 } });
   const hal = await ponsel.newPage();

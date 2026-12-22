@@ -1,5 +1,5 @@
 // [rev 3.53] (decisions 389-392, 398) Paying a commission at once (phase K3b): after a sale with a commission the after-save screen offers
-// "Bayar komisi sekarang?" with the bruto, the PPh 21 withheld and what the tukang receives (potongKomisi of that store's tax row);
+// the panel "Untuk tukang" with the bruto, the PPh 21 withheld and what the tukang receives (potongKomisi of that store's tax row);
 // "Bayar dari laci" sends bayar_komisi in the nota's store with a key of its own; the refusals have their own words; nothing of it is
 // printed; the fake backend's bayar_komisi / batalkan_bayar_komisi follow the database's rules; the cash-out form no longer offers
 // "Komisi dibayar". Every name and number is invented.
@@ -71,13 +71,19 @@ const hpl = (u: U, baris = 1) => tambah(u, "HPL-0001", /HPL Putih/, baris);
 const cat = (u: U, baris = 2) => tambah(u, "CAT-0005", /Cat Tembok/, baris);
 const proses = (u: U) => u.click(screen.getByRole("button", { name: "Proses (F9)" }));
 async function pilihProyek(u: U) {
-  await u.click(screen.getByRole("button", { name: /^(Pilih|Ganti) proyek$/ }));
+  await u.click(screen.getByRole("button", { name: /^(Ganti p|P)royek$/ }));
   const d = await screen.findByRole("dialog", { name: "Pilih proyek" });
   await u.click(await within(d).findByRole("button", { name: new RegExp(PROYEK_NAMA) }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Pilih proyek" })).toBeNull());
+  await u.click(await screen.findByRole("button", { name: "Lihat" }));
   await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toMatch(/Rp/));
 }
-const panel = () => screen.findByRole("region", { name: "Bayar komisi sekarang?" });
+/** [rev 3.54] (decision 410) the panel "Untuk tukang", opened: before "Buka" it shows no name and no figure (tukang-panel.test.tsx). */
+const panel = async (u: U) => {
+  const p = await screen.findByRole("region", { name: "Untuk tukang" });
+  await u.click(within(p).getByRole("button", { name: "Buka" }));
+  return p;
+};
 const uangLaci = async (a: AdapterPalsu, toko = CV) => (await a.sesiKasAktif(toko)).sesi!.uangSeharusnya;
 const bruto1 = () => hitungKomisi({ pajak: PKP_CV, selisih_penuh: false, baris: [{ jumlah: 185_000, qty: "1", harga_dasar: 178_000 }] }).komisi;
 /** One sheet of HPL-0001 for the project's tukang, saved: the commission is paid at once from the after-save screen. */
@@ -87,7 +93,7 @@ async function jualSatu(u: U, a: AdapterPalsu) {
   await hpl(u);
   await pilihProyek(u);
   await proses(u);
-  return panel();
+  return panel(u);
 }
 
 describe("the panel after the sale", () => {
@@ -121,7 +127,7 @@ describe("the panel after the sale", () => {
     await hpl(u);
     await proses(u);
     await screen.findByTestId("kertas-nota");
-    expect(screen.queryByRole("region", { name: "Bayar komisi sekarang?" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Untuk tukang" })).toBeNull();
   });
 
   it("without PPh 21 (a tax row at 0 %) the PPh 21 line is left out", async () => {
@@ -169,7 +175,7 @@ describe("Bayar dari laci", () => {
     const p = await jualSatu(u, a);
     const sebelum = await uangLaci(a);
     await u.click(within(p).getByRole("button", { name: "Nanti" }));
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Bayar komisi sekarang?" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Untuk tukang" })).toBeNull());
     expect(log(a, "bayar_komisi")).toHaveLength(0);
     expect(await uangLaci(a)).toBe(sebelum);
     expect(screen.getByRole("button", { name: "Cetak" })).toBeTruthy();
@@ -188,7 +194,7 @@ describe("Bayar dari laci", () => {
     expect(lain.ok, JSON.stringify([lain.kode, lain.rincian])).toBe(true);
     const sisa = bruto - 1_000;
     await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
-    await within(p).findByText(`Saldo komisi Pak Andi Tukang hanya ${rupiah(sisa)}.`);
+    await within(p).findByText(`Sebagian sudah dibayar, atau dipotong kelebihan sebelumnya. Sisa yang bisa dibayar ${rupiah(sisa)}.`);
     const { pph21, neto } = potongKomisi(sisa, 50, 500);
     expect(within(p).getByTestId("komisi-bruto").textContent).toBe(`Komisi: ${rupiah(sisa)}`);
     expect(within(p).getByTestId("komisi-pph").textContent).toBe(`PPh 21 (2,5 %): ${rupiah(pph21)}`);
@@ -211,7 +217,7 @@ describe("Bayar dari laci", () => {
     const { neto: netoPenuh } = potongKomisi(bruto1(), 50, 500);
     expect((await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: ANDI, bruto: bruto1(), tempat: "laci", nota_id: nota.id, catatan: null, neto_tampil: netoPenuh })).ok).toBe(true);
     await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
-    await within(p).findByText("Tidak ada saldo komisi yang bisa dibayar.");
+    await within(p).findByText("Sudah dibayar penuh atau dipotong kelebihan sebelumnya.");
     expect(within(p).queryByRole("button", { name: "Bayar dari laci" })).toBeNull();
     expect(log(a, "bayar_komisi")).toHaveLength(2);
   });
@@ -280,7 +286,7 @@ describe("a two-store cart", () => {
     await u.type(screen.getByLabelText("Qty baris 2"), "2{Enter}");
     await pilihProyek(u);
     await proses(u);
-    const p = await panel();
+    const p = await panel(u);
     const baris = within(p).getAllByTestId("bayar-komisi-baris");
     expect(baris).toHaveLength(2);
     const cv = baris.find((b) => b.textContent!.includes("CV Contoh Jaya"))!;

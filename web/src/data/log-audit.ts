@@ -64,6 +64,7 @@ const LABEL_AKSI: Record<string, string> = {
   pindah_uang: "Pindah uang", catat_biaya: "Catat biaya", batalkan_biaya: "Batalkan biaya", simpan_kategori_biaya: "Simpan kategori biaya",
   tandai_kategori_biaya: "Tandai kategori biaya", simpan_karyawan: "Simpan karyawan", simpan_slip_gaji: "Simpan slip gaji",
   batalkan_slip_gaji: "Batalkan slip gaji", bayar_gaji: "Bayar gaji",
+  bayar_komisi: "Bayar komisi", batalkan_bayar_komisi: "Batalkan bayar komisi",
 };
 
 const LABEL_KOLOM: Record<string, string> = {
@@ -71,11 +72,11 @@ const LABEL_KOLOM: Record<string, string> = {
   hari_tempo: "Hari tempo", tempo_boleh: "Tempo boleh", stok_minimum: "Stok minimum", alamat: "Alamat", telepon: "Telepon", kategori: "Kategori",
   satuan_dasar: "Satuan dasar", jumlah: "Jumlah", total: "Total", tanggal: "Tanggal", status: "Status", jenis: "Jenis", metode: "Metode",
   terima_komisi: "Terima komisi", jenis_nota: "Jenis nota", jenis_identitas: "Jenis identitas", nomor_identitas: "Nomor identitas",
-  nama_nota: "Nama di nota", nomor_nota: "Nomor nota", pkp: "PKP", alasan: "Alasan", catatan: "Catatan", barang: "Barang",
+  nama_nota: "Nama di nota", pemilik_rumah: "Pemilik rumah", nomor_nota: "Nomor nota", pkp: "PKP", alasan: "Alasan", catatan: "Catatan", barang: "Barang",
 };
 
 /** Columns the short view hides: ids (including "id"), the stamps and who stamped them. */
-export const kolomTeknis = (k: string): boolean => k === "id" || k.endsWith("_id") || ["dibuat_pada", "diubah_pada", "dibuat_oleh", "diubah_oleh"].includes(k);
+export const kolomTeknis = (k: string): boolean => k === "id" || k.endsWith("_id") || ["dibuat_pada", "diubah_pada", "dibuat_oleh", "diubah_oleh", "nama_kunci"].includes(k);
 
 export const labelTabel = (t: string): string => LABEL_TABEL[t] ?? t;
 export const labelAksi = (a: string): string => LABEL_AKSI[a] ?? a;
@@ -154,7 +155,7 @@ export interface Perubahan {
 /** Tables whose row is master data (a first sebelum = null there means the record was created). */
 const TABEL_DATA_INDUK = new Set([
   "barang", "satuan_jual", "barang_toqoo", "pelanggan", "syarat_pelanggan_toko", "supplier", "syarat_supplier_toko",
-  "pengguna", "keanggotaan_toko", "toko", "pengaturan_pajak",
+  "pengguna", "keanggotaan_toko", "toko", "pengaturan_pajak", "proyek",
 ]);
 
 const BARIS_RINGKAS_MAKS = 8;

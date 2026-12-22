@@ -180,10 +180,10 @@ describe("the new tax row", () => {
     expect(muatanPajak([tidakBawaan()], kolom({ pkp: false }), HARI).muatan).toMatchObject({ pkp: false, catatan: null, ...LANJUT });
   });
 
-  it("with no row in force on the date only versi, date, pkp, the commission switch and note go (the database fills its other defaults)", () => {
-    expect(muatanPajak([], kolom({ catatan: "x" }), HARI).muatan).toEqual({ versi: 1, berlaku_mulai: "2027-01-10", pkp: true, komisi_selisih_penuh: false, catatan: "x" });
+  it("with no row in force on the date only versi, date, pkp, the commission settings and note go (the database fills its other defaults)", () => {
+    expect(muatanPajak([], kolom({ catatan: "x" }), HARI).muatan).toEqual({ versi: 1, berlaku_mulai: "2027-01-10", pkp: true, komisi_selisih_penuh: false, komisi_dasar_persen: 50, komisi_tarif_bp: 500, komisi_kode_objek: null, catatan: "x" });
     const hanyaNanti = muatanPajak([tidakBawaan("nanti")].map((b) => ({ ...b, berlakuMulai: "2027-06-01" })), kolom({}), HARI);
-    expect(hanyaNanti.muatan).toEqual({ versi: 1, berlaku_mulai: "2027-01-10", pkp: true, komisi_selisih_penuh: false, catatan: null });
+    expect(hanyaNanti.muatan).toEqual({ versi: 1, berlaku_mulai: "2027-01-10", pkp: true, komisi_selisih_penuh: false, komisi_dasar_persen: 50, komisi_tarif_bp: 500, komisi_kode_objek: null, catatan: null });
     expect(hanyaNanti.berlaku).toBeNull();
   });
 
@@ -222,11 +222,12 @@ describe("the new tax row", () => {
     const kini = pajak("2027-01-01", true, { tarifPpnBp: 1100, dppPembilang: 1, dppPenyebut: 1 });
     expect(teksKonfirmasiPajak("CV Contoh Jaya", kolom({ pkp: true }), kini)).toEqual([
       "Mulai 10-01-2027, setiap nota baru CV Contoh Jaya dihitung sebagai PKP dengan PPN 11% (DPP 1/1).",
+      "PPh 21 komisi: Dasar 50% · Tarif 5%. Komisi Rp 1.000.000 dipotong PPh 21 Rp 25.000.",
       "Status tidak berubah: pada tanggal itu CV Contoh Jaya sudah PKP.",
       "Pengaturan pajak tidak bisa dihapus atau diubah sesudahnya, dan nota yang sudah tersimpan tidak ikut berubah. Kalau salah, tambahkan pengaturan baru dengan tanggal yang sama: yang dibuat terakhir yang berlaku.",
     ]);
     expect(teksKonfirmasiPajak("Toko Contoh Dua", kolom({ pkp: false }), kini)[0]).toBe("Mulai 10-01-2027, setiap nota baru Toko Contoh Dua dihitung tanpa PPN (Non-PKP).");
-    expect(teksKonfirmasiPajak("Toko Contoh Dua", kolom({ pkp: false }), kini)).toHaveLength(2);
+    expect(teksKonfirmasiPajak("Toko Contoh Dua", kolom({ pkp: false }), kini)).toHaveLength(3);
     // [review] a row that already exists with a later date still takes over on its date: the dialog says so, naming the
     // row that will apply then (of two rows on that date, the one made last), and ignores rows on or before the chosen date
     const daftar = [pajak("2027-01-01", true), pajak("2027-02-01", true), pajak("2027-01-15", true), pajak("2027-01-15", false), pajak("2027-01-10", true)];

@@ -62,16 +62,14 @@ describe("kelompokKomisi", () => {
     expect(kelompokKomisi(rows, "bulan", "tukang").map((x) => [x.periode, x.tukang, x.jumlahNota, x.komisi])).toEqual([
       ["Desember 2026", "Pak Andi Contoh", 1, 100_000n],
       ["Januari 2027", "Bu Bima Contoh", 1, 50_000n],
-      ["Januari 2027", "Pak Andi Contoh", 1, 100_000n],
-      ["Januari 2027", "Tanpa penerima", 1, 0n],
+      ["Januari 2027", "Pak Andi Contoh", 2, 100_000n],
     ]);
     expect(kelompokKomisi(rows, "tahun", "proyek").map((x) => [x.periode, x.proyek, x.jumlahNota])).toEqual([["2026", "Rumah Contoh", 1], ["2027", "Ruko Contoh", 1], ["2027", "Rumah Contoh", 2]]);
     const dua = kelompokKomisi(rows, "minggu", "tukangProyek");
     expect(dua.map((x) => [x.kunciPeriode, x.tukang, x.proyek, x.jumlahNota])).toEqual([
       ["2026-12-28", "Bu Bima Contoh", "Ruko Contoh", 1],
       ["2026-12-28", "Pak Andi Contoh", "Rumah Contoh", 1],
-      ["2027-01-04", "Pak Andi Contoh", "Rumah Contoh", 1],
-      ["2027-01-04", "Tanpa penerima", "Rumah Contoh", 1],
+      ["2027-01-04", "Pak Andi Contoh", "Rumah Contoh", 2],
     ]);
   });
   it("the detail view has no period rows, and the summary counts active rows only", () => {

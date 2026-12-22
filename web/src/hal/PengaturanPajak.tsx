@@ -6,7 +6,7 @@ import type { Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PengaturanPajakBaris } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
-import { daftarPajak, type FormPajak, formPajakKosong, muatanPajak, selisihPenuhForm, type StatusPajak, teksKonfirmasiPajak, teksPpn } from "../data/pengaturan.ts";
+import { bpDariTeks, contohPph, daftarPajak, dasarDariTeks, type FormPajak, formPajakKosong, isianKomisiForm, muatanPajak, selisihPenuhForm, type StatusPajak, teksKomisiPph, teksKonfirmasiPajak, teksPpn } from "../data/pengaturan.ts";
 import { tanggalTampil, tanggalWib } from "../data/waktu.ts";
 import { Konfirmasi } from "../komponen/Konfirmasi.tsx";
 import { useBaca, useKirim } from "../komponen/kirim.ts";
@@ -73,6 +73,21 @@ function IsiPajak({ tokoId, namaToko }: { tokoId: string; namaToko: string }) {
   }
 
   const ubah = (p: Partial<FormPajak>) => { setF({ ...f, ...p }); setInfo(null); };
+  const komisi = isianKomisiForm(daftar, f, hari);
+  const dasar = dasarDariTeks(komisi.dasar);
+  const tarif = bpDariTeks(komisi.tarif);
+  const isianKomisi = (kunci: "komisiDasar" | "komisiTarif" | "komisiKode", label: string, nilai: string, bantuan?: string) => {
+    const galat = hasil.galat[kunci];
+    return (
+      <div className="flex flex-col gap-1 text-sm">
+        <label htmlFor={`pajak-${kunci}`} className="font-semibold">{label}</label>
+        <input id={`pajak-${kunci}`} className={`${kotak} ${galat ? "border-red-500" : ""} self-start`} value={nilai} inputMode={kunci === "komisiKode" ? "text" : "decimal"}
+          aria-invalid={galat ? true : undefined} onChange={(e) => ubah({ [kunci]: e.target.value })} />
+        {bantuan ? <span className="text-xs text-slate-500">{bantuan}</span> : null}
+        {galat ? <span className="text-xs text-red-700" data-testid={`galat-${kunci}`}>{galat}</span> : null}
+      </div>
+    );
+  };
 
   const tambah = async () => {
     if (!hasil.muatan) return;
@@ -112,7 +127,7 @@ function IsiPajak({ tokoId, namaToko }: { tokoId: string; namaToko: string }) {
             <thead>
               <tr className="border-b border-slate-200 text-slate-500">
                 <th className="py-1 pr-2 font-normal">Berlaku mulai</th><th className="pr-2 font-normal">Status</th><th className="pr-2 font-normal">PPN</th>
-                <th className="pr-2 font-normal">Komisi dari selisih penuh</th><th className="pr-2 font-normal">Catatan</th><th className="font-normal"><span className="sr-only">Keterangan</span></th>
+                <th className="pr-2 font-normal">Komisi dari selisih penuh</th><th className="pr-2 font-normal">PPh 21 komisi</th><th className="pr-2 font-normal">Catatan</th><th className="font-normal"><span className="sr-only">Keterangan</span></th>
               </tr>
             </thead>
             <tbody>
@@ -124,6 +139,7 @@ function IsiPajak({ tokoId, namaToko }: { tokoId: string; namaToko: string }) {
                     <td className="pr-2">{b.pkp ? "PKP" : "Non-PKP"}</td>
                     <td className="pr-2">{b.pkp ? teksPpn(b) : "–"}</td>
                     <td className="pr-2" data-testid="pajak-selisih-penuh">{b.komisiSelisihPenuh === true ? "Ya" : "Tidak"}</td>
+                    <td className="pr-2" data-testid="pajak-komisi-pph">{teksKomisiPph(b.komisiDasarPersen, b.komisiTarifBp, b.komisiKodeObjek)}</td>
                     <td className="pr-2">{b.catatan ?? ""}</td>
                     <td>{l ? <span className={`rounded px-2 py-0.5 text-xs font-semibold ${l.kelas}`} data-testid="pajak-lencana">{l.teks}</span> : null}</td>
                   </tr>
@@ -159,6 +175,10 @@ function IsiPajak({ tokoId, namaToko }: { tokoId: string; namaToko: string }) {
             </label>
             <span className="text-xs text-slate-500">Kosong: komisi tukang = selisih harga tanpa PPN-nya. Hanya berpengaruh saat toko PKP.</span>
           </div>
+          {isianKomisi("komisiDasar", "Dasar PPh 21 komisi (%)", komisi.dasar)}
+          {isianKomisi("komisiTarif", "Tarif PPh 21 komisi (%)", komisi.tarif, "Paling banyak 2 angka di belakang koma.")}
+          {dasar !== null && tarif !== null ? <p className="text-xs text-slate-600" data-testid="pajak-contoh-pph">{contohPph(dasar, tarif)}</p> : null}
+          {isianKomisi("komisiKode", "Kode objek pajak", komisi.kode, "Boleh kosong. Paling banyak 20 karakter.")}
           <div className="flex flex-col gap-1 text-sm">
             <label htmlFor="pajak-catatan" className="font-semibold">Catatan (boleh kosong)</label>
             <input id="pajak-catatan" className={`${kotak} ${hasil.galat.catatan ? "border-red-500" : ""}`} value={f.catatan} aria-invalid={hasil.galat.catatan ? true : undefined}
