@@ -22,15 +22,15 @@ describe("the connector's operations", () => {
   it("are the operations of 7.1, 7.2, 7.4 and SiapaSaya, in their files", () => {
     const ops = bacaOperasi(BERKAS).map((o) => `${o.berkas}:${o.nama}`).sort();
     expect(ops).toEqual(["aksi.gql:AjukanAksi", "aksi.gql:AksiLangsung", "aksi.gql:AksiLangsungDml", "aksi.gql:JawabanAksi",
-      "baca.gql:AntrianCetak", "baca.gql:AsetTetapToko", "baca.gql:BayarKomisi", "baca.gql:BiayaKantor", "baca.gql:BiayaTerakhirBarang", "baca.gql:CekFaktur", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarKaryawan", "baca.gql:DaftarOpname",
+      "baca.gql:AntrianCetak", "baca.gql:AsetTetapToko", "baca.gql:BayarKomisi", "baca.gql:BiayaKantor", "baca.gql:BiayaTerakhirBarang", "baca.gql:CariPelanggan", "baca.gql:CariPenerimaKomisi", "baca.gql:CekFaktur", "baca.gql:DaftarGalat", "baca.gql:DaftarHarga", "baca.gql:DaftarKaryawan", "baca.gql:DaftarOpname",
       "baca.gql:DaftarPelanggan", "baca.gql:DaftarPembayaranSupplier", "baca.gql:DaftarPembelian", "baca.gql:DaftarPo", "baca.gql:DaftarProyek", "baca.gql:DaftarSupplier", "baca.gql:DetailPo", "baca.gql:DetailSlipGaji",
-      "baca.gql:HasilHitungAwal", "baca.gql:HitungPc", "baca.gql:KartuStok", "baca.gql:KasPembelianTunai", "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak", "baca.gql:KategoriBiayaToko", "baca.gql:KomisiNota",
+      "baca.gql:HasilHitungAwal", "baca.gql:HitungPc", "baca.gql:KartuStok", "baca.gql:KasPembelianTunai", "baca.gql:KatalogKasir", "baca.gql:KatalogKasirSejak", "baca.gql:KategoriBiayaToko", "baca.gql:KomisiBelumDibayar", "baca.gql:KomisiMargin", "baca.gql:KomisiNota",
       "baca.gql:LaporanKeputusanPpn", "baca.gql:LaporanOngkir", "baca.gql:LaporanOpname", "baca.gql:LaporanOpnameBaris",
       "baca.gql:LaporanOpnameNilai", "baca.gql:LaporanPembelian", "baca.gql:LaporanPembelianBaris",
       "baca.gql:LaporanPengeluaran", "baca.gql:LaporanPengeluaranNilai", "baca.gql:LaporanPenjualan", "baca.gql:LaporanStok", "baca.gql:LaporanStokNilai", "baca.gql:LembarHitung", "baca.gql:LogAudit", "baca.gql:MutasiKasKantor", "baca.gql:MutasiSesiKas", "baca.gql:NamaAnggota", "baca.gql:NotaById", "baca.gql:NotaByKunci", "baca.gql:NotaByNomor",
       "baca.gql:NotaDitahan", "baca.gql:PajakKasir", "baca.gql:PelangganById", "baca.gql:PembelianById", "baca.gql:PembelianByNomor", "baca.gql:PengaturanPajakToko", "baca.gql:PengaturanToko", "baca.gql:PenjualanHarian", "baca.gql:PenjualanMargin", "baca.gql:PenyetujuToko",
       "baca.gql:PerluKeputusanPpn",
-      "baca.gql:PersetujuanMenunggu", "baca.gql:PersetujuanMenungguPemilik", "baca.gql:PinjamanToko", "baca.gql:PiutangUmur", "baca.gql:PoMenunggu", "baca.gql:PpnMasukan", "baca.gql:Riwayat", "baca.gql:RiwayatHariIni", "baca.gql:RiwayatNota", "baca.gql:RiwayatStokOpname",
+      "baca.gql:PersetujuanMenunggu", "baca.gql:PersetujuanMenungguPemilik", "baca.gql:PinjamanToko", "baca.gql:PiutangUmur", "baca.gql:PoMenunggu", "baca.gql:PpnMasukan", "baca.gql:ProyekById", "baca.gql:Riwayat", "baca.gql:RiwayatHariIni", "baca.gql:RiwayatNota", "baca.gql:RiwayatStokOpname",
       "baca.gql:SaldoAwalNeracaToko", "baca.gql:SaldoKasKantor", "baca.gql:SaldoKomisi", "baca.gql:SaldoSupplier", "baca.gql:SesiKasAktif", "baca.gql:SesiKasTutup", "baca.gql:SiapaSaya", "baca.gql:SlipGajiPeriode", "baca.gql:StokAkhirBulan", "baca.gql:StokAkhirBulanNilai",
       "baca.gql:TagihanPelanggan", "baca.gql:TagihanSupplier",
       "baca.gql:TagihanSupplierSemua", "baca.gql:TautanOpname", "baca.gql:TinjauOpname", "baca.gql:TugasCoretax",
@@ -53,7 +53,8 @@ const KELAS: Record<string, string[]> = {
   jual: ["DaftarPelanggan", "NotaByKunci", "NotaById", "NotaByNomor", "RiwayatHariIni", "RiwayatNota", "TagihanPelanggan", "AntrianCetak",
     "SesiKasAktif", "PersetujuanMenunggu", "NotaDitahan", "PelangganById", "LembarHitung", "HitungPc",
     "DaftarProyek", // [rev 3.52] (decision 385)
-    "PajakKasir"], // [rev 3.53] (decision 396)
+    "PajakKasir", // [rev 3.53] (decision 396)
+    "CariPelanggan", "CariPenerimaKomisi", "ProyekById", "KomisiBelumDibayar"], // [rev 3.54] (decisions 406, 407)
   laporan: ["Riwayat", "LaporanStok", "StokAkhirBulan", "LaporanPenjualan", "PenjualanHarian", "PiutangUmur", "LaporanPengeluaran",
     "LaporanOpname", "LaporanOpnameBaris"],
   pemilik: ["DaftarGalat", "LogAudit", "NamaAnggota", "PengaturanToko", "PersetujuanMenungguPemilik", "DaftarOpname", "TinjauOpname", "TautanOpname", "HasilHitungAwal", "RiwayatStokOpname",
@@ -61,7 +62,8 @@ const KELAS: Record<string, string[]> = {
     "LaporanPengeluaranNilai", "LaporanOpnameNilai", "BiayaTerakhirBarang", "SesiKasTutup", "MutasiSesiKas", "KartuStok",
     "TugasCoretax", "AsetTetapToko", "PinjamanToko", "SaldoAwalNeracaToko",
     "KomisiNota", // [rev 3.52] (decision 385)
-    "BayarKomisi", "SaldoKomisi"], // [rev 3.53] (decisions 389-392)
+    "BayarKomisi", "SaldoKomisi", // [rev 3.53] (decisions 389-392)
+    "KomisiMargin"], // [rev 3.54] (decision 404)
   // [rev 3.1] 8.1 class pembelian (review R-F4): the owner, and the senior where pembelian_oleh_senior
   pembelian: ["DaftarSupplier", "PembelianById", "PembelianByNomor", "KasPembelianTunai", "TagihanSupplier", "SaldoSupplier",
     "PengaturanPajakToko", "DaftarPembelian", "DaftarPembayaranSupplier", "TagihanSupplierSemua", "LaporanPembelian",
@@ -114,6 +116,7 @@ describe("8.1 checks of the reads", () => {
     SesiKasTutup: ["sesiKasId"], KartuStok: ["id"], TugasCoretax: ["tugasId"], CekFaktur: ["dokumenId"], MutasiKasKantor: ["id"],
     BiayaKantor: ["mutasiUangId"], KategoriBiayaToko: ["id"], DaftarPo: ["id"], DaftarKaryawan: ["id"], SlipGajiPeriode: ["id"],
     BayarKomisi: ["bayarKomisiId"], SaldoKomisi: ["penerimaId"], // [rev 3.53]
+    KomisiMargin: ["arah", "notaId"], KomisiBelumDibayar: ["penerimaId"], CariPelanggan: ["pelangganId"], CariPenerimaKomisi: ["pelangganId"], // [rev 3.54]
   };
   it.each(Object.entries(KUNCI_URUT))("%s orders by a unique row key (%j)", (nama, kunci) => {
     const daftar = namaField(ops.get(nama)!.selectionSet).find((f) => f.arguments?.some((a) => a.name.value === "orderBy"))!;

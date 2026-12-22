@@ -14,7 +14,8 @@ function nota(tanggal: string, o: Partial<BarisKomisiNota> = {}): BarisKomisiNot
   n += 1;
   return {
     tokoId: "t", notaId: `n${n}`, nomor: `N-${String(n).padStart(4, "0")}`, tanggal, status: "aktif", pelangganId: null, pembeliNama: "Pembeli Contoh",
-    proyekId: P1, proyekNama: "Rumah Contoh", penerimaId: A, penerimaNama: "Pak Andi Contoh", total: 1_000_000n, komisiJumlah: 100_000n, kasirUid: "k", kasirNama: "Sari Contoh", ...o,
+    proyekId: P1, proyekNama: "Rumah Contoh", penerimaId: A, penerimaNama: "Pak Andi Contoh", total: 1_000_000n, komisiJumlah: 100_000n, kasirUid: "k", kasirNama: "Sari Contoh",
+    tukangId: o.penerimaId ?? A, tukangNama: o.penerimaNama ?? "Pak Andi Contoh", dibayarNota: 0n, berakhirTanggal: null, ...o,
   };
 }
 

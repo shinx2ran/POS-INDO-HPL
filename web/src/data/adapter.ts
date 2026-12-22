@@ -13,6 +13,8 @@ import type { BarisRiwayatStok, BarisTinjau, DataHitungPc, HasilBuatTautan, Masu
 import type {
   BarisHarian,
   BarisBayarKomisi,
+  BarisKomisiBelumDibayar,
+  BarisKomisiMargin,
   BarisKomisiNota,
   BarisSaldoKomisi,
   BarisMargin,
@@ -24,6 +26,7 @@ import type {
   BarisStokNilai,
   FilterHarian,
   FilterBayarKomisi,
+  FilterKomisiMargin,
   FilterKomisiNota,
   FilterMargin,
   FilterPenjualan,
@@ -148,14 +151,20 @@ export interface Adapter {
   katalogKasirSejak(toko: string, sejak: string, batas: number): Promise<BarisKatalog[]>;
   /** [rev 3.19] BiayaTerakhirBarang (class pemilik): each item's latest layer cost, paged in barangId order; an item without a layer has no row. */
   biayaTerakhirBarang(toko: string, batas: number, lewati: number): Promise<BiayaTerakhirBarang[]>;
+  /** The store's active customers whose name or code holds `cari`, ignoring case ([rev 3.54] CariPelanggan), by name. */
   daftarPelanggan(toko: string, cari: string, batas: number, lewati: number): Promise<PelangganToko[]>;
+  /** [rev 3.54] (decision 407) CariPenerimaKomisi: who may be named for a commission (active, never Umum or internal), the regular
+   *  commission tukang first, then by name; `cari` as daftarPelanggan. */
+  cariPenerimaKomisi(toko: string, cari: string, batas: number, lewati: number): Promise<PelangganToko[]>;
   /** [rev 3.7] One customer of the store by id, active or not (PelangganById); null when the store has none. */
   pelangganById(toko: string, id: string): Promise<PelangganToko | null>;
   /**
    * [rev 3.52] (decision 385) DaftarProyek: the store's picker of projects, paged in name order. `aktif` true (the default) hides the inactive
-   * ones, null lists all; `tukang` narrows to one tukang's projects.
+   * ones, null lists all; `tukang` narrows to one tukang's projects; [rev 3.54] `tukangAktif` true hides those whose tukang may not be named
+   * on a nota now. `cari` (project, tukang or house owner) ignores case.
    */
-  daftarProyek(toko: string, cari: string, batas: number, lewati: number, opsi?: { tukang?: string | null; aktif?: boolean | null }): Promise<ProyekToko[]>;
+  daftarProyek(toko: string, cari: string, batas: number, lewati: number,
+    opsi?: { tukang?: string | null; aktif?: boolean | null; tukangAktif?: boolean | null }): Promise<ProyekToko[]>;
   /** [rev 3.52] One project by id, active or not (a Koreksi or a held cart names it); null when there is none. */
   proyekById(toko: string, id: string): Promise<ProyekToko | null>;
   notaById(toko: string, id: string): Promise<NotaLengkap | null>;
@@ -252,6 +261,10 @@ export interface Adapter {
   komisiNota(toko: string, f: FilterKomisiNota, batas: number, lewati: number): Promise<BarisKomisiNota[]>;
   /** [rev 3.53] (decisions 389-392) BayarKomisi (class pemilik): the commission payments dated in the range with their PPh 21 and status, paged in date order. */
   bayarKomisi(toko: string, f: FilterBayarKomisi, batas: number, lewati: number): Promise<BarisBayarKomisi[]>;
+  /** [rev 3.54] (decision 404) KomisiMargin (class pemilik): the commission rows dated in the range, by date, direction and number. */
+  komisiMargin(toko: string, f: FilterKomisiMargin, batas: number, lewati: number): Promise<BarisKomisiMargin[]>;
+  /** [rev 3.54] (decision 406) KomisiBelumDibayar (every selling role, never admin): who is still owed, the newest nota first. */
+  komisiBelumDibayar(toko: string, batas: number, lewati: number): Promise<BarisKomisiBelumDibayar[]>;
   /** [rev 3.53] (decision 389) SaldoKomisi (class pemilik): the commission balance per recipient of the store (may be negative), paged by name. */
   saldoKomisi(toko: string, penerima: string | null, batas: number, lewati: number): Promise<BarisSaldoKomisi[]>;
   penjualanMargin(toko: string, f: FilterMargin, batas: number, lewati: number): Promise<BarisMargin[]>;

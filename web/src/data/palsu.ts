@@ -40,13 +40,13 @@ import * as lap from "./palsu-laporan.ts";
 import * as lapBeli from "./palsu-laporan-beli.ts";
 import * as lapLain from "./palsu-laporan-lain.ts";
 import type { FilterCekFaktur, FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan } from "./jenis-laporan.ts";
-import type { FilterBayarKomisi, FilterHarian, FilterKomisiNota, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
+import type { FilterBayarKomisi, FilterHarian, FilterKomisiMargin, FilterKomisiNota, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { type BarangPalsu, bb, type Ctx, id, kanon, type M, milli, type MutasiPalsu, type MutasiStokPalsu, type SatuanPalsu, teksQty, Tolak, UUID } from "./palsu-dasar.ts";
 import { BarangMasterPalsu } from "./palsu-barang.ts";
 import { bacaBool, bacaPilihan, KeuanganPalsu } from "./palsu-keuangan.ts";
 import type { AsetTetap, Pinjaman, SaldoAwal } from "./keuangan.ts";
 import { jalankanPelanggan, type PelangganPalsu } from "./palsu-pelanggan.ts";
-import { KomisiPalsu, komisiNota as komisiNotaPalsu } from "./palsu-komisi.ts";
+import { KomisiPalsu } from "./palsu-komisi.ts";
 import { jalankanProyek, type ProyekPalsu } from "./palsu-proyek.ts";
 import { PembelianPalsu } from "./palsu-beli.ts";
 import { KantorPalsu } from "./palsu-kantor.ts";
@@ -75,7 +75,7 @@ interface PenggunaPalsu {
   mati?: Record<string, Peran>;
 }
 
-type NotaPalsu = NotaLengkap & { kunci: string; status: BarisRiwayat["status"]; penggantiId?: string | null; keranjangId?: string | null };
+type NotaPalsu = NotaLengkap & { kunci: string; status: BarisRiwayat["status"]; penggantiId?: string | null; keranjangId?: string | null; berakhirTanggal?: string };
 
 /** What simpan_nota_kertas hands to the sale's save (4.5 "Paper nota"): the paper's number and date, and its approval. */
 interface KertasPalsu {
@@ -237,10 +237,12 @@ function barangAwal(waktu: string): BarangPalsu[] {
 function pelangganAwal(): PelangganPalsu[] {
   return [
     { id: PELANGGAN_UMUM_ID, kode: "UMUM", nama: "Umum", alamat: null, telepon: null, jenis: "umum", orangBadan: "orang_pribadi", jenisIdentitas: null, nomorIdentitas: null, jenisNotaBiasa: "eceran", terimaKomisi: false, catatanKasir: null, aktif: true, syarat: {} },
-    { id: id(1, "c"), kode: "P-001", nama: "Pak Andi Tukang", alamat: "Jl. Contoh No. 1", telepon: "0800-0000-001", jenis: "tukang", orangBadan: "orang_pribadi", jenisIdentitas: null, nomorIdentitas: null, jenisNotaBiasa: "eceran", terimaKomisi: true, catatanKasir: null, aktif: true,
+    { id: id(1, "c"), kode: "P-001", nama: "Pak Andi Tukang", alamat: "Jl. Contoh No. 1", telepon: "0800-0000-001", jenis: "tukang", orangBadan: "orang_pribadi", jenisIdentitas: "nik", nomorIdentitas: "3200000000000001", jenisNotaBiasa: "eceran", terimaKomisi: true, catatanKasir: null, aktif: true,
       syarat: { [CV]: { tingkat: "tukang", tempoBoleh: true, limit: 5_000_000, hari: 30 } } },
     { id: id(2, "c"), kode: "P-002", nama: "CV Contoh Interior", alamat: "Jl. Percontohan No. 2", telepon: null, jenis: "langganan", orangBadan: "badan", jenisIdentitas: "npwp", nomorIdentitas: "0123456789012345", jenisNotaBiasa: "faktur_pajak", terimaKomisi: false, catatanKasir: null, aktif: true,
       syarat: { [CV]: { tingkat: "langganan", tempoBoleh: true, limit: 10_000_000, hari: 14 } } },
+    // [rev 3.54] the everyday case: a tukang the cashier registered, not marked for commission, without NIK or NPWP
+    { id: id(3, "c"), kode: "P-003", nama: "Bang Ujang Tukang", alamat: null, telepon: "0800-0000-003", jenis: "tukang", orangBadan: "orang_pribadi", jenisIdentitas: null, nomorIdentitas: null, jenisNotaBiasa: "eceran", terimaKomisi: false, catatanKasir: null, aktif: true, syarat: {} },
   ];
 }
 
@@ -376,7 +378,7 @@ export class AdapterPalsu implements Adapter {
       pakai: (c, idP, jenis, nilai, cocok) => induk.pakai(c, idP, jenis, nilai, cocok),
     });
     this.komisi = new KomisiPalsu({
-      mutasi: this.mutasi, nota: this.nota, pelanggan: this.pelanggan, idBaru: (awal) => induk.idBaru(awal), sesiHariIni,
+      mutasi: this.mutasi, nota: this.nota, pelanggan: this.pelanggan, idBaru: (awal) => induk.idBaru(awal), sesiHariIni, hari: () => induk.tanggal(),
       mulaiJual: (toko) => induk.toko.find((t) => t.id === toko)!.mulaiJual,
       pajakBerlaku: (toko, tgl) => induk.beli.berlaku(toko, tgl),
     });
@@ -563,9 +565,21 @@ export class AdapterPalsu implements Adapter {
   async daftarPelanggan(toko: string, cari: string, batas: number, lewati: number) {
     this.jaringan();
     this.penjual(toko);
+    return this.cocokPelanggan(cari).sort((a, b) => a.nama.localeCompare(b.nama) || (a.id < b.id ? -1 : 1))
+      .slice(lewati, lewati + batas).map((p) => this.pelangganToko(p, toko));
+  }
+  /** The active customers whose name or code holds `cari`, ignoring case (% and _ are ordinary characters here). */
+  private cocokPelanggan(cari: string): PelangganPalsu[] {
     const c = cari.trim().toLowerCase();
-    return this.pelanggan.filter((p) => p.aktif && (!c || p.nama.toLowerCase().includes(c) || p.kode.toLowerCase().includes(c)))
-      .sort((a, b) => a.nama.localeCompare(b.nama)).slice(lewati, lewati + batas).map((p) => this.pelangganToko(p, toko));
+    return this.pelanggan.filter((p) => p.aktif && (!c || p.nama.toLowerCase().includes(c) || p.kode.toLowerCase().includes(c)));
+  }
+  /** [rev 3.54] CariPenerimaKomisi: never Umum or internal; the regular commission tukang first, then by name. */
+  async cariPenerimaKomisi(toko: string, cari: string, batas: number, lewati: number) {
+    this.jaringan();
+    this.penjual(toko);
+    return this.cocokPelanggan(cari).filter((p) => p.id !== PELANGGAN_UMUM_ID && p.jenis !== "internal")
+      .sort((a, b) => Number(b.terimaKomisi) - Number(a.terimaKomisi) || a.nama.localeCompare(b.nama) || (a.id < b.id ? -1 : 1))
+      .slice(lewati, lewati + batas).map((p) => this.pelangganToko(p, toko));
   }
   async pelangganById(toko: string, id: string) {
     this.jaringan();
@@ -577,17 +591,19 @@ export class AdapterPalsu implements Adapter {
     const t = this.pelanggan.find((x) => x.id === p.tukangId);
     return {
       proyekId: p.id, nama: p.nama, tukangId: p.tukangId, tukangNama: t?.nama ?? "", tukangTerimaKomisi: t?.terimaKomisi === true,
-      pemilikRumah: p.pemilikRumah, alamat: p.alamat, catatan: p.catatan, aktif: p.aktif,
+      pemilikRumah: p.pemilikRumah, alamat: p.alamat, catatan: p.catatan, aktif: p.aktif, tukangAktif: !!t && t.aktif && t.jenis !== "internal",
     };
   }
-  async daftarProyek(toko: string, cari: string, batas: number, lewati: number, opsi?: { tukang?: string | null; aktif?: boolean | null }) {
+  async daftarProyek(toko: string, cari: string, batas: number, lewati: number,
+    opsi?: { tukang?: string | null; aktif?: boolean | null; tukangAktif?: boolean | null }) {
     this.jaringan();
     this.penjual(toko);
     const aktif = opsi?.aktif === undefined ? true : opsi.aktif;
     const tukang = opsi?.tukang ?? null;
+    const tukangAktif = opsi?.tukangAktif ?? null;
     const c = cari.trim().toLowerCase();
     return this.proyek.map((p) => this.proyekToko(p))
-      .filter((p) => (aktif === null || p.aktif === aktif) && (tukang === null || p.tukangId === tukang)
+      .filter((p) => (aktif === null || p.aktif === aktif) && (tukang === null || p.tukangId === tukang) && (tukangAktif === null || p.tukangAktif === tukangAktif)
         && (!c || p.nama.toLowerCase().includes(c) || p.tukangNama.toLowerCase().includes(c) || (p.pemilikRumah ?? "").toLowerCase().includes(c)))
       .sort((a, b) => a.nama.localeCompare(b.nama) || (a.proyekId < b.proyekId ? -1 : 1)).slice(lewati, lewati + batas);
   }
@@ -598,7 +614,7 @@ export class AdapterPalsu implements Adapter {
     return p ? this.proyekToko(p) : null;
   }
   private salinNota(n: NotaLengkap): NotaLengkap {
-    const { kunci: _k, status: _s, penggantiId: _g, keranjangId: _c, ...rest } = n as NotaPalsu;
+    const { kunci: _k, status: _s, penggantiId: _g, keranjangId: _c, berakhirTanggal: _t, ...rest } = n as NotaPalsu;
     return structuredClone(rest);
   }
   /** [rev 3.30, decision 302] Where the store's reports are the owner's only, a kasir or konsultan opens only a nota
@@ -685,7 +701,18 @@ export class AdapterPalsu implements Adapter {
   /** [rev 3.52] KomisiNota: class pemilik (the owner of the store; the real query refuses anyone else with PERAN_TIDAK_BOLEH). */
   async komisiNota(toko: string, f: FilterKomisiNota, batas: number, lewati: number) {
     this.bacaKelas(toko, "pemilik");
-    return komisiNotaPalsu(toko, this.nota, this.pelanggan, this.proyek, f).slice(lewati, lewati + batas);
+    return this.komisi.bacaNota(toko, this.proyek, f).slice(lewati, lewati + batas);
+  }
+  /** [rev 3.54] KomisiMargin: class pemilik. */
+  async komisiMargin(toko: string, f: FilterKomisiMargin, batas: number, lewati: number) {
+    this.bacaKelas(toko, "pemilik");
+    return this.komisi.bacaMargin(toko, f).slice(lewati, lewati + batas);
+  }
+  /** [rev 3.54] KomisiBelumDibayar: class jual (every member but an admin). */
+  async komisiBelumDibayar(toko: string, batas: number, lewati: number) {
+    this.jaringan();
+    this.penjual(toko);
+    return this.komisi.bacaBelumDibayar(toko).slice(lewati, lewati + batas);
   }
   /** [rev 3.53] BayarKomisi: class pemilik. */
   async bayarKomisi(toko: string, f: FilterBayarKomisi, batas: number, lewati: number) {
@@ -769,11 +796,12 @@ export class AdapterPalsu implements Adapter {
   }
   async laporanPengeluaran(toko: string, f: FilterPengeluaran, batas: number, lewati: number) {
     this.bacaLaporan(toko, false);
-    return lapLain.laporanPengeluaran({ toko, mutasi: this.mutasi }, f).slice(lewati, lewati + batas);
+    return lapLain.laporanPengeluaran({ toko, mutasi: this.mutasi, notaKomisi: (id) => this.komisi.notaBayar(id) }, f).slice(lewati, lewati + batas);
   }
   async laporanPengeluaranNilai(toko: string, f: FilterPengeluaranNilai, batas: number, lewati: number) {
     this.bacaLaporan(toko, true);
-    return lapLain.laporanPengeluaranNilai({ toko, mutasi: this.mutasi, kategori: (x) => this.kantor.kategoriMutasi(x) }, f).slice(lewati, lewati + batas);
+    const d = { toko, mutasi: this.mutasi, kategori: (x: MutasiPalsu) => this.kantor.kategoriMutasi(x), notaKomisi: (id: string) => this.komisi.notaBayar(id) };
+    return lapLain.laporanPengeluaranNilai(d, f).slice(lewati, lewati + batas);
   }
   private dataOpname(toko: string): lapLain.DataOpname {
     return { toko, hari: this.tanggal(), tetap: toko === CV, barang: this.barang };
@@ -1442,7 +1470,8 @@ export class AdapterPalsu implements Adapter {
     if (po !== null) return { data: po, peringatan };
     const gj = this.gaji.jalankan(aksi, c, m);
     if (gj !== null) return { data: gj, peringatan };
-    const plg = jalankanPelanggan({ pelanggan: this.pelanggan, idBaru: (awal) => this.idBaru(awal), toko: this.toko, peranDi: (t) => this.saya().peran[t] }, aksi, c, m);
+    const plg = jalankanPelanggan({ pelanggan: this.pelanggan, idBaru: (awal) => this.idBaru(awal), toko: this.toko, peranDi: (t) => this.saya().peran[t],
+      dibayarKomisi: (id) => this.komisi.pernahDibayar(id) }, aksi, c, m);
     if (plg !== null) return { data: plg, peringatan };
     const kms = this.komisi.jalankan(aksi, c, m);
     if (kms !== null) return { data: kms, peringatan };
@@ -1645,8 +1674,12 @@ export class AdapterPalsu implements Adapter {
         this.minta.push(x);
         return { data: { permintaan_persetujuan: { id: x.id, kedaluwarsa_pada: new Date(x.kedaluwarsa).toISOString(), nilai_banding: nilai, nilai_selisih: selisih } }, peringatan };
       }
-      case "koreksi_nota":
-        return { data: this.koreksiNota(c, m, per), peringatan };
+      case "koreksi_nota": {
+        const data = this.koreksiNota(c, m, per);
+        // [rev 3.54] (decision 403) the OLD nota's recipient, with the replacement counted
+        peringatan.push(...this.komisi.peringatanLebih(c.toko, this.nota.find((x) => x.id === data.nota_lama.id)!.komisi?.penerima_id ?? null));
+        return { data, peringatan };
+      }
       case "simpan_toko":
         return { data: this.simpanToko(c, m), peringatan };
       case "ubah_keanggotaan":
@@ -1676,8 +1709,10 @@ export class AdapterPalsu implements Adapter {
           if (kembali!.metode === "transfer") this.mutasi.push({ tokoId: c.toko, tempat: "rekening", sesiId: null, jenis: "pengembalian", jumlah: -dibayar, catatan: n.nomor, waktu: c.waktu, dibuatOleh: c.nama });
         }
         n.status = "dibatalkan";
+        n.berakhirTanggal = c.tanggal;
         this.stokKembali(c, n, "pembatalan");
         const tugasCoretax = this.coretax.sesudahBerakhir(c, n, null);
+        peringatan.push(...this.komisi.peringatanLebih(c.toko, n.komisi?.penerima_id ?? null));   // [rev 3.54] (decision 403)
         return { data: { nota: { id: n.id, nomor: n.nomor, status: "dibatalkan" }, pengembalian: idKembali ? { jumlah: dibayar, pembayaran_id: idKembali } : null, tugas_coretax: tugasCoretax }, peringatan };
       }
       case "catat_coretax": {
@@ -1830,6 +1865,7 @@ export class AdapterPalsu implements Adapter {
       selisih = { arah: "tambah", jumlah: t - p, pembayaran_id: baru.pembayaran.find((x) => x.jenis === "pada_nota")?.id ?? null };
     } else selisih = { arah: "nol", jumlah: 0, pembayaran_id: null };
     lama.status = "diganti";
+    lama.berakhirTanggal = c.tanggal;
     lama.penggantiId = baru.id;
     const tugasCoretax = this.coretax.sesudahBerakhir(c, lama, baru);
     const pindah = baru.pembayaran.find((x) => x.jenis === "pindahan");

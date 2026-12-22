@@ -23,6 +23,7 @@ type U = ReturnType<typeof userEvent.setup>;
 type M = Record<string, unknown>;
 const FEB = new Date("2027-02-02T03:00:00Z");   // both stores sell
 const ANDI = "0c0f0000-0000-4000-8000-c00000000001";   // "Pak Andi Tukang": tier tukang in CV
+const UJANG = "0c0f0000-0000-4000-8000-c00000000003";  // "Bang Ujang Tukang": another person, to be named in place of Andi
 const PROYEK_NAMA = "Rumah Contoh Adib";
 const PKP_CV = { pkp: true, aturan_pembulatan: "urutan_coretax", tarif_ppn_bp: 1200, dpp_pembilang: 11, dpp_penyebut: 12 } as const;
 
@@ -36,10 +37,15 @@ async function siap(toko: string[] = [CV], email = "kasir@contoh.test") {
   localStorage.setItem("pos:perangkat", "PC kasir");
   return a;
 }
-const dalam = (a: AdapterPalsu) => a as unknown as { pelanggan: { id: string; syarat: Record<string, unknown>; jenisIdentitas: string | null; nomorIdentitas: string | null }[];
+const dalam = (a: AdapterPalsu) => a as unknown as { pelanggan: { id: string; syarat: Record<string, unknown>; jenisIdentitas: string | null; nomorIdentitas: string | null; terimaKomisi: boolean }[];
   barang: { kode: string; satuan: { harga: Record<string, number> }[] }[] };
 /** Pak Andi has a 16-digit NIK, so PPh 21 may be withheld from his payments. */
 const beriNik = (a: AdapterPalsu) => { const p = dalam(a).pelanggan.find((x) => x.id === ANDI)!; p.jenisIdentitas = "nik"; p.nomorIdentitas = "3201010101010001"; };
+/** Pak Andi without NIK or NPWP: then he is not marked "Terima komisi" either (the database refuses the mark without a 16-digit number). */
+const tanpaNik = (a: AdapterPalsu) => {
+  const p = dalam(a).pelanggan.find((x) => x.id === ANDI)!;
+  p.jenisIdentitas = null; p.nomorIdentitas = null; p.terimaKomisi = false;
+};
 function pasang(a: AdapterPalsu, awal = "/kasir") {
   return render(
     <MemoryRouter initialEntries={[awal]}>
@@ -233,7 +239,8 @@ describe("Bayar dari laci", () => {
 
   it("KOMISI_PERLU_IDENTITAS: its message is shown, nothing is paid, and the commission stays to be paid later", async () => {
     const u = userEvent.setup();
-    const a = await siap();   // Pak Andi has no NIK or NPWP
+    const a = await siap();
+    tanpaNik(a);
     const p = await jualSatu(u, a);
     await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
     const galat = await within(p).findByRole("alert");
@@ -388,7 +395,7 @@ describe("the fake backend follows the database's rules (bayar_komisi, batalkan_
     expect([umum.kode, umum.rincian]).toEqual(["KOMISI_PENERIMA_TIDAK_VALID", { penerima_id: "00000000-0000-0000-0000-000000000001" }]);
     const lainToko = await bayar(a, { ...m, penerima_id: ANDI, nota_id: notaId }, TOKO2);
     expect([lainToko.kode, lainToko.rincian]).toEqual(["NOTA_TIDAK_DITEMUKAN", { nota_id: notaId }]);
-    const lainOrang = await bayar(a, { ...m, penerima_id: "0c0f0000-0000-4000-8000-c00000000002", nota_id: notaId });
+    const lainOrang = await bayar(a, { ...m, penerima_id: UJANG, nota_id: notaId });
     expect(lainOrang.kode).toBe("NOTA_TIDAK_DITEMUKAN");
     expect((await bayar(a, { ...m, penerima_id: ANDI, nota_id: notaId })).ok).toBe(true);
   });
@@ -412,6 +419,7 @@ describe("the fake backend follows the database's rules (bayar_komisi, batalkan_
 
   it("PPh 21 needs a 16-digit NIK or NPWP; the neto the screen showed must match (KOMISI_BERUBAH)", async () => {
     const a = await siap();
+    tanpaNik(a);
     await notaKomisi(a);
     const m = { penerima_id: ANDI, bruto: 6_000, tempat: "laci", nota_id: null, neto_tampil: 5_850 };
     const tanpaId = await bayar(a, m);
@@ -433,6 +441,7 @@ describe("the fake backend follows the database's rules (bayar_komisi, batalkan_
 
   it("PPh 21 rounding to 0 does not get round the identity: at a rate above 0 a tukang without a NIK or NPWP is refused (decision 399)", async () => {
     const a = await siap();
+    tanpaNik(a);
     await notaKomisi(a);
     expect(potongKomisi(19, 50, 500).pph21).toBe(0);
     const m = { penerima_id: ANDI, bruto: 19, tempat: "laci", nota_id: null, neto_tampil: 19 };
@@ -455,7 +464,7 @@ describe("the fake backend follows the database's rules (bayar_komisi, batalkan_
     const berakhir = await bayar(a, { ...m, nota_id: nota1 });
     expect([berakhir.ok, berakhir.kode, berakhir.rincian]).toEqual([false, "NOTA_SUDAH_BERAKHIR", { nota_id: nota1 }]);
     // the nota-of-this-store check comes first
-    const lain = await bayar(a, { ...m, penerima_id: "0c0f0000-0000-4000-8000-c00000000002", nota_id: nota1 });
+    const lain = await bayar(a, { ...m, penerima_id: UJANG, nota_id: nota1 });
     expect(lain.kode).toBe("NOTA_TIDAK_DITEMUKAN");
     expect((await bayar(a, { ...m, nota_id: nota2 })).ok).toBe(true);
   });

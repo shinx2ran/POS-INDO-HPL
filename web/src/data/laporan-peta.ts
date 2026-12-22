@@ -17,6 +17,8 @@ import type {
   RincianArea,
   BarisBayarKomisi,
   BarisHarian,
+  BarisKomisiBelumDibayar,
+  BarisKomisiMargin,
   BarisKomisiNota,
   BarisSaldoKomisi,
   BarisMargin,
@@ -87,6 +89,15 @@ export const peta = {
     tokoId: u(r.tokoId), notaId: u(r.notaId), nomor: t(r.nomor), tanggal: t(r.tanggal), status: t(r.status) as BarisKomisiNota["status"],
     pelangganId: uN(r.pelangganId), pembeliNama: t(r.pembeliNama), proyekId: uN(r.proyekId), proyekNama: s(r.proyekNama), penerimaId: uN(r.penerimaId),
     penerimaNama: s(r.penerimaNama), total: big(r.total), komisiJumlah: bigN(r.komisiJumlah), kasirUid: s(r.kasirUid), kasirNama: t(r.kasirNama),
+    tukangId: u(r.tukangId), tukangNama: t(r.tukangNama), dibayarNota: big(r.dibayarNota), berakhirTanggal: s(r.berakhirTanggal),
+  }),
+  komisiMargin: (r: R): BarisKomisiMargin => ({
+    tanggal: t(r.tanggal), arah: r.arah === "balik" ? "balik" : "jual", notaId: u(r.notaId), nomor: t(r.nomor), penerimaId: u(r.penerimaId),
+    penerimaNama: t(r.penerimaNama), jumlah: big(r.jumlah),
+  }),
+  komisiBelumDibayar: (r: R): BarisKomisiBelumDibayar => ({
+    penerimaId: u(r.penerimaId), nama: t(r.nama), orangBadan: t(r.orangBadan), identitasLengkap: b(r.identitasLengkap), saldo: big(r.saldo),
+    notaTerakhir: t(r.notaTerakhir),
   }),
   bayarKomisi: (r: R): BarisBayarKomisi => ({
     tokoId: u(r.tokoId), bayarKomisiId: u(r.bayarKomisiId), tanggal: t(r.tanggal), dibuatPada: t(r.dibuatPada), penerimaId: u(r.penerimaId),
@@ -95,6 +106,7 @@ export const peta = {
     tempat: r.tempat === "kas" || r.tempat === "rekening" ? r.tempat : "laci", sesiKasId: uN(r.sesiKasId), notaId: uN(r.notaId), notaNomor: s(r.notaNomor),
     status: r.status === "dibatalkan" ? "dibatalkan" : "dibayar", dibatalkanPada: s(r.dibatalkanPada), alasanBatal: s(r.alasanBatal),
     dibatalkanOleh: s(r.dibatalkanOleh), catatan: s(r.catatan), dibuatOleh: t(r.dibuatOleh), dibuatOlehNama: s(r.dibuatOlehNama),
+    notaStatus: s(r.notaStatus) as BarisBayarKomisi["notaStatus"], orangBadan: t(r.orangBadan), dibatalkanOlehNama: s(r.dibatalkanOlehNama),
   }),
   saldoKomisi: (r: R): BarisSaldoKomisi => ({
     tokoId: u(r.tokoId), penerimaId: u(r.penerimaId), nama: t(r.nama), terimaKomisi: b(r.terimaKomisi), identitasLengkap: b(r.identitasLengkap),
@@ -195,6 +207,12 @@ export const peta = {
     ...peta.opnameBaris(r), nilaiSelisih: bigN(r.nilaiSelisih), nilaiPlus: bigN(r.nilaiPlus), nilaiMinus: bigN(r.nilaiMinus), nilaiSelisihOpname: bigN(r.nilaiSelisihOpname),
   }),
 };
+
+/** [rev 3.54] (decision 407) A typed search text as the LIKE pattern of CariPelanggan, CariPenerimaKomisi and DaftarProyek: "%text%",
+ *  without outer spaces, its \, % and _ escaped so that they are matched as typed. */
+export function polaCari(cari: string): string {
+  return `%${cari.trim().replace(/[\\%_]/g, "\\$&")}%`;
+}
 
 /** Optional query variables: a filter left out (undefined, null or "") is not sent, so the query drops its condition. */
 export function tanpaKosong(o: Record<string, unknown>): Record<string, unknown> {

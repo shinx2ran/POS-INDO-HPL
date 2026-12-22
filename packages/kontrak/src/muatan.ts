@@ -377,8 +377,9 @@ export const MuatanBayarGaji = z.object({
 
 /** [rev 3.53] bayar_komisi (4.10 "Komisi", decisions 389-391): pays a recipient (never Umum) part or all of his commission
  *  balance in the store, PPh 21 withheld. tempat 'laci' (today's drawer: kasir, kasir_senior, pemilik) or 'kas' /
- *  'rekening' (pemilik only). nota_id: the nota it is paid for (of this store, naming this recipient). neto_tampil: the
- *  neto the screen showed (bruto − pph21 by potongKomisi with the tax row in force), else KOMISI_BERUBAH. No approval. */
+ *  'rekening' (pemilik only). nota_id: the nota it is paid for (of this store, naming this recipient); [rev 3.54] bruto is then
+ *  also at most what that nota's commission still has (decision 400). A business (orang_badan 'badan') is held:
+ *  KOMISI_BADAN_DITAHAN (decision 401). neto_tampil: the neto the screen showed (bruto − pph21 by potongKomisi with the tax row in force), else KOMISI_BERUBAH. No approval. */
 export const MuatanBayarKomisi = z.object({
   versi: Versi, penerima_id: Id, bruto: Uang.min(1), tempat: z.enum(["laci", "kas", "rekening"]), nota_id: IdAtauNull.optional(),
   catatan: z.union([TeksSql(200), z.null()]).optional(), neto_tampil: Uang,

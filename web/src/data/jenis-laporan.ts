@@ -610,11 +610,19 @@ export interface BarisKomisiNota {
   komisiJumlah: bigint | null;
   kasirUid: string | null;
   kasirNama: string;
+  /** [rev 3.54] (decision 405) the recipient, else the project's tukang (never empty) */
+  tukangId: string;
+  tukangNama: string;
+  /** bruto of the payments naming the nota that are not cancelled (0 when none) */
+  dibayarNota: bigint;
+  /** the date of the Koreksi or Batalkan that ended the nota, YYYY-MM-DD; null while it counts */
+  berakhirTanggal: string | null;
 }
 
 export interface FilterKomisiNota {
   dari: string;
   sampai: string;
+  /** [rev 3.54] filters `tukangId`, not `penerimaId` */
   penerima?: string | null;
   proyek?: string | null;
   /** 'aktif' | 'diganti' | 'dibatalkan'; absent = all */
@@ -651,6 +659,42 @@ export interface BarisBayarKomisi {
   catatan: string | null;
   dibuatOleh: string;
   dibuatOlehNama: string | null;
+  /** [rev 3.54] (decision 405) the named nota's status now; null when the payment names no nota */
+  notaStatus: "aktif" | "diganti" | "dibatalkan" | null;
+  /** the recipient's kind now: 'orang_pribadi' | 'badan' */
+  orangBadan: string;
+  dibatalkanOlehNama: string | null;
+}
+
+/** [rev 3.54] (decision 404) VKomisiMargin (owner only): +commission on the nota's date ('jual'), -commission on the date it ended ('balik'). */
+export interface BarisKomisiMargin {
+  tanggal: string;
+  arah: "jual" | "balik";
+  notaId: string;
+  nomor: string;
+  penerimaId: string;
+  penerimaNama: string;
+  /** signed; the margin's "Komisi" is minus the sum */
+  jumlah: bigint;
+}
+
+export interface FilterKomisiMargin {
+  dari: string;
+  sampai: string;
+}
+
+/** [rev 3.54] (decision 406) VKomisiBelumDibayar (till, every selling role): a recipient still owed commission in the store. */
+export interface BarisKomisiBelumDibayar {
+  penerimaId: string;
+  nama: string;
+  /** 'orang_pribadi' | 'badan' (a business cannot be paid yet) */
+  orangBadan: string;
+  /** a 16-digit NIK or NPWP is on file now */
+  identitasLengkap: boolean;
+  /** at least 1 */
+  saldo: bigint;
+  /** the date of the newest nota with a commission that has not ended, YYYY-MM-DD */
+  notaTerakhir: string;
 }
 
 export interface FilterBayarKomisi {

@@ -1288,14 +1288,16 @@ type VPelangganToko @view(sql: """
 
 # VProyek [rev 3.52] (decision 385): every project per store (shared, like VPelangganToko), with its tukang's name and
 # commission mark (a regular commission tukang is shown first in the picker). Read by the selling roles (class jual).
+# [rev 3.54] (decision 407) tukang_aktif: he may be named on a nota (active and not internal, 5.3 step 14).
 type VProyek @view(sql: """
   SELECT t.id AS toko_id, r.id AS proyek_id, r.nama, r.tukang_id, p.nama AS tukang_nama, p.terima_komisi AS tukang_terima_komisi,
-         r.pemilik_rumah, r.alamat, r.catatan, r.aktif, r.diubah_pada
+         r.pemilik_rumah, r.alamat, r.catatan, r.aktif, r.diubah_pada, (p.aktif AND p.jenis <> 'internal') AS tukang_aktif
     FROM proyek r CROSS JOIN toko t
     JOIN pelanggan p ON p.id = r.tukang_id
 """) {
   tokoId: UUID  proyekId: UUID  nama: String  tukangId: UUID  tukangNama: String  tukangTerimaKomisi: Boolean
   pemilikRumah: String  alamat: String  catatan: String  aktif: Boolean  diubahPada: Timestamp
+  tukangAktif: Boolean
 }
 
 # VRiwayatNota: one row per nota for Riwayat (8.3), from the nota's own snapshot columns.
@@ -2135,42 +2137,72 @@ type VPenjualanMargin @view(sql: """
 # or a project, on the nota's own WIB sale date (tanggal): the number, status (aktif | diganti | dibatalkan, from
 # kejadian_nota as VRiwayatNota), the buyer (pelanggan_id and the snapshot name), the project, the recipient, the total,
 # komisi_jumlah (NULL when none; an ended nota's commission no longer counts, the screen reads status) and who saved it.
+# [rev 3.54] (decision 405) tukang_id / tukang_nama: the recipient, else the project's tukang (never NULL); dibayar_nota: Σ
+# bruto of the payments naming the nota that are not cancelled (0 when none); berakhir_tanggal: the date of the event that
+# ended it, NULL while it counts.
 type VKomisiNota @view(sql: """
   SELECT n.toko_id, n.id AS nota_id, n.nomor, n.tanggal,
-         coalesce((SELECT k.jenis FROM kejadian_nota k WHERE k.nota_akhir = n.id), 'aktif') AS status,
+         coalesce(ka.jenis, 'aktif') AS status,
          n.pelanggan_id, n.pembeli_nama, n.proyek_id, r.nama AS proyek_nama,
          n.komisi_penerima_id AS penerima_id, kp.nama AS penerima_nama, n.total, n.komisi_jumlah,
-         n.kasir_uid, n.kasir_nama
+         n.kasir_uid, n.kasir_nama, tk.id AS tukang_id, tk.nama AS tukang_nama,
+         coalesce((SELECT sum(b.bruto) FROM bayar_komisi b WHERE b.nota_id = n.id
+                    AND NOT EXISTS (SELECT 1 FROM mutasi_uang c WHERE c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL)), 0)::bigint AS dibayar_nota,
+         ka.tanggal AS berakhir_tanggal
     FROM nota n
+    LEFT JOIN kejadian_nota ka ON ka.nota_akhir = n.id
     LEFT JOIN proyek r ON r.id = n.proyek_id
     LEFT JOIN pelanggan kp ON kp.id = n.komisi_penerima_id
+    LEFT JOIN pelanggan tk ON tk.id = coalesce(n.komisi_penerima_id, r.tukang_id)
    WHERE n.komisi_penerima_id IS NOT NULL OR n.proyek_id IS NOT NULL
 """) {
   tokoId: UUID  notaId: UUID  nomor: String  tanggal: Date  status: String  pelangganId: UUID  pembeliNama: String
   proyekId: UUID  proyekNama: String  penerimaId: UUID  penerimaNama: String  total: Int64  komisiJumlah: Int64
-  kasirUid: String  kasirNama: String
+  kasirUid: String  kasirNama: String  tukangId: UUID  tukangNama: String  dibayarNota: Int64  berakhirTanggal: Date
+}
+
+# VKomisiMargin (pemilik) [rev 3.54] (decision 404): the commission of a period as the margin report counts it
+# (VPenjualanMargin; Beban komisi of 8.6, decision 323): per nota with a commission one row arah 'jual', +komisi_jumlah on
+# the nota's date, and once it has ended one row arah 'balik', -komisi_jumlah on the date of the event that ended it
+# (diganti / dibatalkan). A Koreksi's replacement has its own 'jual' row on its own date. A row never changes, so a
+# past month keeps its figure; the commission of a period is the sum of its rows.
+type VKomisiMargin @view(sql: """
+  SELECT e.toko_id, e.tanggal, e.arah, n.id AS nota_id, n.nomor, n.komisi_penerima_id AS penerima_id, p.nama AS penerima_nama,
+         (e.tanda * n.komisi_jumlah)::bigint AS jumlah
+    FROM (SELECT n0.toko_id, n0.id AS nota_id, n0.tanggal, 'jual'::text AS arah, 1 AS tanda FROM nota n0
+          UNION ALL
+          SELECT k.toko_id, k.nota_akhir, k.tanggal, 'balik'::text, -1 FROM kejadian_nota k WHERE k.nota_akhir IS NOT NULL) e
+    JOIN nota n ON n.id = e.nota_id
+    JOIN pelanggan p ON p.id = n.komisi_penerima_id
+""") {
+  tokoId: UUID  tanggal: Date  arah: String  notaId: UUID  nomor: String  penerimaId: UUID  penerimaNama: String  jumlah: Int64
 }
 
 # VBayarKomisi (pemilik) [rev 3.53] (decisions 389-392): one row per commission payment of the store: the figures and
 # settings used, the identity snapshot, the place, the nota it was paid for (and its number), the status ('dibatalkan'
 # when its money row has its mirror, else 'dibayar') with the cancellation's time, reason (the mirror's catatan) and who,
-# and the paying user's name now.
+# and the paying user's name now. [rev 3.54] (decision 405) Also nota_status (aktif | diganti | dibatalkan now, NULL when the
+# payment names no nota), orang_badan (the recipient's, now) and dibatalkan_oleh_nama (the cancelling user's name now).
 type VBayarKomisi @view(sql: """
   SELECT b.toko_id, b.id AS bayar_komisi_id, b.tanggal, b.dibuat_pada, b.penerima_id, b.penerima_nama, b.jenis_identitas,
          b.nomor_identitas, b.bruto, b.dasar_persen, b.tarif_bp, b.kode_objek, b.pph21, b.neto, b.tempat, b.sesi_kas_id,
          b.nota_id, n.nomor AS nota_nomor, CASE WHEN c.id IS NULL THEN 'dibayar' ELSE 'dibatalkan' END AS status,
          c.dibuat_pada AS dibatalkan_pada, c.catatan AS alasan_batal, c.dibuat_oleh AS dibatalkan_oleh,
-         b.catatan, b.dibuat_oleh, g.nama AS dibuat_oleh_nama
+         b.catatan, b.dibuat_oleh, g.nama AS dibuat_oleh_nama,
+         CASE WHEN n.id IS NOT NULL THEN coalesce(ka.jenis, 'aktif') END AS nota_status, p.orang_badan, gb.nama AS dibatalkan_oleh_nama
     FROM bayar_komisi b
+    JOIN pelanggan p ON p.id = b.penerima_id
     LEFT JOIN nota n ON n.id = b.nota_id
+    LEFT JOIN kejadian_nota ka ON ka.nota_akhir = n.id
     LEFT JOIN pengguna g ON g.uid = b.dibuat_oleh
     LEFT JOIN mutasi_uang c ON c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL
+    LEFT JOIN pengguna gb ON gb.uid = c.dibuat_oleh
 """) {
   tokoId: UUID  bayarKomisiId: UUID  tanggal: Date  dibuatPada: Timestamp  penerimaId: UUID  penerimaNama: String
   jenisIdentitas: String  nomorIdentitas: String  bruto: Int64  dasarPersen: Int  tarifBp: Int  kodeObjek: String
   pph21: Int64  neto: Int64  tempat: String  sesiKasId: UUID  notaId: UUID  notaNomor: String  status: String
   dibatalkanPada: Timestamp  alasanBatal: String  dibatalkanOleh: String  catatan: String  dibuatOleh: String
-  dibuatOlehNama: String
+  dibuatOlehNama: String  notaStatus: String  orangBadan: String  dibatalkanOlehNama: String
 }
 
 # VSaldoKomisi (pemilik) [rev 3.53] (decision 389): one row per store and recipient that has a nota commission or a
@@ -2193,6 +2225,25 @@ type VSaldoKomisi @view(sql: """
 """) {
   tokoId: UUID  penerimaId: UUID  nama: String  terimaKomisi: Boolean  identitasLengkap: Boolean  akrual: Int64
   dibayar: Int64  pph21: Int64  saldo: Int64
+}
+
+# VKomisiBelumDibayar (jual) [rev 3.54] (decision 406): the unpaid commissions of the till, one row per store and recipient
+# whose balance (_saldo_komisi) is at least 1: his name, orang_badan (a business cannot be paid yet, decision 401),
+# identitas_lengkap (a 16-digit NPWP or NIK now), the balance and nota_terakhir, the date of his newest nota with a
+# commission that has not ended. Never the identity number, the accrued or paid sums, or the PPh 21.
+type VKomisiBelumDibayar @view(sql: """
+  SELECT x.toko_id, p.id AS penerima_id, p.nama, p.orang_badan,
+         (p.jenis_identitas IN ('npwp', 'nik') AND coalesce(p.nomor_identitas ~ '^[0-9]{16}$', false)) IS TRUE AS identitas_lengkap,
+         s.saldo, x.nota_terakhir
+    FROM (SELECT n.toko_id, n.komisi_penerima_id AS penerima_id, max(n.tanggal) AS nota_terakhir FROM nota n
+           WHERE n.komisi_penerima_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM kejadian_nota k WHERE k.nota_akhir = n.id)
+           GROUP BY n.toko_id, n.komisi_penerima_id) x
+    JOIN pelanggan p ON p.id = x.penerima_id
+    CROSS JOIN LATERAL (SELECT _saldo_komisi(x.toko_id, x.penerima_id) AS saldo) s
+   WHERE s.saldo >= 1
+""") {
+  tokoId: UUID  penerimaId: UUID  nama: String  orangBadan: String  identitasLengkap: Boolean  saldo: Int64
+  notaTerakhir: Date
 }
 
 # VPajakKasir (jual) [rev 3.53] (decision 396): the tax facts the till needs for the commission and the PKP receipt, one
@@ -2706,12 +2757,17 @@ type VPiutangUmur @view(sql: """
 # cancellation is read under the newest category of the expense it cancels; [rev 3.51] (decision 380) a 'gaji' row (a
 # pay slip paid, bayar_gaji) and its mirror (a paid slip cancelled, plus: a minus in its own period) are category
 # "Gaji" (kategori_biaya_id NULL); supplier_nama on bayar_supplier rows only; nota_id / nomor_nota on a refund of a nota.
+# [rev 3.54] (decision 408) A 'komisi_dibayar' row (a commission payment and the mirror that cancels it) is category "Komisi"
+# (kategori_biaya_id NULL), with the nota the payment names, when it names one, in nota_id / nomor_nota; catatan is the
+# row's own (the mirror's is the reason).
 type VLaporanPengeluaranNilai @view(sql: """
   SELECT m.toko_id, m.id AS mutasi_uang_id, m.tanggal, m.waktu, m.tempat, m.sesi_kas_id, m.jenis, (-m.jumlah)::bigint AS jumlah,
-         m.catatan, m.dibuat_oleh, m.persetujuan_id, m.retur_toqoo, m.utang_supplier_lama, m.nota_id, n.nomor AS nomor_nota,
-         kt.kategori_biaya_id, CASE WHEN m.jenis = 'gaji' THEN 'Gaji' ELSE kb.nama END AS kategori_biaya, s.nama AS supplier_nama
+         m.catatan, m.dibuat_oleh, m.persetujuan_id, m.retur_toqoo, m.utang_supplier_lama, coalesce(m.nota_id, bk.nota_id) AS nota_id,
+         n.nomor AS nomor_nota, kt.kategori_biaya_id, CASE m.jenis WHEN 'gaji' THEN 'Gaji' WHEN 'komisi_dibayar' THEN 'Komisi' ELSE kb.nama END AS kategori_biaya,
+         s.nama AS supplier_nama
     FROM mutasi_uang m
-    LEFT JOIN nota n ON n.id = m.nota_id
+    LEFT JOIN bayar_komisi bk ON bk.id = m.bayar_komisi_id
+    LEFT JOIN nota n ON n.id = coalesce(m.nota_id, bk.nota_id)
     LEFT JOIN LATERAL (SELECT km.kategori_biaya_id FROM kategori_mutasi_uang km WHERE km.mutasi_uang_id = coalesce(m.membalik_mutasi_id, m.id)
                         ORDER BY km.dibuat_pada DESC, km.id DESC LIMIT 1) kt ON true
     LEFT JOIN kategori_biaya kb ON kb.id = kt.kategori_biaya_id
@@ -2728,12 +2784,15 @@ type VLaporanPengeluaranNilai @view(sql: """
 # of VLaporanPengeluaranNilai with tempat 'laci' and jenis biaya, pembelian_tunai, pengembalian, komisi_dibayar or
 # kas_keluar_lain; so no bayar_supplier, prive or bank-account row, and no supplier_nama. [rev 3.53] (decision 392) And the
 # plus mirror of a cancelled commission payment on laci (as VLaporanPengeluaranNilai lists every mirror), so the sum nets.
+# [rev 3.54] (decision 408) Category "Komisi" and the payment's nota, as VLaporanPengeluaranNilai.
 type VLaporanPengeluaran @view(sql: """
   SELECT m.toko_id, m.id AS mutasi_uang_id, m.tanggal, m.waktu, m.tempat, m.sesi_kas_id, m.jenis, (-m.jumlah)::bigint AS jumlah,
-         m.catatan, m.dibuat_oleh, m.persetujuan_id, m.retur_toqoo, m.utang_supplier_lama, m.nota_id, n.nomor AS nomor_nota,
-         kt.kategori_biaya_id, kb.nama AS kategori_biaya
+         m.catatan, m.dibuat_oleh, m.persetujuan_id, m.retur_toqoo, m.utang_supplier_lama, coalesce(m.nota_id, bk.nota_id) AS nota_id,
+         n.nomor AS nomor_nota, kt.kategori_biaya_id,
+         CASE WHEN m.jenis = 'komisi_dibayar' THEN 'Komisi' ELSE kb.nama END AS kategori_biaya
     FROM mutasi_uang m
-    LEFT JOIN nota n ON n.id = m.nota_id
+    LEFT JOIN bayar_komisi bk ON bk.id = m.bayar_komisi_id
+    LEFT JOIN nota n ON n.id = coalesce(m.nota_id, bk.nota_id)
     LEFT JOIN LATERAL (SELECT km.kategori_biaya_id FROM kategori_mutasi_uang km WHERE km.mutasi_uang_id = m.id
                         ORDER BY km.dibuat_pada DESC, km.id DESC LIMIT 1) kt ON true
     LEFT JOIN kategori_biaya kb ON kb.id = kt.kategori_biaya_id

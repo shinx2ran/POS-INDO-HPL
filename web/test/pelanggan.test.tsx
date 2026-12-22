@@ -88,8 +88,9 @@ describe("Pelanggan: the list", () => {
     expect(screen.getByTestId("tempo-P-001").textContent).toBe("Rp 5.000.000 · 30 hari");
     expect(screen.getByTestId("saldo-P-001").textContent).toBe("Rp 0");
     expect(screen.getByTestId("tempo-P-002").textContent).toBe("Rp 10.000.000 · 14 hari");
+    expect(screen.getByTestId("pelanggan-P-003").textContent).toContain("Bang Ujang Tukang");
     expect(screen.queryByTestId("pelanggan-UMUM")).toBeNull();
-    expect(screen.getByTestId("jumlah-pelanggan").textContent).toMatch(/^2 pelanggan di /);
+    expect(screen.getByTestId("jumlah-pelanggan").textContent).toMatch(/^3 pelanggan di /);
   });
 
   it("searches by name, code and phone, and filters by tempo, overdue balance and tier", async () => {
@@ -98,7 +99,7 @@ describe("Pelanggan: the list", () => {
       await buat(x, { kode: "UJI-7", nama: "Bu Uji Tujuh", telepon: "0877-7777" });
     });
     await daftarSiap();
-    expect(screen.getByTestId("jumlah-pelanggan").textContent).toMatch(/^3 pelanggan/);
+    expect(screen.getByTestId("jumlah-pelanggan").textContent).toMatch(/^4 pelanggan/);
     await u.type(screen.getByLabelText("Cari pelanggan"), "0877");
     expect(screen.getByTestId("jumlah-pelanggan").textContent).toMatch(/^1 pelanggan/);
     expect(screen.queryByTestId("pelanggan-P-001")).toBeNull();

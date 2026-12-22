@@ -23,7 +23,7 @@ import { ringkasBayar, ringkasSaldo } from "../../web/src/data/bayar-komisi-lapo
 import { pajakKomisiDari } from "../../web/src/data/keranjang.ts";
 import { ringkasKomisi } from "../../web/src/data/komisi-laporan.ts";
 import type { NotaLengkap, PengaturanPajakBaris, ProyekToko } from "../../web/src/data/jenis.ts";
-import type { BarisBayarKomisi, BarisKomisiNota, BarisSaldoKomisi } from "../../web/src/data/jenis-laporan.ts";
+import type { BarisBayarKomisi, BarisKomisiBelumDibayar, BarisKomisiMargin, BarisKomisiNota, BarisSaldoKomisi } from "../../web/src/data/jenis-laporan.ts";
 import { muatanPajak } from "../../web/src/data/pengaturan.ts";
 import { klienPosdb, pastikanAkun, pastikanDunia } from "./bantu.ts";
 
@@ -191,7 +191,7 @@ afterAll(async () => {
 /** A project row as every screen gets it. */
 const proyek = (x: "p1" | "p2" | "p3", o: Partial<ProyekToko> = {}): ProyekToko => ({
   proyekId: P[x], nama: NAMA_P[x], tukangId: x === "p3" ? T.b : T.a, tukangNama: x === "p3" ? NAMA.b : NAMA.a,
-  tukangTerimaKomisi: x !== "p3", pemilikRumah: null, alamat: null, catatan: null, aktif: true, ...o,
+  tukangTerimaKomisi: x !== "p3", tukangAktif: true, pemilikRumah: null, alamat: null, catatan: null, aktif: true, ...o,
 });
 const isiP1 = () => ({ pemilikRumah: `Pak Pemilik ${TAG}`, alamat: "Jl. Contoh 7", catatan: "lantai 2" });
 
@@ -304,10 +304,15 @@ const RENTANG = () => ({ dari: HARI, sampai: HARI });
 const barisNota = (n: NotaLengkap, o: Partial<BarisKomisiNota>): BarisKomisiNota => ({
   tokoId: n.toko_id, notaId: n.id, nomor: n.nomor, tanggal: HARI, status: "aktif", pelangganId: n.pelanggan_id, pembeliNama: n.pembeli.nama,
   proyekId: null, proyekNama: null, penerimaId: null, penerimaNama: null, total: BigInt(n.total), komisiJumlah: null,
-  kasirUid: n.kasir_uid, kasirNama: n.kasir_nama, ...o,
+  kasirUid: n.kasir_uid, kasirNama: n.kasir_nama,
+  // [rev 3.54] (decision 405) the person is the recipient, else the project's tukang (given by the caller)
+  tukangId: o.penerimaId!, tukangNama: o.penerimaNama!, dibayarNota: 0n, berakhirTanggal: null, ...o,
 });
 const untukA = (n: NotaLengkap, komisi: bigint, p1 = true) =>
   barisNota(n, { penerimaId: T.a, penerimaNama: NAMA.a, komisiJumlah: komisi, proyekId: p1 ? P.p1 : null, proyekNama: p1 ? NAMA_P.p1 : null });
+
+/** Tukang A's project nota without a commission: no recipient, the project's tukang. */
+const tanpaKomisi = () => barisNota(N.tanpa, { proyekId: P.p2, proyekNama: NAMA_P.p2, tukangId: T.a, tukangNama: NAMA.a });
 
 describe("komisiNota (owner)", () => {
   beforeAll(async () => {
@@ -317,7 +322,7 @@ describe("komisiNota (owner)", () => {
   it("no filter: every nota of the run with a recipient or a project, each field typed; null filters are no filters", async () => {
     const semua = await a.komisiNota(CV, RENTANG(), 1000, 0);
     const harap = [untukA(N.n1, 19_820n), untukA(N.cv, 9_910n), untukA(N.n4, 99_099n, false),
-      barisNota(N.tanpa, { proyekId: P.p2, proyekNama: NAMA_P.p2 }),
+      tanpaKomisi(),
       barisNota(N.nb, { penerimaId: T.b, penerimaNama: NAMA.b, komisiJumlah: 9_910n, proyekId: P.p3, proyekNama: NAMA_P.p3 }),
       barisNota(N.nc, { penerimaId: T.c, penerimaNama: NAMA.c, komisiJumlah: 9_910n })];
     for (const h of harap) expect(semua.find((x) => x.notaId === h.notaId), h.nomor).toEqual(h);
@@ -326,7 +331,8 @@ describe("komisiNota (owner)", () => {
   });
 
   it("each filter and all of them; the second page", async () => {
-    const rA = [untukA(N.n1, 19_820n), untukA(N.cv, 9_910n), untukA(N.n4, 99_099n, false)].sort((x, y) => x.nomor.localeCompare(y.nomor));
+    // [rev 3.54] (decision 405) the person filter is on the tukang, so his project notas without a commission are his too
+    const rA = [untukA(N.n1, 19_820n), untukA(N.cv, 9_910n), untukA(N.n4, 99_099n, false), tanpaKomisi()].sort((x, y) => x.nomor.localeCompare(y.nomor));
     expect(await a.komisiNota(CV, { ...RENTANG(), penerima: T.a }, 1000, 0)).toEqual(rA);
     expect((await a.komisiNota(CV, { ...RENTANG(), proyek: P.p1 }, 1000, 0)).map((x) => x.notaId).sort()).toEqual([N.n1.id, N.cv.id].sort());
     expect((await a.komisiNota(CV, { ...RENTANG(), penerima: T.a, proyek: P.p1, status: "aktif" }, 1000, 0)).map((x) => x.notaId).sort())
@@ -334,7 +340,7 @@ describe("komisiNota (owner)", () => {
     expect(await a.komisiNota(CV, { ...RENTANG(), penerima: T.a, status: "dibatalkan" }, 1000, 0)).toEqual([]);
     expect(await a.komisiNota(CV, { ...RENTANG(), penerima: T.a }, 2, 0)).toEqual(rA.slice(0, 2));
     expect(await a.komisiNota(CV, { ...RENTANG(), penerima: T.a }, 2, 2)).toEqual(rA.slice(2));
-    expect(ringkasKomisi(rA)).toEqual({ jumlahNota: 3n, total: 1_443_000n, komisi: 128_829n });
+    expect(ringkasKomisi(rA)).toEqual({ jumlahNota: 4n, total: 1_554_000n, komisi: 128_829n });
   });
 });
 
@@ -348,14 +354,15 @@ const barisBayar = (id: string, o: Partial<BarisBayarKomisi>): BarisBayarKomisi 
   tokoId: CV, bayarKomisiId: id, tanggal: HARI, dibuatPada: waktu(), penerimaId: T.a, penerimaNama: NAMA.a, jenisIdentitas: "nik",
   nomorIdentitas: NIK.a, bruto: 0n, dasarPersen: 50, tarifBp: 500, kodeObjek: KODE_OBJEK, pph21: 0n, neto: 0n, tempat: "rekening", sesiKasId: null,
   notaId: null, notaNomor: null, status: "dibayar", dibatalkanPada: null, alasanBatal: null, dibatalkanOleh: null, catatan: null,
-  dibuatOleh: PEMILIK, dibuatOlehNama: nama[PEMILIK]!, ...o,
+  dibuatOleh: PEMILIK, dibuatOlehNama: nama[PEMILIK]!, notaStatus: null, orangBadan: "orang_pribadi", dibatalkanOlehNama: null, ...o,
 });
 const b1 = () => barisBayar(B.b1, { bruto: 19_820n, pph21: 496n, neto: 19_324n, tempat: "laci", sesiKasId: SESI_CV, notaId: N.n1.id,
-  notaNomor: N.n1.nomor, dibuatOleh: KASIR, dibuatOlehNama: nama[KASIR]! });
+  notaNomor: N.n1.nomor, notaStatus: "aktif", dibuatOleh: KASIR, dibuatOlehNama: nama[KASIR]! });
 const b2 = (o: Partial<BarisBayarKomisi> = {}) => barisBayar(B.b2, { bruto: 10_000n, pph21: 250n, neto: 9_750n, catatan: "uji rekening", ...o });
 const b3 = (o: Partial<BarisBayarKomisi> = {}) => barisBayar(B.b3, { bruto: 9_909n, pph21: 248n, neto: 9_661n, tempat: "laci", sesiKasId: SESI_CV,
   dibuatOleh: KASIR, dibuatOlehNama: nama[KASIR]!, ...o });
-const batal = (alasan: string) => ({ status: "dibatalkan" as const, dibatalkanPada: waktu(), alasanBatal: alasan, dibatalkanOleh: PEMILIK });
+const batal = (alasan: string) => ({ status: "dibatalkan" as const, dibatalkanPada: waktu(), alasanBatal: alasan, dibatalkanOleh: PEMILIK,
+  dibatalkanOlehNama: nama[PEMILIK]! });
 /** A recipient as the Saldo screen gets him. */
 const saldo = (x: "a" | "b" | "c", akrual: bigint, dibayar: bigint, pph21: bigint, toko: string = CV): BarisSaldoKomisi => ({
   tokoId: toko, penerimaId: T[x], nama: NAMA[x], terimaKomisi: x === "a", identitasLengkap: x !== "c", akrual, dibayar, pph21, saldo: akrual - dibayar,
@@ -406,7 +413,7 @@ describe("bayar_komisi and batalkan_bayar_komisi, each read back", () => {
     expect(await saldoSatu(T.a)).toEqual([saldo("a", 128_829n, 39_729n, 994n)]);
     expect(await saldoSatu(T.a, TOKO2)).toEqual([saldo("a", 33_000n, 33_000n, 825n, TOKO2)]);
     expect(await a.bayarKomisi(TOKO2, { ...RENTANG(), penerima: T.a }, 1000, 0)).toEqual([barisBayar(B.bt, { tokoId: TOKO2, bruto: 33_000n,
-      pph21: 825n, neto: 32_175n, notaId: N.t2.id, notaNomor: N.t2.nomor })]);
+      pph21: 825n, neto: 32_175n, notaId: N.t2.id, notaNomor: N.t2.nomor, notaStatus: "aktif" })]);
   });
 
   it("batalkan_bayar_komisi by the owner: the answer, then the payment as cancelled and the balance back", async () => {
@@ -428,10 +435,17 @@ describe("bayar_komisi and batalkan_bayar_komisi, each read back", () => {
     const minta = await ok("minta_persetujuan", CV, { versi: 1, jenis_aksi: "batalkan", nota_id: N.nb.id, alasan: `Uji ${TAG}`, rincian: {} });
     const s = minta.permintaan_persetujuan.id as string;
     await aksiOk(k, PEMILIK, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: s, keputusan: "disetujui", cara: "pin_di_kasir" }, { jalur: "S" });
-    await ok("batalkan_nota", CV, { versi: 1, nota_id: N.nb.id, alasan: "uji batal", persetujuan_id: s, pengembalian: { metode: "transfer", referensi: null } });
+    const j = await a.aksiSekali("batalkan_nota", CV, randomUUID(),
+      { versi: 1, nota_id: N.nb.id, alasan: "uji batal", persetujuan_id: s, pengembalian: { metode: "transfer", referensi: null } });
+    expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+    // [rev 3.54] (decision 403) B was paid for this nota: the answer warns, its pesan already holding the name and the amount
+    expect(j.peringatan).toEqual([{ kode: "KOMISI_LEBIH_BAYAR",
+      pesan: `Komisi ${NAMA.b} sudah terbayar lebih Rp 9.910. Kelebihannya dipotong dari komisi berikutnya.`,
+      rincian: { penerima_id: T.b, nama: NAMA.b, lebih: 9_910 } }]);
     await sebagai(PEMILIK);
     expect(await a.komisiNota(CV, { ...RENTANG(), penerima: T.b, status: "dibatalkan" }, 1000, 0))
-      .toEqual([barisNota(N.nb, { status: "dibatalkan", penerimaId: T.b, penerimaNama: NAMA.b, komisiJumlah: 9_910n, proyekId: P.p3, proyekNama: NAMA_P.p3 })]);
+      .toEqual([barisNota(N.nb, { status: "dibatalkan", berakhirTanggal: HARI, penerimaId: T.b, penerimaNama: NAMA.b, komisiJumlah: 9_910n,
+        proyekId: P.p3, proyekNama: NAMA_P.p3 })]);
     expect(await a.komisiNota(CV, { ...RENTANG(), penerima: T.b, status: "aktif" }, 1000, 0)).toEqual([]);
     expect(await saldoSatu(T.b)).toEqual([saldo("b", 0n, 9_910n, 248n)]);
   });
@@ -518,5 +532,155 @@ describe("the Margin report's commission and the tax row's switch (owner)", () =
     expect(kasir.find((x) => x.berlakuMulai === TGL)).toMatchObject({ pkp: true, komisiSelisihPenuh: true });
     expect(pajakKomisiDari(kasir, TGL)!.selisihPenuh).toBe(true);
     expect(pajakKomisiDari(kasir, HARI)!.selisihPenuh).toBe(false);
+  });
+});
+
+// [rev 3.54] (decisions 400-409). Last in the file: these add people, notas and a payment of their own, after the exact lists above.
+/** A customer of this run, registered through the till's action; `o` adds to or replaces the fields. */
+async function daftar(kunci: string, namaPlg: string, o: J = {}): Promise<string> {
+  const d = await ok("simpan_pelanggan", CV, { versi: 1, pelanggan: { id: null, kode: `${TAG}-${kunci}`.toUpperCase().slice(0, 20), nama: namaPlg,
+    jenis: "tukang", orang_badan: "orang_pribadi", ...o } });
+  return d.pelanggan.id as string;
+}
+const namaDari = (r: readonly { nama: string }[]) => r.map((x) => x.nama);
+/** The first day of the month after `tgl` (YYYY-MM-DD). */
+const bulanDepan = (tgl: string) => new Date(Date.UTC(Number(tgl.slice(0, 4)), Number(tgl.slice(5, 7)), 1)).toISOString().slice(0, 10);
+
+describe("[rev 3.54] the searches ignore case and take a typed %, _ and \\ as text (decision 407)", () => {
+  const BANG = { cari: `Bang Uji Cari ${TAG}`, persen: `Bang 100% ${TAG}`, kata: `Bang 100 Persen ${TAG}`, garis: `Bang A_B ${TAG}`,
+    huruf: `Bang AxB ${TAG}`, miring: `Bang C\\D ${TAG}`, intern: `Bang Intern ${TAG}` };
+  let idCari = "";
+
+  beforeAll(async () => {
+    await sebagai(KASIR);
+    idCari = await daftar("s1", BANG.cari);
+    await daftar("s2", BANG.persen);
+    await daftar("s3", BANG.kata);
+    await daftar("s4", BANG.garis);
+    await daftar("s5", BANG.huruf);
+    await daftar("s6", BANG.miring);
+    await daftar("s7", BANG.intern, { jenis: "internal" });
+  });
+
+  it("daftarPelanggan: a name typed in lower or upper case is found, with every field", async () => {
+    const satu = await a.pelangganById(CV, idCari);
+    expect(await a.daftarPelanggan(CV, BANG.cari.toLowerCase(), 20, 0)).toEqual([satu]);
+    expect(await a.daftarPelanggan(CV, BANG.cari.toUpperCase(), 20, 0)).toEqual([satu]);
+  });
+
+  it("cariPenerimaKomisi: ignores case, the regular commission tukang first, never an internal customer; paged", async () => {
+    const r = await a.cariPenerimaKomisi(CV, TAG.toLowerCase(), 100, 0);
+    expect(r[0]).toEqual(await a.pelangganById(CV, T.a));
+    expect(r.slice(1).every((x) => !x.terimaKomisi)).toBe(true);
+    expect(namaDari(r)).toContain(BANG.cari);
+    expect(namaDari(r)).not.toContain(BANG.intern);
+    expect(namaDari(await a.daftarPelanggan(CV, TAG.toLowerCase(), 100, 0))).toContain(BANG.intern);
+    expect(await a.cariPenerimaKomisi(CV, TAG, 1, 0)).toEqual(r.slice(0, 1));
+    expect(await a.cariPenerimaKomisi(CV, TAG, 2, 1)).toEqual(r.slice(1, 3));
+  });
+
+  it("%, _ and \\ are no wildcards", async () => {
+    for (const baca of [a.daftarPelanggan.bind(a), a.cariPenerimaKomisi.bind(a)]) {
+      expect(namaDari(await baca(CV, `100% ${TAG}`, 20, 0))).toEqual([BANG.persen]);
+      expect(namaDari(await baca(CV, `a_b ${TAG}`, 20, 0))).toEqual([BANG.garis]);
+      expect(namaDari(await baca(CV, `c\\d ${TAG}`, 20, 0))).toEqual([BANG.miring]);
+    }
+    expect(await a.daftarProyek(CV, `ruko_uji ${TAG}`, 20, 0, { aktif: null })).toEqual([]);
+    expect(await a.daftarProyek(CV, `proyek%${TAG}`, 20, 0, { aktif: null })).toEqual([]);
+  });
+
+  it("daftarProyek ignores case; tukangAktif hides the project of a tukang who was switched off, proyekById says so", async () => {
+    expect(await a.daftarProyek(CV, `ruko uji ${TAG.toLowerCase()}`, 20, 0, { aktif: null })).toEqual([proyek("p2", { aktif: false })]);
+    const tk = await daftar("s8", `Bang Uji Libur ${TAG}`);
+    const namaP = `Proyek Libur ${TAG}`;
+    const id = (await ok("simpan_proyek", CV, { versi: 1, proyek: { id: null, tukang_id: tk, nama: namaP } })).proyek.id as string;
+    expect((await a.daftarProyek(CV, namaP, 20, 0, { tukangAktif: true })).map((x) => [x.proyekId, x.tukangAktif])).toEqual([[id, true]]);
+    await ok("simpan_pelanggan", CV, { versi: 1, pelanggan: { id: tk, aktif: false } });
+    expect(await a.daftarProyek(CV, namaP, 20, 0, { tukangAktif: true })).toEqual([]);
+    expect((await a.daftarProyek(CV, namaP, 20, 0)).map((x) => [x.proyekId, x.tukangAktif])).toEqual([[id, false]]);
+    expect((await a.daftarProyek(CV, namaP, 20, 0, { tukangAktif: null })).map((x) => x.proyekId)).toEqual([id]);
+    expect(await a.proyekById(CV, id)).toMatchObject({ proyekId: id, nama: namaP, aktif: true, tukangAktif: false });
+  });
+});
+
+describe("[rev 3.54] the unpaid list, the rules of a payment and the margin's commission", () => {
+  const belum = (x: "a" | "c", sisa: bigint): BarisKomisiBelumDibayar => ({ penerimaId: T[x], nama: NAMA[x], orangBadan: "orang_pribadi",
+    identitasLengkap: x !== "c", saldo: sisa, notaTerakhir: HARI });
+  const kita = async () => (await a.komisiBelumDibayar(CV, 1000, 0)).filter((x) => x.nama.endsWith(TAG));
+
+  it("komisiBelumDibayar (kasir): everyone still owed, not the overpaid one; paged; an admin is refused", async () => {
+    await sebagai(KASIR);
+    expect(await kita()).toEqual([belum("a", 109_009n), belum("c", 9_910n)]);
+    const semua = await a.komisiBelumDibayar(CV, 1000, 0);
+    expect(await a.komisiBelumDibayar(CV, 1, 1)).toEqual(semua.slice(1, 2));
+    await sebagai(ADMIN);
+    await expect(a.komisiBelumDibayar(CV, 10, 0)).rejects.toMatchObject(ditolak("PERAN_TIDAK_BOLEH"));
+  });
+
+  it("a payment for a nota takes at most that nota's commission (decision 400)", async () => {
+    await sebagai(KASIR);
+    expect(await a.aksiSekali("bayar_komisi", CV, randomUUID(), muatanBayar(T.a, 99_100, "laci", 1, N.n4.id)))
+      .toMatchObject({ ok: false, kode: "KOMISI_MELEBIHI_SALDO", rincian: { saldo: 99_099 } });
+  });
+
+  it("commission to a business is held, and stays in the unpaid list as a business (decision 401)", async () => {
+    await sebagai(PEMILIK);
+    const namaB = `Toko Uji Badan ${TAG}`;
+    const id = await daftar("bd", namaB, { orang_badan: "badan", jenis_identitas: "npwp", nomor_identitas: `33${String(Date.now()).padStart(14, "0")}` });
+    await ok("simpan_syarat_pelanggan", CV, { versi: 1, pelanggan_id: id, tingkat_harga: "tukang" });
+    await sebagai(KASIR);
+    await ok("simpan_nota", CV, muatanNota(CV, 1, { penerima: id, komisi: 9_910 }));
+    expect(await a.aksiSekali("bayar_komisi", CV, randomUUID(), muatanBayar(id, 9_910, "laci", 9_662)))
+      .toMatchObject({ ok: false, kode: "KOMISI_BADAN_DITAHAN", rincian: { penerima_id: id },
+        pesan: "Komisi untuk badan usaha belum bisa dibayar: menunggu jawaban konsultan pajak. Komisinya tetap tercatat." });
+    expect((await kita()).find((x) => x.penerimaId === id)).toEqual({ penerimaId: id, nama: namaB, orangBadan: "badan", identitasLengkap: true,
+      saldo: 9_910n, notaTerakhir: HARI });
+  });
+
+  it("a kasir may not change the identity of a customer who was paid (decision 402)", async () => {
+    await sebagai(KASIR);
+    expect(await a.aksiSekali("simpan_pelanggan", CV, randomUUID(), { versi: 1, pelanggan: { id: T.b, nomor_identitas: "3300000000000001" } }))
+      .toMatchObject({ ok: false, kode: "UBAH_KHUSUS_PEMILIK", rincian: { kolom: "nomor_identitas" } });
+  });
+
+  it("komisiMargin: + on the nota's month, - in the month it ended; the paid nota and its payment say so (decisions 404, 405)", async () => {
+    await sebagai(KASIR);
+    const n: NotaLengkap = (await ok("simpan_nota", CV, muatanNota(CV, 1, { penerima: T.a, komisi: 9_910 }))).nota;
+    const bayar = (await ok("bayar_komisi", CV, muatanBayar(T.a, 9_910, "laci", 9_662, n.id))).bayar_komisi.id as string;
+    const DEPAN = bulanDepan(HARI);
+    // cancelled next month: the database's clock is given to the action (the app has no way to choose it)
+    const o = () => ({ waktu: `${DEPAN}T03:00:00.000Z`, kunci: randomUUID() });
+    const minta = await aksiOk(k, KASIR, CV, "minta_persetujuan", { versi: 1, jenis_aksi: "batalkan", nota_id: n.id, alasan: `Uji ${TAG}`, rincian: {} }, o());
+    const s = (minta.data.permintaan_persetujuan as J).id as string;
+    await aksiOk(k, PEMILIK, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: s, keputusan: "disetujui", cara: "pin_di_kasir" }, { ...o(), jalur: "S" });
+    await aksiOk(k, KASIR, CV, "batalkan_nota", { versi: 1, nota_id: n.id, alasan: "uji batal", persetujuan_id: s,
+      pengembalian: { metode: "transfer", referensi: null } }, o());
+
+    await expect(a.komisiMargin(CV, { dari: HARI, sampai: DEPAN }, 10, 0)).rejects.toMatchObject(ditolak("PERAN_TIDAK_BOLEH"));
+    await sebagai(PEMILIK);
+    const baris = (arah: "jual" | "balik"): BarisKomisiMargin => ({ tanggal: arah === "jual" ? HARI : DEPAN, arah, notaId: n.id, nomor: n.nomor,
+      penerimaId: T.a, penerimaNama: NAMA.a, jumlah: arah === "jual" ? 9_910n : -9_910n });
+    const punya = async (dari: string, sampai: string) => (await a.komisiMargin(CV, { dari, sampai }, 1000, 0)).filter((x) => x.notaId === n.id);
+    expect(await punya(HARI, HARI)).toEqual([baris("jual")]);
+    expect(await punya(DEPAN, DEPAN)).toEqual([baris("balik")]);
+    expect(await punya(HARI, DEPAN)).toEqual([baris("jual"), baris("balik")]);
+    const semua = await a.komisiMargin(CV, { dari: HARI, sampai: DEPAN }, 1000, 0);
+    expect(await a.komisiMargin(CV, { dari: HARI, sampai: DEPAN }, 2, 1)).toEqual(semua.slice(1, 3));
+    expect((await a.komisiNota(CV, { ...RENTANG(), penerima: T.a, status: "dibatalkan" }, 1000, 0)).find((x) => x.notaId === n.id))
+      .toMatchObject({ dibayarNota: 9_910n, berakhirTanggal: DEPAN, tukangId: T.a });
+    expect((await a.bayarKomisi(CV, { ...RENTANG(), penerima: T.a }, 1000, 0)).find((x) => x.bayarKomisiId === bayar))
+      .toMatchObject({ status: "dibayar", notaStatus: "dibatalkan", orangBadan: "orang_pribadi" });
+  });
+
+  it("Laporan pengeluaran: a commission payment and its cancellation are category Komisi, with the payment's nota (decision 408)", async () => {
+    await sebagai(PEMILIK);
+    const f = { dari: HARI, sampai: HARI, jenis: "komisi_dibayar" };
+    for (const r of [await a.laporanPengeluaran(CV, f, 1000, 0), await a.laporanPengeluaranNilai(CV, f, 1000, 0)]) {
+      // the drawer payment of nota n1 (19,324), paid above
+      expect(r.find((x) => x.notaId === N.n1.id)).toMatchObject({ jumlah: 19_324n, kategoriBiaya: "Komisi", kategoriBiayaId: null, nomorNota: N.n1.nomor });
+      // the cancelled drawer payment of 9,661 and the row that mirrors it
+      expect(r.filter((x) => x.jumlah === -9_661n || x.jumlah === 9_661n).map((x) => x.kategoriBiaya)).toEqual(expect.arrayContaining(["Komisi"]));
+      expect(r.some((x) => x.jumlah === -9_661n && x.catatan === "tukang belum terima" && x.kategoriBiaya === "Komisi")).toBe(true);
+    }
   });
 });

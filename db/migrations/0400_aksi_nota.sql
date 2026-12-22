@@ -591,10 +591,13 @@ BEGIN
         ctx ->> 'uid', v_waktu, p_n ->> 'perangkat', 'menunggu', NULL, NULL);
   END IF;
 
-  -- 22. Audit
+  -- 22. Audit; [rev 3.54] (decision 409) with how the commission was computed when the payload names a recipient (also
+  -- when it came to 0): his tier, the net price difference and the amount. Selling prices only, never a cost.
   PERFORM _audit(ctx, p_toko, 'nota', v_nota::text, NULL, jsonb_build_object('nomor', v_nomor, 'tanggal', v_tanggal,
     'total', v_total, 'ppn', (v_h ->> 'ppn')::bigint, 'pelanggan_id', v_plg.id,
-    'metode', to_jsonb(v_metode_list), 'jumlah_baris', jsonb_array_length(v_h -> 'baris')));
+    'metode', to_jsonb(v_metode_list), 'jumlah_baris', jsonb_array_length(v_h -> 'baris'))
+    || CASE WHEN v_hk IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('komisi', jsonb_build_object('penerima_id', v_kp.id,
+         'tingkat', v_tingkat_komisi, 'selisih', (v_hk ->> 'selisih')::bigint, 'komisi', (v_hk ->> 'komisi')::bigint)) END);
 
   -- 23. Answer
   RETURN jsonb_build_object('data', jsonb_build_object('nota', _nota_json(v_nota), 'antrian_cetak_id', v_antrian),
@@ -810,6 +813,8 @@ END $$;
 -- sale below zero, and blokir mode counts the returned units); the settlement runs once at the end.
 -- [Builder decision] A blank alasan is ALASAN_WAJIB (the kejadian_nota row needs one); the replacement's
 -- payload errors name its own fields (kolom 'baris[1].qty', not 'pengganti.baris[1].qty').
+-- [rev 3.54] (decision 403) The warnings are the replacement's, then KOMISI_LEBIH_BAYAR when the old nota's commission
+-- recipient has been paid more than his notas in the store still give (_peringatan_komisi_lebih, 0485).
 -- [Builder decision] selisih.uang_diterima only with tunai and selisih.referensi only with transfer, as in a
 -- simpan_nota payment (MUATAN_TIDAK_VALID {kolom: 'selisih.…'}).
 CREATE OR REPLACE FUNCTION _aksi_koreksi_nota(ctx jsonb, m jsonb) RETURNS jsonb
@@ -875,6 +880,8 @@ BEGIN
                                        WHERE bn.nota_id = v_baru.id AND bn.barang_id IS NOT NULL)) AS x ORDER BY x LOOP
     PERFORM _selesaikan_stok_minus(ctx, v_b);
   END LOOP;
+  -- [rev 3.54] (decision 403) the OLD nota's recipient, with the replacement counted (it may name another one, or none)
+  v_peringatan := v_peringatan || _peringatan_komisi_lebih(v_toko, v_lama.komisi_penerima_id);
   PERFORM _audit(ctx, v_toko, 'kejadian_nota', v_lama.id::text, NULL, jsonb_build_object('jenis', 'diganti',
     'nomor', v_lama.nomor, 'nota_pengganti_id', v_baru.id, 'nomor_pengganti', v_baru.nomor, 'total_lama', v_lama.total,
     'total_baru', v_t, 'dibayar', v_p, 'selisih', v_selisih, 'persetujuan_id', v_setuju, 'alasan', v_alasan));
@@ -891,6 +898,7 @@ END $$;
 -- nota (pengembalian row and mutasi_uang -). Tempo still owed needs no row: an ended nota leaves _saldo_tempo.
 -- [Builder decision] pengembalian given while nothing was paid (R = 0) is MUATAN_TIDAK_VALID {kolom:
 -- 'pengembalian'}: the cashier must see that no money goes back. A blank alasan is ALASAN_WAJIB.
+-- [rev 3.54] (decision 403) peringatan: KOMISI_LEBIH_BAYAR, as koreksi_nota.
 CREATE OR REPLACE FUNCTION _aksi_batalkan_nota(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -933,7 +941,7 @@ BEGIN
   RETURN jsonb_build_object('data', jsonb_build_object(
       'nota', jsonb_build_object('id', v_lama.id, 'nomor', v_lama.nomor, 'status', 'dibatalkan'),
       'pengembalian', v_kembali, 'tugas_coretax', v_tugas),
-    'peringatan', '[]'::jsonb);
+    'peringatan', _peringatan_komisi_lebih(v_toko, v_lama.komisi_penerima_id));   -- [rev 3.54] (decision 403)
 END $$;
 
 -- tahan_nota (4.5): {nama_tahan, keranjang}. Touches no number, stock or money.

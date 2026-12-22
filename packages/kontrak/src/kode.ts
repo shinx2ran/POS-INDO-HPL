@@ -238,6 +238,9 @@ export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   KOMISI_LEWAT_MENU_KOMISI: "Komisi dibayar lewat menu Proyek & Komisi atau saat nota disimpan, supaya tercatat atas nama tukangnya.",
   BAYAR_KOMISI_TIDAK_DITEMUKAN: "Pembayaran komisi tidak ditemukan.",
   BAYAR_KOMISI_SUDAH_BATAL: "Pembayaran komisi ini sudah dibatalkan.",
+  // [rev 3.54] decisions 401 and 403; KOMISI_LEBIH_BAYAR is a warning: the answer's pesan has {nama} and {lebih} filled in
+  KOMISI_BADAN_DITAHAN: "Komisi untuk badan usaha belum bisa dibayar: menunggu jawaban konsultan pajak. Komisinya tetap tercatat.",
+  KOMISI_LEBIH_BAYAR: "Komisi {nama} sudah terbayar lebih Rp {lebih}. Kelebihannya dipotong dari komisi berikutnya.",
   // the guard codes (PT422, raised by triggers; reported to the device as ATURAN_DILANGGAR)
   TULIS_LANGSUNG_DITOLAK: "Tulis langsung ke tabel ditolak",
   HANYA_TAMBAH: "Data ini hanya boleh ditambah",

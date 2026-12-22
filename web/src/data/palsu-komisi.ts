@@ -5,10 +5,15 @@
 // payments not cancelled), the identity PPh 21 needs (whenever the rate is above 0), the refusal of an ended nota, the neto the screen showed, and the money row 'komisi_dibayar' of -neto (the drawer's
 // expected cash follows). The cancellation is the plus mirror row (owner only). [Builder decision] The fake is not the authority: no store
 // lock and no audit rows; a refused action is rolled back by the adapter (palsu.ts cadangkan). All data is invented.
-import { PERAN_AKSI } from "@pos/kontrak";
+// [rev 3.54] (decisions 400-406) Also the bound per nota, the held business, the warning after Batalkan and Koreksi (_peringatan_komisi_lebih)
+// and the views the fake reads: VKomisiNota, VKomisiMargin, VKomisiBelumDibayar, VBayarKomisi, VSaldoKomisi.
+import { type Jawaban, PERAN_AKSI, PESAN_KODE } from "@pos/kontrak";
 import { potongKomisi } from "@pos/hitung";
 import { PELANGGAN_UMUM_ID, type NotaLengkap } from "./jenis.ts";
-import type { BarisBayarKomisi, BarisKomisiNota, BarisSaldoKomisi, FilterBayarKomisi, FilterKomisiNota } from "./jenis-laporan.ts";
+import type {
+  BarisBayarKomisi, BarisKomisiBelumDibayar, BarisKomisiMargin, BarisKomisiNota, BarisSaldoKomisi, FilterBayarKomisi, FilterKomisiMargin,
+  FilterKomisiNota,
+} from "./jenis-laporan.ts";
 import { cekSaldoKas, type Ctx, type M, type MutasiPalsu, Tolak } from "./palsu-dasar.ts";
 import { bacaPilihan, bacaTeks, bacaUuid, uang } from "./palsu-keuangan.ts";
 import type { PelangganPalsu } from "./palsu-pelanggan.ts";
@@ -37,13 +42,24 @@ export interface BayarKomisiPalsu {
   dibuatOlehNama: string;
   permintaanAksiId: string;
   dibuatPada: string;
+  /** who cancelled it (the mirror row's dibuat_oleh and that user's name); absent while it stands */
+  dibatalkanOleh?: { uid: string; nama: string };
 }
+
+/** A nota as this file reads it: status 'aktif' = not ended; berakhirTanggal is the kejadian_nota date (absent on a nota a test pushed in). */
+type NotaKomisi = NotaLengkap & { status: string; penggantiId?: string | null; berakhirTanggal?: string };
+
+/** _id16: a 16-digit NPWP or NIK. */
+const identitas16 = (p: PelangganPalsu): boolean => (p.jenisIdentitas === "npwp" || p.jenisIdentitas === "nik") && /^[0-9]{16}$/.test(p.nomorIdentitas ?? "");
+const banding = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export interface IndukKomisi {
   mutasi: MutasiPalsu[];
   /** the notas of every store (status 'aktif' = not ended) */
-  nota: readonly (NotaLengkap & { status: string })[];
+  nota: readonly NotaKomisi[];
   pelanggan: readonly PelangganPalsu[];
+  /** today (WIB) */
+  hari: () => string;
   idBaru: (awal: string) => string;
   /** the store's first selling day (toko.mulai_jual) */
   mulaiJual: (toko: string) => string;
@@ -97,27 +113,123 @@ export class KomisiPalsu {
     return lahir - dibayar;
   }
 
+  /** dibayar_nota: the bruto of the payments naming the nota that are not cancelled. */
+  private dibayarNota(notaId: string): number {
+    return this.bayar.filter((b) => b.notaId === notaId && !this.pembatalan(b)).reduce((a, b) => a + b.bruto, 0);
+  }
+  /** The date the nota ended (kejadian_nota.tanggal); null while it counts. */
+  private berakhir(n: NotaKomisi): string | null {
+    if (n.status === "aktif") return null;
+    return n.berakhirTanggal ?? this.i.nota.find((x) => x.id === n.penggantiId)?.tanggal ?? this.i.hari();
+  }
+  /** A bayar_komisi row of any store, cancelled or not (simpan_pelanggan, decision 402). */
+  pernahDibayar(penerima: string): boolean {
+    return this.bayar.some((b) => b.penerimaId === penerima);
+  }
+  /** The nota a payment names, for Laporan pengeluaran (decision 408). */
+  notaBayar(bayarKomisiId: string): { id: string; nomor: string } | null {
+    const b = this.bayar.find((x) => x.id === bayarKomisiId);
+    const n = b?.notaId ? this.i.nota.find((x) => x.id === b.notaId) : undefined;
+    return n ? { id: n.id, nomor: n.nomor } : null;
+  }
+
+  /** _peringatan_komisi_lebih (decision 403): after a nota has ended, the warning when its recipient has been paid more than his notas still give. */
+  peringatanLebih(toko: string, penerima: string | null): Jawaban["peringatan"] {
+    if (penerima === null) return [];
+    const lebih = -this.saldo(toko, penerima);
+    if (lebih <= 0) return [];
+    const nama = this.i.pelanggan.find((x) => x.id === penerima)?.nama ?? "";
+    const angka = String(lebih).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+    return [{
+      kode: "KOMISI_LEBIH_BAYAR", pesan: PESAN_KODE.KOMISI_LEBIH_BAYAR!.replace("{lebih}", angka).replace("{nama}", () => nama),
+      rincian: { penerima_id: penerima, nama, lebih },
+    }];
+  }
+
+  /**
+   * KomisiNota (VKomisiNota): one row per nota of the store that names a commission recipient or a project, on the nota's own date, with its
+   * status now, the names, the total, the commission (null when none), the tukang (the recipient, else the project's), what was paid for the
+   * nota and the date it ended; filters by date range, tukang, project and status; in date, number and id order. The caller checks the role.
+   */
+  bacaNota(toko: string, proyek: readonly { id: string; nama: string; tukangId: string }[], f: FilterKomisiNota): BarisKomisiNota[] {
+    const nama = (id: string | null) => this.i.pelanggan.find((x) => x.id === id)?.nama ?? null;
+    return this.i.nota
+      .filter((n) => n.toko_id === toko && (n.komisi !== null || (n.proyek_id ?? null) !== null)
+        && n.tanggal >= f.dari && n.tanggal <= f.sampai && (!f.proyek || n.proyek_id === f.proyek) && (!f.status || n.status === f.status))
+      .map((n): BarisKomisiNota => {
+        const pr = proyek.find((x) => x.id === n.proyek_id);
+        const tukang = n.komisi?.penerima_id ?? pr?.tukangId ?? "";
+        return {
+          tokoId: n.toko_id, notaId: n.id, nomor: n.nomor, tanggal: n.tanggal, status: n.status as BarisKomisiNota["status"],
+          pelangganId: n.pelanggan_id, pembeliNama: n.pembeli.nama, proyekId: n.proyek_id ?? null, proyekNama: pr?.nama ?? null,
+          penerimaId: n.komisi?.penerima_id ?? null, penerimaNama: nama(n.komisi?.penerima_id ?? null), total: BigInt(n.total),
+          komisiJumlah: n.komisi ? BigInt(n.komisi.jumlah) : null, kasirUid: n.kasir_uid, kasirNama: n.kasir_nama,
+          tukangId: tukang, tukangNama: nama(tukang) ?? "", dibayarNota: BigInt(this.dibayarNota(n.id)), berakhirTanggal: this.berakhir(n),
+        };
+      })
+      .filter((r) => !f.penerima || r.tukangId === f.penerima)
+      .sort((a, b) => banding(a.tanggal, b.tanggal) || banding(a.nomor, b.nomor) || banding(a.notaId, b.notaId));
+  }
+
+  /** KomisiMargin (VKomisiMargin, decision 404): +commission on the nota's date, -commission on the date it ended. The caller checks the role. */
+  bacaMargin(toko: string, f: FilterKomisiMargin): BarisKomisiMargin[] {
+    return this.i.nota.filter((n) => n.toko_id === toko && n.komisi)
+      .flatMap((n) => {
+        const dasar = {
+          notaId: n.id, nomor: n.nomor, penerimaId: n.komisi!.penerima_id,
+          penerimaNama: this.i.pelanggan.find((x) => x.id === n.komisi!.penerima_id)?.nama ?? "",
+        };
+        const jual: BarisKomisiMargin = { ...dasar, tanggal: n.tanggal, arah: "jual", jumlah: BigInt(n.komisi!.jumlah) };
+        const akhir = this.berakhir(n);
+        return akhir === null ? [jual] : [jual, { ...dasar, tanggal: akhir, arah: "balik", jumlah: -jual.jumlah } as BarisKomisiMargin];
+      })
+      .filter((r) => r.tanggal >= f.dari && r.tanggal <= f.sampai)
+      .sort((a, b) => banding(a.tanggal, b.tanggal) || banding(a.arah, b.arah) || banding(a.nomor, b.nomor) || banding(a.notaId, b.notaId));
+  }
+
+  /**
+   * KomisiBelumDibayar (VKomisiBelumDibayar, decision 406): the recipients whose balance in the store is at least 1, the newest nota with a
+   * commission that has not ended first, then by name and id. The caller checks the role.
+   */
+  bacaBelumDibayar(toko: string): BarisKomisiBelumDibayar[] {
+    const terakhir = new Map<string, string>();
+    for (const n of this.i.nota) {
+      if (n.toko_id !== toko || !n.komisi || n.status !== "aktif") continue;
+      const id = n.komisi.penerima_id;
+      if (n.tanggal > (terakhir.get(id) ?? "")) terakhir.set(id, n.tanggal);
+    }
+    return [...terakhir]
+      .flatMap(([id, notaTerakhir]) => {
+        const p = this.i.pelanggan.find((x) => x.id === id);
+        const saldo = this.saldo(toko, id);
+        return p && saldo >= 1 ? [{ penerimaId: id, nama: p.nama, orangBadan: p.orangBadan, identitasLengkap: identitas16(p), saldo: BigInt(saldo), notaTerakhir }] : [];
+      })
+      .sort((a, b) => banding(b.notaTerakhir, a.notaTerakhir) || a.nama.localeCompare(b.nama, "id") || banding(a.penerimaId, b.penerimaId));
+  }
+
   /**
    * BayarKomisi (VBayarKomisi): the store's payments dated in the range, filtered by recipient and status ('dibayar' | 'dibatalkan'), in date,
    * time and id order. A cancelled payment is the one whose money row has its mirror: the mirror's note is the reason. The caller checks the role.
    */
   bacaBayar(toko: string, f: FilterBayarKomisi): BarisBayarKomisi[] {
-    const urut = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
     return this.bayar
       .filter((b) => b.tokoId === toko && b.tanggal >= f.dari && b.tanggal <= f.sampai && (!f.penerima || b.penerimaId === f.penerima))
       .map((b): BarisBayarKomisi => {
         const batal = this.pembatalan(b);
+        const nota = this.i.nota.find((n) => n.id === b.notaId);
         return {
           tokoId: b.tokoId, bayarKomisiId: b.id, tanggal: b.tanggal, dibuatPada: b.dibuatPada, penerimaId: b.penerimaId, penerimaNama: b.penerimaNama,
           jenisIdentitas: b.jenisIdentitas, nomorIdentitas: b.nomorIdentitas, bruto: BigInt(b.bruto), dasarPersen: b.dasarPersen, tarifBp: b.tarifBp,
           kodeObjek: b.kodeObjek, pph21: BigInt(b.pph21), neto: BigInt(b.neto), tempat: b.tempat, sesiKasId: b.sesiKasId, notaId: b.notaId,
-          notaNomor: this.i.nota.find((n) => n.id === b.notaId)?.nomor ?? null, status: batal ? "dibatalkan" : "dibayar",
-          dibatalkanPada: batal?.waktu ?? null, alasanBatal: batal?.catatan ?? null, dibatalkanOleh: batal?.dibuatOleh ?? null, catatan: b.catatan,
+          notaNomor: nota?.nomor ?? null, status: batal ? "dibatalkan" : "dibayar",
+          dibatalkanPada: batal?.waktu ?? null, alasanBatal: batal?.catatan ?? null, dibatalkanOleh: b.dibatalkanOleh?.uid ?? null, catatan: b.catatan,
           dibuatOleh: b.dibuatOleh, dibuatOlehNama: b.dibuatOlehNama,
+          notaStatus: (nota?.status ?? null) as BarisBayarKomisi["notaStatus"], orangBadan: this.i.pelanggan.find((x) => x.id === b.penerimaId)?.orangBadan ?? "",
+          dibatalkanOlehNama: b.dibatalkanOleh?.nama ?? null,
         };
       })
       .filter((b) => !f.status || b.status === f.status)
-      .sort((a, b) => urut(a.tanggal, b.tanggal) || urut(a.dibuatPada, b.dibuatPada) || urut(a.bayarKomisiId, b.bayarKomisiId));
+      .sort((a, b) => banding(a.tanggal, b.tanggal) || banding(a.dibuatPada, b.dibuatPada) || banding(a.bayarKomisiId, b.bayarKomisiId));
   }
 
   /**
@@ -177,6 +289,7 @@ export class KomisiPalsu {
     else if (c.tanggal < this.i.mulaiJual(c.toko)) throw new Tolak("BELUM_MULAI_JUAL", { mulai_jual: this.i.mulaiJual(c.toko) });
     const p = this.i.pelanggan.find((x) => x.id === penerimaId);                            // 5
     if (!p || p.id === PELANGGAN_UMUM_ID) throw new Tolak("KOMISI_PENERIMA_TIDAK_VALID", { penerima_id: penerimaId });
+    if (p.orangBadan === "badan") throw new Tolak("KOMISI_BADAN_DITAHAN", { penerima_id: p.id });   // [rev 3.54] (decision 401)
     if (notaId !== null && !this.i.nota.some((n) => n.id === notaId && n.toko_id === c.toko && n.komisi?.penerima_id === p.id)) {   // 6
       throw new Tolak("NOTA_TIDAK_DITEMUKAN", { nota_id: notaId });
     }
@@ -186,7 +299,9 @@ export class KomisiPalsu {
     let potong;
     try { potong = potongKomisi(bruto, pj.komisiDasarPersen, pj.komisiTarifBp); } catch (e) { throw new Tolak((e as { kode?: string }).kode ?? "MUATAN_TIDAK_VALID"); }
     const saldo = this.saldo(c.toko, p.id);                                                 // 8
-    if (bruto > saldo) throw new Tolak("KOMISI_MELEBIHI_SALDO", { saldo });
+    let batas = saldo;                                                                      // [rev 3.54] (decision 400) and by its nota
+    if (notaId !== null) batas = Math.min(saldo, this.i.nota.find((n) => n.id === notaId)!.komisi!.jumlah - this.dibayarNota(notaId));
+    if (bruto > batas) throw new Tolak("KOMISI_MELEBIHI_SALDO", { saldo: batas });
     if (pj.komisiDasarPersen > 0 && pj.komisiTarifBp > 0 && !((p.jenisIdentitas === "npwp" || p.jenisIdentitas === "nik") && /^[0-9]{16}$/.test(p.nomorIdentitas ?? ""))) {   // 9 (decision 399: judged on the rate, not on this payment's pph21)
       throw new Tolak("KOMISI_PERLU_IDENTITAS", { penerima_id: p.id });
     }
@@ -224,33 +339,7 @@ export class KomisiPalsu {
       catatan: alasan, membalikMutasiId: asal.id, bayarKomisiId: b.id, bayarKomisiDibayar: null,
     };
     this.i.mutasi.push(u);
+    b.dibatalkanOleh = { uid: c.uid, nama: c.nama };
     return { bayar_komisi_id: b.id, mutasi_uang: this.jsonMutasi(c, u), saldo: this.saldo(c.toko, b.penerimaId) };
   }
-}
-
-/**
- * KomisiNota (VKomisiNota, schema.gql): one row per nota of the store that names a commission recipient or a project, on the nota's own
- * date, with its status now, the recipient's and the project's names, the total and the commission (null when none); filters by date range,
- * recipient, project and status; in date, number and id order. The caller checks the role (the owner only).
- */
-export function komisiNota(
-  toko: string,
-  nota: readonly (NotaLengkap & { status: string })[],
-  pelanggan: readonly { id: string; nama: string }[],
-  proyek: readonly { id: string; nama: string }[],
-  f: FilterKomisiNota,
-): BarisKomisiNota[] {
-  return nota
-    .filter((n) => n.toko_id === toko && (n.komisi !== null || (n.proyek_id ?? null) !== null)
-      && n.tanggal >= f.dari && n.tanggal <= f.sampai
-      && (!f.penerima || n.komisi?.penerima_id === f.penerima) && (!f.proyek || n.proyek_id === f.proyek) && (!f.status || n.status === f.status))
-    .map((n): BarisKomisiNota => ({
-      tokoId: n.toko_id, notaId: n.id, nomor: n.nomor, tanggal: n.tanggal, status: n.status as BarisKomisiNota["status"],
-      pelangganId: n.pelanggan_id, pembeliNama: n.pembeli.nama, proyekId: n.proyek_id ?? null,
-      proyekNama: proyek.find((x) => x.id === n.proyek_id)?.nama ?? null, penerimaId: n.komisi?.penerima_id ?? null,
-      penerimaNama: pelanggan.find((x) => x.id === n.komisi?.penerima_id)?.nama ?? null, total: BigInt(n.total),
-      komisiJumlah: n.komisi ? BigInt(n.komisi.jumlah) : null, kasirUid: n.kasir_uid, kasirNama: n.kasir_nama,
-    }))
-    .sort((a, b) => (a.tanggal < b.tanggal ? -1 : a.tanggal > b.tanggal ? 1 : 0) || (a.nomor < b.nomor ? -1 : a.nomor > b.nomor ? 1 : 0)
-      || (a.notaId < b.notaId ? -1 : a.notaId > b.notaId ? 1 : 0));
 }

@@ -26,6 +26,8 @@ import { type BarangPalsu, bb, milli } from "./palsu-dasar.ts";
 export interface NotaLap extends NotaLengkap {
   status: "aktif" | "diganti" | "dibatalkan";
   penggantiId?: string | null;
+  /** the WIB date of the Koreksi or Batalkan that ended it (kejadian_nota.tanggal) */
+  berakhirTanggal?: string;
 }
 
 export interface DataLaporan {
@@ -109,7 +111,7 @@ export function stokAkhirBulanNilai(d: DataLaporan, f: FilterStokBulan): BarisSt
 }
 
 function tanggalAkhir(d: DataLaporan, n: NotaLap): string {
-  return (n.penggantiId ? d.nota.find((x) => x.id === n.penggantiId)?.tanggal : null) ?? d.hari;
+  return n.berakhirTanggal ?? (n.penggantiId ? d.nota.find((x) => x.id === n.penggantiId)?.tanggal : null) ?? d.hari;
 }
 
 /** The nota line events: 'jual' on the nota's date and, for an ended nota, the mirrored 'balik' on its end date. */

@@ -16,15 +16,21 @@ export interface DataKas {
   mutasi: MutasiPalsu[];
   /** [rev 3.49] the newest category of a row (of the expense a cancellation cancels), or null (palsu-kantor.ts); absent: none */
   kategori?: (m: MutasiPalsu) => { id: string; nama: string } | null;
+  /** [rev 3.54] (decision 408) the nota a commission payment names, or null */
+  notaKomisi?: (bayarKomisiId: string) => { id: string; nomor: string } | null;
 }
 
 function baris(d: DataKas, ambil: (m: MutasiPalsu) => boolean): BarisPengeluaran[] {
   return d.mutasi.filter((m) => m.tokoId === d.toko && ambil(m)).map((m, i): BarisPengeluaran => {
     const k = d.kategori?.(m) ?? null;
+    // [rev 3.54] (decision 408) a commission payment and the row that cancels it: category "Komisi" (no id), with the payment's nota
+    const komisi = m.jenis === "komisi_dibayar";
+    const nk = m.bayarKomisiId ? d.notaKomisi?.(m.bayarKomisiId) ?? null : null;
     return {
       mutasiUangId: m.id ?? `0c0f0000-0000-4000-8000-ee00${String(i).padStart(8, "0")}`, tanggal: tanggalWib(new Date(m.waktu)), waktu: m.waktu, tempat: m.tempat, sesiKasId: m.sesiId,
-      jenis: m.jenis, jumlah: BigInt(-m.jumlah), catatan: m.catatan, dibuatOleh: m.dibuatOleh, persetujuanId: m.persetujuanId ?? null, returToqoo: false, utangSupplierLama: false, notaId: null,
-      nomorNota: m.jenis === "pengembalian" ? m.catatan : null, kategoriBiayaId: k?.id ?? null, kategoriBiaya: k?.nama ?? null, supplierNama: null,
+      jenis: m.jenis, jumlah: BigInt(-m.jumlah), catatan: m.catatan, dibuatOleh: m.dibuatOleh, persetujuanId: m.persetujuanId ?? null, returToqoo: false, utangSupplierLama: false, notaId: nk?.id ?? null,
+      nomorNota: nk?.nomor ?? (m.jenis === "pengembalian" ? m.catatan : null), kategoriBiayaId: komisi ? null : k?.id ?? null,
+      kategoriBiaya: komisi ? "Komisi" : k?.nama ?? null, supplierNama: null,
     };
   });
 }
@@ -34,9 +40,9 @@ function saring(r: BarisPengeluaran[], f: FilterPengeluaranNilai): BarisPengelua
     .sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.waktu.localeCompare(b.waktu) || a.mutasiUangId.localeCompare(b.mutasiUangId));
 }
 
-/** class laporan: the drawer cash-outs a cashier enters */
+/** class laporan: the drawer cash-outs a cashier enters, and the plus row that cancels one (VLaporanPengeluaran), so the sum nets */
 export function laporanPengeluaran(d: DataKas, f: FilterPengeluaran): BarisPengeluaran[] {
-  return saring(baris(d, (m) => m.tempat === "laci" && m.jumlah < 0 && JENIS_KASIR.includes(m.jenis)), f);
+  return saring(baris(d, (m) => m.tempat === "laci" && (m.jumlah < 0 || !!m.membalikMutasiId) && JENIS_KASIR.includes(m.jenis)), f);
 }
 
 /** class pemilik: every money-out row but setor_bank, and a reversed supplier payment as a negative amount out. [rev 3.49] (decisions 340, 345)

@@ -121,6 +121,8 @@ export interface ProyekToko {
   tukangId: string;
   tukangNama: string;
   tukangTerimaKomisi: boolean;
+  /** [rev 3.54] (decision 407) the tukang may be named on a nota now (active and not internal) */
+  tukangAktif: boolean;
   pemilikRumah: string | null;
   alamat: string | null;
   catatan: string | null;

@@ -12,7 +12,8 @@ function bayar(tanggal: string, bruto: bigint, o: Partial<BarisBayarKomisi> = {}
   return {
     tokoId: "t", bayarKomisiId: `p${n}`, tanggal, dibuatPada: `${tanggal}T03:00:00Z`, penerimaId: A, penerimaNama: "Pak Andi Contoh", jenisIdentitas: "nik", nomorIdentitas: "3201010101010001",
     bruto, dasarPersen: 50, tarifBp: 500, kodeObjek: null, pph21, neto: bruto - pph21, tempat: "rekening", sesiKasId: null, notaId: null, notaNomor: null, status: "dibayar",
-    dibatalkanPada: null, alasanBatal: null, dibatalkanOleh: null, catatan: null, dibuatOleh: "u", dibuatOlehNama: "Pemilik Contoh", ...o,
+    dibatalkanPada: null, alasanBatal: null, dibatalkanOleh: null, catatan: null, dibuatOleh: "u", dibuatOlehNama: "Pemilik Contoh",
+    notaStatus: null, orangBadan: "orang_pribadi", dibatalkanOlehNama: null, ...o,
   };
 }
 const saldo = (nama: string, s: bigint): BarisSaldoKomisi => ({ tokoId: "t", penerimaId: nama, nama, terimaKomisi: true, identitasLengkap: true, akrual: 0n, dibayar: 0n, pph21: 0n, saldo: s });

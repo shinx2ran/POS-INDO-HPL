@@ -75,6 +75,8 @@ export interface IndukPelanggan {
   toko: readonly Toko[];
   /** the signed-in user's role in a store, undefined when not a member */
   peranDi: (toko: string) => string | undefined;
+  /** [rev 3.54] (decision 402) a commission was ever paid to him (any store, cancelled or not) */
+  dibayarKomisi: (pelangganId: string) => boolean;
 }
 
 /** The body of one action; null when the action is not one of the customer master's. */
@@ -125,7 +127,8 @@ function simpanPelanggan(i: IndukPelanggan, c: Ctx, m: M) {
   const pemilik = c.peran === "pemilik";
   if (baru.terimaKomisi !== (lama?.terimaKomisi ?? false) && !pemilik) throw new Tolak("UBAH_KHUSUS_PEMILIK", { kolom: "terima_komisi" });
   if (lama && !pemilik && lama.jenisNotaBiasa === "faktur_pajak" && baru.jenisNotaBiasa !== "faktur_pajak") throw new Tolak("UBAH_KHUSUS_PEMILIK", { kolom: "jenis_nota_biasa" });
-  if (lama && !pemilik && (lama.terimaKomisi || baru.terimaKomisi || lama.jenisNotaBiasa === "faktur_pajak" || baru.jenisNotaBiasa === "faktur_pajak")) {
+  if (lama && !pemilik && (lama.terimaKomisi || baru.terimaKomisi || lama.jenisNotaBiasa === "faktur_pajak" || baru.jenisNotaBiasa === "faktur_pajak"
+    || (id16(lama.jenisIdentitas, lama.nomorIdentitas) && i.dibayarKomisi(lama.id)))) {
     const kolom: [string, keyof PelangganPalsu][] = [["jenis_identitas", "jenisIdentitas"], ["nomor_identitas", "nomorIdentitas"], ["nama", "nama"], ["orang_badan", "orangBadan"]];
     for (const [nama, kunci] of kolom) if (baru[kunci] !== lama[kunci]) throw new Tolak("UBAH_KHUSUS_PEMILIK", { kolom: nama });
   }

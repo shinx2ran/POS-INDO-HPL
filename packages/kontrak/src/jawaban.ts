@@ -318,6 +318,14 @@ export interface DataBatalkanBayarKomisi {
   mutasi_uang: MutasiUangBaris;
   saldo: number;
 }
+/** [rev 3.54] rincian of the warning KOMISI_LEBIH_BAYAR in the answers of batalkan_nota and koreksi_nota (decision 403): the
+ *  recipient of the ended nota's commission has been paid `lebih` rupiah more than his notas in the store still give. The
+ *  warning's pesan already holds the name and the amount. */
+export interface RincianKomisiLebihBayar {
+  penerima_id: string;
+  nama: string;
+  lebih: number;
+}
 /** A fixed asset as simpan_aset_tetap and lepas_aset_tetap answer it (aset_tetap row, 8.6 (2)). */
 export interface AsetTetapBaris {
   id: string;

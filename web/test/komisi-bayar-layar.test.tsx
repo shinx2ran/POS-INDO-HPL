@@ -29,12 +29,14 @@ let jam = FEB;
 beforeEach(() => { jam = FEB; vi.useFakeTimers({ toFake: ["Date"], now: FEB }); });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); pengaturanKirim.opsi = {}; sessionStorage.clear(); });
 
-type Dalam = { pelanggan: { id: string; jenisIdentitas: string | null; nomorIdentitas: string | null }[]; nota: M[]; mutasi: M[]; sesi: { ditutupPada: string | null }[] };
+type Dalam = { pelanggan: { id: string; jenisIdentitas: string | null; nomorIdentitas: string | null; orangBadan: string; terimaKomisi: boolean }[]; nota: M[]; mutasi: M[]; sesi: { ditutupPada: string | null }[] };
 const dalam = (a: AdapterPalsu) => a as unknown as Dalam;
 const hari = (iso: string) => { jam = new Date(`${iso}T03:00:00Z`); };
 const beriNik = (a: AdapterPalsu) => { const p = dalam(a).pelanggan.find((x) => x.id === ANDI)!; p.jenisIdentitas = "nik"; p.nomorIdentitas = NIK_ANDI; };
 const netoDari = (b: number) => potongKomisi(b, 50, 500).neto;
 const log = (a: AdapterPalsu, aksi: string) => a.log.filter((l) => l.aksi === aksi);
+/** [rev 3.54] (decision 401) commission to a business is held, so the second tukang these tests pay is a person. */
+const jadikanOrang = (a: AdapterPalsu) => { dalam(a).pelanggan.find((x) => x.id === INTERIOR)!.orangBadan = "orang_pribadi"; };
 
 /** A nota of the CV (or another store) as the database would hold it, naming a commission recipient (invented). */
 function nota(id: number, tanggal: string, o: { toko?: string; status?: string; penerima?: string | null; total: number; komisi?: number | null }): M {
@@ -87,6 +89,7 @@ async function unduh(u: U) {
 async function siapBayar() {
   const a = await masuk();
   beriNik(a);
+  jadikanOrang(a);
   dalam(a).nota.push(
     nota(1, "2027-01-05", { penerima: ANDI, total: 1_000_000, komisi: 100_000 }),
     nota(2, "2027-01-12", { penerima: INTERIOR, total: 500_000, komisi: 50_000 }),
@@ -384,11 +387,13 @@ describe("the tab Saldo", () => {
       nota(4, "2027-01-25", { penerima: ANDI, total: 300_000, komisi: 30_000, status: "dibatalkan" }),
       nota(5, "2027-01-26", { toko: TOKO2, penerima: ANDI, total: 900_000, komisi: 90_000 }),
     );
+    jadikanOrang(a);
     beriNik(a);   // the payment withholds PPh 21: Andi needs an identity for it; it is taken away again below
     await bayarAksi(a, ANDI, 100_000, "rekening", "2027-02-02");
     await bayarAksi(a, INTERIOR, 50_000, "rekening", "2027-02-02");
     dalam(a).pelanggan.find((x) => x.id === ANDI)!.jenisIdentitas = null;
     dalam(a).pelanggan.find((x) => x.id === ANDI)!.nomorIdentitas = null;
+    dalam(a).pelanggan.find((x) => x.id === ANDI)!.terimaKomisi = false;   // the mark needs a 16-digit number
     dalam(a).nota.find((n) => n.nomor === "N-0002")!.status = "dibatalkan";
     if (kontan === "laci") await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 500_000 });
     if (kontan === true) danaiKas(a, 1_000_000);

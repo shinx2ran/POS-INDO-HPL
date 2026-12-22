@@ -1,5 +1,5 @@
 // The commission "bug killer": a seeded random run of the REAL actions against an independent model (docs/PLAN.md
-// "Projects and commissions", spec revisions 3.52 and 3.53, decisions 383-399). Every step draws an action with a mostly
+// "Projects and commissions", spec revisions 3.52 to 3.54, decisions 383-409). Every step draws an action with a mostly
 // valid payload (some with one fault), the model says what must happen (ok, or which refusal code), the action runs, and
 // the two are compared; every PERIKSA_TIAP steps and at the end the whole database is compared with the model.
 //
@@ -13,7 +13,8 @@
 //
 // Covered: simpan_nota, simpan_keranjang, koreksi_nota and batalkan_nota with their approvals, terima_pembayaran_tempo,
 // bayar_komisi, batalkan_bayar_komisi, simpan_proyek, catat_kas_masuk, catat_kas_keluar, pindah_uang, the drawer
-// (buka / tutup, past day, automatic close), tax rows, prices, tiers, inactive recipients, identity, replays, wrong users.
+// (buka / tutup, past day, automatic close), tax rows, prices, tiers, inactive recipients, identity, a recipient who is a
+// business, edits of a recipient by a cashier, the warning of an overpaid commission, replays, wrong users.
 // Not covered: two requests at the same time (komisi-bayar.test.ts), paper notas, faktur pajak, twin items (kembaran),
 // the PPN split of a nota, the value of the stock. Every name here is invented.
 import { randomUUID } from "node:crypto";
@@ -84,7 +85,7 @@ interface Satuan { id: string; isi: bigint; harga: Record<Tingkat, bigint | null
 interface Barang { nama: string; id: string; toko: string; pecahan: boolean; satuan: Satuan[]; stok: bigint }
 interface Syarat { tingkat: Tingkat; tempo: boolean; limit: bigint; hari: number }
 interface Orang {
-  nama: string; id: string; internal: boolean; aktif: boolean;
+  nama: string; id: string; internal: boolean; aktif: boolean; badan: boolean;
   identitas: { jenis: string; nomor: string } | null; syarat: Record<string, Syarat | undefined>;
 }
 interface Proyek { id: string; nama: string; tukang: string; aktif: boolean }
@@ -98,7 +99,7 @@ interface Sesi {
 interface Nota {
   id: string; toko: string; tanggal: string; total: bigint; dibayar: bigint; tempo: bigint; lunas: bigint; jatuhTempo: string | null;
   pelanggan: string; penerima: string | null; komisi: bigint | null; proyek: string | null; keranjang: string | null;
-  akhir: "diganti" | "dibatalkan" | null; stok: [Barang, bigint][]; muatan: J;
+  akhir: "diganti" | "dibatalkan" | null; tanggalAkhir: string | null; stok: [Barang, bigint][]; muatan: J;
 }
 interface Bayar {
   id: string; toko: string; penerima: string; tanggal: string; bruto: bigint; pph21: bigint; neto: bigint; tempat: string; nota: string | null;
@@ -124,7 +125,7 @@ const JUAL = ["kasir", "kasir_senior", "pemilik"];
 const PERAN: Record<string, string[]> = {
   simpan_nota: JUAL, simpan_keranjang: JUAL, koreksi_nota: JUAL, batalkan_nota: JUAL, terima_pembayaran_tempo: JUAL, bayar_komisi: JUAL,
   simpan_proyek: JUAL, catat_kas_masuk: JUAL, catat_kas_keluar: JUAL, buka_sesi_kas: JUAL, tutup_sesi_kas: JUAL, pindah_uang: JUAL,
-  batalkan_bayar_komisi: ["pemilik"], tambah_pengaturan_pajak: ["pemilik"], ubah_harga: ["pemilik"], simpan_syarat_pelanggan: ["pemilik"],
+  simpan_pelanggan: JUAL, batalkan_bayar_komisi: ["pemilik"], tambah_pengaturan_pajak: ["pemilik"], ubah_harga: ["pemilik"], simpan_syarat_pelanggan: ["pemilik"],
 };
 const ANGGOTA: Record<string, Record<string, string>> = {
   [PEMILIK]: { [CV]: "pemilik", [TOKO2]: "pemilik" }, [KASIR]: { [CV]: "kasir", [TOKO2]: "kasir" }, [SENIOR]: { [CV]: "kasir_senior" },
@@ -148,7 +149,7 @@ class Dunia {
   private setuju: Setuju[] = [];
   private kas: Record<string, bigint> = { [CV]: 0n, [TOKO2]: 0n };
   private rekening: Record<string, bigint> = { [CV]: 0n, [TOKO2]: 0n };
-  private riwayat: { uid: string; toko: string; nama: string; muatan: J; kunci: string; data: unknown }[] = [];
+  private riwayat: { uid: string; toko: string; nama: string; muatan: J; kunci: string; data: unknown; peringatan: unknown }[] = [];
   private jejak: string[] = [];
   private urut = 0;
   private langkah = 0;
@@ -196,13 +197,13 @@ class Dunia {
     const orang = async (nama: string, x: J, syarat: Record<string, Syarat | undefined>, id?: string) => {
       id ??= (await aksiOk(k, PEMILIK, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: null, kode: `ACK-${this.orang.length}`, nama,
         jenis: "tukang", orang_badan: "orang_pribadi", ...x } }, o)).data.pelanggan.id as string;
-      this.orang.push({ nama, id, internal: x.jenis === "internal", aktif: true, syarat,
+      this.orang.push({ nama, id, internal: x.jenis === "internal", aktif: true, badan: false, syarat,
         identitas: x.nomor_identitas ? { jenis: x.jenis_identitas, nomor: x.nomor_identitas } : null });
       for (const toko of TOKO) if (syarat[toko] && id !== PLG1) await this.kirimSyarat(id, toko, syarat[toko]!, W0);
     };
     const t = (tingkat: Tingkat, limit = 0, hari = 0): Syarat => ({ tingkat, tempo: limit > 0, limit: BigInt(limit), hari });
     const nik = (n: number) => ({ jenis_identitas: "nik", nomor_identitas: `32010000000000${n}` });
-    this.orang.push({ nama: "Umum", id: UMUM, internal: false, aktif: true, identitas: null, syarat: {} });
+    this.orang.push({ nama: "Umum", id: UMUM, internal: false, aktif: true, badan: false, identitas: null, syarat: {} });
     await orang("Tukang Akar", nik(11), { [CV]: t("tukang"), [TOKO2]: t("tukang") });
     await orang("Tukang Bambu", { jenis_identitas: "npwp", nomor_identitas: "0100000000000012" }, { [CV]: t("langganan") });
     await orang("Tukang Cemara", nik(13), {});                            // no terms at all: standar in both stores
@@ -245,6 +246,16 @@ class Dunia {
   private saldo(toko: string, penerima: string): bigint {
     return this.nota.reduce((s, n) => (n.toko === toko && n.penerima === penerima && !n.akhir ? s + n.komisi! : s), 0n)
       - this.bayar.reduce((s, b) => (b.toko === toko && b.penerima === penerima && !b.batal ? s + b.bruto : s), 0n);
+  }
+  /** Σ bruto of the payments not cancelled that name the nota. */
+  private dibayarNota(n: Nota): bigint { return this.bayar.reduce((s, b) => (b.nota === n.id && !b.batal ? s + b.bruto : s), 0n); }
+  /** Decision 403: after a nota that named a recipient has ended, the warning when he has been paid more than he has earned in the store. */
+  private cekLebihBayar(nama: string, lama: Nota, j: Jawaban): void {
+    const saldo = lama.penerima ? this.saldo(lama.toko, lama.penerima) : 0n, org = lama.penerima ? this.org(lama.penerima)!.nama : "";
+    if (saldo < 0n) this.hitungan.set(`${nama}:lebih bayar`, (this.hitungan.get(`${nama}:lebih bayar`) ?? 0) + 1);
+    expect(j.peringatan.filter((x) => x.kode === "KOMISI_LEBIH_BAYAR"), "KOMISI_LEBIH_BAYAR").toEqual(saldo >= 0n ? [] : [{ kode: "KOMISI_LEBIH_BAYAR",
+      pesan: `Komisi ${org} sudah terbayar lebih Rp ${new Intl.NumberFormat("id-ID").format(-saldo)}. Kelebihannya dipotong dari komisi berikutnya.`,
+      rincian: { penerima_id: lama.penerima, nama: org, lebih: Number(-saldo) } }]);
   }
   private tingkatDi(o: Orang, toko: string): Tingkat { return o.syarat[toko]?.tingkat ?? "standar"; }
 
@@ -401,7 +412,7 @@ class Dunia {
       mutasi_uang: "sum(jumlah)", mutasi_stok: "sum(qty)", lapisan_stok: "sum(qty_sisa)", penyelesaian_stok: "0", bayar_komisi: "sum(bruto)",
       sesi_kas: "count(ditutup_pada)", proyek: "md5(string_agg(proyek::text, '' ORDER BY id))", permintaan_persetujuan: "0", log_audit: "0",
       pengaturan_pajak: "0", harga: "0", penghitung_nota: "sum(nomor_terakhir)", pindah_uang: "0", antrian_cetak: "0",
-      pelanggan: "count(*) FILTER (WHERE aktif)", syarat_pelanggan_toko: "md5(string_agg(syarat_pelanggan_toko::text, '' ORDER BY pelanggan_id, toko_id))" };
+      pelanggan: "md5(string_agg(pelanggan::text, '' ORDER BY id))", syarat_pelanggan_toko: "md5(string_agg(syarat_pelanggan_toko::text, '' ORDER BY pelanggan_id, toko_id))" };
     return (await this.k.query(`SELECT ${Object.entries(jum).map(([t, s]) => `(SELECT count(*) || '/' || coalesce((${s})::text, '') FROM ${t}) AS ${t}`).join(", ")}`)).rows[0];
   }
 
@@ -417,7 +428,7 @@ class Dunia {
     expect(j.ulangan).toBe(ulangan);
     if (harap.rincian) expect(j.rincian).toMatchObject(harap.rincian);
     if (sebelum) expect(await this.sidik(), `${nama} ${j.kode} must leave nothing behind`).toEqual(sebelum);
-    if (j.ok && !ulangan) this.riwayat.push({ uid, toko, nama, muatan, kunci, data: j.data });
+    if (j.ok && !ulangan) this.riwayat.push({ uid, toko, nama, muatan, kunci, data: j.data, peringatan: j.peringatan });
     return j;
   }
 
@@ -450,13 +461,14 @@ class Dunia {
     this.tunai(toko, r.tunai);
     this.rekening[toko]! += r.transfer;
     const n: Nota = { id: j.id, toko, tanggal: this.hariIni, total: r.total, dibayar: r.tunai + r.transfer + r.pindahan, tempo: r.tempo, lunas: 0n,
-      jatuhTempo: r.jatuhTempo, pelanggan: r.pelanggan, penerima: r.penerima, komisi: r.komisi, proyek: r.proyek, keranjang, akhir: null,
+      jatuhTempo: r.jatuhTempo, pelanggan: r.pelanggan, penerima: r.penerima, komisi: r.komisi, proyek: r.proyek, keranjang, akhir: null, tanggalAkhir: null,
       stok: r.stok, muatan };
     this.nota.push(n);
     return n;
   }
   private akhiri(n: Nota, jenis: "diganti" | "dibatalkan", kembali: bigint, metode: string | undefined): void {
     n.akhir = jenis;
+    n.tanggalAkhir = this.hariIni;
     n.dibayar -= kembali;
     if (kembali > 0n) this.uang(n.toko, metode === "tunai" ? "laci" : "rekening", -kembali);
   }
@@ -582,7 +594,9 @@ class Dunia {
 
   /** A nota to act on: mostly a live one, now and then an ended one or one of the other store. */
   private pilihNota(toko: string, saring: (n: Nota) => boolean = () => true): Nota | undefined {
-    const { r } = this, sendiri = this.nota.filter((n) => n.toko === toko && saring(n));
+    const { r } = this, semua = this.nota.filter((n) => n.toko === toko && saring(n));
+    const lunas = semua.filter((n) => !n.akhir && this.dibayarNota(n) > 0n);            // now and then one whose commission was paid
+    const sendiri = lunas.length > 0 && r.peluang(0.25) ? lunas : semua;
     const kolam = r.bobot([[sendiri.filter((n) => !n.akhir), 90], [sendiri.filter((n) => n.akhir), 6], [this.nota.filter((n) => n.toko !== toko), 4]] as const);
     return kolam.length > 0 ? r.pilih(kolam) : undefined;
   }
@@ -597,7 +611,7 @@ class Dunia {
     let n = r.peluang(0.75) ? structuredClone(lama.muatan) : this.buatNota(toko);
     if (r.peluang(0.5)) n.baris[r.int(0, n.baris.length - 1)] = this.buatBaris(toko);
     if (n.baris.length > 1 && r.peluang(0.3)) n.baris.pop();
-    if (r.peluang(0.3)) n.komisi = r.peluang(0.4) ? null : { penerima_id: r.pilih(this.orang.slice(1, 5)).id, jumlah: 0 };
+    if (r.peluang(this.dibayarNota(lama) > 0n ? 0.6 : 0.3)) n.komisi = r.peluang(0.4) ? null : { penerima_id: r.pilih(this.orang.slice(1, 5)).id, jumlah: 0 };
     if (r.peluang(0.2)) n.proyek_id = null;
     if (toko === lama.toko) this.nilaiNota(toko, n, { isi: true, koreksi: { lama, selisih: { metode: "transfer" } } });
     const tampil = BigInt(n.total_tampil), beda = tampil - lama.dibayar;
@@ -625,6 +639,8 @@ class Dunia {
     for (const [b, q] of lama.stok) b.stok += q;
     this.akhiri(lama, "diganti", kembali, selisih?.metode);
     this.catatNota(toko, { versi: 1, ...n, pembayaran: lama.muatan.pembayaran }, h.rencana!, j.data.nota_baru);
+    this.cekLebihBayar("koreksi_nota", lama, j);
+    if (lama.penerima && h.rencana!.penerima !== lama.penerima && this.saldo(toko, lama.penerima) < 0n) this.hitungan.set("koreksi_nota:lebih bayar, penerima lain", 1);
   }
 
   private async batalkanNota(): Promise<void> {
@@ -637,12 +653,13 @@ class Dunia {
     if (harap === OK && isi !== kembali > 0n) harap = kembali > 0n ? tolak("PENGEMBALIAN_WAJIB", { jumlah: Number(kembali) }) : tolak("MUATAN_TIDAK_VALID");
     if (harap === OK) harap = this.pakaiSetuju(setuju, toko, "batalkan", n, n.total, kembali);
     if (harap === OK && isi && metode === "tunai") harap = this.laci(toko);
-    await this.kirim(uid, toko, "batalkan_nota", { versi: 1, nota_id: n.id, alasan: "Batal uji acak", persetujuan_id: setuju,
+    const j = await this.kirim(uid, toko, "batalkan_nota", { versi: 1, nota_id: n.id, alasan: "Batal uji acak", persetujuan_id: setuju,
       pengembalian: isi ? { metode } : null }, harap);
     if (harap !== OK) return;
     this.setuju.find((s) => s.id === setuju)!.terpakai = true;
     for (const [b, q] of n.stok) b.stok += q;
     this.akhiri(n, "dibatalkan", kembali, metode);
+    this.cekLebihBayar("batalkan_nota", n, j);
   }
 
   private async pelunasan(): Promise<void> {
@@ -661,7 +678,7 @@ class Dunia {
     this.uang(toko, metode === "tunai" ? "laci" : "rekening", jumlah);
   }
 
-  /** bayar_komisi (4.10 "Komisi", decisions 389-391, 399). */
+  /** bayar_komisi (4.10 "Komisi", decisions 389-391, 399-401). */
   private async bayarKomisi(): Promise<void> {
     const { r } = this, toko = this.toko(), hari = this.hariIni;
     const berhak = this.orang.filter((o) => this.saldo(toko, o.id) > 0n);
@@ -669,11 +686,13 @@ class Dunia {
     const saldo = this.saldo(toko, id);
     const tempat = r.bobot([["laci", 60], ["rekening", 22], ["kas", 18]] as const);
     const uid = r.peluang(0.94) ? (tempat === "laci" ? this.siapa(toko) : PEMILIK) : this.siapa(toko);
-    const bruto = r.bobot([[maks(1n, saldo), 40], [r.uang(1n, maks(1n, saldo)), 30], [r.uang(1n, 60n), o.identitas ? 6 : 40], [maks(1n, saldo) + r.uang(1n, 500n), 12],
-      [r.uang(1n, 30000n), 9], [0n, 1]] as const);
     const punya = this.nota.filter((n) => n.toko === toko && n.penerima === id);
     const kolam = r.bobot<Nota[] | null>([[null, 45], [punya.filter((n) => !n.akhir), 40], [punya.filter((n) => n.akhir), 7], [this.nota, 8]]);
     const nota = kolam && kolam.length > 0 ? r.pilih(kolam) : null;
+    // decision 400: a payment that names a nota is bounded by that nota too
+    const ruang = nota?.komisi ? nota.komisi - this.dibayarNota(nota) : saldo, batas = min(saldo, ruang);
+    const bruto = r.bobot([[maks(1n, batas), 40], [r.uang(1n, maks(1n, batas)), 30], [r.uang(1n, 60n), o.identitas ? 6 : 40], [maks(1n, batas) + r.uang(1n, 500n), 12],
+      [r.uang(1n, 30000n), 9], [maks(1n, saldo), nota ? 8 : 0], [0n, 1]] as const);
     const pj = this.pajakPada(toko), pph21 = pj ? bb(bruto * pj.dasar * pj.tarif, 1_000_000n) : 0n, neto = bruto - pph21;
     const tampil = r.peluang(0.05) ? neto + 1n : neto, org = this.org(id);
 
@@ -682,10 +701,14 @@ class Dunia {
     if (harap === OK && tempat !== "laci" && ANGGOTA[uid]![toko] !== "pemilik") harap = tolak("PERAN_TIDAK_BOLEH", { kolom: "tempat" });
     if (harap === OK) harap = tempat === "laci" ? this.laci(toko) : hari < MULAI_JUAL[toko]! ? tolak("BELUM_MULAI_JUAL") : OK;
     if (harap === OK && (!org || org.id === UMUM)) harap = tolak("KOMISI_PENERIMA_TIDAK_VALID");
+    if (harap === OK && org!.badan) harap = tolak("KOMISI_BADAN_DITAHAN", { penerima_id: id });              // decision 401
     if (harap === OK && nota && (nota.toko !== toko || nota.penerima !== id)) harap = tolak("NOTA_TIDAK_DITEMUKAN");
     if (harap === OK && nota?.akhir) harap = tolak("NOTA_SUDAH_BERAKHIR");
     if (harap === OK && !pj) harap = tolak("PENGATURAN_PAJAK_TIDAK_ADA");
-    if (harap === OK && bruto > saldo) harap = tolak("KOMISI_MELEBIHI_SALDO", { saldo: Number(saldo) });
+    if (harap === OK && bruto > batas) {
+      harap = tolak("KOMISI_MELEBIHI_SALDO", { saldo: Number(batas) });
+      if (bruto <= saldo) this.hitungan.set("bayar_komisi:batas nota", (this.hitungan.get("bayar_komisi:batas nota") ?? 0) + 1);
+    }
     if (harap === OK && pj!.dasar > 0n && pj!.tarif > 0n && !org!.identitas) harap = tolak("KOMISI_PERLU_IDENTITAS");
     if (harap === OK && neto < 1n) harap = tolak("KOMISI_TIDAK_VALID");
     if (harap === OK && tampil !== neto) harap = tolak("KOMISI_BERUBAH", { bruto: Number(bruto), pph21: Number(pph21), neto: Number(neto) });
@@ -831,16 +854,32 @@ class Dunia {
     await this.kirim(PEMILIK, toko, "simpan_syarat_pelanggan", this.muatanSyarat(o.id, s), OK);
     o.syarat[toko] = s;
   }
-  /** A recipient switched off or on, or given / losing his NIK. */
+  /**
+   * A recipient switched off or on, given / losing / changing his NIK, renamed, or turned into a business and back; by the owner or a cashier.
+   * Decision 402: once he has a payment (cancelled or not, of any store) and a stored 16-digit number, his identity, name and kind are the
+   * owner's; the first number may be entered by any selling role.
+   */
   private async pelangganBaru(): Promise<void> {
     const { r } = this, mati = this.orang.find((o) => !o.aktif), o = mati ?? r.pilih(this.orang.slice(1, 5));
-    const isi: J = { id: o.id };
-    if (mati || r.peluang(0.5)) isi.aktif = !o.aktif;
-    else if (o.identitas) { isi.jenis_identitas = null; isi.nomor_identitas = null; }
-    else { isi.jenis_identitas = "nik"; isi.nomor_identitas = "3201000000000099"; }
-    await this.kirim(PEMILIK, CV, "simpan_pelanggan", { versi: 1, pelanggan: isi }, OK);
+    const uid = r.peluang(0.5) ? PEMILIK : this.siapa(CV), isi: J = { id: o.id }, nik = { jenis_identitas: "nik", nomor_identitas: `32010000000000${r.int(50, 99)}` };
+    if (mati || r.peluang(0.3)) isi.aktif = !o.aktif;
+    else if (o.badan && r.peluang(0.8)) isi.orang_badan = "orang_pribadi";
+    else {
+      r.bobot<() => void>([[() => Object.assign(isi, o.identitas && r.peluang(0.5) ? { jenis_identitas: null, nomor_identitas: null } : nik), 6],
+        [() => { isi.nama = o.nama.endsWith(" Uji") ? o.nama.slice(0, -4) : `${o.nama} Uji`; }, 2], [() => { isi.orang_badan = "badan"; }, 2],
+        [() => { isi.telepon = `0800-${r.int(1000, 9999)}`; }, 1]])();
+    }
+    const baru = "nomor_identitas" in isi ? (isi.nomor_identitas ? { jenis: "nik", nomor: isi.nomor_identitas as string } : null) : o.identitas;
+    const ubah = [["jenis_identitas", baru?.jenis !== o.identitas?.jenis], ["nomor_identitas", baru?.nomor !== o.identitas?.nomor],
+      ["nama", (isi.nama ?? o.nama) !== o.nama], ["orang_badan", "orang_badan" in isi && (isi.orang_badan === "badan") !== o.badan]].find((x) => x[1])?.[0];
+    let harap = this.izin(uid, CV, "simpan_pelanggan");
+    if (harap === OK && uid !== PEMILIK && ubah && o.identitas && this.bayar.some((b) => b.penerima === o.id)) harap = tolak("UBAH_KHUSUS_PEMILIK", { kolom: ubah });
+    await this.kirim(uid, CV, "simpan_pelanggan", { versi: 1, pelanggan: isi }, harap);
+    if (harap !== OK) return;
     if ("aktif" in isi) o.aktif = isi.aktif;
-    else o.identitas = isi.nomor_identitas ? { jenis: "nik", nomor: isi.nomor_identitas } : null;
+    if ("orang_badan" in isi) o.badan = isi.orang_badan === "badan";
+    o.nama = isi.nama ?? o.nama;
+    o.identitas = baru;
   }
   private async stokBaru(): Promise<void> {
     const b = this.r.pilih(this.barang), qty = this.r.int(5, 80);
@@ -855,6 +894,7 @@ class Dunia {
     if (r.peluang(0.75)) {
       const j = await this.kirim(x.uid, x.toko, x.nama, x.muatan, OK, x.kunci, true);
       expect(j.data).toEqual(x.data);
+      expect(j.peringatan).toEqual(x.peringatan);
     } else if (r.peluang(0.5)) await this.kirim(x.uid === PEMILIK ? KASIR : PEMILIK, x.toko, x.nama, x.muatan, tolak("KUNCI_SUDAH_DIPAKAI"), x.kunci);
     else await this.kirim(x.uid, x.toko, x.nama, { ...x.muatan, catatan: "Lain dari yang pertama" }, tolak("KUNCI_SUDAH_DIPAKAI"), x.kunci);
   }
@@ -869,7 +909,7 @@ class Dunia {
       [() => this.simpanNota(), 27], [() => this.simpanKeranjang(), 6], [() => this.koreksiNota(), 9], [() => this.batalkanNota(), 6],
       [() => this.pelunasan(), 3], [() => this.bayarKomisi(), 21], [() => this.batalkanBayar(), 5], [() => this.simpanProyek(), 5],
       [() => this.kasMasuk(), 1.5], [() => this.kasKeluar(), 2.5], [() => this.pindahUang(), 2.5], [() => this.pajakBaru(), 1.5],
-      [() => this.hargaBaru(), 1.5], [() => this.syaratBaru(), 1], [() => this.pelangganBaru(), 1.5], [() => this.stokBaru(), 1],
+      [() => this.hargaBaru(), 1.5], [() => this.syaratBaru(), 1], [() => this.pelangganBaru(), 3], [() => this.stokBaru(), 1],
       [() => this.bukaSesi(this.toko()), 0.5], [() => this.tutupSesi(), 1.5], [() => this.besok(), 2], [() => this.ulang(), 4],
     ])();
   }
@@ -894,18 +934,32 @@ class Dunia {
 
     // every payment, and its money rows: −neto, and the plus mirror once when cancelled
     expect(peta((await bacaView(k, "VBayarKomisi", "true")).map((x) => [String(x.bayar_komisi_id), [x.toko_id, x.penerima_id, x.bruto, x.dasar_persen,
-      x.tarif_bp, x.pph21, x.neto, x.tempat, x.nota_id, x.nomor_identitas, x.status].map(String)])), "VBayarKomisi").toEqual(
+      x.tarif_bp, x.pph21, x.neto, x.tempat, x.nota_id, x.nomor_identitas, x.status, x.nota_status, x.orang_badan].map(String)])), "VBayarKomisi").toEqual(
       peta(this.bayar.map((b) => [b.id, [b.toko, b.penerima, b.bruto, b.dasar, b.tarif, b.pph21, b.neto, b.tempat, b.nota, b.identitas,
-        b.batal ? "dibatalkan" : "dibayar"].map(String)])));
+        b.batal ? "dibatalkan" : "dibayar", b.nota && (this.nota.find((n) => n.id === b.nota)!.akhir ?? "aktif"),
+        this.org(b.penerima)!.badan ? "badan" : "orang_pribadi"].map(String)])));
     expect(peta((await q(`SELECT bayar_komisi_id AS id, string_agg(jumlah::text, ',' ORDER BY jumlah) AS u FROM mutasi_uang
       WHERE bayar_komisi_id IS NOT NULL OR jenis = 'komisi_dibayar' GROUP BY 1`)).map((x) => [String(x.id), x.u])), "komisi_dibayar rows").toEqual(
       peta(this.bayar.map((b) => [b.id, b.batal ? `-${b.neto},${b.neto}` : `-${b.neto}`])));
 
     // every nota: which still count, the commission, the project, what was paid
     expect(peta((await bacaView(k, "VKomisiNota")).map((x) => [String(x.nota_id), [x.toko_id, x.status, x.penerima_id, x.komisi_jumlah, x.proyek_id,
-      x.pelanggan_id, x.total].map(String)])), "VKomisiNota").toEqual(
+      x.pelanggan_id, x.total, x.tukang_id, x.tukang_nama, x.dibayar_nota, hariDb(x.berakhir_tanggal)].map(String)])), "VKomisiNota").toEqual(
       peta(this.nota.filter((n) => n.penerima || n.proyek).map((n) => [n.id, [n.toko, n.akhir ?? "aktif", n.penerima, n.komisi, n.proyek,
-        n.pelanggan, n.total].map(String)])));
+        n.pelanggan, n.total, ...((t) => [t.id, t.nama])(this.org(n.penerima ?? this.proyek.find((p) => p.id === n.proyek)!.tukang)!), this.dibayarNota(n),
+        n.tanggalAkhir].map(String)])));
+    // decision 404: + on the day of the sale, - on the day it ended
+    expect(peta((await bacaView(k, "VKomisiMargin")).map((x) => [`${x.nota_id}/${x.arah}`, [x.toko_id, hariDb(x.tanggal), x.penerima_id, x.jumlah].map(String)])),
+      "VKomisiMargin").toEqual(peta(this.nota.filter((n) => n.penerima).flatMap((n) => [[`${n.id}/jual`, [n.toko, n.tanggal, n.penerima, n.komisi].map(String)] as const,
+        ...(n.akhir ? [[`${n.id}/balik`, [n.toko, n.tanggalAkhir, n.penerima, -n.komisi!].map(String)] as const] : [])])));
+    // decision 406: who still has a balance, with the day of his newest nota that counts
+    expect(peta((await bacaView(k, "VKomisiBelumDibayar")).map((x) => [`${x.toko_id}/${x.penerima_id}`,
+      [x.nama, x.orang_badan, x.identitas_lengkap, x.saldo, hariDb(x.nota_terakhir)].map(String)])), "VKomisiBelumDibayar").toEqual(
+      peta(TOKO.flatMap((t) => this.orang.filter((o) => this.saldo(t, o.id) >= 1n).map((o) => [`${t}/${o.id}`, [o.nama, o.badan ? "badan" : "orang_pribadi",
+        !!o.identitas, this.saldo(t, o.id), this.nota.filter((n) => n.toko === t && n.penerima === o.id && !n.akhir).map((n) => n.tanggal).sort().at(-1)].map(String)] as const))));
+    // decision 409: the audit row of a nota with a commission holds its recipient and amount
+    expect(peta((await q(`SELECT rekaman_id AS id, sesudah -> 'komisi' AS x FROM log_audit WHERE tabel = 'nota' AND (sesudah -> 'komisi' ->> 'komisi')::bigint > 0`))
+      .map((x) => [x.id, `${x.x.penerima_id}/${x.x.komisi}`])), "audit").toEqual(peta(this.nota.filter((n) => n.penerima).map((n) => [n.id, `${n.penerima}/${n.komisi}`])));
     expect(peta((await q(`SELECT id, total::text || '/' || _dibayar(id) || '/' || coalesce(komisi_jumlah, 0) AS x FROM nota`)).map((x) => [x.id, x.x])), "nota").toEqual(
       peta(this.nota.map((n) => [n.id, `${n.total}/${n.dibayar}/${n.komisi ?? 0n}`])));
     // a refused save burns no number: each store's day counts 1, 2, 3 ...
@@ -978,6 +1032,9 @@ function randomUUIDSemu(r: Acak): string {
   return `00000000-0000-4000-8000-0000${r.int(0x10000000, 0x7fffffff).toString(16).padStart(8, "0")}`;
 }
 
+/** A date column as pg reads it (a Date at local midnight) as its text; null stays null. */
+const hariDb = (x: unknown): string | null => (x instanceof Date ? [x.getFullYear(), x.getMonth() + 1, x.getDate()].map((n) => String(n).padStart(2, "0")).join("-") : null);
+
 /** One run in its own database; `siapkan` may change that database first (used to prove that the run catches a mistake). */
 export async function jalankanAcak(benih: number, langkah: number, siapkan?: (k: pg.Client) => Promise<void>): Promise<Map<string, number>> {
   const db = await isiUji(`komisi_acak_${benih}`);
@@ -1005,7 +1062,8 @@ describe("komisi: random runs against the model", () => {
       "bayar_komisi:KOMISI_MELEBIHI_SALDO", "bayar_komisi:KOMISI_PERLU_IDENTITAS", "bayar_komisi:KOMISI_BERUBAH", "bayar_komisi:NOTA_SUDAH_BERAKHIR",
       "bayar_komisi:NOTA_TIDAK_DITEMUKAN", "bayar_komisi:SALDO_KAS_KURANG", "bayar_komisi:BUKAN_ANGGOTA", "batalkan_bayar_komisi:OK",
       "batalkan_bayar_komisi:BAYAR_KOMISI_SUDAH_BATAL", "simpan_proyek:OK", "simpan_proyek:PROYEK_SUDAH_ADA", "tambah_pengaturan_pajak:OK",
-      "catat_kas_keluar:KOMISI_LEWAT_MENU_KOMISI", "tutup_sesi_kas:OK", "buka_sesi_kas:OK"];
+      "bayar_komisi:batas nota", "bayar_komisi:KOMISI_BADAN_DITAHAN", "simpan_pelanggan:OK", "simpan_pelanggan:UBAH_KHUSUS_PEMILIK",
+      "koreksi_nota:lebih bayar", "koreksi_nota:lebih bayar, penerima lain", "batalkan_nota:lebih bayar", "catat_kas_keluar:KOMISI_LEWAT_MENU_KOMISI", "tutup_sesi_kas:OK", "buka_sesi_kas:OK"];
     expect(wajib.filter((x) => !jumlah.has(x))).toEqual([]);
   });
 

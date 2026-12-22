@@ -76,15 +76,14 @@ afterAll(async () => {
 
 describe("bayar_komisi from the drawer", () => {
   let NOTA = "";
-  it("a kasir pays 11,100 of a 13,515 balance: PPh 21 bb(277.5) = 278, neto 10,822; the stored figures; the drawer is 10,822 less", async () => {
-    NOTA = await jualKomisi(P.a);
-    await jualKomisi(P.a);
-    await jualKomisi(P.a);
-    expect(await saldo(P.a)).toBe(13515);
+  it("a kasir pays 11,100 of a 13,514 balance: PPh 21 bb(277.5) = 278, neto 10,822; the stored figures; the drawer is 10,822 less", async () => {
+    // [rev 3.54] (decision 400) the nota named carries the whole 13,514 (3 sheets: 15,000 -> 13,514): a payment never exceeds its nota
+    NOTA = await jualKomisi(P.a, { baris: [trip("3")], komisi: { penerima_id: P.a, jumlah: 13514 } });
+    expect(await saldo(P.a)).toBe(13514);
     const sebelum = await laci();
     const j = await bayar(KASIR, P.a, 11100, { nota_id: NOTA, catatan: "Nota pertama", neto_tampil: 10822 });
     expect(j.ok, JSON.stringify(j)).toBe(true);
-    expect(j.data.saldo).toBe(2415);
+    expect(j.data.saldo).toBe(2414);
     expect(j.data.bayar_komisi).toMatchObject({ toko_id: CV, penerima_id: P.a, tanggal: "2027-01-05", bruto: 11100, dasar_persen: 50,
       tarif_bp: 500, pph21: 278, neto: 10822, tempat: "laci", sesi_kas_id: SESI, nota_id: NOTA, penerima_nama: "Tukang Uji Kamboja",
       jenis_identitas: "nik", nomor_identitas: "3201000000000101", catatan: "Nota pertama", dibuat_oleh: KASIR });
@@ -93,11 +92,11 @@ describe("bayar_komisi from the drawer", () => {
       membalik_mutasi_id: null });
     P.bayar1 = j.data.bayar_komisi.id;
     expect(await laci()).toBe(sebelum - 10822);
-    expect(await saldo(P.a)).toBe(2415);
+    expect(await saldo(P.a)).toBe(2414);
     const a = await k.query("SELECT tabel, sesudah FROM log_audit WHERE rekaman_id = $1", [j.data.mutasi_uang.id]);
     expect(a.rows).toHaveLength(1);
     expect(a.rows[0]).toMatchObject({ tabel: "mutasi_uang", sesudah: { jenis: "komisi_dibayar", jumlah: -10822, bayar_komisi_id: P.bayar1,
-      bruto: 11100, pph21: 278, neto: 10822, saldo_sesudah: 2415 } });
+      bruto: 11100, pph21: 278, neto: 10822, saldo_sesudah: 2414 } });
   });
 
   it("the worked example 10,000 -> PPh 21 250, neto 9,750; 1 -> 0 / 1", async () => {
@@ -119,8 +118,8 @@ describe("bayar_komisi from the drawer", () => {
   });
 
   it("more than the balance is KOMISI_MELEBIHI_SALDO {saldo}; the whole balance is paid", async () => {
-    expect(tolak(await bayar(KASIR, P.a, 2416))).toEqual(["KOMISI_MELEBIHI_SALDO", { saldo: 2415 }]);
-    const j = await bayar(KASIR, P.a, 2415);
+    expect(tolak(await bayar(KASIR, P.a, 2415))).toEqual(["KOMISI_MELEBIHI_SALDO", { saldo: 2414 }]);
+    const j = await bayar(KASIR, P.a, 2414);
     expect(j.ok, JSON.stringify(j)).toBe(true);
     expect(j.data.saldo).toBe(0);
     expect(tolak(await bayar(KASIR, P.a, 1, { neto_tampil: 1 }))).toEqual(["KOMISI_MELEBIHI_SALDO", { saldo: 0 }]);
@@ -346,7 +345,7 @@ describe("the owner's views", () => {
   it("VBayarKomisi: P.a's payments with figures, status, the cancellation and the payer's name", async () => {
     const v = await bacaView(k, "VBayarKomisi", "penerima_id = $1 ORDER BY toko_id, dibuat_pada, bruto DESC", [P.a]);
     expect(v.map((x) => [x.toko_id, Number(x.bruto), Number(x.pph21), Number(x.neto), x.tempat, x.status])).toEqual([
-      [CV, 11100, 278, 10822, "laci", "dibatalkan"], [CV, 2415, 60, 2355, "laci", "dibayar"], [TOKO2, 10000, 250, 9750, "laci", "dibayar"]]);
+      [CV, 11100, 278, 10822, "laci", "dibatalkan"], [CV, 2414, 60, 2354, "laci", "dibayar"], [TOKO2, 10000, 250, 9750, "laci", "dibayar"]]);
     expect(v[0]).toMatchObject({ bayar_komisi_id: P.bayar1, alasan_batal: "Salah orang uji", dibatalkan_oleh: PEMILIK, dibuat_oleh: KASIR,
       penerima_nama: "Tukang Uji Kamboja", jenis_identitas: "nik", nomor_identitas: "3201000000000101", dasar_persen: 50, tarif_bp: 500 });
     expect(v[0]!.nota_nomor).toMatch(/^CV-/);
@@ -357,7 +356,7 @@ describe("the owner's views", () => {
   it("VSaldoKomisi: accrued, paid and PPh 21 without the cancelled payment; balance = _saldo_komisi; per store", async () => {
     const v = await bacaView(k, "VSaldoKomisi", "penerima_id = $1 ORDER BY toko_id", [P.a]);
     expect(v.map((x) => [x.toko_id, Number(x.akrual), Number(x.dibayar), Number(x.pph21), Number(x.saldo), x.identitas_lengkap, x.nama])).toEqual([
-      [CV, 13515, 2415, 60, 11100, true, "Tukang Uji Kamboja"], [TOKO2, 10000, 10000, 250, 0, true, "Tukang Uji Kamboja"]]);
+      [CV, 13514, 2414, 60, 11100, true, "Tukang Uji Kamboja"], [TOKO2, 10000, 10000, 250, 0, true, "Tukang Uji Kamboja"]]);
     const b = await bacaView(k, "VSaldoKomisi", "penerima_id = $1", [P.b]);
     expect(b.map((x) => [Number(x.akrual), Number(x.dibayar), Number(x.saldo)])).toEqual([[9010, 4505, 4505]]);
     const plg = await bacaView(k, "VSaldoKomisi", "penerima_id = $1", [PLG1]);

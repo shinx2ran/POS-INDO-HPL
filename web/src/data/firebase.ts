@@ -33,7 +33,7 @@ import {
 import { connectFunctionsEmulator, type Functions, getFunctions, httpsCallable } from "firebase/functions";
 import { type Adapter, GalatMasuk, GalatTransport, type MasukanPutusan, type PenggunaAuth } from "./adapter.ts";
 import { notaDariBaca } from "./cetak.ts";
-import type { FilterCekFaktur, FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan, FilterBayarKomisi, FilterHarian, FilterKomisiNota, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
+import type { FilterCekFaktur, FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan, FilterBayarKomisi, FilterHarian, FilterKomisiMargin, FilterKomisiNota, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { keAnggotaToko } from "./anggota.ts";
 import { keKartuStok } from "./kartu-stok.ts";
 import { keAsetTetap, kePinjaman, keSaldoAwal, type AsetTetap, type Pinjaman, type SaldoAwal } from "./keuangan.ts";
@@ -42,7 +42,7 @@ import { keBiayaKantor, keKategoriBiaya, type BiayaKantorBaris, type KategoriBia
 import { type FilterPo, keKopPo, kePo, kePoBaris, type PoDetail, type PoRingkas } from "./po.ts";
 import { type Karyawan, keKaryawan, keSlipGaji, type SlipGaji } from "./gaji.ts";
 import { keMutasiSesiKas, keSesiKasTutup } from "./sesi-kas.ts";
-import { peta, tanpaKosong } from "./laporan-peta.ts";
+import { peta, polaCari, tanpaKosong } from "./laporan-peta.ts";
 import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import { type DataHitungPc, type HasilBuatTautan, type MasukanBuatTautan, petaOpname } from "./opname.ts";
 import type {
@@ -157,7 +157,7 @@ const kePelanggan = (r: R, toko: string): PelangganToko => ({
 
 const keProyek = (r: R): ProyekToko => ({
   proyekId: u(r.proyekId), nama: String(r.nama), tukangId: u(r.tukangId), tukangNama: String(r.tukangNama ?? ""), tukangTerimaKomisi: r.tukangTerimaKomisi === true,
-  pemilikRumah: s(r.pemilikRumah), alamat: s(r.alamat), catatan: s(r.catatan), aktif: r.aktif !== false,
+  tukangAktif: r.tukangAktif === true, pemilikRumah: s(r.pemilikRumah), alamat: s(r.alamat), catatan: s(r.catatan), aktif: r.aktif !== false,
 });
 
 const keRiwayat = (r: R, toko: string): BarisRiwayat => ({
@@ -340,27 +340,25 @@ export class AdapterFirebase implements Adapter {
     }));
   }
   async daftarPelanggan(toko: string, cari: string, batas: number, lewati: number) {
-    return ambilDaftar(await this.baca("DaftarPelanggan", { toko, cari, batas, lewati }), "vPelangganTokos").map((r) => kePelanggan(r, toko));
+    return ambilDaftar(await this.baca("CariPelanggan", { toko, pola: polaCari(cari), batas, lewati }), "vPelangganTokos").map((r) => kePelanggan(r, toko));
+  }
+  async cariPenerimaKomisi(toko: string, cari: string, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("CariPenerimaKomisi", { toko, pola: polaCari(cari), batas, lewati }), "vPelangganTokos").map((r) => kePelanggan(r, toko));
   }
   async pelangganById(toko: string, id: string) {
     const r = ambilDaftar(await this.baca("PelangganById", { toko, id }), "vPelangganTokos")[0];
     return r ? kePelanggan(r, toko) : null;
   }
-  async daftarProyek(toko: string, cari: string, batas: number, lewati: number, opsi?: { tukang?: string | null; aktif?: boolean | null }) {
+  async daftarProyek(toko: string, cari: string, batas: number, lewati: number,
+    opsi?: { tukang?: string | null; aktif?: boolean | null; tukangAktif?: boolean | null }) {
     // a filter not used is left out, never sent as null: `{ eq: null }` means IS NULL in SQL Connect and would find nothing
     const aktif = opsi?.aktif === undefined ? true : opsi.aktif;
-    return ambilDaftar(await this.baca("DaftarProyek", { toko, cari, ...tanpaKosong({ tukang: opsi?.tukang, aktif }), batas, lewati }), "vProyeks").map(keProyek);
+    const saring = tanpaKosong({ tukang: opsi?.tukang, aktif, tukangAktif: opsi?.tukangAktif });
+    return ambilDaftar(await this.baca("DaftarProyek", { toko, pola: polaCari(cari), ...saring, batas, lewati }), "vProyeks").map(keProyek);
   }
-  /** DaftarProyek has no by-id form (the list is small): the pages (all projects, active or not) are read until the id is met. */
   async proyekById(toko: string, id: string) {
-    const kecil = id.toLowerCase();
-    for (let lewati = 0; lewati < 2000; lewati += 100) {
-      const hal = await this.daftarProyek(toko, "", 100, lewati, { aktif: null });
-      const p = hal.find((x) => x.proyekId.toLowerCase() === kecil);
-      if (p) return p;
-      if (hal.length < 100) return null;
-    }
-    return null;
+    const r = ambilDaftar(await this.baca("ProyekById", { toko, id }), "vProyeks")[0];
+    return r ? keProyek(r) : null;
   }
   async notaById(toko: string, id: string) {
     const r = ambilDaftar(await this.baca("NotaById", { toko, id }), "notas")[0];
@@ -598,6 +596,12 @@ export class AdapterFirebase implements Adapter {
   }
   async bayarKomisi(toko: string, f: FilterBayarKomisi, batas: number, lewati: number) {
     return ambilDaftar(await this.baca("BayarKomisi", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vBayarKomisis").map(peta.bayarKomisi);
+  }
+  async komisiMargin(toko: string, f: FilterKomisiMargin, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("KomisiMargin", { toko, dari: f.dari, sampai: f.sampai, batas, lewati }), "vKomisiMargins").map(peta.komisiMargin);
+  }
+  async komisiBelumDibayar(toko: string, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("KomisiBelumDibayar", { toko, batas, lewati }), "vKomisiBelumDibayars").map(peta.komisiBelumDibayar);
   }
   async saldoKomisi(toko: string, penerima: string | null, batas: number, lewati: number) {
     return ambilDaftar(await this.baca("SaldoKomisi", { toko, ...tanpaKosong({ penerima }), batas, lewati }), "vSaldoKomisis").map(peta.saldoKomisi);

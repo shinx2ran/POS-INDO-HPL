@@ -539,8 +539,8 @@ variables (add beside them).
   and a stored 16-digit NPWP/NIK is treated like a `terima_komisi` customer (jenis_identitas, nomor_identitas, nama,
   orang_badan: `UBAH_KHUSUS_PEMILIK`). The first entry of an identity stays open to the cashier.
 - R1d (403) **Warnings when a paid commission is left behind**: `batalkan_nota` and `koreksi_nota` add a `peringatan`
-  `KOMISI_LEBIH_BAYAR {penerima_id, lebih}` when the old nota had a commission and the recipient's balance in the store is
-  below 0 after the action: "Komisi <nama> untuk nota ini sudah dibayar. Kelebihan Rp <lebih> dipotong dari komisi berikutnya."
+  `KOMISI_LEBIH_BAYAR {penerima_id, nama, lebih}` when the old nota had a commission and the recipient's balance in the store is
+  below 0 after the action: "Komisi <nama> sudah terbayar lebih Rp <lebih>. Kelebihannya dipotong dari komisi berikutnya."
 - R1e (404) **Commission in a period follows the sale and the ending, each on its own date** (as `VPenjualanMargin`, spec 8.6,
   decision 323): new view `VKomisiMargin` (one row +komisi on `nota.tanggal`, one row -komisi on `kejadian_nota.tanggal` of the
   event that ended it; toko, tanggal, arah `jual`|`balik`, nota, nomor, penerima, jumlah) and the owner's query

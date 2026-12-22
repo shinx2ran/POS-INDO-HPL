@@ -275,6 +275,9 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('KOMISI_LEWAT_MENU_KOMISI', 'Komisi dibayar lewat menu Proyek & Komisi atau saat nota disimpan, supaya tercatat atas nama tukangnya.'),
     ('BAYAR_KOMISI_TIDAK_DITEMUKAN', 'Pembayaran komisi tidak ditemukan.'),
     ('BAYAR_KOMISI_SUDAH_BATAL', 'Pembayaran komisi ini sudah dibatalkan.'),
+    -- [rev 3.54] decisions 401 and 403; the second is a warning whose {nama} and {lebih} _peringatan_komisi_lebih fills in
+    ('KOMISI_BADAN_DITAHAN', 'Komisi untuk badan usaha belum bisa dibayar: menunggu jawaban konsultan pajak. Komisinya tetap tercatat.'),
+    ('KOMISI_LEBIH_BAYAR', 'Komisi {nama} sudah terbayar lebih Rp {lebih}. Kelebihannya dipotong dari komisi berikutnya.'),
     -- the guard codes of Appendix A (PT422 messages of 0030_penjaga.sql; the device sees ATURAN_DILANGGAR,
     -- a screen showing daftar_galat.rincian.message can look these up)
     ('TULIS_LANGSUNG_DITOLAK', 'Tulis langsung ke tabel ditolak'),

@@ -72,10 +72,50 @@ query DaftarPelanggan($toko: UUID!, $cari: String!, $batas: Int!, $lewati: Int!)
   }
 }
 
+# [rev 3.54] operasional, class jual (decision 407). DaftarPelanggan with a search that ignores case: $pola is a LIKE
+# pattern, "%text%" with \, % and _ of the typed text escaped by \ ("%" or "%%" finds all). Same fields, checks and order
+# (the id last, so pages of customers of one name never skip or repeat a row). DaftarPelanggan stays for older devices.
+query CariPelanggan($toko: UUID!, $pola: String!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
+  vPelangganTokos(where: { _and: [{ tokoId: { eq: $toko } }, { aktif: { eq: true } },
+      { _or: [{ nama: { pattern: { like: $pola, ignoreCase: true } } }, { kode: { pattern: { like: $pola, ignoreCase: true } } }] }] },
+    orderBy: [{ nama: ASC }, { pelangganId: ASC }], limit: $batas, offset: $lewati) {
+    pelangganId kode nama telepon alamat jenis orangBadan jenisIdentitas identitasAkhir identitasLengkap jenisNotaBiasa
+    terimaKomisi catatanKasir aktif tingkatHarga tempoAktif limitTempo lamaTempoHari saldoTempo saldoLewat
+  }
+}
+
+# [rev 3.54] operasional, class jual (decision 407). Who may be named as a commission recipient (5.3 step 14: active, never
+# Umum, never internal), the regular commission tukang (terimaKomisi) first, then by name; $pola as in CariPelanggan.
+query CariPenerimaKomisi($toko: UUID!, $pola: String!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
+  vPelangganTokos(where: { _and: [{ tokoId: { eq: $toko } }, { aktif: { eq: true } }, { jenis: { ne: "internal" } },
+      { pelangganId: { ne: "00000000-0000-0000-0000-000000000001" } },
+      { _or: [{ nama: { pattern: { like: $pola, ignoreCase: true } } }, { kode: { pattern: { like: $pola, ignoreCase: true } } }] }] },
+    orderBy: [{ terimaKomisi: DESC }, { nama: ASC }, { pelangganId: ASC }], limit: $batas, offset: $lewati) {
+    pelangganId kode nama telepon alamat jenis orangBadan jenisIdentitas identitasAkhir identitasLengkap jenisNotaBiasa
+    terimaKomisi catatanKasir aktif tingkatHarga tempoAktif limitTempo lamaTempoHari saldoTempo saldoLewat
+  }
+}
+
 # [rev 3.52] operasional, class jual (decision 385). The project picker (8.3 VProyek): a project is shared by both
 # stores; $tukang narrows to one tukang's projects (the commission recipient must be the project's tukang); $aktif
-# true hides the inactive ones (the picker), null lists all (the project list). The filter is one _and, as above.
-query DaftarProyek($toko: UUID!, $cari: String!, $tukang: UUID, $aktif: Boolean, $batas: Int!, $lewati: Int!)
+# true hides the inactive ones (the picker), left out lists all (the project list; an explicit null finds nothing).
+# [rev 3.54] (decision 407) $pola as in CariPelanggan, on the project's name, its tukang and the house owner;
+# $tukangAktif true hides the projects whose tukang may not be named on a nota now. The filter is one _and, as above.
+query DaftarProyek($toko: UUID!, $pola: String!, $tukang: UUID, $aktif: Boolean, $tukangAktif: Boolean, $batas: Int!, $lewati: Int!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
   anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
@@ -84,9 +124,41 @@ query DaftarProyek($toko: UUID!, $cari: String!, $tukang: UUID, $aktif: Boolean,
     @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
     @redact { peran }
   vProyeks(where: { _and: [{ tokoId: { eq: $toko } }, { tukangId: { eq: $tukang } }, { aktif: { eq: $aktif } },
-      { _or: [{ nama: { contains: $cari } }, { tukangNama: { contains: $cari } }, { pemilikRumah: { contains: $cari } }] }] },
+      { tukangAktif: { eq: $tukangAktif } },
+      { _or: [{ nama: { pattern: { like: $pola, ignoreCase: true } } }, { tukangNama: { pattern: { like: $pola, ignoreCase: true } } },
+        { pemilikRumah: { pattern: { like: $pola, ignoreCase: true } } }] }] },
     orderBy: [{ nama: ASC }, { proyekId: ASC }], limit: $batas, offset: $lewati) {
-    proyekId nama tukangId tukangNama tukangTerimaKomisi pemilikRumah alamat catatan aktif diubahPada
+    proyekId nama tukangId tukangNama tukangTerimaKomisi tukangAktif pemilikRumah alamat catatan aktif diubahPada
+  }
+}
+
+# [rev 3.54] operasional, class jual (decision 407). One project by id, active or not (a held or resumed cart, a Koreksi).
+query ProyekById($toko: UUID!, $id: UUID!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
+  vProyeks(where: { tokoId: { eq: $toko }, proyekId: { eq: $id } }, limit: 1) {
+    proyekId nama tukangId tukangNama tukangTerimaKomisi tukangAktif pemilikRumah alamat catatan aktif diubahPada
+  }
+}
+
+# [rev 3.54] operasional, class jual (decision 406). The unpaid commissions of the store (8.3 VKomisiBelumDibayar): every
+# recipient with a balance of at least 1, the newest nota first; no identity number and no other figure; paged.
+query KomisiBelumDibayar($toko: UUID!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  penjual: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran != 'admin'", message: "PERAN_TIDAK_BOLEH")
+    @redact { peran }
+  vKomisiBelumDibayars(where: { tokoId: { eq: $toko } },
+    orderBy: [{ notaTerakhir: DESC }, { nama: ASC }, { penerimaId: ASC }], limit: $batas, offset: $lewati) {
+    penerimaId nama orangBadan identitasLengkap saldo notaTerakhir
   }
 }
 
@@ -1067,7 +1139,8 @@ query PenjualanMargin($toko: UUID!, $dari: Date!, $sampai: Date!, $kasir: String
 }
 
 # [rev 3.52] pemilik (decision 385). The commission and project report (8.3 VKomisiNota): every nota that names a
-# recipient or a project, with its status now; filters by recipient, project and status; paged.
+# recipient or a project, with its status now; filters by recipient, project and status; paged. [rev 3.54] (decision 405)
+# $penerima filters tukangId: the recipient, else the project's tukang (a purchase for his project without a commission).
 query KomisiNota($toko: UUID!, $dari: Date!, $sampai: Date!, $penerima: UUID, $proyek: UUID, $status: String,
   $batas: Int!, $lewati: Int!)
   @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
@@ -1076,11 +1149,26 @@ query KomisiNota($toko: UUID!, $dari: Date!, $sampai: Date!, $penerima: UUID, $p
     @redact { aktif peran pengguna { aktif } }
   wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
     @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
-  vKomisiNotas(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, penerimaId: { eq: $penerima },
+  vKomisiNotas(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai }, tukangId: { eq: $penerima },
       proyekId: { eq: $proyek }, status: { eq: $status } },
     orderBy: [{ tanggal: ASC }, { nomor: ASC }, { notaId: ASC }], limit: $batas, offset: $lewati) {
     tokoId notaId nomor tanggal status pelangganId pembeliNama proyekId proyekNama penerimaId penerimaNama total komisiJumlah
-    kasirUid kasirNama
+    kasirUid kasirNama tukangId tukangNama dibayarNota berakhirTanggal
+  }
+}
+
+# [rev 3.54] pemilik (decision 404). The commission rows of a period (8.3 VKomisiMargin): 'jual' (+) on the nota's date,
+# 'balik' (-) on the date it ended; the margin's "Komisi" is minus the sum of jumlah; paged.
+query KomisiMargin($toko: UUID!, $dari: Date!, $sampai: Date!, $batas: Int!, $lewati: Int!)
+  @auth(expr: "has(auth.token.pos_anggota) && auth.token.pos_anggota == true") {
+  anggota: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.aktif && this.pengguna.aktif", message: "BUKAN_ANGGOTA")
+    @redact { aktif peran pengguna { aktif } }
+  wewenang: keanggotaanToko(key: { penggunaUid_expr: "auth.uid", tokoId: $toko })
+    @check(expr: "this != null && this.peran == 'pemilik'", message: "PERAN_TIDAK_BOLEH") @redact { peran }
+  vKomisiMargins(where: { tokoId: { eq: $toko }, tanggal: { ge: $dari, le: $sampai } },
+    orderBy: [{ tanggal: ASC }, { arah: ASC }, { nomor: ASC }, { notaId: ASC }], limit: $batas, offset: $lewati) {
+    tanggal arah notaId nomor penerimaId penerimaNama jumlah
   }
 }
 
@@ -1098,7 +1186,7 @@ query BayarKomisi($toko: UUID!, $dari: Date!, $sampai: Date!, $penerima: UUID, $
     orderBy: [{ tanggal: ASC }, { dibuatPada: ASC }, { bayarKomisiId: ASC }], limit: $batas, offset: $lewati) {
     tokoId bayarKomisiId tanggal dibuatPada penerimaId penerimaNama jenisIdentitas nomorIdentitas bruto dasarPersen tarifBp
     kodeObjek pph21 neto tempat sesiKasId notaId notaNomor status dibatalkanPada alasanBatal dibatalkanOleh catatan dibuatOleh
-    dibuatOlehNama
+    dibuatOlehNama notaStatus orangBadan dibatalkanOlehNama
   }
 }
 

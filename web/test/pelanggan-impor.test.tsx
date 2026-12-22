@@ -229,9 +229,9 @@ describe("Impor pelanggan: the report of the load, in full", () => {
       if (aksi === "impor_pelanggan" && j.ok) (j.data as { laporan: { peringatan: unknown[] } }).laporan.peringatan = [{ baris: 3, pesan: "Catatan uji satu" }, { lembar: "Pelanggan", baris: 7, pesan: "Catatan uji dua" }];
       return j;
     });
-    // P-001 keeps a stored komisi without an identity number (seed): the file does not set one, so it is taken back; DWN-1 is new
+    // P-003 is stored without an identity number: the file's "Terima komisi: Ya" for him is taken back; DWN-1 is new
     await unggah(u, berkasPelanggan([
-      pel("P-001", { nama: "Pak Andi Tukang" }),
+      pel("P-003", { nama: "Bang Ujang Tukang", komisi: "Ya" }),
       pel("DWN-1", { nama: "Turun Contoh", alamat: "Jl. Uji 3", jenisNota: "Faktur pajak", komisi: "Ya" }),
       pel("DWN-2", { nama: "Lengkap Contoh", alamat: "Jl. Uji 4", jenisNota: "Faktur pajak", komisi: "Ya", jenisIdentitas: "NIK", nomorIdentitas: "3171000000000004" }),
     ]));
@@ -239,7 +239,7 @@ describe("Impor pelanggan: the report of the load, in full", () => {
     await u.click(screen.getByRole("button", { name: "Muat" }));
     await screen.findByText(/Selesai: 1 bagian dimuat\. Pelanggan baru 2, diubah 1, syarat baru 0, syarat diubah 0\./);
     expect(teksBaris(screen.getByRole("table", { name: "Diturunkan" }))).toEqual([
-      ["2", "P-001", "I (Terima komisi)", "Ya", "Tidak"],
+      ["2", "P-003", "I (Terima komisi)", "Ya", "Tidak"],
       ["3", "DWN-1", "H (Jenis nota biasa)", "Faktur pajak", "Eceran"],
       ["3", "DWN-1", "I (Terima komisi)", "Ya", "Tidak"],
     ]);
@@ -248,7 +248,7 @@ describe("Impor pelanggan: the report of the load, in full", () => {
     expect(catatan).toEqual(["baris 3: Catatan uji satu", "Pelanggan baris 7: Catatan uji dua"]);
     expect(await per(a, "DWN-1")).toMatchObject({ jenisNotaBiasa: "eceran", terimaKomisi: false });
     expect(await per(a, "DWN-2")).toMatchObject({ jenisNotaBiasa: "faktur_pajak", terimaKomisi: true });
-    expect(await per(a, "P-001")).toMatchObject({ terimaKomisi: false });
+    expect(await per(a, "P-003")).toMatchObject({ terimaKomisi: false });
   });
 });
 

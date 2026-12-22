@@ -1432,7 +1432,9 @@ $$;
 -- commission payee or the faktur buyer cannot be moved to another NPWP/NIK without the owner. Moving an
 -- existing customer off faktur_pajak is owner-only too (UBAH_KHUSUS_PEMILIK {kolom: 'jenis_nota_biasa'}),
 -- as terima_komisi is, so the rule cannot be passed by switching to eceran, changing the identity, and
--- switching back. Switching an eceran customer to faktur_pajak, and creating a customer, stay open to every
+-- switching back. [rev 3.54] (decision 402) The same for a customer with a stored 16-digit NPWP/NIK who has ever been
+-- paid a commission (any bayar_komisi row, cancelled or not, of any store): the PPh 21 was withheld in that name. The
+-- first entry of an identity stays open to every selling role. Switching an eceran customer to faktur_pajak, and creating a customer, stay open to every
 -- selling role.
 -- Codes (the 4.5 row): KODE_SUDAH_DIPAKAI, IDENTITAS_TIDAK_VALID (a number without its type, a bad
 -- NPWP/NIK, terima_komisi without a 16-digit NPWP/NIK, or jenis_nota_biasa faktur_pajak without a 16-digit
@@ -1491,7 +1493,9 @@ BEGIN
   END IF;
   IF v_ada AND v_peran <> 'pemilik'
      AND (v_lama.terima_komisi OR v_baru.terima_komisi
-          OR v_lama.jenis_nota_biasa = 'faktur_pajak' OR v_baru.jenis_nota_biasa = 'faktur_pajak') THEN
+          OR v_lama.jenis_nota_biasa = 'faktur_pajak' OR v_baru.jenis_nota_biasa = 'faktur_pajak'
+          OR (_id16(v_lama.jenis_identitas, v_lama.nomor_identitas)                                    -- [rev 3.54] (decision 402)
+              AND EXISTS (SELECT 1 FROM bayar_komisi b WHERE b.penerima_id = v_lama.id))) THEN
     FOREACH v_kode IN ARRAY ARRAY['jenis_identitas', 'nomor_identitas', 'nama', 'orang_badan'] LOOP
       IF to_jsonb(v_baru) -> v_kode IS DISTINCT FROM to_jsonb(v_lama) -> v_kode THEN
         PERFORM _tolak('UBAH_KHUSUS_PEMILIK', jsonb_build_object('kolom', v_kode));
