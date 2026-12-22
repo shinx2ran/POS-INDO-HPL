@@ -4,6 +4,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigate } from "react-router";
+import { potongKomisi } from "@pos/hitung";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
@@ -301,7 +302,7 @@ describe("one commission is not paid from two screens", () => {
     const u = userEvent.setup();
     const a = await siap();
     isiNota(a).push(nota(1, 100_000));
-    const j = await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: ANDI, bruto: 6_306, tempat: "laci", nota_id: null, catatan: null, neto_tampil: 6_148 });
+    const j = await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: ANDI, bruto: 6_306, tempat: "laci", nota_id: null, catatan: null, neto_tampil: 6_148, saldo_tampil: a.komisi.saldo(CV, ANDI) });
     expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
     pasang(a);
     await tab(u);
@@ -322,7 +323,7 @@ it("a payment whose key the database holds with another content is looked up, no
     return asli(aksi, toko, kunci, muatan);
   });
   await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
-  await within(p).findByText("Komisi sudah dibayar: Rp 6.148 dari laci.");
+  await within(p).findByText("Pembayaran tadi sudah tercatat: Rp 6.148 dari laci.");
   expect(bayaran(a)).toHaveLength(1);
 });
 
@@ -347,7 +348,7 @@ it("a discount too large for the commission is said as such, without the word", 
 });
 
 describe("a sentence about not being paid goes once he is paid", () => {
-  it("a late refusal told on the till", async () => {
+  it.each(["oke", "bayar"])("a late refusal told on the till, then %s", async (cara) => {
     const u = userEvent.setup();
     const a = await siap();
     const p = await jual(u, a);
@@ -358,6 +359,13 @@ describe("a sentence about not being paid goes once he is paid", () => {
     await u.click(tombol("Kembali"));
     lepas();
     await screen.findByText(/ditolak, jadi belum dibayar/);
+    if (cara === "oke") {   // put away with Oke: the next scan is an item
+      await u.click(tombol("Oke"));
+      expect(screen.queryByText(/belum dibayar/)).toBeNull();
+      await pindai(u);
+      expect(qty()).toBe("1");
+      return;
+    }
     vi.restoreAllMocks();
     Object.assign(orang(a, ANDI), { jenisIdentitas: "nik", nomorIdentitas: "3201234567890123" });
     await tab(u);
@@ -382,4 +390,298 @@ describe("a sentence about not being paid goes once he is paid", () => {
     await screen.findByText("Pembayaran Pak Andi Tukang tadi sudah tercatat: Rp 6.148 diterima tukang, dari laci.");
     expect(bayaran(a)).toHaveLength(1);
   });
+});
+
+/** He is paid from another till (another device: this tab hears nothing of it). */
+const bayarDiTempatLain = async (a: AdapterPalsu, bruto: number) => {
+  const j = await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: ANDI, bruto, tempat: "laci", nota_id: null, catatan: null, neto_tampil: potongKomisi(bruto, 50, 500).neto, saldo_tampil: a.komisi.saldo(CV, ANDI) });
+  expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+};
+const dialogBayar = () => screen.findByRole("dialog", { name: "Bayar komisi Pak Andi Tukang" });
+const jumlahDialog = (d: HTMLElement) => (within(d).getByLabelText("Jumlah (bruto)") as HTMLInputElement).value;
+
+describe("two people never pay the same commission by an old balance (decisions 413, 414)", () => {
+  it("paid at another till since the list was read: the payment is refused, his newest payment is shown, and a second press is a decision", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    isiNota(a).push(nota(1, 100_000));
+    pasang(a);
+    await tab(u);
+    await barisAndi();
+    await bayarDiTempatLain(a, 40_000);
+    const d = await bayarDariDaftar(u, "40000");
+    await within(d).findByText("Saldo ini sudah berubah, sekarang Rp 60.000. Pembayaran tadi tidak tercatat. Periksa lagi, lalu bayar.");
+    expect(bayaran(a)).toHaveLength(1);
+    expect(within(d).getByTestId("terakhir-dibayar").textContent).toBe("Hari ini sudah dibayar Rp 40.000 (jam 10:00). Bayar lagi hanya kalau memang masih kurang.");
+    expect(within(d).getByTestId("saldo-dialog").textContent).toBe("Rp 60.000");
+    expect(jumlahDialog(d)).toBe("40.000");   // a part typed by hand stays
+    await u.click(within(d).getByRole("button", { name: "Bayar" }));
+    await screen.findByText(/^Komisi Pak Andi Tukang dibayar: Rp 39\.000/);
+    expect(bayaran(a).map((x) => Number(x.bruto))).toEqual([40_000, 40_000]);
+  });
+
+  it("the whole balance paid at another till: nothing is left to pay here", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    isiNota(a).push(nota(1, 100_000));
+    pasang(a);
+    await tab(u);
+    await barisAndi();
+    await bayarDiTempatLain(a, 100_000);
+    const d = await bayarDariDaftar(u);
+    await within(d).findByText("Saldo komisi Pak Andi Tukang sudah habis dibayar. Pembayaran tadi tidak tercatat.");
+    expect((within(d).getByRole("button", { name: "Bayar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(bayaran(a)).toHaveLength(1);
+  });
+
+  it("a payment that never arrived is not made later by Pastikan pembayaran after a colleague has paid him", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    isiNota(a).push(nota(1, 100_000));
+    pasang(a);
+    await tab(u);
+    const asli = a.aksiSekali.bind(a);
+    const spy = vi.spyOn(a, "aksiSekali").mockImplementation((...x) => (x[0] === "bayar_komisi" ? Promise.reject(new GalatTransport("putus", "unavailable", null)) : asli(...x)));
+    const d = await bayarDariDaftar(u, "40000");
+    await within(d).findByText(/Belum pasti apakah pembayaran sudah tercatat/);
+    await u.click(within(d).getByRole("button", { name: "Batal" }));
+    spy.mockImplementation(asli);
+    await bayarDiTempatLain(a, 40_000);
+    await u.click(within(await barisAndi()).getByRole("button", { name: "Pastikan pembayaran" }));
+    const d2 = await dialogBayar();
+    await waitFor(() => expect((within(d2).getByRole("button", { name: "Bayar" }) as HTMLButtonElement).disabled).toBe(false));
+    await u.click(within(d2).getByRole("button", { name: "Bayar" }));
+    await within(d2).findByText(/^Saldo ini sudah berubah, sekarang Rp 60\.000\./);
+    expect(within(d2).queryByText(/Belum pasti/)).toBeNull();
+    expect((within(d2).getByLabelText("Jumlah (bruto)") as HTMLInputElement).disabled).toBe(false);
+    expect(bayaran(a)).toHaveLength(1);
+  });
+
+  it("the panel of a sale left open while the list of another till pays the balance: the panel pays nothing more", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    isiNota(a).push(nota(1, 100_000));
+    const p = await jual(u, a);
+    await bayarDiTempatLain(a, 6_306);
+    await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
+    await within(p).findByText("Sudah dibayar penuh atau dipotong kelebihan sebelumnya.");
+    expect(bayaran(a)).toHaveLength(1);
+  });
+
+  it("the panel's payment still on its way when the next user pays from his balance: one of the two is refused", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    isiNota(a).push(nota(1, 100_000));
+    const p = await jual(u, a);
+    const asli = a.aksiSekali.bind(a);
+    let lepas = () => {};
+    const gerbang = new Promise<void>((r) => { lepas = r; });
+    let tahan = true;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (...x) => { if (x[0] === "bayar_komisi" && tahan) { tahan = false; await gerbang; } return asli(...x); });
+    await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
+    await gantiPengguna(a, "senior@contoh.test");
+    await tab(u);
+    await bayarDariDaftar(u, "6306");
+    await screen.findByText(/^Komisi Pak Andi Tukang dibayar/);
+    lepas();
+    await jeda(50);
+    expect(bayaran(a)).toHaveLength(1);
+  });
+
+  it("the owner cancelled a payment whose answer was lost: the panel says it was recorded, not that he is paid now", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const p = await jual(u, a);
+    const pulih = hilang(a, "bayar_komisi");
+    await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
+    await within(p).findByText(/Belum pasti apakah pembayaran sudah tercatat/);
+    pulih();
+    await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
+    await within(p).findByText("Pembayaran tadi sudah tercatat: Rp 6.148 dari laci.");
+    expect(bayaran(a)).toHaveLength(1);
+  });
+
+  it("an older payment confirmed after a new sale does not take the new sale's button away", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    isiNota(a).push(nota(1, 100_000));
+    pasang(a);
+    await tab(u);
+    const pulih = hilang(a, "bayar_komisi");
+    const d = await bayarDariDaftar(u);
+    await within(d).findByText(/Belum pasti apakah pembayaran sudah tercatat/);
+    await u.click(within(d).getByRole("button", { name: "Batal" }));
+    pulih();
+    await menu(u, "Kasir");
+    vi.setSystemTime(new Date(FEB.getTime() + 60_000));
+    await hpl(u);
+    await pilihTukang(u);
+    await proses(u);
+    await u.click(within(await panel()).getByRole("button", { name: "Buka" }));
+    await within(await panel()).findByText(/Pembayaran untuk Pak Andi Tukang dari menu Proyek & Komisi belum pasti/);
+    await tab(u);
+    await u.click(within(await barisAndi()).getByRole("button", { name: "Pastikan pembayaran" }));
+    const d2 = await dialogBayar();
+    await waitFor(() => expect((within(d2).getByRole("button", { name: "Bayar" }) as HTMLButtonElement).disabled).toBe(false));
+    await u.click(within(d2).getByRole("button", { name: "Bayar" }));
+    await screen.findByText(/^Pembayaran Pak Andi Tukang tadi sudah tercatat/);
+    act(() => ke("/cetak"));
+    const p = await panel();
+    if (within(p).queryByRole("button", { name: "Buka" })) await u.click(within(p).getByRole("button", { name: "Buka" }));
+    expect(p.textContent).not.toContain("sudah dibayar dari menu");
+    expect(within(p).getByRole("button", { name: "Bayar dari laci" })).toBeTruthy();
+    expect(within(p).getByRole("button", { name: "Nanti" })).toBeTruthy();
+  });
+});
+
+describe("Periksa nota ini belongs to the cart it was asked for", () => {
+  async function putus(u: U, a: AdapterPalsu) {
+    pasang(a);
+    await hpl(u);
+    const pulih = hilang(a, "simpan_nota");
+    await proses(u);
+    await screen.findByRole("button", { name: "Periksa nota ini" });
+    pulih();
+  }
+  it("the nota is found but its warnings never come: it is printed all the same", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    await putus(u, a);
+    vi.spyOn(a, "jawabanAksi").mockImplementation(() => new Promise(() => {}));
+    await u.click(tombol("Periksa nota ini"));
+    await screen.findByTestId("kertas-nota", {}, { timeout: 5_000 });
+  }, 15_000);
+
+  it("a late answer does not empty the next buyer's cart nor move the cashier", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    await putus(u, a);
+    let lepas = () => {};
+    const gerbang = new Promise<void>((r) => { lepas = r; });
+    const asli = a.jawabanAksi.bind(a);
+    vi.spyOn(a, "jawabanAksi").mockImplementation(async (...x) => { const j = await asli(...x); await gerbang; return j; });
+    await u.click(tombol("Periksa nota ini"));
+    await jeda(50);
+    await proses(u);   // the same key: the nota is answered again
+    await screen.findByTestId("kertas-nota");
+    await u.click(tombol("Kembali"));
+    await hpl(u);
+    lepas();
+    await jeda(50);
+    expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1);
+    expect(screen.queryByTestId("kertas-nota")).toBeNull();
+  });
+});
+
+describe("Tukang baru: one registration per person", () => {
+  const semua = (a: AdapterPalsu) => (a as unknown as { pelanggan: { nama: string }[] }).pelanggan.map((x) => x.nama);
+  const cariBaru = async (u: U, cari: string) => {
+    const kotak = screen.queryByRole("textbox", { name: "Cari tukang" }) ?? (await u.click(tombol("Tukang")), await screen.findByRole("textbox", { name: "Cari tukang" }));
+    await u.clear(kotak);
+    await u.type(kotak, cari);
+    await u.click(await screen.findByRole("button", { name: "Tukang baru" }));
+    return screen.findByRole("dialog", { name: "Tukang baru" });
+  };
+  const isiNama = async (u: U, d: HTMLElement, nama: string) => { const x = within(d).getByRole("textbox", { name: "Nama tukang" }); await u.clear(x); await u.type(x, nama); };
+
+  it("a short search completed in the form, its answer lost: sent again he is chosen, and nobody is registered under the short name", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    pasang(a);
+    await hpl(u);
+    let d = await cariBaru(u, "Joko");
+    await isiNama(u, d, "Pak Joko Contoh");
+    const pulih = hilang(a, "simpan_pelanggan");
+    await u.click(within(d).getByRole("button", { name: "Simpan" }));
+    await within(d).findByText(/Belum pasti apakah tukang ini sudah tersimpan/);
+    await u.click(within(d).getByRole("button", { name: "Batal" }));
+    pulih();
+    d = await cariBaru(u, "Joko");
+    await u.click(within(d).getByRole("button", { name: "Kirim ulang" }));
+    await waitFor(() => expect(screen.getByTestId("komisi-untuk").textContent).toBe("Pak Joko Contoh"));
+    expect(semua(a).filter((x) => x.includes("Joko"))).toEqual(["Pak Joko Contoh"]);
+  });
+
+  it("the earlier tukang's code was taken meanwhile: he is settled under the next code and not chosen for somebody else's nota", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    pasang(a);
+    await hpl(u);
+    let d = await cariBaru(u, "Pak Joko Contoh");
+    const asli = a.aksiSekali.bind(a);
+    const spy = vi.spyOn(a, "aksiSekali").mockImplementation((...x) => (x[0] === "simpan_pelanggan" ? Promise.reject(new GalatTransport("putus", "unavailable", null)) : asli(...x)));
+    await u.click(within(d).getByRole("button", { name: "Simpan" }));
+    await within(d).findByText(/Belum pasti/);
+    await u.click(within(d).getByRole("button", { name: "Batal" }));
+    spy.mockImplementation(asli);
+    const j = await asli("simpan_pelanggan", CV, kunciBaru(), { versi: 1, pelanggan: { id: null, kode: "TK-270202-1000", nama: "Pak Lain Kasir", jenis: "tukang", orang_badan: "orang_pribadi" } });
+    expect(j.ok).toBe(true);
+    d = await cariBaru(u, "Bu Rina Contoh");
+    await u.click(within(d).getByRole("button", { name: "Kirim ulang" }));
+    await within(d).findByText("Pak Joko Contoh sudah tersimpan. Isi data tukang yang baru.");
+    expect(screen.queryByTestId("komisi-untuk")).toBeNull();
+    expect(semua(a).filter((x) => x === "Pak Joko Contoh")).toHaveLength(1);
+  });
+
+  it("the page left while he is being registered, and opened again: the same request, one person", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    pasang(a);
+    const buka = async () => {
+      await menu(u, "Proyek & Komisi");
+      await u.click(await screen.findByRole("button", { name: "Proyek baru" }));
+      const x = await screen.findByRole("textbox", { name: "Tukang" });
+      await u.type(x, "Pak Joko Contoh");
+      await u.click(await screen.findByRole("button", { name: "Tukang baru" }));
+      return screen.findByRole("dialog", { name: "Tukang baru" });
+    };
+    await screen.findByRole("textbox", { name: "Cari barang" });
+    const g = tahanAksi(a, "simpan_pelanggan");
+    await u.click(within(await buka()).getByRole("button", { name: "Simpan" }));
+    await jeda(20);
+    act(() => ke("/riwayat"));
+    await screen.findByRole("heading", { name: "Riwayat" });
+    const d = await buka();
+    expect((within(d).getByRole("textbox", { name: "Nama tukang" }) as HTMLInputElement).disabled).toBe(true);
+    g.lepas();
+    await u.click(within(d).getByRole("button", { name: "Kirim ulang" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Tukang baru" })).toBeNull());
+    expect(semua(a).filter((x) => x === "Pak Joko Contoh")).toHaveLength(1);
+  });
+});
+
+it("Coba lagi for a held cart's project gives the focus back to the item search", async () => {
+  const u = userEvent.setup();
+  const a = await siap();
+  await proyekDi(a);
+  pasang(a);
+  await hpl(u);
+  await pilihProyek(u);
+  await tahanDengan(u, "Bu Contoh");
+  await waitFor(() => expect(screen.queryByTestId("baris-keranjang")).toBeNull());
+  const asli = a.proyekById.bind(a);
+  const spy = vi.spyOn(a, "proyekById").mockRejectedValue(new GalatTransport("putus", "unavailable", null));
+  await u.click(screen.getByRole("button", { name: /^Ditahan/ }));
+  await u.click(await within(await screen.findByRole("dialog", { name: "Nota ditahan" })).findByRole("button", { name: "Lanjutkan" }));
+  await u.click(await screen.findByRole("button", { name: "Coba lagi" }, { timeout: 5_000 }));
+  spy.mockImplementation(asli);
+  await waitFor(() => expect(screen.queryByTestId("muat-komisi-gagal")).toBeNull());
+  await pindai(u);
+  expect(qty()).toBe("2");
+}, 15_000);
+
+it("a sale answered on the sign-in screen: the next user signs in to the till, not to an empty print view", async () => {
+  const u = userEvent.setup();
+  const a = await siap();
+  pasang(a);
+  await hpl(u);
+  const g = tahanAksi(a, "simpan_nota");
+  await proses(u);
+  await act(async () => { await a.keluar(); });
+  await screen.findByLabelText("Email");
+  g.lepas();
+  await jeda(50);
+  await act(async () => { await a.masuk("senior@contoh.test", "sandi123"); });
+  expect(await screen.findByRole("textbox", { name: "Cari barang" })).toBeTruthy();
+  expect(isiNota(a)).toHaveLength(1);
 });

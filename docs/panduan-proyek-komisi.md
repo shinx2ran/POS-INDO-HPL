@@ -37,6 +37,7 @@ Kalau komisinya 0, artinya harga jual sama dengan harga tukang itu, atau lebih m
 | "Badan usaha: menunggu konsultan pajak" | Komisinya dicatat, tetapi belum bisa dibayar sampai ada jawaban konsultan |
 | "Belum pasti" setelah menekan Bayar | Jangan bayar dengan cara lain. Tekan **Pastikan pembayaran** (atau **Bayar** lagi di kotak yang sama); aplikasi tidak akan membayar dua kali |
 | "Hari ini sudah dibayar Rp ..." berwarna kuning | Tukang ini sudah menerima komisi hari ini. Bayar lagi hanya kalau memang masih kurang |
+| "Saldo ini sudah berubah, sekarang Rp ..." | Ada orang lain yang baru membayar tukang ini, atau ada nota baru. Pembayaran Anda tadi **tidak tercatat**. Lihat saldo yang baru, tanya tukangnya, lalu bayar kalau memang masih kurang |
 | "Pembayaran untuk ... perlu dicek Pemilik" setelah nota dibatalkan atau dikoreksi | Komisinya sudah terlanjur dibayar lebih. Tidak perlu meminta uang kembali; kelebihannya dipotong dari komisi berikutnya. Beri tahu pemilik |
 | Nota tempo | Pembeli belum membayar. Tanyakan ke pemilik sebelum membayar komisi |
 

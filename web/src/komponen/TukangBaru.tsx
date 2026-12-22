@@ -24,8 +24,8 @@ export const kodeTukang = (w: Date): string =>
   `TK-${tanggalWib(w).slice(2).replaceAll("-", "")}-${new Date(w.getTime() + 7 * 3_600_000).toISOString().slice(11, 16).replace(":", "")}`;
 const AKHIRAN_MAKS = 9;
 
-/** The request a form was closed with while its outcome was unknown, by "<uid>|<store>". */
-interface Tertinggal { nama: string; telepon: string; nik: string; coba: { dasar: string; ke: number; kunci: string } }
+/** The request that is on its way, or whose outcome is unknown, by "<uid>|<store>": a form opened meanwhile shows it and sends no second one. */
+interface Tertinggal { /** what was searched for when he was typed */ cari: string; nama: string; telepon: string; nik: string; coba: { dasar: string; ke: number; kunci: string } }
 const tertinggal = new Map<string, Tertinggal>();
 
 export function FormTukangBaru({ toko, namaAwal, batal, berhasil }: {
@@ -34,6 +34,9 @@ export function FormTukangBaru({ toko, namaAwal, batal, berhasil }: {
   const { adapter, saya } = useApp();
   const milik = `${saya?.uid ?? ""}|${toko}`;
   const [lama] = useState(() => tertinggal.get(milik) ?? null);
+  const cari = lama?.cari ?? namaAwal.trim();
+  /** The kept request is about somebody else than the one searched for now (not the same search, and no part of his name): he is settled, not chosen. */
+  const orangLain = useRef(lama !== null && [lama.cari, lama.nama].every((x) => !x.toLowerCase().includes(namaAwal.trim().toLowerCase())));
   const kirim = useKirim();
   const terpasang = useTerpasang();
   const [nama, setNama] = useState(lama?.nama ?? namaAwal.trim());
@@ -57,8 +60,9 @@ export function FormTukangBaru({ toko, namaAwal, batal, berhasil }: {
       const pelanggan: Record<string, unknown> = { id: null, kode: c.ke === 1 ? c.dasar : `${c.dasar}-${c.ke}`, nama: nama.trim(), jenis: "tukang", orang_badan: "orang_pribadi" };
       if (telepon.trim()) pelanggan.telepon = telepon.trim();
       if (nik) Object.assign(pelanggan, { jenis_identitas: "nik", nomor_identitas: nik });
+      tertinggal.set(milik, { cari, nama, telepon, nik, coba: c });
       const h = await kirim<{ pelanggan?: { id?: string } }>("simpan_pelanggan", toko, c.kunci, { versi: 1, pelanggan });
-      if (h.jenis !== "jawaban") { tertinggal.set(milik, { nama, telepon, nik, coba: c }); setSibuk(false); setTidakPasti(true); return h.jenis === "masuk_ulang" ? setInfo("Masuk ulang") : undefined; }
+      if (h.jenis !== "jawaban") { setSibuk(false); setTidakPasti(true); return h.jenis === "masuk_ulang" ? setInfo("Masuk ulang") : undefined; }
       tertinggal.delete(milik);
       setTidakPasti(false);
       if (!terpasang.current) return;
@@ -70,15 +74,16 @@ export function FormTukangBaru({ toko, namaAwal, batal, berhasil }: {
         return setInfo("Kode tukang untuk menit ini sudah habis. Coba lagi satu menit lagi.");
       }
       // a refusal wrote nothing: what is sent next, corrected or not, is a new request
-      if (!j.ok) { coba.current = { ...c, kunci: kunciBaru() }; setSibuk(false); return setTolak(j); }
+      if (!j.ok) { orangLain.current = false; coba.current = { ...c, kunci: kunciBaru() }; setSibuk(false); return setTolak(j); }
       const id = j.data?.pelanggan?.id;
       const baris = id ? await adapter.pelangganById(toko, id).catch(() => null) : null;
       if (!terpasang.current) return;
       setSibuk(false);
       if (!id) return setInfo("Tukang tersimpan, tetapi belum terbaca. Tekan Batal, lalu cari namanya.");
       setNik("");
-      if (lama && lama.coba.kunci === c.kunci && namaAwal.trim() && namaAwal.trim().toLowerCase() !== nama.trim().toLowerCase()) {
+      if (orangLain.current) {
         // the earlier person is settled; the one searched for now is somebody else and is typed next
+        orangLain.current = false;
         coba.current = null;
         setTelepon("");
         setNama(namaAwal.trim());

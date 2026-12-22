@@ -27,6 +27,9 @@ export function teksPeringatan(p: Jawaban["peringatan"][number]): string {
   return `Pembayaran untuk ${typeof nama === "string" && nama ? nama : "tukang"} perlu dicek Pemilik di menu Proyek & Komisi.`;
 }
 
+/** Refused because somebody else paid him since: nothing may be said about what is still owed (decisions 413, 414). */
+export const SUDAH_BERUBAH: ReadonlySet<string> = new Set(["KOMISI_SALDO_BERUBAH", "KOMISI_MELEBIHI_SALDO"]);
+
 /** After a Koreksi: part of his commission may be paid already, or none is left, so nothing is claimed; only where to look. */
 export const teksCekPembayaran = (nama: string): string => `Cek pembayaran untuk ${nama} di menu Proyek & Komisi.`;
 
@@ -60,8 +63,14 @@ export function ambilTolak(uid: string, toko: string, simpan: string, nama?: str
 let urut = 0;
 let bayaran: { toko: string; penerimaId: string; notaId: string | null; urut: number }[] = [];
 export const urutKini = (): number => ++urut;
-export function catatBayaran(x: { toko: string; penerimaId: string; notaId: string | null }): void {
-  bayaran = [...bayaran.slice(-199), { ...x, urut: ++urut }];
+/** When each payment request was sent first, by its key: one that is confirmed late belongs before the sales made meanwhile. */
+const pertamaKirim = new Map<string, number>();
+export function mulaiBayar(kunci: string): void {
+  if (!pertamaKirim.has(kunci)) pertamaKirim.set(kunci, ++urut);
+}
+/** `ulangan`: the answer is that of a request recorded before; it takes the place of its first send (unknown after a reload: now). */
+export function catatBayaran({ kunci, ulangan, ...x }: { toko: string; penerimaId: string; notaId: string | null; kunci: string; ulangan: boolean }): void {
+  bayaran = [...bayaran.slice(-199), { ...x, urut: (ulangan ? pertamaKirim.get(kunci) : undefined) ?? ++urut }];
   bunyikan();
 }
 /** Whether the person was paid in the store after `sejak`; `tanpaNota`: only a payment from his balance (one that names no nota) counts. */

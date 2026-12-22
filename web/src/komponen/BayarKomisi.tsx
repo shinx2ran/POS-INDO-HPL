@@ -58,6 +58,8 @@ interface Keadaan {
   /** whether a 16-digit NIK or NPWP is on file (null = not known) */
   identitas: boolean | null;
   neto: number;
+  /** the payment had been recorded before (its answer was lost): said so, since the owner may have cancelled it meanwhile */
+  ulangan?: boolean;
   /** the database's own figures of the last KOMISI_BERUBAH, used while the local arithmetic does not agree with them */
   angka: { pph21: number; neto: number } | null;
   info: string | null;
@@ -118,7 +120,7 @@ function BarisBayar({ item, ubah, tampil, lapor }: { item: KomisiBayar; ubah: ()
   const urus = (h: HasilTulis<DataBayarKomisi>) => {
     if (h.jenis === "ok") {
       niat.selesai(nama);
-      setKs((k) => ({ ...k, status: "dibayar", neto: h.jawaban.data?.bayar_komisi.neto ?? potong?.neto ?? 0, info: null, angka: null }));
+      setKs((k) => ({ ...k, status: "dibayar", neto: h.jawaban.data?.bayar_komisi.neto ?? potong?.neto ?? 0, ulangan: h.jawaban.ulangan, info: null, angka: null }));
     } else if (h.jenis === "tolak") {
       const j = h.jawaban;
       const r = (j.rincian ?? {}) as Record<string, unknown>;
@@ -165,8 +167,8 @@ function BarisBayar({ item, ubah, tampil, lapor }: { item: KomisiBayar; ubah: ()
     if (x) {
       niat.buangHasilTertunda(nama);
       niat.selesai(nama);
-      const d = (x.jawaban as Jawaban<DataBayarKomisi>).data;
-      if (d) setKs((k) => ({ ...k, status: "dibayar", neto: d.bayar_komisi.neto, info: null }));
+      const { data: d, ulangan } = x.jawaban as Jawaban<DataBayarKomisi>;
+      if (d) setKs((k) => ({ ...k, status: "dibayar", neto: d.bayar_komisi.neto, ulangan, info: null }));
     }
     for (const t of ambilTolak(uid, item.tokoId, NIAT_PANEL, nama)) {
       niat.selesai(nama);
@@ -205,7 +207,7 @@ function BarisBayar({ item, ubah, tampil, lapor }: { item: KomisiBayar; ubah: ()
       <div className="font-semibold">Komisi {item.penerimaNama}</div>
       {item.tokoNama ? <div className="text-xs text-slate-600" data-testid="bayar-komisi-toko">{item.tokoNama}</div> : null}
       {ks.status === "dibayar" ? (
-        <PesanInfo warna="hijau">Komisi sudah dibayar: {rupiah(ks.neto)} dari laci.</PesanInfo>
+        <PesanInfo warna="hijau">{`${ks.ulangan ? "Pembayaran tadi sudah tercatat" : "Komisi sudah dibayar"}: ${rupiah(ks.neto)} dari laci.`}</PesanInfo>
       ) : ditahanDaftar ? <PesanInfo warna="kuning">{ditahanDaftar}</PesanInfo> : (
         <>
           {ks.status === "buka" && pajak === "memuat" ? <div className="text-sm text-slate-600">Memuat pengaturan pajak komisi…</div> : null}

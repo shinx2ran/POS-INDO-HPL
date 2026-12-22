@@ -1,7 +1,8 @@
 // [rev 3.54] (PLAN.md R2g) A seeded random cashier over the till, the print view and "Proyek & Komisi", with answers that come late, get lost, or
 // requests that never arrive. After every step: a nota or a held cart carries the project and the tukang that were on the screen when it was sent,
 // a resumed cart shows what was held, a late answer puts no name on a cart by itself, no second payment is sent for one that is not settled, and
-// nobody is paid more than his notas (nor more for a nota than its commission). A failure names its seed and its steps. Every name is invented.
+// nobody is paid more than his notas (nor more for a nota than its commission), also while another till pays the same people (decisions 413, 414). A failure names its seed and its steps. Every name is invented.
+import { potongKomisi } from "@pos/hitung";
 import { act, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GalatTransport } from "../src/data/adapter.ts";
@@ -25,7 +26,7 @@ const TOMBOL: [RegExp, number][] = [
   [/^(Kasir|Proyek & Komisi)$/, 1], [/^Belum dibayar$/, 4],
 ];
 
-async function main(benih: number): Promise<{ nota: number; bayar: number; tahan: number; hilang: number }> {
+async function main(benih: number): Promise<{ nota: number; bayar: number; lain: number; tahan: number; hilang: number }> {
   const acak = acakDari(benih);
   const jejak: string[] = [];
   const a: AdapterPalsu = await siap();
@@ -60,6 +61,10 @@ async function main(benih: number): Promise<{ nota: number; bayar: number; tahan
       for (const b of belumPasti.values()) {
         if (b.penerima === m.penerima_id && (m.nota_id === null || b.nota === m.nota_id)) galat ??= salah("a second payment beside one that is not settled");
       }
+    }
+    if (aksi === "bayar_komisi" && m.nota_id === null && !nasib.has(kunci)) {
+      const terlihat = Number((teks("saldo-dialog") ?? "").replace(/\D/g, ""));
+      if (m.saldo_tampil !== terlihat) galat ??= salah(`a payment sends the balance ${String(m.saldo_tampil)}, the screen shows ${terlihat}`);
     }
     let n = nasib.get(kunci);
     // (what this is about goes wrong more often than the rest)
@@ -106,6 +111,7 @@ async function main(benih: number): Promise<{ nota: number; bayar: number; tahan
   const layar = pasang(a);
   await napas(200);
   let baru = 0;
+  let lain = 0;
   for (let i = 0; i < LANGKAH; i++) {
     const dialog = [...document.querySelectorAll('[role="dialog"]')].filter(bisa).at(-1) ?? null;
     const akar: ParentNode = dialog ?? document;
@@ -118,6 +124,17 @@ async function main(benih: number): Promise<{ nota: number; bayar: number; tahan
         await napas(80);
         const s = tampak();
         if (tenang && !ditahan && ((s.proyek && s.proyek !== sebelum.proyek) || (s.tukang && s.tukang !== sebelum.tukang))) throw salah(`a late answer put ${JSON.stringify(s)} on the cart`);
+      }]);
+    }
+    const berutang = [ANDI, UJANG].filter((x) => a.komisi.saldo(CV, x) >= 1);
+    if (berutang.length) {
+      pilihan.push(["another till pays", 0.6, async () => {
+        const penerima = berutang[Math.floor(acak() * berutang.length)]!;
+        const saldo = a.komisi.saldo(CV, penerima);
+        const bruto = acak() < 0.5 ? saldo : Math.max(1, Math.floor(saldo / 2));
+        const j = await asli("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: penerima, bruto, tempat: "laci", nota_id: null, catatan: null, neto_tampil: potongKomisi(bruto, 50, 500).neto, saldo_tampil: saldo });
+        if (!j.ok) throw salah(`the other till was refused: ${j.kode}`);
+        lain++;
       }]);
     }
     if (cari && bisa(cari) && document.querySelectorAll('[data-testid="baris-keranjang"]').length < 1) pilihan.push(["add an item", 8, async () => { ketik(cari, "HPL-0001"); await napas(60); fireEvent.keyDown(cari, { key: "Enter" }); }]);
@@ -154,19 +171,20 @@ async function main(benih: number): Promise<{ nota: number; bayar: number; tahan
   await napas(20);
   periksa();
   layar.unmount();
-  return { nota: isi.nota.length, bayar: a.komisi.daftarBayar(CV).length, tahan: a.log.filter((l) => l.aksi === "tahan_nota").length, hilang };
+  return { nota: isi.nota.length, bayar: a.komisi.daftarBayar(CV).length - lain, lain, tahan: a.log.filter((l) => l.aksi === "tahan_nota").length, hilang };
 }
 
 it("random cashiers with late, lost and undelivered answers: no commission on another cart, none lost unseen, none paid twice", async () => {
-  const jumlah = { nota: 0, bayar: 0, tahan: 0, hilang: 0 };
+  const jumlah = { nota: 0, bayar: 0, lain: 0, tahan: 0, hilang: 0 };
   // two seeds in the suite; more by hand: BENIH=1,2,3 npx vitest run --project web web/test/komisi-kasir-acak.test.tsx
   for (const b of (process.env.BENIH ?? "101,102").split(",").map(Number)) {
     const h = await main(b);
     cleanup();
     vi.restoreAllMocks();
     sessionStorage.clear();
-    for (const k of ["nota", "bayar", "tahan", "hilang"] as const) jumlah[k] += h[k];
+    for (const k of ["nota", "bayar", "lain", "tahan", "hilang"] as const) jumlah[k] += h[k];
   }
+  if (process.env.BENIH) console.log(jumlah);
   // the walk did reach the till's saves and lost answers (how often depends a little on timing)
   expect(jumlah.nota).toBeGreaterThan(0);
   expect(jumlah.tahan).toBeGreaterThan(0);

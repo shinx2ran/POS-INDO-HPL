@@ -5,7 +5,7 @@
 //   * `KabarTukangKasir`: on the till, where the buyer may read along: names only, no amount and not the word "komisi" (decision 410).
 import type { DataBayarKomisi, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useState } from "react";
-import { ambilTolak, bunyikan, catatBayaran, dibayarSejak, NIAT_PANEL, NIAT_SALDO, tampilBayar, titipTolak, urutKini, useVersiKabar } from "../data/kabar-komisi.ts";
+import { ambilTolak, bunyikan, catatBayaran, dibayarSejak, NIAT_PANEL, NIAT_SALDO, SUDAH_BERUBAH, teksCekPembayaran, tampilBayar, titipTolak, urutKini, useVersiKabar } from "../data/kabar-komisi.ts";
 import { pesanJawaban } from "../data/kirim.ts";
 import { rupiah } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
@@ -27,13 +27,16 @@ export const teksDibayar = (nama: string, neto: number, tempat: string, ulangan 
  */
 export async function akhirBayar(niat: PenulisNiat, nama: string, toko: string, h: HasilTulis<DataBayarKomisi>): Promise<HasilTulis<DataBayarKomisi>> {
   if (h.jenis !== "periksa" || !h.kunciDipakai) return h;
+  const kunci = niat.tertahan(nama)?.kunci ?? "";
   const j = await niat.periksa(nama).catch(() => null);
   const b = j && j !== "sibuk" ? (j as Jawaban<DataBayarKomisi>).data?.bayar_komisi : undefined;
   if (!b) return h;
-  catatBayaran({ toko, penerimaId: b.penerima_id, notaId: b.nota_id });
+  catatBayaran({ toko, penerimaId: b.penerima_id, notaId: b.nota_id, kunci, ulangan: true });
   return { jenis: "ok", jawaban: { ...(j as Jawaban<DataBayarKomisi>), ulangan: true } };
 }
-const teksDitolak = (nama: string, j: Jawaban): string => `Pembayaran untuk ${nama} ditolak, jadi belum dibayar: ${pesanJawaban(j)}`;
+const teksDitolak = (nama: string, j: Jawaban): string => (SUDAH_BERUBAH.has(j.kode ?? "")
+  ? `Pembayaran untuk ${nama} tadi tidak tercatat, karena saldonya sudah berubah (misalnya sudah dibayar dari layar lain). Lihat sisanya di daftar.`
+  : `Pembayaran untuk ${nama} ditolak, jadi belum dibayar: ${pesanJawaban(j)}`);
 
 interface Kabar { warna: "hijau" | "kuning"; teks: string }
 /** An unanswered payment of the panel after the sale. */
@@ -134,7 +137,7 @@ export function KabarBayar({ k }: { k: KabarBayarNilai }) {
  * The till's lines about payments whose screen was left: still uncertain (where to settle it), recorded, refused. The last two are told once and
  * stay until "Oke"; a refusal ("belum dibayar") goes by itself once he is paid. Nothing is taken while the till is not on show (`aktif`). No `useNiat` here: a mounted till would lock the store in the top bar.
  */
-export function KabarTukangKasir({ aktif }: { aktif: boolean }) {
+export function KabarTukangKasir({ aktif, selesai }: { aktif: boolean; /** a line was put away: the till takes the focus back */ selesai?: () => void }) {
   const { saya, tokoJual, tokoAktif } = useApp();
   const uid = saya?.uid ?? "";
   const versi = useVersiKabar();
@@ -150,7 +153,7 @@ export function KabarTukangKasir({ aktif }: { aktif: boolean }) {
     for (const t of toko ? toko.split(",") : []) {
       for (const simpan of [NIAT_PANEL, NIAT_SALDO]) {
         for (const x of ambilSelesaiTersimpan(uid, t, simpan)) baru.push({ warna: "hijau", teks: `Pembayaran untuk ${namaDi(tampilBayar(x.tampil).nama, t)} sudah tercatat.` });
-        for (const x of ambilTolak(uid, t, simpan)) baru.push({ warna: "kuning", teks: `Pembayaran untuk ${namaDi(x.tukang, t)} ditolak, jadi belum dibayar. Bisa dibayar nanti di menu Proyek & Komisi.`, tolak: { toko: t, penerimaId: x.penerimaId, sejak: urutKini() } });
+        for (const x of ambilTolak(uid, t, simpan)) baru.push({ warna: "kuning", teks: SUDAH_BERUBAH.has(x.jawaban.kode ?? "") ? teksCekPembayaran(namaDi(x.tukang, t)) : `Pembayaran untuk ${namaDi(x.tukang, t)} ditolak, jadi belum dibayar. Bisa dibayar nanti di menu Proyek & Komisi.`, tolak: { toko: t, penerimaId: x.penerimaId, sejak: urutKini() } });
       }
     }
     if (baru.length) setKabar((k) => [...k, ...baru]);
@@ -164,7 +167,7 @@ export function KabarTukangKasir({ aktif }: { aktif: boolean }) {
       {kabar.map((x, i) => (
         <div key={i} className="flex items-center gap-2">
           <PesanInfo warna={x.warna}>{x.teks}</PesanInfo>
-          <Tombol varian="kedua" className="px-2 py-1" onClick={() => setKabar((k) => k.filter((y) => y !== x))}>Oke</Tombol>
+          <Tombol varian="kedua" className="px-2 py-1" onClick={() => { setKabar((k) => k.filter((y) => y !== x)); selesai?.(); }}>Oke</Tombol>
         </div>
       ))}
     </>

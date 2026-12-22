@@ -381,11 +381,14 @@ export function teksKonfirmasiPajak(namaToko: string, f: FormPajak, berlaku: Pen
   const dasar = dasarDariTeks(k.dasar);
   const tarif = bpDariTeks(k.tarif);
   const pph = dasar !== null && tarif !== null ? teksKomisiPph(dasar, tarif, rapi(k.kode) || null) : null;
+  const selisihPenuh = selisihPenuhForm(daftar, f, f.berlakuMulai);
+  const teksSelisih = (ya: boolean) => (ya ? "dari selisih penuh" : "dari selisih dikurangi PPN");
   if (berikut) {
     // that row has its own PPh 21 too: said when it is another one than the form's, or the owner would think the new rate goes on
     const pphNanti = teksKomisiPph(berikut.komisiDasarPersen, berikut.komisiTarifBp, berikut.komisiKodeObjek);
-    baris.push(`Tetapi mulai ${tanggalTampil(berikut.berlakuMulai)} berlaku pengaturan yang sudah ada (${berikut.pkp ? `PKP, ${teksPpn(berikut)}` : "Non-PKP"}${pph !== null && pph !== pphNanti ? `; PPh 21 komisi ${pphNanti}` : ""}).`);
+    baris.push(`Tetapi mulai ${tanggalTampil(berikut.berlakuMulai)} berlaku pengaturan yang sudah ada (${berikut.pkp ? `PKP, ${teksPpn(berikut)}` : "Non-PKP"}${pph !== null && pph !== pphNanti ? `; PPh 21 komisi ${pphNanti}` : ""}${berikut.pkp && (berikut.komisiSelisihPenuh === true) !== selisihPenuh ? `; komisi dihitung ${teksSelisih(berikut.komisiSelisihPenuh === true)}` : ""}).`);
   }
+  if (f.pkp) baris.push(`Komisi dihitung ${teksSelisih(selisihPenuh)}.`);
   if (pph !== null) baris.push(`PPh 21 komisi: ${pph}. ${contohPph(dasar!, tarif!)}.`);
   if (berlaku && berlaku.pkp === f.pkp) baris.push(`Status tidak berubah: pada tanggal itu ${namaToko} sudah ${berlaku.pkp ? "PKP" : "Non-PKP"}.`);
   baris.push("Pengaturan pajak tidak bisa dihapus atau diubah sesudahnya, dan nota yang sudah tersimpan tidak ikut berubah. Kalau salah, tambahkan pengaturan baru dengan tanggal yang sama: yang dibuat terakhir yang berlaku.");

@@ -1,5 +1,5 @@
 // The commission "bug killer": a seeded random run of the REAL actions against an independent model (docs/PLAN.md
-// "Projects and commissions", spec revisions 3.52 to 3.54, decisions 383-409). Every step draws an action with a mostly
+// "Projects and commissions", spec revisions 3.52 to 3.54, decisions 383-414). Every step draws an action with a mostly
 // valid payload (some with one fault), the model says what must happen (ok, or which refusal code), the action runs, and
 // the two are compared; every PERIKSA_TIAP steps and at the end the whole database is compared with the model.
 //
@@ -102,10 +102,12 @@ interface Nota {
   akhir: "diganti" | "dibatalkan" | null; tanggalAkhir: string | null; stok: [Barang, bigint][]; muatan: J;
   /** The nota a Koreksi replaced with this one. */
   menggantikan: Nota | null;
+  /** The instant it was saved (ms). */
+  dibuat: number;
 }
 interface Bayar {
   id: string; toko: string; penerima: string; tanggal: string; bruto: bigint; pph21: bigint; neto: bigint; tempat: string; nota: string | null;
-  dasar: bigint; tarif: bigint; identitas: string | null; batal: boolean;
+  dasar: bigint; tarif: bigint; identitas: string | null; batal: boolean; dibuat: number;
 }
 interface Setuju {
   id: string; toko: string; jenis: "koreksi" | "batalkan"; nota: string; putusan: string | null; terpakai: boolean; sampai: number;
@@ -254,6 +256,16 @@ class Dunia {
     let jumlah = 0n;
     for (let x: Nota | null = n; x; x = x.menggantikan) for (const b of this.bayar) if (b.nota === x.id && b.penerima === n.penerima && !b.batal) jumlah += b.bruto;
     return jumlah;
+  }
+  /** Decision 414: what he was paid from the balance (no nota named), not cancelled, in the store since the first nota of the chain was sold. */
+  private dibayarSejak(n: Nota): bigint {
+    let awal = n;
+    while (awal.menggantikan) awal = awal.menggantikan;
+    return this.bayar.reduce((s, b) => (b.toko === n.toko && b.penerima === n.penerima && b.nota === null && !b.batal && b.dibuat >= awal.dibuat ? s + b.bruto : s), 0n);
+  }
+  /** Decision 412: his newest payment in the store that is not cancelled. */
+  private bayarAkhir(toko: string, penerima: string): Bayar | undefined {
+    return this.bayar.filter((b) => b.toko === toko && b.penerima === penerima && !b.batal).at(-1);
   }
   /** Decision 403: after a nota that named a recipient has ended, the warning when he has been paid more than he has earned in the store. */
   private cekLebihBayar(nama: string, lama: Nota, j: Jawaban): void {
@@ -468,7 +480,7 @@ class Dunia {
     this.rekening[toko]! += r.transfer;
     const n: Nota = { id: j.id, toko, tanggal: this.hariIni, total: r.total, dibayar: r.tunai + r.transfer + r.pindahan, tempo: r.tempo, lunas: 0n,
       jatuhTempo: r.jatuhTempo, pelanggan: r.pelanggan, penerima: r.penerima, komisi: r.komisi, proyek: r.proyek, keranjang, akhir: null, tanggalAkhir: null,
-      stok: r.stok, muatan, menggantikan: null };
+      stok: r.stok, muatan, menggantikan: null, dibuat: this.jam };
     this.nota.push(n);
     return n;
   }
@@ -684,7 +696,7 @@ class Dunia {
     this.uang(toko, metode === "tunai" ? "laci" : "rekening", jumlah);
   }
 
-  /** bayar_komisi (4.10 "Komisi", decisions 389-391, 399-401). */
+  /** bayar_komisi (4.10 "Komisi", decisions 389-391, 399-401, 413, 414). */
   private async bayarKomisi(): Promise<void> {
     const { r } = this, toko = this.toko(), hari = this.hariIni;
     const berhak = this.orang.filter((o) => this.saldo(toko, o.id) > 0n);
@@ -695,15 +707,21 @@ class Dunia {
     const punya = this.nota.filter((n) => n.toko === toko && n.penerima === id);
     const kolam = r.bobot<Nota[] | null>([[null, 45], [punya.filter((n) => !n.akhir), 40], [punya.filter((n) => n.akhir), 7], [this.nota, 8]]);
     const nota = kolam && kolam.length > 0 ? r.pilih(kolam) : null;
-    // decision 400: a payment that names a nota is bounded by that nota too
-    const ruang = nota?.komisi ? nota.komisi - this.dibayarNota(nota) : saldo, batas = min(saldo, ruang);
+    // decisions 400 and 414: a payment that names a nota is bounded by that nota too, less what was paid from the balance since it was sold
+    const ruangNota = nota?.komisi ? nota.komisi - this.dibayarNota(nota) : saldo, ruang = nota?.komisi ? ruangNota - this.dibayarSejak(nota) : saldo;
+    const batas = min(saldo, ruang);
     const bruto = r.bobot([[maks(1n, batas), 40], [r.uang(1n, maks(1n, batas)), 30], [r.uang(1n, 60n), o.identitas ? 6 : 40], [maks(1n, batas) + r.uang(1n, 500n), 12],
       [r.uang(1n, 30000n), 9], [maks(1n, saldo), nota ? 8 : 0], [0n, 1]] as const);
     const pj = this.pajakPada(toko), pph21 = pj ? bb(bruto * pj.dasar * pj.tarif, 1_000_000n) : 0n, neto = bruto - pph21;
     const tampil = r.peluang(0.05) ? neto + 1n : neto, org = this.org(id);
+    // decision 413: the balance the screen showed: right, not sent, or wrong (often the one from before his newest payment)
+    const akhir = this.bayarAkhir(toko, id);
+    const saldoTampil = r.bobot<() => bigint | null | undefined>([[() => saldo, nota ? 40 : 90], [() => r.pilih([undefined, null]), nota ? 50 : 3],
+      [() => r.pilih([saldo + (akhir?.bruto ?? 1n), saldo + (akhir?.bruto ?? 1n), saldo + 1n, saldo - 1n, 0n, -saldo]), 8]])();
 
     let harap = this.izin(uid, toko, "bayar_komisi");
     if (harap === OK && bruto === 0n) harap = tolak("MUATAN_TIDAK_VALID", { kolom: "bruto" });
+    if (harap === OK && !nota && saldoTampil == null) harap = tolak("MUATAN_TIDAK_VALID", { kolom: "saldo_tampil" });
     if (harap === OK && tempat !== "laci" && ANGGOTA[uid]![toko] !== "pemilik") harap = tolak("PERAN_TIDAK_BOLEH", { kolom: "tempat" });
     if (harap === OK) harap = tempat === "laci" ? this.laci(toko) : hari < MULAI_JUAL[toko]! ? tolak("BELUM_MULAI_JUAL") : OK;
     if (harap === OK && (!org || org.id === UMUM)) harap = tolak("KOMISI_PENERIMA_TIDAK_VALID");
@@ -711,16 +729,21 @@ class Dunia {
     if (harap === OK && nota && (nota.toko !== toko || nota.penerima !== id)) harap = tolak("NOTA_TIDAK_DITEMUKAN");
     if (harap === OK && nota?.akhir) harap = tolak("NOTA_SUDAH_BERAKHIR");
     if (harap === OK && !pj) harap = tolak("PENGATURAN_PAJAK_TIDAK_ADA");
+    if (harap === OK && saldoTampil != null && saldoTampil !== saldo) {
+      harap = tolak("KOMISI_SALDO_BERUBAH", { saldo: Number(saldo), terakhir_bayar_pada: akhir ? new Date(akhir.dibuat).toISOString() : null,
+        terakhir_bayar_bruto: akhir ? Number(akhir.bruto) : null });
+    }
     if (harap === OK && bruto > batas) {
       harap = tolak("KOMISI_MELEBIHI_SALDO", { saldo: Number(batas) });
-      if (bruto <= saldo) this.hitungan.set("bayar_komisi:batas nota", (this.hitungan.get("bayar_komisi:batas nota") ?? 0) + 1);
+      const sebab = bruto <= min(saldo, ruangNota) ? "bayar_komisi:batas sejak nota" : bruto <= saldo ? "bayar_komisi:batas nota" : null;
+      if (sebab) this.hitungan.set(sebab, (this.hitungan.get(sebab) ?? 0) + 1);
     }
     if (harap === OK && pj!.dasar > 0n && pj!.tarif > 0n && !org!.identitas) harap = tolak("KOMISI_PERLU_IDENTITAS");
     if (harap === OK && neto < 1n) harap = tolak("KOMISI_TIDAK_VALID");
     if (harap === OK && tampil !== neto) harap = tolak("KOMISI_BERUBAH", { bruto: Number(bruto), pph21: Number(pph21), neto: Number(neto) });
     if (harap === OK && tempat === "kas" && this.kas[toko]! < neto) harap = tolak("SALDO_KAS_KURANG", { saldo: Number(this.kas[toko]) });
     const j = await this.kirim(uid, toko, "bayar_komisi", { versi: 1, penerima_id: id, bruto: Number(bruto), tempat, nota_id: nota?.id ?? null,
-      catatan: null, neto_tampil: Number(tampil) }, harap);
+      catatan: null, neto_tampil: Number(tampil), ...(saldoTampil === undefined ? {} : { saldo_tampil: saldoTampil === null ? null : Number(saldoTampil) }) }, harap);
     if (harap !== OK) return;
     const sesi = tempat === "laci" ? this.sesiTerbuka(toko)!.id : null;
     expect(j.data.saldo).toBe(Number(saldo - bruto));
@@ -729,7 +752,7 @@ class Dunia {
     expect(j.data.mutasi_uang).toMatchObject({ toko_id: toko, jenis: "komisi_dibayar", jumlah: -Number(neto), tempat, sesi_kas_id: sesi });
     this.uang(toko, tempat, -neto);
     this.bayar.push({ id: j.data.bayar_komisi.id, toko, penerima: id, tanggal: hari, bruto, pph21, neto, tempat, nota: nota?.id ?? null,
-      dasar: pj!.dasar, tarif: pj!.tarif, identitas: org!.identitas?.nomor ?? null, batal: false });
+      dasar: pj!.dasar, tarif: pj!.tarif, identitas: org!.identitas?.nomor ?? null, batal: false, dibuat: this.jam });
   }
 
   private async batalkanBayar(): Promise<void> {
@@ -933,7 +956,7 @@ class Dunia {
     const jumlahBayar = (t: string, o: string, f: (b: Bayar) => bigint) =>
       this.bayar.reduce((s, b) => (b.toko === t && b.penerima === o && !b.batal ? s + f(b) : s), 0n);
     // decision 412: the newest payment that is not cancelled (payments of one instant have no order: then any of them)
-    const terakhir = (t: string, o: string) => this.bayar.filter((b) => b.toko === t && b.penerima === o && !b.batal).at(-1)?.bruto ?? null;
+    const terakhir = (t: string, o: string) => this.bayarAkhir(t, o)?.bruto ?? null;
     expect(peta((await bacaView(k, "VSaldoKomisi")).map((x) => [`${x.toko_id}/${x.penerima_id}`,
       [x.akrual, x.dibayar, x.pph21, x.saldo, x.identitas_lengkap, x.terakhir_bayar_bruto].map(String)])), "VSaldoKomisi").toEqual(
       peta(TOKO.flatMap((t) => this.orang.filter((o) => [...this.nota, ...this.bayar].some((x) => x.toko === t && x.penerima === o.id))
@@ -1070,7 +1093,7 @@ describe("komisi: random runs against the model", () => {
       "bayar_komisi:KOMISI_MELEBIHI_SALDO", "bayar_komisi:KOMISI_PERLU_IDENTITAS", "bayar_komisi:KOMISI_BERUBAH", "bayar_komisi:NOTA_SUDAH_BERAKHIR",
       "bayar_komisi:NOTA_TIDAK_DITEMUKAN", "bayar_komisi:SALDO_KAS_KURANG", "bayar_komisi:BUKAN_ANGGOTA", "batalkan_bayar_komisi:OK",
       "batalkan_bayar_komisi:BAYAR_KOMISI_SUDAH_BATAL", "simpan_proyek:OK", "simpan_proyek:PROYEK_SUDAH_ADA", "tambah_pengaturan_pajak:OK",
-      "bayar_komisi:batas nota", "bayar_komisi:KOMISI_BADAN_DITAHAN", "simpan_pelanggan:OK", "simpan_pelanggan:UBAH_KHUSUS_PEMILIK",
+      "bayar_komisi:batas nota", "bayar_komisi:batas sejak nota", "bayar_komisi:KOMISI_SALDO_BERUBAH", "bayar_komisi:MUATAN_TIDAK_VALID", "bayar_komisi:KOMISI_BADAN_DITAHAN", "simpan_pelanggan:OK", "simpan_pelanggan:UBAH_KHUSUS_PEMILIK",
       "koreksi_nota:lebih bayar", "koreksi_nota:lebih bayar, penerima lain", "batalkan_nota:lebih bayar", "catat_kas_keluar:KOMISI_LEWAT_MENU_KOMISI", "tutup_sesi_kas:OK", "buka_sesi_kas:OK"];
     expect(wajib.filter((x) => !jumlah.has(x))).toEqual([]);
   });

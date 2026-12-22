@@ -344,9 +344,10 @@ describe("komisiNota (owner)", () => {
   });
 });
 
-/** A bayar_komisi payload as BayarKomisi.tsx and KomisiSaldo.tsx send it. */
-const muatanBayar = (penerima: string, bruto: number, tempat: "laci" | "kas" | "rekening", neto: number, nota: string | null = null, catatan: string | null = null): J =>
-  ({ versi: 1, penerima_id: penerima, bruto, tempat, nota_id: nota, catatan, neto_tampil: neto });
+/** A bayar_komisi payload as BayarKomisi.tsx and KomisiSaldo.tsx send it: for a nota, or from the balance they show (decision 413). */
+const muatanBayar = (penerima: string, bruto: number, tempat: "laci" | "kas" | "rekening", neto: number, untuk: string | { saldo: number }, catatan: string | null = null): J =>
+  ({ versi: 1, penerima_id: penerima, bruto, tempat, catatan, neto_tampil: neto,
+    ...(typeof untuk === "string" ? { nota_id: untuk } : { nota_id: null, saldo_tampil: untuk.saldo }) });
 type Bayar = "b1" | "b2" | "b3" | "bb" | "bt";
 const B = {} as Record<Bayar, string>;
 /** A payment as the BayarKomisi row the Pembayaran screen gets. */
@@ -377,9 +378,9 @@ describe("bayar_komisi and batalkan_bayar_komisi, each read back", () => {
     const sebelum = (await a.sesiKasAktif(CV)).sesi!;
     expect(await a.aksiSekali("bayar_komisi", CV, randomUUID(), muatanBayar(T.a, 19_820, "laci", 1, N.n1.id)))
       .toMatchObject({ ok: false, kode: "KOMISI_BERUBAH", rincian: { bruto: 19_820, pph21: 496, neto: 19_324 } });
-    expect(await a.aksiSekali("bayar_komisi", CV, randomUUID(), muatanBayar(T.a, 128_830, "laci", 1)))
+    expect(await a.aksiSekali("bayar_komisi", CV, randomUUID(), muatanBayar(T.a, 128_830, "laci", 1, { saldo: 128_829 })))
       .toMatchObject({ ok: false, kode: "KOMISI_MELEBIHI_SALDO", rincian: { saldo: 128_829 } });
-    expect(await a.aksiSekali("bayar_komisi", CV, randomUUID(), muatanBayar(T.c, 9_910, "laci", 9_662)))
+    expect(await a.aksiSekali("bayar_komisi", CV, randomUUID(), muatanBayar(T.c, 9_910, "laci", 9_662, { saldo: 9_910 })))
       .toMatchObject({ ok: false, kode: "KOMISI_PERLU_IDENTITAS", rincian: { penerima_id: T.c } });
 
     const d = await ok("bayar_komisi", CV, muatanBayar(T.a, 19_820, "laci", 19_324, N.n1.id));
@@ -399,15 +400,19 @@ describe("bayar_komisi and batalkan_bayar_komisi, each read back", () => {
 
   it("bayar_komisi: the owner from the account, the kasir from the drawer, B in full, store 2; a kasir may not use the account", async () => {
     await sebagai(KASIR);
-    expect(await a.aksiSekali("bayar_komisi", CV, randomUUID(), muatanBayar(T.a, 10_000, "rekening", 9_750)))
+    expect(await a.aksiSekali("bayar_komisi", CV, randomUUID(), muatanBayar(T.a, 10_000, "rekening", 9_750, { saldo: 109_009 })))
       .toMatchObject({ ok: false, kode: "PERAN_TIDAK_BOLEH" });
-    B.b3 = (await ok("bayar_komisi", CV, muatanBayar(T.a, 9_909, "laci", 9_661))).bayar_komisi.id;
+    B.b3 = (await ok("bayar_komisi", CV, muatanBayar(T.a, 9_909, "laci", 9_661, { saldo: 109_009 }))).bayar_komisi.id;
     await sebagai(PEMILIK);
-    const d = await ok("bayar_komisi", CV, muatanBayar(T.a, 10_000, "rekening", 9_750, null, "uji rekening"));
+    // (413) the owner's screen still shows the balance from before the kasir's payment
+    const basi = await a.aksiSekali("bayar_komisi", CV, randomUUID(), muatanBayar(T.a, 9_909, "rekening", 9_661, { saldo: 109_009 }));
+    expect(basi).toMatchObject({ ok: false, kode: "KOMISI_SALDO_BERUBAH", pesan: "Saldo komisi tukang ini sudah berubah sejak layar ini dibuka. Periksa lagi, lalu bayar." });
+    expect(basi.rincian).toEqual({ saldo: 99_100, terakhir_bayar_pada: waktu(), terakhir_bayar_bruto: 9_909 });
+    const d = await ok("bayar_komisi", CV, muatanBayar(T.a, 10_000, "rekening", 9_750, { saldo: 99_100 }, "uji rekening"));
     B.b2 = d.bayar_komisi.id;
     expect(d.saldo).toBe(89_100);
     expect(d.bayar_komisi).toMatchObject({ sesi_kas_id: null, nota_id: null, catatan: "uji rekening" });
-    B.bb = (await ok("bayar_komisi", CV, muatanBayar(T.b, 9_910, "rekening", 9_662))).bayar_komisi.id;
+    B.bb = (await ok("bayar_komisi", CV, muatanBayar(T.b, 9_910, "rekening", 9_662, { saldo: 9_910 }))).bayar_komisi.id;
     const t2 = await ok("bayar_komisi", TOKO2, muatanBayar(T.a, 33_000, "rekening", 32_175, N.t2.id));
     B.bt = t2.bayar_komisi.id;
     expect(t2.saldo).toBe(0);
@@ -619,10 +624,15 @@ describe("[rev 3.54] the unpaid list, the rules of a payment and the margin's co
     await expect(a.komisiBelumDibayar(CV, 10, 0)).rejects.toMatchObject(ditolak("PERAN_TIDAK_BOLEH"));
   });
 
-  it("a payment for a nota takes at most that nota's commission (decision 400)", async () => {
+  it("a payment for a nota takes at most that nota's commission, less what was paid from the balance since (decisions 400, 414)", async () => {
     await sebagai(KASIR);
     expect(await a.aksiSekali("bayar_komisi", CV, randomUUID(), muatanBayar(T.a, 99_100, "laci", 1, N.n4.id)))
       .toMatchObject({ ok: false, kode: "KOMISI_MELEBIHI_SALDO", rincian: { saldo: 99_099 } });
+    await sebagai(PEMILIK);
+    const id = (await ok("bayar_komisi", CV, muatanBayar(T.a, 1_000, "rekening", 975, { saldo: 109_009 }))).bayar_komisi.id;
+    expect(await a.aksiSekali("bayar_komisi", CV, randomUUID(), muatanBayar(T.a, 98_100, "rekening", 1, N.n4.id)))
+      .toMatchObject({ ok: false, kode: "KOMISI_MELEBIHI_SALDO", rincian: { saldo: 98_099 } });
+    await ok("batalkan_bayar_komisi", CV, { versi: 1, bayar_komisi_id: id, alasan: "uji batas nota" });
   });
 
   it("commission to a business is held, and stays in the unpaid list as a business (decision 401)", async () => {
@@ -632,7 +642,7 @@ describe("[rev 3.54] the unpaid list, the rules of a payment and the margin's co
     await ok("simpan_syarat_pelanggan", CV, { versi: 1, pelanggan_id: id, tingkat_harga: "tukang" });
     await sebagai(KASIR);
     await ok("simpan_nota", CV, muatanNota(CV, 1, { penerima: id, komisi: 9_910 }));
-    expect(await a.aksiSekali("bayar_komisi", CV, randomUUID(), muatanBayar(id, 9_910, "laci", 9_662)))
+    expect(await a.aksiSekali("bayar_komisi", CV, randomUUID(), muatanBayar(id, 9_910, "laci", 9_662, { saldo: 9_910 })))
       .toMatchObject({ ok: false, kode: "KOMISI_BADAN_DITAHAN", rincian: { penerima_id: id },
         pesan: "Komisi untuk badan usaha belum bisa dibayar: menunggu jawaban konsultan pajak. Komisinya tetap tercatat." });
     expect((await kita()).find((x) => x.penerimaId === id)).toEqual({ penerimaId: id, nama: namaB, orangBadan: "badan", identitasLengkap: true,

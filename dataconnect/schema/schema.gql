@@ -2237,6 +2237,7 @@ type VSaldoKomisi @view(sql: """
 # commission that has not ended. Never the identity number, the accrued or paid sums, or the PPh 21.
 # (decision 412) terakhir_bayar_pada, terakhir_bayar_bruto: his newest payment in the store not cancelled, so that a
 # payment nobody remembers is seen before it is made a second time; NULL without one.
+# OFFSET 0 keeps saldo >= 1 above the GROUP BY; without it PostgreSQL computes the balance once per nota (3.3 s at 12,000 notas, not 20 ms).
 type VKomisiBelumDibayar @view(sql: """
   SELECT x.toko_id, p.id AS penerima_id, p.nama, p.orang_badan,
          (p.jenis_identitas IN ('npwp', 'nik') AND coalesce(p.nomor_identitas ~ '^[0-9]{16}$', false)) IS TRUE AS identitas_lengkap,
@@ -2245,7 +2246,7 @@ type VKomisiBelumDibayar @view(sql: """
            WHERE n.komisi_penerima_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM kejadian_nota k WHERE k.nota_akhir = n.id)
            GROUP BY n.toko_id, n.komisi_penerima_id) x
     JOIN pelanggan p ON p.id = x.penerima_id
-    CROSS JOIN LATERAL (SELECT _saldo_komisi(x.toko_id, x.penerima_id) AS saldo) s
+    CROSS JOIN LATERAL (SELECT _saldo_komisi(x.toko_id, x.penerima_id) AS saldo OFFSET 0) s
     LEFT JOIN LATERAL (SELECT b.dibuat_pada, b.bruto FROM bayar_komisi b WHERE b.toko_id = x.toko_id AND b.penerima_id = x.penerima_id
                          AND NOT EXISTS (SELECT 1 FROM mutasi_uang c WHERE c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL)
                         ORDER BY b.dibuat_pada DESC, b.id DESC LIMIT 1) t ON true

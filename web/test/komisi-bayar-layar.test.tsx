@@ -48,7 +48,7 @@ function nota(id: number, tanggal: string, o: { toko?: string; status?: string; 
 }
 async function bayarAksi(a: AdapterPalsu, penerima: string, bruto: number, tempat: "laci" | "kas" | "rekening", tgl?: string): Promise<string> {
   if (tgl) hari(tgl);
-  const j = await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: penerima, bruto, tempat, nota_id: null, catatan: null, neto_tampil: netoDari(bruto) });
+  const j = await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: penerima, bruto, tempat, nota_id: null, catatan: null, neto_tampil: netoDari(bruto), saldo_tampil: a.komisi.saldo(CV, penerima) });
   expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
   return (j.data as { bayar_komisi: { id: string } }).bayar_komisi.id;
 }
@@ -469,7 +469,7 @@ describe("the tab Saldo", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const kirim = log(a, "bayar_komisi");
     expect(kirim).toHaveLength(3);   // the two set-up payments and this one
-    expect(kirim.at(-1)!.muatan).toEqual({ versi: 1, penerima_id: ANDI, bruto: 80_000, tempat: "rekening", nota_id: null, catatan: "Termin pertama", neto_tampil: 78_000 });
+    expect(kirim.at(-1)!.muatan).toEqual({ versi: 1, penerima_id: ANDI, bruto: 80_000, tempat: "rekening", nota_id: null, catatan: "Termin pertama", neto_tampil: 78_000, saldo_tampil: 200_000 });
     expect(a.komisi.daftarBayar(CV).filter((b) => b.penerimaId === ANDI)).toHaveLength(2);
     expect(screen.getByText("Komisi Pak Andi Tukang dibayar: Rp 78.000 diterima tukang, dari rekening.")).toBeTruthy();
     await waitFor(() => expect(isi(NAMA).find((r) => r[0] === "Pak Andi Tukang")!.slice(0, 5)).toEqual(["Pak Andi Tukang", "Rp 300.000", "Rp 180.000", "Rp 4.500", "Rp 120.000"]));
@@ -642,7 +642,7 @@ describe("the tab Saldo", () => {
     expect(a.komisi.daftarBayar(CV).filter((b) => b.penerimaId === ANDI)).toHaveLength(2);
   });
 
-  it("KOMISI_MELEBIHI_SALDO: the balance is shown, the amount follows it and the list is read again", async () => {
+  it("KOMISI_SALDO_BERUBAH: the new balance is shown, the amount follows it and the list is read again", async () => {
     const u = userEvent.setup();
     const a = await siapSaldo();
     beriNik(a);
@@ -654,7 +654,7 @@ describe("the tab Saldo", () => {
     // another payment takes 150.000 of the 200.000 behind the screen
     await bayarAksi(a, ANDI, 150_000, "rekening");
     await u.click(within(d).getByRole("button", { name: "Bayar" }));
-    await within(d).findByText("Saldo komisi Pak Andi Tukang hanya Rp 50.000.");
+    await within(d).findByText("Saldo ini sudah berubah, sekarang Rp 50.000. Pembayaran tadi tidak tercatat. Periksa lagi, lalu bayar.");
     expect((within(d).getByLabelText("Jumlah (bruto)") as HTMLInputElement).value).toBe("50.000");
     expect(within(d).getByTestId("komisi-neto").textContent).toBe("Diterima tukang: Rp 48.750");
     await waitFor(() => expect(isi(NAMA).find((r) => r[0] === "Pak Andi Tukang")![4]).toBe("Rp 50.000"));

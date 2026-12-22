@@ -34,9 +34,9 @@ describe("pesan_kode() ≡ PESAN_KODE ≡ Appendix A", () => {
   it("PESAN_KODE lists the same codes as pesan_kode(), in the same order, with the same messages", () => {
     expect(Object.entries(PESAN_KODE)).toEqual(daftarSql());
   });
-  it("Appendix A (227 codes + 5 guard codes; rev 3.28 KEMBARAN_TIDAK_VALID, rev 3.31 KEMBARAN_MASIH_ADA, rev 3.45 the 7 loan and asset codes, rev 3.47 NPWP_SUPPLIER_TIDAK_DIPERBARUI, rev 3.48 FAKTUR_SUDAH_DIGANTI, rev 3.49 SALDO_KAS_KURANG, BIAYA_TIDAK_DITEMUKAN, BIAYA_SUDAH_DIBATALKAN, SALDO_LACI_KURANG, rev 3.50 the 5 PO codes, rev 3.51 the 6 payroll codes, rev 3.52 the 4 project codes and KOMISI_BERUBAH, rev 3.53 the 5 commission payment codes, rev 3.54 KOMISI_BADAN_DITAHAN and the warning KOMISI_LEBIH_BAYAR) is exactly PESAN_KODE", () => {
+  it("Appendix A (228 codes + 5 guard codes; rev 3.28 KEMBARAN_TIDAK_VALID, rev 3.31 KEMBARAN_MASIH_ADA, rev 3.45 the 7 loan and asset codes, rev 3.47 NPWP_SUPPLIER_TIDAK_DIPERBARUI, rev 3.48 FAKTUR_SUDAH_DIGANTI, rev 3.49 SALDO_KAS_KURANG, BIAYA_TIDAK_DITEMUKAN, BIAYA_SUDAH_DIBATALKAN, SALDO_LACI_KURANG, rev 3.50 the 5 PO codes, rev 3.51 the 6 payroll codes, rev 3.52 the 4 project codes and KOMISI_BERUBAH, rev 3.53 the 5 commission payment codes, rev 3.54 KOMISI_BADAN_DITAHAN, KOMISI_SALDO_BERUBAH and the warning KOMISI_LEBIH_BAYAR) is exactly PESAN_KODE", () => {
     const a = lampiranA();
-    expect(a.size).toBe(232);
+    expect(a.size).toBe(233);
     expect(Object.fromEntries(a)).toEqual({ ...PESAN_KODE });
   });
   it("the database answers every PESAN_KODE message, and NULL for an unknown code", async () => {

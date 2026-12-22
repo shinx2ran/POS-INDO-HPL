@@ -83,7 +83,7 @@ describe("the tab Belum dibayar", () => {
     expect(within(d).getByTestId("komisi-neto").textContent).toBe("Diterima tukang: Rp 97.500");
     await u.click(within(d).getByRole("button", { name: "Bayar" }));
     await screen.findByText("Komisi Pak Andi Tukang dibayar: Rp 97.500 diterima tukang, dari laci.");
-    expect(log(a, "bayar_komisi").map((l) => l.muatan)).toEqual([{ versi: 1, penerima_id: ANDI, bruto: 100_000, tempat: "laci", nota_id: null, catatan: null, neto_tampil: 97_500 }]);
+    expect(log(a, "bayar_komisi").map((l) => l.muatan)).toEqual([{ versi: 1, penerima_id: ANDI, bruto: 100_000, tempat: "laci", nota_id: null, catatan: null, neto_tampil: 97_500, saldo_tampil: 100_000 }]);
     await screen.findByText("Semua tukang sudah dibayar");
   });
 
@@ -169,7 +169,7 @@ describe("the wording of Saldo and of the customer form", () => {
     expect(t.textContent).toContain("Komisi dari nota");
     expect(t.textContent).toContain("Sudah dibayar (sebelum PPh 21)");
     expect(screen.queryByText("Lebih bayar dipotong dari komisi berikutnya.")).toBeNull();
-    await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: ANDI, bruto: 100_000, tempat: "rekening", nota_id: null, catatan: null, neto_tampil: 97_500 });
+    await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: ANDI, bruto: 100_000, tempat: "rekening", nota_id: null, catatan: null, neto_tampil: 97_500, saldo_tampil: a.komisi.saldo(CV, ANDI) });
     isiNota(a)[0]!.status = "dibatalkan";
     await u.click(screen.getByRole("tab", { name: "Proyek" }));
     await u.click(screen.getByRole("tab", { name: "Saldo" }));
@@ -181,7 +181,7 @@ describe("the wording of Saldo and of the customer form", () => {
     const a = await siap();
     Object.assign((a as unknown as { pelanggan: M[] }).pelanggan.find((p) => p.id === ANDI)!, { terimaKomisi: false });
     isiNota(a).push(nota(1, "2027-01-05", ANDI, 100_000));
-    expect((await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: ANDI, bruto: 1_000, tempat: "laci", nota_id: null, catatan: null, neto_tampil: 975 })).ok).toBe(true);
+    expect((await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: ANDI, bruto: 1_000, tempat: "laci", nota_id: null, catatan: null, neto_tampil: 975, saldo_tampil: a.komisi.saldo(CV, ANDI) })).ok).toBe(true);
     pasang(a, "/pelanggan");
     await u.click(await screen.findByRole("button", { name: "Tambah pelanggan" }));
     expect(screen.getByLabelText("Tukang komisi tetap")).toBeTruthy();

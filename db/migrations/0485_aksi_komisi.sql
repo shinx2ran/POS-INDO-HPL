@@ -5,6 +5,7 @@
 --                                 VSaldoKomisi (writer allowlist)
 --   _komisi_dibayar_nota          [rev 3.54] (decision 400) what was paid for a nota's commission, the one definition used
 --                                 by bayar_komisi and VKomisiNota (writer allowlist)
+--   _komisi_dibayar_sejak_nota    [rev 3.54] (decision 414) what was paid from the balance since a nota was sold; bayar_komisi only
 --   _peringatan_komisi_lebih      [rev 3.54] (decision 403) the warning of batalkan_nota and koreksi_nota (0400)
 --   _aksi_bayar_komisi, _aksi_batalkan_bayar_komisi   the bodies
 -- Row rules are _cek_bayar_komisi and _cek_mutasi_uang for the money kind 'komisi_dibayar' (0040), the guard in 0030,
@@ -14,7 +15,7 @@
 -- A recipient's balance in a store moves only with that store's notas and payments, all written under that store's
 -- lock, so the balance read under it cannot change before the payment commits: of two payments of the full balance at
 -- once, the second waits for the first, then reads the lower balance (READ COMMITTED: each statement sees the commit)
--- and is KOMISI_MELEBIHI_SALDO.
+-- and is KOMISI_SALDO_BERUBAH ([rev 3.54] decision 413: it shows a balance that is no longer his).
 -- Re-runnable: CREATE OR REPLACE FUNCTION only. No body reads the clock: every instant comes from ctx.
 
 -- The commission balance of a recipient in a store (decision 389): Σ komisi_jumlah of the store's notas naming him that
@@ -48,6 +49,24 @@ LANGUAGE sql STABLE AS $$
      AND NOT EXISTS (SELECT 1 FROM mutasi_uang c WHERE c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL)
 $$;
 
+-- [rev 3.54] (decision 414) What the recipient of a nota was paid from his balance since it was sold: Σ bruto of his payments in
+-- the nota's store that name NO nota, are not cancelled and were made at or after the moment the first nota of its replacement
+-- chain was saved (dibuat_pada; the chain of _komisi_dibayar_nota, so a Koreksi does not hide a payment made before it). Such a
+-- payment may have been this very commission. 0 without a recipient. STABLE, SECURITY INVOKER, read-only, no lock: called by
+-- bayar_komisi only, under the store lock (no view, so not on the writer's allowlist).
+CREATE OR REPLACE FUNCTION _komisi_dibayar_sejak_nota(p_nota uuid) RETURNS bigint
+LANGUAGE sql STABLE AS $$
+  WITH RECURSIVE rantai(id, mengganti_nota_id, dibuat_pada) AS (
+    SELECT n.id, n.mengganti_nota_id, n.dibuat_pada FROM nota n WHERE n.id = p_nota
+    UNION
+    SELECT n.id, n.mengganti_nota_id, n.dibuat_pada FROM rantai r JOIN nota n ON n.id = r.mengganti_nota_id)
+  SELECT coalesce(sum(b.bruto), 0)::bigint
+    FROM nota n JOIN bayar_komisi b ON b.toko_id = n.toko_id AND b.penerima_id = n.komisi_penerima_id
+   WHERE n.id = p_nota AND b.nota_id IS NULL
+     AND b.dibuat_pada >= (SELECT r.dibuat_pada FROM rantai r WHERE r.mengganti_nota_id IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM mutasi_uang c WHERE c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL)
+$$;
+
 -- [rev 3.54] (decision 403) The warnings of a nota that has just ended and named the recipient p_penerima: one
 -- KOMISI_LEBIH_BAYAR {penerima_id, nama, lebih} when his balance in the store is below 0 now (more was paid than his
 -- notas still give), else none. Called by batalkan_nota and koreksi_nota (0400) after every write, under the store lock;
@@ -68,9 +87,10 @@ BEGIN
 END $$;
 
 -- bayar_komisi (4.10 "Komisi" [rev 3.53], decisions 389-391): {versi: 1, penerima_id, bruto, tempat: 'laci' | 'kas' |
--- 'rekening', nota_id | null, catatan | null, neto_tampil}. kasir, kasir_senior, pemilik (never admin, the 4.5 matrix).
--- No approval: the balance bounds every payment (decision 391), [rev 3.54] and the nota it names (decision 400).
---   1. caller; 2. payload (bruto 1..9e12, neto_tampil 0..9e12, catatan <= 200, nota_id a uuid or absent); kas and
+-- 'rekening', nota_id | null, catatan | null, neto_tampil, saldo_tampil}. kasir, kasir_senior, pemilik (never admin, the 4.5
+-- matrix). No approval: the balance bounds every payment (decision 391), [rev 3.54] and the nota it names (decision 400).
+--   1. caller; 2. payload (bruto 1..9e12, neto_tampil 0..9e12, catatan <= 200, nota_id a uuid or absent; [rev 3.54]
+--      (decision 413) saldo_tampil, the balance the screen showed, -9e12..9e12, required without nota_id); kas and
 --      rekening the pemilik's only (PERAN_TIDAK_BOLEH {kolom: 'tempat', peran, toko_id}, as catat_kas_keluar for
 --      rekening); 3. the store lock;
 --   4. the place: laci needs today's open session of the store (_sesi_hari_ini: SESI_KAS_BELUM_DIBUKA,
@@ -83,9 +103,12 @@ END $$;
 --      {nota_id} (another store's nota and another recipient's alike); one that has ended is NOTA_SUDAH_BERAKHIR {nota_id};
 --   7. the tax row in force on ctx.tanggal (_pengaturan_pajak_berlaku; none: PENGATURAN_PAJAK_TIDAK_ADA) gives
 --      komisi_dasar_persen, komisi_tarif_bp and komisi_kode_objek; pph21 and neto by potong_komisi;
---   8. bruto <= the balance (_saldo_komisi), else KOMISI_MELEBIHI_SALDO {saldo}; [rev 3.54] (decision 400) with nota_id
---      the bound is the smaller of the balance and what the nota still has (its komisi_jumlah − _komisi_dibayar_nota), and
---      that bound is the saldo of the refusal;
+--   8. [rev 3.54] (decision 413) saldo_tampil, when sent, must be the balance now (_saldo_komisi), else KOMISI_SALDO_BERUBAH
+--      {saldo, terakhir_bayar_pada, terakhir_bayar_bruto}: the balance and his newest payment in the store not cancelled (as
+--      VSaldoKomisi, decision 412; both null without one), so two tills never pay one commission from the same old balance;
+--      then bruto <= the balance, else KOMISI_MELEBIHI_SALDO {saldo}; [rev 3.54] (decisions 400, 414) with nota_id the bound is
+--      the smaller of the balance and what the nota still has (its komisi_jumlah − _komisi_dibayar_nota −
+--      _komisi_dibayar_sejak_nota), and that bound is the saldo of the refusal;
 --   9. a rate above 0 (komisi_dasar_persen > 0 and komisi_tarif_bp > 0) needs the recipient's jenis_identitas 'npwp'
 --      or 'nik' with a 16-digit nomor_identitas, also when this payment's pph21 rounds to 0, else
 --      KOMISI_PERLU_IDENTITAS {penerima_id}; a neto below 1 (a rate of 100 %) is KOMISI_TIDAK_VALID {bruto, pph21};
@@ -102,6 +125,7 @@ DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_tanggal date := (ctx ->> 'tanggal')::date;
   v_peran text; v_penerima uuid; v_bruto bigint; v_tempat text; v_nota uuid; v_catatan text; v_tampil bigint;
+  v_saldo_tampil bigint; v_akhir_pada timestamptz; v_akhir_bruto bigint;
   v_t toko; v_s sesi_kas; v_p pelanggan; v_pj pengaturan_pajak; v_potong jsonb; v_pph bigint; v_neto bigint;
   v_saldo bigint; v_batas bigint; v_b bayar_komisi; v_u mutasi_uang;
 BEGIN
@@ -113,6 +137,7 @@ BEGIN
   v_nota := _m_uuid(m, 'nota_id', false, 'nota_id');
   v_catatan := _m_teks(m, 'catatan', false, 'catatan', 200);
   v_tampil := _m_uang(m, 'neto_tampil', true, 'neto_tampil', 0, 9000000000000);
+  v_saldo_tampil := _m_uang(m, 'saldo_tampil', v_nota IS NULL, 'saldo_tampil', -9000000000000, 9000000000000);   -- [rev 3.54] (413)
   IF v_tempat <> 'laci' AND v_peran <> 'pemilik' THEN
     PERFORM _tolak('PERAN_TIDAK_BOLEH', jsonb_build_object('kolom', 'tempat', 'peran', v_peran, 'toko_id', v_toko));
   END IF;
@@ -145,9 +170,19 @@ BEGIN
   v_pph := (v_potong ->> 'pph21')::bigint;
   v_neto := (v_potong ->> 'neto')::bigint;
   v_saldo := _saldo_komisi(v_toko, v_p.id);                              -- 8
+  -- [rev 3.54] (decision 413) the balance the screen showed; NULL (not sent, with a nota) is not judged
+  IF v_saldo_tampil <> v_saldo THEN
+    SELECT b.dibuat_pada, b.bruto INTO v_akhir_pada, v_akhir_bruto FROM bayar_komisi b
+     WHERE b.toko_id = v_toko AND b.penerima_id = v_p.id
+       AND NOT EXISTS (SELECT 1 FROM mutasi_uang c WHERE c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL)
+     ORDER BY b.dibuat_pada DESC, b.id DESC LIMIT 1;
+    PERFORM _tolak('KOMISI_SALDO_BERUBAH', jsonb_build_object('saldo', v_saldo, 'terakhir_bayar_pada', _iso(v_akhir_pada),
+      'terakhir_bayar_bruto', v_akhir_bruto));
+  END IF;
   v_batas := v_saldo;
-  IF v_nota IS NOT NULL THEN                                             -- [rev 3.54] (decision 400) and by its nota
-    SELECT least(v_saldo, n.komisi_jumlah - _komisi_dibayar_nota(n.id)) INTO v_batas FROM nota n WHERE n.id = v_nota;
+  IF v_nota IS NOT NULL THEN                                             -- [rev 3.54] (decisions 400, 414) and by its nota
+    SELECT least(v_saldo, n.komisi_jumlah - _komisi_dibayar_nota(n.id) - _komisi_dibayar_sejak_nota(n.id)) INTO v_batas
+      FROM nota n WHERE n.id = v_nota;
   END IF;
   IF v_bruto > v_batas THEN PERFORM _tolak('KOMISI_MELEBIHI_SALDO', jsonb_build_object('saldo', v_batas)); END IF;
   -- 9. [review of K2] (decision 399) judged on the rate, not on this payment's pph21: a bruto whose pph21 rounds to 0

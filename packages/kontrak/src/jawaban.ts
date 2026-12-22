@@ -318,6 +318,13 @@ export interface DataBatalkanBayarKomisi {
   mutasi_uang: MutasiUangBaris;
   saldo: number;
 }
+/** [rev 3.54] rincian of the refusal KOMISI_SALDO_BERUBAH of bayar_komisi (decision 413): the recipient's balance in the store now and
+ *  his newest payment there that is not cancelled (as VSaldoKomisi, decision 412); both null when he has none. */
+export interface RincianKomisiSaldoBerubah {
+  saldo: number;
+  terakhir_bayar_pada: string | null;
+  terakhir_bayar_bruto: number | null;
+}
 /** [rev 3.54] rincian of the warning KOMISI_LEBIH_BAYAR in the answers of batalkan_nota and koreksi_nota (decision 403): the
  *  recipient of the ended nota's commission has been paid `lebih` rupiah more than his notas in the store still give. The
  *  warning's pesan already holds the name and the amount. */

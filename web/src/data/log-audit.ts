@@ -68,14 +68,18 @@ const LABEL_AKSI: Record<string, string> = {
   bayar_komisi: "Bayar komisi", batalkan_bayar_komisi: "Batalkan bayar komisi",
 };
 
+/** In the order in which the short view shows them (who and what first): it has room for a few. */
 const LABEL_KOLOM: Record<string, string> = {
-  nama: "Nama", kode: "Kode", nomor: "Nomor", harga: "Harga", aktif: "Aktif", peran: "Peran", tingkat: "Tingkat harga", limit_tempo: "Batas tempo",
+  nama: "Nama", penerima_nama: "Penerima", kode: "Kode", nomor: "Nomor", harga: "Harga", aktif: "Aktif", peran: "Peran", tingkat: "Tingkat harga", limit_tempo: "Batas tempo",
   hari_tempo: "Hari tempo", tempo_boleh: "Tempo boleh", stok_minimum: "Stok minimum", alamat: "Alamat", telepon: "Telepon", kategori: "Kategori",
   satuan_dasar: "Satuan dasar", jumlah: "Jumlah", total: "Total", tanggal: "Tanggal", status: "Status", jenis: "Jenis", metode: "Metode",
-  terima_komisi: "Tukang komisi tetap", komisi_selisih_penuh: "Komisi tanpa potong PPN", komisi_dasar_persen: "Dasar PPh 21 komisi (%)", komisi_tarif_bp: "Tarif PPh 21 komisi (%)", komisi_kode_objek: "Kode objek pajak komisi",
+  bruto: "Komisi bruto", pph21: "PPh 21 dipotong", neto: "Diterima", tempat: "Tempat", dasar_persen: "Dasar PPh 21 (%)", tarif_bp: "Tarif PPh 21 (%)",
+  berlaku_mulai: "Berlaku mulai", tarif_ppn_bp: "Tarif PPN (%)", terima_komisi: "Tukang komisi tetap", komisi_selisih_penuh: "Komisi tanpa potong PPN", komisi_dasar_persen: "Dasar PPh 21 komisi (%)", komisi_tarif_bp: "Tarif PPh 21 komisi (%)", komisi_kode_objek: "Kode objek pajak komisi",
   jenis_nota: "Jenis nota", jenis_identitas: "Jenis identitas", nomor_identitas: "Nomor identitas",
   nama_nota: "Nama di nota", pemilik_rumah: "Pemilik rumah", nomor_nota: "Nomor nota", pkp: "PKP", alasan: "Alasan", catatan: "Catatan", barang: "Barang",
 };
+
+const URUT_LABEL = Object.keys(LABEL_KOLOM);
 
 /** Columns the short view hides: ids (including "id"), the stamps and who stamped them. */
 export const kolomTeknis = (k: string): boolean => k === "id" || k.endsWith("_id") || ["dibuat_pada", "diubah_pada", "dibuat_oleh", "diubah_oleh", "nama_kunci"].includes(k);
@@ -101,7 +105,7 @@ export function nilaiTeks(v: unknown): string {
   return t.length > BATAS_TEKS ? `${t.slice(0, BATAS_TEKS - 1)}…` : t;
 }
 /** A column's value as people read it: a rate kept in basis points as a percent (its label says %). */
-const nilaiKolom = (k: string, v: unknown): string => nilaiTeks(k.endsWith("_tarif_bp") && typeof v === "number" ? persenDariBp(v) : v);
+const nilaiKolom = (k: string, v: unknown): string => nilaiTeks(["tarif_bp", "tarif_ppn_bp", "komisi_tarif_bp"].includes(k) && typeof v === "number" ? persenDariBp(v) : v);
 
 /** The value with the keys of every object in sorted order, so two equal objects print the same JSON. */
 function urutkanKunci(v: unknown): unknown {
@@ -162,7 +166,7 @@ const TABEL_DATA_INDUK = new Set([
   "pengguna", "keanggotaan_toko", "toko", "pengaturan_pajak", "proyek",
 ]);
 
-const BARIS_RINGKAS_MAKS = 8;
+const BARIS_RINGKAS_MAKS = 9;
 
 /** What the "Perubahan" column shows for a row. */
 export function ringkasPerubahan(tabel: string, sebelumMentah: unknown, sesudahMentah: unknown): Perubahan {
@@ -180,8 +184,10 @@ export function ringkasPerubahan(tabel: string, sebelumMentah: unknown, sesudahM
     return { jenis: "ubah", baris, teks: null };
   }
   if (adalahObjek(sesudah)) {
+    // the labelled columns first, in the order of the labels: the database gives the keys shortest first, and only a few have room
+    const urutan = (k: string) => { const i = URUT_LABEL.indexOf(k); return i < 0 ? URUT_LABEL.length : i; };
     const baris = Object.keys(sesudah).filter((k) => !kolomTeknis(k) && sesudah[k] !== null && sesudah[k] !== undefined)
-      .slice(0, BARIS_RINGKAS_MAKS).map((k) => ({ kolom: k, label: labelKolom(k), lama: null, baru: nilaiKolom(k, sesudah[k]) }));
+      .sort((a, b) => urutan(a) - urutan(b)).slice(0, BARIS_RINGKAS_MAKS).map((k) => ({ kolom: k, label: labelKolom(k), lama: null, baru: nilaiKolom(k, sesudah[k]) }));
     const buat = sebelum === null || sebelum === undefined ? TABEL_DATA_INDUK.has(tabel) : false;
     return { jenis: buat ? "buat" : "ringkas", baris, teks: null };
   }

@@ -4,7 +4,7 @@ import type { Aksi } from "@pos/kontrak";
 import { useCallback } from "react";
 import { GalatTransport } from "../data/adapter.ts";
 import { type HasilKirim, kirimAksi, type OpsiKirim } from "../data/kirim.ts";
-import { catatBayaran } from "../data/kabar-komisi.ts";
+import { catatBayaran, mulaiBayar } from "../data/kabar-komisi.ts";
 import { useApp } from "../konteks.tsx";
 
 /** 8.5.2: the device's own actions after whose ok the copy is refreshed (only those the web sends). */
@@ -21,6 +21,7 @@ export function useKirim() {
   const { adapter, tandaiKoneksi, katalog } = useApp();
   return useCallback(
     async <T = Record<string, unknown>>(aksi: Aksi, toko: string, kunci: string, muatan: Record<string, unknown>): Promise<HasilKirim<T>> => {
+      if (aksi === "bayar_komisi") mulaiBayar(kunci);
       const h = await kirimAksi<T>(adapter, aksi, toko, kunci, muatan, pengaturanKirim.opsi);
       tandaiKoneksi(h.jenis === "periksa");
       if (h.jenis === "jawaban" && h.jawaban.ok && UBAH_KATALOG.has(aksi)) {
@@ -30,7 +31,7 @@ export function useKirim() {
       }
       // [rev 3.54] every commission payment goes through here, whichever screen sent it and whether or not that screen is still open
       if (h.jenis === "jawaban" && h.jawaban.ok && aksi === "bayar_komisi") {
-        catatBayaran({ toko, penerimaId: String(muatan.penerima_id), notaId: typeof muatan.nota_id === "string" ? muatan.nota_id : null });
+        catatBayaran({ toko, penerimaId: String(muatan.penerima_id), notaId: typeof muatan.nota_id === "string" ? muatan.nota_id : null, kunci, ulangan: h.jawaban.ulangan });
       }
       return h;
     },

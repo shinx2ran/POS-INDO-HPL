@@ -354,7 +354,10 @@ describe("the cash-out form", () => {
 });
 
 describe("the fake backend follows the database's rules (bayar_komisi, batalkan_bayar_komisi, catat_kas_keluar)", () => {
-  const bayar = (a: AdapterPalsu, m: M, toko = CV) => a.aksiSekali("bayar_komisi", toko, kunciBaru(), { versi: 1, catatan: null, ...m });
+  /** Without a nota the balance goes with it (decision 413): the one of now, as a screen that was just read shows it. */
+  const bayar = (a: AdapterPalsu, m: M, toko = CV) => a.aksiSekali("bayar_komisi", toko, kunciBaru(), {
+    versi: 1, catatan: null, ...(m.nota_id === null ? { saldo_tampil: a.komisi.saldo(toko, m.penerima_id as string) } : {}), ...m,
+  });
   /** a nota of HPL-0001 for Pak Andi with his commission, saved; the balance is then `bruto1()` */
   async function notaKomisi(a: AdapterPalsu, toko = CV) {
     await proyekDi(a);
@@ -479,7 +482,7 @@ describe("the fake backend follows the database's rules (bayar_komisi, batalkan_
     const a = await siap();
     beriNik(a);
     await notaKomisi(a);
-    const m = { versi: 1, penerima_id: ANDI, bruto: 6_000, tempat: "laci", nota_id: null, catatan: "uji", neto_tampil: 5_850 };
+    const m = { versi: 1, penerima_id: ANDI, bruto: 6_000, tempat: "laci", nota_id: null, catatan: "uji", neto_tampil: 5_850, saldo_tampil: bruto1() };
     const kunci = kunciBaru();
     const satu = await a.aksiSekali("bayar_komisi", CV, kunci, m);
     const dua = await a.aksiSekali("bayar_komisi", CV, kunci, m);

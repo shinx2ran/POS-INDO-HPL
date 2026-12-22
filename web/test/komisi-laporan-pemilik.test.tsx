@@ -68,7 +68,7 @@ const BAYAR = "Laporan pembayaran komisi";
 const bacaBlob = (b: Blob) => new Promise<ArrayBuffer>((ok, gagal) => { const r = new FileReader(); r.onload = () => ok(r.result as ArrayBuffer); r.onerror = () => gagal(r.error); r.readAsArrayBuffer(b); });
 
 async function bayar(a: AdapterPalsu, penerima: string, bruto: number, notaId: string | null = null): Promise<string> {
-  const j = await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: penerima, bruto, tempat: "rekening", nota_id: notaId, catatan: null, neto_tampil: bruto - Math.round(bruto * 0.025) });
+  const j = await a.aksiSekali("bayar_komisi", CV, kunciBaru(), { versi: 1, penerima_id: penerima, bruto, tempat: "rekening", nota_id: notaId, catatan: null, neto_tampil: bruto - Math.round(bruto * 0.025), saldo_tampil: a.komisi.saldo(CV, penerima) });
   expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
   return (j.data as { bayar_komisi: { id: string } }).bayar_komisi.id;
 }
@@ -204,6 +204,19 @@ describe("R3b: the commission list", () => {
   });
 });
 
+it("the warning not to add up \"Dibayar di kasir\" belongs to the rows on screen, not to the Status box", async () => {
+  const u = userEvent.setup();
+  await siap((a) => { dalam(a).nota.push(nota(1, "2027-02-02", { penerima: ANDI, komisi: 100_000, status: "dikoreksi", berakhir: "2027-02-02" }), nota(2, "2027-02-02", { penerima: ANDI, komisi: 90_000 })); });
+  await tab(u, "Komisi");
+  await u.selectOptions(screen.getByLabelText("Status"), "Semua");
+  await muat(u, KOMISI);
+  screen.getByText(/jadi kolom ini jangan dijumlahkan/);
+  await u.selectOptions(screen.getByLabelText("Status"), "Aktif");
+  screen.getByText(/jadi kolom ini jangan dijumlahkan/);   // the table still holds the corrected nota
+  await u.click(screen.getByRole("button", { name: "Muat" }));
+  await waitFor(() => expect(screen.queryByText(/jadi kolom ini jangan dijumlahkan/)).toBeNull());
+});
+
 describe("R3c: the PPh 21 record", () => {
   it("DPP is bruto x dasar, rounded half up to whole rupiah", () => {
     expect(dppBayar({ bruto: 10_001n, dasarPersen: 50 } as never)).toBe(5_001n);
@@ -327,6 +340,13 @@ describe("R3e: the words for commission payments and projects", () => {
     const s = ringkasPerubahan("pengaturan_pajak", { komisi_dasar_persen: 50, komisi_tarif_bp: 500 }, { komisi_dasar_persen: 40, komisi_tarif_bp: 250 });
     expect(s.baris.map((b) => [b.label, b.lama, b.baru])).toEqual([["Dasar PPh 21 komisi (%)", "50", "40"], ["Tarif PPh 21 komisi (%)", "5", "2,5"]]);
     expect(["terima_komisi", "komisi_kode_objek", "komisi_selisih_penuh"].map(labelKolom)).toEqual(["Tukang komisi tetap", "Kode objek pajak komisi", "Komisi tanpa potong PPN"]);
+    // what the database writes (jsonb: the shortest key first): the tukang is named and the rates are percents within the few lines shown
+    const b = ringkasPerubahan("mutasi_uang", null, { neto: 975, bruto: 1000, jenis: "komisi_dibayar", pph21: 25, jumlah: -975, tempat: "rekening", nota_id: null, tarif_bp: 500,
+      penerima_id: "x", dasar_persen: 50, penerima_nama: "Pak Contoh", saldo_sesudah: 0, bayar_komisi_id: "y" });
+    expect(b.baris.map((x) => `${x.label}: ${x.baru}`)).toEqual(expect.arrayContaining(["Penerima: Pak Contoh", "Komisi bruto: 1000", "PPh 21 dipotong: 25", "Tarif PPh 21 (%): 5"]));
+    const t = ringkasPerubahan("pengaturan_pajak", null, { id: "x", pkp: true, catatan: "x", toko_id: "y", dibuat_oleh: "z", dpp_penyebut: 12, tarif_ppn_bp: 1200, berlaku_mulai: "2027-02-01", berlaku_surut: false,
+      dpp_pembilang: 11, komisi_tarif_bp: 250, dasar_ppn_eceran: "nota", komisi_kode_objek: "21-100-09", komisi_dasar_persen: 40, komisi_selisih_penuh: true });
+    expect(t.baris.map((x) => `${x.label}: ${x.baru}`)).toEqual(expect.arrayContaining(["PKP: ya", "Berlaku mulai: 2027-02-01", "Tarif PPN (%): 12", "Komisi tanpa potong PPN: ya", "Dasar PPh 21 komisi (%): 40", "Tarif PPh 21 komisi (%): 2,5", "Kode objek pajak komisi: 21-100-09"]));
     const p = ringkasPerubahan("proyek", null, { id: "x", nama: "Rumah Contoh", nama_kunci: "rumah contoh", pemilik_rumah: "Ibu Contoh" });
     expect(p.jenis).toBe("buat");
     expect(p.baris.map((b) => b.label)).toEqual(["Nama", labelKolom("pemilik_rumah")]);

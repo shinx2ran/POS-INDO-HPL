@@ -95,10 +95,12 @@ const sedangBayar = new Map<string, string>();
 /**
  * "Bayar komisi <nama>": the amount (bruto, 1 to the balance), the place, a note, and the live figures (PPh 21 and what the tukang receives). The
  * request key is kept by the tab's `niat` until the database answers ok; a refusal is shown as the till's panel shows it: KOMISI_BERUBAH puts the
- * database's figures on screen, KOMISI_MELEBIHI_SALDO the balance, every other code its own message. `hanyaLaci`: a cashier pays from the drawer
+ * database's figures on screen, KOMISI_SALDO_BERUBAH the balance, every other code its own message. `hanyaLaci`: a cashier pays from the drawer
  * only, so there is no choice of the place (decision 391). [rev 3.54] (PLAN.md R2g) It may be closed while its payment is on its way: the ok is then
  * told by the tab (`selesai`, or KabarBayar when the tab is gone too), a refusal through `titipTolak`; opened again it is locked and says why.
  * (decision 412) His newest payment is named, in amber when it was today: one that nobody remembers is seen before it is made a second time.
+ * (decision 413) The balance on screen goes with the payment: another till, tab or user that paid him since makes the database refuse it
+ * (KOMISI_SALDO_BERUBAH), also a request that was held back, was never recorded and is sent again.
  */
 export function DialogBayarKomisi(p: {
   baris: BarisBayarKomisi; niat: PenulisNiat; hanyaLaci?: boolean; tutup: () => void; muatUlang: () => void; selesai: (teks: string) => void;
@@ -117,7 +119,7 @@ export function DialogBayarKomisi(p: {
 }
 
 /** His newest payment, before another one is made. */
-function TerakhirDibayar({ baris }: { baris: BarisBayarKomisi }) {
+function TerakhirDibayar({ baris }: { baris: Pick<BarisBayarKomisi, "terakhirBayarPada" | "terakhirBayarBruto"> }) {
   if (!baris.terakhirBayarPada || baris.terakhirBayarBruto == null) return null;
   const tanggal = tanggalWib(new Date(baris.terakhirBayarPada));
   const jumlah = rupiahBesar(baris.terakhirBayarBruto);
@@ -125,6 +127,13 @@ function TerakhirDibayar({ baris }: { baris: BarisBayarKomisi }) {
     ? <div className="font-semibold text-amber-900" role="status" data-testid="terakhir-dibayar">{`Hari ini sudah dibayar ${jumlah} (jam ${jamTampil(baris.terakhirBayarPada)}). Bayar lagi hanya kalau memang masih kurang.`}</div>
     : <div className="text-slate-600" data-testid="terakhir-dibayar">{`Terakhir dibayar ${tanggalTampil(tanggal)}: ${jumlah}`}</div>;
 }
+
+/** The payment is refused because the balance is another one now: the new balance and his newest payment, as the database gave them. */
+const saldoBaru = (r: Record<string, unknown>) => ({
+  saldo: typeof r.saldo === "number" && Number.isSafeInteger(r.saldo) ? r.saldo : 0,
+  pada: typeof r.terakhir_bayar_pada === "string" ? r.terakhir_bayar_pada : null,
+  bruto: typeof r.terakhir_bayar_bruto === "number" && Number.isSafeInteger(r.terakhir_bayar_bruto) ? BigInt(r.terakhir_bayar_bruto) : null,
+});
 
 function FormBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hanyaLaci = false }: Parameters<typeof DialogBayarKomisi>[0]) {
   const { adapter, saya } = useApp();
@@ -137,7 +146,9 @@ function FormBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hanyaLaci = f
   const masihDikirim = dibukaSaatKirim && sedangBayar.has(idKirim);
   const beku = niat.tidakPasti(nama) || masihDikirim;
   const kept = beku ? niat.tertahan(nama)?.muatan : null;
+  /** the balance on screen; it goes with the payment (`saldo_tampil`, decision 413): the database refuses when it is another one by now */
   const [saldo, setSaldo] = useState(Number(baris.saldo));
+  const [terakhir, setTerakhir] = useState<Pick<BarisBayarKomisi, "terakhirBayarPada" | "terakhirBayarBruto">>(baris);
   const [bruto, setBruto] = useState(() => (typeof kept?.bruto === "number" ? kept.bruto : Number(baris.saldo)));
   const [laci, setLaci] = useState(false);
   /** the drawer's state was read (only then "not open" is said) */
@@ -213,14 +224,19 @@ function FormBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hanyaLaci = f
           // the new row explains the database's figures: the local arithmetic stands again
           try { if (potongKomisi(bruto, p.dasarPersen, p.tarifBp).neto === baru?.neto) setAngka(null); } catch { /* keep the figures */ }
         });
-      } else if (j.kode === "KOMISI_MELEBIHI_SALDO") {
+      } else if (j.kode === "KOMISI_SALDO_BERUBAH") {
+        // paid from another screen, a sale or a cancellation since: nothing was written; what is new is shown and decided anew
         niat.selesai(nama);
-        const s = typeof r.saldo === "number" && Number.isSafeInteger(r.saldo) ? r.saldo : 0;
+        const b = saldoBaru(r);
         setTolak(null);
         setAngka(null);
-        setSaldo(Math.max(s, 0));
-        if (s >= 1) { setBruto(s); setInfo(`Saldo komisi ${baris.nama} hanya ${rupiah(s)}.`); } else setInfo("Tidak ada saldo komisi yang bisa dibayar.");
-        muatUlang();   // the list shows the balance as it is now
+        setSaldo(Math.max(b.saldo, 0));
+        setTerakhir({ terakhirBayarPada: b.pada, terakhirBayarBruto: b.bruto });
+        // a part that was typed stays; the whole balance follows the new one
+        setBruto((x) => (x === saldo || x > b.saldo ? Math.max(b.saldo, 0) : x));
+        setInfo(b.saldo >= 1 ? `Saldo ini sudah berubah, sekarang ${rupiah(b.saldo)}. Pembayaran tadi tidak tercatat. Periksa lagi, lalu bayar.`
+          : `Saldo komisi ${baris.nama} sudah habis dibayar. Pembayaran tadi tidak tercatat.`);
+        muatUlang();
       } else setTolak(j);   // KOMISI_PERLU_IDENTITAS and every other code: its own message; the key is kept for the same intent
     } else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");   // (an unknown outcome is said below, as long as it lasts)
   };
@@ -233,7 +249,7 @@ function FormBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hanyaLaci = f
     let h: HasilTulis<DataBayarKomisi>;
     try {
       h = await akhirBayar(niat, nama, toko, await niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", {
-        versi: 1, penerima_id: baris.penerimaId, bruto, tempat, nota_id: null, catatan: catatan.trim() || null, neto_tampil: potong.neto,
+        versi: 1, penerima_id: baris.penerimaId, bruto, tempat, nota_id: null, catatan: catatan.trim() || null, neto_tampil: potong.neto, saldo_tampil: saldo,
       }, { nama: baris.nama, label: `Komisi ${baris.nama} ${rupiah(bruto)}`, penerimaId: baris.penerimaId, bruto } satisfies TampilBayarKomisi));
     } finally { sedangBayar.delete(idKirim); }
     // the dialog is still open, or the tab is and hears of the payment
@@ -252,9 +268,9 @@ function FormBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hanyaLaci = f
     <Bingkai judul={`Bayar komisi ${baris.nama}`} tutup={tutup}>
       <div className="flex flex-col gap-2 text-sm">
         <div>Saldo komisi: <span className="font-semibold" data-testid="saldo-dialog">{rupiah(saldo)}</span></div>
-        {beku ? null : <TerakhirDibayar baris={baris} />}
+        {beku ? null : <TerakhirDibayar baris={terakhir} />}
         <InputUang id="bayar-komisi-jumlah" label="Jumlah (bruto)" nilai={bruto} ubah={(n) => { setBruto(n); setAngka(null); }} disabled={beku} autoFocus />
-        {!jumlahSah ? <div className="text-xs text-red-700">Jumlah harus antara {rupiah(1)} dan {rupiah(saldo)}.</div> : null}
+        {!jumlahSah && saldo >= 1 ? <div className="text-xs text-red-700">Jumlah harus antara {rupiah(1)} dan {rupiah(saldo)}.</div> : null}
         {hanyaLaci ? <div>Dibayar dari laci</div> : <label className="flex flex-col gap-1">Dibayar dari
           <select aria-label="Dibayar dari" className="rounded border border-slate-300 px-2 py-1" value={tempat} disabled={beku}
             onChange={(e) => { setTempat(e.target.value as Tempat); disentuh.current = true; }}>

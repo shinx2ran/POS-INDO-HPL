@@ -4,6 +4,7 @@
 // shown neto, replay, two tills at once, store separation, the cancellation, catat_kas_keluar refusing the kind, and
 // the owner's views VBayarKomisi and VSaldoKomisi. Every name, number and figure here is invented.
 import type pg from "pg";
+import { MUATAN } from "../../packages/kontrak/src/index.ts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DbUji } from "./hitung-bantu.ts";
 import {
@@ -37,8 +38,9 @@ const jualKomisi = async (penerima: string, lain: Partial<NotaUji> = {}, opsi: O
 /** The bayar_komisi payload; neto_tampil defaults to bruto − bb(bruto × 2.5 %) (the CV's 50 % × 500 bp). */
 const muatan = (penerima: string, bruto: number, lain: J = {}): J => ({ versi: 1, penerima_id: penerima, bruto, tempat: "laci",
   nota_id: null, catatan: null, neto_tampil: bruto - Math.floor((bruto * 25 + 500) / 1000), ...lain });
-const bayar = (uid: string, penerima: string, bruto: number, lain: J = {}, opsi: OpsiAksi = o1, toko = CV): Promise<Jawaban> =>
-  aksi(k, uid, toko, "bayar_komisi", muatan(penerima, bruto, lain), opsi);
+/** saldo_tampil (decision 413) defaults to the balance now, as a screen that is up to date sends it. */
+const bayar = async (uid: string, penerima: string, bruto: number, lain: J = {}, opsi: OpsiAksi = o1, toko = CV): Promise<Jawaban> =>
+  aksi(k, uid, toko, "bayar_komisi", muatan(penerima, bruto, { saldo_tampil: await saldo(penerima, toko), ...lain }), opsi);
 const saldo = async (penerima: string, toko = CV): Promise<number> =>
   Number((await k.query("SELECT _saldo_komisi($1, $2) AS s", [toko, penerima])).rows[0].s);
 const laci = async (): Promise<number> => Number((await k.query("SELECT _uang_seharusnya_sesi($1::uuid) AS u", [SESI])).rows[0].u);
@@ -240,26 +242,104 @@ describe("the balance", () => {
   });
 });
 
+describe("(413) saldo_tampil, the balance the screen showed", () => {
+  const SEMULA = "2027-01-05T03:10:00.000Z";
+  let orang = "";
+  const kirim = (bruto: number, lain: J, opsi: OpsiAksi = { waktu: SEMULA }) => aksi(k, KASIR, CV, "bayar_komisi", muatan(orang, bruto, lain), opsi);
+  beforeAll(async () => {
+    orang = (await aksiOk(k, PEMILIK, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: null, kode: "KB-413", nama: "Tukang Uji Saldo", jenis: "tukang",
+      orang_badan: "orang_pribadi", jenis_identitas: "nik", nomor_identitas: "3201000000000413" } }, o1)).data.pelanggan.id as string;
+    for (const toko of [CV, TOKO2]) {
+      await aksiOk(k, PEMILIK, toko, "simpan_syarat_pelanggan", { versi: 1, pelanggan_id: orang, tingkat_harga: "tukang", tempo_boleh: false,
+        limit_tempo: 0, lama_tempo_hari: null }, o1);
+    }
+  });
+
+  it("required without nota_id (missing or null), a whole number, negative allowed; optional with nota_id", async () => {
+    const n = await jualKomisi(orang);
+    const salah = ["MUATAN_TIDAK_VALID", { kolom: "saldo_tampil" }];
+    expect(tolak(await kirim(1000, {}))).toEqual(salah);
+    expect(tolak(await kirim(1000, { saldo_tampil: null }))).toEqual(salah);
+    for (const x of ["4505", 4505.5, true]) expect(tolak(await kirim(1000, { saldo_tampil: x }))).toEqual(salah);
+    const tanpaKunci = muatan(orang, 1000);
+    delete tanpaKunci.nota_id;
+    expect(tolak(await aksi(k, KASIR, CV, "bayar_komisi", tanpaKunci, o1))).toEqual(salah);
+    // the contract's schema agrees: what the device refuses before sending is what the database refuses
+    for (const [x, boleh] of [[{}, false], [{ saldo_tampil: null }, false], [{ saldo_tampil: 1.5 }, false], [{ saldo_tampil: -1 }, true],
+      [{ saldo_tampil: 0 }, true], [{ nota_id: n }, true], [{ nota_id: n, saldo_tampil: null }, true], [{ nota_id: n, saldo_tampil: "1" }, false]] as const) {
+      expect(MUATAN.bayar_komisi!.safeParse(muatan(orang, 1000, x)).success, JSON.stringify(x)).toBe(boleh);
+      expect((await kirim(1000, { neto_tampil: 0, ...x })).kode === "MUATAN_TIDAK_VALID", JSON.stringify(x)).toBe(!boleh);
+    }
+    // a malformed one is refused with a nota too
+    expect(tolak(await kirim(1000, { nota_id: n, saldo_tampil: "4505" }))).toEqual(salah);
+    // no payment yet: no newest payment to show; a negative balance shown is a balance like any other
+    for (const x of [-1, 0, 4504, 4506]) {
+      expect(tolak(await kirim(1000, { saldo_tampil: x }))).toEqual(["KOMISI_SALDO_BERUBAH", { saldo: 4505, terakhir_bayar_pada: null, terakhir_bayar_bruto: null }]);
+    }
+    expect((await kirim(5, { nota_id: n, neto_tampil: 5 })).ok).toBe(true);
+    expect((await kirim(5, { nota_id: n, neto_tampil: 5, saldo_tampil: 4500 })).ok).toBe(true);
+  });
+
+  it("a stale balance is refused with the balance now and the newest payment, before the limit, and writes nothing; the right one pays", async () => {
+    const lama = await saldo(orang), waktu = "2027-01-05T03:11:00.123Z";
+    expect((await kirim(1000, { saldo_tampil: lama }, { waktu })).ok).toBe(true);
+    const tabel = ["bayar_komisi", "mutasi_uang", "log_audit"], isi = async () => Promise.all(tabel.map((t) => hitungBaris(k, t)));
+    const sebelum = await isi(), uang = await laci();
+    const berubah = ["KOMISI_SALDO_BERUBAH", { saldo: lama - 1000, terakhir_bayar_pada: waktu, terakhir_bayar_bruto: 1000 }];
+    const j = await kirim(1000, { saldo_tampil: lama }, { waktu: "2027-01-05T03:12:00.000Z" });
+    expect(tolak(j)).toEqual(berubah);
+    expect(j.pesan).toBe("Saldo komisi tukang ini sudah berubah sejak layar ini dibuka. Periksa lagi, lalu bayar.");
+    // above the balance as well: still the changed balance first
+    expect(tolak(await kirim(lama, { saldo_tampil: lama }))).toEqual(berubah);
+    // and with a nota, when it is sent
+    const n = await jualKomisi(orang, {}, { waktu: "2027-01-05T03:13:00.000Z" });
+    expect(tolak(await kirim(1000, { nota_id: n, saldo_tampil: lama }))).toEqual(["KOMISI_SALDO_BERUBAH",
+      { saldo: lama - 1000 + 4505, terakhir_bayar_pada: waktu, terakhir_bayar_bruto: 1000 }]);
+    expect([await laci() - uang, (await isi())[0]]).toEqual([120000, sebelum[0]]);     // only the sale
+    const baik = await kirim(1000, { saldo_tampil: lama - 1000 + 4505 }, { waktu: "2027-01-05T03:14:00.000Z" });
+    expect(baik.ok, JSON.stringify(baik)).toBe(true);
+    expect(baik.data.saldo).toBe(lama - 2000 + 4505);
+  });
+
+  it("after a cancelled payment the balance is right again, and the newest payment is the one before it", async () => {
+    const awal = await saldo(orang);
+    const x = await kirim(700, { saldo_tampil: awal }, { waktu: "2027-01-05T03:15:00.000Z" });
+    await aksiOk(k, PEMILIK, CV, "batalkan_bayar_komisi", { versi: 1, bayar_komisi_id: x.data.bayar_komisi.id, alasan: "Salah uji" }, { waktu: "2027-01-05T03:16:00.000Z" });
+    expect(tolak(await kirim(700, { saldo_tampil: awal - 700 }))).toEqual(["KOMISI_SALDO_BERUBAH",
+      { saldo: awal, terakhir_bayar_pada: "2027-01-05T03:14:00.000Z", terakhir_bayar_bruto: 1000 }]);
+    expect((await kirim(700, { saldo_tampil: awal }, { waktu: "2027-01-05T03:17:00.000Z" })).ok).toBe(true);
+  });
+
+  it("the other store's balance and payments are not in it", async () => {
+    await jualKomisi(orang, {}, o2, TOKO2);
+    const j = await aksi(k, PEMILIK, TOKO2, "bayar_komisi", muatan(orang, 1000, { tempat: "rekening", saldo_tampil: await saldo(orang) }), o2);
+    expect(tolak(j)).toEqual(["KOMISI_SALDO_BERUBAH", { saldo: 10000, terakhir_bayar_pada: null, terakhir_bayar_bruto: null }]);
+  });
+});
+
 describe("two tills at once", () => {
-  it("two payments of the full balance on two connections: the second waits for the store lock, then is KOMISI_MELEBIHI_SALDO", async () => {
+  it.each([["the full balance", (s: number) => s, "2027-01-05T03:20:00.000Z"], ["a part that would fit twice", () => 1000, "2027-01-05T03:21:00.000Z"]] as const)(
+    "(413) two payments of %s from the same shown balance on two connections: the second waits for the store lock, then is KOMISI_SALDO_BERUBAH", async (_n, pilih, waktu) => {
     await jualKomisi(P.e);
-    const s = await saldo(P.e);
+    const s = await saldo(P.e), bruto = pilih(s), n = await hitungBaris(k, "bayar_komisi");
+    const m = muatan(P.e, bruto, { saldo_tampil: s });
     const k2 = await db.bukaLagi();
     try {
       await k2.query("BEGIN");
-      const pertama = await aksi(k2, KASIR, CV, "bayar_komisi", muatan(P.e, s), o1);
+      const pertama = await aksi(k2, KASIR, CV, "bayar_komisi", m, { waktu });
       expect(pertama.ok, JSON.stringify(pertama)).toBe(true);
       let selesai = false;
-      const kedua = aksi(k, SENIOR, CV, "bayar_komisi", muatan(P.e, s), o1).then((x) => { selesai = true; return x; });
+      const kedua = aksi(k, SENIOR, CV, "bayar_komisi", m, { waktu }).then((x) => { selesai = true; return x; });
       await new Promise((r) => setTimeout(r, 400));
       expect(selesai).toBe(false); // held by the first one's store lock
       await k2.query("COMMIT");
-      expect(tolak(await kedua)).toEqual(["KOMISI_MELEBIHI_SALDO", { saldo: 0 }]);
+      expect(tolak(await kedua)).toEqual(["KOMISI_SALDO_BERUBAH", { saldo: s - bruto, terakhir_bayar_pada: waktu, terakhir_bayar_bruto: bruto }]);
     } finally {
       await k2.query("ROLLBACK").catch(() => undefined);
       await k2.end();
     }
-    expect(await saldo(P.e)).toBe(0);
+    expect(await saldo(P.e)).toBe(s - bruto);
+    expect(await hitungBaris(k, "bayar_komisi")).toBe(n + 1);
   });
 });
 
@@ -327,11 +407,15 @@ describe("replay and catat_kas_keluar", () => {
     await jualKomisi(P.c);
     const kunci = kunciBaru();
     const n = await hitungBaris(k, "bayar_komisi");
-    const a = await aksi(k, KASIR, CV, "bayar_komisi", muatan(P.c, 1000), { ...o1, kunci });
-    const b = await aksi(k, KASIR, CV, "bayar_komisi", muatan(P.c, 1000), { ...o1, kunci });
+    const m = muatan(P.c, 1000, { saldo_tampil: await saldo(P.c) });
+    const a = await aksi(k, KASIR, CV, "bayar_komisi", m, { ...o1, kunci });
+    // (413) the balance has changed since, by this payment itself and by another one: the stored answer all the same
+    expect((await bayar(KASIR, P.c, 10)).ok).toBe(true);
+    const b = await aksi(k, KASIR, CV, "bayar_komisi", m, { ...o1, kunci });
     expect(a.ok, JSON.stringify(a)).toBe(true);
     expect(b.data).toEqual(a.data);
-    expect(await hitungBaris(k, "bayar_komisi")).toBe(n + 1);
+    expect(b).toMatchObject({ ok: true, ulangan: true });
+    expect(await hitungBaris(k, "bayar_komisi")).toBe(n + 2);
     expect(await hitungBaris(k, "mutasi_uang", "bayar_komisi_id = $1", [a.data.bayar_komisi.id])).toBe(1);
   });
 

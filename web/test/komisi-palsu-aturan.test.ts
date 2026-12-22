@@ -56,7 +56,11 @@ async function jual(a: AdapterPalsu, penerima: string, ekstra: M = {}): Promise<
 const muatanBayar = (penerima: string, bruto: number, o: M = {}): M => ({
   versi: 1, penerima_id: penerima, bruto, tempat: "laci", nota_id: null, catatan: null, neto_tampil: potongKomisi(bruto, 50, 500).neto, ...o,
 });
-const bayar = (a: AdapterPalsu, penerima: string, bruto: number, o: M = {}) => jalan(a, "bayar_komisi", muatanBayar(penerima, bruto, o));
+/** His balance in the CV now, as the owner's list reads it (0 without a row). */
+const saldoKini = async (a: AdapterPalsu, penerima: string) => Number((await a.komisiBelumDibayar(CV, 100, 0)).find((x) => x.penerimaId === penerima)?.saldo ?? 0n);
+/** Without a nota the balance now goes with it (decision 413), unless the test says otherwise. */
+const bayar = async (a: AdapterPalsu, penerima: string, bruto: number, o: M = {}) =>
+  jalan(a, "bayar_komisi", muatanBayar(penerima, bruto, "nota_id" in o || "saldo_tampil" in o ? o : { saldo_tampil: await saldoKini(a, penerima), ...o }));
 
 async function setuju(a: AdapterPalsu, jenis: "batalkan" | "koreksi", notaId: string, rincian: M): Promise<string> {
   const id = (await ok<{ permintaan_persetujuan: { id: string } }>(a, "minta_persetujuan", { versi: 1, jenis_aksi: jenis, nota_id: notaId, alasan: "uji", rincian })).permintaan_persetujuan.id;
@@ -156,8 +160,58 @@ describe("the rules of a payment (decisions 400-402)", () => {
     expect(await bayar(a, ANDI, 1001, { nota_id: n1.id })).toMatchObject({ kode: "KOMISI_MELEBIHI_SALDO", rincian: { saldo: 1000 } });
     // without the nota the balance is the only bound
     expect((await bayar(a, ANDI, k + 1000)).ok).toBe(true);
-    // and the balance is a bound for the nota too
-    expect(await bayar(a, ANDI, 1, { nota_id: n1.id })).toMatchObject({ kode: "KOMISI_MELEBIHI_SALDO", rincian: { saldo: 0 } });
+    // paid from the balance since the sale, more than the 1,000 the nota still had: its limit is below 0 (decision 414)
+    expect(await bayar(a, ANDI, 1, { nota_id: n1.id })).toMatchObject({ kode: "KOMISI_MELEBIHI_SALDO", rincian: { saldo: 1000 - (k + 1000) } });
+  });
+
+  it("saldo_tampil (decision 413): required without a nota; an old balance is refused with the balance and the newest payment, before the limit", async () => {
+    const a = await masuk();
+    await bukaLaci(a);
+    const n = await jual(a, ANDI), k = n.komisi!.jumlah;
+    const salah = { kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "saldo_tampil" } };
+    for (const x of [undefined, null, String(k), k + 0.5]) expect(await bayar(a, ANDI, 1000, { saldo_tampil: x })).toMatchObject(salah);
+    expect(await bayar(a, ANDI, 1000, { nota_id: n.id, saldo_tampil: "x" })).toMatchObject(salah);
+    const berubah = (saldo: number, pada: string | null, bruto: number | null) =>
+      ({ ok: false, kode: "KOMISI_SALDO_BERUBAH", rincian: { saldo, terakhir_bayar_pada: pada, terakhir_bayar_bruto: bruto },
+        pesan: "Saldo komisi tukang ini sudah berubah sejak layar ini dibuka. Periksa lagi, lalu bayar." });
+    expect(await bayar(a, ANDI, 1000, { saldo_tampil: -1 })).toMatchObject(berubah(k, null, null));
+    const kunci = kunciBaru(), m = muatanBayar(ANDI, 1000, { saldo_tampil: k });
+    const pertama = await a.aksiSekali("bayar_komisi", CV, kunci, m);
+    expect(pertama.ok, JSON.stringify([pertama.kode, pertama.rincian])).toBe(true);
+    for (const bruto of [1000, k]) expect(await bayar(a, ANDI, bruto, { saldo_tampil: k })).toMatchObject(berubah(k - 1000, JAN.toISOString(), 1000));
+    expect(await bayar(a, ANDI, 1000, { nota_id: n.id, saldo_tampil: k })).toMatchObject(berubah(k - 1000, JAN.toISOString(), 1000));
+    expect(await saldoKini(a, ANDI)).toBe(k - 1000);
+    // the recorded payment sent again is still answered with its own answer
+    expect(await a.aksiSekali("bayar_komisi", CV, kunci, m)).toMatchObject({ ok: true, ulangan: true, data: pertama.data });
+    // cancelled: the balance is right again, and there is no newest payment
+    await ok(a, "batalkan_bayar_komisi", { versi: 1, bayar_komisi_id: (pertama.data as { bayar_komisi: { id: string } }).bayar_komisi.id, alasan: "uji" });
+    expect(await bayar(a, ANDI, 1000, { saldo_tampil: k - 1000 })).toMatchObject(berubah(k, null, null));
+    expect((await bayar(a, ANDI, 1000, { saldo_tampil: k })).ok).toBe(true);
+  });
+
+  it("a payment from the balance since the sale takes from the room of the nota (decision 414), also after a Koreksi; one before it or a cancelled one does not", async () => {
+    const a = await masuk();
+    await bukaLaci(a);
+    const jamKe = (menit: number) => { jam = new Date(JAN.getTime() + menit * 60_000); vi.setSystemTime(jam); };
+    const lewat = (saldo: number) => ({ kode: "KOMISI_MELEBIHI_SALDO", rincian: { saldo } });
+    await jual(a, ANDI);
+    jamKe(1);
+    expect((await bayar(a, ANDI, 1000)).ok).toBe(true);
+    jamKe(2);
+    const n = await jual(a, ANDI), k = n.komisi!.jumlah;
+    jamKe(3);
+    expect(await bayar(a, ANDI, k + 1, { nota_id: n.id })).toMatchObject(lewat(k));
+    const j = await bayar(a, ANDI, 1500);
+    expect(await bayar(a, ANDI, k - 1499, { nota_id: n.id })).toMatchObject(lewat(k - 1500));
+    jamKe(4);
+    const s = await satuanDari(a, CV, "HPL-0001");
+    const { pembayaran: _p, ...pengganti } = muatanTunai(s, "1", s.hargaStandar!, { komisi: { penerima_id: ANDI, jumlah: k } });
+    const setujui = await setuju(a, "koreksi", n.id, { pengganti: { total_tampil: s.hargaStandar } });
+    const baru = (await ok<{ nota_baru: Nota }>(a, "koreksi_nota", { versi: 1, nota_id: n.id, alasan: "uji", persetujuan_id: setujui, pengganti, selisih: null })).nota_baru;
+    expect(await bayar(a, ANDI, k - 1499, { nota_id: baru.id })).toMatchObject(lewat(k - 1500));
+    await ok(a, "batalkan_bayar_komisi", { versi: 1, bayar_komisi_id: (j.data as { bayar_komisi: { id: string } }).bayar_komisi.id, alasan: "uji" });
+    expect(await bayar(a, ANDI, k + 1, { nota_id: baru.id })).toMatchObject(lewat(k));
+    expect((await bayar(a, ANDI, k, { nota_id: baru.id })).ok).toBe(true);
   });
 
   it("commission to a business is held: it is recorded and stays in the balance, the payment is refused", async () => {
@@ -180,7 +234,7 @@ describe("the rules of a payment (decisions 400-402)", () => {
     expect((await ubah({ nama: "Bang Ujang Baru" })).ok).toBe(true);
     expect((await ubah({ jenis_identitas: "nik", nomor_identitas: "3300000000000001" })).ok).toBe(true);   // the first entry stays open
     expect((await ubah({ nomor_identitas: "3300000000000002" })).ok).toBe(true);                        // never paid yet
-    const id = ((await ok<{ bayar_komisi: { id: string } }>(a, "bayar_komisi", muatanBayar(UJANG, n.komisi!.jumlah))).bayar_komisi).id;
+    const id = ((await ok<{ bayar_komisi: { id: string } }>(a, "bayar_komisi", muatanBayar(UJANG, n.komisi!.jumlah, { saldo_tampil: n.komisi!.jumlah }))).bayar_komisi).id;
     for (const [x, kolom] of [[{ nomor_identitas: "3300000000000003" }, "nomor_identitas"], [{ jenis_identitas: "npwp" }, "jenis_identitas"],
       [{ nama: "Orang Lain" }, "nama"], [{ orang_badan: "badan" }, "orang_badan"]] as const) {
       expect(await ubah(x)).toMatchObject({ ok: false, kode: "UBAH_KHUSUS_PEMILIK", rincian: { kolom } });

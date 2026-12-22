@@ -57,9 +57,9 @@ import {
 } from "../data/keranjang.ts";
 import type { BarisKeranjang, KomisiBayar, ProyekKeranjang } from "../data/keranjang.ts";
 import { dibayarSejak, teksCekPembayaran, teksPeringatan, urutKini, useVersiKabar } from "../data/kabar-komisi.ts";
-import { kunciBaru } from "../data/kirim.ts";
+import { denganBatas, kunciBaru } from "../data/kirim.ts";
 import { titipPeringatan } from "../data/titipan-peringatan.ts";
-import { bacaDenganUlang } from "../data/ulang.ts";
+import { BATAS_BACA, bacaDenganUlang } from "../data/ulang.ts";
 import { hargaiUlangBagi, lepasBagi, milliAman, rapikanKembaran, type HasilRapikan, tanpaTandaBagi } from "../data/kembaran.ts";
 import { angka, qtyMasukan, qtyTampil, rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
 import { bacaRiwayatLokal, CariBarang, type CariBarangRef, type PilihanBarang, simpanRiwayatLokal } from "../komponen/CariBarang.tsx";
@@ -794,6 +794,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   /** Another user is signed in by now (this save was answered late): his screen and his print are left alone; the nota is in Riwayat. */
   const orangLainMasuk = (): boolean => { const x = adapter.penggunaKini(); return x !== null && x !== uid; };
 
+  /** To the print view, unless nobody is signed in by now: the next one signs in to the till, not to an empty print view. */
+  const keCetak = () => { if (adapter.penggunaKini() === uid) navigate("/cetak"); };
+
   const selesai = (nota: NotaLengkap, peringatan: Jawaban["peringatan"]) => {
     if (orangLainMasuk()) return;
     const pcs = peringatan.map(teksPeringatan).join("; ");
@@ -811,7 +814,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     if (pcs) setInfo(pcs);
     // [rev 3.54] (decision 403) a Koreksi goes back to Riwayat, which shows the answer's warnings
     if (koreksi && pcs) titipPeringatan({ uid, toko: nota.toko_id, nomor: nota.nomor, teks: pcs });
-    navigate("/cetak");
+    keCetak();
   };
 
   /** The Koreksi replacement (koreksi_nota's pengganti): the simpan_nota payload without versi and pembayaran. */
@@ -1081,7 +1084,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       komisi: komisiUntukBayar([n1, ...(n2 ? [n2] : [])], true) });
     bersih();
     if (pcs) setInfo(pcs);
-    navigate("/cetak");
+    keCetak();
   };
 
   /**
@@ -1271,21 +1274,31 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       ket: `Nota kertas ${nomor}, tanggal ${tanggalTampil(kertas.tanggal)}: total ${rupiah(h.total)}` });
   };
 
+  /** the warnings of a nota that was found are extra: a slow read of them does not hold up its print */
+  const BATAS_PERINGATAN = 3_000;
+  const sedangPeriksa = useRef(false);
   const periksaNota = async () => {
-    if (!anggotaCart) return;
+    if (!anggotaCart || sedangPeriksa.current) return;
+    // "Proses" stays offered beside it: once that has saved the cart and the next buyer's is typed, what is read here is an old cart's
+    const kunciPeriksa = k.kunci;
+    const lewat = () => kTerbaru.current.kunci !== kunciPeriksa;
+    sedangPeriksa.current = true;
     // a two-store save of this key may have landed in both stores (even if the cart was edited since): both are read
     const tokos = [...new Set([...periksaToko, ...(cartDuaToko ? tokoUrut : [anggotaCart.toko.id])])].sort();
     try {
-      const notas = (await Promise.all(tokos.map((t) => adapter.notaByKunci(t, k.kunci)))).flat();
+      const notas = (await denganBatas(() => Promise.all(tokos.map((t) => adapter.notaByKunci(t, k.kunci))), BATAS_BACA)).flat();
+      if (lewat()) return;
       tandaiKoneksi(false);                // the read worked: Simpan (same key) is offered again
-      const jawabanTersimpan = async () => (await Promise.all(tokos.map((t) => adapter.jawabanAksi(t, k.kunci)))).flat()
+      const jawabanTersimpan = async (batas: number) => (await denganBatas(() => Promise.all(tokos.map((t) => adapter.jawabanAksi(t, k.kunci))), batas)).flat()
         .map((x) => x.jawaban as Jawaban<{ nota?: NotaLengkap | NotaLengkap[]; nota_baru?: NotaLengkap; bagian?: DataKeranjang["bagian"] }>).find((x) => x?.ok && x.data);
       // [rev 3.54] the stored answer also holds its warnings (a tukang paid too much, stock below zero): without it the nota itself is enough
       if (notas.length) {
-        const j = await jawabanTersimpan().catch(() => undefined);
+        const j = await jawabanTersimpan(BATAS_PERINGATAN).catch(() => undefined);
+        if (lewat()) return;
         return notas.length > 1 ? selesaiDua(notas, peringatanDua(j?.data?.bagian ?? [])) : selesai(notas[0]!, j?.peringatan ?? []);
       }
-      const ok = await jawabanTersimpan();
+      const ok = await jawabanTersimpan(BATAS_BACA);
+      if (lewat()) return;
       const n = ok?.data?.nota ?? ok?.data?.nota_baru;
       if (ok && n) return Array.isArray(n) ? selesaiDua(n, peringatanDua(ok.data?.bagian ?? [])) : selesai(n, ok.peringatan);
       setPeriksa(false);
@@ -1298,9 +1311,10 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       }
       setInfo("Nota belum tersimpan. Tekan Proses lagi (kunci yang sama).");
     } catch {
+      if (lewat()) return;
       tandaiKoneksi(true);
       setInfo("Tidak ada koneksi");
-    }
+    } finally { sedangPeriksa.current = false; }
   };
 
   const tahan = () => {
@@ -1600,7 +1614,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     <div onFocusCapture={(e) => { fokusAkhir.current = e.target as HTMLElement; }}
       className="grid grid-cols-1 gap-3 lg:h-[calc(100dvh-1.5rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:grid-rows-[minmax(0,1fr)]">
       <div inert={hargaManual !== null || namaTahan !== null || ditahanBuka !== null} className="flex min-h-0 flex-col gap-2">
-        <KabarTukangKasir aktif={aktif} />
+        <KabarTukangKasir aktif={aktif} selesai={() => cariRef.current?.fokus()} />
         {memuat ? <PesanInfo>Memuat katalog…</PesanInfo> : null}
         {galatKatalog ? <PesanInfo warna="kuning">{galatKatalog}</PesanInfo> : null}
         {/* [rev 3.13 review] a paper send of unknown outcome: the entry is in doubt, nothing is added to it */}
@@ -1661,7 +1675,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
         {muatKomisi?.status === "gagal" ? (
           <div className="flex flex-wrap items-center gap-2 rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900" data-testid="muat-komisi-gagal">
             <span role="status">Proyek atau tukang dari nota tadi tidak bisa dimuat.</span>
-            <Tombol varian="kedua" className="px-2 py-1" onClick={() => { setInfo(null); muatProyekKomisi(muatKomisi.toko, muatKomisi.proyekId, muatKomisi.penerimaId); }}>Coba lagi</Tombol>
+            <Tombol varian="kedua" className="px-2 py-1" onClick={() => { setInfo(null); muatProyekKomisi(muatKomisi.toko, muatKomisi.proyekId, muatKomisi.penerimaId); cariRef.current?.fokus(); }}>Coba lagi</Tombol>
             <Tombol varian="kedua" className="px-2 py-1" onClick={() => { setInfo(null); setMuatKomisi(null); cariRef.current?.fokus(); }}>Tanpa proyek dan tukang</Tombol>
           </div>
         ) : null}

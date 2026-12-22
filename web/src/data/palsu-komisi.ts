@@ -5,7 +5,7 @@
 // payments not cancelled), the identity PPh 21 needs (whenever the rate is above 0), the refusal of an ended nota, the neto the screen showed, and the money row 'komisi_dibayar' of -neto (the drawer's
 // expected cash follows). The cancellation is the plus mirror row (owner only). [Builder decision] The fake is not the authority: no store
 // lock and no audit rows; a refused action is rolled back by the adapter (palsu.ts cadangkan). All data is invented.
-// [rev 3.54] (decisions 400-406) Also the bound per nota, the held business, the warning after Batalkan and Koreksi (_peringatan_komisi_lebih)
+// [rev 3.54] (decisions 400-406, 412-414) Also the bound per nota, the balance the screen showed, the held business, the warning after Batalkan and Koreksi (_peringatan_komisi_lebih)
 // and the views the fake reads: VKomisiNota, VKomisiMargin, VKomisiBelumDibayar, VBayarKomisi, VSaldoKomisi.
 import { type Jawaban, PERAN_AKSI, PESAN_KODE } from "@pos/kontrak";
 import { potongKomisi } from "@pos/hitung";
@@ -119,6 +119,14 @@ export class KomisiPalsu {
     const rantai = new Set([notaId]);
     for (let x = this.i.nota.find((n) => n.penggantiId === notaId); x; x = this.i.nota.find((n) => n.penggantiId === x!.id)) rantai.add(x.id);
     return this.bayar.filter((b) => b.penerimaId === penerima && b.notaId !== null && rantai.has(b.notaId) && !this.pembatalan(b)).reduce((a, b) => a + b.bruto, 0);
+  }
+  /** _komisi_dibayar_sejak_nota (decision 414): the bruto of his payments in the store that name no nota, not cancelled, made since the first nota of the chain. */
+  private dibayarSejakNota(notaId: string): number {
+    const n = this.i.nota.find((x) => x.id === notaId)!;
+    let awal = n;
+    for (let x: NotaKomisi | undefined = n; x; x = this.i.nota.find((y) => y.penggantiId === awal.id)) awal = x;
+    return this.bayar.filter((b) => b.tokoId === n.toko_id && b.penerimaId === n.komisi?.penerima_id && b.notaId === null && b.dibuatPada >= awal.waktu
+      && !this.pembatalan(b)).reduce((a, b) => a + b.bruto, 0);
   }
   /** The date the nota ended (kejadian_nota.tanggal); null while it counts. */
   private berakhir(n: NotaKomisi): string | null {
@@ -294,6 +302,7 @@ export class KomisiPalsu {
     const notaId = bacaUuid(m, "nota_id", false, "nota_id");
     const catatan = bacaTeks(m, "catatan", false, "catatan", 200);
     const tampil = uang(m, "neto_tampil", true, "neto_tampil", 0)!;
+    const saldoTampil = uang(m, "saldo_tampil", notaId === null, "saldo_tampil", -9_000_000_000_000);   // [rev 3.54] (decision 413)
     if (tempat !== "laci" && c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "tempat", peran: c.peran, toko_id: c.toko });
     let sesiId: string | null = null;                                                       // 4
     if (tempat === "laci") sesiId = this.i.sesiHariIni(c);
@@ -310,8 +319,12 @@ export class KomisiPalsu {
     let potong;
     try { potong = potongKomisi(bruto, pj.komisiDasarPersen, pj.komisiTarifBp); } catch (e) { throw new Tolak((e as { kode?: string }).kode ?? "MUATAN_TIDAK_VALID"); }
     const saldo = this.saldo(c.toko, p.id);                                                 // 8
-    let batas = saldo;                                                                      // [rev 3.54] (decision 400) and by its nota
-    if (notaId !== null) batas = Math.min(saldo, this.i.nota.find((n) => n.id === notaId)!.komisi!.jumlah - this.dibayarNota(notaId));
+    if (saldoTampil !== null && saldoTampil !== saldo) {                                    // [rev 3.54] (decision 413)
+      const t = this.terakhir(c.toko, p.id);
+      throw new Tolak("KOMISI_SALDO_BERUBAH", { saldo, terakhir_bayar_pada: t.terakhirBayarPada, terakhir_bayar_bruto: t.terakhirBayarBruto === null ? null : Number(t.terakhirBayarBruto) });
+    }
+    let batas = saldo;                                                                      // [rev 3.54] (decisions 400, 414) and by its nota
+    if (notaId !== null) batas = Math.min(saldo, this.i.nota.find((n) => n.id === notaId)!.komisi!.jumlah - this.dibayarNota(notaId) - this.dibayarSejakNota(notaId));
     if (bruto > batas) throw new Tolak("KOMISI_MELEBIHI_SALDO", { saldo: batas });
     if (pj.komisiDasarPersen > 0 && pj.komisiTarifBp > 0 && !((p.jenisIdentitas === "npwp" || p.jenisIdentitas === "nik") && /^[0-9]{16}$/.test(p.nomorIdentitas ?? ""))) {   // 9 (decision 399: judged on the rate, not on this payment's pph21)
       throw new Tolak("KOMISI_PERLU_IDENTITAS", { penerima_id: p.id });

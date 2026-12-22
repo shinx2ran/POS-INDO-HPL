@@ -200,8 +200,8 @@ DECLARE
     -- [rev 3.53] the commission payment (0100, 0485) and its public entries (0300)
     'potong_komisi(bigint,integer,integer)', '_saldo_komisi(uuid,uuid)', '_aksi_bayar_komisi(jsonb,jsonb)',
     '_aksi_batalkan_bayar_komisi(jsonb,jsonb)', 'bayar_komisi(text,uuid,uuid,jsonb)', 'batalkan_bayar_komisi(text,uuid,uuid,jsonb)',
-    -- [rev 3.54] (decisions 400, 403) what was paid for a nota, and the warning of an overpaid commission (0485)
-    '_komisi_dibayar_nota(uuid)', '_peringatan_komisi_lebih(uuid,uuid)'];
+    -- [rev 3.54] (decisions 400, 403, 414) what was paid for a nota and since it, and the warning of an overpaid commission (0485)
+    '_komisi_dibayar_nota(uuid)', '_komisi_dibayar_sejak_nota(uuid)', '_peringatan_komisi_lebih(uuid,uuid)'];
   -- triggers beside the guards and row rules (2.5): {table, name, exact pg_get_triggerdef()}
   c_pemicu_lain CONSTANT text[] := ARRAY[
     ['permintaan_aksi', 'permintaan_aksi_a_proses',

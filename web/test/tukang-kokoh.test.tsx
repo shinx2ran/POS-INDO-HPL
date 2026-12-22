@@ -422,7 +422,7 @@ describe("findings 44, 46: a payment of the panel that is on its way or uncertai
     expect((within(p).getByRole("button", { name: "Nanti" }) as HTMLButtonElement).disabled).toBe(true);
     pulih();
     await u.click(within(p).getByRole("button", { name: "Bayar dari laci" }));
-    await within(p).findByText("Komisi sudah dibayar: Rp 6.148 dari laci.");
+    await within(p).findByText("Pembayaran tadi sudah tercatat: Rp 6.148 dari laci.");
     expect(new Set(log(a, "bayar_komisi").map((l) => l.kunci)).size).toBe(1);
     expect(bayaran(a)).toHaveLength(1);
   });
@@ -606,6 +606,7 @@ describe("findings 9, 10, 14: keyboard and the held list", () => {
     expect((within(p).getByRole("textbox", { name: "Nama proyek" }) as HTMLInputElement).value).toBe(PROYEK_NAMA);
     await u.type(within(p).getByRole("textbox", { name: "Tukang" }), "andi");
     await within(p).findByRole("button", { name: /^Pak Andi Tukang/ });
+    await act(async () => { await new Promise((r) => setTimeout(r, 400)); });   // the results are those of the whole text: Enter takes none of an older one
     await u.keyboard("{Enter}");
     expect(within(p).getByTestId("tukang-proyek").textContent).toBe("Pak Andi Tukang");
     expect(hidup().getAttribute("aria-label")).toBe("Pemilik rumah");

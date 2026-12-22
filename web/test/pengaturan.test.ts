@@ -222,6 +222,7 @@ describe("the new tax row", () => {
     const kini = pajak("2027-01-01", true, { tarifPpnBp: 1100, dppPembilang: 1, dppPenyebut: 1 });
     expect(teksKonfirmasiPajak("CV Contoh Jaya", kolom({ pkp: true }), kini)).toEqual([
       "Mulai 10-01-2027, setiap nota baru CV Contoh Jaya dihitung sebagai PKP dengan PPN 11% (DPP 1/1).",
+      "Komisi dihitung dari selisih dikurangi PPN.",
       "PPh 21 komisi: Dasar 50% · Tarif 5%. Komisi Rp 1.000.000 dipotong PPh 21 Rp 25.000.",
       "Status tidak berubah: pada tanggal itu CV Contoh Jaya sudah PKP.",
       "Pengaturan pajak tidak bisa dihapus atau diubah sesudahnya, dan nota yang sudah tersimpan tidak ikut berubah. Kalau salah, tambahkan pengaturan baru dengan tanggal yang sama: yang dibuat terakhir yang berlaku.",
@@ -236,6 +237,10 @@ describe("the new tax row", () => {
     expect(teksKonfirmasiPajak("CV Contoh Jaya", kolom({ berlakuMulai: "2027-01-20", pkp: false }), daftar[3]!, daftar)[1])
       .toBe("Tetapi mulai 01-02-2027 berlaku pengaturan yang sudah ada (PKP, PPN 12% · DPP 11/12).");
     expect(teksKonfirmasiPajak("CV Contoh Jaya", kolom({ berlakuMulai: "2027-02-01", pkp: false }), daftar[1]!, daftar).join(" ")).not.toContain("Tetapi");
+    // [rev 3.54] and that the later row turns "Komisi dari selisih penuh" back, which matters only while the store is PKP
+    expect(teksKonfirmasiPajak("CV Contoh Jaya", kolom({ berlakuMulai: "2027-01-20", pkp: false, komisiSelisihPenuh: true }), daftar[3]!, daftar)[1])
+      .toBe("Tetapi mulai 01-02-2027 berlaku pengaturan yang sudah ada (PKP, PPN 12% · DPP 11/12; komisi dihitung dari selisih dikurangi PPN).");
+    expect(teksKonfirmasiPajak("CV Contoh Jaya", kolom({ pkp: true, komisiSelisihPenuh: true }), daftar[0]!, daftar)[2]).toBe("Komisi dihitung dari selisih penuh.");
     expect(teksKonfirmasiPajak("Toko Contoh Dua", kolom({ pkp: true }), null)[0]).toBe("Mulai 10-01-2027, setiap nota baru Toko Contoh Dua dihitung sebagai PKP dengan PPN 12% (DPP 11/12).");
   });
 });
