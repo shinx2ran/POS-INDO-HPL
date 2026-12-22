@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import { aturDasarLatihan } from "../lib/contoh-latihan.mjs";
-import { biayaDasar, hargaTingkat, isi, stokLama } from "../lib/isi-latihan-data.mjs";
+import { biayaDasar, hargaTingkat, isi, stokJual, stokLama, supplierUntuk } from "../lib/isi-latihan-data.mjs";
 import { terapkanSql } from "../lib/migrasi.mjs";
-import { PEMILIK_UJI, bukaKlien, dbBaru, jalankanAlat, siapkanServer } from "./bantu.mjs";
+import { PEMILIK_UJI, bukaKlien, dbBaru, jalankanAlat, jalankanAlatAsync, siapkanServer } from "./bantu.mjs";
 
 const UID = "uid-pemilik-isi";
 const KASIR = "uid-kasir-isi";
@@ -112,6 +112,19 @@ describe("the arithmetic", () => {
     assert.ok(q.every((x) => x <= 3 || (x >= 10 && x <= 60)));
     assert.ok(Array.from({ length: 600 }, (_, i) => stokLama(i, "PCS")).every((x) => x <= 3 || (x >= 100 && x <= 500)));
   });
+  it("old stock of an item sold only in larger units can be sold: whole units of the smallest", () => {
+    assert.deepEqual([[17, 1_000n], [2, 12_000n], [17, 200_000n], [500, 12_000n], [0, 200_000n], [2, 2_500n], [10, 500n]].map(([q, i]) => stokJual(q, i)),
+      [17, 24, 600, 500, 0, 6, 10]);
+  });
+  it("categories: the common spellings go to their own kind of supplier, the rest to the general one", () => {
+    const [edging, lem, cat, sekrup, hpl, panel, plafon, umum] = [0, 1, 2, 3, 4, 5, 6, 7];
+    for (const [i, daftar] of [[edging, ["EDGING PVC", "Lis Kayu"]], [lem, ["Lem HPL", "SEALANT"]], [cat, ["Cat Tembok", "Thinner"]],
+      [sekrup, ["Sekrup", "Engsel Sendok", "HANDEL PINTU", "Rel Laci"]], [hpl, ["HPL", "hpl motif"]],
+      [panel, ["Triplex", "MULTIPLEX", "Plywood", "Partikel Board", "Block Board", "Blok board", "Phenol Board", "MDF"]],
+      [plafon, ["Plafon PVC", "PVC Board", "Wall Panel", "WALLPANEL"]], [umum, ["Pipa PVC", "Lain-lain", "", "\"%$\\"]]]) {
+      for (const k of daftar) assert.equal(supplierUntuk(k), i, k);
+    }
+  });
 });
 
 describe("isi-latihan --isi", () => {
@@ -139,8 +152,8 @@ describe("isi-latihan --isi", () => {
     const satuan = await n("SELECT count(*)::int AS n FROM satuan_jual");
     assert.deepEqual(d, { supplier: 9, barang_ditautkan: 106, harga_tukang: satuan - 2 - 1, harga_langganan: satuan - 2, batch_stok: 2,
       barang_berstok: d.barang_berstok, pembelian: 8, baris_pembelian: d.baris_pembelian, tukang: 20, pelanggan_lain: 8, syarat: 56, proyek: 14 });
-    // of the 32 twins: place 3 has no price; place 10 gets none
-    assert.equal(d.barang_berstok, 30);
+    // of the 32 twins: item 3 has no price; place 10 gets none. Of the CV's 44 items without a twin: item 41 is off; places 10 and 40 get none
+    assert.equal(d.barang_berstok, 30 + 41);
     assert.deepEqual(toko.map((t) => [t.kode, t.barang, t.barang_bersupplier, t.batch_stok, t.pembelian, t.nota]), [["CV", 76, 75, 1, 8, 0], ["TOKO2", 32, 32, 1, 0, 0]]);
     assert.deepEqual([umum.tukang, umum.pelanggan_lain, umum.supplier, umum.proyek], [20, 8, 10, 14]);
   });
@@ -181,22 +194,31 @@ describe("isi-latihan --isi", () => {
     assert.equal(await n("SELECT count(*)::int AS n FROM harga h JOIN barang b ON b.id = h.barang_id WHERE b.kode IN ($1, $1 || '-P') AND h.tingkat <> 'standar'", [kode(3)]), 0);
   });
 
-  it("stock: TOKO2's batch equals its layers; the CV has an empty batch and only purchased stock", async () => {
-    const r = (await k.query(`SELECT a.jumlah_baris AS baris, a.total_nilai::text AS nilai,
-        (SELECT count(*)::int FROM lapisan_stok l WHERE l.toko_id = a.toko_id) AS lapisan,
-        (SELECT sum(l.qty_sisa * l.biaya_satuan)::bigint::text FROM lapisan_stok l WHERE l.toko_id = a.toko_id) AS nilai_lapisan
-      FROM batch_saldo_awal a WHERE a.toko_id = $1`, [TOKO2])).rows;
-    assert.equal(r.length, 1);
-    assert.deepEqual([r[0].baris, r[0].nilai], [r[0].lapisan, r[0].nilai_lapisan]);
-    assert.ok(Number(r[0].nilai) > 0);
-    assert.equal(await n("SELECT count(*)::int AS n FROM batch_saldo_awal WHERE toko_id = $1 AND jumlah_baris = 0 AND total_nilai = 0", [CV]), 1);
-    assert.equal(await n("SELECT count(*)::int AS n FROM lapisan_stok l WHERE l.toko_id = $1 AND NOT EXISTS (SELECT 1 FROM baris_pembelian p WHERE p.lapisan_stok_id = l.id)", [CV]), 0);
+  it("stock: each store's batch equals its layers; the CV has some only for items without a twin, the rest is bought", async () => {
+    const r = (await k.query(`SELECT a.toko_id, a.jumlah_baris AS baris, a.total_nilai::text AS nilai, l.n AS lapisan, l.nilai::text AS nilai_lapisan
+      FROM batch_saldo_awal a CROSS JOIN LATERAL (SELECT count(*)::int AS n, sum(x.qty_sisa * x.biaya_satuan)::bigint AS nilai FROM lapisan_stok x WHERE x.batch_saldo_awal_id = a.id) l`)).rows;
+    assert.equal(r.length, 2);
+    for (const x of r) {
+      assert.deepEqual([x.baris, x.nilai], [x.lapisan, x.nilai_lapisan]);
+      assert.equal(x.baris, x.toko_id === CV ? 41 : 30);
+    }
+    assert.equal(await n("SELECT count(*)::int AS n FROM lapisan_stok l JOIN barang x ON x.kembaran_id = l.barang_id WHERE l.batch_saldo_awal_id IS NOT NULL"), 0);
+    assert.equal(await n(`SELECT count(*)::int AS n FROM lapisan_stok l WHERE l.batch_saldo_awal_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM baris_pembelian p WHERE p.lapisan_stok_id = l.id)`), 0);
     assert.equal(await n("SELECT count(*)::int AS n FROM lapisan_stok WHERE qty_masuk <> trunc(qty_masuk) OR biaya_satuan < 1"), 0);
   });
 
-  it("purchases: one per goods supplier, its own items, none with old stock left, totals by the tax rules", async () => {
+  it("the change-over: a CV item whose old stock is nearly or quite gone was bought, so its sale has goods and a cost", async () => {
+    const r = (await k.query(`SELECT c.kode, coalesce((SELECT sum(l.qty_sisa) FROM lapisan_stok l WHERE l.barang_id = p.id), 0)::int AS lama,
+        coalesce((SELECT sum(l.qty_sisa) FROM lapisan_stok l WHERE l.barang_id = c.id), 0)::int AS cv
+      FROM barang p JOIN barang c ON c.id = p.kembaran_id WHERE c.kode <> $1 ORDER BY 1`, [kode(3)])).rows;
+    assert.ok(r.filter((x) => x.lama <= 3).length >= 3);
+    for (const x of r) assert.equal(x.cv > 0, x.lama <= 3, `${x.kode}: ${x.lama} ${x.cv}`);
+  });
+
+  it("purchases: one per goods supplier, its own items, none held back by old stock, totals by the tax rules, all owed", async () => {
     assert.equal(await n(`SELECT count(*)::int AS n FROM baris_pembelian bp JOIN barang x ON x.kembaran_id = bp.barang_id
-      JOIN lapisan_stok l ON l.barang_id = x.id AND l.qty_sisa > 0`), 0);
+      JOIN lapisan_stok l ON l.barang_id = x.id AND l.qty_sisa > 3`), 0);
     assert.equal(await n(`SELECT count(*)::int AS n FROM baris_pembelian bp JOIN pembelian p ON p.id = bp.pembelian_id JOIN barang b ON b.id = bp.barang_id
       WHERE b.supplier_utama_id <> p.supplier_id OR NOT b.aktif OR b.toko_id <> p.toko_id OR bp.qty_dasar NOT BETWEEN 20 AND 100`), 0);
     const r = (await k.query(`SELECT p.nomor_nota, s.nama, s.pkp, s.harga_termasuk_ppn AS termasuk, s.tempo_hari, p.cara_bayar, p.total::int, p.ppn::int, p.harga_jual::int,
@@ -211,11 +233,10 @@ describe("isi-latihan --isi", () => {
       const dasar = x.termasuk ? x.jumlah / 1.11 : x.jumlah;
       assert.ok(Math.abs(x.ppn - (x.pkp ? dasar * 0.11 : 0)) <= x.baris, `${x.nama}: ${x.ppn}`);
       assert.equal(x.total, x.termasuk || !x.pkp ? x.jumlah : x.jumlah + x.ppn, x.nama);
-      assert.deepEqual([x.cara_bayar, x.sisa], x.tempo_hari === 0 ? ["tunai", 0] : ["tempo", x.total], x.nama);
+      assert.deepEqual([x.cara_bayar, x.sisa], ["tempo", x.total], x.nama);
     }
-    assert.equal(r.filter((x) => x.cara_bayar === "tunai").length, 1);
     assert.equal(r.find((x) => x.nama === "Contoh PT Laminasi Nusantara").baris, 12); // the fifth supplier takes up to 12
-    assert.equal(await n("SELECT count(*)::int AS n FROM mutasi_uang WHERE tempat = 'laci'"), 0);
+    assert.equal(await n("SELECT count(*)::int AS n FROM mutasi_uang"), 0); // no money moved: no balance starts below zero
   });
 
   it("customers: identities, tiers, tempo in the CV only, projects", async () => {
@@ -223,7 +244,7 @@ describe("isi-latihan --isi", () => {
         sc.limit_tempo::int AS batas, sc.lama_tempo_hari AS hari FROM pelanggan p
       JOIN syarat_pelanggan_toko sc ON sc.pelanggan_id = p.id AND sc.toko_id = $1 JOIN syarat_pelanggan_toko sd ON sd.pelanggan_id = p.id AND sd.toko_id = $2`, [CV, TOKO2])).rows;
     assert.equal(c.length, 28);
-    assert.ok(c.every((p) => p.nama.startsWith("Contoh ") && /^(CTK-0[0-2][0-9]|CPL-00[1-8])$/.test(p.kode) && /^0812000000[0-9]{2}$/.test(p.telepon)
+    assert.ok(c.every((p) => p.nama.startsWith("Contoh ") && /^(CTK-0[0-2][0-9]|CPL-00[1-8])$/.test(p.kode) && /^0000000000[0-9]{2}$/.test(p.telepon)
       && (p.nomor_identitas === null || /^99[0-9]{14}$/.test(p.nomor_identitas)) && !p.tempo_dua && p.t_cv === p.t_dua));
     const tk = c.filter((p) => p.jenis === "tukang");
     const nik = tk.filter((p) => p.jenis_identitas === "nik" && p.orang_badan === "orang_pribadi");
@@ -244,6 +265,48 @@ describe("isi-latihan --isi", () => {
     assert.deepEqual([...new Set(Object.values(lagi.json.ditambah))], [0]);
     assert.deepEqual(await sidik(k), awal);
     assert.deepEqual(alat(db, "--lihat").json, { toko: h.json.toko, umum: h.json.umum });
+  });
+
+  it("a sample supplier the owner renamed is found again: not added twice, and a new item goes to the renamed one", async () => {
+    const s = (await k.query("SELECT id FROM supplier WHERE nama = 'Contoh PT Serba Bangunan'")).rows[0].id;
+    const nama = async (x) => aksiOk(k, "simpan_supplier", CV, { versi: 1, supplier: { id: s, nama: x } });
+    await nama("Contoh Toko Ganti Nama");
+    await aksiOk(k, "impor_barang", CV, { versi: 1, batch_impor: "uji", barang: [{ baris: 1, a: "RHS-900", b: "Barang Rahasia 900", d: "Lain Rahasia", e: "CV", f: "pcs" }],
+      satuan_harga: [{ baris: 1, a: "RHS-900", b: "pcs", c: 1, d: 5_000 }] });
+    const h2 = alat(db, "--isi");
+    assert.equal(h2.status, 0, h2.semua);
+    assert.deepEqual([h2.json.ditambah.supplier, h2.json.ditambah.barang_ditautkan, h2.json.ditambah.harga_tukang, h2.json.ditambah.pembelian], [0, 1, 1, 0]);
+    assert.equal(await n("SELECT count(*)::int AS n FROM barang WHERE kode = 'RHS-900' AND supplier_utama_id = $1", [s]), 1);
+    await nama("Contoh PT Serba Bangunan");
+  });
+
+  it("a connection cut in the middle: a plain message, no stack trace, nothing left", async () => {
+    const { db: d2, k: k2 } = await siapkan("isi4");
+    try {
+      const awal = await sidik(k2);
+      const toko = await bukaKlien(d2.url);
+      await toko.query("BEGIN");
+      await toko.query("SELECT _kunci_toko(id) FROM toko"); // the tool waits for a store lock
+      const pemutus = await bukaKlien(d2.url); // its own connection: pg_stat_activity stays the same inside a transaction
+      const jalan = jalankanAlatAsync("tools/isi-latihan.mjs", ["--url", d2.url, "--lingkungan", "lokal", "--peran", PEMILIK_UJI, "--isi"]);
+      let putus = 0;
+      for (let i = 0; i < 100 && putus === 0; i++) {
+        await new Promise((ok) => setTimeout(ok, 50));
+        putus = (await pemutus.query(`SELECT count(pg_terminate_backend(pid))::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`)).rows[0].n;
+      }
+      const h2 = await jalan;
+      await toko.query("ROLLBACK");
+      await toko.end();
+      await pemutus.end();
+      assert.equal(putus, 1);
+      assert.equal(h2.status, 1);
+      assert.doesNotMatch(h2.semua, /Unhandled|\n\s+at /);
+      assert.deepEqual(await sidik(k2), awal);
+    } finally {
+      await k2.end();
+      await d2.hapus();
+    }
   });
 
   it("the tool refuses production before connecting, and neither or both of --lihat and --isi", () => {

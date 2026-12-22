@@ -1,17 +1,19 @@
 // Extra sample data for the practice ("latihan") copy, added beside the item file that is already there: suppliers,
 // tukang, other customers, projects, missing prices, opening stock and a few purchases.
 // Everything here is INVENTED: names start with "Contoh ", codes are CTK-/CPL-, purchase numbers CONTOH-PB-, tax and
-// identity numbers start with 99 (no province has that code). Nothing real may ever be added to this file.
+// identity numbers start with 99 (no province has that code), phones with 0000. Nothing real may ever be added to this file.
 //
 // Every write is an action sent through jalankan_aksi_pipa (jalur T), as the owner; no table is written directly.
-// The whole load runs in one transaction: a refusal rolls everything back. Nothing existing is changed or removed, so a
-// second run adds nothing. The items of the practice copy are real and the logs are public: an error of this file
+// The whole load runs in one transaction: a refusal rolls everything back. No stored value is overwritten or removed: an
+// empty supplier and a missing tier price of an item are filled in. A second run adds only what is missing by then. The items of the practice copy are real and the logs are public: an error of this file
 // carries an action name and a code only, never the rincian of a refusal or the text of a database error.
 import crypto from "node:crypto";
 
 const NOMOR_PB = "CONTOH-PB-";
+/** At most this many lines on one sample purchase. */
+const BARIS_PB = 40;
 const dua = (n) => String(n).padStart(2, "0");
-const telepon = (n) => `0812000000${dua(n)}`;
+const telepon = (n) => `0000000000${dua(n)}`; // no subscriber number starts like this
 const nomor16 = (n) => `99${String(n).padStart(14, "0")}`;
 const alamatContoh = (n) => `Jl. Contoh Raya No. ${n}, Kota Contoh`;
 
@@ -24,14 +26,18 @@ const SUPPLIER = [
   ["Contoh CV Edging Lestari", /\b(edging|lis|list|lists|moulding)\b/i, true, true, 14],
   ["Contoh PT Perekat Utama", /\b(lem|sealant|sealent|silikon|silicone|dempul)\b/i, true, false, 21],
   ["Contoh Toko Cat Warna Indah", /\b(cat|thinner|tiner|pernis|vernis|kuas)\b/i, false, false, 14],
-  ["Contoh Toko Sekrup Makmur", /\b(sekrup|skrup|paku|baut|engsel|rel|handle|tarikan|kunci|gembok|roda|hardware|aksesoris|aksesori)\b/i, false, false, 0],
+  ["Contoh Toko Sekrup Makmur", /\b(sekrup|skrup|paku|baut|engsel|rel|handle|handel|tarikan|kunci|gembok|roda|hardware|aksesoris|aksesori)\b/i, false, false, 0],
   ["Contoh PT Laminasi Nusantara", /\b(hpl|laminasi|laminate)\b/i, true, true, 30],
-  ["Contoh PT Panel Nusantara", /\b(plywood|triplek|tripleks|multiplek|multipleks|blockboard|mdf|particle|kayu)\b/i, true, false, 45],
-  ["Contoh CV Plafon Sejahtera", /\b(pvc|upvc|plafon|plafond|wallpanel|panel|board)\b/i, true, true, 30],
+  ["Contoh PT Panel Nusantara", /\b(plywood|triplek|tripleks|triplex|multiplek|multipleks|multiplex|blockboard|bloc?k ?board|mdf|partikel|particle|particleboard|phenol|kayu)\b/i, true, false, 45],
+  ["Contoh CV Plafon Sejahtera", /^(?!.*\bpipa\b).*\b(pvc|upvc|plafon|plafond|wallpanel|panel|board)\b/i, true, true, 30],
   ["Contoh PT Serba Bangunan", null, true, false, 30],
   ["Contoh Ekspedisi Lancar", undefined, true, false, 14],
 ];
-const supplierUntuk = (kategori) => (SUPPLIER.find(([, kata]) => kata?.test(kategori)) ?? SUPPLIER.find(([, kata]) => kata === null))[0];
+/** The place in SUPPLIER of the supplier for a category. */
+export function supplierUntuk(kategori) {
+  const i = SUPPLIER.findIndex(([, kata]) => kata?.test(kategori));
+  return i >= 0 ? i : SUPPLIER.findIndex(([, kata]) => kata === null);
+}
 
 /** Tukang CTK-001..020: [name, trade]. What each one has besides is set by its number, in `pelangganContoh`. */
 const TUKANG = [
@@ -109,6 +115,13 @@ export function stokLama(i, satuanDasar) {
   return SATUAN_KECIL.has(satuanDasar.toLowerCase()) ? 100 + ((i * 7) % 41) * 10 : 10 + ((i * 7) % 51);
 }
 
+/** Never less than can be sold: an item sold only in larger units gets whole ones of its smallest (2 or 3, else at least 3). */
+export function stokJual(qty, isiMili) {
+  const isi = Number((isiMili + 999n) / 1000n);
+  if (qty === 0 || isi <= 1) return qty;
+  return qty <= 3 ? qty * isi : Math.max(qty, 3 * isi);
+}
+
 const mili = (teks) => { const [a, b = ""] = teks.split("."); return BigInt(a + b.padEnd(3, "0")); };
 const potong = (daftar, n) => Array.from({ length: Math.ceil(daftar.length / n) }, (_, i) => daftar.slice(i * n, (i + 1) * n));
 
@@ -133,9 +146,15 @@ const SATUAN_TERKECIL = `CROSS JOIN LATERAL (SELECT s.id AS satuan_id, s.isi, h.
     CROSS JOIN LATERAL (SELECT x.harga FROM harga x WHERE x.satuan_jual_id = s.id AND x.tingkat = 'standar' ORDER BY x.dibuat_pada DESC LIMIT 1) h
    WHERE s.barang_id = b.id AND s.aktif AND h.harga > 0 ORDER BY s.isi, s.urutan LIMIT 1) k`;
 
+/** Each sample supplier's name as it is stored now, by its place in SUPPLIER: the owner may have renamed it (found by its phone). */
+async function namaSupplier(klien) {
+  const ada = (await klien.query("SELECT nama, nama_kunci, telepon FROM supplier")).rows;
+  return SUPPLIER.map(([nama], i) => (ada.find((x) => x.nama_kunci === nama.toLowerCase()) ?? ada.find((x) => x.telepon === telepon(41 + i)))?.nama ?? null);
+}
+
 async function tambahSupplier(klien, uid, CV) {
-  const ada = new Set((await klien.query("SELECT nama_kunci FROM supplier")).rows.map((r) => r.nama_kunci));
-  const baru = SUPPLIER.map((s, i) => [...s, i + 1]).filter(([nama]) => !ada.has(nama.toLowerCase()));
+  const ada = await namaSupplier(klien);
+  const baru = SUPPLIER.map((s, i) => [...s, i + 1]).filter((_, i) => ada[i] === null);
   await kirim(klien, uid, baru.map(([nama, kata, pkp, termasuk, tempo, no]) => ({ aksi: "simpan_supplier", toko: CV,
     muatan: { versi: 1, supplier: { id: null, nama, npwp: pkp ? nomor16(40 + no) : null, pkp, harga_termasuk_ppn: termasuk,
       tempo_hari: tempo, ekspedisi: kata === undefined, telepon: telepon(40 + no), alamat: alamatContoh(40 + no) } } })));
@@ -149,11 +168,12 @@ async function tambahSupplier(klien, uid, CV) {
 async function tautkanBarang(klien, uid) {
   const r = await klien.query(`SELECT toko_id, kode, kategori FROM barang WHERE supplier_utama_id IS NULL AND supplier_utama_tertunda IS NULL
       AND upper(kode) NOT LIKE 'CONTOH%' ORDER BY toko_id, kode_kunci`);
+  const nama = await namaSupplier(klien);
   let n = 0;
   for (const toko of new Set(r.rows.map((b) => b.toko_id))) {
     for (const bagian of potong(r.rows.filter((b) => b.toko_id === toko), 200)) {
       const [diubah] = await kirim(klien, uid, [{ aksi: "impor_barang", toko, muatan: { versi: 1, batch_impor: "contoh-isi-latihan",
-        barang: bagian.map((b, i) => ({ baris: i + 1, a: b.kode, k: supplierUntuk(b.kategori) })) } }], ["laporan", "barang_diubah"]);
+        barang: bagian.map((b, i) => ({ baris: i + 1, a: b.kode, k: nama[supplierUntuk(b.kategori)] })) } }], ["laporan", "barang_diubah"]);
       n += Number(diubah);
     }
   }
@@ -178,7 +198,11 @@ async function tambahHarga(klien, uid) {
   return { harga_tukang: jumlah("tukang"), harga_langganan: jumlah("langganan") };
 }
 
-/** Opening stock for a store without a stock batch: an EMPTY batch in the CV (spec decision 326), old stock in TOKO2. */
+/**
+ * Opening stock for a store without a stock batch. TOKO2: old stock for all its items. The CV: only for its items without
+ * a twin in TOKO2, so that every item can be sold with a known cost while practising. (The real start differs: there the
+ * CV's goods come in through purchases, as in contoh-latihan.mjs.)
+ */
 async function muatStok(klien, uid, { CV, TOKO2 }, hariIni) {
   const sudah = new Set((await klien.query("SELECT DISTINCT toko_id FROM batch_saldo_awal WHERE jenis = 'stok'")).rows.map((r) => r.toko_id));
   const muat = async (toko, nama, isi) => {
@@ -189,40 +213,41 @@ async function muatStok(klien, uid, { CV, TOKO2 }, hariIni) {
       jumlah_baris: baris.length, total_nilai: Number(nilai), baris } }]);
   };
   const hasil = { batch_stok: 0, barang_berstok: 0 };
-  if (!sudah.has(CV)) {
-    await muat(CV, "CV", []);
-    hasil.batch_stok++;
-  }
-  if (!sudah.has(TOKO2)) {
+  for (const [nama, toko] of [["CV", CV], ["TOKO2", TOKO2]]) {
+    if (sudah.has(toko)) continue;
     const r = await klien.query(`SELECT b.kode, b.satuan_dasar, k.isi::text AS isi, k.harga::text AS standar FROM barang b ${SATUAN_TERKECIL}
-      WHERE b.toko_id = $1 AND b.aktif ORDER BY b.kode_kunci`, [TOKO2]);
-    const isi = r.rows.map((x, i) => ({ kode: x.kode, qty: stokLama(i, x.satuan_dasar), biaya: biayaDasar(BigInt(x.standar), mili(x.isi)) }))
+      WHERE b.toko_id = $1 AND b.aktif AND NOT EXISTS (SELECT 1 FROM barang x WHERE x.kembaran_id = b.id) ORDER BY b.kode_kunci`, [toko]);
+    const isi = r.rows.map((x, i) => ({ kode: x.kode, qty: stokJual(stokLama(i, x.satuan_dasar), mili(x.isi)), biaya: biayaDasar(BigInt(x.standar), mili(x.isi)) }))
       .filter((x) => x.qty > 0);
-    await muat(TOKO2, "TOKO2", isi);
+    await muat(toko, nama, isi);
     hasil.batch_stok++;
-    hasil.barang_berstok = isi.length;
+    hasil.barang_berstok += isi.length;
   }
   return hasil;
 }
 
 /**
- * One purchase in the CV per goods supplier above, dated today: 8 to 12 of its items without old stock in TOKO2, 20 to
- * 100 base units each at 80 % of the Standar price. The total is computed by the database's own hitung_pembelian on the
- * CV's tax row in force, as simpan_pembelian does. A supplier with tempo 0 is paid at once from the bank account (the
- * drawer would need an open session), or stays owed before the store's first selling day.
+ * One purchase in the CV per goods supplier above, dated today, on tempo (so there is a debt to pay while practising): the
+ * CV twins of its items whose old stock is nearly or quite gone (at most 3 of the smallest unit), so the change-over from
+ * old stock to the CV item has goods and a cost, filled up to 8 to 12 lines with other items of the CV. 20 to 100 base
+ * units each at 80 % of the Standar price. The total is computed by the database's own hitung_pembelian on the CV's tax
+ * row in force, as simpan_pembelian does.
  */
 async function tambahPembelian(klien, uid, CV, hariIni) {
   const hasil = { pembelian: 0, baris_pembelian: 0 };
   if ((await klien.query("SELECT 1 FROM pembelian WHERE toko_id = $1 AND nomor_nota LIKE $2 LIMIT 1", [CV, `${NOMOR_PB}%`])).rowCount > 0) return hasil;
+  const nama = await namaSupplier(klien);
   const calon = (await klien.query(`SELECT * FROM (
-      SELECT p.nama_kunci, p.id AS supplier_id, p.pkp, p.harga_termasuk_ppn, p.tempo_hari, b.id AS barang_id, k.satuan_id, k.isi::text AS isi,
-             k.harga::text AS standar, row_number() OVER (PARTITION BY p.id ORDER BY md5(b.id::text))::int AS urut
+      SELECT p.nama, p.id AS supplier_id, p.pkp, p.harga_termasuk_ppn, b.id AS barang_id, k.satuan_id, k.isi::text AS isi,
+             k.harga::text AS standar, w.kembaran, row_number() OVER (PARTITION BY p.id ORDER BY w.kembaran DESC, md5(b.id::text))::int AS urut
         FROM barang b JOIN supplier p ON p.id = b.supplier_utama_id ${SATUAN_TERKECIL}
-       WHERE b.toko_id = $1 AND b.aktif AND p.aktif AND p.pkp IS NOT NULL AND p.nama_kunci = ANY ($2) AND k.isi = trunc(k.isi) AND k.isi BETWEEN 1 AND 100
-         AND NOT EXISTS (SELECT 1 FROM barang x JOIN lapisan_stok l ON l.barang_id = x.id AND l.qty_sisa > 0 WHERE x.kembaran_id = b.id)) q
-     WHERE urut <= 12 ORDER BY nama_kunci, urut`, [CV, SUPPLIER.map(([nama]) => nama.toLowerCase())])).rows;
-  const daftar = SUPPLIER.flatMap(([nama], i) => {
-    const barang = calon.filter((x) => x.nama_kunci === nama.toLowerCase()).slice(0, 8 + (i % 5));
+        CROSS JOIN LATERAL (SELECT count(*) > 0 AS kembaran, coalesce(sum((SELECT sum(l.qty_sisa) FROM lapisan_stok l WHERE l.barang_id = x.id)), 0) AS sisa
+          FROM barang x WHERE x.kembaran_id = b.id) w
+       WHERE b.toko_id = $1 AND b.aktif AND p.aktif AND p.pkp IS NOT NULL AND p.nama = ANY ($2) AND k.isi = trunc(k.isi) AND k.isi BETWEEN 1 AND 100
+         AND w.sisa <= 3 * k.isi) q
+     WHERE kembaran OR urut <= 12 ORDER BY nama, urut`, [CV, nama.filter((x) => x !== null)])).rows;
+  const daftar = SUPPLIER.flatMap((_, i) => {
+    const barang = calon.filter((x) => x.nama === nama[i]).filter((x, n) => n < 8 + (i % 5) || (x.kembaran && n < BARIS_PB));
     if (barang.length === 0) return [];
     const baris = barang.map((x, n) => {
       const isi = Number(mili(x.isi) / 1000n);
@@ -237,15 +262,9 @@ async function tambahPembelian(klien, uid, CV, hariIni) {
       FROM _pengaturan_pajak_berlaku($1, $2::date) p, jsonb_array_elements($3::jsonb) WITH ORDINALITY d(x, no) WHERE p.id IS NOT NULL ORDER BY d.no`,
     [CV, hariIni, JSON.stringify(daftar.map((d) => ({ supplier_pkp: d.supplier.pkp, harga_termasuk_ppn: d.termasuk, baris: d.baris })))])).rows;
   if (total.length !== daftar.length) throw new Error("simpan_pembelian: PENGATURAN_PAJAK_TIDAK_ADA");
-  const sudahJual = (await klien.query("SELECT mulai_jual <= $2::date AS ya FROM toko WHERE id = $1", [CV, hariIni])).rows[0].ya;
-  await kirim(klien, uid, daftar.map((d, i) => {
-    const jumlah = Number(total[i].total);
-    const tunai = d.supplier.tempo_hari === 0 && sudahJual;
-    return { aksi: "simpan_pembelian", toko: CV, muatan: { versi: 1, supplier_id: d.supplier.supplier_id, nomor_nota: d.nomor,
-      tanggal_nota: hariIni, tanggal_terima: hariIni, cara_bayar: tunai ? "tunai" : "tempo", jatuh_tempo: null, harga_termasuk_ppn: d.termasuk,
-      total_tampil: jumlah, catatan: "Contoh latihan", baris: d.baris.map(({ isi, ...b }) => b),
-      ...(tunai ? { bayar: { tempat: "rekening", jumlah, referensi: "Contoh transfer" } } : {}) } };
-  }));
+  await kirim(klien, uid, daftar.map((d, i) => ({ aksi: "simpan_pembelian", toko: CV, muatan: { versi: 1, supplier_id: d.supplier.supplier_id,
+    nomor_nota: d.nomor, tanggal_nota: hariIni, tanggal_terima: hariIni, cara_bayar: "tempo", jatuh_tempo: null, harga_termasuk_ppn: d.termasuk,
+    total_tampil: Number(total[i].total), catatan: "Contoh latihan", baris: d.baris.map(({ isi, ...b }) => b) } })));
   return { pembelian: daftar.length, baris_pembelian: daftar.reduce((a, d) => a + d.baris.length, 0) };
 }
 
@@ -279,6 +298,7 @@ async function tambahPelanggan(klien, uid, { CV, TOKO2 }) {
 export async function isi(klien, { uid, toko }) {
   await klien.query("BEGIN ISOLATION LEVEL READ COMMITTED");
   try {
+    await klien.query("SET LOCAL lock_timeout = '30s'");
     // the store locks of the actions, first of all and in their order: nothing changes between a read here and its write
     await klien.query("SELECT _kunci_toko(t.id) FROM (SELECT id FROM toko WHERE aktif ORDER BY id) t");
     const hariIni = (await klien.query("SELECT tanggal_wib(now())::text AS t")).rows[0].t;

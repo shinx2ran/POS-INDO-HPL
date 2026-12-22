@@ -62,6 +62,7 @@ async function utama() {
   if (lingkungan === "produksi") throw new Error("isi-latihan is for the practice copy only");
   if (a.lihat === a.isi) throw new Error("give --lihat or --isi");
   const { klien, tutup, label } = await bukaSesuaiLingkungan(a, { wajibLatihan: true });
+  klien.on("error", () => {}); // a lost connection: the query that was running is refused and ends below, without a stack trace
   try {
     const ditambah = a.isi ? { ditambah: await isi(klien, await pemilikDanToko(klien)) } : {};
     console.log(`isi-latihan on ${label}: ${JSON.stringify({ ...ditambah, ...await lihat(klien) }, null, 1)}`);
