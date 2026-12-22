@@ -200,13 +200,20 @@ export const PAJAK_KOMISI_NETRAL: PajakKomisi = { pajak: PAJAK_NETRAL, selisihPe
 /** The settings read kept failing: as the neutral ones, but flagged (the screen does not show a figure it cannot stand behind). */
 export const PAJAK_KOMISI_GAGAL: PajakKomisi = { ...PAJAK_KOMISI_NETRAL, gagal: true };
 
+/** Compare two timestamp texts by the real time (the text may carry no, or a different number of, fraction digits); the text itself when one cannot be read. */
+function waktuUrut(a: string, b: string): number {
+  const x = Date.parse(a);
+  const y = Date.parse(b);
+  return Number.isNaN(x) || Number.isNaN(y) ? a.localeCompare(b) : x - y;
+}
+
 /**
  * The tax row in force on `tanggal`, as the database picks it (_pengaturan_pajak_berlaku): the latest `berlakuMulai` on or before the
  * date, ties by `dibuatPada`; null when no row is in force.
  */
 export function pajakBerlaku<T extends Pick<PajakKasirBaris, "berlakuMulai" | "dibuatPada">>(baris: readonly T[], tanggal: string): T | null {
   return [...baris].filter((x) => x.berlakuMulai <= tanggal)
-    .sort((a, b) => b.berlakuMulai.localeCompare(a.berlakuMulai) || b.dibuatPada.localeCompare(a.dibuatPada))[0] ?? null;
+    .sort((a, b) => b.berlakuMulai.localeCompare(a.berlakuMulai) || waktuUrut(b.dibuatPada, a.dibuatPada))[0] ?? null;
 }
 
 /** The commission settings of the tax row in force on `tanggal` (PajakKasir rows); null when no row is in force. */

@@ -12,13 +12,12 @@ import { useApp } from "../konteks.tsx";
 import { type HasilTulis, useNiat } from "./niat.ts";
 import { PesanInfo, PesanTolak, Tombol } from "./umum.tsx";
 
-/** The rate as a percent of the payment, "dasar x tarif" with up to two decimals and a comma ("2,5"). */
+/** The rate as a percent of the payment, "dasar x tarif" exactly, with a comma and no trailing zeros ("2,5", "0,025"). */
 export function teksTarifPph(dasarPersen: number, tarifBp: number): string {
-  const centi = Math.round((dasarPersen * tarifBp) / 100);   // hundredths of a percent: 50 % x 500 bp = 2.5 % = 250
-  const bulat = Math.trunc(centi / 100);
-  const sisa = centi % 100;
-  if (sisa === 0) return String(bulat);
-  return `${bulat},${String(sisa).padStart(2, "0").replace(/0$/, "")}`;
+  const sepuluhRibu = Math.round(dasarPersen * tarifBp);   // ten-thousandths of a percent: 50 % x 500 bp = 2.5 % = 25000
+  const bulat = Math.trunc(sepuluhRibu / 10_000);
+  const sisa = String(sepuluhRibu % 10_000).padStart(4, "0").replace(/0+$/, "");
+  return sisa === "" ? String(bulat) : `${bulat},${sisa}`;
 }
 
 /**

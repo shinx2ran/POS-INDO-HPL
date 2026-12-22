@@ -45,14 +45,20 @@ export function TabSaldoKomisi() {
   const [bayar, setBayar] = useState<BarisSaldoKomisi | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [versi, setVersi] = useState(0);
-  const niat = useNiat(toko);
+  // kept across leaving the tab: an unknown outcome comes back frozen (same key, same payload) when the tab is opened again
+  const niat = useNiat(toko, { simpan: "saldo-komisi" });
   const ambil = async (b: number, l: number) => adapter.saldoKomisi(toko, null, b, l);
   return (
     <div>
       {info ? <div className="mb-2"><PesanInfo warna="hijau">{info}</PesanInfo></div> : null}
       <PanelLaporan<BarisSaldoKomisi> berkas="saldo-komisi" judul="Saldo komisi per tukang" lembar="Saldo komisi" periode={`Per ${tanggalTampil(hari)}`} bagianBerkas={[hari]}
         arah="datar" kolom={KOLOM_SALDO} ambil={ambil} ringkasan={ringkasan} kosong="Belum ada komisi" bisaUrut muatOtomatis versiMuat={versi}
-        aksiBaris={(r) => (r.saldo >= 1n ? <Tombol varian="kedua" className="px-2 py-0.5" onClick={() => { setInfo(null); setBayar(r); }}>Bayar</Tombol> : null)} />
+        aksiBaris={(r) => {
+          // an unanswered payment stays reachable even when it emptied the balance: its dialog opens frozen and resends the same request
+          const beku = niat.tidakPasti(`bayar:${r.penerimaId}`);
+          if (r.saldo < 1n && !beku) return null;
+          return <Tombol varian="kedua" className="px-2 py-0.5" onClick={() => { setInfo(null); setBayar(r); }}>{r.saldo >= 1n ? "Bayar" : "Pastikan pembayaran"}</Tombol>;
+        }} />
       {bayar ? (
         <DialogBayarKomisi baris={bayar} niat={niat} tutup={() => setBayar(null)} muatUlang={() => setVersi((v) => v + 1)}
           selesai={(teks) => { setBayar(null); setInfo(teks); }} />
@@ -115,7 +121,8 @@ function DialogBayarKomisi({ baris, niat, tutup, muatUlang, selesai }: {
     return () => { batal = true; };
   }, [adapter, toko, cobaLagi]);
 
-  const jumlahSah = Number.isSafeInteger(bruto) && bruto >= 1 && bruto <= saldo;
+  // a frozen (unanswered) request is resent as it was: the balance shown may already be lower because that payment arrived
+  const jumlahSah = Number.isSafeInteger(bruto) && bruto >= 1 && (beku || bruto <= saldo);
   /** potongKomisi with the tax row read; the database's own figures stand in while they disagree with it (after KOMISI_BERUBAH). */
   let potong: { pph21: number; neto: number } | null = null;
   if (typeof pajak === "object" && jumlahSah) {

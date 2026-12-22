@@ -2,7 +2,7 @@
 // order and the refusals of `_aksi_bayar_komisi` and `_aksi_batalkan_bayar_komisi` (db/migrations/0485_aksi_komisi.sql): the roles (kas and
 // rekening are the owner's), the drawer's open session of today for 'laci', the recipient (never Umum), the nota of this store naming him,
 // PPh 21 and the neto by potongKomisi from the tax row in force, the balance (commissions of notas that have not ended minus the bruto of
-// payments not cancelled), the identity PPh 21 needs, the neto the screen showed, and the money row 'komisi_dibayar' of -neto (the drawer's
+// payments not cancelled), the identity PPh 21 needs (whenever the rate is above 0), the refusal of an ended nota, the neto the screen showed, and the money row 'komisi_dibayar' of -neto (the drawer's
 // expected cash follows). The cancellation is the plus mirror row (owner only). [Builder decision] The fake is not the authority: no store
 // lock and no audit rows; a refused action is rolled back by the adapter (palsu.ts cadangkan). All data is invented.
 import { PERAN_AKSI } from "@pos/kontrak";
@@ -180,13 +180,14 @@ export class KomisiPalsu {
     if (notaId !== null && !this.i.nota.some((n) => n.id === notaId && n.toko_id === c.toko && n.komisi?.penerima_id === p.id)) {   // 6
       throw new Tolak("NOTA_TIDAK_DITEMUKAN", { nota_id: notaId });
     }
+    if (notaId !== null && this.i.nota.some((n) => n.id === notaId && n.status !== "aktif")) throw new Tolak("NOTA_SUDAH_BERAKHIR", { nota_id: notaId });   // 6b (decision 399)
     const pj = this.i.pajakBerlaku(c.toko, c.tanggal);                                      // 7
     if (!pj) throw new Tolak("PENGATURAN_PAJAK_TIDAK_ADA", { tanggal: c.tanggal });
     let potong;
     try { potong = potongKomisi(bruto, pj.komisiDasarPersen, pj.komisiTarifBp); } catch (e) { throw new Tolak((e as { kode?: string }).kode ?? "MUATAN_TIDAK_VALID"); }
     const saldo = this.saldo(c.toko, p.id);                                                 // 8
     if (bruto > saldo) throw new Tolak("KOMISI_MELEBIHI_SALDO", { saldo });
-    if (potong.pph21 > 0 && !((p.jenisIdentitas === "npwp" || p.jenisIdentitas === "nik") && /^[0-9]{16}$/.test(p.nomorIdentitas ?? ""))) {   // 9
+    if (pj.komisiDasarPersen > 0 && pj.komisiTarifBp > 0 && !((p.jenisIdentitas === "npwp" || p.jenisIdentitas === "nik") && /^[0-9]{16}$/.test(p.nomorIdentitas ?? ""))) {   // 9 (decision 399: judged on the rate, not on this payment's pph21)
       throw new Tolak("KOMISI_PERLU_IDENTITAS", { penerima_id: p.id });
     }
     if (potong.neto < 1) throw new Tolak("KOMISI_TIDAK_VALID", { bruto, pph21: potong.pph21 });

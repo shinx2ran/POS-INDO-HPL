@@ -8,11 +8,13 @@ import { potongKomisi } from "@pos/hitung";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
+import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { rupiahBesar } from "../src/data/waktu.ts";
 import { bacaLembar } from "../src/data/xlsx.ts";
+import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, TOKO2, muatanTunai, satuanDari } from "./bantu.ts";
 
@@ -25,7 +27,7 @@ const NIK_ANDI = "3201010101010001";
 let jam = FEB;
 
 beforeEach(() => { jam = FEB; vi.useFakeTimers({ toFake: ["Date"], now: FEB }); });
-afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); pengaturanKirim.opsi = {}; sessionStorage.clear(); });
 
 type Dalam = { pelanggan: { id: string; jenisIdentitas: string | null; nomorIdentitas: string | null }[]; nota: M[]; mutasi: M[]; sesi: { ditutupPada: string | null }[] };
 const dalam = (a: AdapterPalsu) => a as unknown as Dalam;
@@ -473,6 +475,80 @@ describe("the tab Saldo", () => {
     await muat(u);
     await screen.findByRole("table", { name: DETAIL });
     expect(isi(DETAIL).map((r) => [r[1], r[2], r[3], r[6], r[7], r[8]])).toContainEqual(["Pak Andi Tukang", `NIK ${NIK_ANDI}`, "Rp 80.000", "Rp 2.000", "Rp 78.000", "Rekening"]);
+  });
+
+  it("an unknown outcome survives leaving the tab: back in Saldo the dialog is frozen with the same request, and Bayar sends that key again (one payment)", async () => {
+    pengaturanKirim.opsi = { jeda: [0, 0, 0], acak: () => 0 };
+    const u = userEvent.setup();
+    const a = await siapSaldo();
+    beriNik(a);
+    await bukaSaldo(u);
+    const barisAndi = () => within(within(screen.getByRole("table", { name: NAMA })).getAllByRole("row").find((r) => within(r).queryByText("Pak Andi Tukang"))!);
+    // the request arrives, but its answer is lost every time
+    const asli = a.aksiSekali.bind(a);
+    const kirim = vi.spyOn(a, "aksiSekali").mockImplementation(async (...x) => { await asli(...x); throw new GalatTransport("putus", "unavailable", null); });
+    await u.click(barisAndi().getByRole("button", { name: "Bayar" }));
+    let d = await screen.findByRole("dialog", { name: "Bayar komisi Pak Andi Tukang" });
+    const jumlah = within(d).getByLabelText("Jumlah (bruto)") as HTMLInputElement;
+    await u.clear(jumlah);
+    await u.type(jumlah, "50000");
+    await u.selectOptions(within(d).getByLabelText("Dibayar dari"), "Rekening");
+    await waitFor(() => expect((within(d).getByRole("button", { name: "Bayar" }) as HTMLButtonElement).disabled).toBe(false));
+    await u.click(within(d).getByRole("button", { name: "Bayar" }));
+    expect(await within(d).findByText(/Belum pasti apakah pembayaran sudah tercatat/)).toBeTruthy();
+    const kunci = new Set(kirim.mock.calls.map((c) => c[2]));
+    expect(kunci.size).toBe(1);
+    expect(a.komisi.daftarBayar(CV).filter((b) => b.penerimaId === ANDI)).toHaveLength(2);   // the set-up payment and this one: it did arrive
+    // leave the tab and come back; the connection is back
+    vi.mocked(kirim).mockImplementation(asli);
+    await u.click(screen.getByRole("tab", { name: "Pembayaran" }));
+    await u.click(screen.getByRole("tab", { name: "Saldo" }));
+    await screen.findByRole("table", { name: NAMA });
+    await u.click(barisAndi().getByRole("button", { name: "Bayar" }));
+    d = await screen.findByRole("dialog", { name: "Bayar komisi Pak Andi Tukang" });
+    expect((within(d).getByLabelText("Jumlah (bruto)") as HTMLInputElement).disabled).toBe(true);   // frozen
+    expect((within(d).getByLabelText("Jumlah (bruto)") as HTMLInputElement).value).toBe("50.000");
+    expect((within(d).getByLabelText("Dibayar dari") as HTMLSelectElement).value).toBe("rekening");
+    await waitFor(() => expect((within(d).getByRole("button", { name: "Bayar" }) as HTMLButtonElement).disabled).toBe(false));
+    await u.click(within(d).getByRole("button", { name: "Bayar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // the same key again: the stored answer, no second payment
+    expect(new Set(kirim.mock.calls.map((c) => c[2]))).toEqual(kunci);
+    expect(a.komisi.daftarBayar(CV).filter((b) => b.penerimaId === ANDI)).toHaveLength(2);
+  });
+
+  it("an unknown outcome that emptied the balance can still be reopened: the row offers 'Pastikan pembayaran' and it sends the same key", async () => {
+    pengaturanKirim.opsi = { jeda: [0, 0, 0], acak: () => 0 };
+    const u = userEvent.setup();
+    const a = await siapSaldo();
+    beriNik(a);
+    await bukaSaldo(u);
+    const barisAndi = () => within(within(screen.getByRole("table", { name: NAMA })).getAllByRole("row").find((r) => within(r).queryByText("Pak Andi Tukang"))!);
+    const asli = a.aksiSekali.bind(a);
+    const kirim = vi.spyOn(a, "aksiSekali").mockImplementation(async (...x) => { await asli(...x); throw new GalatTransport("putus", "unavailable", null); });
+    await u.click(barisAndi().getByRole("button", { name: "Bayar" }));
+    let d = await screen.findByRole("dialog", { name: "Bayar komisi Pak Andi Tukang" });
+    await u.selectOptions(within(d).getByLabelText("Dibayar dari"), "Rekening");   // the whole balance, as pre-filled
+    await waitFor(() => expect((within(d).getByRole("button", { name: "Bayar" }) as HTMLButtonElement).disabled).toBe(false));
+    await u.click(within(d).getByRole("button", { name: "Bayar" }));
+    expect(await within(d).findByText(/Belum pasti apakah pembayaran sudah tercatat/)).toBeTruthy();
+    const kunci = new Set(kirim.mock.calls.map((c) => c[2]));
+    const jumlahBayar = a.komisi.daftarBayar(CV).filter((b) => b.penerimaId === ANDI).length;
+    vi.mocked(kirim).mockImplementation(asli);
+    await u.click(screen.getByRole("tab", { name: "Pembayaran" }));
+    await u.click(screen.getByRole("tab", { name: "Saldo" }));
+    await screen.findByRole("table", { name: NAMA });
+    // the balance is 0 now, so there is no "Bayar"; the unanswered request is still offered
+    expect(barisAndi().queryByRole("button", { name: "Bayar" })).toBeNull();
+    await u.click(await barisAndi().findByRole("button", { name: "Pastikan pembayaran" }));
+    d = await screen.findByRole("dialog", { name: "Bayar komisi Pak Andi Tukang" });
+    expect((within(d).getByLabelText("Jumlah (bruto)") as HTMLInputElement).disabled).toBe(true);
+    await waitFor(() => expect((within(d).getByRole("button", { name: "Bayar" }) as HTMLButtonElement).disabled).toBe(false));
+    await u.click(within(d).getByRole("button", { name: "Bayar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(new Set(kirim.mock.calls.map((c) => c[2]))).toEqual(kunci);
+    expect(a.komisi.daftarBayar(CV).filter((b) => b.penerimaId === ANDI)).toHaveLength(jumlahBayar);
+    await waitFor(() => expect(barisAndi().queryByRole("button", { name: "Pastikan pembayaran" })).toBeNull());
   });
 
   it("offers the places the owner may use: the drawer only while the store has today's open session", async () => {

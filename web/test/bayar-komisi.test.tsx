@@ -9,6 +9,8 @@ import { potongKomisi } from "@pos/hitung";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
+import { pajakBerlaku } from "../src/data/keranjang.ts";
+import { teksTarifPph } from "../src/komponen/BayarKomisi.tsx";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { rupiah } from "../src/data/waktu.ts";
@@ -305,6 +307,27 @@ describe("a two-store cart", () => {
   });
 });
 
+describe("the rate text of the PPh 21 line", () => {
+  it("is the rate potongKomisi applies, exactly: no rounding of dasar x tarif", () => {
+    expect(teksTarifPph(50, 500)).toBe("2,5");
+    expect(teksTarifPph(50, 5)).toBe("0,025");
+    expect(potongKomisi(1_000_000, 50, 5).pph21).toBe(250);   // 0,025 % of 1.000.000
+    expect([teksTarifPph(100, 500), teksTarifPph(50, 600), teksTarifPph(50, 0), teksTarifPph(50, 505), teksTarifPph(50, 1)]).toEqual(["5", "3", "0", "2,525", "0,005"]);
+  });
+});
+
+describe("the tax row in force (the till's copy of _pengaturan_pajak_berlaku)", () => {
+  const r = (berlakuMulai: string, dibuatPada: string) => ({ berlakuMulai, dibuatPada });
+  it("two rows of one day: the later creation wins by the real time, whatever precision the timestamp text has", () => {
+    const awal = r("2027-01-15", "2026-12-20T02:00:05Z");
+    const akhir = r("2027-01-15", "2026-12-20T02:00:05.5Z");
+    expect(pajakBerlaku([awal, akhir], "2027-02-02")).toBe(akhir);
+    expect(pajakBerlaku([akhir, awal], "2027-02-02")).toBe(akhir);
+    // a later start day beats a later creation; a row not yet in force is ignored
+    expect(pajakBerlaku([r("2027-01-01", "2026-12-30T00:00:00Z"), r("2027-01-15", "2026-12-01T00:00:00Z"), r("2027-03-01", "2026-12-31T00:00:00Z")], "2027-02-02")?.berlakuMulai).toBe("2027-01-15");
+  });
+});
+
 describe("the cash-out form", () => {
   it("no longer offers \"Komisi dibayar\" as a kind to enter", async () => {
     const u = userEvent.setup();
@@ -406,6 +429,35 @@ describe("the fake backend follows the database's rules (bayar_komisi, batalkan_
     // a payload that is not valid
     expect((await bayar(a, { ...m, bruto: 0 })).kode).toBe("MUATAN_TIDAK_VALID");
     expect((await bayar(a, { ...m, tempat: "dompet" })).kode).toBe("MUATAN_TIDAK_VALID");
+  });
+
+  it("PPh 21 rounding to 0 does not get round the identity: at a rate above 0 a tukang without a NIK or NPWP is refused (decision 399)", async () => {
+    const a = await siap();
+    await notaKomisi(a);
+    expect(potongKomisi(19, 50, 500).pph21).toBe(0);
+    const m = { penerima_id: ANDI, bruto: 19, tempat: "laci", nota_id: null, neto_tampil: 19 };
+    const tanpaId = await bayar(a, m);
+    expect([tanpaId.ok, tanpaId.kode, tanpaId.rincian]).toEqual([false, "KOMISI_PERLU_IDENTITAS", { penerima_id: ANDI }]);
+    beriNik(a);
+    expect((await bayar(a, m)).ok).toBe(true);
+  });
+
+  it("a nota_id that names an ended nota is refused with NOTA_SUDAH_BERAKHIR, after the check that the nota is of this store and names the recipient (decision 399)", async () => {
+    const a = await siap();
+    beriNik(a);
+    const nota1 = await notaKomisi(a);
+    const s = await satuanDari(a, CV, "HPL-0001");
+    const j2 = await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "1", 185_000, { komisi: { penerima_id: ANDI, jumlah: bruto1() } }));
+    expect(j2.ok, JSON.stringify([j2.kode, j2.rincian])).toBe(true);
+    const nota2 = (j2.data as { nota: { id: string } }).nota.id;
+    (a as unknown as { nota: { id: string; status: string }[] }).nota.find((n) => n.id === nota1)!.status = "dibatalkan";
+    const m = { penerima_id: ANDI, bruto: 1_000, tempat: "laci", neto_tampil: netoDari(1_000) };
+    const berakhir = await bayar(a, { ...m, nota_id: nota1 });
+    expect([berakhir.ok, berakhir.kode, berakhir.rincian]).toEqual([false, "NOTA_SUDAH_BERAKHIR", { nota_id: nota1 }]);
+    // the nota-of-this-store check comes first
+    const lain = await bayar(a, { ...m, penerima_id: "0c0f0000-0000-4000-8000-c00000000002", nota_id: nota1 });
+    expect(lain.kode).toBe("NOTA_TIDAK_DITEMUKAN");
+    expect((await bayar(a, { ...m, nota_id: nota2 })).ok).toBe(true);
   });
 
   it("the replay of a key answers the first answer (one payment); the owner cancels with a plus mirror row, once", async () => {
