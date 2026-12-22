@@ -27,6 +27,7 @@ import {
   komisiDariMuatan,
   komisiDariNota,
   komisiKeranjang,
+  PAJAK_KOMISI_GAGAL,
   type PajakKomisi,
   pajakKomisiDari,
   sidikKomisi,
@@ -52,8 +53,9 @@ import {
   tanpaIsianBagian,
   tokoKeranjang,
 } from "../data/keranjang.ts";
-import type { BarisKeranjang, ProyekKeranjang } from "../data/keranjang.ts";
+import type { BarisKeranjang, KomisiBayar, ProyekKeranjang } from "../data/keranjang.ts";
 import { kunciBaru } from "../data/kirim.ts";
+import { bacaDenganUlang } from "../data/ulang.ts";
 import { hargaiUlangBagi, lepasBagi, milliAman, rapikanKembaran, type HasilRapikan, tanpaTandaBagi } from "../data/kembaran.ts";
 import { angka, qtyMasukan, qtyTampil, rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
 import { bacaRiwayatLokal, CariBarang, type CariBarangRef, type PilihanBarang, simpanRiwayatLokal } from "../komponen/CariBarang.tsx";
@@ -274,8 +276,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   /**
    * [rev 3.52] The project and the commission recipient of a held cart or an old nota (Koreksi) are read by id; Simpan waits while they load.
    * `dialogProyek`: which of the two pickers is open. `tetapKomisi`: the figures the database answered in KOMISI_BERUBAH (per store),
-   * valid only while `sidikKomisi` of the cart is the one they were answered for. `pajakToko`: each store's commission settings, read when
-   * the cashier may read them (null = not known: not PKP, the whole difference; the database decides again).
+   * valid only while `sidikKomisi` of the cart is the one they were answered for. `pajakToko`: each store's commission settings (PajakKasir, read
+   * by every selling role; null = no row in force or not read yet: not PKP, the whole difference; PAJAK_KOMISI_GAGAL = the read kept failing).
    */
   const [muatKomisi, setMuatKomisi] = useState(false);
   const tandaKomisi = useRef(0);
@@ -577,8 +579,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   }, [tokoCart, k.pelanggan, muatPelanggan, muatPelangganCart]);
 
   // [rev 3.52] The recipient's price tier in each store of the cart (his terms of that store, read by id once per store), and each store's
-  // commission settings where the cashier may read them (the owner, a senior with the purchase switch on): the others work as non-PKP and
-  // the database's KOMISI_BERUBAH brings the exact figure.
+  // tax facts for the commission (PajakKasir, [rev 3.53] every selling role reads it). [rev 3.53] (decision 398) A failed read is tried again
+  // a few times; one that keeps failing is NOT "Standar" (nor a non-PKP store): the amount is not shown and the nota goes with the
+  // recipient and 0, so the database's KOMISI_BERUBAH brings the real figure.
   const penerimaId = k.komisiUntuk?.id ?? null;
   const tokoUrutTeks = tokoUrut.join(",");
   useEffect(() => {
@@ -588,21 +591,23 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     for (const t of tokoUrutTeks ? tokoUrutTeks.split(",") : []) {
       if (minta.toko.has(t)) continue;
       minta.toko.add(t);
-      const isi = (tingkat: TingkatHarga | null) => setK((x) => (x.komisiUntuk?.id === penerimaId && !(t in x.komisiUntuk.tingkat)
-        ? { ...x, komisiUntuk: { ...x.komisiUntuk, tingkat: { ...x.komisiUntuk.tingkat, [t]: tingkat } } } : x));
-      adapter.pelangganById(t, penerimaId).then((p) => isi(p?.tingkatHarga ?? null)).catch(() => isi(null));
+      const isi = (tingkat: TingkatHarga | null, gagal: boolean) => setK((x) => (x.komisiUntuk?.id === penerimaId && !(t in x.komisiUntuk.tingkat)
+        ? { ...x, komisiUntuk: { ...x.komisiUntuk, tingkat: { ...x.komisiUntuk.tingkat, [t]: tingkat }, ...(gagal ? { gagal: { ...x.komisiUntuk.gagal, [t]: true as const } } : {}) } } : x));
+      void bacaDenganUlang(() => adapter.pelangganById(t, penerimaId), () => mintaTingkat.current?.id === penerimaId)
+        .then((r) => { if (r.ok) isi(r.nilai?.tingkatHarga ?? null, false); else if (r.batal === false) isi(null, true); });
     }
   }, [adapter, penerimaId, tokoUrutTeks]);
   useEffect(() => {
     if (!penerimaId) return;
     for (const t of tokoUrutTeks ? tokoUrutTeks.split(",") : []) {
-      const a = tokoJual.find((x) => x.toko.id === t);
-      if (!a || mintaPajak.current.has(t) || !(a.peran === "pemilik" || (a.peran === "kasir_senior" && a.toko.pembelianOlehSenior))) continue;
+      if (mintaPajak.current.has(t)) continue;
       mintaPajak.current.add(t);
-      adapter.pengaturanPajak(t).then((baris) => setPajakToko((x) => ({ ...x, [t]: pajakKomisiDari(baris, tanggalWib(new Date())) })))
-        .catch(() => { mintaPajak.current.delete(t); });
+      void bacaDenganUlang(() => adapter.pajakKasir(t), () => true).then((r) => {
+        setPajakToko((x) => ({ ...x, [t]: r.ok ? pajakKomisiDari(r.nilai, tanggalWib(new Date())) : PAJAK_KOMISI_GAGAL }));
+        if (!r.ok) mintaPajak.current.delete(t);   // read again when the recipient or the store changes
+      });
     }
-  }, [adapter, penerimaId, tokoUrutTeks, tokoJual]);
+  }, [adapter, penerimaId, tokoUrutTeks]);
 
   const satuanDari = useCallback((id: string) => katalog.barisSatuan(id), [katalog]);
   const sidikHarga = kertas ? sidikHargaKertas(k, kertas) : null;
@@ -625,7 +630,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   const bagianTransfer = bagian.filter((p) => p.sub.metode === "transfer");
   // [rev 3.52] the commission (never typed): per store, from the same line results as the total, at the recipient's tier of that store.
   // A KOMISI_BERUBAH figure stands in for the computed one only while the cart is unchanged (sidikKomisi).
-  const tetapAktif = tetapKomisi && tetapKomisi.sidik === sidikKomisi(k) ? tetapKomisi.jumlah : null;
+  // [rev 3.53] the fingerprint also holds the prices the lines show and the tax rows read, so an old figure is not shown again after a price reload
+  const sidikKomisiKini = sidikKomisi(k, hargaBaris.map((x) => x.harga), tokoUrut.map((t) => pajakToko[t] ?? null));
+  const tetapAktif = tetapKomisi && tetapKomisi.sidik === sidikKomisiKini ? tetapKomisi.jumlah : null;
   const hasilKomisi = komisiKeranjang(k, h, bagian, satuanDari, (t) => pajakToko[t] ?? null, tetapAktif);
   const jumlahKomisiToko = jumlahKomisi(hasilKomisi);
   /** the amount of a single-store nota (a Koreksi, a held cart and a paper nota are single-store too); null = no commission */
@@ -699,6 +706,16 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     simpanRiwayatLokal(uid, r);
   };
 
+  /**
+   * [rev 3.53] The saved notas that carry a commission, for the "Bayar komisi sekarang?" panel of the print view: only a sale (a Koreksi
+   * and a paper nota end elsewhere). `tokoNama` names the store only when the cart had two stores.
+   */
+  const komisiUntukBayar = (notas: readonly NotaLengkap[], dua: boolean): KomisiBayar[] => (koreksi || kertas ? [] : notas.flatMap((n) => (n.komisi ? [{
+    tokoId: n.toko_id, tokoNama: dua ? namaToko(n.toko_id) : null, notaId: n.id, penerimaId: n.komisi.penerima_id,
+    penerimaNama: k.komisiUntuk?.id === n.komisi.penerima_id ? k.komisiUntuk.nama : "penerima", bruto: n.komisi.jumlah,
+    pajak: pajakToko[n.toko_id] && !pajakToko[n.toko_id]!.gagal ? pajakToko[n.toko_id]! : null,
+  }] : [])));
+
   const selesai = (nota: NotaLengkap, peringatan: Jawaban["peringatan"]) => {
     const pcs = peringatan.map((p) => p.pesan).join("; ");
     if (kertas || nota.asal === "kertas") {
@@ -708,7 +725,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       if (pcs) setInfo(pcs);
       return;
     }
-    aturCetakan({ jenis: "nota", nota, salinan: anggotaCart?.toko.salinanCetak ?? 1, kembaliKe: koreksi ? "/riwayat" : (kembaliKe ?? "/kasir"), baruDibayar: true });
+    aturCetakan({ jenis: "nota", nota, salinan: anggotaCart?.toko.salinanCetak ?? 1, kembaliKe: koreksi ? "/riwayat" : (kembaliKe ?? "/kasir"), baruDibayar: true, komisi: komisiUntukBayar([nota], false) });
     bersih();
     if (pcs) setInfo(pcs);
     navigate("/cetak");
@@ -893,7 +910,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       const r = (j.rincian ?? {}) as { komisi?: unknown; toko_id?: unknown };
       const t = typeof r.toko_id === "string" ? r.toko_id.toLowerCase() : tokoId;
       const jumlah = typeof r.komisi === "number" && Number.isSafeInteger(r.komisi) && r.komisi >= 1 ? r.komisi : 0;
-      const sidik = sidikKomisi(k);
+      const sidik = sidikKomisiKini;
       setTetapKomisi((x) => ({ sidik, jumlah: { ...(x && x.sidik === sidik ? x.jumlah : {}), [t]: jumlah } }));
     } else if (j.kode === "PROYEK_TIDAK_VALID") setK((x) => ({ ...x, proyek: null }));
     else if (j.kode === "KOMISI_PENERIMA_TIDAK_VALID") setK((x) => ({ ...x, komisiUntuk: null }));
@@ -965,7 +982,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     const [n1, n2] = [...notas].sort((a, b) => (a.toko_id < b.toko_id ? -1 : 1));
     if (!n1) return;
     const salinan = (n: NotaLengkap) => tokoJual.find((t) => t.toko.id === n.toko_id)?.toko.salinanCetak ?? 1;
-    aturCetakan({ jenis: "nota", nota: n1, salinan: salinan(n1), ...(n2 ? { lain: { nota: n2, salinan: salinan(n2) } } : {}), kembaliKe: kembaliKe ?? "/kasir", baruDibayar: true });
+    aturCetakan({ jenis: "nota", nota: n1, salinan: salinan(n1), ...(n2 ? { lain: { nota: n2, salinan: salinan(n2) } } : {}), kembaliKe: kembaliKe ?? "/kasir", baruDibayar: true,
+      komisi: komisiUntukBayar([n1, ...(n2 ? [n2] : [])], true) });
     bersih();
     if (pcs) setInfo(pcs);
     navigate("/cetak");

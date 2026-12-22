@@ -35,12 +35,44 @@ export interface KolomLap<T> {
   nilai: (r: T) => SelTulis;
   /** the text shown on the screen; default: the value in its kind's Indonesian format */
   tampil?: (r: T) => string;
+  /** the value a sortable table sorts this column by, when it is not `nilai` (a period label sorts by its time key) */
+  urut?: (r: T) => string | number | bigint | null;
+  /** a CSS class of this cell on the screen only (a warning tint), not in Excel or print */
+  kelas?: (r: T) => string;
   lebar?: number;
 }
 
 export interface RingkasanLap {
   label: string;
   nilai: bigint;
+  /** a plain count ("12"), not an amount of rupiah */
+  hitungan?: boolean;
+}
+
+/** The value a sortable table sorts the column by: `urut`, else `nilai`. */
+function nilaiUrut<T>(k: KolomLap<T>, r: T): string | number | bigint | null {
+  return k.urut ? k.urut(r) : k.nilai(r);
+}
+
+/**
+ * The rows in the order of a clicked column header (a stable sort; empty values last whichever way): numbers, bigints and quantities
+ * by value, dates by their text (YYYY-MM-DD sorts in time order), other text with the Indonesian locale.
+ */
+export function urutkanBaris<T>(baris: readonly T[], k: KolomLap<T>, arah: "naik" | "turun"): T[] {
+  const tanda = arah === "naik" ? 1 : -1;
+  const angka = k.jenis === "rupiah" || k.jenis === "qty";
+  const bandingNilai = (a: string | number | bigint, b: string | number | bigint): number => {
+    if (angka || typeof a !== "string" || typeof b !== "string") {
+      const x = typeof a === "bigint" ? a : typeof a === "string" ? Number(a) : a;
+      const y = typeof b === "bigint" ? b : typeof b === "string" ? Number(b) : b;
+      return x < y ? -1 : x > y ? 1 : 0;
+    }
+    return k.jenis === "tanggal" ? (a < b ? -1 : a > b ? 1 : 0) : a.localeCompare(b, "id");
+  };
+  return baris.map((r, i) => ({ r, i, v: nilaiUrut(k, r) })).sort((p, q) => {
+    if (p.v === null || q.v === null) return p.v === q.v ? p.i - q.i : p.v === null ? 1 : -1;
+    return tanda * bandingNilai(p.v, q.v) || p.i - q.i;
+  }).map((x) => x.r);
 }
 
 /** The .xlsx of a loaded report: a sheet of the rows and, when there are totals, a sheet "Ringkasan". */

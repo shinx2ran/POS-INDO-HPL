@@ -160,7 +160,7 @@ describe("the new tax row", () => {
   const kolom = (p: Partial<FormPajak>): FormPajak => ({ berlakuMulai: "2027-01-10", pkp: true, catatan: "", ...p });
   const LANJUT = {
     tarif_ppn_bp: 1100, dpp_pembilang: 1, dpp_penyebut: 1, aturan_pembulatan: "urutan_brief", dasar_ppn_faktur: "total", dasar_ppn_eceran: "per_baris", koreksi_bulan_lalu_kurangi_ppn: true,
-    komisi_dasar_persen: 40, komisi_tarif_bp: 250, komisi_kode_objek: "24-104-99", kode_transaksi_default: "07", ppn_ongkir_dikreditkan: true,
+    komisi_dasar_persen: 40, komisi_tarif_bp: 250, komisi_kode_objek: "24-104-99", kode_transaksi_default: "07", ppn_ongkir_dikreditkan: true, komisi_selisih_penuh: false,
   };
   const tidakBawaan = (id = "ada") => pajak("2027-01-01", false, {
     id, tarifPpnBp: 1100, dppPembilang: 1, dppPenyebut: 1, aturanPembulatan: "urutan_brief", dasarPpnFaktur: "total", dasarPpnEceran: "per_baris", koreksiBulanLaluKurangiPpn: true,
@@ -180,10 +180,10 @@ describe("the new tax row", () => {
     expect(muatanPajak([tidakBawaan()], kolom({ pkp: false }), HARI).muatan).toMatchObject({ pkp: false, catatan: null, ...LANJUT });
   });
 
-  it("with no row in force on the date only versi, date, pkp and note go (the database fills its defaults)", () => {
-    expect(muatanPajak([], kolom({ catatan: "x" }), HARI).muatan).toEqual({ versi: 1, berlaku_mulai: "2027-01-10", pkp: true, catatan: "x" });
+  it("with no row in force on the date only versi, date, pkp, the commission switch and note go (the database fills its other defaults)", () => {
+    expect(muatanPajak([], kolom({ catatan: "x" }), HARI).muatan).toEqual({ versi: 1, berlaku_mulai: "2027-01-10", pkp: true, komisi_selisih_penuh: false, catatan: "x" });
     const hanyaNanti = muatanPajak([tidakBawaan("nanti")].map((b) => ({ ...b, berlakuMulai: "2027-06-01" })), kolom({}), HARI);
-    expect(hanyaNanti.muatan).toEqual({ versi: 1, berlaku_mulai: "2027-01-10", pkp: true, catatan: null });
+    expect(hanyaNanti.muatan).toEqual({ versi: 1, berlaku_mulai: "2027-01-10", pkp: true, komisi_selisih_penuh: false, catatan: null });
     expect(hanyaNanti.berlaku).toBeNull();
   });
 
@@ -191,6 +191,15 @@ describe("the new tax row", () => {
     const d = [pajak("2027-01-01", false, { id: "kini" }), pajak("2027-03-01", true, { id: "nanti", komisiTarifBp: 777 })];
     expect(muatanPajak(d, kolom({ berlakuMulai: "2027-02-01" }), HARI).muatan).toMatchObject({ komisi_tarif_bp: 500 });
     expect(muatanPajak(d, kolom({ berlakuMulai: "2027-04-01" }), HARI).muatan).toMatchObject({ komisi_tarif_bp: 777 });
+  });
+
+  it("always carries komisi_selisih_penuh: from the row in force on the chosen date unless the form says otherwise", () => {
+    const d = [pajak("2027-01-01", false, { id: "kini", komisiSelisihPenuh: true }), pajak("2027-03-01", true, { id: "nanti", komisiSelisihPenuh: false })];
+    expect(muatanPajak(d, kolom({ berlakuMulai: "2027-02-01" }), HARI).muatan).toMatchObject({ komisi_selisih_penuh: true });
+    expect(muatanPajak(d, kolom({ berlakuMulai: "2027-04-01" }), HARI).muatan).toMatchObject({ komisi_selisih_penuh: false });
+    expect(muatanPajak(d, kolom({ berlakuMulai: "2027-02-01", komisiSelisihPenuh: false }), HARI).muatan).toMatchObject({ komisi_selisih_penuh: false });
+    expect(muatanPajak(d, kolom({ berlakuMulai: "2027-04-01", komisiSelisihPenuh: true }), HARI).muatan).toMatchObject({ komisi_selisih_penuh: true });
+    expect(MuatanTambahPengaturanPajak.safeParse(muatanPajak(d, kolom({}), HARI).muatan).success).toBe(true);
   });
 
   it("takes the winner of two rows on the same date", () => {

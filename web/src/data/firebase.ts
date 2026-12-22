@@ -33,7 +33,7 @@ import {
 import { connectFunctionsEmulator, type Functions, getFunctions, httpsCallable } from "firebase/functions";
 import { type Adapter, GalatMasuk, GalatTransport, type MasukanPutusan, type PenggunaAuth } from "./adapter.ts";
 import { notaDariBaca } from "./cetak.ts";
-import type { FilterCekFaktur, FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan, FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
+import type { FilterCekFaktur, FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan, FilterBayarKomisi, FilterHarian, FilterKomisiNota, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { keAnggotaToko } from "./anggota.ts";
 import { keKartuStok } from "./kartu-stok.ts";
 import { keAsetTetap, kePinjaman, keSaldoAwal, type AsetTetap, type Pinjaman, type SaldoAwal } from "./keuangan.ts";
@@ -65,6 +65,7 @@ import type {
   PembayaranSupplierBaris,
   PembelianDetail,
   PembelianNomor,
+  PajakKasirBaris,
   PengaturanPajakBaris,
   PengaturanTokoBaris,
   Penyetuju,
@@ -474,6 +475,14 @@ export class AdapterFirebase implements Adapter {
   async daftarSupplier(toko: string, cari: string, batas: number, lewati: number): Promise<Supplier[]> {
     return ambilDaftar(await this.baca("DaftarSupplier", { toko, cari, batas, lewati }), "suppliers").map(keSupplier);
   }
+  async pajakKasir(toko: string): Promise<PajakKasirBaris[]> {
+    return ambilDaftar(await this.baca("PajakKasir", { toko }), "vPajakKasirs").map((r) => ({
+      berlakuMulai: String(r.berlakuMulai), dibuatPada: String(r.dibuatPada ?? ""), pkp: r.pkp === true,
+      aturanPembulatan: r.aturanPembulatan === "urutan_brief" ? "urutan_brief" : "urutan_coretax",
+      tarifPpnBp: n(r.tarifPpnBp), dppPembilang: n(r.dppPembilang), dppPenyebut: n(r.dppPenyebut),
+      komisiSelisihPenuh: r.komisiSelisihPenuh === true, komisiDasarPersen: n(r.komisiDasarPersen), komisiTarifBp: n(r.komisiTarifBp),
+    }));
+  }
   async pengaturanPajak(toko: string): Promise<PengaturanPajakBaris[]> {
     return ambilDaftar(await this.baca("PengaturanPajakToko", { toko }), "pengaturanPajaks").map((r) => ({
       id: u(r.id), berlakuMulai: String(r.berlakuMulai), pkp: r.pkp === true, tarifPpnBp: n(r.tarifPpnBp), dppPembilang: n(r.dppPembilang),
@@ -582,6 +591,15 @@ export class AdapterFirebase implements Adapter {
   }
   async penjualanHarian(toko: string, f: FilterHarian, batas: number, lewati: number) {
     return ambilDaftar(await this.baca("PenjualanHarian", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vPenjualanHarians").map(peta.harian);
+  }
+  async komisiNota(toko: string, f: FilterKomisiNota, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("KomisiNota", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vKomisiNotas").map(peta.komisiNota);
+  }
+  async bayarKomisi(toko: string, f: FilterBayarKomisi, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("BayarKomisi", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vBayarKomisis").map(peta.bayarKomisi);
+  }
+  async saldoKomisi(toko: string, penerima: string | null, batas: number, lewati: number) {
+    return ambilDaftar(await this.baca("SaldoKomisi", { toko, ...tanpaKosong({ penerima }), batas, lewati }), "vSaldoKomisis").map(peta.saldoKomisi);
   }
   async penjualanMargin(toko: string, f: FilterMargin, batas: number, lewati: number) {
     return ambilDaftar(await this.baca("PenjualanMargin", { toko, ...tanpaKosong({ ...f }), batas, lewati }), "vPenjualanMargins").map(peta.margin);

@@ -6,7 +6,7 @@ import type { Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PengaturanPajakBaris } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
-import { daftarPajak, type FormPajak, formPajakKosong, muatanPajak, type StatusPajak, teksKonfirmasiPajak, teksPpn } from "../data/pengaturan.ts";
+import { daftarPajak, type FormPajak, formPajakKosong, muatanPajak, selisihPenuhForm, type StatusPajak, teksKonfirmasiPajak, teksPpn } from "../data/pengaturan.ts";
 import { tanggalTampil, tanggalWib } from "../data/waktu.ts";
 import { Konfirmasi } from "../komponen/Konfirmasi.tsx";
 import { useBaca, useKirim } from "../komponen/kirim.ts";
@@ -112,7 +112,7 @@ function IsiPajak({ tokoId, namaToko }: { tokoId: string; namaToko: string }) {
             <thead>
               <tr className="border-b border-slate-200 text-slate-500">
                 <th className="py-1 pr-2 font-normal">Berlaku mulai</th><th className="pr-2 font-normal">Status</th><th className="pr-2 font-normal">PPN</th>
-                <th className="pr-2 font-normal">Catatan</th><th className="font-normal"><span className="sr-only">Keterangan</span></th>
+                <th className="pr-2 font-normal">Komisi dari selisih penuh</th><th className="pr-2 font-normal">Catatan</th><th className="font-normal"><span className="sr-only">Keterangan</span></th>
               </tr>
             </thead>
             <tbody>
@@ -123,6 +123,7 @@ function IsiPajak({ tokoId, namaToko }: { tokoId: string; namaToko: string }) {
                     <td className="py-1 pr-2">{tanggalTampil(b.berlakuMulai)}</td>
                     <td className="pr-2">{b.pkp ? "PKP" : "Non-PKP"}</td>
                     <td className="pr-2">{b.pkp ? teksPpn(b) : "–"}</td>
+                    <td className="pr-2" data-testid="pajak-selisih-penuh">{b.komisiSelisihPenuh === true ? "Ya" : "Tidak"}</td>
                     <td className="pr-2">{b.catatan ?? ""}</td>
                     <td>{l ? <span className={`rounded px-2 py-0.5 text-xs font-semibold ${l.kelas}`} data-testid="pajak-lencana">{l.teks}</span> : null}</td>
                   </tr>
@@ -151,6 +152,13 @@ function IsiPajak({ tokoId, namaToko }: { tokoId: string; namaToko: string }) {
             <label className="flex items-center gap-2"><input type="radio" name="pajak-pkp" checked={f.pkp === true} onChange={() => ubah({ pkp: true })} />PKP</label>
             <label className="flex items-center gap-2"><input type="radio" name="pajak-pkp" checked={f.pkp === false} onChange={() => ubah({ pkp: false })} />Non-PKP</label>
           </fieldset>
+          <div className="flex flex-col gap-1 text-sm">
+            <label className="flex items-center gap-2 font-semibold">
+              <input type="checkbox" checked={selisihPenuhForm(daftar, f, hari)} onChange={(e) => ubah({ komisiSelisihPenuh: e.target.checked })} />
+              Komisi dari selisih penuh (PPN di dalam selisih ditanggung toko)
+            </label>
+            <span className="text-xs text-slate-500">Kosong: komisi tukang = selisih harga tanpa PPN-nya. Hanya berpengaruh saat toko PKP.</span>
+          </div>
           <div className="flex flex-col gap-1 text-sm">
             <label htmlFor="pajak-catatan" className="font-semibold">Catatan (boleh kosong)</label>
             <input id="pajak-catatan" className={`${kotak} ${hasil.galat.catatan ? "border-red-500" : ""}`} value={f.catatan} aria-invalid={hasil.galat.catatan ? true : undefined}

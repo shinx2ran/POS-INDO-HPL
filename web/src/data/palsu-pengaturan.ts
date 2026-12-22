@@ -149,6 +149,7 @@ export function tambahPengaturanPajak(
   const komisiPersen = bacaAngka(m, "komisi_dasar_persen", false, 0, 100) ?? 50;
   const komisiBp = bacaAngka(m, "komisi_tarif_bp", false, 0, 10000) ?? 500;
   const kodeObjek = bacaTeks(m, "komisi_kode_objek", false, 20);
+  const selisihPenuh = bacaBool(m, "komisi_selisih_penuh", false);   // [rev 3.52] (decision 387): false when absent
   const kodeTransaksi = bacaTeks(m, "kode_transaksi_default", false, 2) ?? "04";
   if (!/^[0-9]{2}$/.test(kodeTransaksi)) tolakKolom("kode_transaksi_default");
   const ongkir = bacaBool(m, "ppn_ongkir_dikreditkan", false);
@@ -158,14 +159,14 @@ export function tambahPengaturanPajak(
     id: idBaru(), berlakuMulai, pkp, tarifPpnBp: tarif, dppPembilang: pembilang, dppPenyebut: penyebut, aturanPembulatan: pembulatan,
     ppnOngkirDikreditkan: ongkir, dibuatPada: c.waktu, hargaTermasukPpn: true, dasarPpnFaktur: dasarFaktur, dasarPpnEceran: dasarEceran,
     koreksiBulanLaluKurangiPpn: koreksi, komisiDasarPersen: komisiPersen, komisiTarifBp: komisiBp, komisiKodeObjek: kodeObjek,
-    kodeTransaksiDefault: kodeTransaksi, catatan, berlakuSurut: false,
+    kodeTransaksiDefault: kodeTransaksi, catatan, berlakuSurut: false, komisiSelisihPenuh: selisihPenuh,
   };
   (pajak[c.toko] ??= []).push(baris);
   return {
     pengaturan_pajak: {
       id: baris.id, toko_id: c.toko, berlaku_mulai: berlakuMulai, pkp, tarif_ppn_bp: tarif, dpp_pembilang: pembilang, dpp_penyebut: penyebut,
       harga_termasuk_ppn: true, aturan_pembulatan: pembulatan, dasar_ppn_faktur: dasarFaktur, dasar_ppn_eceran: dasarEceran,
-      koreksi_bulan_lalu_kurangi_ppn: koreksi, komisi_dasar_persen: komisiPersen, komisi_tarif_bp: komisiBp, komisi_kode_objek: kodeObjek,
+      koreksi_bulan_lalu_kurangi_ppn: koreksi, komisi_dasar_persen: komisiPersen, komisi_tarif_bp: komisiBp, komisi_kode_objek: kodeObjek, komisi_selisih_penuh: selisihPenuh,
       kode_transaksi_default: kodeTransaksi, ppn_ongkir_dikreditkan: ongkir, catatan, berlaku_surut: false, dibuat_pada: c.waktu,
     },
   };

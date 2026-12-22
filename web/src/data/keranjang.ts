@@ -1,7 +1,7 @@
 // The cart: pure functions the Kasir screen uses. The total shown (and sent as total_tampil) is computed
 // with packages/hitung from the device copy's prices (8.5.2); the database decides again on saving.
 import { GalatHitung, hitungKomisi, hitungNota, qtyMilli } from "@pos/hitung";
-import type { BarisKatalog, NotaLengkap, PelangganToko, PengaturanPajakBaris, TingkatHarga, Toko } from "./jenis.ts";
+import type { BarisKatalog, NotaLengkap, PajakKasirBaris, PelangganToko, TingkatHarga, Toko } from "./jenis.ts";
 import type { IsiNotaT } from "./muatan.ts";
 
 export interface BarisKeranjang {
@@ -65,6 +65,11 @@ export interface PenerimaKomisi {
   id: string;
   nama: string;
   tingkat: Record<string, TingkatHarga | null>;
+  /**
+   * [rev 3.53] (decision 398) the stores whose tier read kept failing: the entry of `tingkat` is then null but it is NOT "Standar"; the
+   * amount is not shown and the nota goes with the recipient and 0, so the database answers with the real figure.
+   */
+  gagal?: Record<string, true>;
 }
 
 export interface Keranjang {
@@ -177,25 +182,56 @@ export function hitungKeranjang(k: Keranjang, satuan: (id: string) => BarisKatal
 
 /**
  * [rev 3.52] (decisions 383, 387) What hitungKomisi needs of a store's tax settings: `pajak` (the PPN parameters) and the switch
- * `komisiSelisihPenuh`. The screen's total does not depend on the PPN (PAJAK_NETRAL), but the commission of a PKP store does.
+ * `komisiSelisihPenuh`; [rev 3.53] (decision 390) `dasarPersen` and `tarifBp` for the PPh 21 of a payment (potongKomisi). The screen's
+ * total does not depend on the PPN (PAJAK_NETRAL), but the commission of a PKP store does. `kunci` names the row in force (its date and
+ * creation instant). `gagal`: the read of the settings kept failing, so what is shown is not known to be right.
  */
 export interface PajakKomisi {
   pajak: { pkp: boolean; aturan_pembulatan: "urutan_coretax" | "urutan_brief"; tarif_ppn_bp: number; dpp_pembilang: number; dpp_penyebut: number };
   selisihPenuh: boolean;
+  dasarPersen: number;
+  tarifBp: number;
+  kunci: string;
+  gagal?: true;
 }
 
-/** Nothing is known of the store's tax settings (a cashier may not read them): not PKP, the whole difference. The database decides again. */
-export const PAJAK_KOMISI_NETRAL: PajakKomisi = { pajak: PAJAK_NETRAL, selisihPenuh: false };
+/** Nothing is known of the store's tax settings (not read yet, or no row in force): not PKP, the whole difference. The database decides again. */
+export const PAJAK_KOMISI_NETRAL: PajakKomisi = { pajak: PAJAK_NETRAL, selisihPenuh: false, dasarPersen: 0, tarifBp: 0, kunci: "" };
+/** The settings read kept failing: as the neutral ones, but flagged (the screen does not show a figure it cannot stand behind). */
+export const PAJAK_KOMISI_GAGAL: PajakKomisi = { ...PAJAK_KOMISI_NETRAL, gagal: true };
 
-/** The commission settings of the tax row in force on `tanggal` (`berlakuMulai` newest, then `dibuatPada`); null when no row is in force. */
-export function pajakKomisiDari(baris: readonly PengaturanPajakBaris[], tanggal: string): PajakKomisi | null {
-  const r = [...baris].filter((x) => x.berlakuMulai <= tanggal)
-    .sort((a, b) => b.berlakuMulai.localeCompare(a.berlakuMulai) || b.dibuatPada.localeCompare(a.dibuatPada))[0];
+/**
+ * The tax row in force on `tanggal`, as the database picks it (_pengaturan_pajak_berlaku): the latest `berlakuMulai` on or before the
+ * date, ties by `dibuatPada`; null when no row is in force.
+ */
+export function pajakBerlaku<T extends Pick<PajakKasirBaris, "berlakuMulai" | "dibuatPada">>(baris: readonly T[], tanggal: string): T | null {
+  return [...baris].filter((x) => x.berlakuMulai <= tanggal)
+    .sort((a, b) => b.berlakuMulai.localeCompare(a.berlakuMulai) || b.dibuatPada.localeCompare(a.dibuatPada))[0] ?? null;
+}
+
+/** The commission settings of the tax row in force on `tanggal` (PajakKasir rows); null when no row is in force. */
+export function pajakKomisiDari(baris: readonly PajakKasirBaris[], tanggal: string): PajakKomisi | null {
+  const r = pajakBerlaku(baris, tanggal);
   if (!r) return null;
   return {
     pajak: { pkp: r.pkp, aturan_pembulatan: r.aturanPembulatan, tarif_ppn_bp: r.tarifPpnBp, dpp_pembilang: r.dppPembilang, dpp_penyebut: r.dppPenyebut },
-    selisihPenuh: r.komisiSelisihPenuh === true,
+    selisihPenuh: r.komisiSelisihPenuh === true, dasarPersen: r.komisiDasarPersen, tarifBp: r.komisiTarifBp, kunci: `${r.berlakuMulai}|${r.dibuatPada}`,
   };
+}
+
+/**
+ * [rev 3.53] (decisions 389-391) One saved nota that carries a commission, as the after-save screen offers to pay it ("Bayar komisi
+ * sekarang?"): the nota, its store (`tokoNama` only when the cart had two stores), the recipient and the gross commission the database saved.
+ */
+export interface KomisiBayar {
+  tokoId: string;
+  tokoNama: string | null;
+  notaId: string;
+  penerimaId: string;
+  penerimaNama: string;
+  bruto: number;
+  /** the store's tax row the till read for the commission (the panel reads it itself when it is null) */
+  pajak: PajakKomisi | null;
 }
 
 /** The computed commission of one store's nota: the difference and the commission (hitungKomisi). */
@@ -207,6 +243,8 @@ export interface HasilKomisi {
   /** what is shown and sent: `hitung`, or the figure the database answered in KOMISI_BERUBAH while the cart is unchanged */
   jumlah: number;
   tetap: boolean;
+  /** the recipient's tier (or the store's tax settings) could not be read and no database figure is known yet: no amount is shown */
+  takDikenal: boolean;
 }
 
 /**
@@ -217,7 +255,7 @@ export interface HasilKomisi {
  */
 export function komisiBagian(
   sub: Keranjang, h: Hitungan, satuan: (id: string) => BarisKatalog | null, tokoId: string, pajak: PajakKomisi | null,
-): { selisih: number; komisi: number } | null {
+): { selisih: number; komisi: number; takDikenal: boolean } | null {
   const p = sub.komisiUntuk;
   if (!p || !sub.baris.length || h.galat) return null;
   const tingkat = p.tingkat[tokoId] ?? "standar";
@@ -231,7 +269,7 @@ export function komisiBagian(
     });
     const k = pajak ?? PAJAK_KOMISI_NETRAL;
     const r = hitungKomisi({ pajak: k.pajak, selisih_penuh: k.selisihPenuh, baris });
-    return { selisih: r.selisih, komisi: r.komisi };
+    return { selisih: r.selisih, komisi: r.komisi, takDikenal: p.gagal?.[tokoId] === true || k.gagal === true };
   } catch {
     return null;
   }
@@ -252,23 +290,30 @@ export function komisiKeranjang(
     const r = komisiBagian(b.sub, b.h, satuan, b.tokoId, pajak(b.tokoId));
     if (!r) return [];
     const t = tetap?.[b.tokoId];
-    return [{ tokoId: b.tokoId, selisih: r.selisih, hitung: r.komisi, jumlah: t ?? r.komisi, tetap: t !== undefined }];
+    // a figure the database answered ends the doubt about an unreadable tier; until then the device's own figure is not shown (it would say 0)
+    const takDikenal = r.takDikenal && t === undefined;
+    return [{ tokoId: b.tokoId, selisih: r.selisih, hitung: r.komisi, jumlah: t ?? (takDikenal ? 0 : r.komisi), tetap: t !== undefined, takDikenal }];
   });
 }
 
-/** The amount each store's nota carries (only a commission of at least 1: below that no commission is sent), by store id. */
+/**
+ * The amount each store's nota carries, by store id: [rev 3.53] (decision 398) with a recipient chosen every nota names him, also with an
+ * amount of 0 (the database computes every time and answers KOMISI_BERUBAH when the figure differs).
+ */
 export const jumlahKomisi = (hasil: readonly HasilKomisi[]): Record<string, number> =>
-  Object.fromEntries(hasil.filter((x) => x.jumlah >= 1).map((x) => [x.tokoId, x.jumlah]));
+  Object.fromEntries(hasil.map((x) => [x.tokoId, x.jumlah]));
 
 /**
- * [rev 3.52] What a KOMISI_BERUBAH figure holds for: the cart's lines, customer, tier, discounts, ongkir, project and recipient. Any change
- * gives another text, so the figure is dropped and the commission is worked out again.
+ * [rev 3.52] What a KOMISI_BERUBAH figure holds for: the cart's lines, customer, tier, discounts, ongkir, project and recipient; [rev 3.53] also
+ * the prices of the lines (`harga`, as the screen shows them, so a price list read again drops an old figure) and the identity of each
+ * store's tax row (`pajak`, in ascending store id). Any change gives another text, so the figure is dropped and the commission is worked
+ * out again.
  */
-export const sidikKomisi = (k: Keranjang): string => JSON.stringify([
+export const sidikKomisi = (k: Keranjang, harga: readonly number[], pajak: readonly (PajakKomisi | null)[]): string => JSON.stringify([
   k.baris.map((b) => [b.barangId, b.satuanJualId, b.tokoId, b.qty, b.hargaManual?.harga ?? null]),
   k.pelanggan?.pelangganId ?? null, k.pelanggan?.tingkatHarga ?? null, k.tingkat, k.diskon, k.ongkir,
   Object.entries(k.bayarToko).sort(([a], [b]) => (a < b ? -1 : 1)).map(([t, b]) => [t, b.diskon, b.ongkir]),
-  k.proyek?.id ?? null, k.komisiUntuk?.id ?? null,
+  k.proyek?.id ?? null, k.komisiUntuk?.id ?? null, harga, pajak.map((x) => (x ? [x.kunci, x.gagal === true] : null)),
 ]);
 
 /** A held cart's or an old nota's project and recipient ids (the names are read by the screen), for the pre-fill. */
@@ -357,7 +402,8 @@ export function muatanNota(k: Keranjang, h: Hitungan, opsi: { mintaCetak: boolea
     }],
     persetujuan_tempo_id: k.metode === "tempo" ? k.persetujuanTempoId : null,
     // [rev 3.52] the amount is the one the screen computed (komisiKeranjang); the database computes it again (decision 383)
-    komisi: k.komisiUntuk && opsi.komisi !== undefined && opsi.komisi !== null && opsi.komisi >= 1 ? { penerima_id: k.komisiUntuk.id, jumlah: opsi.komisi } : null,
+    // [rev 3.53] (decision 398) a chosen recipient is always named, also with 0; null only without a recipient (or without any figure)
+    komisi: k.komisiUntuk && opsi.komisi !== undefined && opsi.komisi !== null && opsi.komisi >= 0 ? { penerima_id: k.komisiUntuk.id, jumlah: opsi.komisi } : null,
     proyek_id: k.proyek?.id ?? null,
     total_tampil: h.total,
     minta_cetak: opsi.mintaCetak,

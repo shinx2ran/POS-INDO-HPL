@@ -25,7 +25,7 @@ const BARU = "0c0f0000-0000-4000-8000-5e0000000004";
 /** The reads the database refuses an admin (class jual, decision 331, and class laporan): the app must never call them for one. */
 const BACA_JUAL = ["daftarPelanggan", "pelangganById", "notaById", "notaByKunci", "notaByNomor", "riwayatHariIni", "riwayatNota", "tagihanPelanggan",
   "antrianCetak", "sesiKasAktif", "persetujuanMenunggu", "notaDitahan", "hitungPc", "riwayat", "laporanStok", "laporanPenjualan", "penjualanHarian",
-  "piutangUmur", "laporanPengeluaran", "laporanOpname", "stokAkhirBulan"] as const;
+  "piutangUmur", "laporanPengeluaran", "laporanOpname", "stokAkhirBulan", "daftarProyek", "komisiNota"] as const;
 
 beforeEach(() => localStorage.setItem("pos:perangkat", "PC kasir"));
 afterEach(() => { vi.restoreAllMocks(); pengaturanKirim.opsi = {}; });
@@ -80,7 +80,7 @@ describe("the admin's frame", () => {
   });
 
   it("/kasir and the till's pages send an admin home: Kasir is never mounted and no till read is made", async () => {
-    for (const jalur of ["/kasir", "/riwayat", "/kas", "/persetujuan", "/daftar-cetak", "/ditahan", "/pelanggan", "/tempo", "/opname/hitung", "/arsip-nota"]) {
+    for (const jalur of ["/kasir", "/riwayat", "/kas", "/persetujuan", "/daftar-cetak", "/ditahan", "/pelanggan", "/komisi", "/tempo", "/opname/hitung", "/arsip-nota"]) {
       const a = await masuk("admin@contoh.test", penuh);
       const mata = mataBacaJual(a);
       const { unmount } = pasang(a, jalur);

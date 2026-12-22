@@ -4,6 +4,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import type { Kwitansi } from "@pos/kontrak";
 import type { Adapter, PenggunaAuth } from "./data/adapter.ts";
 import type { Keanggotaan, NotaLengkap, Saya } from "./data/jenis.ts";
+import type { KomisiBayar } from "./data/keranjang.ts";
 import { Katalog, type PenyimpanKatalog } from "./data/katalog.ts";
 import { tanggalWib } from "./data/waktu.ts";
 
@@ -43,7 +44,9 @@ export type Cetakan =
   /** `lain`: the second nota of a two-store cart, printed after the first in the same print view (each with its own copies).
    *  `baruDibayar` (display only): set by the till right after it saved the nota (a sale or a Koreksi), so the print view may show
    *  the change to hand over; a reprint never sets it. */
-  | { jenis: "nota"; nota: NotaLengkap; salinan: number; kembaliKe: string; lain?: { nota: NotaLengkap; salinan: number }; baruDibayar?: true }
+  | { jenis: "nota"; nota: NotaLengkap; salinan: number; kembaliKe: string; lain?: { nota: NotaLengkap; salinan: number }; baruDibayar?: true;
+      /** [rev 3.53] the saved notas with a commission, for the "Bayar komisi sekarang?" panel of the print view (never printed) */
+      komisi?: readonly KomisiBayar[] }
   /** kwitansi: kontrak's Kwitansi (the answer's, or kwitansiDariBaca of a payment read), printed by kwitansiUntukCetak */
   | { jenis: "kwitansi"; kwitansi: Kwitansi; salinan: number; kembaliKe: string }
   | { jenis: "ringkasan_kas"; ringkasan: Record<string, unknown>; salinan: number; kembaliKe: string; judul: string };

@@ -35,6 +35,8 @@ function useCariPelanggan(toko: string, cari: string, aktif: boolean, komisiDulu
 /** The sentence under the pickers: the computed commission per store and the sum, or why there is none. Never printed. */
 export function teksKomisi(nama: string, hasil: readonly HasilKomisi[], namaToko: (t: string) => string): string[] {
   if (!hasil.length) return [];
+  // [rev 3.53] (decision 398) a tier that could not be read is not "Standar": no amount is shown, the database computes it when saved
+  if (hasil.some((x) => x.takDikenal)) return ["Harga tukang belum terbaca. Komisi dihitung saat disimpan."];
   const jumlah = hasil.reduce((a, x) => a + (x.jumlah >= 1 ? x.jumlah : 0), 0);
   if (jumlah < 1) return ["Tidak ada selisih harga, jadi tidak ada komisi."];
   const baris = [`Komisi ${nama}: ${rupiah(jumlah)} (tidak dicetak)`];
@@ -79,7 +81,7 @@ export function BarisProyekKomisi({ proyek, penerima, hasil, namaToko, buka, tan
 }
 
 /** The frame of the dialogs of this file: the page behind is inert, Tab stays inside, Escape closes. */
-function Bingkai({ judul, tutup, children }: { judul: string; tutup: () => void; children: React.ReactNode }) {
+export function Bingkai({ judul, tutup, children }: { judul: string; tutup: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useBelakangInert(ref);
   return (
@@ -127,7 +129,7 @@ export function DialogProyek({ toko, proyek, pelangganCart, tutup, pilih, simpan
     return () => { batal = true; clearTimeout(t); };
   }, [adapter, toko, cari, mode]);
   if (mode === "baru") {
-    return <FormProyekBaru toko={toko} pelangganCart={pelangganCart} kembali={() => setMode("daftar")} tutup={tutup} simpan={simpan} berhasil={(p) => pilih(keKeranjang(p))} />;
+    return <FormProyek toko={toko} pelangganCart={pelangganCart} kembali={() => setMode("daftar")} tutup={tutup} simpan={simpan} berhasil={(p) => pilih(keKeranjang(p))} />;
   }
   return (
     <Bingkai judul="Pilih proyek" tutup={tutup}>
@@ -153,10 +155,15 @@ export function DialogProyek({ toko, proyek, pelangganCart, tutup, pilih, simpan
   );
 }
 
-/** "Proyek baru": name, tukang (a registered customer, pre-filled with the cart's), house owner, address, note. */
-function FormProyekBaru({ toko, pelangganCart, kembali, tutup, simpan, berhasil }: {
+/**
+ * "Proyek baru": name, tukang (a registered customer, pre-filled with the cart's), house owner, address, note. With `ubah` it is the same
+ * form for a change ("Ubah proyek"): the fields start from that project, the tukang is shown but cannot be changed (the database refuses it).
+ */
+export function FormProyek({ toko, pelangganCart, ubah, kembali, tutup, simpan, berhasil }: {
   toko: string;
   pelangganCart: PelangganToko | null;
+  /** the project being changed; absent = a new project */
+  ubah?: ProyekToko;
   kembali: () => void;
   tutup: () => void;
   simpan: (kunci: string, muatan: Record<string, unknown>) => Promise<Jawaban | null>;
@@ -164,33 +171,35 @@ function FormProyekBaru({ toko, pelangganCart, kembali, tutup, simpan, berhasil 
 }) {
   const { adapter } = useApp();
   const awalTukang = pelangganCart && bolehPenerima(pelangganCart) ? pelangganCart : null;
-  const [nama, setNama] = useState("");
+  const [nama, setNama] = useState(ubah?.nama ?? "");
   const [tukang, setTukang] = useState<PelangganToko | null>(awalTukang);
   const [cariTukang, setCariTukang] = useState("");
-  const [pemilik, setPemilik] = useState("");
-  const [alamat, setAlamat] = useState("");
-  const [catatan, setCatatan] = useState("");
+  const [pemilik, setPemilik] = useState(ubah?.pemilikRumah ?? "");
+  const [alamat, setAlamat] = useState(ubah?.alamat ?? "");
+  const [catatan, setCatatan] = useState(ubah?.catatan ?? "");
   const [sibuk, setSibuk] = useState(false);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   // one key for the form until its ok answer: pressing Simpan twice is a replay, not a second project
   const kunci = useRef(crypto.randomUUID());
-  const hasilCari = useCariPelanggan(toko, cariTukang, tukang === null, false);
+  const hasilCari = useCariPelanggan(toko, cariTukang, !ubah && tukang === null, false);
   const kirim = async () => {
     if (sibuk) return;
     setTolak(null);
     setInfo(null);
     if (!nama.trim()) return setInfo("Isi nama proyek");
-    if (!tukang) return setInfo("Pilih tukangnya");
-    const proyek: Record<string, unknown> = { nama: nama.trim(), tukang_id: tukang.pelangganId };
-    if (pemilik.trim()) proyek.pemilik_rumah = pemilik.trim();
-    if (alamat.trim()) proyek.alamat = alamat.trim();
-    if (catatan.trim()) proyek.catatan = catatan.trim();
+    if (!ubah && !tukang) return setInfo("Pilih tukangnya");
+    // a new project sends only what was typed; a change sends all three (null clears one that was emptied)
+    const proyek: Record<string, unknown> = ubah ? { id: ubah.proyekId, nama: nama.trim(), pemilik_rumah: pemilik.trim() || null, alamat: alamat.trim() || null, catatan: catatan.trim() || null }
+      : { nama: nama.trim(), tukang_id: tukang!.pelangganId };
+    if (!ubah && pemilik.trim()) proyek.pemilik_rumah = pemilik.trim();
+    if (!ubah && alamat.trim()) proyek.alamat = alamat.trim();
+    if (!ubah && catatan.trim()) proyek.catatan = catatan.trim();
     setSibuk(true);
     const j = await simpan(kunci.current, { versi: 1, proyek });
     if (!j) { setSibuk(false); return setInfo("Tidak ada koneksi; coba lagi"); }
     if (!j.ok) { setSibuk(false); return setTolak(j); }
-    const id = (j.data as { proyek?: { id?: string } } | null)?.proyek?.id;
+    const id = (j.data as { proyek?: { id?: string } } | null)?.proyek?.id ?? ubah?.proyekId;
     const dibaca = id ? await adapter.proyekById(toko, id).catch(() => null) : null;
     setSibuk(false);
     if (dibaca) return berhasil(dibaca);
@@ -198,14 +207,19 @@ function FormProyekBaru({ toko, pelangganCart, kembali, tutup, simpan, berhasil 
     kembali();
   };
   return (
-    <Bingkai judul="Proyek baru" tutup={tutup}>
+    <Bingkai judul={ubah ? "Ubah proyek" : "Proyek baru"} tutup={tutup}>
       <div className="flex flex-col gap-2 text-sm">
         <label className="flex flex-col">Nama proyek
           <input aria-label="Nama proyek" autoFocus autoComplete="off" maxLength={80} className="rounded border border-slate-300 px-2 py-1" value={nama} onChange={(e) => setNama(e.target.value)} />
         </label>
         <div className="flex flex-col">
           <span>Tukang</span>
-          {tukang ? (
+          {ubah ? (
+            <>
+              <span className="font-semibold" data-testid="tukang-proyek">{ubah.tukangNama}</span>
+              <span className="text-xs text-slate-600">Tukang sebuah proyek tidak bisa diganti.</span>
+            </>
+          ) : tukang ? (
             <div className="flex items-center gap-2">
               <span className="font-semibold" data-testid="tukang-proyek">{tukang.nama}</span>
               <Tombol varian="kedua" className="px-2 py-1" onClick={() => { setTukang(null); setCariTukang(""); }}>Ganti tukang</Tombol>

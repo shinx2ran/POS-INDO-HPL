@@ -12,6 +12,9 @@ import type { HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hi
 import type { BarisRiwayatStok, BarisTinjau, DataHitungPc, HasilBuatTautan, MasukanBuatTautan, OpnameRingkas, TautanOpnameBaris } from "./opname.ts";
 import type {
   BarisHarian,
+  BarisBayarKomisi,
+  BarisKomisiNota,
+  BarisSaldoKomisi,
   BarisMargin,
   BarisPenjualan,
   BarisPiutang,
@@ -20,6 +23,8 @@ import type {
   BarisStokBulanNilai,
   BarisStokNilai,
   FilterHarian,
+  FilterBayarKomisi,
+  FilterKomisiNota,
   FilterMargin,
   FilterPenjualan,
   FilterPiutang,
@@ -68,6 +73,7 @@ import type {
   PembayaranSupplierBaris,
   PembelianDetail,
   PembelianNomor,
+  PajakKasirBaris,
   PengaturanPajakBaris,
   PengaturanTokoBaris,
   Penyetuju,
@@ -202,6 +208,8 @@ export interface Adapter {
   /** PersetujuanMenungguPemilik (class pemilik): the kinds only pemilik decides (purchases, freight, payments). */
   persetujuanMenungguPemilik(toko: string): Promise<Persetujuan[]>;
   daftarSupplier(toko: string, cari: string, batas: number, lewati: number): Promise<Supplier[]>;
+  /** [rev 3.53] (decision 396) PajakKasir: the store's tax rows as the till needs them, oldest first; every selling role may read it. */
+  pajakKasir(toko: string): Promise<PajakKasirBaris[]>;
   /** [rev 3.8] PengaturanPajakToko: the store's tax rows, oldest first. */
   pengaturanPajak(toko: string): Promise<PengaturanPajakBaris[]>;
   /** [rev 3.23] PengaturanToko (class pemilik): the store's settings row; null when the store row is not there. */
@@ -240,6 +248,12 @@ export interface Adapter {
   stokAkhirBulanNilai(toko: string, f: FilterStokBulan, batas: number, lewati: number): Promise<BarisStokBulanNilai[]>;
   laporanPenjualan(toko: string, f: FilterPenjualan, batas: number, lewati: number): Promise<BarisPenjualan[]>;
   penjualanHarian(toko: string, f: FilterHarian, batas: number, lewati: number): Promise<BarisHarian[]>;
+  /** [rev 3.52] (decision 385) KomisiNota (class pemilik): the notas naming a commission recipient or a project, by the nota's date, paged in date and number order. */
+  komisiNota(toko: string, f: FilterKomisiNota, batas: number, lewati: number): Promise<BarisKomisiNota[]>;
+  /** [rev 3.53] (decisions 389-392) BayarKomisi (class pemilik): the commission payments dated in the range with their PPh 21 and status, paged in date order. */
+  bayarKomisi(toko: string, f: FilterBayarKomisi, batas: number, lewati: number): Promise<BarisBayarKomisi[]>;
+  /** [rev 3.53] (decision 389) SaldoKomisi (class pemilik): the commission balance per recipient of the store (may be negative), paged by name. */
+  saldoKomisi(toko: string, penerima: string | null, batas: number, lewati: number): Promise<BarisSaldoKomisi[]>;
   penjualanMargin(toko: string, f: FilterMargin, batas: number, lewati: number): Promise<BarisMargin[]>;
   piutangUmur(toko: string, f: FilterPiutang, batas: number, lewati: number): Promise<BarisPiutang[]>;
   // Reports, second half (8.4). Class pembelian (pemilik; kasir_senior while pembelianOlehSenior): the purchase reads.

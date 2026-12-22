@@ -109,6 +109,7 @@ const MENU: Entri[] = [
     { ke: "/ditahan", teks: "Ditahan", Ikon: IkonDitahan },
     { ke: "/daftar-cetak", teks: "Daftar cetak", Ikon: IkonCetak },
     { ke: "/pelanggan", teks: "Pelanggan", Ikon: IkonPelanggan, peran: ["kasir", "kasir_senior", "pemilik"] },
+    { ke: "/komisi", teks: "Proyek & Komisi", Ikon: IkonPelanggan, peran: ["kasir", "kasir_senior", "pemilik"] },
   ] },
   { id: "keuangan", teks: "KEUANGAN", Ikon: IkonKeuangan, butir: [
     { ke: "/kas", teks: "Kas harian", Ikon: IkonKas },

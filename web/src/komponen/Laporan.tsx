@@ -1,10 +1,10 @@
 // The shared shell of the report screens (8.4): the filters row, the "Muat" step that reads every page of the
 // query (up to 20.000 rows), the table, the totals under it, "Unduh Excel" and "Cetak" (A4). The next reports
 // (pembelian, PPN masukan, pengeluaran, opname) reuse it with their own columns and filters.
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { BATAS_BARIS_LAPORAN, BATAS_TAMPIL_LAPORAN, bukuXlsx, type KolomLap, mulaiCetakLaporan, muatSemua, namaBerkas, PESAN_TERLALU_BANYAK, type RingkasanLap, selesaiCetakLaporan, unduhBerkas } from "../data/laporan.ts";
-import { angka, qtyTampil, rupiahBesar, tanggalTampil, waktuTampil } from "../data/waktu.ts";
+import { BATAS_BARIS_LAPORAN, BATAS_TAMPIL_LAPORAN, bukuXlsx, type KolomLap, mulaiCetakLaporan, muatSemua, namaBerkas, PESAN_TERLALU_BANYAK, type RingkasanLap, selesaiCetakLaporan, unduhBerkas, urutkanBaris } from "../data/laporan.ts";
+import { angka, angkaBesar, qtyTampil, rupiahBesar, tanggalTampil, waktuTampil } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
 import { useBaca } from "./kirim.ts";
 import { PesanInfo, Tombol } from "./umum.tsx";
@@ -70,10 +70,20 @@ export interface PropsLaporan<T> {
   kosong?: string;
   /** a note under the table (screen and print), from the loaded rows */
   catatan?: (baris: T[]) => ReactNode;
+  /** an extra last column of the screen table with a control per row (a button); not in Excel or print */
+  aksiBaris?: (baris: T) => ReactNode;
+  /** read the rows when the tab is opened too, without waiting for "Muat" (a report with no boxes to fill) */
+  muatOtomatis?: boolean;
+  /** change it to read the rows again with the boxes as they are (after an action on a row); the first value is not a change */
+  versiMuat?: number;
+  /** a note under the totals (screen and print), from the loaded rows */
+  catatanBawah?: (baris: T[]) => ReactNode;
   /** printed after the table only (the opname report: the approver and the signature line) */
   kaki?: ReactNode;
   /** a short hint while a required box (a date, a month) is empty or not valid: "Muat" stays disabled */
   belumSiap?: string | null;
+  /** the column headers are buttons that sort the table (ascending, then descending); Excel and print follow the order shown. Off: the table is as before. */
+  bisaUrut?: boolean;
 }
 
 export function PanelLaporan<T>(p: PropsLaporan<T>) {
@@ -85,12 +95,18 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
   const [dicetak, setDicetak] = useState("");
   // The screen shows the first rows only (a table of 20.000 rows is slow on the till PC); a print shows them all.
   const [semuaBaris, setSemuaBaris] = useState(false);
+  // the clicked column (an index into p.kolom) and its direction; null = the order the rows were read in
+  const [urut, setUrut] = useState<{ kolom: number; arah: "naik" | "turun" } | null>(null);
   const toko = tokoAktif?.toko ?? null;
   const tokoId = toko?.id ?? "";
   // The store now chosen: an answer that arrives after the store changed is dropped, and the rows of the old store go.
   const tokoSekarang = useRef(tokoId);
   tokoSekarang.current = tokoId;
-  useEffect(() => { setHasil(null); setPesan(null); setMemuat(false); }, [tokoId]);
+  useEffect(() => { setHasil(null); setPesan(null); setMemuat(false); setUrut(null); }, [tokoId]);
+  const kolomUrut = p.bisaUrut && urut ? p.kolom[urut.kolom] : undefined;
+  // the rows in the order shown (the screen, the Excel file and the print all use it); the totals do not depend on the order
+  const barisTampil = useMemo(() => (hasil && kolomUrut && urut ? urutkanBaris(hasil.baris, kolomUrut, urut.arah) : (hasil?.baris ?? [])), [hasil, kolomUrut, urut]);
+  const klikKepala = (i: number) => setUrut((u) => (u && u.kolom === i ? { kolom: i, arah: u.arah === "naik" ? "turun" : "naik" } : { kolom: i, arah: "naik" }));
 
   const muat = useCallback(async () => {
     if (!toko) return;
@@ -103,6 +119,22 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
     if (h.ok) setHasil({ ...h.nilai, tokoId: id, tokoNama: nama, tokoKode: kode, judul: p.judul, periode: p.periode, bagian: p.bagianBerkas });
     else setPesan(h.pesan);
   }, [baca, toko, p.ambil, p.judul, p.periode, p.bagianBerkas]);
+
+  // read at once when asked to, and again when `versiMuat` changes (the closure of the latest render is the one called)
+  const muatTerakhir = useRef(muat);
+  muatTerakhir.current = muat;
+  const versiTerakhir = useRef(p.versiMuat);
+  useEffect(() => {
+    if (p.muatOtomatis && tokoId && !p.belumSiap) void muatTerakhir.current();
+    // when the store changes (the panel is keyed by it in practice) or the tab is opened
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tokoId]);
+  useEffect(() => {
+    if (versiTerakhir.current === p.versiMuat) return;
+    versiTerakhir.current = p.versiMuat;
+    if (tokoId && !p.belumSiap) void muatTerakhir.current();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.versiMuat]);
 
   // Ctrl+P on the page prints the report too: the same switch as the Cetak button, undone after the print.
   useEffect(() => {
@@ -119,7 +151,7 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
   const unduh = () => {
     if (!hasil) return;
     try {
-      unduhBerkas(namaBerkas(p.berkas, hasil.tokoKode, hasil.bagian), bukuXlsx(p.lembar, p.kolom, hasil.baris, ringkas));
+      unduhBerkas(namaBerkas(p.berkas, hasil.tokoKode, hasil.bagian), bukuXlsx(p.lembar, p.kolom, barisTampil, ringkas));
     } catch {
       setPesan("Berkas Excel gagal dibuat");
     }
@@ -156,13 +188,24 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
                 <tr className="kepala-cetak-baris" aria-hidden="true"><th colSpan={p.kolom.length} className="text-left font-normal">{hasil.periode}</th></tr>
                 <tr className="kepala-cetak-baris" aria-hidden="true"><th colSpan={p.kolom.length} className="text-left font-normal">Dicetak: {dicetak}</th></tr>
                 <tr className="border-b text-left text-slate-500">
-                  {p.kolom.map((k) => <th key={k.judul} className={k.jenis === "rupiah" || k.jenis === "qty" ? "px-1 text-right" : "px-1"}>{k.judul}</th>)}
+                  {p.kolom.map((k, i) => {
+                    const kelas = k.jenis === "rupiah" || k.jenis === "qty" ? "px-1 text-right" : "px-1";
+                    if (!p.bisaUrut) return <th key={k.judul} className={kelas}>{k.judul}</th>;
+                    const arah = urut?.kolom === i ? urut.arah : null;
+                    return (
+                      <th key={k.judul} className={kelas} aria-sort={arah === "naik" ? "ascending" : arah === "turun" ? "descending" : "none"}>
+                        <button type="button" className="font-semibold hover:underline" onClick={() => klikKepala(i)}>{k.judul}{arah ? <span aria-hidden="true"> {arah === "naik" ? "▲" : "▼"}</span> : null}</button>
+                      </th>
+                    );
+                  })}
+                  {p.aksiBaris ? <th className="jangan-cetak px-1"><span className="sr-only">Aksi</span></th> : null}
                 </tr>
               </thead>
               <tbody>
-                {(semuaBaris ? hasil.baris : hasil.baris.slice(0, BATAS_TAMPIL_LAPORAN)).map((r, i) => (
+                {(semuaBaris ? barisTampil : barisTampil.slice(0, BATAS_TAMPIL_LAPORAN)).map((r, i) => (
                   <tr key={i} className="border-b">
-                    {p.kolom.map((k) => <td key={k.judul} className={`px-1 ${k.jenis === "rupiah" || k.jenis === "qty" ? "text-right" : ""}`}>{teksSel(k, r)}</td>)}
+                    {p.kolom.map((k) => <td key={k.judul} className={`px-1 ${k.jenis === "rupiah" || k.jenis === "qty" ? "text-right" : ""} ${k.kelas ? k.kelas(r) : ""}`}>{teksSel(k, r)}</td>)}
+                    {p.aksiBaris ? <td className="jangan-cetak px-1 py-0.5">{p.aksiBaris(r)}</td> : null}
                   </tr>
                 ))}
               </tbody>
@@ -181,11 +224,12 @@ export function PanelLaporan<T>(p: PropsLaporan<T>) {
               {ringkas.map((r) => (
                 <div key={r.label} className="flex justify-between gap-4 border-b py-0.5">
                   <dt>{r.label}</dt>
-                  <dd className="font-semibold" data-testid={`total-${r.label}`}>{rupiahBesar(r.nilai)}</dd>
+                  <dd className="font-semibold" data-testid={`total-${r.label}`}>{r.hitungan ? angkaBesar(r.nilai) : rupiahBesar(r.nilai)}</dd>
                 </div>
               ))}
             </dl>
           ) : null}
+          {p.catatanBawah?.(hasil.baris)}
         </div>
       ) : null}
     </section>

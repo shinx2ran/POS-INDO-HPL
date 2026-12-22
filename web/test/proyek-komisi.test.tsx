@@ -11,7 +11,7 @@ import { App } from "../src/App.tsx";
 import { notaUntukCetak } from "../src/data/cetak.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
-import { keranjangKosong, komisiKeranjang, muatanNota, tambahBaris } from "../src/data/keranjang.ts";
+import { keranjangKosong, komisiKeranjang, muatanKeranjang, muatanNota, sidikKomisi, tambahBaris } from "../src/data/keranjang.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, TOKO2, hargaManual, muatanTunai, satuanDari } from "./bantu.ts";
@@ -44,6 +44,11 @@ function pasang(a: AdapterPalsu, awal = "/kasir") {
   );
 }
 const log = (a: AdapterPalsu, aksi: string) => a.log.filter((l) => l.aksi === aksi);
+const rp = (n: number) => `Rp ${String(n).replace(/\B(?=(\d{3})+$)/g, ".")}`;
+/** The tukang price of HPL-0001 in the backend (the fake's store; the till's own copy is the catalogue it read). */
+const hargaHpl = (a: AdapterPalsu) => (a as unknown as { barang: { kode: string; satuan: { harga: Record<string, number> }[] }[] }).barang.find((b) => b.kode === "HPL-0001")!.satuan[0]!.harga;
+/** The commission of one sheet of HPL-0001 sold at 185.000 against the tukang price `dasar`, in the PKP store without the switch. */
+const komisiPkp = (dasar: number) => hitungKomisi({ pajak: PKP_CV, selisih_penuh: false, baris: [{ jumlah: 185_000, qty: "1", harga_dasar: dasar }] }).komisi;
 
 async function proyekDi(a: AdapterPalsu, nama = PROYEK_NAMA, tukang = ANDI) {
   const j = await a.aksiSekali("simpan_proyek", CV, kunciBaru(), { versi: 1, proyek: { nama, tukang_id: tukang, pemilik_rumah: PEMILIK_RUMAH } });
@@ -232,7 +237,7 @@ describe("the computed commission", () => {
     expect((await a.notaByKunci(CV, log(a, "simpan_nota")[0]!.kunci))[0]!.komisi).toEqual({ penerima_id: ANDI, jumlah: 12_000 });
   });
 
-  it("no price difference says so and sends no commission (the project still goes)", async () => {
+  it("no price difference says so and saves no commission (the project still goes)", async () => {
     const u = userEvent.setup();
     const a = await siap();
     penuh(a);
@@ -247,7 +252,8 @@ describe("the computed commission", () => {
     await proses(u);
     await waitFor(() => expect(log(a, "simpan_nota")).toHaveLength(1));
     const m = log(a, "simpan_nota")[0]!.muatan;
-    expect(m.komisi).toBeNull();
+    // [decision 398] the recipient is named with 0; the database computes 0 too and stores no commission
+    expect(m.komisi).toEqual({ penerima_id: ANDI, jumlah: 0 });
     expect(m.proyek_id).toBe(proyekId);
     const nota = (await a.notaByKunci(CV, log(a, "simpan_nota")[0]!.kunci))[0]!;
     expect(nota).toMatchObject({ proyek_id: proyekId, komisi: null });
@@ -270,45 +276,105 @@ describe("the computed commission", () => {
     expect((await a.notaByKunci(CV, log(a, "simpan_nota")[0]!.kunci))[0]!.komisi).toEqual({ penerima_id: ANDI, jumlah: diharap });
   });
 
-  it("KOMISI_BERUBAH: the cashier cannot read the PKP settings, the database's figure is shown and the next save of the same cart succeeds", async () => {
+  it("a plain kasir reads the till's tax facts: in a PKP store without the switch the figure leaves out the PPN, and the first Proses succeeds", async () => {
     const u = userEvent.setup();
     const a = await siap();
     await proyekDi(a);
     pasang(a);
     await hpl(u);
     await pilihProyek(u);
-    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toContain("Rp 7.000"));
+    const diharap = komisiPkp(178_000);
+    expect(diharap).toBeLessThan(7_000);
+    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe(`Komisi Pak Andi Tukang: ${rp(diharap)} (tidak dicetak)`));
+    await proses(u);
+    await waitFor(() => expect(log(a, "simpan_nota")).toHaveLength(1));
+    expect(log(a, "simpan_nota")[0]!.muatan.komisi).toEqual({ penerima_id: ANDI, jumlah: diharap });
+    expect((await a.notaByKunci(CV, log(a, "simpan_nota")[0]!.kunci))[0]!.komisi).toEqual({ penerima_id: ANDI, jumlah: diharap });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a stale price list: the first Proses is refused with the real figure (the recipient is named even when the device's own figure is 0), the second saves WITH the commission", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const proyekId = await proyekDi(a);
+    // the till reads the catalogue while the tukang price equals the standard price: no difference ...
+    hargaHpl(a).tukang = 185_000;
+    pasang(a);
+    await hpl(u);
+    await pilihProyek(u);
+    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Tidak ada selisih harga, jadi tidak ada komisi."));
+    // ... then the tukang price is lowered in the backend (Standar unchanged)
+    hargaHpl(a).tukang = 178_000;
     await proses(u);
     const galat = await screen.findByRole("alert");
-    expect(galat.textContent).toContain("Nilai komisi berubah. Periksa lagi, lalu simpan.");
     expect(galat.textContent).toContain("KOMISI_BERUBAH");
-    const diharap = hitungKomisi({ pajak: PKP_CV, selisih_penuh: false, baris: [{ jumlah: 185_000, qty: "1", harga_dasar: 178_000 }] }).komisi;
-    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe(`Komisi Pak Andi Tukang: Rp ${String(diharap).replace(/\B(?=(\d{3})+$)/g, ".")} (tidak dicetak)`));
+    const diharap = komisiPkp(178_000);
+    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe(`Komisi Pak Andi Tukang: ${rp(diharap)} (tidak dicetak)`));
+    expect(log(a, "simpan_nota")).toHaveLength(1);
+    expect(log(a, "simpan_nota")[0]!.muatan.komisi).toEqual({ penerima_id: ANDI, jumlah: 0 });
     expect(await a.notaByKunci(CV, log(a, "simpan_nota")[0]!.kunci)).toHaveLength(0);
     await proses(u);
     await waitFor(() => expect(log(a, "simpan_nota")).toHaveLength(2));
     const [satu, dua] = log(a, "simpan_nota");
     expect(satu!.kunci).toBe(dua!.kunci);
-    expect((satu!.muatan.komisi as M).jumlah).toBe(7_000);
     expect(dua!.muatan.komisi).toEqual({ penerima_id: ANDI, jumlah: diharap });
-    expect((await a.notaByKunci(CV, dua!.kunci))[0]!.komisi).toEqual({ penerima_id: ANDI, jumlah: diharap });
+    expect((await a.notaByKunci(CV, dua!.kunci))[0]).toMatchObject({ proyek_id: proyekId, komisi: { penerima_id: ANDI, jumlah: diharap } });
   });
 
   it("a figure from KOMISI_BERUBAH holds only for the same cart: a change drops it", async () => {
     const u = userEvent.setup();
     const a = await siap();
     await proyekDi(a);
+    hargaHpl(a).tukang = 185_000;
     pasang(a);
     await hpl(u);
     await pilihProyek(u);
+    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Tidak ada selisih harga, jadi tidak ada komisi."));
+    hargaHpl(a).tukang = 178_000;
     await proses(u);
     await screen.findByRole("alert");
-    const satu = hitungKomisi({ pajak: PKP_CV, selisih_penuh: false, baris: [{ jumlah: 185_000, qty: "1", harga_dasar: 178_000 }] }).komisi;
-    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toContain(String(satu).replace(/\B(?=(\d{3})+$)/g, ".")));
-    // a second sheet: the device works it out again (not the old database figure)
+    const satu = komisiPkp(178_000);
+    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toContain(rp(satu)));
+    // a second sheet: the device works it out again (from its own price list, which still says no difference)
     await u.clear(screen.getByLabelText("Qty baris 1"));
     await u.type(screen.getByLabelText("Qty baris 1"), "2{Enter}");
-    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Komisi Pak Andi Tukang: Rp 14.000 (tidak dicetak)"));
+    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Tidak ada selisih harga, jadi tidak ada komisi."));
+  });
+
+  it("the recipient's tier cannot be read: it is retried, and a read that keeps failing is not 'Standar' (the commission is worked out when saved)", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    await proyekDi(a);
+    // once: the retry brings the tier, the commission is computed as usual
+    const baca = vi.spyOn(a, "pelangganById").mockRejectedValueOnce(new Error("tidak ada koneksi"));
+    pasang(a);
+    await hpl(u);
+    await pilihProyek(u);
+    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe(`Komisi Pak Andi Tukang: ${rp(komisiPkp(178_000))} (tidak dicetak)`), { timeout: 4000 });
+    expect(baca.mock.calls.filter((c) => c[1] === ANDI).length).toBeGreaterThanOrEqual(2);
+    expect(teksKomisi()).not.toContain("belum terbaca");
+  });
+
+  it("a tier that keeps failing: the amount is not shown, Simpan is not blocked, the nota goes with the recipient and 0, and the database's figure is saved after KOMISI_BERUBAH", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const proyekId = await proyekDi(a);
+    vi.spyOn(a, "pelangganById").mockRejectedValue(new Error("tidak ada koneksi"));
+    pasang(a);
+    await hpl(u);
+    await pilihProyek(u);
+    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe("Harga tukang belum terbaca. Komisi dihitung saat disimpan."), { timeout: 5000 });
+    expect(teksKomisi()).not.toContain("Tidak ada selisih harga");
+    await proses(u);
+    await waitFor(() => expect(log(a, "simpan_nota")).toHaveLength(1));
+    expect(log(a, "simpan_nota")[0]!.muatan.komisi).toEqual({ penerima_id: ANDI, jumlah: 0 });
+    expect((await screen.findByRole("alert")).textContent).toContain("KOMISI_BERUBAH");
+    const diharap = komisiPkp(178_000);
+    await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toBe(`Komisi Pak Andi Tukang: ${rp(diharap)} (tidak dicetak)`));
+    await proses(u);
+    await waitFor(() => expect(log(a, "simpan_nota")).toHaveLength(2));
+    expect(log(a, "simpan_nota")[1]!.muatan.komisi).toEqual({ penerima_id: ANDI, jumlah: diharap });
+    expect((await a.notaByKunci(CV, log(a, "simpan_nota")[1]!.kunci))[0]).toMatchObject({ proyek_id: proyekId, komisi: { penerima_id: ANDI, jumlah: diharap } });
   });
 
   it("an unknown project or a recipient the database refuses is taken off the cart, with the refusal's message", async () => {
@@ -471,15 +537,27 @@ describe("the cart's own functions", () => {
     expect(muatanNota(k0, h, { ...opsi, komisi: 7_000 })).toMatchObject({ komisi: null, proyek_id: null });
     const k = { ...k0, proyek: { id: "0c0f0000-0000-4000-8000-c9a000000001", nama: PROYEK_NAMA, tukangId: ANDI, tukangNama: "Pak Andi Tukang" }, komisiUntuk: { id: ANDI, nama: "Pak Andi Tukang", tingkat: { [CV]: "tukang" as const } } };
     expect(muatanNota(k, h, { ...opsi, komisi: 7_000 })).toMatchObject({ komisi: { penerima_id: ANDI, jumlah: 7_000 }, proyek_id: k.proyek.id });
-    expect(muatanNota(k, h, { ...opsi, komisi: 0 }).komisi).toBeNull();
+    // [decision 398] a chosen recipient is always named, also with a figure of 0 (the database computes every time); no figure at all: none
+    expect(muatanNota(k, h, { ...opsi, komisi: 0 }).komisi).toEqual({ penerima_id: ANDI, jumlah: 0 });
     expect(muatanNota(k, h, opsi).komisi).toBeNull();
+    expect(muatanKeranjang(k, [{ tokoId: CV, sub: k, h, idx: [0] }] as never, { ...opsi, komisi: { [CV]: 0 } }).bagian).toMatchObject([{ komisi: { penerima_id: ANDI, jumlah: 0 } }]);
     // a recipient whose tier is not read yet works as Standar: no difference
     const sat = (id: string) => (id === s.satuanJualId ? s : null);
     const tanpaTingkat = { ...k, komisiUntuk: { ...k.komisiUntuk, tingkat: {} } };
     expect(komisiKeranjang(tanpaTingkat, { ...h, harga: [{ harga: 185_000, standar: false }] }, [], sat, () => null, null)[0]).toMatchObject({ selisih: 0, hitung: 0, jumlah: 0 });
     expect(komisiKeranjang(k, h, [], sat, () => null, null)[0]).toMatchObject({ selisih: 7_000, hitung: 7_000, jumlah: 7_000 });
     // a figure from the database stands in for it
-    expect(komisiKeranjang(k, h, [], sat, () => null, { [CV]: 6_000 })[0]).toMatchObject({ hitung: 7_000, jumlah: 6_000, tetap: true });
+    expect(komisiKeranjang(k, h, [], sat, () => null, { [CV]: 6_000 })[0]).toMatchObject({ hitung: 7_000, jumlah: 6_000, tetap: true, takDikenal: false });
+    // a tier that could not be read is unknown (not Standar) until the database's figure comes
+    const gagal = { ...k, komisiUntuk: { ...k.komisiUntuk, tingkat: { [CV]: null }, gagal: { [CV]: true as const } } };
+    expect(komisiKeranjang(gagal, h, [], sat, () => null, null)[0]).toMatchObject({ hitung: 0, jumlah: 0, takDikenal: true });
+    expect(komisiKeranjang(gagal, h, [], sat, () => null, { [CV]: 5_000 })[0]).toMatchObject({ jumlah: 5_000, tetap: true, takDikenal: false });
+    // the override fingerprint also follows the lines' catalogue prices and the tax row
+    expect(sidikKomisi(k, [185_000], [null])).not.toBe(sidikKomisi(k, [184_000], [null]));
+    expect(sidikKomisi(k, [185_000], [null])).not.toBe(sidikKomisi(k, [185_000], [{ pajak: PKP_CV, selisihPenuh: false, dasarPersen: 50, tarifBp: 500, kunci: "2027-01-15|x" }]));
+    expect(sidikKomisi(k, [185_000], [{ pajak: PKP_CV, selisihPenuh: false, dasarPersen: 50, tarifBp: 500, kunci: "2027-01-15|x" }]))
+      .not.toBe(sidikKomisi(k, [185_000], [{ pajak: PKP_CV, selisihPenuh: false, dasarPersen: 50, tarifBp: 500, kunci: "2027-01-20|y" }]));
+    expect(sidikKomisi(k, [185_000], [null])).toBe(sidikKomisi({ ...k }, [185_000], [null]));
   });
 });
 
@@ -540,9 +618,15 @@ describe("the fake backend follows the database's rules (simpan_proyek and step 
     const salah = await kirim({ proyek_id: proyekId, komisi: { penerima_id: ANDI, jumlah: 1 } });
     const diharap = hitungKomisi({ pajak: PKP_CV, selisih_penuh: false, baris: [{ jumlah: 185_000, qty: "1", harga_dasar: 178_000 }] });
     expect([salah.kode, salah.rincian]).toEqual(["KOMISI_BERUBAH", { komisi: diharap.komisi, selisih: diharap.selisih }]);
-    // a recipient priced the same as the buyer: nothing to pay, so any amount is KOMISI_BERUBAH with komisi 0 (the device then sends none)
+    expect([(await kirim({ proyek_id: proyekId, komisi: { penerima_id: ANDI, jumlah: 0 } })).kode]).toEqual(["KOMISI_BERUBAH"]);
+    expect((await kirim({ komisi: { penerima_id: ANDI, jumlah: -1 } })).kode).toBe("MUATAN_TIDAK_VALID");
+    // a recipient priced the same as the buyer: nothing to pay, so any amount above 0 is KOMISI_BERUBAH with komisi 0 ...
     const nol = await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "1", 178_000, { pelanggan_id: ANDI, komisi: { penerima_id: ANDI, jumlah: 5 } }));
     expect([nol.kode, nol.rincian]).toEqual(["KOMISI_BERUBAH", { komisi: 0, selisih: 0 }]);
+    // ... and an amount of 0 saves the nota without a commission (komisi_* null) [decision 398]
+    const tanpa = await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "1", 178_000, { pelanggan_id: ANDI, proyek_id: proyekId, komisi: { penerima_id: ANDI, jumlah: 0 } }));
+    expect(tanpa.ok, JSON.stringify([tanpa.kode, tanpa.rincian])).toBe(true);
+    expect((tanpa.data as { nota: { komisi: unknown; proyek_id: string } }).nota).toMatchObject({ komisi: null, proyek_id: proyekId });
     // an inactive recipient
     (a as unknown as { pelanggan: { id: string; aktif: boolean }[] }).pelanggan.find((p) => p.id === ANDI)!.aktif = false;
     expect((await kirim({ komisi: { penerima_id: ANDI, jumlah: 7_000 } })).kode).toBe("KOMISI_PENERIMA_TIDAK_VALID");

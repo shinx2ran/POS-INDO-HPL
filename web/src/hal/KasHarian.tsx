@@ -35,8 +35,10 @@ import { useApp } from "../konteks.tsx";
 /** "2026-12-09" -> "09 Des 2026": the app's date style (waktuTampil), display only. */
 const tanggalPanjang = (t: string) => waktuTampil(`${t}T00:00:00+07:00`).slice(0, 11);
 
+// [rev 3.53] (decision 393) "Komisi dibayar" is not offered: a commission is paid by bayar_komisi (at the till after the sale), which names the
+// tukang and withholds PPh 21 (catat_kas_keluar refuses it: KOMISI_LEWAT_MENU_KOMISI). Old rows keep their label in the lists.
 const JENIS_KELUAR = [
-  ["biaya", "Biaya"], ["pembelian_tunai", "Pembelian tunai"], ["prive", "Prive"], ["komisi_dibayar", "Komisi dibayar"], ["kas_keluar_lain", "Lainnya"],
+  ["biaya", "Biaya"], ["pembelian_tunai", "Pembelian tunai"], ["prive", "Prive"], ["kas_keluar_lain", "Lainnya"],
 ] as const;
 
 /** The quick filter of "Mutasi laci" (the groups: data/sesi-kas.ts kelompokJenisKas). */

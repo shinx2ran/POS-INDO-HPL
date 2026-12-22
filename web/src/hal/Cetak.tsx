@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router";
 import { kwitansiUntukCetak, notaUntukCetak, type NotaCetak } from "../data/cetak.ts";
+import { PanelBayarKomisi } from "../komponen/BayarKomisi.tsx";
 import { fontMerekSiap, Kertas, KertasKwitansi, KertasRingkasan } from "../komponen/Kertas.tsx";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -67,6 +68,8 @@ export function Cetak() {
         <Tombol varian="kedua" autoFocus onClick={() => navigate(cetakan.kembaliKe)}>Kembali</Tombol>
         <label className="text-sm">Salinan <span>{n}</span>{cetakan.jenis === "nota" && cetakan.lain ? <> dan <span>{Math.max(1, Math.min(5, cetakan.lain.salinan))}</span></> : null}</label>
       </div>
+      {/* [rev 3.53] pay the commission at once: beside the nota, never on it */}
+      {cetakan.jenis === "nota" && cetakan.baruDibayar === true && cetakan.komisi?.length ? <PanelBayarKomisi items={cetakan.komisi} /> : null}
       <div className="bg-white shadow print:shadow-none">{halaman}</div>
     </div>
   );

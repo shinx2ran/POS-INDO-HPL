@@ -1,0 +1,190 @@
+// "Bayar komisi sekarang?" ([rev 3.53], decisions 389-391, 398): on the after-save screen, per saved nota that carries a commission, the three
+// figures (the gross commission, the PPh 21 withheld, what the tukang receives: potongKomisi of that store's tax row in force) and the buttons
+// "Bayar dari laci" and "Nanti". The payment is the action bayar_komisi in the nota's store, with a request key of its own (kept by `useNiat`
+// until the database answers ok or a refusal changes the payload). Nothing of it is printed: the panel is outside the paper and the nota's layout.
+import { potongKomisi } from "@pos/hitung";
+import type { DataBayarKomisi, Jawaban } from "@pos/kontrak";
+import { useCallback, useEffect, useState } from "react";
+import { type KomisiBayar, type PajakKomisi, pajakKomisiDari } from "../data/keranjang.ts";
+import { bacaDenganUlang } from "../data/ulang.ts";
+import { rupiah, tanggalWib } from "../data/waktu.ts";
+import { useApp } from "../konteks.tsx";
+import { type HasilTulis, useNiat } from "./niat.ts";
+import { PesanInfo, PesanTolak, Tombol } from "./umum.tsx";
+
+/** The rate as a percent of the payment, "dasar x tarif" with up to two decimals and a comma ("2,5"). */
+export function teksTarifPph(dasarPersen: number, tarifBp: number): string {
+  const centi = Math.round((dasarPersen * tarifBp) / 100);   // hundredths of a percent: 50 % x 500 bp = 2.5 % = 250
+  const bulat = Math.trunc(centi / 100);
+  const sisa = centi % 100;
+  if (sisa === 0) return String(bulat);
+  return `${bulat},${String(sisa).padStart(2, "0").replace(/0$/, "")}`;
+}
+
+/**
+ * The figure lines of a commission payment: the gross commission (unless `tanpaBruto`: the screen has the amount in a box), the PPh 21 withheld
+ * at the rate of the tax row (left out while it is 0) and what the tukang receives. Used by the after-save panel and by the payment dialog
+ * of "Proyek & Komisi".
+ */
+export function AngkaKomisi({ bruto, pph21, neto, dasarPersen, tarifBp, tanpaBruto = false }: {
+  bruto: number; pph21: number; neto: number; dasarPersen: number; tarifBp: number; tanpaBruto?: boolean;
+}) {
+  return (
+    <div className="text-sm">
+      {tanpaBruto ? null : <div data-testid="komisi-bruto">Komisi: {rupiah(bruto)}</div>}
+      {pph21 > 0 ? <div data-testid="komisi-pph">PPh 21 ({teksTarifPph(dasarPersen, tarifBp)} %): {rupiah(pph21)}</div> : null}
+      <div className="font-semibold" data-testid="komisi-neto">Diterima tukang: {rupiah(neto)}</div>
+    </div>
+  );
+}
+
+/** What a row remembers when the print view is left and opened again (Cetak, Surat jalan, Kembali): by the item, in memory only. */
+interface Keadaan {
+  bruto: number;
+  /** "dibayar": paid (neto); "kosong": nothing left to pay (the row is closed) */
+  status: "buka" | "dibayar" | "kosong";
+  neto: number;
+  /** the database's own figures of the last KOMISI_BERUBAH, used while the local arithmetic does not agree with them */
+  angka: { pph21: number; neto: number } | null;
+  info: string | null;
+}
+const ingatan = new WeakMap<KomisiBayar, Keadaan>();
+const panelDitutup = new WeakSet<readonly KomisiBayar[]>();
+
+type Pajak = PajakKomisi | "memuat" | "gagal" | "tidak-ada";
+
+function BarisBayar({ item, ubah }: { item: KomisiBayar; ubah: () => void }) {
+  const { adapter } = useApp();
+  const niat = useNiat(item.tokoId, { simpan: "bayar-komisi" });
+  const nama = `bayar:${item.notaId}`;
+  const [ks, setKsState] = useState<Keadaan>(() => ingatan.get(item) ?? { bruto: item.bruto, status: "buka", neto: 0, angka: null, info: null });
+  const setKs = useCallback((f: (x: Keadaan) => Keadaan) => setKsState((x) => { const n = f(x); ingatan.set(item, n); return n; }), [item]);
+  const [pajak, setPajak] = useState<Pajak>(item.pajak ?? "memuat");
+  const [tolak, setTolak] = useState<Jawaban | null>(null);
+  const [pesan, setPesan] = useState<string | null>(null);
+  const [cobaLagi, setCobaLagi] = useState(0);
+  // the panel's last button says "Tutup" once no row has anything left to pay
+  useEffect(() => { ubah(); }, [ks.status, ubah]);
+
+  useEffect(() => {
+    if (item.pajak && cobaLagi === 0) return;   // the till's own read is used until the cashier asks again
+    let batal = false;
+    setPajak("memuat");
+    void bacaDenganUlang(() => adapter.pajakKasir(item.tokoId), () => !batal).then((r) => {
+      if (batal || (!r.ok && r.batal)) return;
+      if (!r.ok) return setPajak("gagal");
+      setPajak(pajakKomisiDari(r.nilai, tanggalWib(new Date())) ?? "tidak-ada");
+    });
+    return () => { batal = true; };
+  }, [adapter, item.tokoId, item.pajak, cobaLagi]);
+
+  // an ok answer that landed after this screen was left (the request kept its key): shown once as paid
+  useEffect(() => {
+    const x = niat.hasilTertunda(nama);
+    if (!x) return;
+    niat.buangHasilTertunda(nama);
+    const d = (x.jawaban as Jawaban<DataBayarKomisi>).data;
+    if (d) setKs((k) => ({ ...k, status: "dibayar", neto: d.bayar_komisi.neto, info: null }));
+    // once, when the row is opened
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** potongKomisi with the tax row read; the database's own figures stand in while they disagree with it (after KOMISI_BERUBAH). */
+  let potong: { pph21: number; neto: number } | null = null;
+  if (typeof pajak === "object") {
+    try { potong = potongKomisi(ks.bruto, pajak.dasarPersen, pajak.tarifBp); } catch { potong = null; }
+    if (ks.angka) potong = ks.angka;
+  }
+
+  const urus = (h: HasilTulis<DataBayarKomisi>) => {
+    if (h.jenis === "ok") {
+      niat.selesai(nama);
+      setKs((k) => ({ ...k, status: "dibayar", neto: h.jawaban.data?.bayar_komisi.neto ?? potong?.neto ?? 0, info: null, angka: null }));
+    } else if (h.jenis === "tolak") {
+      const j = h.jawaban;
+      const r = (j.rincian ?? {}) as Record<string, unknown>;
+      if (j.kode === "KOMISI_BERUBAH") {
+        // the database's figures: shown at once, the tax row is read again, and the next press is a new request (new payload, new key)
+        niat.selesai(nama);
+        const angka = typeof r.pph21 === "number" && typeof r.neto === "number" ? { pph21: r.pph21, neto: r.neto } : null;
+        setKs((k) => ({ ...k, angka, info: null }));
+        setTolak(j);
+        void bacaDenganUlang(() => adapter.pajakKasir(item.tokoId), () => true).then((x) => {
+          if (!x.ok) return;
+          const baru = pajakKomisiDari(x.nilai, tanggalWib(new Date()));
+          if (!baru) return;
+          setPajak(baru);
+          // the new row explains the database's figures: the local arithmetic stands again
+          try { if (potongKomisi(ks.bruto, baru.dasarPersen, baru.tarifBp).neto === angka?.neto) setKs((k) => ({ ...k, angka: null })); } catch { /* keep the figures */ }
+        });
+      } else if (j.kode === "KOMISI_MELEBIHI_SALDO") {
+        niat.selesai(nama);
+        const saldo = typeof r.saldo === "number" && Number.isSafeInteger(r.saldo) ? r.saldo : 0;
+        if (saldo >= 1) setKs((k) => ({ ...k, bruto: saldo, angka: null, info: `Saldo komisi ${item.penerimaNama} hanya ${rupiah(saldo)}.` }));
+        else setKs((k) => ({ ...k, status: "kosong", info: "Tidak ada saldo komisi yang bisa dibayar." }));
+        setTolak(null);
+      } else setTolak(j);   // KOMISI_PERLU_IDENTITAS and every other code: its own message; the commission stays recorded and can be paid later
+    } else if (h.jenis === "periksa") {
+      setPesan("Belum pasti apakah pembayaran sudah tercatat (tidak ada koneksi). Tekan Bayar dari laci lagi: permintaan yang sama dikirim ulang, jadi tidak terbayar dua kali.");
+    } else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
+  };
+
+  const bayar = async () => {
+    if (!potong || ks.status !== "buka") return;
+    setTolak(null);
+    setPesan(null);
+    urus(await niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", {
+      versi: 1, penerima_id: item.penerimaId, bruto: ks.bruto, tempat: "laci", nota_id: item.notaId, catatan: null, neto_tampil: potong.neto,
+    }, `Komisi ${item.penerimaNama} ${rupiah(ks.bruto)}`));
+  };
+
+  return (
+    <div className="flex flex-col gap-1 rounded border border-slate-200 p-2" data-testid="bayar-komisi-baris">
+      <div className="font-semibold">Komisi {item.penerimaNama}</div>
+      {item.tokoNama ? <div className="text-xs text-slate-600" data-testid="bayar-komisi-toko">{item.tokoNama}</div> : null}
+      {ks.status === "dibayar" ? (
+        <PesanInfo warna="hijau">Komisi sudah dibayar: {rupiah(ks.neto)} dari laci.</PesanInfo>
+      ) : (
+        <>
+          {ks.status === "buka" && pajak === "memuat" ? <div className="text-sm text-slate-600">Memuat pengaturan pajak komisi…</div> : null}
+          {ks.status === "buka" && (pajak === "gagal" || pajak === "tidak-ada") ? (
+            <div className="flex items-center gap-2 text-sm text-amber-900" role="status">
+              <span>Pengaturan pajak komisi belum terbaca, jadi komisi belum bisa dibayar dari sini.</span>
+              <Tombol varian="kedua" className="px-2 py-1" onClick={() => setCobaLagi((n) => n + 1)}>Coba lagi</Tombol>
+            </div>
+          ) : null}
+          {ks.status === "buka" && potong && typeof pajak === "object" ? (
+            <AngkaKomisi bruto={ks.bruto} pph21={potong.pph21} neto={potong.neto} dasarPersen={pajak.dasarPersen} tarifBp={pajak.tarifBp} />
+          ) : null}
+          {ks.info ? <div className="text-sm text-amber-900" role="status">{ks.info}</div> : null}
+          {pesan ? <div className="text-sm text-amber-900" role="status">{pesan}</div> : null}
+          <PesanTolak jawaban={tolak} />
+          {ks.status === "buka" ? (
+            <div>
+              <Tombol disabled={!potong || niat.sibuk} onClick={() => void bayar()}>Bayar dari laci</Tombol>
+            </div>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The panel: one row per saved nota with a commission; "Nanti" (or "Tutup" when nothing is left to pay) closes it. */
+export function PanelBayarKomisi({ items }: { items: readonly KomisiBayar[] }) {
+  const [tutup, setTutup] = useState(() => panelDitutup.has(items));
+  const [, setVersi] = useState(0);
+  const ubah = useCallback(() => setVersi((v) => v + 1), []);
+  if (tutup || !items.length) return null;
+  const semuaSelesai = items.every((x) => ingatan.get(x)?.status === "dibayar" || ingatan.get(x)?.status === "kosong");
+  const keluar = () => { panelDitutup.add(items); setTutup(true); };
+  return (
+    <section role="region" aria-label="Bayar komisi sekarang?" className="jangan-cetak flex w-full max-w-md flex-col gap-2 rounded border border-blue-300 bg-blue-50 p-3" data-testid="bayar-komisi">
+      <h2 className="text-lg font-bold">Bayar komisi sekarang?</h2>
+      {items.map((x) => <BarisBayar key={x.notaId} item={x} ubah={ubah} />)}
+      <div>
+        <Tombol varian="kedua" onClick={keluar}>{semuaSelesai ? "Tutup" : "Nanti"}</Tombol>
+      </div>
+    </section>
+  );
+}

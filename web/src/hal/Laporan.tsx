@@ -2,12 +2,13 @@
 // carries cost (the …Nilai stock reads and the margin) is its own tab and only the owner gets that tab; the
 // server refuses it for anyone else anyway (8.1 class pemilik). The reads, the paging, the totals' layout, the
 // Excel export and the A4 print are the shared pieces in komponen/Laporan.tsx and data/laporan.ts.
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation } from "react-router";
-import type { BarisHarian, BarisMargin, BarisPenjualan, BarisPiutang, BarisStok, BarisStokBulan, BarisStokBulanNilai, BarisStokNilai, KelompokUmur } from "../data/jenis-laporan.ts";
+import type { BarisHarian, BarisKomisiNota, BarisMargin, BarisPenjualan, BarisPiutang, BarisStok, BarisStokBulan, BarisStokBulanNilai, BarisStokNilai, KelompokUmur } from "../data/jenis-laporan.ts";
 import { KELOMPOK_UMUR } from "../data/jenis-laporan.ts";
 import { metodeGanda, metodeTampil } from "../data/metode.ts";
-import type { KolomLap, RingkasanLap } from "../data/laporan.ts";
+import { ringkasKomisi } from "../data/komisi-laporan.ts";
+import { HALAMAN_LAPORAN, type KolomLap, type RingkasanLap } from "../data/laporan.ts";
 import { tanggalTampil, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { bolehAdaLaporan, bolehLaporan, bolehPajak, bolehPembelian } from "../komponen/Kerangka.tsx";
 import { IsianLaporan, PanelLaporan, TabLaporan } from "../komponen/Laporan.tsx";
@@ -394,11 +395,40 @@ export function ringkasanMargin(r: BarisMargin[]): RingkasanLap[] {
   ];
 }
 
+/**
+ * [rev 3.52] (decision 386) The margin summary with the commission as its own deduction: "Komisi" (minus the commissions of the period's notas that
+ * have not ended, whether paid or not) and "Margin setelah komisi". `komisi` is that sum (not negative); null leaves the two lines out.
+ */
+export function ringkasanMarginKomisi(r: BarisMargin[], komisi: bigint | null): RingkasanLap[] {
+  const dasar = ringkasanMargin(r);
+  if (komisi === null) return dasar;
+  const akhir = dasar.find((x) => x.label === "Margin setelah koreksi")!.nilai;
+  return [...dasar, { label: "Komisi", nilai: -komisi }, { label: "Margin setelah komisi", nilai: akhir - komisi }];
+}
+
 function PenjualanMargin() {
   const { adapter, toko } = useToko();
   const rt = useRentang();
   const [kategori, setKategori] = useState("");
   const filter = { dari: rt.dari, sampai: rt.sampai, kategori: kategori.trim() || null };
+  // the commissions of the period, read with the first page of the margin rows; the lines are left out while a category is chosen (a commission
+  // belongs to a nota, not to a category) and the figure is the one of the read the table shows
+  const komisiPeriode = useRef<bigint | null>(null);
+  const ambilMargin = async (b: number, l: number): Promise<BarisMargin[]> => {
+    if (l === 0) {
+      if (filter.kategori) komisiPeriode.current = null;
+      else {
+        const nota: BarisKomisiNota[] = [];
+        for (;;) {
+          const hal = await adapter.komisiNota(toko, { dari: rt.dari, sampai: rt.sampai, status: "aktif" }, HALAMAN_LAPORAN, nota.length);
+          nota.push(...hal);
+          if (hal.length < HALAMAN_LAPORAN) break;
+        }
+        komisiPeriode.current = ringkasKomisi(nota).komisi;
+      }
+    }
+    return adapter.penjualanMargin(toko, filter, b, l);
+  };
   const saring: ReactNode = (
     <>
       <Periode dari={rt.dari} sampai={rt.sampai} setDari={rt.setDari} setSampai={rt.setSampai} />
@@ -407,7 +437,8 @@ function PenjualanMargin() {
   );
   return (
     <PanelLaporan<BarisMargin> berkas="margin" judul="Laporan margin penjualan" lembar="Margin" periode={rt.periode} bagianBerkas={rt.bagian} belumSiap={rt.belumSiap} arah="datar"
-      kolom={KOLOM_MARGIN} saring={saring} kosong="Tidak ada penjualan" ambil={(b, l) => adapter.penjualanMargin(toko, filter, b, l)} ringkasan={ringkasanMargin} />
+      kolom={KOLOM_MARGIN} saring={saring} kosong="Tidak ada penjualan" ambil={ambilMargin} ringkasan={(r) => ringkasanMarginKomisi(r, komisiPeriode.current)}
+      catatanBawah={() => (komisiPeriode.current !== null ? <p className="mt-1 text-xs text-slate-600" data-testid="catatan-komisi">Komisi dihitung saat nota terjual, dibayar atau belum.</p> : null)} />
   );
 }
 

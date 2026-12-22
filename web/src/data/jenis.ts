@@ -476,6 +476,23 @@ export interface PengaturanPajakBaris {
   komisiSelisihPenuh?: boolean;
 }
 
+/**
+ * [rev 3.53] (decision 396) PajakKasir (VPajakKasir, class jual): one tax settings row of the store with only what the till needs to
+ * compute a commission (hitungKomisi) and the PPh 21 of its payment (potongKomisi); every selling role reads it.
+ */
+export interface PajakKasirBaris {
+  berlakuMulai: string;
+  dibuatPada: string;
+  pkp: boolean;
+  aturanPembulatan: "urutan_coretax" | "urutan_brief";
+  tarifPpnBp: number;
+  dppPembilang: number;
+  dppPenyebut: number;
+  komisiSelisihPenuh: boolean;
+  komisiDasarPersen: number;
+  komisiTarifBp: number;
+}
+
 /** PengaturanToko [rev 3.23] (class pemilik): the store's own settings row, what the "Pengaturan toko" screen shows and edits. */
 export interface PengaturanTokoBaris {
   id: string;

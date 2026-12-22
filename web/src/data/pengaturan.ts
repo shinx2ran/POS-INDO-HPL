@@ -260,6 +260,17 @@ export interface FormPajak {
   /** null: nothing chosen yet */
   pkp: boolean | null;
   catatan: string;
+  /**
+   * [rev 3.52] (decision 387) the switch "Komisi dari selisih penuh". Absent: not touched, so it follows the row in force on the chosen date
+   * (the date's row, or the one in force today while no date is chosen; false when there is none).
+   */
+  komisiSelisihPenuh?: boolean;
+}
+
+/** The value of the switch as the screen shows it and the payload sends it. */
+export function selisihPenuhForm(daftar: readonly PengaturanPajakBaris[], f: FormPajak, hari: string): boolean {
+  if (f.komisiSelisihPenuh !== undefined) return f.komisiSelisihPenuh;
+  return barisBerlaku(daftar, f.berlakuMulai !== "" ? f.berlakuMulai : hari)?.komisiSelisihPenuh === true;
 }
 
 export const formPajakKosong = (): FormPajak => ({ berlakuMulai: "", pkp: null, catatan: "" });
@@ -297,6 +308,8 @@ export function muatanPajak(daftar: readonly PengaturanPajakBaris[], f: FormPaja
   const berlaku = barisBerlaku(daftar, f.berlakuMulai);
   const catatan = rapi(f.catatan) || null;
   const muatan: M = { versi: 1, berlaku_mulai: f.berlakuMulai, pkp: f.pkp };
+  // sent on every row: a new row never resets it silently (and a database default of false is never relied on)
+  muatan.komisi_selisih_penuh = selisihPenuhForm(daftar, f, hari);
   if (berlaku) {
     Object.assign(muatan, {
       tarif_ppn_bp: berlaku.tarifPpnBp, dpp_pembilang: berlaku.dppPembilang, dpp_penyebut: berlaku.dppPenyebut, aturan_pembulatan: berlaku.aturanPembulatan,

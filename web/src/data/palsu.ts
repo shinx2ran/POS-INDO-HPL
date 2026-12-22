@@ -20,6 +20,7 @@ import {
   type NotaLengkap,
   PELANGGAN_UMUM_ID,
   type PelangganToko,
+  type PajakKasirBaris,
   type ProyekToko,
   type PembayaranNota,
   type Persetujuan,
@@ -39,12 +40,13 @@ import * as lap from "./palsu-laporan.ts";
 import * as lapBeli from "./palsu-laporan-beli.ts";
 import * as lapLain from "./palsu-laporan-lain.ts";
 import type { FilterCekFaktur, FilterKeputusanPpn, FilterOngkir, FilterOpname, FilterOpnameBaris, FilterPembelian, FilterPembelianBaris, FilterPengeluaran, FilterPengeluaranNilai, FilterPpnMasukan } from "./jenis-laporan.ts";
-import type { FilterHarian, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
+import type { FilterBayarKomisi, FilterHarian, FilterKomisiNota, FilterMargin, FilterPenjualan, FilterPiutang, FilterStok, FilterStokBulan } from "./jenis-laporan.ts";
 import { type BarangPalsu, bb, type Ctx, id, kanon, type M, milli, type MutasiPalsu, type MutasiStokPalsu, type SatuanPalsu, teksQty, Tolak, UUID } from "./palsu-dasar.ts";
 import { BarangMasterPalsu } from "./palsu-barang.ts";
 import { bacaBool, bacaPilihan, KeuanganPalsu } from "./palsu-keuangan.ts";
 import type { AsetTetap, Pinjaman, SaldoAwal } from "./keuangan.ts";
 import { jalankanPelanggan, type PelangganPalsu } from "./palsu-pelanggan.ts";
+import { KomisiPalsu, komisiNota as komisiNotaPalsu } from "./palsu-komisi.ts";
 import { jalankanProyek, type ProyekPalsu } from "./palsu-proyek.ts";
 import { PembelianPalsu } from "./palsu-beli.ts";
 import { KantorPalsu } from "./palsu-kantor.ts";
@@ -319,6 +321,8 @@ export class AdapterPalsu implements Adapter {
   readonly po: PoFake;
   /** [rev 3.51] The payroll: employees, pay slips, their payment and cancellation (palsu-gaji.ts) */
   readonly gaji: GajiPalsu;
+  /** [rev 3.53] The commission payments (palsu-komisi.ts) */
+  readonly komisi: KomisiPalsu;
 
   constructor(opsi: OpsiPalsu = {}) {
     this.sekarang = opsi.sekarang ?? (() => new Date());
@@ -370,6 +374,11 @@ export class AdapterPalsu implements Adapter {
       pkp: (toko, tgl) => induk.beli.berlaku(toko, tgl)?.pkp ?? false,
       nama: (uid) => induk.pengguna.find((x) => x.uid === uid)?.nama ?? null,
       pakai: (c, idP, jenis, nilai, cocok) => induk.pakai(c, idP, jenis, nilai, cocok),
+    });
+    this.komisi = new KomisiPalsu({
+      mutasi: this.mutasi, nota: this.nota, pelanggan: this.pelanggan, idBaru: (awal) => induk.idBaru(awal), sesiHariIni,
+      mulaiJual: (toko) => induk.toko.find((t) => t.id === toko)!.mulaiJual,
+      pajakBerlaku: (toko, tgl) => induk.beli.berlaku(toko, tgl),
     });
     this.stok = new StokPalsu({
       barang: this.barang, idBaru: (awal) => induk.idBaru(awal), stokAwal: (toko) => induk.beli.stokAwal.includes(toko),
@@ -672,6 +681,21 @@ export class AdapterPalsu implements Adapter {
   }
   async penjualanHarian(toko: string, f: FilterHarian, batas: number, lewati: number) {
     return lap.penjualanHarian(this.bacaLaporan(toko, false), f).slice(lewati, lewati + batas);
+  }
+  /** [rev 3.52] KomisiNota: class pemilik (the owner of the store; the real query refuses anyone else with PERAN_TIDAK_BOLEH). */
+  async komisiNota(toko: string, f: FilterKomisiNota, batas: number, lewati: number) {
+    this.bacaKelas(toko, "pemilik");
+    return komisiNotaPalsu(toko, this.nota, this.pelanggan, this.proyek, f).slice(lewati, lewati + batas);
+  }
+  /** [rev 3.53] BayarKomisi: class pemilik. */
+  async bayarKomisi(toko: string, f: FilterBayarKomisi, batas: number, lewati: number) {
+    this.bacaKelas(toko, "pemilik");
+    return this.komisi.bacaBayar(toko, f).slice(lewati, lewati + batas);
+  }
+  /** [rev 3.53] SaldoKomisi: class pemilik. */
+  async saldoKomisi(toko: string, penerima: string | null, batas: number, lewati: number) {
+    this.bacaKelas(toko, "pemilik");
+    return this.komisi.bacaSaldo(toko, penerima).slice(lewati, lewati + batas);
   }
   async penjualanMargin(toko: string, f: FilterMargin, batas: number, lewati: number) {
     return lap.penjualanMargin(this.bacaLaporan(toko, true), f).slice(lewati, lewati + batas);
@@ -1125,6 +1149,16 @@ export class AdapterPalsu implements Adapter {
     this.pembeli(toko);
     return this.beli.daftarSupplier(toko, cari, batas, lewati);
   }
+  /** [rev 3.53] PajakKasir (class jual): the tax rows as the till needs them, ordered as PengaturanPajakToko; every selling role reads it. */
+  async pajakKasir(toko: string): Promise<PajakKasirBaris[]> {
+    this.jaringan();
+    this.penjual(toko);
+    return this.beli.pengaturanPajak(toko).map((p) => ({
+      berlakuMulai: p.berlakuMulai, dibuatPada: p.dibuatPada, pkp: p.pkp, aturanPembulatan: p.aturanPembulatan, tarifPpnBp: p.tarifPpnBp,
+      dppPembilang: p.dppPembilang, dppPenyebut: p.dppPenyebut, komisiSelisihPenuh: p.komisiSelisihPenuh === true,
+      komisiDasarPersen: p.komisiDasarPersen, komisiTarifBp: p.komisiTarifBp,
+    }));
+  }
   async pengaturanPajak(toko: string) {
     this.jaringan();
     this.pembeli(toko);
@@ -1379,7 +1413,7 @@ export class AdapterPalsu implements Adapter {
 
   /** A copy of the mutable state; the function puts it back (a refused action leaves no trace). */
   private cadangkan(): () => void {
-    const daftar = [this.barang, this.pelanggan, this.proyek, this.nota, this.sesi, this.mutasi, this.mutasiStok, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar(), ...this.master.daftar(), ...this.keuangan.daftar(), ...this.kantor.daftar(), ...this.po.daftar(), ...this.gaji.daftar()] as unknown[][];
+    const daftar = [this.barang, this.pelanggan, this.proyek, this.nota, this.sesi, this.mutasi, this.mutasiStok, this.pelunasan, this.antrian, this.minta, this.ditahan, ...this.beli.daftar(), ...this.opname.daftar(), ...this.stok.daftar(), ...this.master.daftar(), ...this.keuangan.daftar(), ...this.kantor.daftar(), ...this.po.daftar(), ...this.gaji.daftar(), ...this.komisi.daftar()] as unknown[][];
     const salinan = daftar.map((d) => structuredClone(d));
     const hitung = new Map(this.penghitung);
     return () => {
@@ -1410,6 +1444,8 @@ export class AdapterPalsu implements Adapter {
     if (gj !== null) return { data: gj, peringatan };
     const plg = jalankanPelanggan({ pelanggan: this.pelanggan, idBaru: (awal) => this.idBaru(awal), toko: this.toko, peranDi: (t) => this.saya().peran[t] }, aksi, c, m);
     if (plg !== null) return { data: plg, peringatan };
+    const kms = this.komisi.jalankan(aksi, c, m);
+    if (kms !== null) return { data: kms, peringatan };
     const pry = jalankanProyek({ proyek: this.proyek, pelanggan: this.pelanggan, idBaru: (awal) => this.idBaru(awal) }, aksi, c, m);
     if (pry !== null) return { data: pry, peringatan };
     switch (aksi) {
@@ -1491,6 +1527,8 @@ export class AdapterPalsu implements Adapter {
         if (aksi === "catat_kas_masuk" || aksi === "catat_kas_keluar") {
           if (aksi === "catat_kas_keluar" && typeof m.jenis === "string" && ["bayar_supplier", "setor_bank", "penjualan", "pelunasan_tempo", "pelunasan_piutang_awal", "kas_masuk_lain",
             "deposit", "setoran_modal", "terima_pinjaman", "bayar_pinjaman", "beli_aset", "jual_aset", "setor_pajak", "pindah"].includes(m.jenis)) throw new Tolak("JENIS_KAS_TIDAK_BOLEH", { jenis: m.jenis });
+          // [rev 3.53] (decision 393) a commission is paid only by bayar_komisi (it names the recipient and withholds PPh 21)
+          if (aksi === "catat_kas_keluar" && m.jenis === "komisi_dibayar") throw new Tolak("KOMISI_LEWAT_MENU_KOMISI", { jenis: "komisi_dibayar" });
           tempat = (bacaPilihan(m, "tempat", false, "tempat", ["laci", "rekening"]) ?? "laci") as "laci" | "rekening";
           if (aksi === "catat_kas_masuk") sumber = bacaPilihan(m, "sumber", false, "sumber", ["lain", "bunga_bank", "penjualan_aset_lain", "klaim", "pembulatan"]) ?? "lain";
           else utangLama = bacaBool(m, "utang_lama", "utang_lama", false) === true;
@@ -2084,7 +2122,7 @@ export class AdapterPalsu implements Adapter {
     let komisi: NotaLengkap["komisi"] = null;
     if (m.komisi !== undefined && m.komisi !== null) {
       const km = m.komisi as { penerima_id?: unknown; jumlah?: unknown };
-      if (typeof km !== "object" || typeof km.penerima_id !== "string" || !UUID.test(km.penerima_id) || typeof km.jumlah !== "number" || !Number.isInteger(km.jumlah)) {
+      if (typeof km !== "object" || typeof km.penerima_id !== "string" || !UUID.test(km.penerima_id) || typeof km.jumlah !== "number" || !Number.isInteger(km.jumlah) || km.jumlah < 0) {
         throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "komisi" });
       }
       const penerimaId = km.penerima_id.toLowerCase();
@@ -2105,8 +2143,9 @@ export class AdapterPalsu implements Adapter {
       } catch (e) {
         throw new Tolak((e as { kode?: string }).kode ?? "MUATAN_TIDAK_VALID");
       }
-      if (hk.komisi < 1 || km.jumlah !== hk.komisi) throw new Tolak("KOMISI_BERUBAH", { komisi: hk.komisi, selisih: hk.selisih });
-      komisi = { penerima_id: penerimaId, jumlah: hk.komisi };
+      // [rev 3.53] (decision 398) computed every time: any difference is KOMISI_BERUBAH; 0 with a computed 0 saves the nota without a commission
+      if (km.jumlah !== hk.komisi) throw new Tolak("KOMISI_BERUBAH", { komisi: hk.komisi, selisih: hk.selisih });
+      if (hk.komisi >= 1) komisi = { penerima_id: penerimaId, jumlah: hk.komisi };
     }
     // approvals are used only after every check passed (5.3 step 7 from the approval build)
     // [rev 3.6] a new sale; [rev 3.7] this cart (its save key) and this customer

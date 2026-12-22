@@ -36,7 +36,7 @@ export const IsiNota = z.object({
   persetujuan_ongkir_id: IdAtauNull,
   pembayaran: z.array(Pembayaran).min(1).max(3),
   persetujuan_tempo_id: IdAtauNull,
-  komisi: z.union([z.null(), z.object({ penerima_id: Id, jumlah: Uang.refine((n) => n > 0) })]),
+  komisi: z.union([z.null(), z.object({ penerima_id: Id, jumlah: Uang })]),   // [rev 3.53] (decision 398) 0 is allowed: the recipient is named whenever one is chosen
   /** [rev 3.52] (decision 385) the project the sale is for; absent = none (an older held cart) */
   proyek_id: IdAtauNull.optional(),
   total_tampil: Uang,
@@ -55,7 +55,7 @@ const WEB: Partial<Record<Aksi, z.ZodType>> = {
   catat_kas_masuk: z.object({ versi: Versi, jenis: z.literal("kas_masuk_lain"), jumlah: Uang.refine((n) => n > 0), catatan: z.string().min(1).max(200) }),
   catat_kas_keluar: z.object({
     versi: Versi,
-    jenis: z.enum(["biaya", "pembelian_tunai", "prive", "komisi_dibayar", "pengembalian", "kas_keluar_lain"]),
+    jenis: z.enum(["biaya", "pembelian_tunai", "prive", "pengembalian", "kas_keluar_lain"]),   // [rev 3.53] no "komisi_dibayar" (KOMISI_LEWAT_MENU_KOMISI)
     tempat: z.enum(["laci", "rekening"]).optional(),
     jumlah: Uang.refine((n) => n > 0),
     catatan: z.string().min(1).max(200),

@@ -590,3 +590,87 @@ export interface BarisOpnameNilai extends BarisOpnameBaris {
   nilaiMinus: bigint | null;
   nilaiSelisihOpname: bigint | null;
 }
+
+/** [rev 3.52] (decision 385) VKomisiNota (owner only): one row per nota of the store that names a commission recipient or a project. */
+export interface BarisKomisiNota {
+  tokoId: string;
+  notaId: string;
+  nomor: string;
+  /** the nota's own WIB sale date, YYYY-MM-DD */
+  tanggal: string;
+  status: "aktif" | "diganti" | "dibatalkan";
+  pelangganId: string | null;
+  pembeliNama: string;
+  proyekId: string | null;
+  proyekNama: string | null;
+  penerimaId: string | null;
+  penerimaNama: string | null;
+  total: bigint;
+  /** null when the nota has no commission; an ended nota's commission no longer counts (the screen reads `status`) */
+  komisiJumlah: bigint | null;
+  kasirUid: string | null;
+  kasirNama: string;
+}
+
+export interface FilterKomisiNota {
+  dari: string;
+  sampai: string;
+  penerima?: string | null;
+  proyek?: string | null;
+  /** 'aktif' | 'diganti' | 'dibatalkan'; absent = all */
+  status?: string | null;
+}
+
+/** [rev 3.53] (decisions 389-392) VBayarKomisi (owner only): one row per commission payment, with its PPh 21, place, identity snapshot and status. */
+export interface BarisBayarKomisi {
+  tokoId: string;
+  bayarKomisiId: string;
+  /** the payment's WIB date, YYYY-MM-DD */
+  tanggal: string;
+  dibuatPada: string;
+  penerimaId: string;
+  penerimaNama: string;
+  /** the recipient's identity as it was at the payment: 'nik' | 'npwp' | null */
+  jenisIdentitas: string | null;
+  nomorIdentitas: string | null;
+  bruto: bigint;
+  dasarPersen: number;
+  tarifBp: number;
+  kodeObjek: string | null;
+  pph21: bigint;
+  neto: bigint;
+  tempat: "laci" | "kas" | "rekening";
+  sesiKasId: string | null;
+  notaId: string | null;
+  notaNomor: string | null;
+  /** 'dibatalkan' when the payment's money row has its mirror, else 'dibayar' */
+  status: "dibayar" | "dibatalkan";
+  dibatalkanPada: string | null;
+  alasanBatal: string | null;
+  dibatalkanOleh: string | null;
+  catatan: string | null;
+  dibuatOleh: string;
+  dibuatOlehNama: string | null;
+}
+
+export interface FilterBayarKomisi {
+  dari: string;
+  sampai: string;
+  penerima?: string | null;
+  /** 'dibayar' | 'dibatalkan'; absent = all */
+  status?: string | null;
+}
+
+/** [rev 3.53] (decision 389) VSaldoKomisi (owner only): per recipient of the store: accrued, paid (bruto), PPh 21 withheld and the balance (may be negative). */
+export interface BarisSaldoKomisi {
+  tokoId: string;
+  penerimaId: string;
+  nama: string;
+  terimaKomisi: boolean;
+  /** a 16-digit NIK or NPWP is on file now */
+  identitasLengkap: boolean;
+  akrual: bigint;
+  dibayar: bigint;
+  pph21: bigint;
+  saldo: bigint;
+}
