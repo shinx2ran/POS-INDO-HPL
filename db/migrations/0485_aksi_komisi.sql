@@ -65,7 +65,7 @@ DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_tanggal date := (ctx ->> 'tanggal')::date;
   v_penerima uuid := (r ->> 'penerima_id')::uuid; v_bruto bigint := (r ->> 'bruto')::bigint;
   v_nota uuid := (r ->> 'nota_id')::uuid; v_p pelanggan; v_pj pengaturan_pajak; v_potong jsonb; v_pph bigint; v_neto bigint;
-  v_saldo bigint;
+  v_saldo bigint; v_sisa bigint;
 BEGIN
   SELECT * INTO v_p FROM pelanggan WHERE id = v_penerima;                -- 5
   IF NOT FOUND OR v_p.id = '00000000-0000-0000-0000-000000000001' THEN
@@ -86,6 +86,18 @@ BEGIN
   v_neto := (v_potong ->> 'neto')::bigint;
   v_saldo := _saldo_komisi(v_toko, v_p.id);                              -- 8
   IF v_bruto > v_saldo THEN PERFORM _tolak('KOMISI_MELEBIHI_SALDO', jsonb_build_object('saldo', v_saldo)); END IF;
+  -- [review of rev 3.54] what is left of the nota's own commission: a second payment of one nota is refused also when the
+  -- recipient's other notas leave him balance enough. Payments that name no nota count in the balance only.
+  IF v_nota IS NOT NULL THEN
+    SELECT greatest(coalesce(n.komisi_jumlah, 0)
+        - coalesce((SELECT sum(b.bruto) FROM bayar_komisi b
+                     WHERE b.toko_id = v_toko AND b.penerima_id = v_p.id AND b.nota_id = n.id
+                       AND NOT EXISTS (SELECT 1 FROM mutasi_uang c WHERE c.bayar_komisi_id = b.id AND c.membalik_mutasi_id IS NOT NULL)), 0), 0)
+      INTO v_sisa FROM nota n WHERE n.id = v_nota;
+    IF v_bruto > v_sisa THEN
+      PERFORM _tolak('KOMISI_MELEBIHI_SALDO', jsonb_build_object('saldo', v_sisa, 'nota_id', v_nota));
+    END IF;
+  END IF;
   -- 9. [review of K2] (decision 399) judged on the rate, not on this payment's pph21: a bruto whose pph21 rounds to 0
   -- (19 rupiah at 2.5 %) needs the identity too, so paying in small pieces does not get round the rule
   IF v_pj.komisi_dasar_persen > 0 AND v_pj.komisi_tarif_bp > 0
@@ -125,7 +137,9 @@ $$;
 --      {nota_id} (another store's nota and another recipient's alike); one that has ended is NOTA_SUDAH_BERAKHIR {nota_id};
 --   7. the tax row in force on ctx.tanggal (_pengaturan_pajak_berlaku; none: PENGATURAN_PAJAK_TIDAK_ADA) gives
 --      komisi_dasar_persen, komisi_tarif_bp and komisi_kode_objek; pph21 and neto by potong_komisi;
---   8. bruto <= the balance (_saldo_komisi), else KOMISI_MELEBIHI_SALDO {saldo};
+--   8. bruto <= the balance (_saldo_komisi), else KOMISI_MELEBIHI_SALDO {saldo}; then, when nota_id is given, bruto <=
+--      that nota's komisi_jumlah less the payments naming it that are not cancelled, else KOMISI_MELEBIHI_SALDO
+--      {saldo: what is left for the nota, never below 0, nota_id} [review of rev 3.54];
 --   9. a rate above 0 (komisi_dasar_persen > 0 and komisi_tarif_bp > 0) needs the recipient's jenis_identitas 'npwp'
 --      or 'nik' with a 16-digit nomor_identitas, also when this payment's pph21 rounds to 0, else
 --      KOMISI_PERLU_IDENTITAS {penerima_id}; a neto below 1 (a rate of 100 %) is KOMISI_TIDAK_VALID {bruto, pph21};

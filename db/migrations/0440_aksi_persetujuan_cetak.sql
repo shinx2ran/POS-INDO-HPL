@@ -653,6 +653,11 @@ BEGIN
     'jenis_aksi', p_jenis, 'rujukan_id', v_rujukan, 'nilai_banding', v_banding, 'alasan', v_alasan));
   RETURN jsonb_build_object('data', jsonb_build_object('permintaan_persetujuan', jsonb_build_object('id', v_id,
       'jenis_aksi', p_jenis, 'kedaluwarsa_pada', _iso(v_sampai), 'nilai_banding', v_banding, 'nilai_selisih', NULL,
-      'rujukan_id', v_rujukan)),
+      'rujukan_id', v_rujukan)
+      -- [review of rev 3.54] komisi: the recipient as stored in the request, for the PIN dialog at the till (the owner
+      -- sees whom he approves, not the name the device holds); of the identity number only the last 4 characters
+      || CASE WHEN p_jenis = 'komisi' THEN jsonb_build_object('penerima', jsonb_build_object(
+           'nama', v_r -> 'penerima_nama', 'jenis_identitas', v_r -> 'jenis_identitas',
+           'nomor_identitas_akhir', right(v_r ->> 'nomor_identitas', 4))) ELSE '{}'::jsonb END),
     'peringatan', '[]'::jsonb);
 END $$;
