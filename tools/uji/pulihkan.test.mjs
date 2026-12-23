@@ -42,6 +42,7 @@ after(async () => {
 const g = (cocok, ...jawaban) => ({ nama: "gcloud", cocok, jawaban });
 const j = (isi) => ({ keluar: JSON.stringify(isi) });
 const TIDAK_ADA = j([]);
+const HIDUP = g("^sql instances list .*--filter=name=pos-instance ", j([{ name: "pos-instance", state: "RUNNABLE", region: "asia-southeast2" }]));
 const siap = (region = "asia-southeast2") => j([{ name: "x", state: "RUNNABLE", region }]);
 const DAFTAR = g("^sql backups list --project=kasir-toko-ih --filter=instance:pos-instance", j(BACKUP));
 const PULIH = g("^sql backups restore ", j({ name: "op-1", status: "PENDING" }));
@@ -156,7 +157,7 @@ describe("the restore drill", () => {
       assert.deepEqual(h.panggilan, []);
     }
     const PATCH = g("^sql instances patch uji-pulih-1 "), HAPUS = g("^sql instances delete uji-pulih-1 ");
-    const h = drill(["--hapus", "uji-pulih-1"], [g("^sql instances list .*--filter=name=uji-pulih-1 ", siap(), TIDAK_ADA), PATCH, HAPUS]);
+    const h = drill(["--hapus", "uji-pulih-1"], [HIDUP, g("^sql instances list .*--filter=name=uji-pulih-1 ", siap(), TIDAK_ADA), PATCH, HAPUS]);
     assert.equal(h.status, 0, h.semua);
     assert.deepEqual(h.tulis, [
       `gcloud\tsql instances patch uji-pulih-1 --project=${PROD} --no-deletion-protection --no-retain-backups-on-delete --no-final-backup --quiet`,
@@ -169,9 +170,16 @@ describe("the restore drill", () => {
   });
 
   it("--hapus: a copy that refuses the loosening is deleted all the same, and the leftover backups are named", () => {
-    const h = drill(["--hapus", "uji-pulih-1"], [g("^sql instances list", siap(), TIDAK_ADA), g("^sql instances patch", { status: 1, galat: "HTTPError 400: invalid state" }), g("^sql instances delete uji-pulih-1 ")]);
+    const h = drill(["--hapus", "uji-pulih-1"], [HIDUP, g("^sql instances list", siap(), TIDAK_ADA), g("^sql instances patch", { status: 1, galat: "HTTPError 400: invalid state" }), g("^sql instances delete uji-pulih-1 ")]);
     assert.equal(h.status, 0, h.semua);
     assert.equal(h.tulis.length, 2);
     assert.match(h.keluar, /backups may stay behind[^]*DELETED uji-pulih-1/);
+  });
+
+  it("--hapus: the live database is missing: the copy may be the last one, so nothing is touched", () => {
+    const h = drill(["--hapus", "uji-pulih-1"], [g("^sql instances list .*--filter=name=pos-instance ", TIDAK_ADA), g("^sql instances list", siap())]);
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /refused: the live database pos-instance is MISSING/);
+    assert.deepEqual(h.tulis, []);
   });
 });

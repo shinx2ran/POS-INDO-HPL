@@ -410,6 +410,18 @@ hasnot "and not \"none yet\"" "| Cloud SQL instance | ℹ️ **NOTE** | none yet
 mkdir -p "$T/dbsalin"; sed 's/"pos-instance-2"/"uji-pulih-1"/' "$T/dbon/sql.json" >"$T/dbsalin/sql.json"; run dbsalin --label produksi
 has "a drill copy left behind is FAIL" "| Restore-drill copy left behind | ❌ **FAIL** | uji-pulih-1 holds" "$SUM"
 
+mkdir -p "$T/dbhilang"; echo '{"items":[{"name":"uji-pulih-1","region":"asia-southeast2","state":"RUNNABLE","settings":{}}]}' >"$T/dbhilang/sql.json"; run dbhilang --label produksi
+has "the live database is gone and a drill copy is left: FAIL, do not delete it" "| Live database missing | ❌ **FAIL** | pos-instance is gone and uji-pulih-1 may be the last running copy of the data: do NOT delete it" "$SUM"
+hasnot "and no advice to delete it" "Restore-drill copy left behind" "$SUM"
+dbset dbstop "${ALLON/\{/\{\"activationPolicy\":\"NEVER\",}"; run dbstop --label produksi
+has "stopped by hand is FAIL, although Google says RUNNABLE" "| Cloud SQL instance | ❌ **FAIL** | pos-instance was stopped by hand" "$SUM"
+dbset dbaneh "${ALLON/\"retainedBackups\":7/\"retainedBackups\":\"\"}"; run dbaneh --label produksi
+has "an unreadable number is FAIL, not PASS" "| Database backups | ❌ **FAIL** | daily backup is on, but only ? kept" "$SUM"
+for w in '{"warnings":[{"code":"REGION_UNREACHABLE"}]}' '{"backups":[],"nextPageToken":"p2"}'; do
+  dbset dbsebagian "$ALLON"; echo "$w" >"$T/dbsebagian/backups.json"; run dbsebagian --label produksi
+  has "a backup list that is not whole is CANNOT-READ" "| Newest good database backup | ⚠️ **CANNOT-READ** |" "$SUM"
+done
+
 echo "21. End users may not create their own account"
 has "switched off PASS" "| Users cannot create their own account | ✅ **PASS** |" "$T/happy.summary.md"
 for l in latihan produksi; do

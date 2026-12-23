@@ -1,56 +1,78 @@
 # Sesudah data dipulihkan ke waktu sebelumnya (untuk pemilik)
 
 Semua yang dicatat sesudah waktu pemulihan **hilang dari aplikasi**, juga uang yang sudah keluar.
-**Jangan bayar komisi, supplier, atau gaji apa pun sebelum bagian B dan D selesai:** aplikasi bisa
+**Jangan bayar komisi, supplier, atau gaji apa pun sebelum halaman ini selesai:** aplikasi bisa
 menampilkan "belum dibayar" padahal sudah.
 
-## A. Hari ini: jangan jual lewat aplikasi
+## A. Berhenti dulu
 1. **Jual pakai buku nota kertas sampai besok** (lihat kartu kasir). Jangan tekan Proses.
    Sebab: nomor nota dihitung per toko per hari, nomor hari ini bisa terulang.
+   **Nota kertas** (F9) dan **Koreksi nota** boleh, karena tidak memakai hitungan itu.
 2. Tutup semua layar aplikasi di PC dan ponsel. Buang keranjang lama, jangan dikirim ulang.
-3. Simpan uang nota kertas di amplop, satu per toko.
-4. **Amplop PULIH, satu per toko.** Hitung uang di laci. Buka **Kas harian**, lihat
-   **Uang seharusnya di laci**. Kelebihannya (tunai dari nota yang hilang) pindahkan ke amplop
-   bertulisan PULIH, tulis jumlahnya. Sesudah itu laci boleh ditutup di aplikasi seperti biasa.
+3. Uang penjualan kertas disimpan di amplop sendiri, satu per toko. Jangan dicampur dengan laci.
 
 ## B. Periksa lagi (bisa kembali ke keadaan lama)
-5. **Anggota toko** (kedua toko): orang yang sudah keluar bisa aktif lagi. Nonaktifkan lagi.
-6. **PIN**, **Rekening bank**, harga, pelanggan baru, dan pengaturan lain. Betulkan bila kembali lama.
-7. **Ditahan** (kedua toko): keranjang yang sudah terjual bisa muncul lagi. Cocokkan dengan nota
+4. **Anggota toko** (kedua toko): orang yang sudah keluar bisa aktif lagi. Nonaktifkan lagi.
+5. **PIN**, **Rekening bank**, harga, pelanggan baru, dan pengaturan lain. Betulkan bila kembali lama.
+6. **Ditahan** (kedua toko): keranjang yang sudah terjual bisa muncul lagi. Cocokkan dengan nota
    cetak. Yang sudah terjual: tekan **Buang**. Kasir jangan menekan **Lanjutkan** sebelum ini selesai.
-8. Pembelian yang hilang dimasukkan **sebelum** nota jualnya. Begitu juga penyesuaian stok dan opname.
-9. Buat daftar uang yang **sudah keluar atau masuk** tetapi hilang dari aplikasi. Sumbernya kuitansi,
-   slip, dan mutasi bank: bayar komisi, bayar supplier, biaya, gaji, kas kantor, kas masuk/keluar,
-   **Setor bank**, **Bayar tempo**. Dicatat ulang di langkah 17, bukan sekarang.
 
-## C. Daftar nota yang hilang (satu daftar per toko)
-10. Kumpulkan nota cetak (salinan toko atau dari pembeli), struk **Tutup kas**, dan **kedua buku
-    nota kertas**. Nota kertas bertanda "SUDAH DIMASUKKAN" juga diperiksa: bisa ikut hilang.
-11. Untuk tiap nomor, buka **Riwayat** > ketik nomor > **Cari nomor ini di semua tanggal**.
-    Tidak ketemu (nomor asli maupun PULIH-): tulis di daftar.
-12. Nota asli **masih ada** di aplikasi tetapi dikoreksi/dibatalkan sesudahnya: ulangi
-    **Koreksi nota** atau **Batalkan nota** di **Riwayat**. Asli juga hilang: masukkan hanya
-    pengganti terakhir. Nota batal yang hilang: simpan kertasnya, tanyakan konsultan pajak.
+## C. Buat tiga daftar per toko (baru menulis, belum memasukkan)
+7. **Daftar nota.** Kumpulkan nota cetak (salinan toko atau dari pembeli), struk **Tutup kas**, dan
+   buku nota kertas, juga yang bertanda "SUDAH DIMASUKKAN". Untuk tiap nomor: **Riwayat** > ketik
+   nomor > **Cari nomor ini di semua tanggal**. Tidak ketemu: tulis di daftar.
+8. **Daftar koreksi dan batal.** Nota yang **masih ada** di aplikasi tetapi dulu dikoreksi atau
+   dibatalkan. **Coret nomor penggantinya (berakhiran -K) dari daftar nota**, supaya tidak masuk dua
+   kali. Nota asli juga hilang: di daftar nota tulis pengganti terakhirnya saja.
+   Nota batal yang hilang: simpan kertasnya, tanyakan konsultan pajak.
+9. **Daftar lain**, dari kuitansi, slip, dan mutasi bank: pembelian, penyesuaian stok, opname,
+   **Bayar tempo**, kas masuk/keluar, kas kantor, **Setor bank**, bayar komisi, bayar supplier,
+   biaya, gaji.
 
-## D. Masukkan lagi (mulai besok), semuanya di hari yang sama bila bisa
-13. Buka laci di **Kas harian**. Masukkan uang amplop PULIH ke laci.
-14. **Kasir** > **Nota kertas**, urut dari yang paling lama. **Nomor nota kertas**:
-    - nota cetak aplikasi: **PULIH-** di depan nomornya, contoh PULIH-CV-270105-002
-      (tanpa PULIH- ditolak karena sama polanya dengan nomor aplikasi);
-    - nota dari buku kertas: nomor bukunya sendiri, tanpa PULIH-.
-15. **Tanggal nota kertas** = tanggal di nota. Barang, pembeli, cara bayar, diskon, ongkos kirim,
-    dan **proyek/tukang** sama. Tanpa tukang, komisinya tidak tercatat. Harga beda: **Harga manual**.
-    Total harus sama persis dengan kertas.
-16. **Proses nota kertas (F9)**, lalu minta persetujuan seperti biasa.
-17. Sesudah semua nota masuk, catat ulang daftar langkah 9. Tulis "PULIH, sudah dibayar tanggal ..."
-    di catatannya. **Uangnya jangan dikeluarkan lagi.**
+## D. Masukkan lagi
+10. **Laci** (menu **Kas harian**), satu per toko:
+    - **Ketahuan hari itu juga:** laci hari ini di aplikasi masih terbuka. Biarkan, langsung ke
+      langkah 11, dan selesaikan **hari ini juga**. Laci belum dibuka? Buka dengan uang modal pagi tadi.
+    - **Ketahuan besoknya atau lebih:** buka laci hari ini dengan uang modal yang ada. Aplikasi
+      menutup laci lama sendiri. **Uang yang kemarin diambil dari laci jangan dipakai dulu.**
+11. Masukkan dengan urutan ini:
+    a. pembelian, penyesuaian stok, opname;
+    b. nota yang hilang: **Kasir** > **Nota kertas**, dari yang paling lama (langkah 12);
+    c. **Koreksi nota** dan **Batalkan nota** dari daftar 8. Uangnya jangan dikembalikan lagi;
+    d. uang masuk: **Bayar tempo**, kas masuk;
+    e. pindah ke kas kantor, lalu uang keluar: **Setor bank**, komisi, supplier, biaya, gaji, kas keluar.
+       **Uangnya jangan dikeluarkan lagi.** Bila ada kolom catatan, tulis "PULIH, sudah dibayar tanggal ...".
+       Komisi: isi **Jumlah (bruto)**, yaitu sebelum potongan PPh 21.
+12. **Nomor nota kertas**: untuk nota cetak aplikasi, tulis **PULIH-** di depan nomornya, contoh
+    PULIH-CV-270105-002. Untuk nota dari buku, nomor bukunya sendiri. **Tanggal** = tanggal di nota.
+    Barang, pembeli, cara bayar, diskon, ongkos kirim, dan **proyek/tukang** sama. Harga beda: **Harga
+    manual**. Total harus sama persis. **Proses nota kertas (F9)**, lalu minta persetujuan.
+13. **Samakan laci.** Buka **Kas harian**, lihat **Uang seharusnya di laci**, hitung uang di laci
+    (tanpa amplop penjualan kertas).
+    - Ketahuan hari itu juga: harus sama. Beda: ada yang belum dimasukkan atau masuk dua kali.
+    - Ketahuan besoknya: laci kurang? Tambah dari uang yang kemarin diambil sampai sama.
+      Laci lebih? Pindahkan kelebihannya ke uang yang kemarin diambil.
+      **Lalu periksa:** sisa uang kemarin + modal hari ini harus sama dengan **Seharusnya** pada laci
+      lama di menu **Sesi kas**. Beda: ada yang belum dimasukkan, masuk dua kali, atau sudah dipakai.
+      Uang kemarin sudah disetor hari ini? Catat juga **Setor bank** itu.
+14. Baru sesudah itu masukkan penjualan kertas selama menunggu (kartu kasir bagian E).
 
-## E. Cocokkan
-18. Per toko dan tanggal, buka **Laporan** > **Penjualan** > **Baris nota**. Angka
-    **Jumlah penjualan** dibandingkan dengan struk **Tutup kas**. Beda: cari nota yang belum masuk
-    atau masuk dua kali. Nota kertas yang dulu diketik sesudah laci ditutup memang tidak ada di struk.
-19. Laci: **Uang seharusnya di laci** harus sama dengan uang yang dihitung. Beda: ada tunai masuk
-    atau keluar yang belum dicatat ulang. Jangan menambah uang sendiri; tulis di **Catatan**.
-20. Nota yang dijual di kertas selama menunggu: masukkan seperti di kartu kasir bagian E.
+**Contoh.** Data kembali ke jam 10. Aplikasi: 1.300.000. Yang hilang: jual tunai 2.000.000, Bayar tempo
+400.000, komisi 100.000, Setor bank 1.500.000.
+
+| | Ketahuan hari itu juga | Ketahuan besoknya (300.000 jadi modal, 1.800.000 diambil) |
+|---|---|---|
+| Uang di laci | 2.100.000 | 300.000 |
+| Seharusnya, sesudah langkah 11 | 1.300.000 + 2.400.000 - 1.600.000 = **2.100.000** | 300.000 + 2.400.000 - 1.600.000 = **1.100.000** |
+| Langkah 13 | sudah sama | tambah 800.000 dari uang kemarin; sisanya 1.000.000 |
+| Pemeriksaan | selesai | 1.000.000 + 300.000 = 1.300.000, sama dengan laci lama |
+
+## E. Cocokkan penjualan
+15. Per toko dan tanggal, buka **Laporan** > **Penjualan** > **Baris nota**. Angka **Jumlah penjualan**
+    dibandingkan dengan struk **Tutup kas**. Beda karena nota belum masuk atau masuk dua kali: betulkan.
+    Beda yang wajar: koreksi dan batal yang diulang di hari lain, dan nota kertas yang dulu diketik
+    sesudah laci ditutup.
+16. Komisi atau gaji yang dulu dibayar di **bulan lain**: beri tahu konsultan pajak, karena aplikasi
+    mencatatnya di bulan ini.
 
 Pembantu aplikasi: ______________________

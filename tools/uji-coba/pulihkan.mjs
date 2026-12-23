@@ -69,6 +69,7 @@ function hapus(proyek, tujuan) {
   const tolak = tolakTujuan({ proyek, tujuan });
   if (tolak) throw new Error(`refused: ${tolak}`);
   if (!bacaInstance(proyek, tujuan)) throw new Error(`${tujuan} does not exist in ${proyek}; nothing was deleted`);
+  if (!bacaInstance(proyek)) throw new Error(`refused: the live database ${INSTANCE} is MISSING. ${tujuan} may be the last running copy of the data: do not delete it, call the agent at once`);
   // a copy that is only half restored may refuse this: the delete is tried all the same
   const lepas = gcloud(["sql", "instances", "patch", tujuan, `--project=${proyek}`, "--no-deletion-protection", "--no-retain-backups-on-delete", "--no-final-backup"], { boleh: true });
   if (lepas.status !== 0) console.log(`pulihkan: Google refused to loosen ${tujuan}; its own backups may stay behind: look in the Google console, Cloud SQL, Backups`);

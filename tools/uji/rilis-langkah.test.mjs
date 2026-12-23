@@ -334,6 +334,16 @@ describe("pastikan-instance: the production database is never used without backu
     assert.doesNotMatch(h.ringkasan, /STOPPED/);
   });
 
+  it("gcloud stops watching a slow change after 10 minutes: its operation is waited for, nothing is sent twice", () => {
+    const lama = { status: 1, galat: "ERROR: (gcloud.sql.instances.patch) Operation https://sqladmin.googleapis.com/sql/v1beta4/projects/kasir-toko-ih/operations/ab-12 is taking longer than expected. You can continue waiting" };
+    const h = jalan("produksi", g("^sql instances describe", setelan({ ...LENGKAP, deletionProtectionEnabled: false }), setelan(LENGKAP)), g(PATCH, lama), g("^sql operations wait ab-12 ", {}));
+    assert.equal(h.status, 0, h.semua);
+    assert.equal(h.patch.length, 1);
+    const gagal = jalan("produksi", g("^sql instances describe", setelan({ ...LENGKAP, deletionProtectionEnabled: false })), g(PATCH, lama), g("^sql operations wait ab-12 ", { status: 1, galat: "failed" }));
+    assert.notEqual(gagal.status, 0);
+    assert.match(gagal.ringkasan, /STOPPED/);
+  });
+
   it("gcloud shows no settings: the release stops and nothing is sent", () => {
     for (const jawab of [{ keluar: "" }, { keluar: "{}" }]) {
       const h = jalan("produksi", g("^sql instances describe", jawab), g(PATCH));

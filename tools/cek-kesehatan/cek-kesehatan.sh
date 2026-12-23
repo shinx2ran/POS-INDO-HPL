@@ -617,9 +617,12 @@ check_sql() {
   done <<<"$lines"
   v="$(j '.items[]? | select(.name == "pos-instance") | .state // "?"')"
   if [ "$LABEL" = produksi ] && [ -n "$v" ] && [ "$v" != RUNNABLE ]; then row FAIL "$c" "pos-instance is $v, not RUNNABLE: run this check again in an hour; still so: tell the agent at once"
+  elif [ "$LABEL" = produksi ] && [ "$(j '.items[]? | select(.name == "pos-instance") | .settings.activationPolicy == "NEVER"')" = true ]; then row FAIL "$c" "pos-instance was stopped by hand (activation policy NEVER), so the app cannot work: tell the agent at once"
   else row NOTE "$c" "exists: ${list[*]}"; fi
   v="$(j '[.items[]?.name | select(startswith("uji-pulih-"))] | join(", ")')"
-  [ -z "$v" ] || row FAIL "Restore-drill copy left behind" "$v holds a full copy of the store's data and costs money: run \"Uji pulih cadangan\" with hapus and that name"
+  if [ -n "$v" ] && [ -z "$(j '.items[]? | select(.name == "pos-instance") | .name')" ]; then
+    row FAIL "Live database missing" "pos-instance is gone and $v may be the last running copy of the data: do NOT delete it. Sell on paper and tell the agent at once"
+  elif [ -n "$v" ]; then row FAIL "Restore-drill copy left behind" "$v holds a full copy of the store's data and costs money: run \"Uji pulih cadangan\" with hapus and that name"; fi
   check_backups
 }
 
@@ -635,13 +638,13 @@ check_backups() { # reads the instance list check_sql has just fetched; the rele
   if [ -z "$on" ]; then row NOTE "$c" "no pos-instance yet, so nothing to check; the first production release switches backups on. If the shop already sells with the app, this is an EMERGENCY: sell on paper and tell the agent"; return; fi
   v="$(j "$db | .backupConfiguration.backupRetentionSettings.retainedBackups // 0")"
   if [ "$on" != true ]; then row FAIL "$c" "daily backup is OFF: $fix"
-  elif [ "$v" -lt 7 ]; then row FAIL "$c" "daily backup is on, but only $v kept instead of 7: $fix"
-  else row PASS "$c" "daily backup is on, $v kept"; fi
+  elif [ "$v" -ge 7 ] 2>/dev/null; then row PASS "$c" "daily backup is on, $v kept"
+  else row FAIL "$c" "daily backup is on, but only ${v:-?} kept instead of 7: $fix"; fi
   c="Database point-in-time recovery"
   v="$(j "$db | .backupConfiguration.transactionLogRetentionDays // 0")"
   if [ "$(j "$db | .backupConfiguration.pointInTimeRecoveryEnabled == true")" != true ]; then row FAIL "$c" "OFF: $fix"
-  elif [ "$v" -lt 7 ]; then row FAIL "$c" "on, but only $v days of logs instead of 7: $fix"
-  else row PASS "$c" "on, $v days of logs"; fi
+  elif [ "$v" -ge 7 ] 2>/dev/null; then row PASS "$c" "on, $v days of logs"
+  else row FAIL "$c" "on, but only ${v:-?} days of logs instead of 7: $fix"; fi
   c="Database deletion protection"
   if [ "$(j "$db | .deletionProtectionEnabled == true")" != true ]; then row FAIL "$c" "OFF: $fix"
   elif [ "$(j "$db | .retainBackupsOnDelete == true and .finalBackupConfig.enabled == true")" != true ]; then row FAIL "$c" "on, but the backups would not be kept after a deletion: $fix"
@@ -661,6 +664,8 @@ check_backup_baru() { # check_backup_baru CREATE_TIME: the setting says nothing 
   [ "$HTTP" = 200 ] || { cannot "$c" "cloudsql.backupRuns.list"; return; }
   last="$(j '[.backups[]? | select(.state == "SUCCESSFUL" and ((.instance // "") | split("/") | last) == "pos-instance") | .backupInterval | (.endTime // .startTime // "")] | max // empty')"
   if [ -n "$last" ] && [[ "$last" > "$batas" ]]; then row PASS "$c" "${last:0:16} UTC"
+  elif [ "$(j '((.warnings // []) | length) > 0 or ((.nextPageToken // "") != "")')" = true ]; then
+    row CANNOT-READ "$c" "Google did not send the whole list just now: run this check again in an hour"
   elif [ -z "$last" ] && [[ "$1" > "$batas" ]]; then row NOTE "$c" "none yet: the database is new. Run this check again tomorrow; then it must say PASS"
   else row FAIL "$c" "$([ -n "$last" ] && echo "the newest is of ${last:0:16} UTC, more than 2 days old" || echo "none at all"): the daily backup keeps failing. Tell the agent today"; fi
 }

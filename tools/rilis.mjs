@@ -225,15 +225,25 @@ async function tungguSiap(proyek, ins) {
   return ins;
 }
 
-/** One patch; while Google answers that another operation runs (the nightly backup, for example), waits and asks again. */
-async function patchSabar(args) {
+/**
+ * One patch. While Google answers that another operation runs (the nightly backup, for example), waits and asks again.
+ * gcloud itself stops watching after 10 minutes ("taking longer than expected"): the change is accepted then, so this
+ * waits for its operation instead of sending it twice.
+ */
+async function patchSabar(proyek, args) {
   const maks = Number(process.env.POS_TUNGGU_MAKS_DETIK ?? 1200) * 1000;
   const awal = Date.now();
   for (;;) {
     try {
       return gcloud(args, { tangkap: true, env: { ...process.env, CLOUDSDK_CORE_DISABLE_PROMPTS: "1" } });
     } catch (err) {
-      if (!/another operation|operationInProgress|HTTPError 409/i.test(String(err instanceof Error ? err.message : err)) || Date.now() - awal > maks) throw err;
+      const pesan = String(err instanceof Error ? err.message : err);
+      const op = /operations\/([\w-]+)[^]*taking longer than expected/i.exec(pesan)?.[1];
+      if (op) {
+        console.log(`pastikan-instance: Google is still working on the change to ${INSTANCE}; waiting`);
+        return gcloud(["sql", "operations", "wait", op, `--project=${proyek}`, `--timeout=${Math.max(1, Math.round(maks / 1000))}`], { tangkap: true });
+      }
+      if (!/another operation|operationInProgress|HTTPError 409/i.test(pesan) || Date.now() - awal > maks) throw err;
       console.log(`pastikan-instance: ${INSTANCE} is busy with another operation; waiting`);
       await tidur(Number(process.env.POS_TUNGGU_JEDA_DETIK ?? 30) * 1000);
     }
@@ -265,7 +275,7 @@ async function pastikanSetelanProduksi(proyek) {
     console.log(`pastikan-instance: switching on: ${sebut(kurang)}`);
     try {
       // `gcloud beta` is a separate component; without the variable gcloud would ask before installing it on the runner
-      await patchSabar([...(tahap === 3 ? ["beta"] : []), "sql", "instances", "patch", INSTANCE, `--project=${proyek}`, ...kurang.flatMap((k) => k.flag)]);
+      await patchSabar(proyek, [...(tahap === 3 ? ["beta"] : []), "sql", "instances", "patch", INSTANCE, `--project=${proyek}`, ...kurang.flatMap((k) => k.flag)]);
       await tungguSiap(proyek, bacaInstance(proyek));
       const masih = baca(tahap);
       if (masih.length) throw new Error(`the change was accepted, but still off on ${INSTANCE}: ${sebut(masih)}`);
