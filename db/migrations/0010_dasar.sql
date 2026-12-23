@@ -215,7 +215,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('BARIS_HITUNG_TERLALU_BANYAK', 'Terlalu banyak baris dalam satu kiriman'),
     ('BARIS_HITUNG_AREA_LAIN', 'Area baris tidak ada di tautan ini'),
     ('WAKTU_PONSEL_DISESUAIKAN', 'Jam ponsel tidak cocok, waktu disesuaikan'),
-    ('PEMBALIKAN_SETELAH_HITUNG', 'Ada pembatalan, koreksi atau pembelian yang dicatat setelah barang dihitung; periksa selisihnya'),
+    ('PEMBALIKAN_SETELAH_HITUNG', 'Ada pembatalan, koreksi, pembelian atau nota kertas yang dicatat setelah barang dihitung; periksa selisihnya'),
     ('KATEGORI_SUDAH_ADA', 'Nama kategori sudah dipakai'),
     ('KATEGORI_TIDAK_DITEMUKAN', 'Kategori tidak ditemukan atau tidak aktif'),
     ('MUTASI_BUKAN_BIAYA', 'Hanya biaya atau kas keluar lain yang diberi kategori'),
@@ -280,6 +280,9 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('KOMISI_LEBIH_BAYAR', 'Komisi {nama} sudah terbayar lebih Rp {lebih}. Kelebihannya dipotong dari komisi berikutnya.'),
     -- [rev 3.54] decision 413
     ('KOMISI_SALDO_BERUBAH', 'Saldo komisi tukang ini sudah berubah sejak layar ini dibuka. Periksa lagi, lalu bayar.'),
+    -- [rev 3.56]
+    ('PELANGGAN_MASIH_BERUTANG', 'Pelanggan ini masih punya tagihan tempo yang belum lunas, jadi belum bisa dinonaktifkan.'),
+    ('ISI_SATUAN_BERUBAH', 'Isi satuan di berkas berbeda dari yang tersimpan.'),
     -- the guard codes of Appendix A (PT422 messages of 0030_penjaga.sql; the device sees ATURAN_DILANGGAR,
     -- a screen showing daftar_galat.rincian.message can look these up)
     ('TULIS_LANGSUNG_DITOLAK', 'Tulis langsung ke tabel ditolak'),

@@ -5171,7 +5171,7 @@ Asked with the rev 3 table review (proposal section 1 item 5: "say yes or change
 | `BARIS_HITUNG_TERLALU_BANYAK` | Terlalu banyak baris dalam satu kiriman |
 | `BARIS_HITUNG_AREA_LAIN` | Area baris tidak ada di tautan ini |
 | `WAKTU_PONSEL_DISESUAIKAN` (warning) | Jam ponsel tidak cocok, waktu disesuaikan |
-| `PEMBALIKAN_SETELAH_HITUNG` (warning) [rev 3.10] | Ada pembatalan, koreksi atau pembelian yang dicatat setelah barang dihitung; periksa selisihnya |
+| `PEMBALIKAN_SETELAH_HITUNG` (warning) [rev 3.10] [rev 3.56: also a paper nota] | Ada pembatalan, koreksi, pembelian atau nota kertas yang dicatat setelah barang dihitung; periksa selisihnya |
 | `KATEGORI_SUDAH_ADA` | Nama kategori sudah dipakai |
 | `KATEGORI_TIDAK_DITEMUKAN` | Kategori tidak ditemukan atau tidak aktif |
 | `MUTASI_BUKAN_BIAYA` | Hanya biaya atau kas keluar lain yang diberi kategori |
@@ -5225,6 +5225,8 @@ Asked with the rev 3 table review (proposal section 1 item 5: "say yes or change
 | `KOMISI_BADAN_DITAHAN` [rev 3.54] (decision 401) | Komisi untuk badan usaha belum bisa dibayar: menunggu jawaban konsultan pajak. Komisinya tetap tercatat. |
 | `KOMISI_LEBIH_BAYAR` [rev 3.54] (decision 403; a warning, `{nama}` and `{lebih}` filled in by the database) | Komisi {nama} sudah terbayar lebih Rp {lebih}. Kelebihannya dipotong dari komisi berikutnya. |
 | `KOMISI_SALDO_BERUBAH` [rev 3.54] (decision 413) | Saldo komisi tukang ini sudah berubah sejak layar ini dibuka. Periksa lagi, lalu bayar. |
+| `PELANGGAN_MASIH_BERUTANG` [rev 3.56] | Pelanggan ini masih punya tagihan tempo yang belum lunas, jadi belum bisa dinonaktifkan. |
+| `ISI_SATUAN_BERUBAH` [rev 3.56] | Isi satuan di berkas berbeda dari yang tersimpan. |
 
 Guard codes (PT422, raised by triggers; the device sees `ATURAN_DILANGGAR`; the original message is in `daftar_galat.rincian.message`):
 

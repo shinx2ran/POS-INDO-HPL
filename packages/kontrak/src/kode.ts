@@ -178,7 +178,7 @@ export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   BARIS_HITUNG_TERLALU_BANYAK: "Terlalu banyak baris dalam satu kiriman",
   BARIS_HITUNG_AREA_LAIN: "Area baris tidak ada di tautan ini",
   WAKTU_PONSEL_DISESUAIKAN: "Jam ponsel tidak cocok, waktu disesuaikan",
-  PEMBALIKAN_SETELAH_HITUNG: "Ada pembatalan, koreksi atau pembelian yang dicatat setelah barang dihitung; periksa selisihnya",
+  PEMBALIKAN_SETELAH_HITUNG: "Ada pembatalan, koreksi, pembelian atau nota kertas yang dicatat setelah barang dihitung; periksa selisihnya",
   KATEGORI_SUDAH_ADA: "Nama kategori sudah dipakai",
   KATEGORI_TIDAK_DITEMUKAN: "Kategori tidak ditemukan atau tidak aktif",
   MUTASI_BUKAN_BIAYA: "Hanya biaya atau kas keluar lain yang diberi kategori",
@@ -243,6 +243,9 @@ export const PESAN_KODE: Readonly<Record<string, string>> = Object.freeze({
   KOMISI_LEBIH_BAYAR: "Komisi {nama} sudah terbayar lebih Rp {lebih}. Kelebihannya dipotong dari komisi berikutnya.",
   // [rev 3.54] decision 413
   KOMISI_SALDO_BERUBAH: "Saldo komisi tukang ini sudah berubah sejak layar ini dibuka. Periksa lagi, lalu bayar.",
+  // [rev 3.56] a customer who still owes cannot be switched off; an import row that changes the Isi of a stored unit without the confirmation
+  PELANGGAN_MASIH_BERUTANG: "Pelanggan ini masih punya tagihan tempo yang belum lunas, jadi belum bisa dinonaktifkan.",
+  ISI_SATUAN_BERUBAH: "Isi satuan di berkas berbeda dari yang tersimpan.",
   // the guard codes (PT422, raised by triggers; reported to the device as ATURAN_DILANGGAR)
   TULIS_LANGSUNG_DITOLAK: "Tulis langsung ke tabel ditolak",
   HANYA_TAMBAH: "Data ini hanya boleh ditambah",
