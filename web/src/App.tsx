@@ -48,6 +48,7 @@ import { TugasCoretax } from "./hal/TugasCoretax.tsx";
 import { KeputusanPpn } from "./hal/KeputusanPpn.tsx";
 import { HalSupplier } from "./hal/Supplier.tsx";
 import { Tempo } from "./hal/Tempo.tsx";
+import { UjiSerentak } from "./hal/UjiSerentak.tsx";
 import { HalUtangSupplier } from "./hal/UtangSupplier.tsx";
 
 function Gerbang({ children }: { children: ReactNode }) {
@@ -141,6 +142,7 @@ export function App() {
           <Route path="/opname/hitung" element={<Jual><HalHitungPc /></Jual>} />
           <Route path="/opname/:id" element={<HalOpnameDetail />} />
           <Route path="/stok/penyesuaian" element={<HalPenyesuaian />} />
+          <Route path="/uji-serentak" element={<UjiSerentak />} />
           <Route path="/laporan" element={<HalLaporan />}>
             <Route index element={<AwalLaporan />} />
             <Route path="stok" element={<LaporanStok />} />
