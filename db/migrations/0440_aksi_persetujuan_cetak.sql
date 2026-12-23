@@ -310,7 +310,8 @@ END $$;
 --   [rev 3.56] tempo_lewat stores the database's own figures over whatever the device sent: rincian.saldo (the
 --             customer's debt in this store today, without the nota named in nota_id), rincian.saldo_lewat (the part
 --             past its due date, of every nota), rincian.limit (the limit of the customer's terms; 0 when the terms
---             do not allow tempo) and rincian.tempo_boleh. The approver is shown these, never the till's.
+--             do not allow tempo) and rincian.tempo_boleh. The approval page shows the figures it reads at that moment,
+--             and these when the customer cannot be read; never the till's.
 --   Taking the cart's total from the cart is safe for the senior limit: a total sent too high only puts the
 --   request before a higher approver. [rev 3.6] It does not bound the concession (each lowers the total);
 --   the figure named in rincian does, at use.
@@ -433,7 +434,8 @@ BEGIN
     -- in saldo, saldo_lewat, limit and tempo_boleh is overwritten. Read as the save reads them (0400 step 5 and the tempo
     -- rules): the nota being replaced (a Koreksi names it in nota_id) left out of the debt but not of the overdue part,
     -- and a limit only when the customer's terms of this store allow tempo (else 0 and tempo_boleh false). No lock:
-    -- these figures inform the approver; the save checks its own.
+    -- these figures inform the approver. The save does not judge terms, overdue or limit again once this approval is
+    -- attached (4.5): the approval covers its cart and customer for its 30 minutes, also if the debt grows meanwhile.
     WHEN 'tempo_lewat' THEN
       v_plg := _m_uuid(v_r, 'pelanggan_id', true, 'rincian.pelanggan_id');
       SELECT s.tempo_boleh AND s.limit_tempo IS NOT NULL AND s.lama_tempo_hari IS NOT NULL, s.limit_tempo INTO v_boleh, v_limit
