@@ -357,6 +357,10 @@ describe("the owner's /persetujuan for kind 'gaji'", () => {
     expect(await within(screen.getByTestId("rincian-gaji")).findByText("INV-GJ-2612-002 · Budi Contoh · Rp 3.300.000")).toBeTruthy();
     expect(baca.mock.calls.filter(([, id]) => id === s1.id)).toHaveLength(1);   // a slip read once is not read again
     await u.click(within(screen.getByTestId("rincian-gaji").closest("li") as HTMLElement).getByRole("button", { name: "Setujui" }));
+    // the page asks first, repeating the request in one line; only its own button sends
+    const tanya = await screen.findByRole("dialog", { name: "Setujui permintaan ini?" });
+    expect(within(tanya).getByText(/^Bayar gaji \(oleh admin\) · Rp 7\.300\.000 · dari /)).toBeTruthy();
+    await u.click(within(tanya).getByRole("button", { name: "Ya, setujui" }));
     expect(await screen.findByText("Disetujui")).toBeTruthy();
     expect(await a.persetujuanMenungguPemilik(CV)).toEqual([]);
     await a.masuk("admin@contoh.test", "sandi123");
