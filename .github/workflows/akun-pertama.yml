@@ -11,6 +11,8 @@
 # [owner 13 Dec 2026] "Start the practice copy again": tick atur_ulang and type KOSONGKAN. All practice data is
 # removed (sales, items, customers, cash); sign-in accounts and PINs stay; the same owner gets fresh stores and the
 # sample data, and cashiers are made again if there were any. Without the tick nothing is ever removed.
+# Members added one by one (anggota_nama) do not keep their name, role or store through atur_ulang: every other
+# account comes back as "Kasir n" of both stores. Add them again afterwards if that matters.
 # One new member: fill in anggota_nama (and the role and store). After the normal step, the ONE new account the owner
 # added in the Firebase console gets that name, role and store. Leave tambah_kasir off then: it would take the account
 # first. The name is read from the event file and masked, because the values of env are printed in the public log.

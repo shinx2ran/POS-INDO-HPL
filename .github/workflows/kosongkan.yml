@@ -8,8 +8,9 @@
 # RESET: the rehearsal nota header (it becomes "NAMA TOKO BELUM DIISI" until the owner types the real one), the tax
 # settings (non-PKP from 1 Jan 2027; the owner adds the PKP date in the app) and mulai jual (1 Jan 2027).
 #
-# delete after 3 Jan 2027 (spec 11.2): this file and tools/kosongkan-produksi.mjs (and tools/lib/kosongkan.mjs) are
-# removed from the repository after the first selling day, so the pipeline can no longer run them.
+# delete after 3 Jan 2027 (spec 11.2): this file and tools/kosongkan-produksi.mjs are removed from the repository after
+# the first selling day, so the pipeline can no longer run them. KEEP tools/lib/kosongkan.mjs: the tool that adds staff
+# (tools/pasang-awal.mjs) and the opening load (tools/muat-dari-wadah.mjs) use parts of it.
 #
 # Started only by hand: Actions -> Kosongkan produksi -> Run workflow. It never runs on push. Guarded exactly like
 # the production release in rilis.yml: started by the owner's account, first attempt (no Re-run), default branch,

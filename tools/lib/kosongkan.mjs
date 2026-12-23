@@ -105,9 +105,25 @@ export async function ambilPotret(klien) {
   return { pengguna, anggota, toko };
 }
 
-/** The first owner of a snapshot: the earliest-created active user with an active pemilik membership, or null. */
+/**
+ * The owner a snapshot is put back through: an active user with an active pemilik membership, the one who owns the MOST
+ * stores (normally: every store); among equals the earliest-created. Null when there is none.
+ * [rev 3.56] Not simply the earliest-created one: an emptying gives every user the same creation time, so after it the
+ * order fell to the uid, and a co-owner of one store could be taken. pasang_awal makes its owner pemilik of every store,
+ * which left that co-owner a switched-off owner row in a store they never belonged to.
+ */
 export function pemilikPotret(potret) {
-  return potret.pengguna.find((p) => p.aktif && potret.anggota.some((a) => a.uid === p.uid && a.peran === "pemilik" && a.aktif)) ?? null;
+  const milik = (uid) => potret.anggota.filter((a) => a.uid === uid && a.peran === "pemilik" && a.aktif).length;
+  let terbaik = null;
+  let terbanyak = 0;
+  for (const p of potret.pengguna) {
+    const n = p.aktif ? milik(p.uid) : 0;
+    if (n > terbanyak) {
+      terbaik = p;
+      terbanyak = n;
+    }
+  }
+  return terbaik;
 }
 
 /**

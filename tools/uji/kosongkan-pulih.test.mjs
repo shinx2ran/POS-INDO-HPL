@@ -164,6 +164,25 @@ describe("kosongkan-produksi keeps the staff and the store settings", () => {
     });
   });
 
+  it("a co-owner of one store is never the one the stores are put back through: after two emptyings they still belong to that store only", async () => {
+    await denganSalinan("pulih_dua_pemilik", async (d, k) => {
+      // a co-owner of the CV only, whose uid sorts first; the other full owner becomes a cashier of TOKO2, so only UID owns both stores
+      await aksiPada(k, CV, "simpan_pengguna", { versi: 1, uid: "uid-0-pemilik-cv", nama: "Pemilik Uji CV" });
+      await aksiPada(k, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: "uid-0-pemilik-cv", peran: "pemilik" });
+      await aksiPada(k, TOKO2, "ubah_keanggotaan", { versi: 1, pengguna_uid: "uid-a-pemilik-dua", peran: "kasir" });
+      // as after an emptying: every user has the same creation time, so only the uid would order them
+      await langsung(k, "pengguna", "UPDATE pengguna SET dibuat_pada = '2026-11-01T00:00:00Z'");
+      const awal = await lihat(k);
+      for (const kali of [1, 2]) {
+        const h = jalankan(d);
+        assert.equal(h.status, 0, h.semua);
+        const s = await lihat(k);
+        assert.deepEqual(s.anggota, awal.anggota, `memberships after emptying ${kali}`);
+        assert.deepEqual(s.pengguna, awal.pengguna, `users after emptying ${kali}`);
+      }
+    });
+  });
+
   it("a failure during the restore rolls everything back: the December nota is still there", async () => {
     await denganSalinan("pulih_gagal", async (d, k) => {
       // a name the action does not take: the restore gets as far as this user, then is refused

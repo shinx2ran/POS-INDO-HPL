@@ -294,6 +294,51 @@ describe("--tambah-anggota", () => {
     assert.doesNotMatch(h.galat, /uid-uji|@|Orang/);
   });
 
+  it("a member saved without the right to sign in gets it at the next run, and nobody is added twice", async () => {
+    // run 1: the member is saved, then setting the claim fails (a lost connection at that moment)
+    const rusak = authPalsu([...auth.akun, orang("dua")], { gagalKlaim: true });
+    const h1 = await alat(rusak, ["--tambah-anggota", "--peran", "kasir", "--toko", "keduanya"], { POS_NAMA: "Orang Uji Baru" });
+    assert.match(h1.galat, /member was saved, but the right to sign in could not be set\. Run this again/);
+    assert.equal(rusak.akun[1].klaim, undefined);
+    const sesudah1 = await potret();
+    // run 2, same choices: only the claim is set
+    auth = authPalsu(rusak.akun);
+    const h2 = await tambah("kasir", "keduanya");
+    assert.equal(h2.galat, null);
+    assert.match(h2.keluar, /right to sign in was set for 1 member\(s\)/);
+    assert.match(h2.keluar, /nobody was added in this run/);
+    assert.doesNotMatch(h2.keluar, /uid-uji|@|Orang/);
+    assert.deepEqual(auth.akun[1].klaim, { pos_anggota: true });
+    assert.deepEqual(await potret(), sesudah1, "the second run wrote nothing to the database");
+    // run 3: nothing left to repair and no new account: the old refusal
+    assert.equal((await tambah("kasir", "keduanya")).galat, PESAN_TIDAK_ADA_AKUN_BARU);
+  });
+
+  it("the repair leaves alone: a disabled account, a switched-off member, and an account the database does not know", async () => {
+    auth.akun.push(orang("dua"));
+    assert.equal((await tambah("kasir", "CV")).galat, null);
+    auth.akun.push(orang("tiga"));
+    assert.equal((await tambah("admin", "CV")).galat, null);
+    const idCv = (await q("SELECT id FROM toko WHERE kode = 'CV'"))[0].id;
+    // "dua" is switched off in the store, "tiga" has a disabled account; both lose the claim; "empat" is unknown to the database
+    await k.query("SELECT jalankan_aksi_pipa('ubah_keanggotaan', $1, $2::uuid, gen_random_uuid(), $3::jsonb)", [auth.akun[0].uid, idCv, JSON.stringify({ versi: 1, pengguna_uid: auth.akun[1].uid, peran: "kasir", aktif: false })]);
+    auth.akun[1].klaim = undefined;
+    auth.akun[2].klaim = undefined;
+    auth.akun[2].nonaktif = true;
+    auth.akun.push(orang("empat", { nonaktif: true }));
+    const h = await alat(auth, ["--tahap", "gladi"]);
+    assert.equal(h.galat, null);
+    assert.doesNotMatch(h.keluar, /also set for/);
+    assert.deepEqual(auth.akun.map((u) => u.klaim), [{ pos_anggota: true }, undefined, undefined, undefined]);
+    // the same member switched on again, account enabled: the setup run repairs both and says how many
+    await k.query("SELECT jalankan_aksi_pipa('ubah_keanggotaan', $1, $2::uuid, gen_random_uuid(), $3::jsonb)", [auth.akun[0].uid, idCv, JSON.stringify({ versi: 1, pengguna_uid: auth.akun[1].uid, peran: "kasir", aktif: true })]);
+    auth.akun[2].nonaktif = false;
+    const h2 = await alat(auth, ["--tahap", "gladi"]);
+    assert.equal(h2.galat, null);
+    assert.match(h2.keluar, /also set for 2 member\(s\)/);
+    assert.deepEqual(auth.akun.map((u) => u.klaim), [{ pos_anggota: true }, { pos_anggota: true }, { pos_anggota: true }, undefined]);
+  });
+
   it("works on a local (practice-kind) database too, outside GitHub, through --url", async () => {
     const l = await dbBaru("siap_lokal");
     const kl = await bukaKlien(l.url);

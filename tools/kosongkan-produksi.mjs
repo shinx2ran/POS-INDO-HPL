@@ -104,6 +104,8 @@ async function utama(argv, env = process.env) {
       console.log(`  Tax settings (the commission rules on them included) were reset to the standard non-PKP ones from ${p.pajakMulai}. The owner adds the PKP date in the app.`);
       console.log(`  Mulai jual is now ${MULAI_JUAL_ASLI} in every store.`);
       console.log("  Next (11.2 step 3): check Pengaturan toko (the real nota header) in the app, then load items, prices and customers again.");
+      // [rev 3.56] the stores keep their ids, so a till's own copy of the item list is not thrown away by itself
+      console.log("  On EVERY till, phone and PC that was used before: open Kasir and press 'Muat ulang katalog' once the items are loaded again (else removed items stay in the search for up to 12 hours).");
     } else {
       console.log("  Stores, users and memberships were NOT put back. PINs and Firebase accounts are unchanged.");
       console.log("  Next (11.2 step 3): set the stores and the owner up again (pasang-awal, with only the owner's sign-in account enabled), add the staff one by one, then items, prices and customers.");
