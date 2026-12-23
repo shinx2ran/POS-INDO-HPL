@@ -222,7 +222,8 @@ function KasHarianToko({ toko }: { toko: string }) {
     if (nama === "buka") setBukaBaru(false);
     void muat();
     if (nama === "tutup" && jawaban.data) {
-      aturCetakan({ jenis: "ringkasan_kas", ringkasan: jawaban.data as Record<string, unknown>, salinan: 1, kembaliKe: "/kas", judul: `Tutup kas ${tampil?.tanggal ?? ""}` });
+      // the slip's first line; this screen is keyed by store, so it is the store whose drawer was closed
+      aturCetakan({ jenis: "ringkasan_kas", ringkasan: { ...(jawaban.data as Record<string, unknown>), toko: { nama_nota: tokoAktif?.toko.namaNota } }, salinan: 1, kembaliKe: "/kas", judul: `Tutup kas ${tampil?.tanggal ?? ""}` });
       navigate("/cetak");
     }
   };

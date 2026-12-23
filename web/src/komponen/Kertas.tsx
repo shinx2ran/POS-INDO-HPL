@@ -6,6 +6,9 @@
 // are keyed by position: the owner's message may hold two equal lines.
 import type { KwitansiCetak, NotaCetak } from "../data/cetak.ts";
 import { labelPindahLaci } from "../data/kas-kantor.ts";
+import { labelJenisKas } from "../data/sesi-kas.ts";
+import { waktuTampil } from "../data/waktu.ts";
+import { JUDUL_JENIS } from "./Persetujuan.tsx";
 
 /** [rev 3.13] The family of the printed brand line (app.css .merek-cetak, @fontsource/racing-sans-one). */
 export const FONT_MEREK = "Racing Sans One";
@@ -91,16 +94,59 @@ export function KertasKwitansi({ c }: { c: KwitansiCetak }) {
   );
 }
 
-/** The closing summary (tutup_sesi_kas answer) on the same 80 mm page. */
+const awalBesar = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** One line of a closing list: a nota number, its words and a second nota number (a number is never broken over two lines), an amount, and a note on the next line. */
+type BarisRingkas = { nomor?: string | null; teks?: string; nomorLain?: string | null; nilai?: string; catatan?: string | null };
+
+/** A short list of the closing summary; nothing at all when it has no rows. */
+function DaftarRingkas({ judul, baris }: { judul: string; baris: BarisRingkas[] }) {
+  if (!baris.length) return null;
+  return (
+    <section aria-label={judul}>
+      <div className="garis" />
+      <div className="font-bold">{judul}</div>
+      {baris.map((b, i) => (
+        <div key={i} className="baris-cetak" data-testid="baris-ringkas">
+          <div className="flex justify-between gap-2">
+            <span className="min-w-0">{b.nomor ? <span className="whitespace-nowrap">{b.nomor}</span> : null}{b.nomor && b.teks ? " " : ""}{b.teks}{b.nomorLain ? <> <span className="whitespace-nowrap">{b.nomorLain}</span></> : null}</span>
+            {b.nilai ? <span className="shrink-0 whitespace-nowrap">{b.nilai}</span> : null}
+          </div>
+          {b.catatan ? <div className="pl-2">{b.catatan}</div> : null}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** What the slip reads of the answer; every list may be missing (an older stored answer). */
+interface IsiRingkasan {
+  per_jenis?: Record<string, number>; jumlah_nota?: number; total_penjualan?: number;
+  koreksi_batal?: { nomor: string; jenis: string; nota_pengganti?: string | null; alasan?: string | null }[];
+  persetujuan?: { jenis_aksi: string; nomor?: string | null; nilai_banding?: number | null; keputusan?: string; catatan?: string | null; sendiri?: boolean }[];
+  kas_keluar?: { jenis: string; jumlah: number; catatan?: string | null }[];
+  bayar_supplier?: { supplier_nama: string; jumlah: number; referensi?: string | null }[];
+  diskon?: { nomor: string; jumlah: number }[];
+  tempo_hari_ini?: { nomor: string; pembeli_nama: string; jumlah: number }[];
+}
+
+/**
+ * The closing summary (tutup_sesi_kas answer) on the same 80 mm page: the figures, then what needs the owner's eye. Every number is
+ * the answer's own; nothing is added up here. Staff are never named: the answer holds only their ids, and only the owner may read names.
+ * `r.toko.nama_nota` is added by Kas harian (the answer does not carry the store's header).
+ */
 export function KertasRingkasan({ judul, r }: { judul: string; r: Record<string, unknown> }) {
-  const sesi = (r.sesi_kas ?? {}) as Record<string, number | null>;
-  const ring = (r.ringkasan ?? {}) as { per_jenis?: Record<string, number>; jumlah_nota?: number; total_penjualan?: number; tempo_hari_ini?: { nomor: string; pembeli_nama: string; jumlah: number }[] };
+  const sesi = (r.sesi_kas ?? {}) as Record<string, number | null> & { ditutup_pada?: string | null };
+  const ring = (r.ringkasan ?? {}) as IsiRingkasan;
+  const namaNota = (r.toko as { nama_nota?: string } | undefined)?.nama_nota;
   const f = (n: number | null | undefined) => (n ?? 0).toLocaleString("id-ID");
   // [rev 3.38] a session closed automatically was not counted: uang_dihitung and selisih are null, never printed as 0
   const fDihitung = (n: number | null | undefined) => (n === null ? "Tidak dihitung" : f(n));
   return (
     <article className="kertas-nota" data-testid="kertas-ringkasan">
+      {namaNota ? <div className="text-center font-bold" data-testid="ringkasan-toko">{namaNota}</div> : null}
       <div className="text-center font-bold">{judul}</div>
+      {sesi.ditutup_pada ? <div className="text-center">Ditutup {waktuTampil(sesi.ditutup_pada)}</div> : null}
       <div className="garis" />
       <table className="w-full"><tbody>
         <tr><td>Jumlah nota</td><td className="text-right">{ring.jumlah_nota ?? 0}</td></tr>
@@ -111,8 +157,20 @@ export function KertasRingkasan({ judul, r }: { judul: string; r: Record<string,
         <tr><td>Uang dihitung</td><td className="text-right">{fDihitung(sesi.uang_dihitung)}</td></tr>
         <tr className="font-bold"><td>Selisih</td><td className="text-right">{fDihitung(sesi.selisih)}</td></tr>
       </tbody></table>
-      {ring.tempo_hari_ini?.length ? <><div className="garis" /><div>Tempo hari ini</div>
-        {ring.tempo_hari_ini.map((t) => <div key={t.nomor} className="flex justify-between"><span>{t.nomor} {t.pembeli_nama}</span><span>{f(t.jumlah)}</span></div>)}</> : null}
+      <DaftarRingkas judul="Nota diganti atau dibatalkan" baris={(ring.koreksi_batal ?? []).map((k) => ({
+        nomor: k.nomor, teks: k.jenis === "dibatalkan" ? "Dibatalkan" : "Diganti", nomorLain: k.nota_pengganti, catatan: k.alasan,
+      }))} />
+      {/* a request its own asker turned down is `sendiri` too, but nothing was approved */}
+      <DaftarRingkas judul="Persetujuan atas permintaan sendiri" baris={(ring.persetujuan ?? []).filter((p) => p.sendiri === true && p.keputusan !== "ditolak").map((p) => ({
+        nomor: p.nomor, teks: JUDUL_JENIS[p.jenis_aksi] ?? p.jenis_aksi.replaceAll("_", " "), ...(p.nilai_banding ? { nilai: f(p.nilai_banding) } : {}), catatan: p.catatan,
+      }))} />
+      {/* the same group as "Keluar" on Kas harian: supplier payments belong to it; a bank deposit and a transfer to the office cash do not (decision 340) */}
+      <DaftarRingkas judul="Kas keluar" baris={[
+        ...(ring.kas_keluar ?? []).map((k) => ({ teks: awalBesar(labelJenisKas(k.jenis)), nilai: f(k.jumlah), catatan: k.catatan })),
+        ...(ring.bayar_supplier ?? []).map((b) => ({ teks: `${labelJenisKas("bayar_supplier")} ${b.supplier_nama}`, nilai: f(b.jumlah), catatan: b.referensi })),
+      ]} />
+      <DaftarRingkas judul="Diskon" baris={(ring.diskon ?? []).map((d) => ({ nomor: d.nomor, nilai: f(d.jumlah) }))} />
+      <DaftarRingkas judul="Tempo hari ini" baris={(ring.tempo_hari_ini ?? []).map((t) => ({ nomor: t.nomor, teks: t.pembeli_nama, nilai: f(t.jumlah) }))} />
     </article>
   );
 }
