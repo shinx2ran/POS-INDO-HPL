@@ -7,7 +7,8 @@
 #
 # Started only by hand, guarded like the production release in rilis.yml: the owner's account, first attempt (no
 # Re-run), default branch, the production project id typed in. Same sign-in (workload identity, no key, no secret).
-# Same concurrency group as rilis.yml, so it never runs at the same time as a release.
+# Its own queue, not the release's: it only reads the live database's backups, and in the group rilis a waiting release
+# could be cancelled or held up by a drill of an hour.
 name: Uji pulih cadangan
 run-name: "Uji pulih cadangan: ${{ inputs.cara }}"
 
@@ -30,9 +31,9 @@ on:
 
 permissions: {}
 
-# One at a time with the release: they must never overlap.
+# Two drills never overlap.
 concurrency:
-  group: rilis
+  group: uji-pulih
   cancel-in-progress: false
 
 defaults:

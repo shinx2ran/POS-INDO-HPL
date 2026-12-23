@@ -202,7 +202,7 @@ describe("uji-pulih.yml (the restore drill, spec 12.3 #12)", () => {
   const pulih = baca("uji-pulih.yml");
   it("the production gate, checked twice, and the release's sign-in after it; only that job may ask for a token", () => {
     assert.deepEqual(Object.keys(pulih.on), ["workflow_dispatch"]);
-    assert.deepEqual(pulih.concurrency, rilis.concurrency);
+    assert.deepEqual(pulih.concurrency, { group: "uji-pulih", "cancel-in-progress": false });
     const s = pulih.jobs.pulih.steps;
     for (const r of [pulih.jobs["periksa-awal"].steps[0].run, s.find((x) => x.id === "precheck").run]) {
       for (const p of [/\$KONFIRMASI" != "kasir-toko-ih"/, /\$RUN_ATTEMPT" != "1"/, /\$ACTOR_ID" != "6465917"/, /\$EVENT_NAME" != "workflow_dispatch"/, /refs\/heads\/\$DEFAULT_BRANCH/]) assert.match(r, p);

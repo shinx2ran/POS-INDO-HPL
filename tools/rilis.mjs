@@ -225,6 +225,21 @@ async function tungguSiap(proyek, ins) {
   return ins;
 }
 
+/** One patch; while Google answers that another operation runs (the nightly backup, for example), waits and asks again. */
+async function patchSabar(args) {
+  const maks = Number(process.env.POS_TUNGGU_MAKS_DETIK ?? 1200) * 1000;
+  const awal = Date.now();
+  for (;;) {
+    try {
+      return gcloud(args, { tangkap: true, env: { ...process.env, CLOUDSDK_CORE_DISABLE_PROMPTS: "1" } });
+    } catch (err) {
+      if (!/another operation|operationInProgress|HTTPError 409/i.test(String(err instanceof Error ? err.message : err)) || Date.now() - awal > maks) throw err;
+      console.log(`pastikan-instance: ${INSTANCE} is busy with another operation; waiting`);
+      await tidur(Number(process.env.POS_TUNGGU_JEDA_DETIK ?? 30) * 1000);
+    }
+  }
+}
+
 /**
  * Production only: switches on the safety settings that are missing (setelanKurang), stage by stage, and reads them back
  * after each. A backup or recovery setting that is still off stops the release before the migrations and the app; the
@@ -250,8 +265,7 @@ async function pastikanSetelanProduksi(proyek) {
     console.log(`pastikan-instance: switching on: ${sebut(kurang)}`);
     try {
       // `gcloud beta` is a separate component; without the variable gcloud would ask before installing it on the runner
-      gcloud([...(tahap === 3 ? ["beta"] : []), "sql", "instances", "patch", INSTANCE, `--project=${proyek}`, ...kurang.flatMap((k) => k.flag)],
-        { tangkap: true, env: { ...process.env, CLOUDSDK_CORE_DISABLE_PROMPTS: "1" } });
+      await patchSabar([...(tahap === 3 ? ["beta"] : []), "sql", "instances", "patch", INSTANCE, `--project=${proyek}`, ...kurang.flatMap((k) => k.flag)]);
       await tungguSiap(proyek, bacaInstance(proyek));
       const masih = baca(tahap);
       if (masih.length) throw new Error(`the change was accepted, but still off on ${INSTANCE}: ${sebut(masih)}`);

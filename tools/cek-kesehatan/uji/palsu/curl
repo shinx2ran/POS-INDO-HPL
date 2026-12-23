@@ -33,6 +33,7 @@ case "$url" in
   https://firebase.googleapis.com/v1beta1/projects/*) key=firebaseproject ;;
   https://identitytoolkit.googleapis.com/*) key=authconfig ;;
   https://firebasedataconnect.googleapis.com/*) key=dataconnect ;;
+  https://sqladmin.googleapis.com/v1/projects/*/backups*) key=backups ;;
   https://sqladmin.googleapis.com/*) key=sql ;;
   https://iam.googleapis.com/v1/projects/*/serviceAccounts/*) key=iamsa ;;
   *) key=unknown ;;

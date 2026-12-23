@@ -86,11 +86,22 @@ describe("the restore drill", () => {
     assert.match(tolakTujuan({ proyek: PROD, tujuan: "uji-pulih-1 --async" }), /must start with/);
   });
 
-  it("refuses an instance that already exists (a restore would replace it)", () => {
-    const h = drill(["--tujuan", "uji-pulih-1", "--jalankan"], [g("^sql instances list .*--filter=name=uji-pulih-1 ", siap()), DAFTAR, PULIH]);
+  it("an earlier copy still exists: a new drill is refused, and looking says so and which name to delete", () => {
+    const ada = g("^sql instances list", j([{ name: "pos-instance" }, { name: "uji-pulih-1" }]));
+    const h = drill(["--jalankan"], [ada, DAFTAR, PULIH]);
     assert.equal(h.status, 1);
-    assert.match(h.galat, /uji-pulih-1 already exists/);
+    assert.match(h.galat, /refused: an earlier copy still exists: uji-pulih-1\./);
     assert.deepEqual(h.tulis, []);
+    const lihat = drill([], [ada, DAFTAR]);
+    assert.equal(lihat.status, 1);
+    assert.match(lihat.keluar, /NOT OK: an earlier copy still exists: uji-pulih-1\.[^]*nothing was created/);
+  });
+
+  it("the newest good backup is older than two days: NOT OK, although later ones exist that failed", () => {
+    const tua = g("^sql backups list", j([b("x", "2026-12-20T18:10:00Z"), b("y", "2026-12-28T18:10:00Z", { state: "FAILED" })]));
+    const h = drill([], [g("^sql instances list", TIDAK_ADA), tua]);
+    assert.equal(h.status, 1);
+    assert.match(h.keluar, /NOT OK: that backup is 9 days old/);
   });
 
   it("the newest successful backup of pos-instance is taken, never a failed one or another instance's", () => {
@@ -155,5 +166,12 @@ describe("the restore drill", () => {
     assert.equal(tiada.status, 1);
     assert.match(tiada.galat, /nothing was deleted/);
     assert.deepEqual(tiada.tulis, []);
+  });
+
+  it("--hapus: a copy that refuses the loosening is deleted all the same, and the leftover backups are named", () => {
+    const h = drill(["--hapus", "uji-pulih-1"], [g("^sql instances list", siap(), TIDAK_ADA), g("^sql instances patch", { status: 1, galat: "HTTPError 400: invalid state" }), g("^sql instances delete uji-pulih-1 ")]);
+    assert.equal(h.status, 0, h.semua);
+    assert.equal(h.tulis.length, 2);
+    assert.match(h.keluar, /backups may stay behind[^]*DELETED uji-pulih-1/);
   });
 });

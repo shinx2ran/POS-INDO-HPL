@@ -288,13 +288,15 @@ If you choose something stronger in the Google console (more backups kept, more 
 
 **The practice copy has no backups, on purpose.** Switching them on would end its free trial, and it holds no real data.
 
-**Reading the health check** (Actions, Cek kesehatan, choose `produksi`). The four rows that start with **Database** must say PASS. FAIL means that setting is off: run a production release, and tell me. "no pos-instance yet" (NOTE) is normal before the first production release. In `latihan` the row says "off on purpose", which is correct. The row **Users cannot create their own account** must say PASS too; if it does not, send me a screenshot.
+**Reading the health check** (Actions, Cek kesehatan, choose `produksi`). The four rows that start with **Database** and the row **Newest good database backup** must say PASS (the last one may say "none yet" on the first day). The last one matters most: the setting can be on while the nightly backup fails, and it says FAIL when the newest good backup is more than 2 days old. **Restore-drill copy left behind** appears only when a copy still has to be deleted. Look at this check every Monday. FAIL means that setting is off: run a production release, and tell me. "no pos-instance yet" (NOTE) is normal before the first production release. In `latihan` the row says "off on purpose", which is correct. The row **Users cannot create their own account** must say PASS too; if it does not, send me a screenshot.
 
 **The restore drill.** It copies the newest backup into a new, separate database and measures how long that takes. It never touches the live database. It needs at least one finished backup, so do it the morning after the first production release. **Do not start selling with the app before it has worked once.**
 
-1. GitHub: Actions, **Uji pulih cadangan**, Run workflow. Leave the branch as it is, choose **pulihkan**, type the production project id, press Run workflow. (**lihat** only shows which backup it would use.)
+1. GitHub: Actions, **Uji pulih cadangan**, Run workflow. Leave the branch as it is, choose **pulihkan**, type the production project id, press Run workflow. (**lihat** only shows which backup it would use and whether an old copy is still there; it also ends with a red cross when the newest backup is more than 2 days old.) A new copy is refused while an old one exists.
 2. Wait for the green tick and open the run. The summary says `RESTORED into uji-pulih-... in ... minutes`: how long a real rescue would take. Write down the date and the minutes. It must also say `periksa_aturan('produksi') on the restored copy: ok`: the app's rules are all present in the copy.
 3. Copy the name `uji-pulih-...` from the summary. Run the workflow again with **hapus**, the project id and that name. Until then the copy costs money, and it holds all your data. This workflow cannot delete `pos-instance`: it accepts only names that start with `uji-pulih-`.
+
+Repeat the drill every three months, and after a big change to the database.
 
 A red cross: send me a screenshot of the run's summary. If the drill made a copy, delete it with step 3 all the same.
 

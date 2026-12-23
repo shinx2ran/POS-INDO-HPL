@@ -94,6 +94,7 @@ READ_PERMS=(
   "Deploy account roles = B8/C6 (read from the project's role list)|resourcemanager.projects.getIamPolicy"
   "SQL Connect (Data Connect) service|firebasedataconnect.services.list"
   "Cloud SQL instance|cloudsql.instances.list"
+  "Newest good database backup|cloudsql.backupRuns.list"
   "Functions runtime account pos-fungsi|iam.serviceAccounts.get"
 )
 
@@ -602,16 +603,23 @@ check_sql() {
   api GET "https://sqladmin.googleapis.com/v1/projects/${PROJECT_ID}/instances"
   [ "$HTTP" = dry ] && { dry_row "$c" "$p"; return; }
   [ "$HTTP" = 200 ] || { cannot "$c" "$p"; return; }
+  if [ "$(j '(.warnings // []) | length')" != 0 ]; then
+    row CANNOT-READ "$c" "Google could not list every database just now (a region was unreachable): run this check again in an hour"; return
+  fi
   local lines; lines="$(j '.items[]? | "\(.name) \(.region // "?") \(.state // "?")"')"
   if [ -z "$lines" ]; then
     row NOTE "$c" "none yet. Expected: the pipeline creates it at stage 5. Not a failure"; check_backups; return
   fi
-  local name region state list=()
+  local name region state v list=()
   while read -r name region state; do
     list+=("$name in $region ($state)"); REGION_FOUND+=("Cloud SQL $name: $region")
     [ "$region" = "$EXPECTED_REGION" ] || REGION_BAD+=("Cloud SQL $name is in $region")
   done <<<"$lines"
-  row NOTE "$c" "exists: ${list[*]}"
+  v="$(j '.items[]? | select(.name == "pos-instance") | .state // "?"')"
+  if [ "$LABEL" = produksi ] && [ -n "$v" ] && [ "$v" != RUNNABLE ]; then row FAIL "$c" "pos-instance is $v, not RUNNABLE: run this check again in an hour; still so: tell the agent at once"
+  else row NOTE "$c" "exists: ${list[*]}"; fi
+  v="$(j '[.items[]?.name | select(startswith("uji-pulih-"))] | join(", ")')"
+  [ -z "$v" ] || row FAIL "Restore-drill copy left behind" "$v holds a full copy of the store's data and costs money: run \"Uji pulih cadangan\" with hapus and that name"
   check_backups
 }
 
@@ -624,19 +632,37 @@ check_backups() { # reads the instance list check_sql has just fetched; the rele
     else row NOTE "$c" "off on purpose: switching them on would end the practice copy's free trial, and it holds no real data"; fi
     return
   fi
-  if [ -z "$on" ]; then row NOTE "$c" "no pos-instance yet, so nothing to check; the first production release switches backups on"; return; fi
-  if [ "$on" = true ]; then row PASS "$c" "daily backup is on, $(j "$db | .backupConfiguration.backupRetentionSettings.retainedBackups // \"?\"") kept"
-  else row FAIL "$c" "daily backup is OFF: $fix"; fi
+  if [ -z "$on" ]; then row NOTE "$c" "no pos-instance yet, so nothing to check; the first production release switches backups on. If the shop already sells with the app, this is an EMERGENCY: sell on paper and tell the agent"; return; fi
+  v="$(j "$db | .backupConfiguration.backupRetentionSettings.retainedBackups // 0")"
+  if [ "$on" != true ]; then row FAIL "$c" "daily backup is OFF: $fix"
+  elif [ "$v" -lt 7 ]; then row FAIL "$c" "daily backup is on, but only $v kept instead of 7: $fix"
+  else row PASS "$c" "daily backup is on, $v kept"; fi
   c="Database point-in-time recovery"
-  if [ "$(j "$db | .backupConfiguration.pointInTimeRecoveryEnabled == true")" = true ]; then row PASS "$c" "on, $(j "$db | .backupConfiguration.transactionLogRetentionDays // \"?\"") days of logs"
-  else row FAIL "$c" "OFF: $fix"; fi
+  v="$(j "$db | .backupConfiguration.transactionLogRetentionDays // 0")"
+  if [ "$(j "$db | .backupConfiguration.pointInTimeRecoveryEnabled == true")" != true ]; then row FAIL "$c" "OFF: $fix"
+  elif [ "$v" -lt 7 ]; then row FAIL "$c" "on, but only $v days of logs instead of 7: $fix"
+  else row PASS "$c" "on, $v days of logs"; fi
   c="Database deletion protection"
-  if [ "$(j "$db | .deletionProtectionEnabled == true")" = true ]; then row PASS "$c" "on"
-  else row FAIL "$c" "OFF: $fix"; fi
+  if [ "$(j "$db | .deletionProtectionEnabled == true")" != true ]; then row FAIL "$c" "OFF: $fix"
+  elif [ "$(j "$db | .retainBackupsOnDelete == true and .finalBackupConfig.enabled == true")" != true ]; then row FAIL "$c" "on, but the backups would not be kept after a deletion: $fix"
+  else row PASS "$c" "on, and backups are kept after a deletion"; fi
   c="Database backups stored in Jakarta"
   v="$(j "$db | .backupConfiguration.location // empty")"
   if [ "$v" = "$EXPECTED_REGION" ]; then row PASS "$c" "$v"
   else row FAIL "$c" "${v:-not set, so Google chooses a wider area}, not $EXPECTED_REGION: $fix"; fi
+  [ "$on" = true ] && check_backup_baru "$(j '.items[]? | select(.name == "pos-instance") | .createTime // empty')"
+  return 0
+}
+
+check_backup_baru() { # check_backup_baru CREATE_TIME: the setting says nothing about daily backups that keep failing
+  local c="Newest good database backup" batas last
+  batas="$(date -u -d '-48 hours' +%Y-%m-%dT%H:%M:%S)"
+  api GET "https://sqladmin.googleapis.com/v1/projects/${PROJECT_ID}/backups?pageSize=500"
+  [ "$HTTP" = 200 ] || { cannot "$c" "cloudsql.backupRuns.list"; return; }
+  last="$(j '[.backups[]? | select(.state == "SUCCESSFUL" and ((.instance // "") | split("/") | last) == "pos-instance") | .backupInterval | (.endTime // .startTime // "")] | max // empty')"
+  if [ -n "$last" ] && [[ "$last" > "$batas" ]]; then row PASS "$c" "${last:0:16} UTC"
+  elif [ -z "$last" ] && [[ "$1" > "$batas" ]]; then row NOTE "$c" "none yet: the database is new. Run this check again tomorrow; then it must say PASS"
+  else row FAIL "$c" "$([ -n "$last" ] && echo "the newest is of ${last:0:16} UTC, more than 2 days old" || echo "none at all"): the daily backup keeps failing. Tell the agent today"; fi
 }
 
 check_region() {

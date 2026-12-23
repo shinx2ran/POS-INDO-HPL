@@ -30,7 +30,7 @@ To do:
 - [ ] **Blaze on the production project**: Upgrade → Blaze → **choose the same billing account** (do not make a second one).
 - [ ] **Paid, not Free trial**: console.cloud.google.com/billing → your account → Overview. If it says "Free trial account", click **Activate**. (A free-trial account stops the projects after 90 days.)
 - [ ] **Budget alert** Rp 500,000/month, e-mails at 50/90/100% (Billing → Budgets & alerts → Create budget, all projects).
-- [ ] ⏸️ **Second owner**: wait. Your projects are inside a Google Cloud organization, whose rules may refuse a @gmail.com owner. I tell you after the check (stage 3).
+- [ ] **Second owner**: no longer waiting (checked: the rules allow a @gmail.com owner). Choose one person you trust fully, with 2-Step Verification on, then follow Step 8 of `docs/job1-guide-firebase.md`. Before the first selling day.
 - [ ] Gemini in Firebase: **off** (not needed).
 - [ ] Nothing else created: no database, no SQL Connect / Data Connect, no Cloud SQL, no Hosting, no Storage.
 

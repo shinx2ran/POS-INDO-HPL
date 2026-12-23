@@ -8,6 +8,8 @@
 3. Sudah 10 menit: catat isi keranjang. Nyalakan ulang PC. Buka **Riwayat** dan cek
    apakah nota tadi sudah ada. Kalau sudah ada, jangan dibuat lagi.
 4. Masih gagal, atau listrik mati: **tulis di buku nota** dan telepon pemilik.
+5. **Sudah ditulis di buku: tekan Kosongkan.** Tombolnya mati? Nyalakan ulang PC.
+   Jangan tekan Proses lagi untuk penjualan itu, walau internet sudah kembali.
 
 ## B. Menulis nota kertas
 - **Barang CV: buku CV. Barang toko pribadi: buku toko pribadi. Jangan dicampur.**
@@ -27,7 +29,9 @@
 - Pakai **harga biasa**, tanpa diskon tambahan, atau **Tahan** nota (perlu koneksi).
 
 ## E. Sesudah aplikasi normal: masukkan nota kertas (hari yang sama bila bisa)
-1. Cek **Riwayat** dulu: nota yang "mungkin sudah di aplikasi" jangan dimasukkan lagi.
+1. Nota bertanda "mungkin sudah di aplikasi": **pemilik** yang mengecek **Riwayat**, dengan
+   tanggal diatur ke tanggal di kertas (cocokkan jam, pembeli, total). Kasir tidak bisa melihat
+   semua nota. **Belum dicek pemilik = jangan dimasukkan.**
 2. Buka **Kas harian**, buka laci bila belum. Masukkan uang amplop ke laci.
 3. Buka **Kasir**, tekan **Nota kertas** (Kasir, kasir senior, atau pemilik).
 4. Isi **Nomor nota kertas** dan **Tanggal nota kertas**. Isi barang dan cara bayar.
@@ -36,7 +40,7 @@
 7. Tekan **Proses nota kertas (F9)**, isi **Alasan**, **Minta persetujuan**.
 8. Penyetuju ketik PIN lalu **Setujui**. Tunggu "Nota kertas ... tersimpan".
 9. Tulis "SUDAH DIMASUKKAN" di kertas. Aplikasi tidak mencetak nota ini.
-10. **Pemeriksa: pemilik.** Di **Riwayat**, cari "kertas" dan cocokkan dengan buku.
+10. **Pemeriksa: pemilik.** Di **Riwayat**, atur tanggal, cari "kertas", cocokkan dengan buku.
 
 ## Perlengkapan (selalu ada di meja kasir)
 [ ] Buku nota bernomor CV  [ ] Buku nota bernomor toko pribadi  [ ] Kalkulator

@@ -99,6 +99,8 @@ for p in firebase.projects.get firebasehosting.sites.update \
 sort -u -o "$FAKE_BASE/held.txt" "$FAKE_BASE/held.txt"
 echo '{}' >"$FAKE_BASE/dataconnect.json"
 echo '{}' >"$FAKE_BASE/sql.json"
+backups() { echo '{"backups":[{"name":"projects/p/backups/a","instance":"pos-instance","state":"SUCCESSFUL","backupInterval":{"endTime":"'"$1"'"}},{"name":"projects/p/backups/b","instance":"pos-instance","state":"FAILED","backupInterval":{"endTime":"'"$(date -u +%FT%TZ)"'"}},{"name":"projects/p/backups/c","instance":"uji-pulih-1","state":"SUCCESSFUL","backupInterval":{"endTime":"'"$(date -u +%FT%TZ)"'"}}]}'; }
+backups "$(date -u -d '-20 hours' +%FT%TZ)" >"$FAKE_BASE/backups.json"
 
 run() { # run NAME [extra args...]: runs the check in scenario dir $T/NAME; sets RC, OUT, ERR, SUM
   local name="$1"; shift
@@ -358,13 +360,13 @@ has "rows before the stop are written" "| Project name and number | ✅ **PASS**
 hasnot "rows after the stop are not invented" "| Email/Password sign-in on (A6) |" "$SUM"
 
 echo "20. Production database: backups, point-in-time recovery, deletion protection, Jakarta"
-dbset() { mkdir -p "$T/$1"; echo '{"items":[{"name":"uji-pulih-1","region":"asia-southeast2","state":"RUNNABLE","settings":{}},{"name":"pos-instance","region":"asia-southeast2","state":"RUNNABLE","settings":'"$2"'}]}' >"$T/$1/sql.json"; }
-ALLON='{"deletionProtectionEnabled":true,"backupConfiguration":{"enabled":true,"location":"asia-southeast2","pointInTimeRecoveryEnabled":true,"transactionLogRetentionDays":7,"backupRetentionSettings":{"retainedBackups":7}}}'
+dbset() { mkdir -p "$T/$1"; echo '{"items":[{"name":"pos-instance-2","region":"asia-southeast2","state":"RUNNABLE","settings":{}},{"name":"pos-instance","region":"asia-southeast2","state":"'"${3:-RUNNABLE}"'","createTime":"'"${4:-2026-12-28T15:00:00Z}"'","settings":'"$2"'}]}' >"$T/$1/sql.json"; }
+ALLON='{"deletionProtectionEnabled":true,"retainBackupsOnDelete":true,"finalBackupConfig":{"enabled":true,"retentionDays":30},"backupConfiguration":{"enabled":true,"location":"asia-southeast2","pointInTimeRecoveryEnabled":true,"transactionLogRetentionDays":7,"backupRetentionSettings":{"retainedBackups":7}}}'
 dbset dbon "$ALLON"; run dbon --label produksi
 eq "all on: exit code 0" "$RC" 0
 has "backups PASS" "| Database backups | ✅ **PASS** | daily backup is on, 7 kept |" "$SUM"
 has "point-in-time recovery PASS" "| Database point-in-time recovery | ✅ **PASS** | on, 7 days of logs |" "$SUM"
-has "deletion protection PASS" "| Database deletion protection | ✅ **PASS** | on |" "$SUM"
+has "deletion protection PASS" "| Database deletion protection | ✅ **PASS** | on, and backups are kept after a deletion |" "$SUM"
 has "location PASS" "| Database backups stored in Jakarta | ✅ **PASS** | asia-southeast2 |" "$SUM"
 dbset dboff '{"deletionProtectionEnabled":false,"backupConfiguration":{"enabled":false,"startTime":"03:00"}}'; run dboff --label produksi
 eq "all off: exit code 1" "$RC" 1
@@ -385,6 +387,28 @@ has "practice: off on purpose is a NOTE" "| Database backups | ℹ️ **NOTE** |
 hasnot "practice: no other database row" "Database point-in-time recovery" "$SUM"
 dbset laton "$ALLON"; run laton
 has "practice with backups on is pointed out" "| Database backups | ℹ️ **NOTE** | ON in the practice copy" "$SUM"
+
+has "a backup of the last two days PASS" "| Newest good database backup | ✅ **PASS** |" "$T/dbon.summary.md"
+hasnot "no drill copy: no row about one" "Restore-drill copy" "$T/dbon.summary.md"
+dbset dblemah "$(echo "$ALLON" | sed 's/"retainedBackups":7/"retainedBackups":1/; s/"transactionLogRetentionDays":7/"transactionLogRetentionDays":1/; s/"retainBackupsOnDelete":true/"retainBackupsOnDelete":false/')"; run dblemah --label produksi
+eq "weaker than the release demands: 3 FAIL" "$(grep -c '^| Database .*FAIL' "$SUM")" 3
+dbset dbgagal "$ALLON"; backups "$(date -u -d '-60 hours' +%FT%TZ)" >"$T/dbgagal/backups.json"; run dbgagal --label produksi
+eq "daily backups keep failing: exit code 1" "$RC" 1
+has "and says so" "| Newest good database backup | ❌ **FAIL** | the newest is of" "$SUM"
+dbset dbtanpa "$ALLON" RUNNABLE 2026-12-01T15:00:00Z; echo '{}' >"$T/dbtanpa/backups.json"; run dbtanpa --label produksi
+has "no backup at all, database not new: FAIL" "| Newest good database backup | ❌ **FAIL** | none at all" "$SUM"
+dbset dbbaru "$ALLON" RUNNABLE "$(date -u -d '-3 hours' +%FT%TZ)"; echo '{}' >"$T/dbbaru/backups.json"; run dbbaru --label produksi
+eq "a database of today has none yet: exit code 0" "$RC" 0
+has "as a NOTE" "| Newest good database backup | ℹ️ **NOTE** | none yet" "$SUM"
+dbset dbtolak "$ALLON"; echo '{"error":{"code":403,"message":"no","status":"PERMISSION_DENIED"}}' >"$T/dbtolak/backups.json"; echo 403 >"$T/dbtolak/backups.code"; run dbtolak --label produksi
+has "the list refused is CANNOT-READ, never PASS" "| Newest good database backup | ⚠️ **CANNOT-READ** |" "$SUM"
+dbset dbhenti "$ALLON" SUSPENDED; run dbhenti --label produksi
+has "a database that does not run is FAIL" "| Cloud SQL instance | ❌ **FAIL** | pos-instance is SUSPENDED" "$SUM"
+mkdir -p "$T/dbwarn"; echo '{"warnings":[{"code":"REGION_UNREACHABLE","region":"asia-southeast2"}]}' >"$T/dbwarn/sql.json"; run dbwarn --label produksi
+has "a list that is not whole is CANNOT-READ" "| Cloud SQL instance | ⚠️ **CANNOT-READ** |" "$SUM"
+hasnot "and not \"none yet\"" "| Cloud SQL instance | ℹ️ **NOTE** | none yet" "$SUM"
+mkdir -p "$T/dbsalin"; sed 's/"pos-instance-2"/"uji-pulih-1"/' "$T/dbon/sql.json" >"$T/dbsalin/sql.json"; run dbsalin --label produksi
+has "a drill copy left behind is FAIL" "| Restore-drill copy left behind | ❌ **FAIL** | uji-pulih-1 holds" "$SUM"
 
 echo "21. End users may not create their own account"
 has "switched off PASS" "| Users cannot create their own account | ✅ **PASS** |" "$T/happy.summary.md"

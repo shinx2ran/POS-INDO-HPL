@@ -99,9 +99,9 @@ New accounts sometimes start as a **Free Trial** account (USD 300 credit for 90 
 
 Note: the Firebase "spend caps" (only for Functions and a few services) are **not** set. Do not set one for Cloud Functions on production; a cap would stop the PIN check during selling.
 
-## Step 8. A second owner you trust (5 minutes; may be done later)
+## Step 8. A second owner you trust (5 minutes; before the first selling day)
 
-**Wait: do this step only after I have answered your organization check (job 2, step B2a).** Your projects belong to a Google Cloud organization whose rules may refuse an outside address such as a `@gmail.com` one. I will tell you when this step can work, or what to do instead.
+The organization check (job 2, step B2a) is answered: the rules allow a `@gmail.com` owner, so this step can be done. A second owner can do everything you can, also delete: choose only someone you trust fully.
 
 Why: if you lose your phone and account, a second owner can still reach the system. Without one, recovery goes through Firebase support.
 
@@ -122,14 +122,14 @@ Check:
 - [ ] Billing account says **Paid account**, not Free trial
 - [ ] Budget alert Rp 500,000 with e-mails
 - [ ] Nothing else created (no database, no SQL Connect, no Hosting, no Storage)
-- [ ] Second owner: waiting for my answer to the organization check (job 2, B2a)
+- [ ] Second owner added and accepted (or: not yet chosen)
 
 Then send me:
 
 > Job 1 done. Blaze on both, Individual billing account, Paid, budget alert on.
 > Practice: <ID>, number <N>
 > Production: <ID>, number <N>
-> Second owner: waiting for the organization check
+> Second owner: added / not yet chosen
 
 Then continue with job 2 (`docs/job2-guide-github-google.md`).
 

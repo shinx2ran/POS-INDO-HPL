@@ -34,9 +34,8 @@ Anda tidak bisa menonaktifkan akun sendiri di aplikasi. Kerjakan berurutan:
 4. Ganti PIN (bagian C).
 5. **Anggota toko**, kedua toko: tidak ada orang asing, peran dan status benar.
 6. **Pengaturan toko**, kedua toko: baca **Rekening bank** huruf demi huruf.
+   Nomor ini tercetak di nota Transfer dan Tempo: kalau diganti orang, uang pembeli masuk ke dia.
 7. **Riwayat perubahan**, kedua toko: ada perubahan yang tidak Anda lakukan?
-8. Cetak satu nota: **Riwayat** > nota terbaru > **Cetak ulang**. Cek nomor rekening.
-   Nota lama mencetak rekening waktu itu; yang dicek nota yang dibuat paling akhir.
-9. Cek mutasi rekening bank. Ada yang aneh: hubungi bank dan pembantu aplikasi.
+8. Cek mutasi rekening bank. Ada yang aneh: hubungi bank dan pembantu aplikasi.
 
 Pembantu aplikasi: ______________________   Bank: ______________________

@@ -601,3 +601,13 @@ project in the Proyek tab.
 **Owner decisions still open:** a limit for commissions a cashier pays from the drawer; whether a commission of an unpaid tempo nota may be
 paid at once; Toko kedua's PPh 21 rate (question 24; the owner said the CV withholds, so 0 % is proposed there).
 
+## Before the first selling day: backups and emergencies (23 Dec 2026, spec decision 415)
+
+- [x] Production release switches backups, rewind and deletion protection on, and stops while they are off.
+- [x] Cek kesehatan rows; restore drill with its workflow; pages in `docs/darurat/`.
+- [ ] Merge into the default branch before the rehearsal (28 Dec): the owner's word.
+- [ ] First production release: read the summary of step "Database instance".
+- [ ] **Go-live condition:** "Uji pulih cadangan" with `pulihkan` green once, minutes written down, copy deleted.
+- [ ] Numbered paper books for both stores, printed price list, cash float, hotspot phone, printed pages at the till.
+
+After opening: a copy outside Google, a lock file for the functions, a second factor for the owner, the branch in Google's production rule.

@@ -31,17 +31,24 @@ export function tolakTujuan({ proyek, tujuan }) {
   return null;
 }
 
+const waktuBackup = (b) => Date.parse(b.backupInterval?.endTime ?? b.backupInterval?.startTime ?? "") || 0;
+
 /** The newest successful backup of pos-instance from `gcloud sql backups list`, or null. */
 export function backupTerbaru(daftar) {
-  const waktu = (b) => Date.parse(b.backupInterval?.endTime ?? b.backupInterval?.startTime ?? "") || 0;
   return daftar
     .filter((b) => b.state === "SUCCESSFUL" && String(b.instance).split("/").at(-1) === INSTANCE && /^projects\/[^/]+\/backups\/[^/]+$/.test(b.name))
-    .sort((x, y) => waktu(y) - waktu(x))[0] ?? null;
+    .sort((x, y) => waktuBackup(y) - waktuBackup(x))[0] ?? null;
 }
 
 /** 20261230-0315, in WIB. */
 function capWaktu(t) {
   return new Date(t.getTime() + 7 * 3600_000).toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-");
+}
+
+/** The drill copies that exist now: each is a full, billed copy of the store's data. */
+function salinan(proyek) {
+  const daftar = json(gcloud(["sql", "instances", "list", `--project=${proyek}`, "--format=json(name)"], { tangkap: true }).keluar.trim() || "[]");
+  return daftar.map((i) => i.name).filter((n) => n.startsWith(AWALAN));
 }
 
 async function tungguOperasi(proyek, op) {
@@ -62,7 +69,9 @@ function hapus(proyek, tujuan) {
   const tolak = tolakTujuan({ proyek, tujuan });
   if (tolak) throw new Error(`refused: ${tolak}`);
   if (!bacaInstance(proyek, tujuan)) throw new Error(`${tujuan} does not exist in ${proyek}; nothing was deleted`);
-  gcloud(["sql", "instances", "patch", tujuan, `--project=${proyek}`, "--no-deletion-protection", "--no-retain-backups-on-delete", "--no-final-backup"]);
+  // a copy that is only half restored may refuse this: the delete is tried all the same
+  const lepas = gcloud(["sql", "instances", "patch", tujuan, `--project=${proyek}`, "--no-deletion-protection", "--no-retain-backups-on-delete", "--no-final-backup"], { boleh: true });
+  if (lepas.status !== 0) console.log(`pulihkan: Google refused to loosen ${tujuan}; its own backups may stay behind: look in the Google console, Cloud SQL, Backups`);
   gcloud(["sql", "instances", "delete", tujuan, `--project=${proyek}`]);
   if (bacaInstance(proyek, tujuan)) throw new Error(`${tujuan} is still there: look in the Google console`);
   console.log(`pulihkan: DELETED ${tujuan}. ${INSTANCE} was not touched`);
@@ -89,22 +98,30 @@ async function utama(argv) {
   const tujuan = a.tujuan ?? `${AWALAN}${capWaktu(waktuSekarang())}`;
   const tolak = tolakTujuan({ proyek, tujuan });
   if (tolak) throw new Error(`refused: ${tolak}`);
-  if (bacaInstance(proyek, tujuan)) throw new Error(`refused: ${tujuan} already exists; a restore would replace everything in it`);
+  const lama = salinan(proyek);
+  if (lama.length) {
+    const pesan = `an earlier copy still exists: ${lama.join(", ")}. Delete it first: run "Uji pulih cadangan" with "hapus" and that name`;
+    if (a.jalankan) throw new Error(`refused: ${pesan}`);
+    console.log(`pulihkan: NOT OK: ${pesan}`);
+  }
 
   const daftar = json(gcloud(["sql", "backups", "list", `--project=${proyek}`, `--filter=instance:${INSTANCE}`, "--format=json(name,instance,state,type,backupInterval)"], { tangkap: true }).keluar.trim() || "[]");
   const backup = backupTerbaru(daftar);
   if (!backup) throw new Error(`${INSTANCE} in ${proyek} has no successful backup yet`);
   console.log(`pulihkan: newest backup of ${INSTANCE}: ${backup.type ?? "?"}, taken ${backup.backupInterval?.endTime ?? backup.backupInterval?.startTime ?? "?"} (UTC)`);
+  const umurJam = (waktuSekarang().getTime() - waktuBackup(backup)) / 3600_000;
+  const tua = !(umurJam <= 48);
+  if (tua) console.log(`pulihkan: NOT OK: that backup is ${Math.floor(umurJam / 24)} days old, so the daily backup keeps failing. Tell the agent today`);
 
   // --async: gcloud itself gives up waiting after 10 minutes, a restore may take longer
   const perintah = ["sql", "backups", "restore", backup.name, `--restore-instance=${tujuan}`, `--project=${proyek}`, "--async", "--format=json"];
   if (!a.jalankan) {
     console.log(`pulihkan: LOOKED ONLY, nothing was created. With --jalankan it would run:\n  gcloud ${perintah.join(" ")}`);
-    return 0;
+    return tua || lama.length ? 1 : 0;
   }
 
   const mulai = Date.now();
-  let baik = true;
+  let baik = !tua;
   try {
     const jawab = json(gcloud(perintah, { tangkap: true }).keluar);
     const op = (Array.isArray(jawab) ? jawab[0] : jawab)?.name;

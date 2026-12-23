@@ -326,6 +326,14 @@ describe("pastikan-instance: the production database is never used without backu
     assert.doesNotMatch(h.ringkasan, /STOPPED/);
   });
 
+  it("another operation is running (the nightly backup): asks again until Google accepts", () => {
+    const sibuk = { status: 1, galat: "ERROR: (gcloud.sql.instances.patch) HTTPError 409: Operation failed because another operation was already in progress." };
+    const h = jalan("produksi", g("^sql instances describe", setelan({ ...LENGKAP, deletionProtectionEnabled: false }), setelan(LENGKAP)), g(PATCH, sibuk, sibuk, {}));
+    assert.equal(h.status, 0, h.semua);
+    assert.equal(h.patch.length, 3);
+    assert.doesNotMatch(h.ringkasan, /STOPPED/);
+  });
+
   it("gcloud shows no settings: the release stops and nothing is sent", () => {
     for (const jawab of [{ keluar: "" }, { keluar: "{}" }]) {
       const h = jalan("produksi", g("^sql instances describe", jawab), g(PATCH));
