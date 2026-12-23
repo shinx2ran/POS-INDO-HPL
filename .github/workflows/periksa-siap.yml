@@ -4,10 +4,12 @@
 #
 # Started only by hand: Actions -> Periksa siap jual -> Run workflow. The owner's account, a first attempt (no Re-run)
 # and the default branch only, for both projects. Same sign-in as the release (workload identity, no key, no secret).
-# A green run means the check ran; whether the store is ready is the last line of the summary. Only a last line that is
-# just SIAP means ready for real selling; SIAP UNTUK GLADI is the rehearsal, SIAP UNTUK LATIHAN the practice copy, and
-# BELUM SIAP means that something is missing or wrong: each [BELUM] line says what, and how to put it right. A line that
-# starts with Reminder counts as OK, but read it. [rev 3.56] Run it again after the test nota of 1 January is cancelled.
+# A green run means the check ran; whether the store is ready is the last line of the summary, the verdict. Only a
+# verdict that is just SIAP means ready for real selling; SIAP UNTUK GLADI is the rehearsal, SIAP UNTUK LATIHAN the
+# practice copy, and BELUM SIAP means that something is missing or wrong: each [BELUM] line says what, and how to put it
+# right. A line that says Reminder counts as OK, but read it. [rev 3.56] Run it again after the test nota of 1 January is
+# cancelled.
+# [rev 3.56] The line before the verdict is always the same note: the check cannot see whether each person can really sign in.
 name: Periksa siap jual
 run-name: "Periksa siap jual: ${{ inputs.lingkungan }}"
 

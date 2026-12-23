@@ -6,7 +6,8 @@
 //   node tools/periksa-siap.mjs --cloud --lingkungan latihan|produksi [--keluar-nol] [--instance ...] [--pengguna ...]
 //   node tools/periksa-siap.mjs --lingkungan lokal [--url <pg url>] [--keluar-nol]
 //
-// The last line: SIAP (real selling), SIAP UNTUK GLADI or SIAP UNTUK LATIHAN (not for real selling), or BELUM SIAP.
+// The verdict, the last line: SIAP (real selling), SIAP UNTUK GLADI or SIAP UNTUK LATIHAN (not for real selling), or
+// BELUM SIAP. [rev 3.56] The line before it is always the same note about signing in.
 // Exit 1 when something is BELUM, unless --keluar-nol is given; a check that could not run always exits 1.
 import { parseArgs } from "node:util";
 import { adalahSkripUtama } from "./lib/koneksi.mjs";
@@ -22,6 +23,8 @@ const OPSI = {
   pengguna: { type: "string" },
   "keluar-nol": { type: "boolean", default: false },
 };
+/** [rev 3.56] Printed after every verdict: the check reads the database, and signing in is not in it. */
+const CATATAN_MASUK = "Note: this check cannot see whether each person can really sign in: let each cashier sign in once before the first selling day";
 const NAMA_MODE = { gladi: "rehearsal", latihan: "practice", asli: "real" };
 
 /** The class of an error, for the public log: never its message, which can name a host, a user or a project. */
@@ -63,6 +66,7 @@ export async function utama(argv, buka = bukaSesuaiLingkungan) {
   }
   for (const m of hasil.mode) console.log(`Mode: ${m.toko} ${m.mode ? `${NAMA_MODE[m.mode]}, checked for selling on ${m.hari}` : "no store yet"}`);
   for (const b of hasil.baris) console.log(`[${b.ok ? "OK" : "BELUM"}] ${b.toko ?? "Database"}: ${b.teks}`);
+  console.log(CATATAN_MASUK);
   console.log(hasil.akhir);
   return hasil.baris.every((b) => b.ok) || a["keluar-nol"] ? 0 : 1;
 }

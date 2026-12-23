@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import YAML from "yaml";
 import { gantiDb, urlDb } from "../lib/koneksi.mjs";
+import { kosongkan } from "../lib/kosongkan.mjs";
 import { terapkanSql } from "../lib/migrasi.mjs";
 import { modeDari, periksaSiap } from "../lib/siap.mjs";
 import { MULAI_JUAL_ASLI, NAMA_NOTA_GLADI, NAMA_NOTA_KOSONG, NAMA_NOTA_LATIHAN, TOKO_PRODUKSI } from "../lib/tahap.mjs";
@@ -24,6 +25,8 @@ const RAHASIA = [UID, KASIR, SENIOR, String(MODAL), "271.828", "Pemilik Uji", "K
   ...Object.values(IDENTITAS).flatMap((t) => Object.values(t)), ...BARANG_UJI.flatMap((b) => [b[1], b[2]]), "BATCH-UJI"];
 const SIAP_GLADI = "SIAP UNTUK GLADI (rehearsal only: NOT ready for real selling)";
 const SIAP_LATIHAN = "SIAP UNTUK LATIHAN (practice only: NOT ready for real selling)";
+/** [rev 3.56] The closing line of every finished run, after the verdict. */
+const CATATAN = "Note: this check cannot see whether each person can really sign in: let each cashier sign in once before the first selling day";
 const HARI = "2027-01-02"; // the day before the first selling day, so the outcome does not depend on when the test runs
 
 const tanpaRahasia = (teks) => {
@@ -139,21 +142,33 @@ describe("a ready database", () => {
     assert.equal(h.status, 0, h.semua);
     assert.match(h.keluar, /^Mode: CV real, checked for selling on \d{4}-\d\d-\d\d\nMode: TOKO2 real, /);
     assert.doesNotMatch(h.keluar, /BELUM/);
-    assert.match(h.keluar, /\nSIAP\n$/);
-    for (const b of h.keluar.trim().split("\n").slice(2, -1)) assert.match(b, /^\[OK\] (CV|TOKO2|Database): /);
+    assert.ok(h.keluar.endsWith(`\n${CATATAN}\nSIAP\n`), h.keluar);
+    for (const b of h.keluar.trim().split("\n").slice(2, -2)) assert.match(b, /^\[OK\] (CV|TOKO2|Database): /);
     assert.match(h.keluar, /\[OK\] CV: A tax setting is in force on the selling day \(PKP: no\)/);
     tanpaRahasia(h.semua);
     assert.deepEqual(await sidikJari(siap.url), awal);
   });
 
-  it("the list of rows: every check once per store, NPWP only for the CV, the stock rule only for the second store", async () => {
+  it("[rev 3.56] the ready database is SIAP on 30 and 31 Dec and on 1, 2 and 3 Jan", async () => {
+    await denganUbahan("tanggal", null, async (k) => {
+      for (const hariIni of ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03"]) {
+        const h = await periksaSiap(k, { lingkungan: "lokal", hariIni });
+        assert.deepEqual(belum(h), [], hariIni);
+        assert.equal(h.akhir, "SIAP", hariIni);
+        tanpaRahasia(JSON.stringify(h));
+      }
+    });
+  });
+
+  it("the list of rows: every check once per store, NPWP only for the CV, the twin links only for the second store", async () => {
     await denganUbahan("daftar", null, async (k) => {
       const h = await periksaSiap(k, { lingkungan: "lokal", hariIni: HARI });
       const bersama = ["toko", "mulai_jual", "nama_nota", "alamat_telepon", "pajak", "barang", "satuan", "harga", "harga_nol", "stok_awal", "modal_awal", "piutang_awal",
-        "kasir", "pemilik", "pin", "pajak_awal", "batch_gladi", "sesi_lama", "nota_lama", "nota_uji", "pembelian_lama", "stok_dini"];
+        "kasir", "pemilik", "pin", "pajak_awal", "batch_gladi", "sesi_lama", "nota_lama", "nota_uji", "pembelian_lama", "stok_dini",
+        "teks_nota", "stok_minus", "koreksi_stok", "nota_ditahan", "sesi_terbuka"];
       const kunci = (t) => h.baris.filter((b) => b.toko === t).map((b) => b.kunci).sort();
       assert.deepEqual(kunci("CV"), [...bersama, "npwp"].sort());
-      assert.deepEqual(kunci("TOKO2"), [...bersama, "stok_minus"].sort());
+      assert.deepEqual(kunci("TOKO2"), [...bersama, "kembaran"].sort());
       assert.deepEqual(kunci(null), ["aturan", "mode_sama", "nama_beda"]);
       assert.equal(h.akhir, "SIAP");
       assert.deepEqual(h.mode, [{ toko: "CV", mode: "asli", hari: "2027-01-03" }, { toko: "TOKO2", mode: "asli", hari: "2027-01-03" }]);
@@ -172,7 +187,7 @@ describe("a ready database", () => {
       const hari = (await k.query("SELECT tanggal_wib(now())::text AS h")).rows[0].h;
       assert.ok(h.keluar.startsWith(`Mode: CV rehearsal, checked for selling on ${hari}\nMode: TOKO2 rehearsal, checked for selling on ${hari}\n`), h.keluar);
       assert.match(h.keluar, /The nota header is the rehearsal text \(not for real selling\)/);
-      assert.ok(h.keluar.endsWith(`\n${SIAP_GLADI}\n`), h.keluar); // never a bare SIAP
+      assert.ok(h.keluar.endsWith(`\n${CATATAN}\n${SIAP_GLADI}\n`), h.keluar); // never a bare SIAP
       tanpaRahasia(h.semua);
     });
   });
@@ -283,7 +298,13 @@ describe("a real-mode database missing one thing at a time", () => {
     ["stok_awal", `DELETE FROM batch_saldo_awal WHERE jenis = 'stok' AND ${t2}`, ["TOKO2:stok_awal"], /No opening stock/],
     ["stok_kosong", `UPDATE batch_saldo_awal SET jumlah_baris = 0, total_nilai = 0, total_qty = 0 WHERE jenis = 'stok' AND ${t2}`, ["TOKO2:stok_awal"], /^The opening stock batch of the second store is empty$/],
     ["modal_awal", [`DELETE FROM batch_saldo_awal WHERE jenis = 'modal_awal' AND ${cv}`, `DELETE FROM sesi_kas WHERE ${cv}`], ["CV:modal_awal"], /No cash float/],
-    ["stok_minus", "UPDATE toko SET stok_minus = 'peringatan'", ["TOKO2:stok_minus"], /not blocked/],
+    ["stok_minus", "UPDATE toko SET stok_minus = 'peringatan'", ["TOKO2:stok_minus"], /not blocked.* choose Blokir at Stok minus of the second store in Pengaturan toko$/],
+    // [rev 3.56] the CV opens without stock, so it must sell below zero
+    ["stok_minus_cv", "UPDATE toko SET stok_minus = 'blokir'", ["CV:stok_minus"], /^Stok minus of the CV is set to Blokir while the CV opens without stock.* choose Peringatan at Stok minus of the CV in Pengaturan toko$/],
+    ["pesan_gladi", `UPDATE toko SET pesan_nota = E'Terima kasih\\n${NAMA_NOTA_GLADI}' WHERE kode = 'CV'`, ["CV:teks_nota"], /^The nota message still holds .*correct Pesan di nota in Pengaturan nota$/],
+    ["merek_gladi", "UPDATE toko SET merek_cetak = 'Gladi' WHERE kode = 'TOKO2'", ["TOKO2:teks_nota"], /^The printed brand still holds .*correct Merek di nota in Pengaturan nota$/],
+    ["teks_latihan", `UPDATE toko SET merek_cetak = 'LATIHAN', pesan_nota = '${NAMA_NOTA_LATIHAN}' WHERE kode = 'CV'`, ["CV:teks_nota"],
+      /^The nota message and the printed brand still hold .*correct Pesan di nota and Merek di nota in Pengaturan nota$/],
     ["kasir_mati", `UPDATE pengguna SET aktif = false WHERE uid = '${KASIR}'`, ["TOKO2:kasir"], /no active cashier/],
     ["kasir_keluar", `UPDATE keanggotaan_toko SET aktif = false WHERE peran = 'kasir' AND ${t2}`, ["TOKO2:kasir"], /no active cashier/],
     // only the senior cashier is left, in both stores and with a PIN
@@ -296,7 +317,7 @@ describe("a real-mode database missing one thing at a time", () => {
     ["sesi_lama", "UPDATE sesi_kas SET tanggal = '2026-12-28', dibuka_pada = '2026-12-28T03:00:00Z'", ["CV:sesi_lama", "TOKO2:sesi_lama"],
       /^A drawer session dated before 2027-01-01 exists: rehearsal data was not emptied, or the cash float was loaded before 1 January/],
     ["sesi_lama_tutup", `UPDATE sesi_kas SET tanggal = '2026-12-31', toko_terbuka = NULL WHERE ${cv}`, ["CV:sesi_lama"], /the cash float was loaded before 1 January/],
-    ["piutang_t2", piutang(TOKO_ID.TOKO2), ["TOKO2:piutang_awal"], /^An opening debts batch is loaded in the second store.* were the CV's debts loaded into the wrong store\?/],
+    ["piutang_t2", piutang(TOKO_ID.TOKO2), ["TOKO2:piutang_awal"], /^Opening debts batches loaded in the second store, where none is planned: 1\. Were the CV's debts loaded into the wrong store/],
     ["aturan", "GRANT EXECUTE ON FUNCTION periksa_aturan(text) TO PUBLIC", ["-:aturan"], /rules are not complete/],
   ];
   for (const [nama, sql, harapan, teks] of KASUS) {
@@ -388,8 +409,8 @@ describe("a real-mode database missing one thing at a time", () => {
       const h = alat(d.url);
       assert.equal(h.status, 1, h.semua);
       assert.match(h.keluar, /\[BELUM\] CV: The address is not filled\n/);
-      assert.match(h.keluar, /\[BELUM\] TOKO2: Selling below zero stock is not blocked\n/);
-      assert.match(h.keluar, /\nBELUM SIAP \(3 rows\)\n$/);
+      assert.match(h.keluar, /\[BELUM\] TOKO2: Selling below zero stock is not blocked: choose Blokir at Stok minus of the second store in Pengaturan toko\n/);
+      assert.ok(h.keluar.endsWith(`\n${CATATAN}\nBELUM SIAP (3 rows)\n`), h.keluar);
       tanpaRahasia(h.semua);
       const n = alat(d.url, ["--keluar-nol"]);
       assert.equal(n.status, 0, n.semua);
@@ -414,14 +435,14 @@ describe("what is not a failure", () => {
     });
   });
 
-  it("opening debts: a reminder while no batch is loaded, never BELUM and never a number", async () => {
+  it("opening debts: a reminder while no batch is loaded, then the number of batches, never BELUM", async () => {
     await denganUbahan("piutang", null, async (k) => {
       assert.equal(teksBaris(await periksaSiap(k, { lingkungan: "lokal", hariIni: HARI }), "CV", "piutang_awal"),
         "Reminder: NO opening debts batch is loaded (right only if nobody owes this store from before the start)");
       await paksa(k, piutang(TOKO_ID.CV));
       const h = await periksaSiap(k, { lingkungan: "lokal", hariIni: HARI });
       assert.deepEqual(belum(h), []);
-      assert.equal(teksBaris(h, "CV", "piutang_awal"), "An opening debts batch is loaded");
+      assert.equal(teksBaris(h, "CV", "piutang_awal"), "Opening debts batches loaded: 1");
       assert.equal(teksBaris(h, "TOKO2", "piutang_awal"), "No opening debts batch is loaded (right: none is planned for the second store)");
     });
   });
@@ -449,6 +470,7 @@ describe("what is not a failure", () => {
       assert.match(teksBaris(n, "TOKO2", "pembelian_lama"), /^Reminder: purchases dated before 2027-01-01: 1 \(/);
       assert.match(teksBaris(n, "TOKO2", "stok_dini"), /^Reminder: opening stock batches loaded before 2026-12-31: 1 \(/);
       assert.match(teksBaris(n, "CV", "pembelian_lama"), /^No purchase/);
+      assert.match(teksBaris(n, "TOKO2", "koreksi_stok"), /^No stock movement/); // the goods of a purchase are not an adjustment
       assert.doesNotMatch(JSON.stringify(n), /500000|500\.000|INV-UJI|Supplier Uji/);
     });
   });
@@ -456,8 +478,8 @@ describe("what is not a failure", () => {
   it("an empty opening stock batch of the CV counts, and the row says that it is empty", async () => {
     await denganUbahan("stok_cv", null, async (k) => {
       const h = await periksaSiap(k, { lingkungan: "lokal", hariIni: HARI });
-      assert.equal(teksBaris(h, "CV", "stok_awal"), "An opening stock batch is loaded (empty: the CV opens without stock)");
-      assert.equal(teksBaris(h, "TOKO2", "stok_awal"), "An opening stock batch is loaded");
+      assert.equal(teksBaris(h, "CV", "stok_awal"), "Opening stock batches with rows: 0 (a batch is loaded, but empty: the CV opens without stock); active items with opening stock: 0 of 8");
+      assert.equal(teksBaris(h, "TOKO2", "stok_awal"), "Opening stock batches with rows: 1; active items with opening stock: 1 of 1");
     });
   });
 
@@ -481,6 +503,208 @@ describe("what is not a failure", () => {
         assert.equal(teksBaris(h, "CV", "pajak_nanti"), pkp === "yes" ? undefined
           : "Reminder: a PKP setting that starts later is entered: compare its start date in Pengaturan pajak with the date on the tax office's letter");
       }
+    });
+  });
+});
+
+// [rev 3.56] the second re-check: what the check did not see, made through the real actions where there is one
+describe("leftovers and settings that only a count can show", () => {
+  const { CV, TOKO2 } = TOKO_ID;
+  const W2 = "2027-01-02T03:00:00Z";
+  const PAGI = "2027-01-03T02:00:00Z";
+  const TUTUP = "UPDATE sesi_kas SET toko_terbuka = NULL, ditutup_pada = '2027-01-01T10:00:00Z', ditutup_oleh = dibuka_oleh";
+  const periksa = (k, hariIni = HARI) => periksaSiap(k, { lingkungan: "lokal", hariIni });
+  /** SIAP, with these reminders besides the ones the ready database has (`${store}:${row}`). */
+  const siapDengan = (h, harapan) => {
+    assert.deepEqual(belum(h), []);
+    assert.equal(h.akhir, "SIAP");
+    const biasa = ["CV:piutang_awal", "CV:stok_dini", "TOKO2:stok_dini", "TOKO2:kembaran", "CV:sesi_terbuka", "TOKO2:sesi_terbuka"];
+    const ingat = h.baris.filter((b) => b.teks.startsWith("Reminder: ")).map((b) => `${b.toko}:${b.kunci}`);
+    assert.deepEqual(ingat.filter((x) => !biasa.includes(x)), harapan.filter((x) => !biasa.includes(x)));
+    for (const x of harapan) assert.ok(ingat.includes(x), x);
+    tanpaRahasia(JSON.stringify(h));
+  };
+  /** The first morning: the day is opened, then one unit is sold for cash. */
+  const pagiPertama = async (k, toko, kode) => {
+    await aksiPada(k, toko, "buka_sesi_kas", { versi: 1, modal_awal: MODAL }, PAGI);
+    return aksiPada(k, toko, "simpan_nota", notaTunai(await satuanDari(k, kode)), PAGI);
+  };
+  const muatStok = (k, toko, nomor, sha, kode, waktu) => aksiPada(k, toko, "muat_saldo_awal", { versi: 1, jenis: "stok", nomor_batch: nomor, berkas_sha256: sha.repeat(32), tanggal: waktu.slice(0, 10),
+    jumlah_baris: 1, total_nilai: 100000, baris: [{ no: 1, kode_barang: kode, qty: "10", biaya_satuan: 10000 }] }, waktu);
+
+  it("the CV opens without stock on Blokir: its first sale is refused, and after the advice it is saved", async () => {
+    await denganUbahan("cv_blokir", null, async (k) => {
+      await aksiPada(k, CV, "simpan_toko", { versi: 1, stok_minus: "blokir" }, W2);
+      assert.deepEqual(belum(await periksa(k)), ["CV:stok_minus"]);
+      await assert.rejects(pagiPertama(k, CV, "UJI-PLF"), /STOK_TIDAK_CUKUP/);
+      await aksiPada(k, CV, "simpan_toko", { versi: 1, stok_minus: "peringatan" }, PAGI);
+      const h = await periksa(k, "2027-01-03");
+      siapDengan(h, []);
+      assert.equal(teksBaris(h, "CV", "stok_minus"), "Selling below zero stock gives a warning only (right: the CV opens without stock)");
+      await aksiPada(k, CV, "simpan_nota", notaTunai(await satuanDari(k, "UJI-PLF")), PAGI);
+    });
+  });
+
+  it("the CV has its own opening stock and is on Blokir: a reminder only", async () => {
+    await denganUbahan("cv_blokir_stok", null, async (k) => {
+      await muatStok(k, CV, "BATCH-UJI-S2", "ba", "UJI-PLF", "2027-01-01T04:00:00Z");
+      const h = await periksa(k);
+      siapDengan(h, []);
+      assert.equal(teksBaris(h, "CV", "stok_minus"), "Selling below zero stock gives a warning only");
+      assert.equal(teksBaris(h, "CV", "stok_awal"), "Opening stock batches with rows: 1; active items with opening stock: 1 of 8");
+      await aksiPada(k, CV, "simpan_toko", { versi: 1, stok_minus: "blokir" }, W2);
+      const n = await periksa(k);
+      siapDengan(n, ["CV:stok_minus"]);
+      assert.match(teksBaris(n, "CV", "stok_minus"), /^Reminder: Stok minus of the CV is set to Blokir: an item without stock in the app cannot be sold/);
+    });
+  });
+
+  it("a debts batch of 28 Dec, and a second one, are a reminder with the numbers", async () => {
+    await denganUbahan("piutang_dini", null, async (k) => {
+      const muat = (nomor, asal, jumlah, sha, hari) => aksiPada(k, CV, "muat_saldo_awal", { versi: 1, jenis: "piutang_awal", nomor_batch: nomor, berkas_sha256: sha.repeat(32), tanggal: hari,
+        jumlah_baris: 1, total_nilai: jumlah, baris: [{ no: 1, kode_pelanggan: "PLG-A", nomor_asal: asal, tanggal_asal: "2026-12-01", jatuh_tempo: "2026-12-31", jumlah }] }, `${hari}T03:00:00Z`);
+      await muat("BATCH-UJI-P1", "UJI-1", 750000, "e1", "2026-12-28");
+      const satu = await periksa(k);
+      siapDengan(satu, ["CV:piutang_awal"]);
+      assert.match(teksBaris(satu, "CV", "piutang_awal"), /^Reminder: opening debts batches loaded: 1, of which before 2026-12-31: 1 \(right only if/);
+      await muat("BATCH-UJI-P2", "UJI-2", 200000, "e2", "2027-01-01");
+      const dua = await periksa(k);
+      siapDengan(dua, ["CV:piutang_awal"]);
+      assert.match(teksBaris(dua, "CV", "piutang_awal"), /^Reminder: opening debts batches loaded: 2, of which before 2026-12-31: 1 \(right only if/);
+      assert.doesNotMatch(JSON.stringify(dua), /750|950|200000/);
+      // both of 1 Jan (31 Dec 00:00 WIB is not before 31 Dec): still two batches
+      await paksa(k, "UPDATE batch_saldo_awal SET dibuat_pada = '2026-12-30T17:00:00Z' WHERE jenis = 'piutang_awal'");
+      assert.match(teksBaris(await periksa(k), "CV", "piutang_awal"), /^Reminder: opening debts batches loaded: 2, of which before 2026-12-31: 0 \(/);
+      await paksa(k, "DELETE FROM batch_saldo_awal WHERE nomor_batch = 'BATCH-UJI-P1'");
+      assert.equal(teksBaris(await periksa(k), "CV", "piutang_awal"), "Opening debts batches loaded: 1");
+    });
+  });
+
+  it("the opening stock is loaded twice: a reminder with the number; an item left out shows in the counts", async () => {
+    await denganUbahan("stok_dua", null, async (k) => {
+      await aksiPada(k, TOKO2, "simpan_barang", { versi: 1, barang: { id: null, kode: "UJI-T3", nama: "Kuas Uji", kategori: "Uji", satuan_dasar: "buah" }, satuan: [{ id: null, satuan: "buah", isi: "1" }] });
+      await aksiPada(k, TOKO2, "ubah_harga", { versi: 1, harga: [{ satuan_jual_id: (await satuanDari(k, "UJI-T3")).id, tingkat: "standar", harga: 30000 }] });
+      const satu = await periksa(k);
+      siapDengan(satu, []);
+      assert.equal(teksBaris(satu, "TOKO2", "stok_awal"), "Opening stock batches with rows: 1; active items with opening stock: 1 of 2");
+      await muatStok(k, TOKO2, "BATCH-UJI-S2", "ba", "UJI-T2", "2027-01-01T04:00:00Z");
+      assert.equal((await k.query("SELECT sum(qty)::int AS q FROM mutasi_stok")).rows[0].q, 20); // 10 were counted
+      const dua = await periksa(k);
+      siapDengan(dua, ["TOKO2:stok_awal"]);
+      assert.match(teksBaris(dua, "TOKO2", "stok_awal"), /^Reminder: opening stock batches with rows: 2; active items with opening stock: 1 of 2 \(right only if/);
+      // an item that is switched off is in neither number
+      await paksa(k, "UPDATE barang SET aktif = false WHERE kode = 'UJI-T2'");
+      assert.match(teksBaris(await periksa(k), "TOKO2", "stok_awal"), /active items with opening stock: 0 of 1 /);
+    });
+  });
+
+  it("twin links: none, one, and one whose item of the CV is switched off", async () => {
+    await denganUbahan("kembar", null, async (k) => {
+      const awal = await periksa(k);
+      siapDengan(awal, ["TOKO2:kembaran"]);
+      assert.match(teksBaris(awal, "TOKO2", "kembaran"), /^Reminder: active items linked to an active item of the CV: 0 of 1; links to a switched-off item: 0 \(right only if the two stores share no item/);
+      const barang = async (kode) => (await satuanDari(k, kode)).barang_id;
+      await aksiPada(k, CV, "simpan_barang", { versi: 1, barang: { id: null, kode: "UJI-C2", nama: "Cat Uji Dua", kategori: "Uji", satuan_dasar: "kaleng" }, satuan: [{ id: null, satuan: "kaleng", isi: "1" }] });
+      await aksiPada(k, CV, "ubah_harga", { versi: 1, harga: [{ satuan_jual_id: (await satuanDari(k, "UJI-C2")).id, tingkat: "standar", harga: 30000 }] });
+      await aksiPada(k, TOKO2, "simpan_barang", { versi: 1, barang: { id: await barang("UJI-T2"), kembaran_kode: "UJI-C2" }, satuan: [] }, W2);
+      const taut = await periksa(k);
+      siapDengan(taut, []);
+      assert.equal(teksBaris(taut, "TOKO2", "kembaran"), "Active items linked to an active item of the CV: 1 of 1; links to a switched-off item: 0");
+      await aksiPada(k, CV, "simpan_barang", { versi: 1, barang: { id: await barang("UJI-C2"), aktif: false }, satuan: [] }, W2);
+      const mati = await periksa(k);
+      siapDengan(mati, ["TOKO2:kembaran"]);
+      assert.match(teksBaris(mati, "TOKO2", "kembaran"), /^Reminder: active items linked to an active item of the CV: 0 of 1; links to a switched-off item: 1 \(once the old stock is gone/);
+    });
+  });
+
+  it("a stock adjustment of 28 Dec is a reminder with the count; the notas, purchases and loads are not counted", async () => {
+    await denganUbahan("koreksi_stok", null, async (k) => {
+      const w = "2026-12-28T03:00:00Z";
+      const s = await satuanDari(k, "UJI-T2");
+      const isi = { barang_id: s.barang_id, arah: "tambah", qty: "5" };
+      const m = await aksiPada(k, TOKO2, "minta_persetujuan", { versi: 1, jenis_aksi: "penyesuaian_stok", alasan: "Uji", rincian: { ...isi, retur_toqoo: false } }, w);
+      const id = m.data.permintaan_persetujuan.id;
+      await aksiPada(k, TOKO2, "putuskan_persetujuan", { versi: 1, permintaan_id: id, keputusan: "disetujui", cara: "pin_di_kasir" }, w);
+      await aksiPada(k, TOKO2, "sesuaikan_stok", { versi: 1, ...isi, alasan: "Uji gladi", biaya_satuan: 10000, persetujuan_id: id }, w);
+      assert.equal((await k.query("SELECT sum(qty)::int AS q FROM mutasi_stok")).rows[0].q, 15); // 10 were counted
+      const h = await periksa(k);
+      siapDengan(h, ["TOKO2:koreksi_stok"]);
+      assert.match(teksBaris(h, "TOKO2", "koreksi_stok"), /^Reminder: stock movements by an adjustment or a stock count dated before the first selling day: 1 \(right only if/);
+      assert.equal(teksBaris(h, "CV", "koreksi_stok"), "No stock movement by an adjustment or a stock count is dated before the first selling day");
+      // a count's movement is the same kind of leftover
+      await paksa(k, `INSERT INTO mutasi_stok SELECT (jsonb_populate_record(m, jsonb_build_object('id', gen_random_uuid(), 'jenis', 'opname', 'tanggal', '2027-01-02'))).* FROM mutasi_stok m WHERE m.jenis = 'penyesuaian'`);
+      assert.match(teksBaris(await periksa(k), "TOKO2", "koreksi_stok"), /before the first selling day: 2 \(/);
+      await paksa(k, "DELETE FROM mutasi_stok WHERE jenis = 'opname'");
+      // one of the first selling day is normal work
+      await paksa(k, "UPDATE mutasi_stok SET tanggal = '2027-01-03' WHERE jenis = 'penyesuaian'");
+      siapDengan(await periksa(k, "2027-01-03"), []);
+      // the movements of a nota do not count: the test nota has its own row
+      await aksiPada(k, CV, "simpan_nota", notaTunai(await satuanDari(k, "UJI-PLF")), "2027-01-01T05:00:00Z");
+      const n = await periksa(k);
+      assert.deepEqual(belum(n), ["CV:nota_uji"]);
+      assert.match(teksBaris(n, "CV", "koreksi_stok"), /^No stock movement/);
+    });
+  });
+
+  it("held carts from before the first selling day are a reminder with the count until they are finished", async () => {
+    await denganUbahan("ditahan", null, async (k) => {
+      const tahan = (waktu) => aksiPada(k, CV, "tahan_nota", { versi: 1, nama_tahan: "Uji", keranjang: { baris: [] } }, waktu);
+      for (const w of ["2026-12-28T03:00:00Z", "2027-01-02T16:59:59Z", "2027-01-02T17:00:00Z"]) await tahan(w); // the last is 3 Jan 00:00 WIB
+      const h = await periksa(k);
+      siapDengan(h, ["CV:nota_ditahan"]);
+      assert.match(teksBaris(h, "CV", "nota_ditahan"), /^Reminder: held notas from before the first selling day that are still waiting: 2 \(/);
+      await paksa(k, "UPDATE nota_ditahan SET status = CASE WHEN dibuat_pada < '2027-01-01' THEN 'dibuang' ELSE 'dilanjutkan' END WHERE dibuat_pada < '2027-01-02T17:00:00Z'");
+      const n = await periksa(k);
+      siapDengan(n, []);
+      assert.equal(teksBaris(n, "CV", "nota_ditahan"), "No held nota from before the first selling day is still waiting");
+    });
+  });
+
+  it("the emptying puts the rehearsal's nota message, brand and Blokir back: BELUM until each is corrected", async () => {
+    await denganUbahan("kosong_sisa", `UPDATE toko SET nama_nota = '${NAMA_NOTA_GLADI}', mulai_jual = '2026-12-28'`, async (k) => {
+      await aksiPada(k, CV, "simpan_toko", { versi: 1, stok_minus: "blokir", pesan_nota: NAMA_NOTA_GLADI, merek_cetak: "GLADI" }, "2026-12-28T03:00:00Z");
+      assert.equal((await kosongkan(k, { lingkungan: "lokal", pulihkan: true })).ok, true);
+      for (const [t, id] of Object.entries(TOKO_ID)) await aksiPada(k, id, "simpan_toko", { versi: 1, nama_nota: IDENTITAS[t].nama_nota }, "2026-12-31T03:00:00Z");
+      const soal = (h) => belum(h).filter((x) => /nama_nota|teks_nota|stok_minus/.test(x));
+      assert.deepEqual(soal(await periksa(k)), ["CV:teks_nota", "CV:stok_minus"]);
+      await aksiPada(k, CV, "simpan_toko", { versi: 1, stok_minus: "peringatan", pesan_nota: "Barang yang dibeli\nharap diperiksa", merek_cetak: "GLADIOL UJI" }, W2);
+      const h = await periksa(k);
+      assert.deepEqual(soal(h), []);
+      assert.equal(teksBaris(h, "CV", "teks_nota"), "The nota message and the printed brand hold no rehearsal text");
+      tanpaRahasia(JSON.stringify(h));
+      assert.doesNotMatch(JSON.stringify(h), /GLADIOL|harap diperiksa/);
+      await aksiPada(k, CV, "simpan_toko", { versi: 1, pesan_nota: "* * *", merek_cetak: null }, W2); // signs only: not a rehearsal text
+      assert.deepEqual(soal(await periksa(k)), []);
+    });
+  });
+
+  it("the first drawer was opened by hand on 1 Jan and closed: OK, and the day opens on 3 Jan; one of December does not count", async () => {
+    await denganUbahan("laci_tangan", ["DELETE FROM batch_saldo_awal WHERE jenis = 'modal_awal'", TUTUP, "UPDATE sesi_kas SET batch_saldo_awal_id = NULL"], async (k) => {
+      for (const hari of ["2027-01-01", HARI, "2027-01-03"]) siapDengan(await periksa(k, hari), []);
+      await paksa(k, `UPDATE sesi_kas SET tanggal = '2026-12-31' WHERE toko_id = '${TOKO2}'`);
+      assert.deepEqual(belum(await periksa(k)), ["TOKO2:modal_awal", "TOKO2:sesi_lama"]);
+      await pagiPertama(k, CV, "UJI-PLF");
+    });
+  });
+
+  it("a drawer of an earlier day that is still open is a reminder, and the first cash sale is refused until it is closed", async () => {
+    await denganUbahan("laci_kemarin", null, async (k) => {
+      const buka = "No drawer of an earlier day is still open";
+      const teks = async (hari, toko = "CV") => teksBaris(await periksa(k, hari), toko, "sesi_terbuka");
+      assert.equal(await teks("2027-01-01"), buka); // today's own drawer
+      for (const hari of [HARI, "2027-01-03"]) {
+        siapDengan(await periksa(k, hari), ["CV:sesi_terbuka", "TOKO2:sesi_terbuka"]);
+        assert.equal(await teks(hari), "Reminder: the drawer of an earlier day is still open (drawers: 1): close it in Kas harian before the first sale. Until it is closed every cash sale is refused, "
+          + "also the first one of the first selling day");
+      }
+      const jual = async () => aksiPada(k, CV, "simpan_nota", notaTunai(await satuanDari(k, "UJI-PLF")), PAGI);
+      await assert.rejects(jual(), /SESI_KAS_HARI_LALU/);
+      const id = (await k.query("SELECT id FROM sesi_kas WHERE toko_id = $1", [CV])).rows[0].id;
+      await aksiPada(k, CV, "tutup_sesi_kas", { versi: 1, sesi_kas_id: id, uang_dihitung: MODAL }, W2);
+      assert.equal(await teks(HARI), buka);
+      assert.match(await teks(HARI, "TOKO2"), /^Reminder/); // the other store's own drawer
+      await pagiPertama(k, CV, "UJI-PLF");
+      assert.equal(await teks("2027-01-03"), buka);
     });
   });
 });
@@ -519,7 +743,7 @@ describe("a database built like production, through the cloud route", () => {
     assert.equal(h.status, 1, h.semua);
     assert.equal(h.galat, "");
     assert.equal(h.keluar, ["Mode: CV no store yet", "Mode: TOKO2 no store yet", "[BELUM] CV: The store does not exist yet", "[BELUM] TOKO2: The store does not exist yet",
-      "[OK] Database: The database rules are complete (periksa_aturan)", "BELUM SIAP (2 rows)", ""].join("\n"));
+      "[OK] Database: The database rules are complete (periksa_aturan)", CATATAN, "BELUM SIAP (2 rows)", ""].join("\n"));
     assert.equal(awan(prod, ["--keluar-nol"]).status, 0);
   });
 
@@ -537,7 +761,7 @@ describe("a database built like production, through the cloud route", () => {
     }
     const h = awan(prod, ["--keluar-nol"]);
     assert.equal(h.status, 0, h.semua);
-    assert.match(h.keluar, /BELUM SIAP \(18 rows\)\n$/);
+    assert.ok(h.keluar.endsWith(`\n${CATATAN}\nBELUM SIAP (18 rows)\n`), h.keluar);
     tanpaRahasia(h.semua);
   });
 
