@@ -175,8 +175,8 @@ describe("purchases in the fake (4.6-4.8)", () => {
   });
 
   /** Asks the owner's approval and gives it at the till (PIN). */
-  const setujui = async (a: AdapterPalsu, jenis: string, rujukan: string) => {
-    const r = await a.aksiSekali("minta_persetujuan", CV, kunciBaru(), { versi: 1, jenis_aksi: jenis, rujukan_id: rujukan, alasan: "Uji", rincian: {} });
+  const setujui = async (a: AdapterPalsu, jenis: string, rujukan: string, rincian: M = {}) => {
+    const r = await a.aksiSekali("minta_persetujuan", CV, kunciBaru(), { versi: 1, jenis_aksi: jenis, rujukan_id: rujukan, alasan: "Uji", rincian });
     expect(r.ok, JSON.stringify([r.kode, r.rincian])).toBe(true);
     const id = (r.data as { permintaan_persetujuan: { id: string } }).permintaan_persetujuan.id;
     expect((await a.putuskanPersetujuan({ toko: CV, kunci: kunciBaru(), permintaan_id: id, keputusan: "disetujui", cara: "pin_di_kasir", catatan: null,
@@ -209,6 +209,57 @@ describe("purchases in the fake (4.6-4.8)", () => {
     const baru = (await beli(a, await form(a, supBenar, "INV-SALAH-1", [{ kode: "LEM-0001", qty: "1", harga: 100_000 }]), CV, lampir)).j;
     expect(baru, JSON.stringify([baru.kode, baru.rincian])).toMatchObject({ ok: true, data: { pembelian: { sisa_utang: 0 } } });
     expect(await kasSisa()).toBe(0);
+  });
+
+  it("[rev 3.56] batalkan_pembelian of a Koreksi replacement frees the drawer cash the Koreksi carried; a transfer stays a credit (as the database)", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    // two seeded suppliers without PPN, so each total is the price
+    const [benar, salah] = [await supplierId(a, "CV Contoh Ekspedisi"), await supplierId(a, "Toko Contoh Bangunan")];
+    const sesi = await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 500_000 });
+    expect(sesi.ok || sesi.kode === "SESI_SUDAH_ADA", JSON.stringify([sesi.kode, sesi.rincian])).toBe(true);
+    const kasBaru = async (jumlah: number) => {
+      const r = await a.aksiSekali("catat_kas_keluar", CV, kunciBaru(), { versi: 1, jenis: "pembelian_tunai", jumlah, catatan: "Beli lem uji" });
+      expect(r.ok, JSON.stringify([r.kode, r.rincian])).toBe(true);
+      return (r.data as { mutasi_uang: { id: string } }).mutasi_uang.id;
+    };
+    const kasSisa = async (mu: string) => (await a.kasPembelianTunai(CV, "2026-01-01")).find((u) => u.mutasiUangId === mu)?.sisa ?? 0;
+    const saldo = async (sup: string) => {
+      const x = (await a.saldoSupplier(CV)).find((s) => s.supplierId === sup);
+      return [x?.utang ?? 0, x?.kredit ?? 0];
+    };
+    const catat = async (sup: string, nomor: string, harga: number, kas: [string, number][] = []) => {
+      const { j } = await beli(a, await form(a, sup, nomor, [{ kode: "LEM-0001", qty: "1", harga }]), CV,
+        { kas_tunai: kas.map(([mutasi_uang_id, jumlah]) => ({ mutasi_uang_id, jumlah })) });
+      expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+      return idBeli(j);
+    };
+    const koreksi = async (id: string, sup: string, nomor: string, harga: number) => {
+      const { versi: _v, bayar: _b, ...pengganti } = muatanPembelian(await form(a, sup, nomor, [{ kode: "LEM-0001", qty: "1", harga }]), harga, { supplierPkpDiketahui: true });
+      const j = await a.aksiSekali("koreksi_pembelian", CV, kunciBaru(), { versi: 1, pembelian_id: id, alasan: "harga salah", pengganti,
+        persetujuan_id: await setujui(a, "koreksi_pembelian", id, { pengganti }) });
+      expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+      return idBeli({ data: (j.data as { pembelian_baru: unknown }).pembelian_baru });
+    };
+    const batal = async (id: string) => a.aksiSekali("batalkan_pembelian", CV, kunciBaru(), { versi: 1, pembelian_id: id, alasan: "supplier salah",
+      persetujuan_id: await setujui(a, "batalkan_pembelian", id) });
+
+    // 100.000 of drawer cash on a bill of 110.000 of the wrong supplier; the price corrected to 100.000, then cancelled
+    const mu = await kasBaru(100_000);
+    const b = await koreksi(await catat(salah, "INV-KOR-1", 110_000, [[mu, 100_000]]), salah, "INV-KOR-1", 100_000);
+    expect(await kasSisa(mu)).toBe(0);
+    expect(await batal(b)).toMatchObject({ ok: true, data: { kredit_supplier: 0 }, peringatan: [] });
+    expect([await kasSisa(mu), await saldo(salah)]).toEqual([100_000, [0, 0]]);
+    await catat(benar, "INV-KOR-1", 100_000, [[mu, 100_000]]);
+    expect([await kasSisa(mu), await saldo(salah), await saldo(benar)]).toEqual([0, [0, 0], [0, 0]]);
+
+    // 40.000 of drawer cash and a transfer of 60.000, two Koreksi: only the cash is freed
+    const m2 = await kasBaru(40_000);
+    const p = await catat(salah, "INV-KOR-2", 110_000, [[m2, 40_000]]);
+    expect((await a.aksiSekali("bayar_supplier", CV, kunciBaru(), { versi: 1, supplier_id: salah, tempat: "rekening", jumlah: 60_000,
+      alokasi: [{ pembelian_id: p, jumlah: 60_000 }] })).ok).toBe(true);
+    const r = await koreksi(await koreksi(p, salah, "INV-KOR-2", 105_000), salah, "INV-KOR-2", 100_000);
+    expect(await batal(r)).toMatchObject({ ok: true, data: { kredit_supplier: 60_000 }, peringatan: [{ kode: "LEBIH_BAYAR_SUPPLIER", rincian: { jumlah: 60_000 } }] });
+    expect([await kasSisa(m2), await saldo(salah)]).toEqual([40_000, [0, 60_000]]);
   });
 
   it("[rev 3.56] a payment reversed without tarik never leaves a bill owing more than its total", async () => {

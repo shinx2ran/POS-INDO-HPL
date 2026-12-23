@@ -1362,15 +1362,22 @@ BEGIN
 END $$;
 
 -- batalkan_pembelian (4.6): {versi, pembelian_id, alasan, persetujuan_id}.
--- [rev 3.56] The drawer cash attached to the cancelled bill (sumber 'kas_tunai') is freed: one negative kas_tunai
--- allocation per cash-out, oldest attachment first, together never more than the credit the bill still has (part of it may
--- have been taken back by a tarik). The cash can then be attached to the purchase entered again, also under another
--- supplier. Only here: koreksi_pembelian carries the payment to the replacement. kredit_supplier and
--- LEBIH_BAYAR_SUPPLIER give the credit that is left after it.
+-- [rev 3.56] The drawer cash that paid the cancelled bill is freed: one negative kas_tunai allocation per cash-out,
+-- together never more than the credit the bill still has (part of it may have been taken back by a tarik). The cash can
+-- then be attached to the purchase entered again, also under another supplier. Freed are, in this order:
+--   1. the cash attached to the bill itself (sumber 'kas_tunai'), oldest attachment first;
+--   2. when the bill is a Koreksi replacement, the cash attached to the bills it replaced (mengganti_pembelian_id, back to
+--      the first), nearest bill first, oldest attachment first: koreksi_pembelian frees nothing, it carries the payments
+--      forward with 'pindahan' rows and the cash row stays on the old bill. At most what each Koreksi on the way
+--      carried. The money first goes back to the bill that holds the cash row (two 'pindahan' rows, dari = the
+--      cancelled bill), so that bill's own balance does not change.
+-- Supplier payments, and credit moved here by bayar_supplier, stay a credit: kredit_supplier and LEBIH_BAYAR_SUPPLIER
+-- give the credit that is left. What a Koreksi to a lower total left as credit on the old bill is not freed here.
 CREATE OR REPLACE FUNCTION _aksi_batalkan_pembelian(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_id uuid; v_alasan text; v_pid uuid; v_total bigint; v_r jsonb; v_peringatan jsonb := '[]';
   v_sup uuid; v_kredit bigint; v_k record; v_j bigint; v_ida uuid;
+  v_kas_di uuid; v_batas bigint; v_lama uuid; v_dibawa bigint; v_p record;
 BEGIN
   PERFORM _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
@@ -1383,17 +1390,40 @@ BEGIN
   SELECT total, supplier_id INTO v_total, v_sup FROM pembelian WHERE id = v_id AND toko_id = v_toko AND jenis = 'pembelian';
   v_r := _balik_pembelian(ctx, v_id, v_alasan, v_pid, 'batalkan_pembelian', coalesce(v_total, 0),
     jsonb_build_object('rujukan_id', v_id));
-  -- [rev 3.56] free the drawer cash of this bill, up to its credit
+  -- [rev 3.56] free the drawer cash of this bill, then that of the bills it replaced, up to its credit
   v_kredit := (v_r ->> 'dibayar')::bigint;
-  FOR v_k IN SELECT a.mutasi_uang_id, sum(a.jumlah)::bigint AS jumlah FROM alokasi_utang_supplier a
-              WHERE a.pembelian_id = v_id AND a.sumber = 'kas_tunai'
-              GROUP BY a.mutasi_uang_id HAVING sum(a.jumlah) > 0 ORDER BY min(a.dibuat_pada), a.mutasi_uang_id LOOP
-    v_j := least(v_k.jumlah, v_kredit);
-    EXIT WHEN v_j <= 0;
-    v_ida := _alokasi_supplier(ctx, v_toko, v_sup, jsonb_build_object('pembelian_id', v_id), -v_j, 'kas_tunai', NULL, v_k.mutasi_uang_id, NULL);
-    PERFORM _audit(ctx, v_toko, 'alokasi_utang_supplier', v_ida::text, NULL, jsonb_build_object('pembelian_id', v_id,
-      'pembagian_ongkir_id', NULL, 'mutasi_uang_id', v_k.mutasi_uang_id, 'jumlah', -v_j, 'sumber', 'kas_tunai'));
-    v_kredit := v_kredit - v_j;
+  v_batas := v_kredit;                      -- what can still be freed at v_kas_di: the credit left, and what was carried from it
+  v_kas_di := v_id;                         -- the bill whose kas_tunai rows are read
+  LOOP
+    FOR v_k IN SELECT a.mutasi_uang_id, sum(a.jumlah)::bigint AS jumlah FROM alokasi_utang_supplier a
+                WHERE a.pembelian_id = v_kas_di AND a.sumber = 'kas_tunai'
+                GROUP BY a.mutasi_uang_id HAVING sum(a.jumlah) > 0 ORDER BY min(a.dibuat_pada), a.mutasi_uang_id LOOP
+      v_j := least(v_k.jumlah, v_batas);
+      EXIT WHEN v_j <= 0;
+      IF v_kas_di <> v_id THEN              -- the money goes back to the bill that holds the cash row
+        FOR v_p IN SELECT * FROM (VALUES (1, v_id, -v_j), (2, v_kas_di, v_j)) x(urut, pembelian_id, jumlah) ORDER BY urut LOOP
+          v_ida := _alokasi_supplier(ctx, v_toko, v_sup, jsonb_build_object('pembelian_id', v_p.pembelian_id), v_p.jumlah, 'pindahan', NULL, NULL,
+            jsonb_build_object('pembelian_id', v_id));
+          PERFORM _audit(ctx, v_toko, 'alokasi_utang_supplier', v_ida::text, NULL, jsonb_build_object('pembelian_id', v_p.pembelian_id,
+            'pembagian_ongkir_id', NULL, 'dari_pembelian_id', v_id, 'jumlah', v_p.jumlah, 'sumber', 'pindahan'));
+        END LOOP;
+      END IF;
+      v_ida := _alokasi_supplier(ctx, v_toko, v_sup, jsonb_build_object('pembelian_id', v_kas_di), -v_j, 'kas_tunai', NULL, v_k.mutasi_uang_id, NULL);
+      PERFORM _audit(ctx, v_toko, 'alokasi_utang_supplier', v_ida::text, NULL, jsonb_build_object('pembelian_id', v_kas_di,
+        'pembagian_ongkir_id', NULL, 'mutasi_uang_id', v_k.mutasi_uang_id, 'jumlah', -v_j, 'sumber', 'kas_tunai'));
+      v_kredit := v_kredit - v_j;
+      v_batas := v_batas - v_j;
+    END LOOP;
+    EXIT WHEN v_batas <= 0;
+    -- one Koreksi back: the bill v_kas_di replaced, and what that Koreksi itself carried from it (the rows of the request
+    -- that made v_kas_di; credit moved later by bayar_supplier does not count)
+    SELECT b.mengganti_pembelian_id, (SELECT coalesce(sum(a.jumlah), 0) FROM alokasi_utang_supplier a
+             WHERE a.pembelian_id = b.id AND a.sumber = 'pindahan' AND a.jumlah > 0
+               AND a.dari_pembelian_id = b.mengganti_pembelian_id AND a.permintaan_aksi_id = b.permintaan_aksi_id)::bigint
+      INTO v_lama, v_dibawa FROM pembelian b WHERE b.id = v_kas_di;
+    EXIT WHEN v_lama IS NULL;
+    v_batas := least(v_batas, v_dibawa);
+    v_kas_di := v_lama;
   END LOOP;
   IF v_kredit > 0 THEN
     v_peringatan := jsonb_build_array(_peringatan('LEBIH_BAYAR_SUPPLIER', jsonb_build_object('jumlah', v_kredit)));

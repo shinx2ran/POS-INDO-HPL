@@ -1005,15 +1005,31 @@ export class PembelianPalsu {
         const idB = String(m.pembelian_id).toLowerCase();
         const total = this.pembelian.find((b) => b.id === idB && b.tokoId === c.toko && b.jenis === "pembelian")?.total ?? 0;
         const r = this.balikPembelian(c, idB, alasan, String(m.persetujuan_id), "batalkan_pembelian", total, { rujukan_id: idB });
-        // [rev 3.56] the drawer cash attached to this bill is freed: a negative kas_tunai allocation per cash-out, up to the bill's credit
+        // [rev 3.56] the drawer cash that paid this bill is freed, up to the bill's credit: its own, then that of the bills it
+        // replaced by Koreksi (nearest first, at most what each Koreksi carried); that money first goes back to the bill that
+        // holds the cash row. As _aksi_batalkan_pembelian
         let kredit = r.dibayar;
-        const kas = new Map<string, number>();
-        for (const x of this.alokasi) if (x.pembelianId === idB && x.sumber === "kas_tunai") kas.set(x.mutasiId!, (kas.get(x.mutasiId!) ?? 0) + x.jumlah);
-        for (const [mu, jumlah] of kas) {
-          const j = Math.min(jumlah, kredit);
-          if (j <= 0) continue;
-          this.alokasiBaru(c, r.lama.supplierId, { pembelian_id: idB, pembagian_ongkir_id: null }, -j, "kas_tunai", null, mu, null);
-          kredit -= j;
+        let batas = kredit;
+        for (let di: BeliPalsu | undefined = r.lama; di && batas > 0;) {
+          const dok: Dok = { pembelian_id: di.id, pembagian_ongkir_id: null };
+          const kas = new Map<string, number>();
+          for (const x of this.alokasi) if (x.pembelianId === di.id && x.sumber === "kas_tunai") kas.set(x.mutasiId!, (kas.get(x.mutasiId!) ?? 0) + x.jumlah);
+          for (const [mu, jumlah] of kas) {
+            const j = Math.min(jumlah, batas);
+            if (j <= 0) continue;
+            if (di.id !== idB) {
+              const batal: Dok = { pembelian_id: idB, pembagian_ongkir_id: null };
+              this.alokasiBaru(c, r.lama.supplierId, batal, -j, "pindahan", null, null, batal);
+              this.alokasiBaru(c, r.lama.supplierId, dok, j, "pindahan", null, null, batal);
+            }
+            this.alokasiBaru(c, r.lama.supplierId, dok, -j, "kas_tunai", null, mu, null);
+            kredit -= j;
+            batas -= j;
+          }
+          const { id: idDi, menggantiId: idLama }: BeliPalsu = di;
+          const dibawa = this.alokasi.find((x) => x.pembelianId === idDi && x.sumber === "pindahan" && x.jumlah > 0 && x.dariPembelianId === idLama)?.jumlah ?? 0;
+          batas = Math.min(batas, dibawa);
+          di = this.pembelian.find((x) => x.id === idLama);
         }
         if (kredit > 0) per("LEBIH_BAYAR_SUPPLIER", { jumlah: kredit });
         return { pembelian: { id: idB, status: "dibalik" }, pembalikan_id: r.pembalikanId, kredit_supplier: kredit, penyelesaian: [] };
