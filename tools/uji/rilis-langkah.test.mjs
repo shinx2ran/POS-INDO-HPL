@@ -472,7 +472,9 @@ describe("bangun-web and deploy guards", () => {
 
   it("the VITE_ variables come from the project's own config; another project's config is refused", () => {
     const konfig = { result: { sdkConfig: { projectId: LAT, apiKey: "contoh-kunci-web", appId: "1:2:web:3", authDomain: `${LAT}.firebaseapp.com` } } };
-    assert.deepEqual(Object.keys(varWeb(konfig, LAT, "B")), ["VITE_FIREBASE_API_KEY", "VITE_FIREBASE_AUTH_DOMAIN", "VITE_FIREBASE_PROJECT_ID", "VITE_FIREBASE_APP_ID", "VITE_RUTE"]);
+    assert.deepEqual(Object.keys(varWeb(konfig, LAT, "B")), ["VITE_FIREBASE_API_KEY", "VITE_FIREBASE_AUTH_DOMAIN", "VITE_FIREBASE_PROJECT_ID", "VITE_FIREBASE_APP_ID", "VITE_RUTE", "VITE_ADAPTER"]);
+    // [rev 3.56] the release always names the real backend, so a VITE_ADAPTER left in the environment cannot choose the fake
+    assert.equal(varWeb(konfig, LAT, "B").VITE_ADAPTER, "firebase");
     assert.throws(() => varWeb(konfig, PROD, "B"), /not kasir-toko-ih/);
     assert.throws(() => varWeb(konfig, LAT, "D"), /--rute/);
   });
@@ -488,12 +490,26 @@ describe("bangun-web and deploy guards", () => {
     const dist = path.join(kerja, "dist");
     fs.mkdirSync(path.join(dist, "assets"), { recursive: true });
     fs.writeFileSync(path.join(dist, "index.html"), "<div id=\"root\"></div>");
-    fs.writeFileSync(path.join(dist, "assets", "a.js"), `const k={projectId:"${LAT}"};`);
+    // the form the bundler writes: the app's environment object, values between backticks (or quotes)
+    const tulisA = (t) => fs.writeFileSync(path.join(dist, "assets", "a.js"), t);
+    tulisA(`const e={MODE:\`production\`,VITE_FIREBASE_PROJECT_ID:\`${LAT}\`,VITE_RUTE:\`B\`};`);
     periksaBuildWeb(dist, LAT);
     assert.throws(() => periksaBuildWeb(dist, PROD), /names project indo-hpl-pos-latihan: wrong build for kasir-toko-ih/);
-    fs.writeFileSync(path.join(dist, "assets", "a.js"), "const k={};");
+    tulisA(`const e={"VITE_FIREBASE_PROJECT_ID": "${LAT}"};`);
+    periksaBuildWeb(dist, LAT);
+    tulisA("const k={};");
     assert.throws(() => periksaBuildWeb(dist, LAT), /does not name indo-hpl-pos-latihan/);
-    fs.writeFileSync(path.join(dist, "assets", "a.js"), `const k={projectId:"${LAT}"};`);
+    // [rev 3.56] the id as plain text is no proof: every build holds the production id as the two-cashier page's pattern
+    tulisA(`const p=/^${PROD}$/,e={MODE:\`production\`};`);
+    assert.throws(() => periksaBuildWeb(dist, PROD), /does not name kasir-toko-ih as its own project: wrong build/);
+    tulisA(`const p=/^${PROD}$/,e={VITE_FIREBASE_PROJECT_ID:\`proyek-lain\`};`);
+    assert.throws(() => periksaBuildWeb(dist, PROD), /does not name kasir-toko-ih/);
+    // [rev 3.56] the fake backend saves nothing: refused even with the right project values
+    tulisA(`const e={VITE_ADAPTER:\`palsu\`,VITE_FIREBASE_PROJECT_ID:\`${PROD}\`};`);
+    assert.throws(() => periksaBuildWeb(dist, PROD), /a\.js runs on the fake backend \(VITE_ADAPTER=palsu\): wrong build for kasir-toko-ih/);
+    tulisA(`const e={VITE_ADAPTER:\`firebase\`,VITE_FIREBASE_PROJECT_ID:\`${PROD}\`};`);
+    periksaBuildWeb(dist, PROD);
+    tulisA(`const e={VITE_FIREBASE_PROJECT_ID:\`${LAT}\`};`);
     fs.writeFileSync(path.join(dist, "assets", "b.js"), `const j="${PROD}";`);
     assert.throws(() => periksaBuildWeb(dist, LAT), /names project kasir-toko-ih/);
   });

@@ -438,13 +438,24 @@ function langkahBangunWeb(a) {
 }
 
 /**
- * The built app must name this project and no other cloud project (a wrong build never reaches production).
+ * The built app must be the real app of this project (a wrong build never reaches a shop):
+ * 1. its own project variable names this project. The bundler writes the app's environment into the bundle as
+ *    `VITE_FIREBASE_PROJECT_ID:"<id>"`, and that value is the project the app talks to (web/src/data/firebase.ts);
+ * 2. no other cloud project's id stands between quotes anywhere;
+ * 3. it does not run on the fake backend (VITE_ADAPTER=palsu saves every sale in the browser only).
+ * [rev 3.56] The id as plain text proves nothing: the two-cashier page holds the production id as a pattern in every
+ * build, so a build for no project, and the fake-backend build `npm run uji:web` leaves in web/dist, used to pass
+ * the production check. If the bundler ever writes the variable another way, the check refuses every build and
+ * tools/uji/bangun-web-proyek.test.mjs says so before any release.
  * @param {string} dist
  * @param {string} proyek
  */
 export function periksaBuildWeb(dist, proyek) {
   if (!fs.existsSync(path.join(dist, "index.html"))) throw new Error(`${dist}/index.html missing: run bangun-web first`);
   const lain = LINGKUNGAN_AWAN.map((l) => idProyek(l)).filter((p) => p !== proyek);
+  const K = "[\"'`]";
+  const milikNya = new RegExp(`VITE_FIREBASE_PROJECT_ID${K}?\\s*:\\s*${K}${proyek}${K}`);
+  const palsu = new RegExp(`VITE_ADAPTER${K}?\\s*:\\s*${K}palsu${K}`);
   let ada = false;
   const telusur = (dir) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -452,15 +463,16 @@ export function periksaBuildWeb(dist, proyek) {
       if (e.isDirectory()) telusur(f);
       else if (/\.(js|html)$/.test(e.name)) {
         const t = fs.readFileSync(f, "utf8");
-        if (t.includes(proyek)) ada = true;
+        if (milikNya.test(t)) ada = true;
         for (const p of lain) {
-          if (new RegExp(`["'\`]${p}["'\`]`).test(t)) throw new Error(`${path.relative(dist, f)} names project ${p}: wrong build for ${proyek}`);
+          if (new RegExp(`${K}${p}${K}`).test(t)) throw new Error(`${path.relative(dist, f)} names project ${p}: wrong build for ${proyek}`);
         }
+        if (palsu.test(t)) throw new Error(`${path.relative(dist, f)} runs on the fake backend (VITE_ADAPTER=palsu): wrong build for ${proyek}`);
       }
     }
   };
   telusur(dist);
-  if (!ada) throw new Error(`the build in ${dist} does not name ${proyek}: wrong build`);
+  if (!ada) throw new Error(`the build in ${dist} does not name ${proyek} as its own project: wrong build`);
 }
 
 function langkahDeploy(a) {

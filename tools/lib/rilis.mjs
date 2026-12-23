@@ -421,5 +421,8 @@ export function varWeb(jawaban, proyek, rute) {
     VITE_FIREBASE_PROJECT_ID: k.projectId,
     VITE_FIREBASE_APP_ID: k.appId,
     VITE_RUTE: rute,
+    // [rev 3.56] Always the real backend: these values go on top of the machine's environment, so a VITE_ADAPTER=palsu
+    // left there (the fake backend of demos and of `npm run uji:web`) can never reach a released build.
+    VITE_ADAPTER: "firebase",
   };
 }
