@@ -365,3 +365,94 @@ describe("a senior's own kas_keluar approval is checked again at use", () => {
     expect((await keluar(PEMILIK, id, 900000)).ok).toBe(true);
   });
 });
+
+describe("[rev 3.56] a Koreksi approval is for the customer of the replacement it was asked for", () => {
+  // PLG2 has no terms in this store, so it buys at Standar like a walk-in: 1 lembar = 120.000 for both, and only the customer differs
+  const stored = async (id: string) => (await k.query("SELECT rincian ->> 'pelanggan_id' AS p FROM permintaan_persetujuan WHERE id = $1", [id])).rows[0].p;
+
+  it("asked for the nota's customer, used for a walk-in: PERSETUJUAN_TIDAK_COCOK {kolom: 'pelanggan_id'}, nothing ends; then used as asked", async () => {
+    const lama = await jual({ pelanggan_id: PLG2, baris: [trip("1")] });
+    expect(Number(lama.total)).toBe(120000);
+    const id = await setujui("koreksi", lama.id, { pengganti: pengganti({ pelanggan_id: PLG2, baris: [trip("1")] }, 120000) });
+    expect(await stored(id)).toBe(PLG2);
+    const lain = await koreksiNota(KASIR, lama.id, id, { baris: [trip("1")] }, 120000, null);
+    expect([lain.ok, lain.kode, lain.rincian?.kolom], JSON.stringify(lain)).toEqual([false, "PERSETUJUAN_TIDAK_COCOK", "pelanggan_id"]);
+    expect(lain.rincian).toMatchObject({ nilai: UMUM, disetujui: PLG2 });
+    expect(await berakhir(lama.id)).toBe(0);
+    const sama = await koreksiNota(KASIR, lama.id, id, { pelanggan_id: PLG2, baris: [trip("1")] }, 120000, null);
+    expect(sama.ok, JSON.stringify(sama)).toBe(true);
+    expect(await berakhir(lama.id)).toBe(1);
+  });
+
+  it("a request that names no customer is for the old nota's own customer", async () => {
+    const lama = await jual({ pelanggan_id: PLG2, baris: [trip("1")] });
+    const id = await setujui("koreksi", lama.id, { pengganti: { total_tampil: 120000 } });
+    expect(await stored(id)).toBe(PLG2);
+    const lain = await koreksiNota(KASIR, lama.id, id, { baris: [trip("1")] }, 120000, null);
+    expect([lain.ok, lain.kode, lain.rincian?.kolom], JSON.stringify(lain)).toEqual([false, "PERSETUJUAN_TIDAK_COCOK", "pelanggan_id"]);
+    expect(await berakhir(lama.id)).toBe(0);
+    const sama = await koreksiNota(KASIR, lama.id, id, { pelanggan_id: PLG2, baris: [trip("1")] }, 120000, null);
+    expect(sama.ok, JSON.stringify(sama)).toBe(true);
+  });
+
+  it("asked for a walk-in replacement (pelanggan_id null): stored as Umum, not used for the named customer, used for the walk-in", async () => {
+    const lama = await jual({ pelanggan_id: PLG2, baris: [trip("1")] });
+    const id = await setujui("koreksi", lama.id, { pengganti: pengganti({ baris: [trip("1")] }, 120000) });
+    expect(await stored(id)).toBe(UMUM);
+    const bernama = await koreksiNota(KASIR, lama.id, id, { pelanggan_id: PLG2, baris: [trip("1")] }, 120000, null);
+    expect([bernama.ok, bernama.kode, bernama.rincian?.kolom], JSON.stringify(bernama)).toEqual([false, "PERSETUJUAN_TIDAK_COCOK", "pelanggan_id"]);
+    expect(bernama.rincian).toMatchObject({ nilai: PLG2, disetujui: UMUM });
+    expect(await berakhir(lama.id)).toBe(0);
+    const umum = await koreksiNota(KASIR, lama.id, id, { baris: [trip("1")] }, 120000, null);
+    expect(umum.ok, JSON.stringify(umum)).toBe(true);
+  });
+
+  it("a customer id that is no uuid is refused at the request", async () => {
+    const lama = await jual({ pelanggan_id: PLG2, baris: [trip("1")] });
+    const m = await minta(KASIR, "koreksi", lama.id, { pengganti: { total_tampil: 120000, pelanggan_id: "bukan-uuid" } });
+    expect([m.ok, m.kode, m.rincian?.kolom], JSON.stringify(m)).toEqual([false, "MUATAN_TIDAK_VALID", "rincian.pengganti.pelanggan_id"]);
+  });
+});
+
+describe("[rev 3.56] a tempo_lewat request stores the database's own debt and limit, not the till's", () => {
+  let PLG3 = "";
+  const saldoDb = async (plg: string, kecuali: string | null = null) => (await k.query(
+    "SELECT (SELECT saldo FROM _saldo_tempo($1, $2, $3::date, $4))::text AS saldo, (SELECT saldo_lewat FROM _saldo_tempo($1, $2, $3::date))::text AS lewat",
+    [CV, plg, W1.slice(0, 10), kecuali])).rows[0];
+  const rincianDari = async (m: J) => (await k.query("SELECT rincian FROM permintaan_persetujuan WHERE id = $1", [m.data.permintaan_persetujuan.id])).rows[0].rincian as J;
+
+  it("the till says debt 0 and limit 99.000.000; the request keeps the database's debt, overdue part and limit", async () => {
+    PLG3 = (await aksiOk(k, PEMILIK, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: null, kode: "PLG-UJI3", nama: "Bengkel Uji Tiga",
+      jenis: "tukang", orang_badan: "orang_pribadi", telepon: "081200000003" } }, o1)).data.pelanggan.id;
+    await aksiOk(k, PEMILIK, CV, "simpan_syarat_pelanggan", { versi: 1, pelanggan_id: PLG3, tingkat_harga: "standar", tempo_boleh: true,
+      limit_tempo: 2000000, lama_tempo_hari: 30 }, o1);
+    const n1 = await jual({ pelanggan_id: PLG3, baris: [trip("2")], bayar: "tempo" });
+    const utang = Number(n1.total);
+    expect(utang).toBe(240000);
+    expect(await saldoDb(PLG3)).toEqual({ saldo: String(utang), lewat: "0" });
+    const m = await minta(KASIR, "tempo_lewat", null, { total_tampil: 120000, pelanggan_id: PLG3, saldo: 0, limit: 99000000, kunci_perangkat: kunciBaru() });
+    expect(m.ok, JSON.stringify(m)).toBe(true);
+    expect(await rincianDari(m)).toMatchObject({ pelanggan_id: PLG3, saldo: utang, saldo_lewat: 0, limit: 2000000, tempo_boleh: true });
+    // a Koreksi on tempo: the nota being replaced is left out of the debt, as the save leaves it out
+    const m2 = await minta(KASIR, "tempo_lewat", n1.id, { total_tampil: utang, pelanggan_id: PLG3, saldo: 777, limit: 1, kunci_perangkat: kunciBaru() });
+    expect(m2.ok, JSON.stringify(m2)).toBe(true);
+    expect(await rincianDari(m2)).toMatchObject({ saldo: 0, saldo_lewat: 0, limit: 2000000, tempo_boleh: true });
+  });
+
+  it("a customer without tempo terms in this store: limit 0 and tempo_boleh false, whatever the till says", async () => {
+    const m = await minta(KASIR, "tempo_lewat", null, { total_tampil: 50000, pelanggan_id: PLG2, saldo: 5, limit: 99000000, kunci_perangkat: kunciBaru() });
+    expect(m.ok, JSON.stringify(m)).toBe(true);
+    const db2 = await saldoDb(PLG2);
+    expect(await rincianDari(m)).toMatchObject({ saldo: Number(db2.saldo), saldo_lewat: Number(db2.lewat), limit: 0, tempo_boleh: false });
+  });
+
+  it("tempo switched off for the customer: the stored limit is 0 although a limit is on file", async () => {
+    await aksiOk(k, PEMILIK, CV, "simpan_syarat_pelanggan", { versi: 1, pelanggan_id: PLG3, tingkat_harga: "standar", tempo_boleh: false,
+      limit_tempo: 2000000, lama_tempo_hari: 30 }, o1);
+    const m = await minta(KASIR, "tempo_lewat", null, { total_tampil: 50000, pelanggan_id: PLG3, saldo: 0, limit: 2000000, kunci_perangkat: kunciBaru() });
+    expect(m.ok, JSON.stringify(m)).toBe(true);
+    const r = await rincianDari(m);
+    expect(r).toMatchObject({ limit: 0, tempo_boleh: false });
+    expect(r.saldo).toBe(Number((await saldoDb(PLG3)).saldo));
+  });
+});

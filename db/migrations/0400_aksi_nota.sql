@@ -881,7 +881,8 @@ BEGIN
   v_t := v_baru.total;
   PERFORM _pakai_persetujuan(ctx, v_setuju, 'koreksi', greatest(v_lama.total, v_t),
     jsonb_build_object('nota_id', v_lama.id, 'total_baru', v_t,                       -- [rev 3.6] this nota, this total
-      'uang_kembali', greatest(0, v_p - v_t)));                                       -- [rev 3.7] 183, 189
+      'uang_kembali', greatest(0, v_p - v_t),                                         -- [rev 3.7] 183, 189
+      'pelanggan_id', v_baru.pelanggan_id));                                          -- [rev 3.56] the customer it was asked for
   -- the carried part and the difference, as booked
   SELECT jsonb_build_object('jumlah', b.jumlah, 'pembayaran_id', b.id) INTO v_pindahan
     FROM pembayaran b WHERE b.nota_id = v_baru.id AND b.jenis = 'pindahan';
@@ -1023,6 +1024,11 @@ END $$;
 -- nota_toko_nomor_uidx is the last guard of the exact number); then every simpan_nota code; then the approval
 -- (kind nota_kertas, nilai_banding the nota total), bound to this entry (decision 228): no nota_id, this save
 -- key and customer, this nomor_kertas and tanggal_kertas.
+-- [rev 3.56] Last of all, in a store on "Stok minus: Blokir": a paper nota that takes an item below zero (step 15 never
+-- refuses a paper nota for stock) needs an approval decided by the pemilik of this store, else
+-- PERSETUJUAN_SENDIRI_DILARANG {persetujuan_id, jenis_aksi: 'nota_kertas', diputuskan_oleh, sebab: 'stok_kurang',
+-- baris: [{barang_id, kode, kurang}]} (kurang: the quantity short in the base unit, 3 decimals, as text) and nothing
+-- is written. A store on Peringatan, and a nota that is not short, are entered on any approval as before.
 -- [Builder decision] The number is stored as typed (trimmed by the reader). A nota object that
 -- carries versi is read with versi 1 whatever it says (the outer payload's versi is the one checked).
 CREATE OR REPLACE FUNCTION _aksi_simpan_nota_kertas(ctx jsonb, m jsonb) RETURNS jsonb
@@ -1030,6 +1036,7 @@ LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_hari_ini date := (ctx ->> 'tanggal')::date;
   v_nomor text; v_tanggal date; v_setuju uuid; v_n jsonb; v_t toko; v_ada uuid; v_hasil jsonb; v_nota nota;
+  v_kurang jsonb; v_pemutus text;
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                                             -- 1
   PERFORM _m_versi(m, 1);                                                                  -- 2
@@ -1063,6 +1070,25 @@ BEGIN
   PERFORM _pakai_persetujuan(ctx, v_setuju, 'nota_kertas', v_nota.total, jsonb_build_object('nota_id', NULL,
     'kunci_perangkat', (ctx ->> 'kunci')::uuid, 'pelanggan_id', v_nota.pelanggan_id,
     'nomor_kertas', v_nomor, 'tanggal_kertas', v_tanggal));
+  -- [rev 3.56] "Stok minus: Blokir". A paper nota is never refused for stock (step 15: its sale already happened), so in a
+  -- Blokir store one that takes an item below zero is entered only on an approval decided by the pemilik of this store:
+  -- otherwise a senior alone could sell below zero with an approval of their own. Checked last, after every other rule
+  -- of the approval; the refusal undoes the nota and the use. The shortage is what this nota left as open movements.
+  IF v_t.stok_minus = 'blokir' THEN
+    SELECT jsonb_agg(jsonb_build_object('barang_id', q.barang_id, 'kode', q.kode, 'kurang', q.kurang::text) ORDER BY q.kode, q.barang_id)
+      INTO v_kurang
+      FROM (SELECT ms.barang_id, b.kode, sum(-ms.qty)::numeric(14,3) AS kurang
+              FROM mutasi_stok ms JOIN barang b ON b.id = ms.barang_id
+             WHERE ms.nota_id = v_nota.id AND ms.terbuka
+             GROUP BY ms.barang_id, b.kode) q;
+    IF v_kurang IS NOT NULL THEN
+      SELECT p.diputuskan_oleh INTO v_pemutus FROM permintaan_persetujuan p WHERE p.kunci_putusan = v_setuju;
+      IF _peran_di(v_pemutus, v_toko) IS DISTINCT FROM 'pemilik' THEN
+        PERFORM _tolak('PERSETUJUAN_SENDIRI_DILARANG', jsonb_build_object('persetujuan_id', v_setuju, 'jenis_aksi', 'nota_kertas',
+          'diputuskan_oleh', v_pemutus, 'sebab', 'stok_kurang', 'baris', v_kurang));
+      END IF;
+    END IF;
+  END IF;
   RETURN v_hasil;
 END $$;
 

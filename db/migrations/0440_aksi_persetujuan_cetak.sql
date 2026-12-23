@@ -64,6 +64,14 @@
 --   oleh_pemilik   (penyesuaian_stok) the decider must be pemilik of this store at use, else
 --                  PERSETUJUAN_SENDIRI_DILARANG {jenis_aksi, diputuskan_oleh} (4.5: "the approval must be
 --                  decided by pemilik"; putuskan_persetujuan refuses any other approver, this is the last guard).
+-- [rev 3.56] One more use of the pelanggan_id key:
+--   pelanggan_id   (koreksi) the customer of the replacement nota, equal to the customer the approval was asked for
+--                  {kolom 'pelanggan_id', nilai, disetujui}: minta_persetujuan stores it in rincian.pelanggan_id
+--                  (rincian.pengganti.pelanggan_id, null meaning the Pelanggan umum; the old nota's own customer
+--                  when the request's pengganti does not say). An approval asked for one customer never moves the
+--                  nota, with its price tier and its debt, to another. The lines of the replacement stay unbound
+--                  (the total and the money back are bound above). A request stored before this revision is for
+--                  the Pelanggan umum, as the comparison reads a missing key: ask again.
 CREATE OR REPLACE FUNCTION _pakai_persetujuan(ctx jsonb, p_id uuid, p_jenis_aksi text, p_nilai_banding bigint, p_cocok jsonb)
 RETURNS uuid LANGUAGE plpgsql AS $$
 DECLARE
@@ -296,6 +304,13 @@ END $$;
 --             will be saved under) and rincian.pelanggan_id (optional, NULL or absent = Pelanggan umum; required
 --             for tempo_lewat), both stored canonical;
 --   kas_keluar  rincian.jumlah; nilai_banding = it; no nota_id.
+--   [rev 3.56] koreksi also stores rincian.pelanggan_id, the customer of the replacement (rincian.pengganti.pelanggan_id,
+--             null = Pelanggan umum; the old nota's customer when pengganti has no such key; not a UUID is
+--             MUATAN_TIDAK_VALID {kolom: 'rincian.pengganti.pelanggan_id'}); the use compares it.
+--   [rev 3.56] tempo_lewat stores the database's own figures over whatever the device sent: rincian.saldo (the
+--             customer's debt in this store today, without the nota named in nota_id), rincian.saldo_lewat (the part
+--             past its due date, of every nota), rincian.limit (the limit of the customer's terms; 0 when the terms
+--             do not allow tempo) and rincian.tempo_boleh. The approver is shown these, never the till's.
 --   Taking the cart's total from the cart is safe for the senior limit: a total sent too high only puts the
 --   request before a higher approver. [rev 3.6] It does not bound the concession (each lowers the total);
 --   the figure named in rincian does, at use.
@@ -347,7 +362,7 @@ DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_jenis text; v_nota_id uuid; v_alasan text; v_r jsonb; v_n nota; v_k kejadian_nota;
   v_banding bigint; v_selisih bigint; v_tampil bigint; v_id uuid := gen_random_uuid(); v_sampai timestamptz;
-  v_peran text;
+  v_peran text; v_plg uuid; v_boleh boolean; v_limit bigint;
 BEGIN
   v_peran := _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
@@ -414,7 +429,28 @@ BEGIN
       PERFORM _m_uuid(v_r, 'satuan_jual_id', true, 'rincian.satuan_jual_id');
       PERFORM _m_uang(v_r, 'harga', true, 'rincian.harga', 0, 9000000000000);
     WHEN 'tingkat_murah' THEN PERFORM _m_pilihan(v_r, 'tingkat_harga', true, 'rincian.tingkat_harga', ARRAY['standar', 'tukang', 'langganan']);
-    WHEN 'tempo_lewat' THEN PERFORM _m_uuid(v_r, 'pelanggan_id', true, 'rincian.pelanggan_id');
+    -- [rev 3.56] the debt and the limit the approver is shown are the database's own, read now: whatever the till sent
+    -- in saldo, saldo_lewat, limit and tempo_boleh is overwritten. Read as the save reads them (0400 step 5 and the tempo
+    -- rules): the nota being replaced (a Koreksi names it in nota_id) left out of the debt but not of the overdue part,
+    -- and a limit only when the customer's terms of this store allow tempo (else 0 and tempo_boleh false). No lock:
+    -- these figures inform the approver; the save checks its own.
+    WHEN 'tempo_lewat' THEN
+      v_plg := _m_uuid(v_r, 'pelanggan_id', true, 'rincian.pelanggan_id');
+      SELECT s.tempo_boleh AND s.limit_tempo IS NOT NULL AND s.lama_tempo_hari IS NOT NULL, s.limit_tempo INTO v_boleh, v_limit
+        FROM syarat_pelanggan_toko s WHERE s.pelanggan_id = v_plg AND s.toko_id = v_toko;
+      v_boleh := coalesce(v_boleh, false);
+      v_r := v_r || jsonb_build_object(
+        'saldo', (SELECT x.saldo FROM _saldo_tempo(v_toko, v_plg, (ctx ->> 'tanggal')::date, v_nota_id) x),
+        'saldo_lewat', (SELECT x.saldo_lewat FROM _saldo_tempo(v_toko, v_plg, (ctx ->> 'tanggal')::date) x),
+        'limit', CASE WHEN v_boleh THEN v_limit ELSE 0 END,
+        'tempo_boleh', v_boleh);
+    -- [rev 3.56] the Koreksi: the customer of the replacement, stored in canonical form and compared when the approval is
+    -- used (koreksi_nota), so an approval asked for one customer never moves the nota to another. A request whose
+    -- pengganti does not say (no pelanggan_id key) is for the old nota's own customer; null is the walk-in customer.
+    WHEN 'koreksi' THEN
+      v_r := v_r || jsonb_build_object('pelanggan_id', CASE WHEN (v_r -> 'pengganti') ? 'pelanggan_id'
+        THEN coalesce(_m_uuid(v_r -> 'pengganti', 'pelanggan_id', false, 'rincian.pengganti.pelanggan_id'), c_umum)
+        ELSE v_n.pelanggan_id END);
     -- [rev 3.9] (decision 228) the paper nota: its number and paper date, stored in canonical form
     WHEN 'nota_kertas' THEN
       v_r := v_r || jsonb_build_object('nomor_kertas', _m_teks(v_r, 'nomor_kertas', true, 'rincian.nomor_kertas', 40),

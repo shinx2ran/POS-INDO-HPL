@@ -97,7 +97,8 @@ async function koreksi(lama: J, jenis: "eceran" | "faktur_pajak", opsi: J): Prom
     pengganti: pengganti(1), selisih: null }, opsi);
   expect(coba.kode, JSON.stringify(coba)).toBe("HARGA_BERUBAH");
   const total = Number(coba.rincian.total);
-  const s = await setujui("koreksi", lama.id, { pengganti: { total_tampil: total } }, opsi);
+  // [rev 3.56] the request carries the replacement as the till sends it: the approval is for that customer
+  const s = await setujui("koreksi", lama.id, { pengganti: pengganti(total) }, opsi);
   const selisih = total === Number(lama.total) ? null : { metode: "transfer", referensi: "TRF-CTX-K" };
   return aksi(k, KASIR, CV, "koreksi_nota", { versi: 1, nota_id: lama.id, alasan: "Koreksi uji", persetujuan_id: s,
     pengganti: pengganti(total), selisih }, opsi);

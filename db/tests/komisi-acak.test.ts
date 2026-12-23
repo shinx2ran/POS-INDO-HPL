@@ -112,6 +112,8 @@ interface Bayar {
 interface Setuju {
   id: string; toko: string; jenis: "koreksi" | "batalkan"; nota: string; putusan: string | null; terpakai: boolean; sampai: number;
   banding: bigint; tampil: bigint; kembali: bigint;
+  /** [rev 3.56] The customer of the replacement a Koreksi was asked for (compared at use); unused for a cancellation. */
+  pelanggan: string;
 }
 /** What the model expects: 'OK', or a refusal code with the rincian keys that must match. */
 interface Harap { kode: string; rincian?: J }
@@ -407,7 +409,7 @@ class Dunia {
   }
 
   /** The use of an approval by koreksi_nota or batalkan_nota (the owner decides every one, so never a self-approval). */
-  private pakaiSetuju(id: string, toko: string, jenis: string, nota: Nota, nilai: bigint, kembali: bigint, totalBaru?: bigint): Harap {
+  private pakaiSetuju(id: string, toko: string, jenis: string, nota: Nota, nilai: bigint, kembali: bigint, totalBaru?: bigint, pelanggan?: string): Harap {
     const s = this.setuju.find((x) => x.id === id && x.toko === toko);
     if (!s) return tolak("PERSETUJUAN_TIDAK_DITEMUKAN");
     if (s.jenis !== jenis) return tolak("PERSETUJUAN_TIDAK_COCOK");
@@ -416,6 +418,7 @@ class Dunia {
     if (s.terpakai) return tolak("PERSETUJUAN_SUDAH_DIPAKAI");
     if (this.jam > s.sampai) return tolak("PERSETUJUAN_KEDALUWARSA");
     if (nilai > s.banding || s.nota !== nota.id || (totalBaru !== undefined && totalBaru < s.tampil) || kembali > s.kembali) return tolak("PERSETUJUAN_TIDAK_COCOK");
+    if (pelanggan !== undefined && s.pelanggan !== pelanggan) return tolak("PERSETUJUAN_TIDAK_COCOK");   // [rev 3.56]
     return OK;
   }
 
@@ -587,16 +590,20 @@ class Dunia {
   }
 
   /** Asks and decides an approval through the actions; now and then it is refused, left open, or another one is used. */
-  private async mintaSetuju(jenis: "koreksi" | "batalkan", n: Nota, tampil: bigint): Promise<string> {
+  private async mintaSetuju(jenis: "koreksi" | "batalkan", n: Nota, tampil: bigint, pengganti?: J): Promise<string> {
     const { r } = this;
     if (this.setuju.length > 0 && r.peluang(0.07)) return r.pilih(this.setuju).id;
+    // [rev 3.56] a Koreksi request names the replacement's customer (null is the walk-in customer); every fourth step leaves
+    // the key out, and the approval is then for the old nota's own customer (no random draw: the runs keep their numbers)
+    const sebut = pengganti !== undefined && this.langkah % 4 !== 0;
     const s: Setuju = { id: "", toko: n.toko, jenis, nota: n.id, putusan: r.bobot<string | null>([["disetujui", 94], ["ditolak", 3], [null, 3]]),
       terpakai: false, sampai: 0, banding: jenis === "koreksi" ? maks(n.total, tampil) : n.total, tampil,
-      kembali: maks(0n, n.dibayar - (jenis === "koreksi" ? tampil : 0n)) };
+      kembali: maks(0n, n.dibayar - (jenis === "koreksi" ? tampil : 0n)),
+      pelanggan: (sebut ? pengganti!.pelanggan_id : n.muatan.pelanggan_id) ?? UMUM };
     this.maju();
     s.sampai = this.jam + 30 * 60_000;
     const m = await this.kirim(KASIR, n.toko, "minta_persetujuan", { versi: 1, jenis_aksi: jenis, nota_id: n.id, alasan: "Uji acak",
-      rincian: jenis === "koreksi" ? { pengganti: { total_tampil: Number(tampil) } } : {} }, OK);
+      rincian: jenis === "koreksi" ? { pengganti: { total_tampil: Number(tampil), ...(sebut ? { pelanggan_id: pengganti!.pelanggan_id ?? null } : {}) } } : {} }, OK);
     s.id = m.data.permintaan_persetujuan.id;
     this.setuju.push(s);
     if (s.putusan) {
@@ -637,7 +644,7 @@ class Dunia {
     if (r.peluang(0.04)) selisih = selisih ? null : { metode: "tunai" };
     // fill once more: with the wrong selisih above the commission could not be reached
     if (toko === lama.toko && selisih) this.nilaiNota(toko, n, { isi: true, koreksi: { lama, selisih } });
-    const setuju = lama.akhir || lama.toko !== toko || tampil < 1n ? randomUUIDSemu(r) : await this.mintaSetuju("koreksi", lama, tampil);
+    const setuju = lama.akhir || lama.toko !== toko || tampil < 1n ? randomUUIDSemu(r) : await this.mintaSetuju("koreksi", lama, tampil, n);
     if (r.peluang(0.08)) this.rusak(n, toko);
     ({ ...n } = n);
     delete n.versi; delete n.pembayaran;
@@ -647,7 +654,7 @@ class Dunia {
     if (harap === OK) h = this.nilaiNota(toko, n, { koreksi: { lama, selisih } });
     const t = h.rencana?.total ?? 0n, kembali = maks(0n, lama.dibayar - t);
     if (h.rencana) {
-      harap = this.pakaiSetuju(setuju, toko, "koreksi", lama, maks(lama.total, t), kembali, t);
+      harap = this.pakaiSetuju(setuju, toko, "koreksi", lama, maks(lama.total, t), kembali, t, n.pelanggan_id ?? UMUM);
       if (harap === OK && kembali > 0n && selisih!.metode === "tunai") harap = this.laci(toko);
     } else harap = h.harap;
     const j = await this.kirim(uid, toko, "koreksi_nota", { versi: 1, nota_id: lama.id, alasan: "Koreksi uji acak", persetujuan_id: setuju,
