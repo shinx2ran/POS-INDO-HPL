@@ -10,7 +10,7 @@
 // The list without a search is every (active) customer of the store who owes: the customers are read page by page, all of them,
 // before any is shown (the balance is not something the read can filter on).
 import type { Jawaban, Kwitansi } from "@pos/kontrak";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import type { PelangganToko, Tagihan } from "../data/jenis.ts";
 import { rupiah, tanggalTampil } from "../data/waktu.ts";
@@ -47,7 +47,10 @@ function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
   const [diterima, setDiterima] = useState(0);
   const [referensi, setReferensi] = useState("");
   const [pesan, setPesan] = useState<string | null>(null);
-  const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** the refusal shown, with the display copy of the payment it answers */
+  const [tolak, setTolak] = useState<{ jawaban: Jawaban; tampil: unknown } | null>(null);
+  /** the number of the last read of bills: only the newest one may fill the list */
+  const bacaTagihan = useRef(0);
 
   useEffect(() => {
     let batal = false;
@@ -69,9 +72,22 @@ function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
   const memuat = bacaan?.cari !== cari;
 
   const bukaPelanggan = async (p: PelangganToko) => {
+    // [rev 3.56] the bills on screen are always those of the customer named above them: the list is emptied before the read (so
+    // nothing can be chosen or paid until the answer is there), and an answer or error of an earlier tap is dropped
+    const nomor = ++bacaTagihan.current;
+    // a refusal names its payment; it stays when its customer is opened (again), not when the cashier moves on to another one
+    if (pelanggan && pelanggan.pelangganId !== p.pelangganId) {
+      setTolak(null);
+      // [rev 3.56] a transfer reference typed for one customer never rides along on the next customer's payment
+      setReferensi("");
+      setMetode("tunai");
+    }
     setPelanggan(p);
+    setTagihan(null);
     setPilih(null);
+    setPesan(null);
     const h = await baca(() => adapter.tagihanPelanggan(toko.id, p.pelangganId));
+    if (nomor !== bacaTagihan.current) return;
     if (h.ok) setTagihan(h.nilai);
     else setPesan(h.pesan);
   };
@@ -103,7 +119,7 @@ function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
 
   const urus = (h: HasilTulis<DataBayar>) => {
     if (h.jenis === "ok") selesai(h.jawaban);
-    else if (h.jenis === "tolak") setTolak(h.jawaban);
+    else if (h.jenis === "tolak") setTolak({ jawaban: h.jawaban, tampil: niat.tampilnya(NAMA) });
     else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
     // "tertunda": the screen was left before the ok landed; the kwitansi is shown once when it is opened again (nothing here)
     // "periksa": the payment is frozen; the banner offers the same request again
@@ -158,7 +174,8 @@ function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
         <ul aria-label="Daftar pelanggan" className="max-h-96 overflow-auto">
           {bacaan?.baris.map((p) => (
             <li key={p.pelangganId}>
-              <button type="button" className={`w-full px-2 py-1 text-left hover:bg-blue-50 ${pelanggan?.pelangganId === p.pelangganId ? "bg-blue-100" : ""}`} disabled={kunciForm} onClick={() => bukaPelanggan(p)}>
+              {/* [rev 3.56] while a new search loads, the rows of the old one cannot be tapped (they change under the finger) */}
+              <button type="button" className={`w-full px-2 py-1 text-left hover:bg-blue-50 ${pelanggan?.pelangganId === p.pelangganId ? "bg-blue-100" : ""} ${memuat ? "opacity-50" : ""}`} disabled={kunciForm || memuat} onClick={() => bukaPelanggan(p)}>
                 {p.nama} <span className="text-xs text-slate-500">{p.kode} · saldo {rupiah(p.saldoTempo)}</span>
               </button>
             </li>
@@ -205,8 +222,15 @@ function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
               <p className="text-sm">Kembali <b>{diterima ? rupiah(diterima - jumlah) : "-"}</b></p>
             </> : <label className="text-sm">Referensi <input aria-label="Referensi transfer" disabled={kunciForm} className="w-full rounded border px-2 py-1" value={referensi} onChange={(e) => setReferensi(e.target.value)} /></label>}
             {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
-            <PesanTolak jawaban={tolak} />
             {beku ? null : <Tombol disabled={niat.sibuk} onClick={bayar}>Bayar</Tombol>}
+          </div>
+        ) : null}
+        {/* [rev 3.56] outside the form: a payment sent again after coming back to the screen is refused with no bill chosen */}
+        {tolak ? (
+          <div className="mt-3">
+            <PesanTolak jawaban={tolak.jawaban}>
+              {typeof tolak.tampil === "string" ? <div className="mt-1 text-sm">Pembayaran ini belum tercatat: {tolak.tampil}</div> : null}
+            </PesanTolak>
           </div>
         ) : null}
       </section>

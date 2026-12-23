@@ -653,6 +653,9 @@ describe("a store switch with nothing open reopens the screen empty", () => {
     expect(modal.value).not.toContain("70");
     expect(screen.queryByLabelText("Form kas")).toBeNull();
     expect(screen.queryByLabelText("Catatan kas")).toBeNull();
+    expect(modal.value).toBe("");
+    expect(nonaktif(screen.getByRole("button", { name: "Buka laci" }))).toBe(true);   // [rev 3.56] an empty box is not a float of 0
+    await u.type(modal, "0");
     await u.click(screen.getByRole("button", { name: "Buka laci" }));
     await screen.findByText("Laci dibuka");
     expect(screen.queryByText(/dibuka \(toko/)).toBeNull();
@@ -674,7 +677,9 @@ describe("a store switch with nothing open reopens the screen empty", () => {
     expect(screen.queryByText(/Selisih/)).toBeNull();
     await u.click(screen.getByRole("button", { name: "Tutup laci" }));
     expect((screen.getByLabelText("Uang dihitung di laci") as HTMLInputElement).value).not.toContain("123");
-    expect(screen.getByText(/Selisih/).textContent).toContain(rupiah(-100_000));  // TOKO2's own drawer, nothing counted yet
+    expect(screen.queryByText(/Selisih/)).toBeNull();                             // [rev 3.56] nothing counted yet: no difference is shown
+    await u.type(screen.getByLabelText("Uang dihitung di laci"), "0");
+    expect(screen.getByText(/Selisih/).textContent).toContain(rupiah(-100_000));  // TOKO2's own drawer
   }, 30000);
 
   it("Kas harian: the approval dialog is closed by a switch and no approved cash-out goes to the other store", async () => {
@@ -1019,6 +1024,39 @@ describe("Bayar tempo: a frozen payment survives leaving the screen", () => {
     expect(log(a, "terima_pembayaran_tempo")).toHaveLength(1);
     expect(await sisaTagihan(a, andi.pelangganId)).toBe(nota.total - 10_000);
   }, 30000);
+
+  it("a frozen payment refused after coming back: the refusal is shown with its payment though no bill is chosen, and goes when another customer is opened or the payment is made", async () => {
+    const { u, a, k, andi, nota } = await tempoBeku(false);
+    await ke(u, "Kas harian");
+    // the drawer is closed meanwhile
+    const sesi = (await a.sesiKasAktif(CV)).sesi!;
+    const asli = AdapterPalsu.prototype.aksiSekali.bind(a);
+    expect((await asli("tutup_sesi_kas", CV, kunciBaru(), { versi: 1, sesi_kas_id: sesi.sesiKasId, uang_dihitung: 100_000, catatan: null, minta_cetak: false, perangkat: "PC kasir" })).ok).toBe(true);
+    await ke(u, "Bayar tempo");
+    await screen.findByText(/Pengiriman belum pasti/);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await waitFor(() => expect(screen.queryByText(/Pengiriman belum pasti/)).toBeNull());
+    expect(k.catat.map((x) => x.ok)).toEqual([false]);
+    const tolakan = () => screen.queryAllByRole("alert").map((x) => x.textContent ?? "");
+    expect(tolakan()).toHaveLength(1);
+    expect(tolakan()[0]).toContain(PESAN_KODE.SESI_KAS_BELUM_DIBUKA!);
+    expect(tolakan()[0]).toMatch(new RegExp(`Pembayaran ini belum tercatat: ${andi.nama}, ${nota.nomor} Rp.10\\.000 \\(tunai\\)`));
+    // the customer and the bill are opened to take the payment again: the refusal is still there, once
+    await isiTempo(u, andi.nama, nota.nomor, "10000");
+    expect(tolakan()).toHaveLength(1);
+    // another customer: the refusal is not his
+    await u.type(screen.getByLabelText("Cari pelanggan"), "Interior");
+    await u.click(await screen.findByRole("button", { name: /Interior/ }));
+    expect(tolakan()).toEqual([]);
+    // the drawer is open again: the payment is taken once
+    expect((await asli("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 100_000 })).ok).toBe(true);
+    await u.clear(screen.getByLabelText("Cari pelanggan"));
+    await isiTempo(u, andi.nama, nota.nomor, "10000");
+    await u.click(screen.getByRole("button", { name: "Bayar" }));
+    await screen.findByTestId("kertas-kwitansi");
+    expect(await sisaTagihan(a, andi.pelangganId)).toBe(nota.total - 10_000);
+  }, 40000);
 });
 
 // ---------------------------------------------------------------- an ok that lands while the screen is left
