@@ -61,7 +61,7 @@ import fs from "node:fs";
 import { adalahSkripUtama } from "./lib/koneksi.mjs";
 import { bukaSesuaiLingkungan, periksaPilihan } from "./lib/lingkungan.mjs";
 import {
-  AWALAN_BARIS_DILEWATI, AWALAN_BARIS_TIDAK_DIMUAT, GalatCommit, HARI_JUAL_PERTAMA, KELUAR_SUDAH_DIMUAT, KELUAR_TIDAK_DIKETAHUI, Laporan, stokAwalAda, LEMBAR_HARGA, LEMBAR_PIUTANG, bacaDaftarBaris, bacaOpnameAwal, bangunMuatan, batchToko, cariPemilik, cariToko, dua,
+  AWALAN_BARIS_DILEWATI, AWALAN_BARIS_TIDAK_DIMUAT, AWALAN_PENJUALAN_DIKURANGI, AWALAN_PENJUALAN_TIDAK_DIKURANGI, GalatCommit, HARI_JUAL_PERTAMA, KELUAR_SUDAH_DIMUAT, KELUAR_TIDAK_DIKETAHUI, Laporan, stokAwalAda, LEMBAR_HARGA, LEMBAR_PIUTANG, bacaDaftarBaris, bacaOpnameAwal, bangunMuatan, batchToko, cariPemilik, cariToko, dua,
   hashBerkas, hashModal, hashOpname, hashStokNol, lokasi, nomorBatchBerikut, panggilMuat, siapkanModal, siapkanPiutang, siapkanStok, uraikanTolakan,
   TANDA_DAFTAR_TIDAK_COCOK, TANDA_SUDAH_DIMUAT, TANDA_TANPA_BARIS, TANDA_TIDAK_DIKETAHUI, TANDA_TIDAK_DIMUAT, TOLAK_MODAL_TERLALU_AWAL,
 } from "./lib/saldo-awal.mjs";
@@ -130,6 +130,8 @@ function cetakPerBarang(lap, siap, adaPenjualan, ulang) {
   if (!p) return;
   const n = [...p.dikurangi.values()].reduce((t, d) => t + d.baris.length, 0);
   lap.tulis(`Penjualan hari hitung (${p.hariHitung.join(", ") || "-"}): ${dua(n)} dikurangi; ${dua(p.sebelum)} terjual sebelum barangnya dihitung (tidak dikurangi); ${dua(p.hariLain)} hari lain (diabaikan)`);
+  lap.tulis(`${AWALAN_PENJUALAN_DIKURANGI}${n}`);
+  lap.tulis(`${AWALAN_PENJUALAN_TIDAK_DIKURANGI}${p.didaftar.length}`);
   // [rev 3.56] sales after the last count day are judged like those of a count day; 0 may mean the export ends too early
   if (p.hariHitung.length > 0) {
     const s = p.setelahHariTerakhir;

@@ -38,6 +38,9 @@ export const AWALAN_BARIS_DILEWATI = "Jumlah baris yang benar-benar dilewati ata
  *  both only when there are such rows. */
 export const TANDA_TIDAK_DIMUAT = "TIDAK DIMUAT di toko mana pun - utang 2026 atas Toko kedua (tulis ulang di bawah CV, lalu muat sebagai batch CV):";
 export const AWALAN_BARIS_TIDAK_DIMUAT = "Jumlah baris yang tidak dimuat di toko mana pun: ";
+/** [rev 3.56] The report lines `<this><n>`: sales rows taken out of the count, and those listed for a hand check; only with --penjualan. */
+export const AWALAN_PENJUALAN_DIKURANGI = "Jumlah baris penjualan yang dikurangi dari hitungan: ";
+export const AWALAN_PENJUALAN_TIDAK_DIKURANGI = "Jumlah baris penjualan yang TIDAK dikurangi (periksa dengan tangan): ";
 /** [rev 3.56] The exit codes of tools/muat-saldo-awal.mjs that are not 0 (nothing wrong) or 1 (a problem: nothing was loaded),
  *  each with its fixed line. 4: the COMMIT of a real load got no answer. 5: the COMMIT was confirmed, then something failed. */
 export const KELUAR_TIDAK_DIKETAHUI = 4;

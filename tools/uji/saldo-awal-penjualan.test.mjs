@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import { PEMILIK_UJI, bukaKlien, folderSementara, jalankanAlat, siapkanServer } from "./bantu.mjs";
+import * as saldo from "../lib/saldo-awal.mjs";
 import { HEADER_HITUNG, TOKO_ID, UID, berkasBarang, buatXlsx, dbDunia, serial, tulisBerkas } from "./saldo-bantu.mjs";
 
 const H1 = "2026-11-26"; // count day 1 (WIB)
@@ -108,6 +109,19 @@ describe("[rev 3.56] (decision 253 amended) a paper count over two days: the opt
     assert.match(h.keluar, /\nKolom Tanggal di lembar "Hitung": dibaca, 3 baris bertanggal \(2 baris 2026-11-26, 1 baris 2026-11-27\)\n/);
     assert.match(h.keluar, /\nKolom Tanggal di lembar "Hitung gudang": tidak ada; semua barisnya memakai --tanggal-hitung 2026-11-27\n/);
     assert.match(h.keluar, /Jumlah total \(satuan dasar\): 23\n/); // 7 + 8 + 8
+  });
+
+  // Of the 4 sales rows 2 are taken out (3 and 5), 1 is listed for a hand check (4) and 1 was before its item's count (2).
+  it("two fixed lines give the number of sales rows taken out and of those listed for a hand check, also when none is; none without sales", () => {
+    const f = berkas("h-dua-hari-jumlah.xlsx", hitungan({ nama: "Hitung", baris: [["SAP-A", 10, "15:00", H1], ["SAP-B", 8, "16:00", H2], ["SAP-C", 4, "20:00", H1], ["SAP-C", 6, "08:00", H2]] }));
+    const dua = (keluar) => keluar.split("\n").filter((t) => t.startsWith("Jumlah baris penjualan"));
+    const h = muat(["--hitung", f, ...arg]);
+    assert.equal(h.status, 0, h.semua);
+    assert.deepEqual(dua(h.keluar), [`${saldo.AWALAN_PENJUALAN_DIKURANGI}2`, `${saldo.AWALAN_PENJUALAN_TIDAK_DIKURANGI}1`]);
+    const tanpaDaftar = muat(["--hitung", berkas("h-a-saja.xlsx", hitungan({ nama: "Hitung", baris: [["SAP-A", 10, "15:00", H1]] })), "--stok-toqoo", stokToqoo, "--tanggal-hitung", H2,
+      "--penjualan", berkas("jual-a-saja.xlsx", laporanPenjualan([[H2, "10:00", "Plafon Sap Uji", 3]]))]);
+    assert.deepEqual(dua(tanpaDaftar.keluar), [`${saldo.AWALAN_PENJUALAN_DIKURANGI}1`, `${saldo.AWALAN_PENJUALAN_TIDAK_DIKURANGI}0`]);
+    assert.deepEqual(dua(muat(["--hitung", berkas("h-tanpa-jual.xlsx", hitungan({ nama: "Hitung", baris: [["SAP-A", 10]] }))]).keluar), []);
   });
 
   it("a Tanggal that cannot be read stops the run with its row; it is never replaced by --tanggal-hitung", async () => {

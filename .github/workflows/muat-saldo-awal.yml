@@ -15,9 +15,13 @@
 # lanjut-tanpa-piutang.txt (rows to leave out: every line <lembar>!<baris>) and muat-juga.txt (debts confirmed as separate
 # ones); each is uploaded after the Excel file it belongs to.
 #
-# Exit codes above 1: 2: the report could not be uploaded; 3: the run was done but had no row to load: NOTHING was loaded;
-# 4: it is NOT KNOWN whether the load was done: do not load again, do not change or empty anything, run Periksa siap jual and
-# report to the builder; 5: the load was done, but the load tool could not write its report: do not run it again.
+# [rev 3.56] Exit codes: 0: nothing wrong; 1: refused, by this tool or by the load tool in its own words: nothing was loaded;
+# 2: the report could not be uploaded, or it is not known whether it was: the lines say which, and whether the load was done;
+# 3: the run was done but had no row to load: NOTHING was loaded; 4: it is NOT KNOWN whether the load was done (the connection was
+# lost while saving, or the load tool was killed or crashed): do not load again, do not change or empty anything, run Periksa
+# siap jual and report to the builder; 5: the load was done, but the load tool could not write its report, or something failed
+# after it: do not run it again. A run that is cancelled or out of time has no exit code: its last step says what is known.
+# Any other code (the tool was killed, or node itself failed) on a real run without a "Result:" line: NOT KNOWN, as 4.
 #
 # Started only by hand: Actions -> Muat saldo awal -> Run workflow, from the default branch, by the owner's account, as
 # a first attempt (no Re-run). Without "muat" it only looks: nothing is written to the database. Production also needs
@@ -192,9 +196,13 @@ jobs:
           if [ -n "$OPNAME" ]; then PILIHAN+=(--opname "$OPNAME"); fi
           if [ -n "$NOMOR_BATCH" ]; then PILIHAN+=(--nomor-batch "$NOMOR_BATCH"); fi
           if [ "$STOK_TAMBAHAN" = "true" ]; then PILIHAN+=(--stok-tambahan); fi
-          node tools/muat-dari-wadah.mjs "${PILIHAN[@]}" > "$RUNNER_TEMP/hasil.txt" 2>&1
-          KODE=$?
-          cat "$RUNNER_TEMP/hasil.txt"
+          # [rev 3.56] shown as they come: a run that is cancelled or out of time must not end with an empty log
+          node tools/muat-dari-wadah.mjs "${PILIHAN[@]}" 2>&1 | tee "$RUNNER_TEMP/hasil.txt"
+          KODE=${PIPESTATUS[0]}
+          # [rev 3.56] a code the tool never gives (it was killed, or node itself failed) on a real run that had not said its result
+          if [ "$KODE" -gt 5 ] && [ "$MUAT" = "true" ] && ! grep -q '^Result:' "$RUNNER_TEMP/hasil.txt"; then
+            echo 'The opening load stopped without saying its result. It is NOT KNOWN whether the load was done. Do not load again, do not change the files, do not empty anything. Run the readiness check (Actions -> Periksa siap jual) and report to the builder.' | tee -a "$RUNNER_TEMP/hasil.txt"
+          fi
           case "$LINGKUNGAN" in
             produksi) WADAH=kasir-toko-ih-saldo-awal ;;
             *) WADAH=indo-hpl-pos-latihan-saldo-awal ;;
@@ -207,6 +215,30 @@ jobs:
             echo "The full report is private: open Google Cloud console -> Cloud Storage -> bucket \`$WADAH\` -> folder \`keluar\` -> \`$TOKO\` and open the file named after \"Report:\" above (no such line: no report was written)."
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$KODE"
+
+      - name: Explain a run that was cancelled or out of time
+        if: cancelled()
+        env:
+          MUAT: ${{ inputs.muat }}
+        run: |
+          HASIL="$RUNNER_TEMP/hasil.txt"
+          if [ ! -e "$HASIL" ]; then
+            PESAN="Stopped before the opening load began (cancelled or out of time): nothing was loaded."
+          elif [ "$MUAT" != "true" ]; then
+            PESAN="Stopped halfway (cancelled or out of time). It was a dry run: nothing was written to the database."
+          else
+            PESAN="Stopped halfway (cancelled or out of time). Unless a line of the opening load already says \"Result:\", it is NOT KNOWN whether the load was done. Do not load again, do not change the files, do not empty anything. Run the readiness check (Actions -> Periksa siap jual) and report to the builder."
+          fi
+          echo "$PESAN"
+          {
+            echo "## Muat saldo awal"
+            if [ -s "$HASIL" ]; then
+              echo '```'
+              cat "$HASIL"
+              echo '```'
+            fi
+            echo "$PESAN"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Explain a refused run or sign-in
         if: failure() && (steps.precheck.outcome == 'failure' || steps.auth_latihan.outcome == 'failure' || steps.auth_produksi.outcome == 'failure')

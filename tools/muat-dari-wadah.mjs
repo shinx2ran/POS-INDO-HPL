@@ -21,9 +21,12 @@
 // (stok, rows of hitung.xlsx) or lanjut-tanpa-piutang.txt (piutang_awal, rows of templat-pelanggan.xlsx): every line
 // <lembar>!<baris>. These two and muat-juga.txt must be uploaded after the file they belong to.
 //
-// Exit code: 0: nothing wrong; 1: refused before the load tool ran, or by it: nothing was loaded; 2: the report could not be
-// uploaded; 3: a real run (--muat) that was done but had no row to load, so NOTHING was loaded; 4: it is NOT KNOWN whether
-// the load was done; 5: the load was done, but the load tool could not write its report.
+// Exit code [rev 3.56]: 0: nothing wrong; 1: refused before the load tool ran, or by it in its own words: nothing was loaded
+// (a dry run also ends with 1 when something fails); 2: the report could not be uploaded, or it is not known whether it was (the
+// lines above say which, and whether the load was done); 3: a real run (--muat) that was done but had no row to load, so NOTHING
+// was loaded; 4: it is NOT KNOWN whether the load was done: the connection was lost while saving, or the load tool of a real run
+// ended without its own closing line (killed, crashed), or this tool failed while it ran; 5: the load was done, but the load tool
+// could not write its report, or this tool failed after it.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -34,7 +37,7 @@ import { AKAR, adalahSkripUtama } from "./lib/koneksi.mjs";
 import { tolakBukanJobManual } from "./lib/kosongkan.mjs";
 import { LINGKUNGAN_AWAN, idProyek } from "./lib/rilis.mjs";
 import {
-  AWALAN_BARIS_DILEWATI, AWALAN_BARIS_TIDAK_DIMUAT, KELUAR_SUDAH_DIMUAT, KELUAR_TIDAK_DIKETAHUI, TANDA_DAFTAR_TIDAK_COCOK, TANDA_TANPA_BARIS, TANDA_TIDAK_DIKETAHUI,
+  AWALAN_BARIS_DILEWATI, AWALAN_BARIS_TIDAK_DIMUAT, AWALAN_PENJUALAN_DIKURANGI, AWALAN_PENJUALAN_TIDAK_DIKURANGI, KELUAR_SUDAH_DIMUAT, KELUAR_TIDAK_DIKETAHUI, TANDA_DAFTAR_TIDAK_COCOK, TANDA_TANPA_BARIS, TANDA_TIDAK_DIKETAHUI,
 } from "./lib/saldo-awal.mjs";
 import { GalatWadah, bukaWadah } from "./lib/wadah.mjs";
 
@@ -53,6 +56,14 @@ const JUGA = { nama: "muat-juga.txt", data: "templat-pelanggan.xlsx" };
 /** The load tool's own line when it had no row to load and so made no call; its exit code is then 0 as well. */
 const TANDA_KOSONG = TANDA_TANPA_BARIS;
 const SUDAH_DIMUAT = "The load itself was done: do not run it again.";
+const TIDAK_ADA_DIMUAT = "NOTHING was loaded: no row to load and no batch was written.";
+/** The exit code of a real run that had no row to load. */
+const KELUAR_KOSONG = 3;
+/** [rev 3.56] The load tool's own last line once a load is in the books (stands also in a report that was written). */
+const TANDA_SELESAI = "SELESAI";
+/** [rev 3.56] The load tool's own lines for a run that loaded nothing: in its report, and in its error output. */
+const TANDA_DITOLAK = ["Tidak ada panggilan ke database untuk memuat.", "DIHENTIKAN: ", "DITOLAK database: "];
+const TANDA_GALAT_ALAT = "muat-saldo-awal: ";
 const JENIS = ["stok", "stok-nol", "piutang_awal", "modal_awal"];
 const TOKO = ["CV", "TOKO2"];
 
@@ -171,7 +182,7 @@ function bukanLembarBaris(t) {
   return !m || m[1].trim() === "" || Number(m[2]) < 1;
 }
 
-/** Runs the load tool with its output captured. A tool that was killed or could not start counts as 1. */
+/** Runs the load tool with its output captured. A tool that was killed or could not start counts as 1; `mulai` false: it never started. */
 function jalankanMuat(args, env) {
   return new Promise((selesai) => {
     const anak = spawn(process.execPath, [path.join(AKAR, "tools", "muat-saldo-awal.mjs"), ...args], { cwd: AKAR, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -179,13 +190,59 @@ function jalankanMuat(args, env) {
     const galat = [];
     anak.stdout.on("data", (d) => keluar.push(d));
     anak.stderr.on("data", (d) => galat.push(d));
-    const jawab = (kode) => selesai({ kode, keluar: Buffer.concat(keluar).toString("utf8"), galat: Buffer.concat(galat).toString("utf8") });
+    const jawab = (kode) => selesai({ kode, mulai: anak.pid !== undefined, keluar: Buffer.concat(keluar).toString("utf8"), galat: Buffer.concat(galat).toString("utf8") });
     anak.on("error", (err) => {
       galat.push(Buffer.from(String(err)));
       jawab(1);
     });
     anak.on("close", (kode) => jawab(kode ?? 1));
   });
+}
+
+/**
+ * [rev 3.56] The outcome of a REAL run of the load tool, as this tool's exit code: 0, KELUAR_KOSONG, 1, 4 or 5. "Nothing was loaded"
+ * and "loaded" are believed only in the load tool's own words: one that was killed or crashed may have saved the load just before.
+ * @param {{ kode: number, keluar: string, galat: string, mulai?: boolean }} h
+ * @param {string} [laporan] the report file, when it could be read
+ */
+function hasilMuat(h, laporan = "") {
+  if (h.mulai === false) return 1;
+  if (h.kode === KELUAR_TIDAK_DIKETAHUI || h.kode === KELUAR_SUDAH_DIMUAT) return h.kode;
+  const selesai = [h.keluar, laporan].some((t) => t.trimEnd().split("\n").at(-1).startsWith(TANDA_SELESAI));
+  const baris = `${h.keluar}\n${laporan}`.split("\n");
+  if (h.kode === 0 && baris.includes(TANDA_KOSONG)) return KELUAR_KOSONG;
+  if (selesai) return h.kode === 0 ? 0 : KELUAR_SUDAH_DIMUAT;
+  const ditolak = baris.some((t) => TANDA_DITOLAK.some((x) => t.startsWith(x))) || h.galat.split("\n").some((t) => t.startsWith(TANDA_GALAT_ALAT));
+  return h.kode === 1 && ditolak ? 1 : KELUAR_TIDAK_DIKETAHUI;
+}
+
+/** The lines of exit code 4; `sebabnya`: why it is not known. */
+function cetakTidakDiketahui(cetak, sebabnya) {
+  cetak("Result: NOT KNOWN");
+  cetak(sebabnya);
+  cetak("Do not load again, do not change the files, do not empty anything. Run the readiness check (Actions -> Periksa siap jual) and report to the builder.");
+}
+const TERPUTUS = "The load tool stopped before it could say whether the load was done.";
+
+/**
+ * [rev 3.56] The last lines and the exit code when this tool itself fails: "refused" only while nothing can have been loaded.
+ * @param {number | undefined} hasil what is known of a real load (hasilMuat; 4 while it runs); undefined: no real load was started
+ * @param {unknown} err
+ * @param {(t: string) => void} cetak
+ */
+function akhirGalat(hasil, err, cetak) {
+  if (hasil === undefined || hasil === 1) {
+    cetak(`Refused or stopped: ${sebab(err)}`);
+    return 1;
+  }
+  if (hasil === KELUAR_TIDAK_DIKETAHUI) {
+    cetak(`Stopped halfway: ${sebab(err)}`);
+    cetakTidakDiketahui(cetak, TERPUTUS);
+    return hasil;
+  }
+  cetak(`Stopped after the load: ${sebab(err)}`);
+  cetak(hasil === KELUAR_KOSONG ? TIDAK_ADA_DIMUAT : SUDAH_DIMUAT);
+  return hasil === KELUAR_KOSONG ? hasil : KELUAR_SUDAH_DIMUAT;
 }
 
 /** What may be said in public about an error: the fixed text of our own classes, else only the class name. */
@@ -204,13 +261,15 @@ const capWaktu = (d) => `${d.toISOString().slice(0, 19).replace(/[-:]/g, "").rep
 /**
  * @param {string[]} argv
  * @param {{ env?: NodeJS.ProcessEnv, ambil?: typeof fetch, token?: () => Promise<string>, cetak?: (t: string) => void,
- *   jeda?: (ms: number) => Promise<unknown>, jalankan?: typeof jalankanMuat, waktu?: () => Date }} [o] replaced only by the tests
+ *   jeda?: (ms: number) => Promise<unknown>, jalankan?: typeof jalankanMuat, waktu?: () => Date, keadaan?: { hasil?: number } }} [o] replaced only by the tests, except
+ *   `keadaan`: its `hasil` always holds what is known of a real load (see akhirGalat)
  * @returns {Promise<number>} the exit code
  */
 export async function utama(argv, o = {}) {
   const env = o.env ?? process.env;
   const cetak = o.cetak ?? ((t) => console.log(t));
   const waktu = o.waktu ?? (() => new Date());
+  const keadaan = o.keadaan ?? {};
   let dir;
   try {
     const a = bacaPilihan(argv);
@@ -237,7 +296,10 @@ export async function utama(argv, o = {}) {
       try {
         await wadah.unggah(objek, teks);
       } catch (err) {
-        cetak(`The report could NOT be uploaded: ${sebab(err)}`);
+        // [rev 3.56] an answer that was lost does not say that the report is not there; the object's name holds nothing that was typed
+        cetak(err instanceof GalatWadah && err.mungkinTersimpan
+          ? `It is NOT KNOWN whether the report was uploaded: ${sebab(err)}. Look for ${objek} in the bucket ${namaWadah}.`
+          : `The report could NOT be uploaded: ${sebab(err)}`);
         return false;
       }
       cetak(`Report: ${objek} in the bucket ${namaWadah}`);
@@ -278,31 +340,40 @@ export async function utama(argv, o = {}) {
     if (juga) cetak(`Debts confirmed as separate (lines in ${juga}): ${isiDaftar(teksJuga).length}`);
     if (a.jenis === "stok") {
       // [rev 3.56] periksaFolder has made sure that it is both or none
-      cetak(`Toqoo reports (laporan-penjualan.xlsx, laporan-stok-aktual.xlsx): ${ada.has("laporan-penjualan.xlsx") ? "both read; sales after the count are taken out" : "none read; sales after the count are NOT taken out"}`);
+      cetak(`Toqoo reports (laporan-penjualan.xlsx, laporan-stok-aktual.xlsx): ${ada.has("laporan-penjualan.xlsx") ? "both given to the load tool" : "none read; sales after the count are NOT taken out"}`);
     }
 
+    if (a.muat) keadaan.hasil = KELUAR_TIDAK_DIKETAHUI; // from here on the load may be in the books
     const h = await (o.jalankan ?? jalankanMuat)(args, env);
+    if (a.muat) keadaan.hasil = hasilMuat(h);
     const adaLaporan = fs.existsSync(letak("laporan.txt"));
     const laporan = adaLaporan ? fs.readFileSync(letak("laporan.txt"), "utf8") : "(none: the tool did not write it; see the output below)\n";
-    const baris = (adaLaporan ? laporan : h.keluar).split("\n"); // the load tool prints the same text as it writes
+    // [rev 3.56] the load tool prints the same text before it writes the file, which may have been cut off: its output comes first
+    const baris = `${h.keluar}\n${laporan}`.split("\n");
+    if (a.muat && adaLaporan) keadaan.hasil = hasilMuat(h, laporan);
+    /** The outcome: of a real run what the load tool said itself, of a dry run its exit code. */
+    const hasil = a.muat ? /** @type {number} */ (keadaan.hasil) : h.kode;
     /** [rev 3.56] The number in the load tool's own line `<awalan><n>`; null when that line is not there. */
     const angka = (awalan) => baris.find((t) => t.startsWith(awalan) && /^\d+$/.test(t.slice(awalan.length)))?.slice(awalan.length) ?? null;
     const dilewati = daftar ? angka(AWALAN_BARIS_DILEWATI) : null;
     if (dilewati !== null) cetak(`Rows left out on request (${daftar}): ${dilewati}`);
-    if (h.kode === KELUAR_TIDAK_DIKETAHUI) {
-      cetak("Result: NOT KNOWN");
-      cetak(TANDA_TIDAK_DIKETAHUI);
-      cetak("Do not load again, do not change the files, do not empty anything. Run the readiness check (Actions -> Periksa siap jual) and report to the builder.");
-    } else if (h.kode === KELUAR_SUDAH_DIMUAT) {
+    // [rev 3.56] two reports that were read do not say that a sale was taken out
+    const dikurangi = angka(AWALAN_PENJUALAN_DIKURANGI);
+    if (dikurangi !== null) cetak(`Sales rows taken out of the count: ${dikurangi}`);
+    const tidakDikurangi = angka(AWALAN_PENJUALAN_TIDAK_DIKURANGI);
+    if (tidakDikurangi !== null) cetak(`Sales rows NOT taken out: ${tidakDikurangi}${Number(tidakDikurangi) > 0 ? ". Read the report." : ""}`);
+    if (hasil === KELUAR_TIDAK_DIKETAHUI) {
+      cetakTidakDiketahui(cetak, h.kode === KELUAR_TIDAK_DIKETAHUI ? TANDA_TIDAK_DIKETAHUI : TERPUTUS);
+    } else if (hasil === KELUAR_SUDAH_DIMUAT) {
       cetak("Result: loaded, but the load tool could not write its report");
       cetak(SUDAH_DIMUAT);
     } else {
-      cetak(`Result: ${h.kode === 0 ? "OK" : "MASALAH or refused"}`);
+      cetak(`Result: ${hasil === 0 || hasil === KELUAR_KOSONG ? "OK" : "MASALAH or refused"}`);
     }
     if (baris.includes(TANDA_DAFTAR_TIDAK_COCOK)) cetak(TANDA_DAFTAR_TIDAK_COCOK);
     // [rev 3.56] exit code 0 alone does not say that something was loaded
     const kosong = h.kode === 0 && baris.includes(TANDA_KOSONG);
-    if (kosong) cetak("NOTHING was loaded: no row to load and no batch was written. Read the report.");
+    if (kosong) cetak(`${TIDAK_ADA_DIMUAT} Read the report.`);
     const tidakDimuat = angka(AWALAN_BARIS_TIDAK_DIMUAT);
     if (tidakDimuat !== null) cetak(`Rows not loaded in any store: ${tidakDimuat}. Read the report.`);
     const diabaikan = [...isi.keys()].filter((n) => !dipakai.includes(n));
@@ -317,25 +388,26 @@ export async function utama(argv, o = {}) {
     ].join("\n");
     const teks = `${kepala}\n=== muat-saldo-awal: exit code ${h.kode} ===\n\n=== report ===\n${laporan}\n=== output ===\n${h.keluar}\n=== error output ===\n${h.galat || "(none)\n"}`;
     if (!(await unggahLaporan(teks))) {
-      if (h.kode === KELUAR_TIDAK_DIKETAHUI) return h.kode;
-      if (a.muat && h.kode === 0 && !kosong) cetak(SUDAH_DIMUAT);
+      if (hasil === KELUAR_TIDAK_DIKETAHUI) return hasil;
+      if (a.muat && hasil === 0) cetak(SUDAH_DIMUAT);
       return 2;
     }
-    return kosong && a.muat ? 3 : h.kode;
+    return hasil;
   } catch (err) {
-    cetak(`Refused or stopped: ${sebab(err)}`);
-    return 1;
+    return akhirGalat(keadaan.hasil, err, cetak);
   } finally {
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    try {
+      if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // [rev 3.56] copies that stay behind on this machine never change what is said about the load
+    }
   }
 }
 
 if (adalahSkripUtama(import.meta.url)) {
-  // a stray error must not print its message or stack either
-  const berhenti = (err) => {
-    console.error(`muat-dari-wadah: ${sebab(err)}`);
-    process.exit(1);
-  };
+  // a stray error must not print its message or stack either, nor [rev 3.56] end as "nothing was loaded" once a load was started
+  const keadaan = {};
+  const berhenti = (err) => process.exit(akhirGalat(keadaan.hasil, err, (t) => console.error(t)));
   process.on("uncaughtException", berhenti);
-  utama(process.argv.slice(2)).then((kode) => process.exit(kode), berhenti);
+  utama(process.argv.slice(2), { keadaan }).then((kode) => process.exit(kode), berhenti);
 }

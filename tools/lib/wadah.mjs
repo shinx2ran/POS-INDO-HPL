@@ -19,6 +19,10 @@ export class GalatWadah extends Error {
     super(status === undefined ? pesan : `${pesan} (HTTP ${status})`);
     this.status = status;
     this.sementara = sementara;
+    /** [rev 3.56] The request was sent to Cloud Storage. */
+    this.terkirim = true;
+    /** [rev 3.56] An upload: some try got no answer or a 5xx, so the object may have been stored all the same. */
+    this.mungkinTersimpan = false;
   }
 }
 
@@ -43,16 +47,16 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan, jeda = ti
   const b = encodeURIComponent(wadah);
 
   /**
-   * [rev 3.56] Runs one storage call (request and answer) again after a temporary failure: 429, 5xx, no answer or an
-   * answer cut off. All three calls may be repeated: an upload never overwrites, so a repeated one is stored once.
+   * [rev 3.56] Runs one storage call (request and answer) again after a temporary failure: no access token, 408, 429, 5xx, no
+   * answer or an answer cut off. All three calls may be repeated: an upload never overwrites, so a repeated one is stored once.
    * @template T
-   * @param {(ulang: boolean) => Promise<T>} kerja `ulang`: this is not the first try
+   * @param {() => Promise<T>} kerja
    * @returns {Promise<T>}
    */
   async function ulangi(kerja) {
     for (let i = 0; ; i++) {
       try {
-        return await kerja(i > 0);
+        return await kerja();
       } catch (err) {
         if (!(err instanceof GalatWadah && err.sementara) || i >= JEDA_MS.length) throw err;
         await jeda(JEDA_MS[i]);
@@ -66,7 +70,8 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan, jeda = ti
     try {
       t = await token();
     } catch {
-      throw new GalatWadah("no Google access token");
+      // [rev 3.56] one failed token request, such as a dropped connection, lost the report of a real load
+      throw Object.assign(new GalatWadah("no Google access token", undefined, true), { terkirim: false });
     }
     let r;
     try {
@@ -76,7 +81,7 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan, jeda = ti
     }
     if (!r.ok) {
       await r.body?.cancel().catch(() => {});
-      throw new GalatWadah(`${kerja}: refused by Cloud Storage`, r.status, r.status === 429 || r.status >= 500);
+      throw new GalatWadah(`${kerja}: refused by Cloud Storage`, r.status, r.status === 408 || r.status === 429 || r.status >= 500);
     }
     return r;
   }
@@ -140,7 +145,8 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan, jeda = ti
 
     /**
      * Writes one new object. [rev 3.56] It never overwrites (ifGenerationMatch=0). A retry that finds the name taken (412) means
-     * that the earlier try was stored and only its answer was lost; on the first try the name belongs to something else.
+     * that the earlier try was stored and only its answer was lost; on the first try that was sent the name belongs to something else.
+     * An error says in `mungkinTersimpan` whether one of the tries may have been stored.
      * @param {string} nama full object name
      * @param {Buffer | string} isi
      * @param {string} [jenis] content type
@@ -149,12 +155,20 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan, jeda = ti
       const data = Buffer.from(isi);
       if (data.length > BATAS_BYTE) throw new GalatWadah("upload: the object is larger than 20 MB");
       const q = new URLSearchParams({ uploadType: "media", name: nama, ifGenerationMatch: "0" });
-      await ulangi(async (ulang) => {
+      let terkirim = false;
+      let mungkinTersimpan = false;
+      await ulangi(async () => {
         try {
           const r = await minta(`${API}/upload/storage/v1/b/${b}/o?${q}`, "upload", { method: "POST", headers: { "content-type": jenis }, body: data });
           await r.body?.cancel().catch(() => {});
         } catch (err) {
-          if (!(ulang && err instanceof GalatWadah && err.status === 412)) throw err;
+          if (terkirim && err instanceof GalatWadah && err.status === 412) return;
+          if (err instanceof GalatWadah) {
+            terkirim ||= err.terkirim;
+            mungkinTersimpan ||= err.terkirim && (err.status === undefined || err.status >= 500);
+            err.mungkinTersimpan = mungkinTersimpan;
+          }
+          throw err;
         }
       });
     },

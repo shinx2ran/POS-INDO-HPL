@@ -2,7 +2,7 @@
 // injected fetch, and the load tool's cloud route against a scratch local database (POS_SQL_PALSU_URL). The point of
 // most checks: what is private reaches the uploaded report and NEVER the tool's own output. Invented data only.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -14,7 +14,8 @@ import { BATAS_BYTE, GalatWadah, bukaWadah } from "../lib/wadah.mjs";
 import { susunArgumen, utama } from "../muat-dari-wadah.mjs";
 import { AKAR, PEMILIK_UJI, bukaKlien, folderSementara, siapkanServer } from "./bantu.mjs";
 import { AWALAN_BARIS_DILEWATI, AWALAN_BARIS_TIDAK_DIMUAT, TANDA_DAFTAR_TIDAK_COCOK, TANDA_TIDAK_DIKETAHUI } from "../lib/saldo-awal.mjs";
-import { berkasBarang, berkasHitung, berkasPiutang, dbDunia } from "./saldo-bantu.mjs";
+import * as saldo from "../lib/saldo-awal.mjs";
+import { HEADER_HITUNG, berkasBarang, berkasHitung, berkasPiutang, buatXlsx, dbDunia, serial } from "./saldo-bantu.mjs";
 
 const RAHASIA_BADAN = "BADAN-JAWABAN-RAHASIA"; // in every refusal's body: must never be printed
 
@@ -143,25 +144,35 @@ function jalan(args, isi = {}, { env = LUAR_GITHUB, ...keadaan } = {}) {
   const laporan = Object.keys(s.isi).filter((n) => n.startsWith("keluar/"));
   return { status: h.status, publik, laporan, teks: laporan.length ? Buffer.from(s.isi[laporan[0]], "base64").toString("utf8") : null, panggilan: s.panggilan, jeda: s.jeda ?? [], tmp };
 }
-/** The tool in this process with a load tool that only notes its arguments and files: for what is decided before it runs. */
-async function tiruan(args, isi = {}, { muat = { kode: 0, laporan: "SELESAI" }, ...keadaan } = {}) {
+/** The tool in this process with a load tool that only notes its arguments and files: for what is decided before it runs.
+ *  `muat`: how that load tool ends (`laporan` null: no report file; `folder`: a folder lies there, so it cannot be read; `lempar`: running it
+ *  throws). `tokenGagal`: the calls for a token, counted from 1, that fail. */
+async function tiruan(args, isi = {}, { muat = { kode: 0, laporan: "SELESAI" }, tokenGagal = [], ...keadaan } = {}) {
   const s = { badan: RAHASIA_BADAN, ...keadaan, isi: Object.fromEntries(Object.entries(isi).map(([n, x]) => [n, x.besar ? x : b64(x)])) };
   const publik = [];
   const muatan = [];
-  const status = await utama(args, { env: { ...process.env, ...LUAR_GITHUB }, ambil: ambilPalsu(s), token: async () => "token-uji", jeda: async () => {},
+  let nToken = 0;
+  const token = async () => {
+    if (tokenGagal.includes(++nToken)) throw new Error(RAHASIA_BADAN);
+    return "token-uji";
+  };
+  const status = await utama(args, { env: { ...process.env, ...LUAR_GITHUB }, ambil: ambilPalsu(s), token, jeda: async () => {},
     waktu: () => new Date("2027-01-01T02:00:00Z"), cetak: (t) => publik.push(t),
     jalankan: async (a) => {
       const letak = a[a.indexOf("--laporan") + 1];
       muatan.push({ args: a, berkas: fs.readdirSync(path.dirname(letak)).sort() });
-      if (muat.laporan !== null) fs.writeFileSync(letak, `${muat.laporan}\n`);
-      return { kode: muat.kode, keluar: muat.keluar ?? "", galat: "" };
+      if (muat.lempar) throw new Error(RAHASIA_BADAN);
+      if (muat.folder) fs.mkdirSync(letak);
+      else if (muat.laporan !== null) fs.writeFileSync(letak, `${muat.laporan}\n`);
+      return { kode: muat.kode, keluar: muat.keluar ?? "", galat: muat.galat ?? "", mulai: muat.mulai };
     } });
+  assert.ok(!publik.join("\n").includes(RAHASIA_BADAN), publik.join("\n"));
   const laporan = Object.keys(s.isi).filter((n) => n.startsWith("keluar/"));
   return { status, publik: publik.join("\n"), muatan, panggilan: s.panggilan, teks: laporan.length ? Buffer.from(s.isi[laporan[0]], "base64").toString("utf8") : null };
 }
 /** The strict rule's refusal of `n` names in masuk/<toko>/, word for word. */
 const TAK_DIKENAL = (n, toko = "CV") => `Refused: files in masuk/${toko}/ whose names this tool does not read: ${n}. It reads only hitung.xlsx, templat-barang.xlsx, templat-pelanggan.xlsx, laporan-penjualan.xlsx, laporan-stok-aktual.xlsx, lanjut-tanpa-stok.txt, lanjut-tanpa-piutang.txt, muat-juga.txt, written exactly like this. Rename or remove the others; which ones they are is only in the private report. Nothing was run.`;
-const TOQOO_DUA = "Toqoo reports (laporan-penjualan.xlsx, laporan-stok-aktual.xlsx): both read; sales after the count are taken out";
+const TOQOO_DUA = "Toqoo reports (laporan-penjualan.xlsx, laporan-stok-aktual.xlsx): both given to the load tool";
 const TOQOO_TIDAK = "Toqoo reports (laporan-penjualan.xlsx, laporan-stok-aktual.xlsx): none read; sales after the count are NOT taken out";
 const latihan = (jenis, toko, ...lain) => ["--lingkungan", "latihan", "--jenis", jenis, "--toko", toko, ...lain];
 
@@ -349,6 +360,25 @@ describe("a load that is not what the owner meant", () => {
     assert.doesNotMatch(h.publik, /Zamrud|Hitung!3/);
     assert.match(h.teks, /=== rows left out on request \(lanjut-tanpa-stok\.txt\), word for word ===\n# salah kode Zamrud\nHitung!3\n/);
     assert.match(h.teks, /dilewati \(--lanjut-tanpa\): 1/);
+  });
+
+  // Counted at 15:00: UJI-PLF 10, UJI-LEM 8. Sold at 16:00 and 16:30: 3 and 1, under Toqoo names that match no item. Nothing is taken
+  // out: 10 x 20.000 + 8 x 9.000 = Rp 272.000, where 7 x 20.000 + 7 x 9.000 = Rp 203.000 is on the shelf.
+  it("[rev 3.56] both Toqoo reports given, but no sale taken out: the public log says so and does not claim the opposite", async () => {
+    const isi = { "masuk/CV/hitung.xlsx": buatXlsx([{ nama: "Hitung", baris: [HEADER_HITUNG, ["UJI-PLF", null, 10, "15:00"], ["UJI-LEM", null, 8, "15:00"]] }]),
+      "masuk/CV/templat-barang.xlsx": berkasBarang([["UJI-PLF", "batang", 1, 20000], ["UJI-LEM", "kaleng", 1, 9000]]),
+      "masuk/CV/laporan-penjualan.xlsx": buatXlsx([{ nama: "Sheet1", baris: [["Tgl Input", "Tgl Transaksi", "No Invoice", "Nama SKU", "QTY", "Kode Retur/Inv"],
+        ["2026-11-26 16:00:00", serial("2026-11-26"), "INV-2", "Plafon Zamrud", 3, null], ["2026-11-26 16:30:00", serial("2026-11-26"), "INV-3", "Lem Zamrud", 1, null]] }]),
+      "masuk/CV/laporan-stok-aktual.xlsx": buatXlsx([{ nama: "Sheet1", baris: [["ID/Kode SKU", "Nama SKU", "Satuan"], ["TQ-1", "Plafon Zamrud", "btg"], ["TQ-2", "Lem Zamrud", "klg"]] }]) };
+    const h = jalan(latihan("stok", "CV", "--tanggal-hitung", "2026-11-26"), isi);
+    assert.equal(h.status, 0, h.publik + h.teks);
+    assert.ok(h.publik.includes(`\n${TOQOO_DUA}\nSales rows taken out of the count: 0\nSales rows NOT taken out: 2. Read the report.\nResult: OK\n`), h.publik);
+    assert.doesNotMatch(h.publik, /sales after the count are taken out|Zamrud/);
+    assert.match(h.teks, /Rp 272\.000/);
+    // the count day left empty: the load tool refuses before it reads a sale, and no number is made up
+    const tanpa = jalan(latihan("stok", "CV", "--muat"), isi);
+    assert.equal(tanpa.status, 1, tanpa.publik);
+    assert.ok(tanpa.publik.includes(`\n${TOQOO_DUA}\nResult: MASALAH or refused\n`), tanpa.publik);
   });
 
   // This ties down a sentence of tools/muat-saldo-awal.mjs: when it changes there, this test must fail.
@@ -683,6 +713,171 @@ fs.writeFileSync = (p, ...a) => { if (String(p).endsWith("laporan.txt")) throw n
     assert.match(h.publik, /\nResult: OK\nReport: keluar\/CV\/20270101-020000Z-modal_awal-muat\.txt in the bucket /);
     assert.ok(h.teks);
   });
+
+  it("the counts of sales rows taken out and not taken out are repeated in public; the advice only when some were not", async () => {
+    const isi = { ...STOK, ...LAPORAN_DUA };
+    const angka = (a, b) => ({ muat: { kode: 0, laporan: `x\n${saldo.AWALAN_PENJUALAN_DIKURANGI}${a}\n${saldo.AWALAN_PENJUALAN_TIDAK_DIKURANGI}${b}\nSELESAI` } });
+    const semua = await tiruan(latihan("stok", "CV", "--muat"), isi, angka(12, 0));
+    assert.ok(semua.publik.includes("\nSales rows taken out of the count: 12\nSales rows NOT taken out: 0\nResult: OK\n"), semua.publik);
+    const sebagian = await tiruan(latihan("stok", "CV", "--muat"), isi, angka(12, 3));
+    assert.ok(sebagian.publik.includes("\nSales rows taken out of the count: 12\nSales rows NOT taken out: 3. Read the report.\nResult: OK\n"), sebagian.publik);
+  });
+
+  const SETENGAH = ["Result: NOT KNOWN", "The load tool stopped before it could say whether the load was done.",
+    "Do not load again, do not change the files, do not empty anything. Run the readiness check (Actions -> Periksa siap jual) and report to the builder."].join("\n");
+  const modal = (muat, ...lain) => tiruan(latihan("modal_awal", "CV", ...lain), {}, { muat });
+  const DIMUAT = "Muat saldo awal: modal_awal\nSELESAI: batch CV-MODAL-1 dimuat. Cocokkan totalnya.\n";
+
+  it("an error in this tool after the load is done never reads as a refusal: do not run it again, exit 5", async () => {
+    for (const kode of [0, 5]) {
+      const h = await modal({ kode, folder: true, keluar: DIMUAT }, "--muat");
+      assert.equal(h.status, 5, h.publik);
+      assert.ok(h.publik.endsWith("\nStopped after the load: Error\nThe load itself was done: do not run it again."), h.publik);
+      assert.doesNotMatch(h.publik, /Refused/);
+    }
+    // the load tool's own answer was that there was no row to load, or that it refused: that stays the answer
+    const kosong = await modal({ kode: 0, folder: true, keluar: `${saldo.TANDA_TANPA_BARIS}\n` }, "--muat");
+    assert.equal(kosong.status, 3, kosong.publik);
+    assert.ok(kosong.publik.endsWith("\nNOTHING was loaded: no row to load and no batch was written."), kosong.publik);
+    const tolak = await modal({ kode: 1, folder: true, keluar: "DITOLAK database: BATCH_SUDAH_DIMUAT\n" }, "--muat");
+    assert.equal(tolak.status, 1, tolak.publik);
+    // a dry run writes nothing: as before
+    const coba = await modal({ kode: 0, folder: true, keluar: "" });
+    assert.equal(coba.status, 1, coba.publik);
+    assert.ok(coba.publik.endsWith("\nRefused or stopped: Error"), coba.publik);
+  });
+
+  it("a real run whose load tool ends without its own closing line is NOT KNOWN, exit 4, whatever its exit code; its output is uploaded", async () => {
+    const jejakV8 = "node:internal/x:1\n  throw err;\n\nError: Zamrud\n    at muat-saldo-awal.mjs:1:1\n";
+    for (const kode of [0, 1, 134]) {
+      const h = await modal({ kode, laporan: null, galat: jejakV8 }, "--muat");
+      assert.equal(h.status, 4, `exit ${h.status}: ${h.publik}`);
+      assert.ok(h.publik.includes(`\n${SETENGAH}\nReport: `), h.publik);
+      assert.doesNotMatch(h.publik, /MASALAH|OK|Zamrud/);
+      assert.match(h.teks, /Error: Zamrud/);
+    }
+    const lempar = await modal({ lempar: true }, "--muat");
+    assert.equal(lempar.status, 4, lempar.publik);
+    assert.ok(lempar.publik.endsWith(`\nStopped halfway: Error\n${SETENGAH}`), lempar.publik);
+    // stopped after it said that the load is recorded
+    const sesudah = await modal({ kode: 1, laporan: null, keluar: DIMUAT }, "--muat");
+    assert.equal(sesudah.status, 5, sesudah.publik);
+    assert.ok(sesudah.publik.includes(`\n${SUDAH}\nReport: `), sesudah.publik);
+    // a load tool that never started did nothing; a dry run writes nothing: as before
+    for (const h of [await modal({ kode: 1, laporan: null, mulai: false }, "--muat"), await modal({ kode: 1, laporan: null, galat: jejakV8 })]) {
+      assert.equal(h.status, 1, h.publik);
+      assert.match(h.publik, /\nResult: MASALAH or refused\n/);
+    }
+    assert.equal((await modal({ lempar: true })).status, 1);
+  });
+
+  it("every way the load tool itself says that nothing was loaded stays exit 1", async () => {
+    const AKHIR = { keluar: ["Tidak ada panggilan ke database untuk memuat. Perbaiki berkas lalu jalankan lagi.", "DIHENTIKAN: Selama alat ini berjalan, muatan lain masuk.", "DITOLAK database: BATCH_SUDAH_DIMUAT\n  x"],
+      galat: ["muat-saldo-awal: --toko is needed"] };
+    for (const [ke, daftar] of Object.entries(AKHIR)) {
+      for (const t of daftar) {
+        const h = await modal({ kode: 1, laporan: null, [ke]: `Zamrud\n${t}\n` }, "--muat");
+        assert.equal(h.status, 1, `${t}: ${h.publik}`);
+        assert.match(h.publik, /\nResult: MASALAH or refused\n/);
+      }
+    }
+    // they are the load tool's own words: when one changes there, this test must fail
+    const sumber = ["tools/muat-saldo-awal.mjs", "tools/lib/saldo-awal.mjs"].map((f) => fs.readFileSync(path.join(AKAR, f), "utf8")).join("\n");
+    for (const t of ['"Tidak ada panggilan ke database untuk memuat.', "`DIHENTIKAN: ", "`DITOLAK database: ", "`muat-saldo-awal: ", "`SELESAI: batch "]) assert.ok(sumber.includes(t), t);
+  });
+
+  it("the load tool is killed, crashes or just stops right after its COMMIT: the load is in the books, exit 4 and not \"refused\"", async () => {
+    const PG = JSON.stringify(pathToFileURL(path.join(AKAR, "node_modules/pg/lib/index.js")).href);
+    for (const [nomor, akhir] of [["MATI-1", 'process.kill(process.pid, "SIGKILL"); await new Promise(() => {});'], ["MATI-2", 'setImmediate(() => { throw new Error("Zamrud"); }); await new Promise(() => {});'],
+      ["MATI-3", "process.exit(0);"]]) {
+      const env = pra(nomor, `import pg from ${PG};
+const q = pg.Client.prototype.query;
+pg.Client.prototype.query = async function (...a) { const r = await q.apply(this, a); if (a[0] === "COMMIT") { ${akhir} } return r; };`);
+      const h = jalan(latihan("piutang_awal", "CV", "--muat", "--nomor-batch", nomor), { "masuk/CV/templat-pelanggan.xlsx": utang(["PLG-F", "CV", nomor, 1000]), "masuk/CV/muat-juga.txt": "2\n" },
+        { env, waktu: { "masuk/CV/muat-juga.txt": SORE } });
+      assert.equal((await k.query("SELECT count(*)::int AS n FROM batch_saldo_awal WHERE nomor_batch = $1", [nomor])).rows[0].n, 1);
+      assert.equal(h.status, 4, `the load is in the books, exit ${h.status}: ${h.publik}`);
+      assert.ok(h.publik.includes(`\n${SETENGAH}\nReport: ${h.laporan[0]} `), h.publik);
+      assert.doesNotMatch(h.publik, /MASALAH|OK|Zamrud/);
+    }
+  });
+
+  it("a stray error in this tool itself, while the load tool runs or after it: never exit 1", () => {
+    // the real script; only the sign-in and the bucket are replaced, and the load tool is one that never reaches a database
+    const f = path.join(dir, "liar.mjs");
+    fs.writeFileSync(f, `import { registerHooks } from "node:module";
+if (process.argv[1].endsWith("muat-saldo-awal.mjs")) {
+  if (process.env.UJI_LIAR === "sesudah") { console.log("SELESAI: batch X dimuat."); process.exit(0); }
+  const induk = process.ppid;
+  process.kill(induk, "SIGUSR2");
+  await new Promise((r) => { const t = setInterval(() => { if (process.ppid !== induk) { clearInterval(t); r(); } }, 20); });
+  process.exit(1);
+}
+const palsu = "data:text/javascript,export const applicationDefault = () => ({ getAccessToken: async () => ({ access_token: 't' }) });";
+registerHooks({ resolve: (n, c, lanjut) => (n === "firebase-admin/app" ? { url: palsu, format: "module", shortCircuit: true } : lanjut(n, c)) });
+process.on("SIGUSR2", () => { throw new Error("Zamrud"); });
+globalThis.fetch = async (u) => {
+  if (!String(u).includes("/upload/")) return Response.json({});
+  setImmediate(() => { throw new Error("Zamrud"); });
+  return new Promise(() => {});
+};
+`);
+    const coba = (UJI_LIAR) => spawnSync(process.execPath, [path.join(AKAR, "tools", "muat-dari-wadah.mjs"), ...latihan("modal_awal", "CV", "--muat")],
+      { cwd: AKAR, encoding: "utf8", timeout: 60_000, env: { ...process.env, ...LUAR_GITHUB, TMPDIR: dir, NODE_OPTIONS: `--import ${pathToFileURL(f).href}`, UJI_LIAR } });
+    const saat = coba("saat");
+    assert.equal(saat.status, 4, saat.stdout + saat.stderr);
+    assert.ok(saat.stderr.trimEnd().endsWith(`Stopped halfway: Error\n${SETENGAH}`), saat.stderr);
+    const sesudah = coba("sesudah");
+    assert.equal(sesudah.status, 5, sesudah.stdout + sesudah.stderr);
+    assert.ok(sesudah.stderr.trimEnd().endsWith("Stopped after the load: Error\nThe load itself was done: do not run it again."), sesudah.stderr);
+    for (const h of [saat, sesudah]) assert.doesNotMatch(h.stdout + h.stderr, /Zamrud|Refused/);
+  });
+
+  it("temporary copies that cannot be removed do not change the exit code", async (t) => {
+    const dibuat = [];
+    const m = t.mock.method(fs, "rmSync", (p) => { dibuat.push(p); throw new Error("EBUSY"); });
+    try {
+      const h = await modal({ kode: 0, laporan: "SELESAI" }, "--muat");
+      assert.equal(h.status, 0, h.publik);
+      assert.equal(dibuat.length, 1);
+    } finally {
+      m.mock.restore();
+      for (const p of dibuat) fs.rmSync(p, { recursive: true, force: true });
+    }
+  });
+
+  it("a report file that was cut off does not hide the load tool's own counts, which its output still has", async () => {
+    const h = await tiruan(latihan("piutang_awal", "CV", "--muat"), { "masuk/CV/templat-pelanggan.xlsx": "x" },
+      { muat: { kode: 5, laporan: "Muat sal", keluar: `Muat saldo awal\n${AWALAN_BARIS_TIDAK_DIMUAT}3\nSELESAI: batch X dimuat.\n` } });
+    assert.equal(h.status, 5, h.publik);
+    assert.ok(h.publik.includes(`\n${SUDAH}\nRows not loaded in any store: 3. Read the report.\nReport: `), h.publik);
+  });
+
+  it("a 408 or one failed sign-in at the upload does not lose the report of a real load", async () => {
+    for (const keadaan of [{ gagal: { upload: [408] } }, { tokenGagal: [2] }]) { // the 1st token is the listing's
+      const h = await tiruan(latihan("modal_awal", "CV", "--muat"), {}, keadaan);
+      assert.ok(h.teks, `the report is lost: ${h.publik}`);
+      assert.equal(h.status, 0, h.publik);
+    }
+  });
+
+  it("the answer to the upload is lost: NOT KNOWN whether the report is there, and where to look", async () => {
+    const BELUM_TENTU = (sebab) => `\nIt is NOT KNOWN whether the report was uploaded: ${sebab}. Look for keluar/CV/20270101-020000Z-modal_awal-muat.txt in the bucket indo-hpl-pos-latihan-saldo-awal.\nThe load itself was done: do not run it again.`;
+    for (const [keadaan, sebab] of [[{ gagal: { upload: ["tersimpan", "putus", "putus", "putus", "putus"] } }, "upload: no answer from Cloud Storage"],
+      [{ gagal: { upload: [429, 503, 503, 503, 503] } }, "upload: refused by Cloud Storage (HTTP 503)"],
+      // the last answer is clear, but it is not the answer to the try that may have been stored
+      [{ gagal: { upload: ["tersimpan", 403] } }, "upload: refused by Cloud Storage (HTTP 403)"]]) {
+      const h = await tiruan(latihan("modal_awal", "CV", "--muat"), {}, keadaan);
+      assert.equal(h.status, 2, h.publik);
+      assert.ok(h.publik.endsWith(BELUM_TENTU(sebab)), h.publik);
+    }
+    // never sent, or refused each time: it is known not to be there
+    for (const [keadaan, sebab] of [[{ tokenGagal: [2, 3, 4, 5, 6] }, "no Google access token"], [{ gagal: { upload: [429, 429, 429, 408, 408] } }, "upload: refused by Cloud Storage (HTTP 408)"]]) {
+      const h = await tiruan(latihan("modal_awal", "CV", "--muat"), {}, keadaan);
+      assert.equal(h.status, 2, h.publik);
+      assert.ok(h.publik.endsWith(`\nThe report could NOT be uploaded: ${sebab}\nThe load itself was done: do not run it again.`), h.publik);
+    }
+  });
 });
 
 describe("the arguments of tools/muat-saldo-awal.mjs", () => {
@@ -761,7 +956,7 @@ describe("tools/lib/wadah.mjs", () => {
     assert.equal(await galatDari(dengan(async () => new Response(RAHASIA_BADAN)).daftar("a")), "list: the answer was cut off or is not JSON (HTTP 200)");
   });
 
-  it("list, download and upload try again after 429, 5xx, no answer and a cut-off answer: 4 more times, waiting longer each time", async () => {
+  it("list, download and upload try again after 408, 429, 5xx, no answer, a cut-off answer and a failed sign-in: 4 more times, waiting longer each time", async () => {
     const kerja = { list: (w) => w.daftar("a/").then((d) => d.length), download: (w) => w.unduh("a/1", "1").then(String), upload: (w) => w.unggah("a/9", "isi") };
     const hasil = { list: 1, download: "isi", upload: undefined };
     for (const [nama, jalankan] of Object.entries(kerja)) {
@@ -772,6 +967,10 @@ describe("tools/lib/wadah.mjs", () => {
       const empat = { isi: isi(), gagal: { [nama]: [429, 500, nama === "upload" ? 502 : "terpotong", 504] } };
       assert.equal(await jalankan(buka(empat)), hasil[nama], nama);
       assert.deepEqual(empat.jeda, [1000, 2000, 4000, 8000]);
+      let nToken = 0; // [rev 3.56] 408 and a token request that fails once
+      const masuk = { isi: isi(), gagal: { [nama]: [408] } };
+      assert.equal(await jalankan(buka(masuk, async () => { if (++nToken === 1) throw new Error("ECONNRESET"); return "token-uji"; })), hasil[nama], nama);
+      assert.deepEqual(masuk.jeda, [1000, 2000]);
       const lima = { isi: isi(), tolak: { [nama]: 503 } };
       await assert.rejects(jalankan(buka(lima)), { message: `${nama}: refused by Cloud Storage (HTTP 503)` });
       assert.equal(lima.panggilan.length, 5);
@@ -796,6 +995,9 @@ describe("tools/lib/wadah.mjs", () => {
     const lain = { isi: { "k/1": b64("lama") } };
     await assert.rejects(buka(lain).unggah("k/1", "baru"), { status: 412 });
     assert.deepEqual(lain.isi, { "k/1": b64("lama") });
+    // the first try was never sent (no token): the name belongs to something else as well
+    let nToken = 0;
+    await assert.rejects(buka(lain, async () => { if (++nToken === 1) throw new Error("ECONNRESET"); return "token-uji"; }).unggah("k/1", "baru"), { status: 412 });
   });
 
   it("[rev 3.56] a download is of the listed generation: a replaced object is a 404", async () => {
@@ -852,6 +1054,80 @@ describe(".github/workflows/muat-saldo-awal.yml", () => {
         assert.equal(kode({ ...produksi, ...beda }), 1, JSON.stringify(beda));
       }
       for (const KONFIRMASI of ["", "indo-hpl-pos-latihan"]) assert.equal(kode({ ...produksi, KONFIRMASI }), 1);
+    }
+  });
+
+  const langkah = muat.steps.find((s) => s.env?.JENIS);
+  const batal = muat.steps.find((s) => s.if === "cancelled()");
+  const lingkup = (f, lain) => ({ PATH: `${f}:${process.env.PATH}`, RUNNER_TEMP: f, GITHUB_STEP_SUMMARY: path.join(f, "ringkas"), LINGKUNGAN: "latihan", JENIS: "modal_awal", TOKO: "CV", MUAT: "true", ...lain });
+  const bash = ["--noprofile", "--norc", "-eo", "pipefail", "-c"]; // as GitHub runs `shell: bash`
+
+  it("[rev 3.56] the tool's lines are in the log while it still runs, and the step ends with the tool's own exit code", async () => {
+    const f = fs.mkdtempSync(path.join(dir, "alur-"));
+    // this node ends only when the test has seen its line
+    fs.writeFileSync(path.join(f, "node"), `#!/bin/bash\necho "Result: OK"\nuntil [ -e "$RUNNER_TEMP/terlihat" ]; do sleep 0.05; done\necho "baris galat" >&2\nexit 4\n`, { mode: 0o755 });
+    const anak = spawn("bash", [...bash, langkah.run], { env: lingkup(f) });
+    let log = "";
+    let saatJalan = null;
+    anak.stdout.on("data", (d) => {
+      log += d;
+      if (saatJalan === null && log.includes("Result: OK")) {
+        saatJalan = !fs.existsSync(path.join(f, "terlihat"));
+        fs.writeFileSync(path.join(f, "terlihat"), "");
+      }
+    });
+    const batas = setTimeout(() => fs.writeFileSync(path.join(f, "terlihat"), ""), 10_000);
+    const kode = await new Promise((r) => anak.on("close", r));
+    clearTimeout(batas);
+    assert.equal(saatJalan, true, "the public log stays empty until the tool ends");
+    assert.equal(kode, 4);
+    assert.equal(log, "Result: OK\nbaris galat\n");
+    assert.match(fs.readFileSync(path.join(f, "ringkas"), "utf8"), /```\nResult: OK\nbaris galat\n```/);
+  });
+
+  it("[rev 3.56] the tool killed before its result line (a code it never gives): a real run says NOT KNOWN, a dry run and a run with its result do not", () => {
+    const TIDAK_TAHU = "The opening load stopped without saying its result. It is NOT KNOWN whether the load was done. Do not load again, do not change the files, do not empty anything. Run the readiness check (Actions -> Periksa siap jual) and report to the builder.";
+    const jalankan = (isiNode, MUAT) => {
+      const f = fs.mkdtempSync(path.join(dir, "alur-mati-"));
+      fs.writeFileSync(path.join(f, "node"), `#!/bin/bash\n${isiNode}\n`, { mode: 0o755 });
+      const h = spawnSync("bash", [...bash, langkah.run], { env: lingkup(f, { MUAT }), encoding: "utf8" });
+      return { kode: h.status, log: h.stdout, ringkas: fs.readFileSync(path.join(f, "ringkas"), "utf8") };
+    };
+    const mati = jalankan('echo "Opening load: real run"\nexit 137', "true");
+    assert.equal(mati.kode, 137);
+    assert.equal(mati.log, `Opening load: real run\n${TIDAK_TAHU}\n`);
+    assert.ok(mati.ringkas.includes(TIDAK_TAHU), mati.ringkas);
+    for (const [isi, MUAT, kode] of [['echo "Opening load: dry run"\nexit 137', "false", 137], ['echo "Result: OK"\nexit 137', "true", 137],
+      ['echo "Result: NOT KNOWN"\nexit 4', "true", 4], ['echo "Refused or stopped: X"\nexit 1', "true", 1], ['exit 5', "true", 5]]) {
+      const h = jalankan(isi, MUAT);
+      assert.equal(h.kode, kode, isi);
+      assert.ok(!h.log.includes("stopped without saying its result") && !h.ringkas.includes("stopped without saying its result"), isi);
+    }
+  });
+
+  it("[rev 3.56] a run that is cancelled or out of time says NOT KNOWN in the log and the summary; only a real run that had begun", () => {
+    assert.ok(batal, "no step runs when the job is cancelled");
+    assert.ok(muat.steps.indexOf(batal) > muat.steps.indexOf(langkah));
+    assert.equal(batal.env.MUAT, "${{ inputs.muat }}");
+    const jalankan = (MUAT, hasil) => {
+      const f = fs.mkdtempSync(path.join(dir, "batal-"));
+      if (hasil !== null) fs.writeFileSync(path.join(f, "hasil.txt"), hasil);
+      const h = spawnSync("bash", [...bash, batal.run], { env: lingkup(f, { MUAT }), encoding: "utf8" });
+      assert.equal(h.status, 0, h.stderr);
+      return { log: h.stdout, ringkas: fs.readFileSync(path.join(f, "ringkas"), "utf8") };
+    };
+    const SETENGAH_JALAN = 'Stopped halfway (cancelled or out of time). Unless a line of the opening load already says "Result:", it is NOT KNOWN whether the load was done. Do not load again, do not change the files, do not empty anything. Run the readiness check (Actions -> Periksa siap jual) and report to the builder.';
+    for (const hasil of ["", "Opening load: REAL RUN\n"]) {
+      const nyata = jalankan("true", hasil);
+      for (const t of [nyata.log, nyata.ringkas]) assert.ok(t.includes(SETENGAH_JALAN), t);
+      assert.ok(nyata.ringkas.includes(hasil));
+    }
+    for (const [h, t] of [[jalankan("false", "Opening load: dry run\n"), "Stopped halfway (cancelled or out of time). It was a dry run: nothing was written to the database."],
+      [jalankan("true", null), "Stopped before the opening load began (cancelled or out of time): nothing was loaded."]]) {
+      for (const x of [h.log, h.ringkas]) {
+        assert.ok(x.includes(t), x);
+        assert.doesNotMatch(x, /NOT KNOWN/);
+      }
     }
   });
 });
