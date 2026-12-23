@@ -208,6 +208,26 @@ describe("piutang_awal [rev 3.3]", () => {
     expect(await jejakStok(k)).toEqual(a);
   });
 
+  // [rev 3.56] kM-3: a switched-off customer has no open debt, so none is loaded onto him either
+  it("PELANGGAN_NONAKTIF for customers who are switched off (rows listed, as an unknown code); nothing written; loads once he is on again", async () => {
+    const plg = (p: Record<string, unknown>) => aksiOk(k, PEMILIK, CV, "simpan_pelanggan", { versi: 1, pelanggan: p }, { waktu: "2026-11-20T03:00:00.000Z" });
+    const id = (await plg({ id: null, kode: "PLG-LIBUR", nama: "Toko Uji Libur", jenis: "langganan", orang_badan: "orang_pribadi" })).data.pelanggan.id;
+    await plg({ id, aktif: false });
+    const r = (kode: string, nomor: string, jumlah = 750_000) => ({ kode, nomor, tanggal_asal: "2026-10-01", jatuh_tempo: "2026-12-20", jumlah });
+    const m = muatanPiutang([r("PLG-UJI2", "OFF-1", 5), r("plg-libur", "OFF-2"), r("PLG-UJI2", "OFF-3", 5), r("PLG-LIBUR", "OFF-4", 5)]);
+    const a = await jejakStok(k);
+    for (const toko of [CV, TOKO2]) {
+      expect(await muat(k, toko, m)).toMatchObject({ ok: false, kode: "PELANGGAN_NONAKTIF", rincian: { baris: [2, 4], kode: ["plg-libur", "PLG-LIBUR"] } });
+    }
+    // an unknown code in the same file is reported first, as before; a bad cell before both
+    expect(await muat(k, CV, muatanPiutang([r("PLG-LIBUR", "OFF-5"), r("PLG-TIDAK-ADA", "OFF-6")])))
+      .toMatchObject({ kode: "PELANGGAN_TIDAK_DITEMUKAN", rincian: { baris: [2], kode: ["PLG-TIDAK-ADA"] } });
+    expect(await muat(k, CV, muatanPiutang([r("PLG-LIBUR", "OFF-5", 0)]))).toMatchObject({ kode: "BARIS_TIDAK_VALID", rincian: { baris: [{ no: 1, kolom: "jumlah" }] } });
+    expect(await jejakStok(k)).toEqual(a);
+    await plg({ id, aktif: true });
+    expect((await muatOk(k, CV, m)).data.batch).toMatchObject({ jumlah_baris: 4, total_nilai: 750_015 });
+  });
+
   it("a CV customer in a TOKO2 batch lands in TOKO2 only; TOKO2's own mulai_jual bounds its rows (first batch)", async () => {
     const cv = (await k.query("SELECT saldo::bigint AS s FROM _saldo_tempo($1, $2, '2027-02-03')", [CV, PLG1])).rows[0].s;
     expect((await muat(k, TOKO2, muatanPiutang([{ kode: "PLG-UJI1", nomor: "T2-1", tanggal_asal: "2027-02-01", jatuh_tempo: "2027-02-28",
@@ -361,6 +381,24 @@ describe("two connections at once", () => {
     const r = { kode: "PLG-UJI2", nomor: "Balap 1", tanggal_asal: "2026-11-01", jatuh_tempo: "2026-12-01", jumlah: 7000 };
     const [x, y] = await balapan(muatanPiutang([r]), muatanPiutang([{ ...r, nomor: "BALAP 1" }]));
     expect([x.ok, y.kode, y.rincian]).toEqual([true, "BARIS_TIDAK_VALID", { baris: [{ no: 1, kolom: "nomor_asal" }] }]);
+  });
+  it("[rev 3.56] a customer switched off while his debt is loaded: the second of the two is refused, whichever it is", async () => {
+    const o = { waktu: "2026-11-24T03:00:00.000Z" };
+    const baru = async (kode: string) => (await aksiOk(k, PEMILIK, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: null, kode, nama: `Pelanggan ${kode}`,
+      jenis: "langganan", orang_badan: "orang_pribadi" } }, o)).data.pelanggan.id as string;
+    const mati = (c: pg.Client, id: string) => aksi(c, PEMILIK, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id, aktif: false } }, { waktu: W_MUAT });
+    const utang = (c: pg.Client, kode: string) => muat(c, TOKO2, muatanPiutang([{ kode, nomor: `BLP-${kode}`, tanggal_asal: "2026-11-01", jatuh_tempo: "2026-12-01", jumlah: 9000 }]));
+    const lomba = async (satu: () => Promise<{ kode: string }>, dua: () => Promise<{ kode: string }>) => {
+      await a.query("BEGIN");
+      const x = await satu();
+      const y = dua();
+      await tungguMenunggu();
+      await a.query("COMMIT");
+      return [x.kode, (await y).kode];
+    };
+    const p1 = await baru("PLG-BLP1"), p2 = await baru("PLG-BLP2");
+    expect(await lomba(() => mati(a, p1), () => utang(b, "PLG-BLP1"))).toEqual(["OK", "PELANGGAN_NONAKTIF"]);
+    expect(await lomba(() => utang(a, "PLG-BLP2"), () => mati(b, p2))).toEqual(["OK", "PELANGGAN_MASIH_BERUTANG"]);
   });
   it("[rev 3.9] one file under two batch numbers at once: one loads, the other is BATCH_SUDAH_DIMUAT berkas_sama", async () => {
     const m = muatanStok([{ kode: "UJI-KBL", qty: "1", biaya: 7000 }]);

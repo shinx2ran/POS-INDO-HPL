@@ -12,7 +12,7 @@
 --   * muat_saldo_awal reads the batch fields and every row, takes the store lock, refuses BATCH_SUDAH_DIMUAT
 --     (and SESI_SUDAH_PERNAH_ADA for modal_awal), then collects every row error before it writes anything
 --     (BARIS_TIDAK_VALID {baris: [{no, kolom}]}, every failing row at once), then the codes that name rows of
---     another kind (BARANG_TOKO_LAIN, PELANGGAN_TIDAK_DITEMUKAN), then the control totals (TOTAL_KONTROL_BEDA),
+--     another kind (BARANG_TOKO_LAIN, PELANGGAN_TIDAK_DITEMUKAN, PELANGGAN_NONAKTIF), then the control totals (TOTAL_KONTROL_BEDA),
 --     and only then writes. A JSON value of the wrong type or a missing required field is MUATAN_TIDAK_VALID
 --     {kolom: 'baris[i].<field>'} (the tool's bug, not the owner's data); a value the owner typed that the
 --     rules refuse is BARIS_TIDAK_VALID.
@@ -163,6 +163,9 @@ END $$;
 -- (2.3.13: never Umum); an unknown Kode pelanggan is PELANGGAN_TIDAK_DITEMUKAN {baris: [no...], kode: [...]};
 -- an unknown Kode barang is BARIS_TIDAK_VALID {kolom: 'kode_barang'}; a Kode barang of the other store is
 -- BARANG_TOKO_LAIN {baris: [no...], kode: [...]}.
+-- [rev 3.56] A Kode pelanggan of a customer who is switched off is PELANGGAN_NONAKTIF {baris: [no...], kode: [...]}, after
+-- PELANGGAN_TIDAK_DITEMUKAN: "Bayar tempo" lists active customers only, so his debt could not be paid. The customer is
+-- read after the store lock, which the switch-off takes too (simpan_pelanggan), so the two cannot pass each other.
 CREATE OR REPLACE FUNCTION _aksi_muat_saldo_awal(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -176,7 +179,7 @@ DECLARE
   v_t toko; v_b barang; v_p pelanggan; v_x jsonb; v_q numeric; v_hpp bigint; v_r jsonb;
   v_hitung_nilai numeric := 0; v_hitung_qty numeric := 0; v_batch uuid := gen_random_uuid(); v_sesi uuid := NULL;
   v_lain jsonb; v_peringatan jsonb := '[]'; v_selesai jsonb := '[]'; v_barang uuid; v_s sesi_kas;
-  v_lama_id uuid; v_lama_nomor text; v_catatan text;
+  v_lama_id uuid; v_lama_nomor text; v_catatan text; v_mati jsonb := '[]';
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                                             -- 1
   -- 2. payload
@@ -291,6 +294,8 @@ BEGIN
         v_lain := v_lain || jsonb_build_array(jsonb_build_object('no', v_no, 'kode', v_x ->> 'kode'));
       ELSIF v_p.id = c_umum THEN
         v_galat := v_galat || jsonb_build_array(jsonb_build_object('no', v_no, 'kolom', 'kode_pelanggan'));
+      ELSIF NOT v_p.aktif THEN                                                             -- [rev 3.56]
+        v_mati := v_mati || jsonb_build_array(jsonb_build_object('no', v_no, 'kode', v_x ->> 'kode'));
       ELSE
         v_baris := jsonb_set(v_baris, ARRAY[(SELECT (o - 1)::text FROM jsonb_array_elements(v_baris) WITH ORDINALITY a(y, o)
                                               WHERE (y ->> 'no')::int = v_no)], v_x || jsonb_build_object('pelanggan_id', v_p.id));
@@ -321,6 +326,10 @@ BEGIN
     IF jsonb_array_length(v_lain) > 0 THEN
       PERFORM _tolak('PELANGGAN_TIDAK_DITEMUKAN', jsonb_build_object('baris', (SELECT jsonb_agg((g ->> 'no')::int ORDER BY (g ->> 'no')::int)
         FROM jsonb_array_elements(v_lain) g), 'kode', (SELECT jsonb_agg(g ->> 'kode' ORDER BY (g ->> 'no')::int) FROM jsonb_array_elements(v_lain) g)));
+    END IF;
+    IF jsonb_array_length(v_mati) > 0 THEN
+      PERFORM _tolak('PELANGGAN_NONAKTIF', jsonb_build_object('baris', (SELECT jsonb_agg((g ->> 'no')::int ORDER BY (g ->> 'no')::int)
+        FROM jsonb_array_elements(v_mati) g), 'kode', (SELECT jsonb_agg(g ->> 'kode' ORDER BY (g ->> 'no')::int) FROM jsonb_array_elements(v_mati) g)));
     END IF;
   ELSE
     v_hitung_nilai := (v_baris -> 0 ->> 'jumlah')::bigint;

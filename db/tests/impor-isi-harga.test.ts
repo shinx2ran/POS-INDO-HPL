@@ -1,10 +1,11 @@
 // [rev 3.56] impor_barang never changes the Isi of a stored unit without the row's own yes (ubah_isi: true), and never
-// loads a price of 0 (spec 4.5 "Imports"). Every name is invented.
+// loads a price of 0 (spec 4.5 "Imports"); a wrong base unit is corrected by loading again; the stored units of an item of
+// a store the caller does not own never reach an answer. Every name is invented.
 import { MUATAN } from "../../packages/kontrak/src/index.ts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DbUji } from "./hitung-bantu.ts";
-import { CV, KASIR, PEMILIK, aksi, aksiOk, hitungBaris, isiUji } from "./isi-uji.ts";
+import { CV, KASIR, PEMILIK, TOKO2, aksi, aksiOk, hitungBaris, isiUji } from "./isi-uji.ts";
 import { isiStok, simpanNota, sisaStok } from "./jual-bantu.ts";
 import { pada } from "./opname-bantu.ts";
 
@@ -86,5 +87,101 @@ describe("impor_barang: a price of 0", () => {
     expect(await hitungBaris(k, "barang", "kode = 'NOL-1'")).toBe(0);
     expect((await aksiOk(k, PEMILIK, CV, "impor_barang", muatan([B("NOL-1")], S({ e: "", f: 1 })))).data.laporan).toMatchObject({ harga_baru: 2 });
     expect(await hitungBaris(k, "harga", "harga = 0")).toBe(0);
+  });
+});
+
+// [rev 3.56] kM-2: the new base unit is written first, then the item's satuan_dasar, then the other units.
+describe("impor_barang: a wrong base unit corrected by loading again", () => {
+  const S = (a: string, ...baris: [satuan: string, isi: number | string, harga: number | null, lain?: Baris][]) =>
+    baris.map(([b, c, d, lain], i) => ({ baris: i + 2, a, b, c, d, ...lain }));
+  const YA = { ubah_isi: true };
+  /** The item as it is now: its base unit, its units (name, Isi) in name order, and the current Standar prices. */
+  const kini = async (kode: string) => {
+    const b = (await k.query("SELECT id, satuan_dasar FROM barang WHERE kode = $1", [kode])).rows[0];
+    const s = (await k.query(`SELECT s.satuan, s.isi::float AS isi, (SELECT h.harga::int FROM harga h WHERE h.satuan_jual_id = s.id AND h.tingkat = 'standar'
+      ORDER BY h.dibuat_pada DESC LIMIT 1) AS harga FROM satuan_jual s WHERE s.barang_id = $1 ORDER BY s.satuan`, [b.id])).rows;
+    return [b.satuan_dasar, ...s.map((x) => `${x.satuan} ${x.isi} @${x.harga}`)];
+  };
+
+  it("KD-1: base dus with dus Isi 1 becomes base pcs with pcs 1 and dus 12; the price of dus stays; 1 dus then takes 12 from the stock", async () => {
+    await aksiOk(k, PEMILIK, CV, "impor_barang", muatan([B("KD-1", { f: "dus" })], S("KD-1", ["dus", 1, 110000])));
+    expect(await kini("KD-1")).toEqual(["dus", "dus 1 @110000"]);
+    // the changed Isi still needs the row's own yes
+    expect(galat(await impor([B("KD-1", { f: "pcs" })], S("KD-1", ["dus", 12, null], ["pcs", 1, 10000])))).toEqual(["Satuan & Harga:2:C:ISI_SATUAN_BERUBAH"]);
+    const j = await impor([B("KD-1", { f: "pcs" })], S("KD-1", ["dus", 12, null, YA], ["pcs", 1, 10000]));
+    expect([j.kode, j.rincian]).toEqual(["OK", null]);
+    expect(j.data.laporan).toMatchObject({ barang_baru: 0, barang_diubah: 1, satuan_baru: 1, satuan_diubah: 1, harga_baru: 1, peringatan: [] });
+    expect(await kini("KD-1")).toEqual(["pcs", "dus 12 @110000", "pcs 1 @10000"]);
+    const a = await k.query(`SELECT tabel, sebelum ->> 'satuan_dasar' AS dari, sesudah ->> 'satuan_dasar' AS ke, (sebelum ->> 'isi')::float AS isi_dari,
+      (sesudah ->> 'isi')::float AS isi_ke FROM log_audit WHERE permintaan_aksi_id = (SELECT id FROM permintaan_aksi WHERE kunci = $1)
+      AND tabel <> 'harga' ORDER BY tabel, sebelum IS NULL`, [j.kunci]);
+    expect(a.rows).toEqual([{ tabel: "barang", dari: "dus", ke: "pcs", isi_dari: null, isi_ke: null },
+      { tabel: "satuan_jual", dari: null, ke: null, isi_dari: 1, isi_ke: 12 }, { tabel: "satuan_jual", dari: null, ke: null, isi_dari: null, isi_ke: 1 }]);
+    const dus = await satuan("KD-1", "dus");
+    await isiStok(k, CV, dus.barang_id, "120", 7000);
+    const n = await simpanNota(k, KASIR, CV, { baris: [{ barang_id: dus.barang_id, satuan_jual_id: dus.id, qty: "1" }] }, pada("09:00"));
+    expect(n.ok, JSON.stringify(n)).toBe(true);
+    expect(await sisaStok(k, dus.barang_id), "120 pcs less 1 dus of 12").toBe("108.000");
+  });
+
+  it("the reverse: base pcs (pcs 1, dus 4) becomes base dus (dus 1, pcs 0,25), whatever the order of the rows", async () => {
+    for (const [kode, balik] of [["KD-2", false], ["KD-3", true]] as const) {
+      await aksiOk(k, PEMILIK, CV, "impor_barang", muatan([B(kode, { f: "pcs" })], S(kode, ["pcs", 1, 30000], ["dus", 4, 110000])));
+      const baris: Parameters<typeof S>[1][] = [["pcs", "0,25", 30000, YA], ["dus", 1, 110000, YA]];
+      const j = await impor([B(kode, { f: "dus" })], S(kode, ...(balik ? baris.reverse() : baris)));
+      expect([kode, j.kode, j.rincian]).toEqual([kode, "OK", null]);
+      expect(j.data.laporan).toMatchObject({ barang_diubah: 1, satuan_baru: 0, satuan_diubah: 2, harga_baru: 0 });
+      expect(await kini(kode)).toEqual(["dus", "dus 1 @110000", "pcs 0.25 @30000"]);
+    }
+  });
+
+  it("the rules hold: a new base unit stored with another Isi and not in the file, and an item with a stock movement, are refused", async () => {
+    await aksiOk(k, PEMILIK, CV, "impor_barang", muatan([B("KD-4", { f: "pcs" })], S("KD-4", ["pcs", 1, 10000], ["dus", 12, 110000])));
+    expect(galat(await impor([B("KD-4", { f: "dus" })], S("KD-4", ["pcs", 1, 10000])))).toEqual(["Barang:2:F:SATUAN_DASAR_WAJIB_ISI_1"]);
+    const pcs = await satuan("KD-4", "pcs");
+    await isiStok(k, CV, pcs.barang_id, "24", 7000);
+    const j = await impor([B("KD-4", { f: "dus" })], S("KD-4", ["dus", 1, 110000, YA], ["pcs", "0,5", 10000, YA]));
+    expect([j.kode, galat(j)]).toEqual(["IMPOR_ADA_GALAT", ["Barang:2:F:SATUAN_DASAR_TERKUNCI"]]);
+    expect(await kini("KD-4")).toEqual(["pcs", "dus 12 @110000", "pcs 1 @10000"]);
+  });
+});
+
+// [rev 3.56] kM-5: what is stored of another store's item is not read for the answer.
+describe("impor_barang: an item of a store the caller does not own", () => {
+  const PEMILIK_CV = "uid-pemilik-cv-impor-isi";
+  const S = (isi: number, d: unknown = 110000) => [{ baris: 3, a: "TK-LAIN", b: "dus", c: isi, d }];
+  beforeAll(async () => {
+    await aksiOk(k, PEMILIK, CV, "simpan_pengguna", { versi: 1, uid: PEMILIK_CV, nama: "Pemilik CV Uji" }, { jalur: "T" });
+    await aksiOk(k, PEMILIK, CV, "ubah_keanggotaan", { versi: 1, pengguna_uid: PEMILIK_CV, peran: "pemilik" });
+    await aksiOk(k, PEMILIK, TOKO2, "impor_barang", muatan([B("TK-LAIN", { e: "Toko kedua", f: "pcs" })],
+      [{ baris: 2, a: "TK-LAIN", b: "pcs", c: 1, d: 10000 }, { baris: 3, a: "TK-LAIN", b: "dus", c: 37, d: 350000 }]));
+    await isiStok(k, TOKO2, (await satuan("TK-LAIN", "dus")).barang_id, "74", 7000);
+    await aksiOk(k, PEMILIK, CV, "impor_barang", muatan([B("TK-KEMBAR", { f: "pcs", o: "TK-LAIN" })], [{ baris: 2, a: "TK-KEMBAR", b: "pcs", c: 1, d: 11000 }]));
+  }, 60_000);
+  const oleh = (uid: string, barang: Baris[], sh: Baris[]) => aksi(k, uid, CV, "impor_barang", muatan(barang, sh));
+
+  it("a pemilik of the CV only gets the refusal of the store and nothing else about the item: no Isi, base unit, price or stock", async () => {
+    const j = await oleh(PEMILIK_CV, [B("TK-LAIN", { f: "pcs" })], S(1));
+    expect([j.kode, galat(j)]).toEqual(["IMPOR_ADA_GALAT", ["Barang:2:E:TOKO_TIDAK_BOLEH_BERUBAH"]]);
+    expect(JSON.stringify(j)).not.toContain("37");
+    for (const [ket, brg, sh] of [
+      ["no price in the file", B("TK-LAIN", { f: "pcs" }), S(1, null)],
+      ["another base unit, and the item has stock", B("TK-LAIN", { f: "pak" }), S(1)],
+      ["no base unit in the file: the row of the stored one", B("TK-LAIN", { f: null }), [{ baris: 3, a: "TK-LAIN", b: "pcs", c: 5, d: 1000 }]],
+      ["another Boleh dijual pecahan, and the item has a twin", B("TK-LAIN", { f: "pcs", m: "Ya" }), S(37)],
+      ["the base unit named is a stored unit with another Isi", B("TK-LAIN", { f: "dus" }), []],
+    ] as const) {
+      expect([ket, galat(await oleh(PEMILIK_CV, [brg], [...sh]))]).toEqual([ket, ["Barang:2:E:TOKO_TIDAK_BOLEH_BERUBAH"]]);
+    }
+    expect(galat(await oleh(PEMILIK_CV, [B("TK-LAIN", { e: null, f: "pcs" })], S(1)))).toEqual(["Barang:2:E:PERAN_TIDAK_BOLEH"]);
+    expect(galat(await oleh(PEMILIK_CV, [B("TK-LAIN", { e: "Toko kedua", f: "dus" })], S(1)))).toEqual(["Barang:2:E:PERAN_TIDAK_BOLEH"]);
+    expect(galat(await oleh(PEMILIK_CV, [], S(1)))).toEqual(["Satuan & Harga:3:A:PERAN_TIDAK_BOLEH"]);
+  });
+
+  it("a pemilik of both stores sees the Isi only once the store of the row is right", async () => {
+    expect(galat(await oleh(PEMILIK, [B("TK-LAIN", { f: "pcs" })], S(1, null)))).toEqual(["Barang:2:E:TOKO_TIDAK_BOLEH_BERUBAH"]);
+    const j = await oleh(PEMILIK, [B("TK-LAIN", { e: "Toko kedua", f: "pcs" })], S(1, null));
+    expect(galat(j)).toEqual(["Satuan & Harga:3:C:ISI_SATUAN_BERUBAH"]);
+    expect(JSON.stringify(j.rincian)).toContain("tersimpan 37, di berkas 1");
   });
 });

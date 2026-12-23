@@ -3,6 +3,7 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DbUji } from "./hitung-bantu.ts";
 import { BRG, CV, KASIR, PEMILIK, SENIOR, SJ, TOKO2, W1, aksi, aksiOk, hitungBaris, isiUji } from "./isi-uji.ts";
+import { isiStok } from "./jual-bantu.ts";
 
 let db: DbUji;
 let k: pg.Client;
@@ -69,6 +70,42 @@ describe("simpan_barang", () => {
     ["stok_minimum with a separator", baru("SB-13", { stok_minimum: "1.000" }), "MUATAN_TIDAK_VALID"],
   ])("%s gives %s", async (_n, m, kode) => {
     expect((await aksi(k, PEMILIK, CV, "simpan_barang", m)).kode).toBe(kode);
+  });
+  // [rev 3.56] kM-2: the new base unit is written first, then the item's satuan_dasar, then the other units
+  describe("a wrong base unit corrected in the form", () => {
+    type U = { id: string; satuan: string; isi: string };
+    const isian = (j: { data: { barang: { satuan_dasar: string }; satuan: U[] } }) =>
+      [j.data.barang.satuan_dasar, ...j.data.satuan.map((s) => `${s.satuan} ${Number(s.isi)}`).sort()];
+    const buat = async (kode: string, dasar: string, satuan: unknown[]) => {
+      const j = await aksiOk(k, PEMILIK, CV, "simpan_barang", baru(kode, { satuan_dasar: dasar }, satuan));
+      return { id: j.data.barang.id as string, u: Object.fromEntries(j.data.satuan.map((s: U) => [s.satuan, s.id])) as Record<string, string> };
+    };
+    it.each([["the base unit first", false], ["the base unit last", true]])("dus Isi 1 becomes a new unit pcs Isi 1 with dus Isi 12, %s", async (_ket, balik) => {
+      const b = await buat(balik ? "SB-D1" : "SB-D2", "dus", [{ satuan: "dus", isi: "1" }]);
+      const satuan = [{ id: null, satuan: "pcs", isi: "1" }, { id: b.u.dus, satuan: "dus", isi: "12" }];
+      const j = await aksi(k, PEMILIK, CV, "simpan_barang", { versi: 1, barang: { id: b.id, satuan_dasar: "pcs" }, satuan: balik ? satuan.reverse() : satuan });
+      expect([j.kode, j.rincian]).toEqual(["OK", null]);
+      expect(isian(j)).toEqual(["pcs", "dus 12", "pcs 1"]);
+      expect(await hitungBaris(k, "log_audit", "permintaan_aksi_id = (SELECT id FROM permintaan_aksi WHERE kunci = $1)", [j.kunci])).toBe(3);
+    });
+    it("the reverse: base pcs (pcs 1, dus 4) becomes base dus (dus 1, pcs 0.25)", async () => {
+      const b = await buat("SB-D3", "pcs", [{ satuan: "pcs", isi: "1" }, { satuan: "dus", isi: "4" }]);
+      // a stored unit that becomes the base and keeps another Isi is still refused
+      expect((await aksi(k, PEMILIK, CV, "simpan_barang", { versi: 1, barang: { id: b.id, satuan_dasar: "dus" }, satuan: [] })).kode).toBe("SATUAN_DASAR_WAJIB_ISI_1");
+      const j = await aksi(k, PEMILIK, CV, "simpan_barang", { versi: 1, barang: { id: b.id, satuan_dasar: "dus" },
+        satuan: [{ id: b.u.pcs, satuan: "pcs", isi: "0.25" }, { id: b.u.dus, satuan: "dus", isi: "1" }] });
+      expect([j.kode, j.rincian]).toEqual(["OK", null]);
+      expect(isian(j)).toEqual(["dus", "dus 1", "pcs 0.25"]);
+    });
+    it("an item with a stock movement keeps its base unit (SATUAN_DASAR_TERKUNCI); nothing is written", async () => {
+      const b = await buat("SB-D4", "dus", [{ satuan: "dus", isi: "1" }]);
+      await isiStok(k, CV, b.id, "10", 7000);
+      const n = await hitungBaris(k, "log_audit");
+      expect(await aksi(k, PEMILIK, CV, "simpan_barang", { versi: 1, barang: { id: b.id, satuan_dasar: "pcs" },
+        satuan: [{ id: null, satuan: "pcs", isi: "1" }, { id: b.u.dus, satuan: "dus", isi: "12" }] })).toMatchObject({ kode: "SATUAN_DASAR_TERKUNCI" });
+      expect(await hitungBaris(k, "log_audit")).toBe(n);
+      expect(await hitungBaris(k, "satuan_jual", "barang_id = $1", [b.id])).toBe(1);
+    });
   });
   it("an unknown id is BARANG_TIDAK_DITEMUKAN; an item of the other store BARANG_TOKO_LAIN; a changed code MUATAN_TIDAK_VALID", async () => {
     expect((await aksi(k, PEMILIK, CV, "simpan_barang", { versi: 1, barang: { id: "00000000-0000-4000-8000-0000000000ef" } })).kode)
