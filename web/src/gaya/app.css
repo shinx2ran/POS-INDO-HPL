@@ -656,6 +656,81 @@ body {
   }
 }
 
+/* The number of approval requests waiting, on the Persetujuan entry */
+.app-sisi-angka {
+  flex: none;
+  margin-left: auto;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background: #c62828;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+@media (min-width: 800px) {
+  .app-rangka[data-ciut] .app-sisi-tautan {
+    position: relative;
+  }
+  .app-rangka[data-ciut] .app-sisi-angka {
+    position: absolute;
+    top: 0;
+    right: 0;
+    min-width: 16px;
+    padding: 0 4px;
+    font-size: 10px;
+    line-height: 16px;
+  }
+}
+
+/* The bar of the practice copy and the dress rehearsal: one thin line over everything, the screen lock (z 50) included, and clicks
+   pass through it. Screen only, so no print moves; what is pinned to the top of the window starts under it. */
+@media screen {
+  .app-rangka[data-tanda] {
+    --tanda: 16px;
+    padding-top: var(--tanda);
+  }
+  .app-tanda {
+    position: fixed;
+    inset: 0 0 auto 0;
+    z-index: 60;
+    height: var(--tanda);
+    overflow: hidden;
+    background: #7b1fa2;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: var(--tanda);
+    letter-spacing: 0.08em;
+    text-align: center;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .app-rangka[data-tanda] .app-kolom {
+    min-height: calc(100vh - var(--tanda));
+  }
+  .app-rangka[data-tanda] .app-sisi {
+    top: var(--tanda);
+    height: calc(100dvh - var(--tanda));
+  }
+  .app-rangka[data-tanda] .kasir-tempat[data-mode="panel"] {
+    top: var(--tanda);
+  }
+  @media (max-width: 799px) {
+    .app-rangka[data-tanda] .app-strip {
+      top: var(--tanda);
+    }
+  }
+  /* Kasir's own page is exactly one window high on a wide screen (its root's lg height): one line less under the bar */
+  @media (min-width: 1024px) {
+    .app-rangka[data-tanda] .kasir-tempat[data-mode="halaman"] > .kasir-tempat-isi > div {
+      height: calc(100dvh - 1.5rem - var(--tanda));
+    }
+  }
+}
+
 /* macOS look. Screen only: everything below sits in @media screen, so no background, shadow or blur reaches a print. */
 @media screen {
   /* vibrancy where supported, the solid colour above elsewhere */

@@ -3,6 +3,7 @@
 // [quick Kasir] The one Kasir lives here, not in a route: on /kasir it is the page, on every other page except the print view it
 // is a slide-over panel opened by the floating "Kasir" button (or F7). One instance only, so the cart is the same in both and
 // survives closing; while it is not on show it is hidden and its keys are off (Kasir's `aktif`).
+// The practice copy and the dress rehearsal carry a bar with their nota header; the Persetujuan entry carries the number waiting.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { NavLink, Outlet, useLocation, useOutletContext } from "react-router";
 import { useApp } from "../konteks.tsx";
@@ -12,6 +13,7 @@ import { BannerVersi } from "./BannerVersi.tsx";
 import { teksVersi } from "../data/versi.ts";
 import { KunciLayar } from "./KunciLayar.tsx";
 import { useGerak } from "./useGerak.ts";
+import { useJumlahPersetujuan } from "./useJumlahPersetujuan.ts";
 import { BannerKoneksi, PesanInfo, Tombol } from "./umum.tsx";
 import {
   type Ikon, IkonCetak, IkonArsipNota, IkonArsipSuratJalan, IkonDaftarWaktu, IkonDitahan, IkonGalat, IkonGedung, IkonGembok, IkonGigi, IkonKas, IkonKasir, IkonKeluar, IkonKeranjang, IkonKeuangan,
@@ -180,6 +182,10 @@ function menuUntuk(k: Keanggotaan): ({ tipe: "tautan"; b: Butir } | { tipe: "gru
 /** The page is the item's, or one below it (as NavLink matches). */
 const dihalaman = (jalur: string, ke: string) => jalur === ke || jalur.startsWith(`${ke}/`);
 
+/** The nota headers of the two copies that are not the real app (practice; the production dress rehearsal, 11.2). Exact, so a real
+ *  store's header never gets the bar. */
+const TANDA_SALINAN: readonly string[] = ["LATIHAN - BUKAN NOTA ASLI", "GLADI - BUKAN NOTA ASLI"];
+
 /** The key that opens the quick Kasir from any page (no other screen of the app uses F7; F2 is the item search's star, F4/F9 are Kasir's). */
 export const KUNCI_KASIR_CEPAT = "F7";
 /**
@@ -259,6 +265,8 @@ export function Kerangka() {
   const { saya, tokoAktif, pilihToko, adapter, tokoJual } = useApp();
   // the store cannot be switched while a request is frozen or on its way (komponen/niat.ts): nothing of one store may end in the other
   const tokoTerkunci = useAdaNiatTerbuka();
+  const tanda = tokoAktif && TANDA_SALINAN.includes(tokoAktif.toko.namaNota) ? tokoAktif.toko.namaNota : null;
+  const menunggu = useJumlahPersetujuan();
   const isi = useRef<HTMLElement>(null);
   const sempit = useSempit();
   const [ciutPc, setCiutPc] = useState(bacaCiut); // PC: narrow or full sidebar, remembered
@@ -397,6 +405,7 @@ export function Kerangka() {
     <NavLink key={b.ke} to={b.ke} title={b.teks} className={({ isActive }) => `app-sisi-tautan${sub ? " app-sisi-sub" : ""}${isActive ? " aktif" : ""}`}>
       <span className="app-sisi-ikon" aria-hidden="true"><b.Ikon /></span>
       <span className="app-sisi-teks">{b.teks}</span>
+      {b.ke === "/persetujuan" && menunggu > 0 ? <span className="app-sisi-angka" data-testid="angka-persetujuan">{menunggu}</span> : null}
     </NavLink>
   );
   const anggota = saya?.keanggotaan.filter((k) => k.toko.aktif) ?? [];
@@ -408,7 +417,8 @@ export function Kerangka() {
     </button>
   );
   return (
-    <div className="app-rangka" data-ciut={ciut ? "ya" : undefined} data-buka={sempit && bukaHp ? "ya" : undefined}>
+    <div className="app-rangka" data-ciut={ciut ? "ya" : undefined} data-buka={sempit && bukaHp ? "ya" : undefined} data-tanda={tanda ? "ya" : undefined}>
+      {tanda ? <div className="app-tanda jangan-cetak" data-testid="tanda-salinan">{tanda}</div> : null}
       {/* overflow-x-clip (in .app-rangka): a page sliding in (useGerak) never widens the document */}
       <aside id="menu-samping" className="app-sisi jangan-cetak" aria-label="Menu samping" inert={cepat}>
         <div className="app-sisi-kepala">
