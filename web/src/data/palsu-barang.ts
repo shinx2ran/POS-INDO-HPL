@@ -234,6 +234,11 @@ export class BarangMasterPalsu {
     return { harga: hasil };
   }
 
+  /** namaToqoo as the catalogue view gives it: every name of the item, one per line, in the order of the IDs; null without one. */
+  private susunNamaToqoo(b: BarangPalsu): void {
+    b.namaToqoo = this.toqoo.filter((x) => x.barangId === b.id && x.nama).sort((x, y) => x.kunci.localeCompare(y.kunci)).map((x) => x.nama).join("\n") || null;
+  }
+
   private impor(m: M, per: Peringatan, waktu: string) {
     const batch = typeof m.batch_impor === "string" ? m.batch_impor : "";
     if (batch.length < 1 || [...batch].length > 100) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "batch_impor" });
@@ -383,6 +388,7 @@ export class BarangMasterPalsu {
     // 4. apply: the items, then the units and prices
     let baru = 0, diubah = 0, satuanBaru = 0, satuanDiubah = 0, hargaBaru = 0;
     const idDari = new Map<string, BarangPalsu>();
+    const dipindah: M[] = [];
     for (const [kunci, p] of [...brg].sort((x, y) => x[1].baris - y[1].baris)) {
       let b = p.lama;
       if (!b) {
@@ -411,7 +417,15 @@ export class BarangMasterPalsu {
       for (const kode of p.toqoo) {
         const ada = this.toqoo.find((x) => x.kunci === kode.toLowerCase());
         if (!ada) this.toqoo.push({ kunci: kode.toLowerCase(), kode, barangId: b.id });
-        else if (ada.barangId !== b.id) ada.barangId = b.id;
+        else if (ada.barangId !== b.id) { // [rev 3.56] the row moves with its name, as _pasang_toqoo moves it, and both items change
+          const dari = this.i.barang.find((x) => x.id === ada.barangId)!;
+          ada.barangId = b.id;
+          ada.kode = kode;
+          if (ada.nama) for (const x of [dari, b]) this.susunNamaToqoo(x);
+          dari.diubah = waktu;
+          b.diubah = waktu;
+          dipindah.push({ baris: p.baris, kode_toqoo: kode, dari_barang: dari.kode, dari_barang_id: dari.id, ke_barang_id: b.id });
+        }
       }
     }
     for (const s of [...shp].sort((x, y) => x.baris - y.baris)) {
@@ -476,13 +490,12 @@ export class BarangMasterPalsu {
       }
       if (t.nama === n) continue;
       t.nama = n;
-      // as the catalogue view gives it: every name of the item, one per line, in the order of the IDs
-      b.namaToqoo = this.toqoo.filter((x) => x.barangId === b.id && x.nama).sort((x, y) => x.kunci.localeCompare(y.kunci)).map((x) => x.nama).join("\n");
+      this.susunNamaToqoo(b);
       b.diubah = waktu;
     }
     return {
       laporan: {
-        barang_baru: baru, barang_diubah: diubah, satuan_baru: satuanBaru, satuan_diubah: satuanDiubah, harga_baru: hargaBaru, kode_toqoo_dipindah: [],
+        barang_baru: baru, barang_diubah: diubah, satuan_baru: satuanBaru, satuan_diubah: satuanDiubah, harga_baru: hargaBaru, kode_toqoo_dipindah: dipindah,
         supplier_belum_cocok: [...brg.values()].filter((p) => p.supplier !== null).map((p) => ({ baris: p.baris, kode: p.kode, nama: p.supplier })),
         peringatan,
       },

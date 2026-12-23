@@ -68,11 +68,12 @@ describe("bacaNamaToqoo", () => {
       ],
     ]);
     expect([...h!.nama]).toEqual([
-      ["10023", { baris: 4, kode_toqoo: "10023", nama_toqoo: "Papan Contoh Putih" }],
-      ["10024", { baris: 6, kode_toqoo: "10024", nama_toqoo: "4500" }],
-      ["tq-ab", { baris: 10, kode_toqoo: "tq-ab", nama_toqoo: "Nama Lain" }],
+      ["10023", [{ baris: 4, kode_toqoo: "10023", nama_toqoo: "Papan Contoh Putih" }]], // the same name twice is not two names
+      ["10024", [{ baris: 6, kode_toqoo: "10024", nama_toqoo: "4500" }]],
+      // [rev 3.56] every name of an ID is kept (cocokkanToqoo decides), not the first with a flag
+      ["tq-ab", [{ baris: 10, kode_toqoo: "tq-ab", nama_toqoo: "Nama Lain" }, { baris: 11, kode_toqoo: "TQ-AB", nama_toqoo: "Nama Beda" }]],
     ]);
-    expect([...h!.ganda]).toEqual(["tq-ab"]); // the same name twice is not two names
+    expect(h!.lembar).toEqual([{ nama: "Lembar 2", baris: 5 }]);
   });
 
   it("null when a heading is missing", () => {

@@ -24,9 +24,10 @@
 //   * The item file holds Toqoo's IDs (column C), not the items' names in Toqoo. With the optional second file, Toqoo's Laporan Stok
 //     Aktual, the names of those IDs are sent too (`toqoo` rows), as calls of their own after every item part (spec 4.5 "Size of a
 //     call"): the database sets a name only on an ID already stored. The opening load matches the count-day Toqoo sales by these names.
+//     [rev 3.56] So a doubtful name is listed, never guessed (cocokkanToqoo), and so is an item that will have no name (ringkasNamaToqoo).
 import { KODE_POLA } from "@pos/kontrak";
 import type { BarisKatalog } from "./jenis.ts";
-import { type Sel, type SelBaca, SelTandai } from "./xlsx.ts";
+import { namaLembar, type Sel, type SelBaca, SelTandai } from "./xlsx.ts";
 
 export const LEMBAR_BARANG = "Barang";
 export const LEMBAR_HARGA = "Satuan & Harga";
@@ -692,65 +693,179 @@ export const JUDUL_TOQOO_NAMA = "Nama SKU";
 /** A `toqoo` row of impor_barang; `baris` is the row of Toqoo's file (the database's warnings name it). */
 export type BarisToqoo = { baris: number; kode_toqoo: string; nama_toqoo: string };
 
+/** The longest name the database stores; a longer one is cut there and then rarely equals the name in the sales report. */
+export const PANJANG_NAMA_TOQOO = 100;
+
 export interface BacaToqoo {
-  /** by ID in lower case (the database's key) */
-  nama: ReadonlyMap<string, BarisToqoo>;
-  /** IDs (lower case) written with two different names: the first is kept */
-  ganda: ReadonlySet<string>;
+  /** by ID in lower case (the database's key): every spelling of the ID with every different name it has, in the file's order */
+  nama: ReadonlyMap<string, readonly BarisToqoo[]>;
+  /** the sheets that were read, with the number of their rows that have an ID and a name */
+  lembar: { nama: string; baris: number }[];
 }
 
 /** A cell of Toqoo's file as text; a formula error or a date is neither an ID nor a name. */
 const selToqoo = (v: SelBaca | undefined) => (v instanceof SelTandai ? null : sel(v));
 
 /**
- * The ID and name pairs of the first sheet that has both headings in one of its first 30 rows (as the owner tools find them,
- * tools/lib/penjualan-hitung.mjs): other columns, rows above the headings and rows without an ID or a name are skipped. null
- * when no sheet has the headings.
+ * [rev 3.56] The names of the visible sheets of a workbook, in order: a hidden or very hidden sheet is left out, as the owner tools do
+ * (tools/lib/xlsx.mjs lembarTersembunyi). namaLembar reads the names first and so refuses a file that is no .xlsx or is too large; the
+ * same small part (xl/workbook.xml) is then read once more for the `state` of each sheet, which xlsx.ts does not give.
  */
-export function bacaNamaToqoo(lembar: readonly (readonly Baris[])[]): BacaToqoo | null {
-  for (const rows of lembar) {
+export async function namaLembarTerlihat(berkas: ArrayBuffer): Promise<string[]> {
+  const semua = await namaLembar(berkas);
+  const b = new Uint8Array(berkas);
+  const v = new DataView(b.buffer);
+  let e = b.length - 22;
+  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  let teks = "";
+  for (let k = v.getUint16(e + 10, true), p = v.getUint32(e + 16, true); k > 0; k--) {
+    const [nNama, nLain, nCatatan] = [v.getUint16(p + 28, true), v.getUint16(p + 30, true), v.getUint16(p + 32, true)];
+    if (new TextDecoder().decode(b.subarray(p + 46, p + 46 + nNama)) === "xl/workbook.xml") {
+      const o = v.getUint32(p + 42, true);
+      const awal = o + 30 + v.getUint16(o + 26, true) + v.getUint16(o + 28, true);
+      const isi = new Response(b.slice(awal, awal + v.getUint32(p + 20, true)));
+      teks = await (v.getUint16(p + 10, true) === 8 ? new Response(isi.body!.pipeThrough(new DecompressionStream("deflate-raw"))) : isi).text();
+    }
+    p += 46 + nNama + nLain + nCatatan;
+  }
+  const status = [...new DOMParser().parseFromString(teks, "application/xml").getElementsByTagNameNS("*", "sheet")].map((x) => x.getAttribute("state") ?? "visible");
+  return semua.filter((_, i) => status[i] === "visible");
+}
+
+/**
+ * The ID and name pairs of every sheet that has both headings in one of its first 30 rows (the headings as the owner tools find them,
+ * tools/lib/penjualan-hitung.mjs): other columns, rows above the headings and rows without an ID or a name are skipped. null when no
+ * sheet has the headings. [rev 3.56] All such sheets are read together, and every name of an ID is kept; two names that differ only in
+ * capitals or spaces are one name, as the opening load compares them. `namaLembar` are the names of the sheets, for the screen.
+ */
+export function bacaNamaToqoo(lembar: readonly (readonly Baris[])[], namaLembar: readonly string[] = []): BacaToqoo | null {
+  const nama = new Map<string, BarisToqoo[]>();
+  const dibaca: BacaToqoo["lembar"] = [];
+  lembar.forEach((rows, ke) => {
     for (let i = 0; i < Math.min(rows.length, 30); i++) {
       const judul = [...(rows[i] ?? [])].map(rapi);
       const kId = judul.indexOf(rapi(JUDUL_TOQOO_ID));
       const kNama = judul.indexOf(rapi(JUDUL_TOQOO_NAMA));
       if (kId < 0 || kNama < 0) continue;
-      const nama = new Map<string, BarisToqoo>();
-      const ganda = new Set<string>();
+      let jumlah = 0;
       for (let n = i + 1; n < rows.length; n++) {
         const id = selToqoo(rows[n]?.[kId]);
         const t = selToqoo(rows[n]?.[kNama]);
         if (id === null || t === null) continue;
-        const ada = nama.get(id.toLowerCase());
-        if (!ada) nama.set(id.toLowerCase(), { baris: n + 1, kode_toqoo: id, nama_toqoo: t });
-        else if (ada.nama_toqoo !== t) ganda.add(id.toLowerCase());
+        jumlah += 1;
+        const ada = nama.get(id.toLowerCase()) ?? [];
+        if (!ada.some((x) => x.kode_toqoo === id && rapi(x.nama_toqoo) === rapi(t))) nama.set(id.toLowerCase(), [...ada, { baris: n + 1, kode_toqoo: id, nama_toqoo: t }]);
       }
-      return { nama, ganda };
+      dibaca.push({ nama: namaLembar[ke] ?? `Lembar ${ke + 1}`, baris: jumlah });
+      return;
     }
-  }
-  return null;
+  });
+  return dibaca.length ? { nama, lembar: dibaca } : null;
+}
+
+/** A Toqoo ID of an item to be loaded, with the item's code and its row of sheet Barang. */
+export interface IdToqooBarang {
+  id: string;
+  kode: string;
+  baris: number;
 }
 
 export interface CocokToqoo {
-  /** the names to send, with the store of the item that carries the ID */
-  kirim: { toko: string; row: BarisToqoo }[];
-  /** IDs of the items to be loaded that Toqoo's file gives no name, with the item's row of sheet Barang */
-  tanpa: { id: string; kode: string; baris: number }[];
-  /** how many of the sent IDs have two different names in Toqoo's file */
-  ganda: number;
+  /** the names to send, with the store and the code of the item that carries the ID */
+  kirim: { toko: string; kode: string; row: BarisToqoo }[];
+  /** IDs that Toqoo's file gives no name */
+  tanpa: IdToqooBarang[];
+  /** [rev 3.56] IDs with two or more different names in Toqoo's file: which one is the item's cannot be known, so none is sent */
+  ganda: (IdToqooBarang & { nama: string[] })[];
+  /** [rev 3.56] IDs that are sent with a name over PANJANG_NAMA_TOQOO characters */
+  panjang: IdToqooBarang[];
 }
 
-/** The Toqoo IDs (column C, split as the database splits it) of the items that will be sent, against Toqoo's file. */
+/** The Toqoo IDs of an item to be sent: column C, split as the database splits it. */
+const idToqooBarang = (g: GrupItem): string[] => (sel(g.barang.c) ?? "").split(",").map((x) => sel(x)).filter((x) => x !== null);
+
+/**
+ * The Toqoo IDs of the items that will be sent, against Toqoo's file. [rev 3.56] An ID with different names is never guessed: the name
+ * written with exactly the item file's capitals is taken when there is one, else the ID is listed in `ganda`.
+ */
 export function cocokkanToqoo(grup: readonly GrupItem[], toqoo: BacaToqoo): CocokToqoo {
-  const hasil: CocokToqoo = { kirim: [], tanpa: [], ganda: 0 };
+  const hasil: CocokToqoo = { kirim: [], tanpa: [], ganda: [], panjang: [] };
+  /** the different names (capitals and spaces apart) */
+  const beda = (rows: readonly BarisToqoo[]) => rows.map((x) => x.nama_toqoo).filter((n, i, semua) => semua.findIndex((m) => rapi(m) === rapi(n)) === i);
   for (const g of grup) {
-    for (const id of (sel(g.barang.c) ?? "").split(",").map((x) => sel(x)).filter((x) => x !== null)) {
-      const row = toqoo.nama.get(id.toLowerCase());
-      if (!row) { hasil.tanpa.push({ id, kode: g.kode, baris: Number(g.barang.baris) }); continue; }
-      hasil.kirim.push({ toko: g.toko, row });
-      if (toqoo.ganda.has(id.toLowerCase())) hasil.ganda += 1;
+    for (const id of idToqooBarang(g)) {
+      const x: IdToqooBarang = { id, kode: g.kode, baris: Number(g.barang.baris) };
+      const semua = toqoo.nama.get(id.toLowerCase()) ?? [];
+      const persis = semua.filter((r) => r.kode_toqoo === id);
+      const calon = persis.length ? persis : semua;
+      if (!calon.length) { hasil.tanpa.push(x); continue; }
+      if (beda(calon).length > 1) { hasil.ganda.push({ ...x, nama: beda(semua) }); continue; }
+      hasil.kirim.push({ toko: g.toko, kode: g.kode, row: calon[0]! });
+      if ([...calon[0]!.nama_toqoo].length > PANJANG_NAMA_TOQOO) hasil.panjang.push(x);
     }
   }
-  hasil.tanpa.sort((x, y) => x.baris - y.baris);
+  for (const d of [hasil.tanpa, hasil.ganda, hasil.panjang]) d.sort((x, y) => x.baris - y.baris);
+  return hasil;
+}
+
+export interface RingkasNamaToqoo {
+  /** items of the file without a Toqoo name of their own whose twin has one */
+  kembaran: number;
+  /** items of the file with neither, by row of sheet Barang */
+  tanpa: { kode: string; baris: number }[];
+  /** false: the device holds no copy of this store's catalogue, so names stored earlier are not counted */
+  pasti: boolean;
+}
+
+/**
+ * [rev 3.56] Per store kode, the items of the file that will have no Toqoo name of their own once it is loaded: the opening load uses the
+ * twin's name for them (the item its Kembaran points to, or the active item whose Kembaran points to it), and cannot take the Toqoo sales
+ * of the others out of the count. A name counts when it is sent now or is stored already (`katalog`); a stored name leaves with its ID
+ * when the file gives that ID to another item.
+ */
+export function ringkasNamaToqoo(grup: readonly GrupItem[], cocok: CocokToqoo, katalog: KatalogDikenal): Record<string, RingkasNamaToqoo> {
+  const baris = (t: string | null) => (t ?? "").split("\n").filter((x) => x !== "");
+  /** what is known of an item: its row in the catalogue, whether it can lend its name, and its twin's code */
+  const simpan = new Map<string, { row: BarisKatalog; aktif: boolean }>();
+  const kodeDariId = new Map<string, string>();
+  for (const rows of Object.values(katalog)) {
+    for (const row of rows ?? []) {
+      const k = row.kode.toLowerCase();
+      simpan.set(k, { row, aktif: row.aktif || (simpan.get(k)?.aktif ?? false) });
+      kodeDariId.set(row.barangId, k);
+    }
+  }
+  const pemegang = new Map(grup.flatMap((g) => idToqooBarang(g).map((id) => [id.toLowerCase(), g.kode.toLowerCase()] as const)));
+  const bernama = new Set(cocok.kirim.map((x) => x.kode.toLowerCase()));
+  for (const [k, { row }] of simpan) {
+    const id = baris(row.kodeToqoo).map((x) => x.toLowerCase());
+    const n = baris(row.namaToqoo).length;
+    const pindah = id.filter((x) => pemegang.has(x) && pemegang.get(x) !== k);
+    if (n > pindah.length) bernama.add(k);
+    // the catalogue does not say which ID a name belongs to, except when every ID has one
+    if (n === id.length) for (const x of pindah) bernama.add(pemegang.get(x)!);
+  }
+  const kembaran = new Map<string, string>();
+  for (const [k, { row }] of simpan) {
+    const y = row.kembaranId ? kodeDariId.get(row.kembaranId) : undefined;
+    if (y !== undefined) kembaran.set(k, y);
+  }
+  for (const g of grup) {
+    const y = sel(g.barang.o);
+    if (y !== null) kembaran.set(g.kode.toLowerCase(), y.toLowerCase());
+  }
+  const penunjuk = new Map<string, string[]>();
+  for (const [x, y] of kembaran) penunjuk.set(y, [...(penunjuk.get(y) ?? []), x]);
+  const meminjamkan = (k: string) => bernama.has(k) && (simpan.get(k)?.aktif ?? true);
+  const hasil: Record<string, RingkasNamaToqoo> = {};
+  for (const g of grup) {
+    const r = (hasil[g.toko] ??= { kembaran: 0, tanpa: [], pasti: Boolean(katalog[g.toko]) });
+    const k = g.kode.toLowerCase();
+    if (bernama.has(k)) continue;
+    const y = kembaran.get(k);
+    if ([...(y === undefined ? [] : [y]), ...(penunjuk.get(k) ?? [])].some(meminjamkan)) r.kembaran += 1;
+    else r.tanpa.push({ kode: g.kode, baris: Number(g.barang.baris) });
+  }
   return hasil;
 }
 
