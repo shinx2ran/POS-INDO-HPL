@@ -5,7 +5,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Jawaban } from "@pos/kontrak";
+import { type Jawaban, PESAN_KODE } from "@pos/kontrak";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
 import type { Persetujuan } from "../src/data/jenis.ts";
@@ -117,7 +117,7 @@ describe("/persetujuan: the figures of each kind", () => {
     ["batalkan_pembayaran_supplier", { nilaiBanding: 900_000, rincian: { tempat: "laci", jumlah: 900_000 } }, { Jumlah: "Rp 900.000", "Dibayar dari": "Laci" }],
   ])("%s", async (jenisAksi, o, harap) => {
     await buka([minta({ id: "r1", jenisAksi, ...o })], (a) => {
-      vi.spyOn(a, "pelangganById").mockResolvedValue({ nama: "Pelanggan Contoh", saldoLewat: 300_000, saldoTempo: 4_800_000, limitTempo: 6_000_000 } as never);
+      vi.spyOn(a, "pelangganById").mockResolvedValue({ nama: "Pelanggan Contoh", saldoLewat: 300_000, saldoTempo: 4_800_000, tempoAktif: true, limitTempo: 6_000_000, lamaTempoHari: 30 } as never);
       vi.spyOn(a, "daftarSupplier").mockResolvedValue([{ id: "s-rahasia", nama: "Supplier Contoh" }] as never);
     });
     await waitFor(() => expect(angka("r1")).toEqual(harap));
@@ -754,7 +754,7 @@ describe("/persetujuan: the request says what and for whom", () => {
 
   it("names the customer of a tempo request and of a koreksi, and says what is overdue", async () => {
     const u = userEvent.setup();
-    const orang: Record<string, unknown> = { "p-1": { nama: "Pelanggan Satu", saldoLewat: 250_000, saldoTempo: 1_000_000, limitTempo: 5_000_000 }, "p-2": { nama: "Pelanggan Dua", saldoLewat: 0, saldoTempo: 0, limitTempo: null } };
+    const orang: Record<string, unknown> = { "p-1": { nama: "Pelanggan Satu", saldoLewat: 250_000, saldoTempo: 1_000_000, tempoAktif: true, limitTempo: 5_000_000, lamaTempoHari: 30 }, "p-2": { nama: "Pelanggan Dua", saldoLewat: 0, saldoTempo: 0, tempoAktif: false, limitTempo: null, lamaTempoHari: null } };
     await buka([
       minta({ id: "r1", jenisAksi: "tempo_lewat", nilaiBanding: 700_000, rincian: { pelanggan_id: "p-1", saldo: 1_000_000, limit: 5_000_000 } }),
       minta({ id: "r2", jenisAksi: "koreksi", nilaiBanding: 400_000, nilaiSelisih: 0, rincian: { pengganti: { total_tampil: 400_000, pelanggan_id: "p-2" } } }),
@@ -774,10 +774,10 @@ describe("/persetujuan: the request says what and for whom", () => {
       minta({ id: "r2", jenisAksi: "tempo_lewat", nilaiBanding: 700_000, rincian: { pelanggan_id: "p-2", saldo: 0, limit: 99_000_000 } }),
     ], (a) => {
       vi.spyOn(a, "pelangganById").mockImplementation(async (_t, id) => (id === "p-1"
-        ? { nama: "Pelanggan Satu", saldoLewat: 300_000, saldoTempo: 4_800_000, limitTempo: 5_000_000 } : { nama: "Pelanggan Dua", saldoLewat: 0, saldoTempo: 850_000, limitTempo: null }) as never);
+        ? { nama: "Pelanggan Satu", saldoLewat: 300_000, saldoTempo: 4_800_000, tempoAktif: true, limitTempo: 5_000_000, lamaTempoHari: 30 } : { nama: "Pelanggan Dua", saldoLewat: 0, saldoTempo: 850_000, tempoAktif: false, limitTempo: null, lamaTempoHari: null }) as never);
     });
     await waitFor(() => expect(angka("r1")).toEqual({ Pelanggan: "Pelanggan Satu", "Tagihan lewat tempo": "Rp 300.000", "Utang pelanggan sekarang": "Rp 4.800.000", "Limit tempo": "Rp 5.000.000", "Nota baru": "Rp 700.000" }));
-    await waitFor(() => expect(angka("r2")).toEqual({ Pelanggan: "Pelanggan Dua", "Utang pelanggan sekarang": "Rp 850.000", "Limit tempo": "belum ada", "Nota baru": "Rp 700.000" }));
+    await waitFor(() => expect(angka("r2")).toEqual({ Pelanggan: "Pelanggan Dua", "Utang pelanggan sekarang": "Rp 850.000", Tempo: "Pelanggan ini tidak boleh tempo di toko ini", "Nota baru": "Rp 700.000" }));
     await u.click(tombol("r1", "Setujui"));
     expect((await screen.findByRole("dialog")).textContent).toContain("Pelanggan: Pelanggan Satu · Tagihan lewat tempo: Rp 300.000 · Utang pelanggan sekarang Rp 4.800.000 · Limit tempo Rp 5.000.000 · Nota baru Rp 700.000");
   });
@@ -812,7 +812,7 @@ describe("/persetujuan: the request says what and for whom", () => {
       minta({ id: "r1", jenisAksi: "tempo_lewat", nilaiBanding: 700_000, rincian: { pelanggan_id: "p-1", saldo: 0, limit: null } }),
       minta({ id: "r2", jenisAksi: "bayar_supplier", nilaiBanding: 700_000, rincian: { supplier_id: "s-1", tempat: "kas" } }),
     ], (a) => {
-      vi.spyOn(a, "pelangganById").mockImplementationOnce(() => new Promise((_r, t) => { gagal = t; })).mockResolvedValue({ nama: "Pelanggan Satu", saldoLewat: 0, saldoTempo: 0, limitTempo: null } as never);
+      vi.spyOn(a, "pelangganById").mockImplementationOnce(() => new Promise((_r, t) => { gagal = t; })).mockResolvedValue({ nama: "Pelanggan Satu", saldoLewat: 0, saldoTempo: 0, tempoAktif: false, limitTempo: null, lamaTempoHari: null } as never);
       vi.spyOn(a, "daftarSupplier").mockRejectedValueOnce(putusJaringan()).mockImplementation(() => new Promise((r) => { jawab = r as never; }));
     });
     expect(angka("r1")).toEqual({ Pelanggan: "Memuat nama…", "Utang dan limit tempo": "Memuat…", "Nota baru": "Rp 700.000" });
@@ -824,5 +824,258 @@ describe("/persetujuan: the request says what and for whom", () => {
     await waitFor(() => expect(angka("r1")).toMatchObject({ Pelanggan: "Pelanggan Satu" }));
     await act(async () => { jawab([sup] as never); });
     expect(angka("r2")).toMatchObject({ Supplier: "Supplier Satu" });
+  });
+});
+
+describe("/persetujuan: the terms of a tempo request", () => {
+  const tempo = (o: Partial<Persetujuan> = {}) => minta({ id: "r1", jenisAksi: "tempo_lewat", nilaiBanding: 700_000, rincian: { pelanggan_id: "p-1", saldo: 0, limit: 5_000_000 }, ...o });
+  const orang = (o: Record<string, unknown> = {}) => (a: AdapterPalsu) => {
+    vi.spyOn(a, "pelangganById").mockResolvedValue({ nama: "Pelanggan Contoh", tempoAktif: true, limitTempo: 5_000_000, lamaTempoHari: 30, saldoTempo: 0, saldoLewat: 0, ...o } as never);
+  };
+  const takTerbaca = (a: AdapterPalsu) => { vi.spyOn(a, "pelangganById").mockRejectedValue(putusJaringan()); };
+  const dialogSetujui = async () => {
+    await userEvent.setup().click(tombol("r1", "Setujui"));
+    return (await screen.findByRole("dialog")).textContent;
+  };
+
+  it.each<[string, Record<string, unknown>]>([["tempo switched off", { tempoAktif: false }], ["no number of days", { lamaTempoHari: null }], ["no limit", { limitTempo: null }]])(
+    "%s: the card and the confirmation say that the customer may not buy on tempo, and show no limit", async (_n, o) => {
+      await buka([tempo()], orang(o));
+      await waitFor(() => expect(angka("r1")).toEqual({ Pelanggan: "Pelanggan Contoh", "Utang pelanggan sekarang": "Rp 0", Tempo: PESAN_KODE.TEMPO_TIDAK_DIIZINKAN, "Nota baru": "Rp 700.000" }));
+      expect(await dialogSetujui()).toContain(`Pelanggan: Pelanggan Contoh · Utang pelanggan sekarang Rp 0 · ${PESAN_KODE.TEMPO_TIDAK_DIIZINKAN} · Nota baru Rp 700.000`);
+      expect(document.body.textContent).not.toMatch(/Limit tempo|5\.000\.000/);
+    });
+
+  it.each<[string | null, string]>([["INV-261207-009", "Utang ini masih termasuk nota lama INV-261207-009"], [null, "Utang ini masih termasuk nota lama"]])(
+    "a Koreksi on tempo: the debt read now still contains the nota being replaced, and that is said (nota %s)", async (notaNomor, teks) => {
+      await buka([tempo({ notaId: "n-1", notaNomor, nilaiBanding: 1_200_000, rincian: { pelanggan_id: "p-1", saldo: 120_000, saldo_lewat: 0, limit: 5_000_000, tempo_boleh: true } })], orang({ saldoTempo: 1_320_000 }));
+      await waitFor(() => expect(angka("r1")).toEqual({ Pelanggan: "Pelanggan Contoh", "Utang pelanggan sekarang": "Rp 1.320.000", Perhatian: teks, "Limit tempo": "Rp 5.000.000", "Nota baru": "Rp 1.200.000" }));
+      expect(await dialogSetujui()).toContain(`Utang pelanggan sekarang Rp 1.320.000 · ${teks} · Limit tempo Rp 5.000.000 · Nota baru Rp 1.200.000`);
+    });
+
+  it.each<[string, number]>([["paid in cash, or another customer's", 120_000], ["and the debt went down since", 100_000]])(
+    "a Koreksi on tempo whose old nota is no part of the customer's debt (%s): no line about the old nota", async (_n, saldoTempo) => {
+      // the database stored the debt without the old nota (120.000); the debt read now is not above it
+      await buka([tempo({ notaId: "n-1", notaNomor: "INV-261207-009", nilaiBanding: 1_200_000, rincian: { pelanggan_id: "p-1", saldo: 120_000, saldo_lewat: 0, limit: 5_000_000, tempo_boleh: true } })], orang({ saldoTempo }));
+      await waitFor(() => expect(angka("r1")).toEqual({ Pelanggan: "Pelanggan Contoh", "Utang pelanggan sekarang": saldoTempo === 120_000 ? "Rp 120.000" : "Rp 100.000", "Limit tempo": "Rp 5.000.000", "Nota baru": "Rp 1.200.000" }));
+      expect(document.body.textContent).not.toContain("nota lama");
+    });
+
+  it("a Koreksi on tempo asked before the database stored its own figures: the line stays (the page cannot know)", async () => {
+    await buka([tempo({ notaId: "n-1", notaNomor: "INV-261207-009", nilaiBanding: 1_200_000, rincian: { pelanggan_id: "p-1", saldo: 120_000, limit: 5_000_000 } })], orang({ saldoTempo: 120_000 }));
+    await waitFor(() => expect(angka("r1")).toMatchObject({ Perhatian: "Utang ini masih termasuk nota lama INV-261207-009" }));
+  });
+
+  it("a tempo request of a new sale says nothing about an old nota", async () => {
+    await buka([tempo()], orang({ saldoTempo: 1_320_000 }));
+    await waitFor(() => expect(angka("r1")).toMatchObject({ "Utang pelanggan sekarang": "Rp 1.320.000" }));
+    expect(document.body.textContent).not.toContain("nota lama");
+  });
+
+  it.each<[string, Record<string, unknown>, Record<string, string>, string]>([
+    ["in force, with an overdue part", { saldo: 120_000, saldo_lewat: 50_000, limit: 5_000_000, tempo_boleh: true },
+      { "Tagihan lewat tempo": "Rp 50.000", "Utang pelanggan": "Rp 120.000", "Limit tempo": "Rp 5.000.000" }, "Tagihan lewat tempo: Rp 50.000 · Utang pelanggan Rp 120.000 · Limit tempo Rp 5.000.000"],
+    ["no tempo allowed", { saldo: 120_000, saldo_lewat: 0, limit: 0, tempo_boleh: false },
+      { "Utang pelanggan": "Rp 120.000", Tempo: PESAN_KODE.TEMPO_TIDAK_DIIZINKAN }, `Utang pelanggan Rp 120.000 · ${PESAN_KODE.TEMPO_TIDAK_DIIZINKAN}`],
+  ])("the customer could not be read: the figures the database stored with the request, and when they were taken (%s)", async (_n, r, harap, kalimat) => {
+    // a Koreksi: the stored debt already leaves the old nota out
+    await buka([tempo({ notaId: "n-1", notaNomor: "INV-261207-009", rincian: { pelanggan_id: "p-1", ...r } })], takTerbaca);
+    await waitFor(() => expect(angka("r1")).toEqual({ Pelanggan: "Nama belum terbaca", ...harap, Perhatian: "Angka saat persetujuan diminta.", "Nota baru": "Rp 700.000" }));
+    expect(await dialogSetujui()).toContain(`Pelanggan: Nama belum terbaca · ${kalimat} · Angka saat persetujuan diminta. · Nota baru Rp 700.000`);
+    expect(document.body.textContent).not.toMatch(/nota lama|dari kasir, belum diperiksa/);
+  });
+
+  it("the customer could not be read and the request has no figures of the database: the till's, said to be unchecked", async () => {
+    await buka([tempo({ rincian: { pelanggan_id: "p-1", saldo: 0, limit: 5_000_000, saldo_lewat: 90_000, tempo_boleh: "true" } })], takTerbaca);
+    await waitFor(() => expect(angka("r1")).toEqual({ Pelanggan: "Nama belum terbaca", "Utang pelanggan sekarang": "Rp 0", "Limit tempo": "Rp 5.000.000", Perhatian: "Utang dan limit dari kasir, belum diperiksa", "Nota baru": "Rp 700.000" }));
+  });
+});
+
+describe("/persetujuan: an answer never takes away what was said about another decision", () => {
+  const ongkir = (id: string, o: Partial<Persetujuan> = {}) => minta({ id, jenisAksi: "ongkir", nilaiBanding: 900_000, rincian: { ongkir: 600_000 }, ...o });
+  const DISKON = "Disetujui: Diskon nota · Rp 15.000";
+  const ONGKIR = "Disetujui: Ongkos kirim · Rp 600.000";
+  const TOLAK_PO = { ...TOLAK, kode: "PO_SUDAH_DIPUTUSKAN", aksi: "putuskan_po" } as unknown as Jawaban<never>;
+  /** an answer the test gives when it wants */
+  const tunda = () => {
+    let ya!: (x: Jawaban<never>) => void;
+    const janji = new Promise<Jawaban<never>>((r) => { ya = r; });
+    return { janji, jawab: (x: Jawaban<never>) => act(async () => { ya(x); }) };
+  };
+  const keluarMasuk = async (u: U) => {
+    await u.click(screen.getByRole("link", { name: "PIN" }));
+    await u.click(screen.getByRole("link", { name: /^Persetujuan/ }));
+    await screen.findByText("Alasan r1");
+  };
+  /** r1 is approved and the page left and opened again before its answer */
+  async function telat(u: U) {
+    const x = await buka([diskon("r1"), ongkir("r2")]);
+    const j1 = tunda();
+    x.putus.mockImplementationOnce(() => j1.janji);
+    await putuskan(u, "r1");
+    await keluarMasuk(u);
+    return { ...x, j1 };
+  }
+  /** the page with waiting POs, whose decisions are answered by the test, in the order they were pressed */
+  async function denganPo(daftar: Persetujuan[], ...nomor: string[]) {
+    const jawabPo: ReturnType<typeof tunda>[] = [];
+    const x = await buka(daftar, (a) => {
+      vi.spyOn(a, "poMenunggu").mockImplementation(async (t) => (t === CV ? nomor.map((n) => po(CV, n)) : []));
+      vi.spyOn(a, "aksiSekali").mockImplementation((() => { const j = tunda(); jawabPo.push(j); return j.janji; }) as never);
+    });
+    await screen.findByText(nomor[0]!);
+    return { ...x, jawabPo };
+  }
+  const tekanPo = (u: U, nomor: string) => u.click(within(keputusanPo(nomor)!).getByRole("button", { name: "Setujui" }));
+
+  it("a late refusal that lands while another decision is on its way stays after that one is recorded, until it is closed", async () => {
+    const u = userEvent.setup();
+    const { putus, j1, isi } = await telat(u);
+    const j2 = tunda();
+    putus.mockImplementationOnce(() => j2.janji);
+    await putuskan(u, "r2");
+    await j1.jawab(TOLAK);
+    isi.daftar = [diskon("r1")];
+    await j2.jawab(OK);
+    await screen.findByText(ONGKIR);
+    expect(screen.queryByText("BATAS_PERSETUJUAN_LEWAT")).toBeTruthy();
+    await u.click(within(screen.getByRole("alert")).getByRole("button", { name: "Tutup" }));
+    expect(screen.queryByText("BATAS_PERSETUJUAN_LEWAT")).toBeNull();
+    expect(screen.queryByText(ONGKIR)).toBeTruthy();
+  });
+
+  it("a late refusal that lands behind another request's confirmation stays after that one is recorded", async () => {
+    const u = userEvent.setup();
+    const { j1 } = await telat(u);
+    await u.click(tombol("r2", "Setujui"));
+    await j1.jawab(TOLAK);
+    await u.click(await screen.findByRole("button", { name: "Ya, setujui" }));
+    await screen.findByText(ONGKIR);
+    expect(screen.queryByText("BATAS_PERSETUJUAN_LEWAT")).toBeTruthy();
+  });
+
+  it.each<[string, Jawaban<never>, string]>([["refusal", TOLAK_PO, "PO_SUDAH_DIPUTUSKAN"], ["approval", poDiputus("PO-SATU"), "PO PO-SATU disetujui"]])(
+    "the %s of a PO that lands while a request's decision is on its way stays after that one is recorded; the next press clears both", async (_n, jawab, teks) => {
+      const u = userEvent.setup();
+      const { putus, jawabPo } = await denganPo([diskon("r1"), ongkir("r2")], "PO-SATU");
+      const j1 = tunda();
+      putus.mockImplementationOnce(() => j1.janji);
+      await tekanPo(u, "PO-SATU");
+      await putuskan(u, "r1");
+      await jawabPo[0]!.jawab(jawab);
+      await screen.findByText(teks);
+      await j1.jawab(OK);
+      await screen.findByText(DISKON);
+      expect(screen.queryByText(teks)).toBeTruthy();
+      await putuskan(u, "r2");
+      await screen.findByText(ONGKIR);
+      expect(screen.queryByText(teks)).toBeNull();
+      expect(screen.queryByText(DISKON)).toBeNull();
+    });
+
+  it("a PO refusal that lands behind a request's confirmation is not cleared by its 'Ya'", async () => {
+    const u = userEvent.setup();
+    const { jawabPo } = await denganPo([diskon("r1")], "PO-SATU");
+    await tekanPo(u, "PO-SATU");
+    await u.click(tombol("r1", "Setujui"));
+    await jawabPo[0]!.jawab(TOLAK_PO);
+    await u.click(screen.getByRole("button", { name: "Ya, setujui" }));
+    await screen.findByText(DISKON);
+    expect(screen.queryByText("PO_SUDAH_DIPUTUSKAN")).toBeTruthy();
+  });
+
+  it.each<[string, Jawaban<never>, string]>([["approval", poDiputus("PO-SATU"), "PO PO-SATU disetujui"], ["refusal", TOLAK_PO, "PO_SUDAH_DIPUTUSKAN"]])(
+    "'Hasil belum diketahui' of a request stays, with its request named, when a PO's %s lands after it", async (_n, jawab, teks) => {
+      const u = userEvent.setup();
+      const { putus, jawabPo } = await denganPo([diskon("r1")], "PO-SATU");
+      putus.mockRejectedValueOnce(putusJaringan());
+      await tekanPo(u, "PO-SATU");
+      await putuskan(u, "r1");
+      await screen.findByText("Hasil belum diketahui. Daftar dibaca ulang.");
+      await jawabPo[0]!.jawab(jawab);
+      await screen.findByText(teks);
+      expect(screen.queryByText("Hasil belum diketahui. Daftar dibaca ulang.")?.textContent).toContain("Diskon nota · Rp 15.000");
+    });
+
+  it("the refusals of two POs decided one after the other are both told; pressing a PO clears what was there before", async () => {
+    const u = userEvent.setup();
+    const { jawabPo } = await denganPo([diskon("r1")], "PO-SATU", "PO-DUA");
+    await putuskan(u, "r1");
+    await screen.findByText(DISKON);
+    await tekanPo(u, "PO-SATU");
+    expect(screen.queryByText(DISKON)).toBeNull();
+    await tekanPo(u, "PO-DUA");
+    await jawabPo[0]!.jawab(TOLAK_PO);
+    await jawabPo[1]!.jawab(TOLAK_PO);
+    await waitFor(() => expect(screen.getAllByRole("alert").map((x) => /PO PO-\w+/.exec(x.textContent!)![0])).toEqual(["PO PO-SATU", "PO PO-DUA"]));
+  });
+
+  it("a PIN decision recorded while a phone decision is on its way: both results are told", async () => {
+    const u = userEvent.setup();
+    const { a, putus, isi } = await buka([diskon("r1")]);
+    const saya = (await a.siapaSaya())!.uid;
+    isi.daftar = [diskon("r1"), ongkir("r2", { dimintaOleh: saya })];
+    await detak();
+    const f = kartu("r2");
+    await u.click(within(f).getByRole("button", { name: "Putuskan dengan PIN" }));
+    await waitFor(() => expect((within(f).getByLabelText("Penyetuju") as HTMLSelectElement).options.length).toBeGreaterThan(1));
+    await u.selectOptions(within(f).getByLabelText("Penyetuju"), saya);
+    await u.type(within(f).getByLabelText("PIN penyetuju"), "123456");
+    const [jPin, j1] = [tunda(), tunda()];
+    putus.mockImplementationOnce(() => jPin.janji).mockImplementationOnce(() => j1.janji);
+    await u.click(within(f).getByRole("button", { name: "Setujui" }));
+    await putuskan(u, "r1");
+    await jPin.jawab(OK);
+    await screen.findByText(ONGKIR);
+    await j1.jawab(OK);
+    await screen.findByText(DISKON);
+    expect(screen.queryByText(ONGKIR)).toBeTruthy();
+  });
+});
+
+describe("/persetujuan: the PIN form waits as the phone decision does", () => {
+  /** the owner's own tempo request, its PIN form open, the customer still being read */
+  async function pinTempo(u: U) {
+    let jawab!: (x: never) => void;
+    const x = await buka([diskon("r1")], (a) => { vi.spyOn(a, "pelangganById").mockImplementation(() => new Promise((r) => { jawab = r as never; })); });
+    const saya = (await x.a.siapaSaya())!.uid;
+    x.isi.daftar = [minta({ id: "r2", jenisAksi: "tempo_lewat", dimintaOleh: saya, nilaiBanding: 700_000, rincian: { pelanggan_id: "p-1", saldo: 0, limit: 5_000_000 } }), diskon("r1")];
+    await detak();
+    const f = kartu("r2");
+    await u.click(within(f).getByRole("button", { name: "Putuskan dengan PIN" }));
+    await waitFor(() => expect((within(f).getByLabelText("Penyetuju") as HTMLSelectElement).options.length).toBeGreaterThan(1));
+    const isiPin = async () => {
+      await u.selectOptions(within(f).getByLabelText("Penyetuju"), saya);
+      await u.type(within(f).getByLabelText("PIN penyetuju"), "123456");
+      await u.type(within(f).getByLabelText("Catatan penyetuju"), "boleh");
+      await u.click(within(f).getByRole("button", { name: "Setujui" }));
+    };
+    return { ...x, f, isiPin, terbaca: () => act(async () => { jawab({ nama: "Pelanggan Contoh", tempoAktif: true, limitTempo: 5_000_000, lamaTempoHari: 30, saldoTempo: 0, saldoLewat: 0 } as never); }) };
+  }
+  const TUNGGU = "Tunggu: data pelanggan permintaan ini masih dibaca.";
+
+  it("nothing is sent while the customer is being read, and the card says why; once read it can be sent", async () => {
+    const u = userEvent.setup();
+    const { f, putus, isiPin, terbaca } = await pinTempo(u);
+    await isiPin();
+    expect(putus).not.toHaveBeenCalled();
+    expect(within(f).queryByText(TUNGGU)).toBeTruthy();
+    expect(within(f).getByRole("button", { name: "Setujui" }).matches(":disabled")).toBe(true);
+    await terbaca();
+    expect(within(f).queryByText(TUNGGU)).toBeNull();
+    await isiPin();
+    await waitFor(() => expect(putus.mock.calls.map(([x]) => [x.permintaan_id, x.keputusan, x.cara])).toEqual([["r2", "disetujui", "pin_di_kasir"]]));
+  });
+
+  it("nothing is sent for a request that is no longer there, and the card says so", async () => {
+    const u = userEvent.setup();
+    const { f, putus, isi, isiPin, terbaca } = await pinTempo(u);
+    await terbaca();
+    await u.type(within(f).getByLabelText("PIN penyetuju"), "1");   // the cursor is in the box: the card stays
+    isi.daftar = [diskon("r1")];
+    await detak();
+    expect(within(kartu("r2")).queryByText("Permintaan ini sudah diputuskan atau sudah kedaluwarsa.")).toBeTruthy();
+    await isiPin();
+    expect(putus).not.toHaveBeenCalled();
   });
 });
