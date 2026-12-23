@@ -31,6 +31,11 @@ export interface ToqooPalsu {
 
 const sel = (v: unknown) => selCell(v as Sel);
 const dec = (v: unknown, skala: number, min: number, maks: number) => desimalTeks(v as Sel, skala, min, maks);
+/** [rev 3.56] Why a twin of column O is refused, in the words of _aksi_impor_barang. */
+const SEBAB_KEMBARAN = {
+  tidak_ditemukan: "kode tidak ditemukan", diri_sendiri: "barang itu sendiri", toko_sama: "kembaran harus barang toko lain",
+  satuan: "satuan dasar atau Boleh dijual pecahan berbeda", berantai: "salah satu sudah berkembaran", sudah_dipakai: "sudah menjadi kembaran barang lain",
+} as const;
 const TINGKAT: [string, TingkatHarga][] = [["d", "standar"], ["e", "tukang"], ["f", "langganan"]];
 const ya = (t: string | null) => (t === null ? null : t.toLowerCase() === "ya" ? true : t.toLowerCase() === "tidak" ? false : undefined);
 const teksAngka = (n: number) => String(n);
@@ -234,9 +239,16 @@ export class BarangMasterPalsu {
     return { harga: hasil };
   }
 
+  private toqooDari(barangId: string): ToqooPalsu[] {
+    return this.toqoo.filter((x) => x.barangId === barangId).sort((x, y) => x.kunci.localeCompare(y.kunci));
+  }
+  /** [rev 3.56] kodeToqoo as the catalogue view gives it (VKatalog): every stored Toqoo ID of the item, one per line, by key; null without one. */
+  kodeToqoo(barangId: string): string | null {
+    return this.toqooDari(barangId).map((x) => x.kode).join("\n") || null;
+  }
   /** namaToqoo as the catalogue view gives it: every name of the item, one per line, in the order of the IDs; null without one. */
   private susunNamaToqoo(b: BarangPalsu): void {
-    b.namaToqoo = this.toqoo.filter((x) => x.barangId === b.id && x.nama).sort((x, y) => x.kunci.localeCompare(y.kunci)).map((x) => x.nama).join("\n") || null;
+    b.namaToqoo = this.toqooDari(b.id).flatMap((x) => x.nama || []).join("\n") || null;
   }
 
   private impor(m: M, per: Peringatan, waktu: string) {
@@ -462,7 +474,7 @@ export class BarangMasterPalsu {
         : y.satuanDasar !== b.satuanDasar || y.qtyPecahanBoleh !== b.qtyPecahanBoleh ? "satuan"
           : (y.kembaranId ?? null) !== null || this.i.barang.some((x) => x.kembaranId === b.id) ? "berantai"
             : this.i.barang.some((x) => x.kembaranId === y.id && x.id !== b.id) ? "sudah_dipakai" : null;
-      if (sebab !== null) { g("Barang", p.baris, "O", "KEMBARAN_TIDAK_VALID", sebab); continue; }
+      if (sebab !== null) { g("Barang", p.baris, "O", "KEMBARAN_TIDAK_VALID", SEBAB_KEMBARAN[sebab]); continue; }
       if ((b.kembaranId ?? null) === y!.id) continue;
       b.kembaranId = y!.id;
       b.diubah = waktu;
@@ -472,8 +484,15 @@ export class BarangMasterPalsu {
         baris: galat.sort((x, y) => String(x.lembar).localeCompare(String(y.lembar)) || Number(x.baris) - Number(y.baris) || String(x.kolom).localeCompare(String(y.kolom))),
       });
     }
-    // 5. Toqoo names: never a row error; an ID on no item, or on another store's, is warned and skipped
+    // [rev 3.56] the stored units of the file's items that the file does not have: noted, never changed
     const peringatan: M[] = [];
+    for (const [kunci, p] of [...brg].sort((x, y) => x[1].baris - y[1].baris)) {
+      for (const s of [...idDari.get(kunci)!.satuan].sort((x, y) => x.urutan - y.urutan)) {
+        if (shp.some((x) => x.kunci === kunci && x.satuan === s.satuan)) continue;
+        peringatan.push({ lembar: "Satuan & Harga", baris: p.baris, pesan: `Satuan "${s.satuan}" barang ${p.kode} tidak ada di berkas; tidak diubah` });
+      }
+    }
+    // 5. Toqoo names: never a row error; an ID on no item, or on another store's, is warned and skipped
     const catat = (baris: unknown, pesan: string) => peringatan.push({ lembar: "Toqoo", baris, pesan });
     for (const r of rToqoo) {
       const a = sel(r.kode_toqoo);

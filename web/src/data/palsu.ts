@@ -491,7 +491,7 @@ export class AdapterPalsu implements Adapter {
       barangId: b.id, satuanJualId: s.id, kode: b.kode, nama: b.nama, kategori: b.kategori, merek: b.merek ?? null, satuanDasar: b.satuanDasar,
       tebalMm: b.tebalMm, ukuranLembar: b.ukuranLembar, satuan: s.satuan, isi: s.isi, urutan: s.urutan, aktif: b.aktif && s.aktif,
       hargaStandar: s.harga.standar ?? null, hargaTukang: s.harga.tukang ?? null, hargaLangganan: s.harga.langganan ?? null,
-      stokDasar: teksQty(b.stokMilli), stokMinimum: b.stokMinimum, qtyPecahanBoleh: b.qtyPecahanBoleh, kodeToqoo: null,
+      stokDasar: teksQty(b.stokMilli), stokMinimum: b.stokMinimum, qtyPecahanBoleh: b.qtyPecahanBoleh, kodeToqoo: this.master.kodeToqoo(b.id),
       namaToqoo: b.namaToqoo, kembaranId: b.kembaranId ?? null, diubahTerakhir: b.diubah,
     }));
   }
@@ -1680,6 +1680,15 @@ export class AdapterPalsu implements Adapter {
         }
         if ((m.jenis_aksi === "koreksi" || m.jenis_aksi === "batalkan") && !nota) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "nota_id" });
         if (nota && nota.status !== "aktif") throw new Tolak("NOTA_SUDAH_BERAKHIR", { nota_id: nota.id, nomor: nota.nomor });
+        // [rev 3.56] As the database: the debt (without the nota being replaced), its overdue part (with it) and the limit in force, never the till's
+        if (m.jenis_aksi === "tempo_lewat") {
+          const syarat = this.pelanggan.find((x) => x.id === r.pelanggan_id)?.syarat[c.toko];
+          const st = this.saldoTempo(c.toko, String(r.pelanggan_id));
+          r.tempo_boleh = !!syarat && syarat.tempoBoleh && syarat.limit !== null && syarat.hari !== null;
+          r.saldo = st.saldo - (nota?.pelanggan_id === r.pelanggan_id ? this.sisaTempo(nota!) : 0);
+          r.saldo_lewat = st.lewat;
+          r.limit = r.tempo_boleh ? syarat!.limit : 0;
+        }
         const tampilKoreksi = Number(((r.pengganti ?? null) as M | null)?.total_tampil ?? 0);
         if (m.jenis_aksi === "koreksi" && !(tampilKoreksi >= 1)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "rincian.pengganti.total_tampil" });
         // As the database (4.5 minta_persetujuan): Koreksi the larger of the old and new totals, Batalkan the nota

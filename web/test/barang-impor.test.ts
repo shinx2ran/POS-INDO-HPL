@@ -449,7 +449,7 @@ describe("the file against the catalogue (bandingkanHarga)", () => {
     const g = grupDari(
       [barang("zz-a", { nama: "Nama Lain" }), barang("ZZ-B"), barang("ZZ-N"), barang("ZZ-T", { toko: "Toko kedua" })],
       [
-        satuan("ZZ-A", "LEMBAR", { standar: "100000", tukang: 95000, langganan: 80000 }),   // Standar same, Tukang 90000 -> 95000, Langganan new
+        satuan("ZZ-A", "LEMBAR", { standar: "100000", tukang: 95000, langganan: 80000 }),   // Standar same, Tukang 90000 -> 95000, Langganan none -> 80000 [rev 3.56]
         satuan("ZZ-A", "ikat", { isi: 5, standar: 7000 }),                                  // a new unit
         satuan("ZZ-A", "dus", { isi: 12, standar: 1000000 }),                               // Standar 1,100,000 -> 1,000,000
         satuan("ZZ-B", "kaleng", { standar: 50000, tukang: null }),                         // the same; an empty cell keeps the stored price
@@ -459,11 +459,12 @@ describe("the file against the catalogue (bandingkanHarga)", () => {
     );
     const x = bandingkanHarga(g, katalog);
     expect(x.perToko).toEqual({
-      CV: { tersedia: true, barangBaru: 1, satuanBaru: 1, hargaBaru: 4, hargaBerubah: 2, hargaSama: 2 },
+      CV: { tersedia: true, barangBaru: 1, satuanBaru: 1, hargaBaru: 3, hargaBerubah: 3, hargaSama: 2 },
       TOKO2: { tersedia: false, barangBaru: 0, satuanBaru: 0, hargaBaru: 0, hargaBerubah: 0, hargaSama: 0 },
     });
     expect(x.perubahan).toEqual([
       { toko: "CV", kode: "ZZ-A", nama: "Barang Katalog ZZ-A", satuan: "lembar", tingkat: "Tukang", lama: 90000, baru: 95000 },
+      { toko: "CV", kode: "ZZ-A", nama: "Barang Katalog ZZ-A", satuan: "lembar", tingkat: "Langganan", lama: null, baru: 80000 },
       { toko: "CV", kode: "ZZ-A", nama: "Barang Katalog ZZ-A", satuan: "dus", tingkat: "Standar", lama: 1100000, baru: 1000000 },
     ]);
   });
@@ -503,7 +504,7 @@ describe("the file against the catalogue (bandingkanHarga)", () => {
     expect(bandingkanHarga(g, katalog).perubahan).toEqual([]);
     expect(bandingkanHarga(g, katalog).perToko.CV).toMatchObject({ hargaBerubah: 0, hargaSama: 1 });
     expect(bandingkanHarga(g, {}).perToko.CV).toMatchObject({ tersedia: false, hargaSama: 0, hargaBaru: 0 });
-    expect(bandingkanHarga([], katalog)).toEqual({ perToko: {}, perubahan: [], perubahanIsi: [] });
+    expect(bandingkanHarga([], katalog)).toEqual({ perToko: {}, perubahan: [], perubahanIsi: [], perubahanDasar: [] });
   });
 });
 

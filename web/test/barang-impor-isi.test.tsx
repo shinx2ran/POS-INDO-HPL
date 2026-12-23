@@ -113,6 +113,68 @@ describe("a file whose Isi differs from the catalogue", () => {
   });
 });
 
+describe("a file whose Satuan dasar differs from the catalogue", () => {
+  const SATUAN = [["pak", 1, 90_000], ["pcs", 1, 10_000], ["dus", 12, 1_000_000]] as const;
+  const berkas = (dasar: string, isiDusBaru: number = 12) => berkasBarang([barang("KD-2", { dasar })], SATUAN.map(([b, c, d]) => satuan("KD-2", b, { isi: String(b === "dus" ? isiDusBaru : c), standar: String(d) })));
+
+  it("is listed old to new behind the same tick as a changed Isi, and nothing extra is sent for it", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    await unggah(u, berkas("pak"));
+    await u.click(muat());
+    await screen.findByText(/Selesai:/);
+    expect((await satuanDari(a, CV, "KD-2", "dus")).satuanDasar).toBe("pak");
+    const hasil = await unggah(u, berkas("PCS"));
+    expect(await within(hasil).findByText("Satuan dasar berubah: 1")).toBeTruthy();
+    expect(muat().disabled, "Satuan dasar pak -> pcs may not be loaded before the owner said yes").toBe(true);
+    expect(within(hasil).queryByText(/Isi satuan berubah/)).toBeNull();
+    expect(within(hasil).getByText("Arti semua satuan barang itu ikut berubah: isinya dan stoknya dihitung dalam satuan dasar yang baru.")).toBeTruthy();
+    const baris = within(within(hasil).getByRole("table", { name: "Perubahan isi satuan" })).getAllByRole("row")[1]!;
+    expect(within(baris).getAllByRole("cell").map((c) => c.textContent)).toEqual(["CV Contoh Jaya", "KD-2", "Barang Contoh KD-2", "Satuan dasar", "pak → pcs"]);
+    await u.click(within(hasil).getByLabelText("Ya, ubah isi satuan ini"));
+    expect(muat().disabled).toBe(false);
+    await u.click(muat());
+    await screen.findByText(/Selesai: 1 bagian dimuat\. Barang baru 0, diubah 1,/);
+    expect((await satuanDari(a, CV, "KD-2", "dus")).satuanDasar).toBe("pcs");
+    expect(muatan(a)[1]!.satuan_harga.some((r) => "ubah_isi" in r)).toBe(false);
+  });
+
+  it("together with a changed Isi: both are in the table and only the Isi row carries ubah_isi; the same Satuan dasar needs no tick", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    await unggah(u, berkas("pak"));
+    await u.click(muat());
+    await screen.findByText(/Selesai:/);
+    await unggah(u, berkas("Pak"));
+    expect(muat().disabled).toBe(false);
+    const hasil = await unggah(u, berkas("pcs", 24));
+    expect(await within(hasil).findByText("Isi satuan berubah: 1")).toBeTruthy();
+    expect(within(within(hasil).getByRole("table", { name: "Perubahan isi satuan" })).getAllByRole("row").slice(1).map((r) => r.textContent))
+      .toEqual(["CV Contoh JayaKD-2Barang Contoh KD-2Satuan dasarpak → pcs", "CV Contoh JayaKD-2Barang Contoh KD-2dus12 → 24"]);
+    await u.click(within(hasil).getByLabelText("Ya, ubah isi satuan ini"));
+    await u.click(muat());
+    await screen.findByText(/Selesai:/);
+    expect(muatan(a)[1]!.satuan_harga.map((r) => [r.b, r.ubah_isi])).toEqual([["pak", undefined], ["pcs", undefined], ["dus", true]]);
+  });
+});
+
+describe("a price that comes back on a stored unit", () => {
+  it("is listed as kosong -> price behind the tick of the changed prices; a new unit's price is not", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const s = await satuanDari(a, CV, "LEM-0001", "kaleng");
+    expect((await a.aksiSekali("ubah_harga", CV, kunciBaru(), { versi: 1, harga: [{ satuan_jual_id: s.satuanJualId, tingkat: "tukang", harga: null }] })).ok).toBe(true);
+    const hasil = await unggah(u, berkasBarang([LEM], [kaleng(), satuan("LEM-0001", "dus", { isi: "12", standar: "600000" }), satuan("LEM-0001", "pak", { isi: "6", standar: "310000" })]));
+    expect(muat().disabled, "the withdrawn Tukang price may not come back without a yes").toBe(true);
+    expect(within(hasil).getByText("Harga yang akan berubah (1)")).toBeTruthy();
+    expect(within(within(hasil).getByRole("table", { name: "Perubahan harga" })).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent)))
+      .toEqual([["CV Contoh Jaya", "LEM-0001", "Lem Kuning 1 kg", "kaleng", "Tukang", "kosong → 50.000"]]);
+    expect(within(hasil).getByRole("table", { name: "Dibanding katalog" }).querySelector("tbody")!.textContent).toBe("CV Contoh Jaya01113");
+    await u.click(within(hasil).getByLabelText("Saya sudah memeriksa 1 perubahan harga"));
+    expect(muat().disabled).toBe(false);
+  });
+});
+
 describe("a price of 0 in the file", () => {
   it("a tier cell of 0 is listed; Muat waits for the tick; the cell is then sent empty and the tier has no price", async () => {
     const u = userEvent.setup();

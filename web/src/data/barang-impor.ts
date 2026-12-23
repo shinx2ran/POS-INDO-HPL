@@ -18,13 +18,16 @@
 //     file is not harmless: its prices differ from today's and are loaded as new prices. So the check also compares every price with
 //     the device's copy of the catalogue (bandingkanHarga) and the screen makes the owner confirm the changes before "Muat".
 //   * [rev 3.56] The Isi of a stored unit is compared too, and confirmed on its own: only then its row goes with `ubah_isi: true`
-//     (tandaiUbahIsi); the database refuses another Isi without it (ISI_SATUAN_BERUBAH).
+//     (tandaiUbahIsi); the database refuses another Isi without it (ISI_SATUAN_BERUBAH). A changed Satuan dasar changes what every unit of the
+//     item means: it is listed for the same yes, and nothing extra is sent for it (the database takes it).
 //   * [rev 3.56] A price is above 0. A Harga Standar of 0 is a bad row; a 0 in Tukang or Langganan (how Toqoo may write "not set") is
 //     never sent: the cell is left out as if it were empty, listed in `hargaNol`, and the owner confirms that before "Muat".
 //   * The item file holds Toqoo's IDs (column C), not the items' names in Toqoo. With the optional second file, Toqoo's Laporan Stok
 //     Aktual, the names of those IDs are sent too (`toqoo` rows), as calls of their own after every item part (spec 4.5 "Size of a
 //     call"): the database sets a name only on an ID already stored. The opening load matches the count-day Toqoo sales by these names.
-//     [rev 3.56] So a doubtful name is listed, never guessed (cocokkanToqoo), and so is an item that will have no name (ringkasNamaToqoo).
+//     [rev 3.56] So a doubtful name is listed, never guessed (cocokkanToqoo), and so is an item that will have no name (ringkasNamaToqoo),
+//     a name on two items of a store (namaToqooSama), and a stored ID that the file no longer has (idToqooMenempel): the database only adds or
+//     moves an ID, it never takes one off. An ID kept as a number of 16 digits or more is never used (idAngkaTerpotong).
 import { KODE_POLA } from "@pos/kontrak";
 import type { BarisKatalog } from "./jenis.ts";
 import { namaLembar, type Sel, type SelBaca, SelTandai } from "./xlsx.ts";
@@ -101,6 +104,9 @@ export function desimalTeks(v: SelBaca | undefined, skala: number, min: number, 
   const n = Number(t);
   return n < min || n > maks ? null : n;
 }
+
+/** [rev 3.56] A Toqoo ID in a number cell of 16 digits or more: Excel keeps 15 digits and makes the rest 0, so it may be a neighbour's ID. */
+const idAngkaTerpotong = (v: SelBaca | undefined): boolean => typeof v === "number" && v >= 1e15;
 
 /** _ya_tidak: true for Ya, false for Tidak (without case), undefined for another word. */
 const yaTidak = (t: string): boolean | undefined => (t.toLowerCase() === "ya" ? true : t.toLowerCase() === "tidak" ? false : undefined);
@@ -347,7 +353,8 @@ export function cekBarang(
     if (merek !== null && merek !== undefined && [...merek].length > 40) s("N", "Merek lebih dari 40 karakter");
     if (adaKembaran && kembaran !== null && kembaran !== undefined && !KODE_POLA.test(kembaran)) s("O", "Kode kembaran lebih dari 20 karakter, atau berisi spasi atau karakter yang tidak boleh");
     const idBaru: string[] = [];
-    for (const x of (toqoo ?? "").split(",").map((t) => t.replace(/^[ \t\r\n ]+|[ \t\r\n ]+$/g, "")).filter((t) => t !== "")) {
+    if (idAngkaTerpotong(m[2])) s("C", "ID Toqoo tersimpan sebagai angka 16 digit atau lebih, jadi digit terakhirnya tidak bisa dipercaya: ubah format sel ke Teks, lalu ketik ulang ID-nya");
+    else for (const x of (toqoo ?? "").split(",").map((t) => t.replace(/^[ \t\r\n ]+|[ \t\r\n ]+$/g, "")).filter((t) => t !== "")) {
       const kx = x.toLowerCase();
       if ([...x].length > 100) s("C", "ID Toqoo lebih dari 100 karakter");
       else if (toqooDilihat.has(kx) || idBaru.includes(kx)) s("C", `ID Toqoo "${x}" dipakai lebih dari sekali (baris ${toqooDilihat.get(kx) ?? e.baris} dan ${e.baris})`);
@@ -521,7 +528,7 @@ const TINGKAT_HARGA = [
   { nama: "Langganan", kunci: "f", baris: "hargaLangganan" },
 ] as const;
 
-/** A price in the file that differs from the one the catalogue has now. */
+/** A price in the file that differs from the one the catalogue has now; `lama` null: [rev 3.56] a stored unit that has no price in this tier. */
 export interface PerubahanHarga {
   /** the store's kode */
   toko: string;
@@ -530,7 +537,7 @@ export interface PerubahanHarga {
   nama: string;
   satuan: string;
   tingkat: "Standar" | "Tukang" | "Langganan";
-  lama: number;
+  lama: number | null;
   baru: number;
 }
 
@@ -548,13 +555,24 @@ export interface PerubahanIsi {
   baru: number;
 }
 
+/** [rev 3.56] A Satuan dasar in the file that differs from the stored item's. */
+export interface PerubahanDasar {
+  /** the store's kode */
+  toko: string;
+  /** the code and name the catalogue has */
+  kode: string;
+  nama: string;
+  lama: string;
+  baru: string;
+}
+
 export interface BandingToko {
   /** false: the device holds no copy of this store's catalogue, so nothing below it is known (all zero) */
   tersedia: boolean;
   barangBaru: number;
   /** units of an item the catalogue has, that it has not */
   satuanBaru: number;
-  /** price cells of the file where the catalogue has no price (a new item or unit, or a tier that was empty) */
+  /** price cells of a new item or unit */
   hargaBaru: number;
   hargaBerubah: number;
   hargaSama: number;
@@ -566,6 +584,8 @@ export interface HasilBanding {
   perubahan: PerubahanHarga[];
   /** [rev 3.56] every stored unit whose Isi changes, in the file's order */
   perubahanIsi: PerubahanIsi[];
+  /** [rev 3.56] every stored item whose Satuan dasar changes, in the file's order */
+  perubahanDasar: PerubahanDasar[];
 }
 
 const teksSatuan = (v: SelBaca | undefined) => (sel(v) ?? "").toLowerCase();
@@ -573,8 +593,9 @@ const teksSatuan = (v: SelBaca | undefined) => (sel(v) ?? "").toLowerCase();
 /**
  * What loading the checked items would do to the device's copy of the catalogue, price by price: new items, new units, prices that are
  * new, prices that change (old and new) and prices that stay. A price cell is compared with the catalogue's current price for the same
- * item code, unit and tier (an empty cell keeps the stored price, as in the database, and is not counted). [rev 3.56] The Isi of every
- * unit the catalogue has is compared too. A store the device holds no copy of is `tersedia: false`; nothing is guessed for it (the
+ * item code, unit and tier (an empty cell keeps the stored price, as in the database, and is not counted). [rev 3.56] A price for a stored
+ * unit's empty tier is a change too: an old file would put a withdrawn price back. The Isi of every
+ * unit the catalogue has is compared too, and so is the Satuan dasar of every item it has. A store the device holds no copy of is `tersedia: false`; nothing is guessed for it (the
  * database refuses a changed Isi there).
  */
 export function bandingkanHarga(grup: readonly GrupItem[], katalog: KatalogDikenal): HasilBanding {
@@ -592,12 +613,17 @@ export function bandingkanHarga(grup: readonly GrupItem[], katalog: KatalogDiken
   const perToko: Record<string, BandingToko> = {};
   const perubahan: PerubahanHarga[] = [];
   const perubahanIsi: PerubahanIsi[] = [];
+  const perubahanDasar: PerubahanDasar[] = [];
   for (const g of grup) {
     const ringkas = (perToko[g.toko] ??= { tersedia: indeks.has(g.toko), barangBaru: 0, satuanBaru: 0, hargaBaru: 0, hargaBerubah: 0, hargaSama: 0 });
     const perKode = indeks.get(g.toko);
     if (!perKode) continue;
     const ada = perKode.get(g.kode.toLowerCase());
     if (!ada) ringkas.barangBaru += 1;
+    const simpan = ada?.values().next().value;
+    if (simpan && teksSatuan(g.barang.f) !== "" && teksSatuan(g.barang.f) !== teksSatuan(simpan.satuanDasar)) {
+      perubahanDasar.push({ toko: g.toko, kode: simpan.kode, nama: simpan.nama, lama: simpan.satuanDasar, baru: teksSatuan(g.barang.f) });
+    }
     for (const u of g.satuan) {
       const lama = ada?.get(teksSatuan(u.b));
       if (ada && !lama) ringkas.satuanBaru += 1;
@@ -610,17 +636,17 @@ export function bandingkanHarga(grup: readonly GrupItem[], katalog: KatalogDiken
         if (nilai === undefined || sel(nilai) === null) continue;
         const baru = desimalTeks(nilai, 0, 0, 9_000_000_000_000);
         if (baru === null) continue;
-        const sebelum = lama ? lama[t.baris] : null;
-        if (sebelum === null || sebelum === undefined) ringkas.hargaBaru += 1;
-        else if (sebelum === baru) ringkas.hargaSama += 1;
+        if (!lama) { ringkas.hargaBaru += 1; continue; }
+        const sebelum = lama[t.baris] ?? null;
+        if (sebelum === baru) ringkas.hargaSama += 1;
         else {
           ringkas.hargaBerubah += 1;
-          perubahan.push({ toko: g.toko, kode: lama!.kode, nama: lama!.nama, satuan: lama!.satuan, tingkat: t.nama, lama: sebelum, baru });
+          perubahan.push({ toko: g.toko, kode: lama.kode, nama: lama.nama, satuan: lama.satuan, tingkat: t.nama, lama: sebelum, baru });
         }
       }
     }
   }
-  return { perToko, perubahan, perubahanIsi };
+  return { perToko, perubahan, perubahanIsi, perubahanDasar };
 }
 
 /**
@@ -699,8 +725,10 @@ export const PANJANG_NAMA_TOQOO = 100;
 export interface BacaToqoo {
   /** by ID in lower case (the database's key): every spelling of the ID with every different name it has, in the file's order */
   nama: ReadonlyMap<string, readonly BarisToqoo[]>;
-  /** the sheets that were read, with the number of their rows that have an ID and a name */
+  /** the sheets that were read, with the number of their rows that have an ID and a name (those of idAngka apart) */
   lembar: { nama: string; baris: number }[];
+  /** [rev 3.56] the rows with a name that are not used because the ID is a number of 16 digits or more */
+  idAngka: number;
 }
 
 /** A cell of Toqoo's file as text; a formula error or a date is neither an ID nor a name. */
@@ -741,6 +769,7 @@ export async function namaLembarTerlihat(berkas: ArrayBuffer): Promise<string[]>
 export function bacaNamaToqoo(lembar: readonly (readonly Baris[])[], namaLembar: readonly string[] = []): BacaToqoo | null {
   const nama = new Map<string, BarisToqoo[]>();
   const dibaca: BacaToqoo["lembar"] = [];
+  let idAngka = 0;
   lembar.forEach((rows, ke) => {
     for (let i = 0; i < Math.min(rows.length, 30); i++) {
       const judul = [...(rows[i] ?? [])].map(rapi);
@@ -752,6 +781,7 @@ export function bacaNamaToqoo(lembar: readonly (readonly Baris[])[], namaLembar:
         const id = selToqoo(rows[n]?.[kId]);
         const t = selToqoo(rows[n]?.[kNama]);
         if (id === null || t === null) continue;
+        if (idAngkaTerpotong(rows[n]?.[kId])) { idAngka += 1; continue; }
         jumlah += 1;
         const ada = nama.get(id.toLowerCase()) ?? [];
         if (!ada.some((x) => x.kode_toqoo === id && rapi(x.nama_toqoo) === rapi(t))) nama.set(id.toLowerCase(), [...ada, { baris: n + 1, kode_toqoo: id, nama_toqoo: t }]);
@@ -760,7 +790,7 @@ export function bacaNamaToqoo(lembar: readonly (readonly Baris[])[], namaLembar:
       return;
     }
   });
-  return dibaca.length ? { nama, lembar: dibaca } : null;
+  return dibaca.length ? { nama, lembar: dibaca, idAngka } : null;
 }
 
 /** A Toqoo ID of an item to be loaded, with the item's code and its row of sheet Barang. */
@@ -808,12 +838,42 @@ export function cocokkanToqoo(grup: readonly GrupItem[], toqoo: BacaToqoo): Coco
   return hasil;
 }
 
+/** The lines of a catalogue field that holds one value per Toqoo ID of the item (kodeToqoo, namaToqoo). */
+const barisToqoo = (t: string | null): string[] => (t ?? "").split("\n").filter((x) => x !== "");
+
+/** [rev 3.56] The code (lower case) of the item of the file that has each Toqoo ID (lower case) in column C. */
+const pemegangId = (grup: readonly GrupItem[]) => new Map(grup.flatMap((g) => idToqooBarang(g).map((id) => [id.toLowerCase(), g.kode.toLowerCase()] as const)));
+
+/**
+ * [rev 3.56] Per store kode, the Toqoo IDs that are stored on an item of the file (`katalog`) but are no longer in its column C and are not
+ * given to another item of the file: they stay on the item with their names, and the opening load takes the sales of those products out of
+ * its stock. The items whose column C holds another ID come first (a corrected cell must not be lost among the rows of a file that has no
+ * IDs at all, such as a downloaded price list), then by row.
+ */
+export function idToqooMenempel(grup: readonly GrupItem[], katalog: KatalogDikenal): Record<string, IdToqooBarang[]> {
+  // a file without any ID in column C says nothing about Toqoo IDs (the downloaded price list always is one): no list, or every price
+  // update would show every stored ID as left behind
+  if (grup.every((g) => idToqooBarang(g).length === 0)) return {};
+  const pemegang = pemegangId(grup);
+  const simpan = new Map(Object.values(katalog).flatMap((rows) => (rows ?? []).map((x) => [x.kode.toLowerCase(), x.kodeToqoo] as const)));
+  const hasil: Record<string, IdToqooBarang[]> = {};
+  const urut = grup.map((g) => ({ g, kosong: idToqooBarang(g).length === 0, baris: Number(g.barang.baris) })).sort((x, y) => Number(x.kosong) - Number(y.kosong) || x.baris - y.baris);
+  for (const { g, baris } of urut) {
+    // a cell with IDs on lines of their own is stored as one ID, which the catalogue gives as several lines
+    const punya = new Set(idToqooBarang(g).flatMap((x) => [x, ...x.split("\n")]).map((x) => x.toLowerCase()));
+    for (const id of barisToqoo(simpan.get(g.kode.toLowerCase()) ?? null)) {
+      if (!punya.has(id.toLowerCase()) && !pemegang.has(id.toLowerCase())) (hasil[g.toko] ??= []).push({ id, kode: g.kode, baris });
+    }
+  }
+  return hasil;
+}
+
 export interface RingkasNamaToqoo {
   /** items of the file without a Toqoo name of their own whose twin has one */
   kembaran: number;
   /** items of the file with neither, by row of sheet Barang */
   tanpa: { kode: string; baris: number }[];
-  /** false: the device holds no copy of this store's catalogue, so names stored earlier are not counted */
+  /** false: the device holds no copy of this store's catalogue, or [rev 3.56] of the store of a listed item's twin, so names stored there are not counted */
   pasti: boolean;
 }
 
@@ -824,8 +884,39 @@ export interface RingkasNamaToqoo {
  * when the file gives that ID to another item.
  */
 export function ringkasNamaToqoo(grup: readonly GrupItem[], cocok: CocokToqoo, katalog: KatalogDikenal): Record<string, RingkasNamaToqoo> {
-  const baris = (t: string | null) => (t ?? "").split("\n").filter((x) => x !== "");
-  /** what is known of an item: its row in the catalogue, whether it can lend its name, and its twin's code */
+  const { simpan, kembaran, takLengkap } = simpananKatalog(grup, katalog);
+  const pemegang = pemegangId(grup);
+  const bernama = new Set(cocok.kirim.map((x) => x.kode.toLowerCase()));
+  for (const [k, { row }] of simpan) {
+    const id = barisToqoo(row.kodeToqoo).map((x) => x.toLowerCase());
+    const n = barisToqoo(row.namaToqoo).length;
+    const pindah = id.filter((x) => pemegang.has(x) && pemegang.get(x) !== k);
+    if (n > pindah.length) bernama.add(k);
+    // the catalogue does not say which ID a name belongs to, except when every ID has one
+    if (n === id.length) for (const x of pindah) bernama.add(pemegang.get(x)!);
+  }
+  const meminjamkan = (k: string) => bernama.has(k) && (simpan.get(k)?.aktif ?? true);
+  const hasil: Record<string, RingkasNamaToqoo> = {};
+  for (const g of grup) {
+    const r = (hasil[g.toko] ??= { kembaran: 0, tanpa: [], pasti: Boolean(katalog[g.toko]) });
+    const k = g.kode.toLowerCase();
+    if (bernama.has(k)) continue;
+    if (kembaran(k).some(meminjamkan)) r.kembaran += 1;
+    else {
+      r.tanpa.push({ kode: g.kode, baris: Number(g.barang.baris) });
+      if (takLengkap(k)) r.pasti = false;
+    }
+  }
+  return hasil;
+}
+
+/**
+ * [rev 3.56] What the copies of the catalogue and the file say of the items, by code in lower case: the stored row and whether the item is
+ * active, and the codes of its twin (the item its Kembaran points to, and the one whose Kembaran points to it). `takLengkap`: the item's twin
+ * may be in a store whose catalogue the device does not hold. That store also hides an old-stock item that points to this one, so then it
+ * is true for every item that is not known to have its twin in a store that is held.
+ */
+function simpananKatalog(grup: readonly GrupItem[], katalog: KatalogDikenal) {
   const simpan = new Map<string, { row: BarisKatalog; aktif: boolean }>();
   const kodeDariId = new Map<string, string>();
   for (const rows of Object.values(katalog)) {
@@ -835,36 +926,76 @@ export function ringkasNamaToqoo(grup: readonly GrupItem[], cocok: CocokToqoo, k
       kodeDariId.set(row.barangId, k);
     }
   }
-  const pemegang = new Map(grup.flatMap((g) => idToqooBarang(g).map((id) => [id.toLowerCase(), g.kode.toLowerCase()] as const)));
-  const bernama = new Set(cocok.kirim.map((x) => x.kode.toLowerCase()));
-  for (const [k, { row }] of simpan) {
-    const id = baris(row.kodeToqoo).map((x) => x.toLowerCase());
-    const n = baris(row.namaToqoo).length;
-    const pindah = id.filter((x) => pemegang.has(x) && pemegang.get(x) !== k);
-    if (n > pindah.length) bernama.add(k);
-    // the catalogue does not say which ID a name belongs to, except when every ID has one
-    if (n === id.length) for (const x of pindah) bernama.add(pemegang.get(x)!);
-  }
-  const kembaran = new Map<string, string>();
+  const tujuan = new Map<string, string>();
   for (const [k, { row }] of simpan) {
     const y = row.kembaranId ? kodeDariId.get(row.kembaranId) : undefined;
-    if (y !== undefined) kembaran.set(k, y);
+    if (y !== undefined) tujuan.set(k, y);
   }
   for (const g of grup) {
     const y = sel(g.barang.o);
-    if (y !== null) kembaran.set(g.kode.toLowerCase(), y.toLowerCase());
+    if (y !== null) tujuan.set(g.kode.toLowerCase(), y.toLowerCase());
   }
   const penunjuk = new Map<string, string[]>();
-  for (const [x, y] of kembaran) penunjuk.set(y, [...(penunjuk.get(y) ?? []), x]);
-  const meminjamkan = (k: string) => bernama.has(k) && (simpan.get(k)?.aktif ?? true);
-  const hasil: Record<string, RingkasNamaToqoo> = {};
-  for (const g of grup) {
-    const r = (hasil[g.toko] ??= { kembaran: 0, tanpa: [], pasti: Boolean(katalog[g.toko]) });
-    const k = g.kode.toLowerCase();
-    if (bernama.has(k)) continue;
-    const y = kembaran.get(k);
-    if ([...(y === undefined ? [] : [y]), ...(penunjuk.get(k) ?? [])].some(meminjamkan)) r.kembaran += 1;
-    else r.tanpa.push({ kode: g.kode, baris: Number(g.barang.baris) });
+  for (const [x, y] of tujuan) penunjuk.set(y, [...(penunjuk.get(y) ?? []), x]);
+  const kembaran = (k: string): string[] => [...(tujuan.has(k) ? [tujuan.get(k)!] : []), ...(penunjuk.get(k) ?? [])];
+  const adaTakTerbaca = Object.values(katalog).some((rows) => !rows);
+  const takLengkap = (k: string) => (adaTakTerbaca || Boolean(simpan.get(k)?.row.kembaranId)) && !kembaran(k).some((y) => simpan.has(y));
+  return { simpan, kembaran, takLengkap };
+}
+
+/** [rev 3.56] A Toqoo name that several items of one store go by. */
+export interface NamaToqooSama {
+  nama: string;
+  /** the items: those of the file by row of sheet Barang, then stored items that are not in the file (`baris` null) */
+  barang: { kode: string; baris: number | null }[];
+}
+
+/**
+ * [rev 3.56] Per store kode, the Toqoo names that two or more items of the store will go by once the file is loaded, at least one of them in
+ * the file: the opening load cannot tell whose sale such a name is and only lists it. (Twins are always in two stores, so the two are never
+ * each other's twin.) Names are compared as that load compares them (rapi), cut at 100 characters as they are stored, and an active item
+ * without a name goes by its active twin's, as there.
+ */
+export function namaToqooSama(grup: readonly GrupItem[], cocok: CocokToqoo, katalog: KatalogDikenal): Record<string, NamaToqooSama[]> {
+  const { simpan, kembaran } = simpananKatalog(grup, katalog);
+  const pemegang = pemegangId(grup);
+  const potong = (n: string) => [...n].slice(0, PANJANG_NAMA_TOQOO).join("");
+  const dikirim = new Map(cocok.kirim.map((x) => [x.row.kode_toqoo.toLowerCase(), potong(x.row.nama_toqoo)]));
+  const nama = new Map<string, string[]>();
+  const beri = (k: string, n: string) => nama.set(k, [...(nama.get(k) ?? []), n]);
+  for (const x of cocok.kirim) beri(x.kode.toLowerCase(), potong(x.row.nama_toqoo));
+  for (const [k, { row }] of simpan) {
+    const id = barisToqoo(row.kodeToqoo).map((x) => x.toLowerCase());
+    const n = barisToqoo(row.namaToqoo);
+    // a stored name goes where its ID goes, and gives way to the name that is sent for that ID
+    if (n.length === id.length) id.forEach((x, i) => { if (!dikirim.has(x)) beri(pemegang.get(x) ?? k, n[i]!); });
+    else {
+      // which ID a name belongs to is not known: one that is sent for an ID of this item is counted where it is sent, the rest stays here
+      const ganti = new Set(id.map((x) => rapi(dikirim.get(x))));
+      for (const x of n) if (!ganti.has(rapi(x))) beri(k, x);
+    }
+  }
+  const baris = new Map(grup.map((g) => [g.kode.toLowerCase(), g] as const));
+  const toko = new Map([...Object.entries(katalog).flatMap(([t, rows]) => (rows ?? []).map((x) => [x.kode.toLowerCase(), t] as const)), ...grup.map((g) => [g.kode.toLowerCase(), g.toko] as const)]);
+  const aktif = (k: string) => simpan.get(k)?.aktif ?? true;
+  const perToko = new Map<string, Map<string, { nama: string; kode: Set<string> }>>();
+  for (const [k, t] of toko) {
+    const pinjam = !nama.has(k) && aktif(k) ? kembaran(k).filter(aktif).flatMap((y) => nama.get(y) ?? []) : [];
+    for (const n of nama.get(k) ?? pinjam) {
+      const perNama = perToko.get(t) ?? new Map<string, { nama: string; kode: Set<string> }>();
+      const x = perNama.get(rapi(n)) ?? { nama: n, kode: new Set<string>() };
+      x.kode.add(k);
+      perToko.set(t, perNama.set(rapi(n), x));
+    }
+  }
+  const hasil: Record<string, NamaToqooSama[]> = {};
+  for (const [t, perNama] of perToko) {
+    const sama = [...perNama.values()].filter((x) => x.kode.size > 1 && [...x.kode].some((k) => baris.has(k))).map((x) => ({
+      nama: x.nama,
+      barang: [...x.kode].map((k) => ({ kode: baris.get(k)?.kode ?? simpan.get(k)!.row.kode, baris: baris.has(k) ? Number(baris.get(k)!.barang.baris) : null }))
+        .sort((x, y) => (x.baris ?? Infinity) - (y.baris ?? Infinity) || x.kode.localeCompare(y.kode)),
+    })).sort((x, y) => x.barang[0]!.baris! - y.barang[0]!.baris!);
+    if (sama.length) hasil[t] = sama;
   }
   return hasil;
 }
