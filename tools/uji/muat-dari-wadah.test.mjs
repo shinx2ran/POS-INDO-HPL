@@ -13,6 +13,7 @@ import { idProyek, nama } from "../lib/rilis.mjs";
 import { BATAS_BYTE, GalatWadah, bukaWadah } from "../lib/wadah.mjs";
 import { susunArgumen, utama } from "../muat-dari-wadah.mjs";
 import { AKAR, PEMILIK_UJI, bukaKlien, folderSementara, siapkanServer } from "./bantu.mjs";
+import { AWALAN_BARIS_DILEWATI, AWALAN_BARIS_TIDAK_DIMUAT, TANDA_DAFTAR_TIDAK_COCOK, TANDA_TIDAK_DIKETAHUI } from "../lib/saldo-awal.mjs";
 import { berkasBarang, berkasHitung, berkasPiutang, dbDunia } from "./saldo-bantu.mjs";
 
 const RAHASIA_BADAN = "BADAN-JAWABAN-RAHASIA"; // in every refusal's body: must never be printed
@@ -20,8 +21,10 @@ const RAHASIA_BADAN = "BADAN-JAWABAN-RAHASIA"; // in every refusal's body: must 
 /**
  * A fake Cloud Storage: `s.isi` maps object names to base64 text (or { besar: bytes }), pages of 2 names.
  * `s.tolak` maps list | download | upload to a status to answer; `s.gagal` maps them to a list of failures that are used up
- * one by one: a status, "putus" (no answer) or "terpotong" (the answer stops halfway). `s.waktu` maps object names to
- * their upload time (else 31 Dec 2026, 17.15 WIB). Self-contained: its source also runs in the child.
+ * one by one: a status, "putus" (no answer), "terpotong" (the answer stops halfway) or "tersimpan" (an upload is stored, but its
+ * answer is lost). `s.waktu` maps object names to their upload time (else 31 Dec 2026, 17.15 WIB), `s.diubah` to a later change
+ * of their metadata, `s.generasi` to their generation (else "1"). `s.gantiSetelahDaftar` replaces objects once the listing is
+ * complete: [name, base64 text, upload time]. Self-contained: its source also runs in the child.
  */
 function ambilPalsu(s) {
   s.panggilan = [];
@@ -34,22 +37,41 @@ function ambilPalsu(s) {
     const gagal = s.gagal?.[kerja]?.shift();
     if (gagal === "putus") throw new TypeError(s.badan);
     if (gagal === "terpotong") return new Response(new ReadableStream({ start: (c) => { c.enqueue(new TextEncoder().encode('{"items": [')); }, pull: (c) => c.error(new TypeError(s.badan)) }));
-    if (gagal) return new Response(s.badan, { status: gagal });
+    if (gagal && gagal !== "tersimpan") return new Response(s.badan, { status: gagal });
     if (kerja === "upload") {
-      s.isi[u.searchParams.get("name")] = Buffer.from(init.body).toString("base64");
+      const n = u.searchParams.get("name");
+      if (u.searchParams.get("ifGenerationMatch") === "0" && s.isi[n] !== undefined) return new Response(s.badan, { status: 412 });
+      if (s.tanpaTimpa && s.isi[n] !== undefined) return new Response(s.badan, { status: 403 });
+      s.isi[n] = Buffer.from(init.body).toString("base64");
+      if (gagal === "tersimpan") throw new TypeError(s.badan);
       return Response.json({ rahasia: s.badan });
     }
     if (kerja === "download") {
-      const o = s.isi[decodeURIComponent(u.pathname.split("/o/")[1])];
-      if (o === undefined) return new Response(s.badan, { status: 404 });
+      const n = decodeURIComponent(u.pathname.split("/o/")[1]);
+      const o = s.isi[n];
+      const generasi = u.searchParams.get("generation");
+      if (o === undefined || (generasi !== null && generasi !== (s.generasi?.[n] ?? "1"))) return new Response(s.badan, { status: 404 });
       const data = typeof o === "string" ? Buffer.from(o, "base64") : Buffer.alloc(o.besar);
       return new Response(data, { headers: s.tanpaUkuran ? {} : { "content-length": String(data.length) } });
     }
     const semua = Object.keys(s.isi).filter((n) => n.startsWith(u.searchParams.get("prefix"))).sort();
     const mulai = Number(u.searchParams.get("pageToken") ?? 0);
     const lagi = mulai + 2 < semua.length ? { nextPageToken: String(mulai + 2) } : {};
-    return Response.json({ ...(semua.length ? { items: semua.slice(mulai, mulai + 2).map((name) => ({ name, updated: s.waktu?.[name] ?? "2026-12-31T10:15:00.250Z",
-      size: String(typeof s.isi[name] === "string" ? Buffer.from(s.isi[name], "base64").length : s.isi[name].besar) })) } : {}), ...lagi });
+    const kolom = /items\(([^)]*)\)/.exec(u.searchParams.get("fields"))[1].split(","); // the real one answers only what is asked for
+    const items = semua.slice(mulai, mulai + 2).map((name) => {
+      const timeCreated = s.waktu?.[name] ?? "2026-12-31T10:15:00.250Z";
+      const o = { name, timeCreated, updated: s.diubah?.[name] ?? timeCreated, generation: s.generasi?.[name] ?? "1",
+        size: String(typeof s.isi[name] === "string" ? Buffer.from(s.isi[name], "base64").length : s.isi[name].besar) };
+      return Object.fromEntries(kolom.map((x) => [x, o[x]]));
+    });
+    if (!lagi.nextPageToken) {
+      for (const [n, isi, waktu] of s.gantiSetelahDaftar?.splice(0) ?? []) {
+        s.isi[n] = isi;
+        (s.waktu ??= {})[n] = waktu;
+        (s.generasi ??= {})[n] = "2";
+      }
+    }
+    return Response.json({ ...(items.length ? { items } : {}), ...lagi });
   };
 }
 
@@ -131,12 +153,16 @@ async function tiruan(args, isi = {}, { muat = { kode: 0, laporan: "SELESAI" }, 
     jalankan: async (a) => {
       const letak = a[a.indexOf("--laporan") + 1];
       muatan.push({ args: a, berkas: fs.readdirSync(path.dirname(letak)).sort() });
-      fs.writeFileSync(letak, `${muat.laporan}\n`);
-      return { kode: muat.kode, keluar: "", galat: "" };
+      if (muat.laporan !== null) fs.writeFileSync(letak, `${muat.laporan}\n`);
+      return { kode: muat.kode, keluar: muat.keluar ?? "", galat: "" };
     } });
   const laporan = Object.keys(s.isi).filter((n) => n.startsWith("keluar/"));
   return { status, publik: publik.join("\n"), muatan, panggilan: s.panggilan, teks: laporan.length ? Buffer.from(s.isi[laporan[0]], "base64").toString("utf8") : null };
 }
+/** The strict rule's refusal of `n` names in masuk/<toko>/, word for word. */
+const TAK_DIKENAL = (n, toko = "CV") => `Refused: files in masuk/${toko}/ whose names this tool does not read: ${n}. It reads only hitung.xlsx, templat-barang.xlsx, templat-pelanggan.xlsx, laporan-penjualan.xlsx, laporan-stok-aktual.xlsx, lanjut-tanpa-stok.txt, lanjut-tanpa-piutang.txt, muat-juga.txt, written exactly like this. Rename or remove the others; which ones they are is only in the private report. Nothing was run.`;
+const TOQOO_DUA = "Toqoo reports (laporan-penjualan.xlsx, laporan-stok-aktual.xlsx): both read; sales after the count are taken out";
+const TOQOO_TIDAK = "Toqoo reports (laporan-penjualan.xlsx, laporan-stok-aktual.xlsx): none read; sales after the count are NOT taken out";
 const latihan = (jenis, toko, ...lain) => ["--lingkungan", "latihan", "--jenis", jenis, "--toko", toko, ...lain];
 
 const TABEL = ["batch_saldo_awal", "lapisan_stok", "mutasi_stok", "piutang_awal", "sesi_kas", "permintaan_aksi", "log_audit"];
@@ -150,10 +176,10 @@ const HITUNG = berkasHitung([{ nama: "Hitung", baris: [["UJI-T2", 7]] }]);
 const BARANG = berkasBarang([["UJI-T2", "kaleng", 1, 61237]]);
 
 describe("the load through the bucket, against a database", () => {
-  it("a dry run writes nothing to the database, ignores unknown files and uploads the full report", async () => {
+  it("a dry run writes nothing to the database, does not read deeper folders and uploads the full report", async () => {
     const awal = await jejak();
     const h = jalan(latihan("stok", "TOKO2"), { "masuk/TOKO2/": "", "masuk/TOKO2/hitung.xlsx": HITUNG, "masuk/TOKO2/templat-barang.xlsx": BARANG,
-      "masuk/TOKO2/Daftar Rahasia.xlsx": "x", "masuk/TOKO2/lama/hitung.xlsx": "x", "masuk/CV/templat-pelanggan.xlsx": "x" });
+      "masuk/TOKO2/lama/": "", "masuk/TOKO2/lama/Daftar Rahasia.xlsx": "x", "masuk/TOKO2/lama/hitung.xlsx": "x", "masuk/CV/templat-pelanggan.xlsx": "x" });
     assert.equal(h.status, 0, h.publik + h.teks);
     assert.deepEqual(await jejak(), awal);
     assert.equal(h.laporan.length, 1);
@@ -161,7 +187,8 @@ describe("the load through the bucket, against a database", () => {
     // the whole public output, word for word
     assert.equal(h.publik.trim(), [
       "Opening load: environment latihan, jenis stok, toko TOKO2, dry run (nothing is written to the database)",
-      "Files found in masuk/TOKO2/: hitung.xlsx, templat-barang.xlsx; other names ignored: 2",
+      "Files found in masuk/TOKO2/: hitung.xlsx, templat-barang.xlsx; in deeper folders (not read): 2",
+      TOQOO_TIDAK,
       "Result: OK",
       `Report: ${h.laporan[0]} in the bucket indo-hpl-pos-latihan-saldo-awal`,
     ].join("\n"));
@@ -182,7 +209,8 @@ describe("the load through the bucket, against a database", () => {
     assert.equal(piutang.status, 1);
     // the load tool quotes a bad line of a row-number file in its error output
     const galat = jalan(latihan("piutang_awal", "CV"), {
-      "masuk/CV/templat-pelanggan.xlsx": berkasPiutang([["PLG-A", "CV", "x", "2026-11-04", null, 1000, "Ya", null]]), "masuk/CV/muat-juga.txt": "utang Karangan Zamrud 7.654.321\n" });
+      "masuk/CV/templat-pelanggan.xlsx": berkasPiutang([["PLG-A", "CV", "x", "2026-11-04", null, 1000, "Ya", null]]), "masuk/CV/muat-juga.txt": "utang Karangan Zamrud 7.654.321\n" },
+    { waktu: { "masuk/CV/muat-juga.txt": "2026-12-31T11:00:00.000Z" } });
     assert.equal(galat.status, 1);
     for (const [h, rahasia] of [[barang, ["lampu karangan zamrud", "61237,5"]], [piutang, ["karangan zamrud", "1.234.567"]], [galat, ["karangan zamrud", "7.654.321"]]]) {
       for (const r of rahasia) {
@@ -217,7 +245,7 @@ describe("the load through the bucket, against a database", () => {
     const h = jalan(latihan("modal_awal", "CV", "--muat"), {}, { tolak: { upload: 403 } });
     assert.equal(h.status, 2, h.publik);
     assert.deepEqual(h.laporan, []);
-    assert.match(h.publik, /Result: OK\nThe report could NOT be uploaded: upload: refused by Cloud Storage \(HTTP 403\)\nThe load itself was done: do not run it again\n/);
+    assert.match(h.publik, /Result: OK\nThe report could NOT be uploaded: upload: refused by Cloud Storage \(HTTP 403\)\nThe load itself was done: do not run it again\.\n/);
     assert.doesNotMatch(h.publik, /Rp|300/);
     const s = await k.query("SELECT modal_awal::text AS m FROM sesi_kas s JOIN toko t ON t.id = s.toko_id WHERE t.kode = 'CV'");
     assert.deepEqual(s.rows, [{ m: "300000" }]); // the default of pasang_awal
@@ -256,11 +284,12 @@ describe("a load that is not what the owner meant", () => {
     const isi = { ...stokCv([["UJI-PLF", 10], ["TIDAK-ADA", 4]]), "masuk/CV/lanjut-tanpa.txt": "3\n",
       "masuk/CV/templat-pelanggan.xlsx": utang(["PLG-A", "CV", "N1", 1000000], ["PLG-B", "CV", "N2", 25000000], ["PLG-C", "CV", "N3", 500000]) };
     const awal = await jejak();
+    // [rev 3.56] the advice is never to rename it: a renamed list gets a new time and would pass the age rule
     for (const jenis of ["piutang_awal", "stok"]) {
       const h = jalan(latihan(jenis, "CV", "--muat"), isi);
       assert.deepEqual(await jejak(), awal, `exit ${h.status}, debts in the books: ${JSON.stringify(await jumlahUtang())}, the file has 3 of 26500000`);
       assert.equal(h.status, 1, h.publik);
-      assert.match(h.publik, /^Refused: lanjut-tanpa\.txt is no longer used\. Name it lanjut-tanpa-stok\.txt or lanjut-tanpa-piutang\.txt\. Nothing was run\.$/m);
+      assert.match(h.publik, /\nRefused: lanjut-tanpa\.txt is no longer used\. Remove it\. If rows must still be left out, write a NEW list for the current Excel file and name it lanjut-tanpa-stok\.txt or lanjut-tanpa-piutang\.txt\. Nothing was run\.\s*$/);
       LISTING_SAJA(h);
     }
   });
@@ -276,9 +305,9 @@ describe("a load that is not what the owner meant", () => {
         assert.doesNotMatch(h.publik, /zamrud/i);
         assert.deepEqual(h.muatan, []);
       }
-      const baik = await tiruan(latihan(jenis, "CV"), { ...isi, [`masuk/CV/${nama}`]: "\ufeff# catatan zamrud\r\nLembar A!3\r\n\r\nlembar a!03\r\nLembar B!3\r\n" }, { waktu });
+      const baik = await tiruan(latihan(jenis, "CV"), { ...isi, [`masuk/CV/${nama}`]: "\ufeff# catatan zamrud\r\nLembar A!3\r\n\r\nlembar a!03\r\nLembar B!3\r\n" }, { waktu, muat: { kode: 0, laporan: `${AWALAN_BARIS_DILEWATI}2` } });
       assert.equal(baik.status, 0, baik.publik);
-      assert.match(baik.publik, new RegExp(`\nRows left out on request \\(${nama}\\): 2\nResult: OK\n`)); // the same row twice is one row
+      assert.match(baik.publik, new RegExp(`\nRows left out on request \\(${nama}\\): 2\nResult: OK\n`));
       assert.doesNotMatch(baik.publik, /zamrud|lembar/i);
     }
   });
@@ -325,7 +354,7 @@ describe("a load that is not what the owner meant", () => {
   // This ties down a sentence of tools/muat-saldo-awal.mjs: when it changes there, this test must fail.
   it("a debt load with no row for this store says that NOTHING was loaded; a real run then ends with exit 3", async () => {
     const awal = await jejak();
-    const KOSONG = /\nResult: OK\nNOTHING was loaded: no row to load and no batch was written\. Read the report\.\nReport: /;
+    const KOSONG = /\nResult: OK\nNOTHING was loaded: no row to load and no batch was written\. Read the report\.\n(Rows not loaded in any store: 1\. Read the report\.\n)?Report: /;
     const tokoLain = { "masuk/TOKO2/templat-pelanggan.xlsx": utang(["PLG-D", "CV", "N8", 700000], ["PLG-E", "CV", "N9", 800000]) };
     for (const [isi, lain, kode] of [[tokoLain, ["--muat"], 3], [tokoLain, [], 0], [{ "masuk/TOKO2/templat-pelanggan.xlsx": utang() }, ["--muat"], 3],
       [{ "masuk/TOKO2/templat-pelanggan.xlsx": utang(["PLG-D", "Toko kedua", "N8", 700000]) }, ["--muat"], 3]]) {
@@ -347,34 +376,13 @@ describe("a load that is not what the owner meant", () => {
     assert.deepEqual(await jumlahUtang(), { n: 2, rp: "26000000" });
   });
 
-  it("a second copy of a file this run uses is refused, and its own name is never printed", async () => {
-    const isi = { "masuk/CV/hitung.xlsx": "lama", "masuk/CV/templat-barang.xlsx": "x" };
-    const tolak = (n) => `Refused: a second copy of ${n} is in the folder (a name like ${n.replace(".", " (1).")}). Keep only the right file, named exactly ${n}. Nothing was run.`;
-    for (const salinan of ["hitung (1).xlsx", "hitung-2.xlsx", "hitung 3.xlsx", "hitung copy.xlsx", "hitung - Copy.xlsx", "hitung - Salin.xlsx", "HITUNG - salinan.XLSX", "Hitung.xlsx", "hitung - Copy (2).xlsx"]) {
-      const h = await tiruan(latihan("stok", "CV"), { ...isi, [`masuk/CV/${salinan}`]: "baru" });
-      assert.equal(h.status, 1, `${salinan}: the old file was used\n${h.publik}`);
-      assert.ok(h.publik.endsWith(tolak("hitung.xlsx")), h.publik);
-      assert.deepEqual(h.muatan, []);
-      LISTING_SAJA(h);
-    }
-    // both Toqoo reports there only as copies: without a refusal the count would be loaded unreduced
-    const dua = await tiruan(latihan("stok", "CV"), { ...isi, "masuk/CV/laporan-penjualan (1).xlsx": "x", "masuk/CV/laporan-stok-aktual (1).xlsx": "x" });
-    assert.equal(dua.status, 1);
-    assert.ok(dua.publik.endsWith(`${tolak("laporan-penjualan.xlsx")}\n${tolak("laporan-stok-aktual.xlsx")}`), dua.publik);
-    // what this run does not use, what is no copy and what lies in a folder of its own do not stop it
-    const bebas = { "masuk/CV/templat-pelanggan (1).xlsx": "x", "masuk/CV/hitung lama.xlsx": "x", "masuk/CV/hitung(gudang).xlsx": "x", "masuk/CV/lama/hitung (1).xlsx": "x" };
-    assert.equal((await tiruan(latihan("stok", "CV"), { ...isi, ...bebas })).status, 0);
-    assert.equal((await tiruan(latihan("modal_awal", "CV"), { "masuk/CV/hitung (1).xlsx": "x", "masuk/CV/lanjut-tanpa.txt": "3" })).status, 0);
-    assert.equal((await tiruan(latihan("stok", "CV", "--opname", "00000000-0000-4000-8000-0000000000aa"), { "masuk/CV/hitung (1).xlsx": "x", "masuk/CV/templat-barang.xlsx": "x" })).status, 0);
-  });
-
   it("the report starts with the files used, their upload time in WIB and size, and every name that was ignored", async () => {
-    const h = await tiruan(latihan("stok", "CV"), { "masuk/CV/": "", "masuk/CV/hitung.xlsx": "12345", "masuk/CV/templat-barang.xlsx": "123", "masuk/CV/Hitungan Zamrud.xlsx": "x", "masuk/CV/templat-pelanggan.xlsx": "x" },
-      { waktu: { "masuk/CV/hitung.xlsx": "2026-12-31T17:30:05.123Z" } });
+    const h = await tiruan(latihan("stok", "CV"), { "masuk/CV/": "", "masuk/CV/hitung.xlsx": "12345", "masuk/CV/templat-barang.xlsx": "123", "masuk/CV/lama/Hitungan Zamrud.xlsx": "x", "masuk/CV/templat-pelanggan.xlsx": "x" },
+      { generasi: { "masuk/CV/hitung.xlsx": "1767200000000001" }, waktu: { "masuk/CV/hitung.xlsx": "2026-12-31T17:30:05.123Z" } });
     assert.equal(h.status, 0, h.publik);
-    assert.ok(h.teks.startsWith(["=== files used, from masuk/CV/ ===", "hitung.xlsx: uploaded 2027-01-01 00:30:05 WIB, 5 bytes", "templat-barang.xlsx: uploaded 2026-12-31 17:15:00 WIB, 3 bytes", "",
-      "=== names in masuk/CV/ that were ignored ===", "Hitungan Zamrud.xlsx", "templat-pelanggan.xlsx", "", "=== muat-saldo-awal: exit code 0 ==="].join("\n")), h.teks);
-    assert.match(h.publik, /; other names ignored: 1$/m);
+    assert.ok(h.teks.startsWith(["=== files used, from masuk/CV/ ===", "hitung.xlsx: uploaded 2027-01-01 00:30:05 WIB, 5 bytes, generation 1767200000000001", "templat-barang.xlsx: uploaded 2026-12-31 17:15:00 WIB, 3 bytes, generation 1", "",
+      "=== names in masuk/CV/ that were ignored ===", "lama/Hitungan Zamrud.xlsx", "templat-pelanggan.xlsx", "", "=== muat-saldo-awal: exit code 0 ==="].join("\n")), h.teks);
+    assert.match(h.publik, /; in deeper folders \(not read\): 1$/m);
     assert.doesNotMatch(h.publik, /Zamrud|WIB|bytes/);
     const kosong = await tiruan(latihan("modal_awal", "CV"));
     assert.ok(kosong.teks.startsWith("=== files used, from masuk/CV/ ===\n(none)\n\n=== names in masuk/CV/ that were ignored ===\n(none)\n\n"), kosong.teks);
@@ -394,18 +402,20 @@ describe("a load that is not what the owner meant", () => {
     const h = jalan(latihan("modal_awal", "TOKO2"), { "masuk/TOKO2/laporan-penjualan.xlsx": { besar: BATAS_BYTE + 1 } });
     assert.doesNotMatch(h.publik, /could not be fetched/);
     assert.ok(!h.panggilan.some((p) => p.startsWith("download ")), h.panggilan.join());
-    const t = await tiruan(latihan("piutang_awal", "CV"), { "masuk/CV/templat-pelanggan.xlsx": "x", "masuk/CV/muat-juga.txt": "2", "masuk/CV/hitung.xlsx": "x", "masuk/CV/lanjut-tanpa-stok.txt": "x" });
+    const t = await tiruan(latihan("piutang_awal", "CV"), { "masuk/CV/templat-pelanggan.xlsx": "x", "masuk/CV/muat-juga.txt": "2", "masuk/CV/hitung.xlsx": "x", "masuk/CV/lanjut-tanpa-stok.txt": "x" },
+      { waktu: { "masuk/CV/muat-juga.txt": "2026-12-31T11:00:00.000Z" } });
     assert.equal(t.status, 0, t.publik);
     assert.deepEqual(t.muatan[0].berkas, ["muat-juga.txt", "templat-pelanggan.xlsx"]);
   });
 });
 
 describe("refusals before the load tool runs", () => {
-  it("a missing needed file ends the run with its fixed name; nothing is fetched or uploaded", () => {
+  it("a missing needed file ends the run with its fixed name; nothing is fetched", () => {
     const h = jalan(latihan("stok", "CV"), { "masuk/CV/templat-barang.xlsx": "x", "masuk/CV/Hitung.xlsx": "x" }); // names must match exactly
     assert.equal(h.status, 1);
     assert.match(h.publik, /Refused: needed file missing in masuk\/CV\/: hitung\.xlsx\. Nothing was run\./);
-    assert.ok(h.panggilan.every((p) => p.startsWith("list ")), h.panggilan.join());
+    assert.ok(h.publik.includes(TAK_DIKENAL(1)), h.publik);
+    assert.ok(!h.panggilan.some((p) => p.startsWith("download ")), h.panggilan.join());
   });
 
   it("an object over 20 MB, a refused list and a refused download stop the run", () => {
@@ -447,6 +457,231 @@ describe("refusals before the load tool runs", () => {
       assert.doesNotMatch(h.publik, /zamrud/i);
       assert.deepEqual(h.panggilan, []);
     }
+  });
+});
+
+// [rev 3.56] what the independent re-check of the wrapper found: each let a wrong load pass, or told the owner something untrue
+describe("the folder, the lists and the outcome, as the public log tells them", () => {
+  const STOK = { "masuk/CV/hitung.xlsx": "lama", "masuk/CV/templat-barang.xlsx": "x" };
+  const LAPORAN_DUA = { "masuk/CV/laporan-penjualan.xlsx": "x", "masuk/CV/laporan-stok-aktual.xlsx": "x" };
+  const OPNAME = ["--opname", "00000000-0000-4000-8000-0000000000aa"];
+  const utang = (...baris) => berkasPiutang(baris.map(([k, toko, no, sisa]) => [k, toko, no, "2026-11-03", null, sisa, "Ya", null]));
+  const jumlahUtang = async () => (await k.query("SELECT count(*)::int AS n, coalesce(sum(jumlah), 0)::text AS rp FROM piutang_awal")).rows[0];
+  const SORE = "2026-12-31T11:00:00.000Z"; // after the fake bucket's own upload time
+  /** Refused by the strict rule: the public output word for word, no file fetched, the load tool not run, the names in the report. */
+  function ditolakNama(h, nama, ada) {
+    const [awal, berkas, ...sisa] = h.publik.split("\n");
+    assert.equal(h.status, 1, `the run went on: ${h.publik.replace(/\n/g, " | ")}`);
+    assert.match(awal, /^Opening load: /);
+    assert.equal(berkas, `Files found in masuk/CV/: ${ada}; in deeper folders (not read): 0`);
+    assert.equal(sisa[0], TAK_DIKENAL(nama.length));
+    assert.match(sisa[1], /^Report: keluar\/CV\/20270101-020000Z-[a-z_-]+-(muat|coba)\.txt in the bucket indo-hpl-pos-latihan-saldo-awal$/);
+    assert.equal(sisa.length, 2, h.publik);
+    assert.deepEqual(h.muatan, []);
+    assert.ok(!h.panggilan.some((p) => p.startsWith("download ")), h.panggilan.join());
+    for (const n of nama) assert.ok(h.teks.split("\n").includes(n), `${n} is not in the report:\n${h.teks}`);
+  }
+  /** A name as the report writes it: in quotes, every sign that is not plain ASCII as its code. */
+  const kutip = (n) => JSON.stringify(n).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+  for (const n of ["Copy of hitung.xlsx", "Salinan hitung.xlsx", "Salinan dari hitung.xlsx", "hitung.xlsx.xlsx", "hitung .xlsx", " hitung.xlsx", "hitung.xlsx ", "hitung\u00a0(1).xlsx",
+    "hitung_1.xlsx", "hitung_(1).xlsx", "hitung (salinan).xlsx", "hitung-copy.xlsx", "hitung - Copy - Copy.xlsx", "hitung(1).xlsx", "hitung (1)(1).xlsx", "hitung.XLSX", "hitung.xls",
+    "hitung.xlsm", "h\u0456tung.xlsx", "hitung (baru).xlsx", "hitung baru.xlsx", "hitung revisi.xlsx", "hitung final.xlsx", "hitung\u200b.xlsx", "hitung salinan.xlsx",
+    "hitung - Salinan (2).xlsx", "hitung copy 2.xlsx", "hitung (1).xlsx", "hitung-2.xlsx", "hitung 3.xlsx", "hitung copy.xlsx", "hitung - Copy.xlsx", "hitung - Salin.xlsx",
+    "HITUNG - salinan.XLSX", "Hitung.xlsx", "hitung lama.xlsx", "hitung(gudang).xlsx", "hitung-31-des.xlsx", "templat-pelanggan (1).xlsx", "Zamrud\n::error::x.xlsx"]) {
+    it(`a file named ${JSON.stringify(n)} next to hitung.xlsx is refused without printing its name`, async () => {
+      for (const lain of [["--muat"], []]) {
+        ditolakNama(await tiruan(latihan("stok", "CV", ...lain), { ...STOK, [`masuk/CV/${n}`]: "baru" }), [kutip(n)], "hitung.xlsx, templat-barang.xlsx");
+      }
+    });
+  }
+
+  for (const dua of [["Laporan Penjualan.xlsx", "Laporan Stok Aktual.xlsx"], ["laporan_penjualan.xlsx", "laporan_stok_aktual.xlsx"], ["laporan-penjualan.xls", "laporan-stok-aktual.xls"],
+    ["laporan-penjualan (1).xlsx", "laporan-stok-aktual (1).xlsx"]]) {
+    it(`both Toqoo reports under other names (${dua.join(", ")}) are refused, with a count file and with a count's id`, async () => {
+      for (const lain of [[], OPNAME]) {
+        const h = await tiruan(latihan("stok", "CV", "--muat", ...lain), { ...STOK, ...Object.fromEntries(dua.map((n) => [`masuk/CV/${n}`, "x"])) });
+        ditolakNama(h, dua.map(kutip), "hitung.xlsx, templat-barang.xlsx");
+      }
+    });
+  }
+
+  it("both Toqoo reports under Toqoo's own names, against the database: the unreduced count is not loaded", async () => {
+    const h = jalan(latihan("stok", "CV", "--muat", "--nomor-batch", "NAMA-1"), { "masuk/CV/hitung.xlsx": berkasHitung([{ nama: "Hitung", baris: [["UJI-PLF", 10]] }]),
+      "masuk/CV/templat-barang.xlsx": berkasBarang([["UJI-PLF", "batang", 1, 20000]]), "masuk/CV/Laporan Penjualan.xlsx": "x", "masuk/CV/Laporan Stok Aktual.xlsx": "x" });
+    const n = (await k.query("SELECT count(*)::int AS n FROM batch_saldo_awal WHERE nomor_batch = 'NAMA-1'")).rows[0].n;
+    assert.equal(n, 0, `exit ${h.status}, the whole count was loaded: ${h.publik.replace(/\n/g, " | ")}`);
+    assert.equal(h.status, 1);
+    assert.doesNotMatch(h.publik, /Laporan Penjualan|Laporan Stok/);
+    assert.match(h.teks, /^"Laporan Penjualan\.xlsx"\n"Laporan Stok Aktual\.xlsx"$/m);
+  });
+
+  it("near-names of the row lists are refused; so is any other name for a load that reads no file; a deeper folder is only counted", async () => {
+    for (const n of ["lanjut-tanpa-piutang.txt.txt", "lanjut-tanpa piutang.txt", "Copy of lanjut-tanpa-piutang.txt", "lanjut-tanpa-piutang", "lanjut tanpa.txt", "muat-juga (1).txt", "Muat-juga.txt"]) {
+      ditolakNama(await tiruan(latihan("piutang_awal", "CV", "--muat"), { "masuk/CV/templat-pelanggan.xlsx": "x", [`masuk/CV/${n}`]: "Piutang awal!2" }), [kutip(n)], "templat-pelanggan.xlsx");
+    }
+    for (const jenis of ["modal_awal", "stok-nol"]) ditolakNama(await tiruan(latihan(jenis, "CV"), { "masuk/CV/catatan.txt": "x", "masuk/CV/foto.jpg": "x" }), ['"catatan.txt"', '"foto.jpg"'], "none");
+    // every name the tool reads for some load is allowed, whatever this load is
+    const semua = Object.fromEntries(["hitung.xlsx", "templat-barang.xlsx", "templat-pelanggan.xlsx", "laporan-penjualan.xlsx", "laporan-stok-aktual.xlsx", "lanjut-tanpa-stok.txt", "lanjut-tanpa-piutang.txt", "muat-juga.txt"].map((n) => [`masuk/CV/${n}`, "x"]));
+    const h = await tiruan(latihan("modal_awal", "CV"), { ...semua, "masuk/CV/": "", "masuk/CV/lama/": "", "masuk/CV/lama/hitung (1).xlsx": "x", "masuk/CV/lama/2025/Zamrud.xlsx": "x" });
+    assert.equal(h.status, 0, h.publik);
+    assert.match(h.publik, /; in deeper folders \(not read\): 2$/m);
+    assert.doesNotMatch(h.publik, /Zamrud|Toqoo/);
+  });
+
+  it("a refusal whose report cannot be uploaded is still a refusal, and says so", async () => {
+    const h = await tiruan(latihan("stok", "CV", "--muat"), { ...STOK, "masuk/CV/Zamrud.xlsx": "x" }, { tolak: { upload: 403 } });
+    assert.equal(h.status, 1, h.publik);
+    assert.ok(h.publik.endsWith(`${TAK_DIKENAL(1)}\nThe report could NOT be uploaded: upload: refused by Cloud Storage (HTTP 403)`), h.publik);
+  });
+
+  it("every stock load says whether the two Toqoo reports were read; reports uploaded before the count file are accepted", async () => {
+    const waktu = { "masuk/CV/laporan-penjualan.xlsx": "2026-12-30T12:00:00Z", "masuk/CV/laporan-stok-aktual.xlsx": "2026-12-30T12:01:00Z" };
+    for (const muat of [[], ["--muat"]]) {
+      const dengan = await tiruan(latihan("stok", "CV", "--tanggal-hitung", "2026-12-30", ...muat), { ...STOK, ...LAPORAN_DUA }, { waktu });
+      assert.equal(dengan.status, 0, dengan.publik);
+      assert.ok(dengan.publik.includes(`\n${TOQOO_DUA}\nResult: OK\n`), dengan.publik);
+      assert.ok(dengan.muatan[0].args.includes("--penjualan") && dengan.muatan[0].args.includes("--stok-toqoo"));
+      for (const lain of [[], OPNAME]) {
+        const tanpa = await tiruan(latihan("stok", "CV", ...lain, ...muat), STOK);
+        assert.equal(tanpa.status, 0, tanpa.publik);
+        assert.ok(tanpa.publik.includes(`\n${TOQOO_TIDAK}\nResult: OK\n`), tanpa.publik);
+      }
+    }
+  });
+
+  it("muat-juga.txt must be newer than templat-pelanggan.xlsx; its lines are counted in public and repeated in the report", async () => {
+    const isi = { "masuk/CV/templat-pelanggan.xlsx": "x", "masuk/CV/muat-juga.txt": "# Zamrud\r\n2\r\n\r\nPiutang awal!5\r\n" };
+    for (const waktu of ["2026-12-30T10:15:00Z", "2026-12-31T10:15:00.250Z"]) { // older, and at the same moment
+      const h = await tiruan(latihan("piutang_awal", "CV", "--muat"), isi, { waktu: { "masuk/CV/muat-juga.txt": waktu } });
+      assert.equal(h.status, 1, `the old list was used: ${h.publik.replace(/\n/g, " | ")}`);
+      assert.ok(h.publik.endsWith("\nRefused: muat-juga.txt is older than templat-pelanggan.xlsx. Remove it, or upload it again if its rows are still right. Nothing was run."), h.publik);
+      assert.deepEqual(h.muatan, []);
+    }
+    const h = await tiruan(latihan("piutang_awal", "CV", "--muat"), isi, { waktu: { "masuk/CV/muat-juga.txt": SORE } });
+    assert.equal(h.status, 0, h.publik);
+    assert.match(h.publik, /\nDebts confirmed as separate \(lines in muat-juga\.txt\): 2\nResult: OK\n/);
+    assert.doesNotMatch(h.publik, /Zamrud|Piutang awal/);
+    assert.match(h.teks, /=== debts confirmed as separate \(muat-juga\.txt\), word for word ===\n# Zamrud\r?\n2\r?\n\r?\nPiutang awal!5\n/);
+    // not this load's list
+    assert.equal((await tiruan(latihan("stok", "CV"), { ...STOK, "masuk/CV/muat-juga.txt": "2" })).status, 0);
+  });
+
+  it("a muat-juga.txt left over from an earlier batch does not record a debt a second time", async () => {
+    const satu = jalan(latihan("piutang_awal", "CV", "--muat", "--nomor-batch", "JUGA-1"), { "masuk/CV/templat-pelanggan.xlsx": utang(["PLG-C", "CV", null, 500000]) });
+    assert.equal(satu.status, 0, satu.publik + satu.teks);
+    const dua = jalan(latihan("piutang_awal", "CV", "--muat", "--nomor-batch", "JUGA-2"), { "masuk/CV/templat-pelanggan.xlsx": utang(["PLG-C", "CV", null, 70000]), "masuk/CV/muat-juga.txt": "2\n" },
+      { waktu: { "masuk/CV/muat-juga.txt": SORE } });
+    assert.equal(dua.status, 0, dua.publik + dua.teks);
+    const awal = await jumlahUtang();
+    const h = jalan(latihan("piutang_awal", "CV", "--muat", "--nomor-batch", "JUGA-3"), { "masuk/CV/templat-pelanggan.xlsx": utang(["PLG-C", "CV", null, 500000], ["PLG-D", "CV", "N9", 10000]), "masuk/CV/muat-juga.txt": "2\n" },
+      { waktu: { "masuk/CV/templat-pelanggan.xlsx": "2027-01-01T10:15:00Z", "masuk/CV/muat-juga.txt": SORE } });
+    assert.deepEqual(await jumlahUtang(), awal, `exit ${h.status}, the debt was loaded again: ${h.publik.replace(/\n/g, " | ")}`);
+    assert.equal(h.status, 1);
+  });
+
+  it("the public count is the rows REALLY left out, as the load tool reports them, not the lines of the list", async () => {
+    const isi = { ...STOK, "masuk/CV/lanjut-tanpa-stok.txt": "Hitung!3\nHitung!4\nHitung!5\n" };
+    const waktu = { "masuk/CV/lanjut-tanpa-stok.txt": SORE };
+    const h = await tiruan(latihan("stok", "CV"), isi, { waktu, muat: { kode: 0, laporan: `a\n${AWALAN_BARIS_DILEWATI}1\nb` } });
+    assert.ok(h.publik.includes("\nRows left out on request (lanjut-tanpa-stok.txt): 1\nResult: OK\n"), h.publik);
+    // the load tool stopped before it could count: no number is made up
+    const tanpa = await tiruan(latihan("stok", "CV"), isi, { waktu, muat: { kode: 1, laporan: null } });
+    assert.equal(tanpa.status, 1);
+    assert.doesNotMatch(tanpa.publik, /Rows left out/);
+  });
+
+  it("a list line that matches no row stops the load, and the public reason is the load tool's fixed sentence", async () => {
+    const awal = await jumlahUtang();
+    const h = jalan(latihan("piutang_awal", "CV", "--muat", "--nomor-batch", "COCOK-1"), { "masuk/CV/templat-pelanggan.xlsx": utang(["PLG-E", "CV", "N31", 1000000], ["PLG-F", "CV", "N32", 25000000]),
+      "masuk/CV/lanjut-tanpa-piutang.txt": "Piutang!3\n" }, { waktu: { "masuk/CV/lanjut-tanpa-piutang.txt": SORE } });
+    assert.deepEqual(await jumlahUtang(), awal);
+    assert.equal(h.status, 1, h.publik);
+    assert.ok(h.publik.includes(`\nRows left out on request (lanjut-tanpa-piutang.txt): 0\nResult: MASALAH or refused\n${TANDA_DAFTAR_TIDAK_COCOK}\nReport: `), h.publik);
+  });
+
+  it("debt rows that are loaded in no store are counted in public", async () => {
+    const h = jalan(latihan("piutang_awal", "CV", "--muat", "--nomor-batch", "TIDAK-1"), { "masuk/CV/templat-pelanggan.xlsx": utang(["PLG-E", "CV", "N20", 1000], ["PLG-F", "Toko kedua", "N21", 700000]) });
+    assert.equal(h.status, 0, h.publik + h.teks);
+    assert.match(h.publik, /\nResult: OK\nRows not loaded in any store: 1\. Read the report\.\nReport: /);
+    assert.doesNotMatch(h.publik, /PLG|700/);
+    // only a whole line of the load tool's own form counts
+    const lain = await tiruan(latihan("piutang_awal", "CV"), { "masuk/CV/templat-pelanggan.xlsx": "x" }, { muat: { kode: 0, laporan: `x ${AWALAN_BARIS_TIDAK_DIMUAT}7\n${AWALAN_BARIS_TIDAK_DIMUAT}7 Zamrud` } });
+    assert.doesNotMatch(lain.publik, /Rows not loaded|Zamrud/);
+  });
+
+  const TIDAK_TAHU = ["Result: NOT KNOWN", TANDA_TIDAK_DIKETAHUI,
+    "Do not load again, do not change the files, do not empty anything. Run the readiness check (Actions -> Periksa siap jual) and report to the builder."].join("\n");
+  const SUDAH = "Result: loaded, but the load tool could not write its report\nThe load itself was done: do not run it again.";
+  /** A module loaded before the load tool. */
+  const pra = (nama, kode) => {
+    const f = path.join(dir, `${nama}.mjs`);
+    fs.writeFileSync(f, kode);
+    return { ...LUAR_GITHUB, NODE_OPTIONS: `--import ${pathToFileURL(f).href}` };
+  };
+
+  it("the load is in the books but the answer to its COMMIT is lost: NOT KNOWN, what not to do, exit 4 and a report", async () => {
+    const env = pra("putus", `import pg from ${JSON.stringify(pathToFileURL(path.join(AKAR, "node_modules/pg/lib/index.js")).href)};
+const q = pg.Client.prototype.query;
+pg.Client.prototype.query = async function (...a) { const r = await q.apply(this, a); if (a[0] === "COMMIT") throw new Error("Connection terminated unexpectedly"); return r; };`);
+    const h = jalan(latihan("stok-nol", "CV", "--muat", "--nomor-batch", "PUTUS-1"), {}, { env });
+    assert.equal((await k.query("SELECT count(*)::int AS n FROM batch_saldo_awal WHERE nomor_batch = 'PUTUS-1'")).rows[0].n, 1);
+    assert.ok(h.publik.includes(`\n${TIDAK_TAHU}\nReport: ${h.laporan[0]} `), h.publik);
+    assert.equal(h.status, 4);
+    assert.ok(h.teks.includes(TANDA_TIDAK_DIKETAHUI));
+    assert.doesNotMatch(h.publik, /MASALAH|terminated/);
+  });
+
+  it("the load is done but the load tool's report cannot be written: do not run it again, exit 5, and its output is uploaded", async () => {
+    const env = pra("tanpa-laporan", `import fs from "node:fs";
+const w = fs.writeFileSync;
+fs.writeFileSync = (p, ...a) => { if (String(p).endsWith("laporan.txt")) throw new Error("ENOSPC Zamrud"); return w(p, ...a); };`);
+    const h = jalan(latihan("piutang_awal", "CV", "--muat", "--nomor-batch", "TULIS-1"), { "masuk/CV/templat-pelanggan.xlsx": utang(["PLG-D", "CV", "N51", 1000], ["PLG-F", "Toko kedua", "N52", 700000]) }, { env });
+    assert.equal((await k.query("SELECT count(*)::int AS n FROM batch_saldo_awal WHERE nomor_batch = 'TULIS-1'")).rows[0].n, 1);
+    // the counts come from the tool's output when there is no report file
+    assert.ok(h.publik.includes(`\n${SUDAH}\nRows not loaded in any store: 1. Read the report.\nReport: ${h.laporan[0]} `), h.publik);
+    assert.equal(h.status, 5);
+    assert.match(h.teks, /SELESAI: batch TULIS-1 dimuat/);
+    assert.doesNotMatch(h.publik, /MASALAH|Zamrud|ENOSPC/);
+  });
+
+  it("the same two outcomes when the upload fails as well: exit 4 stays 4, a load that was done is exit 2 and is said once", async () => {
+    const tolak = { upload: 403 };
+    const GAGAL = "The report could NOT be uploaded: upload: refused by Cloud Storage (HTTP 403)";
+    const empat = await tiruan(latihan("modal_awal", "CV", "--muat"), {}, { tolak, muat: { kode: 4, laporan: TANDA_TIDAK_DIKETAHUI } });
+    assert.ok(empat.publik.endsWith(`${TIDAK_TAHU}\n${GAGAL}`), empat.publik);
+    assert.equal(empat.status, 4);
+    const lima = await tiruan(latihan("modal_awal", "CV", "--muat"), {}, { tolak, muat: { kode: 5, laporan: null } });
+    assert.ok(lima.publik.endsWith(`${SUDAH}\n${GAGAL}`), lima.publik);
+    assert.equal(lima.status, 2);
+  });
+
+  it("a file replaced after the listing is not loaded: refused, run again; an old list never meets a newer Excel file", async () => {
+    const isi = { ...STOK, "masuk/CV/lanjut-tanpa-stok.txt": "Hitung!3" };
+    const h = await tiruan(latihan("stok", "CV", "--muat"), isi, { waktu: { "masuk/CV/lanjut-tanpa-stok.txt": SORE },
+      gantiSetelahDaftar: [["masuk/CV/hitung.xlsx", b64("isi baru"), "2026-12-31T12:00:00Z"]] });
+    assert.equal(h.status, 1, `the new file was loaded with the old list: ${h.publik.replace(/\n/g, " | ")}`);
+    assert.ok(h.publik.endsWith("\nRefused: a file changed while it was being read (hitung.xlsx). Run again. Nothing was run."), h.publik);
+    assert.deepEqual(h.muatan, []);
+  });
+
+  it("the age of a list is its upload time, not the time of a later change to its metadata", async () => {
+    for (const [jenis, nama, isi] of [["stok", "lanjut-tanpa-stok.txt", STOK], ["piutang_awal", "lanjut-tanpa-piutang.txt", { "masuk/CV/templat-pelanggan.xlsx": "x" }], ["piutang_awal", "muat-juga.txt", { "masuk/CV/templat-pelanggan.xlsx": "x" }]]) {
+      const n = `masuk/CV/${nama}`;
+      const lama = await tiruan(latihan(jenis, "CV", "--muat"), { ...isi, [n]: "Hitung!3" }, { waktu: { [n]: "2026-12-31T09:00:00Z" }, diubah: { [n]: "2027-01-01T01:00:00Z" } });
+      assert.equal(lama.status, 1, `the old ${nama} was used: ${lama.publik.replace(/\n/g, " | ")}`);
+      assert.match(lama.publik, /is older than/);
+      const data = Object.keys(isi)[0];
+      const baru = await tiruan(latihan(jenis, "CV", "--muat"), { ...isi, [n]: "Hitung!3" }, { waktu: { [n]: SORE }, diubah: { [data]: "2027-01-01T01:00:00Z" } });
+      assert.equal(baru.status, 0, baru.publik);
+    }
+  });
+
+  it("a report that was stored although the answer was lost is announced as there", async () => {
+    const h = await tiruan(latihan("modal_awal", "CV", "--muat"), {}, { gagal: { upload: ["tersimpan"] }, tanpaTimpa: true });
+    assert.equal(h.status, 0, h.publik);
+    assert.match(h.publik, /\nResult: OK\nReport: keluar\/CV\/20270101-020000Z-modal_awal-muat\.txt in the bucket /);
+    assert.ok(h.teks);
   });
 });
 
@@ -496,16 +731,16 @@ describe("tools/lib/wadah.mjs", () => {
     const w = buka({ isi: { "a/1": "", "a/2": "", "a/3": "", "a/4": "", "a/5": "", "b/1": "" } });
     const daftar = await w.daftar("a/");
     assert.deepEqual(daftar.map((o) => o.nama), ["a/1", "a/2", "a/3", "a/4", "a/5"]);
-    assert.deepEqual(daftar[0], { nama: "a/1", diunggah: new Date("2026-12-31T10:15:00.250Z"), ukuran: 0 });
+    assert.deepEqual(daftar[0], { nama: "a/1", diunggah: new Date("2026-12-31T10:15:00.250Z"), ukuran: 0, generasi: "1" });
     assert.deepEqual(await w.daftar("tidak/"), []);
     await w.unggah("a/b c&d?.txt", "isi é");
-    assert.equal((await w.unduh("a/b c&d?.txt")).toString("utf8"), "isi é");
+    assert.equal((await w.unduh("a/b c&d?.txt", "1")).toString("utf8"), "isi é");
   });
 
   it("20 MB is read; one byte more is refused, by the size header and, without one, while reading; so is an upload", async () => {
     const isi = { pas: { besar: BATAS_BYTE }, lebih: { besar: BATAS_BYTE + 1 } };
-    assert.equal((await buka({ isi }).unduh("pas")).length, BATAS_BYTE);
-    for (const tanpaUkuran of [false, true]) await assert.rejects(buka({ isi, tanpaUkuran }).unduh("lebih"), { message: "download: the object is larger than 20 MB" });
+    assert.equal((await buka({ isi }).unduh("pas", "1")).length, BATAS_BYTE);
+    for (const tanpaUkuran of [false, true]) await assert.rejects(buka({ isi, tanpaUkuran }).unduh("lebih", "1"), { message: "download: the object is larger than 20 MB" });
     await assert.rejects(buka({ isi: {} }).unggah("x", Buffer.alloc(BATAS_BYTE + 1)), { message: "upload: the object is larger than 20 MB" });
   });
 
@@ -518,7 +753,7 @@ describe("tools/lib/wadah.mjs", () => {
     };
     const tolak = { list: 403, download: 500, upload: 412 };
     assert.equal(await galatDari(buka({ isi: {}, tolak }).daftar("a")), "list: refused by Cloud Storage (HTTP 403)");
-    assert.equal(await galatDari(buka({ isi: {}, tolak }).unduh("a")), "download: refused by Cloud Storage (HTTP 500)");
+    assert.equal(await galatDari(buka({ isi: {}, tolak }).unduh("a", "1")), "download: refused by Cloud Storage (HTTP 500)");
     assert.equal(await galatDari(buka({ isi: {}, tolak }).unggah("a", "b")), "upload: refused by Cloud Storage (HTTP 412)");
     assert.equal(await galatDari(buka({ isi: {} }, async () => { throw new Error(RAHASIA_BADAN); }).daftar("a")), "no Google access token");
     const dengan = (ambil) => bukaWadah("wadah-uji", { ambil, token: async () => "t", jeda: async () => {} });
@@ -527,7 +762,7 @@ describe("tools/lib/wadah.mjs", () => {
   });
 
   it("list, download and upload try again after 429, 5xx, no answer and a cut-off answer: 4 more times, waiting longer each time", async () => {
-    const kerja = { list: (w) => w.daftar("a/").then((d) => d.length), download: (w) => w.unduh("a/1").then(String), upload: (w) => w.unggah("a/1", "isi") };
+    const kerja = { list: (w) => w.daftar("a/").then((d) => d.length), download: (w) => w.unduh("a/1", "1").then(String), upload: (w) => w.unggah("a/9", "isi") };
     const hasil = { list: 1, download: "isi", upload: undefined };
     for (const [nama, jalankan] of Object.entries(kerja)) {
       const isi = () => ({ "a/1": b64("isi") });
@@ -547,8 +782,28 @@ describe("tools/lib/wadah.mjs", () => {
       }
     }
     const besar = { isi: { x: { besar: BATAS_BYTE + 1 } } };
-    await assert.rejects(buka(besar).unduh("x"), GalatWadah);
+    await assert.rejects(buka(besar).unduh("x", "1"), GalatWadah);
     assert.equal(besar.panggilan.length, 1);
+  });
+
+  it("[rev 3.56] an upload never overwrites: a retry that finds the object there counts as stored, a first try does not", async () => {
+    for (const tanpaTimpa of [false, true]) { // tanpaTimpa: an account that may create objects but not replace them
+      const s = { isi: {}, gagal: { upload: ["tersimpan"] }, tanpaTimpa };
+      await buka(s).unggah("k/1", "isi");
+      assert.deepEqual(s.isi, { "k/1": b64("isi") });
+      assert.equal(s.panggilan.length, 2);
+    }
+    const lain = { isi: { "k/1": b64("lama") } };
+    await assert.rejects(buka(lain).unggah("k/1", "baru"), { status: 412 });
+    assert.deepEqual(lain.isi, { "k/1": b64("lama") });
+  });
+
+  it("[rev 3.56] a download is of the listed generation: a replaced object is a 404", async () => {
+    const s = { isi: { "a/1": b64("lama") }, gantiSetelahDaftar: [["a/1", b64("baru"), "2027-01-01T00:00:00Z"]] };
+    const w = buka(s);
+    const [o] = await w.daftar("a/");
+    await assert.rejects(w.unduh("a/1", o.generasi), { status: 404 });
+    assert.equal(String(await w.unduh("a/1", "2")), "baru");
   });
 });
 

@@ -7,10 +7,17 @@
 # masuk/<TOKO>/, and the full report goes back to the same bucket, folder keluar/<TOKO>/. This log shows only the
 # tool's fixed sentences. No input of this form is private.
 #
-# [rev 3.56] The run is refused, with nothing loaded, when the folder holds a second copy of a file it uses (a name like
-# "hitung (1).xlsx"), only one of the two Toqoo reports, or a list of rows to leave out that is not right for this load.
-# Those lists are lanjut-tanpa-stok.txt and lanjut-tanpa-piutang.txt: every line <lembar>!<baris>, uploaded after the
-# Excel file they belong to. A run that ends with exit code 3 was done but had no row to load: NOTHING was loaded.
+# [rev 3.56] The run is refused, with nothing loaded, when any file directly in the folder has a name the tool does not read,
+# such as a second copy ("hitung (1).xlsx", "Copy of hitung.xlsx") or a Toqoo report under Toqoo's own name ("Laporan
+# Penjualan.xlsx"). This log gives their number, the report in keluar/<TOKO>/ gives the names. Old files go into a folder of
+# their own (masuk/<TOKO>/lama/), which is not read. Also refused: only one of the two Toqoo reports, a file replaced while
+# the run was reading, and a list of rows that is not right for this load. Those lists are lanjut-tanpa-stok.txt and
+# lanjut-tanpa-piutang.txt (rows to leave out: every line <lembar>!<baris>) and muat-juga.txt (debts confirmed as separate
+# ones); each is uploaded after the Excel file it belongs to.
+#
+# Exit codes above 1: 2: the report could not be uploaded; 3: the run was done but had no row to load: NOTHING was loaded;
+# 4: it is NOT KNOWN whether the load was done: do not load again, do not change or empty anything, run Periksa siap jual and
+# report to the builder; 5: the load was done, but the load tool could not write its report: do not run it again.
 #
 # Started only by hand: Actions -> Muat saldo awal -> Run workflow, from the default branch, by the owner's account, as
 # a first attempt (no Re-run). Without "muat" it only looks: nothing is written to the database. Production also needs
@@ -42,7 +49,7 @@ on:
         type: boolean
         default: false
       tanggal_hitung:
-        description: "stok only: the count day, YYYY-MM-DD (needed with the two Toqoo reports)"
+        description: "stok only: the count day, YYYY-MM-DD (needed with laporan-penjualan.xlsx and laporan-stok-aktual.xlsx; without them sales after the count are NOT taken out)"
         type: string
         default: ""
       opname:

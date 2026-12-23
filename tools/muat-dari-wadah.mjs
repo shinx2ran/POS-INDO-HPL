@@ -11,16 +11,19 @@
 //        [--tanggal <YYYY-MM-DD>] [--nomor-batch <text>]
 //        [--tanggal-hitung <YYYY-MM-DD>] [--opname <uuid>] [--stok-tambahan]      stok only
 //
-// In the bucket: masuk/<TOKO>/ holds the files under the fixed names of NAMA_BERKAS (any other name is ignored and
-// counted, but a second copy of a file this run uses, such as "hitung (1).xlsx", stops it); the report is
-// keluar/<TOKO>/<UTC time>-<jenis>-<coba|muat>.txt and starts with the files used and the names ignored.
+// In the bucket: masuk/<TOKO>/ holds the files under the fixed names of NAMA_BERKAS; the report is
+// keluar/<TOKO>/<UTC time>-<jenis>-<coba|muat>.txt and starts with the files used and the names not used.
 //
-// [rev 3.56] The two Toqoo reports go together: only one of them stops the run. The rows to go on WITHOUT are in
-// lanjut-tanpa-stok.txt (stok, rows of hitung.xlsx) or lanjut-tanpa-piutang.txt (piutang_awal, rows of
-// templat-pelanggan.xlsx): every line <lembar>!<baris>, and uploaded after the file it belongs to.
+// [rev 3.56] ANY other name directly in masuk/<TOKO>/ stops the run, whatever is loaded: it may be the newer copy of a file
+// ("Copy of hitung.xlsx") or a report under Toqoo's own name ("Laporan Penjualan.xlsx"). The log gives their number, a
+// report the names. What lies in a folder of its own (masuk/<TOKO>/lama/) is not read and does not stop the run.
+// The two Toqoo reports go together: only one of them stops the run. The rows to go on WITHOUT are in lanjut-tanpa-stok.txt
+// (stok, rows of hitung.xlsx) or lanjut-tanpa-piutang.txt (piutang_awal, rows of templat-pelanggan.xlsx): every line
+// <lembar>!<baris>. These two and muat-juga.txt must be uploaded after the file they belong to.
 //
-// Exit code: the load tool's (0: nothing wrong); 1: refused before it ran; 2: the report could not be uploaded;
-// 3: a real run (--muat) that was done but had no row to load, so NOTHING was loaded.
+// Exit code: 0: nothing wrong; 1: refused before the load tool ran, or by it: nothing was loaded; 2: the report could not be
+// uploaded; 3: a real run (--muat) that was done but had no row to load, so NOTHING was loaded; 4: it is NOT KNOWN whether
+// the load was done; 5: the load was done, but the load tool could not write its report.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -30,9 +33,12 @@ import { tanggalSah } from "./lib/angka.mjs";
 import { AKAR, adalahSkripUtama } from "./lib/koneksi.mjs";
 import { tolakBukanJobManual } from "./lib/kosongkan.mjs";
 import { LINGKUNGAN_AWAN, idProyek } from "./lib/rilis.mjs";
-import { TANDA_TANPA_BARIS } from "./lib/saldo-awal.mjs";
+import {
+  AWALAN_BARIS_DILEWATI, AWALAN_BARIS_TIDAK_DIMUAT, KELUAR_SUDAH_DIMUAT, KELUAR_TIDAK_DIKETAHUI, TANDA_DAFTAR_TIDAK_COCOK, TANDA_TANPA_BARIS, TANDA_TIDAK_DIKETAHUI,
+} from "./lib/saldo-awal.mjs";
 import { GalatWadah, bukaWadah } from "./lib/wadah.mjs";
 
+/** Every name the tool reads for some jenis; [rev 3.56] no other name may lie directly in the folder. */
 export const NAMA_BERKAS = ["hitung.xlsx", "templat-barang.xlsx", "templat-pelanggan.xlsx", "laporan-penjualan.xlsx",
   "laporan-stok-aktual.xlsx", "lanjut-tanpa-stok.txt", "lanjut-tanpa-piutang.txt", "muat-juga.txt"];
 /** [rev 3.56] One list for both jenis let a list made for the count drop debts: this name is refused. */
@@ -42,8 +48,11 @@ const DAFTAR = {
   stok: { nama: "lanjut-tanpa-stok.txt", data: "hitung.xlsx" },
   piutang_awal: { nama: "lanjut-tanpa-piutang.txt", data: "templat-pelanggan.xlsx" },
 };
+/** The list of debts confirmed as separate ones, and the data file its rows are in. */
+const JUGA = { nama: "muat-juga.txt", data: "templat-pelanggan.xlsx" };
 /** The load tool's own line when it had no row to load and so made no call; its exit code is then 0 as well. */
 const TANDA_KOSONG = TANDA_TANPA_BARIS;
+const SUDAH_DIMUAT = "The load itself was done: do not run it again.";
 const JENIS = ["stok", "stok-nol", "piutang_awal", "modal_awal"];
 const TOKO = ["CV", "TOKO2"];
 
@@ -110,7 +119,7 @@ export function susunArgumen(a, ada, letak) {
   }
   if (a.jenis === "piutang_awal") {
     wajib("--pelanggan", "templat-pelanggan.xlsx");
-    bilaAda("--muat-juga", "muat-juga.txt");
+    bilaAda("--muat-juga", JUGA.nama);
     bilaAda("--lanjut-tanpa", DAFTAR.piutang_awal.nama);
   }
   if (a["nomor-batch"]) args.push("--nomor-batch", a["nomor-batch"]);
@@ -121,72 +130,45 @@ export function susunArgumen(a, ada, letak) {
 }
 
 /**
- * The fixed name a file name is a copy of ("hitung (1).xlsx", "hitung - Copy.xlsx", "Hitung.xlsx"), in small letters:
- * the name without the endings that browsers, phones and Windows add to a second copy.
- */
-function namaTanpaSalinan(nama) {
-  const titik = nama.lastIndexOf(".");
-  if (titik < 0) return nama.toLowerCase();
-  let dasar = nama.slice(0, titik).toLowerCase();
-  for (let lama = ""; lama !== dasar; ) {
-    lama = dasar;
-    dasar = dasar.replace(/(?:\s*\(\d+\)|[-\s]\d+|\s-\s(?:copy|salin|salinan)|\scopy)$/, "");
-  }
-  return dasar + nama.slice(titik).toLowerCase();
-}
-
-/**
  * [rev 3.56] What in the folder makes this run a wrong load, as the fixed sentences to print; empty: go on.
  * @param {ReturnType<typeof bacaPilihan>} a
  * @param {Map<string, { diunggah: Date }>} isi the names in the folder
+ * @param {string[]} takDikenal the names directly in the folder that are none of NAMA_BERKAS: only their number may be printed
  */
-function periksaFolder(a, isi) {
+function periksaFolder(a, isi, takDikenal) {
   const tolak = [];
-  const jalur = susunArgumen(a, new Set(NAMA_BERKAS), (n) => n).args;
-  const dipakai = NAMA_BERKAS.filter((n) => jalur.includes(n)); // every file this request would use if it were there
   const daftar = DAFTAR[a.jenis];
-  if (daftar && [...isi.keys()].some((n) => namaTanpaSalinan(n) === DAFTAR_LAMA)) {
-    tolak.push(`Refused: ${DAFTAR_LAMA} is no longer used. Name it ${DAFTAR.stok.nama} or ${DAFTAR.piutang_awal.nama}. Nothing was run.`);
+  // never "rename it": a renamed list gets a new time and would pass the age rule below
+  if (takDikenal.includes(DAFTAR_LAMA)) {
+    tolak.push(`Refused: ${DAFTAR_LAMA} is no longer used. Remove it. If rows must still be left out, write a NEW list for the current Excel file and name it ${DAFTAR.stok.nama} or ${DAFTAR.piutang_awal.nama}. Nothing was run.`);
+  }
+  const lain = takDikenal.filter((n) => n !== DAFTAR_LAMA).length;
+  if (lain > 0) {
+    tolak.push(`Refused: files in masuk/${a.toko}/ whose names this tool does not read: ${lain}. It reads only ${NAMA_BERKAS.join(", ")}, written exactly like this. Rename or remove the others; which ones they are is only in the private report. Nothing was run.`);
   }
   if (a.jenis === "stok" && isi.has("laporan-penjualan.xlsx") !== isi.has("laporan-stok-aktual.xlsx")) {
     tolak.push("Refused: only one of laporan-penjualan.xlsx and laporan-stok-aktual.xlsx is there. Upload both, or remove the one. Nothing was run.");
   }
-  // never the other name itself: it is the owner's own text and this log is public
-  for (const n of dipakai) {
-    if ([...isi.keys()].some((x) => x !== n && namaTanpaSalinan(x) === n)) {
-      tolak.push(`Refused: a second copy of ${n} is in the folder (a name like ${n.replace(".", " (1).")}). Keep only the right file, named exactly ${n}. Nothing was run.`);
-    }
+  if (daftar && a.opname && isi.has(daftar.nama)) {
+    // the load tool takes no list with a count made with links (its rows are the approved count's own), whatever the list's age
+    tolak.push(`Refused: ${daftar.nama} cannot be used with an opname id: the approved count has no rows to leave out. Remove it. Nothing was run.`);
   }
-  const waktuDaftar = daftar && isi.get(daftar.nama)?.diunggah.getTime();
-  if (waktuDaftar !== undefined) {
+  for (const { nama, data } of [...(daftar && !a.opname ? [daftar] : []), ...(a.jenis === "piutang_awal" ? [JUGA] : [])]) {
     // written so that an upload time that cannot be read refuses too
-    if (a.opname) {
-      // the load tool takes no list with a count made with links (its rows are the approved count's own), whatever the list's age
-      tolak.push(`Refused: ${daftar.nama} cannot be used with an opname id: the approved count has no rows to leave out. Remove it. Nothing was run.`);
-    } else if (isi.has(daftar.data) && !(waktuDaftar > isi.get(daftar.data).diunggah.getTime())) {
-      tolak.push(`Refused: ${daftar.nama} is older than ${daftar.data}. Remove it, or upload it again if its rows are still right. Nothing was run.`);
+    if (isi.has(nama) && isi.has(data) && !(isi.get(nama).diunggah.getTime() > isi.get(data).diunggah.getTime())) {
+      tolak.push(`Refused: ${nama} is older than ${data}. Remove it, or upload it again if its rows are still right. Nothing was run.`);
     }
   }
   return tolak;
 }
 
-/**
- * [rev 3.56] The rows of a lanjut-tanpa list, read like bacaDaftarBaris of tools/lib/saldo-awal.mjs but only in the form
- * <lembar>!<baris>: a bare row number would mean that row in every sheet.
- * @param {string} teks
- * @returns {{ jumlah: number, salah: number }} different rows, and lines in another form
- */
-function bacaDaftarLewat(teks) {
-  const baris = new Set();
-  let salah = 0;
-  for (const mentah of teks.split(/\r?\n/)) {
-    const t = mentah.trim();
-    if (t === "" || t.startsWith("#")) continue;
-    const m = /^(.+)!(\d+)$/.exec(t);
-    if (!m || m[1].trim() === "" || Number(m[2]) < 1) salah++;
-    else baris.add(`${m[1].replace(/\s+/g, " ").trim().toLowerCase()}!${Number(m[2])}`);
-  }
-  return { jumlah: baris.size, salah };
+/** The entries of a row list, split like bacaDaftarBaris of tools/lib/saldo-awal.mjs: no blank lines, no # comments. */
+const isiDaftar = (teks) => teks.split(/\r?\n/).map((t) => t.trim()).filter((t) => t !== "" && !t.startsWith("#"));
+
+/** [rev 3.56] An entry of a lanjut-tanpa list must be <lembar>!<baris>: a bare row number would mean that row in every sheet. */
+function bukanLembarBaris(t) {
+  const m = /^(.+)!(\d+)$/.exec(t);
+  return !m || m[1].trim() === "" || Number(m[2]) < 1;
 }
 
 /** Runs the load tool with its output captured. A tool that was killed or could not start counts as 1. */
@@ -208,6 +190,10 @@ function jalankanMuat(args, env) {
 
 /** What may be said in public about an error: the fixed text of our own classes, else only the class name. */
 const sebab = (err) => (err instanceof GalatWadah || err instanceof GalatPilihan ? err.message : (err?.constructor?.name ?? "unknown error"));
+
+/** A name typed by someone, for the private report: in quotes, and a sign that is not plain ASCII as its code, so that a space at
+ *  the end or a letter that only looks right can be seen. */
+const kutip = (n) => JSON.stringify(n).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 /** 2026-12-31 15:15:00 WIB */
 const jamWib = (d) => (Number.isNaN(d.getTime()) ? "(time unknown)" : `${new Date(d.getTime() + 7 * 3_600_000).toISOString().slice(0, 19).replace("T", " ")} WIB`);
@@ -237,16 +223,33 @@ export async function utama(argv, o = {}) {
 
     const awalan = `masuk/${a.toko}/`;
     const isi = new Map((await wadah.daftar(awalan)).map((x) => /** @type {const} */ ([x.nama.slice(awalan.length), x])));
-    isi.delete(""); // the console's folder marker
+    for (const n of [...isi.keys()]) if (n === "" || n.endsWith("/")) isi.delete(n); // the console's folder markers
     const ada = new Set(NAMA_BERKAS.filter((n) => isi.has(n)));
-    cetak(`Files found in ${awalan}: ${[...ada].join(", ") || "none"}; other names ignored: ${isi.size - ada.size}`);
+    const dalam = [...isi.keys()].filter((n) => n.includes("/"));
+    const takDikenal = [...isi.keys()].filter((n) => !n.includes("/") && !ada.has(n));
+    cetak(`Files found in ${awalan}: ${[...ada].join(", ") || "none"}; in deeper folders (not read): ${dalam.length}`);
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "saldo-awal-")); // mkdtemp makes it private to this user (0700)
     const letak = (n) => path.join(dir, n);
     const { args, kurang } = susunArgumen(a, ada, letak);
-    const tolak = periksaFolder(a, isi);
+    /** Uploads the private report and says where it is, or why it is not there. */
+    const unggahLaporan = async (teks) => {
+      const objek = `keluar/${a.toko}/${capWaktu(waktu())}-${a.jenis}-${a.muat ? "muat" : "coba"}.txt`;
+      try {
+        await wadah.unggah(objek, teks);
+      } catch (err) {
+        cetak(`The report could NOT be uploaded: ${sebab(err)}`);
+        return false;
+      }
+      cetak(`Report: ${objek} in the bucket ${namaWadah}`);
+      return true;
+    };
+    const tolak = periksaFolder(a, isi, takDikenal);
     if (kurang.length > 0) tolak.unshift(`Refused: needed file missing in ${awalan}: ${kurang.join(", ")}. Nothing was run.`);
     if (tolak.length > 0) {
       for (const t of tolak) cetak(t);
+      if (takDikenal.some((n) => n !== DAFTAR_LAMA)) {
+        await unggahLaporan(`=== refused, nothing was run ===\n${tolak.join("\n")}\n\n=== names in ${awalan} that this tool does not read ===\n${takDikenal.map(kutip).join("\n")}\n`);
+      }
       return 1;
     }
     if (a.jenis === "stok" && a.opname && ada.has("hitung.xlsx")) cetak("hitung.xlsx is not used: the count comes from --opname");
@@ -254,49 +257,70 @@ export async function utama(argv, o = {}) {
     const dipakai = [...ada].filter((n) => args.includes(letak(n)));
     for (const n of dipakai) {
       try {
-        fs.writeFileSync(letak(n), await wadah.unduh(awalan + n), { mode: 0o600 });
+        fs.writeFileSync(letak(n), await wadah.unduh(awalan + n, isi.get(n).generasi), { mode: 0o600 });
       } catch (err) {
-        cetak(`Refused: ${n} could not be fetched: ${sebab(err)}. Nothing was run.`);
+        // [rev 3.56] the listed version is gone: the ages checked above and the report would be those of another file
+        if (err instanceof GalatWadah && err.status === 404) cetak(`Refused: a file changed while it was being read (${n}). Run again. Nothing was run.`);
+        else cetak(`Refused: ${n} could not be fetched: ${sebab(err)}. Nothing was run.`);
         return 1;
       }
     }
 
     const daftar = dipakai.find((n) => n === DAFTAR[a.jenis]?.nama);
     const teksDaftar = daftar ? fs.readFileSync(letak(daftar), "utf8") : "";
-    if (daftar) {
-      const { jumlah, salah } = bacaDaftarLewat(teksDaftar);
-      if (salah > 0) {
-        cetak(`Refused: lines in ${daftar} that are not written <lembar>!<baris> (sheet name, exclamation mark, row number): ${salah}. Nothing was run.`);
-        return 1;
-      }
-      cetak(`Rows left out on request (${daftar}): ${jumlah}`);
+    const salah = isiDaftar(teksDaftar).filter(bukanLembarBaris).length;
+    if (salah > 0) {
+      cetak(`Refused: lines in ${daftar} that are not written <lembar>!<baris> (sheet name, exclamation mark, row number): ${salah}. Nothing was run.`);
+      return 1;
+    }
+    const juga = dipakai.find((n) => n === JUGA.nama);
+    const teksJuga = juga ? fs.readFileSync(letak(juga), "utf8") : "";
+    if (juga) cetak(`Debts confirmed as separate (lines in ${juga}): ${isiDaftar(teksJuga).length}`);
+    if (a.jenis === "stok") {
+      // [rev 3.56] periksaFolder has made sure that it is both or none
+      cetak(`Toqoo reports (laporan-penjualan.xlsx, laporan-stok-aktual.xlsx): ${ada.has("laporan-penjualan.xlsx") ? "both read; sales after the count are taken out" : "none read; sales after the count are NOT taken out"}`);
     }
 
     const h = await (o.jalankan ?? jalankanMuat)(args, env);
-    cetak(`Result: ${h.kode === 0 ? "OK" : "MASALAH or refused"}`);
-    const laporan = fs.existsSync(letak("laporan.txt")) ? fs.readFileSync(letak("laporan.txt"), "utf8") : "(none: the tool stopped before writing it)\n";
+    const adaLaporan = fs.existsSync(letak("laporan.txt"));
+    const laporan = adaLaporan ? fs.readFileSync(letak("laporan.txt"), "utf8") : "(none: the tool did not write it; see the output below)\n";
+    const baris = (adaLaporan ? laporan : h.keluar).split("\n"); // the load tool prints the same text as it writes
+    /** [rev 3.56] The number in the load tool's own line `<awalan><n>`; null when that line is not there. */
+    const angka = (awalan) => baris.find((t) => t.startsWith(awalan) && /^\d+$/.test(t.slice(awalan.length)))?.slice(awalan.length) ?? null;
+    const dilewati = daftar ? angka(AWALAN_BARIS_DILEWATI) : null;
+    if (dilewati !== null) cetak(`Rows left out on request (${daftar}): ${dilewati}`);
+    if (h.kode === KELUAR_TIDAK_DIKETAHUI) {
+      cetak("Result: NOT KNOWN");
+      cetak(TANDA_TIDAK_DIKETAHUI);
+      cetak("Do not load again, do not change the files, do not empty anything. Run the readiness check (Actions -> Periksa siap jual) and report to the builder.");
+    } else if (h.kode === KELUAR_SUDAH_DIMUAT) {
+      cetak("Result: loaded, but the load tool could not write its report");
+      cetak(SUDAH_DIMUAT);
+    } else {
+      cetak(`Result: ${h.kode === 0 ? "OK" : "MASALAH or refused"}`);
+    }
+    if (baris.includes(TANDA_DAFTAR_TIDAK_COCOK)) cetak(TANDA_DAFTAR_TIDAK_COCOK);
     // [rev 3.56] exit code 0 alone does not say that something was loaded
-    const kosong = h.kode === 0 && laporan.split("\n").includes(TANDA_KOSONG);
+    const kosong = h.kode === 0 && baris.includes(TANDA_KOSONG);
     if (kosong) cetak("NOTHING was loaded: no row to load and no batch was written. Read the report.");
-    const objek = `keluar/${a.toko}/${capWaktu(waktu())}-${a.jenis}-${a.muat ? "muat" : "coba"}.txt`;
+    const tidakDimuat = angka(AWALAN_BARIS_TIDAK_DIMUAT);
+    if (tidakDimuat !== null) cetak(`Rows not loaded in any store: ${tidakDimuat}. Read the report.`);
     const diabaikan = [...isi.keys()].filter((n) => !dipakai.includes(n));
     // names and row lists are private: only here, never through cetak
     const kepala = [
       `=== files used, from ${awalan} ===`,
-      ...(dipakai.length ? dipakai.map((n) => `${n}: uploaded ${jamWib(isi.get(n).diunggah)}, ${isi.get(n).ukuran} bytes`) : ["(none)"]), "",
+      ...(dipakai.length ? dipakai.map((n) => `${n}: uploaded ${jamWib(isi.get(n).diunggah)}, ${isi.get(n).ukuran} bytes, generation ${isi.get(n).generasi}`) : ["(none)"]), "",
       `=== names in ${awalan} that were ignored ===`,
       ...(diabaikan.length ? diabaikan : ["(none)"]), "",
       ...(daftar ? [`=== rows left out on request (${daftar}), word for word ===`, teksDaftar.trimEnd(), ""] : []),
+      ...(juga ? [`=== debts confirmed as separate (${juga}), word for word ===`, teksJuga.trimEnd(), ""] : []),
     ].join("\n");
     const teks = `${kepala}\n=== muat-saldo-awal: exit code ${h.kode} ===\n\n=== report ===\n${laporan}\n=== output ===\n${h.keluar}\n=== error output ===\n${h.galat || "(none)\n"}`;
-    try {
-      await wadah.unggah(objek, teks);
-    } catch (err) {
-      cetak(`The report could NOT be uploaded: ${sebab(err)}`);
-      if (a.muat && h.kode === 0 && !kosong) cetak("The load itself was done: do not run it again");
+    if (!(await unggahLaporan(teks))) {
+      if (h.kode === KELUAR_TIDAK_DIKETAHUI) return h.kode;
+      if (a.muat && h.kode === 0 && !kosong) cetak(SUDAH_DIMUAT);
       return 2;
     }
-    cetak(`Report: ${objek} in the bucket ${namaWadah}`);
     return kosong && a.muat ? 3 : h.kode;
   } catch (err) {
     cetak(`Refused or stopped: ${sebab(err)}`);

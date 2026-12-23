@@ -44,15 +44,15 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan, jeda = ti
 
   /**
    * [rev 3.56] Runs one storage call (request and answer) again after a temporary failure: 429, 5xx, no answer or an
-   * answer cut off. All three calls may be repeated: an upload writes the same content under the same name.
+   * answer cut off. All three calls may be repeated: an upload never overwrites, so a repeated one is stored once.
    * @template T
-   * @param {() => Promise<T>} kerja
+   * @param {(ulang: boolean) => Promise<T>} kerja `ulang`: this is not the first try
    * @returns {Promise<T>}
    */
   async function ulangi(kerja) {
     for (let i = 0; ; i++) {
       try {
-        return await kerja();
+        return await kerja(i > 0);
       } catch (err) {
         if (!(err instanceof GalatWadah && err.sementara) || i >= JEDA_MS.length) throw err;
         await jeda(JEDA_MS[i]);
@@ -85,13 +85,14 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan, jeda = ti
     /**
      * Every object whose name starts with `awalan`, all pages.
      * @param {string} awalan
-     * @returns {Promise<{ nama: string, diunggah: Date, ukuran: number }[]>} full object name, upload time, bytes
+     * @returns {Promise<{ nama: string, diunggah: Date, ukuran: number, generasi: string }[]>} full object name, upload time
+     *   ([rev 3.56] timeCreated: `updated` also moves when only the metadata changes), bytes, generation (the version of its content)
      */
     async daftar(awalan) {
       const hasil = [];
       let halaman;
       do {
-        const q = new URLSearchParams({ prefix: awalan, fields: "items(name,updated,size),nextPageToken" });
+        const q = new URLSearchParams({ prefix: awalan, fields: "items(name,timeCreated,size,generation),nextPageToken" });
         if (halaman) q.set("pageToken", halaman);
         const j = await ulangi(async () => {
           const r = await minta(`${API}/storage/v1/b/${b}/o?${q}`, "list");
@@ -101,7 +102,7 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan, jeda = ti
             throw new GalatWadah("list: the answer was cut off or is not JSON", r.status, true); // a parse error would quote the body
           }
         });
-        for (const o of j.items ?? []) hasil.push({ nama: o.name, diunggah: new Date(o.updated), ukuran: Number(o.size) });
+        for (const o of j.items ?? []) hasil.push({ nama: o.name, diunggah: new Date(o.timeCreated), ukuran: Number(o.size), generasi: o.generation });
         halaman = j.nextPageToken;
       } while (halaman);
       return hasil;
@@ -110,11 +111,12 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan, jeda = ti
     /**
      * One object's bytes; refused above BATAS_BYTE, counted while reading (the size header may be missing).
      * @param {string} nama full object name
+     * @param {string} generasi [rev 3.56] the generation the listing gave; a 404 when the object was replaced or removed since
      * @returns {Promise<Buffer>}
      */
-    unduh(nama) {
+    unduh(nama, generasi) {
       return ulangi(async () => {
-        const r = await minta(`${API}/storage/v1/b/${b}/o/${encodeURIComponent(nama)}?alt=media`, "download");
+        const r = await minta(`${API}/storage/v1/b/${b}/o/${encodeURIComponent(nama)}?${new URLSearchParams({ alt: "media", generation: generasi })}`, "download");
         const terlaluBesar = () => new GalatWadah("download: the object is larger than 20 MB");
         if (Number(r.headers.get("content-length") ?? 0) > BATAS_BYTE) {
           await r.body?.cancel().catch(() => {});
@@ -137,7 +139,8 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan, jeda = ti
     },
 
     /**
-     * Writes one object.
+     * Writes one new object. [rev 3.56] It never overwrites (ifGenerationMatch=0). A retry that finds the name taken (412) means
+     * that the earlier try was stored and only its answer was lost; on the first try the name belongs to something else.
      * @param {string} nama full object name
      * @param {Buffer | string} isi
      * @param {string} [jenis] content type
@@ -145,9 +148,15 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan, jeda = ti
     async unggah(nama, isi, jenis = "text/plain; charset=utf-8") {
       const data = Buffer.from(isi);
       if (data.length > BATAS_BYTE) throw new GalatWadah("upload: the object is larger than 20 MB");
-      const q = new URLSearchParams({ uploadType: "media", name: nama });
-      const r = await ulangi(() => minta(`${API}/upload/storage/v1/b/${b}/o?${q}`, "upload", { method: "POST", headers: { "content-type": jenis }, body: data }));
-      await r.body?.cancel().catch(() => {});
+      const q = new URLSearchParams({ uploadType: "media", name: nama, ifGenerationMatch: "0" });
+      await ulangi(async (ulang) => {
+        try {
+          const r = await minta(`${API}/upload/storage/v1/b/${b}/o?${q}`, "upload", { method: "POST", headers: { "content-type": jenis }, body: data });
+          await r.body?.cancel().catch(() => {});
+        } catch (err) {
+          if (!(ulang && err instanceof GalatWadah && err.status === 412)) throw err;
+        }
+      });
     },
   };
 }
