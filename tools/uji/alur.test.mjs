@@ -14,7 +14,7 @@ import { AKAR } from "./bantu.mjs";
 
 const baca = (n) => YAML.parse(fs.readFileSync(path.join(AKAR, ".github", "workflows", n), "utf8"));
 const teks = (n) => fs.readFileSync(path.join(AKAR, ".github", "workflows", n), "utf8");
-const ALUR = ["rilis.yml", "uji.yml", "periksa.yml", "kosongkan.yml", "akun-pertama.yml", "uji-pulih.yml"];
+const ALUR = ["rilis.yml", "uji.yml", "periksa.yml", "kosongkan.yml", "akun-pertama.yml", "uji-pulih.yml", "siapkan-produksi.yml", "muat-saldo-awal.yml", "periksa-siap.yml"];
 const rilis = baca("rilis.yml");
 const periksa = baca("periksa.yml");
 const kosongkan = baca("kosongkan.yml");
@@ -154,7 +154,7 @@ describe("kosongkan.yml (spec 11.2; delete after 3 Jan 2027)", () => {
   it("is marked for deletion after 3 Jan 2027, and started only by hand with the two typed inputs", () => {
     assert.match(teks("kosongkan.yml"), /delete after 3 Jan 2027 \(spec 11\.2\)/);
     assert.deepEqual(Object.keys(kosongkan.on), ["workflow_dispatch"]);
-    assert.deepEqual(Object.keys(kosongkan.on.workflow_dispatch.inputs).sort(), ["konfirmasi_kata", "konfirmasi_proyek"]);
+    assert.deepEqual(Object.keys(kosongkan.on.workflow_dispatch.inputs).sort(), ["konfirmasi_kata", "konfirmasi_proyek", "tanpa_pulih"]);
   });
 
   it("shares the release's concurrency group (never overlaps a release) and never cancels a running one", () => {
