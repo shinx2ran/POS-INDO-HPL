@@ -5,15 +5,24 @@ const API = "https://storage.googleapis.com";
 /** The largest object read or written. */
 export const BATAS_BYTE = 20 * 1024 * 1024;
 const BATAS_WAKTU_MS = 120_000;
+/** [rev 3.56] The waits before the 2nd to the 5th try after a temporary failure. */
+const JEDA_MS = [1000, 2000, 4000, 8000];
 
 /** A Cloud Storage problem whose message is one of this file's own fixed texts, so it may be printed. */
 export class GalatWadah extends Error {
-  /** @param {string} pesan @param {number} [status] the HTTP status, when there was an answer */
-  constructor(pesan, status) {
+  /**
+   * @param {string} pesan
+   * @param {number} [status] the HTTP status, when there was an answer
+   * @param {boolean} [sementara] trying again may help
+   */
+  constructor(pesan, status, sementara = false) {
     super(status === undefined ? pesan : `${pesan} (HTTP ${status})`);
     this.status = status;
+    this.sementara = sementara;
   }
 }
+
+const tidur = (ms) => new Promise((selesai) => setTimeout(selesai, ms));
 
 /** @type {import("firebase-admin/app").Credential | undefined} */
 let kredensial;
@@ -28,10 +37,28 @@ export async function tokenBawaan() {
 
 /**
  * @param {string} wadah the bucket's name
- * @param {{ ambil?: typeof fetch, token?: () => Promise<string> }} [opsi]
+ * @param {{ ambil?: typeof fetch, token?: () => Promise<string>, jeda?: (ms: number) => Promise<unknown> }} [opsi]
  */
-export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan } = {}) {
+export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan, jeda = tidur } = {}) {
   const b = encodeURIComponent(wadah);
+
+  /**
+   * [rev 3.56] Runs one storage call (request and answer) again after a temporary failure: 429, 5xx, no answer or an
+   * answer cut off. All three calls may be repeated: an upload writes the same content under the same name.
+   * @template T
+   * @param {() => Promise<T>} kerja
+   * @returns {Promise<T>}
+   */
+  async function ulangi(kerja) {
+    for (let i = 0; ; i++) {
+      try {
+        return await kerja();
+      } catch (err) {
+        if (!(err instanceof GalatWadah && err.sementara) || i >= JEDA_MS.length) throw err;
+        await jeda(JEDA_MS[i]);
+      }
+    }
+  }
 
   /** One signed request; anything but a 2xx answer is a GalatWadah. */
   async function minta(url, kerja, init = {}) {
@@ -45,11 +72,11 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan } = {}) {
     try {
       r = await ambil(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${t}` }, signal: AbortSignal.timeout(BATAS_WAKTU_MS) });
     } catch {
-      throw new GalatWadah(`${kerja}: no answer from Cloud Storage`);
+      throw new GalatWadah(`${kerja}: no answer from Cloud Storage`, undefined, true);
     }
     if (!r.ok) {
       await r.body?.cancel().catch(() => {});
-      throw new GalatWadah(`${kerja}: refused by Cloud Storage`, r.status);
+      throw new GalatWadah(`${kerja}: refused by Cloud Storage`, r.status, r.status === 429 || r.status >= 500);
     }
     return r;
   }
@@ -58,25 +85,26 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan } = {}) {
     /**
      * Every object whose name starts with `awalan`, all pages.
      * @param {string} awalan
-     * @returns {Promise<string[]>} full object names
+     * @returns {Promise<{ nama: string, diunggah: Date, ukuran: number }[]>} full object name, upload time, bytes
      */
     async daftar(awalan) {
-      const nama = [];
+      const hasil = [];
       let halaman;
       do {
-        const q = new URLSearchParams({ prefix: awalan, fields: "items(name),nextPageToken" });
+        const q = new URLSearchParams({ prefix: awalan, fields: "items(name,updated,size),nextPageToken" });
         if (halaman) q.set("pageToken", halaman);
-        const r = await minta(`${API}/storage/v1/b/${b}/o?${q}`, "list");
-        let j;
-        try {
-          j = await r.json();
-        } catch {
-          throw new GalatWadah("list: the answer was cut off or is not JSON", r.status); // a parse error would quote the body
-        }
-        for (const o of j.items ?? []) nama.push(o.name);
+        const j = await ulangi(async () => {
+          const r = await minta(`${API}/storage/v1/b/${b}/o?${q}`, "list");
+          try {
+            return await r.json();
+          } catch {
+            throw new GalatWadah("list: the answer was cut off or is not JSON", r.status, true); // a parse error would quote the body
+          }
+        });
+        for (const o of j.items ?? []) hasil.push({ nama: o.name, diunggah: new Date(o.updated), ukuran: Number(o.size) });
         halaman = j.nextPageToken;
       } while (halaman);
-      return nama;
+      return hasil;
     },
 
     /**
@@ -84,26 +112,28 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan } = {}) {
      * @param {string} nama full object name
      * @returns {Promise<Buffer>}
      */
-    async unduh(nama) {
-      const r = await minta(`${API}/storage/v1/b/${b}/o/${encodeURIComponent(nama)}?alt=media`, "download");
-      const terlaluBesar = () => new GalatWadah("download: the object is larger than 20 MB");
-      if (Number(r.headers.get("content-length") ?? 0) > BATAS_BYTE) {
-        await r.body?.cancel().catch(() => {});
-        throw terlaluBesar();
-      }
-      const potongan = [];
-      let n = 0;
-      try {
-        for await (const p of r.body ?? []) {
-          n += p.length;
-          if (n > BATAS_BYTE) throw terlaluBesar();
-          potongan.push(p);
+    unduh(nama) {
+      return ulangi(async () => {
+        const r = await minta(`${API}/storage/v1/b/${b}/o/${encodeURIComponent(nama)}?alt=media`, "download");
+        const terlaluBesar = () => new GalatWadah("download: the object is larger than 20 MB");
+        if (Number(r.headers.get("content-length") ?? 0) > BATAS_BYTE) {
+          await r.body?.cancel().catch(() => {});
+          throw terlaluBesar();
         }
-      } catch (err) {
-        if (err instanceof GalatWadah) throw err;
-        throw new GalatWadah("download: the answer was cut off", r.status);
-      }
-      return Buffer.concat(potongan);
+        const potongan = [];
+        let n = 0;
+        try {
+          for await (const p of r.body ?? []) {
+            n += p.length;
+            if (n > BATAS_BYTE) throw terlaluBesar();
+            potongan.push(p);
+          }
+        } catch (err) {
+          if (err instanceof GalatWadah) throw err;
+          throw new GalatWadah("download: the answer was cut off", r.status, true);
+        }
+        return Buffer.concat(potongan);
+      });
     },
 
     /**
@@ -116,7 +146,7 @@ export function bukaWadah(wadah, { ambil = fetch, token = tokenBawaan } = {}) {
       const data = Buffer.from(isi);
       if (data.length > BATAS_BYTE) throw new GalatWadah("upload: the object is larger than 20 MB");
       const q = new URLSearchParams({ uploadType: "media", name: nama });
-      const r = await minta(`${API}/upload/storage/v1/b/${b}/o?${q}`, "upload", { method: "POST", headers: { "content-type": jenis }, body: data });
+      const r = await ulangi(() => minta(`${API}/upload/storage/v1/b/${b}/o?${q}`, "upload", { method: "POST", headers: { "content-type": jenis }, body: data }));
       await r.body?.cancel().catch(() => {});
     },
   };

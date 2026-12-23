@@ -7,6 +7,11 @@
 # masuk/<TOKO>/, and the full report goes back to the same bucket, folder keluar/<TOKO>/. This log shows only the
 # tool's fixed sentences. No input of this form is private.
 #
+# [rev 3.56] The run is refused, with nothing loaded, when the folder holds a second copy of a file it uses (a name like
+# "hitung (1).xlsx"), only one of the two Toqoo reports, or a list of rows to leave out that is not right for this load.
+# Those lists are lanjut-tanpa-stok.txt and lanjut-tanpa-piutang.txt: every line <lembar>!<baris>, uploaded after the
+# Excel file they belong to. A run that ends with exit code 3 was done but had no row to load: NOTHING was loaded.
+#
 # Started only by hand: Actions -> Muat saldo awal -> Run workflow, from the default branch, by the owner's account, as
 # a first attempt (no Re-run). Without "muat" it only looks: nothing is written to the database. Production also needs
 # its project id typed in. Same sign-in as the release (workload identity, no key, no secret) and the same concurrency
@@ -41,7 +46,7 @@ on:
         type: string
         default: ""
       opname:
-        description: "stok only: the id of an approved opening count made with links (then hitung.xlsx is not used)"
+        description: "stok only: the id of an approved opening count made with links (then hitung.xlsx is not used and lanjut-tanpa-stok.txt must not be there)"
         type: string
         default: ""
       nomor_batch:
