@@ -15,8 +15,9 @@
 //
 // The exports are the shop's private data: the terminal gets counts, dates, reasons and codes only, never a name, a
 // price or a total. Those are in the --laporan file, which must lie outside the (public) repository or under .lokal/.
-// Exit code 0 only when every day of the chosen notas is COCOK and no nota was refused, else 1; a chosen day the file does
-// not hold is a warning. Ctrl+C (or SIGTERM) finishes the nota under way, closes the drawer and writes the report; a second
+// Exit code 0 only when every day of the chosen notas is COCOK and no nota was refused, else 1; a day the file does not hold
+// and fewer than two weeks of days are warnings. [rev 3.56] Only one sheet is read: with sales on a second visible sheet
+// nothing is replayed (put all days on one sheet, or run once per file). Ctrl+C (or SIGTERM) finishes the nota under way, closes the drawer and writes the report; a second
 // one stops at once. Today's prices are safe either way.
 import fs from "node:fs";
 import path from "node:path";

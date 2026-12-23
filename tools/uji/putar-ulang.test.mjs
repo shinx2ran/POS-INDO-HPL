@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { terapkanSql } from "../lib/migrasi.mjs";
-import { DAFTAR, LEWATI, jadwalkan, rencanaBarang } from "../lib/putar-ulang.mjs";
+import { DAFTAR, LEWATI, bacaNotaToqoo, jadwalkan, petakanNota, rencanaBarang } from "../lib/putar-ulang.mjs";
 import { AKAR, PEMILIK_UJI, bukaKlien, dbBaru, folderSementara, jalankanAlat, siapkanServer } from "./bantu.mjs";
 import { TOKO_ID, UID, W0, aksiPada, buatXlsx, dbDunia, salinDb, serial, tulisBerkas } from "./saldo-bantu.mjs";
 
@@ -93,6 +93,7 @@ function jalan(url, args, { lingkungan = ["--lingkungan", "lokal"], peran = true
   TOTAL_TERLIHAT.push(h.semua.split("\n").filter((b) => !b.startsWith("putar-ulang on ")).join("\n")); // that line holds the test database's name
   return h;
 }
+const barisAkhir = (h) => h.keluar.trimEnd().split("\n").at(-1);
 const lap = (nama) => path.join(dir, nama);
 const baca = (nama) => fs.readFileSync(lap(nama), "utf8");
 async function salinan(nama) {
@@ -282,6 +283,27 @@ describe("--coba and --siapkan", () => {
       { nama: "Engsel Kuat Uji", nama_toqoo: "Engsel Kuat Uji", satuan_dasar: "buah", pecahan: true, satuan: "buah 1", harga: "7000" },
     ]);
   });
+  it("--siapkan takes the first sale price above 0; an item sold only at 0 is not made and is listed", async () => {
+    const nol = await dbBaru("putar_nol");
+    const kn = await bukaKlien(nol.url);
+    buang.push(async () => { await kn.end(); await nol.hapus(); });
+    await kn.query(`SET ROLE ${PEMILIK_UJI}`);
+    await terapkanSql(kn, { lingkungan: "lokal", cetak: () => {} });
+    // Lem is first given away (0), then sold: 1 x 10.000 + 1 x 0 = 10.000; 3 x 5.000 = 15.000; the day 25.000. Lembar is only
+    // ever given away, so its nota (10.000) is skipped
+    const jual = tulisBerkas(dir, "nol.xlsx", laporanPenjualan([
+      nota("TQ-R1", D1, "09:00", [["Engsel Kuat Uji", 10000, 1, 10000], ["Lem Super Uji", 0, 1, 0]], { total: 10000 }),
+      nota("TQ-R2", D1, "10:00", [["Lem Super Uji", 5000, 3, 15000]], { total: 15000 }),
+      nota("TQ-R3", D1, "11:00", [["Engsel Kuat Uji", 10000, 1, 10000], ["Lembar Kilap Uji", 0, 1, 0]], { total: 10000 }),
+    ]));
+    const h = jalan(nol.url, ["--penjualan", jual, "--siapkan", "--batas-lewati", "40", "--laporan", lap("nol.txt")]);
+    assert.equal(h.status, 0, h.semua);
+    assert.match(h.keluar, /Items made by --siapkan: 2, of which allow fractions: 0; sold products not made: 1\n/);
+    const t = baca("nol.txt");
+    assert.match(t, /Products sold but not made[^\n]*\n {2}Lembar Kilap Uji: tidak ada Harga Jual di atas 0 yang terbaca\n/);
+    assert.match(t, /2026-11-30: COCOK \| 2 nota replayed, 0 refused, 1 skipped \| app Rp 25\.000 \| Toqoo Rp 25\.000/);
+    assert.deepEqual((await kn.query("SELECT harga::text AS harga FROM harga h JOIN barang b ON b.id = h.barang_id WHERE b.nama = 'Lem Super Uji' AND h.sumber = 'impor'")).rows, [{ harga: "5000" }]);
+  });
   it("--siapkan is refused where items exist and with --cloud", async () => {
     const lama = await jejak(k);
     const h = jalan(kosong.url, ["--siapkan"]);
@@ -372,7 +394,7 @@ describe("what was not compared", () => {
     const h = jalan(d.url, ["--penjualan", jual]);
     assert.equal(h.status, 0, h.semua);
     assert.match(h.keluar, /2026-11-30 {2}COCOK {2}7 nota replayed, 0 refused, 3 skipped\n/);
-    assert.match(h.keluar, /\n7 of 10 notas compared, all COCOK; 3 not compared\.\n/);
+    assert.equal(barisAkhir(h), "7 of 10 notas compared, all COCOK; 3 not compared. Days compared: 1 (2026-11-30 to 2026-11-30).");
     for (const b of ["101", "-1", "sepuluh", "1.5"]) {
       const s = jalan(d.url, [`--batas-lewati=${b}`]);
       assert.equal(s.status, 1);
@@ -387,21 +409,117 @@ describe("what was not compared", () => {
     assert.match(h.keluar, /2026-11-30 {2}ADA YANG DITOLAK {2}1 nota replayed, 1 refused, 0 skipped\n/);
     assert.match(baca("tolak.txt"), /2026-11-30: ADA YANG DITOLAK .*Toqoo's total of the refused notas Rp 10\.500/);
   });
-  it("chosen days without a nota and a second sheet of the same headings are warned about", async () => {
+  it("chosen days without a nota are warned about", async () => {
     const d = await salinan("putar_rentang");
-    const jual = tulisBerkas(dir, "lembar.xlsx", buatXlsx([
-      { nama: "Pekan Satu Uji", baris: [KOLOM, ...lem("TQ-F1", D1, "09:00"), ...lem("TQ-F2", D3, "09:00")] },
-      { nama: "Pekan Dua Uji", baris: [KOLOM, ...lem("TQ-F3", D4, "09:00")] }]));
+    const jual = berkas("rentang.xlsx", [lem("TQ-F1", D1, "09:00"), lem("TQ-F2", D3, "09:00")]);
     const h = jalan(d.url, ["--penjualan", jual, "--dari", D1, "--sampai", "2026-12-04", "--laporan", lap("rentang.txt")]);
     assert.equal(h.status, 0, h.semua); // a warning: the shop may have been closed
     const kosong = "2026-12-01, 2026-12-03, 2026-12-04";
     assert.match(h.keluar, new RegExp(`WARNING: chosen days without any nota in the file \\(shop closed, or missing from the export\\?\\): ${kosong}\n`));
-    assert.match(h.keluar, /WARNING: other visible sheets of Laporan Penjualan with the same headings, NOT read \(only the first one is\): 1\n/);
-    assert.match(h.keluar, /2 of 2 notas compared, all COCOK; 0 not compared\. Chosen days without any nota: 3\./);
-    assert.doesNotMatch(h.keluar, /Pekan/);
-    const t = baca("rentang.txt");
-    assert.ok(t.includes(kosong));
-    assert.match(t, /Pekan Dua Uji/);
+    assert.equal(barisAkhir(h), "2 of 2 notas compared, all COCOK; 0 not compared. Days compared: 2 (2026-11-30 to 2026-12-02). Chosen days without any nota: 3.");
+    assert.ok(baca("rentang.txt").includes(kosong));
+  });
+  it("a second sheet of the same headings fails the run before anything is replayed, and the last line says why", async () => {
+    const d = await salinan("putar_lembar");
+    // Pekan Satu holds one nota of 1.000 (D1), Pekan Dua one of 2.000 (D2): a verdict on the first alone would leave 2.000 out
+    const jual = tulisBerkas(dir, "lembar.xlsx", buatXlsx([
+      { nama: "Pekan Satu Uji", baris: [KOLOM, ...lem("TQ-F1", D1, "09:00")] },
+      { nama: "Pekan Dua Uji", baris: [KOLOM, ...lem("TQ-F3", D2, "09:00", 2000)] }]));
+    const lama = await jejak(d.k);
+    for (const args of [[], ["--dari", D1, "--sampai", D1], ["--coba"]]) {
+      const h = jalan(d.url, ["--penjualan", jual, ...args, "--laporan", lap("lembar.txt")]);
+      assert.equal(h.status, 1, h.semua);
+      assert.equal(barisAkhir(h), "NOT passed: other visible sheets of Laporan Penjualan with the same headings that were not read (only the first one is): 1. Nothing was replayed. Put all days on one sheet, or run once per file.");
+      assert.doesNotMatch(h.keluar, /COCOK|Pekan/);
+      assert.match(baca("lembar.txt"), /Pekan Dua Uji[^]*NOT passed: other visible sheets/);
+    }
+    assert.deepEqual(await jejak(d.k), lama);
+    // a sale without a No Invoice on it is a sale left out too
+    const tanpaNo = tulisBerkas(dir, "lembar-tanpa-no.xlsx", buatXlsx([{ nama: "Pekan Satu Uji", baris: [KOLOM, ...lem("TQ-F1", D1, "09:00")] }, { nama: "Pekan Dua Uji", baris: [KOLOM, ...lem(null, D2, "09:00")] }]));
+    assert.equal(jalan(d.url, ["--penjualan", tanpaNo, "--coba"]).status, 1);
+    // a second sheet with the headings only holds no sale: nothing is left out
+    const hampa = tulisBerkas(dir, "lembar-hampa.xlsx", buatXlsx([{ nama: "Pekan Satu Uji", baris: [KOLOM, ...lem("TQ-F1", D1, "09:00")] }, { nama: "Pekan Dua Uji", baris: [KOLOM] }]));
+    assert.equal(jalan(d.url, ["--penjualan", hampa]).status, 0);
+  });
+  it("a day missing inside the file is warned about without --dari and --sampai too, and with only one of them", async () => {
+    const d = await salinan("putar_bolong");
+    const jual = berkas("bolong.xlsx", [lem("TQ-H1", D1, "09:00"), lem("TQ-H2", D3, "09:00")]);
+    for (const [args, kosong] of [[[], [D2]], [["--sampai", D4], [D2, D4]], [["--dari", "2026-11-29"], ["2026-11-29", D2]]]) {
+      const h = jalan(d.url, ["--penjualan", jual, "--coba", ...args]);
+      assert.equal(h.status, 0, h.semua);
+      assert.ok(h.keluar.includes(`WARNING: chosen days without any nota in the file (shop closed, or missing from the export?): ${kosong.join(", ")}\n`), h.keluar);
+      assert.equal(barisAkhir(h), `Ready for the real run: 2 of 2 notas to replay; 0 left out. Days to replay: 2 (2026-11-30 to 2026-12-02). Chosen days without any nota: ${kosong.length}.`);
+    }
+    const h = jalan(d.url, ["--penjualan", jual]);
+    assert.equal(h.status, 0, h.semua);
+    assert.match(h.keluar, /export\?\): 2026-12-01\n/);
+    assert.match(h.keluar, /WARNING: go-live check 4 wants two weeks of sales \(at least 12 days with notas\); days compared: 2\n/);
+  });
+  it("a wrong year in the file does not fill the terminal with days; the report has them all", async () => {
+    const d = await salinan("putar_tahun");
+    const h = jalan(d.url, ["--penjualan", berkas("tahun.xlsx", [lem("TQ-T1", D1, "09:00"), lem("TQ-T2", "2027-11-30", "09:00")]), "--coba", "--laporan", lap("tahun.txt")]);
+    assert.match(h.keluar, /export\?\): 2026-12-01, [^\n]*, 2026-12-31 and 333 more\n/); // 364 days between the two, 31 of them shown
+    assert.match(baca("tahun.txt"), /2026-12-01, [^\n]*, 2027-11-29\n/);
+  });
+  it("two weeks with a closed Sunday (go-live check 4) pass without the two-weeks warning; 11 days get it", async () => {
+    const d = await salinan("putar_dua_pekan");
+    // Mon 30 Nov to Sat 12 Dec without Sun 6 Dec: 12 days, one nota of 1.000 each
+    const hari = Array.from({ length: 13 }, (_, i) => (i === 0 ? D1 : `2026-12-${String(i).padStart(2, "0")}`)).filter((x) => x !== "2026-12-06");
+    const jual = berkas("pekan.xlsx", hari.map((x, i) => lem(`TQ-W${i}`, x, "09:00")));
+    const c = jalan(d.url, ["--penjualan", jual, "--coba", "--sampai", "2026-12-11"]);
+    assert.match(c.keluar, /WARNING: go-live check 4 wants two weeks of sales \(at least 12 days with notas\); days to replay: 11\n/);
+    const h = jalan(d.url, ["--penjualan", jual]);
+    assert.equal(h.status, 0, h.semua);
+    assert.doesNotMatch(h.keluar, /go-live check 4/);
+    assert.equal(barisAkhir(h), "12 of 12 notas compared, all COCOK; 0 not compared. Days compared: 12 (2026-11-30 to 2026-12-12). Chosen days without any nota: 1.");
+  });
+  it("an invoice number with two dates counts as skipped on both days, so a day that has nothing else is TIDAK DIUJI", async () => {
+    const d = await salinan("putar_dua_tanggal");
+    // D1: ten notas of 1.000 (10.000) and one line of TQ-X; D2: only the other line of TQ-X
+    const jual = berkas("dua-tanggal.xlsx", [...sepuluh((i) => lem(`TQ-I${i}`, D1, jam(i))), lem("TQ-X", D1, "20:00"), lem("TQ-X", D2, "09:00")]);
+    const sehari = jalan(d.url, ["--penjualan", jual, "--coba", "--sampai", D1]); // D2 is not chosen
+    assert.equal(sehari.status, 0, sehari.semua);
+    assert.doesNotMatch(sehari.keluar, /2026-12-01/);
+    const h = jalan(d.url, ["--penjualan", jual, "--laporan", lap("dua-tanggal.txt")]);
+    assert.equal(h.status, 1, h.semua);
+    assert.match(h.keluar, /2026-11-30 {2}COCOK {2}10 nota replayed, 0 refused, 1 skipped\n2026-12-01 {2}TIDAK DIUJI {2}0 nota replayed, 0 refused, 1 skipped \(1 of 1 for a mapping reason, limit 10%\)\n/);
+    assert.match(h.keluar, /skipped, Tgl Transaksi tidak sama: 1\n/);
+    assert.match(barisAkhir(h), /^NOT passed: 10 of 11 notas compared; 1 not compared\. Days compared: 1 \(2026-11-30 to 2026-11-30\)\./);
+    assert.match(baca("dua-tanggal.txt"), /2026-11-30: COCOK .*app Rp 10\.000 \| Toqoo Rp 10\.000/);
+  });
+  it("an unreadable figure gives its day its own word and fails the run, also on a line whose name or unit is unknown", async () => {
+    const d = await salinan("putar_angka");
+    // one nota of ten per day has the price "abc" (10%, within the limit): D1 a known item, D2 an unknown name, D3 an
+    // unknown unit; the other nine are 1.000 each, 9.000 a day. D4: nothing but such a nota
+    const rusak = (no, hari, nama) => nota(no, hari, "20:00", [[nama, "abc", 1, 1000]], { total: 1000 });
+    const jual = berkas("angka.xlsx", [
+      ...[[D1, "Lem Super Uji"], [D2, "Barang Hilang Uji"], [D3, "Baut Dua Satuan Uji"]].flatMap(([hari, nama], n) =>
+        [...sepuluh((i) => i).slice(1).map((i) => lem(`TQ-J${n}${i}`, hari, jam(i))), rusak(`TQ-K${n}`, hari, nama)]),
+      rusak("TQ-K3", D4, "Lem Super Uji")]);
+    const c = jalan(d.url, ["--penjualan", jual, "--coba", "--sampai", D1]);
+    assert.equal(c.status, 1);
+    assert.match(c.keluar, /2026-11-30 {2}ANGKA TIDAK TERBACA {2}9 nota to replay, 1 skipped\n/);
+    const h = jalan(d.url, ["--penjualan", jual, "--laporan", lap("angka.txt")]);
+    assert.equal(h.status, 1, h.semua);
+    for (const hari of [D1, D2, D3]) assert.ok(h.keluar.includes(`${hari}  ANGKA TIDAK TERBACA  9 nota replayed, 0 refused, 1 skipped\n`), h.keluar);
+    assert.ok(h.keluar.includes(`${D4}  ANGKA TIDAK TERBACA  0 nota replayed, 0 refused, 1 skipped\n`), h.keluar);
+    assert.match(h.keluar, /skipped, angka tidak terbaca: 4\n/);
+    assert.match(barisAkhir(h), /^NOT passed: 27 of 31 notas compared; 4 not compared\./);
+    assert.doesNotMatch(h.keluar, /COCOK/);
+    assert.match(baca("angka.txt"), /2026-12-01: ANGKA TIDAK TERBACA .*app Rp 9\.000 \| Toqoo Rp 9\.000/);
+  });
+  it("an unreadable figure is not hidden by two dates or by differing /Inv figures either; a return stays a return", () => {
+    const buruk = [["Lem Super Uji", "abc", 1, 1000], ["Lem Super Uji", 1000, 1, 1000]];
+    const satu = [["Lem Super Uji", 1000, 1, 1000], ["Lem Super Uji", 1000, 1, 1000]];
+    const { nota: n } = bacaNotaToqoo(berkas("sembunyi.xlsx", [
+      nota("TQ-L1", D1, "09:00", buruk, { total: 2000, ubah: (r, i) => { r[1] = serial(i ? D2 : D1); } }),
+      nota("TQ-L2", D1, "09:00", buruk, { total: 2000, ubah: (r, i) => { r[16] = 2000 + i; } }),
+      nota("TQ-L3", D1, "09:00", satu, { total: 2000, ubah: (r, i) => { if (i) r[16] = "abc"; } }), // Total Price/Inv 2.000 and "abc"
+      nota("TQ-L4", D1, "09:00", satu, { total: 2000, ubah: (r, i) => { if (i) r[16] = null; } }), // 2.000 and blank: not the same, no figure
+      nota("TQ-L5", D1, "09:00", buruk, { total: 2000, retur: "RT-1" }),
+    ]));
+    const lewat = n.map((x) => petakanNota(x, { nama: new Map(), satuan: new Map() }, new Map()).lewati);
+    assert.deepEqual(lewat, [LEWATI.angka, LEWATI.angka, LEWATI.angka, LEWATI.inv, LEWATI.retur]);
   });
   it("an invoice line without a name and with an unreadable date stops the run; a total row does not", async () => {
     const d = await salinan("putar_takbaca");
@@ -413,6 +531,54 @@ describe("what was not compared", () => {
     const baik = jalan(d.url, ["--penjualan", berkas("total.xlsx", [lem("TQ-G1", D1, "09:00"), tanpa("TOTAL")])]);
     assert.equal(baik.status, 0, baik.semua);
     assert.match(baik.keluar, /1 of 1 notas compared/);
+  });
+});
+
+describe("twin items (kembaran)", () => {
+  // Pairs: TOKO2's item names the CV's as its twin; the Toqoo name sits on one of the two
+  let d;
+  before(async () => {
+    d = await salinan("putar_kembar");
+    const { CV, TOKO2 } = TOKO_ID;
+    await aksiPada(d.k, TOKO2, "simpan_toko", { versi: 1, mulai_jual: D1, stok_minus: "peringatan", batas_diskon_bebas: 9e12, batas_diskon_bebas_persen: 100, batas_ongkir_bebas: 100_000_000 });
+    await aksiPada(d.k, TOKO2, "tambah_pengaturan_pajak", { versi: 1, berlaku_mulai: D1, pkp: false });
+    const barang = (toko, kode, satuan, kembaran, toqoo) => aksiPada(d.k, toko, "simpan_barang", { versi: 1, satuan: [{ id: null, satuan, isi: "1" }], kode_toqoo: toqoo ? [toqoo] : [],
+      barang: { id: null, kode, nama: `Barang ${kode}`, kategori: "Uji", satuan_dasar: satuan, qty_pecahan_boleh: false, ...(kembaran ? { kembaran_kode: kembaran } : {}) } });
+    const nama = (toko, kode, n) => aksiPada(d.k, toko, "impor_barang", { versi: 1, batch_impor: `uji-${kode}`, toqoo: [{ baris: 2, kode_toqoo: kode, nama_toqoo: n }] });
+    await barang(TOKO2, "PU-C-P", "kaleng", "PU-C"); // the CV's PU-C holds "Lem Super Uji"
+    await barang(CV, "PU-K", "kaleng");
+    await barang(TOKO2, "PU-K-P", "kaleng", "PU-K", "TQ-PU-K"); // here TOKO2's item holds the name
+    await nama(TOKO2, "TQ-PU-K", "Lem Kuning Uji");
+    await barang(TOKO2, "PU-A-P", "batang", "PU-A", "TQ-PU-A-P"); // a name of its own: the twin's is not taken
+    await nama(TOKO2, "TQ-PU-A-P", "Papan Lama Uji");
+    await barang(TOKO2, "PU-D-P", "buah", "PU-D"); // takes "Engsel Kuat Uji", which PU-Z has too
+    await barang(TOKO2, "PU-Z", "buah", null, "TQ-PU-Z");
+    await nama(TOKO2, "TQ-PU-Z", "Engsel Kuat Uji");
+    await barang(TOKO2, "PU-B-P", "lembar", "PU-B"); // its twin is switched off
+    const b = (await d.k.query("SELECT b.id, s.id AS satuan FROM barang b JOIN satuan_jual s ON s.barang_id = b.id WHERE b.kode = 'PU-B'")).rows[0];
+    await aksiPada(d.k, CV, "simpan_barang", { versi: 1, barang: { id: b.id, kode: "PU-B", nama: "Barang PU-B", kategori: "Uji", satuan_dasar: "lembar", qty_pecahan_boleh: false, aktif: false },
+      satuan: [{ id: b.satuan, satuan: "lembar", isi: "1" }], kode_toqoo: ["TQ-PU-B"] });
+  });
+  const satu = (no, hari, jam, nama, harga, qty) => nota(no, hari, jam, [[nama, harga, qty, harga * qty]], { total: harga * qty });
+
+  it("an item without a Toqoo name of its own is sold under the name of its twin, from either end of the link", async () => {
+    // TOKO2: 3 x 12.500 = 37.500 on PU-C-P (name on the CV's item) + 2 x 4.000 = 8.000 on PU-K-P = 45.500
+    const dua = tulisBerkas(dir, "kembar-dua.xlsx", laporanPenjualan([satu("TQ-M1", D1, "09:00", "Lem Super Uji", 12500, 3), satu("TQ-M2", D1, "10:00", "Lem Kuning Uji", 4000, 2)]));
+    const h = jalan(d.url, ["--penjualan", dua, "--toko", "TOKO2", "--laporan", lap("kembar.txt")]);
+    assert.equal(h.status, 0, h.semua);
+    assert.match(baca("kembar.txt"), /2026-11-30: COCOK \| 2 nota replayed, 0 refused, 0 skipped \| app Rp 45\.500 \| Toqoo Rp 45\.500 \| selisih Rp 0/);
+    // the CV: 2 x 4.000 = 8.000 on PU-K, whose name sits on TOKO2's item
+    const cv = tulisBerkas(dir, "kembar-cv.xlsx", laporanPenjualan([satu("TQ-M3", D1, "09:00", "Lem Kuning Uji", 4000, 2)]));
+    const c = jalan(d.url, ["--penjualan", cv]);
+    assert.equal(c.status, 0, c.semua);
+    const jual = (await d.k.query("SELECT t.kode AS toko, b.kode_barang AS barang, n.total::text AS total FROM nota n JOIN toko t ON t.id = n.toko_id JOIN baris_nota b ON b.nota_id = n.id ORDER BY 1, 2")).rows;
+    assert.deepEqual(jual, [{ toko: "CV", barang: "PU-K", total: "8000" }, { toko: "TOKO2", barang: "PU-C-P", total: "37500" }, { toko: "TOKO2", barang: "PU-K-P", total: "8000" }]);
+  });
+  it("a name that then fits two items is nama ganda; a name of its own or a twin switched off gives none", () => {
+    const jual = tulisBerkas(dir, "kembar-lewat.xlsx", laporanPenjualan([satu("TQ-N1", D2, "09:00", "Engsel Kuat Uji", 7000, 1), satu("TQ-N2", D2, "10:00", "Papan Jati Uji", 25000, 1), satu("TQ-N3", D2, "11:00", "Lembar Kilap Uji", 40000, 1)]));
+    const h = jalan(d.url, ["--penjualan", jual, "--toko", "TOKO2", "--coba"]);
+    assert.equal(h.status, 1, h.semua);
+    assert.match(h.keluar, /skipped, nama ganda: 1\n {2}skipped, nama tidak cocok: 2\n/);
   });
 });
 
@@ -495,6 +661,13 @@ describe("the logic on its own", () => {
     const r = rencanaBarang(jual, jual, [{ kunci: "kuas uji", satuan: new Set(["bh"]) }, { kunci: "kuas uji", satuan: new Set(["ktk"]) }, { kunci: "lain uji", satuan: new Set() }, { kunci: "tak terjual", satuan: new Set(["bh"]) }]);
     assert.deepEqual(r.barang.map((x) => [x.kode, x.kunci, x.satuan]), [["PU-00001", "kuas uji", "bh"], ["PU-00002", "kuas uji", "kotak"]]);
     assert.deepEqual(r.tidakDibuat, [{ nama: "Lain Uji", sebab: "tidak punya tepat satu Satuan" }]);
+  });
+  it("an item's import price is its first sale price above 0, never 0", () => {
+    const b = (nama, harga, baris) => ({ baris, nama, kunci: nama.toLowerCase(), qty: 1000n, harga });
+    const jual = [{ hari: D1, ms: 1, telat: false, baris: [b("Lem Uji", 0n, 4), b("Lem Uji", null, 5), b("Lem Uji", 5000n, 6), b("Lem Uji", 4000n, 7), b("Bonus Uji", 0n, 8), b("Kabur Uji", null, 9)] }];
+    const r = rencanaBarang(jual, jual, ["lem uji", "bonus uji", "kabur uji"].map((kunci) => ({ kunci, satuan: new Set(["bh"]) })));
+    assert.deepEqual(r.barang.map((x) => [x.nama, x.harga]), [["Lem Uji", 5000n]]);
+    assert.deepEqual(r.tidakDibuat, ["Bonus Uji", "Kabur Uji"].map((nama) => ({ nama, sebab: "tidak ada Harga Jual di atas 0 yang terbaca" })));
   });
 });
 
