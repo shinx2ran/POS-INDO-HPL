@@ -13,7 +13,7 @@
 //        [--penjualan laporan-penjualan.xlsx --stok-toqoo laporan-stok-aktual.xlsx] [--muat]
 //   node tools/muat-saldo-awal.mjs stok --toko CV --stok-nol [--muat]
 //   node tools/muat-saldo-awal.mjs piutang_awal --toko CV --pelanggan templat-pelanggan.xlsx [--muat]
-//   node tools/muat-saldo-awal.mjs modal_awal --toko CV --jumlah 500000 [--muat]
+//   node tools/muat-saldo-awal.mjs modal_awal --toko CV [--jumlah 500000] [--muat]
 //
 //   common:  --nomor-batch <n>        default <KODE>-STOK-<n> / -PIUTANG-<n> / -MODAL-<n>, the next free one
 //            --tanggal <YYYY-MM-DD>   the batch date, default today (WIB); every row is dated before it
@@ -36,6 +36,7 @@
 //            --tanggal-hitung <YYYY-MM-DD>   with --hitung and --penjualan: the count day; each row's time is its Jam
 //   piutang_awal: --muat-juga <file>  rows of customers who already have Piutang awal, confirmed as separate debts
 //                 --hari-jual-pertama <date>  due date of a row without one (default 2027-01-03 for both stores: they start together, owner decision 8 Dec)
+//   modal_awal:   --jumlah <Rp>       default the store's own Modal awal laci (toko.modal_awal_default, Pengaturan toko)
 //   connection (as terapkan-sql): --url <pg url> [--peran <role>] [--lingkungan lokal|latihan]
 //            --cloud --lingkungan latihan|produksi [--instance ...] [--pengguna ...]
 //
@@ -136,7 +137,7 @@ async function utama(argv) {
   if (a["hari-jual-pertama"] !== undefined && !tanggalSah(a["hari-jual-pertama"])) throw new Error("--hari-jual-pertama must be a date written YYYY-MM-DD");
   // the files each jenis needs, checked before any connection
   const stokNol = a["stok-nol"];
-  const butuh = { stok: stokNol ? [] : ["barang"], piutang_awal: ["pelanggan"], modal_awal: ["jumlah"] }[jenis];
+  const butuh = { stok: stokNol ? [] : ["barang"], piutang_awal: ["pelanggan"], modal_awal: a.jumlah === undefined ? [] : ["jumlah"] }[jenis];
   if (stokNol) {
     if (jenis !== "stok") throw new Error("--stok-nol is for stok only");
     // decision 326 names the CV only: Toko kedua opens with its counted old stock, and an empty batch there would mark it
@@ -283,11 +284,13 @@ async function utama(argv) {
         for (const k of siap.kembar) lap.tulis(`Periksa: pelanggan, Tanggal jual dan Sisa yang sama muncul dua kali di baris ${k.join(", ")} (mungkin benar).`);
       }
     } else {
-      siap = siapkanModal(a.jumlah);
+      const bawaan = a.jumlah === undefined;
+      siap = siapkanModal(bawaan ? (await klien.query("SELECT modal_awal_default::text AS m FROM toko WHERE id = $1", [toko.id])).rows[0].m : a.jumlah);
       berkasSha256 = hashModal(toko.kode, siap.jumlah, nomorBatch);
       siap.masalah = [];
       lap.tulis("");
       lap.tulis(`Modal awal (uang kas pembuka): ${tampilRupiah(siap.jumlah)}`);
+      lap.tulis(`Sumber jumlah: ${bawaan ? "Modal awal laci di Pengaturan toko (tanpa --jumlah)" : "--jumlah"}`);
     }
 
     // [Builder decision] Nothing to load is not a load: an empty Piutang awal list makes no call (spec 4.5), and an

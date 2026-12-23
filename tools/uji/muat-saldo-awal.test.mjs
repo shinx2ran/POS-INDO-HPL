@@ -7,7 +7,7 @@ import fs from "node:fs";
 import { after, before, describe, it } from "node:test";
 import { uraikanTolakan } from "../lib/saldo-awal.mjs";
 import { PEMILIK_UJI, bukaKlien, folderSementara, jalankanAlat, siapkanServer } from "./bantu.mjs";
-import { HEADER_HITUNG, berkasBarang, berkasHitung, berkasPiutang, buatXlsx, dbDunia, tulisBerkas } from "./saldo-bantu.mjs";
+import { HEADER_HITUNG, TOKO_ID, aksiPada, berkasBarang, berkasHitung, berkasPiutang, buatXlsx, dbDunia, tulisBerkas } from "./saldo-bantu.mjs";
 
 let db;
 let k;
@@ -478,7 +478,30 @@ describe("modal_awal: the float", () => {
   it("a fractional or oversize float is refused by the tool before any call", async () => {
     assert.match(muat("modal_awal", ["--toko", "CV", "--jumlah", "500000,5"]).galat, /pecahan/);
     assert.match(muat("modal_awal", ["--toko", "CV", "--jumlah", "100.000.001"]).galat, /paling banyak Rp 100\.000\.000/);
-    assert.match(muat("modal_awal", ["--toko", "CV"]).galat, /needs --jumlah/);
+    assert.match(muat("modal_awal", ["--toko", "CV", "--jumlah", ""]).galat, /needs --jumlah/); // typed but empty is a slip, not "use the default"
+  });
+
+  it("without --jumlah the amount is the store's own toko.modal_awal_default; the report says which source it came from", async () => {
+    // set as the owner sets it in the app; the other store keeps its own 300000
+    await k.query(`SET ROLE ${PEMILIK_UJI}`);
+    try {
+      await aksiPada(k, TOKO_ID.CV, "simpan_toko", { versi: 1, modal_awal_default: 425000 });
+    } finally {
+      await k.query("RESET ROLE");
+    }
+    const awal = await jejak();
+    const a = muat("modal_awal", ["--toko", "CV"]);
+    assert.equal(a.status, 0, a.semua);
+    assert.match(a.keluar, /Modal awal \(uang kas pembuka\): Rp 425\.000\nSumber jumlah: Modal awal laci di Pengaturan toko \(tanpa --jumlah\)/);
+    assert.match(a.keluar, /akan menerima batch CV-MODAL-1: 1 baris, total nilai Rp 425\.000/);
+    const b = muat("modal_awal", ["--toko", "CV", "--jumlah", "500000"]);
+    assert.equal(b.status, 0, b.semua);
+    assert.match(b.keluar, /Modal awal \(uang kas pembuka\): Rp 500\.000\nSumber jumlah: --jumlah\n/);
+    assert.deepEqual(await jejak(), awal);
+    const c = muat("modal_awal", ["--toko", "CV", "--muat"]);
+    assert.equal(c.status, 0, c.semua);
+    const s = await k.query("SELECT s.modal_awal::text AS m FROM sesi_kas s JOIN toko t ON t.id = s.toko_id WHERE t.kode = 'CV'");
+    assert.deepEqual(s.rows, [{ m: "425000" }]);
   });
 });
 

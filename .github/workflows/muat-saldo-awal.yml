@@ -1,0 +1,202 @@
+# Muat saldo awal: the opening load (stock, old debts, cash float; spec 4.5 and 11.2 step 5) into the practice copy or
+# production, from the owner's private Excel files. Tool: tools/muat-dari-wadah.mjs (read its header), which runs
+# tools/muat-saldo-awal.mjs.
+#
+# This repository and its logs are PUBLIC; the files hold item names, cost prices and customers' debts. They are never
+# uploaded here: the owner puts them in the private Cloud Storage bucket <project id>-saldo-awal, folder
+# masuk/<TOKO>/, and the full report goes back to the same bucket, folder keluar/<TOKO>/. This log shows only the
+# tool's fixed sentences. No input of this form is private.
+#
+# Started only by hand: Actions -> Muat saldo awal -> Run workflow, from the default branch, by the owner's account, as
+# a first attempt (no Re-run). Without "muat" it only looks: nothing is written to the database. Production also needs
+# its project id typed in. Same sign-in as the release (workload identity, no key, no secret) and the same concurrency
+# group, so it never runs at the same time as a release.
+name: Muat saldo awal
+run-name: "Muat saldo awal: ${{ inputs.lingkungan }} ${{ inputs.toko }} ${{ inputs.jenis }} (${{ inputs.muat && 'muat' || 'coba' }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      lingkungan:
+        description: "Which copy: latihan (practice) or produksi (the real one)"
+        type: choice
+        options: [latihan, produksi]
+        default: latihan
+      jenis:
+        description: "What to load: stok (count), stok-nol (CV opens with no stock), piutang_awal (old debts), modal_awal (cash float)"
+        type: choice
+        options: [stok, stok-nol, piutang_awal, modal_awal]
+        default: stok
+      toko:
+        description: "Store"
+        type: choice
+        options: [CV, TOKO2]
+        default: CV
+      muat:
+        description: "Load for real; leave off to look first"
+        type: boolean
+        default: false
+      tanggal_hitung:
+        description: "stok only: the count day, YYYY-MM-DD (needed with the two Toqoo reports)"
+        type: string
+        default: ""
+      opname:
+        description: "stok only: the id of an approved opening count made with links (then hitung.xlsx is not used)"
+        type: string
+        default: ""
+      nomor_batch:
+        description: "Batch number (leave empty: the next free one)"
+        type: string
+        default: ""
+      stok_tambahan:
+        description: "stok only: the store already has an opening stock load and this one comes ON TOP of it"
+        type: boolean
+        default: false
+      konfirmasi_proyek:
+        description: "Only for produksi: type the production project id to confirm"
+        type: string
+        default: ""
+
+permissions: {}
+
+# One at a time with the release: they must never overlap.
+concurrency:
+  group: rilis
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  periksa-awal:
+    name: "check the request"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the inputs (no Google access)
+        env:
+          LINGKUNGAN: ${{ inputs.lingkungan }}
+          KONFIRMASI: ${{ inputs.konfirmasi_proyek }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ACTOR_ID: ${{ github.actor_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$LINGKUNGAN" != "latihan" ] && [ "$LINGKUNGAN" != "produksi" ]; then
+            echo "::error title=Refused::Choose latihan or produksi. Nothing was loaded."
+            exit 1
+          fi
+          if [ "$LINGKUNGAN" = "produksi" ] && [ "$KONFIRMASI" != "kasir-toko-ih" ]; then
+            echo "::error title=Not confirmed::For produksi, type the production project id in the last box. Nothing was loaded."
+            exit 1
+          fi
+          if [ "$RUN_ATTEMPT" != "1" ] || [ "$ACTOR_ID" != "6465917" ] || [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "::error title=Refused::Run attempt $RUN_ATTEMPT, started by GitHub account id $ACTOR_ID ($EVENT_NAME). Only a first attempt started by the owner with Run workflow is accepted. Do not press Re-run: press Run workflow again."
+            exit 1
+          fi
+          if [ -z "$DEFAULT_BRANCH" ] || [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error title=Refused::Started from $REF. Leave \"Use workflow from\" on the default branch and press Run workflow again."
+            exit 1
+          fi
+          echo "Opening load for $LINGKUNGAN requested by the owner from $REF."
+
+  muat:
+    name: "${{ inputs.lingkungan }}"
+    needs: periksa-awal
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      LINGKUNGAN: ${{ inputs.lingkungan }}
+      KONFIRMASI: ${{ inputs.konfirmasi_proyek }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check this run may sign in
+        id: precheck
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ACTOR_ID: ${{ github.actor_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ] || [ "$ACTOR_ID" != "6465917" ] || [ "$EVENT_NAME" != "workflow_dispatch" ] \
+             || [ -z "$DEFAULT_BRANCH" ] || [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ] \
+             || { [ "$LINGKUNGAN" != "latihan" ] && { [ "$LINGKUNGAN" != "produksi" ] || [ "$KONFIRMASI" != "kasir-toko-ih" ]; }; }; then
+            echo "::error title=Refused::Only a first attempt, started by the owner with Run workflow from the default branch; for produksi also with the production project id typed in."
+            exit 1
+          fi
+
+      - name: Set up Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Sign in to Google (practice)
+        id: auth_latihan
+        if: inputs.lingkungan == 'latihan'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: indo-hpl-pos-latihan
+          workload_identity_provider: projects/438077257381/locations/global/workloadIdentityPools/github-actions/providers/pos-indo-hpl
+          service_account: github-deploy@indo-hpl-pos-latihan.iam.gserviceaccount.com
+
+      - name: Sign in to Google (production)
+        id: auth_produksi
+        if: inputs.lingkungan == 'produksi'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: kasir-toko-ih
+          workload_identity_provider: projects/41718680462/locations/global/workloadIdentityPools/github-actions/providers/pos-indo-hpl
+          service_account: github-deploy@kasir-toko-ih.iam.gserviceaccount.com
+
+      - name: "Opening load (fixed sentences only; the full report goes to the bucket)"
+        env:
+          JENIS: ${{ inputs.jenis }}
+          TOKO: ${{ inputs.toko }}
+          MUAT: ${{ inputs.muat }}
+          TANGGAL_HITUNG: ${{ inputs.tanggal_hitung }}
+          OPNAME: ${{ inputs.opname }}
+          NOMOR_BATCH: ${{ inputs.nomor_batch }}
+          STOK_TAMBAHAN: ${{ inputs.stok_tambahan }}
+        run: |
+          set +e
+          PILIHAN=(--lingkungan "$LINGKUNGAN" --jenis "$JENIS" --toko "$TOKO")
+          if [ "$MUAT" = "true" ]; then PILIHAN+=(--muat); fi
+          if [ -n "$TANGGAL_HITUNG" ]; then PILIHAN+=(--tanggal-hitung "$TANGGAL_HITUNG"); fi
+          if [ -n "$OPNAME" ]; then PILIHAN+=(--opname "$OPNAME"); fi
+          if [ -n "$NOMOR_BATCH" ]; then PILIHAN+=(--nomor-batch "$NOMOR_BATCH"); fi
+          if [ "$STOK_TAMBAHAN" = "true" ]; then PILIHAN+=(--stok-tambahan); fi
+          node tools/muat-dari-wadah.mjs "${PILIHAN[@]}" > "$RUNNER_TEMP/hasil.txt" 2>&1
+          KODE=$?
+          cat "$RUNNER_TEMP/hasil.txt"
+          case "$LINGKUNGAN" in
+            produksi) WADAH=kasir-toko-ih-saldo-awal ;;
+            *) WADAH=indo-hpl-pos-latihan-saldo-awal ;;
+          esac
+          {
+            echo "## Muat saldo awal"
+            echo '```'
+            cat "$RUNNER_TEMP/hasil.txt"
+            echo '```'
+            echo "The full report is private: open Google Cloud console -> Cloud Storage -> bucket \`$WADAH\` -> folder \`keluar\` -> \`$TOKO\` and open the file named after \"Report:\" above (no such line: no report was written)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$KODE"
+
+      - name: Explain a refused run or sign-in
+        if: failure() && (steps.precheck.outcome == 'failure' || steps.auth_latihan.outcome == 'failure' || steps.auth_produksi.outcome == 'failure')
+        run: |
+          echo "## Muat saldo awal: this run was refused before anything was loaded. Did you press Re-run? Press Run workflow again instead. If it was not a re-run, run Cek kesehatan and send the agent its tables." >> "$GITHUB_STEP_SUMMARY"
