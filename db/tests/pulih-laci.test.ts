@@ -215,9 +215,26 @@ describe("more money out than in", () => {
   });
 });
 
+describe("no drawer is open after the restore (step 10)", () => {
+  it("back to before the morning's opening, found the next day: that morning's float, all the cash back in", async () => {
+    const T = "2027-01-20", B = "2027-01-21";
+    // the last drawer of the day before was closed: nothing is open
+    expect(await hitungBaris(k, "sesi_kas", "toko_terbuka = $1", [CV])).toBe(0);
+    const dulu = await hilang(async () => {
+      const sesi = (await buka(T)).sesi_kas.id as string;
+      const nota = await jual(lembar(20), jam(T, "10:30"));
+      return { nota, uang: await laci(sesi) };
+    });
+    expect(dulu.uang).toBe(2300000);   // 1,800,000 taken in the evening, 500,000 left: all of it goes back
+    const sesi = (await buka(B, 300000)).sesi_kas.id as string;
+    await kertasOk(`PULIH-${dulu.nota.nomor}`, T, lembar(20), 2000000, jam(B, "09:00"));
+    expect(await tutup(sesi, dulu.uang, jam(B, "17:00"))).toMatchObject({ uang_seharusnya: 2300000, selisih: 0 });
+  });
+});
+
 describe("a lost nota paid part cash, part transfer (step 12)", () => {
   it("Tunai for the whole and Setor bank for the transfer: drawer and bank account are as they were", async () => {
-    const T = "2027-01-20";
+    const T = "2027-01-22";
     const sesi = await pagi(T);
     const rekening = async () => Number((await k.query("SELECT coalesce(sum(jumlah), 0) AS j FROM mutasi_uang WHERE toko_id = $1 AND tempat = 'rekening'", [CV])).rows[0].j);
     const awal = await rekening();
@@ -235,7 +252,7 @@ describe("a lost nota paid part cash, part transfer (step 12)", () => {
 
 describe("a number used again after the restore (step 7)", () => {
   it("the paper's sale is not the one the app shows under that number; under PULIH- it is accepted beside it", async () => {
-    const T = "2027-01-21";
+    const T = "2027-01-23";
     await pagi(T);
     const dulu = await hilang(() => jual(lembar(20), jam(T, "10:30")));
     const lain = await jual(lembar(1), jam(T, "15:00"));

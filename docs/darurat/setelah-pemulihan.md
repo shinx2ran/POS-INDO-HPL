@@ -8,6 +8,7 @@ menampilkan "belum dibayar" padahal sudah.
 1. **Jual pakai buku nota kertas sampai besok** (lihat kartu kasir). Jangan tekan Proses.
    Sebab: nomor nota dihitung per toko per hari, nomor hari ini bisa terulang.
    **Nota kertas** dan **Koreksi nota** boleh, karena tidak memakai hitungan itu.
+   **Kasir jangan membuka atau menutup laci di aplikasi** sampai pemilik selesai dengan langkah 10.
    Sudah terlanjur ada penjualan di aplikasi sesudah pemulihan? Biarkan, jangan dimasukkan lagi.
 2. Tutup semua layar aplikasi di PC dan ponsel. Buang keranjang lama, jangan dikirim ulang.
 3. Uang penjualan kertas disimpan di amplop sendiri, satu per toko. Jangan dicampur dengan laci.
@@ -34,28 +35,35 @@ menampilkan "belum dibayar" padahal sudah.
 9. **Daftar lain**, dari kuitansi, slip, dan mutasi bank: pembelian, pesanan pembelian (PO),
    penyesuaian stok, opname, **Bayar tempo**, kas masuk/keluar, kas kantor, **Setor bank**, bayar
    komisi, bayar supplier, biaya, gaji, dan **Catat Coretax** (lihat situs Coretax).
+   **Periksa tiap catatan di menunya dulu. Masih ada di aplikasi: jangan ditulis.** Tulis hanya yang
+   sudah tidak ada.
 
 ## D. Masukkan lagi, satu toko dulu sampai selesai
-10. **Laci.** Buka menu **Kas harian**:
-    - Laci bertanggal **hari ini** terbuka: langsung ke langkah 11, selesaikan **hari ini juga**.
-    - Tertulis **"Laci ini dari tanggal ... dan belum ditutup"**: jangan ditutup.
+10. **Laci.** Buka menu **Kas harian** dan lihat yang tertulis:
+    - **Laci hari ini terbuka.** Lihat jam **Dibuka**. Dibuka **sesudah** data dipulihkan, atau yang
+      hilang juga data hari **sebelumnya**: **berhenti, telepon pembantu aplikasi.** Selain itu langsung
+      ke langkah 11, selesaikan **hari ini juga**. Uang laci sudah diambil sore ini? Kembalikan dulu.
+    - **"Laci ini dari tanggal ... dan belum ditutup".** Jangan ditutup.
       - **a.** Catat angka **Uang seharusnya**-nya.
-      - **b.** **Kembalikan ke laci semua uang yang diambil sejak tanggal itu.** Yang sudah disetor ke bank:
-         tulis di daftar 9 sebagai Setor bank.
+      - **b.** Kembalikan ke laci uang yang **dibawa atau disimpan** saat tutup kas sejak tanggal itu. Uang
+        yang sudah disetor ke bank, dipindah ke kas kantor, atau dipakai membayar **jangan** dikembalikan:
+        itu ada di daftar 9.
       - **c.** Buka laci hari ini dengan modal awal = **angka a**, bukan hasil hitungan. Laci lama
-         ditutup sendiri oleh aplikasi.
-    - Belum ada laci yang terbuka: buka dengan modal awal pada **pagi hari yang datanya hilang**.
-    - Laci bertanggal hari ini terbuka, tetapi yang hilang data hari **sebelumnya**: berhenti,
-      telepon pembantu aplikasi.
+        ditutup sendiri oleh aplikasi.
+    - **Belum ada laci yang terbuka.** Kembalikan uang seperti **b**, sejak hari pertama yang datanya
+      hilang. Lalu buka laci dengan modal awal pada pagi **hari pertama** itu.
 11. Masukkan dengan urutan ini. **Uang yang dulu sudah keluar jangan dikeluarkan lagi.**
-    - **a.** pembelian, penyesuaian stok, opname; PO menurut urutan lamanya, sebelum membuat PO baru;
+    - **a.** PO menurut urutan lamanya, lalu **Setujui**; sesudah itu pembelian (barang dari PO: buka
+       PO-nya > **Terima barang**); lalu penyesuaian stok;
     - **b.** nota yang hilang: **Kasir** > **Nota kertas**, dari yang paling lama (langkah 12);
     - **c.** **Koreksi nota** dan **Batalkan nota** dari daftar 8;
     - **d.** uang masuk: **Bayar tempo**, kas masuk;
     - **e.** pindah ke kas kantor, lalu uang keluar: **Setor bank**, komisi, supplier, biaya, gaji, kas keluar.
        Bila ada kolom catatan, tulis "PULIH, sudah dibayar tanggal ...".
        Komisi: isi **Jumlah (bruto)**, yaitu sebelum potongan PPh 21;
-    - **f.** **Catat Coretax** untuk nota yang fakturnya sudah dibuat. Fakturnya jangan dibuat lagi.
+    - **f.** **Catat Coretax** untuk nota yang fakturnya sudah dibuat. Fakturnya jangan dibuat lagi;
+    - **g.** **opname** paling akhir, sesudah langkah 14. **Hitung ulang barangnya**, jangan memakai hitungan
+       lama: nota yang hilang sudah mengurangi stok, jadi hitungan lama akan menguranginya dua kali.
 12. **Nomor nota kertas**: untuk nota cetak aplikasi, tulis **PULIH-** di depan nomornya, contoh
     PULIH-CV-270105-002. Untuk nota dari buku, nomor bukunya sendiri. **Tanggal** = tanggal di nota.
     Barang, pembeli, cara bayar, diskon, ongkos kirim, **proyek/tukang**, dan **Faktur pajak** sama.
