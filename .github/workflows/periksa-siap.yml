@@ -4,7 +4,9 @@
 #
 # Started only by hand: Actions -> Periksa siap jual -> Run workflow. The owner's account, a first attempt (no Re-run)
 # and the default branch only, for both projects. Same sign-in as the release (workload identity, no key, no secret).
-# A green run means the check ran; whether the store is ready is the last line of the summary: SIAP or BELUM SIAP.
+# A green run means the check ran; whether the store is ready is the last line of the summary. Only a last line that is
+# just SIAP means ready for real selling; SIAP UNTUK GLADI is the rehearsal, SIAP UNTUK LATIHAN the practice copy, and
+# BELUM SIAP means that something is missing.
 name: Periksa siap jual
 run-name: "Periksa siap jual: ${{ inputs.lingkungan }}"
 

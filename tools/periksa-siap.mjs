@@ -6,6 +6,7 @@
 //   node tools/periksa-siap.mjs --cloud --lingkungan latihan|produksi [--keluar-nol] [--instance ...] [--pengguna ...]
 //   node tools/periksa-siap.mjs --lingkungan lokal [--url <pg url>] [--keluar-nol]
 //
+// The last line: SIAP (real selling), SIAP UNTUK GLADI or SIAP UNTUK LATIHAN (not for real selling), or BELUM SIAP.
 // Exit 1 when something is BELUM, unless --keluar-nol is given; a check that could not run always exits 1.
 import { parseArgs } from "node:util";
 import { adalahSkripUtama } from "./lib/koneksi.mjs";
@@ -38,9 +39,8 @@ async function utama(argv) {
   }
   for (const m of hasil.mode) console.log(`Mode: ${m.toko} ${m.mode ? `${NAMA_MODE[m.mode]}, checked for selling on ${m.hari}` : "no store yet"}`);
   for (const b of hasil.baris) console.log(`[${b.ok ? "OK" : "BELUM"}] ${b.toko ?? "Database"}: ${b.teks}`);
-  const n = hasil.baris.filter((b) => !b.ok).length;
-  console.log(n === 0 ? "SIAP" : `BELUM SIAP (${n} rows)`);
-  return n === 0 || a["keluar-nol"] ? 0 : 1;
+  console.log(hasil.akhir);
+  return hasil.baris.every((b) => b.ok) || a["keluar-nol"] ? 0 : 1;
 }
 
 if (adalahSkripUtama(import.meta.url)) {

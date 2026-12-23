@@ -21,6 +21,8 @@ const IDENTITAS = { CV: { nama_nota: "CV UJI SENTOSA", alamat: "Jalan Uji Nomor 
 /** Nothing of the fixture may ever be printed. */
 const RAHASIA = [UID, KASIR, SENIOR, String(MODAL), "271.828", "Pemilik Uji", "Kasir Uji Siap", "Senior Uji Siap", "CV Uji Sentosa", "Toko Uji Dua",
   ...Object.values(IDENTITAS).flatMap((t) => Object.values(t)), ...BARANG_UJI.flatMap((b) => [b[1], b[2]]), "BATCH-UJI"];
+const SIAP_GLADI = "SIAP UNTUK GLADI (rehearsal only: NOT ready for real selling)";
+const SIAP_LATIHAN = "SIAP UNTUK LATIHAN (practice only: NOT ready for real selling)";
 const HARI = "2027-01-02"; // the day before the first selling day, so the outcome does not depend on when the test runs
 
 const tanpaRahasia = (teks) => {
@@ -41,13 +43,15 @@ before(async () => {
     for (const [toko, id] of Object.entries(TOKO_ID)) {
       await aksiPada(k, id, "simpan_toko", { versi: 1, mulai_jual: MULAI_JUAL_ASLI, ...IDENTITAS[toko], ...(toko === "TOKO2" ? { stok_minus: "blokir" } : {}) });
       await aksiPada(k, id, "tambah_pengaturan_pajak", { versi: 1, berlaku_mulai: "2027-01-01", pkp: false });
-      const s = await k.query(`SELECT s.id FROM satuan_jual s JOIN barang b ON b.id = s.barang_id WHERE b.toko_id = $1 AND s.satuan = b.satuan_dasar`, [id]);
+      const s = await k.query(`SELECT s.id FROM satuan_jual s JOIN barang b ON b.id = s.barang_id WHERE b.toko_id = $1`, [id]); // every unit, not the base unit only
       await aksiPada(k, id, "ubah_harga", { versi: 1, harga: s.rows.map((r) => ({ satuan_jual_id: r.id, tingkat: "standar", harga: 30000 })) });
-      // an empty opening stock batch counts (the second store starts without stock)
+      // the CV opens without stock (decision 326: an empty batch); the second store holds the stock
+      const stok = toko === "CV" ? [] : [{ no: 1, kode_barang: "UJI-T2", qty: "10", biaya_satuan: 10000 }];
       await aksiPada(k, id, "muat_saldo_awal", { versi: 1, jenis: "stok", nomor_batch: "BATCH-UJI-S", berkas_sha256: "ab".repeat(32), tanggal: "2026-11-20",
-        jumlah_baris: 0, total_nilai: 0, baris: [] });
-      await aksiPada(k, id, "muat_saldo_awal", { versi: 1, jenis: "modal_awal", nomor_batch: "BATCH-UJI-M", berkas_sha256: "cd".repeat(32), tanggal: "2026-11-20",
-        jumlah_baris: 1, total_nilai: MODAL, baris: [{ no: 1, jumlah: MODAL }] });
+        jumlah_baris: stok.length, total_nilai: stok.length * 100000, baris: stok });
+      // the float opens the first drawer session, on Fri 1 Jan (spec 11.2 step 5)
+      await aksiPada(k, id, "muat_saldo_awal", { versi: 1, jenis: "modal_awal", nomor_batch: "BATCH-UJI-M", berkas_sha256: "cd".repeat(32), tanggal: "2027-01-01",
+        jumlah_baris: 1, total_nilai: MODAL, baris: [{ no: 1, jumlah: MODAL }] }, "2027-01-01T03:00:00.000Z");
     }
     await aksiPada(k, TOKO_ID.CV, "simpan_pengguna", { versi: 1, uid: KASIR, nama: "Kasir Uji Siap" });
     await aksiPada(k, TOKO_ID.CV, "simpan_pengguna", { versi: 1, uid: SENIOR, nama: "Senior Uji Siap" });
@@ -121,11 +125,13 @@ describe("a ready database", () => {
   it("the list of rows: every check once per store, NPWP only for the CV, the stock rule only for the second store", async () => {
     await denganUbahan("daftar", null, async (k) => {
       const h = await periksaSiap(k, { lingkungan: "lokal", hariIni: HARI });
-      const bersama = ["toko", "mulai_jual", "nama_nota", "alamat_telepon", "pajak", "barang", "harga", "stok_awal", "modal_awal", "kasir", "pin", "batch_gladi", "nota_lama"];
+      const bersama = ["toko", "mulai_jual", "nama_nota", "alamat_telepon", "pajak", "barang", "satuan", "harga", "harga_nol", "stok_awal", "modal_awal", "piutang_awal",
+        "kasir", "pin", "batch_gladi", "sesi_lama", "nota_lama"];
       const kunci = (t) => h.baris.filter((b) => b.toko === t).map((b) => b.kunci).sort();
       assert.deepEqual(kunci("CV"), [...bersama, "npwp"].sort());
       assert.deepEqual(kunci("TOKO2"), [...bersama, "stok_minus"].sort());
-      assert.deepEqual(kunci(null), ["aturan"]);
+      assert.deepEqual(kunci(null), ["aturan", "mode_sama"]);
+      assert.equal(h.akhir, "SIAP");
       assert.deepEqual(h.mode, [{ toko: "CV", mode: "asli", hari: "2027-01-03" }, { toko: "TOKO2", mode: "asli", hari: "2027-01-03" }]);
       // the check runs in its own READ ONLY transaction and leaves none open
       await k.query("CREATE TEMP TABLE sisa (x int)");
@@ -133,7 +139,7 @@ describe("a ready database", () => {
     });
   });
 
-  it("the rehearsal: SIAP with the rehearsal header, an early first selling date and rehearsal batches", async () => {
+  it("the rehearsal: ready for the rehearsal only, with the rehearsal header, an early first selling date and rehearsal batches", async () => {
     await denganUbahan("gladi", [`UPDATE toko SET nama_nota = '${NAMA_NOTA_GLADI}', mulai_jual = '2026-11-20'`,
       "UPDATE pengaturan_pajak SET berlaku_mulai = '2026-11-20'",
       "UPDATE batch_saldo_awal SET nomor_batch = CASE jenis WHEN 'stok' THEN 'GLADI-STOK-1' ELSE 'GLADI-1' END"], async (k, d) => {
@@ -142,7 +148,7 @@ describe("a ready database", () => {
       const hari = (await k.query("SELECT tanggal_wib(now())::text AS h")).rows[0].h;
       assert.ok(h.keluar.startsWith(`Mode: CV rehearsal, checked for selling on ${hari}\nMode: TOKO2 rehearsal, checked for selling on ${hari}\n`), h.keluar);
       assert.match(h.keluar, /The nota header is the rehearsal text \(not for real selling\)/);
-      assert.match(h.keluar, /\nSIAP\n$/);
+      assert.ok(h.keluar.endsWith(`\n${SIAP_GLADI}\n`), h.keluar); // never a bare SIAP
       tanpaRahasia(h.semua);
     });
   });
@@ -154,13 +160,67 @@ describe("a ready database", () => {
     });
   });
 
-  it("each store has its own mode; the practice text means practice", async () => {
+  it("each store has its own mode; the practice text means practice; two different modes are BELUM", async () => {
     assert.equal(modeDari(NAMA_NOTA_LATIHAN), "latihan");
     assert.equal(modeDari(NAMA_NOTA_KOSONG), "asli");
     await denganUbahan("campur", `UPDATE toko SET nama_nota = '${NAMA_NOTA_LATIHAN}', mulai_jual = '2026-12-01' WHERE kode = 'TOKO2'`, async (k) => {
       const h = await periksaSiap(k, { lingkungan: "lokal", hariIni: HARI });
       assert.deepEqual(h.mode, [{ toko: "CV", mode: "asli", hari: "2027-01-03" }, { toko: "TOKO2", mode: "latihan", hari: HARI }]);
+      assert.deepEqual(belum(h), ["-:mode_sama"]);
+      assert.match(teksBaris(h, null, "mode_sama"), /^The two stores are in different modes/);
+      assert.equal(h.akhir, "BELUM SIAP (1 rows)");
+    });
+  });
+
+  it("the practice copy never ends with a bare SIAP, whatever its nota header says", async () => {
+    await denganUbahan("latihan", `UPDATE toko SET nama_nota = '${NAMA_NOTA_LATIHAN}'`, async (k) => {
+      const h = await periksaSiap(k, { lingkungan: "latihan", hariIni: "2027-01-03" });
       assert.deepEqual(belum(h), []);
+      assert.equal(h.akhir, SIAP_LATIHAN);
+      await k.query("RESET ROLE");
+      await k.query("SET session_replication_role = replica");
+      await k.query("UPDATE toko SET nama_nota = 'TOKO UJI NYATA'");
+      await k.query(`SET ROLE ${PEMILIK_UJI}`);
+      const n = await periksaSiap(k, { lingkungan: "latihan", hariIni: "2027-01-03" });
+      assert.deepEqual(belum(n), []);
+      assert.equal(n.akhir, SIAP_LATIHAN);
+    });
+  });
+});
+
+// [rev 3.56] The fixture is a database of the practice kind, so under the name produksi its rules row is always BELUM.
+describe("production with a rehearsal or practice nota header", () => {
+  const gladi = [`UPDATE toko SET nama_nota = '${NAMA_NOTA_GLADI}', mulai_jual = '2026-12-28'`,
+    `UPDATE pengaturan_pajak SET berlaku_mulai = '2026-12-28', pkp = (toko_id = '${TOKO_ID.CV}')`,
+    "UPDATE batch_saldo_awal SET nomor_batch = 'GLADI-1' WHERE jenis = 'modal_awal'",
+    "UPDATE sesi_kas SET tanggal = '2026-12-28', dibuka_pada = '2026-12-28T03:00:00Z'"];
+
+  it("a rehearsal that was never emptied: fine until 31 Dec, BELUM from 1 Jan with every check of the real mode", async () => {
+    await denganUbahan("gladi_sisa", gladi, async (k) => {
+      const des = await periksaSiap(k, { lingkungan: "produksi", hariIni: "2026-12-31" });
+      assert.deepEqual(des.mode.map((m) => m.mode), ["gladi", "gladi"]);
+      assert.deepEqual(belum(des), ["-:aturan"]);
+      for (const hariIni of ["2027-01-01", "2027-01-03", "2027-01-20"]) {
+        const h = await periksaSiap(k, { lingkungan: "produksi", hariIni });
+        assert.deepEqual(h.mode.map((m) => m.mode), ["asli", "asli"]);
+        const sisa = ["mulai_jual", "nama_nota", "batch_gladi", "sesi_lama"];
+        assert.deepEqual(belum(h), [...sisa.map((x) => `CV:${x}`), ...sisa.map((x) => `TOKO2:${x}`), "-:aturan"]);
+        assert.equal(h.akhir, "BELUM SIAP (9 rows)");
+      }
+    });
+  });
+
+  it("the CV has its real header and the second store still the rehearsal one: BELUM on 3 Jan", async () => {
+    await denganUbahan("gladi_satu", `UPDATE toko SET nama_nota = '${NAMA_NOTA_GLADI}' WHERE kode = 'TOKO2'`, async (k) => {
+      assert.deepEqual(belum(await periksaSiap(k, { lingkungan: "produksi", hariIni: "2027-01-03" })), ["TOKO2:nama_nota", "-:mode_sama", "-:aturan"]);
+    });
+  });
+
+  it("the practice header is BELUM on every date", async () => {
+    await denganUbahan("latihan_prod", `UPDATE toko SET nama_nota = '${NAMA_NOTA_LATIHAN}'`, async (k) => {
+      for (const hariIni of ["2026-12-28", "2027-01-03"]) {
+        assert.deepEqual(belum(await periksaSiap(k, { lingkungan: "produksi", hariIni })), ["CV:nama_nota", "TOKO2:nama_nota", "-:aturan"]);
+      }
     });
   });
 });
@@ -180,10 +240,16 @@ describe("a real-mode database missing one thing at a time", () => {
     ["telepon", "UPDATE toko SET telepon = '  ' WHERE kode = 'TOKO2'", ["TOKO2:alamat_telepon"], /^The phone is not filled$/],
     ["npwp_pkp", ["UPDATE toko SET npwp = NULL WHERE kode = 'CV'", `UPDATE pengaturan_pajak SET pkp = true WHERE ${cv}`], ["CV:npwp"], /NPWP is not filled$/],
     ["pajak", `UPDATE pengaturan_pajak SET berlaku_mulai = '2027-01-04' WHERE ${t2}`, ["TOKO2:pajak"], /No tax setting/],
+    ["pajak_t2_pkp", `UPDATE pengaturan_pajak SET pkp = true WHERE ${t2}`, ["TOKO2:pajak"], /^The second store is set to PKP; it must be non-PKP$/],
     ["barang", `UPDATE barang SET aktif = false WHERE ${t2}`, ["TOKO2:barang"], /no active items/],
-    ["satuan_mati", "UPDATE satuan_jual SET aktif = false WHERE barang_id IN (SELECT id FROM barang WHERE kode IN ('UJI-NOL', 'UJI-PLF'))", ["CV:harga"], /Standar price: 2$/],
+    ["satuan_mati", "UPDATE satuan_jual SET aktif = false WHERE barang_id IN (SELECT id FROM barang WHERE kode IN ('UJI-NOL', 'UJI-PLF'))", ["CV:satuan"], /^Active items without an active selling unit: 2$/],
+    ["harga_dus", `DELETE FROM harga WHERE satuan_jual_id IN (SELECT s.id FROM satuan_jual s JOIN barang b ON b.id = s.barang_id WHERE b.kode IN ('UJI-PLF', 'UJI-LEM') AND s.satuan = 'dus')`,
+      ["CV:harga"], /^Active selling units without a Standar price: 2$/],
+    ["harga_nol", "UPDATE harga SET harga = 0 WHERE barang_id IN (SELECT id FROM barang WHERE kode IN ('UJI-EDG', 'UJI-NOL'))", ["CV:harga_nol"], /^Active selling units with a Standar price of 0: 3$/],
+    ["harga_nanti", "UPDATE harga SET dibuat_pada = '2027-01-04T01:00:00Z' WHERE barang_id = (SELECT id FROM barang WHERE kode = 'UJI-T2')", ["TOKO2:harga"], /Standar price: 1$/],
     ["harga_tukang", "UPDATE harga SET tingkat = 'tukang' WHERE barang_id = (SELECT id FROM barang WHERE kode = 'UJI-T2')", ["TOKO2:harga"], /Standar price: 1$/],
     ["stok_awal", `DELETE FROM batch_saldo_awal WHERE jenis = 'stok' AND ${t2}`, ["TOKO2:stok_awal"], /No opening stock/],
+    ["stok_kosong", `UPDATE batch_saldo_awal SET jumlah_baris = 0, total_nilai = 0, total_qty = 0 WHERE jenis = 'stok' AND ${t2}`, ["TOKO2:stok_awal"], /^The opening stock batch of the second store is empty$/],
     ["modal_awal", [`DELETE FROM batch_saldo_awal WHERE jenis = 'modal_awal' AND ${cv}`, `DELETE FROM sesi_kas WHERE ${cv}`], ["CV:modal_awal"], /No cash float/],
     ["stok_minus", "UPDATE toko SET stok_minus = 'peringatan'", ["TOKO2:stok_minus"], /not blocked/],
     ["kasir_mati", `UPDATE pengguna SET aktif = false WHERE uid = '${KASIR}'`, ["TOKO2:kasir"], /no active cashier/],
@@ -191,6 +257,10 @@ describe("a real-mode database missing one thing at a time", () => {
     ["pin_senior", `DELETE FROM rahasia_pengguna WHERE pengguna_uid = '${SENIOR}'`, ["CV:pin"], /without a PIN: 1$/],
     ["pin_pemilik", `UPDATE rahasia_pengguna SET pin_hash = NULL WHERE pengguna_uid = '${UID}'`, ["CV:pin", "TOKO2:pin"], /without a PIN: 1$/],
     ["batch_gladi", `UPDATE batch_saldo_awal SET nomor_batch = 'GLADI-1' WHERE jenis = 'modal_awal' AND ${t2}`, ["TOKO2:batch_gladi"], /rehearsal batch is still loaded/],
+    // loaded in the rehearsal under the tool's own batch numbers, and nothing was sold: only the drawer shows it
+    ["sesi_lama", "UPDATE sesi_kas SET tanggal = '2026-12-28', dibuka_pada = '2026-12-28T03:00:00Z'", ["CV:sesi_lama", "TOKO2:sesi_lama"],
+      /^A drawer session from before the first selling day exists: rehearsal data was not emptied$/],
+    ["sesi_lama_tutup", `UPDATE sesi_kas SET tanggal = '2026-12-31', toko_terbuka = NULL WHERE ${cv}`, ["CV:sesi_lama"], /rehearsal data was not emptied$/],
     ["aturan", "GRANT EXECUTE ON FUNCTION periksa_aturan(text) TO PUBLIC", ["-:aturan"], /rules are not complete/],
   ];
   for (const [nama, sql, harapan, teks] of KASUS) {
@@ -248,6 +318,32 @@ describe("what is not a failure", () => {
     });
   });
 
+  it("an inactive unit without a price, and an old price of 0 that was corrected, do not count", async () => {
+    await denganUbahan("harga_lama", [`UPDATE satuan_jual SET aktif = false WHERE satuan = 'dus'`, "DELETE FROM harga WHERE satuan_jual_id IN (SELECT id FROM satuan_jual WHERE satuan = 'dus')",
+      `INSERT INTO harga SELECT (jsonb_populate_record(h, jsonb_build_object('id', gen_random_uuid(), 'harga', 0, 'dibuat_pada', h.dibuat_pada - interval '1 day'))).* FROM harga h`], async (k) => {
+      assert.deepEqual(belum(await periksaSiap(k, { lingkungan: "lokal", hariIni: HARI })), []);
+    });
+  });
+
+  it("opening debts: a reminder while no batch is loaded, never BELUM and never a number", async () => {
+    const sql = `INSERT INTO batch_saldo_awal SELECT (jsonb_populate_record(b, jsonb_build_object('id', gen_random_uuid(), 'jenis', 'piutang_awal'))).*
+      FROM batch_saldo_awal b WHERE b.jenis = 'modal_awal' AND b.toko_id = '${TOKO_ID.CV}'`;
+    await denganUbahan("piutang", sql, async (k) => {
+      const h = await periksaSiap(k, { lingkungan: "lokal", hariIni: HARI });
+      assert.deepEqual(belum(h), []);
+      assert.equal(teksBaris(h, "CV", "piutang_awal"), "An opening debts batch is loaded");
+      assert.equal(teksBaris(h, "TOKO2", "piutang_awal"), "Reminder: NO opening debts batch is loaded (right only if nobody owes this store from before the start)");
+    });
+  });
+
+  it("an empty opening stock batch of the CV counts, and the row says that it is empty", async () => {
+    await denganUbahan("stok_cv", null, async (k) => {
+      const h = await periksaSiap(k, { lingkungan: "lokal", hariIni: HARI });
+      assert.equal(teksBaris(h, "CV", "stok_awal"), "An opening stock batch is loaded (empty: the CV opens without stock)");
+      assert.equal(teksBaris(h, "TOKO2", "stok_awal"), "An opening stock batch is loaded");
+    });
+  });
+
   it("an open drawer without a float batch, and a float batch whose drawer is closed, both count", async () => {
     await denganUbahan("laci", [`DELETE FROM batch_saldo_awal WHERE jenis = 'modal_awal' AND toko_id = '${TOKO_ID.CV}'`,
       `UPDATE sesi_kas SET toko_terbuka = NULL WHERE toko_id = '${TOKO_ID.TOKO2}'`], async (k) => {
@@ -263,7 +359,7 @@ describe("what is not a failure", () => {
         const h = await periksaSiap(k, { lingkungan: "lokal", hariIni });
         assert.deepEqual(belum(h), []);
         assert.equal(h.mode[0].hari, hari);
-        assert.match(teksBaris(h, "CV", "pajak"), new RegExp(`PKP: ${pkp}`));
+        assert.equal(teksBaris(h, "CV", "pajak"), `A tax setting is in force on the selling day (PKP: ${pkp})${pkp === "yes" ? " (check that the PKP date in the app is the date on the PKP letter)" : ""}`);
       }
     });
   });
