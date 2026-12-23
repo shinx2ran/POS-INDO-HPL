@@ -141,8 +141,10 @@ const PRESISI = { detik: 1_000_000n, menit: 60_000_000n };
 /**
  * The count-day subtraction (4.9, decisions 137, 153, 154, 253, 254).
  * [rev 3.11] (decision 254) The count days are every WIB day from the earliest count time of any item to the latest,
- * inclusive; a line is ignored only when neither its Tgl Transaksi nor its Tgl Input is a count day, and a count day
- * that neither date of any line names is returned in `hariTanpaBaris` (the caller warns). Otherwise, per item, instants alone
+ * inclusive, and a count day that neither date of any line names is returned in `hariTanpaBaris` (the caller warns).
+ * [rev 3.56] A line is ignored only when both its Tgl Transaksi and its Tgl Input fall before the first count day; a line
+ * after the last one is judged like a count-day line (the shop may still sell in Toqoo between the count and the load), and
+ * those whose Tgl Transaksi is after it are returned in `setelahHariTerakhir`. Otherwise, per item, instants alone
  * decide: in the same second (link) or minute (paper Jam) as the earliest or the latest time: listed ("sama detik/menit
  * dengan jam hitung"); before the earliest: before; between the earliest and the latest: listed ("antara dua jam
  * hitung"); after the latest: taken out.
@@ -160,9 +162,11 @@ export function hitungPenjualan(o) {
   // inclusive (a middle day with no count of its own still has sales after some items were counted)
   const acuan = [...o.hitung.values()].map((h) => h.acuan);
   const hariHitung = new Set();
+  let pertama = null;
+  let terakhir = null;
   if (acuan.length > 0) {
-    const pertama = hariWib(acuan.reduce((m, a) => ((a.awalUs ?? a.us) < m ? (a.awalUs ?? a.us) : m), acuan[0].awalUs ?? acuan[0].us));
-    const terakhir = hariWib(acuan.reduce((m, a) => (a.us > m ? a.us : m), acuan[0].us));
+    pertama = hariWib(acuan.reduce((m, a) => ((a.awalUs ?? a.us) < m ? (a.awalUs ?? a.us) : m), acuan[0].awalUs ?? acuan[0].us));
+    terakhir = hariWib(acuan.reduce((m, a) => (a.us > m ? a.us : m), acuan[0].us));
     for (let d = pertama; d <= terakhir; d = tambahHari(d, 1)) hariHitung.add(d);
   }
   const keBarang = new Map();
@@ -178,13 +182,17 @@ export function hitungPenjualan(o) {
   const masalah = [...o.penjualan.masalah];
   let sebelum = 0;
   let hariLain = 0;
+  /** @type {{ lembar: string, baris: number }[]} */
+  const setelahHariTerakhir = [];
   const daftar = (b, sebab) => didaftar.push({ lembar: b.lembar, baris: b.baris, nama: b.nama, qty: teks(b.qtyMentah), invoice: b.invoice, sebab });
   for (const b of o.penjualan.baris) {
     const tglInput = b.input.hari;
-    if (!hariHitung.has(b.trx.hari) && !hariHitung.has(tglInput)) {
+    // [rev 3.56] ignored only when both dates fall before the first count day: a later sale is off the shelf at the load too
+    if (pertama === null || (b.trx.hari < pertama && tglInput < pertama)) {
       hariLain++;
       continue;
     }
+    if (b.trx.hari > terakhir) setelahHariTerakhir.push({ lembar: b.lembar, baris: b.baris });
     if (b.retur) {
       daftar(b, `nota dengan Kode Retur/Inv "${b.retur}"`);
       continue;
@@ -272,5 +280,5 @@ export function hitungPenjualan(o) {
   // a count day on which no line was typed or dated: the export may not cover it (a warning, not a stop)
   const hariAda = new Set(o.penjualan.baris.flatMap((b) => [b.trx.hari, b.input.hari]));
   const hariTanpaBaris = [...hariHitung].filter((d) => !hariAda.has(d)).sort();
-  return { dikurangi, didaftar, masalah, sebelum, hariLain, hariHitung: [...hariHitung].sort(), hariTanpaBaris };
+  return { dikurangi, didaftar, masalah, sebelum, hariLain, setelahHariTerakhir, hariHitung: [...hariHitung].sort(), hariTanpaBaris };
 }

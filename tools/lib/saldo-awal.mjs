@@ -19,8 +19,13 @@ export const LEMBAR_PIUTANG = "Piutang awal";
 /** [Builder decision] The count file (the "opening-load Excel", spec 4.5): every sheet whose name starts with
  *  "Hitung" is read; row 1 is the header and the columns are found by it: "Kode barang" and "Qty" (in base
  *  units), and [rev 3.11] (decision 253) the optional "Jam" (the time written on the paper sheet), read only with
- *  the count-day sales; other columns (name) are not read. Several sheets of one item are summed. */
+ *  the count-day sales, and [rev 3.56] the optional "Tanggal" (the date the row was counted, for a count over several
+ *  days; a row without one was counted on --tanggal-hitung), read with the Jam only; other columns (name) are not read.
+ *  Several sheets of one item are summed. */
 export const AWALAN_LEMBAR_HITUNG = "hitung";
+/** [rev 3.56] The report line of a load that had no row to load and so made no call (its exit code is 0 as well). One
+ *  constant for the tool that writes it and for the bucket wrapper that turns it into "NOTHING was loaded" and exit 3. */
+export const TANDA_TANPA_BARIS = "Tidak ada panggilan ke database: tidak ada baris untuk dimuat.";
 export const HARI_JUAL_PERTAMA = { CV: "2027-01-03", TOKO2: "2027-01-03" };
 /** The label of a store in column C of sheet Piutang awal (decision 32). */
 export const LABEL_TOKO = { CV: "CV", TOKO2: "Toko kedua" };
@@ -181,7 +186,8 @@ function bacaHitung(berkas, lanjutTanpa, dilewati) {
   if (lembarHitung.length === 0) {
     throw new Error(`${path.basename(berkas)}: tidak ada lembar yang namanya diawali "Hitung" (lembar hitung: "Hitung", "Hitung 2", ...)`);
   }
-  /** @type {{ lembar: string, baris: number, kode: string, qtyMentah: string | number | null, jamMentah: string | number | null }[]} */
+  /** @type {{ lembar: string, baris: number, kode: string, qtyMentah: string | number | null, jamMentah: string | number | null,
+   *   tanggalMentah: string | number | null, date1904: boolean }[]} */
   const hitung = [];
   const lembarDibaca = [];
   for (const nama of lembarHitung) {
@@ -192,6 +198,8 @@ function bacaHitung(berkas, lanjutTanpa, dilewati) {
     const kQty = judul.findIndex((t) => t.startsWith("qty"));
     // [rev 3.11] (decision 253) optional: the time written on the paper sheet, read only with --penjualan
     const kJam = judul.findIndex((t) => t === "jam" || t.startsWith("jam "));
+    // [rev 3.56] optional: the row's own count date, read only with its Jam
+    const kTanggal = judul.findIndex((t) => t === "tanggal" || t.startsWith("tanggal "));
     if (kKode < 0 || kQty < 0) {
       throw new Error(`${path.basename(berkas)}, lembar "${nama}": baris 1 harus punya kolom "Kode barang" dan "Qty" (ditemukan: ${(rows[0] ?? []).map(teks).filter(Boolean).join(" | ") || "kosong"}). Apakah ini berkas yang benar?`);
     }
@@ -204,7 +212,8 @@ function bacaHitung(berkas, lanjutTanpa, dilewati) {
         dilewati.push({ lembar: nama, baris: i + 1, alasan: "--lanjut-tanpa" });
         continue;
       }
-      hitung.push({ lembar: nama, baris: i + 1, kode: teks(r[0]), qtyMentah: r[1] ?? null, jamMentah: kJam >= 0 ? (rr[kJam] ?? null) : null });
+      hitung.push({ lembar: nama, baris: i + 1, kode: teks(r[0]), qtyMentah: r[1] ?? null, jamMentah: kJam >= 0 ? (rr[kJam] ?? null) : null,
+        tanggalMentah: kTanggal >= 0 ? (rr[kTanggal] ?? null) : null, date1904: bukuHitung.date1904 });
     }
     lembarDibaca.push({ nama, baris: isi });
   }
@@ -245,6 +254,8 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
   // 4. map and sum the count rows
   /** @type {Map<string, { barang: any, milli: bigint, dihitung?: bigint, dikurangi?: bigint, acuan?: Awal["acuan"], baris: { lembar: string, baris: number | null }[] }>} */
   const perBarang = new Map();
+  /** @type {Map<string, number>} [rev 3.56] the rows dated by their own Tanggal, per date */
+  const barisPerTanggal = new Map();
   for (const h of hitung) {
     const lok = { lembar: h.lembar, baris: h.baris };
     const tambah = (kode, pesan) => masalah.push({ kode, ...lok, pesan, skip: true });
@@ -276,7 +287,7 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
     if (h.acuan) e.acuan = h.acuan;
     perBarang.set(b.id, e);
     if (o.tanggalHitung && h.acuan === undefined) {
-      // the paper path with the count-day sales: each row's Jam on the count day (decision 253); never a guessed time
+      // the paper path with the count-day sales: each row's Jam on its count day (decision 253); never a guessed time
       if (kosong(h.jamMentah)) {
         if (q.milli > 0n) tambah("jam_kosong", `Jam kosong untuk "${h.kode}": dengan --penjualan setiap baris yang berisi stok perlu jam hitungnya (HH:MM, WIB)`);
         continue;
@@ -284,11 +295,16 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
       const j = parseJam(h.jamMentah);
       if (!j.ok) {
         tambah("jam_tidak_valid", `Jam "${teks(h.jamMentah)}" untuk "${h.kode}": ${j.sebab}`);
-        continue;
       }
-      const us = BigInt(Date.parse(`${o.tanggalHitung}T00:00:00Z`) + j.detik * 1000 - 7 * 3_600_000) * 1000n;
+      // [rev 3.56] the row's own Tanggal, else --tanggal-hitung; one that cannot be read is a problem, never the default
+      const adaTanggal = !kosong(h.tanggalMentah);
+      const t = adaTanggal ? parseTanggal(h.tanggalMentah, h.date1904) : { ok: true, iso: o.tanggalHitung };
+      if (!t.ok) tambah("tanggal_tidak_valid", `Tanggal "${teks(h.tanggalMentah)}" untuk "${h.kode}": ${t.sebab}`);
+      if (!j.ok || !t.ok) continue;
+      if (adaTanggal) barisPerTanggal.set(t.iso, (barisPerTanggal.get(t.iso) ?? 0) + 1);
+      const us = BigInt(Date.parse(`${t.iso}T00:00:00Z`) + j.detik * 1000 - 7 * 3_600_000) * 1000n;
       e.jam = e.jam ?? [];
-      e.jam.push({ us, tampil: `${o.tanggalHitung} ${j.tampil}` });
+      e.jam.push({ us, hari: t.iso, tampil: `${t.iso} ${j.tampil}` });
     }
   }
   if (o.tanggalHitung) {
@@ -296,7 +312,7 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
       if (!e.jam?.length) continue;
       const urut = [...e.jam].sort((x, y) => (x.us < y.us ? -1 : x.us > y.us ? 1 : 0));
       const akhir = urut[urut.length - 1];
-      e.acuan = { us: akhir.us, hari: o.tanggalHitung, tampil: akhir.tampil, presisi: "menit", ...(urut[0].us < akhir.us ? { awalUs: urut[0].us, awalTampil: urut[0].tampil } : {}) };
+      e.acuan = { us: akhir.us, hari: akhir.hari, tampil: akhir.tampil, presisi: "menit", ...(urut[0].us < akhir.us ? { awalUs: urut[0].us, awalTampil: urut[0].tampil } : {}) };
     }
   }
 
@@ -412,6 +428,7 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
     perBarang: [...perBarang.values()].map((e) => ({ id: e.barang.id, kode: e.barang.kode, dihitung: e.dihitung ?? e.milli, dikurangi: e.dikurangi ?? 0n,
       dimuat: e.milli < 0n ? null : e.milli })).sort((x, y) => (x.kode < y.kode ? -1 : x.kode > y.kode ? 1 : 0)),
     penjualan,
+    barisPerTanggal: [...barisPerTanggal].sort(([a], [b]) => (a < b ? -1 : 1)),
   };
 }
 

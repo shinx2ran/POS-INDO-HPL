@@ -21,7 +21,9 @@
 //            --lanjut-tanpa <file>    row numbers to go on WITHOUT (they are not loaded)
 //            --laporan <file>         also write the report to a file
 //   stok:    --stok-tambahan          the store already has an opening stock load; load this one ON TOP of it (a re-saved
-//                                     count file must NOT be loaded again: that doubles the stock)
+//                                     count file must NOT be loaded again: that doubles the stock). [rev 3.56] With --penjualan it
+//                                     stops for an item that is already loaded and has sales to take out here: the same sale could be
+//                                     taken out twice; empty with kosongkan-produksi (before the first 2027 nota) and load one combined file
 //            --stok-nol               a store that opens with NO stock (the CV, spec decision 326): loads an EMPTY stock batch
 //                                     (0 rows, total 0) on purpose, without any file, because purchases, stock adjustments and
 //                                     counts are refused (STOK_AWAL_BELUM_DIMUAT) until the store has a stock batch. Only with
@@ -31,9 +33,12 @@
 //                                     store, so it cannot be loaded twice. An empty COUNT file is still refused (it is a mistake)
 //            --dari-opname <id>       instead of --hitung: the approved opening count ('awal') with links (4.9); one
 //                                     count loads once
-//            --penjualan <xlsx> --stok-toqoo <xlsx>   (both together) Toqoo's Laporan Penjualan covering every count day and
-//                                     Laporan Stok Aktual: the sales after each item's count time are taken out
-//            --tanggal-hitung <YYYY-MM-DD>   with --hitung and --penjualan: the count day; each row's time is its Jam
+//            --penjualan <xlsx> --stok-toqoo <xlsx>   (both together) Toqoo's Laporan Penjualan covering every count day, and the
+//                                     days after it up to the last selling day in Toqoo [rev 3.56], and Laporan Stok Aktual: the
+//                                     sales after each item's count time are taken out
+//            --tanggal-hitung <YYYY-MM-DD>   with --hitung and --penjualan: the count day; each row's time is its Jam.
+//                                     [rev 3.56] A count over several days: the optional column Tanggal on the Hitung sheets gives a
+//                                     row its own date; a row without one was counted on --tanggal-hitung
 //   piutang_awal: --muat-juga <file>  rows of customers who already have Piutang awal, confirmed as separate debts
 //                 --hari-jual-pertama <date>  due date of a row without one (default 2027-01-03 for both stores: they start together, owner decision 8 Dec)
 //   modal_awal:   --jumlah <Rp>       default the store's own Modal awal laci (toko.modal_awal_default, Pengaturan toko)
@@ -48,6 +53,7 @@ import { bukaSesuaiLingkungan, periksaPilihan } from "./lib/lingkungan.mjs";
 import {
   HARI_JUAL_PERTAMA, Laporan, stokAwalAda, LEMBAR_HARGA, LEMBAR_PIUTANG, bacaDaftarBaris, bacaOpnameAwal, bangunMuatan, batchToko, cariPemilik, cariToko, dua,
   hashBerkas, hashModal, hashOpname, hashStokNol, lokasi, nomorBatchBerikut, panggilMuat, siapkanModal, siapkanPiutang, siapkanStok, uraikanTolakan,
+  TANDA_TANPA_BARIS,
 } from "./lib/saldo-awal.mjs";
 import { bacaPenjualan, bacaStokToqoo } from "./lib/penjualan-hitung.mjs";
 import { hariIniWib, milliDariTeks, tampilQty, tampilRupiah, tanggalSah } from "./lib/angka.mjs";
@@ -111,6 +117,11 @@ function cetakPerBarang(lap, siap, adaPenjualan) {
   if (!p) return;
   const n = [...p.dikurangi.values()].reduce((t, d) => t + d.baris.length, 0);
   lap.tulis(`Penjualan hari hitung (${p.hariHitung.join(", ") || "-"}): ${dua(n)} dikurangi; ${dua(p.sebelum)} terjual sebelum barangnya dihitung (tidak dikurangi); ${dua(p.hariLain)} hari lain (diabaikan)`);
+  // [rev 3.56] sales after the last count day are judged like those of a count day; 0 may mean the export ends too early
+  if (p.hariHitung.length > 0) {
+    const s = p.setelahHariTerakhir;
+    lap.tulis(`Penjualan setelah hari hitung terakhir (${p.hariHitung[p.hariHitung.length - 1]}): ${dua(s.length)}${s.length ? `, diperiksa per barang seperti baris hari hitung (${s.map(lokasi).join(", ")})` : ""}`);
+  }
   // [rev 3.11] (decision 254) a warning, not a stop: the export may not cover a count day
   for (const d of p.hariTanpaBaris) lap.tulis(`Tidak ada baris penjualan untuk ${d}: apakah ekspor mencakup hari itu?`);
   lap.tulis("");
@@ -224,6 +235,9 @@ async function utama(argv) {
         if (penjualan) {
           lap.tulis(`Penjualan hari hitung (Toqoo): ${a.penjualan} (Laporan Penjualan), ${a["stok-toqoo"]} (Laporan Stok Aktual, untuk satuan)`);
           lap.tulis(`Hari hitung: ${a["tanggal-hitung"]}; jam hitung tiap baris dari kolom Jam (WIB); barang yang dihitung di beberapa baris memakai jam paling akhir`);
+          if (siap.barisPerTanggal.length > 0) {
+            lap.tulis(`Kolom Tanggal: ${siap.barisPerTanggal.map(([t, n]) => `${dua(n)} dihitung ${t}`).join(", ")}; baris tanpa Tanggal memakai ${a["tanggal-hitung"]}`);
+          }
         }
       }
       if (opname || penjualan) cetakPerBarang(lap, siap, Boolean(penjualan));
@@ -242,6 +256,11 @@ async function utama(argv) {
           lap.tulis(`Stok tambahan: toko ${toko.kode} sudah punya muatan stok awal: ${daftarBatch}.`);
           lap.tulis(`  Item yang sudah punya lapisan saldo awal: ${ada.kode.join(", ") || "-"}`);
           lap.tulis(`  Di berkas ini juga: ${sama.join(", ") || "-"}`);
+          // [rev 3.56] an earlier load may already have taken these sales out, which its layers cannot tell: stop, never skip
+          for (const b of penjualan ? siap.perBarang.filter((x) => x.dikurangi > 0n && ada.kode.includes(x.kode)) : []) {
+            siap.masalah.push({ kode: "penjualan_terpotong_dua_kali", lembar: "Stok awal", baris: null, skip: false,
+              pesan: `"${b.kode}" sudah punya lapisan saldo awal, dan muatan ini akan mengurangi ${tampilQty(b.dikurangi)} karena penjualan setelah dihitung (${siap.penjualan.dikurangi.get(b.id).baris.map(lokasi).join(", ")}): penjualan yang sama bisa terpotong dua kali. Kosongkan dulu dengan kosongkan-produksi (mengosongkan semua muatan, hanya bisa sebelum nota pertama 2027), lalu muat satu berkas gabungan yang berisi semua lembar hitungan` });
+          }
         }
       }
       if (siap.modalNol.length) lap.tulis(`Harga modal 0 (dimuat dengan biaya Rp 0; periksa) (${siap.modalNol.length}): ${siap.modalNol.join(", ")}`);
@@ -301,7 +320,7 @@ async function utama(argv) {
     cetakMasalah(lap, siap.masalah);
     if (jenis === "piutang_awal" && siap.masalah.length === 0 && siap.jumlahBaris === 0) {
       lap.tulis("");
-      lap.tulis("Tidak ada panggilan ke database: tidak ada baris untuk dimuat.");
+      lap.tulis(TANDA_TANPA_BARIS);
     } else if (siap.masalah.length > 0) {
       lap.tulis("");
       lap.tulis("Tidak ada panggilan ke database untuk memuat. Perbaiki berkas lalu jalankan lagi.");

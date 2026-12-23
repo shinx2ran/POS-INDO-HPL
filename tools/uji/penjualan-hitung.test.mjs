@@ -62,3 +62,37 @@ describe("[rev 3.11] (decision 254) a count day with no line in Laporan Penjuala
     assert.deepEqual(r.hariTanpaBaris, []);
   });
 });
+
+describe("[rev 3.56] a line is ignored only when both its dates fall before the first count day", () => {
+  // UJI-A counted on Wed 30 Dec 15:00 and the whole count ends there; the shop still sells in Toqoo on Thu 31 Dec.
+  const hitung = { "UJI-A": acuan("2026-12-30T15:00:00") };
+
+  it("a sale on the day after the last count time is taken out, and named as dated after the last count day", () => {
+    const r = jalan(hitung, [baris(2, "UJI-A", "2026-12-30T15:30:00", 1), baris(3, "UJI-A", "2026-12-31T10:00:00", 3)]);
+    assert.equal(r.dikurangi.get("UJI-A")?.milli, 4000n, "1 sold on 30 Dec 15:30 and 3 sold on 31 Dec 10:00 are off the shelf");
+    assert.deepEqual(r.setelahHariTerakhir.map((b) => b.baris), [3]);
+    assert.equal(r.hariLain, 0);
+    assert.deepEqual(r.hariHitung, ["2026-12-30"]); // still the count days only: the missing-day warning is about them
+  });
+  it("a line after the last count day that cannot be taken out is listed like a count-day line", () => {
+    const retur = { ...baris(4, "UJI-A", "2026-12-31T11:00:00"), retur: "RT-1" };
+    const r = jalan(hitung, [baris(3, "UJI-X", "2026-12-31T10:00:00"), retur]);
+    assert.deepEqual(r.didaftar.map((d) => d.baris), [3, 4]);
+    assert.match(r.didaftar[0].sebab, /^Nama SKU tidak cocok/);
+    assert.match(r.didaftar[1].sebab, /Kode Retur\/Inv "RT-1"/);
+    assert.equal(r.dikurangi.size, 0);
+  });
+  it("dated before the first count day but typed after the last one: listed as typed late, not ignored", () => {
+    const telat = { ...baris(3, "UJI-A", "2026-12-31T10:00:00"), trx: { hari: "2026-12-29" } };
+    const r = jalan(hitung, [telat]);
+    assert.match(r.didaftar[0]?.sebab ?? "", /^diinput belakangan/);
+    assert.equal(r.hariLain, 0);
+    assert.deepEqual(r.setelahHariTerakhir, []); // the sale's own date (Tgl Transaksi) is not after the count
+  });
+  it("both dates before the first count day: ignored and counted, as before", () => {
+    const r = jalan(hitung, [baris(2, "UJI-A", "2026-12-29T16:00:00", 5)]);
+    assert.equal(r.hariLain, 1);
+    assert.equal(r.dikurangi.size + r.didaftar.length + r.setelahHariTerakhir.length, 0);
+    assert.deepEqual(r.hariTanpaBaris, ["2026-12-30"]);
+  });
+});
