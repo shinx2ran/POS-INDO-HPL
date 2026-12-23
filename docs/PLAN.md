@@ -605,7 +605,8 @@ paid at once; Toko kedua's PPh 21 rate (question 24; the owner said the CV withh
 
 - [x] Production release switches backups, rewind and deletion protection on, and stops while they are off.
 - [x] Cek kesehatan rows; restore drill with its workflow; pages in `docs/darurat/` (cash steps proven by `db/tests/pulih-laci.test.ts`).
-- [ ] Merge into the default branch before the rehearsal (28 Dec): the owner's word.
+- [x] Merged into the default branch 23 Dec 2026 (6bd5b95), on the owner's word.
+- [ ] GitHub safeguards on the repository (leaked keys, library warnings, main branch protected): the owner switches them on; this session may not change repository settings.
 - [ ] First production release: read the summary of step "Database instance".
 - [ ] **Go-live condition:** "Uji pulih cadangan" with `pulihkan` green once, minutes written down, copy deleted.
 - [ ] Numbered paper books for both stores, printed price list, cash float, hotspot phone, printed pages at the till.
