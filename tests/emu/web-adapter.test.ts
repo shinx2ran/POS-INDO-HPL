@@ -87,8 +87,10 @@ describe("AdapterFirebase reads and route B", () => {
   });
 
   it("DaftarPelanggan: the store's customers", async () => {
-    const r = await a.daftarPelanggan(CV, "", 50, 0);
+    // by the fixture's code, not the first page: posdb keeps the customers of earlier runs, and the list is paged by name
+    const r = await a.daftarPelanggan(CV, "PLG-UJI1", 50, 0);
     expect(r.find((x) => x.pelangganId === PLG1)).toMatchObject({ tokoId: CV, tingkatHarga: "tukang" });
+    expect((await a.daftarPelanggan(CV, "", 50, 0)).length).toBeGreaterThan(0);
   });
 
   it("[rev 3.7] PelangganById: one customer of the store by id with its terms; an unknown id is null (decision 191)", async () => {
