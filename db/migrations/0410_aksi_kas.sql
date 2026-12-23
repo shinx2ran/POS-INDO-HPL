@@ -83,7 +83,10 @@ END $$;
 -- Expected drawer = modal_awal + Σ mutasi_uang.jumlah of the session on 'laci' (2.3.22; _uang_seharusnya_sesi).
 -- [Builder decision] The summary's lists, for the store and the session's business date (sesi.tanggal):
 --   per_jenis        Σ jumlah per mutasi_uang.jenis of this session's drawer rows (signed, as booked);
---   jumlah_nota, total_penjualan   the notas dated that day that have not ended (Koreksi/Batalkan);
+--   jumlah_nota, total_penjualan   the notas dated that day that had not ended (Koreksi/Batalkan) by the end of that day.
+--                    [rev 3.56] One ended on a LATER day still counts, so a drawer closed a day late gives the figures it would
+--                    have given that evening; the day it ended takes it off (next line). diskon, ongkir_disetujui and
+--                    tempo_hari_ini read the same notas;
 --   nota_hari_lalu_diakhiri   [rev 3.56] Σ total of the notas dated BEFORE that day replaced or cancelled on it (0 when
 --                    none); total_penjualan minus it is the day's net sales, as VLaporanPenjualan;
 --   diskon           those notas with a discount; ongkir_disetujui those whose fee used an 'ongkir' approval;
@@ -146,7 +149,7 @@ CREATE OR REPLACE FUNCTION _ringkasan_sesi(p_sesi uuid) RETURNS jsonb
 LANGUAGE sql STABLE AS $$
   WITH s AS (SELECT * FROM sesi_kas WHERE id = p_sesi),
   n AS (SELECT x.* FROM nota x, s WHERE x.toko_id = s.toko_id AND x.tanggal = s.tanggal
-          AND NOT EXISTS (SELECT 1 FROM kejadian_nota k WHERE k.nota_akhir = x.id)),
+          AND NOT EXISTS (SELECT 1 FROM kejadian_nota k WHERE k.nota_akhir = x.id AND k.tanggal <= s.tanggal)),   -- [rev 3.56] not one ended later
   u AS (SELECT x.* FROM mutasi_uang x, s WHERE x.sesi_kas_id = s.id AND x.tempat = 'laci')
   SELECT jsonb_build_object(
     'per_jenis', coalesce((SELECT jsonb_object_agg(q.jenis, q.j) FROM (SELECT jenis, sum(jumlah)::bigint AS j FROM u GROUP BY jenis) q), '{}'::jsonb),

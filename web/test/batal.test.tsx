@@ -303,3 +303,47 @@ describe("[rev 3.56] Batalkan whose outcome is unknown", () => {
     expect(mati(detail, "Tutup")).toBe(false);
   });
 });
+
+// [rev 3.56] The fake backend, as the database (_kembalikan_uang -> _sesi_hari_ini): cash never goes back out of the drawer of an earlier day.
+describe("Batalkan while the open drawer is still yesterday's (the fake backend)", () => {
+  async function besoknya() {
+    let kini = SEKARANG;
+    const a = new AdapterPalsu({ sekarang: () => kini });
+    await a.masuk("kasir@contoh.test", "sandi123");
+    const buka = async () => ((await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 500_000 })).data as { sesi_kas: { id: string } }).sesi_kas.id;
+    const sesi = await buka();
+    const n = await jual(a);
+    const andi = (await a.daftarPelanggan(CV, "Andi", 10, 0))[0]!;
+    const tempo = await jual(a, { pelanggan_id: andi.pelangganId, pembayaran: structuredClone(TEMPO) });
+    kini = new Date(SEKARANG.getTime() + 86_400_000);
+    const izin = async (nota_id: string) => {
+      const j = await a.aksiSekali("minta_persetujuan", CV, kunciBaru(), { versi: 1, jenis_aksi: "batalkan", nota_id, alasan: "Uji", rincian: {} });
+      const id = (j.data as { permintaan_persetujuan: { id: string } }).permintaan_persetujuan.id;
+      await a.putuskanPersetujuan({ toko: CV, kunci: kunciBaru(), permintaan_id: id, keputusan: "disetujui", cara: "pin_di_kasir", catatan: null, penyetuju_uid: "uid-pemilik-1", pin: "222222" });
+      return id;
+    };
+    const batal = (nota_id: string, persetujuan_id: string, metode: "tunai" | "transfer" | null) => a.aksiSekali("batalkan_nota", CV, kunciBaru(),
+      { versi: 1, nota_id, alasan: "Batal beli", persetujuan_id, pengembalian: metode && { metode, referensi: null } });
+    const isiLaci = async () => (await a.sesiKasAktif(CV)).sesi!.uangSeharusnya;
+    return { a, n, tempo, sesi, buka, izin, batal, isiLaci };
+  }
+
+  it("cash back is refused with SESI_KAS_HARI_LALU and leaves nothing behind; after today's drawer is opened the same approval works", async () => {
+    const { a, n, sesi, buka, izin, batal, isiLaci } = await besoknya();
+    const p = await izin(n.id);
+    expect(await batal(n.id, p, "tunai")).toMatchObject({ ok: false, kode: "SESI_KAS_HARI_LALU", rincian: { tanggal: "2026-12-07", sesi_kas_id: sesi } });
+    expect((await a.riwayatNota(CV, n.id))!.status).toBe("aktif");
+    expect(await isiLaci()).toBe(500_000 + n.total);
+    await buka();
+    expect((await batal(n.id, p, "tunai")).kode).toBe("OK");
+    expect(await isiLaci()).toBe(500_000 - n.total);
+  });
+
+  it("a refund by transfer and an unpaid tempo nota are cancelled as before; yesterday's drawer keeps its amount", async () => {
+    const { a, n, tempo, izin, batal, isiLaci } = await besoknya();
+    expect((await batal(n.id, await izin(n.id), "transfer")).kode).toBe("OK");
+    expect((await batal(tempo.id, await izin(tempo.id), null)).kode).toBe("OK");
+    for (const id of [n.id, tempo.id]) expect((await a.riwayatNota(CV, id))!.status).toBe("dibatalkan");
+    expect(await isiLaci()).toBe(500_000 + n.total);
+  });
+});

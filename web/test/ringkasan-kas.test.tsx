@@ -247,4 +247,70 @@ describe("closing the drawer on Kas harian", () => {
     expect((await ok("tutup_sesi_kas", { versi: 1, sesi_kas_id: s2, uang_dihitung: 0 })).ringkasan)
       .toMatchObject({ jumlah_nota: 1, total_penjualan: baru.total, nota_hari_lalu_diakhiri: lama.total });
   });
+
+  // [rev 3.56] The same worked example as db/tests/ringkasan-tutup-kas.test.ts.
+  it("yesterday's drawer closed late: a nota corrected or cancelled this morning is taken off once, on today's slip", async () => {
+    let kini = SEKARANG;
+    const pukul = (hari: number, jam: number, menit = 0) => { kini = new Date(Date.UTC(2026, 11, 7 + hari, jam - 7, menit)); };   // WIB
+    const a = new AdapterPalsu({ sekarang: () => kini });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    const s = await satuanDari(a, CV, "HPL-0001");
+    const ok = async (nama: string, m: Record<string, unknown>) => {
+      const j = await a.aksiSekali(nama as never, CV, kunciBaru(), { versi: 1, ...m });
+      expect(j, JSON.stringify(j)).toMatchObject({ ok: true });
+      return (j as { data: unknown }).data as Record<string, { id: string; nomor: string; total: number }>;
+    };
+    const transfer = (jumlah: number) => ({ pembayaran: [{ metode: "transfer", jumlah, uang_diterima: null, referensi: null }] });
+    const jual = async (qty: number, ekstra = {}) => (await ok("simpan_nota", muatanTunai(s, String(qty), qty * 100_000, ekstra))).nota!;
+    const izin = async (jenis_aksi: string, nota_id: string, rincian = {}) => {
+      const p = (await ok("minta_persetujuan", { jenis_aksi, nota_id, alasan: "Uji", rincian })).permintaan_persetujuan!.id;
+      await a.putuskanPersetujuan({ toko: CV, kunci: kunciBaru(), permintaan_id: p, keputusan: "disetujui", cara: "pin_di_kasir", catatan: null, penyetuju_uid: "uid-pemilik-1", pin: "222222" });
+      return p;
+    };
+    const koreksi = async (nota_id: string, qty: number) => {
+      const { versi: _v, pembayaran: _p, ...pengganti } = muatanTunai(s, String(qty), qty * 100_000);
+      const persetujuan_id = await izin("koreksi", nota_id, { pengganti });
+      return (await ok("koreksi_nota", { nota_id, alasan: "Salah jumlah", persetujuan_id, pengganti, selisih: { metode: "transfer", uang_diterima: null, referensi: null } })).nota_baru!;
+    };
+    const buka = async () => (await ok("buka_sesi_kas", { modal_awal: 300_000 })).sesi_kas!.id;
+    /** Closes the drawer and prints the slip: its first figures, as [label, amount]. */
+    const slip = async (sesi_kas_id: string) => {
+      const k = cetak(await ok("tutup_sesi_kas", { sesi_kas_id, uang_dihitung: 0 }) as unknown as DataTutupSesiKas);
+      const baris = Object.entries(angkaBaris(k)).filter(([nama]) => /nota|total|bersih/i.test(nama));
+      const tempoDanDiskon = [daftar(k, JUDUL_LIST.tempo), daftar(k, JUDUL_LIST.diskon)];
+      cleanup();
+      return { baris, tempoDanDiskon };
+    };
+    await ok("ubah_harga", { harga: [{ satuan_jual_id: s.satuanJualId, tingkat: "standar", harga: 100_000 }] });
+
+    pukul(0, 10);
+    const s1 = await buka();
+    await jual(1);
+    const lama = await jual(10, transfer(1_000_000));
+    pukul(1, 8);
+    expect((await koreksi(lama.id, 9)).total).toBe(900_000);
+    pukul(1, 8, 30);
+    expect(await slip(s1)).toEqual({ baris: [["Jumlah nota", "2"], ["Total penjualan", "1.100.000"]], tempoDanDiskon: [null, null] });
+    const s2 = await buka();
+    pukul(1, 17);
+    expect((await slip(s2)).baris).toEqual([["Jumlah nota", "1"], ["Total penjualan", "900.000"],
+      ["Nota hari lalu yang diganti/dibatalkan hari ini", "-1.000.000"], ["Penjualan bersih hari ini", "-100.000"]]);   // 1.100.000 - 100.000 = 1.000.000
+
+    // the same with an unpaid tempo nota cancelled: it stays in the list of its own day; one ended on its own day is on neither slip
+    pukul(2, 10);
+    const s3 = await buka();
+    const andi = (await a.daftarPelanggan(CV, "Andi", 10, 0))[0]!;
+    const muatTempo = (jumlah: number) => ({ ...muatanTunai(s, "2", jumlah, { pelanggan_id: andi.pelangganId }), pembayaran: [{ metode: "tempo", jumlah, uang_diterima: null, referensi: null }] });
+    const kunci = kunciBaru();
+    const total = ((await a.aksiSekali("simpan_nota", CV, kunci, muatTempo(1))).rincian as { total: number }).total;   // his own price level
+    const tempo = ((await a.aksiSekali("simpan_nota", CV, kunci, muatTempo(total))).data as { nota: { id: string; nomor: string } }).nota;
+    const seketika = await jual(3, transfer(300_000));
+    await ok("batalkan_nota", { nota_id: seketika.id, alasan: "Batal beli", persetujuan_id: await izin("batalkan", seketika.id), pengembalian: { metode: "transfer", referensi: null } });
+    pukul(3, 8);
+    await ok("batalkan_nota", { nota_id: tempo.id, alasan: "Batal beli", persetujuan_id: await izin("batalkan", tempo.id), pengembalian: null });
+    const f = total.toLocaleString("id-ID");
+    expect(await slip(s3)).toEqual({ baris: [["Jumlah nota", "1"], ["Total penjualan", f]], tempoDanDiskon: [[`${tempo.nomor} ${andi.nama} = ${f}`], null] });
+    expect((await slip(await buka())).baris).toEqual([["Jumlah nota", "0"], ["Total penjualan", "0"],
+      ["Nota hari lalu yang diganti/dibatalkan hari ini", `-${f}`], ["Penjualan bersih hari ini", `-${f}`]]);
+  });
 });

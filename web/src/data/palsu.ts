@@ -1527,8 +1527,8 @@ export class AdapterPalsu implements Adapter {
         s.ditutupPada = c.waktu;
         s.ditutupOleh = c.nama;
         s.catatanTutup = typeof m.catatan === "string" && m.catatan.trim() ? m.catatan.trim() : null;
-        // as _ringkasan_sesi: the notas dated that day that have not ended
-        const notaHari = this.nota.filter((n) => n.toko_id === c.toko && n.tanggal === s.tanggal && n.status === "aktif");
+        // as _ringkasan_sesi: the notas dated that day that had not ended by the end of it ([rev 3.56] one ended on a later day still counts)
+        const notaHari = this.nota.filter((n) => n.toko_id === c.toko && n.tanggal === s.tanggal && (n.status === "aktif" || (n.berakhirTanggal ?? "") > s.tanggal));
         // [rev 3.56] the notas of an earlier day replaced or cancelled on the session's day
         const hariLaluDiakhiri = this.nota.filter((n) => n.toko_id === c.toko && n.tanggal < s.tanggal && n.status !== "aktif" && n.berakhirTanggal === s.tanggal);
         const perJenis: Record<string, number> = {};
@@ -1722,6 +1722,7 @@ export class AdapterPalsu implements Adapter {
         if (dibayar > 0 && kembali?.metode === "tunai") {
           const s = this.sesiTerbuka(c.toko);
           if (!s) throw new Tolak("SESI_KAS_BELUM_DIBUKA");
+          if (s.tanggal < c.tanggal) throw new Tolak("SESI_KAS_HARI_LALU", { tanggal: s.tanggal, sesi_kas_id: s.id });   // [rev 3.56] as _sesi_hari_ini
           this.mutasi.push({ tokoId: c.toko, tempat: "laci", sesiId: s.id, jenis: "pengembalian", jumlah: -dibayar, catatan: n.nomor, waktu: c.waktu, dibuatOleh: c.nama });
         }
         const idKembali = dibayar > 0 ? this.idBaru("bb") : null;

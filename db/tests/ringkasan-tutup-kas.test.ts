@@ -49,9 +49,9 @@ const koreksi = async (nota: J, n: NotaUji, total: number, selisih: J, o: J): Pr
   const persetujuan_id = await izinNota("koreksi", nota.id, { pengganti }, o);
   return (await aksiOk(k, KASIR, CV, "koreksi_nota", { versi: 1, nota_id: nota.id, alasan: "Salah jumlah", persetujuan_id, pengganti, selisih }, o)).data.nota_baru;
 };
-const batalkan = async (nota: J, o: J, toko = CV) => {
+const batalkan = async (nota: J, o: J, toko = CV, pengembalian: J | null = { metode: "tunai", referensi: null }) => {
   const persetujuan_id = await izinNota("batalkan", nota.id, {}, o, toko);
-  await aksiOk(k, toko === CV ? KASIR : PEMILIK, toko, "batalkan_nota", { versi: 1, nota_id: nota.id, alasan: "Batal beli", persetujuan_id, pengembalian: { metode: "tunai", referensi: null } }, o);
+  await aksiOk(k, toko === CV ? KASIR : PEMILIK, toko, "batalkan_nota", { versi: 1, nota_id: nota.id, alasan: "Batal beli", persetujuan_id, pengembalian }, o);
 };
 /** The day's net sales as Laporan penjualan shows them. */
 const laporan = async (tanggal: string) =>
@@ -192,6 +192,67 @@ describe("nota_hari_lalu_diakhiri: notas of an earlier day replaced or cancelled
     expect(r).toMatchObject({ jumlah_nota: 1, total_penjualan: 270_000, nota_hari_lalu_diakhiri: 680_000 });
     expect(await laporan("2027-01-12")).toBe(270_000 - 680_000);
     expect((r.tempo_hari_ini as J[]).map((t) => [t.nomor, t.jumlah])).toEqual([[baru.nomor, 270_000]]);
+  });
+
+  // [rev 3.56] The slip of a day tells the sales as they stood at the end of that day, whenever the drawer is counted; so a nota ended on
+  // the next morning is taken off once, on the slip of that next day, as Laporan penjualan does.
+  describe("yesterday's drawer closed late, after notas of yesterday were ended this morning", () => {
+    const TRANSFER = { metode: "transfer", uang_diterima: null, referensi: null }, BALIK_TRANSFER = { metode: "transfer", referensi: null };
+    const jam = (tanggal: string, utc: string) => ({ waktu: `2027-01-${tanggal}T${utc}:00.000Z` });
+    const bersih = (r: J): number => r.total_penjualan - r.nota_hari_lalu_diakhiri;
+
+    it("worked example: 100.000 cash and 1.000.000 transfer, the transfer nota corrected to 900.000 the next morning", async () => {
+      const s15 = await buka(hari("15"));
+      const tunai = await jual({ baris: [trip("1")] }, hari("15"));
+      const lama = await jual({ baris: [trip("10")], bayar: "transfer" }, hari("15"));
+      expect([tunai.total, lama.total]).toEqual([100_000, 1_000_000]);
+      const baru = await koreksi(lama, { baris: [trip("9")] }, 900_000, TRANSFER, jam("16", "01:00"));   // 08.00 WIB
+      expect(baru).toMatchObject({ total: 900_000, tanggal: "2027-01-16" });
+      const r15 = await tutup(s15, jam("16", "01:30"));                                                  // 08.30 WIB
+      const s16 = await buka(jam("16", "01:35"));
+      const r16 = await tutup(s16, jam("16", "10:00"));
+      expect(r15).toMatchObject({ jumlah_nota: 2, total_penjualan: 1_100_000, nota_hari_lalu_diakhiri: 0, koreksi_batal: [], per_jenis: { penjualan: 100_000 } });
+      expect(r16).toMatchObject({ jumlah_nota: 1, total_penjualan: 900_000, nota_hari_lalu_diakhiri: 1_000_000, per_jenis: {} });
+      expect((r16.koreksi_batal as J[]).map((x) => [x.nomor, x.jenis, x.nota_pengganti])).toEqual([[lama.nomor, "diganti", baru.nomor]]);
+      expect([bersih(r15), bersih(r16)]).toEqual([1_100_000, -100_000]);
+      expect([await laporan("2027-01-15"), await laporan("2027-01-16")]).toEqual([1_100_000, -100_000]);
+      expect(bersih(r15) + bersih(r16)).toBe(tunai.total + baru.total);   // 1.000.000, the notas that stand
+    });
+
+    it("every list of the late slip is what it was at the end of that day: discount, freight, tempo, approvals, drawer rows", async () => {
+      const kemarin = hari("17"), pagi = jam("18", "01:00");
+      const s17 = await buka(kemarin);
+      const izinKeranjang = async (jenis: string, rincian: J) => {
+        const kunci = kunciBaru();
+        return { kunci, id: await setuju(k, KASIR, CV, jenis, { ...rincian, kunci_perangkat: kunci, pelanggan_id: null }, null, kemarin) };
+      };
+      const tetap = await jual({ baris: [trip("1")] }, kemarin);                                                                    // 100.000
+      const d = await izinKeranjang("diskon", { total_tampil: 295_000, jumlah: 5_000 });
+      const diskon = await jual({ baris: [trip("3")], diskon_nota: { jumlah: 5_000, persetujuan_id: d.id }, bayar: "transfer" }, { ...kemarin, kunci: d.kunci });   // 295.000
+      const f = await izinKeranjang("ongkir", { total_tampil: 250_000, ongkir: 50_000 });
+      const ongkir = await jual({ baris: [trip("2")], ongkir: 50_000, persetujuan_ongkir_id: f.id, bayar: "transfer" }, { ...kemarin, kunci: f.kunci });              // 250.000
+      const tempo = await jual({ pelanggan_id: PLG1, baris: [trip("2")], bayar: "tempo" }, kemarin);                                // 180.000
+      await batalkan(await jual({ baris: [trip("4")] }, kemarin), kemarin);                                                         // ended on its own day: on no slip
+      const malamItu = (await k.query("SELECT _ringkasan_sesi($1) AS r", [s17])).rows[0].r as J;                                    // as if closed that evening
+      expect(malamItu).toMatchObject({ jumlah_nota: 4, total_penjualan: 825_000, nota_hari_lalu_diakhiri: 0, per_jenis: { penjualan: 500_000, pengembalian: -400_000 } });
+
+      await batalkan(diskon, pagi, CV, BALIK_TRANSFER);
+      await batalkan(tempo, pagi, CV, null);                                                                                        // unpaid: no money goes back
+      const antara = await koreksi(ongkir, { baris: [trip("4")], bayar: "transfer" }, 400_000, TRANSFER, pagi);                     // corrected twice: 400.000, then 100.000
+      const akhir = await koreksi(antara, { baris: [trip("1")] }, 100_000, TRANSFER, jam("18", "01:10"));
+      const r17 = await tutup(s17, jam("18", "01:30"));
+      expect(r17).toEqual(malamItu);
+      expect((r17.diskon as J[]).map((x) => [x.nomor, x.jumlah])).toEqual([[diskon.nomor, 5_000]]);
+      expect((r17.ongkir_disetujui as J[]).map((x) => [x.nomor, x.ongkir])).toEqual([[ongkir.nomor, 50_000]]);
+      expect((r17.tempo_hari_ini as J[]).map((x) => [x.nomor, x.jumlah])).toEqual([[tempo.nomor, 180_000]]);
+
+      const r18 = await tutup(await buka(jam("18", "01:35")), jam("18", "10:00"));
+      // the three notas of yesterday, once: 295.000 + 250.000 + 180.000 = 725.000; the replacement in between is in neither figure
+      expect(r18).toMatchObject({ jumlah_nota: 1, total_penjualan: 100_000, nota_hari_lalu_diakhiri: 725_000, diskon: [], ongkir_disetujui: [], tempo_hari_ini: [], per_jenis: {} });
+      expect(r18.koreksi_batal).toHaveLength(4);
+      expect([await laporan("2027-01-17"), await laporan("2027-01-18")]).toEqual([bersih(r17), bersih(r18)]);
+      expect(bersih(r17) + bersih(r18)).toBe(tetap.total + akhir.total);   // 825.000 - 625.000 = 200.000
+    });
   });
 
   it("the other store's ended nota is not counted", async () => {
