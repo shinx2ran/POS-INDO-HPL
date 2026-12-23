@@ -25,6 +25,8 @@ export interface ToqooPalsu {
   kunci: string;
   kode: string;
   barangId: string;
+  /** the item's name in Toqoo (nama_toqoo); absent until an import gives one */
+  nama?: string;
 }
 
 const sel = (v: unknown) => selCell(v as Sel);
@@ -448,11 +450,33 @@ export class BarangMasterPalsu {
         baris: galat.sort((x, y) => String(x.lembar).localeCompare(String(y.lembar)) || Number(x.baris) - Number(y.baris) || String(x.kolom).localeCompare(String(y.kolom))),
       });
     }
+    // 5. Toqoo names: never a row error; an ID on no item, or on another store's, is warned and skipped
+    const peringatan: M[] = [];
+    const catat = (baris: unknown, pesan: string) => peringatan.push({ lembar: "Toqoo", baris, pesan });
+    for (const r of rToqoo) {
+      const a = sel(r.kode_toqoo);
+      if (a === null) continue;
+      const t = this.toqoo.find((x) => x.kunci === a.toLowerCase());
+      if (!t) { catat(r.baris, `ID Toqoo ${a} tidak ada pada barang mana pun; diabaikan`); continue; }
+      const b = this.i.barang.find((x) => x.id === t.barangId)!;
+      if (!pemilik.has(b.tokoId)) { catat(r.baris, `ID Toqoo ${a} ada pada barang toko lain; diabaikan`); continue; }
+      let n = sel(r.nama_toqoo);
+      if (n === null) continue;
+      if ([...n].length > 100) {
+        n = [...n].slice(0, 100).join("");
+        catat(r.baris, `Nama Toqoo ${a} lebih dari 100 karakter; dipotong`);
+      }
+      if (t.nama === n) continue;
+      t.nama = n;
+      // as the catalogue view gives it: every name of the item, one per line, in the order of the IDs
+      b.namaToqoo = this.toqoo.filter((x) => x.barangId === b.id && x.nama).sort((x, y) => x.kunci.localeCompare(y.kunci)).map((x) => x.nama).join("\n");
+      b.diubah = waktu;
+    }
     return {
       laporan: {
         barang_baru: baru, barang_diubah: diubah, satuan_baru: satuanBaru, harga_baru: hargaBaru, kode_toqoo_dipindah: [],
         supplier_belum_cocok: [...brg.values()].filter((p) => p.supplier !== null).map((p) => ({ baris: p.baris, kode: p.kode, nama: p.supplier })),
-        peringatan: [],
+        peringatan,
       },
     };
   }

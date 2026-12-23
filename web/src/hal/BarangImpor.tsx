@@ -8,13 +8,15 @@
 // route; it comes with the opening stock (spec 4.5). Before "Muat" the file is also compared, price by price, with the device's copy of
 // the catalogue: an OLD copy of the file would silently put old prices back, so every price that would change is listed and the owner
 // ticks that the list was looked at. A store whose catalogue the device does not hold is said to be unchecked, never "no changes".
+// An optional second file, Toqoo's Laporan Stok Aktual, gives the items' names in Toqoo: they go as parts of their own after the item
+// parts. It may be picked at any time (also after the items are loaded): only the name parts are then left to send.
 import type { Aksi, DataImporBarang, Jawaban } from "@pos/kontrak";
 import { useRef, useState } from "react";
-import { type Bagian, bagiBagian, bandingkanHarga, cekBarang, type HasilBanding, type HasilCek, JUDUL_BARANG, JUDUL_HARGA, type KatalogDikenal, LEMBAR_BARANG, LEMBAR_DAFTAR, LEMBAR_HARGA, muatanBagian, pengaturanImporBarang, periksaJudul } from "../data/barang-impor.ts";
+import { type BacaToqoo, bacaNamaToqoo, type Bagian, bagiBagian, bagiBagianToqoo, bandingkanHarga, cekBarang, cocokkanToqoo, type CocokToqoo, type HasilBanding, type HasilCek, JUDUL_BARANG, JUDUL_HARGA, JUDUL_TOQOO_ID, JUDUL_TOQOO_NAMA, type KatalogDikenal, LEMBAR_BARANG, LEMBAR_DAFTAR, LEMBAR_HARGA, muatanBagian, pengaturanImporBarang, periksaJudul } from "../data/barang-impor.ts";
 import { buatDaftarHarga, namaDaftarHarga } from "../data/daftar-harga.ts";
 import { unduhBerkas } from "../data/laporan.ts";
 import { angka, tanggalWib } from "../data/waktu.ts";
-import { BATAS_BERKAS_BYTE, bacaXlsx, GalatXlsx } from "../data/xlsx.ts";
+import { BATAS_BERKAS_BYTE, bacaXlsx, GalatXlsx, namaLembar } from "../data/xlsx.ts";
 import { tulisXlsx } from "../data/xlsx-tulis.ts";
 import { PilihBerkas } from "../komponen/PilihBerkas.tsx";
 import { BannerBelumPasti, periksaNiat } from "../komponen/beli.tsx";
@@ -29,22 +31,39 @@ interface Rencana {
   nama: string;
   batch: string;
   hasil: HasilCek;
+  /** the item parts, then the parts of Toqoo names */
   bagian: Bagian[];
+  /** null without a Toqoo file */
+  cocok: CocokToqoo | null;
   /** the file against the catalogue as it was when the file was checked (not read again while the parts load) */
   banding: HasilBanding;
 }
 const nama = (i: number) => `bagian-${i + 1}`;
+/** The item parts of the plan, with the name parts of this Toqoo file (none without one) after them. */
+function denganToqoo(r: Rencana, toqoo: BacaToqoo | null): Rencana {
+  const cocok = toqoo ? cocokkanToqoo(r.hasil.grup, toqoo) : null;
+  const barang = r.bagian.filter((b) => !b.toqoo);
+  return { ...r, cocok, bagian: cocok ? [...barang, ...bagiBagianToqoo(cocok.kirim, pengaturanImporBarang.batasByte)] : barang };
+}
 /** How many rows of the problem list are drawn (the rest is counted). */
 const TAMPIL_MASALAH = 200;
 /** How many brands of the file are listed in the preview (the rest is dots). */
 const TAMPIL_MEREK = 10;
 /** How many of the price changes are listed (the rest is counted). */
 const TAMPIL_PERUBAHAN = 50;
+/** How many of the IDs that Toqoo's file does not name are listed (the rest is counted). */
+const TAMPIL_TANPA_NAMA = 20;
 
 export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik: Record<string, string>; namaToko: Record<string, string> }) {
   const { saya, katalog } = useApp();
   const niat = useNiat(toko);
-  const [rencana, setRencana] = useState<Rencana | null>(null);
+  const [rencana, setRencanaState] = useState<Rencana | null>(null);
+  /** the same, for a file check that ends after the screen was drawn again */
+  const rencanaRef = useRef<Rencana | null>(null);
+  const toqooRef = useRef<BacaToqoo | null>(null);
+  const pilihToqooKe = useRef(0);
+  const [pesanToqoo, setPesanToqoo] = useState<string | null>(null);
+  const [membacaToqoo, setMembacaToqoo] = useState(false);
   const [status, setStatusState] = useState<Status[]>([]);
   const statusRef = useRef<Status[]>([]);
   const [pesan, setPesan] = useState<string | null>(null);
@@ -79,6 +98,10 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
     }
   };
 
+  const setRencana = (r: Rencana | null) => {
+    rencanaRef.current = r;
+    setRencanaState(r);
+  };
   const atur = (i: number, s: Status) => {
     statusRef.current = statusRef.current.map((x, k) => (k === i ? s : x));
     setStatusState(statusRef.current);
@@ -125,14 +148,49 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
       const hasil = cekBarang(barang, harga, pemilik, lembar.get(LEMBAR_DAFTAR) ?? null, dikenal);
       const banding = bandingkanHarga(hasil.grup, dikenal);
       const bagian = bagiBagian(hasil.grup, pengaturanImporBarang.batasByte);
-      const awal = bagian.map((): Status => ({ s: "menunggu" }));
+      const r = denganToqoo({ nama: f.name, batch: `${f.name.slice(0, 60)} ${tanggalWib(new Date())}`, hasil, bagian, cocok: null, banding }, toqooRef.current);
+      const awal = r.bagian.map((): Status => ({ s: "menunggu" }));
       statusRef.current = awal;
       setStatusState(awal);
-      setRencana({ nama: f.name, batch: `${f.name.slice(0, 60)} ${tanggalWib(new Date())}`, hasil, bagian, banding });
+      setRencana(r);
     } catch (e) {
       if (terbaru()) setPesan(e instanceof GalatXlsx ? e.message : "Berkas tidak bisa dibaca");
     } finally {
       if (terbaru()) setMemeriksa(false);
+    }
+  };
+
+  /** The Toqoo file: read its ID and name pairs; the item parts and what was loaded of them stay, the name parts are made anew. */
+  const pilihToqoo = async (f: File | undefined) => {
+    const nomor = ++pilihToqooKe.current;
+    const terbaru = () => nomor === pilihToqooKe.current;
+    const pakai = (toqoo: BacaToqoo | null) => {
+      toqooRef.current = toqoo;
+      const lama = rencanaRef.current;
+      if (!lama) return;
+      const r = denganToqoo(lama, toqoo);
+      const nBarang = r.bagian.filter((b) => !b.toqoo).length;
+      // other names are another load: new keys
+      for (let i = nBarang; i < statusRef.current.length; i++) niat.selesai(nama(i));
+      statusRef.current = r.bagian.map((b, i): Status => (b.toqoo ? { s: "menunggu" } : statusRef.current[i]!));
+      setStatusState(statusRef.current);
+      setRencana(r);
+    };
+    setPesanToqoo(null);
+    pakai(null);
+    if (!f) return setMembacaToqoo(false);
+    if (f.size > BATAS_BERKAS_BYTE) { setMembacaToqoo(false); return setPesanToqoo("Berkas Toqoo lebih dari 10 MB: tidak dipakai"); }
+    setMembacaToqoo(true);
+    try {
+      const isi = await f.arrayBuffer();
+      const toqoo = bacaNamaToqoo([...(await bacaXlsx(isi, await namaLembar(isi))).values()]);
+      if (!terbaru()) return;
+      if (!toqoo) return setPesanToqoo(`Berkas Toqoo tidak dipakai: tidak ada kolom "${JUDUL_TOQOO_ID}" dan "${JUDUL_TOQOO_NAMA}". Pakai ekspor Laporan Stok Aktual dari Toqoo.`);
+      pakai(toqoo);
+    } catch (e) {
+      if (terbaru()) setPesanToqoo(`Berkas Toqoo tidak dipakai: ${e instanceof GalatXlsx ? e.message : "Berkas tidak bisa dibaca"}`);
+    } finally {
+      if (terbaru()) setMembacaToqoo(false);
     }
   };
 
@@ -155,7 +213,7 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
         const b = rencana.bagian[i]!;
         atur(i, { s: "kirim" });
         const n = nama(i);
-        const tampil = { label: `Bagian ${i + 1} dari ${rencana.bagian.length}: ${b.jumlah.barang} barang ${namaToko[b.toko] ?? b.toko}` };
+        const tampil = { label: `Bagian ${i + 1} dari ${rencana.bagian.length}: ${b.toqoo ? `${b.toqoo.length} nama Toqoo` : `${b.jumlah.barang} barang`} ${namaToko[b.toko] ?? b.toko}` };
         const h: HasilTulis<DataImporBarang> = niat.tidakPasti(n)
           ? await niat.ulang<DataImporBarang>(n, AKSI)
           : await niat.tulis<DataImporBarang>(n, AKSI, muatanBagian(b, rencana.batch, i + 1), tampil);
@@ -203,6 +261,7 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
   const jumlah = (f: (l: Laporan) => number) => ok.reduce((a, x) => a + f(x.laporan), 0);
   const selesai = rencana !== null && bagian.length > 0 && sisa === 0;
   const h = rencana?.hasil;
+  const cocok = rencana?.cocok;
   const banding = rencana?.banding;
   const nUbah = banding?.perubahan.length ?? 0;
   /** the stores of the file whose price changes could not be checked on this device */
@@ -227,6 +286,12 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
       <PilihBerkas label="Berkas templat barang" accept=".xlsx" disabled={jalan || memeriksa || beku >= 0} onPilih={(b) => void pilih(b)} />
       {memeriksa ? <p className="text-sm text-slate-500">Memeriksa berkas…</p> : null}
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
+      <p className="text-xs text-slate-500">
+        Nama lama di Toqoo (boleh dikosongkan): pilih juga ekspor Laporan Stok Aktual dari Toqoo (.xlsx). Stok awal memakai nama ini untuk mengurangi penjualan Toqoo pada hari hitung.
+      </p>
+      <PilihBerkas label="Berkas Laporan Stok Aktual Toqoo" accept=".xlsx" disabled={jalan || beku >= 0} onPilih={(b) => void pilihToqoo(b)} />
+      {membacaToqoo ? <p className="text-sm text-slate-500">Membaca berkas Toqoo…</p> : null}
+      {pesanToqoo ? <PesanInfo warna="kuning">{pesanToqoo}</PesanInfo> : null}
 
       {h ? (
         <div aria-label="Hasil pemeriksaan" role="group" className="flex flex-col gap-2">
@@ -258,6 +323,25 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
           ) : null}
           {h.grup.length > 0 && h.kembaran.jumlah > 0 ? (
             <p className="text-sm" data-testid="ringkas-kembaran">Stok lama (kembaran): {h.kembaran.jumlah} barang</p>
+          ) : null}
+          {h.grup.length > 0 ? (
+            <div className="text-sm" data-testid="ringkas-toqoo">
+              {cocok ? (
+                <>
+                  <p>Nama Toqoo: {cocok.kirim.length} dari {cocok.kirim.length + cocok.tanpa.length} ID Toqoo di berkas barang mendapat nama.</p>
+                  {cocok.ganda > 0 ? <p className="text-amber-900">{cocok.ganda} ID Toqoo punya lebih dari satu nama di berkas Toqoo: nama pertama dipakai.</p> : null}
+                  {cocok.tanpa.length > 0 ? (
+                    <>
+                      <p className="text-amber-900">{cocok.tanpa.length} ID Toqoo tidak ada di berkas Toqoo (atau tanpa nama); barangnya tetap dimuat:</p>
+                      <ul className="list-disc pl-5 text-amber-900" aria-label="ID Toqoo tanpa nama">
+                        {cocok.tanpa.slice(0, TAMPIL_TANPA_NAMA).map((x) => <li key={x.id}>baris {x.baris}: {x.id} ({x.kode})</li>)}
+                      </ul>
+                      {cocok.tanpa.length > TAMPIL_TANPA_NAMA ? <p className="text-xs">Dan {cocok.tanpa.length - TAMPIL_TANPA_NAMA} ID lainnya.</p> : null}
+                    </>
+                  ) : null}
+                </>
+              ) : <p className="text-slate-600">Tidak ada berkas Toqoo yang dipakai: nama Toqoo tidak diubah.</p>}
+            </div>
           ) : null}
           {banding && h.grup.length > 0 ? (
             <div className="flex flex-col gap-2">
@@ -337,10 +421,11 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
                 const s = status[i] ?? { s: "menunggu" as const };
                 return (
                   <tr key={i} className="border-b align-top">
-                    <td className="p-1">{i + 1} dari {bagian.length}</td><td>{namaToko[b.toko] ?? b.toko}</td>
+                    <td className="p-1">{i + 1} dari {bagian.length}</td><td>{namaToko[b.toko] ?? b.toko}{b.toqoo ? ` · ${b.toqoo.length} nama Toqoo` : ""}</td>
                     <td className="text-right">{b.jumlah.barang}</td><td className="text-right">{b.satuan_harga.length}</td>
                     <td className="pl-3">
-                      {s.s === "ok" ? `Dimuat: ${s.laporan.barang_baru} barang baru, ${s.laporan.barang_diubah} diubah, ${s.laporan.satuan_baru} satuan baru, ${s.laporan.harga_baru} harga baru`
+                      {s.s === "ok" && b.toqoo ? "Dimuat: nama Toqoo terkirim"
+                        : s.s === "ok" ? `Dimuat: ${s.laporan.barang_baru} barang baru, ${s.laporan.barang_diubah} diubah, ${s.laporan.satuan_baru} satuan baru, ${s.laporan.harga_baru} harga baru`
                         : s.s === "kirim" ? "Mengirim…"
                           : s.s === "tolak" ? "Ditolak, tidak ada yang disimpan di bagian ini"
                             : s.s === "beku" ? "Belum pasti: koneksi putus atau jawaban tidak sampai"
@@ -381,7 +466,7 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
             </PesanInfo>
           ) : null}
           <div className="flex gap-2">
-            <Tombol disabled={jalan || selesai || niat.sibuk || (nUbah > 0 && !centang) || (takDiperiksa.length > 0 && !paham)} onClick={() => void muat()}>{mulai ? "Lanjutkan" : "Muat"}</Tombol>
+            <Tombol disabled={jalan || selesai || membacaToqoo || niat.sibuk || (nUbah > 0 && !centang) || (takDiperiksa.length > 0 && !paham)} onClick={() => void muat()}>{mulai ? "Lanjutkan" : "Muat"}</Tombol>
           </div>
         </div>
       ) : h ? <PesanInfo warna="kuning">Tidak ada baris yang bisa dimuat dari berkas ini.</PesanInfo> : null}

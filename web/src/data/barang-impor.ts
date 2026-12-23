@@ -17,6 +17,9 @@
 //     added only when the price differs, a unit only when missing), which is also what makes "Lanjutkan" after a break safe. An OLDER
 //     file is not harmless: its prices differ from today's and are loaded as new prices. So the check also compares every price with
 //     the device's copy of the catalogue (bandingkanHarga) and the screen makes the owner confirm the changes before "Muat".
+//   * The item file holds Toqoo's IDs (column C), not the items' names in Toqoo. With the optional second file, Toqoo's Laporan Stok
+//     Aktual, the names of those IDs are sent too (`toqoo` rows), as calls of their own after every item part (spec 4.5 "Size of a
+//     call"): the database sets a name only on an ID already stored. The opening load matches the count-day Toqoo sales by these names.
 import { KODE_POLA } from "@pos/kontrak";
 import type { BarisKatalog } from "./jenis.ts";
 import { type Sel, type SelBaca, SelTandai } from "./xlsx.ts";
@@ -578,6 +581,8 @@ export interface Bagian {
   toko: string;
   barang: Rec[];
   satuan_harga: Rec[];
+  /** only on a part of Toqoo names, which holds no items */
+  toqoo?: BarisToqoo[];
   jumlah: { barang: number; satuan: number; harga: number };
 }
 
@@ -617,5 +622,95 @@ export function bagiBagian(grup: readonly GrupItem[], batas: number = BATAS_BYTE
 
 /** The payload of one part. `batch` is the label of this file's load; the part number is added to it (spec 4.5: "…-1", "…-2"). */
 export function muatanBagian(b: Bagian, batch: string, nomor: number): Record<string, unknown> {
-  return { versi: 1, batch_impor: `${batch.slice(0, 90)}-${nomor}`, barang: b.barang, satuan_harga: b.satuan_harga };
+  return { versi: 1, batch_impor: `${batch.slice(0, 90)}-${nomor}`, barang: b.barang, satuan_harga: b.satuan_harga, ...(b.toqoo ? { toqoo: b.toqoo } : {}) };
+}
+
+// ---------------------------------------------------------------- the names in Toqoo (Laporan Stok Aktual)
+
+export const JUDUL_TOQOO_ID = "ID/Kode SKU";
+export const JUDUL_TOQOO_NAMA = "Nama SKU";
+
+/** A `toqoo` row of impor_barang; `baris` is the row of Toqoo's file (the database's warnings name it). */
+export type BarisToqoo = { baris: number; kode_toqoo: string; nama_toqoo: string };
+
+export interface BacaToqoo {
+  /** by ID in lower case (the database's key) */
+  nama: ReadonlyMap<string, BarisToqoo>;
+  /** IDs (lower case) written with two different names: the first is kept */
+  ganda: ReadonlySet<string>;
+}
+
+/** A cell of Toqoo's file as text; a formula error or a date is neither an ID nor a name. */
+const selToqoo = (v: SelBaca | undefined) => (v instanceof SelTandai ? null : sel(v));
+
+/**
+ * The ID and name pairs of the first sheet that has both headings in one of its first 30 rows (as the owner tools find them,
+ * tools/lib/penjualan-hitung.mjs): other columns, rows above the headings and rows without an ID or a name are skipped. null
+ * when no sheet has the headings.
+ */
+export function bacaNamaToqoo(lembar: readonly (readonly Baris[])[]): BacaToqoo | null {
+  for (const rows of lembar) {
+    for (let i = 0; i < Math.min(rows.length, 30); i++) {
+      const judul = [...(rows[i] ?? [])].map(rapi);
+      const kId = judul.indexOf(rapi(JUDUL_TOQOO_ID));
+      const kNama = judul.indexOf(rapi(JUDUL_TOQOO_NAMA));
+      if (kId < 0 || kNama < 0) continue;
+      const nama = new Map<string, BarisToqoo>();
+      const ganda = new Set<string>();
+      for (let n = i + 1; n < rows.length; n++) {
+        const id = selToqoo(rows[n]?.[kId]);
+        const t = selToqoo(rows[n]?.[kNama]);
+        if (id === null || t === null) continue;
+        const ada = nama.get(id.toLowerCase());
+        if (!ada) nama.set(id.toLowerCase(), { baris: n + 1, kode_toqoo: id, nama_toqoo: t });
+        else if (ada.nama_toqoo !== t) ganda.add(id.toLowerCase());
+      }
+      return { nama, ganda };
+    }
+  }
+  return null;
+}
+
+export interface CocokToqoo {
+  /** the names to send, with the store of the item that carries the ID */
+  kirim: { toko: string; row: BarisToqoo }[];
+  /** IDs of the items to be loaded that Toqoo's file gives no name, with the item's row of sheet Barang */
+  tanpa: { id: string; kode: string; baris: number }[];
+  /** how many of the sent IDs have two different names in Toqoo's file */
+  ganda: number;
+}
+
+/** The Toqoo IDs (column C, split as the database splits it) of the items that will be sent, against Toqoo's file. */
+export function cocokkanToqoo(grup: readonly GrupItem[], toqoo: BacaToqoo): CocokToqoo {
+  const hasil: CocokToqoo = { kirim: [], tanpa: [], ganda: 0 };
+  for (const g of grup) {
+    for (const id of (sel(g.barang.c) ?? "").split(",").map((x) => sel(x)).filter((x) => x !== null)) {
+      const row = toqoo.nama.get(id.toLowerCase());
+      if (!row) { hasil.tanpa.push({ id, kode: g.kode, baris: Number(g.barang.baris) }); continue; }
+      hasil.kirim.push({ toko: g.toko, row });
+      if (toqoo.ganda.has(id.toLowerCase())) hasil.ganda += 1;
+    }
+  }
+  hasil.tanpa.sort((x, y) => x.baris - y.baris);
+  return hasil;
+}
+
+/** The names as parts of their own, per store (as the item parts), each at most `batas` bytes. */
+export function bagiBagianToqoo(kirim: CocokToqoo["kirim"], batas: number = BATAS_BYTE_BAGIAN): Bagian[] {
+  const hasil: Bagian[] = [];
+  for (const toko of [...new Set(kirim.map((k) => k.toko))].sort()) {
+    let kini: BarisToqoo[] | null = null;
+    let ukuran = 0;
+    for (const { row } of kirim.filter((k) => k.toko === toko)) {
+      const u = ukuranBaris(row);
+      if (!kini || ukuran + u > batas) {
+        kini = [];
+        hasil.push({ toko, barang: [], satuan_harga: [], toqoo: kini, jumlah: { barang: 0, satuan: 0, harga: 0 } });
+        ukuran = 0;
+      }
+      kini.push(row);
+      ukuran += u;
+    }
+  }
+  return hasil;
 }
