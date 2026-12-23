@@ -14,10 +14,13 @@
 // [rev 3.56] The result of a decision names its request and stays when the list read after it fails; a lost answer says that the outcome is
 // unknown and reads the list again. The item, the customer and the supplier a request carries by id are named, read here when this device does
 // not know them. The requests (and the owner's POs) waiting in another store of the user are announced, with a button that opens that store.
+// [rev 3.56] The debt and the limit of a tempo request are the database's, read with the customer, never what the till sent. A decision is not
+// sent while the customer or the supplier is still being read. A decision whose answer comes while its store's page is not on the screen is
+// told once when it is again (`KabarTertunda`), and what was said about one store's decisions is never shown on another store's page.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import type { Jawaban } from "@pos/kontrak";
-import { GalatTransport } from "../data/adapter.ts";
+import { type Adapter, GalatTransport } from "../data/adapter.ts";
 import type { SlipGaji } from "../data/gaji.ts";
 import type { Persetujuan as P } from "../data/jenis.ts";
 import type { Katalog } from "../data/katalog.ts";
@@ -81,9 +84,9 @@ function RincianGaji({ p, slip }: { p: P; slip: Record<string, SlipGaji | null> 
 /** One figure of a request: its label, its value as shown, and whether the confirmation's one line repeats it (as `kalimat`, when given). */
 interface AngkaMinta { label: string; nilai: string; inti: boolean; kalimat?: string }
 
-/** [rev 3.56] A customer or supplier read by id: the name and, of a customer, what is overdue in this store. Null: the read failed (asked
- *  again at the next refresh); not there: still being read. */
-type Pihak = Record<string, { nama: string; lewat: number } | null>;
+/** [rev 3.56] A customer or supplier read by id: the name and, of a customer, the debt, what of it is overdue and the tempo limit in this
+ *  store. Null: the read failed (asked again at the next refresh); not there: still being read. */
+type Pihak = Record<string, { nama: string; saldo: number; lewat: number; limit: number | null } | null>;
 
 /** [rev 3.56] Whom a request is about, when it carries the id, and its key in `Pihak`: a customer per request (the overdue amount is as of that
  *  request), a supplier once. */
@@ -97,7 +100,14 @@ function pihakPermintaan(p: P): { jenis: "pelanggan" | "supplier"; id: string; k
   return null;
 }
 
+/** [rev 3.56] Whom the request is about is still being read: its decision is not sent before the read answers or fails. */
+const pihakDibaca = (p: P, pihak: Pihak): boolean => {
+  const x = pihakPermintaan(p);
+  return !!x && pihak[x.kunci] === undefined;
+};
+
 const NAMA_BARANG_KOSONG = "Nama barang belum terbaca di perangkat ini";
+const ANGKA_KASIR = "Utang dan limit dari kasir, belum diperiksa";
 
 /** [rev 3.56] Whether the request names an item (or a selling unit) that this device's catalogue copy does not hold. */
 function barangBelumDikenal(p: P, katalog: Katalog): boolean {
@@ -108,14 +118,47 @@ function barangBelumDikenal(p: P, katalog: Katalog): boolean {
   return !s || !katalog.barang(s.barangId);
 }
 
-/** [rev 3.56] The result of a decision, which names its request: "Disetujui: Diskon nota · Rp 15.000". The amount is what was decided (the
- *  discount, not the nota's total); a stock adjustment has none. */
-function hasilPutusan({ p, keputusan }: Tanya): string {
+/** [rev 3.56] A request in the words of its result: "Diskon nota · Rp 15.000". The amount is what was decided (the discount, not the nota's
+ *  total); a stock adjustment has none. */
+function sebutanPermintaan(p: P): string {
   const r = (p.rincian ?? {}) as Record<string, unknown>;
   const pg = (r.pengganti ?? {}) as Record<string, unknown>;
   const angka = p.jenisAksi === "diskon" ? r.jumlah : p.jenisAksi === "ongkir" ? r.ongkir : p.jenisAksi === "harga_manual" ? r.harga
     : p.jenisAksi === "koreksi" || p.jenisAksi === "koreksi_pembelian" ? pg.total_tampil : p.jenisAksi === "penyesuaian_stok" ? null : p.nilaiBanding;
-  return `${keputusan === "disetujui" ? "Disetujui" : "Ditolak"}: ${JUDUL_JENIS[p.jenisAksi] ?? p.jenisAksi}${typeof angka === "number" ? ` · ${rupiah(angka)}` : ""}`;
+  return `${JUDUL_JENIS[p.jenisAksi] ?? p.jenisAksi}${typeof angka === "number" ? ` · ${rupiah(angka)}` : ""}`;
+}
+/** [rev 3.56] The result of a decision, which names its request. */
+const hasilPutusan = ({ p, keputusan }: Tanya): string => `${keputusan === "disetujui" ? "Disetujui" : "Ditolak"}: ${sebutanPermintaan(p)}`;
+
+/** [rev 3.56] For a request already decided the refusal says how. */
+function judulTolak(j: Jawaban): string | undefined {
+  const k = j.kode === "PERSETUJUAN_SUDAH_DIPUTUSKAN" ? (j.rincian as Record<string, unknown> | null)?.keputusan : null;
+  return k === "disetujui" || k === "ditolak" ? `Permintaan ini sudah ${k}.` : undefined;
+}
+
+/** [rev 3.56] What became of a decision whose answer came while its store's page was not on the screen: a refusal, or the sentence to show. */
+interface Kabar { p: P; tolak: Jawaban | null; teks: string; warna: "biru" | "kuning"; /** recorded: the request is no longer waiting */ putus: boolean }
+
+/** [rev 3.56] Those outcomes, by user and store, until that store's page takes them (once). In this tab's memory only. */
+class KabarTertunda {
+  private isi = new Map<string, Kabar[]>();
+  private pendengar = new Set<() => void>();
+  dengar(f: () => void): () => void { this.pendengar.add(f); return () => { this.pendengar.delete(f); }; }
+  taruh(kunci: string, k: Kabar): void {
+    this.isi.set(kunci, [...(this.isi.get(kunci) ?? []), k]);
+    for (const f of [...this.pendengar]) f();
+  }
+  ambil(kunci: string): Kabar[] {
+    const x = this.isi.get(kunci) ?? [];
+    this.isi.delete(kunci);
+    return x;
+  }
+}
+const kabarPerAdapter = new WeakMap<Adapter, KabarTertunda>();
+function kabarUntuk(adapter: Adapter): KabarTertunda {
+  let k = kabarPerAdapter.get(adapter);
+  if (!k) kabarPerAdapter.set(adapter, (k = new KabarTertunda()));
+  return k;
 }
 
 /** `jumlah` as a percentage of `dari`, to two decimals (15.000 of 120.000 -> "12,5"); exact integers, so no float is shown. */
@@ -138,13 +181,13 @@ function angkaPermintaan(p: P, katalog: Katalog, pihak: Pihak): AngkaMinta[] | n
   const hasil: AngkaMinta[] = [];
   const isi = (label: string, nilai: string | null, inti = false) => { if (nilai !== null) hasil.push({ label, nilai, inti }); };
   const barang = (nama: string | null) => hasil.push(nama === null ? { label: "Barang", nilai: NAMA_BARANG_KOSONG, inti: true, kalimat: NAMA_BARANG_KOSONG } : { label: "Barang", nilai: nama, inti: true });
-  /** [rev 3.56] whom the request is about: nothing while the name is being read */
+  /** [rev 3.56] whom the request is about, also while the name is being read or when it could not be */
   const siapa = () => {
     const x = pihakPermintaan(p);
-    const siap = x ? pihak[x.kunci] : undefined;
-    if (!x || siap === undefined) return;
+    if (!x) return;
+    const siap = pihak[x.kunci];
     const label = x.jenis === "pelanggan" ? "Pelanggan" : "Supplier";
-    const nama = siap?.nama ?? "Nama belum terbaca";
+    const nama = siap === undefined ? "Memuat nama…" : siap?.nama ?? "Nama belum terbaca";
     hasil.push({ label, nilai: nama, inti: true, kalimat: `${label}: ${nama}` });
     if (siap && siap.lewat > 0) hasil.push({ label: "Tagihan lewat tempo", nilai: rupiah(siap.lewat), inti: true, kalimat: `Tagihan lewat tempo: ${rupiah(siap.lewat)}` });
   };
@@ -190,13 +233,22 @@ function angkaPermintaan(p: P, katalog: Katalog, pihak: Pihak): AngkaMinta[] | n
       rp("Total nota", p.nilaiBanding, true);
       return hasil;
     }
-    case "tempo_lewat":
+    case "tempo_lewat": {
       siapa();
-      rp("Utang pelanggan sekarang", r.saldo, true);
-      if (r.limit === null) isi("Limit tempo", "belum ada", true);
-      else rp("Limit tempo", r.limit, true);
+      if (pihakDibaca(p, pihak)) hasil.push({ label: "Utang dan limit tempo", nilai: "Memuat…", inti: true, kalimat: "Utang dan limit tempo: Memuat…" });
+      else {
+        // [rev 3.56] the database's figures; the till's only when the customer could not be read, and then said to be unchecked
+        const x = pihakPermintaan(p);
+        const siap = x && pihak[x.kunci];
+        const { saldo, limit } = siap ? siap : { saldo: r.saldo, limit: r.limit };
+        rp("Utang pelanggan sekarang", saldo, true);
+        if (limit === null) isi("Limit tempo", "belum ada", true);
+        else rp("Limit tempo", limit, true);
+        if (!siap) hasil.push({ label: "Perhatian", nilai: ANGKA_KASIR, inti: true, kalimat: ANGKA_KASIR });
+      }
       rp("Nota baru", p.nilaiBanding, true);
       return hasil;
+    }
     case "koreksi":
       siapa();
       totalKoreksi();
@@ -327,10 +379,12 @@ export function HalPersetujuan() {
   const [galatBaca, setGalatBaca] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   /** [rev 3.50] (decision 365) the refusal of the owner's decision of a PO, with its number */
-  const [tolakPo, setTolakPo] = useState<{ nomor: string; jawaban: Jawaban } | null>(null);
+  const [tolakPo, setTolakPo] = useState<{ toko: string; nomor: string; jawaban: Jawaban } | null>(null);
   /** [rev 3.50] the finished PO decisions to show ("PO <nomor> disetujui/ditolak"): several may finish at once (also those that landed while
-   *  the page was closed), so each is kept, not only the last */
-  const [pesanPo, setPesanPo] = useState<string[]>([]);
+   *  the page was closed), so each is kept, not only the last; [rev 3.56] each with its store */
+  const [pesanPo, setPesanPo] = useState<{ toko: string; teks: string }[]>([]);
+  /** [rev 3.56] the outcomes of decisions answered while this store's page was not on the screen, shown now that it is */
+  const [susulan, setSusulan] = useState<Kabar[]>([]);
   const [pin, setPin] = useState<string | null>(null);
   /** the note of each request, by its id */
   const [catatan, setCatatan] = useState<Record<string, string>>({});
@@ -344,6 +398,11 @@ export function HalPersetujuan() {
   /** the store on the screen, and the number of the last list read started and shown: an answer that comes late is not shown over a newer one */
   const tokoKini = useRef(toko);
   const urutanBaca = useRef({ mulai: 0, tampil: 0 });
+  /** [rev 3.56] the same for the reads of the waiting POs */
+  const urutanPo = useRef({ mulai: 0, tampil: 0 });
+  /** [rev 3.56] the page is on the screen: an answer that comes after it was left is kept for the next time */
+  const terpasang = useRef(false);
+  useEffect(() => { terpasang.current = true; return () => { terpasang.current = false; }; }, []);
   const [cari, setCari] = useState("");
   /** [rev 3.49] the store's expense category names by id, read (owner only) when a 'biaya' request names one not known yet */
   const [kategori, setKategori] = useState<Record<string, string>>({});
@@ -373,6 +432,10 @@ export function HalPersetujuan() {
     setPesan(null);
     setTolak(null);
     setGalatBaca(null);
+    setSusulan([]);
+    // a PO result that waited for this store's page was put here by its KeputusanPo just before this effect: it stays
+    setTolakPo(null);
+    setPesanPo((x) => x.filter((y) => y.toko === toko));
   }, [toko, bukaTanya]);
 
   const terapkan = useCallback((baru: P[]) => {
@@ -412,8 +475,13 @@ export function HalPersetujuan() {
     }
     // [rev 3.50] the waiting POs: the owner only (putuskan_po is the owner's); a read of its own, so a failure does not hide the requests
     if (pemilik) {
+      const noPo = ++urutanPo.current.mulai;
       const hp = await baca(() => adapter.poMenunggu(toko));
-      if (hp.ok && tokoKini.current === toko) setPoMenunggu(hp.nilai);
+      // [rev 3.56] not the answer of a read started before the one on the screen, or before a decision: it would list a decided PO again
+      if (hp.ok && tokoKini.current === toko && noPo > urutanPo.current.tampil) {
+        urutanPo.current.tampil = noPo;
+        setPoMenunggu(hp.nilai);
+      }
     }
   }, [adapter, baca, toko, pemilik, terapkan, tandaiKoneksi]);
   useEffect(() => {
@@ -422,8 +490,35 @@ export function HalPersetujuan() {
     return () => clearInterval(t);
   }, [muat]);
 
+  /** decided: the card leaves now, and a list read before the decision does not bring it back */
+  const lepas = useCallback((id: string) => {
+    urutanBaca.current.tampil = urutanBaca.current.mulai;
+    setDaftar((x) => x && x.filter((y) => y.id !== id));
+    if (tanyaKini.current?.p.id === id) bukaTanya(null);
+  }, [bukaTanya]);
+
+  // [rev 3.56] what became of this store's decisions while its page was not on the screen: taken once; after the effect of a store change
+  const kabar = kabarUntuk(adapter);
+  const kunciKabar = saya && toko ? `${saya.uid} ${toko}` : null;
   useEffect(() => {
-    if (!toko || !pemilik) return;
+    if (!kunciKabar) return;
+    const ambil = () => {
+      const x = kabar.ambil(kunciKabar);
+      if (x.length) setSusulan((lama) => [...lama, ...x]);
+      return x;
+    };
+    ambil();
+    // the page was opened again before the answer came
+    return kabar.dengar(() => {
+      const x = ambil();
+      for (const k of x) if (k.putus) lepas(k.p.id);
+      if (x.length) void muat();
+    });
+  }, [kabar, kunciKabar, lepas, muat]);
+
+  useEffect(() => {
+    // [rev 3.56] not for the other store's requests, still held right after a switch (tokoDaftar); the same for the slips below
+    if (!toko || !pemilik || tokoDaftar.current !== toko) return;
     const baru = (daftar ?? []).filter((p) => p.jenisAksi === "biaya").map((p) => (p.rincian as Record<string, unknown> | null)?.kategori_biaya_id)
       .filter((id): id is string => typeof id === "string" && !kategoriDiminta.current.has(id));
     if (!baru.length) return;
@@ -437,7 +532,7 @@ export function HalPersetujuan() {
   }, [adapter, toko, pemilik, daftar]);
 
   useEffect(() => {
-    if (!toko || !pemilik) return;
+    if (!toko || !pemilik || tokoDaftar.current !== toko) return;
     const baru = [...new Set((daftar ?? []).filter((p) => p.jenisAksi === "gaji").flatMap(idSlipRincian))].filter((id) => !slipDiminta.current.has(id));
     for (const id of baru) {
       slipDiminta.current.add(id);
@@ -459,11 +554,11 @@ export function HalPersetujuan() {
     };
     const supplier = [...baru.values()].filter((x) => x.jenis === "supplier");
     for (const x of baru.values()) {
-      if (x.jenis === "pelanggan") adapter.pelangganById(toko, x.id).then((o) => catat(x.kunci, o && { nama: o.nama, lewat: o.saldoLewat }), () => catat(x.kunci, null));
+      if (x.jenis === "pelanggan") adapter.pelangganById(toko, x.id).then((o) => catat(x.kunci, o && { nama: o.nama, saldo: o.saldoTempo, lewat: o.saldoLewat, limit: o.limitTempo }), () => catat(x.kunci, null));
     }
     if (supplier.length) {
       adapter.daftarSupplier(toko, "", 1000, 0).then(
-        (semua) => { for (const x of supplier) { const s = semua.find((y) => y.id === x.id); catat(x.kunci, s ? { nama: s.nama, lewat: 0 } : null); } },
+        (semua) => { for (const x of supplier) { const s = semua.find((y) => y.id === x.id); catat(x.kunci, s ? { nama: s.nama, saldo: 0, lewat: 0, limit: null } : null); } },
         () => { for (const x of supplier) catat(x.kunci, null); },
       );
     }
@@ -477,33 +572,44 @@ export function HalPersetujuan() {
     void katalog.pastikan(toko).catch(() => undefined).finally(() => { katalogDibaca.current.delete(toko); });
   }, [katalog, toko, daftar]);
 
+  /** nothing said about an earlier decision stays on the page */
+  const hapusHasil = () => { setTolak(null); setPesan(null); setPesanPo([]); setTolakPo(null); setSusulan([]); };
+  /** [rev 3.56] the store may be changed, or the page left, while a decision is on its way: then the answer touches nothing on what is on the
+   *  screen now, and is kept for this store's page */
+  const simpanKabar = (k: Kabar): boolean => {
+    if (terpasang.current && tokoKini.current === toko) return false;
+    if (kunciKabar) kabar.taruh(kunciKabar, k);
+    return true;
+  };
+  /** a decision the database recorded, from the phone or with a PIN */
+  const tercatat = (t: Tanya) => {
+    const teks = hasilPutusan(t);
+    if (simpanKabar({ p: t.p, tolak: null, teks, warna: "biru", putus: true })) return;
+    hapusHasil();
+    setPesan({ teks, warna: "biru" });
+    lepas(t.p.id);
+    void muat();
+  };
   const putuskan = async ({ p, keputusan }: Tanya) => {
     if (!toko) return;
-    /** [rev 3.56] the store may be changed while the decision is on its way: then the answer touches nothing on the other store's page */
-    const pindah = () => tokoKini.current !== toko;
     const tutup = () => { if (tanyaKini.current?.p.id === p.id) bukaTanya(null); };
-    setTolak(null);
-    setPesan(null);
-    setPesanPo([]);
+    hapusHasil();
     setSibuk(true);
     try {
       const j = await adapter.putuskanPersetujuan({ toko, kunci: kunciBaru(), permintaan_id: p.id, keputusan, cara: "ponsel", catatan: catatan[p.id]?.trim() || null });
       tandaiKoneksi(false);
       hitungUlang();
-      if (pindah()) return;
-      if (j.ok) {
-        setPesan({ teks: hasilPutusan({ p, keputusan }), warna: "biru" });
-        // decided here: the card leaves now, and a list read before the decision does not bring it back
-        urutanBaca.current.tampil = urutanBaca.current.mulai;
-        setDaftar((x) => x && x.filter((y) => y.id !== p.id));
-      } else setTolak(j);
+      if (j.ok) return tercatat({ p, keputusan });
+      if (simpanKabar({ p, tolak: j, teks: "", warna: "kuning", putus: false })) return;
+      setTolak(j);
       tutup();
       void muat();
     } catch (e) {
       // [rev 3.56] an ended sign-in was answered by the server: nothing was decided. Any other failure leaves the outcome unknown
       const masukUlang = e instanceof GalatTransport && e.perluMasukUlang;
       tandaiKoneksi(!masukUlang);
-      if (pindah()) return;
+      const nama = sebutanPermintaan(p);
+      if (simpanKabar({ p, tolak: null, teks: masukUlang ? `Belum diputuskan: ${nama}. Sesi masuk sudah berakhir.` : `Hasil belum diketahui: ${nama}. Daftar dibaca ulang.`, warna: "kuning", putus: false })) return;
       setPesan({ teks: masukUlang ? "Masuk ulang" : "Hasil belum diketahui. Daftar dibaca ulang.", warna: "kuning" });
       tutup();
       if (!masukUlang) { hitungUlang(); void muat(); }
@@ -523,17 +629,19 @@ export function HalPersetujuan() {
   const poTampil = pemilik ? (poMenunggu ?? []).filter((p) => p.tokoId === toko) : [];
   if (pemilik && saya) for (const p of poPutusTerbuka(saya.uid, toko)) if (!poTampil.some((x) => x.id === p.id)) poTampil.push(p);
   const angkaDari = (p: P) => angkaPermintaan(p, katalog, pihak);
-  /** [rev 3.56] for a request already decided the refusal says how */
-  const putusanLama = tolak?.kode === "PERSETUJUAN_SUDAH_DIPUTUSKAN" ? (tolak.rincian as Record<string, unknown> | null)?.keputusan : null;
   const tampil = saring(daftar ?? [], cari, (p) => [JUDUL_JENIS[p.jenisAksi] ?? p.jenisAksi, p.notaNomor, nomorRincian(p), p.nilaiBanding, ...(angkaDari(p) ?? []).map((a) => a.nilai), p.alasan, p.dimintaOlehNama, waktuTampil(p.dibuatPada)]);
   return (
     <div className="max-w-5xl">
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Persetujuan</Judul>
       {pesan ? <PesanInfo warna={pesan.warna}>{pesan.teks}</PesanInfo> : null}
       {galatBaca && galatBaca !== pesan?.teks ? <PesanInfo warna="kuning">{galatBaca}</PesanInfo> : null}
-      {pesanPo.map((t) => <PesanInfo key={t}>{t}</PesanInfo>)}
-      <PesanTolak jawaban={tolak} judul={putusanLama === "disetujui" || putusanLama === "ditolak" ? `Permintaan ini sudah ${putusanLama}.` : undefined} />
-      {tolakPo ? <PesanTolak jawaban={tolakPo.jawaban}><div className="text-sm">PO {tolakPo.nomor}</div></PesanTolak> : null}
+      {/* an outcome told late names its request, which may have left the list */}
+      {susulan.map((k, i) => (k.tolak
+        ? <PesanTolak key={i} jawaban={k.tolak} judul={judulTolak(k.tolak)}><div className="text-sm">{sebutanPermintaan(k.p)}</div></PesanTolak>
+        : <PesanInfo key={i} warna={k.warna}>{k.teks}</PesanInfo>))}
+      {pesanPo.filter((x) => x.toko === toko).map((x) => <PesanInfo key={x.teks}>{x.teks}</PesanInfo>)}
+      <PesanTolak jawaban={tolak} judul={tolak ? judulTolak(tolak) : undefined} />
+      {tolakPo?.toko === toko ? <PesanTolak jawaban={tolakPo.jawaban}><div className="text-sm">PO {tolakPo.nomor}</div></PesanTolak> : null}
       {perToko.filter((x) => x.toko.id !== toko && x.jumlah > 0).map((x) => (
         <PesanInfo key={x.toko.id}>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -558,8 +666,12 @@ export function HalPersetujuan() {
                 </div>
                 <div className="text-xs text-slate-500">dari {po.dibuatOlehNama ?? "?"} · {waktuTampil(po.dibuatPada)}</div>
                 <div className="mt-2">
-                  <KeputusanPo toko={toko} po={po} onSelesai={(teks) => { setTolakPo(null); setPesan(null); setPesanPo((x) => [...x.filter((y) => y !== teks), teks]); hitungUlang(); void muat(); }}
-                    onTolak={(j) => { setPesan(null); setPesanPo([]); setTolakPo({ nomor: po.nomor, jawaban: j }); void muat(); }} />
+                  <KeputusanPo toko={toko} po={po} onSelesai={(teks) => {
+                    urutanPo.current.tampil = urutanPo.current.mulai;   // [rev 3.56] a PO read started before the decision is dropped
+                    setTolakPo(null); setPesan(null); setSusulan([]);
+                    setPesanPo((x) => [...x.filter((y) => y.teks !== teks), { toko, teks }]);
+                    hitungUlang(); void muat();
+                  }} onTolak={(j) => { setPesan(null); setPesanPo([]); setSusulan([]); setTolakPo({ toko, nomor: po.nomor, jawaban: j }); void muat(); }} />
                 </div>
               </li>
             ))}
@@ -594,7 +706,7 @@ export function HalPersetujuan() {
               </div>
             ) : (
               <div className="mt-2">
-                {pin === p.id ? <FormPin toko={toko} permintaanId={p.id} jenisAksi={p.jenisAksi} onSelesai={() => { setPin(null); hitungUlang(); void muat(); }} />
+                {pin === p.id ? <FormPin toko={toko} permintaanId={p.id} jenisAksi={p.jenisAksi} onSelesai={(keputusan) => { setPin((x) => (x === p.id ? null : x)); hitungUlang(); tercatat({ p, keputusan }); }} />
                   : <Tombol varian="kedua" onClick={() => setPin(p.id)}>Putuskan dengan PIN</Tombol>}
               </div>
             )}
@@ -604,7 +716,7 @@ export function HalPersetujuan() {
       </ul>
       {tanya ? (
         <Konfirmasi judul={tanya.keputusan === "disetujui" ? "Setujui permintaan ini?" : "Tolak permintaan ini?"} ya={tanya.keputusan === "disetujui" ? "Ya, setujui" : "Ya, tolak"}
-          bahaya={tanya.keputusan === "ditolak"} nonaktif={sibuk} yaNonaktif={!masihAda.has(tanya.p.id)} onYa={() => void putuskan(tanya)} onBatal={tutupTanya}>
+          bahaya={tanya.keputusan === "ditolak"} nonaktif={sibuk} yaNonaktif={!masihAda.has(tanya.p.id) || pihakDibaca(tanya.p, pihak)} onYa={() => void putuskan(tanya)} onBatal={tutupTanya}>
           <p>{ringkasPermintaan(tanya.p, angkaDari(tanya.p))}</p>
           {catatan[tanya.p.id]?.trim() ? <p>Catatan: {catatan[tanya.p.id]!.trim()}</p> : null}
           {/* while the decision is on its way the request may leave the list because of this very decision */}

@@ -162,6 +162,28 @@ describe("the number of approval requests waiting", () => {
     expect(baca).not.toHaveBeenCalled();
   });
 
+  it("still counts the requests when only the purchase-order read fails, and keeps the last known purchase orders", async () => {
+    awasiTampak();
+    const a = await palsuMasuk("pemilik@contoh.test");
+    const m = palsukanMenunggu(a, { kasir: { [CV]: 1, [TOKO2]: 1 } });
+    const po = vi.spyOn(a, "poMenunggu").mockRejectedValue(new GalatTransport("Failed to fetch", "other", null));
+    pasang(a);
+    await waitFor(() => expect(angka()).toBe("2"));
+    expect(document.title).toBe("(2) POS Kasir");
+    po.mockImplementation(async (t) => (t === CV ? [{ id: "po-1" }, { id: "po-2" }] : []) as never);
+    jadiTampak("visible");
+    await waitFor(() => expect(angka()).toBe("4"));
+    po.mockRejectedValue(new GalatTransport("Failed to fetch", "other", null));
+    m.jumlah.kasir[CV] = 3;
+    jadiTampak("visible");
+    await waitFor(() => expect(angka()).toBe("6"));
+    // a purchase-order read that does not answer holds nothing up either
+    po.mockImplementation(() => new Promise(() => undefined));
+    m.jumlah.kasir[CV] = 0;
+    jadiTampak("visible");
+    await waitFor(() => expect(angka()).toBe("3"));
+  });
+
   it("counts for a senior cashier only the stores where they are senior, without the owner's read", async () => {
     const a = await palsuMasuk("senior@contoh.test");
     ubahSaya(a, (s) => ({ ...s, keanggotaan: s.keanggotaan.map((k) => (k.toko.id === TOKO2 ? { ...k, peran: "kasir" as const } : k)) }));
