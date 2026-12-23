@@ -4,7 +4,9 @@
 //
 //   cek-jam            produksi only: refuses 06:00-18:00 WIB unless --darurat (a release takes up to an hour)
 //   prasyarat          the owner's one-time Cloud Shell grants are in place (docs/release-guide.md part 1)
-//   pastikan-instance  first run only: `firebase deploy --only dataconnect` creates pos-instance; waits RUNNABLE
+//   pastikan-instance  first run only: `firebase deploy --only dataconnect` creates pos-instance; waits RUNNABLE.
+//                      produksi, every run: backups, point-in-time recovery, deletion protection and the other
+//                      safety settings are on, or the release stops here (latihan: left as it is, free trial)
 //   migrasi            1. firebase dataconnect:sql:migrate (never --force)
 //   siapkan-db         setup: IAM db user pos-fungsi, role pos_peran_fungsi, grant (7.3, 4.1, decision 169)
 //   terapkan           2. terapkan-sql --cloud --peran firebaseowner_posdb_public (and 4. again after deploy)
@@ -47,6 +49,7 @@ import {
   jamWib,
   nama,
   pilihAppWeb,
+  setelanKurang,
   siapkanPeranFungsi,
   varWeb,
   waktuSekarang,
@@ -69,7 +72,7 @@ const PERAN_BUILD_IAM = "roles/cloudbuild.builds.builder";
  * @param {string[]} args
  * @param {{ tangkap?: boolean, boleh?: boolean, cwd?: string, env?: NodeJS.ProcessEnv }} [o]
  */
-function jalankan(program, args, o = {}) {
+export function jalankan(program, args, o = {}) {
   console.log(`$ ${[path.basename(program), ...args].join(" ")}`);
   const h = spawnSync(program, args, {
     cwd: o.cwd ?? AKAR,
@@ -93,12 +96,12 @@ function firebase(args, o) {
 }
 
 /** @param {string[]} args @param {Parameters<typeof jalankan>[2]} [o] */
-function gcloud(args, o) {
+export function gcloud(args, o) {
   return jalankan(process.env.POS_GCLOUD_BIN || "gcloud", [...args, "--quiet"], o);
 }
 
 /** @param {string} teks */
-function json(teks) {
+export function json(teks) {
   try {
     return JSON.parse(teks);
   } catch {
@@ -201,11 +204,68 @@ function langkahPrasyarat(a) {
   console.log(`prasyarat: ${proyek}: pos-fungsi, its roles, the build account's role and the secrets are in place`);
 }
 
-/** gcloud's view of pos-instance: null when it does not exist. */
-function bacaInstance(proyek) {
-  const h = gcloud(["sql", "instances", "list", `--project=${proyek}`, `--filter=name=${INSTANCE}`, "--format=json(name,state,region,databaseVersion)"], { tangkap: true });
+/** gcloud's view of an instance (pos-instance unless named): null when it does not exist. */
+export function bacaInstance(proyek, instance = INSTANCE) {
+  const h = gcloud(["sql", "instances", "list", `--project=${proyek}`, `--filter=name=${instance}`, "--format=json(name,state,region,databaseVersion)"], { tangkap: true });
   const daftar = json(h.keluar.trim() || "[]");
   return Array.isArray(daftar) && daftar.length ? daftar[0] : null;
+}
+
+/** Waits until pos-instance is RUNNABLE; `ins` is the last answer of bacaInstance. Returns the new answer. */
+async function tungguSiap(proyek, ins) {
+  const maks = Number(process.env.POS_TUNGGU_MAKS_DETIK ?? 2400) * 1000;
+  const jeda = Number(process.env.POS_TUNGGU_JEDA_DETIK ?? 30) * 1000;
+  const awal = Date.now();
+  while (ins?.state !== "RUNNABLE") {
+    if (Date.now() - awal > maks) throw new Error(`${INSTANCE} is ${ins?.state} after ${maks / 60000} minutes; run the release again later`);
+    console.log(`pastikan-instance: ${INSTANCE} is ${ins?.state}; waiting`);
+    await tidur(jeda);
+    ins = bacaInstance(proyek);
+  }
+  return ins;
+}
+
+/**
+ * Production only: switches on the safety settings that are missing (setelanKurang), stage by stage, and reads them back
+ * after each. A backup or recovery setting that is still off stops the release before the migrations and the app; the
+ * disk limit is only reported. Nothing missing: no patch, because switching on point-in-time recovery restarts the
+ * instance and a normal release must not.
+ */
+async function pastikanSetelanProduksi(proyek) {
+  const baca = (tahap) => {
+    const ins = json(gcloud(["sql", "instances", "describe", INSTANCE, `--project=${proyek}`, "--format=json(state,region,settings)"], { tangkap: true }).keluar);
+    if (!ins?.settings) throw new Error(`gcloud did not show the settings of ${INSTANCE}; nothing was changed`);
+    return setelanKurang(ins).filter((k) => tahap === undefined || k.tahap === tahap);
+  };
+  const sebut = (daftar) => daftar.map((k) => k.nama).join("; ");
+  const semua = baca();
+  if (!semua.length) {
+    console.log("pastikan-instance: backups and the other safety settings are on; nothing changed");
+    ringkasan("- produksi: backups and the other database safety settings are on; nothing changed");
+    return;
+  }
+  for (const tahap of [1, 2, 3]) {
+    const kurang = semua.filter((k) => k.tahap === tahap);
+    if (!kurang.length) continue;
+    console.log(`pastikan-instance: switching on: ${sebut(kurang)}`);
+    try {
+      // `gcloud beta` is a separate component; without the variable gcloud would ask before installing it on the runner
+      gcloud([...(tahap === 3 ? ["beta"] : []), "sql", "instances", "patch", INSTANCE, `--project=${proyek}`, ...kurang.flatMap((k) => k.flag)],
+        { tangkap: true, env: { ...process.env, CLOUDSDK_CORE_DISABLE_PROMPTS: "1" } });
+      await tungguSiap(proyek, bacaInstance(proyek));
+      const masih = baca(tahap);
+      if (masih.length) throw new Error(`the change was accepted, but still off on ${INSTANCE}: ${sebut(masih)}`);
+      ringkasan(`- produksi: switched on and read back: ${sebut(kurang)}`);
+    } catch (err) {
+      if (tahap === 3) {
+        console.log(`pastikan-instance: not set, the release goes on: ${sebut(kurang)}: ${err instanceof Error ? err.message : err}`);
+        ringkasan(`- produksi: NOT set: ${sebut(kurang)}. No data is at risk (the disk still grows); set it once in the Google console`);
+        continue;
+      }
+      ringkasan(`## produksi: STOPPED, the database safety settings are not confirmed\n\nWanted: ${sebut(kurang)}.${tahap === 2 ? " The daily backups and the deletion protection ARE on." : ""} The release stopped before the migrations and the app.`);
+      throw err;
+    }
+  }
 }
 
 async function langkahPastikanInstance(a) {
@@ -219,16 +279,10 @@ async function langkahPastikanInstance(a) {
   }
   if (!ins) throw new Error(`${INSTANCE} still does not exist after the dataconnect deploy`);
   if (ins.region && ins.region !== WILAYAH) throw new Error(`${INSTANCE} is in ${ins.region}, not ${WILAYAH}: stop and tell the agent`);
-  const maks = Number(process.env.POS_TUNGGU_MAKS_DETIK ?? 2400) * 1000;
-  const jeda = Number(process.env.POS_TUNGGU_JEDA_DETIK ?? 30) * 1000;
-  const awal = Date.now();
-  while (ins?.state !== "RUNNABLE") {
-    if (Date.now() - awal > maks) throw new Error(`${INSTANCE} is ${ins?.state} after ${maks / 60000} minutes; run the release again later`);
-    console.log(`pastikan-instance: ${INSTANCE} is ${ins?.state}; waiting`);
-    await tidur(jeda);
-    ins = bacaInstance(proyek);
-  }
+  ins = await tungguSiap(proyek, ins);
   console.log(`pastikan-instance: ${INSTANCE} is RUNNABLE in ${ins.region ?? WILAYAH} (${ins.databaseVersion ?? "?"})`);
+  // the practice copy is never patched: switching backups on would end its free trial
+  if (a.lingkungan === "produksi") await pastikanSetelanProduksi(proyek);
 }
 
 function langkahMigrasi(a) {

@@ -441,6 +441,13 @@ check_email() {
   else
     row FAIL "$c" "Email/Password is OFF: do job 2 step A6"
   fi
+  # Same answer, no extra call. Not "// empty": jq would treat a plain false as missing.
+  c="Users cannot create their own account"
+  case "$(j '.client.permissions.disabledUserSignup | tostring')" in
+    true) row PASS "$c" "sign-up by end users is switched off (disabledUserSignup)" ;;
+    false) row FAIL "$c" "anyone who has the app's web address can create an account: Google console, Authentication, Settings, User actions, switch off \"Enable create (sign-up)\"" ;;
+    *) row CANNOT-READ "$c" "Google's answer does not hold the field disabledUserSignup. Its documentation says only what true means (users cannot sign up), so this is probably still OPEN: look in the Google console, Authentication, Settings, User actions" ;;
+  esac
 }
 
 check_permissions() { # testIamPermissions: fills HELD[]
@@ -597,7 +604,7 @@ check_sql() {
   [ "$HTTP" = 200 ] || { cannot "$c" "$p"; return; }
   local lines; lines="$(j '.items[]? | "\(.name) \(.region // "?") \(.state // "?")"')"
   if [ -z "$lines" ]; then
-    row NOTE "$c" "none yet. Expected: the pipeline creates it at stage 5. Not a failure"; return
+    row NOTE "$c" "none yet. Expected: the pipeline creates it at stage 5. Not a failure"; check_backups; return
   fi
   local name region state list=()
   while read -r name region state; do
@@ -605,6 +612,31 @@ check_sql() {
     [ "$region" = "$EXPECTED_REGION" ] || REGION_BAD+=("Cloud SQL $name is in $region")
   done <<<"$lines"
   row NOTE "$c" "exists: ${list[*]}"
+  check_backups
+}
+
+check_backups() { # reads the instance list check_sql has just fetched; the release switches these on (tools/rilis.mjs)
+  local c="Database backups" db='.items[]? | select(.name == "pos-instance") | .settings' v
+  local fix="run a production release: its step \"Database instance\" switches it on"
+  local on; on="$(j "$db | .backupConfiguration.enabled == true")"
+  if [ "$LABEL" = latihan ]; then
+    if [ "$on" = true ]; then row NOTE "$c" "ON in the practice copy, where they are meant to be off: Google's free trial may have ended. Tell the agent"
+    else row NOTE "$c" "off on purpose: switching them on would end the practice copy's free trial, and it holds no real data"; fi
+    return
+  fi
+  if [ -z "$on" ]; then row NOTE "$c" "no pos-instance yet, so nothing to check; the first production release switches backups on"; return; fi
+  if [ "$on" = true ]; then row PASS "$c" "daily backup is on, $(j "$db | .backupConfiguration.backupRetentionSettings.retainedBackups // \"?\"") kept"
+  else row FAIL "$c" "daily backup is OFF: $fix"; fi
+  c="Database point-in-time recovery"
+  if [ "$(j "$db | .backupConfiguration.pointInTimeRecoveryEnabled == true")" = true ]; then row PASS "$c" "on, $(j "$db | .backupConfiguration.transactionLogRetentionDays // \"?\"") days of logs"
+  else row FAIL "$c" "OFF: $fix"; fi
+  c="Database deletion protection"
+  if [ "$(j "$db | .deletionProtectionEnabled == true")" = true ]; then row PASS "$c" "on"
+  else row FAIL "$c" "OFF: $fix"; fi
+  c="Database backups stored in Jakarta"
+  v="$(j "$db | .backupConfiguration.location // empty")"
+  if [ "$v" = "$EXPECTED_REGION" ]; then row PASS "$c" "$v"
+  else row FAIL "$c" "${v:-not set, so Google chooses a wider area}, not $EXPECTED_REGION: $fix"; fi
 }
 
 check_region() {

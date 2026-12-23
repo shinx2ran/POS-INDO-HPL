@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import YAML from "yaml";
@@ -13,7 +14,7 @@ import { AKAR } from "./bantu.mjs";
 
 const baca = (n) => YAML.parse(fs.readFileSync(path.join(AKAR, ".github", "workflows", n), "utf8"));
 const teks = (n) => fs.readFileSync(path.join(AKAR, ".github", "workflows", n), "utf8");
-const ALUR = ["rilis.yml", "uji.yml", "periksa.yml", "kosongkan.yml", "akun-pertama.yml"];
+const ALUR = ["rilis.yml", "uji.yml", "periksa.yml", "kosongkan.yml", "akun-pertama.yml", "uji-pulih.yml"];
 const rilis = baca("rilis.yml");
 const periksa = baca("periksa.yml");
 const kosongkan = baca("kosongkan.yml");
@@ -194,6 +195,43 @@ describe("kosongkan.yml (spec 11.2; delete after 3 Jan 2027)", () => {
     assert.doesNotMatch(run[1].run, /--coba/);
     for (const r of run) assert.doesNotMatch(r.run, /--lingkungan (latihan|lokal)|--url/);
     assert.equal(kosongkan.jobs.kosongkan.env.KONFIRMASI, "${{ inputs.konfirmasi_proyek }}");
+  });
+});
+
+describe("uji-pulih.yml (the restore drill, spec 12.3 #12)", () => {
+  const pulih = baca("uji-pulih.yml");
+  it("the production gate, checked twice, and the release's sign-in after it; only that job may ask for a token", () => {
+    assert.deepEqual(Object.keys(pulih.on), ["workflow_dispatch"]);
+    assert.deepEqual(pulih.concurrency, rilis.concurrency);
+    const s = pulih.jobs.pulih.steps;
+    for (const r of [pulih.jobs["periksa-awal"].steps[0].run, s.find((x) => x.id === "precheck").run]) {
+      for (const p of [/\$KONFIRMASI" != "kasir-toko-ih"/, /\$RUN_ATTEMPT" != "1"/, /\$ACTOR_ID" != "6465917"/, /\$EVENT_NAME" != "workflow_dispatch"/, /refs\/heads\/\$DEFAULT_BRANCH/]) assert.match(r, p);
+      assert.doesNotMatch(r, /KATA/);
+    }
+    assert.equal(pulih.jobs.pulih.needs, "periksa-awal");
+    const auth = s.findIndex((x) => String(x.uses).startsWith("google-github-actions/auth@"));
+    assert.deepEqual(s[auth].with, rilis.jobs.produksi.steps.find((x) => String(x.uses).startsWith("google-github-actions/auth@")).with);
+    assert.ok(s.findIndex((x) => x.id === "precheck") < auth);
+    for (const [n, job] of Object.entries(pulih.jobs)) assert.equal((job.permissions ?? {})["id-token"] === "write", n === "pulih", n);
+  });
+
+  it("each choice gives the tool exactly its own arguments; the typed name stays one word; a failure fails the run", () => {
+    const run = pulih.jobs.pulih.steps.find((x) => x.name === "The drill").run;
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "alur-pulih-"));
+    fs.writeFileSync(path.join(folder, "node"), '#!/bin/bash\nprintf "[%s]" "$@" > "$RUNNER_TEMP/arg"\necho "pulihkan: x"\nexit "${KODE_PALSU:-0}"\n', { mode: 0o755 });
+    const jalan = (CARA, SALINAN = "", KODE_PALSU = "0") => {
+      fs.rmSync(path.join(folder, "arg"), { force: true });
+      const h = spawnSync("bash", ["-eo", "pipefail", "-c", run], { encoding: "utf8", env: { PATH: `${folder}:${process.env.PATH}`, CARA, SALINAN, KODE_PALSU, RUNNER_TEMP: folder, GITHUB_STEP_SUMMARY: path.join(folder, "s.md") } });
+      return [h.status, fs.existsSync(path.join(folder, "arg")) ? fs.readFileSync(path.join(folder, "arg"), "utf8") : null];
+    };
+    const T = "[tools/uji-coba/pulihkan.mjs]";
+    assert.deepEqual(jalan("lihat", "uji-pulih-1"), [0, T]);
+    assert.deepEqual(jalan("pulihkan"), [0, `${T}[--jalankan]`]);
+    assert.deepEqual(jalan("hapus", "uji-pulih-1 --jalankan; x"), [0, `${T}[--hapus][uji-pulih-1 --jalankan; x]`]);
+    assert.deepEqual(jalan("hapus"), [0, `${T}[--hapus][]`]);
+    assert.deepEqual(jalan("pulihkan", "", "1"), [1, `${T}[--jalankan]`]);
+    assert.deepEqual(jalan("lain"), [1, null]);
+    fs.rmSync(folder, { recursive: true, force: true });
   });
 });
 

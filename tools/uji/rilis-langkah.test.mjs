@@ -17,6 +17,7 @@ import {
   isiEnvFungsi,
   nama,
   pilihAppWeb,
+  setelanKurang,
   varWeb,
 } from "../lib/rilis.mjs";
 import { periksaBuildWeb, tolakMulaiRilis } from "../rilis.mjs";
@@ -260,6 +261,143 @@ describe("prasyarat: the owner's one-time grants", () => {
   });
 });
 
+/** Settings as Google returns them (numbers of int64 type are strings). BARU: right after firebase-tools creates the instance. */
+const BARU = { tier: "db-f1-micro", edition: "ENTERPRISE", dataDiskSizeGb: "10", storageAutoResize: false, backupConfiguration: { enabled: false, startTime: "03:00" } };
+const LENGKAP = {
+  ...BARU,
+  storageAutoResize: true,
+  storageAutoResizeLimit: "50",
+  deletionProtectionEnabled: true,
+  retainBackupsOnDelete: true,
+  finalBackupConfig: { enabled: true, retentionDays: 30 },
+  maintenanceWindow: { day: 6, hour: 20 },
+  backupConfiguration: {
+    enabled: true,
+    startTime: "18:00",
+    location: "asia-southeast2",
+    pointInTimeRecoveryEnabled: true,
+    transactionLogRetentionDays: 7,
+    backupRetentionSettings: { retainedBackups: 7, retentionUnit: "COUNT" },
+  },
+};
+const setelan = (settings) => ({ keluar: JSON.stringify({ state: "RUNNABLE", region: "asia-southeast2", settings }) });
+
+describe("pastikan-instance: the production database is never used without backups", () => {
+  const RUNNABLE = g("^sql instances list", { keluar: JSON.stringify([{ name: "pos-instance", state: "RUNNABLE", region: "asia-southeast2", databaseVersion: "POSTGRES_18" }]) });
+  const PATCH = "^(beta )?sql instances patch";
+  const jalan = (lingkungan, ...aturan) => {
+    const berkas = path.join(kerja, `ringkasan-${nomorSkenario + 1}.md`);
+    fs.writeFileSync(berkas, "");
+    const h = langkah(["pastikan-instance", "--lingkungan", lingkungan], [RUNNABLE, ...aturan], { POS_TUNGGU_JEDA_DETIK: "0", GITHUB_STEP_SUMMARY: berkas });
+    return { ...h, patch: h.panggilan.filter((p) => / patch /.test(p)), ringkasan: fs.readFileSync(berkas, "utf8") };
+  };
+
+  const TAHAP1 = { ...LENGKAP, storageAutoResizeLimit: "0", backupConfiguration: { ...LENGKAP.backupConfiguration, pointInTimeRecoveryEnabled: false, transactionLogRetentionDays: 0 } };
+  const TAHAP2 = { ...LENGKAP, storageAutoResizeLimit: "0" };
+  const PATCH1 = "gcloud\tsql instances patch pos-instance --project=kasir-toko-ih"
+    + " --backup-start-time=18:00 --backup-location=asia-southeast2 --retained-backups-count=7 --deletion-protection --retain-backups-on-delete"
+    + " --final-backup --final-backup-retention-days=30 --storage-auto-increase --maintenance-window-day=SAT --maintenance-window-hour=20 --quiet";
+  const PATCH2 = "gcloud\tsql instances patch pos-instance --project=kasir-toko-ih --enable-point-in-time-recovery --retained-transaction-log-days=7 --quiet";
+  const PATCH3 = "gcloud\tbeta sql instances patch pos-instance --project=kasir-toko-ih --storage-auto-increase-limit=50 --quiet";
+
+  it("a new instance: the backups first, then point-in-time recovery, then the disk limit; each read back", () => {
+    const h = jalan("produksi", g("^sql instances describe pos-instance", setelan(BARU), setelan(TAHAP1), setelan(TAHAP2), setelan(LENGKAP)), g(PATCH));
+    assert.equal(h.status, 0, h.semua);
+    // hours are UTC (18:00 = 01:00 WIB; Saturday 20:00 = Sunday 03:00 WIB)
+    assert.deepEqual(h.patch, [PATCH1, PATCH2, PATCH3]);
+    const urut = h.panggilan.map((p) => p.match(/list|describe|patch/)[0]);
+    assert.deepEqual(urut, ["list", "describe", ...["patch", "list", "describe"], ...["patch", "list", "describe"], ...["patch", "list", "describe"]]);
+    assert.match(h.ringkasan, /read back: daily backup[^]*read back: point-in-time recovery[^]*read back: disk limit/);
+  });
+
+  it("Google refuses point-in-time recovery: the backups are on all the same, and the release stops", () => {
+    const h = jalan("produksi", g("^sql instances describe", setelan(BARU), setelan(TAHAP1)), g("patch .*--enable-point-in-time-recovery", { status: 1, galat: "HTTPError 400: not supported for this tier" }), g(PATCH));
+    assert.equal(h.status, 1);
+    assert.deepEqual(h.patch, [PATCH1, PATCH2]);
+    assert.match(h.galat, /not supported for this tier/);
+    assert.match(h.ringkasan, /STOPPED[^]*daily backups and the deletion protection ARE on/);
+  });
+
+  it("the disk limit cannot be set (no beta command on the runner): said in the summary, the release goes on", () => {
+    const h = jalan("produksi", g("^sql instances describe", setelan(TAHAP2)), g("^beta ", { status: 1, galat: "gcloud components: beta is not installed" }), g(PATCH));
+    assert.equal(h.status, 0, h.semua);
+    assert.deepEqual(h.patch, [PATCH3]);
+    assert.match(h.ringkasan, /NOT set: disk limit 50 GB/);
+    assert.doesNotMatch(h.ringkasan, /STOPPED/);
+  });
+
+  it("gcloud shows no settings: the release stops and nothing is sent", () => {
+    for (const jawab of [{ keluar: "" }, { keluar: "{}" }]) {
+      const h = jalan("produksi", g("^sql instances describe", jawab), g(PATCH));
+      assert.equal(h.status, 1);
+      if (jawab.keluar) assert.match(h.galat, /did not show the settings/);
+      assert.deepEqual(h.patch, []);
+    }
+  });
+
+  it("everything on: no patch, because point-in-time recovery restarts the instance", () => {
+    const h = jalan("produksi", g("^sql instances describe", setelan(LENGKAP)));
+    assert.equal(h.status, 0, h.semua);
+    assert.deepEqual(h.patch, []);
+    assert.match(h.ringkasan, /produksi: .*nothing changed/);
+  });
+
+  it("only what is missing is sent", () => {
+    const h = jalan("produksi", g("^sql instances describe", setelan({ ...LENGKAP, deletionProtectionEnabled: false }), setelan(LENGKAP)), g(PATCH));
+    assert.equal(h.status, 0, h.semua);
+    assert.deepEqual(h.patch, ["gcloud\tsql instances patch pos-instance --project=kasir-toko-ih --deletion-protection --quiet"]);
+  });
+
+  it("the patch is accepted but a setting is still off on the read-back: the release stops and names it", () => {
+    const tanpa = { ...LENGKAP, backupConfiguration: { ...LENGKAP.backupConfiguration, pointInTimeRecoveryEnabled: false } };
+    const h = jalan("produksi", g("^sql instances describe", setelan(tanpa)), g(PATCH));
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /still off.*point-in-time recovery/s);
+    assert.doesNotMatch(h.galat, /deletion protection/);
+    assert.equal(h.patch.length, 1);
+    assert.match(h.ringkasan, /STOPPED/);
+  });
+
+  it("Google refuses the patch: the release stops with Google's reason", () => {
+    const h = jalan("produksi", g("^sql instances describe", setelan(BARU)), g(PATCH, { status: 1, galat: "HTTPError 400: not supported for this tier" }));
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /not supported for this tier/);
+    assert.match(h.ringkasan, /STOPPED/);
+  });
+
+  it("latihan: no patch is ever sent, whatever its settings (backups would end the free trial)", () => {
+    for (const s of [BARU, LENGKAP]) {
+      const h = jalan("latihan", g("^sql instances describe", setelan(s)), g(PATCH));
+      assert.equal(h.status, 0, h.semua);
+      assert.deepEqual(h.patch, []);
+    }
+  });
+
+  it("stronger settings the owner chose are kept", () => {
+    const kuat = {
+      ...LENGKAP,
+      storageAutoResizeLimit: "100",
+      finalBackupConfig: { enabled: true, retentionDays: 90 },
+      maintenanceWindow: { day: 6, hour: 21 },
+      backupConfiguration: { ...LENGKAP.backupConfiguration, startTime: "20:30", transactionLogRetentionDays: 14, backupRetentionSettings: { retainedBackups: 30 } },
+    };
+    assert.deepEqual(setelanKurang({ settings: kuat }), []);
+    const h = jalan("produksi", g("^sql instances describe", setelan({ ...kuat, retainBackupsOnDelete: false }), setelan(kuat)), g(PATCH));
+    assert.equal(h.status, 0, h.semua);
+    assert.deepEqual(h.patch, ["gcloud\tsql instances patch pos-instance --project=kasir-toko-ih --retain-backups-on-delete --quiet"]);
+  });
+
+  it("setelanKurang at the edges: quiet hour, maintenance day, disk limit", () => {
+    const flag = (ubah) => setelanKurang({ settings: { ...LENGKAP, ...ubah } }).flatMap((k) => k.flag);
+    const jam = (startTime) => flag({ backupConfiguration: { ...LENGKAP.backupConfiguration, startTime } });
+    assert.deepEqual([jam("17:59"), jam("18:00"), jam("22:00"), jam("22:01")].map((x) => x.length), [1, 0, 0, 1]);
+    assert.deepEqual(flag({ maintenanceWindow: { day: 7, hour: 20 } }), ["--maintenance-window-day=SAT", "--maintenance-window-hour=20"], "Sunday 20:00 UTC is Monday in Jakarta");
+    assert.deepEqual(flag({ storageAutoResizeLimit: "0" }), ["--storage-auto-increase-limit=50"], "0 = no limit");
+    assert.deepEqual(flag({ storageAutoResizeLimit: "0", dataDiskSizeGb: "50" }), [], "a limit at or under the disk's size would stop it growing");
+    assert.equal(setelanKurang({}).length, 12);
+  });
+});
+
 describe("pastikan-instance and migrasi", () => {
   const daftar = (state, region = "asia-southeast2") => ({ keluar: JSON.stringify([{ name: "pos-instance", state, region, databaseVersion: "POSTGRES_18" }]) });
 
@@ -274,7 +412,10 @@ describe("pastikan-instance and migrasi", () => {
   });
 
   it("an existing RUNNABLE instance: no deploy at all", () => {
-    const h = langkah(["pastikan-instance", "--lingkungan", "produksi"], [g("^sql instances list --project=kasir-toko-ih", daftar("RUNNABLE"))]);
+    const h = langkah(["pastikan-instance", "--lingkungan", "produksi"], [
+      g("^sql instances list --project=kasir-toko-ih", daftar("RUNNABLE")),
+      g("^sql instances describe pos-instance --project=kasir-toko-ih", setelan(LENGKAP)),
+    ]);
     assert.equal(h.status, 0, h.semua);
     assert.equal(h.panggilan.filter((p) => p.startsWith("firebase")).length, 0);
   });

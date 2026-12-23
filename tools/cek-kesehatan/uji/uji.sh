@@ -47,7 +47,7 @@ echo '{"apps":[{"name":"projects/'$PID'/webApps/1:'$NUM':web:abc","appId":"1:'$N
 WEBKEY="AIzaFAKE-web-key-must-never-appear"
 echo '{"projectId":"'$PID'","appId":"1:'$NUM':web:abc","apiKey":"'$WEBKEY'","authDomain":"x"}' >"$FAKE_BASE/webappconfig.json"
 echo '{"email":"pos-fungsi@'$PID'.iam.gserviceaccount.com"}' >"$FAKE_BASE/iamsa.json"
-echo '{"signIn":{"email":{"enabled":true,"passwordRequired":true}}}' >"$FAKE_BASE/authconfig.json"
+echo '{"signIn":{"email":{"enabled":true,"passwordRequired":true}},"client":{"apiKey":"'$WEBKEY'","permissions":{"disabledUserSignup":true}}}' >"$FAKE_BASE/authconfig.json"
 ROLES="firebasehosting.admin firebasedataconnect.admin cloudsql.admin cloudfunctions.admin iam.serviceAccountUser serviceusage.serviceUsageConsumer run.admin artifactregistry.admin cloudscheduler.admin firebaseauth.admin monitoring.alertPolicyEditor monitoring.notificationChannelEditor"
 mkpolicy() { # mkpolicy "<roles for the SA>"
   local first=1 r
@@ -137,7 +137,7 @@ has "SQL Connect not yet is a NOTE" "| SQL Connect (Data Connect) service | ℹ�
 has "Cloud SQL not yet is a NOTE" "| Cloud SQL instance | ℹ️ **NOTE** | none yet." "$SUM"
 has "region NOTE when nothing exists" "nothing created yet, so nothing to check" "$SUM"
 has "no refused reads" "None: every read of this check succeeded" "$SUM"
-has "counts line" "**12 PASS, 0 FAIL, 0 CANNOT-READ, 6 NOTE**" "$SUM"
+has "counts line" "**13 PASS, 0 FAIL, 0 CANNOT-READ, 7 NOTE**" "$SUM"
 hasnot "other members of the role list are not printed" "private.person@example.com" "$SUM"
 hasnot "billing account is not printed" "SECRETISH" "$SUM"
 hasnot "practice summary has no production note" "Re-run" "$SUM"
@@ -160,7 +160,7 @@ has "policy read is CANNOT-READ and points to the permission test" "(the permiss
 has "refused-reads section lists firebase.clients.list" "| Web app \"kasir\" registered (A5) | \`firebase.clients.list\` | HTTP 403" "$SUM"
 has "refused-reads section lists getIamPolicy" "\`resourcemanager.projects.getIamPolicy\` | HTTP 403 PERMISSION_DENIED" "$SUM"
 has "permission details show the read permission not held" "| \`firebase.clients.list\` | read by this check: Web app \"kasir\" registered (A5) | no |" "$SUM"
-has "counts line (no web app list, so no config read; no policy, so no runtime-account roles)" "**9 PASS, 0 FAIL, 2 CANNOT-READ, 4 NOTE**" "$SUM"
+has "counts line (no web app list, so no config read; no policy, so no runtime-account roles)" "**10 PASS, 0 FAIL, 2 CANNOT-READ, 5 NOTE**" "$SUM"
 
 echo "3. An API switched off is CANNOT-READ, not a missing role"
 mkdir -p "$T/disabled"
@@ -356,6 +356,47 @@ if [ "$RC" -ne 0 ]; then ok "non-zero exit ($RC)"; else bad "exit code 0 after a
 has "says it stopped early" "**The check stopped early" "$SUM"
 has "rows before the stop are written" "| Project name and number | ✅ **PASS**" "$SUM"
 hasnot "rows after the stop are not invented" "| Email/Password sign-in on (A6) |" "$SUM"
+
+echo "20. Production database: backups, point-in-time recovery, deletion protection, Jakarta"
+dbset() { mkdir -p "$T/$1"; echo '{"items":[{"name":"uji-pulih-1","region":"asia-southeast2","state":"RUNNABLE","settings":{}},{"name":"pos-instance","region":"asia-southeast2","state":"RUNNABLE","settings":'"$2"'}]}' >"$T/$1/sql.json"; }
+ALLON='{"deletionProtectionEnabled":true,"backupConfiguration":{"enabled":true,"location":"asia-southeast2","pointInTimeRecoveryEnabled":true,"transactionLogRetentionDays":7,"backupRetentionSettings":{"retainedBackups":7}}}'
+dbset dbon "$ALLON"; run dbon --label produksi
+eq "all on: exit code 0" "$RC" 0
+has "backups PASS" "| Database backups | ✅ **PASS** | daily backup is on, 7 kept |" "$SUM"
+has "point-in-time recovery PASS" "| Database point-in-time recovery | ✅ **PASS** | on, 7 days of logs |" "$SUM"
+has "deletion protection PASS" "| Database deletion protection | ✅ **PASS** | on |" "$SUM"
+has "location PASS" "| Database backups stored in Jakarta | ✅ **PASS** | asia-southeast2 |" "$SUM"
+dbset dboff '{"deletionProtectionEnabled":false,"backupConfiguration":{"enabled":false,"startTime":"03:00"}}'; run dboff --label produksi
+eq "all off: exit code 1" "$RC" 1
+for k in "Database backups" "Database point-in-time recovery" "Database deletion protection" "Database backups stored in Jakarta"; do
+  has "$k off is FAIL" "| $k | ❌ **FAIL** |" "$SUM"
+done
+dbset dbempty '{}'; run dbempty --label produksi
+eq "absent settings: 4 FAIL" "$(grep -c '^| Database .*FAIL' "$SUM")" 4
+dbset dbasia "${ALLON/asia-southeast2/asia}"; run dbasia --label produksi
+has "backups outside Jakarta FAIL" "| Database backups stored in Jakarta | ❌ **FAIL** | asia, not asia-southeast2" "$SUM"
+eq "and it is the only FAIL" "$(grep -c '❌ \*\*FAIL\*\*' "$SUM")" 1
+run dbnone --label produksi
+eq "no instance yet: exit code 0" "$RC" 0
+has "no instance yet is a NOTE" "| Database backups | ℹ️ **NOTE** | no pos-instance yet" "$SUM"
+dbset lat '{"backupConfiguration":{"enabled":false}}'; run lat
+eq "practice without backups: exit code 0" "$RC" 0
+has "practice: off on purpose is a NOTE" "| Database backups | ℹ️ **NOTE** | off on purpose" "$SUM"
+hasnot "practice: no other database row" "Database point-in-time recovery" "$SUM"
+dbset laton "$ALLON"; run laton
+has "practice with backups on is pointed out" "| Database backups | ℹ️ **NOTE** | ON in the practice copy" "$SUM"
+
+echo "21. End users may not create their own account"
+has "switched off PASS" "| Users cannot create their own account | ✅ **PASS** |" "$T/happy.summary.md"
+for l in latihan produksi; do
+  mkdir -p "$T/signup-$l"; echo '{"signIn":{"email":{"enabled":true,"passwordRequired":true}},"client":{"permissions":{"disabledUserSignup":false}}}' >"$T/signup-$l/authconfig.json"
+  run "signup-$l" --label "$l"
+  eq "$l: open sign-up: exit code 1" "$RC" 1
+  has "$l: open sign-up FAIL" "| Users cannot create their own account | ❌ **FAIL** |" "$SUM"
+done
+mkdir -p "$T/signupabsent"; echo '{"signIn":{"email":{"enabled":true,"passwordRequired":true}},"client":{"permissions":{}}}' >"$T/signupabsent/authconfig.json"
+run signupabsent
+has "field absent is CANNOT-READ, not PASS" "| Users cannot create their own account | ⚠️ **CANNOT-READ** | Google's answer does not hold the field" "$SUM"
 
 echo
 echo "cek-kesehatan test: $PASSED passed, $FAILED failed"

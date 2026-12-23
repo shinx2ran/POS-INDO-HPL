@@ -96,6 +96,44 @@ export function nama(proyek) {
   };
 }
 
+/** The disk of the production database grows by itself up to this size (GB). */
+export const BATAS_DISK_GB = 50;
+
+/**
+ * Which safety settings the production database lacks (docs/proposal-phase0.md section 4, "Backups" and "Other
+ * settings"), with the `gcloud sql instances patch` flags that switch each on. A stronger setting the owner chose
+ * (more backups, more days, a larger disk limit) is not missing. All hours are UTC, as Google wants them:
+ * 18:00-22:00 is 01:00-05:00 WIB, and early Sunday in WIB is still Saturday (day 6) in UTC.
+ * `tahap` is the patch it goes into, so that one refusal by Google cannot take the backups with it: 1 the backups and
+ * the deletion protection, 2 point-in-time recovery (it restarts the instance), 3 the disk limit (its flag exists only
+ * in `gcloud beta sql instances patch`; it limits the bill and protects no data, so it may fail).
+ * @param {any} ins the instance as `gcloud sql instances describe --format=json` gives it
+ * @returns {{ nama: string, flag: string[], tahap: 1 | 2 | 3 }[]}
+ */
+export function setelanKurang(ins) {
+  const s = ins?.settings ?? {};
+  const b = s.backupConfiguration ?? {};
+  const rawat = s.maintenanceWindow ?? {};
+  const jamRawat = rawat.hour ?? 0;
+  const batas = Number(s.storageAutoResizeLimit ?? 0); // 0 = no limit
+  const daftar = [
+    { ada: b.enabled === true && b.startTime >= "18:00" && b.startTime <= "22:00", nama: "daily backup between 01:00 and 05:00 WIB", flag: ["--backup-start-time=18:00"], tahap: 1 },
+    { ada: b.location === WILAYAH, nama: "backups stored in Jakarta", flag: [`--backup-location=${WILAYAH}`], tahap: 1 },
+    { ada: b.backupRetentionSettings?.retainedBackups >= 7, nama: "7 backups kept", flag: ["--retained-backups-count=7"], tahap: 1 },
+    { ada: b.pointInTimeRecoveryEnabled === true, nama: "point-in-time recovery", flag: ["--enable-point-in-time-recovery"], tahap: 2 },
+    { ada: b.transactionLogRetentionDays >= 7, nama: "7 days of recovery logs", flag: ["--retained-transaction-log-days=7"], tahap: 2 },
+    { ada: s.deletionProtectionEnabled === true, nama: "deletion protection", flag: ["--deletion-protection"], tahap: 1 },
+    { ada: s.retainBackupsOnDelete === true, nama: "backups kept after a deletion", flag: ["--retain-backups-on-delete"], tahap: 1 },
+    { ada: s.finalBackupConfig?.enabled === true, nama: "final backup at a deletion", flag: ["--final-backup"], tahap: 1 },
+    { ada: s.finalBackupConfig?.retentionDays >= 30, nama: "final backup kept 30 days", flag: ["--final-backup-retention-days=30"], tahap: 1 },
+    { ada: s.storageAutoResize === true, nama: "disk grows by itself", flag: ["--storage-auto-increase"], tahap: 1 },
+    // no limit on a disk that is already this large: setting one would stop it growing, so it is left as it is
+    { ada: batas >= BATAS_DISK_GB || (batas === 0 && Number(s.dataDiskSizeGb ?? 0) >= BATAS_DISK_GB), nama: `disk limit ${BATAS_DISK_GB} GB`, flag: [`--storage-auto-increase-limit=${BATAS_DISK_GB}`], tahap: 3 },
+    { ada: rawat.day === 6 && jamRawat >= 17 && jamRawat <= 22, nama: "maintenance early on Sunday WIB", flag: ["--maintenance-window-day=SAT", "--maintenance-window-hour=20"], tahap: 1 },
+  ];
+  return daftar.filter((d) => !d.ada).map(({ ada: _, ...d }) => d);
+}
+
 /** The Data Connect service agent's database user (firebase-tools getDataConnectP4SA + toDatabaseUser). */
 export function dbAgenDataConnect(nomorProyek) {
   return `service-${nomorProyek}@gcp-sa-firebasedataconnect.iam`;

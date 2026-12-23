@@ -181,6 +181,7 @@ The workflow **Uji** runs all the tests on GitHub's machines. It touches nothing
 | Red cross on **One-time setup in place** | A block of Part 1 is missing for that project. The run's summary lists which. Paste that block again in Cloud Shell |
 | Red cross on **Sign in to Google** | Run **Cek kesehatan** (Actions, Cek kesehatan, Run workflow) and send me a screenshot of its tables |
 | Red cross on **Database instance**, saying "run the release again later" | Google is still creating the database. Wait 30 minutes and press Run workflow again |
+| Red cross on **Database instance** in the production part, with "STOPPED, the database safety settings are not confirmed" in the summary | A backup or protection setting could not be switched on, so the release stopped before the tables and the app. Send me the red text (Part 7) |
 | Any other red cross | Send me a screenshot of the red step's text. Do not change anything in Google yourself |
 
 The run's text never contains a password or key, so a screenshot of it is safe to send.
@@ -265,3 +266,36 @@ node tools/kosongkan-produksi.mjs --cloud --lingkungan produksi --coba
 ```
 
 `--coba` shows what would be removed (the 45 data tables; users' PINs and Google accounts stay) and removes nothing. The real run is allowed only from the manual **Kosongkan produksi** workflow (GitHub: Actions, Kosongkan produksi, Run workflow; never from a terminal), only while no nota dated 1 Jan 2027 or later exists, and only after you type the project id (`kasir-toko-ih`) and the word `KOSONGKAN` into the two boxes of that workflow; it first runs the `--coba` check and shows it in the run summary, then does the real run. Only the owner's GitHub account, on the first attempt of a run from the default branch, can start it. **Export the approved opening count (`HasilHitungAwal`) first: it is removed too.** After the first nota of 2027 this tool refuses, and the tool and the workflow file are deleted from the repository after Sun 3 Jan.
+
+---
+
+## Part 7. Backups
+
+**What a release does.** Every production release first looks at the database's safety settings, in the step "Database instance". It switches on only what is missing, reads the settings back, and **stops before it touches the tables or the app if one is still off**. When everything is already on, it changes nothing, so a normal release does not restart the database. (Switching on the rewind for the first time does restart it, for a short moment.) The run's summary says which of the two happened.
+
+| Setting | Value |
+|---|---|
+| Daily backup | Starts at 01:00 WIB, 7 kept, stored in Jakarta |
+| Rewind to any minute (point-in-time recovery) | The last 7 days |
+| Deletion protection | On: the database cannot be deleted by accident |
+| If the database is deleted anyway | Its backups are kept, and a final backup is kept for 30 days |
+| Disk | Grows by itself, up to 50 GB |
+| Google's maintenance | Sunday, about 03:00 WIB |
+
+The backups and the deletion protection are switched on first. If Google then refuses the rewind (not confirmed for the smallest database size), the backups are on all the same, the release stops, and the summary says so: send it to me. The disk limit only limits the bill; if it cannot be set, the release goes on and says so.
+
+If you choose something stronger in the Google console (more backups kept, more days, a larger disk limit), the release leaves it. If you switch one off, the next release switches it on again. The first release that switches backups on also ends any free trial on the production database: normal billing starts then.
+
+**The practice copy has no backups, on purpose.** Switching them on would end its free trial, and it holds no real data.
+
+**Reading the health check** (Actions, Cek kesehatan, choose `produksi`). The four rows that start with **Database** must say PASS. FAIL means that setting is off: run a production release, and tell me. "no pos-instance yet" (NOTE) is normal before the first production release. In `latihan` the row says "off on purpose", which is correct. The row **Users cannot create their own account** must say PASS too; if it does not, send me a screenshot.
+
+**The restore drill.** It copies the newest backup into a new, separate database and measures how long that takes. It never touches the live database. It needs at least one finished backup, so do it the morning after the first production release. **Do not start selling with the app before it has worked once.**
+
+1. GitHub: Actions, **Uji pulih cadangan**, Run workflow. Leave the branch as it is, choose **pulihkan**, type the production project id, press Run workflow. (**lihat** only shows which backup it would use.)
+2. Wait for the green tick and open the run. The summary says `RESTORED into uji-pulih-... in ... minutes`: how long a real rescue would take. Write down the date and the minutes. It must also say `periksa_aturan('produksi') on the restored copy: ok`: the app's rules are all present in the copy.
+3. Copy the name `uji-pulih-...` from the summary. Run the workflow again with **hapus**, the project id and that name. Until then the copy costs money, and it holds all your data. This workflow cannot delete `pos-instance`: it accepts only names that start with `uji-pulih-`.
+
+A red cross: send me a screenshot of the run's summary. If the drill made a copy, delete it with step 3 all the same.
+
+**In a real emergency** do not use this workflow. Sell on paper (docs/darurat/kartu-kasir.md) and call for help: which moment to go back to must be decided first. Afterwards follow docs/darurat/setelah-pemulihan.md.
