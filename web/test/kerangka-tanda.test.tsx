@@ -141,6 +141,27 @@ describe("the number of approval requests waiting", () => {
     expect(m.pemilik.mock.calls.map((c) => c[0]).sort()).toEqual([CV, TOKO2].sort());
   });
 
+  it("also counts the purchase orders waiting for the owner, and never reads them for a senior cashier", async () => {
+    const po = (toko: string) => ({
+      id: `po-${toko}`, tokoId: toko, nomor: "PO-CONTOH-1", supplierNama: "Supplier Contoh", total: 250_000, jumlahBaris: 1, hargaTermasukPpn: false, catatan: null,
+      dibuatOlehNama: "Admin Contoh", dibuatPada: "2026-12-07T02:00:00Z", status: "menunggu", keputusan: null, akhir: null,
+    }) as never;
+    const a = await palsuMasuk("pemilik@contoh.test");
+    palsukanMenunggu(a, { kasir: { [TOKO2]: 1 } });
+    vi.spyOn(a, "poMenunggu").mockImplementation(async (t) => (t === CV ? [po(CV)] : []));
+    const { unmount } = pasang(a);
+    await waitFor(() => expect(angka()).toBe("2"));
+    expect(document.title).toBe("(2) POS Kasir");
+    unmount();
+
+    const b = await palsuMasuk("senior@contoh.test");
+    palsukanMenunggu(b, { kasir: { [CV]: 1 } });
+    const baca = vi.spyOn(b, "poMenunggu").mockResolvedValue([po(CV)]);
+    pasang(b);
+    await waitFor(() => expect(angka()).toBe("1"));
+    expect(baca).not.toHaveBeenCalled();
+  });
+
   it("counts for a senior cashier only the stores where they are senior, without the owner's read", async () => {
     const a = await palsuMasuk("senior@contoh.test");
     ubahSaya(a, (s) => ({ ...s, keanggotaan: s.keanggotaan.map((k) => (k.toko.id === TOKO2 ? { ...k, peran: "kasir" as const } : k)) }));

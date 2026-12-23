@@ -361,7 +361,7 @@ describe("the owner's /persetujuan for kind 'gaji'", () => {
     const tanya = await screen.findByRole("dialog", { name: "Setujui permintaan ini?" });
     expect(within(tanya).getByText(/^Bayar gaji \(oleh admin\) · Rp 7\.300\.000 · dari /)).toBeTruthy();
     await u.click(within(tanya).getByRole("button", { name: "Ya, setujui" }));
-    expect(await screen.findByText("Disetujui")).toBeTruthy();
+    expect(await screen.findByText("Disetujui: Bayar gaji (oleh admin) · Rp 7.300.000")).toBeTruthy();
     expect(await a.persetujuanMenungguPemilik(CV)).toEqual([]);
     await a.masuk("admin@contoh.test", "sandi123");
     const d = await aksi(a, "bayar_gaji", { versi: 1, slip_ids: [s1.id, s2.id], tempat: "rekening", persetujuan_id: p.id });
