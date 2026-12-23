@@ -31,7 +31,7 @@ class Serentak extends AdapterPalsu {
   puncak = 0;
   private jalan = 0;
   /** what happens to an attempt (ke: its number, from 1, over the whole run); undefined: saved as usual */
-  atur: (x: Kirim) => "hilang" | "jawaban_hilang" | "tolak" | undefined = () => undefined;
+  atur: (x: Kirim) => "hilang" | "jawaban_hilang" | "tolak" | "sibuk" | undefined = () => undefined;
   ubahJawaban: (j: Jawaban, x: Kirim) => Jawaban = (j) => j;
   ubahKunci: (x: Kirim) => string = (x) => x.kunci;
   ubahKatalog: (b: BarisKatalog[]) => BarisKatalog[] = (b) => b;
@@ -50,6 +50,8 @@ class Serentak extends AdapterPalsu {
       await (this.gerbang ?? new Promise((r) => setTimeout(r, 2)));
       const nasib = this.atur(x);
       if (nasib === "hilang") throw new GalatTransport("could not serialize access", "other", null);
+      // the lock wait of the database ran out: refused, nothing written
+      if (nasib === "sibuk") return { ok: false, kode: "SIBUK", pesan: "Sistem sibuk, coba lagi", aksi, kunci, ulangan: false, ref_galat: null, data: null, rincian: null, peringatan: [] };
       const j = await super.aksiSekali(aksi, toko, this.ubahKunci(x), nasib === "tolak" ? { ...muatan, total_tampil: 1 } : muatan);
       if (nasib === "jawaban_hilang") throw new GalatTransport("Failed to fetch", "other", null);
       return this.ubahJawaban(j, x);
@@ -99,6 +101,7 @@ const akhir = () => screen.getByTestId("hasil-akhir").textContent;
 const ID_BUKTI = ["permintaan", "kunci", "nomor", "stok", "uang", "ulang"];
 /** The lines that say GAGAL. */
 const gagal = () => ID_BUKTI.filter((id) => bukti(id).startsWith("GAGAL"));
+const BANYAK = "Ada permintaan yang perlu banyak kiriman ulang: koneksi atau basis data lambat";
 const papanUji = (b: BarisKatalog[], stok: (x: string) => string) => b.map((r) => (r.nama === "Papan Uji" ? { ...r, stokDasar: stok(r.stokDasar) } : r));
 
 beforeEach(() => {
@@ -266,18 +269,18 @@ it("requests that fail at the first attempt are sent again with the same key and
   expect(bukti("stok")).toContain("terbaca 21 lembar");
   expect(screen.getAllByTestId("permintaan-uji")[1]!.textContent).toContain("tanpa jawaban (other: could not serialize access)");
 });
-it("a request without any answer is given up after 8 resends and the run ends GAGAL", async () => {
+it("a request without any answer is given up after 11 resends and the run ends GAGAL", async () => {
   const a = await siapkan();
   let kunci = "";
   a.atur = (x) => { if (x.ke === 1) kunci = x.kunci; return x.kunci === kunci ? "hilang" : undefined; };
   await uji(a);
-  expect(a.kirim.filter((x) => x.kunci === kunci)).toHaveLength(9);
+  expect(a.kirim.filter((x) => x.kunci === kunci)).toHaveLength(12);
   expect(akhir()).toBe("HASIL: GAGAL");
   expect(gagal()).toEqual(["permintaan", "ulang"]);   // what was saved still adds up: 12 notas, 18 units
   expect(bukti("permintaan")).toContain("13 dari 14 permintaan berhasil, 12 nota berbeda");
-  expect(bukti("ulang")).toContain("8 kiriman ulang, dan ada permintaan yang tidak berhasil");
-  expect(screen.getAllByTestId("permintaan-uji")[0]!.textContent).toContain("Tidak ada jawaban");
-});
+  expect(bukti("ulang")).toContain("11 kiriman ulang, paling banyak 11 kali untuk satu permintaan, dan ada permintaan yang tidak berhasil");
+  expect(screen.getAllByTestId("permintaan-uji")[0]!.textContent).toMatch(/Tidak ada jawaban, tidak tersimpan$/);
+}, 20_000);
 it("a request that needs 7 resends still ends LULUS, and the line says how often one request was sent again", async () => {
   const a = await siapkan();
   // the 1st request is lost 7 times, the 2nd once
@@ -292,7 +295,7 @@ it("a request that needs 7 resends still ends LULUS, and the line says how often
   expect(akhir()).toBe("HASIL: LULUS");
   expect(bukti("ulang")).toContain("2 dari 14 percobaan pertama gagal. 8 kiriman ulang: simpan bersamaan gagal lalu berhasil saat dikirim ulang, paling banyak 7 kali untuk satu permintaan (catat untuk agen)");
 });
-it("without the tests' own setting a resend waits 300 ms plus the sender's random 0-500 ms, so requests that failed together do not come back together", async () => {
+it("without the tests' own setting a resend waits 300 ms plus a random 0-600 ms, so requests that failed together do not come back together", async () => {
   delete pengaturanUji.acak;
   const a = await siapkan();
   // round A only: both first attempts fail at the same commit; one draws nearly nothing, the other nearly everything
@@ -306,7 +309,7 @@ it("without the tests' own setting a resend waits 300 ms plus the sender's rando
   await u.click(screen.getByRole("button", { name: "Mulai uji" }));
   await screen.findByTestId("hasil-akhir", undefined, { timeout: 10_000 });
   const [pertama, kedua] = [a.kirim[2]!, a.kirim[3]!];
-  expect(kedua.pada - pertama.pada).toBeGreaterThan(350);   // 450 ms apart
+  expect(kedua.pada - pertama.pada).toBeGreaterThan(450);   // 540 ms apart
   expect(akhir()).toBe("HASIL: LULUS");
 });
 it("a refusal is final: not sent again, shown with its code, GAGAL", async () => {
@@ -439,3 +442,258 @@ it("the browser's Back during a run asks first and stays when the answer is no",
   expect(akhir()).toBe("HASIL: LULUS");
   window.history.replaceState(null, "", "/");
 });
+
+// ---- [rev 3.56] the guard before every round ----
+const ubahTanda = (a: Serentak) => { a.toko.find((t) => t.id === CV)!.namaNota = "CV CONTOH JAYA"; };
+/** The run ended with this line and without any result. */
+const dihentikan = async (pesan: string) => {
+  await waitFor(() => expect(screen.queryByText(pesan) ?? screen.queryByTestId("hasil-akhir")).not.toBeNull(), { timeout: 5_000 });
+  expect(screen.queryByTestId("hasil-akhir")).toBeNull();
+  expect(screen.getByText(pesan)).toBeTruthy();
+};
+it.each([["A", 2, "B"], ["B", 12, "C"]] as const)("guard: the nota header changes during round %s, no later round is sent", async (_ronde, terkirim, berikut) => {
+  const a = await siapkan();
+  a.atur = (x) => { if (x.ke === terkirim) ubahTanda(a); return undefined; };
+  buka(a);
+  await pilihDanMulai(userEvent.setup());
+  await dihentikan(`Uji dihentikan sebelum ronde ${berikut}: tanda latihan toko ini sudah berubah.`);
+  expect(a.kirim).toHaveLength(terkirim);
+});
+it("guard: the nota header changes between the check at the press and round A, nothing is sent", async () => {
+  const a = await siapkan();
+  buka(a);
+  await screen.findByLabelText("Barang untuk uji");
+  const asli = a.siapaSaya.bind(a);
+  a.siapaSaya = async () => { const s = structuredClone(await asli()); ubahTanda(a); return s; };
+  await pilihDanMulai(userEvent.setup());
+  await dihentikan("Uji dihentikan sebelum ronde A: tanda latihan toko ini sudah berubah.");
+  expect(a.kirim).toHaveLength(0);
+});
+it("guard: the owner loses the role during round A, round B is not sent", async () => {
+  const a = await siapkan();
+  const asli = a.siapaSaya.bind(a);
+  a.siapaSaya = async () => {
+    const s = structuredClone(await asli())!;
+    if (a.kirim.length) for (const k of s.keanggotaan) k.peran = "kasir_senior";
+    return s;
+  };
+  buka(a);
+  await pilihDanMulai(userEvent.setup());
+  await dihentikan("Uji dihentikan sebelum ronde B: pengguna yang masuk bukan lagi pemilik yang memulai uji.");
+  expect(a.kirim).toHaveLength(2);
+});
+it("guard: the store cannot be read before round B, the run stops there", async () => {
+  const a = await siapkan();
+  a.atur = (x) => { if (x.ke === 2) a.sayaPutus = true; return undefined; };
+  buka(a);
+  await pilihDanMulai(userEvent.setup());
+  await dihentikan("Uji dihentikan sebelum ronde B: toko tidak bisa diperiksa.");
+  expect(a.kirim).toHaveLength(2);
+});
+it("guard: a cashier signs in within the same browser during round A, nothing is saved under that name", async () => {
+  const a = await siapkan();
+  const oleh: (string | null)[] = [];
+  const asli = a.aksiSekali.bind(a);
+  a.aksiSekali = async (...x) => { if (x[0] === "simpan_nota") oleh.push(a.penggunaKini()); return asli(...x); };
+  a.atur = (x) => { if (x.ke === 2) void a.masuk("kasir@contoh.test", "sandi123"); return undefined; };
+  buka(a);
+  await pilihDanMulai(userEvent.setup());
+  await act(() => new Promise((r) => setTimeout(r, 1000)));
+  expect(new Set(oleh).size).toBe(1);
+  expect(oleh).toHaveLength(2);
+  expect(screen.queryByTestId("hasil-akhir")).toBeNull();
+});
+
+// ---- [rev 3.56] sends still open after the page was left ----
+const TUNGGU = "Kiriman uji sebelumnya belum selesai. Tunggu sampai baris ini hilang, lalu mulai lagi.";
+const keAlamat = (x: string) => act(() => { window.history.pushState({}, "", x); window.dispatchEvent(new PopStateEvent("popstate")); });
+const pergiKeKas = async (u: ReturnType<typeof userEvent.setup>) => {
+  await u.click(screen.getByRole("link", { name: "Kas harian" }));
+  await screen.findByRole("heading", { name: "Kas harian" });
+};
+it("leaving on purpose stops the resends: nothing is sent or saved after it", async () => {
+  const a = await siapkan();
+  let putus = true;
+  a.atur = () => (putus ? "hilang" : undefined);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const u = userEvent.setup();
+  buka(a);
+  await pilihDanMulai(u);
+  await waitFor(() => expect(a.kirim).toHaveLength(2));
+  await pergiKeKas(u);
+  const saatPergi = a.kirim.length;
+  putus = false;
+  await act(() => new Promise((r) => setTimeout(r, 1200)));
+  expect(a.kirim).toHaveLength(saatPergi);
+  expect(await a.riwayatHariIni(CV, 100, 0)).toHaveLength(0);
+});
+it("coming back while a save of the left run is on its way: no second run until it has settled, then a correct database gives LULUS", async () => {
+  const a = await siapkan();
+  let lepas = () => {};
+  a.gerbang = new Promise((r) => { lepas = r; });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const u = userEvent.setup();
+  render(<BrowserRouter>{aplikasi(a)}</BrowserRouter>);
+  keAlamat("/uji-serentak");
+  await pilihDanMulai(u);
+  await waitFor(() => expect(a.kirim).toHaveLength(2));
+  await pergiKeKas(u);
+  keAlamat("/uji-serentak");
+  await pilihDanMulai(u);
+  await act(() => new Promise((r) => setTimeout(r, 30)));
+  expect(a.kirim).toHaveLength(2);   // the press did nothing
+  expect(screen.getByText(TUNGGU)).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Mulai uji" }).disabled).toBe(true);
+  a.gerbang = null;
+  lepas();
+  await waitFor(() => expect(screen.queryByText(TUNGGU)).toBeNull());
+  await u.click(screen.getByRole("button", { name: "Mulai uji" }));
+  await screen.findByTestId("hasil-akhir", undefined, { timeout: 10_000 });
+  // the two saves that landed late (3 units, Rp 45.000) are in the starting figures: 40 - 3 = 37, Rp 345.000
+  expect(bukti("stok")).toContain("37 lembar dikurangi 19 lembar seharusnya 18 lembar, terbaca 18 lembar");
+  expect(bukti("uang")).toContain("Rp 345.000 ditambah Rp 285.000 seharusnya Rp 630.000, terbaca Rp 630.000");
+  expect(akhir()).toBe("HASIL: LULUS");
+  window.history.replaceState(null, "", "/");
+});
+it("coming back while the left run waits for its resends: the second run is not disturbed by them", async () => {
+  const a = await siapkan();
+  a.atur = (x) => (x.ke <= 2 ? "hilang" : undefined);   // round A of the first run fails once
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const u = userEvent.setup();
+  render(<BrowserRouter>{aplikasi(a)}</BrowserRouter>);
+  keAlamat("/uji-serentak");
+  await pilihDanMulai(u);
+  await waitFor(() => expect(a.kirim).toHaveLength(2));
+  await pergiKeKas(u);
+  keAlamat("/uji-serentak");
+  await screen.findByLabelText("Barang untuk uji");
+  // round A of the second run is held a moment: resends of the first run that still went out would land inside it
+  const asli = a.aksiSekali.bind(a);
+  a.aksiSekali = async (...x) => { if (x[0] === "simpan_nota" && a.kirim.length < 6) await new Promise((r) => setTimeout(r, 400)); return asli(...x); };
+  await waitFor(() => expect(screen.queryByText(TUNGGU)).toBeNull(), { timeout: 5_000 });
+  await pilihDanMulai(u);
+  await screen.findByTestId("hasil-akhir", undefined, { timeout: 10_000 });
+  expect(bukti("stok")).toContain("40 lembar dikurangi 19 lembar seharusnya 21 lembar, terbaca 21 lembar");
+  expect(akhir()).toBe("HASIL: LULUS");
+  expect(a.kirim).toHaveLength(16);
+  window.history.replaceState(null, "", "/");
+});
+
+// ---- [rev 3.56] a request without an answer ----
+/** The first request (round A, 1 unit): saved, but every answer is lost. */
+const semuaJawabanHilang = (a: Serentak, ke = 1) => {
+  let kunci = "";
+  a.atur = (x) => { if (x.ke === ke) kunci = x.kunci; return x.kunci === kunci ? "jawaban_hilang" : undefined; };
+};
+it("a nota that was saved although every answer was lost is looked up and counted: stock and drawer LULUS, the run GAGAL", async () => {
+  const a = await siapkan();
+  semuaJawabanHilang(a);
+  await uji(a);
+  expect(gagal()).toEqual(["permintaan", "ulang"]);
+  expect(bukti("permintaan")).toContain("13 dari 14 permintaan berhasil, 13 nota berbeda (seharusnya 13). 1 nota tersimpan tetapi jawabannya tidak sampai");
+  expect(bukti("nomor")).toMatch(/^LULUS.*13 nomor berbeda dari 13 nota.*berurutan$/);
+  expect(bukti("stok")).toContain("40 lembar dikurangi 19 lembar seharusnya 21 lembar, terbaca 21 lembar");
+  expect(bukti("uang")).toContain("Rp 300.000 ditambah Rp 285.000 seharusnya Rp 585.000, terbaca Rp 585.000");
+  expect(screen.getAllByTestId("permintaan-uji")[0]!.textContent).toMatch(/Tidak ada jawaban, ternyata tersimpan: \S+-261207-00[12]$/);
+  expect(akhir()).toBe("HASIL: GAGAL");
+}, 20_000);
+it("a request whose outcome cannot be looked up: stock and drawer cannot be judged, and are not called GAGAL", async () => {
+  const a = await siapkan();
+  semuaJawabanHilang(a);
+  const asli = a.notaByKunci.bind(a);
+  a.notaByKunci = async (toko, kunci) => { if (kunci === a.kirim[0]!.kunci) throw new GalatTransport("Failed to fetch", "other", null); return asli(toko, kunci); };
+  await uji(a);
+  expect(gagal()).toEqual(["permintaan", "ulang"]);
+  expect(bukti("stok")).toBe("BELUM PASTI Stok turun tepatPapan Uji: tidak bisa dinilai, karena 1 permintaan tidak diketahui tersimpan atau tidak. Terbaca 21 lembar");
+  expect(bukti("uang")).toBe("BELUM PASTI Uang laci naik tepattidak bisa dinilai, karena 1 permintaan tidak diketahui tersimpan atau tidak. Terbaca Rp 585.000");
+  expect(screen.getAllByTestId("permintaan-uji")[0]!.textContent).toContain("Tidak ada jawaban, tidak diketahui tersimpan atau tidak");
+  expect(akhir()).toBe("HASIL: GAGAL");
+}, 20_000);
+it("a save that lands while the figures are being read counts as not known", async () => {
+  const a = await siapkan();
+  let kunci = "";
+  a.atur = (x) => { if (x.ke === 1) kunci = x.kunci; return x.kunci === kunci ? "hilang" : undefined; };
+  const asli = a.notaByKunci.bind(a);
+  a.notaByKunci = async (toko, k) => {
+    const n = await asli(toko, k);
+    // the first look finds nothing; the request that was slow on its way is then saved after all
+    if (k === kunci && n.length === 0) await AdapterPalsu.prototype.aksiSekali.call(a, "simpan_nota", CV, kunci, a.kirim[0]!.muatan);
+    return n;
+  };
+  await uji(a);
+  expect(gagal()).toEqual(["permintaan", "ulang"]);
+  expect(bukti("stok")).toContain("tidak bisa dinilai");
+  expect(bukti("uang")).toContain("tidak bisa dinilai");
+}, 20_000);
+it("figures that are wrong although every outcome is known are still GAGAL, also with a request without an answer", async () => {
+  const a = await siapkan();
+  semuaJawabanHilang(a);
+  a.ubahKatalog = (b) => (a.kirim.length ? papanUji(b, () => "22") : b);
+  await uji(a);
+  expect(gagal()).toEqual(["permintaan", "stok", "ulang"]);
+  expect(bukti("stok")).toContain("seharusnya 21 lembar, terbaca 22 lembar");
+}, 20_000);
+it("round C without any answer: the double send cannot be judged, it is not called GAGAL", async () => {
+  const a = await siapkan();
+  semuaJawabanHilang(a, 13);
+  await uji(a);
+  expect(gagal()).toEqual(["permintaan", "ulang"]);
+  expect(bukti("kunci")).toMatch(/^BELUM PASTI.*tidak bisa dinilai/);
+  expect(bukti("stok")).toContain("seharusnya 21 lembar, terbaca 21 lembar");
+}, 20_000);
+it("nothing was saved at all: the numbers and the double send have nothing to judge, only the requests are GAGAL", async () => {
+  const a = await siapkan();
+  a.atur = () => "tolak";
+  await uji(a);
+  expect(gagal()).toEqual(["permintaan", "ulang"]);
+  expect(bukti("nomor")).toMatch(/^BELUM PASTI.*Tidak ada nota untuk dinilai$/);
+  expect(bukti("kunci")).toMatch(/^BELUM PASTI/);
+  expect(bukti("stok")).toContain("dikurangi 0 lembar seharusnya 40 lembar, terbaca 40 lembar");
+  expect(akhir()).toBe("HASIL: GAGAL");
+});
+it("stock and drawer that cannot be read after the run: not judged, and the result is not LULUS", async () => {
+  const a = await siapkan();
+  const katalog = a.katalogKasir.bind(a);
+  const laci = a.sesiKasAktif.bind(a);
+  const putus = () => { if (a.kirim.length) throw new GalatTransport("Failed to fetch", "other", null); };
+  a.katalogKasir = async (...x) => { putus(); return katalog(...x); };
+  a.sesiKasAktif = async (...x) => { putus(); return laci(...x); };
+  await uji(a);
+  expect(gagal()).toEqual([]);
+  expect(bukti("stok")).toContain("Papan Uji: tidak bisa dinilai, karena stok tidak bisa dibaca setelah uji");
+  expect(bukti("uang")).toContain("tidak bisa dinilai, karena laci tidak bisa dibaca setelah uji");
+  expect(akhir()).toBe("HASIL: BELUM PASTI");
+}, 20_000);
+
+// ---- [rev 3.56] a slow database ----
+it("a SIBUK answer wrote nothing: it is sent again with the same key, counted and shown; LULUS", async () => {
+  const a = await siapkan();
+  a.atur = (x) => (x.ke === 4 ? "sibuk" : undefined);
+  await uji(a);
+  expect(gagal()).toEqual([]);
+  expect(akhir()).toBe("HASIL: LULUS");
+  expect(a.kirim).toHaveLength(15);
+  expect(a.kirim.filter((x) => x.kunci === a.kirim[3]!.kunci)).toHaveLength(2);
+  expect(bukti("ulang")).toContain("1 dari 14 percobaan pertama gagal. 1 kiriman ulang: simpan bersamaan gagal lalu berhasil saat dikirim ulang, paling banyak 1 kali untuk satu permintaan. Jawaban SIBUK: 1 (catat untuk agen)");
+  expect(screen.getAllByTestId("permintaan-uji")[3]!.textContent).toContain("dijawab SIBUK");
+});
+it("SIBUK until the last of the 12 tries: GAGAL with its code, and stock and drawer still judged", async () => {
+  const a = await siapkan();
+  let kunci = "";
+  a.atur = (x) => { if (x.ke === 1) kunci = x.kunci; return x.kunci === kunci ? "sibuk" : undefined; };
+  await uji(a);
+  expect(a.kirim.filter((x) => x.kunci === kunci)).toHaveLength(12);
+  expect(screen.getAllByTestId("permintaan-uji")[0]!.textContent).toContain("Ditolak: SIBUK, Sistem sibuk, coba lagi");
+  expect(gagal()).toEqual(["permintaan", "ulang"]);
+  expect(bukti("ulang")).toContain("Jawaban SIBUK: 12");
+  expect(bukti("ulang")).toContain(BANYAK);
+}, 20_000);
+it("a request that needs 11 resends still ends LULUS, and the line says that it took many", async () => {
+  const a = await siapkan();
+  let kunci = ""; let n = 0;
+  a.atur = (x) => { if (x.ke === 1) kunci = x.kunci; return x.kunci === kunci && ++n <= 11 ? (n % 2 ? "sibuk" : "hilang") : undefined; };
+  await uji(a);
+  expect(akhir()).toBe("HASIL: LULUS");
+  expect(bukti("ulang")).toContain("paling banyak 11 kali untuk satu permintaan. Jawaban SIBUK: 6 (catat untuk agen)");
+  expect(bukti("ulang")).toContain(BANYAK);
+}, 20_000);
