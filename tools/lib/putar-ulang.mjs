@@ -21,12 +21,14 @@
 // [rev 3.56] A go-live decision rests on the verdict, so the run passes only when every day of it is COCOK (statusHari):
 // a day with every nota skipped, too many skipped, one with an unreadable figure, one refused, or cut off is none, and the
 // last line always says how many of the chosen notas and which days were compared. Figures are checked before the mapping,
-// so an unreadable one fails the run whatever else is wrong with its nota (only a return is left out before that). A second
-// visible sheet with sales stops the run before anything is written: a day replayed once cannot be replayed again.
+// so an unreadable one fails the run whatever else is wrong with its nota (only a return is left out before that). Any other
+// sheet with content, visible or hidden, and a nota that is in the file more than once stop the run before anything is
+// written: a day replayed once cannot be replayed again. A day with many returns is not COCOK either (BATAS_RETUR).
+// [rev 3.56] The terminal never shows a file name, a path or a stray argument: it names the option (bacaBerkas, pesanAman).
 import crypto from "node:crypto";
 import { parseQty, parseRupiah, tambahHari, tampilQty, tampilRupiah, teksQty } from "./angka.mjs";
 import { LABEL_PENJUALAN, PETA_SATUAN, bacaPenjualan, bacaStokToqoo, normNama, waktuToqoo } from "./penjualan-hitung.mjs";
-import { bukaBuku } from "./xlsx.mjs";
+import { GalatXlsx, bukaBuku } from "./xlsx.mjs";
 
 export const LEWATI = {
   retur: "retur",
@@ -40,6 +42,9 @@ export const LEWATI = {
 /** [rev 3.56] The reasons that say this tool could not map the nota; too many of them in a day fail that day. */
 const LEWATI_PETA = new Set([LEWATI.nama, LEWATI.ganda, LEWATI.satuan, LEWATI.inv, LEWATI.tanggal]);
 export const BATAS_LEWATI = 10; // percent of a day's notas
+/** [rev 3.56] A day with more returns than this (percent of its notas), and at least RETUR_MIN of them, is not COCOK. */
+export const BATAS_RETUR = 20;
+const RETUR_MIN = 3;
 /** [rev 3.56] Go-live check 4 wants two full weeks (Mon to Sat twice): fewer days with notas than this is a warning. */
 const HARI_DUA_MINGGU = 12;
 const HARI_DI_LAYAR = 31; // days without a nota named on the terminal; the report names them all
@@ -48,6 +53,7 @@ export const DAFTAR = {
   telat: "diinput belakangan",
   faktur: "Faktur Pajak sebagai eceran",
   harga: "harga beda dalam satu nota",
+  kembar: "every line is in the file k times",
 };
 
 /** The store settings of 11.3 "Store": the limits at the maximum simpan_toko takes. */
@@ -71,24 +77,54 @@ const tambahHitung = (peta, kunci, n = 1) => peta.set(kunci, (peta.get(kunci) ??
 const KOLOM_DASAR = ["tgl input", "tgl transaksi", "no invoice", "nama sku", "qty", "kode retur/inv"];
 const KOLOM_UANG = { harga: "harga jual", gross: "gross price", diskon: "total diskon/sku", grand: "grand diskon/inv", biaya: "total biaya tambahan/inv", total: "total price/inv", faktur: "faktur pajak" };
 
-/** The visible sheets (each with its heading row) that carry `wajib`. */
-function* semuaLembar(berkas, wajib) {
+/** [rev 3.56] What Toqoo's Faktur Pajak and Kode Retur/Inv columns hold for "none" (normalised). */
+const KATA_KOSONG = new Set(["", "-", "0", "n", "no", "false", "tidak", "tidak ada"]);
+const berisi = (sel) => !KATA_KOSONG.has(normNama(sel));
+
+/** Every sheet of a workbook, in order; `tampak`: not hidden. */
+function semuaLembar(berkas) {
   const buku = bukaBuku(berkas);
   const sembunyi = new Set(buku.lembarTersembunyi());
-  for (const nama of buku.namaLembar().filter((n) => !sembunyi.has(n))) {
-    const rows = buku.bacaLembar(nama);
-    for (let i = 0; i < Math.min(rows.length, 30); i++) {
-      const judul = (rows[i] ?? []).map(normNama);
-      if (!wajib.every((w) => judul.includes(w))) continue;
-      yield { nama, rows, i, judul, date1904: buku.date1904 };
-      break;
+  return buku.namaLembar().map((nama) => ({ nama, tampak: !sembunyi.has(nama), rows: buku.bacaLembar(nama), date1904: buku.date1904 }));
+}
+/** The first visible sheet that carries `wajib`, with its heading row: the rule penjualan-hitung.mjs uses. */
+function cariLembar(daftar, wajib) {
+  for (const l of daftar.filter((x) => x.tampak)) {
+    for (let i = 0; i < Math.min(l.rows.length, 30); i++) {
+      const judul = (l.rows[i] ?? []).map(normNama);
+      if (wajib.every((w) => judul.includes(w))) return { ...l, i, judul };
     }
   }
+  return null;
 }
-/** The first of them: the rule penjualan-hitung.mjs uses. */
-const cariLembar = (berkas, wajib) => semuaLembar(berkas, wajib).next().value ?? null;
+
+/**
+ * [rev 3.56] Runs `baca` on a file the owner named. What it throws may hold the file's name or path, so the message
+ * names the option instead; the full text stays in `cause`, for the report.
+ */
+function bacaBerkas(opsi, jenis, baca) {
+  try {
+    return baca();
+  } catch (err) {
+    const e = /** @type {any} */ (err);
+    throw new Error(`the file given with ${opsi} ${e?.code && e?.syscall ? `cannot be read (${e.code})`
+      : err instanceof GalatXlsx ? "cannot be read (no .xlsx file, or damaged or too large)" : `cannot be read as Toqoo's ${jenis}`}`, { cause: err });
+  }
+}
+const JUAL = /** @type {const} */ (["--penjualan", "Laporan Penjualan"]);
+const STOK = /** @type {const} */ (["--stok-toqoo", "Laporan Stok Aktual"]);
+/** The sheets of such a file and the one with the headings `wajib`. */
+function bukaLaporan([opsi, jenis], berkas, wajib) {
+  const semua = bacaBerkas(opsi, jenis, () => semuaLembar(berkas));
+  const lembar = cariLembar(semua, wajib);
+  if (!lembar) throw new Error(`the file given with ${opsi} is not Toqoo's ${jenis}: its heading row was not found`);
+  return { semua, lembar };
+}
 /** A total row's own label in the No Invoice column. */
 const LABEL_TOTAL = /^((sub|grand)[ -]?)?(total|jumlah)\b/i;
+
+/** [rev 3.56] For the report: a cell that cannot be read, as the file holds it, and the parser's own reason. */
+const selRusak = (baris, kolom, sel, sebab) => `${LABEL_PENJUALAN}!${baris}: ${kolom} ${teks(sel) || "(kosong)"}: ${sebab}`;
 
 /** A money cell: a blank one is `kosong` (0 for a discount or a fee, unreadable for a price or a total). */
 function uang(sel, kosong) {
@@ -98,30 +134,67 @@ function uang(sel, kosong) {
 }
 
 /**
+ * [rev 3.56] A nota whose every line is in the file a multiple of `kali` times (`kali` >= 2: the largest number that divides
+ * every line's count, so a nota with lines A, A, B pasted twice is seen too) was pasted `kali` times, or really has the same
+ * line several times. The amounts tell: a reading (all lines, or one part in `kali` of each line) fits when the derived
+ * discount (decision 155) is what the discount columns say and not below 0. "tempel": only once fits; "asli": as written fits
+ * and once does not; "ragu": both or neither.
+ * @param {string[]} kunci per line, every cell this tool reads of it
+ * @param {{ gross: bigint | null, diskon: bigint | null }[]} garis
+ */
+function barisBerulang(kunci, garis, inv, invSama) {
+  const per = new Map();
+  for (const k of kunci) tambahHitung(per, k);
+  const bagi = (a, b) => (b === 0 ? a : bagi(b, a % b));
+  const kali = [...per.values()].reduce(bagi);
+  if (kali < 2) return { kali: 1, ulang: null };
+  const pas = (daftar) => {
+    const angka = [...daftar.flatMap((b) => [b.gross, b.diskon]), inv.grand.nilai, inv.biaya.nilai, inv.total.nilai];
+    if (!invSama || angka.includes(null)) return false;
+    const diskon = jumlah(daftar.map((b) => b.gross)) + inv.biaya.nilai - inv.total.nilai;
+    return diskon >= 0n && diskon === jumlah(daftar.map((b) => b.diskon)) + inv.grand.nilai;
+  };
+  // one part in `kali` of each line: its first count / kali rows
+  const ke = new Map();
+  const satuBagian = garis.filter((_, n) => tambahHitung(ke, kunci[n]).get(kunci[n]) <= per.get(kunci[n]) / kali);
+  const [tertulis, sekali] = [pas(garis), pas(satuBagian)];
+  return { kali, ulang: tertulis === sekali ? "ragu" : sekali ? "tempel" : "asli" };
+}
+
+/**
  * Laporan Penjualan as notas, one per No Invoice, in file order. The lines come from bacaPenjualan; the money columns
  * it does not read are taken from the same rows.
  * @param {string} berkas
  * @returns {{ nota: any[], masalah: { kode: string, baris: number, pesan: string, hari?: string }[], lembarLain: string[] }}
- *   `lembarLain` the other visible sheets with the same headings and at least one sale: they are not read, so the run fails
+ *   `lembarLain` [rev 3.56] every other sheet with content, visible or hidden, whatever its headings: they are not read, so
+ *   the run fails, and nothing else of the file is read either
  */
 export function bacaNotaToqoo(berkas) {
-  const { baris, masalah } = bacaPenjualan(berkas);
-  const [{ rows, i: judulKe, judul, date1904 }, ...lain] = /** @type {any[]} */ ([...semuaLembar(berkas, KOLOM_DASAR)]);
-  const lembarLain = lain.filter((x) => x.rows.slice(x.i + 1).some((r) => ["no invoice", "nama sku"].some((k) => teks(r?.[x.judul.indexOf(k)]) !== ""))).map((x) => x.nama);
+  const { semua: lembar, lembar: { rows, i: judulKe, judul, date1904 } } = bukaLaporan(JUAL, berkas, KOLOM_DASAR);
+  const lembarLain = lembar.filter((x) => x.rows !== rows && x.rows.some((r) => (r ?? []).some((sel) => teks(sel) !== ""))).map((x) => x.nama);
+  if (lembarLain.length) return { nota: [], masalah: [], lembarLain };
+  const { baris, masalah } = bacaBerkas(...JUAL, () => bacaPenjualan(berkas));
   const kurang = Object.values(KOLOM_UANG).filter((k) => !judul.includes(k));
   if (kurang.length) throw new Error(`Laporan Penjualan has no column ${kurang.map((k) => `"${k}"`).join(", ")}: is it the full export?`);
   const kol = Object.fromEntries(Object.entries(KOLOM_UANG).map(([k, n]) => [k, judul.indexOf(n)]));
   const kInv = judul.indexOf("no invoice");
 
   const semua = [...baris];
-  const keluhan = masalah.map((m) => ({ kode: m.kode, baris: m.baris, pesan: m.pesan }));
+  const keluhan = /** @type {{ kode: string, baris: number, pesan: string, hari?: string }[]} */ (masalah.map((m) => ({ kode: m.kode, baris: m.baris, pesan: m.pesan })));
   // bacaPenjualan leaves out a line without a name; on an invoice it is still a sold line, and matches no item
   const kenal = new Set(baris.map((b) => b.invoice));
   for (let n = judulKe + 1; n < rows.length; n++) {
     const r = rows[n] ?? [];
     const invoice = teks(r[kInv]);
-    if (!invoice || teks(r[judul.indexOf("nama sku")]) !== "") continue;
+    if (teks(r[judul.indexOf("nama sku")]) !== "") continue;
     const trx = waktuToqoo(r[judul.indexOf("tgl transaksi")], date1904);
+    if (!invoice) {
+      // [rev 3.56] a dated line with a price, a quantity or an amount is a sale; a total row has no date
+      if (trx.ok && [kol.harga, judul.indexOf("qty"), kol.gross].some((k) => teks(r[k]) !== "")) {
+        keluhan.push({ kode: "no_invoice_kosong", baris: n + 1, pesan: "No Invoice dan Nama SKU kosong", hari: trx.hari });
+      }
+      continue;
+    }
     if (!trx.ok && !kenal.has(invoice)) {
       // [rev 3.56] an invoice whose day cannot be told is an unreadable line, never dropped in silence
       if (!LABEL_TOTAL.test(invoice)) keluhan.push({ kode: "tgl_transaksi_tidak_terbaca", baris: n + 1, pesan: `Tgl Transaksi "${teks(r[judul.indexOf("tgl transaksi")])}" tidak terbaca sebagai tanggal (Nama SKU kosong)` });
@@ -150,24 +223,44 @@ export function bacaNotaToqoo(berkas) {
     const satu = (k, kosong) => {
       const nilai = garis.map((b) => uang(sel(b, k), kosong));
       const tulis = nilai.map((v, n) => (v === null ? `?${teks(sel(garis[n], k))}` : `${v}`));
-      return { sama: new Set(tulis).size === 1, nilai: nilai[0], rusak: nilai.some((v, n) => v === null && teks(sel(garis[n], k)) !== ""), tulis: [...new Set(garis.map((b) => teks(sel(b, k)) || "(kosong)"))] };
+      const judulnya = k === "total" ? "Total Price/Inv" : "Total Biaya Tambahan/Inv"; // grand: never a reason to skip
+      const sebab = garis.flatMap((b, n) => {
+        const p = nilai[n] === null && tulis.indexOf(tulis[n]) === n ? parseRupiah(sel(b, k)) : null;
+        return p && !p.ok ? [selRusak(b.baris, judulnya, sel(b, k), p.sebab)] : [];
+      });
+      return { sama: new Set(tulis).size === 1, nilai: nilai[0], sebab, rusak: nilai.some((v, n) => v === null && teks(sel(garis[n], k)) !== ""), tulis: [...new Set(garis.map((b) => teks(sel(b, k)) || "(kosong)"))] };
     };
     const inv = { grand: satu("grand", 0n), biaya: satu("biaya", 0n), total: satu("total", null) };
+    const invSama = inv.grand.sama && inv.biaya.sama && inv.total.sama;
+    const baris = garis.map((b) => {
+      const q = parseQty(b.qtyMentah);
+      const rusak = q.ok ? [] : [selRusak(b.baris, "QTY", b.qtyMentah, q.sebab)];
+      for (const [k, judulnya] of [["harga", "Harga Jual"], ["gross", "Gross Price"]]) {
+        const p = parseRupiah(sel(b, k));
+        if (!p.ok) rusak.push(selRusak(b.baris, judulnya, sel(b, k), p.sebab));
+      }
+      return { baris: b.baris, nama: b.nama, kunci: b.kunci, qtyMentah: teks(b.qtyMentah), qty: q.ok ? q.milli : null,
+        harga: uang(sel(b, "harga"), null), hargaMentah: teks(sel(b, "harga")), gross: uang(sel(b, "gross"), null), grossMentah: teks(sel(b, "gross")),
+        diskon: uang(sel(b, "diskon"), 0n), rusak };
+    });
+    // every cell this tool reads of a line, as written
+    const kunci = garis.map((b) => JSON.stringify([b.kunci, ...["qty", "tgl input", "tgl transaksi", KOLOM_UANG.harga, KOLOM_UANG.gross, KOLOM_UANG.diskon].map((k) => teks((rows[b.baris - 1] ?? [])[judul.indexOf(k)]))]));
     return {
       no, hari: hari[0], hariSemua: hari, urut: garis[0].baris,
       ms: ketik ? Number(ketik.us / 1000n) : awalHari(hari[0]), tglInput: ketik?.tampil ?? "(kosong)", telat: ketik ? ketik.hari !== hari[0] : false,
-      retur: garis.find((b) => b.retur)?.retur ?? "",
-      faktur: garis.some((b) => !["", "-", "0", "n", "no", "false", "tidak", "tidak ada"].includes(normNama(sel(b, "faktur")))),
-      inv, invSama: inv.grand.sama && inv.biaya.sama && inv.total.sama,
-      baris: garis.map((b) => {
-        const q = parseQty(b.qtyMentah);
-        return { baris: b.baris, nama: b.nama, kunci: b.kunci, qtyMentah: teks(b.qtyMentah), qty: q.ok ? q.milli : null,
-          harga: uang(sel(b, "harga"), null), hargaMentah: teks(sel(b, "harga")), gross: uang(sel(b, "gross"), null), grossMentah: teks(sel(b, "gross")),
-          diskon: uang(sel(b, "diskon"), 0n) };
-      }),
+      retur: garis.find((b) => berisi(b.retur))?.retur ?? "", // [rev 3.56] a "-" is no return code
+      faktur: garis.some((b) => berisi(sel(b, "faktur"))),
+      inv, invSama, ...barisBerulang(kunci, baris, inv, invSama), baris,
     };
   });
   return { nota, masalah: keluhan, lembarLain };
+}
+
+const KOLOM_STOK = ["nama sku", "satuan"];
+/** bacaStokToqoo, with a wrong or missing file named by its option. */
+function bacaStok(berkas) {
+  bukaLaporan(STOK, berkas, KOLOM_STOK);
+  return bacaBerkas(...STOK, () => bacaStokToqoo(berkas));
 }
 
 /**
@@ -177,7 +270,7 @@ export function bacaNotaToqoo(berkas) {
  * @returns {{ kunci: string, satuan: Set<string> }[]}
  */
 function bacaProdukToqoo(berkas) {
-  const { rows, i, judul } = /** @type {any} */ (cariLembar(berkas, ["nama sku", "satuan"]));
+  const { rows, i, judul } = bukaLaporan(STOK, berkas, KOLOM_STOK).lembar;
   const [kNama, kSatuan, kId] = ["nama sku", "satuan", "id/kode sku"].map((k) => judul.indexOf(k));
   const produk = new Map();
   for (let n = i + 1; n < rows.length; n++) {
@@ -222,13 +315,15 @@ async function aksiWajib(klien, uid, tokoId, aksi, muatan, ms) {
   return j;
 }
 
-/** What may be printed of an error: a database error's own text can quote a name, so only its SQLSTATE. */
+/** What may be printed of an error: a database error's own text can quote a name, so only its SQLSTATE; [rev 3.56] a system error's holds a path, so only its code and call. */
 export function pesanAman(err) {
   const e = /** @type {any} */ (err);
   if (e?.severity && e?.code) return `database error ${e.code}`;
+  if (e?.code && e?.syscall) return `${e.code} (${e.syscall})`;
   return e instanceof Error ? e.message : String(e);
 }
-const pesanLengkap = (err) => [pesanAman(err), /** @type {any} */ (err)?.severity ? /** @type {any} */ (err).message : null,
+const pesanLengkap = (err) => [pesanAman(err), /** @type {any} */ (err)?.severity || /** @type {any} */ (err)?.syscall ? /** @type {any} */ (err).message : null,
+  /** @type {any} */ (err)?.cause instanceof Error ? /** @type {any} */ (err).cause.message : null,
   /** @type {any} */ (err)?.rincian ? JSON.stringify({ .../** @type {any} */ (err).rincian, context: undefined }) : null].filter(Boolean).join(" | ");
 
 /** The one active owner of the database, who must own the store too. */
@@ -298,9 +393,9 @@ export function petakanNota(n, katalog, stok) {
   const lewati = (sebab, rinci = "") => ({ ...n, lewati: sebab, rinci });
   if (n.retur) return lewati(LEWATI.retur, `Kode Retur/Inv ${n.retur}`);
   // [rev 3.56] before every mapping reason: a skip that counts within the limit must not hide an unreadable figure
-  const rusak = n.baris.find((b) => b.qty === null || b.harga === null || b.gross === null);
-  if (rusak) return lewati(LEWATI.angka, `baris ${rusak.baris}`);
-  if (n.inv.total.rusak || n.inv.biaya.rusak || (n.inv.total.sama && n.inv.total.nilai === null)) return lewati(LEWATI.angka, "Total Price/Inv atau Total Biaya Tambahan/Inv");
+  const rusak = n.baris.flatMap((b) => b.rusak);
+  if (n.inv.total.rusak || n.inv.biaya.rusak || (n.inv.total.sama && n.inv.total.nilai === null)) rusak.push(...n.inv.total.sebab, ...n.inv.biaya.sebab);
+  if (rusak.length) return lewati(LEWATI.angka, rusak.join("; "));
   if (n.hariSemua.length > 1) return lewati(LEWATI.tanggal, n.hariSemua.join(", "));
   if (!n.invSama) return lewati(LEWATI.inv, Object.entries(n.inv).filter(([, v]) => !v.sama).map(([k, v]) => `${KOLOM_UANG[k]}: ${v.tulis.join(" / ")}`).join("; "));
   const baris = [];
@@ -325,6 +420,7 @@ export function petakanNota(n, katalog, stok) {
   if (kolomDiskon.includes(null) || jumlah(kolomDiskon) !== diskon) daftar.push(DAFTAR.diskon);
   if (n.telat) daftar.push(DAFTAR.telat);
   if (n.faktur) daftar.push(DAFTAR.faktur);
+  if (n.ulang === "ragu") daftar.push(DAFTAR.kembar);
   /** @type {Map<string, bigint>} the price put in force per selling unit */
   const harga = new Map();
   for (const b of baris) if (!harga.has(b.satuan)) harga.set(b.satuan, b.harga);
@@ -515,6 +611,7 @@ function statusHari(h, coba) {
   if (!coba && !h.cocok) return "SELISIH";
   if (angka) return "ANGKA TIDAK TERBACA";
   if (h.banyakLewat) return "TERLALU BANYAK DILEWATI";
+  if (h.banyakRetur) return "TERLALU BANYAK RETUR";
   if (!coba && h.ditolak.length) return "ADA YANG DITOLAK";
   return coba ? "" : "COCOK";
 }
@@ -522,7 +619,8 @@ function statusHari(h, coba) {
 function hitunganHari(h, l) {
   const sisa = notaSisa(h, l.coba).length;
   return `${notaJalan(h, l.coba).length} nota ${l.coba ? "to replay" : `replayed, ${h.ditolak?.length ?? 0} refused`}, ${h.lewat.length} skipped${sisa ? `, ${sisa} not replayed` : ""}`
-    + (h.banyakLewat ? ` (${h.peta} of ${h.semua} for a mapping reason, limit ${l.batas}%)` : "");
+    + (h.banyakLewat ? ` (${h.peta} of ${h.semua} for a mapping reason, limit ${l.batas}%)` : "")
+    + (h.banyakRetur ? ` (${h.retur} of ${h.semua} are returns, limit ${BATAS_RETUR}%)` : "");
 }
 /** Toqoo's total of notas this tool did not save; one whose total cannot be told is counted, not guessed. */
 function totalToqoo(daftar) {
@@ -556,7 +654,8 @@ function susunLaporan(l) {
     b.push("Items that allow fractions (check that the real item file allows them too):", ...(l.rencana.barang.filter((x) => x.pecahan).map((x) => `  ${x.nama} (${x.satuan})`)));
     b.push("Products sold but not made (their notas are skipped):", ...l.rencana.tidakDibuat.map((x) => `  ${x.nama}: ${x.sebab}`), "");
   }
-  if (l.lembarLain?.length) b.push(`Sheets of Laporan Penjualan that were NOT read (only the first one with these headings is): ${l.lembarLain.join(", ")}`, "");
+  if (l.lembarLain?.length) b.push(`Sheets of Laporan Penjualan with content that were NOT read: ${l.lembarLain.join(", ")}`, "");
+  if (l.tempel?.length) b.push(`Notas that are in the file more than once: ${l.tempel.length}`, ...l.tempel.flatMap((n) => [`    ${kepalaNota(n)} | every line ${n.kali} times`, ...barisNota(n)]), "");
   if (l.tanpaNota?.length) b.push(`Chosen days without any nota in the file (shop closed, or missing from the export?): ${l.tanpaNota.join(", ")}`, "");
   b.push("Per day");
   for (const h of l.hari) {
@@ -585,7 +684,8 @@ function susunLaporan(l) {
   bagian("Skipped notas", l.dilewati, (n) => n.lewati, (n) => (n.rinci ? ` | ${n.rinci}` : ""));
   const terdaftar = l.hari.flatMap((h) => notaJalan(h, l.coba)).flatMap((n) => n.daftar.map((d) => ({ ...n, sebab: d })));
   bagian("Listed notas", terdaftar, (n) => `${n.sebab}, ${n.hari}`, (n) => (n.sebab === DAFTAR.diskon
-    ? ` | diskon dipakai ${rp(n.diskon)}, kolom diskon ${n.baris.map((x) => x.diskon).includes(null) || n.inv.grand.nilai === null ? "tidak terbaca" : rp(jumlah(n.baris.map((x) => x.diskon)) + n.inv.grand.nilai)}` : ""));
+    ? ` | diskon dipakai ${rp(n.diskon)}, kolom diskon ${n.baris.map((x) => x.diskon).includes(null) || n.inv.grand.nilai === null ? "tidak terbaca" : rp(jumlah(n.baris.map((x) => x.diskon)) + n.inv.grand.nilai)}`
+    : n.sebab === DAFTAR.kembar ? ` | k = ${n.kali}` : ""));
   if (l.galat) b.push("", `Stopped: ${l.galat}`);
   if (l.pendek) b.push("", l.pendek);
   if (l.putusan) b.push("", l.putusan);
@@ -608,20 +708,28 @@ export async function putarUlang(o) {
   try {
     const { nota, masalah, lembarLain } = bacaNotaToqoo(o.penjualan);
     l.lembarLain = lembarLain;
-    const stok = bacaStokToqoo(o.stokToqoo);
+    // [rev 3.56] never a verdict on part of the sales, and nothing written: a day that was begun cannot be replayed again
+    if (lembarLain.length) {
+      l.putusan = `NOT passed: Laporan Penjualan has ${lembarLain.length} other sheet(s) with content, visible or hidden, that were not read. Nothing was replayed. Export the whole period from Toqoo again as ONE file with one sheet; do not paste exports together.`;
+      o.cetak(l.putusan);
+      return 1;
+    }
+    const stok = bacaStok(o.stokToqoo);
     const dalam = (hari) => (!o.dari || hari >= o.dari) && (!o.sampai || hari <= o.sampai);
     l.masalah = masalah.filter((m) => m.hari === undefined || dalam(m.hari));
     if (l.masalah.length) {
       o.cetak(`Laporan Penjualan has ${l.masalah.length} lines that cannot be read. Nothing was replayed.`);
       for (const m of l.masalah.slice(0, 20)) o.cetak(`  ${LABEL_PENJUALAN}!${m.baris}: ${m.kode}`);
     }
-    // [rev 3.56] never a verdict on part of the sales, and nothing written: a day that was begun cannot be replayed again
-    if (lembarLain.length) {
-      l.putusan = `NOT passed: other visible sheets of Laporan Penjualan with the same headings that were not read (only the first one is): ${lembarLain.length}. Nothing was replayed. Put all days on one sheet, or run once per file.`;
+    const dipilih = nota.filter((n) => n.hariSemua.some(dalam));
+    // [rev 3.56] a nota pasted twice would be replayed with double lines, its surplus booked as a discount, and still agree
+    // a returned nota is left out of the replay anyway, and Toqoo may have lowered its total: it never stops the run as "pasted"
+    l.tempel = dipilih.filter((n) => n.ulang === "tempel" && !n.retur);
+    if (l.tempel.length) {
+      l.putusan = `NOT passed: ${l.tempel.length} nota(s) are in the file more than once (every line is repeated, and the amounts only fit with the repeats removed). Nothing was replayed. Export the period from Toqoo again as ONE file; do not paste exports together.`;
       o.cetak(l.putusan);
     }
-    if (l.masalah.length || lembarLain.length) return 1;
-    const dipilih = nota.filter((n) => n.hariSemua.some(dalam));
+    if (l.masalah.length || l.tempel.length) return 1;
     if (!dipilih.length) throw new Error("Laporan Penjualan has no nota in the chosen days. Nothing was replayed.");
     // [rev 3.56] every chosen day of every nota: one with two dates (skipped) counts in both
     const semuaHari = [...new Set(dipilih.flatMap((n) => n.hariSemua.filter(dalam)))].sort();
@@ -665,7 +773,8 @@ export async function putarUlang(o) {
       const nHari = dipetakan.filter((n) => n.hariSemua.includes(hari));
       const lewat = nHari.filter((n) => n.lewati);
       const peta = lewat.filter((n) => LEWATI_PETA.has(n.lewati)).length;
-      l.hari.push({ hari, nota: jadwalkan(nHari.filter((n) => !n.lewati), hari), lewat, semua: nHari.length, peta, banyakLewat: peta * 100 > l.batas * nHari.length,
+      const retur = lewat.filter((n) => n.lewati === LEWATI.retur).length;
+      l.hari.push({ retur, banyakRetur: retur >= RETUR_MIN && retur * 100 > BATAS_RETUR * nHari.length, hari, nota: jadwalkan(nHari.filter((n) => !n.lewati), hari), lewat, semua: nHari.length, peta, banyakLewat: peta * 100 > l.batas * nHari.length,
         tolak: terpakai.has(hari) ? "the store already has a drawer session or a nota of this day" : null });
     }
     if (!o.coba) {

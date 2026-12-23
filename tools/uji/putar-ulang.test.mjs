@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { terapkanSql } from "../lib/migrasi.mjs";
-import { DAFTAR, LEWATI, bacaNotaToqoo, jadwalkan, petakanNota, rencanaBarang } from "../lib/putar-ulang.mjs";
+import { DAFTAR, LEWATI, bacaNotaToqoo, jadwalkan, pesanAman, petakanNota, rencanaBarang } from "../lib/putar-ulang.mjs";
 import { AKAR, PEMILIK_UJI, bukaKlien, dbBaru, folderSementara, jalankanAlat, siapkanServer } from "./bantu.mjs";
 import { TOKO_ID, UID, W0, aksiPada, buatXlsx, dbDunia, salinDb, serial, tulisBerkas } from "./saldo-bantu.mjs";
 
@@ -419,6 +419,7 @@ describe("what was not compared", () => {
     assert.equal(barisAkhir(h), "2 of 2 notas compared, all COCOK; 0 not compared. Days compared: 2 (2026-11-30 to 2026-12-02). Chosen days without any nota: 3.");
     assert.ok(baca("rentang.txt").includes(kosong));
   });
+  const LEMBAR_LAIN = (n) => `NOT passed: Laporan Penjualan has ${n} other sheet(s) with content, visible or hidden, that were not read. Nothing was replayed. Export the whole period from Toqoo again as ONE file with one sheet; do not paste exports together.`;
   it("a second sheet of the same headings fails the run before anything is replayed, and the last line says why", async () => {
     const d = await salinan("putar_lembar");
     // Pekan Satu holds one nota of 1.000 (D1), Pekan Dua one of 2.000 (D2): a verdict on the first alone would leave 2.000 out
@@ -429,17 +430,158 @@ describe("what was not compared", () => {
     for (const args of [[], ["--dari", D1, "--sampai", D1], ["--coba"]]) {
       const h = jalan(d.url, ["--penjualan", jual, ...args, "--laporan", lap("lembar.txt")]);
       assert.equal(h.status, 1, h.semua);
-      assert.equal(barisAkhir(h), "NOT passed: other visible sheets of Laporan Penjualan with the same headings that were not read (only the first one is): 1. Nothing was replayed. Put all days on one sheet, or run once per file.");
+      assert.equal(barisAkhir(h), LEMBAR_LAIN(1));
       assert.doesNotMatch(h.keluar, /COCOK|Pekan/);
-      assert.match(baca("lembar.txt"), /Pekan Dua Uji[^]*NOT passed: other visible sheets/);
+      assert.match(baca("lembar.txt"), /Pekan Dua Uji[^]*NOT passed: Laporan Penjualan has 1 other sheet/);
     }
     assert.deepEqual(await jejak(d.k), lama);
     // a sale without a No Invoice on it is a sale left out too
     const tanpaNo = tulisBerkas(dir, "lembar-tanpa-no.xlsx", buatXlsx([{ nama: "Pekan Satu Uji", baris: [KOLOM, ...lem("TQ-F1", D1, "09:00")] }, { nama: "Pekan Dua Uji", baris: [KOLOM, ...lem(null, D2, "09:00")] }]));
     assert.equal(jalan(d.url, ["--penjualan", tanpaNo, "--coba"]).status, 1);
-    // a second sheet with the headings only holds no sale: nothing is left out
+    // [rev 3.56] headings alone are content too: a clean export has one sheet and nothing else. A wholly empty sheet is no content
     const hampa = tulisBerkas(dir, "lembar-hampa.xlsx", buatXlsx([{ nama: "Pekan Satu Uji", baris: [KOLOM, ...lem("TQ-F1", D1, "09:00")] }, { nama: "Pekan Dua Uji", baris: [KOLOM] }]));
-    assert.equal(jalan(d.url, ["--penjualan", hampa]).status, 0);
+    assert.equal(jalan(d.url, ["--penjualan", hampa]).status, 1);
+    const polos = tulisBerkas(dir, "lembar-polos.xlsx", buatXlsx([{ nama: "Pekan Satu Uji", baris: [KOLOM, ...lem("TQ-F1", D1, "09:00")] }, { nama: "Sheet2", baris: [[], [null, "  "]] }]));
+    const h = jalan(d.url, ["--penjualan", polos]);
+    assert.equal(h.status, 0, h.semua);
+    assert.match(h.keluar, /1 of 1 notas compared, all COCOK/);
+  });
+  it("any other sheet with content fails the run: without a heading row, with one heading spelled differently, hidden, or before the one that is read", async () => {
+    const d = await salinan("putar_lembar_lain");
+    const lama = await jejak(d.k);
+    const satu = { nama: "Pekan Satu Uji", baris: [KOLOM, ...lem("TQ-S1", D1, "09:00")] };
+    const lanjut = { nama: "Lanjutan Uji", baris: lem("TQ-S2", D1, "10:00", 2000) }; // 2.000 of sales that would be left out
+    for (const [n, lembar, opsi] of /** @type {const} */ ([
+      [1, [satu, lanjut]],
+      [1, [satu, { nama: "Lanjutan Uji", baris: [KOLOM.map((x) => (x === "No Invoice" ? "No. Invoice" : x)), ...lem("TQ-S2", D1, "10:00", 2000)] }]],
+      [1, [satu, lanjut], { sembunyi: { "Lanjutan Uji": "hidden" } }],
+      [2, [{ nama: "Catatan Uji", baris: [["catatan"]] }, satu, { ...lanjut, baris: [KOLOM, ...lanjut.baris] }], { sembunyi: { "Lanjutan Uji": "veryHidden" } }],
+    ])) {
+      const h = jalan(d.url, ["--penjualan", tulisBerkas(dir, "lembar-lain.xlsx", buatXlsx(lembar, opsi)), "--laporan", lap("lembar-lain.txt")]);
+      assert.equal(h.status, 1, h.semua);
+      assert.equal(h.keluar.trimEnd(), LEMBAR_LAIN(n));
+      assert.match(baca("lembar-lain.txt"), /with content that were NOT read[^\n]*Lanjutan Uji/);
+    }
+    assert.deepEqual(await jejak(d.k), lama);
+    assert.deepEqual(bacaNotaToqoo(tulisBerkas(dir, "lembar-lain.xlsx", buatXlsx([satu, lanjut]))), { nota: [], masalah: [], lembarLain: ["Lanjutan Uji"] });
+  });
+  it("notas that are in the file twice stop the run before anything is written", async () => {
+    const d = await salinan("putar_tempel");
+    const lama = await jejak(d.k);
+    // TQ-INV-1001, no discount: gross 3 x 25.000 + 2 x 40.500 = 156.000, fee 10.000, total 166.000. Twice in the file the gross is
+    // 312.000 and the derived discount 312.000 + 10.000 - 166.000 = 156.000, but the discount columns say 0; once it is
+    // 156.000 + 10.000 - 166.000 = 0, as they say. TQ-INV-1002: twice 100.000 - 47.500 = 52.500 against 2.500; once 2.500
+    const kalimat = (n) => `NOT passed: ${n} nota(s) are in the file more than once (every line is repeated, and the amounts only fit with the repeats removed). Nothing was replayed. Export the period from Toqoo again as ONE file; do not paste exports together.`;
+    const jual = berkas("tempel.xlsx", [...HARI1, lem("TQ-U1", D2, "09:00"), HARI1[0]]);
+    for (const args of [[], ["--coba"]]) {
+      const h = jalan(d.url, ["--penjualan", jual, ...args, "--laporan", lap("tempel.txt")]);
+      assert.equal(h.status, 1, h.semua);
+      assert.equal(h.keluar.trimEnd(), kalimat(1));
+      const t = baca("tempel.txt");
+      assert.match(t, /TQ-INV-1001 \| 2026-11-30 [^\n]*\| every line 2 times\n {6}Penjualan!4: [^\n]*\n {6}Penjualan!5: [^\n]*\n {6}Penjualan!8: [^\n]*\n {6}Penjualan!9: /);
+      assert.ok(t.includes(kalimat(1)));
+    }
+    const dua = jalan(d.url, ["--penjualan", berkas("tempel-dua.xlsx", [...HARI1, ...HARI1])]);
+    assert.equal(barisAkhir(dua), kalimat(2));
+    assert.deepEqual(await jejak(d.k), lama);
+    // the repeated nota is of D1: a run over D2 only is not concerned
+    const lain = jalan(d.url, ["--penjualan", jual, "--dari", D2]);
+    assert.equal(lain.status, 0, lain.semua);
+  });
+  it("a real nota with the same line twice is replayed; one whose amounts fit neither way, or both ways, is listed", async () => {
+    const d = await salinan("putar_baris_sama");
+    const dua = (no, x, harga, gross, opsi) => nota(no, D1, x, [["Lem Super Uji", harga, 1, gross], ["Lem Super Uji", harga, 1, gross]], opsi);
+    // V1: 2 x 50.000, total 100.000: as written 100.000 - 100.000 = 0, as the columns say. V2: 2 x 10.000, total 15.000, columns 0:
+    // as written 20.000 - 15.000 = 5.000, once 10.000 - 15.000 = -5.000: neither
+    const v = [dua("TQ-V1", "09:00", 50000, 50000, { total: 100000 }), dua("TQ-V2", "10:00", 10000, 10000, { total: 15000 })];
+    const h = jalan(d.url, ["--penjualan", berkas("baris-sama.xlsx", v), "--laporan", lap("baris-sama.txt")]);
+    assert.equal(h.status, 0, h.semua);
+    assert.deepEqual((await notaTersimpan(d.k, D1)).map((n) => [n.subtotal, n.diskon, n.total]), [["100000", "0", "100000"], ["20000", "5000", "15000"]]);
+    assert.match(h.keluar, /listed, every line is in the file k times: 1\n/);
+    assert.match(baca("baris-sama.txt"), /every line is in the file k times, 2026-11-30: 1\n {4}TQ-V2 [^\n]*\| k = 2\n/);
+    // V3: goods given away, fee 5.000 = total: 0 + 5.000 - 5.000 = 0 with one line and with two. V4: three times, a line discount of 500:
+    // as written 3.000 - 500 = 2.500 against 1.500, once 1.000 - 500 = 500 against 500. V5: the lines differ in QTY. V6: one line in it once
+    const tiga = [["Lem Super Uji", 1000, 1, 1000, 500]];
+    const { nota: n } = bacaNotaToqoo(berkas("baris-sama-2.xlsx", [...v, dua("TQ-V3", "11:00", 0, 0, { total: 5000, biaya: 5000 }), ...[1, 2, 3].map(() => nota("TQ-V4", D1, "12:00", tiga, { total: 500 })),
+      nota("TQ-V5", D1, "13:00", [["Lem Super Uji", 1000, 1, 1000], ["Lem Super Uji", 1000, 2, 1000]], { total: 1000 }),
+      nota("TQ-V6", D1, "14:00", [["Lem Super Uji", 1000, 1, 1000], ["Lem Super Uji", 1000, 1, 1000], ["Engsel Kuat Uji", 7000, 1, 7000]], { total: 8000 })]));
+    assert.deepEqual(n.map((x) => [x.no, x.kali, x.ulang]), [["TQ-V1", 2, "asli"], ["TQ-V2", 2, "ragu"], ["TQ-V3", 2, "ragu"], ["TQ-V4", 3, "tempel"], ["TQ-V5", 1, null], ["TQ-V6", 1, null]]);
+  });
+  it("a pasted nota that itself has a line twice is seen; a real nota with lines 2 and 4 times is not taken for one", () => {
+    const a = ["Lem Super Uji", 1000, 1, 1000], b = ["Engsel Kuat Uji", 7000, 1, 7000];
+    // W1: lines A, A, B (2.000 + 7.000 = 9.000), in the file twice: counts 4 and 2; one half fits (9.000 - 9.000 = 0), as written does not
+    // (18.000 - 9.000 = 9.000 against 0). W2: really A twice and B four times, total 30.000: as written fits, one half (15.000) does not.
+    // W3: counts 4 and 3 share no divisor: not looked at
+    const { nota: n } = bacaNotaToqoo(berkas("baris-sama-3.xlsx", [...[1, 2].map(() => nota("TQ-W1", D1, "09:00", [a, a, b], { total: 9000 })),
+      nota("TQ-W2", D1, "10:00", [a, a, b, b, b, b], { total: 30000 }),
+      nota("TQ-W3", D1, "11:00", [a, a, a, a, b, b, b], { total: 25000 })]));
+    assert.deepEqual(n.map((x) => [x.no, x.kali, x.ulang]), [["TQ-W1", 2, "tempel"], ["TQ-W2", 2, "asli"], ["TQ-W3", 1, null]]);
+  });
+  it("a returned nota that looks pasted (Toqoo lowered its total) does not stop the run: it is left out as a return", async () => {
+    const d = await salinan("putar_retur_tempel");
+    // two equal lines of 50.000, one of them returned, total lowered to 50.000: only "once" fits, but it is a return
+    const lem = ["Lem Super Uji", 50000, 1, 50000];
+    const jual = berkas("retur-tempel.xlsx", [nota("TQ-X1", D1, "09:00", [lem, lem], { total: 50000, retur: "RT-9" }),
+      ...[1, 2, 3, 4].map((i) => nota(`TQ-X${i + 1}`, D1, jam(i), [["Lem Super Uji", 1000, 1, 1000]], { total: 1000 }))]);
+    const { nota: n } = bacaNotaToqoo(jual);
+    assert.deepEqual([n[0].no, n[0].ulang, n[0].retur], ["TQ-X1", "tempel", "RT-9"]);
+    const h = jalan(d.url, ["--penjualan", jual]);
+    assert.equal(h.status, 0, h.semua);
+    assert.match(barisAkhir(h), /^4 of 5 notas compared, all COCOK; 1 not compared\./);
+  });
+  it("a placeholder in Kode Retur/Inv is no return code: such a nota is compared", async () => {
+    const d = await salinan("putar_bukan_retur");
+    // ten notas of 1.000: a blank cell, and the nine ways to write "none"
+    const h = jalan(d.url, ["--penjualan", berkas("bukan-retur.xlsx", [null, "-", "0", 0, "n", "No", "FALSE", " tidak ", "Tidak  ada", "-"].map((retur, i) =>
+      nota(`TQ-R${i}`, D1, jam(i), [["Lem Super Uji", 1000, 1, 1000]], { total: 1000, retur })))]);
+    assert.equal(h.status, 0, h.semua);
+    assert.match(barisAkhir(h), /^10 of 10 notas compared, all COCOK; 0 not compared\./);
+    // the code on one line of a nota marks the nota, also when another line holds a placeholder
+    const { nota: n } = bacaNotaToqoo(berkas("retur-campur.xlsx", [["-", "RT-1"], ["RT-1", "-"], [null, "RT-1"], ["-", null]].map((kode, i) =>
+      nota(`TQ-S${i}`, D1, jam(i), [["Lem Super Uji", 1000, 1, 1000], ["Lem Super Uji", 1000, 2, 2000]], { total: 3000, ubah: (r, b) => { r[17] = kode[b]; } }))));
+    assert.deepEqual(n.map((x) => x.retur), ["RT-1", "RT-1", "RT-1", ""]);
+  });
+  it("a day with more than 20% returns, and at least 3 of them, is not COCOK and fails the run", async () => {
+    const d = await salinan("putar_banyak_retur");
+    // D1: 3 returns of 10 notas (30%). D2: 3 of 15 (exactly 20%). D3: 2 of 4 (50%, but only two)
+    const hari = (awal, h, n, retur) => Array.from({ length: n }, (_, i) => nota(`TQ-${awal}${i}`, h, `09:${10 + i}`, [["Lem Super Uji", 1000, 1, 1000]], { total: 1000, retur: i < retur ? "RT-1" : null }));
+    const jual = berkas("banyak-retur.xlsx", [...hari("A", D1, 10, 3), ...hari("B", D2, 15, 3), ...hari("C", D3, 4, 2)]);
+    const c = jalan(d.url, ["--penjualan", jual, "--coba", "--batas-lewati", "100"]); // no option raises this limit
+    assert.equal(c.status, 1, c.semua);
+    assert.match(c.keluar, /2026-11-30 {2}TERLALU BANYAK RETUR {2}7 nota to replay, 3 skipped \(3 of 10 are returns, limit 20%\)\n2026-12-01 {2}12 nota/);
+    const h = jalan(d.url, ["--penjualan", jual, "--laporan", lap("banyak-retur.txt")]);
+    assert.equal(h.status, 1, h.semua);
+    assert.match(h.keluar, /2026-11-30 {2}TERLALU BANYAK RETUR {2}7 nota replayed, 0 refused, 3 skipped \(3 of 10 are returns, limit 20%\)\n2026-12-01 {2}COCOK {2}12 nota replayed, 0 refused, 3 skipped\n2026-12-02 {2}COCOK {2}2 nota replayed, 0 refused, 2 skipped\n/);
+    assert.match(barisAkhir(h), /^NOT passed: 21 of 29 notas compared; 8 not compared\./);
+    assert.match(baca("banyak-retur.txt"), /2026-11-30: TERLALU BANYAK RETUR \| .*app Rp 7\.000 \| Toqoo Rp 7\.000/);
+  });
+  it("a sold line with neither No Invoice nor Nama SKU stops the run; a total row and a blank row do not", async () => {
+    const d = await salinan("putar_tanpa_no_nama");
+    const kosong = (isi) => { const r = KOLOM.map(() => null); for (const [k, v] of Object.entries(isi)) r[KOLOM.indexOf(k)] = v; return [r]; };
+    // 2 x 5.000 = 10.000 of sales on D2 that no invoice and no name points to
+    const jual = berkas("tanpa-no-nama.xlsx", [lem("TQ-Y1", D1, "09:00"), nota(null, D2, "10:00", [[null, 5000, 2, 10000]], { total: 10000 })]);
+    const h = jalan(d.url, ["--penjualan", jual]);
+    assert.equal(h.status, 1, h.semua);
+    assert.equal(h.keluar.replace(/^No --laporan.*\n/, "").trimEnd(), "Laporan Penjualan has 1 lines that cannot be read. Nothing was replayed.\n  Penjualan!5: no_invoice_kosong");
+    assert.equal(jalan(d.url, ["--penjualan", jual, "--coba", "--sampai", D1]).status, 0); // the line is of another day
+    const tgl = serial(D1);
+    const { masalah } = bacaNotaToqoo(berkas("tanpa-no-nama-2.xlsx", [lem("TQ-Y1", D1, "09:00"), kosong({ "Tgl Transaksi": tgl, "Harga Jual": 1 }), kosong({ "Tgl Transaksi": tgl, QTY: 1 }), kosong({ "Tgl Transaksi": tgl, "Gross Price": 0 }),
+      kosong({ "Tgl Transaksi": tgl }), kosong({ "Total Price/Inv": 1000, "Gross Price": 1000, QTY: 1 }), [[]], kosong({ "Tgl Transaksi": "Total", "Gross Price": 1000 })]));
+    assert.deepEqual(masalah.map((m) => [m.baris, m.kode, m.hari]), [[5, "no_invoice_kosong", D1], [6, "no_invoice_kosong", D1], [7, "no_invoice_kosong", D1]]);
+  });
+  it("the report says which cell cannot be read, how it is stored and why; the terminal keeps to the count", async () => {
+    const d = await salinan("putar_sel_rusak");
+    const jual = berkas("sel-rusak.xlsx", [lem("TQ-Z0", D1, "09:00"),
+      nota("TQ-Z1", D1, "10:00", [["Lem Super Uji", 1000, 1, 1000], ["Lem Super Uji", 1000, 3.3000000000000003, 3300]], { total: 4300 }), // 1,1 x 3 as a spreadsheet works it out
+      nota("TQ-Z2", D1, "11:00", [["Lem Super Uji", null, 1, 1000.5]], { total: 1000 }),
+      nota("TQ-Z3", D1, "12:00", [["Lem Super Uji", 1000, 1, 1000], ["Lem Super Uji", 1000, 2, 2000]], { total: "tiga ribu" })]);
+    const h = jalan(d.url, ["--penjualan", jual, "--coba", "--laporan", lap("sel-rusak.txt")]);
+    assert.equal(h.status, 1, h.semua);
+    assert.match(h.keluar, /skipped, angka tidak terbaca: 3\n/);
+    assert.doesNotMatch(h.keluar, /3\.3|desimal|tiga ribu|Harga Jual/);
+    const t = baca("sel-rusak.txt");
+    for (const x of ["TQ-Z1 | 2026-11-30 | Tgl Input 2026-11-30 10:00:00 | Total Price/Inv Rp 4.300 | Penjualan!6: QTY 3.3000000000000003: lebih dari 3 desimal\n",
+      "| Penjualan!7: Harga Jual (kosong): kosong; Penjualan!7: Gross Price 1000.5: harus rupiah bulat (ada pecahan)\n", "| Penjualan!8: Total Price/Inv tiga ribu: bukan angka\n"]) assert.ok(t.includes(x), `${x}\n${t}`);
   });
   it("a day missing inside the file is warned about without --dari and --sampai too, and with only one of them", async () => {
     const d = await salinan("putar_bolong");
@@ -531,6 +673,34 @@ describe("what was not compared", () => {
     const baik = jalan(d.url, ["--penjualan", berkas("total.xlsx", [lem("TQ-G1", D1, "09:00"), tanpa("TOTAL")])]);
     assert.equal(baik.status, 0, baik.semua);
     assert.match(baik.keluar, /1 of 1 notas compared/);
+  });
+});
+
+describe("a file or an argument that is wrong", () => {
+  const sebut = (h) => { assert.equal(h.status, 1, h.semua); assert.doesNotMatch(h.semua, /Budi|Rahasia|\/|uji-alat/); return h.galat.trimEnd(); };
+  const tanpaDb = "postgres://127.0.0.1:1/x"; // nothing listens there: the files are read first
+  it("a missing file, a folder and a damaged file are named by their option only; the report has the full text", () => {
+    const hilang = lap("Budi Rahasia hilang.xlsx");
+    for (const o of ["--penjualan", "--stok-toqoo"]) {
+      assert.equal(sebut(jalan(tanpaDb, [o, hilang, "--laporan", lap("hilang.txt")])), `putar-ulang: the file given with ${o} cannot be read (ENOENT)`);
+      assert.ok(baca("hilang.txt").includes(hilang));
+    }
+    assert.equal(sebut(jalan(tanpaDb, ["--penjualan", dir])), "putar-ulang: the file given with --penjualan cannot be read (EISDIR)");
+    const rusak = tulisBerkas(dir, "Budi Rahasia rusak.xlsx", "bukan zip");
+    assert.equal(sebut(jalan(tanpaDb, ["--stok-toqoo", rusak])), "putar-ulang: the file given with --stok-toqoo cannot be read (no .xlsx file, or damaged or too large)");
+  });
+  it("a workbook of another kind is named by its option only", () => {
+    const salah = tulisBerkas(dir, "Tagihan Budi Rahasia.xlsx", buatXlsx([{ nama: "Budi", baris: [["Nama", "Alamat"], ["x", "y"]] }]));
+    assert.equal(sebut(jalan(tanpaDb, ["--penjualan", salah])), "putar-ulang: the file given with --penjualan is not Toqoo's Laporan Penjualan: its heading row was not found");
+    assert.equal(sebut(jalan(tanpaDb, ["--stok-toqoo", salah])), "putar-ulang: the file given with --stok-toqoo is not Toqoo's Laporan Stok Aktual: its heading row was not found");
+  });
+  it("a report that cannot be written, a stray argument and an unknown option do not show what was typed", () => {
+    assert.equal(sebut(jalan(tanpaDb, ["--laporan", path.join(dir, "Budi Rahasia", "l.txt")])), "putar-ulang: --laporan: the report cannot be written there (ENOENT)");
+    assert.equal(sebut(jalan(tanpaDb, ["Budi"])), "putar-ulang: unexpected argument (not shown). A path with a space needs quotes.");
+    for (const x of ["--Budi=1", "-B"]) assert.equal(sebut(jalan(tanpaDb, [x])), "putar-ulang: unknown option (not shown). A path with a space needs quotes.");
+  });
+  it("pesanAman gives only the code and the call of a system error", () => {
+    assert.equal(pesanAman(Object.assign(new Error("ENOENT: no such file or directory, open '/x/Budi.xlsx'"), { code: "ENOENT", syscall: "open" })), "ENOENT (open)");
   });
 });
 

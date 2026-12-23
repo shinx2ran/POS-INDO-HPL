@@ -16,9 +16,12 @@
 // The exports are the shop's private data: the terminal gets counts, dates, reasons and codes only, never a name, a
 // price or a total. Those are in the --laporan file, which must lie outside the (public) repository or under .lokal/.
 // Exit code 0 only when every day of the chosen notas is COCOK and no nota was refused, else 1; a day the file does not hold
-// and fewer than two weeks of days are warnings. [rev 3.56] Only one sheet is read: with sales on a second visible sheet
-// nothing is replayed (put all days on one sheet, or run once per file). Ctrl+C (or SIGTERM) finishes the nota under way, closes the drawer and writes the report; a second
-// one stops at once. Today's prices are safe either way.
+// and fewer than two weeks of days are warnings. [rev 3.56] Only one sheet is read: with content on any other sheet, visible
+// or hidden, or with notas that are in the file more than once, nothing is replayed (export the whole period from Toqoo as
+// ONE file, never paste exports together). A day with more than 20% returns, and at least 3 of them, is not COCOK. A wrong or
+// missing file is named by its option on the terminal; the full text is in the report.
+// Ctrl+C (or SIGTERM) finishes the nota under way, closes the drawer and writes the report; a second one stops at once.
+// Today's prices are safe either way.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -33,11 +36,25 @@ const diDalam = (folder, berkas) => {
 };
 
 /**
+ * [rev 3.56] parseArgs; what it refuses is not shown, since a part of an unquoted path is taken for an argument.
+ * @template {import("node:util").ParseArgsConfig} T
+ * @param {T} config
+ */
+function bacaArgumen(config) {
+  try {
+    return parseArgs(config);
+  } catch (err) {
+    const apa = { ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL: "unexpected argument", ERR_PARSE_ARGS_UNKNOWN_OPTION: "unknown option" }[/** @type {any} */ (err)?.code];
+    throw apa ? new Error(`${apa} (not shown). A path with a space needs quotes.`) : err;
+  }
+}
+
+/**
  * @param {string[]} argv
  * @param {(baris: string) => void} [cetak]
  */
 export async function utama(argv, cetak = console.log) {
-  const { values: a } = parseArgs({
+  const { values: a } = bacaArgumen({
     args: argv,
     options: {
       penjualan: { type: "string" },
@@ -71,7 +88,13 @@ export async function utama(argv, cetak = console.log) {
   if (a.laporan) {
     const tujuan = path.resolve(a.laporan);
     if (diDalam(AKAR, tujuan) && !diDalam(FOLDER_LOKAL, tujuan)) throw new Error("--laporan holds the shop's private data: give a file outside the repository (or under .lokal/)");
-    tulis = (isi) => fs.writeFileSync(tujuan, isi, { mode: 0o600 });
+    tulis = (isi) => {
+      try {
+        fs.writeFileSync(tujuan, isi, { mode: 0o600 });
+      } catch (err) {
+        throw new Error(`--laporan: the report cannot be written there (${/** @type {any} */ (err)?.code ?? "unknown"})`); // [rev 3.56] its own text holds the path
+      }
+    };
     tulis("The replay has not finished.\n"); // a path that cannot be written fails now, not after the replay
   } else cetak("No --laporan file given: only counts are shown, not which notas they are.");
   const henti = new AbortController();
